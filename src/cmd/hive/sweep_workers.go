@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -46,6 +47,19 @@ const (
 	sweepUnstick
 	sweepOptional
 )
+
+// String names the class in logs.
+func (c sweepClass) String() string {
+	switch c {
+	case sweepEssential:
+		return "essential"
+	case sweepUnstick:
+		return "unstick"
+	case sweepOptional:
+		return "optional"
+	}
+	return "unknown"
+}
 
 type sweepJob struct {
 	name     string
@@ -229,6 +243,56 @@ func sweepBudgetSkipped(class sweepClass, decision evalBudgetDecision) bool {
 	return class == sweepUnstick && decision.SkipUnstick || class == sweepOptional && decision.SkipOptional
 }
 
+// sweepBudgetSkipLog says in the log when the API budget sheds one sweep job
+// and when the job runs again. A skipped pass used to leave no line at all,
+// so a sweep that stood still for half an hour read the same as one that ran
+// and found nothing. It writes one line per budget mode the job is shed in,
+// not one per tick, and one when the job next runs. Each worker owns its log
+// and calls it from its single-flight callback, so it needs no lock; it lives
+// in memory and starts clean after a restart.
+type sweepBudgetSkipLog struct {
+	skipping bool
+	mode     github.APIBudgetMode
+	since    time.Time
+}
+
+// gate reports whether decision sheds job on this tick and logs the first
+// shed tick in each budget mode. A tick skipped only by the optional cadence
+// (governor.optional_sweep_every_n_cycles) in normal mode is not a budget
+// skip and is not logged.
+func (l *sweepBudgetSkipLog) gate(logger *slog.Logger, job sweepJob, decision evalBudgetDecision, now time.Time) bool {
+	skipped := sweepBudgetSkipped(job.class, decision)
+	if !skipped || decision.Mode == github.APIBudgetNormal {
+		return skipped
+	}
+	if l.skipping && l.mode == decision.Mode {
+		return true
+	}
+	if !l.skipping {
+		l.since = now
+	}
+	l.skipping, l.mode = true, decision.Mode
+	if logger != nil {
+		logger.Info("governor sweep skipped for the GitHub API budget",
+			"sweep", job.name, "class", job.class.String(), "mode", decision.Mode.String())
+	}
+	return true
+}
+
+// ran logs that job is running again after the budget shed it, with how long
+// it was shed, and clears the log.
+func (l *sweepBudgetSkipLog) ran(logger *slog.Logger, job sweepJob, now time.Time) {
+	if !l.skipping {
+		return
+	}
+	if logger != nil {
+		logger.Info("governor sweep resumed after the GitHub API budget skip",
+			"sweep", job.name, "class", job.class.String(), "last_mode", l.mode.String(),
+			"skipped_s", int(now.Sub(l.since).Seconds()))
+	}
+	*l = sweepBudgetSkipLog{}
+}
+
 func (b *boot) startSweepWorkers() func() {
 	ctx, cancel := context.WithCancel(b.ctx)
 	var wg sync.WaitGroup
@@ -239,13 +303,14 @@ func (b *boot) startSweepWorkers() func() {
 		job.interval = apiBudgetPacedSweepInterval(job.interval)
 		go func() {
 			defer wg.Done()
+			var skipLog sweepBudgetSkipLog
 			runSweepWorker(ctx, job, firstDelays[i], b.sweepConfig.Load, func(d time.Duration) loopTicker { return realTicker{time.NewTicker(d)} }, time.Now, func(cfg *config.Config, attempt uint64) {
 				gh := b.currentGitHubClient()
 				if gh == nil {
 					return
 				}
 				decision := decideEvalBudgetWork(apiBudgetModeForClient(gh), cfg.Governor.OptionalSweepEveryNCycles, attempt)
-				skipped := sweepBudgetSkipped(job.class, decision)
+				skipped := skipLog.gate(b.logger, job, decision, time.Now())
 				if skipped {
 					gh.RecordAPIBudgetSkippedSteps([]string{job.name})
 				}
@@ -256,6 +321,7 @@ func (b *boot) startSweepWorkers() func() {
 				if skipped {
 					return
 				}
+				skipLog.ran(b.logger, job, started)
 				job.runTagged(ctx, gh, cfg)
 				if b.dashSrv != nil {
 					b.dashSrv.RecordSweepCadence(job.name, started, job.interval(cfg), true, false)

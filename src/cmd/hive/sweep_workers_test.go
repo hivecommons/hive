@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -115,6 +118,59 @@ func TestSweepBudgetClasses(t *testing.T) {
 	}
 	if !sweepBudgetSkipped(sweepOptional, decideEvalBudgetWork(github.APIBudgetNormal, 2, 1)) {
 		t.Fatal("optional cadence gate lost")
+	}
+}
+
+// A sweep the API budget sheds says so once per budget mode, not once per
+// tick, and says so again when it runs.
+func TestSweepBudgetSkipLogOncePerModeAndOnResume(t *testing.T) {
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	job := sweepJob{name: "issue_unpark", class: sweepOptional}
+	var l sweepBudgetSkipLog
+	start := time.Date(2026, 11, 28, 21, 33, 0, 0, time.UTC)
+	skippedLines := func() int { return strings.Count(buf.String(), "governor sweep skipped for the GitHub API budget") }
+	resumedLines := func() int {
+		return strings.Count(buf.String(), "governor sweep resumed after the GitHub API budget skip")
+	}
+
+	for i := 0; i < 2; i++ {
+		if !l.gate(logger, job, decideEvalBudgetWork(github.APIBudgetConserve, 1, uint64(i+1)), start.Add(time.Duration(i)*30*time.Second)) {
+			t.Fatalf("tick %d in conserve: optional sweep not shed", i)
+		}
+	}
+	if got := skippedLines(); got != 1 {
+		t.Fatalf("two shed ticks in one mode wrote %d lines, want 1:\n%s", got, buf.String())
+	}
+	if !strings.Contains(buf.String(), "sweep=issue_unpark") || !strings.Contains(buf.String(), "class=optional") || !strings.Contains(buf.String(), "mode=conserve") {
+		t.Fatalf("skip line must name the sweep, class and mode:\n%s", buf.String())
+	}
+
+	if !l.gate(logger, job, decideEvalBudgetWork(github.APIBudgetCritical, 1, 3), start.Add(9*time.Minute)) {
+		t.Fatal("optional sweep not shed in critical")
+	}
+	if got := skippedLines(); got != 2 || !strings.Contains(buf.String(), "mode=critical") {
+		t.Fatalf("a mode change must write one more line, got %d:\n%s", got, buf.String())
+	}
+
+	normal := decideEvalBudgetWork(github.APIBudgetNormal, 1, 4)
+	if l.gate(logger, job, normal, start.Add(32*time.Minute)) {
+		t.Fatal("optional sweep shed in normal mode")
+	}
+	l.ran(logger, job, start.Add(32*time.Minute))
+	if got := resumedLines(); got != 1 {
+		t.Fatalf("the first run after a shed must write one resumed line, got %d:\n%s", got, buf.String())
+	}
+	if !strings.Contains(buf.String(), "skipped_s=1920") {
+		t.Fatalf("resumed line must say how long the sweep was shed (since the first shed tick):\n%s", buf.String())
+	}
+
+	// Later runs, and ticks the optional cadence skips in normal mode, write
+	// nothing more.
+	l.ran(logger, job, start.Add(33*time.Minute))
+	l.gate(logger, job, decideEvalBudgetWork(github.APIBudgetNormal, 2, 1), start.Add(34*time.Minute))
+	if skippedLines() != 2 || resumedLines() != 1 {
+		t.Fatalf("no further lines expected:\n%s", buf.String())
 	}
 }
 

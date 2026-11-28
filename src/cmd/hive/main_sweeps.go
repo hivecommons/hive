@@ -1723,8 +1723,9 @@ func runIssueUnparkSweepIfDue(ctx context.Context, ghClient *github.Client, cfg,
 		},
 	})
 	if err != nil {
+		// A pass with one failed repository still worked the others: its
+		// summary below still reports what they did.
 		logger.Warn("issue un-park sweep failed", "error", err)
-		return
 	}
 	if result == nil {
 		return

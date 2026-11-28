@@ -1352,6 +1352,8 @@ Spoke GitHub App installations share one core REST bucket across the scan loop a
 
 Mode exits use hysteresis: Hive leaves conserve/critical only after quota rises above the threshold plus 100 calls or after the reset time passes. The effective interval is capped by `governor.eval_interval_max_s` (default `1800`). `/api/status` and `/api/gh-rate-limits` expose `api_budget` with the mode, remaining/limit/reset, mode `since`, `skipped_steps`, `unstick_steps` and `enrichment_steps`; the dashboard shows an API budget pill beside the GitHub rate-limit display.
 
+A sweep worker the budget mode sheds logs `governor sweep skipped for the GitHub API budget` (with `sweep`, `class` and `mode`) once per job per mode, not on every tick, and `governor sweep resumed after the GitHub API budget skip` (with `skipped_s`) when that job next runs.
+
 Both floors are on Settings → Forge App, and the admin MCP operation `github.settings` changes them too; its preview names a lower floor as widening ([admin MCP guide](../admin-mcp.md#registered-operations)). A changed floor applies when the hive rebuilds its GitHub client: a hive running as a GitHub App does that on the save (`reinit: ok` in the answer), and any other hive applies it at the next restart.
 
 **The modes react late; pacing acts early.** These modes start when few calls are left. To spread the hive's calls over the whole window instead, turn on `governor.api_budget_pacing` (off by default): it lengthens the eval and sweep intervals as soon as the current rate would use up the budget before the reset, and never shortens them. See [API budget pacing](runtime-and-quota.md#api-budget-pacing).

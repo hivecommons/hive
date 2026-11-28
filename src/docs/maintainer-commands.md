@@ -7,6 +7,13 @@ minutes. The `/hive help`, `/fixed`, `/reopen`, label-helper, and assignment
 helper commands are GitHub Actions conveniences that answer new comments as
 soon as Actions schedules the workflow.
 
+Each un-park pass reads every open issue again, so an approval label the hive
+could not act on (while the GitHub API budget sheds the sweep, for example) is
+picked up by the next pass, and so is a `/hive` command within its 7-day scan
+window. When one repository's issue list fails, the pass carries on with the
+other repositories and reports the failure; a rate limit, a pacing shed, a
+timeout or a cancelled pass ends it early.
+
 Canonical v5 URL:
 https://github.com/hivecommons/hive/blob/v5/src/docs/maintainer-commands.md
 
