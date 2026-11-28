@@ -219,9 +219,10 @@ type gitCommitTimes struct {
 	cloneDir string
 	logger   *slog.Logger
 
-	mu    sync.Mutex
-	head  string
-	times map[string]time.Time
+	mu     sync.Mutex
+	head   string
+	times  map[string]time.Time
+	warned bool // a history failure was already logged for head
 }
 
 // snapshot returns a per-reindex lookup pinned to the current HEAD. Freshness
@@ -241,6 +242,7 @@ func (c *gitCommitTimes) snapshot() func(string) time.Time {
 	if c.head != head {
 		c.head = head
 		c.times = make(map[string]time.Time)
+		c.warned = false
 	}
 	times := c.times
 	c.mu.Unlock()
@@ -262,8 +264,14 @@ func (c *gitCommitTimes) lookup(times map[string]time.Time, head, path string) t
 		return timestamp
 	}
 	out, err := c.git("--literal-pathspecs", "log", "-1", "--no-show-signature", "--format=%ct", head, "--", filepath.ToSlash(rel))
+	// History is immutable for a pinned HEAD, so failures are cached as
+	// unknown too and logged once per HEAD instead of per file per reindex.
 	if err != nil {
-		c.logger.Warn("git source file history unavailable", "path", path, "error", err)
+		if !c.warned && c.head == head {
+			c.warned = true
+			c.logger.Warn("git source file history unavailable; freshness unknown until HEAD changes", "path", path, "error", err)
+		}
+		times[rel] = time.Time{}
 		return time.Time{}
 	}
 	if strings.TrimSpace(string(out)) == "" {
@@ -272,6 +280,7 @@ func (c *gitCommitTimes) lookup(times map[string]time.Time, head, path string) t
 	}
 	seconds, err := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64)
 	if err != nil {
+		times[rel] = time.Time{}
 		return time.Time{}
 	}
 	timestamp := time.Unix(seconds, 0).UTC()
