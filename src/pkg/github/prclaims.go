@@ -362,8 +362,8 @@ func (c IssueClaim) SettledAt() time.Time {
 
 // SettledStale reports whether a settled claim has held its issue for at
 // least SettledClaimStaleAfter as of now (#8003) — the point at which the
-// contribute queue stops describing the hold as "an open pull request
-// already claims this issue" and starts asking a maintainer to close it.
+// contribute queue stops describing the hold as merged_pr_claim ("waiting for
+// the issue to be closed") and starts asking a maintainer to close it.
 func (c IssueClaim) SettledStale(now time.Time) bool {
 	at := c.SettledAt()
 	return !at.IsZero() && !now.Before(at.Add(SettledClaimStaleAfter))

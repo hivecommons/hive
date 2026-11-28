@@ -300,6 +300,99 @@ func withheldCases() []withheldCase {
 			},
 		},
 		{
+			// A verified no_work_needed verdict citing a PR that merged a day
+			// ago is settled evidence: withheld exactly as before, but the PR
+			// is merged, so the row must not call it open or "existing".
+			name:   "fresh merged-PR verdict claim is not an open PR",
+			reason: contributorAdmissionReasonMergedPRClaim,
+			arrange: func(t *testing.T, hub *ContributeWSHub, s *Server) {
+				mergedAt := time.Now().Add(-26 * time.Hour)
+				s.deps.IssueClaimed = func(repo string, number int) (ghpkg.IssueClaim, bool) {
+					if number == 601 {
+						return ghpkg.IssueClaim{
+							PRNumber: 544,
+							PRURL:    "https://github.com/octo/demo/pull/544",
+							PRAuthor: "mendezr",
+							MergedPR: true, MergedAt: mergedAt,
+							ObservedAt: time.Now(), FirstObservedAt: mergedAt,
+							Source: ghpkg.ClaimSourceVerdict, SourceReporter: "ct-1",
+						}, true
+					}
+					return ghpkg.IssueClaim{}, false
+				}
+			},
+			evidence: func(t *testing.T, item AdmissionWithheldItem) {
+				if item.ClaimURL != "https://github.com/octo/demo/pull/544" {
+					t.Errorf("claim_url = %q, want the merged PR's URL", item.ClaimURL)
+				}
+				if item.ClaimAuthor != "mendezr" {
+					t.Errorf("claim_author = %q, want mendezr", item.ClaimAuthor)
+				}
+				for _, want := range []string{"verdict citing merged PR #544", "1 day ago", "waiting for the issue to be closed", "After 7 days"} {
+					if !strings.Contains(item.Detail, want) {
+						t.Errorf("detail = %q, want it to contain %q", item.Detail, want)
+					}
+				}
+				if lower := strings.ToLower(item.Detail); strings.Contains(lower, "existing pull request") || strings.Contains(lower, "open") {
+					t.Errorf("detail = %q, must not describe a merged PR as open or existing", item.Detail)
+				}
+			},
+		},
+		{
+			// The scan's own merged closing claim, inside the window before
+			// merged_claim_stale: same hold, merged wording.
+			name:   "fresh merged closing claim is not an open PR",
+			reason: contributorAdmissionReasonMergedPRClaim,
+			arrange: func(t *testing.T, hub *ContributeWSHub, s *Server) {
+				mergedAt := time.Now().Add(-2 * time.Hour)
+				s.deps.IssueClaimed = func(repo string, number int) (ghpkg.IssueClaim, bool) {
+					if number == 601 {
+						return ghpkg.IssueClaim{
+							PRNumber: 133,
+							PRURL:    "https://github.com/octo/demo/pull/133",
+							PRAuthor: "hive-bot",
+							Closing:  true, MergedPR: true, MergedAt: mergedAt,
+							ObservedAt: time.Now(), FirstObservedAt: mergedAt,
+						}, true
+					}
+					return ghpkg.IssueClaim{}, false
+				}
+			},
+			evidence: func(t *testing.T, item AdmissionWithheldItem) {
+				if !strings.HasPrefix(item.Detail, "Fixed by merged PR #133 less than a day ago; waiting for the issue to be closed") {
+					t.Errorf("detail = %q, want the merged PR and its age", item.Detail)
+				}
+			},
+		},
+		{
+			// An external author's merged closing PR is not settled: it never
+			// becomes merged_claim_stale, so its row must not promise that a
+			// maintainer will be asked.
+			name:   "merged external claim says merged and promises nothing",
+			reason: contributorAdmissionReasonMergedPRClaim,
+			arrange: func(t *testing.T, hub *ContributeWSHub, s *Server) {
+				mergedAt := time.Now().Add(-(ghpkg.SettledClaimStaleAfter + 24*time.Hour))
+				s.deps.IssueClaimed = func(repo string, number int) (ghpkg.IssueClaim, bool) {
+					if number == 601 {
+						return ghpkg.IssueClaim{
+							PRNumber:       77,
+							PRURL:          "https://github.com/octo/demo/pull/77",
+							PRAuthor:       "contributor",
+							ExternalAuthor: true, Closing: true,
+							MergedPR: true, MergedAt: mergedAt,
+							ObservedAt: time.Now(), FirstObservedAt: mergedAt,
+						}, true
+					}
+					return ghpkg.IssueClaim{}, false
+				}
+			},
+			evidence: func(t *testing.T, item AdmissionWithheldItem) {
+				if !strings.Contains(item.Detail, "merged PR #77") || strings.Contains(item.Detail, "After ") {
+					t.Errorf("detail = %q, want the merged PR and no promise of merged_claim_stale", item.Detail)
+				}
+			},
+		},
+		{
 			// A verdict citing an OPEN PR (one that later closed unmerged
 			// in the case behind this fix) is a weak external claim, not settled evidence. However long it has
 			// covered the issue it is an open-PR claim, never
@@ -668,6 +761,7 @@ func TestWithheld_EveryReasonHasALabel(t *testing.T) {
 		withheldReasonAssignedToOther,
 		contributorAdmissionReasonIssueChurn,
 		contributorAdmissionReasonMergedClaimStale,
+		contributorAdmissionReasonMergedPRClaim,
 		contributorAdmissionReasonIssueClaim,
 		contributorAdmissionReasonOwnerGrace,
 		contributorAdmissionReasonCoveringPRStalled,
@@ -910,6 +1004,41 @@ func TestRepoContributeFiltersAgreeBetweenSelectionAndWithheld(t *testing.T) {
 			}
 			if item.Detail != tc.wantDetail {
 				t.Fatalf("detail = %q, want %q", item.Detail, tc.wantDetail)
+			}
+		})
+	}
+}
+
+// TestMergedPRClaimDetail_NamesTheMergeNotAnOpenPR pins the merged_pr_claim
+// sentence: what fixed the issue, how long ago it merged, that the hold waits
+// for the issue to close, and (for a settled claim only) when a maintainer is
+// asked. It never says "open" or "existing" about a merged PR.
+func TestMergedPRClaimDetail_NamesTheMergeNotAnOpenPR(t *testing.T) {
+	now := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name  string
+		claim ghpkg.IssueClaim
+		want  string
+	}{
+		{"merged PR today", ghpkg.IssueClaim{PRNumber: 133, MergedPR: true, MergedAt: now.Add(-3 * time.Hour)},
+			"Fixed by merged PR #133 less than a day ago; waiting for the issue to be closed. After 7 days a maintainer is asked to close it or say what remains"},
+		{"merged-PR verdict", ghpkg.IssueClaim{PRNumber: 544, MergedPR: true, MergedAt: now.Add(-50 * time.Hour), Source: ghpkg.ClaimSourceVerdict},
+			"Fixed by a verified no_work_needed verdict citing merged PR #544 2 days ago; waiting for the issue to be closed. After 7 days a maintainer is asked to close it or say what remains"},
+		{"commit verdict", ghpkg.IssueClaim{MergedPR: true, MergedAt: now.Add(-25 * time.Hour), Source: ghpkg.ClaimSourceVerdict},
+			"Fixed by a verified no_work_needed verdict 1 day ago; waiting for the issue to be closed. After 7 days a maintainer is asked to close it or say what remains"},
+		{"external merged PR", ghpkg.IssueClaim{PRNumber: 77, ExternalAuthor: true, Closing: true, MergedPR: true, MergedAt: now.Add(-3 * time.Hour)},
+			"Fixed by merged PR #77 less than a day ago; waiting for the issue to be closed"},
+		{"no merge time recorded", ghpkg.IssueClaim{PRNumber: 78, ExternalAuthor: true, MergedPR: true},
+			"Fixed by merged PR #78; waiting for the issue to be closed"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := mergedPRClaimDetail(tc.claim, now)
+			if got != tc.want {
+				t.Fatalf("detail = %q, want %q", got, tc.want)
+			}
+			if strings.ContainsAny(got, "\u2014\u2013@") {
+				t.Fatalf("detail = %q contains an em/en dash or @", got)
 			}
 		})
 	}

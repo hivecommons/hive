@@ -1027,6 +1027,14 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 						"pr_url", decision.claim.PRURL, "pr_author", decision.claim.PRAuthor,
 						"merged", decision.claim.MergedPR,
 						"source", decision.claim.Source, "source_reporter", decision.claim.SourceReporter)
+				case contributorAdmissionReasonMergedPRClaim:
+					// The claiming PR merged: the issue waits to be closed,
+					// it is not "claimed by a PR" that is still open.
+					h.logger.Info("[contribute-ws] skip: merged PR claim, waiting for the issue to be closed",
+						"repo", repo.Full, "number", number,
+						"pr_url", decision.claim.PRURL, "pr_author", decision.claim.PRAuthor,
+						"merged_at", decision.claim.MergedAt,
+						"source", decision.claim.Source, "source_reporter", decision.claim.SourceReporter)
 				case contributorAdmissionReasonOpenPRLinked:
 					// #14799: the forge, not the ledger, says the fix is open.
 					h.logger.Info("[contribute-ws] claim skipped: open PR already linked",
