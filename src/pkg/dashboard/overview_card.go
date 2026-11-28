@@ -1181,13 +1181,6 @@ func (in cardInputs) stageFacts(repoFull string, number int) (cardStageFacts, bo
 // GitHub's merge queue: GitHub merges it, whoever queued it.
 const cardNativeQueuedReason = "In GitHub's merge queue; it merges when its checks pass."
 
-// nativeQueuedReason reports a stage reason that says the PR is in GitHub's
-// native merge queue (native-merge-queued, with or without its position),
-// whoever queued it. The card and the tracker caption both read it.
-func nativeQueuedReason(reason string) bool {
-	return strings.HasPrefix(strings.TrimSpace(reason), stageengineprstage.AutoMergeReasonNativeQueued)
-}
-
 // cardBaseRed reports a stage reason that blames the base branch or a
 // shared CI incident (pkg/stageengine/prstage/reasons.go).
 func cardBaseRed(reason string) bool {

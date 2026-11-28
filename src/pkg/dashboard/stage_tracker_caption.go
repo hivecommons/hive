@@ -944,7 +944,7 @@ func stageTrackerCaption(stage stagelabels.Stage, reason, author string, kind st
 	case stagelabels.MergeQueue:
 		if nativeQueuedReason(reason) {
 			// GitHub's own merge queue holds it, whoever queued it: the card
-			// says the same (cardNativeQueuedReason).
+			// says the same.
 			return stageTrackerNativeQueuedCaption, stageTrackerNativeQueuedActor
 		}
 		return joinClause("In the merge queue; soak complete, waiting for tide or the merge window", clause), "tide"
