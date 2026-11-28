@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -351,6 +352,9 @@ func (c *Client) SweepIssueUnparkCommands(ctx context.Context, opts IssueUnparkS
 	// since the last pass are reused (issue_unpark_read_cache.go).
 	ctx = withUnparkReadScope(ctx, &c.unparkReads, now)
 
+	// listErrs collects the repositories whose open-issue list failed; the
+	// pass goes on without them and reports them all at the end.
+	var listErrs []error
 	for _, repo := range c.getRepos() {
 		if result.actions() >= maxActions {
 			break
@@ -377,7 +381,18 @@ func (c *Client) SweepIssueUnparkCommands(ctx context.Context, opts IssueUnparkS
 		}
 		issues, err := c.listOpenIssuesForTaskListSweep(ctx, owner, repoName)
 		if err != nil {
-			return result, err
+			// One repository whose list fails must not hold up label
+			// approvals and replies in the repositories after it. A pacing
+			// shed, a rate limit or a cancelled pass would fail the same
+			// way for every later repository, so those end the pass.
+			listErrs = append(listErrs, err)
+			if unparkListingErrorEndsPass(ctx, err) {
+				return result, errors.Join(listErrs...)
+			}
+			if c.logger != nil {
+				c.logger.Warn("unpark sweep: listing open issues failed, continuing with the next repository", "repo", repo, "error", err)
+			}
+			continue
 		}
 		listed := make(map[int]bool, len(issues))
 		for _, issue := range issues {
@@ -534,7 +549,29 @@ func (c *Client) SweepIssueUnparkCommands(ctx context.Context, opts IssueUnparkS
 			c.logger.Warn("unpark sweep: attention queue pass incomplete", "repo", repo, "error", err)
 		}
 	}
-	return result, nil
+	return result, errors.Join(listErrs...)
+}
+
+// unparkListingErrorEndsPass reports whether a failed open-issue list means
+// every later repository's list would fail too: the pass was cancelled or
+// ran out of time, the pacer shed the request, or GitHub refused it on a
+// rate limit. Any other failure is the repository's own. go-github types a
+// rate limit only for a 403, so a 429, and a 403 the pacer recognised as a
+// rate limit (it marks the response with pacingLimitHeader), count too, as
+// classifyAttributedPRBackfillErr does.
+func unparkListingErrorEndsPass(ctx context.Context, err error) bool {
+	if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	if errors.Is(err, ErrPacingShed) || strings.Contains(err.Error(), pacingErrPrefix) || isRateLimitErr(err) {
+		return true
+	}
+	var ghErr *gh.ErrorResponse
+	if errors.As(err, &ghErr) && ghErr.Response != nil &&
+		(ghErr.Response.StatusCode == http.StatusTooManyRequests || ghErr.Response.Header.Get(pacingLimitHeader) != "") {
+		return true
+	}
+	return false
 }
 
 // resolveLabelApproval picks the label-approval resolver: the sweep option

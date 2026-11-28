@@ -7,7 +7,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+
+	gh "github.com/google/go-github/v72/github"
 
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -94,6 +97,82 @@ func TestSweepIssueUnparkCommandsListIssuesError(t *testing.T) {
 
 	if _, err := c.SweepIssueUnparkCommands(context.Background(), IssueUnparkSweepOptions{}); err == nil {
 		t.Fatal("expected listing error to surface")
+	}
+}
+
+// One repository whose open-issue list fails must not hold up label
+// approval in the repositories configured after it, and the pass still
+// reports the failure so the scheduler logs it.
+func TestSweepIssueUnparkCommandsRepoListingErrorDoesNotStopLaterRepos(t *testing.T) {
+	issue := laIssue(39, "triage/accepted", "bug")
+	inner, rec := newUnparkServer(t, "org", "repo", []unparkWireIssue{issue}, map[string]string{laWriter: "write", laOrgOnly: "read"})
+	rec.roles = map[string]string{laWriter: "write", laOrgOnly: "read"}
+	rec.orgMembers = map[string]bool{laOrgOnly: true}
+	rec.timelines = map[int][]unparkWireTimelineEvent{39: {labeledAt(1, laWriter, "triage/accepted", laBase)}}
+	var brokenReads atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/repos/org/broken/") {
+			brokenReads.Add(1)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		inner.Config.Handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	c := newTestClient(t, server, "org", []string{"broken", "repo"})
+	c.SetAppBotLogin(laHive)
+
+	result, err := c.SweepIssueUnparkCommands(context.Background(), IssueUnparkSweepOptions{
+		LabelDriven:   func(string) bool { return true },
+		LabelApproval: laPolicyFn(laPolicy(), true),
+	})
+	if err == nil || !strings.Contains(err.Error(), "org/broken") {
+		t.Fatalf("the failed listing must still be reported, got %v", err)
+	}
+	if brokenReads.Load() == 0 {
+		t.Fatal("the failing repository was never listed; the test does not exercise the failure")
+	}
+	if result == nil || len(result.LabelApproved) != 1 || result.LabelApproved[0].Number != 39 {
+		t.Fatalf("the later repository's acceptance must still be approved, got %+v", result)
+	}
+	rec.mu.Lock()
+	added := append([]string(nil), rec.added[39]...)
+	rec.mu.Unlock()
+	if len(added) != 1 || added[0] != HumanAckLabel {
+		t.Fatalf("expected %s added on the later repository, got %v", HumanAckLabel, added)
+	}
+}
+
+// A pacing shed, a rate limit or a cancelled pass would fail every later
+// repository the same way, so only those end the pass early.
+func TestUnparkListingErrorEndsPass(t *testing.T) {
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	// go-github formats these errors from their response, and %w below
+	// formats the wrapped error, so each carries a request.
+	refused := &http.Response{StatusCode: http.StatusForbidden, Request: httptest.NewRequest(http.MethodGet, "https://api.github.com/repos/org/a/issues", nil)}
+	cases := []struct {
+		name string
+		ctx  context.Context
+		err  error
+		want bool
+	}{
+		{"repository error", context.Background(), fmt.Errorf("listing open issues for org/a: %w", fmt.Errorf("500 Internal Server Error")), false},
+		{"pacing shed", context.Background(), fmt.Errorf("listing open issues for org/a: %w", ErrPacingShed), true},
+		{"primary rate limit", context.Background(), fmt.Errorf("listing open issues for org/a: %w", &gh.RateLimitError{Response: refused, Message: "API rate limit exceeded"}), true},
+		{"secondary rate limit", context.Background(), fmt.Errorf("listing open issues for org/a: %w", &gh.AbuseRateLimitError{Response: refused, Message: "secondary rate limit"}), true},
+		{"too many requests", context.Background(), fmt.Errorf("listing open issues for org/a: %w", &gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusTooManyRequests, Request: refused.Request}, Message: "secondary rate limit"}), true},
+		{"a 403 the pacer marked as a rate limit", context.Background(), fmt.Errorf("listing open issues for org/a: %w", &gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusForbidden, Header: http.Header{pacingLimitHeader: []string{"secondary"}}, Request: refused.Request}, Message: "You have exceeded a secondary rate limit"}), true},
+		{"a plain 403", context.Background(), fmt.Errorf("listing open issues for org/a: %w", &gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusForbidden, Request: refused.Request}, Message: "Resource not accessible by integration"}), false},
+		{"deadline", context.Background(), fmt.Errorf("listing open issues for org/a: %w", context.DeadlineExceeded), true},
+		{"cancelled pass", cancelled, fmt.Errorf("listing open issues for org/a: %w", fmt.Errorf("connection reset")), true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := unparkListingErrorEndsPass(tc.ctx, tc.err); got != tc.want {
+				t.Fatalf("unparkListingErrorEndsPass = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 
