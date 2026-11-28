@@ -791,6 +791,12 @@ type mergeGates struct {
 	// queue (hiveMergeQueueBases). Hive merges over REST and cannot
 	// enqueue, so no sweep will merge the PR.
 	mergeQueueRequired bool
+	// humanMergeRule is the live auto_merge.human_merge_title_prefixes /
+	// human_merge_labels rule (humanMergeRuleFor). Every Hive merge lane
+	// refuses a PR it matches with human-merge-required, so the classifier
+	// applies it too (humanMergeRuleReason). The zero value is the default
+	// rule, and the human-merge-path label counts whatever the rule lists.
+	humanMergeRule prstage.HumanMergeRule
 }
 
 // classifyMergeEligibility is THE merge-eligibility rule: the one place that
@@ -1016,6 +1022,23 @@ func classifyMergeEligibility(pr github.PullRequest, held bool, fullRepo string,
 	case pr.Mergeable == github.MergeableUnknown:
 		reason += " — mergeability not yet fetched; the sweep re-checks it at merge time"
 	}
+	if humanReason := humanMergeRuleReason(g.humanMergeRule, pr.Title, pr.Labels); humanReason != "" {
+		// Every per-PR gate passed, but the PR wears a human-merge label
+		// (needs-owner-merge, which the human-merge-path rule adds) or a
+		// breaking-change title, and every Hive merge lane skips it with
+		// human-merge-required on every pass. The relay's lane gate lets a
+		// trusted bot's and the App's own PRs through without asking that
+		// rule, so without this a trusted bot's PR at stage 090 read
+		// "eligible: the sweep would merge this now" and the dashboard
+		// filed it under "Will merge on its own". Like the merge-queue
+		// case below it leaves the eligible bucket: nothing that reads
+		// merge-eligible.json may land it either.
+		return mergeBucketSkip, github.MergeVerdict{
+			State:     github.MergeVerdictOutstanding,
+			Reason:    humanReason,
+			HandMerge: true,
+		}, ""
+	}
 	if g.repoAutoMergeOff {
 		// Every per-PR gate passed, but every merge sweep skips this repo.
 		// The PR stays in the eligible bucket — merge-eligible.json is the
@@ -1110,6 +1133,37 @@ func mergeQueueRequiredReason(base string) string {
 	}
 	return "merge-queue-required: " + branch + " only accepts merges through GitHub's merge queue, and Hive merges over REST and cannot enqueue — a person merges it through the merge queue, or the queue rule is removed"
 }
+
+// humanMergeRuleReason is the verdict reason for a PR the human-merge rule
+// keeps for a person (the lanes' human-merge-required skip), or "" when the
+// rule lets it through. rule's title prefixes and labels apply as every lane
+// applies them (prstage.HumanMergeRule.RequiresHumanMerge, nil lists meaning
+// the defaults), and the human-merge-path label counts even when an operator's
+// human_merge_labels leaves it out, as in the serialized lane
+// (mergelane.HumanMergeWithRule): the path rule puts it on and refuses the PR
+// again on every pass. Where an operator dropped that label from
+// human_merge_labels, the Engine lanes go by the file check alone, so a hand-
+// set label on a PR touching no listed path may still be merged by a sweep
+// while this reads as a hand merge: the safe direction. Only a title match is called a breaking change; a label
+// is named as a label (prstage.HumanMergeLabelOnly).
+func humanMergeRuleReason(rule prstage.HumanMergeRule, title string, labels []string) string {
+	ok, sub := rule.RequiresHumanMerge(title, labels)
+	if ok && sub == "title" {
+		return humanMergeRequiredBreakingReason
+	}
+	label, isLabel := strings.CutPrefix(sub, "label:")
+	if !ok || !isLabel || label == "" {
+		if !hasLabel(labels, github.HumanMergePathLabel) {
+			return ""
+		}
+		label = github.HumanMergePathLabel
+	}
+	return prstage.AutoMergeReasonHumanMergeRequired + ": the " + label + " label keeps this PR for a person; no Hive lane merges it, so a person merges it"
+}
+
+// humanMergeRequiredBreakingReason is humanMergeRuleReason's reason for a PR
+// whose title opens with a breaking-change prefix.
+const humanMergeRequiredBreakingReason = prstage.AutoMergeReasonHumanMergeRequired + ": the title marks a breaking change; no Hive lane merges it, so a person merges it"
 
 // needsDecisionParkLabel returns the needs-decision parking stage label a PR
 // carries (PR stage 085 or the issue-side 045 spelling), lower-cased, or "".
@@ -1604,6 +1658,7 @@ func writeMergeEligible(actionable *github.ActionableResult, hold github.HoldRes
 		reviewArtifact:        reviewArtifact,
 		reviewLoaded:          reviewLoaded,
 		requiredChecks:        requiredChecks,
+		humanMergeRule:        humanMergeRuleFor(cfg),
 	}
 	seen := make(map[string]bool, len(candidates))
 	openPRs := make(map[string]bool, len(candidates))

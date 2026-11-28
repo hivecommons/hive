@@ -54,8 +54,12 @@ type MergeVerdict struct {
 	// a PR that passes every per-PR gate in a repo whose auto-merge is on
 	// but whose merge relay the contributor lane refuses for a reason no Hive
 	// lane will clear (a trust or admission reason, or the lane switched off
-	// or scoped to other repos): no Hive lane merges it either. It changes no
-	// merge bucket; only the dashboard reads it.
+	// or scoped to other repos): no Hive lane merges it either. And it marks
+	// a PR the base only merges through GitHub's merge queue, or one the
+	// human-merge rule keeps for a person (a human-merge label, the
+	// human-merge-path label, or a breaking-change title); those two also
+	// leave the eligible bucket, so merge-eligible.json does not list them.
+	// Only the dashboard reads the flag itself.
 	HandMerge bool `json:"hand_merge,omitempty"`
 	// ReviewChangesRequested marks a verdict for a PR whose current head the
 	// hive's review returned for changes (a changes_requested verdict that

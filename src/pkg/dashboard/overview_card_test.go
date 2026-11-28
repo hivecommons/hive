@@ -454,6 +454,47 @@ func TestDecidePRCardTrustRefusalIsMergeByHand(t *testing.T) {
 	}
 }
 
+// A trusted bot's green stage 090 PR wearing the human-merge-path label, in
+// an auto-merge-on repo: every Hive merge lane skips it with
+// human-merge-required, and the merge classifier now writes that as an
+// outstanding hand merge. A merge lane takes the bot as an author, so only
+// the verdict's HandMerge makes it your turn; the card places it in Merge by
+// hand. The eligible verdict the classifier wrote before put it in Will
+// merge on its own.
+func TestDecidePRCardTrustedBotHumanMergeIsMergeByHand(t *testing.T) {
+	pr := cardPR(2, "dep-bot[bot]", "stage/090-ready-for-human-merge", github.HumanMergePathLabel)
+	pr.Mergeable, pr.MergeableState, pr.CIStatus = github.MergeableYes, "clean", "success"
+	handMerge := &github.MergeVerdict{
+		State:     github.MergeVerdictOutstanding,
+		Reason:    "human-merge-required: the needs-owner-merge label keeps this PR for a person; no Hive lane merges it, so a person merges it",
+		HandMerge: true,
+	}
+	oldEligible := &github.MergeVerdict{State: github.MergeVerdictEligible, Reason: "the sweep would merge this now"}
+	env := ownershipEnv11565(6)
+	env.now = cardTestNow
+	env.mergeLaneTakesAuthor = func(string, string) bool { return true }
+	cfg := config.DashboardIssueBandsConfig{}
+
+	old := decidePROwnershipGated(pr, oldEligible, false, cfg, env)
+	checkOwnership11565(t, old, notYours11565)
+	if got := decidePRCard(cardPRRow{repoFull: cardTestRepo, pr: pr, verdict: oldEligible, ownership: &old}, cardTestInputs(nil)); got.Key != cardBandWillMerge {
+		t.Fatalf("old eligible verdict: card band %+v, want will-merge (the test must tell the two verdicts apart)", got)
+	}
+
+	o := decidePROwnershipGated(pr, handMerge, false, cfg, env)
+	checkOwnership11565(t, o, handMerge12378)
+	if !strings.Contains(o.Reason, "human-merge-required") {
+		t.Errorf("ownership reason %q does not name the human-merge rule", o.Reason)
+	}
+	got := decidePRCard(cardPRRow{repoFull: cardTestRepo, pr: pr, verdict: handMerge, ownership: &o}, cardTestInputs(nil))
+	if got.Key != cardBandHandMerge || got.ReasonCode != "ownership:"+OwnershipReasonHandMerge || got.Group != cardGroupYourTurn {
+		t.Fatalf("card band %+v, want Merge by hand from hand_merge_required", got)
+	}
+	if eligible, _, inReview := prBandFlags(pr, handMerge, labelSet(pr.Labels), github.AutoMergeQueuedLabel, nil); eligible || inReview {
+		t.Errorf("prBandFlags eligible=%v inReview=%v for the hand-merge verdict, want neither", eligible, inReview)
+	}
+}
+
 func TestDecidePRCardStageRecordFacts(t *testing.T) {
 	baseRed := cardStageStash(1, cardStageFacts{Stage: stagelabels.ReviewPending, Reason: "base-branch-red:main", EnteredAt: cardTestNow.Add(-time.Hour)})
 	if got := decidePRCard(cardPRRow{repoFull: cardTestRepo, pr: cardPR(1, "alice", "stage/050-review-pending")}, cardTestInputs(baseRed)); got.Key != cardBandTurnOther || got.ReasonCode != "stage:050:base_red" {

@@ -218,8 +218,11 @@ default `auto_merge.human_merge_labels` label:
   refuse the PR on its changed files at every head, label or not; the label
   also makes every lane skip the PR early, makes the serialized lane's front
   leave (as a hold does, rather than wait for the front timeout), and routes
-  it to `090-ready-for-human-merge` under the human-merge-path rule. The label name
-  is fixed: an operator who drops it from `auto_merge.human_merge_labels` only
+  it to `090-ready-for-human-merge` under the human-merge-path rule. The merge
+  classifier applies the same label and title rule, so the PR's dashboard merge
+  verdict is a hand merge (`hand_merge_required`, the Overview card's Merge by
+  hand) and it stays out of `merge-eligible.json`, a trusted bot's PR included.
+  The label name is fixed: an operator who drops it from `auto_merge.human_merge_labels` only
   loses that early skip (the lanes then reach the file check on every pass).
 - **Agents keep working on it.** The PR stays in the actionable list: CI
   repair and `FIX-BEFORE-NEW` pick it up when it is red, the base refreshes
