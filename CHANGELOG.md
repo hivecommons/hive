@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-28 (v5.386.8)
+
+### Fixed
+
+- On a Forgejo-only hive, the kick text now tells a reviewer to record its verdict with `hive-review --record-verdict` after posting the review as a comment, and says every other `hive-review` form is not served, so a reviewer no longer runs a review step the forge relay rejects (#20291).
+
 ## 2026-11-28 (v5.386.7)
 
 ### Fixed
