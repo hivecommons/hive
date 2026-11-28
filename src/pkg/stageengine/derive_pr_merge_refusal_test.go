@@ -1,8 +1,10 @@
 package stageengine
 
 import (
+	"strings"
 	"testing"
 
+	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -58,5 +60,50 @@ func TestClassifyStagePermanentMergeRefusals(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A merge GitHub refused for a person's step parks at 085 although a check
+// is red on the head: the lane sent the merge, so its own CI gate had passed
+// and it merges past that check (stagelabels.Evidence.MergeRefused). The
+// engine routes the evidence the stage pass recorded, so it lands on the
+// same stage and reason the pass wrote. Without the refusal the same
+// evidence is red CI.
+func TestDerivePRMergeRefusedKeepsDecisionOverRedCheck(t *testing.T) {
+	const head = "abc1234def"
+	const cause = "GitHub refused the merge: branch protection requires an approving review"
+	facts := func(reason string, refused bool) Facts {
+		return Facts{
+			Ref:  Ref{Owner: "o", Repo: "r", Number: 7, Kind: stagelabels.PRItem},
+			Open: true,
+			PR: &PRFacts{
+				HeadSHA: head,
+				Review:  ReviewFacts{State: stagelabels.VerdictApproved, Verdict: "approve", VerdictKnown: true},
+				Lanes:   []LaneFact{{Lane: stageLaneSelf, Reason: reason, RedChecks: []string{"e2e"}, RedChecksHead: head}},
+				Pass: &PRPassFacts{Route: &stagelabels.Evidence{
+					Head:         head,
+					Verdict:      stagelabels.VerdictApproved,
+					SelfAuthored: true,
+					Cause:        stagelabels.CauseDecision,
+					CauseReason:  cause,
+					LaneReason:   reason,
+					Checks:       stagelabels.CheckSummary{Total: 3, Green: 2, Red: []string{"e2e"}, Known: true},
+					MergeRefused: refused,
+				}},
+			},
+		}
+	}
+	for _, reason := range []string{autoMergeReasonMergeRefusedReview, autoMergeReasonMergeRefusedMethod, prstage.AutoMergeReasonUnresolvedReviewThreads} {
+		got := DerivePR(facts(reason, true))
+		if got.Abstain || got.Stage != stagelabels.NeedsDecision || got.Reason != reason || got.Human == nil || got.Human.Stage != stagelabels.NeedsDecision {
+			t.Fatalf("%s: derived %+v, want 085 under the lane's reason with its route", reason, got)
+		}
+		if !strings.Contains(got.Human.Summary, "2/3 checks green, red: e2e") {
+			t.Fatalf("%s: route summary = %q, want the red check named", reason, got.Human.Summary)
+		}
+		red := DerivePR(facts(reason, false))
+		if red.Stage != stagelabels.Fixing || red.Reason != "check-failing:e2e" {
+			t.Fatalf("%s without a refused merge: derived %+v, want 070 check-failing:e2e", reason, red)
+		}
 	}
 }
