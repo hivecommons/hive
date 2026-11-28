@@ -175,3 +175,36 @@ func TestAdmissionSkipLoggedOnce(t *testing.T) {
 		t.Fatalf("withholding again after admission should log: got %d skips, want 3", got)
 	}
 }
+
+// TestAdmissionSkipLog_MergedClaimSaysMerged: a claim whose PR merged is
+// logged as waiting for the issue to close, not as "already claimed by a
+// PR", and like every refusal it is logged once per episode.
+func TestAdmissionSkipLog_MergedClaimSaysMerged(t *testing.T) {
+	hub, s := covK2Hub(t)
+	claimedIssueStatus(s)
+	var buf bytes.Buffer
+	hub.logger = slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	claim := ghpkg.IssueClaim{
+		PRNumber: 401, PRRepo: "octo/demo", PRURL: "https://github.com/octo/demo/pull/401",
+		PRAuthor: "hive-bot", Closing: true, MergedPR: true,
+		MergedAt: time.Now().Add(-2 * time.Hour), ObservedAt: time.Now(),
+	}
+	s.deps.IssueClaimed = func(repo string, number int) (ghpkg.IssueClaim, bool) {
+		if number == 353 {
+			return claim, true
+		}
+		return ghpkg.IssueClaim{}, false
+	}
+	if msg := hub.selectTask(claimedIssueConn()); msg == nil || msg.Number != 360 {
+		t.Fatalf("selectTask = %+v, want #360 while #353 is held", msg)
+	}
+	hub.selectTask(claimedIssueConn())
+	hub.selectTask(claimedIssueConn())
+	out := buf.String()
+	if got := strings.Count(out, "skip: merged PR claim, waiting for the issue to be closed"); got != 1 {
+		t.Fatalf("three passes logged the merged-claim skip %d times, want 1; log:\n%s", got, out)
+	}
+	if strings.Contains(out, "skip: issue already claimed by a PR") {
+		t.Fatalf("a merged claim was logged as an open PR claim; log:\n%s", out)
+	}
+}

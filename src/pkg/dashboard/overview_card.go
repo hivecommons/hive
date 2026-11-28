@@ -846,6 +846,14 @@ func cardIssueVerdictBand(row cardIssueRow, v cardVerdict, in cardInputs) Overvi
 		return cardBand(cardBandWorking, code, "Someone is already on it.")
 	case contributorAdmissionReasonOpenPRClaim, contributorAdmissionReasonOpenPRLinked:
 		return cardBand(cardBandCoveredByPR, code, "An open PR"+cardClaimPRRef(item)+" already covers it; follow the PR.")
+	case contributorAdmissionReasonMergedPRClaim:
+		// The claiming PR merged; the issue waits to be closed. Same band as
+		// before (the hold is unchanged), but the PR is not open. A verdict
+		// citing a default-branch commit has no PR to name.
+		if ref := cardClaimPRRef(item); ref != "" {
+			return cardBand(cardBandCoveredByPR, code, "PR"+ref+" merged and is recorded as fixing it; the issue waits to be closed.")
+		}
+		return cardBand(cardBandCoveredByPR, code, "A merged fix is recorded for it; the issue waits to be closed.")
 	case contributorAdmissionReasonCoveringPRStalled:
 		return cardBand(cardBandCoveredByPR, code, "PR"+cardClaimPRRef(item)+" stalled; its own row asks you to close it or take it over.")
 	case contributorAdmissionReasonMergedClaimStale:

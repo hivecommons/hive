@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-28 (v6.67.8)
+
+### Fixed
+
+- The issue un-park sweep, which also acts on approval labels such as `triage/accepted` on label-driven repositories, no longer stops at the first repository whose open-issue list fails. It logs a warning naming that repository, carries on with the rest, and still reports the failure at the end, so one repository that cannot be listed no longer holds up approvals and `/hive` replies everywhere else. A pacing shed, a rate limit or a cancelled pass still ends the pass early, because every later repository would fail the same way. Sweep workers that the GitHub API budget sheds now say so: `governor sweep skipped for the GitHub API budget` (with `sweep`, `class` and `mode`) once per job per budget mode rather than on every tick, and `governor sweep resumed after the GitHub API budget skip` (with `skipped_s`) when the job next runs. Before this a shed sweep left no line in the log, so a sweep that stood still for half an hour looked the same as one that ran and found nothing.
+
 ## 2026-11-28 (v6.67.7)
 
 ### Fixed

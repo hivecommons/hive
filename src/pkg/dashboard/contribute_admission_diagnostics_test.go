@@ -358,6 +358,34 @@ func TestAdmissionDiagnostics_OpenPRClaimIsNotAConvergenceDiagnostic(t *testing.
 	}
 }
 
+// TestAdmissionDiagnostics_MergedPRClaimIsNotAConvergenceDiagnostic: a claim
+// whose PR merged is the same claim gate as open_pr_claim (it used to report
+// that reason), so it stays off the convergence surface exactly as before.
+// isConvergenceWithheldReason matches convergence reasons by exclusion, so a
+// claim reason missing from its list would leak in here.
+func TestAdmissionDiagnostics_MergedPRClaimIsNotAConvergenceDiagnostic(t *testing.T) {
+	store := depTestStore(t)
+	hub, s := depTestHub(t, map[string]*beads.Store{"scanner": store})
+	diagShadow(t, s)
+	s.deps.IssueClaimed = func(repo string, number int) (ghpkg.IssueClaim, bool) {
+		if number == 601 {
+			return ghpkg.IssueClaim{PRNumber: 999, MergedPR: true, Source: ghpkg.ClaimSourceVerdict}, true
+		}
+		return ghpkg.IssueClaim{}, false
+	}
+
+	snap := hub.admissionQueueSnapshot(readyQueueDefaultLimit, withheldConvergence)
+	if got := queueNumbers(snap.queue); len(got) != 1 || got[0] != 700 {
+		t.Fatalf("queue %v, want [700]", got)
+	}
+	if len(snap.withheld) != 0 {
+		t.Fatalf("merged-PR-claim refusal leaked into convergence withheld: %v", snap.withheld)
+	}
+	if isConvergenceWithheldReason(contributorAdmissionReasonMergedPRClaim) {
+		t.Fatal("merged_pr_claim must not be a convergence reason")
+	}
+}
+
 // TestWithheldItemFromDecision_DegradedObservation pins the mapping for a
 // degraded observer: Ready=Unknown with the degraded reason, never admitted,
 // and no condition the evaluator did not compute.
