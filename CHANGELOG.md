@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-28 (v6.67.7)
+
+### Fixed
+
+- On repositories opted in to `auto_merge.native_merge_queue` (with App authentication), a contributor's pull request that a maintainer approved and put into GitHub's merge queue by hand no longer sits at `stage/090-ready-for-human-merge`, and the Overview card no longer lists it as "No rule matched (hive bug)" with `unexplained:stage_090_not_your_turn`. GitHub stops computing mergeability while a PR is queued, so the contributor lane stopped at `mergeable-unknown` on every pass and the stage never moved, while the merge classifier no longer marked it a hand merge. The lane now reads the queue entry when mergeability is unknown and reports `native-merge-queued: already queued (position N, STATE)` when the entry is for the head it read. The PR moves to `stage/100-merge-queue`, the card shows it under Will merge on its own as "In GitHub's merge queue; it merges when its checks pass." (`stage:100:native_queue`), and the Activity Monitor names GitHub's merge queue, not tide, for every PR in that queue. When the entry leaves the queue the PR goes back to 090 as a hand-back: no regressed mark and no regression note. The read never queues, withdraws, updates or approves anything, is skipped for a base the cached probe says has no queue and on the observe-only pass of an auto-merge-off repository, and leaves the merge train's verdict on the head as it was. Repositories not opted in, and person-queued PRs that reach 090 through a breaking-change title, a human-merge label or a human-merge path, still read 090 while queued (see the native merge queue docs).
+
 ## 2026-11-28 (v6.67.6)
 
 ### Fixed
