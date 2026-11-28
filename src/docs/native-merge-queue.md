@@ -380,6 +380,9 @@ otherwise Hive reports `native-merge-queue-method` rather than enqueueing.
 Like a direct merge GitHub refuses because the merge method is disabled, the
 PR parks at `stage/085-needs-decision` for a person, with the `merge-method`
 explanation: change the queue's merge method to `MERGE`, or merge it by hand.
+Hive reads the queue's method only after its own CI gate passed, so a check
+still red on the commit does not move the PR off that stage, as for the
+review refusal below; the comment's head line names it.
 The refusal is remembered for 30 minutes per head, so the queue's method is
 not re-read every sweep; a new head or the recheck window reads it again.
 Read and enqueue failures (`native-merge-queue-read`, `-enqueue`) stay at
@@ -443,6 +446,29 @@ commit, or a change in the PR's `mergeable_state`, also tries again at once.
 Without any of those, Hive tries once more after 30 minutes, the same window
 as on a direct merge, which picks up a changed rule or a newly granted
 bypass.
+
+A check that is red on the commit does not move the PR off that stage. Hive
+sends the enqueue only after its own CI gate passed, and that gate reads the
+base's required checks, so a check still red is one the queue does not wait
+for: Hive enqueues past it as soon as the approval is there. The PR stays at
+`stage/085-needs-decision` with the request for the approval, and the
+comment's head line still names the red check (`2/3 checks green, red: e2e`).
+Before, such a PR was labelled `stage/070-fixing` under
+`check-failing:<check>`, as if that check held the merge, and the approval
+was never asked for. On another bot's PR nothing was fixing the check
+either, since Hive pushes nothing to it. On Hive's own PR the agent that
+opened it is still asked to repair a red check: that request reads the
+PR's checks, not its stage.
+
+One limit: the gate is only as exact as the required set it read. Where Hive
+could not read the base's required checks, or gated on the configured
+`auto_merge.required_checks` list in their place, a check the base requires
+may still be red when Hive enqueues. GitHub then refuses the enqueue for that
+check, and while `reviewDecision` reads `REVIEW_REQUIRED` or
+`CHANGES_REQUESTED` the refusal is still named
+`merge-refused:review-required`: Hive names any `UNPROCESSABLE` refusal that
+way while a review is outstanding. The red check is named in the comment's
+head line, and GitHub keeps refusing the enqueue for it after the approval.
 
 This naming depends on GitHub reporting a review decision for the PR. A
 refusal in the words GitHub uses on a direct merge ("At least 1 approving

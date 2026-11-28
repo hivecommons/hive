@@ -32,6 +32,11 @@ func TestClassifyStageSharedCIIncidentKeepsRedOutOfRepairStages(t *testing.T) {
 		{name: "self-authored red", obs: stageObservation{Lane: stageLaneSelf, HeadSHA: "sha", Reason: "status-failure", SharedCIIncident: 4242}, want: stagelabels.ReviewPending, reason: incident},
 		{name: "red optional while soaking", obs: stageObservation{Lane: stageLaneContributor, HeadSHA: "sha", Reason: contributorLaneReasonSoaking + "(1h)", Detail: redOptional, SharedCIIncident: 4242}, want: stagelabels.Reviewed, reason: incident},
 		{name: "lane error with red optional", obs: stageObservation{Lane: stageLaneContributor, HeadSHA: "sha", Reason: "review-state-check", Err: true, Detail: redOptional, SharedCIIncident: 4242}, want: stagelabels.Reviewed, reason: incident},
+		// Guards existing behaviour (it passed before Evidence.MergeRefused):
+		// the self-authored lane (a trusted bot's PRs too) gates on required
+		// checks alone and enqueues past the red optional check, so the
+		// stage still names the incident, never a repair stage.
+		{name: "existing: self lane queued with red optional", obs: stageObservation{Lane: stageLaneSelf, HeadSHA: "sha", Reason: nativeQueueReason, Detail: redOptional, SharedCIIncident: 4242}, want: stagelabels.Reviewed, reason: incident},
 		{name: "pending CI is unchanged", obs: stageObservation{Lane: stageLaneContributor, HeadSHA: "sha", Reason: "required-check-pending:build", SharedCIIncident: 4242}, want: stagelabels.ReviewPending},
 		{name: "conflicting stays author-facing", obs: stageObservation{Lane: stageLaneContributor, HeadSHA: "sha", Reason: "conflicting", SharedCIIncident: 4242}, want: stagelabels.NeedsAuthor},
 		{name: "changes requested stays author-facing", obs: stageObservation{Lane: stageLaneContributor, HeadSHA: "sha", Reason: "required-check-failing:build", Detail: reject, SharedCIIncident: 4242}, want: stagelabels.NeedsAuthor, reason: "reviewer-verdict:changes_requested"},

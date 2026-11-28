@@ -602,6 +602,12 @@ func (c *Engine) humanEvidence(ctx context.Context, tracker *StageTracker, key s
 		// Link the repository's merge-group runs.
 		e.CauseReason = nativeQueueRejectedRepeatedlyCause(obs.Owner + "/" + obs.Repo)
 	}
+	// The merge or enqueue was refused at the lane's merge step, for a
+	// person's step (mergeRefusalAsksPerson). The lane's CI gate passed on
+	// this head first, so a red check in the digest is one the lane merges
+	// past: it stays in the digest the 085 comment prints and does not send
+	// the PR to a repair stage.
+	e.MergeRefused = mergeRefusalAsksPerson(obs.Reason)
 	if obs.Reason == autoMergeReasonMergeRefusedReview {
 		// GitHub wants an approving review, and someone's change request
 		// still stands: the ask is that reviewer's re-review, not an
