@@ -380,7 +380,7 @@ func TestWorkSourceSeamNamesForgeToolsOnForgejoOnlyHive(t *testing.T) {
 	for _, want := range []string{"hive-clone --repo <owner/repo> [--pr <N>]", "hive-push-branch", "no Forgejo equivalent", "hive-gh pr view <N> --repo <owner/repo>", "hive-gh pr checks <N>", "overrides your role policy below",
 		"hive-gh pr reviews <N> --repo <owner/repo>", "hive-gh pr comments <N>", "hive-gh issue comments <N>", "hive-gh run view <run-id> --log",
 		"hive-open-issue comment <N> --repo <owner/repo> --body-file <path>",
-		"`hive-review <N> --repo <owner/repo> --record-verdict`, which writes nothing to the forge", "every other `hive-review` form (approve, request changes, comment, thread replies) is not served",
+		"`hive-review <N> --repo <owner/repo> --record-verdict --verdict-file <path>`, which writes nothing to the forge", "every other `hive-review` form (approve, request changes, comment, thread replies) is not served",
 		"`gh`, `gh api`, a `hive-review` form other than `--record-verdict` or any `hive-gh` verb"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("Forgejo-only kick lacks %q:\n%s", want, msg)
