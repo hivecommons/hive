@@ -236,6 +236,7 @@ func TestDecideIssueCardEveryWithheldReason(t *testing.T) {
 		contributorAdmissionReasonOpenPRLinked:      cardBandCoveredByPR,
 		contributorAdmissionReasonIssueClaim:        cardBandWorking,
 		contributorAdmissionReasonMergedClaimStale:  cardBandToClose,
+		contributorAdmissionReasonMergedPRClaim:     cardBandCoveredByPR,
 		contributorAdmissionReasonIssueChurn:        cardBandCheckFinished,
 		contributorAdmissionReasonWorkflowBlocked:   cardBandWaitingOnItem,
 		contributorAdmissionReasonLabelSkipped:      cardBandNotWork,
@@ -273,6 +274,27 @@ func TestDecideIssueCardEveryWithheldReason(t *testing.T) {
 	stalled := decideIssueCard(cardIssueRow{repoFull: cardTestRepo, issue: cardIssue(1)}, cardTestInputs(cardTestStash(1, AdmissionWithheldItem{Reason: contributorAdmissionReasonCoveringPRStalled, ClaimURL: "https://github.com/octo/demo/pull/77"})))
 	if !strings.Contains(stalled.Reason, "PR #77 stalled") {
 		t.Errorf("stalled reason = %q, want it to name PR #77", stalled.Reason)
+	}
+}
+
+// TestDecideIssueCardMergedClaimIsNotAnOpenPR: an issue withheld on a claim
+// whose PR merged keeps the covered-by-PR band it had as open_pr_claim, but
+// the row says the PR merged and the issue waits to be closed, never that an
+// open PR covers it.
+func TestDecideIssueCardMergedClaimIsNotAnOpenPR(t *testing.T) {
+	row := cardIssueRow{repoFull: cardTestRepo, issue: cardIssue(1)}
+	got := decideIssueCard(row, cardTestInputs(cardTestStash(1, AdmissionWithheldItem{
+		Reason:   contributorAdmissionReasonMergedPRClaim,
+		ClaimURL: "https://github.com/octo/demo/pull/77",
+	})))
+	if got.Key != cardBandCoveredByPR || got.ReasonCode != "verdict:"+contributorAdmissionReasonMergedPRClaim {
+		t.Fatalf("band %q code %q, want %q verdict:%s", got.Key, got.ReasonCode, cardBandCoveredByPR, contributorAdmissionReasonMergedPRClaim)
+	}
+	if !strings.Contains(got.Reason, "PR #77 merged") || !strings.Contains(got.Reason, "waits to be closed") {
+		t.Errorf("reason = %q, want it to say PR #77 merged and the issue waits to be closed", got.Reason)
+	}
+	if strings.Contains(got.Reason, "An open PR") || strings.Contains(got.Reason, "follow the PR") {
+		t.Errorf("reason = %q, must not call a merged PR open", got.Reason)
 	}
 }
 

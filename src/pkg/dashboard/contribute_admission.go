@@ -159,6 +159,15 @@ const (
 	// withheld under a reason that asks for exactly that, instead of reading
 	// as "an open pull request already claims this issue" forever.
 	contributorAdmissionReasonMergedClaimStale = "merged_claim_stale"
+	// contributorAdmissionReasonMergedPRClaim: the claim ledger holds a claim
+	// from a MERGED pull request (a merged fix the scan found, or a verified
+	// no_work_needed verdict citing one) that is not yet SettledStale. The
+	// issue is withheld exactly as it was under open_pr_claim, which this
+	// window used to report: only the words change, because the pull request
+	// is merged, not open. A settled claim becomes merged_claim_stale once it
+	// is SettledClaimStaleAfter old; an unsettled merged claim (an external
+	// author's) keeps this reason until the ledger drops it.
+	contributorAdmissionReasonMergedPRClaim = "merged_pr_claim"
 	// contributorAdmissionReasonIssueChurn: the issue has already consumed
 	// enough pull requests (merged, closed, or both) that what remains is a
 	// maintainer's judgment call rather than dispatchable work (#7995).
@@ -242,6 +251,10 @@ func (h *ContributeWSHub) evaluateContributorNeutralAdmission(sweep *contributor
 			if d, ok := h.coveringPRStalledDetail(candidate.repoFull, claim.PRRepo, claim.PRNumber, time.Now()); ok {
 				reason, detail = contributorAdmissionReasonCoveringPRStalled, d
 			}
+		} else {
+			// Withheld exactly as before; only the reason stops calling a
+			// merged pull request open.
+			reason = contributorAdmissionReasonMergedPRClaim
 		}
 		return contributorAdmissionDecision{
 			reason: reason,

@@ -76,6 +76,7 @@ var withheldReasonLabels = map[string]string{
 	contributorAdmissionReasonOpenPRLinked:      "An open pull request already links this issue (claim skipped)",
 	contributorAdmissionReasonIssueClaim:        "Someone has claimed this issue; the claim expires on its own",
 	contributorAdmissionReasonMergedClaimStale:  "Fixed by a merged pull request; the issue is still open — close it or say what remains",
+	contributorAdmissionReasonMergedPRClaim:     "Fixed by a merged pull request; waiting for the issue to be closed",
 	contributorAdmissionReasonIssueChurn:        "Too many pull requests on one issue — needs maintainer triage",
 	contributorAdmissionReasonWorkflowBlocked:   "Workflow label: blocked",
 	contributorAdmissionReasonLabelSkipped:      "Contribute skip label",
@@ -120,6 +121,7 @@ var withheldReasonTags = map[string]string{
 	contributorAdmissionReasonOpenPRLinked:      "Open PR covers it",
 	contributorAdmissionReasonIssueClaim:        "Claimed by someone",
 	contributorAdmissionReasonMergedClaimStale:  "Fixed, still open",
+	contributorAdmissionReasonMergedPRClaim:     "Merged PR covers it",
 	contributorAdmissionReasonIssueChurn:        "Several PRs merged",
 	contributorAdmissionReasonWorkflowBlocked:   "Blocked",
 	contributorAdmissionReasonLabelSkipped:      "Skip label",
@@ -236,6 +238,7 @@ func isConvergenceWithheldReason(reason string) bool {
 		contributorAdmissionReasonOpenPRLinked,
 		contributorAdmissionReasonIssueClaim,
 		contributorAdmissionReasonMergedClaimStale,
+		contributorAdmissionReasonMergedPRClaim,
 		contributorAdmissionReasonIssueChurn,
 		contributorAdmissionReasonOwnerGrace,
 		contributorAdmissionReasonCoveringPRStalled,
@@ -471,6 +474,12 @@ func withheldFromAdmissionDecision(c withheldCandidate, d contributorAdmissionDe
 		item.ClaimAuthor = d.claim.PRAuthor
 		item.Detail = mergedClaimStaleDetail(d.claim, time.Now())
 		return item
+	case contributorAdmissionReasonMergedPRClaim:
+		item := newWithheldItem(c, d.reason)
+		item.ClaimURL = d.claim.PRURL
+		item.ClaimAuthor = d.claim.PRAuthor
+		item.Detail = mergedPRClaimDetail(d.claim, time.Now())
+		return item
 	case contributorAdmissionReasonCoveringPRStalled:
 		// The covering PR came from the ledger (claim) or the live link
 		// guard (openPR); either way the row links it.
@@ -527,9 +536,17 @@ func mergedClaimStaleDetail(claim ghpkg.IssueClaim, now time.Time) string {
 	if days == 1 {
 		unit = "day"
 	}
-	// "merged" is said only when the claim records a merge. Only a settled
-	// claim reaches this reason, and a verdict citing an open PR is not
-	// settled, but the prose must never assert a merge the ledger lacks.
+	return fmt.Sprintf("Fixed by %s %d %s ago; the issue is still open — close it or say what remains", mergedClaimBy(claim), days, unit)
+}
+
+// mergedClaimBy names what a merged claim says fixed the issue, for the
+// merged_pr_claim and merged_claim_stale details: the merged PR, or the
+// verified no_work_needed verdict and the PR it cited.
+func mergedClaimBy(claim ghpkg.IssueClaim) string {
+	// "merged" is said only when the claim records a merge. Only a merged
+	// or settled claim reaches these reasons, and a verdict citing an open
+	// PR is not settled, but the prose must never assert a merge the ledger
+	// lacks.
 	pr := "PR"
 	if claim.MergedPR {
 		pr = "merged PR"
@@ -544,7 +561,36 @@ func mergedClaimStaleDetail(claim ghpkg.IssueClaim, now time.Time) string {
 			by = fmt.Sprintf("a verified no_work_needed verdict citing %s #%d", pr, claim.PRNumber)
 		}
 	}
-	return fmt.Sprintf("Fixed by %s %d %s ago; the issue is still open — close it or say what remains", by, days, unit)
+	return by
+}
+
+// mergedPRClaimDetail is the merged_pr_claim sentence: what fixed the issue,
+// how long ago it merged, and that the hold waits for the issue to close.
+// The pull request is merged, so it never says "open" or "existing" the way
+// the open_pr_claim detail does. A settled claim also says when a maintainer
+// will be asked (merged_claim_stale); an unsettled one (an external author's
+// merged PR) never reaches that reason, so it does not promise it.
+func mergedPRClaimDetail(claim ghpkg.IssueClaim, now time.Time) string {
+	detail := "Fixed by " + mergedClaimBy(claim)
+	at := claim.MergedAt
+	if at.IsZero() {
+		at = claim.SettledAt()
+	}
+	if !at.IsZero() {
+		switch days := int(now.Sub(at).Hours() / 24); {
+		case days < 1:
+			detail += " less than a day ago"
+		case days == 1:
+			detail += " 1 day ago"
+		default:
+			detail += fmt.Sprintf(" %d days ago", days)
+		}
+	}
+	detail += "; waiting for the issue to be closed"
+	if claim.Settled() {
+		detail += fmt.Sprintf(". After %d days a maintainer is asked to close it or say what remains", int(ghpkg.SettledClaimStaleAfter.Hours()/24))
+	}
+	return detail
 }
 
 // rejectingContributorFilter reports WHICH of the three contributor filters
