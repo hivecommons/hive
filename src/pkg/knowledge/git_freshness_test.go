@@ -293,3 +293,52 @@ func TestGitSourceInitAndSyncWithCompleteHistory(t *testing.T) {
 	}
 	assertFreshness(t, reused.Store(), "later", "2023-04-05T06:07:08Z")
 }
+
+func TestGitSourceHistoryFetchKeepsPartialCloneFilter(t *testing.T) {
+	remote := t.TempDir()
+	freshnessGit(t, remote, nil, "init", "-b", "main")
+	freshnessGit(t, remote, nil, "config", "uploadpack.allowFilter", "true")
+	freshnessCommit(t, remote, "2020-01-02T03:04:05Z", "docs/old.md", "# Old")
+	freshnessCommit(t, remote, "2021-02-03T04:05:06Z", "big/blob.bin", strings.Repeat("x", 4096))
+	historic := exec.Command("git", "rev-parse", "HEAD:big/blob.bin")
+	historic.Dir = remote
+	historicBlob, err := historic.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	freshnessCommit(t, remote, "2022-03-04T05:06:07Z", "big/blob.bin", strings.Repeat("y", 4096))
+	freshnessCommit(t, remote, "2023-04-05T06:07:08Z", "docs/new.md", "# New")
+	url := "file://" + remote
+	ctx := context.Background()
+
+	sparse := filepath.Join(t.TempDir(), "sparse")
+	freshnessGit(t, "", nil, "clone", "--depth=1", "--filter=blob:none", "--sparse", "--branch", "main", "--", url, sparse)
+	args := gitSourceHistoryFetchArgs(ctx, sparse, url, "main")
+	want := []string{"fetch", "--unshallow", "--filter=blob:none", "--", url, "main"}
+	if strings.Join(args, " ") != strings.Join(want, " ") {
+		t.Fatalf("sparse args = %v, want %v", args, want)
+	}
+	freshnessGit(t, sparse, nil, args...)
+	if shallow, err := gitIsShallow(sparse); err != nil || shallow {
+		t.Fatalf("sparse clone still shallow: %v %v", shallow, err)
+	}
+	cmd := exec.Command("git", "rev-list", "--objects", "--missing=print", "HEAD")
+	cmd.Dir = sparse
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), "?"+strings.TrimSpace(string(historicBlob))) {
+		t.Fatal("unshallow fetched historical blobs; partial clone filter was dropped")
+	}
+
+	full := filepath.Join(t.TempDir(), "full")
+	freshnessGit(t, "", nil, "clone", "--depth=1", "--branch", "main", "--", url, full)
+	if args := gitSourceHistoryFetchArgs(ctx, full, url, "main"); strings.Contains(strings.Join(args, " "), "--filter") {
+		t.Fatalf("full clone args unexpectedly filtered: %v", args)
+	}
+	freshnessGit(t, full, nil, "config", "remote.origin.partialclonefilter", "blob:none --upload-pack=evil")
+	if args := gitSourceHistoryFetchArgs(ctx, full, url, "main"); strings.Contains(strings.Join(args, " "), "--filter") {
+		t.Fatalf("untrusted filter accepted: %v", args)
+	}
+}

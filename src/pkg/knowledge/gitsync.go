@@ -144,7 +144,7 @@ func gitSourceEnsureFullHistory(ctx context.Context, dir, remoteURL, branch stri
 	if err != nil {
 		return err
 	}
-	args := append(pin, "fetch", "--unshallow", "--", remoteURL, branch)
+	args := append(pin, gitSourceHistoryFetchArgs(fetchCtx, dir, remoteURL, branch)...)
 	cmd := exec.CommandContext(fetchCtx, "git", gitCmdArgs(args...)...)
 	cmd.Dir = dir
 	cmd.Env = gitSourceEnv()
@@ -153,6 +153,34 @@ func gitSourceEnsureFullHistory(ctx context.Context, dir, remoteURL, branch stri
 		return fmt.Errorf("git fetch history: %s: %w", strings.TrimSpace(string(out)), err)
 	}
 	return nil
+}
+
+// gitSourceHistoryFetchArgs builds the unshallow fetch for dir. Fetching by
+// URL bypasses remote.origin.partialclonefilter, so a sparse subpath clone
+// (cloned with --filter=blob:none) must pass its filter explicitly or the
+// unshallow downloads every historical blob in the repository.
+func gitSourceHistoryFetchArgs(ctx context.Context, dir, remoteURL, branch string) []string {
+	args := []string{"fetch", "--unshallow"}
+	if filter := gitPartialCloneFilter(ctx, dir); filter != "" {
+		args = append(args, "--filter="+filter)
+	}
+	return append(args, "--", remoteURL, branch)
+}
+
+// gitPartialCloneFilter returns the clone's recorded partial-clone filter, or
+// "" when dir is a full clone. Only the blob:none filter hive itself writes is
+// honoured so a tampered config cannot inject fetch options.
+func gitPartialCloneFilter(ctx context.Context, dir string) string {
+	cmd := exec.CommandContext(ctx, "git", "-C", dir, "config", "--get", "remote.origin.partialclonefilter")
+	cmd.Env = gitSourceEnv()
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	if filter := strings.TrimSpace(string(out)); filter == gitSourcePartialCloneFilter {
+		return filter
+	}
+	return ""
 }
 
 // gitPullWithEnv runs `git pull --ff-only` in dir. extra are leading `-c`

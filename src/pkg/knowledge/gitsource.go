@@ -87,6 +87,10 @@ func NewGitSource(config GitSourceConfig, baseDir string, logger *slog.Logger) *
 	}
 }
 
+// gitSourcePartialCloneFilter is the object filter used for sparse subpath
+// clones; history upgrades must reuse it (see gitSourceHistoryFetchArgs).
+const gitSourcePartialCloneFilter = "blob:none"
+
 // Init clones the repo (or reuses an existing clone) and creates the FileStore.
 func (g *GitSource) Init(ctx context.Context) error {
 	if err := ValidateGitSourceURLContext(ctx, g.config.URL); err != nil {
@@ -343,7 +347,7 @@ func (g *GitSource) ensureCloned(ctx context.Context) error {
 	args := []string{"clone", "--branch", g.config.Branch}
 
 	if g.config.Subpath != "" {
-		args = append(args, "--filter=blob:none", "--sparse")
+		args = append(args, "--filter="+gitSourcePartialCloneFilter, "--sparse")
 	}
 
 	args = append(args, "--", g.config.URL, g.cloneDir)
