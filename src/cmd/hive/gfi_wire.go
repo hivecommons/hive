@@ -98,6 +98,18 @@ func gfiPublicOrigin(cfg *config.Config) string {
 	return ""
 }
 
+// gfiInviteSweepOptions is gfiSweepOptions for the sweep worker's invite
+// pass, which runs on cfg, the worker's configuration snapshot, while live is
+// the hive's config. The invite's auto-merge promise reads the repository's
+// switch as the governor's contributor lane does (repoAutoMergeEnabledFunc):
+// off as soon as either config says off, so the invite never promises a
+// merge in a repository an owner just switched off. A nil live means cfg.
+func gfiInviteSweepOptions(cfg, live *config.Config, dashSrv *dashboard.Server, logger *slog.Logger) gfi.SweepOptions {
+	opts := gfiSweepOptions(cfg, dashSrv, logger)
+	opts.RepoAutoMerge = repoAutoMergeEnabledFunc(cfg, live)
+	return opts
+}
+
 // gfiSweepOptions builds the per-call options shared by the sweep and hooks.
 func gfiSweepOptions(cfg *config.Config, dashSrv *dashboard.Server, logger *slog.Logger) gfi.SweepOptions {
 	gc := cfg.GoodFirstIssue
@@ -216,8 +228,11 @@ func sortedRepoKeys(m map[string]github.RepoWorkDetails) []string {
 // eligible candidates and refresh labels before advertising selected issues.
 // The labelled set is refreshed from every enumeration, not just the ones a
 // sweep runs on, so an issue a maintainer labelled by hand between sweeps is
-// still released the moment a hive agent starts it.
-func runGoodFirstIssueSweepIfDue(ctx context.Context, ghClient *github.Client, cfg *config.Config, dashSrv *dashboard.Server, state *gfiState, last *github.ActionableResult, lastRun *time.Time, logger *slog.Logger) {
+// still released the moment a hive agent starts it. cfg is the configuration
+// the pass runs on (a sweep worker's snapshot); live is the hive's config.
+// The invite reads the repository's auto-merge switch from both
+// (repoAutoMergeEnabledFunc); a nil live means cfg.
+func runGoodFirstIssueSweepIfDue(ctx context.Context, ghClient *github.Client, cfg, live *config.Config, dashSrv *dashboard.Server, state *gfiState, last *github.ActionableResult, lastRun *time.Time, logger *slog.Logger) {
 	if ghClient == nil || cfg == nil || state == nil || !cfg.GoodFirstIssue.IsEnabled() || last == nil {
 		return
 	}
@@ -230,7 +245,7 @@ func runGoodFirstIssueSweepIfDue(ctx context.Context, ghClient *github.Client, c
 	if lastRun != nil {
 		*lastRun = now
 	}
-	opts := gfiSweepOptions(cfg, dashSrv, logger)
+	opts := gfiInviteSweepOptions(cfg, live, dashSrv, logger)
 	opts.Now = now
 	if opts.Links.Origin == "" {
 		logger.Warn("gfi skip", "reason", "no-public-url", "hint", "set dashboard.public_url so the welcome comment can link this hive's relay")

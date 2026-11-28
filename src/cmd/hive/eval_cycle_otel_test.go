@@ -32,7 +32,7 @@ func TestRunAutoMergeSweepIfDue_EmitsGovernorAutomergeSpan(t *testing.T) {
 	ghClient := github.NewClientForTest(srv.URL, "testorg", []string{"widget"}, sweepTestLogger(nil))
 
 	var lastRun time.Time
-	runAutoMergeSweepIfDue(context.Background(), ghClient, nil, nil, &lastRun, sweepTestLogger(nil))
+	runAutoMergeSweepIfDue(context.Background(), ghClient, nil, nil, nil, &lastRun, sweepTestLogger(nil))
 
 	var sweep *tracetest.SpanStub
 	var requestChildren int

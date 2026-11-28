@@ -34,7 +34,7 @@ func TestSentinelSweepOptionsMatrixObserverWiring(t *testing.T) {
 			if tc.withSrv {
 				dashSrv = dashboard.NewServer(0, slog.New(slog.NewTextHandler(io.Discard, nil)))
 			}
-			opts := sentinelSweepOptions(cfg, ghClient, dashSrv)
+			opts := sentinelSweepOptions(cfg, nil, ghClient, dashSrv)
 			if got := opts.PatchObserver != nil; got != tc.want {
 				t.Fatalf("PatchObserver set = %v, want %v", got, tc.want)
 			}

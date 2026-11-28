@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -10,6 +11,7 @@ import (
 	"sort"
 	"testing"
 
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/escalation"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/github/automerge"
@@ -208,7 +210,7 @@ func TestStageDriversSeeTheSameExhaustedFixer(t *testing.T) {
 	f.relayMu.Lock()
 	engineOpts := f.sweepOpts
 	f.relayMu.Unlock()
-	governorOpts := governorAutoMergeOptions(cfg, nil, b.logger)
+	governorOpts := governorAutoMergeOptions(cfg, nil, nil, b.logger)
 
 	helper, _ := optionsFieldsSet(t, "stage_driver_options.go", "applyStageDriverOptions", "opts")
 	for name, opts := range map[string]automerge.Options{"engine loop": engineOpts, "governor sweep": governorOpts} {
@@ -229,6 +231,175 @@ func TestStageDriversSeeTheSameExhaustedFixer(t *testing.T) {
 		st, known := opts.FixDispatchStatus("acme/widgets", 1278, head)
 		if !known || !st.Exhausted() || st.Attempts != escalation.MaxReEngagements {
 			t.Errorf("%s: fixer status = %+v known=%v, want exhausted after %d attempts (085 fixer-exhausted:%d)", name, st, known, escalation.MaxReEngagements, escalation.MaxReEngagements)
+		}
+	}
+}
+
+// The per-repository auto-merge switch (project.repo_policies[].auto_merge)
+// as the two drivers read it across a toggle. The governor's sweep runs on a
+// configuration snapshot that is republished when a governor cycle starts
+// (publishSweepConfig), not when the dashboard or the admin MCP saves the
+// switch; built from the snapshot alone, its lanes kept merging after a
+// switch off until the next publish. It now reads the switch from the hive's
+// config too, on only while both say on. A switch off reaches both drivers'
+// options with no publish, and they stage the repository alike
+// (observe-only, 090 repo-auto-merge-disabled). A switch on reaches the governor only at the
+// next publish, so for that one cycle the drivers disagree by design: the
+// governor reads the repository as off but not as switched off, so it skips
+// it with no observe-only pass instead of staging it against the engine
+// loop. The engine loop's options are the ones bootAgentsWith really builds;
+// the governor's are governorAutoMergeOptions' over the published snapshot,
+// as the sweep job builds them. The promotion hand-off (Promotions) moves
+// with each driver's switch.
+func TestStageDriversReadTheRepoAutoMergeSwitchAcrossAToggle(t *testing.T) {
+	const repo = "acme/widgets"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(srv.Close)
+	f := newBootAgentsFake()
+	cfg := bootAgentsConfig()
+	cfg.GitHub.AppID = 4242
+	cfg.GitHub.InstallationID = 99
+	level := config.SelfMergeMinACMMLevel
+	cfg.ACMMLevel = &level
+	off := false
+	cfg.Project.RepoPolicies = []config.RepoPolicy{{Repo: "widgets", AutoMerge: &off}}
+	cfg.AutoMerge.Promotions = map[string][]config.PromotionRule{
+		repo: {{Source: "main", Target: "stable", Authors: []string{"github-actions[bot]"}, HeadRefPrefix: "auto/promote-"}},
+	}
+	b := newBootAgentsBoot(t, f, cfg)
+	b.ghClient = github.NewClientForTest(srv.URL, "acme", []string{"widgets"}, b.logger)
+	b.bootAgentsWith(f.deps)
+	f.waitRelaysStarted(t)
+	f.relayMu.Lock()
+	engineOpts := f.sweepOpts
+	f.relayMu.Unlock()
+
+	// publishedGovernorOpts publishes a fresh snapshot, as the start of a
+	// governor cycle does, and builds the sweep job's options over it.
+	publishedGovernorOpts := func() automerge.Options {
+		t.Helper()
+		b.publishSweepConfig()
+		snapshot := b.sweepConfig.Load()
+		if snapshot == nil {
+			t.Fatal("no sweep configuration snapshot published")
+		}
+		return governorAutoMergeOptions(snapshot, b.cfg, nil, b.logger)
+	}
+	// The config has no source path here, so the save is refused after the
+	// switch is set in memory, which is all the drivers read.
+	toggle := func(enabled bool) {
+		t.Helper()
+		if changed, _ := cfg.SetRepoAutoMergeForRepoAndSave(repo, &enabled); !changed {
+			t.Fatalf("switching %s auto-merge to %v changed nothing", repo, enabled)
+		}
+	}
+	// want is one driver's reading of the switch: RepoAutoMergeEnabled,
+	// RepoAutoMergeSwitchedOff, and whether the promotion rule is handed out.
+	type want struct{ on, switchedOff bool }
+	check := func(when string, governorOpts automerge.Options, engineWant, governorWant want) {
+		t.Helper()
+		for name, tc := range map[string]struct {
+			opts automerge.Options
+			want want
+		}{"engine loop": {engineOpts, engineWant}, "governor sweep": {governorOpts, governorWant}} {
+			opts := tc.opts
+			if opts.RepoAutoMergeEnabled == nil || opts.RepoAutoMergeSwitchedOff == nil || opts.Promotions == nil {
+				t.Fatalf("%s: RepoAutoMergeEnabled/RepoAutoMergeSwitchedOff/Promotions not wired", name)
+			}
+			if got := opts.RepoAutoMergeEnabled(repo); got != tc.want.on {
+				t.Errorf("%s, %s: RepoAutoMergeEnabled = %v, want %v", when, name, got, tc.want.on)
+			}
+			if got := opts.RepoAutoMergeSwitchedOff(repo); got != tc.want.switchedOff {
+				t.Errorf("%s, %s: RepoAutoMergeSwitchedOff = %v, want %v", when, name, got, tc.want.switchedOff)
+			}
+			if got := len(opts.Promotions(repo)); (got == 1) != tc.want.on {
+				t.Errorf("%s, %s: %d promotion rule(s), want the rule only while the switch is on (on=%v)", when, name, got, tc.want.on)
+			}
+		}
+	}
+	onWant := want{on: true}
+	offWant := want{switchedOff: true}
+
+	governorOpts := publishedGovernorOpts()
+	check("published off", governorOpts, offWant, offWant)
+	toggle(true)
+	// The governor reads the repository as off until the next publish, but
+	// not as switched off: it skips the repository with no observe-only pass.
+	check("published off, then switched on with no publish since", governorOpts, onWant, want{})
+
+	governorOpts = publishedGovernorOpts()
+	check("published on", governorOpts, onWant, onWant)
+	toggle(false)
+	check("published on, then switched off with no publish since", governorOpts, offWant, offWant)
+}
+
+// In a sweep worker, cfg is the configuration snapshot the pass runs on and
+// live is the hive's config. The switch is on only while both say on, so
+// either one turns it off. The observe-only predicate is live's alone: a
+// repository live still has on while the snapshot reads it off is skipped
+// (not switched off), so the governor records no 090
+// repo-auto-merge-disabled stage against heads the engine loop stages for
+// merge. Promotions moves with the switch. The engine loop passes one config
+// twice and a nil live means cfg, so both read cfg alone.
+func TestRepoAutoMergeSwitchReadsBothConfigsWhenTheyDiffer(t *testing.T) {
+	const repo = "acme/widget"
+	build := func(on bool) *config.Config {
+		cfg := &config.Config{}
+		level := config.SelfMergeMinACMMLevel
+		cfg.ACMMLevel = &level
+		cfg.Project.Org = "acme"
+		cfg.Project.Repos = []string{"widget"}
+		cfg.Project.RepoPolicies = []config.RepoPolicy{{Repo: "widget", AutoMerge: &on}}
+		cfg.AutoMerge.Promotions = map[string][]config.PromotionRule{
+			repo: {{Source: "main", Target: "stable", Authors: []string{"github-actions[bot]"}, HeadRefPrefix: "auto/promote-"}},
+		}
+		return cfg
+	}
+	for _, tc := range []struct {
+		snapshot, live     bool
+		wantOn, wantSwOff  bool
+		wantPromotionRules int
+	}{
+		{snapshot: true, live: true, wantOn: true, wantSwOff: false, wantPromotionRules: 1},
+		{snapshot: true, live: false, wantOn: false, wantSwOff: true, wantPromotionRules: 0},
+		{snapshot: false, live: true, wantOn: false, wantSwOff: false, wantPromotionRules: 0},
+		{snapshot: false, live: false, wantOn: false, wantSwOff: true, wantPromotionRules: 0},
+	} {
+		snapshot, live := build(tc.snapshot), build(tc.live)
+		when := fmt.Sprintf("snapshot on=%v, live on=%v", tc.snapshot, tc.live)
+		if got := len(promotionRulesFunc(snapshot, live)(repo)); got != tc.wantPromotionRules {
+			t.Errorf("%s: promotionRulesFunc returned %d rule(s), want %d", when, got, tc.wantPromotionRules)
+		}
+		var opts automerge.Options
+		applyStageDriverOptions(&opts, snapshot, live, sweepTestLogger(nil))
+		if opts.RepoAutoMergeEnabled == nil || opts.RepoAutoMergeSwitchedOff == nil || opts.Promotions == nil {
+			t.Fatalf("%s: RepoAutoMergeEnabled/RepoAutoMergeSwitchedOff/Promotions not wired", when)
+		}
+		if got := opts.RepoAutoMergeEnabled(repo); got != tc.wantOn {
+			t.Errorf("%s: RepoAutoMergeEnabled = %v, want %v", when, got, tc.wantOn)
+		}
+		if got := opts.RepoAutoMergeSwitchedOff(repo); got != tc.wantSwOff {
+			t.Errorf("%s: RepoAutoMergeSwitchedOff = %v, want %v", when, got, tc.wantSwOff)
+		}
+		if got := len(opts.Promotions(repo)); got != tc.wantPromotionRules {
+			t.Errorf("%s: Promotions returned %d rule(s), want %d", when, got, tc.wantPromotionRules)
+		}
+
+		// One config passed twice, or a nil live: that config's switch alone.
+		for name, liveArg := range map[string]*config.Config{"same config": live, "nil live": nil} {
+			var single automerge.Options
+			applyStageDriverOptions(&single, live, liveArg, sweepTestLogger(nil))
+			if got := single.RepoAutoMergeEnabled(repo); got != tc.live {
+				t.Errorf("%s, %s: RepoAutoMergeEnabled = %v, want %v", when, name, got, tc.live)
+			}
+			if got := single.RepoAutoMergeSwitchedOff(repo); got != !tc.live {
+				t.Errorf("%s, %s: RepoAutoMergeSwitchedOff = %v, want %v", when, name, got, !tc.live)
+			}
+			if got := len(promotionRulesFunc(live, liveArg)(repo)); (got == 1) != tc.live {
+				t.Errorf("%s, %s: promotionRulesFunc returned %d rule(s), want the rule only while the switch is on", when, name, got)
+			}
 		}
 	}
 }

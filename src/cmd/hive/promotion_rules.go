@@ -17,9 +17,17 @@ import (
 // finding. The same holds for a repository whose auto-merge switch is off
 // (project.repo_policies[].auto_merge), where that sweep skips the repo. A
 // rule for a repository that left project.repos never applies.
-func promotionRulesFunc(cfg *config.Config) func(repo string) []config.PromotionRule {
+//
+// The switch is read as the lanes' own check of it reads it
+// (repoAutoMergeEnabledFunc, applyStageDriverOptions): in a sweep worker,
+// whose cfg is a configuration snapshot, it is on only while both cfg and
+// live say on, so the hand-off to the promotion lane moves with the lanes'
+// switch in both directions. The rules themselves and the self-authored gate
+// stay on cfg. A nil live means cfg.
+func promotionRulesFunc(cfg, live *config.Config) func(repo string) []config.PromotionRule {
+	switchOn := repoAutoMergeEnabledFunc(cfg, live)
 	return func(repo string) []config.PromotionRule {
-		if cfg == nil || !cfg.AutoMerge.SelfAuthoredAutoMergeAllowed(cfg.ACMMLevel) || !cfg.RepoAutoMergeEnabled(repo) {
+		if cfg == nil || !cfg.AutoMerge.SelfAuthoredAutoMergeAllowed(cfg.ACMMLevel) || !switchOn(repo) {
 			return nil
 		}
 		return cfg.PromotionRulesFor(repo)
@@ -31,9 +39,11 @@ func promotionRulesFunc(cfg *config.Config) func(repo string) []config.Promotion
 // now (an App login and a live sweep loop, automerge.SelfAuthoredLaneRunning):
 // config can allow self-merge on a hive whose sweep is not running, and
 // there the promotion lane merges nothing, so the sentinel must not set
-// sensitive_path aside for a promote a person will merge by hand.
-func sentinelPromotionRulesFunc(cfg *config.Config, client *github.Client) func(repo string) []config.PromotionRule {
-	rules := promotionRulesFunc(cfg)
+// sensitive_path aside for a promote a person will merge by hand. live is
+// promotionRulesFunc's: the sentinel reads the repository's auto-merge
+// switch the way the merge lanes do.
+func sentinelPromotionRulesFunc(cfg, live *config.Config, client *github.Client) func(repo string) []config.PromotionRule {
+	rules := promotionRulesFunc(cfg, live)
 	return func(repo string) []config.PromotionRule {
 		if client == nil || !automerge.SelfAuthoredLaneRunning(client) {
 			return nil

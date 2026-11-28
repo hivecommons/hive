@@ -1470,6 +1470,23 @@ It is owner only.
   require still apply. Switching off is narrowing: every Hive merge path stops
   for that repository, and agents still open, review and hold pull requests
   there.
+- **Switching off applies at each lane's next repository.** The merge relay,
+  the proxy and every merge lane read the switch from the hive's running
+  configuration, with no restart. Each lane checks it when it reaches a
+  repository, so switching off stops each lane at the next repository it
+  reaches; a lane already working through that repository's pull requests
+  can finish them. Repositories on the serialized merge lane are checked
+  again at the merge front.
+- **Switching on applies in the governor's sweep when its next cycle starts.**
+  The governor's sweep runs on a copy of the configuration taken when a cycle
+  starts or a config file reload is applied, and it treats a repository as on
+  only while that copy and the running configuration both say on. So the
+  human-merge paths, trusted authors, required checks and other merge-policy
+  settings saved before the switch arrive together with it. A cycle starts by
+  default every 300 seconds (`governor.eval_interval_s`), every 900 seconds
+  while webhooks are healthy (`governor.eval_interval_webhook_s`), and less
+  often while API budget pacing stretches the interval. Until then the engine
+  loop's lanes may already merge there.
 - **Below autonomy level 6 nothing is offered.** Auto-merge is off for every
   repository there, the endpoint refuses to switch it on, and moving to level 6
   turns it on for every active repository, so switch a repository off after

@@ -940,7 +940,12 @@ func runRotationCheck(ctx context.Context, cfg *config.Config, rotMgr *rotation.
 	}
 }
 
-func runAutoMergeSweepIfDue(ctx context.Context, ghClient *github.Client, cfg *config.Config, dashSrv *dashboard.Server, lastRun *time.Time, logger *slog.Logger) {
+// runAutoMergeSweepIfDue runs the governor's automerge sweep: the queued,
+// trusted-author and contributor lanes, then the stage-label pass. cfg is
+// the configuration the pass runs on (a sweep worker's snapshot); live is
+// the hive's config. The per-repository auto-merge switch is on only when
+// both say on (applyStageDriverOptions). A nil live means cfg.
+func runAutoMergeSweepIfDue(ctx context.Context, ghClient *github.Client, cfg, live *config.Config, dashSrv *dashboard.Server, lastRun *time.Time, logger *slog.Logger) {
 	if ghClient == nil {
 		return
 	}
@@ -964,7 +969,7 @@ func runAutoMergeSweepIfDue(ctx context.Context, ghClient *github.Client, cfg *c
 	// governor.eval_cycle rather than a child.
 	ctx, sweepSpan := tracing.StartSpan(ctx, "governor.automerge")
 	defer sweepSpan.End()
-	opts := governorAutoMergeOptions(cfg, dashSrv, logger)
+	opts := governorAutoMergeOptions(cfg, live, dashSrv, logger)
 	syncStageEngineMode(cfg, ghClient, logger)
 	audit := func(event automerge.AutoMergeSweepEvent) {
 		if dashSrv == nil {
@@ -1048,8 +1053,10 @@ func runAutoMergeSweepIfDue(ctx context.Context, ghClient *github.Client, cfg *c
 // stage-label pass that follows them. The stage pass's inputs come from
 // applyStageDriverOptions, the helper the engine loop (bootAgentsWith)
 // uses too, so both drivers route a PR to the same stage
-// (TestStageDriversShareStageOptions).
-func governorAutoMergeOptions(cfg *config.Config, dashSrv *dashboard.Server, logger *slog.Logger) automerge.Options {
+// (TestStageDriversShareStageOptions). live is the hive's config, which the
+// per-repository auto-merge switch is also read from
+// (applyStageDriverOptions); nil means cfg.
+func governorAutoMergeOptions(cfg, live *config.Config, dashSrv *dashboard.Server, logger *slog.Logger) automerge.Options {
 	opts := automerge.Options{
 		Logger:                   logger,
 		ReviewVerdictHold:        reviewVerdictHoldFunc(logger),
@@ -1068,7 +1075,7 @@ func governorAutoMergeOptions(cfg *config.Config, dashSrv *dashboard.Server, log
 			}
 		}),
 	}
-	applyStageDriverOptions(&opts, cfg, logger)
+	applyStageDriverOptions(&opts, cfg, live, logger)
 	opts.ScanCommitClosingKeywords = true
 	// hivecommons/hive#12436: the contribute hub is the stage-072 nudge sink
 	// (relay fix-pr tasks). Guarded so a nil hub never becomes a typed-nil
@@ -1460,8 +1467,10 @@ const sentinelSweepInterval = github.SentinelReconcileInterval
 
 // sentinelSweepOptions is the one option set both sentinel entry points use,
 // so the webhook path and the reconcile pass cannot disagree on label,
-// trust or rules.
-func sentinelSweepOptions(cfg *config.Config, ghClient *github.Client, dashSrv *dashboard.Server) github.SentinelSweepOptions {
+// trust or rules. live is the hive's config, which the promotion rules also
+// read the per-repository auto-merge switch from (promotionRulesFunc); nil
+// means cfg.
+func sentinelSweepOptions(cfg, live *config.Config, ghClient *github.Client, dashSrv *dashboard.Server) github.SentinelSweepOptions {
 	sc := cfg.Sentinel
 	// The Matrix line source only ever sees patches when dashboard.matrix is
 	// active (#15934); otherwise PatchObserver stays nil and nothing is kept.
@@ -1501,7 +1510,7 @@ func sentinelSweepOptions(cfg *config.Config, ghClient *github.Client, dashSrv *
 		// Branch-promotion rules (auto_merge.promotions), gated exactly like
 		// the promotion merge lane (promotionRulesFunc), and only while the
 		// self-authored sweep is running over this client.
-		PromotionsForRepo: sentinelPromotionRulesFunc(cfg, ghClient),
+		PromotionsForRepo: sentinelPromotionRulesFunc(cfg, live, ghClient),
 	}
 }
 
@@ -1524,7 +1533,8 @@ func runSentinelPREvent(ctx context.Context, ghClient *github.Client, cfg *confi
 	if ghClient == nil || cfg == nil || !cfg.Sentinel.IsEnabled() {
 		return
 	}
-	result, err := ghClient.SweepSentinelPR(ctx, repo, number, sentinelSweepOptions(cfg, ghClient, dashSrv))
+	// The webhook path is handed the hive's live config.
+	result, err := ghClient.SweepSentinelPR(ctx, repo, number, sentinelSweepOptions(cfg, cfg, ghClient, dashSrv))
 	if err != nil {
 		logger.Warn("sentinel webhook evaluation failed", "repo", repo, "pr", number, "error", err)
 		return
@@ -1535,7 +1545,9 @@ func runSentinelPREvent(ctx context.Context, ghClient *github.Client, cfg *confi
 // runSentinelSweepIfDue flags open PRs that look like security overrides,
 // privilege escalation or codebase damage (pkg/sentinel) at most once per
 // sentinelSweepInterval. Default on; `sentinel.enabled: false` disables it.
-func runSentinelSweepIfDue(ctx context.Context, ghClient *github.Client, cfg *config.Config, dashSrv *dashboard.Server, lastRun *time.Time, logger *slog.Logger) {
+// cfg is the configuration the pass runs on (a sweep worker's snapshot);
+// live is the hive's config (sentinelSweepOptions).
+func runSentinelSweepIfDue(ctx context.Context, ghClient *github.Client, cfg, live *config.Config, dashSrv *dashboard.Server, lastRun *time.Time, logger *slog.Logger) {
 	if ghClient == nil || cfg == nil || !cfg.Sentinel.IsEnabled() {
 		return
 	}
@@ -1546,7 +1558,7 @@ func runSentinelSweepIfDue(ctx context.Context, ghClient *github.Client, cfg *co
 	if lastRun != nil {
 		*lastRun = now
 	}
-	result, err := ghClient.SweepSentinel(ctx, sentinelSweepOptions(cfg, ghClient, dashSrv))
+	result, err := ghClient.SweepSentinel(ctx, sentinelSweepOptions(cfg, live, ghClient, dashSrv))
 	if err != nil {
 		logger.Warn("sentinel sweep failed", "error", err)
 		return
@@ -1606,8 +1618,11 @@ const issueUnparkSweepWebhookInterval = 30 * time.Second
 // inside SweepIssueUnparkCommands; this function is only the scheduler and the
 // dashboard audit sink, mirroring runTaskListSweepIfDue above. Repos with
 // project.repo_policies[].label_driven skip the notice and keep their parking
-// labels (hivecommons/hive#10537).
-func runIssueUnparkSweepIfDue(ctx context.Context, ghClient *github.Client, cfg *config.Config, dashSrv *dashboard.Server, lastRun *time.Time, logger *slog.Logger) {
+// labels (hivecommons/hive#10537). cfg is the configuration the pass runs on
+// (a sweep worker's snapshot); live is the hive's config. The `/hive approve`
+// reply reads the repository's auto-merge switch from both
+// (repoAutoMergeEnabledFunc); a nil live means cfg.
+func runIssueUnparkSweepIfDue(ctx context.Context, ghClient *github.Client, cfg, live *config.Config, dashSrv *dashboard.Server, lastRun *time.Time, logger *slog.Logger) {
 	if ghClient == nil {
 		return
 	}
@@ -1643,7 +1658,11 @@ func runIssueUnparkSweepIfDue(ctx context.Context, ghClient *github.Client, cfg 
 		ContributorLaneVerdict: contributorLaneVerdictFunc(cfg, logger),
 	}
 	if cfg != nil {
-		approveOpts.RepoAutoMergeEnabled = cfg.RepoAutoMergeEnabled
+		// Read as the governor's merge lanes read it
+		// (repoAutoMergeEnabledFunc): off as soon as either config says
+		// off, so the reply does not promise a merge in a repository whose
+		// switch was just turned off.
+		approveOpts.RepoAutoMergeEnabled = repoAutoMergeEnabledFunc(cfg, live)
 		approveOpts.HumanMergePaths = func(repo string) []string { return humanMergePathsFor(cfg, repo) }
 		approveOpts.HumanMergePinOnly = func(repo string) (config.PinOnlyException, bool) { return humanMergePinOnlyFor(cfg, repo) }
 		approveOpts.HumanMergeOwnerApproval = func(repo string) bool { return cfg.AutoMerge.HumanMergeOwnerApprovalFor(repo) }

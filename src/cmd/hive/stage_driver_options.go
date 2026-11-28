@@ -31,7 +31,34 @@ import (
 // Every callback reads through cfg on each call, so a reload (which copies
 // into *cfg) applies without a restart; MinHeadAge and RequiredChecks are
 // read when the options are built, as each driver did before.
-func applyStageDriverOptions(opts *automerge.Options, cfg *config.Config, logger *slog.Logger) {
+//
+// The per-repository auto-merge switch (project.repo_policies[].auto_merge)
+// is the one input read from live as well as cfg. The engine loop passes the
+// hive's config for both, so nothing changes for it. The governor's sweep
+// passes the configuration snapshot its pass runs on as cfg and the hive's
+// config as live. That snapshot is republished only when a governor cycle
+// starts or a file reload is applied, not when the dashboard or the admin MCP
+// saves, and before this the governor's lanes kept merging in a repository an
+// owner had just switched off until the next publish.
+//
+// In the governor the switch is on only when both configs say on
+// (repoAutoMergeEnabledFunc), so either one turns it off:
+//   - Switched off: the governor's lanes stop at the next repository they
+//     reach; a lane already working through that repository's pull requests
+//     can finish them. Its observe-only pass then records the same 090
+//     repo-auto-merge-disabled stage the engine loop does.
+//   - Switched on: the governor's sweep picks it up when its next cycle
+//     starts, together with every other setting the owner saved before it
+//     (human-merge paths, trusted authors, contributor-lane repos, required
+//     checks, merge method). Turning it on from live alone would have merged
+//     under the old snapshot's policy until then.
+//
+// RepoAutoMergeSwitchedOff, the observe-only predicate, is read from live
+// alone (repoAutoMergeSwitchedOffFunc): while live says on and the snapshot
+// still says off, the governor skips the repository with no observe-only
+// pass, so it records no 090 repo-auto-merge-disabled stage against heads
+// the engine loop stages for merge. A nil live means cfg.
+func applyStageDriverOptions(opts *automerge.Options, cfg, live *config.Config, logger *slog.Logger) {
 	if opts == nil {
 		return
 	}
@@ -84,8 +111,8 @@ func applyStageDriverOptions(opts *automerge.Options, cfg *config.Config, logger
 	}
 	opts.RequiredChecksForRepo = cfg.AutoMerge.RequiredCheckSetForRepo
 	opts.MinHeadAge = cfg.AutoMerge.EffectiveMinHeadAge()
-	opts.RepoAutoMergeEnabled = func(repo string) bool { return cfg.RepoAutoMergeEnabled(repo) }
-	opts.RepoAutoMergeSwitchedOff = func(repo string) bool { return cfg.RepoAutoMergeSwitchedOff(repo) }
+	opts.RepoAutoMergeEnabled = repoAutoMergeEnabledFunc(cfg, live)
+	opts.RepoAutoMergeSwitchedOff = repoAutoMergeSwitchedOffFunc(cfg, live)
 	// auto_merge.trusted_bot_authors and review bot authors, read on every
 	// call so a reload applies without a restart.
 	opts.TrustedBotAuthors = func() map[string]bool { return cfg.AutoMerge.TrustedBotAuthorSet() }
@@ -95,7 +122,7 @@ func applyStageDriverOptions(opts *automerge.Options, cfg *config.Config, logger
 	// is part of the self-authored sweep, so where that sweep does not run
 	// (auto_merge.self_authored off, or below its ACMM level) no rule is
 	// returned and every lane routes the pull request exactly as before.
-	opts.Promotions = promotionRulesFunc(cfg)
+	opts.Promotions = promotionRulesFunc(cfg, live)
 	// The write guards read every configured rule, lane or no lane, so the
 	// hive never updates a promotion branch (as promotionBranchPR does here).
 	opts.PromotionBranches = func(repo string) []config.PromotionRule { return cfg.AutoMerge.PromotionRulesFor(repo) }
@@ -105,4 +132,46 @@ func applyStageDriverOptions(opts *automerge.Options, cfg *config.Config, logger
 	opts.HumanMergeOwnerApproval = func(repo string) bool { return cfg.AutoMerge.HumanMergeOwnerApprovalFor(repo) }
 	opts.HumanMergeRule = func() prstage.HumanMergeRule { return humanMergeRuleFor(cfg) }
 	opts.RequireCurrentBase = func(repo string) bool { return cfg.AutoMerge.RequireCurrentBaseFor(repo) }
+}
+
+// repoAutoMergeEnabledFunc is the per-repository auto-merge switch
+// (project.repo_policies[].auto_merge, config.RepoAutoMergeEnabled) for a
+// caller that runs on cfg, a sweep worker's configuration snapshot, while
+// live is the hive's config. It is on only when both configs say on, so a
+// switch off applies at each lane's next per-repository check and a switch
+// on waits for the next publish of the snapshot, when the rest of the
+// owner's merge policy arrives with it.
+// With a nil live, or live and cfg the same config (the engine loop), it is
+// cfg's switch alone.
+//
+// live is read through Config.RepoPolicyFor, which takes the policy lock
+// that config.SetRepoAutoMergeForRepoAndSave (the dashboard's and the admin
+// MCP's switch save) writes under, so that save is seen whole. Not every
+// writer of project.repo_policies takes that lock: the dashboard's rollbacks
+// after a failed save restore the slice without it, and a file reload copies
+// a whole new config into the hive's. Like the engine loop, the merge relay
+// and the proxy, which read the same field, this reader is not serialized
+// with those writes.
+func repoAutoMergeEnabledFunc(cfg, live *config.Config) func(repo string) bool {
+	if live == nil || live == cfg {
+		return func(repo string) bool { return cfg.RepoAutoMergeEnabled(repo) }
+	}
+	return func(repo string) bool { return live.RepoAutoMergeEnabled(repo) && cfg.RepoAutoMergeEnabled(repo) }
+}
+
+// repoAutoMergeSwitchedOffFunc is the observe-only predicate
+// (config.RepoAutoMergeSwitchedOff: an owner switched the repository off at
+// L6) for the same callers, read from live alone; a nil live means cfg. The
+// lanes run their observe-only pass only for a repository this reports and
+// the switch (repoAutoMergeEnabledFunc) refuses. Switched off in live, the
+// governor records the 090 repo-auto-merge-disabled stage the engine loop
+// records. Switched on in live while the snapshot still says off, it reports
+// false, so the governor skips the repository instead of recording 090
+// against heads the engine loop stages for merge. It locks as
+// repoAutoMergeEnabledFunc does.
+func repoAutoMergeSwitchedOffFunc(cfg, live *config.Config) func(repo string) bool {
+	if live == nil {
+		live = cfg
+	}
+	return func(repo string) bool { return live.RepoAutoMergeSwitchedOff(repo) }
 }

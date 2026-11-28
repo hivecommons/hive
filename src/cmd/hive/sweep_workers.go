@@ -11,7 +11,19 @@ import (
 )
 
 // publishSweepConfig is called with cfgReloadMu held (or before the loop
-// starts). Workers never read the mutable live config or wait behind eval IO.
+// starts). Workers run on this snapshot and do not wait behind eval IO, but
+// they are not cut off from the hive's live config (b.cfg). The client they
+// are handed reads it through hooks applyGitHubClientConfigHooks installs,
+// among them the serialized merge lane (SetSerializedLane with
+// b.cfg.RepoMergeStrategy, and serializedLaneGate, whose merge lane checks
+// b.cfg.RepoAutoMergeEnabled at the merge front). The automerge, sentinel,
+// issue_unpark and good_first_issue jobs also pass b.cfg as live for the
+// per-repository auto-merge switch (project.repo_policies[].auto_merge),
+// which is on only while both the snapshot and b.cfg say on
+// (repoAutoMergeEnabledFunc). The snapshot is republished only when a
+// governor cycle starts or a file reload is applied, so a switch off applies
+// at each lane's next repository and a switch on at the next publish, with
+// the rest of the owner's merge policy.
 func (b *boot) publishSweepConfig() {
 	if b.cfg == nil {
 		b.sweepConfig.Store(nil)
@@ -136,7 +148,7 @@ func (b *boot) sweepJobs() []sweepJob {
 				return
 			}
 			ctx = github.WithIrreversibleGuard(ctx, gh.SnapshotFreshnessGuard(last, time.Now))
-			runAutoMergeSweepIfDue(ctx, gh, cfg, b.dashSrv, nil, b.logger)
+			runAutoMergeSweepIfDue(ctx, gh, cfg, b.cfg, b.dashSrv, nil, b.logger)
 		}},
 		{"supersession", fixed(supersessionSweepInterval), sweepUnstick, func(ctx context.Context, gh *github.Client, cfg *config.Config) {
 			runSupersessionSweepIfDue(ctx, gh, cfg, b.dashSrv, nil, b.logger)
@@ -166,7 +178,7 @@ func (b *boot) sweepJobs() []sweepJob {
 		}},
 		// Keep the webhook-aware minimum/reconcile gates inside the unpark pass.
 		{"issue_unpark", fixed(issueUnparkSweepWebhookInterval), sweepOptional, func(ctx context.Context, gh *github.Client, cfg *config.Config) {
-			runIssueUnparkSweepIfDue(ctx, gh, cfg, b.dashSrv, &unparkLast, b.logger)
+			runIssueUnparkSweepIfDue(ctx, gh, cfg, b.cfg, b.dashSrv, &unparkLast, b.logger)
 		}},
 		{"closed_issue_stage", fixed(closedIssueStageSweepInterval), sweepOptional, func(ctx context.Context, gh *github.Client, cfg *config.Config) {
 			runClosedIssueStageSweepIfDue(ctx, gh, b.dashSrv, nil, b.logger)
@@ -178,13 +190,13 @@ func (b *boot) sweepJobs() []sweepJob {
 			runPriorArtGateResumeSweepIfDue(ctx, gh, cfg, b.dashSrv, nil, b.logger)
 		}},
 		{"sentinel", fixed(sentinelSweepInterval), sweepOptional, func(ctx context.Context, gh *github.Client, cfg *config.Config) {
-			runSentinelSweepIfDue(ctx, gh, cfg, b.dashSrv, nil, b.logger)
+			runSentinelSweepIfDue(ctx, gh, cfg, b.cfg, b.dashSrv, nil, b.logger)
 		}},
 		{"legacy_fleet_report", fixed(legacyFleetReportSweepInterval), sweepOptional, func(ctx context.Context, gh *github.Client, cfg *config.Config) {
 			runLegacyFleetReportSweepIfDue(ctx, gh, cfg, b.dashSrv, nil, b.logger)
 		}},
 		{"good_first_issue", func(cfg *config.Config) time.Duration { return cfg.GoodFirstIssue.IntervalOrDefault() }, sweepOptional, func(ctx context.Context, gh *github.Client, cfg *config.Config) {
-			runGoodFirstIssueSweepIfDue(ctx, gh, cfg, b.dashSrv, gfi, b.lastActionable.Load(), nil, b.logger)
+			runGoodFirstIssueSweepIfDue(ctx, gh, cfg, b.cfg, b.dashSrv, gfi, b.lastActionable.Load(), nil, b.logger)
 		}},
 		{"first_timer", baseInterval, sweepOptional, func(ctx context.Context, gh *github.Client, cfg *config.Config) {
 			runFirstTimerWelcome(ctx, gh, cfg, b.dashSrv, first, b.firstTimerKnownContributor, b.lastActionable.Load(), b.logger)
