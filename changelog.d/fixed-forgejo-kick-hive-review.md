@@ -1,1 +1,1 @@
-- On a Forgejo-only hive, the kick text now says `hive-review` in every form, `--record-verdict` included, is not served and the review goes in a comment through the issue relay, so a reviewer no longer runs a verdict step the forge relay rejects (#20291).
+- On a Forgejo-only hive, the kick text now tells a reviewer to record its verdict with `hive-review --record-verdict` after posting the review as a comment, and says every other `hive-review` form is not served, so a reviewer no longer runs a review step the forge relay rejects (#20291).
