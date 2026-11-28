@@ -28,7 +28,12 @@ func reconcileGitSourceAlerts(sink gitSourceAlertSink, sources []knowledge.GitSo
 		}
 		id := fmt.Sprintf("%s%x", gitSourceAlertPrefix, sha256.Sum256([]byte(source.URL+"\x00"+source.Subpath)))
 		keep[id] = struct{}{}
-		sink.AddSystemAlert(id, "warning", fmt.Sprintf("Knowledge git source %q has failed to sync since %s; its facts may be stale. Check the hive logs for the sync error.", source.Name, source.FailureSince.UTC().Format(time.RFC3339)))
+		since := source.FailureSince.UTC().Format(time.RFC3339)
+		message := fmt.Sprintf("Knowledge git source %q has failed to sync since %s; its facts may be stale. Check the hive logs for the sync error.", source.Name, since)
+		if source.HistoryOnly {
+			message = fmt.Sprintf("Knowledge git source %q has been unable to fetch full git history since %s; its facts are current but their freshness is unknown. Check the hive logs for the history fetch error.", source.Name, since)
+		}
+		sink.AddSystemAlert(id, "warning", message)
 	}
 	sink.ClearSystemAlertsExcept(gitSourceAlertPrefix, keep)
 }

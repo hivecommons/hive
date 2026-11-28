@@ -123,12 +123,19 @@ func gitSourcePull(ctx context.Context, dir, remoteURL string) error {
 	return gitPullWithEnv(pullCtx, dir, gitSourceEnv(), pin...)
 }
 
+// gitIsShallow reports whether the clone in dir has a shallow history marker.
+func gitIsShallow(dir string) (bool, error) {
+	_, err := os.Stat(filepath.Join(dir, gitDirName, "shallow"))
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // gitSourceEnsureFullHistory upgrades clones created before file freshness
 // required complete history. Fetch only from the validated, pinned source URL.
 func gitSourceEnsureFullHistory(ctx context.Context, dir, remoteURL, branch string) error {
-	if _, err := os.Stat(filepath.Join(dir, gitDirName, "shallow")); os.IsNotExist(err) {
-		return nil
-	} else if err != nil {
+	if shallow, err := gitIsShallow(dir); err != nil || !shallow {
 		return err
 	}
 	fetchCtx, cancel := context.WithTimeout(ctx, gitSourceCloneTimeout)

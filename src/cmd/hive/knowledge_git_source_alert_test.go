@@ -49,6 +49,13 @@ func TestGitSourceAlerts(t *testing.T) {
 			t.Errorf("recovered source retained: %s", message)
 		}
 	}
+	sources[1].HistoryOnly = true
+	reconcileGitSourceAlerts(alerts, sources, now)
+	for id, message := range alerts {
+		if id != "unrelated" && (strings.Contains(message, "may be stale") || !strings.Contains(message, "freshness is unknown")) {
+			t.Errorf("history-only failure should not report stale facts: %s", message)
+		}
+	}
 	reconcileGitSourceAlerts(alerts, nil, now)
 	if len(alerts) != 1 || alerts["unrelated"] != "keep" {
 		t.Fatalf("disconnect should clear only source alerts: %v", alerts)

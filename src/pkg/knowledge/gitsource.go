@@ -2,6 +2,7 @@ package knowledge
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -53,8 +54,13 @@ type GitSource struct {
 	mu           sync.RWMutex
 	syncMu       sync.Mutex
 	failureSince time.Time
+	historyOnly  bool
 	ready        bool
 }
+
+// errGitSourceHistory marks a sync whose pull and reindex succeeded but whose
+// full-history fetch failed: content is current, only freshness is unknown.
+var errGitSourceHistory = errors.New("fetching history")
 
 // NewGitSource creates a git source. Call Init() to clone the repo and start
 // the FileStore. The clone lands under baseDir/git-sources/<slug>.
@@ -179,7 +185,7 @@ func (g *GitSource) Sync(ctx context.Context) (err error) {
 		store.Reindex()
 	}
 	if historyErr != nil {
-		return fmt.Errorf("git source %s: fetching history: %w", g.config.Name, historyErr)
+		return fmt.Errorf("git source %s: %w: %w", g.config.Name, errGitSourceHistory, historyErr)
 	}
 	return nil
 }
@@ -190,6 +196,7 @@ func (g *GitSource) recordSyncResult(ctx context.Context, err error) {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.historyOnly = errors.Is(err, errGitSourceHistory)
 	if err == nil {
 		g.failureSince = time.Time{}
 	} else if g.failureSince.IsZero() {
@@ -202,72 +209,86 @@ func newGitSourceFileStore(indexDir, cloneDir, name string, logger *slog.Logger)
 	if err != nil {
 		return nil, err
 	}
-	var mu sync.Mutex
-	var cachedHead string
-	var cachedTimes map[string]time.Time
+	times := &gitCommitTimes{cloneDir: absoluteCloneDir, logger: logger}
+	return newFileStore(indexDir, name, logger, times.snapshot)
+}
+
+// gitCommitTimes resolves each file's last commit time in a git source clone,
+// caching results while HEAD is unchanged.
+type gitCommitTimes struct {
+	cloneDir string
+	logger   *slog.Logger
+
+	mu    sync.Mutex
+	head  string
+	times map[string]time.Time
+}
+
+// snapshot returns a per-reindex lookup pinned to the current HEAD. Freshness
+// is unknown (zero) when history is shallow or HEAD cannot be resolved.
+func (c *gitCommitTimes) snapshot() func(string) time.Time {
 	unknown := func(string) time.Time { return time.Time{} }
-	return newFileStore(indexDir, name, logger, func() func(string) time.Time {
-		// A shallow boundary attributes unchanged files to the boundary commit.
-		if _, err := os.Stat(filepath.Join(absoluteCloneDir, ".git", "shallow")); err == nil || !os.IsNotExist(err) {
-			return unknown
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), gitPullTimeout)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, "git", "--git-dir="+filepath.Join(absoluteCloneDir, ".git"),
-			"--work-tree="+absoluteCloneDir, "--no-replace-objects", "rev-parse", "--verify", "HEAD")
-		cmd.Dir = absoluteCloneDir
-		cmd.Env = append(gitSourceEnv(), "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=")
-		out, err := cmd.Output()
-		if err != nil || strings.TrimSpace(string(out)) == "" {
-			return unknown
-		}
-		head := strings.TrimSpace(string(out))
-		mu.Lock()
-		if cachedHead != head {
-			cachedHead = head
-			cachedTimes = make(map[string]time.Time)
-		}
-		times := cachedTimes
-		mu.Unlock()
-		return func(path string) time.Time {
-			absolutePath, err := filepath.Abs(path)
-			if err != nil {
-				return time.Time{}
-			}
-			rel, err := filepath.Rel(absoluteCloneDir, absolutePath)
-			if err != nil {
-				return time.Time{}
-			}
-			mu.Lock()
-			defer mu.Unlock()
-			if timestamp, ok := times[rel]; ok {
-				return timestamp
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), gitPullTimeout)
-			defer cancel()
-			cmd := exec.CommandContext(ctx, "git", "--git-dir="+filepath.Join(absoluteCloneDir, ".git"),
-				"--work-tree="+absoluteCloneDir, "--no-replace-objects", "--literal-pathspecs",
-				"log", "-1", "--no-show-signature", "--format=%ct", head, "--", filepath.ToSlash(rel))
-			cmd.Dir = absoluteCloneDir
-			cmd.Env = append(gitSourceEnv(), "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=")
-			out, err := cmd.Output()
-			if err != nil {
-				logger.Warn("git source file history unavailable", "path", path, "error", err)
-				return time.Time{}
-			}
-			if strings.TrimSpace(string(out)) == "" {
-				times[rel] = time.Time{}
-				return time.Time{}
-			}
-			seconds, err := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64)
-			if err != nil {
-				return time.Time{}
-			}
-			timestamp := time.Unix(seconds, 0).UTC()
-			times[rel] = timestamp
-			return timestamp
-		}
-	})
+	// A shallow boundary attributes unchanged files to the boundary commit.
+	if shallow, err := gitIsShallow(c.cloneDir); err != nil || shallow {
+		return unknown
+	}
+	out, err := c.git("rev-parse", "--verify", "HEAD")
+	head := strings.TrimSpace(string(out))
+	if err != nil || head == "" {
+		return unknown
+	}
+	c.mu.Lock()
+	if c.head != head {
+		c.head = head
+		c.times = make(map[string]time.Time)
+	}
+	times := c.times
+	c.mu.Unlock()
+	return func(path string) time.Time { return c.lookup(times, head, path) }
+}
+
+func (c *gitCommitTimes) lookup(times map[string]time.Time, head, path string) time.Time {
+	absolutePath, err := filepath.Abs(path)
+	if err != nil {
+		return time.Time{}
+	}
+	rel, err := filepath.Rel(c.cloneDir, absolutePath)
+	if err != nil {
+		return time.Time{}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if timestamp, ok := times[rel]; ok {
+		return timestamp
+	}
+	out, err := c.git("--literal-pathspecs", "log", "-1", "--no-show-signature", "--format=%ct", head, "--", filepath.ToSlash(rel))
+	if err != nil {
+		c.logger.Warn("git source file history unavailable", "path", path, "error", err)
+		return time.Time{}
+	}
+	if strings.TrimSpace(string(out)) == "" {
+		times[rel] = time.Time{}
+		return time.Time{}
+	}
+	seconds, err := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64)
+	if err != nil {
+		return time.Time{}
+	}
+	timestamp := time.Unix(seconds, 0).UTC()
+	times[rel] = timestamp
+	return timestamp
+}
+
+// git runs a local-only git command against the clone: no lazy fetches and
+// no transport protocols, so reads never reach the network.
+func (c *gitCommitTimes) git(args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), gitPullTimeout)
+	defer cancel()
+	base := []string{"--git-dir=" + filepath.Join(c.cloneDir, gitDirName), "--work-tree=" + c.cloneDir, "--no-replace-objects"}
+	cmd := exec.CommandContext(ctx, "git", append(base, args...)...)
+	cmd.Dir = c.cloneDir
+	cmd.Env = append(gitSourceEnv(), "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=")
+	return cmd.Output()
 }
 
 // StartSyncLoop runs periodic git pull + reindex until ctx is cancelled.
@@ -799,6 +820,9 @@ type GitSourceInfo struct {
 	Ready        bool      `json:"ready"`
 	Pages        int       `json:"pages"`
 	FailureSince time.Time `json:"failure_since"`
+	// HistoryOnly is true when the latest failure was only the full-history
+	// fetch: facts are current, but their freshness is unknown.
+	HistoryOnly bool `json:"history_only,omitempty"`
 }
 
 // Info returns dashboard-friendly info about this git source.
@@ -813,6 +837,7 @@ func (g *GitSource) Info() GitSourceInfo {
 		CloneDir:     g.cloneDir,
 		Ready:        g.ready,
 		FailureSince: g.failureSince,
+		HistoryOnly:  g.historyOnly,
 	}
 	store := g.store
 	g.mu.RUnlock()

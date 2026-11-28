@@ -245,6 +245,9 @@ func TestGitSourceInitAndSyncWithCompleteHistory(t *testing.T) {
 	if err := gs.Sync(context.Background()); err == nil || gs.Info().FailureSince.IsZero() {
 		t.Fatal("failed sync did not start a failure interval")
 	}
+	if gs.Info().HistoryOnly {
+		t.Fatal("pull failure reported as history-only")
+	}
 	freshnessGit(t, gs.cloneDir, nil, "config", "remote.origin.url", url)
 	if err := gs.Sync(context.Background()); err != nil || !gs.Info().FailureSince.IsZero() {
 		t.Fatalf("successful sync did not clear failure interval: %v", err)
@@ -279,6 +282,9 @@ func TestGitSourceInitAndSyncWithCompleteHistory(t *testing.T) {
 	freshnessGit(t, work, nil, "push", remote, "HEAD:refs/heads/main")
 	if err := reused.Sync(context.Background()); err == nil || reused.Info().FailureSince.IsZero() {
 		t.Fatalf("unshallow failure did not start a failure interval: %v", err)
+	}
+	if !reused.Info().HistoryOnly {
+		t.Fatal("unshallow-only failure not reported as history-only")
 	}
 	assertFreshness(t, reused.Store(), "later", "")
 	t.Setenv("TEST_FAIL_UNSHALLOW", "")

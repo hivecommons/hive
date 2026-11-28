@@ -38,14 +38,14 @@ knowledge:
 ```
 
 Config fields (`GitSourceConfigYAML`, `pkg/config/knowledge_config.go:58-65`, mirrored
-by the runtime type `GitSourceConfig`, `pkg/knowledge/gitsource.go:33-39`):
+by the runtime type `GitSourceConfig` in `pkg/knowledge/gitsource.go`):
 
 | YAML key | Required | Default | Notes |
 |---|---|---|---|
 | `name` | Yes | — | Display name; also the key used to look up/remove the source via the API. |
 | `url` | Yes | — | Git remote URL. **`https://` only** — see Auth below. |
 | `branch` | No | `main` | Branch to clone. Connecting through the dashboard/API with a blank branch resolves the remote default (`git ls-remote --symref <url> HEAD`) and records it in the saved config. |
-| `subpath` | No | — (whole repo) | When set, only this subdirectory is checked out (git sparse-checkout, `gitsource.go:199-219,232-248`) and indexed. |
+| `subpath` | No | — (whole repo) | When set, only this subdirectory is checked out (git sparse-checkout, `ensureCloned` and `setupSparseCheckout`) and indexed. |
 | `layer` | No | `project` when set via the API (`api_knowledge.go:1032-1034`); **required, no code default, when set via `hive.yaml`** | One of `personal`, `project`, `org`, `community` — see Layer semantics below. |
 
 ### What "indexed" means
@@ -78,7 +78,7 @@ lower number = higher precedence, i.e. overrides on conflict):
 **There is no auth configuration for git sources.** `ensureCloned` invokes a
 plain `git clone` with `GIT_TERMINAL_PROMPT=0` (so a credential prompt fails
 instead of hanging) and no token, SSH key, or credential-helper wiring
-(`gitsource.go:183-227,503-512`). In practice this means:
+(`ensureCloned` and `gitSourceEnv`). In practice this means:
 
 - A **public HTTPS repo** works with just `url:`.
 - A **private repo** will fail to clone — there is no field to supply a
@@ -90,7 +90,7 @@ instead of hanging) and no token, SSH key, or credential-helper wiring
   repo.
 - Only `https://` (and, if `HIVE_ALLOW_PRIVATE_GIT_SOURCE=true`, `http://`)
   URLs validate at all; `git@`-style SCP syntax is explicitly rejected
-  (`gitsource.go:267-268,275-281`).
+  (`ValidateGitSourceURLContext`, `isSCPStyleGitURL`).
 
 If your knowledge source is private, treat this as unsupported today rather
 than assuming a missing config knob — see Open questions.
@@ -100,12 +100,12 @@ than assuming a missing config knob — see Open questions.
 `ValidateGitSourceURLContext` rejects URLs whose host resolves to a
 loopback, private, or link-local address (including the cloud metadata IP)
 before cloning, and fails closed on a DNS lookup error
-(`gitsource.go:259-351`). git itself is invoked with
+(`ValidateGitSourceURLContext`). git itself is invoked with
 `-c http.followRedirects=false` so a remote can't 302 the clone to an
-internal address after validation passes (`gitsource.go:479-501`). An
+internal address after validation passes (`gitNoRedirectArgs`, `gitCmdArgs`). An
 in-cluster git server (e.g. an internal GitLab) needs
 `HIVE_ALLOW_PRIVATE_GIT_SOURCE=true` set as an explicit opt-in
-(`gitsource.go:293-297,368-370`).
+(`allowPrivateGitSource`).
 
 ### Refresh / staleness
 
@@ -113,7 +113,9 @@ Once connected, a background loop pulls and reindexes every 5 minutes.
 Failed syncs are logged at `warn` and retried on the next tick. After one
 hour of continuous failures, a dashboard warning identifies the affected
 source and advises checking the logs. The warning clears when sync succeeds
-or the source is disconnected. A restart resets the failure interval.
+or the source is disconnected. A restart resets the failure interval. When
+the pull succeeded and only the full-history fetch keeps failing, the warning
+says instead that the facts are current but their freshness is unknown.
 
 ### Repository knowledge review
 

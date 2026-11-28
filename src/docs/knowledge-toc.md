@@ -18,7 +18,7 @@ chooses. Both honour the [lifecycle](knowledge-lifecycle.md) default: only
 | `tags` | Up to 6 tags |
 | `status` | Lifecycle state (`approved` unless included explicitly) |
 | `confidence` | Present only when the entry has a scored confidence |
-| `updated`, `size_bytes` | Freshness (file modification time) and body size, for file-backed stores |
+| `updated`, `size_bytes` | Freshness and body size, for file-backed stores. `updated` is the file modification time, except for git-source entries, which report the file's last commit date and omit `updated` when that date is unknown |
 | `source` | Source URL or label (capped at 160 characters) for citation |
 | `superseded_by` | Replacement entry, when there is one |
 

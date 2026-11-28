@@ -46,7 +46,9 @@ signals Hive already stores:
    - freshness adjusts an otherwise scored fact; a timestamp alone does not
      turn an otherwise signal-free fact into a scored one. Git-source facts use
      their last file commit date rather than the local checkout modification
-     time; if that date is unavailable, it is treated as unknown.
+     time; if that date is unavailable, it is treated as unknown. Frontmatter
+     `synced:`, `imported:` and `synthesized:` dates are ignored for
+     git-source freshness.
 
 Scores are clamped to `0.05..0.99` and rounded to percentage precision.
 Facts with no explicit confidence and no provenance, validation, related-link,
