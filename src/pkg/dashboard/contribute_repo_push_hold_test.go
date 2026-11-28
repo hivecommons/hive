@@ -140,8 +140,8 @@ func TestRepoPushHold_NoScopeEvidenceTakesTwoReports(t *testing.T) {
 	const repo = "myorg/repo"
 	task := pushHoldTask(repo, 260)
 
-	// The first report, through the entry point both handlers use.
-	if hub.holdRepoIfForkPushFailed(c, task, pushHoldReasonNoScope) {
+	// The first report, through the two halves both handlers run.
+	if pushHoldFromReason(hub, c, task, pushHoldReasonNoScope) {
 		t.Fatal("one report with no scope evidence must not book a hold")
 	}
 	if _, active := hub.contributorRepoPushHoldActive(id, repo, time.Now()); active {
@@ -154,7 +154,7 @@ func TestRepoPushHold_NoScopeEvidenceTakesTwoReports(t *testing.T) {
 		t.Fatalf("after one report the contributor must still be offered the repository, got %+v", msg)
 	}
 	// The second report inside the window books the first hold.
-	if !hub.holdRepoIfForkPushFailed(c, task, pushHoldReasonNoScope) {
+	if !pushHoldFromReason(hub, c, task, pushHoldReasonNoScope) {
 		t.Fatal("a second report within 24 hours must book the hold")
 	}
 	hold, active := hub.contributorRepoPushHoldActive(id, repo, time.Now())
@@ -189,7 +189,7 @@ func TestRepoPushHold_NoScopeEvidenceTakesTwoReports(t *testing.T) {
 
 	// Scope-backed evidence books at once, strike or no strike.
 	scoped := streakConn("ct-strike-scoped")
-	if !hub.holdRepoIfForkPushFailed(scoped, task, pushHoldReasonFailed) {
+	if !pushHoldFromReason(hub, scoped, task, pushHoldReasonFailed) {
 		t.Fatal("a failed push with workflow-scope evidence must book the hold at once")
 	}
 	// Each repository and each contributor has its own strike.
@@ -261,6 +261,16 @@ func pushHoldTask(repo string, number int) *WSTaskAssign {
 	return &WSTaskAssign{TaskID: "ct-" + repo + "-" + itoa(number), Kind: "issue", Repo: repo, Number: number}
 }
 
+// pushHoldFromReason runs both halves of the push hold on reason, as the two
+// terminal handlers do (recordRepoPushHoldReport, then announceRepoPushHold),
+// without booking anything on the issue, and reports whether a hold was
+// booked. The handler tests below cover what the issue gets.
+func pushHoldFromReason(hub *ContributeWSHub, c *ContributorConnection, task *WSTaskAssign, reason string) bool {
+	report := hub.recordRepoPushHoldReport(c, task, reason)
+	hub.announceRepoPushHold(c, task, reason, report)
+	return report.booked()
+}
+
 // TestRepoPushHold_HeldRepoSkippedForThatContributorOnly: a classified failure
 // books a six hour hold; the held contributor is offered the other
 // repository's work, and another contributor is offered the held repository's
@@ -271,10 +281,10 @@ func TestRepoPushHold_HeldRepoSkippedForThatContributorOnly(t *testing.T) {
 	held := streakConn("ct-held")
 	other := streakConn("ct-other")
 
-	if hub.holdRepoIfForkPushFailed(held, pushHoldTask("myorg/repo", 200), blockedReason) {
+	if pushHoldFromReason(hub, held, pushHoldTask("myorg/repo", 200), blockedReason) {
 		t.Fatal("a reason that is not a fork push failure must not book a hold")
 	}
-	if !hub.holdRepoIfForkPushFailed(held, pushHoldTask("myorg/repo", 200), pushHoldReasonFailed) {
+	if !pushHoldFromReason(hub, held, pushHoldTask("myorg/repo", 200), pushHoldReasonFailed) {
 		t.Fatal("a fork push failure must book a hold")
 	}
 	hold, active := hub.contributorRepoPushHoldActive(contributorFlapIdentity(held), "myorg/repo", time.Now())
@@ -296,7 +306,7 @@ func TestRepoPushHold_HeldRepoSkippedForThatContributorOnly(t *testing.T) {
 	if msg := hub.selectTask(laptop); msg != nil && msg.Type == "task_assign" && msg.Repo == "myorg/repo" {
 		t.Fatalf("another session of the held contributor must not be offered the held repository, got %+v", msg)
 	}
-	if hub.holdRepoIfForkPushFailed(laptop, pushHoldTask("myorg/repo", 203), pushHoldReasonIdle) {
+	if pushHoldFromReason(hub, laptop, pushHoldTask("myorg/repo", 203), pushHoldReasonIdle) {
 		t.Fatal("a second session's failure inside the hold must not book another")
 	}
 	msg = hub.selectTask(other)
@@ -316,7 +326,7 @@ func TestRepoPushHold_OnlyHeldWorkQueuedSaysWhy(t *testing.T) {
 	hub, s := covK2Hub(t)
 	pushHoldRepos(s, []int{211}, nil)
 	held := streakConn("ct-held-only")
-	hub.holdRepoIfForkPushFailed(held, pushHoldTask("myorg/repo", 210), pushHoldReasonIdle)
+	pushHoldFromReason(hub, held, pushHoldTask("myorg/repo", 210), pushHoldReasonIdle)
 
 	msg := hub.selectTask(held)
 	if msg == nil || msg.Type != "task_unavailable" || msg.Reason != taskUnavailableNoMatchingWork {
@@ -503,10 +513,10 @@ func TestRepoPushHold_NoticeSentOncePerHold(t *testing.T) {
 	c := streakConn("ct-notice")
 	c.ws = server
 
-	if !hub.holdRepoIfForkPushFailed(c, pushHoldTask("myorg/repo", 231), pushHoldReasonFailed) {
+	if !pushHoldFromReason(hub, c, pushHoldTask("myorg/repo", 231), pushHoldReasonFailed) {
 		t.Fatal("setup: the failure must book a hold")
 	}
-	if hub.holdRepoIfForkPushFailed(c, pushHoldTask("myorg/repo", 232), pushHoldReasonIdle) {
+	if pushHoldFromReason(hub, c, pushHoldTask("myorg/repo", 232), pushHoldReasonIdle) {
 		t.Fatal("a second failure inside the hold must not book another")
 	}
 	// A frame sent after both calls: if the second call had sent a notice it
@@ -659,6 +669,14 @@ func TestRepoPushHold_VerifiedPRClearsWireShape(t *testing.T) {
 		p := findContributor(reg["contributor_id"])
 		return p != nil && p.TasksWithPR == 1
 	}, "the verified completion to be recorded")
+	// The issue is completed as it always was: the with-PR cooldown, and no
+	// release cooldown.
+	if got := recordedCooldown(t, hub, noPRKey("acme/widgets", 1)); got != hub.configuredWithPRCooldown() {
+		t.Fatalf("a verified pull request must book the with-PR cooldown, got %v want %v", got, hub.configuredWithPRCooldown())
+	}
+	if hub.isTaskInFailureCooldown("acme/widgets", 1) {
+		t.Fatal("a verified pull request must not book the release cooldown")
+	}
 
 	hub.pushHoldMu.Lock()
 	_, kept := hub.repoPushHolds[contributorRepoPushHoldKey(contributorFlapIdentity(c), "acme/widgets")]
@@ -681,7 +699,7 @@ func TestRepoPushHold_VerifiedPRClearsWireShape(t *testing.T) {
 func TestRepoPushHold_HeldOutOfEveryRepoDoesNotCover(t *testing.T) {
 	hub, s, relay, sess, read := noWorkRelay(t)
 	oneActionableIssue(s)
-	hub.holdRepoIfForkPushFailed(relay, pushHoldTask("myorg/repo1", 100), toolingBlockedReason)
+	pushHoldFromReason(hub, relay, pushHoldTask("myorg/repo1", 100), toolingBlockedReason)
 	if f := read(); f["type"] != "notice" {
 		t.Fatalf("setup: booking the hold must send the notice, got %v", f)
 	}
@@ -799,5 +817,281 @@ assert(!unsafe.includes('<img>') && !unsafe.includes('<script>') && !unsafe.incl
 `
 	if out, err := exec.Command(node, "-e", js).CombinedOutput(); err != nil {
 		t.Fatalf("push hold rendering failed: %v\n%s", err, out)
+	}
+}
+
+// The issue side of a booked hold. A contributor whose pushes were refused
+// left five issues in a four-hour completion cooldown on a production hive:
+// the agent had made the fix each time and lost it, the account was already
+// held off the repository, and nobody else could pick the issues up for
+// hours. A report that books a hold now releases the issue instead: the
+// ten-minute release cooldown, as for a provider-quota failure.
+
+// pushHoldAssign puts the issue on c as its current task, as an assignment
+// would, and returns it.
+func pushHoldAssign(c *ContributorConnection, repo string, number int) *WSTaskAssign {
+	task := pushHoldTask(repo, number)
+	c.mu.Lock()
+	c.currentTask = task
+	c.mu.Unlock()
+	return task
+}
+
+// completeIdle reports task complete with no pull request and reason,
+// through the real task_complete handler, as a relay that read the agent's
+// `HIVE_VERDICT: complete` does.
+func completeIdle(hub *ContributeWSHub, c *ContributorConnection, task *WSTaskAssign, reason string) {
+	(&wsSession{h: hub, contributor: c}).handleTaskComplete(WSMessage{
+		Type: "task_complete", TaskID: task.TaskID, Result: "completed",
+		CompletionSignal: completionSignalVerdict, VerdictReason: reason,
+	})
+}
+
+// completionBooked reports whether the issue carries a completion record
+// (the completion cooldown's stamp) and a no-PR streak entry.
+func completionBooked(hub *ContributeWSHub, repo string, number int) (completion, streak bool) {
+	key := noPRKey(repo, number)
+	hub.completedMu.Lock()
+	defer hub.completedMu.Unlock()
+	_, completion = hub.completedTasks[key]
+	_, streak = hub.noPRStreaks[key]
+	return completion, streak
+}
+
+// releasedDecision reports whether the decision ring holds a push hold
+// decision for username that says the issue was released.
+func releasedDecision(hub *ContributeWSHub, username string) bool {
+	entries, _ := hub.decisions.forUser(username, 0)
+	for _, d := range entries {
+		if strings.HasPrefix(d.Detail, contributorRepoPushHoldReason+":") && strings.Contains(d.Detail, "the issue was released for other contributors") {
+			return true
+		}
+	}
+	return false
+}
+
+// TestRepoPushHold_IdleCompletionReleasesTheIssue: a no-PR idle with
+// scope-backed evidence books the hold and gives the issue the ten-minute
+// release cooldown, not the completion cooldown: another contributor is
+// offered it ten minutes later, the held contributor is not. The idle reason
+// is still on record. A completion inside the standing hold releases its
+// issue without touching the hold.
+func TestRepoPushHold_IdleCompletionReleasesTheIssue(t *testing.T) {
+	hub, s := covK2Hub(t)
+	pushHoldRepos(s, []int{501}, []int{502})
+	c := streakConn("ct-idle-release")
+	const repo = "myorg/repo"
+
+	completeIdle(hub, c, pushHoldAssign(c, repo, 501), pushHoldReasonIdle)
+
+	if _, held := hub.contributorRepoPushHoldActive(contributorFlapIdentity(c), repo, time.Now()); !held {
+		t.Fatal("a no-PR idle with workflow-scope evidence must book the push hold")
+	}
+	if hub.isTaskInCooldown(repo, 501) {
+		t.Fatalf("a report that books the hold must release the issue, not book the completion cooldown (%v)", hub.cooldownExpiryKey(noPRKey(repo, 501)))
+	}
+	if completion, streak := completionBooked(hub, repo, 501); completion || streak {
+		t.Fatalf("a released issue must carry no completion record and no no-PR streak step, got completion=%v streak=%v", completion, streak)
+	}
+	if !hub.isTaskInFailureCooldown(repo, 501) {
+		t.Fatal("a released issue must get the ten-minute release cooldown")
+	}
+	if n := hub.recentFailureCount(repo, 501); n != 0 {
+		t.Fatalf("a release must not count toward the issue's quarantine, got %d", n)
+	}
+	if rec, ok := hub.idleCompletionKey(noPRKey(repo, 501)); !ok || !strings.Contains(rec.Reason, "push to fork user/repo") || rec.Reporter != "ct-idle-release" {
+		t.Fatalf("the idle reason must still be on record, got ok=%v %+v", ok, rec)
+	}
+	if !releasedDecision(hub, "ct-idle-release") {
+		t.Fatal("the decision ring must say the issue was released for other contributors")
+	}
+
+	// Inside the ten minutes nobody is handed it; after them, another
+	// contributor is, and the held contributor is not.
+	assignedIssue(t, hub, streakConn("ct-idle-other"), "myorg/fresh", 502)
+	ageReleaseCooldown(hub, repo, 501)
+	if msg := hub.selectTask(c); msg != nil && msg.Type == "task_assign" && msg.Repo == repo {
+		t.Fatalf("the held contributor must not be offered the repository again, got %+v", msg)
+	}
+	assignedIssue(t, hub, streakConn("ct-idle-next"), repo, 501)
+
+	// The same account's other session, whose task was in flight when the
+	// hold was booked, reports the same failure on another issue there: the
+	// hold is left as it is, no second notice goes out, and that issue is
+	// released too.
+	before, _ := hub.contributorRepoPushHoldActive(contributorFlapIdentity(c), repo, time.Now())
+	server, client := wsPipe(t)
+	laptop := streakConn("ct-idle-release")
+	laptop.session = "laptop"
+	laptop.ws = server
+	completeIdle(hub, laptop, pushHoldAssign(laptop, repo, 503), pushHoldReasonIdle)
+	if hub.isTaskInCooldown(repo, 503) || !hub.isTaskInFailureCooldown(repo, 503) || hub.recentFailureCount(repo, 503) != 0 {
+		t.Fatal("a report inside a standing hold must release its issue: the release cooldown only")
+	}
+	if after, _ := hub.contributorRepoPushHoldActive(contributorFlapIdentity(c), repo, time.Now()); after.Count != before.Count || !after.Until.Equal(before.Until) {
+		t.Fatalf("a report inside a standing hold must not extend or escalate it: before %+v, after %+v", before, after)
+	}
+	if err := laptop.send(WSMessage{Type: "ping", Seq: 99}); err != nil {
+		t.Fatalf("send marker: %v", err)
+	}
+	if next := readWire(t, client); next["type"] != "ping" {
+		t.Fatalf("a report inside a standing hold must send no notice, got %v", next)
+	}
+}
+
+// TestRepoPushHold_FailureInsideStandingHoldReleasesTheIssue: the failure
+// path of the same case. A second session of the held account fails another
+// issue in the repository with the same push failure: no failure count, no
+// reclaim cooldown, the release cooldown only, and the hold is unchanged.
+func TestRepoPushHold_FailureInsideStandingHoldReleasesTheIssue(t *testing.T) {
+	hub, _ := covK2Hub(t)
+	const repo = "myorg/repo"
+	c := streakConn("ct-fail-inside")
+	pushHoldAssign(c, repo, 541)
+	failAssignedTask(t, hub, c, pushHoldReasonFailed)
+	before, held := hub.contributorRepoPushHoldActive(contributorFlapIdentity(c), repo, time.Now())
+	if !held {
+		t.Fatal("setup: the first failure must book the hold")
+	}
+
+	laptop := streakConn("ct-fail-inside")
+	laptop.session = "laptop"
+	pushHoldAssign(laptop, repo, 542)
+	failAssignedTask(t, hub, laptop, pushHoldReasonFailed)
+	if !hub.isTaskInFailureCooldown(repo, 542) || hub.recentFailureCount(repo, 542) != 0 {
+		t.Fatal("a failure inside a standing hold must release its issue: the release cooldown and no count")
+	}
+	if hub.inReclaimCooldown(identityOf(laptop), noPRKey(repo, 542)) {
+		t.Fatal("a failure inside a standing hold must not book the reclaim cooldown")
+	}
+	if after, _ := hub.contributorRepoPushHoldActive(contributorFlapIdentity(c), repo, time.Now()); after.Count != before.Count || !after.Until.Equal(before.Until) {
+		t.Fatalf("a failure inside a standing hold must not extend or escalate it: before %+v, after %+v", before, after)
+	}
+}
+
+// TestRepoPushHold_IdleStrikeThenRelease: a no-PR idle that only says the
+// push to the fork was refused is a strike, books nothing, and its issue
+// keeps today's completion cooldown. The second such report within 24 hours
+// books the hold and releases its issue.
+func TestRepoPushHold_IdleStrikeThenRelease(t *testing.T) {
+	hub, s := covK2Hub(t)
+	pushHoldRepos(s, []int{511, 512}, nil)
+	c := streakConn("ct-idle-strike")
+	const repo = "myorg/repo"
+
+	completeIdle(hub, c, pushHoldAssign(c, repo, 511), pushHoldReasonNoScope)
+	if _, held := hub.contributorRepoPushHoldActive(contributorFlapIdentity(c), repo, time.Now()); held {
+		t.Fatal("a first report with no scope evidence must not book a hold")
+	}
+	if !hub.isTaskInCooldown(repo, 511) || hub.isTaskInFailureCooldown(repo, 511) {
+		t.Fatal("a strike books nothing, so the issue keeps the completion cooldown and no release cooldown")
+	}
+	if got := recordedCooldown(t, hub, noPRKey(repo, 511)); got != completedNoPRCooldownHours*time.Hour {
+		t.Fatalf("want the usual no-PR completion cooldown after a strike, got %v", got)
+	}
+	if releasedDecision(hub, "ct-idle-strike") {
+		t.Fatal("a strike must record no release")
+	}
+
+	completeIdle(hub, c, pushHoldAssign(c, repo, 512), pushHoldReasonNoScope)
+	hold, held := hub.contributorRepoPushHoldActive(contributorFlapIdentity(c), repo, time.Now())
+	if !held || hold.Count != 1 {
+		t.Fatalf("the second report within 24 hours must book the hold, got held=%v %+v", held, hold)
+	}
+	if hub.isTaskInCooldown(repo, 512) || !hub.isTaskInFailureCooldown(repo, 512) || hub.recentFailureCount(repo, 512) != 0 {
+		t.Fatal("the report that books the hold must release its issue: the release cooldown only")
+	}
+	if !releasedDecision(hub, "ct-idle-strike") {
+		t.Fatal("the decision ring must say the issue was released for other contributors")
+	}
+	// The strike's issue keeps what it was booked.
+	if !hub.isTaskInCooldown(repo, 511) {
+		t.Fatal("the first report's issue must keep its completion cooldown")
+	}
+}
+
+// TestRepoPushHold_FailureReleasesTheIssue: a task_failed with scope-backed
+// evidence books the hold and only the release cooldown on the issue: no
+// failure count, no quarantine step (even for a permanent failure), no
+// reclaim cooldown. Ten minutes later another contributor is offered it.
+func TestRepoPushHold_FailureReleasesTheIssue(t *testing.T) {
+	hub, s := covK2Hub(t)
+	pushHoldRepos(s, []int{521}, []int{522})
+	c := streakConn("ct-fail-release")
+	const repo = "myorg/repo"
+
+	pushHoldAssign(c, repo, 521)
+	failAssignedTask(t, hub, c, pushHoldReasonFailed)
+
+	if _, held := hub.contributorRepoPushHoldActive(contributorFlapIdentity(c), repo, time.Now()); !held {
+		t.Fatal("a failure with workflow-scope evidence must book the push hold")
+	}
+	if !hub.isTaskInFailureCooldown(repo, 521) {
+		t.Fatal("a released issue must get the ten-minute release cooldown")
+	}
+	if n := hub.recentFailureCount(repo, 521); n != 0 {
+		t.Fatalf("a release must not count toward the issue's quarantine, got %d", n)
+	}
+	if hub.inReclaimCooldown(identityOf(c), noPRKey(repo, 521)) {
+		t.Fatal("a release must not book the reclaim cooldown: the hold already keeps the contributor off the repository")
+	}
+	if hub.isTaskInCooldown(repo, 521) {
+		t.Fatal("a failure books no completion cooldown")
+	}
+	if !releasedDecision(hub, "ct-fail-release") {
+		t.Fatal("the decision ring must say the issue was released for other contributors")
+	}
+
+	assignedIssue(t, hub, streakConn("ct-fail-other"), "myorg/fresh", 522)
+	ageReleaseCooldown(hub, repo, 521)
+	if msg := hub.selectTask(c); msg != nil && msg.Type == "task_assign" && msg.Repo == repo {
+		t.Fatalf("the held contributor must not be offered the repository again, got %+v", msg)
+	}
+	assignedIssue(t, hub, streakConn("ct-fail-next"), repo, 521)
+
+	// A permanent failure would quarantine the issue at once; released, it
+	// takes no step toward quarantine.
+	perm := streakConn("ct-fail-permanent")
+	task := pushHoldAssign(perm, repo, 523)
+	(&wsSession{h: hub, contributor: perm}).handleTaskFailed(WSMessage{Type: "task_failed", TaskID: task.TaskID, Reason: pushHoldReasonFailed, Permanent: true})
+	if n := hub.recentFailureCount(repo, 523); n != 0 {
+		t.Fatalf("a released permanent failure must not count toward quarantine, got %d", n)
+	}
+	ageReleaseCooldown(hub, repo, 523)
+	if hub.isTaskInFailureCooldown(repo, 523) {
+		t.Fatal("a released issue must leave its cooldown in ten minutes, not the six-hour quarantine")
+	}
+}
+
+// TestRepoPushHold_FailureWithoutHoldUnchanged: a task_failed that books no
+// hold (no push evidence, or a first strike) books the failure cooldown, the
+// failure count and the reclaim cooldown exactly as before, and records no
+// release.
+func TestRepoPushHold_FailureWithoutHoldUnchanged(t *testing.T) {
+	hub, s := covK2Hub(t)
+	pushHoldRepos(s, []int{531, 532}, nil)
+	const repo = "myorg/repo"
+	for _, tc := range []struct {
+		user, reason string
+		number       int
+	}{
+		{"ct-fail-plain", "CI failed after the push: the lint job is red and the unit tests time out", 531},
+		{"ct-fail-strike", pushHoldReasonNoScope, 532},
+	} {
+		c := streakConn(tc.user)
+		pushHoldAssign(c, repo, tc.number)
+		failAssignedTask(t, hub, c, tc.reason)
+		if _, held := hub.contributorRepoPushHoldActive(contributorFlapIdentity(c), repo, time.Now()); held {
+			t.Fatalf("%s: this failure must book no hold", tc.user)
+		}
+		if !hub.isTaskInFailureCooldown(repo, tc.number) || hub.recentFailureCount(repo, tc.number) != 1 {
+			t.Fatalf("%s: the failure must book the failure cooldown and count toward quarantine", tc.user)
+		}
+		if !hub.inReclaimCooldown(identityOf(c), noPRKey(repo, tc.number)) {
+			t.Fatalf("%s: the failure must keep the reclaim cooldown for this contributor", tc.user)
+		}
+		if releasedDecision(hub, tc.user) {
+			t.Fatalf("%s: no hold, so no release must be recorded", tc.user)
+		}
 	}
 }

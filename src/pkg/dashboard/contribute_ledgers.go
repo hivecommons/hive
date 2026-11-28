@@ -1052,3 +1052,45 @@ func (h *ContributeWSHub) markTaskCompletedVerdictKeySignal(key string, prURL, v
 		h.saveFailedTasks()
 	}
 }
+
+// releaseIdleCompletionKey books a no-PR idle completion as a release of the
+// item, not a completion. The task_complete handler calls it in place of
+// markTaskCompletedVerdictKeySignal when the same report booked a push hold
+// for the reporting contributor, or arrived while that hold stood
+// (contribute_repo_push_hold.go): the agent's
+// work was lost to that contributor's fork, not to anything about the issue,
+// and the hold already keeps that contributor off the whole repository, so
+// the issue should be offered to others soon, not after the four-hour no-PR
+// cooldown.
+//
+// The item gets the release cooldown, the same stamp bookReleaseCooldownKey
+// books: failedTaskCooldownMinutes, no step toward quarantine. Of what
+// markTaskCompletedVerdictKeySignal books for a no-PR idle:
+//   - kept: the idle-completion record (bookIdleCompletionLocked), the reason
+//     the relay dropped the item. bookReleaseCooldownKey would drop it,
+//     because a release normally comes after the completion it replaces;
+//     here it is that completion's own reason, so it stays;
+//   - not booked: the completion cooldown (completedTasks and its duration
+//     and PR maps) and the no-PR streak, whose only use is to escalate the
+//     next completion cooldown;
+//   - left as it stands: the failure history. A completion with evidence
+//     clears it and a failure adds to it; a release does neither, as on the
+//     provider-quota path.
+//
+// An idle verdict books no no_work verdict and no claim, so nothing else is
+// skipped. Every other part of the task_complete settlement (run record,
+// profile counters, failure streak, quota hold) is the handler's and runs as
+// for any idle completion.
+func (h *ContributeWSHub) releaseIdleCompletionKey(key, reporter, reason, signal string) {
+	if key == "" {
+		return
+	}
+	h.completedMu.Lock()
+	h.failedTasks[key] = time.Now()
+	idleLedgerDirty := h.bookIdleCompletionLocked(key, "", completionVerdictIdle, reporter, reason, signal)
+	h.completedMu.Unlock()
+	h.saveFailedTasks()
+	if idleLedgerDirty {
+		h.saveIdleCompletions()
+	}
+}

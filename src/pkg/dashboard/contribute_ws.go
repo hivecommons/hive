@@ -4843,31 +4843,51 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				go h.postNeedsDecisionPark(&taskCopy, msg.TaskID, s.contributor.profile.GitHubUsername, verdictReason, taskAssignedAt)
 			}
 			if completedTask != nil {
-				// #2393 item 7 + #2565: the full week-long cooldown is applied
-				// only for a VERIFIED PR; an unverified or no-PR completion gets
-				// the short cooldown so the issue is not locked for a week (and,
-				// per #2492/#2557, still gets a non-zero cooldown so it is not
-				// instantly re-offered in a tight loop). #3987: a no_work_needed
-				// verdict additionally books the durable offer-suppression
-				// verdict (see markTaskCompletedVerdict).
-				h.markTaskCompletedVerdictKeySignal(completedTask.identityKey(), verifiedPR,
-					verdict, s.contributor.profile.GitHubUsername, verdictReason,
-					msg.CompletionSignal)
+				// A no-PR idle whose reason says the push to the fork was
+				// rejected books a push hold, so the contributor is not
+				// handed that repository again until it lapses
+				// (contribute_repo_push_hold.go). Read first: a report
+				// that books the hold, or arrives while it stands,
+				// releases the issue below instead of completing it. The ledger is the only thing this
+				// touches; the log line and the notice follow the booking.
+				var pushHold repoPushHoldReport
+				if verifiedPR == "" && verdict == completionVerdictIdle {
+					pushHold = h.recordRepoPushHoldReport(s.contributor, completedTask, verdictReason)
+				}
+				if pushHold.releasesIssue() {
+					// The work was lost to this contributor's fork, and the
+					// hold (booked now or already standing) keeps them off
+					// the repository: the issue gets the ten-minute release
+					// cooldown, not the no-PR completion cooldown, so another
+					// contributor is offered it soon. The idle reason is
+					// still recorded.
+					h.releaseIdleCompletionKey(completedTask.identityKey(),
+						s.contributor.profile.GitHubUsername, verdictReason, msg.CompletionSignal)
+				} else {
+					// #2393 item 7 + #2565: the full week-long cooldown is applied
+					// only for a VERIFIED PR; an unverified or no-PR completion gets
+					// the short cooldown so the issue is not locked for a week (and,
+					// per #2492/#2557, still gets a non-zero cooldown so it is not
+					// instantly re-offered in a tight loop). #3987: a no_work_needed
+					// verdict additionally books the durable offer-suppression
+					// verdict (see markTaskCompletedVerdict).
+					h.markTaskCompletedVerdictKeySignal(completedTask.identityKey(), verifiedPR,
+						verdict, s.contributor.profile.GitHubUsername, verdictReason,
+						msg.CompletionSignal)
+				}
 				// A no-PR idle keeps when its task started, so the
 				// author-reply release can tell a question this task
 				// asked from an older one (contribute_author_reply.go).
 				h.stampIdleCompletionTaskStart(completedTask.identityKey(), runStart)
 				// A verified pull request proves this contributor can push
 				// to their fork of the repository: forget any push hold and
-				// its count. A no-PR idle whose reason says the push to the
-				// fork was rejected books one instead, so the contributor is
-				// not handed that repository again until it lapses
-				// (contribute_repo_push_hold.go).
+				// its count. A no-PR idle announces what its reason did to
+				// the push hold above.
 				switch {
 				case verifiedPR != "":
 					h.clearContributorRepoPushHold(contributorFlapIdentity(s.contributor), completedTask.Repo)
 				case verdict == completionVerdictIdle:
-					h.holdRepoIfForkPushFailed(s.contributor, completedTask, verdictReason)
+					h.announceRepoPushHold(s.contributor, completedTask, verdictReason, pushHold)
 				}
 				// #7871: a no_work_needed reason usually names WHAT settled
 				// the issue. Verify the citation against GitHub and, if it
@@ -5172,23 +5192,35 @@ func (s *wsSession) handleTaskFailed(msg WSMessage) {
 				}
 			}
 			if failedTask != nil && !quotaExhausted {
-				// #2435: record a short failure cooldown (and advance the
-				// consecutive-failure/quarantine counter) so a just-failed
-				// issue is not immediately re-admissible and handed straight
-				// back out ahead of the rest of the queue. A permanent failure
-				// counts more toward the quarantine threshold.
-				h.recordTaskFailureForTask(failedTask, msg.Permanent)
-				// hivecommons/hive#13093: and keep THIS contributor off it
-				// for far longer than the global ten minutes, so a relay
-				// whose environment cannot run the task stops re-taking
-				// it (and flapping its claim) while others may still try.
-				h.bookReclaimCooldown(identityOf(s.contributor), failedTask.identityKey())
 				// A failure whose reason says the push to the contributor's
 				// fork was rejected holds the whole repository back from
 				// this contributor, not only this issue: every other issue
 				// there would fail the same way (contribute_repo_push_hold.go).
-				// The issue's own cooldown above is unchanged.
-				h.holdRepoIfForkPushFailed(s.contributor, failedTask, msg.Reason)
+				// Read first: a report that books the hold, or arrives
+				// while it stands, releases the issue instead of failing it.
+				pushHold := h.recordRepoPushHoldReport(s.contributor, failedTask, msg.Reason)
+				if pushHold.releasesIssue() {
+					// The failure was this contributor's fork, not the
+					// issue: the release cooldown, as for a quota failure,
+					// with no step toward quarantine. No reclaim cooldown
+					// either: the hold already keeps this contributor's
+					// whole account off the whole repository, six hours at
+					// first, as long as the default reclaim window.
+					h.bookReleaseCooldownKey(failedTask.identityKey())
+				} else {
+					// #2435: record a short failure cooldown (and advance the
+					// consecutive-failure/quarantine counter) so a just-failed
+					// issue is not immediately re-admissible and handed straight
+					// back out ahead of the rest of the queue. A permanent failure
+					// counts more toward the quarantine threshold.
+					h.recordTaskFailureForTask(failedTask, msg.Permanent)
+					// hivecommons/hive#13093: and keep THIS contributor off it
+					// for far longer than the global ten minutes, so a relay
+					// whose environment cannot run the task stops re-taking
+					// it (and flapping its claim) while others may still try.
+					h.bookReclaimCooldown(identityOf(s.contributor), failedTask.identityKey())
+				}
+				h.announceRepoPushHold(s.contributor, failedTask, msg.Reason, pushHold)
 			}
 			// #2547: keep the failure reason instead of only logging it, so an
 			// operator can tell a work item that failed on its merits from one
@@ -5197,12 +5229,13 @@ func (s *wsSession) handleTaskFailed(msg WSMessage) {
 			// acted on, and stored after the booking above so it cannot
 			// influence it. The REASON text is acted on above in exactly two
 			// cases, each of which can only cost the relay that sent it: a
-			// fork push failure holds that contributor out of one repository,
-			// and a provider-quota refusal holds that contributor out of all
-			// work for at least fifteen minutes and swaps the issue's failure
-			// booking for the release cooldown. A relay cannot use either to
-			// keep an issue hot: wording a failure as quota takes the sender
-			// out of the queue, and the issue still waits its ten minutes.
+			// fork push failure that books a hold holds that contributor out
+			// of one repository, and a provider-quota refusal holds that
+			// contributor out of all work for at least fifteen minutes; each
+			// swaps the issue's failure booking for the release cooldown. A
+			// relay cannot use either to keep an issue hot: wording a failure
+			// as quota or as a push hold takes the sender out of the queue or
+			// the repository, and the issue still waits its ten minutes.
 			failureKind := NormalizeTaskFailureKind(msg.FailureKind)
 			s.contributor.mu.Lock()
 			s.contributor.lastFailure = &ContributorFailure{

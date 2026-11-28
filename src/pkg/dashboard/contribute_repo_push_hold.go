@@ -21,13 +21,16 @@ package dashboard
 // books a hold for that contributor and that repository: selectTask skips the
 // repository for them until the hold ends, other contributors are still
 // offered its issues, and the held contributor is still offered every other
-// repository.
+// repository. The report that books the hold releases the issue as well, so
+// those other contributors are offered it ten minutes later instead of after
+// the completion cooldown.
 //
 // Deliberate boundaries:
 //   - The signal is the relay's own reason text. A relay can only hold
-//     itself out of a repository with it, never anyone else, and gains
-//     nothing by doing so, so the self-report is safe to act on. The
-//     client-declared failure_kind is not consulted (#2547).
+//     itself out of a repository with it, never anyone else, so the
+//     self-report is safe to act on: the issue it releases still waits its
+//     ten minutes, and the sender loses the whole repository for at least
+//     six hours. The client-declared failure_kind is not consulted (#2547).
 //   - A failed push together with workflow-scope evidence (the `workflow`
 //     scope, or GitHub's own "create or update workflow" refusal) books the
 //     hold at once. One clause saying a push to the fork was refused, with
@@ -47,9 +50,19 @@ package dashboard
 //     another push failure books the next, longer hold.
 //   - A failure reported while a hold stands (a task already in flight on
 //     another connection of the same identity) neither extends nor escalates
-//     it, and sends no second notice.
-//   - The issue is untouched: no failure, cooldown or quarantine is booked
-//     on it beyond what the completion or failure already books today.
+//     it, and sends no second notice; its issue is released (below).
+//   - A report that books a hold releases the issue: it gets the ten-minute
+//     release cooldown (bookReleaseCooldownKey, "let go, not failed"), as a
+//     provider-quota failure does, and not the completion cooldown a no-PR
+//     idle books (releaseIdleCompletionKey) or the failure, quarantine step
+//     and reclaim cooldown a task_failed books. The agent's work was lost to
+//     this contributor's fork, not to anything about the issue, and the hold
+//     already keeps this contributor off the whole repository. A report that
+//     books nothing (no evidence, or a first strike) leaves the issue's
+//     booking exactly as before. A report inside a standing hold (a task in
+//     flight on another session of the account when the hold was booked)
+//     releases its issue too, without touching the hold. Issues the hold
+//     withholds from this contributor get nothing booked on them.
 //   - No operator action clears a hold. Expiry and the verified pull request
 //     are the two ways out.
 
@@ -249,8 +262,14 @@ func (r contributorRepoPushHold) forgotten(now time.Time) bool {
 type repoPushFailureOutcome int
 
 const (
-	// repoPushNothing: a hold already stands; nothing changed.
+	// repoPushNothing: nothing was recorded (no contributor or repository
+	// to key it on).
 	repoPushNothing repoPushFailureOutcome = iota
+	// repoPushInsideHold: a hold for this contributor and repository
+	// already stands (a task that was in flight on another session of the
+	// account when it was booked); the hold is not extended, escalated or
+	// announced again, but the issue is released as for a booked hold.
+	repoPushInsideHold
 	// repoPushStrike: a first report with no scope evidence; no hold yet.
 	repoPushStrike
 	// repoPushHoldBooked: a hold was booked on scope-backed evidence.
@@ -312,8 +331,8 @@ func (h *ContributeWSHub) bookContributorRepoPushHold(c *ContributorConnection, 
 // c's contributor in repo at now. With scope-backed evidence it books the
 // hold at once. Without, the first report is a strike that books nothing and
 // the second inside contributorRepoPushStrikeWindow books the hold. A report
-// inside a standing hold changes nothing. It returns the record as it now
-// stands and what happened.
+// inside a standing hold changes nothing in the ledger (repoPushInsideHold).
+// It returns the record as it now stands and what happened.
 func (h *ContributeWSHub) recordContributorRepoPushFailure(c *ContributorConnection, repo, reason string, scopeBacked bool, now time.Time) (contributorRepoPushHold, repoPushFailureOutcome) {
 	identity := contributorFlapIdentity(c)
 	key := contributorRepoPushHoldKey(identity, repo)
@@ -327,7 +346,7 @@ func (h *ContributeWSHub) recordContributorRepoPushFailure(c *ContributorConnect
 	rec := h.repoPushHolds[key]
 	if rec.Count > 0 && now.Before(rec.Until) {
 		h.pushHoldMu.Unlock()
-		return rec, repoPushNothing
+		return rec, repoPushInsideHold
 	}
 	secondStrike := rec.strikeLive(now)
 	if rec.holdForgotten(now) {
@@ -477,33 +496,81 @@ func contributorRepoPushHoldIdleMessage(holds []contributorRepoPushHold) string 
 		strings.Join(parts, ", ") + ". To fix it, " + contributorRepoPushHoldFix + "."
 }
 
-// holdRepoIfForkPushFailed is the one entry point for both terminal reports:
-// a task_failed, and a task_complete booked idle with no pull request. It
-// classifies reason and applies it for c and the task's repository: a failed
-// push with workflow-scope evidence books the hold at once; a refused push
-// with no such evidence is a strike the first time and books the hold the
-// second time within contributorRepoPushStrikeWindow. For a hold this call
-// booked it logs it, records the decision and tells the relay in a `notice`
-// frame, a type every relay already prints. It reports whether a hold was
-// booked.
-func (h *ContributeWSHub) holdRepoIfForkPushFailed(c *ContributorConnection, task *WSTaskAssign, reason string) bool {
+// repoPushHoldReport is what one terminal report's reason did to the
+// reporting contributor's push hold for the task's repository. The zero
+// value is a report that did nothing.
+type repoPushHoldReport struct {
+	hold    contributorRepoPushHold
+	outcome repoPushFailureOutcome
+}
+
+// booked reports whether the report booked a hold, at once or on the second
+// report.
+func (r repoPushHoldReport) booked() bool {
+	return r.outcome == repoPushHoldBooked || r.outcome == repoPushHoldBookedOnSecond
+}
+
+// releasesIssue reports whether the caller releases the issue instead of
+// failing or completing it: the report booked a hold, or arrived while the
+// account's hold on the repository already stood. Either way this account
+// cannot push to its fork of the repository, which says nothing about the
+// issue, and the hold keeps the account off the repository.
+func (r repoPushHoldReport) releasesIssue() bool {
+	return r.booked() || r.outcome == repoPushInsideHold
+}
+
+// recordRepoPushHoldReport is the first half of the push hold for both
+// terminal reports: a task_failed, and a task_complete booked idle with no
+// pull request. It classifies reason and applies it for c and the task's
+// repository: a failed push with workflow-scope evidence books the hold at
+// once; a refused push with no such evidence is a strike the first time and
+// books the hold the second time within contributorRepoPushStrikeWindow. It
+// changes only the push hold ledger, so the caller can book the issue knowing
+// the outcome: when a hold was booked, or already stood (releasesIssue()),
+// the issue is released (the ten-minute release cooldown,
+// bookReleaseCooldownKey) instead of failed or completed, because the account
+// hold keeps this contributor off the whole repository. The caller then calls
+// announceRepoPushHold.
+func (h *ContributeWSHub) recordRepoPushHoldReport(c *ContributorConnection, task *WSTaskAssign, reason string) repoPushHoldReport {
 	if h == nil || c == nil || c.profile == nil || task == nil || task.Repo == "" {
-		return false
+		return repoPushHoldReport{}
 	}
 	evidence := classifyContributorForkPushFailure(reason, task.Repo)
 	if evidence == forkPushNoEvidence {
-		return false
+		return repoPushHoldReport{}
 	}
 	hold, outcome := h.recordContributorRepoPushFailure(c, task.Repo, reason, evidence == forkPushScopeBacked, time.Now())
-	switch outcome {
+	return repoPushHoldReport{hold: hold, outcome: outcome}
+}
+
+// announceRepoPushHold is the second half: it logs a strike; for a report
+// inside a standing hold it logs that the issue was released, and sends
+// nothing; for a hold the report booked it logs it, records the decision and
+// tells the relay in a `notice` frame, a type every relay already prints.
+// Both callers have released the issue by then, so the log lines and the
+// decision say so.
+func (h *ContributeWSHub) announceRepoPushHold(c *ContributorConnection, task *WSTaskAssign, reason string, report repoPushHoldReport) {
+	if h == nil || c == nil || task == nil {
+		return
+	}
+	hold := report.hold
+	switch report.outcome {
 	case repoPushNothing:
-		return false
+		return
+	case repoPushInsideHold:
+		h.logger.Info("[contribute-ws] "+contributorRepoPushHoldReason+": contributor could not push to their fork while their hold on the repository stands; issue released, hold unchanged",
+			"username", hold.Username, "identity", hold.Identity,
+			"repo", hold.Repo, "task", task.TaskID,
+			"hold_count", hold.Count, "held_until", hold.Until.UTC().Format(time.RFC3339),
+			"issue_released", true,
+			"reason", normalizePushHoldReason(reason))
+		return
 	case repoPushStrike:
 		h.logger.Info("[contribute-ws] "+contributorRepoPushHoldReason+": first report of a refused push to the fork, with no workflow-scope evidence; no hold booked yet, a second report within "+contributorRepoPushStrikeWindow.String()+" books one",
 			"username", hold.Username, "identity", hold.Identity,
 			"repo", hold.Repo, "task", task.TaskID,
 			"reason", normalizePushHoldReason(reason))
-		return false
+		return
 	}
 	until := hold.Until.UTC().Format(time.RFC3339)
 	// Info, not Warn: this is the hold working as designed, and it repeats
@@ -512,18 +579,19 @@ func (h *ContributeWSHub) holdRepoIfForkPushFailed(c *ContributorConnection, tas
 		"username", hold.Username, "identity", hold.Identity,
 		"repo", hold.Repo, "task", task.TaskID,
 		"hold_count", hold.Count, "held_until", until,
-		"second_report", outcome == repoPushHoldBookedOnSecond,
+		"second_report", report.outcome == repoPushHoldBookedOnSecond,
+		"issue_released", true,
 		"reason", hold.Reason)
 	h.recordDecision(decisionUsername(c), decisionRefused, task.TaskID, task.Repo, task.Number,
 		contributorRepoPushHoldReason+": the relay reported it could not push to its fork; hold "+
-			strconv.Itoa(hold.Count)+" on "+hold.Repo+" until "+until)
+			strconv.Itoa(hold.Count)+" on "+hold.Repo+" until "+until+
+			"; the issue was released for other contributors")
 	if c.ws != nil {
-		notice := contributorRepoPushHoldNotice(hold, outcome == repoPushHoldBookedOnSecond)
+		notice := contributorRepoPushHoldNotice(hold, report.outcome == repoPushHoldBookedOnSecond)
 		if err := c.send(WSMessage{Type: "notice", Seq: h.nextSeq(), Message: notice}); err != nil {
 			h.logger.Warn("[contribute-ws] failed to send the push hold notice", "username", hold.Username, "error", err)
 		}
 	}
-	return true
 }
 
 // ContributorRepoPushHoldView is one active hold as GET /api/contributors
