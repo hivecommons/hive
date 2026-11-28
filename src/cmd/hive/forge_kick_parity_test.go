@@ -86,6 +86,12 @@ func forgeKickParityRows() []forgeKickParityRow {
 		forgeIssueKindRow("issue", "`hive-open-issue ", github.IssueRequest{Repo: "widgets", Title: "New", Body: "b", Agent: "worker"}),
 		forgeIssueKindRow("comment", "`hive-open-issue comment <N> --repo <owner/repo>", github.IssueRequest{Kind: "comment", Repo: "widgets", Number: 5, Body: "hi", Agent: "worker"}),
 		forgeIssueKindRow("label", "`hive-open-issue ", github.IssueRequest{Kind: "label", Repo: "widgets", Number: 5, Labels: []string{"kind/bug"}, Agent: "worker"}),
+		{kind: "pr", served: true, kick: "`hive-open-pr",
+			kickOmits: "the Forgejo work-source seam does not name hive-open-pr; a push-capable mode learns it from the lane rules (lane_messages.go)",
+			drive: func(t *testing.T) forgeRelayOutcome {
+				h := newRelayHarness(t)
+				return driveForgeRelay(t, h, h.relay.prDir, goodPR())
+			}},
 		{kind: "push_branch", served: true, kick: "`hive-push-branch --repo <owner/repo>", drive: func(t *testing.T) forgeRelayOutcome {
 			h := newPushHarness(t)
 			return driveForgeRelay(t, h.relayHarness, h.relay.pushDir, h.goodPush())
