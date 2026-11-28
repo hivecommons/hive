@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-28 (v5.386.7)
+
+### Fixed
+
+- A sandboxed reviewer (a Podman container or Kubernetes Job kick) on a Forgejo-only hive can now record its verdict: the forge request relay reads sandbox review spools with the same manifest checks, MAC verification, replay guard, staging and result mirroring as the GitHub review watcher, and serves each spooled `record_verdict` as the manifest's agent through the same admission checks as a direct request. Spooled approve, request-changes, comment, thread, issue and topic requests are answered with a reason instead of waiting forever. ([#20308](https://github.com/hivecommons/hive/issues/20308))
+
 ## 2026-11-28 (v5.386.6)
 
 ### Changed
