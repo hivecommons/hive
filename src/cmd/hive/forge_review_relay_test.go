@@ -68,8 +68,8 @@ func forgeVerdictReport(t *testing.T, repo string, number int, head string) stri
 }
 
 func (h *verdictHarness) verdictRequest(t *testing.T, agent string) github.ReviewRequest {
-	return github.ReviewRequest{Repo: "widgets", Number: 7, Event: github.ReviewEventRecordVerdict, Agent: agent,
-		Report: forgeVerdictReport(t, "widgets", 7, forgeVerdictHead)}
+	return github.ReviewRequest{Repo: "acme/widgets", Number: 7, Event: github.ReviewEventRecordVerdict, Agent: agent,
+		Report: forgeVerdictReport(t, "acme/widgets", 7, forgeVerdictHead)}
 }
 
 func (h *verdictHarness) reports(t *testing.T) []review.PerspectiveReport {
@@ -133,7 +133,7 @@ func TestForgeRelayVerdictAdvisoryRuleRefuses(t *testing.T) {
 	})
 	t.Run("author", func(t *testing.T) {
 		h := newVerdictHarness(t)
-		row := review.PendingReview{Repo: "widgets", Number: 7, HeadSHA: forgeVerdictHead, Perspective: review.PerspectiveCorrectness,
+		row := review.PendingReview{Repo: "acme/widgets", Number: 7, HeadSHA: forgeVerdictHead, Perspective: review.PerspectiveCorrectness,
 			Agent: "reviewer", AuthorAgent: "reviewer", Dispatched: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)}
 		if err := review.WriteDispatchState("", review.DispatchState{Pending: []review.PendingReview{row}}); err != nil {
 			t.Fatal(err)
