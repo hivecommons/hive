@@ -1267,8 +1267,11 @@ func mergeTrainVerdictKey(lane, owner, repo string, number int) string {
 // keeps whatever verdict the lane last reached on the head: clearing it
 // let a person's merge (contributor-lane:no-linked-issue) be seated in a
 // train until the next evaluated pass (projectbluefin/utah-packages#1222).
+// So does a pass that found the PR already in GitHub's merge queue while its
+// mergeability read unknown (nativeQueueReasonAlreadyQueued): read as a
+// merge-queue wait it would make a person's merge a ready train front.
 func (c *Engine) noteMergeTrainOutcome(lane, owner, repo string, number int, sha, reason string) {
-	if c == nil || number <= 0 || reason == prstage.StageReasonMergeableUnknown {
+	if c == nil || number <= 0 || reason == prstage.StageReasonMergeableUnknown || strings.HasPrefix(reason, nativeQueueReasonAlreadyQueued) {
 		return
 	}
 	key := mergeTrainVerdictKey(lane, owner, repo, number)

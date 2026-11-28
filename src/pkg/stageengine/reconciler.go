@@ -187,7 +187,10 @@ func (r *reconciler) Reconcile(ctx context.Context, f Facts) (Transition, error)
 		tr.Outcome.Suppressed = true
 		return tr, nil
 	}
-	if a := Anomaly(f.Ref.Kind, tr.From, tr.To); a != "" {
+	// A PR the lane only found in GitHub's merge queue going back to the
+	// person's hand-off when the entry leaves is not an undrawn fall
+	// (stagelabels.NativeQueueHandBack); every other 100 exit is checked.
+	if a := Anomaly(f.Ref.Kind, tr.From, tr.To); a != "" && !stagelabels.NativeQueueHandBack(prev, tr.To) {
 		tr.Anomaly = a
 		r.recordAnomaly(f.Ref, tr.From, tr.To, d.Reason, a)
 	}
@@ -287,7 +290,9 @@ func noteCoveringPR(store *stagelabels.Store, key string, f Facts, stage stagela
 func (r *reconciler) shadowOnly(tr Transition, d Decision) Transition {
 	prev, _ := r.opts.Store.Get(tr.Ref.Key())
 	tr.From, tr.To, tr.Reason = prev.Stage, d.Stage, d.Reason
-	tr.Anomaly = Anomaly(tr.Ref.Kind, tr.From, tr.To)
+	if !stagelabels.NativeQueueHandBack(prev, tr.To) {
+		tr.Anomaly = Anomaly(tr.Ref.Kind, tr.From, tr.To)
+	}
 	return tr
 }
 

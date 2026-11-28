@@ -295,6 +295,49 @@ while that entry sits in the queue the PR reads `native-merge-queued` at
 stage-flap guard can hold it at 100 for up to 15 minutes on the way back.
 The same brief 100 is seen during each of the hive's own slow retries.
 
+This also holds for a pull request the hive would not merge itself, such as
+a contributor's PR at `stage/090-ready-for-human-merge` that a maintainer
+approved and put in the queue by hand, on a repository and base opted in to
+`auto_merge.native_merge_queue` with App authentication. GitHub stops
+computing mergeability while a PR is queued, so the contributor lane sees
+`mergeable_state: unknown`. It then reads the queue entry once, and when the
+PR is still at the head the lane read, it reports `native-merge-queued: already queued (position N, STATE)` and
+the PR moves to `stage/100-merge-queue`. The Overview card shows it under
+Will merge on its own ("In GitHub's merge queue; it merges when its checks
+pass."), not in Needs a person, and the Activity Monitor names GitHub's
+merge queue as what moves it next, not tide. The read never queues,
+withdraws or updates anything. It is skipped for a base the cached probe
+says has no queue, and on the observe-only pass of a repository whose
+auto-merge is off: such a PR keeps its stage there and the card's "Merge by
+hand", as before. A PR whose head moved since the lane read it is not
+reported as queued. (GitHub's own `headCommit` on a queue entry is the merge
+group's commit, not the PR's, so it is not compared.) The lane ran none of its gates on such a pass,
+so the merge train keeps the lane's earlier verdict on the head.
+
+When that entry leaves the queue (a merge-group check failed, or the person
+took it out), mergeability is known again and the PR goes back to the stage
+its gates give it, 090 for a person's merge. Going back to 090 or 085 that
+way is a hand-back, not a regression: no regressed mark, no regression note
+on the PR and no unexpected-transition log. Leaving the hive's own entry is
+booked as before.
+
+Gaps that remain:
+
+- A repository or base that is not opted in, or a hive without App
+  authentication: the PR stays at 090 while it is queued, and the card
+  lists it under "No rule matched".
+- A person-queued PR that reaches 090 before the lane looks at its
+  mergeability: a contributor PR with a breaking-change title or an
+  `auto_merge.human_merge_labels` label (the lane's prefilter sends it to
+  090 first), and the trusted-author and self-authored
+  lanes' human-merge paths (a breaking-change title, an
+  `auto_merge.human_merge_labels` label, a human-merge path). Those keep
+  reading 090 while queued, and the card's "No rule matched" row is
+  unchanged for them.
+- For up to the stage-flap guard's 15 minutes after the entry leaves, the
+  PR can still read 100 and the card can still say "In GitHub's merge
+  queue".
+
 The memory is in-process, so a restart empties it. Marks that wait for a
 change or a slow retry (a behind head's rejection too) are pruned only after
 24 hours idle once the memory holds 1024 entries, instead of after 30

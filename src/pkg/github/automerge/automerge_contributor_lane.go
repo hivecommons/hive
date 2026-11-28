@@ -1538,6 +1538,15 @@ func (c *Engine) evaluateContributorLanePR(ctx context.Context, displayRepo, own
 		return contributorLaneEval{pr: pr}, reason, nil
 	}
 	if reason := contributorLaneConflictReason(pr); reason != "" {
+		if reason == prstage.StageReasonMergeableUnknown && !relay {
+			// A PR in GitHub's merge queue reads unknown for as long as it
+			// is queued: report the entry, so the stage reads 100 instead
+			// of standing at 090 for a PR a person already queued. The
+			// relay's evaluation does not read the queue.
+			if queued := c.nativeQueueEntryWhileUnknown(ctx, owner+"/"+repo, pr); queued != "" {
+				return contributorLaneEval{pr: pr}, queued, nil
+			}
+		}
 		if reason == "conflicting" {
 			// A conflicted head is the contributor's to fix, and the rebase push
 			// brings new held runs: approving this head's runs is wasted, so the
