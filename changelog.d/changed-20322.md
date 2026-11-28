@@ -1,1 +1,0 @@
-- test: tie Forgejo kick text to forge relay capabilities (#20322)
