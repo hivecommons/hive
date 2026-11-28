@@ -11,6 +11,19 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-28 (v5.386.5)
+
+### Fixed
+
+- The hub heartbeat no longer overruns its collect budget on hives with a slow `/data` volume: the `user_last_actions` collector reads its own lock instead of waiting behind in-flight audit-log disk writes ([#20300](https://github.com/hivecommons/hive/issues/20300)).
+
+## 2026-11-28 (v5.386.4)
+
+### Fixed
+
+- Channel commit dates now pause every GitHub commit-date lookup after a 403/429 (until the rate-limit reset, capped at an hour) and warn once, instead of re-fetching and warning for each other channel SHA (#20298).
+- A reviewer on a Forgejo-only hive can now record its verdict: the forge request relay serves `hive-review --record-verdict` with the same checks as the GitHub review relay (request-file owner and review authorizer, lane write allowlist, repo pause, `review.require_labels`, repo and number match, dispatch binding and the advisory rule), reading the PR from Forgejo, so the PR gets its `[hive-reviewed: ...]` annotation instead of returning on every kick. Approve, request-changes, comment and thread requests are still refused on a Forgejo-only hive. ([#20292](https://github.com/hivecommons/hive/issues/20292))
+
 ## 2026-11-28 (v5.386.3)
 
 ### Changed
