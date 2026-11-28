@@ -2,6 +2,7 @@ package connector
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os/exec"
@@ -140,6 +141,11 @@ func (g *gitConnector) Sync(ctx context.Context, cur Cursor, emit func(Page) err
 		err = g.backend.Sync(ctx)
 	} else {
 		err = g.backend.Init(ctx)
+	}
+	if errors.Is(err, knowledge.ErrGitSourceHistory) {
+		// Pull and reindex succeeded; only freshness history is missing.
+		g.logger.Warn("git history unavailable; emitting current pages", "source", g.src.Name, "error", err)
+		err = nil
 	}
 	if err != nil {
 		return cur, err

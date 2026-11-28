@@ -3,6 +3,7 @@ package connector
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"reflect"
 	"strings"
@@ -116,6 +117,11 @@ func TestGitHubWikiSyncOrdering(t *testing.T) {
 	}
 	if _, err := c.Sync(context.Background(), cur, func(Page) error { return nil }); err != nil || backend.syncCalls != 1 {
 		t.Fatalf("second sync: %v, syncCalls=%d", err, backend.syncCalls)
+	}
+	backend.syncErr = fmt.Errorf("git source docs: %w: unshallow refused", knowledge.ErrGitSourceHistory)
+	pages = nil
+	if _, err := c.Sync(context.Background(), cur, func(p Page) error { pages = append(pages, p); return nil }); err != nil || len(pages) != len(want) {
+		t.Fatalf("history-only sync: %v, pages=%d", err, len(pages))
 	}
 }
 

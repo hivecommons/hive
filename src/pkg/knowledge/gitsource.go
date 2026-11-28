@@ -58,9 +58,10 @@ type GitSource struct {
 	ready        bool
 }
 
-// errGitSourceHistory marks a sync whose pull and reindex succeeded but whose
+// ErrGitSourceHistory marks a sync whose pull and reindex succeeded but whose
 // full-history fetch failed: content is current, only freshness is unknown.
-var errGitSourceHistory = errors.New("fetching history")
+// Callers may keep serving pages when errors.Is(err, ErrGitSourceHistory).
+var ErrGitSourceHistory = errors.New("fetching history")
 
 // NewGitSource creates a git source. Call Init() to clone the repo and start
 // the FileStore. The clone lands under baseDir/git-sources/<slug>.
@@ -185,7 +186,7 @@ func (g *GitSource) Sync(ctx context.Context) (err error) {
 		store.Reindex()
 	}
 	if historyErr != nil {
-		return fmt.Errorf("git source %s: %w: %w", g.config.Name, errGitSourceHistory, historyErr)
+		return fmt.Errorf("git source %s: %w: %w", g.config.Name, ErrGitSourceHistory, historyErr)
 	}
 	return nil
 }
@@ -196,7 +197,7 @@ func (g *GitSource) recordSyncResult(ctx context.Context, err error) {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.historyOnly = errors.Is(err, errGitSourceHistory)
+	g.historyOnly = errors.Is(err, ErrGitSourceHistory)
 	if err == nil {
 		g.failureSince = time.Time{}
 	} else if g.failureSince.IsZero() {

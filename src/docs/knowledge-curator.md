@@ -56,7 +56,9 @@ markdown files under it. Git sources fetch complete branch history so freshness
 uses the last commit touching each file, rather than the checkout time. Existing
 shallow clones are unshallowed; if fetching history fails, the source still
 connects and file freshness is unknown. A later sync still reindexes the
-pulled files but reports the history-fetch failure. Full history increases network and
+pulled files but reports the history-fetch failure; the `git`, `github-wiki`
+and `repo-wiki` connectors log that failure and keep emitting the current
+pages. Full history increases network and
 disk use for large repositories. If `subpath` does not exist after cloning,
 connection fails with `subpath "<x>" not found after clone`.
 

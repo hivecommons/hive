@@ -3,6 +3,7 @@ package connector
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -150,6 +151,12 @@ func TestRepoWikiSyncPages(t *testing.T) {
 	// Second sync takes the Sync (not Init) path.
 	if _, _, err := run(); err != nil || appBackend.syncCalls != 1 || appBackend.initCalls != 1 {
 		t.Fatalf("err=%v init=%d sync=%d", err, appBackend.initCalls, appBackend.syncCalls)
+	}
+
+	// A history-only failure keeps emitting the current checkout's pages.
+	appBackend.syncErr = fmt.Errorf("git source app: %w: unshallow refused", knowledge.ErrGitSourceHistory)
+	if again, _, err := run(); err != nil || len(again) != len(pages) {
+		t.Fatalf("history-only sync: %v, pages=%d want %d", err, len(again), len(pages))
 	}
 }
 

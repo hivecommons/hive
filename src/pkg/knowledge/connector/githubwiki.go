@@ -2,6 +2,7 @@ package connector
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -205,6 +206,11 @@ func (g *githubWikiConnector) syncRepo(ctx context.Context, repo string, emit fu
 		err = b.Sync(ctx)
 	} else {
 		err = b.Init(ctx)
+	}
+	if errors.Is(err, knowledge.ErrGitSourceHistory) {
+		// Pull and reindex succeeded; only freshness history is missing.
+		g.logger.Warn("git history unavailable; emitting current pages", "source", repo, "error", err)
+		err = nil
 	}
 	if err != nil {
 		return "", wikiError(repo, err)

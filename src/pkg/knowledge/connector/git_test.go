@@ -3,6 +3,7 @@ package connector
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
@@ -146,6 +147,12 @@ func TestGitConnectorSync(t *testing.T) {
 	backend.syncErr = errors.New("pull failed")
 	if cur, err := c.Sync(context.Background(), "def456", emit); err == nil || cur != "def456" {
 		t.Fatalf("pull failure = %q, %v", cur, err)
+	}
+	// A history-only failure leaves the checkout current: pages still flow.
+	backend.syncErr = fmt.Errorf("git source docs: %w: unshallow refused", knowledge.ErrGitSourceHistory)
+	pages = nil
+	if cur, err := c.Sync(context.Background(), "def456", emit); err != nil || cur != "def456" || len(pages) != 2 {
+		t.Fatalf("history-only failure = %q, %v, pages=%d", cur, err, len(pages))
 	}
 	backend.syncErr = nil
 	if _, err := c.Sync(context.Background(), "x", func(Page) error { return errors.New("stop") }); err == nil || err.Error() != "stop" {
