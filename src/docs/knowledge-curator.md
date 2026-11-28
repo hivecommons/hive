@@ -118,6 +118,10 @@ source and advises checking the logs. The warning clears when sync succeeds
 or the source is disconnected. A restart resets the failure interval. When
 the pull succeeded and only the full-history fetch keeps failing, the warning
 says instead that the facts are current but their freshness is unknown.
+This warning covers git sources connected here (config `git_sources` or the
+dashboard/API). The `git`, `github-wiki` and `repo-wiki` connectors do not
+raise it; their sync failures appear as `error` with `last_error` in the
+connector status (see [knowledge-connectors.md](knowledge-connectors.md#dashboard-pane)).
 
 ### Repository knowledge review
 
