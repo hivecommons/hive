@@ -919,6 +919,77 @@ func TestApplyStageLabelsWeakOpinionWaitsForEveryLane(t *testing.T) {
 	}
 }
 
+// TestApplyStageLabelsWeakOpinionWaitsWhileAnotherDriverEvaluates covers
+// the two-driver window of the per-repo auto-merge switch. Just after an
+// owner switches a repo on, the governor's snapshot still says off, so its
+// engine reads the repo as neither on nor switched off and its lanes skip
+// it, while the engine loop's lanes evaluate it into the shared tracker. A
+// governor drain holding only the contributor lane's `no-claim` must still
+// wait for the trusted-author lane: Options.RepoLanesEvaluate says some
+// driver's lanes evaluate the repo. With RepoLanesEvaluate nil the wait is
+// this engine's own reading of the switch, as before.
+func TestApplyStageLabelsWeakOpinionWaitsWhileAnotherDriverEvaluates(t *testing.T) {
+	yes := func(string) bool { return true }
+	no := func(string) bool { return false }
+	for i, tc := range []struct {
+		name                 string
+		enabled, switchedOff func(string) bool
+		lanesEvaluate        func(string) bool
+		wantDeferred         bool
+	}{
+		{name: "snapshot off, live on: another driver's lanes evaluate", enabled: no, switchedOff: no, lanesEvaluate: yes, wantDeferred: true},
+		{name: "no driver's lanes evaluate", enabled: no, switchedOff: no, lanesEvaluate: no, wantDeferred: false},
+		{name: "nil fallback, switch on", enabled: yes, switchedOff: no, wantDeferred: true},
+		{name: "nil fallback, switched off at L6", enabled: no, switchedOff: yes, wantDeferred: true},
+		{name: "nil fallback, off and not switched off", enabled: no, switchedOff: no, wantDeferred: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := &stageAPI{}
+			srv := newStageAPI(t, api)
+			defer srv.Close()
+			clock := &contributorLaneClock{at: time.Date(2026, 11, 28, 18, 0, 0, 0, time.UTC)}
+			client := hgithub.NewClient("token", "acme", []string{"widget"}, nil, srv.URL)
+			client.SetAppBotLogin(testHiveAppBotLogin)
+			store := stagelabels.NewStore(filepath.Join(t.TempDir(), "stage.json"), clock.now)
+			e := New(client, Options{
+				Now:                      clock.now,
+				StageLabelPolicy:         func() StageLabelPolicy { return StageLabelPolicy{Enabled: true, StalledRequireQuiet: true} },
+				StageTracker:             NewStageTracker(),
+				StageStore:               store,
+				CheckSummary:             greenChecks,
+				TrustedAuthorPolicy:      func() TrustedAuthorPolicy { return TrustedAuthorPolicy{Enabled: true} },
+				ContributorLanePolicy:    func() ContributorLanePolicy { return ContributorLanePolicy{Enabled: true} },
+				RepoAutoMergeEnabled:     tc.enabled,
+				RepoAutoMergeSwitchedOff: tc.switchedOff,
+				RepoLanesEvaluate:        tc.lanesEvaluate,
+			})
+			number := 20401 + i
+			e.recordStage(stageLaneContributor, "acme/widget", "acme", "widget", stagePR(number), contributorLaneReasonNoClaim, false, nil)
+			e.noteStageRole("acme", "widget", number, stagelabels.RoleUntrusted)
+			res, err := e.ApplyStageLabels(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, recorded := store.Get(stageKey("acme", "widget", number))
+			if tc.wantDeferred {
+				if res.Skipped != 1 || res.Writes != 0 || api.writes() != 0 || recorded {
+					t.Fatalf("weak opinion acted on before the trusted-author lane reported: res=%+v added=%v removed=%v recorded=%v", res, api.added, api.removed, recorded)
+				}
+				return
+			}
+			written := false
+			for _, set := range api.added {
+				if slices.Contains(set, "stage/085-needs-decision") {
+					written = true
+				}
+			}
+			if !written || !recorded {
+				t.Fatalf("no lanes to wait for, so the weak opinion is written: res=%+v added=%v removed=%v recorded=%v", res, api.added, api.removed, recorded)
+			}
+		})
+	}
+}
+
 func TestApplyStageLabelsRoleOwnerStableAcrossLaneOrder(t *testing.T) {
 	type laneFn func(*Engine, int, []string)
 	withAuthor := func(pr *gh.PullRequest, login string) *gh.PullRequest {

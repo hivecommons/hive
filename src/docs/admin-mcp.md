@@ -1486,7 +1486,10 @@ It is owner only.
   default every 300 seconds (`governor.eval_interval_s`), every 900 seconds
   while webhooks are healthy (`governor.eval_interval_webhook_s`), and less
   often while API budget pacing stretches the interval. Until then the engine
-  loop's lanes may already merge there.
+  loop's lanes may already merge there, and the governor's sweep skips the
+  repository without staging its pull requests. Stage labels there still
+  wait for every merge lane to report on a pull request, as they do in any
+  repository the lanes evaluate.
 - **Below autonomy level 6 nothing is offered.** Auto-merge is off for every
   repository there, the endpoint refuses to switch it on, and moving to level 6
   turns it on for every active repository, so switch a repository off after

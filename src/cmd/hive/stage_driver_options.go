@@ -58,6 +58,13 @@ import (
 // still says off, the governor skips the repository with no observe-only
 // pass, so it records no 090 repo-auto-merge-disabled stage against heads
 // the engine loop stages for merge. A nil live means cfg.
+//
+// RepoLanesEvaluate, read from live alone (repoLanesEvaluateFunc), is
+// whether either driver's lanes evaluate a repository's pull requests into
+// the process-shared stage tracker. In that same window the engine loop's
+// lanes are evaluating the repository, so the governor's stage pass still
+// waits for every lane there before it acts on a weak opinion. It decides
+// only that wait; no lane merges or observes more because of it.
 func applyStageDriverOptions(opts *automerge.Options, cfg, live *config.Config, logger *slog.Logger) {
 	if opts == nil {
 		return
@@ -113,6 +120,7 @@ func applyStageDriverOptions(opts *automerge.Options, cfg, live *config.Config, 
 	opts.MinHeadAge = cfg.AutoMerge.EffectiveMinHeadAge()
 	opts.RepoAutoMergeEnabled = repoAutoMergeEnabledFunc(cfg, live)
 	opts.RepoAutoMergeSwitchedOff = repoAutoMergeSwitchedOffFunc(cfg, live)
+	opts.RepoLanesEvaluate = repoLanesEvaluateFunc(cfg, live)
 	// auto_merge.trusted_bot_authors and review bot authors, read on every
 	// call so a reload applies without a restart.
 	opts.TrustedBotAuthors = func() map[string]bool { return cfg.AutoMerge.TrustedBotAuthorSet() }
@@ -174,4 +182,21 @@ func repoAutoMergeSwitchedOffFunc(cfg, live *config.Config) func(repo string) bo
 		live = cfg
 	}
 	return func(repo string) bool { return live.RepoAutoMergeSwitchedOff(repo) }
+}
+
+// repoLanesEvaluateFunc reports whether some driver's lanes evaluate a
+// repository's pull requests into the process-shared stage tracker, for the
+// stage pass's wait for every lane before it acts on a weak opinion
+// (automerge.Options.RepoLanesEvaluate). It is read from live alone, a nil
+// live meaning cfg: the engine loop runs on live, its lanes evaluate a
+// repository that is on there (they merge) or switched off there (the
+// observe-only pass), and the governor's lanes evaluate no repository
+// outside that set. So while live says on and the snapshot still says off,
+// it reports true although the governor skips the repository. It locks as
+// repoAutoMergeEnabledFunc does.
+func repoLanesEvaluateFunc(cfg, live *config.Config) func(repo string) bool {
+	if live == nil {
+		live = cfg
+	}
+	return func(repo string) bool { return live.RepoAutoMergeEnabled(repo) || live.RepoAutoMergeSwitchedOff(repo) }
 }

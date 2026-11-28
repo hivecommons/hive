@@ -296,8 +296,10 @@ func TestStageDriversReadTheRepoAutoMergeSwitchAcrossAToggle(t *testing.T) {
 		}
 	}
 	// want is one driver's reading of the switch: RepoAutoMergeEnabled,
-	// RepoAutoMergeSwitchedOff, and whether the promotion rule is handed out.
-	type want struct{ on, switchedOff bool }
+	// RepoAutoMergeSwitchedOff, RepoLanesEvaluate (some driver's lanes
+	// evaluate the repository, so the stage pass waits for every lane), and
+	// whether the promotion rule is handed out.
+	type want struct{ on, switchedOff, lanes bool }
 	check := func(when string, governorOpts automerge.Options, engineWant, governorWant want) {
 		t.Helper()
 		for name, tc := range map[string]struct {
@@ -305,8 +307,8 @@ func TestStageDriversReadTheRepoAutoMergeSwitchAcrossAToggle(t *testing.T) {
 			want want
 		}{"engine loop": {engineOpts, engineWant}, "governor sweep": {governorOpts, governorWant}} {
 			opts := tc.opts
-			if opts.RepoAutoMergeEnabled == nil || opts.RepoAutoMergeSwitchedOff == nil || opts.Promotions == nil {
-				t.Fatalf("%s: RepoAutoMergeEnabled/RepoAutoMergeSwitchedOff/Promotions not wired", name)
+			if opts.RepoAutoMergeEnabled == nil || opts.RepoAutoMergeSwitchedOff == nil || opts.RepoLanesEvaluate == nil || opts.Promotions == nil {
+				t.Fatalf("%s: RepoAutoMergeEnabled/RepoAutoMergeSwitchedOff/RepoLanesEvaluate/Promotions not wired", name)
 			}
 			if got := opts.RepoAutoMergeEnabled(repo); got != tc.want.on {
 				t.Errorf("%s, %s: RepoAutoMergeEnabled = %v, want %v", when, name, got, tc.want.on)
@@ -314,20 +316,25 @@ func TestStageDriversReadTheRepoAutoMergeSwitchAcrossAToggle(t *testing.T) {
 			if got := opts.RepoAutoMergeSwitchedOff(repo); got != tc.want.switchedOff {
 				t.Errorf("%s, %s: RepoAutoMergeSwitchedOff = %v, want %v", when, name, got, tc.want.switchedOff)
 			}
+			if got := opts.RepoLanesEvaluate(repo); got != tc.want.lanes {
+				t.Errorf("%s, %s: RepoLanesEvaluate = %v, want %v", when, name, got, tc.want.lanes)
+			}
 			if got := len(opts.Promotions(repo)); (got == 1) != tc.want.on {
 				t.Errorf("%s, %s: %d promotion rule(s), want the rule only while the switch is on (on=%v)", when, name, got, tc.want.on)
 			}
 		}
 	}
-	onWant := want{on: true}
-	offWant := want{switchedOff: true}
+	onWant := want{on: true, lanes: true}
+	offWant := want{switchedOff: true, lanes: true}
 
 	governorOpts := publishedGovernorOpts()
 	check("published off", governorOpts, offWant, offWant)
 	toggle(true)
 	// The governor reads the repository as off until the next publish, but
 	// not as switched off: it skips the repository with no observe-only pass.
-	check("published off, then switched on with no publish since", governorOpts, onWant, want{})
+	// The engine loop's lanes evaluate it, so the governor's stage pass still
+	// waits for every lane there.
+	check("published off, then switched on with no publish since", governorOpts, onWant, want{lanes: true})
 
 	governorOpts = publishedGovernorOpts()
 	check("published on", governorOpts, onWant, onWant)
@@ -357,15 +364,19 @@ func TestRepoAutoMergeSwitchReadsBothConfigsWhenTheyDiffer(t *testing.T) {
 		}
 		return cfg
 	}
+	// wantLanes is RepoLanesEvaluate: some driver's lanes evaluate the
+	// repository into the shared stage tracker. At L6 that holds in every
+	// combination, including the snapshot off with live on, where the
+	// governor skips the repository but the engine loop's lanes evaluate it.
 	for _, tc := range []struct {
-		snapshot, live     bool
-		wantOn, wantSwOff  bool
-		wantPromotionRules int
+		snapshot, live               bool
+		wantOn, wantSwOff, wantLanes bool
+		wantPromotionRules           int
 	}{
-		{snapshot: true, live: true, wantOn: true, wantSwOff: false, wantPromotionRules: 1},
-		{snapshot: true, live: false, wantOn: false, wantSwOff: true, wantPromotionRules: 0},
-		{snapshot: false, live: true, wantOn: false, wantSwOff: false, wantPromotionRules: 0},
-		{snapshot: false, live: false, wantOn: false, wantSwOff: true, wantPromotionRules: 0},
+		{snapshot: true, live: true, wantOn: true, wantSwOff: false, wantLanes: true, wantPromotionRules: 1},
+		{snapshot: true, live: false, wantOn: false, wantSwOff: true, wantLanes: true, wantPromotionRules: 0},
+		{snapshot: false, live: true, wantOn: false, wantSwOff: false, wantLanes: true, wantPromotionRules: 0},
+		{snapshot: false, live: false, wantOn: false, wantSwOff: true, wantLanes: true, wantPromotionRules: 0},
 	} {
 		snapshot, live := build(tc.snapshot), build(tc.live)
 		when := fmt.Sprintf("snapshot on=%v, live on=%v", tc.snapshot, tc.live)
@@ -374,14 +385,17 @@ func TestRepoAutoMergeSwitchReadsBothConfigsWhenTheyDiffer(t *testing.T) {
 		}
 		var opts automerge.Options
 		applyStageDriverOptions(&opts, snapshot, live, sweepTestLogger(nil))
-		if opts.RepoAutoMergeEnabled == nil || opts.RepoAutoMergeSwitchedOff == nil || opts.Promotions == nil {
-			t.Fatalf("%s: RepoAutoMergeEnabled/RepoAutoMergeSwitchedOff/Promotions not wired", when)
+		if opts.RepoAutoMergeEnabled == nil || opts.RepoAutoMergeSwitchedOff == nil || opts.RepoLanesEvaluate == nil || opts.Promotions == nil {
+			t.Fatalf("%s: RepoAutoMergeEnabled/RepoAutoMergeSwitchedOff/RepoLanesEvaluate/Promotions not wired", when)
 		}
 		if got := opts.RepoAutoMergeEnabled(repo); got != tc.wantOn {
 			t.Errorf("%s: RepoAutoMergeEnabled = %v, want %v", when, got, tc.wantOn)
 		}
 		if got := opts.RepoAutoMergeSwitchedOff(repo); got != tc.wantSwOff {
 			t.Errorf("%s: RepoAutoMergeSwitchedOff = %v, want %v", when, got, tc.wantSwOff)
+		}
+		if got := opts.RepoLanesEvaluate(repo); got != tc.wantLanes {
+			t.Errorf("%s: RepoLanesEvaluate = %v, want %v", when, got, tc.wantLanes)
 		}
 		if got := len(opts.Promotions(repo)); got != tc.wantPromotionRules {
 			t.Errorf("%s: Promotions returned %d rule(s), want %d", when, got, tc.wantPromotionRules)
@@ -397,9 +411,22 @@ func TestRepoAutoMergeSwitchReadsBothConfigsWhenTheyDiffer(t *testing.T) {
 			if got := single.RepoAutoMergeSwitchedOff(repo); got != !tc.live {
 				t.Errorf("%s, %s: RepoAutoMergeSwitchedOff = %v, want %v", when, name, got, !tc.live)
 			}
+			if got := single.RepoLanesEvaluate(repo); !got {
+				t.Errorf("%s, %s: RepoLanesEvaluate = false, want true (the repository is on or switched off)", when, name)
+			}
 			if got := len(promotionRulesFunc(live, liveArg)(repo)); (got == 1) != tc.live {
 				t.Errorf("%s, %s: promotionRulesFunc returned %d rule(s), want the rule only while the switch is on", when, name, got)
 			}
 		}
+	}
+
+	// Below L6 no driver's lanes reach the repository (auto-merge is off and
+	// nothing is observed), so the stage pass has no lane to wait for.
+	below := build(true)
+	below.ACMMLevel = nil
+	var opts automerge.Options
+	applyStageDriverOptions(&opts, below, below, sweepTestLogger(nil))
+	if opts.RepoLanesEvaluate == nil || opts.RepoLanesEvaluate(repo) {
+		t.Error("below L6: RepoLanesEvaluate is nil or true, want false")
 	}
 }
