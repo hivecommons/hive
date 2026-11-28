@@ -163,6 +163,22 @@ func (s sandboxReviewSpool) workspace() (dir, rel string) {
 // processSandboxReviewSpools delivers every registered spool, then drops the
 // manifests of kicks that have ended and left nothing to deliver.
 func (c *Client) processSandboxReviewSpools(ctx context.Context, nowFn func() time.Time) {
+	c.drainSandboxSpools(ctx, nowFn, func(staging string, s sandboxReviewSpool) {
+		src := c.spoolSource(s)
+		c.processReviewRequestDir(ctx, staging, src, nowFn)
+		c.processSandboxIssueDir(ctx, stagingFor(staging, crux.SandboxSpoolKindIssue), src, nowFn)
+		c.processSandboxTopicDir(ctx, stagingFor(staging, crux.SandboxSpoolKindTopic), src, nowFn)
+	})
+}
+
+// drainSandboxSpools is one pass over every registered spool: ingest its
+// signed requests into staging, serve the staging dirs with serve, mirror
+// their results back into the spool, and drop the manifest of a kick that
+// has ended and left nothing to deliver. The GitHub review watcher
+// (processSandboxReviewSpools) and the forge relay (ServeSandboxSpools)
+// share it, so the manifest checks, MAC verification, staging and result
+// mirroring cannot drift between them.
+func (c *Client) drainSandboxSpools(ctx context.Context, nowFn func() time.Time, serve func(staging string, s sandboxReviewSpool)) {
 	for _, s := range c.loadSandboxReviewSpools(nowFn()) {
 		if ctx.Err() != nil {
 			return
@@ -181,10 +197,7 @@ func (c *Client) processSandboxReviewSpools(ctx context.Context, nowFn func() ti
 		if err == nil {
 			c.ingestSandboxSpool(root, rel, staging, s.Key, nowFn())
 		}
-		src := c.spoolSource(s)
-		c.processReviewRequestDir(ctx, staging, src, nowFn)
-		c.processSandboxIssueDir(ctx, stagingFor(staging, crux.SandboxSpoolKindIssue), src, nowFn)
-		c.processSandboxTopicDir(ctx, stagingFor(staging, crux.SandboxSpoolKindTopic), src, nowFn)
+		serve(staging, s)
 		spoolPending := false
 		if root != nil {
 			for _, kind := range crux.SandboxSpoolKinds {

@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-28 (v5.386.6)
+
+### Changed
+
+- test: tie Forgejo kick text to forge relay capabilities (#20322)
+
 ## 2026-11-28 (v5.386.5)
 
 ### Fixed
