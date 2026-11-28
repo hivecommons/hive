@@ -240,6 +240,11 @@ func stageTrackerStageActorOf(it StageTrackerItem, workers map[string]stageTrack
 	case stagelabels.PreMergeSoak:
 		return set(StageActorHive, "", "automerge lane — the pre-merge soak window is running")
 	case stagelabels.MergeQueue:
+		if nativeQueuedReason(it.Reason) {
+			// GitHub's merge queue (it acts as a GitHub bot) merges it, not
+			// the hive, whoever queued it.
+			return set(StageActorBot, "", stageTrackerNativeQueuedWhy)
+		}
 		return set(StageActorHive, "", "in the merge queue — tide or the merge window takes it")
 	}
 	return set(StageActorNone, "", "no stage recorded yet")

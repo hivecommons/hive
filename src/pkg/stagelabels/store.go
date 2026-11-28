@@ -1010,6 +1010,11 @@ func (s *Store) ObserveProgressHead(key, head string, stage Stage, reason string
 	} else if ReasonClass(prev.Reason) != ReasonClass(reason) {
 		next.ReasonChangedAt = now
 	}
+	if had && NativeQueueHandBack(prev, stage) {
+		// A queue entry the lane only observed left GitHub's merge queue:
+		// the PR is handed back to a person, it did not fall back.
+		progress = true
+	}
 	switch {
 	case had && prev.Stage != None && !progress && IsRegression(prev.Stage, stage):
 		// Backwards. A second fall while still regressed keeps the ORIGINAL
@@ -1380,6 +1385,10 @@ func (s *Store) CountOwnComments(key string, n int) {
 // head is red, not the author losing ground (hivecommons/hive#12403 carried
 // stage/regressed through 090 → 050 → 072 churn that was never a step
 // backwards for the author).
+//
+// IsRegression sees stages only. The one move out of 100 that is not a fall
+// for the reason the record carries is NativeQueueHandBack; callers that hold
+// the record check it beside this function.
 func IsRegression(from, to Stage) bool {
 	if !to.Before(from) {
 		return false
@@ -1442,6 +1451,25 @@ func IsRegression(from, to Stage) bool {
 		return to != PreMergeSoak
 	}
 	return true
+}
+
+// LaneReasonNativeQueueAlreadyQueued starts the lane reason of a PR the
+// contributor lane found in GitHub's merge queue at its current head while
+// GitHub reported its mergeability unknown (GitHub does not compute it for a
+// queued PR). The entry may be a person's: the lane ran none of its gates on
+// that pass. The full reason adds the entry's position and state.
+const LaneReasonNativeQueueAlreadyQueued = "native-merge-queued: already queued"
+
+// NativeQueueHandBack reports a move out of 100 that hands the PR back to a
+// person instead of knocking it back: the record reads 100 only because the
+// lane found the PR in GitHub's merge queue (LaneReasonNativeQueueAlreadyQueued),
+// the entry has left the queue (a failed merge-group check, or the person
+// took it out), and the PR returns to the person's hand-off at 090 or 085.
+// Such a move books no regression and posts no regression note. Every other
+// move out of 100, the hive's own queue entries included, is unchanged.
+func NativeQueueHandBack(prev Record, to Stage) bool {
+	return prev.Stage == MergeQueue && strings.HasPrefix(strings.TrimSpace(prev.Reason), LaneReasonNativeQueueAlreadyQueued) &&
+		(to == ReadyForHumanMerge || to == NeedsDecision)
 }
 
 // MarkRegressionCommented records that the regression comment was posted.

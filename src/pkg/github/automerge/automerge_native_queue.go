@@ -11,6 +11,7 @@ import (
 	"github.com/hivecommons/hive/pkg/effects"
 	hgithub "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stageengine/prstage"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 const (
@@ -201,6 +202,70 @@ func (c *Engine) nativeQueueEnabled(ctx context.Context, repo string, pr *gh.Pul
 	}
 	c.recordNativeQueueProbe(key, state.IsMergeQueueEnabled)
 	return state.IsMergeQueueEnabled
+}
+
+// nativeQueueReasonAlreadyQueued starts the reason of a PR the lane found
+// already in GitHub's merge queue at its current head while GitHub reported
+// its mergeability unknown (nativeQueueEntryWhileUnknown). It is a
+// native-merge-queued reason, so the stage reads 100, but the lane evaluated
+// nothing on that pass: no admission, review or CI gate ran. The store reads
+// the same constant to book the entry's exit as a hand-back, not a
+// regression (stagelabels.NativeQueueHandBack).
+const nativeQueueReasonAlreadyQueued = stagelabels.LaneReasonNativeQueueAlreadyQueued
+
+// nativeQueueEntryWhileUnknown is the lane's reason for a PR whose
+// mergeable_state reads "unknown" because it sits in GitHub's merge queue,
+// or "" when it does not. GitHub does not compute mergeability while a PR is
+// queued, so a lane that stops on mergeable-unknown would stop there for as
+// long as the entry stands, and a PR a person queued (one the hive would not
+// merge itself, at 090) would never leave 090. The entry may be anyone's:
+// a person's, another App's or this App's own.
+//
+// It only reads: it never enqueues, dequeues, updates a branch or approves.
+// It reads only for a repo and base opted in to the native queue with an App
+// transport, and not for a base the cached probe says has no queue; the one
+// read also refreshes that probe. It does not read on an observe-only pass
+// (a repo whose auto-merge is off): that pass records any 100 as
+// repo-auto-merge-disabled (observeOnlyStageReason), so the read would buy
+// nothing. The pull request's head, read in the same query as the entry,
+// must be the head the lane read. GitHub's MergeQueueEntry.headCommit is
+// not that head (it is the merge group's commit, and empty while the entry
+// waits), so it is not compared. A push takes a PR out of GitHub's queue,
+// so a matching head is the queued head; in the moment between a push and
+// GitHub dequeuing the old entry the new head can read as queued for a
+// pass, until its mergeability is computed. The hive's own entry keeps
+// the hive's own `queued` reason, so only an entry someone else queued is
+// handed back quietly when it leaves the queue.
+func (c *Engine) nativeQueueEntryWhileUnknown(ctx context.Context, repo string, pr *gh.PullRequest) string {
+	if c == nil || c.observeOnly {
+		return ""
+	}
+	t := c.nativeQueue(repo)
+	if t == nil || pr == nil || pr.GetNodeID() == "" || !c.nativeQueuePolicy().baseAllowed(repo, pr.GetBase().GetRef()) {
+		return ""
+	}
+	key := nativeQueueProbeKey(repo, pr)
+	if enabled, ok := c.cachedNativeQueueProbe(key); ok && !enabled {
+		return ""
+	}
+	state, err := t.ReadNativeMergeQueue(ctx, pr.GetNodeID())
+	if err != nil {
+		return ""
+	}
+	c.recordNativeQueueProbe(key, state.IsMergeQueueEnabled)
+	head := strings.TrimSpace(pr.GetHead().GetSHA())
+	e := state.MergeQueueEntry
+	if !state.IsInMergeQueue || head == "" || e == nil || !strings.EqualFold(strings.TrimSpace(state.HeadRefOid), head) {
+		return ""
+	}
+	if slug := botSlug(c.transport.AppBotLogin()); slug != "" && ownNativeQueueEntry(e, slug) {
+		// The hive queued this head itself: keep its own reason, so a
+		// rejection of its entry is still booked as a fall, not a hand-back
+		// (stagelabels.NativeQueueHandBack). The enqueuer is GitHub's
+		// answer, so this holds across a restart too.
+		return fmt.Sprintf("%s: queued (position %d, %s)", nativeQueueReason, e.Position, e.State)
+	}
+	return fmt.Sprintf("%s (position %d, %s)", nativeQueueReasonAlreadyQueued, e.Position, e.State)
 }
 
 // nativeQueueSkipsCurrentBase reports whether a lane may bypass the

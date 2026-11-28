@@ -807,6 +807,16 @@ func joinClause(head, clause string) string {
 
 const stageTrackerRemediationNeededCaption = "CI failed or review changes requested; remediation needed"
 
+// stageTrackerNativeQueuedCaption and stageTrackerNativeQueuedActor are the
+// caption and actor of a PR at 100 in GitHub's native merge queue
+// (nativeQueuedReason): GitHub merges it when the merge group's checks pass,
+// not tide and not a merge window.
+const (
+	stageTrackerNativeQueuedCaption = "In GitHub's merge queue; it merges when its checks pass"
+	stageTrackerNativeQueuedActor   = "GitHub's merge queue"
+	stageTrackerNativeQueuedWhy     = "GitHub's merge queue: it merges when its checks pass"
+)
+
 // stageTrackerCaption builds the human sentence and the actor for an item.
 func stageTrackerCaption(stage stagelabels.Stage, reason, author string, kind string, mirrored bool, rec stagelabels.Record, hasRec bool, linkedPR int, head string) (caption, actor string) {
 	clause := humanizeStageReason(reason)
@@ -932,6 +942,11 @@ func stageTrackerCaption(stage stagelabels.Stage, reason, author string, kind st
 	case stagelabels.PreMergeSoak:
 		return joinClause("Admitted by the automerge lane; the pre-merge soak window is running", clause), "automerge lane"
 	case stagelabels.MergeQueue:
+		if nativeQueuedReason(reason) {
+			// GitHub's own merge queue holds it, whoever queued it: the card
+			// says the same.
+			return stageTrackerNativeQueuedCaption, stageTrackerNativeQueuedActor
+		}
 		return joinClause("In the merge queue; soak complete, waiting for tide or the merge window", clause), "tide"
 	}
 	return joinClause("No stage recorded yet", clause), ""

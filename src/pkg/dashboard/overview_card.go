@@ -1111,6 +1111,9 @@ func decidePRCard(row cardPRRow, in cardInputs) OverviewCardBand {
 	}
 	switch stage {
 	case trackerNumberAwaitingMerge, trackerNumberPreMergeSoak, stagelabels.MergeQueueNumber:
+		if stage == stagelabels.MergeQueueNumber && hasFacts && nativeQueuedReason(facts.Reason) {
+			return cardBand(cardBandWillMerge, cardStageCode(stage, "native_queue"), cardNativeQueuedReason)
+		}
 		return cardBand(cardBandWillMerge, cardStageCode(stage, "merge"), "In the merge lane; it merges on its own.")
 	}
 	if stage == 0 {
@@ -1173,6 +1176,10 @@ func (in cardInputs) stageFacts(repoFull string, number int) (cardStageFacts, bo
 	f, ok := in.stash.stages[cardStashKey(repoFull, number)]
 	return f, ok
 }
+
+// cardNativeQueuedReason is the card reason of a PR at 100 that sits in
+// GitHub's merge queue: GitHub merges it, whoever queued it.
+const cardNativeQueuedReason = "In GitHub's merge queue; it merges when its checks pass."
 
 // cardBaseRed reports a stage reason that blames the base branch or a
 // shared CI incident (pkg/stageengine/prstage/reasons.go).
