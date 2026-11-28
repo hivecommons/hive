@@ -294,6 +294,21 @@ func (c *Engine) routeIntegrationMerge(ctx context.Context, pr *gh.PullRequest, 
 	return requiredNative, "", nil
 }
 
+// nativeQueueEnqueueInputs are the inputs one enqueue is journaled under:
+// the head it pins, and the ID of the PR's latest removal from the queue
+// when it was made ("" when the PR was never removed), which names the queue
+// cycle. With the claim's repo, kind and target they are the whole identity
+// of the journaled operation: the lane, the merge method and the actor are
+// not part of it, so an enqueue made by one lane is found by any other.
+//
+// The enqueue and the lookup after a restart (nativeQueueOwnEntryJournaled)
+// both build their inputs here, so the two cannot drift apart. A change to
+// the keys or values also strands the enqueues journaled before it: a hive
+// upgraded across such a change does not find them.
+func nativeQueueEnqueueInputs(head, afterRemoval string) map[string]string {
+	return map[string]string{"operation": "enqueue", "expected_head_sha": head, "after_removal": afterRemoval}
+}
+
 // tryNativeQueue runs only after the lane's existing merge gates passed. A
 // queued PR is not a merged PR: no merged audit, issue closure or merge event.
 func (c *Engine) tryNativeQueue(ctx context.Context, pr *gh.PullRequest, claim effects.Claim) (string, error) {
@@ -335,7 +350,7 @@ func (c *Engine) tryNativeQueueAfterRouting(ctx context.Context, pr *gh.PullRequ
 	// nativeQueueRejectedHeadBehind); any other head waits here instead of
 	// buying the same merge-group run again, at 085 once its retry on the
 	// same base tip is spent (nativeQueueReasonRejectedRepeatedly).
-	if reason := c.nativeQueueHeadRejected(claim.Repo, pr.GetNumber(), state); reason != "" {
+	if reason := c.nativeQueueHeadRejected(ctx, claim, pr.GetNumber(), state); reason != "" {
 		return reason, nil
 	}
 	// A queue chooses its own merge method. Preserve the attribution gate
@@ -386,10 +401,10 @@ func (c *Engine) tryNativeQueueAfterRouting(ctx context.Context, pr *gh.PullRequ
 		// Each removal starts a new queue attempt, even at the same head.
 		// The previous applied journal entry must never suppress re-enqueue.
 		cycle := ""
-		if nodes := state.TimelineItems.Nodes; len(nodes) > 0 {
-			cycle = nodes[len(nodes)-1].ID
+		if latest := latestNativeQueueRemoval(state); latest != nil {
+			cycle = latest.ID
 		}
-		claim.Inputs = map[string]string{"operation": "enqueue", "expected_head_sha": state.HeadRefOid, "after_removal": cycle}
+		claim.Inputs = nativeQueueEnqueueInputs(state.HeadRefOid, cycle)
 		observe := func(ctx context.Context) (effects.ExternalState, error) {
 			current, err := t.ReadNativeMergeQueue(ctx, pr.GetNodeID())
 			if err != nil {

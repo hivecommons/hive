@@ -104,6 +104,38 @@ func isPermanentMergeRefusal(reason string) bool {
 	return false
 }
 
+// mergeRefusalAsksPerson reports whether reason is a refused merge or
+// enqueue that parks the PR at 085 for a person's step: GitHub wants an
+// approving review, does not allow the merge method, or wants the review
+// conversations resolved, or the merge queue's method would squash a
+// mixed-authorship PR's signed commits (native-merge-queue-method: the hive
+// does not send that enqueue, and a person changes the queue's method or
+// merges by hand, as for a disabled method).
+//
+// merge-queue-required is a classified refusal too, but it stays at 100 for
+// the hive to enqueue, asks nobody for anything and never takes the human
+// route. native-merge-queue-rejected-repeatedly is left out as well: the
+// queue failed a check in its merge group, which has to pass before the
+// queue merges the head, so the lane does not merge past it.
+//
+// Every lane returns these reasons from its merge step alone (the merge or
+// enqueue call, the queue's method read, or the memory of one of them it
+// reads at that step), and reaches that step only after its CI gate passed
+// on the head in the same pass. So whenever one of them is the lane's
+// reason, the lane merges past whatever check is still red on the head
+// (stagelabels.Evidence.MergeRefused). The first native-merge-queue-method
+// of a head comes back with an error, so that pass's observation is an
+// errored one and is not routed under this reason; the remembered refusal
+// on the next pass is.
+func mergeRefusalAsksPerson(reason string) bool {
+	switch reason {
+	case autoMergeReasonMergeRefusedReview, autoMergeReasonMergeRefusedMethod, autoMergeReasonUnresolvedReviewThreads,
+		nativeQueueReasonMethod:
+		return true
+	}
+	return false
+}
+
 // mergeAttempt is what the refusal memory needs to know about one merge
 // call: the base it targets, the head it pins, GitHub's mergeable_state for
 // the PR when it was read, and the merge method.

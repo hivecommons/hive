@@ -139,6 +139,34 @@ type Evidence struct {
 	// CauseReason is the lane's reason string, rendered when Cause is a
 	// decision the comment has to name.
 	CauseReason string
+	// MergeRefused is true when Cause is a refused merge or enqueue of Head,
+	// at the lane's merge step, for something a person has to do: GitHub
+	// wants an approving review, does not allow the merge method, or wants
+	// the review conversations resolved, or the hive did not enqueue because
+	// the merge queue's method would squash a mixed-authorship PR's signed
+	// commits (CauseReason names the rule). A lane reaches its merge step
+	// only after its own CI gate passed on Head, in the pass that reports
+	// the refusal (a remembered refusal included), and that gate stops on
+	// every red check it holds a merge for (the required ones, once the
+	// base's required set is known). A check in Checks.Red is then one the
+	// lane does not gate on: it merges past it once the person's part is
+	// done. Such a check stays in Summary, so the person asked to act sees
+	// it, and is never the author's fixing reason. A fork guard among them
+	// keeps its own 085 ask (a maintainer must run it), which the person
+	// approving the merge can answer. A conflict, a missing DCO sign-off or
+	// a change request still sends the head to its author.
+	//
+	// The gate is only as exact as the required set it read. Where the hive
+	// could not read the base's required checks, or gated on the configured
+	// auto_merge.required_checks list in their place, a check GitHub
+	// requires may still be red past the gate, and GitHub's refusal may then
+	// be named review-required: on the merge-queue path any UNPROCESSABLE
+	// refusal while reviewDecision reads REVIEW_REQUIRED or
+	// CHANGES_REQUESTED is, and on the direct path the review wording can
+	// match a 405 that names a failing check too. The red check stays in
+	// Summary, and GitHub keeps refusing the merge for it after the
+	// person's step.
+	MergeRefused bool
 	// DecisionQuestion is the maintainer-facing question from the reviewer
 	// verdict/comment, when the swarm explicitly deferred a product call.
 	DecisionQuestion string
@@ -700,7 +728,12 @@ func routeProgress(e Evidence) Route {
 	if e.Verdict == VerdictChangesRequested {
 		note("verdict changes_requested @"+ShortSHA(e.Head), LaneReasonChangesRequested)
 	}
-	if e.Checks.Known && len(e.Checks.Red) > 0 {
+	// A red check sends the head back to its author, unless the lane has
+	// already merged past it: the merge was refused for a person's step
+	// (MergeRefused), and the route must agree with the lane. A fork guard
+	// still gets its own 085 ask below: the maintainer approving the merge
+	// is the person who can run it.
+	if e.Checks.Known && len(e.Checks.Red) > 0 && !e.MergeRefused {
 		var red []string
 		for _, name := range e.Checks.Red {
 			if !slices.Contains(e.ForkGuard, name) {

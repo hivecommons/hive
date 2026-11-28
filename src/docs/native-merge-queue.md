@@ -295,12 +295,65 @@ while that entry sits in the queue the PR reads `native-merge-queued` at
 stage-flap guard can hold it at 100 for up to 15 minutes on the way back.
 The same brief 100 is seen during each of the hive's own slow retries.
 
-The memory is in-process. After a restart the hive does not know which head
-an earlier removal was for, so it queues a rejected head once more and gives
-it its 30-minute retry before the slow backoff starts again: at most two
-extra merge-group runs per such PR per restart. Marks that wait for a change
-or a slow retry (a behind head's rejection too) are pruned only after 24
-hours idle once the memory holds 1024 entries, instead of after 30 minutes.
+The memory is in-process, so a restart empties it. Marks that wait for a
+change or a slow retry (a behind head's rejection too) are pruned only after
+24 hours idle once the memory holds 1024 entries, instead of after 30
+minutes.
+
+### After a restart
+
+A rejected head is not queued again just because the hive restarted. Two
+records outside the memory survive: GitHub keeps the event for each removal
+from the queue, and the hive's mutation journal keeps each of its own
+enqueues with the head it pinned. On the first pass after a restart that
+would queue a PR, the hive reads both. When the PR's latest removal was by
+the merge queue itself, and the journal shows that the hive queued this same
+head just before that removal, the head counts as rejected, as if the hive
+had watched it happen:
+
+- That pass reports `native-merge-queue-rejected` and queues nothing.
+- The next pass compares the head with its base. On a lane that updates
+  branches, a behind head gets the update-branch described above. A branch
+  the hive leaves to its dependency bot (Renovate's, for example) is not
+  updated and waits as `behind` until the bot or a person pushes a new head:
+  a behind head that the queue rejected is not queued again on a timer, and
+  before this change restarts were the only thing that ever re-queued it.
+- A head that is not behind waits 30 minutes from that first pass and is
+  then queued once, as its retry.
+
+Each time this happens the log has the line
+`automerge native queue entry recognised from the mutation journal`.
+It costs no GitHub call: the queue read the hive already makes returns the
+PR's last two removals with their times, and the journal is a local file.
+
+Before, the hive counted only removals it had watched, so every restart
+queued each rejected head once more. A dependency bot's branch that was
+behind its base, and that the hive does not update, failed the same
+merge-group run after every restart.
+
+A removal by a person or by the hive itself, an entry somebody else queued,
+and a head that changed after the rejection are not counted after a restart,
+exactly as before one.
+
+Four things still do not survive a restart:
+
+- **The retry bookkeeping.** Which head and base tip already spent the
+  30-minute retry, and how many slow retries followed, is forgotten. A head
+  parked with `native-merge-queue-rejected-repeatedly` goes back to
+  `native-merge-queue-rejected`, waits 30 minutes and is queued once; if
+  that fails, the slow backoff starts again at 2 hours. That is at most one
+  extra merge-group run per such PR per restart (it was two).
+- **Enqueues older than the journal keeps.** The journal drops an applied
+  operation 7 days after its last change of state, and its oldest ones
+  sooner once it holds 20000 operations. A head whose enqueue is older than that is queued
+  once more after the next restart, which records a new enqueue.
+- **A hive without a journal.** With `convergence.mode: off` nothing is
+  journaled, so each rejected head is queued once more after a restart, as
+  before. The default mode, `shadow`, journals.
+- **An enqueue whose outcome was uncertain.** When GitHub's answer to an
+  enqueue was ambiguous, the journal records it as unknown, not applied, so
+  after a restart that entry's rejection is not recognised and the head is
+  queued once more.
 
 ## API cost
 
@@ -327,6 +380,9 @@ otherwise Hive reports `native-merge-queue-method` rather than enqueueing.
 Like a direct merge GitHub refuses because the merge method is disabled, the
 PR parks at `stage/085-needs-decision` for a person, with the `merge-method`
 explanation: change the queue's merge method to `MERGE`, or merge it by hand.
+Hive reads the queue's method only after its own CI gate passed, so a check
+still red on the commit does not move the PR off that stage, as for the
+review refusal below; the comment's head line names it.
 The refusal is remembered for 30 minutes per head, so the queue's method is
 not re-read every sweep; a new head or the recheck window reads it again.
 Read and enqueue failures (`native-merge-queue-read`, `-enqueue`) stay at
@@ -390,6 +446,29 @@ commit, or a change in the PR's `mergeable_state`, also tries again at once.
 Without any of those, Hive tries once more after 30 minutes, the same window
 as on a direct merge, which picks up a changed rule or a newly granted
 bypass.
+
+A check that is red on the commit does not move the PR off that stage. Hive
+sends the enqueue only after its own CI gate passed, and that gate reads the
+base's required checks, so a check still red is one the queue does not wait
+for: Hive enqueues past it as soon as the approval is there. The PR stays at
+`stage/085-needs-decision` with the request for the approval, and the
+comment's head line still names the red check (`2/3 checks green, red: e2e`).
+Before, such a PR was labelled `stage/070-fixing` under
+`check-failing:<check>`, as if that check held the merge, and the approval
+was never asked for. On another bot's PR nothing was fixing the check
+either, since Hive pushes nothing to it. On Hive's own PR the agent that
+opened it is still asked to repair a red check: that request reads the
+PR's checks, not its stage.
+
+One limit: the gate is only as exact as the required set it read. Where Hive
+could not read the base's required checks, or gated on the configured
+`auto_merge.required_checks` list in their place, a check the base requires
+may still be red when Hive enqueues. GitHub then refuses the enqueue for that
+check, and while `reviewDecision` reads `REVIEW_REQUIRED` or
+`CHANGES_REQUESTED` the refusal is still named
+`merge-refused:review-required`: Hive names any `UNPROCESSABLE` refusal that
+way while a review is outstanding. The red check is named in the comment's
+head line, and GitHub keeps refusing the enqueue for it after the approval.
 
 This naming depends on GitHub reporting a review decision for the PR. A
 refusal in the words GitHub uses on a direct merge ("At least 1 approving

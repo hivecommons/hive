@@ -2,12 +2,14 @@ package automerge
 
 import (
 	"context"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
 
+	"github.com/hivecommons/hive/pkg/effects"
 	hgithub "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 )
@@ -66,6 +68,16 @@ const nativeQueueRemovalFailedChecks = "failed_checks"
 // A removal by the App (reconcileNativeQueueGate withdrawing its own entry)
 // or by a person is not a rejection, and an entry another actor queued is
 // never marked queue-own.
+//
+// The marks are in process memory, so a restart loses them. GitHub keeps
+// the removal event, and the mutation journal keeps the hive's own enqueue
+// with the head it pinned and the removal it followed
+// (nativeQueueEnqueueInputs), which is what queue-own says. A restarted
+// hive that finds no queue-own mark asks the journal instead
+// (nativeQueueOwnEntryJournaled). Before, it counted no removal it had not
+// watched happen: a dependency bot's branch that was behind its base, which
+// the hive leaves for the bot to rebase, was queued again on the first pass
+// after every restart and failed the same merge-group run each time.
 
 func nativeQueueOwnEntryKey(repo string, number int) string {
 	return "queue-own|" + strings.ToLower(repo) + "#" + strconv.Itoa(number)
@@ -83,14 +95,76 @@ func nativeQueueRetryKey(repo string, number int) string {
 	return nativeQueueRetryKeyPrefix + strings.ToLower(repo) + "#" + strconv.Itoa(number)
 }
 
+// nativeQueueRemovalJudgedKey is the once-mark that the latest removal of
+// head's entry was already judged in this process, by the queue-own mark or
+// by the journal. One removal is judged once: without it, the journal entry
+// that named a rejection would name it again as soon as the rejection's
+// recheck re-armed the head, and the head would never be queued again.
+func nativeQueueRemovalJudgedKey(repo string, number int, head, removal string) string {
+	return "queue-removal-judged|" + strings.ToLower(repo) + "#" + strconv.Itoa(number) + "|" + strings.ToLower(head) + "|" + removal
+}
+
+// orderedNativeQueueRemovals returns the removals the queue read returned,
+// oldest first by the time GitHub recorded for each. Equal times keep the
+// returned order, and so does the whole list when any time is missing.
+func orderedNativeQueueRemovals(state hgithub.NativeMergeQueueState) []hgithub.NativeMergeQueueRemoval {
+	nodes := state.TimelineItems.Nodes
+	if len(nodes) < 2 {
+		return nodes
+	}
+	for _, n := range nodes {
+		if n.CreatedAt.IsZero() {
+			return nodes
+		}
+	}
+	ordered := append([]hgithub.NativeMergeQueueRemoval(nil), nodes...)
+	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].CreatedAt.Before(ordered[j].CreatedAt) })
+	return ordered
+}
+
 // latestNativeQueueRemoval returns the PR's latest removal from the queue,
 // or nil when it has none.
 func latestNativeQueueRemoval(state hgithub.NativeMergeQueueState) *hgithub.NativeMergeQueueRemoval {
-	nodes := state.TimelineItems.Nodes
+	nodes := orderedNativeQueueRemovals(state)
 	if len(nodes) == 0 {
 		return nil
 	}
 	return &nodes[len(nodes)-1]
+}
+
+// previousNativeQueueRemovalID returns the ID of the removal before the
+// latest one, or "" when the PR was removed at most once. The entry the
+// latest removal ended was queued after the removal before it, so this is
+// the cycle its enqueue was journaled under (nativeQueueEnqueueInputs).
+func previousNativeQueueRemovalID(state hgithub.NativeMergeQueueState) string {
+	nodes := orderedNativeQueueRemovals(state)
+	if len(nodes) < 2 {
+		return ""
+	}
+	return nodes[len(nodes)-2].ID
+}
+
+// nativeQueueOwnEntryJournaled reports whether the mutation journal holds
+// an applied enqueue of the head in state, made in the queue cycle the
+// PR's latest removal ended. That is the queue-own mark of a process that
+// has since restarted: the hive's App queued this head, and the latest
+// removal took that entry out. It returns the ID of the removal the enqueue
+// followed.
+//
+// The lookup reads the journal and runs nothing. It finds nothing, and the
+// caller behaves as it did before this existed, when the hive keeps no
+// journal (convergence mode off, or no boundary), when the enqueue is older
+// than the journal keeps applied operations, or when another actor queued
+// the entry.
+func (c *Engine) nativeQueueOwnEntryJournaled(ctx context.Context, claim effects.Claim, state hgithub.NativeMergeQueueState) (string, bool) {
+	if c == nil {
+		return "", false
+	}
+	previous := previousNativeQueueRemovalID(state)
+	probe := effects.Claim{Repo: claim.Repo, Kind: claim.Kind, Target: claim.Target, Actor: claim.Actor,
+		Inputs: nativeQueueEnqueueInputs(state.HeadRefOid, previous)}
+	_, ok := effects.LookupApplied(ctx, c.mutation, probe)
+	return previous, ok
 }
 
 // noteNativeQueueOwnEntry remembers that the hive's App queued head, after
@@ -349,16 +423,26 @@ func (c *Engine) nativeQueueNoteRejectedBaseTip(ctx context.Context, repo string
 	c.noteNativeQueueRejectionBase(repo, number, head, cmp.GetBaseCommit().GetSHA())
 }
 
-// nativeQueueHeadRejected reads a fresh queue state for the PR and returns
-// the lane reason when the merge queue rejected the hive's own entry for
-// state's head (a rejection already remembered, or one observed now), or ""
-// when it did not. It also keeps the queue-own mark current while the
-// App's entry sits in the queue, so an entry queued before a restart is
-// still recognised.
-func (c *Engine) nativeQueueHeadRejected(repo string, number int, state hgithub.NativeMergeQueueState) string {
+// nativeQueueHeadRejected takes the fresh queue state read for the PR and
+// returns the lane reason when the merge queue rejected the hive's own
+// entry for state's head (a rejection already remembered, or one observed
+// now), or "" when it did not. claim is the lane's merge claim for the PR.
+//
+// An entry the hive queued before a restart is still recognised. While it
+// sits in the queue, the queue-own mark is rebuilt from the entry's
+// enqueuer. Once the queue has removed it there is no entry to read, so
+// the mutation journal is asked whether the hive queued this head in the
+// cycle the latest removal ended (nativeQueueOwnEntryJournaled). The
+// journal is asked only when there is no queue-own mark at all, only about
+// a removal by the merge queue itself, and once per removal and head
+// (nativeQueueRemovalJudgedKey). A rejection found that way is stamped now,
+// like one seen as it happens: the compare on the next pass can mark a
+// behind head before the 30-minute recheck runs out.
+func (c *Engine) nativeQueueHeadRejected(ctx context.Context, claim effects.Claim, number int, state hgithub.NativeMergeQueueState) string {
 	if c == nil {
 		return ""
 	}
+	repo := claim.Repo
 	head := strings.TrimSpace(state.HeadRefOid)
 	if state.IsInMergeQueue {
 		// Queued again (by the hive or a person): whatever the queue said
@@ -382,8 +466,8 @@ func (c *Engine) nativeQueueHeadRejected(repo string, number int, state hgithub.
 	m := c.memory()
 	m.mergeRefusalsMu.Lock()
 	ownKey := nativeQueueOwnEntryKey(repo, number)
-	own, ok := m.mergeRefusals[ownKey]
-	if !ok || !strings.EqualFold(own.head, head) || own.state == removal.ID {
+	own, marked := m.mergeRefusals[ownKey]
+	if marked && (!strings.EqualFold(own.head, head) || own.state == removal.ID) {
 		// Not the hive's entry for this head, or no removal since it was
 		// queued.
 		m.mergeRefusalsMu.Unlock()
@@ -393,11 +477,37 @@ func (c *Engine) nativeQueueHeadRejected(repo string, number int, state hgithub.
 	// so one removal is judged once.
 	delete(m.mergeRefusals, ownKey)
 	m.mergeRefusalsMu.Unlock()
-	if removal.Actor.Typename != "Bot" || !strings.EqualFold(botSlug(removal.Actor.Login), mergeQueueBotLogin) {
+	byQueue := removal.Actor.Typename == "Bot" && strings.EqualFold(botSlug(removal.Actor.Login), mergeQueueBotLogin)
+	// Judged once whichever way it is recognised, so a removal the mark
+	// already answered for is never put to the journal afterwards.
+	first := m.markOnce(nativeQueueRemovalJudgedKey(repo, number, head, removal.ID), c.clock())
+	if !marked {
+		// No mark at all: this process never saw the hive queue this head.
+		// A process before a restart may have.
+		if !byQueue || !first {
+			return ""
+		}
+		after, journaled := c.nativeQueueOwnEntryJournaled(ctx, claim, state)
+		if !journaled {
+			return ""
+		}
+		c.info("automerge native queue entry recognised from the mutation journal", "repo", repo, "pr", number, "head", head, "after_removal", after, "removal", removal.ID)
+	}
+	if !byQueue {
 		// The App withdrew its own entry, or a person dequeued it.
 		return ""
 	}
-	r := c.noteNativeQueueRepeatedRejection(repo, number, mergeRefusal{head: head, state: removal.Reason})
+	r := mergeRefusal{head: head, state: removal.Reason}
+	if marked {
+		// Repeated takes a rejection of a retry this process watched: a
+		// journal-named rejection followed by a watched failure of its
+		// 30-minute retry counts. One the journal named is itself counted
+		// as a first rejection: after a restart
+		// the spent retry is forgotten anyway, and without one a removal
+		// this process judged long ago must not come back as a second
+		// failure and send the PR to a person.
+		r = c.noteNativeQueueRepeatedRejection(repo, number, r)
+	}
 	// The mark's clock, and with it laneReason's unconfirmed-tip clock,
 	// starts now: when this rejection is seen, which is also when it
 	// becomes repeated. rememberMergeRefusal stamps only its own copy, so

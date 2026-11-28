@@ -1159,3 +1159,92 @@ func TestDecisionActionsHumanMergePathOwnerApproval(t *testing.T) {
 		t.Fatalf("path-hold release offered without a manual-merge reason: %+v", r)
 	}
 }
+
+// A lane sends a merge only after its own CI gate passed, and GitHub then
+// refused it for something a person has to do (an approving review, a merge
+// method, open review conversations). A check still red on the head is one
+// the lane merges past, so it does not send the PR to a repair stage: the
+// route is the 085 that asks for the person's step, with the red check in
+// the head digest. A dependency bot's pull requests refused for missing
+// approvals read 070 fixing under an optional check instead, and the
+// approval was never asked for.
+func TestRouteHumanMergeRefusedKeepsDecisionOverRedCheck(t *testing.T) {
+	const cause = "GitHub refused the merge: branch protection requires an approving review"
+	refused := func() Evidence {
+		e := readyEvidence()
+		e.Cause, e.CauseReason, e.LaneReason = CauseDecision, cause, "merge-refused:review-required"
+		e.Checks = CheckSummary{Total: 3, Green: 2, Red: []string{"e2e"}, Known: true}
+		e.MergeRefused = true
+		return e
+	}
+	for _, tc := range []struct {
+		name   string
+		mutate func(*Evidence)
+	}{
+		{"self-authored", func(e *Evidence) { e.SelfAuthored = true }},
+		{"clanker", func(e *Evidence) { e.AuthorKind = authorkind.Clanker }},
+		{"human", func(e *Evidence) { e.AuthorKind = authorkind.Human }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := refused()
+			tc.mutate(&e)
+			r := RouteHuman(e)
+			if r.Stage != NeedsDecision || r.LaneReason != "" || !containsString(r.Reasons, cause) {
+				t.Fatalf("route = %+v, want 085 naming GitHub's refusal with the lane's reason kept", r)
+			}
+			for _, reason := range r.Reasons {
+				if strings.HasPrefix(reason, "red checks:") {
+					t.Fatalf("route asks the author to fix a check the lane merges past: %+v", r)
+				}
+			}
+			if !strings.Contains(r.Summary, "2/3 checks green, red: e2e") {
+				t.Fatalf("summary = %q, want the red check named", r.Summary)
+			}
+			if got := DecisionComment(r); !strings.Contains(got, cause) || !strings.Contains(got, "2/3 checks green, red: e2e") {
+				t.Fatalf("DecisionComment = %q, want the refusal and the red check in the head digest", got)
+			}
+		})
+	}
+
+	// Without a refused merge the same head is red CI, as before.
+	e := refused()
+	e.SelfAuthored, e.MergeRefused = true, false
+	if r := RouteHuman(e); r.Stage != Fixing || r.LaneReason != "check-failing:e2e" {
+		t.Fatalf("red check without a refused merge: route = %+v, want 070 check-failing:e2e", r)
+	}
+
+	// What stops the merge itself still goes back to the author: GitHub
+	// lands no conflicting head, a missing sign-off is the author's to add,
+	// and a change request is theirs to answer.
+	e = refused()
+	e.SelfAuthored, e.Conflict = true, true
+	if r := RouteHuman(e); r.Stage != Fixing || r.LaneReason != LaneReasonConflicting || len(r.Reasons) != 1 {
+		t.Fatalf("conflict beside a refused merge: route = %+v, want 070 for the conflict alone", r)
+	}
+	e = refused()
+	e.SelfAuthored, e.DCO = true, DCONo
+	if r := RouteHuman(e); r.Stage != Fixing || r.LaneReason != LaneReasonDCOMissing || len(r.Reasons) != 1 {
+		t.Fatalf("missing DCO beside a refused merge: route = %+v, want 070 for the sign-off alone", r)
+	}
+	e = refused()
+	e.SelfAuthored, e.Verdict = true, VerdictChangesRequested
+	if r := RouteHuman(e); r.Stage != Fixing || r.LaneReason != LaneReasonChangesRequested || len(r.Reasons) != 1 {
+		t.Fatalf("changes requested beside a refused merge: route = %+v, want 070 for the verdict alone", r)
+	}
+	e = refused()
+	e.SelfAuthored, e.HumanChangeRequester = true, "alice"
+	if r := RouteHuman(e); r.Stage != Fixing || r.LaneReason != LaneReasonHumanChangesRequested || len(r.Reasons) != 1 {
+		t.Fatalf("a person's change request beside a refused merge: route = %+v, want 070 for that request alone", r)
+	}
+
+	// A fork guard red beside the refusal keeps its own 085 ask: the
+	// maintainer who approves the merge is the person who can run it, and
+	// the digest still names it.
+	e = refused()
+	e.AuthorKind = authorkind.Clanker
+	e.Checks = CheckSummary{Total: 3, Green: 2, Red: []string{"Canary"}, Known: true}
+	e.ForkGuard = []string{"Canary"}
+	if r := RouteHuman(e); r.Stage != NeedsDecision || r.LaneReason != LaneReasonForkGuardPrefix+"Canary" || !strings.Contains(r.Summary, "2/3 checks green, red: Canary") {
+		t.Fatalf("fork guard beside a refused merge: route = %+v, want 085 under %sCanary with the guard in the digest", r, LaneReasonForkGuardPrefix)
+	}
+}
