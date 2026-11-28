@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-28 (v5.386.3)
+
+### Changed
+
+- The review verdict writer now reads the reviewed PR (head SHA, title, body, author, base and labels) through a forge-neutral `ReviewedPRReader` instead of the GitHub REST client directly, so verdict validation, dispatch binding and the advisory rule can run on a hive with no GitHub client. GitHub hives keep their current behaviour and checks; serving verdicts on the Forgejo relay follows in [#20292](https://github.com/hivecommons/hive/issues/20292). ([#20289](https://github.com/hivecommons/hive/issues/20289))
+
 ## 2026-11-28 (v5.386.2)
 
 ### Fixed
