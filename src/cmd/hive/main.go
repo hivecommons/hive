@@ -2378,7 +2378,7 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 	// sweep (governorAutoMergeOptions) so the two passes route a PR alike:
 	// merger/author/lane policy, stage policy, human-merge paths, required
 	// checks, the fixer's dispatch status and the rebase-resolve episode.
-	applyStageDriverOptions(&autoMergeOpts, b.cfg, b.logger)
+	applyStageDriverOptions(&autoMergeOpts, b.cfg, b.cfg, b.logger)
 	if forgeOpenPRs != nil {
 		autoMergeOpts.OpenPRs = forgeOpenPRs
 	}

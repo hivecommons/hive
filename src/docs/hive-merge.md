@@ -35,9 +35,14 @@ here. A repo with that switch off may still receive Hive-opened PRs, but the
 relay refuses to merge them and reports that auto-merge is disabled for the
 repository. The same repo policy is enforced by the App self-merge sweep and by
 the proxy's direct REST/GraphQL merge denial path, so agents cannot bypass it
-by calling GitHub directly. The merge lanes still evaluate such a repo's PRs
-in an observe-only mode that records a stage (090 *auto-merge off*) and writes
-nothing else.
+by calling GitHub directly. The relay and the proxy read the switch from the
+hive's running configuration on every merge request, and each merge lane reads
+it when it reaches the repository. Switching off from the dashboard or the
+admin MCP stops each lane at the next repository it reaches; a lane already
+working through that repository's pull requests can finish them. Switching on
+takes effect in the governor's sweep when its next cycle starts. The merge
+lanes still evaluate such a repo's PRs in an observe-only mode that records a
+stage (090 *auto-merge off*) and writes nothing else.
 
 On top of `AuthorizeMerge`, the watcher's authorizer is wrapped with a second,
 target-specific check (the F4 target-binding, CWE-863) before any merge is

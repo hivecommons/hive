@@ -167,6 +167,15 @@ type Options struct {
 	// below L6, where RepoAutoMergeEnabled is false everywhere, nothing is
 	// staged. nil means no repo is observed.
 	RepoAutoMergeSwitchedOff func(repo string) bool
+	// RepoLanesEvaluate reports whether some driver's lanes evaluate repo's
+	// PRs into the shared stage tracker: they merge there or run the
+	// observe-only pass. The stage pass reads it only to decide which lanes
+	// a weak opinion must wait for (missingStageLanes); it widens nothing a
+	// lane merges or observes. It differs from this engine's own switch when
+	// two drivers read the switch from different configs, as the governor's
+	// sweep does while its snapshot lags the hive's config. nil means this
+	// engine's lanes alone: RepoAutoMergeEnabled or the observe-only pass.
+	RepoLanesEvaluate func(repo string) bool
 	// QueueOnApproveAndUnhold returns the live per-repo
 	// auto_merge.queue_on_approve_and_unhold opt-in at the hive's ACMM level
 	// (hivecommons/hive#13629). repo is owner/repo. nil means off.
@@ -439,6 +448,7 @@ type Engine struct {
 	selfAuthorizationHoldReleaseLimit int
 	repoAutoMergeEnabled              func(repo string) bool
 	repoAutoMergeSwitchedOff          func(repo string) bool
+	repoLanesEvaluateFn               func(repo string) bool
 	queueOnApproveAndUnhold           func(repo string) bool
 	repoOnGitHub                      func(repo string) bool
 	trustedBotAuthors                 func() map[string]bool
@@ -589,6 +599,7 @@ func New(transport Transport, opts Options) *Engine {
 		selfAuthorizationHoldReleaseLimit: opts.SelfAuthorizationHoldReleaseLimit,
 		repoAutoMergeEnabled:              opts.RepoAutoMergeEnabled,
 		repoAutoMergeSwitchedOff:          opts.RepoAutoMergeSwitchedOff,
+		repoLanesEvaluateFn:               opts.RepoLanesEvaluate,
 		queueOnApproveAndUnhold:           opts.QueueOnApproveAndUnhold,
 		repoOnGitHub:                      opts.RepoOnGitHub,
 		trustedBotAuthors:                 opts.TrustedBotAuthors,
@@ -702,6 +713,20 @@ func (c *Engine) repoObservedOnly(repo string) bool {
 		return false
 	}
 	return c.repoAutoMergeSwitchedOff(repo)
+}
+
+// repoLanesEvaluate reports whether some driver's lanes evaluate repo's PRs
+// into the stage tracker (Options.RepoLanesEvaluate). With no such callback
+// it is this engine's own reading: the lanes merge there
+// (repoAutoMergeAllowed) or observe it (repoObservedOnly).
+func (c *Engine) repoLanesEvaluate(repo string) bool {
+	if c == nil {
+		return false
+	}
+	if c.repoLanesEvaluateFn != nil {
+		return c.repoLanesEvaluateFn(repo)
+	}
+	return c.repoAutoMergeAllowed(repo) || c.repoObservedOnly(repo)
 }
 
 // activeRepos is Repositories() minus the repos under an operator pause

@@ -20,7 +20,7 @@ func TestPromotionRulesFuncGatesOnTheSelfAuthoredSweep(t *testing.T) {
 	cfg.Project.Repos = []string{"widget"}
 	cfg.AutoMerge.Promotions = map[string][]config.PromotionRule{"acme/widget": {rule}, "acme/removed": {rule}}
 
-	rules := promotionRulesFunc(cfg)
+	rules := promotionRulesFunc(cfg, nil)
 	cfg.ACMMLevel = level(config.SelfMergeMinACMMLevel - 1)
 	if got := rules("acme/widget"); got != nil {
 		t.Fatalf("below the self-merge level: %+v, want none", got)
@@ -43,10 +43,10 @@ func TestPromotionRulesFuncGatesOnTheSelfAuthoredSweep(t *testing.T) {
 	// The sentinel also needs the self-authored sweep running over its
 	// client: config alone allows self-merge here, but no sweep runs, so
 	// nothing is set aside for a promote a person would merge.
-	if got := sentinelPromotionRulesFunc(cfg, github.NewClientForTest("http://127.0.0.1:1", "acme", []string{"widget"}, sweepTestLogger(nil)))("acme/widget"); got != nil {
+	if got := sentinelPromotionRulesFunc(cfg, nil, github.NewClientForTest("http://127.0.0.1:1", "acme", []string{"widget"}, sweepTestLogger(nil)))("acme/widget"); got != nil {
 		t.Fatalf("sentinel with no self-authored sweep running: %+v, want none", got)
 	}
-	if got := sentinelPromotionRulesFunc(cfg, nil)("acme/widget"); got != nil {
+	if got := sentinelPromotionRulesFunc(cfg, nil, nil)("acme/widget"); got != nil {
 		t.Fatalf("sentinel with no client: %+v, want none", got)
 	}
 	off := false

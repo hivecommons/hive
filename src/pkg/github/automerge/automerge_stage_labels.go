@@ -1393,10 +1393,21 @@ func authorUpdateLapsed(rec stagelabels.Record, head string, policy StageLabelPo
 //
 // A repo an owner switched off at L6 is no exception: every lane observes
 // it in an observe-only pass (automerge_observe_only.go), so the same lanes
-// must have spoken before a weak opinion there is acted on. Any other repo
-// the lanes skip has no lanes to wait for.
+// must have spoken before a weak opinion there is acted on.
+//
+// Whether there are lanes to wait for is asked of every driver, not of this
+// engine alone (repoLanesEvaluate). The governor's sweep reads the switch
+// from its configuration snapshot and the hive's config, and treats a repo
+// as on only while both say on. Just after an owner switches a repo on, the
+// snapshot still says off: the governor's lanes skip the repo, and it is not
+// switched off in the hive's config, so it gets no observe-only pass either.
+// The engine loop's lanes are already evaluating it into the same tracker,
+// so a governor drain that lands mid engine-loop sweep could hold only the
+// contributor lane's `no-claim`, the flap above. The stage pass therefore
+// still waits for every lane there. A repo no driver's lanes reach has no
+// lanes to wait for.
 func (c *Engine) missingStageLanes(displayRepo string, list []stageObservation) []string {
-	if c == nil || (!c.repoAutoMergeAllowed(displayRepo) && !c.repoObservedOnly(displayRepo)) {
+	if c == nil || !c.repoLanesEvaluate(displayRepo) {
 		return nil
 	}
 	seen := make(map[string]bool, len(list))

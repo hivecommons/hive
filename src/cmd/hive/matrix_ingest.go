@@ -59,7 +59,8 @@ func runMatrixIngest(ctx context.Context, ghClient *github.Client, cfg *config.C
 		return false, 0
 	}
 	st.lastRun = now
-	opts := sentinelSweepOptions(cfg, ghClient, dashSrv)
+	// The ingest loop is handed the hive's live config.
+	opts := sentinelSweepOptions(cfg, cfg, ghClient, dashSrv)
 	// The sentinel's own repo gate still applies; the matrix allowlist
 	// narrows it to the repos the kiosk can show.
 	sentinelAllowed, matrix := opts.RepoAllowed, cfg.Dashboard.Matrix
