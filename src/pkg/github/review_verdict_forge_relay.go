@@ -2,10 +2,13 @@ package github
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
+	"os"
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/review"
 )
@@ -20,6 +23,49 @@ func NewReviewVerdictClient(reader ReviewedPRReader, logger *slog.Logger) *Clien
 	c := &Client{logger: logger}
 	c.SetReviewedPRReader(reader)
 	return c
+}
+
+// SandboxSpoolReviewHandler serves one staged review request of a sandbox
+// spool for a relay with no GitHub REST client. agent is the manifest's
+// agent: the request is attributed to it alone, whatever its own agent field
+// says, and the staged file's owning UID proves nothing (hive wrote it), so
+// the handler authorizes with fileUID 0 as the review watcher does. The
+// handler writes the request's result next to it and removes or renames it.
+type SandboxSpoolReviewHandler func(ctx context.Context, path, agent string)
+
+// SandboxSpoolKindUnsupported answers a spooled issue or topic request on a
+// relay that serves only the review kind.
+const SandboxSpoolKindUnsupported = "this sandbox spool request kind is not served on a forge-only hive yet"
+
+// ServeSandboxSpools drains every registered sandbox spool for a relay with
+// no GitHub REST client (hivecommons/hive#20308). The manifest checks, MAC
+// verification, replay guard, staging and result mirroring are the review
+// watcher's own (drainSandboxSpools); only the handler of a staged review
+// request differs, and review serves it. A staged issue or topic request is
+// answered with SandboxSpoolKindUnsupported, so the sandbox does not wait on
+// it and the manifest can be pruned once its kick ends.
+func (c *Client) ServeSandboxSpools(ctx context.Context, nowFn func() time.Time, review SandboxSpoolReviewHandler) {
+	if c == nil || review == nil {
+		return
+	}
+	c.drainSandboxSpools(ctx, nowFn, func(staging string, s sandboxReviewSpool) {
+		for _, path := range spoolRequestPaths(staging) {
+			if ctx.Err() != nil {
+				return
+			}
+			review(ctx, path, s.Agent)
+		}
+		stamp := nowFn().UTC().Format(time.RFC3339)
+		for _, path := range spoolRequestPaths(stagingFor(staging, crux.SandboxSpoolKindIssue)) {
+			if b, err := json.MarshalIndent(IssueResponse{OK: false, Error: SandboxSpoolKindUnsupported, At: stamp}, "", "  "); err == nil {
+				_ = writeRequestFile(strings.TrimSuffix(path, ".json")+".result.json", b)
+			}
+			_ = os.Rename(path, path+".rejected")
+		}
+		for _, path := range spoolRequestPaths(stagingFor(staging, crux.SandboxSpoolKindTopic)) {
+			c.finishSandboxTopicRequest(path, ".rejected", SandboxTopicResponse{Error: SandboxSpoolKindUnsupported}, nowFn)
+		}
+	})
 }
 
 // RecordVerdictOutcome is how a relay settles one record_verdict request:

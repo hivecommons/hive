@@ -50,7 +50,8 @@ import (
 //   - Push-branch requests are served, and merge requests and every review
 //     event but record_verdict are answered with a reason
 //     (forge_push_relay.go, #19916). record_verdict is served with the GitHub
-//     review watcher's admission checks (forge_review_relay.go, #20292).
+//     review watcher's admission checks (forge_review_relay.go, #20292),
+//     from reviewDir and from sandbox review spools (#20308).
 //
 // Agent-written titles and bodies pass through prosefilter before they are
 // sent, as on the GitHub relays.
@@ -199,6 +200,7 @@ func (r *forgeRequestRelay) scanOnce(ctx context.Context) {
 	for _, path := range pendingRequestFiles(r.reviewDir) {
 		r.handleReviewRequest(ctx, path)
 	}
+	r.serveSandboxReviewSpools(ctx)
 	for _, path := range pendingRequestFiles(r.mergeDir) {
 		r.handleMergeRequest(path)
 	}

@@ -30,6 +30,10 @@ import (
 //
 // approve, request_changes, comment and the thread events post to the forge
 // and are still answered with forgeRelayReviewUnsupported.
+//
+// A sandboxed reviewer's requests arrive through its sandbox review spool
+// (#20308) and are served by the same handler, after the GitHub watcher's
+// spool code has checked the manifest and the request's MAC.
 
 // forgeReviewedPRReader reads the reviewed PR through the repo's forge read
 // adapter (forge.ReadAPI.PullView) for the verdict writer.
@@ -97,12 +101,40 @@ func (r *forgeRequestRelay) syncForgeVerdictClient(cfg *config.Config) {
 // handleReviewRequest serves a record_verdict review request and answers
 // every other review event with a reason, so the agent stops waiting on it.
 func (r *forgeRequestRelay) handleReviewRequest(ctx context.Context, path string) {
+	r.handleReviewRequestAs(ctx, path, "")
+}
+
+// serveSandboxReviewSpools serves the review requests of every sandbox
+// review spool (hivecommons/hive#20308). A reviewer whose kick runs in a
+// sandbox (a Podman container or a Kubernetes Job) cannot reach reviewDir;
+// it writes MAC-signed requests into a spool in its workspace instead. The
+// GitHub review watcher's spool code verifies the manifest and the MAC,
+// stages and mirrors (github.Client.ServeSandboxSpools); each staged review
+// request is then served exactly as one in reviewDir, attributed to the
+// manifest's agent.
+func (r *forgeRequestRelay) serveSandboxReviewSpools(ctx context.Context) {
+	if r.verdicts == nil {
+		return
+	}
+	r.verdicts.ServeSandboxSpools(ctx, r.now, r.handleReviewRequestAs)
+}
+
+// handleReviewRequestAs serves one review request. spoolAgent, when set, is
+// the agent a sandbox spool's manifest names: it replaces the request's own
+// agent field, and the authorizer gets fileUID 0 because a staged file is
+// owned by hive and its UID proves nothing (the MAC checked at ingest is the
+// proof), as on the GitHub review watcher.
+func (r *forgeRequestRelay) handleReviewRequestAs(ctx context.Context, path, spoolAgent string) {
 	var req github.ReviewRequest
 	fail := func(msg string) {
 		writeRelayResult(path, github.ReviewResponse{OK: false, Number: req.Number, Error: msg, At: r.stamp()})
 	}
 	if !r.readRequest(path, &req, fail) {
 		return
+	}
+	fileUID := github.RequestFileOwnerUID(path)
+	if spoolAgent != "" {
+		req.Agent, fileUID = spoolAgent, 0
 	}
 	if !strings.EqualFold(strings.TrimSpace(req.Event), github.ReviewEventRecordVerdict) {
 		fail(forgeRelayReviewUnsupported)
@@ -117,7 +149,7 @@ func (r *forgeRequestRelay) handleReviewRequest(ctx context.Context, path string
 		return
 	}
 	r.syncForgeVerdictClient(cfg)
-	out := r.verdicts.ServeRecordVerdict(ctx, req, github.RequestFileOwnerUID(path), r.reviewAuthz, r.now())
+	out := r.verdicts.ServeRecordVerdict(ctx, req, fileUID, r.reviewAuthz, r.now())
 	writeRelayResult(path, out.Response)
 	r.settle(path, out.Suffix, out.Retry)
 	if !out.Response.OK {
