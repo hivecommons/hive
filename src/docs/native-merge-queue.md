@@ -311,7 +311,7 @@ says has no queue, and on the observe-only pass of a repository whose
 auto-merge is off: such a PR keeps its stage there and the card's "Merge by
 hand", as before. A PR whose head moved since the lane read it is not
 reported as queued. (GitHub's own `headCommit` on a queue entry is the merge
-group's commit, not the PR's, so it is not compared.) The lane ran none of its gates on such a pass,
+group's commit, not the PR's, so it is not compared.) An entry the hive's App queued itself keeps the hive's own `native-merge-queued: queued` reason, so a rejection of it is still reported as before. The lane ran none of its gates on such a pass,
 so the merge train keeps the lane's earlier verdict on the head.
 
 When that entry leaves the queue (a merge-group check failed, or the person

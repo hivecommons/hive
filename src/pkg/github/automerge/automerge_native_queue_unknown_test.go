@@ -67,6 +67,30 @@ func TestContributorLaneReportsPersonQueuedEntry(t *testing.T) {
 	}
 }
 
+// The hive's own entry, read while its mergeability is unknown, keeps the
+// hive's own reason: a later rejection of that entry must still be booked
+// as a fall, not as a person's entry handed back.
+func TestContributorLaneKeepsOwnReasonForHiveQueuedEntry(t *testing.T) {
+	fx := validContributorFixture()
+	c, f, reads, closeAPI := personQueueEngine(t, &fx)
+	defer closeAPI()
+	f.state.MergeQueueEntry = queueEntry(testHiveAppBotLogin)
+	f.state.MergeQueueEntry.Position = 1
+	_, reason, err := c.trySweepContributorLanePR(context.Background(), "widget", "acme", "widget", 7, defaultContributorLanePolicy())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := nativeQueueReason + ": queued (position 1, AWAITING_CHECKS)"; reason != want {
+		t.Fatalf("reason = %q, want the hive's own %q", reason, want)
+	}
+	if strings.HasPrefix(reason, nativeQueueReasonAlreadyQueued) {
+		t.Fatalf("the hive's own entry read as a person's: %q", reason)
+	}
+	if *reads != 1 || f.enqueues != 0 || f.dequeues != 0 || fx.merges != 0 {
+		t.Fatalf("reads=%d enqueues=%d dequeues=%d merges=%d, want one read and no write", *reads, f.enqueues, f.dequeues, fx.merges)
+	}
+}
+
 // Every other case keeps mergeable-unknown, the stage-neutral stop it was.
 func TestContributorLaneUnknownWithoutQueueEntryStaysUnknown(t *testing.T) {
 	cases := []struct {

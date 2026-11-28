@@ -233,7 +233,9 @@ const nativeQueueReasonAlreadyQueued = stagelabels.LaneReasonNativeQueueAlreadyQ
 // waits), so it is not compared. A push takes a PR out of GitHub's queue,
 // so a matching head is the queued head; in the moment between a push and
 // GitHub dequeuing the old entry the new head can read as queued for a
-// pass, until its mergeability is computed.
+// pass, until its mergeability is computed. The hive's own entry keeps
+// the hive's own `queued` reason, so only an entry someone else queued is
+// handed back quietly when it leaves the queue.
 func (c *Engine) nativeQueueEntryWhileUnknown(ctx context.Context, repo string, pr *gh.PullRequest) string {
 	if c == nil || c.observeOnly {
 		return ""
@@ -255,6 +257,13 @@ func (c *Engine) nativeQueueEntryWhileUnknown(ctx context.Context, repo string, 
 	e := state.MergeQueueEntry
 	if !state.IsInMergeQueue || head == "" || e == nil || !strings.EqualFold(strings.TrimSpace(state.HeadRefOid), head) {
 		return ""
+	}
+	if slug := botSlug(c.transport.AppBotLogin()); slug != "" && ownNativeQueueEntry(e, slug) {
+		// The hive queued this head itself: keep its own reason, so a
+		// rejection of its entry is still booked as a fall, not a hand-back
+		// (stagelabels.NativeQueueHandBack). The enqueuer is GitHub's
+		// answer, so this holds across a restart too.
+		return fmt.Sprintf("%s: queued (position %d, %s)", nativeQueueReason, e.Position, e.State)
 	}
 	return fmt.Sprintf("%s (position %d, %s)", nativeQueueReasonAlreadyQueued, e.Position, e.State)
 }
