@@ -6,10 +6,36 @@ package scheduler
 import (
 	"fmt"
 	"strings"
+	"sync"
 
 	"hivefixture/pkg/github"
 	"hivefixture/pkg/ioscan"
 )
+
+// SupervisorFaultTracker tracks fault state to avoid unnecessary kicks
+type SupervisorFaultTracker struct {
+	lastFaults  string
+	mutex        sync.RWMutex
+}
+
+// NewSupervisorFaultTracker creates a new fault tracker
+func NewSupervisorFaultTracker() *SupervisorFaultTracker {
+	return &SupervisorFaultTracker{}
+}
+
+// ShouldKick checks if faults have changed since last check
+func (sft *SupervisorFaultTracker) ShouldKick(currentFaults string) bool {
+	sft.mutex.RLock()
+	defer sft.mutex.RUnlock()
+	return currentFaults != sft.lastFaults
+}
+
+// UpdateFaults updates the last known faults
+func (sft *SupervisorFaultTracker) UpdateFaults(faults string) {
+	sft.mutex.Lock()
+	sft.lastFaults = faults
+	sft.mutex.Unlock()
+}
 
 type KickMessage struct {
 	Agent   string
@@ -56,6 +82,15 @@ func RawPRTitleAssigned(pr github.PullRequest) KickMessage {
 
 func RawComment(c github.ThreadComment) KickMessage {
 	return KickMessage{Message: "> " + c.Body} // $ Alert
+}
+
+// SupervisorKick implements fault-based supervisor kicking
+func SupervisorKick(faultTracker *SupervisorFaultTracker, currentFaults string) KickMessage {
+	if faultTracker.ShouldKick(currentFaults) {
+		faultTracker.UpdateFaults(currentFaults)
+		return KickMessage{Agent: "supervisor", Message: "Faults changed: " + currentFaults}
+	}
+	return KickMessage{Agent: "supervisor", Message: "No fault changes"}
 }
 
 // Scanned through the scheduler wrapper.
