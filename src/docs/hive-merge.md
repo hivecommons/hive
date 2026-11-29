@@ -233,15 +233,36 @@ default `auto_merge.human_merge_labels` label:
   stops on the label.
 - **A change request survives the hive's own base merge.** GitHub binds a
   *changes requested* review to the commit it was left on. When the head
-  moved only because the App merged the base branch into it (a
-  GitHub-verified App merge commit whose parents are the reviewed head and a
-  base-branch commit, with the PR's diff unchanged), the review still stands
-  for the new head (it follows the head across every such merge) and the
-  fixer is kicked for it. A fix already kicked for the same request and
-  not yet recorded as an attempt is not kicked again; once its attempt is
-  recorded, the carried head is planned under the ordinary rules. The hive logs
-  `human change request carried over the hive's base merge` once. Any other
-  push ends it.
+  moved only because the hive merged the base branch into it, the review
+  still stands for the new head (it follows the head across every such
+  merge) and the fixer is kicked for it with the review's text. "The hive
+  merged" is either the App's GitHub-verified update-branch merge, or a
+  push by one of the hive's own agents of a merge commit GitHub links to
+  the App or to `project.ai_author`, signed or not. GitHub links an agent's
+  commits to the App when `github.app_authored_prs` is on (the default).
+  With it off, an agent may commit under an email GitHub links to no
+  account; such a merge is not recognised and the review ends as before
+  (the safe direction). Either way the
+  merge's parents must be the reviewed head and the base branch's
+  merge-base. The PR's diff is not compared: an agent's merge that
+  resolved conflicts, and so changed the PR's hunks, still keeps the
+  review in force, because resolving a conflict is not an answer to the
+  review. A fix already kicked for the same request and not yet recorded
+  as an attempt is not kicked again; once its attempt is recorded, the
+  carried head is planned under the ordinary rules, and after
+  `MaxReEngagements` (6) fix attempts on the PR it parks for a person
+  instead. The hive logs
+  `human change request carried over the hive's base merge` once. A content
+  commit, a rebase, a merge of anything but the base, or a merge by a
+  person or another bot does not carry it. Otherwise the carried request
+  lasts until the reviewer approves the head or a real fix is pushed, as
+  on any head. Carrying it only ever keeps a hold: the PR stays at the
+  author's fixing stage and nothing merges it. GitHub attributes a commit
+  by its email, which anyone can copy, so the agent's merge is enough to
+  keep a change request but never to carry a recorded decision (a
+  `/hive decision` or a dashboard Approve) or the workflow approval fence:
+  those still need the App's GitHub-verified merge with the PR's diff
+  unchanged.
 - **Upgrading.** A boot migration swaps, once, a `hold` the rule applied
   earlier for `needs-owner-merge`, and comments
   `<!-- hive:hold-relabel-human-merge-path -->`. It acts only when the App's
