@@ -31,7 +31,7 @@ import (
 	"github.com/hivecommons/hive/pkg/governor"
 	"github.com/hivecommons/hive/pkg/hub/spoke"
 	"github.com/hivecommons/hive/pkg/inbox"
-	"github.com/hivecommons/hive/pkg/issuetier"
+	"github.com/hivecommons/hive/pkg/issuewriting"
 	"github.com/hivecommons/hive/pkg/knowledge"
 	"github.com/hivecommons/hive/pkg/knowledge/connector"
 	"github.com/hivecommons/hive/pkg/mailallow"
@@ -130,12 +130,11 @@ type boot struct {
 	// priorArtSearcher is the prior-art gate's Searcher, shared by the
 	// scheduler's park and the issue relay's filing verdict (#13879).
 	priorArtSearcher atomic.Pointer[priorart.Searcher]
-	// issueTier is the issues.write_for_floor_tier resolver, shared by the
-	// scheduler's filing kicks and the issue relay (issue_tier_wire.go). The
-	// kick resolves the filing agent's own lane, the relay the filed title
-	// and labels, so they agree when the issue routes to the filer's lane.
-	issueTier     *issuetier.Resolver
-	issueTierOnce sync.Once
+	// issueWriting is the issues.write_for_floor_tier resolver, shared by
+	// the scheduler's filing kicks and the issue relay
+	// (issue_writing_wire.go), so both see the same contributor model list.
+	issueWriting     *issuewriting.Resolver
+	issueWritingOnce sync.Once
 	// searchIndexer is the portfolio search indexer once started
 	// (search.enabled); the prior-art gate's search source reads its
 	// backend through it (#14639).

@@ -437,7 +437,7 @@ func (s *Scheduler) substituteTemplate(template string, actionable *github.Actio
 		"PROJECT_REPOS_LIST":    lit(reposList),
 		"PROJECT_HOMEBREW_REPO": lit(fmt.Sprintf("%s/homebrew-tap", s.cfg.Project.Org)),
 		"PROJECT_OBSERVABILITY": lit(s.cfg.Governor.ProjectObservability.PromptSection()),
-		"WRITING_GUIDE":         lit(s.writingGuideVar(agentName)),
+		"WRITING_GUIDE":         lit(s.writingGuideVar()),
 		"HIVE_REPO":             lit(fmt.Sprintf("%s/hive", s.cfg.Project.Org)),
 		"HIVE_ID":               lit(s.cfg.HiveID),
 		"AGENT_LIST":            lit(agentList),

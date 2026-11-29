@@ -8,13 +8,11 @@ import (
 
 	"github.com/hivecommons/hive/pkg/fleetreport"
 	"github.com/hivecommons/hive/pkg/gfi"
-	"github.com/hivecommons/hive/pkg/issueshape"
-	"github.com/hivecommons/hive/pkg/issuetier"
-	"github.com/hivecommons/hive/pkg/standby"
+	"github.com/hivecommons/hive/pkg/issuewriting"
 )
 
-// issues.write_for_floor_tier on the issue relay: the tier marker and the
-// missing-parts note. The text and the heuristics live in pkg/issuetier;
+// issues.write_for_floor_tier on the issue relay: the models marker and the
+// missing-parts note. The text and the heuristics live in pkg/issuewriting;
 // this file decides which requests they apply to.
 //
 // The relay ALWAYS files the issue. Agents file through `gh issue create`,
@@ -23,32 +21,31 @@ import (
 // file can refuse, hold or drop a request: it only adds text to the body of
 // a genuinely new issue, after createIssue has made its exact-title,
 // rejected-twin and consolidation decisions (CreateIssueRequest.NewIssueBody).
-// It adds no label that routes work, and never reads or writes a lane floor
-// or the owner's item-tier list except through the resolver's read of the
-// floor.
+// It adds no label that routes work and reads no standby setting.
 
-// issueTierState is the Client's issues.write_for_floor_tier state.
-type issueTierState struct {
-	resolver atomic.Pointer[issuetier.Resolver]
+// issueWritingState is the Client's issues.write_for_floor_tier state.
+type issueWritingState struct {
+	resolver atomic.Pointer[issuewriting.Resolver]
 }
 
-// SetIssueTierResolver installs the resolver for issues.write_for_floor_tier.
-// It is read on every request, so turning the switch on or off applies to
-// the next request. Nil (the default) leaves filing unchanged.
-func (c *Client) SetIssueTierResolver(r *issuetier.Resolver) {
+// SetIssueWritingResolver installs the resolver for
+// issues.write_for_floor_tier. It is read on every request, so turning the
+// switch on or off applies to the next request. Nil (the default) leaves
+// filing unchanged.
+func (c *Client) SetIssueWritingResolver(r *issuewriting.Resolver) {
 	if c == nil {
 		return
 	}
-	c.issueTier.resolver.Store(r)
+	c.issueWriting.resolver.Store(r)
 }
 
-// floorTierWorkItem reports whether a request is an agent-written work item
+// issueWritingWorkItem reports whether a request is an agent-written work item
 // for contributors, the only kind of issue the marker and the note apply
 // to. Not in scope: anything with no filing agent (a person), decision
 // questions and owner steps, an issue the agent claims for itself, trackers
 // (by label, marker or keep-open text), self-reports, and advisories such as
 // a dedupe checklist.
-func floorTierWorkItem(req IssueRequest) bool {
+func issueWritingWorkItem(req IssueRequest) bool {
 	kind := strings.ToLower(strings.TrimSpace(req.Kind))
 	if kind != "" && kind != "issue" {
 		return false
@@ -74,34 +71,34 @@ func floorTierWorkItem(req IssueRequest) bool {
 	return true
 }
 
-// floorTierNoteExemptSegments are label names (whole, or a whole "/"
+// issueWritingNoteExemptSegments are label names (whole, or a whole "/"
 // segment) that mark work that is not mechanical code work: security
-// findings, roadmap items, RFCs and epics. Such an issue still records its
-// tier, but gets no missing-parts note.
-var floorTierNoteExemptSegments = map[string]bool{
+// findings, roadmap items, RFCs and epics. Such an issue still records the
+// models it was written for, but gets no missing-parts note.
+var issueWritingNoteExemptSegments = map[string]bool{
 	"security": true,
 	"roadmap":  true,
 	"rfc":      true,
 	"epic":     true,
 }
 
-// floorTierSeverityRE matches a critical or high severity label:
+// issueWritingSeverityRE matches a critical or high severity label:
 // severity/critical, severity:high, sev-high and the like.
-var floorTierSeverityRE = regexp.MustCompile(`^(?:severity|sev)[/:_ -]?(?:critical|high)$`)
+var issueWritingSeverityRE = regexp.MustCompile(`^(?:severity|sev)[/:_ -]?(?:critical|high)$`)
 
-// floorTierNoteExempt reports whether an issue's labels exempt it from the
+// issueWritingNoteExempt reports whether an issue's labels exempt it from the
 // missing-parts note.
-func floorTierNoteExempt(labels []string) bool {
+func issueWritingNoteExempt(labels []string) bool {
 	for _, label := range labels {
 		l := strings.ToLower(strings.TrimSpace(label))
 		if l == "" {
 			continue
 		}
-		if floorTierSeverityRE.MatchString(l) {
+		if issueWritingSeverityRE.MatchString(l) {
 			return true
 		}
 		for _, seg := range strings.Split(l, "/") {
-			if floorTierNoteExemptSegments[seg] {
+			if issueWritingNoteExemptSegments[seg] {
 				return true
 			}
 		}
@@ -109,52 +106,51 @@ func floorTierNoteExempt(labels []string) bool {
 	return false
 }
 
-// floorTierVerdict is what the relay adds to one issue request.
-type floorTierVerdict struct {
+// issueWritingVerdict is what the relay adds to one issue request.
+type issueWritingVerdict struct {
 	// InScope: the switch is on and the request is a work item.
 	InScope bool
-	Tier    standby.Tier
-	Lane    string
+	// Models is the recent contributor model list the marker records.
+	Models issuewriting.ModelList
 	// Missing is the parts the note names; empty when nothing is missing or
 	// the labels exempt the issue from the note.
-	Missing []issuetier.Part
+	Missing []issuewriting.Part
 }
 
-// floorTierFilingVerdict works out the marker and the note for an issue
+// issueWritingFilingVerdict works out the marker and the note for an issue
 // request. It never refuses anything.
-func (c *Client) floorTierFilingVerdict(req IssueRequest) floorTierVerdict {
+func (c *Client) issueWritingFilingVerdict(req IssueRequest) issueWritingVerdict {
 	if c == nil {
-		return floorTierVerdict{}
+		return issueWritingVerdict{}
 	}
-	r := c.issueTier.resolver.Load()
-	if !r.Enabled() || !floorTierWorkItem(req) {
-		return floorTierVerdict{}
+	r := c.issueWriting.resolver.Load()
+	if !r.Enabled() || !issueWritingWorkItem(req) {
+		return issueWritingVerdict{}
 	}
-	target := r.TargetFor(issueshape.AgentIssueTitle(req.Agent, req.Title), req.Labels)
-	v := floorTierVerdict{InScope: true, Tier: target.Tier, Lane: target.Lane}
-	if !floorTierNoteExempt(req.Labels) {
-		v.Missing = issuetier.MissingParts(req.Body)
+	v := issueWritingVerdict{InScope: true, Models: r.Models()}
+	if !issueWritingNoteExempt(req.Labels) {
+		v.Missing = issuewriting.MissingParts(req.Body)
 	}
 	return v
 }
 
 // newIssueBody is CreateIssueRequest.NewIssueBody for the verdict, or nil
 // when the request is out of scope. It runs only for a genuinely new issue:
-// the note, when parts are missing, then the tier marker.
-func (v floorTierVerdict) newIssueBody() func(string) string {
+// the note, when parts are missing, then the models marker.
+func (v issueWritingVerdict) newIssueBody() func(string) string {
 	if !v.InScope {
 		return nil
 	}
 	return func(body string) string {
-		if note := issuetier.MissingNote(v.Missing); note != "" {
+		if note := issuewriting.MissingNote(v.Missing); note != "" {
 			body = strings.TrimRight(body, "\n") + "\n\n" + note
 		}
-		return issuetier.WithMarker(body, v.Tier, v.Lane)
+		return issuewriting.WithMarker(body, v.Models)
 	}
 }
 
 // missingLabels names the missing parts for a log line or an audit pair.
-func (v floorTierVerdict) missingLabels() string {
+func (v issueWritingVerdict) missingLabels() string {
 	labels := make([]string, 0, len(v.Missing))
 	for _, p := range v.Missing {
 		labels = append(labels, string(p))
@@ -162,19 +158,24 @@ func (v floorTierVerdict) missingLabels() string {
 	return strings.Join(labels, ",")
 }
 
-// recordFloorTierIncomplete audits and logs a new work item filed with the
+// modelTokens names the models the issue was written for, exactly as the
+// marker does, for a log line or an audit pair.
+func (v issueWritingVerdict) modelTokens() string {
+	return issuewriting.MarkerValue(v.Models)
+}
+
+// recordIssueWritingIncomplete audits and logs a new work item filed with the
 // missing-parts note.
-func (c *Client) recordFloorTierIncomplete(req IssueRequest, meta InvocationMeta, number int, v floorTierVerdict) {
+func (c *Client) recordIssueWritingIncomplete(req IssueRequest, meta InvocationMeta, number int, v issueWritingVerdict) {
 	if c == nil || !v.InScope || len(v.Missing) == 0 {
 		return
 	}
-	c.recordWriteAudit(AuditActionAgentIssueFloorTierIncomplete, meta,
+	c.recordWriteAudit(AuditActionAgentIssueWritingIncomplete, meta,
 		WriteTarget{Repo: req.Repo, Number: number},
-		"tier", v.Tier.String(), "lane", v.Lane, "missing", v.missingLabels())
+		"models", v.modelTokens(), "missing", v.missingLabels())
 	if c.logger != nil {
 		c.logger.Info("issue-request watcher: work item filed with a missing-parts note for a weaker model",
 			slog.String("repo", req.Repo), slog.Int("number", number), slog.String("agent", req.Agent),
-			slog.String("tier", v.Tier.String()), slog.String("lane", v.Lane),
-			slog.String("missing", v.missingLabels()))
+			slog.String("models", v.modelTokens()), slog.String("missing", v.missingLabels()))
 	}
 }

@@ -120,7 +120,7 @@ func (c *Client) Governor(ctx context.Context) (GovernorStatus, error) {
 
 // governorConfigEnvelope is the sliver of GET /api/config/governor this package
 // reads. That response is a large map built by handleGovernorConfigGet
-// (src/pkg/dashboard/api.go:4312) covering thresholds, labels, budget,
+// (src/pkg/dashboard/api_governor.go:27) covering thresholds, labels, budget,
 // notifications, health, sensing, logging and more; none of the rest is
 // modeled here, because the live values a pane needs already arrive on
 // /api/status and the editable config surface belongs to the ACMM/settings
@@ -128,7 +128,7 @@ func (c *Client) Governor(ctx context.Context) (GovernorStatus, error) {
 type governorConfigEnvelope struct {
 	GeneralAdvanced struct {
 		// EvalIntervalSeconds is cfg.Governor.EvalIntervalS, surfaced by
-		// generalAdvancedSectionResponse (api_governor_general_advanced.go:104).
+		// generalAdvancedSectionResponse (api_governor_general_advanced.go:113).
 		// It is the ONLY published source for the governor's evaluation
 		// cadence: /api/status derives NextKick from it but never sends the
 		// interval itself.

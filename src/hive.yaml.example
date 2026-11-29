@@ -206,12 +206,13 @@ project:
 #     labels: [rfc, enhancement, kind/feature]
 #     max_matches: 5
 #     max_age: 168h
-#   # Write the work items agents file for contributors for the weakest
-#   # capability tier likely to pick them up (T3 with no tier data; only a
-#   # configured standby floor clamps it), with a writing checklist in the
-#   # filing kicks and a tier marker and missing-parts note on new work
-#   # items. The relay always files the issue. Changes how issues are
-#   # written, never who may take one. Default off.
+#   # Write the work items agents file for contributors so the weakest
+#   # model contributors used in the last 30 days can finish them on the
+#   # first try: the filing kicks list those models with their run counts
+#   # and rates, plus a writing checklist, and new work items get a marker
+#   # naming the models and a missing-parts note. The relay always files
+#   # the issue. Changes how issues are written, never who may take one.
+#   # Default off.
 #   write_for_floor_tier: false
 #
 # Optional per-repo override for the same policy. Omit a repo entry (or omit

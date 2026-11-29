@@ -10,7 +10,7 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/ioscan"
-	"github.com/hivecommons/hive/pkg/issuetier"
+	"github.com/hivecommons/hive/pkg/issuewriting"
 	"github.com/hivecommons/hive/pkg/knowledge"
 	"github.com/hivecommons/hive/pkg/promptsrc"
 	"github.com/hivecommons/hive/pkg/resolve"
@@ -19,9 +19,12 @@ import (
 
 type Scheduler struct {
 	surgeDuration func() (time.Duration, bool)
-	// issueTier picks the tier the filing kicks ask agents to write for
-	// when issues.write_for_floor_tier is on (SetIssueTierResolver).
-	issueTier       atomic.Pointer[issuetier.Resolver]
+	// issueWriting serves the contributor model list the filing kicks ask
+	// agents to write for when issues.write_for_floor_tier is on
+	// (SetIssueWritingResolver).
+	issueWriting atomic.Pointer[issuewriting.Resolver]
+	// issueWriters memoises IssueWritingAgents (issue_writing.go).
+	issueWriters    issueWritersMemo
 	cfg             *config.Config
 	primer          *knowledge.Primer
 	lastActionable  *github.ActionableResult

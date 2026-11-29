@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/pkg/config"
 )
 
@@ -19,7 +20,8 @@ const (
 
 // handleGovernorGeneralAdvancedGet returns the general-tab advanced settings
 // (governor eval interval and loop pacing, the hive-wide default explain
-// mode, the attribution-trailer toggle and issues.write_for_floor_tier) so the Governor dialog's General tab can prefill
+// mode, the attribution-trailer toggle, issues.write_for_floor_tier and the
+// issue-writing agents) so the Governor dialog's General tab can prefill
 // its controls. OWNER-ONLY, matching the rest of the governor-config surface.
 func (s *Server) handleGovernorGeneralAdvancedGet(w http.ResponseWriter, r *http.Request) {
 	if !requireOwnerRole(w, r) {
@@ -29,7 +31,7 @@ func (s *Server) handleGovernorGeneralAdvancedGet(w http.ResponseWriter, r *http
 		jsonError(w, "config unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	jsonResponse(w, generalAdvancedSectionResponse(s.deps.Config))
+	jsonResponse(w, s.generalAdvancedSectionResponse(s.deps.Config))
 }
 
 // handleGovernorGeneralAdvancedPut updates the general-tab advanced settings.
@@ -102,19 +104,23 @@ func (s *Server) handleGovernorGeneralAdvancedPut(w http.ResponseWriter, r *http
 	}
 	s.auditFromRequest(r, "config_governor_general_advanced", auditDetail("section", "general_advanced"), "")
 	s.refreshAndPersist()
-	jsonResponse(w, generalAdvancedSectionResponse(cfg))
+	jsonResponse(w, s.generalAdvancedSectionResponse(cfg))
 }
 
 // generalAdvancedSectionResponse renders the general-tab advanced settings for
 // the dashboard, resolving attribution_trailer's tri-state to the boolean the
 // hive actually acts on so the UI never has to know the default.
-func generalAdvancedSectionResponse(cfg *config.Config) map[string]interface{} {
+func (s *Server) generalAdvancedSectionResponse(cfg *config.Config) map[string]interface{} {
 	return map[string]interface{}{
 		"eval_interval_s":     cfg.Governor.EvalIntervalS,
 		"attribution_trailer": cfg.Governor.AttributionTrailerEnabled(),
 		// issues.write_for_floor_tier: how the hive's agents write the work
 		// items they file for contributors. It never changes who may take one.
 		"write_for_floor_tier": cfg.Issues.WriteForFloorTierEnabled(),
+		// The agents whose kicks carry the issue-writing block, with the
+		// backend and model each runs now, shown next to the switch whether
+		// it is on or off. Facts only: nothing is ranked or compared.
+		"write_for_floor_tier_writers": s.issueWritingAgents(cfg),
 		// The CONFIGURED value ("" = no hive default set), so the form can show
 		// "not set" rather than pretending the operator chose the fallback...
 		"explain_mode": cfg.Governor.ExplainMode,
@@ -236,4 +242,58 @@ func (b governorLoopSettings) apply(g *config.GovernorConfig) {
 	if b.ProviderBudgetProbeIntervalS != nil {
 		g.ProviderBudget.ProbeIntervalS = *b.ProviderBudgetProbeIntervalS
 	}
+}
+
+// issueWriterAgent is one agent whose kicks carry the issue-writing block
+// (issues.write_for_floor_tier), with the backend and model it runs now.
+type issueWriterAgent struct {
+	Agent   string `json:"agent"`
+	Backend string `json:"backend"`
+	Model   string `json:"model"`
+}
+
+// issueWritingAgentLister is the scheduler's IssueWritingAgents: the enabled
+// agents whose kick template renders ${WRITING_GUIDE}, from the same
+// template chain the kicks use.
+type issueWritingAgentLister interface {
+	IssueWritingAgents() []string
+}
+
+// issueWritingAgents lists the issue-writing agents with each one's current
+// backend and model: the runtime's, with a backend or model override
+// applied (as the agent cards show it), else the configured ones. It is
+// always a list, empty when the scheduler cannot say.
+func (s *Server) issueWritingAgents(cfg *config.Config) []issueWriterAgent {
+	out := []issueWriterAgent{}
+	if s == nil || s.deps == nil || cfg == nil {
+		return out
+	}
+	lister, ok := s.deps.Scheduler.(issueWritingAgentLister)
+	if !ok || lister == nil {
+		return out
+	}
+	names := lister.IssueWritingAgents()
+	if len(names) == 0 {
+		return out
+	}
+	var statuses map[string]*crux.Process
+	if s.deps.AgentMgr != nil {
+		statuses = s.deps.AgentMgr.AllStatuses()
+	}
+	for _, name := range names {
+		w := issueWriterAgent{Agent: name}
+		if proc := statuses[name]; proc != nil {
+			w.Backend, w.Model = proc.Config.Backend, proc.Config.Model
+			if proc.BackendOverride != "" {
+				w.Backend = proc.BackendOverride
+			}
+			if proc.ModelOverride != "" {
+				w.Model = proc.ModelOverride
+			}
+		} else if a, ok := cfg.Agents[name]; ok {
+			w.Backend, w.Model = a.Backend, a.Model
+		}
+		out = append(out, w)
+	}
+	return out
 }
