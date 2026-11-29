@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-29 (v5.389.1)
+
+### Fixed
+
+- Hub dashboard: the cached first paint no longer fails with `ReferenceError: TIMELINE_KINDS is not defined` for hives with recent events, so the dashboard renders from cache again instead of always falling back to the network (#20460).
+- The hub answers `GET /api/reach` with 200 and `{"enabled": false}` when no `HIVE_GITHUB_TOKEN` is set, instead of an expected 503, so the dashboard no longer logs a console error on every load. Real failures still answer 4xx/5xx. ([#20462](https://github.com/hivecommons/hive/issues/20462))
+
 ## 2026-11-29 (v5.389.0)
 
 ### Added
