@@ -184,6 +184,10 @@ var plumbingRefusedSummaries = []string{
 	"Could not read the change: the request was outside the lease scope of this session.",
 	"Could not fetch the diff: the agent token cache is unreadable.",
 	"Could not read the delta: the scoped GitHub token is missing on this host.",
+	// Two more real reports, made generic: a token cache reported missing,
+	// and the gh wrapper and the task MCP refusing together.
+	"Could not read PR #801 diff, files, or linked issue #800: per-agent GitHub token cache /var/run/hive-metrics/agent-tokens/gh-token-reviewer-3.cache is missing (reason=token_cache_unavailable).",
+	"Could not read the delta or PR: gh blocked (token_cache_unavailable); hive-task MCP refused (outside_lease_scope).",
 }
 
 func TestUnreadableReviewReasonRecognisesHivePlumbingCauses(t *testing.T) {
