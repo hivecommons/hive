@@ -97,6 +97,12 @@ type depBotConflictStore struct {
 	// stale-red pass reads them once per head
 	// (stale_red_bot_rebase.go).
 	staleRedNotOwnLabel map[string]string
+	// queueRejectedSettled remembers, in memory only, the head per PR the
+	// merge-queue trigger judged without a request (no rebase/retry box,
+	// someone else's commits, a refusal), so it is judged once per head
+	// (dependency_bot_rebase_request.go). A request itself is the persisted
+	// rebase record.
+	queueRejectedSettled map[string]string
 }
 
 func loadDepBotConflictStore(path string) *depBotConflictStore {
@@ -383,7 +389,7 @@ func sweepDependencyBotHandoffs(
 	if rebaseAfter <= 0 {
 		rebaseAfter = config.DefaultDependencyBotRebaseAfterS * time.Second
 	}
-	stranded := depBotRebaseCheck{store: store, reader: reader, window: rebaseAfter, now: now(), logger: logger}
+	stranded := depBotRebaseCheck{store: store, reader: reader, window: rebaseAfter, now: now(), logger: logger, queueRejectedBehind: depBotQueueRejectedBehindFor(reader)}
 	store.pruneRebase(seen)
 	store.pruneAdopt(seen)
 

@@ -358,9 +358,12 @@ had watched it happen:
 - The next pass compares the head with its base. On a lane that updates
   branches, a behind head gets the update-branch described above. A branch
   the hive leaves to its dependency bot (Renovate's, for example) is not
-  updated and waits as `behind` until the bot or a person pushes a new head:
-  a behind head that the queue rejected is not queued again on a timer, and
-  before this change restarts were the only thing that ever re-queued it.
+  updated and waits as `behind` until the bot or a person pushes a new head,
+  and the hive asks the bot for that push
+  ([A dependency bot's rejected behind head](#a-dependency-bots-rejected-behind-head)).
+  A behind head that the queue rejected is not queued again on a timer.
+  Before the hive rebuilt rejections after a restart, a restart was the
+  only thing that ever queued it again.
 - A head that is not behind waits 30 minutes from that first pass and is
   then queued once, as its retry.
 
@@ -397,6 +400,40 @@ Four things still do not survive a restart:
   enqueue was ambiguous, the journal records it as unknown, not applied, so
   after a restart that entry's rejection is not recognised and the head is
   queued once more.
+
+### A dependency bot's rejected behind head
+
+The hive never updates a dependency bot's branch itself: Renovate stops
+maintaining a branch once someone else has committed to it. So a bot's head
+that the merge queue rejected and that is behind its base waits as `behind`
+for the bot to rebase it. Renovate does not rebase a branch that is merely
+behind by default, so before, such a PR waited until a person ticked its
+rebase box.
+
+The dependency-bot sweep now asks the bot to rebase that head once, as soon
+as the lanes hold it: when the merge queue removed the hive's own entry for
+this exact head with `failed_checks` and a lane's compare found the head
+behind its base. It reads the lanes' own mark, so a rejection rebuilt from
+the journal after a restart counts too, and it does not wait for
+`governor.dependency_bot_rebase_after_s` or for GitHub to say `behind`
+(a queue base whose rules do not require up-to-date branches says
+`blocked`). The request is the one the sweep makes for a stranded branch:
+it ticks Renovate's rebase/retry box, through the `bot_rebase_request`
+write-back kind, and only that line of the description changes. The request
+is recorded per head with the stranded-branch records, so it is made once
+per head, a restart does not make it again, and the bot's new head starts
+over. The log line is
+`ticked Renovate's rebase/retry box on a PR the merge queue rejected as behind its base`.
+
+The hive still never updates, pushes to or re-queues that head. Nothing is
+asked when `bot_rebase_request` would refuse, for a Dependabot PR
+(Dependabot refuses commands from apps), for a branch that carries someone
+else's commit other than a merge of the base (the bot's regeneration would
+drop it), for a PR with no rebase/retry box, or for a rejection whose head is
+up to date with its base. A person's PR is unchanged. Where GitHub also
+reports the PR `behind`, a head the bot has not moved one window after the
+request goes to a person through the sweep's usual stranded hand-off; on a
+base that reports it `blocked` the PR keeps waiting as `behind`.
 
 ## API cost
 

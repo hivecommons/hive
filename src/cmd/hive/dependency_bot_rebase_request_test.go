@@ -25,6 +25,10 @@ type depBotRebaseFakeReader struct {
 	commitReads int
 	denied      bool
 	edits       []string
+	// queueRejected names the heads the merge queue rejected as behind
+	// (NativeQueueRejectedBehind, dependency_bot_queue_rejected_test.go);
+	// nil is none.
+	queueRejected map[string]bool
 }
 
 func (r *depBotRebaseFakeReader) ListPRCommits(context.Context, string, int) ([]github.PRCommit, error) {
