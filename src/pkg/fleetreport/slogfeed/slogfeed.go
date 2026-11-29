@@ -119,7 +119,7 @@ func (h *Handler) feed(r slog.Record) {
 		return
 	}
 	if kind := diskPressureError(r, h.attrs); kind != "" {
-		h.observe(fleetreport.ClassDataDiskPressure, "log-fed: "+kind, r.Message, diagnostics(r, h.attrs))
+		h.observe(fleetreport.ClassDataDiskPressure, fleetreport.LogFedKeyPrefix+kind, r.Message, diagnostics(r, h.attrs))
 		return
 	}
 	class := fleetreport.ClassUnclassifiedRepeated
@@ -149,7 +149,8 @@ func (h *Handler) feed(r slog.Record) {
 // Disk pressure is a real operator signal, so it is reported under
 // ClassDataDiskPressure keyed by the errno kind rather than dropped. The key
 // is distinct from crux/agent's statfs probe ("data") so that probe's clear
-// does not erase a quota the statfs check cannot see.
+// does not erase a quota the statfs check cannot see; instead the class
+// idle-clears log-fed keys once the error stops recurring.
 func diskPressureError(r slog.Record, bound []slog.Attr) string {
 	kind := ""
 	check := func(a slog.Attr) bool {
