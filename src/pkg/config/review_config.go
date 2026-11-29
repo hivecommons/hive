@@ -149,6 +149,11 @@ type ReviewConfig struct {
 	// fresh budget — a rewritten PR is reviewed again, an untouched one is
 	// not. Zero means no cap, which stays the default, so this only changes
 	// a hive that opts in because its queue is too deep to review in depth.
+	//
+	// The cap limits what is asked, not what is owed once asked: every
+	// perspective a head was asked for must report before it can approve.
+	// Under CombinedPerspectives it does not apply at all (a combined review
+	// asks every perspective), so every perspective is owed.
 	MaxPerspectivesPerPR int `yaml:"max_perspectives_per_pr,omitempty" json:"max_perspectives_per_pr,omitempty"`
 	// Perspectives selects which review perspectives run against each PR, in
 	// dispatch order. Empty means the built-in set.

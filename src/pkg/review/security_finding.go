@@ -216,7 +216,7 @@ func contributorHandsFreeAggregate(agg Aggregate, opts AggregateOptions, needsFi
 		markRequiresHumanPerspectivesAsChangesRequested(&agg)
 	} else {
 		markRequiresHumanPerspectivesAsApprove(&agg)
-		if len(agg.Perspectives) < requiredPerspectiveCount(opts.MaxPerspectivesPerPR, opts.Perspectives.Len()) {
+		if !hasRequiredCoverage(agg, opts) {
 			// An approve needs the coverage the all-approve path needs. A
 			// perspective that never reported (a dead kick, or a rate-
 			// limited security review the relay dropped, #16994) judged
@@ -226,7 +226,7 @@ func contributorHandsFreeAggregate(agg Aggregate, opts AggregateOptions, needsFi
 			agg.RequiresHuman = false
 			agg.DecisionRequested = false
 			agg.DecisionQuestion = ""
-			agg.Reasons = []string{incompleteCoverageReason(agg.Perspectives, opts)}
+			agg.Reasons = []string{incompleteCoverageReason(agg, opts)}
 			return agg
 		}
 		agg.Verdict = VerdictApprove

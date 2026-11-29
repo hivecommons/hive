@@ -18,11 +18,19 @@ func deltaOpts(agents ...AgentCapability) DispatchOptions {
 	return o
 }
 
+// priorAggregate is a verdict at an earlier head that every default
+// perspective reported on: correctness says verdict, the rest approve. A
+// prior missing a perspective the PR is owed anchors no delta (planDelta).
 func priorAggregate(sha string, verdict Verdict, recorded time.Time, findings ...PerspectiveFinding) Aggregate {
+	perspectives := map[Perspective]Verdict{}
+	for _, p := range DefaultPerspectives {
+		perspectives[p] = VerdictApprove
+	}
+	perspectives[PerspectiveCorrectness] = verdict
 	return Aggregate{
 		Repo: "acme/hive", Number: 7, HeadSHA: sha, Verdict: verdict, RecordedAt: recorded,
 		MergeEligible: verdict == VerdictApprove,
-		Perspectives:  map[Perspective]Verdict{PerspectiveCorrectness: verdict, PerspectiveSecurity: VerdictApprove},
+		Perspectives:  perspectives,
 		Findings:      findings,
 	}
 }
