@@ -207,18 +207,18 @@ func prBand(pr github.PullRequest, verdict *github.MergeVerdict, held bool, cfg 
 	role := prAgentRole(pr)
 	review := prGitHubReview(pr)
 	waiting := held || hasAnyLabel(labels, append(append([]string{}, prHumanGateLabels...), norm.WaitingLabels...)) || len(holdLabels(pr.Labels, hiveID)) > 0
-	eligible := (verdict != nil && verdict.State == github.MergeVerdictEligible) || prQueued(labels, autoMergeLabel)
-	blocked := (verdict != nil && verdict.State == github.MergeVerdictBlocked) || pr.Mergeable == github.MergeableNo || prCIFailing(pr)
+	ciFailing := prCIFailing(pr)
+	// Red CI outranks the queued label and an eligible verdict: the auto-merge
+	// sweep skips a red PR, so it is blocked, not merge-eligible
+	// (hivecommons/hive#20361).
+	eligible := ((verdict != nil && verdict.State == github.MergeVerdictEligible) || prQueued(labels, autoMergeLabel)) && !ciFailing
+	blocked := (verdict != nil && verdict.State == github.MergeVerdictBlocked) || pr.Mergeable == github.MergeableNo || ciFailing
 	inReview := (verdict != nil && verdict.State == github.MergeVerdictOutstanding) || pr.ReviewURL != "" || review != nil
 
 	band := "open"
 	switch {
 	case waiting:
 		band = "waiting"
-	case prCIFailing(pr):
-		// Red CI outranks the queued label: the auto-merge sweep skips a red
-		// PR, so it is blocked, not merge-eligible (hivecommons/hive#20361).
-		band = "blocked"
 	case eligible:
 		band = "eligible"
 	case blocked:

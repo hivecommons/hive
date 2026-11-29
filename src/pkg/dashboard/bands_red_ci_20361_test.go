@@ -49,6 +49,9 @@ func TestPRBandRedCIIsBlocked20361(t *testing.T) {
 				if s.Glyph == "✗ CI" {
 					found = true
 				}
+				if s.Glyph == "✓" {
+					t.Errorf("blocked red-CI PR still carries the merge-eligible signal %q", s.Label)
+				}
 			}
 			if !found {
 				t.Errorf("signals %+v missing the failing CI signal", got.Signals)

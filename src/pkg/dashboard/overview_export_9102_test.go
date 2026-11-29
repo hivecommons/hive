@@ -143,6 +143,7 @@ func parityStatus9102(t *testing.T) *StatusPayload {
 			FrontendPR{PullRequest: github.PullRequest{Number: 13, Title: "review", Labels: []string{}, ReviewURL: "https://reviews/13", UpdatedAt: mt("2026-09-04T00:00:00Z"), CreatedAt: mt("2026-09-03T00:00:00Z")}},
 			FrontendPR{PullRequest: github.PullRequest{Number: 14, Title: "open", Labels: []string{}, UpdatedAt: mt("2026-09-05T00:00:00Z"), CreatedAt: mt("2026-09-04T00:00:00Z")}},
 			FrontendPR{PullRequest: github.PullRequest{Number: 15, Title: "draft failing", Labels: []string{}, Draft: true, CIStatus: "failing", FailingChecks: []string{"ci/lint"}, UpdatedAt: mt("2026-09-06T00:00:00Z"), CreatedAt: mt("2026-09-05T00:00:00Z")}},
+			FrontendPR{PullRequest: github.PullRequest{Number: 16, Title: "queued red", Labels: []string{"lgtm"}, CIStatus: "failure", FailingChecks: []string{"ci/test"}, UpdatedAt: mt("2026-09-07T00:00:00Z"), CreatedAt: mt("2026-09-06T00:00:00Z")}},
 		},
 		HeldPrs: []any{github.PullRequest{Number: 9, Title: "held pr", Labels: []string{"hold"}, UpdatedAt: mt("2026-08-30T00:00:00Z"), CreatedAt: mt("2026-08-29T00:00:00Z")}},
 	}}}
@@ -180,7 +181,7 @@ func TestOverviewExportHandlers9102(t *testing.T) {
 	if err := json.Unmarshal(jsonRec.Body.Bytes(), &body); err != nil {
 		t.Fatalf("decode json: %v", err)
 	}
-	if body.Kind != overviewKindPRs || body.HiveID != "h1" || len(body.Bands) != len(prBandOrder) || len(body.Rows) != 2 {
+	if body.Kind != overviewKindPRs || body.HiveID != "h1" || len(body.Bands) != len(prBandOrder) || len(body.Rows) != 3 {
 		t.Fatalf("unexpected json shape: kind=%s hive=%s bands=%d rows=%d", body.Kind, body.HiveID, len(body.Bands), len(body.Rows))
 	}
 
