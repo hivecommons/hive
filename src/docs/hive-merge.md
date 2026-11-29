@@ -256,7 +256,10 @@ default `auto_merge.human_merge_labels` label:
   commit, a rebase, a merge of anything but the base, or a merge by a
   person or another bot does not carry it. Otherwise the carried request
   lasts until the reviewer approves the head or a real fix is pushed, as
-  on any head. Carrying it only ever keeps a hold: the PR stays at the
+  on any head. A fix that rides inside a merge commit does not end it, so
+  fixers push the requested changes as their own commits; a merge of the
+  base that only resolves conflicts keeps the review open. Carrying it only
+  ever keeps a hold: the PR stays at the
   author's fixing stage and nothing merges it. GitHub attributes a commit
   by its email, which anyone can copy, so the agent's merge is enough to
   keep a change request but never to carry a recorded decision (a
