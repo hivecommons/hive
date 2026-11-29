@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-29 (v5.388.8)
+
+### Changed
+
+- The hive now writes the supervisor's fault beads itself each eval cycle: one `advisory` bead per `False` `Ready`/`Authenticated`/`Producing` condition on an enabled, unpaused agent, titled `<agent> <Condition>=False`, refreshed while the fault holds and closed when it clears.
+
 ## 2026-11-29 (v5.388.7)
 
 ### Changed
