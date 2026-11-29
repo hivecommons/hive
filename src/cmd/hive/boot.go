@@ -114,6 +114,11 @@ type boot struct {
 	saveConfig    func() error
 	// sweepConfig is an immutable copy published outside long-running eval IO.
 	sweepConfig atomic.Pointer[config.Config]
+	// sweepConfigStale is set when a config save asks for sweepConfig to be
+	// republished, and cleared by publishSweepConfig. A save made while
+	// another goroutine holds cfgReloadMu leaves it set for that holder to
+	// publish at its next safe point (requestSweepConfigPublish).
+	sweepConfigStale atomic.Bool
 
 	// ghClientLive is the GitHub client provider that long-lived consumers
 	// (collectors, the scheduler's triage commenter) read on every use, and

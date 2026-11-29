@@ -136,7 +136,8 @@ func releaseFeedToken(cfg *config.Config, agent, name string) string {
 }
 
 // releaseFeedConfig is the config the watcher goroutine reads: the immutable
-// snapshot the governor loop publishes after every reload (b.sweepConfig),
+// snapshot published after every reload and every config save
+// (b.sweepConfig),
 // never b.cfg itself, which a reload overwrites in place under cfgReloadMu.
 // Nil (not yet published) reads as disabled.
 func (b *boot) releaseFeedConfig() *config.Config { return b.sweepConfig.Load() }

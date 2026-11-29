@@ -21,16 +21,42 @@ import (
 // issue_unpark and good_first_issue jobs also pass b.cfg as live for the
 // per-repository auto-merge switch (project.repo_policies[].auto_merge),
 // which is on only while both the snapshot and b.cfg say on
-// (repoAutoMergeEnabledFunc). The snapshot is republished only when a
-// governor cycle starts or a file reload is applied, so a switch off applies
-// at each lane's next repository and a switch on at the next publish, with
-// the rest of the owner's merge policy.
+// (repoAutoMergeEnabledFunc).
+//
+// The snapshot is republished when a governor cycle starts, when a file
+// reload is applied, and after every config save (requestSweepConfigPublish):
+// a dashboard or admin MCP Settings save, a hub heartbeat adoption, a pause,
+// or the governor's own persist. A save made while no one holds cfgReloadMu
+// republishes before it returns; one made while a governor cycle holds it is
+// published when that cycle releases the lock (or reaches its persist), not
+// at the next cycle. So a switch off applies at each lane's next repository
+// and a switch on, like the rest of the owner's merge policy, as soon as the
+// save is published. A snapshot that cannot be taken stores nil, and the
+// workers skip their passes until one can.
+//
+// A save made after bootWatchersWith registers the observer but before the
+// governor loop's first publish publishes early. The sweep workers and the
+// release feed watcher start only after that first publish, so they are not
+// switched on by it; the customers mention search, which reads b.cfg until
+// a snapshot exists, reads the early copy instead.
+//
+// The copy is taken under the config save lock (SnapshotForPublish): it
+// ranges over maps such as cfg.Agents, which Save and the SetXAndSave
+// helpers write under that lock, and since it now runs right after a save on
+// the saving goroutine it would otherwise race the next saver in a burst of
+// pauses. The lock order is cfgReloadMu, then the save lock. No caller holds
+// the save lock here: the after-save observer runs after the save lock is
+// released, and the publish deferred in applyPendingReloadLocked runs after
+// saveReloadedConfig has returned.
 func (b *boot) publishSweepConfig() {
+	// Cleared before the copy, so a save that lands while it is taken asks
+	// again and is published by the next safe point.
+	b.sweepConfigStale.Store(false)
 	if b.cfg == nil {
 		b.sweepConfig.Store(nil)
 		return
 	}
-	cfg, err := b.cfg.Snapshot()
+	cfg, err := b.cfg.SnapshotForPublish()
 	if err != nil {
 		b.logger.Error("cannot snapshot sweep configuration", "error", err)
 		// Fail closed instead of continuing with an old write policy.
@@ -38,6 +64,45 @@ func (b *boot) publishSweepConfig() {
 		return
 	}
 	b.sweepConfig.Store(cfg)
+}
+
+// requestSweepConfigPublish is the config package's after-save observer
+// (config.SetAfterSaveObserver): it runs on the saving goroutine once a save
+// has written hive.yaml. Those saves never come back as a file reload (the
+// save arms the watcher's SkipNext), so without this a change saved from the
+// dashboard or the admin MCP reached the sweeps only at the next governor
+// cycle.
+//
+// It never waits for cfgReloadMu, which a governor cycle holds for minutes.
+// When the lock is free it publishes under it at once. When it is held, the
+// request is left in sweepConfigStale and the holder publishes at its next
+// safe point (applyPendingReloadLocked, run by unlockCfg and by the cycle's
+// persist). The saver may hold locks of its own (a dashboard handler, the
+// agent manager's pause callback), so it only publishes here: a reload or
+// request that was parked while it held cfgReloadMu is applied by a fresh
+// goroutine, as the watcher's own callback would.
+func (b *boot) requestSweepConfigPublish() {
+	b.sweepConfigStale.Store(true)
+	if !b.cfgReloadMu.TryLock() {
+		return
+	}
+	b.publishSweepConfig()
+	b.cfgReloadMu.Unlock()
+	if b.cfgWorkParked() {
+		go func() {
+			if b.cfgReloadMu.TryLock() {
+				b.unlockCfg()
+			}
+		}()
+	}
+}
+
+// publishRequestedSweepConfigLocked publishes the snapshot if a save asked
+// for it while the lock was held. Caller holds cfgReloadMu.
+func (b *boot) publishRequestedSweepConfigLocked() {
+	if b.sweepConfigStale.Load() {
+		b.publishSweepConfig()
+	}
 }
 
 type sweepClass int

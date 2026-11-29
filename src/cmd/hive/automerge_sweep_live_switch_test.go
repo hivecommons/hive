@@ -13,15 +13,17 @@ import (
 )
 
 // The governor's automerge sweep job runs each pass on the configuration
-// snapshot the governor last published (publishSweepConfig). That snapshot is
-// republished when a governor cycle starts, not when the dashboard or the
-// admin MCP saves a change, so for minutes after an owner switched a
-// repository's auto-merge off the job still read it as on, and its queued,
-// trusted-author and contributor lanes kept merging there. The job now reads
-// the switch from the hive's config as well, and it is on only while both
-// say on: off applies at the job's next pass, and on waits for the next
-// publish, so the job never merges under a snapshot taken before the owner
-// finished configuring the repository.
+// snapshot the governor last published (publishSweepConfig). That snapshot
+// used to be republished only when a governor cycle started, not when the
+// dashboard or the admin MCP saved a change, so for minutes after an owner
+// switched a repository's auto-merge off the job still read it as on, and its
+// queued, trusted-author and contributor lanes kept merging there. (A save
+// now republishes it too, but a governor cycle holding the config lock
+// delays that publish to the end of the cycle.) The job reads the switch
+// from the hive's config as well, and it is on only while both say on: off
+// applies at the job's next pass, and on waits for the next publish, so the
+// job never merges under a snapshot taken before the owner finished
+// configuring the repository.
 
 // runAutoMergeJobAfterSwitch publishes a snapshot with testorg/widget's
 // auto-merge switch at publishedOn, flips the switch on the hive's config

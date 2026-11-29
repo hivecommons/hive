@@ -137,8 +137,8 @@ func (c *customersDashboard) searchOnAccept(person string, ident customers.Ident
 }
 
 // customersMentionConfig is the config the accept-time search reads on every
-// call: the immutable snapshot the governor publishes after each reload,
-// falling back to the boot config before the first one.
+// call: the immutable snapshot published after each reload and each config
+// save, falling back to the boot config before the first one.
 func (b *boot) customersMentionConfig() *config.Config {
 	if cfg := b.sweepConfig.Load(); cfg != nil {
 		return cfg
