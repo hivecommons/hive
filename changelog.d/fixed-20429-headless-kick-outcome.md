@@ -1,0 +1,1 @@
+- Record completed headless Claude turns so kick outcomes no longer remain stuck as still running ([#20429](https://github.com/hivecommons/hive/issues/20429)).
