@@ -152,7 +152,11 @@ func TestForgejoRequiresAdmittedClaim(t *testing.T) {
 			conn := lockScopeConn(hub, "forgejo-claim-"+mode, "forgejo-claim-"+mode)
 			conn.capabilities = &ContributorCapabilities{RelayCapabilities: []string{"forgejo_contributor_v1"}}
 			msg := hub.selectTask(conn)
-			if msg == nil || msg.Type != "task_unavailable" || msg.Filtered[filterAdmission] != 1 {
+			wantFilter := filterAdmission
+			if mode == "held" {
+				wantFilter = filterInFlight
+			}
+			if msg == nil || msg.Type != "task_unavailable" || msg.Filtered[wantFilter] != 1 {
 				t.Fatalf("claim safety refusal = %+v", msg)
 			}
 			if conn.currentTask != nil || conn.pendingToken != "" {

@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stageengine"
 	"github.com/hivecommons/hive/pkg/worksource"
@@ -82,7 +81,7 @@ func (h *ContributeWSHub) assignGateFunc() func(ctx context.Context, repo string
 		}
 		if deps.Config != nil {
 			return func(ctx context.Context, repo string, number int) (ghpkg.IssueAssignGate, error) {
-				if deps.Config.ForgeKindForRepo(repo) != config.ForgeGitHub {
+				if !deps.Config.RepoOnGitHub(repo) {
 					return ghpkg.IssueAssignGate{}, errors.New("live issue gate unavailable for non-GitHub forge")
 				}
 				if deps.GHClient == nil {
