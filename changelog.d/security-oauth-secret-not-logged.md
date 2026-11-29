@@ -1,1 +1,0 @@
-- Hub: the GitHub OAuth token exchange now sends the client secret and the one-time code in the POST form body instead of the URL query, and a transport failure no longer logs the request URL, so the client secret can no longer leak into hub logs. If your hub ever logged "OAuth token exchange failed", rotate your GitHub OAuth client secret.

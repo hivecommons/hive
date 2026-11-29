@@ -11,6 +11,21 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-29 (v5.390.0)
+
+### Added
+
+- The dashboard now shows a warning when a knowledge git source has failed to sync for an hour, and clears it once the source syncs again or is disconnected.
+
+### Fixed
+
+- Hub: `GET /api/saas/admin/notifications` answers the default notification settings instead of HTTP 500 on a hub whose config file does not exist, so the self-hosted hub dashboard no longer logs a 500 on every load.
+- The CI-poll guard counts a compound command line such as `gh pr checks 1; hive-gh pr checks 2` once instead of once per `gh` it contains, so checking two PRs twice each no longer reads as four repeated polls and no longer triggers a stop-polling nudge and a `ci_poll_nudge` self-report. ([#20459](https://github.com/hivecommons/hive/issues/20459))
+
+### Security
+
+- Hub: the GitHub OAuth token exchange now sends the client secret and the one-time code in the POST form body instead of the URL query, and a transport failure no longer logs the request URL, so the client secret can no longer leak into hub logs. If your hub ever logged "OAuth token exchange failed", rotate your GitHub OAuth client secret.
+
 ## 2026-11-29 (v5.389.1)
 
 ### Fixed
