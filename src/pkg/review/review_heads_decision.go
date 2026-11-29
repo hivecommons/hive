@@ -96,6 +96,11 @@ func usesReviewHeads(reports []PerspectiveReport) bool {
 //   - No decided reports, every head settled, every head clean (approve, no
 //     findings, no decision question): the skip rule. The heads agree there
 //     is nothing to reconcile, so their unanimous approval is the decision.
+//     A head that never reported a perspective it was asked for, after
+//     review.head_max_retries, agreed to nothing: such a PR head goes to the
+//     decision step instead, which re-reads the PR and is told which heads
+//     never answered (the planner holds it for a person when no decision
+//     step can run, holdUnansweredHeads).
 //   - Otherwise the head is not settled: incomplete, never routed on raw head
 //     reports. AwaitingDecision marks the state the planner turns into the
 //     decision kick.
@@ -137,10 +142,18 @@ func aggregateWithHeads(reports []PerspectiveReport, opts AggregateOptions) Aggr
 		}
 	}
 	settled, waiting := headsSettled(heads, final, opts.ExpectedHeads, missing)
-	complete := len(settledPerspectives(heads, final)) >= requiredPerspectiveCount(opts.MaxPerspectivesPerPR, opts.Perspectives.Len())
+	reported := map[Perspective]Verdict{}
+	for p := range settledPerspectives(heads, final) {
+		reported[p] = VerdictApprove
+	}
+	complete := opts.coverageFor(reports[0].Repo, reports[0].Number, reports[0].HeadSHA).met(reported)
+	var unanswered []string
 	if settled && complete && headsClean(allHeads) && plainClean(final) {
 		agg := aggregatePlainReports(append(append([]PerspectiveReport(nil), final...), heads...), opts)
 		if agg.Verdict == VerdictApprove {
+			unanswered = unansweredHeads(missing, final, allHeads, configured)
+		}
+		if agg.Verdict == VerdictApprove && len(unanswered) == 0 {
 			agg.DecisionSkipped = true
 			attachHeadEvidence(&agg, allHeads, final, missing)
 			return agg
@@ -160,13 +173,61 @@ func aggregateWithHeads(reports []PerspectiveReport, opts AggregateOptions) Aggr
 	case !settled:
 		agg.Reasons = []string{"review coverage incomplete: waiting on " + strings.Join(waiting, ", ")}
 	case !complete:
-		agg.Reasons = []string{incompleteCoverageReason(agg.Perspectives, opts)}
+		agg.Reasons = []string{incompleteCoverageReason(agg, opts)}
 	default:
 		agg.AwaitingDecision = true
 		agg.Reasons = []string{"awaiting the decision step to reconcile the review heads"}
+		if len(unanswered) > 0 {
+			// The skip rule did not apply only because a head never
+			// answered: the decision step is what settles it.
+			agg.Reasons = append(agg.Reasons, UnansweredHeadsReason+": "+strings.Join(unanswered, ", "))
+		}
 	}
 	attachHeadEvidence(&agg, allHeads, final, missing)
 	return agg
+}
+
+// UnansweredHeadsReason names, on a PR head the skip rule would have
+// approved, the review heads that never reported a perspective they were
+// asked for after review.head_max_retries. The head goes to the decision
+// step; when none can run, the planner holds it for a person with this
+// reason (holdUnansweredHeads).
+const UnansweredHeadsReason = "review heads never reported after review.head_max_retries"
+
+// unansweredHeads lists the settled-missing "<perspective>/<head>" pairs
+// that leave a configured perspective without that head's judgement: no
+// decided or plain report stands for the perspective, and the head has not
+// reported it since (a late report answers the pair).
+func unansweredHeads(missing []string, final, heads []PerspectiveReport, configured map[Perspective]bool) []string {
+	decided := map[Perspective]bool{}
+	for _, r := range final {
+		decided[r.Perspective] = true
+	}
+	answered := map[string]bool{}
+	for _, r := range heads {
+		answered[missingHeadPair(r.Perspective, r.Head)] = true
+	}
+	var out []string
+	for _, pair := range missing {
+		name, _, ok := strings.Cut(pair, "/")
+		p := Perspective(name)
+		if !ok || !configured[p] || decided[p] || answered[strings.TrimSpace(pair)] {
+			continue
+		}
+		out = append(out, pair)
+	}
+	return out
+}
+
+// unansweredHeadsReason returns the UnansweredHeadsReason an awaiting
+// aggregate carries, if any.
+func unansweredHeadsReason(agg Aggregate) (string, bool) {
+	for _, r := range agg.Reasons {
+		if strings.HasPrefix(r, UnansweredHeadsReason) {
+			return r, true
+		}
+	}
+	return "", false
 }
 
 func hasDecided(reports []PerspectiveReport) bool {

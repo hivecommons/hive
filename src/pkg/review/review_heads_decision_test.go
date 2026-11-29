@@ -432,3 +432,166 @@ func TestRemovedPerspectiveReportedHeadClearsPending(t *testing.T) {
 		t.Fatalf("pending = %+v, want only unanswered head", got)
 	}
 }
+
+// cleanAggWithMissingHead: every answering head approved with no findings,
+// and cr-sol never reported security after review.head_max_retries.
+func cleanAggWithMissingHead(extra ...PerspectiveReport) Aggregate {
+	opts := headAggOpts()
+	opts.MissingHeads = map[string][]string{reviewKey("acme/hive", 7, "sha1", ""): {"security/cr-sol"}}
+	return AggregateReports(append([]PerspectiveReport{
+		headRep(PerspectiveCorrectness, "cr-sol", VerdictApprove),
+		headRep(PerspectiveCorrectness, "cr-sonnet", VerdictApprove),
+		headRep(PerspectiveSecurity, "cr-sonnet", VerdictApprove),
+	}, extra...), opts)
+}
+
+// A head asked for a perspective that never reports, after
+// review.head_max_retries, is settled-missing. The skip rule decides on the
+// heads agreeing, and that head agreed to nothing: the other head's approve
+// is not the decision. The PR head goes to the decision step, which re-reads
+// the PR and is told which heads never answered; it is never approved with
+// decision_skipped.
+func TestHeadsSkipRuleSendsAnUnansweredHeadToTheDecisionStep(t *testing.T) {
+	opts := headsOpts()
+	opts.PendingTTL = time.Hour
+	opts.HeadMaxRetries = 1
+	now := opts.Now
+	unsettled := AggregateReports([]PerspectiveReport{
+		headRep(PerspectiveCorrectness, "cr-sol", VerdictApprove),
+		headRep(PerspectiveCorrectness, "cr-sonnet", VerdictApprove),
+		headRep(PerspectiveSecurity, "cr-sonnet", VerdictApprove),
+	}, headAggOpts())
+	if unsettled.Verdict != VerdictIncomplete || unsettled.AwaitingDecision {
+		t.Fatalf("before retries ran out = %s awaiting=%v, want incomplete waiting on the head", unsettled.Verdict, unsettled.AwaitingDecision)
+	}
+	state := DispatchState{Pending: []PendingReview{{Repo: "acme/hive", Number: 7, HeadSHA: "sha1", Perspective: PerspectiveSecurity, Agent: "cr-sol-1", Head: "cr-sol", Dispatched: now.Add(-2 * time.Hour)}}}
+	first := PlanDispatch([]PullRequest{dispatchPR("sha1")}, Artifact{Items: []Aggregate{unsettled}}, state, opts)
+	opts.Now = now.Add(2 * time.Hour)
+	second := PlanDispatch([]PullRequest{dispatchPR("sha1")}, Artifact{Items: []Aggregate{unsettled}}, first.State, opts)
+	if len(second.State.MissingHeads) != 1 || second.State.MissingHeads[0].Head != "cr-sol" {
+		t.Fatalf("missing heads = %+v, want cr-sol after its retries", second.State.MissingHeads)
+	}
+
+	aggOpts := headAggOpts()
+	aggOpts.MissingHeads = MissingHeadsFromState(second.State)
+	agg := AggregateReports([]PerspectiveReport{
+		headRep(PerspectiveCorrectness, "cr-sol", VerdictApprove),
+		headRep(PerspectiveCorrectness, "cr-sonnet", VerdictApprove),
+		headRep(PerspectiveSecurity, "cr-sonnet", VerdictApprove),
+	}, aggOpts)
+	if agg.Verdict == VerdictApprove || agg.MergeEligible || agg.DecisionSkipped {
+		t.Fatalf("agg = %s merge=%v skipped=%v, want no approve while cr-sol never reported security", agg.Verdict, agg.MergeEligible, agg.DecisionSkipped)
+	}
+	if agg.Verdict != VerdictIncomplete || !agg.AwaitingDecision {
+		t.Fatalf("agg = %s awaiting=%v (%v), want the decision step", agg.Verdict, agg.AwaitingDecision, agg.Reasons)
+	}
+	if reason := strings.Join(agg.Reasons, " "); !strings.Contains(reason, "security/cr-sol") || !strings.Contains(reason, "head_max_retries") {
+		t.Fatalf("reasons = %v, want the unanswered head named", agg.Reasons)
+	}
+
+	third := PlanDispatch([]PullRequest{dispatchPR("sha1")}, Artifact{Items: []Aggregate{agg}}, second.State, opts)
+	if len(third.Acknowledgements) != 0 || len(third.NewHuman) != 0 {
+		t.Fatalf("acknowledgements=%+v holds=%+v, want neither while the decision step can run", third.Acknowledgements, third.NewHuman)
+	}
+	if len(third.ReviewKicks) != 1 || !third.ReviewKicks[0].Decision {
+		t.Fatalf("kicks = %+v, want the decision kick", third.ReviewKicks)
+	}
+	if msg := third.ReviewKicks[0].Message; !strings.Contains(msg, "HEADS THAT NEVER ANSWERED") || !strings.Contains(msg, "security/cr-sol") {
+		t.Fatalf("decision kick does not name the unanswered head:\n%s", msg)
+	}
+}
+
+// With no decision step that can take the PR (here the base reviewer that
+// runs it is disabled), the head is held for a person with the unanswered
+// head named. A late report from that head lifts the hold.
+func TestUnansweredHeadWithoutADecisionStepIsHeldForAPerson(t *testing.T) {
+	opts := headsOpts()
+	opts.Agents = headsFleet()
+	opts.Agents[0].Enabled = false // the base "cr" runs the decision step
+	agg := cleanAggWithMissingHead()
+	plan := PlanDispatch([]PullRequest{dispatchPR("sha1")}, Artifact{Items: []Aggregate{agg}}, DispatchState{}, opts)
+	if len(plan.ReviewKicks) != 0 || len(plan.Acknowledgements) != 0 {
+		t.Fatalf("kicks=%+v acknowledgements=%+v, want neither", plan.ReviewKicks, plan.Acknowledgements)
+	}
+	if len(plan.NewHuman) != 1 || !strings.HasPrefix(plan.NewHuman[0].Reason, UnansweredHeadsReason) || !strings.Contains(plan.NewHuman[0].Reason, "security/cr-sol") {
+		t.Fatalf("holds = %+v, want one naming security/cr-sol", plan.NewHuman)
+	}
+
+	late := cleanAggWithMissingHead(headRep(PerspectiveSecurity, "cr-sol", VerdictApprove))
+	lifted := PlanDispatch([]PullRequest{dispatchPR("sha1")}, Artifact{Items: []Aggregate{late}}, plan.State, opts)
+	for _, h := range lifted.State.Human {
+		if strings.HasPrefix(h.Reason, UnansweredHeadsReason) {
+			t.Fatalf("hold kept after the head reported: %+v", lifted.State.Human)
+		}
+	}
+}
+
+// A late report from a head recorded missing answers its pair: the skip
+// rule's approve stands again.
+func TestLateReportFromAMissingHeadRestoresTheSkipRule(t *testing.T) {
+	agg := cleanAggWithMissingHead(headRep(PerspectiveSecurity, "cr-sol", VerdictApprove))
+	if agg.Verdict != VerdictApprove || !agg.DecisionSkipped || agg.AwaitingDecision {
+		t.Fatalf("agg = %s skipped=%v awaiting=%v (%v), want the skip rule's approve", agg.Verdict, agg.DecisionSkipped, agg.AwaitingDecision, agg.Reasons)
+	}
+	if got := UnansweredMissingHeads(agg); len(got) != 0 {
+		t.Fatalf("unanswered = %v, want none once cr-sol reported", got)
+	}
+}
+
+// Guard: a missing head on a perspective that has a decided (or plain)
+// report needs nothing from the heads, and the skip rule's approve stands.
+func TestHeadsSkipRuleUnchangedWhenEveryHeadAnswered(t *testing.T) {
+	opts := headAggOpts()
+	opts.MissingHeads = map[string][]string{reviewKey("acme/hive", 7, "sha1", ""): {"security/cr-sol"}}
+	plain := PerspectiveReport{Repo: "acme/hive", Number: 7, HeadSHA: "sha1", Perspective: PerspectiveSecurity, Verdict: VerdictApprove}
+	agg := AggregateReports([]PerspectiveReport{
+		headRep(PerspectiveCorrectness, "cr-sol", VerdictApprove),
+		headRep(PerspectiveCorrectness, "cr-sonnet", VerdictApprove),
+		plain,
+	}, opts)
+	if agg.Verdict != VerdictApprove || !agg.DecisionSkipped {
+		t.Fatalf("agg = %s skipped=%v (%v), want the skip rule's approve", agg.Verdict, agg.DecisionSkipped, agg.Reasons)
+	}
+}
+
+// A prior verdict that a review head left unanswered anchors no delta: that
+// head judged nothing at the prior head, so the next head is reviewed in
+// full, never re-stamped. A late report from the head answers it again.
+func TestPriorWithAnUnansweredHeadAnchorsNoDelta(t *testing.T) {
+	decided := Aggregate{Repo: "acme/hive", Number: 7, HeadSHA: "sha1", Verdict: VerdictApprove, MergeEligible: true, Decided: true,
+		RecordedAt:   time.Date(2026, 10, 22, 11, 0, 0, 0, time.UTC),
+		Perspectives: map[Perspective]Verdict{PerspectiveCorrectness: VerdictApprove, PerspectiveSecurity: VerdictApprove},
+		HeadReports: []HeadReport{
+			{Perspective: PerspectiveCorrectness, Head: "cr-sol", Verdict: VerdictApprove},
+			{Perspective: PerspectiveCorrectness, Head: "cr-sonnet", Verdict: VerdictApprove},
+			{Perspective: PerspectiveSecurity, Head: "cr-sonnet", Verdict: VerdictApprove},
+		},
+		MissingHeads: []string{"security/cr-sol"},
+	}
+	if PriorAnchorsDelta(decided) {
+		t.Fatal("a prior with an unanswered head anchors a delta")
+	}
+	opts := headsOpts()
+	opts.DeltaRereview = true
+	pr := dispatchPR("sha2")
+	pr.DeltaDiff = &DeltaDiff{PreviousHead: "sha1", Known: true}
+	plan := PlanDispatch([]PullRequest{pr}, Artifact{Items: []Aggregate{decided}}, DispatchState{}, opts)
+	if len(plan.DeltaRestamps) != 0 || len(plan.ReviewKicks) == 0 {
+		t.Fatalf("kicks=%d restamps=%d, want a full review", len(plan.ReviewKicks), len(plan.DeltaRestamps))
+	}
+	for _, k := range plan.ReviewKicks {
+		if k.DeltaPreviousHead != "" || strings.Contains(k.Message, "DELTA RE-REVIEW") {
+			t.Fatalf("head kick is a delta re-review: %+v", k)
+		}
+	}
+
+	answered := decided
+	answered.HeadReports = append(append([]HeadReport(nil), decided.HeadReports...), HeadReport{Perspective: PerspectiveSecurity, Head: "cr-sol", Verdict: VerdictApprove})
+	if !PriorAnchorsDelta(answered) {
+		t.Fatal("a prior whose missing head reported late anchors no delta")
+	}
+	plan = PlanDispatch([]PullRequest{pr}, Artifact{Items: []Aggregate{answered}}, DispatchState{}, opts)
+	if len(plan.DeltaRestamps) != 1 {
+		t.Fatalf("restamps = %d, want the identical tree re-stamped", len(plan.DeltaRestamps))
+	}
+}

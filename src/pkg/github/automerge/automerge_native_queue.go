@@ -374,6 +374,87 @@ func nativeQueueEnqueueInputs(head, afterRemoval string) map[string]string {
 	return map[string]string{"operation": "enqueue", "expected_head_sha": head, "after_removal": afterRemoval}
 }
 
+// nativeQueueAnswerFresh is how long the outcome of a good queue read may
+// stand in for a read that failed: two recheck windows. In a steady park
+// every good pass sets the outcome again, and the method refusal itself is
+// re-read every mergeRefusalRecheck, so a park outlives a few failed reads;
+// an outcome older than this is not reused, and the failed read is reported
+// as the read failure it is.
+const nativeQueueAnswerFresh = 2 * mergeRefusalRecheck
+
+// nativeQueueOutcomeKeyPrefix starts the key of the last good-read outcome;
+// the prune keeps such marks for nativeQueueAnswerFresh (mergeRefusalPrunable).
+const nativeQueueOutcomeKeyPrefix = "queue-outcome|"
+
+func nativeQueueOutcomeKey(repo string, number int) string {
+	return nativeQueueOutcomeKeyPrefix + strings.ToLower(repo) + "#" + strconv.Itoa(number)
+}
+
+// nativeQueueOutcomeHolds reports whether reason, returned without an error
+// after a good queue read, is a park on the queue's answer that a failed read
+// may report again: the queue's method refuses the head, or the merge queue
+// rejected it.
+func nativeQueueOutcomeHolds(reason string, err error) bool {
+	if err != nil {
+		return false
+	}
+	switch reason {
+	case nativeQueueReasonMethod, nativeQueueReasonRejected, nativeQueueReasonRejectedRepeatedly:
+		return true
+	}
+	return false
+}
+
+// noteNativeQueueOutcome records what the lane's pass returned after a good
+// queue read for head of repo#number. Only a park on the queue's answer
+// (nativeQueueOutcomeHolds) is kept, stamped now; any other outcome (the PR
+// queued by anyone, no queue on the base, a moved head, an enqueue, an
+// error) drops the mark, so a refusal or rejection still remembered for the
+// head but not reported by the last good read never stands in for a failed
+// one.
+func (c *Engine) noteNativeQueueOutcome(repo string, number int, head, reason string, err error) {
+	head = strings.TrimSpace(head)
+	if c == nil || number <= 0 {
+		return
+	}
+	key := nativeQueueOutcomeKey(repo, number)
+	if head != "" && nativeQueueOutcomeHolds(reason, err) {
+		c.rememberMergeRefusal(key, mergeRefusal{head: head, state: reason})
+		return
+	}
+	m := c.memory()
+	m.mergeRefusalsMu.Lock()
+	defer m.mergeRefusalsMu.Unlock()
+	delete(m.mergeRefusals, key)
+}
+
+// rememberedNativeQueueRefusal is the reason the last good queue read gave
+// for head of repo#number (the head the lane evaluated,
+// claim.Inputs["expect_sha"]) when that reason parked the PR on the queue's
+// answer and the read is younger than nativeQueueAnswerFresh, or "". A mark
+// for another head, an older one, or a last good read that reported
+// anything else gives "".
+//
+// The lane asks it only when the queue read failed. It does not replace the
+// read: the read is what sees a pushed head, a person queueing the head
+// again, a queue taken off the base, and the removal that names a new
+// rejection, so a good read always decides.
+func (c *Engine) rememberedNativeQueueRefusal(repo string, number int, head string) string {
+	head = strings.TrimSpace(head)
+	if c == nil || head == "" {
+		return ""
+	}
+	now := c.clock()
+	m := c.memory()
+	m.mergeRefusalsMu.Lock()
+	defer m.mergeRefusalsMu.Unlock()
+	r, ok := m.mergeRefusals[nativeQueueOutcomeKey(repo, number)]
+	if !ok || !strings.EqualFold(r.head, head) || now.Sub(r.at) >= nativeQueueAnswerFresh {
+		return ""
+	}
+	return r.state
+}
+
 // tryNativeQueue runs only after the lane's existing merge gates passed. A
 // queued PR is not a merged PR: no merged audit, issue closure or merge event.
 func (c *Engine) tryNativeQueue(ctx context.Context, pr *gh.PullRequest, claim effects.Claim) (string, error) {
@@ -384,7 +465,16 @@ func (c *Engine) tryNativeQueue(ctx context.Context, pr *gh.PullRequest, claim e
 	return c.tryNativeQueueAfterRouting(ctx, pr, claim, requiredNative)
 }
 
-func (c *Engine) tryNativeQueueAfterRouting(ctx context.Context, pr *gh.PullRequest, claim effects.Claim, requiredNative bool) (string, error) {
+func (c *Engine) tryNativeQueueAfterRouting(ctx context.Context, pr *gh.PullRequest, claim effects.Claim, requiredNative bool) (reason string, err error) {
+	// Every outcome but a failed queue read is recorded for the next failed
+	// read (noteNativeQueueOutcome). The enqueue below replaces
+	// claim.Inputs, so the head is taken first.
+	outcomeRepo, outcomeHead, readFailed := claim.Repo, claim.Inputs["expect_sha"], false
+	defer func() {
+		if !readFailed {
+			c.noteNativeQueueOutcome(outcomeRepo, pr.GetNumber(), outcomeHead, reason, err)
+		}
+	}()
 	direct := func() (string, error) {
 		if requiredNative {
 			return "integration native authority unavailable; no direct fallback", nil
@@ -401,6 +491,17 @@ func (c *Engine) tryNativeQueueAfterRouting(ctx context.Context, pr *gh.PullRequ
 	}
 	state, err := t.ReadNativeMergeQueue(ctx, pr.GetNodeID())
 	if err != nil {
+		// A failed read (a GraphQL 5xx, a timeout) says nothing new about
+		// the PR. When the last good read, a fresh one, parked the exact
+		// head the lane evaluated on the queue's answer, that answer is
+		// reported again: read as a lane error it derived a weak 080 that
+		// lifted the 085 (or 100) the answer had set, and the next good
+		// read put it back.
+		readFailed = true
+		if reason := c.rememberedNativeQueueRefusal(claim.Repo, pr.GetNumber(), claim.Inputs["expect_sha"]); reason != "" {
+			c.info("automerge native queue read failed; the remembered answer for the head stands", "repo", claim.Repo, "pr", pr.GetNumber(), "head", claim.Inputs["expect_sha"], "reason", reason, "error", err)
+			return reason, nil
+		}
 		return nativeQueueReasonRead, err
 	}
 	c.recordNativeQueueProbe(key, state.IsMergeQueueEnabled)
@@ -424,16 +525,35 @@ func (c *Engine) tryNativeQueueAfterRouting(ctx context.Context, pr *gh.PullRequ
 		if c.knownNativeQueueMethodRefusal(claim, state.HeadRefOid) {
 			return nativeQueueReasonMethod, nil
 		}
+		// The mark for this head, if any, is one whose recheck is due.
+		markAge, rechecking := c.nativeQueueMethodRefusalAge(claim, state.HeadRefOid)
 		method, err := t.NativeMergeQueueMethod(ctx, state.ID, pr.GetBase().GetRef())
 		if err != nil {
 			// A transient read failure is not a merge-method refusal; it
-			// must not park the PR at stage/085.
+			// must not park the PR at stage/085. Nor does it lift the park
+			// when it is the recheck of this head's refusal that failed,
+			// while that refusal is fresh (nativeQueueAnswerFresh).
+			if rechecking && markAge < nativeQueueAnswerFresh {
+				c.info("automerge native queue method recheck failed; the refusal for the head stands", "repo", claim.Repo, "pr", pr.GetNumber(), "head", state.HeadRefOid, "error", err)
+				return nativeQueueReasonMethod, nil
+			}
 			return nativeQueueReasonRead, err
 		}
 		if !strings.EqualFold(method, "MERGE") {
+			// A definite answer, not an error: an errored observation reads
+			// as a lane that tripped (a weak 080), not as this 085 park, so
+			// the first refusal and every recheck that confirms it would
+			// lift the park for a pass (mergeRefusalAsksPerson).
 			c.noteNativeQueueMethodRefusal(claim, state.HeadRefOid)
-			return nativeQueueReasonMethod, fmt.Errorf("mixed authorship requires a merge commit; queue uses %s", method)
+			detail := fmt.Sprintf("mixed authorship requires a merge commit; queue uses %s", method)
+			if rechecking {
+				c.debug("automerge native queue method still refuses the head", "repo", claim.Repo, "pr", pr.GetNumber(), "head", state.HeadRefOid, "detail", detail)
+			} else {
+				c.info("automerge native queue method refuses the head", "repo", claim.Repo, "pr", pr.GetNumber(), "head", state.HeadRefOid, "detail", detail)
+			}
+			return nativeQueueReasonMethod, nil
 		}
+		c.forgetNativeQueueMethodRefusal(claim)
 	}
 	attempt := nativeQueueMergeAttempt(claim.Repo, pr, state)
 	if state.IsInMergeQueue {
