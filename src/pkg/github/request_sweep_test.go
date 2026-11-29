@@ -12,8 +12,11 @@ import (
 // so SweepSettledRequestFiles must remove every settled kind once it is older
 // than the TTL and leave fresh results, pending requests and dirs alone.
 func TestSweepSettledRequestFiles(t *testing.T) {
-	now := time.Now()
 	ttl := SettledRequestTTL
+	// settledAt takes the later of mtime and ctime, and on Linux Chtimes
+	// bumps the ctime to the real clock. Sweep from a "now" far enough ahead
+	// that every planted mtime is after that ctime, so mtime decides.
+	now := time.Now().Add(ttl + 2*time.Minute)
 	old := now.Add(-ttl - time.Minute)
 	fresh := now.Add(-ttl + time.Minute)
 
