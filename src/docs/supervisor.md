@@ -15,7 +15,7 @@ On each governor kick, the supervisor follows its configured policy template and
 - Delegates code, issue, pull request, and repository analysis to specialist agents, using beads as the only channel.
 - Produces sweep reports and health assessments for the dashboard/operator.
 
-The supervisor is an orchestrator, not a fixer. Its policy forbids GitHub issue, pull request, API, and `gh` access.
+The supervisor is an orchestrator, not a fixer. Its policy forbids forge interaction, including issue and pull request reads, API calls, `gh`, and forge relays on GitHub, Forgejo, or other forges.
 
 ## Supervisor vs. governor
 
@@ -66,10 +66,10 @@ They currently contain the same no-GitHub advisory rules. The built-in ACMM pack
 
 Both templates enforce:
 
-- No `gh` commands, GitHub API calls, or issue/PR reads.
+- No forge interaction: no `gh`, forge relays, API calls, or issue/PR reads.
 - Internal orchestration only: monitor health, read beads, and coordinate the pipeline. The supervisor reports; the governor kicks.
 - No kicking: no dashboard kick API, `hive` binary, `pluk-send`, or tmux. A stale or stuck agent goes into one advisory bead with the agent name and the evidence.
-- No GitHub-referencing beads with `--external-ref "gh-*"`.
+- No forge item external references in beads, including `--external-ref "gh-*"`; this also applies to Forgejo items.
 - Delegation of analysis and code actions to specialist agents, with beads as the only channel for it.
 
 The ACMM mode remains advisory for the supervisor at every level. `${GH_AUTH}` is only injected for measured, hold-gated, and full templates, so the supervisor does not receive GitHub credentials through the policy template path.

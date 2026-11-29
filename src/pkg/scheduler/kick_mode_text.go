@@ -46,12 +46,16 @@ const (
 	concreteKickClosingInstructionIssuesOnly = "Begin now: pick the authorized repo you covered least recently and do your role's work there this session, filing issues through the hive relays as documented above. Your mode cannot push or open PRs, so do not implement fixes. Do not ask for clarification: no human is attached to this session; if something is ambiguous, make the conservative choice and note it in your output."
 	concreteKickClosingInstructionAdvisory   = "Begin now: pick the authorized repo you covered least recently and do your role's work there this session, recording each finding in an advisory bead. Your mode cannot file issues, claim them, apply labels or open PRs, so do not try. Do not ask for clarification: no human is attached to this session; if something is ambiguous, make the conservative choice and note it in your output."
 	concreteKickClosingInstructionNoGitHub   = "Begin now: do your role's work this session from the bead store and the hive's own state, recording each finding in an advisory bead. You have no GitHub access: do not run GitHub commands or open issues, comments, labels or PRs. Do not ask for clarification: no human is attached to this session; if something is ambiguous, make the conservative choice and note it in your output."
+	concreteKickClosingInstructionNoForge    = "Begin now: do your role's work this session from the bead store and the hive's own state, recording each finding in an advisory bead. This is a Forgejo-only hive and you have no forge access: do not run `gh`, `hive-gh`, `hive-clone`, `hive-open-issue` or `hive-push-branch`, or open issues, comments, labels or PRs. Do not ask for clarification: no human is attached to this session; if something is ambiguous, make the conservative choice and note it in your output."
 )
 
 // governorWorkSourceRuleNoGitHub is the work-source seam for an agent whose
 // policy forbids every GitHub call (#20038). It names no GitHub command, so an
 // agent cannot read it as a hint to use one.
 const governorWorkSourceRuleNoGitHub = "This kick lists no PRs or issues, and you have no GitHub access: do not run `gh` or any other GitHub command to find or read work. Work from the bead store and the hive's own state as your policy describes."
+
+// governorWorkSourceRuleNoForge is the no-access seam for a Forgejo-only hive.
+const governorWorkSourceRuleNoForge = "This kick lists no PRs or issues. Every repository of this hive is on Forgejo, and you have no forge access: do not run `gh`, `hive-gh`, `hive-clone`, `hive-open-issue` or `hive-push-branch` to find or read work. Work from the bead store and the hive's own state as your policy describes."
 
 // governorWorkSourceRuleForgejo is the work-source seam for a hive whose
 // repos are all on Forgejo (#20222). Such a hive has no GitHub client, so
@@ -156,6 +160,9 @@ func (s *Scheduler) isNoGitHubAgent(agentName string) bool {
 // governorWorkSourceRuleFor returns the work-source seam text for the agent.
 func (s *Scheduler) governorWorkSourceRuleFor(agentName string) string {
 	if s.isNoGitHubAgent(agentName) {
+		if s.hiveOnForgejoOnly() {
+			return governorWorkSourceRuleNoForge
+		}
 		return governorWorkSourceRuleNoGitHub
 	}
 	if s.hiveOnForgejoOnly() {
@@ -181,6 +188,9 @@ func (s *Scheduler) inProgressClaimRuleFor(agentName string) string {
 // agent's mode.
 func (s *Scheduler) concreteKickClosingInstructionFor(agentName string) string {
 	if s.isNoGitHubAgent(agentName) {
+		if s.hiveOnForgejoOnly() {
+			return concreteKickClosingInstructionNoForge
+		}
 		return concreteKickClosingInstructionNoGitHub
 	}
 	mode := s.kickWriteMode(agentName)

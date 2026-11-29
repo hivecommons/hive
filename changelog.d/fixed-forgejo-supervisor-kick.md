@@ -1,0 +1,1 @@
+- Clarify that advisory supervisors on Forgejo-only hives cannot access the forge or use forge relays.
