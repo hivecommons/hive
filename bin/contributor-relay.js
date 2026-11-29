@@ -3175,7 +3175,7 @@ function forgejoBase(task) {
       task.repo.split('/').some(part => part === '.' || part === '..')) return '';
   try {
     const u = new URL(task.forge_url);
-    if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password ||
+    if (u.protocol !== 'https:' || u.username || u.password ||
         u.search || u.hash || (u.pathname !== '/' && u.pathname !== '') ||
         u.host.toLowerCase() !== String(task.host || '').toLowerCase()) return '';
     return u.origin;
