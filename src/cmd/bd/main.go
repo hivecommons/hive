@@ -343,6 +343,20 @@ func cmdReset(args []string) {
 // ---------- dolt push (no-op) ----------
 
 func cmdRemember(args []string) {
+	for i, arg := range args {
+		if arg == "--" {
+			args = append(args[:i], args[i+1:]...)
+			break
+		}
+		if arg == "-h" || arg == "--help" {
+			fmt.Fprintln(os.Stderr, "Usage: bd remember [--] <fact>")
+			return
+		}
+		if strings.HasPrefix(arg, "-") {
+			fmt.Fprintf(os.Stderr, "bd remember: unknown option %q\n", arg)
+			os.Exit(1)
+		}
+	}
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, "bd remember: requires a fact string")
 		os.Exit(1)
