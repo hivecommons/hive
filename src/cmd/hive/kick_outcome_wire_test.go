@@ -274,6 +274,92 @@ func TestKickOutcomeSourceSkipsUpdateOnBeadClosedBeforeKick(t *testing.T) {
 	}
 }
 
+// Beads the hive files under the agent's actor during its turn (ioscan
+// classifier advisory, sandbox broker rejection, prior-art filing refusal)
+// are not the agent's bead work.
+func TestKickOutcomeSourceSkipsHiveFiledBeads(t *testing.T) {
+	cases := map[string]func(store *beads.Store) error{
+		"ioscan classifier": func(store *beads.Store) error {
+			b, err := store.Create(ioscanClassifierBeadTitlePrefix+"block", beads.TypeAdvisory, beads.PriorityHigh, "scanner", "")
+			if err != nil {
+				return err
+			}
+			return store.SetMetadata(b.ID, ioscanClassifierMetadataKey, "score=0.9")
+		},
+		"sandbox broker rejection": func(store *beads.Store) error {
+			b, err := store.Create(sandboxBrokerRejectedBeadTitle, beads.TypeAdvisory, beads.PriorityHigh, "scanner", "")
+			if err != nil {
+				return err
+			}
+			return store.SetMetadata(b.ID, sandboxBrokerRejectionMetadataKey, "push refused")
+		},
+		"prior-art refusal": func(store *beads.Store) error {
+			(&boot{beadStores: map[string]*beads.Store{"scanner": store}}).recordPriorArtRefusal("already filed", "matches #1", "scanner", "hivecommons/hive")
+			return nil
+		},
+	}
+	for name, file := range cases {
+		t.Run(name, func(t *testing.T) {
+			store, err := beads.NewStore(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			s, _ := kickoutcome.Open("", nil)
+			start := time.Now()
+			s.Delivered("scanner", start)
+			if err := file(store); err != nil {
+				t.Fatal(err)
+			}
+			if n := len(store.List(beads.ListFilter{})); n != 1 {
+				t.Fatalf("hive bead not filed: %d beads", n)
+			}
+			s.TurnEnded("scanner", "stand-down", "nothing to do", start, time.Now())
+			source := kickOutcomeSource{s: s, beadStores: func() map[string]*beads.Store {
+				return map[string]*beads.Store{"scanner": store}
+			}}
+			latest, details := source.Recent("scanner", 10)
+			if view := latest.(kickoutcome.View); view.Kind != kickoutcome.KindStoodDown {
+				t.Fatalf("hive-filed bead counted as bead activity: %+v %+v", view, details)
+			}
+		})
+	}
+}
+
+// A bead closed before the kick and reopened during it keeps its old
+// ClosedAt; the in-window update is still the agent's work.
+func TestKickOutcomeSourceCountsUpdateOnReopenedBead(t *testing.T) {
+	store, err := beads.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bead, err := store.Create("done work", beads.TypeTask, beads.PriorityLow, "scanner", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(bead.ID); err != nil {
+		t.Fatal(err)
+	}
+	closed, err := store.Get(bead.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ := kickoutcome.Open("", nil)
+	start := closed.ClosedAt.Time.Add(time.Nanosecond)
+	s.Delivered("scanner", start)
+	if err := store.Update(bead.ID, func(b *beads.Bead) { b.Status = beads.StatusOpen }); err != nil {
+		t.Fatal(err)
+	}
+	s.TurnEnded("scanner", "stand-down", "nothing to do", start, time.Now())
+	source := kickOutcomeSource{s: s, beadStores: func() map[string]*beads.Store {
+		return map[string]*beads.Store{"scanner": store}
+	}}
+	latest, details := source.Recent("scanner", 10)
+	view := latest.(kickoutcome.View)
+	if view.Kind != kickoutcome.KindRecordedBeads {
+		t.Fatalf("reopen not counted as bead activity: %+v %+v", view, details)
+	}
+}
+
 // A latest kick that never ended stops absorbing bead writes once it is past
 // RunningCeiling, the point where Derive no longer calls it running.
 func TestKickOutcomeSourceCapsOpenKickWindow(t *testing.T) {

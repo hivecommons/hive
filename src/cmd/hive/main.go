@@ -2734,7 +2734,7 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 	b.sched.SetAdvisoryFunc(func(title, detail, agentName string) {
 		if store := b.beadStoreFor(agentName); store != nil {
 			if b, err := store.Create(title, beads.TypeAdvisory, beads.PriorityHigh, agentName, ""); err == nil {
-				_ = store.SetMetadata(b.ID, "ioscan_classifier", detail)
+				_ = store.SetMetadata(b.ID, ioscanClassifierMetadataKey, detail)
 			}
 		}
 	})
@@ -2749,8 +2749,8 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 		b.dashSrv.AuditLog(agentName, action, detail, agentName)
 		if action == "sandbox_broker_rejected" {
 			if store, ok := b.beadStores[agentName]; ok && store != nil {
-				if b, err := store.Create("Sandbox push broker rejected changes", beads.TypeAdvisory, beads.PriorityHigh, agentName, ""); err == nil {
-					_ = store.SetMetadata(b.ID, "sandbox_broker_rejection", detail)
+				if b, err := store.Create(sandboxBrokerRejectedBeadTitle, beads.TypeAdvisory, beads.PriorityHigh, agentName, ""); err == nil {
+					_ = store.SetMetadata(b.ID, sandboxBrokerRejectionMetadataKey, detail)
 				}
 			}
 		}

@@ -158,7 +158,9 @@ func (a kickOutcomeSource) Latest() any {
 // windowed only up to RunningCeiling after its start, the point past which
 // Derive stops treating it as running. Canary-leak advisory beads are skipped
 // too: handleCanaryLeak files them under the leaking agent's actor, but the
-// hive wrote them. A bead carrying the staleness sweep's stale_unverified mark
+// hive wrote them. So are the other beads the hive files under an agent's
+// actor (see isHiveFiledBead): ioscan classifier advisories, sandbox push
+// broker rejections and prior-art filing refusals. A bead carrying the staleness sweep's stale_unverified mark
 // was last written by that sweep (an agent re-report clears the mark), so its
 // UpdatedAt is not counted as an agent update. Likewise an advisory bead the
 // heal sweeps auto-closed (app-auth, repo-access, PR-linked on merge) was
@@ -166,7 +168,8 @@ func (a kickOutcomeSource) Latest() any {
 // UpdatedAt is counted; its CreatedAt still is. A bead closed before a
 // kick's window began is not counted as updated in it: the hive's own
 // metadata stamps on closed beads (retro_analyzed_at, the digest's
-// resolved_at) bump UpdatedAt without any agent work.
+// resolved_at) bump UpdatedAt without any agent work. A reopened bead keeps
+// its old ClosedAt, so that rule applies only while the bead is still closed.
 func (a kickOutcomeSource) records(agent string, n int) []kickoutcome.Record {
 	records := a.s.Records(agent, n)
 	if a.beadStores == nil {
@@ -178,7 +181,7 @@ func (a kickOutcomeSource) records(agent string, n int) []kickoutcome.Record {
 	}
 	now := time.Now()
 	store.ReadEach(beads.ListFilter{Actor: &agent}, func(b *beads.Bead) {
-		if strings.HasPrefix(b.ExternalRef, beads.TopicRefPrefix) || isCanaryLeakBead(b) {
+		if strings.HasPrefix(b.ExternalRef, beads.TopicRefPrefix) || isHiveFiledBead(b) {
 			return
 		}
 		sweptStale := b.Meta(advisory.StaleUnverifiedMetadataKey) != ""
@@ -200,7 +203,10 @@ func (a kickOutcomeSource) records(agent string, n int) []kickoutcome.Record {
 			}
 			created := inWindow(b.CreatedAt.Time)
 			closed := !hiveClosed && b.ClosedAt != nil && inWindow(b.ClosedAt.Time)
-			closedBefore := b.ClosedAt != nil && b.ClosedAt.Time.Before(r.StartedAt)
+			// Store.Update keeps ClosedAt when a bead is reopened, so only a
+			// bead still terminal counts as closed before the kick.
+			closedBefore := b.ClosedAt != nil && b.ClosedAt.Time.Before(r.StartedAt) &&
+				(b.Status == beads.StatusClosed || b.Status == beads.StatusDone)
 			updated := !created && !closed && !sweptStale && !hiveClosed && !closedBefore && inWindow(b.UpdatedAt.Time)
 			if !created && !closed && !updated {
 				continue
@@ -231,13 +237,21 @@ func (a kickOutcomeSource) records(agent string, n int) []kickoutcome.Record {
 	return records
 }
 
-// isCanaryLeakBead reports the advisory bead handleCanaryLeak files. The title
-// check covers the moment between Create and the rule metadata write.
-func isCanaryLeakBead(b *beads.Bead) bool {
-	if b.Type != beads.TypeAdvisory {
-		return false
+// isHiveFiledBead reports a bead the hive itself filed under an agent's
+// actor: a refusal or alert raised during the agent's turn, not work the
+// agent recorded. Each writer creates the bead and then stamps its metadata;
+// the title checks cover the moment between the two where the title is
+// fixed.
+func isHiveFiledBead(b *beads.Bead) bool {
+	switch b.Type {
+	case beads.TypeAdvisory:
+		return b.Meta("rule") == ioscan.CanaryLeakRule || strings.HasPrefix(b.Title, canaryLeakBeadTitlePrefix) ||
+			b.Meta(ioscanClassifierMetadataKey) != "" || strings.HasPrefix(b.Title, ioscanClassifierBeadTitlePrefix) ||
+			b.Meta(sandboxBrokerRejectionMetadataKey) != "" || b.Title == sandboxBrokerRejectedBeadTitle
+	case beads.TypeDecision:
+		return b.Meta(priorArtRefusalMetadataKey) != ""
 	}
-	return b.Meta("rule") == ioscan.CanaryLeakRule || strings.HasPrefix(b.Title, canaryLeakBeadTitlePrefix)
+	return false
 }
 
 func (a kickOutcomeSource) Recent(agent string, n int) (any, any) {
@@ -252,3 +266,13 @@ func (a kickOutcomeSource) Recent(agent string, n int) (any, any) {
 	}
 	return kicks[0].View, kicks
 }
+
+// Markers of the beads the hive files under an agent's actor, shared by their
+// writers and isHiveFiledBead.
+const (
+	ioscanClassifierMetadataKey       = "ioscan_classifier"
+	ioscanClassifierBeadTitlePrefix   = "Semantic prompt injection classifier "
+	sandboxBrokerRejectionMetadataKey = "sandbox_broker_rejection"
+	sandboxBrokerRejectedBeadTitle    = "Sandbox push broker rejected changes"
+	priorArtRefusalMetadataKey        = "prior_art"
+)
