@@ -3,6 +3,7 @@ package github
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -57,6 +58,38 @@ func TestSweepSettledRequestFiles(t *testing.T) {
 				t.Errorf("kept=%v, want %v (err=%v)", kept, tc.kept, err)
 			}
 		})
+	}
+}
+
+// Renaming a request aside keeps its old mtime; on Linux the rename bumps the
+// ctime, and the sweep must measure the TTL from that, so a request
+// quarantined at the 24h retry horizon is not removed on the next pass.
+func TestSweepSettledRequestFiles_RenamedAsideKept(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("settle time comes from ctime only on linux")
+	}
+	dir := t.TempDir()
+	p := filepath.Join(dir, "a-1.json")
+	if err := os.WriteFile(p, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-2 * SettledRequestTTL)
+	if err := os.Chtimes(p, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(p, p+".failed"); err != nil {
+		t.Fatal(err)
+	}
+
+	SweepSettledRequestFiles(nil, dir, SettledRequestTTL, time.Now())
+
+	if _, err := os.Stat(p + ".failed"); err != nil {
+		t.Fatalf("freshly quarantined request with old mtime was swept: %v", err)
+	}
+	// Once a full TTL has passed since the rename, it goes.
+	SweepSettledRequestFiles(nil, dir, SettledRequestTTL, time.Now().Add(SettledRequestTTL+time.Minute))
+	if _, err := os.Stat(p + ".failed"); !os.IsNotExist(err) {
+		t.Fatalf("quarantined request kept past TTL: %v", err)
 	}
 }
 

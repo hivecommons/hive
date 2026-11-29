@@ -62,6 +62,11 @@ var settledRequestSuffixes = []string{".result.json", ".failed", ".rejected", ".
 
 // SweepSettledRequestFiles removes settled files in dir older than ttl.
 //
+// Age is measured from when the file was settled (settledAt), not from the
+// agent's original write: a request renamed aside keeps its old mtime, and a
+// request quarantined at the 24h retry horizon must still stay inspectable
+// (and renamable back to ".json" for a retry) for a full ttl.
+//
 // Every queue is 0775|setgid|sticky (requestDirMode), so the agent that
 // dropped a request can never unlink the hive-owned answer, and nothing
 // else would: without this sweep settled files pile up for as long as the
@@ -79,7 +84,7 @@ func SweepSettledRequestFiles(logger *slog.Logger, dir string, ttl time.Duration
 			continue
 		}
 		info, err := e.Info()
-		if err != nil || now.Sub(info.ModTime()) < ttl {
+		if err != nil || now.Sub(settledAt(info)) < ttl {
 			continue
 		}
 		path := filepath.Join(dir, name)
