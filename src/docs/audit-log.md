@@ -36,6 +36,23 @@ Pending accounting is in memory; after a restart or client credential rebuild
 the existing 72-hour terminal settle scan replays recent observations.
 This does not extend that historical
 recovery window or make the accounting queue an ownership authority.
+The replay still runs every sink for every replayed PR, exactly as before;
+only its GitHub reads are saved. The worker records what each PR's
+enrichment read (the merger and the reviews) in
+`/data/pr-terminal-enrichment.json`, keyed by repository and PR, with the
+terminal state, its time, the PR's `updated_at` and a fingerprint of the rest
+of the listing. When a read would go to GitHub because the in-memory caches
+are cold, as they are after a restart, and the PR's listing still matches its
+entry, the entry answers instead. Within a running process the in-memory
+caches answer, as before. Only successful reads are recorded, so an unknown
+merger or a failed review listing is read again. A PR reopened and closed
+again, updated since (a review after the merge) or listed differently is read
+again too. The `historical PR enrichment batch` log line counts the answers
+as `from_record`. Entries older than the settle window are pruned, and an
+unchanged record is not rewritten. A missing, unreadable, oversized or
+other-version file means every replayed PR is read from GitHub, as before.
+The budget pause still covers the whole batch, because the sinks can make
+calls of their own.
 Timeline first sightings and corrected precious metadata still wait for atomic
 persistence. Identical replay does not increment counts or rewrite the file;
 dirty state after a failed save is retried. Atomic writers are serialized, but

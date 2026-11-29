@@ -562,6 +562,9 @@ func (b *boot) applyGitHubClientDashboardHooks(client *github.Client) {
 	client.SetPRReviewObservedHook(func(obs github.PRReviewObservation) {
 		recordObservedReview(b.dashSrv, obs)
 	})
+	// What historical enrichment read (mergers, reviews) lives on the PVC, so
+	// a restart's settle replay runs every sink without re-reading each PR.
+	client.SetPRTerminalEnrichmentStatePath(github.PRTerminalEnrichmentStatePath)
 	client.StartPRTerminalEnrichment(b.ctx)
 	client.SetPROpenedHook(func(agentName, repo string, number int, url string) {
 		b.dashSrv.LinearAgentPROpened(agentName, repo, number, url)
