@@ -49,6 +49,7 @@ type prReviewState struct {
 	latestHumanState   ReviewDecision
 	latestHumanBy      string
 	latestHumanAt      time.Time
+	latestHumanCommit  string
 	comments           int
 	reviewThreads      int
 	linkedIssues       []PRLinkedIssue
@@ -83,6 +84,7 @@ func (pc *protectionCollector) attach(ctx context.Context, pr *PullRequest, repo
 		f.LatestHumanReviewState = rs.latestHumanState
 		f.LatestHumanReviewBy = rs.latestHumanBy
 		f.LatestHumanReviewSubmittedAt = rs.latestHumanAt
+		f.LatestHumanReviewCommit = rs.latestHumanCommit
 		// Triage signals go on the PR itself, not under Protection: they
 		// are not branch-protection facts, and they are wanted even when
 		// GitHub returned no review decision at all (#8968).
@@ -273,7 +275,7 @@ const reviewDecisionQuery = `query($owner:String!,$name:String!,$cursor:String){
       nodes{
         number
         reviewDecision
-        latestOpinionatedReviews(first:50){nodes{state submittedAt authorAssociation author{__typename login}}}
+        latestOpinionatedReviews(first:50){nodes{state submittedAt authorAssociation author{__typename login} commit{oid}}}
       }
     }
   }
@@ -293,7 +295,7 @@ const reviewSignalsQuery = `query($owner:String!,$name:String!,$cursor:String){
       nodes{
         number
         reviewDecision
-        latestOpinionatedReviews(first:50){nodes{state submittedAt authorAssociation author{__typename login}}}
+        latestOpinionatedReviews(first:50){nodes{state submittedAt authorAssociation author{__typename login} commit{oid}}}
         comments(first:1){totalCount}
         reviewThreads(first:1){totalCount}
         closingIssuesReferences(first:20){nodes{number title state stateReason url repository{nameWithOwner}}}
@@ -423,6 +425,10 @@ type opinionatedReviewNode struct {
 		Typename string `json:"__typename"`
 		Login    string `json:"login"`
 	} `json:"author"`
+	// Commit is the head the review was submitted against.
+	Commit *struct {
+		Oid string `json:"oid"`
+	} `json:"commit"`
 }
 
 // applyOpinionatedReviews folds the per-reviewer positions into st: approval
@@ -450,6 +456,10 @@ func (c *Client) applyOpinionatedReviews(st *prReviewState, nodes []opinionatedR
 			st.latestHumanState = state
 			st.latestHumanBy = login
 			st.latestHumanAt = r.SubmittedAt
+			st.latestHumanCommit = ""
+			if r.Commit != nil {
+				st.latestHumanCommit = strings.TrimSpace(r.Commit.Oid)
+			}
 		}
 	}
 }
