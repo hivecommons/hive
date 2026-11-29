@@ -1432,7 +1432,7 @@ func runEvalCycle(
 				auditLog:   dashSrv.AuditLog,
 				recordLeakBead: func(leak ioscan.CanaryLeak) {
 					if store, ok := beadStores[leak.Agent]; ok && store != nil {
-						if b, berr := store.Create("Canary token leaked via "+leak.Source, beads.TypeAdvisory, beads.PriorityCritical, leak.Agent, ""); berr == nil {
+						if b, berr := store.Create(canaryLeakBeadTitlePrefix+leak.Source, beads.TypeAdvisory, beads.PriorityCritical, leak.Agent, ""); berr == nil {
 							_ = store.SetMetadata(b.ID, "rule", ioscan.CanaryLeakRule)
 							_ = store.SetMetadata(b.ID, "source", leak.Source)
 						}
