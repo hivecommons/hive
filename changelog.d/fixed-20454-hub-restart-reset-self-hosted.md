@@ -1,0 +1,1 @@
+- The hub dashboard no longer offers the restart-counter **reset** link for a hive the hub did not provision (a heartbeat-registered spoke on a self-hosted hub), and the reset endpoint now explains that case instead of answering "hive not found" ([#20454](https://github.com/hivecommons/hive/issues/20454)).
