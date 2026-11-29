@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-29 (v6.68.7)
+
+### Fixed
+
+- A hive-authored pull request stalled at `stage/070-fixing` that nothing in the hive is moving is now on the owner's turn (reason `hive_pr_fix_stalled`, verb `DECIDE`). Such a PR wears `stage/stalled` while nothing moves its head: no failing required check (the stuck-PR reaper's), no check still running, no conflict, no claim or task lease, no agent busy on it, and no fix pending for the head in a dispatch state that was read. The usual cases are a head red only on non-required checks, and a head the hive's reviewer left findings on while `review.require_approval` or `review.fan_out` is off, where the review planner kicks a fix only for a head a maintainer answered. Where `auto_merge.required_checks` is not declared for the repo, the author agent is shown such a PR in every kick but may decline an advisory check, and the reason then says to declare the required checks. Before, the PR read "Agents are working it" on the Overview card and "the hive re-kicks it on its next cycle" in the Activity monitor, and the owner found it only on GitHub. The inbox, the card (Decide row), `prs_by_band` and the Activity monitor (Needs human, source `hive-fix-stalled`, Waiting on you) now say to request changes or reply `/hive decision <instruction>`, or to fix, merge or close it. Display only: the stage, the gates and the review plan are unchanged.
+
 ## 2026-11-29 (v6.68.6)
 
 ### Fixed
