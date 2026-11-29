@@ -24,9 +24,10 @@ import (
 //
 // Only gates that need nothing beyond the list payload are applied: hold,
 // exempt and hard-suppress labels, project.issue_filter, and reporter trust.
-// The GitHub-only enrichments (CI status, mergeability, review signals,
-// dependency links) are not available, so those fields stay at their
-// "unknown" zero values.
+// On Forgejo each listed pull request's CI status and mergeability are also
+// read (fillForgePRState, hivecommons/hive#20364); on GitLab and Gitea they,
+// like the GitHub-only enrichments (review signals, dependency links), stay
+// at their "unknown" zero values.
 //
 // A GitHub-only hive never reaches this file. A hive that mixes GitHub and
 // another forge (hivecommons/hive#19703) enumerates through the GitHub client
@@ -153,7 +154,7 @@ type forgeRepoEnumeration struct {
 	counts  github.RepoCounts
 }
 
-func enumerateForgeRepo(ctx context.Context, lister forgeLister, repo string, gate forgeIssueGate, now time.Time) (forgeRepoEnumeration, error) {
+func enumerateForgeRepo(ctx context.Context, lister forgeLister, repo string, gate forgeIssueGate, now time.Time, logger *slog.Logger) (forgeRepoEnumeration, error) {
 	var enum forgeRepoEnumeration
 	issues, err := lister.ListOpenIssues(ctx, repo)
 	if err != nil {
@@ -164,6 +165,8 @@ func enumerateForgeRepo(ctx context.Context, lister forgeLister, repo string, ga
 		return enum, fmt.Errorf("listing change requests for %s: %w", repo, err)
 	}
 	enum.counts = github.RepoCounts{Issues: len(issues), PRs: len(crs)}
+	// Only the Forgejo adapter serves the per-PR reads (forge.ReadAPI).
+	reader, _ := lister.(forge.ReadAPI)
 
 	for _, is := range issues {
 		switch gate.classifyIssue(is.Author, is.Labels) {
@@ -220,6 +223,14 @@ func enumerateForgeRepo(ctx context.Context, lister forgeLister, repo string, ga
 			BaseRef:     cr.TargetBranch,
 			ReviewClass: github.ClassifyReviewClass(cr.Title, cr.Labels),
 		}
+		if reader != nil {
+			if err := fillForgePRState(ctx, reader, &pr); err != nil {
+				// The PR stays at "CI unknown", which the merge
+				// classifier fails closed on (hivecommons/hive#20360).
+				logger.Warn("forge enumeration: could not read pull request CI or mergeability; leaving it unknown",
+					"repo", repo, "pr", cr.Number, "error", err)
+			}
+		}
 		if github.HasHoldLabelWith(cr.Labels, gate.holdExtra) {
 			enum.held = append(enum.held, github.HoldItem{
 				Number:      cr.Number,
@@ -242,6 +253,78 @@ func enumerateForgeRepo(ctx context.Context, lister forgeLister, repo string, ga
 		enum.prs = append(enum.prs, pr)
 	}
 	return enum, nil
+}
+
+// fillForgePRState sets pr's CIStatus, FailingChecks, CIRealCheckRuns and
+// Mergeable from the forge's own pull request and commit status reads
+// (hivecommons/hive#20364), so the merge classifier gives a Forgejo PR a real
+// verdict instead of "CI unknown". On a read failure, or when the head moved
+// between the list and the read, pr is left as it was: unknown, which the
+// classifier fails closed on.
+//
+// CIStatus follows the Forgejo sweep's rule (forgesweep.tryMerge): only a
+// combined "success" with at least one status is "success"; a "failure" or
+// "error" status makes it "failure" and names the failing contexts; anything
+// else ("pending", "warning", or no status at all) is "pending".
+//
+// Forgejo's mergeable is a bare bool that says only whether the branch merges
+// without conflicts; it says nothing about CI, which is why the classifier
+// also requires CIStatus "success" off GitHub. True is MergeableYes. False on
+// the open, non-draft PR the enumeration keeps is a conflict, as
+// forgeReadView reports it to `hive-gh pr view` (CONFLICTING); it is recorded
+// as GitHub's "dirty" so the classifier routes it to the conflict bucket. A
+// false while Forgejo is still running its own conflict check cannot be told
+// apart from a real conflict and is corrected on the next pass.
+func fillForgePRState(ctx context.Context, reader forge.ReadAPI, pr *github.PullRequest) error {
+	head := strings.TrimSpace(pr.HeadSHA)
+	if head == "" {
+		return fmt.Errorf("pull request %s#%d has no head sha", pr.Repo, pr.Number)
+	}
+	view, err := reader.PullView(ctx, pr.Repo, pr.Number)
+	if err != nil {
+		return err
+	}
+	if view.HeadSHA != "" && view.HeadSHA != head {
+		return fmt.Errorf("pull request %s#%d head moved from %s to %s during enumeration", pr.Repo, pr.Number, head, view.HeadSHA)
+	}
+	combined, statuses, err := reader.CommitStatuses(ctx, pr.Repo, head)
+	if err != nil {
+		return err
+	}
+
+	var failing []string
+	for _, s := range statuses {
+		if forgeStatusFailed(s.State) {
+			failing = append(failing, s.Context)
+		}
+	}
+	ciStatus := "pending"
+	switch {
+	case len(failing) > 0 || forgeStatusFailed(combined):
+		ciStatus = "failure"
+	case strings.EqualFold(combined, "success") && len(statuses) > 0:
+		ciStatus = "success"
+	}
+
+	pr.CIStatus = ciStatus
+	pr.FailingChecks = failing
+	pr.CIRealCheckRuns = len(statuses)
+	pr.CIRealCheckRunsKnown = true
+	if view.Mergeable {
+		pr.Mergeable, pr.MergeableState = github.MergeableYes, ""
+	} else {
+		pr.Mergeable, pr.MergeableState = github.MergeableNo, "dirty"
+	}
+	return nil
+}
+
+// forgeStatusFailed reports whether a Forgejo commit status state is red.
+func forgeStatusFailed(state string) bool {
+	switch strings.ToLower(state) {
+	case "failure", "error":
+		return true
+	}
+	return false
 }
 
 // enumerateForgeActionable is EnumerateActionable for a forge-only hive. A
@@ -282,7 +365,7 @@ func enumerateForgeRepos(ctx context.Context, cfg *config.Config, repos []string
 		lister, err := forgeListerForRepo(cfg, repo)
 		if err == nil {
 			var enum forgeRepoEnumeration
-			enum, err = enumerateForgeRepo(ctx, lister, repo, gate, now)
+			enum, err = enumerateForgeRepo(ctx, lister, repo, gate, now, logger)
 			if err == nil {
 				issues = append(issues, enum.issues...)
 				prs = append(prs, enum.prs...)

@@ -543,9 +543,10 @@ type mergeGates struct {
 	// sentinel alert do not keep its red CI or conflict from the fixer.
 	adopted bool
 	// offGitHub marks a PR on a repo that lives on a non-GitHub forge
-	// (GitLab, Gitea, Forgejo). The forge enumeration does not read CI or
-	// mergeability for such a PR, so an empty CIStatus means "never read",
-	// not "nothing to wait on" (hivecommons/hive#20360).
+	// (GitLab, Gitea, Forgejo). The forge enumeration reads CI and
+	// mergeability only on Forgejo (hivecommons/hive#20364), so an empty
+	// CIStatus means "never read", not "nothing to wait on"
+	// (hivecommons/hive#20360).
 	offGitHub bool
 }
 
@@ -739,6 +740,19 @@ func classifyMergeEligibility(pr github.PullRequest, held bool, fullRepo string,
 	// keeps its behaviour whatever its CIStatus.
 	if g.offGitHub && pr.CIStatus == "" {
 		return mergeBucketSkip, github.MergeVerdict{State: github.MergeVerdictUnknown, Reason: forgeCIUnreadReason}, ""
+	}
+	// A forge PR whose CI was read is eligible only when it is what the
+	// Forgejo sweep merges: a green combined status and no conflict
+	// (hivecommons/hive#20364). The GitHub rules above trust MergeableYes to
+	// mean the required checks passed, but Forgejo's mergeable says only that
+	// the branch has no conflicts, so a pending or optionally-red forge PR
+	// that GitHub's rules would let through stops here.
+	if g.offGitHub && (pr.CIStatus != "success" || pr.Mergeable != github.MergeableYes) {
+		reason := "CI " + pr.CIStatus
+		if pr.CIStatus == "failure" && len(pr.FailingChecks) > 0 {
+			reason = "CI failing: " + strings.Join(pr.FailingChecks, ", ")
+		}
+		return mergeBucketSkip, blockedOrOutstanding(reason + " — the forge sweep merges only on a green combined status"), ""
 	}
 
 	// Eligible. The reason names what GitHub still shows outstanding that
