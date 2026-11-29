@@ -97,8 +97,11 @@ func TestKickServerStopsWaitingForTheCollect(t *testing.T) {
 		Workspace: t.TempDir(),
 		Command:   []string{"sh", "-c", "exit 4"},
 		Token:     kickTestToken,
-		Wait:      300 * time.Millisecond,
-		Stderr:    &stderr,
+		// The push wait stays long so a slow runner cannot time it out
+		// first; only the collect wait is short.
+		Wait:        time.Minute,
+		Stderr:      &stderr,
+		collectWait: 300 * time.Millisecond,
 	}
 	codeCh := make(chan int, 1)
 	go func() { codeCh <- k.Serve(context.Background(), ln) }()
