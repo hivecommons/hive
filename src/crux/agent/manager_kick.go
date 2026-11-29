@@ -588,11 +588,21 @@ func (m *Manager) deliverStartupKick(agent *AgentProcess, prompt string, gen int
 // It names no GitHub tool: the suffix reaches every agent on these backends,
 // including the supervisor, whose policy forbids all GitHub use. An agent that
 // may use gh learns that from its policy (hivecommons/hive#20038).
+//
+// The failure sentence covers responses before the work is done, not the
+// final one: a model that read it literally never sent a reply without a tool
+// call, so its turn never ended and the governor's kicks went undeliverable
+// for hours (hivecommons/hive#20356). The closing sentence lets the pass end.
 const inferenceKickActionSuffix = "IMPORTANT — EXECUTE, DO NOT NARRATE: " +
 	"You have real tools (a shell and file edit). Perform the work NOW in " +
 	"this session. Do not describe steps for someone else, do not summarize " +
 	"a plan and stop. Begin immediately by running your first command. " +
-	"Every response that contains no tool execution is a failure."
+	"Until your pass is done, every response that contains no tool execution is a failure. " +
+	inferenceKickPassEndAllowance
+
+// inferenceKickPassEndAllowance is the last sentence of
+// inferenceKickActionSuffix: the one tool-free reply that ends the turn.
+const inferenceKickPassEndAllowance = "When your pass is done, reply with the summary and no tool call."
 
 // inferenceIdleBootstrapPrompt is the first message a fresh inference-backend
 // session receives when its launch carries no task. It used to be "Await
