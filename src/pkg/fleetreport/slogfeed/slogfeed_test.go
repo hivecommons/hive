@@ -745,6 +745,38 @@ func TestPostRestartKickHoldLogsWithoutFleetReport(t *testing.T) {
 	}
 }
 
+// A write that fails on a full or over-quota disk is logged by whichever call
+// site hit it. One episode must land under data_disk_pressure with one key,
+// not as an unclassified issue per call site (hivecommons/hive#20339).
+func TestDiskPressureErrorsReportAsDataDiskPressure(t *testing.T) {
+	logger, seen, out := newFeed(t)
+	logger.Warn("failed to mark bead synthesis skipped", "bead_id", "8b635c6a-b95", "agent", "scanner",
+		"error", "closing tmp beads: close /data/beads/scanner/beads.json.2300697510.tmp: disk quota exceeded")
+	logger.Warn("failed to save bead", "agent", "quality",
+		"error", errors.New("write /data/beads/quality/beads.json.1.tmp: Disk Quota Exceeded"))
+	logger.With("error", "open /data/x: no space left on device").Error("failed to persist state")
+	if n := strings.Count(out.String(), "\n"); n != 3 {
+		t.Fatalf("wrapped handler saw %d records, want 3: %s", n, out.String())
+	}
+	if len(*seen) != 3 {
+		t.Fatalf("observed = %+v, want three", *seen)
+	}
+	want := []string{"log-fed: disk quota exceeded", "log-fed: disk quota exceeded", "log-fed: no space left on device"}
+	for i, got := range *seen {
+		if got.class != fleetreport.ClassDataDiskPressure || got.key != want[i] {
+			t.Fatalf("observed[%d] = %+v, want class %q key %q", i, got, fleetreport.ClassDataDiskPressure, want[i])
+		}
+	}
+	if !strings.Contains((*seen)[0].diagnostics, "disk quota exceeded") {
+		t.Fatalf("diagnostics lost the error: %q", (*seen)[0].diagnostics)
+	}
+	// Other write failures at the same call site stay unclassified.
+	logger.Warn("failed to mark bead synthesis skipped", "error", "permission denied")
+	if len(*seen) != 4 || (*seen)[3].class != fleetreport.ClassUnclassifiedRepeated {
+		t.Fatalf("non-disk errors must stay unclassified: %+v", *seen)
+	}
+}
+
 func TestMergeCIRefusalLogsWithoutFleetReport(t *testing.T) {
 	now := time.Date(2026, 10, 26, 14, 30, 19, 0, time.UTC)
 	tr := fleetreport.NewRuntimeTracker(func() time.Time { return now })
