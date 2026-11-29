@@ -101,6 +101,13 @@ func decidePROwnershipGated(pr github.PullRequest, verdict *github.MergeVerdict,
 	if refused, ok := prRefusedReviewOwnership(pr, cfg, env); ok {
 		return refused
 	}
+	// Another bot's PR the stage pass parked at 085 for this head because
+	// only non-required checks failed: the park's own decision, naming the
+	// check, ahead of the generic parking label
+	// (ownership_bot_optional_red.go). Another 085 reason never reads as it.
+	if red, ok := botPROptionalRedOwnership(pr, env); ok {
+		return red
+	}
 	if gated, ok := prGateLabelOwnership(pr, cfg, env); ok {
 		return gated
 	}

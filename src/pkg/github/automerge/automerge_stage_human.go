@@ -670,7 +670,7 @@ func (c *Engine) humanEvidence(ctx context.Context, tracker *StageTracker, key s
 	}
 	e.Sentinel = hasLabelFold(obs.Labels, sentinel)
 	summary, known := c.headChecks(ctx, tracker, key, obs, now)
-	e.Checks = stagelabels.CheckSummary{Total: summary.Total, Green: summary.Green, Pending: summary.Pending, Red: summary.Red, Missing: summary.MissingRequired, Known: known}
+	e.Checks = stagelabels.CheckSummary{Total: summary.Total, Green: summary.Green, Pending: summary.Pending, Red: summary.Red, Failed: summary.Failed, Missing: summary.MissingRequired, Known: known}
 	e.ForkGuard = humanForkGuard(obs, summary.Red, known)
 	if c.hiveSupersedingPR(obs) {
 		e.HiveSuperseder = true
@@ -1142,14 +1142,16 @@ func (c *Engine) postHumanEntry(ctx context.Context, store *stagelabels.Store, k
 		return 0, nil
 	}
 	_, fixerExhausted := stagelabels.ParseFixerExhausted(obs.Reason)
-	if obs.Reason == autoMergeReasonHumanMergeRequired || fixerExhausted || obs.Reason == stagelabels.LaneReasonBotAuthorFinding {
+	_, botOptionalRed := stagelabels.ParseBotAuthorOptionalRed(obs.Reason)
+	if obs.Reason == autoMergeReasonHumanMergeRequired || fixerExhausted || obs.Reason == stagelabels.LaneReasonBotAuthorFinding || botOptionalRed {
 		// The "waiting for a person" note on a breaking-titled or
 		// owner-flagged PR is an unsolicited write (hivecommons/hive#15442):
 		// it goes through the write-back gate like every other hive
 		// comment, and a refusal leaves the record unmarked so the next
 		// pass asks again. The fixer-exhausted note on the hive's own PR
-		// takes the same gate (hivecommons/hive#15744), and so does the
-		// note on another bot's PR.
+		// takes the same gate (hivecommons/hive#15744), and so do the
+		// notes on another bot's PR (a review finding, or a red check the
+		// base does not require).
 		item := writebackItemForObservation(obs)
 		item.HiveAuthored = fixerExhausted
 		if d := c.writebackAllowed(obs.Display, item, writeback.KindNeedsDecisionComment, body); !d.Allowed {

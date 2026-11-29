@@ -383,6 +383,17 @@ type PRPassFacts struct {
 	// 085 with stagelabels.LaneReasonBotAuthorFinding instead of returning
 	// to an author that cannot act on a review.
 	BotAuthorFinding string
+	// BotAuthorOptionalRed is the 085 reason
+	// (stagelabels.BotAuthorOptionalRedReason) when another bot opened the
+	// PR, a lane handed it to a person because only a person merges it, and
+	// the only red checks on its head failed and are ones the base branch
+	// does not require; or the prior reason, kept while those checks re-run
+	// on the same head. The person has to merge it, the merge-request relay
+	// refuses a PR with any failed check, and the hive does not fix a bot's
+	// branch, so a person decides instead of the PR waiting on a fixing
+	// stage nobody works. It applies only where BotAuthorOptionalRedApplies
+	// holds for the route's evidence. "" otherwise.
+	BotAuthorOptionalRed string
 	// FixerExhausted is the attempt count when the review fix dispatcher
 	// refuses another fix for this hive-authored PR because the
 	// re-engagement cap is spent: the PR reads 085 with

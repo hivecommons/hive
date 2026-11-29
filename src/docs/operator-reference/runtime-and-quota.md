@@ -653,14 +653,21 @@ v5 and v6 spokes) tracking one repo all stay on webhook mode.
   until `ci-failing.json` catches up, so nothing is lost if the kick is
   gated. A **contributor** PR nudges the automerge lanes for a targeted pass
   over that PR now (the contributor lane / `stage/072` path), with or
-  without the ForgeState cache. Guards, in this order: `governor.ci_failure_webhook_kick`
+  without the ForgeState cache. A PR **another bot** opened (a dependency
+  bot such as Renovate, Dependabot or mergeraptor, or a login
+  `review.bot_authors` names exactly; its `*[bot]` pattern is left out, so
+  a contributor agent posting as an App stays a contributor) gets the same
+  targeted pass, with reaction route `bot` and outcome and activity wording
+  `bot-authored: re-swept, no contributor fix`: no contributor can push to
+  that bot's branch and the hive does not fix it. Guards, in this order: `governor.ci_failure_webhook_kick`
   (default `true`; `false` records signals only), the repo pause
   (`project.paused_repos`), the agent's config/runtime pause (the fleet
   breaker pauses every agent), governor kick eligibility, and one
   webhook-triggered kick or nudge per PR head per
   `governor.ci_failure_kick_cooldown_s` (default `600`). The activity log
   records `ci_failure_kick` — "CI failed on #N (check) — kicked agent X" /
-  "nudged contributor lane". **Agents never watch or poll CI themselves**:
+  "nudged contributor lane" / "bot-authored: re-swept, no contributor fix".
+  **Agents never watch or poll CI themselves**:
   detection is out-of-band via this webhook path, or the sweep as fallback.
 - **Upstream releases kick subscribed agents.** `governor.release_feeds`
   lists, per agent, GitHub release/tag, PyPI or generic index feeds. The
