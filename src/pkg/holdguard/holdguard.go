@@ -516,6 +516,23 @@ type GateLift struct {
 	ActorIsHive bool
 	// ActorIsBot reports that a bot or GitHub App removed the label.
 	ActorIsBot bool
+	// DashboardActor is the person a hive-App-authored dashboard hold note
+	// names for this removal, when the hive removed the label for a release
+	// from the Hive dashboard (#20450). Empty otherwise.
+	DashboardActor string
+}
+
+// WithTrustedDashboardActor reads a hive lift as the human lift it was when
+// the hive removed the gate label for a person who released the hold from
+// the Hive dashboard and trusted reports that person a trusted merger now
+// (#20450). Every other lift is returned unchanged, so a hive or bot lift
+// without such a record still fails closed.
+func (l GateLift) WithTrustedDashboardActor(trusted func(string) bool) GateLift {
+	if !l.ActorIsHive || strings.TrimSpace(l.DashboardActor) == "" || trusted == nil || !trusted(l.DashboardActor) {
+		return l
+	}
+	l.ActorIsHive, l.ActorIsBot = false, false
+	return l
 }
 
 // LiftCoversCurrentHead reports whether the gate lift reviewed the PR's
