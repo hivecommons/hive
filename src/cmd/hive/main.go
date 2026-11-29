@@ -3365,6 +3365,8 @@ func (b *boot) bootKnowledgeWith(deps bootKnowledgeDeps) {
 	// registers stores below.
 	b.installCLIMemoryDrainer()
 	b.startCLIMemoryDrainRequests()
+	// hive-status: read-only agent health for the supervisor (#20372).
+	b.startAgentStatusRequests()
 
 	// Generated repository code maps (#11106); opt-in, connects its vault
 	// before stores are registered with the primer below.
