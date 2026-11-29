@@ -57,6 +57,12 @@ handed to a `FileStore`, which indexes markdown files under it
 fails with `subpath "<x>" not found after clone` — check the path relative
 to the *repository root*, not the branch's top-level display in GitHub's UI.
 
+After cloning, and on each later sync while the clone is still shallow, the
+source fetches its full history (`git fetch --unshallow`) so freshness can be
+scored from each file's last commit (see `knowledge-confidence.md`). A failed
+history fetch is logged, retried after an hour, and leaves freshness unknown;
+it does not fail the connect or the sync.
+
 ### Layer semantics
 
 `layer` places the source's facts in the same 4-layer precedence used
