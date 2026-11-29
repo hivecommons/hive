@@ -576,6 +576,7 @@ project.repo_policies[].label_driven_approval_labels[] # TODO #11854
 project.repo_policies[].label_driven_supersede_park_actors[] # TODO #11854
 project.repo_policies[].repo # TODO #11854
 project.repo_policies[].reporter_trust_hold # TODO #11854
+project.repo_policies[].review_event # TODO #20137 (request-changes reviews; Settings control pending)
 project.repo_policies[].self_authorization_hold # TODO #11854
 project.repos[] # TODO #11854
 providers.status.enabled # TODO #11854

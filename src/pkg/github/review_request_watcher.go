@@ -503,8 +503,23 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 	// reviews everyone's work but adjudicates only its own: an APPROVE or
 	// REQUEST_CHANGES aimed at a PR this hive did not open becomes a COMMENT
 	// here, whatever the reviewer asked for. See review_contributor_guard.go.
+	//
+	// A repo that set review_event: request_changes (hivecommons/hive#20137)
+	// gets a blocking verdict on the PR's current head as REQUEST_CHANGES,
+	// pinned to that head, on any author's PR: the relay chose it from the
+	// validated report, so the guard is lifted for it alone. APPROVE is never
+	// chosen here and stays guarded. See review_request_changes.go.
+	requestChangesCommit := ""
+	if !recordOnly && !req.Revise {
+		if commit := c.requestChangesCommit(ctx, req, apiEvent); commit != "" {
+			apiEvent, state, _ = reviewEventToAPI("request_changes")
+			requestChangesCommit = commit
+		}
+	}
 	commentOnlyNote := ""
-	apiEvent, state, commentOnlyNote = c.enforceCommentOnlyForContributorPR(ctx, req, apiEvent, state)
+	if requestChangesCommit == "" {
+		apiEvent, state, commentOnlyNote = c.enforceCommentOnlyForContributorPR(ctx, req, apiEvent, state)
+	}
 	if commentOnlyNote != "" {
 		// COMMENT is the one review event GitHub refuses with an empty body,
 		// and a downgraded APPROVE may have had none.
@@ -540,7 +555,9 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 						slog.String("repo", req.Repo), slog.Int("number", req.Number), slog.String("error", ferr.Error()))
 				}
 			}
-			c.recordReviewEvidence(ctx, req, c.recordReviewVerdict(ctx, req, ""), nil, nowFn())
+			verdicts := c.recordReviewVerdict(ctx, req, "")
+			c.recordReviewEvidence(ctx, req, verdicts, nil, nowFn())
+			c.dismissOwnStaleChangeRequests(ctx, req, verdicts)
 			if err := c.fileOutOfScopeReviewBacklog(ctx, req, nowFn().UTC()); err != nil {
 				c.logger.Warn("review-request watcher: could not file out-of-scope backlog",
 					slog.String("repo", req.Repo), slog.Int("number", req.Number),
@@ -569,7 +586,9 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 					slog.String("repo", req.Repo), slog.Int("number", req.Number), slog.String("error", ferr.Error()))
 			}
 		}
-		c.recordReviewEvidence(ctx, req, c.recordReviewVerdict(ctx, req, ""), nil, nowFn())
+		verdicts := c.recordReviewVerdict(ctx, req, "")
+		c.recordReviewEvidence(ctx, req, verdicts, nil, nowFn())
+		c.dismissOwnStaleChangeRequests(ctx, req, verdicts)
 		if err := c.fileOutOfScopeReviewBacklog(ctx, req, nowFn().UTC()); err != nil {
 			c.logger.Warn("review-request watcher: could not file out-of-scope backlog",
 				slog.String("repo", req.Repo), slog.Int("number", req.Number),
@@ -620,6 +639,11 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 	}
 	body := buildBody(bodyText)
 	reviewReq := &gh.PullRequestReviewRequest{Event: gh.Ptr(apiEvent)}
+	if requestChangesCommit != "" {
+		// Pin the change request to the head the verdict judged, not
+		// whatever is current when GitHub receives it.
+		reviewReq.CommitID = gh.Ptr(requestChangesCommit)
+	}
 	if strings.TrimSpace(body) != "" {
 		reviewReq.Body = gh.Ptr(body)
 	}
@@ -797,7 +821,9 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 	// artifacts are recorded together so a verdict can never be attributed to a
 	// review that never actually landed. The evidence bundle for the head
 	// records the same two things (review_evidence.go).
-	c.recordReviewEvidence(ctx, req, c.recordReviewVerdict(ctx, req, ""), created, nowFn())
+	verdicts := c.recordReviewVerdict(ctx, req, "")
+	c.recordReviewEvidence(ctx, req, verdicts, created, nowFn())
+	c.dismissOwnStaleChangeRequests(ctx, req, verdicts)
 	if err := c.fileReviewBacklog(ctx, req, nowFn().UTC(), created); err != nil {
 		c.logger.Warn("review-request watcher: could not file out-of-scope backlog",
 			slog.String("repo", req.Repo), slog.Int("number", req.Number),

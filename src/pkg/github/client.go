@@ -332,6 +332,10 @@ type Client struct {
 	// Features-tab edit gates the next relay request without a rebuild. nil
 	// or empty means the gate is off.
 	reviewRequireLabelsFn func() []string
+	// reviewRequestChangesFn reports whether a repo set
+	// project.repo_policies[].review_event: request_changes
+	// (hivecommons/hive#20137), read live. nil reads as comment everywhere.
+	reviewRequestChangesFn func(repo string) bool
 	// prAuthz gates PR-open requests from the request-file watcher against the
 	// per-agent ACMM write-policy + forge-resistance. nil fails closed. Set by
 	// StartPRRequestWatcher.

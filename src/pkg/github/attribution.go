@@ -152,6 +152,11 @@ const (
 	// AuditActionSentinelBlockedApproval records an approval/LGTM path refused
 	// because the configured sentinel alert label is present.
 	AuditActionSentinelBlockedApproval = "sentinel-blocked-approval"
+	// AuditActionPRReviewDismissed records the review relay dismissing the
+	// App's own standing CHANGES_REQUESTED review on a repo that set
+	// review_event: request_changes (hivecommons/hive#20137), because a later
+	// verdict on a newer head cleared it. Detail carries review_id= and head=.
+	AuditActionPRReviewDismissed = "pr_review_dismissed"
 	// AuditActionReviewLabelGateRefused records a hive-review relay request
 	// refused because the PR carries none of review.require_labels.
 	AuditActionReviewLabelGateRefused = "review_label_gate_refused"

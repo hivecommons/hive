@@ -1,0 +1,234 @@
+package github
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"strconv"
+	"strings"
+
+	gh "github.com/google/go-github/v72/github"
+	"github.com/hivecommons/hive/pkg/review"
+)
+
+// Blocking reviews on an opted-in repo (hivecommons/hive#20137).
+//
+// By default the review swarm's reviews all reach GitHub as COMMENT: the
+// reviewer calls `hive-review --comment` and the verdict travels as the
+// report. A repo that sets project.repo_policies[].review_event:
+// request_changes asks the relay to make a blocking verdict look like one, so
+// the PR header and merge box say "Changes requested" and a ruleset that
+// requires reviews holds the merge.
+//
+// The relay chooses the event from the validated report, never from the
+// agent's flag, and pins the review to the head it judged (commit_id). It
+// never chooses APPROVE. Because GitHub does not dismiss a change request on
+// push, the relay also clears its own: a later verdict on a newer head that
+// does not block dismisses the App's standing CHANGES_REQUESTED reviews on
+// older heads. The merge lanes clear it when a trusted person approves the
+// current head (automerge_sweep_trusted.go).
+
+// SetReviewRequestChanges wires project.repo_policies[].review_event into
+// the review relay. fn reports whether a repo set request_changes; it is read
+// per request so a config reload applies to the next review.
+func (c *Client) SetReviewRequestChanges(fn func(repo string) bool) {
+	if c == nil {
+		return
+	}
+	c.reviewRequestChangesFn = fn
+}
+
+func (c *Client) reviewRequestChangesOn(repo string) bool {
+	return c != nil && c.reviewRequestChangesFn != nil && c.reviewRequestChangesFn(strings.TrimSpace(repo))
+}
+
+// isBlockingVerdict reports whether v asks the author for changes.
+func isBlockingVerdict(v review.Verdict) bool {
+	return v == review.VerdictChangesRequested || v == review.VerdictReject
+}
+
+// reportsHead returns the one head every report names, or "" when a report
+// names none or two reports disagree. An escalation or a dismissal is only
+// ever made for a head the reports agree on.
+func reportsHead(reports []review.PerspectiveReport) string {
+	head := ""
+	for _, r := range reports {
+		h := strings.ToLower(strings.TrimSpace(r.HeadSHA))
+		if h == "" {
+			return ""
+		}
+		if head == "" {
+			head = h
+			continue
+		}
+		if !sameCommit(head, h) {
+			return ""
+		}
+	}
+	return head
+}
+
+// sameCommit compares two commit ids, either of which may be abbreviated
+// (at least 7 hex characters), as reviewers sometimes write them.
+func sameCommit(a, b string) bool {
+	a, b = strings.ToLower(strings.TrimSpace(a)), strings.ToLower(strings.TrimSpace(b))
+	if len(a) < 7 || len(b) < 7 {
+		return false
+	}
+	if len(a) > len(b) {
+		a, b = b, a
+	}
+	return strings.HasPrefix(b, a)
+}
+
+// blockingVerdictHead returns the head a blocking verdict judged: at least
+// one report is changes_requested or reject, none asks for a maintainer
+// decision, and the reports agree on head_sha. "" means the review stays a
+// COMMENT.
+func blockingVerdictHead(reports []review.PerspectiveReport, body string) string {
+	if len(reports) == 0 {
+		return ""
+	}
+	if decision, _ := reviewDecisionRequestFromBody(body); decision {
+		return ""
+	}
+	blocking := false
+	for _, r := range reports {
+		if r.DecisionRequested {
+			return ""
+		}
+		if isBlockingVerdict(r.Verdict) {
+			blocking = true
+		}
+	}
+	if !blocking {
+		return ""
+	}
+	return reportsHead(reports)
+}
+
+// clearingVerdictHead returns the head a verdict that clears a standing
+// change request judged: every report is approve or requires_human (a
+// decision request included), and they agree on head_sha. "" clears nothing:
+// a blocking or incomplete verdict never dismisses anything.
+func clearingVerdictHead(reports []review.PerspectiveReport) string {
+	if len(reports) == 0 {
+		return ""
+	}
+	for _, r := range reports {
+		if r.Verdict != review.VerdictApprove && r.Verdict != review.VerdictRequiresHuman {
+			return ""
+		}
+	}
+	return reportsHead(reports)
+}
+
+// requestChangesCommit decides whether a PR-level review request is posted
+// as REQUEST_CHANGES on an opted-in repo. It returns the PR's current head
+// (the review's commit_id) when the request's validated report is a blocking
+// verdict on that head, or "" to leave the event as it is. A verdict on a
+// stale head stays a COMMENT: blocking the new head on findings about an old
+// one is the next review's call. A failed PR read stays a COMMENT too.
+func (c *Client) requestChangesCommit(ctx context.Context, req ReviewRequest, apiEvent string) string {
+	if apiEvent != "COMMENT" && apiEvent != "REQUEST_CHANGES" {
+		return ""
+	}
+	if !c.reviewRequestChangesOn(req.Repo) || c.client == nil || strings.TrimSpace(req.Report) == "" {
+		return ""
+	}
+	reports, err := review.ValidateReportsFor([]byte(strings.TrimSpace(req.Report)), c.perspectives)
+	if err != nil {
+		return ""
+	}
+	head := blockingVerdictHead(reports, req.Body)
+	if head == "" {
+		return ""
+	}
+	owner, repoName := c.splitRepo(req.Repo)
+	pr, _, err := c.client.PullRequests.Get(WithRESTCaller(ctx, "hive:review_request_changes"), owner, repoName, req.Number)
+	if err != nil {
+		c.logger.Warn("review-request watcher: could not read PR head for a request-changes review; posting a COMMENT",
+			slog.String("repo", req.Repo), slog.Int("number", req.Number), slog.String("error", err.Error()))
+		return ""
+	}
+	current := strings.TrimSpace(pr.GetHead().GetSHA())
+	if current == "" || !sameCommit(head, current) {
+		return ""
+	}
+	return current
+}
+
+// dismissOwnStaleChangeRequests clears the App's standing CHANGES_REQUESTED
+// reviews on an opted-in repo once a verdict on the PR's current head does
+// not block. Only reviews on another (older) head are dismissed: on the same
+// head, another perspective's change request still stands. Every failure is
+// logged and swallowed: the verdict is already recorded, and a dismissal the
+// relay could not make is retried by the next clearing verdict.
+func (c *Client) dismissOwnStaleChangeRequests(ctx context.Context, req ReviewRequest, reports []review.PerspectiveReport) {
+	if !c.reviewRequestChangesOn(req.Repo) || c.client == nil {
+		return
+	}
+	head := clearingVerdictHead(reports)
+	login := strings.TrimSpace(c.appBotLogin)
+	if head == "" || login == "" {
+		return
+	}
+	owner, repoName := c.splitRepo(req.Repo)
+	rctx := WithRESTCaller(ctx, "hive:review_request_changes")
+	var stale []*gh.PullRequestReview
+	opts := &gh.ListOptions{PerPage: 100}
+	for {
+		reviews, resp, err := c.client.PullRequests.ListReviews(rctx, owner, repoName, req.Number, opts)
+		if err != nil {
+			c.logger.Warn("review-request watcher: could not list reviews to clear the hive's change request",
+				slog.String("repo", req.Repo), slog.Int("number", req.Number), slog.String("error", err.Error()))
+			return
+		}
+		for _, r := range reviews {
+			if !strings.EqualFold(SafeGetLogin(r.GetUser()), login) || !strings.EqualFold(r.GetState(), "CHANGES_REQUESTED") {
+				continue
+			}
+			if sameCommit(r.GetCommitID(), head) {
+				continue
+			}
+			stale = append(stale, r)
+		}
+		if resp == nil || resp.NextPage == 0 {
+			break
+		}
+		opts.Page = resp.NextPage
+	}
+	if len(stale) == 0 {
+		return
+	}
+	// The verdict must be for the head the PR is on now: a late verdict for
+	// an older head must not clear a change request made on a newer one.
+	pr, _, err := c.client.PullRequests.Get(rctx, owner, repoName, req.Number)
+	if err != nil {
+		c.logger.Warn("review-request watcher: could not read PR head to clear the hive's change request",
+			slog.String("repo", req.Repo), slog.Int("number", req.Number), slog.String("error", err.Error()))
+		return
+	}
+	current := strings.TrimSpace(pr.GetHead().GetSHA())
+	if current == "" || !sameCommit(head, current) {
+		return
+	}
+	verdict := string(reports[0].Verdict)
+	for _, r := range stale {
+		msg := fmt.Sprintf("Cleared by the hive: the review swarm's verdict for head %s is %s, so this change request on %s no longer applies.",
+			shortSHA(current), verdict, shortSHA(r.GetCommitID()))
+		if _, _, err := c.client.PullRequests.DismissReview(rctx, owner, repoName, req.Number, r.GetID(),
+			&gh.PullRequestReviewDismissalRequest{Message: gh.Ptr(msg)}); err != nil {
+			c.logger.Warn("review-request watcher: could not dismiss the hive's stale change request",
+				slog.String("repo", req.Repo), slog.Int("number", req.Number),
+				slog.Int64("review_id", r.GetID()), slog.String("error", err.Error()))
+			continue
+		}
+		c.recordWriteAudit(AuditActionPRReviewDismissed, c.attributionMeta(req.Agent),
+			WriteTarget{Repo: req.Repo, Number: req.Number},
+			"review_id", strconv.FormatInt(r.GetID(), 10), "head", current)
+		c.logger.Info("review-request watcher: dismissed the hive's stale change request",
+			slog.String("repo", req.Repo), slog.Int("number", req.Number),
+			slog.Int64("review_id", r.GetID()), slog.String("head", current))
+	}
+}

@@ -913,6 +913,7 @@ func runAutoMergeSweepIfDue(ctx context.Context, ghClient *github.Client, cfg *c
 		opts.DecisionGate = func(repo string) automerge.DecisionGatePolicy { return decisionGateFor(cfg, repo) }
 		opts.HumanMergeRule = func() prstage.HumanMergeRule { return humanMergeRuleFor(cfg) }
 		opts.RequireCurrentBase = func(repo string) bool { return cfg.AutoMerge.RequireCurrentBaseFor(repo) }
+		opts.ReviewRequestChanges = func(repo string) bool { return cfg.RepoRequestsChanges(repo) }
 		opts.RequireCurrentBaseStrict = func(repo string) bool { return cfg.AutoMerge.RequireCurrentBaseStrictFor(repo) }
 		opts.MergeForwardTrustedHuman = func(repo string) bool { return cfg.AutoMerge.MergeForwardTrustedHumanFor(repo) }
 		opts.MergeTrain = func() automerge.MergeTrainPolicy {
@@ -2099,6 +2100,10 @@ func installReviewRelaySettings(client *github.Client, cfg *config.Config, logge
 	// review.require_labels (PR approval allow-list): the relay's half of the
 	// gate, read live so a Features-tab edit applies to the next request.
 	client.SetReviewRequireLabels(func() []string { return cfg.Review.RequireLabels })
+	// project.repo_policies[].review_event (hivecommons/hive#20137): post a
+	// blocking verdict as REQUEST_CHANGES on the repos that opted in. Read
+	// live so a config reload applies to the next request.
+	client.SetReviewRequestChanges(func(repo string) bool { return cfg.RepoRequestsChanges(repo) })
 }
 
 // installReviewVerdictSettings installs what the verdict writer judges a
