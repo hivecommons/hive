@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-29 (v6.67.9)
+
+### Fixed
+
+- The contributor queue no longer calls a merged pull request open. An issue withheld on a claim whose pull request has merged (a merged fix the claim scan found, or a contributor's verified `no_work_needed` verdict citing a merged PR) used to be reported as `open_pr_claim` (for a settled claim, until it became `merged_claim_stale` after seven days; for an external author's merged claim, for as long as it was held), "Existing pull request #N", and on the Operations card as "An open PR #N already covers it; follow the PR", although there was nothing open to follow. It now has its own reason, `merged_pr_claim`: the Withheld row reads "Fixed by merged PR #N 1 day ago; waiting for the issue to be closed", adds for a settled claim that a maintainer is asked after 7 days, the Held back tag is "Merged PR covers it", the card says "PR #N merged and is recorded as fixing it; the issue waits to be closed", and the skip log says "merged PR claim, waiting for the issue to be closed". Nothing about admission changes: every issue withheld before is withheld for exactly as long, it stays in the same card band, and after 7 days a settled claim still becomes `merged_claim_stale` and asks a maintainer to close it or say what remains.
+
 ## 2026-11-28 (v6.67.8)
 
 ### Fixed
