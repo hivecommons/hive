@@ -590,6 +590,17 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 		c.denyIssueRequest(path, req, err.Error(), nowFn)
 		return
 	}
+	// A comment that may park the item (--blocked-on-pr, or a not-agent-work
+	// verdict) also adds a label, strips `help wanted` and parks the stage,
+	// so it needs the label tier too: a comment-only grant (`converse`)
+	// must not reach label writes through the comment branch
+	// (hivecommons/hive#20351).
+	if kind == "comment" && c.commentRequestMayPark(req) {
+		if err := authz(req.Agent, fileUID, "label"); err != nil {
+			c.denyIssueRequest(path, req, "comment refused: --blocked-on-pr or a not-agent-work verdict also labels and parks the item, which needs label permission: "+err.Error(), nowFn)
+			return
+		}
+	}
 	// Lane write allowlist (#9587), keyed on the now-authorized agent name.
 	if reason, refused := c.refuseWrite(req.Agent, issueRequestWriteOp(kind), req.Repo, req.Number); refused {
 		c.denyIssueRequest(path, req, reason, nowFn)
@@ -1433,6 +1444,23 @@ func removeDecisionParkLabels(labels []string, configured string) []string {
 
 // issueRequestWriteOp maps a validated issue-request kind to its write-surface
 // operation name (#9587).
+// commentRequestMayPark reports whether a comment request can take the
+// comment branch's park path: a --blocked-on-pr target, or a not-agent-work
+// verdict in the structured field or the body (raw or as relayed). It is
+// decided on the request alone, before any GitHub call, so it is
+// conservative: a verdict on a PR, or a blocked-on target that turns out
+// settled, still counts.
+func (c *Client) commentRequestMayPark(req IssueRequest) bool {
+	if req.BlockedOnPR > 0 {
+		return true
+	}
+	if _, ok := notAgentWorkVerdictFor(req, req.Body); ok {
+		return true
+	}
+	_, ok := ParseNotAgentWorkMarker(c.relayBody(req.Agent, req.Body))
+	return ok
+}
+
 func issueRequestWriteOp(kind string) string {
 	switch kind {
 	case "comment":
