@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-29 (v6.68.0)
+
+### Added
+
+- A dependency bot's PR whose head GitHub's merge queue rejected for being behind its base is no longer left waiting for a person. The hive holds such a head as `behind`, never queues it again and never updates a bot's branch itself, but Renovate does not rebase a branch that is merely behind by default, so the PR sat until someone ticked its rebase box (asking the bot was left out of hivecommons/hive#20312). The dependency-bot sweep now asks the bot once per head, as soon as the native-queue lanes hold the head as a behind `failed_checks` rejection (watched, or rebuilt from the mutation journal after a restart), without waiting for `governor.dependency_bot_rebase_after_s` and whether GitHub reports the PR `behind` or `blocked`. It uses the existing stranded-branch request: it ticks Renovate's rebase/retry box through the `bot_rebase_request` write-back, records it per head so a restart does not ask again, and logs `ticked Renovate's rebase/retry box on a PR the merge queue rejected as behind its base`. Nothing is asked when `bot_rebase_request` would refuse, for Dependabot (it refuses commands from apps), over someone else's commit on the branch, or for a rejected head that is up to date with its base; a person's PR is unchanged.
+
+### Fixed
+
+- A restart no longer re-reads the merger and reviews of every pull request merged or closed in the last 72 hours. The historical PR accounting worker (who merged it, and the reviews other people left, for the throughput and review counts) now records what it read for each PR in `/data/pr-terminal-enrichment.json`. The settle replay after a boot still runs all of its accounting for every PR, exactly as before, but answers those reads from the record instead of spending about two GitHub calls on each. On a hive with a few hundred recent PRs that was about 700 calls per restart, enough to run out of the hourly allowance when an upgrade restarts twice in one hour. A PR reopened and closed again, updated since (a review after the merge) or listed differently is read again, and so is a merger or review list whose read failed, since only successful reads are recorded. The batch log line counts the answers as `from_record`. Entries older than the 72-hour window are pruned, and a missing or unreadable file means every PR is read from GitHub, as before.
+
 ## 2026-11-29 (v6.67.12)
 
 ### Fixed
