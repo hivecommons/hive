@@ -328,6 +328,7 @@ func (c *Client) StartPushBranchRequestWatcher(ctx context.Context, authz PushBr
 }
 
 func (c *Client) processPushBranchRequests(ctx context.Context, nowFn func() time.Time) {
+	SweepSettledRequestFiles(c.logger, pushBranchRequestDir(), SettledRequestTTL, nowFn())
 	entries, err := os.ReadDir(pushBranchRequestDir())
 	if err != nil {
 		return

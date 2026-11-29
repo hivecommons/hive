@@ -45,7 +45,8 @@ const inProgressClaimRuleAdvisory = "Your mode cannot file, claim, label or clos
 const (
 	concreteKickClosingInstructionIssuesOnly = "Begin now: pick the authorized repo you covered least recently and do your role's work there this session, filing issues through the hive relays as documented above. Your mode cannot push or open PRs, so do not implement fixes. Do not ask for clarification: no human is attached to this session; if something is ambiguous, make the conservative choice and note it in your output."
 	concreteKickClosingInstructionAdvisory   = "Begin now: pick the authorized repo you covered least recently and do your role's work there this session, recording each finding in an advisory bead. Your mode cannot file issues, claim them, apply labels or open PRs, so do not try. Do not ask for clarification: no human is attached to this session; if something is ambiguous, make the conservative choice and note it in your output."
-	concreteKickClosingInstructionNoGitHub   = "Begin now: do your role's work this session from the bead store and the hive's own state, recording each finding in an advisory bead. You have no GitHub access: do not run GitHub commands or open issues, comments, labels or PRs. Do not ask for clarification: no human is attached to this session; if something is ambiguous, make the conservative choice and note it in your output."
+	concreteKickClosingInstructionNoGitHub   = "Begin now: do your role's work this session from the bead store and the hive's own state, recording each new or changed finding in an advisory bead; if an open bead already covers a finding, update that bead instead of writing a duplicate. When the pass is done, reply with the summary and stop. You have no GitHub access: do not run GitHub commands or open issues, comments, labels or PRs. Do not ask for clarification: no human is attached to this session; if something is ambiguous, make the conservative choice and note it in your output."
+	concreteKickClosingInstructionNoForge    = "Begin now: do your role's work this session from the bead store and the hive's own state, recording each new or changed finding in an advisory bead; if an open bead already covers a finding, update that bead instead of writing a duplicate. When the pass is done, reply with the summary and stop. This is a Forgejo-only hive and you have no forge access: do not run `gh`, `hive-gh`, `hive-clone`, `hive-open-issue` or `hive-push-branch`, or open issues, comments, labels or PRs. Do not ask for clarification: no human is attached to this session; if something is ambiguous, make the conservative choice and note it in your output."
 )
 
 // governorWorkSourceRuleNoGitHub is the work-source seam for an agent whose
@@ -53,12 +54,21 @@ const (
 // agent cannot read it as a hint to use one.
 const governorWorkSourceRuleNoGitHub = "This kick lists no PRs or issues, and you have no GitHub access: do not run `gh` or any other GitHub command to find or read work. Work from the bead store and the hive's own state as your policy describes."
 
+// governorWorkSourceRuleNoForge is the no-access seam for a Forgejo-only hive.
+const governorWorkSourceRuleNoForge = "This kick lists no PRs or issues. Every repository of this hive is on Forgejo, and you have no forge access: do not run `gh`, `hive-gh`, `hive-clone`, `hive-open-issue` or `hive-push-branch` to find or read work. Work from the bead store and the hive's own state as your policy describes."
+
 // governorWorkSourceRuleForgejo is the work-source seam for a hive whose
 // repos are all on Forgejo (#20222). Such a hive has no GitHub client, so
-// `gh` and `hive-gh` cannot read anything there, and an agent told only about
-// them never learns that the clone relay (hive-clone, forge_clone_relay.go)
-// and the push relay (hive-push-branch) exist. It names those tools instead.
-const governorWorkSourceRuleForgejo = "The PRs/issues for this kick are listed in this prompt by the governor, and every repository of this hive is on Forgejo. `gh` and `hive-gh` have no Forgejo equivalent: do not run them, and do not call the Forgejo API or `git clone` a private repo directly, since you hold no forge credential. For a checkout run `hive-clone --repo <owner/repo> [--pr <N>]`; the hive's clone relay fetches the repo and checks out its default branch. With `--pr <N>` the pull request's head arrives as the read-only ref `refs/hive/pull/<N>/head`: read its commits and diff with `git log` / `git diff origin/<base>...refs/hive/pull/<N>/head` (use the PR's base branch for `<base>`), or check it out detached. To update a checkout run `hive-clone --repo <owner/repo> --fetch [--pr <N>]` instead of `git fetch origin`. Of a pull request you can read what this prompt lists and its commits and diff through that checkout; there is no agent tool to read its comments, reviews or CI checks. When your mode allows a push, publish a topic branch with `hive-push-branch --repo <owner/repo> [--branch <name>]`, never a direct `git push`."
+// `gh` cannot read anything there, and an agent told only about it never
+// learns that the clone relay (hive-clone, forge_clone_relay.go), the push
+// relay (hive-push-branch) and the read relay behind `hive-gh pr view`,
+// `issue view` and `pr checks` (forge_read_relay.go, #20230) and `pr
+// reviews`, `pr comments`, `issue comments` and `run view --log` (#20277)
+// exist, nor that the forge request relay posts a comment through
+// `hive-open-issue comment` (#20283). It names those tools instead, and says
+// which `hive-review` form is served: the forge relay records a verdict
+// (`--record-verdict`, #20292) and rejects every other review request (#20291).
+const governorWorkSourceRuleForgejo = "The PRs/issues for this kick are listed in this prompt by the governor, and every repository of this hive is on Forgejo. `gh` has no Forgejo equivalent: do not run it, and do not call the Forgejo API or `git clone` a private repo directly, since you hold no forge credential. To read one pull request or issue run `hive-gh pr view <N> --repo <owner/repo>`, `hive-gh issue view <N> --repo <owner/repo>` or `hive-gh pr checks <N> --repo <owner/repo>`; the hive's read relay answers these with the compact JSON keys used on GitHub, except that it has no `mergeStateStatus`, `reviewDecision`, diff stats, `stateReason` or `milestone`. Read a pull request's reviews (reviewer, state, commit and inline comments) with `hive-gh pr reviews <N> --repo <owner/repo>`, the comments of a pull request or issue with `hive-gh pr comments <N> --repo <owner/repo>` or `hive-gh issue comments <N> --repo <owner/repo>`, and the log of a Forgejo Actions run with `hive-gh run view <run-id> --log --repo <owner/repo>` (or `--log-failed` for the failed jobs only, or `hive-gh run view --job <job-id> --log --repo <owner/repo>`); each answers with JSON, and a job's log is cut to its last 256 KiB. No other `hive-gh` verb works on Forgejo. For a checkout run `hive-clone --repo <owner/repo> [--pr <N>]`; the hive's clone relay fetches the repo and checks out its default branch. With `--pr <N>` the pull request's head arrives as the read-only ref `refs/hive/pull/<N>/head`: read its commits and diff with `git log` / `git diff origin/<base>...refs/hive/pull/<N>/head` (use the PR's base branch for `<base>`), or check it out detached. To update a checkout run `hive-clone --repo <owner/repo> --fetch [--pr <N>]` instead of `git fetch origin`. Of a pull request you can read what this prompt lists, its state, CI checks, reviews, comments and job logs through `hive-gh`, and its commits and diff through that checkout. When your mode allows a comment, publish a review, finding or status note on a pull request or issue with `hive-open-issue comment <N> --repo <owner/repo> --body-file <path>`, which the hive's forge request relay posts; a formal review and a merge are not served on a forge-only hive, so put the review in that comment instead of a `gh pr review` or `gh pr merge`. After posting that comment, record your verdict for the head you reviewed with `hive-review <N> --repo <owner/repo> --record-verdict --verdict-file <path>`, which writes nothing to the forge; every other `hive-review` form (approve, request changes, comment, thread replies) is not served on a forge-only hive: do not run it. When your mode allows a push, publish a topic branch with `hive-push-branch --repo <owner/repo> [--branch <name>]`, never a direct `git push`. This paragraph overrides your role policy below: where it tells you to run `gh`, `gh api`, a `hive-review` form other than `--record-verdict` or any `hive-gh` verb other than the reads above (for example to list or search), that step does not apply on this hive; use those reads, the checkout and this prompt instead, and record what you could not read in your output rather than reporting a GitHub token or operator fault."
 
 // hiveOnForgejoOnly reports whether every repo of the hive resolves to
 // Forgejo: config.AllReposOffGitHub holds, project.forge is Forgejo and no
@@ -150,6 +160,9 @@ func (s *Scheduler) isNoGitHubAgent(agentName string) bool {
 // governorWorkSourceRuleFor returns the work-source seam text for the agent.
 func (s *Scheduler) governorWorkSourceRuleFor(agentName string) string {
 	if s.isNoGitHubAgent(agentName) {
+		if s.hiveOnForgejoOnly() {
+			return governorWorkSourceRuleNoForge
+		}
 		return governorWorkSourceRuleNoGitHub
 	}
 	if s.hiveOnForgejoOnly() {
@@ -175,6 +188,9 @@ func (s *Scheduler) inProgressClaimRuleFor(agentName string) string {
 // agent's mode.
 func (s *Scheduler) concreteKickClosingInstructionFor(agentName string) string {
 	if s.isNoGitHubAgent(agentName) {
+		if s.hiveOnForgejoOnly() {
+			return concreteKickClosingInstructionNoForge
+		}
 		return concreteKickClosingInstructionNoGitHub
 	}
 	mode := s.kickWriteMode(agentName)

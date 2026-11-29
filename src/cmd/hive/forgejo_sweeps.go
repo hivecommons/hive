@@ -71,7 +71,7 @@ func forgejoSweeperFor(cfg *config.Config, deps forgejoSweepDeps) *forgesweep.Sw
 	if len(repos) == 0 {
 		return nil
 	}
-	blocking := []string{forgejoHoldLabel, cfg.Sentinel.LabelOrDefault(), cfg.Governor.Labels.DecisionNeededLabelOrDefault()}
+	blocking := []string{forgejoHoldLabel, github.CanonicalHiveHoldLabel(cfg.HiveID), cfg.Sentinel.LabelOrDefault(), cfg.Governor.Labels.DecisionNeededLabelOrDefault()}
 	// The hive gate labels block as on GitHub (github.IsHiveGateLabel): the
 	// PR relay holds every PR it opens with ready-for-review, and a person
 	// releases it by removing the label (#19912). The defaults stay in the

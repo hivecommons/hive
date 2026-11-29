@@ -16,6 +16,7 @@ import (
 	"github.com/hivecommons/hive/pkg/forge"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/prosefilter"
+	"github.com/hivecommons/hive/pkg/reviewgate"
 )
 
 // The forge request relay (hivecommons/hive#19670, #19494 item 5).
@@ -46,8 +47,11 @@ import (
 //     so the agent does not wait on them.
 //   - A forge 4xx (other than 408 and 429) is final; other failures are
 //     retried a bounded number of times.
-//   - Push-branch requests are served, and review and merge requests are
-//     answered with a reason (forge_push_relay.go, #19916).
+//   - Push-branch requests are served, and merge requests and every review
+//     event but record_verdict are answered with a reason
+//     (forge_push_relay.go, #19916). record_verdict is served with the GitHub
+//     review watcher's admission checks (forge_review_relay.go, #20292),
+//     from reviewDir and from sandbox review spools (#20308).
 //
 // Agent-written titles and bodies pass through prosefilter before they are
 // sent, as on the GitHub relays.
@@ -109,9 +113,18 @@ type forgeRequestRelay struct {
 	mergeDir    string
 	queuesReady bool
 
+	// record_verdict on the review queue (forge_review_relay.go, #20292).
+	// Without reviewAuthz every verdict is denied (fail closed).
+	reviewAuthz github.ReviewRequestAuthorizer
+	verdicts    *github.Client
+
 	// The clone queue (forge_clone_relay.go, #19997).
 	cloneAuthz forgeCloneAuthorizer
 	cloneDir   string
+
+	// The read queue (forge_read_relay.go, #20230). It is served with
+	// cloneAuthz.
+	readDir string
 }
 
 func newForgeRequestRelay(cfg func() *config.Config, prAuthz github.PRRequestAuthorizer, issueAuthz github.IssueRequestAuthorizer, logger *slog.Logger) *forgeRequestRelay {
@@ -130,6 +143,8 @@ func newForgeRequestRelay(cfg func() *config.Config, prAuthz github.PRRequestAut
 		reviewDir:  github.ReviewRequestDir,
 		mergeDir:   github.MergeRequestDir,
 		cloneDir:   forgeCloneRequestDir,
+		readDir:    forgeReadRequestDir,
+		verdicts:   newForgeVerdictClient(cfg, logger),
 	}
 }
 
@@ -169,9 +184,16 @@ func (r *forgeRequestRelay) scanOnce(ctx context.Context) {
 	// Pushes first: an agent that drops a push and then a PR for the same
 	// branch in one tick gets the branch published before the PR is opened.
 	r.ensureQueueDirs()
+	now := time.Now()
+	for _, dir := range []string{r.pushDir, r.prDir, r.issueDir, r.reviewDir, r.mergeDir, r.readDir, r.cloneDir} {
+		github.SweepSettledRequestFiles(r.logger, dir, github.SettledRequestTTL, now)
+	}
 	for _, path := range pendingRequestFiles(r.pushDir) {
 		r.handlePushBranch(ctx, path)
 	}
+	// Reads before clones: a clone can hold the scan for minutes, and
+	// hive-gh gives up on a read the relay has not answered in a few polls.
+	r.serveReadQueue(ctx)
 	r.serveCloneQueue(ctx)
 	for _, path := range pendingRequestFiles(r.prDir) {
 		r.handlePR(ctx, path)
@@ -180,8 +202,9 @@ func (r *forgeRequestRelay) scanOnce(ctx context.Context) {
 		r.handleIssue(ctx, path)
 	}
 	for _, path := range pendingRequestFiles(r.reviewDir) {
-		r.handleReviewRequest(path)
+		r.handleReviewRequest(ctx, path)
 	}
+	r.serveSandboxReviewSpools(ctx)
 	for _, path := range pendingRequestFiles(r.mergeDir) {
 		r.handleMergeRequest(path)
 	}
@@ -383,6 +406,11 @@ func isPermanentForgeRefusal(err error) bool {
 	// looked the label up and tried to create it: a retry sends the same
 	// call (#19910).
 	if errors.Is(err, forge.ErrLabelsMissing) {
+		return true
+	}
+	// An approval label refused for an open change request (#20067) stays
+	// refused until the reviewer acts; a failed review read is retried.
+	if errors.Is(err, reviewgate.ErrChangesRequested) && !errors.Is(err, reviewgate.ErrUnreadable) {
 		return true
 	}
 	msg := err.Error()

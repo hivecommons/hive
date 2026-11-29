@@ -155,7 +155,7 @@ func TestSupervisorKickFromPackHasNoGitHubInstructions(t *testing.T) {
 	for _, level := range []int{2, 3, 4, 5, 6} {
 		s := supervisorPackScheduler(t, level)
 		msg := modeKick(t, s, "supervisor")
-		if !strings.Contains(msg, "NO GitHub interaction whatsoever") {
+		if !strings.Contains(msg, "NO forge interaction whatsoever") {
 			t.Fatalf("L%d: supervisor kick did not render supervisor-nogithub.md:\n%s", level, msg)
 		}
 		for _, banned := range []string{
@@ -172,6 +172,21 @@ func TestSupervisorKickFromPackHasNoGitHubInstructions(t *testing.T) {
 			if !strings.Contains(msg, seam) {
 				t.Errorf("L%d: supervisor kick lost a seam %q:\n%s", level, seam, msg)
 			}
+		}
+		// hivecommons/hive#20356: the closing seam must not ask for a bead per
+		// finding on every pass, which made the supervisor restate its own
+		// open beads, and must say the pass ends with the summary.
+		for _, want := range []string{
+			"recording each new or changed finding in an advisory bead",
+			"update that bead instead of writing a duplicate",
+			"When the pass is done, reply with the summary and stop.",
+		} {
+			if !strings.Contains(msg, want) {
+				t.Errorf("L%d: supervisor closing seam is missing %q:\n%s", level, want, msg)
+			}
+		}
+		if strings.Contains(msg, "recording each finding in an advisory bead") {
+			t.Errorf("L%d: supervisor closing seam still asks for a bead per finding:\n%s", level, msg)
 		}
 	}
 }
@@ -197,6 +212,34 @@ func TestNoGitHubVariantOnlyForAdvisorySupervisor(t *testing.T) {
 	s.cfg.Agents["supervisor"] = promoted
 	if s.isNoGitHubAgent("supervisor") {
 		t.Error("a supervisor promoted to ISSUES_ONLY must get the ordinary text")
+	}
+}
+
+// A Forgejo-only advisory supervisor cannot use the forge read or write
+// relays, unlike an ordinary agent on that hive.
+func TestForgejoSupervisorKickForbidsForgeAccess(t *testing.T) {
+	s := supervisorPackScheduler(t, 4)
+	s.cfg.Project.Forge = config.ForgeForgejo
+	msg := modeKick(t, s, "supervisor")
+	for _, seam := range []string{governorWorkSourceRuleNoForge, concreteKickClosingInstructionNoForge} {
+		if !strings.Contains(msg, seam) {
+			t.Errorf("Forgejo supervisor kick missing seam %q", seam)
+		}
+		for _, want := range []string{"Forgejo", "no forge access", "`gh`", "`hive-gh`", "`hive-clone`", "`hive-open-issue`", "`hive-push-branch`"} {
+			if !strings.Contains(seam, want) {
+				t.Errorf("Forgejo supervisor seam missing %q: %s", want, seam)
+			}
+		}
+	}
+	if strings.Contains(msg, governorWorkSourceRuleForgejo) {
+		t.Error("Forgejo supervisor must not receive forge access instructions")
+	}
+	s.cfg.Project.RepoPolicies = []config.RepoPolicy{{Repo: "test-org/docs", Forge: config.ForgeGitHub}}
+	if got := s.governorWorkSourceRuleFor("supervisor"); got != governorWorkSourceRuleNoGitHub {
+		t.Errorf("mixed hive work-source seam = %q", got)
+	}
+	if got := s.concreteKickClosingInstructionFor("supervisor"); got != concreteKickClosingInstructionNoGitHub {
+		t.Errorf("mixed hive closing seam = %q", got)
 	}
 }
 
@@ -365,8 +408,9 @@ func TestGHAuthTitleProseMatchesRelay(t *testing.T) {
 }
 
 // hivecommons/hive#20222: on a hive whose repos are all on Forgejo the
-// work-source seam names the forge tools (hive-clone, hive-push-branch) and
-// not the GitHub `hive-gh pr view` paragraph. A GitHub hive and a mixed hive
+// work-source seam names the forge tools (hive-clone, hive-push-branch, and
+// the read relay's hive-gh pr/issue view and pr checks, #20230) and not the
+// GitHub work-source paragraph. A GitHub hive and a mixed hive
 // keep governorWorkSourceRule.
 func TestWorkSourceSeamNamesForgeToolsOnForgejoOnlyHive(t *testing.T) {
 	s := modeKickScheduler(t, "ISSUES_AND_PRS", 4)
@@ -376,12 +420,16 @@ func TestWorkSourceSeamNamesForgeToolsOnForgejoOnlyHive(t *testing.T) {
 
 	s.cfg.Project.Forge = config.ForgeForgejo
 	msg := modeKick(t, s, "scanner")
-	for _, want := range []string{"hive-clone --repo <owner/repo> [--pr <N>]", "hive-push-branch", "no Forgejo equivalent"} {
+	for _, want := range []string{"hive-clone --repo <owner/repo> [--pr <N>]", "hive-push-branch", "no Forgejo equivalent", "hive-gh pr view <N> --repo <owner/repo>", "hive-gh pr checks <N>", "overrides your role policy below",
+		"hive-gh pr reviews <N> --repo <owner/repo>", "hive-gh pr comments <N>", "hive-gh issue comments <N>", "hive-gh run view <run-id> --log",
+		"hive-open-issue comment <N> --repo <owner/repo> --body-file <path>",
+		"`hive-review <N> --repo <owner/repo> --record-verdict --verdict-file <path>`, which writes nothing to the forge", "every other `hive-review` form (approve, request changes, comment, thread replies) is not served",
+		"`gh`, `gh api`, a `hive-review` form other than `--record-verdict` or any `hive-gh` verb"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("Forgejo-only kick lacks %q:\n%s", want, msg)
 		}
 	}
-	for _, banned := range []string{governorWorkSourceRule, "hive-gh pr view", "gh pr view <n>"} {
+	for _, banned := range []string{governorWorkSourceRule, "gh pr view <n>", "do not run them", "no agent tool to read its comments, reviews or CI checks", "no agent tool to read its comments or reviews"} {
 		if strings.Contains(msg, banned) {
 			t.Errorf("Forgejo-only kick still carries %q:\n%s", banned, msg)
 		}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -420,4 +422,40 @@ func TestHasSandboxReviewSpools_IgnoresUntrustedDir(t *testing.T) {
 	if hasSandboxReviewSpools(dir) {
 		t.Error("world-writable manifest dir kept the fast poll cadence")
 	}
+}
+
+// The forge relay's spool server hands a staged review request to its
+// handler as the MANIFEST's agent, and answers a staged issue or topic
+// request with SandboxSpoolKindUnsupported so the sandbox never waits on it.
+func TestServeSandboxSpools_ServesReviewAndRejectsOtherKinds(t *testing.T) {
+	withReviewDir(t)
+	manifests := withSandboxSpools(t)
+	spool, _ := newSandboxSpool(t, manifests, "reviewer-spyre", false)
+	key := testSpoolKey("reviewer-spyre")
+	writeSignedSpoolRequest(t, spool, "r.json", key, ReviewRequest{Repo: "o/r", Number: 7, Event: "comment", Body: "x", Agent: "someone-else"})
+	issuePath := writeSignedSpoolKind(t, spool, "i.json", key, crux.SandboxSpoolKindIssue, IssueRequest{Repo: "o/r", Title: "t", Body: "b"})
+	topicPath := writeSignedSpoolKind(t, spool, "t.json", key, crux.SandboxSpoolKindTopic, SandboxTopicRequest{Op: "get", Key: "k"})
+
+	c := NewReviewVerdictClient(nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	var agents []string
+	c.ServeSandboxSpools(context.Background(), time.Now, func(_ context.Context, path, agent string) {
+		agents = append(agents, agent)
+		_ = os.Remove(path)
+	})
+
+	if len(agents) != 1 || agents[0] != "reviewer-spyre" {
+		t.Fatalf("review handler agents = %v, want [reviewer-spyre]", agents)
+	}
+	if res := readIssueResultFile(t, issuePath); res.OK || res.Error != SandboxSpoolKindUnsupported {
+		t.Errorf("issue result = %+v, want refused with SandboxSpoolKindUnsupported", res)
+	}
+	if res := readTopicResultFile(t, topicPath); res.Error != SandboxSpoolKindUnsupported {
+		t.Errorf("topic result = %+v, want SandboxSpoolKindUnsupported", res)
+	}
+}
+
+func TestServeSandboxSpools_NilClientOrHandlerIsNoop(t *testing.T) {
+	var nilClient *Client
+	nilClient.ServeSandboxSpools(context.Background(), time.Now, func(context.Context, string, string) {})
+	NewReviewVerdictClient(nil, slog.New(slog.NewTextHandler(io.Discard, nil))).ServeSandboxSpools(context.Background(), time.Now, nil)
 }

@@ -11,6 +11,218 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-29 (v5.388.3)
+
+### Fixed
+
+- Kick outcomes now report `recorded_beads`, with closed and created counts, for a turn whose only output was beads the agent created or closed, instead of "ended, no visible action". Pull requests, pushes and comments still rank above it, and a refusal still wins. (#20368)
+
+## 2026-11-29 (v5.388.2)
+
+### Fixed
+
+- fix: deflake TestKickServerStopsWaitingForTheCollect (#20396)
+
+## 2026-11-29 (v5.388.1)
+
+### Fixed
+
+- Settled request results and set-aside requests in every agent request queue are now removed after 24 hours instead of piling up for as long as hive runs.
+
+## 2026-11-29 (v5.388.0)
+
+### Added
+
+- Added `hive-status`, a read-only agent tool the supervisor runs to read agent health (`hive-status faults`, `hive-status agents --json`) from the hive, so it no longer has to parse `/data/hive-state.json` (#20372).
+
+## 2026-11-29 (v5.387.1)
+
+### Fixed
+
+- The Projects card now puts a PR with red CI in the Blocked band, including one queued for auto-merge, unless the merge sweep has judged it eligible (red only on non-required checks); the band now recognises the `failure` CI status the GitHub client reports (#20361).
+
+## 2026-11-29 (v5.387.0)
+
+### Added
+
+- `bd list` can now bound, order and project its output: `--limit <n>`, `--sort created|updated|seen` with `--reverse`, `--fields id,title,...` (or `--brief`) and `--older-than <dur>`, so an agent can read "the 10 least recently confirmed beads" in about a kilobyte instead of a 246 KB full listing. `bd show <id>` prints one bead, `bd close` takes several ids, and `bd close --older-than <dur> [--actor <a>] [--dry-run]` retires stale open beads without reading them first (#20371).
+
+## 2026-11-29 (v5.386.13)
+
+### Fixed
+
+- A Forgejo pull request now gets a real merge verdict on the Projects card instead of "CI unknown": work discovery reads its combined commit status, failing checks and mergeability, and it is merge-eligible only when its combined status is green and it has no conflicts, the same rule the Forgejo sweep merges on (#20364).
+- Allow verified hive owners to hold and release Forgejo items from the dashboard, protect held pull requests from auto-merge, and hide unsupported queue actions.
+
+## 2026-11-29 (v5.386.12)
+
+### Fixed
+
+- A pull request on a Forgejo, Gitea or GitLab repo whose CI the hive has not read is no longer marked merge-eligible; its verdict is now "unknown" with the reason "CI unknown", and it stays out of the Merge-eligible band and `merge-eligible.json` (#20360).
+
+## 2026-11-29 (v5.386.11)
+
+### Fixed
+
+- `bd remember --help` and `-h` now show usage without creating a bead; unknown options are rejected, and `--` permits facts beginning with a dash.
+
+## 2026-11-29 (v5.386.10)
+
+### Fixed
+
+- The ADVISORY supervisor now checks open beads before writing one, updates an existing bead instead of restating it, and ends its pass with a summary; the inference-backend kick no longer forbids the tool-free final reply that ends a turn (#20356).
+
+## 2026-11-29 (v5.386.9)
+
+### Fixed
+
+- A WARN or ERROR whose `error` says `disk quota exceeded` or `no space left on device` is now self-reported as `data_disk_pressure` under one key per errno kind, instead of filing a separate `unclassified_error_repeated` issue for every call site that hit the full or over-quota volume. The log-fed key clears (and reports recovery) after an hour without a recurrence. `disk quota exceeded` also joins the class keywords for message matching and issue search. ([#20339](https://github.com/hivecommons/hive/issues/20339))
+
+## 2026-11-28 (v5.386.8)
+
+### Fixed
+
+- On a Forgejo-only hive, the kick text now tells a reviewer to record its verdict with `hive-review --record-verdict` after posting the review as a comment, and says every other `hive-review` form is not served, so a reviewer no longer runs a review step the forge relay rejects (#20291).
+
+## 2026-11-28 (v5.386.7)
+
+### Fixed
+
+- A sandboxed reviewer (a Podman container or Kubernetes Job kick) on a Forgejo-only hive can now record its verdict: the forge request relay reads sandbox review spools with the same manifest checks, MAC verification, replay guard, staging and result mirroring as the GitHub review watcher, and serves each spooled `record_verdict` as the manifest's agent through the same admission checks as a direct request. Spooled approve, request-changes, comment, thread, issue and topic requests are answered with a reason instead of waiting forever. ([#20308](https://github.com/hivecommons/hive/issues/20308))
+
+## 2026-11-28 (v5.386.6)
+
+### Changed
+
+- test: tie Forgejo kick text to forge relay capabilities (#20322)
+
+## 2026-11-28 (v5.386.5)
+
+### Fixed
+
+- The hub heartbeat no longer overruns its collect budget on hives with a slow `/data` volume: the `user_last_actions` collector reads its own lock instead of waiting behind in-flight audit-log disk writes ([#20300](https://github.com/hivecommons/hive/issues/20300)).
+
+## 2026-11-28 (v5.386.4)
+
+### Fixed
+
+- Channel commit dates now pause every GitHub commit-date lookup after a 403/429 (until the rate-limit reset, capped at an hour) and warn once, instead of re-fetching and warning for each other channel SHA (#20298).
+- A reviewer on a Forgejo-only hive can now record its verdict: the forge request relay serves `hive-review --record-verdict` with the same checks as the GitHub review relay (request-file owner and review authorizer, lane write allowlist, repo pause, `review.require_labels`, repo and number match, dispatch binding and the advisory rule), reading the PR from Forgejo, so the PR gets its `[hive-reviewed: ...]` annotation instead of returning on every kick. Approve, request-changes, comment and thread requests are still refused on a Forgejo-only hive. ([#20292](https://github.com/hivecommons/hive/issues/20292))
+
+## 2026-11-28 (v5.386.3)
+
+### Changed
+
+- The review verdict writer now reads the reviewed PR (head SHA, title, body, author, base and labels) through a forge-neutral `ReviewedPRReader` instead of the GitHub REST client directly, so verdict validation, dispatch binding and the advisory rule can run on a hive with no GitHub client. GitHub hives keep their current behaviour and checks; serving verdicts on the Forgejo relay follows in [#20292](https://github.com/hivecommons/hive/issues/20292). ([#20289](https://github.com/hivecommons/hive/issues/20289))
+
+## 2026-11-28 (v5.386.2)
+
+### Fixed
+
+- `hive-review --record-verdict` now says the verdict was queued for the relay instead of claiming it was recorded, since the relay can still reject the request after the script exits (#20290).
+
+## 2026-11-28 (v5.386.1)
+
+### Fixed
+
+- On a Forgejo-only hive, the kick text now names `hive-open-issue comment <N> --repo <owner/repo> --body-file <path>` as the way to publish a review, finding or status note, so a reviewer no longer ends its kick with its result left in the terminal (#20283).
+
+## 2026-11-28 (v5.386.0)
+
+### Added
+
+- On a Forgejo-only hive, agents can now read a pull request's reviews (`hive-gh pr reviews <N>`), the comments of a pull request or issue (`hive-gh pr comments <N>`, `hive-gh issue comments <N>`) and a Forgejo Actions job log (`hive-gh run view <run-id> --log`, `--log-failed`, or `--job <job-id> --log`, cut to the last 256 KiB a job) through the hive's read relay; on GitHub, `pr reviews` and `pr comments` / `issue comments` run `gh pr view` / `gh issue view` with the reviews or comments fields (#20277).
+
+## 2026-11-28 (v5.385.3)
+
+### Fixed
+
+- Automerge lanes and the intent maintainer-approval check now read a reviewer's standing review by submission time through the same rule as the merge-time change-request gate, instead of taking whichever review the API listed last.
+
+## 2026-11-28 (v5.385.2)
+
+### Changed
+
+- The egress proxy now applies the push broker's sign-off rules to in-pod agent pushes: a lane-authored commit without the lane's `Signed-off-by`, or a lane `Signed-off-by` on a commit the lane did not author and commit, is refused with reason `push_signoff` (#19297). The proxy buffers the receive-pack body to inspect it, so an in-pod push whose body is over 64 MiB, whose pack cannot be parsed, or whose pack holds a commit object over 1 MiB, is also refused with `push_signoff` (fail closed) and, for the oversize case, the connection is closed. A commit is the lane's when its name is the lane and its email is either identity the pod can be given: `<lane>@HIVE_GIT_BOT_EMAIL_DOMAIN`, or on App-authored hives the App bot's `<id>+<login>@users.noreply.github.com` address. This is a best-effort guard against accidental sign-off mistakes, not the enforcement point: a crafted thin delta that starts with a copy op, and commits made through the REST git/commits API or GraphQL `createCommitOnBranch`, are not inspected. GitHub-side DCO remains the enforcement. The guard runs only where the proxy decrypts github.com traffic (`HIVE_PROXY_INJECT_GH_AUTH=true`); elsewhere in-pod pushes are tunneled unread. Forgejo hosts are not checked, and commits GitHub created server-side (committer `noreply@github.com`) are skipped.
+
+### Fixed
+
+- Agent workdirs under `/data/agents/<agent>` and `/data/home/agents/<agent>` are regrouped to `node` at startup after a kubelet fsGroup re-group, so new clones no longer inherit the pod fsGroup gid, and the permissions watcher hint now names a repair that runs. SaaS spokes now set `fsGroupChangePolicy: OnRootMismatch`, as the base deployment does, so kubelet no longer re-groups the whole PVC on every mount; existing spokes pick the policy up from the hub reconcile sweep or on their next self-upgrade.
+- The egress proxy's in-pod push sign-off check now caps the total bytes of commits and resolved commit deltas it holds while parsing a pack at 64 MiB, refusing a larger total with reason `push_signoff` (fail closed). A chain of small deltas that each inflate to a 1 MiB commit could otherwise make the proxy retain far more memory than the 64 MiB body cap suggests (#20267).
+
+### Security
+
+- The egress proxy's in-pod push sign-off check now bounds the pack it parses: a pack whose header claims more than 100000 objects is refused with reason `push_signoff` (fail closed, like the 64 MiB body cap), one zlib inflater is reused across objects instead of allocating one per object, and trees, blobs and tags no longer get a per-object allocation while delta bases are tracked (#20265). Real pushes are unaffected; this stops a lane from making the proxy walk millions of minimal objects packed under the 64 MiB cap.
+
+## 2026-11-28 (v5.385.1)
+
+### Fixed
+
+- ACMM `acmm:cross-session-knowledge` now also passes, marked as satisfied by Hive's knowledge store, when the kick primer is registered and the store holds at least one approved git-source fact or reviewer rule; bead-synth facts do not count (#20128).
+
+## 2026-11-28 (v5.385.0)
+
+### Added
+
+- On a hive whose repos are all on Forgejo, `hive-gh pr view`, `issue view` and `pr checks` now read the pull request or issue through the hive, returning title, body, labels, author, head SHA, state and commit statuses with the same compact JSON key names as on GitHub; `mergeStateStatus`, `reviewDecision`, `additions`, `deletions`, `changedFiles`, `stateReason` and `milestone` are not returned ([#20230](https://github.com/hivecommons/hive/issues/20230)).
+
+## 2026-11-28 (v5.384.13)
+
+### Fixed
+
+- The hub dashboard header no longer shows upgrade kill switches that control nothing ([#20253](https://github.com/hivecommons/hive/issues/20253)). With `HIVE_HUB_RELEASE_TRACKING_DISABLED` set the `hub upgrades` switch is hidden, since the hub has no target to roll to and its Upgrade button and `auto` checkbox are already gone; with `HIVE_HUB_MODE=self-hosted` the `spoke upgrades` switch is hidden, since the hub provisions no hives. A switch that is currently paused stays visible so an admin can resume it, and with neither switch shown the bordered cluster is dropped.
+
+## 2026-11-28 (v5.384.12)
+
+### Fixed
+
+- Exclude unsupported non-GitHub repositories from contributor catalogs and issue assignments.
+
+## 2026-11-28 (v5.384.11)
+
+### Changed
+
+- images: bump pi 1.6.0 -> 1.7.0 (#20247)
+
+## 2026-11-28 (v5.384.10)
+
+### Fixed
+
+- The hive's own non-blocking review threads no longer block a person's merge on a base that requires conversation resolution. [#19421](https://github.com/hivecommons/hive/pull/19421) resolved them only after GitHub refused a merge the hive attempted, so a PR the hive hands to a person at `stage/090-ready-for-human-merge` (a human-merge path, a workflow fence) kept the hive's `low` notes open, GitHub refused the person's merge with "All comments must be resolved", and they had to reply to and resolve each note by hand ([projectbluefin/actions#779](https://github.com/projectbluefin/actions/pull/779), [#783](https://github.com/projectbluefin/actions/pull/783)). When the stage pass writes 090 for a head with no hold or sentinel gate, and the write-back gate admits it (under the 090 / 085 entry comment's `needs_decision_comment` kind, so a `labels-only` repository gets nothing), it reads whether the base requires conversation resolution (a ruleset `pull_request` rule's `required_review_thread_resolution`, or classic protection's `required_conversation_resolution`, cached per repository and branch for 10 minutes, or an hour after a 403) and, only when it does and every unresolved thread is the hive's own and marked non-blocking, replies once in each thread to say why and then resolves it, once per head, with the same rules as the merge-refusal path, audited with `trigger=ready-for-human-merge`. With quiet notifications the threads are resolved without replies. A rule that is not required or cannot be read, any thread a person must look at, a paused repository and a held 090 resolve nothing; the merge-refusal path is unchanged.
+
+## 2026-11-28 (v5.384.9)
+
+### Fixed
+
+- A PR on a repository that requires every review conversation to be resolved no longer sits unmerged forever behind the hive's own non-blocking review comments. Since the reviewer posts each line finding as its own thread ([#18531](https://github.com/hivecommons/hive/issues/18531)), nothing resolved those threads, so GitHub refused every merge-queue enqueue with "All comments must be resolved"; the hive logged it as "effect outcome uncertain, reconciliation required" and retried it on every sweep (projectbluefin/gutenprint-printer-app#254, projectbluefin/ps-printer-app#221, 2026-11-20). The automerge lanes (self-authored, trusted-bot, trusted-author, `/lgtm` queued and contributor, on the native-queue enqueue, the direct merge and the serialized lane) now name that refusal. When every open thread on the PR is the hive's own and marked non-blocking, the lane resolves them and the next pass merges. A person's thread, another bot's thread, a hive thread someone replied in and a hive finding not marked non-blocking (outdated or not) are never resolved: the PR parks at `085-needs-decision` with the new reason `unresolved-review-threads`, and the lane asks GitHub again only after a new push or 30 minutes. A refusal nothing explains waits at `review-threads-pending` (not a ready merge-train front) and is retried every 5 minutes, parking after three tries. A hive that wants none of its own threads resolved sets `review.severity.block_at: P3`: every finding then blocks, so every such refusal parks at 085. The review relay now marks each inline comment with the severity of the verdict finding it matches (or `unmatched`, read as blocking), so the lanes do not have to read the comment's prose. The agent `hive-merge` relay is unchanged.
+
+## 2026-11-28 (v5.384.8)
+
+### Fixed
+
+- **The hive no longer approves, labels or merges a pull request with an open change request** ([#20067](https://github.com/hivecommons/hive/issues/20067)). One shared check (`pkg/reviewgate`) now runs before every path that approves a PR, writes `lgtm` / `approved`, queues it or merges it: the auto-merge sweep and every lane it runs (trusted, contributor, queued, ACMM L6 merge on green), the merge train and GitHub's native merge queue, the review swarm's approval, the agents' label relay, the hive-merge relay, the dashboard's Approve / Merge now / Queue merge / Let hive decide, and the Forgejo merge and approval-label paths. A reviewer with write access or above whose latest review is `CHANGES_REQUESTED` blocks, following GitHub's rules: a comment does not clear it, a change request on an older head still counts, and it lifts when that reviewer approves or the review is dismissed. A change request from a non-writer does not block, and a failed review read refuses rather than merging. Each gated attempt is logged and audited as `changes-requested-gate` with the reviewer and the review ID. An operator's explicit dashboard decision can still proceed, but the dashboard names the open change request first and asks for a reason, which is audited.
+- **The hive's own `lgtm` / `approved` label writes and its merge-train lane now respect the sentinel alert** ([#20067](https://github.com/hivecommons/hive/issues/20067)). An approval label written through the hive (its client or the agents' label relay) is refused while the configured sentinel label is on the PR, the same block the queue approval and the review swarm's approval already applied, and the queued (merge-train) lane now stops on a sentinel alert that lands after a merger queued the PR. Tide does not know about the sentinel label, so a person or tool adding `lgtm` + `approved` outside the hive can still merge such a PR until the Prow config adds it to Tide's `missingLabels`.
+- The hub no longer shows a Forgejo, Gitea or GitLab hive as a GitHub hive: the heartbeat now reports the primary repo's forge kind, instance URL and the hive's forge login (`forgejo.login`, else `project.ai_author`), and the hive row builds its Location pill, repo link, repo icon and `as:` line from them instead of linking to a `github.com` repository that does not exist (#20181).
+
+## 2026-11-28 (v5.384.7)
+
+### Fixed
+
+- The Activity Monitor now shows when unresolved review threads block a GitHub PR. When write-back policy permits, the Hive status comment links to the threads on Hive-authored PRs and clears the notice when the blocker is gone. On v5, resolve the Hive reviewer's own threads by hand ([#20165](https://github.com/hivecommons/hive/issues/20165)).
+- With `HIVE_HUB_RELEASE_TRACKING_DISABLED=true` the dashboard now shows "Release tracking is off" instead of a disabled Upgrade button and spinner that waited forever, and hides the hub `auto` checkbox, the all-"unknown" channel block and the "collecting…" image-pulls line (#20188).
+
+## 2026-11-28 (v5.384.6)
+
+### Fixed
+
+- Stop warning every cycle and flagging a stale advisory on the hub when a hive's primary repo is on Forgejo, Gitea or GitLab and `governor.advisory.target` is `github`: the digest has no GitHub issue there, so it is kept on the dashboard and not posted ([#20226](https://github.com/hivecommons/hive/issues/20226)).
+
+## 2026-11-28 (v5.384.5)
+
+### Fixed
+
+- Name `hive-clone` and `hive-push-branch` instead of `hive-gh` in the kick text on a hive whose repos are all on Forgejo, so an agent learns how to get a checkout ([#20222](https://github.com/hivecommons/hive/issues/20222)).
+
 ## 2026-11-28 (v5.384.4)
 
 ### Fixed

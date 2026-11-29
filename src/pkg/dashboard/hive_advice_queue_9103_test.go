@@ -26,8 +26,8 @@ func TestBuildHiveAdvisorQueueUsesOverviewClassifier9103(t *testing.T) {
 	q := s.buildHiveAdvisorQueue(status, now)
 
 	rows, _ := s.overviewPRRows(status, s.issueBandsConfig(), overviewFilters{}, now)
-	if len(q.PRs) != len(rows) || len(q.PRs) != 8 {
-		t.Fatalf("advisor saw %d PRs, export saw %d rows (want 8: 7 open + 1 held)", len(q.PRs), len(rows))
+	if len(q.PRs) != len(rows) || len(q.PRs) != 9 {
+		t.Fatalf("advisor saw %d PRs, export saw %d rows (want 9: 8 open + 1 held)", len(q.PRs), len(rows))
 	}
 	issueRows, _ := s.overviewIssueRows(status, s.issueBandsConfig(), overviewFilters{}, now)
 	if len(q.Issues) != len(issueRows) || len(q.Issues) != 8 {
