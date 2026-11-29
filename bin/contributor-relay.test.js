@@ -14361,7 +14361,7 @@ test('Forgejo task credentials reach both relay delivery modes without entering 
     try {
       const hub = relay.getHubs()[0];
       relay.setCliReady(true);
-      const task = { type: 'task_assign', task_id: 'fj-1', task_gen: 1, kind: 'issue', repo: 'acme/widgets', number: 7, title: 'Fix', forge: 'forgejo', host: 'forge.example:3000', forge_url: 'http://forge.example:3000', prompt: 'Read ${HIVE_FORGEJO_TOKEN_CACHE}' };
+      const task = { type: 'task_assign', task_id: 'fj-1', task_gen: 1, kind: 'issue', repo: 'acme/widgets', number: 7, title: 'Fix', forge: 'forgejo', host: 'forge.example:3000', forge_url: 'https://forge.example:3000', prompt: 'Read ${HIVE_FORGEJO_TOKEN_CACHE}' };
       relay.handleMessage(JSON.stringify(task), hub);
       assert.ok(relay.getCurrentTask());
       assert.ok(relay.detectCapabilities().relay_capabilities.includes('forgejo_contributor_v1'));
@@ -14395,6 +14395,17 @@ test('Forgejo rejects a mismatched host before accepting or storing credentials'
   } finally { teardown(relay); }
 });
 
+test('Forgejo rejects HTTP before accepting or storing credentials', () => {
+  const relay = loadRelay({ env: { HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
+  try {
+    const hub = relay.getHubs()[0];
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'bad', kind: 'issue', repo: 'acme/widgets', number: 7, forge: 'forgejo', host: 'forge.example', forge_url: 'http://forge.example', github_token: 'secret' }), hub);
+    assert.strictEqual(relay.getCurrentTask(), null);
+    assert.ok(!fs.existsSync(relay.FORGEJO_TOKEN_CACHE));
+    assert.strictEqual(relay.__execFileSyncCalls.filter(c => c.bin === 'curl').length, 0);
+  } finally { teardown(relay); }
+});
+
 test('Forgejo PR attribution and labels use scoped API with header only on stdin', () => {
   const relay = loadRelay({ forgejoResponse: input => {
     if (input.includes('/api/v1/user')) return { login: 'forge-user' };
@@ -14403,10 +14414,10 @@ test('Forgejo PR attribution and labels use scoped API with header only on stdin
     return {};
   } });
   try {
-    const task = { task_id: 'fj-2', kind: 'issue', repo: 'acme/widgets', number: 7, forge: 'forgejo', host: 'forge.example:3000', forge_url: 'http://forge.example:3000' };
+    const task = { task_id: 'fj-2', kind: 'issue', repo: 'acme/widgets', number: 7, forge: 'forgejo', host: 'forge.example:3000', forge_url: 'https://forge.example:3000' };
     fs.writeFileSync(relay.FORGEJO_TOKEN_CACHE, 'secret-jwt');
     const finding = relay.resolveTaskPR(['HIVE_VERDICT: complete — PR #12'], { task, repo: task.repo, taskStartedAt: Date.now(), contributorLogin: 'different-github-user' });
-    assert.strictEqual(finding.url, 'http://forge.example:3000/acme/widgets/pulls/12');
+    assert.strictEqual(finding.url, 'https://forge.example:3000/acme/widgets/pulls/12');
     assert.strictEqual(finding.evidence.status, relay.PR_ATTRIBUTION_CONFIRMED);
     relay.getHubs()[0].permissions = ['issues:write'];
     relay.markIssueBlocked(task, 'waiting on a release');
@@ -14417,7 +14428,7 @@ test('Forgejo PR attribution and labels use scoped API with header only on stdin
       assert.ok(!call.args.includes('-L') && !call.args.includes('--location'));
       assert.ok(!JSON.stringify(call.args).includes('secret-jwt'));
       assert.ok(call.opts.input.includes('Authorization: token secret-jwt'));
-      assert.ok(call.opts.input.includes('http://forge.example:3000/api/v1/'));
+      assert.ok(call.opts.input.includes('https://forge.example:3000/api/v1/'));
     }
     assert.ok(!relay.__commands.some(c => /gh (pr|issue|label)/.test(c)));
   } finally { teardown(relay); }
