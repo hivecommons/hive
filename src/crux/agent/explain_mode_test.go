@@ -462,3 +462,21 @@ func TestInferenceKickActionSuffixNamesNoGitHubTool(t *testing.T) {
 		t.Errorf("inference suffix lost its action demand:\n%s", got)
 	}
 }
+
+// hivecommons/hive#20356: "every response that contains no tool execution is
+// a failure", read literally, forbids the tool-free final reply that ends a
+// turn, so the ADVISORY supervisor ran one turn for hours and every governor
+// kick was undeliverable. The suffix must still demand action during the pass
+// and must end by allowing a summary with no tool call once the pass is done.
+func TestInferenceKickActionSuffixAllowsPassToEnd(t *testing.T) {
+	got := kickMessageWithSuffixes("Do the thing.", true, config.ExplainModeOff)
+	if !strings.HasSuffix(got, "When your pass is done, reply with the summary and no tool call.") {
+		t.Errorf("inference suffix does not end by allowing a tool-free summary:\n%s", got)
+	}
+	if strings.Contains(got, "Every response that contains no tool execution is a failure.") {
+		t.Errorf("inference suffix still forbids every tool-free response, including the final one:\n%s", got)
+	}
+	if !strings.Contains(got, "Until your pass is done, every response that contains no tool execution is a failure.") {
+		t.Errorf("inference suffix lost the action requirement during the pass:\n%s", got)
+	}
+}

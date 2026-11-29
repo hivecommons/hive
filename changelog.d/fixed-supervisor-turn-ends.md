@@ -1,0 +1,1 @@
+- The ADVISORY supervisor now checks open beads before writing one, updates an existing bead instead of restating it, and ends its pass with a summary; the inference-backend kick no longer forbids the tool-free final reply that ends a turn (#20356).
