@@ -122,6 +122,12 @@ func stageTrackerNeedsHumanWhyFor(it StageTrackerItem) *StageTrackerNeedsHumanWh
 		// (stage_tracker_ci_reporting.go).
 		return &StageTrackerNeedsHumanWhy{Source: needsHumanSourceCIReportingStalled, Reason: reason}
 	}
+	if reason := stageTrackerHiveFixStalledReason(it); reason != "" && !held {
+		// A hive PR stalled at 070 that nothing in the hive will fix; the
+		// stage stays 070 and a person answers or acts on it
+		// (stage_tracker_hive_fix_stalled.go).
+		return &StageTrackerNeedsHumanWhy{Source: needsHumanSourceHiveFixStalled, Reason: reason}
+	}
 	if held {
 		// A hold a person set is their own pause and waits on nobody; one
 		// the hive placed waits on a maintainer to lift it.

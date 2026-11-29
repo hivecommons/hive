@@ -373,16 +373,21 @@ func UnansweredMissingHeads(agg Aggregate) []string {
 // PriorAnchorsDelta reports whether an earlier head's verdict can anchor a
 // delta re-review at all: a verdict the delta rules accept (approve,
 // changes_requested or requires_human) that no review head left
-// unanswered. A head that never answered judged nothing at that head, so
-// the next head is reviewed in full. The caller skips the compare for a
-// prior that cannot anchor one.
+// unanswered, and in which no perspective's summary says only that a rate
+// limit kept it from reading the PR (priorLeftPerspectiveUnread). A head
+// that never answered, or a perspective that never read the PR, judged
+// nothing at that head, so the next head is reviewed in full and nothing
+// is re-stamped. Such a perspective is still in Perspectives (its
+// requires_human was recorded), so the per-perspective coverage checks do
+// not catch it. The caller skips the compare for a prior that cannot anchor
+// one.
 func PriorAnchorsDelta(prior Aggregate) bool {
 	switch prior.Verdict {
 	case VerdictApprove, VerdictChangesRequested, VerdictRequiresHuman:
 	default:
 		return false
 	}
-	return len(UnansweredMissingHeads(prior)) == 0
+	return len(UnansweredMissingHeads(prior)) == 0 && !priorLeftPerspectiveUnread(prior)
 }
 
 // covers reports whether the perspective reported at the delta's previous

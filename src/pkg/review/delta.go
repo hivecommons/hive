@@ -258,6 +258,12 @@ func (o DispatchOptions) effectiveDeltaMaxAge() time.Duration {
 //     name (priorOwed: its recorded Owed, else the delivered kicks for that
 //     head) or short of the coverage the current settings ask of a head is
 //     never re-stamped (priorCovered): it gets the delta review above.
+//   - a prior in which a perspective never read the PR (a requires_human
+//     that only says a rate limit kept it from reading; PriorAnchorsDelta,
+//     priorLeftPerspectiveUnread): full review and no re-stamp. That
+//     perspective is still in the prior's Perspectives, so covers would ask
+//     it for a delta; it judged nothing, so there is nothing to diff
+//     against.
 //   - a prior changes_requested with findings older than delta_max_age:
 //     full review. The flagged code has had time to move on and the
 //     reviewer's record of it is stale.
@@ -342,6 +348,51 @@ func planDelta(pr PullRequest, artifact Artifact, state DispatchState, opts Disp
 		return deltaModeTrivial, ctx, prior
 	}
 	return deltaModeDelta, ctx, prior
+}
+
+// priorLeftPerspectiveUnread reports whether a perspective of prior never
+// read the PR: it held requires_human, its summary only says it could not
+// read the change because of a rate limit (UnreadableReviewReason), and it
+// raised no in-scope finding. Such a prior is no anchor for a delta
+// re-review, whatever the aggregate verdict, and is never re-stamped: a
+// delta reads only the compare from that head, and that perspective never
+// reviewed what came before it.
+//
+// The relay records no such report and the collect sets aside the ones on
+// disk, so a stored aggregate that rests on them alone is withdrawn
+// (verdictRestsOnUnreadable). This is for the ones that remain: a stored
+// verdict whose report files are gone (one file per perspective, replaced by
+// the next head's report and pruned on the artifact's horizon), or one
+// another perspective's real report also backs. It reads the summaries the
+// aggregate kept, so it does not need the files. A decision question does
+// not make the perspective read: the cost of a wrong call here is one full
+// review instead of a delta.
+func priorLeftPerspectiveUnread(prior Aggregate) bool {
+	if len(prior.HumanSummaries) == 0 {
+		return false
+	}
+	judged := map[Perspective]bool{}
+	for _, f := range prior.Findings {
+		if InScopeFinding(f.Finding) {
+			judged[f.Perspective] = true
+		}
+	}
+	for _, line := range prior.HumanSummaries {
+		name, summary, ok := strings.Cut(line, " requires human: ")
+		if !ok {
+			continue
+		}
+		p := Perspective(strings.TrimSpace(name))
+		if judged[p] {
+			continue
+		}
+		r := PerspectiveReport{Perspective: p, Verdict: VerdictRequiresHuman}
+		r.Summary = summary
+		if _, unread := UnreadableReviewReason(r); unread {
+			return true
+		}
+	}
+	return false
 }
 
 // deltaTrivial reports whether the delta can carry the prior verdict without

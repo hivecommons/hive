@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-29 (v6.68.6)
+
+### Fixed
+
+- A stored verdict in which a perspective never read the PR no longer anchors a delta re-review. When a perspective's `requires_human` only says a rate limit kept it from reading the PR (the same wording check that sets such reports aside as no verdict) and raised no in-scope finding, the next head of that PR now gets a full review instead of a delta from that head, the earlier verdict is not re-stamped onto the new head (not even across an identical tree or an empty base diff), and the sweep skips the compare fetch for it. Before, such a perspective was still in the stored verdict, so a delta asked it only about the change since a head it never read; after a merge of the base that change holds only the base's commits. The check reads the summaries the stored verdict kept, so it applies even when the report files behind it are gone.
+
 ## 2026-11-29 (v6.68.5)
 
 ### Fixed
