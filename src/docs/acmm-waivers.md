@@ -96,6 +96,23 @@ compliance. Five properties, each with a test in
    with a red asterisk on the level line — the altitude operators actually
    read. It is also in git history, under review, attributable.
 
+## Criteria that are listed but not scored
+
+Some criteria can only be met by one tool's files. `acmm:layered-safety`,
+`acmm:mechanical-enforcement`, `acmm:structural-gates` and
+`acmm:session-summary` match only `.claude/*` paths, so a project that does
+not use Claude Code could never pass them, while an empty
+`.claude/settings.json` passed three. A waiver could not help, because a
+waiver never advances a level.
+
+These four carry `Unscored` in `universalCriteria` (#20125), as the upstream
+console scanner has done since kubestellar/console#8700. They stay on the
+panel with a `practice, not scored` label and still offer **Open Issue**, but
+`scoreResults` leaves them out of every level's `total`, `matched` and
+`detected` and out of `criteria_total`. L3 is therefore scored on its other
+four criteria and passes at 3 of 4. Their IDs are unchanged, so an existing
+waiver for one of them still parses; it just has nothing left to restore.
+
 ## How it reads on the dashboard
 
 A waived criterion counts as passed, so tiles, bars and counts read green.
@@ -126,6 +143,7 @@ already up to ~29 `GetContents` calls per repo inside a 20s per-repo timeout.
 
 - `src/pkg/dashboard/acmm_waivers.go` — parsing, validation, fetch.
 - `src/pkg/dashboard/api_acmm_eval.go` — `CriterionResult.Waived` and the
-  waiver-blind `ACMMLevelScore.Passed`.
+  waiver-blind `ACMMLevelScore.Passed`; `CriterionResult.Unscored`, which
+  `scoreResults` leaves out of the totals.
 - `src/pkg/dashboard/static/index.html` — `acmmWaiverDetail`,
   `acmmLevelWaiverMark`.

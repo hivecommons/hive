@@ -11,6 +11,23 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-29 (v5.388.5)
+
+### Changed
+
+- **Dashboard actor notes name a person's proven GitHub login.** When someone signed in through SSO releases or adds a hold, accepts triage or approves from the dashboard, and their session carries an active proven GitHub login link, the note on the item names that login as a plain profile link instead of the opaque `custom:<sub>` identity. It is not an @-mention, so nobody is notified of their own action. Without an active link, a non-GitHub identity now reads `` `custom:<sub>` (no linked GitHub login) ``. Audit entries, roles, the allowlist and the `Posted by` line on `/lgtm` and `/approve` comments keep the sign-in identity ([#20126](https://github.com/hivecommons/hive/issues/20126)).
+
+### Fixed
+
+- Honor a trusted dashboard hold release for the reviewed PR head, without treating it as a general approval.
+
+## 2026-11-29 (v5.388.4)
+
+### Fixed
+
+- **Guide's `HIVE_FLOW` line now says why it reports `clogged`.** A new `clogged_by=` field names each threshold that tripped (`surge`, `oldest`, `mttm`), so a long SURGE or one old item with `merged_sample=0` no longer reads as slow merges. Draft PRs and PRs whose review decision is `CHANGES_REQUESTED` no longer count toward `oldest_actionable`, because they wait on their author. The guide policies also tell Guide to check operator and repo knowledge for PRs held on purpose, such as release PRs, before it calls them blockers ([#20273](https://github.com/hivecommons/hive/issues/20273)).
+- Clarify that advisory supervisors on Forgejo-only hives cannot access the forge or use forge relays.
+
 ## 2026-11-29 (v5.388.3)
 
 ### Fixed
