@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-29 (v5.386.9)
+
+### Fixed
+
+- A WARN or ERROR whose `error` says `disk quota exceeded` or `no space left on device` is now self-reported as `data_disk_pressure` under one key per errno kind, instead of filing a separate `unclassified_error_repeated` issue for every call site that hit the full or over-quota volume. The log-fed key clears (and reports recovery) after an hour without a recurrence. `disk quota exceeded` also joins the class keywords for message matching and issue search. ([#20339](https://github.com/hivecommons/hive/issues/20339))
+
 ## 2026-11-28 (v5.386.8)
 
 ### Fixed
