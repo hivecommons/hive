@@ -84,8 +84,8 @@ func TestKick_IssueWritingGuidanceListsTheContributorModels(t *testing.T) {
 	})
 	out := issueWritingKick(t, true, "", resolver)
 	for _, want := range []string{
-		"- claude/big-model (20 runs, 50% verified PRs, 10% failed)",
-		"- codex/small-model, low effort (3 runs, too few to judge)",
+		"- `claude/big-model` (20 runs, 50% verified PRs, 10% failed)",
+		"- `codex/small-model, low effort` (3 runs, too few to judge)",
 		"Write each issue so the weakest of them can finish it on the first try.",
 		"The checklist is always required, whatever the rates say.",
 	} {
