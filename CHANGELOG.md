@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-29 (v5.386.13)
+
+### Fixed
+
+- A Forgejo pull request now gets a real merge verdict on the Projects card instead of "CI unknown": work discovery reads its combined commit status, failing checks and mergeability, and it is merge-eligible only when its combined status is green and it has no conflicts, the same rule the Forgejo sweep merges on (#20364).
+- Allow verified hive owners to hold and release Forgejo items from the dashboard, protect held pull requests from auto-merge, and hide unsupported queue actions.
+
 ## 2026-11-29 (v5.386.12)
 
 ### Fixed
