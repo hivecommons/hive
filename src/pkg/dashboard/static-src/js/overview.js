@@ -882,14 +882,13 @@
       return owners.size <= 1;
     }
 
-    // Where a legend row's items are: "Where: api 8, cli 2, docs 2, 3 other
-    // repos 3". Repos come largest first (ties by name), at most three, then
-    // the rest as one count; a single repo left over is named instead. The
+    // Where a legend row's items are: "Where: api 8, cli 2, docs 2, web 1".
+    // Every repo is named with its count, largest first (ties by name), so
+    // the hover says which repos to open instead of "N other repos". The
     // owner is dropped when oneOwner is set (overviewCardOneOwner over the
     // whole donut; read from these items when it is not given). '' for a row
     // with no items, so a zero row's hover text gains no line.
     function overviewCardWhereLine(items, oneOwner) {
-      const shownRepos = 3;
       const counts = new Map();
       (items || []).forEach(entry => {
         const repo = String((entry && entry.repo) || '').trim();
@@ -899,11 +898,7 @@
       const strip = oneOwner === undefined ? overviewCardOneOwner(items) : !!oneOwner;
       const name = repo => strip && repo.includes('/') ? repo.slice(repo.indexOf('/') + 1) : repo;
       const ranked = [...counts.entries()].sort((a, b) => b[1] - a[1] || name(a[0]).localeCompare(name(b[0])));
-      const shown = ranked.length === shownRepos + 1 ? ranked : ranked.slice(0, shownRepos);
-      const parts = shown.map(([repo, n]) => name(repo) + ' ' + n);
-      const rest = ranked.slice(shown.length);
-      if (rest.length) parts.push(rest.length + ' other repos ' + rest.reduce((n, [, c]) => n + c, 0));
-      return 'Where: ' + parts.join(', ');
+      return 'Where: ' + ranked.map(([repo, n]) => name(repo) + ' ' + n).join(', ');
     }
 
     // What two or more of a legend row's items are stuck on, one line per
