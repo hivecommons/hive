@@ -40,10 +40,11 @@ func (b *boot) lockCfg() {
 	b.applyPendingReloadLocked()
 }
 
-// unlockCfg applies any parked reload, releases cfgReloadMu and fires the
-// ACMM transitions those reloads caused. A reload parked after the last check
+// unlockCfg applies any parked reload, publishes a sweep snapshot a save
+// asked for, releases cfgReloadMu and fires the ACMM transitions those
+// reloads caused. A reload or publish request parked after the last check
 // but before the release (its TryLock failed against us) is picked up by the
-// loop, so a parked reload is never stranded.
+// loop, so neither is ever stranded.
 func (b *boot) unlockCfg() {
 	for {
 		b.applyPendingReloadLocked()
@@ -53,7 +54,7 @@ func (b *boot) unlockCfg() {
 		for _, t := range transitions {
 			b.onACMMLevelChanged(t[0], t[1])
 		}
-		if !b.hasPendingReload() || !b.cfgReloadMu.TryLock() {
+		if !b.cfgWorkParked() || !b.cfgReloadMu.TryLock() {
 			return
 		}
 	}
@@ -63,6 +64,12 @@ func (b *boot) hasPendingReload() bool {
 	b.pendingReloadMu.Lock()
 	defer b.pendingReloadMu.Unlock()
 	return b.pendingReload != nil && b.reloadApply != nil
+}
+
+// cfgWorkParked reports work left for the next cfgReloadMu holder: a parked
+// reload, or a sweep snapshot a config save asked for.
+func (b *boot) cfgWorkParked() bool {
+	return b.hasPendingReload() || b.sweepConfigStale.Load()
 }
 
 func (b *boot) currentSaveSeq() uint64 {
@@ -79,14 +86,16 @@ func (b *boot) saveReloadedConfig() error {
 	return b.cfg.Save()
 }
 
-// applyPendingReloadLocked swaps in the parked reload, if any. Caller holds
-// cfgReloadMu.
+// applyPendingReloadLocked swaps in the parked reload, if any, then
+// publishes the sweep snapshot if a config save asked for it while the lock
+// was held (requestSweepConfigPublish). Caller holds cfgReloadMu.
 //
 // If any config save started while the reload was parked, hive.yaml now
 // holds the pre-reload config, not the operator's edit. The reloaded config
 // is saved back so disk matches memory; the save arms the watcher's SkipNext
 // through the save observer, so it does not trigger another reload.
 func (b *boot) applyPendingReloadLocked() {
+	defer b.publishRequestedSweepConfigLocked()
 	if b.reloadApply == nil {
 		return
 	}
@@ -118,7 +127,9 @@ func (b *boot) applyPendingReloadLocked() {
 // Config.ReconcilePausedAndSave, which rewrites hive.yaml from the in-memory
 // config. Any parked reload is applied first, so the save writes the
 // reloaded config rather than the one the tick started from, and the
-// governor state is still saved this tick. Caller holds cfgReloadMu.
+// governor state is still saved this tick. A sweep snapshot a dashboard save
+// asked for during the tick is published at the same point. Caller holds
+// cfgReloadMu.
 func (b *boot) persistCycleLocked(persist func(*boot)) {
 	b.applyPendingReloadLocked()
 	persist(b)

@@ -70,6 +70,12 @@ func newBootWatchersBoot(t *testing.T, f *bootWatchersFake, cfg *config.Config) 
 	logger := slog.New(slog.NewTextHandler(&f.log, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
+	// bootWatchersWith registers process-wide save observers bound to this
+	// boot; later tests' saves must not reach it.
+	t.Cleanup(func() {
+		config.SetSaveObserver(nil)
+		config.SetAfterSaveObserver(nil)
+	})
 	refreshes := 0
 	b := &boot{
 		ctx:              ctx,

@@ -1477,19 +1477,20 @@ It is owner only.
   reaches; a lane already working through that repository's pull requests
   can finish them. Repositories on the serialized merge lane are checked
   again at the merge front.
-- **Switching on applies in the governor's sweep when its next cycle starts.**
-  The governor's sweep runs on a copy of the configuration taken when a cycle
-  starts or a config file reload is applied, and it treats a repository as on
-  only while that copy and the running configuration both say on. So the
-  human-merge paths, trusted authors, required checks and other merge-policy
-  settings saved before the switch arrive together with it. A cycle starts by
-  default every 300 seconds (`governor.eval_interval_s`), every 900 seconds
-  while webhooks are healthy (`governor.eval_interval_webhook_s`), and less
-  often while API budget pacing stretches the interval. Until then the engine
-  loop's lanes may already merge there, and the governor's sweep skips the
-  repository without staging its pull requests. Stage labels there still
-  wait for every merge lane to report on a pull request, as they do in any
-  repository the lanes evaluate.
+- **Switching on applies in the governor's sweep once the save is published.**
+  The governor's sweep runs on a copy of the configuration, and it treats a
+  repository as on only while that copy and the running configuration both
+  say on. The copy is taken again after every saved change (from the
+  dashboard, the admin MCP or anything else in the hive), when a governor
+  cycle starts and when a config file reload is applied. A save made while
+  no governor cycle is running is in the copy before the write returns; one
+  made during a cycle is in it by the end of that cycle, not at the next one.
+  So the human-merge paths, trusted authors, required checks and other
+  merge-policy settings saved before the switch arrive together with it, or
+  earlier. Until then the engine loop's lanes may already merge there, and
+  the governor's sweep skips the repository without staging its pull
+  requests. Stage labels there still wait for every merge lane to report on
+  a pull request, as they do in any repository the lanes evaluate.
 - **Below autonomy level 6 nothing is offered.** Auto-merge is off for every
   repository there, the endpoint refuses to switch it on, and moving to level 6
   turns it on for every active repository, so switch a repository off after

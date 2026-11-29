@@ -17,7 +17,33 @@ import (
 // staler snapshot (e.g. before a later pause committed to c.Agents), that
 // pause is silently lost. Pausing 7 agents in quick succession reliably left
 // only the last 1-2 on the PVC. Serializing every Save() closes the race.
-var saveMu sync.Mutex
+//
+// Releasing it after a successful write tells the after-save observer (see
+// SetAfterSaveObserver), so every saver that takes it is covered without
+// each one having to remember to.
+var saveMu saveLock
+
+// saveLock is saveMu's type: a mutex whose Unlock reports a config write
+// that succeeded while it was held.
+type saveLock struct {
+	mu sync.Mutex
+	// saved records a successful write since Lock; guarded by mu.
+	saved bool
+}
+
+func (l *saveLock) Lock() { l.mu.Lock() }
+
+// Unlock releases the lock, then runs the after-save observer if a write
+// succeeded while it was held. The observer runs with the lock free, so it
+// may read the config or save again.
+func (l *saveLock) Unlock() {
+	saved := l.saved
+	l.saved = false
+	l.mu.Unlock()
+	if saved {
+		notifyAfterSaveObserver()
+	}
+}
 
 // saveSeq counts the config file writes this process has started. A reload
 // that cannot be applied yet records it when it is parked; a different value
@@ -49,6 +75,30 @@ func SetSaveObserver(fn func()) {
 func notifySaveObserver() {
 	saveObserverMu.Lock()
 	fn := saveObserver
+	saveObserverMu.Unlock()
+	if fn != nil {
+		fn()
+	}
+}
+
+var afterSaveObserver func() // guarded by saveObserverMu
+
+// SetAfterSaveObserver registers a callback invoked after a config save has
+// written the config and released the save lock, on the saving goroutine.
+// Every saver serialized by the save lock reports here (Save and the
+// SetXAndSave helpers), so an in-process change that was persisted reaches
+// it whoever made it. A refused or failed save does not. The main process
+// uses this to republish the copy of the config its background sweeps run
+// on. Passing nil clears the observer.
+func SetAfterSaveObserver(fn func()) {
+	saveObserverMu.Lock()
+	defer saveObserverMu.Unlock()
+	afterSaveObserver = fn
+}
+
+func notifyAfterSaveObserver() {
+	saveObserverMu.Lock()
+	fn := afterSaveObserver
 	saveObserverMu.Unlock()
 	if fn != nil {
 		fn()

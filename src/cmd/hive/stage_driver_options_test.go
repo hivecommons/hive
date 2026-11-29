@@ -237,14 +237,14 @@ func TestStageDriversSeeTheSameExhaustedFixer(t *testing.T) {
 
 // The per-repository auto-merge switch (project.repo_policies[].auto_merge)
 // as the two drivers read it across a toggle. The governor's sweep runs on a
-// configuration snapshot that is republished when a governor cycle starts
-// (publishSweepConfig), not when the dashboard or the admin MCP saves the
-// switch; built from the snapshot alone, its lanes kept merging after a
-// switch off until the next publish. It now reads the switch from the hive's
-// config too, on only while both say on. A switch off reaches both drivers'
-// options with no publish, and they stage the repository alike
-// (observe-only, 090 repo-auto-merge-disabled). A switch on reaches the governor only at the
-// next publish, so for that one cycle the drivers disagree by design: the
+// configuration snapshot (publishSweepConfig) that a save republishes only
+// once no governor cycle holds the config lock; built from the snapshot
+// alone, its lanes kept merging after a switch off until the next publish.
+// It now reads the switch from the hive's config too, on only while both
+// say on. A switch off reaches both drivers' options with no publish, and
+// they stage the repository alike (observe-only, 090
+// repo-auto-merge-disabled). A switch on reaches the governor only at the
+// next publish, so until then the drivers disagree by design: the
 // governor reads the repository as off but not as switched off, so it skips
 // it with no observe-only pass instead of staging it against the engine
 // loop. The engine loop's options are the ones bootAgentsWith really builds;

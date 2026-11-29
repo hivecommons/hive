@@ -69,11 +69,11 @@ func TestGFISweepOptionsWireRepoAutoMerge(t *testing.T) {
 }
 
 // The sweep worker's invite pass runs on a configuration snapshot (cfg)
-// that is republished only when a governor cycle starts, while live is the
-// hive's config. Its auto-merge promise is on only while both say on, as the
-// governor's contributor lane reads the switch, so a repository an owner
-// just switched off is never promised a merge, and one just switched on is
-// promised one only once the snapshot catches up.
+// that can lag the hive's config (live) until the next publish. Its
+// auto-merge promise is on only while both say on, as the governor's
+// contributor lane reads the switch, so a repository an owner just switched
+// off is never promised a merge, and one just switched on is promised one
+// only once the snapshot catches up.
 func TestGFIInviteSweepOptionsReadTheSwitchFromBothConfigs(t *testing.T) {
 	logger := slog.New(slog.DiscardHandler)
 	build := func(on bool) *config.Config {

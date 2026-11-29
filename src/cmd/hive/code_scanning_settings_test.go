@@ -20,9 +20,11 @@ import (
 // PUT /api/config/code-scanning changes boot.cfg in place (the dashboard's
 // deps.Config is that pointer). The sweep workers never read it: they read
 // the snapshot publishSweepConfig stores, which the run loop refreshes at the
-// top of every governor tick. This test drives that path with the real
-// pieces: the live config, publishSweepConfig, the code_scanning sweep job
-// and runSweepWorker, against a GitHub stub that counts alert listings.
+// top of every governor tick and the handler's save republishes. This test
+// changes the block without a save and publishes by hand, driving that path
+// with the real pieces: the live config, publishSweepConfig, the
+// code_scanning sweep job and runSweepWorker, against a GitHub stub that
+// counts alert listings.
 func TestCodeScanningSweepWorkerRunsWithSettingsChangedBetweenPasses(t *testing.T) {
 	t.Cleanup(github.ResetRESTAccountingForTest(nil))
 	var mu sync.Mutex
@@ -114,7 +116,8 @@ func TestCodeScanningSweepWorkerRunsWithSettingsChangedBetweenPasses(t *testing.
 
 	// The owner turns the sweep on for widget only. The handler changes
 	// the live block; the worker's snapshot is a copy and does not move
-	// until the governor tick publishes the next one.
+	// until the next publish (after the handler's save, or at a governor
+	// tick).
 	on := true
 	live.CodeScanning.Repos = map[string]config.CodeScanningRepoConfig{"widget": {Enabled: &on}}
 	if _, enabled := b.sweepConfig.Load().CodeScanning.For("testorg", "widget"); enabled {
