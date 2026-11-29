@@ -58,6 +58,7 @@ func govGeneralFixture() map[string]any {
 		"optional_sweep_every_n_cycles":    1,
 		"provider_budget_probe_interval_s": 0,
 		"api_budget_pacing":                false,
+		"write_for_floor_tier":             false,
 		"api_budget_pacing_state":          map[string]any{"enabled": false, "active": false, "factor": 1, "effective_interval_s": 120, "burn_per_min": 0, "reason": "off (governor.api_budget_pacing)"},
 		"thresholds_source":                "",
 		"loop_defaults": map[string]any{

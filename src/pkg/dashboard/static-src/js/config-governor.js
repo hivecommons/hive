@@ -50,7 +50,24 @@
           <div class="config-toggle-switch ${attribOn ? 'on' : ''}" data-action="toggleAttributionTrailer" data-arg-types="t"></div>
           <span class="config-toggle-label">Show attribution trailer on PRs/issues ${settingHelpMark('settings', 'general', 'Show attribution trailer on PRs/issues', `Append attribution trailer (agent, backend, model) to agent-created PRs and issues &mdash; audit log always records regardless. Hive-wide: one setting for all agents.`)}</span>
         </div>
+        ${renderGovWriteForFloorTier(genAdv)}
         ${renderGovLoopPacing(genAdv)}`;
+    }
+
+    // renderGovWriteForFloorTier is the issues.write_for_floor_tier toggle on
+    // the General tab, next to the attribution trailer: both are about the
+    // issues the hive's agents write. It saves at once through PUT
+    // /api/config/governor/general-advanced, like the pacing toggle, and the
+    // admin MCP's governor.general_settings writes the same field.
+    function renderGovWriteForFloorTier(genAdv) {
+      const on = genAdv.write_for_floor_tier === true;
+      const owner = dashboardRoleAtLeast(window._hiveRole || 'read', 'owner');
+      const action = owner ? 'data-action="toggleWriteForFloorTier" data-arg-types="t"' : 'aria-disabled="true"';
+      return `
+        <div class="config-toggle" style="margin-top:14px">
+          <div class="config-toggle-switch ${on ? 'on' : ''}" role="switch" aria-checked="${on ? 'true' : 'false'}" ${action}></div>
+          <span class="config-toggle-label">Write contributor issues for the weakest likely model ${yamlHint('issues.write_for_floor_tier')} ${settingHelpMark('settings', 'general', 'Write contributor issues for the weakest likely model', `Off by default. When on, the agents that file work items for contributors write each one for the weakest capability tier likely to pick it up: the weakest tier among contributor runs in the last 30 days, and T3, the weakest and most explicit, when that cannot be determined. Run tiers come from the owner's model-tier mapping (hub.standby_model_tiers); with no mapping, or any unmapped run, issues are written for T3. A T3 lane floor is a no-op; only a T2 standby floor the owner set on the issue's lane raises the tier. The filing kicks get a checklist scaled to that tier (files with file:line, current and wanted behaviour, numbered steps, tests and how to run them, out of scope, one task per issue). The issue relay always files the issue: each new work item records the tier it was written for, and one that lacks file references, tests or an out-of-scope section gets a short note naming what is missing for a weaker model. It never blocks or drops an issue, and it never changes who may take an issue. Owner only; applies from the next kick and the next issue request.`)}</span>
+        </div>`;
     }
 
     // renderGovApiBudgetPacing is the API budget pacing toggle
@@ -167,6 +184,27 @@
       } catch (err) {
         el.classList.toggle('on'); // revert on failure
         showToast('Failed to update attribution trailer: ' + err.message, 'error');
+      }
+    }
+
+    async function toggleWriteForFloorTier(el) {
+      const turningOn = !el.classList.contains('on');
+      el.classList.toggle('on');
+      el.setAttribute('aria-checked', turningOn ? 'true' : 'false');
+      try {
+        const res = await fetch('/api/config/governor/general-advanced', {
+          method: 'PUT',
+          headers: _inceptionAuthHeaders(),
+          body: JSON.stringify({ write_for_floor_tier: turningOn }),
+        });
+        if (!res.ok) throw new Error(await saveErrorMessage(res));
+        const data = await res.json();
+        _configState.data.general_advanced = data;
+        showToast('Writing contributor issues for the weakest likely model ' + (turningOn ? 'on' : 'off') + ': applies from the next kick');
+      } catch (err) {
+        el.classList.toggle('on'); // revert on failure
+        el.setAttribute('aria-checked', turningOn ? 'false' : 'true');
+        showToast('Failed to update issue writing for the weakest likely model: ' + err.message, 'error');
       }
     }
 

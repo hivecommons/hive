@@ -12,8 +12,8 @@ import (
 
 // governor.general_settings changes the settings on Settings → General that
 // save through PUT /api/config/governor/general-advanced: the eval interval,
-// the eval-loop pacing knobs, API budget pacing, the default explain mode and
-// the attribution trailer. The endpoint is owner only and takes a body of
+// the eval-loop pacing knobs, API budget pacing, the default explain mode,
+// the attribution trailer and issues.write_for_floor_tier. The endpoint is owner only and takes a body of
 // pointers, so only the fields sent change.
 //
 // The preview reads the current values (settings_read section
@@ -67,6 +67,7 @@ var governorGeneralFields = []governorGeneralField{
 	{name: "provider_budget_probe_interval_s", kind: "loop", seconds: true, lower: "a provider that refused on a spending limit is probed again sooner, which can spend a run", desc: "governor.provider_budget.probe_interval_s: how long a provider spending-limit refusal withholds kicks before one cycle probes again. 0 uses the default (1800)."},
 	{name: "explain_mode", kind: "mode", desc: "governor.explain_mode: the hive-wide default explain mode, one of off, brief or full, or empty to clear it (HIVE_EXPLAIN_MODE then decides)."},
 	{name: "attribution_trailer", kind: "bool", desc: "governor.attribution_trailer: append the visible attribution line to PRs and issues the hive creates (default on)."},
+	{name: "write_for_floor_tier", kind: "bool", desc: "issues.write_for_floor_tier: ask the agents that file work items for contributors to write each one for the weakest capability tier likely to pick it up (the weakest tier among recent contributor runs, T3 when that cannot be determined, clamped only by a standby floor the owner configured on the issue's lane), and have the issue relay add a short note to a new work item that lacks file references, tests or an out-of-scope section (default off). It only changes the wording of new issues and adds a tier marker and a note naming missing parts: it never blocks or drops an issue and never changes who may take one. Applies from the next kick and the next issue request."},
 }
 
 // GovernorGeneralSettingsFields lists the body fields
@@ -81,7 +82,7 @@ func GovernorGeneralSettingsFields() []string {
 
 func (governorGeneralSettingsOp) Name() string { return WriteOpGovernorGeneralSettings }
 func (governorGeneralSettingsOp) Description() string {
-	return "Change the Settings → General governor settings through PUT " + governorGeneralSettingsPath + ", the endpoint the General tab saves through. Owner only. Pass only what changes: " + strings.Join(GovernorGeneralSettingsFields(), ", ") + ". eval_interval_s sets how often the governor evaluates; api_budget_pacing turns GitHub API budget pacing on or off. The preview reads the current settings, shows each change before and after, and says when the hive would call GitHub more often. Fields already at the requested value are not sent. write_confirm is refused if a setting this change names moved after the preview. The loop reads these every cycle, so a change applies from the next eval cycle without a restart. This operation kicks, merges and labels nothing."
+	return "Change the Settings → General governor settings through PUT " + governorGeneralSettingsPath + ", the endpoint the General tab saves through. Owner only. Pass only what changes: " + strings.Join(GovernorGeneralSettingsFields(), ", ") + ". eval_interval_s sets how often the governor evaluates; api_budget_pacing turns GitHub API budget pacing on or off; write_for_floor_tier turns issues.write_for_floor_tier on or off. The preview reads the current settings, shows each change before and after, and says when the hive would call GitHub more often. Fields already at the requested value are not sent. write_confirm is refused if a setting this change names moved after the preview. The loop reads these every cycle, so a change applies from the next eval cycle without a restart; write_for_floor_tier applies from the next kick and the next issue request. This operation kicks, merges and labels nothing."
 }
 
 func (governorGeneralSettingsOp) InputSchema() map[string]any {
@@ -239,6 +240,13 @@ func (governorGeneralSettingsOp) PreviewWithProvider(ctx context.Context, args m
 				continue
 			}
 			c.Before, c.After = was, v
+			if f.name == "write_for_floor_tier" {
+				if v.(bool) {
+					c.Note = "changes issue wording only: filing kicks ask agents to write each contributor work item for the weakest tier likely to pick it up, and the issue relay adds a tier marker and, when file references, tests or an out-of-scope section are missing, a short note to each new work item; it never blocks or drops an issue, and who may take an issue does not change"
+				} else {
+					c.Note = "filing kicks drop the tier checklist and the issue relay stops adding the tier marker and the missing-parts note; issues are filed exactly as before"
+				}
+			}
 			if f.name == "api_budget_pacing" {
 				if v.(bool) {
 					c.Note = "the eval and sweep intervals lengthen when the hive's GitHub call rate would use up the budget before the rate-limit window resets; they are never shortened"
@@ -317,6 +325,9 @@ func (governorGeneralSettingsOp) PreviewWithProvider(ctx context.Context, args m
 		"The endpoint validates the change, saves it to hive.yaml and the dashboard overlay, and records a config_governor_general_advanced audit entry with you as the actor. It is owner only.",
 		"The governor loop reads these settings every cycle, so the change applies from the next eval cycle without a restart.",
 	)
+	if _, ok := body["write_for_floor_tier"]; ok {
+		effects = append(effects, "write_for_floor_tier applies from the next kick and the next issue request. It changes how new issues are worded and annotated, and never blocks or drops an issue.")
+	}
 	if len(unchanged) > 0 {
 		effects = append(effects, "Already as requested, so not sent: "+strings.Join(unchanged, ", ")+".")
 	}

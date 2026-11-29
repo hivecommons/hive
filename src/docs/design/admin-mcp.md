@@ -632,7 +632,7 @@ Phase 5 registers the fleet-level write operations under that contract:
   raises per-kind floors, never lowers them; 0 restores the default).
 - `governor.general_settings` wraps `PUT /api/config/governor/general-advanced` (Settings →
   General: the eval interval, the loop pacing knobs, `governor.api_budget_pacing`, the default
-  explain mode and the attribution trailer). It sends only the fields that differ from the
+  explain mode, the attribution trailer and `issues.write_for_floor_tier`). It sends only the fields that differ from the
   settings it read, refuses a field the endpoint's body does not have (a test compares the two),
   and its confirm guard refuses when a setting the change names moved after the preview.
 - `governor.thresholds` and `governor.threshold_scaling` wrap
