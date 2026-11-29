@@ -61,6 +61,31 @@ func TestAuthorizeIssueOpen_EditPRNeedsPRTier(t *testing.T) {
 	}
 }
 
+// converse grants a comment on any mode (#4492): an ADVISORY agent with
+// `converse: true` may post a comment through the relay, which is the only
+// comment route on a Forgejo hive. It widens nothing else, so every other
+// kind stays on the mode tier.
+func TestAuthorizeIssueOpen_ConverseAllowsCommentOnly(t *testing.T) {
+	m := issueOpenManager()
+	m.agents["talker"] = &AgentProcess{Name: "talker", Config: config.AgentConfig{Mode: "ADVISORY", Converse: boolPtr(true)}}
+
+	if err := m.AuthorizeIssueOpen("talker", 0, "comment"); err != nil {
+		t.Errorf("ADVISORY agent with converse must be allowed kind=\"comment\": %v", err)
+	}
+	for _, kind := range []string{"issue", "claim", "close", "label", "edit_pr"} {
+		err := m.AuthorizeIssueOpen("talker", 0, kind)
+		if err == nil {
+			t.Errorf("ADVISORY agent with converse must be denied kind=%q", kind)
+		} else if !strings.Contains(err.Error(), "may not create issues") {
+			t.Errorf("denial should cite the mode gate for kind=%q, got: %v", kind, err)
+		}
+	}
+	// Without converse the advisory agent stays silent.
+	if err := m.AuthorizeIssueOpen("advisor", 0, "comment"); err == nil {
+		t.Error("ADVISORY agent without converse must be denied kind=\"comment\"")
+	}
+}
+
 func TestAuthorizeIssueOpen_EmptyAgentName(t *testing.T) {
 	m := issueOpenManager()
 	for _, name := range []string{"", "   "} {
