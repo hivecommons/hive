@@ -304,10 +304,11 @@ func TestRankOrdersCapsAndReserves(t *testing.T) {
 
 func TestModelNameAndToken(t *testing.T) {
 	m := ModelUse{Backend: "codex", Model: "gpt x", Effort: "low"}
-	if m.Name() != "codex/gpt x, low effort" {
+	// Only the first word of a field is kept: real names have no spaces.
+	if m.Name() != "codex/gpt, low effort" {
 		t.Fatalf("Name = %q", m.Name())
 	}
-	if m.Token() != "codex/gptx:low" {
+	if m.Token() != "codex/gpt:low" {
 		t.Fatalf("Token = %q", m.Token())
 	}
 	if got := (ModelUse{Model: "plain"}).Name(); got != "plain" {

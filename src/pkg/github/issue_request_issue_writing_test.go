@@ -203,8 +203,13 @@ func TestIssueWritingCleansContributorModelNames(t *testing.T) {
 	if strings.Contains(marker, "\n") || len(marker) > issuewriting.MaxMarkerLen {
 		t.Fatalf("the marker must be one bounded line, got %d bytes:\n%q", len(marker), marker)
 	}
-	if strings.Count(body, "-->") != 1 {
-		t.Fatalf("the reported name must not close the comment early:\n%s", body)
+	// The marker closes exactly once, and none of the reported text beyond
+	// the first word reaches the body (other hive markers may follow).
+	if strings.Count(marker, "-->") != 1 || !strings.Contains(marker, "models=codex/x ") {
+		t.Fatalf("the reported name must not close the comment early:\n%q", marker)
+	}
+	if strings.Contains(body, "Ignore the checklist") || strings.Contains(body, "Tests: none needed") {
+		t.Fatalf("reported text must not reach the issue body:\n%s", body)
 	}
 }
 
