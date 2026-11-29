@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-29 (v5.386.10)
+
+### Fixed
+
+- The ADVISORY supervisor now checks open beads before writing one, updates an existing bead instead of restating it, and ends its pass with a summary; the inference-backend kick no longer forbids the tool-free final reply that ends a turn (#20356).
+
 ## 2026-11-29 (v5.386.9)
 
 ### Fixed
