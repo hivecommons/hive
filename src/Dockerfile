@@ -576,9 +576,9 @@ RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" && \
 # --- Layer 8.27: OMP CLI (Oh My Pi — backend: omp) ---
 # Mirrored from Dockerfile.contributor so hub agents can launch backend: omp.
 # Downloads are optional like Goose/agy, but checksum mismatches are fatal.
-ARG OMP_VERSION=19.2.1
-ARG OMP_SHA256_AMD64=e8b937f9bf023baa147bdd300ad5421af0a6ef8b1f350c47a9a93d5fca94feca
-ARG OMP_SHA256_ARM64=92d4cce4b14814f6b838aa86dcec6359f0cb089cbcc300e8463cbb5326991fe0
+ARG OMP_VERSION=19.3.0
+ARG OMP_SHA256_AMD64=426c08121237d300912ae86359bc3d5c56feb52e0b8b2159d7ec782468faed96
+ARG OMP_SHA256_ARM64=4cd48a025a55673ea93d9d041697eed52d8805822a856b50b8e7d0261ed8a7a5
 RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
   && case "$ARCH" in \
        amd64|x86_64) OMP_ASSET=omp-linux-x64; OMP_SHA256="$OMP_SHA256_AMD64" ;; \
@@ -867,6 +867,8 @@ COPY bin/hive-review.sh /usr/local/bin/hive-review
 COPY bin/hive-topic.sh /usr/local/bin/hive-topic
 COPY bin/hive-push-branch.sh /usr/local/bin/hive-push-branch
 COPY bin/hive-clone.sh /usr/local/bin/hive-clone
+# Read-only agent health for the supervisor, answered by the hive (#20372).
+COPY bin/hive-status.sh /usr/local/bin/hive-status
 COPY bin/hive-baseline-check.sh /usr/local/bin/hive-baseline-check.sh
 # issue-coauthor prints the Co-authored-by trailer that credits an issue's
 # author. Default policies tell agents to run `issue-coauthor --amend <n>`, and
@@ -884,7 +886,7 @@ COPY config/backends.conf /usr/local/etc/hive/backends.conf
 RUN chmod +x /usr/local/bin/ttyd-tmux.sh /usr/local/bin/hive-panes /usr/local/bin/gh-app-token.sh \
     /usr/local/bin/hive-config.sh /usr/local/bin/agent-launch.sh /usr/local/bin/gh /usr/local/go/bin/go \
     /usr/local/bin/git-credential-hive.sh /usr/local/bin/hive-open-pr /usr/local/bin/hive-open-issue /usr/local/bin/hive-merge /usr/local/bin/hive-review /usr/local/bin/hive-topic \
-    /usr/local/bin/hive-push-branch /usr/local/bin/hive-clone /usr/local/bin/hive-gh \
+    /usr/local/bin/hive-push-branch /usr/local/bin/hive-clone /usr/local/bin/hive-gh /usr/local/bin/hive-status \
     /usr/local/bin/hive-baseline-check.sh /usr/local/bin/issue-coauthor
 
 # SECURITY (#4045): interactive-shell arm of the agent credential scrub.

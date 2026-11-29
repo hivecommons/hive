@@ -217,7 +217,7 @@ func TestCmdKBDispatchesCtx7Search(t *testing.T) {
 
 func TestPrintUsageListsAllCommands(t *testing.T) {
 	out := captureStderr(t, printUsage)
-	for _, cmd := range []string{"list", "ready", "create", "update", "close", "decompose", "reset", "remember", "kb", "dolt", "init", "BD_DIR"} {
+	for _, cmd := range []string{"list", "show", "ready", "create", "update", "close", "decompose", "reset", "remember", "kb", "dolt", "init", "BD_DIR"} {
 		if !strings.Contains(out, cmd) {
 			t.Errorf("printUsage() missing %q", cmd)
 		}

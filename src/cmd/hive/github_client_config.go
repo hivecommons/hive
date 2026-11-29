@@ -488,7 +488,7 @@ func (b *boot) handleCanaryLeak(leak ioscan.CanaryLeak) {
 	detail := fmt.Sprintf("rule=%s, agent=%s, source=%s", ioscan.CanaryLeakRule, leak.Agent, leak.Source)
 	b.dashSrv.AuditLog(leak.Agent, "ioscan_canary_leak", detail, leak.Agent)
 	if store, ok := b.beadStores[leak.Agent]; ok && store != nil {
-		if bead, berr := store.Create("Canary token leaked via "+leak.Source, beads.TypeAdvisory, beads.PriorityCritical, leak.Agent, ""); berr == nil {
+		if bead, berr := store.Create(canaryLeakBeadTitlePrefix+leak.Source, beads.TypeAdvisory, beads.PriorityCritical, leak.Agent, ""); berr == nil {
 			_ = store.SetMetadata(bead.ID, "rule", ioscan.CanaryLeakRule)
 			_ = store.SetMetadata(bead.ID, "source", leak.Source)
 		}

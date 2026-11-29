@@ -65,3 +65,36 @@ func TestSupervisorPolicyDoesNotInstructKicks(t *testing.T) {
 		})
 	}
 }
+
+// TestSupervisorPolicyDedupesBeadsAndEndsPass pins hivecommons/hive#20356. The
+// ADVISORY supervisor had no rule to check its open beads before writing one
+// and no rule saying when its pass was over, so it ran one turn for hours and
+// kept writing beads that said an earlier finding was "reaffirmed" or "still
+// open". Each such bead was more for the next pass to read.
+func TestSupervisorPolicyDedupesBeadsAndEndsPass(t *testing.T) {
+	required := []string{
+		"Before writing a bead, run `bd list --status=open`",
+		"If an open bead already covers the finding, run `bd update` on it",
+		"or write nothing",
+		`Never write a bead that only says a finding is "reaffirmed", "still open" or "noted again"`,
+		"Write a bead only when a fact changes",
+		"read the beads and the hive state once, write at most a few beads, then finish with the summary",
+		"Do not re-verify beads you just wrote",
+	}
+
+	for _, name := range supervisorPolicyTemplates {
+		t.Run(name, func(t *testing.T) {
+			source, embedded, ok := readPolicyPair(t, name)
+			if !ok {
+				return
+			}
+			for tree, body := range map[string]string{"source": source, "embedded": embedded} {
+				for _, phrase := range required {
+					if !strings.Contains(body, phrase) {
+						t.Errorf("%s %s is missing bead-dedupe or pass-end guidance %q", tree, name, phrase)
+					}
+				}
+			}
+		})
+	}
+}

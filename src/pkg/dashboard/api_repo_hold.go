@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/holdguard"
 )
@@ -101,6 +102,9 @@ func repoHoldPermissionLevelAllows(level string) bool {
 func (s *Server) canToggleRepoHold(r *http.Request, owner, repo string) (bool, int, string) {
 	if isOwnerRole(r.Header.Get("X-Hive-Role")) && r.Header.Get(ownerRoleVerifiedHeader) == "true" {
 		return true, http.StatusOK, ""
+	}
+	if kind := s.repoHoldForgeKind(owner + "/" + repo); kind != config.ForgeGitHub {
+		return false, http.StatusForbidden, kind + " hold changes require a verified hive owner"
 	}
 	user := strings.TrimSpace(r.Header.Get("X-Hive-User"))
 	if user == "" {
@@ -629,7 +633,7 @@ func (s *Server) handleRepoHoldPermission(w http.ResponseWriter, r *http.Request
 		jsonError(w, msg, status)
 		return
 	}
-	jsonResponse(w, map[string]any{"ok": true, "allowed": allowed})
+	jsonResponse(w, map[string]any{"ok": true, "allowed": allowed, "reason": msg})
 }
 
 // repoHoldDependencyStatus is the status a hold toggle answers when GitHub
@@ -663,13 +667,18 @@ func (s *Server) handleRepoItemHold(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, msg, status)
 		return
 	}
-	if s.deps == nil || s.deps.GHClient == nil {
-		jsonError(w, "GitHub client not configured", repoHoldDependencyStatus)
-		return
-	}
+	repoFull := owner + "/" + repoName
 	var body repoHoldRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)).Decode(&body); err != nil {
 		jsonError(w, "invalid request body: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	if s.repoHoldForgeKind(repoFull) != config.ForgeGitHub {
+		s.handleForgeRepoItemHold(w, r, repoFull, number, body)
+		return
+	}
+	if s.deps == nil || s.deps.GHClient == nil {
+		jsonError(w, "GitHub client not configured", repoHoldDependencyStatus)
 		return
 	}
 	ctx := context.Background()
@@ -677,7 +686,7 @@ func (s *Server) handleRepoItemHold(w http.ResponseWriter, r *http.Request) {
 		ctx = s.deps.Ctx
 	}
 	canonical := s.canonicalHoldLabel()
-	repoFull := owner + "/" + repoName
+
 	var removed []string
 	if body.Held {
 		if err := s.deps.GHClient.EnsureIssueLabel(ctx, repoFull, canonical, "8250df", "Hive dashboard hold: agents will not act on this item until an operator removes this label."); err != nil {

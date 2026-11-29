@@ -282,3 +282,19 @@ func TestForgejoAutoMergeHonoursRenamedReadyForReview(t *testing.T) {
 		t.Errorf("outcomes = %+v, want the PR blocked by the renamed gate label", out)
 	}
 }
+
+func TestForgejoAutoMergeHonoursDashboardHold(t *testing.T) {
+	for _, hiveID := range []string{"h1", strings.Repeat("long-hive-id-", 5)} {
+		t.Run(hiveID, func(t *testing.T) {
+			t.Setenv(testForgejoTokenEnv, "fj-secret")
+			cfg := forgejoSweepTestConfig()
+			cfg.HiveID = hiveID
+			hold := github.CanonicalHiveHoldLabel(hiveID)
+			stubForgejoSweepAPI(t, &gatedPullAPI{labels: []string{"lgtm", strings.ToUpper(hold)}}, nil)
+			out := forgejoSweeperFor(cfg, forgejoSweepDeps{}).AutoMerge(context.Background())
+			if len(out) != 1 || out[0].Merged || out[0].Reason != "blocked-by-label:"+hold {
+				t.Errorf("outcomes = %+v, want the PR blocked by %q", out, hold)
+			}
+		})
+	}
+}

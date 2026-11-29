@@ -139,6 +139,11 @@ const (
 	// restarts the persistence clock, so repeated short bursts never add up
 	// to "sustained".
 	proxyUpstreamIdleClear = 30 * time.Minute
+	// diskPressureIdleClear: a log-fed data_disk_pressure key (a write that
+	// failed with ENOSPC/EDQUOT) that has not recurred for this long is
+	// cleared, so recovery is reported once writes succeed again instead of
+	// the condition idling until runtimeEventTTL drops it silently.
+	diskPressureIdleClear = time.Hour
 	// kickFailureStreak is the consecutive-failure count that makes repeated
 	// kick failures reportable.
 	kickFailureStreak = 3
@@ -193,6 +198,9 @@ type ClassSpec struct {
 	// for this long on the next snapshot (recorded as cleared when it had
 	// qualified), instead of letting it idle until the TTL drops it.
 	IdleClear time.Duration
+	// IdleClearKeyPrefix, when set, limits IdleClear to condition keys with
+	// this prefix; other keys of the class are cleared only explicitly.
+	IdleClearKeyPrefix string
 	// Keywords are the human phrasings used to find an existing issue about
 	// the same symptom (join-first search). Lower-case.
 	Keywords []string
@@ -201,6 +209,12 @@ type ClassSpec struct {
 	// ClassUnclassifiedRepeated.
 	LogFed bool
 }
+
+// LogFedKeyPrefix prefixes condition keys the slog feed derives from an
+// error attribute rather than a message (e.g. data_disk_pressure's
+// "log-fed: disk quota exceeded"). No other reporter clears these keys, so
+// their class idle-clears them (IdleClearKeyPrefix).
+const LogFedKeyPrefix = "log-fed: "
 
 // Classes is the runtime error allow-list.
 var Classes = map[string]ClassSpec{
@@ -211,7 +225,7 @@ var Classes = map[string]ClassSpec{
 	ClassInferenceAuthFailed:         {Component: "backend-auth", Severity: "high", MinCount: 1, Keywords: []string{"litellm 401", "inference 401", "inference 403", "authentication failure"}},
 	ClassAdvisoryPostFailed:          {Component: "github-client", Severity: "medium", MinCount: 1, Keywords: []string{"advisory post failed", "advisory digest"}},
 	ClassUpgradeStalled:              {Component: "agent-lifecycle", Severity: "high", MinCount: 1, Keywords: []string{"upgrade stalled", "upgrade stall"}},
-	ClassDataDiskPressure:            {Component: "agent-runtime", Severity: "high", MinCount: 1, Keywords: []string{"disk full", "disk pressure", "no space left"}},
+	ClassDataDiskPressure:            {Component: "agent-runtime", Severity: "high", MinCount: 1, IdleClear: diskPressureIdleClear, IdleClearKeyPrefix: LogFedKeyPrefix, Keywords: []string{"disk full", "disk pressure", "no space left", "disk quota exceeded"}},
 	ClassGitHubAppTokenMintFailed:    {Component: "github-client", Severity: "high", MinCount: 1, Keywords: []string{"token mint failed", "installation token", "agent token refresh failed"}},
 	ClassGitHubAppNotInstalled:       {Component: "github-client", Severity: "medium", MinCount: 1, Keywords: []string{"github app installation id is unset", "github app has no installation"}},
 	ClassForgeUnreachable:            {Component: "network", Severity: "medium", MinCount: 1, MinDuration: forgeUnreachableSustained, Keywords: []string{"github host unreachable", "forge unreachable"}},
@@ -552,7 +566,7 @@ func (t *RuntimeTracker) Evidence() []Evidence {
 			continue
 		}
 		spec := Classes[c.Class]
-		if spec.IdleClear > 0 && now.Sub(c.LastSeen) >= spec.IdleClear {
+		if spec.IdleClear > 0 && strings.HasPrefix(c.Key, spec.IdleClearKeyPrefix) && now.Sub(c.LastSeen) >= spec.IdleClear {
 			t.clearLocked(ck, c, now)
 			continue
 		}
