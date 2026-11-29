@@ -1453,6 +1453,12 @@ func runEvalCycle(
 	// #18493: release topic claims whose PR merged or closed, and follow a
 	// claimed PR's renamed head branch.
 	syncTopicClaims(beadStores, actionable, logger)
+	// #20441: the supervisor's fault beads are written here, from the same
+	// buildAgentStatus hive-status faults reads, and before the digest so it
+	// shows them this cycle.
+	if agentMgr != nil {
+		syncSupervisorFaultBeads(agentMgr.AllStatuses(), beadStores, time.Now(), logger)
+	}
 
 	// Phase 4 Part B: `plan`/`epic` label trigger. An actionable issue carrying a
 	// plan label auto-mints an epic and requests decomposition — the same flow as
