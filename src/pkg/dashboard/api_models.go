@@ -52,6 +52,13 @@ func (s *Server) handleBackends(w http.ResponseWriter, r *http.Request) {
 			// so authoritative for validation — but the client labels it and
 			// auto-heal sits it out until a fresh probe confirms it.
 			"stale": r.stale,
+			// refreshing: the list (last-good catalog when stale, else the
+			// static list) is a boot-time stand-in served while the first
+			// background discovery runs. Not a failure, so no discovery
+			// block rides with it; the client labels it "refreshing" and
+			// re-fetches shortly. Auto-heal still sits it out (stale or
+			// fallback is always set with it).
+			"refreshing": r.refreshing,
 		}
 		if r.stale && !r.staleAt.IsZero() {
 			entry["stale_at"] = r.staleAt.UTC().Format(time.RFC3339)
