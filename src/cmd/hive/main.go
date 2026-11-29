@@ -1152,14 +1152,18 @@ func (b *boot) wireBootClosures() {
 			// linearagent adapters behind the dashboard's consumer-defined
 			// interfaces — this composition root is the only non-test place that
 			// names the concrete types.
-			Watsonx:                 watsonxGateway{},
-			OpenRouter:              openRouterGateway{},
-			NewLinearAgent:          newLinearAgentGateway(b.logger),
-			LinearStoredViewerID:    linearStoredViewerID,
-			DelegateDecider:         newDelegateDeciderRunner(func() *config.Config { return b.cfg }),
-			ChatGrounder:            newChatGroundingRunner(func() *config.Config { return b.cfg }),
-			Governor:                b.gov,
-			GHClient:                b.ghClient,
+			Watsonx:              watsonxGateway{},
+			OpenRouter:           openRouterGateway{},
+			NewLinearAgent:       newLinearAgentGateway(b.logger),
+			LinearStoredViewerID: linearStoredViewerID,
+			DelegateDecider:      newDelegateDeciderRunner(func() *config.Config { return b.cfg }),
+			ChatGrounder:         newChatGroundingRunner(func() *config.Config { return b.cfg }),
+			Governor:             b.gov,
+			GHClient:             b.ghClient,
+			RepoHoldForge: func(repo string) dashboard.RepoHoldForge {
+				f, _ := forgeForRepo(b.cfg, repo, b.ghClient, b.logger).(dashboard.RepoHoldForge)
+				return f
+			},
 			StageEngineStatus:       func() stageengine.Status { return stageEngineStatus(b.cfg, b.ghClient, b.logger) },
 			ReviewerAutoscaleStatus: func() autoscale.Status { return reviewerAutoscaler.Status() },
 			ReviewEvents:            b.reviewEvents,

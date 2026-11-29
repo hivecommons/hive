@@ -1,0 +1,1 @@
+- Allow verified hive owners to hold and release Forgejo items from the dashboard, protect held pull requests from auto-merge, and hide unsupported queue actions.
