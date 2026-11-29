@@ -72,7 +72,7 @@ func (e ownershipEnv) hivePRFixStalledOwnership(pr github.PullRequest) (Ownershi
 	if !labels[strings.ToLower(stagelabels.Fixing.Label())] || !labels[strings.ToLower(stagelabels.StalledLabel)] {
 		return Ownership{}, false
 	}
-	if pr.HasFailingRequiredCheck() || pr.CIChecksRunning || cardConflictMergeState(pr) || prClaimed(pr, e) {
+	if pr.HasFailingRequiredCheck() || pr.CIChecksRunning || prFixStalledConflicting(pr) || prClaimed(pr, e) {
 		return Ownership{}, false
 	}
 	if _, busy := stageTrackerWorkerOn(e.workers, pr.Repo, pr.Number); busy {
@@ -87,4 +87,16 @@ func (e ownershipEnv) hivePRFixStalledOwnership(pr github.PullRequest) (Ownershi
 		reason = hivePRFixStalledUndeclaredReason
 	}
 	return yourTurn(OwnershipReasonHivePRFixStalled, reason), true
+}
+
+// prFixStalledConflicting reports a PR the fix lane would rebase: a
+// needs-rebase label, or GitHub's merge state dirty or conflicting. It
+// mirrors the card's conflict test without reading the card, which only
+// the card and its serving files may do.
+func prFixStalledConflicting(pr github.PullRequest) bool {
+	if labelSet(pr.Labels)["needs-rebase"] {
+		return true
+	}
+	state := strings.ToLower(strings.TrimSpace(pr.MergeableState))
+	return state == "dirty" || state == "conflicting"
 }
