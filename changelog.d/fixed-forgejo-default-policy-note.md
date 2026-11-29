@@ -1,1 +1,1 @@
-- Default reviewer, quality, scanner and guide policies now tell agents on a non-GitHub forge such as Forgejo to use `hive-clone` and `hive-push-branch`, matching the kick text, instead of only `gh`.
+- Default reviewer, quality, scanner and guide policies now tell agents on a non-GitHub forge such as Forgejo to use `hive-clone`, `hive-push-branch`, `hive-open-issue comment` and the `hive-gh` reads named in the kick text, matching the kick text, instead of only `gh`.
