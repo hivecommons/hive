@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-29 (v5.388.2)
+
+### Fixed
+
+- fix: deflake TestKickServerStopsWaitingForTheCollect (#20396)
+
 ## 2026-11-29 (v5.388.1)
 
 ### Fixed
