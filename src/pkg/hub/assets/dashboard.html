@@ -12427,10 +12427,15 @@
           document.getElementById('reach-section').style.display = 'none';
           return;
         }
-        /* 503 = hub running without GitHub credentials: no PR facts exist, so
-           the section stays hidden rather than rendering an empty shell. */
         if (!resp.ok) return;
         var data = await resp.json();
+        /* enabled === false = hub running without GitHub credentials (#20462):
+           no PR facts exist, so the section stays hidden rather than rendering
+           an empty shell. */
+        if (data && data.enabled === false) {
+          document.getElementById('reach-section').style.display = 'none';
+          return;
+        }
         document.getElementById('reach-section').style.display = '';
 
         var reports = data.reports || [];
