@@ -1,1 +1,0 @@
-- Added `hive-status`, a read-only agent tool the supervisor runs to read agent health (`hive-status faults`, `hive-status agents --json`) from the hive, so it no longer has to parse `/data/hive-state.json` (#20372).
