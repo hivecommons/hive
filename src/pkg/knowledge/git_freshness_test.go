@@ -2,6 +2,7 @@ package knowledge
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http/cgi"
 	"net/http/httptest"
@@ -340,5 +341,72 @@ func TestGitSourceHistoryFetchKeepsPartialCloneFilter(t *testing.T) {
 	freshnessGit(t, full, nil, "config", "remote.origin.partialclonefilter", "blob:none --upload-pack=evil")
 	if args := gitSourceHistoryFetchArgs(ctx, full, url, "main"); strings.Contains(strings.Join(args, " "), "--filter") {
 		t.Fatalf("untrusted filter accepted: %v", args)
+	}
+}
+
+func freshnessLogCalls(t *testing.T, log string) int {
+	t.Helper()
+	data, err := os.ReadFile(log)
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	return strings.Count(string(data), "log\n")
+}
+
+// A reindex at a new HEAD must run one history command for the whole tree,
+// not one `git log` per file.
+func TestGitSourceFreshnessOneHistoryPassPerHead(t *testing.T) {
+	repo := t.TempDir()
+	freshnessGit(t, repo, nil, "init")
+	files := []string{"a.md", "b.md", "c.md", "docs/d.md", "docs/e.md"}
+	for i, file := range files {
+		freshnessCommit(t, repo, fmt.Sprintf("202%d-01-02T03:04:05Z", i), file, "# "+file)
+	}
+	log := wrapFreshnessGit(t)
+	store, err := newGitSourceFileStore(repo, repo, "test", slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := freshnessLogCalls(t, log); got != 1 {
+		t.Fatalf("initial index ran %d history commands for %d files, want 1", got, len(files))
+	}
+	assertFreshness(t, store, "a", "2020-01-02T03:04:05Z")
+	assertFreshness(t, store, "e", "2024-01-02T03:04:05Z")
+
+	store.Reindex()
+	if got := freshnessLogCalls(t, log); got != 1 {
+		t.Fatalf("unchanged HEAD ran %d history commands in total, want 1", got)
+	}
+
+	freshnessCommit(t, repo, "2025-03-04T05:06:07Z", "b.md", "# b updated")
+	store.Reindex()
+	if got := freshnessLogCalls(t, log); got != 2 {
+		t.Fatalf("new HEAD ran %d history commands in total, want 2", got)
+	}
+	assertFreshness(t, store, "b", "2025-03-04T05:06:07Z")
+	assertFreshness(t, store, "a", "2020-01-02T03:04:05Z")
+}
+
+func TestParseGitHistoryTimes(t *testing.T) {
+	// Newest commit first: a path named like a timestamp, a path with a
+	// newline, an empty commit, then an older commit touching a.md again.
+	raw := "\x00200\x00\n1795973501\x00we\nird.md\x00a.md\x00" +
+		"\x00150\x00" +
+		"\x00100\x00\na.md\x00old.md\x00"
+	times, err := parseGitHistoryTimes(strings.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]int64{"1795973501": 200, "we\nird.md": 200, "a.md": 200, "old.md": 100}
+	if len(times) != len(want) {
+		t.Fatalf("times = %v, want %v", times, want)
+	}
+	for path, seconds := range want {
+		if got := times[path]; !got.Equal(time.Unix(seconds, 0)) {
+			t.Fatalf("%q = %v, want %d", path, got, seconds)
+		}
+	}
+	if _, err := parseGitHistoryTimes(strings.NewReader("\x00nope\x00\na.md\x00")); err == nil {
+		t.Fatal("malformed commit time accepted")
 	}
 }

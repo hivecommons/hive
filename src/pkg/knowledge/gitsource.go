@@ -1,9 +1,12 @@
 package knowledge
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/url"
@@ -214,20 +217,33 @@ func newGitSourceFileStore(indexDir, cloneDir, name string, logger *slog.Logger)
 	if err != nil {
 		return nil, err
 	}
-	times := &gitCommitTimes{cloneDir: absoluteCloneDir, logger: logger}
+	absoluteIndexDir, err := filepath.Abs(indexDir)
+	if err != nil {
+		return nil, err
+	}
+	scope, err := filepath.Rel(absoluteCloneDir, absoluteIndexDir)
+	if err != nil {
+		return nil, err
+	}
+	times := &gitCommitTimes{cloneDir: absoluteCloneDir, scope: filepath.ToSlash(scope), logger: logger}
 	return newFileStore(indexDir, name, logger, times.snapshot)
 }
 
-// gitCommitTimes resolves each file's last commit time in a git source clone,
-// caching results while HEAD is unchanged.
+// gitCommitTimes resolves each file's last commit time in a git source clone.
+// One history pass per HEAD fills the cache; reindexes at an unchanged HEAD
+// reuse it without running git log again.
 type gitCommitTimes struct {
 	cloneDir string
+	scope    string // index dir relative to cloneDir; "." for the whole clone
 	logger   *slog.Logger
 
-	mu     sync.Mutex
-	head   string
-	times  map[string]time.Time
-	warned bool // a history failure was already logged for head
+	// loadMu serializes history passes so concurrent reindexes at a new HEAD
+	// run one pass between them. It is never held together with mu.
+	loadMu sync.Mutex
+
+	mu    sync.Mutex
+	head  string
+	times map[string]time.Time // immutable once published for head
 }
 
 // snapshot returns a per-reindex lookup pinned to the current HEAD. Freshness
@@ -243,18 +259,123 @@ func (c *gitCommitTimes) snapshot() func(string) time.Time {
 	if err != nil || head == "" {
 		return unknown
 	}
-	c.mu.Lock()
-	if c.head != head {
-		c.head = head
-		c.times = make(map[string]time.Time)
-		c.warned = false
-	}
-	times := c.times
-	c.mu.Unlock()
-	return func(path string) time.Time { return c.lookup(times, head, path) }
+	times := c.timesFor(head)
+	return func(path string) time.Time { return c.lookup(times, path) }
 }
 
-func (c *gitCommitTimes) lookup(times map[string]time.Time, head, path string) time.Time {
+// timesFor returns the per-file commit times for head, running the history
+// pass only when head has no cached result yet.
+func (c *gitCommitTimes) timesFor(head string) map[string]time.Time {
+	if times, ok := c.cached(head); ok {
+		return times
+	}
+	c.loadMu.Lock()
+	defer c.loadMu.Unlock()
+	if times, ok := c.cached(head); ok {
+		return times
+	}
+	times, err := c.loadHistory(head)
+	// History is immutable for a pinned HEAD, so a failed pass is cached as
+	// unknown too and logged once per HEAD instead of once per reindex.
+	if err != nil {
+		c.logger.Warn("git source file history unavailable; freshness unknown until HEAD changes", "head", head, "error", err)
+		times = map[string]time.Time{}
+	}
+	c.mu.Lock()
+	c.head = head
+	c.times = times
+	c.mu.Unlock()
+	return times
+}
+
+func (c *gitCommitTimes) cached(head string) (map[string]time.Time, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.head == head && c.times != nil {
+		return c.times, true
+	}
+	return nil, false
+}
+
+// gitHistoryHeaderToken is the empty token %x00 puts before each commit in
+// `git log -z` output. Git never emits an empty path, so it is unambiguous.
+const gitHistoryHeaderToken = ""
+
+// loadHistory walks the history of head once, newest commit first, and keeps
+// the first commit time seen for each path under scope.
+func (c *gitCommitTimes) loadHistory(head string) (map[string]time.Time, error) {
+	args := []string{"--literal-pathspecs", "log", "-z", "--no-renames", "--no-show-signature", "--format=%x00%ct", "--name-only", head}
+	if c.scope != "" && c.scope != "." {
+		args = append(args, "--", c.scope)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), gitPullTimeout)
+	defer cancel()
+	cmd := c.command(ctx, args...)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	times, parseErr := parseGitHistoryTimes(stdout)
+	if parseErr != nil {
+		// Drain so git is not blocked writing to a pipe nobody reads.
+		_, _ = io.Copy(io.Discard, stdout)
+	}
+	if err := cmd.Wait(); err != nil {
+		return nil, err
+	}
+	if parseErr != nil {
+		return nil, parseErr
+	}
+	return times, nil
+}
+
+// parseGitHistoryTimes reads `git log -z --format=%x00%ct --name-only` output:
+// each commit is an empty token, its committer time, then its paths, the first
+// of which carries a leading newline.
+func parseGitHistoryTimes(r io.Reader) (map[string]time.Time, error) {
+	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1<<20)
+	scanner.Split(func(data []byte, atEOF bool) (int, []byte, error) {
+		if i := bytes.IndexByte(data, 0); i >= 0 {
+			return i + 1, data[:i], nil
+		}
+		if atEOF && len(data) > 0 {
+			return len(data), data, nil
+		}
+		return 0, nil, nil
+	})
+	times := make(map[string]time.Time)
+	var current time.Time
+	expectTime, firstPath := false, false
+	for scanner.Scan() {
+		token := scanner.Text()
+		switch {
+		case expectTime:
+			seconds, err := strconv.ParseInt(strings.TrimSpace(token), 10, 64)
+			if err != nil {
+				return nil, fmt.Errorf("parsing commit time %q: %w", token, err)
+			}
+			current = time.Unix(seconds, 0).UTC()
+			expectTime, firstPath = false, true
+		case token == gitHistoryHeaderToken:
+			expectTime = true
+		default:
+			if firstPath {
+				token = strings.TrimPrefix(token, "\n")
+				firstPath = false
+			}
+			if _, seen := times[token]; !seen {
+				times[token] = current
+			}
+		}
+	}
+	return times, scanner.Err()
+}
+
+func (c *gitCommitTimes) lookup(times map[string]time.Time, path string) time.Time {
 	absolutePath, err := filepath.Abs(path)
 	if err != nil {
 		return time.Time{}
@@ -263,34 +384,7 @@ func (c *gitCommitTimes) lookup(times map[string]time.Time, head, path string) t
 	if err != nil {
 		return time.Time{}
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if timestamp, ok := times[rel]; ok {
-		return timestamp
-	}
-	out, err := c.git("--literal-pathspecs", "log", "-1", "--no-show-signature", "--format=%ct", head, "--", filepath.ToSlash(rel))
-	// History is immutable for a pinned HEAD, so failures are cached as
-	// unknown too and logged once per HEAD instead of per file per reindex.
-	if err != nil {
-		if !c.warned && c.head == head {
-			c.warned = true
-			c.logger.Warn("git source file history unavailable; freshness unknown until HEAD changes", "path", path, "error", err)
-		}
-		times[rel] = time.Time{}
-		return time.Time{}
-	}
-	if strings.TrimSpace(string(out)) == "" {
-		times[rel] = time.Time{}
-		return time.Time{}
-	}
-	seconds, err := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64)
-	if err != nil {
-		times[rel] = time.Time{}
-		return time.Time{}
-	}
-	timestamp := time.Unix(seconds, 0).UTC()
-	times[rel] = timestamp
-	return timestamp
+	return times[filepath.ToSlash(rel)]
 }
 
 // git runs a local-only git command against the clone: no lazy fetches and
@@ -298,11 +392,15 @@ func (c *gitCommitTimes) lookup(times map[string]time.Time, head, path string) t
 func (c *gitCommitTimes) git(args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), gitPullTimeout)
 	defer cancel()
+	return c.command(ctx, args...).Output()
+}
+
+func (c *gitCommitTimes) command(ctx context.Context, args ...string) *exec.Cmd {
 	base := []string{"--git-dir=" + filepath.Join(c.cloneDir, gitDirName), "--work-tree=" + c.cloneDir, "--no-replace-objects"}
 	cmd := exec.CommandContext(ctx, "git", append(base, args...)...)
 	cmd.Dir = c.cloneDir
 	cmd.Env = append(gitSourceEnv(), "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=")
-	return cmd.Output()
+	return cmd
 }
 
 // StartSyncLoop runs periodic git pull + reindex until ctx is cancelled.
