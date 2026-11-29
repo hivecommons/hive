@@ -682,9 +682,11 @@ First match wins for classification:
 1. **Needs human** — `needs-human`, held, `stage/085-needs-decision`,
    `2-discussing`, or configured `dashboard.issue_bands.waiting_labels`.
 2. **Merge-eligible** — merge verdict `eligible`, or queued for Hive
-   auto-merge.
+   auto-merge with no failing CI. A queued PR with failing CI is Blocked
+   instead; an `eligible` verdict still wins, because the sweep only returns
+   it when the failing checks are not required.
 3. **Blocked** — merge verdict `blocked`, conflicts (`mergeable: no`), or
-   failing CI with failing check names.
+   failing CI with failing check names (including queued PRs with red CI).
 4. **In review** — merge verdict `outstanding`, a recorded Hive review link,
    or a GitHub review decision (see below).
 5. **Draft** — draft PRs.

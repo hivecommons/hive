@@ -207,8 +207,13 @@ func prBand(pr github.PullRequest, verdict *github.MergeVerdict, held bool, cfg 
 	role := prAgentRole(pr)
 	review := prGitHubReview(pr)
 	waiting := held || hasAnyLabel(labels, append(append([]string{}, prHumanGateLabels...), norm.WaitingLabels...)) || len(holdLabels(pr.Labels, hiveID)) > 0
-	eligible := (verdict != nil && verdict.State == github.MergeVerdictEligible) || prQueued(labels, autoMergeLabel)
-	blocked := (verdict != nil && verdict.State == github.MergeVerdictBlocked) || pr.Mergeable == github.MergeableNo || prCIFailing(pr)
+	ciFailing := prCIFailing(pr)
+	// Red CI outranks the queued label: a queued PR with red CI is blocked,
+	// not merge-eligible (hivecommons/hive#20361). An eligible sweep verdict
+	// still wins, because the sweep returns eligible for a PR red only on
+	// non-required checks and merges it.
+	eligible := (verdict != nil && verdict.State == github.MergeVerdictEligible) || (prQueued(labels, autoMergeLabel) && !ciFailing)
+	blocked := (verdict != nil && verdict.State == github.MergeVerdictBlocked) || pr.Mergeable == github.MergeableNo || ciFailing
 	inReview := (verdict != nil && verdict.State == github.MergeVerdictOutstanding) || pr.ReviewURL != "" || review != nil
 
 	band := "open"
@@ -375,7 +380,7 @@ func prBandSpec(key string, cfg config.DashboardIssueBandsConfig) BandSpec {
 		labels := uniqueLowerLabels(append(append([]string{}, prHumanGateLabels...), norm.WaitingLabels...))
 		return BandSpec{Key: key, Label: "Needs human", Rule: "held, or labelled " + strings.Join(labels, ", ") + " — a human must review, decide, or release the hold before automation continues"}
 	case "eligible":
-		return BandSpec{Key: key, Label: "Merge-eligible", Rule: "sweep verdict eligible, or queued for Hive auto-merge — nothing needed; it merges on its own"}
+		return BandSpec{Key: key, Label: "Merge-eligible", Rule: "sweep verdict eligible, or queued for Hive auto-merge with CI not failing; nothing needed, it merges once CI is green"}
 	case "blocked":
 		return BandSpec{Key: key, Label: "Blocked", Rule: "blocked sweep verdict, merge conflicts, or failing CI — read the verdict, rebase, or fix the checks"}
 	case "in-review":
@@ -513,7 +518,13 @@ func prQueued(labels map[string]bool, autoMergeLabel string) bool {
 	return labels[want]
 }
 
+// prCIFailing reports red CI. The GitHub client sets CIStatus to "failure"
+// (see github.PullRequest.HasFailingRequiredCheck); "failing" is still
+// accepted for older callers and fixtures (hivecommons/hive#20361).
 func prCIFailing(pr github.PullRequest) bool {
+	if pr.HasFailingRequiredCheck() {
+		return true
+	}
 	return strings.ToLower(pr.CIStatus) == "failing" && len(pr.FailingChecks) > 0
 }
 

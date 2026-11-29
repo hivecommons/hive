@@ -256,7 +256,8 @@
 
     function prCIFailing(pr) {
       const checks = (pr && pr.failing_checks) || [];
-      return pr && String(pr.ci_status || '').toLowerCase() === 'failing' && Array.isArray(checks) && checks.length > 0;
+      const status = String((pr && pr.ci_status) || '').toLowerCase();
+      return !!pr && (status === 'failure' || status === 'failing') && Array.isArray(checks) && checks.length > 0;
     }
 
     function prGitHubReview(pr) {
@@ -300,7 +301,7 @@
       const review = prGitHubReview(pr);
       const matches = {
         waiting: !!held || prHasAnyLabel(pr, PR_HUMAN_GATE_LABELS.concat(cfg.waitingLabels || [])) || holdLabels(Array.from(labels)).length > 0,
-        eligible: (v && v.state === 'eligible') || prQueued(pr),
+        eligible: (v && v.state === 'eligible') || (prQueued(pr) && !prCIFailing(pr)),
         blocked: (v && v.state === 'blocked') || (pr && pr.mergeable === 'no') || prCIFailing(pr),
         inReview: (v && v.state === 'outstanding') || !!(pr && pr.review_url) || !!review,
         draft: !!(pr && pr.draft)
@@ -334,7 +335,7 @@
       const cfg = repoIssueBandConfig();
       switch (band) {
         case 'waiting': return { label: 'Needs human', rule: 'held, or labelled ' + Array.from(new Set(PR_HUMAN_GATE_LABELS.concat(cfg.waitingLabels || []).map(l => String(l).toLowerCase()))).join(', ') + ' — a human must review, decide, or release the hold before automation continues' };
-        case 'eligible': return { label: 'Merge-eligible', rule: 'sweep verdict eligible, or queued for Hive auto-merge — nothing needed; it merges on its own' };
+        case 'eligible': return { label: 'Merge-eligible', rule: 'sweep verdict eligible, or queued for Hive auto-merge with CI not failing; nothing needed, it merges once CI is green' };
         case 'blocked': return { label: 'Blocked', rule: 'blocked sweep verdict, merge conflicts, or failing CI — read the verdict, rebase, or fix the checks' };
         case 'in-review': return { label: 'In review', rule: 'outstanding sweep verdict, a Hive review posted, or a GitHub review decision — nothing needed until the review resolves' };
         case 'draft': return { label: 'Draft', rule: 'draft on GitHub — nothing needed until it is marked ready for review' };

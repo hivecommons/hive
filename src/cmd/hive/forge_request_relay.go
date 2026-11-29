@@ -184,6 +184,10 @@ func (r *forgeRequestRelay) scanOnce(ctx context.Context) {
 	// Pushes first: an agent that drops a push and then a PR for the same
 	// branch in one tick gets the branch published before the PR is opened.
 	r.ensureQueueDirs()
+	now := time.Now()
+	for _, dir := range []string{r.pushDir, r.prDir, r.issueDir, r.reviewDir, r.mergeDir, r.readDir, r.cloneDir} {
+		github.SweepSettledRequestFiles(r.logger, dir, github.SettledRequestTTL, now)
+	}
 	for _, path := range pendingRequestFiles(r.pushDir) {
 		r.handlePushBranch(ctx, path)
 	}

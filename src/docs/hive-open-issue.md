@@ -439,6 +439,12 @@ find them; the `ERROR` line names the path, the agent and the reason. Delete the
 it back to `.json` to retry after fixing the cause (for a placeholder repo
 there is nothing to retry — tell the agent to use `--dry-run`).
 
+Quarantined files (`.failed`, `.bad`, `.denied`, `.rejected`) and their
+`.result.json` are removed automatically **24 hours** after they were
+settled (measured from the quarantine, not from the agent's original write).
+Inspect or rename a file back to `.json` within that window; copy it
+elsewhere if you need it for longer.
+
 A request that is structurally invalid — missing required fields for its
 kind, or an unrecognized kind — is rejected before authorization or any API
 call and quarantined immediately (renamed `.bad`); it is never retried, since

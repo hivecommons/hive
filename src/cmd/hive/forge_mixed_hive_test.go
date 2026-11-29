@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -145,7 +146,8 @@ func TestMergeForgeIntoGitHubResultServesForgeRepo(t *testing.T) {
 		t.Errorf("result stale (%v since %v); the only stale repo was the dropped GitHub share", got.StaleRepos, got.StaleSince)
 	}
 	for _, p := range fake.paths {
-		if p != "/api/v1/repos/acme/widgets/issues" && p != "/api/v1/repos/acme/widgets/pulls" {
+		// The per-PR CI and mergeability reads (#20364) hit widgets too.
+		if !strings.HasPrefix(p, "/api/v1/repos/acme/widgets/") {
 			t.Errorf("forge was asked about %s; only widgets lives there", p)
 		}
 	}
