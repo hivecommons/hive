@@ -206,6 +206,9 @@ func (h *ContributeWSHub) sendTokenRefreshFailed(c *ContributorConnection, reaso
 // expiry, then records the new mint time. The field names (github_token,
 // token_expires_at) match exactly what the relay's token_refresh handler
 // consumes in bin/contributor-relay.js. See #2393 item 2.
+// The connection mutex stays held through the bounded websocket write so an
+// assignment cannot change between the fence check and credential delivery.
+// Other operations needing c.mu may wait for the write deadline.
 func (h *ContributeWSHub) sendTokenRefresh(c *ContributorConnection, tok string, fences ...taskCredentialFence) error {
 	msg := WSMessage{
 		Type:           "token_refresh",
