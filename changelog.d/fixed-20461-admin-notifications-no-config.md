@@ -1,0 +1,1 @@
+- Hub: `GET /api/saas/admin/notifications` answers the default notification settings instead of HTTP 500 on a hub whose config file does not exist, so the self-hosted hub dashboard no longer logs a 500 on every load.
