@@ -504,7 +504,13 @@ Common causes:
   reporter raises the operator-action class `proxy_upstream_degraded`; check
   cluster egress, DNS and any outbound proxy toward GitHub.
 - The cache file exists but is empty, unreadable, or was not pre-created by the
-  entrypoint as `dev:hive-<agent> 0640`.
+  entrypoint as `dev:hive-<agent> 0640`. When the hive had to create the file
+  itself (owner-only `0600`, which the agent cannot read), every token write
+  for that agent logs the `not pre-created` warning (with `existing=true` on
+  the writes after the first) and `per-agent token cached ...
+  pre_created=false`. The next restart creates the file for the agent's
+  private group, as long as the entrypoint lists the name: a configured agent,
+  its declared replicas, or an autoscale lane's replicas up to the cap.
 - The GitHub App is not installed on the repo, or token minting failed for the
   installation/repository. A hosted hive whose `project.org` is still the slot
   placeholder (`available-…`) logs `app <id> has no installation for

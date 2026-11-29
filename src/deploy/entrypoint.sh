@@ -452,14 +452,20 @@ hive_ensure_agent_user() {
 # first agent its "review" keyword rule admits, and the dashboard can move it
 # to another reviewer without a restart. autoscale_lanes therefore lists
 # every agent that rule can resolve to, so the new lane's replicas can read
-# their tokens too. The default/ceiling mirror DefaultReviewerAutoscaleMax /
-# MaxAgentReplicas.
+# their tokens too. The dashboard and the admin MCP can also raise `max`
+# without a restart, and the autoscaler then starts <lane>-<max>. So every
+# lane gets its names up to the replica cap (MaxAgentReplicas, which
+# ReviewerAutoscaleConfig.EffectiveMax and Validate never exceed), not only
+# up to the `max` in the config at boot: a name provisioned here keeps its
+# UID in the uid map, the runtime's AllocateUID returns that same UID, and
+# the replica runs as the hive-<name> user, the one member of its token
+# group. A name the lane never reaches costs an idle user, group, empty agent
+# dir and empty token cache; no token is written until that agent launches.
 hive_collect_agent_names() {
   HIVE_COLLECT_CONFIG="$1" python3 - <<'PY'
 import glob, json, os, yaml
 
 MAX_REPLICAS = 5  # config.MaxAgentReplicas
-AUTOSCALE_DEFAULT_MAX = 4  # config.DefaultReviewerAutoscaleMax
 
 def replica_names(name, spec, floor=0):
     if not isinstance(spec, dict):
@@ -484,18 +490,13 @@ def autoscale_lanes(cfg, agent_specs):
     reviewers = review.get('reviewers') if isinstance(review.get('reviewers'), dict) else {}
     auto = reviewers.get('autoscale') if isinstance(reviewers.get('autoscale'), dict) else {}
     if not auto.get('enabled'):
-        return set(), 0
-    try:
-        mx = int(auto.get('max') or 0) or AUTOSCALE_DEFAULT_MAX
-    except (TypeError, ValueError):
-        mx = AUTOSCALE_DEFAULT_MAX
-    mx = min(mx, MAX_REPLICAS)
+        return set()
     listed = review.get('reviewer_agents') if isinstance(review.get('reviewer_agents'), list) else []
     lanes = {str(n).strip() for n in listed} | {str(auto.get('agent') or '').strip()}
     if not listed:
         lanes |= {n for n, spec in agent_specs.items()
                   if isinstance(spec, dict) and spec.get('enabled', True) is not False and review_keyword(n, spec)}
-    return {n for n in lanes if n in agent_specs}, mx
+    return {n for n in lanes if n in agent_specs}
 
 def head_slug(s):
     out, dash = [], False
@@ -559,10 +560,12 @@ if isinstance(agents, dict):
     agent_specs = dict(agents)
 elif isinstance(agents, list):
     agent_specs = {a['name']: a for a in agents if isinstance(a, dict) and 'name' in a}
-lanes, lane_max = autoscale_lanes(cfg, agent_specs)
+lanes = autoscale_lanes(cfg, agent_specs)
 for name, spec in agent_specs.items():
     names.add(name)
-    names.update(replica_names(name, spec, lane_max if name in lanes else 0))
+    # A raised `max` must land on a name provisioned here, so every lane
+    # gets the full replica cap (see the reviewer autoscale note above).
+    names.update(replica_names(name, spec, MAX_REPLICAS if name in lanes else 0))
     names.update(head_names(name, spec))
 
 # Also check pack YAML when an ACMM level is in force

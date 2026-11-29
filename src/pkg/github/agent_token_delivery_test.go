@@ -337,3 +337,55 @@ func TestWriteAgentToken_NoBotLoginPublishesNothing(t *testing.T) {
 		t.Errorf("bot-identity file must not exist without a bot login (stat err = %v)", err)
 	}
 }
+
+// TestWriteAgentToken_SelfCreatedFileIsNotPreCreated: when the entrypoint did
+// not pre-create an agent's cache (a reviewer replica the autoscaler started
+// after a runtime raise of review.reviewers.autoscale.max), the first write
+// creates it owner-only, which the agent cannot read. A later write finds that
+// file in place, but it is still the one this process made, so it must not be
+// reported as pre_created=true: that line read as if the agent could now read
+// its token, while every review it ran still could not.
+func TestWriteAgentToken_SelfCreatedFileIsNotPreCreated(t *testing.T) {
+	auth, logBuf, closeFn := newFakeAppAuth(t, "ghs-self-created")
+	defer closeFn()
+	useTempCacheDir(t)
+
+	// First write: no pre-created file, so this process creates it.
+	if err := auth.WriteAgentToken(context.Background(), "reviewer-3", "trusted", 2020); err != nil {
+		t.Fatalf("first WriteAgentToken: %v", err)
+	}
+	logBuf.Reset()
+
+	// Second write (a refresh): the file exists, but only because we made it.
+	if err := auth.WriteAgentToken(context.Background(), "reviewer-3", "trusted", 2020); err != nil {
+		t.Fatalf("second WriteAgentToken: %v", err)
+	}
+	logs := logBuf.String()
+	if strings.Contains(logs, "pre_created=true") {
+		t.Errorf("a cache file this process created itself was reported as pre-created; logs: %s", logs)
+	}
+	if !strings.Contains(logs, "pre_created=false") {
+		t.Errorf("token cached line does not say pre_created=false; logs: %s", logs)
+	}
+	if !strings.Contains(logs, "not pre-created") {
+		t.Errorf("the agent still cannot read the file, so the warning must repeat; logs: %s", logs)
+	}
+
+	// The entrypoint's own file (group-readable for the agent's private
+	// group) is still reported as pre-created, with no warning.
+	logBuf.Reset()
+	path := AgentTokenCachePath("reviewer-2")
+	if err := os.WriteFile(path, nil, preCreatedMode); err != nil {
+		t.Fatalf("pre-creating cache file: %v", err)
+	}
+	if err := os.Chmod(path, preCreatedMode); err != nil {
+		t.Fatalf("chmod pre-created file: %v", err)
+	}
+	if err := auth.WriteAgentToken(context.Background(), "reviewer-2", "trusted", 2019); err != nil {
+		t.Fatalf("WriteAgentToken(reviewer-2): %v", err)
+	}
+	logs = logBuf.String()
+	if !strings.Contains(logs, "pre_created=true") || strings.Contains(logs, "not pre-created") {
+		t.Errorf("entrypoint pre-created file misreported; logs: %s", logs)
+	}
+}

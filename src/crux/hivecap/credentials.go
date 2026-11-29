@@ -103,8 +103,14 @@ func (w *AppTokenWriter) WriteAgentToken(ctx context.Context, agentName, tier st
 		return fmt.Errorf("creating agent token dir: %w", err)
 	}
 	cachePath := crux.AgentTokenCachePath(dir, agentName)
-	_, statErr := os.Stat(cachePath)
-	preCreated := statErr == nil
+	// Pre-created means the entrypoint's group-readable file, not just any
+	// file: one this writer created on an earlier write is 0600 and the agent
+	// still cannot read it.
+	existed, preCreated := false, false
+	if info, statErr := os.Stat(cachePath); statErr == nil {
+		existed = true
+		preCreated = crux.AgentTokenCachePreCreated(info)
+	}
 	f, err := os.OpenFile(cachePath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, agentTokenCachePerms)
 	if err != nil {
 		return fmt.Errorf("opening agent token cache %s: %w", cachePath, err)
@@ -126,7 +132,7 @@ func (w *AppTokenWriter) WriteAgentToken(ctx context.Context, agentName, tier st
 	}
 	if !preCreated && agentUID > 0 {
 		w.logger().Warn("agent token cache was not pre-created by entrypoint — the agent CANNOT read it; ensure the sidecar's entrypoint created this file as dev:hive-<agent> 0640",
-			"agent", agentName, "uid", agentUID, "path", cachePath)
+			"agent", agentName, "uid", agentUID, "path", cachePath, "existing", existed)
 	}
 	w.logger().Info("per-agent token cached via hive callback", "agent", agentName, "tier", tier, "uid", agentUID, "pre_created", preCreated, "expires_at", resp.ExpiresAt)
 	return nil

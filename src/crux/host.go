@@ -1,5 +1,7 @@
 package crux
 
+import "io/fs"
+
 // This file holds the two contracts between the runtime and the host's forge
 // integration that used to make pkg/agent import pkg/github
 // (hivecommons/hive#13536): the shape of a created pull request, and the
@@ -55,4 +57,20 @@ const DefaultAgentTokenCacheDir = "/var/run/hive-metrics/agent-tokens"
 // AgentTokenCachePath is the per-agent token cache file under dir.
 func AgentTokenCachePath(dir, agentName string) string {
 	return dir + "/gh-token-" + agentName + ".cache"
+}
+
+// agentTokenCacheGroupRead is the group-read bit the entrypoint's per-agent
+// token cache carries (dev:hive-<agent> 0640).
+const agentTokenCacheGroupRead fs.FileMode = 0o040
+
+// AgentTokenCachePreCreated reports whether an existing per-agent token cache
+// has the shape the entrypoint gives it, so the agent can read it: a regular
+// file its private group may read. Existence alone does not say that. The
+// hive's token deliverer runs as dev without CAP_CHOWN and creates a missing
+// cache owner-only (0600), which no agent can read, and a later write finds
+// that same file in place. Only the entrypoint, as root, can hand the file to
+// the agent's private hive-<agent> group, and the deliverer never adds a
+// group bit, so a group-readable file is the entrypoint's.
+func AgentTokenCachePreCreated(info fs.FileInfo) bool {
+	return info != nil && info.Mode().IsRegular() && info.Mode().Perm()&agentTokenCacheGroupRead != 0
 }
