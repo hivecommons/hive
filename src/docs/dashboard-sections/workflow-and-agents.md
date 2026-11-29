@@ -51,6 +51,7 @@ How ready your repositories are for Hive to work on them alone, scored against a
 - **Overall ACMM** is the level both scores support. **Criteria Passed** counts the checks that pass.
 - With several repositories, a criterion passes if any repository passes it.
 - A waived criterion is marked as waived, not as failed.
+- A criterion marked **practice, not scored** is listed for reference and counts toward no level. Four L3 criteria that only a `.claude/` file could pass are marked this way, so L3 needs 3 of its 4 scored criteria.
 
 **What it is good for.** Use it to find what stops you reaching a higher level. Click **Open Issue** on a failed criterion to file the work.
 

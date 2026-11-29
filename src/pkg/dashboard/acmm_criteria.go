@@ -9,7 +9,15 @@ type ACMMCriterion struct {
 	Category string
 	Name     string
 	Patterns []string // paths or file-basename globs (pass if ANY exists)
+	// Unscored keeps the criterion on the panel as a recommended practice
+	// but leaves it out of every level total and of CriteriaTotal (#20125).
+	// The zero value means scored, so a criterion counts unless it opts
+	// out here. Read it through Scored.
+	Unscored bool
 }
+
+// Scored reports whether the criterion counts toward its level's score.
+func (c ACMMCriterion) Scored() bool { return !c.Unscored }
 
 // acmmLevelNames maps numeric ACMM levels to human-readable names. Levels
 // 1-6 mirror the canonical pack names in src/pkg/config/packs/level-*.yaml.
@@ -73,7 +81,13 @@ var universalCriteria = []ACMMCriterion{
 	{ID: "acmm:correction-capture", Source: "acmm", Level: 2, Category: "learning", Name: "Correction capture",
 		Patterns: []string{".claude/memory/", ".memory/", "corrections.jsonl"}},
 
-	// ── L3 Quality-Gated (8) ──
+	// ── L3 Quality-Gated (8: 4 scored, 4 practice only) ──
+	// layered-safety, mechanical-enforcement, session-summary and
+	// structural-gates match only .claude/* paths, so a project that does
+	// not use Claude Code could never pass them, while an empty
+	// .claude/settings.json passed three. They stay listed as practices
+	// but are not scored (#20125), as the upstream console scanner has
+	// done since kubestellar/console#8700. L3 is then 3 of 4 scored.
 	{ID: "acmm:pr-acceptance-metric", Source: "acmm", Level: 3, Category: "feedback-loop", Name: "PR acceptance metric",
 		Patterns: []string{"scripts/build-accm-history.mjs", ".github/workflows/accm-history-update.yml", "scripts/pr-metrics.mjs", ".github/workflows/pr-metrics.yml", "docs/metrics.md"}},
 	{ID: "acmm:pr-review-rubric", Source: "acmm", Level: 3, Category: "feedback-loop", Name: "PR review rubric",
@@ -82,13 +96,13 @@ var universalCriteria = []ACMMCriterion{
 		Patterns: []string{"public/analytics.js", "web/public/analytics.js", "web/src/components/analytics/", "docs/quality.md", ".github/workflows/quality-report.yml", "docs/AI-QUALITY-ASSURANCE.md"}},
 	{ID: "acmm:ci-matrix", Source: "acmm", Level: 3, Category: "feedback-loop", Name: "CI test matrix",
 		Patterns: []string{".github/workflows/ci.yml", ".github/workflows/test.yml", ".github/workflows/build.yml"}},
-	{ID: "acmm:layered-safety", Source: "acmm", Level: 3, Category: "governance", Name: "Layered safety model",
+	{ID: "acmm:layered-safety", Source: "acmm", Level: 3, Unscored: true, Category: "governance", Name: "Layered safety model",
 		Patterns: []string{".claude/settings.json", ".claude/settings.local.json"}},
-	{ID: "acmm:mechanical-enforcement", Source: "acmm", Level: 3, Category: "governance", Name: "Mechanical enforcement",
+	{ID: "acmm:mechanical-enforcement", Source: "acmm", Level: 3, Unscored: true, Category: "governance", Name: "Mechanical enforcement",
 		Patterns: []string{".claude/settings.json"}},
-	{ID: "acmm:session-summary", Source: "acmm", Level: 3, Category: "learning", Name: "Session summary artifact",
+	{ID: "acmm:session-summary", Source: "acmm", Level: 3, Unscored: true, Category: "learning", Name: "Session summary artifact",
 		Patterns: []string{".claude/session-summary.md", ".claude/checkpoint.md"}},
-	{ID: "acmm:structural-gates", Source: "acmm", Level: 3, Category: "traceability", Name: "Structural gates",
+	{ID: "acmm:structural-gates", Source: "acmm", Level: 3, Unscored: true, Category: "traceability", Name: "Structural gates",
 		Patterns: []string{".claude/settings.json"}},
 
 	// ── L4 Security-Aware (9) ──
