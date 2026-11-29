@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-29 (v5.389.0)
+
+### Added
+
+- Dashboard: a held PR that a trusted human approved at its current head now shows as "waiting for you", naming the hold label to remove or the dashboard release action.
+
 ## 2026-11-29 (v5.388.9)
 
 ### Fixed

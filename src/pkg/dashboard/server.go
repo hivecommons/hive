@@ -3077,6 +3077,7 @@ func (s *Server) UpdateStatusIfFresh(status *StatusPayload, buildEpoch uint64) b
 	s.statusMu.RUnlock()
 	status.DeepHealth = s.healthSummaryFor(status, readyForDeep)
 
+	s.reconcileKnowledgeGitSyncAlerts()
 	s.systemAlertsMu.RLock()
 	if len(s.systemAlerts) > 0 {
 		status.SystemAlerts = make([]SystemAlert, len(s.systemAlerts))
