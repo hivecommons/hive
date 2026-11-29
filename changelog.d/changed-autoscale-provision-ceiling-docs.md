@@ -1,1 +1,0 @@
-- The review swarm docs now say the entrypoint provisions each autoscale lane's replica names up to the replica cap, not only up to `max`, so raising `max` from the dashboard or the admin MCP needs no restart (#20388).
