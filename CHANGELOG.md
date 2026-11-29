@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-29 (v5.388.9)
+
+### Fixed
+
+- The governor skips scheduled supervisor kicks when the fault set has not changed, with a six-hour fallback so persistent faults still get a fresh summary ([#20443](https://github.com/hivecommons/hive/issues/20443)).
+
 ## 2026-11-29 (v5.388.8)
 
 ### Changed
