@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-29 (v5.388.6)
+
+### Changed
+
+- **ACMM L3 no longer requires `.claude/` files.** `acmm:layered-safety`, `acmm:mechanical-enforcement`, `acmm:structural-gates` and `acmm:session-summary` matched only `.claude/*` paths, so a project without Claude Code could not reach L3 while an empty `.claude/settings.json` passed three of them. They are now listed on the ACMM panel as "practice, not scored" and still offer Open Issue, but they count toward no level total or `criteria_total`; L3 passes at 3 of its 4 scored criteria. Criterion IDs are unchanged ([#20125](https://github.com/hivecommons/hive/issues/20125)).
+
 ## 2026-11-29 (v5.388.5)
 
 ### Changed
