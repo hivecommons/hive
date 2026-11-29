@@ -144,7 +144,7 @@ func pendingMissingHeadPerspectives(state DispatchState, pr PullRequest, perspec
 //
 // Heads run with their own backend and model, so no review_models pool or
 // perspective_models override applies: the head IS the model.
-func (p *DispatchPlan) dispatchHeads(pr PullRequest, reviewers []AgentCapability, opts DispatchOptions, delivered map[Perspective]Verdict, deliveredHeads map[Perspective][]string, revisiting bool, delta *DeltaContext, availableSlots int, now time.Time) int {
+func (p *DispatchPlan) dispatchHeads(pr PullRequest, reviewers []AgentCapability, opts DispatchOptions, delivered map[Perspective]Verdict, deliveredHeads map[Perspective][]string, asked map[Perspective]bool, revisiting bool, delta *DeltaContext, availableSlots int, now time.Time) int {
 	keys, groups := headGroups(reviewers)
 	if len(keys) == 0 {
 		return availableSlots
@@ -162,6 +162,19 @@ func (p *DispatchPlan) dispatchHeads(pr PullRequest, reviewers []AgentCapability
 		}
 		for persp := range delivered {
 			admitted[persp] = true
+		}
+		// A perspective asked on this head whose rows expired, with no
+		// report, holds its place in the budget: it is owed until it
+		// reports, so it is admitted again even when the delivered
+		// perspectives (a queue-mode report nobody asked for, say) already
+		// fill the count, as on the split path. In the hive's dispatch
+		// order, and in one cycle no more than the cap as it stands now.
+		reasked := 0
+		for _, persp := range opts.Perspectives.List() {
+			if asked[persp] && !admitted[persp] && reasked < perPR {
+				admitted[persp] = true
+				reasked++
+			}
 		}
 		var kept []headPerspective
 		for _, m := range missing {
@@ -196,10 +209,10 @@ func (p *DispatchPlan) dispatchHeads(pr PullRequest, reviewers []AgentCapability
 			ReviewBotMinPriority:  opts.ReviewBotMinPriority,
 			ReviewBackend:         reviewer.Backend,
 			ReviewModel:           reviewer.Model,
-			Delta:                 delta,
+			Delta:                 deltaFor(delta, m.Perspective),
 		})
-		p.ReviewKicks = append(p.ReviewKicks, DispatchKick{Agent: reviewer.Name, Message: msg, PRRef: fmt.Sprintf("%s#%d", pr.Repo, pr.Number), Kind: "review", Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, BodyDigest: pr.BodyDigest, Perspective: m.Perspective, Head: m.Head, AuthorAgent: pr.AuthorAgent, HiveAuthored: hiveAuthored(pr, opts), AuthorModel: pr.AuthorModel, ReviewBackend: reviewer.Backend, ReviewModel: reviewer.Model, DeltaPreviousHead: deltaPreviousHead(delta), Priority: pr.Priority})
-		p.State.Pending = append(p.State.Pending, PendingReview{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, BodyDigest: pr.BodyDigest, Perspective: m.Perspective, Agent: reviewer.Name, Head: m.Head, AuthorAgent: pr.AuthorAgent, HiveAuthored: hiveAuthored(pr, opts), AuthorModel: pr.AuthorModel, ReviewModel: strings.TrimSpace(reviewer.Model), DeltaPreviousHead: deltaPreviousHead(delta), Dispatched: now})
+		p.ReviewKicks = append(p.ReviewKicks, DispatchKick{Agent: reviewer.Name, Message: msg, PRRef: fmt.Sprintf("%s#%d", pr.Repo, pr.Number), Kind: "review", Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, BodyDigest: pr.BodyDigest, Perspective: m.Perspective, Head: m.Head, AuthorAgent: pr.AuthorAgent, HiveAuthored: hiveAuthored(pr, opts), AuthorModel: pr.AuthorModel, ReviewBackend: reviewer.Backend, ReviewModel: reviewer.Model, DeltaPreviousHead: deltaPreviousHead(deltaFor(delta, m.Perspective)), Priority: pr.Priority})
+		p.State.Pending = append(p.State.Pending, PendingReview{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, BodyDigest: pr.BodyDigest, Perspective: m.Perspective, Agent: reviewer.Name, Head: m.Head, AuthorAgent: pr.AuthorAgent, HiveAuthored: hiveAuthored(pr, opts), AuthorModel: pr.AuthorModel, ReviewModel: strings.TrimSpace(reviewer.Model), DeltaPreviousHead: deltaPreviousHead(deltaFor(delta, m.Perspective)), Dispatched: now})
 		availableSlots--
 	}
 	return availableSlots
@@ -225,6 +238,7 @@ func (p *DispatchPlan) dispatchCombinedHeads(pr PullRequest, keys []string, grou
 		if !free {
 			continue
 		}
+		kickDelta := deltaFor(delta, perspectives...)
 		msg := BuildCombinedPrompt(pr, perspectives, PromptOptions{
 			HeadRecordOnly:        head,
 			Revise:                revisiting,
@@ -236,11 +250,11 @@ func (p *DispatchPlan) dispatchCombinedHeads(pr PullRequest, keys []string, grou
 			ReviewBotMinPriority:  opts.ReviewBotMinPriority,
 			ReviewBackend:         reviewer.Backend,
 			ReviewModel:           reviewer.Model,
-			Delta:                 delta,
+			Delta:                 kickDelta,
 		})
-		p.ReviewKicks = append(p.ReviewKicks, DispatchKick{Agent: reviewer.Name, Message: msg, PRRef: fmt.Sprintf("%s#%d", pr.Repo, pr.Number), Kind: "review", Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, BodyDigest: pr.BodyDigest, Perspective: perspectives[0], Perspectives: perspectives, Head: head, AuthorAgent: pr.AuthorAgent, HiveAuthored: hiveAuthored(pr, opts), AuthorModel: pr.AuthorModel, ReviewBackend: reviewer.Backend, ReviewModel: reviewer.Model, DeltaPreviousHead: deltaPreviousHead(delta), Priority: pr.Priority})
+		p.ReviewKicks = append(p.ReviewKicks, DispatchKick{Agent: reviewer.Name, Message: msg, PRRef: fmt.Sprintf("%s#%d", pr.Repo, pr.Number), Kind: "review", Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, BodyDigest: pr.BodyDigest, Perspective: perspectives[0], Perspectives: perspectives, Head: head, AuthorAgent: pr.AuthorAgent, HiveAuthored: hiveAuthored(pr, opts), AuthorModel: pr.AuthorModel, ReviewBackend: reviewer.Backend, ReviewModel: reviewer.Model, DeltaPreviousHead: deltaPreviousHead(kickDelta), Priority: pr.Priority})
 		for _, persp := range perspectives {
-			p.State.Pending = append(p.State.Pending, PendingReview{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, BodyDigest: pr.BodyDigest, Perspective: persp, Agent: reviewer.Name, Head: head, AuthorAgent: pr.AuthorAgent, HiveAuthored: hiveAuthored(pr, opts), AuthorModel: pr.AuthorModel, ReviewModel: strings.TrimSpace(reviewer.Model), DeltaPreviousHead: deltaPreviousHead(delta), Dispatched: now})
+			p.State.Pending = append(p.State.Pending, PendingReview{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, BodyDigest: pr.BodyDigest, Perspective: persp, Agent: reviewer.Name, Head: head, AuthorAgent: pr.AuthorAgent, HiveAuthored: hiveAuthored(pr, opts), AuthorModel: pr.AuthorModel, ReviewModel: strings.TrimSpace(reviewer.Model), DeltaPreviousHead: deltaPreviousHead(kickDelta), Dispatched: now})
 		}
 		availableSlots--
 	}

@@ -63,6 +63,11 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 	// outside the PR; an Approve of the head after the failure is the
 	// person's "retry now" (the lane re-queues it on its next pass).
 	queueRejected := lower == stageengineprstage.AutoMergeReasonNativeQueueRejectedRepeatedly
+	// GitHub refused the merge (or the merge queue enqueue) for a missing
+	// approving review. It is a lane rule, but not one a maintainer merges
+	// past: the refusal re-arms when GitHub's review decision changes, so
+	// the hive merges or queues the head itself once the approval is there.
+	reviewRefused := lower == stageengineprstage.AutoMergeReasonMergeRefusedReview
 
 	// WHAT it is waiting on: the question, most specific source first. A
 	// reviewer's own question is quoted verbatim — it is the text the
@@ -180,6 +185,8 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 	case queueRejected:
 		d.Question = "GitHub's merge queue failed this head repeatedly on the same base, so the hive stopped queueing it every " + strconv.Itoa(int(stageengineprstage.MergeRefusalRecheck.Minutes())) + " minutes. Fix what the failing merge-group check needs (often in another repository), then Retry now; the hive also retries it on its own every " +
 			nativeQueueRepeatedHours(stageengineprstage.NativeQueueRepeatedRecheck) + ". Or close it?"
+	case reviewRefused:
+		d.Question = "GitHub needs an approving review from someone with write access before the hive can merge this, and the hive's App cannot give it. Approve it on GitHub and the hive merges it on its next pass, or give direction, or close it?"
 	case laneRule:
 		d.Question = "The hive never merges this by itself (" + decisionPlainReason(base) + "). Approve it for a maintainer to merge, give direction, or close it?"
 	default:
@@ -215,6 +222,9 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 		d.Blocker = "The merge group fails the same way at this head and base, so queueing it again buys the same failure. The hive retries it " +
 			nativeQueueRepeatedHours(stageengineprstage.NativeQueueRepeatedRecheckFirst) + " after the second failure and then every " +
 			nativeQueueRepeatedHours(stageengineprstage.NativeQueueRepeatedRecheck) + ", and at once on a new commit, a base change or Retry now."
+	case reviewRefused:
+		d.Blocker = "Branch protection refused the hive's merge until someone with write access approves this head on GitHub (or the reviewer who requested changes clears that review). Once GitHub's rule is met the hive merges or queues it on its next pass; it also tries again every " +
+			strconv.Itoa(int(stageengineprstage.MergeRefusalRecheck.Minutes())) + " minutes."
 	case laneRule:
 		d.Blocker = "The hive never merges this by itself. After approval, a maintainer merges."
 	case forkGuarded:

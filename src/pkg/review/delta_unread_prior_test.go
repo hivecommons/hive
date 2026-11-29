@@ -166,11 +166,14 @@ func TestPlanDeltaRealRequiresHumanStillAnchorsDelta(t *testing.T) {
 		name    string
 		reports func() []PerspectiveReport
 	}{
+		// The security perspective, so the hold stands on a contributor PR
+		// too: the contributor rule resolves a non-security requires_human
+		// hands-free, and the premise below needs a requires_human prior.
 		{"a real reason", func() []PerspectiveReport {
 			var out []PerspectiveReport
 			for _, p := range DefaultPerspectives {
-				if p == PerspectiveCorrectness {
-					out = append(out, unreadPriorReport(p, VerdictRequiresHuman, "The retry loop never backs off; a person should decide the retry policy."))
+				if p == PerspectiveSecurity {
+					out = append(out, unreadPriorReport(p, VerdictRequiresHuman, "Read the diff: the new job runs on pull_request_target with write permissions; a person must decide whether that is acceptable."))
 					continue
 				}
 				out = append(out, unreadPriorReport(p, VerdictApprove, "Read the diff; fine."))
@@ -198,5 +201,26 @@ func TestPlanDeltaRealRequiresHumanStillAnchorsDelta(t *testing.T) {
 			plan := PlanDispatch([]PullRequest{baseMergeHead()}, art, DispatchState{}, deltaOpts(reviewer("r1")))
 			assertDeltaReview(t, plan)
 		})
+	}
+}
+
+// PriorAnchorsDelta is what the sweep's compare fetch (reviewDeltaDiffFor)
+// and the planner both ask, so a prior with an unread perspective costs no
+// compare either.
+func TestPriorAnchorsDeltaRefusesUnreadPrior(t *testing.T) {
+	unread := unreadPriorArtifact(t, allUnreadPriorReports(func(Perspective) string { return plumbingRefusedSummary })).Items[0]
+	if PriorAnchorsDelta(unread) {
+		t.Fatalf("a prior nobody read for anchors a delta: %+v", unread)
+	}
+	var reports []PerspectiveReport
+	for _, p := range DefaultPerspectives {
+		if p == PerspectiveSecurity {
+			reports = append(reports, unreadPriorReport(p, VerdictRequiresHuman, "Read the diff: the new job runs on pull_request_target with write permissions; a person must decide whether that is acceptable."))
+			continue
+		}
+		reports = append(reports, unreadPriorReport(p, VerdictApprove, "Read the diff; fine."))
+	}
+	if real := unreadPriorArtifact(t, reports).Items[0]; !PriorAnchorsDelta(real) {
+		t.Fatalf("a real requires_human no longer anchors a delta: %+v", real)
 	}
 }

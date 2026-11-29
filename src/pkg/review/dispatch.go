@@ -810,11 +810,17 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 		var delivered map[Perspective]Verdict
 		var deliveredHeads map[Perspective][]string
 		var awaiting *Aggregate
+		// recordedOwed is what this head's aggregate recorded it was owed
+		// (Aggregate.Owed): perspectives asked here, kept after the
+		// dispatch rows they were read from are gone.
+		var recordedOwed []Perspective
 		if answeredHead(pr) {
 			plan.answerHead(pr, artifact, opts, now)
 			continue
 		}
 		if agg, ok := artifact.AggregateForBody(pr.Repo, pr.Number, pr.HeadSHA, pr.BodyDigest); ok {
+			plan.liftUnansweredHeadsHold(pr, agg)
+			recordedOwed = agg.Owed
 			// A verdict normally settles a PR until its head moves. That is
 			// right while the reviewer is sound, and a trap once a
 			// reviewer-side defect is found: without this, verdicts produced
@@ -945,7 +951,7 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 		// the perspectives still owed; like pending entries, they rule out
 		// the restamp, which would race them.
 		if !revisiting && (delivered == nil || recordedOnly) {
-			mode, ctx, prior := planDelta(pr, artifact, opts, now)
+			mode, ctx, prior := planDelta(pr, artifact, plan.State, opts, now)
 			switch mode {
 			case deltaModeTrivial:
 				if !plan.hasPendingForHead(pr) && !recordedOnly {
@@ -957,6 +963,9 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 				delta = ctx
 			}
 		}
+		if awaiting != nil && plan.holdUnansweredHeads(pr, *awaiting, opts, now) {
+			continue
+		}
 		if availableSlots <= 0 {
 			if len(pendingMissingPerspectives(plan.State, pr, opts.Perspectives.List(), delivered)) > 0 {
 				plan.recordWait(pr, ReviewWaitNoParallelSlot)
@@ -964,8 +973,9 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 			continue
 		}
 		authorBase := prAuthorBase(pr, opts.Agents)
+		asked := askedForPR(plan.State, pr, recordedOwed, opts.Perspectives)
 		if prHeads := reviewersForPR(heads, pr.AuthorAgent, authorBase); len(prHeads) > 0 {
-			availableSlots = plan.dispatchHeads(pr, prHeads, opts, delivered, deliveredHeads, revisiting, delta, availableSlots, now)
+			availableSlots = plan.dispatchHeads(pr, prHeads, opts, delivered, deliveredHeads, asked, revisiting, delta, availableSlots, now)
 			// Once every head has settled, the base reviews the heads'
 			// reports and records the decided verdict (#13542).
 			if awaiting != nil {
@@ -991,7 +1001,9 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 		// is deliberately not applied here: it exists to bound how many review
 		// COMMENTS one PR collects, and a combined review produces exactly one
 		// however many perspectives it covers. Applying it anyway would drop
-		// perspectives to buy quiet that has already been bought.
+		// perspectives to buy quiet that has already been bought. Every
+		// perspective the kick asks is owed by name until it reports
+		// (reviewCoverage), whatever the cap says.
 		if opts.CombinedPerspectives {
 			reviewer, free := freeReviewer(prReviewers, plan.inFlight(opts, now))
 			if !free {
@@ -1017,6 +1029,9 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 				plan.State.Human = upsertHuman(plan.State.Human, HumanReviewHold{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, Reason: noIndependentModelReason(pr.AuthorModel), UpdatedAt: now})
 				continue
 			}
+			// One prompt for every perspective it asks: a delta only when
+			// each of them reported at the previous head.
+			kickDelta := deltaFor(delta, missing...)
 			msg := BuildCombinedPrompt(pr, missing, PromptOptions{
 				PostComments:          opts.PostComments,
 				AcknowledgeNoFindings: opts.AcknowledgeNoFindings,
@@ -1029,11 +1044,11 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 				ReviewBotMinPriority:  opts.ReviewBotMinPriority,
 				ReviewBackend:         choice.Backend,
 				ReviewModel:           choice.Model,
-				Delta:                 delta,
+				Delta:                 kickDelta,
 			})
-			plan.ReviewKicks = append(plan.ReviewKicks, DispatchKick{Agent: agent, Message: msg, PRRef: fmt.Sprintf("%s#%d", pr.Repo, pr.Number), Kind: "review", Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, BodyDigest: pr.BodyDigest, Perspective: missing[0], Perspectives: missing, AuthorAgent: pr.AuthorAgent, HiveAuthored: hiveAuthored(pr, opts), AuthorModel: pr.AuthorModel, ReviewBackend: choice.Backend, ReviewModel: choice.Model, ReviewModelFallback: choice.Fallback, BotAuthorRouted: botRouted, DeltaPreviousHead: deltaPreviousHead(delta), Priority: pr.Priority})
+			plan.ReviewKicks = append(plan.ReviewKicks, DispatchKick{Agent: agent, Message: msg, PRRef: fmt.Sprintf("%s#%d", pr.Repo, pr.Number), Kind: "review", Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, BodyDigest: pr.BodyDigest, Perspective: missing[0], Perspectives: missing, AuthorAgent: pr.AuthorAgent, HiveAuthored: hiveAuthored(pr, opts), AuthorModel: pr.AuthorModel, ReviewBackend: choice.Backend, ReviewModel: choice.Model, ReviewModelFallback: choice.Fallback, BotAuthorRouted: botRouted, DeltaPreviousHead: deltaPreviousHead(kickDelta), Priority: pr.Priority})
 			for _, p := range missing {
-				plan.State.Pending = append(plan.State.Pending, PendingReview{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, BodyDigest: pr.BodyDigest, Perspective: p, Agent: agent, AuthorAgent: pr.AuthorAgent, HiveAuthored: hiveAuthored(pr, opts), AuthorModel: pr.AuthorModel, ReviewModel: stampedReviewModel(reviewer, choice), DeltaPreviousHead: deltaPreviousHead(delta), Dispatched: now})
+				plan.State.Pending = append(plan.State.Pending, PendingReview{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, BodyDigest: pr.BodyDigest, Perspective: p, Agent: agent, AuthorAgent: pr.AuthorAgent, HiveAuthored: hiveAuthored(pr, opts), AuthorModel: pr.AuthorModel, ReviewModel: stampedReviewModel(reviewer, choice), DeltaPreviousHead: deltaPreviousHead(kickDelta), Dispatched: now})
 			}
 			availableSlots--
 			continue
@@ -1052,9 +1067,23 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 		// already received is what makes "max perspectives per PR" mean what
 		// it says. A force-push clears the pending entries, so genuinely new
 		// code earns a fresh budget.
+		//
+		// A perspective already asked on this head whose row expired with no
+		// report is owed until it reports (reviewCoverage), and it already
+		// holds part of the budget: it is asked again first, and even when
+		// the rest of the budget is spent, so the cap never leaves an asked
+		// perspective unasked while the head waits on it.
 		if perPR := opts.effectiveMaxPerspectivesPerPR(); perPR > 0 {
 			covered := opts.Perspectives.Len() - len(missing)
 			remaining := perPR - covered
+			var reasked int
+			missing, reasked = owedFirst(missing, asked)
+			// In one cycle no more re-asks than the cap as it stands now: a
+			// cap lowered since the perspectives were asked bounds them too.
+			reasked = min(reasked, perPR)
+			if remaining < reasked {
+				remaining = reasked
+			}
 			if remaining <= 0 {
 				continue
 			}
@@ -1088,6 +1117,9 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 				plan.State.Human = upsertHuman(plan.State.Human, HumanReviewHold{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, Reason: noIndependentModelReason(pr.AuthorModel), UpdatedAt: now})
 				continue
 			}
+			// A delta only for a perspective that reported at the previous
+			// head; one absent there reads the whole change.
+			perspectiveDelta := deltaFor(delta, perspective)
 			msg := BuildPerspectivePromptWith(perspective, pr, PromptOptions{
 				PostComments:          opts.PostComments,
 				AcknowledgeNoFindings: opts.AcknowledgeNoFindings,
@@ -1100,10 +1132,10 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 				ReviewBotMinPriority:  opts.ReviewBotMinPriority,
 				ReviewBackend:         choice.Backend,
 				ReviewModel:           choice.Model,
-				Delta:                 delta,
+				Delta:                 perspectiveDelta,
 			})
-			plan.ReviewKicks = append(plan.ReviewKicks, DispatchKick{Agent: agent, Message: msg, PRRef: fmt.Sprintf("%s#%d", pr.Repo, pr.Number), Kind: "review", Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, BodyDigest: pr.BodyDigest, Perspective: perspective, AuthorAgent: pr.AuthorAgent, HiveAuthored: hiveAuthored(pr, opts), AuthorModel: pr.AuthorModel, ReviewBackend: choice.Backend, ReviewModel: choice.Model, ReviewModelFallback: choice.Fallback, BotAuthorRouted: botRouted, DeltaPreviousHead: deltaPreviousHead(delta), Priority: pr.Priority})
-			plan.State.Pending = append(plan.State.Pending, PendingReview{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, BodyDigest: pr.BodyDigest, Perspective: perspective, Agent: agent, AuthorAgent: pr.AuthorAgent, HiveAuthored: hiveAuthored(pr, opts), AuthorModel: pr.AuthorModel, ReviewModel: stampedReviewModel(reviewer, choice), DeltaPreviousHead: deltaPreviousHead(delta), Dispatched: now})
+			plan.ReviewKicks = append(plan.ReviewKicks, DispatchKick{Agent: agent, Message: msg, PRRef: fmt.Sprintf("%s#%d", pr.Repo, pr.Number), Kind: "review", Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, BodyDigest: pr.BodyDigest, Perspective: perspective, AuthorAgent: pr.AuthorAgent, HiveAuthored: hiveAuthored(pr, opts), AuthorModel: pr.AuthorModel, ReviewBackend: choice.Backend, ReviewModel: choice.Model, ReviewModelFallback: choice.Fallback, BotAuthorRouted: botRouted, DeltaPreviousHead: deltaPreviousHead(perspectiveDelta), Priority: pr.Priority})
+			plan.State.Pending = append(plan.State.Pending, PendingReview{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, BodyDigest: pr.BodyDigest, Perspective: perspective, Agent: agent, AuthorAgent: pr.AuthorAgent, HiveAuthored: hiveAuthored(pr, opts), AuthorModel: pr.AuthorModel, ReviewModel: stampedReviewModel(reviewer, choice), DeltaPreviousHead: deltaPreviousHead(perspectiveDelta), Dispatched: now})
 			availableSlots--
 		}
 	}

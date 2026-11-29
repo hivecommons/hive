@@ -31,12 +31,20 @@ func (f *fakeDeltaDiffer) ReviewPRChangedFiles(context.Context, string, int) ([]
 	return nil, false
 }
 
+// writePriorVerdict records a verdict at an earlier head that every default
+// perspective reported on (correctness says verdict, the rest approve): a
+// prior missing a perspective the PR is owed anchors no delta.
 func writePriorVerdict(t *testing.T, headSHA string, verdict review.Verdict) {
 	t.Helper()
+	perspectives := map[review.Perspective]review.Verdict{}
+	for _, p := range review.DefaultPerspectives {
+		perspectives[p] = review.VerdictApprove
+	}
+	perspectives[review.PerspectiveCorrectness] = verdict
 	art := review.Artifact{Items: []review.Aggregate{{
 		Repo: "hivecommons/hive", Number: 4321, HeadSHA: headSHA, Verdict: verdict,
 		MergeEligible: verdict == review.VerdictApprove, RecordedAt: time.Now().UTC().Add(-time.Hour),
-		Perspectives: map[review.Perspective]review.Verdict{review.PerspectiveCorrectness: verdict},
+		Perspectives: perspectives,
 	}}}
 	if err := review.WriteArtifact(review.ReviewVerdictsPath, art); err != nil {
 		t.Fatal(err)

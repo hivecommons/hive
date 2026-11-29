@@ -19,9 +19,10 @@ import (
 // Danathar/goodreads-mcp#466: the owner asked for changes on head A, the hive
 // merged the base into the branch (head B), and the change request stopped
 // routing because a GitHub review is bound to its commit. A trusted
-// maintainer's change request now follows the PR over the App's own base
-// merge, and only that: a merge by anyone else, or one that changed the
-// PR's diff, ends it as before.
+// maintainer's change request now follows the PR over the hive's own merge
+// of the base, even one that changed the PR's diff by resolving a conflict
+// (resolving a conflict is not an answer to the review). A merge by anyone
+// else ends it as before.
 func TestHumanChangeRequestCarriesOverTheHivesBaseMerge(t *testing.T) {
 	const oldHead, newHead, baseTip = "aaaa", "72246f98", "b45e"
 	for _, tc := range []struct {
@@ -32,7 +33,7 @@ func TestHumanChangeRequestCarriesOverTheHivesBaseMerge(t *testing.T) {
 		carried     bool
 	}{
 		{name: "the App merged the base in", mergeAuthor: testHiveAppBotLogin, newFiles: refreshFiles("blob1"), reviewState: "CHANGES_REQUESTED", carried: true},
-		{name: "the App's merge changed the diff", mergeAuthor: testHiveAppBotLogin, newFiles: refreshFiles("blob9"), reviewState: "CHANGES_REQUESTED"},
+		{name: "the App's merge changed the diff", mergeAuthor: testHiveAppBotLogin, newFiles: refreshFiles("blob9"), reviewState: "CHANGES_REQUESTED", carried: true},
 		{name: "a person merged the base in", mergeAuthor: "mendezr", newFiles: refreshFiles("blob1"), reviewState: "CHANGES_REQUESTED"},
 		{name: "the reviewer approved since", mergeAuthor: testHiveAppBotLogin, newFiles: refreshFiles("blob1"), reviewState: "APPROVED"},
 	} {
