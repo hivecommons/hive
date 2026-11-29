@@ -2668,7 +2668,10 @@ func reviewDeltaDiffFor(ctx context.Context, cfg *config.Config, differ reviewPl
 		return nil
 	}
 	prior, ok := artifact.PriorAggregateFor(repo, number, headSHA)
-	if !ok {
+	if !ok || !review.PriorAnchorsDelta(prior) {
+		// A prior that anchors no delta (a reject or an incomplete
+		// verdict, or one a review head left unanswered) gets a full
+		// review, which needs no compare.
 		return nil
 	}
 	diff := differ.ReviewDeltaDiff(ctx, repo, baseRef, prior.HeadSHA, headSHA)
@@ -3107,20 +3110,27 @@ func refreshReviewVerdictsForPRs(cfg *config.Config, prs []review.PullRequest, l
 		return
 	}
 	started := time.Now()
+	// One read of the dispatch state feeds every reader of it below.
+	state := reviewRefreshDispatchState(logger)
 	opts := review.AggregateOptions{
 		// Unanimity is judged against what a PR was eligible to receive. Without
 		// this the cap makes approve unreachable and every PR aggregates to
 		// requires_human.
-		MaxPerspectivesPerPR:       cfg.Review.MaxPerspectivesPerPR,
-		Perspectives:               reviewPerspectiveSet(cfg, logger),
+		MaxPerspectivesPerPR: cfg.Review.MaxPerspectivesPerPR,
+		Perspectives:         reviewPerspectiveSet(cfg, logger),
+		// A combined kick asks every perspective whatever the cap says, and
+		// every perspective the planner asked for on a head is owed by name
+		// until it reports.
+		CombinedPerspectives:       cfg.Review.CombinedPerspectives,
+		Asked:                      review.AskedFromState(state),
 		SelfAuthoredDecisionPolicy: cfg.Review.EffectiveSelfAuthoredDecisionPolicy(),
 		// Owner rule: the hive's superseding copies auto-merge; their
 		// reviewer findings go to the fixer, not to a person.
 		HiveSupersedingAutoMergeOff: !cfg.AutoMerge.HiveSuperseding.AutoMergeEnabled(),
 		SensitivePaths:              cfg.Security.SensitivePaths,
-		ModelStamps:                 reviewModelStamps(logger),
+		ModelStamps:                 review.ModelStampsFromState(state),
 		ExpectedHeads:               cfg.ExpectedReviewHeads(),
-		MissingHeads:                reviewMissingHeads(),
+		MissingHeads:                review.MissingHeadsFromState(state),
 	}
 	var artifact review.Artifact
 	var err error
@@ -3141,19 +3151,23 @@ func refreshReviewVerdictsForPRs(cfg *config.Config, prs []review.PullRequest, l
 		"unreadable_reports_skipped", artifact.Collection.UnreadableSkipped)
 }
 
-// reviewModelStamps reads the dispatch state so a verdict whose report
-// omitted author_model / review_model is stamped with what the planner knew
-// when it dispatched that review (hivecommons/hive#13243). No state is no
-// stamps, never an error: the artifact is still correct, just unstamped.
-func reviewModelStamps(logger *slog.Logger) review.ModelStamps {
+// reviewRefreshDispatchState reads the dispatch state for one verdict
+// refresh. It stamps a verdict whose report omitted author_model /
+// review_model with what the planner knew when it dispatched that review
+// (hivecommons/hive#13243), names the review heads that ran out of retries
+// while another head answered (hivecommons/hive#13542), and lists the
+// perspectives asked on each head. No state is an empty state, never an
+// error: the artifact is still collected, unstamped, and coverage falls back
+// to the configured rule. Any other read error is logged.
+func reviewRefreshDispatchState(logger *slog.Logger) review.DispatchState {
 	state, err := review.LoadDispatchState("")
 	if err != nil {
 		if !os.IsNotExist(err) {
-			logger.Warn("review dispatch state unavailable for model stamping", "error", err)
+			logger.Warn("review dispatch state unavailable for the verdict refresh", "error", err)
 		}
-		return nil
+		return review.DispatchState{}
 	}
-	return review.ModelStampsFromState(state)
+	return state
 }
 
 func shouldRefreshReviewVerdicts(cfg *config.Config) bool {
@@ -3388,17 +3402,6 @@ func fixDispatchStatusReader() func(repo string, number int, head string) (revie
 		state, loaded = st, true
 		return review.FixDispatchStatusFor(state, repo, number, head), true
 	}
-}
-
-// reviewMissingHeads reads the review heads that ran out of retries while
-// another head answered (hivecommons/hive#13542), so their perspectives count
-// as settled for the decision step. No state is none.
-func reviewMissingHeads() map[string][]string {
-	state, err := review.LoadDispatchState("")
-	if err != nil {
-		return nil
-	}
-	return review.MissingHeadsFromState(state)
 }
 
 // reviewCommentPoster is the GitHub write postReviewAcknowledgements needs.

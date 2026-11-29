@@ -243,6 +243,21 @@ func (o DispatchOptions) effectiveDeltaMaxAge() time.Duration {
 //   - delta_rereview off, no prior verdict at another head, or a prior verdict
 //     that is incomplete or reject: full review. A first review has nothing
 //     to diff against; a reject judged the whole approach, not lines.
+//   - a prior verdict that a review head left unanswered (a settled-missing
+//     head with no report of its own, UnansweredMissingHeads): full review.
+//     That head judged nothing at the prior head.
+//   - a delta is asked only of a perspective that reported at the prior
+//     head (DeltaContext.covers): a perspective absent there is reviewed in
+//     full. A perspective can be asked and never report while the others
+//     settle the head (a changes_requested or a hold needs no full
+//     coverage), and a delta would ask it only about the change since a
+//     head it never read. A split kick decides this per perspective; a
+//     combined kick is one prompt, so it is a full review when any of its
+//     perspectives is absent (deltaFor).
+//   - a prior verdict without a report from every perspective it was owed by
+//     name (priorOwed: its recorded Owed, else the delivered kicks for that
+//     head) or short of the coverage the current settings ask of a head is
+//     never re-stamped (priorCovered): it gets the delta review above.
 //   - a prior changes_requested with findings older than delta_max_age:
 //     full review. The flagged code has had time to move on and the
 //     reviewer's record of it is stale.
@@ -273,7 +288,7 @@ func (o DispatchOptions) effectiveDeltaMaxAge() time.Duration {
 //     requires_human verdict keeps its delta review, so a base-sync never
 //     settles what a reviewer or a person still has open. A negative
 //     delta_trivial_lines, which opts out of re-stamps, opts out of this too.
-func planDelta(pr PullRequest, artifact Artifact, opts DispatchOptions, now time.Time) (deltaMode, *DeltaContext, Aggregate) {
+func planDelta(pr PullRequest, artifact Artifact, state DispatchState, opts DispatchOptions, now time.Time) (deltaMode, *DeltaContext, Aggregate) {
 	if !opts.DeltaRereview {
 		return deltaModeFull, nil, Aggregate{}
 	}
@@ -281,9 +296,7 @@ func planDelta(pr PullRequest, artifact Artifact, opts DispatchOptions, now time
 	if !ok {
 		return deltaModeFull, nil, Aggregate{}
 	}
-	switch prior.Verdict {
-	case VerdictApprove, VerdictChangesRequested, VerdictRequiresHuman:
-	default:
+	if !PriorAnchorsDelta(prior) {
 		return deltaModeFull, nil, Aggregate{}
 	}
 	if prior.Verdict == VerdictChangesRequested && len(prior.Findings) > 0 && !prior.RecordedAt.IsZero() && now.Sub(prior.RecordedAt) > opts.effectiveDeltaMaxAge() {
@@ -296,7 +309,12 @@ func planDelta(pr PullRequest, artifact Artifact, opts DispatchOptions, now time
 		PreviousPerspectives: prior.Perspectives,
 		PreviousFindings:     prior.Findings,
 	}
-	carry := deltaCarryReadable(prior)
+	// A prior verdict that lacks a report from a perspective it was owed
+	// (one asked on that head that never reported before the others
+	// settled it) is never re-stamped: that would carry a verdict the
+	// perspective had no part in. The perspectives that did report get a
+	// delta; the absent ones are reviewed in full (deltaFor).
+	carry := deltaCarryReadable(prior) && priorCovered(prior, pr, state, opts)
 	if pr.BaseDiffEmpty && carry {
 		// The PR has no diff against its base: the new head only absorbed
 		// base commits (a merge-from-base shows them in the compare from
@@ -316,7 +334,7 @@ func planDelta(pr PullRequest, artifact Artifact, opts DispatchOptions, now time
 		ctx.Files = append(ctx.Files, f.Path)
 	}
 	sort.Strings(ctx.Files)
-	if prior.Verdict == VerdictApprove && opts.DeltaTrivialLines >= 0 && diff.BaseSyncOnly() {
+	if carry && prior.Verdict == VerdictApprove && opts.DeltaTrivialLines >= 0 && diff.BaseSyncOnly() {
 		ctx.BaseSync = true
 		return deltaModeTrivial, ctx, prior
 	}

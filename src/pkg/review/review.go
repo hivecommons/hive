@@ -238,6 +238,16 @@ type AggregateOptions struct {
 	// must be judged against what the PR was eligible to receive. Zero means
 	// "no cap": every perspective in the hive's set is required.
 	MaxPerspectivesPerPR int
+	// CombinedPerspectives mirrors DispatchOptions.CombinedPerspectives. A
+	// combined kick asks every outstanding perspective whatever
+	// MaxPerspectivesPerPR says, so every configured perspective is owed by
+	// name (reviewCoverage).
+	CombinedPerspectives bool
+	// Asked are the perspectives the planner asked for on each PR head
+	// (AskedFromState). Under split dispatch with a per-PR cap, each one is
+	// owed by name until it reports, so another perspective's report does
+	// not stand in for it. Nil falls back to the cap's count alone.
+	Asked []AskedPerspective
 	// Perspectives is the set this hive reviews with. The zero value means the
 	// built-in default set, so unanimity is judged against the perspectives
 	// actually configured rather than a hardcoded five -- a hive that reviews
@@ -349,6 +359,13 @@ type Aggregate struct {
 	// the diff between the two heads, or (Trivial) the earlier verdict
 	// re-stamped without a session. nil is a full review.
 	Delta *DeltaReviewInfo `json:"delta,omitempty"`
+	// Owed are the perspectives this head was owed by name when it was
+	// aggregated (reviewCoverage.owed): every configured perspective, or
+	// under split dispatch with a per-PR cap the ones the planner asked
+	// for. It outlives the dispatch rows it was read from, so a later head
+	// can tell whether this verdict holds a report from each of them
+	// (planDelta). Collects keep the union of what was recorded.
+	Owed []Perspective `json:"owed_perspectives,omitempty"`
 }
 
 // FirstRecorded is when the verdict was first recorded: FirstRecordedAt, or
@@ -475,10 +492,16 @@ func ValidateReportFor(raw []byte, set PerspectiveSet) (*PerspectiveReport, erro
 }
 
 func AggregateReports(reports []PerspectiveReport, opts AggregateOptions) Aggregate {
+	var agg Aggregate
 	if usesReviewHeads(reports) {
-		return aggregateWithHeads(reports, opts)
+		agg = aggregateWithHeads(reports, opts)
+	} else {
+		agg = aggregatePlainReports(reports, opts)
 	}
-	return aggregatePlainReports(reports, opts)
+	if len(reports) > 0 {
+		agg.Owed = opts.coverageOf(agg).owed()
+	}
+	return agg
 }
 
 // aggregatePlainReports is the aggregate of reports that need no
@@ -687,7 +710,7 @@ func aggregateReports(reports []PerspectiveReport, opts AggregateOptions) Aggreg
 				sortReasons(agg.Reasons)
 				return agg
 			}
-			if !hasRequiredCoverage(agg.Perspectives, opts) {
+			if !hasRequiredCoverage(agg, opts) {
 				return incompleteForMissingCoverage(agg, opts)
 			}
 			agg.Verdict = VerdictApprove
@@ -762,7 +785,7 @@ func aggregateReports(reports []PerspectiveReport, opts AggregateOptions) Aggreg
 			return agg
 		}
 		if !riskEscalation && !hasChanges && selfAuthoredHumanWithoutRemediation && !selfAuthoredHumanWithConcreteRemediation && selfAuthoredResolvableRequiresHumanOnly(reports, opts) {
-			if !hasRequiredCoverage(agg.Perspectives, opts) {
+			if !hasRequiredCoverage(agg, opts) {
 				return incompleteForMissingCoverage(agg, opts)
 			}
 			agg.Verdict = VerdictApprove
@@ -783,7 +806,7 @@ func aggregateReports(reports []PerspectiveReport, opts AggregateOptions) Aggreg
 		return agg
 	}
 	if len(seenVerdicts) == 1 && seenVerdicts[VerdictApprove] {
-		if hasAllRequiredPerspectives(agg.Perspectives, opts.MaxPerspectivesPerPR, opts.Perspectives.Len()) {
+		if hasAllRequiredPerspectives(agg.Perspectives, opts.coverageOf(agg)) {
 			agg.Verdict = VerdictApprove
 			agg.MergeEligible = true
 			return agg
@@ -793,7 +816,7 @@ func aggregateReports(reports []PerspectiveReport, opts AggregateOptions) Aggreg
 		// it requires_human parked the PR and stopped the dispatcher from
 		// ever asking for the perspective that never reported.
 		agg.Verdict = VerdictIncomplete
-		agg.Reasons = []string{incompleteCoverageReason(agg.Perspectives, opts)}
+		agg.Reasons = []string{incompleteCoverageReason(agg, opts)}
 		return agg
 	}
 	agg.Verdict = VerdictRequiresHuman
@@ -1394,24 +1417,12 @@ func humanSummaryReason(r PerspectiveReport) string {
 	return fmt.Sprintf("%s requires human: %s", r.Perspective, summary)
 }
 
-// incompleteCoverageReason names the configured perspectives this head has
-// not yet received a report for. Under a per-PR cap the head may not be owed
-// all of them, so the reason also says how many more are needed.
-func incompleteCoverageReason(got map[Perspective]Verdict, opts AggregateOptions) string {
-	var missing []Perspective
-	for _, p := range opts.Perspectives.List() {
-		if _, ok := got[p]; !ok {
-			missing = append(missing, p)
-		}
-	}
-	if len(missing) == 0 {
-		return "review coverage incomplete"
-	}
-	required := requiredPerspectiveCount(opts.MaxPerspectivesPerPR, opts.Perspectives.Len())
-	if need := required - len(got); need > 0 && need < len(missing) {
-		return fmt.Sprintf("review coverage incomplete: %d more of %s", need, joinPerspectives(missing))
-	}
-	return "review coverage incomplete: missing " + joinPerspectives(missing)
+// incompleteCoverageReason names the perspectives this head is owed and has
+// not yet received a report for (reviewCoverage.reason). Under a per-PR cap
+// the head may not be owed all of them, so the reason also says how many
+// more are needed.
+func incompleteCoverageReason(agg Aggregate, opts AggregateOptions) string {
+	return opts.coverageOf(agg).reason(agg.Perspectives)
 }
 
 // ScopeEffectiveReports returns copies of reports with out-of-scope findings
@@ -1548,7 +1559,7 @@ func collectForPRs(dir string, opts AggregateOptions, prs []PullRequest) (Artifa
 	for _, key := range sortedKeys(groups) {
 		agg := AggregateReports(groups[key], opts)
 		if agg.Verdict == VerdictApprove && len(unreadableForHead(stats.unreadable, agg.Repo, agg.Number, agg.HeadSHA)) > 0 &&
-			!hasAllRequiredPerspectives(agg.Perspectives, opts.MaxPerspectivesPerPR, opts.Perspectives.Len()) {
+			!hasAllRequiredPerspectives(agg.Perspectives, opts.coverageOf(agg)) {
 			// A perspective set aside as unread is owed, not approved. The
 			// contributor rule resolves a requires_human with no security
 			// finding to approve whatever the coverage; with the security
@@ -1556,7 +1567,7 @@ func collectForPRs(dir string, opts AggregateOptions, prs []PullRequest) (Artifa
 			// unread head merge-eligible. Wait for the re-ask instead.
 			agg.Verdict = VerdictIncomplete
 			agg.MergeEligible = false
-			agg.Reasons = append(agg.Reasons, incompleteCoverageReason(agg.Perspectives, opts))
+			agg.Reasons = append(agg.Reasons, incompleteCoverageReason(agg, opts))
 			sortReasons(agg.Reasons)
 		}
 		agg.ReportReceipts = receipts[key]
@@ -1674,7 +1685,7 @@ func retainsOverIncomplete(v Verdict) bool {
 // outcome for the same key is a new verdict and starts a new first-recorded
 // time.
 func CollectAndMerge(dir, path string, opts AggregateOptions, now time.Time) (Artifact, error) {
-	fresh, err := Collect(dir, opts)
+	fresh, err := Collect(dir, withRecordedOwed(opts, path, nil))
 	if err != nil {
 		return Artifact{}, err
 	}
@@ -1687,7 +1698,7 @@ func CollectAndMergeForPRs(dir, path string, prs []PullRequest, opts AggregateOp
 	if prs == nil {
 		prs = []PullRequest{}
 	}
-	fresh, err := collectForPRs(dir, opts, prs)
+	fresh, err := collectForPRs(dir, withRecordedOwed(opts, path, prs), prs)
 	if err != nil {
 		return Artifact{}, err
 	}
@@ -1749,6 +1760,11 @@ func mergeCollected(fresh Artifact, dir, path string, now time.Time) (Artifact, 
 			continue
 		}
 		prev, seen := merged[key]
+		if seen {
+			// What a head was owed only grows: the dispatch rows a fresh
+			// collect reads it from expire, the record of the ask must not.
+			item.Owed = unionPerspectives(prev.Owed, item.Owed)
+		}
 		if seen && retainsOverIncomplete(prev.Verdict) && item.Verdict == VerdictIncomplete {
 			// A re-review can arrive one perspective at a time. Missing
 			// reports do not withdraw a settled non-approve verdict (human
@@ -1986,20 +2002,19 @@ func severityRank(s outputschema.Severity) int {
 //
 // The bar was every perspective in DefaultPerspectives. That was right while
 // every PR received all five, but max_perspectives_per_pr caps how many a PR is
-// ever given — and a perspective that is never dispatched can never approve. At
+// ever given, and a perspective that is never dispatched can never approve. At
 // a cap of 1, "unanimous" became unreachable: every PR aggregated to
 // requires_human with the reason "review perspectives did not unanimously
 // approve", approve and merge_eligible could not occur, and a hive running
 // require_approval could never clear anything.
 //
-// The bar is therefore what the PR was eligible to receive, not the full set.
-//
-// configured is how many perspectives the hive reviews with (0 means the
-// built-in set). A hive that selected three perspectives must reach unanimity
-// on three -- holding it to five would make approve unreachable for the same
-// reason the cap did.
-func hasAllRequiredPerspectives(got map[Perspective]Verdict, maxPerPR, configured int) bool {
-	if len(got) < requiredPerspectiveCount(maxPerPR, configured) {
+// The bar is therefore what the PR is owed (reviewCoverage), not the full
+// set: every perspective that was asked, by name, and under split dispatch
+// with a cap at least the cap's count. A hive that selected three
+// perspectives must reach unanimity on three -- holding it to five would make
+// approve unreachable for the same reason the cap did.
+func hasAllRequiredPerspectives(got map[Perspective]Verdict, cov reviewCoverage) bool {
+	if !cov.met(got) {
 		return false
 	}
 	for _, v := range got {
@@ -2014,8 +2029,8 @@ func hasAllRequiredPerspectives(got map[Perspective]Verdict, maxPerPR, configure
 // reported, whatever it said. hasAllRequiredPerspectives also needs each
 // verdict to be approve; the paths that read a requires_human as advisory
 // need only this half of it.
-func hasRequiredCoverage(got map[Perspective]Verdict, opts AggregateOptions) bool {
-	return len(got) >= requiredPerspectiveCount(opts.MaxPerspectivesPerPR, opts.Perspectives.Len())
+func hasRequiredCoverage(agg Aggregate, opts AggregateOptions) bool {
+	return opts.coverageOf(agg).met(agg.Perspectives)
 }
 
 // incompleteForMissingCoverage is the verdict of a head that would resolve
@@ -2034,22 +2049,8 @@ func incompleteForMissingCoverage(agg Aggregate, opts AggregateOptions) Aggregat
 	agg.DecisionRequested = false
 	agg.DecisionQuestion = ""
 	agg.HumanSummaries = nil
-	agg.Reasons = []string{incompleteCoverageReason(agg.Perspectives, opts)}
+	agg.Reasons = []string{incompleteCoverageReason(agg, opts)}
 	return agg
-}
-
-// requiredPerspectiveCount is how many perspectives a head must hear from
-// before its approvals count as unanimous: the configured set, capped by
-// max_perspectives_per_pr.
-func requiredPerspectiveCount(maxPerPR, configured int) int {
-	required := configured
-	if required <= 0 {
-		required = len(DefaultPerspectives)
-	}
-	if maxPerPR > 0 && maxPerPR < required {
-		required = maxPerPR
-	}
-	return required
 }
 
 func joinPerspectives(ps []Perspective) string {

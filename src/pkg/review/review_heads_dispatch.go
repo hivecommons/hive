@@ -285,3 +285,59 @@ func SkippedDecisionAcknowledgement(agg Aggregate) string {
 	}
 	return line + "."
 }
+
+// holdUnansweredHeads holds for a person a PR head that waits on the
+// decision step only because a review head never answered
+// (UnansweredHeadsReason), when no decision step can take it: no enabled
+// base reviewer with review heads, or no heads of one, that the PR's author
+// is not. The decision step re-reads the PR and is told which heads never
+// answered; without one, the other heads' approval is not a decision, so a
+// person makes it. It reports whether it placed the hold.
+func (p *DispatchPlan) holdUnansweredHeads(pr PullRequest, agg Aggregate, opts DispatchOptions, now time.Time) bool {
+	reason, ok := unansweredHeadsReason(agg)
+	if !ok || !agg.AwaitingDecision || decisionStepConfigured(pr, opts) {
+		return false
+	}
+	p.addHuman(pr, reason, now)
+	return true
+}
+
+// decisionStepConfigured reports whether the hive has a review-heads
+// decision step that can take this PR: an enabled, kick-driven base
+// reviewer that declares review heads, and heads of it, neither of them the
+// PR's author. A paused or draining agent still counts; the decision waits
+// for it like any review kick.
+func decisionStepConfigured(pr PullRequest, opts DispatchOptions) bool {
+	allowed := ReviewerAgentSet(opts.ReviewerAgents)
+	var bases, heads []AgentCapability
+	for _, a := range opts.Agents {
+		if a.Name == "" || !a.Enabled || a.OnDemand || !a.UsesKick || !ReviewCapable(a, allowed) {
+			continue
+		}
+		switch {
+		case a.ReviewHead != "":
+			heads = append(heads, a)
+		case a.HasReviewHeads:
+			bases = append(bases, a)
+		}
+	}
+	authorBase := prAuthorBase(pr, opts.Agents)
+	return len(reviewersForPR(bases, pr.AuthorAgent, authorBase)) > 0 && len(reviewersForPR(heads, pr.AuthorAgent, authorBase)) > 0
+}
+
+// liftUnansweredHeadsHold drops the hold holdUnansweredHeads placed on this
+// PR head once its aggregate no longer waits on an unanswered head: a late
+// report answered the pair, or a decision was recorded.
+func (p *DispatchPlan) liftUnansweredHeadsHold(pr PullRequest, agg Aggregate) {
+	if _, waiting := unansweredHeadsReason(agg); waiting && agg.AwaitingDecision {
+		return
+	}
+	kept := p.State.Human[:0]
+	for _, h := range p.State.Human {
+		if samePRHead(h.Repo, h.Number, h.HeadSHA, pr.Repo, pr.Number, pr.HeadSHA) && strings.HasPrefix(h.Reason, UnansweredHeadsReason) {
+			continue
+		}
+		kept = append(kept, h)
+	}
+	p.State.Human = kept
+}
