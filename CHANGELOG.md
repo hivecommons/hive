@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-29 (v5.386.11)
+
+### Fixed
+
+- `bd remember --help` and `-h` now show usage without creating a bead; unknown options are rejected, and `--` permits facts beginning with a dash.
+
 ## 2026-11-29 (v5.386.10)
 
 ### Fixed
