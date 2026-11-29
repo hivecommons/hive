@@ -1,0 +1,1 @@
+- `bd remember --help` and `-h` now show usage without creating a bead; unknown options are rejected, and `--` permits facts beginning with a dash.
