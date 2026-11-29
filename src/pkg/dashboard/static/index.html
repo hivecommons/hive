@@ -38776,14 +38776,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return owners.size <= 1;
     }
 
-    // Where a legend row's items are: "Where: api 8, cli 2, docs 2, 3 other
-    // repos 3". Repos come largest first (ties by name), at most three, then
-    // the rest as one count; a single repo left over is named instead. The
+    // Where a legend row's items are: "Where: api 8, cli 2, docs 2, web 1".
+    // Every repo is named with its count, largest first (ties by name), so
+    // the hover says which repos to open instead of "N other repos". The
     // owner is dropped when oneOwner is set (overviewCardOneOwner over the
     // whole donut; read from these items when it is not given). '' for a row
     // with no items, so a zero row's hover text gains no line.
     function overviewCardWhereLine(items, oneOwner) {
-      const shownRepos = 3;
       const counts = new Map();
       (items || []).forEach(entry => {
         const repo = String((entry && entry.repo) || '').trim();
@@ -38793,11 +38792,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const strip = oneOwner === undefined ? overviewCardOneOwner(items) : !!oneOwner;
       const name = repo => strip && repo.includes('/') ? repo.slice(repo.indexOf('/') + 1) : repo;
       const ranked = [...counts.entries()].sort((a, b) => b[1] - a[1] || name(a[0]).localeCompare(name(b[0])));
-      const shown = ranked.length === shownRepos + 1 ? ranked : ranked.slice(0, shownRepos);
-      const parts = shown.map(([repo, n]) => name(repo) + ' ' + n);
-      const rest = ranked.slice(shown.length);
-      if (rest.length) parts.push(rest.length + ' other repos ' + rest.reduce((n, [, c]) => n + c, 0));
-      return 'Where: ' + parts.join(', ');
+      return 'Where: ' + ranked.map(([repo, n]) => name(repo) + ' ' + n).join(', ');
     }
 
     // What two or more of a legend row's items are stuck on, one line per
@@ -43226,6 +43221,33 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     const CLI_MODEL_CACHE_TTL_MS = 30000;
     let _cliModelsFetchedAt = 0;
 
+    // Just after a hive restart /api/config/backends serves a stand-in list
+    // (the last catalog it discovered, or the static list) marked
+    // `refreshing` while its first background probe runs. The page re-asks a
+    // few seconds later so the "refreshing" label clears on its own instead
+    // of staying until a reload. The rechecks back off and span about 60s,
+    // well past the slowest probe (the Copilot SDK helper's 20s budget plus
+    // the HTTP fallback). A probe slower than that is picked up by the
+    // ordinary dropdown-focus refresh.
+    const CLI_MODEL_REFRESH_RECHECK_DELAYS_MS = [5000, 10000, 15000, 30000];
+    let _cliModelRefreshRechecks = 0;
+    let _cliModelRefreshRecheckTimer = null;
+    function scheduleCLIModelRefreshRecheck(refreshing) {
+      if (!refreshing) {
+        _cliModelRefreshRechecks = 0;
+        if (_cliModelRefreshRecheckTimer) clearTimeout(_cliModelRefreshRecheckTimer);
+        _cliModelRefreshRecheckTimer = null;
+        return;
+      }
+      if (_cliModelRefreshRecheckTimer || _cliModelRefreshRechecks >= CLI_MODEL_REFRESH_RECHECK_DELAYS_MS.length) return;
+      const delay = CLI_MODEL_REFRESH_RECHECK_DELAYS_MS[_cliModelRefreshRechecks];
+      _cliModelRefreshRechecks++;
+      _cliModelRefreshRecheckTimer = setTimeout(() => {
+        _cliModelRefreshRecheckTimer = null;
+        fetchBackendsConfig(true);
+      }, delay);
+    }
+
     // BACKEND_MODEL_NOTICES holds, per backend id, the server's explanation
     // for why a static list is being served when the reason is one the owner
     // can act on — today: the backend rejected this account's credential or
@@ -43286,6 +43308,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         _cliModelsFetchedAt = now;
         CONFIG_BACKEND_OPTIONS = (list || []).map(b => b && b.id).filter(Boolean);
         if (document.getElementById('rotation-providers-table')) renderConfigTab('Features');
+        let anyRefreshing = false;
         (list || []).forEach(b => {
           if (!CLI_BACKENDS.includes(b.id)) return; // inference backends handled by fetchInferenceModels
           // b.notice: discovery did not merely fail, it was REJECTED — the
@@ -43306,13 +43329,20 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           // discovered because the current probe failed transiently (#11865).
           // That IS the CLI's list, so it is not "degraded"; the label says
           // it is cached and the tooltip says why the refresh failed.
+          // b.refreshing: the hive just started and its first probe has not
+          // answered yet, so the list is a stand-in (cached catalog when
+          // stale, else the static list). Nothing has failed: the label says
+          // "refreshing", never "refresh failing", and the page re-asks.
           const discoveryFailed = !!(b.discovery && b.discovery.ok === false);
+          const refreshing = !!b.refreshing && !discoveryFailed;
+          if (refreshing) anyRefreshing = true;
           const staleAge = b.stale && b.stale_at ? formatStaleCatalogAge(b.stale_at) : '';
           const labelSuffix = (b.notice && b.notice.label) ? ` (${b.notice.label})`
-            : (discoveryFailed && b.stale) ? ` (cached CLI catalog${staleAge ? ', ' + staleAge : ''} — refresh failing)`
+            : (discoveryFailed && b.stale) ? ` (cached CLI catalog${staleAge ? ', ' + staleAge : ''}, refresh failing)`
             : discoveryFailed ? (b.degraded
                 ? ' (⚠ model discovery degraded — not the CLI catalog)'
                 : ' (⚠ model discovery failed — showing fallback list)')
+            : refreshing ? (b.stale ? ` (cached CLI catalog${staleAge ? ', ' + staleAge : ''}, refreshing)` : ' (refreshing)')
             : (b.fallback ? ' (common alias, unverified)' : '');
           if (b.notice && b.notice.detail) {
             console.warn(`[models] ${b.id}: ${b.notice.detail}`);
@@ -43326,13 +43356,19 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           // failures apart.
           setBackendModelNotice(b.id, b.notice || (discoveryFailed ? (b.stale ? {
             class: 'discovery',
-            label: 'cached CLI catalog — refresh failing',
+            label: 'cached CLI catalog, refresh failing',
             detail: `ℹ this is the CLI catalog discovered ${staleAge || 'earlier'}; the latest refresh failed and the server is holding the last good list. ${b.discovery.error}`,
           } : {
             class: 'discovery',
             label: b.degraded ? 'model discovery degraded' : 'model discovery failed',
             detail: `⚠ model discovery ${b.degraded ? 'degraded' : 'failed'} — ${b.degraded ? 'this list is live but is not the catalog the CLI uses' : 'showing the static fallback list'}. ${b.discovery.error}`,
-          }) : null));
+          }) : refreshing ? {
+            class: 'refreshing',
+            label: b.stale ? 'cached CLI catalog, refreshing' : 'refreshing',
+            detail: b.stale
+              ? `ℹ the hive just started and is re-reading this CLI's model catalog. Until it answers, this is the catalog discovered ${staleAge || 'earlier'}.`
+              : 'ℹ the hive just started and is re-reading this CLI\'s model catalog. Until it answers, this is the built-in list of common models.',
+          } : null));
           if (b.reasoning_efforts) MODEL_REASONING_EFFORTS[b.id] = b.reasoning_efforts;
           const models = (b.models || []).map(m => ({ value: m, label: (b.id === 'omp' ? m : m.split('/').pop()) + labelSuffix, suffix: labelSuffix }));
           if (!models.length) return; // keep prior (possibly fallback) list rather than blanking the dropdown
@@ -43344,6 +43380,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           // auto-heal waits for a live probe too (#11865).
           reconcileModelsAfterDiscovery(b.id, models, !!b.fallback || !!b.degraded || !!b.stale);
         });
+        scheduleCLIModelRefreshRecheck(anyRefreshing);
       } catch (e) {
         // Leave BACKEND_MODELS / fallbacks untouched — retried on next refresh hook.
       }
@@ -68944,6 +68981,7 @@ function burnAreaChart() {
       { tab: 'Logging', section: 'Logging', label: 'Kick log source', key: 'logging.kick_log_source', text: 'kick log source live file audit' },
       { tab: 'Logging', section: 'Logging', label: 'Read scan bound (MB)', key: 'governor.logging.read_scan_max_mb', text: 'log read scan bound megabytes admin mcp log_read cursor' },
       { tab: 'General', section: 'Governor', label: 'Eval loop pacing', key: 'governor.eval_interval_max_s', text: 'eval interval max cap webhook wake debounce gap conserve multiplier optional sweep every n cycles provider spend limit budget probe threshold ownership pack pace pacing github api budget rate limit window governor.api_budget_pacing governor.eval_interval_s governor.eval_interval_max_s governor.eval_interval_webhook_s governor.webhook_wake_debounce_s governor.webhook_wake_min_gap_s governor.conserve_interval_multiplier governor.optional_sweep_every_n_cycles governor.provider_budget.probe_interval_s governor.thresholds_source governor.explain_mode' },
+      { tab: 'General', section: 'Governor', label: 'Write contributor issues for the weakest likely model', key: 'issues.write_for_floor_tier', text: 'write contributor issues weakest likely model capability tier T1 T2 T3 floor standby checklist file line tests out of scope missing parts note marker written for tier issue relay hive-open-issue issues.write_for_floor_tier' },
       { tab: 'Labels', section: 'Labels', label: 'Auto-merge queue label', key: 'governor.labels.automerge', text: 'auto merge queue label lgtm merger governor.labels.automerge' },
       { tab: 'Labels', section: 'Labels', label: 'Stage labels', key: 'governor.labels.stage.enabled', text: 'stage labels pipeline state review-pending merge-queue stalled role tier author kind human clanker hive governor.labels.stage.enabled' },
       { tab: 'Labels', section: 'Labels', label: 'Stalled requires quiet', key: 'governor.labels.stage.stalled.require_quiet', text: 'stalled no activity quiet dwell head push comment review ci label governor.labels.stage.stalled.require_quiet governor.labels.stage.dwell' },
@@ -75916,7 +75954,24 @@ function burnAreaChart() {
           <div class="config-toggle-switch ${attribOn ? 'on' : ''}" data-action="toggleAttributionTrailer" data-arg-types="t"></div>
           <span class="config-toggle-label">Show attribution trailer on PRs/issues ${settingHelpMark('settings', 'general', 'Show attribution trailer on PRs/issues', `Append attribution trailer (agent, backend, model) to agent-created PRs and issues &mdash; audit log always records regardless. Hive-wide: one setting for all agents.`)}</span>
         </div>
+        ${renderGovWriteForFloorTier(genAdv)}
         ${renderGovLoopPacing(genAdv)}`;
+    }
+
+    // renderGovWriteForFloorTier is the issues.write_for_floor_tier toggle on
+    // the General tab, next to the attribution trailer: both are about the
+    // issues the hive's agents write. It saves at once through PUT
+    // /api/config/governor/general-advanced, like the pacing toggle, and the
+    // admin MCP's governor.general_settings writes the same field.
+    function renderGovWriteForFloorTier(genAdv) {
+      const on = genAdv.write_for_floor_tier === true;
+      const owner = dashboardRoleAtLeast(window._hiveRole || 'read', 'owner');
+      const action = owner ? 'data-action="toggleWriteForFloorTier" data-arg-types="t"' : 'aria-disabled="true"';
+      return `
+        <div class="config-toggle">
+          <div class="config-toggle-switch ${on ? 'on' : ''}" role="switch" aria-checked="${on ? 'true' : 'false'}" ${action}></div>
+          <span class="config-toggle-label">Write contributor issues for the weakest likely model ${yamlHint('issues.write_for_floor_tier')} ${settingHelpMark('settings', 'general', 'Write contributor issues for the weakest likely model', `Off by default. When on, the agents that file work items for contributors write each one for the weakest capability tier likely to pick it up: the weakest tier among contributor runs in the last 30 days, and T3, the weakest and most explicit, when that cannot be determined. Run tiers come from the owner's model-tier mapping (hub.standby_model_tiers); with no mapping, or any unmapped run, issues are written for T3. A T3 lane floor is a no-op; only a T2 standby floor the owner set on the issue's lane raises the tier. The filing kicks get a checklist scaled to that tier (files with file:line, current and wanted behaviour, numbered steps, tests and how to run them, out of scope, one task per issue). The issue relay always files the issue: each new work item records the tier it was written for, and one that lacks file references, tests or an out-of-scope section gets a short note naming what is missing for a weaker model. It never blocks or drops an issue, and it never changes who may take an issue. Owner only; applies from the next kick and the next issue request.`)}</span>
+        </div>`;
     }
 
     // renderGovApiBudgetPacing is the API budget pacing toggle
@@ -76033,6 +76088,27 @@ function burnAreaChart() {
       } catch (err) {
         el.classList.toggle('on'); // revert on failure
         showToast('Failed to update attribution trailer: ' + err.message, 'error');
+      }
+    }
+
+    async function toggleWriteForFloorTier(el) {
+      const turningOn = !el.classList.contains('on');
+      el.classList.toggle('on');
+      el.setAttribute('aria-checked', turningOn ? 'true' : 'false');
+      try {
+        const res = await fetch('/api/config/governor/general-advanced', {
+          method: 'PUT',
+          headers: _inceptionAuthHeaders(),
+          body: JSON.stringify({ write_for_floor_tier: turningOn }),
+        });
+        if (!res.ok) throw new Error(await saveErrorMessage(res));
+        const data = await res.json();
+        _configState.data.general_advanced = data;
+        showToast('Writing contributor issues for the weakest likely model ' + (turningOn ? 'on' : 'off') + ': applies from the next kick');
+      } catch (err) {
+        el.classList.toggle('on'); // revert on failure
+        el.setAttribute('aria-checked', turningOn ? 'false' : 'true');
+        showToast('Failed to update issue writing for the weakest likely model: ' + err.message, 'error');
       }
     }
 

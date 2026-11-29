@@ -45,7 +45,7 @@ const hintOf = (rows, label) => {
 `
 
 // A card legend row's hover text is its rule, then where its items are
-// (largest repos first, at most three, then the rest as one count), then
+// (every repo named with its count, largest first), then
 // what two or more of them share, read from failing_checks and GitHub's
 // review facts. A line with nothing to say is left out, so a one-repo band
 // with nothing shared reads as two lines and a zero band as its rule alone.
@@ -59,7 +59,7 @@ _overviewLastRepos = repos;
 const rows = hintRows(overviewLegendHTML(overviewPRBandSlices(repos), 'prs', {}));
 assert.deepEqual(hintOf(rows, 'Decide'), [
   'Decide: the hive stopped and is waiting for your call.',
-  'Where: api 8, cli 2, docs 2, 3 other repos 3',
+  'Where: api 8, cli 2, docs 2, core 1, server 1, web 1',
   '5 fail the same check: smoke',
 ]);
 // Only REVIEW_REQUIRED rows count; an approved PR and one with no approval
@@ -88,7 +88,7 @@ assert.deepEqual(hintOf(rows, 'No rule matched (hive bug)'), ['No rule matched (
 // The Needs a person subtotal reads every band's items in its section.
 assert.deepEqual(hintOf(rows, 'Needs a person'), [
   'Needs a person: no agent will move these until a person acts.',
-  'Where: api 8, core 8, cli 3, 4 other repos 7',
+  'Where: api 8, core 8, cli 3, server 3, docs 2, lib 1, web 1',
   '5 fail the same check: smoke',
   '6 have 1 approval; GitHub still requires a review',
 ]);
@@ -119,8 +119,8 @@ assert.equal(hintOf(mixedRows, 'Needs a person')[1], 'Where: o/api 1, p/web 1');
 }
 
 // The where line and the shared-blocker lines on their own: owners are kept
-// when the repos have more than one, one remaining repo reads "1 other
-// repo", ties go by name, and nothing is shared below two items.
+// when the repos have more than one, every repo is named, ties go by name,
+// and nothing is shared below two items.
 func TestOverviewCardBandHoverHintLines(t *testing.T) {
 	html := indexHTML(t)
 	script := overviewCardUIPrelude(t, html) + `
@@ -129,9 +129,9 @@ assert.equal(overviewCardWhereLine([]), '');
 assert.equal(overviewCardWhereLine(undefined), '');
 assert.equal(overviewCardWhereLine([at('o/x')]), 'Where: x 1');
 assert.equal(overviewCardWhereLine([at('a/x'), at('b/x'), at('a/x')]), 'Where: a/x 2, b/x 1');
-// Exactly one repo past the top three is named; two or more are counted.
+// Every repo is named, however many there are.
 assert.equal(overviewCardWhereLine([at('o/d'), at('o/c'), at('o/b'), at('o/a'), at('o/a')]), 'Where: a 2, b 1, c 1, d 1');
-assert.equal(overviewCardWhereLine([at('o/e'), at('o/d'), at('o/c'), at('o/b'), at('o/a'), at('o/a')]), 'Where: a 2, b 1, c 1, 2 other repos 2');
+assert.equal(overviewCardWhereLine([at('o/e'), at('o/d'), at('o/c'), at('o/b'), at('o/a'), at('o/a')]), 'Where: a 2, b 1, c 1, d 1, e 1');
 // The caller's owner test wins over the row's own.
 assert.equal(overviewCardWhereLine([at('o/x')], false), 'Where: o/x 1');
 assert.equal(overviewCardWhereLine([at('a/x'), at('b/y')], true), 'Where: x 1, y 1');

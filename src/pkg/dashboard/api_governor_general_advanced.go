@@ -19,7 +19,7 @@ const (
 
 // handleGovernorGeneralAdvancedGet returns the general-tab advanced settings
 // (governor eval interval and loop pacing, the hive-wide default explain
-// mode, and the attribution-trailer toggle) so the Governor dialog's General tab can prefill
+// mode, the attribution-trailer toggle and issues.write_for_floor_tier) so the Governor dialog's General tab can prefill
 // its controls. OWNER-ONLY, matching the rest of the governor-config surface.
 func (s *Server) handleGovernorGeneralAdvancedGet(w http.ResponseWriter, r *http.Request) {
 	if !requireOwnerRole(w, r) {
@@ -86,6 +86,10 @@ func (s *Server) handleGovernorGeneralAdvancedPut(w http.ResponseWriter, r *http
 		v := *body.AttributionTrailer
 		cfg.Governor.AttributionTrailer = &v
 	}
+	// Read on every kick and every issue request: no restart needed.
+	if body.WriteForFloorTier != nil {
+		cfg.Issues.WriteForFloorTier = *body.WriteForFloorTier
+	}
 	// Empty is a real value here — it CLEARS the hive default and hands the
 	// question back to HIVE_EXPLAIN_MODE — so this writes whatever was sent
 	// rather than skipping on "".
@@ -108,6 +112,9 @@ func generalAdvancedSectionResponse(cfg *config.Config) map[string]interface{} {
 	return map[string]interface{}{
 		"eval_interval_s":     cfg.Governor.EvalIntervalS,
 		"attribution_trailer": cfg.Governor.AttributionTrailerEnabled(),
+		// issues.write_for_floor_tier: how the hive's agents write the work
+		// items they file for contributors. It never changes who may take one.
+		"write_for_floor_tier": cfg.Issues.WriteForFloorTierEnabled(),
 		// The CONFIGURED value ("" = no hive default set), so the form can show
 		// "not set" rather than pretending the operator chose the fallback...
 		"explain_mode": cfg.Governor.ExplainMode,

@@ -257,6 +257,7 @@ type Client struct {
 	priorArtFilingGate   func() config.PriorArtGateConfig
 	priorArtFilingFind   PriorArtFinder
 	priorArtFilingRecord PriorArtRefusalRecorder
+	issueTier            issueTierState // issues.write_for_floor_tier (issue_request_floor_tier.go)
 	// confidenceScore gates the Confidence line on review comments.
 	confidenceScore      func() bool
 	reviewBacklog        func() (enabled bool, cap int) // out-of-scope finding filing on/off and per-PR cap

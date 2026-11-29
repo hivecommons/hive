@@ -1325,6 +1325,41 @@ Why a setting and not `AGENTS.md` ([#7667](https://github.com/hivecommons/hive/i
 
 Where you will see it: the agent's Prompt Template tab renders the guide where the kick will place it, so you can confirm the setting took. Prompts built in Go take the rendered guide as a parameter rather than expanding `${WRITING_GUIDE}` themselves. That includes the **contributor relay's task prompt**, since [#8124](https://github.com/hivecommons/hive/issues/8124), immediately before the instruction that tells the agent to open the PR. The guide travels with the *assigning* hive, so a relay subscribed to two hives gets each hive's guide on that hive's tasks; see [`contributor-relay.md`](contributor-relay.md#the-assigning-hives-writing-guide-travels-with-the-task). The **review swarm** also carries it in review prompts, so posted review comments use the same editorial voice as issue and PR bodies.
 
+### Writing issues for the weakest likely model (`issues.write_for_floor_tier`)
+
+An issue the hive files for contributors is often picked up by a weaker model than the one that wrote it. With this switch on, the agents that file work items write each one so the weakest model likely to pick it up can finish it from the issue alone.
+
+```yaml
+issues:
+  write_for_floor_tier: false   # default
+```
+
+**The tier it writes for.** For each issue, the target is the weakest [capability tier](../../docs/rfc-6825-capability-aware-contributor-task-assignment.md) (T1 strongest, T3 weakest) among the configurations contributors actually ran in the last 30 days. When that cannot be determined, the target is T3, the weakest and most explicit: writing more explicitly than a strong model needs costs a few tokens, and writing too little for a weak one costs the task. A `T2` [standby floor](#standby-contributors-standby) the owner configured on the lane the issue routes to raises a T3 target to T2, so the hive never writes for a tier the lane excludes. The lane is the one the classifier gives the issue; an agent-filed issue carries the agent's `[name]` title tag, so that is usually the filing agent's own lane.
+
+- A run's tier comes from `hub.standby_model_tiers`, the owner's mapping of whole configurations (backend, model, effort, advisor model and advisor effort) to tiers. The hive has no built-in model-name-to-tier table, so a run the owner never mapped is `unknown`.
+- The runs are the contributor task-run log, the data behind `GET /api/contribute/run-stats/models` and the admin MCP's `contributor_model_stats_read`.
+- With no recent runs, or with any recent run whose tier is `unknown` (an unmapped model may be the weakest one seen), the target is T3.
+- Only an owner-set `T2` floor raises the tier. A lane with no `standby:` block has no floor. A `T3` floor is a no-op, since T3 is already the weakest target. A floor of `T1` is ignored, because an unwritten floor inside a `standby:` block resolves to the T1 default and a config save writes that default back to `hive.yaml`, so the two cannot be told apart; ignoring it can only make issues more explicit than the lane needs.
+
+So with no tier data, issues are written for T3. On a hive with no `hub.standby_model_tiers` mapping and no `standby:` floors, every work item is written for T3. The target rises only when every recent contributor run maps to a stronger tier, or to T2 when the owner set a T2 floor on the lane.
+
+**The writing checklist.** Every default policy that files an issue already renders `${WRITING_GUIDE}` ahead of its body template. With the switch on, that variable also carries a short "WRITE EACH ISSUE FOR A T2 MODEL" block (with the resolved tier), after the owner's [writing guide](#writing-guide-how-issues-and-prs-should-read-projectwriting_guide) when one is set. The block's text lives in one place in the code (`pkg/issuetier`), not in each policy. It asks for:
+
+1. the exact files, with file:line for each place to change;
+2. the current behaviour and the wanted behaviour;
+3. numbered steps;
+4. the tests to add or change, and how to run or check them;
+5. what is out of scope;
+6. one task per issue: one coherent change each, and never one change split into several issues; independent tasks are filed as separate issues, with `--parent` only when a parent issue already exists, and a new parent filed to group them carries `hive/tracking`.
+
+The block then adds one line for the tier: a T1 model may get a short outline, a T2 model needs every design choice the issue can settle settled and the exact test command, and a T3 model needs mechanical steps, the expected result and no open decision. With the switch off the expansion is byte-identical to the writing guide alone. The Prompt Template tab's preview shows the owner's guide only; the tier block is added when the kick is built, because the tier depends on live contributor data.
+
+**The missing-parts note; never a refusal.** The issue relay [always files the issue](hive-open-issue.md#missing-parts-note-for-the-weakest-likely-model): agents file with `gh issue create`, which returns before the relay runs, and most policies never read the relay's result, so a refused draft would be a lost finding. On a genuinely new work item (after the exact-title, rejected-twin and consolidation decisions) the relay includes the marker `<!-- hive:written-for-tier tier=T2 lane=scanner -->`, so PR outcomes by model can later be compared with the tier an issue was written for. When the body has no file references, no tests or acceptance section or no out-of-scope section, it also adds one visible line such as `_Missing for a weaker model: tests, out of scope._` and records `agent_issue_floor_tier_incomplete` in the audit log. Issues people file, decision questions, owner steps, issues an agent claims for itself, trackers, self-reports and advisories get neither; work labelled security, roadmap, RFC or epic, or with a critical or high severity, gets the marker but no note.
+
+**What it never changes.** This switch changes how issues are **written** and nothing else. It never changes who may take an issue. It reads the lane floor and never writes it, it does not read or write `hub.standby_item_tiers` or any item's tier, and it adds no label that routes work. `TestStandbyFloorHasNoWriterOutsideConfig` and `TestStandbyItemTiersHaveNoWriterOutsideConfig` still hold: no surface this feature adds names or writes either setting.
+
+Owners turn it on at **Settings → General → Write contributor issues for the weakest likely model**, with `issues.write_for_floor_tier: true` in `hive.yaml`, or through the admin MCP's `governor.general_settings` operation with `{"write_for_floor_tier": true}`. `settings_read` section `general_advanced` shows it. A change applies from the next kick and the next issue request, with no restart.
+
 
 ### Hive-authored issue decision policy (`project.agent_issue_decision_policy`)
 
@@ -1591,6 +1626,8 @@ T3 list** — for the same reason none proposes lowering a floor.
 `min_model_capability` is readable on every surface and writable **only by editing `hive.yaml`**. There is no dashboard control, no `PUT` field and no chat command, and a test (`TestStandbyFloorHasNoWriterOutsideConfig`) scans every route, template and client file to keep it that way. `hub.standby_item_tiers` is held to the same rule by the same scan (`TestStandbyItemTiersHaveNoWriterOutsideConfig`): widening what a weak configuration may take is the item-side twin of lowering a floor, and it is an edit to `hive.yaml` too. Nor will any surface *suggest* lowering it: a paused lane that nobody qualifies for renders as exactly that and offers no next step — no "0 contributors qualify — lower the floor?", no "2 would qualify at T3".
 
 That is deliberate, and it is the point of the whole feature. A lane that ran on a strong model for months and then quietly starts producing work from a weak one costs more reviewer trust than a paused lane saves queue depth. **"Nobody qualifies, the lane stays paused" is an acceptable answer.** Lowering a floor should be a decision you made, in a file, on purpose.
+
+[`issues.write_for_floor_tier`](#writing-issues-for-the-weakest-likely-model-issueswrite_for_floor_tier) reads the floor too, to pick the tier the hive writes contributor issues for. It is a reader like the paused-lane tile: it changes how issues are written, never who may take one, and it neither writes the floor nor suggests changing it.
 
 ## Contributor-first lanes (`contributor_first`)
 

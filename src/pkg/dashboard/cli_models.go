@@ -558,10 +558,20 @@ type cliModelResult struct {
 	// because the current probe failed transiently (#11865). It IS the
 	// CLI's catalog — just not freshly confirmed — so it stays out of the
 	// degraded/fallback treatment; discoveryErr names the refresh failure so
-	// the dropdown says why the list is cached rather than live.
+	// the dropdown says why the list is cached rather than live. At boot the
+	// same replay is served before any probe has answered; then refreshing
+	// is set instead and discoveryErr is empty.
 	stale bool
 	// staleAt is when the stale catalog was discovered (zero unless stale).
 	staleAt time.Time
+	// refreshing is true when the list is a boot-time stand-in (the
+	// persisted last-good catalog, or the static list when there is none)
+	// served while this process's FIRST background discovery runs. Nothing
+	// has failed yet, so discoveryErr stays empty: failed() is false, the
+	// handler emits no discovery failure block, and nothing audits or
+	// self-reports it. The dashboard labels it "refreshing" and re-fetches
+	// shortly. Only queryCLIModelsForBoot sets it; it is never cached.
+	refreshing bool
 	// discoveryErr is the token-free reason discovery failed or degraded —
 	// the underlying error text, capped — for the audit log and the model
 	// dropdown. Empty on a clean live result AND on the ordinary
@@ -798,8 +808,9 @@ func (c *cliModelCache) persistLastGood(backend string, e cliModelCacheEntry) {
 
 // lastGoodFor returns the retained last-good authoritative catalog for a
 // backend, if one exists and is younger than cliModelLastGoodTTL, as a stale
-// result carrying reason as its discoveryErr.
-func (c *cliModelCache) lastGoodFor(backend, reason string) (cliModelResult, bool) {
+// result with no discoveryErr. The caller says why it is served: a failed
+// probe sets discoveryErr, the boot replay sets refreshing instead.
+func (c *cliModelCache) lastGoodFor(backend string) (cliModelResult, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	e, ok := c.lastGood[backend]
@@ -811,7 +822,6 @@ func (c *cliModelCache) lastGoodFor(backend, reason string) (cliModelResult, boo
 		reasoningEfforts: e.result.reasoningEfforts,
 		stale:            true,
 		staleAt:          e.at,
-		discoveryErr:     reason,
 	}, true
 }
 
@@ -1062,6 +1072,20 @@ func (s *Server) queryCLIModels(backend string) cliModelResult {
 }
 
 func (s *Server) queryCLIModelsForBoot(backend string) cliModelResult {
+	if backend == bobBackendID {
+		// bob has no catalog to discover: its single auto sentinel is
+		// authoritative and identical on every boot, so it is never a
+		// stand-in and never reads as refreshing, even when a persisted
+		// last-good copy of it exists. The cache is still filled as before
+		// so model validation sees it.
+		if s.cliModels != nil {
+			if r, ok := s.cliModels.get(backend); ok {
+				return r
+			}
+			s.refreshCLIModelsAsync(backend)
+		}
+		return s.staticCLIModelResult(backend)
+	}
 	if s.cliModels != nil {
 		if r, ok := s.cliModels.get(backend); ok {
 			return r
@@ -1075,13 +1099,21 @@ func (s *Server) queryCLIModelsForBoot(backend string) cliModelResult {
 		// catalog (persisted under /data) rather than the static list, so
 		// the dropdown never regresses to "fallback" across a restart
 		// (#11865). The first probe replaces it within one cache window.
-		if r, ok := s.cliModels.lastGoodFor(backend, "discovery refresh running in background"); ok {
-			r.discoveryErr = fmt.Sprintf("serving the CLI catalog discovered at %s; discovery refresh running in background",
-				r.staleAt.UTC().Format(cliModelStaleTimeLayout))
+		// It is marked refreshing, not failed: the refresh has not answered
+		// yet, so a hive that restarted 12 minutes after its last probe
+		// must not read "refresh failing" until the page is reloaded.
+		if r, ok := s.cliModels.lastGoodFor(backend); ok {
+			r.refreshing = true
 			return r
 		}
 	}
-	return s.staticCLIModelResult(backend)
+	r := s.staticCLIModelResult(backend)
+	if s.cliModels != nil && r.fallback {
+		// The static stand-in for the same first refresh (no catalog was
+		// persisted yet).
+		r.refreshing = true
+	}
+	return r
 }
 
 func (s *Server) refreshCLIModelsAsync(backend string) {
@@ -1109,7 +1141,7 @@ func (s *Server) staticCLIModelResult(backend string) cliModelResult {
 		if backend == "gemini" {
 			models = dedupeModels(append(models, geminiAlwaysIncludeModels...))
 		}
-		return cliModelResult{models: models, fallback: true, discoveryErr: "discovery refresh running in background"}
+		return cliModelResult{models: models, fallback: true}
 	}
 }
 
@@ -1367,7 +1399,7 @@ func (s *Server) discoverCopilotModels() cliModelResult {
 		// and flipping the dropdown to "degraded" for one cache window
 		// (#11865). An entitlement rejection (notice != nil) is different:
 		// the CLI's list is genuinely gone, so it falls through as before.
-		if last, ok := s.cliModels.lastGoodFor("copilot", "copilot SDK helper failed: "+sdkErr); ok {
+		if last, ok := s.cliModels.lastGoodFor("copilot"); ok {
 			// Stable text (no relative age) so the audit transition key does
 			// not churn on every probe while the condition persists.
 			last.discoveryErr = fmt.Sprintf("serving the CLI catalog discovered at %s; the refresh failed: %s",

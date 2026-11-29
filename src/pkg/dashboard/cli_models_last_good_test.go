@@ -262,8 +262,8 @@ func TestCLIModelCache_LastGoodPersistsAcrossRestart(t *testing.T) {
 	// in place before the load: the fixture is dated, so a wall-clock load
 	// would drop it as expired once the calendar passed At + TTL.
 	restarted := newCLIModelCacheAt(func() time.Time { return now.Add(time.Hour) })
-	r, ok := restarted.lastGoodFor("copilot", "why")
-	if !ok || !r.stale || r.discoveryErr != "why" || !equalStrings(r.models, []string{"gpt-5.4", "claude-opus-5.5"}) {
+	r, ok := restarted.lastGoodFor("copilot")
+	if !ok || !r.stale || r.discoveryErr != "" || !equalStrings(r.models, []string{"gpt-5.4", "claude-opus-5.5"}) {
 		t.Fatalf("restarted cache did not load last-good: ok=%v %+v", ok, r)
 	}
 	if !r.staleAt.Equal(now) {
@@ -271,7 +271,7 @@ func TestCLIModelCache_LastGoodPersistsAcrossRestart(t *testing.T) {
 	}
 
 	expired := newCLIModelCacheAt(func() time.Time { return now.Add(cliModelLastGoodTTL + time.Minute) })
-	if _, ok := expired.lastGoodFor("copilot", "why"); ok {
+	if _, ok := expired.lastGoodFor("copilot"); ok {
 		t.Fatal("expired last-good must not be served")
 	}
 
@@ -279,7 +279,7 @@ func TestCLIModelCache_LastGoodPersistsAcrossRestart(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(cliModelLastGoodDir, "cli-models-last-good-junk.json"), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := newCLIModelCache().lastGoodFor("junk", "why"); ok {
+	if _, ok := newCLIModelCache().lastGoodFor("junk"); ok {
 		t.Fatal("malformed file must be ignored")
 	}
 }
@@ -305,8 +305,10 @@ func TestQueryCLIModelsForBoot_ServesPersistedLastGood(t *testing.T) {
 	if !r.stale || r.fallback || !equalStrings(r.models, []string{"gpt-5.4"}) {
 		t.Fatalf("boot must serve the persisted catalog: %+v", r)
 	}
-	if !strings.Contains(r.discoveryErr, "2026-10-14 12:00Z") || !strings.Contains(r.discoveryErr, "running in background") {
-		t.Fatalf("discoveryErr = %q", r.discoveryErr)
+	// A replay while the first refresh runs is "refreshing", not a failure
+	// (the refresh has not answered yet), so it carries no discovery error.
+	if !r.refreshing || r.failed() || !r.staleAt.Equal(now) {
+		t.Fatalf("boot replay must be refreshing with the catalog's discovery time: %+v", r)
 	}
 	// The background refresh must have been kicked off (and reached the
 	// seam) before the seam is restored by cleanup.

@@ -1111,7 +1111,14 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 		} else if len(req.BlockedBy) > 0 {
 			dagSkipReason = "blocked_by"
 		}
-		res, err = c.createIssue(ctx, CreateIssueRequest{Repo: req.Repo, Title: req.Title, Body: issueOwnerStepBody(createBody, req.NeedsDecision && !issueDecisionDowngrade.Active, req.OwnerStep), Labels: createLabels, Origin: req.Agent, ConsolidateOpen: req.NoConsolidateReason == "", SkipSharedPathFold: dagSkipReason != ""})
+		// issues.write_for_floor_tier: the tier marker, and a note naming the
+		// parts a weaker model would miss, go on a genuinely new work item
+		// only (NewIssueBody). Never a refusal: the issue is always filed.
+		tierVerdict := c.floorTierFilingVerdict(req)
+		res, err = c.createIssue(ctx, CreateIssueRequest{Repo: req.Repo, Title: req.Title, Body: issueOwnerStepBody(createBody, req.NeedsDecision && !issueDecisionDowngrade.Active, req.OwnerStep), Labels: createLabels, Origin: req.Agent, ConsolidateOpen: req.NoConsolidateReason == "", SkipSharedPathFold: dagSkipReason != "", NewIssueBody: tierVerdict.newIssueBody()})
+		if err == nil && !res.AlreadyExisted && !res.Consolidated && !res.RejectedTwin {
+			c.recordFloorTierIncomplete(req, meta, res.Number, tierVerdict)
+		}
 		if req.NoConsolidateReason != "" {
 			resp.ConsolidationSkippedReason = req.NoConsolidateReason
 			c.logger.Info("issue-request watcher: consolidation skipped at the caller's request",
@@ -1741,6 +1748,12 @@ type CreateIssueRequest struct {
 	// never be filed (#13914). The host's rejection is applied by the
 	// caller's own eligibility rule; any other rejected twin still gates.
 	IgnoreClosedTwin int
+	// NewIssueBody, when set, rewrites the body of a genuinely new issue
+	// only: it runs after the exact-title reuse, the rejected-twin gate and
+	// the open-twin and component folds have all decided to create, so text
+	// meant for a new issue never lands in a consolidation comment. The
+	// relay uses it for the issues.write_for_floor_tier marker and note.
+	NewIssueBody func(body string) string
 }
 
 // OriginLabel returns the provenance label this request resolves to: an
@@ -2042,6 +2055,9 @@ func (c *Client) createIssue(ctx context.Context, req CreateIssueRequest) (Creat
 		usable = append(usable, l)
 	}
 
+	if req.NewIssueBody != nil {
+		body = req.NewIssueBody(body)
+	}
 	ghReq := &gh.IssueRequest{Title: gh.Ptr(title), Body: gh.Ptr(body)}
 	if len(usable) > 0 {
 		ghReq.Labels = &usable

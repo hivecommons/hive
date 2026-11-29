@@ -1600,8 +1600,10 @@ dashboard's Review Gate controls. It is owner only.
 
 `governor.general_settings` changes the governor settings on Settings →
 General through `PUT /api/config/governor/general-advanced`, the endpoint that
-tab saves through. It is owner only. Use it to set the eval interval or to
+tab saves through. It is owner only. Use it to set the eval interval, to
 turn [API budget pacing](operator-reference/runtime-and-quota.md#api-budget-pacing)
+on or off, or to turn
+[`issues.write_for_floor_tier`](agent-configuration.md#writing-issues-for-the-weakest-likely-model-issueswrite_for_floor_tier)
 on or off.
 
 - **Pass only what changes.** The fields are `eval_interval_s` (10 to 86400),
@@ -1610,8 +1612,10 @@ on or off.
   `webhook_wake_min_gap_s`, `conserve_interval_multiplier`,
   `optional_sweep_every_n_cycles`, `provider_budget_probe_interval_s` (for
   these seven, `0` restores the default), `explain_mode` (`off`, `brief`,
-  `full`, or empty to clear it) and `attribution_trailer`. An unknown field is
-  refused, and the refusal lists the fields that are accepted.
+  `full`, or empty to clear it), `attribution_trailer` and
+  `write_for_floor_tier` (`true` or `false`; `settings_read` section
+  `general_advanced` shows its current value). An unknown field is refused,
+  and the refusal lists the fields that are accepted.
 - **Only the fields that differ are sent.** The preview reads the current
   settings and shows each change before and after. A field already at the
   requested value is listed as not sent; if nothing would change, the preview
@@ -1620,13 +1624,19 @@ on or off.
   and refuses if a setting the change names moved after the preview.
 - **What it opens is disclosed.** A shorter eval interval, a lower cap or
   multiplier, or turning pacing off lets the hive call GitHub more often, and
-  the preview says so. Turning pacing on is not widening.
+  the preview says so. Turning pacing on is not widening, and neither
+  direction of `write_for_floor_tier` is: it changes how agents word the
+  work items they file for contributors and adds a tier marker and a
+  missing-parts note to new ones; it never blocks or drops an issue and
+  never changes who may take one.
 - The loop reads these settings every cycle, so a change applies from the
-  next eval cycle without a restart. It kicks, merges and labels nothing.
+  next eval cycle without a restart; `write_for_floor_tier` applies from the
+  next kick and the next issue request. It kicks, merges and labels nothing.
 
 ```json
 {"operation": "governor.general_settings", "args": {"api_budget_pacing": true}}
 {"operation": "governor.general_settings", "args": {"eval_interval_s": 300}}
+{"operation": "governor.general_settings", "args": {"write_for_floor_tier": true}}
 ```
 
 ### Contributor queue
