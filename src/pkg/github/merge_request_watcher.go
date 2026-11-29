@@ -307,6 +307,7 @@ func (c *Client) StartMergeRequestWatcher(ctx context.Context, authz MergeReques
 }
 
 func (c *Client) processMergeRequests(ctx context.Context, nowFn func() time.Time) {
+	SweepSettledRequestFiles(c.logger, mergeRequestDir(), SettledRequestTTL, nowFn())
 	entries, err := os.ReadDir(mergeRequestDir())
 	if err != nil {
 		return

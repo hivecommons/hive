@@ -236,6 +236,7 @@ func (c *Client) reviewRequestTick(ctx context.Context, nowFn func() time.Time) 
 // processReviewRequests drains the pod-local drop box, then every sandbox
 // review spool (review_request_sandbox_spool.go).
 func (c *Client) processReviewRequests(ctx context.Context, nowFn func() time.Time) {
+	SweepSettledRequestFiles(c.logger, reviewRequestDir(), SettledRequestTTL, nowFn())
 	c.processReviewRequestDir(ctx, reviewRequestDir(), reviewRequestSource{}, nowFn)
 	c.processSandboxReviewSpools(ctx, nowFn)
 }

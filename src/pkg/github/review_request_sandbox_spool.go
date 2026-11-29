@@ -192,6 +192,11 @@ func (c *Client) drainSandboxSpools(ctx context.Context, nowFn func() time.Time,
 		// A missing workspace (a run-stage worktree is removed when its kick
 		// returns) leaves nothing to ingest or reply to, but whatever was
 		// already staged is still delivered.
+		// Settled files are mirrored into the spool, but a request set aside
+		// as .bad/.denied/.rejected stays staged until the kick ends.
+		for _, kind := range crux.SandboxSpoolKinds {
+			SweepSettledRequestFiles(c.logger, stagingFor(staging, kind), SettledRequestTTL, nowFn())
+		}
 		ws, rel := s.workspace()
 		root, err := os.OpenRoot(ws)
 		if err == nil {
