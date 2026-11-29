@@ -63,6 +63,12 @@ func TestKickOutcomeBeadsCountsCreatesAndClosesInEachWindow(t *testing.T) {
 	if err := store.SetMetadata(leak.ID, "rule", ioscan.CanaryLeakRule); err != nil {
 		t.Fatal(err)
 	}
+	for i, key := range []string{ioscanClassifierBeadKey, sandboxBrokerRejectionBeadKey, priorArtRefusalBeadKey} {
+		hb := beadAt(t, store, "hive advisory "+key, "sup", "", at(40+i), nil)
+		if err := store.SetMetadata(hb.ID, key, "detail"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	// Kick 1 (newest): starts ten minutes ago and is still running.
 	beadAt(t, store, "running create", "sup", "", at(595), nil)
 	// A plain update lands inside kick 1's window and never counts.
@@ -173,5 +179,22 @@ func TestKickOutcomeSourceReportsBeadActivity(t *testing.T) {
 	}
 	if v, k := src.Recent("nobody", 10); v != nil || len(k.([]kickoutcome.Detail)) != 0 {
 		t.Fatalf("unknown agent: %+v %+v", v, k)
+	}
+}
+
+func TestKickOutcomeSourceUsesTheStoreClock(t *testing.T) {
+	ko, _ := kickoutcome.Open("", nil)
+	start := time.Now().UTC().Add(-48 * time.Hour)
+	ko.Delivered("sup", start)
+	// The fake clock sits a minute after the kick, so it is still running;
+	// by the wall clock it would be long past RunningCeiling.
+	ko.SetClock(func() time.Time { return start.Add(time.Minute) })
+	src := kickOutcomeSource{s: ko}
+	want := ko.Latest()["sup"].Kind
+	if got := src.Latest().(map[string]kickoutcome.View)["sup"].Kind; got != want {
+		t.Fatalf("latest kind %q, store says %q", got, want)
+	}
+	if v, _ := src.Recent("sup", 1); v.(kickoutcome.View).Kind != want {
+		t.Fatalf("recent kind %q, store says %q", v.(kickoutcome.View).Kind, want)
 	}
 }

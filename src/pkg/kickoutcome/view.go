@@ -130,6 +130,10 @@ func (s *Store) LatestOf(agent string) (View, bool) {
 	return ViewOf(rs[0], s.clock(), true), true
 }
 
+// Now is the store's clock (time.Now unless SetClock replaced it), so callers
+// that derive views from Records judge running kicks by the same time.
+func (s *Store) Now() time.Time { return s.clock() }
+
 func (s *Store) clock() time.Time {
 	if s == nil {
 		return time.Now()

@@ -140,7 +140,7 @@ func (a kickOutcomeSource) Refused(agent, kind, actor, code, reason string, at t
 }
 
 func (a kickOutcomeSource) Latest() any {
-	now := time.Now()
+	now := a.s.Now()
 	out := map[string]kickoutcome.View{}
 	for _, agent := range a.s.Agents() {
 		if rs := a.records(agent, 1, now); len(rs) > 0 {
@@ -151,7 +151,7 @@ func (a kickOutcomeSource) Latest() any {
 }
 
 func (a kickOutcomeSource) Recent(agent string, n int) (any, any) {
-	now := time.Now()
+	now := a.s.Now()
 	kicks := []kickoutcome.Detail{}
 	for i, r := range a.records(agent, n, now) {
 		kicks = append(kicks, kickoutcome.DetailOf(r, now, i == 0))
@@ -175,6 +175,24 @@ func (a kickOutcomeSource) records(agent string, n int, now time.Time) []kickout
 // files under a leaking agent's actor when a canary token leaks.
 const canaryLeakBeadTitlePrefix = "Canary token leaked via "
 
+// Metadata keys the hive stamps on the beads it files under an agent's actor
+// while that agent's kick runs: the ioscan classifier advisory, the sandbox
+// push broker's rejection advisory, and the prior-art filing refusal. The
+// writers use these constants, so kickOutcomeBeads skips the same beads.
+const (
+	ioscanClassifierBeadKey       = "ioscan_classifier"
+	sandboxBrokerRejectionBeadKey = "sandbox_broker_rejection"
+	priorArtRefusalBeadKey        = "prior_art"
+)
+
+// hiveFiledBead reports a bead the hive itself filed under the agent's actor.
+func hiveFiledBead(b *beads.Bead) bool {
+	return strings.HasPrefix(b.ExternalRef, beads.TopicRefPrefix) || b.Meta("rule") == ioscan.CanaryLeakRule ||
+		strings.HasPrefix(b.Title, canaryLeakBeadTitlePrefix) ||
+		b.Meta(ioscanClassifierBeadKey) != "" || b.Meta(sandboxBrokerRejectionBeadKey) != "" ||
+		b.Meta(priorArtRefusalBeadKey) != ""
+}
+
 // kickOutcomeBeads fills each record (newest first, as Store.Records returns
 // them) with the beads the agent created or closed in that kick's window
 // (hivecommons/hive#20368). The window runs from the kick's start to its turn
@@ -185,8 +203,9 @@ const canaryLeakBeadTitlePrefix = "Canary token leaked via "
 // stamps metadata on agents' beads (sweeps, digests, synthesis), and those
 // stamps move UpdatedAt without any agent work. The hive's own creations and
 // closes under the agent's actor are skipped too: topic-claim beads (the hive
-// opens and closes them as pull requests move), canary-leak advisories, and
-// the heal sweeps' auto-closes (the creation of such a bead still counts).
+// opens and closes them as pull requests move), canary-leak advisories, the
+// ioscan classifier, sandbox broker rejection and prior-art refusal beads,
+// and the heal sweeps' auto-closes (the creation of such a bead still counts).
 func kickOutcomeBeads(rs []kickoutcome.Record, store *beads.Store, agent string, now time.Time) {
 	if store == nil || len(rs) == 0 {
 		return
@@ -222,8 +241,7 @@ func kickOutcomeBeads(rs []kickoutcome.Record, store *beads.Store, agent string,
 		}
 	}
 	store.ReadEach(beads.ListFilter{Actor: &agent}, func(b *beads.Bead) {
-		if strings.HasPrefix(b.ExternalRef, beads.TopicRefPrefix) || b.Meta("rule") == ioscan.CanaryLeakRule ||
-			strings.HasPrefix(b.Title, canaryLeakBeadTitlePrefix) {
+		if hiveFiledBead(b) {
 			return
 		}
 		for i := range rs {
