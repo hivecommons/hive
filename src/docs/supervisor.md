@@ -62,7 +62,7 @@ Two supervisor policy files exist:
 - `src/policies/supervisor-nogithub.md`
 - `src/policies/supervisor-advisory.md`
 
-They currently contain the same no-GitHub advisory rules. The built-in ACMM pack files (`src/pkg/config/packs/level-2.yaml` through `level-6.yaml`) use `supervisor-nogithub.md` for the supervisor. Older documentation may still mention `supervisor-advisory.md`; the current pack source is authoritative.
+They currently contain the same no-forge advisory rules. The built-in ACMM pack files (`src/pkg/config/packs/level-2.yaml` through `level-6.yaml`) use `supervisor-nogithub.md` for the supervisor. Older documentation may still mention `supervisor-advisory.md`; the current pack source is authoritative.
 
 Both templates enforce:
 
