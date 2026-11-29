@@ -42,7 +42,12 @@ func init() {
 // ledger. Ownership reads the same records so the two surfaces agree.
 type reviewSwarmState struct {
 	dispatch review.DispatchState
-	links    map[string]github.ReviewLink
+	// dispatchLoaded is true once the dispatch state was read, or found
+	// missing (nothing was ever dispatched). An unreadable file leaves it
+	// false, and the rules that need to know no fix is pending
+	// (ownership_hive_fix_stalled.go) then decide nothing.
+	dispatchLoaded bool
+	links          map[string]github.ReviewLink
 	// releases are the persons' releases of verdict holds the self-merge
 	// sweep recorded (#12962).
 	releases map[string]github.ReviewHoldRelease
@@ -153,7 +158,10 @@ func (e *ownershipEnv) loadReviewSwarm() {
 	}
 	if dispatch, err := review.LoadDispatchState(""); err == nil {
 		e.reviewSwarm.dispatch = dispatch
-	} else if !errors.Is(err, os.ErrNotExist) {
+		e.reviewSwarm.dispatchLoaded = true
+	} else if errors.Is(err, os.ErrNotExist) {
+		e.reviewSwarm.dispatchLoaded = true
+	} else {
 		slog.Warn("ownership: review dispatch state unreadable", "error", err)
 	}
 	if links, err := github.LoadReviewLinks(""); err == nil {

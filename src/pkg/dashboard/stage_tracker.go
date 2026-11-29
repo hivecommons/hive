@@ -540,6 +540,12 @@ type StageTrackerItem struct {
 	// needs_human_why, never as a stage.
 	ciReportingStalled     string
 	ciReportingStalledHead string
+	// hiveFixStalled is the your-turn decision's reason for a hive PR
+	// stalled at 070 that nothing in the hive will fix
+	// (ownership_hive_fix_stalled.go), and hiveFixStalledHead the head that
+	// decision was made for; unexported like ciReportingStalled.
+	hiveFixStalled     string
+	hiveFixStalledHead string
 	// SentinelAlert is true on a PR the suspicious-activity sentinel flagged:
 	// it wears the configured alert label (sentinel.label, default
 	// sentinel-alert) or the review evidence bundle for its current head

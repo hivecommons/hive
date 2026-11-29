@@ -313,6 +313,14 @@ type ownershipEnv struct {
 	// admitLabels are project.issue_filter.require_labels: the labels that
 	// let an issue the filter refuses onto the agent queues.
 	admitLabels []string
+	// workers are the agents busy on an item this refresh, read from the
+	// snapshot's agents the way the Overview card and the Activity monitor
+	// read them (stageTrackerWorkersFromStatus). Nil reads as none.
+	workers map[string]stageTrackerWorker
+	// requiredChecksDeclared reports whether auto_merge.required_checks
+	// names a non-empty set for repo, the set the merge classifier tells
+	// non-required checks apart by. Nil reads as declared.
+	requiredChecksDeclared func(repo string) bool
 }
 
 func (e ownershipEnv) laneCanOpenPRFor(lane, repo string) bool {
@@ -1220,6 +1228,10 @@ func newOwnershipEnv(cfg *config.Config, agentStatuses map[string]*crux.Process,
 	env.unparkCommandsRefused = func(repo string) bool { return labelDrivenRefusesUnparkCommands(cfg, repo) }
 	env.releaseOnApprove = cfg.RepoReleaseOnApprove
 	env.admitLabels = cfg.Project.IssueFilter.RequireLabelsForNotice()
+	env.requiredChecksDeclared = func(repo string) bool {
+		set, ok := cfg.AutoMerge.RequiredCheckSetForRepo(repo)
+		return ok && len(set) > 0
+	}
 	env.reviewSwarm.selfLogins, env.reviewSwarm.ownerLogins = reviewDeciderLoginsFor(cfg)
 	env.laneCanOpenPR = laneCanOpenPRAt(env, agentStatuses)
 	return env

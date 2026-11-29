@@ -450,7 +450,10 @@ func BuildFrontendStatus(
 	// Before the your-turn decision: it reads the stage the write-back gate
 	// kept off GitHub (frontendPullRequest), as the card and bands do.
 	attachSuppressedStages(repos, options.stageStore())
-	applyOwnershipDecisions(cfg, repos, agentStatuses, strings.ToLower(string(govState.Mode)), generatedAt, options.hub, options.ownershipEnvAdjust)
+	// The agents busy on an item, from the same agent rows the Overview card
+	// and the Activity monitor read, so the three agree on who is working it.
+	ownershipWorkers := func(env *ownershipEnv) { env.workers = stageTrackerWorkersFromStatus(&StatusPayload{Agents: agents}) }
+	applyOwnershipDecisions(cfg, repos, agentStatuses, strings.ToLower(string(govState.Mode)), generatedAt, options.hub, options.ownershipEnvAdjust, ownershipWorkers)
 	yourTurn := computeCriticalPath(repos)
 	payload := &StatusPayload{
 		YourTurn:              yourTurn,
