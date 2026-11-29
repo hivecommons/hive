@@ -148,11 +148,17 @@ func (s *HubServer) handlePutAdminNotifications(w http.ResponseWriter, r *http.R
 }
 
 func (s *HubServer) loadAdminNotificationsPayload() (hubNotificationsPayload, error) {
+	p := hubNotificationsPayload{RepoScope: "all", FilterBots: true, Events: append([]string(nil), factoryActivityEvents...)}
 	cfg, err := config.LoadWithDashboardOverlayForHub(s.configPath)
 	if err != nil {
+		// A hub with no config file (the self-hosted overlay mounts none) is a
+		// normal state, as in ReloadGitHubActivityFromConfig: answer the
+		// defaults instead of a 500 on every dashboard load (#20461).
+		if errors.Is(err, os.ErrNotExist) {
+			return p, nil
+		}
 		return hubNotificationsPayload{}, err
 	}
-	p := hubNotificationsPayload{RepoScope: "all", FilterBots: true, Events: append([]string(nil), factoryActivityEvents...)}
 	if cfg.Notifications.Discord != nil {
 		p.HasFactory = cfg.Notifications.Discord.FactoryWebhook != ""
 		if p.HasFactory {

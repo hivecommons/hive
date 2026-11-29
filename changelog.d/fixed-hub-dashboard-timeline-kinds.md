@@ -1,0 +1,1 @@
+- Hub dashboard: the cached first paint no longer fails with `ReferenceError: TIMELINE_KINDS is not defined` for hives with recent events, so the dashboard renders from cache again instead of always falling back to the network (#20460).
