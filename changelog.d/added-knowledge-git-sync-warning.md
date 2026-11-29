@@ -1,0 +1,1 @@
+- The dashboard now shows a warning when a knowledge git source has failed to sync for an hour, and clears it once the source syncs again or is disconnected.
