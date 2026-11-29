@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-29 (v6.69.0)
+
+### Added
+
+- `issues.write_for_floor_tier` (default off) asks the agents that file work items for contributors to write each one for the weakest model likely to pick it up: the weakest capability tier among contributor runs in the last 30 days (tiers from `hub.standby_model_tiers`), and T3, the weakest and most explicit, when that cannot be determined (no runs, or an unmapped one), so with no tier data issues are written for T3. A T3 lane floor is a no-op; only an owner-set T2 standby floor on the issue's lane raises the tier. Every filing kick then carries one checklist, scaled to that tier (files with file:line, current and wanted behaviour, numbered steps, tests and how to run them, out of scope, one task per issue). The issue relay always files the issue and never refuses one: a new work item includes a `hive:written-for-tier` marker, and when it lacks file references, tests or an out-of-scope section it also gets a short "Missing for a weaker model" note and an `agent_issue_floor_tier_incomplete` audit entry. Decision questions, trackers, self-reports and issues people file get neither; security, roadmap, RFC, epic and critical or high severity work gets no note. It changes how issues are written, never who may take one. Toggle it at Settings → General or with the admin MCP's `governor.general_settings`; `settings_read` shows it.
+
+### Fixed
+
+- **The agent model picker no longer says "refresh failing" after every restart.** While the first model discovery after boot was still running, `/api/config/backends` reported the replayed catalog (or the static list) as a failed discovery, so a healthy hive showed its cached catalog as "refresh failing" until the page was reloaded. That state is now `refreshing: true` with no `discovery` failure block. The picker shows "(cached CLI catalog, 12m ago, refreshing)" or "(refreshing)", explains in the tooltip that the hive just started, and re-fetches over the next minute until the probe answers. A probe that actually fails still shows "refresh failing", now written "(cached CLI catalog, 12m ago, refresh failing)" with a comma, and still writes the `model_discovery_failed` audit row.
+
 ## 2026-11-29 (v6.68.11)
 
 ### Changed
