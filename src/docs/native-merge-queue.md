@@ -229,7 +229,10 @@ If GitHub's merge queue then removes the hive's own entry without merging it,
 the hive remembers that head for 30 minutes and does not queue it again: a
 behind head gets the update-branch the bypass skipped, and any other head
 reports `native-merge-queue-rejected` until it changes or a person acts. A
-removal by the hive itself or by a person is not counted.
+removal by the hive itself or by a person is not counted. When the last good
+queue read, under an hour old, reported that rejection for the head, a pass
+whose queue read fails reports it again instead of the read failure (see
+the merge-method paragraphs below).
 
 "Behind" here is read from a compare of the head with its base, not only
 from `mergeable_state`: a base whose rules do not require up-to-date branches
@@ -465,9 +468,44 @@ still red on the commit does not move the PR off that stage, as for the
 review refusal below; the comment's head line names it.
 The refusal is remembered for 30 minutes per head, so the queue's method is
 not re-read every sweep; a new head or the recheck window reads it again.
-Read and enqueue failures (`native-merge-queue-read`, `-enqueue`) stay at
-`stage/100-merge-queue`; a failure to read the queue's merge method is a
-read failure too, not a refusal, and is reported as `native-merge-queue-read`.
+The refusal is a definite answer, not an error, on every pass: the first
+one, each recheck that finds the same method, and a recheck whose method
+read fails while the refusal is fresh (last read under an hour ago). A
+recheck that finds `MERGE` lets the PR go on to the queue. Because the
+method is re-read only on the 30-minute recheck, a person who changes the
+queue's method is seen at the next recheck, not on the next pass. A pass the
+stage engine sees as errored is read as a lane that tripped, and with the
+commit approved and green that is a weak
+`stage/080-awaiting-merge-admission`. Before, the recheck reported the same
+refusal with an error every 30 minutes, so the PR read 080 for one pass and
+085 on the next, whichever sweep (the tick pass or the queued sweep) ran the
+recheck. With `auto_merge.require_current_base` on, a pass that reports the
+refusal without an error releases the base-preparation slot the PR held,
+so the first refusal of a commit releases it one pass earlier than before;
+a pass that returns an error keeps the slot.
+
+A failed queue read (GitHub answering the GraphQL read with a 5xx, a
+timeout) can report the answer of the last good read instead of the read
+failure. The hive keeps, per PR, what its last good queue read returned.
+When that read is under an hour old, was for the commit the lane evaluated,
+and parked the PR on the queue's answer (the method refuses the commit:
+`native-merge-queue-method`; the merge queue rejected it:
+`native-merge-queue-rejected` at 100, `native-merge-queue-rejected-repeatedly`
+at 085, see [Current-base gate](#current-base-gate)), the failed pass
+reports that reason, without an error. Any other last good read clears it:
+the PR in the queue (whoever queued it), no queue on the base, a moved
+commit, an enqueue or an error. So a refusal the hive still remembers but
+the last good read did not report (a person queued the PR by hand, the
+queue was turned off) never comes back on a failed read, and one for an
+earlier commit never counts. The next good read decides. Before, the read
+ran first and any failure reported `native-merge-queue-read`, which moved a
+parked PR to 080 for a pass on every 504. Otherwise read and enqueue
+failures (`native-merge-queue-read`, `-enqueue`) are reported with their
+error as before, and a read failure never parks a PR at 085: the stage pass
+reads the pass as a lane that tripped (080 for a commit that is approved and
+green). A failure to read the queue's merge method is a read failure too,
+not a refusal, and is reported as `native-merge-queue-read`, except on the
+recheck of a fresh refusal the hive holds for the commit.
 An enqueue GitHub refuses with "All comments must be resolved" or "A
 conversation must be resolved before this pull request can be merged." (the
 base requires conversation resolution; GitHub uses both wordings) is not an
