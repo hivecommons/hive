@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -56,9 +55,6 @@ var agentStatusPollInterval = 2 * time.Second
 // this only has to outlast that; it also bounds how long an answer that
 // arrived after hive-status gave up sits in the shared queue.
 var agentStatusResultTTL = 5 * time.Minute
-
-// agentStatusSettledSuffixes are the files the relay leaves behind and sweeps.
-var agentStatusSettledSuffixes = []string{".result.json", ".json.denied", ".json.bad", ".json.rejected"}
 
 // agentStatusConditionTypes are the watchdog conditions every agent entry
 // carries, in this order.
@@ -158,31 +154,7 @@ func processAgentStatusRequestsOnce(logger *slog.Logger, dir string, statuses fu
 // owner or the directory's owner may unlink it: hive-status, running as the
 // agent, cannot delete the hive's result, and nothing else would.
 func sweepAgentStatusResults(logger *slog.Logger, dir string, now time.Time) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return
-	}
-	for _, e := range entries {
-		name := e.Name()
-		settled := false
-		for _, suf := range agentStatusSettledSuffixes {
-			if strings.HasSuffix(name, suf) {
-				settled = true
-				break
-			}
-		}
-		if !settled || e.IsDir() {
-			continue
-		}
-		info, err := e.Info()
-		if err != nil || now.Sub(info.ModTime()) < agentStatusResultTTL {
-			continue
-		}
-		path := filepath.Join(dir, name)
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) && logger != nil {
-			logger.Warn("agent status relay: cannot sweep settled file", "path", path, "error", err.Error())
-		}
-	}
+	github.SweepSettledRequestFiles(logger, dir, agentStatusResultTTL, now)
 }
 
 func handleAgentStatusRequest(logger *slog.Logger, path string, statuses func() map[string]*crux.Process, now func() time.Time) {

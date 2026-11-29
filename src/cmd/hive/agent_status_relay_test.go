@@ -191,7 +191,10 @@ func TestHandleAgentStatusRequest(t *testing.T) {
 // relay sweeps settled files once they are older than agentStatusResultTTL.
 func TestSweepAgentStatusResults(t *testing.T) {
 	dir := t.TempDir()
-	now := time.Now()
+	// The sweep takes the later of mtime and ctime, and on Linux Chtimes
+	// bumps the ctime to the real clock. Sweep from a "now" far enough ahead
+	// that every planted mtime is after that ctime, so mtime decides.
+	now := time.Now().Add(agentStatusResultTTL + 2*time.Minute)
 	old := now.Add(-agentStatusResultTTL - time.Minute)
 	files := map[string]time.Time{
 		"a-1.result.json":   old, // swept

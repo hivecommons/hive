@@ -1,0 +1,1 @@
+- Settled request results and set-aside requests in every agent request queue are now removed after 24 hours instead of piling up for as long as hive runs.
