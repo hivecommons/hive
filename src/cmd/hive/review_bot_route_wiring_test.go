@@ -9,12 +9,14 @@ import (
 
 type fakeChangedFilesLister struct {
 	calls int
+	repos []string
 	files []string
 	known bool
 }
 
-func (f *fakeChangedFilesLister) ReviewPRChangedFiles(context.Context, string, int) ([]string, bool) {
+func (f *fakeChangedFilesLister) ReviewPRChangedFiles(_ context.Context, repo string, _ int) ([]string, bool) {
 	f.calls++
+	f.repos = append(f.repos, repo)
 	return f.files, f.known
 }
 

@@ -91,3 +91,43 @@ func TestAgentPushesWorkflows(t *testing.T) {
 		t.Error("nil config must answer false")
 	}
 }
+
+// WorkflowsCapableLanes lists every lane WorkflowsCapableLane would consider,
+// in the same order, so a caller whose first pick is unusable right now
+// (paused, on demand) can try the next one. WorkflowsCapableLane stays its
+// first entry.
+func TestWorkflowsCapableLanes(t *testing.T) {
+	cfg := &Config{AgentRuntimeConfig: AgentRuntimeConfig{Agents: map[string]AgentConfig{
+		"ci-maintainer": {Mode: "ISSUES_AND_PRS", Enabled: true},
+		"zeta":          {Mode: "ISSUES_PRS_MERGE", Enabled: true},
+		"alpha":         {Mode: "ISSUES_PRS_MERGE", Enabled: true, Paused: true},
+		"alpha-2":       {Mode: "ISSUES_PRS_MERGE", Enabled: true, ReplicaOf: "alpha"},
+		"beta":          {Mode: "ISSUES_PRS_MERGE", Enabled: true, Repos: []string{"o/other"}},
+		"gamma":         {Mode: "ISSUES_PRS_MERGE"},
+	}}}
+	for _, tc := range []struct {
+		repo string
+		want []string
+	}{
+		{repo: "o/widgets", want: []string{"alpha", "zeta"}},
+		{repo: "o/other", want: []string{"alpha", "beta", "zeta"}},
+		{repo: "", want: []string{"alpha", "beta", "zeta"}},
+	} {
+		got := cfg.WorkflowsCapableLanes(tc.repo)
+		if len(got) != len(tc.want) {
+			t.Fatalf("WorkflowsCapableLanes(%q) = %q, want %q", tc.repo, got, tc.want)
+		}
+		for i := range got {
+			if got[i] != tc.want[i] {
+				t.Fatalf("WorkflowsCapableLanes(%q) = %q, want %q", tc.repo, got, tc.want)
+			}
+		}
+		if first := cfg.WorkflowsCapableLane(tc.repo); first != tc.want[0] {
+			t.Fatalf("WorkflowsCapableLane(%q) = %q, want the first entry %q", tc.repo, first, tc.want[0])
+		}
+	}
+	var none *Config
+	if got := none.WorkflowsCapableLanes("o/widgets"); len(got) != 0 {
+		t.Fatalf("nil config lanes = %q, want none", got)
+	}
+}

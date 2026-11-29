@@ -2563,6 +2563,94 @@ func reviewBotRouteFilesFor(ctx context.Context, cfg *config.Config, lister revi
 	return lister.ReviewPRChangedFiles(ctx, repo, number)
 }
 
+// reviewFixChangedFiles reads a PR's changed paths for a review fix the
+// planner is about to kick (review.DispatchOptions.PRChangedFiles), so a fix
+// for a PR that edits a workflow file reaches a lane whose token can push it.
+// The planner passes the owner/repo name. A known answer is remembered per
+// head (reviewFixFiles), so a fix kick that is planned again every cycle
+// (undelivered, suppressed, or waiting on a busy fixer) reads its files once.
+// nil without a GitHub client, which the planner reads as unknown files: the
+// usual fixer.
+func reviewFixChangedFiles(ctx context.Context, lister reviewPlannerGitHub) func(review.PullRequest) ([]string, bool) {
+	if lister == nil {
+		return nil
+	}
+	return func(pr review.PullRequest) ([]string, bool) {
+		key := reviewFixFilesKey(pr)
+		if files, ok := reviewFixFiles.get(key); ok {
+			return files, true
+		}
+		files, known := lister.ReviewPRChangedFiles(ctx, pr.Repo, pr.Number)
+		if known {
+			reviewFixFiles.put(key, files)
+		}
+		return files, known
+	}
+}
+
+// reviewFixerPushesWorkflows reports whether agent may push workflow files
+// to repo (owner/repo): its token asks for the Workflows permission and it
+// serves repo, since every enforcement point refuses a lane on a repository
+// outside its repos: scope (config.AgentServesRepo).
+func reviewFixerPushesWorkflows(cfg *config.Config) func(agent, repo string) bool {
+	return func(agent, repo string) bool {
+		return cfg.AgentPushesWorkflows(agent) && cfg.AgentServesRepo(agent, repo)
+	}
+}
+
+// reviewFixFilesCap bounds reviewFixFiles: past it the memory starts over
+// (each PR head is read once more).
+const reviewFixFilesCap = 1024
+
+// reviewFixFilesMemo remembers the changed paths read for a review fix, by
+// repo, PR number and head SHA. Only known answers are kept, so a failed
+// read is tried again next cycle. The eval cycle and an early cycle a review
+// webhook triggers can plan at the same time, hence the mutex.
+type reviewFixFilesMemo struct {
+	mu    sync.Mutex
+	files map[string][]string
+}
+
+var reviewFixFiles = &reviewFixFilesMemo{}
+
+// reviewFixFilesKey is empty for a PR with no head SHA: nothing is kept
+// for it, since a later head would match the same key.
+func reviewFixFilesKey(pr review.PullRequest) string {
+	head := strings.ToLower(strings.TrimSpace(pr.HeadSHA))
+	if head == "" {
+		return ""
+	}
+	return fmt.Sprintf("%s#%d:%s", strings.ToLower(strings.TrimSpace(pr.Repo)), pr.Number, head)
+}
+
+func (m *reviewFixFilesMemo) get(key string) ([]string, bool) {
+	if key == "" {
+		return nil, false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	files, ok := m.files[key]
+	return files, ok
+}
+
+func (m *reviewFixFilesMemo) put(key string, files []string) {
+	if key == "" {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.files == nil || len(m.files) >= reviewFixFilesCap {
+		m.files = map[string][]string{}
+	}
+	m.files[key] = append([]string(nil), files...)
+}
+
+func (m *reviewFixFilesMemo) reset() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.files = nil
+}
+
 // reviewDeltaDiffFor fetches the delta compare for one PR when it is a
 // delta re-review candidate: delta mode on, no verdict yet at this head, no
 // dispatch entry for it (a compare per cycle for a review in flight would be
@@ -2832,6 +2920,13 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 		FixerAgent:           cfg.Review.FixerAgent,
 		FixerFallbackAgents:  cfg.Review.EffectiveFixerFallbackAgents(),
 		FixerAvailable:       reviewFixerAvailability(cfg, agentMgr),
+		// A fix for a PR that edits .github/workflows/** goes to a candidate
+		// whose token can push it and that serves the PR's repo, the repo's
+		// workflows lanes last; the PR's files are read only for a fix being
+		// planned.
+		FixerPushesWorkflows: reviewFixerPushesWorkflows(cfg),
+		PRChangedFiles:       reviewFixChangedFiles(ctx, ghr),
+		WorkflowsLanes:       cfg.WorkflowsCapableLanes,
 		PostComments:         cfg.Review.PostComments,
 		WritingGuideSection:  cfg.Project.WritingGuideSection(),
 		FixHumanPRs:          cfg.Review.FixHumanPRsEnabled(),
@@ -2859,7 +2954,11 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 		DeltaMaxAge:           cfg.Review.EffectiveDeltaMaxAge(),
 	})
 	for _, k := range plan.FixKicks {
-		if slices.Contains(cfg.Review.EffectiveFixerFallbackAgents(), k.Agent) {
+		if k.WorkflowsRouted {
+			// from is empty when no candidate in the usual order was available.
+			logger.Info("review fix routed to workflows-capable fixer", "repo", k.Repo, "pr", k.Number,
+				"head", k.HeadSHA, "from", k.WorkflowsRoutedFrom, "agent", k.Agent)
+		} else if slices.Contains(cfg.Review.EffectiveFixerFallbackAgents(), k.Agent) {
 			logger.Info("review fix routed to fallback fixer", "repo", k.Repo, "pr", k.Number,
 				"primary", cfg.Review.FixerAgent, "agent", k.Agent)
 		}
