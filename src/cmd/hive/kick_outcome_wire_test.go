@@ -195,8 +195,9 @@ func TestKickOutcomeSourceSkipsStaleSweepUpdate(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, _ := kickoutcome.Open("", nil)
-	start := time.Now().Add(time.Millisecond)
-	time.Sleep(2 * time.Millisecond)
+	// The kick starts just after the bead was created, so only the sweep's
+	// write can fall inside the window; no wall-clock sleep is needed.
+	start := bead.CreatedAt.Time.Add(time.Nanosecond)
 	s.Delivered("scanner", start)
 	if err := store.SetMetadata(bead.ID, advisory.StaleUnverifiedMetadataKey, "not re-reported"); err != nil {
 		t.Fatal(err)
@@ -218,12 +219,12 @@ func TestKickOutcomeSourceSkipsHiveAutoClose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Create("SQL injection in login handler", beads.TypeAdvisory, beads.PriorityLow, "scanner", ""); err != nil {
+	bead, err := store.Create("SQL injection in login handler", beads.TypeAdvisory, beads.PriorityLow, "scanner", "")
+	if err != nil {
 		t.Fatal(err)
 	}
 	s, _ := kickoutcome.Open("", nil)
-	start := time.Now().Add(time.Millisecond)
-	time.Sleep(2 * time.Millisecond)
+	start := bead.CreatedAt.Time.Add(time.Nanosecond)
 	s.Delivered("scanner", start)
 	if closed := advisory.ClosePRLinkedAdvisoryBeads(map[string]*beads.Store{"scanner": store}, "Fix SQL injection in login handler"); len(closed) != 1 {
 		t.Fatalf("heal did not close the bead: %v", closed)
@@ -252,10 +253,13 @@ func TestKickOutcomeSourceSkipsUpdateOnBeadClosedBeforeKick(t *testing.T) {
 	if err := store.Close(bead.ID); err != nil {
 		t.Fatal(err)
 	}
+	closed, err := store.Get(bead.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	s, _ := kickoutcome.Open("", nil)
-	time.Sleep(2 * time.Millisecond)
-	start := time.Now()
-	time.Sleep(2 * time.Millisecond)
+	// The kick starts just after the bead was closed.
+	start := closed.ClosedAt.Time.Add(time.Nanosecond)
 	s.Delivered("scanner", start)
 	if err := store.SetMetadata(bead.ID, "retro_analyzed_at", time.Now().Format(time.RFC3339)); err != nil {
 		t.Fatal(err)
