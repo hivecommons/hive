@@ -4323,6 +4323,30 @@
         esc('satisfies the method/model requirement') + '</div>';
     }
 
+    /* Per-event presentation: a colour and a short label per event kind, so the
+       timeline is scannable rather than a wall of text. Kinds come from the
+       Timeline* constants in timeline.go; unknown kinds fall through to a
+       neutral default so an older dashboard never renders a blank row. Defined
+       in this first script block because hoverEventRows reads it during
+       init()'s cached paint, before the timeline script block has run. */
+    var TIMELINE_KINDS = {
+      version_changed:   { label: 'Version',    color: '#3fb950' },
+      branch_changed:    { label: 'Branch',     color: '#60a5fa' },
+      went_offline:      { label: 'Offline',    color: '#f85149' },
+      came_online:       { label: 'Online',     color: '#3fb950' },
+      health_changed:    { label: 'Health',     color: '#f59e0b' },
+      upgrade_started:   { label: 'Upgrade',    color: '#60a5fa' },
+      upgrade_completed: { label: 'Upgraded',   color: '#3fb950' },
+      upgrade_stale:     { label: 'Stuck',      color: '#f85149' },
+      restarted:         { label: 'Restart',    color: '#f59e0b' },
+      acmm_changed:      { label: 'ACMM',       color: '#a371f7' },
+      agents_changed:    { label: 'Agents',     color: '#a371f7' },
+      github_app_changed:{ label: 'GitHub App', color: '#f59e0b' },
+      access:            { label: 'Access',     color: '#60a5fa' },
+      ownership:         { label: 'Ownership',  color: '#60a5fa' },
+      admin:             { label: 'Admin',      color: '#8b949e' }
+    };
+
     /* ---- Recent activity (hover panel) --------------------------------
        Events ride the My Hives payload as h.recentEvents (owner/admin only,
        see MyHiveEntry.RecentEvents) rather than being fetched on hover, so
@@ -15735,27 +15759,9 @@
     var _accessUsers = [];
     var _timelineHiveId = '';
 
-    /* Per-event presentation: a colour and a short label per event kind, so the
-       timeline is scannable rather than a wall of text. Kinds come from the
-       Timeline* constants in timeline.go; unknown kinds fall through to a
-       neutral default so an older dashboard never renders a blank row. */
-    var TIMELINE_KINDS = {
-      version_changed:   { label: 'Version',    color: '#3fb950' },
-      branch_changed:    { label: 'Branch',     color: '#60a5fa' },
-      went_offline:      { label: 'Offline',    color: '#f85149' },
-      came_online:       { label: 'Online',     color: '#3fb950' },
-      health_changed:    { label: 'Health',     color: '#f59e0b' },
-      upgrade_started:   { label: 'Upgrade',    color: '#60a5fa' },
-      upgrade_completed: { label: 'Upgraded',   color: '#3fb950' },
-      upgrade_stale:     { label: 'Stuck',      color: '#f85149' },
-      restarted:         { label: 'Restart',    color: '#f59e0b' },
-      acmm_changed:      { label: 'ACMM',       color: '#a371f7' },
-      agents_changed:    { label: 'Agents',     color: '#a371f7' },
-      github_app_changed:{ label: 'GitHub App', color: '#f59e0b' },
-      access:            { label: 'Access',     color: '#60a5fa' },
-      ownership:         { label: 'Ownership',  color: '#60a5fa' },
-      admin:             { label: 'Admin',      color: '#8b949e' }
-    };
+    /* TIMELINE_KINDS now lives in the first script block, beside
+       hoverEventRows: init() -> paintCachedHives renders hover rows before
+       this block runs (#20460). */
 
     /* Relative time, coarse on purpose: "what happened to this hive" is
        answered by ordering and rough age, not by seconds. */
