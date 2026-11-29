@@ -1,0 +1,1 @@
+- The governor skips scheduled supervisor kicks when the fault set has not changed, with a six-hour fallback so persistent faults still get a fresh summary ([#20443](https://github.com/hivecommons/hive/issues/20443)).

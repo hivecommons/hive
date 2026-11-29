@@ -21,6 +21,17 @@ func supervisorFaultRef(f agentStatusFault) string {
 	return supervisorFaultRefPrefix + f.Agent + ":" + f.Condition
 }
 
+// supervisorFaultSet compares the same fault identities as bead reconciliation,
+// not the changing reason or diagnostic text attached to a fault.
+func supervisorFaultSet(procs map[string]*crux.Process) map[string]struct{} {
+	faults := buildAgentStatus(procs).Faults
+	set := make(map[string]struct{}, len(faults))
+	for _, fault := range faults {
+		set[supervisorFaultRef(fault)] = struct{}{}
+	}
+	return set
+}
+
 // supervisorFaultTitle is the stable title of one fault bead,
 // "<agent> <Condition>=False", the same line hive-status faults prints.
 func supervisorFaultTitle(f agentStatusFault) string {

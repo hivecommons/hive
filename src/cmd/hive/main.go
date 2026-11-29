@@ -3544,7 +3544,11 @@ func (b *boot) bootSupervision() {
 		// cadence: a daily lane is on schedule for a day (#13817).
 		CadencePeriod: func(name string) (time.Duration, bool) {
 			mode := strings.ToLower(string(b.gov.GetState().Mode))
-			return b.cfg.CadenceValueForMode(name, mode).Period(time.Now())
+			period, ok := b.cfg.CadenceValueForMode(name, mode).Period(time.Now())
+			if !ok {
+				return period, false
+			}
+			return b.sched.KickProductionPeriod(name, period), true
 		},
 	})
 	switch {
