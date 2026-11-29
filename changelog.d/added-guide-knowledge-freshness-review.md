@@ -1,0 +1,1 @@
+- The guide lane now reviews approved repository knowledge notes (`docs/knowledge`, `.hive/wiki`) weekly for stale paths, identifiers and thresholds, reporting through each mode's existing advisory, issue or documentation PR gates without changing a fact's state directly.
