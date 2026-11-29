@@ -52,6 +52,10 @@ type GitSource struct {
 	logger   *slog.Logger
 	mu       sync.RWMutex
 	ready    bool
+
+	// syncFailingSince is when the current run of consecutive sync failures
+	// began; zero while the last sync succeeded. Guarded by mu.
+	syncFailingSince time.Time
 }
 
 // NewGitSource creates a git source. Call Init() to clone the repo and start
@@ -170,7 +174,9 @@ func (g *GitSource) StartSyncLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if err := g.Sync(ctx); err != nil {
+			err := g.Sync(ctx)
+			g.recordSyncResult(err)
+			if err != nil {
 				g.logger.Warn("git source sync failed",
 					"name", g.config.Name,
 					"error", err,
