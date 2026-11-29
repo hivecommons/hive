@@ -118,6 +118,10 @@ func (h *Handler) feed(r slog.Record) {
 	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || appTokenRefreshTimeoutFallback(r) || selfUpgradeBoundedRetry(r) {
 		return
 	}
+	if kind := diskPressureError(r, h.attrs); kind != "" {
+		h.observe(fleetreport.ClassDataDiskPressure, "log-fed: "+kind, r.Message, diagnostics(r, h.attrs))
+		return
+	}
 	class := fleetreport.ClassUnclassifiedRepeated
 	key := Key(r.Message)
 	if key == "" {
@@ -134,6 +138,42 @@ func (h *Handler) feed(r slog.Record) {
 		}
 	}
 	h.observe(class, key, r.Message, diagnostics(r, h.attrs))
+}
+
+// diskPressureError returns the condition key suffix when the record's error
+// attribute says the write failed because the disk is full (ENOSPC) or the
+// quota is exhausted (EDQUOT), or "" otherwise. Every call site that writes to
+// a full or over-quota volume logs its own message ("failed to mark bead
+// synthesis skipped", ...), so one disk-pressure episode would otherwise file
+// one unclassified_error_repeated issue per caller (hivecommons/hive#20339).
+// Disk pressure is a real operator signal, so it is reported under
+// ClassDataDiskPressure keyed by the errno kind rather than dropped. The key
+// is distinct from crux/agent's statfs probe ("data") so that probe's clear
+// does not erase a quota the statfs check cannot see.
+func diskPressureError(r slog.Record, bound []slog.Attr) string {
+	kind := ""
+	check := func(a slog.Attr) bool {
+		if a.Key != "error" {
+			return true
+		}
+		text := strings.ToLower(a.Value.String())
+		switch {
+		case strings.Contains(text, "disk quota exceeded"):
+			kind = "disk quota exceeded"
+		case strings.Contains(text, "no space left on device"):
+			kind = "no space left on device"
+		default:
+			return true
+		}
+		return false
+	}
+	for _, a := range bound {
+		if !check(a) {
+			return kind
+		}
+	}
+	r.Attrs(check)
+	return kind
 }
 
 // signedCommitOwnershipSkip is the reconciler's deliberate refusal to rewrite
