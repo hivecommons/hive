@@ -32,6 +32,7 @@ const (
 	KindOpenedPR             = "opened_pr"
 	KindPushedCommit         = "pushed_commit"
 	KindCommented            = "commented"
+	KindRecordedBeads        = "recorded_beads"
 	KindStoodDown            = "stood_down"
 	KindRefused              = "refused"
 	KindStillRunning         = "still_running"
@@ -78,6 +79,15 @@ const (
 	IntentTTL = 2 * time.Minute
 )
 
+// BeadActivity summarizes bead changes attributed to a kick. At is the most
+// recent attributed activity time.
+type BeadActivity struct {
+	Created int       `json:"created"`
+	Closed  int       `json:"closed"`
+	Updated int       `json:"updated"`
+	At      time.Time `json:"at"`
+}
+
 // Record is one kick and the raw signals about it. It is what is persisted.
 type Record struct {
 	ID    string `json:"id"`
@@ -105,6 +115,8 @@ type Record struct {
 	PushSHA    string     `json:"push_sha,omitempty"`
 	PushAt     *time.Time `json:"push_at,omitempty"`
 	CommentAt  *time.Time `json:"comment_at,omitempty"`
+	// Beads is read-time enrichment, not part of the persisted kick record.
+	Beads *BeadActivity `json:"-"`
 }
 
 // Outcome is what Derive concludes about a record.
@@ -121,9 +133,10 @@ type Outcome struct {
 // Derive concludes what a kick came to from its signals alone. latest says it
 // is the agent's most recent kick (only that one can still be running). The
 // order is the strength of the evidence: a refusal means nothing ran; a pull
-// request, push or comment is visible GitHub activity; a stand-down is the
-// agent's own statement; a turn that ended with none of those, or a kick that
-// can no longer be told apart from one that ended, is ended_no_visible_action.
+// request, push or comment is visible GitHub activity; bead changes come
+// next, followed by the agent's stand-down statement. A turn with no such
+// signal, or one no longer distinguishable from an ended turn, is reported
+// as ended_no_visible_action.
 func Derive(r Record, now time.Time, latest bool) Outcome {
 	switch {
 	case r.RefusalCode != "":
@@ -134,6 +147,15 @@ func Derive(r Record, now time.Time, latest bool) Outcome {
 		return Outcome{Kind: KindPushedCommit, At: *r.PushAt}
 	case r.CommentAt != nil:
 		return Outcome{Kind: KindCommented, At: *r.CommentAt}
+	case r.Beads != nil && (r.Beads.Created > 0 || r.Beads.Closed > 0 || r.Beads.Updated > 0):
+		at := r.Beads.At
+		if at.IsZero() {
+			at = r.StartedAt
+			if r.EndedAt != nil {
+				at = *r.EndedAt
+			}
+		}
+		return Outcome{Kind: KindRecordedBeads, At: at}
 	case r.EndedAt != nil && r.TurnKind == turnStandDown:
 		return Outcome{Kind: KindStoodDown, At: *r.EndedAt, Quote: r.TurnReason}
 	case r.EndedAt != nil:

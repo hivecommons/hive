@@ -1,6 +1,6 @@
     // The API, not the browser's role hint, decides whether evidence is visible.
     function kickOutcomesHtml(data) {
-      const labels = { opened_pr: 'Opened PR', pushed_commit: 'Pushed commit', commented: 'Commented', stood_down: 'Stood down', refused: 'Refused', still_running: 'Still running', ended_no_visible_action: 'Ended — no visible action' };
+      const labels = { opened_pr: 'Opened PR', pushed_commit: 'Pushed commit', commented: 'Commented', recorded_beads: 'Recorded beads', stood_down: 'Stood down', refused: 'Refused', still_running: 'Still running', ended_no_visible_action: 'Ended — no visible action' };
       const detailed = data.detail === true;
       const kicks = detailed ? (Array.isArray(data.kicks) ? data.kicks : []) : (data.latest ? [data.latest] : []);
       if (!kicks.length) return '<p class="text-muted">No recorded kicks yet.</p>';
@@ -20,6 +20,7 @@
           if (prURL) evidence += '<a href="' + esc(prURL) + '" target="_blank" rel="noopener noreferrer">PR ' + esc(k.pr_number ? '#' + k.pr_number : k.pr_url) + '</a>';
           if (k.branch) evidence += '<div>Branch: <code>' + esc(k.branch) + '</code></div>';
           if (k.sha) evidence += '<div>Commit: <code>' + esc(k.sha) + '</code></div>';
+          if (k.beads) evidence += '<div>Beads: ' + esc(k.beads.created || 0) + ' created · ' + esc(k.beads.closed || 0) + ' closed · ' + esc(k.beads.updated || 0) + ' updated</div>';
           if (k.refusal_code) evidence += '<div>Refusal: <code>' + esc(k.refusal_code) + '</code></div>';
           if (k.quote) evidence += '<blockquote>' + esc(k.quote) + '</blockquote>';
         }

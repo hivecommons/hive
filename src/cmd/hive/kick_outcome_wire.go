@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/hive/pkg/beads"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/github"
@@ -122,7 +123,10 @@ func isKickBusy(err error) bool { return errors.Is(err, crux.ErrAgentBusy) }
 
 // kickOutcomeSource adapts the store to the dashboard's KickOutcomeSource, so
 // the dashboard takes no import of pkg/kickoutcome.
-type kickOutcomeSource struct{ s *kickoutcome.Store }
+type kickOutcomeSource struct {
+	s          *kickoutcome.Store
+	beadStores func() map[string]*beads.Store
+}
 
 func (a kickOutcomeSource) Intend(agent, kind, actor string) {
 	a.s.Intend(agent, kickoutcome.Trigger{Kind: kind, Actor: actor})
@@ -132,12 +136,82 @@ func (a kickOutcomeSource) Refused(agent, kind, actor, code, reason string, at t
 	a.s.Refused(agent, kickoutcome.Trigger{Kind: kind, Actor: actor}, code, reason, at)
 }
 
-func (a kickOutcomeSource) Latest() any { return a.s.Latest() }
+func (a kickOutcomeSource) Latest() any {
+	views := make(map[string]kickoutcome.View)
+	for _, agent := range a.s.Agents() {
+		records := a.records(agent, 1)
+		if len(records) != 0 {
+			views[agent] = kickoutcome.ViewOf(records[0], time.Now(), true)
+		}
+	}
+	return views
+}
+
+// records enriches kick records from the periodically reloaded agent ledger.
+// Actor is the bead's stored actor, not an audit trail of individual writers;
+// timestamps are the last retained state, not a history of every edit.
+func (a kickOutcomeSource) records(agent string, n int) []kickoutcome.Record {
+	records := a.s.Records(agent, n)
+	if a.beadStores == nil {
+		return records
+	}
+	store := a.beadStores()[agent]
+	if store == nil {
+		return records
+	}
+	now := time.Now()
+	store.ReadEach(beads.ListFilter{Actor: &agent}, func(b *beads.Bead) {
+		for i := range records {
+			r := &records[i]
+			end := now
+			if r.EndedAt != nil {
+				end = *r.EndedAt
+			}
+			if i > 0 && records[i-1].StartedAt.Before(end) {
+				end = records[i-1].StartedAt
+			}
+			inWindow := func(t time.Time) bool {
+				return !t.IsZero() && !t.Before(r.StartedAt) && !t.After(end) &&
+					(i == 0 || t.Before(records[i-1].StartedAt))
+			}
+			created := inWindow(b.CreatedAt.Time)
+			closed := b.ClosedAt != nil && inWindow(b.ClosedAt.Time)
+			updated := !created && !closed && inWindow(b.UpdatedAt.Time)
+			if !created && !closed && !updated {
+				continue
+			}
+			if r.Beads == nil {
+				r.Beads = &kickoutcome.BeadActivity{}
+			}
+			if created {
+				r.Beads.Created++
+				if b.CreatedAt.Time.After(r.Beads.At) {
+					r.Beads.At = b.CreatedAt.Time
+				}
+			}
+			if closed {
+				r.Beads.Closed++
+				if b.ClosedAt.Time.After(r.Beads.At) {
+					r.Beads.At = b.ClosedAt.Time
+				}
+			}
+			if updated {
+				r.Beads.Updated++
+				if b.UpdatedAt.Time.After(r.Beads.At) {
+					r.Beads.At = b.UpdatedAt.Time
+				}
+			}
+		}
+	})
+	return records
+}
 
 func (a kickOutcomeSource) Recent(agent string, n int) (any, any) {
-	kicks := a.s.Recent(agent, n)
-	if kicks == nil {
-		kicks = []kickoutcome.Detail{}
+	records := a.records(agent, n)
+	kicks := make([]kickoutcome.Detail, 0, len(records))
+	now := time.Now()
+	for i, r := range records {
+		kicks = append(kicks, kickoutcome.DetailOf(r, now, i == 0))
 	}
 	if len(kicks) == 0 {
 		return nil, kicks

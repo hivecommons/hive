@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/hive/pkg/beads"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/kickoutcome"
 )
@@ -73,7 +74,7 @@ func TestKickOutcomeDeliveredIgnoresOtherEvents(t *testing.T) {
 func TestKickOutcomeBackoffWithheldIsRefusedWithoutAgentText(t *testing.T) {
 	s, _ := kickoutcome.Open("", nil)
 	kickOutcomeBackoffWithheld(s, "scanner", "rate_limit", 90*time.Second, time.Now())
-	latest, detail := kickOutcomeSource{s}.Recent("scanner", 10)
+	latest, detail := (kickOutcomeSource{s: s}).Recent("scanner", 10)
 	b, err := json.Marshal(map[string]any{"latest": latest, "kicks": detail})
 	if err != nil {
 		t.Fatal(err)
@@ -88,4 +89,42 @@ func TestKickOutcomeBackoffWithheldIsRefusedWithoutAgentText(t *testing.T) {
 		t.Fatalf("agent text quoted: %s", out)
 	}
 	kickOutcomeBackoffWithheld(nil, "scanner", "x", 0, time.Now())
+}
+
+func TestKickOutcomeSourceReportsBeadsInKickWindow(t *testing.T) {
+	store, err := beads.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := store.Create("old", beads.TypeTask, beads.PriorityLow, "scanner", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ := kickoutcome.Open("", nil)
+	start := time.Now()
+	s.Delivered("scanner", start)
+	if err := store.Close(old.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Create("new", beads.TypeTask, beads.PriorityLow, "scanner", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Create("different actor", beads.TypeTask, beads.PriorityLow, "other", ""); err != nil {
+		t.Fatal(err)
+	}
+	s.TurnEnded("scanner", "", "", start, time.Now())
+	source := kickOutcomeSource{s: s, beadStores: func() map[string]*beads.Store {
+		return map[string]*beads.Store{"scanner": store}
+	}}
+	latest, details := source.Recent("scanner", 10)
+	view := latest.(kickoutcome.View)
+	kicks := details.([]kickoutcome.Detail)
+	if view.Kind != kickoutcome.KindRecordedBeads || kicks[0].Beads == nil ||
+		kicks[0].Beads.Created != 1 || kicks[0].Beads.Closed != 1 || kicks[0].Beads.Updated != 0 {
+		t.Fatalf("unexpected outcome: %+v %+v", view, kicks)
+	}
+	all := source.Latest().(map[string]kickoutcome.View)
+	if all["scanner"].Kind != kickoutcome.KindRecordedBeads {
+		t.Fatalf("latest: %+v", all["scanner"])
+	}
 }

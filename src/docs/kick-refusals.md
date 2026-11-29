@@ -229,6 +229,7 @@ workflow hand-off), when it started and ended, and what it came to:
 | `opened_pr` | the relay opened a pull request for the agent during the kick (or within 15 minutes after its turn ended); the record keeps the PR number and URL |
 | `pushed_commit` | the relay pushed a branch for the agent; the record keeps the branch and sha |
 | `commented` | the relay posted a comment for the agent |
+| `recorded_beads` | beads in the agent's store with its actor have creation, closure or update timestamps during the kick; the detail shows counts |
 | `stood_down` | the agent ended its turn on a stand-down line; the record quotes that line |
 | `refused` | the hive refused to deliver the kick (including a governor kick withheld during `provider_backoff`, recorded without the provider's error line), or the agent's model declined it; the record keeps the reason code from this page and the quoted text |
 | `still_running` | the kick's turn has not ended and no signal has arrived yet |
@@ -236,6 +237,11 @@ workflow hand-off), when it started and ended, and what it came to:
 
 The outcome is derived only from those signals when it is read, so a pull
 request the relay opens a few minutes after the turn ends upgrades the outcome.
+PRs, pushes and comments take precedence over bead activity.
+Bead counts use the periodically reloaded current ledger, not a write history:
+later edits or removal can change historical counts. The bead's actor denotes
+its assigned lane, not the writer, so these timestamps do not prove that the
+agent itself made each change.
 Where the hive cannot tell, it says `ended_no_visible_action`; it never
 guesses. Refusals are recorded only for the reasons on this page.
 

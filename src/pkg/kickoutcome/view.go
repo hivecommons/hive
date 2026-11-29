@@ -19,14 +19,15 @@ type View struct {
 // Detail is a View with the record behind it.
 type Detail struct {
 	View
-	TriggerKind  string     `json:"trigger_kind"`
-	TriggerActor string     `json:"trigger_actor,omitempty"`
-	StartedAt    time.Time  `json:"started_at"`
-	EndedAt      *time.Time `json:"ended_at,omitempty"`
-	PRURL        string     `json:"pr_url,omitempty"`
-	PRNumber     int        `json:"pr_number,omitempty"`
-	Branch       string     `json:"branch,omitempty"`
-	SHA          string     `json:"sha,omitempty"`
+	TriggerKind  string        `json:"trigger_kind"`
+	TriggerActor string        `json:"trigger_actor,omitempty"`
+	StartedAt    time.Time     `json:"started_at"`
+	EndedAt      *time.Time    `json:"ended_at,omitempty"`
+	PRURL        string        `json:"pr_url,omitempty"`
+	PRNumber     int           `json:"pr_number,omitempty"`
+	Branch       string        `json:"branch,omitempty"`
+	SHA          string        `json:"sha,omitempty"`
+	Beads        *BeadActivity `json:"beads,omitempty"`
 	// RefusalCode is the kick-refusals docs reason code of a refused kick.
 	RefusalCode string `json:"refusal_code,omitempty"`
 	// Quote is the agent's own stand-down line, or the quoted text behind a
@@ -50,6 +51,8 @@ func Summary(r Record, o Outcome) string {
 		return "pushed a commit"
 	case KindCommented:
 		return "commented"
+	case KindRecordedBeads:
+		return fmt.Sprintf("recorded beads (%d created, %d closed, %d updated)", r.Beads.Created, r.Beads.Closed, r.Beads.Updated)
 	case KindStoodDown:
 		return "stood down"
 	case KindRefused:
@@ -82,6 +85,8 @@ func DetailOf(r Record, now time.Time, latest bool) Detail {
 		d.PRURL, d.PRNumber = r.PRURL, r.PRNumber
 	case KindPushedCommit:
 		d.Branch, d.SHA = r.PushBranch, r.PushSHA
+	case KindRecordedBeads:
+		d.Beads = r.Beads
 	case KindStoodDown, KindRefused:
 		// Only these two quote text, re-capped on the way out.
 		d.Quote = Quote(o.Quote)

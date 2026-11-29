@@ -1141,7 +1141,7 @@ func (b *boot) wireBootClosures() {
 			WorkflowProvisionLabels:  workflowProvisionLabels(b.cfg, func() *github.Client { return b.ghClient }, b.logger),
 			WorkflowDispatchPrepare:  workflowDispatchPrepare(b.cfg, func() *github.Client { return b.ghClient }, b.logger),
 			WorkflowDispatchHandoffs: workflowDispatchHandoffs(b.cfg, b.logger),
-			KickOutcomes:             kickOutcomeSource{kickOutcomesFor(b.cfg, b.logger)},
+			KickOutcomes:             kickOutcomeSource{s: kickOutcomesFor(b.cfg, b.logger), beadStores: func() map[string]*beads.Store { return b.beadStores }},
 			WorkflowEmitChecks:       workflowEmitChecks(b.cfg, func() *github.Client { return b.ghClient }),
 			WorkflowClusterRunner:    workflowClusterRunner(),
 			WorkflowSpecLLM:          newWorkflowSpecRunner(func() *config.Config { return b.cfg }),
