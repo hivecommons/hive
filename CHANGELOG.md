@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-29 (v6.69.1)
+
+### Changed
+
+- The Overview card's band hover now names every repo with its count, largest first (`Where: testsuite 5, utah 4, actions 3, chairlift 2, server 1`), instead of the top three and "N other repos M", so it says which repos to open.
+
+### Fixed
+
+- **An untriaged issue covered by an open PR no longer flips between `stage/015-triage-needed` and `stage/040-covered-by-pr`.** When the reporter-trust gate held an issue (bucket `reporter_triage`) that an open pull request covers, the issue stage sweep derived 015 from the bucket while the claim-ledger backfill moved the same issue to 040 under the PR, so the stage label changed on every pass and the activity monitor churned with it. The sweep now reads the same claim-ledger entry the backfill and the out-of-cycle stage facts read, so all three derive 040 and nothing is rewritten. A covering PR outranks 015 as a claim does. The gate is unchanged: it still keeps the issue off every agent queue until a maintainer adds an acceptance label, the hive writes nothing on such an issue beyond its stage label (no PR-link stage comment; the one `needs-triage` removal rides in that same label write, and the label is then yielded when the triage bot adds it back), the activity monitor no longer reports its `needs-triage` as a stale label, and the issue returns to 015 if the PR closes unmerged.
+
 ## 2026-11-29 (v6.69.0)
 
 ### Added

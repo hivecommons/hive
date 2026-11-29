@@ -1,1 +1,0 @@
-- The Overview card's band hover now names every repo with its count, largest first (`Where: testsuite 5, utah 4, actions 3, chairlift 2, server 1`), instead of the top three and "N other repos M", so it says which repos to open.
