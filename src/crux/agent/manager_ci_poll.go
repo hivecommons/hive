@@ -13,11 +13,20 @@ import (
 // command line (from the command name to end of line), skipping mentions
 // that are prohibitions quoted from the kick prompt or policy: those landed
 // in the pane right after the kick and read as poll commands issued 0s in.
+// A line yields at most one command: a compound line such as
+// `gh pr checks 1; hive-gh pr checks 2` is one shell invocation, and taking
+// its later match too would count it twice and turn its tail into a copy of a
+// standalone `gh pr checks 2`, so two checks per PR read as four repeats
+// (#20459).
 func ciPollCommands(pane string) []string {
 	pane = stripExplainLines(pane)
 	var cmds []string
+	counted := -1
 	for _, loc := range ciPollCommandRe.FindAllStringIndex(pane, -1) {
 		lineStart := strings.LastIndex(pane[:loc[0]], "\n") + 1
+		if lineStart == counted {
+			continue
+		}
 		if ciPollProhibitionRe.MatchString(pane[lineStart:loc[0]]) {
 			continue
 		}
@@ -27,6 +36,7 @@ func ciPollCommands(pane string) []string {
 		if ciLogReadRe.MatchString(line) {
 			continue
 		}
+		counted = lineStart
 		cmds = append(cmds, strings.Join(strings.Fields(strings.TrimRight(line, " \t┃│")), " "))
 	}
 	return cmds
