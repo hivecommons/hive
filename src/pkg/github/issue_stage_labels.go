@@ -673,6 +673,7 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 			in.ClaimedBy = ""
 			in.PRStarted = false
 		}
+		in = client.withLedgerCover(in)
 		d := issueStageDecision(in, prStage)
 		stage, covered, reason := d.Stage, d.Covered, d.Reason
 		var want stagelabels.Desired
@@ -731,7 +732,12 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 				want.Clear = append(want.Clear, staleOpenPR)
 			}
 		}
-		if stage == stagelabels.PRInProgress || stage == stagelabels.CoveredByPR {
+		// The PR-link safeguard edits a hive PR body or posts an issue
+		// stage-entry comment. An issue the reporter-trust gate holds gets
+		// neither: its covering PR is only stage evidence (withLedgerCover),
+		// and the hive writes nothing on an untrusted reporter's held issue
+		// beyond its stage label.
+		if (stage == stagelabels.PRInProgress || stage == stagelabels.CoveredByPR) && in.Bucket != workBucketReporterTriage {
 			var edited, commented bool
 			if linkRateLimited {
 				linkSkipped++
@@ -885,6 +891,37 @@ func noteIssueCoveringPR(client *Client, store *stagelabels.Store, key string, i
 	}
 	owner, name := client.splitRepo(prRepo)
 	store.SetCoveringPR(key, stagelabels.Key(owner+"/"+name, in.Claim.PRNumber))
+}
+
+// withLedgerCover gives a reporter_triage row the claim ledger's open
+// covering PR, so the issue derives 040 under it exactly as the
+// claim-ledger backfill (BackfillCoveredByLedger) and the out-of-cycle
+// facts (enrichCoveringPR) do. The reporter-trust gate lists such an issue
+// before the duplicate-PR guard buckets claimed_by_pr, so the row never
+// carried the claim: the sweep derived 015 from the bucket, the backfill
+// moved the record to 040 under the PR, and the next sweep wrote 015 back,
+// a flip on every pass. A covering PR outranks 015, which is a tracking
+// state and not a gate (a claim or a covering PR settles triage). Only a
+// claim the guard would suppress the issue for counts
+// (IssueClaim.CoversOpenIssue), through the same lookup the out-of-cycle
+// facts read, which applies the red, stale PR release valve. That valve
+// reads the last published actionable result (cmd/hive's b.lastActionable)
+// here and this cycle's result in the backfill, so the two can disagree for
+// at most one pass when a covering PR turns red and stale or recovers. The
+// row and its bucket are untouched: the gate still keeps the issue off every
+// agent queue, and the dashboard still reads it as awaiting admission. The
+// sweep's PR-link safeguard skips the row too, so the cover adds no hive
+// write beyond the stage label.
+func (c *Client) withLedgerCover(in IssueStageInput) IssueStageInput {
+	if c == nil || in.Bucket != workBucketReporterTriage || in.Claim != nil {
+		return in
+	}
+	claim, ok := c.ledgerClaim(c.IssueStageRef(in.Repo, in.Number))
+	if !ok || !claim.CoversOpenIssue() {
+		return in
+	}
+	in.Claim = claimContext(claim, ClaimDecisionCoveredByOpenPR)
+	return in
 }
 
 const mergedPRPartialStageMarker = "<!-- hive:issue-stage-merged-partial"

@@ -29,12 +29,14 @@ type LedgerCoverBackfill struct {
 // (IssueClaim.CoversOpenIssue — the same claims FilterClaimedIssues buckets
 // claimed_by_pr) whose store record still sits below 040 gets a CoveredBy
 // fact, after a fresh read confirms the PR is open and unmerged. The sweep
-// derives the same answer, but it only runs on the reconcile pass; between
-// passes, a claim release on a covered issue used to write 010 over the
-// ledger's 040 and the record then stayed wrong for hours (nine issues on
-// the hosted spoke, hivecommons/hive#14910 et al.). This pass is cheap when
-// the two agree — a ledger walk against the in-memory store, no API call —
-// so it runs on every cycle, cached ones included, and at startup. redStale
+// derives the same answer (for an issue the reporter-trust gate holds, from
+// the same ledger claim: withLedgerCover), but it only runs on the reconcile
+// pass; between passes, a claim release on a covered issue used to write 010
+// over the ledger's 040 and the record then stayed wrong for hours (nine
+// issues on the hosted spoke, hivecommons/hive#14910 et al.). This pass is
+// cheap when the two agree (a ledger walk against the in-memory store, no
+// API call), so it runs on every cycle, cached ones included, and at
+// startup. redStale
 // (nil = never) is the same release valve the guard applies, so an issue the
 // guard released for a red, stale PR is not re-covered here. Issues the store
 // has never seen are left to the sweep: the record is the evidence that the
