@@ -1059,12 +1059,13 @@ func runEvalCycle(
 		applyReviewVerdictLabels(ctx, cfg, ghClient, actionable, reviewPlan, logger)
 		sweepClosedPRVerdictLabels(ctx, cfg, ghClient, time.Now(), logger)
 	}
-	messages, messageSkips := sched.BuildKickMessagesWithSkips(kickActionable, agentsDue)
+	messages, messageSkips := sched.BuildKickMessagesWithSkips(kickActionable, agentsDue, func() map[string]struct{} {
+		return supervisorFaultSet(agentMgr.AllStatuses())
+	})
 	agentsSkipped = append(agentsSkipped, messageSkips...)
-	// Message construction can withhold a due kick (notably an idle reviewer
-	// lane). Report only assembled targets as due. Skipped targets dispatch
-	// nothing, so (as before) no LastKick is recorded for them and new lane
-	// work stays eligible on the next evaluation.
+	// Report only assembled targets as due. An idle reviewer lane or
+	// unchanged supervisor fault set dispatches nothing and records no
+	// LastKick, so a change can make the target eligible next evaluation.
 	assembledTargets := make([]string, 0, len(messages))
 	for _, msg := range messages {
 		assembledTargets = append(assembledTargets, config.CadenceTargetKey(msg.Agent, msg.Repo))
@@ -1333,6 +1334,7 @@ func runEvalCycle(
 					agentQuotaHold.MarkProbeDelivered(msg.Agent, deliveredAt)
 				}
 				gov.RecordKickForRepoAt(msg.Agent, msg.Repo, deliveredAt)
+				sched.RecordSupervisorKick(msg, deliveredAt)
 				dashSrv.AuditLog("governor", "kick", "trigger=governor-eval", msg.Agent)
 				if k, ok := workflowKickByMessage[workflowDispatchKickKey(msg)]; ok {
 					recordWorkflowDispatchDelivered(cfg, k, deliveredAt, logger)

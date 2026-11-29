@@ -1,1 +1,0 @@
-- The hive now writes the supervisor's fault beads itself each eval cycle: one `advisory` bead per `False` `Ready`/`Authenticated`/`Producing` condition on an enabled, unpaused agent, titled `<agent> <Condition>=False`, refreshed while the fault holds and closed when it clears.
