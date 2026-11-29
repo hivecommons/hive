@@ -15,10 +15,15 @@ const workflowsDir = ".github/workflows/"
 // same order that can, with the repo's workflows lanes (WorkflowsLanes) tried
 // last, takes the fix and routed is true. With no such candidate the choice
 // stands, so the workflow check never parks a fix that would not park today.
+//
+// Only the hive's own PRs are moved. A contributor PR the hive adopted in
+// place (stage 074) keeps its usual fixer: its branch carries workflow
+// changes a contributor wrote, and a token that can push workflow files must
+// not be the one that republishes them.
 func planFixer(pr PullRequest, opts DispatchOptions, touchesWorkflows func() bool) (agent, from string, routed bool) {
 	from = selectFixerAgent(pr, opts)
 	pushes := opts.FixerPushesWorkflows
-	if pushes == nil || touchesWorkflows == nil || (from != "" && pushes(from, pr.Repo)) {
+	if pushes == nil || touchesWorkflows == nil || adoptedOwnsBranch(pr) || (from != "" && pushes(from, pr.Repo)) {
 		return from, from, false
 	}
 	candidates := fixerCandidates(pr, opts)

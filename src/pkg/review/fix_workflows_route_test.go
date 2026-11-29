@@ -2,6 +2,8 @@ package review
 
 import (
 	"testing"
+
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // A review fix for a PR that edits .github/workflows/** has to go to an agent
@@ -235,5 +237,24 @@ func TestTouchesWorkflowFiles(t *testing.T) {
 		if got := touchesWorkflowFiles(tc.paths); got != tc.want {
 			t.Errorf("touchesWorkflowFiles(%q) = %v, want %v", tc.paths, got, tc.want)
 		}
+	}
+}
+
+// A contributor PR the hive adopted in place keeps its usual fixer even when
+// it edits a workflow file: a token that can push workflow files never
+// republishes a contributor's workflow changes. Its files are not read.
+func TestFixForAdoptedWorkflowPRKeepsLaneAgent(t *testing.T) {
+	calls := 0
+	pr := workflowsRoutePR()
+	pr.Author = "contributor"
+	pr.Labels = append(pr.Labels, stagelabels.AdoptedByHive.Label())
+	plan := PlanDispatch([]PullRequest{pr}, Artifact{}, DispatchState{}, workflowsRouteOpts([]string{".github/workflows/build.yml"}, true, &calls))
+
+	k := onlyFixKick(t, plan)
+	if k.Agent != workflowsRouteLane || k.WorkflowsRouted {
+		t.Fatalf("fix kick agent = %q routed=%v, want %q unrouted for an adopted PR", k.Agent, k.WorkflowsRouted, workflowsRouteLane)
+	}
+	if calls != 0 {
+		t.Fatalf("changed files read %d times for an adopted PR, want 0", calls)
 	}
 }
