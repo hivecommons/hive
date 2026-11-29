@@ -1,7 +1,6 @@
 package review
 
 import (
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -11,11 +10,16 @@ import (
 
 // A delta re-review reads only the compare from the previous head and treats
 // the code outside it as judged. A stored requires_human whose summary says
-// only that a rate limit or the hive's own plumbing kept the reviewer from
-// reading the PR (UnreadableReviewReason) judged nothing, so it is never
-// that previous head: after a base merge the compare holds only the base's
-// commits. (A session the proxy cap cut short is set aside at the relay and
-// never stored; this guard reads only the stored summaries.)
+// only that a rate limit kept the reviewer from reading the PR
+// (UnreadableReviewReason) judged nothing, so it is never that previous
+// head: after a base merge the compare holds only the base's commits. The
+// perspective is still in the prior's Perspectives (its requires_human was
+// recorded), so the per-perspective coverage rules alone would ask it for a
+// delta.
+
+// rateLimitUnreadSummary is a requires_human whose reviewer could not read
+// the PR because every read hit a rate limit.
+const rateLimitUnreadSummary = "Could not read the PR: every GitHub read returned HTTP 429. Not reviewed at this head."
 
 const (
 	unreadPriorRepo = "acme/hive"
@@ -59,26 +63,6 @@ func baseMergeHead() PullRequest {
 	return pr
 }
 
-func assertFullReview(t *testing.T, plan DispatchPlan) {
-	t.Helper()
-	if len(plan.DeltaRestamps) != 0 {
-		t.Fatalf("a verdict nobody read for was carried to the new head: %+v", plan.DeltaRestamps)
-	}
-	if len(plan.ReviewKicks) == 0 {
-		t.Fatal("the new head was not reviewed at all")
-	}
-	for _, k := range plan.ReviewKicks {
-		if k.DeltaPreviousHead != "" || strings.Contains(k.Message, "DELTA RE-REVIEW") {
-			t.Fatalf("review anchored a delta on a verdict nobody read for (previous head %q):\n%s", k.DeltaPreviousHead, k.Message)
-		}
-	}
-	for _, p := range plan.State.Pending {
-		if p.DeltaPreviousHead != "" {
-			t.Fatalf("pending entry stamped a previous head: %+v", p)
-		}
-	}
-}
-
 func assertDeltaReview(t *testing.T, plan DispatchPlan) {
 	t.Helper()
 	if len(plan.ReviewKicks) == 0 {
@@ -96,8 +80,8 @@ func TestPlanDeltaUnreadPriorVerdictGetsFullReview(t *testing.T) {
 		name    string
 		summary func(Perspective) string
 	}{
-		{"hive plumbing refused every read", func(Perspective) string { return plumbingRefusedSummary }},
-		{"rate limit", func(p Perspective) string { return testsuite1116Summaries[p] }},
+		{"one rate-limit summary for every perspective", func(Perspective) string { return rateLimitUnreadSummary }},
+		{"the rate-limit summaries a reviewer wrote", func(p Perspective) string { return testsuite1116Summaries[p] }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -111,11 +95,11 @@ func TestPlanDeltaUnreadPriorVerdictGetsFullReview(t *testing.T) {
 	}
 }
 
-// The PR has no diff against its base, which re-stamps the previous verdict
-// without a session (hivecommons/hive#15499). A verdict nobody read for is
-// not carried that way either: the head is reviewed.
+// The PR has no diff against its base, which re-stamps a covered previous
+// verdict without a session (hivecommons/hive#15499). A verdict nobody read
+// for is not carried that way either: the head is reviewed.
 func TestPlanDeltaUnreadPriorVerdictIsNotRestampedAcrossEmptyBaseDiff(t *testing.T) {
-	art := unreadPriorArtifact(t, allUnreadPriorReports(func(Perspective) string { return plumbingRefusedSummary }))
+	art := unreadPriorArtifact(t, allUnreadPriorReports(func(Perspective) string { return rateLimitUnreadSummary }))
 	pr := baseMergeHead()
 	pr.BaseDiffEmpty = true
 	plan := PlanDispatch([]PullRequest{pr}, art, DispatchState{}, deltaOpts(reviewer("r1")))
@@ -128,7 +112,7 @@ func TestPlanDeltaPriorWithOneUnreadPerspectiveGetsFullReview(t *testing.T) {
 	var reports []PerspectiveReport
 	for _, p := range DefaultPerspectives {
 		if p == PerspectiveSecurity {
-			reports = append(reports, unreadPriorReport(p, VerdictRequiresHuman, plumbingRefusedSummary))
+			reports = append(reports, unreadPriorReport(p, VerdictRequiresHuman, rateLimitUnreadSummary))
 			continue
 		}
 		reports = append(reports, unreadPriorReport(p, VerdictApprove, "Read the diff; fine."))
@@ -137,29 +121,8 @@ func TestPlanDeltaPriorWithOneUnreadPerspectiveGetsFullReview(t *testing.T) {
 	assertFullReview(t, plan)
 }
 
-// With the report files still on disk, the collect sets them aside and the
-// merge withdraws the stored verdict they alone produced; the next head then
-// has no previous verdict and gets a first, full review.
-func TestStoredUnreadPriorReleasedOnDiskThenNewHeadReviewedInFull(t *testing.T) {
-	root := t.TempDir()
-	reportDir := filepath.Join(root, "reports")
-	artifactPath := filepath.Join(root, "data", ReviewVerdictsFile)
-	reports := allUnreadPriorReports(func(Perspective) string { return plumbingRefusedSummary })
-	seedPreUpgradeVerdict(t, reportDir, artifactPath, reports, deltaNow.Add(-2*time.Hour))
-
-	artifact, err := CollectAndMerge(reportDir, artifactPath, AggregateOptions{}, deltaNow)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if agg, ok := artifact.AggregateFor(unreadPriorRepo, unreadPriorNum, unreadPriorHead); ok {
-		t.Fatalf("stored plumbing-refused verdict still stands for the previous head: %s %v", agg.Verdict, agg.Reasons)
-	}
-	plan := PlanDispatch([]PullRequest{baseMergeHead()}, artifact, DispatchState{}, deltaOpts(reviewer("r1")))
-	assertFullReview(t, plan)
-}
-
 // A requires_human from a review that read the PR still anchors a delta, as
-// before: a real reason, or the plumbing words with an in-scope finding
+// before: a real reason, or the rate-limit wording with an in-scope finding
 // (something was read and judged) while every other perspective read it.
 func TestPlanDeltaRealRequiresHumanStillAnchorsDelta(t *testing.T) {
 	cases := []struct {
@@ -180,11 +143,11 @@ func TestPlanDeltaRealRequiresHumanStillAnchorsDelta(t *testing.T) {
 			}
 			return out
 		}},
-		{"plumbing words with an in-scope finding", func() []PerspectiveReport {
+		{"rate-limit wording with an in-scope finding", func() []PerspectiveReport {
 			var out []PerspectiveReport
 			for _, p := range DefaultPerspectives {
 				if p == PerspectiveSecurity {
-					out = append(out, unreadPriorReport(p, VerdictRequiresHuman, plumbingRefusedSummary, leakFinding))
+					out = append(out, unreadPriorReport(p, VerdictRequiresHuman, rateLimitUnreadSummary, leakFinding))
 					continue
 				}
 				out = append(out, unreadPriorReport(p, VerdictApprove, "Read the diff; fine."))
@@ -208,7 +171,7 @@ func TestPlanDeltaRealRequiresHumanStillAnchorsDelta(t *testing.T) {
 // and the planner both ask, so a prior with an unread perspective costs no
 // compare either.
 func TestPriorAnchorsDeltaRefusesUnreadPrior(t *testing.T) {
-	unread := unreadPriorArtifact(t, allUnreadPriorReports(func(Perspective) string { return plumbingRefusedSummary })).Items[0]
+	unread := unreadPriorArtifact(t, allUnreadPriorReports(func(Perspective) string { return rateLimitUnreadSummary })).Items[0]
 	if PriorAnchorsDelta(unread) {
 		t.Fatalf("a prior nobody read for anchors a delta: %+v", unread)
 	}
