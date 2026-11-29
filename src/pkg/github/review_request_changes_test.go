@@ -1,0 +1,283 @@
+package github
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/hivecommons/hive/pkg/review"
+)
+
+// review_event: request_changes (hivecommons/hive#20137): a blocking verdict
+// on an opted-in repo reaches GitHub as REQUEST_CHANGES pinned to the
+// reviewed head, and the relay clears its own change request later.
+
+const (
+	requestChangesH1  = "1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa"
+	requestChangesH2  = "2222bbbb2222bbbb2222bbbb2222bbbb2222bbbb"
+	requestChangesBot = "hive-app[bot]"
+)
+
+type requestChangesGitHub struct {
+	mu         sync.Mutex
+	author     string
+	head       string
+	ownPR      bool   // refuse every non-COMMENT review with GitHub's own-PR 422
+	reviewList string // JSON array served for GET .../reviews
+	events     []string
+	commitIDs  []string
+	dismissals []string // "<review id>|<message>"
+}
+
+func (g *requestChangesGitHub) server(t *testing.T) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/o/r/pulls/5/reviews":
+			var body struct {
+				Event    string `json:"event"`
+				CommitID string `json:"commit_id"`
+			}
+			b, _ := io.ReadAll(r.Body)
+			_ = json.Unmarshal(b, &body)
+			g.events = append(g.events, body.Event)
+			g.commitIDs = append(g.commitIDs, body.CommitID)
+			if g.ownPR && body.Event != "COMMENT" {
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				_, _ = io.WriteString(w, `{"message":"Unprocessable Entity","errors":["Review Can not request changes on your own pull request"]}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"id":1,"html_url":"https://example.test/pr/5#review-1","commit_id":"`+g.head+`"}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/o/r/pulls/5/reviews":
+			list := g.reviewList
+			if list == "" {
+				list = "[]"
+			}
+			_, _ = io.WriteString(w, list)
+		case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/repos/o/r/pulls/5/reviews/") && strings.HasSuffix(r.URL.Path, "/dismissals"):
+			var body struct {
+				Message string `json:"message"`
+			}
+			b, _ := io.ReadAll(r.Body)
+			_ = json.Unmarshal(b, &body)
+			id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/repos/o/r/pulls/5/reviews/"), "/dismissals")
+			g.dismissals = append(g.dismissals, id+"|"+body.Message)
+			_, _ = io.WriteString(w, `{"id":`+id+`,"state":"DISMISSED"}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/o/r/pulls/5":
+			_, _ = io.WriteString(w, `{"number":5,"user":{"login":"`+g.author+`","type":"User"},"head":{"sha":"`+g.head+`"},"base":{"ref":"v5"}}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, `{"message":"not found"}`)
+		}
+	}))
+}
+
+// requestChangesRelay builds a relay client against g with isolated state
+// files, opted in to request_changes when optIn is set.
+func requestChangesRelay(t *testing.T, g *requestChangesGitHub, optIn bool) (*Client, string) {
+	t.Helper()
+	srv := g.server(t)
+	t.Cleanup(srv.Close)
+	stateDir := t.TempDir()
+	oldBacklog, oldLinks, oldReportDir := ReviewBacklogPath, ReviewLinksPath, review.DefaultReportDir
+	ReviewBacklogPath = filepath.Join(stateDir, reviewBacklogFile)
+	ReviewLinksPath = filepath.Join(stateDir, ReviewLinksFile)
+	review.DefaultReportDir = filepath.Join(stateDir, "reports")
+	t.Cleanup(func() {
+		ReviewBacklogPath, ReviewLinksPath, review.DefaultReportDir = oldBacklog, oldLinks, oldReportDir
+	})
+	withVerdictDispatchState(t, review.DispatchState{Pending: []review.PendingReview{
+		{Repo: "o/r", Number: 5, HeadSHA: g.head, Perspective: review.PerspectiveCorrectness, Agent: "reviewer"},
+	}})
+	c := reviewTestClient(t, srv.URL)
+	c.SetHiveIdentity(HiveIdentity{AIAuthor: "hive-bot"})
+	c.appBotLogin = requestChangesBot
+	if optIn {
+		c.SetReviewRequestChanges(func(repo string) bool { return repo == "o/r" })
+	}
+	return c, withReviewDir(t)
+}
+
+func submitRequestChangesReview(t *testing.T, c *Client, dir string, req ReviewRequest) ReviewResponse {
+	t.Helper()
+	path, err := WriteReviewRequest(dir, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.ProcessReviewRequestsOnce(context.Background())
+	return readReviewResult(t, path)
+}
+
+// The acceptance test: with the setting on, a --comment request whose
+// report says changes_requested on head H, on a PR by a person, reaches
+// GitHub as REQUEST_CHANGES with commit_id H.
+func TestReviewRequestChanges_BlockingVerdictOnContributorPR(t *testing.T) {
+	for _, verdict := range []string{"changes_requested", "reject"} {
+		t.Run(verdict, func(t *testing.T) {
+			g := &requestChangesGitHub{author: "outside-contributor", head: requestChangesH1}
+			c, dir := requestChangesRelay(t, g, true)
+			resp := submitRequestChangesReview(t, c, dir, ReviewRequest{
+				Repo: "o/r", Number: 5, Event: "comment", Body: "the parser drops the last line", Agent: "reviewer",
+				Report: validVerdictJSONWithHead(t, "o/r", 5, "correctness", verdict, requestChangesH1),
+			})
+			if strings.Join(g.events, ",") != "REQUEST_CHANGES" {
+				t.Fatalf("review events = %v, want one REQUEST_CHANGES", g.events)
+			}
+			if g.commitIDs[0] != requestChangesH1 {
+				t.Errorf("commit_id = %q, want the reviewed head %s", g.commitIDs[0], requestChangesH1)
+			}
+			if !resp.OK || resp.State != "changes_requested" || strings.Contains(resp.Note, "downgraded") {
+				t.Errorf("result = %+v, want ok, changes_requested, no downgrade note", resp)
+			}
+		})
+	}
+}
+
+// With the setting absent the same request is a COMMENT with no commit_id:
+// the default is today's behaviour.
+func TestReviewRequestChanges_DefaultStaysComment(t *testing.T) {
+	g := &requestChangesGitHub{author: "outside-contributor", head: requestChangesH1}
+	c, dir := requestChangesRelay(t, g, false)
+	submitRequestChangesReview(t, c, dir, ReviewRequest{
+		Repo: "o/r", Number: 5, Event: "comment", Body: "the parser drops the last line", Agent: "reviewer",
+		Report: validVerdictJSONWithHead(t, "o/r", 5, "correctness", "changes_requested", requestChangesH1),
+	})
+	if strings.Join(g.events, ",") != "COMMENT" || g.commitIDs[0] != "" {
+		t.Fatalf("events = %v commit_ids = %v, want one COMMENT with no commit_id", g.events, g.commitIDs)
+	}
+}
+
+// A requires_human verdict, a decision request, an approve, and a blocking
+// verdict on a stale head are COMMENT at every setting. An approve request
+// on a person's PR is still downgraded to COMMENT with the setting on.
+func TestReviewRequestChanges_NonBlockingVerdictsStayComment(t *testing.T) {
+	for _, tc := range []struct {
+		name, event, verdict, head, body string
+	}{
+		{name: "requires_human", event: "comment", verdict: "requires_human", head: requestChangesH1, body: "needs a maintainer"},
+		{name: "decision requested", event: "comment", verdict: "changes_requested", head: requestChangesH1,
+			body: reviewNeedsDecisionMarker + "\n<!-- hive-decision-question: ship the new flag? -->\nneeds a ruling"},
+		{name: "approve comment", event: "comment", verdict: "approve", head: requestChangesH1, body: "looks right"},
+		{name: "approve event on a person's PR", event: "approve", verdict: "approve", head: requestChangesH1},
+		{name: "stale head", event: "comment", verdict: "changes_requested", head: requestChangesH2, body: "old finding"},
+	} {
+		for _, optIn := range []bool{false, true} {
+			name := tc.name + "/default"
+			if optIn {
+				name = tc.name + "/request_changes"
+			}
+			t.Run(name, func(t *testing.T) {
+				g := &requestChangesGitHub{author: "outside-contributor", head: requestChangesH1}
+				c, dir := requestChangesRelay(t, g, optIn)
+				submitRequestChangesReview(t, c, dir, ReviewRequest{
+					Repo: "o/r", Number: 5, Event: tc.event, Body: tc.body, Agent: "reviewer",
+					Report: validVerdictJSONWithHead(t, "o/r", 5, "correctness", tc.verdict, tc.head),
+				})
+				for _, ev := range g.events {
+					if ev != "COMMENT" {
+						t.Fatalf("review events = %v, want COMMENT only", g.events)
+					}
+				}
+			})
+		}
+	}
+}
+
+// On the App's own PR GitHub refuses REQUEST_CHANGES with a 422 just as it
+// refuses APPROVE; the existing fallback posts the text as a COMMENT.
+func TestReviewRelay_OwnPRRequestChangesRefusedBecomesComment(t *testing.T) {
+	g := &requestChangesGitHub{author: "hive-bot", head: requestChangesH1, ownPR: true}
+	c, dir := requestChangesRelay(t, g, true)
+	resp := submitRequestChangesReview(t, c, dir, ReviewRequest{
+		Repo: "o/r", Number: 5, Event: "comment", Body: "the parser drops the last line", Agent: "reviewer",
+		Report: validVerdictJSONWithHead(t, "o/r", 5, "correctness", "changes_requested", requestChangesH1),
+	})
+	if strings.Join(g.events, ",") != "REQUEST_CHANGES,COMMENT" {
+		t.Fatalf("review events = %v, want REQUEST_CHANGES refused then COMMENT", g.events)
+	}
+	if !resp.OK || resp.State != "commented" || !strings.Contains(resp.Note, "own pull request") {
+		t.Fatalf("result = %+v, want ok, commented, with the own-PR note", resp)
+	}
+}
+
+// The App's standing CHANGES_REQUESTED review on H1, then an approve verdict
+// on H2 (the current head): exactly one dismissal, naming H2. A person's
+// change request and the App's COMMENT are left alone.
+func TestReviewRequestChanges_LaterCleanVerdictDismissesOwnChangeRequest(t *testing.T) {
+	g := &requestChangesGitHub{author: "outside-contributor", head: requestChangesH2, reviewList: `[
+		{"id":11,"state":"CHANGES_REQUESTED","commit_id":"` + requestChangesH1 + `","user":{"login":"` + requestChangesBot + `","type":"Bot"},"submitted_at":"2026-11-01T10:00:00Z"},
+		{"id":12,"state":"CHANGES_REQUESTED","commit_id":"` + requestChangesH1 + `","user":{"login":"maintainer","type":"User"},"submitted_at":"2026-11-01T11:00:00Z"},
+		{"id":13,"state":"COMMENTED","commit_id":"` + requestChangesH1 + `","user":{"login":"` + requestChangesBot + `","type":"Bot"},"submitted_at":"2026-11-01T12:00:00Z"}
+	]`}
+	c, dir := requestChangesRelay(t, g, true)
+	submitRequestChangesReview(t, c, dir, ReviewRequest{
+		Repo: "o/r", Number: 5, Event: "comment", Body: "the fix holds", Agent: "reviewer",
+		Report: validVerdictJSONWithHead(t, "o/r", 5, "correctness", "approve", requestChangesH2),
+	})
+	if len(g.dismissals) != 1 {
+		t.Fatalf("dismissals = %v, want exactly one", g.dismissals)
+	}
+	id, msg, _ := strings.Cut(g.dismissals[0], "|")
+	if id != "11" {
+		t.Errorf("dismissed review %s, want the App's change request 11", id)
+	}
+	if !strings.Contains(msg, shortSHA(requestChangesH2)) {
+		t.Errorf("dismissal message %q does not name head %s", msg, requestChangesH2)
+	}
+}
+
+// Without the setting nothing is ever dismissed, and a blocking verdict
+// never dismisses, even on the opted-in repo.
+func TestReviewRequestChanges_NoDismissalWhenOffOrBlocking(t *testing.T) {
+	list := `[{"id":11,"state":"CHANGES_REQUESTED","commit_id":"` + requestChangesH1 + `","user":{"login":"` + requestChangesBot + `","type":"Bot"},"submitted_at":"2026-11-01T10:00:00Z"}]`
+	for _, tc := range []struct {
+		name    string
+		optIn   bool
+		verdict string
+	}{
+		{name: "setting off", optIn: false, verdict: "approve"},
+		{name: "blocking verdict", optIn: true, verdict: "changes_requested"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := &requestChangesGitHub{author: "outside-contributor", head: requestChangesH2, reviewList: list}
+			c, dir := requestChangesRelay(t, g, tc.optIn)
+			submitRequestChangesReview(t, c, dir, ReviewRequest{
+				Repo: "o/r", Number: 5, Event: "comment", Body: "another pass", Agent: "reviewer",
+				Report: validVerdictJSONWithHead(t, "o/r", 5, "correctness", tc.verdict, requestChangesH2),
+			})
+			if len(g.dismissals) != 0 {
+				t.Fatalf("dismissals = %v, want none", g.dismissals)
+			}
+		})
+	}
+}
+
+func TestBlockingAndClearingVerdictHeads(t *testing.T) {
+	report := func(v review.Verdict, head string) review.PerspectiveReport {
+		return review.PerspectiveReport{Verdict: v, HeadSHA: head}
+	}
+	if got := blockingVerdictHead([]review.PerspectiveReport{report(review.VerdictApprove, requestChangesH1), report(review.VerdictReject, requestChangesH1[:7])}, ""); got != requestChangesH1 {
+		t.Errorf("blocking head = %q, want %s (abbreviated heads agree)", got, requestChangesH1)
+	}
+	if got := blockingVerdictHead([]review.PerspectiveReport{report(review.VerdictChangesRequested, requestChangesH1), report(review.VerdictApprove, requestChangesH2)}, ""); got != "" {
+		t.Errorf("blocking head = %q, want none when reports disagree on the head", got)
+	}
+	if got := blockingVerdictHead([]review.PerspectiveReport{report(review.VerdictChangesRequested, "")}, ""); got != "" {
+		t.Errorf("blocking head = %q, want none without a head", got)
+	}
+	if got := clearingVerdictHead([]review.PerspectiveReport{report(review.VerdictIncomplete, requestChangesH1)}); got != "" {
+		t.Errorf("clearing head = %q, want none for an incomplete verdict", got)
+	}
+	if got := clearingVerdictHead([]review.PerspectiveReport{report(review.VerdictRequiresHuman, requestChangesH1)}); got != requestChangesH1 {
+		t.Errorf("clearing head = %q, want %s for requires_human", got, requestChangesH1)
+	}
+}

@@ -1434,7 +1434,7 @@ func (c *Engine) evaluateContributorLanePR(ctx context.Context, displayRepo, own
 	} else if held {
 		return eval, contributorLaneReasonReporterTrustHold, nil
 	}
-	if blocked, err := c.hasOutstandingChangesRequested(ctx, owner, repo, number); err != nil {
+	if blocked, err := c.hasOutstandingChangesRequestedOnHead(ctx, owner, repo, number, headSHA); err != nil {
 		return eval, "review-state-check", err
 	} else if blocked {
 		return eval, contributorLaneReasonChangesRequested, nil

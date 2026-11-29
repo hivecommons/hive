@@ -668,7 +668,7 @@ func (c *Engine) trySweepTrustedAuthorPR(ctx context.Context, displayRepo, owner
 			return AutoMergeSweepEvent{}, "fork-non-member", nil
 		}
 	}
-	if blocked, err := c.hasOutstandingChangesRequested(ctx, owner, repo, number); err != nil {
+	if blocked, err := c.hasOutstandingChangesRequestedOnHead(ctx, owner, repo, number, pr.GetHead().GetSHA()); err != nil {
 		return AutoMergeSweepEvent{}, "review-state-check", err
 	} else if blocked {
 		return AutoMergeSweepEvent{}, "changes-requested", nil
@@ -1012,6 +1012,14 @@ func (c *Engine) executeUpdateBranchEffect(ctx context.Context, owner, repo stri
 }
 
 func (c *Engine) hasOutstandingChangesRequested(ctx context.Context, owner, repo string, number int) (bool, error) {
+	return c.hasOutstandingChangesRequestedOnHead(ctx, owner, repo, number, "")
+}
+
+// hasOutstandingChangesRequestedOnHead is hasOutstandingChangesRequested for
+// a PR whose current head is known. On a repo that set review_event:
+// request_changes, a trusted person's approval of head clears the App's own
+// standing change request first (automerge_request_changes_clear.go).
+func (c *Engine) hasOutstandingChangesRequestedOnHead(ctx context.Context, owner, repo string, number int, head string) (bool, error) {
 	opts := &gh.ListOptions{PerPage: 100}
 	var seen []*gh.PullRequestReview
 	for {
@@ -1026,7 +1034,12 @@ func (c *Engine) hasOutstandingChangesRequested(ctx context.Context, owner, repo
 		opts.Page = resp.NextPage
 	}
 	c.noteStageReviews(owner, repo, number, seen)
-	for _, rv := range standingGitHubReviews(seen) {
+	standing := standingGitHubReviews(seen)
+	cleared := c.clearAppChangeRequestsApprovedByTrustedHuman(ctx, owner, repo, number, head, standing)
+	for login, rv := range standing {
+		if cleared[login] {
+			continue
+		}
 		if reviewgate.NormalizeState(rv.GetState(), false) == reviewgate.StateChangesRequested {
 			return true, nil
 		}

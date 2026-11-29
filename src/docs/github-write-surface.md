@@ -75,9 +75,44 @@ GitHub, and says so in the request's `.result.json` `note`
 approval counts and gates merge queues — and belongs to the humans who own the
 repository. A PR whose author cannot be read is treated as a contributor's: the
 relay never resolves "we could not tell" into approving someone else's work.
-There is no setting to turn this off. Every PR is reviewed regardless of
+The only setting that relaxes this is the per-repo opt-in below, and it never
+lifts the guard for `APPROVE`. Every PR is reviewed regardless of
 author ([#12974](https://github.com/hivecommons/hive/issues/12974)); being
 reviewed never widens what may be approved.
+
+### `review_event: request_changes` posts blocking verdicts as change requests
+
+By default every review the swarm posts is a `COMMENT`, whatever the verdict,
+so the PR header and the merge box show nothing and branch protection cannot
+act on it. A repo that sets `project.repo_policies[].review_event:
+request_changes` (default `comment`) opts in to blocking reviews
+(`review_request_changes.go`, [#20137](https://github.com/hivecommons/hive/issues/20137)):
+
+- The relay picks the event from the validated `--verdict-file` report, not
+  from the agent's flag; the reviewer still calls `hive-review --comment`.
+  When the report's verdict is `changes_requested` or `reject`, no report
+  asks for a maintainer decision, and its `head_sha` is the PR's current
+  head, the review is submitted as `REQUEST_CHANGES` with `commit_id` set to
+  that head. Every other verdict (`approve`, `requires_human`, a decision
+  request, a verdict on a stale head) stays a `COMMENT`.
+- On that repo the contributor guard above is lifted for that verdict-backed
+  `REQUEST_CHANGES` only. An `approve` is still a `COMMENT` on a PR by a
+  person, and the hive never posts `APPROVE` because of this setting.
+- GitHub refuses a change request on the App's own pull request (422); the
+  existing fallback posts the same text as a `COMMENT`.
+- The relay clears its own block. A push does not dismiss a change request
+  (`dismiss_stale_reviews_on_push` covers approvals only), so the relay calls
+  `PUT /repos/{o}/{r}/pulls/{n}/reviews/{id}/dismissals` on the App's
+  standing `CHANGES_REQUESTED` reviews when a verdict on the current head is
+  neither `changes_requested` nor `reject`, and the merge lanes do the same
+  when a trusted person (`isTrustedMerger`) submits `APPROVED` on the current
+  head after the App's change request. Without this, Hive's own lanes, which
+  count the App's standing change request, would hold the PR forever.
+- The setting has no effect on merging unless a ruleset or classic branch
+  protection rule requires pull request reviews. Where a protected branch
+  restricts who may dismiss reviews, add the App to that list.
+
+A repo that does not set `review_event` keeps today's behaviour exactly.
 
 ### `label` refuses hive-controlled labels
 

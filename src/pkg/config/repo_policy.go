@@ -45,6 +45,11 @@ type RepoPolicy struct {
 	// gitlab.gitlab_url / gitea.gitea_url / forgejo.forgejo_url / github's base URL for the repo's
 	// forge kind. Read it through Config.ForgeURLForRepo.
 	ForgeURL string `yaml:"forge_url,omitempty" json:"forge_url,omitempty"`
+	// ReviewEvent is how the review relay posts a blocking swarm verdict on
+	// this repo: "comment" (the default; also what empty means) or
+	// "request_changes" (hivecommons/hive#20137). Read it through
+	// Config.RepoReviewEventFor; see repo_review_event.go.
+	ReviewEvent string `yaml:"review_event,omitempty" json:"review_event,omitempty"`
 }
 
 type AutonomyLevelChange struct {
