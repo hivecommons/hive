@@ -32,6 +32,8 @@ type acceptTriageMock struct {
 	failRead       int
 	failRemove     bool
 	refreshLabels  []string
+	// notes are the bodies of the comments the accept posted.
+	notes []string
 }
 
 func newAcceptTriageServer(t *testing.T, m *acceptTriageMock) *Server {
@@ -39,6 +41,15 @@ func newAcceptTriageServer(t *testing.T, m *acceptTriageMock) *Server {
 	ghSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/issues/7/comments"):
+			_, _ = io.WriteString(w, `[]`)
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/issues/7/comments"):
+			var c map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&c)
+			body, _ := c["body"].(string)
+			m.notes = append(m.notes, body)
+			c["id"] = 100 + len(m.notes)
+			_ = json.NewEncoder(w).Encode(c)
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/collaborators/writer/permission"):
 			_, _ = io.WriteString(w, `{"permission":"`+m.permission+`"}`)
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/collaborators/reader/permission"):
