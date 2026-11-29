@@ -160,6 +160,11 @@ func newIssueStageServer(t *testing.T) *issueStageServer {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		switch {
+		case r.Method == http.MethodGet && strings.HasPrefix(rest, "pulls/") && !strings.Contains(strings.TrimPrefix(rest, "pulls/"), "/"):
+			// The claim-ledger backfill's liveness read of a covering PR:
+			// every PR this fake knows is open and unmerged.
+			pr, _ := strconv.Atoi(strings.TrimPrefix(rest, "pulls/"))
+			_ = json.NewEncoder(w).Encode(map[string]any{"number": pr, "state": "open", "merged": false})
 		case r.Method == http.MethodPatch && strings.HasPrefix(rest, "pulls/"):
 			pr, _ := strconv.Atoi(strings.TrimPrefix(rest, "pulls/"))
 			var body struct {
