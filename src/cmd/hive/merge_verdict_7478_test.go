@@ -254,6 +254,38 @@ func TestClassifyMergeEligibility_ForgePRWithUnreadCIIsNotEligible(t *testing.T)
 	}
 }
 
+// Forgejo's mergeable says only "no conflicts", not "required checks passed"
+// as GitHub's does, so a read forge PR whose CI is pending or red only on an
+// optional check is not eligible (hivecommons/hive#20364): the Forgejo sweep
+// merges only on a green combined status.
+func TestClassifyMergeEligibility_ForgePRNeedsGreenCombinedStatus(t *testing.T) {
+	pending := github.PullRequest{Repo: "repo", Number: 8, HeadSHA: "abc", CIStatus: "pending",
+		Mergeable: github.MergeableYes, CIRealCheckRuns: 1, CIRealCheckRunsKnown: true}
+	if bucket, _ := mergeVerdictOf(t, pending, false, mergeGates{}); bucket != mergeBucketEligible {
+		t.Fatalf("GitHub pending+mergeable PR: bucket=%v, want eligible as before", bucket)
+	}
+	bucket, verdict := mergeVerdictOf(t, pending, false, mergeGates{offGitHub: true})
+	if bucket != mergeBucketSkip || verdict.State != github.MergeVerdictOutstanding || !strings.Contains(verdict.Reason, "CI pending") {
+		t.Fatalf("forge pending PR: bucket=%v verdict=%+v, want skip/outstanding naming CI pending", bucket, verdict)
+	}
+
+	optionalRed := pending
+	optionalRed.CIStatus = "failure"
+	optionalRed.FailingChecks = []string{"lint"}
+	gates := mergeGates{offGitHub: true, requiredChecks: map[string]bool{"build": true}}
+	bucket, verdict = mergeVerdictOf(t, optionalRed, false, gates)
+	if bucket == mergeBucketEligible || !strings.Contains(verdict.Reason, "lint") {
+		t.Fatalf("forge PR red on an optional check: bucket=%v verdict=%+v, want not eligible naming lint", bucket, verdict)
+	}
+
+	conflicting := pending
+	conflicting.CIStatus = "success"
+	conflicting.Mergeable, conflicting.MergeableState = github.MergeableNo, "dirty"
+	if bucket, _ = mergeVerdictOf(t, conflicting, false, mergeGates{offGitHub: true}); bucket != mergeBucketConflict {
+		t.Fatalf("forge conflicting PR: bucket=%v, want conflict", bucket)
+	}
+}
+
 // writeMergeEligible sets the forge gate from the repo's forge kind.
 func TestWriteMergeEligible_ForgejoPRWithUnreadCIIsUnknown(t *testing.T) {
 	dir := t.TempDir()
