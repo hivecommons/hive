@@ -16,7 +16,6 @@ const ciStatusFailure20361 = "failure"
 func TestPRBandRedCIIsBlocked20361(t *testing.T) {
 	now := time.Date(2026, 11, 29, 0, 0, 0, 0, time.UTC)
 	outstanding := &github.MergeVerdict{State: github.MergeVerdictOutstanding}
-	eligible := &github.MergeVerdict{State: github.MergeVerdictEligible}
 
 	tests := []struct {
 		name    string
@@ -26,7 +25,6 @@ func TestPRBandRedCIIsBlocked20361(t *testing.T) {
 	}{
 		{name: "client failure, not queued", verdict: outstanding, status: ciStatusFailure20361},
 		{name: "client failure, queued with auto-merge label", labels: []string{github.AutoMergeQueuedLabel}, verdict: outstanding, status: ciStatusFailure20361},
-		{name: "client failure, eligible verdict", verdict: eligible, status: ciStatusFailure20361},
 		{name: "legacy failing, queued with auto-merge label", labels: []string{github.AutoMergeQueuedLabel}, status: "failing"},
 	}
 	for _, tt := range tests {
@@ -57,6 +55,17 @@ func TestPRBandRedCIIsBlocked20361(t *testing.T) {
 				t.Errorf("signals %+v missing the failing CI signal", got.Signals)
 			}
 		})
+	}
+}
+
+// The sweep returns an eligible verdict for a PR red only on non-required
+// checks and merges it, so that verdict keeps the PR merge-eligible.
+func TestPRBandEligibleVerdictWithOptionalRedStaysEligible20361(t *testing.T) {
+	now := time.Date(2026, 11, 29, 0, 0, 0, 0, time.UTC)
+	verdict := &github.MergeVerdict{State: github.MergeVerdictEligible}
+	pr := github.PullRequest{Number: 1, Mergeable: github.MergeableYes, CIStatus: ciStatusFailure20361, FailingChecks: []string{"e2e-optional"}, UpdatedAt: now, CreatedAt: now}
+	if got := prBand(pr, verdict, false, config.DashboardIssueBandsConfig{}, now, github.AutoMergeQueuedLabel, ""); got.Band != "eligible" {
+		t.Fatalf("band = %q, want eligible", got.Band)
 	}
 }
 

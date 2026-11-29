@@ -301,7 +301,7 @@
       const review = prGitHubReview(pr);
       const matches = {
         waiting: !!held || prHasAnyLabel(pr, PR_HUMAN_GATE_LABELS.concat(cfg.waitingLabels || [])) || holdLabels(Array.from(labels)).length > 0,
-        eligible: ((v && v.state === 'eligible') || prQueued(pr)) && !prCIFailing(pr),
+        eligible: (v && v.state === 'eligible') || (prQueued(pr) && !prCIFailing(pr)),
         blocked: (v && v.state === 'blocked') || (pr && pr.mergeable === 'no') || prCIFailing(pr),
         inReview: (v && v.state === 'outstanding') || !!(pr && pr.review_url) || !!review,
         draft: !!(pr && pr.draft)
