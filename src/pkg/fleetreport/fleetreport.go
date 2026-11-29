@@ -385,7 +385,7 @@ func Evaluate(obs Observation, prev State, dryRun bool) Result {
 		if ev.Class == "" || !IsKnownClass(ev.Class) {
 			continue
 		}
-		if onboardingOnlyCondition(obs, ev) {
+		if onboardingOnlyCondition(obs, ev) || localOnlyCondition(ev) {
 			continue
 		}
 		fp := RuntimeFingerprint(ev.Class, ev.Message)
@@ -450,6 +450,29 @@ func onboardingOnlyCondition(obs Observation, ev Evidence) bool {
 	}
 	org := strings.TrimSpace(obs.ProjectOrg)
 	return org == "" || config.IsPlaceholderOrg(org)
+}
+
+// localOnlyCondition reports whether ev is an operator-action state on this
+// hive rather than a fleet defect, so it is never filed upstream. The local
+// signal already reaches the operator, and an upstream issue only gets triaged
+// back to them:
+//   - agent_login_required: the login scanner pauses an agent only once its
+//     credential probe found no valid credential, and the watchdog logs a
+//     credential failure only on a False auth verdict. Both mean the operator
+//     has to re-authenticate the backend on that spoke. The pause sends a
+//     "Login required" notification with the login command, and the watchdog
+//     raises a dashboard alert. The v5 sightings (#15021, #16953, #19628)
+//     all ended in an owner re-login, and #20145 is the same state filed by
+//     a v6 hive.
+//
+// A tracker a pre-fix release opened retires through the ordinary recovery
+// path, because the skipped evidence no longer marks its fingerprint active.
+func localOnlyCondition(ev Evidence) bool {
+	switch ev.Class {
+	case ClassAgentLoginRequired:
+		return true
+	}
+	return false
 }
 
 // BuildObservationReports converts detector findings into reports consumed by

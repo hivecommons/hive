@@ -332,6 +332,66 @@ func TestEvaluateGitHubAppNotInstalledOpenTrackerRetiresOnUnclaimedHive(t *testi
 	}
 }
 
+// agent_login_required means the operator must re-authenticate an agent's
+// backend on that spoke: the login scanner pauses only after its credential
+// probe found no valid credential, and the watchdog logs only a False auth
+// verdict. The pause notification and the dashboard alert already reach the
+// operator, so neither message is filed upstream (#19628, #20145). Other
+// classes in the same pass still are, including github_app_not_installed on a
+// hive with a real org, whose onboarding-only rule is unchanged.
+func TestEvaluateAgentLoginRequiredStaysLocal(t *testing.T) {
+	now := time.Date(2026, 11, 27, 4, 19, 0, 0, time.UTC)
+	loginEv := Evidence{Class: ClassAgentLoginRequired, Component: "agent-runtime", Severity: "medium", Count: 5, Message: "login required detected", Attributable: true}
+	watchdogEv := Evidence{Class: ClassAgentLoginRequired, Component: "agent-runtime", Severity: "medium", Count: 5, Message: "watchdog: agent credential failure", Attributable: true}
+	panicEv := Evidence{Class: ClassPanicRecovered, Component: "dashboard", Severity: "high", Count: 1, Message: "panic in handler: nil deref", Attributable: true}
+	appEv := Evidence{Class: ClassGitHubAppNotInstalled, Component: "github-client", Severity: "medium", Count: 1, Message: "github app installation id is unset: minting scoped token for guide: installation_id is 0", Attributable: true}
+	obs := Observation{EpochStart: now, HiveID: "hive-a", Version: "v6.68.6", HiveSlug: "hosted-acme-x", ProjectOrg: "acme", Evidence: []Evidence{loginEv, watchdogEv, panicEv, appEv}, Now: now}
+
+	res := Evaluate(obs, State{}, false)
+	got := map[string]int{}
+	for _, r := range res.Reports {
+		got[r.Class]++
+	}
+	want := map[string]int{ClassPanicRecovered: 1, ClassGitHubAppNotInstalled: 1}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("report classes = %v, want %v (agent_login_required must stay local)", got, want)
+	}
+	for _, ev := range []Evidence{loginEv, watchdogEv} {
+		if _, ok := res.State.Open[RuntimeFingerprint(ev.Class, ev.Message)]; ok {
+			t.Fatalf("local-only evidence %q opened a tracker entry", ev.Message)
+		}
+	}
+}
+
+// A hive that already carries an open agent_login_required tracker from a
+// pre-fix release (the watchdog message filed #20145) retires it through the
+// ordinary recovery path on its first pass after upgrade, even while the
+// credential is still missing, and later passes stay quiet.
+func TestEvaluateAgentLoginRequiredOpenTrackerRetires(t *testing.T) {
+	now := time.Date(2026, 11, 27, 5, 0, 0, 0, time.UTC)
+	watchdogEv := Evidence{Class: ClassAgentLoginRequired, Component: "agent-runtime", Severity: "medium", Count: 5, Message: "watchdog: agent credential failure", Attributable: true}
+	fp := RuntimeFingerprint(watchdogEv.Class, watchdogEv.Message)
+	prev := State{Open: map[string]OpenIssue{
+		fp: {Number: 20145, PostedAt: now.Add(-time.Hour), Trigger: TriggerRuntimeError, Class: ClassAgentLoginRequired, Component: watchdogEv.Component},
+	}}
+	obs := Observation{EpochStart: now, HiveID: "hive-a", Version: "v6.68.6", HiveSlug: "hosted-acme-x", ProjectOrg: "acme", Evidence: []Evidence{watchdogEv}, Now: now}
+	res := Evaluate(obs, prev, false)
+	if len(res.Reports) != 0 {
+		t.Fatalf("local-only class still reported: %#v", res.Reports)
+	}
+	if len(res.Recoveries) != 1 || res.Recoveries[0].Fingerprint != fp || res.Recoveries[0].Trigger != TriggerRuntimeError || res.Recoveries[0].Class != ClassAgentLoginRequired || !res.Recoveries[0].Recovered {
+		t.Fatalf("recoveries = %#v, want one retiring the pre-fix #20145 tracker", res.Recoveries)
+	}
+	st := res.State
+	o := st.Open[fp]
+	o.Recovered = true
+	st.Open[fp] = o
+	again := Evaluate(obs, st, false)
+	if len(again.Reports) != 0 || len(again.Recoveries) != 0 {
+		t.Fatalf("second pass = reports %#v recoveries %#v", again.Reports, again.Recoveries)
+	}
+}
+
 func TestDefaultTrackerPackageHelpersAndEviction(t *testing.T) {
 	now, advance := fakeClock(time.Date(2026, 9, 24, 12, 0, 0, 0, time.UTC))
 	tr := NewRuntimeTracker(now)
