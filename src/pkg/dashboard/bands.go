@@ -306,14 +306,16 @@ func prBand(pr github.PullRequest, verdict *github.MergeVerdict, held bool, cfg 
 // hold label; without this the dashboard shows it only as held. The review
 // facts are trusted-human only (bots, the hive's own logins and untrusted
 // associations never set them), and an approval at an older head does not
-// count, because the hold may be guarding the commits pushed after it.
+// count, because the hold may be guarding the commits pushed after it. A
+// standing change request from any reviewer also suppresses it: the approval
+// does not settle an open objection, so lifting the hold is not yet advised.
 func prHeldApprovedAtHead(pr github.PullRequest, held bool, hiveID string) string {
 	labels := holdLabels(pr.Labels, hiveID)
 	if !held && len(labels) == 0 {
 		return ""
 	}
 	f := pr.Protection
-	if f == nil || f.LatestHumanReviewState != github.ReviewDecisionApproved {
+	if f == nil || f.LatestHumanReviewState != github.ReviewDecisionApproved || len(f.ChangesRequestedBy) > 0 {
 		return ""
 	}
 	head := strings.TrimSpace(pr.HeadSHA)

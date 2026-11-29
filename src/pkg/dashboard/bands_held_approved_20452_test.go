@@ -62,6 +62,18 @@ func TestPRBandHeldApprovedAtCurrentHeadWaitsForYou20452(t *testing.T) {
 			},
 		},
 		{
+			name:   "approval at current head with a standing change request",
+			labels: []string{"decision-needed"},
+			protection: &github.ProtectionFacts{
+				ReviewDecision:          github.ReviewDecisionChangesRequested,
+				ApprovalsGiven:          1,
+				ChangesRequestedBy:      []string{"reviewer"},
+				LatestHumanReviewState:  github.ReviewDecisionApproved,
+				LatestHumanReviewBy:     "owner",
+				LatestHumanReviewCommit: head,
+			},
+		},
+		{
 			name: "not held",
 			protection: &github.ProtectionFacts{
 				LatestHumanReviewState:  github.ReviewDecisionApproved,
