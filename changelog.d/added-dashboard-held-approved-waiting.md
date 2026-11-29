@@ -1,0 +1,1 @@
+- Dashboard: a held PR that a trusted human approved at its current head now shows as "waiting for you", naming the hold label to remove or the dashboard release action.

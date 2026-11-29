@@ -70,6 +70,11 @@ type PRBandInfo struct {
 	HoldReason string   `json:"hold_reason,omitempty"`
 	Stale      bool     `json:"stale"`
 	Signals    []Signal `json:"signals"`
+	// WaitingForYou is set when a held PR already carries a trusted human
+	// approval at its current head: nothing is left for an agent, and the
+	// text names the hold label the operator removes to let it continue
+	// (hivecommons/hive#20452).
+	WaitingForYou string `json:"waiting_for_you,omitempty"`
 }
 
 type BandSpec struct {
@@ -247,6 +252,10 @@ func prBand(pr github.PullRequest, verdict *github.MergeVerdict, held bool, cfg 
 	if held || len(holdLabels(pr.Labels, hiveID)) > 0 {
 		signals = append(signals, Signal{Glyph: "⏸", Label: "held"})
 	}
+	waitingForYou := prHeldApprovedAtHead(pr, held, hiveID)
+	if waitingForYou != "" {
+		signals = append(signals, Signal{Glyph: "🙋", Label: waitingForYou})
+	}
 	if eligible {
 		label := "merge-eligible"
 		if prQueued(labels, autoMergeLabel) {
@@ -287,7 +296,46 @@ func prBand(pr github.PullRequest, verdict *github.MergeVerdict, held bool, cfg 
 	if stale {
 		signals = append(signals, Signal{Glyph: "🕒", Label: fmt.Sprintf("stale: no activity > %dd", norm.StaleDays)})
 	}
-	return PRBandInfo{Band: band, Role: role, Held: held, HoldReason: heldReason(pr.Labels, pr.HiveAttributed, hiveID, pr.ReporterTrustReason), Stale: stale, Signals: signals}
+	return PRBandInfo{Band: band, Role: role, Held: held, HoldReason: heldReason(pr.Labels, pr.HiveAttributed, hiveID, pr.ReporterTrustReason), Stale: stale, Signals: signals, WaitingForYou: waitingForYou}
+}
+
+// prHeldApprovedAtHead returns the "waiting for you" text for a held PR whose
+// latest trusted human review is an approval submitted against the PR's
+// current head, or "" otherwise (hivecommons/hive#20452). The hold guard
+// does not read reviews, so such a PR stays held until a person removes the
+// hold label; without this the dashboard shows it only as held. The review
+// facts are trusted-human only (bots, the hive's own logins and untrusted
+// associations never set them), and an approval at an older head does not
+// count, because the hold may be guarding the commits pushed after it. A
+// standing change request from any reviewer also suppresses it: the approval
+// does not settle an open objection, so lifting the hold is not yet advised.
+func prHeldApprovedAtHead(pr github.PullRequest, held bool, hiveID string) string {
+	labels := holdLabels(pr.Labels, hiveID)
+	if !held && len(labels) == 0 {
+		return ""
+	}
+	f := pr.Protection
+	if f == nil || f.LatestHumanReviewState != github.ReviewDecisionApproved || len(f.ChangesRequestedBy) > 0 {
+		return ""
+	}
+	head := strings.TrimSpace(pr.HeadSHA)
+	commit := strings.TrimSpace(f.LatestHumanReviewCommit)
+	if head == "" || commit == "" || !strings.EqualFold(head, commit) {
+		return ""
+	}
+	who := "a maintainer"
+	if login := strings.TrimSpace(f.LatestHumanReviewBy); login != "" {
+		who = "@" + login
+	}
+	action := "release the hold from the dashboard"
+	if len(labels) > 0 {
+		quoted := make([]string, 0, len(labels))
+		for _, label := range labels {
+			quoted = append(quoted, "`"+label+"`")
+		}
+		action = "remove " + strings.Join(quoted, ", ") + " (or release the hold from the dashboard)"
+	}
+	return "waiting for you: approved by " + who + " at the current head; " + action + " to let it merge"
 }
 
 type prReviewInfo struct{ glyph, label string }
