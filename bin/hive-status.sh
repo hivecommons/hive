@@ -119,7 +119,9 @@ while :; do
   sleep "$POLL_SECONDS"
   waited=$((waited + POLL_SECONDS))
 done
-trap 'rm -f "$RESULT" "$REQ_FILE".denied "$REQ_FILE".bad' EXIT
+# The result (and a .denied/.bad request) is the hive's file in a sticky
+# queue, so this agent cannot delete it; the hive sweeps settled files after a
+# few minutes.
 
 python3 - "$RESULT" "$OP" "$JSON" <<'PY'
 import json, sys

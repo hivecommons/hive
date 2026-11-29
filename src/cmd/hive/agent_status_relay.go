@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -30,7 +31,10 @@ import (
 //     per-agent UIDs the relay refuses (fail closed), as the clone relay does.
 //   - The answer is built from the runtime's live statuses (the same
 //     snapshot persistState writes the state file from) and written next to
-//     the request as <name>.result.json. hive-status prints it and removes it.
+//     the request as <name>.result.json. hive-status prints it. It cannot
+//     remove it: the queue is sticky and the result is the hive's file, so
+//     the relay itself sweeps settled files once they are older than
+//     agentStatusResultTTL (see sweepAgentStatusResults).
 //
 // The JSON is versioned by agentStatusSchemaVersion and documented in
 // src/docs/hive-status.md. Bump the version on any change a reader could
@@ -45,6 +49,16 @@ const (
 
 // agentStatusPollInterval is short because hive-status waits on the result.
 var agentStatusPollInterval = 2 * time.Second
+
+// agentStatusResultTTL is how long the relay keeps a settled file (the
+// .result.json answer and a .denied/.bad/.rejected request) before sweeping
+// it. hive-status reads its result within a poll second of it appearing, so
+// this only has to outlast that; it also bounds how long an answer that
+// arrived after hive-status gave up sits in the shared queue.
+var agentStatusResultTTL = 5 * time.Minute
+
+// agentStatusSettledSuffixes are the files the relay leaves behind and sweeps.
+var agentStatusSettledSuffixes = []string{".result.json", ".json.denied", ".json.bad", ".json.rejected"}
 
 // agentStatusConditionTypes are the watchdog conditions every agent entry
 // carries, in this order.
@@ -135,6 +149,39 @@ func startAgentStatusRelay(ctx context.Context, logger *slog.Logger, dir string,
 func processAgentStatusRequestsOnce(logger *slog.Logger, dir string, statuses func() map[string]*crux.Process, now func() time.Time) {
 	for _, path := range pendingRequestFiles(dir) {
 		handleAgentStatusRequest(logger, path, statuses, now)
+	}
+	sweepAgentStatusResults(logger, dir, now())
+}
+
+// sweepAgentStatusResults removes settled files older than
+// agentStatusResultTTL. The queue is 0775|setgid|sticky, so only a file's
+// owner or the directory's owner may unlink it: hive-status, running as the
+// agent, cannot delete the hive's result, and nothing else would.
+func sweepAgentStatusResults(logger *slog.Logger, dir string, now time.Time) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		name := e.Name()
+		settled := false
+		for _, suf := range agentStatusSettledSuffixes {
+			if strings.HasSuffix(name, suf) {
+				settled = true
+				break
+			}
+		}
+		if !settled || e.IsDir() {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil || now.Sub(info.ModTime()) < agentStatusResultTTL {
+			continue
+		}
+		path := filepath.Join(dir, name)
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) && logger != nil {
+			logger.Warn("agent status relay: cannot sweep settled file", "path", path, "error", err.Error())
+		}
 	}
 }
 

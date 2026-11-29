@@ -186,3 +186,37 @@ func TestHandleAgentStatusRequest(t *testing.T) {
 		t.Fatalf("denied request not set aside: %v", err)
 	}
 }
+
+// hive-status cannot delete the hive's result in the sticky queue, so the
+// relay sweeps settled files once they are older than agentStatusResultTTL.
+func TestSweepAgentStatusResults(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	old := now.Add(-agentStatusResultTTL - time.Minute)
+	files := map[string]time.Time{
+		"a-1.result.json":   old, // swept
+		"a-2.json.denied":   old, // swept
+		"a-3.json.bad":      old, // swept
+		"a-4.json.rejected": old, // swept
+		"a-5.result.json":   now, // fresh: kept
+		"a-6.json":          old, // pending request: kept
+	}
+	for name, mt := range files {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte("{}"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, mt, mt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sweepAgentStatusResults(nil, dir, now)
+	for name := range files {
+		_, err := os.Stat(filepath.Join(dir, name))
+		kept := err == nil
+		want := name == "a-5.result.json" || name == "a-6.json"
+		if kept != want {
+			t.Errorf("%s: kept=%v, want %v", name, kept, want)
+		}
+	}
+}

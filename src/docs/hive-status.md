@@ -12,7 +12,7 @@ hive-status agents --json     # the versioned JSON below
 
 ## How it is served
 
-`hive-status` works like the other agent relays (`hive-clone`, `hive-open-issue`): it runs as the agent's own UID and writes `{"agent": "<name>"}` into `/var/run/hive-metrics/status-requests`. The hive answers from the live agent statuses it already holds (the same snapshot it writes the state file from) and writes `<request>.result.json` next to the request. `hive-status` accepts the result only when the hive's UID owns it, prints it and deletes it. No dashboard token and no file read under `/data` is involved.
+`hive-status` works like the other agent relays (`hive-clone`, `hive-open-issue`): it runs as the agent's own UID and writes `{"agent": "<name>"}` into `/var/run/hive-metrics/status-requests`. The hive answers from the live agent statuses it already holds (the same snapshot it writes the state file from) and writes `<request>.result.json` next to the request. `hive-status` accepts the result only when the hive's UID owns it and prints it. It cannot delete the result: the queue is sticky and the result is the hive's file, so the hive sweeps settled files (results and `.denied`/`.bad`/`.rejected` requests) once they are five minutes old. No dashboard token and no file read under `/data` is involved.
 
 The hive answers only when:
 
@@ -73,4 +73,4 @@ A fault is a watchdog condition (`Ready`, `Authenticated` or `Producing`) with s
 | `restart_count` | Restarts since the hive started tracking the agent. Cumulative, never a fault. |
 | `faults[]` | The faults, as defined above. |
 
-A condition `message` can quote a line from an agent's pane. The role check limits who can ask for an answer, not who can read one: the hive writes the result as a mode 0644 file in the shared, group-readable request queue, so while it exists any agent in the hive group can read it. `hive-status` deletes it once printed, but a result that arrives after `hive-status` has timed out stays in the queue. This exposes nothing new, since `/data/hive-state.json` holds the same data and is group-readable too.
+A condition `message` can quote a line from an agent's pane. The role check limits who can ask for an answer, not who can read one: the hive writes the result as a mode 0644 file in the shared, group-readable request queue, so while it exists any agent in the hive group can read it. The hive removes it about five minutes after writing it, whether or not `hive-status` read it. This exposes nothing new, since `/data/hive-state.json` holds the same data and is group-readable too.
