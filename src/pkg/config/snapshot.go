@@ -2,6 +2,20 @@ package config
 
 import "gopkg.in/yaml.v3"
 
+// SnapshotForPublish is Snapshot taken under the save lock, so it cannot
+// range over a map (c.Agents, the repo policies) while a saver that takes
+// the lock is writing it: Save, SetAgentPausedAndSave and the other
+// SetXAndSave helpers. A copy taken right after a save, on the saving
+// goroutine, races the next such saver otherwise ("concurrent map iteration
+// and map write"). Code that changes the config without the save lock is not
+// serialized by this. The caller must not hold the save lock; the
+// after-save observer runs once it is released.
+func (c *Config) SnapshotForPublish() (*Config, error) {
+	saveMu.Lock()
+	defer saveMu.Unlock()
+	return c.Snapshot()
+}
+
 // Snapshot copies persisted configuration for background readers. Callers must
 // serialize this with configuration writers and treat the result as immutable.
 // YAML (rather than JSON) includes internal notification credentials that are

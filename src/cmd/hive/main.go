@@ -4321,6 +4321,9 @@ func (b *boot) bootWatchersWith(deps bootWatchersDeps) {
 	}
 	b.configWatcher = deps.newConfigWatcher(b.configPath, b.submitConfigReload, b.logger)
 	config.SetSaveObserver(b.configWatcher.SkipNext)
+	// A save's own write is skipped above, so no reload republishes the
+	// sweeps' config copy after it; every successful save does it instead.
+	config.SetAfterSaveObserver(b.requestSweepConfigPublish)
 	b.dashSrv.SetSkipReloadFunc(b.configWatcher.SkipNext)
 	deps.startConfigWatcher(b.ctx, b.configWatcher)
 

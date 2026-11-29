@@ -68,10 +68,11 @@ expand it from the environment). A saved change is written to `hive.yaml`
 (on a hosted hive, to the runtime copy that file links to), recorded in the
 audit log as `config_code_scanning` with one entry per changed key and its
 value before and after, and used by the sweep with no restart. The sweep reads
-its settings from a copy the governor loop publishes when each evaluation
-cycle starts, so a change applies to the first pass after the next cycle
-starts. A repository that was just turned on is normally swept within one
-`interval` of that.
+its settings from a copy of the configuration that is taken again after every
+saved change, so a change applies to the sweep's first pass after it is
+published there: when the save returns, or, when a governor evaluation cycle
+is running at the time, by the end of that cycle. A repository that was just turned on is normally swept
+within one `interval` of that.
 
 Three things to know:
 

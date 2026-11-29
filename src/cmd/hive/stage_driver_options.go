@@ -36,10 +36,11 @@ import (
 // is the one input read from live as well as cfg. The engine loop passes the
 // hive's config for both, so nothing changes for it. The governor's sweep
 // passes the configuration snapshot its pass runs on as cfg and the hive's
-// config as live. That snapshot is republished only when a governor cycle
-// starts or a file reload is applied, not when the dashboard or the admin MCP
-// saves, and before this the governor's lanes kept merging in a repository an
-// owner had just switched off until the next publish.
+// config as live. That snapshot is republished when a governor cycle starts,
+// when a file reload is applied and after every config save, but a save made
+// during a governor cycle is published only by the end of that cycle. Read
+// from the snapshot alone, the governor's lanes used to keep merging in a
+// repository an owner had just switched off until the next publish.
 //
 // In the governor the switch is on only when both configs say on
 // (repoAutoMergeEnabledFunc), so either one turns it off:
@@ -47,11 +48,11 @@ import (
 //     reach; a lane already working through that repository's pull requests
 //     can finish them. Its observe-only pass then records the same 090
 //     repo-auto-merge-disabled stage the engine loop does.
-//   - Switched on: the governor's sweep picks it up when its next cycle
-//     starts, together with every other setting the owner saved before it
-//     (human-merge paths, trusted authors, contributor-lane repos, required
-//     checks, merge method). Turning it on from live alone would have merged
-//     under the old snapshot's policy until then.
+//   - Switched on: the governor's sweep picks it up when the save is
+//     published to the snapshot, together with every other setting the owner
+//     saved before it (human-merge paths, trusted authors, contributor-lane
+//     repos, required checks, merge method). Turning it on from live alone
+//     would have merged under the old snapshot's policy until then.
 //
 // RepoAutoMergeSwitchedOff, the observe-only predicate, is read from live
 // alone (repoAutoMergeSwitchedOffFunc): while live says on and the snapshot

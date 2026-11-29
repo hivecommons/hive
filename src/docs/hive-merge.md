@@ -40,8 +40,9 @@ hive's running configuration on every merge request, and each merge lane reads
 it when it reaches the repository. Switching off from the dashboard or the
 admin MCP stops each lane at the next repository it reaches; a lane already
 working through that repository's pull requests can finish them. Switching on
-takes effect in the governor's sweep when its next cycle starts. The merge
-lanes still evaluate such a repo's PRs in an observe-only mode that records a
+takes effect in the governor's sweep once the save is published to it: when
+the save returns, or by the end of the governor cycle running at the time. The
+merge lanes still evaluate such a repo's PRs in an observe-only mode that records a
 stage (090 *auto-merge off*) and writes nothing else.
 
 On top of `AuthorizeMerge`, the watcher's authorizer is wrapped with a second,

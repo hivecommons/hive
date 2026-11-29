@@ -112,7 +112,18 @@ func (c *Config) ReconcilePausedAndSave(livePaused map[string]bool) error {
 }
 
 // saveLocked performs the actual marshal-and-write. Callers MUST hold saveMu.
+// A write that succeeds is reported to the after-save observer once saveMu is
+// released (saveLock.Unlock).
 func (c *Config) saveLocked() error {
+	err := c.writeLocked()
+	if err == nil {
+		saveMu.saved = true
+	}
+	return err
+}
+
+// writeLocked is saveLocked's marshal-and-write. Callers MUST hold saveMu.
+func (c *Config) writeLocked() error {
 	if c.SourcePath == "" {
 		return fmt.Errorf("config has no source path")
 	}
