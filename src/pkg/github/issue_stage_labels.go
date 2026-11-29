@@ -920,6 +920,13 @@ func (c *Client) withLedgerCover(in IssueStageInput) IssueStageInput {
 	if !ok || !claim.CoversOpenIssue() {
 		return in
 	}
+	// The ledger may hold the PR's repo by its short name; qualify it with
+	// the hive's org so the stage facts and the covering-PR note name the
+	// same owner/repo#N (a bare "widgets" would read as owner "widgets").
+	if pr := strings.TrimSpace(claim.PRRepo); pr != "" && !strings.Contains(pr, "/") {
+		owner, name := c.splitRepo(pr)
+		claim.PRRepo = owner + "/" + name
+	}
 	in.Claim = claimContext(claim, ClaimDecisionCoveredByOpenPR)
 	return in
 }
