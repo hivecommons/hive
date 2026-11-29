@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/intent"
 )
@@ -221,6 +222,63 @@ func TestWriteMergeEligible_ReturnsVerdictsForEveryPR(t *testing.T) {
 	}
 	if !strings.Contains(got[github.MergeVerdictKey(heldGreen)].Reason, "label:hold") {
 		t.Errorf("held PR's reason does not name the hold: %q", got[github.MergeVerdictKey(heldGreen)].Reason)
+	}
+}
+
+// A Forgejo PR comes out of the forge enumeration with no CIStatus and no
+// mergeability. It must not be called eligible on that (hivecommons/hive
+// #20360): the hive never read its CI, so the verdict is unknown. The same
+// PR on a GitHub repo keeps today's verdict.
+func TestClassifyMergeEligibility_ForgePRWithUnreadCIIsNotEligible(t *testing.T) {
+	pr := github.PullRequest{Repo: "repo", Number: 7, HeadSHA: "abc"}
+
+	bucket, verdict := mergeVerdictOf(t, pr, false, mergeGates{offGitHub: true})
+	if bucket != mergeBucketSkip || verdict.State != github.MergeVerdictUnknown {
+		t.Fatalf("forge PR with unread CI: bucket=%v verdict=%+v, want skip/unknown", bucket, verdict)
+	}
+	if !strings.Contains(verdict.Reason, "CI unknown") {
+		t.Errorf("reason does not say CI is unknown: %q", verdict.Reason)
+	}
+
+	bucket, verdict = mergeVerdictOf(t, pr, false, mergeGates{})
+	if bucket != mergeBucketEligible || verdict.State != github.MergeVerdictEligible {
+		t.Fatalf("GitHub PR: bucket=%v verdict=%+v, want eligible as before", bucket, verdict)
+	}
+
+	// A forge PR whose CI was read and is green is not held back.
+	green := pr
+	green.CIStatus = "success"
+	green.Mergeable = github.MergeableYes
+	if bucket, verdict = mergeVerdictOf(t, green, false, mergeGates{offGitHub: true}); bucket != mergeBucketEligible {
+		t.Fatalf("forge PR with green CI read: bucket=%v verdict=%+v, want eligible", bucket, verdict)
+	}
+}
+
+// writeMergeEligible sets the forge gate from the repo's forge kind.
+func TestWriteMergeEligible_ForgejoPRWithUnreadCIIsUnknown(t *testing.T) {
+	dir := t.TempDir()
+	origMerge, origFail := mergeEligiblePath, ciFailingPath
+	mergeEligiblePath = filepath.Join(dir, "merge-eligible.json")
+	ciFailingPath = filepath.Join(dir, "ci-failing.json")
+	t.Cleanup(func() {
+		mergeEligiblePath = origMerge
+		ciFailingPath = origFail
+	})
+
+	pr := github.PullRequest{Repo: "repo", Number: 7, HeadSHA: "abc"}
+	actionable := &github.ActionableResult{PRs: github.PRResult{Items: []github.PullRequest{pr}}}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	forgejo := &config.Config{Project: config.ProjectConfig{Forge: config.ForgeForgejo}}
+	got := writeMergeEligible(actionable, github.HoldResult{}, "org", nil, false, nil, false, nil, nil, forgejo, logger)
+	if v := got[github.MergeVerdictKey(pr)]; v.State != github.MergeVerdictUnknown {
+		t.Errorf("Forgejo hive: verdict = %+v, want unknown", v)
+	}
+
+	ghCfg := &config.Config{}
+	got = writeMergeEligible(actionable, github.HoldResult{}, "org", nil, false, nil, false, nil, nil, ghCfg, logger)
+	if v := got[github.MergeVerdictKey(pr)]; v.State != github.MergeVerdictEligible {
+		t.Errorf("GitHub hive: verdict = %+v, want eligible as before", v)
 	}
 }
 

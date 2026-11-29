@@ -542,6 +542,11 @@ type mergeGates struct {
 	// the hive's fix lane owns its branch, so merge-only blocks such as the
 	// sentinel alert do not keep its red CI or conflict from the fixer.
 	adopted bool
+	// offGitHub marks a PR on a repo that lives on a non-GitHub forge
+	// (GitLab, Gitea, Forgejo). The forge enumeration does not read CI or
+	// mergeability for such a PR, so an empty CIStatus means "never read",
+	// not "nothing to wait on" (hivecommons/hive#20360).
+	offGitHub bool
 }
 
 // classifyMergeEligibility is THE merge-eligibility rule: the one place that
@@ -725,6 +730,17 @@ func classifyMergeEligibility(pr github.PullRequest, held bool, fullRepo string,
 		return mergeBucketSkip, github.MergeVerdict{State: github.MergeVerdictBlocked, Reason: notMergeableReason(pr, "")}, ""
 	}
 
+	// A forge PR whose CI was never read fails closed (hivecommons/hive
+	// #20360). The forge enumeration leaves CIStatus and Mergeable at their
+	// zero values, so without this a red, conflicting Forgejo PR fell
+	// through every check above and was painted eligible. The forge's own
+	// sweep reads the live status itself; this verdict only says the hive
+	// does not know. The gate is scoped to off-GitHub repos, so a GitHub PR
+	// keeps its behaviour whatever its CIStatus.
+	if g.offGitHub && pr.CIStatus == "" {
+		return mergeBucketSkip, github.MergeVerdict{State: github.MergeVerdictUnknown, Reason: forgeCIUnreadReason}, ""
+	}
+
 	// Eligible. The reason names what GitHub still shows outstanding that
 	// the sweep chooses to ignore, so a green pill beside a red optional
 	// check does not read as "all green".
@@ -793,6 +809,10 @@ func automergeBlockLabelReason(labels []string, trusted bool) string {
 // mergeabilityUnknownReason is the verdict prefix for a PR whose
 // mergeability GitHub has not computed yet (or the fetch failed); the
 // classifier appends the sweep's own reason after it.
+// forgeCIUnreadReason is the verdict reason for a PR on a non-GitHub forge
+// whose CI status the hive has not read (hivecommons/hive#20360).
+const forgeCIUnreadReason = "CI unknown: the hive has not read CI or mergeability from this forge; the forge sweep checks both at merge time"
+
 const mergeabilityUnknownReason = "mergeability not yet computed by GitHub — re-checked next tick"
 
 // notMergeableReason explains, in words an operator can act on, why GitHub
@@ -1242,6 +1262,7 @@ func writeMergeEligible(actionable *github.ActionableResult, hold github.HoldRes
 			logger.Info("rebase-then-merge armed; routing PR to fixer", "repo", fullRepo, "number", pr.Number, "mergeable_state", pr.MergeableState)
 		}
 		prGates.adopted = adopted
+		prGates.offGitHub = cfg != nil && !cfg.RepoOnGitHub(pr.Repo)
 		bucket, verdict, intentReason := classifyMergeEligibility(pr, held, fullRepo, prGates)
 		if bucket == mergeBucketEligible {
 			if refusal := relayLaneRefusal(pr, fullRepo, logger); refusal != "" {
