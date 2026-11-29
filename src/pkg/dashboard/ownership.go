@@ -275,7 +275,11 @@ type ownershipEnv struct {
 	adoptedPushRefused func(pr github.PullRequest) string
 	// abandonedPR reads the stage store's abandoned flag for a contributor
 	// PR (ownership_abandoned.go): the reason text and whether it is set.
-	abandonedPR           func(pr github.PullRequest) (string, bool)
+	abandonedPR func(pr github.PullRequest) (string, bool)
+	// prParkReason reads the stage store's reason for a PR it has at
+	// stage/085-needs-decision, "" otherwise (prParkReasonFor). Nil reads
+	// none, and an 085 PR keeps its parking decision.
+	prParkReason          func(pr github.PullRequest) string
 	reviewerLaneAvailable func(repo string) bool
 	escalatedAt           func(repo string, number int) time.Time
 	// laneCanOpenPR reports whether the running agent serving a routed lane
@@ -1196,6 +1200,7 @@ func newOwnershipEnv(cfg *config.Config, agentStatuses map[string]*crux.Process,
 	env.reviewSwarm.answer = decisionAnswerLookup(org)
 	env.adoptedPushRefused = adoptedPushRefusalFor(org)
 	env.abandonedPR = abandonedPRFor(org, now)
+	env.prParkReason = prParkReasonFor(org)
 	if leased := hub.leasedWorkItems(now, org); len(leased) > 0 {
 		env.leased = func(repo string, number int) bool { return leased[leaseItemKey(org, repo, number)] }
 	}

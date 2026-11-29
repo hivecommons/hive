@@ -1,0 +1,109 @@
+package dashboard
+
+import (
+	"strings"
+
+	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/github"
+	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
+	"github.com/hivecommons/hive/pkg/stagelabels"
+)
+
+// A merge lane parks a pull request at stage/085-needs-decision under
+// merge-refused:review-required when GitHub refused its merge, or its merge
+// queue enqueue, for a missing approving review. What the PR waits on is a
+// person's approval, the same need the review rule names for a PR the hive
+// has not tried to merge yet. The 085 label alone read as a needs-decision
+// park, so the two landed in different Overview card bands (Decide and
+// Approve) for the same ask. The rule below gives the refused one the review
+// rule's decision. Every other 085 reason (a fork guard, held workflow runs,
+// a reviewer's requires_human, a sign-off or merge method refusal) stays a
+// decision.
+
+// prParkReasonFor is the ownership pass's read of the stage store's reason
+// for a PR the store has at stage/085-needs-decision, or "" for any other
+// stage or an unknown PR. A short repo name is qualified with org, as
+// abandonedPRFor does. It reads the same record the stage tracker shows; no
+// GitHub call. The reason is for the head the stage pass last saw
+// (Record.ActivityHead, noted in the same pass): when both that head and the
+// listed PR's head are known and differ, the reason is about an older commit
+// and reads as none.
+func prParkReasonFor(org string) func(pr github.PullRequest) string {
+	return func(pr github.PullRequest) string {
+		store := adoptedPushStore()
+		if store == nil || pr.Number <= 0 {
+			return ""
+		}
+		repo := strings.TrimSpace(pr.Repo)
+		if !strings.Contains(repo, "/") && strings.TrimSpace(org) != "" {
+			repo = strings.TrimSpace(org) + "/" + repo
+		}
+		rec, ok := store.Get(stagelabels.Key(repo, pr.Number))
+		if !ok || rec.Stage != stagelabels.NeedsDecision {
+			return ""
+		}
+		seen, head := strings.TrimSpace(rec.ActivityHead), strings.TrimSpace(pr.HeadSHA)
+		if seen != "" && head != "" && !strings.EqualFold(seen, head) {
+			return ""
+		}
+		return rec.Reason
+	}
+}
+
+// prParkedForRefusedReview reports a PR at stage/085-needs-decision whose
+// stage reason is merge-refused:review-required (a human-approved suffix
+// aside: an approval GitHub still counts short of its rule leaves the same
+// ask).
+func prParkedForRefusedReview(pr github.PullRequest, env ownershipEnv) bool {
+	if env.prParkReason == nil || !labelSet(pr.Labels)[config.PRNeedsDecisionStageLabel] {
+		return false
+	}
+	base, _ := stagelabels.HumanApprovedReason(env.prParkReason(pr))
+	return strings.EqualFold(strings.TrimSpace(base), stageengineprstage.AutoMergeReasonMergeRefusedReview)
+}
+
+// prRefusedReviewOwnership decides a non-draft PR parked at 085 only
+// because GitHub refused its merge for a missing approving review: the
+// review rule's decision, with its reason, when GitHub's review decision
+// still blocks the merge (HumanReviewBlocksMerge, which also names an
+// outstanding code-owner review under a null decision) and no other gate or
+// parking label holds the PR. A refusal under a change request is not one:
+// the refusal's matcher also takes GitHub's "reviews requesting changes"
+// wording, and approving is not the step there. ok is false otherwise, and
+// the parking rule decides as before.
+func prRefusedReviewOwnership(pr github.PullRequest, cfg config.DashboardIssueBandsConfig, env ownershipEnv) (Ownership, bool) {
+	if pr.Draft || !prParkedForRefusedReview(pr, env) {
+		return Ownership{}, false
+	}
+	if pr.Protection != nil && pr.Protection.ReviewDecision == github.ReviewDecisionChangesRequested {
+		return Ownership{}, false
+	}
+	reason, blocks := pr.HumanReviewBlocksMerge()
+	if !blocks {
+		return Ownership{}, false
+	}
+	rest := pr
+	rest.Labels = withoutLabel(pr.Labels, config.PRNeedsDecisionStageLabel)
+	if _, gated := prGateLabelOwnership(rest, cfg, env); gated {
+		return Ownership{}, false
+	}
+	return reviewDecisionOwnership(reason), true
+}
+
+// reviewDecisionOwnership is the review rule's decision: a person's review
+// decision keeps the PR from merging, for the rule reason names.
+func reviewDecisionOwnership(reason string) Ownership {
+	return yourTurn(OwnershipReasonReviewDecision, "Waiting on a person's review: "+reason)
+}
+
+// withoutLabel returns a copy of labels without name, compared without
+// case; labels itself is not changed.
+func withoutLabel(labels []string, name string) []string {
+	out := make([]string, 0, len(labels))
+	for _, l := range labels {
+		if !strings.EqualFold(strings.TrimSpace(l), name) {
+			out = append(out, l)
+		}
+	}
+	return out
+}

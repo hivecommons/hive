@@ -520,6 +520,10 @@ typed `UNPROCESSABLE`) and `reviewDecision` reads `REVIEW_REQUIRED` or
 refusal uses. The PR parks at `stage/085-needs-decision` with
 `merge-refused:review-required`: the same reason, and the same request for a
 person's approval, as a direct merge GitHub refuses for a missing review.
+On the dashboard both read as waiting on that approval: the Overview card
+puts the PR under Approve, not Decide, while GitHub's review decision still
+waits on an approval. A refusal under `CHANGES_REQUESTED` stays under Decide
+([dashboard.md](dashboard.md)).
 Hive does not enqueue that commit again while `reviewDecision` stays the
 same. The approval changes it, and Hive enqueues on the next pass. A new
 commit, or a change in the PR's `mergeable_state`, also tries again at once.
