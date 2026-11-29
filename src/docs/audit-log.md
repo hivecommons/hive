@@ -148,6 +148,16 @@ fleet self-report is filed for it (see `fleet-report.md`). Before this
 existed, a spoke served a wrong catalog for two days and the only record was a
 server log line.
 
+A restart is not a discovery failure. Until the first probe after boot
+answers, `GET /api/config/backends` serves the last catalog the hive
+discovered within the last 24 hours (or the static list when it has none)
+with `refreshing: true` and no `discovery` block. The model picker labels it
+`(cached CLI catalog, 12m ago, refreshing)` or `(refreshing)` and asks again
+over the next minute, so the label clears without a page reload. Nothing is
+audited or self-reported for that state. Only a probe that actually fails
+writes `model_discovery_failed`, and only then does the picker say
+`refresh failing`.
+
 ## Contributor relay rows
 
 The hub records the [contributor relay](contributor-relay.md)'s lifecycle in
