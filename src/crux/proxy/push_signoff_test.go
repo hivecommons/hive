@@ -73,10 +73,8 @@ func TestPushSignoffRefusal(t *testing.T) {
 		{"forged signoff author person committer person", testCommit(person, person, signed, 1), true},
 		{"person commit unsigned by lane", testCommit(person, person, "msg", 1), false},
 		{"lane merge unsigned", testCommit(lane, lane, "merge", 2), false},
-		// GitHub's own squash commit: a person's authorship, committed by
-		// GitHub, carrying the lane's trailer from the squashed commits.
-		{"github squash commit with lane signoff", testCommit(person, "GitHub <noreply@github.com>", signed, 1), false},
-		// Only GitHub's exact committer address is skipped.
+		// Committer addresses are forgeable, including GitHub's web address.
+		{"github committer with lane signoff", testCommit(person, "GitHub <noreply@github.com>", signed, 1), true},
 		{"lookalike github committer", testCommit(person, "GitHub <noreply@github.com.example>", signed, 1), true},
 	}
 	for _, tc := range cases {
@@ -289,6 +287,7 @@ func TestPushSignoffRefusalAcceptsBothLaneIdentities(t *testing.T) {
 		{"app identity signed", appBot, testCommit(appLane, appLane, signedBy(appLane), 1), false},
 		{"app identity unsigned", appBot, testCommit(appLane, appLane, "msg", 1), true},
 		{"app identity forged on person commit", appBot, testCommit(person, appLane, signedBy(appLane), 1), true},
+		{"app signoff on github committer", appBot, testCommit(person, "GitHub <noreply@github.com>", signedBy(appLane), 1), true},
 		{"app identity unsigned without app bot", nil, testCommit(appLane, appLane, "msg", 1), false},
 		{"app identity unsigned with unresolved app bot", func() (int64, string) { return 0, "" }, testCommit(appLane, appLane, "msg", 1), false},
 	}
