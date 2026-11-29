@@ -45,6 +45,16 @@ func TestReviewerAutoscaleDefaults(t *testing.T) {
 	}
 }
 
+// A min above the replica cap must not lift the band past it: the
+// entrypoint provisions replica names only up to MaxAgentReplicas, so a
+// replica the autoscaler started past the cap could not read its token.
+func TestReviewerAutoscaleMinAboveCapStaysAtCap(t *testing.T) {
+	a := ReviewerAutoscaleConfig{Enabled: true, Min: MaxAgentReplicas + 1}
+	if a.EffectiveMin() != MaxAgentReplicas || a.EffectiveMax() != MaxAgentReplicas {
+		t.Fatalf("band = %d..%d, want both capped at %d", a.EffectiveMin(), a.EffectiveMax(), MaxAgentReplicas)
+	}
+}
+
 func TestReviewerAutoscaleValidate(t *testing.T) {
 	cases := []struct {
 		name string

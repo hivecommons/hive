@@ -666,9 +666,13 @@ func (a *AppAuth) WriteAgentToken(ctx context.Context, agentName, tier string, a
 	a.publishBotLogin()
 
 	cachePath := AgentTokenCachePath(agentName)
-	preCreated := true
-	if _, statErr := os.Stat(cachePath); statErr != nil {
-		preCreated = false
+	// pre_created means entrypoint.sh made this file for the agent, not just
+	// that a file is there: one this process created on an earlier write is
+	// still dev:node 0600 and the agent still cannot read it.
+	existed, preCreated := false, false
+	if info, statErr := os.Stat(cachePath); statErr == nil {
+		existed = true
+		preCreated = crux.AgentTokenCachePreCreated(info)
 	}
 
 	// O_TRUNC (not O_APPEND) so a shorter token fully replaces a longer one.
@@ -695,13 +699,16 @@ func (a *AppAuth) WriteAgentToken(ctx context.Context, agentName, tier string, a
 	}
 
 	if !preCreated && agentUID > 0 {
-		// The file did not exist, so we just created it as dev:node 0600 —
-		// the agent UID cannot read it. This is a real, silent-auth-failure
-		// condition, not a benign fallback: state it plainly and actionably.
-		// Do NOT attempt a chown here; it cannot succeed without CAP_CHOWN
-		// and the failure path is what caused this bug in the first place.
+		// The file did not exist, so we just created it as dev:node 0600, or
+		// it is the 0600 file an earlier write created (existing=true). The
+		// agent UID cannot read it either way. This is a real, silent-auth-
+		// failure condition, not a benign fallback: state it plainly and
+		// actionably, on every write until the entrypoint re-owns the file at
+		// the next boot. Do NOT attempt a chown here; it cannot succeed
+		// without CAP_CHOWN and the failure path is what caused this bug in
+		// the first place.
 		a.logger.Warn("agent token cache was not pre-created by entrypoint — the agent CANNOT read it and will fall back to the shared full-privilege token (least-privilege scoping lost); ensure entrypoint.sh created this file as dev:hive-<agent> 0640",
-			"agent", agentName, "uid", agentUID, "path", cachePath)
+			"agent", agentName, "uid", agentUID, "path", cachePath, "existing", existed)
 	}
 
 	// proxy_injected says which delivery mode produced this cache write (#1861):

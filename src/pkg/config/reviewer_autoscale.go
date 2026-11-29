@@ -82,12 +82,18 @@ type ReviewerAutoscaleConfig struct {
 	MemPerReviewerMB int     `yaml:"mem_per_reviewer_mb,omitempty" json:"mem_per_reviewer_mb,omitempty"`
 }
 
-// EffectiveMin returns Min or its default.
+// EffectiveMin returns Min or its default, never above MaxAgentReplicas:
+// EffectiveMax lifts itself to the minimum, and the entrypoint provisions
+// replica names only up to the cap.
 func (a ReviewerAutoscaleConfig) EffectiveMin() int {
+	min := DefaultReviewerAutoscaleMin
 	if a.Min > 0 {
-		return a.Min
+		min = a.Min
 	}
-	return DefaultReviewerAutoscaleMin
+	if min > MaxAgentReplicas {
+		min = MaxAgentReplicas
+	}
+	return min
 }
 
 // EffectiveMax returns Max or its default, never above MaxAgentReplicas.

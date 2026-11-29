@@ -102,10 +102,23 @@ agents:
       - not-a-head
 YAML
 
-# #14685: review.reviewers.autoscale grows the lane's base agent up to `max`
-# at runtime, so the entrypoint pre-creates those names for every agent the
-# lane can resolve to (config.ReviewerAutoscaleLane, DefaultReviewerAutoscaleMax).
-expect "autoscale expands the keyword-admitted reviewer lane to max" "reviewer reviewer-2 reviewer-3 scanner" <<'YAML'
+# #14685: review.reviewers.autoscale grows the lane's base agent at runtime,
+# so the entrypoint pre-creates those names for every agent the lane can
+# resolve to (config.ReviewerAutoscaleLane). The dashboard and the admin MCP
+# can raise `max` without a restart, and the autoscaler then starts
+# <lane>-<max> under the UID the entrypoint gave that name, so the names go up
+# to the replica cap (config.MaxAgentReplicas, 5), never only to the `max` in
+# the config at boot.
+expect "autoscale max 2 provisions the lane up to the replica cap" "reviewer reviewer-2 reviewer-3 reviewer-4 reviewer-5 scanner" <<'YAML'
+agents:
+  scanner: {backend: codex}
+  reviewer: {backend: claude, role: reviewer}
+review:
+  reviewers:
+    autoscale: {enabled: true, max: 2}
+YAML
+
+expect "autoscale expands the keyword-admitted reviewer lane to the cap" "reviewer reviewer-2 reviewer-3 reviewer-4 reviewer-5 scanner" <<'YAML'
 agents:
   scanner: {backend: codex}
   reviewer: {backend: claude, role: reviewer, replicas: 2}
@@ -114,7 +127,7 @@ review:
     autoscale: {enabled: true, max: 3}
 YAML
 
-expect "autoscale default max is 4, declared replicas above it still win" "reviewer reviewer-2 reviewer-3 reviewer-4 reviewer-5" <<'YAML'
+expect "autoscale with no max, declared replicas at the cap" "reviewer reviewer-2 reviewer-3 reviewer-4 reviewer-5" <<'YAML'
 agents:
   reviewer: {backend: claude, role: reviewer, replicas: 5}
 review:
@@ -134,7 +147,7 @@ YAML
 
 # The lane is a reviewer the swarm dispatches to, never a role:reviewer agent
 # review.reviewer_agents leaves out: its replicas could not take a review.
-expect "autoscale skips a role:reviewer agent the reviewer list leaves out" "adjudicator reviewer reviewer-2" <<'YAML'
+expect "autoscale skips a role:reviewer agent the reviewer list leaves out" "adjudicator reviewer reviewer-2 reviewer-3 reviewer-4 reviewer-5" <<'YAML'
 agents:
   adjudicator: {backend: claude, role: reviewer}
   reviewer: {backend: claude, role: reviewer}
@@ -146,7 +159,7 @@ YAML
 
 # The dashboard can move the lane to another listed reviewer without a
 # restart, so every listed reviewer gets its replica names up front.
-expect "autoscale pre-creates every listed reviewer's replicas" "critic critic-2 critic-3 reviewer reviewer-2 reviewer-3 scanner" <<'YAML'
+expect "autoscale pre-creates every listed reviewer's replicas" "critic critic-2 critic-3 critic-4 critic-5 reviewer reviewer-2 reviewer-3 reviewer-4 reviewer-5 scanner" <<'YAML'
 agents:
   scanner: {backend: claude}
   critic: {backend: codex}
@@ -157,7 +170,7 @@ review:
     autoscale: {enabled: true, agent: reviewer, max: 3}
 YAML
 
-expect "autoscale uses the first review.reviewer_agents entry" "qa qa-2 qa-3 qa-4" <<'YAML'
+expect "autoscale uses the first review.reviewer_agents entry" "qa qa-2 qa-3 qa-4 qa-5" <<'YAML'
 agents:
   qa: {backend: claude}
 review:
