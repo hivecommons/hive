@@ -39,7 +39,7 @@ A small hive can run without it when one or two simple agents are watched manual
 Supervisor cadence is configuration-driven:
 
 - `hive.yaml.example` defines a supervisor agent, but its sample governor table does not assign supervisor cadences.
-- Built-in ACMM packs set supervisor cadences. L2 uses `5m`; L3/L4 pause the supervisor in surge mode and use `5m` otherwise; L5 uses `5m`; L6 uses `1m`, `2m`, `3m`, or `5m` depending on mode.
+- Built-in ACMM packs set supervisor cadences. L2 through L5 use `5m` in all four modes (idle, quiet, busy, and surge); L6 pauses the supervisor in all four modes.
 - Cadences may be plain intervals, `pause`/`off`, or the time-of-day and cron cadence objects supported by the governor.
 
 If token budget is tight, lengthen the supervisor cadence before disabling the agent entirely.
