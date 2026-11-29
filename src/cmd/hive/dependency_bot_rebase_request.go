@@ -13,6 +13,8 @@ import (
 
 	"github.com/hivecommons/hive/pkg/escalation"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/github/automerge"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/writeback"
 )
 
@@ -49,6 +51,11 @@ import (
 // failing checks, and records it here with a Trigger. Such a record holds the
 // other hand-offs for one window; if the head has not moved by then and is
 // still red, a person gets the PR with reason depBotHandoffStaleRed.
+//
+// A head GitHub's merge queue rejected for being behind its base is asked
+// about at once (queueRejectedStep), through the same request and record as
+// a stranded branch: the native-queue lanes never queue that head again and
+// leave the rebase to the bot.
 
 // depBotHandoffStranded is the hand-off reason for a PR whose bot will not
 // rebase it.
@@ -211,12 +218,38 @@ func depBotRenovateBranch(pr github.PullRequest) bool {
 }
 
 // depBotRebaseCheck carries what the stranded check needs for one pass.
+// queueRejectedBehind is the native-queue lanes' mark
+// (depBotQueueRejectedBehindFor); nil turns the merge-queue trigger off.
 type depBotRebaseCheck struct {
-	store  *depBotConflictStore
-	reader depBotPRReader
-	window time.Duration
-	now    time.Time
-	logger *slog.Logger
+	store               *depBotConflictStore
+	reader              depBotPRReader
+	window              time.Duration
+	now                 time.Time
+	logger              *slog.Logger
+	queueRejectedBehind func(repo string, number int, head string) bool
+}
+
+// depBotQueueRejectionReader is a reader that answers the merge-queue
+// question itself instead of through the auto-merge engine (a fake in
+// tests).
+type depBotQueueRejectionReader interface {
+	NativeQueueRejectedBehind(repo string, number int, head string) bool
+}
+
+// depBotQueueRejectedBehindFor returns the question the merge-queue trigger
+// asks: did GitHub's merge queue reject this exact head because it was
+// behind its base? It reads the mark the native-queue lanes keep
+// (automerge.Engine.NativeQueueRejectedBehind) through an engine over the
+// sweep's own client, which shares the lanes' memory; it makes no API call.
+// A reader that is neither returns nil: nothing is asked.
+func depBotQueueRejectedBehindFor(reader depBotPRReader) func(repo string, number int, head string) bool {
+	if r, ok := reader.(depBotQueueRejectionReader); ok {
+		return r.NativeQueueRejectedBehind
+	}
+	if client, ok := reader.(*github.Client); ok && client != nil {
+		return automerge.New(client, automerge.Options{}).NativeQueueRejectedBehind
+	}
+	return nil
 }
 
 // requestPossible reports, without writing or recording a refusal, whether
@@ -293,6 +326,9 @@ func (c depBotRebaseCheck) rebasesNever(ctx context.Context, repo, key string, p
 // terminal check hold.
 func (c depBotRebaseCheck) step(ctx context.Context, repo, key string, pr github.PullRequest) depBotStrandedStep {
 	if next, ok := c.staleRedStep(key, pr); ok {
+		return next
+	}
+	if next, ok := c.queueRejectedStep(ctx, repo, key, pr); ok {
 		return next
 	}
 	if !depBotStuck(pr) {
@@ -380,6 +416,74 @@ func (c depBotRebaseCheck) staleRedStep(key string, pr github.PullRequest) (depB
 		return depBotStrandedNone, false
 	}
 	return depBotStrandedStaleRedHandoff, true
+}
+
+// queueRejectedStep asks the bot to rebase a head GitHub's merge queue
+// rejected because it was behind its base (queueRejectedBehind: the
+// failed_checks rejection the native-queue lanes hold until the head
+// changes, watched or rebuilt from the mutation journal after a restart).
+// The lanes never queue that head again and leave a bot's branch to the
+// bot, but Renovate does not rebase a branch that is merely behind unless
+// its rebaseWhen says so, so the PR waited until a person ticked the box.
+//
+// It does not wait for depBotStuck or the window: a queue base whose rules
+// do not require up-to-date branches reports such a PR "blocked", and the
+// queue has already shown that this head cannot merge as it is. The bot is
+// asked once per head, through the same request and persisted record as a
+// stranded branch (askRenovate, markRebaseRequested), so a restart does not
+// ask again and the bot's new head starts over. Dependabot is never asked
+// (it refuses commands from apps), nor a branch carrying someone else's
+// non-merge commit (the regeneration would drop it), nor a PR the
+// bot_rebase_request gate would refuse. ok is false when this trigger does
+// not apply or has already had its say on this head: the regular stranded
+// check then decides, as before.
+func (c depBotRebaseCheck) queueRejectedStep(ctx context.Context, repo, key string, pr github.PullRequest) (depBotStrandedStep, bool) {
+	if c.queueRejectedBehind == nil || strings.EqualFold(pr.Author, depBotDependabotAuthor) || c.store.queueRejectedSettledFor(key, pr.HeadSHA) {
+		return depBotStrandedNone, false
+	}
+	if st, found := c.store.rebaseState(key); found && !st.RequestedAt.IsZero() && strings.EqualFold(st.HeadSHA, pr.HeadSHA) {
+		// Asked once on this head already, by this trigger or another.
+		return depBotStrandedNone, false
+	}
+	if !c.queueRejectedBehind(repo, pr.Number, pr.HeadSHA) || !c.requestPossible(repo, pr) {
+		return depBotStrandedNone, false
+	}
+	facts, ok := c.facts(ctx, repo, key, pr)
+	if !ok {
+		// The commit list could not be read: read again next pass, and
+		// keep the other hand-offs back meanwhile.
+		return depBotStrandedHold, true
+	}
+	if facts.ForeignWork {
+		c.logger.Info("dependency-bot PR rejected by the merge queue as behind carries someone else's commits; not asking the bot to regenerate it",
+			"repo", repo, "pr", pr.Number, "head", pr.HeadSHA)
+		c.store.markQueueRejectedSettled(key, pr.HeadSHA)
+		return depBotStrandedNone, false
+	}
+	preview := fmt.Sprintf("tick the rebase/retry checkbox on %s#%d at %s (the merge queue rejected this head as behind its base)",
+		repo, pr.Number, stagelabels.ShortSHA(pr.HeadSHA))
+	switch c.askRenovate(ctx, repo, pr, preview) {
+	case depBotAskRetry:
+		return depBotStrandedHold, true
+	case depBotAskTicked:
+		c.store.markRebaseRequested(key, pr.HeadSHA, depBotViaRenovateCheckbox, c.now)
+		c.logger.Info("ticked Renovate's rebase/retry box on a PR the merge queue rejected as behind its base",
+			"repo", repo, "pr", pr.Number, "head", pr.HeadSHA, "base", pr.BaseRef)
+		return depBotStrandedHold, true
+	case depBotAskAlreadyTicked:
+		c.store.markRebaseRequested(key, pr.HeadSHA, depBotViaAlreadyTicked, c.now)
+		c.logger.Info("rebase/retry box already ticked on a PR the merge queue rejected as behind its base",
+			"repo", repo, "pr", pr.Number, "head", pr.HeadSHA, "base", pr.BaseRef)
+		return depBotStrandedHold, true
+	case depBotAskNoCheckbox:
+		c.logger.Info("dependency-bot PR rejected by the merge queue as behind has no rebase/retry box; nothing to ask",
+			"repo", repo, "pr", pr.Number, "head", pr.HeadSHA)
+	case depBotAskRefused:
+		c.logger.Info("bot_rebase_request refused by the write-back gate; not asking the bot to rebase a PR the merge queue rejected as behind",
+			"repo", repo, "pr", pr.Number, "head", pr.HeadSHA)
+	}
+	c.store.markQueueRejectedSettled(key, pr.HeadSHA)
+	return depBotStrandedNone, false
 }
 
 // depBotAsk is what one rebase request through the bot's own mechanism did.
@@ -622,6 +726,11 @@ func (s *depBotConflictStore) pruneRebase(open map[string]github.PullRequest) {
 			delete(s.staleRedNotOwnLabel, k)
 		}
 	}
+	for k := range s.queueRejectedSettled {
+		if _, ok := open[k]; !ok {
+			delete(s.queueRejectedSettled, k)
+		}
+	}
 	if changed {
 		s.saveRebaseLocked()
 	}
@@ -635,6 +744,24 @@ func (s *depBotConflictStore) pruneRebase(open map[string]github.PullRequest) {
 	if staleRedChanged {
 		s.saveStaleRedLocked()
 	}
+}
+
+// queueRejectedSettledFor reports whether the merge-queue trigger already
+// judged headSHA without a request (queueRejectedStep).
+func (s *depBotConflictStore) queueRejectedSettledFor(key, headSHA string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sha, ok := s.queueRejectedSettled[key]
+	return ok && strings.EqualFold(sha, headSHA)
+}
+
+func (s *depBotConflictStore) markQueueRejectedSettled(key, headSHA string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.queueRejectedSettled == nil {
+		s.queueRejectedSettled = map[string]string{}
+	}
+	s.queueRejectedSettled[key] = headSHA
 }
 
 func (s *depBotConflictStore) branchFactsFor(key, headSHA string) (depBotBranchFacts, bool) {

@@ -392,6 +392,33 @@ func (c *Engine) nativeQueueRejectedHeadBehind(ctx context.Context, repo string,
 	return true
 }
 
+// NativeQueueRejectedBehind reports whether the merge queue rejected the
+// hive's own entry for head of repo#number with failed_checks and a lane's
+// compare then found that head behind its base: the mark
+// nativeQueueRejectedHeadBehind keeps until the head changes, for a
+// rejection watched in this process or one rebuilt from the mutation
+// journal after a restart (nativeQueueHeadRejected). The lanes hold such a
+// head as behind and never queue it again, and they leave a dependency
+// bot's branch to the bot; the dependency-bot sweep reads this to ask the
+// bot for that rebase (cmd/hive, depBotRebaseCheck.queueRejectedStep).
+//
+// It reads the sweep memory the transport shares with every engine built
+// over it, so a one-shot engine sees the lanes' marks. It makes no GitHub
+// call and neither re-arms nor drops a mark. A rejection of a head that is
+// not behind, a mark for another head, and a rejection no lane has
+// compared yet all report false.
+func (c *Engine) NativeQueueRejectedBehind(repo string, number int, head string) bool {
+	head = strings.TrimSpace(head)
+	if c == nil || head == "" {
+		return false
+	}
+	m := c.memory()
+	m.mergeRefusalsMu.Lock()
+	defer m.mergeRefusalsMu.Unlock()
+	r, ok := m.mergeRefusals[nativeQueueRejectionKey(repo, number)]
+	return ok && r.behind && strings.EqualFold(r.head, head)
+}
+
 // nativeQueueNoteRejectedBaseTip is the compare nativeQueueRejectedHeadBehind
 // runs, for a lane that has no update-branch step: the human label-queued
 // lane (trySweepQueuedPR). It records the base tip of a held rejection so
