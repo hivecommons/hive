@@ -119,8 +119,8 @@ assert.equal(hintOf(mixedRows, 'Needs a person')[1], 'Where: o/api 1, p/web 1');
 }
 
 // The where line and the shared-blocker lines on their own: owners are kept
-// when the repos have more than one, one remaining repo reads "1 other
-// repo", ties go by name, and nothing is shared below two items.
+// when the repos have more than one, every repo is named, ties go by name,
+// and nothing is shared below two items.
 func TestOverviewCardBandHoverHintLines(t *testing.T) {
 	html := indexHTML(t)
 	script := overviewCardUIPrelude(t, html) + `
@@ -129,9 +129,9 @@ assert.equal(overviewCardWhereLine([]), '');
 assert.equal(overviewCardWhereLine(undefined), '');
 assert.equal(overviewCardWhereLine([at('o/x')]), 'Where: x 1');
 assert.equal(overviewCardWhereLine([at('a/x'), at('b/x'), at('a/x')]), 'Where: a/x 2, b/x 1');
-// Exactly one repo past the top three is named; two or more are counted.
+// Every repo is named, however many there are.
 assert.equal(overviewCardWhereLine([at('o/d'), at('o/c'), at('o/b'), at('o/a'), at('o/a')]), 'Where: a 2, b 1, c 1, d 1');
-assert.equal(overviewCardWhereLine([at('o/e'), at('o/d'), at('o/c'), at('o/b'), at('o/a'), at('o/a')]), 'Where: a 2, b 1, c 1, 2 other repos 2');
+assert.equal(overviewCardWhereLine([at('o/e'), at('o/d'), at('o/c'), at('o/b'), at('o/a'), at('o/a')]), 'Where: a 2, b 1, c 1, d 1, e 1');
 // The caller's owner test wins over the row's own.
 assert.equal(overviewCardWhereLine([at('o/x')], false), 'Where: o/x 1');
 assert.equal(overviewCardWhereLine([at('a/x'), at('b/y')], true), 'Where: x 1, y 1');
