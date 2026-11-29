@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"net/http"
 	"regexp"
 	"strings"
 	"time"
@@ -56,10 +57,48 @@ func dashboardActorName(user string) string {
 	}
 }
 
+// dashboardActor is who a note names: the sign-in identity the request
+// carries (X-Hive-User, which the audit log, the role and the allowlist keep
+// using) and, when the person's own session holds an active proven GitHub
+// login link (#19992), that login (hivecommons/hive#20126).
+type dashboardActor struct {
+	User        string
+	GitHubLogin string
+}
+
+// dashboardActorFromRequest resolves the note's actor for r. The link is
+// read only from a session whose identity is the request's X-Hive-User, so
+// a stray cookie cannot name someone else.
+func (s *Server) dashboardActorFromRequest(r *http.Request) dashboardActor {
+	actor := dashboardActor{User: strings.TrimSpace(r.Header.Get("X-Hive-User"))}
+	if actor.User == "" {
+		return actor
+	}
+	if sess := s.sessionFromRequest(r); sess != nil && sess.Username == actor.User {
+		actor.GitHubLogin = sess.activeGitHubLogin(time.Now())
+	}
+	return actor
+}
+
+// name is how a note names the actor. A proven GitHub login is a plain
+// profile link, not an @-mention, so nobody is notified of their own action.
+// Without one, the identity is named as dashboardActorName does, and a
+// non-GitHub identity says it has no linked GitHub login.
+func (a dashboardActor) name() string {
+	if login := strings.TrimSpace(a.GitHubLogin); dashboardActorLoginRe.MatchString(login) {
+		return "[" + login + "](https://github.com/" + login + ")"
+	}
+	name := dashboardActorName(a.User)
+	if user := strings.TrimSpace(a.User); user != "" && !dashboardActorLoginRe.MatchString(user) {
+		name += " (no linked GitHub login)"
+	}
+	return name
+}
+
 // dashboardActorEntry is one line of a note: what was done, by whom, what
 // labels changed (may be empty) and when.
-func dashboardActorEntry(action, user, detail string, at time.Time) string {
-	entry := action + " from the Hive dashboard by " + dashboardActorName(user)
+func dashboardActorEntry(action string, actor dashboardActor, detail string, at time.Time) string {
+	entry := action + " from the Hive dashboard by " + actor.name()
 	if detail = strings.TrimSpace(detail); detail != "" {
 		entry += ": " + detail
 	}
@@ -126,10 +165,10 @@ func (s *Server) noteDashboardActor(ctx context.Context, repoFull string, number
 }
 
 // noteApprovalReleased records the labels a dashboard approval took off a
-// PR for user (released as repoItemApprovalReleased names them): the
+// PR for actor (released as repoItemApprovalReleased names them): the
 // `needs-human` park and the sentinel label. The relayed `/lgtm` and
 // `/approve` comments already name the person; the label removals did not.
-func (s *Server) noteApprovalReleased(ctx context.Context, repoFull string, number int, user string, released []string) {
+func (s *Server) noteApprovalReleased(ctx context.Context, repoFull string, number int, actor dashboardActor, released []string) {
 	var removed []string
 	for _, r := range released {
 		switch r {
@@ -143,5 +182,5 @@ func (s *Server) noteApprovalReleased(ctx context.Context, repoFull string, numb
 		return
 	}
 	s.noteDashboardActor(ctx, repoFull, number, dashboardActorKindApproval,
-		dashboardActorEntry("Approved", user, dashboardActorLabelChange(nil, removed), time.Now()))
+		dashboardActorEntry("Approved", actor, dashboardActorLabelChange(nil, removed), time.Now()))
 }
