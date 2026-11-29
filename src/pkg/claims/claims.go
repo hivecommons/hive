@@ -449,6 +449,17 @@ func (l *Ledger) SetAdmissionCheck(check func(Request) (string, error)) {
 	l.mu.Unlock()
 }
 
+// AdmissionCheckInstalled reports whether automated claims have an admission
+// check. It is a snapshot; callers must not remove the check while dispatching.
+func (l *Ledger) AdmissionCheckInstalled() bool {
+	if l == nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.admit != nil
+}
+
 // SetCommitCheck installs a local-only, atomic admission reservation. It runs
 // under the claim mutex for a new automated holder, after all remote admission
 // reads. It must not call this ledger or perform remote I/O.

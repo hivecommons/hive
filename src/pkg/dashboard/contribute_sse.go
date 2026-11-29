@@ -328,7 +328,9 @@ func (h *ContributeWSHub) admissionQueueSnapshot(limit int, scope withheldScope)
 	var disabledRepos []string
 	var held map[string]struct{}
 	var holdReasons map[string]string
+	var cfg *config.Config
 	if h.server.deps != nil && h.server.deps.Config != nil {
+		cfg = h.server.deps.Config
 		disabledRepos = h.server.deps.Config.Hub.DisabledRepos
 		held = queueHoldSet(h.server.deps.Config.Hub.ContributeQueueHold)
 		holdReasons = h.server.deps.Config.Hub.ContributeQueueHoldReasons
@@ -369,12 +371,12 @@ func (h *ContributeWSHub) admissionQueueSnapshot(limit int, scope withheldScope)
 			}
 			continue
 		}
-		if h.server.deps != nil && !h.server.deps.Config.RepoOnGitHub(repo.Full) {
+		if _, _, _, eligible := contributorRepoIdentity(cfg, repo.Full); !eligible {
 			if scope.collects() {
 				for _, raw := range repo.ActionableIssues {
 					issue, ref, ok := decodeActionableIssue(repo.Full, raw)
 					if ok {
-						withheld.addReason(withheldCandidateFrom(repo.Full, ref, issue), filterUnsupportedForge)
+						withheld.addReason(withheldCandidateFrom(repo.Full, ref, issue), contributorRepoRefusal(cfg, repo.Full))
 					}
 				}
 			}

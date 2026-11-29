@@ -374,6 +374,33 @@ for example an unreadable key file, builds no REST client and names
     an error that names `forgejo.login`. If Forgejo refuses `read:user` on
     an integration limited to repositories, set `forgejo.login`.
 
+#### Contributor task credentials
+
+Contributor tasks need a separate authorized integration for **each**
+repository. Create each integration with exactly one `--repo`, never `all` or
+several repositories: Forgejo enforces repository access on the integration,
+not on a claim in the JWT. Use a distinct audience from every other
+integration and grant only the permissions needed for contributor work.
+
+```sh
+forgejo admin user create-authorized-integration --username <hive user> --name hive-contributor-repo \
+  --issuer https://keys.example.com --scope write:repository,write:issue,read:user,read:organization \
+  --repo <owner/repo> --claim-eq sub=hive:contributor
+```
+
+Put the returned audience under `forgejo.integration.contributor_audiences`,
+keyed by the exact `owner/repo`. Repeat for each repository. A missing
+repository audience must not be replaced with a tier-wide or REST audience.
+The operator is responsible for checking the Forgejo-side repository and
+scope restrictions; the audience alone does not prove those restrictions.
+
+```yaml
+forgejo:
+  integration:
+    contributor_audiences:
+      "my-org/my-repo": "<repository integration audience>"
+```
+
 #### Pod-run agents clone through the hive
 
 An agent that runs in the hive pod (`sandbox.runtime` off) gets no
