@@ -1,0 +1,1 @@
+- A pull request on a Forgejo, Gitea or GitLab repo whose CI the hive has not read is no longer marked merge-eligible; its verdict is now "unknown" with the reason "CI unknown", and it stays out of the Merge-eligible band and `merge-eligible.json` (#20360).
