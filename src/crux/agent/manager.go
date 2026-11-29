@@ -631,7 +631,6 @@ type Manager struct {
 	// bobAPIKeyResolver resolves the IBM bobshell API key at LAUNCH time (not
 	// boot), so a key an operator adds via a Secret/PVC file or the config UI
 	// takes effect without restarting the hive. Returns "" when unconfigured.
-	//
 	// Stored as an atomic.Pointer, NOT under m.mu, for the same reason as
 	// isGatewayBackend above: it is read from launchInTmux/agentEnvPairs, which
 	// already hold m.mu.Lock(). Re-locking a non-reentrant RWMutex on the same
