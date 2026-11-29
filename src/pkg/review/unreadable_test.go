@@ -167,3 +167,95 @@ func TestCapStoppedReviewReasonKeepsJudgements(t *testing.T) {
 		t.Error("an out-of-scope note kept a cut-short requires_human as a verdict")
 	}
 }
+
+// plumbingRefusedSummary is what a reviewer wrote when the hive's own
+// plumbing refused every read: its per-agent token cache was unreadable, so
+// the gh wrapper blocked each call with token_cache_unavailable, the
+// hive-task MCP refused the repository as outside_lease_scope, and there was
+// no checkout to fall back on. Nothing about the PR was read.
+const plumbingRefusedSummary = "Could not read the PR, its diff, or linked issue #1350: the per-agent GitHub token cache /var/run/hive-metrics/agent-tokens/gh-token-reviewer-3.cache is unavailable (reason=token_cache_unavailable), the hive-task MCP refused the repo as outside_lease_scope, and no merge-base checkout exists in /data/agents/reviewer-3. Perspective not assessed; operator must repair token delivery and re-dispatch."
+
+// plumbingRefusedSummaries name one hive plumbing cause each, in the words
+// the gh wrapper or the task MCP use, and say the PR itself went unread.
+var plumbingRefusedSummaries = []string{
+	plumbingRefusedSummary,
+	"Could not read the diff: every gh call was blocked (reason=token_cache_unavailable).",
+	"Unable to fetch the PR files: the hive-task MCP refused the repository (outside_lease_scope).",
+	"Could not read the change: the request was outside the lease scope of this session.",
+	"Could not fetch the diff: the agent token cache is unreadable.",
+	"Could not read the delta: the scoped GitHub token is missing on this host.",
+}
+
+func TestUnreadableReviewReasonRecognisesHivePlumbingCauses(t *testing.T) {
+	for _, summary := range plumbingRefusedSummaries {
+		if rateLimitCauseRe.MatchString(summary) {
+			t.Fatalf("test premise: %q names a rate limit", summary)
+		}
+		r := unreadableTestReport(PerspectiveSecurity, VerdictRequiresHuman, summary, nil)
+		reason, ok := UnreadableReviewReason(r)
+		if !ok {
+			t.Errorf("requires_human the hive's own plumbing caused not recognised: %q", summary)
+			continue
+		}
+		if reason != summary {
+			t.Errorf("reason = %q, want the reviewer's summary", reason)
+		}
+	}
+}
+
+// The plumbing causes are held to the rate limit's guards and more: the
+// report must name the PR itself as unread (the cause words do not count as
+// that evidence), must not say it read the diff, and must not raise a
+// security concern. Nothing that shows it read and judged something (a
+// finding, a decision question, the high-risk marker) may come with it, and
+// a missing checkout is no cause at all.
+func TestUnreadablePlumbingCauseLeavesRealHoldsAlone(t *testing.T) {
+	inScope := []outputschema.Finding{{Title: "secret leaks into logs", Severity: outputschema.SeverityHigh, File: "a.go", Line: 3}}
+	cases := []struct {
+		name   string
+		report PerspectiveReport
+	}{
+		{"approve is a judgement", unreadableTestReport(PerspectiveSecurity, VerdictApprove, plumbingRefusedSummary, nil)},
+		{"changes_requested is a judgement", unreadableTestReport(PerspectiveSecurity, VerdictChangesRequested, plumbingRefusedSummary, nil)},
+		{"an in-scope finding means it read something", unreadableTestReport(PerspectiveSecurity, VerdictRequiresHuman, plumbingRefusedSummary, inScope)},
+		{"too large is a real hold", unreadableTestReport(PerspectiveCorrectness, VerdictRequiresHuman,
+			"Could not read the diff: it is too large (12k lines). A person needs to review it.", nil)},
+		{"a PR about the token cache that was read", unreadableTestReport(PerspectiveSecurity, VerdictRequiresHuman,
+			"The wrapper now returns token_cache_unavailable for an empty cache file instead of falling back; a person should decide whether that may block every agent.", nil)},
+		{"a PR about lease scope that was read", unreadableTestReport(PerspectiveCorrectness, VerdictRequiresHuman,
+			"Read the diff: the new outside_lease_scope refusal also fires for the lease's own repo when it is spelled in another case.", nil)},
+		{"no checkout, but the diff was read through the API", unreadableTestReport(PerspectiveSecurity, VerdictRequiresHuman,
+			"Reviewed the diff (no local checkout, used gh api). Not reviewed: the vendored tarball under third_party/ ... a person must inspect it.", nil)},
+		{"a PR about the token cache, the cause words alone", unreadableTestReport(PerspectiveCorrectness, VerdictRequiresHuman,
+			"This PR makes the gh wrapper fail closed when the token cache is unreadable; a maintainer must decide whether every agent may go dark.", nil)},
+		{"only the linked issue refused, diff read", unreadableTestReport(PerspectiveSecurity, VerdictRequiresHuman,
+			"Diff read in full. The new release job pushes with a PAT; could not access the linked issue (outside_lease_scope). A person must approve the credential.", nil)},
+		{"no checkout, a script left unread", unreadableTestReport(PerspectiveSecurity, VerdictRequiresHuman,
+			"requires human: no local checkout, so install.sh could not be read in full; the new curl|sh from an unpinned URL needs a person.", nil)},
+		{"plumbing cause and PR unread, but a security concern", unreadableTestReport(PerspectiveSecurity, VerdictRequiresHuman,
+			"Could not read the diff (reason=token_cache_unavailable); the PR title says it adds a deploy credential, so a person should look.", nil)},
+		{"plumbing cause, PR unread, but the diff read elsewhere", unreadableTestReport(PerspectiveCorrectness, VerdictRequiresHuman,
+			"Could not fetch the PR files through the task MCP (outside_lease_scope), so I read the diff with gh instead; the migration order needs a person.", nil)},
+	}
+	for _, tc := range cases {
+		if reason, ok := UnreadableReviewReason(tc.report); ok {
+			t.Errorf("%s: recognised as unreadable (%q), want a judgement kept", tc.name, reason)
+		}
+	}
+	marked := unreadableTestReport(PerspectiveSecurity, VerdictRequiresHuman, plumbingRefusedSummary, nil)
+	marked.DecisionRiskHigh = true
+	if _, ok := UnreadableReviewReason(marked); ok {
+		t.Error("the reviewer's explicit high-risk marker was overridden")
+	}
+	asked := unreadableTestReport(PerspectiveSecurity, VerdictRequiresHuman, plumbingRefusedSummary, nil)
+	asked.DecisionRequested = true
+	asked.DecisionQuestion = "Should agents fall back to the shared App token when token_cache_unavailable?"
+	if _, ok := UnreadableReviewReason(asked); ok {
+		t.Error("an explicit decision question was dropped as an unreadable review")
+	}
+	outOfScope := unreadableTestReport(PerspectiveSecurity, VerdictRequiresHuman, plumbingRefusedSummary,
+		[]outputschema.Finding{{Title: "pre-existing", Severity: outputschema.SeverityLow, ReviewScope: "out-of-scope"}})
+	if _, ok := UnreadableReviewReason(outOfScope); !ok {
+		t.Error("an out-of-scope note kept a plumbing-refused unread review as a verdict")
+	}
+}

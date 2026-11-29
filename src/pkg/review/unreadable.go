@@ -10,8 +10,11 @@ import (
 // answer when the diff is genuinely unreviewable — too large, masked — and a
 // person has to look. It is the wrong answer when the cause is the hive's own
 // plumbing: the agent's GitHub API cap (agents.github_api_hourly_cap, the
-// proxy's 429) or GitHub's rate limit. Then nothing about the PR needs a
-// person; the read has to be tried again once the limit resets.
+// proxy's 429) or GitHub's rate limit, or a credential or scope the hive
+// itself failed to give the reviewer (an unreadable per-agent token cache,
+// a task MCP that refused the repository as outside its lease scope). Then
+// nothing about the PR needs a person; the read has to be tried again by a
+// session that can read.
 //
 // Recorded as a verdict, that report did real damage
 // (projectbluefin/testsuite#1116, 2026-11-07): five perspectives each wrote
@@ -41,9 +44,31 @@ var unreadableReviewTerms = []string{
 // happens to contain it does not.
 var rateLimitCauseRe = regexp.MustCompile(`(?i)(?:\b429\b|too many requests|rate[- ]?limit|hourly cap|api cap|api (?:hourly )?budget|quota exhausted|quota exceeded)`)
 
+// plumbingCauseRe names the hive's own plumbing as the reason, in the words
+// the hive uses for it: the gh wrapper's token_cache_unavailable (the
+// agent's per-agent token cache missing, unreadable or empty) and the task
+// MCP's outside_lease_scope refusal. A missing checkout is not one: a
+// reviewer without a checkout still reads the diff through the API, and
+// often says so. Like rateLimitCauseRe it only names a cause.
+var plumbingCauseRe = regexp.MustCompile(`(?i)(?:\btoken_cache_unavailable\b|\boutside_lease_scope\b|outside (?:of )?(?:the |this |its )?lease scope|token cache (?:is |was )?(?:missing|unavailable|unreadable|not readable|not available|empty)|(?:per-agent|scoped) (?:github )?token (?:is |was )?(?:missing|unavailable|unreadable|not readable|not available|empty))`)
+
+// prUnreadRe says the reviewer could not read the PR itself: its diff,
+// delta, changes, files or patch. A plumbing cause needs this, on the text
+// with the cause words taken out, so "the token cache is unreadable" is not
+// both the cause and the evidence, and a refusal of only a linked issue or
+// another repository's file does not count.
+var prUnreadRe = regexp.MustCompile(`(?i)\b(?:could not|couldn't|cannot|can't|unable to)\s+(?:read|fetch|access|load|open|review)\s+(?:the\s+|this\s+|its\s+)?(?:pr|pull request|diff|delta|change|changes|files|patch)\b`)
+
+// prReadRe says the reviewer did read the PR: "diff read in full", "read the
+// whole diff", "reviewed the changes". It is matched with the prUnreadRe
+// phrases taken out, so "could not read the diff" is not read as "read the
+// diff".
+var prReadRe = regexp.MustCompile(`(?i)\b(?:diff|delta|patch|changes?)\s+(?:was\s+|were\s+)?(?:read|reviewed)\b|\b(?:read|reviewed)\s+(?:the\s+)?(?:full\s+|whole\s+|entire\s+)?(?:pr|pull request|diff|delta|patch|changes?)\b`)
+
 // UnreadableReviewReason reports whether r is a requires_human that only
-// says the reviewer could not read the PR because of a rate limit, and
-// returns the reviewer's own summary as the reason.
+// says the reviewer could not read the PR because of a rate limit or the
+// hive's own plumbing (plumbingCauseRe), and returns the reviewer's own
+// summary as the reason.
 //
 // It is deliberately narrow. The report must:
 //   - be requires_human (an approve or changes_requested is a judgement);
@@ -53,10 +78,14 @@ var rateLimitCauseRe = regexp.MustCompile(`(?i)(?:\b429\b|too many requests|rate
 //     PR it read is about rate limits;
 //   - raise no in-scope finding (a finding means it read something);
 //   - say, in its summary or decision question, both that it could not read
-//     the change and that a rate limit was the cause.
+//     the change and that a rate limit or the hive's plumbing was the cause.
+//
+// A plumbing cause is held to more than that (plumbingUnread): the report
+// must name the PR itself as unread, must not say elsewhere that it read the
+// diff, and must not raise a security concern in its summary.
 //
 // A requires_human for a diff that is too large, or for any other reason
-// than a rate limit, still parks the PR as before.
+// than a rate limit or the hive's plumbing, still parks the PR as before.
 func UnreadableReviewReason(r PerspectiveReport) (string, bool) {
 	if r.Verdict != VerdictRequiresHuman || r.DecisionRiskHigh || r.DecisionRequested {
 		return "", false
@@ -67,16 +96,44 @@ func UnreadableReviewReason(r PerspectiveReport) (string, bool) {
 		}
 	}
 	text := strings.TrimSpace(r.Summary + "\n" + r.DecisionQuestion)
-	if text == "" || !rateLimitCauseRe.MatchString(text) {
+	if text == "" {
 		return "", false
 	}
+	if rateLimitCauseRe.MatchString(text) && saysUnread(text) {
+		return strings.TrimSpace(r.Summary), true
+	}
+	if plumbingCauseRe.MatchString(text) && plumbingUnread(text, r.PermissionsTighteningOnly) {
+		return strings.TrimSpace(r.Summary), true
+	}
+	return "", false
+}
+
+// saysUnread reports whether text says, in any of unreadableReviewTerms,
+// that the reviewer did not read the change.
+func saysUnread(text string) bool {
 	lower := strings.ToLower(text)
 	for _, term := range unreadableReviewTerms {
 		if strings.Contains(lower, term) {
-			return strings.TrimSpace(r.Summary), true
+			return true
 		}
 	}
-	return "", false
+	return false
+}
+
+// plumbingUnread reports whether text, which names a plumbing cause, says
+// the PR itself went unread for it: with the cause words removed it still
+// names the PR, its diff or its changes as unread (prUnreadRe), it does not
+// also say the diff was read (prReadRe), and it raises no security concern
+// (securityTermIn), which a person sees whatever kept the rest unread.
+func plumbingUnread(text string, permissionsTighteningOnly bool) bool {
+	stripped := plumbingCauseRe.ReplaceAllString(text, " ")
+	if !prUnreadRe.MatchString(stripped) {
+		return false
+	}
+	if prReadRe.MatchString(prUnreadRe.ReplaceAllString(stripped, " ")) {
+		return false
+	}
+	return !securityTermIn(text, permissionsTighteningOnly)
 }
 
 // CapStoppedReviewReason reports whether r is a requires_human that the

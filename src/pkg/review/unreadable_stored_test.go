@@ -323,3 +323,73 @@ func TestStoredUnreadSecurityDoesNotLetContributorHoldResolveToApprove(t *testin
 		t.Fatalf("want the security perspective re-asked, got %+v", plan.ReviewKicks)
 	}
 }
+
+// A requires_human stored before the collect learned the hive's own plumbing
+// causes (an unreadable per-agent token cache, a task MCP outside_lease_scope
+// refusal) is released the same way as a stored rate-limited one: the collect sets the report files aside, the merge withdraws the hold
+// they alone produced, and the planner asks the head again under
+// pending_ttl and max_redispatch.
+func TestStoredPlumbingRefusedRequiresHumanIsWithdrawnAndReasked(t *testing.T) {
+	root := t.TempDir()
+	reportDir := filepath.Join(root, "reports")
+	artifactPath := filepath.Join(root, "data", ReviewVerdictsFile)
+	recorded := time.Date(2026, 11, 28, 18, 0, 0, 0, time.UTC)
+	now := recorded.Add(12 * time.Hour)
+	var reports []PerspectiveReport
+	for _, p := range DefaultPerspectives {
+		reports = append(reports, storedReport(p, VerdictRequiresHuman, plumbingRefusedSummary))
+	}
+	seedPreUpgradeVerdict(t, reportDir, artifactPath, reports, recorded)
+
+	artifact, err := CollectAndMerge(reportDir, artifactPath, AggregateOptions{}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if artifact.Collection.UnreadableSkipped != len(DefaultPerspectives) {
+		t.Errorf("UnreadableSkipped = %d, want %d", artifact.Collection.UnreadableSkipped, len(DefaultPerspectives))
+	}
+	if agg, ok := storedAggregateFor(artifact); ok {
+		t.Fatalf("stored plumbing-refused requires_human still stands for the head: %s %v", agg.Verdict, agg.Reasons)
+	}
+	if hold, held := artifact.VerdictHoldFor(unreadableStoredRepo, unreadableStoredNumber); held {
+		t.Fatalf("head still held by the stored verdict: %+v", hold)
+	}
+
+	plan := PlanDispatch([]PullRequest{unreadableStoredPR()}, artifact, DispatchState{}, unreadableStoredDispatchOpts(now))
+	if len(plan.NewHuman) != 0 || len(plan.State.Human) != 0 {
+		t.Fatalf("planner parked the head for a person: %+v", plan.State.Human)
+	}
+	if len(plan.ReviewKicks) != 1 || len(plan.ReviewKicks[0].Perspectives) != len(DefaultPerspectives) {
+		t.Fatalf("want one combined re-review of every perspective, got %+v", plan.ReviewKicks)
+	}
+}
+
+// A stored plumbing-refused report that also carries an in-scope finding read
+// something, so the hold it backs stands.
+func TestStoredPlumbingRefusedWithFindingStillParks(t *testing.T) {
+	root := t.TempDir()
+	reportDir := filepath.Join(root, "reports")
+	artifactPath := filepath.Join(root, "data", ReviewVerdictsFile)
+	recorded := time.Date(2026, 11, 28, 18, 0, 0, 0, time.UTC)
+	now := recorded.Add(12 * time.Hour)
+	reports := []PerspectiveReport{storedReport(PerspectiveSecurity, VerdictRequiresHuman, plumbingRefusedSummary, leakFinding)}
+	for _, p := range DefaultPerspectives {
+		if p != PerspectiveSecurity {
+			reports = append(reports, storedReport(p, VerdictRequiresHuman, plumbingRefusedSummary))
+		}
+	}
+	seedPreUpgradeVerdict(t, reportDir, artifactPath, reports, recorded)
+
+	artifact, err := CollectAndMerge(reportDir, artifactPath, AggregateOptions{}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agg, ok := storedAggregateFor(artifact)
+	if !ok || agg.Verdict != VerdictRequiresHuman {
+		t.Fatalf("real hold lost: ok=%v verdict=%s reasons=%v", ok, agg.Verdict, agg.Reasons)
+	}
+	plan := PlanDispatch([]PullRequest{unreadableStoredPR()}, artifact, DispatchState{}, unreadableStoredDispatchOpts(now))
+	if len(plan.State.Human) == 0 {
+		t.Fatal("a requires_human with an in-scope finding no longer parks the head for a person")
+	}
+}
