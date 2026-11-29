@@ -271,6 +271,9 @@ func stageTrackerHumanReason(it StageTrackerItem, a *StageTrackerActor) string {
 			return w
 		}
 	case stagelabels.Fixing, stagelabels.NeedsAuthor, stagelabels.ReturnedToContributor:
+		if stage == stagelabels.Fixing && stageTrackerHiveFixStalledReason(it) != "" {
+			return stageTrackerHiveFixStalledAsk
+		}
 		if a != nil && a.Login != "" {
 			if stage == stagelabels.Fixing {
 				return stageTrackerClipReason("@" + a.Login + " must push a fix")
@@ -353,6 +356,12 @@ func stageTrackerAuthorStageActor(a *StageTrackerActor, it StageTrackerItem, sta
 	case StageActorHive:
 		if w, ok := stageTrackerWorkerOn(workers, it.Repo, it.Number); ok {
 			a.Login, a.Why = w.Agent, stageTrackerWorkerWhy(w, now)
+			return a
+		}
+		if reason := stageTrackerHiveFixStalledReason(it); reason != "" {
+			// Stalled at 070 with no hive repair path open: the your-turn
+			// decision put it on a person (ownership_hive_fix_stalled.go).
+			a.Kind, a.Login, a.Why = StageActorHuman, "", reason
 			return a
 		}
 		if stage == stagelabels.Fixing {
