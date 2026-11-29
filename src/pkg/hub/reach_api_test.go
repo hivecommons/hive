@@ -104,14 +104,33 @@ func TestReachEndpointRequiresAdmin(t *testing.T) {
 }
 
 // TestHandleReachNoSource: with no GitHub PR source wired (hub without
-// credentials), the handler reports 503 — never fabricated data.
+// credentials), the feature is off, not failing: the handler answers 200 with
+// enabled=false and empty lists, never fabricated data and never a 503 the
+// dashboard would log as an error on every load (#20462).
 func TestHandleReachNoSource(t *testing.T) {
 	srv := newHubServerForTest(t)
 	req := httptest.NewRequest("GET", "/api/reach", nil)
 	w := httptest.NewRecorder()
 	srv.handleReach(w, req)
-	if w.Code != http.StatusServiceUnavailable {
-		t.Fatalf("got %d, want 503; body=%s", w.Code, w.Body.String())
+	if w.Code != http.StatusOK {
+		t.Fatalf("got %d, want 200; body=%s", w.Code, w.Body.String())
+	}
+	var body struct {
+		Enabled         *bool             `json:"enabled"`
+		DeployedCommits []string          `json:"deployed_commits"`
+		Reports         []json.RawMessage `json:"reports"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode: %v; body=%s", err, w.Body.String())
+	}
+	if body.Enabled == nil || *body.Enabled {
+		t.Errorf("enabled = %v, want explicit false; body=%s", body.Enabled, w.Body.String())
+	}
+	if body.Reports == nil || len(body.Reports) != 0 {
+		t.Errorf("reports = %v, want empty list; body=%s", body.Reports, w.Body.String())
+	}
+	if body.DeployedCommits == nil || len(body.DeployedCommits) != 0 {
+		t.Errorf("deployed_commits = %v, want empty list", body.DeployedCommits)
 	}
 }
 
