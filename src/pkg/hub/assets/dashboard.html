@@ -4260,7 +4260,10 @@
       var title = bad.map(function(a) { return a.restartProblem; }).join('\n');
       var label = 'agent restarts: ' + first.name + ' ×' + restartStormCount(first) + '/24h';
       if (bad.length > 1) label = bad.length + ' restart storms';
-      var reset = roleAtLeast(h.role, 'owner')
+      /* The reset is stored in the hub's SaaS record, so only a hive the hub
+         provisioned can take it; a heartbeat-registered spoke on a
+         self-hosted hub would only get a 404 (#20454). */
+      var reset = roleAtLeast(h.role, 'owner') && h.hubProvisioned
         /* Inline text action, not a full hv-btn: a padded button nested inside
            the pill inflates it to twice the height of its sibling pills. */
         ? '<button type="button" class="reset-agent-restarts" title="Reset restart counters for ' + escAttr(first.name) + '" data-hive-id="' + escAttr(h.id) + '" data-agent-name="' + escAttr(first.name) + '">reset</button>'
