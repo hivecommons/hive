@@ -56,6 +56,16 @@ func newBotOptionalRedHarness(t *testing.T, verdict *ContributorLaneVerdict, pro
 			_, _ = w.Write([]byte(`{"message":"upstream failed"}`))
 			return true
 		}
+		// The 090 route reads the base's protection once the head is green.
+		if protected && r.URL.Path == "/repos/acme/widget/branches/main/protection" {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"required_status_checks":        map[string]any{"strict": false, "contexts": []string{"ShellCheck", "Python Unit Tests"}},
+				"required_pull_request_reviews": map[string]any{"required_approving_review_count": 0},
+				"allow_force_pushes":            map[string]any{"enabled": false},
+			})
+			return true
+		}
 		if protected && r.URL.Path == "/repos/acme/widget/branches/main/protection/required_status_checks" {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -274,18 +284,21 @@ func TestBotAuthorOptionalRedCommentNotEditedOnReRun(t *testing.T) {
 func TestBotAuthorOptionalRedLeavesOtherPRsAlone(t *testing.T) {
 	requiresHuman := &ContributorLaneVerdict{Configured: true, Verdict: "requires_human", DecisionQuestion: "Is the Ubuntu 26.04 bump wanted yet?"}
 	cases := []struct {
-		name      string
-		login     string
-		body      string
-		labels    []string
-		verdict   *ContributorLaneVerdict
-		unknown   bool
-		reason    string
-		setChecks func(*botOptionalRedHarness)
+		name    string
+		login   string
+		body    string
+		labels  []string
+		verdict *ContributorLaneVerdict
+		unknown bool
+		// approvalReleasesFence turns on the contributor-lane policy under
+		// which an owner's approval releases a workflow-path fence.
+		approvalReleasesFence bool
+		reason                string
+		setChecks             func(*botOptionalRedHarness)
 	}{
 		// A workflow-path fence a trusted merger's approval releases: after
 		// that approval the lane merges past a red optional check itself.
-		{name: "workflow-path fence an approval releases", login: "mergeraptor[bot]", reason: contributorLaneReasonWorkflowPath},
+		{name: "workflow-path fence an approval releases", login: "mergeraptor[bot]", reason: contributorLaneReasonWorkflowPath, approvalReleasesFence: true},
 		// A contributor agent posting as an App, with no origin marker: the
 		// review.bot_authors "*[bot]" pattern does not make it another bot.
 		{name: "a contributor agent's App with no marker", login: "contrib-agent[bot]"},
@@ -314,6 +327,11 @@ func TestBotAuthorOptionalRedLeavesOtherPRsAlone(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			h := newBotOptionalRedHarness(t, c.verdict, !c.unknown)
 			h.reason = c.reason
+			if c.approvalReleasesFence {
+				h.e.contributorLanePolicy = func() ContributorLanePolicy {
+					return ContributorLanePolicy{Enabled: true, OwnerApprovalReleasesWorkflowFence: true}
+				}
+			}
 			if c.setChecks != nil {
 				c.setChecks(h)
 			}
