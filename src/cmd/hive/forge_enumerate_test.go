@@ -92,6 +92,18 @@ func (f *fakeForgejo) handler(t *testing.T) http.HandlerFunc {
 			_, _ = w.Write([]byte(fakeForgejoIssuesJSON))
 		case "/api/v1/repos/acme/widgets/pulls":
 			_, _ = w.Write([]byte(fakeForgejoPullsJSON))
+		case "/api/v1/repos/acme/widgets/pulls/10":
+			_, _ = w.Write([]byte(`{"number": 10, "state": "open", "mergeable": true,
+				"head": {"ref": "fix-widget", "sha": "abc123"}, "base": {"ref": "main"}}`))
+		case "/api/v1/repos/acme/widgets/pulls/12":
+			_, _ = w.Write([]byte(`{"number": 12, "state": "open", "mergeable": false,
+				"head": {"ref": "held", "sha": "999"}, "base": {"ref": "main"}}`))
+		case "/api/v1/repos/acme/widgets/commits/abc123/status":
+			_, _ = w.Write([]byte(`{"state": "failure", "statuses": [
+				{"context": "ci/build", "status": "success"},
+				{"context": "ci/test", "status": "failure"}]}`))
+		case "/api/v1/repos/acme/widgets/commits/999/status":
+			_, _ = w.Write([]byte(`{"state": "success", "statuses": [{"context": "ci/build", "status": "success"}]}`))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte(`{"message":"not found"}`))
@@ -150,11 +162,20 @@ func TestEnumerateForgeActionableAgainstFakeForgejo(t *testing.T) {
 	}
 	pr := got.PRs.Items[0]
 	if pr.Number != 10 || pr.HeadSHA != "abc123" || pr.HeadRef != "fix-widget" || pr.BaseRef != "main" ||
-		pr.Author != "carol" || pr.Mergeable != github.MergeableUnknown || pr.CIStatus != "" {
+		pr.Author != "carol" {
 		t.Errorf("PR #10 mapped wrong: %+v", pr)
 	}
+	// CI and mergeability come from the per-PR reads (hivecommons/hive#20364).
+	if pr.Mergeable != github.MergeableYes || pr.CIStatus != "failure" ||
+		!reflect.DeepEqual(pr.FailingChecks, []string{"ci/test"}) || !pr.CIRealCheckRunsKnown || pr.CIRealCheckRuns != 2 {
+		t.Errorf("PR #10 CI/mergeability = mergeable %q ci %q failing %v runs %d (known %v), want yes/failure/[ci/test]/2",
+			pr.Mergeable, pr.CIStatus, pr.FailingChecks, pr.CIRealCheckRuns, pr.CIRealCheckRunsKnown)
+	}
 	if len(got.PRs.Held) != 1 || got.PRs.Held[0].Number != 12 {
-		t.Errorf("held PRs = %+v, want #12", got.PRs.Held)
+		t.Fatalf("held PRs = %+v, want #12", got.PRs.Held)
+	}
+	if h := got.PRs.Held[0]; h.CIStatus != "success" || h.Mergeable != github.MergeableNo || h.MergeableState != "dirty" {
+		t.Errorf("held PR #12 CI/mergeability = ci %q mergeable %q state %q, want success/no/dirty", h.CIStatus, h.Mergeable, h.MergeableState)
 	}
 
 	if got.Hold.Total != 2 || got.Hold.Issues != 1 || got.Hold.PRs != 1 {
@@ -328,5 +349,63 @@ func TestForgeListerForRepoRefusesGitHubAndForeignHost(t *testing.T) {
 		if f, ok := l.(forge.Forge); !ok || string(f.Kind()) != kind {
 			t.Errorf("%s: lister = %T, want the %s adapter", kind, l, kind)
 		}
+	}
+}
+
+// fillForgePRState maps Forgejo's reads onto the classifier's fields and
+// leaves a PR unknown whenever it cannot vouch for what it read
+// (hivecommons/hive#20364).
+func TestFillForgePRState(t *testing.T) {
+	newPR := func() github.PullRequest { return github.PullRequest{Repo: "widgets", Number: 50, HeadSHA: "abc"} }
+	cases := []struct {
+		name          string
+		api           fakeReadAPI
+		wantErr       bool
+		wantCI        string
+		wantFailing   []string
+		wantMergeable github.Mergeable
+	}{
+		{name: "green and mergeable",
+			api:    fakeReadAPI{pull: forge.PullView{HeadSHA: "abc", Mergeable: true}, state: "success", statuses: []forge.CommitStatus{{Context: "ci", State: "success"}}},
+			wantCI: "success", wantMergeable: github.MergeableYes},
+		{name: "error status is red",
+			api:    fakeReadAPI{pull: forge.PullView{HeadSHA: "abc", Mergeable: true}, state: "error", statuses: []forge.CommitStatus{{Context: "ci", State: "error"}}},
+			wantCI: "failure", wantFailing: []string{"ci"}, wantMergeable: github.MergeableYes},
+		{name: "no statuses is pending, not green",
+			api:    fakeReadAPI{pull: forge.PullView{HeadSHA: "abc", Mergeable: true}, state: "success"},
+			wantCI: "pending", wantMergeable: github.MergeableYes},
+		{name: "warning is not green",
+			api:    fakeReadAPI{pull: forge.PullView{HeadSHA: "abc", Mergeable: true}, state: "warning", statuses: []forge.CommitStatus{{Context: "ci", State: "warning"}}},
+			wantCI: "pending", wantMergeable: github.MergeableYes},
+		{name: "not mergeable is a conflict",
+			api:    fakeReadAPI{pull: forge.PullView{HeadSHA: "abc"}, state: "pending", statuses: []forge.CommitStatus{{Context: "ci", State: "pending"}}},
+			wantCI: "pending", wantMergeable: github.MergeableNo},
+		{name: "head moved", api: fakeReadAPI{pull: forge.PullView{HeadSHA: "def", Mergeable: true}, state: "success"}, wantErr: true},
+		{name: "read fails", api: fakeReadAPI{err: errors.New("boom")}, wantErr: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pr := newPR()
+			err := fillForgePRState(context.Background(), &tc.api, &pr)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatal("want an error")
+				}
+				if pr.CIStatus != "" || pr.Mergeable != github.MergeableUnknown || pr.CIRealCheckRunsKnown {
+					t.Errorf("PR changed on a failed read: %+v", pr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("fill: %v", err)
+			}
+			if pr.CIStatus != tc.wantCI || !reflect.DeepEqual(pr.FailingChecks, tc.wantFailing) || pr.Mergeable != tc.wantMergeable || !pr.CIRealCheckRunsKnown {
+				t.Errorf("got ci %q failing %v mergeable %q known %v, want %q %v %q", pr.CIStatus, pr.FailingChecks, pr.Mergeable, pr.CIRealCheckRunsKnown,
+					tc.wantCI, tc.wantFailing, tc.wantMergeable)
+			}
+			if tc.wantMergeable == github.MergeableNo && pr.MergeableState != "dirty" {
+				t.Errorf("MergeableState = %q, want dirty so the classifier routes it to the conflict bucket", pr.MergeableState)
+			}
+		})
 	}
 }
