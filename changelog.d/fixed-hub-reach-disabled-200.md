@@ -1,1 +1,0 @@
-- The hub answers `GET /api/reach` with 200 and `{"enabled": false}` when no `HIVE_GITHUB_TOKEN` is set, instead of an expected 503, so the dashboard no longer logs a console error on every load. Real failures still answer 4xx/5xx. ([#20462](https://github.com/hivecommons/hive/issues/20462))
