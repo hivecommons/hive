@@ -168,7 +168,7 @@
     // the reason a level failed.
     function acmmUnscoredChip(c) {
       if (!c.unscored) return '';
-      return '<span style="font-size:var(--fs-2xs);padding:1px 6px;border-radius:9px;border:1px solid var(--border);color:var(--muted);white-space:nowrap"' +
+      return '<span class="badge-status"' +
         ' title="Recommended practice, listed for reference. It does not count toward any level.">practice, not scored</span>';
     }
 
