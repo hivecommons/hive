@@ -180,6 +180,24 @@ type DispatchOptions struct {
 	// FixerAvailable optionally filters repair candidates by runtime liveness.
 	// Nil preserves the existing capability-only selection.
 	FixerAvailable func(string) bool
+	// FixerPushesWorkflows reports whether agent may push .github/workflows/**
+	// to repo (owner/repo): its scoped token asks for the Workflows
+	// permission (config.AgentPushesWorkflows) and it serves repo
+	// (config.AgentServesRepo). A fix for a PR that edits a workflow file goes
+	// to the first candidate that can: GitHub refuses that push from any other
+	// token, so the fix is done and then lost. Nil keeps the candidate order
+	// as it is.
+	FixerPushesWorkflows func(agent, repo string) bool
+	// PRChangedFiles lists a PR's changed paths (known false when they could
+	// not be read). The planner calls it only while planning a fix kick whose
+	// first candidate cannot push workflow files and some other candidate
+	// can, and only when pr.ChangedFilesKnown is false.
+	PRChangedFiles func(pr PullRequest) (paths []string, known bool)
+	// WorkflowsLanes lists the lanes serving repo (owner/repo) whose token can
+	// push workflow files, in order (config.WorkflowsCapableLanes). They are
+	// the last fixer candidates for a PR that edits one, each held to the same
+	// checks as the rest.
+	WorkflowsLanes func(repo string) []string
 	ProjectOrg     string
 	AIAuthor       string
 	// AppLogin is this hive's GitHub App bot login ("<slug>[bot]", "" when
@@ -569,6 +587,12 @@ type DispatchKick struct {
 	// Priority is why the PR was placed where it was in this cycle's
 	// dispatch order (ReviewPriority*), for the dispatch log.
 	Priority string
+	// WorkflowsRouted marks a fix kick moved to a candidate that can push
+	// .github/workflows/** because the PR edits a workflow file and the
+	// agent the candidate order picked cannot. WorkflowsRoutedFrom is that
+	// agent, empty when no candidate in the usual order was available.
+	WorkflowsRouted     bool
+	WorkflowsRoutedFrom string
 }
 
 // SkippedReviewModel is a perspective kick the planner withheld because the
@@ -1846,7 +1870,9 @@ func (p *DispatchPlan) dispatchFix(pr PullRequest, agg Aggregate, opts DispatchO
 		p.addHuman(pr, FixAttemptsExhaustedHumanDecisionReason, now)
 		return
 	}
-	agent := selectFixerAgent(pr, opts)
+	// One read of the PR's files at most, shared by both selections below.
+	touchesWorkflows := workflowFilesCheck(pr, opts)
+	agent, from, routed := planFixer(pr, opts, touchesWorkflows)
 	if agent == "" {
 		p.recordFixExclusion(pr, FixDispatchExcludedNoEnabledFixer, attempts)
 		// Temporary runtime backpressure must remain retryable rather than
@@ -1854,14 +1880,14 @@ func (p *DispatchPlan) dispatchFix(pr PullRequest, agg Aggregate, opts DispatchO
 		// when no candidate is capable even without the liveness filter.
 		capabilityOnly := opts
 		capabilityOnly.FixerAvailable = nil
-		if selectFixerAgent(pr, capabilityOnly) == "" {
+		if capable, _, _ := planFixer(pr, capabilityOnly, touchesWorkflows); capable == "" {
 			p.addHuman(pr, "no enabled kick-capable fixer agent is available", now)
 		}
 		return
 	}
 	attempts++
 	msg := BuildFixPrompt(pr, agg, attempts, escalation.MaxReEngagements)
-	p.FixKicks = append(p.FixKicks, DispatchKick{Agent: agent, Message: msg, PRRef: fmt.Sprintf("%s#%d", pr.Repo, pr.Number), Kind: "fix", Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA})
+	p.FixKicks = append(p.FixKicks, DispatchKick{Agent: agent, Message: msg, PRRef: fmt.Sprintf("%s#%d", pr.Repo, pr.Number), Kind: "fix", Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, WorkflowsRouted: routed, WorkflowsRoutedFrom: from})
 	fix := PendingFix{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, Agent: agent, Attempts: attempts, Dispatched: now}
 	if req := pr.HumanChangeRequest; req != nil && SameHeadSHA(req.HeadSHA, pr.HeadSHA) {
 		fix.RequestSource, fix.RequestID = req.Source, req.SourceID
@@ -1957,17 +1983,32 @@ func hasLabelFold(labels []string, want string) bool {
 	return false
 }
 
-func selectFixerAgent(pr PullRequest, opts DispatchOptions) string {
+// fixerCandidates is the fix kick's candidate order: review.fixer_agent, the
+// PR's lane, the default fixer, then review.fixer_fallback_agents.
+func fixerCandidates(pr PullRequest, opts DispatchOptions) []string {
 	candidates := []string{strings.TrimSpace(opts.FixerAgent), strings.TrimSpace(pr.Lane), DefaultFixerAgent}
-	candidates = append(candidates, opts.FixerFallbackAgents...)
-	for _, candidate := range candidates {
-		if candidate == "" || (opts.FixerAvailable != nil && !opts.FixerAvailable(candidate)) {
-			continue
+	return append(candidates, opts.FixerFallbackAgents...)
+}
+
+// fixerUsable reports whether candidate may take a fix kick: enabled,
+// unpaused, kick-driven and not on demand, and available when
+// FixerAvailable is set.
+func fixerUsable(candidate string, opts DispatchOptions) bool {
+	if candidate == "" || (opts.FixerAvailable != nil && !opts.FixerAvailable(candidate)) {
+		return false
+	}
+	for _, a := range opts.Agents {
+		if a.Name == candidate && a.Enabled && !a.Paused && !a.OnDemand && a.UsesKick {
+			return true
 		}
-		for _, a := range opts.Agents {
-			if a.Name == candidate && a.Enabled && !a.Paused && !a.OnDemand && a.UsesKick {
-				return candidate
-			}
+	}
+	return false
+}
+
+func selectFixerAgent(pr PullRequest, opts DispatchOptions) string {
+	for _, candidate := range fixerCandidates(pr, opts) {
+		if fixerUsable(candidate, opts) {
+			return candidate
 		}
 	}
 	return ""

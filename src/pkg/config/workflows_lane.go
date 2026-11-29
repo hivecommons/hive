@@ -60,8 +60,19 @@ func (c *Config) AgentPushesWorkflows(agent string) bool {
 // (AgentServesRepo), so it is never chosen there. An empty repo ignores
 // scope (the fleet has such a lane somewhere). Empty when no lane can.
 func (c *Config) WorkflowsCapableLane(repo string) string {
+	if lanes := c.WorkflowsCapableLanes(repo); len(lanes) > 0 {
+		return lanes[0]
+	}
+	return ""
+}
+
+// WorkflowsCapableLanes is every lane WorkflowsCapableLane considers for
+// repo, in the same order (by name), so a caller that finds the first one
+// unusable right now (paused, on demand, not kick-driven) can try the next.
+// It does not check those states itself. Empty when no lane can.
+func (c *Config) WorkflowsCapableLanes(repo string) []string {
 	if c == nil {
-		return ""
+		return nil
 	}
 	names := make([]string, 0, len(c.Agents))
 	for name, ac := range c.Agents {
@@ -71,12 +82,13 @@ func (c *Config) WorkflowsCapableLane(repo string) string {
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	lanes := names[:0]
 	for _, name := range names {
 		if modePushesWorkflows(c.AgentEffectiveMode(name)) {
-			return name
+			lanes = append(lanes, name)
 		}
 	}
-	return ""
+	return lanes
 }
 
 // WorkflowsLaneFor names the lane a workflow-file change in repo goes to

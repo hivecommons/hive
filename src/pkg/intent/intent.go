@@ -98,10 +98,12 @@ type Config struct {
 
 // ChangedFile is the PR file evidence used for tier classification.
 type ChangedFile struct {
-	Filename  string
-	Status    string
-	Additions int
-	Deletions int
+	Filename string
+	// PreviousFilename is a renamed file's old path (empty otherwise).
+	PreviousFilename string
+	Status           string
+	Additions        int
+	Deletions        int
 	// Patch is the unified diff from the files API; empty means unavailable.
 	Patch string
 }
