@@ -83,11 +83,12 @@ func ListPRChangedFiles(ctx context.Context, client *gh.Client, owner, repo stri
 		}
 		for _, f := range page {
 			files = append(files, intent.ChangedFile{
-				Filename:  f.GetFilename(),
-				Status:    f.GetStatus(),
-				Additions: f.GetAdditions(),
-				Deletions: f.GetDeletions(),
-				Patch:     f.GetPatch(),
+				Filename:         f.GetFilename(),
+				PreviousFilename: f.GetPreviousFilename(),
+				Status:           f.GetStatus(),
+				Additions:        f.GetAdditions(),
+				Deletions:        f.GetDeletions(),
+				Patch:            f.GetPatch(),
 			})
 		}
 		if resp == nil || resp.NextPage == 0 {
