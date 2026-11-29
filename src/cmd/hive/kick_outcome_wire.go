@@ -160,7 +160,10 @@ func (a kickOutcomeSource) Latest() any {
 // too: handleCanaryLeak files them under the leaking agent's actor, but the
 // hive wrote them. A bead carrying the staleness sweep's stale_unverified mark
 // was last written by that sweep (an agent re-report clears the mark), so its
-// UpdatedAt is not counted as an agent update.
+// UpdatedAt is not counted as an agent update. Likewise an advisory bead the
+// heal sweeps auto-closed (app-auth, repo-access, PR-linked on merge) was
+// closed and last written by the hive, so neither its ClosedAt nor its
+// UpdatedAt is counted; its CreatedAt still is.
 func (a kickOutcomeSource) records(agent string, n int) []kickoutcome.Record {
 	records := a.s.Records(agent, n)
 	if a.beadStores == nil {
@@ -176,6 +179,7 @@ func (a kickOutcomeSource) records(agent string, n int) []kickoutcome.Record {
 			return
 		}
 		sweptStale := b.Meta(advisory.StaleUnverifiedMetadataKey) != ""
+		hiveClosed := advisory.IsHiveAutoClosed(b)
 		for i := range records {
 			r := &records[i]
 			end := now
@@ -192,8 +196,8 @@ func (a kickOutcomeSource) records(agent string, n int) []kickoutcome.Record {
 					(i == 0 || t.Before(records[i-1].StartedAt))
 			}
 			created := inWindow(b.CreatedAt.Time)
-			closed := b.ClosedAt != nil && inWindow(b.ClosedAt.Time)
-			updated := !created && !closed && !sweptStale && inWindow(b.UpdatedAt.Time)
+			closed := !hiveClosed && b.ClosedAt != nil && inWindow(b.ClosedAt.Time)
+			updated := !created && !closed && !sweptStale && !hiveClosed && inWindow(b.UpdatedAt.Time)
 			if !created && !closed && !updated {
 				continue
 			}

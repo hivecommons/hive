@@ -211,6 +211,33 @@ func TestKickOutcomeSourceSkipsStaleSweepUpdate(t *testing.T) {
 	}
 }
 
+// The PR-linked heal sweep closes an agent's advisory bead on merge, keeping
+// the agent as actor; that hive close is not the agent's bead work.
+func TestKickOutcomeSourceSkipsHiveAutoClose(t *testing.T) {
+	store, err := beads.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Create("SQL injection in login handler", beads.TypeAdvisory, beads.PriorityLow, "scanner", ""); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := kickoutcome.Open("", nil)
+	start := time.Now().Add(time.Millisecond)
+	time.Sleep(2 * time.Millisecond)
+	s.Delivered("scanner", start)
+	if closed := advisory.ClosePRLinkedAdvisoryBeads(map[string]*beads.Store{"scanner": store}, "Fix SQL injection in login handler"); len(closed) != 1 {
+		t.Fatalf("heal did not close the bead: %v", closed)
+	}
+	s.TurnEnded("scanner", "stand-down", "nothing to do", start, time.Now())
+	source := kickOutcomeSource{s: s, beadStores: func() map[string]*beads.Store {
+		return map[string]*beads.Store{"scanner": store}
+	}}
+	latest, details := source.Recent("scanner", 10)
+	if view := latest.(kickoutcome.View); view.Kind != kickoutcome.KindStoodDown {
+		t.Fatalf("hive auto-close counted as bead activity: %+v %+v", view, details)
+	}
+}
+
 // A latest kick that never ended stops absorbing bead writes once it is past
 // RunningCeiling, the point where Derive no longer calls it running.
 func TestKickOutcomeSourceCapsOpenKickWindow(t *testing.T) {
