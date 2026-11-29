@@ -371,7 +371,7 @@ func TestGitSourceFreshnessOneHistoryPassPerHead(t *testing.T) {
 		t.Fatalf("initial index ran %d history commands for %d files, want 1", got, len(files))
 	}
 	assertFreshness(t, store, "a", "2020-01-02T03:04:05Z")
-	assertFreshness(t, store, "e", "2024-01-02T03:04:05Z")
+	assertFreshness(t, store, "docs/e", "2024-01-02T03:04:05Z")
 
 	store.Reindex()
 	if got := freshnessLogCalls(t, log); got != 1 {
