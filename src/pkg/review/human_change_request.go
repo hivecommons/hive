@@ -100,9 +100,10 @@ type HumanChangeRequest struct {
 // `/hive decision`, a dashboard Approve or a hand-applied stage label. The
 // carrier never moves a GitHub review. A trusted maintainer's
 // CHANGES_REQUESTED review is carried separately, by the automerge lanes'
-// change-request read, over the App's own base merge only and once per
-// review (automerge carriedTrustedHumanChangesRequested); that record names
-// the reviewed head in CarriedFromHead.
+// change-request read, over the hive's own base merge only (the App's
+// update-branch merge or an agent's merge of the base) and once per review
+// (automerge carriedTrustedHumanChangesRequested); that record names the
+// reviewed head in CarriedFromHead.
 func (r HumanChangeRequest) CarriesOverBaseRefresh() bool {
 	return r.Source != HumanChangeRequestSourceReview && strings.TrimSpace(r.Actor) != ""
 }
