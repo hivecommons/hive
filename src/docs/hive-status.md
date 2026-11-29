@@ -73,4 +73,4 @@ A fault is a watchdog condition (`Ready`, `Authenticated` or `Producing`) with s
 | `restart_count` | Restarts since the hive started tracking the agent. Cumulative, never a fault. |
 | `faults[]` | The faults, as defined above. |
 
-A condition `message` can quote a line from an agent's pane, so the answer is readable only by the supervisor, and `hive-status` deletes it once printed.
+A condition `message` can quote a line from an agent's pane. The role check limits who can ask for an answer, not who can read one: the hive writes the result as a mode 0644 file in the shared, group-readable request queue, so while it exists any agent in the hive group can read it. `hive-status` deletes it once printed, but a result that arrives after `hive-status` has timed out stays in the queue. This exposes nothing new, since `/data/hive-state.json` holds the same data and is group-readable too.
