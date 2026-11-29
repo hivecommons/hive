@@ -19,9 +19,11 @@ type nativeQueueFake struct {
 	state               hgithub.NativeMergeQueueState
 	readErr, enqueueErr error
 	methodErr           error
-	enqueues, dequeues  int
-	methodReads         int
-	expectedHead        string
+	// method is the queue's merge method; "" reads as SQUASH.
+	method             string
+	enqueues, dequeues int
+	methodReads        int
+	expectedHead       string
 }
 
 func (f *nativeQueueFake) NativeMergeQueueAvailable() bool { return true }
@@ -272,6 +274,9 @@ func (f *nativeQueueFake) NativeMergeQueueMethod(context.Context, string, string
 	if f.methodErr != nil {
 		return "", f.methodErr
 	}
+	if f.method != "" {
+		return f.method, nil
+	}
 	return "SQUASH", nil
 }
 
@@ -292,12 +297,15 @@ func TestNativeQueueMethodReadFailureIsReadReason(t *testing.T) {
 	}
 }
 
+// The queue's refusal is a definite answer, so it comes back without an
+// error from the first pass on: an errored observation reads as a lane that
+// tripped (a weak 080), not as the 085 park the refusal is.
 func TestNativeQueuePreservesMixedAuthorshipGate(t *testing.T) {
 	c, f, pr, claim := nativeQueueEngine()
 	claim.Inputs["method_reason"] = mergeMethodReasonMixedAuthorship
 	reason, err := c.tryNativeQueue(context.Background(), pr, claim)
-	if reason != "native-merge-queue-method" || err == nil || f.enqueues != 0 {
-		t.Fatalf("reason=%q error=%v enqueues=%d", reason, err, f.enqueues)
+	if reason != "native-merge-queue-method" || err != nil || f.enqueues != 0 {
+		t.Fatalf("reason=%q error=%v enqueues=%d, want the refusal with no error and no enqueue", reason, err, f.enqueues)
 	}
 }
 
@@ -311,7 +319,7 @@ func TestNativeQueueMethodRefusalIsRemembered(t *testing.T) {
 	c.now = func() time.Time { return now }
 	claim.Inputs["method_reason"] = mergeMethodReasonMixedAuthorship
 	sweep := func() (string, error) { return c.tryNativeQueue(context.Background(), pr, claim) }
-	if reason, err := sweep(); reason != "native-merge-queue-method" || err == nil {
+	if reason, err := sweep(); reason != "native-merge-queue-method" || err != nil {
 		t.Fatalf("first sweep: reason=%q error=%v", reason, err)
 	}
 	if reason, err := sweep(); reason != "native-merge-queue-method" || err != nil {

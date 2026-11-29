@@ -123,10 +123,12 @@ func isPermanentMergeRefusal(reason string) bool {
 // reads at that step), and reaches that step only after its CI gate passed
 // on the head in the same pass. So whenever one of them is the lane's
 // reason, the lane merges past whatever check is still red on the head
-// (stagelabels.Evidence.MergeRefused). The first native-merge-queue-method
-// of a head comes back with an error, so that pass's observation is an
-// errored one and is not routed under this reason; the remembered refusal
-// on the next pass is.
+// (stagelabels.Evidence.MergeRefused). native-merge-queue-method comes back
+// without an error on every pass: the first refusal of a head, each recheck
+// that finds the same method again, and a pass whose queue read failed
+// while the refusal of that head is remembered. An errored observation is
+// read as a lane that tripped and derives a weak 080 over the 085, which
+// flipped such a PR 085, 080, 085 on every recheck.
 func mergeRefusalAsksPerson(reason string) bool {
 	switch reason {
 	case autoMergeReasonMergeRefusedReview, autoMergeReasonMergeRefusedMethod, autoMergeReasonUnresolvedReviewThreads,
@@ -203,6 +205,8 @@ func mergeRefusalPrunable(key string, r mergeRefusal, now time.Time) bool {
 	idle := mergeRefusalRecheck
 	if r.behind || r.repeated || strings.HasPrefix(key, nativeQueueRetryKeyPrefix) || strings.HasPrefix(key, nativeQueueEnqueueKeyPrefix) {
 		idle = sweepMemoryIdle
+	} else if strings.HasPrefix(key, nativeQueueOutcomeKeyPrefix) {
+		idle = nativeQueueAnswerFresh
 	}
 	return now.Sub(r.at) >= idle
 }
@@ -404,6 +408,12 @@ func nativeQueueMethodRefusalKey(claim effects.Claim) string {
 // refused by a queue whose merge method cannot keep mixed authorship, so the
 // sweep does not re-read the queue's method every pass. Like a remembered
 // merge-method 405 it re-arms after mergeRefusalRecheck, and on a new head.
+//
+// A new head drops the mark. A mark that only re-armed on time is kept
+// until the recheck reads the method again: the recheck replaces it
+// (noteNativeQueueMethodRefusal) or drops it (forgetNativeQueueMethodRefusal),
+// and a recheck whose read fails keeps a fresh refusal standing
+// (nativeQueueMethodRefusalAge).
 func (c *Engine) knownNativeQueueMethodRefusal(claim effects.Claim, head string) bool {
 	if c == nil {
 		return false
@@ -417,11 +427,45 @@ func (c *Engine) knownNativeQueueMethodRefusal(claim effects.Claim, head string)
 	if !ok {
 		return false
 	}
-	if now.Sub(r.at) >= mergeRefusalRecheck || !strings.EqualFold(r.head, strings.TrimSpace(head)) {
+	if !strings.EqualFold(r.head, strings.TrimSpace(head)) {
 		delete(m.mergeRefusals, key)
 		return false
 	}
-	return true
+	return now.Sub(r.at) < mergeRefusalRecheck
+}
+
+// nativeQueueMethodRefusalAge returns how long ago the queue-method refusal
+// of head was last read, and whether one is held for this exact head at
+// all, however old. It reads only. The lane uses it on the recheck: a held
+// mark says the read is a recheck, and a recheck whose method read fails
+// keeps a refusal younger than nativeQueueAnswerFresh standing, so a failed
+// read neither lifts the 085 park nor keeps it for hours on a stale answer.
+func (c *Engine) nativeQueueMethodRefusalAge(claim effects.Claim, head string) (time.Duration, bool) {
+	head = strings.TrimSpace(head)
+	if c == nil || head == "" {
+		return 0, false
+	}
+	now := c.clock()
+	m := c.memory()
+	m.mergeRefusalsMu.Lock()
+	defer m.mergeRefusalsMu.Unlock()
+	r, ok := m.mergeRefusals[nativeQueueMethodRefusalKey(claim)]
+	if !ok || !strings.EqualFold(r.head, head) {
+		return 0, false
+	}
+	return now.Sub(r.at), true
+}
+
+// forgetNativeQueueMethodRefusal drops the queue-method refusal of this PR:
+// the recheck read a method that keeps mixed authorship.
+func (c *Engine) forgetNativeQueueMethodRefusal(claim effects.Claim) {
+	if c == nil {
+		return
+	}
+	m := c.memory()
+	m.mergeRefusalsMu.Lock()
+	defer m.mergeRefusalsMu.Unlock()
+	delete(m.mergeRefusals, nativeQueueMethodRefusalKey(claim))
 }
 
 // noteNativeQueueMethodRefusal remembers a queue-method refusal for
