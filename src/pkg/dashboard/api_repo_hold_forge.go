@@ -43,7 +43,7 @@ func (s *Server) handleForgeRepoItemHold(w http.ResponseWriter, r *http.Request,
 	}
 	var removed []string
 	if body.Held {
-		if err := f.AddLabels(ctx, repo, number, []string{canonical}); err != nil {
+		if err := f.AddLabels(ctx, repo, number, []string{canonical}); err != nil { // writeback:solicited verified owner placed a hold on this item
 			fail("add hold label", err)
 			return
 		}
@@ -56,7 +56,7 @@ func (s *Server) handleForgeRepoItemHold(w http.ResponseWriter, r *http.Request,
 		}
 		removed = holdCausingLabels(labels, canonical)
 		for _, label := range removed {
-			if err := f.RemoveLabel(ctx, repo, number, label); err != nil {
+			if err := f.RemoveLabel(ctx, repo, number, label); err != nil { // writeback:solicited verified owner released the hold on this item
 				fail("remove hold label", err)
 				return
 			}
