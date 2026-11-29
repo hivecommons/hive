@@ -298,6 +298,55 @@ func TestDecideIssueCardMergedClaimIsNotAnOpenPR(t *testing.T) {
 	}
 }
 
+// TestCardCoveredByPRBandLabelFitsAMergedClaim: since merged_pr_claim rows
+// share the covered-by-pr band with open-PR claims (hivecommons/hive#20333),
+// the band's label must not say the PR is open. A merged-claim issue is
+// counted under "Covered by a PR" in the issue donut and in the Waiting on
+// someone else tile, and no label or rule of that band says "open".
+func TestCardCoveredByPRBandLabelFitsAMergedClaim(t *testing.T) {
+	row := cardIssueRow{repoFull: cardTestRepo, issue: cardIssue(1)}
+	band := decideIssueCard(row, cardTestInputs(cardTestStash(1, AdmissionWithheldItem{
+		Reason:   contributorAdmissionReasonMergedPRClaim,
+		ClaimURL: "https://github.com/octo/demo/pull/77",
+	})))
+	if band.Key != cardBandCoveredByPR {
+		t.Fatalf("merged-claim issue band = %q, want %q", band.Key, cardBandCoveredByPR)
+	}
+	tally := newCardTally()
+	tally.add(ownershipKindIssue, band, nil)
+	card := buildOverviewCard(tally, FrontendOverviewTotals{}, nil)
+	const want = "Covered by a PR"
+	found := false
+	for _, spec := range card.Issues {
+		if spec.Key != cardBandCoveredByPR {
+			continue
+		}
+		found = true
+		if spec.Label != want || spec.Count != 1 {
+			t.Errorf("issue donut band %q = label %q count %d, want %q count 1", spec.Key, spec.Label, spec.Count, want)
+		}
+		if regexp.MustCompile(`(?i)\bopen\b`).MatchString(spec.Label + " " + spec.Rule) {
+			t.Errorf("issue donut band %q label %q rule %q says open; a merged claim counts here", spec.Key, spec.Label, spec.Rule)
+		}
+	}
+	if !found {
+		t.Fatalf("issue donut has no %q band", cardBandCoveredByPR)
+	}
+	found = false
+	for _, r := range card.tile(cardGroupWaiting).Breakdown {
+		if r.Key != cardBandCoveredByPR {
+			continue
+		}
+		found = true
+		if r.Label != want || r.Issues != 1 {
+			t.Errorf("waiting tile row %q = label %q issues %d, want %q issues 1", r.Key, r.Label, r.Issues, want)
+		}
+	}
+	if !found {
+		t.Fatalf("waiting tile has no %q row", cardBandCoveredByPR)
+	}
+}
+
 func TestDecideIssueCardSkippedLabels(t *testing.T) {
 	for _, tc := range []struct {
 		label, want string

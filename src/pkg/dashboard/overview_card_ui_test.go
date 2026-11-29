@@ -44,7 +44,7 @@ function cardFixture() {
       cardSpec('inspect', 'Inspect a sentinel flag', 'your-turn', 1, { hide_zero: true }), cardSpec('decide', 'Decide', 'your-turn', 0), cardSpec('review', 'Review', 'your-turn', 0),
       cardSpec('triage', 'Triage', 'your-turn', 1, { hide_zero: true }), cardSpec('admit', 'Admit', 'your-turn', 0, { hide_zero: true }), cardSpec('your-turn-other', 'Other reason', 'your-turn', 0, { hide_zero: true }),
       cardSpec('to-close', 'Yours to close', 'your-turn', 1), cardSpec('unexplained', 'No rule matched (hive bug)', 'your-turn', 0, { keep: true }),
-      cardSpec('covered-by-pr', 'Covered by an open PR', 'waiting-elsewhere', 1), cardSpec('waiting-on-item', 'Waiting on another item', 'waiting-elsewhere', 0, { rule: waitRule }),
+      cardSpec('covered-by-pr', 'Covered by a PR', 'waiting-elsewhere', 1), cardSpec('waiting-on-item', 'Waiting on another item', 'waiting-elsewhere', 0, { rule: waitRule }),
       cardSpec('human-hold', 'Human placed on hold', 'waiting-elsewhere', 1), cardSpec('reporter-confirm', 'Reporter to confirm the fix', 'waiting-elsewhere', 0),
       cardSpec('queued', 'Queued for agents', 'actionable-now', 0, { keep: true }), cardSpec('working', 'Agents are working it', 'actionable-now', 1),
       cardSpec('held', 'Held', 'held', 0, { hide_zero: true }), cardSpec('not-work', 'Not work', 'outside', 1),
@@ -72,7 +72,7 @@ function cardFixture() {
         cardBrow('inspect', 'Inspect a sentinel flag', 1, 1), cardBrow('decide', 'Decide', 0, 0), cardBrow('approve', 'Approve', 0, 0), cardBrow('merge-by-hand', 'Merge by hand', 0, 0),
         cardBrow('review', 'Review', 0, 0), cardBrow('triage', 'Triage', 1, 0), cardBrow('admit', 'Admit', 0, 0), cardBrow('your-turn-other', 'Other reason', 0, 0),
         cardBrow('to-close', 'Yours to close', 1, 0), cardBrow('unexplained', 'No rule matched (hive bug)', 0, 0, { keep: true })] },
-      { key: 'waiting-elsewhere', term: 'waiting_elsewhere', label: 'Waiting on someone else', rule: 'Someone other than you has the next move. Nothing to do until they act.', count: 3, issues: 2, prs: 1, breakdown: [cardBrow('covered-by-pr', 'Covered by an open PR', 1, 0), cardBrow('waiting-on-item', 'Waiting on another item', 0, 0), cardBrow('human-hold', 'Human placed on hold', 1, 1), cardBrow('reporter-confirm', 'Reporter to confirm the fix', 0, 0)] },
+      { key: 'waiting-elsewhere', term: 'waiting_elsewhere', label: 'Waiting on someone else', rule: 'Someone other than you has the next move. Nothing to do until they act.', count: 3, issues: 2, prs: 1, breakdown: [cardBrow('covered-by-pr', 'Covered by a PR', 1, 0), cardBrow('waiting-on-item', 'Waiting on another item', 0, 0), cardBrow('human-hold', 'Human placed on hold', 1, 1), cardBrow('reporter-confirm', 'Reporter to confirm the fix', 0, 0)] },
       { key: 'held', term: 'held', label: 'Held', rule: 'Paused by a hold no earlier rule explains.', count: 0, issues: 0, prs: 0, breakdown: [cardBrow('held', 'Held', 0, 0)] },
       { key: 'blocked', term: 'blocked', label: 'Blocked', rule: 'Someone else must push a fix: the author or a dependency bot.', count: 2, issues: 0, prs: 2, breakdown: [cardBrow('author-update', 'Author to update the PR', 0, 1), cardBrow('bot-rebase', 'Dependency bot to rebase', 0, 1)] },
       { key: 'actionable-now', term: 'actionable', label: 'Hive has it', rule: 'The hive moves these on its own. Nothing for you to do.', count: 2, issues: 1, prs: 1, breakdown: [cardBrow('queued', 'Queued for agents', 0, 0, { keep: true }), cardBrow('working', 'Agents are working it', 1, 0), cardBrow('will-merge', 'Will merge on its own', 0, 1)] },
@@ -154,13 +154,13 @@ assert.ok(issueSlices.every(s => s.card), 'the card bands replace the chart slic
 assert.deepEqual(issueSlices.map(s => [s.key, s.count]), [['inspect', 1], ['decide', 0], ['review', 0], ['triage', 1], ['admit', 0], ['your-turn-other', 0], ['to-close', 1], ['unexplained', 0], ['covered-by-pr', 1], ['waiting-on-item', 0], ['human-hold', 1], ['reporter-confirm', 0], ['queued', 0], ['working', 1], ['held', 0], ['not-work', 1]]);
 const issueHTML = overviewLegendHTML(issueSlices, 'issues', { exportFormat: 'csv' });
 const issues = legendRows(issueHTML);
-assert.deepEqual(issues.map(r => r.label), ['Inspect a sentinel flag', 'Decide', 'Review', 'Triage', 'Yours to close', 'Needs a person', 'No rule matched (hive bug)', 'Waiting on someone else', 'Covered by an open PR', 'Waiting on another item', 'Human placed on hold', 'Reporter to confirm the fix', 'Hive has it', 'Queued for agents', 'Agents are working it', 'Not work', 'Status']);
+assert.deepEqual(issues.map(r => r.label), ['Inspect a sentinel flag', 'Decide', 'Review', 'Triage', 'Yours to close', 'Needs a person', 'No rule matched (hive bug)', 'Waiting on someone else', 'Covered by a PR', 'Waiting on another item', 'Human placed on hold', 'Reporter to confirm the fix', 'Hive has it', 'Queued for agents', 'Agents are working it', 'Not work', 'Status']);
 const row = label => issues.find(r => r.label === label);
 // headed groups: a bold subtotal row and indented parts
 assert.ok(row('Waiting on someone else').cls.includes('overview-chart-legend-group'));
 assert.match(row('Waiting on someone else').count, /^2 · /);
 assert.equal(row('Waiting on someone else').key, 'waiting-elsewhere');
-for (const label of ['Covered by an open PR', 'Waiting on another item', 'Human placed on hold', 'Reporter to confirm the fix', 'Queued for agents', 'Agents are working it']) assert.ok(row(label).cls.includes('overview-chart-legend-part'), label + ' is indented');
+for (const label of ['Covered by a PR', 'Waiting on another item', 'Human placed on hold', 'Reporter to confirm the fix', 'Queued for agents', 'Agents are working it']) assert.ok(row(label).cls.includes('overview-chart-legend-part'), label + ' is indented');
 // Your turn is the Needs a person section: its what-to-do rows and Yours to
 // close are plain rows in plot order, then the Needs a person subtotal in the
 // group's colour, which opens the Your turn tile, then No rule matched (the
@@ -187,7 +187,7 @@ assert.ok(!row('Queued for agents').cls.includes('overview-chart-legend-zero'), 
 assert.ok(!row('No rule matched (hive bug)').cls.includes('overview-chart-legend-zero'), 'No rule matched is a keep band');
 assert.ok(!row('No rule matched (hive bug)').cls.includes('overview-chart-legend-warning'), 'at 0 it is not marked as a warning');
 assert.equal(row('No rule matched (hive bug)').note, 'should be 0', 'the note shows at 0 too');
-assert.ok(!row('Covered by an open PR').cls.includes('overview-chart-legend-zero'));
+assert.ok(!row('Covered by a PR').cls.includes('overview-chart-legend-zero'));
 const idle = cardRepoA();
 idle.actionableIssues = idle.actionableIssues.filter(r => r.card_band !== 'working');
 const idleRows = legendRows(overviewLegendHTML(overviewIssueBandSlices([idle]), 'issues', {}));
@@ -208,7 +208,7 @@ for (const r of issues) {
   else assert.equal(url.searchParams.get('card_band'), r.key, r.label);
 }
 // colours and plain-words tooltips
-assert.equal(row('Covered by an open PR').swatch, 'overview-card-issue-covered-by-pr');
+assert.equal(row('Covered by a PR').swatch, 'overview-card-issue-covered-by-pr');
 assert.equal(row('Waiting on someone else').swatch, 'overview-card-group-waiting-elsewhere');
 assert.equal(row('Waiting on another item').title, 'Waiting on another item: another issue or PR must finish first. Check that the blocker is still real and moving.');
 assert.equal(row('Waiting on someone else').title, 'Waiting on someone else: someone other than you has the next move. Nothing to do until they act.&#10;Where: a 2');
@@ -234,7 +234,7 @@ assert.equal(overviewExportURL('issues', 'queued', 'card_band'), '/api/overview/
 // rule with a colon; the line chart samples card bands under their own keys.
 const bar = renderOverviewBar('Issues by band', '', issueSlices);
 assert.doesNotMatch(bar, />Held</);
-assert.match(bar, /title="Covered by an open PR \(1\): covered by an open PR rule\."/);
+assert.match(bar, /title="Covered by a PR \(1\): covered by a PR rule\."/);
 assert.doesNotMatch(bar, /[\u2013\u2014]/);
 assert.deepEqual(Object.keys(overviewHistoryCounts(issueSlices)).slice(0, 2), ['card:inspect', 'card:decide']);
 // A rule's first word is lower-cased only when it is an ordinary word.
@@ -288,7 +288,7 @@ for (const key of ['your-turn', 'waiting-elsewhere', 'held', 'blocked', 'actiona
 assert.match(tip(out, 'waiting-elsewhere'), /overview-partition-title">Waiting on someone else · 3</);
 assert.match(tip(out, 'waiting-elsewhere'), /overview-partition-summary">Someone other than you has the next move\. Nothing to do until they act\.</);
 assert.match(tip(out, 'waiting-elsewhere'), /title="Human placed on hold rule\."><span class="overview-partition-label"><span class="overview-chart-swatch overview-card-issue-human-hold"><\/span>Human placed on hold \(1 issue, 1 PR\)<\/span><span class="overview-partition-count">2</);
-assert.match(tip(out, 'waiting-elsewhere'), /Covered by an open PR<\/span><span class="overview-partition-count">1</);
+assert.match(tip(out, 'waiting-elsewhere'), /Covered by a PR<\/span><span class="overview-partition-count">1</);
 assert.doesNotMatch(tip(out, 'waiting-elsewhere'), /Waiting on another item|Reporter to confirm/, 'zero bands are left out');
 assert.match(tip(out, 'actionable-now'), /<div class="overview-partition-row" title="Queued for agents rule\."><span class="overview-partition-label"><span class="overview-chart-swatch overview-card-issue-queued"><\/span>Queued for agents<\/span><span class="overview-partition-count">0</, 'keep bands stay at zero, not dimmed, with their swatch');
 assert.match(tip(out, 'your-turn'), /title="Issues: Inspect a sentinel flag rule\. PRs: PR inspect rule\."><span class="overview-partition-label"><span class="overview-chart-swatch overview-card-issue-inspect"><\/span>Inspect a sentinel flag \(1 issue, 1 PR\)/, 'a combined row names both rules');
