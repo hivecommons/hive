@@ -56,6 +56,10 @@ type GitSource struct {
 	// syncFailingSince is when the current run of consecutive sync failures
 	// began; zero while the last sync succeeded. Guarded by mu.
 	syncFailingSince time.Time
+
+	// unshallowFailedAt is when the last history fetch failed (zero after
+	// a success); see ensureHistory.
+	unshallowFailedAt time.Time
 }
 
 // NewGitSource creates a git source. Call Init() to clone the repo and start
@@ -94,13 +98,17 @@ func (g *GitSource) Init(ctx context.Context) error {
 	if err := g.ensureCloned(ctx); err != nil {
 		return fmt.Errorf("git source %s: clone failed: %w", g.config.Name, err)
 	}
+	g.ensureHistory(ctx)
 
 	if _, err := os.Stat(g.indexDir); err != nil {
 		return fmt.Errorf("git source %s: subpath %q not found after clone: %w",
 			g.config.Name, g.config.Subpath, err)
 	}
 
-	store, err := NewFileStore(g.indexDir, g.config.Name, g.logger)
+	// Freshness comes from each file's last commit, not its mtime (which
+	// is the clone or pull time).
+	commitTimes := newGitCommitTimes(g.cloneDir, g.config.Subpath)
+	store, err := newFileStore(g.indexDir, g.config.Name, g.logger, commitTimes.snapshot)
 	if err != nil {
 		return fmt.Errorf("git source %s: index failed: %w", g.config.Name, err)
 	}
@@ -153,6 +161,7 @@ func (g *GitSource) Sync(ctx context.Context) error {
 	if err := gitSourcePull(ctx, g.cloneDir, g.config.URL); err != nil {
 		return fmt.Errorf("git source %s: pull failed: %w", g.config.Name, err)
 	}
+	g.ensureHistory(ctx)
 
 	g.mu.RLock()
 	store := g.store
