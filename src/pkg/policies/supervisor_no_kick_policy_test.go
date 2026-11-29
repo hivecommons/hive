@@ -115,6 +115,7 @@ func TestSupervisorPolicyReadsHealthWithHiveStatus(t *testing.T) {
 		"`hive-status agents --json`",
 		"`restart_count` and `turn_loss` are cumulative counters that only grow, so they are not faults",
 		"Do not parse `/data/hive-state.json`",
+		"If `hive-status` exits non-zero, write no health bead, say so in your reply, and do not look for another source.",
 		"Flag stale or stuck agents only from `hive-status faults` output",
 		"Do not judge an agent by its bead activity",
 	}

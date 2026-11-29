@@ -76,7 +76,7 @@ The ACMM mode remains advisory for the supervisor at every level. `${GH_AUTH}` i
 
 ## How the supervisor interacts with other agents
 
-The supervisor checks agent health with `hive-status faults` (and `hive-status agents --json` for one agent's detail). Cumulative counters such as `restart_count` and `turn_loss` are not faults. When it finds a problem, it records it in an advisory bead and does nothing further for that agent. It does not kick, restart, or type into another agent's session.
+The supervisor checks agent health with `hive-status faults` (and `hive-status agents --json` for one agent's detail). Cumulative counters such as `restart_count` and `turn_loss` are not faults. If `hive-status` exits non-zero, the supervisor writes no health bead, says so in its reply, and does not look for another source such as `/data/hive-state.json`. When it finds a problem, it records it in an advisory bead and does nothing further for that agent. It does not kick, restart, or type into another agent's session.
 
 The supervisor never restarts agents, at any ACMM level. It stays no-GitHub and delegates code or repository actions; runtime restart behavior is controlled by agent configuration such as `restart_strategy`, not by GitHub access.
 
