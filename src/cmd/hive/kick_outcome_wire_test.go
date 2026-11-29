@@ -8,8 +8,11 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/hive/pkg/advisory"
 	"github.com/hivecommons/hive/pkg/beads"
+	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/ioscan"
 	"github.com/hivecommons/hive/pkg/kickoutcome"
 )
 
@@ -152,6 +155,59 @@ func TestKickOutcomeSourceSkipsTopicClaimBeads(t *testing.T) {
 	latest, details := source.Recent("scanner", 10)
 	if view := latest.(kickoutcome.View); view.Kind != kickoutcome.KindStoodDown {
 		t.Fatalf("topic-claim release counted as bead activity: %+v %+v", view, details)
+	}
+}
+
+// A canary-leak advisory bead the hive files under the leaking agent's actor
+// during a kick is not the agent's bead work.
+func TestKickOutcomeSourceSkipsCanaryLeakBeads(t *testing.T) {
+	store, err := beads.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ := kickoutcome.Open("", nil)
+	start := time.Now()
+	s.Delivered("scanner", start)
+	b := &boot{beadStores: map[string]*beads.Store{"scanner": store}, dashSrv: dashboard.NewServer(0, restoreTestLogger())}
+	b.handleCanaryLeak(ioscan.CanaryLeak{Agent: "scanner", Source: "github-comment"})
+	if n := len(store.List(beads.ListFilter{})); n != 1 {
+		t.Fatalf("canary bead not filed: %d beads", n)
+	}
+	s.TurnEnded("scanner", "stand-down", "nothing to do", start, time.Now())
+	source := kickOutcomeSource{s: s, beadStores: func() map[string]*beads.Store {
+		return map[string]*beads.Store{"scanner": store}
+	}}
+	latest, details := source.Recent("scanner", 10)
+	if view := latest.(kickoutcome.View); view.Kind != kickoutcome.KindStoodDown {
+		t.Fatalf("canary-leak bead counted as bead activity: %+v %+v", view, details)
+	}
+}
+
+// The staleness sweep's stale_unverified mark bumps UpdatedAt on an agent's
+// advisory bead; that hive write is not the agent's update.
+func TestKickOutcomeSourceSkipsStaleSweepUpdate(t *testing.T) {
+	store, err := beads.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bead, err := store.Create("finding", beads.TypeAdvisory, beads.PriorityLow, "scanner", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ := kickoutcome.Open("", nil)
+	start := time.Now().Add(time.Millisecond)
+	time.Sleep(2 * time.Millisecond)
+	s.Delivered("scanner", start)
+	if err := store.SetMetadata(bead.ID, advisory.StaleUnverifiedMetadataKey, "not re-reported"); err != nil {
+		t.Fatal(err)
+	}
+	s.TurnEnded("scanner", "stand-down", "nothing to do", start, time.Now())
+	source := kickOutcomeSource{s: s, beadStores: func() map[string]*beads.Store {
+		return map[string]*beads.Store{"scanner": store}
+	}}
+	latest, details := source.Recent("scanner", 10)
+	if view := latest.(kickoutcome.View); view.Kind != kickoutcome.KindStoodDown {
+		t.Fatalf("stale sweep counted as bead activity: %+v %+v", view, details)
 	}
 }
 

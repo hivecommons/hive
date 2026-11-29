@@ -480,6 +480,11 @@ func (b *boot) applyGitHubClientDashboardHooks(client *github.Client) {
 	client.SetSessionTaint(b.sessionTaintObserver())
 }
 
+// canaryLeakBeadTitlePrefix starts the title of the advisory bead the hive
+// files for a canary leak. The bead's actor is the leaking agent, but the
+// hive wrote it, so kick outcomes do not count it as the agent's bead work.
+const canaryLeakBeadTitlePrefix = "Canary token leaked via "
+
 // handleCanaryLeak records an ioscan canary leak on the audit log and as a
 // critical advisory bead for the leaking agent. Shared by the GitHub client
 // and the GitHub proxy scanners.
@@ -488,7 +493,7 @@ func (b *boot) handleCanaryLeak(leak ioscan.CanaryLeak) {
 	detail := fmt.Sprintf("rule=%s, agent=%s, source=%s", ioscan.CanaryLeakRule, leak.Agent, leak.Source)
 	b.dashSrv.AuditLog(leak.Agent, "ioscan_canary_leak", detail, leak.Agent)
 	if store, ok := b.beadStores[leak.Agent]; ok && store != nil {
-		if bead, berr := store.Create("Canary token leaked via "+leak.Source, beads.TypeAdvisory, beads.PriorityCritical, leak.Agent, ""); berr == nil {
+		if bead, berr := store.Create(canaryLeakBeadTitlePrefix+leak.Source, beads.TypeAdvisory, beads.PriorityCritical, leak.Agent, ""); berr == nil {
 			_ = store.SetMetadata(bead.ID, "rule", ioscan.CanaryLeakRule)
 			_ = store.SetMetadata(bead.ID, "source", leak.Source)
 		}

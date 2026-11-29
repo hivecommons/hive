@@ -9,10 +9,12 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/hive/pkg/advisory"
 	"github.com/hivecommons/hive/pkg/beads"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/ioscan"
 	"github.com/hivecommons/hive/pkg/kickoutcome"
 	wfstore "github.com/hivecommons/hive/pkg/workflowmodel/store"
 )
@@ -154,7 +156,11 @@ func (a kickOutcomeSource) Latest() any {
 // PR merges or closes and bumps them when the head branch changes, so their
 // timestamps say nothing about the agent's turn. A kick that never ended is
 // windowed only up to RunningCeiling after its start, the point past which
-// Derive stops treating it as running.
+// Derive stops treating it as running. Canary-leak advisory beads are skipped
+// too: handleCanaryLeak files them under the leaking agent's actor, but the
+// hive wrote them. A bead carrying the staleness sweep's stale_unverified mark
+// was last written by that sweep (an agent re-report clears the mark), so its
+// UpdatedAt is not counted as an agent update.
 func (a kickOutcomeSource) records(agent string, n int) []kickoutcome.Record {
 	records := a.s.Records(agent, n)
 	if a.beadStores == nil {
@@ -166,9 +172,10 @@ func (a kickOutcomeSource) records(agent string, n int) []kickoutcome.Record {
 	}
 	now := time.Now()
 	store.ReadEach(beads.ListFilter{Actor: &agent}, func(b *beads.Bead) {
-		if strings.HasPrefix(b.ExternalRef, beads.TopicRefPrefix) {
+		if strings.HasPrefix(b.ExternalRef, beads.TopicRefPrefix) || isCanaryLeakBead(b) {
 			return
 		}
+		sweptStale := b.Meta(advisory.StaleUnverifiedMetadataKey) != ""
 		for i := range records {
 			r := &records[i]
 			end := now
@@ -186,7 +193,7 @@ func (a kickOutcomeSource) records(agent string, n int) []kickoutcome.Record {
 			}
 			created := inWindow(b.CreatedAt.Time)
 			closed := b.ClosedAt != nil && inWindow(b.ClosedAt.Time)
-			updated := !created && !closed && inWindow(b.UpdatedAt.Time)
+			updated := !created && !closed && !sweptStale && inWindow(b.UpdatedAt.Time)
 			if !created && !closed && !updated {
 				continue
 			}
@@ -214,6 +221,15 @@ func (a kickOutcomeSource) records(agent string, n int) []kickoutcome.Record {
 		}
 	})
 	return records
+}
+
+// isCanaryLeakBead reports the advisory bead handleCanaryLeak files. The title
+// check covers the moment between Create and the rule metadata write.
+func isCanaryLeakBead(b *beads.Bead) bool {
+	if b.Type != beads.TypeAdvisory {
+		return false
+	}
+	return b.Meta("rule") == ioscan.CanaryLeakRule || strings.HasPrefix(b.Title, canaryLeakBeadTitlePrefix)
 }
 
 func (a kickOutcomeSource) Recent(agent string, n int) (any, any) {

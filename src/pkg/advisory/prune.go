@@ -12,7 +12,12 @@ import (
 // instead of moving it to Recently Resolved.
 const staleUnverifiedReason = "not re-reported within staleness window"
 
-const staleUnverifiedMetadataKey = "stale_unverified"
+// StaleUnverifiedMetadataKey is the metadata key the staleness sweep stamps.
+// The sweep is a hive write, not the bead actor's, so readers that attribute
+// bead timestamps to an agent (kick outcomes) skip the update it leaves.
+const StaleUnverifiedMetadataKey = "stale_unverified"
+
+const staleUnverifiedMetadataKey = StaleUnverifiedMetadataKey
 
 // MarkStaleAdvisoryBeads marks any open advisory bead whose LastSeenAt is older
 // than the staleness window, returning the marked titles for logging.
