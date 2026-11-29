@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-29 (v5.387.0)
+
+### Added
+
+- `bd list` can now bound, order and project its output: `--limit <n>`, `--sort created|updated|seen` with `--reverse`, `--fields id,title,...` (or `--brief`) and `--older-than <dur>`, so an agent can read "the 10 least recently confirmed beads" in about a kilobyte instead of a 246 KB full listing. `bd show <id>` prints one bead, `bd close` takes several ids, and `bd close --older-than <dur> [--actor <a>] [--dry-run]` retires stale open beads without reading them first (#20371).
+
 ## 2026-11-29 (v5.386.13)
 
 ### Fixed
