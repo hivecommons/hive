@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-29 (v5.388.7)
+
+### Changed
+
+- The supervisor policies now read agent health with `hive-status faults` (and `hive-status agents --json` for detail) instead of bead activity, say that the cumulative `restart_count` and `turn_loss` counters are not faults, and tell the supervisor not to parse `/data/hive-state.json` and to write no health bead when `hive-status` exits non-zero, so it stops reporting healthy agents as faulted from a counter that only grows (#20377).
+
 ## 2026-11-29 (v5.388.6)
 
 ### Changed
