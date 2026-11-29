@@ -642,6 +642,27 @@ func (s *Server) statsTaskRunLogPath() string {
 }
 
 func readTaskRunModelStats(path string, window time.Duration) (map[string]WallModelStats, error) {
+	cutoff := ""
+	if window > 0 {
+		cutoff = time.Now().UTC().Add(-window).Format(time.RFC3339)
+	}
+	return readTaskRunStatsBy(path, cutoff, taskRunModelKey)
+}
+
+// taskRunModelKey groups runs by model name alone, case-insensitively, the
+// grouping GET /api/contribute/run-stats/models reports.
+func taskRunModelKey(rec TaskRunRecord) (key, name string) {
+	model := strings.TrimSpace(rec.Model)
+	return strings.ToLower(model), model
+}
+
+// readTaskRunStatsBy aggregates the task-run log into one WallModelStats
+// row per key: runs, verified-PR share, failure rate and the run-cause split.
+// key returns a row's key and the name its first record gives the row; an
+// empty key skips the record. A record older than cutoff (an RFC3339 UTC
+// time; "" keeps all) is skipped, as is a line that does not parse or names
+// no model. A missing log is no rows.
+func readTaskRunStatsBy(path, cutoff string, key func(TaskRunRecord) (string, string)) (map[string]WallModelStats, error) {
 	taskRunMu.Lock()
 	data, err := os.ReadFile(path)
 	taskRunMu.Unlock()
@@ -650,10 +671,6 @@ func readTaskRunModelStats(path string, window time.Duration) (map[string]WallMo
 			return map[string]WallModelStats{}, nil
 		}
 		return nil, err
-	}
-	cutoff := ""
-	if window > 0 {
-		cutoff = time.Now().UTC().Add(-window).Format(time.RFC3339)
 	}
 	type agg struct {
 		WallModelStats
@@ -671,15 +688,17 @@ func readTaskRunModelStats(path string, window time.Duration) (map[string]WallMo
 		if cutoff != "" && rec.TS < cutoff {
 			continue
 		}
-		model := strings.TrimSpace(rec.Model)
-		if model == "" {
+		if strings.TrimSpace(rec.Model) == "" {
 			continue
 		}
-		key := strings.ToLower(model)
-		a := by[key]
+		k, name := key(rec)
+		if k == "" {
+			continue
+		}
+		a := by[k]
 		if a == nil {
-			a = &agg{WallModelStats: WallModelStats{Model: model}}
-			by[key] = a
+			a = &agg{WallModelStats: WallModelStats{Model: name}}
+			by[k] = a
 		}
 		a.Runs++
 		a.addRunCause(rec)

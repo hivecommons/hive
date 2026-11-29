@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strings"
 
@@ -601,6 +602,20 @@ func (s *Scheduler) buildAgentMessageFor(agentName, repo string, includeRepos bo
 // work lists substituted in) and a contributor's role guidance
 // (BuildAgentGuidance), so both read the same templates in the same order.
 func (s *Scheduler) resolveTemplatedKick(agentName string, render func(template string) (string, bool)) (message string, ok bool) {
+	return s.resolveTemplatedKickWalk(agentName, render, false)
+}
+
+// resolveTemplatedKickWalk is resolveTemplatedKick, or with probe set the
+// same chain walked only to ask which template an agent resolves to
+// (IssueWritingAgents): nothing is logged, a prompt_source is read from the
+// resolver's cache only and never fetched (with no cached body it counts as
+// a miss, as an unreachable source does at kick time), and the dangling
+// kick_template fallback is not described.
+func (s *Scheduler) resolveTemplatedKickWalk(agentName string, render func(template string) (string, bool), probe bool) (message string, ok bool) {
+	logger := s.logger
+	if probe {
+		logger = slog.New(slog.DiscardHandler)
+	}
 	baseName := s.cfg.BaseAgentName(agentName)
 	// 0. GitHub-sourced prompt: if the agent declares a prompt_source, resolve it
 	//    live at kick time (with allowlist gating + graceful fallback). A miss
@@ -614,8 +629,14 @@ func (s *Scheduler) resolveTemplatedKick(agentName string, render func(template 
 				Path:  agentCfg.PromptSource.Path,
 				Ref:   agentCfg.PromptSource.Ref,
 			}
-			if res := resolver.Resolve(context.Background(), src); res.Ok && res.Body != "" {
-				s.logger.Info("using GitHub-sourced kick prompt", "agent", agentName, "source", res.Source)
+			var res promptsrc.Result
+			if probe {
+				res = resolver.ResolveCached(src)
+			} else {
+				res = resolver.Resolve(context.Background(), src)
+			}
+			if res.Ok && res.Body != "" {
+				logger.Info("using GitHub-sourced kick prompt", "agent", agentName, "source", res.Source)
 				return renderTemplatedKick(agentName, res.Body, render), true
 			}
 		}
@@ -625,17 +646,19 @@ func (s *Scheduler) resolveTemplatedKick(agentName string, render func(template 
 	if agentCfg, ok := s.cfg.Agents[baseName]; ok && agentCfg.KickTemplate != "" {
 		template, source, tried := s.resolveNamedTemplate(agentCfg.KickTemplate)
 		if template != "" {
-			s.logger.Info("using config kick_template", "agent", agentName, "template", agentCfg.KickTemplate, "source", source)
+			logger.Info("using config kick_template", "agent", agentName, "template", agentCfg.KickTemplate, "source", source)
 			return renderTemplatedKick(agentName, template, render), true
 		}
 		// The configured template does not exist anywhere. Say so — with the
 		// same weight the success path gets — naming what the kick falls back
 		// to. Silence here is what let a dangling kick_template look like a
 		// working one for the life of a spoke (hivecommons/hive#7390).
-		s.logger.Warn("config kick_template not found; falling back",
-			"agent", agentName, "template", agentCfg.KickTemplate,
-			"fallback", s.describeTemplateFallback(baseName),
-			"paths_tried", strings.Join(tried, ", "))
+		if !probe {
+			logger.Warn("config kick_template not found; falling back",
+				"agent", agentName, "template", agentCfg.KickTemplate,
+				"fallback", s.describeTemplateFallback(baseName),
+				"paths_tried", strings.Join(tried, ", "))
+		}
 	}
 
 	// 2. ACMM pack default: if acmm_level is set, use the pack's template for this agent
@@ -644,7 +667,7 @@ func (s *Scheduler) resolveTemplatedKick(agentName string, render func(template 
 			for _, pa := range pack.Agents {
 				if pa.Name == baseName && pa.KickTemplate != "" {
 					if template := s.loadNamedTemplate(pa.KickTemplate); template != "" {
-						s.logger.Info("using ACMM pack template", "agent", agentName, "level", *s.cfg.ACMMLevel, "template", pa.KickTemplate)
+						logger.Info("using ACMM pack template", "agent", agentName, "level", *s.cfg.ACMMLevel, "template", pa.KickTemplate)
 						return renderTemplatedKick(agentName, template, render), true
 					}
 				}
@@ -654,7 +677,7 @@ func (s *Scheduler) resolveTemplatedKick(agentName string, render func(template 
 
 	// 3. Convention: look for <agent>.md template file
 	if template := s.loadPromptTemplate(baseName); template != "" {
-		s.logger.Info("using prompt template for kick", "agent", agentName)
+		logger.Info("using prompt template for kick", "agent", agentName)
 		return renderTemplatedKick(agentName, template, render), true
 	}
 	return "", false

@@ -58,7 +58,9 @@
     // the General tab, next to the attribution trailer: both are about the
     // issues the hive's agents write. It saves at once through PUT
     // /api/config/governor/general-advanced, like the pacing toggle, and the
-    // admin MCP's governor.general_settings writes the same field.
+    // admin MCP's governor.general_settings writes the same field. Under it,
+    // whether the switch is on or off, sit the reminder and the issue-writing
+    // agents with the backend and model each runs now; facts only.
     function renderGovWriteForFloorTier(genAdv) {
       const on = genAdv.write_for_floor_tier === true;
       const owner = dashboardRoleAtLeast(window._hiveRole || 'read', 'owner');
@@ -66,8 +68,25 @@
       return `
         <div class="config-toggle">
           <div class="config-toggle-switch ${on ? 'on' : ''}" role="switch" aria-checked="${on ? 'true' : 'false'}" ${action}></div>
-          <span class="config-toggle-label">Write contributor issues for the weakest likely model ${yamlHint('issues.write_for_floor_tier')} ${settingHelpMark('settings', 'general', 'Write contributor issues for the weakest likely model', `Off by default. When on, the agents that file work items for contributors write each one for the weakest capability tier likely to pick it up: the weakest tier among contributor runs in the last 30 days, and T3, the weakest and most explicit, when that cannot be determined. Run tiers come from the owner's model-tier mapping (hub.standby_model_tiers); with no mapping, or any unmapped run, issues are written for T3. A T3 lane floor is a no-op; only a T2 standby floor the owner set on the issue's lane raises the tier. The filing kicks get a checklist scaled to that tier (files with file:line, current and wanted behaviour, numbered steps, tests and how to run them, out of scope, one task per issue). The issue relay always files the issue: each new work item records the tier it was written for, and one that lacks file references, tests or an out-of-scope section gets a short note naming what is missing for a weaker model. It never blocks or drops an issue, and it never changes who may take an issue. Owner only; applies from the next kick and the next issue request.`)}</span>
-        </div>`;
+          <span class="config-toggle-label">Write contributor issues for the weakest model contributors use ${yamlHint('issues.write_for_floor_tier')} ${settingHelpMark('settings', 'general', 'Write contributor issues for the weakest model contributors use', `Off by default. When on, the agents that file work items for contributors are shown the models contributors ran in the last 30 days (backend, model and effort, with run counts, verified-PR rate and failure rate) and asked to write each issue so the weakest of them can finish it on the first try, picking the weakest by the model itself, not by its rates. The rates can only add detail: a high verified-PR rate is never a reason to write less. A model with fewer than 5 runs is marked too few to judge, so the agent judges it by its name. With no contributor runs, or while the list is not available, issues are written for a small, weak model. Role-mode contributors get the same block in their task guidance. The filing kicks also get a checklist (files with file:line, current and wanted behaviour, numbered steps, tests and how to run them, out of scope, one task per issue). The issue relay always files the issue: each new work item records the models it was written for, and one that lacks file references, tests or an out-of-scope section gets a short note naming what is missing for a weaker model. It never blocks or drops an issue, and it never changes who may take an issue. Owner only; applies from the next kick and the next issue request.`)}</span>
+        </div>
+        <div class="config-help" id="gov-issue-writers">${issueWritersHtml(genAdv.write_for_floor_tier_writers)}</div>`;
+    }
+
+    // issueWritersHtml is the reminder and the issue-writing agents
+    // (write_for_floor_tier_writers of the general-advanced settings): the
+    // enabled agents whose kicks carry the issue-writing block, each with
+    // its current backend and model.
+    function issueWritersHtml(writers) {
+      const reminder = 'The resident agents that write issues should run stronger models than your contributors.';
+      const list = Array.isArray(writers) ? writers : [];
+      if (list.length === 0) return `${reminder} Issue writers: none found.`;
+      const items = list.map(w => {
+        const backend = w.backend || 'default backend';
+        const model = w.model ? `${backend}/${w.model}` : `${backend}, default model`;
+        return `${esc(w.agent)} (${esc(model)})`;
+      });
+      return `${reminder} Issue writers: ${items.join(', ')}.`;
     }
 
     // renderGovApiBudgetPacing is the API budget pacing toggle
@@ -200,11 +219,11 @@
         if (!res.ok) throw new Error(await saveErrorMessage(res));
         const data = await res.json();
         _configState.data.general_advanced = data;
-        showToast('Writing contributor issues for the weakest likely model ' + (turningOn ? 'on' : 'off') + ': applies from the next kick');
+        showToast('Writing contributor issues for the weakest model contributors use ' + (turningOn ? 'on' : 'off') + ': applies from the next kick');
       } catch (err) {
         el.classList.toggle('on'); // revert on failure
         el.setAttribute('aria-checked', turningOn ? 'false' : 'true');
-        showToast('Failed to update issue writing for the weakest likely model: ' + err.message, 'error');
+        showToast('Failed to update issue writing for the weakest model contributors use: ' + err.message, 'error');
       }
     }
 

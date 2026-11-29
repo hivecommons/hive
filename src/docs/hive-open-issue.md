@@ -821,20 +821,25 @@ threshold. Setting `runs.triage.prior_art.enabled: false` turns the rule off
 along with the park; until the hive has built its prior-art searcher at boot,
 requests file as before.
 
-### Missing-parts note for the weakest likely model
+### Missing-parts note for the weakest model contributors use
 
-With [`issues.write_for_floor_tier`](agent-configuration.md#writing-issues-for-the-weakest-likely-model-issueswrite_for_floor_tier)
-on (default off), the agents that file work items for contributors are asked
-to write each one for the weakest capability tier likely to pick it up. The
-relay **always files the issue**: it never refuses, holds or drops a request
-for this. An agent's `gh issue create` returns before the relay runs and most
-policies never read the result file, so a refusal would lose the finding.
-Instead, on a genuinely new work item the relay adds:
+With [`issues.write_for_floor_tier`](agent-configuration.md#writing-issues-for-the-weakest-model-contributors-use-issueswrite_for_floor_tier)
+on (default off), the agents that file work items for contributors are shown
+the models contributors ran in the last 30 days and asked to write each issue
+so the weakest of them can finish it on the first try. The relay **always
+files the issue**: it never refuses, holds or drops a request for this. An
+agent's `gh issue create` returns before the relay runs and most policies
+never read the result file, so a refusal would lose the finding. Instead, on
+a genuinely new work item the relay adds:
 
-- **The tier marker.** The body includes
-  `<!-- hive:written-for-tier tier=T2 lane=scanner -->`: the tier it was
-  written for and the lane it routes to, for later comparison with PR
-  outcomes by model.
+- **The models marker.** The body includes
+  `<!-- hive:written-for-models models=claude/big-model:high,codex/small-model -->`:
+  the recent contributor models the issue was written for, as
+  backend/model with `:effort` when the run recorded one, cleaned, in the
+  order the kicks list them, at most 10 and never longer than 600
+  characters. It is `models=none` when no contributor ran in the window and
+  `models=unknown` when the list could not be read. It is there for later
+  comparison with PR outcomes by model.
 - **A short note when parts are missing.** The relay looks for three
   structural parts, by shape rather than meaning: a file reference (a path
   with a directory, `file.ext:line`, or a backticked file name), a tests or
@@ -845,7 +850,7 @@ Instead, on a genuinely new work item the relay adds:
   (`Out of scope`, `Non-goals`, `Not in scope`). When one is missing it adds
   one visible line such as `_Missing for a weaker model: tests, out of
   scope._`, and records an `agent_issue_floor_tier_incomplete` audit entry
-  (tier, lane, missing parts) and a log line.
+  (the models and the missing parts) and a log line.
 
 Both are added only when a new issue is actually created: after the
 exact-title reuse, the rejected-twin gate and the open-twin and component
@@ -862,11 +867,11 @@ a person files on GitHub directly. A `--parent` child is a work item. Work
 labelled `security`, `kind/security`, `roadmap`, `rfc` or `epic` (the whole
 label or a `/` segment of it), or with a critical or high severity label
 (`severity/critical`, `severity:high` and the like), is not mechanical code
-work: it records its tier but never gets the note.
+work: it records the models but never gets the note.
 
-None of this changes who may take the issue: no label is added, and the
-lane's standby floor is read without being written. With the switch off,
-requests file exactly as before.
+None of this changes who may take the issue: no label is added and no
+standby setting is read. With the switch off, requests file exactly as
+before.
 
 ### Findings over the same files are consolidated
 

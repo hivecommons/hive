@@ -69,12 +69,14 @@ const (
 	// issue-create whose body is a dedupe checklist with nothing actionable
 	// in it (hivecommons/hive#15381).
 	AuditActionAgentIssueEmptyAdvisoryRefused = "agent_issue_empty_advisory_refused"
-	// AuditActionAgentIssueFloorTierIncomplete: with
+	// AuditActionAgentIssueWritingIncomplete: with
 	// issues.write_for_floor_tier on, the relay filed a new agent-written
 	// work item that lacks a part of the writing checklist (file
 	// references, tests, out of scope) and added a note naming them. The
-	// issue is always filed; detail names the tier and the missing parts.
-	AuditActionAgentIssueFloorTierIncomplete = "agent_issue_floor_tier_incomplete"
+	// issue is always filed; detail names the recent contributor models it
+	// was written for and the missing parts. The value keeps its first
+	// name, like the setting's key, so audit filters set on it keep working.
+	AuditActionAgentIssueWritingIncomplete = "agent_issue_floor_tier_incomplete"
 	// AuditActionHiveIssueCreated is the audit action recorded when the hive
 	// itself creates an issue (advisory issue, ACMM-gap issue).
 	AuditActionHiveIssueCreated = "hive_issue_created"

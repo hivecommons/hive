@@ -1597,9 +1597,9 @@ func (b *boot) bootGovernor() {
 	b.gov.SetRepoCount(b.cfg.Project.RepoCount())
 	b.sched = scheduler.New(b.cfg, b.logger)
 	b.wireSchedulerTaskMCP()
-	// issues.write_for_floor_tier: the tier the filing kicks ask agents to
-	// write for, from the same resolver the issue relay checks against.
-	b.sched.SetIssueTierResolver(b.issueTierResolver())
+	// issues.write_for_floor_tier: the contributor model list the filing
+	// kicks ask agents to write for, from the resolver the issue relay uses.
+	b.sched.SetIssueWritingResolver(b.issueWritingResolver())
 	b.sched.SetSurgeDuration(b.gov.SurgeDuration)
 	// A kick_template that resolves nowhere used to fail silently: the kick
 	// fell through to the pack/convention template with no log line, and the

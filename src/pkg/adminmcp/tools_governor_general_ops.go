@@ -67,7 +67,7 @@ var governorGeneralFields = []governorGeneralField{
 	{name: "provider_budget_probe_interval_s", kind: "loop", seconds: true, lower: "a provider that refused on a spending limit is probed again sooner, which can spend a run", desc: "governor.provider_budget.probe_interval_s: how long a provider spending-limit refusal withholds kicks before one cycle probes again. 0 uses the default (1800)."},
 	{name: "explain_mode", kind: "mode", desc: "governor.explain_mode: the hive-wide default explain mode, one of off, brief or full, or empty to clear it (HIVE_EXPLAIN_MODE then decides)."},
 	{name: "attribution_trailer", kind: "bool", desc: "governor.attribution_trailer: append the visible attribution line to PRs and issues the hive creates (default on)."},
-	{name: "write_for_floor_tier", kind: "bool", desc: "issues.write_for_floor_tier: ask the agents that file work items for contributors to write each one for the weakest capability tier likely to pick it up (the weakest tier among recent contributor runs, T3 when that cannot be determined, clamped only by a standby floor the owner configured on the issue's lane), and have the issue relay add a short note to a new work item that lacks file references, tests or an out-of-scope section (default off). It only changes the wording of new issues and adds a tier marker and a note naming missing parts: it never blocks or drops an issue and never changes who may take one. Applies from the next kick and the next issue request."},
+	{name: "write_for_floor_tier", kind: "bool", desc: "issues.write_for_floor_tier: show the agents that file work items for contributors the models contributors ran in the last 30 days (backend, model and effort, with run counts, verified-PR rate and failure rate; a model with fewer than 5 runs is marked too few to judge) and ask them to write each issue so the weakest of those models can finish it on the first try, picking the weakest by the model itself (the rates can only add detail, never less), and have the issue relay add a short note to a new work item that lacks file references, tests or an out-of-scope section (default off). It only changes the wording of new issues and adds a marker naming those models and a note naming missing parts: it never blocks or drops an issue and never changes who may take one. Applies from the next kick and the next issue request."},
 }
 
 // GovernorGeneralSettingsFields lists the body fields
@@ -242,9 +242,9 @@ func (governorGeneralSettingsOp) PreviewWithProvider(ctx context.Context, args m
 			c.Before, c.After = was, v
 			if f.name == "write_for_floor_tier" {
 				if v.(bool) {
-					c.Note = "changes issue wording only: filing kicks ask agents to write each contributor work item for the weakest tier likely to pick it up, and the issue relay adds a tier marker and, when file references, tests or an out-of-scope section are missing, a short note to each new work item; it never blocks or drops an issue, and who may take an issue does not change"
+					c.Note = "changes issue wording only: filing kicks list the models contributors ran in the last 30 days and ask agents to write each contributor work item so the weakest of them can finish it on the first try, and the issue relay adds a marker naming those models and, when file references, tests or an out-of-scope section are missing, a short note to each new work item; it never blocks or drops an issue, and who may take an issue does not change"
 				} else {
-					c.Note = "filing kicks drop the tier checklist and the issue relay stops adding the tier marker and the missing-parts note; issues are filed exactly as before"
+					c.Note = "filing kicks drop the model list and the checklist, and the issue relay stops adding the models marker and the missing-parts note; issues are filed exactly as before"
 				}
 			}
 			if f.name == "api_budget_pacing" {
@@ -325,8 +325,11 @@ func (governorGeneralSettingsOp) PreviewWithProvider(ctx context.Context, args m
 		"The endpoint validates the change, saves it to hive.yaml and the dashboard overlay, and records a config_governor_general_advanced audit entry with you as the actor. It is owner only.",
 		"The governor loop reads these settings every cycle, so the change applies from the next eval cycle without a restart.",
 	)
-	if _, ok := body["write_for_floor_tier"]; ok {
+	if on, ok := body["write_for_floor_tier"]; ok {
 		effects = append(effects, "write_for_floor_tier applies from the next kick and the next issue request. It changes how new issues are worded and annotated, and never blocks or drops an issue.")
+		if on == true {
+			effects = append(effects, issueWritersReminder(current["write_for_floor_tier_writers"]))
+		}
 	}
 	if len(unchanged) > 0 {
 		effects = append(effects, "Already as requested, so not sent: "+strings.Join(unchanged, ", ")+".")
@@ -361,4 +364,39 @@ func governorGeneralModeLabel(mode string) string {
 		return "not set"
 	}
 	return mode
+}
+
+// issueWritersReminderText is the reminder the General tab shows next to
+// the issues.write_for_floor_tier switch. Role-mode contributors get the
+// block too, in their task guidance; the list is the resident agents.
+const issueWritersReminderText = "The resident agents that write issues should run stronger models than your contributors."
+
+// issueWritersReminder is the reminder and the issue-writing agents, from
+// settings_read section general_advanced's write_for_floor_tier_writers
+// ([{agent, backend, model}]), as the General tab lists them. It states the
+// facts only: nothing is ranked or compared.
+func issueWritersReminder(raw any) string {
+	rows, _ := raw.([]any)
+	items := make([]string, 0, len(rows))
+	for _, r := range rows {
+		m, _ := r.(map[string]any)
+		agent, _ := m["agent"].(string)
+		if strings.TrimSpace(agent) == "" {
+			continue
+		}
+		backend, _ := m["backend"].(string)
+		model, _ := m["model"].(string)
+		if backend == "" {
+			backend = "default backend"
+		}
+		run := backend + ", default model"
+		if model != "" {
+			run = backend + "/" + model
+		}
+		items = append(items, agent+" ("+run+")")
+	}
+	if len(items) == 0 {
+		return issueWritersReminderText + " Issue writers: none found."
+	}
+	return issueWritersReminderText + " Issue writers: " + strings.Join(items, ", ") + "."
 }

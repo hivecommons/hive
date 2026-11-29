@@ -59,8 +59,12 @@ func govGeneralFixture() map[string]any {
 		"provider_budget_probe_interval_s": 0,
 		"api_budget_pacing":                false,
 		"write_for_floor_tier":             false,
-		"api_budget_pacing_state":          map[string]any{"enabled": false, "active": false, "factor": 1, "effective_interval_s": 120, "burn_per_min": 0, "reason": "off (governor.api_budget_pacing)"},
-		"thresholds_source":                "",
+		"write_for_floor_tier_writers": []any{
+			map[string]any{"agent": "architect", "backend": "claude", "model": "big-model"},
+			map[string]any{"agent": "scanner", "backend": "codex", "model": ""},
+		},
+		"api_budget_pacing_state": map[string]any{"enabled": false, "active": false, "factor": 1, "effective_interval_s": 120, "burn_per_min": 0, "reason": "off (governor.api_budget_pacing)"},
+		"thresholds_source":       "",
 		"loop_defaults": map[string]any{
 			"eval_interval_max_s": 1800, "eval_interval_webhook_s": 900, "webhook_wake_debounce_s": 10, "webhook_wake_min_gap_s": 30,
 			"conserve_interval_multiplier": 2, "optional_sweep_every_n_cycles": 1, "provider_budget_probe_interval_s": 1800,

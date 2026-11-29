@@ -257,6 +257,24 @@ func (r *Resolver) Resolve(ctx context.Context, src Source) Result {
 	return Result{Body: body, Ok: true, Source: r.provenance(src)}
 }
 
+// ResolveCached is Resolve without the fetch: the last-known-good cached
+// body for an allowlisted source, or a miss. It never calls GitHub, writes
+// the cache or logs, so a caller that only asks which template an agent
+// would get (not a kick) can use it on every read.
+func (r *Resolver) ResolveCached(src Source) Result {
+	if r == nil || !src.valid() {
+		return Result{Source: "unset"}
+	}
+	slug := src.Slug()
+	if !r.allow(slug) {
+		return Result{Source: "denied"}
+	}
+	if body, ok := r.cached(src); ok {
+		return Result{Body: body, Ok: true, Source: "github-cache:" + slug}
+	}
+	return Result{Source: "no-cache"}
+}
+
 func (r *Resolver) provenance(src Source) string {
 	ref := src.Ref
 	if ref == "" {

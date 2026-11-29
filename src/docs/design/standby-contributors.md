@@ -323,15 +323,6 @@ Each is a unit test in `pkg/config`:
   machinery and none grows its own;
   the anti-nudge rule is part of that machinery, so a chat command that renders
   the tile renders it under the same constraint.
-- `issues.write_for_floor_tier` (default off) is a reader of the floor, like
-  the tile. It picks the tier the hive writes contributor issues for: the
-  weakest tier among recent contributor runs (T3 when that cannot be
-  determined). A T3 floor is a no-op; only an owner-set T2 floor on the lane
-  the issue routes to raises the tier. It changes how issues are written and
-  never who may take one; it writes no floor, reads and writes no
-  `hub.standby_item_tiers` entry and no item tier, and renders no comparison
-  with the floor. See
-  [the setting](../agent-configuration.md#writing-issues-for-the-weakest-likely-model-issueswrite_for_floor_tier).
 
 ## State machine
 

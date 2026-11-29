@@ -168,9 +168,9 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// even when no exempt labels are configured.
 	client.SetIssueFilter(b.cfg.Project.IssueFilter)
 	b.applyPriorArtFilingGate(client)
-	// issues.write_for_floor_tier on relayed issue creates: the tier marker
-	// and the missing-parts note, from the resolver the scheduler uses.
-	client.SetIssueTierResolver(b.issueTierResolver())
+	// issues.write_for_floor_tier on relayed issue creates: the models
+	// marker and the missing-parts note, from the resolver the scheduler uses.
+	client.SetIssueWritingResolver(b.issueWritingResolver())
 	client.SetAgentIssueDecisionPolicy(b.cfg.Project.EffectiveAgentIssueDecisionPolicy())
 	// A lane that cannot push .github/workflows/** hands a workflow-only park
 	// to the lane that can, instead of the owner (issue_workflows_handoff.go).

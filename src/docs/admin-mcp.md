@@ -1603,7 +1603,7 @@ General through `PUT /api/config/governor/general-advanced`, the endpoint that
 tab saves through. It is owner only. Use it to set the eval interval, to
 turn [API budget pacing](operator-reference/runtime-and-quota.md#api-budget-pacing)
 on or off, or to turn
-[`issues.write_for_floor_tier`](agent-configuration.md#writing-issues-for-the-weakest-likely-model-issueswrite_for_floor_tier)
+[`issues.write_for_floor_tier`](agent-configuration.md#writing-issues-for-the-weakest-model-contributors-use-issueswrite_for_floor_tier)
 on or off.
 
 - **Pass only what changes.** The fields are `eval_interval_s` (10 to 86400),
@@ -1626,9 +1626,13 @@ on or off.
   multiplier, or turning pacing off lets the hive call GitHub more often, and
   the preview says so. Turning pacing on is not widening, and neither
   direction of `write_for_floor_tier` is: it changes how agents word the
-  work items they file for contributors and adds a tier marker and a
+  work items they file for contributors and adds a models marker and a
   missing-parts note to new ones; it never blocks or drops an issue and
-  never changes who may take one.
+  never changes who may take one. Turning it on, the preview also repeats
+  the General tab's reminder that the resident agents that write issues
+  should run stronger models than your contributors, with those agents and
+  the backend and model each runs now (`write_for_floor_tier_writers` in
+  `settings_read` section `general_advanced`). It states the facts only.
 - The loop reads these settings every cycle, so a change applies from the
   next eval cycle without a restart; `write_for_floor_tier` applies from the
   next kick and the next issue request. It kicks, merges and labels nothing.

@@ -63,17 +63,17 @@ type IssuesConfig struct {
 	// (hivecommons/hive#13575). Default off.
 	RFCExistingCheck RFCExistingCheckConfig `yaml:"rfc_existing_check,omitempty" json:"rfc_existing_check,omitempty"`
 	// WriteForFloorTier asks the agents that file work items for contributors
-	// to write each one for the weakest capability tier likely to pick it up:
-	// the weakest tier among recent contributor runs, T3 when that cannot be
-	// determined, clamped only by a standby floor the owner configured on the
-	// lane the issue routes to. It adds a writing checklist to the filing
-	// kicks, and the issue relay adds a tier marker to each new work item and
-	// a note naming missing parts; the relay always files the issue. Default
-	// off.
+	// to write each one so the weakest model contributors use can finish it
+	// on the first try. The filing kicks get the models contributors ran in
+	// the last 30 days (backend, model and effort, with run counts and
+	// rates) and a writing checklist; the agent judges the weakest from the
+	// names. The issue relay adds a marker naming those models to each new
+	// work item and a note naming missing parts; the relay always files the
+	// issue. Default off. The key keeps its first name so a hive that
+	// already set it keeps working.
 	//
 	// It only changes how issues are WRITTEN. It never changes who may take
-	// an issue: it reads the lane floor and never writes it, and it does not
-	// touch the owner's item-tier list or any item's tier.
+	// an issue, and it reads no standby setting.
 	WriteForFloorTier bool `yaml:"write_for_floor_tier,omitempty" json:"write_for_floor_tier,omitempty"`
 }
 

@@ -1111,13 +1111,13 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 		} else if len(req.BlockedBy) > 0 {
 			dagSkipReason = "blocked_by"
 		}
-		// issues.write_for_floor_tier: the tier marker, and a note naming the
+		// issues.write_for_floor_tier: the models marker, and a note naming the
 		// parts a weaker model would miss, go on a genuinely new work item
 		// only (NewIssueBody). Never a refusal: the issue is always filed.
-		tierVerdict := c.floorTierFilingVerdict(req)
+		tierVerdict := c.issueWritingFilingVerdict(req)
 		res, err = c.createIssue(ctx, CreateIssueRequest{Repo: req.Repo, Title: req.Title, Body: issueOwnerStepBody(createBody, req.NeedsDecision && !issueDecisionDowngrade.Active, req.OwnerStep), Labels: createLabels, Origin: req.Agent, ConsolidateOpen: req.NoConsolidateReason == "", SkipSharedPathFold: dagSkipReason != "", NewIssueBody: tierVerdict.newIssueBody()})
 		if err == nil && !res.AlreadyExisted && !res.Consolidated && !res.RejectedTwin {
-			c.recordFloorTierIncomplete(req, meta, res.Number, tierVerdict)
+			c.recordIssueWritingIncomplete(req, meta, res.Number, tierVerdict)
 		}
 		if req.NoConsolidateReason != "" {
 			resp.ConsolidationSkippedReason = req.NoConsolidateReason
