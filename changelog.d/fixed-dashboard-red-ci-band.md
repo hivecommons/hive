@@ -1,1 +1,0 @@
-- The Projects card now puts a PR with red CI in the Blocked band, including one queued for auto-merge, unless the merge sweep has judged it eligible (red only on non-required checks); the band now recognises the `failure` CI status the GitHub client reports (#20361).

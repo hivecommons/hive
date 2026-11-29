@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-29 (v5.387.1)
+
+### Fixed
+
+- The Projects card now puts a PR with red CI in the Blocked band, including one queued for auto-merge, unless the merge sweep has judged it eligible (red only on non-required checks); the band now recognises the `failure` CI status the GitHub client reports (#20361).
+
 ## 2026-11-29 (v5.387.0)
 
 ### Added
