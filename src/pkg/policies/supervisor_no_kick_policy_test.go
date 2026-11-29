@@ -78,7 +78,7 @@ func TestSupervisorPolicyDedupesBeadsAndEndsPass(t *testing.T) {
 		"or write nothing",
 		`Never write a bead that only says a finding is "reaffirmed", "still open" or "noted again"`,
 		"Write a bead only when a fact changes",
-		"read the beads and the hive state once, write at most a few beads, then finish with the summary",
+		"read the beads and `hive-status faults` once, write at most a few beads, then finish with the summary",
 		"Do not re-verify beads you just wrote",
 	}
 
@@ -107,12 +107,16 @@ func TestSupervisorPolicyDedupesBeadsAndEndsPass(t *testing.T) {
 func TestSupervisorPolicyReadsHealthWithHiveStatus(t *testing.T) {
 	forbidden := []string{
 		"query bead store for recent activity per actor",
+		"no bead activity in expected window",
+		"the hive state once",
 	}
 	required := []string{
 		"`hive-status faults`",
 		"`hive-status agents --json`",
 		"`restart_count` and `turn_loss` are cumulative counters that only grow, so they are not faults",
 		"Do not parse `/data/hive-state.json`",
+		"Flag stale or stuck agents only from `hive-status faults` output",
+		"Do not judge an agent by its bead activity",
 	}
 
 	for _, name := range supervisorPolicyTemplates {
