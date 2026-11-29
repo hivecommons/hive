@@ -45,6 +45,10 @@ func (t terminalEnrichmentTask) sameObservation(other terminalEnrichmentTask) bo
 // Pending tasks survive failed batches and coalesce by PR, not by scan. On a
 // process restart the existing terminal listing replays the settle window;
 // timeline sinks must therefore remain idempotent and persist first sightings.
+// The replay still runs every sink for every replayed PR. What it no longer
+// pays for is the reads: the merger and the reviews of a PR whose listing is
+// unchanged since they were read are answered from record, which survives
+// the restart (SetPRTerminalEnrichmentStatePath).
 type terminalEnrichmentState struct {
 	mu       sync.Mutex
 	started  bool
@@ -57,6 +61,9 @@ type terminalEnrichmentState struct {
 	// budgetPaused records that the last batch was skipped for the GitHub
 	// API budget, so the pause and the resume are each logged once.
 	budgetPaused bool
+	// record persists the merger and reviews each PR's enrichment read, so
+	// a restart's replay can answer them without GitHub calls.
+	record terminalEnrichmentRecord
 }
 
 // StartPRTerminalEnrichment isolates historical accounting from current-work
@@ -150,21 +157,39 @@ func (c *Client) observeTerminalPR(ctx context.Context, task terminalEnrichmentT
 	s.mu.Unlock()
 }
 
-func (c *Client) enrichTerminalPR(ctx context.Context, task terminalEnrichmentTask) bool {
+// enrichTerminalPR reads what a terminal PR's accounting needs and runs every
+// sink, exactly as before the record existed. When the in-memory caches
+// cannot answer a read and the persisted record holds it for this same
+// listing, the record answers instead of GitHub; fromRecord counts those
+// answers. Whatever was read successfully is recorded for the next boot.
+func (c *Client) enrichTerminalPR(ctx context.Context, task terminalEnrichmentTask) (ok bool, fromRecord int) {
 	if ctx.Err() != nil {
-		return false
+		return false, 0
 	}
+	prior, hasPrior := c.terminalEnrichmentRecordFor(task)
 	obs := task.observation
 	if obs.State == PRStateMerged {
-		pr := &gh.PullRequest{Number: gh.Ptr(obs.Number), MergedBy: &gh.User{Login: gh.Ptr(task.mergedBy)}}
+		mergedBy := task.mergedBy
+		if mergedBy == "" && hasPrior && prior.MergedBy != "" {
+			if _, cached := c.cachedPRDetailMergedBy(task.owner+"/"+task.repoName, obs.Number); !cached {
+				mergedBy = prior.MergedBy
+				fromRecord++
+			}
+		}
+		pr := &gh.PullRequest{Number: gh.Ptr(obs.Number), MergedBy: &gh.User{Login: gh.Ptr(mergedBy)}}
 		obs.Actor = c.prTerminalMergedBy(ctx, task.owner, task.repoName, pr)
 		obs.Attribution = prTerminalMergeAttribution(obs.Actor, task.identity, c.appBotLogin)
 	}
 	if ctx.Err() != nil {
-		return false
+		return false, fromRecord
+	}
+	if hasPrior && prior.Reviews != nil && c.prReviewObserved() != nil {
+		fromRecord += c.seedTerminalPRReviews(task, *prior.Reviews)
 	}
 	c.emitPRTerminalObserved(obs)
-	return c.emitTerminalPRReviews(ctx, task.owner, task.repoName, obs.Repo, obs.Number, task.updatedAt, task.identity)
+	ok = c.emitTerminalPRReviews(ctx, task.owner, task.repoName, obs.Repo, obs.Number, task.updatedAt, task.identity)
+	c.recordTerminalEnrichment(task, obs.Actor, ok)
+	return ok, fromRecord
 }
 
 func (c *Client) enrichTerminalPRBatch(ctx context.Context, budget time.Duration, limit int) {
@@ -182,7 +207,7 @@ func (c *Client) enrichTerminalPRBatch(ctx context.Context, budget time.Duration
 	}
 	s.mu.Unlock()
 	sort.Slice(tasks, func(i, j int) bool { return tasks[i].sequence < tasks[j].sequence })
-	processed, failed := 0, 0
+	processed, failed, fromRecord := 0, 0, 0
 	for _, task := range tasks {
 		key := task.key()
 		if ctx.Err() != nil || processed+failed >= limit {
@@ -191,7 +216,8 @@ func (c *Client) enrichTerminalPRBatch(ctx context.Context, budget time.Duration
 		if !s.retries.allows(key, time.Now()) {
 			continue
 		}
-		ok := c.enrichTerminalPR(ctx, task)
+		ok, answered := c.enrichTerminalPR(ctx, task)
+		fromRecord += answered
 		if ok {
 			processed++
 			s.retries.clear(key)
@@ -210,12 +236,14 @@ func (c *Client) enrichTerminalPRBatch(ctx context.Context, budget time.Duration
 			s.retries.noteFailure(key, time.Now())
 		}
 	}
+	c.saveTerminalEnrichmentRecord()
 	s.mu.Lock()
 	pending := len(s.pending)
 	s.mu.Unlock()
 	if c.logger != nil && (processed+failed > 0) {
 		c.logger.Info("historical PR enrichment batch",
 			"processed", processed, "failed", failed, "deferred", pending,
+			"from_record", fromRecord,
 			"duration", time.Since(started), "budget", budget, "limit", limit)
 	}
 }
@@ -226,9 +254,12 @@ func (c *Client) enrichTerminalPRBatch(ctx context.Context, budget time.Duration
 // enrichment steps, it runs only in normal API budget mode. In conserve and
 // critical the queue is kept, coalesced as usual, and drained once the budget
 // is back to normal. After a restart the 72-hour settle replay re-queues
-// every recent merged or closed PR (about two calls each), and on the
-// projectbluefin hive on 2026-11-07 that replay spent ~400 calls while the
-// budget was already below the conserve threshold.
+// every recent merged or closed PR. Their reads are answered from the
+// persisted record where it still matches the listing; the rest cost about
+// two calls each, and on one live hive (2026-11-07) a full replay spent ~400
+// calls while the budget was already below the conserve threshold. The pause
+// covers record answers too: the sinks can make calls of their own (the
+// rework read for journeyed merges), so a batch never runs outside normal.
 func (c *Client) terminalEnrichmentBudgetAllows() bool {
 	mode, snap := c.APIBudgetMode()
 	s := &c.prTerminalEnrichment
