@@ -18,6 +18,20 @@ const appAuthHealedCloseReason = "auto-closed: the GitHub App successfully poste
 // close path is inspectable the same way.
 const closeReasonMetadataKey = "close_reason"
 
+// IsHiveAutoClosed reports a bead one of this file's heal paths closed
+// (app-auth, repo-access or PR-linked). Those closes keep the bead's actor but
+// are the hive's writes, so kick outcomes do not count them as the agent's.
+func IsHiveAutoClosed(b *beads.Bead) bool {
+	if b == nil {
+		return false
+	}
+	switch b.Meta(closeReasonMetadataKey) {
+	case appAuthHealedCloseReason, repoAccessHealedCloseReason, prLinkedCloseReason:
+		return true
+	}
+	return false
+}
+
 // appAuthFindingPatterns recognize advisory findings that describe THIS hive's
 // own GitHub access — the App not being installed, or the installation lacking
 // repo permissions. These are environment conditions the hive can verify

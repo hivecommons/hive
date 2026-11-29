@@ -327,6 +327,7 @@ func (c *Client) processIssueRequests(ctx context.Context, nowFn func() time.Tim
 }
 
 func (c *Client) processIssueRequestsInDir(ctx context.Context, nowFn func() time.Time, dir string) {
+	SweepSettledRequestFiles(c.logger, dir, SettledRequestTTL, nowFn())
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return

@@ -173,6 +173,21 @@ func TestSupervisorKickFromPackHasNoGitHubInstructions(t *testing.T) {
 				t.Errorf("L%d: supervisor kick lost a seam %q:\n%s", level, seam, msg)
 			}
 		}
+		// hivecommons/hive#20356: the closing seam must not ask for a bead per
+		// finding on every pass, which made the supervisor restate its own
+		// open beads, and must say the pass ends with the summary.
+		for _, want := range []string{
+			"recording each new or changed finding in an advisory bead",
+			"update that bead instead of writing a duplicate",
+			"When the pass is done, reply with the summary and stop.",
+		} {
+			if !strings.Contains(msg, want) {
+				t.Errorf("L%d: supervisor closing seam is missing %q:\n%s", level, want, msg)
+			}
+		}
+		if strings.Contains(msg, "recording each finding in an advisory bead") {
+			t.Errorf("L%d: supervisor closing seam still asks for a bead per finding:\n%s", level, msg)
+		}
 	}
 }
 

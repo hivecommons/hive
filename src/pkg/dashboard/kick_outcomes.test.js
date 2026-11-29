@@ -24,6 +24,16 @@ test('all seven outcome kinds and real evidence render', () => {
   assert.ok(html.includes('&lt;This is untrusted agent text.&gt;'));
 });
 
+test('bead outcomes show their counts only in detailed responses', () => {
+  const kick = {kind: 'recorded_beads', summary: 'recorded beads: closed 31, created 0', beads: {created: 0, closed: 31}};
+  const render = build().kickOutcomesHtml;
+  const html = render({detail: true, kicks: [kick]});
+  assert.match(html, /Recorded beads/);
+  assert.match(html, /Beads: closed 31, created 0/);
+  assert.doesNotMatch(render({detail: false, latest: kick}), /Beads:/);
+  assert.doesNotMatch(render({detail: true, kicks: [{kind: 'commented'}]}), /Beads:/);
+});
+
 test('timestamps use the shared dashboard formatter and preserve unknown-time fallbacks', () => {
   const timestamps = [];
   const {kickOutcomesHtml} = build({}, () => {}, date => {

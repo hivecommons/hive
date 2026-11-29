@@ -106,9 +106,10 @@ type Dependencies struct {
 	Governor          *governor.Governor
 	// KickOutcomes is the durable per-kick outcome record behind
 	// GET /api/kick-outcomes (hivecommons/hive#18916). Nil answers 503.
-	KickOutcomes KickOutcomeSource
-	GHClient     *ghpkg.Client
-	GHAppAuth    *ghpkg.AppAuth
+	KickOutcomes  KickOutcomeSource
+	GHClient      *ghpkg.Client
+	RepoHoldForge func(repo string) RepoHoldForge
+	GHAppAuth     *ghpkg.AppAuth
 	// GHTokenScopes is the boot-time PAT scope probe result (see
 	// ghpkg.CheckTokenScopes). It is set only on the token-auth path; the App
 	// path leaves it at ScopeStatusSkipped because Apps carry permissions, not

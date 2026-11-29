@@ -11,6 +11,67 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-29 (v5.388.3)
+
+### Fixed
+
+- Kick outcomes now report `recorded_beads`, with closed and created counts, for a turn whose only output was beads the agent created or closed, instead of "ended, no visible action". Pull requests, pushes and comments still rank above it, and a refusal still wins. (#20368)
+
+## 2026-11-29 (v5.388.2)
+
+### Fixed
+
+- fix: deflake TestKickServerStopsWaitingForTheCollect (#20396)
+
+## 2026-11-29 (v5.388.1)
+
+### Fixed
+
+- Settled request results and set-aside requests in every agent request queue are now removed after 24 hours instead of piling up for as long as hive runs.
+
+## 2026-11-29 (v5.388.0)
+
+### Added
+
+- Added `hive-status`, a read-only agent tool the supervisor runs to read agent health (`hive-status faults`, `hive-status agents --json`) from the hive, so it no longer has to parse `/data/hive-state.json` (#20372).
+
+## 2026-11-29 (v5.387.1)
+
+### Fixed
+
+- The Projects card now puts a PR with red CI in the Blocked band, including one queued for auto-merge, unless the merge sweep has judged it eligible (red only on non-required checks); the band now recognises the `failure` CI status the GitHub client reports (#20361).
+
+## 2026-11-29 (v5.387.0)
+
+### Added
+
+- `bd list` can now bound, order and project its output: `--limit <n>`, `--sort created|updated|seen` with `--reverse`, `--fields id,title,...` (or `--brief`) and `--older-than <dur>`, so an agent can read "the 10 least recently confirmed beads" in about a kilobyte instead of a 246 KB full listing. `bd show <id>` prints one bead, `bd close` takes several ids, and `bd close --older-than <dur> [--actor <a>] [--dry-run]` retires stale open beads without reading them first (#20371).
+
+## 2026-11-29 (v5.386.13)
+
+### Fixed
+
+- A Forgejo pull request now gets a real merge verdict on the Projects card instead of "CI unknown": work discovery reads its combined commit status, failing checks and mergeability, and it is merge-eligible only when its combined status is green and it has no conflicts, the same rule the Forgejo sweep merges on (#20364).
+- Allow verified hive owners to hold and release Forgejo items from the dashboard, protect held pull requests from auto-merge, and hide unsupported queue actions.
+
+## 2026-11-29 (v5.386.12)
+
+### Fixed
+
+- A pull request on a Forgejo, Gitea or GitLab repo whose CI the hive has not read is no longer marked merge-eligible; its verdict is now "unknown" with the reason "CI unknown", and it stays out of the Merge-eligible band and `merge-eligible.json` (#20360).
+
+## 2026-11-29 (v5.386.11)
+
+### Fixed
+
+- `bd remember --help` and `-h` now show usage without creating a bead; unknown options are rejected, and `--` permits facts beginning with a dash.
+
+## 2026-11-29 (v5.386.10)
+
+### Fixed
+
+- The ADVISORY supervisor now checks open beads before writing one, updates an existing bead instead of restating it, and ends its pass with a summary; the inference-backend kick no longer forbids the tool-free final reply that ends a turn (#20356).
+
 ## 2026-11-29 (v5.386.9)
 
 ### Fixed
