@@ -84,6 +84,7 @@ func TestSummaries(t *testing.T) {
 	for kind, want := range map[string]string{
 		KindStillRunning: "still running", KindEndedNoVisibleAction: "ended, no visible action",
 		KindStoodDown: "stood down", KindOpenedPR: "opened a PR",
+		KindRecordedBeads: "recorded beads",
 	} {
 		if got := Summary(Record{}, Outcome{Kind: kind}); got != want {
 			t.Errorf("%s: %q", kind, got)
