@@ -163,6 +163,15 @@
       }
     }
 
+    // acmmUnscoredChip marks a criterion that is listed as a practice but
+    // counts toward no level (#20125), so a red row there does not read as
+    // the reason a level failed.
+    function acmmUnscoredChip(c) {
+      if (!c.unscored) return '';
+      return '<span class="badge-status"' +
+        ' title="Recommended practice, listed for reference. It does not count toward any level.">practice, not scored</span>';
+    }
+
     function acmmCriterionRow(c, repoName) {
       const icon = c.passed ? '✅' : '❌';
       const tip = ACMM_CRITERION_TIPS[c.id] || '';
@@ -197,6 +206,7 @@
         '<span style="font-size:0.9rem">' + icon + '</span>' +
         '<span style="font-size:var(--fs-base);font-weight:500;flex:1">' + escapeHtml(c.name) + '</span>' +
         waivedChip +
+        acmmUnscoredChip(c) +
         acmmCreditChip(c) +
         acmmMergeLaneAction(c, repoName || _acmmSelectedRepo || ((_acmmEvalData && (_acmmEvalData.repo_results || []).length === 1) ? _acmmEvalData.repo_results[0].repo : '')) +
         issueBtn +
@@ -592,11 +602,12 @@
       const active = acmmGetActiveData();
       const results = active.criteria_results || active.CriteriaResults || [];
       const levels = active.levels || active.Levels || [];
-      const totalPassed = results.filter(c => c.passed).length;
+      const scoredResults = results.filter(c => !c.unscored);
+      const totalPassed = scoredResults.filter(c => c.passed).length;
       const hasMultiRepo = (d.repo_results || []).length > 1;
 
       const criteriaScope = _acmmSelectedRepo ? ' for ' + escapeHtml(_acmmSelectedRepo) : (hasMultiRepo ? ' (union aggregate across ' + d.repo_results.length + ' repos)' : '');
-      let html = '<p class="dialog-note">' + totalPassed + ' of ' + results.length + ' criteria detected' + criteriaScope + '. Click a level row to see details.</p>';
+      let html = '<p class="dialog-note">' + totalPassed + ' of ' + scoredResults.length + ' scored criteria detected' + criteriaScope + '. Click a level row to see details.</p>';
 
       for (const lvl of levels) {
         const criteria = results.filter(c => c.level === lvl.level);
@@ -616,11 +627,12 @@
             '<span>' + (c.passed ? '✅' : '❌') + '</span>' +
             '<span>' + escapeHtml(c.name) + '</span>' +
             (c.waived ? '<span class="fs-2xs text-success" title="' + escapeHtml('Satisfied by ' + (c.waiver_satisfied_by || '.acmm.yml') + ', not by a file in this repo') + '">⌾ waived</span>' : '') +
+            acmmUnscoredChip(c) +
             '</div>';
         }
         html += '</div>';
       }
-      acmmShowDialog('All Criteria — ' + totalPassed + '/' + results.length, html);
+      acmmShowDialog('All Criteria — ' + totalPassed + '/' + scoredResults.length, html);
     }
 
     function acmmShowDialog(title, bodyHtml) {

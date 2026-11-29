@@ -637,8 +637,16 @@ func TestHandleACMMEvaluation_JSONShape(t *testing.T) {
 		t.Fatalf("failed to decode response: %v; body=%s", err, rec.Body.String())
 	}
 
-	if eval.CriteriaTotal != len(universalCriteria) {
-		t.Fatalf("CriteriaTotal = %d, want %d (len(universalCriteria))", eval.CriteriaTotal, len(universalCriteria))
+	// CriteriaTotal counts scored criteria only (#20125); the unscored ones
+	// are still listed in CriteriaResults below.
+	scoredCriteria := 0
+	for _, c := range universalCriteria {
+		if c.Scored() {
+			scoredCriteria++
+		}
+	}
+	if eval.CriteriaTotal != scoredCriteria {
+		t.Fatalf("CriteriaTotal = %d, want %d (scored criteria in universalCriteria)", eval.CriteriaTotal, scoredCriteria)
 	}
 	if eval.LastEvaluatedAt == "" {
 		t.Fatal("expected LastEvaluatedAt to be set")
