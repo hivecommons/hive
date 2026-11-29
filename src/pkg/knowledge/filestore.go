@@ -39,6 +39,11 @@ type FileStore struct {
 	prevPageCount int
 	embedCache    *EmbeddingCache
 	accessCounts  map[string]int
+
+	// commitTimes, when set, supplies each page's freshness time (keyed by
+	// slash-separated path relative to rootDir) in place of the file mtime.
+	// A git source sets it; a nil map or missing entry means unknown.
+	commitTimes func() map[string]time.Time
 }
 
 type filePage struct {
@@ -68,6 +73,11 @@ type filePage struct {
 
 // NewFileStore creates a store that indexes markdown files under rootDir.
 func NewFileStore(rootDir string, name string, logger *slog.Logger) (*FileStore, error) {
+	return newFileStore(rootDir, name, logger, nil)
+}
+
+// newFileStore is NewFileStore with an optional per-file commit-time source.
+func newFileStore(rootDir string, name string, logger *slog.Logger, commitTimes func() map[string]time.Time) (*FileStore, error) {
 	info, err := os.Stat(rootDir)
 	if err != nil {
 		return nil, fmt.Errorf("vault directory %s: %w", rootDir, err)
@@ -84,6 +94,7 @@ func NewFileStore(rootDir string, name string, logger *slog.Logger) (*FileStore,
 		logger:       logger,
 		embedCache:   embedder,
 		accessCounts: make(map[string]int),
+		commitTimes:  commitTimes,
 	}
 
 	s.loadAccessCounts()
@@ -160,6 +171,12 @@ func (s *FileStore) factPath(title string) string {
 func (s *FileStore) reindex() {
 	pages := make(map[string]filePage)
 
+	// Read commit times before taking s.mu: the history pass runs git.
+	var commitTimes map[string]time.Time
+	if s.commitTimes != nil {
+		commitTimes = s.commitTimes()
+	}
+
 	err := filepath.WalkDir(s.rootDir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
@@ -198,6 +215,11 @@ func (s *FileStore) reindex() {
 
 		parsed := parseObsidianFileDetailed(string(data), filepath.Base(slug))
 
+		modTime := info.ModTime()
+		if s.commitTimes != nil {
+			modTime = commitTimes[filepath.ToSlash(rel)]
+		}
+
 		embeddingText := parsed.title + " " + strings.Join(parsed.tags, " ") + " " + parsed.body
 		embedding := s.embedCache.Embed(embeddingText)
 
@@ -215,7 +237,7 @@ func (s *FileStore) reindex() {
 			SourceURL:  parsed.sourceURL,
 			SourceDate: parsed.sourceDate,
 			Path:       path,
-			ModTime:    info.ModTime(),
+			ModTime:    modTime,
 			Embedding:  embedding,
 		}
 		page.State = parsed.state
