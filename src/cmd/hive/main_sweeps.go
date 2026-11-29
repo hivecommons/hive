@@ -2670,8 +2670,9 @@ func reviewDeltaDiffFor(ctx context.Context, cfg *config.Config, differ reviewPl
 	prior, ok := artifact.PriorAggregateFor(repo, number, headSHA)
 	if !ok || !review.PriorAnchorsDelta(prior) {
 		// A prior that anchors no delta (a reject or an incomplete
-		// verdict, or one a review head left unanswered) gets a full
-		// review, which needs no compare.
+		// verdict, one a review head left unanswered, or one in which a
+		// perspective says only that a rate limit kept it from reading
+		// the PR) gets a full review, which needs no compare.
 		return nil
 	}
 	diff := differ.ReviewDeltaDiff(ctx, repo, baseRef, prior.HeadSHA, headSHA)
