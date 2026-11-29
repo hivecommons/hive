@@ -256,7 +256,8 @@
 
     function prCIFailing(pr) {
       const checks = (pr && pr.failing_checks) || [];
-      return pr && String(pr.ci_status || '').toLowerCase() === 'failing' && Array.isArray(checks) && checks.length > 0;
+      const status = String((pr && pr.ci_status) || '').toLowerCase();
+      return !!pr && (status === 'failure' || status === 'failing') && Array.isArray(checks) && checks.length > 0;
     }
 
     function prGitHubReview(pr) {
@@ -307,6 +308,7 @@
       };
       let band = 'open';
       if (matches.waiting) band = 'waiting';
+      else if (prCIFailing(pr)) band = 'blocked';
       else if (matches.eligible) band = 'eligible';
       else if (matches.blocked) band = 'blocked';
       else if (matches.inReview) band = 'in-review';
@@ -334,7 +336,7 @@
       const cfg = repoIssueBandConfig();
       switch (band) {
         case 'waiting': return { label: 'Needs human', rule: 'held, or labelled ' + Array.from(new Set(PR_HUMAN_GATE_LABELS.concat(cfg.waitingLabels || []).map(l => String(l).toLowerCase()))).join(', ') + ' — a human must review, decide, or release the hold before automation continues' };
-        case 'eligible': return { label: 'Merge-eligible', rule: 'sweep verdict eligible, or queued for Hive auto-merge — nothing needed; it merges on its own' };
+        case 'eligible': return { label: 'Merge-eligible', rule: 'sweep verdict eligible, or queued for Hive auto-merge with CI not failing; nothing needed, it merges once CI is green' };
         case 'blocked': return { label: 'Blocked', rule: 'blocked sweep verdict, merge conflicts, or failing CI — read the verdict, rebase, or fix the checks' };
         case 'in-review': return { label: 'In review', rule: 'outstanding sweep verdict, a Hive review posted, or a GitHub review decision — nothing needed until the review resolves' };
         case 'draft': return { label: 'Draft', rule: 'draft on GitHub — nothing needed until it is marked ready for review' };

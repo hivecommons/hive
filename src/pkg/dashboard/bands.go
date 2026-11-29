@@ -215,6 +215,10 @@ func prBand(pr github.PullRequest, verdict *github.MergeVerdict, held bool, cfg 
 	switch {
 	case waiting:
 		band = "waiting"
+	case prCIFailing(pr):
+		// Red CI outranks the queued label: the auto-merge sweep skips a red
+		// PR, so it is blocked, not merge-eligible (hivecommons/hive#20361).
+		band = "blocked"
 	case eligible:
 		band = "eligible"
 	case blocked:
@@ -375,7 +379,7 @@ func prBandSpec(key string, cfg config.DashboardIssueBandsConfig) BandSpec {
 		labels := uniqueLowerLabels(append(append([]string{}, prHumanGateLabels...), norm.WaitingLabels...))
 		return BandSpec{Key: key, Label: "Needs human", Rule: "held, or labelled " + strings.Join(labels, ", ") + " — a human must review, decide, or release the hold before automation continues"}
 	case "eligible":
-		return BandSpec{Key: key, Label: "Merge-eligible", Rule: "sweep verdict eligible, or queued for Hive auto-merge — nothing needed; it merges on its own"}
+		return BandSpec{Key: key, Label: "Merge-eligible", Rule: "sweep verdict eligible, or queued for Hive auto-merge with CI not failing; nothing needed, it merges once CI is green"}
 	case "blocked":
 		return BandSpec{Key: key, Label: "Blocked", Rule: "blocked sweep verdict, merge conflicts, or failing CI — read the verdict, rebase, or fix the checks"}
 	case "in-review":
@@ -513,7 +517,13 @@ func prQueued(labels map[string]bool, autoMergeLabel string) bool {
 	return labels[want]
 }
 
+// prCIFailing reports red CI. The GitHub client sets CIStatus to "failure"
+// (see github.PullRequest.HasFailingRequiredCheck); "failing" is still
+// accepted for older callers and fixtures (hivecommons/hive#20361).
 func prCIFailing(pr github.PullRequest) bool {
+	if pr.HasFailingRequiredCheck() {
+		return true
+	}
 	return strings.ToLower(pr.CIStatus) == "failing" && len(pr.FailingChecks) > 0
 }
 
