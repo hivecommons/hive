@@ -138,10 +138,11 @@ func newestReviewOnHead(reviews []*gh.PullRequestReview, state, head string) *gh
 // deriving 085.
 //
 // A change request survives the hive's own base merge: when head is nothing
-// but the App's merge of the base branch into the head a trusted maintainer
-// asked for changes on (carriedTrustedHumanChangesRequested), the review
-// still stands for head, so the fixer is kicked for it. Any other push ends
-// it, as before.
+// but the hive's merge of the base branch into the head a trusted maintainer
+// asked for changes on (carriedTrustedHumanChangesRequested), the App's
+// update-branch merge or one of its agents' own merges of the base
+// (conflict resolutions included), the review still stands for head, so
+// the fixer is kicked for it. Any other push ends it, as before.
 func (c *Engine) humanChangesRequestedForHead(ctx context.Context, owner, repo string, number int, head string) bool {
 	changed, _ := c.humanChangesRequestedForHeadRead(ctx, owner, repo, number, head)
 	return changed
@@ -218,28 +219,44 @@ func (c *Engine) humanChangesRequestedForHeadRead(ctx context.Context, owner, re
 }
 
 // humanChangesRequestedCarriedMessage is the one INFO line logged when a
-// person's change request follows the PR over the hive's own base merge.
+// person's change request follows the PR over the hive's own base merge
+// (the App's update-branch merge or an agent's merge of the base).
 const humanChangesRequestedCarriedMessage = "human change request carried over the hive's base merge"
 
 // carriedTrustedHumanChangesRequested returns a trusted maintainer's standing
 // CHANGES_REQUESTED review (among reviews, standingTrustedHumanReviews) on an
-// earlier head of which head is nothing but the hive's own base refresh, and
-// that earlier head. "Base refresh" is hgithub.BaseRefreshChecker's proof:
-// every commit from the reviewed head to head is a GitHub-verified merge
-// commit the App made, whose parents are the previous head and a commit on
-// the base branch, and the PR's diff against the base is unchanged (at most
-// a few such hops). A content push, a rebase, anyone else's merge or a
-// changed diff answers false, and the change request ends there as before.
-// The review must still be the reviewer's standing opinion: a later approval
-// or a dismissal already removed it from reviews. The newest qualifying
-// review wins. Read failures answer false.
+// earlier head of which head is nothing but the hive's own base merge, and
+// that earlier head. "Base merge" is hgithub.BaseRefreshChecker's
+// CheckHiveBaseMerge proof: every commit from the reviewed head to head is a
+// merge commit the hive made, whose parents are the previous head and the
+// merge-base with the base branch (at most a few such hops). "The hive
+// made" is the App's GitHub-verified update-branch merge, or a merge whose
+// GitHub-linked author is the App or one of the hive's own logins
+// (StageLabelPolicy.HiveAuthor): an agent's own merge of the base, which it
+// pushes unsigned under the App's noreply address. The PR's diff is not
+// compared: an agent's merge that resolved conflicts changed the PR's hunks,
+// but resolving a conflict is not an answer to the review. A content push,
+// a rebase, a merge of anything but the base, or a merge by anyone else (a
+// person, another bot) answers false, and the change request ends there as
+// before.
 //
-// The request follows the head across every App base-merge hop (the proof
+// That attribution can be forged, and a conflict resolution can carry any
+// change; both are acceptable here only because the carry can never lift
+// anything: a carried change request keeps the head at the author's fixing
+// stage and out of every merge, the fixer is kicked at most
+// escalation.MaxReEngagements times before the PR parks for a person, and
+// the approval and decision carries (DecisionCarrier, the workflow fence)
+// keep requiring CheckBaseRefresh's verified, diff-unchanged App merge. The review must still be the reviewer's
+// standing opinion: a later approval or a dismissal already removed it from
+// reviews. The newest qualifying review wins. Read failures answer false.
+//
+// The request follows the head across every such base-merge hop (the proof
 // walks back to the reviewed head), so the stage keeps reading it as the
 // author's turn. The planner does not kick it again while the fix already
-// kicked for it has no recorded attempt (review.carriedRequestFixPending). The refresh proof is memoised
-// for definite answers (BaseRefreshChecker.Known), so a known refresh costs
-// no PR read. definite is false when a read failed (the PR, a commit or a
+// kicked for it has no recorded attempt (review.carriedRequestFixPending).
+// The proof is memoised for definite answers
+// (BaseRefreshChecker.KnownHiveBaseMerge), so a known merge costs no PR
+// read. definite is false when a read failed (the PR, a commit or a
 // compare), so a false answer is not settled.
 func (c *Engine) carriedTrustedHumanChangesRequested(ctx context.Context, owner, repo string, number int, head string, reviews []*gh.PullRequestReview) (*gh.PullRequestReview, string, bool, bool) {
 	if c == nil || c.gh == nil || c.transport == nil || head == "" {
@@ -259,7 +276,12 @@ func (c *Engine) carriedTrustedHumanChangesRequested(ctx context.Context, owner,
 		if !strings.EqualFold(rv.GetState(), "CHANGES_REQUESTED") || from == "" || from == head {
 			continue
 		}
-		refresh, seen := c.baseRefresh.Known(owner, repo, number, from, head)
+		refresh, seen := c.baseRefresh.KnownHiveBaseMerge(owner, repo, number, from, head)
+		if verified, known := c.baseRefresh.Known(owner, repo, number, from, head); known && verified {
+			// A verified App refresh another carry already proved is the
+			// hive's base merge too.
+			refresh, seen = true, true
+		}
 		switch {
 		case seen && refresh:
 			if newer(found, rv) {
@@ -280,8 +302,9 @@ func (c *Engine) carriedTrustedHumanChangesRequested(ctx context.Context, owner,
 			return nil, "", false, false
 		}
 		baseRef := pr.GetBase().GetRef()
+		isHive := c.stagePolicy().HiveAuthor
 		for _, rv := range unknown {
-			refresh, sure := c.baseRefresh.CheckBaseRefresh(ctx, c.gh.Repositories, owner, repo, number, baseRef, rv.GetCommitID(), head, app)
+			refresh, sure := c.baseRefresh.CheckHiveBaseMerge(ctx, c.gh.Repositories, owner, repo, number, baseRef, rv.GetCommitID(), head, app, isHive)
 			if !sure {
 				definite = false
 			}
@@ -303,7 +326,8 @@ func (c *Engine) carriedTrustedHumanChangesRequested(ctx context.Context, owner,
 // sentinelBlockedUnlessHumanChangesRequested refines a sentinel block: the
 // lane stops before it reads the PR's reviews, so a trusted maintainer's
 // CHANGES_REQUESTED review on the current head (or carried over the hive's
-// own base merge) was never recorded and the fixer never kicked. With one,
+// own base merge, an agent's merge of the base included) was never recorded
+// and the fixer never kicked. With one,
 // the lane reason is human-changes-requested and the stage is the author's
 // fixing stage; only a person merges the PR either way. Any other reason is
 // returned unchanged.
