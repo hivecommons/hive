@@ -1,1 +1,0 @@
-- The CI-poll guard counts a compound command line such as `gh pr checks 1; hive-gh pr checks 2` once instead of once per `gh` it contains, so checking two PRs twice each no longer reads as four repeated polls and no longer triggers a stop-polling nudge and a `ci_poll_nudge` self-report. ([#20459](https://github.com/hivecommons/hive/issues/20459))
