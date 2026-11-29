@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-29 (v6.68.9)
+
+### Fixed
+
+- An agent that needs its backend login renewed no longer files an `agent_login_required` selfreport upstream, from either the login scanner's `login required detected` or the watchdog's `watchdog: agent credential failure`. The login pause already notifies the spoke's operator with the login command and the watchdog raises a dashboard alert, so the class stays local, and a tracker an older release opened retires through the ordinary recovery path. Other classes, and `github_app_not_installed` on a hive with a real org, are still filed (#20145, port of #19635).
+
 ## 2026-11-29 (v6.68.8)
 
 ### Fixed
