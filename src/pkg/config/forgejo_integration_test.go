@@ -66,6 +66,40 @@ func TestForgejoIntegrationValidate(t *testing.T) {
 	}
 }
 
+func TestForgejoContributorAudiencesValidate(t *testing.T) {
+	valid := func() *ForgejoIntegrationConfig {
+		c := validIntegration()
+		c.ContributorAudiences = map[string]string{"org/repo": "repo-aud", "org/other": "other-aud"}
+		return c
+	}
+	if err := valid().Validate(); err != nil {
+		t.Fatal(err)
+	}
+	onlyContributor := valid()
+	onlyContributor.Audiences = nil
+	if err := onlyContributor.Validate(); err != nil {
+		t.Fatalf("contributor-only integration: %v", err)
+	}
+	for name, mutate := range map[string]func(*ForgejoIntegrationConfig){
+		"missing owner":       func(c *ForgejoIntegrationConfig) { c.ContributorAudiences["repo"] = "x" },
+		"extra component":     func(c *ForgejoIntegrationConfig) { c.ContributorAudiences["org/repo/extra"] = "x" },
+		"path traversal":      func(c *ForgejoIntegrationConfig) { c.ContributorAudiences["org/.."] = "x" },
+		"whitespace":          func(c *ForgejoIntegrationConfig) { c.ContributorAudiences["org /repo"] = "x" },
+		"empty audience":      func(c *ForgejoIntegrationConfig) { c.ContributorAudiences["org/repo"] = " " },
+		"shared repositories": func(c *ForgejoIntegrationConfig) { c.ContributorAudiences["org/other"] = " repo-aud " },
+		"shared tier":         func(c *ForgejoIntegrationConfig) { c.ContributorAudiences["org/repo"] = "aud-c" },
+		"shared REST":         func(c *ForgejoIntegrationConfig) { c.RESTAudience = "repo-aud" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := valid()
+			mutate(c)
+			if err := c.Validate(); err == nil {
+				t.Fatal("invalid contributor audience accepted")
+			}
+		})
+	}
+}
+
 func TestForgejoIntegrationPreviousKeyFiles(t *testing.T) {
 	served := validIntegration()
 	served.ServeKeyList = true

@@ -151,26 +151,6 @@ func issueUmbrellaLabel(labels []string, spekUmbrella bool) string {
 	return ""
 }
 
-// issueClaimParkLabel returns the park label that puts labels out of the
-// agent queue on a person's decision — the issue parking stage
-// (stage/045-needs-decision, or the operator's renamed spelling), the agent
-// escalation labels (needs-spec, needs-reporter-confirmation, …) and the
-// retired decision labels — or "". needs-human and the hold family are
-// reported separately by the caller.
-func (c *Client) issueClaimParkLabel(labels []string) string {
-	if label := parkedOnPersonLabel(IssueStageInput{Labels: labels}); label != "" {
-		return label
-	}
-	if renamed := c.needsDecisionLabel(); renamed != "" {
-		for _, l := range labels {
-			if trimmed := strings.TrimSpace(l); strings.EqualFold(trimmed, renamed) {
-				return trimmed
-			}
-		}
-	}
-	return ""
-}
-
 // IssueClaimBlockReason checks current forge labels before an automated claim.
 // It is the admission gate for EVERY automated claim producer — the ledger
 // (start signals, kick listings, forced takeovers, renewals), the `claim`
@@ -242,25 +222,11 @@ func (c *Client) issueClaimGate(ctx context.Context, repo string, number int) (i
 		createdAt:      issue.GetCreatedAt().Time,
 		authorHuman:    c.isHumanAuthor(issue.GetUser()),
 	}
-	labels := res.labels
-	switch {
-	case hasIssueNeedsHumanLabel(labels):
-		res.reason = "needs-human"
-		res.held = true
-	case c.isHeld(labels):
-		res.reason = ClaimBlockReasonHold
-		res.held = true
-	case hasBlockedLabel(labels):
-		res.reason = blockedClaimReason(issue.GetBody())
-	}
-	if res.reason != "" {
-		return res, nil
-	}
-	if label := c.issueClaimParkLabel(labels); label != "" {
-		res.reason = ClaimBlockReasonParkedPrefix + label
-	} else if label := claims.NeverClaimReason(labels, c.neverClaimLabelSet(), issue.GetBody()); label != "" {
-		res.reason = ClaimBlockReasonNeverClaimPrefix + label
-	}
+	c.holdLabelsMu.RLock()
+	holdLabels := append([]string(nil), c.holdLabels...)
+	c.holdLabelsMu.RUnlock()
+	labelGate := IssueAssignLabelGate(res.labels, issue.GetBody(), holdLabels, c.neverClaimLabelSet(), c.needsDecisionLabel())
+	res.reason, res.held = labelGate.Reason, labelGate.Held
 	return res, nil
 }
 
@@ -380,6 +346,37 @@ type IssueAssignGate struct {
 	AwaitingTriage bool
 	// Closed is true when the forge reports the issue closed.
 	Closed bool
+}
+
+// IssueAssignLabelGate applies the claim label policy to a forge issue read.
+// Reporter trust, issue state and source-specific admission are checked by
+// the caller, which knows the forge's available author metadata.
+func IssueAssignLabelGate(labels []string, body string, holdLabels, neverClaimLabels []string, needsDecision string) IssueAssignGate {
+	out := IssueAssignGate{Labels: labels}
+	switch {
+	case hasIssueNeedsHumanLabel(labels):
+		out.Reason, out.Held = "needs-human", true
+	case HasHoldLabelWith(labels, holdLabels):
+		out.Reason, out.Held = ClaimBlockReasonHold, true
+	case hasBlockedLabel(labels):
+		out.Reason = blockedClaimReason(body)
+	default:
+		park := parkedOnPersonLabel(IssueStageInput{Labels: labels})
+		if park == "" && needsDecision != "" {
+			for _, label := range labels {
+				if strings.EqualFold(strings.TrimSpace(label), needsDecision) {
+					park = strings.TrimSpace(label)
+					break
+				}
+			}
+		}
+		if park != "" {
+			out.Reason = ClaimBlockReasonParkedPrefix + park
+		} else if label := claims.NeverClaimReason(labels, neverClaimLabels, body); label != "" {
+			out.Reason = ClaimBlockReasonNeverClaimPrefix + label
+		}
+	}
+	return out
 }
 
 // IssueAssignBlockReason reads the issue once and applies every refusal

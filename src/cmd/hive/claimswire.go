@@ -194,7 +194,7 @@ func buildClaimsLedger(cfg *config.Config, logger *slog.Logger) *claims.Ledger {
 // installClaimAdmissionCheck gates every automated ledger producer on current
 // labels, including renewals and forced takeovers. Resolve the client per call
 // because App setup can finish after boot.
-func installClaimAdmissionCheck(ctx context.Context, ledger *claims.Ledger, client func() *github.Client, integrationCheck ...func(string, int) string) {
+func installClaimAdmissionCheck(ctx context.Context, ledger *claims.Ledger, client func() *github.Client, cfg *config.Config, gate func(context.Context, string, int) (github.IssueAssignGate, error), claimGate func(context.Context, string, int, string, bool, bool) (string, error), integrationCheck ...func(string, int) string) {
 	if ledger == nil || client == nil {
 		return
 	}
@@ -210,6 +210,25 @@ func installClaimAdmissionCheck(ctx context.Context, ledger *claims.Ledger, clie
 		}
 		ctx, cancel := context.WithTimeout(ctx, claimsGitHubTimeout)
 		defer cancel()
+		if cfg != nil && cfg.ForgeKindForRepo(req.Repo) == config.ForgeForgejo {
+			if gate == nil {
+				return "", fmt.Errorf("live issue gate unavailable for %s", req.Repo)
+			}
+			result, err := gate(ctx, req.Repo, req.Issue)
+			if err != nil || result.Reason != "" {
+				return result.Reason, err
+			}
+			if req.Kind == claims.KindContributor {
+				if label, ok := cfg.Hub.MatchContributeSkipLabel(result.Labels); ok {
+					return "contribute skip label: " + label, nil
+				}
+			}
+			if claimGate == nil {
+				return "", fmt.Errorf("forge claim safety gate unavailable for %s", req.Repo)
+			}
+			_, held := ledger.Lookup(req.Repo, req.Issue)
+			return claimGate(ctx, req.Repo, req.Issue, req.Holder, !held && !req.PRStarted, req.Kind == claims.KindContributor)
+		}
 		gh := client()
 		if gh == nil {
 			return "", github.ErrNoGitHubClient
@@ -319,6 +338,9 @@ func githubClaimHooks(ctx context.Context, cfg *config.Config, client func() *gi
 	}
 	return claims.Hooks{
 		OnClaimed: func(c claims.Claim, outcome claims.Outcome) {
+			if cfg.ForgeKindForRepo(c.Repo) == config.ForgeForgejo {
+				return
+			}
 			queue.run(c.Key(), func() {
 				if comment && outcome == claims.OutcomeClaimed {
 					if ledgerMode {
@@ -355,6 +377,9 @@ func githubClaimHooks(ctx context.Context, cfg *config.Config, client func() *gi
 			})
 		},
 		OnTakenOver: func(now, previous claims.Claim) {
+			if cfg.ForgeKindForRepo(now.Repo) == config.ForgeForgejo {
+				return
+			}
 			queue.run(now.Key(), func() {
 				if comment {
 					if ledgerMode {
@@ -387,6 +412,9 @@ func githubClaimHooks(ctx context.Context, cfg *config.Config, client func() *gi
 			})
 		},
 		OnReleased: func(c claims.Claim, reason string) {
+			if cfg.ForgeKindForRepo(c.Repo) == config.ForgeForgejo {
+				return
+			}
 			queue.run(c.Key(), func() {
 				if label {
 					// One fresh read, then only the "who" labels still present

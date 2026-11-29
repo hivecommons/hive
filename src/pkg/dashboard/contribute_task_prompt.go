@@ -94,6 +94,11 @@ func buildTaskPromptForContributorWithIssue(ref worksource.Ref, title, body, bra
 			" This work item lives in the %s work source, not in GitHub Issues; read it at %s.",
 			sourceLabel(ref.SourceType), ref.URL)
 	}
+	if hints.Forge == config.ForgeForgejo {
+		return buildForgejoTaskPrompt(ref, title, taskBaseBranchForIssue(title, body, branchOverride, repoFull, upstreamBranch()), guide, hints.Host) +
+			" When the PR resolves the issue, include 'Closes " + shortIssueRef(issueRef) + "' in its body; use 'Refs " + shortIssueRef(issueRef) + "' only for partial work." +
+			artifactCommitTrailers(issueRef)
+	}
 	// #5729: the prompt has to CARRY the base branch. The checkout is reused
 	// across tasks and nothing resets it, so the branch on disk answers the
 	// previous task, not this one — and an agent follows the instruction it was
@@ -115,9 +120,15 @@ func (h *ContributeWSHub) taskPromptRepoHints(repo string) taskPromptRepoHints {
 		return taskPromptRepoHints{}
 	}
 	cfg := h.server.deps.Config
+	host := cfg.GitHub.ResolvedBaseURL()
+	forge := cfg.ForgeKindForRepo(repo)
+	if forge == config.ForgeForgejo {
+		host = cfg.ForgeURLForRepo(repo)
+	}
 	return taskPromptRepoHints{
 		Companions: cfg.CompanionReposFor(repo),
-		Host:       cfg.GitHub.ResolvedBaseURL(),
+		Host:       host,
+		Forge:      forge,
 	}
 }
 
@@ -126,7 +137,11 @@ func artifactTrailerPromptInstruction(issueRef string) string {
 	if issueRef == "" {
 		return ""
 	}
-	return contributorPRClosingInstruction(issueRef) + " For every commit you create for this implementation stage, include these informational trailers in the commit message: 'Hive-Run: " + issueRef + "', 'Hive-Plan: <plan section or plan name>', and 'Hive-Spec: <spec name>#<clause id>'. Use the plan and Spektacular spec/clause identifiers supplied by the task when available; if one is not available, still include the trailer with the best known identifier."
+	return contributorPRClosingInstruction(issueRef) + artifactCommitTrailers(issueRef)
+}
+
+func artifactCommitTrailers(issueRef string) string {
+	return " For every commit you create for this implementation stage, include these informational trailers in the commit message: 'Hive-Run: " + issueRef + "', 'Hive-Plan: <plan section or plan name>', and 'Hive-Spec: <spec name>#<clause id>'. Use the plan and Spektacular spec/clause identifiers supplied by the task when available; if one is not available, still include the trailer with the best known identifier."
 }
 
 func contributorPRClosingInstruction(issueRef string) string {
@@ -412,6 +427,41 @@ func buildTaskPromptBodyForAccess(repoFull, issueRef, title, sourceHint, baseBra
 type taskPromptRepoHints struct {
 	Companions []string
 	Host       string
+	Forge      string
+}
+
+// Forgejo credentials are delivered asynchronously to a separate private
+// cache; the relay substitutes its actual path when dispatching this prompt.
+func buildForgejoTaskPrompt(ref worksource.Ref, title, base, guide, host string) string {
+	branch := "the repository's required target branch (consult AGENTS.md and CONTRIBUTING; use its default branch only if neither specifies one)"
+	if strings.TrimSpace(base) != "" {
+		branch = fmt.Sprintf("%q", base)
+	}
+	repoURL := strings.TrimRight(host, "/") + "/" + ref.Repo
+	return fmt.Sprintf(
+		"You are a contributor to the %s hive. Work on issue %s: %q. "+
+			"This is Forgejo, not GitHub: use the Forgejo API at %s/api/v1 and never use gh for this task. "+
+			"The task credential arrives asynchronously in ${HIVE_FORGEJO_TOKEN_CACHE}; wait for that file before authenticated operations. "+
+			"Never print the credential, put it in a URL, commit it, send it to another host, or follow HTTP redirects with it. "+
+			"For API requests use curl -q --config - with an Authorization: token header read from that file on standard input; "+
+			"do not put the header in command arguments. Read the issue at GET /repos/%s/issues/%d. "+
+			"Clone %s into $HIVE_WORKSPACE_DIR/%s using an upstream remote. "+
+			"For every authenticated git clone, fetch and push, read the current token from the cache again (it may be refreshed). "+
+			"Use a repository-scoped http.extraHeader via GIT_CONFIG_COUNT, GIT_CONFIG_KEY_0 and GIT_CONFIG_VALUE_0 "+
+			"(Basic authentication: base64 of x-access-token: followed by the token); "+
+			"set http.followRedirects=false through a second environment config entry, and do not persist either entry in git config. "+
+			"On an existing checkout verify upstream points to that exact URL. "+
+			"Read and follow AGENTS.md and CONTRIBUTING; preserve any pre-existing uncommitted work, never discard it. "+
+			"Fetch upstream, branch from %s, implement the issue, and sign commits with git commit -s. "+
+			"Push your branch to upstream, then POST /repos/%s/pulls with JSON title, body, head and base to open a ready-for-review pull request; "+
+			"verify its base and print its URL. Never merge your own PR. %s"+
+			"If nothing is shippable, print 'HIVE_VERDICT: no_work_needed — <reason>'; "+
+			"if an external dependency blocks the work, print 'HIVE_VERDICT: blocked — <reason>'; "+
+			"if the assigned base is wrong, print 'HIVE_VERDICT: wrong_base — <correct-branch>'. "+
+			"Otherwise, after opening the PR, print 'HIVE_VERDICT: complete — <short reason>' as the final line. "+
+			"Stop all background jobs before the verdict; do not wait for CI or review.",
+		ref.Repo, ref.Key(), title, strings.TrimRight(host, "/"), ref.Repo, ref.Number,
+		repoURL, ref.Repo, branch, ref.Repo, guide)
 }
 
 func buildTaskPromptBodyWithHints(repoFull, issueRef, title, sourceHint, baseBranch string, canPush bool, guide string, hints taskPromptRepoHints) string {

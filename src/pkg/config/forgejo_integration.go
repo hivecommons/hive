@@ -36,6 +36,10 @@ type ForgejoIntegrationConfig struct {
 	// Audiences maps a token tier (agentmode.KnownTokenTiers) to the aud
 	// Forgejo generated for that tier's integration.
 	Audiences map[string]string `yaml:"audiences"`
+	// ContributorAudiences maps each exact owner/repo to a distinct Forgejo
+	// integration scoped to that repository and contributor-level permissions.
+	// Its claim rule must require sub=hive:contributor.
+	ContributorAudiences map[string]string `yaml:"contributor_audiences,omitempty"`
 	// RESTAudience is the aud of the integration for the hive's own Forgejo
 	// REST calls (work discovery, the relays, merges and the sweeps). When
 	// set, those calls send a JWT with sub hive:rest instead of the forgejo
@@ -79,7 +83,7 @@ func (c *ForgejoIntegrationConfig) Validate() error {
 	if err := c.validatePreviousKeyFiles(field); err != nil {
 		return err
 	}
-	if len(c.Audiences) == 0 && !c.ServeKeyList {
+	if len(c.Audiences) == 0 && len(c.ContributorAudiences) == 0 && !c.ServeKeyList {
 		return fmt.Errorf("%s.audiences: at least one token tier needs the audience of its Forgejo integration", field)
 	}
 	if c.RESTAudience != "" && strings.TrimSpace(c.RESTAudience) == "" {
@@ -100,6 +104,30 @@ func (c *ForgejoIntegrationConfig) Validate() error {
 		if rest != "" && aud == rest {
 			return fmt.Errorf("%s.rest_audience: same audience as audiences.%s; the REST integration needs its own", field, tier)
 		}
+	}
+	seen := make(map[string]string, len(c.ContributorAudiences))
+	for repo, value := range c.ContributorAudiences {
+		parts := strings.Split(repo, "/")
+		if len(parts) != 2 || parts[0] == "" || parts[1] == "" || strings.TrimSpace(repo) != repo ||
+			strings.ContainsAny(repo, " \t\r\n\\?#%") || parts[0] == "." || parts[0] == ".." || parts[1] == "." || parts[1] == ".." {
+			return fmt.Errorf("%s.contributor_audiences: invalid owner/repo %q", field, repo)
+		}
+		aud := strings.TrimSpace(value)
+		if aud == "" {
+			return fmt.Errorf("%s.contributor_audiences.%s: audience is empty", field, repo)
+		}
+		if other, ok := seen[aud]; ok {
+			return fmt.Errorf("%s.contributor_audiences: repositories %s and %s share an audience", field, other, repo)
+		}
+		if aud == rest && rest != "" {
+			return fmt.Errorf("%s.contributor_audiences.%s: audience is also used for REST", field, repo)
+		}
+		for tier, tierAud := range c.Audiences {
+			if aud == strings.TrimSpace(tierAud) {
+				return fmt.Errorf("%s.contributor_audiences.%s: audience is also used for tier %s", field, repo, tier)
+			}
+		}
+		seen[aud] = repo
 	}
 	return nil
 }
