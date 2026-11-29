@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-29 (v6.68.4)
+
+### Fixed
+
+- A pull request parked for a native merge queue's answer no longer flips to `stage/080-awaiting-merge-admission` and back on a failed queue read or on the refusal's 30-minute recheck. A mixed-authorship pull request whose queue merge method would squash it parks at `stage/085-needs-decision` under `native-merge-queue-method`, and a head the merge queue rejected waits under `native-merge-queue-rejected` (100) or `native-merge-queue-rejected-repeatedly` (085). Two things lifted those parks for one pass. The lanes read the queue before they checked what they remembered about the head, so every failed read (GitHub answering the GraphQL read with a 504) reported `native-merge-queue-read` with an error. And each 30-minute recheck that found the same merge method reported the refusal with an error, as the first refusal did. The stage pass reads an errored pass as a lane that tripped, which for an approved, green head is a weak 080, so the label churned all day: one pull request saw 18 stage-label events in a morning, whichever sweep ran the recheck writing the 080. Now the hive keeps, per pull request, what its last good queue read returned. When that read is under an hour old, was for the exact head the lane evaluated and parked it on one of those answers, a failed read reports that reason, without an error, instead of the read failure. The method refusal is reported without an error on every pass, the first one included, and a recheck whose method read fails keeps a refusal read under an hour ago. With `auto_merge.require_current_base` on, a pass that reports the refusal without an error releases the pull request's base-preparation slot, so the first refusal of a head releases it one pass earlier than before. The log lines `automerge native queue read failed; the remembered answer for the head stands` and `automerge native queue method refuses the head` record them. Any other last good read (the pull request in the queue, queued by anyone; no queue on the base; a pushed head) clears what is kept, so a refusal the hive still remembers but the last good read did not report never comes back on a failed read. With nothing kept, a failed read is reported with its error as before and still never parks a pull request at 085. A person who changes the queue's merge method is seen at the next 30-minute recheck. See [native-merge-queue.md](src/docs/native-merge-queue.md).
+
 ## 2026-11-29 (v6.68.3)
 
 ### Fixed
