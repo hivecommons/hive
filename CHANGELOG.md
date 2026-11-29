@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-29 (v5.388.1)
+
+### Fixed
+
+- Settled request results and set-aside requests in every agent request queue are now removed after 24 hours instead of piling up for as long as hive runs.
+
 ## 2026-11-29 (v5.388.0)
 
 ### Added
