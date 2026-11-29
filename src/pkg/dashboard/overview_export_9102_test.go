@@ -71,7 +71,8 @@ const repos = [{
     { number: 12, title: 'blocked', labels: [], mergeable: 'no', ci_status: 'failing', updated_at: '2026-09-03T00:00:00Z', created_at: '2026-09-02T00:00:00Z', failing_checks: ['ci/test'] },
     { number: 13, title: 'review', labels: [], review_url: 'https://reviews/13', updated_at: '2026-09-04T00:00:00Z', created_at: '2026-09-03T00:00:00Z' },
     { number: 14, title: 'open', labels: [], updated_at: '2026-09-05T00:00:00Z', created_at: '2026-09-04T00:00:00Z' },
-    { number: 15, title: 'draft failing', labels: [], draft: true, ci_status: 'failing', failing_checks: ['ci/lint'], updated_at: '2026-09-06T00:00:00Z', created_at: '2026-09-05T00:00:00Z' }
+    { number: 15, title: 'draft failing', labels: [], draft: true, ci_status: 'failing', failing_checks: ['ci/lint'], updated_at: '2026-09-06T00:00:00Z', created_at: '2026-09-05T00:00:00Z' },
+    { number: 17, title: 'queued red', labels: ['lgtm'], ci_status: 'failure', failing_checks: ['ci/test'], updated_at: '2026-09-07T00:00:00Z', created_at: '2026-09-06T00:00:00Z' }
   ],
   heldPrs: [
     { number: 9, title: 'held pr', labels: ['hold'], updated_at: '2026-08-30T00:00:00Z', created_at: '2026-08-29T00:00:00Z' }
@@ -143,7 +144,7 @@ func parityStatus9102(t *testing.T) *StatusPayload {
 			FrontendPR{PullRequest: github.PullRequest{Number: 13, Title: "review", Labels: []string{}, ReviewURL: "https://reviews/13", UpdatedAt: mt("2026-09-04T00:00:00Z"), CreatedAt: mt("2026-09-03T00:00:00Z")}},
 			FrontendPR{PullRequest: github.PullRequest{Number: 14, Title: "open", Labels: []string{}, UpdatedAt: mt("2026-09-05T00:00:00Z"), CreatedAt: mt("2026-09-04T00:00:00Z")}},
 			FrontendPR{PullRequest: github.PullRequest{Number: 15, Title: "draft failing", Labels: []string{}, Draft: true, CIStatus: "failing", FailingChecks: []string{"ci/lint"}, UpdatedAt: mt("2026-09-06T00:00:00Z"), CreatedAt: mt("2026-09-05T00:00:00Z")}},
-			FrontendPR{PullRequest: github.PullRequest{Number: 16, Title: "queued red", Labels: []string{"lgtm"}, CIStatus: "failure", FailingChecks: []string{"ci/test"}, UpdatedAt: mt("2026-09-07T00:00:00Z"), CreatedAt: mt("2026-09-06T00:00:00Z")}},
+			FrontendPR{PullRequest: github.PullRequest{Number: 17, Title: "queued red", Labels: []string{"lgtm"}, CIStatus: "failure", FailingChecks: []string{"ci/test"}, UpdatedAt: mt("2026-09-07T00:00:00Z"), CreatedAt: mt("2026-09-06T00:00:00Z")}},
 		},
 		HeldPrs: []any{github.PullRequest{Number: 9, Title: "held pr", Labels: []string{"hold"}, UpdatedAt: mt("2026-08-30T00:00:00Z"), CreatedAt: mt("2026-08-29T00:00:00Z")}},
 	}}}
