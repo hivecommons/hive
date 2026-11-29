@@ -150,6 +150,11 @@ func (a kickOutcomeSource) Latest() any {
 // records enriches kick records from the periodically reloaded agent ledger.
 // Actor is the bead's stored actor, not an audit trail of individual writers;
 // timestamps are the last retained state, not a history of every edit.
+// Topic-claim beads are skipped: the hive itself closes them when a claimed
+// PR merges or closes and bumps them when the head branch changes, so their
+// timestamps say nothing about the agent's turn. A kick that never ended is
+// windowed only up to RunningCeiling after its start, the point past which
+// Derive stops treating it as running.
 func (a kickOutcomeSource) records(agent string, n int) []kickoutcome.Record {
 	records := a.s.Records(agent, n)
 	if a.beadStores == nil {
@@ -161,11 +166,16 @@ func (a kickOutcomeSource) records(agent string, n int) []kickoutcome.Record {
 	}
 	now := time.Now()
 	store.ReadEach(beads.ListFilter{Actor: &agent}, func(b *beads.Bead) {
+		if strings.HasPrefix(b.ExternalRef, beads.TopicRefPrefix) {
+			return
+		}
 		for i := range records {
 			r := &records[i]
 			end := now
 			if r.EndedAt != nil {
 				end = *r.EndedAt
+			} else if ceiling := r.StartedAt.Add(kickoutcome.RunningCeiling); ceiling.Before(end) {
+				end = ceiling
 			}
 			if i > 0 && records[i-1].StartedAt.Before(end) {
 				end = records[i-1].StartedAt

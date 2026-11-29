@@ -128,3 +128,50 @@ func TestKickOutcomeSourceReportsBeadsInKickWindow(t *testing.T) {
 		t.Fatalf("latest: %+v", all["scanner"])
 	}
 }
+
+// A topic claim the hive releases during the kick is hive bookkeeping, not
+// the agent's bead activity: the agent's stand-down must still show.
+func TestKickOutcomeSourceSkipsTopicClaimBeads(t *testing.T) {
+	store, err := beads.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ClaimTopic("scanner", beads.TopicClaim{Key: "deps-bump", Repo: "acme/widget", PR: 5, Branch: "deps/a"}); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := kickoutcome.Open("", nil)
+	start := time.Now()
+	s.Delivered("scanner", start)
+	if n, err := store.ReleaseTopicsForPR("acme/widget", 5, beads.TopicStateMerged); err != nil || n != 1 {
+		t.Fatalf("release: %d, %v", n, err)
+	}
+	s.TurnEnded("scanner", "stand-down", "nothing to do", start, time.Now())
+	source := kickOutcomeSource{s: s, beadStores: func() map[string]*beads.Store {
+		return map[string]*beads.Store{"scanner": store}
+	}}
+	latest, details := source.Recent("scanner", 10)
+	if view := latest.(kickoutcome.View); view.Kind != kickoutcome.KindStoodDown {
+		t.Fatalf("topic-claim release counted as bead activity: %+v %+v", view, details)
+	}
+}
+
+// A latest kick that never ended stops absorbing bead writes once it is past
+// RunningCeiling, the point where Derive no longer calls it running.
+func TestKickOutcomeSourceCapsOpenKickWindow(t *testing.T) {
+	store, err := beads.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ := kickoutcome.Open("", nil)
+	s.Delivered("scanner", time.Now().Add(-kickoutcome.RunningCeiling-time.Hour))
+	if _, err := store.Create("later", beads.TypeTask, beads.PriorityLow, "scanner", ""); err != nil {
+		t.Fatal(err)
+	}
+	source := kickOutcomeSource{s: s, beadStores: func() map[string]*beads.Store {
+		return map[string]*beads.Store{"scanner": store}
+	}}
+	latest, details := source.Recent("scanner", 10)
+	if view := latest.(kickoutcome.View); view.Kind != kickoutcome.KindEndedNoVisibleAction {
+		t.Fatalf("abandoned kick absorbed a later bead: %+v %+v", view, details)
+	}
+}
