@@ -163,7 +163,10 @@ func (a kickOutcomeSource) Latest() any {
 // UpdatedAt is not counted as an agent update. Likewise an advisory bead the
 // heal sweeps auto-closed (app-auth, repo-access, PR-linked on merge) was
 // closed and last written by the hive, so neither its ClosedAt nor its
-// UpdatedAt is counted; its CreatedAt still is.
+// UpdatedAt is counted; its CreatedAt still is. A bead closed before a
+// kick's window began is not counted as updated in it: the hive's own
+// metadata stamps on closed beads (retro_analyzed_at, the digest's
+// resolved_at) bump UpdatedAt without any agent work.
 func (a kickOutcomeSource) records(agent string, n int) []kickoutcome.Record {
 	records := a.s.Records(agent, n)
 	if a.beadStores == nil {
@@ -197,7 +200,8 @@ func (a kickOutcomeSource) records(agent string, n int) []kickoutcome.Record {
 			}
 			created := inWindow(b.CreatedAt.Time)
 			closed := !hiveClosed && b.ClosedAt != nil && inWindow(b.ClosedAt.Time)
-			updated := !created && !closed && !sweptStale && !hiveClosed && inWindow(b.UpdatedAt.Time)
+			closedBefore := b.ClosedAt != nil && b.ClosedAt.Time.Before(r.StartedAt)
+			updated := !created && !closed && !sweptStale && !hiveClosed && !closedBefore && inWindow(b.UpdatedAt.Time)
 			if !created && !closed && !updated {
 				continue
 			}

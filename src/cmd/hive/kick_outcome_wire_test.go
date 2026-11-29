@@ -238,6 +238,38 @@ func TestKickOutcomeSourceSkipsHiveAutoClose(t *testing.T) {
 	}
 }
 
+// The retro and digest sweeps stamp metadata on an agent's already-closed
+// beads, bumping UpdatedAt; that hive write is not the agent's update.
+func TestKickOutcomeSourceSkipsUpdateOnBeadClosedBeforeKick(t *testing.T) {
+	store, err := beads.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bead, err := store.Create("done work", beads.TypeTask, beads.PriorityLow, "scanner", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(bead.ID); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := kickoutcome.Open("", nil)
+	time.Sleep(2 * time.Millisecond)
+	start := time.Now()
+	time.Sleep(2 * time.Millisecond)
+	s.Delivered("scanner", start)
+	if err := store.SetMetadata(bead.ID, "retro_analyzed_at", time.Now().Format(time.RFC3339)); err != nil {
+		t.Fatal(err)
+	}
+	s.TurnEnded("scanner", "stand-down", "nothing to do", start, time.Now())
+	source := kickOutcomeSource{s: s, beadStores: func() map[string]*beads.Store {
+		return map[string]*beads.Store{"scanner": store}
+	}}
+	latest, details := source.Recent("scanner", 10)
+	if view := latest.(kickoutcome.View); view.Kind != kickoutcome.KindStoodDown {
+		t.Fatalf("metadata stamp on closed bead counted as bead activity: %+v %+v", view, details)
+	}
+}
+
 // A latest kick that never ended stops absorbing bead writes once it is past
 // RunningCeiling, the point where Derive no longer calls it running.
 func TestKickOutcomeSourceCapsOpenKickWindow(t *testing.T) {
