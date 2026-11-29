@@ -6,13 +6,15 @@
 
 | Command | Use |
 |---|---|
-| `bd list [--json] [--status <s>] [--actor <a>]` | List beads; filter by status or actor. |
+| `bd list [--json] [--status <s>] [--actor <a>]` | List beads; filter by status or actor. See [Bounded lists](#bounded-lists) for `--limit`, `--sort`, `--reverse`, `--fields`/`--brief` and `--older-than`. |
+| `bd show <id> [--json]` | Print one bead as JSON. |
 | `bd ready [--json] [--actor <a>]` | Show open, unblocked work ready to claim. |
 | `bd create --title "..." --type <type> --priority <0-4> --actor <name> [--external-ref <ref>]` | Create work. Types include `bug`, `feature`, `task`, `epic`, `chore`, `decision`, and `advisory`; priority `0` is highest. `--type knowledge` creates a knowledge fact instead; see [Knowledge commands](#knowledge-commands). |
 | `bd update <id> --claim` | Mark a bead `in_progress`. |
 | `bd update <id> --status open|in_progress|blocked|done|closed` | Change status directly. |
 | `bd update <id> --set-metadata key=value` / `--unset-metadata key` | Add or remove custom metadata in the bead ledger. |
-| `bd close <id>` | Close one bead. |
+| `bd close <id>...` | Close one or more beads. |
+| `bd close --older-than <dur> [--actor <a>] [--dry-run]` | Close every open bead not seen within `<dur>`; `--dry-run` prints them without closing. |
 | `bd reset [--reason "..."]` | Close all open/in-progress/blocked beads with an audit reason. |
 | `bd remember "fact"` | Quick-add an advisory bead authored by `system`. |
 | `bd init` | No-op compatibility command; opening the store creates it. |
@@ -20,6 +22,32 @@
 | `bd topic claim <key> --repo <owner/name> --pr <n> [--branch <b>] [--actor <a>]` | Claim a topic for one pull request. See [Topic claims](#topic-claims). |
 | `bd topic get <key> [--json]` / `bd topic list [--json]` / `bd topic release <key>` | Read, list or release topic claims. |
 | `bd decompose <epic-id> [--plan <file>] [--actor <lane>] [--auto-approve] [--print-prompt]` | Decompose an epic bead into a DAG of child task beads. See below. |
+
+## Bounded lists
+
+A store can hold hundreds of open beads, and the full `bd list --json` of one
+can run to hundreds of kilobytes. These options let an agent read only the
+slice it needs (hivecommons/hive#20371):
+
+| Flag | Effect |
+|---|---|
+| `--limit <n>` | Print at most `n` beads, after sorting. `0` (default) prints all. |
+| `--sort created\|updated\|seen` | Order oldest first by creation, last update, or last confirmation. Default `created`. `seen` is the bead's `last_seen_at` (refreshed each time an advisory finding is re-filed), or its `created_at` when it was never re-confirmed. |
+| `--reverse` | Newest first. |
+| `--fields <f1,f2,...>` | Print only these bead fields (the JSON field names: `id`, `title`, `status`, `actor`, `last_seen_at`, ...). Without `--json`, one tab-separated line per bead with no header; with `--json`, an array of objects holding just those fields. An unknown field name is an error. |
+| `--brief` | Shorthand for `--fields id,title`. |
+| `--older-than <dur>` | Only beads whose `seen` time is older than `<dur>`. Takes Go durations (`72h`, `90m`) and whole days (`7d`). |
+
+```bash
+# The 10 least recently confirmed open beads, id and title only.
+bd list --status=open --sort=seen --limit=10 --brief
+# Retire advisory findings nobody has re-filed for a week, after a look.
+bd close --older-than 7d --actor supervisor --dry-run
+bd close --older-than 7d --actor supervisor
+```
+
+`bd close --older-than` closes only `open` beads, uses the same `seen` age as
+`bd list --older-than`, and records `close_reason: older than <dur>` on each.
 
 ## Topic claims
 
