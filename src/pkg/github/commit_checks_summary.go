@@ -17,6 +17,11 @@ import (
 type CommitChecksSummary struct {
 	Total, Green, Pending int
 	Red                   []string
+	// Failed names the check runs in Red that completed failure or
+	// timed_out: the conclusions the merge-request relay's CI gate refuses
+	// on any check (FailOnAnyFailedCheck). A cancelled, action_required,
+	// startup_failure or stale run is red but not failed. Sorted.
+	Failed []string
 	// DCO is 1 when a DCO context succeeded, -1 when one failed, 0 when the
 	// head carries none.
 	DCO int
@@ -181,7 +186,7 @@ func summarizeChecks(statuses []*gh.RepoStatus, runs []*gh.CheckRun) CommitCheck
 	if dcoContextSucceeded(statuses, runs) {
 		out.DCO = 1
 	}
-	red := map[string]bool{}
+	red, failed := map[string]bool{}, map[string]bool{}
 	for _, s := range statuses {
 		name := strings.TrimSpace(s.GetContext())
 		if isDCOContext(name) {
@@ -220,6 +225,9 @@ func summarizeChecks(statuses []*gh.RepoStatus, runs []*gh.CheckRun) CommitCheck
 			out.Pending++
 		case checkRunConclusionRed(cr.GetConclusion()):
 			red[name] = true
+			if c := strings.ToLower(strings.TrimSpace(cr.GetConclusion())); c == "failure" || c == "timed_out" {
+				failed[name] = true
+			}
 		default:
 			// success, neutral, skipped: nothing left for a human to fix.
 			out.Green++
@@ -229,6 +237,10 @@ func summarizeChecks(statuses []*gh.RepoStatus, runs []*gh.CheckRun) CommitCheck
 		out.Red = append(out.Red, name)
 	}
 	sort.Strings(out.Red)
+	for name := range failed {
+		out.Failed = append(out.Failed, name)
+	}
+	sort.Strings(out.Failed)
 	return out
 }
 

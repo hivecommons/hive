@@ -45,6 +45,11 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 	// Another bot's PR the reviewer asked to change: nobody pushes to the
 	// branch that bot regenerates, so the fix lands on the base branch.
 	botAuthorFinding := lower == stagelabels.LaneReasonBotAuthorFinding
+	// Another bot's PR that only a person merges, whose only red checks
+	// failed and are ones the base does not require: the merge-request
+	// relay refuses a PR with any failed check, and the hive does not fix
+	// the bot's branch.
+	botOptionalRedCheck, botOptionalRed := stagelabels.ParseBotAuthorOptionalRed(base)
 	hiveSupersederStop := stagelabels.HiveSupersederHardStopReason(base)
 	// Every standing change request is on an older commit the author has
 	// pushed past: the reviewer re-reviews, not the author
@@ -123,6 +128,8 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 			d.Question += ": " + finding
 		}
 		d.Question += ". Give direction, hand it to a person, or close it as not planned?"
+	case botOptionalRed:
+		d.Question = "Only the non-required check `" + botOptionalRedCheck + "` is red on this bot's PR, which a person merges; the merge-request relay refuses any failed check and the hive won't fix a bot's branch. Merge it by hand, re-run or fix the check, or close it?"
 	case botAuthorFinding:
 		d.AskedBy = decisionAskedByReviewer
 		d.Question = "A reviewer asked for changes on a PR another bot opened and regenerates, so neither the hive nor the bot will change this branch"
@@ -231,6 +238,9 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 		d.Blocker = "Neither the author nor the hive can make CI run for this fork PR."
 	case runsHeld:
 		d.Blocker = "No required check can report until the held workflow runs are approved. The hive will not update the branch meanwhile: a new head's runs would be held again."
+	case botOptionalRed:
+		d.Blocker = "The check `" + botOptionalRedCheck + "` is red" + at + ". The base branch does not require it, but this PR needs a person to merge it, the merge-request relay refuses a PR with any failed check, and the bot that opened this PR rewrites its branch, so no fix is pushed here."
+		approveOK, approveWhy = false, "Approving does not clear the red check. Merge it yourself on GitHub to take it as is."
 	case botAuthorFinding:
 		d.Blocker = "A reviewer requested changes" + at + ". The bot that opened this PR rewrites its branch, so no fix is pushed here; the fix lands on the base branch, and the bot's next run brings it in."
 		approveOK, approveWhy = false, "Approving does not clear the reviewer's change request. Merge it yourself on GitHub to take it as is."
@@ -290,7 +300,7 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 	if fixerExhausted {
 		d.Options = decisionLeadFixerExhausted(d.Options, it)
 	}
-	if botAuthorFinding {
+	if botAuthorFinding || botOptionalRed {
 		// Direction goes to a fixer, and no fixer pushes to this branch.
 		for i := range d.Options {
 			if d.Options[i].Action == decisionActionDirection {

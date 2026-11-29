@@ -66,8 +66,11 @@ type cardStash struct {
 
 // cardStageFacts are the stage-record fields the card reads.
 type cardStageFacts struct {
-	Stage            stagelabels.Stage
-	Reason           string
+	Stage  stagelabels.Stage
+	Reason string
+	// Head is the head the stage pass last saw (Record.ActivityHead), so a
+	// rule keyed on the reason can tell it is this head's.
+	Head             string
 	EnteredAt        time.Time
 	AdoptionBlocked  string
 	PersonNoticeAt   time.Time
@@ -201,6 +204,7 @@ func (st *cardStash) addStages(status *StatusPayload, store *stagelabels.Store) 
 		st.stages[cardStashKey(repoFull, number)] = cardStageFacts{
 			Stage:            rec.Stage,
 			Reason:           rec.Reason,
+			Head:             rec.ActivityHead,
 			EnteredAt:        rec.EnteredAt,
 			AdoptionBlocked:  rec.AdoptionBlocked(head),
 			PersonNoticeAt:   rec.PersonNoticeAt,

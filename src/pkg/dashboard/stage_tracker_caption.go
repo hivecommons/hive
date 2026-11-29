@@ -904,6 +904,9 @@ func stageTrackerCaption(stage stagelabels.Stage, reason, author string, kind st
 		case stageTrackerAdoptedResolving:
 			return "Rebase failed twice: the hive's copy #" + strconv.Itoa(rec.AdoptedBy) + " still conflicts with the base after two fixer attempts; a person decides", "maintainer"
 		}
+		if check, ok := stagelabels.ParseBotAuthorOptionalRed(reason); ok {
+			return "Only the non-required check `" + check + "` is red on another bot's PR that a person merges: the merge-request relay refuses any failed check and the hive won't fix a bot's branch; a person decides", "maintainer"
+		}
 		if strings.TrimSpace(strings.ToLower(reason)) == stagelabels.LaneReasonBotAuthorFinding {
 			return joinClause("Reviewer finding on another bot's PR: the bot regenerates this branch, so the fix belongs on the base branch; a person decides", clause), "maintainer"
 		}

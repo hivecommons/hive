@@ -1910,6 +1910,23 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 				route := c.botAuthorFindingRoute(obs, bot)
 				obs.Route = &route
 			}
+			if reason := c.botAuthorOptionalRed(ctx, tracker, obs, pass, verdict, prevRec, hadPrev, now); reason != "" {
+				// Another bot's PR that only a person merges, held only by
+				// failed checks the base does not require: the relay
+				// refuses a PR with any failed check and the hive does not
+				// push to the bot's branch, so a person decides, with the
+				// check named, instead of the PR reading "the hive fixing
+				// this head" at 070 (automerge_bot_author_optional_red.go).
+				verdict.Stage = stagelabels.NeedsDecision
+				verdict.Rank = stageRankOwned
+				obs.Reason = reason
+				pass.BotAuthorOptionalRed = reason
+				// Built from the reason alone, so a pass that only keeps
+				// the park writes the comment it already wrote and never
+				// edits it while the checks re-run.
+				route := stagelabels.BotAuthorOptionalRedRoute(obs.HeadSHA, obs.Author, reason)
+				obs.Route = &route
+			}
 			if !verdict.Terminal && verdict.Stage == fixingStage(obs) && fixerKnown && fixer.Exhausted() {
 				// The hive's own PR whose fix dispatcher refuses another
 				// fix (re-engagement cap spent, hivecommons/hive#15744).

@@ -342,6 +342,11 @@ func passDecision(verdict stageVerdict, role stagelabels.Role, obs stageObservat
 		verdict.Rank = stageRankOwned
 		obs.Reason = stagelabels.LaneReasonBotAuthorFinding
 	}
+	if pass.BotAuthorOptionalRed != "" && BotAuthorOptionalRedApplies(verdict, obs, pass.Route, BotAuthorOptionalRedKeep(prev, hadPrev, obs.HeadSHA)) {
+		verdict.Stage = stagelabels.NeedsDecision
+		verdict.Rank = stageRankOwned
+		obs.Reason = pass.BotAuthorOptionalRed
+	}
 	if !verdict.Terminal && pass.Reauthoring > 0 && verdict.Stage == FixingStage(obs) {
 		obs.Reason = stagelabels.ReauthoringReason(pass.Reauthoring)
 	}

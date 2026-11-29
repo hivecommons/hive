@@ -1206,6 +1206,17 @@ func cardPRStageBand(row cardPRRow, stage int, facts cardStageFacts, hasFacts bo
 		}
 		return cardBand(cardBandWorking, cardStageCode(stage, "review"), "The hive's review is on it.")
 	case trackerNumberFixing, trackerNumberNeedsAuthor:
+		if hasFacts {
+			// The stage pass parked another bot's PR at 085 for this head
+			// (the label has not caught up): only a person merges it and
+			// only checks the base does not require failed, so a person
+			// decides; a rebase does not help. The same rule as the
+			// your-turn row, read from the stage record, never from the raw
+			// CI facts, and for whatever login the pass vetted as a bot.
+			if check, ok := botPROptionalRedHandoff(pr, facts.Stage, facts.Reason, facts.Head); ok {
+				return cardBand(cardBandDecide, cardStageCode(stage, "bot_optional_red"), botPROptionalRedReason(check))
+			}
+		}
 		if kind == cardAuthorBot {
 			// The hand-off bound runs from the stage's entry; with no record
 			// of it, from the PR's last update.
@@ -1257,7 +1268,9 @@ func cardAuthorStageBand(row cardPRRow, stage int, kind string, facts cardStageF
 
 // cardBotPRBand places a non-hive bot's red or conflicting PR: the
 // dependency bot is asked to rebase while the hand-off time runs, when the
-// hive would ask it; otherwise it is a person's.
+// hive would ask it; otherwise it is a person's. A PR the stage pass
+// parked at 085 for this head as a bot's PR only a person merges never
+// reaches here: cardPRStageBand places it first (bot_optional_red).
 func cardBotPRBand(row cardPRRow, since time.Time, code string, in cardInputs) OverviewCardBand {
 	pr := row.pr
 	red, conflict := cardDependencyBotRedCI(pr), cardConflictMergeState(pr)
