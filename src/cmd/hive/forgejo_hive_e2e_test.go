@@ -78,8 +78,10 @@ type fjHiveLane struct {
 	bin                    string
 	agentEnv               []string
 	// checkout is the clone clone-private made, for the tools that work
-	// in a checkout.
+	// in a checkout. It lives under workDir, which the parent test owns,
+	// because a subtest's TempDir is removed when that subtest ends.
 	checkout string
+	workDir  string
 }
 
 func fjHiveEnv(t *testing.T, name string) string {
@@ -126,6 +128,7 @@ func startForgejoHiveLane(t *testing.T) *fjHiveLane {
 		commentBody:  fjHiveEnv(t, "FJHIVE_COMMENT_BODY"),
 		checkContext: fjHiveEnv(t, "FJHIVE_CHECK_CONTEXT"),
 		bin:          fjHiveEnv(t, "FJHIVE_BIN"),
+		workDir:      t.TempDir(),
 	}
 	l.repo = l.owner + "/" + l.name
 
@@ -354,7 +357,7 @@ func anonGit(extra []string, args ...string) (string, error) {
 }
 
 func (l *fjHiveLane) clonePrivate(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), l.name)
+	dir := filepath.Join(l.workDir, l.name)
 	if out := l.hiveClone(t, "--dir", dir); !out.OK {
 		t.Fatalf("hive-clone of the private repo failed: %s", out.Error)
 	}
