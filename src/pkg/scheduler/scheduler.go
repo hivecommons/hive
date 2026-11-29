@@ -74,6 +74,10 @@ type Scheduler struct {
 	firstScanDeferred  map[string]bool
 	ioscanWarned       sync.Map
 	lastClassifierErr  atomic.Value // string: latest fail-closed classifier error
+
+	// supervisorLastKicks is keyed by cadence target and guarded by mu.
+	supervisorLastKicks map[string]supervisorKick
+
 	// sourceMemory flags untrusted authors and threads whose text tripped a
 	// High/Critical injection block (#19440); built lazily from cfg.
 	sourceMemory     *ioscan.SourceMemory

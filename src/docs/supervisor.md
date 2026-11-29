@@ -42,7 +42,7 @@ Supervisor cadence is configuration-driven:
 - Built-in ACMM packs set supervisor cadences. L2 through L5 use `5m` in all four modes (idle, quiet, busy, and surge); L6 pauses the supervisor in all four modes.
 - Cadences may be plain intervals, `pause`/`off`, or the time-of-day and cron cadence objects supported by the governor.
 
-If token budget is tight, lengthen the supervisor cadence before disabling the agent entirely.
+At each eligible check, the governor skips the supervisor kick if the fault set matches the last delivered scheduled kick and less than six hours have passed. It reports that skip under `agents_skipped`. A new or cleared fault, or six hours since the last delivered scheduled kick, lets the kick proceed at the next eligible check. Manual kicks are not gated by the fault set.
 
 ## `bead_role: supervisor` vs. `bead_role: worker`
 
