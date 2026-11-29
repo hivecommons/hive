@@ -84,7 +84,8 @@ func blockedIssueOwnership(in issueOwnershipInput, env ownershipEnv) (Ownership,
 
 // decidePROwnershipGated is decidePROwnership with the rules for a pull
 // request that waits on a person although nothing earlier says so: a gate
-// label, a person's review decision, a merge no Hive lane will make, or a
+// label, a person's review decision, a next step the write-back gate
+// withholds, a merge no Hive lane will make, or a
 // required check GitHub still reports unfinished after its job finished (a
 // confirmed CI reporting stall). Held
 // PRs keep their hold-source decision.
@@ -105,6 +106,13 @@ func decidePROwnershipGated(pr github.PullRequest, verdict *github.MergeVerdict,
 	}
 	if reason, blocks := pr.HumanReviewBlocksMerge(); blocks && !pr.Draft {
 		return reviewDecisionOwnership(reason)
+	}
+	if withheld, ok := prWritebackWithheldOwnership(pr, verdict, env); ok {
+		// The write-back gate withholds the hive's next step (the sweep
+		// merge, or a dependency-bot hand-off), ahead of the hand-merge
+		// wording: the reason names every step a person can take,
+		// adding the opt-in label among them.
+		return withheld
 	}
 	if verdict != nil && verdict.HandMerge && !pr.Draft {
 		// The classifier's Reason already explains the repo switch, or the

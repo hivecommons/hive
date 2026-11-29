@@ -33,6 +33,7 @@ func TestCardTurnBandFromTheStoredDecision(t *testing.T) {
 		OwnershipReasonReviewRequiresHuman: cardBandDecide,
 		OwnershipReasonBotPRReviewChanges:  cardBandTurnOther,
 		OwnershipReasonCIReportingStalled:  cardBandTurnOther,
+		OwnershipReasonWritebackWithheld:   cardBandTurnOther,
 	}
 	inOrder := func(order []string, key string) bool {
 		for _, k := range order {

@@ -155,6 +155,18 @@ no lane place: …` and the next eligible pull request goes ahead. A front whose
 sweep writes become refused leaves on that path's next call, and stays out
 until containment allows it again.
 
+Such a pull request is a person's, because no Hive lane will land it while the
+refusal stands. When adding one of the repository's opt-in labels would lift
+the refusal at its current level, the lane notes it as withheld (in memory,
+refreshed every sweep, read for an hour at most). The merge classifier then
+makes an eligible verdict an outstanding hand merge with the refusal attached
+(the merge-eligible bucket is unchanged), and the dashboard makes it the
+owner's turn (`writeback_withheld`): "The hive may not write to this PR at
+this autonomy level: add the opt-in label LABEL, or merge, update or tick the
+bot's rebase box by hand". This is visibility only: containment, the opt-in
+rule, the stage (still 080 for a green, approved head, read from the lane's
+refusal as before) and every write are unchanged.
+
 ### The remaining window, and GitHub's up-to-date rule
 
 No GitHub merge API can be made conditional on the target branch's tip; they

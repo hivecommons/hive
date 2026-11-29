@@ -395,6 +395,10 @@ func sweepDependencyBotHandoffs(
 
 	waiting := map[string]bool{}
 	defer store.pruneObservations(waiting)
+	// withheldNow are the PRs whose hand-off the write-back gate withheld
+	// this pass (or whose answer was unknown); every other PR leaves the
+	// withheld ledger once the pass is over.
+	withheldNow := map[string]bool{}
 	for _, pr := range actionable.PRs.Items {
 		if pr.HeadSHA == "" {
 			continue
@@ -523,7 +527,11 @@ func sweepDependencyBotHandoffs(
 			st, _ := store.rebaseState(key)
 			comment = dependencyBotStaleRedComment(pr, st, rebaseAfter)
 		}
-		if !depBotWritebackAllowed(ctx, reader, repo, pr.Number, writeback.KindNeedsDecisionComment, comment, logger) {
+		allowed, withheld := depBotHandoffAllowed(ctx, reader, repo, pr, comment, logger)
+		if withheld {
+			withheldNow[strings.ToLower(key)] = true
+		}
+		if !allowed {
 			continue
 		}
 		if redIssueDue {
@@ -560,6 +568,12 @@ func sweepDependencyBotHandoffs(
 		logger.Info("stuck dependency-bot PR handed to a human",
 			"repo", repo, "pr", pr.Number, "head", pr.HeadSHA, "reason", depBotHandoffLogReason(reason))
 	}
+	// The loop reaches every listed PR, so a PR it did not find withheld
+	// has left the hand-off (handed off, green again, inside its grace,
+	// closed or held) and leaves the ledger with it.
+	writebackWithheldLedger().Retain(writeback.WithheldStepHandoff, func(repo string, number int) bool {
+		return withheldNow[strings.ToLower(escalation.Key(repo, number))]
+	})
 }
 
 func depBotHandoffLogReason(reason string) string {
@@ -672,20 +686,59 @@ func removeDepBotConflictLabel(ctx context.Context, writer forge.IssueWriter, re
 }
 
 func depBotWritebackAllowed(ctx context.Context, reader depBotPRReader, repo string, number int, kind writeback.Kind, preview string, logger *slog.Logger) bool {
+	d, _, _, known := depBotWritebackDecision(ctx, reader, repo, number, kind, preview, logger)
+	return known && d.Allowed
+}
+
+// depBotWritebackDecision is the write-back gate's answer for kind on
+// repo#number, with the repo's opt-in labels and, for a refusal, whether
+// one of them would lift it at the repo's level (Gate.OptInWouldLift);
+// known is false when the target could not be read (no write then). A
+// reader that is not the hive's client has no gate, which allows.
+func depBotWritebackDecision(ctx context.Context, reader depBotPRReader, repo string, number int, kind writeback.Kind, preview string, logger *slog.Logger) (d writeback.Decision, optIn []string, lifts, known bool) {
 	client, ok := reader.(*github.Client)
 	if !ok {
-		return true
+		return writeback.Decision{Allowed: true, Reason: writeback.ReasonNoGate}, nil, false, true
 	}
 	item, err := client.WritebackItemForNumber(ctx, repo, number)
 	if err != nil {
 		logger.Warn("dependency-bot hand-off: writeback target lookup failed", "repo", repo, "pr", number, "error", err)
-		return false
+		return writeback.Decision{}, nil, false, false
 	}
-	if d := client.WritebackAllowed(repo, item, kind, preview); !d.Allowed {
+	d = client.WritebackAllowed(repo, item, kind, preview)
+	gate := client.WritebackGate()
+	if !d.Allowed {
 		logger.Info("dependency-bot hand-off withheld by write-back gate", "repo", repo, "pr", number, "reason", d.Reason)
-		return false
+		lifts = gate.OptInWouldLift(repo, item, kind, d)
 	}
-	return true
+	return d, gate.OptInLabelsFor(repo), lifts, true
+}
+
+// depBotHandoffAllowed is the gate's answer for the hand-off comment on a
+// PR whose grace has run out. A refusal is also noted in the withheld
+// ledger (writeback.WithheldStepHandoff, for this head), so the dashboard
+// puts the PR on a person's turn: with the hand-off withheld nothing else
+// labels it needs-human, and the hive neither moves it nor tells anyone.
+// The ledger keeps only a refusal the opt-in label would lift. An allowed
+// hand-off forgets the note. keep is true when the PR stays in the ledger
+// this pass: it was withheld, or the answer is unknown (the target read
+// failed), which keeps an earlier note rather than dropping it for one
+// pass. Nothing is written to GitHub here.
+func depBotHandoffAllowed(ctx context.Context, reader depBotPRReader, repo string, pr github.PullRequest, comment string, logger *slog.Logger) (allowed, keep bool) {
+	d, optIn, lifts, known := depBotWritebackDecision(ctx, reader, repo, pr.Number, writeback.KindNeedsDecisionComment, comment, logger)
+	ledger := writebackWithheldLedger()
+	switch {
+	case !known:
+		return false, true
+	case d.Allowed:
+		ledger.Forget(repo, pr.Number, writeback.WithheldStepHandoff)
+		return true, false
+	}
+	ledger.Note(writeback.Withheld{
+		Repo: repo, Number: pr.Number, Step: writeback.WithheldStepHandoff, Head: pr.HeadSHA,
+		Kind: writeback.KindNeedsDecisionComment, Reason: d.Reason, Detail: d.Detail, OptInLabels: optIn, OptInLifts: lifts,
+	})
+	return false, true
 }
 
 // splitEscalationKey inverts escalation.Key ("owner/repo#number").

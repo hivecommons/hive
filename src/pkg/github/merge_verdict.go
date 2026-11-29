@@ -2,6 +2,8 @@ package github
 
 import (
 	"strconv"
+
+	"github.com/hivecommons/hive/pkg/writeback"
 )
 
 // MergeVerdictState is the governor's answer to "would the merge sweep take
@@ -59,6 +61,8 @@ type MergeVerdict struct {
 	// human-merge rule keeps for a person (a human-merge label, the
 	// human-merge-path label, or a breaking-change title); those two also
 	// leave the eligible bucket, so merge-eligible.json does not list them.
+	// It also marks a PR whose sweep merge path the write-back gate
+	// withholds (WritebackWithheld); that one stays in the eligible bucket.
 	// Only the dashboard reads the flag itself.
 	HandMerge bool `json:"hand_merge,omitempty"`
 	// ReviewChangesRequested marks a verdict for a PR whose current head the
@@ -81,6 +85,15 @@ type MergeVerdict struct {
 	// changes no merge bucket, state or reason; only the dashboard's
 	// your-turn decision reads it.
 	CIReportingStall *CIReportingObservation `json:"ci_reporting_stall,omitempty"`
+	// WritebackWithheld is the write-back gate's refusal of the sweep merge
+	// path on a PR that passed every per-PR gate: the serialized lane noted
+	// that the path may neither update nor merge it because the PR carries
+	// none of the repo's opt-in labels at this autonomy level
+	// (writeback.WithheldStepMerge). No Hive lane lands it while that
+	// stands, so the classifier makes the verdict an outstanding hand merge
+	// whose reason names the person's step, and the dashboard's your-turn
+	// decision reads it (writeback_withheld). It changes no merge bucket.
+	WritebackWithheld *writeback.Withheld `json:"writeback_withheld,omitempty"`
 }
 
 // MergeVerdictKey is the map key the governor records verdicts under and the

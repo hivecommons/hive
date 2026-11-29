@@ -18,6 +18,7 @@ import (
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stagelabels"
+	"github.com/hivecommons/hive/pkg/writeback"
 )
 
 // The "your turn" decision (hivecommons/hive#11507, part A #11565): for every
@@ -313,6 +314,10 @@ type ownershipEnv struct {
 	// admitLabels are project.issue_filter.require_labels: the labels that
 	// let an issue the filter refuses onto the agent queues.
 	admitLabels []string
+	// writebackWithheld reads the withheld ledger for a PR whose next hive
+	// step the write-back gate refused (ownership_writeback_withheld.go).
+	// Nil reads none.
+	writebackWithheld func(pr github.PullRequest) (writeback.Withheld, bool)
 }
 
 func (e ownershipEnv) laneCanOpenPRFor(lane, repo string) bool {
@@ -1201,6 +1206,7 @@ func newOwnershipEnv(cfg *config.Config, agentStatuses map[string]*crux.Process,
 	env.adoptedPushRefused = adoptedPushRefusalFor(org)
 	env.abandonedPR = abandonedPRFor(org, now)
 	env.prParkReason = prParkReasonFor(org)
+	env.writebackWithheld = writebackWithheldFor(org)
 	if leased := hub.leasedWorkItems(now, org); len(leased) > 0 {
 		env.leased = func(repo string, number int) bool { return leased[leaseItemKey(org, repo, number)] }
 	}

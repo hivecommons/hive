@@ -495,7 +495,9 @@ func cardOwnershipBand(o *Ownership, kind string) (OverviewCardBand, bool) {
 // review, only to close it or wait for the bot. A PR whose required check
 // GitHub still reports unfinished after its job finished
 // (ci_reporting_stalled) is Other too: a person re-runs the job, there is
-// nothing to review. A verb the card does not
+// nothing to review. So is a PR whose next hive step the write-back gate
+// withholds (writeback_withheld): a person adds the opt-in label or does
+// the step by hand. A verb the card does not
 // know is Other, never dropped: every your-turn decision is in the Your turn
 // group.
 func cardTurnBand(verb, reasonCode, kind string) string {
@@ -513,7 +515,7 @@ func cardTurnBand(verb, reasonCode, kind string) string {
 				return cardBandHandMerge
 			case OwnershipReasonReviewRequiresHuman:
 				return cardBandDecide
-			case OwnershipReasonBotPRReviewChanges, OwnershipReasonCIReportingStalled:
+			case OwnershipReasonBotPRReviewChanges, OwnershipReasonCIReportingStalled, OwnershipReasonWritebackWithheld:
 				return cardBandTurnOther
 			}
 		}

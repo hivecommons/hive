@@ -331,6 +331,23 @@ did not instead of "Moving to". The backfill guard applies to
 `stage_label` like every other kind; with the stage tracked internally an
 older PR is still in the inbox, only unlabelled on GitHub.
 
+When the refused write is the hive's only way forward on a pull request, the
+gate's refusal also puts the pull request on a person's turn. Two writers do
+this: the automerge sweep's merge path, whose branch update and merge the
+serialized lane cannot make (`contributor_adopt`), and the dependency-bot
+sweep's hand-off to a person after its grace (`needs_decision_comment`). If
+adding one of the repository's opt-in labels would make the gate allow the
+step at the repository's current level, the writer notes the refusal in an
+in-memory ledger (refreshed every pass, read for an hour at most), and the
+dashboard's your-turn decision `writeback_withheld` asks the owner to add the
+label, or to merge, update or tick the bot's rebase box by hand. A refusal the
+label would not lift (a pause, a repo mode, a level below the kind's minimum)
+names no such step and is not noted. Nothing about the gate changes: the
+policy, the opt-in rule and the refused write all stay as they are, and so
+does the pull request's stage (a green, approved head the lane refuses still
+reads 080). The check of whether the label would lift a refusal records
+nothing in the gate.
+
 ## Example config alignment
 
 `src/hive.yaml.example` uses the built-in `quality` lane for automated test suites, coverage gates, and regression checks. There is no built-in `tester` lane in the ACMM packs, known-agent defaults, or shipped policy templates; operators who want a separate tester must define it as a custom agent with explicit metadata and a policy template.

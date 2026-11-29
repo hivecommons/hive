@@ -540,6 +540,13 @@ type StageTrackerItem struct {
 	// needs_human_why, never as a stage.
 	ciReportingStalled     string
 	ciReportingStalledHead string
+	// writebackWithheld is the your-turn decision's step for a PR whose next
+	// hive step the write-back gate withholds
+	// (ownership_writeback_withheld.go), and writebackWithheldHead the head
+	// that decision was made for; unexported: the payload shows it as
+	// needs_human_why, never as a stage.
+	writebackWithheld     string
+	writebackWithheldHead string
 	// SentinelAlert is true on a PR the suspicious-activity sentinel flagged:
 	// it wears the configured alert label (sentinel.label, default
 	// sentinel-alert) or the review evidence bundle for its current head

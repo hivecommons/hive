@@ -122,6 +122,12 @@ func stageTrackerNeedsHumanWhyFor(it StageTrackerItem) *StageTrackerNeedsHumanWh
 		// (stage_tracker_ci_reporting.go).
 		return &StageTrackerNeedsHumanWhy{Source: needsHumanSourceCIReportingStalled, Reason: reason}
 	}
+	if reason := stageTrackerWritebackWithheldReason(it); reason != "" && !held {
+		// The write-back gate withholds the hive's next step (the sweep
+		// merge or the dependency-bot hand-off): whatever stage the record
+		// holds, a person moves it (stage_tracker_writeback_withheld.go).
+		return &StageTrackerNeedsHumanWhy{Source: needsHumanSourceWritebackWithheld, Reason: reason}
+	}
 	if held {
 		// A hold a person set is their own pause and waits on nobody; one
 		// the hive placed waits on a maintainer to lift it.

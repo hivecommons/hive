@@ -69,6 +69,7 @@ var gateReasons = map[string]gateReason{
 	"pr_gate_label":                 {"held by a gate label", "act on the gate labels or remove them"},
 	"hand_merge_required":           {"that only a person can merge", "merge the reviewed PRs by hand in %s"},
 	"ci_reporting_stalled":          {"with a required check GitHub still shows unfinished though its job finished", "look at the stuck check runs and re-run their jobs in %s"},
+	"writeback_withheld":            {"that the hive may not write to at this autonomy level, so it can neither move them nor hand them off", "add the opt-in label, or merge, update or rebase those PRs by hand in %s"},
 	"review_decision_required":      {"waiting for an approving review that branch protection requires", "approve PRs in %s"},
 	"run_checkpoint":                {"runs waiting at a checkpoint", "answer the run checkpoints"},
 	"run_stale_plan":                {"runs with a stale plan", "re-plan, approve or abandon the stale runs"},

@@ -109,13 +109,43 @@ func (l *Lane) pathWriteSuppressed(ctx context.Context, repo, branch string, pr 
 		return ""
 	}
 	err = checker.PathCanWrite(ctx, repo, pr)
+	if err == nil {
+		l.withheld().Forget(repo, pr, writeback.WithheldStepMerge)
+	}
 	if !errors.Is(err, writeback.ErrSuppressed) {
 		return ""
 	}
+	l.noteWithheld(repo, pr, err)
 	if path == "" {
 		path = "calling"
 	}
 	return fmt.Sprintf("the %s merge path cannot update or merge this pull request, so it takes no lane place: %v", path, err)
+}
+
+// withheld is the ledger the lane notes a contained merge path in
+// (Options.Withheld, else the process-wide writeback.SharedWithheld).
+func (l *Lane) withheld() *writeback.WithheldLedger {
+	if l.opts.Withheld != nil {
+		return l.opts.Withheld
+	}
+	return writeback.SharedWithheld()
+}
+
+// noteWithheld records, for the merge classifier and the dashboard, that an
+// unsolicited merge path may neither update nor merge pr: no Hive lane lands
+// it while the refusal stands, so it is a person's turn. Only a refusal that
+// carries the gate's decision (writeback.SuppressedError) is recorded, and
+// the ledger keeps only one the opt-in label would lift. Nothing is written.
+func (l *Lane) noteWithheld(repo string, pr int, err error) {
+	var se *writeback.SuppressedError
+	if !errors.As(err, &se) || !se.OptInLifts {
+		return
+	}
+	l.withheld().Note(writeback.Withheld{
+		Repo: repo, Number: pr, Step: writeback.WithheldStepMerge,
+		Kind: se.Kind, Reason: se.Decision.Reason, Detail: se.Decision.Detail,
+		OptInLabels: se.OptInLabels, OptInLifts: se.OptInLifts, At: l.opts.Now().UTC(),
+	})
 }
 
 // refuseSuppressedPath refuses pr with reason. A PR already in the lane
@@ -460,7 +490,10 @@ func (g *RESTGitHub) allowWriteback(ctx context.Context, c *ghub.Client, repo st
 		return err
 	}
 	if d := c.WritebackAllowed(repo, item, kind, preview); !d.Allowed {
-		return fmt.Errorf("%w: %s", writeback.ErrSuppressed, d.Detail)
+		// The same text as fmt.Errorf("%w: %s", ErrSuppressed, Detail),
+		// with the decision kept for the lane's withheld record.
+		gate := c.WritebackGate()
+		return &writeback.SuppressedError{Kind: kind, Decision: d, OptInLabels: gate.OptInLabelsFor(repo), OptInLifts: gate.OptInWouldLift(repo, item, kind, d)}
 	}
 	return nil
 }

@@ -543,6 +543,15 @@ fallback when the approval sweep is off or refused:
   already labelled `needs-human`, `hold` or `do-not-merge`, comments once per
   head and reason, and removes only the `needs-human` label it added once CI
   is green, the conflict is gone or the PR closes (#11558, #12379).
+  When the write-back gate withholds the hand-off itself (the comment's kind,
+  `needs_decision_comment`, needs the opt-in label at the repository's level
+  and the PR carries none), nothing is written and no `needs-human` lands.
+  If adding the opt-in label would lift that refusal, the sweep notes the
+  withheld hand-off for the PR's head, and the dashboard makes the PR the
+  owner's turn (`writeback_withheld`, on the Overview card's Other row and
+  in the Activity monitor's Waiting on you) with the step a person can take:
+  add the label, or merge, update or tick the bot's rebase box by hand. The
+  note goes when a pass no longer withholds the hand-off.
   With `auto_merge.dependency_bot_adopt.enabled` on (default off), a red
   trusted-bot PR whose head the review swarm marked `changes_requested` is
   given to the hive's adoption path instead of a person: the sweep adds

@@ -22,6 +22,7 @@ import (
 	"github.com/hivecommons/hive/pkg/effects"
 	ghub "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stageengine/prstage"
+	"github.com/hivecommons/hive/pkg/writeback"
 )
 
 // DefaultFrontTimeout is the hive-wide front timeout (the relay's existing
@@ -171,6 +172,11 @@ type Options struct {
 	Audit      func(Event)
 	Alert      func(Alert)
 	Logger     *slog.Logger
+
+	// Withheld is the ledger a merge path the write-back gate contains is
+	// noted in for the merge classifier and the dashboard (gate.go,
+	// noteWithheld); nil is the process-wide writeback.SharedWithheld.
+	Withheld *writeback.WithheldLedger
 }
 
 // Outcome is what a gate call did.

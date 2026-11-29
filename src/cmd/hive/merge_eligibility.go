@@ -1710,6 +1710,10 @@ func writeMergeEligible(actionable *github.ActionableResult, hold github.HoldRes
 				}
 			}
 		}
+		// A sweep merge path the write-back gate contains is a person's
+		// merge, named with the step they can take (display only; the
+		// bucket stays).
+		verdict = writebackWithheldVerdict(verdict, bucket, fullRepo, pr)
 		verdict = handMergeVerdict(verdict, prGates.repoAutoMergeOff)
 		verdicts[github.MergeVerdictKey(pr)] = verdict
 		if intentReason != "" {
