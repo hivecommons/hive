@@ -620,6 +620,7 @@ type Manager struct {
 	uidMapPath                string
 	appAuth                   AppTokenMinter
 	appNotInstalledWarned     sync.Map        // agent name -> struct{}: not-installed mint failure already logged
+	tokenConditionAgents      sync.Map        // agent name -> struct{}: a token delivery condition may be open
 	agentMint                 AgentMintIssuer // optional, opt-in mint credential (nil ⇒ off)
 
 	// sharedPoolRenewInterval overrides the lease watcher tick (zero means
