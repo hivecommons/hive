@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-29 (v5.388.3)
+
+### Fixed
+
+- Kick outcomes now report `recorded_beads`, with closed and created counts, for a turn whose only output was beads the agent created or closed, instead of "ended, no visible action". Pull requests, pushes and comments still rank above it, and a refusal still wins. (#20368)
+
 ## 2026-11-29 (v5.388.2)
 
 ### Fixed
