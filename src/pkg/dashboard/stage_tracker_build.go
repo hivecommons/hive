@@ -189,12 +189,12 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		// on a claimed / covered issue is stale, not a signal: 015 is not a
 		// gate, the stage word is the truth, and the reconciler removes the
 		// label on its next pass (hivecommons/hive#14586). The chip stays
-		// only before the claim (010 / 017 / 045). The label is not stale,
-		// and the reconciler does not remove it, on an issue the
-		// reporter-trust gate still holds (bucket reporter_triage: an open
-		// PR covers it, so it is 040, but it still awaits triage) or once
-		// the hive yielded the label to another writer
-		// (hivecommons/hive#18387).
+		// only before the claim (010 / 017 / 045). The label is not
+		// reported stale on an issue the reporter-trust gate still holds
+		// (bucket reporter_triage: an open PR covers it, so it is 040, but
+		// it still awaits triage; the sweep takes the label off once and
+		// then yields it to the triage bot) or once the hive yielded the
+		// label to another writer (hivecommons/hive#18387).
 		if stage == stagelabels.TriageNeeded || stage.SettlesTriage() {
 			triageLabelKept := it.Bucket == stageengineReporterTriageBucket || (hasRec && rec.TriageClearYielded)
 			if stage != stagelabels.TriageNeeded && !triageLabelKept && slices.Contains(it.Modifiers, modNeedsTriage) {
