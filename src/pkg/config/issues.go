@@ -62,6 +62,19 @@ type IssuesConfig struct {
 	// existing settings that may already cover the request
 	// (hivecommons/hive#13575). Default off.
 	RFCExistingCheck RFCExistingCheckConfig `yaml:"rfc_existing_check,omitempty" json:"rfc_existing_check,omitempty"`
+	// WriteForFloorTier asks the agents that file work items for contributors
+	// to write each one for the weakest capability tier likely to pick it up:
+	// the weakest tier among recent contributor runs, T3 when that cannot be
+	// determined, clamped only by a standby floor the owner configured on the
+	// lane the issue routes to. It adds a writing checklist to the filing
+	// kicks, and the issue relay adds a tier marker to each new work item and
+	// a note naming missing parts; the relay always files the issue. Default
+	// off.
+	//
+	// It only changes how issues are WRITTEN. It never changes who may take
+	// an issue: it reads the lane floor and never writes it, and it does not
+	// touch the owner's item-tier list or any item's tier.
+	WriteForFloorTier bool `yaml:"write_for_floor_tier,omitempty" json:"write_for_floor_tier,omitempty"`
 }
 
 // EffectiveSHAHoldTrustedLabel returns the trusted-reporter SHA label.
@@ -121,6 +134,11 @@ func (i IssuesConfig) EffectiveCloseOnMergeRecheck() time.Duration {
 
 func (i IssuesConfig) ReporterConfirmationEnabled() bool {
 	return i.ReporterConfirmation != nil && *i.ReporterConfirmation
+}
+
+// WriteForFloorTierEnabled reports whether issues.write_for_floor_tier is on.
+func (i IssuesConfig) WriteForFloorTierEnabled() bool {
+	return i.WriteForFloorTier
 }
 
 // applyEnv applies the close-on-merge environment overrides. getenv is

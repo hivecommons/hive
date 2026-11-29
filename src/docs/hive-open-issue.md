@@ -821,6 +821,53 @@ threshold. Setting `runs.triage.prior_art.enabled: false` turns the rule off
 along with the park; until the hive has built its prior-art searcher at boot,
 requests file as before.
 
+### Missing-parts note for the weakest likely model
+
+With [`issues.write_for_floor_tier`](agent-configuration.md#writing-issues-for-the-weakest-likely-model-issueswrite_for_floor_tier)
+on (default off), the agents that file work items for contributors are asked
+to write each one for the weakest capability tier likely to pick it up. The
+relay **always files the issue**: it never refuses, holds or drops a request
+for this. An agent's `gh issue create` returns before the relay runs and most
+policies never read the result file, so a refusal would lose the finding.
+Instead, on a genuinely new work item the relay adds:
+
+- **The tier marker.** The body includes
+  `<!-- hive:written-for-tier tier=T2 lane=scanner -->`: the tier it was
+  written for and the lane it routes to, for later comparison with PR
+  outcomes by model.
+- **A short note when parts are missing.** The relay looks for three
+  structural parts, by shape rather than meaning: a file reference (a path
+  with a directory, `file.ext:line`, or a backticked file name), a tests or
+  acceptance section (a heading, a bold label or a `Label:` line, numbered or
+  not, such as `## Tests`, `4. Tests:`, `### Unit tests`, `Regression test:`,
+  `## Validation`, `Success criteria:`, `Tests to add:`, `Acceptance
+  criteria:`, `**How to verify**`, `Done when:`), and an out-of-scope section
+  (`Out of scope`, `Non-goals`, `Not in scope`). When one is missing it adds
+  one visible line such as `_Missing for a weaker model: tests, out of
+  scope._`, and records an `agent_issue_floor_tier_incomplete` audit entry
+  (tier, lane, missing parts) and a log line.
+
+Both are added only when a new issue is actually created: after the
+exact-title reuse, the rejected-twin gate and the open-twin and component
+folds have decided, so a consolidation comment or a reused issue gets
+neither.
+
+What it applies to: an `issue` request from an agent that is a work item for
+contributors. Neither the marker nor the note goes on `--needs-decision`
+questions or owner steps, an issue the agent files with `--claim` for
+itself, trackers (`hive/tracking`, the tracking marker or the keep-open
+sentence), self-reports (`hive/selfreport` or a `[selfreport]` title),
+advisories (a dedupe checklist, a `Decision required: no` line), or anything
+a person files on GitHub directly. A `--parent` child is a work item. Work
+labelled `security`, `kind/security`, `roadmap`, `rfc` or `epic` (the whole
+label or a `/` segment of it), or with a critical or high severity label
+(`severity/critical`, `severity:high` and the like), is not mechanical code
+work: it records its tier but never gets the note.
+
+None of this changes who may take the issue: no label is added, and the
+lane's standby floor is read without being written. With the switch off,
+requests file exactly as before.
+
 ### Findings over the same files are consolidated
 
 Title dedupe also misses the third failure mode

@@ -17,6 +17,10 @@ type generalAdvancedBody struct {
 	// APIBudgetPacing is governor.api_budget_pacing: spread the hive's GitHub
 	// calls over the rate-limit window. The loop reads it every cycle.
 	APIBudgetPacing *bool `json:"api_budget_pacing"`
+	// WriteForFloorTier is issues.write_for_floor_tier: write contributor
+	// work items for the weakest tier likely to pick them up. Read on every
+	// kick and every relay request, so no restart is needed.
+	WriteForFloorTier *bool `json:"write_for_floor_tier"`
 	governorLoopSettings
 }
 

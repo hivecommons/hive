@@ -623,16 +623,22 @@ func (s *Server) broadcastWallPost(post ContributeWallPost, hidden bool) {
 }
 
 func (s *Server) readWallModelStats(days int) (map[string]WallModelStats, error) {
-	path := taskRunLogPath
-	if s != nil && s.contributeHub != nil {
-		path = s.contributeHub.taskRunLogPath()
-	} else if s != nil {
-		path = filepath.Join(s.contributorsDirOrDefault(), taskRunLogFileName)
-	}
 	if days < 0 || days > 365 {
 		days = 0
 	}
-	return readTaskRunModelStats(path, time.Duration(days)*24*time.Hour)
+	return readTaskRunModelStats(s.statsTaskRunLogPath(), time.Duration(days)*24*time.Hour)
+}
+
+// statsTaskRunLogPath is the contributor task-run log the run statistics
+// read: the hub's log when a hub is wired, else the contributors dir.
+func (s *Server) statsTaskRunLogPath() string {
+	if s != nil && s.contributeHub != nil {
+		return s.contributeHub.taskRunLogPath()
+	}
+	if s != nil {
+		return filepath.Join(s.contributorsDirOrDefault(), taskRunLogFileName)
+	}
+	return taskRunLogPath
 }
 
 func readTaskRunModelStats(path string, window time.Duration) (map[string]WallModelStats, error) {
