@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-30 (v5.390.2)
+
+### Fixed
+
+- The hub dashboard no longer offers the restart-counter **reset** link for a hive the hub did not provision (a heartbeat-registered spoke on a self-hosted hub), and the reset endpoint now explains that case instead of answering "hive not found" ([#20454](https://github.com/hivecommons/hive/issues/20454)).
+- Kick outcomes: supervisor fault beads the hive opens and closes are stamped `filed_by=hive` / `closed_by=hive` and no longer count as beads the supervisor recorded during its kick.
+
 ## 2026-11-30 (v5.390.1)
 
 ### Changed
