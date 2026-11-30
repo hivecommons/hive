@@ -380,6 +380,9 @@ func humanizeStageReason(reason string) string {
 	if clause, ok := stagelabels.AlreadyLandedCaption(r); ok {
 		return clause
 	}
+	if _, ok := stagelabels.ParseAuthorReplied(r); ok {
+		return "the author replied to the review instead of pushing a change"
+	}
 	switch lower {
 	case stagelabels.LaneReasonAdoptionChildClosedTwice:
 		return "the hive's copies of this PR were closed without merging twice within an hour"

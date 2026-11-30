@@ -1866,6 +1866,22 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 					prevRec, _ = store.Get(key)
 				}
 			}
+			if hadPrev && !verdict.Terminal && verdict.Rank != stageRankNone && verdict.Stage != stagelabels.None && !prevRec.AdoptionLive(obs.HeadSHA) && prevRec.AuthorReplied(obs.HeadSHA) && !c.authorReplyAnswered(obs, prevRec) {
+				// The author answered the review in writing after the
+				// nudge instead of pushing, and adoption came due
+				// (adoptionAwaitsAuthorReply): a person decides, until one
+				// answers on this head or the author pushes. Whatever the
+				// lanes read on this head meanwhile (checks re-running, a
+				// weaker opinion), it stays parked, so it does not flap.
+				// The route posts the one 085 entry comment.
+				reason := stagelabels.AuthorRepliedReason(prevRec.AuthorRepliedChangesBy != "")
+				verdict.Stage = stagelabels.NeedsDecision
+				verdict.Rank = stageRankOwned
+				obs.Reason = reason
+				pass.AuthorRepliedReason = reason
+				route := stagelabels.AuthorRepliedRoute(obs.HeadSHA, obs.Author, prevRec.AuthorRepliedChangesBy)
+				obs.Route = &route
+			}
 			if hadPrev && stageengine.HoldsEscalation(verdict) && prevRec.AdoptionEscalated(obs.HeadSHA) && (prevRec.AdoptionLive(obs.HeadSHA) || prevRec.ForkRehomeRefused(obs.HeadSHA)) {
 				// The escalation is the hive's own verdict on this head; a
 				// weak opinion (an errored lane reading an approved head as

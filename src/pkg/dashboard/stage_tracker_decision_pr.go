@@ -73,6 +73,12 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 	// past: the refusal re-arms when GitHub's review decision changes, so
 	// the hive merges or queues the head itself once the approval is there.
 	reviewRefused := lower == stageengineprstage.AutoMergeReasonMergeRefusedReview
+	// The author answered the review in writing after the nudge instead of
+	// pushing, so the hive did not adopt it on its own: merge as is, give
+	// direction, or take it over (stageTrackerAuthorRepliedPark).
+	// When a person's change request also stands on the head, an approval
+	// does not clear it, so Approve is off as in the changes case.
+	replyOverChanges, authorReplied := stagelabels.ParseAuthorReplied(base)
 
 	// WHAT it is waiting on: the question, most specific source first. A
 	// reviewer's own question is quoted verbatim — it is the text the
@@ -91,6 +97,17 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 		// class; the caption names which stop, never "needs your decision".
 		d.AskedBy = decisionAskedByLane
 		d.Question = "The hive's superseding PR would auto-merge (owner rule), but " + stagelabels.HiveSupersederHardStopProse(hiveSupersederStop) + ". Clear that stop and the lane merges it on its next pass, or close it?"
+	case authorReplied:
+		who := "The author"
+		if a := strings.TrimSpace(it.Author); a != "" {
+			who = "@" + a
+		}
+		d.Question = who + " replied to the review instead of pushing a change. A maintainer decides: merge it as is (Approve), give direction, or let the hive adopt it (Adopt now)?"
+		d.Blocker = "The author answered in writing after the hive sent the PR back, and an adoption cannot be undone, so the hive does not take it over on its own."
+		if replyOverChanges {
+			d.Question = who + " replied to the review instead of pushing a change, and a person's change request stands on this head. A maintainer decides: give direction, or let the hive adopt it (Adopt now)?"
+			approveOK, approveWhy = false, "A person requested changes on this head; approving here does not clear that review. They re-review, or a maintainer dismisses it."
+		}
 	case approvedBy == "" && verdict != nil && strings.TrimSpace(verdict.DecisionQuestion) != "":
 		d.AskedBy = decisionAskedByReviewer
 		d.Question = strings.TrimSpace(verdict.DecisionQuestion)
@@ -291,6 +308,12 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 	}
 	if queueRejected {
 		decisionQueueRejectedOptions(d.Options, approveOK)
+	}
+	if authorReplied {
+		// Adopt now (and Reroute) after Give direction: the operator's
+		// takeover is one of the answers here.
+		at := slices.IndexFunc(d.Options, func(o StageTrackerDecisionOption) bool { return o.Action == decisionActionDirection }) + 1
+		d.Options = slices.Insert(d.Options, at, takeoverDecisionOptions(it.Takeover, held)...)
 	}
 	if rebaseFailedTwice {
 		// The two answers to a rebase nobody could finish lead, as they do

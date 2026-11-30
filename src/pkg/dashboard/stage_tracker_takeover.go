@@ -98,10 +98,12 @@ func (s *Server) stageTrackerRerouteCandidates() func(author string) []RerouteCa
 }
 
 // stageTrackerTakeover builds the `takeover` field for a clanker PR row at
-// 072 / 071; nil for other rows and for an adopted head.
+// 072 / 071, or parked at 085 because its author replied instead of pushing
+// (stageTrackerAuthorRepliedPark); nil for other rows and for an adopted
+// head.
 func stageTrackerTakeover(it StageTrackerItem, rec stagelabels.Record, hasRec bool, presence func(string) (automerge.ContributorPresence, bool), candidates func(string) []RerouteCandidate, clock stageTrackerAdoptionClock, now time.Time) *StageTrackerTakeover {
 	adoptionEnabled := clock.Enabled
-	if it.Kind != "pr" || it.AuthorKind == authorKindHuman || (it.Stage != trackerNumberReturned && it.Stage != trackerNumberNeedsAuthor) {
+	if it.Kind != "pr" || it.AuthorKind == authorKindHuman || (it.Stage != trackerNumberReturned && it.Stage != trackerNumberNeedsAuthor && !stageTrackerAuthorRepliedPark(it)) {
 		return nil
 	}
 	if hasRec && rec.AdoptedHead != "" && (it.Head == "" || rec.Adopted(it.Head) || rec.AdoptedInPlace()) {
@@ -183,16 +185,31 @@ func stageTrackerTakeover(it StageTrackerItem, rec stagelabels.Record, hasRec bo
 			t := rec.RerouteFallbackAt
 			out.FallbackAt = &t
 		}
-		v := stageTrackerAutoAdoption(it, rec, hasRec, presence, clock, now)
-		if v.Running && !forkRefused {
-			// No countdown on a declined fork head: the clock firing
-			// adopts nothing there.
-			at := v.At
-			out.AutoAdoptAt = &at
+		if !stageTrackerAuthorRepliedPark(it) {
+			// The author-replied park waits on a person: no automatic
+			// adoption is coming, so no countdown and no elapsed grace;
+			// Adopt now stays on offer.
+			v := stageTrackerAutoAdoption(it, rec, hasRec, presence, clock, now)
+			if v.Running && !forkRefused {
+				// No countdown on a declined fork head: the clock firing
+				// adopts nothing there.
+				at := v.At
+				out.AutoAdoptAt = &at
+			}
+			out.GraceElapsed = rec.AdoptionBlocked(it.Head) != "" || (it.Adoption != nil && it.Adoption.Due) || v.Due
 		}
-		out.GraceElapsed = rec.AdoptionBlocked(it.Head) != "" || (it.Adoption != nil && it.Adoption.Due) || v.Due
 	}
 	return out
+}
+
+// stageTrackerAuthorRepliedPark reports a PR parked at 085 because its
+// author answered the review in writing after the nudge instead of pushing
+// (stagelabels.LaneReasonAuthorRepliedAfterNudge). The hive did not adopt
+// it on its own, so the operator's takeover stays on offer there.
+func stageTrackerAuthorRepliedPark(it StageTrackerItem) bool {
+	base, _ := stagelabels.HumanApprovedReason(it.Reason)
+	_, ok := stagelabels.ParseAuthorReplied(base)
+	return it.Stage == trackerNumberNeedsDecision && ok
 }
 
 // takeoverDecisionOptions are the popover options the takeover adds to a

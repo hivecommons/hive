@@ -87,9 +87,20 @@ type adoptAPI struct {
 	reruns              []int64
 	baseCheckReads      int
 	// issueComments are served by GET issues/n/comments (the adoption
-	// marker scan, hivecommons/hive#15052); commentReads counts the calls.
-	issueComments map[int][]map[string]any
-	commentReads  int
+	// marker scan, hivecommons/hive#15052); commentReads counts the calls,
+	// commentReadsOf the calls per issue or PR number.
+	issueComments  map[int][]map[string]any
+	commentReads   int
+	commentReadsOf map[int]int
+	// prReviews / prReviewComments are what GET pulls/n/reviews and
+	// pulls/n/comments answer (empty lists by default: the author-reply
+	// read of a due adoption); prReviewReadsOf / prReviewCommentReadsOf
+	// count the calls per PR.
+	prReviews              map[int][]map[string]any
+	prReviewComments       map[int][]map[string]any
+	prReviewReadsOf        map[int]int
+	prReviewCommentReadsOf map[int]int
+	failPRReviews          bool // GET pulls/n/reviews answers 500
 	// mergeStatus, when non-zero, is the status POST merges answers (the
 	// supersede replay onto the base); merges records base←head pairs;
 	// deletedRefs records DELETE git/refs targets.
@@ -229,6 +240,10 @@ func (a *adoptAPI) handle(w http.ResponseWriter, r *http.Request) bool {
 		var n int
 		_, _ = sscanInt(strings.TrimPrefix(path, "/repos/acme/widget/issues/"), &n)
 		a.commentReads++
+		if a.commentReadsOf == nil {
+			a.commentReadsOf = map[int]int{}
+		}
+		a.commentReadsOf[n]++
 		out := a.issueComments[n]
 		if out == nil {
 			out = []map[string]any{}
@@ -244,6 +259,29 @@ func (a *adoptAPI) handle(w http.ResponseWriter, r *http.Request) bool {
 		a.superseders[n] = map[string]any{"number": n, "state": "open", "merged": false}
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(map[string]any{"number": n, "html_url": "https://github.com/acme/widget/pull/90"})
+		return true
+	case r.Method == http.MethodGet && strings.HasPrefix(path, "/repos/acme/widget/pulls/") && (strings.HasSuffix(path, "/reviews") || strings.HasSuffix(path, "/comments")):
+		var n int
+		_, _ = sscanInt(strings.TrimPrefix(path, "/repos/acme/widget/pulls/"), &n)
+		if a.prReviewReadsOf == nil {
+			a.prReviewReadsOf, a.prReviewCommentReadsOf = map[int]int{}, map[int]int{}
+		}
+		if a.failPRReviews && strings.HasSuffix(path, "/reviews") {
+			w.WriteHeader(http.StatusInternalServerError)
+			_ = json.NewEncoder(w).Encode(map[string]string{"message": "scripted failure"})
+			return true
+		}
+		out := a.prReviewComments[n]
+		if strings.HasSuffix(path, "/reviews") {
+			a.prReviewReadsOf[n]++
+			out = a.prReviews[n]
+		} else {
+			a.prReviewCommentReadsOf[n]++
+		}
+		if out == nil {
+			out = []map[string]any{}
+		}
+		_ = json.NewEncoder(w).Encode(out)
 		return true
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/repos/acme/widget/pulls/") && !strings.HasSuffix(path, "/commits"):
 		if a.failPRGet {

@@ -149,6 +149,11 @@ func decisionForWaitingOnContributor(it StageTrackerItem, held bool, now time.Ti
 		d.Question = who + " " + gone + ". The hive cannot push to this fork's branch, so it will not adopt the PR and Adopt now cannot take it over; reroute its follow-up work to another clanker, or leave it with its author?"
 		d.Blocker = "The PR waits on " + who + "'s hive; the hive cannot push to this fork's branch, so it will not adopt it (" + a.BlockedBy + "). It stays with its author."
 	}
+	if a.BlockedBy == stagelabels.AdoptBlockedApprovedAsIs {
+		// The author replied instead of pushing and a maintainer approved
+		// the PR as is, but the review still asks for changes.
+		d.Blocker = "A maintainer approved this PR as is while the review still asks for changes, so the hive does not adopt it on its own. A push from " + who + " or Adopt now moves it on."
+	}
 	if held {
 		d.Blocker += " " + decisionHeldBlocker(it.Hold)
 	}

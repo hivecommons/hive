@@ -279,6 +279,54 @@ func TestPRDeriverPassCarriesForkEscalation(t *testing.T) {
 	}
 }
 
+// TestPRDeriverPassCarriesAuthorReply: a contributor PR whose automatic
+// adoption the hive held because the author replied after the nudge is
+// held at 085 by the pass, whatever stage the lanes read on the head (072,
+// or 060 while checks re-run on an approved head); the engine must derive
+// the same stage and reason from PRPassFacts.AuthorRepliedReason, keep the
+// lanes' stage without it, and let a live adoption's 074 and a terminal
+// outcome stand over it.
+func TestPRDeriverPassCarriesAuthorReply(t *testing.T) {
+	approved := stageDetail{Role: stagelabels.RoleContributor, VerdictKnown: true, Verdict: ContributorLaneVerdict{Configured: true, Approved: true, Verdict: "approve"}}
+	obs := func(reason string, d stageDetail) []stageObservation {
+		return []stageObservation{{Owner: "acme", Repo: "widgets", Number: 9, Author: "contrib1", HeadSHA: "sha", Lane: stageLaneContributor, Reason: reason, Detail: d}}
+	}
+	returned := obs("conflicting", stageDetail{Role: stagelabels.RoleContributor})
+	pending := obs("check-pending", approved)
+	replied := stagelabels.AuthorRepliedReason(false)
+	for _, tc := range []struct {
+		name     string
+		list     []stageObservation
+		pass     stageengine.PRPassFacts
+		stage    stagelabels.Stage
+		reason   string
+		terminal bool
+	}{
+		{"replied", returned, stageengine.PRPassFacts{AuthorKind: authorkind.Clanker, AuthorRepliedReason: replied}, stagelabels.NeedsDecision, replied, false},
+		{"replied over a person's change request", returned, stageengine.PRPassFacts{AuthorKind: authorkind.Clanker, AuthorRepliedReason: stagelabels.AuthorRepliedReason(true)}, stagelabels.NeedsDecision, stagelabels.AuthorRepliedReason(true), false},
+		{"replied, checks re-running", pending, stageengine.PRPassFacts{AuthorKind: authorkind.Clanker, AuthorRepliedReason: replied}, stagelabels.NeedsDecision, replied, false},
+		// The lanes' own stage, whichever it is: never 085 without the reply.
+		{"checks re-running, no reply", pending, stageengine.PRPassFacts{AuthorKind: authorkind.Clanker}, stagelabels.None, "", false},
+		{"waiting", returned, stageengine.PRPassFacts{AuthorKind: authorkind.Clanker}, stagelabels.ReturnedToContributor, "", false},
+		{"adopted", returned, stageengine.PRPassFacts{AuthorKind: authorkind.Clanker, AuthorRepliedReason: replied, AdoptionLive: true}, stagelabels.AdoptedByHive, "", false},
+		{"closed", obs("closed", stageDetail{Role: stagelabels.RoleContributor}), stageengine.PRPassFacts{AuthorKind: authorkind.Clanker, AuthorRepliedReason: replied}, stagelabels.None, "", true},
+	} {
+		f := factsFrom(tc.list)
+		pass := tc.pass
+		f.PR.Pass = &pass
+		got := stageengine.PRDeriver().Derive(f)
+		if tc.stage == stagelabels.None && !tc.terminal {
+			if got.Abstain || got.Stage == stagelabels.NeedsDecision {
+				t.Errorf("%s: derived %+v, want the lanes' stage", tc.name, got)
+			}
+			continue
+		}
+		if got.Abstain || got.Terminal != tc.terminal || got.Stage != tc.stage || (tc.reason != "" && got.Reason != tc.reason) {
+			t.Errorf("%s: derived %+v, want %s %q terminal=%v", tc.name, got, tc.stage, tc.reason, tc.terminal)
+		}
+	}
+}
+
 // TestPRDeriverPassHoldsEscalationAgainstWeakOpinion: a lane that errored
 // on an approved head reads it author-side done, 080 at role rank. With an
 // active escalation on the head the pass keeps 085 (projectbluefin/utah#919

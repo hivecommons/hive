@@ -1120,6 +1120,31 @@ When a contributor-agent PR goes red the hive does not just relabel it (a human-
    author turns them on or pushes the fix (the note posts once per head and reason, retried on later sweeps until GitHub
    accepts it; an errored lane's weak 080 does not lift it). A new head from the author re-arms the normal path. An explicit
    owner-delegated adoption request is still recorded and parks at once.
+   An author who **answered the review in writing** is not adopted
+   automatically. When one of these rules comes due on a head that was
+   sent back for the review swarm's requested changes, has not changed
+   since the nudge, and the PR's author replied on the PR after the nudge
+   (a comment, a review, or a comment in a review thread), the hive does
+   not adopt: the PR moves to `085` with the reason
+   `author-replied-after-nudge`, one entry comment says the author replied
+   instead of pushing and that a maintainer decides, and the Decide card
+   names the author and offers **Approve** (merge as is), **Give
+   direction** and **Adopt now**. A `072` for red CI, a conflict or DCO
+   adopts as before. The reply's words are not read, and only the author's
+   own replies count (not a bot's, the hive's or another person's). The
+   replies are read once per head, only when adoption is otherwise due, and
+   the head stays at `085` whatever the lanes read on it until a person
+   answers or the author pushes a new head, which restarts the clock as
+   above. A direction lifts the hold: the adoption clock is not restarted,
+   so if the author's hive is still offline the hive adopts the PR on its
+   next pass. An approval lifts the park but not the hold while the review
+   swarm's verdict on the head still asks for changes (a recorded approval
+   does not change that verdict): a head the lanes still read at `072`
+   stays with its author, and its row says a maintainer approved it as is
+   and that a push or Adopt now moves it on (`blocked_by: approved-as-is`).
+   Once the verdict no longer asks for changes, a `072` left for red CI, a
+   conflict or DCO adopts as before. Adopt now and an owner-delegated
+   adoption request still adopt at once.
    - `reason=dco-rehome` (always `mode=supersede`) — not a fresh adoption
      but a second takeover: an in-place-adopted head stayed
      DCO-red with unsigned commits the hive cannot rewrite on the contributor
