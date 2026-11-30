@@ -389,17 +389,6 @@ func (s *sentinelHeadsSeen) unchanged(key, head string) bool {
 	return false
 }
 
-// forget drops key's remembered head, so the next pass evaluates it again.
-func (s *sentinelHeadsSeen) forget(key string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if _, ok := s.seen[key]; !ok {
-		return
-	}
-	delete(s.seen, key)
-	s.saveLocked()
-}
-
 // retain drops the remembered heads of PRs in owner/repo that are no longer
 // in the cached open set, so the persisted map does not grow with every PR
 // the repo ever had.
