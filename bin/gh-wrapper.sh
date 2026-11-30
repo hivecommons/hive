@@ -166,12 +166,30 @@ if ! _contributor_mode; then
     # (bin/hive-gh.sh, #20233/#20279) before gh is ever called, so this text
     # appears for a direct gh call, a verb the relay does not serve, or a
     # relay that did not answer. Only gh is unable to reach the repo.
+    # The hint follows the agent's mode the way the kick text does
+    # (src/pkg/scheduler/kick_mode_text.go): a NO_GITHUB agent is told it
+    # has no forge access, and only a push-capable mode (ISSUES_AND_PRS and
+    # up, agentmode.CanPush) is told to push. The mode is read the same way
+    # as the mode gates below: the mode file first, else HIVE_AGENT_MODE.
     _forge="${HIVE_NO_GITHUB_FORGE}"
-    _hint="work from this kick's prompt and the hive's relays (hive-open-issue, hive-open-pr, hive-push-branch)"
-    if [[ "$_forge" == "forgejo" ]]; then
-      _hint="read one pull request or issue with 'hive-gh pr view <N> --repo <owner/repo>', 'hive-gh issue view <N> --repo <owner/repo>' or 'hive-gh pr checks <N> --repo <owner/repo>' (reviews and comments with 'hive-gh pr reviews', 'hive-gh pr comments' or 'hive-gh issue comments'); for a checkout run 'hive-clone --repo <owner/repo> [--pr <N>]' (update with --fetch), and push with 'hive-push-branch'"
+    _nogh_mode_file="/tmp/.hive-mode-${HIVE_AGENT:-${HIVE_AGENT_ID:-unknown}}"
+    if [[ -f "$_nogh_mode_file" && -r "$_nogh_mode_file" ]]; then
+      _nogh_mode="$(cat "$_nogh_mode_file" 2>/dev/null || true)"
+    else
+      _nogh_mode="${HIVE_AGENT_MODE:-}"
     fi
-    _deny no_github_repo "this hive has no GitHub repository (forge: ${_forge}), so gh cannot reach its repos and no GitHub token exists to repair; do not report a token fault. Instead ${_hint}."
+    _push=""
+    case "$_nogh_mode" in
+      ISSUES_AND_PRS|ISSUES_PRS_MERGE) _push=", and push with 'hive-push-branch'" ;;
+    esac
+    _hint="Work from this kick's prompt and the hive's relays as the prompt describes"
+    if [[ "$_forge" == "forgejo" ]]; then
+      _hint="Read one pull request or issue with 'hive-gh pr view <N> --repo <owner/repo>', 'hive-gh issue view <N> --repo <owner/repo>' or 'hive-gh pr checks <N> --repo <owner/repo>' (reviews, comments and run logs with 'hive-gh pr reviews', 'hive-gh pr comments', 'hive-gh issue comments' or 'hive-gh run view <run-id> --log'); for a checkout run 'hive-clone --repo <owner/repo> [--pr <N>]' (update with --fetch)${_push}. If hive-gh just said the hive's read relay did not answer, report that relay outage to the operator"
+    fi
+    if [[ "$_nogh_mode" == "NO_GITHUB" ]]; then
+      _hint="You have no forge access on this hive: do not run gh, hive-gh, hive-clone or hive-push-branch; work from the bead store and this kick's prompt"
+    fi
+    _deny no_github_repo "this hive has no GitHub repository (forge: ${_forge}), so gh cannot reach its repos and no GitHub token exists to repair; do not report a token fault. ${_hint}."
   else
     _deny token_cache_unavailable "per-agent scoped GitHub token not available, unreadable, or empty (${HIVE_AGENT_TOKEN_CACHE:-HIVE_AGENT_TOKEN_CACHE unset}); not falling back to the shared App token (audit H3) — report to the operator: on per-UID deployments repair token delivery, on native/shared-UID GitHub Enterprise set GH_HOST (e.g. github.ibm.com) before launch; see src/docs/troubleshooting.md#hive_agent_token_cache-unset-no-read-credential-available."
   fi

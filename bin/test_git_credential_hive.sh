@@ -162,9 +162,21 @@ assert "empty token file yields no credential" \
 # HIVE_NO_GITHUB_FORGE only changes the wording of a refusal that already
 # exits 1; it never hands out a credential and never changes the path where a
 # scoped token exists.
-assert "no-GitHub Forgejo hive, missing token: refused, names the relays, no token fault" \
-  "$(HIVE_NO_GITHUB_FORGE=forgejo run_helper ADVISORY 2 "${WORK}/no-such-token" "$GET_STDIN" -- get)" \
-  "exit=1 ::: *no GitHub repository (forge: forgejo)*hive-push-branch*hive-clone --repo*not a token fault*"
+# The helper only runs for GitHub hosts, so it names the host it refuses and
+# points at the relays for the hive's own repos; push only for a push mode.
+assert "no-GitHub Forgejo hive, push mode, missing token: refused, names host and relays, no token fault" \
+  "$(HIVE_NO_GITHUB_FORGE=forgejo run_helper ISSUES_AND_PRS 4 "${WORK}/no-such-token" "$GET_STDIN" -- get)" \
+  "exit=1 ::: *no GitHub repository (forge: forgejo)*no credential for github.com*hive-clone --repo*hive-push-branch*not a token fault*"
+NOGH_RO="$(HIVE_NO_GITHUB_FORGE=forgejo run_helper ADVISORY 2 "${WORK}/no-such-token" "$GET_STDIN" -- get)"
+if [[ "$NOGH_RO" == "exit=1"* && "$NOGH_RO" == *"hive-clone --repo"* && "$NOGH_RO" != *"hive-push-branch"* \
+  && "$NOGH_RO" != *"password="* && "$NOGH_RO" != *"token delivery is repaired"* ]]; then
+  PASS=$((PASS + 1))
+  echo "PASS: no-GitHub Forgejo hive, read-only mode: refused without naming hive-push-branch"
+else
+  FAIL=$((FAIL + 1))
+  echo "FAIL: no-GitHub Forgejo hive, read-only mode: refused without naming hive-push-branch"
+  echo "  got:  $NOGH_RO"
+fi
 assert "no-GitHub Forgejo hive, empty token: refused with the same wording" \
   "$(HIVE_NO_GITHUB_FORGE=forgejo run_helper ADVISORY 2 "$EMPTY_TOKEN" "$GET_STDIN" -- get)" \
   "exit=1 ::: *no GitHub repository (forge: forgejo)*"
