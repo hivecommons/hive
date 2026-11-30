@@ -117,8 +117,11 @@ func TestSweepIssueUnparkCommandsDecisionApproveWithoutDecisionLabelIsRecorded(t
 }
 
 // Outside 085 and 070 the verdict is the only way in, so a PR it does not
-// ask about, or whose question is already answered on the head, stays as
-// ignored as before: no reply, no record.
+// ask about, or whose question is already answered on the head, records
+// nothing. The list here carries no comment count, so the sweep does not
+// read the thread and posts nothing either; a trusted maintainer's command
+// on a recently commented PR gets one "not asking" reply
+// (pr_unpark_decision_not_asked_test.go).
 func TestSweepIssueUnparkCommandsDecisionWithoutDecisionLabelNeedsAnOpenQuestionOnTheHead(t *testing.T) {
 	cases := []struct {
 		name     string

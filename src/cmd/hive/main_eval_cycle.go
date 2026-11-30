@@ -763,7 +763,9 @@ func runEvalCycle(
 	reviewTargets := make([]review.PullRequest, 0, len(actionable.PRs.Items)+len(actionable.PRs.Held))
 	for _, items := range [][]github.PullRequest{actionable.PRs.Items, actionable.PRs.Held} {
 		for _, pr := range items {
-			reviewTargets = append(reviewTargets, review.PullRequest{Repo: fullRepoName(pr.Repo, cfg.Project.Org), Number: pr.Number})
+			// The login author and App authorship scope the fix cycle
+			// cap to PRs the hive did not open (reviewFixAttemptsFor).
+			reviewTargets = append(reviewTargets, review.PullRequest{Repo: fullRepoName(pr.Repo, cfg.Project.Org), Number: pr.Number, Author: pr.Author, AppAuthored: pr.AppAuthored})
 		}
 	}
 	refreshReviewVerdictsForPRs(cfg, reviewTargets, logger)

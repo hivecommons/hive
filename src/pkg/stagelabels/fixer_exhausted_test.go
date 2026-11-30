@@ -80,3 +80,28 @@ func TestReauthoringReason(t *testing.T) {
 		}
 	}
 }
+
+// A contributor's PR the hive adopted in place: never re-authored, and no
+// fixer run is promised, since at the cap the dispatcher refuses every fix,
+// a person's direction included. Approve leads, named even before the fix
+// cycle cap's requires_human reaches the route (the comment posts once per
+// head).
+func TestFixerExhaustedContributorRouteLeadsWithApprove(t *testing.T) {
+	head := "5b62304abcdef0123456789"
+	r := FixerExhaustedContributorRoute(head, 6, "tests fail on arm64")
+	if r.Stage != NeedsDecision || r.SelfAuthored || r.Head != head {
+		t.Fatalf("route = %+v", r)
+	}
+	if len(r.Actions) != 3 || !strings.HasPrefix(r.Actions[0], "**Approve to merge as is**") || !strings.Contains(r.Actions[0], "`"+ShortSHA(head)+"`") || !strings.HasPrefix(r.Actions[1], "**Hand it to a person**") || !strings.HasPrefix(r.Actions[2], "**Close as not planned**") {
+		t.Fatalf("actions = %q", r.Actions)
+	}
+	c := DecisionComment(r)
+	for _, unwanted := range []string{"Give direction", "one more run", "will push the fix", "re-author"} {
+		if strings.Contains(c, unwanted) {
+			t.Fatalf("comment offers %q on a contributor's PR at the cap:\n%s", unwanted, c)
+		}
+	}
+	if !strings.Contains(c, "gave up after 6 attempts") || !strings.Contains(c, "GitHub **Approve** review") {
+		t.Fatalf("comment = %s", c)
+	}
+}

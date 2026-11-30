@@ -3015,8 +3015,14 @@ func adoptionStalledReasonWith(obs stageObservation, rec stagelabels.Record, pol
 // accepts it. An escalation holds only while its reason
 // does: the sweep re-evaluates it and releases the PR to 074 when the
 // blocker clears (hivecommons/hive#13040). Returns the decision and the
-// number of comments posted.
-func (c *Engine) escapeStalledAdoption(ctx context.Context, store *stagelabels.Store, key string, obs stageObservation, policy StageLabelPolicy, now time.Time) (adoptionEscape, int, error) {
+// number of comments posted. fixerExhausted is set for a contributor's PR
+// adopted in place whose fix dispatcher stopped (the re-engagement cap):
+// the generic idle-head stall is then not escalated, because the pass
+// parks the head at 085 fixer-exhausted:<N> itself, so the PR keeps one
+// reason and one note past the 074 dwell. A specific blocker (a refused
+// fork re-home, a failed supersession, an unfixable sign-off, a copy that
+// failed its rebases) still escalates.
+func (c *Engine) escapeStalledAdoption(ctx context.Context, store *stagelabels.Store, key string, obs stageObservation, policy StageLabelPolicy, now time.Time, fixerExhausted bool) (adoptionEscape, int, error) {
 	rec, ok := store.Get(key)
 	if !ok {
 		return adoptionEscape{}, 0, nil
@@ -3049,7 +3055,11 @@ func (c *Engine) escapeStalledAdoption(ctx context.Context, store *stagelabels.S
 	}
 	copyExhausted := c.adoptionCopyRebaseExhausted(obs, rec)
 	stalledReason := func(rec stagelabels.Record) string {
-		return adoptionStalledReasonWith(obs, rec, policy, now, copyExhausted, decisionFor(rec).RecordedAt)
+		reason := adoptionStalledReasonWith(obs, rec, policy, now, copyExhausted, decisionFor(rec).RecordedAt)
+		if fixerExhausted && reason == stagelabels.LaneReasonAdoptionStalledPrefix+nonEmpty(obs.Reason, obs.LaneReason) {
+			return ""
+		}
+		return reason
 	}
 	if rehomeReason == "" && stalledReason(rec) != "" {
 		// Before a red head is handed to a person, try the recovery a

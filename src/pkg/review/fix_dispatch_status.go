@@ -94,6 +94,29 @@ func FixDispatchStatusFor(state DispatchState, repo string, number int, head str
 	return out
 }
 
+// FixAttemptsFromState is AggregateOptions.FixAttemptsFor read from the
+// dispatch state: the attempts FixDispatchStatusFor counts for the PR (the
+// count dispatchFix refuses another fix at, escalation.MaxReEngagements,
+// which is also DefaultFixCycleCap) while no fix is pending on the head
+// being judged, and zero while one is, so a fix still running cannot hand
+// the head to a person before the head it pushes is reviewed. include names
+// the PRs it answers for; nil answers for none.
+func FixAttemptsFromState(state DispatchState, include func(repo string, number int) bool) func(repo string, number int, headSHA string) int {
+	if include == nil {
+		return nil
+	}
+	return func(repo string, number int, headSHA string) int {
+		if !include(repo, number) {
+			return 0
+		}
+		status := FixDispatchStatusFor(state, repo, number, headSHA)
+		if status.Active {
+			return 0
+		}
+		return status.Attempts
+	}
+}
+
 // FixDispatchExclusionText renders a dispatch exclusion reason as the short
 // phrase the tracker caption and the 085 decision comment use.
 func FixDispatchExclusionText(s FixDispatchStatus) string {

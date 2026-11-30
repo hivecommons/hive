@@ -395,10 +395,11 @@ type PRPassFacts struct {
 	// holds for the route's evidence. "" otherwise.
 	BotAuthorOptionalRed string
 	// FixerExhausted is the attempt count when the review fix dispatcher
-	// refuses another fix for this hive-authored PR because the
-	// re-engagement cap is spent: the PR reads 085 with
-	// stagelabels.FixerExhaustedReason(n) so a person decides instead of
-	// the row claiming "Fixing" with nobody on it (hivecommons/hive#15744).
+	// refuses another fix for this hive-authored PR, or for a contributor's
+	// PR the hive adopted in place, because the re-engagement cap is spent:
+	// the PR reads 085 with stagelabels.FixerExhaustedReason(n) so a person
+	// decides instead of the row claiming "Fixing" (or 074 adopted-by-hive)
+	// with nobody on it (hivecommons/hive#15744).
 	FixerExhausted int
 	// Reauthoring is the issue the hive is re-authoring this PR for after
 	// its fixer gave up: the PR is closed as superseded and a fresh hive
