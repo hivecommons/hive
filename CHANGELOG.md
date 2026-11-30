@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-30 (v5.393.2)
+
+### Fixed
+
+- The ACMM classifier alert and setup checklist now link to the exact settings field (#settings/ioscan.classifier.backend, #settings/governor.trajectory.endpoint) and warn that setting the trajectory reviewer endpoint also turns on the trajectory review lane, which can pause agents.
+
 ## 2026-11-30 (v5.393.1)
 
 ### Fixed
