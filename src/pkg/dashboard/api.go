@@ -1494,6 +1494,16 @@ func (s *Server) handleQueuePRAutoMerge(w http.ResponseWriter, r *http.Request) 
 		jsonError(w, "users cannot queue their own pull requests", http.StatusForbidden)
 		return
 	}
+	// QueuePRAutoMerge submits the App's APPROVE review: on a PR wearing the
+	// sentinel label that is an approval past a person's gate (#20605), so
+	// it is refused like merge-now and queue-merge.
+	if on, err := s.pullRequestSentinelLabels(r.Context(), repo, number); err != nil {
+		jsonError(w, "reading the pull request labels: "+err.Error(), http.StatusBadGateway)
+		return
+	} else if len(on) > 0 {
+		jsonError(w, sentinelMergeRefusal(number, on[0]), http.StatusConflict)
+		return
+	}
 	if err := s.deps.GHClient.QueuePRAutoMerge(r.Context(), repo, number, user); err != nil {
 		jsonError(w, err.Error(), http.StatusBadGateway)
 		return

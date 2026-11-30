@@ -675,8 +675,9 @@ func (s *Server) handlePullRequestMergeDecision(ctx context.Context, w http.Resp
 		jsonError(w, "you opened this pull request; another maintainer has to merge it", http.StatusForbidden)
 		return
 	}
-	// The sentinel label is a person's gate, cleared only by Confirm safe
-	// (POST …/sentinel-confirm). Merge-now merged straight through it and
+	// The sentinel label is a person's gate, cleared only by a person who
+	// read the finding: Confirm safe (POST …/sentinel-confirm), or the row's
+	// Approve, whose dialog shows the finding. Merge-now merged straight through it and
 	// queue-merge answered a bare 502 from the approval guard; both now
 	// refuse before anything is admitted, commented or merged.
 	if on, err := s.pullRequestSentinelLabels(ctx, repoFull, number); err != nil {
@@ -792,7 +793,7 @@ func (s *Server) pullRequestSentinelLabels(ctx context.Context, repoFull string,
 // sentinelMergeRefusal is the 409 a merge decision answers on a PR wearing
 // the sentinel label.
 func sentinelMergeRefusal(number int, label string) string {
-	return fmt.Sprintf("#%d carries the %s label: confirm the sentinel finding first (Confirm safe on the row); merge-now and queue-merge never clear or bypass it", number, label)
+	return fmt.Sprintf("#%d carries the %s label: confirm the sentinel finding first (Confirm safe on the row); merging or queueing never clears or bypasses it", number, label)
 }
 
 // renderRepoItemDecisionMergeComment is the attributed note left on the PR
