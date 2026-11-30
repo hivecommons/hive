@@ -313,7 +313,7 @@ func TestCleanReportHead(t *testing.T) {
 	if _, ok := cleanReportHead(validVerdictJSON(t, "o/r", 5, "correctness", "approve"), one); ok {
 		t.Fatal("a report with no head must never clear a change request")
 	}
-	if _, ok := cleanReportHead(validVerdictJSONWithHead(t, "o/r", 5, "correctness", "request_changes", testHead), one); ok {
+	if _, ok := cleanReportHead(validVerdictJSONWithHead(t, "o/r", 5, "correctness", "changes_requested", testHead), one); ok {
 		t.Fatal("a non-approving report must never clear a change request")
 	}
 	if head, ok := cleanReportHead(validVerdictJSONWithHead(t, "o/r", 5, "correctness", "approve", testHead), one); !ok || head != testHead {
