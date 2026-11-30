@@ -542,7 +542,6 @@ project.issue_filter.reporter_trust.trusted_logins[] # TODO #11854
 project.issue_filter.reporter_trust.untrusted_require_labels[] # TODO #11854
 project.issue_filter.require_labels[] # TODO #11854
 project.label_driven_supersede_park_actors[] # TODO #11854
-project.open_prs # TODO #11854
 project.paused_repos[].at # TODO #11854
 project.paused_repos[].by # TODO #11854
 project.paused_repos[].reason # TODO #11854
