@@ -500,6 +500,8 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 	case "issue":
 		if strings.TrimSpace(req.Repo) == "" || strings.TrimSpace(req.Title) == "" {
 			shapeErr = "issue request requires repo and title"
+		} else if reason := issueshape.ReportError(req.Title, req.Body); reason != "" {
+			shapeErr = reason
 		} else if placeholder, ok := issueUnsubstitutedTemplatePlaceholder(req.Title); ok {
 			shapeErr = "issue request title contains unsubstituted template placeholder " + strconv.Quote(placeholder)
 		} else if placeholder, ok := issueUnsubstitutedTemplatePlaceholder(req.Body); ok {
@@ -543,7 +545,7 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 		_ = os.Rename(path, path+".bad")
 		c.issueClearRetry(path)
 		c.logger.Warn("issue-request watcher: malformed request quarantined",
-			slog.String("path", path), slog.String("reason", shapeErr))
+			slog.String("path", path), slog.String("agent", req.Agent), slog.String("reason", shapeErr))
 		return
 	}
 	// Cross-repo decomposition (hivecommons/hive#18680): resolve which

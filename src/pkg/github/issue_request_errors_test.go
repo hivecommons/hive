@@ -139,7 +139,7 @@ func TestIssueRequestWatcher_QuarantinesPlaceholderRepoImmediately(t *testing.T)
 	dir := withIssueDir(t)
 
 	reqPath, err := WriteIssueRequest(dir, IssueRequest{
-		Kind: "issue", Repo: "owner/repo", Agent: "adjudicator", Title: "t", Body: "b", Labels: []string{"agent/testagent"},
+		Kind: "issue", Repo: "owner/repo", Agent: "adjudicator", Title: "A descriptive finding", Body: "A detailed report of the observed defect.", Labels: []string{"agent/testagent"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -220,7 +220,7 @@ func TestIssueRequestWatcher_QuarantinesDefiniteRefusalImmediately(t *testing.T)
 	c := issueTestClient(t, srv.URL)
 	dir := withIssueDir(t)
 
-	reqPath, err := WriteIssueRequest(dir, IssueRequest{Repo: "o/r", Title: "[scanner] gone", Body: "x", Agent: "scanner"})
+	reqPath, err := WriteIssueRequest(dir, IssueRequest{Repo: "o/r", Title: "[scanner] repository gone", Body: "x — additional report details", Agent: "scanner"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +251,7 @@ func TestIssueRequestWatcher_GivesUpAfterIdenticalFailures(t *testing.T) {
 	c := issueTestClient(t, srv.URL)
 	dir := withIssueDir(t)
 
-	reqPath, err := WriteIssueRequest(dir, IssueRequest{Repo: "o/r", Title: "[scanner] same answer", Body: "x", Agent: "scanner"})
+	reqPath, err := WriteIssueRequest(dir, IssueRequest{Repo: "o/r", Title: "[scanner] same answer", Body: "x — additional report details", Agent: "scanner"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -348,7 +348,7 @@ func TestCreateIssue_ReconcilesUnknownJournalEntryThenCreates(t *testing.T) {
 	defer srv.Close()
 	c := issueTestClient(t, srv.URL)
 	c.SetMutationBoundary(replayTestBoundary(t))
-	req := CreateIssueRequest{Repo: "o/r", Title: "[scanner] ambiguous once", Body: "x", Origin: "scanner"}
+	req := CreateIssueRequest{Repo: "o/r", Title: "[scanner] ambiguous once", Body: "x — additional report details", Origin: "scanner"}
 
 	if _, err := c.CreateIssue(context.Background(), req); err == nil {
 		t.Fatal("first create must surface the 502")
@@ -394,7 +394,7 @@ func TestCreateIssue_ReconcilesUnknownJournalEntryToExistingIssue(t *testing.T) 
 	defer srv.Close()
 	c := issueTestClient(t, srv.URL)
 	c.SetMutationBoundary(replayTestBoundary(t))
-	req := CreateIssueRequest{Repo: "o/r", Title: title, Body: "x", Origin: "scanner"}
+	req := CreateIssueRequest{Repo: "o/r", Title: title, Body: "x — additional report details", Origin: "scanner"}
 
 	if _, err := c.CreateIssue(context.Background(), req); err == nil {
 		t.Fatal("first create must surface the 502")
@@ -442,7 +442,7 @@ func TestCreateIssue_ExpiresUnreconcilableUnknownEntryAfterTTL(t *testing.T) {
 	now := time.Date(2026, 10, 22, 12, 0, 0, 0, time.UTC)
 	c := issueTestClient(t, srv.URL)
 	c.SetMutationBoundary(clockedTestBoundary(t, func() time.Time { return now }))
-	req := CreateIssueRequest{Repo: "o/r", Title: "[scanner] unreconcilable", Body: "x", Origin: "scanner"}
+	req := CreateIssueRequest{Repo: "o/r", Title: "[scanner] unreconcilable", Body: "x — additional report details", Origin: "scanner"}
 
 	if _, err := c.CreateIssue(context.Background(), req); err == nil {
 		t.Fatal("first create must surface the 502")
@@ -500,11 +500,11 @@ func TestIssueRequestWatcher_IdenticalRequestsDoNotDeadlockOnUnknownOp(t *testin
 	c.SetMutationBoundary(replayTestBoundary(t))
 	dir := withIssueDir(t)
 
-	pathA, err := WriteIssueRequest(dir, IssueRequest{Repo: "o/r", Title: "[scanner] shared finding", Body: "same body", Agent: "adjudicator"})
+	pathA, err := WriteIssueRequest(dir, IssueRequest{Repo: "o/r", Title: "[scanner] shared finding", Body: "same body — additional report details", Agent: "adjudicator"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	pathB, err := WriteIssueRequest(dir, IssueRequest{Repo: "o/r", Title: "[scanner] shared finding", Body: "same body", Agent: "ci-maintainer"})
+	pathB, err := WriteIssueRequest(dir, IssueRequest{Repo: "o/r", Title: "[scanner] shared finding", Body: "same body — additional report details", Agent: "ci-maintainer"})
 	if err != nil {
 		t.Fatal(err)
 	}

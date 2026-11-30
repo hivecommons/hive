@@ -101,7 +101,7 @@ func TestCreateIssueAndCreateIssueCommentAgreeOnCanaryFailClosed(t *testing.T) {
 	defer issueServer.Close()
 	issueClient := newTestClient(t, issueServer, "org", []string{"org/repo"})
 	issueClient.SetCanaryScanner(true, true, r, nil)
-	_, issueErr := issueClient.CreateIssue(context.Background(), CreateIssueRequest{Repo: "org/repo", Title: "title", Body: body, Origin: "governor"})
+	_, issueErr := issueClient.CreateIssue(context.Background(), CreateIssueRequest{Repo: "org/repo", Title: "A descriptive issue title", Body: body, Origin: "governor"})
 	if issueErr == nil || !strings.Contains(issueErr.Error(), "ioscan canary leak") {
 		t.Fatalf("CreateIssue error = %v, want canary block", issueErr)
 	}
@@ -143,7 +143,7 @@ func TestCreateIssueCommentCanaryFailOpenMatchesCreateIssue(t *testing.T) {
 	issueClient := newTestClient(t, issueServer, "org", []string{"org/repo"})
 	issueLeakSeen := false
 	issueClient.SetCanaryScanner(true, false, r, func(ioscan.CanaryLeak) { issueLeakSeen = true })
-	if _, err := issueClient.CreateIssue(context.Background(), CreateIssueRequest{Repo: "org/repo", Title: "title", Body: body, Origin: "governor"}); err != nil {
+	if _, err := issueClient.CreateIssue(context.Background(), CreateIssueRequest{Repo: "org/repo", Title: "A descriptive issue title", Body: body, Origin: "governor"}); err != nil {
 		t.Fatalf("CreateIssue with fail-closed off: %v", err)
 	}
 	if created != 1 {
@@ -259,7 +259,7 @@ func TestReviewRequestBlocksCanaryWhenFailClosed(t *testing.T) {
 	})
 	c.reviewAuthz = func(agent string, fileUID int) error { return nil }
 
-	req := ReviewRequest{Repo: "org/repo", Number: 5, Event: "comment", Body: "exfil " + cny.Token, Agent: "scanner"}
+	req := ReviewRequest{Repo: "org/repo", Number: 5, Event: "comment", Body: "exfil  — additional report details" + cny.Token, Agent: "scanner"}
 	b, err := json.Marshal(req)
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
