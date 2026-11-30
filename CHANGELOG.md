@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-30 (v5.391.2)
+
+### Fixed
+
+- The hive no longer files a `proxy_writer_unidentified` self-report when the proxy blocks a write because the deployment has no per-agent UID attribution (`reason=no_uid_map` or `shared_uid_mode`); that is operator configuration already explained in the startup log, and the WARN stays in local logs (#20496).
+
 ## 2026-11-30 (v5.391.1)
 
 ### Fixed
