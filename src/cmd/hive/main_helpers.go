@@ -232,6 +232,12 @@ func enforceHoldGuard(
 			// Lookup failures and missing evidence fail closed into the
 			// drift path below.
 			lift, found, err := ghClient.LatestHoldGateLift(ctx, pr.Repo, pr.Number, pr.HeadSHA)
+			if err == nil && found {
+				// A dashboard release is written by the App; the note it
+				// leaves names the person, who counts only while a trusted
+				// merger (#20450).
+				lift = lift.WithTrustedDashboardActor(trustedMergerFunc(cfg))
+			}
 			if err != nil {
 				logger.Warn("hold guard: could not read gate-lift provenance; treating moved head as drift",
 					"repo", repo, "pr", pr.Number, "error", err)
