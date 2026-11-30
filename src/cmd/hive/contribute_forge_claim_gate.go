@@ -77,8 +77,20 @@ func contributeForgeClaimGate(cfg *config.Config) func(context.Context, string, 
 				return claims.HumanClaimReason("human claim label", ""), nil
 			}
 		}
+		// Every contributor on this repository shares one Forgejo user
+		// (forgejo.integration.contributor_login), and the relay never
+		// assigns or comments /claim as it. A claim by that user is any
+		// contributor's, so it is ignored rather than allowed to block the
+		// issue for everyone.
+		shared := ""
+		if cfg.Forgejo.Integration != nil {
+			shared = strings.TrimSpace(cfg.Forgejo.Integration.ContributorLogin)
+		}
+		isShared := func(login string) bool { return shared != "" && strings.EqualFold(strings.TrimSpace(login), shared) }
 		for _, assignee := range issue.Assignees {
-			return claims.HumanClaimReason("assignee", assignee), nil
+			if !isShared(assignee) {
+				return claims.HumanClaimReason("assignee", assignee), nil
+			}
 		}
 		comments, err := reader.IssueComments(ctx, repo, number)
 		if err != nil {
@@ -98,6 +110,9 @@ func contributeForgeClaimGate(cfg *config.Config) func(context.Context, string, 
 			author := strings.TrimSpace(comment.Author)
 			if author == "" {
 				return "", fmt.Errorf("claim comment has no author on %s#%d", repo, number)
+			}
+			if isShared(author) {
+				continue
 			}
 			key := strings.ToLower(author)
 			if forgeUnclaimComment.MatchString(comment.Body) {

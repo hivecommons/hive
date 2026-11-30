@@ -40,7 +40,9 @@ func (f *fakeContributorForgejo) handler(t *testing.T) http.Handler {
 			}
 			repo := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/v1/repos/"), "/pulls")
 			status, ok := f.probeStatus[repo]
-			if !ok {
+			if !ok && repo == "acme/widgets" {
+				status = http.StatusUnprocessableEntity // the credential's own repo
+			} else if !ok {
 				status = http.StatusNotFound
 			}
 			w.WriteHeader(status)
@@ -140,25 +142,40 @@ func TestVerifyForgejoContributorCredentialAcceptsRestrictedScope(t *testing.T) 
 		if err != nil || login != "relay-bot" {
 			t.Fatalf("probe refused with %d: login %q, err %v", status, login, err)
 		}
-		for _, req := range fake.requests {
-			if strings.Contains(req, "/repos/acme/widgets/") {
-				t.Fatalf("probed the credential's own repository: %v", fake.requests)
-			}
+		if !strings.Contains(strings.Join(fake.requests, "\n"), "POST /api/v1/repos/acme/widgets/pulls") {
+			t.Fatalf("no positive control write to the credential's own repository: %v", fake.requests)
 		}
 	}
 }
 
-func TestVerifyForgejoContributorCredentialUserForbiddenUsesContributorLogin(t *testing.T) {
-	fake := &fakeContributorForgejo{userStatus: http.StatusForbidden}
-	srv := httptest.NewTLSServer(fake.handler(t))
-	defer srv.Close()
-	login, err := VerifyForgejoContributorCredential(context.Background(), contributorCheck(srv))
-	if err != nil || login != "relay-bot" {
-		t.Fatalf("GET /user 403: login %q, err %v", login, err)
+// TestVerifyForgejoContributorCredentialNeedsPositiveControl: if the
+// credential's own repository also refuses the body-less write, a refusal
+// from the probes proves nothing, so the credential is refused.
+func TestVerifyForgejoContributorCredentialNeedsPositiveControl(t *testing.T) {
+	for _, status := range []int{http.StatusNotFound, http.StatusForbidden, http.StatusCreated} {
+		fake := &fakeContributorForgejo{userStatus: http.StatusOK, userBody: `{"login":"relay-bot"}`, probeStatus: map[string]int{"acme/widgets": status}}
+		srv := httptest.NewTLSServer(fake.handler(t))
+		_, err := VerifyForgejoContributorCredential(context.Background(), contributorCheck(srv))
+		srv.Close()
+		if err == nil {
+			t.Fatalf("own repository answered %d: credential accepted", status)
+		}
 	}
-	fake.userStatus = http.StatusInternalServerError
-	if _, err := VerifyForgejoContributorCredential(context.Background(), contributorCheck(srv)); err == nil {
-		t.Fatal("GET /user 500 accepted")
+}
+
+// TestVerifyForgejoContributorCredentialRequiresUserRead: a credential that
+// cannot name its user could be acting as the hive's (an integration made for
+// the hive's user without read:user), so it is refused, not trusted on the
+// configured contributor_login.
+func TestVerifyForgejoContributorCredentialRequiresUserRead(t *testing.T) {
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusInternalServerError} {
+		fake := &fakeContributorForgejo{userStatus: status}
+		srv := httptest.NewTLSServer(fake.handler(t))
+		_, err := VerifyForgejoContributorCredential(context.Background(), contributorCheck(srv))
+		srv.Close()
+		if err == nil {
+			t.Fatalf("GET /user %d: credential accepted", status)
+		}
 	}
 }
 

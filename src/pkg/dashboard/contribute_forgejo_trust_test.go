@@ -15,6 +15,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/config"
 	forgepkg "github.com/hivecommons/hive/pkg/forge"
+	ghpkg "github.com/hivecommons/hive/pkg/github"
 )
 
 // trustForgejo is a Forgejo that answers GET /user as userLogin and a scope
@@ -39,7 +40,9 @@ func (f *trustForgejo) server(t *testing.T) *httptest.Server {
 			_, _ = io.Copy(io.Discard, r.Body)
 			repo := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/v1/repos/"), "/pulls")
 			status, ok := probes[repo]
-			if !ok {
+			if !ok && repo == "org/one" {
+				status = http.StatusUnprocessableEntity // the credential's own repo
+			} else if !ok {
 				status = http.StatusNotFound
 			}
 			w.WriteHeader(status)
@@ -169,8 +172,8 @@ func TestForgejoTaskTokenRefusesUnrestrictedScope(t *testing.T) {
 			t.Fatalf("check requests missing %q:\n%s", want, got)
 		}
 	}
-	if strings.Contains(got, "/repos/org/one/") {
-		t.Fatalf("probed the credential's own repository:\n%s", got)
+	if !strings.Contains(got, "POST /api/v1/repos/org/one/pulls") {
+		t.Fatalf("no positive control write to the credential's own repository:\n%s", got)
 	}
 	// A verified credential is not re-probed on every mint.
 	if _, err := h.mintTaskToken("forgejo", "contributor", "org/one"); err != nil {
@@ -261,5 +264,49 @@ func TestSendTokenRefreshDoesNotHoldConnMuAcrossSend(t *testing.T) {
 	c.mu.Unlock()
 	if !minted.IsZero() {
 		t.Fatal("stale delivery re-armed the refresh timer")
+	}
+}
+
+// TestForgejoTaskPRNeverVerifiedAgainstGitHub: GitHub's PR-URL match ignores
+// the host, so a Forgejo task's completion must not be verified against
+// GitHub. A contributor could otherwise open a PR on a same-named GitHub
+// repository and earn the PR-gated rewards, the claim and the issue link.
+func TestForgejoTaskPRNeverVerifiedAgainstGitHub(t *testing.T) {
+	var mu sync.Mutex
+	requests := 0
+	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		requests++
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"number":5,"state":"open","user":{"login":"mallory"},"base":{"repo":{"full_name":"org/one"}}}`)
+	}))
+	t.Cleanup(gh.Close)
+	s := NewServer(0, slog.Default())
+	s.deps = &Dependencies{GHClient: ghpkg.NewClientForTest(gh.URL, "org", []string{"one"}, slog.Default())}
+	h := &ContributeWSHub{server: s, logger: slog.Default()}
+
+	forgejoTask := &WSTaskAssign{TaskID: "t", Repo: "org/one", Number: 7, Kind: "issue", Forge: config.ForgeForgejo}
+	res := h.verifyReportedPRForTask(forgejoTask, "https://github.com/org/one/pull/5", "mallory")
+	if res.Verified {
+		t.Fatal("a GitHub PR verified a Forgejo task")
+	}
+	mu.Lock()
+	n := requests
+	mu.Unlock()
+	if n != 0 {
+		t.Fatalf("a Forgejo task's PR was looked up on GitHub (%d requests)", n)
+	}
+
+	githubTask := &WSTaskAssign{TaskID: "t", Repo: "org/one", Number: 7, Kind: "issue", Forge: config.ForgeGitHub}
+	_ = h.verifyReportedPRForTask(githubTask, "https://github.com/org/one/pull/5", "mallory")
+	mu.Lock()
+	n = requests
+	mu.Unlock()
+	if n == 0 {
+		t.Fatal("a GitHub task's PR was not checked against GitHub")
+	}
+	if res := h.verifyReportedPRForTask(nil, "https://github.com/org/one/pull/5", "mallory"); res.Verified {
+		t.Fatal("nil task verified")
 	}
 }

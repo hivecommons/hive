@@ -428,9 +428,9 @@ handed out and the task is not assigned.
 - **Identity.** The hub reads the hive's own user through the `forgejo.login`
   binding (`GET /user` with the hive's token). It then calls `GET /user` with
   the contributor credential. The answer must be `contributor_login` and must
-  not be the hive's user. If Forgejo refuses `GET /user` for the
-  repository-limited integration, the hub uses `contributor_login`, which was
-  already checked against the hive's login.
+  not be the hive's user. The contributor integration therefore needs
+  `read:user`: a credential that cannot read `GET /user` is refused, because
+  it could be acting as the hive's user.
 - **Repository scope.** Forgejo has no API that reports an integration's
   repositories. The hub therefore sends a write with an empty body
   (`POST /repos/<other>/pulls` with `{}`) to each of the hive's other Forgejo
@@ -438,11 +438,23 @@ handed out and the task is not assigned.
   `contributor_scope_probe_repos` entry. Forgejo checks repository access
   before it reads the body, so a credential limited to its repository gets
   401, 403 or 404, and nothing is created either way. Any other answer means
-  the credential can write elsewhere, and it is refused.
+  the credential can write elsewhere, and it is refused. The same write to
+  the credential's own repository must answer 422 first; otherwise the
+  probes prove nothing and the credential is refused.
 - A hive with a single Forgejo repository has nothing to probe, so it needs
   at least one `contributor_scope_probe_repos` entry: a repository on the same
   Forgejo that the contributor user can write to but no contributor
   integration lists. Without one, no credential is handed out.
+
+**Protect the repository.** Inside its repository the contributor user can do
+whatever its Forgejo permissions allow, and every contributor on that
+repository shares it. Protect the default branch and every branch the hive
+pushes, so `contributor_login` can push only to `hive-task/*` branches and
+cannot merge. Contributor work is credited only through review: a Forgejo
+task's reported PR is never verified against GitHub, so it earns no
+PR-gated trust credit. An assignment or `/claim` comment by
+`contributor_login` is ignored by the claim gate, since any contributor
+could have made it.
 
 **What it cannot check.** The probe covers only the repositories the hive
 knows about. A repository the contributor user can write to that is not in

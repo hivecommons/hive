@@ -1613,6 +1613,26 @@ func (h *ContributeWSHub) verifyReportedPR(assignedRepo, prURL, contributorUsern
 	return h.verifyReportedPRDetail(assignedRepo, prURL, contributorUsername).Verified
 }
 
+// verifyReportedPRForTask verifies a completion's reported PR on the task's
+// own forge. Only GitHub tasks are checked against GitHub: a Forgejo task's
+// PR lives on Forgejo, and GitHub's PR-URL match ignores the host, so a PR on
+// a same-named GitHub repository must never verify a Forgejo task. A
+// non-GitHub task's PR stays unverified, which withholds the PR-gated
+// rewards, the claim and the PR-issue link (hivecommons/hive#20413).
+func (h *ContributeWSHub) verifyReportedPRForTask(task *WSTaskAssign, prURL, contributorUsername string) ghpkg.PRVerification {
+	if task == nil {
+		return ghpkg.PRVerification{Reason: "no task"}
+	}
+	if forge := strings.TrimSpace(task.Forge); forge != "" && forge != config.ForgeGitHub {
+		if prURL != "" {
+			h.logger.Info("[contribute-ws] reported PR not verified: task is not on GitHub",
+				"repo", task.Repo, "forge", forge, "pr_url", prURL, "username", contributorUsername)
+		}
+		return ghpkg.PRVerification{Reason: "task forge " + forge + " has no PR verification; completion is treated as no-PR"}
+	}
+	return h.verifyReportedPRDetail(task.Repo, prURL, contributorUsername)
+}
+
 // verifyReportedPRDetail is verifyReportedPR's full result. Callers that need
 // more than the trust verdict — notably "was this PR actually MERGED, and what
 // was its title" — use this; everything about the verification itself is
@@ -4110,7 +4130,7 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 			verifiedPR := ""
 			var prDetail ghpkg.PRVerification
 			if completedTask != nil {
-				prDetail = h.verifyReportedPRDetail(completedTask.Repo, msg.PRURL, s.contributor.profile.GitHubUsername)
+				prDetail = h.verifyReportedPRForTask(completedTask, msg.PRURL, s.contributor.profile.GitHubUsername)
 				// #19985: an older PR of the contributor's that the relay
 				// scraped from the agent's output is not this task's work.
 				prDetail = h.dropUnrelatedReportedPR(completedTask, prDetail, msg.PRURL, s.contributor.profile.GitHubUsername, taskIssuedAt)

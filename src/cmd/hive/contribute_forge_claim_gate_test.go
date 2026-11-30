@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
 )
 
@@ -37,7 +38,9 @@ func TestForgeClaimGate(t *testing.T) {
 	}))
 	defer server.Close()
 	t.Setenv(forgejoTestTokenEnv, forgejoTestToken)
-	gate := contributeForgeClaimGate(forgejoOnlyConfig(server.URL))
+	cfg := forgejoOnlyConfig(server.URL)
+	cfg.Forgejo.Integration = &config.ForgejoIntegrationConfig{ContributorLogin: "relay-bot"}
+	gate := contributeForgeClaimGate(cfg)
 	check := func(fresh bool) (string, error) {
 		return gate(context.Background(), "acme/widgets", 42, "worker", fresh, true)
 	}
@@ -74,6 +77,14 @@ func TestForgeClaimGate(t *testing.T) {
 	if reason, err := check(false); err != nil || reason != "" {
 		t.Fatalf("withdrawn matching claim = %q, %v", reason, err)
 	}
+	// The shared contributor user's assignment or /claim is any
+	// contributor's, so it cannot block the issue for the others.
+	issue = `{"number":42,"state":"open","labels":[],"assignees":[{"login":"Relay-Bot"}]}`
+	comments = `[{"id":1,"user":{"login":"relay-bot"},"body":"/claim"}]`
+	if reason, err := check(false); err != nil || reason != "" {
+		t.Fatalf("shared contributor user's claim blocked the issue: %q, %v", reason, err)
+	}
+	issue = `{"number":42,"state":"open","labels":[],"assignees":[]}`
 	comments = `[{"id":1,"user":{"login":"alice"},"body":"/claim"}]`
 	if reason, err := check(false); err != nil || reason == "" {
 		t.Fatalf("external claim = %q, %v", reason, err)

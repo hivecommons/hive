@@ -40,8 +40,7 @@ type ForgejoContributorCheck struct {
 	// forgejo.login binding (GET /user with the hive's token). Required.
 	HiveLogin string
 	// ContributorLogin is forgejo.integration.contributor_login. GET /user
-	// with Token must answer this login; it is used as the identity only when
-	// Forgejo refuses GET /user (401/403), as forgejo.login is for the hive.
+	// with Token must answer this login.
 	ContributorLogin string
 	// ProbeRepos are other repositories the credential must not reach.
 	ProbeRepos []string
@@ -52,8 +51,8 @@ type ForgejoContributorCheck struct {
 // VerifyForgejoContributorCredential checks a contributor task credential
 // before it leaves the hive, and returns the Forgejo login it acts as.
 //
-//   - Identity: the credential's user must not be the hive's own user, and
-//     must be contributor_login. Forgejo acts on an integration JWT as the
+//   - Identity: GET /user with the credential must answer, and its user
+//     must be contributor_login and not the hive's own user. Forgejo acts on an integration JWT as the
 //     integration's user, so a credential acting as the hive would make
 //     contributor work look hive-authored.
 //   - Scope: Forgejo has no API that reports an integration's repositories,
@@ -61,7 +60,8 @@ type ForgejoContributorCheck struct {
 //     (POST /repos/{probe}/pulls with {}). Forgejo checks repository access
 //     before it validates the body, so a credential limited to Repo is
 //     refused (401, 403 or 404) and nothing is created either way. Any other
-//     answer means the credential reached the probe repository.
+//     answer means the credential reached the probe repository. The same
+//     write to Repo must answer 422 first, so the probes are meaningful.
 //
 // Every failure, including a transport error, refuses the credential.
 func VerifyForgejoContributorCredential(ctx context.Context, c ForgejoContributorCheck) (string, error) {
@@ -110,12 +110,27 @@ func VerifyForgejoContributorCredential(ctx context.Context, c ForgejoContributo
 		if !strings.EqualFold(login, want) {
 			return "", fmt.Errorf("forgejo contributor credential acts as %q, not contributor_login %q", login, want)
 		}
-	case status == http.StatusUnauthorized || status == http.StatusForbidden:
-		// A repository-limited integration may not read GET /user; the
-		// configured contributor_login stands in, as forgejo.login does for
-		// the hive (#19994). It was already checked against the hive above.
 	default:
+		// No fallback to contributor_login: a credential that cannot name
+		// its user could be acting as the hive's (an integration created
+		// for the hive's user without read:user), which is the case this
+		// check exists to catch.
 		return "", fmt.Errorf("forgejo contributor credential: read token user: status %d", status)
+	}
+
+	// Positive control: the same body-less write to the credential's own
+	// repository must get past Forgejo's access check (a 422 for the empty
+	// body), or a refusal from the probes below proves nothing.
+	own, err := forgejoContributorRepoPath(c.Repo)
+	if err != nil {
+		return "", err
+	}
+	status, _, err = forgejoContributorRequest(ctx, client, http.MethodPost, base+"/api/v1"+own+"/pulls", c.Token, []byte("{}"))
+	if err != nil {
+		return "", fmt.Errorf("forgejo contributor credential: control write to %s: %w", c.Repo, err)
+	}
+	if status != http.StatusUnprocessableEntity {
+		return "", fmt.Errorf("forgejo contributor credential: a body-less write to its own repository %s answered %d, not 422, so the scope probes cannot be trusted", c.Repo, status)
 	}
 
 	probes := 0
