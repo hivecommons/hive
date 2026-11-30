@@ -1,0 +1,248 @@
+package dashboard
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/hivecommons/hive/pkg/taskworkflow"
+)
+
+// stubTaskRuntime is an agent runtime with idle agents that never deliver.
+type stubTaskRuntime struct{}
+
+func (stubTaskRuntime) Agent(name string) taskworkflow.AgentView {
+	return taskworkflow.AgentView{Known: true, Available: true, DispatchPending: true}
+}
+func (stubTaskRuntime) Kick(string, string) (bool, error) { return true, nil }
+
+const apiTaskYAML = `apiVersion: workflow.hivecommons.dev/v1alpha1
+kind: TaskWorkflow
+metadata: {name: regression}
+spec:
+  params: [{name: build, required: true}]
+  steps:
+    - {id: deploy, agent: bob-1, prompt: "deploy {{params.build}}"}
+`
+
+func newTaskWorkflowTestServer(t *testing.T, tokensOn bool) *Server {
+	t.Helper()
+	s := newTestServer()
+	s.mux = http.NewServeMux()
+	s.registerTaskWorkflowRoutes()
+	store := taskworkflow.OpenStore(t.TempDir())
+	eng, err := taskworkflow.NewEngine(taskworkflow.EngineOptions{Store: store, Runtime: stubTaskRuntime{}, Env: func() taskworkflow.Env {
+		return taskworkflow.Env{AgentExists: func(n string) bool { return n == "bob-1" }}
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.SetTaskWorkflows(TaskWorkflows{Engine: eng, Tokens: taskworkflow.NewTokenStore(store.Dir(), nil), TokensEnabled: func() bool { return tokensOn }})
+	return s
+}
+
+func taskReq(t *testing.T, s *Server, method, path string, body any, owner bool, header map[string]string) (*httptest.ResponseRecorder, map[string]any) {
+	t.Helper()
+	var rd *strings.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = strings.NewReader(string(b))
+	} else {
+		rd = strings.NewReader("")
+	}
+	req := httptest.NewRequest(method, path, rd)
+	if body != nil {
+		req.ContentLength = int64(rd.Len())
+	}
+	if owner {
+		req.Header.Set("X-Hive-Role", "owner")
+		req.Header.Set(ownerRoleVerifiedHeader, "true")
+		req.Header.Set("X-Hive-User", "owner")
+	}
+	for k, v := range header {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	s.mux.ServeHTTP(rec, req)
+	var out map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	return rec, out
+}
+
+func TestTaskWorkflowRoutesAre404WhenOff(t *testing.T) {
+	s := newTestServer()
+	s.mux = http.NewServeMux()
+	s.registerTaskWorkflowRoutes()
+	for _, p := range []string{"/api/task-workflows", "/api/task-workflows/x/runs"} {
+		rec, _ := taskReq(t, s, http.MethodGet, p, nil, true, nil)
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("%s = %d, want 404 while the feature is off", p, rec.Code)
+		}
+	}
+	if s.isPublicPath("/api/task-workflows/hooks/x/runs") {
+		t.Fatal("hooks must not be public while the feature is off")
+	}
+}
+
+func TestTaskWorkflowSaveRunCancel(t *testing.T) {
+	s := newTaskWorkflowTestServer(t, true)
+
+	rec, _ := taskReq(t, s, http.MethodPut, "/api/task-workflows/regression", map[string]any{"yaml": apiTaskYAML, "enabled": true}, false, nil)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("non-owner save = %d", rec.Code)
+	}
+	bad := strings.Replace(apiTaskYAML, "bob-1", "ghost", 1)
+	rec, out := taskReq(t, s, http.MethodPut, "/api/task-workflows/regression", map[string]any{"yaml": bad, "enabled": true}, true, nil)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("enabling an invalid workflow = %d %v", rec.Code, out)
+	}
+	rec, _ = taskReq(t, s, http.MethodPut, "/api/task-workflows/regression", map[string]any{"yaml": bad, "enabled": false}, true, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("saving an invalid draft disabled = %d", rec.Code)
+	}
+	rec, _ = taskReq(t, s, http.MethodPut, "/api/task-workflows/other", map[string]any{"yaml": apiTaskYAML, "enabled": true}, true, nil)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("name mismatch = %d", rec.Code)
+	}
+	rec, _ = taskReq(t, s, http.MethodPut, "/api/task-workflows/regression", map[string]any{"yaml": apiTaskYAML, "enabled": true}, true, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("save = %d", rec.Code)
+	}
+
+	rec, out = taskReq(t, s, http.MethodGet, "/api/task-workflows", nil, false, nil)
+	if rec.Code != http.StatusOK || len(out["workflows"].([]any)) != 1 {
+		t.Fatalf("list = %d %v", rec.Code, out)
+	}
+	rec, out = taskReq(t, s, http.MethodGet, "/api/task-workflows/regression", nil, false, nil)
+	if rec.Code != http.StatusOK || !strings.Contains(out["yaml"].(string), "deploy") {
+		t.Fatalf("get = %d %v", rec.Code, out)
+	}
+	rec, out = taskReq(t, s, http.MethodPost, "/api/task-workflows/validate", map[string]any{"yaml": bad}, false, nil)
+	if rec.Code != http.StatusOK || out["ok"] != false {
+		t.Fatalf("validate = %d %v", rec.Code, out)
+	}
+
+	rec, _ = taskReq(t, s, http.MethodPost, "/api/task-workflows/regression/runs", map[string]any{"params": map[string]string{}}, true, nil)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("start without required param = %d", rec.Code)
+	}
+	rec, out = taskReq(t, s, http.MethodPost, "/api/task-workflows/regression/runs", map[string]any{"params": map[string]string{"build": "1.0"}}, true, nil)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("start = %d %v", rec.Code, out)
+	}
+	runID := out["run_id"].(string)
+	rec, out = taskReq(t, s, http.MethodGet, "/api/task-workflows/regression/runs/"+runID, nil, false, nil)
+	if rec.Code != http.StatusOK || out["run"] == nil {
+		t.Fatalf("run = %d %v", rec.Code, out)
+	}
+	rec, out = taskReq(t, s, http.MethodGet, "/api/task-workflows/regression/runs", nil, false, nil)
+	if rec.Code != http.StatusOK || len(out["runs"].([]any)) != 1 {
+		t.Fatalf("runs = %d %v", rec.Code, out)
+	}
+	rec, _ = taskReq(t, s, http.MethodDelete, "/api/task-workflows/regression", nil, true, nil)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("delete with an active run = %d", rec.Code)
+	}
+	rec, _ = taskReq(t, s, http.MethodPost, "/api/task-workflows/regression/runs/"+runID+"/cancel", nil, true, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("cancel = %d", rec.Code)
+	}
+	rec, _ = taskReq(t, s, http.MethodPost, "/api/task-workflows/regression/runs/"+runID+"/cancel", nil, true, nil)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("second cancel = %d", rec.Code)
+	}
+	rec, out = taskReq(t, s, http.MethodPost, "/api/task-workflows/regression/runs/"+runID+"/rerun", nil, true, nil)
+	if rec.Code != http.StatusAccepted || out["run_id"] == runID {
+		t.Fatalf("rerun = %d %v", rec.Code, out)
+	}
+	rec, _ = taskReq(t, s, http.MethodPost, "/api/task-workflows/regression/runs/"+runID+"/steps/deploy/approve", nil, true, nil)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("approve on an ended run = %d", rec.Code)
+	}
+}
+
+func TestTaskWorkflowTokensAndHooks(t *testing.T) {
+	s := newTaskWorkflowTestServer(t, true)
+	if rec, _ := taskReq(t, s, http.MethodPut, "/api/task-workflows/regression", map[string]any{"yaml": apiTaskYAML, "enabled": true}, true, nil); rec.Code != http.StatusOK {
+		t.Fatal("save failed")
+	}
+	if !s.isPublicPath("/api/task-workflows/hooks/regression/runs") || s.isPublicPath("/api/task-workflows/regression/runs") {
+		t.Fatal("only the hooks tree is public")
+	}
+	rec, _ := taskReq(t, s, http.MethodPost, "/api/task-workflows/regression/tokens", map[string]any{"name": "ci"}, false, nil)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("non-owner token create = %d", rec.Code)
+	}
+	rec, out := taskReq(t, s, http.MethodPost, "/api/task-workflows/regression/tokens", map[string]any{"name": "ci", "ttl_days": 30}, true, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("token create = %d %v", rec.Code, out)
+	}
+	secret := out["token"].(string)
+	tokID := out["info"].(map[string]any)["id"].(string)
+
+	rec, _ = taskReq(t, s, http.MethodPost, "/api/task-workflows/hooks/regression/runs", map[string]any{"params": map[string]string{"build": "2"}}, false, nil)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("hook without token = %d", rec.Code)
+	}
+	auth := map[string]string{"Authorization": "Bearer " + secret}
+	rec, out = taskReq(t, s, http.MethodPost, "/api/task-workflows/hooks/regression/runs", map[string]any{"params": map[string]string{"build": "2"}}, false, auth)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("hook start = %d %v", rec.Code, out)
+	}
+	runID := out["run_id"].(string)
+	rec, out = taskReq(t, s, http.MethodGet, "/api/task-workflows/hooks/regression/runs/"+runID, nil, false, auth)
+	if rec.Code != http.StatusOK || out["status"] == nil || out["spec"] != nil {
+		t.Fatalf("hook status = %d %v", rec.Code, out)
+	}
+	// The token is scoped to its workflow and cannot use owner routes.
+	rec, _ = taskReq(t, s, http.MethodPost, "/api/task-workflows/regression/runs/"+runID+"/cancel", nil, false, auth)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("token on an owner route = %d", rec.Code)
+	}
+	rec, _ = taskReq(t, s, http.MethodGet, "/api/task-workflows/hooks/other/runs/"+runID, nil, false, auth)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("token for another workflow = %d", rec.Code)
+	}
+
+	rec, out = taskReq(t, s, http.MethodGet, "/api/task-workflows/regression/tokens", nil, true, nil)
+	if rec.Code != http.StatusOK || len(out["tokens"].([]any)) != 1 || strings.Contains(rec.Body.String(), secret) {
+		t.Fatalf("token list = %d %v", rec.Code, out)
+	}
+	rec, _ = taskReq(t, s, http.MethodDelete, "/api/task-workflows/regression/tokens/"+tokID, nil, true, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("revoke = %d", rec.Code)
+	}
+	rec, _ = taskReq(t, s, http.MethodPost, "/api/task-workflows/hooks/regression/runs", map[string]any{"params": map[string]string{"build": "3"}}, false, auth)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("revoked token = %d", rec.Code)
+	}
+
+	// Refusals are rate limited per client.
+	limited := false
+	for i := 0; i < taskHookRefusalBurst+2; i++ {
+		rec, _ = taskReq(t, s, http.MethodPost, "/api/task-workflows/hooks/regression/runs", nil, false, map[string]string{"Authorization": "Bearer htw_bogus"})
+		if rec.Code == http.StatusTooManyRequests {
+			limited = true
+		}
+	}
+	if !limited {
+		t.Fatal("repeated refusals were not rate limited")
+	}
+}
+
+func TestTaskWorkflowHooksOffWhenTokensOff(t *testing.T) {
+	s := newTaskWorkflowTestServer(t, false)
+	if s.isPublicPath("/api/task-workflows/hooks/regression/runs") {
+		t.Fatal("hooks public with tokens off")
+	}
+	rec, _ := taskReq(t, s, http.MethodPost, "/api/task-workflows/hooks/regression/runs", nil, false, nil)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("hook with tokens off = %d", rec.Code)
+	}
+	rec, _ = taskReq(t, s, http.MethodPost, "/api/task-workflows/regression/tokens", map[string]any{"name": "x"}, true, nil)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("token create with tokens off = %d", rec.Code)
+	}
+}
