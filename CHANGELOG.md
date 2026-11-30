@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-30 (v5.393.3)
+
+### Fixed
+
+- Trajectory reviewer timeouts no longer file fleet self-report issues; the fail-open review WARN stays in local logs, and other review errors are still reported.
+
 ## 2026-11-30 (v5.393.2)
 
 ### Fixed
