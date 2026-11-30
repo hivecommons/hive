@@ -112,6 +112,11 @@ const (
 	// (or a new head) moves the PR, so it parks at 085 over whatever the
 	// lane said next.
 	WorkflowRunsHeldPrefix = WorkflowApprovalRequiredPrefix + "held-runs:"
+	// UnauthorizedStepPostPRGateStatus: the hive posts the required PR-contents
+	// check itself (auto_merge.pr_gate, enforce) and its installation lacks
+	// Commit statuses write, or GitHub refused the write; an organization
+	// owner accepts the permission (hivecommons/hive#19038).
+	UnauthorizedStepPostPRGateStatus = "post-pr-gate-status"
 	// RequiredCheckNeverReportedPrefix: auto_merge.required_checks names a
 	// check that has never reported on this repo, so the trusted-bot lane
 	// cannot gate on it and no other check vouches for the head. A person

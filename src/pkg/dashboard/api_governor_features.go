@@ -164,6 +164,9 @@ func (s *Server) handleGovernorFeatures(w http.ResponseWriter, r *http.Request) 
 		// customers.avatars.enabled: GitHub profile pictures on the
 		// Customers list. Default on.
 		CustomersAvatarsEnabled *bool `json:"customersAvatarsEnabled"`
+		// #19163: customers.hub_import.enabled, the import of fields a
+		// person consented on the hub to share with this hive. Default off.
+		CustomersHubImportEnabled *bool `json:"customersHubImportEnabled"`
 		// #18884: customers.mention_search.enabled, the budgeted GitHub
 		// search made when a suggested person is accepted. Default off.
 		CustomersSearchEnabled *bool `json:"customersSearchEnabled"`
@@ -197,6 +200,7 @@ func (s *Server) handleGovernorFeatures(w http.ResponseWriter, r *http.Request) 
 		featuresOpsBody
 		featuresPlatformBody
 		featuresRunsBody
+		featuresEnrichmentBody
 	}
 	if err := decodeBody(r, &body); err != nil {
 		jsonError(w, "invalid body", http.StatusBadRequest)
@@ -400,6 +404,11 @@ func (s *Server) handleGovernorFeatures(w http.ResponseWriter, r *http.Request) 
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	applyEnrichment, err := body.featuresEnrichmentBody.prepare()
+	if err != nil {
+		jsonError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 
 	// --- apply ---
 	// runsBefore is compared after the apply to decide whether the stage
@@ -413,6 +422,7 @@ func (s *Server) handleGovernorFeatures(w http.ResponseWriter, r *http.Request) 
 	applyOps(cfg)
 	applyPlatform(cfg)
 	applyRuns(cfg)
+	applyEnrichment(cfg)
 	if body.IoscanEnabled != nil {
 		v := *body.IoscanEnabled
 		cfg.Ioscan.Enabled = &v
@@ -512,6 +522,10 @@ func (s *Server) handleGovernorFeatures(w http.ResponseWriter, r *http.Request) 
 	if body.CustomersAvatarsEnabled != nil {
 		on := *body.CustomersAvatarsEnabled
 		cfg.Customers.Avatars.Enabled = &on
+	}
+	if body.CustomersHubImportEnabled != nil {
+		on := *body.CustomersHubImportEnabled
+		cfg.Customers.HubImport.Enabled = &on
 	}
 	if body.CustomersSearchEnabled != nil {
 		on := *body.CustomersSearchEnabled
@@ -885,6 +899,8 @@ func featuresSectionResponse(cfg *config.Config) map[string]interface{} {
 		"rotationHighVolumeCadenceS":          rotationCfg.EffectiveHighVolumeCadenceS(),
 		"rotationProviders":                   rotationCfg.Providers,
 		"rotationAgents":                      rotationCfg.AgentTiers,
+		"customersHubImport":                  cfg.Customers.HubImport.IsEnabled(),
+		"customersHubImportEffective":         cfg.CustomersHubImportEnabled(),
 	}
 	for k, v := range claimsTTLsResponse(cfg.Governor.Claims) {
 		out[k] = v
@@ -904,6 +920,9 @@ func featuresSectionResponse(cfg *config.Config) map[string]interface{} {
 		out[k] = v
 	}
 	for k, v := range featuresRunsResponse(cfg) {
+		out[k] = v
+	}
+	for k, v := range featuresEnrichmentResponse(cfg) {
 		out[k] = v
 	}
 	return out

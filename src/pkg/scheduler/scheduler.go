@@ -66,6 +66,7 @@ type Scheduler struct {
 	// eval cycle, for the ${PR_LIST} dispatched mark (pr_annotations.go);
 	// atomic for the same reason as newReleases.
 	reviewDispatch atomic.Pointer[reviewDispatchHolder]
+	prAuthors      PRAuthorLookup
 	// newReleases feeds ${NEW_RELEASES} (new_releases.go); atomic because
 	// template substitution may run with s.mu held.
 	newReleases        atomic.Pointer[newReleasesHolder]

@@ -38,6 +38,7 @@ var notificationWriteSites = map[string]NotificationWriteSite{
 	"automerge.(*engineStatusForge).CreateComment": {Class: NotificationClassStatus, Passthrough: true},
 
 	// status: bookkeeping readable on demand.
+	"main.reviewFeedbackSweep.acknowledgeRules":               {Class: NotificationClassStatus},
 	"dashboard.(*ContributeWSHub).markAlreadyDoneIssue":       {Class: NotificationClassStatus},
 	"dashboard.(*ContributeWSHub).releaseGateParkLabel":       {Class: NotificationClassStatus},
 	"dashboard.(*ContributeWSHub).releaseToolingBlockedLabel": {Class: NotificationClassStatus},
@@ -48,6 +49,7 @@ var notificationWriteSites = map[string]NotificationWriteSite{
 	"dashboard.(*Server).handleRepoItemBlockerClosePartial":   {Class: NotificationClassStatus},
 	"dashboard.(*Server).handleRepoItemDecision":              {Class: NotificationClassStatus},
 	"dashboard.(*Server).handleRepoItemSentinelConfirm":       {Class: NotificationClassStatus},
+	"dashboard.(*Server).handleRepoItemSHAWaiver":             {Class: NotificationClassStatus},
 	"dashboard.(*Server).handleReviewQueueSupersededClose":    {Class: NotificationClassStatus},
 	"dashboard.(*Server).mirrorPlanWith":                      {Class: NotificationClassStatus},
 	"github.(*Client).CloseIssueForConfiguredLinePR":          {Class: NotificationClassStatus},
@@ -60,6 +62,9 @@ var notificationWriteSites = map[string]NotificationWriteSite{
 	"github.(*Client).SweepLegacyFleetReportIssues":           {Class: NotificationClassStatus},
 	"github.(*Client).closeDecomposedParent":                  {Class: NotificationClassStatus},
 	"github.(*Client).closeIssueForMergedPRClaimWithIssue":    {Class: NotificationClassStatus},
+	"github.(*Client).closeDoneTracker":                       {Class: NotificationClassStatus},
+	"github.(*Client).closeVerified":                          {Class: NotificationClassStatus},
+	"github.(*Client).parkVerifiedForClose":                   {Class: NotificationClassStatus},
 	"github.(*Client).closeSupersededPRDecision":              {Class: NotificationClassStatus},
 	"github.(*Client).fileReviewBacklog":                      {Class: NotificationClassStatus},
 	"github.(*Client).foldSentinelNotice":                     {Class: NotificationClassStatus},
@@ -119,6 +124,8 @@ var notificationWriteSites = map[string]NotificationWriteSite{
 	"github.(*Client).remindAttention":                       {Class: NotificationClassAttention},
 	"main.factCheckSweep.needsHuman":                         {Class: NotificationClassAttention},
 	"main.reviewFeedbackSweep.needsHuman":                    {Class: NotificationClassAttention},
+	"main.reviewFeedbackSweep.checkRuleReply":                {Class: NotificationClassAttention},
+	"main.reviewFeedbackSweep.proposeRuleHome":               {Class: NotificationClassAttention},
 
 	// required_review: a review submission or request a merge depends on.
 	"github.(*Client).QueuePRAutoMergeWithNoteResultAtHead": {Class: NotificationClassRequiredReview},
