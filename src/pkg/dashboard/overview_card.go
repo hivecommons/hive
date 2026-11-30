@@ -883,6 +883,8 @@ func cardIssueVerdictBand(row cardIssueRow, v cardVerdict, in cardInputs) Overvi
 		return cardBand(cardBandNotWork, code, "A tracker or umbrella issue; its child issues carry the work.")
 	case withheldReasonUmbrella:
 		return cardBand(cardBandNotWork, code, "An umbrella or epic issue; the owner and the hive coordinate it, so the contributor queue does not offer it.")
+	case filterUnsupportedForge:
+		return cardBand(cardBandNotWork, code, "Its repository is not on GitHub, and contributor credentials come from the GitHub App, so the contributor queue does not offer it.")
 	case contributorAdmissionReasonHeld:
 		return cardBand(cardBandHumanHold, code, "A maintainer put a hold label on it; it moves when the hold is released.")
 	case contributorAdmissionReasonAwaitingTriage:

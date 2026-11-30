@@ -18,7 +18,10 @@ import (
 // agent.settings neither offers nor refuses with a pointer: it rejects them
 // as unknown fields. A key the handler starts reading must be added to the
 // op's fields, its refused list, or here.
-var agentSettingsNotOffered = []string{"cavemanMode", "jevMode", "explainMode"}
+var agentSettingsNotOffered = []string{"cavemanMode", "jevMode", "explainMode",
+	// v5's per-agent headless turns (#19938) and context window settings
+	// (#20078): set from the agent dialog; agent.settings does not offer them.
+	"headlessTurns", "maxContextTokens", "autoCompactWindowTokens"}
 
 // handleAgentConfigGeneralBodyKeys returns every string key the General
 // handler reads from its body (body["..."]), from its source, plus the

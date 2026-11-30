@@ -144,6 +144,7 @@ var withheldReasonTags = map[string]string{
 	contributorAdmissionReasonCoveringPRStalled: "Stalled PR covers it",
 	contributorAdmissionReasonHeld:              "On hold",
 	contributorAdmissionReasonAwaitingTriage:    "Awaiting triage",
+	filterUnsupportedForge:                      "Forge not supported",
 	withheldReasonDisabledRepo:                  "Repo switched off",
 	withheldReasonRepoUnmintable:                "Repo access failed",
 	withheldReasonTracker:                       "Epic or tracker",
