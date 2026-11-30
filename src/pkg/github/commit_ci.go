@@ -110,6 +110,11 @@ type CommitCIState struct {
 	SkippedByDesign []string
 	// Observed names every status context/check-run name seen on the SHA.
 	Observed map[string]bool
+	// NotGreen names every status context and check run on the SHA that is
+	// red or still running, gating or not (for a check run, the run the walk
+	// judged). A caller asking about one named check reads it here: Reason
+	// names only the first blocker.
+	NotGreen map[string]bool
 	// FailingNonRequired names the completed-red statuses/check runs on the
 	// SHA that the required-only gate skipped (RequiredKnown and not in the
 	// required set; meta contexts excepted), sorted. They never block the
@@ -508,6 +513,8 @@ func EvaluateCommitCI(ctx context.Context, client *gh.Client, owner, repo, sha s
 	// enforces the real required checks; with a known-empty set nothing does.
 	blockCancelled := opts.RequiredKnownEmpty || opts.NoServerBackstop
 	seen := make(map[string]bool)
+	notGreen := make(map[string]bool)
+	st.NotGreen = notGreen
 	requiredSuccess := make(map[string]bool)
 	ignoredMeta := make(map[string]bool)
 	st.Observed = seen
@@ -568,7 +575,11 @@ func EvaluateCommitCI(ctx context.Context, client *gh.Client, owner, repo, sha s
 
 	allCheckRuns = checkRunsOnHead(allCheckRuns, sha)
 	if opts.PRNumber > 0 {
-		allCheckRuns = checkRunsForPR(ctx, client, owner, repo, allCheckRuns, opts.PRNumber)
+		var requiredNames map[string]bool
+		if requiredKnown {
+			requiredNames = required
+		}
+		allCheckRuns = checkRunsForPR(ctx, client, owner, repo, allCheckRuns, opts.PRNumber, requiredNames)
 	}
 	dcoSatisfied := dcoContextSucceeded(allStatuses, allCheckRuns)
 
@@ -582,6 +593,9 @@ func EvaluateCommitCI(ctx context.Context, client *gh.Client, owner, repo, sha s
 		ctxName := s.GetContext()
 		st.Evidence++
 		seen[ctxName] = true
+		if s.GetState() != "success" {
+			notGreen[ctxName] = true
+		}
 		noteActivity(s.GetCreatedAt().Time)
 		if s.GetState() == "pending" {
 			st.InFlight++
@@ -627,6 +641,9 @@ func EvaluateCommitCI(ctx context.Context, client *gh.Client, owner, repo, sha s
 		name := cr.GetName()
 		st.Evidence++
 		seen[name] = true
+		if cr.GetStatus() != "completed" || checkConclusionIsRed(cr.GetConclusion()) {
+			notGreen[name] = true
+		}
 		noteActivity(cr.GetStartedAt().Time)
 		if cr.GetStatus() != "completed" {
 			st.InFlight++
@@ -1189,13 +1206,31 @@ func groupedCheckRuns(checks []*gh.CheckRun) map[checkRunIdentity][]*gh.CheckRun
 // head branch alone. Lookups that fail keep the run, so a doubt can only
 // over-block. Green and running runs are kept as they are: only a red one can
 // return a PR to its author.
-func checkRunsForPR(ctx context.Context, client *gh.Client, owner, repo string, checks []*gh.CheckRun, number int) []*gh.CheckRun {
+//
+// One exception, for a check the base requires (required, the known
+// required set; nil when it is not known): once a run of it is known to be
+// this PR's own (it names the PR, or its suite ran for the PR's head), a run
+// of the same check, app and commit from a suite that ran for another branch
+// is dropped, whatever its state. latestCheckRunsByNameAndApp keeps the
+// newest run of a check, and GitHub judges a required check on the PR's own
+// run: a fork PR whose required check failed was retried hourly at stage 100
+// for 13 hours, because a later passing run of that check, dispatched on
+// another branch at the same commit, read as the head's result while GitHub
+// refused every enqueue for the failure. A check the base does not require
+// keeps every run: GitHub merges past it, and a maintainer's run of a
+// fork-guarded check on another branch still clears the guard. Only a group
+// that holds such a run costs a lookup more, and a run whose suite cannot be
+// read is kept, as before.
+func checkRunsForPR(ctx context.Context, client *gh.Client, owner, repo string, checks []*gh.CheckRun, number int, required map[string]bool) []*gh.CheckRun {
 	type head struct{ repo, branch string }
 	var (
 		prHead     head
 		prHeadRead bool
 		suiteHeads = map[int64]head{}
 		out        = make([]*gh.CheckRun, 0, len(checks))
+		// own holds the runs known to be this PR's: a red run naming it,
+		// or one whose suite ran for its head.
+		own = map[*gh.CheckRun]bool{}
 	)
 	prHeadOf := func() head {
 		if !prHeadRead {
@@ -1230,6 +1265,7 @@ func checkRunsForPR(ctx context.Context, client *gh.Client, owner, repo string, 
 		}
 		if len(cr.PullRequests) > 0 {
 			if checkRunNamesPR(cr, owner, repo, number) {
+				own[cr] = true
 				out = append(out, cr)
 			}
 			continue
@@ -1242,9 +1278,50 @@ func checkRunsForPR(ctx context.Context, client *gh.Client, owner, repo string, 
 		if foreignHead(suiteHeadOf(suiteID), prHeadOf()) {
 			continue
 		}
+		if sameHead(suiteHeadOf(suiteID), prHeadOf()) {
+			own[cr] = true
+		}
 		out = append(out, cr)
 	}
-	return out
+	if len(own) == 0 {
+		return out
+	}
+	drop := map[*gh.CheckRun]bool{}
+	for key, group := range groupedCheckRuns(out) {
+		if !required[key.name] {
+			continue
+		}
+		ownSuites := map[int64]bool{}
+		for _, cr := range group {
+			if own[cr] {
+				ownSuites[cr.GetCheckSuite().GetID()] = true
+			}
+		}
+		if len(ownSuites) == 0 {
+			continue
+		}
+		for _, cr := range group {
+			if own[cr] {
+				continue
+			}
+			if len(cr.PullRequests) > 0 {
+				drop[cr] = !checkRunNamesPR(cr, owner, repo, number)
+				continue
+			}
+			suiteID := cr.GetCheckSuite().GetID()
+			if suiteID == 0 || ownSuites[suiteID] {
+				continue
+			}
+			drop[cr] = foreignHead(suiteHeadOf(suiteID), prHeadOf())
+		}
+	}
+	kept := out[:0]
+	for _, cr := range out {
+		if !drop[cr] {
+			kept = append(kept, cr)
+		}
+	}
+	return kept
 }
 
 // foreignHead reports whether a check suite's head is known to differ from
@@ -1255,6 +1332,13 @@ func foreignHead(suite, pr struct{ repo, branch string }) bool {
 		return true
 	}
 	return suite.branch != "" && pr.branch != "" && suite.branch != pr.branch
+}
+
+// sameHead reports whether a check suite's head is known to be the PR's:
+// both head branches are known and match, and the head repositories match
+// where both are known.
+func sameHead(suite, pr struct{ repo, branch string }) bool {
+	return suite.branch != "" && pr.branch != "" && !foreignHead(suite, pr)
 }
 
 // checkRunNamesPR reports whether the check run's pull_requests list names

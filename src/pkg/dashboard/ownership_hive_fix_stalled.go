@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/hivecommons/hive/pkg/github"
@@ -40,6 +41,19 @@ import (
 // read from GitHub, which the write-back gate never keeps off the hive's own
 // PRs except on a repository whose write-back mode is off or that is
 // paused; there the rule does not fire.
+//
+// A head whose red the hive deferred to an open [shared-ci] incident (the
+// `<!-- hive-shared-ci-<n> -->` marker, github.PullRequest.SharedCIIncident)
+// or to external CI (github.PullRequest.ExternalCIDeferred) is not the
+// owner's either: the kick builders keep it out of their repair lists until
+// the deferral lifts, and the shared-CI rerun sweep re-runs it once the
+// incident closes. Where the rule would fire on such a head it decides
+// waiting elsewhere instead, naming the incident, as the other rules that
+// read these fields leave it out (overview_card_rules.go,
+// cmd/hive/dependency_bot_handoffs.go). An external-CI deferral lifts only
+// on a push, a newly failing check or a re-run, and nothing in the hive
+// re-runs the check, so on a PR past the stale period it keeps the stale
+// safety net rather than waiting with no end.
 
 // OwnershipReasonHivePRFixStalled: a hive-authored PR stalled at 070 that
 // nothing in the hive is moving.
@@ -59,12 +73,60 @@ const hivePRFixStalledReason = "Stalled at 070 fixing, and nothing in the hive i
 // the repo: the merge classifier then reads every red check as failing.
 const hivePRFixStalledUndeclaredReason = "Stalled at 070 fixing, and nothing in the hive is moving it: auto_merge.required_checks is not declared for this repo, so its red advisory checks block it; declare them, or request changes or reply /hive decision <instruction> to send it to its author agent, or fix, merge or close it yourself"
 
+// hivePRFixExternalCIReason is the waiting reason of a head whose every
+// failing check run an agent traced to an upstream repository.
+const hivePRFixExternalCIReason = "Red on checks an agent traced to an upstream repository; it waits on the upstream fix, and a re-run of the check or a new head clears the deferral"
+
+// Waiting kinds of hivePRFixDeferredKind.
+const (
+	hivePRFixDeferredSharedCI   = "shared_ci"
+	hivePRFixDeferredExternalCI = "external_ci"
+)
+
+// hivePRFixDeferredReason is the waiting reason of a PR whose red is
+// deferred to an open shared-CI incident or to external CI; "" when it is
+// deferred to neither.
+func hivePRFixDeferredReason(pr github.PullRequest) string {
+	switch {
+	case pr.SharedCIIncident > 0:
+		return sharedCIIncidentWaitReason(strconv.Itoa(pr.SharedCIIncident))
+	case pr.ExternalCIDeferred:
+		return hivePRFixExternalCIReason
+	}
+	return ""
+}
+
+// hivePRFixDeferredKind tells a waiting reason hivePRFixDeferredReason
+// wrote apart: hivePRFixDeferredSharedCI or hivePRFixDeferredExternalCI.
+func hivePRFixDeferredKind(reason string) (string, bool) {
+	switch {
+	case strings.HasPrefix(reason, sharedCIIncidentWaitPrefix):
+		return hivePRFixDeferredSharedCI, true
+	case reason == hivePRFixExternalCIReason:
+		return hivePRFixDeferredExternalCI, true
+	}
+	return "", false
+}
+
+// hivePRFixDeferredWaiting reports a waiting decision this rule made for a
+// deferred red, and its kind. The card and the Activity monitor read it
+// from the stored decision.
+func hivePRFixDeferredWaiting(o *Ownership) (string, bool) {
+	if o == nil || o.YourTurn || !o.WaitingElsewhere {
+		return "", false
+	}
+	return hivePRFixDeferredKind(o.Reason)
+}
+
 // hivePRFixStalledOwnership is the your-turn decision for a non-draft
 // hive-authored PR that wears stage/070-fixing and stage/stalled while
 // nothing in the hive is moving its head: no failing required check, no
 // check still running, no conflict, no claim or task lease, no agent busy
 // on it, and no pending fix for the head in a dispatch state that was read.
-func (e ownershipEnv) hivePRFixStalledOwnership(pr github.PullRequest) (Ownership, bool) {
+// A head whose red is deferred to an open shared-CI incident or to external
+// CI waits on that instead, except that an external-CI one keeps out, the
+// decision before this rule, when that is the stale safety net.
+func (e ownershipEnv) hivePRFixStalledOwnership(pr github.PullRequest, out Ownership) (Ownership, bool) {
 	if pr.Draft || prAgentRole(pr) == "" {
 		return Ownership{}, false
 	}
@@ -81,6 +143,12 @@ func (e ownershipEnv) hivePRFixStalledOwnership(pr github.PullRequest) (Ownershi
 	// An unreadable dispatch state may be hiding a pending fix.
 	if !e.reviewSwarm.dispatchLoaded || review.FixDispatchStatusFor(e.reviewSwarm.dispatch, pr.Repo, pr.Number, pr.HeadSHA).Active {
 		return Ownership{}, false
+	}
+	if reason := hivePRFixDeferredReason(pr); reason != "" {
+		if pr.SharedCIIncident == 0 && out.YourTurn && out.ReasonCode == OwnershipReasonStaleSafetyNet {
+			return Ownership{}, false
+		}
+		return waitingElsewhereFor(reason), true
 	}
 	reason := hivePRFixStalledReason
 	if pr.HasFailingCheck() && e.requiredChecksDeclared != nil && !e.requiredChecksDeclared(pr.Repo) {

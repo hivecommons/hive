@@ -142,6 +142,52 @@ const (
 	NativeQueueRepeatedRecheck      = 6 * time.Hour
 )
 
+// AutoMergeReasonMergeRefusedRequiredCheck: GitHub refused the merge-queue
+// enqueue of the head because a check its rules require failed on it ("has
+// failing required statuses", "Required status check "<name>" is failing"),
+// while the hive's own CI gate had passed the head. The App cannot re-run a
+// check, so the PR waits at stage 085 for a person to re-run it or push a
+// fix. MergeRefusedRequiredCheckReason appends the check GitHub named:
+// `merge-refused:required-check-failing:Smoke`. The hive tries the head
+// again on a new head, a change of GitHub's mergeable_state or
+// reviewDecision for the PR, a CI read of the head that shows the named
+// check itself red or running (it failed there too, or a re-run started;
+// a refusal that named no check skips this one), and after
+// MergeRefusalRecheck.
+const AutoMergeReasonMergeRefusedRequiredCheck = "merge-refused:required-check-failing"
+
+// mergeRefusedRequiredCheckNameMax bounds the check name the reason
+// carries.
+const mergeRefusedRequiredCheckNameMax = 100
+
+// MergeRefusedRequiredCheckReason formats the lane reason for an enqueue
+// GitHub refused for the failing required check named check, or the bare
+// AutoMergeReasonMergeRefusedRequiredCheck when GitHub named none. The name
+// is GitHub's text: it is made one bounded line with no backtick, so it
+// stays inside a code span, and no at-sign, so it never mentions anyone.
+func MergeRefusedRequiredCheckReason(check string) string {
+	check = strings.Join(strings.Fields(strings.NewReplacer("`", "'", "\x40", "(at)").Replace(check)), " ")
+	if r := []rune(check); len(r) > mergeRefusedRequiredCheckNameMax {
+		check = string(r[:mergeRefusedRequiredCheckNameMax]) + "..."
+	}
+	if check == "" {
+		return AutoMergeReasonMergeRefusedRequiredCheck
+	}
+	return AutoMergeReasonMergeRefusedRequiredCheck + ":" + check
+}
+
+// ParseMergeRefusedRequiredCheck reports whether reason is a
+// MergeRefusedRequiredCheckReason, and returns the check it names ("" for
+// the bare reason).
+func ParseMergeRefusedRequiredCheck(reason string) (check string, ok bool) {
+	reason = strings.TrimSpace(reason)
+	if reason == AutoMergeReasonMergeRefusedRequiredCheck {
+		return "", true
+	}
+	check, ok = strings.CutPrefix(reason, AutoMergeReasonMergeRefusedRequiredCheck+":")
+	return strings.TrimSpace(check), ok
+}
+
 // MergeRefusalRecheck is how long a remembered merge refusal (a review or
 // merge-method 405, a queue-method refusal, a first merge-queue rejection)
 // waits before the lanes try the same head again. It lives here so the

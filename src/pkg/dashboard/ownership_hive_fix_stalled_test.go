@@ -329,3 +329,149 @@ func TestOwnershipDispatchLoadedOnlyWhenRead(t *testing.T) {
 		t.Fatalf("got %+v with the dispatch state unread, want any decision but %s", got, fixStalledTestCode)
 	}
 }
+
+// A stalled 070 hive PR whose red is deferred to an open [shared-ci]
+// incident or to external CI is not the owner's: the kick builders keep it
+// out of their repair lists until the deferral lifts, and the shared-CI
+// rerun sweep re-runs it once the incident closes. It sat on the Decide row
+// telling the owner to declare auto_merge.required_checks while the
+// ci-maintainer had already deferred its only red check to an open
+// incident. It waits on the incident instead, named in the reason, on the
+// card's Waiting on another item row.
+func TestHivePRFixStalledWaitsOnDeferredCI(t *testing.T) {
+	for _, tc := range []struct {
+		name, code, part string
+		deferTo          func(*github.PullRequest)
+	}{
+		{"shared-CI incident", "wait:shared_ci", "#412", func(pr *github.PullRequest) { pr.SharedCIIncident = 412 }},
+		{"external CI", "wait:external_ci", "upstream repository", func(pr *github.PullRequest) { pr.ExternalCIDeferred = true }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pr := fixStalledTestPR(fixStalledTestLabels...)
+			tc.deferTo(&pr)
+			repos := fixStalledTestRepos(pr, fixStalledTestVerdict(), fixStalledTestEnv(false))
+			o := ownershipFor(repos[0].Ownership, ownershipKindPR, pr.Number)
+			if o == nil {
+				t.Fatal("no decision stored")
+			}
+			if o.YourTurn || !o.WaitingElsewhere || o.ReasonCode == fixStalledTestCode || o.InboxRank != 0 {
+				t.Fatalf("decision = %+v, want waiting elsewhere, not %s", *o, fixStalledTestCode)
+			}
+			if !strings.Contains(o.Reason, tc.part) || strings.Contains(o.Reason, "auto_merge.required_checks") {
+				t.Errorf("reason %q should name %q and not the required-check setting", o.Reason, tc.part)
+			}
+			if strings.ContainsAny(o.Reason, "@\u2013\u2014") {
+				t.Errorf("reason %q has an @ or a dash", o.Reason)
+			}
+
+			band := decidePRCard(cardPRRow{repoFull: cardTestRepo, pr: pr, verdict: fixStalledTestVerdict(), ownership: o}, cardTestInputs(nil))
+			if band.Key != cardBandWaitingOnItem || band.Group != cardGroupWaiting || band.ReasonCode != tc.code || !strings.Contains(band.Reason, tc.part) {
+				t.Fatalf("card = %+v, want %s in waiting on another item naming %q", band, tc.code, tc.part)
+			}
+			res := overviewCardClassify(&StatusPayload{Repos: repos}, cardTestInputs(nil))
+			if got, ok := res.band(ownershipKindPR, cardTestRepo, pr.Number); !ok || got.Key != cardBandWaitingOnItem {
+				t.Fatalf("classified band = %+v %v, want waiting on another item", got, ok)
+			}
+		})
+	}
+
+	// It replaces the stale safety net too: the PR waits on the incident,
+	// it is not an old PR nobody looked at.
+	old := fixStalledTestPR(fixStalledTestLabels...)
+	old.SharedCIIncident = 412
+	env := fixStalledTestEnv(false)
+	old.CreatedAt = env.now.Add(-30 * 24 * time.Hour)
+	old.UpdatedAt = env.now.Add(-20 * 24 * time.Hour)
+	if got := decidePROwnershipGated(old, fixStalledTestVerdict(), false, config.DashboardIssueBandsConfig{}, env); got.YourTurn || !got.WaitingElsewhere {
+		t.Fatalf("old deferred PR got %+v, want waiting elsewhere", got)
+	}
+}
+
+// The deferral is what leaves the PR out: the same PR with no incident and
+// no external-CI deferral is still the owner's under hive_pr_fix_stalled,
+// with the required-check hint.
+func TestHivePRFixStalledWithoutADeferralIsStillYourTurn(t *testing.T) {
+	pr := fixStalledTestPR(fixStalledTestLabels...)
+	pr.SharedCIIncident, pr.ExternalCIDeferred = 0, false
+	got := decidePROwnershipGated(pr, fixStalledTestVerdict(), false, config.DashboardIssueBandsConfig{}, fixStalledTestEnv(false))
+	checkOwnership11565(t, got, want11565{OwnershipVerbDecide, fixStalledTestCode})
+	if got.WaitingElsewhere || !strings.Contains(got.Reason, "auto_merge.required_checks is not declared") {
+		t.Fatalf("got %+v, want your turn with the required-check hint", got)
+	}
+	if band := decidePRCard(cardPRRow{repoFull: cardTestRepo, pr: pr, verdict: fixStalledTestVerdict(), ownership: &got}, cardTestInputs(nil)); band.Key != cardBandDecide {
+		t.Fatalf("card = %+v, want decide", band)
+	}
+}
+
+// The Activity monitor's row keeps 070 but is not in Waiting on you: its
+// finisher is elsewhere with the decision's reason, and its next move is
+// nobody's until the incident closes, not a person's and not "the hive
+// re-kicks it".
+func TestHivePRFixStalledDeferredWaitsInTheTracker(t *testing.T) {
+	now := cardTestNow
+	pr := fixStalledTestPR(fixStalledTestLabels...)
+	pr.SharedCIIncident = 412
+	repos := fixStalledTestRepos(pr, fixStalledTestVerdict(), fixStalledTestEnv(false))
+	decision := ownershipFor(repos[0].Ownership, ownershipKindPR, pr.Number)
+	if decision == nil || decision.YourTurn || !decision.WaitingElsewhere {
+		t.Fatalf("decision = %+v, want waiting elsewhere", decision)
+	}
+
+	s := newTestServer()
+	clock := now.Add(-3 * time.Hour)
+	store := stagelabels.NewStore("", func() time.Time { return clock })
+	s.stageStore = store
+	store.Observe(stagelabels.Key(cardTestRepo, pr.Number), stagelabels.Fixing, "optional-check-failing:Mutation check (advisory)")
+	clock = now
+	status := minimalPayload()
+	status.HiveID = "hv-test"
+	status.Repos = repos
+	s.statusMu.Lock()
+	s.status = status
+	s.statusMu.Unlock()
+	resp := s.buildStageTracker(status, store, now)
+
+	it := trackerItem(t, resp, "pr", pr.Number)
+	if it.Stage != trackerNumberFixing {
+		t.Fatalf("row stage = %d, want 070", it.Stage)
+	}
+	if it.Finisher != finisherElsewhere || it.FinisherReason != decision.Reason {
+		t.Fatalf("finisher = %q %q, want elsewhere with the decision's reason", it.Finisher, it.FinisherReason)
+	}
+	if it.NeedsHuman || (it.NeedsHumanWhy != nil && it.NeedsHumanWhy.Source == fixStalledTestSource) {
+		t.Fatalf("needs human = %v %+v, want none", it.NeedsHuman, it.NeedsHumanWhy)
+	}
+	if a := it.StageActor; a == nil || a.Kind != StageActorNone || a.Why != decision.Reason || !strings.Contains(a.Why, "#412") {
+		t.Fatalf("stage actor = %+v, want nobody, waiting on #412", it.StageActor)
+	}
+	for _, w := range resp.WaitingOnHuman.Items {
+		if w.Number == pr.Number && w.Type == "pr" {
+			t.Fatalf("waiting on human lists #%d: it waits on the incident", pr.Number)
+		}
+	}
+}
+
+// An external-CI deferral lifts only on a push, a newly failing check or a
+// re-run, and nothing in the hive re-runs the check: once the upstream fix
+// lands nobody may touch the PR again. A PR past the stale period keeps
+// the stale safety net, so it never waits with no end; a young one waits.
+func TestHivePRFixStalledExternalCIKeepsTheSafetyNet(t *testing.T) {
+	env := fixStalledTestEnv(false)
+	old := fixStalledTestPR(fixStalledTestLabels...)
+	old.ExternalCIDeferred = true
+	old.CreatedAt = env.now.Add(-30 * 24 * time.Hour)
+	old.UpdatedAt = env.now.Add(-20 * 24 * time.Hour)
+	got := decidePROwnershipGated(old, fixStalledTestVerdict(), false, config.DashboardIssueBandsConfig{}, env)
+	if !got.YourTurn || got.WaitingElsewhere || got.ReasonCode != OwnershipReasonStaleSafetyNet {
+		t.Fatalf("old external-CI PR got %+v, want the stale safety net", got)
+	}
+
+	young := fixStalledTestPR(fixStalledTestLabels...)
+	young.ExternalCIDeferred = true
+	young.CreatedAt = env.now.Add(-48 * time.Hour)
+	young.UpdatedAt = env.now.Add(-2 * time.Hour)
+	got = decidePROwnershipGated(young, fixStalledTestVerdict(), false, config.DashboardIssueBandsConfig{}, env)
+	if got.YourTurn || !got.WaitingElsewhere || got.Reason != hivePRFixExternalCIReason {
+		t.Fatalf("young external-CI PR got %+v, want waiting on external CI", got)
+	}
+}

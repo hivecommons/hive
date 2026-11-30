@@ -94,14 +94,23 @@ func unresolvedConversationsMergeError(err error) bool {
 }
 
 // isPermanentMergeRefusal reports whether reason is one of the classified
-// 405 refusals above.
+// 405 refusals above, or an enqueue GitHub refused for a failing required
+// check (mergeRefusedRequiredCheck).
 func isPermanentMergeRefusal(reason string) bool {
 	switch reason {
 	case autoMergeReasonMergeQueueRequired, autoMergeReasonMergeRefusedReview, autoMergeReasonMergeRefusedMethod,
 		autoMergeReasonUnresolvedReviewThreads:
 		return true
 	}
-	return false
+	return mergeRefusedRequiredCheck(reason)
+}
+
+// mergeRefusedRequiredCheck reports whether reason is the lane reason for an
+// enqueue GitHub refused for a required check that failed on the head
+// (prstage.MergeRefusedRequiredCheckReason).
+func mergeRefusedRequiredCheck(reason string) bool {
+	_, ok := prstage.ParseMergeRefusedRequiredCheck(reason)
+	return ok
 }
 
 // mergeRefusalAsksPerson reports whether reason is a refused merge or
@@ -110,7 +119,12 @@ func isPermanentMergeRefusal(reason string) bool {
 // conversations resolved, or the merge queue's method would squash a
 // mixed-authorship PR's signed commits (native-merge-queue-method: the hive
 // does not send that enqueue, and a person changes the queue's method or
-// merges by hand, as for a disabled method).
+// merges by hand, as for a disabled method), or GitHub refused the enqueue
+// for a required check that failed on the head, which the App cannot re-run
+// (mergeRefusedRequiredCheck). The lane's CI gate read that check as
+// passing; where the head's digest shows it red all the same, the 085 note
+// already asks for what clears it (a re-run or a fix), so it does not send
+// the head to a repair stage either.
 //
 // merge-queue-required is a classified refusal too, but it stays at 100 for
 // the hive to enqueue, asks nobody for anything and never takes the human
@@ -135,7 +149,7 @@ func mergeRefusalAsksPerson(reason string) bool {
 		nativeQueueReasonMethod:
 		return true
 	}
-	return false
+	return mergeRefusedRequiredCheck(reason)
 }
 
 // mergeAttempt is what the refusal memory needs to know about one merge
@@ -178,7 +192,9 @@ type mergeRefusal struct {
 	// direct merge's refusal leaves it empty.
 	review string
 	// detail is the error text of a failed native-queue enqueue the lane
-	// is waiting out (noteNativeQueueEnqueueFailure). On that mark retries
+	// is waiting out (noteNativeQueueEnqueueFailure), or the check GitHub
+	// named when it refused an enqueue for a failing required check
+	// (noteNativeQueueRequiredCheckRefusal). On the first mark retries
 	// counts the failed enqueues in a row on the head, and refused says
 	// GitHub definitely turned the last one down, which lets the wait grow
 	// further (nativeQueueEnqueueBackoff).

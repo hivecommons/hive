@@ -364,6 +364,13 @@ func stageTrackerAuthorStageActor(a *StageTrackerActor, it StageTrackerItem, sta
 			a.Kind, a.Login, a.Why = StageActorHuman, "", reason
 			return a
 		}
+		if reason := stageTrackerHiveFixDeferredReason(it); reason != "" {
+			// Stalled at 070 with its red deferred to an open shared-CI
+			// incident or to external CI: nobody re-kicks it until that
+			// lifts (ownership_hive_fix_stalled.go).
+			a.Kind, a.Login, a.Why = StageActorNone, "", reason
+			return a
+		}
 		if stage == stagelabels.Fixing {
 			a.Why = "hive PR — no agent is on it this moment; the hive re-kicks it on its next cycle"
 		} else {

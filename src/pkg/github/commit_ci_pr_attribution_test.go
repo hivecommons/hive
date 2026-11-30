@@ -25,6 +25,9 @@ func attributionServer(t *testing.T, runs []map[string]any, suiteStatus int, cal
 		"878": `{"total_count":1,"workflow_runs":[{"id":42111306103,"head_branch":"fix/bot-pr-required-check-handoff","head_repository":{"full_name":"kylerankin/r"}}]}`,
 		"890": `{"total_count":1,"workflow_runs":[{"id":42114117162,"head_branch":"danathar/supersede-878","head_repository":{"full_name":"o/r"}}]}`,
 		"900": `{"total_count":0,"workflow_runs":[]}`,
+		// A run dispatched on another branch of the base repository at the
+		// same commit.
+		"901": `{"total_count":1,"workflow_runs":[{"id":42199000001,"head_branch":"dispatch/pr-878","head_repository":{"full_name":"o/r"}}]}`,
 	}
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -73,6 +76,13 @@ func checkRunJSON(id int64, name, status, conclusion string, suite int64, prs ..
 
 func evaluateAttribution(t *testing.T, srv *httptest.Server, pr int) CommitCIState {
 	t.Helper()
+	return evaluateAttributionRequired(t, srv, pr, map[string]bool{"build": true})
+}
+
+// evaluateAttributionRequired is evaluateAttribution with the base's
+// required set.
+func evaluateAttributionRequired(t *testing.T, srv *httptest.Server, pr int, required map[string]bool) CommitCIState {
+	t.Helper()
 	client := gh.NewClient(nil)
 	base, err := url.Parse(srv.URL + "/")
 	if err != nil {
@@ -81,7 +91,7 @@ func evaluateAttribution(t *testing.T, srv *httptest.Server, pr int) CommitCISta
 	client.BaseURL = base
 	st, err := EvaluateCommitCI(context.Background(), client, "o", "r", "95b9d22", CommitCIOptions{
 		PRNumber:             pr,
-		Required:             map[string]bool{"build": true},
+		Required:             required,
 		RequiredKnown:        true,
 		FailOnAnyFailedCheck: true,
 	})
@@ -159,5 +169,52 @@ func TestCheckRunAttributionCachesSuite(t *testing.T) {
 	}
 	if calls["suite:878"] != 1 || calls["/repos/o/r/pulls/890"] != 1 {
 		t.Fatalf("lookups = %v, want one suite read and one PR read", calls)
+	}
+}
+
+// A fork PR's own Smoke failed; a later Smoke of the same app, dispatched
+// on another branch of the base repository at the same commit, passed.
+// GitHub judges a required check on the PR's own run and refuses the
+// enqueue, so the gate must read the required check as failing too. A check
+// the base does not require keeps the other branch's run (GitHub merges past
+// it, and a maintainer's run of a fork-guarded check clears the guard), and
+// a foreign run that is the only one of its check is judged as before; both
+// at no extra lookup.
+func TestCheckRunAttributionForeignGreenDoesNotMaskOwnRed(t *testing.T) {
+	build := checkRunJSON(1, "build", "completed", "success", 890, 890)
+	forkSmoke := checkRunJSON(2, "Smoke", "completed", "failure", 878)
+	dispatched := checkRunJSON(10, "Smoke", "completed", "success", 901)
+	smokeRequired := map[string]bool{"build": true, "Smoke": true}
+	buildOnly := map[string]bool{"build": true}
+	for _, tc := range []struct {
+		name        string
+		pr          int
+		runs        []map[string]any
+		required    map[string]bool
+		wantRed     bool
+		suiteLookup int
+	}{
+		{name: "#878: a later green from another branch does not mask its own red", pr: 878, runs: []map[string]any{build, forkSmoke, dispatched}, required: smokeRequired, wantRed: true, suiteLookup: 1},
+		{name: "#890: same for an in-repo PR whose own red run names it", pr: 890, runs: []map[string]any{build, checkRunJSON(4, "Smoke", "completed", "failure", 890, 890), dispatched}, required: smokeRequired, wantRed: true, suiteLookup: 1},
+		{name: "#878: a re-run in its own suite still clears the red", pr: 878, runs: []map[string]any{build, forkSmoke, checkRunJSON(11, "Smoke", "completed", "success", 878)}, required: smokeRequired, wantRed: false},
+		{name: "#878: a foreign run alone keeps today's result", pr: 878, runs: []map[string]any{build, dispatched}, required: smokeRequired, wantRed: false},
+		{name: "#878: a check the base does not require keeps the other branch's green", pr: 878, runs: []map[string]any{build, forkSmoke, dispatched}, required: buildOnly, wantRed: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := map[string]int{}
+			srv := attributionServer(t, tc.runs, 0, calls)
+			defer srv.Close()
+			st := evaluateAttributionRequired(t, srv, tc.pr, tc.required)
+			red := strings.HasPrefix(st.Reason, "required-check-failing:Smoke") || strings.HasPrefix(st.Reason, "check-failing:Smoke") || len(st.FailingNonRequired) > 0
+			if red != tc.wantRed {
+				t.Fatalf("Smoke red = %v (reason %q, failing %v), want %v", red, st.Reason, st.FailingNonRequired, tc.wantRed)
+			}
+			if got := st.NotGreen["Smoke"]; got != tc.wantRed {
+				t.Fatalf("NotGreen[Smoke] = %v, want %v", got, tc.wantRed)
+			}
+			if calls["suite:901"] != tc.suiteLookup {
+				t.Fatalf("lookups of the dispatched run's suite = %d, want %d (%v)", calls["suite:901"], tc.suiteLookup, calls)
+			}
+		})
 	}
 }
