@@ -270,7 +270,7 @@ func TestCopyTransportFailsClosedWhenAnObjectCreateFails(t *testing.T) {
 		{"policy denied", func(a *fakeAPI, _ *Launcher) { a.policyErr = 403 }, "creating the NetworkPolicy"},
 		{"secret forbidden", func(a *fakeAPI, _ *Launcher) { a.secretErr = 403 }, "creating the bridge token Secret"},
 		{"secret conflict", func(a *fakeAPI, _ *Launcher) { a.secretErr = 409 }, "creating the bridge token Secret"},
-		{"resume forbidden", func(a *fakeAPI, _ *Launcher) { a.patchErr = 403 }, "needs the patch verb on jobs"},
+		{"resume forbidden", func(a *fakeAPI, _ *Launcher) { a.patchErr = 403 }, "needs the patch verb on jobs; bind the " + copyRoleName + " Role"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
