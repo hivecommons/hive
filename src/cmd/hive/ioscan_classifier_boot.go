@@ -310,12 +310,15 @@ func ioscanClassifierAgentModel(cfg *config.Config, backend string) string {
 // names; the rest are counted.
 const ioscanClassifierMaxBlockedAgents = 10
 
-// Settings deep links for the alert (#config/governor/<tab>/<search>, the
-// anchor settings-search.js opens; #13575). The dashboard renders
-// [label](#config/...) as an in-page link.
+// Settings deep links for the alert. A field the dashboard renders gets the
+// per-field anchor #settings/<yaml.key>, which opens its tab, scrolls to the
+// field and highlights it (#20519); Model Gateways is a tab with no single
+// field, so it keeps #config/governor/<tab>. The dashboard renders
+// [label](#settings/...) and [label](#config/...) as in-page links.
 const (
-	ioscanInputDefenseLink  = "[Input Defense](#config/governor/Security/ioscan.classifier)"
-	ioscanModelGatewaysLink = "[Model Gateways](#config/governor/Model%20Gateways)"
+	ioscanClassifierBackendLink  = "[Classifier backend](#settings/ioscan.classifier.backend)"
+	ioscanModelGatewaysLink      = "[Model Gateways](#config/governor/Model%20Gateways)"
+	ioscanTrajectoryEndpointLink = "[Reviewer endpoint](#settings/governor.trajectory.endpoint)"
 )
 
 // ioscanClassifierAlert is the blocked-kick alert one install raises: the
@@ -426,9 +429,11 @@ func ioscanClassifierBlockedAlertMessage(acmmLevel int, tried string, blocked []
 		"Fix: add a model gateway in Settings → Model Gateways (or configure governor.trajectory or governor.litellm), "+
 		"set ioscan.classifier.backend to one of %s in Settings → Security → Input Defense, or accept scanning without the classifier by setting ioscan.fail_mode to open "+
 		"(the Fail mode control in that tab; ioscan.classifier.fail_mode: open in hive.yaml overrides it for the classifier alone). "+
+		"Note: setting the Trajectory Review reviewer endpoint (governor.trajectory.endpoint) also turns on the trajectory review lane, "+
+		"which reviews running agents and, with on_divergence: pause, pauses an agent that drifts; a model gateway or ioscan.classifier.backend fixes the classifier alone. "+
 		"Input Defense changes saved in Settings → Security apply immediately; a model endpoint or hive.yaml edit takes effect after the hive restarts. "+
-		"Open: %s, %s.",
-		acmmLevel, cause, tried, blockedLine, strings.Join(ioscan.ToollessBackends(), ", "), ioscanInputDefenseLink, ioscanModelGatewaysLink)
+		"Open: %s, %s, %s.",
+		acmmLevel, cause, tried, blockedLine, strings.Join(ioscan.ToollessBackends(), ", "), ioscanClassifierBackendLink, ioscanModelGatewaysLink, ioscanTrajectoryEndpointLink)
 }
 
 func clearIoscanClassifierAlert(alerts ioscanClassifierAlerter) {

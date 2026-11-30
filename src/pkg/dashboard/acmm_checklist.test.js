@@ -25,8 +25,8 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
 
 test('current level checklist follows fresh preflight without a reload', async () => {
   let reply = { ready: false, unmet: [
-    { reason: 'Input classifier needs an endpoint', settings: 'Security', anchor: '#config/governor/Security/ioscan.classifier' },
-    { reason: 'Trajectory Review needs a reviewer', settings: 'Features', anchor: '#config/governor/Features/governor.trajectory.endpoint' },
+    { reason: 'Input classifier needs an endpoint', settings: 'Security', anchor: '#settings/ioscan.classifier.backend' },
+    { reason: 'Trajectory Review needs a reviewer', settings: 'Features', anchor: '#settings/governor.trajectory.endpoint' },
   ] };
   const calls = [];
   const h = harness(async url => { calls.push(url); return { ok: true, json: async () => reply }; });
@@ -35,8 +35,8 @@ test('current level checklist follows fresh preflight without a reload', async (
   assert.equal(h.el.hidden, false);
   assert.match(h.el.innerHTML, /Input classifier needs an endpoint/);
   assert.match(h.el.innerHTML, /Trajectory Review needs a reviewer/);
-  assert.match(h.el.innerHTML, /href="#config\/governor\/Security\/ioscan.classifier"/);
-  assert.match(h.el.innerHTML, /href="#config\/governor\/Features\/governor.trajectory.endpoint"/);
+  assert.match(h.el.innerHTML, /href="#settings\/ioscan\.classifier\.backend"/);
+  assert.match(h.el.innerHTML, /href="#settings\/governor\.trajectory\.endpoint"/);
   reply = { ready: true, unmet: [] };
   await h.intervals['acmm-checklist']();
   assert.equal(h.el.hidden, true);
