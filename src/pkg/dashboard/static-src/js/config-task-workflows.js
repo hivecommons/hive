@@ -102,7 +102,7 @@
         dur('default_step_timeout', 'Default step timeout', saved.default_step_timeout, eff.default_step_timeout || '60m', 'Per-attempt timeout for a step that sets none.') +
         dur('report_grace', 'Report grace after a turn ends', saved.report_grace, eff.report_grace || '30s', 'How long after a step\'s agent turn ends the runner waits for its hive-step-done report before failing the attempt.') +
         check('schedules_enabled', 'Run cron schedules', savedOn(saved.schedules_enabled, true), 'When off, no spec schedule fires; manual and API runs still work.') +
-        check('trigger_tokens_enabled', 'Accept run-trigger tokens', savedOn(saved.trigger_tokens_enabled, true), 'Scoped tokens let an external scheduler start runs of one workflow. When off, only the owner can start runs.') +
+        check('trigger_tokens_enabled', 'Accept run-trigger tokens', savedOn(saved.trigger_tokens_enabled, true), 'Scoped tokens let an external scheduler start runs of one workflow. When off, only dashboard users with the merger or owner role can start runs.') +
         num('retention_runs', 'Finished runs kept per workflow', saved.retention_runs, eff.retention_runs || 50, 'Older finished runs are pruned; active runs never are.') +
         num('retention_days', 'Keep finished runs for (days)', saved.retention_days, eff.retention_days || 30, 'Finished runs older than this are pruned.') +
         '</div>' +
@@ -323,8 +323,24 @@
       if (!r || TWF_ACTIVE_RUN.indexOf(r.status) < 0) return;
       _twf.timer = setTimeout(() => {
         _twf.timer = null;
-        if (twfRunOnScreen() && _twf.run && _twf.run.id === r.id) twfOpenRun(r.id);
+        const cur = _twf.run;
+        if (!cur || TWF_ACTIVE_RUN.indexOf(cur.status) < 0) return;
+        // Hidden tab: keep the chain alive and refresh once it is shown.
+        if (typeof document !== 'undefined' && document.hidden && _twf.view === 'run') { twfScheduleRefresh(); return; }
+        if (twfRunOnScreen()) twfRefreshRun(cur.id);
       }, TWF_RUN_REFRESH_MS);
+    }
+
+    // A background refresh keeps the result panels the person opened open.
+    async function twfRefreshRun(id) {
+      const open = typeof document !== 'undefined'
+        ? Array.from(document.querySelectorAll('details.twf-result[open]')).map(d => d.getAttribute('data-step')) : [];
+      await twfOpenRun(id);
+      if (typeof document === 'undefined') return;
+      open.forEach(step => {
+        const d = document.querySelector('details.twf-result[data-step="' + CSS.escape(step || '') + '"]');
+        if (d) d.open = true;
+      });
     }
 
     // Pure: the kick in an agent's history that delivered an attempt.
@@ -398,7 +414,7 @@
         const attempts = (s.attempts || []).map(a => `<li><span class="text-muted">#${esc(String(a.n))}</span> <a href="${esc(kickHistoryUrl(a.agent))}" target="_blank" rel="noopener" data-action="openAuthenticatedLink" title="Past kicks of ${esc(a.agent)}">${esc(a.agent)}</a> ${twfState(a.status)} <span class="text-muted">${esc(twfDuration(a.kicked_at || a.dispatched_at, a.finished_at))}</span>${a.reason ? ` <span class="text-muted">${esc(a.reason)}</span>` : ''}${twfKickLogHtml(r.id, sp.id, a)}</li>`).join('');
         const deps = sp.depends_on && sp.depends_on.length ? `<div class="text-muted fs-xs">after ${esc(sp.depends_on.join(', '))}</div>` : '';
         const approve = owner && s.status === 'awaiting-approval' && active ? `<button type="button" class="hv-btn btn-primary btn-sm" data-action="twfApprove" data-arg0="${esc(sp.id)}">Approve</button>` : '';
-        const result = s.result ? `<details class="twf-result"><summary>result${s.result_truncated ? ' (truncated)' : ''}</summary><pre>${esc(s.result)}</pre></details>` : '';
+        const result = s.result ? `<details class="twf-result" data-step="${esc(sp.id)}"><summary>result${s.result_truncated ? ' (truncated)' : ''}</summary><pre>${esc(s.result)}</pre></details>` : '';
         return `<div class="twf-node twf-node-${esc(s.status)}"><div class="twf-node-head"><strong>${esc(sp.id)}</strong> ${twfState(s.status)}</div>${deps}${s.reason ? `<div class="text-muted fs-xs">${esc(s.reason)}</div>` : ''}${attempts ? `<ul class="twf-attempts">${attempts}</ul>` : ''}${result}${approve}</div>`;
       }).join('') + '</div>').join('');
       const params = Object.keys(r.params || {}).map(k => `<code>${esc(k)}=${esc(r.params[k])}</code>`).join(' ');
