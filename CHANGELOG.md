@@ -11,6 +11,24 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-30 (v5.402.1)
+
+### Changed
+
+- Hub: the top-repo affiliation cache now lives in colony, as a `hub:top_repo` answer with `local_only` `top_repo` and `top_repo_url` facts, and the `SaaSUser` `TopRepo`, `TopRepoURL` and `TopRepoUpdatedAt` fields are gone. The daily refresh, `GET /api/saas/admin/users` (same JSON keys, now with `top_repo_updated_at` filled from colony) and the colony-only export read it from colony. Nothing is dropped: every boot that opens `colony.db` moves a cache still held in a user JSON or an older colony-only record, a write leaves the old keys out only once colony holds the value, a value colony refuses stays where it was, and in json mode the cache stays in the user JSON. The answer and facts never leave the hub. Roll the hub to pick it up (#20118).
+
+### Fixed
+
+- Task workflows dashboard follow-up (#20646). Mergers now get Run now (on the workflow's defaults), Cancel run and Re-run. A run page with an active run refreshes itself, and each attempt can load the redacted record of its kick. Step results and reasons are redacted before they are shown. The view fits a phone screen: the Workflows tabs scroll, tables scroll inside their card, and the stages stack vertically. Settings-search hits land on the `workflow.tasks` knobs, and `max_active_runs` has a control. The settings save refuses durations it would otherwise clamp, and a shown-once run-trigger token can be dismissed and is dropped when you leave the view.
+- PR-branch rework (the red-PR fix loop, CHANGES_REQUESTED rework, review-feedback and fact-check corrections, base repair) now only goes to an agent whose mode can push contents. An ISSUES_ONLY or ADVISORY owner (for example the scanner at ACMM L4) is skipped in favour of the configured fixer, the fallback list, then an enabled `quality` or `ci-maintainer` lane, and the rerouted kick tells that agent to treat the owner's findings on the PR as advisory input. When no push-capable agent exists, the PR is labelled `needs-human` (or held for a human decision) on its first settled red pass instead of spending the re-dispatch budget on pushes GitHub refuses. The scanner's token scope is unchanged. (#20677)
+- Concurrent hive PRs no longer have to conflict on shared agent session notes. Agents are told to keep a PR's notes in `.claude/sessions/<branch-name>.md` (or out of the repository) instead of appending to `.claude/session-summary.md` or `.claude/memory/corrections.md`, and never to delete another session's notes when a rework or rebase touches them. The rule rides the `${GH_AUTH}` block for agents that can push, the operations and telemetry policies, the rebase-resolve and review-fix rework prompts, and the contributor-relay task prompt. It is prompt guidance, not a mechanical check. The ACMM `acmm:session-summary` and `acmm:session-continuity` criteria accept the per-PR `.claude/sessions/` layout, and their gap issues ask for it. The merge-queue docs list the options a target repository has for test-floor files that every PR bumps. (#20678)
+- fix: person's-PR base gate strips refs/heads/ from the base (#20741)
+- hive-open-pr now refuses a request whose base is the head branch of a person's PR (unless it carries `merge-method/merge`), so a lane's stacked work cannot ship under the person's name when their PR is squash-merged (#20634).
+
+### Security
+
+- The copy workspace transport now fails closed when its admission policy is not enforced: at boot, and before a copy kick whenever the check has not passed in the last 5 minutes, hive sends a server-side dry run of a probe Secret that the `hive-sandbox-copy-objects` ValidatingAdmissionPolicy must deny, and refuses copy mode with an ERROR log if the probe is admitted (policy, binding or `hivecommons.dev/service-account` namespace label missing) or cannot be confirmed. The claim transport with `network: none` now creates its Job suspended and gives its deny-all NetworkPolicy an ownerReference to the Job, so the policy goes with the Job through garbage collection and hive needs no `delete` on NetworkPolicies; it needs `patch` on Jobs instead, from the new claim-only Role `hive-sandbox-jobs-claim-netnone` (`src/deploy/k8s/sandbox-job-claim-netnone-rbac.yaml`: `patch` on Jobs and `create` on NetworkPolicies, nothing on Secrets), not the copy Role; the kustomize base and the hub provisioner both apply and bind it, so upgrading needs no manual step. A spoke whose RBAC predates it keeps working: before such a kick hive asks the API server (a SelfSubjectAccessReview) whether it may patch Jobs, and when it may not it falls back to the earlier unowned policy deleted by name and logs one WARN naming the Role; the same holds for `crux serve` contained runs with `backend: job` and `job_network` `none` or unset (#19971).
+
 ## 2026-11-30 (v5.402.0)
 
 ### Added

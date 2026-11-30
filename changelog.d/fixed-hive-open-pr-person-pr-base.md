@@ -1,1 +1,0 @@
-- hive-open-pr now refuses a request whose base is the head branch of a person's PR (unless it carries `merge-method/merge`), so a lane's stacked work cannot ship under the person's name when their PR is squash-merged (#20634).
