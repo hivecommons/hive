@@ -1,0 +1,112 @@
+# Forgejo-only hive e2e: the spoke's forge relays against a real Forgejo
+# (hivecommons/hive#20414, #20415, #20418).
+#
+# forgejo-smoke.yml, forgejo-e2e.yml and forgejo-jwt.yml test the forge
+# adapter, the push broker and the minted JWTs. None of them runs the forge
+# request relay a Forgejo-only spoke serves its agents with, so a relay change
+# had unit tests against fakes only. This lane runs
+# .github/scripts/forgejo-hive-e2e.sh, which:
+#   - starts a throwaway Forgejo 17 behind an https edge (nginx with a
+#     private CA) that also publishes the key list `hive forge key-list`
+#     writes, so forgejo.integration JWTs are accepted;
+#   - seeds a PRIVATE repo with an issue and a PR that carries a commit
+#     status, a comment and a review;
+#   - runs TestForgejoHiveLane (src/cmd/hive, build tag forgejo_hive_e2e). It
+#     starts the spoke's forge request relay with project.forge: forgejo, the
+#     constructor and poll loop the hive boots (main.go), on the production
+#     queue dirs under /var/run/hive-metrics, and drives it with the real
+#     agent tools from bin/ (hive-clone, hive-gh, hive-open-issue,
+#     hive-review, hive-push-branch).
+# Scenarios:
+#   clone-private    hive-clone returns a bundle and the clone checks out the
+#                    default branch; an anonymous clone of the repo fails.
+#   read-relay       hive-gh pr view / pr checks / pr reviews / pr comments
+#                    return the seeded PR state.
+#   kick-tools-live  every tool the Forgejo kick text names answers a live
+#                    request without an "unsupported" reason (#20296). The
+#                    `run view --log` forms need a Forgejo Actions runner and
+#                    are skipped with that reason.
+#
+# NOT a required check. Promote it once it has run green for two weeks, like
+# the other Forgejo lanes. GitHub-hosted runners only: the lane needs docker
+# and sudo (to create /var/run/hive-metrics). No secrets: the CA, signing key,
+# admin and tokens are created per run inside the throwaway containers.
+# Images are pinned by digest; keep the Forgejo tag and digest in step with
+# forgejo-jwt.yml.
+name: Forgejo hive e2e
+
+on:
+  schedule:
+    # Nightly at :35; :40 is the Forgejo JWT, :50 the smoke and :55 the e2e.
+    - cron: '35 4 * * *'
+  pull_request:
+    branches:
+      - v5
+    paths:
+      - 'src/cmd/hive/forge_*relay*.go'
+      - 'src/cmd/hive/forge_remote*.go'
+      - 'src/cmd/hive/forgejo_hive_e2e_test.go'
+      - 'src/pkg/dashboard/api_contribute*.go'
+      - 'src/pkg/dashboard/contribute_*.go'
+      - 'src/pkg/scheduler/kick_mode_text*.go'
+      - 'bin/contributor-relay.js'
+      - 'bin/hive-clone.sh'
+      - 'bin/hive-gh.sh'
+      - 'bin/hive-open-issue.sh'
+      - 'bin/hive-push-branch.sh'
+      - 'bin/hive-review.sh'
+      - 'src/crux/pushbroker/**'
+      - 'src/crux/forgejwt/**'
+      - 'src/pkg/forge/**'
+      - 'src/crux/proxy/forge_hosts*.go'
+      - '.github/scripts/forgejo-hive-e2e.sh'
+      - '.github/workflows/forgejo-hive-e2e.yml'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Build-cache isolation (see .github/scripts/go-cache-guard.sh).
+env:
+  GO_CACHE_GUARD_BUILD_CACHE: ${{ vars.HIVE_GO_BUILD_CACHE || 'job' }}
+
+jobs:
+  e2e:
+    if: github.repository == 'hivecommons/hive'
+    # Always GitHub-hosted, never HIVE_RUNNER_LABELS: the lane needs sudo.
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Record start time
+        run: echo "E2E_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Warm shared Go tool cache (serialize the cold-cache population)
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/go-toolcache-guard.sh"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          cache: false
+          go-version-file: src/go.mod
+      - name: Guard shared Go cache (fall back when the runner volume is full)
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/go-cache-guard.sh"
+
+      - name: Forgejo-only hive scenarios (clone-private, read-relay, kick-tools-live)
+        env:
+          FORGEJO_IMAGE: codeberg.org/forgejo/forgejo:17.0.2@sha256:879f4f10a98e3e167b32cde5f7ae3af0163d50bfacf567559a27a0e95a95670c
+          NGINX_IMAGE: docker.io/library/nginx:1.29-alpine@sha256:5616878291a2eed594aee8db4dade5878cf7edcb475e59193904b198d9b830de
+        run: bash .github/scripts/forgejo-hive-e2e.sh
+
+      - name: Record job runtime
+        if: always()
+        run: |
+          secs=$(( $(date +%s) - ${E2E_STARTED:-$(date +%s)} ))
+          echo "Forgejo hive e2e runtime: ${secs}s"
+          echo "Forgejo hive e2e runtime: **${secs}s** on one runner (\`${{ runner.name }}\`)" >> "$GITHUB_STEP_SUMMARY"
