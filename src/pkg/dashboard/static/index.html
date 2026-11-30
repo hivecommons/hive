@@ -9615,7 +9615,7 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
     <span class="dot-live">●</span> live
   </div>
 
-  <h1><span class="bee">🐝</span> KubeStellar Hive Dashboard&nbsp;<span id="project-name">for KubeStellar/Console</span> <span class="timestamp" id="ts"></span><span class="status-stale" id="status-stale" hidden></span>
+  <h1><span class="bee">🐝</span> Hive Dashboard&nbsp;<span id="project-name"></span> <span class="timestamp" id="ts"></span><span class="status-stale" id="status-stale" hidden></span>
     <span class="git-version" id="git-version"></span>
     <span class="git-version" id="hive-id-badge" title="Hive Instance ID" style="cursor:pointer;border:1px solid var(--border);padding:var(--sp-1) var(--sp-4);border-radius:var(--r-sm)" data-action="openConfigDialog" data-arg0="governor"></span>
     <span class="git-version" id="acmm-main-badge" title="Click to change maturity level" style="cursor:pointer;border:1px solid color-mix(in srgb, var(--amber) 45%, transparent);padding:var(--sp-1) var(--sp-4);border-radius:var(--r-pill);background:color-mix(in srgb, var(--amber) 14%, transparent);color:var(--amber);font-weight:600" data-action="openACMMDialog"></span>
@@ -67225,7 +67225,7 @@ function burnAreaChart() {
       var rawURL = 'https://raw.githubusercontent.com/hivecommons/hive/HEAD/src/examples/agents/customized-agent.yaml';
       // Field-by-field reference on the docs site (documents the same v2 schema
       // as the example, and explains the ref+path "v2/src" URL). See #1929/#1930.
-      var docsURL = 'https://docs.kubestellar.io/hive/agent-definition-yaml';
+      var docsURL = 'https://docs.hivecommons.dev/docs/hive/agent-definition-yaml';
       var quickStarts = AGENT_QUICK_START_TEMPLATES.map(function(t) {
         return '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="applyAgentQuickStart" data-arg0="' + esc(t.id) + '" title="' + esc(t.description) + '">' + esc(t.emoji) + ' ' + esc(t.displayName) + '</button>';
       }).join('');
@@ -68742,7 +68742,7 @@ function burnAreaChart() {
       type: http
       url: "https://vault.internal.example.com/v1/config/db-host"
       headers: { Authorization: "Bearer \${HIVE_VAULT_TOKEN}" }</code></pre>
-            <a class="text-accent" href="https://kubestellar.io/docs/hive/variable-substitution" target="_blank">Full documentation →</a>
+            <a class="text-accent" href="https://docs.hivecommons.dev/docs/hive/variable-substitution" target="_blank">Full documentation →</a>
           </div>
         </details>`;
     }
@@ -71362,7 +71362,7 @@ function burnAreaChart() {
           <div class="config-field-row">
             <div class="config-field">
               <label style="font-size:0.7rem">Owner</label>
-              <input type="text" id="cfg-agent-ps-owner" value="${esc((g.promptSource && g.promptSource.owner) || '')}" placeholder="e.g. kubestellar" data-input-action="markPromptSourceDirty">
+              <input type="text" id="cfg-agent-ps-owner" value="${esc((g.promptSource && g.promptSource.owner) || '')}" placeholder="e.g. hivecommons" data-input-action="markPromptSourceDirty">
             </div>
             <div class="config-field">
               <label style="font-size:0.7rem">Repo</label>
@@ -72290,7 +72290,7 @@ function burnAreaChart() {
           <summary style="font-size:0.72rem;font-weight:600;color:var(--text);cursor:pointer">Import from repo</summary>
           <p style="font-size:0.65rem;color:var(--muted);margin:var(--sp-3) var(--sp-0)">Pull this agent's kick prompt from a file in a GitHub repo. The repo must be on the operator's allowlist. Owner, repo, and path are all required.</p>
           <div class="config-field-row">
-            <div class="config-field"><label style="font-size:0.7rem">Owner</label><input type="text" id="pt-ps-owner" value="${esc(ps.owner || '')}" placeholder="e.g. kubestellar"></div>
+            <div class="config-field"><label style="font-size:0.7rem">Owner</label><input type="text" id="pt-ps-owner" value="${esc(ps.owner || '')}" placeholder="e.g. hivecommons"></div>
             <div class="config-field"><label style="font-size:0.7rem">Repo</label><input type="text" id="pt-ps-repo" value="${esc(ps.repo || '')}" placeholder="e.g. hive"></div>
           </div>
           <div class="config-field-row">
@@ -73929,7 +73929,7 @@ function burnAreaChart() {
           <div class="config-list-add" style="align-items:stretch">
             <div style="display:flex;flex:1;min-width:0;align-items:stretch;border:1px solid var(--border);border-radius:var(--r);overflow:hidden">
               <span style="display:inline-flex;align-items:center;padding:var(--sp-0) var(--sp-4);background:color-mix(in srgb, ${prefixColor} 12%, var(--surface));color:${prefixColor};font-size:0.78rem;font-weight:600;white-space:nowrap;border-right:1px solid var(--border)" title="This hive's forge — every repo must live on ${esc(ghHost)}">${esc(ghHost)}/</span>
-              <input type="text" id="cfg-repo-input" style="flex:1;min-width:0;border:none;border-radius:0" placeholder="org/repo or GitHub URL" data-keydown-action="addListItem" data-arg0="repos" data-arg1="list" data-arg2="cfg-repo-input" data-prevent="1" data-keys="Enter" title="GitHub repository in org/repo format (e.g. kubestellar/console) or a full GitHub URL. It must live on this hive's forge, ${esc(ghHost)} — saving a repo from a different org migrates this hive to that org. It will be monitored for issues, PRs, and CI status.">
+              <input type="text" id="cfg-repo-input" style="flex:1;min-width:0;border:none;border-radius:0" placeholder="org/repo or GitHub URL" data-keydown-action="addListItem" data-arg0="repos" data-arg1="list" data-arg2="cfg-repo-input" data-prevent="1" data-keys="Enter" title="GitHub repository in org/repo format (e.g. hivecommons/hive) or a full GitHub URL. It must live on this hive's forge, ${esc(ghHost)} — saving a repo from a different org migrates this hive to that org. It will be monitored for issues, PRs, and CI status.">
             </div>
             <button class="hv-btn btn-primary" data-action="addListItem" data-arg0="repos" data-arg1="list" data-arg2="cfg-repo-input" title="Add this repository to the monitored list">+ Add</button>
           </div>

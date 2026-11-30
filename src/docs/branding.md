@@ -215,7 +215,7 @@ a separate same-origin request covered by `style-src 'self'`.
 
 ## What is not overridable
 
-- The `KubeStellar Hive Dashboard` text in the `<h1>` (only its emoji is a
+- The `Hive Dashboard` text in the `<h1>` (only its emoji is a
   span).
 - The honeycomb SVG in the Getting Started flyer — it is drawn as paths, not a
   glyph. Hide it with `.wb-hive { display: none }` if it clashes.
