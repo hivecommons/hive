@@ -229,9 +229,11 @@ func (c *Engine) nativeQueue(repo string) nativeQueueTransport {
 	return c.nativeQueueTransport()
 }
 
-// nativeQueueChangesRequested is the open change-request gate for the queue
-// and integration paths: a skip reason when a writer's change request is
-// open, nativeQueueReasonRead with the error when the reviews cannot be read.
+// nativeQueueChangesRequested is the open change-request gate, and the
+// person's-PR base gate (#20635), for the queue and integration paths: a
+// skip reason when a writer's change request is open or the PR is stacked on
+// a person's PR head, nativeQueueReasonRead with the error when the reviews
+// cannot be read.
 func (c *Engine) nativeQueueChangesRequested(ctx context.Context, pr *gh.PullRequest, claim effects.Claim) (string, error) {
 	repo := claim.Repo
 	if !strings.Contains(repo, "/") {
@@ -245,9 +247,14 @@ func (c *Engine) nativeQueueChangesRequested(ctx context.Context, pr *gh.PullReq
 	}
 	err := c.gateChangesRequested(ctx, owner, name, pr.GetNumber(), hgithub.ChangesRequestedGateActionEnqueue)
 	if err == nil {
+		// A queued PR stacked on a person's PR head would merge onto their
+		// branch (hivecommons/hive#20635).
+		err = c.gatePersonPRBase(ctx, owner, name, pr.GetNumber())
+	}
+	if err == nil {
 		return "", nil
 	}
-	if reason, ok := changesRequestedSkipReason(err); ok {
+	if reason, ok := mergeGateSkipReason(err); ok {
 		return reason, nil
 	}
 	return nativeQueueReasonRead, err

@@ -453,6 +453,24 @@ func (c *Client) handleOneMergeRequest(ctx context.Context, path string, nowFn f
 	}
 	defer releaseDestination()
 
+	// A PR stacked on a person's PR head (#20635): merging it writes the
+	// lane's commits onto the person's branch, which a squash merge of their
+	// PR then ships under their name. A lane asked for this merge, so it is
+	// refused whoever opened the stacked PR. Checked before the optional
+	// branch-update so a refused PR receives no push. A failed lookup goes
+	// through the bounded retry path, never merges.
+	if reason, err := c.StackedOnPersonPRRefusal(ctx, owner, repoName, destination, false); err != nil {
+		c.recordMergeFailure(path, req, attempts, err.Error(), nowFn)
+		return
+	} else if reason != "" {
+		c.recordWriteAudit(AuditActionMergeRequestRefused, InvocationMeta{Agent: req.Agent},
+			WriteTarget{Repo: req.Repo, Number: req.Number},
+			"sha", req.ExpectSHA,
+			"reason", reason)
+		c.denyMergeRequest(path, req, reason, nowFn)
+		return
+	}
+
 	// Lane policy: the contributor-lane gates the sweep enforces — tier,
 	// soak, min_head_age, review verdict — apply to a relayed merge too
 	// (hivecommons/docs#401 landed an untrusted-tier PR through this path
