@@ -1,1 +1,0 @@
-- Security: on a hive that mixes GitHub and another forge, the review lane (acknowledgement comments, diff reads, decision, priority and verdict labels), intent evidence, review-outcome resolution and the hotspot advisor no longer send a forge PR's number to a same-named GitHub repo; acknowledgements go out through the PR's own forge (#19709).
