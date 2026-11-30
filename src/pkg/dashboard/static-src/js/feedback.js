@@ -534,6 +534,13 @@
         var href = base + '/' + owner + '/' + repo + '/issues/' + number;
         return '<a class="system-alert-link" href="' + escapeHtml(href) + '" target="_blank" rel="noopener noreferrer">' + label + '</a>';
       }
+      // [label](#config/...) and [label](#settings/...) are in-page Settings
+      // deep links (#config/governor/<tab>/<search>, or #settings/<yaml.key>
+      // for one field): they open in the same tab and only those hash shapes
+      // are accepted, so a message cannot carry another scheme.
+      s = s.replace(/\[([^\[\]\n]{1,80})\]\((#(?:config|settings)\/[A-Za-z0-9%._~\/-]+)\)/g, function(_, label, href) {
+        return stash('<a class="system-alert-link" href="' + href + '">' + label + '</a>');
+      });
       s = s.replace(/https?:\/\/[^\s<>"']+/g, function(url) {
         var trailing = '';
         var trailingMatch = url.match(/[).,;:!?]+$/);

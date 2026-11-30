@@ -115,7 +115,7 @@ func Key(msg string) string {
 }
 
 func (h *Handler) feed(r slog.Record) {
-	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || appTokenRefreshTimeoutFallback(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) {
+	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) {
 		return
 	}
 	if kind := diskPressureError(r, h.attrs); kind != "" {
@@ -322,6 +322,33 @@ func appTokenRefreshTimeoutFallback(r slog.Record) bool {
 	timedOut := false
 	r.Attrs(func(a slog.Attr) bool {
 		if a.Key != "error" {
+			return true
+		}
+		text := a.Value.String()
+		timedOut = strings.Contains(text, "context deadline exceeded") || strings.Contains(text, "Client.Timeout exceeded")
+		return false
+	})
+	return timedOut
+}
+
+// trajectoryReviewErrorMessage is the WARN crux/trajectory's lane logs when a
+// trajectory review call fails (src/crux/trajectory/lane.go). Keep the two
+// strings in sync.
+const trajectoryReviewErrorMessage = "trajectory review error"
+
+// trajectoryReviewTimeout reports whether r is that WARN caused by the
+// reviewer's LLM endpoint timing out. The review fails open (a reviewer outage
+// must not pause working agents) and runs again on the next pass, so a slow
+// operator-configured endpoint is a local condition, not a hive defect
+// (hivecommons/hive#20552). The WARN stays in local logs; non-timeout review
+// failures (auth, malformed responses) stay reportable.
+func trajectoryReviewTimeout(r slog.Record) bool {
+	if r.Level != slog.LevelWarn || strings.TrimSpace(r.Message) != trajectoryReviewErrorMessage {
+		return false
+	}
+	timedOut := false
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key != "err" && a.Key != "error" {
 			return true
 		}
 		text := a.Value.String()
