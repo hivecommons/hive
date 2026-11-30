@@ -759,6 +759,8 @@ func (m *Manager) refreshAgentTokens(ctx context.Context) {
 	}
 	m.mu.RUnlock()
 
+	m.clearStoppedAgentTokenConditions(agents)
+
 	// Re-push the Linear OAuth token alongside the GitHub one. Linear access
 	// tokens expire (~24h) and liveToken refreshes them through the store;
 	// the agent's CLI reads its env once per turn, so this refresh tick
@@ -841,11 +843,12 @@ func (m *Manager) reportAgentTokenRefresh(agent string, err error) {
 		class = crux.ClassGitHubAppTokenMintFailed
 		message = "github app token mint failed during agent token refresh: " + err.Error()
 	}
-	for _, candidate := range []string{crux.ClassGitHubAppNotInstalled, crux.ClassForgeUnreachable, crux.ClassGitHubAppTokenMintFailed} {
+	for _, candidate := range agentTokenConditionClasses {
 		if candidate != class {
 			m.clearCondition(candidate, agent)
 		}
 	}
+	m.noteAgentTokenCondition(agent, class != "")
 	if class != "" {
 		m.observeCondition(class, agent, message, "")
 	}

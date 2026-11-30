@@ -697,3 +697,23 @@ func TestCloseHealedRepoAccessFindings_Issue4464(t *testing.T) {
 		t.Errorf("closed %v with an unverifiable read path, want none", closed)
 	}
 }
+
+func TestIsHiveAutoClosed(t *testing.T) {
+	if IsHiveAutoClosed(nil) {
+		t.Fatal("nil bead")
+	}
+	for _, reason := range []string{appAuthHealedCloseReason, repoAccessHealedCloseReason, prLinkedCloseReason} {
+		b := &beads.Bead{Metadata: map[string]interface{}{closeReasonMetadataKey: reason}}
+		if !IsHiveAutoClosed(b) {
+			t.Errorf("heal close %q not recognized", reason)
+		}
+	}
+	for _, b := range []*beads.Bead{
+		{},
+		{Metadata: map[string]interface{}{closeReasonMetadataKey: "duplicate of hive-12"}},
+	} {
+		if IsHiveAutoClosed(b) {
+			t.Errorf("an agent close was taken for a heal close: %+v", b.Metadata)
+		}
+	}
+}

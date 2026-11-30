@@ -69,6 +69,10 @@ type KickServer struct {
 	phase   int
 	pushed  chan struct{}
 	done    chan struct{}
+
+	// collectWait, when set, bounds the wait for the pull instead of Wait.
+	// Tests use it to time out the collect without racing the push wait.
+	collectWait time.Duration
 }
 
 // Serve runs the kick on ln and returns the exit code the container should
@@ -86,7 +90,7 @@ func (k *KickServer) Serve(ctx context.Context, ln net.Listener) int {
 		defer cancel()
 		_ = srv.Shutdown(shutdownCtx)
 	}()
-	if !k.await(ctx, k.pushed) {
+	if !k.await(ctx, k.pushed, k.wait()) {
 		fmt.Fprintf(k.stderr(), "job bridge: hive did not push the workspace within %s\n", k.wait())
 		return ExitNoWorkspace
 	}
@@ -100,14 +104,14 @@ func (k *KickServer) Serve(ctx context.Context, ln net.Listener) int {
 	code := k.run(runCtx)
 	stop()
 	k.setPhase(phaseExited)
-	if !k.await(ctx, k.done) {
-		fmt.Fprintf(k.stderr(), "job bridge: hive did not collect the workspace within %s\n", k.wait())
+	if !k.await(ctx, k.done, k.pullWait()) {
+		fmt.Fprintf(k.stderr(), "job bridge: hive did not collect the workspace within %s\n", k.pullWait())
 	}
 	return code
 }
 
-func (k *KickServer) await(ctx context.Context, ch <-chan struct{}) bool {
-	timer := time.NewTimer(k.wait())
+func (k *KickServer) await(ctx context.Context, ch <-chan struct{}, d time.Duration) bool {
+	timer := time.NewTimer(d)
 	defer timer.Stop()
 	select {
 	case <-ch:
@@ -154,6 +158,13 @@ func (k *KickServer) wait() time.Duration {
 		return k.Wait
 	}
 	return DefaultKickWait
+}
+
+func (k *KickServer) pullWait() time.Duration {
+	if k.collectWait > 0 {
+		return k.collectWait
+	}
+	return k.wait()
 }
 
 func (k *KickServer) workspaceDir() string {

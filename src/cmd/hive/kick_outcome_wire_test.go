@@ -73,7 +73,7 @@ func TestKickOutcomeDeliveredIgnoresOtherEvents(t *testing.T) {
 func TestKickOutcomeBackoffWithheldIsRefusedWithoutAgentText(t *testing.T) {
 	s, _ := kickoutcome.Open("", nil)
 	kickOutcomeBackoffWithheld(s, "scanner", "rate_limit", 90*time.Second, time.Now())
-	latest, detail := kickOutcomeSource{s}.Recent("scanner", 10)
+	latest, detail := kickOutcomeSource{s: s}.Recent("scanner", 10)
 	b, err := json.Marshal(map[string]any{"latest": latest, "kicks": detail})
 	if err != nil {
 		t.Fatal(err)

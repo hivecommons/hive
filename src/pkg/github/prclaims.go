@@ -2596,7 +2596,17 @@ func ApplyDuplicatePRGuard(
 
 	scan, err := client.FetchClaimScan(ctx, identity)
 	authoritative := err == nil
-	if err != nil && logger != nil {
+	switch {
+	case err == nil || logger == nil:
+	case client == nil:
+		// A forge-only hive runs the eval cycle with no GitHub client, so
+		// the persisted ledger is the only path there, not a degraded one:
+		// say so at debug level rather than warning every cycle
+		// (hivecommons/hive#20515).
+		logger.Debug("duplicate-PR guard: no GitHub client, filtering with the persisted ledger",
+			"cached_claims", ledger.Len(),
+		)
+	default:
 		logger.Warn("duplicate-PR guard: claim fetch failed, falling back to persisted ledger (fail closed)",
 			"error", err,
 			"cached_claims", ledger.Len(),

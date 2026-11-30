@@ -134,7 +134,7 @@ Each adapter has unit tests against a fake HTTP server (`src/pkg/forge/*_test.go
 
 - Enumeration through the forge covers forge-only hives and the non-GitHub repositories of a mixed hive. Agent request routing for a mixed hive is not done yet ([#19703](https://github.com/hivecommons/hive/issues/19703)). The stage engine, the advisory report and the merge gate are GitHub-only ([#14113](https://github.com/hivecommons/hive/issues/14113), [#14096](https://github.com/hivecommons/hive/issues/14096)).
 - No adapter can open a change request.
-- The forge request relay serves only `hive-open-pr` and the issue, comment and label requests. Claim, close, review-request and PR-edit requests are refused on a forge-only hive.
+- The forge request relay serves only `hive-open-pr`, the issue, comment and label requests, and `hive-review --record-verdict` on a Forgejo repository ([#20292](https://github.com/hivecommons/hive/issues/20292)). Claim, close, PR-edit requests and the review requests that post to the forge are refused on a forge-only hive.
 - There is no GitLab or Gitea webhook receiver, dashboard login provider or egress-proxy rule table.
 
 The complete list is in [What full support would require](../forge-app-setup.md#what-full-support-would-require). For Forgejo specifically, what works on v5 and what is in progress is on [Forgejo](forgejo.md).

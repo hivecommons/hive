@@ -261,7 +261,8 @@
 
     function prCIFailing(pr) {
       const checks = (pr && pr.failing_checks) || [];
-      return pr && String(pr.ci_status || '').toLowerCase() === 'failing' && Array.isArray(checks) && checks.length > 0;
+      const status = String((pr && pr.ci_status) || '').toLowerCase();
+      return !!pr && (status === 'failure' || status === 'failing') && Array.isArray(checks) && checks.length > 0;
     }
 
     function prGitHubReview(pr) {

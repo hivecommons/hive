@@ -55,6 +55,10 @@ type Scheduler struct {
 	auditFunc                 AuditFunc
 	advisoryFunc              AdvisoryFunc
 	classifierUnavailableFunc func(error)
+	// classifierBlockedKickFunc is told the agent whose kick fail-closed
+	// withheld while the classifier was failing, so the dashboard alert can
+	// name it (#20523).
+	classifierBlockedKickFunc func(agent string)
 	classifier                ioscan.Classifier
 	classifierThresholds      ioscan.Thresholds
 	classifierBudget          int
@@ -92,6 +96,10 @@ type Scheduler struct {
 	firstScanDeferred  map[string]bool
 	ioscanWarned       sync.Map
 	lastClassifierErr  atomic.Value // string: latest fail-closed classifier error
+
+	// supervisorLastKicks is keyed by cadence target and guarded by mu.
+	supervisorLastKicks map[string]supervisorKick
+
 	// sourceMemory flags untrusted authors and threads whose text tripped a
 	// High/Critical injection block (#19440); built lazily from cfg.
 	sourceMemory     *ioscan.SourceMemory

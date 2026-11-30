@@ -469,6 +469,71 @@
       window.scrollTo(0, anchor.scrollY);
     }
 
+    // Keep the current pack's declared requirements visible, including after a
+    // reload or a settings change made by another operator.
+    let acmmChecklistLevel = 0;
+    let acmmChecklistSequence = 0;
+    let acmmChecklistDenied = false;
+    async function refreshACMMChecklist(level) {
+      const el = document.getElementById('acmm-preflight-checklist');
+      const overview = document.getElementById('overview-section');
+      if (!el || !overview || !overview.getClientRects().length || document.hidden ||
+          window._hiveRole !== 'owner' || acmmChecklistDenied ||
+          !Number.isInteger(level) || level < 1 || level > 6) return;
+      const sequence = ++acmmChecklistSequence;
+      try {
+        const response = await fetch(`/api/packs/${level}/preflight`);
+        if (sequence !== acmmChecklistSequence || level !== acmmChecklistLevel) return;
+        if (response.status === 403) {
+          acmmChecklistDenied = true;
+          dashboardClearInterval('acmm-checklist');
+          el.hidden = true;
+          el.innerHTML = '';
+          return;
+        }
+        if (!response.ok) return;
+        const data = await response.json();
+        if (sequence !== acmmChecklistSequence || level !== acmmChecklistLevel) return;
+        const items = Array.isArray(data.unmet) ? data.unmet : [];
+        if (data.ready !== true && items.length) {
+          el.innerHTML = `<div class="overview-card" style="margin-bottom:var(--sp-4);padding:var(--sp-4)"><strong>ACMM L${level} setup checklist</strong><ul>${items.map(item => {
+            const anchor = typeof item.anchor === 'string' && (item.anchor.startsWith('#config/governor/') || item.anchor.startsWith('#settings/')) ? item.anchor : '';
+            const link = anchor ? `<a href="${esc(anchor)}">${esc(item.settings || 'Open Settings')}</a>` : esc(item.settings || '');
+            return `<li>${esc(item.reason || '')} ${link}</li>`;
+          }).join('')}</ul></div>`;
+          el.hidden = false;
+        } else if (data.ready === true) {
+          el.hidden = true;
+          el.innerHTML = '';
+        }
+      } catch (_) {
+        // Retain the last known checklist on a transient network failure.
+      }
+    }
+
+    function updateACMMChecklist(level) {
+      const changed = level !== acmmChecklistLevel;
+      if (changed || window._hiveRole !== 'owner') {
+        acmmChecklistLevel = level;
+        ++acmmChecklistSequence;
+        const el = document.getElementById('acmm-preflight-checklist');
+        if (el) { el.hidden = true; el.innerHTML = ''; }
+      }
+      if (window._hiveRole !== 'owner' || acmmChecklistDenied ||
+          !Number.isInteger(level) || level < 1 || level > 6) {
+        dashboardClearInterval('acmm-checklist');
+        return;
+      }
+      if (changed || !DASHBOARD_INTERVALS['acmm-checklist']) refreshACMMChecklist(level);
+      if (!DASHBOARD_INTERVALS['acmm-checklist']) {
+        dashboardSetInterval('acmm-checklist', () => refreshACMMChecklist(acmmChecklistLevel), 5000);
+      }
+    }
+    (window._hiveRoleListeners = window._hiveRoleListeners || []).push(() => {
+      acmmChecklistDenied = false;
+      updateACMMChecklist(acmmChecklistLevel);
+    });
+
     function render(data) {
       if (!data || data.error || data.status === 'initializing') return;
       // ── Stale-snapshot guard (#4348) ──────────────────────────────────
@@ -526,6 +591,7 @@
           window._lastStatus.acmmPackAgents = window._acmmOverride.packAgents;
         }
       }
+      updateACMMChecklist(Number(window._lastStatus.acmmLevel) || 0);
       window._lastBudget = data.budget || {};
       // Keep the fleet-breaker toggle in sync with server truth on every status
       // refresh (another operator may have engaged it, or a restart restored it).

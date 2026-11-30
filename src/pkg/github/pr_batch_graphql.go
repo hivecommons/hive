@@ -24,7 +24,7 @@ query($owner: String!, $name: String!, $first: Int!, $cursor: String) {
         mergeable
         mergeStateStatus
         reviewDecision
-        latestOpinionatedReviews(first:50){nodes{state submittedAt authorAssociation author{__typename login}}}
+        latestOpinionatedReviews(first:50){nodes{state submittedAt authorAssociation author{__typename login} commit{oid}}}
         comments(first:1){totalCount}
         reviewThreads(first:1){totalCount}
         labels(first: 30) { nodes { name } }

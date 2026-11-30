@@ -1590,3 +1590,31 @@ func TestProxyUpstreamDegradedReportsOnlyWhenSustained(t *testing.T) {
 		}
 	})
 }
+
+// A log-fed data_disk_pressure key has no explicit clearer, so it must
+// idle-clear (and report recovery) once ENOSPC/EDQUOT writes stop. The statfs
+// probe's key is cleared explicitly by crux/agent and must not idle-clear
+// while the agent sits paused without re-probing.
+func TestDataDiskPressureLogFedKeyIdleClears(t *testing.T) {
+	now, advance := fakeClock(time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC))
+	tr := NewRuntimeTracker(now)
+	logFed := LogFedKeyPrefix + "disk quota exceeded"
+	tr.Observe(ClassDataDiskPressure, logFed, "failed to save bead", "")
+	tr.Observe(ClassDataDiskPressure, "data", "data disk pressure: full", "")
+	if ev := tr.Evidence(); len(ev) != 2 {
+		t.Fatalf("evidence = %+v, want both keys", ev)
+	}
+	advance(diskPressureIdleClear - time.Minute)
+	if ev := tr.Evidence(); len(ev) != 2 {
+		t.Fatalf("cleared before IdleClear: %+v", ev)
+	}
+	advance(time.Minute)
+	ev := tr.Evidence()
+	if len(ev) != 1 || ev[0].Agent != "data" {
+		t.Fatalf("evidence after idle = %+v, want only the probe key", ev)
+	}
+	cleared := tr.TakeCleared()
+	if len(cleared) != 1 || cleared[0].Key != logFed {
+		t.Fatalf("TakeCleared = %+v, want the log-fed key", cleared)
+	}
+}

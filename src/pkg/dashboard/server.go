@@ -3357,6 +3357,7 @@ func (s *Server) UpdateStatusIfFresh(status *StatusPayload, buildEpoch uint64) b
 	s.statusMu.RUnlock()
 	status.DeepHealth = s.healthSummaryFor(status, readyForDeep)
 
+	s.reconcileKnowledgeGitSyncAlerts()
 	s.systemAlertsMu.RLock()
 	if len(s.systemAlerts) > 0 {
 		status.SystemAlerts = make([]SystemAlert, len(s.systemAlerts))
@@ -4579,7 +4580,7 @@ func statusJSONResponse(w http.ResponseWriter, r *http.Request, data any) {
 	}
 	if !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
 		if _, err := w.Write(body); err != nil {
-			slog.Warn("status json write failed", "error", err)
+			logEncodeFailure("status json write failed", err)
 		}
 		return
 	}
@@ -4587,11 +4588,11 @@ func statusJSONResponse(w http.ResponseWriter, r *http.Request, data any) {
 	gz := gzip.NewWriter(w)
 	defer func() {
 		if err := gz.Close(); err != nil {
-			slog.Warn("status gzip close failed", "error", err)
+			logEncodeFailure("status gzip close failed", err)
 		}
 	}()
 	if _, err := gz.Write(body); err != nil {
-		slog.Warn("status json gzip write failed", "error", err)
+		logEncodeFailure("status json gzip write failed", err)
 	}
 }
 

@@ -446,6 +446,13 @@ For a deliberate one-off recovery, include `release_level_holds: true` on this
 PUT; Hive removes only its own level-applied `hold` labels whose latest hold
 event was by the App and comments on each PR with the operator and target level.
 
+**Before the change:** `GET /api/packs/{N}/preflight` lists the settings the
+target level needs that the hive does not have yet. Each pack declares them
+under `requires:` in its file in `src/pkg/config/packs/`. L5 and L6 need the
+input classifier (a model endpoint or a tool-less `ioscan.classifier.backend`,
+because the classifier fails closed there) and a Trajectory Review reviewer
+endpoint and model.
+
 What happens when the level changes (`handlePackSetLevel` → `ApplyPack`):
 
 1. The new level is written to `acmm_level` in `hive.yaml` and persisted.

@@ -27,6 +27,8 @@ type Detail struct {
 	PRNumber     int        `json:"pr_number,omitempty"`
 	Branch       string     `json:"branch,omitempty"`
 	SHA          string     `json:"sha,omitempty"`
+	// Beads is the bead activity behind a recorded_beads kick.
+	Beads *BeadActivity `json:"beads,omitempty"`
 	// RefusalCode is the kick-refusals docs reason code of a refused kick.
 	RefusalCode string `json:"refusal_code,omitempty"`
 	// Quote is the agent's own stand-down line, or the quoted text behind a
@@ -50,6 +52,11 @@ func Summary(r Record, o Outcome) string {
 		return "pushed a commit"
 	case KindCommented:
 		return "commented"
+	case KindRecordedBeads:
+		if r.Beads == nil {
+			return "recorded beads"
+		}
+		return fmt.Sprintf("recorded beads: closed %d, created %d", r.Beads.Closed, r.Beads.Created)
 	case KindStoodDown:
 		return "stood down"
 	case KindRefused:
@@ -82,6 +89,9 @@ func DetailOf(r Record, now time.Time, latest bool) Detail {
 		d.PRURL, d.PRNumber = r.PRURL, r.PRNumber
 	case KindPushedCommit:
 		d.Branch, d.SHA = r.PushBranch, r.PushSHA
+	case KindRecordedBeads:
+		b := *r.Beads
+		d.Beads = &b
 	case KindStoodDown, KindRefused:
 		// Only these two quote text, re-capped on the way out.
 		d.Quote = Quote(o.Quote)
@@ -119,6 +129,10 @@ func (s *Store) LatestOf(agent string) (View, bool) {
 	}
 	return ViewOf(rs[0], s.clock(), true), true
 }
+
+// Now is the store's clock (time.Now unless SetClock replaced it), so callers
+// that derive views from Records judge running kicks by the same time.
+func (s *Store) Now() time.Time { return s.clock() }
 
 func (s *Store) clock() time.Time {
 	if s == nil {

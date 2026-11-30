@@ -232,6 +232,36 @@ func TestUnauthorizedLoginRejectedStaysInLogsWithoutFleetReport(t *testing.T) {
 	}
 }
 
+// A hive with no per-agent UID attribution (no uid-map.json, or one shared
+// UID) blocks every agent write the same way until the operator changes the
+// deployment; that is not a fleet defect (hivecommons/hive#20496). A
+// per-request attribution miss stays reportable.
+func TestUnidentifiedWriterDeploymentShapeStaysInLogsWithoutFleetReport(t *testing.T) {
+	logger, seen, out := newFeed(t)
+	const msg = unidentifiedWriterMessagePrefix + ": defaulting to ADVISORY and blocking a write"
+	for range 6 {
+		logger.Warn(msg, "method", "POST", "path", "/repos/o/r/commits/b7009e81", "reason", "no_uid_map", "peer_uid", -1)
+		logger.Warn(msg, "method", "POST", "path", "/repos/o/r/issues", "reason", "shared_uid_mode", "peer_uid", -1)
+	}
+	if len(*seen) != 0 {
+		t.Fatalf("deployment-shape unidentified writes produced observations: %+v", *seen)
+	}
+	if n := strings.Count(out.String(), "agent could not be identified"); n != 12 {
+		t.Fatalf("local logs lost the warnings: got %d, want 12: %s", n, out.String())
+	}
+	for _, reason := range []string{"no_peer_port", "port_not_in_socket_table", "uid_not_in_map"} {
+		logger.Warn(msg, "method", "POST", "path", "/repos/o/r/issues", "reason", reason, "peer_uid", 1001)
+	}
+	if len(*seen) != 3 {
+		t.Fatalf("per-request attribution misses must remain reportable: %+v", *seen)
+	}
+	for _, o := range *seen {
+		if o.class != fleetreport.ClassProxyWriterUnidentified {
+			t.Fatalf("class = %q, want %q", o.class, fleetreport.ClassProxyWriterUnidentified)
+		}
+	}
+}
+
 func TestCanceledStageDigestStaysLocal(t *testing.T) {
 	logger, seen, out := newFeed(t)
 	const msg = "stage labels: check digest failed"
@@ -766,6 +796,38 @@ func TestPostRestartKickHoldLogsWithoutFleetReport(t *testing.T) {
 	logger.Warn("failed to send kick", "agent", "reviewer-2", "error", "tmux send-keys exit 1")
 	if len(*seen) != 1 || (*seen)[0].class != fleetreport.ClassAgentLifecycleRepeated {
 		t.Fatalf("other kick failures must remain reportable: %+v", *seen)
+	}
+}
+
+// A write that fails on a full or over-quota disk is logged by whichever call
+// site hit it. One episode must land under data_disk_pressure with one key,
+// not as an unclassified issue per call site (hivecommons/hive#20339).
+func TestDiskPressureErrorsReportAsDataDiskPressure(t *testing.T) {
+	logger, seen, out := newFeed(t)
+	logger.Warn("failed to mark bead synthesis skipped", "bead_id", "8b635c6a-b95", "agent", "scanner",
+		"error", "closing tmp beads: close /data/beads/scanner/beads.json.2300697510.tmp: disk quota exceeded")
+	logger.Warn("failed to save bead", "agent", "quality",
+		"error", errors.New("write /data/beads/quality/beads.json.1.tmp: Disk Quota Exceeded"))
+	logger.With("error", "open /data/x: no space left on device").Error("failed to persist state")
+	if n := strings.Count(out.String(), "\n"); n != 3 {
+		t.Fatalf("wrapped handler saw %d records, want 3: %s", n, out.String())
+	}
+	if len(*seen) != 3 {
+		t.Fatalf("observed = %+v, want three", *seen)
+	}
+	want := []string{"log-fed: disk quota exceeded", "log-fed: disk quota exceeded", "log-fed: no space left on device"}
+	for i, got := range *seen {
+		if got.class != fleetreport.ClassDataDiskPressure || got.key != want[i] {
+			t.Fatalf("observed[%d] = %+v, want class %q key %q", i, got, fleetreport.ClassDataDiskPressure, want[i])
+		}
+	}
+	if !strings.Contains((*seen)[0].diagnostics, "disk quota exceeded") {
+		t.Fatalf("diagnostics lost the error: %q", (*seen)[0].diagnostics)
+	}
+	// Other write failures at the same call site stay unclassified.
+	logger.Warn("failed to mark bead synthesis skipped", "error", "permission denied")
+	if len(*seen) != 4 || (*seen)[3].class != fleetreport.ClassUnclassifiedRepeated {
+		t.Fatalf("non-disk errors must stay unclassified: %+v", *seen)
 	}
 }
 
@@ -1488,6 +1550,27 @@ func TestAppTokenRefreshTimeoutStaysInLog(t *testing.T) {
 	logger.Warn(msg, "installation_id", 148549259, "error", "creating installation token: POST https://api.github.com/app/installations/148549259/access_tokens: 401 A JSON web token could not be decoded []")
 	if len(*seen) != 1 {
 		t.Fatalf("non-timeout refresh failure must stay reportable, observed %+v", *seen)
+	}
+}
+
+// #20552: a trajectory review whose LLM endpoint times out fails open and is
+// retried on the next pass; it is not a hive defect.
+func TestTrajectoryReviewTimeoutStaysInLog(t *testing.T) {
+	const msg = "trajectory review error"
+	logger, seen, out := newFeed(t)
+	for range 10 {
+		logger.Warn(msg, "agent", "ci-maintainer",
+			"err", `review request failed: Post "https://llm.example/v1/chat/completions": context deadline exceeded`)
+	}
+	if len(*seen) != 0 {
+		t.Fatalf("trajectory review timeout was observed for fleet reporting: %+v", *seen)
+	}
+	if n := strings.Count(out.String(), "\n"); n != 10 {
+		t.Fatalf("wrapped handler saw %d records, want 10", n)
+	}
+	logger.Warn(msg, "agent", "ci-maintainer", "err", "review request failed: status 401: invalid api key")
+	if len(*seen) != 1 {
+		t.Fatalf("non-timeout trajectory review failure must stay reportable, observed %+v", *seen)
 	}
 }
 

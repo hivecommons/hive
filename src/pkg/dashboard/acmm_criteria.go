@@ -19,6 +19,11 @@ type ACMMCriterion struct {
 	// kustomization/tests/ for "tests/"), skipping vendored trees and
 	// capped in depth. File patterns and workflow globs stay root-only.
 	AnyDepth bool
+	// Unscored keeps the criterion on the panel as a recommended practice
+	// but leaves it out of every level total and of CriteriaTotal (#20125).
+	// The zero value means scored, so a criterion counts unless it opts
+	// out here. Read it through Scored.
+	Unscored bool
 }
 
 // Scored reports whether the criterion counts toward its level's score.

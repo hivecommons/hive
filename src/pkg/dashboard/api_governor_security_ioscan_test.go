@@ -196,3 +196,56 @@ func TestGovernorSecurityIoscanFailModeOpenSticksAtL5AndApplies(t *testing.T) {
 		t.Fatalf("non-ioscan save: code=%d applied=%d, want 200 and 2", rec.Code, applied)
 	}
 }
+
+// ioscanClassifierFailMode writes ioscan.classifier.fail_mode only: the
+// classifier fails open while the hive-wide ioscan.fail_mode (the rule scan)
+// keeps its L5 closed default (#20526).
+func TestGovernorSecurityClassifierFailModeLeavesRuleScanAlone(t *testing.T) {
+	s, deps := apiServer(t)
+	level := 5
+	deps.Config.ACMMLevel = &level
+	applied := 0
+	deps.IoscanConfigApplied = func() { applied++ }
+
+	rec := doPut(s, "/api/config/governor/security", map[string]any{"ioscanClassifierFailMode": " Open "})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT security = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	if got := deps.Config.Ioscan.Classifier.FailMode; got != "open" {
+		t.Fatalf("stored classifier fail mode = %q, want open", got)
+	}
+	if deps.Config.Ioscan.FailMode != "" {
+		t.Fatalf("ioscan.fail_mode changed to %q, want untouched", deps.Config.Ioscan.FailMode)
+	}
+	if deps.Config.Ioscan.ClassifierFailClosedAtLevel(level) {
+		t.Fatal("classifier still fail-closed after saving classifier fail mode open")
+	}
+	if !deps.Config.Ioscan.FailClosedAtLevel(level) {
+		t.Fatal("rule scan no longer fail-closed at L5")
+	}
+	if applied != 1 {
+		t.Fatalf("IoscanConfigApplied calls = %d, want 1", applied)
+	}
+	sec := decodeJSON(t, doGet(s, "/api/config/governor"))["security"].(map[string]any)
+	if sec["ioscanClassifierFailMode"] != "open" || sec["ioscanFailMode"] != "closed" {
+		t.Fatalf("reported back classifier=%v ioscan=%v, want open/closed", sec["ioscanClassifierFailMode"], sec["ioscanFailMode"])
+	}
+
+	// An explicit closed override is replaced, and "" restores following
+	// ioscan.fail_mode.
+	deps.Config.Ioscan.Classifier.FailMode = "closed"
+	if rec := doPut(s, "/api/config/governor/security", map[string]any{"ioscanClassifierFailMode": "open"}); rec.Code != http.StatusOK || deps.Config.Ioscan.Classifier.FailMode != "open" {
+		t.Fatalf("closed override not replaced: code=%d mode=%q", rec.Code, deps.Config.Ioscan.Classifier.FailMode)
+	}
+	if rec := doPut(s, "/api/config/governor/security", map[string]any{"ioscanClassifierFailMode": ""}); rec.Code != http.StatusOK || deps.Config.Ioscan.Classifier.FailMode != "" {
+		t.Fatalf("empty did not clear override: code=%d mode=%q", rec.Code, deps.Config.Ioscan.Classifier.FailMode)
+	}
+
+	for _, bad := range []string{"panic", "fail-open", "OPENED"} {
+		deps.Config.Ioscan.Classifier.FailMode = "closed"
+		rec := doPut(s, "/api/config/governor/security", map[string]any{"ioscanClassifierFailMode": bad})
+		if rec.Code != http.StatusBadRequest || deps.Config.Ioscan.Classifier.FailMode != "closed" {
+			t.Fatalf("%q: code=%d mode=%q, want 400 and unchanged", bad, rec.Code, deps.Config.Ioscan.Classifier.FailMode)
+		}
+	}
+}

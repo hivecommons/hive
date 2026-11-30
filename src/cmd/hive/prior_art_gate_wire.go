@@ -127,7 +127,8 @@ func (b *boot) recordPriorArtRefusal(title, detail, agentName, ref string) {
 		}
 		return
 	}
-	_ = store.SetMetadata(bead.ID, "prior_art", detail)
+	_ = store.MarkHiveFiled(bead.ID)
+	_ = store.SetMetadata(bead.ID, priorArtRefusalBeadKey, detail)
 }
 
 // knowledgePriorArt asks the knowledge layers for the issue's top terms.

@@ -13,6 +13,7 @@ import (
 	"github.com/hivecommons/hive/pkg/effects"
 	hgithub "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/prstatus"
+	"github.com/hivecommons/hive/pkg/reviewgate"
 	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -1234,7 +1235,6 @@ func (s changeRequestStanding) reason(onHeadReason string) string {
 // still stops the merge; it just stops being the author's to answer.
 func (c *Engine) hasOutstandingChangesRequested(ctx context.Context, owner, repo string, number int, head string) (changeRequestStanding, error) {
 	opts := &gh.ListOptions{PerPage: 100}
-	latest := map[string]*gh.PullRequestReview{}
 	var seen []*gh.PullRequestReview
 	for {
 		reviews, resp, err := c.gh.PullRequests.ListReviews(ctx, owner, repo, number, opts)
@@ -1242,16 +1242,6 @@ func (c *Engine) hasOutstandingChangesRequested(ctx context.Context, owner, repo
 			return changeRequestStanding{}, err
 		}
 		seen = append(seen, reviews...)
-		for _, review := range reviews {
-			login := strings.ToLower(strings.TrimSpace(hgithub.SafeGetLogin(review.GetUser())))
-			if login == "" {
-				continue
-			}
-			state := strings.ToUpper(strings.TrimSpace(review.GetState()))
-			if state == "APPROVED" || state == "CHANGES_REQUESTED" || state == "DISMISSED" {
-				latest[login] = review
-			}
-		}
 		if resp.NextPage == 0 {
 			break
 		}
@@ -1259,8 +1249,8 @@ func (c *Engine) hasOutstandingChangesRequested(ctx context.Context, owner, repo
 	}
 	c.noteStageReviews(owner, repo, number, seen)
 	var out changeRequestStanding
-	for _, review := range latest {
-		if !strings.EqualFold(strings.TrimSpace(review.GetState()), "CHANGES_REQUESTED") {
+	for _, review := range standingGitHubReviews(seen) {
+		if reviewgate.NormalizeState(review.GetState(), false) != reviewgate.StateChangesRequested {
 			continue
 		}
 		if c.changeRequestBindsHead(ctx, owner, repo, number, head, review) {

@@ -650,6 +650,8 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	s.registerKickOutcomeRoutes()
 	// The merged ledger over a window (merged_prs_api.go).
 	s.registerMergedPRsRoute()
+	// What a pack level needs before applying it (#20520, api_packs.go).
+	s.mux.HandleFunc("GET /api/packs/{level}/preflight", s.handlePackPreflight)
 }
 
 var (
