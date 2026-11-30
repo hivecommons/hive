@@ -141,6 +141,25 @@ module.exports = {
       searchHash: location.hash, foundHit: !!hit };
   },
 
+  async staleSettingLink(h) {
+    const state = openSettings(h);
+    const location = { hash: '#settings/governor.trajectory.removed', pathname: '/', search: '' };
+    h.define('location', location);
+    h.define('history', { replaceState(_state, _title, url) { location.hash = url; } });
+    h.define('hiveURLWithHash', hash => hash);
+    h.define('loadConfigData', () => {
+      h.resolveName('_configState').data = state.data;
+      return Promise.resolve(true);
+    });
+    h.call('handleSettingHash');
+    await h.flush();
+    return {
+      query: h.document.getElementById('settings-search-input').value,
+      count: h.document.getElementById('settings-search-count').textContent,
+      message: h.document.getElementById('config-body').textContent,
+    };
+  },
+
   // A result row inside a closed <details> is expanded before it is revealed.
   async revealExpandsDetails(h) {
     openSettings(h);

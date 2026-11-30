@@ -44,8 +44,9 @@
             // first tab renders, so the form shows it.
             if (type === 'agent' && typeof applyChatConfigProposal === 'function') applyChatConfigProposal();
             switchConfigTab(initialTab);
-            if (type === 'governor' && _configState.initialSetting) settingsSearchOpenKey(_configState.initialSetting);
-            else if (type === 'governor' && _configState.initialSearch) settingsSearchPrefill(_configState.initialSearch);
+            if (type === 'governor' && _configState.initialSetting) {
+              if (!settingsSearchOpenKey(_configState.initialSetting)) settingsSearchPrefill(_configState.initialSetting);
+            } else if (type === 'governor' && _configState.initialSearch) settingsSearchPrefill(_configState.initialSearch);
           } catch (err) {
             document.getElementById('config-body').innerHTML =
               '<div style="text-align:center;padding:40px;color:var(--red)">Failed to render tab: ' + err.message + '</div>';

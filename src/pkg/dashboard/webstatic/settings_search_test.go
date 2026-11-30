@@ -147,6 +147,19 @@ func TestSettingsSearchEndpointDeepLink(t *testing.T) {
 	}
 }
 
+func TestSettingsSearchStaleDeepLinkShowsSearch(t *testing.T) {
+	var got struct {
+		Query   string `json:"query"`
+		Count   string `json:"count"`
+		Message string `json:"message"`
+	}
+	settingsSearchScenario(t, "staleSettingLink", &got)
+	if got.Query != "governor.trajectory.removed" || got.Count != "0 settings match" ||
+		!strings.Contains(got.Message, "No settings match") {
+		t.Errorf("stale deep link: %+v", got)
+	}
+}
+
 // A target inside a collapsed <details> is expanded before being revealed.
 func TestSettingsSearchRevealExpandsDetails(t *testing.T) {
 	var got struct {
