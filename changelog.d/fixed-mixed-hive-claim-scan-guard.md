@@ -1,1 +1,0 @@
-- On a mixed hive, the duplicate-PR guard no longer lists a forge repo's pull requests on GitHub or writes claim, in-progress, stage or blocked labels for a forge issue onto a same-named GitHub repo.
