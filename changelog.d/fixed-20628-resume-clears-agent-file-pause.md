@@ -1,0 +1,1 @@
+- Resuming an agent now also clears `paused: true` in its per-agent file under `/data/agent-configs`. Before, an agent that was edited while paused kept that flag in its file, and the next restart or upgrade paused it again with no reason shown.

@@ -8291,7 +8291,23 @@ func (c *Config) SetAgentPausedAndSave(name string, paused bool) (bool, error) {
 	saveMu.Lock()
 	defer saveMu.Unlock()
 	ac, ok := c.Agents[name]
-	if !ok || ac.Paused == paused {
+	if !ok {
+		return false, nil
+	}
+	if !paused {
+		// A resume must also reach the per-agent file, which outranks every
+		// other layer for `paused: true`; otherwise the next load re-pauses
+		// the agent with no trigger or reason (#20628). Cleared even when the
+		// in-memory entry is already unpaused, since a reload can apply the
+		// file's pause at boot after a save reset the entry.
+		if cleared, err := ClearAgentFilePause(c.Data.AgentsDir, name); err != nil {
+			slog.Default().Warn("resume: could not clear paused in the per-agent file; the agent will be paused again on the next config load",
+				"agent", name, "error", err)
+		} else if cleared {
+			slog.Default().Info("resume: cleared paused in the per-agent file", "agent", name)
+		}
+	}
+	if ac.Paused == paused {
 		return false, nil
 	}
 	ac.Paused = paused

@@ -405,6 +405,74 @@ func RemoveAgentFile(dir, name string) error {
 	return nil
 }
 
+// ClearAgentFilePause rewrites `paused: true` to `paused: false` in
+// dir/<name>.yaml and leaves every other key as written. The loader carries a
+// per-agent file's `paused: true` over every other layer (#18804), and many
+// dashboard saves write the whole agent entry to that file, so an agent edited
+// while paused kept `paused: true` there after the operator resumed it. The
+// resume reached hive.yaml and the dashboard overlay only, and the next load
+// paused the agent again with no trigger, reason or log line (#20628). Returns
+// whether the file changed; a missing file or an unpaused one is a no-op.
+func ClearAgentFilePause(dir, name string) (bool, error) {
+	if dir == "" {
+		return false, nil
+	}
+	if strings.Contains(name, "..") || strings.Contains(name, "/") || strings.Contains(name, "\\") {
+		return false, fmt.Errorf("invalid agent name %q", name)
+	}
+	path := filepath.Join(dir, name+".yaml")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("reading agent file %s: %w", path, err)
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return false, fmt.Errorf("parsing agent file %s: %w", path, err)
+	}
+	if doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return false, nil
+	}
+	root := doc.Content[0]
+	changed := false
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		k, v := root.Content[i], root.Content[i+1]
+		if k.Value != "paused" || v.Kind != yaml.ScalarNode {
+			continue
+		}
+		var on bool
+		if err := v.Decode(&on); err != nil || !on {
+			continue
+		}
+		v.Value = "false"
+		v.Tag = "!!bool"
+		v.Style = 0
+		changed = true
+	}
+	if !changed {
+		return false, nil
+	}
+	var buf strings.Builder
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+	if err := enc.Encode(&doc); err != nil {
+		return false, fmt.Errorf("marshaling agent file %s: %w", path, err)
+	}
+	if err := enc.Close(); err != nil {
+		return false, fmt.Errorf("marshaling agent file %s: %w", path, err)
+	}
+	tmpPath := path + ".tmp"
+	if err := os.WriteFile(tmpPath, []byte(buf.String()), 0o644); err != nil {
+		return false, fmt.Errorf("writing agent file %s: %w", tmpPath, err)
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		return false, fmt.Errorf("renaming agent file %s: %w", path, err)
+	}
+	return true, nil
+}
+
 // ApplyAgentDefaults runs the same defaulting logic as applyDefaults for a
 // single agent entry. Call this after adding an agent at runtime.
 func (c *Config) ApplyAgentDefaults(name string) {
