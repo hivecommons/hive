@@ -1049,6 +1049,10 @@ func (c *Engine) adoptContributorPR(ctx context.Context, store *stagelabels.Stor
 		c.info("stage labels: delegated supersede of a trusted-bot PR on the self-authored lane", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "head", obs.HeadSHA)
 	}
 	due, reason := adoptionDue(rec, obs.HeadSHA, policy, now, presence, hasPresence)
+	// authorReviewsSkipped: the author-reply check skipped the PR's reviews
+	// this pass (read recently); they are read once more right before an
+	// automatic adoption, which cannot be undone.
+	authorReviewsSkipped := false
 	if forced {
 		// An operator's "Adopt now" (hivecommons/hive#15038): adopt at
 		// once by supersession, whatever the author's presence, the grace
@@ -1149,12 +1153,16 @@ func (c *Engine) adoptContributorPR(ctx context.Context, store *stagelabels.Stor
 			c.info("stage labels: adoption due but the author's repository permission is unreadable; deferred", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "policy", policy.maintainerPolicy())
 		}
 		return 0, nil
-	} else if !requested && c.adoptionAwaitsAuthorReply(ctx, store, key, obs, rec, reason, now) {
+	} else if !requested {
 		// The author answered the review in writing after the nudge
 		// instead of pushing: the stage pass parks the PR at 085 for a
 		// maintainer. Read after the holds above, so only an adoption
-		// nothing else holds costs the reply reads, once per head.
-		return 0, nil
+		// nothing else holds costs the reply reads.
+		hold, skipped := c.adoptionAwaitsAuthorReply(ctx, store, key, obs, rec, reason, now)
+		if hold {
+			return 0, nil
+		}
+		authorReviewsSkipped = skipped
 	}
 	store.ClearAdoptionBlocked(key)
 	files, fence, err := c.adoptionDiffFiles(ctx, obs)
@@ -1199,6 +1207,9 @@ func (c *Engine) adoptContributorPR(ctx context.Context, store *stagelabels.Stor
 		// this head from being re-checked every sweep; a new head re-arms.
 		store.MarkForkRehomeRefused(key, obs.HeadSHA)
 		c.info("stage labels: not adopting a fork PR the hive cannot finish on the fork's own branch; it stays with its author", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "head_repo", obs.HeadRepo, "head", obs.HeadSHA, "reason", reason, "in_place_allowed", policy.AdoptInPlace, "can_push", canPushInPlace, "dco_rehome", dcoRehome)
+		return 0, nil
+	}
+	if authorReviewsSkipped && c.authorReviewBeforeAdoption(ctx, store, key, obs, rec, reason, now) {
 		return 0, nil
 	}
 	// Record the attempt first: whatever happens below, this head is tried once.

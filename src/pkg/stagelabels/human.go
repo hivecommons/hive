@@ -108,6 +108,11 @@ const (
 type Evidence struct {
 	// Head is the current head SHA (rendered short in comments).
 	Head string
+	// ApprovedAsIsBy is the trusted merger whose approval answered the
+	// review's changes request on Head after the author's written reply
+	// (an author-replied park): Verdict reads approved, and the summary
+	// says the review asked for changes and who approved it as is.
+	ApprovedAsIsBy string
 	// HeadFresh is true when nothing has reported on the head yet: it was
 	// just pushed, or its runs wait for approval. Without a verdict for the
 	// head the hive withholds an opinion (050); with one it is the
@@ -973,19 +978,22 @@ func ShortSHA(sha string) string {
 
 func summarize(e Evidence) string {
 	var parts []string
-	switch e.Verdict {
-	case VerdictApproved:
+	asIs := strings.TrimPrefix(strings.TrimSpace(e.ApprovedAsIsBy), "@")
+	switch {
+	case e.Verdict == VerdictApproved && asIs != "":
+		parts = append(parts, "the review asked for changes @"+ShortSHA(e.Head)+"; approved as is by @"+asIs+" after the author's reply")
+	case e.Verdict == VerdictApproved:
 		parts = append(parts, "verdict approved @"+ShortSHA(e.Head))
-	case VerdictChangesRequested:
+	case e.Verdict == VerdictChangesRequested:
 		parts = append(parts, "verdict changes_requested @"+ShortSHA(e.Head))
-	case VerdictUnavailable:
+	case e.Verdict == VerdictUnavailable:
 		parts = append(parts, "no reviewer configured")
-	case VerdictRequiresHuman:
+	case e.Verdict == VerdictRequiresHuman:
 		parts = append(parts, "verdict requires_human @"+ShortSHA(e.Head))
 	default:
 		parts = append(parts, "verdict pending @"+ShortSHA(e.Head))
 	}
-	if approver := strings.TrimSpace(e.HumanApprover); approver != "" {
+	if approver := strings.TrimSpace(e.HumanApprover); approver != "" && !strings.EqualFold(strings.TrimPrefix(approver, "@"), asIs) {
 		parts = append(parts, "approved by @"+approver)
 	}
 	if requester := strings.TrimPrefix(strings.TrimSpace(e.HumanChangeRequester), "@"); requester != "" {
@@ -1365,7 +1373,7 @@ func AuthorRepliedRoute(head, author, changesBy string) Route {
 		who = "The PR's author (`" + author + "`)"
 	}
 	reasons := []string{who + " replied on the PR after the hive sent it back for the review's requested changes, without pushing a new commit (`" + ShortSHA(head) + "`), so the hive did not take it over; a maintainer decides"}
-	merge := "**Merge it as is**: approve this head (Approve on the dashboard, or a `/hive decision approve` reply) when the author's reply settles the review."
+	merge := "**Merge it as is**: approve this head (Approve on the dashboard, a `/hive decision approve` reply, or a GitHub **Approve** review) when the author's reply settles the review. For this head the approval answers the review's requested changes, and the hive merges it once CI and the other merge gates pass."
 	if changesBy = strings.TrimSpace(changesBy); changesBy != "" {
 		merge = "**Merge it as is**: not on offer while `" + changesBy + "`'s change request stands on this head; an approval does not clear it. They re-review, or a maintainer dismisses the review first."
 	}
@@ -1376,7 +1384,7 @@ func AuthorRepliedRoute(head, author, changesBy string) Route {
 		ActionsHeading: "Your options:",
 		Actions: []string{
 			merge,
-			"**Give direction**: record what should change. If the author's hive is still offline, the hive takes the PR over on its next pass.",
+			"**Give direction**: leave a GitHub **changes requested** review on this head saying what should change. If the author's hive is still offline, the hive takes the PR over on its next pass.",
 			"**Adopt now**: let the hive take the PR over now, from the dashboard.",
 		},
 	}

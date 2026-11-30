@@ -465,6 +465,23 @@ type Record struct {
 	AuthorRepliedHead      string    `json:"author_replied_head,omitempty"`
 	AuthorRepliedAt        time.Time `json:"author_replied_at,omitzero"`
 	AuthorRepliedChangesBy string    `json:"author_replied_changes_by,omitempty"`
+	// AuthorRepliedApprovedBy / AuthorRepliedApprovedAt record a trusted
+	// merger's GitHub approval of the held head submitted after the hold:
+	// the review's changes request is answered for this head, read once
+	// and kept here so every pass sees it, whichever lane noted the
+	// verdict.
+	AuthorRepliedApprovedBy string    `json:"author_replied_approved_by,omitempty"`
+	AuthorRepliedApprovedAt time.Time `json:"author_replied_approved_at,omitzero"`
+	// AuthorReplyCheckedHead / AuthorReplyCheckedAt / AuthorReplyReviewsAt
+	// record that the author-reply check read the head's replies and found
+	// none after the nudge, and when: the PR's comments and review-thread
+	// comments (re-read later only from then on) and its reviews (which
+	// cannot be listed "since", so re-read in full only after a while). A
+	// due adoption that keeps deferring further down does not re-read every
+	// list in full each sweep; a new head no longer matches.
+	AuthorReplyCheckedHead string    `json:"author_reply_checked_head,omitempty"`
+	AuthorReplyCheckedAt   time.Time `json:"author_reply_checked_at,omitzero"`
+	AuthorReplyReviewsAt   time.Time `json:"author_reply_reviews_at,omitzero"`
 	// AuthorUpdateOwedHead / AuthorUpdateOwedAt record the head of an
 	// agent author's fork PR that was sent back at 072 for a branch update
 	// the App could not push (fork-workflow-update), and when that stage was
@@ -2089,6 +2106,99 @@ func (s *Store) MarkAuthorReplied(key, head, changesBy string, now time.Time) {
 		return
 	}
 	r.AuthorRepliedHead, r.AuthorRepliedAt, r.AuthorRepliedChangesBy = head, now, changesBy
+	r.AuthorRepliedApprovedBy, r.AuthorRepliedApprovedAt = "", time.Time{}
+	s.items[key] = r
+	s.dirty = true
+}
+
+// MarkAuthorRepliedApproved records by's GitHub approval of the held head,
+// submitted at at; a head that is not the held one is left alone.
+func (s *Store) MarkAuthorRepliedApproved(key, head, by string, at time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.items[key]
+	if !ok || head == "" || by == "" || r.AuthorRepliedHead != head || (r.AuthorRepliedApprovedBy == by && r.AuthorRepliedApprovedAt.Equal(at)) {
+		return
+	}
+	r.AuthorRepliedApprovedBy, r.AuthorRepliedApprovedAt = by, at
+	s.items[key] = r
+	s.dirty = true
+}
+
+// ClearAuthorRepliedApproved forgets the GitHub approval recorded on head's
+// hold (it was dismissed or is no longer its author's latest review); the
+// hold itself stays.
+func (s *Store) ClearAuthorRepliedApproved(key, head string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.items[key]
+	if !ok || head == "" || r.AuthorRepliedHead != head || r.AuthorRepliedApprovedBy == "" {
+		return
+	}
+	r.AuthorRepliedApprovedBy, r.AuthorRepliedApprovedAt = "", time.Time{}
+	s.items[key] = r
+	s.dirty = true
+}
+
+// ClearAuthorReplied ends the author-replied hold recorded on head (the PR
+// moved to a head that does not carry it); a hold on another head stays.
+func (s *Store) ClearAuthorReplied(key, head string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.items[key]
+	if !ok || head == "" || r.AuthorRepliedHead != head {
+		return
+	}
+	r.AuthorRepliedHead, r.AuthorRepliedAt, r.AuthorRepliedChangesBy = "", time.Time{}, ""
+	r.AuthorRepliedApprovedBy, r.AuthorRepliedApprovedAt = "", time.Time{}
+	s.items[key] = r
+	s.dirty = true
+}
+
+// CarryAuthorReplied moves the author-replied hold (with its time, the
+// person whose change request stood and any approval) from head from to
+// head to: the caller has checked that to is nothing but the hive's own
+// merge of the base branch into from, so the PR's change is the one the
+// author replied about and the maintainer answered.
+func (s *Store) CarryAuthorReplied(key, from, to string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.items[key]
+	if !ok || from == "" || to == "" || from == to || r.AuthorRepliedHead != from {
+		return
+	}
+	r.AuthorRepliedHead = to
+	s.items[key] = r
+	s.dirty = true
+}
+
+// AuthorReplyChecked reports when the author-reply check last read head's
+// comments and review-thread comments, and its reviews, finding no reply;
+// ok is false when head was never read that way.
+func (r Record) AuthorReplyChecked(head string) (commentsAt, reviewsAt time.Time, ok bool) {
+	if head == "" || r.AuthorReplyCheckedHead != head || r.AuthorReplyCheckedAt.IsZero() {
+		return time.Time{}, time.Time{}, false
+	}
+	return r.AuthorReplyCheckedAt, r.AuthorReplyReviewsAt, true
+}
+
+// MarkAuthorReplyChecked records a read of head's replies at now that found
+// none; reviews says the reviews were read too (otherwise their read time
+// is kept). A new head starts a fresh record.
+func (s *Store) MarkAuthorReplyChecked(key, head string, now time.Time, reviews bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.items[key]
+	if !ok || head == "" {
+		return
+	}
+	if r.AuthorReplyCheckedHead != head {
+		r.AuthorReplyCheckedHead, r.AuthorReplyReviewsAt = head, time.Time{}
+	}
+	r.AuthorReplyCheckedAt = now
+	if reviews {
+		r.AuthorReplyReviewsAt = now
+	}
 	s.items[key] = r
 	s.dirty = true
 }
@@ -2205,6 +2315,7 @@ func (s *Store) MarkAdoptedInPlace(key, head, reason string, now time.Time) {
 	r.AdoptMode, r.AdoptReason = AdoptModeInPlace, reason
 	r.AdoptBlockedHead, r.AdoptBlockedBy, r.AdoptBlockedAt = "", "", time.Time{}
 	r.AuthorRepliedHead, r.AuthorRepliedAt, r.AuthorRepliedChangesBy = "", time.Time{}, ""
+	r.AuthorRepliedApprovedBy, r.AuthorRepliedApprovedAt = "", time.Time{}
 	r.AdoptedHeadAt = now
 	s.items[key] = r
 	s.dirty = true
@@ -2316,6 +2427,7 @@ func (s *Store) MarkAdopted(key, head string, by int, now time.Time) {
 	r.AdoptCopyConflicting = false
 	r.AdoptBlockedHead, r.AdoptBlockedBy, r.AdoptBlockedAt = "", "", time.Time{}
 	r.AuthorRepliedHead, r.AuthorRepliedAt, r.AuthorRepliedChangesBy = "", time.Time{}, ""
+	r.AuthorRepliedApprovedBy, r.AuthorRepliedApprovedAt = "", time.Time{}
 	r.AdoptForcedBy, r.AdoptForcedAt = "", time.Time{}
 	r.RerouteTo, r.RerouteBy, r.RerouteAt, r.RerouteReason, r.RerouteHead = "", "", time.Time{}, "", ""
 	s.items[key] = r
@@ -2355,13 +2467,11 @@ const AdoptBlockedForkRehomeRefused = "fork-rehome-refused"
 // suppressed or fails the block still keeps the adoption off.
 const AdoptBlockedCoveredByOpenPR = "covered-by-open-pr"
 
-// AdoptBlockedApprovedAsIs is the AdoptBlockedBy reason for a head the
-// author's reply had parked (Record.AuthorReplied) that a maintainer then
-// approved as is while the review swarm's verdict still asks for changes:
-// the approval asks for the PR as it is, not for the hive's fixer, so the
-// automatic adoption stays held until the author pushes, the review stops
-// asking, or an operator presses Adopt now.
-const AdoptBlockedApprovedAsIs = "approved-as-is"
+// AdoptBlockedLegacyApprovedAsIs is an AdoptBlockedBy value an earlier
+// release wrote for an approved author-replied head. Nothing writes it now:
+// AdoptionBlocked reads it as no hold, and the stage pass clears it when it
+// sees it.
+const AdoptBlockedLegacyApprovedAsIs = "approved-as-is"
 
 // AdoptBlockedSupersedeConflict is the AdoptBlockedBy reason (and the 07x
 // lane reason) for a supersession whose head could not be replayed onto a
@@ -2464,7 +2574,7 @@ func (s *Store) ClearAdoptionBlocked(key string) {
 
 // AdoptionBlocked reports the reason a due adoption at head is held, or "".
 func (r Record) AdoptionBlocked(head string) string {
-	if head == "" || r.AdoptBlockedHead != head || r.Adopted(head) {
+	if head == "" || r.AdoptBlockedHead != head || r.Adopted(head) || r.AdoptBlockedBy == AdoptBlockedLegacyApprovedAsIs {
 		return ""
 	}
 	return r.AdoptBlockedBy
