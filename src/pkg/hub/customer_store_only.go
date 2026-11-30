@@ -85,7 +85,8 @@ const (
 
 // crmFields are the CRM fields of a SaaSUser: what colony-only keeps in
 // colony instead of the user JSON. Everything else on the record is account
-// data and stays in the JSON.
+// data and stays in the JSON. The top-repo cache is not one of them: colony
+// holds it as an answer (top_repo_colony.go, #20118).
 type crmFields struct {
 	FullName              string `json:"full_name,omitempty"`
 	FullNameSource        string `json:"full_name_source,omitempty"`
@@ -103,9 +104,6 @@ type crmFields struct {
 	ProfileBio            string `json:"profile_bio,omitempty"`
 	ProfileLocation       string `json:"profile_location,omitempty"`
 	PublicActivity        string `json:"public_activity,omitempty"`
-	TopRepo               string `json:"top_repo,omitempty"`
-	TopRepoURL            string `json:"top_repo_url,omitempty"`
-	TopRepoUpdatedAt      string `json:"top_repo_updated_at,omitempty"`
 }
 
 func crmFieldsOf(u *SaaSUser) crmFields {
@@ -114,8 +112,7 @@ func crmFieldsOf(u *SaaSUser) crmFields {
 		Company: u.Company, CompanySource: u.CompanySource, Country: u.Country, CountrySetByUser: u.CountrySetByUser,
 		CountrySource: u.CountrySource, Affiliation: u.Affiliation, AffiliationSource: u.AffiliationSource,
 		AffiliationConfidence: u.AffiliationConfidence, CNCFContributions: u.CNCFContributions, ProfileBio: u.ProfileBio,
-		ProfileLocation: u.ProfileLocation, PublicActivity: u.PublicActivity, TopRepo: u.TopRepo, TopRepoURL: u.TopRepoURL,
-		TopRepoUpdatedAt: u.TopRepoUpdatedAt,
+		ProfileLocation: u.ProfileLocation, PublicActivity: u.PublicActivity,
 	}
 }
 
@@ -124,8 +121,7 @@ func (f crmFields) applyTo(u *SaaSUser) {
 	u.Company, u.CompanySource, u.Country, u.CountrySetByUser = f.Company, f.CompanySource, f.Country, f.CountrySetByUser
 	u.CountrySource, u.Affiliation, u.AffiliationSource = f.CountrySource, f.Affiliation, f.AffiliationSource
 	u.AffiliationConfidence, u.CNCFContributions, u.ProfileBio = f.AffiliationConfidence, f.CNCFContributions, f.ProfileBio
-	u.ProfileLocation, u.PublicActivity, u.TopRepo, u.TopRepoURL = f.ProfileLocation, f.PublicActivity, f.TopRepo, f.TopRepoURL
-	u.TopRepoUpdatedAt = f.TopRepoUpdatedAt
+	u.ProfileLocation, u.PublicActivity = f.ProfileLocation, f.PublicActivity
 }
 
 // hubCRMRecord is the hub.crm attachment: the person's CRM fields and
@@ -139,6 +135,10 @@ type hubCRMRecord struct {
 	// colony side, so a JSON rewritten without crm_in_colony (by an image
 	// that predates colony-only) is never read as an emptied record.
 	Stripped bool `json:"stripped,omitempty"`
+	// legacyTopRepo is the top-repo cache an attachment written before
+	// #20118 holds in "fields", until colony holds it as an answer
+	// (top_repo_colony.go). MarshalJSON writes it back while it is set.
+	legacyTopRepo topRepoCache
 }
 
 // fillFrom returns f with every empty field taken from held: what a stripped
@@ -170,9 +170,6 @@ func (f crmFields) fillFrom(held crmFields) crmFields {
 	str(&f.ProfileBio, held.ProfileBio)
 	str(&f.ProfileLocation, held.ProfileLocation)
 	str(&f.PublicActivity, held.PublicActivity)
-	str(&f.TopRepo, held.TopRepo)
-	str(&f.TopRepoURL, held.TopRepoURL)
-	str(&f.TopRepoUpdatedAt, held.TopRepoUpdatedAt)
 	return f
 }
 
@@ -268,6 +265,18 @@ func crmPutRecord(st *store.Store, u *SaaSUser, rec hubCRMRecord) error {
 	} else if err != nil {
 		return err
 	}
+	// A top-repo cache not in colony yet is moved now; one colony cannot
+	// take stays in the attachment.
+	if !rec.legacyTopRepo.empty() {
+		if _, err := topRepoPut(st, id, rec.legacyTopRepo); err != nil {
+			slog.Warn("hub top repo: not moved to colony; kept in the colony-only record", "error", crmErrClass(err))
+		} else {
+			rec.legacyTopRepo = topRepoCache{}
+		}
+		if raw, err = json.Marshal(rec); err != nil {
+			return err
+		}
+	}
 	return st.SetAttachment(id, crmAttachRecord, raw)
 }
 
@@ -314,6 +323,8 @@ func crmOnlySaveUser(st *store.Store, u *SaaSUser, write func(*SaaSUser) error) 
 	if err == nil {
 		rec.Fields = crmFieldsFor(u, rec, have)
 		rec.Stripped = true
+		// The top-repo cache goes to colony with the record (crmPutRecord).
+		rec.legacyTopRepo = newerTopRepo(u.topRepo, rec.legacyTopRepo)
 		err = crmPutRecord(st, u, rec)
 	}
 	if err != nil {
@@ -334,6 +345,7 @@ func crmOnlySaveUser(st *store.Store, u *SaaSUser, write func(*SaaSUser) error) 
 		slog.Warn("hub customer store: typed mirror write failed; the colony-only record is kept", "error", crmErrClass(syncErr))
 	}
 	crmFields{}.applyTo(&out)
+	out.topRepo = topRepoCache{}
 	out.CRMInColony = true
 	return write(&out)
 }
@@ -420,6 +432,7 @@ func crmOnlySaveConsents(st *store.Store, path string, records map[string]custom
 		if !full.CRMInColony {
 			rec.Fields = crmFieldsOf(&full)
 		}
+		rec.legacyTopRepo = full.topRepo
 	}
 	rec.Consents = nil
 	if len(records) > 0 {
@@ -688,6 +701,9 @@ func migrateHubColonyOnly(st *store.Store, now time.Time) error {
 		} else {
 			rec.Fields = crmFieldsFor(u, have, ok)
 		}
+		// A top-repo cache colony does not hold as an answer yet stays in
+		// the record (top_repo_colony.go).
+		rec.legacyTopRepo = newerTopRepo(u.topRepo, have.legacyTopRepo)
 		wants = append(wants, want{u: u, rec: rec})
 	}
 	ids := make([]string, 0, len(wants))
@@ -843,6 +859,11 @@ func hubCustomerFiles(st *store.Store, usersDir string) (map[string][]byte, map[
 		if err != nil {
 			return nil, nil, err
 		}
+		// The top-repo cache is written under its old keys, from colony.
+		topRepo, err := colonyTopRepo(st, &u)
+		if err != nil {
+			return nil, nil, err
+		}
 		rewrite := true
 		switch {
 		case u.CRMInColony && !ok:
@@ -859,11 +880,12 @@ func hubCustomerFiles(st *store.Store, usersDir string) (map[string][]byte, map[
 			// Rewritten without crm_in_colony: colony fills what it lacks.
 			crmFieldsFor(&u, rec, ok).applyTo(&u)
 		default:
-			rewrite = false
+			rewrite = topRepo != u.topRepo
 		}
+		u.topRepo = topRepo
 		users[e.Name()] = data
 		if rewrite {
-			out, err := json.MarshalIndent(&u, "", "  ")
+			out, err := marshalSaaSUserFile(&u)
 			if err != nil {
 				return nil, nil, err
 			}
