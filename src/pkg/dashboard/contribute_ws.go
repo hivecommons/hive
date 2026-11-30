@@ -3815,7 +3815,7 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 					h.revokeLease(identity, lease.taskID)
 					h.recordDecision(s.contributor.profile.GitHubUsername, decisionResumeRejected,
 						lease.taskID, lease.repo, lease.number, "refused by Forgejo claim admission")
-					_ = sendJSON(s.conn, WSMessage{Type: "task_revoke", Seq: h.nextSeq(), TaskID: lease.taskID, Reason: "Forgejo claim admission failed"})
+					_ = s.contributor.send(WSMessage{Type: "task_revoke", Seq: h.nextSeq(), TaskID: lease.taskID, Reason: "Forgejo claim admission failed"})
 					return
 				}
 				resumeHost, resumeForgeURL = host, forgeURL
@@ -3824,7 +3824,7 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 				if h.lookupLease(identity, lease.taskID, lease.repo, lease.number, lease.gen, time.Now()) == nil {
 					ledger.ReleaseByHolderID(identity, "lease revoked during resume admission", leaseClaimKey(lease))
 					h.selectMu.Unlock()
-					_ = sendJSON(s.conn, WSMessage{Type: "task_revoke", Seq: h.nextSeq(), TaskID: lease.taskID, Reason: "no active lease for this task"})
+					_ = s.contributor.send(WSMessage{Type: "task_revoke", Seq: h.nextSeq(), TaskID: lease.taskID, Reason: "no active lease for this task"})
 					return
 				}
 			}

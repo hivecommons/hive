@@ -421,7 +421,7 @@ forgejo:
 **What the hive checks.** `hive validate` refuses `contributor_audiences`
 without `contributor_login` or without `forgejo.login`, and a
 `contributor_login` equal to `forgejo.login`. Before the first credential for a repository is handed to a
-contributor, and again an hour later, the hub mints it and checks it against
+contributor, and again 10 minutes later, the hub mints it and checks it against
 Forgejo. Any failure, including a network error, means no credential is
 handed out and the task is not assigned.
 
@@ -445,7 +445,11 @@ handed out and the task is not assigned.
   repository with pull requests turned off answers 404 even to a token that
   can push there. The same read of the credential's own repository must
   answer 200 with `push` permission first; otherwise the probes prove
-  nothing and the credential is refused.
+  nothing and the credential is refused. `admin` on its own repository is
+  refused too, since it would let a contributor's agent lift the branch
+  protection below. A refused credential puts the repository on the same
+  10-minute unmintable cooldown as a GitHub repository the App cannot mint
+  for, so the check is not repeated on every `ready`.
 - A hive with a single Forgejo repository has nothing to probe, so it needs
   at least one `contributor_scope_probe_repos` entry: a repository on the same
   Forgejo that the contributor user can write to but no contributor

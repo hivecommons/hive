@@ -87,8 +87,8 @@ func forgejoHiveLogin(ctx context.Context, cfg *config.Config, repo string) (str
 }
 
 // verifyForgejoContributorCredential is the dashboard's Forgejo contributor
-// credential check: identity against the hive's login and a write probe of
-// every other repository (forge.VerifyForgejoContributorCredential).
+// credential check: identity against the hive's login and a permission read
+// of every other repository (forge.VerifyForgejoContributorCredential).
 func verifyForgejoContributorCredential(ctx context.Context, c dashboard.ForgejoContributorCredentialCheck) error {
 	_, err := forge.VerifyForgejoContributorCredential(ctx, forge.ForgejoContributorCheck{
 		BaseURL:          c.BaseURL,

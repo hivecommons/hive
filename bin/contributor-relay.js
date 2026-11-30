@@ -9786,9 +9786,9 @@ function handleMessage(data, hub) {
         break;
       }
       invalidateAllReadyRetries('task assigned');
-      if (msg.forge === 'forgejo') {
-        try { fs.unlinkSync(FORGEJO_TOKEN_CACHE); } catch (_) {}
-      }
+      // Every assignment drops the previous task's Forgejo credential, so a
+      // later GitHub task's agent cannot read a still-valid Forgejo token.
+      try { fs.unlinkSync(FORGEJO_TOKEN_CACHE); } catch (_) {}
       currentTask = msg;
       currentTaskStartedAt = new Date().toISOString();
       // #6908: assignment is where a hub grants authority over a repo, so this

@@ -145,6 +145,12 @@ func VerifyForgejoContributorCredential(ctx context.Context, c ForgejoContributo
 	if !ownAccess.canWrite() {
 		return "", fmt.Errorf("forgejo contributor credential: Forgejo reports no push permission on its own repository %s, so the scope probes cannot be trusted", c.Repo)
 	}
+	// Admin on its own repository would let a contributor's agent remove the
+	// branch protection that keeps contributor_login to hive-task/* branches,
+	// add keys or collaborators, or delete the repository.
+	if ownAccess.Permissions.Admin {
+		return "", fmt.Errorf("%w: Forgejo reports admin permission on its own repository %s; contributor_login needs push only", ErrForgejoContributorScope, c.Repo)
+	}
 
 	probes := 0
 	for _, probe := range c.ProbeRepos {

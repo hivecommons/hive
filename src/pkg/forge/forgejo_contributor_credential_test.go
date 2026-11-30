@@ -203,6 +203,7 @@ func TestVerifyForgejoContributorCredentialNeedsPositiveControl(t *testing.T) {
 		"read only":             {http.StatusOK, `{"private":true,"permissions":{"admin":false,"push":false,"pull":true}}`},
 		"no permissions object": {http.StatusOK, `{"private":true}`},
 		"unreadable answer":     {http.StatusOK, `<html>`},
+		"admin":                 {http.StatusOK, `{"private":true,"permissions":{"admin":true,"push":true,"pull":true}}`},
 	}
 	for name, ans := range cases {
 		t.Run(name, func(t *testing.T) {

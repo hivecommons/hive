@@ -489,7 +489,15 @@ func forgejoTaskAudience(cfg *config.Config, repo string) (string, error) {
 // forgejoCredentialVerifyTTL is how long a verified Forgejo contributor
 // credential's identity and scope stay trusted before the next mint for the
 // same repository, audience and login checks them again.
-const forgejoCredentialVerifyTTL = time.Hour
+// It is kept short because a changed Forgejo user or integration permission
+// is only noticed at the next check.
+const forgejoCredentialVerifyTTL = 10 * time.Minute
+
+// errForgejoCredentialRefused marks a Forgejo contributor credential that was
+// minted but failed its identity or scope check. Selection puts the repository
+// on the unmintable cooldown for it, so each ready does not repeat the check's
+// Forgejo requests.
+var errForgejoCredentialRefused = errors.New("Forgejo contributor credential refused by its identity and scope check")
 
 // forgejoCredentialVerifyTimeout bounds one identity and scope check.
 const forgejoCredentialVerifyTimeout = 45 * time.Second
@@ -535,7 +543,7 @@ func (h *ContributeWSHub) verifyForgejoContributorCredential(cfg *config.Config,
 		h.forgejoVerifiedMu.Lock()
 		delete(h.forgejoVerified, key)
 		h.forgejoVerifiedMu.Unlock()
-		return err
+		return fmt.Errorf("%w: %w", errForgejoCredentialRefused, err)
 	}
 	h.forgejoVerifiedMu.Lock()
 	if h.forgejoVerified == nil {

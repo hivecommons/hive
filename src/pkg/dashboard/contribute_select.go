@@ -1561,6 +1561,21 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 		// need be affected. Exclude the repo for a cooldown and select again
 		// (bounded), rather than letting one stale repo-list entry wedge the hive
 		// behind an opaque token_mint_failed for every contributor.
+		// A Forgejo credential that failed its identity or scope check is an
+		// operator fix on that repository's integration, like a GitHub repo
+		// the App cannot mint for: exclude the repo for the same cooldown so
+		// every ready does not repeat the check against Forgejo.
+		if errors.Is(err, errForgejoCredentialRefused) {
+			h.markRepoUnmintable(chosen.repoFull, time.Now())
+			h.logger.Warn("[contribute-ws] Forgejo contributor credential failed its identity or scope check — "+
+				"excluding the repo from selection; fix its contributor integration",
+				"repo", chosen.repoFull, "cooldown", mintFailureRepoCooldown.String(), "error", err)
+			*skippedUnmintable++
+			if *skippedUnmintable <= maxUnmintableRepoRetries {
+				return nil // selectTask scans again without this repo
+			}
+			return h.taskUnavailable(taskUnavailableRepoUnmintable)
+		}
 		if ghpkg.IsRepoScopeMintError(err) {
 			h.markRepoUnmintable(chosen.repoFull, time.Now())
 			h.logger.Warn("[contribute-ws] GitHub App cannot mint a token scoped to this repo — "+

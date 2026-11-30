@@ -366,3 +366,43 @@ func TestForgejoResumeReleasesClaimWhenAdoptionAborts(t *testing.T) {
 		})
 	}
 }
+
+// TestForgejoCredentialRefusalPutsTheRepoOnCooldown: a Forgejo credential
+// that fails its identity or scope check is an operator fix on that
+// repository's integration, so the repository goes on the unmintable
+// cooldown. The next ready does not repeat the check against Forgejo, and the
+// claim from the refused selection is handed back.
+func TestForgejoCredentialRefusalPutsTheRepoOnCooldown(t *testing.T) {
+	hub, s := covK2Hub(t)
+	twoRepoStatus(s)
+	hub.assignGate = (&fakeAssignGate{}).read
+	forgejoSelectionConfig(t, s)
+	checks := 0
+	s.deps.ForgejoContributorCheck = func(context.Context, ForgejoContributorCredentialCheck) error {
+		checks++
+		return fmt.Errorf("credential can write myorg/other")
+	}
+	conn := lockScopeConn(hub, "alice-forgejo", "alice-forgejo")
+	conn.capabilities = &ContributorCapabilities{RelayCapabilities: []string{"forgejo_contributor_v1"}}
+	if msg := hub.selectTask(conn); msg == nil || msg.Type == "task_assign" {
+		t.Fatalf("refused credential still assigned: %+v", msg)
+	}
+	if checks != 1 {
+		t.Fatalf("credential checks = %d, want 1", checks)
+	}
+	if !hub.repoUnmintable("myorg/review", time.Now()) {
+		t.Fatal("refused repository is not on the unmintable cooldown")
+	}
+	if conn.currentTask != nil || conn.pendingToken != "" {
+		t.Fatal("refused credential left a task or credential on the connection")
+	}
+	if _, ok := s.deps.IssueClaims.LookupKey("myorg/review#638"); ok {
+		t.Fatal("refused credential retained a ledger claim")
+	}
+	if msg := hub.selectTask(conn); msg == nil || msg.Type == "task_assign" {
+		t.Fatalf("second ready assigned the cooled-down repository: %+v", msg)
+	}
+	if checks != 1 {
+		t.Fatalf("credential checks after a second ready = %d, want 1 (cooldown)", checks)
+	}
+}

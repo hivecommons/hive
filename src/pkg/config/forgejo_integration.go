@@ -48,12 +48,13 @@ type ForgejoIntegrationConfig struct {
 	// Required when ContributorAudiences is set.
 	ContributorLogin string `yaml:"contributor_login,omitempty"`
 	// ContributorScopeProbeRepos are extra owner/repo names a contributor
-	// credential must not be able to write to, beside the hive's other
-	// Forgejo repositories. Forgejo has no API that reports an integration's
+	// credential must not be able to reach, beside the hive's other Forgejo
+	// repositories. Forgejo has no API that reports an integration's
 	// repositories, so before a contributor credential is handed out the hive
-	// sends a write with an empty body to each of them and refuses the
-	// credential unless Forgejo refuses the write. A hive with one Forgejo
-	// repository needs at least one here.
+	// reads each of them with it (GET /repos/{repo}) and refuses the
+	// credential when Forgejo reports push or admin permission, or when it can
+	// read a private or internal one. A hive with one Forgejo repository needs
+	// at least one here.
 	ContributorScopeProbeRepos []string `yaml:"contributor_scope_probe_repos,omitempty"`
 	// RESTAudience is the aud of the integration for the hive's own Forgejo
 	// REST calls (work discovery, the relays, merges and the sweeps). When
