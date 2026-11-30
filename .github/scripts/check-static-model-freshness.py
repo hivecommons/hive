@@ -59,7 +59,7 @@ GO_LISTS = {
     "geminiStaticModels": "google",
 }
 
-ALIASES = {"opus", "sonnet", "haiku", "auto", "default"}
+ALIASES = {"opus", "sonnet", "haiku", "fable", "auto", "default"}
 
 
 def fetch_json(url):
@@ -452,7 +452,9 @@ def main():
             newer = {f"{vendor}/{key}" for vendor, key in newer_keys}
             lines = []
             if newer:
-                lines.append("Newer models of the same family on OpenRouter that the list lacks:\n\n" + "\n".join(f"- `{n}`" for n in sorted(newer)))
+                lines.append("Newer models of the same family on OpenRouter that the list lacks "
+                             "(check the CLI's own catalog before adding; OpenRouter availability does not imply CLI support):\n\n"
+                             + "\n".join(f"- `{n}`" for n in sorted(newer)))
             if not_found:
                 lines.append("Ids with no OpenRouter counterpart (may be CLI-only aliases; check the CLI's own catalog):\n\n" + "\n".join(f"- `{n}`" for n in sorted(not_found)))
             if lines:
