@@ -39,6 +39,13 @@ func countingServer(t *testing.T, hits *atomic.Int64, match func(*http.Request) 
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		// The person's-PR base gate (#20634) resolves the default branch
+		// with GET /repos/{owner}/{repo}; a list body there fails the lookup
+		// and the PR request is retried forever.
+		if r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/repos/o/r") {
+			_, _ = io.WriteString(w, `{"default_branch":"main"}`)
+			return
+		}
 		if strings.Contains(r.URL.Path, "/compare/") {
 			_, _ = io.WriteString(w, `{"files":[]}`)
 			return
