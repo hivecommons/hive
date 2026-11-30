@@ -4,8 +4,14 @@
 # remediation commit, the mechanism the DCO app documents for commits whose
 # author email has no matching Signed-off-by. This is needed when a v5 -> v6
 # top-up carries commits whose author and sign-off identities differ (see
-# hivecommons/hive#18697); it does not allow anyone to sign off on behalf of
-# another author.
+# hivecommons/hive#18697).
+#
+# Third-party remediation lets a maintainer add an "On behalf of" sign-off for
+# another author's commit. The owner approved it for v5 commits a top-up
+# carries whose author identity differs from their sign-off; each such
+# attestation cites the commit's original PR, where DCO passed. Sign-off is
+# still required on every commit. The app reads this file from the default
+# branch (v5); keep v5 and v6 in sync.
 allowRemediationCommits:
   individual: true
-  thirdParty: false
+  thirdParty: true
