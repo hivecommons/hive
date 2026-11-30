@@ -23,11 +23,13 @@ import (
 // so the approval was never asked for and nothing was fixing anything.
 
 // mergeRefusedPersonReasons are the classified merge refusals that park a
-// PR at 085 for a person's step.
+// PR at 085 for a person's step. The last is an enqueue GitHub refused for
+// a required check that failed on the head, which the App cannot re-run.
 var mergeRefusedPersonReasons = []string{
 	autoMergeReasonMergeRefusedReview,
 	autoMergeReasonMergeRefusedMethod,
 	autoMergeReasonUnresolvedReviewThreads,
+	"merge-refused:required-check-failing:Smoke",
 }
 
 // redOptionalChecks is a head digest with one red check ("e2e") beside two
@@ -85,6 +87,9 @@ func TestMergeRefusedOutranksNonRequiredRedCheck(t *testing.T) {
 		names := "GitHub refused the merge"
 		if reason == nativeQueueReasonMethod {
 			names = "`" + nativeQueueReasonMethod + "`"
+		}
+		if strings.HasPrefix(reason, "merge-refused:required-check-failing:") {
+			names = "the required check `Smoke` failed on this head"
 		}
 		for _, l := range lanes {
 			number++

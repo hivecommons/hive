@@ -567,8 +567,9 @@ func (c *Engine) tryNativeQueueAfterRouting(ctx context.Context, pr *gh.PullRequ
 		if reason := c.knownUnresolvedThreads(claim.Repo, pr.GetNumber(), state.HeadRefOid); reason != "" {
 			return reason, nil
 		}
-		// Nor while GitHub's refusal of this head for a missing review is
-		// remembered, or a failed enqueue of it waits out its backoff.
+		// Nor while GitHub's refusal of this head for a missing review or a
+		// failing required check is remembered, or a failed enqueue of it
+		// waits out its backoff.
 		// GitHub's reviewDecision alone never holds a head: only a
 		// refusal does, so an App the base's rules let past the review is
 		// enqueued as before.
@@ -644,6 +645,19 @@ func (c *Engine) tryNativeQueueAfterRouting(ctx context.Context, pr *gh.PullRequ
 				}
 				c.noteNativeQueueReviewRefusal(attempt, answer)
 				return autoMergeReasonMergeRefusedReview, nil
+			}
+			checkAnswer := enqueueErr
+			if checkAnswer == nil {
+				checkAnswer = err
+			}
+			if checks, ok := nativeQueueEnqueueRefusedRequiredCheck(checkAnswer); ok {
+				// GitHub turned the enqueue down because a check its rules
+				// require failed on this head, although the lane's own CI
+				// gate passed it. The App cannot re-run a check: the PR
+				// waits on a person (a re-run or a fix), and this head is
+				// not sent again while that stands.
+				c.forgetNativeQueueEnqueueFailure(attempt)
+				return c.noteNativeQueueRequiredCheckRefusal(attempt, checks, checkAnswer), nil
 			}
 			if enqueueErr != nil {
 				// A failure no rule above names: the same head is not

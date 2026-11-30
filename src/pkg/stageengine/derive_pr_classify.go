@@ -105,6 +105,11 @@ func ClassifyCIReason(reason string) CIReasonKind {
 	switch {
 	case reason == "":
 		return CIReasonNone
+	case strings.HasPrefix(reason, prstage.AutoMergeReasonMergeRefusedRequiredCheck):
+		// GitHub refused the enqueue for a failing required check, which
+		// the lane's own CI read passed: not the lane's CI state, whatever
+		// the check's name ends in ("e2e-pending" read as pending).
+		return CIReasonNone
 	case cistatus.ReasonIsPending(reason), reason == "ci-unverified", reason == "check-pending",
 		strings.HasPrefix(reason, "required-check-pending:"), CiReasonInconclusive(reason):
 		return CIReasonPending
@@ -692,9 +697,13 @@ func ClassifyStage(o stageObservation) stageVerdict {
 	// An open issue the PR closes is held or parked on a person:
 	// removing the issue's label releases the PR on the next sweep. A
 	// change request left on an older commit waits on its reviewer's
-	// re-review, never on the author who pushed past it.
+	// re-review, never on the author who pushed past it. An enqueue GitHub
+	// refused for a required check that failed on the head waits on a
+	// person too: the App cannot re-run the check, so a person re-runs it
+	// or pushes a fix.
 	_, reReview := prstage.ParseReReviewRequested(reason)
-	if _, _, _, linked := prstage.ParseLinkedIssueReason(reason); linked || reReview ||
+	_, checkRefused := prstage.ParseMergeRefusedRequiredCheck(reason)
+	if _, _, _, linked := prstage.ParseLinkedIssueReason(reason); linked || reReview || checkRefused ||
 		strings.HasPrefix(reason, "excluded-label:") || stageNeedsHumanReasons[reason] {
 		if HasLabelFold(o.Labels, "needs-rebase") {
 			return stageVerdict{Stage: fixing, Rank: stageRankOwned}
