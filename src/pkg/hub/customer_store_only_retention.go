@@ -21,12 +21,15 @@ type hubKeptCopy struct {
 	migrated bool
 }
 
-// hubKeptCopies lists the copies the retention sweep removes: the consents
-// directories a restore or a colony-only boot set aside. users.migrated and
-// consents.migrated, the JSON as it stood when colony took over, are never
-// removed (#20150); a deleted user is scrubbed out of them instead.
+// hubKeptCopies lists every copy colony-only keeps or sets aside: .migrated,
+// and the consents directories a restore or a colony-only boot set aside. A
+// deleted user is scrubbed out of all of them. The retention sweep removes
+// only the set-aside ones: users.migrated and consents.migrated, the JSON as
+// it stood when colony took over, are never removed (#20150).
 func hubKeptCopies() []hubKeptCopy {
 	return []hubKeptCopy{
+		{filepath.Base(saasUsersDir) + hubMigratedSuffix + "*", true},
+		{filepath.Base(customerConsentDir()) + hubMigratedSuffix + "*", true},
 		{filepath.Base(customerConsentDir()) + hubRestoredAsideSuffix + "*", false},
 		{filepath.Base(customerConsentDir()) + hubIgnoredSuffix + "*", false},
 	}
@@ -62,6 +65,10 @@ func pruneHubKeptCopies(now time.Time) (int, error) {
 	saasDir := filepath.Dir(saasUsersDir)
 	removed := 0
 	for _, k := range hubKeptCopies() {
+		if k.migrated {
+			// Never removed (#20150); a deleted user is scrubbed out instead.
+			continue
+		}
 		matches, err := filepath.Glob(filepath.Join(saasDir, k.pattern))
 		if err != nil {
 			return removed, err
