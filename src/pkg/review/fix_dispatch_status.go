@@ -80,6 +80,9 @@ func FixDispatchStatusFor(state DispatchState, repo string, number int, head str
 				out.Attempts = escalation.MaxReEngagements
 			}
 			return out
+		case h.Reason == NoPushCapableFixerHumanDecisionReason:
+			out.Reason = FixDispatchExcludedNoPushCapableFixer
+			return out
 		case strings.Contains(h.Reason, "no enabled kick-capable fixer"):
 			out.Reason = FixDispatchExcludedNoEnabledFixer
 			return out
@@ -102,6 +105,8 @@ func FixDispatchExclusionText(s FixDispatchStatus) string {
 		return "fixer gave up after " + strconv.Itoa(s.Attempts) + " attempts"
 	case FixDispatchExcludedNoEnabledFixer:
 		return "no enabled fixer agent"
+	case FixDispatchExcludedNoPushCapableFixer:
+		return "no fixer agent can push to the PR branch"
 	case FixDispatchExcludedNotHiveAuthored, FixDispatchExcludedNotHiveAuthoredDCO:
 		return "not hive-authored — the hive does not push to it"
 	case FixDispatchExcludedPending:

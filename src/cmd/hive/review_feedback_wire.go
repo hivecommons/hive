@@ -734,11 +734,16 @@ func sweepReviewFeedback(ctx context.Context, cfg *config.Config, client *github
 			if agentMgr == nil {
 				return reviewFeedbackRoute{Reason: "no agent manager is running"}
 			}
-			if ac, ok := cfg.Agents[owner]; ok && ac.Enabled && available(owner) {
+			// Review rework pushes to the PR branch: an owner whose mode
+			// cannot push is never handed it (#20677).
+			if ac, ok := cfg.Agents[owner]; ok && ac.Enabled && available(owner) && !cfg.AgentPushBlocked(owner) {
 				return reviewFeedbackRoute{Agent: owner}
 			}
 			if fixer := resolveRedPRFixer(cfg, owner, available); fixer != "" {
 				return reviewFeedbackRoute{Agent: fixer}
+			}
+			if cfg.AgentPushBlocked(owner) {
+				return reviewFeedbackRoute{Reason: noPushCapableReworkReason}
 			}
 			return reviewFeedbackRoute{Reason: "the agent that opened it is not available and no fallback agent is configured"}
 		},

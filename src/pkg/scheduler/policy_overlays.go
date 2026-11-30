@@ -271,6 +271,13 @@ const heldRedPRExemptAgent = "outreach"
 // incident (deferred_incident, hivecommons/hive#10528) has nothing to repair:
 // it is named in one line without repair instructions, and when every red PR
 // the agent owns is deferred there is no section — and no banner — at all.
+// reroutedNoPushNote is the line a red PR's row carries when its repair was
+// moved off an owner whose mode cannot push to the branch
+// (hivecommons/hive#20677).
+func reroutedNoPushNote(owner string) string {
+	return "rerouted from " + owner + ": its mode cannot push to this branch, so the fix is yours; treat any findings it left on the PR as advisory input"
+}
+
 func formatRedPRFixData(data []byte, agent string) string {
 	return formatRedPRFixDataWithSignals(data, agent, nil)
 }
@@ -511,6 +518,10 @@ func formatRedPRFixDataWithTopics(data []byte, agent string, signals []github.CI
 			if from := strings.TrimSpace(pr.ReroutedFrom); from != "" {
 				b.WriteString("    rerouted from paused/unavailable lane: " + from + "\n")
 			}
+		} else if from := strings.TrimSpace(pr.ReroutedFrom); from != "" && !pr.Adopted {
+			// The owner's mode cannot push this branch (hivecommons/hive#20677):
+			// the repair is yours, and what the owner found is input to it.
+			b.WriteString("    " + reroutedNoPushNote(from) + "\n")
 		}
 		if pr.Held {
 			b.WriteString("    " + heldRedPRNote + "\n")

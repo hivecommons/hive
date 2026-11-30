@@ -981,6 +981,11 @@ func prFixAgent(pr github.PullRequest, audited string) string {
 }
 
 func routeConflictFixAgent(agent string, cfg *config.Config) (string, string) {
+	routed, from := routeConflictFixAgentLane(agent, cfg)
+	return routePushCapableRepair(routed, from, cfg)
+}
+
+func routeConflictFixAgentLane(agent string, cfg *config.Config) (string, string) {
 	owner := strings.TrimSpace(agent)
 	if owner == "" {
 		return "scanner", ""
@@ -994,6 +999,23 @@ func routeConflictFixAgent(agent string, cfg *config.Config) (string, string) {
 		return "scanner", owner
 	}
 	return owner, ""
+}
+
+// routePushCapableRepair moves a PR-branch repair (base repair or a red PR's
+// fix) off an agent whose mode cannot push to the branch, onto the first
+// push-capable fixer (hivecommons/hive#20677). from is the lane the row was
+// already rerouted from, if any. When nobody can push the repair it returns
+// "" and the lane it would have gone to: the caller leaves the row to a
+// person (the escalation sweep labels a red one) rather than listing it for
+// an agent whose push would be refused.
+func routePushCapableRepair(agent, from string, cfg *config.Config) (string, string) {
+	if cfg == nil || !cfg.AgentPushBlocked(agent) {
+		return agent, from
+	}
+	if from == "" {
+		from = agent
+	}
+	return resolveRedPRFixer(cfg, agent, nil), from
 }
 
 func allConfiguredCadencesPaused(cfg *config.Config, agent string) bool {
@@ -1396,6 +1418,12 @@ func writeMergeEligible(actionable *github.ActionableResult, hold github.HoldRes
 			}
 			reroutedFrom := ""
 			agent, reroutedFrom = routeConflictFixAgent(agent, cfg)
+			if agent == "" {
+				// No agent of this hive can push the base repair (#20677).
+				logger.Warn("no push-capable agent for base repair; leaving the conflict to a person",
+					"repo", fullRepo, "number", pr.Number, "head", pr.HeadSHA, "owner", reroutedFrom)
+				continue
+			}
 			row.Agent = agent
 			row.MergeableState = pr.MergeableState
 			row.Conflict = true
@@ -1423,6 +1451,15 @@ func writeMergeEligible(actionable *github.ActionableResult, hold github.HoldRes
 			reroutedFrom := ""
 			if adopted {
 				agent, reroutedFrom = routeConflictFixAgent("", cfg)
+			} else if pushAgent, from := routePushCapableRepair(redPRFixOwner(agent), "", cfg); pushAgent != redPRFixOwner(agent) {
+				// The owner (or the scanner an unattributed row defaults
+				// to) cannot push the fix: hand the row to a push-capable
+				// fixer, or to nobody when there is none, in which case the
+				// escalation sweep labels the PR for a person (#20677).
+				agent, reroutedFrom = pushAgent, from
+				if agent == "" {
+					row.Escalated = true
+				}
 			}
 			row.Agent = agent
 			row.MergeableState = pr.MergeableState

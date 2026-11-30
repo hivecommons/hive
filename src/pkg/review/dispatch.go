@@ -47,6 +47,14 @@ const (
 	HoldReasonDispatchExhausted = "review-dispatch-exhausted"
 )
 
+// PushCapableFixerFallbacks are the builder lanes PR-branch rework falls back
+// to, after the configured fixer candidates, when none of those can push to a
+// PR branch (hivecommons/hive#20677). At ACMM L4 the default fixer (scanner)
+// is ISSUES_ONLY while quality and ci-maintainer are ISSUES_AND_PRS. A
+// fallback is only used when it is a configured, enabled agent whose mode can
+// push.
+var PushCapableFixerFallbacks = []string{"quality", "ci-maintainer"}
+
 // ReviewDispatchStatePath is where the review swarm records which
 // (repo, number, headSHA, perspective) tuples it has already dispatched. It is
 // NOT a cache: it is the reviewer's only memory of what it has already looked
@@ -180,8 +188,15 @@ type DispatchOptions struct {
 	// FixerAvailable optionally filters repair candidates by runtime liveness.
 	// Nil preserves the existing capability-only selection.
 	FixerAvailable func(string) bool
-	ProjectOrg     string
-	AIAuthor       string
+	// FixerPushBlocked reports a candidate whose mode cannot push to a PR
+	// branch (config.AgentPushBlocked). Such an agent never receives fix
+	// rework: its token cannot push, so the rework could never land
+	// (hivecommons/hive#20677). When it is set, PushCapableFixerFallbacks are
+	// tried after the configured candidates, and a PR with no push-capable
+	// candidate is held for a human at once. Nil keeps the old selection.
+	FixerPushBlocked func(string) bool
+	ProjectOrg       string
+	AIAuthor         string
 	// PostComments carries config.ReviewConfig.PostComments into the prompt
 	// builder, so reviewers are told to publish their verdict on the PR.
 	PostComments bool
@@ -606,9 +621,16 @@ type FixDispatchExclusion struct {
 }
 
 const (
-	FixDispatchExcludedPending              = "pending-fix-already-dispatched"
-	FixDispatchExcludedAttemptsExhausted    = "fix-attempts-exhausted"
-	FixDispatchExcludedNoEnabledFixer       = "no-enabled-fixer"
+	FixDispatchExcludedPending           = "pending-fix-already-dispatched"
+	FixDispatchExcludedAttemptsExhausted = "fix-attempts-exhausted"
+	FixDispatchExcludedNoEnabledFixer    = "no-enabled-fixer"
+	// FixDispatchExcludedNoPushCapableFixer: fixer agents exist, but none of
+	// them has a mode that can push to the PR branch (hivecommons/hive#20677).
+	FixDispatchExcludedNoPushCapableFixer = "no-push-capable-fixer"
+	// NoPushCapableFixerHumanDecisionReason is the hold reason recorded for
+	// that case. It keeps the "no enabled kick-capable fixer" phrase the fix
+	// dispatch status keys on.
+	NoPushCapableFixerHumanDecisionReason   = "no enabled kick-capable fixer agent can push to the PR branch"
 	FixDispatchExcludedNotHiveAuthored      = "not-hive-authored"
 	FixDispatchExcludedNotHiveAuthoredDCO   = "not-hive-authored-squash-signoff"
 	FixAttemptsExhaustedHumanDecisionReason = "fix-attempts-exhausted"
@@ -1610,7 +1632,19 @@ func (p *DispatchPlan) dispatchFix(pr PullRequest, agg Aggregate, opts DispatchO
 		capabilityOnly := opts
 		capabilityOnly.FixerAvailable = nil
 		if selectFixerAgent(pr, capabilityOnly) == "" {
-			p.State.Human = upsertHuman(p.State.Human, HumanReviewHold{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, Reason: "no enabled kick-capable fixer agent is available", UpdatedAt: now})
+			reason := "no enabled kick-capable fixer agent is available"
+			if opts.FixerPushBlocked != nil {
+				noPushFilter := capabilityOnly
+				noPushFilter.FixerPushBlocked = nil
+				if selectFixerAgent(pr, noPushFilter) != "" {
+					// Agents exist, but none of them can push to the PR
+					// branch: hold for a human now instead of spending the
+					// fix budget on rework that cannot land (#20677).
+					reason = NoPushCapableFixerHumanDecisionReason
+					p.FixExclusions[len(p.FixExclusions)-1].Reason = FixDispatchExcludedNoPushCapableFixer
+				}
+			}
+			p.State.Human = upsertHuman(p.State.Human, HumanReviewHold{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, Reason: reason, UpdatedAt: now})
 		}
 		return
 	}
@@ -1660,8 +1694,14 @@ func hasLabelFold(labels []string, want string) bool {
 func selectFixerAgent(pr PullRequest, opts DispatchOptions) string {
 	candidates := []string{strings.TrimSpace(opts.FixerAgent), strings.TrimSpace(pr.Lane), DefaultFixerAgent}
 	candidates = append(candidates, opts.FixerFallbackAgents...)
+	if opts.FixerPushBlocked != nil {
+		candidates = append(candidates, PushCapableFixerFallbacks...)
+	}
 	for _, candidate := range candidates {
 		if candidate == "" || (opts.FixerAvailable != nil && !opts.FixerAvailable(candidate)) {
+			continue
+		}
+		if opts.FixerPushBlocked != nil && opts.FixerPushBlocked(candidate) {
 			continue
 		}
 		for _, a := range opts.Agents {
