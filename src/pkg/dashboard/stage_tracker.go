@@ -592,6 +592,13 @@ type StageTrackerItem struct {
 	// enforce, hivecommons/hive#19421); "" otherwise. The decision popover
 	// then does not say the hive will not merge it.
 	TrustedAuthorMerges string `json:"trusted_author_merges,omitempty"`
+	// ChangesAddressedBy names the people whose CHANGES_REQUESTED review
+	// still stands on GitHub although their review was re-requested (the
+	// hive re-requests it once it has addressed every point,
+	// hivecommons/hive#19538): the row reads "changes addressed,
+	// re-approve" instead of a bare "needs decision", and an owner can
+	// approve the head.
+	ChangesAddressedBy []string `json:"changes_addressed_by,omitempty"`
 	// HumanMergeReason is, at 090, the compact code naming why a person
 	// and not the hive merges this PR (prstage.HumanMergeReason*:
 	// "workflow-files", "untrusted-author", "branch-protection", …;

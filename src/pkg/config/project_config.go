@@ -191,6 +191,8 @@ const (
 	ForgeGitLab = "gitlab"
 	// ForgeGitea selects the Gitea/Forgejo forge (self-managed or Codeberg).
 	ForgeGitea = "gitea"
+	// ForgeForgejo selects the Forgejo forge (self-managed or Codeberg).
+	ForgeForgejo = "forgejo"
 )
 
 // ForgeKind returns the configured forge kind, defaulting to ForgeGitHub when

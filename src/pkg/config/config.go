@@ -120,6 +120,7 @@ type Config struct {
 	GitHub             GitHubConfig        `yaml:"github"`
 	GitLab             GitLabConfig        `yaml:"gitlab,omitempty"`
 	Gitea              GiteaConfig         `yaml:"gitea,omitempty"`
+	Forgejo            ForgejoConfig       `yaml:"forgejo,omitempty"`
 	Notifications      NotificationsConfig `yaml:"notifications"`
 	Dashboard          DashboardConfig     `yaml:"dashboard"`
 	Data               DataConfig          `yaml:"data"`
@@ -246,6 +247,10 @@ type Config struct {
 	// Customers gates the Customers section and its people store (default
 	// on). Nothing it stores leaves the hive.
 	Customers CustomersConfig `yaml:"customers,omitempty" json:"customers,omitempty"`
+	// Ask is the optional Ask AI help panel (#19177): docs questions answered
+	// server side by Kapa.ai, directly or through the hub relay. Default off
+	// and inert when unconfigured. See src/docs/design/dashboard-ask-ai-help.md.
+	Ask AskConfig `yaml:"ask,omitempty" json:"ask,omitempty"`
 	// DuplicateSweep gates the cross-PR duplicate suggestion pass
 	// (hivecommons/hive#7469 capability B). Default off → zero behaviour
 	// change and no GitHub traffic.
@@ -346,6 +351,10 @@ type Config struct {
 	RemovedAgents []string `yaml:"removed_agents,omitempty" json:"removed_agents,omitempty"`
 
 	SourcePath string `yaml:"-" json:"-"`
+	// disk is the content hash of each layer file this config was loaded
+	// from or last saved to; Save refuses to overwrite a file whose content
+	// changed since (hivecommons/hive#19561). See disk_state.go.
+	disk *diskLayers
 	// LaunchCmdDegradations lists the base-config agents whose launch_cmd the
 	// loader dropped because it contradicted the agent's backend, so the
 	// dashboard can raise a banner for each. Runtime-only; see

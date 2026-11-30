@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -9,6 +10,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
@@ -67,10 +69,18 @@ const (
 // flip OTelInsecure to strip TLS off it. Eleven of the twelve governor-config
 // writers already called requireOwnerRole; this one was the lone outlier,
 // exactly the asymmetry that established F16.
+// governorFeaturesMu serializes PUT /api/config/governor/features.
+var governorFeaturesMu sync.Mutex
+
 func (s *Server) handleGovernorFeatures(w http.ResponseWriter, r *http.Request) {
 	if !requireOwnerRole(w, r) {
 		return
 	}
+	// The apply copies the whole config (cfgBefore) and writes fields
+	// unconditionally, so two saves at once race on the struct. One save
+	// at a time keeps concurrent write-back card edits (#19640) apart.
+	governorFeaturesMu.Lock()
+	defer governorFeaturesMu.Unlock()
 	var body struct {
 		IoscanEnabled *bool `json:"ioscanEnabled"`
 
@@ -170,6 +180,9 @@ func (s *Server) handleGovernorFeatures(w http.ResponseWriter, r *http.Request) 
 		// #18884: customers.mention_search.enabled, the budgeted GitHub
 		// search made when a suggested person is accepted. Default off.
 		CustomersSearchEnabled *bool `json:"customersSearchEnabled"`
+		// #19302: customers.profile_fill.enabled, filling profile fields
+		// from public forge profiles. Default off.
+		CustomersProfileFillEnabled *bool `json:"customersProfileFillEnabled"`
 
 		AutonomyAutoPromote  *bool   `json:"autonomyAutoPromote"`
 		AutonomyAutoDemote   *bool   `json:"autonomyAutoDemote"`
@@ -199,7 +212,9 @@ func (s *Server) handleGovernorFeatures(w http.ResponseWriter, r *http.Request) 
 
 		featuresOpsBody
 		featuresPlatformBody
+		featuresWritebackBody
 		featuresRunsBody
+		featuresAskBody
 		featuresEnrichmentBody
 	}
 	if err := decodeBody(r, &body); err != nil {
@@ -399,7 +414,17 @@ func (s *Server) handleGovernorFeatures(w http.ResponseWriter, r *http.Request) 
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	editWriteback, err := body.featuresWritebackBody.prepare()
+	if err != nil {
+		jsonError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	applyRuns, err := body.featuresRunsBody.prepare(s.deps.Config)
+	if err != nil {
+		jsonError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	applyAsk, err := body.featuresAskBody.prepare()
 	if err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
@@ -421,6 +446,7 @@ func (s *Server) handleGovernorFeatures(w http.ResponseWriter, r *http.Request) 
 	cfgBefore := *cfg
 	applyOps(cfg)
 	applyPlatform(cfg)
+	applyAsk(cfg)
 	applyRuns(cfg)
 	applyEnrichment(cfg)
 	if body.IoscanEnabled != nil {
@@ -526,6 +552,10 @@ func (s *Server) handleGovernorFeatures(w http.ResponseWriter, r *http.Request) 
 	if body.CustomersHubImportEnabled != nil {
 		on := *body.CustomersHubImportEnabled
 		cfg.Customers.HubImport.Enabled = &on
+	}
+	if body.CustomersProfileFillEnabled != nil {
+		on := *body.CustomersProfileFillEnabled
+		cfg.Customers.ProfileFill.Enabled = &on
 	}
 	if body.CustomersSearchEnabled != nil {
 		on := *body.CustomersSearchEnabled
@@ -664,7 +694,18 @@ func (s *Server) handleGovernorFeatures(w http.ResponseWriter, r *http.Request) 
 		cfg.Governor.Rotation.AgentTiers = *body.RotationAgents
 	}
 
-	if err := s.saveConfig(); err != nil {
+	if editWriteback != nil {
+		err := s.saveConfigWith(func() error { return cfg.SaveWritebackEdit(editWriteback) })
+		if err != nil {
+			s.logger.Error("failed to persist write-back settings", "error", err)
+			if errors.Is(err, config.ErrConfigChangedOnDisk) {
+				jsonError(w, "Configuration changed on disk. Refresh and try again.", http.StatusConflict)
+			} else {
+				jsonError(w, "Could not persist write-back settings.", http.StatusInternalServerError)
+			}
+			return
+		}
+	} else if err := s.saveConfig(); err != nil {
 		// A 200 here told the operator a read-only config volume had saved
 		// their change (#9172).
 		*cfg = cfgBefore
@@ -673,8 +714,9 @@ func (s *Server) handleGovernorFeatures(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	s.auditFromRequest(r, "config_governor_features", auditDetail("section", "features"), "")
-	s.refreshAndPersist()
+	floor := s.refreshAndPersistSeq()
 	out := s.featuresSectionWithLinked(cfg)
+	out["minStatusSeq"] = floor
 	if !reflect.DeepEqual(runsBefore, cfg.Runs) {
 		// Tell the UI whether the new settings are live, instead of
 		// implying they are.
@@ -901,6 +943,8 @@ func featuresSectionResponse(cfg *config.Config) map[string]interface{} {
 		"rotationAgents":                      rotationCfg.AgentTiers,
 		"customersHubImport":                  cfg.Customers.HubImport.IsEnabled(),
 		"customersHubImportEffective":         cfg.CustomersHubImportEnabled(),
+		"customersProfileFill":                cfg.Customers.ProfileFill.IsEnabled(),
+		"customersProfileFillEffective":       cfg.CustomersProfileFillEnabled(),
 	}
 	for k, v := range claimsTTLsResponse(cfg.Governor.Claims) {
 		out[k] = v
@@ -920,6 +964,9 @@ func featuresSectionResponse(cfg *config.Config) map[string]interface{} {
 		out[k] = v
 	}
 	for k, v := range featuresRunsResponse(cfg) {
+		out[k] = v
+	}
+	for k, v := range featuresAskResponse(cfg) {
 		out[k] = v
 	}
 	for k, v := range featuresEnrichmentResponse(cfg) {

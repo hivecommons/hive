@@ -8,20 +8,8 @@ agent_sandbox.job.affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringEx
 agent_sandbox.job.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[].matchExpressions[].key # TODO #18809
 agent_sandbox.job.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[].matchExpressions[].operator # TODO #18809
 agent_sandbox.job.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[].matchExpressions[].values[] # TODO #18809
-agent_sandbox.job.github_read_proxy.enabled # TODO #18865
-agent_sandbox.job.github_read_proxy.endpoint # TODO #18865
-agent_sandbox.job.github_read_proxy.listen_addr # TODO #18865
-agent_sandbox.job.github_read_proxy.no_proxy[] # TODO #18865
-agent_sandbox.job.image_pull_secrets[] # TODO #11854
-agent_sandbox.job.node_selector.<key> # TODO #11854
 agent_sandbox.job.relay_image # TODO #11854
 agent_sandbox.job.relay_run_as_user # TODO #11854
-agent_sandbox.job.resources.limits.<key> # TODO #11854
-agent_sandbox.job.resources.requests.<key> # TODO #11854
-agent_sandbox.job.tolerations[].effect # TODO #11854
-agent_sandbox.job.tolerations[].key # TODO #11854
-agent_sandbox.job.tolerations[].operator # TODO #11854
-agent_sandbox.job.tolerations[].value # TODO #11854
 agent_sandbox.job.volumes[].claim # TODO #11854
 agent_sandbox.job.volumes[].mount_path # TODO #11854
 agent_sandbox.job.volumes[].name # TODO #11854
@@ -42,13 +30,9 @@ agent_sandbox.openshell.tolerations[].operator # TODO #17645 (OpenShell runtime;
 agent_sandbox.openshell.tolerations[].value # TODO #17645 (OpenShell runtime; Settings control pending)
 agent_sandbox.openshell.workspace_claim # TODO #17645 (OpenShell runtime; Settings control pending)
 agent_sandbox.openshell.workspace_claim_mount # TODO #17645 (OpenShell runtime; Settings control pending)
+agent_sandbox.pids_limit # TODO #11854 (#19479 added the key; Settings control pending)
 agent_sandbox.publish.verify[] # TODO #14999 (policy-file knob; Settings control pending)
 agent_sandbox.publish.verify_timeout_s # TODO #14999 (policy-file knob; Settings control pending)
-agent_sandbox.preflight.commands[] # TODO #18811 (policy-file knob; Settings control pending)
-agent_sandbox.preflight.retry_delay_s # TODO #18811 (policy-file knob; Settings control pending)
-agent_sandbox.preflight.timeout_s # TODO #18811 (policy-file knob; Settings control pending)
-agent_sandbox.preflight.total_timeout_s # TODO #18811 (policy-file knob; Settings control pending)
-agent_sandbox.job.schedule_timeout_s # TODO #18811 (policy-file knob; Settings control pending)
 agents.<key>.acmm_levels[] # TODO #11854
 agents.<key>.agent_spec # TODO #11854
 agents.<key>.aliases[] # TODO #11854
@@ -143,18 +127,10 @@ agents.<key>.sandbox.job.github_read_proxy.enabled # TODO #18865
 agents.<key>.sandbox.job.github_read_proxy.endpoint # TODO #18865
 agents.<key>.sandbox.job.github_read_proxy.listen_addr # TODO #18865
 agents.<key>.sandbox.job.github_read_proxy.no_proxy[] # TODO #18865
-agents.<key>.sandbox.job.image_pull_secrets[] # TODO #11854
-agents.<key>.sandbox.job.node_selector.<key> # TODO #11854
 agents.<key>.sandbox.job.relay_image # TODO #11854
 agents.<key>.sandbox.job.relay_run_as_user # TODO #11854
-agents.<key>.sandbox.job.resources.limits.<key> # TODO #11854
-agents.<key>.sandbox.job.resources.requests.<key> # TODO #11854
 agents.<key>.sandbox.job.scheduler_name # TODO #11854
 agents.<key>.sandbox.job.service_account # TODO #11854
-agents.<key>.sandbox.job.tolerations[].effect # TODO #11854
-agents.<key>.sandbox.job.tolerations[].key # TODO #11854
-agents.<key>.sandbox.job.tolerations[].operator # TODO #11854
-agents.<key>.sandbox.job.tolerations[].value # TODO #11854
 agents.<key>.sandbox.job.ttl_seconds # TODO #11854
 agents.<key>.sandbox.job.volumes[].claim # TODO #11854
 agents.<key>.sandbox.job.volumes[].mount_path # TODO #11854
@@ -183,11 +159,6 @@ agents.<key>.sandbox.runtime # TODO #11854
 agents.<key>.sandbox.timeout_s # TODO #11854
 agents.<key>.sandbox.publish.verify[] # TODO #14999 (policy-file knob; Settings control pending)
 agents.<key>.sandbox.publish.verify_timeout_s # TODO #14999 (policy-file knob; Settings control pending)
-agents.<key>.sandbox.preflight.commands[] # TODO #18811 (policy-file knob; Settings control pending)
-agents.<key>.sandbox.preflight.retry_delay_s # TODO #18811 (policy-file knob; Settings control pending)
-agents.<key>.sandbox.preflight.timeout_s # TODO #18811 (policy-file knob; Settings control pending)
-agents.<key>.sandbox.preflight.total_timeout_s # TODO #18811 (policy-file knob; Settings control pending)
-agents.<key>.sandbox.job.schedule_timeout_s # TODO #18811 (policy-file knob; Settings control pending)
 agents.<key>.cli_memory.auto_memory # TODO #11854
 agents.<key>.cli_memory.clear_on_kick # TODO #11854
 agents.<key>.cli_memory.drain_on_write # TODO #11854
@@ -449,6 +420,7 @@ hub.tier_limits.<key>.max_concurrent # TODO #11854
 hub.tier_limits.<key>.max_per_day # TODO #11854
 hub.tier_limits.<key>.max_per_hour # TODO #11854
 ioscan.block_at.<key> # per-surface block thresholds; yaml-only (#6685)
+ioscan.source_memory_days # flagged-source memory window; yaml-only (#19440)
 issues.hard_suppress_reconcile_interval # TODO #11854
 issues.lift_hive_hard_suppress # TODO #11854
 issues.rfc_existing_check.enabled # triage existing-coverage check; yaml-only (#13575)
@@ -718,6 +690,7 @@ session_taint.max_sessions # bound on tracked sessions; yaml-only (#18987)
 swarm.themes.<key>.call_to_arms # TODO #11854
 swarm.themes.<key>.event_name # TODO #11854
 swarm.themes.<key>.leaderboard_title # TODO #11854
+tool_approval.pending_ttl_s # TODO #19446 (pending approval TTL; Settings control pending)
 tool_approval.rules[].action # TODO #11854
 tool_approval.rules[].expr # TODO #11854
 tool_approval.rules[].min_acmm_level # TODO #11854

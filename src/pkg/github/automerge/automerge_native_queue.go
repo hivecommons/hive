@@ -800,3 +800,14 @@ func (c *Engine) inactiveQueueDue(repo string) bool {
 	c.inactiveQueueLast[repo] = now
 	return true
 }
+
+// nativeQueueChecksFailing reports whether an enqueue error is GitHub's
+// UNPROCESSABLE refusal for failing required statuses.
+func nativeQueueChecksFailing(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "unprocessable") &&
+		(strings.Contains(msg, "failing required statuses") || strings.Contains(msg, "required status check"))
+}
