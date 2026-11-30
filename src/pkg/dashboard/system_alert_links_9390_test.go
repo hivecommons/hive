@@ -65,6 +65,15 @@ assert.ok(!hostile.includes('<script>'), 'raw <script> must never survive escapi
 assert.match(hostile, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
 assert.match(hostile, /<a class="system-alert-link" href="https:\/\/example\.com\/x" target="_blank" rel="noopener noreferrer">https:\/\/example\.com\/x<\/a>/);
 
+// A [label](#config/...) Settings deep link renders as a short in-page
+// anchor (#20523); any other target stays plain text.
+const withSettings = escapeHtmlAndLinkify('Open: [Input Defense](#config/governor/Security/ioscan.classifier), [Model Gateways](#config/governor/Model%20Gateways).');
+assert.match(withSettings, /<a class="system-alert-link" href="#config\/governor\/Security\/ioscan\.classifier">Input Defense<\/a>/);
+assert.match(withSettings, /<a class="system-alert-link" href="#config\/governor\/Model%20Gateways">Model Gateways<\/a>\.$/);
+assert.ok(!withSettings.includes('target="_blank"'), 'a Settings deep link must open in the same tab: ' + withSettings);
+const notSettings = escapeHtmlAndLinkify('[click](javascript:alert(1)) [x](#plan=1)');
+assert.ok(!notSettings.includes('<a '), 'only #config/ targets may become links: ' + notSettings);
+
 // A message with no URL is left byte-identical to plain escaping.
 const plain = 'GitHub App permission missing: contents:write';
 assert.equal(escapeHtmlAndLinkify(plain), escapeHtml(plain));

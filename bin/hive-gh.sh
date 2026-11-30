@@ -38,8 +38,9 @@
 # On a forge-only hive, `pr view` / `issue view` / `pr checks` / `pr reviews`
 # / `pr comments` / `issue comments <n>` and `run view <id> --log` /
 # `--log-failed` / `run view --job <id> --log` on a repo off github.com are
-# answered by the hive's read relay (see "Forgejo repos" below); GitHub calls
-# are unchanged.
+# answered by the hive's read relay (see "Forgejo repos" below), also when
+# the caller adds its own --json / --jq / --comments; GitHub calls are
+# unchanged.
 
 set -euo pipefail
 
@@ -125,6 +126,7 @@ if [ "${1:-}" = "--fields" ]; then _print_fields; exit 0; fi
 # can legally precede the subcommand are special-cased here; everything after
 # the action is forwarded verbatim.
 subcmd=""; action=""; target=""; repo_flag=""; job_flag=""; log_mode=""; expect=""
+json_flag=""; own_comments=false; interactive=false
 action_idx=-1; i=-1
 has_own_projection=false
 for a in "$@"; do
@@ -132,11 +134,16 @@ for a in "$@"; do
   if [ -n "$expect" ]; then
     [ "$expect" = repo ] && repo_flag="$a"
     [ "$expect" = job ] && job_flag="$a"
+    [ "$expect" = json ] && json_flag="$a"
     expect=""; continue
   fi
   case "$a" in
     --json|--json=*|--jq|--jq=*|-q|--template|--template=*|-t|--web|-w|--comments|-c|--log|--log-failed|--exit-status|--watch|--required|--verbose)
       has_own_projection=true ;;
+  esac
+  case "$a" in
+    --comments|-c) own_comments=true ;;
+    --web|-w|--watch) interactive=true ;;
   esac
   case "$a" in
     --log) [ -z "$log_mode" ] && log_mode=log ;;
@@ -148,6 +155,9 @@ for a in "$@"; do
     --hostname) expect=1; continue ;;
     --repo=*|-R=*) repo_flag="${a#*=}"; continue ;;
     --job=*) job_flag="${a#*=}"; continue ;;
+    --json) expect=json; continue ;;
+    --json=*) json_flag="${a#*=}"; continue ;;
+    --jq|-q|--template|-t) expect=1; continue ;;
     -*) continue ;;
   esac
   if [ -z "$subcmd" ]; then subcmd="$a"; elif [ -z "$action" ]; then action="$a"; action_idx=$i; elif [ -z "$target" ]; then target="$a"; fi
@@ -330,6 +340,32 @@ fi
 if [ -z "$subcmd" ] || [ -z "$action" ]; then
   exec gh "$@"
 fi
+
+# A caller's own projection (`--json reviews`, `--comments`, `--jq ...`) on a
+# forge repo (#20222): gh cannot reach the repo, so handing it over ends in a
+# GitHub token error the agent reports as an operator fault. Answer it from
+# the read relay instead, picking the read that holds the fields asked for
+# (reviews, comments, or the compact view), and say that the relay's own
+# JSON comes back without the caller's field selection or reshaping.
+if ! $full && $has_own_projection && ! $interactive && [ -d "$READ_DIR" ] && _is_number "$target"; then
+  forge_kind=""
+  case "$subcmd $action" in
+    "pr view")
+      if [[ ",$json_flag," =~ ,(reviews|latestReviews), ]]; then forge_kind=reviews
+      elif $own_comments || [[ ",$json_flag," == *,comments,* ]]; then forge_kind=comments
+      else forge_kind=pr; fi ;;
+    "issue view")
+      if $own_comments || [[ ",$json_flag," == *,comments,* ]]; then forge_kind=comments; else forge_kind=issue; fi ;;
+    "pr checks") forge_kind=checks ;;
+    "pr reviews") forge_kind=reviews ;;
+    "pr comments"|"issue comments") forge_kind=comments ;;
+  esac
+  if [ -n "$forge_kind" ] && forge_repo="$(_forge_repo)"; then
+    echo "hive-gh: $forge_repo is not on GitHub; the hive's read relay answers this as its $forge_kind read, in its own JSON (--json field selection, --jq and --template are not applied)" >&2
+    _forge_read "$forge_kind" "$forge_repo" "$target"
+  fi
+fi
+
 if $full || $has_own_projection; then
   # A full fetch of hive-gh's own verbs is the unprojected field gh has.
   if ! $has_own_projection; then
