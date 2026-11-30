@@ -82,7 +82,7 @@ func TestKickRoutesWorkflowsLaneIssueAwayFromIncapableLane(t *testing.T) {
 		{Repo: "acme/widget", Number: 375, Title: "[ci-maintainer] Flaky cache step",
 			Labels: []string{"agent/ci-maintainer"}},
 	}
-	messages, _ := s.BuildKickMessagesWithSkips(actionable, []string{"ci-maintainer"})
+	messages, _ := s.BuildKickMessagesWithSkips(actionable, []string{"ci-maintainer"}, nil)
 	if len(messages) != 1 {
 		t.Fatalf("messages = %d, want one ci-maintainer kick", len(messages))
 	}
