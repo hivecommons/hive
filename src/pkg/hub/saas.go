@@ -313,9 +313,10 @@ type SaaSUser struct {
 
 	// Affiliation caches who this user appears affiliated with, derived from
 	// their GitHub/GHE profile company, public org memberships, or the repo owner
-	// they contribute to most. TopRepo is kept as supporting detail for the
-	// affiliation cell. Refreshed asynchronously by top_repo.go; empty values
-	// render as an em dash until a refresh succeeds or determines no data.
+	// they contribute to most. The top repo itself, supporting detail for the
+	// affiliation cell, lives in colony (top_repo_colony.go, #20118).
+	// Refreshed asynchronously by top_repo.go; empty values render as an em
+	// dash until a refresh succeeds or determines no data.
 	Affiliation       string `json:"affiliation,omitempty"`
 	AffiliationSource string `json:"affiliation_source,omitempty"`
 	// AffiliationConfidence is set only for a colony:<provider> source:
@@ -327,9 +328,6 @@ type SaaSUser struct {
 	ProfileBio        string `json:"profile_bio,omitempty"`
 	ProfileLocation   string `json:"profile_location,omitempty"`
 	PublicActivity    string `json:"public_activity,omitempty"`
-	TopRepo           string `json:"top_repo,omitempty"`
-	TopRepoURL        string `json:"top_repo_url,omitempty"`
-	TopRepoUpdatedAt  string `json:"top_repo_updated_at,omitempty"`
 	// CRMInColony marks a record written in HIVE_HUB_CUSTOMER_STORE
 	// colony-only mode: the CRM fields above were left out of this JSON and
 	// are kept in the colony store (customer_store_only.go, #19972).
@@ -341,6 +339,12 @@ type SaaSUser struct {
 	// for everyone else, whose colony id is the canonical id. Written by the
 	// hub only, never from a request.
 	CRMPersonID string `json:"crm_person_id,omitempty"`
+	// topRepo is the top-repo cache a record written before #20118, or in
+	// json mode, still holds under its old JSON keys (top_repo,
+	// top_repo_url, top_repo_updated_at): read by UnmarshalJSON, written
+	// back by writeSaaSUserFile until colony holds it. Never part of an API
+	// response; read the cache with userTopRepoCache.
+	topRepo topRepoCache
 	// crmOverlaid is set by a read that put the CRM fields back from colony
 	// (or found them in the JSON); never serialized. A colony-only save of a
 	// record read without it leaves the colony copy alone.

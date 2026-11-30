@@ -428,6 +428,11 @@ func openHubCustomerStore(ctx context.Context, logger *slog.Logger, mode string)
 			}
 		}
 	}
+	// The top-repo cache of every user goes to colony (#20118); a value it
+	// could not move stays where it was.
+	if moved, failed := migrateHubTopRepoAnswers(st); moved > 0 || failed > 0 {
+		logger.Info("hub customer store: top-repo cache moved to colony", "moved", moved, "failed", failed)
+	}
 	hubCRM.rw.Lock()
 	hubCRM.st, hubCRM.mode, hubCRM.usersDir = st, mode, saasUsersDir
 	hubCRM.rw.Unlock()
@@ -951,11 +956,20 @@ func syncPerson(st *store.Store, u *SaaSUser) error {
 		}
 	}
 	for _, have := range p.Facts {
+		// The top-repo facts follow its answer, written below.
+		if crmTopRepoFact(have.Field) {
+			continue
+		}
 		if !slices.ContainsFunc(want, func(w store.Fact) bool { return w.Field == have.Field && w.Rank == have.Rank }) {
 			if _, err := st.DeleteFact(id, have.Field, have.Rank); err != nil {
 				return err
 			}
 		}
+	}
+	// The JSON's top-repo cache moves to colony's answer; one colony cannot
+	// take stays in the JSON and fails nothing.
+	if _, err := topRepoPut(st, id, u.topRepo); err != nil && !errors.Is(err, errTopRepoUnstorable) {
+		return err
 	}
 
 	path, err := customerConsentPath(u)
