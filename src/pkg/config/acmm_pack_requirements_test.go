@@ -50,6 +50,9 @@ func TestUnmetPackRequirementsIoscanClassifier(t *testing.T) {
 		unmet bool
 	}{
 		{"no endpoint and no backend", 5, func(*Config) {}, true},
+		{"agent CLI alone is not preflight readiness", 5, func(c *Config) {
+			c.Agents = map[string]AgentConfig{"scanner": {Backend: "copilot"}}
+		}, true},
 		{"litellm endpoint", 5, func(c *Config) { c.Governor.LiteLLM.Endpoint = "http://litellm:4000" }, false},
 		{"trajectory endpoint", 5, func(c *Config) { c.Governor.Trajectory.Endpoint = "http://vllm:8000" }, false},
 		{"model gateway", 5, func(c *Config) {

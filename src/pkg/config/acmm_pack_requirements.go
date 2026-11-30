@@ -92,38 +92,23 @@ func UnmetPackRequirements(cfg *Config, pack ACMMPack) []PackRequirement {
 	return out
 }
 
-// ioscanClassifierRequirementUnmet uses the same level-aware switches boot
-// does (ClassifierEnabledAtLevel, ClassifierFailClosedAtLevel): a hive that
-// turned the classifier off or set it to fail open has nothing blocking.
-// Otherwise the classifier needs a configured CLI backend that can run
-// tool-less, or a model endpoint: ResolveReviewer's, else the model gateway
-// IoscanClassifierGateway picks, the endpoints boot gives the HTTP
-// classifier. Boot's last resort, the CLI most agents run on,
-// does not count: whether that CLI is signed in cannot be known before it is
-// tried, and an unusable one is what blocked kicks in hivecommons/hive#20518.
+// ioscanClassifierRequirementUnmet reports a blocking classifier route at the
+// target level. The preflight deliberately excludes boot's agent CLI fallback.
 func ioscanClassifierRequirementUnmet(cfg *Config, level int) string {
-	if !cfg.Ioscan.ClassifierEnabledAtLevel(level) || !cfg.Ioscan.ClassifierFailClosedAtLevel(level) {
+	resolved := ResolveIoscanClassifier(cfg, level, "")
+	if !resolved.Enabled || !resolved.FailClosed || resolved.Problem == IoscanClassifierReady {
 		return ""
 	}
 	withheld := fmt.Sprintf("L%d needs the input classifier: without it, kicks that carry untrusted text are withheld", level)
-	cl := cfg.Ioscan.Classifier
-	if backend := cl.CLIBackend(); backend != "" {
-		if !ioscan.SupportsToolless(backend) {
-			return fmt.Sprintf("%s. ioscan.classifier.backend %q cannot run without tools; use one of %s.", withheld, backend, strings.Join(ioscan.ToollessBackends(), ", "))
-		}
-		if ioscan.RequiresModel(backend) && strings.TrimSpace(cl.Model) == "" && !agentOnBackendHasModel(cfg, backend) {
-			return fmt.Sprintf("%s. ioscan.classifier.backend %q needs a model; set ioscan.classifier.model.", withheld, backend)
-		}
-		return ""
+	switch resolved.Problem {
+	case IoscanClassifierUnsupportedBackend:
+		return fmt.Sprintf("%s. ioscan.classifier.backend %q cannot run without tools; use one of %s.", withheld, resolved.Backend, strings.Join(ioscan.ToollessBackends(), ", "))
+	case IoscanClassifierModelRequired:
+		return fmt.Sprintf("%s. ioscan.classifier.backend %q needs a model; set ioscan.classifier.model.", withheld, resolved.Backend)
+	default:
+		return withheld + ". No model endpoint resolves (governor.trajectory, governor.litellm or Settings → Model Gateways) and no ioscan.classifier.backend is set. " +
+			"Setting governor.trajectory.endpoint also turns on the trajectory review lane, which can pause agents; a model gateway or ioscan.classifier.backend fixes the classifier alone."
 	}
-	if endpoint, _, _ := cfg.Governor.ResolveReviewer(); endpoint != "" {
-		return ""
-	}
-	if IoscanClassifierGateway(cfg) != nil {
-		return ""
-	}
-	return withheld + ". No model endpoint resolves (governor.trajectory, governor.litellm or Settings → Model Gateways) and no ioscan.classifier.backend is set. " +
-		"Setting governor.trajectory.endpoint also turns on the trajectory review lane, which can pause agents; a model gateway or ioscan.classifier.backend fixes the classifier alone."
 }
 
 // IoscanClassifierGateway is the model gateway the classifier uses when
