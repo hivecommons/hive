@@ -2962,6 +2962,12 @@ subjects:
 # collected with it) and patch on jobs. RBAC cannot scope create by name, so
 # bind it only with the enforcing admission policy in
 # deploy/k8s/sandbox-job-copy-admission.yaml: see docs/sandbox-isolation.md.
+#
+# The claim transport with network: none needs patch on jobs and create on
+# networkpolicies (#19971), in the SEPARATE Role
+# hive-sandbox-jobs-claim-netnone below: no Secret grant, so a claim spoke
+# never binds the copy Role. Emitted and left unbound for the same reason;
+# the operator binds it on a spoke that runs claim kicks with network: none.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -2990,6 +2996,19 @@ rules:
 - apiGroups: [""]
   resources: ["secrets"]
   verbs: ["create"]
+- apiGroups: ["networking.k8s.io"]
+  resources: ["networkpolicies"]
+  verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: hive-sandbox-jobs-claim-netnone
+  namespace: {{.Namespace}}
+rules:
+- apiGroups: ["batch"]
+  resources: ["jobs"]
+  verbs: ["patch"]
 - apiGroups: ["networking.k8s.io"]
   resources: ["networkpolicies"]
   verbs: ["create"]
