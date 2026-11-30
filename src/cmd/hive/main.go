@@ -2552,6 +2552,10 @@ func (b *boot) bootState() { b.bootStateWith(defaultBootStateDeps()) }
 // bootStateWith is bootState with its disk reads/writes injected; see
 // bootStateDeps.
 func (b *boot) bootStateWith(deps bootStateDeps) {
+	// Runs after the persisted pauses are replayed, on every path, so an
+	// agent paused only by its per-agent file shows that file as the cause
+	// (hivecommons/hive#20628).
+	defer attributeAgentFilePauses(b.cfg, b.agentMgr, b.logger)
 	var stateErr error
 	b.saved, stateErr = deps.loadState(b.logger)
 	if stateErr != nil {
