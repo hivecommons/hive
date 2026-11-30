@@ -29,6 +29,7 @@ ISSUER=https://$EDGE
 URL=https://localhost:$PORT
 OWNER=hive-e2e REPO=e2e REVIEWER=hive-e2e-reviewer PR_BRANCH=e2e-pr
 CHECK_CONTEXT=e2e/seed
+MERGE_LABEL=lgtm
 REVIEW_BODY="E2E seeded review"
 COMMENT_BODY="E2E seeded PR comment"
 QUEUES=/var/run/hive-metrics
@@ -143,7 +144,9 @@ if [ "$edge" != true ]; then
 fi
 
 # Seed: an admin that owns a PRIVATE repo with an issue and a PR. The PR has a
-# commit status, a comment and a review by a second user.
+# commit status, a comment, a review by a second user and the automerge label
+# that second user (a writer who is not the author) added, so the Forgejo
+# automerge sweep takes it up and dashboard-hold can show the hold refuse it.
 fj admin user create --admin --username "$OWNER" --password "Adm1n-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')" \
 	--email "$OWNER@example.invalid" --must-change-password=false >/dev/null
 fj admin user create --username "$REVIEWER" --password "Rev-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')" \
@@ -172,10 +175,12 @@ api "$TOKEN" POST "$R/statuses/$PR_HEAD" \
 api "$TOKEN" POST "$R/issues/$PR/comments" "$(jq -nc --arg b "$COMMENT_BODY" '{body:$b}')" >/dev/null
 api "$TOKEN" PUT "$R/collaborators/$REVIEWER" '{"permission":"write"}' >/dev/null
 api "$RTOKEN" POST "$R/pulls/$PR/reviews" "$(jq -nc --arg b "$REVIEW_BODY" '{event:"COMMENT",body:$b}')" >/dev/null
-for v in ISSUE PR PR_HEAD MAIN_SHA; do
+MERGE_LABEL_ID=$(api "$TOKEN" POST "$R/labels" "$(jq -nc --arg n "$MERGE_LABEL" '{name:$n,color:"#0e8a16"}')" | jq -r .id)
+for v in ISSUE PR PR_HEAD MAIN_SHA MERGE_LABEL_ID; do
 	case "${!v}" in "" | null) echo "seeding left $v empty" >&2; exit 1 ;; esac
 done
-echo "seeded private $OWNER/$REPO: issue #$ISSUE, PR #$PR (head $PR_HEAD), main $MAIN_SHA"
+api "$RTOKEN" POST "$R/issues/$PR/labels" "$(jq -nc --argjson id "$MERGE_LABEL_ID" '{labels:[$id]}')" >/dev/null
+echo "seeded private $OWNER/$REPO: issue #$ISSUE, PR #$PR (head $PR_HEAD, label $MERGE_LABEL), main $MAIN_SHA"
 
 # The contributor tier's authorized integration: clone and push relays mint
 # a one-hour JWT for it, never the long-lived token.
@@ -189,6 +194,6 @@ FORGEJO_TOKEN="$TOKEN" SSL_CERT_FILE="$STATE/host-bundle.pem" GIT_SSL_CAINFO="$S
 	FJHIVE_URL="$URL" FJHIVE_OWNER="$OWNER" FJHIVE_REPO="$REPO" FJHIVE_ISSUE="$ISSUE" FJHIVE_PR="$PR" \
 	FJHIVE_PR_HEAD="$PR_HEAD" FJHIVE_PR_BRANCH="$PR_BRANCH" FJHIVE_MAIN_SHA="$MAIN_SHA" \
 	FJHIVE_REVIEWER="$REVIEWER" FJHIVE_REVIEW_BODY="$REVIEW_BODY" FJHIVE_COMMENT_BODY="$COMMENT_BODY" \
-	FJHIVE_CHECK_CONTEXT="$CHECK_CONTEXT" FJHIVE_JWT_ISSUER="$ISSUER" FJHIVE_JWT_KEY="$STATE/jwt-signing.pem" \
+	FJHIVE_CHECK_CONTEXT="$CHECK_CONTEXT" FJHIVE_MERGE_LABEL="$MERGE_LABEL" FJHIVE_JWT_ISSUER="$ISSUER" FJHIVE_JWT_KEY="$STATE/jwt-signing.pem" \
 	FJHIVE_JWT_AUDIENCE="$AUDIENCE" FJHIVE_BIN="$ROOT/bin" \
 	go test -tags forgejo_hive_e2e -run '^TestForgejoHiveLane$' -count=1 -v -timeout 30m ./cmd/hive
