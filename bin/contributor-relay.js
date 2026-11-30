@@ -5021,11 +5021,62 @@ function ompConfiguredProviderBlocked(selection) {
   return { provider, model: selection, cause: cred.cause };
 }
 
+// omp says so on startup when it cannot use config.yml's modelRoles.default:
+// `Warning: Default model <x> not found. Using <y>` (the model is not in its
+// catalogue, e.g. a local ollama the container cannot reach), or `Default
+// model <x> is unavailable (no credentials, or not in enabledModels). Using
+// <y>`. It then works every task on <y> while config.yml still says <x>, and
+// until its first turn writes a session there is nothing else to read.
+// Anchored to the start of a pane line (a few chrome glyphs allowed), so a
+// sentence in task output that merely quotes the warning does not match;
+// whitespace inside it may be a pane line wrap.
+const OMP_DEFAULT_FALLBACK_RE = /^[^\w\n]{0,4}(?:Warning:\s*)?Default\s+model\s+(\S+)\s+(?:not\s+found|is\s+unavailable\s+\([^)]*\))\.\s+Using\s+(\S+)/m;
+
+// The fallback getCLIState() first saw on omp's pane, { from, to } as split
+// provider/model spellings; null until one is seen. Only read while omp is
+// starting, before any task prompt has reached the pane (after that the pane
+// holds agent output, which could spoof it), and the FIRST sighting is kept.
+// Sticky on purpose: the warning scrolls off once work starts, while omp keeps
+// running <y>.
+let ompDefaultFallback = null;
+// Latched by the first task prompt delivered to the pane; closes the window in
+// which noteOmpDefaultFallback reads the pane.
+let ompFallbackWindowClosed = false;
+
+// parseOmpDefaultFallback reads omp's fallback warning out of pane text and
+// returns { from, to } (provider/model, effort suffix split off), or null
+// when there is none or either side does not look like a model name.
+function parseOmpDefaultFallback(text) {
+  const m = OMP_DEFAULT_FALLBACK_RE.exec(typeof text === 'string' ? text : '');
+  if (!m) return null;
+  const from = splitOmpSelection(m[1]).model;
+  const to = splitOmpSelection(m[2].replace(/[.,;)]+$/, '')).model;
+  if (!from || !to || from === to) return null;
+  // Both are logged where the host tails the relay: printable ASCII only,
+  // as every provider/model spelling is, so pane text cannot smuggle a
+  // terminal escape into that log.
+  if (!/^[\x21-\x7e]+$/.test(from) || !/^[\x21-\x7e]+$/.test(to)) return null;
+  return { from, to };
+}
+
+// noteOmpDefaultFallback records the first fallback seen on the pane before
+// any task prompt was delivered, and re-detects the model at once so the
+// change is logged when omp announces it.
+function noteOmpDefaultFallback(text) {
+  if (ompDefaultFallback || ompFallbackWindowClosed || taskPromptDelivered) return;
+  const seen = parseOmpDefaultFallback(text);
+  if (!seen) return;
+  ompDefaultFallback = seen;
+  refreshDetectedModel();
+}
+
 // detectOmpSelection returns { model, effort, advisorModel, advisorEffort,
 // source }, each '' when not found. `source` says where the primary came
 // from: 'transcript' (a session's model_change record — what omp actually
 // resolved), 'config' (config.yml's default, which is only what omp WILL
-// resolve if that provider's credential works), or ''. Never throws: every
+// resolve if that provider's credential works), 'fallback' (omp's own
+// startup warning said it could not use that default and named the model it
+// used instead, see OMP_DEFAULT_FALLBACK_RE), or ''. Never throws: every
 // read is best-effort, and a missing sessions directory simply means "not
 // running yet", which the config.yml fallback still answers.
 //
@@ -5060,6 +5111,14 @@ function detectOmpSelection() {
         }
       }
     } catch (_) {}
+  }
+  // The pane said omp could not use this default and named what it runs
+  // instead. Only a sighting for the default config.yml names now counts; a
+  // transcript, once written, still wins (it records what omp resolved).
+  if (out.source === 'config' && ompDefaultFallback && ompDefaultFallback.from === configured.model) {
+    out.model = ompDefaultFallback.to;
+    out.effort = '';
+    out.source = 'fallback';
   }
   if (out.source === 'config' && ompConfiguredProviderBlocked(out.model)) {
     out.model = '';
@@ -5136,7 +5195,7 @@ function detectRunningSelection() {
       effort: sanitizeDeclaredValue(sel.effort || ''),
       advisorModel: sanitizeDeclaredValue(sel.advisorModel || ''),
       advisorEffort: sanitizeDeclaredValue(sel.advisorEffort || ''),
-      source: sel.source === 'transcript' || sel.source === 'config' ? sel.source : '',
+      source: sel.source === 'transcript' || sel.source === 'config' || sel.source === 'fallback' ? sel.source : '',
     };
   } catch (_) { return null; }
 }
@@ -5157,7 +5216,9 @@ function refreshDetectedModel() {
     // is SET to run, not evidence of what it resolved — the transcript is.
     const from = sel && sel.source === 'config'
       ? `${BACKEND} config.yml (no session transcript yet)`
-      : `${BACKEND} session transcript`;
+      : sel && sel.source === 'fallback' && ompDefaultFallback
+        ? `${BACKEND}'s startup warning (it fell back from its configured default ${ompDefaultFallback.from}, which it could not use)`
+        : `${BACKEND} session transcript`;
     console.log(`Detected running model from ${from}: ${m}`);
   }
   if (sel) {
@@ -6098,6 +6159,9 @@ function getCLIState() {
     const text = capturePaneText();
     const state = classifyReadiness(text, BACKEND);
     if (state === 'quota-exhausted') enterQuotaHold(paneQuotaExhaustion(text));
+    // omp could not use its configured default and said what it runs
+    // instead: report that model, not config.yml's (detectOmpSelection).
+    if (BACKEND === 'omp') noteOmpDefaultFallback(text);
     // #7922: an omp whose configured provider credential is DISABLED draws
     // exactly the chrome a ready one does — it has already, silently, picked
     // some other provider's model (the incident: `qwen3-coder:30b` in the
@@ -7010,6 +7074,7 @@ function tmuxSendKeys(text) {
     // when the chrome-idle grace elapses has produced nothing at all.
     promptDeliveryFingerprint = paneFingerprint(captureTmuxLines(TMUX_TAIL_LINES));
     taskPromptDelivered = true;
+    ompFallbackWindowClosed = true;
   } catch (e) {
     console.error('tmux prompt delivery failed:', e.message);
   }
@@ -11907,6 +11972,9 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     detectOmpSelection,
     splitOmpSelection,
     parseOmpConfig,
+    // omp's `Default model <x> not found. Using <y>` startup fallback.
+    parseOmpDefaultFallback,
+    getOmpDefaultFallback: () => ompDefaultFallback,
     // #7922: the omp credential-store gate behind getCLIState().
     ompProviderCredentialState,
     ompConfiguredProviderBlocked,
