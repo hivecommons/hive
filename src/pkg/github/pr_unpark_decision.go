@@ -63,7 +63,10 @@ import (
 // (SetHeadFirstSeen): an older command gets one reply asking for it again,
 // and with no sighting on record the sweep records its own clock as the
 // sighting, so that command gets the same reply. Only with no record wired
-// is nothing recorded or posted.
+// is nothing recorded or posted. The command must also be newer than the
+// branch's latest force-push (latestPRForcePushAt), since a force-push can
+// bring back a head the hive saw before the command; an older one gets the
+// same kind of reply, and an unreadable timeline records nothing.
 func (c *Client) tryUnparkPullRequest(ctx context.Context, displayRepo, owner, repo string, issue *gh.Issue, cutoff time.Time, asked prDecisionQuestion, opts IssueUnparkSweepOptions, result *IssueUnparkSweepResult) (bool, error) {
 	number := issue.GetNumber()
 	comments, err := c.unparkComments(ctx, owner, repo, issue, time.Time{})
@@ -147,6 +150,24 @@ func (c *Client) tryUnparkPullRequest(ctx context.Context, displayRepo, owner, r
 		}
 		if candidate.GetCreatedAt().Time.Before(seen) {
 			if err := c.postUnparkReply(ctx, owner, repo, number, candidate.GetID(), renderPRDecisionBeforeHeadReply(head)); err != nil {
+				return false, err
+			}
+			result.Replies++
+			return true, nil
+		}
+		// The first sighting cannot tell a head that came back: head A
+		// seen, B pushed, the decision posted about B, then a force-push
+		// back to A, whose sighting predates the decision. Returning to an
+		// older commit always takes a force-push, and GitHub stamps that
+		// event's time itself, so a decision binds only when it is also
+		// newer than the latest force-push. A timeline that cannot be read
+		// records nothing and posts nothing; a later pass retries.
+		forcePushedAt, err := c.latestPRForcePushAt(ctx, owner, repo, number)
+		if err != nil {
+			return false, fmt.Errorf("`/hive decision` on %s/%s#%d by %s not recorded: %w", owner, repo, number, actor, err)
+		}
+		if candidate.GetCreatedAt().Time.Before(forcePushedAt) {
+			if err := c.postUnparkReply(ctx, owner, repo, number, candidate.GetID(), renderPRDecisionBeforeForcePushReply(head)); err != nil {
 				return false, err
 			}
 			result.Replies++
@@ -680,6 +701,43 @@ func (c *Client) prDecisionHeadFirstSeen(opts IssueUnparkSweepOptions, owner, re
 // never re-records it.
 func renderPRDecisionBeforeHeadReply(liveHead string) string {
 	return fmt.Sprintf("Nothing was recorded: this decision was posted before the hive first saw this PR's %s, so it does not apply to it. That includes a decision typed in the minutes between a push and the hive's next look at the PR. If it still stands, post it again and it is recorded for %s.",
+		prHeadRef(liveHead), prHeadRef(liveHead))
+}
+
+// latestPRForcePushAt is the server-stamped time of the newest
+// `head_ref_force_pushed` event on the PR's timeline, whatever commit it
+// produced, or zero when the branch was never force-pushed. Commit dates
+// are never read: the pusher writes them.
+func (c *Client) latestPRForcePushAt(ctx context.Context, owner, repo string, number int) (time.Time, error) {
+	ctx = WithRESTCaller(ctx, "hive:issue_unpark_pr_decision")
+	opts := &gh.ListOptions{PerPage: labelTimelinePageSize}
+	var latest time.Time
+	for {
+		page, resp, err := c.client.Issues.ListIssueTimeline(ctx, owner, repo, number, opts)
+		if err != nil {
+			return time.Time{}, fmt.Errorf("reading timeline of %s/%s#%d for force-pushes: %w", owner, repo, number, err)
+		}
+		for _, ev := range page {
+			if ev == nil || !strings.EqualFold(ev.GetEvent(), "head_ref_force_pushed") {
+				continue
+			}
+			if at := ev.GetCreatedAt().Time; at.After(latest) {
+				latest = at
+			}
+		}
+		if resp == nil || resp.NextPage == 0 {
+			return latest, nil
+		}
+		opts.Page = resp.NextPage
+	}
+}
+
+// renderPRDecisionBeforeForcePushReply answers a `/hive decision` posted
+// before the PR's branch was last force-pushed. Like
+// renderPRDecisionBeforeHeadReply it carries no recorded-decision wording or
+// head marker, so reconcileAnsweredPRDecision never re-records it.
+func renderPRDecisionBeforeForcePushReply(liveHead string) string {
+	return fmt.Sprintf("Nothing was recorded: this PR's branch was force-pushed after this decision was posted, so it may be about a different head than this PR's %s. If it still stands for %s, post it again and it is recorded for that head.",
 		prHeadRef(liveHead), prHeadRef(liveHead))
 }
 
