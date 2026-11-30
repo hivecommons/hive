@@ -345,12 +345,21 @@ decision typed in the minutes between a push and the hive's next look at the
 PR: it is judged stale and must be posted again, the price of not trusting a
 pusher-written date. When the hive has no sighting of the head yet, the sweep
 records its own clock as the sighting, so a command already posted gets the
-same reply. The command must also be newer than the branch's latest
-force-push, as GitHub dates it on the PR's timeline: a force-push can bring
-back a head the hive saw before the command, so a `/hive decision` posted
-before the latest force-push gets one reply asking you to post it again for
-the current head. While that timeline cannot be read, nothing is recorded and
-nothing is posted; a later pass tries again.
+same reply. Before recording, on this PR and on one the review asks about,
+the sweep also reads the PR's timeline, where GitHub dates force-pushes and
+base changes itself. A head that left and came back always involves a
+force-push after the hive first saw it (it left by one, or came back by one,
+possibly followed by an ordinary fast-forward push no event records). So when
+the latest force-push is not clearly older than the head's first sighting (or
+than the question, when the review asked): if that force-push produced the
+current head, your decision must be newer than it; if it produced another
+commit, the current head came back afterwards at a time nothing records, so
+the hive treats it as newly seen and your decision must be newer than that
+new sighting. A decision posted at or before a change of the PR's base branch
+does not bind either, since the same head can then merge a different change.
+Each case gets one reply asking you to post the decision again for the
+current head; a repost binds. While the timeline cannot be read, nothing is
+recorded and nothing is posted; a later pass tries again.
 The sweep also reads `/hive decision` at `stage/070-fixing`: approve the
 current head after a body or metadata fix to release a standing request without
 pushing a cosmetic commit. A later trusted GitHub APPROVED review on the same

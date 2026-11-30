@@ -1046,8 +1046,11 @@ func TestSweepIssueUnparkCommandsPRProseAssentDoesNotHideDecision(t *testing.T) 
 // command must not approve B, which nobody saw. It binds only to a head the
 // hive had already seen when the command was posted (SetHeadFirstSeen),
 // never by the head commit's date, which the pusher writes
-// (GIT_COMMITTER_DATE). An older command gets one reply asking for it again;
-// with no sighting on record nothing is recorded or posted.
+// (GIT_COMMITTER_DATE). An older command gets one reply asking for it again.
+// The real record (automerge.SightHead) fills a missing sighting with the
+// sweep's clock, so in production such a head gets that same reply; only a
+// hook that returns no sighting (a fake record here) or no record wired at
+// all leaves nothing recorded and nothing posted.
 func TestSweepIssueUnparkCommandsPRDecisionBindsOnlyToAHeadSeenBefore(t *testing.T) {
 	const number = 2078
 	posted := time.Now().UTC().Add(-2 * time.Hour)
@@ -1133,8 +1136,8 @@ func TestSweepIssueUnparkCommandsPRDecisionBindsOnlyToAHeadSeenBefore(t *testing
 	})
 
 	for name, seen := range map[string]func(string, int, string, time.Time) time.Time{
-		"no sighting on record": headFirstSeenAt(time.Time{}),
-		"no record wired":       nil,
+		"hook returns no sighting (fake record)": headFirstSeenAt(time.Time{}),
+		"no record wired":                        nil,
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec, store, results := sweep(t, seen, 2)
@@ -1150,35 +1153,84 @@ func TestSweepIssueUnparkCommandsPRDecisionBindsOnlyToAHeadSeenBefore(t *testing
 	}
 }
 
-// The first sighting cannot tell a head that came back. Head A is seen,
-// B is pushed, the maintainer posts `/hive decision approve` about B, and
-// before the next sweep the contributor force-pushes back to A, whose
-// sighting predates the command. Returning to an older commit always takes
-// a force-push, which GitHub stamps on the PR's timeline, so the command
-// binds only when it is also newer than the latest force-push.
-func TestSweepIssueUnparkCommandsPRDecisionOlderThanTheLatestForcePush(t *testing.T) {
+// headSightingRecord is a SetHeadFirstSeen record like the hive's own: a
+// sighting on record wins, and a head with none takes the candidate.
+type headSightingRecord struct {
+	at map[string]time.Time
+}
+
+func (r *headSightingRecord) fn(_ string, _ int, sha string, candidate time.Time) time.Time {
+	if at, ok := r.at[sha]; ok {
+		return at
+	}
+	if candidate.IsZero() {
+		return time.Time{}
+	}
+	r.at[sha] = candidate
+	return candidate
+}
+
+const otherDecisionHead = "fedcba9876543210fedcba9876543210fedcba98"
+
+// Neither the first sighting nor the question can tell a head that left
+// and came back, or a base that changed under it. A head that left and came
+// back always involves a force-push after it was first seen (it left by one,
+// or came back by one), and GitHub stamps force-pushes and base changes on
+// the PR's timeline, so the sweep reads it before recording:
+//
+//   - head A seen, force-pushed to B, the decision posted about B, then a
+//     force-push back to A: the event names A, so the command must be newer
+//     than that event;
+//   - head A = B plus more seen, force-pushed to B, the decision posted
+//     about B, then an ordinary fast-forward push back to A, which no event
+//     records: A is treated as unsighted after the force-push, so the
+//     command does not bind until it is newer than a fresh sighting;
+//   - a base change at or after the command widens the diff without moving
+//     the head, so the command does not bind.
+func TestSweepIssueUnparkCommandsPRDecisionBranchMovedAfterTheCommand(t *testing.T) {
 	const number = 2079
 	posted := time.Now().UTC().Add(-2 * time.Hour)
 	approval := humanComment(6200, "maint1", "/hive decision approve\n\nmaint1: the new job may hold `actions: write`.")
 	approval.CreatedAt = posted.Format(time.RFC3339)
 	approval.UpdatedAt = approval.CreatedAt
-	forcePushedAt := func(at time.Time) unparkWireTimelineEvent {
-		return unparkWireTimelineEvent{ID: 1, Event: "head_ref_force_pushed", Actor: wireUser{Login: "contrib1"}, CreatedAt: at.Format(time.RFC3339)}
+	forcePushed := func(at time.Time, commit string) unparkWireTimelineEvent {
+		return unparkWireTimelineEvent{ID: 1, Event: "head_ref_force_pushed", Actor: wireUser{Login: "contrib1"}, CreatedAt: at.Format(time.RFC3339), CommitID: commit}
 	}
-	sweep := func(t *testing.T, timeline []unparkWireTimelineEvent, timelineStatus, passes int) (*unparkServer, *review.HumanChangeRequests, []*IssueUnparkSweepResult) {
+	baseChanged := func(at time.Time) unparkWireTimelineEvent {
+		return unparkWireTimelineEvent{ID: 2, Event: "base_ref_changed", Actor: wireUser{Login: "contrib1"}, CreatedAt: at.Format(time.RFC3339)}
+	}
+	type fixture struct {
+		labels         []string
+		asked          *askedVerdicts
+		timeline       []unparkWireTimelineEvent
+		timelineStatus int
+		sightings      map[string]time.Time
+	}
+	sweep := func(t *testing.T, f fixture, passes int) (*unparkServer, *review.HumanChangeRequests, []*IssueUnparkSweepResult) {
 		t.Helper()
 		stagelabels.Shared().Forget(stagelabels.Key("org/repo", number))
-		issues := []unparkWireIssue{parkedPR(number, "contrib1", []string{PRNeedsDecisionStageLabel, "author/clanker"}, approval)}
+		labels := f.labels
+		if labels == nil {
+			labels = []string{PRNeedsDecisionStageLabel, "author/clanker"}
+		}
+		issues := []unparkWireIssue{parkedPR(number, "contrib1", labels, approval)}
 		c, rec := newUnparkPRClient(t, issues, map[string]string{"maint1": "admin"})
 		rec.postAuthor = "hive[bot]"
-		rec.timelines = map[int][]unparkWireTimelineEvent{number: timeline}
-		rec.timelineStatus = timelineStatus
-		// Head A was first seen well before the command.
-		c.SetHeadFirstSeen(headFirstSeenAt(posted.Add(-3 * time.Hour)))
+		rec.timelines = map[int][]unparkWireTimelineEvent{number: f.timeline}
+		rec.timelineStatus = f.timelineStatus
+		sightings := &headSightingRecord{at: map[string]time.Time{liveDecisionHead: posted.Add(-3 * time.Hour)}}
+		for k, v := range f.sightings {
+			sightings.at[k] = v
+		}
+		c.SetHeadFirstSeen(sightings.fn)
 		store := review.NewHumanChangeRequests("")
+		opts := IssueUnparkSweepOptions{HumanChangeRequests: store, TrustedMerger: trustedMergerSet("maint1")}
+		if f.asked != nil {
+			opts.PRDecisionAsked = f.asked.fn
+		}
 		var results []*IssueUnparkSweepResult
 		for i := 0; i < passes; i++ {
-			result, err := c.SweepIssueUnparkCommands(context.Background(), IssueUnparkSweepOptions{HumanChangeRequests: store, TrustedMerger: trustedMergerSet("maint1")})
+			result, err := c.SweepIssueUnparkCommands(context.Background(), opts)
 			if err != nil {
 				t.Fatalf("sweep %d: %v", i+1, err)
 			}
@@ -1198,39 +1250,119 @@ func TestSweepIssueUnparkCommandsPRDecisionOlderThanTheLatestForcePush(t *testin
 			t.Fatalf("posted = %v, want the approval acknowledgement", got)
 		}
 	}
-
-	t.Run("force-pushed back to a head seen before the command", func(t *testing.T) {
-		rec, store, results := sweep(t, []unparkWireTimelineEvent{forcePushedAt(posted.Add(30 * time.Minute))}, 0, 2)
+	notRecorded := func(t *testing.T, rec *unparkServer, store *review.HumanChangeRequests, results []*IssueUnparkSweepResult, want string) {
+		t.Helper()
 		for i, result := range results {
 			if len(result.PRDecisions) != 0 {
-				t.Fatalf("pass %d recorded %+v, want nothing for a branch force-pushed after the command", i+1, result.PRDecisions)
+				t.Fatalf("pass %d recorded %+v, want nothing", i+1, result.PRDecisions)
 			}
 		}
 		if store.Len() != 0 {
 			t.Fatalf("store holds %d records, want none", store.Len())
 		}
 		got := rec.posted[number]
-		if len(got) != 1 || !strings.Contains(got[0], unparkReplyMarkerPrefix+"6200 -->") || !strings.Contains(got[0], "force-pushed after this decision was posted") || !strings.Contains(got[0], "head `e653b6d`") || !strings.Contains(got[0], "post it again") {
-			t.Fatalf("posted = %v, want one reply over two passes asking for the decision again on head e653b6d", got)
+		if len(got) != 1 || !strings.Contains(got[0], unparkReplyMarkerPrefix+"6200 -->") || !strings.Contains(got[0], want) || !strings.Contains(got[0], "head `e653b6d`") || !strings.Contains(got[0], "post it again") {
+			t.Fatalf("posted = %v, want one reply over %d passes saying %q and asking for the decision again on head e653b6d", got, len(results), want)
 		}
 		if strings.Contains(got[0], "Approval recorded by") || strings.Contains(got[0], prDecisionHeadMarker) {
 			t.Fatalf("the reply reads as a recorded decision, which the restart path would re-record:\n%s", got[0])
 		}
+	}
+	const forcePushedReply = "force-pushed after this decision was posted"
+
+	t.Run("force-pushed back to a head seen before the command", func(t *testing.T) {
+		rec, store, results := sweep(t, fixture{timeline: []unparkWireTimelineEvent{forcePushed(posted.Add(30*time.Minute), liveDecisionHead)}}, 2)
+		notRecorded(t, rec, store, results, forcePushedReply)
 	})
 
-	t.Run("force-pushed before the command", func(t *testing.T) {
-		rec, store, results := sweep(t, []unparkWireTimelineEvent{forcePushedAt(posted.Add(-30 * time.Minute))}, 0, 1)
+	t.Run("force-pushed in the same second as the command", func(t *testing.T) {
+		rec, store, results := sweep(t, fixture{timeline: []unparkWireTimelineEvent{forcePushed(posted, liveDecisionHead)}}, 1)
+		notRecorded(t, rec, store, results, forcePushedReply)
+	})
+
+	// The reviewer's bypass: A (B plus more) seen, force-pushed to B, the
+	// decision posted about B, then a plain fast-forward push back to A.
+	// The latest force-push names B and predates the command.
+	t.Run("fast-forwarded back to a head seen before a force-push", func(t *testing.T) {
+		rec, store, results := sweep(t, fixture{timeline: []unparkWireTimelineEvent{forcePushed(posted.Add(-30*time.Minute), otherDecisionHead)}}, 2)
+		notRecorded(t, rec, store, results, forcePushedReply)
+	})
+
+	t.Run("reposted after the fresh sighting past a force-push", func(t *testing.T) {
+		pushed := posted.Add(-30 * time.Minute)
+		key := liveDecisionHead + "\x40" + pushed.Format(time.RFC3339)
+		rec, store, results := sweep(t, fixture{
+			timeline:  []unparkWireTimelineEvent{forcePushed(pushed, otherDecisionHead)},
+			sightings: map[string]time.Time{key: posted.Add(-10 * time.Minute)},
+		}, 1)
+		recorded(t, rec, store, results[0])
+	})
+
+	t.Run("force-pushed to the head before the command", func(t *testing.T) {
+		rec, store, results := sweep(t, fixture{timeline: []unparkWireTimelineEvent{forcePushed(posted.Add(-30*time.Minute), liveDecisionHead)}}, 1)
+		recorded(t, rec, store, results[0])
+	})
+
+	t.Run("force-pushed elsewhere well before the head was seen", func(t *testing.T) {
+		rec, store, results := sweep(t, fixture{timeline: []unparkWireTimelineEvent{forcePushed(posted.Add(-4*time.Hour), otherDecisionHead)}}, 1)
 		recorded(t, rec, store, results[0])
 	})
 
 	t.Run("no force-push on the timeline", func(t *testing.T) {
-		later := labeledAt(2, "maint1", "kind/bug", posted.Add(time.Hour))
-		rec, store, results := sweep(t, []unparkWireTimelineEvent{later}, 0, 1)
+		later := labeledAt(3, "maint1", "kind/bug", posted.Add(time.Hour))
+		rec, store, results := sweep(t, fixture{timeline: []unparkWireTimelineEvent{later}}, 1)
+		recorded(t, rec, store, results[0])
+	})
+
+	t.Run("base changed after the command", func(t *testing.T) {
+		rec, store, results := sweep(t, fixture{timeline: []unparkWireTimelineEvent{baseChanged(posted.Add(20 * time.Minute))}}, 2)
+		notRecorded(t, rec, store, results, "base branch changed after this decision was posted")
+	})
+
+	t.Run("base changed before the command", func(t *testing.T) {
+		rec, store, results := sweep(t, fixture{timeline: []unparkWireTimelineEvent{baseChanged(posted.Add(-20 * time.Minute))}}, 1)
+		recorded(t, rec, store, results[0])
+	})
+
+	// The asked path: the question was asked on A, B pushed, the decision
+	// posted while B was live, then a force-push back to A before the sweep.
+	t.Run("asked path force-pushed back to the asked head", func(t *testing.T) {
+		asked := newAskedVerdicts(map[int]string{number: liveDecisionHead})
+		asked.at[number] = posted.Add(-time.Hour)
+		rec, store, results := sweep(t, fixture{
+			labels:   []string{"author/clanker"},
+			asked:    asked,
+			timeline: []unparkWireTimelineEvent{forcePushed(posted.Add(30*time.Minute), liveDecisionHead)},
+		}, 2)
+		notRecorded(t, rec, store, results, forcePushedReply)
+	})
+
+	// The question's time is when the verdict was first recorded, which can
+	// be after the asked head was force-pushed away: A first seen, A
+	// force-pushed to B more than the clock margin before the verdict was
+	// recorded, the decision posted while B is live, then a fast-forward
+	// back to A. The force-push is read against A's first sighting, the
+	// earlier of the two.
+	t.Run("asked path fast-forwarded back after a force-push before the question", func(t *testing.T) {
+		asked := newAskedVerdicts(map[int]string{number: liveDecisionHead})
+		asked.at[number] = posted.Add(-time.Hour)
+		rec, store, results := sweep(t, fixture{
+			labels:   []string{"author/clanker"},
+			asked:    asked,
+			timeline: []unparkWireTimelineEvent{forcePushed(posted.Add(-70*time.Minute), otherDecisionHead)},
+		}, 2)
+		notRecorded(t, rec, store, results, forcePushedReply)
+	})
+
+	t.Run("asked path with no force-push", func(t *testing.T) {
+		asked := newAskedVerdicts(map[int]string{number: liveDecisionHead})
+		asked.at[number] = posted.Add(-time.Hour)
+		rec, store, results := sweep(t, fixture{labels: []string{"author/clanker"}, asked: asked}, 1)
 		recorded(t, rec, store, results[0])
 	})
 
 	t.Run("timeline unreadable", func(t *testing.T) {
-		rec, store, results := sweep(t, nil, http.StatusInternalServerError, 2)
+		rec, store, results := sweep(t, fixture{timelineStatus: http.StatusInternalServerError}, 2)
 		for i, result := range results {
 			if len(result.PRDecisions) != 0 || result.Replies != 0 || result.Skipped == 0 {
 				t.Fatalf("pass %d = %+v, want nothing recorded or posted and the PR skipped", i+1, result)
