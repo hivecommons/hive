@@ -127,6 +127,7 @@ Documentation for the current Hive line (branch `v5`; the code and docs live und
 - [vibe-kanban mirror and dispatch](vibe-kanban.md) — default-off side-car that mirrors one repository's admitted hive queue onto a local vibe-kanban board, records board pick-ups as shadow executions, and documents the opt-in `pkg/extwork/vibekanban` report-only workspace dispatch adapter.
 - [Audit campaign](audit-campaign.md) — **Owner-triggered; publication off by default:** run report-only inspections with credential guards, stage receipts, and explicit publication gates.
 - [Public snapshots](snapshots.md) — read-only `/snapshot`, custom CSS, and frame-ancestor sharing.
+- [CLI reference](cli-reference.md): landing page for every Hive command-line tool (`hive`, `hivectl`, `crux`, `bd`, `hive-gh`) and where each one's full reference lives.
 - [hivectl](hivectl.md) — command-line client for the dashboard API, including
   [`hivectl tui`](hivectl.md#tui--live-terminal-dashboard), the full-screen
   terminal dashboard: keybindings, pane cadence, and v1 boundaries. See

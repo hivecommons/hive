@@ -1,0 +1,7 @@
+# CLOMonitor metadata. See https://github.com/cncf/clomonitor/blob/main/docs/checks.md
+#
+# Agent readiness checks analyse the repository homepage by default, which for
+# this repo is hive.hivecommons.dev (the hosted hub). Point them at the
+# documentation site instead.
+agentReadiness:
+  url: https://docs.hivecommons.dev/

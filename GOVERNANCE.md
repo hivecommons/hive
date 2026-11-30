@@ -1,6 +1,6 @@
 # Hive Project Governance
 
-Hive is a CNCF Sandbox project in the Hive Commons organization. The historical KubeStellar governance file now points here and to the Hive Commons organization governance records.
+Hive is the flagship project of Hive Commons, which is a CNCF Sandbox project ([cncf/sandbox#516](https://github.com/cncf/sandbox/issues/516)). The historical KubeStellar governance file now points here and to the Hive Commons organization governance records.
 
 ## Maintainers and authority
 
