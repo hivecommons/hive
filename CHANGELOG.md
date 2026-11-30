@@ -11,6 +11,14 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-30 (v5.395.1)
+
+### Fixed
+
+- An ADVISORY agent with `converse: true` can now post a comment through the issue request relay (`hive-open-issue comment`), as the `converse` docs promise. Before, the relay demanded the `ISSUES_ONLY` tier for a comment, so on a Forgejo hive, where the relay is the only comment route, a comment-only reviewer could not comment at all. Every other relay kind (`issue`, `claim`, `close`, `label`, `edit_pr`) stays on the mode tier, and so does a comment that would park the item (`--blocked-on-pr` or a not-agent-work verdict), since it also adds a label and parks the stage; the relay now checks the label tier for it ([#20349](https://github.com/hivecommons/hive/issues/20349)).
+- The input classifier's readiness is now resolved in one shared place, so boot and the ACMM pack requirements agree on whether it can run.
+- Apply the same lane sign-off rules to brokered and in-pod pushes, including App-linked agent identities.
+
 ## 2026-11-30 (v5.395.0)
 
 ### Added
