@@ -1512,6 +1512,38 @@ select.admin-act{min-width:0;max-width:100%%}
    prefers-reduced-motion blocks: this suppresses a transition nobody asked for
    on ANY setting, rather than honouring a stated preference. */
 :root.cc-theme-switching *,:root.cc-theme-switching *::before,:root.cc-theme-switching *::after{transition:none!important;animation:none!important}
+/* Rankings reflow (#20604, #20697). The ten desktop tracks are ~710px of
+   fixed widths plus gaps and padding, so below 1100px the name column would
+   starve and the row would push the card sideways. Instead the cells reflow
+   onto four lines: rank + contributor, then tier + the three counts, then the
+   sparkline + abandoned count, then MTTR + rework. Placement is by child
+   position because .lb-head and the body rows emit the same ten children in
+   the same order, so the header keeps sitting over the column it labels. The
+   stat tracks stay fixed rem widths for exactly that reason: auto would size
+   per row and the header would drift out of alignment with the numbers.
+   Scoped to #leaderboard-list: the Team leagues rows share .lb-row with only
+   four children and keep their own layout until the phone block below. */
+@media(max-width:1100px){
+  #leaderboard-list .lb-row{grid-template-columns:2.1rem minmax(0,1fr) 3.2rem 3.2rem 3.4rem;column-gap:var(--sp-3);row-gap:var(--sp-2)}
+  #leaderboard-list .lb-row>:nth-child(1){grid-column:1;grid-row:1}
+  #leaderboard-list .lb-row>:nth-child(2){grid-column:2/-1;grid-row:1}
+  #leaderboard-list .lb-row>:nth-child(3){grid-column:1/3;grid-row:2}
+  #leaderboard-list .lb-row>:nth-child(4){grid-column:3;grid-row:2}
+  #leaderboard-list .lb-row>:nth-child(5){grid-column:4;grid-row:2}
+  #leaderboard-list .lb-row>:nth-child(6){grid-column:5;grid-row:2}
+  #leaderboard-list .lb-row>:nth-child(7){grid-column:1/3;grid-row:3;text-align:left}
+  #leaderboard-list .lb-row>:nth-child(8){grid-column:3/-1;grid-row:3}
+  #leaderboard-list .lb-row>:nth-child(9){grid-column:1/3;grid-row:4;text-align:left}
+  #leaderboard-list .lb-row>:nth-child(10){grid-column:3/-1;grid-row:4}
+  /* The uppercase, letter-spaced header labels are the widest thing in the
+     stat tracks; drop them a notch so "Findings" fits 3.4rem. */
+  #leaderboard-list .lb-head .lb-stat,#leaderboard-list .lb-head .lb-rank{font-size:var(--fs-2xs)}
+  #leaderboard-list .lb-spark{justify-content:flex-start}
+  /* The MTTR cell spans only the rank and name tracks: let "low sample" wrap
+     under the value instead of running into the next cell on a 320px phone. */
+  #leaderboard-list .lb-clanker{white-space:normal}
+  #leaderboard-list .lb-low-sample{display:inline-block;margin-left:var(--sp-2)}
+}
 /* ── #4537 Phone portrait (~390 CSS px). The page had breakpoints at 900/860/768/
    560/520 and then nothing, so an iPhone in portrait fell off the right edge.
    Four compounding causes, fixed here plus two structural ones above
@@ -1527,35 +1559,12 @@ select.admin-act{min-width:0;max-width:100%%}
       horizontal axis makes that deliberate instead of inherited.
    3. padding:40px 48px at every width spends a quarter of the screen on
       gutters, leaving ~294px of content column.
-   4. .lb-row's seven tracks are ~470px of fixed widths before gaps or padding.
+   4. .lb-row's seven tracks were ~470px of fixed widths before gaps or padding
+      (ten tracks and ~710px since #20604; the Rankings reflow above handles them).
 
    Kept as one block at the end of the sheet so the phone overrides win on
    source order without inflating specificity. It stays ahead of the %%s custom
    CSS slot below, so an operator's own stylesheet still has the last word. */
-/* Leaderboard reflow (#20604). The ten desktop tracks are ~710px of fixed
-   widths plus gaps and padding, so below 1100px the name column would starve
-   and the row would push the card sideways. Instead the cells reflow onto four
-   lines: rank + contributor, then tier + the three counts, then the sparkline +
-   abandoned count, then MTTR + rework. Placement is by child position because
-   .lb-head and the body rows emit the same ten children in the same order, so
-   the header keeps sitting over the column it labels. The stat tracks stay
-   fixed rem widths for exactly that reason: auto would size per row and the
-   header would drift out of alignment with the numbers. */
-@media(max-width:1100px){
-  .lb-row{grid-template-columns:2.1rem minmax(0,1fr) 3.2rem 3.2rem 3.4rem;column-gap:var(--sp-3);row-gap:var(--sp-2)}
-  .lb-row>:nth-child(1){grid-column:1;grid-row:1}
-  .lb-row>:nth-child(2){grid-column:2/-1;grid-row:1}
-  .lb-row>:nth-child(3){grid-column:1/3;grid-row:2}
-  .lb-row>:nth-child(4){grid-column:3;grid-row:2}
-  .lb-row>:nth-child(5){grid-column:4;grid-row:2}
-  .lb-row>:nth-child(6){grid-column:5;grid-row:2}
-  .lb-row>:nth-child(7){grid-column:1/3;grid-row:3;text-align:left}
-  .lb-row>:nth-child(8){grid-column:3/-1;grid-row:3}
-  .lb-row>:nth-child(9){grid-column:1/3;grid-row:4;text-align:left}
-  .lb-row>:nth-child(10){grid-column:3/-1;grid-row:4}
-  .lb-spark{justify-content:flex-start}
-  .lb-low-sample{display:inline;margin-left:var(--sp-2)}
-}
 @media(max-width:600px){
   /* Wrap rather than scroll: a horizontal scroller with no visible scrollbar
      hides the trailing tabs just as effectively as the overflow did. Wrapping
@@ -1576,11 +1585,18 @@ select.admin-act{min-width:0;max-width:100%%}
   /* Slightly tighter card-internal gutters on the densest rows. */
   .clanker-row,.lb-row,.cc-q-item,.cc-tg-item,.cc-tg-head{padding-left:14px;padding-right:14px}
 
-  /* Leaderboard: the four-line reflow above already applies; phones only
-     tighten the header labels. */
+  /* Leaderboard rows outside the Rankings (the four-child Team leagues rows)
+     reflow onto lines by child position here, as before #20604; the Rankings
+     use the scoped four-line reflow above, which also covers 600-1100px. */
+  .lb-row{grid-template-columns:2.1rem minmax(0,1fr) 3.2rem 3.2rem 3.4rem;column-gap:var(--sp-3);row-gap:var(--sp-2)}
+  .lb-row>:nth-child(1){grid-column:1;grid-row:1}
+  .lb-row>:nth-child(2){grid-column:2/-1;grid-row:1}
+  .lb-row>:nth-child(3){grid-column:1/3;grid-row:2}
+  .lb-row>:nth-child(4){grid-column:3;grid-row:2}
   /* The uppercase, letter-spaced header labels are the widest thing in the stat
      tracks; drop them a notch so "Findings" fits 3.4rem. */
   .lb-head .lb-stat,.lb-head .lb-rank{font-size:var(--fs-2xs)}
+  .lb-spark{justify-content:flex-start}
   .lb-trend{padding-left:14px;padding-right:14px}
 }
 </style>%s%s</head><body>

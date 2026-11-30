@@ -25,6 +25,21 @@ func rankingsClankerBlock(t *testing.T, page string) string {
 	return page[start : start+end]
 }
 
+// rankingsReflowBlock returns the body of the Rankings narrow-width media block.
+func rankingsReflowBlock(t *testing.T, page string) string {
+	t.Helper()
+	const open = "@media(max-width:1100px){\n"
+	start := strings.Index(page, open)
+	if start < 0 {
+		t.Fatal("contribute page has no @media(max-width:1100px) Rankings block")
+	}
+	end := strings.Index(page[start:], "\n}\n")
+	if end < 0 {
+		t.Fatal("unterminated @media(max-width:1100px) block")
+	}
+	return page[start+len(open) : start+end]
+}
+
 // hivecommons/hive#20604: the public contribute Rankings carry the clanker
 // MTTR and Rework columns after Abandoned, reflow them onto their own line on
 // narrow screens, and read only the public aggregates.
@@ -45,10 +60,27 @@ func TestContributeRankingsClankerColumnsSource(t *testing.T) {
 	}
 	// The reflow must be inside the narrow-width media block, so a phone never
 	// gets the ten-track desktop row (which would scroll sideways).
-	mq := strings.Index(landing, "@media(max-width:1100px){\n  .lb-row{grid-template-columns:2.1rem minmax(0,1fr)")
-	nth10 := strings.Index(landing, ".lb-row>:nth-child(10)")
-	if mq < 0 || nth10 < mq {
-		t.Error("the Rankings reflow (children 9 and 10 included) must sit inside @media(max-width:1100px)")
+	block := rankingsReflowBlock(t, landing)
+	for _, want := range []string{
+		"#leaderboard-list .lb-row{grid-template-columns:2.1rem minmax(0,1fr) 3.2rem 3.2rem 3.4rem;",
+		"#leaderboard-list .lb-row>:nth-child(10){grid-column:3/-1;grid-row:4}",
+		// The header labels must shrink wherever the narrow tracks apply,
+		// not only under 600px, or "Findings" spills out of 3.4rem.
+		"#leaderboard-list .lb-head .lb-stat,#leaderboard-list .lb-head .lb-rank{font-size:var(--fs-2xs)}",
+		// The MTTR cell is narrow on a phone: the hint must be free to wrap.
+		"#leaderboard-list .lb-clanker{white-space:normal}",
+	} {
+		if !strings.Contains(block, want) {
+			t.Errorf("Rankings reflow block missing %q", want)
+		}
+	}
+	// The Team leagues rows share .lb-row with four children; an unscoped rule
+	// in the 1100px block would reflow them on tablets too (#20697).
+	for _, line := range strings.Split(block, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, ".lb") {
+			t.Errorf("unscoped rule in the Rankings reflow block: %q", line)
+		}
 	}
 	// Privacy: the public renderer never touches the per-PR rows the
 	// authenticated contributors API carries.
@@ -80,7 +112,10 @@ function opsSortableTable(id,opts){return {rows:opts.rows,ariaSort:()=> 'none',h
 ` + extractJSFunc(t, landing, "function esc(s){") + "\n" +
 		rankingsClankerBlock(t, landing) + "\n" +
 		extractJSFunc(t, landing, "function lbRow(e,rank){") + "\n" +
-		extractJSFunc(t, landing, "function renderLeaderboard(contribs){") + `
+		extractJSFunc(t, landing, "function renderLeaderboard(contribs){") + "\n" +
+		extractJSFunc(t, landing, "function opsSortEmpty(v){") + "\n" +
+		extractJSFunc(t, landing, "function opsSortNumeric(v){") + "\n" +
+		extractJSFunc(t, landing, "function opsSortRows(rows,col,dir,type,valueOf){") + `
 const DASH='—';
 // Durations: minutes, hours plus minutes, and days past 48h.
 assert.equal(lbClankerDuration(45*60), '45m');
@@ -151,6 +186,21 @@ assert.ok(rows[0].includes('>3h 20m<') && rows[0].includes('>1.5<'), rows[0]);
 assert.ok(rows[1].includes('low sample'), rows[1]);
 assert.equal((rows[2].match(new RegExp(DASH, 'g')) || []).length, 2, rows[2]);
 for (const leak of ['secret/repo', '4242']) assert.ok(!html.includes(leak), 'per-PR detail leaked: ' + leak);
+
+// Sorting through the shipped comparator: rows with no 30-day sample sort
+// last in both directions (#20697).
+const sortRows = [
+  {entry: {github_username: 'none'}, rank: 1},
+  {entry: {github_username: 'slow', clanker_stats: {last_30d: {n: 6, mttr_median_s: 9000, rework_n: 6, rework_mean: 2}}}, rank: 2},
+  {entry: {github_username: 'fast', clanker_stats: {last_30d: {n: 6, mttr_median_s: 600, rework_n: 6, rework_mean: 0.5}}}, rank: 3},
+];
+for (const kind of ['mttr', 'rework']) {
+  const value = (r) => lbClankerSortValue(r.entry.clanker_stats, kind);
+  const asc = opsSortRows(sortRows, kind, 'asc', 'number', value).map(r => r.entry.github_username);
+  const desc = opsSortRows(sortRows, kind, 'desc', 'number', value).map(r => r.entry.github_username);
+  assert.deepEqual(asc, ['fast', 'slow', 'none'], kind + ' asc');
+  assert.deepEqual(desc, ['slow', 'fast', 'none'], kind + ' desc');
+}
 `
 	if out, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {
 		t.Fatalf("Rankings clanker rendering failed: %v\n%s", err, out)

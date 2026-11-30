@@ -100,7 +100,7 @@ the PR's merge or close time), each with its sample size `n` (`n` for MTTR,
   table) shows **MTTR** and **Rework** columns after Abandoned, read from the
   same public `clanker_stats`. MTTR is the 30-day median time to merge (for
   example `3h 20m` or `2.1d`); Rework is the 30-day mean reworks per merged
-  PR. The tooltip carries the all-time value, the CI and review split, and
+  PR whose pushes were tracked (PRs from before `rework_since` are left out). The tooltip carries the all-time value, the CI and review split, and
   each window's `n`. Under 5 the value shows with a "low sample" hint; no data
   shows `—`; a window whose merged PRs predate rework tracking shows `—` with
   "Rework counted since <date>". Below 1100px wide the row reflows and MTTR and
