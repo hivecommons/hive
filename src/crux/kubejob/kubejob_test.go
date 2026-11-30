@@ -1014,6 +1014,39 @@ func TestNetworkNoneNeverDeletesItsPolicyByName(t *testing.T) {
 	}
 }
 
+// TestNetworkNoneCancelledRunLeavesItsPolicyToGC (#19971 review): a claim
+// kick with network: none whose context ends while the resumed Job runs
+// deletes the Job and never deletes its policy by name; the policy goes with
+// the Job through its ownerReference.
+func TestNetworkNoneCancelledRunLeavesItsPolicyToGC(t *testing.T) {
+	api := newFakeAPI()
+	api.statuses = []string{statusPending}
+	api.podStatus = "running"
+	srv := httptest.NewServer(api.handler(t))
+	defer srv.Close()
+	l := newLauncher(srv, Options{Network: NetworkNone})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	api.onJobGet = cancel
+	if _, err := l.Run(ctx, specFor("/data/agents/sandbox/deps-123")); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Run error = %v, want the ended context", err)
+	}
+	if api.policy == nil || len(api.patches) == 0 {
+		t.Fatalf("the Job was not resumed behind its policy (policy=%v patches=%v)", api.policy != nil, api.patches)
+	}
+	if !api.deleted {
+		t.Error("a cancelled Job must be deleted so the workload stops")
+	}
+	for _, d := range api.deletes {
+		if !strings.Contains(d, "/jobs/") {
+			t.Errorf("delete %s: the claim transport must never delete its policy by name", d)
+		}
+	}
+	if api.policyDeleted {
+		t.Error("the policy was deleted by name instead of left to garbage collection")
+	}
+}
+
 // TestNetworkNoneResumeRefusalNamesTheClaimRole (#19971 review): a claim
 // spoke upgraded without the patch grant fails at the resume, and the error
 // names the claim-only Role to bind, never the copy Role.

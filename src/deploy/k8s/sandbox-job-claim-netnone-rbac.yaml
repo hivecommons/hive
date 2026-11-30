@@ -25,7 +25,11 @@
 # `patch` on jobs are namespace-wide. A holder could create a NetworkPolicy of
 # its choosing (an allow-all policy overrides default-deny) and patch any Job
 # in the namespace. Before #19971 this mode needed create and delete on
-# networkpolicies; it now needs no delete.
+# networkpolicies; it now needs no delete. Applying
+# sandbox-job-copy-admission.yaml and labelling the namespace narrows these
+# grants for this mode too: that policy limits Job updates and NetworkPolicy
+# creates by hive's service account to its own hive-kick-* objects, and it
+# admits the claim transport's deny-all policy and resume.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
