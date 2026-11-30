@@ -129,6 +129,14 @@ type PullRequest struct {
 	// author kind makes. The verdict refresh reads it to leave the hive's
 	// own PRs out of the fix cycle cap's per-PR count.
 	AppAuthored bool
+	// RequiredChecks are the runs, on HeadSHA, of the checks the PR's base
+	// requires, from the cycle's CI snapshot (github.PRCIActivity), and
+	// RequiredChecksObservedAt is when that snapshot was taken. The planner
+	// reads them only for another bot's changes_requested head, to re-ask it
+	// once after a check that was red when the verdict arrived has
+	// passed (checkRecoveredRevisitDue). Never part of a prompt.
+	RequiredChecks           []RequiredCheckRun
+	RequiredChecksObservedAt time.Time
 }
 
 func PullRequestBodyDigest(title, body string) string {

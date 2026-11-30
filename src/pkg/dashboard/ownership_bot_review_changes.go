@@ -68,6 +68,14 @@ func botPRReviewRerunReason(repo string, failed botPRFailedCheck) string {
 // requires_human or reject hold, never to changes_requested, and the merge
 // classifier's review gate reads neither: the head still waits for the
 // repo's maintainers to close it or for the bot's next version.
+//
+// What does move it is a required check that was red when the verdict
+// arrived and has passed since: the review planner asks the head once more
+// (review.FixDispatchExcludedRevisitCheckRecovered, at most once per head),
+// so a person's re-run that passes reaches a reviewer instead of waiting
+// here. An approve takes the PR off the list into its normal lane; a second
+// changes_requested leaves this row as it is. While the check is still red
+// the row stays bot_pr_review_rerun.
 func (e ownershipEnv) botPRReviewChangesOwnership(pr github.PullRequest) (Ownership, bool) {
 	head := strings.TrimSpace(pr.HeadSHA)
 	if head == "" || !e.otherBotFixWithheld(pr) {
