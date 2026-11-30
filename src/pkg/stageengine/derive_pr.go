@@ -318,6 +318,11 @@ func passDecision(verdict stageVerdict, role stagelabels.Role, obs stageObservat
 		verdict.Rank = stageRankOwned
 		obs.Reason = pass.ForkEscalationReason
 	}
+	if !verdict.Terminal && !pass.AdoptionLive && pass.AuthorRepliedReason != "" && verdict.Stage != stagelabels.None {
+		verdict.Stage = stagelabels.NeedsDecision
+		verdict.Rank = stageRankOwned
+		obs.Reason = pass.AuthorRepliedReason
+	}
 	if HoldsEscalation(verdict) {
 		reason := pass.ForkEscalationReason
 		if pass.AdoptionLive {

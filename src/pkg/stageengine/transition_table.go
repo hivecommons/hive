@@ -64,6 +64,7 @@ var diagramEdges = map[Edge]bool{
 	{stagelabels.NeedsAuthor, stagelabels.ReviewPending}:                true, // author pushes a new head
 	{stagelabels.ReturnedToContributor, stagelabels.ReviewPending}:      true, // author pushes a new head
 	{stagelabels.ReturnedToContributor, stagelabels.AdoptedByHive}:      true, // clanker unavailable, adopted
+	{stagelabels.ReturnedToContributor, stagelabels.NeedsDecision}:      true, // adoption due but the author replied after the nudge (author-replied-after-nudge)
 	{stagelabels.AdoptedByHive, stagelabels.AwaitingMergeAdmission}:     true, // in-place fix green and approved
 	{stagelabels.AdoptedByHive, stagelabels.PreMergeSoak}:               true, // lane admits the hive's head, soak running
 	{stagelabels.AdoptedByHive, stagelabels.MergeQueue}:                 true, // lane admits the hive's head, soak complete

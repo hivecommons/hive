@@ -1149,6 +1149,12 @@ func (c *Engine) adoptContributorPR(ctx context.Context, store *stagelabels.Stor
 			c.info("stage labels: adoption due but the author's repository permission is unreadable; deferred", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "policy", policy.maintainerPolicy())
 		}
 		return 0, nil
+	} else if !requested && c.adoptionAwaitsAuthorReply(ctx, store, key, obs, rec, reason, now) {
+		// The author answered the review in writing after the nudge
+		// instead of pushing: the stage pass parks the PR at 085 for a
+		// maintainer. Read after the holds above, so only an adoption
+		// nothing else holds costs the reply reads, once per head.
+		return 0, nil
 	}
 	store.ClearAdoptionBlocked(key)
 	files, fence, err := c.adoptionDiffFiles(ctx, obs)

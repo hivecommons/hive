@@ -367,6 +367,14 @@ type PRPassFacts struct {
 	// waited at 072 past the stage dwell and the pass moved it to 085, or
 	// held that escalation against a weak opinion.
 	ForkEscalationReason string
+	// AuthorRepliedReason is the 085 reason (stagelabels.AuthorRepliedReason)
+	// when the hive held this head's automatic adoption because the PR's
+	// author replied on the PR after the nudge, and no person has answered
+	// since: whatever stage the lanes read, short of a terminal one or a
+	// live adoption, the head stays at 085 so a maintainer decides instead
+	// of the hive taking the PR over, and the park does not flap while
+	// checks re-run on the head. "" otherwise.
+	AuthorRepliedReason string
 	// AdoptionRefusedReason is set when the record holds a terminal
 	// refusal of a delegated supersede at this head
 	// (stagelabels.AdoptBlockedSupersedeConflict): the PR keeps its lane's

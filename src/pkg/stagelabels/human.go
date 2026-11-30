@@ -510,6 +510,20 @@ const (
 	// it and the bot rewrites it, so the finding goes to a maintainer
 	// instead of back to the "author" (071).
 	LaneReasonBotAuthorFinding = "bot-author:finding"
+	// LaneReasonAuthorRepliedAfterNudge is the 085 reason for a contributor
+	// PR sent back for the review's requested changes whose automatic
+	// adoption came due while its author had replied on the PR after the
+	// nudge (a comment, a review or a review-thread comment), with no new
+	// commit: the author answered the review in writing, and adoption
+	// cannot be undone, so a maintainer decides (merge as is, give
+	// direction, or adopt it now) instead of the hive taking the PR over.
+	// AuthorRepliedReason adds LaneReasonAuthorRepliedPersonChangesSuffix
+	// when a person's change request also stood on the head.
+	LaneReasonAuthorRepliedAfterNudge = "author-replied-after-nudge"
+	// LaneReasonAuthorRepliedPersonChangesSuffix marks the author-replied
+	// park of a head a person also requested changes on: an approval does
+	// not clear that review, so merging as is is not on offer.
+	LaneReasonAuthorRepliedPersonChangesSuffix = ":person-changes-requested"
 	// LaneReasonBotAuthorOptionalRedPrefix opens the 085 reason for a PR
 	// another bot opened and regenerates (a dependency bump, a workflow's
 	// promotion PR) that a lane handed to a person to merge, whose only
@@ -1313,6 +1327,57 @@ func BotAuthorFindingRoute(head, bot, base, summary string) Route {
 			"**Fix it on " + where + "** — when the finding is about code this PR carries over, land the fix there (or open an issue for it); " + bot + "'s next run brings it into this PR, and the new head is reviewed again.",
 			"**Merge it as is** — merge this PR yourself when the finding should not hold it back.",
 			"**Close it** — close the PR when this run should not land.",
+		},
+	}
+}
+
+// AuthorRepliedReason is the 085 reason for a head the author's reply
+// parked (LaneReasonAuthorRepliedAfterNudge), with
+// LaneReasonAuthorRepliedPersonChangesSuffix when a person's change request
+// stood on the head.
+func AuthorRepliedReason(personChanges bool) string {
+	if personChanges {
+		return LaneReasonAuthorRepliedAfterNudge + LaneReasonAuthorRepliedPersonChangesSuffix
+	}
+	return LaneReasonAuthorRepliedAfterNudge
+}
+
+// ParseAuthorReplied reports whether reason is an AuthorRepliedReason (any
+// case), and whether it carries the person's change request.
+func ParseAuthorReplied(reason string) (personChanges, ok bool) {
+	switch strings.ToLower(strings.TrimSpace(reason)) {
+	case LaneReasonAuthorRepliedAfterNudge:
+		return false, true
+	case LaneReasonAuthorRepliedAfterNudge + LaneReasonAuthorRepliedPersonChangesSuffix:
+		return true, true
+	}
+	return false, false
+}
+
+// AuthorRepliedRoute is the 085 hand-off for a head the author's reply
+// parked: the entry comment says the author answered the review in writing
+// instead of pushing, so the hive did not take the PR over, and names the
+// answers a maintainer has. changesBy is the person whose change request
+// stands on the head ("" when none): merging as is is then not offered.
+func AuthorRepliedRoute(head, author, changesBy string) Route {
+	who := "The PR's author"
+	if author = strings.TrimSpace(author); author != "" {
+		who = "The PR's author (`" + author + "`)"
+	}
+	reasons := []string{who + " replied on the PR after the hive sent it back for the review's requested changes, without pushing a new commit (`" + ShortSHA(head) + "`), so the hive did not take it over; a maintainer decides"}
+	merge := "**Merge it as is**: approve this head (Approve on the dashboard, or a `/hive decision approve` reply) when the author's reply settles the review."
+	if changesBy = strings.TrimSpace(changesBy); changesBy != "" {
+		merge = "**Merge it as is**: not on offer while `" + changesBy + "`'s change request stands on this head; an approval does not clear it. They re-review, or a maintainer dismisses the review first."
+	}
+	return Route{
+		Stage:          NeedsDecision,
+		Reasons:        reasons,
+		Head:           head,
+		ActionsHeading: "Your options:",
+		Actions: []string{
+			merge,
+			"**Give direction**: record what should change. If the author's hive is still offline, the hive takes the PR over on its next pass.",
+			"**Adopt now**: let the hive take the PR over now, from the dashboard.",
 		},
 	}
 }

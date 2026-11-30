@@ -455,6 +455,16 @@ type Record struct {
 	// ForkRehomeRefusedHead is the head of a fork PR the hive declined to
 	// move into a branch of the base repository (supersede / re-home).
 	ForkRehomeRefusedHead string `json:"fork_rehome_refused_head,omitempty"`
+	// AuthorRepliedHead / AuthorRepliedAt record that automatic adoption
+	// came due at this head after the PR's author had replied on the PR
+	// since the nudge, and when the hive held it for that: the PR waits at
+	// 085 (AuthorRepliedReason) until a person answers. AuthorRepliedChangesBy
+	// is the person whose change request stood on the head then ("" when
+	// none). The replies are read once per head; a new head no longer
+	// matches.
+	AuthorRepliedHead      string    `json:"author_replied_head,omitempty"`
+	AuthorRepliedAt        time.Time `json:"author_replied_at,omitzero"`
+	AuthorRepliedChangesBy string    `json:"author_replied_changes_by,omitempty"`
 	// AuthorUpdateOwedHead / AuthorUpdateOwedAt record the head of an
 	// agent author's fork PR that was sent back at 072 for a branch update
 	// the App could not push (fork-workflow-update), and when that stage was
@@ -2062,6 +2072,27 @@ func (s *Store) MarkForkRehomeRefused(key, head string) {
 	s.dirty = true
 }
 
+// AuthorReplied reports whether the hive held head's automatic adoption
+// because the author replied on the PR after the nudge.
+func (r Record) AuthorReplied(head string) bool {
+	return head != "" && r.AuthorRepliedHead == head
+}
+
+// MarkAuthorReplied records that head's automatic adoption was held at now
+// because the author replied on the PR after the nudge; changesBy is the
+// person whose change request stood on the head ("" when none).
+func (s *Store) MarkAuthorReplied(key, head, changesBy string, now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.items[key]
+	if !ok || head == "" || r.AuthorRepliedHead == head {
+		return
+	}
+	r.AuthorRepliedHead, r.AuthorRepliedAt, r.AuthorRepliedChangesBy = head, now, changesBy
+	s.items[key] = r
+	s.dirty = true
+}
+
 // AuthorUpdateOwedSince is when head was first sent back to its agent
 // author for a branch update the App could not push, or zero when the
 // record holds no such note for head.
@@ -2173,6 +2204,7 @@ func (s *Store) MarkAdoptedInPlace(key, head, reason string, now time.Time) {
 	r.AdoptedIntentHead, r.AdoptedForReview = head, false
 	r.AdoptMode, r.AdoptReason = AdoptModeInPlace, reason
 	r.AdoptBlockedHead, r.AdoptBlockedBy, r.AdoptBlockedAt = "", "", time.Time{}
+	r.AuthorRepliedHead, r.AuthorRepliedAt, r.AuthorRepliedChangesBy = "", time.Time{}, ""
 	r.AdoptedHeadAt = now
 	s.items[key] = r
 	s.dirty = true
@@ -2283,6 +2315,7 @@ func (s *Store) MarkAdopted(key, head string, by int, now time.Time) {
 	r.AdoptMode = AdoptModeSupersede
 	r.AdoptCopyConflicting = false
 	r.AdoptBlockedHead, r.AdoptBlockedBy, r.AdoptBlockedAt = "", "", time.Time{}
+	r.AuthorRepliedHead, r.AuthorRepliedAt, r.AuthorRepliedChangesBy = "", time.Time{}, ""
 	r.AdoptForcedBy, r.AdoptForcedAt = "", time.Time{}
 	r.RerouteTo, r.RerouteBy, r.RerouteAt, r.RerouteReason, r.RerouteHead = "", "", time.Time{}, "", ""
 	s.items[key] = r
@@ -2321,6 +2354,14 @@ const AdoptBlockedForkRehomeRefused = "fork-rehome-refused"
 // hive closes it as a duplicate with a thank-you note; if the close is
 // suppressed or fails the block still keeps the adoption off.
 const AdoptBlockedCoveredByOpenPR = "covered-by-open-pr"
+
+// AdoptBlockedApprovedAsIs is the AdoptBlockedBy reason for a head the
+// author's reply had parked (Record.AuthorReplied) that a maintainer then
+// approved as is while the review swarm's verdict still asks for changes:
+// the approval asks for the PR as it is, not for the hive's fixer, so the
+// automatic adoption stays held until the author pushes, the review stops
+// asking, or an operator presses Adopt now.
+const AdoptBlockedApprovedAsIs = "approved-as-is"
 
 // AdoptBlockedSupersedeConflict is the AdoptBlockedBy reason (and the 07x
 // lane reason) for a supersession whose head could not be replayed onto a
