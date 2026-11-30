@@ -116,6 +116,13 @@ func saveCustomerConsents(path string, records map[string]customerConsent) error
 	if st, ok := crmColonyOnly(); ok {
 		return crmOnlySaveConsents(st, path, records)
 	}
+	// A colony.db the hub could not open holds the consent records (colony
+	// is the only store, #20150): a grant written beside it now would be a
+	// consents directory the next boot can only set aside. Refused until
+	// the store opens.
+	if crmStoreUnavailable() {
+		return errCRMStoreUnavailable
+	}
 	if len(records) == 0 {
 		if err := removeCustomerConsents(path); err != nil {
 			return err

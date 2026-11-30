@@ -33,10 +33,10 @@ package customers
 //
 // After that every change is one colony transaction and nothing writes the
 // JSON. A write that fails is returned to the caller and nothing changes.
-// ExportColony writes people.json and enrichment.json back out, and a boot
-// in any other mode that finds no people.json beside a colony-only
-// colony.db restores them first, so going back to colony, shadow or json
-// is only a mode change.
+// ExportColony writes people.json and enrichment.json back out; it is the
+// way back out since colony became the only store (#20150), when no
+// configuration selects another mode. The restore in another mode remains
+// for a boot of an older release.
 
 import (
 	"bytes"
@@ -666,7 +666,7 @@ func attachColonyOnly(s *Store, logger *slog.Logger) (*Colony, error) {
 			// Written after the migration (an older binary that read
 			// colony-only as json, or a restore whose cleanup failed):
 			// neither copy can be chosen safely, so nothing is.
-			return nil, fmt.Errorf("customers: %s is newer than the colony-only migration (%s); move it aside to keep colony.db, or run hive colony export and set another mode to keep it",
+			return nil, fmt.Errorf("customers: %s is newer than the colony-only migration (%s); colony is the only store, so stop the hive, compare it with hive colony export --format hive-people-json, re-enter anything only it holds after the start, and move it aside (never delete it) to run on colony.db",
 				FileName, m.MigratedAt.UTC().Format(time.RFC3339))
 		}
 		// Older than the migration: a stale copy put back. Taking it as the
@@ -794,6 +794,12 @@ func migrateColonyOnly(s *Store, logger *slog.Logger) (*Colony, error) {
 	if err != nil {
 		c.logWarn("[customers] colony-only migration not run: enrichment.json unreadable; running in colony mode, the JSON kept",
 			"error", err)
+		return c, nil
+	}
+	// An enrichment.json that does not parse is never renamed away as if it
+	// were empty: the migration waits, and the file stays where it is.
+	if len(enrichData) > 0 && !json.Valid(enrichData) {
+		c.logWarn("[customers] colony-only migration not run: enrichment.json does not parse; running in colony mode, the JSON kept")
 		return c, nil
 	}
 	enrich := parseEnrichment(enrichData)

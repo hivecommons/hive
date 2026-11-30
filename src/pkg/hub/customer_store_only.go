@@ -204,8 +204,12 @@ type hubColonyOnlyDoc struct {
 // holds while colony-only is not running.
 var errCRMHeldInColony = errors.New("hub customer store: this record's customer fields are held in colony.db, which is not open in colony-only mode")
 
+// errCRMStoreUnavailable refuses a consent write while crmStoreUnavailable.
+var errCRMStoreUnavailable = errors.New("hub customer store: colony.db not open")
+
 // crmStoreUnavailable reports a colony.db on disk that this boot did not
-// open (a fallback to json): a delete must not skip forgetting the person.
+// open (a fallback to json): a delete must not skip forgetting the person,
+// and no consent is written beside it.
 func crmStoreUnavailable() bool {
 	if st, _ := hubCRM.active(); st != nil {
 		return false

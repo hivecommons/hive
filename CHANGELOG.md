@@ -11,6 +11,27 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-30 (v5.396.0)
+
+### Added
+
+- The guide lane now reviews approved repository knowledge notes (`docs/knowledge`, `src/docs/knowledge`, `.hive/knowledge`, `.hive/wiki` and any configured knowledge path) weekly for stale paths, identifiers and thresholds. It reports through each mode's existing advisory, issue or documentation PR gates; every note-editing PR carries `documentation,hold` so a human approves it, and the guide never changes a fact's state directly.
+- When `github.identities.reviewer` is configured and agents run on per-agent UIDs, the hive now loads the reviewer App beside the author App: its own key, its own installation token cached at `/var/run/hive-metrics/gh-app-token-reviewer.cache` (0600), and a reviewer GitHub client whose requests are accounted to a separate rate-limit bucket so they never move the author core budget ([#20560](https://github.com/hivecommons/hive/issues/20560), RFC [#20153](https://github.com/hivecommons/hive/issues/20153)). A missing key, missing installation, failed mint or shared-UID mode falls back to the author App with one warning, a `reviewer_identity` dashboard health check (warn) and a `github.identity.reviewer.fallbacks` counter. Off by default; nothing posts as the reviewer yet.
+
+### Changed
+
+- The hive dashboard header no longer shows its own **Ask** button. It duplicated **Ask Hive** in the **? Help** menu (and the sidebar Help group), which opens the same Ask panel; closing the panel now returns focus to the Help button. The Ask feature itself is unchanged, and the hub dashboard, whose header has no Help menu, keeps its Ask button ([#20588](https://github.com/hivecommons/hive/issues/20588)).
+- Author agents no longer merge the base branch into a held PR (#20453): the default quality, ci-maintainer and scanner policies say so for any hold label, `ready-for-review` or `decision-needed`, the pr-follow-up route stops sending its base-repair event and stale-head note to held PRs, and the held-PR CI-repair marker says not to merge or rebase the base. Base-sync on a held PR is left to the hive's mergeability upkeep, so an author's own base merge no longer re-holds the PR.
+- Corrected two model list prices to the vendors' own price pages (as of 2026-11-30), where OpenRouter quotes them differently: Gemini 3.8 Flash is now $0.75 in / $3.75 out / $0.075 cached (down about 9%), and Kimi K2.7 Code $0.95 / $4.00 / $0.19 (input up about 58%), so Cost-panel estimates for those models move accordingly. Kimi K3 stays at Moonshot's $3 / $15, and gpt-oss-120b keeps its current value because it has no first-party list price.
+
+### Fixed
+
+- Default reviewer, quality, scanner and guide policies now tell agents on a non-GitHub forge such as Forgejo to use `hive-clone`, `hive-push-branch`, `hive-open-issue comment` and the `hive-gh` reads named in the kick text, matching the kick text, instead of only `gh`.
+
+### Security
+
+- **Relayed agent text can no longer issue bot slash commands as the hive.** Comments, issues, PR bodies and reviews the issue, PR and review relays post (and the Forgejo request relay) go out under the hive's own account, so a line such as `/lgtm`, `/approve`, `/hold`, `/retest` or `/hive decision approve` in an agent's body was obeyed as if the hive had said it, and a body shaped like a dashboard approval was trusted as one. Command-shaped lines (after any leading whitespace, including Unicode spaces) are now escaped with a backslash before the slash, which renders as a plain slash outside code blocks and is never parsed as a command. The quiet-mode review folds into the status comment escape them too. Follow-up to #20351 (Refs #20349).
+
 ## 2026-11-30 (v5.395.1)
 
 ### Fixed
