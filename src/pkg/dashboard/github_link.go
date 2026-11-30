@@ -45,10 +45,9 @@ const (
 	// SSO handoff that attached it. A hub unlink, or a proof the hub no
 	// longer forwards, takes effect on existing sessions within this window.
 	sessionGitHubLinkTTL = 12 * time.Hour
-	// githubLinkMaxProofAge is the oldest hub proof a spoke accepts. A GitHub
-	// login can be renamed and re-registered by someone else, so a proof
-	// must be renewed on the hub after this long.
-	githubLinkMaxProofAge = 90 * 24 * time.Hour
+	// githubLinkMaxProofAge is the oldest hub proof a spoke accepts; shared
+	// with the hub, which warns the person before it lapses (#20467).
+	githubLinkMaxProofAge = spoke.GitHubLinkMaxProofAge
 )
 
 // contributorIDLikeRE matches the hive's own contributor ids ("c-" and 12

@@ -23,10 +23,10 @@ Part of the [Dashboard REST API reference](../api-reference.md); see that page f
 | `GET` | `/api/auth/callback` | Hub handler-specific | OAuth Callback | `pkg/hub/oauth.go:74` |
 | `GET` | `/api/auth/user` | Hub handler-specific | Auth User | `pkg/hub/oauth.go:75` |
 | `POST` | `/api/auth/logout` | Hub handler-specific | Logout | `pkg/hub/oauth.go:76` |
-| `GET` | `/api/auth/github-link` | Hub auth | GitHub Link Status (the caller's proven GitHub login link) | `pkg/hub/github_link.go:119` |
-| `POST` | `/api/auth/github-link/start` | Hub auth | Start GitHub Link (OIDC sign-in proves a GitHub login through GitHub OAuth, #19992) | `pkg/hub/github_link.go:120` |
-| `POST` | `/api/auth/github-link/unlink` | Hub auth | Unlink Own GitHub Login | `pkg/hub/github_link.go:121` |
-| `POST` | `/api/admin/users/github-link` | Hub admin | Admin Unlink GitHub Login (unlink only; creating a link is refused) | `pkg/hub/github_link.go:122` |
+| `GET` | `/api/auth/github-link` | Hub auth | GitHub Link Status (the caller's proven GitHub login link) | `pkg/hub/github_link.go:125` |
+| `POST` | `/api/auth/github-link/start` | Hub auth | Start GitHub Link (OIDC sign-in proves a GitHub login through GitHub OAuth, #19992) | `pkg/hub/github_link.go:126` |
+| `POST` | `/api/auth/github-link/unlink` | Hub auth | Unlink Own GitHub Login | `pkg/hub/github_link.go:127` |
+| `POST` | `/api/admin/users/github-link` | Hub admin | Admin Unlink GitHub Login (unlink only; creating a link is refused) | `pkg/hub/github_link.go:128` |
 | `GET` | `/api/openrouter/connect/start` | Hub auth | Hub Open Router Start | `pkg/hub/openrouter.go:26` |
 | `GET` | `/api/openrouter/qr` | Hub auth | Hub Open Router QR | `pkg/hub/openrouter.go:27` |
 | `GET` | `/api/openrouter/models` | Hub auth | Hub Open Router Models | `pkg/hub/openrouter.go:28` |
