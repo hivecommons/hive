@@ -28,6 +28,27 @@ package main
 //   - kick-tools-live (#20418): every tool the Forgejo kick text names answers
 //     a live request without an "unsupported" reason (#20296).
 //     forge_kick_parity_test.go checks the same contract against fakes.
+//   - push-relay (#20416): hive-push-branch puts a signed branch on Forgejo;
+//     an unsigned hive commit and the default branch are refused and the
+//     forge is unchanged.
+//   - request-relay (#20416): a hive-open-issue comment lands on the issue;
+//     a request to add hold or lgtm is refused with a reason and the labels
+//     on Forgejo do not change.
+//   - record-verdict (#20416): hive-review --record-verdict is recorded, and
+//     the next verdict refresh (the eval step) has an aggregate for the PR's
+//     current head, which is what marks the PR [hive-reviewed: ...] in the
+//     next kick's PR list (#20288).
+//   - ci-state (#20417): after a failure commit status on the PR head, the
+//     enumeration reports the failure and the mergeability, the merge verdict
+//     is not eligible and the Projects card band is Blocked (#20363, #20365,
+//     #20367).
+//   - dashboard-hold (#20417): the dashboard hold endpoint puts the hive hold
+//     label on the PR, the Forgejo automerge sweep then refuses the PR, and
+//     Release removes the label (#20359, #20362).
+//
+// catalog-contract and contributor-assign (#20417) are not here yet: a
+// Forgejo-only hive lists no repository in /api/contribute/repositories and
+// states no reason for it there, and contributor work on Forgejo is #20413.
 
 import (
 	"bytes"
@@ -38,19 +59,23 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/hivecommons/hive/crux/agentmode"
+	"github.com/hivecommons/hive/crux/gitidentity"
 	"github.com/hivecommons/hive/crux/proxy"
 	"github.com/hivecommons/hive/crux/pushbroker"
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/scheduler"
@@ -75,6 +100,7 @@ type fjHiveLane struct {
 	reviewBody             string
 	commentBody            string
 	checkContext           string
+	mergeLabel             string
 	bin                    string
 	agentEnv               []string
 	// checkout is the clone clone-private made, for the tools that work
@@ -82,6 +108,10 @@ type fjHiveLane struct {
 	// because a subtest's TempDir is removed when that subtest ends.
 	checkout string
 	workDir  string
+	// cfg and logger are the relay's own, for the scenarios that run the
+	// hive's enumeration, verdict refresh, sweep and dashboard on them.
+	cfg    *config.Config
+	logger *slog.Logger
 }
 
 func fjHiveEnv(t *testing.T, name string) string {
@@ -107,6 +137,14 @@ func TestForgejoHiveLane(t *testing.T) {
 	t.Run("clone-private", lane.clonePrivate)
 	t.Run("read-relay", lane.readRelay)
 	t.Run("kick-tools-live", lane.kickToolsLive)
+	t.Run("push-relay", lane.pushRelay)
+	t.Run("request-relay", lane.requestRelay)
+	t.Run("record-verdict", lane.recordVerdict)
+	// ci-state runs before dashboard-hold: its failure status keeps the
+	// automerge sweep dashboard-hold runs from merging the PR should the
+	// hold not take.
+	t.Run("ci-state", lane.ciState)
+	t.Run("dashboard-hold", lane.dashboardHold)
 }
 
 // startForgejoHiveLane builds the spoke's forge relay on a Forgejo-only
@@ -127,6 +165,7 @@ func startForgejoHiveLane(t *testing.T) *fjHiveLane {
 		reviewBody:   fjHiveEnv(t, "FJHIVE_REVIEW_BODY"),
 		commentBody:  fjHiveEnv(t, "FJHIVE_COMMENT_BODY"),
 		checkContext: fjHiveEnv(t, "FJHIVE_CHECK_CONTEXT"),
+		mergeLabel:   fjHiveEnv(t, "FJHIVE_MERGE_LABEL"),
 		bin:          fjHiveEnv(t, "FJHIVE_BIN"),
 		workDir:      t.TempDir(),
 	}
@@ -166,6 +205,7 @@ func startForgejoHiveLane(t *testing.T) *fjHiveLane {
 		return nil
 	}
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	l.cfg, l.logger = cfg, logger
 	cfgFn := func() *config.Config { return cfg }
 	relay := newForgeRequestRelay(cfgFn, owner, func(agent string, fileUID int, _ string) error { return owner(agent, fileUID) }, logger).
 		withPushRelay(owner).
@@ -632,5 +672,378 @@ func (l *fjHiveLane) kickToolsLive(t *testing.T) {
 				t.Fatalf("`%s` was not served on the live relay: ok=%v settled=%q error=%s", tool.command, got.OK, got.Settled, got.Error)
 			}
 		})
+	}
+}
+
+// apiSend writes one Forgejo API path with the hive's token, as the lane sets
+// up forge state a scenario needs, and returns the HTTP status.
+func (l *fjHiveLane) apiSend(t *testing.T, method, path string, body any) int {
+	t.Helper()
+	raw, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest(method, l.url+"/api/v1"+path, bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "token "+l.token)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, path, err)
+	}
+	defer resp.Body.Close()
+	out, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode >= http.StatusMultipleChoices {
+		t.Logf("%s %s: HTTP %d: %s", method, path, resp.StatusCode, out)
+	}
+	return resp.StatusCode
+}
+
+// labels reads the labels of issue or PR number on Forgejo, sorted.
+func (l *fjHiveLane) labels(t *testing.T, number int) []string {
+	t.Helper()
+	var got []struct {
+		Name string `json:"name"`
+	}
+	if code := l.api(t, fmt.Sprintf("/repos/%s/issues/%d/labels", l.repo, number), &got); code != http.StatusOK {
+		t.Fatalf("reading the labels of #%d on Forgejo: HTTP %d", number, code)
+	}
+	names := make([]string, 0, len(got))
+	for _, g := range got {
+		names = append(names, g.Name)
+	}
+	slices.Sort(names)
+	return names
+}
+
+// forgeBranch reads branch on Forgejo: its head and the HTTP status.
+func (l *fjHiveLane) forgeBranch(t *testing.T, branch string) (string, int) {
+	t.Helper()
+	var got struct {
+		Commit struct {
+			ID string `json:"id"`
+		} `json:"commit"`
+	}
+	code := l.api(t, fmt.Sprintf("/repos/%s/branches/%s", l.repo, branch), &got)
+	return got.Commit.ID, code
+}
+
+// commitOnBranch makes branch at main in the checkout with one new commit
+// and returns its sha. author, when set, is the commit's author; signed adds
+// the sign-off trailer.
+func (l *fjHiveLane) commitOnBranch(t *testing.T, branch, author string, signed bool) string {
+	t.Helper()
+	l.git(t, l.checkout, "checkout", "-q", "-B", branch, l.mainSHA)
+	file := "push-relay-" + strings.ReplaceAll(branch, "/", "-") + ".txt"
+	if err := os.WriteFile(filepath.Join(l.checkout, file), []byte(branch+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	l.git(t, l.checkout, "add", file)
+	args := []string{"commit", "-q", "-m", "e2e: push-relay " + branch}
+	if signed {
+		args = append(args, "-s")
+	}
+	if author != "" {
+		args = append(args, "--author="+author)
+	}
+	l.git(t, l.checkout, args...)
+	return l.git(t, l.checkout, "rev-parse", "HEAD")
+}
+
+// pushBranch asks the relay to push branch from the checkout and waits for
+// its answer.
+func (l *fjHiveLane) pushBranch(t *testing.T, branch string) fjHiveOutcome {
+	t.Helper()
+	stdout, stderr, err := l.runTool(t, l.checkout, "hive-push-branch", "--repo", l.repo, "--dir", l.checkout, "--branch", branch)
+	if err != nil {
+		return fjHiveOutcome{Error: strings.TrimSpace(stderr)}
+	}
+	return l.awaitRequest(t, stdout)
+}
+
+func (l *fjHiveLane) pushRelay(t *testing.T) {
+	if l.checkout == "" {
+		t.Skip("clone-private left no checkout to push from")
+	}
+	stamp := time.Now().Unix()
+
+	t.Run("signed branch", func(t *testing.T) {
+		branch := fmt.Sprintf("e2e-push-relay-%d", stamp)
+		sha := l.commitOnBranch(t, branch, "", true)
+		out := l.pushBranch(t, branch)
+		if !out.OK || out.Settled != "" {
+			t.Fatalf("the push of signed branch %s was not served: ok=%v settled=%q error=%s", branch, out.OK, out.Settled, out.Error)
+		}
+		if got, code := l.forgeBranch(t, branch); code != http.StatusOK || got != sha {
+			t.Errorf("the relay answered ok, but Forgejo has branch %s at %q (HTTP %d), want %s", branch, got, code, sha)
+		}
+	})
+
+	t.Run("unsigned hive commit", func(t *testing.T) {
+		name, email, ok := gitidentity.AgentIdentity(fjHiveAgent)
+		if !ok {
+			t.Fatalf("no lane commit identity for agent %q", fjHiveAgent)
+		}
+		branch := fmt.Sprintf("e2e-push-unsigned-%d", stamp)
+		l.commitOnBranch(t, branch, fmt.Sprintf("%s <%s>", name, email), false)
+		out := l.pushBranch(t, branch)
+		if out.OK || out.Settled != ".denied" || !strings.Contains(out.Error, "Signed-off-by") {
+			t.Errorf("push of an unsigned hive commit: ok=%v settled=%q error=%s, want denied for the missing Signed-off-by", out.OK, out.Settled, out.Error)
+		}
+		if got, code := l.forgeBranch(t, branch); code != http.StatusNotFound {
+			t.Errorf("Forgejo has branch %s at %q (HTTP %d) after a refused push, want no such branch", branch, got, code)
+		}
+	})
+
+	t.Run("default branch", func(t *testing.T) {
+		l.commitOnBranch(t, "main", "", true)
+		// Put the checkout's main back where Forgejo has it, whatever the
+		// relay did.
+		t.Cleanup(func() { l.git(t, l.checkout, "checkout", "-q", "-B", "main", l.mainSHA) })
+		out := l.pushBranch(t, "main")
+		if out.OK || out.Settled != ".rejected" || !strings.Contains(out.Error, "default branch") {
+			t.Errorf("push of the default branch: ok=%v settled=%q error=%s, want rejected as the default branch", out.OK, out.Settled, out.Error)
+		}
+		if got, code := l.forgeBranch(t, "main"); code != http.StatusOK || got != l.mainSHA {
+			t.Errorf("Forgejo has main at %q (HTTP %d) after a refused push, want it unchanged at %s", got, code, l.mainSHA)
+		}
+	})
+}
+
+// openIssueRequest runs hive-open-issue and waits for the relay's answer.
+func (l *fjHiveLane) openIssueRequest(t *testing.T, args ...string) fjHiveOutcome {
+	t.Helper()
+	stdout, stderr, err := l.runTool(t, "", "hive-open-issue", args...)
+	if err != nil {
+		return fjHiveOutcome{Error: strings.TrimSpace(stderr)}
+	}
+	return l.awaitRequest(t, stdout)
+}
+
+func (l *fjHiveLane) requestRelay(t *testing.T) {
+	issue := strconv.Itoa(l.issue)
+
+	t.Run("comment", func(t *testing.T) {
+		marker := fmt.Sprintf("request-relay comment %d", time.Now().UnixNano())
+		body := filepath.Join(t.TempDir(), "comment.md")
+		if err := os.WriteFile(body, []byte(marker+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out := l.openIssueRequest(t, "comment", "--repo", l.repo, issue, "--body-file", body)
+		if !out.OK || out.Settled != "" {
+			t.Fatalf("the comment request was not served: ok=%v settled=%q error=%s", out.OK, out.Settled, out.Error)
+		}
+		var got []struct {
+			Body string `json:"body"`
+		}
+		l.api(t, fmt.Sprintf("/repos/%s/issues/%d/comments", l.repo, l.issue), &got)
+		found := false
+		for _, c := range got {
+			found = found || strings.Contains(c.Body, marker)
+		}
+		if !found {
+			t.Errorf("the relay answered ok, but issue #%d on Forgejo has no comment %q", l.issue, marker)
+		}
+	})
+
+	// The hive-controlled labels: the hold and the merge queue label. The
+	// relay refuses them before any forge call, whatever the number names.
+	// The request targets the issue, which carries neither label (the seed
+	// puts the merge label on the PR), so a leaked add would show on Forgejo.
+	for _, label := range []string{"hold", github.AutoMergeQueuedLabel} {
+		t.Run("add "+label, func(t *testing.T) {
+			before := l.labels(t, l.issue)
+			if slices.Contains(before, label) {
+				t.Fatalf("issue #%d already carries %q (%v); the unchanged-labels check would prove nothing", l.issue, label, before)
+			}
+			out := l.openIssueRequest(t, "label", "--repo", l.repo, issue, "--label", label)
+			if out.OK || out.Settled == "" || !strings.Contains(out.Error, "hive-controlled") || !strings.Contains(out.Error, label) {
+				t.Errorf("adding %q to issue #%d: ok=%v settled=%q error=%s, want refused with a reason naming the hive-controlled label", label, l.issue, out.OK, out.Settled, out.Error)
+			}
+			if after := l.labels(t, l.issue); !slices.Equal(before, after) {
+				t.Errorf("issue #%d labels on Forgejo changed from %v to %v after a refused label request", l.issue, before, after)
+			}
+		})
+	}
+}
+
+func (l *fjHiveLane) recordVerdict(t *testing.T) {
+	report, err := json.Marshal(map[string]any{
+		"lane": "review-swarm", "kind": "review", "perspective": string(review.PerspectiveSecurity), "verdict": string(review.VerdictApprove),
+		"repo": l.repo, "number": l.pr, "head_sha": l.prHead, "summary": "record-verdict scenario",
+		"findings": []any{}, "prs_opened": []any{}, "beads_filed": []any{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	verdict := filepath.Join(t.TempDir(), "verdict.json")
+	if err := os.WriteFile(verdict, report, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr, err := l.runTool(t, "", "hive-review", strconv.Itoa(l.pr), "--repo", l.repo, "--record-verdict", "--verdict-file", verdict)
+	if err != nil {
+		t.Fatalf("hive-review --record-verdict: %v: %s", err, stderr)
+	}
+	// The CLI reports success when it writes the request; the relay's
+	// answer is what says the verdict was recorded (#20288).
+	if out := l.awaitRequest(t, stdout); !out.OK || out.Settled != "" {
+		t.Fatalf("the relay did not record the verdict: ok=%v settled=%q error=%s", out.OK, out.Settled, out.Error)
+	}
+
+	// The eval step: refresh the verdict artifact for this PR, as the cycle
+	// does for the PRs it enumerated.
+	refreshReviewVerdictsForPRs(l.cfg, []review.PullRequest{{Repo: l.repo, Number: l.pr}}, l.logger)
+	art, err := review.LoadArtifact("")
+	if err != nil {
+		t.Fatalf("the verdict refresh left no artifact: %v", err)
+	}
+	// The next kick's PR list marks a PR [hive-reviewed: <verdict>@<sha7>]
+	// when the artifact has an aggregate for its current head
+	// (scheduler.reviewedAnnotation), which the reviewer policy reads as
+	// already reviewed.
+	agg, ok := art.AggregateFor(l.repo, l.pr, l.prHead)
+	if !ok {
+		t.Fatalf("the verdict artifact has no aggregate for %s#%d at its head %s, so the next kick offers the PR again: %+v", l.repo, l.pr, l.prHead, art.Items)
+	}
+	if _, ok := agg.Perspectives[review.PerspectiveSecurity]; !ok || agg.Verdict == "" {
+		t.Errorf("aggregate for %s#%d = %+v, want a verdict that includes this scenario's %s perspective", l.repo, l.pr, agg, review.PerspectiveSecurity)
+	}
+	t.Logf("next kick marks %s#%d [hive-reviewed: %s@%s]", l.repo, l.pr, agg.Verdict, l.prHead[:7])
+	// Control: the mark is for this head only, so a push reads as unreviewed.
+	if _, ok := art.AggregateFor(l.repo, l.pr, l.mainSHA); ok {
+		t.Errorf("the verdict artifact has an aggregate for %s#%d at %s, a head the verdict was not for", l.repo, l.pr, l.mainSHA)
+	}
+}
+
+// enumeratedPR runs the cycle's forge enumeration and returns the seeded PR
+// from it.
+func (l *fjHiveLane) enumeratedPR(t *testing.T) github.PullRequest {
+	t.Helper()
+	res, err := enumerateForgeActionable(context.Background(), l.cfg, l.logger)
+	if err != nil {
+		t.Fatalf("forge enumeration: %v", err)
+	}
+	for _, pr := range append(append([]github.PullRequest{}, res.PRs.Items...), res.PRs.Held...) {
+		if pr.Number == l.pr {
+			return pr
+		}
+	}
+	t.Fatalf("the forge enumeration did not return PR #%d: items %+v, held %+v", l.pr, res.PRs.Items, res.PRs.Held)
+	return github.PullRequest{}
+}
+
+// fjHiveFailContext is the commit status context ci-state posts as failure.
+const fjHiveFailContext = "e2e/ci-state"
+
+func (l *fjHiveLane) ciState(t *testing.T) {
+	// Control: with only the seeded success status the enumeration reads
+	// green, so the failure below is what the lane changed.
+	if pr := l.enumeratedPR(t); pr.CIStatus != "success" {
+		t.Fatalf("before the failure status the enumeration reports CI %q (failing %v), want success from the seeded %s", pr.CIStatus, pr.FailingChecks, l.checkContext)
+	}
+	status := map[string]string{"state": "failure", "context": fjHiveFailContext, "description": "ci-state", "target_url": "https://ci.example.invalid/ci-state"}
+	if code := l.apiSend(t, http.MethodPost, fmt.Sprintf("/repos/%s/statuses/%s", l.repo, l.prHead), status); code != http.StatusCreated && code != http.StatusOK {
+		t.Fatalf("posting a failure status on %s: HTTP %d", l.prHead, code)
+	}
+
+	pr := l.enumeratedPR(t)
+	if pr.CIStatus != "failure" || !slices.Contains(pr.FailingChecks, fjHiveFailContext) {
+		t.Errorf("enumeration CI = %q, failing %v; want failure naming %s", pr.CIStatus, pr.FailingChecks, fjHiveFailContext)
+	}
+	if !pr.CIRealCheckRunsKnown || pr.CIRealCheckRuns < 2 {
+		t.Errorf("enumeration read %d statuses (known=%v), want both the seeded and the failure status", pr.CIRealCheckRuns, pr.CIRealCheckRunsKnown)
+	}
+	if pr.Mergeable != github.MergeableYes {
+		t.Errorf("enumeration mergeable = %v (%q), want mergeable: the PR has no conflict", pr.Mergeable, pr.MergeableState)
+	}
+
+	bucket, verdict, _ := classifyMergeEligibility(pr, false, l.repo, mergeGates{offGitHub: !l.cfg.RepoOnGitHub(pr.Repo)})
+	if verdict.State == github.MergeVerdictEligible || bucket == mergeBucketEligible {
+		t.Errorf("merge verdict = %+v (bucket %v) for a PR with red CI, want not eligible", verdict, bucket)
+	}
+	t.Logf("merge verdict: %s: %s", verdict.State, verdict.Reason)
+
+	if band := dashboard.PRBand(pr, false, l.cfg.Dashboard.IssueBands, time.Now()); band.Band != "blocked" {
+		t.Errorf("Projects card band = %q, want blocked for a PR with red CI", band.Band)
+	}
+}
+
+func (l *fjHiveLane) dashboardHold(t *testing.T) {
+	srv := dashboard.NewServer(0, l.logger)
+	srv.RegisterAPI(&dashboard.Dependencies{
+		Config: l.cfg,
+		// As the hive wires it (main.go): the repo's forge, no GitHub client.
+		RepoHoldForge: func(repo string) dashboard.RepoHoldForge {
+			f, _ := forgeForRepo(l.cfg, repo, nil, l.logger).(dashboard.RepoHoldForge)
+			return f
+		},
+	})
+	t.Cleanup(srv.CloseContributeHub)
+	handler := srv.Handler()
+	hold := github.CanonicalHiveHoldLabel(l.cfg.HiveID)
+
+	toggle := func(held bool) {
+		t.Helper()
+		body, err := json.Marshal(map[string]any{"held": held, "type": "pr"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/repos/%s/%s/items/%d/hold", l.owner, l.name, l.pr), bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		var resp struct {
+			OK        bool   `json:"ok"`
+			HoldLabel string `json:"hold_label"`
+		}
+		_ = json.Unmarshal(w.Body.Bytes(), &resp)
+		if w.Code != http.StatusOK || !resp.OK {
+			t.Fatalf("dashboard hold held=%v: HTTP %d %s", held, w.Code, w.Body.String())
+		}
+		if resp.HoldLabel != hold {
+			t.Errorf("dashboard hold label = %q, want %q", resp.HoldLabel, hold)
+		}
+	}
+
+	toggle(true)
+	if got := l.labels(t, l.pr); !slices.Contains(got, hold) {
+		t.Fatalf("after the dashboard hold, PR #%d on Forgejo has labels %v, want %q", l.pr, got, hold)
+	}
+
+	// The Forgejo automerge sweep the hive runs: the PR carries the merge
+	// label a writer added, so only the hold stands between it and a merge
+	// attempt. Auto-merge is turned on for this pass only.
+	sweeper := forgejoSweeperFor(l.cfg, forgejoSweepDeps{Logger: l.logger})
+	if sweeper == nil {
+		t.Fatal("the Forgejo sweeper has no repo on this config")
+	}
+	sweeper.AutoMergeEnabled = func(string) bool { return true }
+	sweeper.AutoMergeLabel = l.mergeLabel
+	found := false
+	for _, o := range sweeper.AutoMerge(context.Background()) {
+		if o.Number != l.pr {
+			continue
+		}
+		found = true
+		if o.Merged || !strings.HasPrefix(o.Reason, "blocked-by-label:") || !strings.EqualFold(strings.TrimPrefix(o.Reason, "blocked-by-label:"), hold) {
+			t.Errorf("automerge sweep on the held PR: merged=%v reason=%q, want refused as blocked-by-label:%s", o.Merged, o.Reason, hold)
+		}
+	}
+	if !found {
+		t.Errorf("the automerge sweep did not consider PR #%d; it should carry the %q label from seeding", l.pr, l.mergeLabel)
+	}
+	var state struct {
+		State  string `json:"state"`
+		Merged bool   `json:"merged"`
+	}
+	if code := l.api(t, fmt.Sprintf("/repos/%s/pulls/%d", l.repo, l.pr), &state); code != http.StatusOK || state.Merged || state.State != "open" {
+		t.Errorf("PR #%d on Forgejo is %q merged=%v (HTTP %d) after the held sweep, want open and unmerged", l.pr, state.State, state.Merged, code)
+	}
+
+	toggle(false)
+	if got := l.labels(t, l.pr); slices.Contains(got, hold) {
+		t.Errorf("after Release, PR #%d on Forgejo still has %q: %v", l.pr, hold, got)
 	}
 }
