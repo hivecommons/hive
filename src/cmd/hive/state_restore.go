@@ -96,7 +96,7 @@ func restoreAgentRuntimeState(saved *snapshot.PersistedState, cfg *config.Config
 			}
 			trigger := as.PausedTrigger
 			if trigger == "" {
-				trigger = "state-restore"
+				trigger = stateRestorePauseTrigger
 			}
 			// Replay the acting user too (#4041): without it, every restart
 			// downgraded an owner-attributed pause to an anonymous one, and a
@@ -172,6 +172,43 @@ func restoreAgentRuntimeState(saved *snapshot.PersistedState, cfg *config.Config
 			cfg.Agents[name] = agentCfg
 			_ = agentMgr.UpdateConfig(name, agentCfg)
 		}
+	}
+}
+
+// agentFilePauseTrigger is the pause trigger shown for an agent held paused
+// by `paused: true` in its per-agent config file.
+const agentFilePauseTrigger = "agent-config-file"
+
+// stateRestorePauseTrigger is the placeholder trigger restoreAgentRuntimeState
+// gives a persisted pause whose real cause was never recorded.
+const stateRestorePauseTrigger = "state-restore"
+
+// attributeAgentFilePauses names the per-agent config file as the cause of
+// every boot pause it imposed and nothing more specific explains
+// (hivecommons/hive#20628). Without it such an agent showed only
+// "state-restore: persisted pause state", or no reason at all, so an owner
+// who resumed it and watched it come back paused after the next restart had
+// no way to see why. A pause with a real recorded trigger (a dashboard pause,
+// the fleet breaker) keeps its own provenance.
+func attributeAgentFilePauses(cfg *config.Config, agentMgr crux.Runtime, logger *slog.Logger) {
+	if cfg == nil || agentMgr == nil {
+		return
+	}
+	for name, path := range cfg.AgentFilePauses {
+		proc, err := agentMgr.GetStatusFast(name)
+		if err != nil || proc == nil || !proc.Paused {
+			continue
+		}
+		if t := strings.TrimSpace(proc.PausedTrigger); t != "" && t != stateRestorePauseTrigger {
+			continue
+		}
+		reason := fmt.Sprintf("paused: true in %s; resume it from the dashboard to clear it", path)
+		at := proc.PausedAt
+		if at.IsZero() {
+			at = time.Now()
+		}
+		agentMgr.SeedPauseState(name, at, agentFilePauseTrigger, reason, proc.PausedBy)
+		logger.Warn("agent held paused by its per-agent config file", "agent", name, "file", path)
 	}
 }
 

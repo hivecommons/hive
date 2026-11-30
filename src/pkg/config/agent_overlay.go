@@ -393,6 +393,69 @@ func SaveAgentFile(dir, name string, agent AgentConfig) error {
 	return nil
 }
 
+// ClearAgentFilePause sets `paused: false` in dir/<name>.yaml when the file
+// sets `paused: true`, and reports whether it changed the file. Every other
+// key, comment and value in the file is kept: only the pause is the resume's
+// to clear, and rewriting the whole entry through SaveAgentFile would also
+// re-validate (and could refuse) fields the resume never touched. A missing
+// file is not an error. See SetAgentPausedAndSave (hivecommons/hive#20628).
+func ClearAgentFilePause(dir, name string) (bool, error) {
+	if strings.Contains(name, "..") || strings.Contains(name, "/") || strings.Contains(name, "\\") {
+		return false, fmt.Errorf("invalid agent name %q", name)
+	}
+	path := filepath.Join(dir, name+".yaml")
+	info, err := os.Stat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("reading agent file %s: %w", path, err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false, fmt.Errorf("reading agent file %s: %w", path, err)
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return false, fmt.Errorf("parsing agent file %s: %w", path, err)
+	}
+	if doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return false, nil
+	}
+	root := doc.Content[0]
+	changed := false
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		if root.Content[i].Value != "paused" {
+			continue
+		}
+		val := root.Content[i+1]
+		var on bool
+		if val.Kind != yaml.ScalarNode || val.Decode(&on) != nil || !on {
+			continue
+		}
+		val.Tag = "!!bool"
+		val.Value = "false"
+		val.Style = 0
+		changed = true
+	}
+	if !changed {
+		return false, nil
+	}
+	out, err := yaml.Marshal(&doc)
+	if err != nil {
+		return false, fmt.Errorf("marshaling agent file %s: %w", path, err)
+	}
+	tmpPath := path + ".tmp"
+	if err := os.WriteFile(tmpPath, out, info.Mode().Perm()); err != nil {
+		return false, fmt.Errorf("writing agent file %s: %w", tmpPath, err)
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		_ = os.Remove(tmpPath)
+		return false, fmt.Errorf("renaming agent file %s: %w", path, err)
+	}
+	return true, nil
+}
+
 // RemoveAgentFile deletes dir/<name>.yaml.
 func RemoveAgentFile(dir, name string) error {
 	if strings.Contains(name, "..") || strings.Contains(name, "/") || strings.Contains(name, "\\") {

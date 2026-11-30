@@ -310,6 +310,13 @@ type Config struct {
 	// dashboard can raise a banner for each. Runtime-only; see
 	// DegradeContradictingLaunchCmds.
 	LaunchCmdDegradations []LaunchCmdDegradation `yaml:"-" json:"-"`
+	// AgentFilePauses maps each agent held paused by `paused: true` in its
+	// per-agent file (/data/agent-configs/<name>.yaml) to that file's path,
+	// so boot can tell the owner WHICH layer paused it instead of an opaque
+	// "persisted pause state" (hivecommons/hive#20628). Runtime-only; set by
+	// the per-agent file carry in LoadWithDashboardOverlay and cleared when a
+	// resume clears the file.
+	AgentFilePauses map[string]string `yaml:"-" json:"-"`
 	// ModelIDNormalizations lists the claude/copilot agents whose Claude
 	// model id the loader rewrote to their backend's naming convention, so
 	// the dashboard can warn for each. Runtime-only; see
@@ -6414,8 +6421,11 @@ func loadWithOverrides(path, envPath string, validateOpts ValidateOptions) (*Con
 		overlays = cfg.RejectInvalidAgentOverlays(overlays)
 		cfg.MergeAgentOverrides(overlays)
 		// Re-apply defaults for overlay agents.
-		for name := range overlays {
+		for name, o := range overlays {
 			cfg.ApplyAgentDefaults(name)
+			if o.Paused {
+				cfg.recordAgentFilePause(name)
+			}
 		}
 	}
 
@@ -6660,8 +6670,10 @@ func loadWithDashboardOverlay(path string, validateOpts ValidateOptions) (*Confi
 	// whole entry: an explicit overlay `converse: false` deliberately beats
 	// the file (#7503), and pack-reconciled fields live in the overlay.
 	// `paused: false` in a file is indistinguishable from unset, so only a
-	// pause is carried; unpause through the dashboard, which writes both
-	// layers. `headless_turns` is a pointer, so the file's explicit value,
+	// pause is carried; a resume clears the file's pause through
+	// SetAgentPausedAndSave (#20628: before that, a dashboard resume wrote
+	// only hive.yaml and the overlay, so the file re-paused the agent on
+	// every restart and the owner saw it "pause itself"). `headless_turns` is a pointer, so the file's explicit value,
 	// true or false, is carried and an absent key leaves the overlay's.
 	// `max_context_tokens` and `auto_compact_window_tokens` (#19913) are
 	// carried the same way when the file sets them (non-zero), so a gateway
@@ -6677,6 +6689,7 @@ func loadWithDashboardOverlay(path string, validateOpts ValidateOptions) (*Confi
 				if fa.Paused {
 					a.Paused = true
 					a.PauseOwner = fa.PauseOwner
+					cfg.recordAgentFilePause(name)
 				}
 				if fa.Sandbox != nil {
 					a.Sandbox = fa.Sandbox
@@ -8287,16 +8300,62 @@ func (c *Config) Save() error {
 // under the SAME lock as every other saver eliminates both the map-mutation
 // race (two goroutines writing c.Agents) and the file-level lost-write race.
 // Returns whether a change was made (false when already at the target state).
+//
+// A resume also clears `paused: true` from the agent's per-agent file
+// (/data/agent-configs/<name>.yaml). That file is the higher layer and its
+// pause is carried over every other layer at load, so leaving it set made a
+// resume last only until the next restart: the agent came back paused as
+// "persisted pause state" with no visible cause (hivecommons/hive#20628).
+// The file is cleared even when the in-memory flag is already false, so a
+// stale file pause is repaired by the next resume.
 func (c *Config) SetAgentPausedAndSave(name string, paused bool) (bool, error) {
 	saveMu.Lock()
 	defer saveMu.Unlock()
 	ac, ok := c.Agents[name]
-	if !ok || ac.Paused == paused {
+	if !ok {
 		return false, nil
+	}
+	var fileErr error
+	if !paused && ac.ReplicaOf == "" {
+		fileErr = c.clearAgentFilePauseLocked(name)
+	}
+	if ac.Paused == paused {
+		return false, fileErr
 	}
 	ac.Paused = paused
 	c.Agents[name] = ac
-	return true, c.saveLocked()
+	return true, errors.Join(fileErr, c.saveLocked())
+}
+
+// recordAgentFilePause notes that name is held paused by its per-agent file,
+// for AgentFilePauses. A tombstoned or unknown agent is not recorded.
+func (c *Config) recordAgentFilePause(name string) {
+	if _, ok := c.Agents[name]; !ok || c.IsAgentRemoved(name) || c.Data.AgentsDir == "" {
+		return
+	}
+	if c.AgentFilePauses == nil {
+		c.AgentFilePauses = map[string]string{}
+	}
+	c.AgentFilePauses[name] = filepath.Join(c.Data.AgentsDir, name+".yaml")
+}
+
+// clearAgentFilePauseLocked clears a `paused: true` from name's per-agent
+// file, if the config has an agents dir and the file sets one. Caller holds
+// saveMu.
+func (c *Config) clearAgentFilePauseLocked(name string) error {
+	dir := c.Data.AgentsDir
+	if dir == "" {
+		return nil
+	}
+	cleared, err := ClearAgentFilePause(dir, name)
+	if err != nil {
+		return fmt.Errorf("clearing paused in per-agent file for %s: %w", name, err)
+	}
+	if cleared {
+		delete(c.AgentFilePauses, name)
+		log.Printf("[config] resume of agent %s cleared paused: true from %s", name, filepath.Join(dir, name+".yaml"))
+	}
+	return nil
 }
 
 // ReconcilePausedAndSave sets each named agent's Paused field to the given
