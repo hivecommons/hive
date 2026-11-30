@@ -36,8 +36,10 @@ const ioscanClassifierBlockedAlertID = "ioscan-classifier-blocked"
 // installIoscanClassifier builds the semantic injection classifier when the
 // ACMM level (or an explicit setting) enables it. An empty
 // ioscan.classifier.backend uses the OpenAI-compatible HTTP endpoint when
-// one is resolved; with no endpoint it falls back to the subscription CLI the
-// hive's own agents run on, when that CLI can run tool-less (#14499). A named
+// one is resolved (governor.trajectory, then governor.litellm, then a model
+// gateway from governor.gateways, #20518); with no endpoint it falls back to
+// the subscription CLI the hive's own agents run on, when that CLI can run
+// tool-less (#14499). A named
 // backend runs the classifier through that CLI, tool-less, with the low
 // per-pass budget and the daily quota. A backend that cannot run tool-less
 // is refused with one log line and handled like any classifier that cannot
@@ -47,12 +49,15 @@ const ioscanClassifierBlockedAlertID = "ioscan-classifier-blocked"
 // on a successful score or a boot where the classifier runs or is not required.
 func installIoscanClassifier(sched ioscanClassifierSink, alerts ioscanClassifierAlerter, cfg *config.Config, logger *slog.Logger, now func() time.Time) {
 	acmmLevel := cfg.ACMMLevelOrZero()
+	// tried says which classifier route this boot picked, for the alert. It
+	// is set below, before any score can fail.
+	tried := ""
 	sched.SetClassifierUnavailableFunc(func(err error) {
 		if err == nil {
 			clearIoscanClassifierAlert(alerts)
 			return
 		}
-		raiseIoscanClassifierAlert(alerts, acmmLevel, err)
+		raiseIoscanClassifierAlert(alerts, acmmLevel, tried, err)
 	})
 	if !cfg.Ioscan.ClassifierEnabledAtLevel(acmmLevel) {
 		clearIoscanClassifierAlert(alerts)
@@ -65,11 +70,33 @@ func installIoscanClassifier(sched ioscanClassifierSink, alerts ioscanClassifier
 
 	backend := cl.CLIBackend()
 	endpoint, apiKey, model := cfg.Governor.ResolveReviewer()
+	endpointSource := "governor.trajectory / governor.litellm"
+	if backend == "" && endpoint == "" {
+		// The classifier alone falls back to a model gateway: ResolveReviewer
+		// is left unchanged because an endpoint there also turns on the
+		// Trajectory Review lane.
+		if gw := ioscanClassifierGateway(cfg); gw != nil {
+			endpoint = strings.TrimRight(strings.TrimSpace(gw.Endpoint), "/")
+			apiKey = gw.ResolveAPIKey()
+			model = strings.TrimSpace(gw.DefaultModel)
+			endpointSource = fmt.Sprintf("model gateway %q (Settings → Model Gateways)", gw.Name)
+		}
+	}
 	fallback := false
 	if backend == "" && endpoint == "" {
 		if backend = ioscanClassifierFallbackBackend(cfg); backend != "" {
 			fallback = true
 		}
+	}
+	switch {
+	case fallback:
+		tried = "no model endpoint (none in governor.trajectory, governor.litellm or Settings → Model Gateways), then the " + backend + " CLI most of the hive's agents run on"
+	case backend != "":
+		tried = "the " + backend + " CLI set in ioscan.classifier.backend"
+	case endpoint != "":
+		tried = "the model endpoint from " + endpointSource
+	default:
+		tried = "no model endpoint (none in governor.trajectory, governor.litellm or Settings → Model Gateways) and no agent runs on a CLI the classifier can use"
 	}
 
 	if backend != "" {
@@ -87,7 +114,7 @@ func installIoscanClassifier(sched ioscanClassifierSink, alerts ioscanClassifier
 		if cerr != nil {
 			if classifierFailClosed {
 				sched.SetClassifier(ioscan.UnavailableClassifier{Err: cerr}, ioscan.Thresholds{})
-				raiseIoscanClassifierAlert(alerts, acmmLevel, cerr)
+				raiseIoscanClassifierAlert(alerts, acmmLevel, tried, cerr)
 			} else {
 				clearIoscanClassifierAlert(alerts)
 			}
@@ -126,17 +153,17 @@ func installIoscanClassifier(sched ioscanClassifierSink, alerts ioscanClassifier
 		// The level requires the classifier and it cannot run: withhold
 		// untrusted text rather than silently scanning without it.
 		sched.SetClassifier(ioscan.UnavailableClassifier{Err: cerr}, ioscan.Thresholds{})
-		raiseIoscanClassifierAlert(alerts, acmmLevel, cerr)
+		raiseIoscanClassifierAlert(alerts, acmmLevel, tried, cerr)
 		logger.Error("ioscan classifier required at this ACMM level but not running; untrusted text is withheld and kicks carrying it are blocked",
 			"reason", cerr.Error(), "acmm_level", acmmLevel,
-			"fix", "configure governor.trajectory/litellm, set ioscan.classifier.backend to one of "+accepted+", or set ioscan.classifier.enabled: false or ioscan.classifier.fail_mode: open")
+			"fix", "add a model gateway (Settings → Model Gateways) or configure governor.trajectory/litellm, set ioscan.classifier.backend to one of "+accepted+", or set ioscan.classifier.enabled: false or ioscan.classifier.fail_mode: open")
 	case cerr != nil:
 		clearIoscanClassifierAlert(alerts)
 		logger.Warn("ioscan classifier enabled but not running", "reason", cerr.Error())
 	default:
 		sched.SetClassifier(ioscan.NewCachedClassifier(classifier, ioscan.DefaultClassifierCacheEntries), thresholds)
 		clearIoscanClassifierAlert(alerts)
-		logger.Info("ioscan semantic classifier enabled", "model", model, "fail_closed", classifierFailClosed)
+		logger.Info("ioscan semantic classifier enabled", "model", model, "endpoint_from", endpointSource, "fail_closed", classifierFailClosed)
 	}
 }
 
@@ -187,6 +214,28 @@ type ioscanClassifierSetRecorder struct {
 func (r *ioscanClassifierSetRecorder) SetClassifier(c ioscan.Classifier, t ioscan.Thresholds) {
 	r.set = true
 	r.ioscanClassifierSink.SetClassifier(c, t)
+}
+
+// ioscanClassifierGateway is the model gateway the classifier uses when
+// governor.trajectory and governor.litellm resolve no endpoint: the default
+// (first) gateway, else the first gateway of kind litellm. A gateway with no
+// endpoint, or of kind watsonx (which needs an IAM-minted bearer, not the raw
+// key), is skipped. nil when none is usable.
+func ioscanClassifierGateway(cfg *config.Config) *config.GatewayConfig {
+	usable := func(gw config.GatewayConfig) bool {
+		return strings.TrimSpace(gw.Endpoint) != "" && !strings.EqualFold(strings.TrimSpace(gw.Kind), config.GatewayKindWatsonx)
+	}
+	gws := cfg.Governor.ResolvedGateways()
+	if len(gws) > 0 && usable(gws[0]) {
+		gw := gws[0]
+		return &gw
+	}
+	for _, gw := range gws {
+		if strings.EqualFold(strings.TrimSpace(gw.Kind), config.GatewayKindLiteLLM) && usable(gw) {
+			return &gw
+		}
+	}
+	return nil
 }
 
 // ioscanClassifierFallbackBackend picks the subscription CLI the classifier
@@ -250,22 +299,26 @@ func ioscanClassifierAgentModel(cfg *config.Config, backend string) string {
 }
 
 // ioscanClassifierBlockedAlertMessage is the dashboard text for a required
-// classifier that cannot run.
-func ioscanClassifierBlockedAlertMessage(acmmLevel int, cause error) string {
+// classifier that cannot run. tried names the route the hive picked.
+func ioscanClassifierBlockedAlertMessage(acmmLevel int, tried string, cause error) string {
+	if tried == "" {
+		tried = "unknown"
+	}
 	return fmt.Sprintf("ioscan semantic classifier is required at ACMM L%d but failed or is unavailable (%v). "+
+		"Tried: %s. "+
 		"Kicks carrying untrusted text (issues, comments, PR bodies, reviews) can be withheld until this is fixed. "+
-		"Fix: configure a model endpoint (governor.trajectory or governor.litellm), set ioscan.classifier.backend to one of %s "+
-		"(Settings → Security → Input Defense), or accept scanning without the classifier by setting ioscan.fail_mode to open "+
+		"Fix: add a model gateway in Settings → Model Gateways (or configure governor.trajectory or governor.litellm), "+
+		"set ioscan.classifier.backend to one of %s in Settings → Security → Input Defense, or accept scanning without the classifier by setting ioscan.fail_mode to open "+
 		"(the Fail mode control in that tab; ioscan.classifier.fail_mode: open in hive.yaml overrides it for the classifier alone). "+
 		"Input Defense changes saved in Settings → Security apply immediately; a model endpoint or hive.yaml edit takes effect after the hive restarts.",
-		acmmLevel, cause, strings.Join(ioscan.ToollessBackends(), ", "))
+		acmmLevel, cause, tried, strings.Join(ioscan.ToollessBackends(), ", "))
 }
 
-func raiseIoscanClassifierAlert(alerts ioscanClassifierAlerter, acmmLevel int, cause error) {
+func raiseIoscanClassifierAlert(alerts ioscanClassifierAlerter, acmmLevel int, tried string, cause error) {
 	if alerts == nil {
 		return
 	}
-	alerts.AddSystemAlert(ioscanClassifierBlockedAlertID, "error", ioscanClassifierBlockedAlertMessage(acmmLevel, cause))
+	alerts.AddSystemAlert(ioscanClassifierBlockedAlertID, "error", ioscanClassifierBlockedAlertMessage(acmmLevel, tried, cause))
 }
 
 func clearIoscanClassifierAlert(alerts ioscanClassifierAlerter) {
