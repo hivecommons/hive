@@ -42,6 +42,10 @@ conflict and sign-off requirements still stand.
 Adoption ownership policy is not a PR rejection: the chip distinguishes
 **author-owned**, **maintainer-owned** and **contributor-managed** from an actual
 **adoption blocked** capability. No adoption observation means no adoption chip.
+A fork PR the hive declined to adopt at its head because it cannot push to the
+fork's branch reads **fork: stays with author** (`blocked_by: fork-rehome-refused`),
+and its text says it stays with its author, never that the hive adopts it on the
+next sweep; **Adopt now** is shown disabled, since it cannot take that head over either.
 Operator admission never promises that outstanding review/CI findings are clear.
 Human availability is unknown: agent heartbeats do not prove that a person is
 online or offline. Observed push/comment and waiting timestamps remain action

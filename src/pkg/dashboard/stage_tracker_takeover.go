@@ -72,6 +72,10 @@ const takeoverAdoptNowDisabledHold = "release the hold first"
 // takeoverAdoptNowDisabledOff is the reason when adoption is off on this hive.
 const takeoverAdoptNowDisabledOff = "adoption is disabled (governor.labels.stage.adoption.enabled)"
 
+// takeoverAdoptNowDisabledFork is the reason on a fork head the adoption
+// engine declined (fork-rehome-refused): Adopt now cannot take it over.
+const takeoverAdoptNowDisabledFork = "the hive cannot push to this fork's branch, so Adopt now cannot take it over"
+
 // takeoverAdoptNowQueued is the reason once Adopt now was pressed and the
 // sweep has not landed yet: the action is spent, not offered again.
 const takeoverAdoptNowQueued = "adoption already queued"
@@ -110,12 +114,15 @@ func stageTrackerTakeover(it StageTrackerItem, rec stagelabels.Record, hasRec bo
 		}
 	}
 	held := slices.Contains(it.Modifiers, modHold)
+	forkRefused := hasRec && stageTrackerForkRehomeRefused(it, rec)
 	_, forcedPending := rec.AdoptionForced()
-	forcedPending = forcedPending && hasRec
+	forcedPending = forcedPending && hasRec && !forkRefused
 	switch {
 	case held:
 		// The engine stops at a hold without consuming a queued Adopt now.
 		out.AdoptNowReason = takeoverAdoptNowDisabledHold
+	case forkRefused:
+		out.AdoptNowReason = takeoverAdoptNowDisabledFork
 	case forcedPending:
 		out.AdoptNowReason = takeoverAdoptNowQueued
 	case !adoptionEnabled:
@@ -163,7 +170,9 @@ func stageTrackerTakeover(it StageTrackerItem, rec stagelabels.Record, hasRec bo
 			}
 			out.Rerouted = r
 		}
-		if by, ok := rec.AdoptionForced(); ok {
+		if by, ok := rec.AdoptionForced(); ok && !forkRefused {
+			// A force queued on a declined fork head is not shown as
+			// pending: Adopt now cannot take that head over.
 			out.ForcedBy = by
 			if !rec.AdoptForcedAt.IsZero() {
 				t := rec.AdoptForcedAt
@@ -175,7 +184,9 @@ func stageTrackerTakeover(it StageTrackerItem, rec stagelabels.Record, hasRec bo
 			out.FallbackAt = &t
 		}
 		v := stageTrackerAutoAdoption(it, rec, hasRec, presence, clock, now)
-		if v.Running {
+		if v.Running && !forkRefused {
+			// No countdown on a declined fork head: the clock firing
+			// adopts nothing there.
 			at := v.At
 			out.AutoAdoptAt = &at
 		}

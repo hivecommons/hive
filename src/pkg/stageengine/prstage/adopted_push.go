@@ -19,7 +19,7 @@ import (
 // AdoptStallForkRehomeRefused is the adoption-stalled suffix for a fork PR
 // the hive would not move into the base repository (the adoption engine's
 // adoptStallForkRehomeRefused).
-const AdoptStallForkRehomeRefused = "fork-rehome-refused"
+const AdoptStallForkRehomeRefused = stagelabels.AdoptBlockedForkRehomeRefused
 
 // AdoptedPushFacts is what says whether the hive can push an adopted PR's
 // branch: the PR's shape and what the hive recorded trying.

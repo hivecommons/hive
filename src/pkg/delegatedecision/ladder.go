@@ -260,6 +260,14 @@ func decideLadder(in Input, ref string) (Decision, bool) {
 		skip(RuleContributorOffline, "only the fork-guarded "+checkNames(in.ForkGuarded())+" is red, a maintainer's step that adoption does not take on its own")
 		return Decision{}, false
 	}
+	if in.ForkRehomeRefused {
+		// The adoption engine already declined this fork head: it cannot
+		// push to the fork's branch and never moves fork code into the
+		// base repository, so an adopt-supersede verdict would be decided
+		// and never carried out. The rules after the ladder decide it.
+		skip(RuleContributorOffline, "the hive cannot push to this fork's branch, so adoption cannot take it over")
+		return Decision{}, false
+	}
 	if in.AdoptionGraceElapsed {
 		text := "adopt now: the offline grace on " + ref + " has already elapsed; adopt in supersede mode at once, preserving the author's commits and sign-off"
 		d := Decision{

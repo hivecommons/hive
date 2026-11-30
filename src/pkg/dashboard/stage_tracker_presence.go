@@ -213,9 +213,10 @@ func stageTrackerPresenceFor(it StageTrackerItem, login string, stage stagelabel
 	if head == "" {
 		head = rec.NudgeHead
 	}
-	if hasRec && rec.AdoptionBlocked(head) != "" {
-		// Held (maintainer_policy ask / never): the adoption text says so;
-		// the engine will not adopt on its own.
+	if hasRec && (rec.AdoptionBlocked(head) != "" || rec.ForkRehomeRefused(head)) {
+		// Held (maintainer_policy ask / never, or a fork head the hive
+		// cannot push to): the adoption text says so; the engine will not
+		// adopt on its own.
 		return out
 	}
 	v := automerge.AutoAdoption(rec, head, clock.AdoptionClock, now, p, hasPresence)

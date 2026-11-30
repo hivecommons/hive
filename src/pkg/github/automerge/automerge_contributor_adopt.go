@@ -2306,7 +2306,7 @@ func (c *Engine) closeMaintainerSuperseder(ctx context.Context, obs stageObserva
 
 // adoptStallForkRehomeRefused is the adoption-stalled suffix for a fork PR
 // the hive would not move into the base repository.
-const adoptStallForkRehomeRefused = "fork-rehome-refused"
+const adoptStallForkRehomeRefused = stagelabels.AdoptBlockedForkRehomeRefused
 
 // adoptionFromFork reports whether the PR's head is outside the base
 // repository, or unknown (a deleted fork), which is treated the same.

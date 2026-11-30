@@ -588,3 +588,51 @@ func TestStageTrackerDecisionSentinelGateOnReadyStage(t *testing.T) {
 		t.Fatalf("notice-only decision = %+v, want ready to merge", d)
 	}
 }
+
+// The waiting-on-contributor decision for a fork head the engine declined
+// to adopt names that reason instead of "adoption is held (policy)".
+func TestStageTrackerDecisionForkRehomeRefusedBlocker(t *testing.T) {
+	now := time.Date(2026, 10, 28, 16, 0, 0, 0, time.UTC)
+	s, store, status := adoptionFixture(t, now, "", onlinePresence)
+	store.MarkForkRehomeRefused(stagelabels.Key("hivecommons/hive", 14524), "feed")
+	it := trackerItem(t, s.buildStageTracker(status, store, now), "pr", 14524)
+	d := it.DecisionNeeded
+	if it.Takeover == nil || !it.Takeover.GraceElapsed || d == nil {
+		t.Fatalf("takeover = %+v decision = %+v", it.Takeover, d)
+	}
+	if d.BlockerReason != "adoption:"+stagelabels.AdoptBlockedForkRehomeRefused {
+		t.Fatalf("blocker_reason = %q", d.BlockerReason)
+	}
+	if strings.Contains(d.Blocker, "(policy)") || !strings.Contains(d.Blocker, "the hive cannot push to this fork's branch, so it will not adopt it") {
+		t.Fatalf("blocker = %q", d.Blocker)
+	}
+	// Adopt now is offered disabled with the reason, and the question no
+	// longer asks to take the PR over.
+	if o := decisionOptionByAction(t, d, decisionActionAdoptNow); o.Enabled || o.ReasonIfDisabled != takeoverAdoptNowDisabledFork {
+		t.Fatalf("adopt-now option = %+v", o)
+	}
+	if strings.Contains(strings.ToLower(d.Question), "take the pr over now") {
+		t.Fatalf("question = %q", d.Question)
+	}
+}
+
+// Under the person-PR takeover timer the question drops the timer's
+// promise on a declined fork head: the engine's timer skips forks.
+func TestStageTrackerDecisionForkRehomeRefusedDropsPersonTakeover(t *testing.T) {
+	now := time.Date(2026, 10, 28, 16, 0, 0, 0, time.UTC)
+	since := now.Add(-26 * time.Hour)
+	pt := "This repository's takeover timer is on: the hive posts a notice and takes the PR over 24h later."
+	it := StageTrackerItem{
+		Repo: "o/r", Number: 7, Kind: "pr", Stage: stagelabels.ReturnedToContributor.Number(), Author: "hanthor",
+		Adoption:       &StageTrackerAdoption{Author: "hanthor", Due: true, BlockedBy: stagelabels.AdoptBlockedForkRehomeRefused, Since: &since, Nudges: 2, AuthorOnline: true},
+		Takeover:       &StageTrackerTakeover{Author: "hanthor", AuthorOnline: true, AdoptNowReason: takeoverAdoptNowDisabledFork, GraceElapsed: true},
+		PersonTakeover: &StageTrackerPersonTakeover{After: "24h", Grace: "24h", Text: pt},
+	}
+	d := decisionForWaitingOnContributor(it, false, now)
+	if strings.Contains(d.Question, pt) || strings.Contains(strings.ToLower(d.Question), "take the pr over now") {
+		t.Fatalf("question = %q", d.Question)
+	}
+	if strings.Contains(d.Blocker, "takeover timer") {
+		t.Fatalf("blocker = %q", d.Blocker)
+	}
+}
