@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+
+	gh "github.com/google/go-github/v72/github"
 )
 
 // graphQLEndpoint maps a REST base URL to its GraphQL endpoint:
@@ -62,11 +64,20 @@ func (c *Client) graphQL(ctx context.Context, query string, vars map[string]any,
 	if c == nil || c.client == nil {
 		return ErrNoGitHubClient
 	}
+	return graphQLWith(ctx, c.client, query, vars, out)
+}
+
+// graphQLWith runs one GraphQL request through cl, so a caller can post as a
+// specific identity (the reviewer App's thread replies, #20562).
+func graphQLWith(ctx context.Context, cl *gh.Client, query string, vars map[string]any, out any) error {
+	if cl == nil {
+		return ErrNoGitHubClient
+	}
 	payload := map[string]any{"query": query}
 	if len(vars) > 0 {
 		payload["variables"] = vars
 	}
-	req, err := c.client.NewRequest("POST", graphQLEndpoint(c.client.BaseURL), payload)
+	req, err := cl.NewRequest("POST", graphQLEndpoint(cl.BaseURL), payload)
 	if err != nil {
 		return fmt.Errorf("building graphql request: %w", err)
 	}
@@ -74,7 +85,7 @@ func (c *Client) graphQL(ctx context.Context, query string, vars map[string]any,
 		Data   json.RawMessage `json:"data"`
 		Errors []graphQLError  `json:"errors"`
 	}
-	if _, err := c.client.Do(ctx, req, &resp); err != nil {
+	if _, err := cl.Do(ctx, req, &resp); err != nil {
 		return err
 	}
 	if len(resp.Errors) > 0 {
