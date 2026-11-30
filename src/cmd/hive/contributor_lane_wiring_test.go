@@ -320,3 +320,56 @@ func TestContributorLaneVerdictArtifactLogging(t *testing.T) {
 		t.Fatalf("malformed artifact not logged: %s", logs.String())
 	}
 }
+
+// The un-park sweep admits `/hive decision` on a PR whatever its stage
+// label while the newest verdict recorded for it asks a person to decide:
+// it reads the verdict the stage engine and the Decide card read.
+func TestPRDecisionAskedFunc(t *testing.T) {
+	orig := review.ReviewVerdictsPath
+	review.ReviewVerdictsPath = filepath.Join(t.TempDir(), "verdicts", review.ReviewVerdictsFile)
+	defer func() { review.ReviewVerdictsPath = orig }()
+
+	if prDecisionAskedFunc(&config.Config{}, nil) != nil {
+		t.Fatal("no reviewer configured: nothing is ever asked, want nil")
+	}
+	cfg := &config.Config{AgentRuntimeConfig: config.AgentRuntimeConfig{Agents: map[string]config.AgentConfig{"critic": {Enabled: true, Role: "reviewer"}}}}
+	if _, _, ok := prDecisionAskedFunc(cfg, nil)("acme/widget", 7); ok {
+		t.Fatal("missing artifact must ask nothing")
+	}
+	t0 := time.Date(2026, 11, 28, 1, 0, 0, 0, time.UTC)
+	artifact := review.Artifact{Items: []review.Aggregate{
+		// #7: approved, then a new head whose verdict asks a decision.
+		{Repo: "acme/widget", Number: 7, HeadSHA: "sha7a", Verdict: review.VerdictApprove, MergeEligible: true, RecordedAt: t0},
+		{Repo: "acme/widget", Number: 7, HeadSHA: "sha7b", Verdict: review.VerdictRequiresHuman, DecisionRequested: true, DecisionQuestion: "keep the old flag?", DecisionFinding: "risk-class question", RecordedAt: t0.Add(time.Hour)},
+		// #8: the question was asked on an older head; the newest approves.
+		{Repo: "acme/widget", Number: 8, HeadSHA: "sha8a", Verdict: review.VerdictRequiresHuman, RequiresHuman: true, RecordedAt: t0},
+		{Repo: "acme/widget", Number: 8, HeadSHA: "sha8b", Verdict: review.VerdictApprove, MergeEligible: true, RecordedAt: t0.Add(time.Hour)},
+		// #9: changes requested asks the author, not a person.
+		{Repo: "acme/widget", Number: 9, HeadSHA: "sha9", Verdict: review.VerdictChangesRequested, RecordedAt: t0},
+		// #10: a requires_human hold the Decide card renders.
+		{Repo: "acme/widget", Number: 10, HeadSHA: "sha10", Verdict: review.VerdictRequiresHuman, RequiresHuman: true, RecordedAt: t0},
+	}}
+	if err := review.WriteArtifact(review.ReviewVerdictsPath, artifact); err != nil {
+		t.Fatal(err)
+	}
+	asked := prDecisionAskedFunc(cfg, nil)
+	for _, tc := range []struct {
+		number   int
+		wantHead string
+		wantAt   time.Time
+	}{
+		{7, "sha7b", t0.Add(time.Hour)},
+		{8, "", time.Time{}},
+		{9, "", time.Time{}},
+		{10, "sha10", t0},
+		{11, "", time.Time{}},
+	} {
+		head, at, ok := asked("acme/widget", tc.number)
+		if ok != (tc.wantHead != "") || head != tc.wantHead || !at.Equal(tc.wantAt) {
+			t.Fatalf("#%d: asked = %q at %v, %v; want %q at %v", tc.number, head, at, ok, tc.wantHead, tc.wantAt)
+		}
+	}
+	if _, _, ok := asked("acme/other", 7); ok {
+		t.Fatal("another repository's PR must not match")
+	}
+}

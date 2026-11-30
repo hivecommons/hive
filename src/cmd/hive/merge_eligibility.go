@@ -20,7 +20,9 @@ import (
 	"github.com/hivecommons/hive/pkg/intent"
 	"github.com/hivecommons/hive/pkg/rebasemerge"
 	"github.com/hivecommons/hive/pkg/review"
+	"github.com/hivecommons/hive/pkg/review/pipeline"
 	"github.com/hivecommons/hive/pkg/scheduler"
+	"github.com/hivecommons/hive/pkg/stageengine"
 	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -312,6 +314,55 @@ func reviewHoldReleaseRecorder(logger *slog.Logger) automerge.ReviewHoldReleaseF
 		if err := github.RecordReviewHoldRelease("", repo, number, release); err != nil && logger != nil {
 			logger.Warn("review verdict gate: recording a person's release failed", "repo", repo, "pr", number, "error", err)
 		}
+	}
+}
+
+// prDecisionAskedFunc answers the un-park sweep's PRDecisionAsked from the
+// review-verdicts.json the contributor-lane gate and the Decide card read:
+// the newest verdict recorded for the PR, as contributorLaneVerdictFromArtifact
+// builds it for its head, asks a person to decide when the stage engine
+// would park that head for it (stageengine.VerdictNeedsHuman) or the Decide
+// card shows its requires_human hold (pipeline.RequiresHuman). It was asked
+// when that verdict was first recorded (Aggregate.FirstRecorded). The artifact
+// is read once per sweep pass, not once per PR. A missing or unreadable
+// artifact asks nothing, so PRs are admitted by their stage label alone, as
+// before. nil with no reviewer configured: no verdict is ever recorded.
+func prDecisionAskedFunc(cfg *config.Config, logger *slog.Logger) func(repo string, number int) (string, time.Time, bool) {
+	if !contributorLaneReviewerConfigured(cfg) {
+		return nil
+	}
+	load := sync.OnceValues(func() (review.Artifact, error) {
+		artifact, err := review.LoadArtifact("")
+		if err != nil && !errors.Is(err, os.ErrNotExist) && logger != nil {
+			logger.Warn("issue un-park sweep: review-verdicts.json unreadable; PRs take /hive decision by stage label only this pass", "error", err)
+		}
+		return artifact, err
+	})
+	return func(repo string, number int) (string, time.Time, bool) {
+		artifact, err := load()
+		if err != nil {
+			return "", time.Time{}, false
+		}
+		var newest review.Aggregate
+		found := false
+		for _, item := range artifact.Items {
+			item = item.Normalize()
+			if item.Number != number || !strings.EqualFold(strings.TrimSpace(item.Repo), strings.TrimSpace(repo)) {
+				continue
+			}
+			if !found || item.RecordedAt.After(newest.RecordedAt) {
+				newest, found = item, true
+			}
+		}
+		head := strings.TrimSpace(newest.HeadSHA)
+		if !found || head == "" {
+			return "", time.Time{}, false
+		}
+		v := contributorLaneVerdictFromArtifact(artifact, repo, number, head, artifact.HasAggregateApproval(repo, number, head))
+		if v.Approved || !(stageengine.VerdictNeedsHuman(prstage.Detail{Verdict: v, VerdictKnown: true}) || pipeline.RequiresHuman(&newest)) {
+			return "", time.Time{}, false
+		}
+		return head, newest.FirstRecorded(), true
 	}
 }
 

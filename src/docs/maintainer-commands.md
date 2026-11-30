@@ -328,6 +328,21 @@ head also supersedes the recorded request; an older approval does not. If
 that review is later dismissed, or the reviewer asks for changes again on the
 same head, the review-backed approval is dropped and the earlier instruction
 stands again — a `/hive decision approve` comment is durable and is not.
+The sweep also reads `/hive decision` on a PR at any other stage, or with no
+stage label, while the hive's review verdict for the current head asks a
+person to decide and nobody has answered it yet: the stage label can lag or
+name another wait (`stage/072-returned-to-contributor` on a conflict) while
+the hive still asks the question. Such a PR also takes `/hive help`,
+`/hive decision reject` and `/hive decision close superseded by #N`. Only a
+comment posted after the question was asked answers it, so an answer to an
+earlier head's question never answers a later one. A decision given after the
+head moved past the question gets one reply saying nothing was recorded and
+that the hive asks again if the new head still needs a person. On any PR, at
+085 and 070 too, when a recorded approval cannot act yet because the PR
+conflicts with its base branch, the reply says so. A recorded `/hive decision
+approve` does not lift the review hold on the dashboard, which follows the
+release rules above (an **Approve** review or `/hive approve`); the Decide row
+names the recorded approval instead of saying nobody answered.
 Issue-link repair preserves edited `Refs` bodies and PRs with a recorded
 decision, so it cannot restore auto-close over the owner's direction.
 The 085 entry comment names both actions. The commenter must hold `write` or better on the

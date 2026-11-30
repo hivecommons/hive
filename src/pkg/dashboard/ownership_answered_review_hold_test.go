@@ -148,3 +148,39 @@ func TestAnsweredReviewOnUnpushableAdoptedBranchStaysYourTurn(t *testing.T) {
 		})
 	}
 }
+
+// A `/hive decision approve` comment recorded on the head answers the
+// review's question, but the board lifts the hold only by the release rules
+// (#12962), which do not read the comment. The row stays the owner's and
+// names the recorded approval and what lifts the hold, instead of saying
+// nobody answered while the PR's reply says the approval is kept.
+func TestRecordedDecisionApprovalNamedOnTheReviewHold(t *testing.T) {
+	pr := withHead12329(hivePR11565("stage/070-fixing"), "head-2")
+	asked := verdict12377(pr, "head-2", review.VerdictRequiresHuman) // recorded now-2h
+	askedAgain := verdict12377(pr, "head-2", review.VerdictRequiresHuman)
+	askedAgain.RecordedAt = ownershipNow11565.Add(-30 * time.Minute)
+	approval := decisionAnswer(pr, "head-2", review.HumanChangeRequestKindApprove, ownershipNow11565.Add(-time.Hour))
+	reviewApproval := approval
+	reviewApproval.Source = review.HumanChangeRequestSourceReview
+
+	for _, tc := range []struct {
+		name     string
+		verdicts []review.Aggregate
+		reqs     []review.HumanChangeRequest
+		named    bool
+	}{
+		{name: "approval recorded after the question", verdicts: []review.Aggregate{asked}, reqs: []review.HumanChangeRequest{approval}, named: true},
+		{name: "no answer", verdicts: []review.Aggregate{asked}},
+		{name: "the swarm asked again after the approval", verdicts: []review.Aggregate{askedAgain}, reqs: []review.HumanChangeRequest{approval}},
+		{name: "a review-backed approval is left to the release ledger", verdicts: []review.Aggregate{asked}, reqs: []review.HumanChangeRequest{reviewApproval}},
+		{name: "approval on another head", verdicts: []review.Aggregate{asked}, reqs: []review.HumanChangeRequest{decisionAnswer(pr, "head-1", review.HumanChangeRequestKindApprove, ownershipNow11565.Add(-time.Hour))}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := decidePROwnership(pr, false, answeredEnv(t, tc.verdicts, review.DispatchState{}, tc.reqs...))
+			checkOwnership11565(t, got, want11565{OwnershipVerbReview, OwnershipReasonReviewRequiresHuman})
+			if named := strings.Contains(got.Reason, "@Danathar's /hive decision approve on this head is recorded"); named != tc.named {
+				t.Fatalf("reason %q names the recorded approval = %v, want %v", got.Reason, named, tc.named)
+			}
+		})
+	}
+}
