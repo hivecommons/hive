@@ -566,6 +566,55 @@ components:
           type: string
         hive_name:
           type: string
+        clanker_stats:
+          $ref: '#/components/schemas/ClankerStats'
+
+    ClankerStats:
+      type: object
+      description: The clanker's MTTR (median grab-to-merge time) and rework (pushes after a red CI or a review kickback) over all-time and the last 30 days. Absent until a PR of theirs merged or closed.
+      properties:
+        all_time:
+          $ref: '#/components/schemas/ClankerStatsWindow'
+        last_30d:
+          $ref: '#/components/schemas/ClankerStatsWindow'
+        rework_since:
+          type: string
+          description: When rework tracking began (RFC3339); earlier pushes were never observed.
+
+    ClankerStatsWindow:
+      type: object
+      properties:
+        n:
+          type: integer
+          description: Merged PRs, the MTTR sample size.
+        mttr_median_s:
+          type: integer
+        low_sample:
+          type: boolean
+          description: n is under 5; the value is shown with a low-sample hint.
+        rework_n:
+          type: integer
+          description: Merged PRs whose pushes were tracked, the rework sample size.
+        rework_median:
+          type: number
+        rework_mean:
+          type: number
+        rework_ci_mean:
+          type: number
+        rework_review_mean:
+          type: number
+        rework_ci:
+          type: integer
+        rework_review:
+          type: integer
+        rework_low_sample:
+          type: boolean
+        closed:
+          type: integer
+          description: PRs closed without merging or adopted by the hive; never part of the median.
+        approximate:
+          type: boolean
+          description: The window combines several hives; the median is the n-weighted mean of their medians.
 
     MyHiveEntry:
       allOf:

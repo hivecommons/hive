@@ -42,3 +42,27 @@ func TestLeaderboardForSpokeAbandonedSerialization(t *testing.T) {
 		})
 	}
 }
+
+// hivecommons/hive#20604: the clanker stats ride the heartbeat to the hub.
+func TestLeaderboardForSpokeCarriesClankerStats(t *testing.T) {
+	st := &spoke.ClankerStats{AllTime: spoke.ClankerStatsWindow{N: 4, MTTRMedianSeconds: 3600}}
+	entries := leaderboardForSpoke([]dashboard.LeaderboardEntry{{GitHubUsername: "alice", ClankerStats: st}, {GitHubUsername: "bob"}})
+	data, err := json.Marshal(spoke.HeartbeatPayload{Leaderboard: entries})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		Leaderboard []struct {
+			ClankerStats *spoke.ClankerStats `json:"clanker_stats"`
+		} `json:"leaderboard"`
+	}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if got := decoded.Leaderboard[0].ClankerStats; got == nil || got.AllTime.N != 4 || got.AllTime.MTTRMedianSeconds != 3600 {
+		t.Fatalf("alice clanker_stats = %+v (%s)", got, data)
+	}
+	if decoded.Leaderboard[1].ClankerStats != nil {
+		t.Fatalf("bob grew clanker_stats: %s", data)
+	}
+}

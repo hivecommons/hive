@@ -19,6 +19,7 @@ func leaderboardForSpoke(entries []dashboard.LeaderboardEntry) []spoke.Leaderboa
 			Abandoned:      e.Abandoned,
 			Active:         e.Active,
 			CurrentTask:    e.CurrentTask,
+			ClankerStats:   e.ClankerStats,
 		}
 	}
 	return out

@@ -24,13 +24,18 @@ func (s *Server) mergedLedger() *MergedLedger {
 			path = ""
 		}
 		l := newMergedLedger(path)
-		l.onNew = func(MergedLedgerEntry) { s.invalidateStageTrackerCache() }
+		l.onNew = func(e MergedLedgerEntry) {
+			s.invalidateStageTrackerCache()
+			// A clanker PR's merge ends its MTTR clock (hivecommons/hive#20604).
+			s.noteClankerMerged(e)
+		}
 		s.merged = l
 		if s.audit != nil {
 			if !l.Seeded() {
 				s.seedMergedLedger(l, time.Now())
 			}
 			s.audit.SetPRMergedHook(s.recordMergedAudit)
+			s.audit.SetPRClosedHook(s.noteClankerClosedAudit)
 		}
 	})
 	return s.merged
