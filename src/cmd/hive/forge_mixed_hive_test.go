@@ -13,6 +13,7 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
+	"github.com/hivecommons/hive/pkg/workflowmodel"
 )
 
 // mixedHiveConfig is a Forgejo hive with one repo (widgets) on Forgejo and one
@@ -422,5 +423,40 @@ func TestReviewLaneGitHubHiveKeepsTheClient(t *testing.T) {
 	queue := []github.ReviewQueueEntry{{Repo: "a", Number: 1}}
 	if got := githubReviewQueue(cfg, queue); len(got) != 1 {
 		t.Errorf("GitHub-only queue = %+v, want it unchanged", got)
+	}
+}
+
+// TestWorkflowDispatchReplyKeepsForgeItemsOffGitHubOnMixedHive pins the
+// workflow-dispatch reply lookup on a mixed hive (hivecommons/hive#19709): a
+// forge item's reply is never read from a same-named GitHub repo's comments;
+// the lookup fails closed. A GitHub item on the same hive still reads GitHub.
+func TestWorkflowDispatchReplyKeepsForgeItemsOffGitHubOnMixedHive(t *testing.T) {
+	ghHits := &githubHitCounter{}
+	ghSrv := httptest.NewServer(ghHits.handler())
+	defer ghSrv.Close()
+
+	cfg := mixedHiveConfig("http://forgejo.invalid")
+	logger := discardLogger()
+	ghClient := github.NewClientForTest(ghSrv.URL, "acme", []string{"widgets", "gh-repo"}, logger)
+	reply := workflowDispatchReplyFor(context.Background(), cfg, ghClient)
+
+	forgeItem := github.WorkflowDispatch{Repo: "acme/widgets", Number: 10, Target: workflowmodel.DispatchTarget{Reply: "/go"}}
+	if _, found, err := reply(forgeItem); found || !errors.Is(err, errRepoNotOnGitHub) {
+		t.Errorf("forge item reply found=%v err=%v, want errRepoNotOnGitHub", found, err)
+	}
+	if hits := ghHits.hits(); len(hits) != 0 {
+		t.Errorf("GitHub was asked about the forge item: %v", hits)
+	}
+
+	githubItem := github.WorkflowDispatch{Repo: "acme/gh-repo", Number: 8, Target: workflowmodel.DispatchTarget{Reply: "/go"}}
+	_, _, _ = reply(githubItem)
+	hits := ghHits.hits()
+	if len(hits) == 0 {
+		t.Fatal("GitHub item's reply never reached GitHub")
+	}
+	for _, h := range hits {
+		if !strings.Contains(h, "/acme/gh-repo/") {
+			t.Errorf("unexpected GitHub request %q, want only gh-repo reads", h)
+		}
 	}
 }
