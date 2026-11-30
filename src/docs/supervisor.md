@@ -10,7 +10,8 @@ On each governor kick, the supervisor follows its configured policy template and
 
 - Monitors all configured agents for stalls, rate limits, login problems, and other anomalies.
 - Reads agent health with `hive-status faults`, which reports a fault only for a `False` watchdog condition on an enabled, unpaused agent. It does not judge health from bead activity or parse `/data/hive-state.json`.
-- Reports stale or stuck agents in an advisory bead. It does not kick agents: the governor does that on each agent's cadence.
+- Reports each fault in an advisory bead titled `<agent> <Condition>=False`, a title that stays the same from pass to pass, so a re-run of `bd create` confirms the finding instead of adding a bead ([#20373](https://github.com/hivecommons/hive/issues/20373)). It does not kick agents: the governor does that on each agent's cadence.
+- Reads at most the 20 open beads confirmed least recently, closes the ones it did not confirm in this pass, and ends the turn with a short reply.
 - Coordinates agent lanes so duplicate or conflicting work is surfaced early.
 - Delegates code, issue, pull request, and repository analysis to specialist agents, using beads as the only channel.
 - Produces sweep reports and health assessments for the dashboard/operator.
@@ -69,14 +70,15 @@ Both templates enforce:
 - No forge interaction: no `gh`, forge relays, API calls, or issue/PR reads.
 - Internal orchestration only: monitor health, read beads, and coordinate the pipeline. The supervisor reports; the governor kicks.
 - No kicking: no dashboard kick API, `hive` binary, `pluk-send`, or tmux. A stale or stuck agent goes into one advisory bead with the agent name and the evidence.
-- No forge item external references in beads, including `--external-ref "gh-*"`; this also applies to Forgejo items.
+- No beads with an `--external-ref`, so no forge item references such as `gh-*` or Forgejo items.
 - Delegation of analysis and code actions to specialist agents, with beads as the only channel for it.
+- One bounded pass: `hive-status faults`, at most 5 new beads, the 20 open beads confirmed least recently, and a reply of at most 6 lines with no tool call. The policy names every command the supervisor may run and forbids the process list, `/proc` and the file system.
 
 The ACMM mode remains advisory for the supervisor at every level. `${GH_AUTH}` is only injected for measured, hold-gated, and full templates, so the supervisor does not receive GitHub credentials through the policy template path.
 
 ## How the supervisor interacts with other agents
 
-The supervisor checks agent health with `hive-status faults` (and `hive-status agents --json` for one agent's detail). Cumulative counters such as `restart_count` and `turn_loss` are not faults. If `hive-status` exits non-zero, the supervisor writes no health bead, says so in its reply, and does not look for another source such as `/data/hive-state.json`. When it finds a problem, it records it in an advisory bead and does nothing further for that agent. It does not kick, restart, or type into another agent's session.
+The supervisor checks agent health with `hive-status faults` (and `hive-status agents --json` for one agent's detail), not bead activity: many agents are disabled or idle on purpose and write no beads. Cumulative counters such as `restart_count` and `turn_loss` are not faults. If `hive-status` exits non-zero, the supervisor writes no health bead, says so in its reply, and does not look for another source such as `/data/hive-state.json`. When it finds a problem, it records it in an advisory bead and does nothing further for that agent. It does not kick, restart, or type into another agent's session.
 
 The supervisor never restarts agents, at any ACMM level. It stays no-GitHub and delegates code or repository actions; runtime restart behavior is controlled by agent configuration such as `restart_strategy`, not by GitHub access.
 
