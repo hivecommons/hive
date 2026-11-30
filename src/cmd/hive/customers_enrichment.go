@@ -17,8 +17,9 @@ import (
 	"github.com/hivecommons/hive/pkg/customers"
 )
 
-// Customers enrichment (customers.enrichment, off by default; see
-// src/docs/customers-enrichment.md). pkg/customers stores the facts and
+// Customers enrichment (customers.enrichment; with Customers on, gitdm is on
+// by default and devstats is on by default only on a CNCF-project hive, see
+// customers_cncf.go and src/docs/customers-enrichment.md). pkg/customers stores the facts and
 // decides how they are shown; this file runs the hivecommons/colony
 // providers and the sweep. gitdm downloads the public cncf/gitdm files and
 // matches on the hive, so it sends nothing about a person. devstats sends one
@@ -75,6 +76,9 @@ type customersEnricher struct {
 	devstats devstatsLookup
 	// newDevstats builds the devstats provider; tests replace it.
 	newDevstats func() devstatsLookup
+	// cncf detects whether a managed repo belongs to a CNCF project, which
+	// decides the devstats default. nil skips detection (tests).
+	cncf *cncfDetector
 	// devstatsSpent holds the start times of devstats lookups inside the
 	// last customersDevstatsWindow, the hourly budget.
 	devstatsSpent []time.Time
@@ -87,6 +91,7 @@ func newCustomersEnricher(dataDir string) *customersEnricher {
 			return gitdm.New(gitdm.Options{CacheDir: cacheDir, Refresh: refresh})
 		},
 		newDevstats: func() devstatsLookup { return devstats.New(devstats.Options{}) },
+		cncf:        newCNCFDetector(),
 	}
 }
 
@@ -392,6 +397,9 @@ func runCustomersEnrichmentPass(ctx context.Context, svc *customers.Service, cfg
 	} else {
 		res.Errors++
 	}
+	// Detection runs before the devstats step, so the first pass after a
+	// start already knows the devstats default.
+	enr.cncf.detect(ctx, cfg, now(), logger)
 	runDevstatsStep(ctx, svc, cfg, enr, people, now, audit, &res)
 	if !cfg.CustomersEnrichmentGitdmEnabled() {
 		if n, err := e.DropSource(customers.EnrichSourceGitdm); err == nil {

@@ -3781,8 +3781,9 @@ func (b *boot) bootDashboardAPIWith(deps bootDashboardAPIDeps) {
 			logger:      b.logger,
 		})
 		b.cleanup.push(svc.startCustomersProfileFill(b.ctx))
-		// Customers enrichment: public affiliation from cncf/gitdm, off
-		// unless customers.enrichment and its gitdm switch are on.
+		// Customers enrichment: public affiliation from cncf/gitdm (on by
+		// default with Customers) and devstats activity (on by default only
+		// on a CNCF-project hive); explicit switches win.
 		wireCustomersEnrichment(svc.svc, customersDataDir, b.customersMentionConfig, b.logger)
 		b.dashSrv.SetCustomersService(svc)
 		if b.sched != nil {
