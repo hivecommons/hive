@@ -42,16 +42,17 @@ func TestHiveAskPanelAssetsOnlyWhenOn(t *testing.T) {
 	}
 }
 
-// TestHiveAskPanelLoaderIsGatedAndSameOrigin pins the page side: one opener
-// slot, the loader only runs on cfg.ask_enabled === true, it loads the
-// component from this origin, and it adds no third-party host.
+// TestHiveAskPanelLoaderIsGatedAndSameOrigin pins the page side: no header
+// Ask button or opener slot (the Help menu's Ask Hive item is the entry), the
+// loader only runs on cfg.ask_enabled === true, it loads the component from
+// this origin, and it adds no third-party host.
 func TestHiveAskPanelLoaderIsGatedAndSameOrigin(t *testing.T) {
 	loader, err := os.ReadFile("static-src/js/ask.js")
 	if err != nil {
 		t.Fatal(err)
 	}
 	js := string(loader)
-	for _, want := range []string{"cfg.ask_enabled !== true", "'/ask-panel.js'", "'/ask-panel.css'", "window.HiveAsk.mount(", "DASHBOARD_SECTION_HELP", "dashboardDocsHref("} {
+	for _, want := range []string{"opener: false", "cfg.ask_enabled !== true", "'/ask-panel.js'", "'/ask-panel.css'", "window.HiveAsk.mount(", "DASHBOARD_SECTION_HELP", "dashboardDocsHref("} {
 		if !strings.Contains(js, want) {
 			t.Errorf("loader lacks %q", want)
 		}
@@ -65,7 +66,7 @@ func TestHiveAskPanelLoaderIsGatedAndSameOrigin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Count(string(index), `id="hive-ask-slot"`) != 1 || !strings.Contains(string(index), "loadAskPanel(cfg)") {
-		t.Fatal("the dashboard must hold one Ask slot and call the gated loader from the config bootstrap")
+	if strings.Contains(string(index), `id="hive-ask-slot"`) || !strings.Contains(string(index), "loadAskPanel(cfg)") {
+		t.Fatal("the dashboard must hold no header Ask slot and call the gated loader from the config bootstrap")
 	}
 }

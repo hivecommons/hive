@@ -8,8 +8,12 @@
  * backend kept. No inline handlers, so it runs under a CSP with
  * script-src-attr 'none'.
  *
- * Usage: window.HiveAsk.mount({slot, base, section, docsHref, headers}).
- * The hub mounts it from the data-ask-* attributes on its own script tag.
+ * Usage: window.HiveAsk.mount({slot, base, section, docsHref, headers,
+ * opener, returnFocus}). The hub mounts it from the data-ask-* attributes on
+ * its own script tag and gets an Ask opener button in slot. With opener:
+ * false no button is built and slot is not needed: the hive dashboard opens
+ * the panel only from its Help menu, and returnFocus (an element or a
+ * function returning one) is where focus goes when the panel closes.
  * Once mounted, window.HiveAsk.open() and close() let another control (the
  * dashboard Help menu's Ask Hive item) open or close the same panel. Both
  * return false when no panel was built, for example with Ask off.
@@ -378,7 +382,11 @@
     opts = opts || {};
     var slot = typeof opts.slot === 'string' ? document.getElementById(opts.slot) : opts.slot;
     var base = opts.base || '/api/ask';
-    if (!slot || document.getElementById(PANEL_ID)) return null;
+    // withOpener: build the Ask button in slot. Off, the panel is opened only
+    // through window.HiveAsk.open() and no slot is needed.
+    var withOpener = opts.opener !== false;
+    if ((withOpener && !slot) || document.getElementById(PANEL_ID)) return null;
+    var returnFocusOf = typeof opts.returnFocus === 'function' ? opts.returnFocus : function () { return opts.returnFocus || null; };
     var sectionOf = typeof opts.section === 'function' ? opts.section : function () { return opts.section || ''; };
     var docsOf = typeof opts.docsHref === 'function' ? opts.docsHref : function () { return opts.docsHref || ''; };
     var extraHeaders = typeof opts.headers === 'function' ? opts.headers : function () { return {}; };
@@ -410,9 +418,12 @@
     }).catch(function () { return null; });
 
     function build() {
-      var opener = el('button', { type: 'button', className: 'hive-ask-opener', 'aria-expanded': 'false', 'aria-controls': PANEL_ID }, 'Ask');
-      opener.title = 'Ask Hive (AI)';
-      slot.appendChild(opener);
+      var opener = null;
+      if (withOpener) {
+        opener = el('button', { type: 'button', className: 'hive-ask-opener', 'aria-expanded': 'false', 'aria-controls': PANEL_ID }, 'Ask');
+        opener.title = 'Ask Hive (AI)';
+        slot.appendChild(opener);
+      }
 
       var panel = el('section', { id: PANEL_ID, className: 'hive-ask-panel', 'aria-labelledby': 'hive-ask-title' });
       panel.setAttribute('role', 'region');
@@ -489,14 +500,17 @@
 
       function setOpen(open) {
         panel.hidden = !open;
-        opener.setAttribute('aria-expanded', open ? 'true' : 'false');
+        if (opener) opener.setAttribute('aria-expanded', open ? 'true' : 'false');
         document.documentElement.classList.toggle(OPEN_CLASS, open);
         document.documentElement.classList.toggle(SCROLL_LOCK_CLASS, open);
         if (open) {
           sectionDocs.href = docsOf() || status.docs_url;
           (status.consented ? input : confirm).focus();
-        } else {
+        } else if (opener) {
           opener.focus();
+        } else {
+          var back = returnFocusOf();
+          if (back && typeof back.focus === 'function') back.focus();
         }
       }
 
@@ -645,7 +659,7 @@
         if (((dy > 0 && atTop) || (dy < 0 && atBottom)) && e.cancelable) e.preventDefault();
         e.stopPropagation();
       }, { passive: false });
-      opener.addEventListener('click', function () { setOpen(panel.hidden); });
+      if (opener) opener.addEventListener('click', function () { setOpen(panel.hidden); });
       close.addEventListener('click', function () { setOpen(false); });
       panel.addEventListener('keydown', function (e) {
         if (e.key === 'Escape') { e.preventDefault(); setOpen(false); }
