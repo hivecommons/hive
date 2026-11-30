@@ -675,6 +675,7 @@ func (c *Client) updateBranch(ctx context.Context, repo string, number int, expe
 	if err != nil {
 		return fmt.Errorf("updating branch for PR %s/%s#%d: %w", owner, repo, number, err)
 	}
+	c.emitBranchUpdated(owner+"/"+repo, number, expectedHeadSHA)
 	return nil
 }
 

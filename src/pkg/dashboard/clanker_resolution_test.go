@@ -92,12 +92,60 @@ func TestApplyClankerHeadClassifiesPushes(t *testing.T) {
 		applyClankerHead(&rec, clankerHeadObservation{Head: "a", CIFailed: true, At: at(0)})
 		rec.HiveUpdatedFrom, rec.HiveUpdatedAt = "a", at(1)
 		applyClankerHead(&rec, clankerHeadObservation{Head: "hive-merge", CIPending: true, At: at(3)})
-		applyClankerHead(&rec, clankerHeadObservation{Head: "hive-merge", At: at(10)})
+		applyClankerHead(&rec, clankerHeadObservation{Head: "hive-merge", CIGreen: true, At: at(10)})
 		if rec.HeadCIFailed || rec.HeadInherited {
 			t.Fatalf("settled green head still owes CI: %+v", rec)
 		}
 		kind, _ := applyClankerHead(&rec, clankerHeadObservation{Head: "c", At: at(20)})
 		if kind != clankerPushPlain || rec.ReworkCI != 0 {
+			t.Fatalf("kind=%q rec=%+v", kind, rec)
+		}
+	})
+
+	t.Run("a non-CI observation after a rebase keeps the owed red", func(t *testing.T) {
+		rec := trackedRecord()
+		applyClankerHead(&rec, clankerHeadObservation{Head: "a", CIFailed: true, At: at(0)})
+		rec.HiveUpdatedFrom, rec.HiveUpdatedAt = "a", at(1)
+		applyClankerHead(&rec, clankerHeadObservation{Head: "hive-merge", At: at(3)})
+		// The lane stopped on something that is not about CI: unknown.
+		applyClankerHead(&rec, clankerHeadObservation{Head: "hive-merge", At: at(10)})
+		if !rec.HeadCIFailed || !rec.HeadInherited {
+			t.Fatalf("unknown CI cleared the owed red: %+v", rec)
+		}
+		kind, _ := applyClankerHead(&rec, clankerHeadObservation{Head: "c", At: at(20)})
+		if kind != clankerPushReworkCI || rec.ReworkCI != 1 {
+			t.Fatalf("kind=%q rec=%+v", kind, rec)
+		}
+	})
+
+	t.Run("a standing change request counts once", func(t *testing.T) {
+		rec := trackedRecord()
+		// A GitHub change request stands across pushes (head unknown).
+		applyClankerHead(&rec, clankerHeadObservation{Head: "a", Kickback: true, At: at(0)})
+		applyClankerHead(&rec, clankerHeadObservation{Head: "b", Kickback: true, At: at(5)})
+		if rec.ReworkReview != 1 {
+			t.Fatalf("first answer not counted: %+v", rec)
+		}
+		// Still standing; the next push answers a red CI, not the review.
+		applyClankerHead(&rec, clankerHeadObservation{Head: "b", Kickback: true, CIFailed: true, At: at(8)})
+		kind, _ := applyClankerHead(&rec, clankerHeadObservation{Head: "c", Kickback: true, At: at(10)})
+		if kind != clankerPushReworkCI || rec.ReworkReview != 1 || rec.ReworkCI != 1 {
+			t.Fatalf("kind=%q rec=%+v", kind, rec)
+		}
+		// A fresh change request against c is a new kickback.
+		applyClankerHead(&rec, clankerHeadObservation{Head: "c", Kickback: true, KickbackHead: "c", At: at(12)})
+		kind, _ = applyClankerHead(&rec, clankerHeadObservation{Head: "d", At: at(15)})
+		if kind != clankerPushReworkReview || rec.ReworkReview != 2 {
+			t.Fatalf("kind=%q rec=%+v", kind, rec)
+		}
+	})
+
+	t.Run("a kickback withdrawn without a push is not answered by the next one", func(t *testing.T) {
+		rec := trackedRecord()
+		applyClankerHead(&rec, clankerHeadObservation{Head: "a", Kickback: true, At: at(0)})
+		applyClankerHead(&rec, clankerHeadObservation{Head: "a", At: at(5)})
+		kind, _ := applyClankerHead(&rec, clankerHeadObservation{Head: "b", At: at(10)})
+		if kind != clankerPushPlain || rec.ReworkReview != 0 {
 			t.Fatalf("kind=%q rec=%+v", kind, rec)
 		}
 	})
@@ -195,7 +243,8 @@ func TestClankerResolutionTransitions(t *testing.T) {
 		{clankerPRStateOpen, clankerPRStateAbandoned, true},
 		{clankerPRStateClosed, clankerPRStateMerged, true},
 		{clankerPRStateMerged, clankerPRStateClosed, false},
-		{clankerPRStateMerged, clankerPRStateAbandoned, true},
+		{clankerPRStateMerged, clankerPRStateAbandoned, false},
+		{clankerPRStateClosed, clankerPRStateAbandoned, true},
 		{clankerPRStateAbandoned, clankerPRStateMerged, false},
 		{clankerPRStateOpen, "bogus", false},
 	}
@@ -429,5 +478,64 @@ func TestAuditLogPRClosedHook(t *testing.T) {
 	a.LogRecord("system", "something_else", "", "governor", "acme/widget", 5)
 	if len(got) != 1 || got[0].Target != 4 {
 		t.Fatalf("closed hook saw %+v", got)
+	}
+}
+
+// A PR whose merge (or adoption) was recorded before the clanker's
+// task_complete linked it is settled at link time.
+func TestClankerLateLinkResolves(t *testing.T) {
+	s := newDossierTestServer(t)
+	now := time.Now().UTC()
+	l := installTestClankerLedger(s, now)
+	s.mergedLedger().Record(MergedLedgerEntry{Repo: "acme/widget", Number: 9, MergedAt: now.Add(-time.Minute)}, now)
+	h := s.contributeHub
+	h.noteClankerPRLinked("bob", &WSTaskAssign{Kind: "issue", Repo: "acme/widget", Number: 5}, "https://github.com/acme/widget/pull/9", now.Add(-time.Hour))
+	if rec := l.prs[clankerKey("acme/widget", 9)]; rec == nil || rec.State != clankerPRStateMerged || !rec.ResolvedAt.Equal(now.Add(-time.Minute)) {
+		t.Fatalf("late link not resolved: %+v", rec)
+	}
+	// Not merged yet: stays open.
+	h.noteClankerPRLinked("bob", &WSTaskAssign{Kind: "issue", Repo: "acme/widget", Number: 6}, "https://github.com/acme/widget/pull/10", now.Add(-time.Hour))
+	if rec := l.prs[clankerKey("acme/widget", 10)]; rec == nil || rec.State != clankerPRStateOpen {
+		t.Fatalf("unmerged link resolved: %+v", rec)
+	}
+	if _, ok := s.mergedLedger().Entry("acme/widget", 10); ok {
+		t.Fatal("Entry found an unmerged PR")
+	}
+}
+
+// Every hive update-branch reaches the ledger; an unpinned one is taken as
+// made against the last head the stage pass saw.
+func TestNoteHiveBranchUpdatedUnpinned(t *testing.T) {
+	s := newDossierTestServer(t)
+	now := time.Now().UTC()
+	l := installTestClankerLedger(s, now)
+	l.LinkPR("bob", "acme/widget", 5, "https://github.com/acme/widget/pull/9", now.Add(-time.Hour), now)
+	l.ObserveHead("acme/widget", 9, clankerHeadObservation{Head: "a", Kickback: true, At: now})
+	s.NoteHiveBranchUpdated("acme/widget", 9, "", now.Add(time.Minute))
+	if kind := l.ObserveHead("acme/widget", 9, clankerHeadObservation{Head: "b", Kickback: true, At: now.Add(2 * time.Minute)}); kind != clankerPushHiveRebase {
+		t.Fatalf("kind = %q", kind)
+	}
+	if rec := l.prs[clankerKey("acme/widget", 9)]; rec.ReworkReview != 0 {
+		t.Fatalf("hive base sync counted as rework: %+v", rec)
+	}
+	var nilServer *Server
+	nilServer.NoteHiveBranchUpdated("acme/widget", 9, "", now)
+}
+
+func TestClankerRowsByUser(t *testing.T) {
+	l := newClankerLedger("", clankerT0)
+	l.LinkPR("Bob", "acme/widget", 5, "https://github.com/acme/widget/pull/9", clankerT0, clankerT0.Add(time.Hour))
+	l.LinkPR("bob", "acme/widget", 6, "https://github.com/acme/widget/pull/10", clankerT0, clankerT0.Add(2*time.Hour))
+	l.LinkPR("carol", "acme/widget", 7, "https://github.com/acme/widget/pull/11", clankerT0, clankerT0.Add(time.Hour))
+	rows := l.RowsByUser(1)
+	if len(rows["bob"]) != 1 || rows["bob"][0].PR != 10 || len(rows["carol"]) != 1 {
+		t.Fatalf("rows = %+v", rows)
+	}
+	if got := l.Rows("BOB", 0); len(got) != 2 {
+		t.Fatalf("Rows = %+v", got)
+	}
+	var nilLedger *clankerLedger
+	if len(nilLedger.RowsByUser(1)) != 0 {
+		t.Fatal("nil ledger rows")
 	}
 }

@@ -1,0 +1,1 @@
+- Clanker rework stats count a standing change request once instead of once per push, keep a red CI owed across a hive rebase until the rebased head's CI is seen green, treat every hive update-branch (any path) as a rebase, settle a PR that merged before the clanker reported it, and never move a merged PR to abandoned ([#20604](https://github.com/hivecommons/hive/issues/20604)).

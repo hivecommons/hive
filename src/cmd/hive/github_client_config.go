@@ -395,6 +395,9 @@ func (b *boot) applyGitHubClientDashboardHooks(client *github.Client) {
 	// agent_pr_created → pr_opened and pr_merged → merged, see
 	// recordLifecycleFromAudit.
 	client.SetAttributionAuditRecord(b.recordWriteAudit)
+	// #20604: a base sync the hive makes on a clanker PR is a rebase, not
+	// the clanker's rework, whichever path made it.
+	client.SetBranchUpdatedHook(b.dashSrv.NoteHiveBranchUpdated)
 	client.SetPRTerminalObservedHook(func(obs github.PRTerminalObservation) {
 		ts := obs.ObservedAt.UTC().Format(time.RFC3339)
 		// #18493: an observed merge or close releases the PR's topic claim.
