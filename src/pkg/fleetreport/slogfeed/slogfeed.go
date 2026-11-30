@@ -122,7 +122,10 @@ func (h *Handler) feed(r slog.Record) {
 		h.observe(fleetreport.ClassDataDiskPressure, fleetreport.LogFedKeyPrefix+kind, r.Message, diagnostics(r, h.attrs))
 		return
 	}
-	if githubBadCredentials(r, h.attrs) {
+	// A message an explicit class already owns (agent token refresh ->
+	// github_app_token_mint_failed) keeps that class; this only catches the
+	// per-call-site fetch warnings that would otherwise go unclassified.
+	if !fleetreport.MatchesExplicitClass(strings.TrimSpace(r.Message)) && githubBadCredentials(r, h.attrs) {
 		h.observe(fleetreport.ClassGitHubCredentialsRejected, fleetreport.LogFedKeyPrefix+githubBadCredentialsKey, r.Message, diagnostics(r, h.attrs))
 		return
 	}
@@ -183,7 +186,7 @@ func diskPressureError(r slog.Record, bound []slog.Attr) string {
 
 // githubBadCredentialsKey is the condition key suffix for every GitHub
 // "401 Bad credentials" record, whichever call site logged it.
-const githubBadCredentialsKey = "github 401 bad credentials"
+const githubBadCredentialsKey = "github 401 bad credentials" // #nosec G101 -- a condition key, not a credential
 
 // githubBadCredentials reports whether the record's error attribute is a
 // GitHub API "401 Bad credentials" answer. Call sites log their own message
