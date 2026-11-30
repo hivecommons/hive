@@ -775,3 +775,11 @@ inbox.recording.max_seconds # see inbox.recording.enabled
 inbox.recording.max_bytes # see inbox.recording.enabled
 inbox.recording.quota_bytes # see inbox.recording.enabled
 inbox.recording.idle_finalize_minutes # see inbox.recording.enabled
+workflow.tasks.default_step_timeout # TODO #20646
+workflow.tasks.enabled # TODO #20646
+workflow.tasks.max_concurrent_steps # TODO #20646
+workflow.tasks.report_grace # TODO #20646
+workflow.tasks.retention_days # TODO #20646
+workflow.tasks.retention_runs # TODO #20646
+workflow.tasks.schedules_enabled # TODO #20646
+workflow.tasks.trigger_tokens_enabled # TODO #20646
