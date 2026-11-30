@@ -596,7 +596,11 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 		// current head clears the reviewer's change request: one
 		// perspective's clean verdict says nothing of another's request,
 		// and a late verdict on an older head says nothing of a newer one.
+		// A repo that set review_event: request_changes clears the
+		// reviewer's change requests through dismissOwnStaleChangeRequests
+		// instead: per perspective, from recorded verdicts, and audited.
 		clearsReviewerChange = !requestedChanges && !resolveThread && !threadReply &&
+			!c.reviewRequestChangesOn(req.Repo) &&
 			c.verdictClearsOnCurrentHead(ctx, req.Repo, req.Number, req.Report)
 	}
 

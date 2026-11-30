@@ -374,7 +374,7 @@ func (c *Config) SetSelfAuthorizationHoldForRepoAndSave(repo string, enabled *bo
 
 func repoPolicyHasNoOverrides(rp RepoPolicy) bool {
 	return rp.SelfAuthorizationHold == nil && rp.ReporterTrustHold == nil && rp.AutoMerge == nil && strings.TrimSpace(rp.OpenPRs) == "" && rp.ACMMLevel == nil && !rp.ACMMPinned && rp.ACMMLastAutomatic == nil && !rp.LabelDriven && len(rp.LabelDrivenApprovalLabels) == 0 && len(rp.LabelDrivenSupersedeParkActors) == 0 && len(rp.CompanionRepos) == 0 &&
-		strings.TrimSpace(rp.Forge) == "" && strings.TrimSpace(rp.ForgeURL) == ""
+		strings.TrimSpace(rp.Forge) == "" && strings.TrimSpace(rp.ForgeURL) == "" && strings.TrimSpace(rp.ReviewEvent) == ""
 }
 
 // CompanionReposFor returns the org-qualified companion repositories

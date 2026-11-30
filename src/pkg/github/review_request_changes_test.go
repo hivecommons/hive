@@ -401,8 +401,8 @@ func TestReviewRequestChanges_ReviewerIdentityDismissesOwnChangeRequest(t *testi
 		id, _, _ := strings.Cut(d, "|")
 		byID[id] = append(byID[id], g.dismissAuth[i])
 	}
-	if len(byID["11"]) == 0 {
-		t.Fatalf("dismissals = %v, want the reviewer's change request 11 dismissed", g.dismissals)
+	if len(byID["11"]) != 1 {
+		t.Fatalf("dismissals = %v, want the reviewer's change request 11 dismissed exactly once, by the audited per-perspective path", g.dismissals)
 	}
 	for _, auth := range byID["11"] {
 		if !strings.Contains(auth, testReviewerToken) {
@@ -459,5 +459,52 @@ func TestWithRequestChangesMarker(t *testing.T) {
 	spoofed := withRequestChangesMarker("text\n"+requestChangesMarker([]string{"style"}), []string{"correctness", "security"})
 	if got := requestChangesPerspectivesFromBody(spoofed); strings.Join(got, ",") != "correctness,security" {
 		t.Errorf("perspectives read from a spoofed body = %v, want the relay's [correctness security]", got)
+	}
+}
+
+// Only a verdict the relay would record lifts the COMMENT-only guard: a
+// well-formed changes_requested report from an agent that is not a reviewer
+// and was not dispatched, or one naming another PR, stays a COMMENT.
+func TestReviewRequestChanges_UnauthorizedReportStaysComment(t *testing.T) {
+	for _, tc := range []struct {
+		name, agent string
+		number      int
+	}{
+		{name: "non-reviewer agent", agent: "coder", number: 5},
+		{name: "report names another PR", agent: "reviewer", number: 6},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := &requestChangesGitHub{author: "outside-contributor", head: requestChangesH1}
+			c, dir := requestChangesRelay(t, g, true)
+			c.reviewerAgent = func(agent string) bool { return agent == "reviewer" }
+			submitRequestChangesReview(t, c, dir, ReviewRequest{
+				Repo: "o/r", Number: 5, Event: "comment", Body: "the parser drops the last line", Agent: tc.agent,
+				Report: validVerdictJSONWithHead(t, "o/r", tc.number, "correctness", "changes_requested", requestChangesH1),
+			})
+			for _, e := range g.events {
+				if e == "REQUEST_CHANGES" {
+					t.Fatalf("review events = %v, want no REQUEST_CHANGES from an unauthorized report", g.events)
+				}
+			}
+		})
+	}
+}
+
+// Two perspectives' change requests from the same identity: GitHub counts
+// only the latest, so dismissing correctness's (the later one) would lift
+// security's too. A correctness approve dismisses neither.
+func TestReviewRequestChanges_SameLoginChangeRequestsClearTogether(t *testing.T) {
+	security := strings.Replace(changeRequestJSONBy("11", requestChangesBot, "security"), "2026-11-01T10:00:00Z", "2026-11-01T09:00:00Z", 1)
+	g := &requestChangesGitHub{author: "outside-contributor", head: requestChangesH2, reviewList: `[
+		` + security + `,
+		` + changeRequestJSONBy("12", requestChangesBot, "correctness") + `
+	]`}
+	c, dir := requestChangesRelay(t, g, true)
+	submitRequestChangesReview(t, c, dir, ReviewRequest{
+		Repo: "o/r", Number: 5, Event: "comment", Body: "the fix holds", Agent: "reviewer",
+		Report: validVerdictJSONWithHead(t, "o/r", 5, "correctness", "approve", requestChangesH2),
+	})
+	if len(g.dismissals) != 0 {
+		t.Fatalf("dismissals = %v, want none while security's change request is not re-judged", g.dismissals)
 	}
 }
