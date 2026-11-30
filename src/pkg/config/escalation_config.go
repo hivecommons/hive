@@ -27,6 +27,7 @@ type EscalationConfig struct {
 	// head is green. A hold without it is never removed by the hive, and
 	// nothing else (no lgtm, no approval) is added. Empty means
 	// DefaultReleaseWhenGreenLabel; "off" disables releases.
+	ReleaseWhenGreenLabel string `yaml:"release_when_green_label,omitempty" json:"release_when_green_label,omitempty"`
 	// Email configures outbound SMTP escalation mail. Default disabled.
 	Email EscalationEmailConfig `yaml:"email,omitempty" json:"email,omitempty"`
 	// Push configures outbound push/on-call sinks. Default disabled.

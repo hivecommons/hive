@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	cruxconfig "github.com/hivecommons/hive/crux/config"
 	"github.com/hivecommons/hive/pkg/attention"
 )
 
