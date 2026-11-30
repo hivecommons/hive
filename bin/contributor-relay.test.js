@@ -7309,13 +7309,16 @@ test('omp fallback: parseOmpDefaultFallback reads both of omp\'s fallback warnin
 
 test('omp fallback: once the pane shows omp fell back from its default, the relay reports the model it fell back to, and still advertises ready', () => {
   const fx = makeOmpFixture({ config: OMP_LOCAL_DEFAULT_CONFIG });
-  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', paneText: `${OMP_FALLBACK_WARNING}\n${OMP_READY_PANE}`, env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  // The pane starts without the warning: loading the relay may read it once.
+  let pane = OMP_READY_PANE;
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', paneText: () => pane, env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
   const logged = [];
   const origLog = console.log;
   console.log = (...args) => { logged.push(args.join(' ')); };
   try {
-    // Before the pane has been read, config.yml is all there is.
+    // Before omp has warned, config.yml is all there is.
     assert.strictEqual(relay.refreshDetectedModel(), 'ollama/qwen3.6-35b-a3b-text:64k');
+    pane = `${OMP_FALLBACK_WARNING}\n${OMP_READY_PANE}`;
     assert.strictEqual(relay.getCLIState(), 'ready', 'the operator may accept the fallback: ready is not withheld');
     assert.deepStrictEqual(relay.getOmpDefaultFallback(), { from: 'ollama/qwen3.6-35b-a3b-text:64k', to: 'openai-codex/gpt-5.6-luna' });
     assert.deepStrictEqual(relay.detectOmpSelection(), {
