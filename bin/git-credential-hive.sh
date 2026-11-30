@@ -133,6 +133,27 @@ fi
 # rather than quietly escalating. The scoped cache is minted and kept fresh by
 # the hive, so this helper only reads it — it never refreshes the shared cache.
 AGENT_TOKEN_FILE="${HIVE_AGENT_TOKEN_CACHE:-}"
+if { [ -z "$AGENT_TOKEN_FILE" ] || [ ! -f "$AGENT_TOKEN_FILE" ] || [ ! -r "$AGENT_TOKEN_FILE" ] || [ ! -s "$AGENT_TOKEN_FILE" ]; } && [ -n "${HIVE_NO_GITHUB_FORGE:-}" ]; then
+  # Every repo is on another forge (#20222): no GitHub token is ever minted,
+  # so there is no token delivery to repair. Every case caught here already
+  # exits 1 below (missing file; an unreadable or empty one at the
+  # `[ -z "$TOKEN" ]` check), so the variable only changes the wording.
+  # This helper is installed for the GitHub hosts only (deploy/entrypoint.sh),
+  # so it runs here for a GitHub remote, never for the hive's own forge: say
+  # that this host gets no credential and point at the relays for the hive's
+  # own repos. Push is named only for a push-capable mode (ISSUES_AND_PRS and
+  # up), as in the kick text.
+  _nogh_push=""
+  case "${AGENT_MODE:-}" in
+    ISSUES_AND_PRS|ISSUES_PRS_MERGE) _nogh_push=" and push with 'hive-push-branch'" ;;
+  esac
+  _nogh_hint="for this hive's own repos use the hive's relays as this kick's prompt describes"
+  if [ "${HIVE_NO_GITHUB_FORGE}" = "forgejo" ]; then
+    _nogh_hint="for this hive's own repos fetch with 'hive-clone --repo <owner/repo> --fetch'${_nogh_push}"
+  fi
+  echo "⛔ git push blocked: this hive has no GitHub repository (forge: ${HIVE_NO_GITHUB_FORGE}), so it holds no credential for ${REQUESTED_HOST:-this host}; ${_nogh_hint}. This is not a token fault: do not report one to the operator." >&2
+  exit 1
+fi
 if [ -z "$AGENT_TOKEN_FILE" ] || [ ! -f "$AGENT_TOKEN_FILE" ]; then
   echo "⛔ git push blocked: per-agent scoped GitHub token not available (${AGENT_TOKEN_FILE:-HIVE_AGENT_TOKEN_CACHE unset})." >&2
   echo "⛔ Refusing to fall back to the shared full-privilege App token — that would defeat per-agent tier scoping (audit H3). Report this to the operator so token delivery is repaired." >&2
