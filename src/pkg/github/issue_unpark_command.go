@@ -203,6 +203,16 @@ type IssueUnparkSweepOptions struct {
 	// or stage/070-fixing; the review planner turns instructions into a fix kick.
 	// nil means the sweep answers the PR but cannot route the decision.
 	HumanChangeRequests review.HumanChangeRequestStore
+	// PRDecisionAsked returns the head of the newest review verdict on
+	// repo#number (owner/repo) and when it was first recorded, when that
+	// verdict asks a person to decide (decision_requested, or a
+	// requires_human hold), read from the verdicts the stage engine and the
+	// Decide card read. It admits a PR to `/hive decision` without the 085
+	// or 070 label: the stage label can lag or name another wait (072 on a
+	// conflict) while the hive still asks the question. Only a comment
+	// posted since askedAt answers it. It must not call GitHub. nil admits
+	// PRs by stage label only.
+	PRDecisionAsked func(repo string, number int) (head string, askedAt time.Time, ok bool)
 	// TrustedMerger is the automerge lane's merger trust test. A PR-side
 	// `/hive decision` needs it on top of repo write access, the same bar
 	// the self-authored lane sets for a human approval or changes_requested
@@ -468,21 +478,28 @@ func (c *Client) SweepIssueUnparkCommands(ctx context.Context, opts IssueUnparkS
 						continue
 					}
 				}
-				// Otherwise PRs take one command only — `/hive decision`
-				// while at 085 or 070 — and never a
-				// notice.
-				if !labelPresent(labels, PRNeedsDecisionStageLabel) && !labelPresent(labels, stagelabels.Fixing.Label()) {
-					continue
+				// Otherwise PRs take one command only, `/hive decision`,
+				// while at 085 or 070, or while the hive's review verdict
+				// asks a person to decide whatever the stage label says
+				// (prOpenDecisionQuestion), and never a notice.
+				atDecisionStage := labelPresent(labels, PRNeedsDecisionStageLabel) || labelPresent(labels, stagelabels.Fixing.Label())
+				var asked prDecisionQuestion
+				if !atDecisionStage {
+					if asked = prOpenDecisionQuestion(opts, owner, repoName, issue.GetNumber()); asked.head == "" {
+						continue
+					}
 				}
 				result.Seen++
-				waitingPRs[issue.GetNumber()] = true
-				acted, err := c.tryUnparkPullRequest(ctx, repo, owner, repoName, issue, cutoff, opts, result)
+				if atDecisionStage {
+					waitingPRs[issue.GetNumber()] = true
+				}
+				acted, err := c.tryUnparkPullRequest(ctx, repo, owner, repoName, issue, cutoff, asked, opts, result)
 				if acted || err != nil {
 					c.forgetUnparkRead(ctx, owner, repoName, issue.GetNumber())
 				}
 				// After the command, so an approval it just read clears the
 				// section in the same pass. Never counted as an action.
-				if opts.PRReplyOptions {
+				if opts.PRReplyOptions && atDecisionStage {
 					if err := c.syncPRReplyOptions(ctx, repo, owner, repoName, issue, labels); err != nil && c.logger != nil {
 						c.logger.Warn("unpark sweep: PR reply options not updated", "repo", repo, "pr", issue.GetNumber(), "error", err)
 					}

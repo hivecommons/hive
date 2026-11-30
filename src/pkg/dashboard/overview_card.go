@@ -492,7 +492,8 @@ func cardOwnershipBand(o *Ownership, kind string) (OverviewCardBand, bool) {
 // approve releases it; on a PR the hive opened, a /hive decision reply or a
 // changes-requested review answers it too). Another bot's PR the review
 // returned for changes (bot_pr_review_changes) is Other: there is nothing to
-// review, only to close it or wait for the bot. A PR whose required check
+// review, only to close it or wait for the bot; so is the same PR with a
+// failed required check (bot_pr_review_rerun), which a person re-runs. A PR whose required check
 // GitHub still reports unfinished after its job finished
 // (ci_reporting_stalled) is Other too: a person re-runs the job, there is
 // nothing to review. A verb the card does not
@@ -513,7 +514,7 @@ func cardTurnBand(verb, reasonCode, kind string) string {
 				return cardBandHandMerge
 			case OwnershipReasonReviewRequiresHuman:
 				return cardBandDecide
-			case OwnershipReasonBotPRReviewChanges, OwnershipReasonCIReportingStalled:
+			case OwnershipReasonBotPRReviewChanges, OwnershipReasonBotPRReviewRerun, OwnershipReasonCIReportingStalled:
 				return cardBandTurnOther
 			}
 		}

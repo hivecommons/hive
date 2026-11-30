@@ -259,11 +259,11 @@ func (o DispatchOptions) effectiveDeltaMaxAge() time.Duration {
 //     head) or short of the coverage the current settings ask of a head is
 //     never re-stamped (priorCovered): it gets the delta review above.
 //   - a prior in which a perspective never read the PR (a requires_human
-//     that only says a rate limit kept it from reading; PriorAnchorsDelta,
-//     priorLeftPerspectiveUnread): full review and no re-stamp. That
-//     perspective is still in the prior's Perspectives, so covers would ask
-//     it for a delta; it judged nothing, so there is nothing to diff
-//     against.
+//     that only says a rate limit or a missing token kept it from reading;
+//     PriorAnchorsDelta, priorLeftPerspectiveUnread): full review and no
+//     re-stamp. That perspective is still in the prior's Perspectives, so
+//     covers would ask it for a delta; it judged nothing, so there is
+//     nothing to diff against.
 //   - a prior changes_requested with findings older than delta_max_age:
 //     full review. The flagged code has had time to move on and the
 //     reviewer's record of it is stale.
@@ -352,11 +352,11 @@ func planDelta(pr PullRequest, artifact Artifact, state DispatchState, opts Disp
 
 // priorLeftPerspectiveUnread reports whether a perspective of prior never
 // read the PR: it held requires_human, its summary only says it could not
-// read the change because of a rate limit (UnreadableReviewReason), and it
-// raised no in-scope finding. Such a prior is no anchor for a delta
-// re-review, whatever the aggregate verdict, and is never re-stamped: a
-// delta reads only the compare from that head, and that perspective never
-// reviewed what came before it.
+// read the change because of a rate limit or an unusable gh
+// (UnreadableReviewReason), and it raised no in-scope finding. Such a prior
+// is no anchor for a delta re-review, whatever the aggregate verdict, and is
+// never re-stamped: a delta reads only the compare from that head, and that
+// perspective never reviewed what came before it.
 //
 // The relay records no such report and the collect sets aside the ones on
 // disk, so a stored aggregate that rests on them alone is withdrawn

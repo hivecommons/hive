@@ -212,3 +212,75 @@ func TestRecordReviewVerdictDroppedSecurityLeavesHandsFreeHeadIncomplete(t *test
 		t.Fatalf("Reasons = %v, want the missing security perspective named", got.Reasons)
 	}
 }
+
+// A reviewer replica whose per-agent token cache was never provisioned
+// (2026-11-28): the gh wrapper refused every call with
+// reason=token_cache_unavailable, so the proxy has no refusal on record and
+// the summary has no rate-limit words. Recorded, all five requires_human
+// parked the PR at 085 asking a person, and nothing re-asked the unchanged
+// head. It must be no verdict: nothing recorded, the perspectives asked again
+// after the pending TTL.
+func TestRecordReviewVerdictMissingTokenReviewIsNoVerdictAndRetries(t *testing.T) {
+	const (
+		repo = "o/r"
+		num  = 9
+		head = "5f79c47f0000000000000000000000000000000a"
+	)
+	summaries := []string{
+		"Could not review head 5f79c47f: the per-agent GitHub token for reviewer-3 is missing (/var/run/hive-metrics/agent-tokens/gh-token-reviewer-3.cache absent; gh refused with reason=token_cache_unavailable). The delta since c654ba47 (7866 lines, 73 files) was not read. Prior approve at c654ba47 cannot be carried forward without reading the delta. No findings asserted.",
+		"Could not review: per-agent GitHub token for reviewer-3 missing (/var/run/hive-metrics/agent-tokens/gh-token-reviewer-3.cache absent, reason=token_cache_unavailable) and no local checkout in /data/agents/reviewer-3. Delta 9c1b123..1b5b169 and PR files were not read. Prior finding (Justfile:366) status unknown: not re-checked. Operator must repair token delivery and re-dispatch.",
+	}
+	dir := t.TempDir()
+	c := &Client{logger: testLogger()}
+	dispatched := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	var pending []review.PendingReview
+	var elems []string
+	for i, p := range review.DefaultPerspectives {
+		pending = append(pending, review.PendingReview{Repo: repo, Number: num, HeadSHA: head, Perspective: p, Agent: "reviewer-3", Dispatched: dispatched})
+		elems = append(elems, verdictJSONWithSummary(t, repo, num, p, "requires_human", head, summaries[i%len(summaries)]))
+	}
+	withVerdictDispatchState(t, review.DispatchState{Pending: pending})
+
+	recorded := c.recordReviewVerdict(context.Background(), ReviewRequest{
+		Repo: repo, Number: num, Agent: "reviewer-3", Event: ReviewEventRecordVerdict,
+		Report: "[" + strings.Join(elems, ",") + "]",
+	}, dir)
+
+	if len(recorded) != 0 {
+		t.Fatalf("recorded %d verdicts from a review that read nothing: %+v", len(recorded), recorded)
+	}
+	if matches, _ := filepath.Glob(filepath.Join(dir, review.ReviewReportFilePrefix+"*")); len(matches) != 0 {
+		t.Fatalf("missing-token review was written where the collector reads verdicts: %v", matches)
+	}
+	artifact, err := review.Collect(dir, review.AggregateOptions{})
+	if err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	if len(artifact.Items) != 0 {
+		t.Fatalf("missing-token review became an aggregate: %+v", artifact.Items)
+	}
+
+	state, err := review.LoadDispatchState("")
+	if err != nil {
+		t.Fatalf("load dispatch state: %v", err)
+	}
+	pr := review.PullRequest{Repo: repo, Number: num, Title: "bump recipes", Author: "someone", HeadSHA: head}
+	opts := review.DispatchOptions{
+		RequireApproval:      true,
+		FanOut:               true,
+		CombinedPerspectives: true,
+		MaxParallelReviews:   5,
+		Agents:               []review.AgentCapability{{Name: "reviewer-3", Enabled: true, UsesKick: true, Role: "reviewer"}},
+	}
+	opts.Now = dispatched.Add(review.DefaultPendingReviewTTL + time.Minute)
+	retry := review.PlanDispatch([]review.PullRequest{pr}, artifact, state, opts)
+	if len(retry.ReviewKicks) != 1 || len(retry.ReviewKicks[0].Perspectives) != len(review.DefaultPerspectives) {
+		t.Fatalf("want one retry of every perspective after the TTL, got %+v", retry.ReviewKicks)
+	}
+	if len(retry.NewHuman) != 0 || len(retry.State.Human) != 0 {
+		t.Fatalf("the retry asked a person: new=%+v state=%+v", retry.NewHuman, retry.State.Human)
+	}
+	if got := retry.State.RedispatchCountFor(repo, num, head); got != 1 {
+		t.Fatalf("redispatch count = %d, want 1: no proxy refusal stands behind this expiry, so max_redispatch applies", got)
+	}
+}

@@ -67,7 +67,8 @@ func ReportArrival(r PerspectiveReport, modTime time.Time) time.Time {
 // for that same head, and next's review was not dispatched after prior
 // arrived (next.DispatchedAt; zero means no dispatch of its own, an advisory
 // or sibling review). A prior the reviewer could not read because of a rate
-// limit is no verdict and never holds.
+// limit or a missing token (UnreadableReviewReason) is no verdict and never
+// holds.
 //
 // There is no exception for the same agent or the same dispatch: a reviewer
 // cannot soften its own verdict on a head either. The relay cannot tell two

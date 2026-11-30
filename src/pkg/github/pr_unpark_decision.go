@@ -48,11 +48,23 @@ import (
 // Eligibility is eligibleUnparkCommand's (human, repo write+, recent,
 // unedited) plus the automerge lane's merger trust, so a text decision is
 // never weaker than the review it stands in for. Prose gets no reply.
-func (c *Client) tryUnparkPullRequest(ctx context.Context, displayRepo, owner, repo string, issue *gh.Issue, cutoff time.Time, opts IssueUnparkSweepOptions, result *IssueUnparkSweepResult) (bool, error) {
+//
+// asked is set for a PR admitted without the 085 or 070 label because the
+// review verdict on a head asks a person to decide (prOpenDecisionQuestion);
+// zero for a PR admitted by its label. Such a PR reads only comments posted
+// since the question was asked, so an answer to an earlier question never
+// answers a later one, and takes the command only while the question's
+// head is the live head and still unanswered. A decision given after the
+// head moved past the question gets one reply saying so; anything else is
+// ignored in silence like any PR the sweep does not read.
+func (c *Client) tryUnparkPullRequest(ctx context.Context, displayRepo, owner, repo string, issue *gh.Issue, cutoff time.Time, asked prDecisionQuestion, opts IssueUnparkSweepOptions, result *IssueUnparkSweepResult) (bool, error) {
 	number := issue.GetNumber()
 	comments, err := c.unparkComments(ctx, owner, repo, issue, time.Time{})
 	if err != nil {
 		return false, err
+	}
+	if asked.head != "" && asked.at.After(cutoff) {
+		cutoff = asked.at
 	}
 	answered := c.answeredUnparkCommentIDs(comments)
 	candidate, command, err := c.eligibleUnparkCommand(ctx, owner, repo, comments, answered, cutoff, false, nil)
@@ -81,10 +93,8 @@ func (c *Client) tryUnparkPullRequest(ctx context.Context, displayRepo, owner, r
 	if pr.GetHead() != nil {
 		head = strings.TrimSpace(pr.GetHead().GetSHA())
 	}
-	selfAuthored := c.isHiveAccount(pr.GetUser()) || labelPresent(issueLabelNames(pr.Labels), authorkind.Hive.Label())
-	adopted := !selfAuthored && c.commentDecisionAdopted(ctx, owner, repo, number, head, pr)
-
-	reply := ""
+	// A superseded close stands on its own checks, not on the review's
+	// question, so it is read before the question's head is.
 	if closer, closeRequested := supersessionCloseDecision(command); closeRequested {
 		reply, handled, err := c.closeSupersededPRDecision(ctx, displayRepo, owner, repo, pr, actor, closer)
 		if err != nil {
@@ -98,6 +108,20 @@ func (c *Client) tryUnparkPullRequest(ctx context.Context, displayRepo, owner, r
 			return true, nil
 		}
 	}
+	if asked.head != "" && !prDecisionOpenOn(opts, owner, repo, number, asked.head, head) {
+		if command.Kind != unparkCommandDecision || head == "" || review.SameHeadSHA(asked.head, head) {
+			return false, nil
+		}
+		if err := c.postUnparkReply(ctx, owner, repo, number, candidate.GetID(), renderPRDecisionStaleQuestionReply(asked.head, head)); err != nil {
+			return false, err
+		}
+		result.Replies++
+		return true, nil
+	}
+	selfAuthored := c.isHiveAccount(pr.GetUser()) || labelPresent(issueLabelNames(pr.Labels), authorkind.Hive.Label())
+	adopted := !selfAuthored && c.commentDecisionAdopted(ctx, owner, repo, number, head, pr)
+
+	reply := ""
 	recordsDecision := command.Kind == unparkCommandDecision && head != "" && (selfAuthored || adopted || prDecisionModeFor(command) == prDecisionApprove)
 	switch {
 	case recordsDecision:
@@ -132,6 +156,9 @@ func (c *Client) tryUnparkPullRequest(ctx context.Context, displayRepo, owner, r
 		if adopted && mode == prDecisionChangesRequested {
 			reply = renderPRDecisionAdoptedReply(actor, head, req.Body)
 		}
+		if mode == prDecisionApprove && prMergeableStateDirty(pr) {
+			reply += renderPRDecisionApprovedConflictNote()
+		}
 	case command.Kind == unparkCommandDecision && selfAuthored:
 		reply = renderPRDecisionNoHeadReply()
 	case command.Kind == unparkCommandDecision:
@@ -154,6 +181,47 @@ func (c *Client) tryUnparkPullRequest(ctx context.Context, displayRepo, owner, r
 		result.Replies++
 	}
 	return true, nil
+}
+
+// prDecisionQuestion is the question a review verdict asks a person on a
+// PR: the head it was asked on and when the verdict was first recorded.
+type prDecisionQuestion struct {
+	head string
+	at   time.Time
+}
+
+// prOpenDecisionQuestion is the question the review verdict asks a person on
+// owner/repo#number with no answer recorded for its head yet
+// (opts.PRDecisionAsked over the verdicts, review.DecisionAnswerFor over
+// the decision store, the reads the stage engine folds into its 085), or a
+// zero question when nothing is asked. It reads no GitHub data, so a PR
+// whose stage label is not 085 or 070 costs the sweep nothing unless the
+// hive is asking about it.
+func prOpenDecisionQuestion(opts IssueUnparkSweepOptions, owner, repo string, number int) prDecisionQuestion {
+	if opts.PRDecisionAsked == nil {
+		return prDecisionQuestion{}
+	}
+	head, at, ok := opts.PRDecisionAsked(owner+"/"+repo, number)
+	head = strings.TrimSpace(head)
+	if !ok || head == "" {
+		return prDecisionQuestion{}
+	}
+	if _, answered := review.DecisionAnswerFor(opts.HumanChangeRequests, owner+"/"+repo, number, head); answered {
+		return prDecisionQuestion{}
+	}
+	return prDecisionQuestion{head: head, at: at}
+}
+
+// prDecisionOpenOn reports whether the question asked on askedHead is open
+// on liveHead, the PR's head now: the verdict is for that head and no
+// answer is recorded against it. A verdict for an older head asks nothing
+// of the head a person would be approving.
+func prDecisionOpenOn(opts IssueUnparkSweepOptions, owner, repo string, number int, askedHead, liveHead string) bool {
+	if liveHead == "" || !review.SameHeadSHA(askedHead, liveHead) {
+		return false
+	}
+	_, answered := review.DecisionAnswerFor(opts.HumanChangeRequests, owner+"/"+repo, number, liveHead)
+	return !answered
 }
 
 // isHiveSelfDecisionComment reports a `/hive decision` the hive itself
@@ -545,6 +613,23 @@ func renderPRDecisionAdoptedReply(actor, head, decision string) string {
 func renderPRDecisionApprovedReply(actor, head string) string {
 	return fmt.Sprintf("%s\nApproval recorded by @%s for %s. The hive is treating it as your answer to the review swarm's question: nothing is sent back to the author, and the PR follows the merge path on the next pass (merged when the merge gates pass, or handed to you at the ready-for-merge stage where a person has to press the button).",
 		prDecisionHeadMarkerLine(head, prDecisionApprove), actor, prHeadRef(head))
+}
+
+// renderPRDecisionApprovedConflictNote ends the approval reply on a PR that
+// conflicts with its base branch: the approval is kept for the head, but
+// nothing merges a conflicting head, so the person learns why the PR does
+// not move instead of waiting on a merge path that cannot start.
+func renderPRDecisionApprovedConflictNote() string {
+	return "\n\nThis PR conflicts with its base branch, so it cannot merge yet. The approval is kept for this head; resolving the conflict pushes a new head, which is reviewed again and may ask for your decision again."
+}
+
+// renderPRDecisionStaleQuestionReply answers a decision given on a PR the
+// sweep reads only for its review's question, once the head moved past the
+// head that question was asked on: nothing is recorded, and the person
+// learns why and when to answer again.
+func renderPRDecisionStaleQuestionReply(askedHead, liveHead string) string {
+	return fmt.Sprintf("Nothing was recorded: the review question this answers was asked on %s, and this PR's head is now %s. The review swarm reviews the new head; if it still needs a person, the hive asks again and your answer then is recorded for that head.",
+		prHeadRef(askedHead), prHeadRef(liveHead))
 }
 
 func renderPRDecisionNoHeadReply() string {
