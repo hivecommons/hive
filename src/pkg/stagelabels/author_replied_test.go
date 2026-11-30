@@ -127,3 +127,105 @@ func TestAdoptionBlockedIgnoresLegacyApprovedAsIs(t *testing.T) {
 		t.Fatalf("AdoptionBlocked = %q", got)
 	}
 }
+
+// The approval, carry, clear and checked marks on an author-replied hold:
+// each touches only the held head and keeps the rest of the record.
+func TestStoreAuthorRepliedMarks(t *testing.T) {
+	t0 := time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC)
+	s := NewStore(filepath.Join(t.TempDir(), "stages.json"), func() time.Time { return t0 })
+	key := Key("acme/widgets", 7)
+
+	// Unknown key: every mark is a no-op.
+	s.MarkAuthorRepliedApproved(key, "aaa", "maint1", t0)
+	s.ClearAuthorRepliedApproved(key, "aaa")
+	s.ClearAuthorReplied(key, "aaa")
+	s.CarryAuthorReplied(key, "aaa", "bbb")
+	s.MarkAuthorReplyChecked(key, "aaa", t0, true)
+	if _, ok := s.Get(key); ok {
+		t.Fatal("a mark created a record")
+	}
+
+	s.Observe(key, NeedsDecision, AuthorRepliedReason(false))
+	s.MarkAuthorReplied(key, "aaa", "", t0)
+
+	// Approval: only on the held head, with a login.
+	s.MarkAuthorRepliedApproved(key, "zzz", "maint1", t0)
+	s.MarkAuthorRepliedApproved(key, "aaa", "", t0)
+	if r, _ := s.Get(key); r.AuthorRepliedApprovedBy != "" {
+		t.Fatalf("approval recorded off the held head or without a login: %+v", r)
+	}
+	at := t0.Add(5 * time.Minute)
+	s.MarkAuthorRepliedApproved(key, "aaa", "maint1", at)
+	if r, _ := s.Get(key); r.AuthorRepliedApprovedBy != "maint1" || !r.AuthorRepliedApprovedAt.Equal(at) {
+		t.Fatalf("approval not recorded: %+v", r)
+	}
+	if err := s.Save(); err != nil {
+		t.Fatal(err)
+	}
+	s.MarkAuthorRepliedApproved(key, "aaa", "maint1", at) // same approval: no write
+	if s.Dirty() {
+		t.Fatal("recording the same approval again marked the store dirty")
+	}
+
+	// Carry: only from the held head, to a different head.
+	s.CarryAuthorReplied(key, "zzz", "bbb")
+	s.CarryAuthorReplied(key, "aaa", "aaa")
+	s.CarryAuthorReplied(key, "aaa", "")
+	if r, _ := s.Get(key); !r.AuthorReplied("aaa") {
+		t.Fatalf("hold moved on a bad carry: %+v", r)
+	}
+	s.CarryAuthorReplied(key, "aaa", "bbb")
+	r, _ := s.Get(key)
+	if !r.AuthorReplied("bbb") || r.AuthorReplied("aaa") || !r.AuthorRepliedAt.Equal(t0) || r.AuthorRepliedApprovedBy != "maint1" {
+		t.Fatalf("carry lost the hold's time or approval: %+v", r)
+	}
+
+	// Clearing the approval keeps the hold; clearing another head is a no-op.
+	s.ClearAuthorRepliedApproved(key, "aaa")
+	if r, _ := s.Get(key); r.AuthorRepliedApprovedBy != "maint1" {
+		t.Fatalf("approval cleared from another head: %+v", r)
+	}
+	s.ClearAuthorRepliedApproved(key, "bbb")
+	if r, _ := s.Get(key); r.AuthorRepliedApprovedBy != "" || !r.AuthorRepliedApprovedAt.IsZero() || !r.AuthorReplied("bbb") {
+		t.Fatalf("approval not cleared or hold lost: %+v", r)
+	}
+	if err := s.Save(); err != nil {
+		t.Fatal(err)
+	}
+	s.ClearAuthorRepliedApproved(key, "bbb") // nothing recorded: no write
+	if s.Dirty() {
+		t.Fatal("clearing an empty approval marked the store dirty")
+	}
+
+	// Clearing the hold: only on its own head.
+	s.ClearAuthorReplied(key, "aaa")
+	if r, _ := s.Get(key); !r.AuthorReplied("bbb") {
+		t.Fatalf("hold cleared from another head: %+v", r)
+	}
+	s.MarkAuthorRepliedApproved(key, "bbb", "maint1", at)
+	s.ClearAuthorReplied(key, "bbb")
+	if r, _ := s.Get(key); r.AuthorReplied("bbb") || r.AuthorRepliedApprovedBy != "" || !r.AuthorRepliedAt.IsZero() {
+		t.Fatalf("hold not cleared: %+v", r)
+	}
+
+	// Checked: comments always, reviews only when read; a new head restarts.
+	if _, _, ok := (Record{}).AuthorReplyChecked("aaa"); ok {
+		t.Fatal("an empty record reads as checked")
+	}
+	s.MarkAuthorReplyChecked(key, "", t0, true) // no head: no-op
+	s.MarkAuthorReplyChecked(key, "ccc", t0, true)
+	t1 := t0.Add(2 * time.Minute)
+	s.MarkAuthorReplyChecked(key, "ccc", t1, false)
+	r, _ = s.Get(key)
+	if c, rv, ok := r.AuthorReplyChecked("ccc"); !ok || !c.Equal(t1) || !rv.Equal(t0) {
+		t.Fatalf("checked = %v %v %v, want comments %v reviews %v", c, rv, ok, t1, t0)
+	}
+	if _, _, ok := r.AuthorReplyChecked("ddd"); ok {
+		t.Fatal("another head reads as checked")
+	}
+	s.MarkAuthorReplyChecked(key, "ddd", t1, false)
+	r, _ = s.Get(key)
+	if c, rv, ok := r.AuthorReplyChecked("ddd"); !ok || !c.Equal(t1) || !rv.IsZero() {
+		t.Fatalf("new head kept the old reviews read: %v %v %v", c, rv, ok)
+	}
+}
