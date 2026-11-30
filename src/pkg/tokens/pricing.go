@@ -37,11 +37,11 @@ import (
 // Sources (list prices as of this date):
 //   - OpenRouter catalogue: https://openrouter.ai/api/v1/models (automated)
 //   - Anthropic Claude:    https://platform.claude.com/docs/en/about-claude/models/overview
-//   - OpenAI (GPT-5.x):    https://openai.com/api/pricing/
+//   - OpenAI (GPT-5.x):    https://developers.openai.com/api/docs/pricing
 //   - DeepSeek:            https://api-docs.deepseek.com/quick_start/pricing
 //   - Kimi:                https://platform.kimi.ai/docs/pricing/chat
 //   - Meta Llama / Gemini: representative OpenRouter/provider list prices
-const priceTableDate = "2026-11-23"
+const priceTableDate = "2026-11-30"
 
 // PriceTableDate returns the date the price table was last reconciled with
 // published list prices, so the UI can show "list prices as of <date>".
@@ -107,11 +107,11 @@ var modelPrices = map[string]ModelPrice{
 	// Fable 5.2: $8 in / $40 out; cache read $0.20 (0.025×), cache write $10
 	// (5-minute TTL) — per Anthropic's pricing page, 2026-11-17 (#18753).
 	"claude-fable-5-2": {InputPerMTok: 8.00, OutputPerMTok: 40.00, CacheReadPerMTok: 0.20, CacheWritePerMTok: 10.00},
-	// Sonnet 5.5: $2 in / $10 out; cache read $0.20, cache write $2.50 (1.25×)
-	// — per the Claude Code 2.1.284 changelog ("$2/$10 per Mtok with
-	// $0.20/Mtok cache reads", #9804).
+	// Sonnet 5.5: $2 in / $10 out; cache read $0.10, cache write $2.50 (1.25×)
+	// per Anthropic's pricing page, checked 2026-11-30 (first recorded from
+	// the Claude Code 2.1.284 changelog, #9804).
 	"claude-sonnet-5-5": {InputPerMTok: 2.00, OutputPerMTok: 10.00, CacheReadPerMTok: 0.10, CacheWritePerMTok: 2.50},
-	// Sonnet tier: $3 in / $15 out; cache read $0.30, cache write $3.75.
+	// Sonnet 5: $2 in / $10 out; cache read $0.20, cache write $2.50.
 	"claude-sonnet-5":   {InputPerMTok: 2.00, OutputPerMTok: 10.00, CacheReadPerMTok: 0.20, CacheWritePerMTok: 2.50},
 	"claude-sonnet-4-6": {InputPerMTok: 3.00, OutputPerMTok: 15.00, CacheReadPerMTok: 0.30, CacheWritePerMTok: 3.75},
 	"claude-sonnet-4-5": {InputPerMTok: 3.00, OutputPerMTok: 15.00, CacheReadPerMTok: 0.30, CacheWritePerMTok: 3.75},
@@ -195,16 +195,23 @@ var modelPrices = map[string]ModelPrice{
 	"gemini-3-1-pro-preview":  {InputPerMTok: 2.00, OutputPerMTok: 12.00, CacheReadPerMTok: 0.20, CacheWritePerMTok: 2.00},
 	"gemini-3-1-pro-high":     {InputPerMTok: 2.00, OutputPerMTok: 12.00, CacheReadPerMTok: 0.20, CacheWritePerMTok: 2.00},
 	"gemini-3-1-pro-low":      {InputPerMTok: 2.00, OutputPerMTok: 12.00, CacheReadPerMTok: 0.20, CacheWritePerMTok: 2.00},
-	// Gemini 3.8 Flash (offered by geminiStaticModels since #19520): OpenRouter
-	// google/gemini-3.8-flash list price, 2026-11-23.
-	"gemini-3-8-flash": {InputPerMTok: 0.825, OutputPerMTok: 4.125, CacheReadPerMTok: 0.0825, CacheWritePerMTok: 0.825},
+	// Gemini 3.8 Flash (offered by geminiStaticModels since #19520): Google's
+	// paid-tier list price on ai.google.dev/gemini-api/docs/pricing, checked
+	// 2026-11-30 ($0.75 in / $3.75 out / $0.075 cached). OpenRouter quotes
+	// 0.825 / 4.125; the vendor page wins. Google lists a rise to $1.50 / $7.50
+	// / $0.15 from 2027-01-01, which needs a hand edit then.
+	"gemini-3-8-flash": {InputPerMTok: 0.75, OutputPerMTok: 3.75, CacheReadPerMTok: 0.075, CacheWritePerMTok: 0.75},
 
-	// ---- Other Copilot/AGY selectors with no separately published price ----
-	// These reuse the closest sibling tier so every offered dropdown value has
-	// a deterministic price entry instead of relying on the coarse fallback.
-	"grok-4-5":                 {InputPerMTok: 2.00, OutputPerMTok: 6.00, CacheReadPerMTok: 0.30, CacheWritePerMTok: 2.00},
-	"kimi-k3":                  {InputPerMTok: 3.00, OutputPerMTok: 15.00, CacheReadPerMTok: 0.30, CacheWritePerMTok: 3.00},
-	"kimi-k2-7-code":           {InputPerMTok: 0.60, OutputPerMTok: 3.00, CacheReadPerMTok: 0.12, CacheWritePerMTok: 0.60},
+	// ---- Other Copilot/AGY selectors ----
+	// Grok 4.5 and the two Kimi rows carry their vendors' published prices.
+	// The rest have no separately published price and reuse the closest
+	// sibling tier so every offered dropdown value has a deterministic price
+	// entry instead of relying on the coarse fallback.
+	"grok-4-5": {InputPerMTok: 2.00, OutputPerMTok: 6.00, CacheReadPerMTok: 0.30, CacheWritePerMTok: 2.00},
+	"kimi-k3":  {InputPerMTok: 3.00, OutputPerMTok: 15.00, CacheReadPerMTok: 0.30, CacheWritePerMTok: 3.00},
+	// Kimi K2.7 Code: platform.kimi.ai/docs/pricing/chat, checked 2026-11-30
+	// ($0.95 in / $4.00 out / $0.19 cached); OpenRouter quotes 0.60 / 3.00.
+	"kimi-k2-7-code":           {InputPerMTok: 0.95, OutputPerMTok: 4.00, CacheReadPerMTok: 0.19, CacheWritePerMTok: 0.95},
 	"mai-code-1-flash-picker":  {InputPerMTok: 0.25, OutputPerMTok: 2.00, CacheReadPerMTok: 0.025, CacheWritePerMTok: 0.25},
 	"claude-opus-4-6-thinking": {InputPerMTok: 5.00, OutputPerMTok: 25.00, CacheReadPerMTok: 0.50, CacheWritePerMTok: 6.25},
 	"gpt-oss-120b-medium":      {InputPerMTok: 0.15, OutputPerMTok: 0.60, CacheReadPerMTok: 0.075, CacheWritePerMTok: 0.15},

@@ -65,41 +65,22 @@ func installIoscanClassifier(sched ioscanClassifierSink, alerts ioscanClassifier
 		alert.raise(err)
 	})
 	sched.SetClassifierBlockedKickFunc(alert.blockedKick)
-	if !cfg.Ioscan.ClassifierEnabledAtLevel(acmmLevel) {
+	resolved := config.ResolveIoscanClassifier(cfg, acmmLevel, ioscanClassifierFallbackBackend(cfg))
+	if !resolved.Enabled {
 		alert.clear()
 		return
 	}
-	classifierFailClosed := cfg.Ioscan.ClassifierFailClosedAtLevel(acmmLevel)
+	classifierFailClosed := resolved.FailClosed
 	cl := cfg.Ioscan.Classifier
 	thresholds := ioscan.Thresholds{Warn: cl.WarnThreshold, Block: cl.BlockThreshold}
 	accepted := strings.Join(ioscan.ToollessBackends(), ", ")
 
-	backend := cl.CLIBackend()
-	endpoint, apiKey, model := cfg.Governor.ResolveReviewer()
-	endpointSource := "governor.trajectory / governor.litellm"
-	if backend == "" && endpoint == "" {
-		// The classifier alone falls back to a model gateway: ResolveReviewer
-		// is left unchanged because an endpoint there also turns on the
-		// Trajectory Review lane.
-		if gw := ioscanClassifierGateway(cfg); gw != nil {
-			endpoint = strings.TrimRight(strings.TrimSpace(gw.Endpoint), "/")
-			apiKey = gw.ResolveAPIKey()
-			model = strings.TrimSpace(gw.DefaultModel)
-			endpointSource = fmt.Sprintf("model gateway %q (Settings → Model Gateways)", gw.Name)
-		}
-	}
-	fallback := false
+	backend, endpoint, apiKey, model := resolved.Backend, resolved.Endpoint, resolved.APIKey, resolved.Model
+	endpointSource, fallback := resolved.EndpointSource, resolved.Fallback
 	signedOut := ""
-	if backend == "" && endpoint == "" {
-		if backend = ioscanClassifierFallbackBackend(cfg); backend != "" {
-			fallback = true
-			// A fallback CLI its own sign-in check reports as signed out
-			// would fail every score (#20524): do not install it, and say
-			// so. An unknown answer keeps the CLI.
-			if ioscanClassifierCLIAuthProbe(context.Background(), backend) == ioscan.CLIAuthSignedOut {
-				signedOut, backend, fallback = backend, "", false
-			}
-		}
+	// Only an explicit signed-out result rejects the boot-only CLI fallback.
+	if fallback && ioscanClassifierCLIAuthProbe(context.Background(), backend) == ioscan.CLIAuthSignedOut {
+		signedOut, backend, fallback = backend, "", false
 	}
 	tried := ""
 	switch {

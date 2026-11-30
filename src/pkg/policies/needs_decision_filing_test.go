@@ -32,7 +32,10 @@ func TestIssueFilingPoliciesParkDecisionIssues(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read %s: %v", e.Name(), err)
 		}
-		if !bytes.Contains(data, []byte("\ngh issue create")) && !bytes.Contains(data, []byte("hive-open-issue")) {
+		// `hive-open-issue comment` only posts a note on an existing item;
+		// it files nothing, so it does not make a policy issue-filing.
+		filing := bytes.ReplaceAll(data, []byte("hive-open-issue comment"), nil)
+		if !bytes.Contains(filing, []byte("\ngh issue create")) && !bytes.Contains(filing, []byte("hive-open-issue")) {
 			continue
 		}
 		checked++

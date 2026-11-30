@@ -105,6 +105,61 @@ func TestPoliciesDoNotRefreshMerelyBehindPRs(t *testing.T) {
 	}
 }
 
+// An author agent's own merge of the base into a held PR re-holds it: the
+// hold guard only treats the hive's mergeability upkeep as hygiene
+// (hivecommons/hive#20453, maintainer decision B). Every lane that may update
+// a PR branch must keep the base out of held PRs, in both copies.
+func TestPoliciesKeepBaseOutOfHeldPRs(t *testing.T) {
+	t.Parallel()
+
+	const (
+		laneRule     = "Never merge or rebase the base branch into a held PR"
+		triageRule   = "do not merge the base: leave base-sync on a held PR"
+		conflictRule = "on a held PR do not merge or rebase the base at all"
+	)
+	// Lanes reach a base merge through the MERGE_BASE verdict of the
+	// shared-baseline triage (every mode with that section), the quality and
+	// ci-maintainer "Behind the base" item, and the scanner full/automerge
+	// conflict-resolution step. Each must exclude held PRs.
+	markers := map[string][]string{
+		"quality.md":                 {laneRule, triageRule},
+		"quality-full.md":            {laneRule, triageRule},
+		"quality-holdgated.md":       {laneRule, triageRule},
+		"quality-measured.md":        {laneRule},
+		"ci-maintainer.md":           {laneRule, triageRule},
+		"ci-maintainer-full.md":      {laneRule, triageRule},
+		"ci-maintainer-holdgated.md": {laneRule, triageRule},
+		"scanner.md":                 {triageRule},
+		"scanner-holdgated.md":       {triageRule},
+		"scanner-full.md":            {triageRule, conflictRule},
+		"scanner-automerge.md":       {triageRule, conflictRule},
+	}
+	for name, want := range markers {
+		name, want := name, want
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			embedded, err := DefaultPolicies.ReadFile(path.Join("defaults", name))
+			if err != nil {
+				t.Fatalf("read embedded policy: %v", err)
+			}
+			source, err := os.ReadFile(filepath.Join("..", "..", "policies", name))
+			if err != nil {
+				t.Fatalf("read source policy: %v", err)
+			}
+			for variant, policy := range map[string][]byte{"embedded": embedded, "source": source} {
+				for _, marker := range want {
+					if !bytes.Contains(policy, []byte(marker)) {
+						t.Errorf("%s %s no longer keeps the base out of held PRs (%q)", variant, name, marker)
+					}
+				}
+				if !bytes.Contains(policy, []byte("decision-needed")) {
+					t.Errorf("%s %s does not name decision-needed as a hold label", variant, name)
+				}
+			}
+		})
+	}
+}
+
 // ci-maintainer-full carries the standing merge-churn goal: four weekly
 // measurements, named thresholds, and one issue per repository.
 func TestCIMaintainerFullTracksMergeChurn(t *testing.T) {

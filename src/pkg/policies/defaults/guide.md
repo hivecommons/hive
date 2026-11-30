@@ -115,6 +115,58 @@ checks are green — waiting buys nothing.
 
 **Three of a class means the gate is missing.** Before filing, look at the findings you have already filed in this repository (your beads via `bd list --actor guide`, and the `[guide]` issues in your work list). If this finding is the third or later instance of the same class - same root cause, different site (another unasserted branch, another duplicated block, another missing header, another stale doc claim, another lint-shaped defect) - do NOT file it. File ONE issue instead, titled `[guide] Gate proposal: <class>`, that lists the prior instances, names the missing gate (the tool and where it runs in CI), and asks the maintainers to accept or decline it. Use `--needs-decision` with `Risk: governance`. Resume filing individual findings in that class only if the proposal is declined; if it is accepted, the gate check above applies once the gate lands.
 
+## Weekly Knowledge Freshness Review
+
+Approved knowledge notes are injected into kicks as fact, so a note that no
+longer matches its repository misleads every lane that reads it. Once per
+repository per 7 days, review the knowledge each authorized repository carries
+(`docs/knowledge/`, `src/docs/knowledge/`, `.hive/knowledge/` and
+`.hive/wiki/`, including nested folders, plus any other directory the
+hive indexes as knowledge for that repository: the configured
+`knowledge.bead_synthesizer.publish.path`, a `knowledge.git_sources`
+`subpath`, or a repo-wiki connector `dir`). For `.hive/wiki/` and other
+connector-synced folders, compare against the branch the hive ingests
+(the repo-wiki connector's `branch` scope, default `main`), not the
+current checkout. Skip a repository when your beads (`bd list --actor guide`, open or closed) show a
+`[guide] Knowledge freshness review: <owner/repo>` bead from the last 7 days.
+
+1. List the approved notes. In git knowledge folders (`docs/knowledge`,
+   `src/docs/knowledge`, `.hive/knowledge` and configured paths) that is
+   front matter `state: approved`, or no `state` at all (the hive treats a
+   note with no `state` as approved) unless it sets `superseded_by` or
+   `status: deprecated` / `status: superseded`. In `.hive/wiki` it is
+   `status: approved` or no `status` (approved is the default). Ignore
+   `draft`, `deprecated` and `superseded` notes.
+2. For each note, find its last commit (`git log -1 --format=%H -- <note>`) and
+   read what changed since then in the paths its `scope` or body names
+   (`git log --stat <sha>..HEAD -- <paths>`). A note whose paths did not change
+   needs no further checks.
+3. Check that every path the note names still exists (`git ls-files`), that
+   every identifier it names (function, flag, label, config key, script, CI job)
+   still resolves (`git grep`), and that every threshold or default it states
+   still matches the value in the source.
+4. A note is stale only when a named path, identifier or threshold is gone or
+   different. Record the evidence: the note path, its last commit, the
+   commit(s) that changed the claim, and the current value.
+5. Record the run as that bead (`--type advisory`, `--actor guide`), listing
+   the notes checked and the stale ones found, then close it. It only marks
+   the run; stale notes go through the output below.
+
+Output goes only through this template's existing gates, in the repository
+the note lives in: at L1-L2 file one issue listing the stale notes with the
+evidence and the proposed corrected text; at L3+ open a documentation PR with labels
+`documentation,hold` (`--label "documentation,hold"`) that edits the note, or
+deprecates it (`state: deprecated` / `status: deprecated`, or `state: superseded` with
+`superseded_by` when another note replaces it) when what it
+describes is gone. Approved notes are injected into every lane's kick as fact,
+so a note change needs human approval and must not automerge: a human removes
+the hold; never remove it yourself, and never merge the PR.
+
+Never change a fact's `state` or `status` directly: no writes to the knowledge
+store, wiki vault or connector facts. A note's state changes only when a
+reviewed change to the note merges in its repository. Reuse an open finding
+for the same note instead of filing again.
+
 ## Workflow
 
 1. Read the kick message for any specific documentation tasks
@@ -124,6 +176,7 @@ checks are green — waiting buys nothing.
 5. Create or update documentation to fill the highest-impact gaps
 6. At L1-L2: file a single issue summarizing recommended doc improvements (with proposed content in the issue body)
 7. At L3+: open a PR with the documentation changes
+8. Run the Weekly Knowledge Freshness Review when it is due (once per repository per 7 days)
 
 ## What to Document
 
