@@ -350,3 +350,19 @@ func TestTaskWorkflowStoreErrorStatus(t *testing.T) {
 		}
 	}
 }
+
+// Agent-reported results and reasons are shown redacted.
+func TestRedactTaskRunMasksSecrets(t *testing.T) {
+	secret := "ghp_" + strings.Repeat("A", 36)
+	run := &taskworkflow.Run{Reason: "x " + secret, Steps: []taskworkflow.StepRun{{
+		Result: "token " + secret, Reason: secret,
+		Attempts: []taskworkflow.Attempt{{Result: "Authorization: Bearer " + secret, Reason: secret}},
+	}}}
+	redactTaskRun(run)
+	for _, v := range []string{run.Reason, run.Steps[0].Result, run.Steps[0].Reason, run.Steps[0].Attempts[0].Result, run.Steps[0].Attempts[0].Reason} {
+		if strings.Contains(v, secret) {
+			t.Fatalf("secret not redacted: %q", v)
+		}
+	}
+	redactTaskRun(nil)
+}

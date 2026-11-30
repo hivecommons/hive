@@ -13,6 +13,7 @@ import (
 	"golang.org/x/time/rate"
 	"gopkg.in/yaml.v3"
 
+	"github.com/hivecommons/hive/crux/logscrub"
 	"github.com/hivecommons/hive/pkg/taskworkflow"
 	"github.com/hivecommons/hive/pkg/workflowmodel"
 )
@@ -347,6 +348,7 @@ func (s *Server) handleTaskWorkflowRun(w http.ResponseWriter, r *http.Request) {
 		taskWorkflowStoreError(w, err)
 		return
 	}
+	redactTaskRun(run)
 	jsonResponse(w, map[string]any{"run": run})
 }
 
@@ -638,9 +640,31 @@ func (s *Server) handleTaskWorkflowHookRun(w http.ResponseWriter, r *http.Reques
 	}
 	s.audit.Log("token:"+tok.ID, "task_workflow_token_used", auditDetail("workflow", name, "token", tok.ID, "read_run", id), "")
 	// A token reads status, not the spec or params.
+	redactTaskRun(run)
 	steps := make([]map[string]any, 0, len(run.Steps))
 	for _, st := range run.Steps {
 		steps = append(steps, map[string]any{"id": st.ID, "status": st.Status, "attempts": len(st.Attempts), "result": st.Result, "reason": st.Reason})
 	}
 	jsonResponse(w, map[string]any{"run_id": run.ID, "workflow": run.Workflow, "status": run.Status, "created_at": run.CreatedAt, "finished_at": run.FinishedAt, "steps": steps})
+}
+
+// redactTaskRun masks secret-shaped text (tokens, keys, Bearer credentials)
+// in the agent-reported results and reasons of a run copy before it is
+// shown, with the same seam the agent log pane uses. Results are agent
+// text and every dashboard reader, and a run-trigger token, can read them.
+func redactTaskRun(run *taskworkflow.Run) {
+	if run == nil {
+		return
+	}
+	run.Reason = logscrub.RedactPaneTokens(run.Reason)
+	for i := range run.Steps {
+		st := &run.Steps[i]
+		st.Result = logscrub.RedactPaneTokens(st.Result)
+		st.Reason = logscrub.RedactPaneTokens(st.Reason)
+		for j := range st.Attempts {
+			a := &st.Attempts[j]
+			a.Result = logscrub.RedactPaneTokens(a.Result)
+			a.Reason = logscrub.RedactPaneTokens(a.Reason)
+		}
+	}
 }

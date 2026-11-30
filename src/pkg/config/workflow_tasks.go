@@ -54,6 +54,7 @@ const (
 	DefaultWorkflowTasksMaxConcurrentSteps = 4
 	MaxWorkflowTasksMaxConcurrentSteps     = 64
 	DefaultWorkflowTasksStepTimeout        = 60 * time.Minute
+	MaxWorkflowTasksStepTimeout            = 24 * time.Hour
 	DefaultWorkflowTasksReportGrace        = 30 * time.Second
 	MaxWorkflowTasksReportGrace            = 10 * time.Minute
 	DefaultWorkflowTasksRetentionRuns      = 50
@@ -96,7 +97,7 @@ func (c WorkflowTasksConfig) EffectiveMaxConcurrentSteps() int {
 
 // EffectiveDefaultStepTimeout is the timeout of a step that sets none.
 func (c WorkflowTasksConfig) EffectiveDefaultStepTimeout() time.Duration {
-	return durationOr(envStringOr(EnvWorkflowTasksDefaultStepTimeout, c.DefaultStepTimeout), DefaultWorkflowTasksStepTimeout, 24*time.Hour)
+	return durationOr(envStringOr(EnvWorkflowTasksDefaultStepTimeout, c.DefaultStepTimeout), DefaultWorkflowTasksStepTimeout, MaxWorkflowTasksStepTimeout)
 }
 
 // EffectiveReportGrace is how long after a turn ends the runner waits for
