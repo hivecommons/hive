@@ -463,6 +463,25 @@ const receivePackPeekLimit = 64 * 1024
 // it names, and puts every byte back so the request forwards unchanged. A
 // content-encoded body cannot be read here and is an error (fail closed).
 func peekReceivePackRefs(req *http.Request) ([]string, error) {
+	cmds, err := peekReceivePackCommands(req)
+	if err != nil {
+		return nil, err
+	}
+	refs := make([]string, 0, len(cmds))
+	for _, c := range cmds {
+		refs = append(refs, c.ref)
+	}
+	return refs, nil
+}
+
+// receivePackCommand is one "<old> <new> <ref>" update of a push.
+type receivePackCommand struct {
+	old, new, ref string
+}
+
+// peekReceivePackCommands is peekReceivePackRefs with each update's old and
+// new object ids.
+func peekReceivePackCommands(req *http.Request) ([]receivePackCommand, error) {
 	if req.Body == nil {
 		return nil, fmt.Errorf("no body")
 	}
@@ -472,7 +491,7 @@ func peekReceivePackRefs(req *http.Request) ([]string, error) {
 	br := bufio.NewReader(io.LimitReader(req.Body, receivePackPeekLimit))
 	var consumed bytes.Buffer
 	tee := io.TeeReader(br, &consumed)
-	var refs []string
+	var refs []receivePackCommand
 	for {
 		var hdr [4]byte
 		if _, err := io.ReadFull(tee, hdr[:]); err != nil {
@@ -503,7 +522,7 @@ func peekReceivePackRefs(req *http.Request) ([]string, error) {
 		if len(fields) != 3 {
 			return nil, fmt.Errorf("malformed command %q", line)
 		}
-		refs = append(refs, fields[2])
+		refs = append(refs, receivePackCommand{old: strings.ToLower(fields[0]), new: strings.ToLower(fields[1]), ref: fields[2]})
 	}
 	// Whatever bufio read ahead past the flush belongs to the packfile; it is
 	// also in neither consumed nor req.Body any more, so splice it back too.

@@ -30,6 +30,15 @@ import (
 // mergeBranch) and REST DELETE git/refs/heads/<branch> are held to the same
 // person's-PR rule as a push. GraphQL inputs carry node ids, so the guard
 // resolves them with one GraphQL nodes query and fails closed when it cannot.
+//
+// So are the writes that land on a PR's branch without naming it:
+// update-branch (REST PUT pulls/N/update-branch, GraphQL
+// updatePullRequestBranch) merges the base into PR N's own head, so it is
+// refused when a person opened PR N (#20632); merging PR N or enabling its
+// auto-merge (GraphQL mergePullRequest, enablePullRequestAutoMerge, and REST
+// PUT pulls/N/merge, which rules_deny.go also refuses outright) writes onto
+// N's base, so it is refused when that base is a person's PR head (#20635).
+// A base that is the repository's default branch is not looked up.
 
 // mergeMethodLabelPrefix is the hive-owned label namespace lanes may not write.
 const mergeMethodLabelPrefix = "merge-method/"
@@ -88,6 +97,10 @@ var (
 	restIssueRE       = regexp.MustCompile(`(?i)^(?:/api/v3)?/repos/([^/]+/[^/]+)/issues/(\d+)/?$`)
 	restIssuesRE      = regexp.MustCompile(`(?i)^(?:/api/v3)?/repos/([^/]+/[^/]+)/issues/?$`)
 	restHeadRefRE     = regexp.MustCompile(`(?i)^(?:/api/v3)?/repos/([^/]+/[^/]+)/git/refs/heads/(.+)$`)
+	// restPullUpdateBranchRE and restPullMergeRE match the update-branch and
+	// merge paths in every form the mode table lists (GitHub, GHE, /api/v1).
+	restPullUpdateBranchRE = regexp.MustCompile(`(?i)^(?:/api/v3|/api/v1)?/repos/([^/]+/[^/]+)/pulls/(\d+)/update-branch/?$`)
+	restPullMergeRE        = regexp.MustCompile(`(?i)^(?:/api/v3|/api/v1)?/repos/([^/]+/[^/]+)/pulls/(\d+)/merge/?$`)
 	// restIssueLabelsPrefixRE matches every labels path the mode table lets
 	// through (it matches issues/N/labels as a prefix), so a spelling the
 	// guard does not model is refused rather than skipped.
@@ -128,6 +141,18 @@ func (p *GitHubProxy) laneRESTWriteRefusal(req *http.Request, agentName string) 
 		}
 		return "", false, false
 	case http.MethodPost, http.MethodPut:
+		if m := restPullUpdateBranchRE.FindStringSubmatch(path); m != nil {
+			if reason := p.laneUpdateBranchRefusal(req, agentName, unescapeSlug(m[1]), m[2]); reason != "" {
+				return reason, true, false
+			}
+			return "", false, false
+		}
+		if m := restPullMergeRE.FindStringSubmatch(path); m != nil {
+			if reason := p.laneStackedMergeRefusal(req, agentName, unescapeSlug(m[1]), m[2]); reason != "" {
+				return reason, true, false
+			}
+			return "", false, false
+		}
 		if m := restIssueLabelsRE.FindStringSubmatch(path); m != nil {
 			body, reason, refused, closeConn := bufferLaneWriteBody(req)
 			if refused {
@@ -157,6 +182,65 @@ func (p *GitHubProxy) laneRESTWriteRefusal(req *http.Request, agentName string) 
 		}
 	}
 	return "", false, false
+}
+
+// restPull is the slice of GET /repos/{repo}/pulls/{n} the update-branch
+// and merge checks read.
+type restPull struct {
+	pushHeadPR
+	Head struct {
+		Ref string `json:"ref"`
+	} `json:"head"`
+	Base struct {
+		Ref  string `json:"ref"`
+		Repo struct {
+			FullName      string `json:"full_name"`
+			DefaultBranch string `json:"default_branch"`
+		} `json:"repo"`
+	} `json:"base"`
+}
+
+// lanePull reads PR number of repo for the guard.
+func (p *GitHubProxy) lanePull(req *http.Request, agentName, repo, number string) (restPull, error) {
+	var pr restPull
+	body, err := p.referenceLookupOrDefault()(fmt.Sprintf("%s/repos/%s/pulls/%s", referenceAPIBase(req), repo, number), p.reviewLookupToken(req, agentName, repo))
+	if err != nil {
+		return pr, fmt.Errorf("PR lookup failed: %w", err)
+	}
+	if err := json.Unmarshal(body, &pr); err != nil {
+		return pr, fmt.Errorf("unreadable PR")
+	}
+	if pr.Number <= 0 || pr.User.Login == "" {
+		return pr, fmt.Errorf("the PR answer has no number or author")
+	}
+	return pr, nil
+}
+
+// laneUpdateBranchRefusal refuses a lane update-branch on repo#number when
+// a person opened that PR and it is not exempt (#20632).
+func (p *GitHubProxy) laneUpdateBranchRefusal(req *http.Request, agentName, repo, number string) string {
+	pr, err := p.lanePull(req, agentName, repo, number)
+	if err != nil {
+		return personPRLookupFailedText("write", "the head branch of #"+number, err.Error())
+	}
+	return p.personPRTargetRefusal("write", "refs/heads/"+pr.Head.Ref, repo, pr.pushHeadPR)
+}
+
+// laneStackedMergeRefusal refuses a lane merge of repo#number when its base
+// is the head of a person's PR (#20635).
+func (p *GitHubProxy) laneStackedMergeRefusal(req *http.Request, agentName, repo, number string) string {
+	pr, err := p.lanePull(req, agentName, repo, number)
+	if err != nil {
+		return personPRLookupFailedText("write", "the base branch of #"+number, err.Error())
+	}
+	baseRepo := pr.Base.Repo.FullName
+	if baseRepo == "" || pr.Base.Ref == "" || pr.Base.Repo.DefaultBranch == "" {
+		return personPRLookupFailedText("write", "the base branch of #"+number, "the PR answer has no base branch or default branch")
+	}
+	if strings.EqualFold(pr.Base.Ref, pr.Base.Repo.DefaultBranch) {
+		return ""
+	}
+	return p.personPRBranchRefusal(req, agentName, "write", baseRepo, pr.Base.Ref)
 }
 
 // laneIssueLabelsFieldRefusal checks the labels field of an issue create or
@@ -313,7 +397,7 @@ func graphQLBodyAmbiguity(req *http.Request, body []byte) string {
 // spelling "label". A document that matches nothing is not parsed. Field
 // names cannot be escaped in GraphQL, and an alias still spells the real
 // field, so a guarded mutation always matches.
-var laneGraphQLGuardedRe = regexp.MustCompile(`(?i)(label|\b(createCommitOnBranch|updateRef|updateRefs|deleteRef|mergeBranch)\b)`)
+var laneGraphQLGuardedRe = regexp.MustCompile(`(?i)(label|\b(createCommitOnBranch|updateRef|updateRefs|deleteRef|mergeBranch|updatePullRequestBranch|mergePullRequest|enablePullRequestAutoMerge)\b)`)
 
 // laneGraphQLGuarded reports whether the guard must parse gq. A label input
 // passed as a variable (updatePullRequest(input:$in) with labelIds inside
@@ -335,6 +419,8 @@ type laneGraphQLTargets struct {
 	refIDs     []string    // ref node ids written
 	branches   [][2]string // {repo, branch} written by name
 	repoRefs   []repoRefTarget
+	prHeads    []string // PR node ids whose own head is written (update-branch)
+	prBases    []string // PR node ids merged, or set to auto-merge, into their base
 }
 
 // repoRefTarget is a ref named under a repository node id (updateRefs,
@@ -372,6 +458,7 @@ func (p *GitHubProxy) laneGraphQLRefusal(req *http.Request, agentName string, bo
 		return laneLabelRefusalText(label)
 	}
 	ids := append(append(append(append([]string(nil), t.labelIDs...), t.labelables...), t.refIDs...), repoIDs(t.repoRefs)...)
+	ids = append(append(ids, t.prHeads...), t.prBases...)
 	nodes := map[string]graphQLNode{}
 	if len(ids) > 0 {
 		nodes, err = p.resolveGraphQLNodes(req, agentName, ids)
@@ -419,6 +506,26 @@ func (p *GitHubProxy) laneGraphQLRefusal(req *http.Request, agentName string, bo
 		for _, b := range branchNameCandidates(rr.ref) {
 			branches = append(branches, [2]string{repo, b})
 		}
+	}
+	for _, id := range t.prHeads {
+		n := nodes[id]
+		pr, ok := n.pullRequest()
+		if !ok || n.HeadRefName == "" || n.Repository == nil || n.Repository.NameWithOwner == "" {
+			return personPRLookupFailedText("write", id, "the pull request could not be resolved")
+		}
+		if reason := p.personPRTargetRefusal("write", "refs/heads/"+n.HeadRefName, n.Repository.NameWithOwner, pr); reason != "" {
+			return reason
+		}
+	}
+	for _, id := range t.prBases {
+		n := nodes[id]
+		if n.Typename != "PullRequest" || n.BaseRefName == "" || n.BaseRepository == nil || n.BaseRepository.NameWithOwner == "" {
+			return personPRLookupFailedText("write", id, "the pull request's base could not be resolved")
+		}
+		if d := n.BaseRepository.DefaultBranchRef; d != nil && strings.EqualFold(d.Name, n.BaseRefName) {
+			continue // the default branch is never a PR head the rule protects
+		}
+		branches = append(branches, [2]string{n.BaseRepository.NameWithOwner, n.BaseRefName})
 	}
 	for _, b := range branches {
 		if reason := p.personPRBranchRefusal(req, agentName, "write", b[0], b[1]); reason != "" {
@@ -566,6 +673,14 @@ func collectLaneGraphQLTargets(g *scopedGraphQL) (laneGraphQLTargets, error) {
 					t.repoRefs = append(t.repoRefs, repoRefTarget{repoID, name})
 				}
 			}
+		case "updatePullRequestBranch":
+			var id string
+			id, err = str("pullRequestId")
+			t.prHeads = append(t.prHeads, id)
+		case "mergePullRequest", "enablePullRequestAutoMerge":
+			var id string
+			id, err = str("pullRequestId")
+			t.prBases = append(t.prBases, id)
 		case "mergeBranch":
 			var repoID, base string
 			if repoID, err = str("repositoryId"); err == nil {
@@ -622,10 +737,58 @@ type graphQLNode struct {
 			Name string `json:"name"`
 		} `json:"nodes"`
 	} `json:"labels"`
+	// The PullRequest fields the update-branch and merge checks read.
+	Number int `json:"number"`
+	Author *struct {
+		Typename string `json:"__typename"`
+		Login    string `json:"login"`
+	} `json:"author"`
+	HeadRefName    string `json:"headRefName"`
+	BaseRefName    string `json:"baseRefName"`
+	BaseRepository *struct {
+		NameWithOwner    string `json:"nameWithOwner"`
+		DefaultBranchRef *struct {
+			Name string `json:"name"`
+		} `json:"defaultBranchRef"`
+	} `json:"baseRepository"`
 }
 
-// graphQLNodesQuery resolves label, ref, repository, issue and PR node ids.
-const graphQLNodesQuery = `query($ids:[ID!]!){nodes(ids:$ids){__typename ... on Label{id name} ... on Ref{id name prefix repository{nameWithOwner}} ... on Repository{id nameWithOwner} ... on Issue{id labels(first:100){totalCount nodes{name}}} ... on PullRequest{id labels(first:100){totalCount nodes{name}}}}}`
+// graphQLBotLoginSuffix is the suffix REST puts on an App's login and
+// GraphQL leaves off.
+const graphQLBotLoginSuffix = "[bot]"
+
+// pullRequest is n as the PR shape the person's-PR rule judges. ok is false
+// when n is not a PR whose author and full label set were read. A Bot
+// author's login gets the "[bot]" suffix REST reports, so it compares with
+// the hive's logins the same way a REST answer does.
+func (n graphQLNode) pullRequest() (pushHeadPR, bool) {
+	var pr pushHeadPR
+	if n.Typename != "PullRequest" || n.Number <= 0 || n.Author == nil || n.Author.Login == "" {
+		return pr, false
+	}
+	if n.Labels == nil || n.Labels.TotalCount > len(n.Labels.Nodes) {
+		return pr, false
+	}
+	pr.Number = n.Number
+	pr.User.Login = n.Author.Login
+	if n.Author.Typename == "Bot" {
+		pr.User.Type = "Bot"
+		if !strings.HasSuffix(strings.ToLower(pr.User.Login), graphQLBotLoginSuffix) {
+			pr.User.Login += graphQLBotLoginSuffix
+		}
+	}
+	for _, l := range n.Labels.Nodes {
+		pr.Labels = append(pr.Labels, struct {
+			Name string `json:"name"`
+		}{Name: l.Name})
+	}
+	return pr, true
+}
+
+// graphQLNodesQuery resolves label, ref, repository, issue and PR node ids;
+// a PR also answers its author, head and base for the update-branch and
+// merge checks.
+const graphQLNodesQuery = `query($ids:[ID!]!){nodes(ids:$ids){__typename ... on Label{id name} ... on Ref{id name prefix repository{nameWithOwner}} ... on Repository{id nameWithOwner} ... on Issue{id labels(first:100){totalCount nodes{name}}} ... on PullRequest{id number author{__typename login} headRefName baseRefName repository{nameWithOwner} baseRepository{nameWithOwner defaultBranchRef{name}} labels(first:100){totalCount nodes{name}}}}}`
 
 // resolveGraphQLNodes looks ids up in one nodes query. Any id GitHub does not
 // resolve is an error: the guard cannot vouch for it.
