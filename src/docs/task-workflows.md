@@ -6,13 +6,6 @@ whose jobs hive observes but does not execute, a task workflow is intended to
 be executed by hive. This guide follows the regression pipeline in the
 [design](design/task-workflows.md#the-use-case-worked).
 
-> **Availability:** The spec and runner have landed on `v5`, but the API,
-> cron and external trigger-token integration ([#20645](https://github.com/hivecommons/hive/issues/20645))
-> and dashboard ([#20646](https://github.com/hivecommons/hive/issues/20646))
-> have not landed yet. The save, trigger and monitoring instructions below
-> describe the planned interfaces, not operations available on this branch
-> today. Check those issues and your hive's version before using them.
-
 ## Prepare the pool
 
 Configure three distinct hive agents named `bob-1`, `bob-2` and `bob-3` with
@@ -145,27 +138,33 @@ replace `--result`; results are capped at 16 KiB. A failed report, timeout or
 turn ending without a report can fail an attempt and trigger its retry policy.
 A late or duplicate report, or one from a different agent, is refused. When a
 run stalls, check that the agents are running and idle, the budget gate is
-open, and reports are accepted; inspect attempt status and failure reason once
-the run UI or API is available. If all deploy attempts fail, downstream steps
-are skipped. A budget pause prevents new kicks until the gate reopens; the
-whole-run timeout still runs.
+open, and reports are accepted. Inspect attempt status and failure reasons in
+Settings → Workflows → **Task workflows**, or through
+`GET /api/task-workflows/regression/runs/{run}`. If all deploy attempts fail,
+downstream steps are skipped. A budget pause prevents new kicks until the gate
+reopens; the whole-run timeout still runs.
 
 ## Schedule and trigger runs
 
-**These interfaces are planned in [#20645](https://github.com/hivecommons/hive/issues/20645); they are not yet available on this branch.** Once delivered, an owner will validate and save the definition as enabled before starting it. Validation checks configured agents, dependencies, templates and schedule parameters; a disabled definition cannot run. See the [API design](design/task-workflows.md#api) for the planned endpoints and roles.
+In Settings → Workflows → **Task workflows**, an owner can validate and save
+the definition as enabled before starting it. Validation checks configured
+agents, dependencies, templates and schedule parameters; a disabled definition
+cannot run. The same operations are available through the
+[task workflow API](../../dashboard/openapi.json).
 
 The example's five-field cron expression schedules `build=nightly` at 02:00
 UTC every day, with the default `env=staging`. The timezone is required.
-The design skips a scheduled fire if a run of that workflow is still active;
-`workflow.tasks.schedules_enabled: false` is intended to disable all schedule
-fires without editing definitions. A schedule must supply every required param
-that has no default.
+Hive skips a scheduled fire if a run of that workflow is still active;
+`workflow.tasks.schedules_enabled: false` disables all schedule fires without
+editing definitions. A schedule must supply every required param that has no
+default.
 
-For an external scheduler, the design provides a workflow-scoped run-trigger
-token. An owner creates it for `regression`, stores the once-displayed value
-in the scheduler's secret store, and can revoke it. The token is intended only
-to start and read runs of that workflow, not to edit definitions or approve or
-cancel work. The planned request is:
+For an external scheduler, an owner can create a workflow-scoped run-trigger
+token for `regression`, store the once-displayed value in the scheduler's
+secret store, and revoke it. Tokens can start and read runs of that workflow,
+but cannot edit definitions or approve or cancel work.
+`workflow.tasks.trigger_tokens_enabled` controls external tokens and defaults
+to true when task workflows are enabled. To start a run:
 
 ```bash
 curl --fail-with-body --request POST \
@@ -176,8 +175,7 @@ curl --fail-with-body --request POST \
 ```
 
 Replace the host and build with your own; never commit the token. Record the
-returned run ID and use the planned token-scoped run-status endpoint to
-observe completion. Do not assume a successful start means the tests passed.
-Manual owner-triggered runs use the same params and are also planned. The
-[design's trigger and authentication sections](design/task-workflows.md#triggers)
-describe the intended endpoints and access boundaries.
+returned run ID and use `GET /api/task-workflows/hooks/regression/runs/{run}`
+with the same token to observe completion. Do not assume a successful start
+means the tests passed. Owners can also start runs manually with the same
+params in the dashboard or through `POST /api/task-workflows/regression/runs`.
