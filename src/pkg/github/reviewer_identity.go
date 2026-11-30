@@ -30,14 +30,21 @@ const MetricGitHubReviewerIdentityFallbacks = "github.identity.reviewer.fallback
 // SetBotLogin: WriteAgentToken publishes an AppAuth's bot login to agents
 // (#4044), and agents must never get the reviewer token or key (#20153
 // requirement 7). Every request is tagged with a reviewer REST caller so its
-// rate-limit headers do not move the author App's core bucket.
+// rate-limit headers do not move the author App's core bucket, and is paced
+// by reviewerSlowStartState so a reviewer rate-limit 403 does not throttle
+// author traffic (and an author 403 does not throttle reviews).
 func NewReviewerGitHubClient(auth *AppAuth) *gh.Client {
-	transport := &appTransport{auth: auth, restCallerPrefix: reviewerRESTCallerPrefix}
+	transport := &appTransport{auth: auth, restCallerPrefix: reviewerRESTCallerPrefix, pacer: reviewerSlowStartState}
 	const reviewerClientTimeout = 30 * time.Second
 	client := gh.NewClient(&http.Client{Transport: transport, Timeout: reviewerClientTimeout})
 	setBaseURL(client, auth.apiURL)
 	return client
 }
+
+// reviewerSlowStartState is the reviewer App's own pacing ledger: it is a
+// separate installation with its own rate-limit buckets, so it must not share
+// sharedSlowStartState with the author App.
+var reviewerSlowStartState = newSlowStartState()
 
 var (
 	reviewerIdentityMu       sync.RWMutex

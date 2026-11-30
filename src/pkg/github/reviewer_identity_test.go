@@ -160,3 +160,27 @@ func TestReviewerIdentityFallbackStatus(t *testing.T) {
 		t.Fatalf("ReviewerIdentityFallback() = (%q, %v), want the recorded reason", reason, ok)
 	}
 }
+
+// A reviewer rate-limit 403 must engage only the reviewer's pacing ledger,
+// never the process-wide one the author App's traffic queues behind.
+func TestReviewerRateLimitDoesNotPaceAuthorTraffic(t *testing.T) {
+	ResetRateLimitPacingForTest()
+	t.Cleanup(ResetRateLimitPacingForTest)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, `{"message":"You have exceeded a secondary rate limit."}`)
+	}))
+	t.Cleanup(srv.Close)
+
+	rc := NewReviewerGitHubClient(reviewerTestAuth(t, reviewerTestReviewerToken, srv.URL+"/"))
+	_, _, _ = rc.Repositories.Get(context.Background(), "owner", "reviewer-limited")
+
+	now := time.Now()
+	if !reviewerSlowStartState.cautious(now) {
+		t.Fatal("reviewer pacing not engaged after a reviewer secondary-limit 403")
+	}
+	if sharedSlowStartState.cautious(now) {
+		t.Fatal("shared (author) pacing engaged by a reviewer 403, want it untouched")
+	}
+}

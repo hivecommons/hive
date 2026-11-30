@@ -844,6 +844,11 @@ type appTransport struct {
 	// request so its rate-limit headers are accounted to a separate
 	// installation bucket (the reviewer identity, #20153 requirement 9).
 	restCallerPrefix string
+	// pacer, when set, replaces the process-wide sharedSlowStartState for
+	// this transport's requests, so a rate-limit 403 on a separate
+	// installation (the reviewer identity, #20153) does not pace the author
+	// App's traffic and vice versa.
+	pacer *slowStartState
 }
 
 func (t *appTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -865,7 +870,14 @@ func (t *appTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		// transport — outside the post-rate-limit pacing every OTHER client
 		// got, and with no conditional requests (#7430). Same chain as
 		// proxyTrustingHTTPClient now.
-		base = githubTransportChain(sharedProxyTrust.sharedTransport())
+		if t.pacer != nil {
+			base = otelWrap(&slowStartTransport{
+				inner: githubUnpacedTransportChain(sharedProxyTrust.sharedTransport()),
+				state: t.pacer,
+			})
+		} else {
+			base = githubTransportChain(sharedProxyTrust.sharedTransport())
+		}
 	}
 	return base.RoundTrip(req2)
 }
