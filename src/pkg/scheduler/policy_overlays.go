@@ -263,6 +263,13 @@ const heldRedPRNote = "held for human review — fix CI, do not remove the hold,
 // routed for repair like any other lane's red PR.
 const heldRedPRExemptAgent = "outreach"
 
+// reroutedNoPushNote is the line a red PR's row carries when its repair was
+// moved off an owner whose mode cannot push to the branch
+// (hivecommons/hive#20677).
+func reroutedNoPushNote(owner string) string {
+	return "rerouted from " + owner + ": its mode cannot push to this branch, so the fix is yours; treat any findings it left on the PR as advisory input"
+}
+
 // formatRedPRFixData renders the fix-before-new section for one agent from
 // raw ci-failing.json bytes. Empty result means the agent has no open,
 // non-escalated red or conflicted PRs it can repair. A held red PR
@@ -511,6 +518,10 @@ func formatRedPRFixDataWithTopics(data []byte, agent string, signals []github.CI
 			if from := strings.TrimSpace(pr.ReroutedFrom); from != "" {
 				b.WriteString("    rerouted from paused/unavailable lane: " + from + "\n")
 			}
+		} else if from := strings.TrimSpace(pr.ReroutedFrom); from != "" && !pr.Adopted {
+			// The owner's mode cannot push this branch (hivecommons/hive#20677):
+			// the repair is yours, and what the owner found is input to it.
+			b.WriteString("    " + reroutedNoPushNote(from) + "\n")
 		}
 		if pr.Held {
 			b.WriteString("    " + heldRedPRNote + "\n")
