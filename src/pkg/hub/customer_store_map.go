@@ -230,8 +230,13 @@ func crmFactsFromUser(u *SaaSUser) []store.Fact {
 }
 
 // crmPersonID is the colony person id for a hub user: the user's canonical
-// identity, the same key the JSON file is named by.
+// identity, the same key the JSON file is named by, unless the user signed
+// up again after an erasure and holds a new colony person (CRMPersonID,
+// #20117).
 func crmPersonID(u *SaaSUser) string {
+	if id := strings.TrimSpace(u.CRMPersonID); id != "" {
+		return id
+	}
 	return strings.TrimSpace(userCanonicalID(u))
 }
 
