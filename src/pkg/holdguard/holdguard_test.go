@@ -306,6 +306,38 @@ func TestDiffRebaseTreatsEverythingAsNew(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#20453 (maintainer decision B): a merge-from-base the
+// author pushed itself while the PR was held is drift, even when it adds no
+// new author and its second parent is on the base branch. Only the hive's own
+// mergeability upkeep may advance the baseline (AdvanceHygiene); the lift
+// check never second-guesses who made a merge.
+func TestDiffAuthorPushedBaseMergeIsDrift(t *testing.T) {
+	s, _ := newTestStore(t)
+	s.Snapshot("o/r", 7, "c2", []Commit{{SHA: "c1", Author: "alice"}, {SHA: "c2", Author: "alice"}})
+	rec, ok := s.Recorded("o/r", 7)
+	if !ok {
+		t.Fatal("snapshot missing")
+	}
+	merge := Commit{SHA: "m1", Author: "alice", Title: "Merge origin/main into alice/fix", Parents: []string{"c2", "b1"}}
+	current := []Commit{{SHA: "c1", Author: "alice"}, {SHA: "c2", Author: "alice"}, merge}
+	if !IsHygieneMerge(merge, "c2", func(sha string) bool { return sha == "b1" }) {
+		t.Fatal("fixture must be shaped like a merge-from-base")
+	}
+	d := Diff(rec, "m1", current)
+	if !d.Moved {
+		t.Fatal("an author-pushed merge-from-base must read as drift")
+	}
+	if len(d.NewCommits) != 1 || d.NewCommits[0].SHA != "m1" {
+		t.Fatalf("NewCommits = %+v, want the merge commit named as evidence", d.NewCommits)
+	}
+	if len(d.NewAuthors) != 0 {
+		t.Fatalf("NewAuthors = %v, want none for a same-author merge", d.NewAuthors)
+	}
+	if after, _ := s.Recorded("o/r", 7); after.HeadSHA != "c2" {
+		t.Fatalf("baseline HeadSHA = %q, want it pinned at c2 until the hive's upkeep or a human lift moves it", after.HeadSHA)
+	}
+}
+
 func TestDiffEmptySnapshotCommitListFailsTowardEvidence(t *testing.T) {
 	rec := Entry{HeadSHA: "old"} // commit list was unavailable at hold time
 	d := Diff(rec, "new", []Commit{{SHA: "x", Author: "bob"}})

@@ -105,6 +105,48 @@ func TestPoliciesDoNotRefreshMerelyBehindPRs(t *testing.T) {
 	}
 }
 
+// An author agent's own merge of the base into a held PR re-holds it: the
+// hold guard only treats the hive's mergeability upkeep as hygiene
+// (hivecommons/hive#20453, maintainer decision B). Every lane that may update
+// a PR branch must keep the base out of held PRs, in both copies.
+func TestPoliciesKeepBaseOutOfHeldPRs(t *testing.T) {
+	t.Parallel()
+
+	markers := map[string]string{
+		"quality.md":                 "Never merge or rebase the base branch into a held PR",
+		"quality-full.md":            "Never merge or rebase the base branch into a held PR",
+		"quality-holdgated.md":       "Never merge or rebase the base branch into a held PR",
+		"quality-measured.md":        "Never merge or rebase the base branch into a held PR",
+		"ci-maintainer.md":           "Never merge or rebase the base branch into a held PR",
+		"ci-maintainer-full.md":      "Never merge or rebase the base branch into a held PR",
+		"ci-maintainer-holdgated.md": "Never merge or rebase the base branch into a held PR",
+		"scanner-full.md":            "on a held PR do not merge or rebase the base at all",
+		"scanner-automerge.md":       "on a held PR do not merge or rebase the base at all",
+	}
+	for name, marker := range markers {
+		name, marker := name, marker
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			embedded, err := DefaultPolicies.ReadFile(path.Join("defaults", name))
+			if err != nil {
+				t.Fatalf("read embedded policy: %v", err)
+			}
+			source, err := os.ReadFile(filepath.Join("..", "..", "policies", name))
+			if err != nil {
+				t.Fatalf("read source policy: %v", err)
+			}
+			for variant, policy := range map[string][]byte{"embedded": embedded, "source": source} {
+				if !bytes.Contains(policy, []byte(marker)) {
+					t.Errorf("%s %s no longer keeps the base out of held PRs (%q)", variant, name, marker)
+				}
+				if !bytes.Contains(policy, []byte("decision-needed")) {
+					t.Errorf("%s %s does not name decision-needed as a hold label", variant, name)
+				}
+			}
+		})
+	}
+}
+
 // ci-maintainer-full carries the standing merge-churn goal: four weekly
 // measurements, named thresholds, and one issue per repository.
 func TestCIMaintainerFullTracksMergeChurn(t *testing.T) {

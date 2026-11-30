@@ -1,0 +1,1 @@
+- The default quality, ci-maintainer and scanner policies now tell agents never to merge or rebase the base branch into a PR carrying a hold label, so an author agent's own base merge no longer re-holds a PR the hive's mergeability upkeep would have kept current.

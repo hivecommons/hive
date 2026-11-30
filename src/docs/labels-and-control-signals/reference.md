@@ -179,6 +179,8 @@ If the head SHA changes while held, lifting the hold causes Hive to comment and 
 
 Commit committer dates and SHA-keyed `check_suite` / `status` times are never used; a push after the lift, or a head the hive never saw while held, still re-holds.
 
+Only the hive's own mergeability upkeep may merge the base into a held PR without re-holding it (#10437, #14534). A merge-from-base an author agent pushes itself is drift, even when the net patch is unchanged (#20453). The default quality, ci-maintainer and scanner policies therefore tell agents never to merge or rebase the base branch into a PR that carries `hold`, `on-hold`, `hold/review`, `ready-for-review` or `decision-needed`, and to leave base-sync to the upkeep.
+
 **Who applies it:** Hive.
 
 **Checked by:** Holdguard ledger. **When:** Governor holdguard pass.
