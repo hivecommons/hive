@@ -547,10 +547,13 @@ func cardNotInInbox(key string) bool {
 	return key != cardBandUnexplained && cardBandDefs[key].group == cardGroupYourTurn
 }
 
+// cardHoldSources names a held row's sources in its rule key. No sources
+// reads as `unknown`, as the your-turn decision reads them
+// (holdSourcesOwnership).
 func cardHoldSources(sources []string) string {
 	unique := uniqueLowerLabels(sources)
 	if len(unique) == 0 {
-		return "label"
+		return github.HoldSourceUnknown
 	}
 	return strings.Join(unique, "+")
 }

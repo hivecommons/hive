@@ -747,8 +747,11 @@ func containsAnyHoldLabel(s string, needles []string) bool {
 // alone was told to wait "until the hold label is removed" and that its
 // (absent) generic hold was "usually the ACMM level gate"
 // (projectbluefin/homebrew-tap#60, testsuite#1108). The ACMM sentence is kept
-// for a generic hold whose recorded sources are unknown or name the level
-// gate, not for one the holdguard or another gate set (utah-packages#878).
+// for a generic hold whose recorded sources name the level gate, not for one
+// the holdguard or another gate set (utah-packages#878), and not for one with
+// no sources: those were lost on the way (the detection lists `unknown` for
+// a hold label nothing explains), and a holdguard hold that lost them was
+// called the ACMM gate.
 func heldReason(labels []string, hiveAttributed bool, hiveID string, sources []string, evidence ...string) string {
 	held := holdLabels(labels, hiveID)
 	parts := make([]string, 0, 3)
@@ -765,7 +768,7 @@ func heldReason(labels []string, hiveAttributed bool, hiveID string, sources []s
 		parts = append(parts, evidence[0]+", a maintainer must review this")
 		return strings.Join(parts, "; ")
 	}
-	if hiveAttributed && len(held) > 0 && (len(sources) == 0 || slices.Contains(sources, github.HoldSourceLevelGate)) {
+	if hiveAttributed && len(held) > 0 && slices.Contains(sources, github.HoldSourceLevelGate) {
 		parts = append(parts, "opened by a hive agent — a generic `hold` here is usually the ACMM level gate; the dashboard hive-pause hold is only removed by an operator")
 	}
 	for _, label := range labels {

@@ -503,12 +503,18 @@ func holdSourcesHide(sources []string) bool {
 }
 
 // holdSourcesOwnership maps a held pull request's hold sources to ownership
-// ("Hold sources" in #11507).
+// ("Hold sources" in #11507). No sources reads as `unknown`: the detection
+// lists `unknown` for a hold label nothing explains, so an empty list means
+// they were lost on the way, never a policy with no name ("Held by Hive
+// policy ()").
 func holdSourcesOwnership(sources []string) Ownership {
 	if holdSourcesHide(sources) {
 		return notYourTurn()
 	}
 	unique := uniqueLowerLabels(sources)
+	if len(unique) == 0 {
+		unique = []string{github.HoldSourceUnknown}
+	}
 	if len(unique) == 1 {
 		switch unique[0] {
 		case github.HoldSourceLevelGate:

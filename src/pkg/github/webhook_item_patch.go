@@ -77,6 +77,7 @@ func (c *Client) classifyWebhookIssue(repo string, issue *gh.Issue, blockedBy in
 			Labels:            labels,
 			Assignees:         extractAssignees(issue.Assignees),
 			HumanAcknowledged: c.issueHasCheapHumanAcknowledgement(issue),
+			HoldSources:       c.webhookHoldSources(HoldKindIssue, repo, issue.GetNumber(), labels),
 		}}
 	}
 	if c.isExempt(labels) {
@@ -195,6 +196,10 @@ func (c *Client) classifyWebhookPR(repo string, pr *gh.PullRequest, labels []str
 		full.BaseSHA = pr.GetBase().GetSHA()
 	}
 	if c.isHeld(labels) {
+		// The enumeration's hold-source detection, minus its GitHub check
+		// (webhookHoldSources). Left empty, the dashboard read the hold as
+		// "Held by Hive policy ()".
+		sources := c.webhookHoldSources(HoldKindPR, repo, pr.GetNumber(), labels)
 		patch := WebhookItemPatch{Bucket: WebhookBucketHeld, Hold: &HoldItem{
 			Number:      pr.GetNumber(),
 			Repo:        repo,
@@ -206,11 +211,13 @@ func (c *Client) classifyWebhookPR(repo string, pr *gh.PullRequest, labels []str
 			ReviewClass: ClassifyReviewClass(pr.GetTitle(), labels),
 			URL:         pr.GetHTMLURL(),
 			Labels:      labels,
+			HoldSources: sources,
 		}}
 		if pr.GetDraft() {
 			row := c.repoWorkPR(repo, pr, labels, hasAttr, workBucketPRDraft, "Held draft")
 			patch.WorkPR = &row
 		} else {
+			full.HoldSources = sources
 			patch.PR = &full
 		}
 		return patch
@@ -486,7 +493,7 @@ func (r *ActionableResult) applyWebhookItem(snap WebhookItemSnapshot) bool {
 	}
 	p := snap.Patch
 	if snap.IsPR {
-		p = p.withLinkedIssues(prev.linkedIssues)
+		p = p.withLinkedIssues(prev.linkedIssues).withHoldSources(prev.holdSources)
 	} else {
 		p = p.withIssueChildren(nil, prev.issueChildren())
 	}
@@ -620,9 +627,80 @@ func (p WebhookItemPatch) withLinkedIssues(known []PRLinkedIssue) WebhookItemPat
 	return p
 }
 
+// withHoldSources returns the patch with the hold sources a still-held PR's
+// previous held row carried merged onto its Hold and PR rows. The re-read
+// sees the labels and Hive's local record but not the PR's notices and
+// hold-label events (webhookHoldSources), so without the merge any webhook
+// on a PR the ACMM level gate or a person held would demote its sources to
+// `unknown`. Only the enumeration's check can tell a checked source went
+// away, so they are kept until it runs; a reconcile pass replaying the read
+// (ReplayWebhookPatches) merges onto its own freshly checked row. A PR that
+// was not held before has no known sources and keeps the read's own. The
+// rows are copied, so the caller's patch is never mutated.
+func (p WebhookItemPatch) withHoldSources(known []string) WebhookItemPatch {
+	if p.Bucket != WebhookBucketHeld || len(known) == 0 {
+		return p
+	}
+	if p.Hold != nil {
+		h := *p.Hold
+		h.HoldSources = mergeHoldSources(h.HoldSources, known)
+		p.Hold = &h
+	}
+	if p.PR != nil {
+		pr := *p.PR
+		pr.HoldSources = mergeHoldSources(pr.HoldSources, known)
+		p.PR = &pr
+	}
+	return p
+}
+
+// mergeHoldSources folds the previous row's sources into a re-read's. Only
+// a re-read that still finds a hold label besides the pause and
+// reporter-trust labels takes them: with no such label left, the previous
+// row's record- and check-derived sources no longer explain anything. The
+// pause source always follows the re-read's labels, and the re-read's
+// `unknown` fallback goes once a carried source explains the hold.
+func mergeHoldSources(fresh, known []string) []string {
+	if !holdSourcesExplainHoldLabel(fresh) {
+		return fresh
+	}
+	set := map[string]bool{}
+	for _, src := range fresh {
+		if src != HoldSourceUnknown {
+			set[src] = true
+		}
+	}
+	// A carried reporter_trust may have come from its label, now gone, or
+	// from the reporter-trust notice, which still explains the hold; the row
+	// does not say which, so it is kept until the enumeration's check reads
+	// the notice again.
+	for _, src := range known {
+		if src != HoldSourceDashboardPause && src != HoldSourceUnknown {
+			set[src] = true
+		}
+	}
+	if !holdSourcesExplainHoldLabel(orderedHoldSources(set)) {
+		set[HoldSourceUnknown] = true
+	}
+	return orderedHoldSources(set)
+}
+
+// holdSourcesExplainHoldLabel reports whether sources name something other
+// than the label-only pause and reporter-trust sources: what prSources lists
+// for a remaining hold label (a recorded or checked source, or `unknown`).
+func holdSourcesExplainHoldLabel(sources []string) bool {
+	for _, src := range sources {
+		if src != HoldSourceDashboardPause && src != HoldSourceReporterTrust {
+			return true
+		}
+	}
+	return false
+}
+
 // removedItem is what removeItem took out, so restoreUnknown can put it back.
 // linkedIssues is the first non-empty closing-reference list seen on any
-// removed PR row, carried onto the re-bucketed row by applyWebhookItem.
+// removed PR row, carried onto the re-bucketed row by applyWebhookItem;
+// holdSources likewise from a removed held row.
 type removedItem struct {
 	repoKey      string
 	issue        *Issue
@@ -632,11 +710,18 @@ type removedItem struct {
 	workIssue    *RepoWorkIssue
 	workPR       *RepoWorkPR
 	linkedIssues []PRLinkedIssue
+	holdSources  []string
 }
 
 func (rem *removedItem) noteLinkedIssues(li []PRLinkedIssue) {
 	if len(rem.linkedIssues) == 0 && len(li) > 0 {
 		rem.linkedIssues = li
+	}
+}
+
+func (rem *removedItem) noteHoldSources(sources []string) {
+	if len(rem.holdSources) == 0 && len(sources) > 0 {
+		rem.holdSources = sources
 	}
 }
 
@@ -678,13 +763,19 @@ func (r *ActionableResult) removeItem(repo string, number int, isPR bool) (remov
 			rem.pr = &cp
 			rem.prHeld = true
 			rem.noteLinkedIssues(pr.LinkedIssues)
+			rem.noteHoldSources(pr.HoldSources)
 			found = true
 		})
 		r.PRs.StaleDrafts = filterPRs(r.PRs.StaleDrafts, repo, number, func(pr PullRequest) {
 			rem.noteLinkedIssues(pr.LinkedIssues)
 			found = true
 		})
-		r.Hold.Items = filterHold(r.Hold.Items, repo, number, "pr", func(h HoldItem) { cp := h; rem.hold = &cp; found = true })
+		r.Hold.Items = filterHold(r.Hold.Items, repo, number, "pr", func(h HoldItem) {
+			cp := h
+			rem.hold = &cp
+			rem.noteHoldSources(h.HoldSources)
+			found = true
+		})
 		if d, ok := r.WorkDetailsByRepo[rem.repoKey]; ok {
 			var kept []RepoWorkPR
 			for _, w := range d.PRs {
