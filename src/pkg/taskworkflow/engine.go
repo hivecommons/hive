@@ -843,6 +843,31 @@ func (e *Engine) notifyStep(r Run, s StepRun) {
 	}
 }
 
+// RecordNotification stores a notification delivery outcome on a run,
+// active or finished. It is the notifier's only way to write run state, and
+// it takes the engine lock like every other writer.
+func (e *Engine) RecordNotification(name, id string, rec NotifyRecord) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if r, ok := e.runs[id]; ok && r.Workflow == name {
+		appendNotifyRecord(r, rec)
+		e.saveLocked(r)
+		return
+	}
+	// A finished run: update it in place under the store lock, so a prune
+	// that already removed it is not undone.
+	if err := e.store.UpdateRun(name, id, func(r *Run) { appendNotifyRecord(r, rec) }); err != nil && !errors.Is(err, ErrRunUnknown) {
+		e.logger.Warn("task workflows: cannot record a notification", "run", id, "error", err)
+	}
+}
+
+func appendNotifyRecord(r *Run, rec NotifyRecord) {
+	r.Notifications = append(r.Notifications, rec)
+	if n := len(r.Notifications); n > maxNotifyRecords {
+		r.Notifications = append([]NotifyRecord(nil), r.Notifications[n-maxNotifyRecords:]...)
+	}
+}
+
 // runFingerprint is a cheap change detector for deciding whether to save.
 func runFingerprint(r *Run) string {
 	var b strings.Builder
@@ -863,6 +888,7 @@ func cloneRun(r *Run) Run {
 	for k, v := range r.Params {
 		cp.Params[k] = v
 	}
+	cp.Notifications = append([]NotifyRecord(nil), r.Notifications...)
 	cp.Steps = make([]StepRun, len(r.Steps))
 	for i, s := range r.Steps {
 		s.Attempts = append([]Attempt(nil), s.Attempts...)

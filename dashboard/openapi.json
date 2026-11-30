@@ -422,6 +422,64 @@
         }
       }
     },
+    "/api/task-workflows/{name}/notify": {
+      "get": {
+        "tags": [
+          "Task workflows"
+        ],
+        "summary": "Outbound notification status",
+        "description": "Whether workflow.tasks.notify.enabled is on, whether a signing secret exists (with created_at and created_by, never the secret), the target host and events from spec.notify, and why a target would be refused. Owner only.",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "403": {
+            "description": "Owner access required"
+          },
+          "404": {
+            "description": "Task workflows are off (workflow.tasks.enabled), or the workflow or run does not exist"
+          }
+        }
+      }
+    },
+    "/api/task-workflows/{name}/notify/secret": {
+      "post": {
+        "tags": [
+          "Task workflows"
+        ],
+        "summary": "Create the notification signing secret",
+        "description": "Generates the per-workflow HMAC-SHA256 secret, replacing any previous one, and returns it once (Cache-Control: no-store). Owner only; audited as task_workflow_notify_secret_created.",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "403": {
+            "description": "Owner access required"
+          },
+          "404": {
+            "description": "Task workflows are off (workflow.tasks.enabled), or the workflow or run does not exist"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Task workflows"
+        ],
+        "summary": "Delete the notification signing secret",
+        "description": "Removes the secret; notifications are skipped until a new one is created. Owner only; audited.",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "403": {
+            "description": "Owner access required"
+          },
+          "404": {
+            "description": "Task workflows are off (workflow.tasks.enabled), or the workflow or run does not exist"
+          }
+        }
+      }
+    },
     "/api/task-workflows/hooks/{name}/runs": {
       "post": {
         "tags": [

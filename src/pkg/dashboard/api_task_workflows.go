@@ -44,6 +44,11 @@ type TaskWorkflows struct {
 	Tokens *taskworkflow.TokenStore
 	// TokensEnabled reports workflow.tasks.trigger_tokens_enabled.
 	TokensEnabled func() bool
+	// NotifySecrets holds the per-workflow notification signing secrets
+	// (api_task_workflow_notify.go, #20647).
+	NotifySecrets *taskworkflow.NotifySecretStore
+	// NotifyConfig reports workflow.tasks.notify.
+	NotifyConfig func() taskworkflow.NotifyConfig
 }
 
 type taskWorkflowsState struct {
@@ -100,6 +105,9 @@ func (s *Server) registerTaskWorkflowRoutes() {
 	s.mux.HandleFunc("GET /api/task-workflows/{name}/tokens", s.handleTaskWorkflowTokens)
 	s.mux.HandleFunc("POST /api/task-workflows/{name}/tokens", s.handleTaskWorkflowTokenCreate)
 	s.mux.HandleFunc("DELETE /api/task-workflows/{name}/tokens/{id}", s.handleTaskWorkflowTokenRevoke)
+	s.mux.HandleFunc("GET /api/task-workflows/{name}/notify", s.handleTaskWorkflowNotify)
+	s.mux.HandleFunc("POST /api/task-workflows/{name}/notify/secret", s.handleTaskWorkflowNotifySecretCreate)
+	s.mux.HandleFunc("DELETE /api/task-workflows/{name}/notify/secret", s.handleTaskWorkflowNotifySecretDelete)
 	s.mux.HandleFunc("POST /api/task-workflows/hooks/{name}/runs", s.handleTaskWorkflowHookStart)
 	s.mux.HandleFunc("GET /api/task-workflows/hooks/{name}/runs/{run}", s.handleTaskWorkflowHookRun)
 }
@@ -317,6 +325,13 @@ func (s *Server) handleTaskWorkflowDelete(w http.ResponseWriter, r *http.Request
 	if err := eng.Store().DeleteDefinition(name); err != nil {
 		taskWorkflowStoreError(w, err)
 		return
+	}
+	if tw, _ := s.taskWorkflows(); tw.NotifySecrets != nil {
+		if err := tw.NotifySecrets.Delete(name); err != nil {
+			// The workflow is gone either way; say so rather than let a
+			// workflow re-created under this name inherit the old secret.
+			s.auditFromRequest(r, "task_workflow_notify_secret_delete_failed", auditDetail("workflow", name), "")
+		}
 	}
 	s.auditFromRequest(r, "task_workflow_deleted", auditDetail("workflow", name), "")
 	jsonResponse(w, map[string]any{"ok": true})

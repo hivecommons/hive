@@ -29,7 +29,14 @@ var taskWorkflowSettingsEnv = map[string]string{
 	"retention_runs":         config.EnvWorkflowTasksRetentionRuns,
 	"retention_days":         config.EnvWorkflowTasksRetentionDays,
 	"trigger_tokens_enabled": config.EnvWorkflowTasksTriggerTokensEnabled,
+	"notify.enabled":         config.EnvWorkflowTasksNotifyEnabled,
 }
+
+// Bounds on workflow.tasks.notify.allowed_private_hosts.
+const (
+	maxTaskNotifyAllowedHosts = 32
+	maxTaskNotifyHostLen      = 253
+)
 
 type taskWorkflowEffective struct {
 	Enabled              bool   `json:"enabled"`
@@ -41,6 +48,7 @@ type taskWorkflowEffective struct {
 	RetentionRuns        int    `json:"retention_runs"`
 	RetentionDays        int    `json:"retention_days"`
 	TriggerTokensEnabled bool   `json:"trigger_tokens_enabled"`
+	NotifyEnabled        bool   `json:"notify_enabled"`
 }
 
 func taskWorkflowEffectiveOf(c config.WorkflowTasksConfig) taskWorkflowEffective {
@@ -54,6 +62,7 @@ func taskWorkflowEffectiveOf(c config.WorkflowTasksConfig) taskWorkflowEffective
 		RetentionRuns:        c.EffectiveRetentionRuns(),
 		RetentionDays:        c.EffectiveRetentionDays(),
 		TriggerTokensEnabled: c.TriggerTokensOn(),
+		NotifyEnabled:        c.NotifyOn(),
 	}
 }
 
@@ -117,7 +126,8 @@ func (s *Server) handleTaskWorkflowSettingsPut(w http.ResponseWriter, r *http.Re
 		"enabled", taskBoolStr(eff.Enabled), "max_concurrent_steps", itoaDashboard(eff.MaxConcurrentSteps), "max_active_runs", itoaDashboard(eff.MaxActiveRuns),
 		"default_step_timeout", eff.DefaultStepTimeout, "report_grace", eff.ReportGrace,
 		"schedules_enabled", taskBoolStr(eff.SchedulesEnabled), "retention_runs", itoaDashboard(eff.RetentionRuns),
-		"retention_days", itoaDashboard(eff.RetentionDays), "trigger_tokens_enabled", taskBoolStr(eff.TriggerTokensEnabled)), "")
+		"retention_days", itoaDashboard(eff.RetentionDays), "trigger_tokens_enabled", taskBoolStr(eff.TriggerTokensEnabled),
+		"notify_enabled", taskBoolStr(eff.NotifyEnabled), "notify_allowed_private_hosts", itoaDashboard(len(body.NotifyAllowedPrivateHosts()))), "")
 	jsonResponse(w, s.taskWorkflowSettingsResponse())
 }
 
@@ -143,6 +153,15 @@ func validateTaskWorkflowSettings(c config.WorkflowTasksConfig) string {
 	} {
 		if n.v < 0 || n.v > n.ceil {
 			return fmt.Sprintf("%s must be between 1 and %d (0 for the default)", n.key, n.ceil)
+		}
+	}
+	if len(c.Notify.AllowedPrivateHosts) > maxTaskNotifyAllowedHosts {
+		return "notify.allowed_private_hosts takes at most 32 hosts"
+	}
+	for _, h := range c.Notify.AllowedPrivateHosts {
+		h = strings.TrimSpace(h)
+		if h == "" || len(h) > maxTaskNotifyHostLen || strings.ContainsAny(h, " /@?#") {
+			return "notify.allowed_private_hosts entries must be host names or IP addresses, not URLs"
 		}
 	}
 	for _, f := range []struct {
