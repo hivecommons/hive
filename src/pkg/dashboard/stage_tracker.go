@@ -602,6 +602,12 @@ type StageTrackerItem struct {
 	// re-approve" instead of a bare "needs decision", and an owner can
 	// approve the head.
 	ChangesAddressedBy []string `json:"changes_addressed_by,omitempty"`
+	// ChangesRequestedBy names the people whose CHANGES_REQUESTED review
+	// GitHub still counts against the PR: its review decision is changes
+	// requested, and the reviewer is an OWNER, MEMBER or COLLABORATOR of the
+	// repository (stageTrackerChangesRequestedBy), on any commit. At 090 the
+	// decision card says that review is what GitHub will not merge past.
+	ChangesRequestedBy []string `json:"changes_requested_by,omitempty"`
 	// HumanMergeReason is, at 090, the compact code naming why a person
 	// and not the hive merges this PR (prstage.HumanMergeReason*:
 	// "workflow-files", "untrusted-author", "branch-protection", …;

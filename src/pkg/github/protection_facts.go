@@ -47,14 +47,17 @@ type requiredSet struct {
 type prReviewState struct {
 	decision           ReviewDecision
 	changesRequestedBy []string
-	approvals          int
-	latestHumanState   ReviewDecision
-	latestHumanBy      string
-	latestHumanAt      time.Time
-	latestHumanCommit  string
-	comments           int
-	reviewThreads      int
-	linkedIssues       []PRLinkedIssue
+	// changesRequestedByWriters is changesRequestedBy cut to reviewers whose
+	// association with the repository is OWNER, MEMBER or COLLABORATOR.
+	changesRequestedByWriters []string
+	approvals                 int
+	latestHumanState          ReviewDecision
+	latestHumanBy             string
+	latestHumanAt             time.Time
+	latestHumanCommit         string
+	comments                  int
+	reviewThreads             int
+	linkedIssues              []PRLinkedIssue
 }
 
 func newProtectionCollector(c *Client) *protectionCollector {
@@ -84,6 +87,7 @@ func (pc *protectionCollector) attach(ctx context.Context, pr *PullRequest, repo
 	if reviewKnown {
 		f.ReviewDecision = rs.decision
 		f.ChangesRequestedBy = rs.changesRequestedBy
+		f.ChangesRequestedByWriters = rs.changesRequestedByWriters
 		f.ApprovalsGiven = rs.approvals
 		f.LatestHumanReviewState = rs.latestHumanState
 		f.LatestHumanReviewBy = rs.latestHumanBy
@@ -495,6 +499,9 @@ func (c *Client) reviewStateFromNode(n reviewDecisionNode) prReviewState {
 		case ReviewDecisionChangesRequested:
 			if login != "" {
 				st.changesRequestedBy = append(st.changesRequestedBy, login)
+				if trustedCommentAssociations[strings.ToUpper(strings.TrimSpace(r.AuthorAssociation))] {
+					st.changesRequestedByWriters = append(st.changesRequestedByWriters, login)
+				}
 			}
 		}
 		if c.isTrustedHumanReviewAuthor(login, typename, r.AuthorAssociation) && (state == ReviewDecisionApproved || state == ReviewDecisionChangesRequested) && r.SubmittedAt.After(st.latestHumanAt) {
