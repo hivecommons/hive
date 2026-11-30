@@ -408,12 +408,17 @@
       });
     }
 
-    // Set it now: open Settings on the preflight item's #config/governor/<tab>/<search> anchor.
+    // Set it now: open Settings on the preflight item's anchor, the same
+    // #settings/<yaml.key> field link the post-apply checklist uses (#20528),
+    // or a #config/governor/<tab>/<search> tab link.
     function openACMMPreflightAnchor(anchor) {
-      if (!anchor || !String(anchor).startsWith('#config/')) return;
+      anchor = String(anchor || '');
+      const field = anchor.startsWith('#settings/');
+      if (!field && !anchor.startsWith('#config/')) return;
       closeACMMDialog();
-      if (location.hash === anchor) handleConfigHash();
-      else location.hash = anchor;
+      if (location.hash !== anchor) location.hash = anchor;
+      else if (field) handleSettingHash();
+      else handleConfigHash();
     }
 
     async function applyACMMPack(level) {

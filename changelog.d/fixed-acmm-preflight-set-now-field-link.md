@@ -1,0 +1,1 @@
+- The ACMM level-change dialog's "Set it now" button opens Settings on the exact field each preflight item needs, the same link the post-apply checklist uses; it did nothing for field links before.

@@ -206,6 +206,35 @@ module.exports = {
     return { flashedBefore: !!before, key: row ? row.getAttribute('data-setting-key') : '', scrolled: rowScrolls(h).length };
   },
 
+  // Each ACMM pack requirement anchor (#settings/<key>, keys in
+  // HIVE_SETTING_KEYS) must name a field Settings renders: exactly one row in
+  // one tab carries that exact key (#20528).
+  packRequirementAnchors(h) {
+    const state = openSettings(h);
+    // The live security API reports the classifier backend, which renders
+    // its field only when present.
+    state.data.security = { ioscanClassifierBackend: '' };
+    h.resolveName('_settingsSearch').index = null;
+    const keys = String(process.env.HIVE_SETTING_KEYS || '').split(',').filter(Boolean);
+    const tabs = h.resolveName('GOVERNOR_CONFIG_TABS');
+    const rendered = {};
+    tabs.forEach(tab => {
+      const wrap = h.document.createElement('div');
+      wrap.innerHTML = h.call('renderGovernorTab', tab) || '';
+      h.call('settingsAnnotateRows', wrap);
+      rendered[tab] = wrap;
+    });
+    return keys.map(key => {
+      const rows = {};
+      tabs.forEach(tab => {
+        const exact = h.call('settingsRowsForKey', rendered[tab], key)
+          .filter(r => r.getAttribute('data-setting-key') === key || r.querySelector('[data-yaml-key="' + key + '"]'));
+        if (exact.length) rows[tab] = exact.length;
+      });
+      return { key, rows, indexed: h.call('settingsSearchTabsForKey', key) };
+    });
+  },
+
   audit(h) {
     openSettings(h);
     const index = h.call('settingsSearchBuildIndex');
