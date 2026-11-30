@@ -40,6 +40,10 @@ type pushHarness struct {
 	// (github.PushBranchConfigListArgs), hivecommons/hive#19959.
 	configListing string
 	configErr     error
+	// openPRs and openPRsErr answer the open-PR listing of the person's-PR
+	// head check (#20631).
+	openPRs    []forge.ChangeRequest
+	openPRsErr error
 }
 
 func newPushHarness(t *testing.T) *pushHarness {
@@ -61,8 +65,13 @@ func newPushHarness(t *testing.T) *pushHarness {
 	if err := os.Mkdir(filepath.Join(commonDir, "objects"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	prevExec, prevDef := forgePushExec, forgeRepoDefaultBranch
-	t.Cleanup(func() { forgePushExec, forgeRepoDefaultBranch = prevExec, prevDef })
+	prevExec, prevDef, prevPRs := forgePushExec, forgeRepoDefaultBranch, forgeRepoOpenChangeRequests
+	t.Cleanup(func() {
+		forgePushExec, forgeRepoDefaultBranch, forgeRepoOpenChangeRequests = prevExec, prevDef, prevPRs
+	})
+	forgeRepoOpenChangeRequests = func(context.Context, *config.Config, string) ([]forge.ChangeRequest, error) {
+		return h.openPRs, h.openPRsErr
+	}
 	forgePushExec = func(_ context.Context, dir string, env []string, args ...string) (string, error) {
 		h.calls = append(h.calls, gitCall{dir: dir, env: env, args: args})
 		switch args[0] {

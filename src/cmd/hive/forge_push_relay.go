@@ -29,7 +29,9 @@ import (
 //     do not read GitHub data: the manager's push authorizer (file owner UID
 //     and the CanPush ACMM gate), repo managed / off GitHub / not paused / in
 //     the agent's scope, a branch name that is safe in a refspec, a checkout
-//     owned by the requesting agent, and never the repo's default branch. The
+//     owned by the requesting agent, never the repo's default branch, and
+//     never the head branch of an open PR a person opened
+//     (forgePersonPRHeadRefusal, #20631). The
 //     push goes to the repo's forgeRemoteResolver remote, the same host and
 //     token minter a sandbox kick pushes with, at the contributor tier. Git
 //     runs with the checkout's hooks, fsmonitor and credential helpers
@@ -252,6 +254,19 @@ func (r *forgeRequestRelay) handlePushBranch(ctx context.Context, path string) {
 	}
 	if strings.EqualFold(branch, def) {
 		reject(fmt.Sprintf("branch %q is the default branch of %s; the push relay only publishes topic branches", branch, repo))
+		return
+	}
+
+	// Never onto a person's PR head branch (#20631): a squash merge would
+	// ship the lane's work under that person's name. A failed lookup is
+	// retried, never treated as "no PR".
+	reason, err := forgePersonPRHeadRefusal(ctx, cfg, req.Repo, branch)
+	if err != nil {
+		retry("checking whether " + branch + " is a person's PR branch: " + err.Error())
+		return
+	}
+	if reason != "" {
+		deny(reason)
 		return
 	}
 

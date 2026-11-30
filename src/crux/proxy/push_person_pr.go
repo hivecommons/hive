@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -50,10 +51,13 @@ import (
 // PRs in every state are looked up, so a lane cannot close a person's PR,
 // push, and reopen it.
 //
+// The hive's push relays run in the control plane, not through this proxy;
+// they apply the same rule through PersonPRBranchRefusal and
+// PersonPRHeadRefusal (#20631).
+//
 // Not covered here (tracked in #20598): pulls/N/update-branch
 // and GraphQL updatePullRequestBranch (they merge the base and add no lane
-// content); the hive's push relay (it runs in the control plane, not through
-// this proxy); and any pod whose github.com traffic is not decrypted, which
+// content); and any pod whose github.com traffic is not decrypted, which
 // is every pod without HIVE_PROXY_INJECT_GH_AUTH=true.
 
 // mergeMethodMergeLabel exempts a PR: it merges with a merge commit, so a
@@ -78,15 +82,6 @@ type pushHeadPR struct {
 	Labels []struct {
 		Name string `json:"name"`
 	} `json:"labels"`
-}
-
-func (pr pushHeadPR) hasLabel(name string) bool {
-	for _, l := range pr.Labels {
-		if strings.EqualFold(strings.TrimSpace(l.Name), name) {
-			return true
-		}
-	}
-	return false
 }
 
 // receivePackRepo returns the owner/repo slug of a GitHub git-receive-pack
@@ -151,25 +146,110 @@ func (p *GitHubProxy) personPRPushRefusal(req *http.Request, agentName string) s
 // person opened has it as head and does not carry the exemption label.
 // verb names the write in the reason ("push" or "write").
 func (p *GitHubProxy) personPRBranchRefusal(req *http.Request, agentName, verb, repo, branch string) string {
-	ref := "refs/heads/" + branch
 	token := p.reviewLookupToken(req, agentName, repo)
 	get := p.referenceLookupOrDefault()
 	lookup := func(u string) ([]byte, error) { return get(u, token) }
-	prs, err := branchHeadPRs(lookup, referenceAPIBase(req), repo, branch)
+	reason, err := PersonPRBranchRefusal(lookup, referenceAPIBase(req), verb, repo, branch, p.prHeadOwnership())
 	if err != nil {
-		return personPRLookupFailedText(verb, ref, err.Error())
+		return personPRLookupFailedText(verb, "refs/heads/"+branch, err.Error())
 	}
+	return reason
+}
+
+// PRHeadOwnership is what tells a hive-opened PR from a person's. Both
+// seams may be nil (nothing counts as the hive's through it); an error
+// from either is an ownership lookup that failed (fail closed).
+type PRHeadOwnership struct {
+	// HiveLogins returns the hive's own GitHub (or forge) logins: the App
+	// bot login and the configured hive login. Never a person's account.
+	HiveLogins func() ([]string, error)
+	// OwnPR reports whether the audit trail says a hive agent opened
+	// repo#number through the relay (never a person's PR it reused).
+	OwnPR func(repo string, number int) (bool, error)
+}
+
+// PRHead is a PR whose head is the written branch: the repository it lives
+// in, its number, its author login and its labels.
+type PRHead struct {
+	Repo   string
+	Number int
+	Author string
+	Labels []string
+}
+
+// HeadLookupFunc is an authenticated GitHub REST GET: an absolute URL in,
+// the response body out, an error for any failure or non-2xx answer.
+type HeadLookupFunc = headLookupFunc
+
+// PersonPRBranchRefusal is the person's-PR rule shared by this proxy and
+// the control-plane push relays (#20631): it lists the PRs, in any state,
+// whose head is branch of repo (canonical slug, plus the parent and source
+// of a fork) through lookup against apiBase, and refuses the write when one
+// was opened by a person and does not carry merge-method/merge. verb names
+// the write in the reason ("push" or "write").
+//
+// It returns the refusal reason, or "" to let the write through. A lookup
+// returning a full page is refused (the reason says so). Any other lookup
+// or ownership failure is returned as an error and nothing is decided: the
+// caller refuses or retries, never treats it as "no PR".
+func PersonPRBranchRefusal(lookup HeadLookupFunc, apiBase, verb, repo, branch string, own PRHeadOwnership) (string, error) {
+	ref := "refs/heads/" + branch
+	prs, err := branchHeadPRs(lookup, apiBase, repo, branch)
+	if errors.Is(err, errHeadPRPageFull) {
+		return personPRLookupFailedText(verb, ref, err.Error()), nil
+	}
+	if err != nil {
+		return "", err
+	}
+	heads := make([]PRHead, 0, len(prs))
 	for _, h := range prs {
-		hive, err := p.hiveAuthoredPR(h.repo, h.pr)
+		heads = append(heads, h.export())
+	}
+	return PersonPRHeadRefusal(heads, verb, branch, own)
+}
+
+// PersonPRHeadRefusal applies the ownership half of the rule to PRs already
+// known to have branch as head: the first one a person opened that lacks
+// merge-method/merge refuses the write. A forge relay that reads PRs
+// through its own adapter uses it directly. It returns the refusal reason,
+// or "" to allow, and an error when ownership could not be read.
+func PersonPRHeadRefusal(prs []PRHead, verb, branch string, own PRHeadOwnership) (string, error) {
+	ref := "refs/heads/" + branch
+	for _, h := range prs {
+		hive, err := own.hiveAuthored(h)
 		if err != nil {
-			return personPRLookupFailedText(verb, ref, err.Error())
+			return "", err
 		}
-		if hive || h.pr.hasLabel(mergeMethodMergeLabel) {
+		if hive || h.hasLabel(mergeMethodMergeLabel) {
 			continue
 		}
-		return personPRRefusalText(verb, ref, h.pr)
+		return personPRRefusalText(verb, ref, h.pushHeadPR()), nil
 	}
-	return ""
+	return "", nil
+}
+
+func (h PRHead) hasLabel(name string) bool {
+	for _, l := range h.Labels {
+		if strings.EqualFold(strings.TrimSpace(l), name) {
+			return true
+		}
+	}
+	return false
+}
+
+func (h PRHead) pushHeadPR() pushHeadPR {
+	var pr pushHeadPR
+	pr.Number = h.Number
+	pr.User.Login = h.Author
+	return pr
+}
+
+func (h headPR) export() PRHead {
+	out := PRHead{Repo: h.repo, Number: h.pr.Number, Author: h.pr.User.Login}
+	for _, l := range h.pr.Labels {
+		out.Labels = append(out.Labels, l.Name)
+	}
+	return out
 }
 
 // headLookupFunc is the GitHub GET behind the person's-PR lookup: a REST URL
@@ -266,6 +346,10 @@ func branchHeadPRs(lookup headLookupFunc, apiBase, repo, branch string) ([]headP
 	return out, nil
 }
 
+// errHeadPRPageFull marks a PR lookup that returned a full page: the
+// answer may be incomplete, so the write is refused, not retried.
+var errHeadPRPageFull = errors.New("more than one page of PRs")
+
 // pushHeadPRs lists the PRs in repo, open or closed, whose head is head
 // ("owner:branch").
 func pushHeadPRs(lookup headLookupFunc, apiBase, repo, head string) ([]pushHeadPR, error) {
@@ -279,7 +363,7 @@ func pushHeadPRs(lookup headLookupFunc, apiBase, repo, head string) ([]pushHeadP
 		return nil, fmt.Errorf("unreadable PR list: %w", err)
 	}
 	if len(prs) >= pushPRLookupPage {
-		return nil, fmt.Errorf("%d or more PRs share this head, more than one page", pushPRLookupPage)
+		return nil, fmt.Errorf("%w: %d or more PRs share this head", errHeadPRPageFull, pushPRLookupPage)
 	}
 	for _, pr := range prs {
 		if pr.Number <= 0 || pr.User.Login == "" {
@@ -289,41 +373,67 @@ func pushHeadPRs(lookup headLookupFunc, apiBase, repo, head string) ([]pushHeadP
 	return prs, nil
 }
 
-// hiveAuthoredPR reports whether pr was opened by the hive rather than a
+// prHeadOwnership is the proxy's ownership inputs for the person's-PR rule:
+// the review-thread guard's HiveLogins plus the App bot login, and its
+// OwnPR, each routed through the policy-seam guard. A seam that panics or
+// times out is an error (fail closed).
+func (p *GitHubProxy) prHeadOwnership() PRHeadOwnership {
+	var own PRHeadOwnership
+	own.HiveLogins = func() ([]string, error) {
+		var failed bool
+		g := p.guardedReviewThreadGuard(&failed)
+		var logins []string
+		if g.HiveLogins != nil {
+			logins = append(logins, g.HiveLogins()...)
+		}
+		if appBot := p.pushAppBotIdentity(); appBot != nil {
+			// A pending or failed App bot lookup only loses a login here,
+			// which can refuse more, never less.
+			if _, login := appBot(); login != "" {
+				logins = append(logins, login)
+			}
+		}
+		if failed {
+			return nil, fmt.Errorf("the hive login lookup failed or timed out")
+		}
+		return logins, nil
+	}
+	if p.reviewThreadGuard().OwnPR != nil {
+		own.OwnPR = func(repo string, number int) (bool, error) {
+			var failed bool
+			g := p.guardedReviewThreadGuard(&failed)
+			if g.OwnPR == nil {
+				return false, nil
+			}
+			_, owned := g.OwnPR(repo, number)
+			if failed {
+				return false, fmt.Errorf("the PR ownership lookup for #%d failed or timed out", number)
+			}
+			return owned, nil
+		}
+	}
+	return own
+}
+
+// hiveAuthored reports whether pr was opened by the hive rather than a
 // person. A Bot author is not enough on its own: a third-party App's PR (a
 // coding agent a person assigned) is that person's, so only the hive's own
 // logins and the relay's audit trail count. An ownership seam that fails is
 // an error (fail closed).
-func (p *GitHubProxy) hiveAuthoredPR(repo string, pr pushHeadPR) (bool, error) {
-	var failed bool
-	g := p.guardedReviewThreadGuard(&failed)
-	var logins []string
-	if g.HiveLogins != nil {
-		logins = append(logins, g.HiveLogins()...)
-	}
-	if appBot := p.pushAppBotIdentity(); appBot != nil {
-		// A pending or failed App bot lookup only loses a login here, which
-		// can refuse more, never less.
-		if _, login := appBot(); login != "" {
-			logins = append(logins, login)
+func (o PRHeadOwnership) hiveAuthored(pr PRHead) (bool, error) {
+	if o.HiveLogins != nil {
+		logins, err := o.HiveLogins()
+		if err != nil {
+			return false, err
+		}
+		for _, l := range logins {
+			if l = strings.TrimSpace(l); l != "" && strings.EqualFold(l, pr.Author) {
+				return true, nil
+			}
 		}
 	}
-	if failed {
-		return false, fmt.Errorf("the hive login lookup failed or timed out")
-	}
-	for _, l := range logins {
-		if strings.EqualFold(strings.TrimSpace(l), pr.User.Login) {
-			return true, nil
-		}
-	}
-	if g.OwnPR != nil {
-		_, owned := g.OwnPR(repo, pr.Number)
-		if failed {
-			return false, fmt.Errorf("the PR ownership lookup for #%d failed or timed out", pr.Number)
-		}
-		if owned {
-			return true, nil
-		}
+	if o.OwnPR != nil {
+		return o.OwnPR(pr.Repo, pr.Number)
 	}
 	return false, nil
 }

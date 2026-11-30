@@ -441,6 +441,17 @@ func (c *Client) handleOnePushBranchRequest(ctx context.Context, path string, no
 		return
 	}
 
+	// Never onto a person's PR head branch (#20631): a squash merge would
+	// ship the lane's work under that person's name. A failed lookup fails
+	// the attempt (retryable), never open.
+	if reason, err := c.personPRHeadRefusal(ctx, owner+"/"+repoName, branch); err != nil {
+		c.recordPushBranchFailure(path, req, attempts, "checking whether "+branch+" is a person's PR branch: "+err.Error(), nowFn)
+		return
+	} else if reason != "" {
+		c.denyPushBranchRequest(path, req, reason, nowFn)
+		return
+	}
+
 	remote := pushBranchRemoteURL(owner, repoName)
 	// Commands that read the agent's checkout run without the auth header:
 	// only the push, from a hive-owned GIT_DIR, carries it (#19959).

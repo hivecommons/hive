@@ -1,0 +1,1 @@
+- The GitHub and forge push relays now refuse a push onto the head branch of a PR a person opened (unless it carries `merge-method/merge`), the same rule the egress proxy applies, so a squash merge can no longer ship a lane's work under that person's name; a failed PR lookup is retried, never treated as "no PR".

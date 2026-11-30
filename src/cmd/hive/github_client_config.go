@@ -107,6 +107,9 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// after an App client rebuild or config reload.
 	client.SetAuthorKindLabels(func() authorkind.Names { return b.cfg.Governor.Labels.Author.Names() })
 	client.SetLinearScopeTeams(b.cfg.Governor.WorkSource.Linear.Teams)
+	// The push watcher refuses a person's PR head branch (#20631), the
+	// egress proxy's rule (push_person_pr_wire.go).
+	client.SetPersonPRHeadCheck(b.githubPersonPRHeadCheck(client))
 	client.SetHoldLabels(b.githubHoldLabels())
 	// The gate labels the hive applies instead of `hold`
 	// (hivecommons/hive#18468): process-wide, like github.HoldLabels.

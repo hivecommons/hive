@@ -430,6 +430,9 @@ type Client struct {
 	// forge-resistance. nil fails closed. Set by
 	// StartPushBranchRequestWatcher.
 	pushBranchAuthz PushBranchRequestAuthorizer
+	// personPRHeadCheck refuses a relayed push onto a person's PR head
+	// branch (push_branch_person_pr.go, #20631).
+	personPRHeadCheck atomic.Pointer[PersonPRHeadCheck]
 	// issueAuthz gates issue-create/comment/claim requests from the issue-request
 	// watcher against the per-agent mode policy (CanCreateIssues) +
 	// forge-resistance. nil fails closed. Set by StartIssueRequestWatcher.
