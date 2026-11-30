@@ -1528,6 +1528,7 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 		c.foldObserveOnlyVerdict(list)
 		c.foldLaneNotedVerdict(list)
 		revokedApprovals := c.foldRecordedDecision(ctx, list)
+		c.foldAuthorReplyApproval(ctx, store, list)
 		c.foldHeadApproval(ctx, tracker, list, revokedApprovals, now)
 		c.foldForkGuard(ctx, tracker, store, list, now)
 		c.foldBaseRed(ctx, tracker, list, now)
@@ -1921,7 +1922,7 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 					prevRec, _ = store.Get(key)
 				}
 			}
-			if hadPrev && !verdict.Terminal && verdict.Rank != stageRankNone && verdict.Stage != stagelabels.None && !prevRec.AdoptionLive(obs.HeadSHA) && prevRec.AuthorReplied(obs.HeadSHA) && !c.authorReplyAnswered(obs, prevRec) {
+			if hadPrev && !verdict.Terminal && verdict.Rank != stageRankNone && verdict.Stage != stagelabels.None && !prevRec.AdoptionLive(obs.HeadSHA) && prevRec.AuthorReplied(obs.HeadSHA) && !c.authorReplyAnswered(ctx, obs, prevRec) {
 				// The author answered the review in writing after the
 				// nudge instead of pushing, and adoption came due
 				// (adoptionAwaitsAuthorReply): a person decides, until one

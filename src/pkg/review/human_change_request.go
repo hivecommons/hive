@@ -79,8 +79,14 @@ type HumanChangeRequest struct {
 	// head is a merge of the base branch into CarriedFromHead that left the
 	// PR's diff untouched (hivecommons/hive#15649 → see CarryOverBaseRefresh).
 	CarriedFromHead string `json:"carried_from_head,omitempty"`
-	// Delegated marks a direction the hive's own delegate recorded for the
-	// person who clicked "Let hive decide", not one that person wrote.
+	// CommentedAt is when the comment carrying a typed `/hive decision` was
+	// posted, for a record the un-park sweep made from it (RecordedAt is
+	// when the sweep recorded it, which can be much later). Zero for every
+	// other source and for records written before the field existed.
+	CommentedAt time.Time `json:"commented_at,omitzero"`
+	// Delegated marks a direction (or an approval) the hive's own delegate
+	// recorded for the person who clicked "Let hive decide", not one that
+	// person wrote.
 	// Actor is still that person. A trusted APPROVED review of Head
 	// submitted after RecordedAt supersedes it: the hive's own direction is
 	// never a maintainer's change request (hivecommons/hive#15063). Records

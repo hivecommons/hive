@@ -224,6 +224,11 @@ type PullRequestApprovalOptions struct {
 	// Delegated decisions may not clear a newly arrived hold or sentinel.
 	GuardSentinelLabel string
 	VerifyActorWrite   bool
+	// Delegated says the hive's delegate approved for actor ("Let hive
+	// decide"); it is stored on the record (review.HumanChangeRequest.Delegated)
+	// so the approval never stands in for a person's own, such as the answer
+	// to a changes request the author replied to.
+	Delegated bool
 	// Recorded runs after the durable approval, before optional reporting.
 	Recorded func(PullRequestApprovalEvent)
 	// ReportingTimeout bounds lock admission and network reporting, not fsync.
@@ -566,6 +571,7 @@ func (c *Client) RecordOperatorPullRequestApprovalWith(ctx context.Context, repo
 			Repo: full, Number: number, HeadSHA: head, BodyDigest: target.bodyDigest,
 			Source: review.HumanChangeRequestSourceDecision, SourceID: operatorDecisionMarkerID,
 			Actor: actor, Body: prDecisionApproveBody, Kind: review.HumanChangeRequestKindApprove,
+			Delegated: opts.Delegated,
 		}
 		start := time.Now()
 		if err := opts.HumanChangeRequests.Record(req); err != nil {
