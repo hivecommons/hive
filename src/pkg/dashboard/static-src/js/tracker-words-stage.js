@@ -37,7 +37,8 @@
       const text = String(finding == null ? '' : finding);
       if (!text.trim()) return '';
       const attr = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-      return '<span class="ham-plan-chip" title="' + attr + '">' + STAGE_TRACKER_SENTINEL_ALERT_CHIP + '</span>';
+      // The finding is the accessible name too, not only the hover.
+      return '<span class="ham-plan-chip" title="' + attr + '" aria-label="Sentinel alert — ' + attr + '">' + STAGE_TRACKER_SENTINEL_ALERT_CHIP + '</span>';
     }
     // Merge-gate pills the server held back (payload deferred_modifiers:
     // sentinel, needs-human, needs-decision, a merge-time unauthorized

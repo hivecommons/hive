@@ -49,7 +49,8 @@ const plan = { ref: 'hivecommons/hive#20376', number: 20376, type: 'pr', would: 
   why: 'Sentinel alert: changes 1 sensitive path(s).', consequences: [], mergeable_as_is: false, alternatives: [], sentinel_alert: true, sentinel_finding: 'changes 1 sensitive path(s)' };
 const filled = stageTrackerDelegatePlanHtml(stageTrackerDelegatePlanView([plan], preface));
 assert.ok(filled.includes(dialogChip), filled);
-const strip = s => s.replace(/ title="[^"]*"/, '');
+const strip = s => s.replace(/ title="[^"]*"/, '').replace(/ aria-label="[^"]*"/, '');
+assert.ok(rowChip.includes(' aria-label="Sentinel alert — '), 'the row chip names the alert for screen readers: ' + rowChip);
 assert.strictEqual(strip(rowChip), strip(dialogChip), 'row and dialog draw the same element');
 
 // A row that predates the alert: the plan's own sentinel field still
@@ -273,5 +274,20 @@ func TestDriveRebaseMergeStopsAtSentinelLabel(t *testing.T) {
 	}
 	if len(mock.merges) != 0 || slices.Contains(mock.removed, config.DefaultSentinelLabel) {
 		t.Fatalf("merges=%v removed=%v", mock.merges, mock.removed)
+	}
+}
+
+// POST …/queue-automerge submits the App's APPROVE review; on a PR wearing
+// the sentinel label it is refused with nothing written, like merge-now.
+func TestQueuePRAutoMergeRefusesSentinelPR(t *testing.T) {
+	apiV1QueuePRLabels = []string{config.DefaultSentinelLabel}
+	t.Cleanup(func() { apiV1QueuePRLabels = nil })
+	s, reviewCreated, labelAdded := newAPIV1QueueServer(t, config.RoleMerger, "alice", "bob", "head7")
+	w := queueAPIV1(t, s, "valid-token")
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "Confirm safe") {
+		t.Fatalf("status = %d body=%s, want 409", w.Code, w.Body.String())
+	}
+	if *reviewCreated || *labelAdded {
+		t.Fatalf("reviewCreated=%v labelAdded=%v: a sentinel PR must not be approved or queued", *reviewCreated, *labelAdded)
 	}
 }
