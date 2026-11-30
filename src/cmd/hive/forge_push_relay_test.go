@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -40,6 +41,10 @@ type pushHarness struct {
 	// (github.PushBranchConfigListArgs), hivecommons/hive#19959.
 	configListing string
 	configErr     error
+	// crs and crsErr answer the open change-request listing of the
+	// person's-PR check (#20631).
+	crs    []forge.ChangeRequest
+	crsErr error
 }
 
 func newPushHarness(t *testing.T) *pushHarness {
@@ -61,8 +66,13 @@ func newPushHarness(t *testing.T) *pushHarness {
 	if err := os.Mkdir(filepath.Join(commonDir, "objects"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	prevExec, prevDef := forgePushExec, forgeRepoDefaultBranch
-	t.Cleanup(func() { forgePushExec, forgeRepoDefaultBranch = prevExec, prevDef })
+	prevExec, prevDef, prevCRs := forgePushExec, forgeRepoDefaultBranch, forgeRepoOpenChangeRequests
+	t.Cleanup(func() {
+		forgePushExec, forgeRepoDefaultBranch, forgeRepoOpenChangeRequests = prevExec, prevDef, prevCRs
+	})
+	forgeRepoOpenChangeRequests = func(context.Context, *config.Config, string) ([]forge.ChangeRequest, error) {
+		return h.crs, h.crsErr
+	}
 	forgePushExec = func(_ context.Context, dir string, env []string, args ...string) (string, error) {
 		h.calls = append(h.calls, gitCall{dir: dir, env: env, args: args})
 		switch args[0] {
@@ -601,5 +611,66 @@ func TestForgeRepoDefaultBranch(t *testing.T) {
 				t.Fatalf("got %q, %v; want %q", got, err, tc.want)
 			}
 		})
+	}
+}
+
+// A relayed push onto the source branch of a person's open change request is
+// denied before any git command runs; the hive's own or an exempt change
+// request is pushed; a failed listing is retried (#20631).
+func TestForgeRelayPersonPRBranch(t *testing.T) {
+	cr := func(number int, branch, author string, labels ...string) forge.ChangeRequest {
+		return forge.ChangeRequest{Repo: "acme/widgets", Number: number, SourceBranch: branch, TargetBranch: "main", Author: author, Labels: labels}
+	}
+	cases := map[string]struct {
+		crs    []forge.ChangeRequest
+		crsErr error
+		pushed bool
+		denied bool
+	}{
+		"person's change request is denied":     {crs: []forge.ChangeRequest{cr(7, "fix-1", "bob")}, denied: true},
+		"branch name match ignores case":        {crs: []forge.ChangeRequest{cr(7, "Fix-1", "bob")}, denied: true},
+		"unknown author is denied":              {crs: []forge.ChangeRequest{cr(7, "fix-1", "")}, denied: true},
+		"hive's own change request is pushed":   {crs: []forge.ChangeRequest{cr(8, "fix-1", "hive-bot")}, pushed: true},
+		"exempt change request is pushed":       {crs: []forge.ChangeRequest{cr(9, "fix-1", "bob", "merge-method/merge")}, pushed: true},
+		"another branch's change request":       {crs: []forge.ChangeRequest{cr(10, "fix-2", "bob")}, pushed: true},
+		"listing failure retries, never pushes": {crsErr: errors.New("forgejo API returned status 502")},
+	}
+	for name, tc := range cases {
+		for _, force := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s force_with_lease=%v", name, force), func(t *testing.T) {
+				h := newPushHarness(t)
+				h.cfg.Project.AIAuthor = "hive-bot"
+				h.crs, h.crsErr = tc.crs, tc.crsErr
+				req := h.goodPush()
+				req.ForceWithLease = force
+				path := writeRelayRequest(t, h.relay.pushDir, "a.json", req)
+				h.relay.scanOnce(context.Background())
+
+				var resp github.PushBranchResponse
+				readRelayResult(t, path, &resp)
+				switch {
+				case tc.pushed:
+					if len(h.pushCalls()) != 1 || !resp.OK {
+						t.Fatalf("resp = %+v, calls = %+v, want the branch pushed", resp, h.calls)
+					}
+				case tc.denied:
+					if len(h.calls) != 0 {
+						t.Fatalf("ran git for a person's PR branch: %+v", h.calls)
+					}
+					assertExists(t, path+".denied", true)
+					if resp.OK || !strings.Contains(resp.Error, "source branch of #7") {
+						t.Fatalf("resp = %+v, want a refusal naming #7", resp)
+					}
+				default:
+					if len(h.calls) != 0 {
+						t.Fatalf("ran git without the change-request listing: %+v", h.calls)
+					}
+					assertExists(t, path, true)
+					if resp.OK || resp.Attempts != 1 || !strings.Contains(resp.Error, "open change requests") {
+						t.Fatalf("resp = %+v, want a counted, retryable failure", resp)
+					}
+				}
+			})
+		}
 	}
 }
