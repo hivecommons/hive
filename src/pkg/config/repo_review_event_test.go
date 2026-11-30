@@ -41,3 +41,15 @@ func TestValidateRepoReviewEventIsStrict(t *testing.T) {
 		t.Fatalf("approve accepted or error unclear: %v", err)
 	}
 }
+
+// A row whose only override is review_event is not empty: clearing another
+// override (auto_merge, a hold, label_driven) from the dashboard prunes empty
+// rows, and must not drop the repo back to comment.
+func TestRepoPolicyWithReviewEventIsNotEmpty(t *testing.T) {
+	if repoPolicyHasNoOverrides(RepoPolicy{Repo: "widget", ReviewEvent: "request_changes"}) {
+		t.Fatal("a row setting review_event reads as having no overrides and would be pruned")
+	}
+	if !repoPolicyHasNoOverrides(RepoPolicy{Repo: "widget"}) {
+		t.Fatal("a bare row reads as having overrides")
+	}
+}

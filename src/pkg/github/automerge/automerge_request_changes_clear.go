@@ -87,6 +87,7 @@ func (c *Engine) clearTrustedApprovedChangeRequests(ctx context.Context, targets
 		if skipReason != "" {
 			continue
 		}
+		open := map[string]bool{}
 		for _, pr := range prs {
 			if ctx.Err() != nil {
 				return
@@ -95,15 +96,40 @@ func (c *Engine) clearTrustedApprovedChangeRequests(ctx context.Context, targets
 				continue
 			}
 			key := fmt.Sprintf("%s#%d", full, pr.GetNumber())
+			open[key] = true
 			updatedAt := pr.GetUpdatedAt().Time
 			if c.changeRequestClearUnchanged(key, updatedAt) {
 				continue
 			}
-			if err := c.clearPRChangeRequestsApprovedByTrustedHuman(ctx, owner, repoName, pr.GetNumber(), pr.GetHead().GetSHA()); err != nil {
-				c.warn("request-changes clear failed", "repo", full, "pr", pr.GetNumber(), "error", err)
+			refused, err := c.clearPRChangeRequestsApprovedByTrustedHuman(ctx, owner, repoName, pr.GetNumber(), pr.GetHead().GetSHA())
+			if err != nil {
+				c.warn("request-changes clear could not read reviews", "repo", full, "pr", pr.GetNumber(), "error", err)
 				continue
 			}
+			if refused > 0 {
+				// A protected branch that restricts who may dismiss: noted
+				// all the same, so it is retried when the PR changes or after
+				// changeRequestClearRecheck, not on every pass.
+				c.warn("request-changes clear: GitHub refused a dismissal; retrying after the recheck interval",
+					"repo", full, "pr", pr.GetNumber(), "refused", refused, "recheck", changeRequestClearRecheck)
+			}
 			c.noteChangeRequestClearChecked(key, updatedAt)
+		}
+		if targets == nil {
+			c.pruneChangeRequestClearSeen(full, open)
+		}
+	}
+}
+
+// pruneChangeRequestClearSeen forgets the PRs of repo a full pass no longer
+// lists as open, so the memory holds open PRs only.
+func (c *Engine) pruneChangeRequestClearSeen(repo string, open map[string]bool) {
+	prefix := repo + "#"
+	c.changeRequestClearMu.Lock()
+	defer c.changeRequestClearMu.Unlock()
+	for key := range c.changeRequestClearSeen {
+		if strings.HasPrefix(key, prefix) && !open[key] {
+			delete(c.changeRequestClearSeen, key)
 		}
 	}
 }
@@ -120,10 +146,11 @@ func (c *Engine) changeRequestClearUnchanged(key string, updatedAt time.Time) bo
 	return ok && mark.updatedAt.Equal(updatedAt) && c.now().Sub(mark.checkedAt) < changeRequestClearRecheck
 }
 
-// noteChangeRequestClearChecked remembers a read of key at updatedAt. The
-// caller notes only a read that left nothing to retry: a dismissal GitHub
-// refused is not noted, so the next pass tries it again. A dismissal the
-// clear made moves updated_at, so the next pass reads the PR once more.
+// noteChangeRequestClearChecked remembers a read of key at updatedAt. A
+// dismissal the clear made moves updated_at, so the next pass reads the PR
+// once more; one GitHub refused waits for the PR to change or for
+// changeRequestClearRecheck, so a standing refusal costs one read and one
+// attempt per recheck instead of one per pass.
 func (c *Engine) noteChangeRequestClearChecked(key string, updatedAt time.Time) {
 	if updatedAt.IsZero() {
 		return
@@ -137,15 +164,16 @@ func (c *Engine) noteChangeRequestClearChecked(key string, updatedAt time.Time) 
 }
 
 // clearPRChangeRequestsApprovedByTrustedHuman reads one PR's reviews and
-// dismisses the App's standing change request a trusted approval of head
-// overruled.
-func (c *Engine) clearPRChangeRequestsApprovedByTrustedHuman(ctx context.Context, owner, repo string, number int, head string) error {
+// dismisses the hive's standing change request a trusted approval of head
+// overruled. refused counts the dismissals GitHub refused; err is a failed
+// review read.
+func (c *Engine) clearPRChangeRequestsApprovedByTrustedHuman(ctx context.Context, owner, repo string, number int, head string) (refused int, err error) {
 	opts := &gh.ListOptions{PerPage: 100}
 	var seen []*gh.PullRequestReview
 	for {
 		reviews, resp, err := c.gh.PullRequests.ListReviews(ctx, owner, repo, number, opts)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		seen = append(seen, reviews...)
 		if resp == nil || resp.NextPage == 0 {
@@ -153,10 +181,7 @@ func (c *Engine) clearPRChangeRequestsApprovedByTrustedHuman(ctx context.Context
 		}
 		opts.Page = resp.NextPage
 	}
-	if refused := c.clearAppChangeRequestsApprovedByTrustedHuman(ctx, owner, repo, number, head, standingGitHubReviews(seen)); refused > 0 {
-		return fmt.Errorf("GitHub refused %d change-request dismissal(s)", refused)
-	}
-	return nil
+	return c.clearAppChangeRequestsApprovedByTrustedHuman(ctx, owner, repo, number, head, standingGitHubReviews(seen)), nil
 }
 
 // clearAppChangeRequestsApprovedByTrustedHuman dismisses the hive's standing

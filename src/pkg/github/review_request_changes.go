@@ -199,6 +199,9 @@ func (c *Client) requestChangesCommit(ctx context.Context, req ReviewRequest, ap
 	if err != nil {
 		return "", nil
 	}
+	if !c.verdictReportsAuthorized(ctx, req, reports) {
+		return "", nil
+	}
 	head := blockingVerdictHead(reports, req.Body)
 	perspectives := blockingPerspectives(reports)
 	if head == "" || len(perspectives) == 0 {
@@ -216,6 +219,28 @@ func (c *Client) requestChangesCommit(ctx context.Context, req ReviewRequest, ap
 		return "", nil
 	}
 	return current, perspectives
+}
+
+// verdictReportsAuthorized reports whether every report is a swarm verdict
+// the relay would record for req: it names the reviewed PR and binds to a
+// dispatch row, or comes from a reviewer-role agent as an advisory verdict,
+// and is not the author judging their own work (verdictDispatchAuthorizedAt,
+// the same check writeOneVerdict applies). Only such a verdict lifts the
+// COMMENT-only guard (#9608): a well-formed report any other agent attached
+// stays a COMMENT.
+func (c *Client) verdictReportsAuthorized(ctx context.Context, req ReviewRequest, reports []review.PerspectiveReport) bool {
+	if len(reports) == 0 {
+		return false
+	}
+	for _, r := range reports {
+		if !strings.EqualFold(strings.TrimSpace(r.Repo), strings.TrimSpace(req.Repo)) || r.Number != req.Number {
+			return false
+		}
+		if !c.verdictDispatchAuthorizedAt(ctx, r, req, nil).OK {
+			return false
+		}
+	}
+	return true
 }
 
 // clearsPerspectives reports whether the clearing reports re-judged every
@@ -296,7 +321,9 @@ func (c *Client) ReviewerBotLogin() string {
 // (older) head are dismissed, and only those whose marker names perspectives
 // this request's reports all re-judged: an approve from one perspective
 // leaves another perspective's change request standing until that
-// perspective clears it too. Every failure is logged and swallowed: the
+// perspective clears it too. Because only a login's latest review counts,
+// one identity's change requests are dismissed together, once every one of
+// them is clearable, never one at a time. Every failure is logged and swallowed: the
 // verdict is already recorded, and a dismissal the relay could not make is
 // retried by the next clearing verdict.
 func (c *Client) dismissOwnStaleChangeRequests(ctx context.Context, req ReviewRequest, reports []review.PerspectiveReport) {
@@ -316,7 +343,14 @@ func (c *Client) dismissOwnStaleChangeRequests(ctx context.Context, req ReviewRe
 		review *gh.PullRequestReview
 		client *gh.Client
 	}
-	var stale []staleChangeRequest
+	// Grouped per login: GitHub and the hive's own gate count only a
+	// login's latest opinionated review, and a dismissed one counts as no
+	// block. Dismissing one perspective's change request while the same
+	// login still holds another perspective's older one would therefore
+	// lift both, so a login's change requests are dismissed all together
+	// or not at all.
+	byLogin := map[string][]staleChangeRequest{}
+	held := map[string]bool{}
 	opts := &gh.ListOptions{PerPage: 100}
 	for {
 		reviews, resp, err := c.client.PullRequests.ListReviews(rctx, owner, repoName, req.Number, opts)
@@ -329,19 +363,28 @@ func (c *Client) dismissOwnStaleChangeRequests(ctx context.Context, req ReviewRe
 			if !strings.EqualFold(r.GetState(), "CHANGES_REQUESTED") {
 				continue
 			}
-			cl, own := c.hiveChangeRequestDismisser(SafeGetLogin(r.GetUser()))
+			author := SafeGetLogin(r.GetUser())
+			cl, own := c.hiveChangeRequestDismisser(author)
 			if !own {
 				continue
 			}
+			key := strings.ToLower(author)
 			if sameCommit(r.GetCommitID(), head) || !clearsPerspectives(reports, requestChangesPerspectivesFromBody(r.GetBody())) {
+				held[key] = true
 				continue
 			}
-			stale = append(stale, staleChangeRequest{review: r, client: cl})
+			byLogin[key] = append(byLogin[key], staleChangeRequest{review: r, client: cl})
 		}
 		if resp == nil || resp.NextPage == 0 {
 			break
 		}
 		opts.Page = resp.NextPage
+	}
+	var stale []staleChangeRequest
+	for login, rs := range byLogin {
+		if !held[login] {
+			stale = append(stale, rs...)
+		}
 	}
 	if len(stale) == 0 {
 		return
