@@ -255,7 +255,7 @@
               <tr><td>OpenTelemetry</td><td>Shipped Collector configuration behind <code>ujust report</code>, with in-pipeline privacy scrubbing</td><td><code>system_files/bluefin/usr/share/ublue-os/otel/ujust-report-config.yaml</code></td></tr>
               <tr><td>Argo Workflows</td><td>QA pipeline infrastructure</td><td><code>projectbluefin/testsuite</code>, <code>projectbluefin/lab</code></td></tr>
               <tr><td>KubeVirt</td><td>VM-based desktop testing in that pipeline</td><td>same</td></tr>
-              <tr><td>KubeStellar (Sandbox)</td><td>The agent orchestration layer maintaining the repositories</td><td>docs.projectbluefin.io/factory</td></tr>
+              <tr><td>Hive Commons (Sandbox)</td><td>The agent orchestration layer maintaining the repositories</td><td>docs.projectbluefin.io/factory</td></tr>
             </tbody>
           </table>
         </div>
@@ -319,7 +319,7 @@
         <p>Fifty-four repositories, volunteer maintainers, and a workload dominated by mechanical tasks: triage, reproduction, dependency and base-image currency, CI repair, routine review. Pointing coding agents at those repositories solves the throughput problem and creates an accountability one. In a project whose artifact is an operating system other people boot, an unaccountable automated commit is a supply-chain question.</p>
 
         <h3>The solution</h3>
-        <p>Project Bluefin runs a self-managed Hive, an Apache-licensed control layer for fleets of coding agents developed in the KubeStellar organization, a CNCF Sandbox project. Bluefin documents the deployment publicly as its factory.</p>
+        <p>Project Bluefin runs a self-managed Hive, an Apache-licensed control layer for fleets of coding agents developed by Hive Commons, a CNCF Sandbox project. Bluefin documents the deployment publicly as its factory.</p>
         <p>Three properties make it compatible with the supply-chain posture described above.</p>
         <p><strong>Determinism before judgement.</strong> Filtering, classification, duplicate detection, merge gating and policy enforcement are handled by inspectable code before any model is invoked. Models are used only where judgement is required.</p>
         <p><strong>An autonomy model enforced in code.</strong> A six-level maturity model determines both which agent roles exist and what they are physically able to do, from advisory operation with no writes at all, through filing issues, through opening pull requests that carry a hold label a human must remove, up to merging on green CI. Raising the level is an explicit operator decision.</p>
