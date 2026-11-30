@@ -2408,6 +2408,7 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 	autoMergeOpts.DecisionGate = func(repo string) automerge.DecisionGatePolicy { return decisionGateFor(b.cfg, repo) }
 	autoMergeOpts.HumanMergeRule = func() prstage.HumanMergeRule { return humanMergeRuleFor(b.cfg) }
 	autoMergeOpts.RequireCurrentBase = func(repo string) bool { return b.cfg != nil && b.cfg.AutoMerge.RequireCurrentBaseFor(repo) }
+	autoMergeOpts.ReviewRequestChanges = func(repo string) bool { return b.cfg != nil && b.cfg.RepoRequestsChanges(repo) }
 	autoMergeOpts.RequireCurrentBaseStrict = func(repo string) bool {
 		return b.cfg != nil && b.cfg.AutoMerge.RequireCurrentBaseStrictFor(repo)
 	}

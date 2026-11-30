@@ -1,13 +1,13 @@
 # Workflows in hive
 
-Hive works with three kinds of workflow. They answer different questions, and only one of
-them is something hive runs itself.
+Hive works with three kinds of workflow. They answer different questions, and two of them
+are things hive runs itself.
 
 | Kind | What it describes | Where it lives | Status |
 |---|---|---|---|
 | Lifecycle workflow model | How an issue or pull request moves from opened to merged (and on to release or deploy): its states, who moves it, and which agent works in which state | Settings → **Workflows**, stored per hive | Available |
 | Imported CI pipeline | The DAG of jobs or tasks a repository already runs in GitHub Actions or Tekton | Inside a lifecycle model, under `spec.pipelines` | Available (observed, not executed) |
-| DAG task workflow | A graph of steps that hive itself schedules and runs | Not yet available | Coming soon |
+| DAG task workflow | A graph of agent steps that hive itself schedules and runs | `kind: TaskWorkflow`, saved through `/api/task-workflows`; runs under Settings → Workflows → **Task workflows** | Available, off by default (`workflow.tasks.enabled`) |
 
 ## Lifecycle workflow models
 
@@ -86,23 +86,27 @@ Ingest also accepts a written process document (`POST /api/workflows/ingest/spec
 **From a written spec** panel on the Ingest view), which becomes a draft model with every
 element inferred. See [Workflow models](../design/workflow-models.md) for that path.
 
-## DAG task workflows (coming soon)
+## DAG task workflows
 
-Executable DAG task workflows, where hive itself schedules and runs a graph of steps, are being
-built and are not available in a released hive yet. This page will link to their guide once the
-feature lands.
+A task workflow (`kind: TaskWorkflow`) is a graph of agent steps that hive runs itself: each
+step is a prompt to an agent or to any free member of an agent pool, `depends_on` orders the
+steps, and hive retries failed attempts, times them out and starts a step only once everything
+it depends on has succeeded. The agent reports each step with `hive-step-done`. Runs start from
+the dashboard, the API, a cron schedule, or an external scheduler holding a run-trigger token.
+The feature is off by default (`workflow.tasks.enabled`).
 
-Until then, hive starts agent work in two ways that exist today: a lifecycle model's agent
-dispatch (above), and [CEL triggers](../cel-triggers.md), which kick an agent when an event
-such as an issue being labeled matches a rule.
+See the [task workflows guide](../task-workflows.md) for a worked regression pipeline, and the
+[design](../design/task-workflows.md) for the full model. Turning an imported GitHub Actions or
+Tekton pipeline into a disabled task workflow draft is described in
+[Import as a task workflow draft](import-github-actions.md#import-as-a-task-workflow-draft).
 
 ## Comparison
 
 | | Lifecycle workflow model | Imported CI pipeline | DAG task workflow |
 |---|---|---|---|
 | Describes | Issue and PR states, transitions, roles, gates | Jobs or tasks and their dependencies | Steps and their dependencies |
-| Source | Built-in `hive-default`, the editor, the marketplace, or ingest | GitHub Actions files, Tekton files, a Tekton cluster | Not yet available |
-| Hive executes it | Yes: hive derives each item's state and dispatches agents per state (with derivation on) | No: hive reads and renders it; GitHub Actions or Tekton runs it | Planned |
-| Shown in the dashboard | Activity Monitor columns, Settings → Workflows | Inside the model: diagram, citations, raw JSON | Not yet available |
-| Human gates | Yes, required on every agent path | No (runs are outside hive) | Not yet available |
-| Bound per repository | Yes, Settings → Repos | Only as part of a model | Not yet available |
+| Source | Built-in `hive-default`, the editor, the marketplace, or ingest | GitHub Actions files, Tekton files, a Tekton cluster | A YAML or JSON spec saved by an owner; or a draft imported from GitHub Actions or Tekton |
+| Hive executes it | Yes: hive derives each item's state and dispatches agents per state (with derivation on) | No: hive reads and renders it; GitHub Actions or Tekton runs it | Yes: hive kicks each step's agent, retries, times out and gates downstream steps |
+| Shown in the dashboard | Activity Monitor columns, Settings → Workflows | Inside the model: diagram, citations, raw JSON | Settings → Workflows → Task workflows: editor, runs, step DAG, attempts |
+| Human gates | Yes, required on every agent path | No (runs are outside hive) | Optional per step (`approval: required`) |
+| Bound per repository | Yes, Settings → Repos | Only as part of a model | No: started manually, on a cron schedule or by a run-trigger token |
