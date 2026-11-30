@@ -49,6 +49,11 @@ type ProtectionFacts struct {
 	LatestHumanReviewBy          string         `json:"latest_human_review_by,omitempty"`
 	LatestHumanReviewSubmittedAt time.Time      `json:"latest_human_review_submitted_at,omitempty"`
 	LatestHumanReviewAddressed   bool           `json:"latest_human_review_addressed,omitempty"`
+	// LatestHumanReviewCommit is the head SHA that latest trusted human
+	// review was submitted against, or "" when GitHub did not report it.
+	// The dashboard compares it with the PR head to tell a held PR approved
+	// at its current head from one approved before a later push.
+	LatestHumanReviewCommit string `json:"latest_human_review_commit,omitempty"`
 	// ApprovalsGiven counts distinct reviewers whose latest opinionated
 	// review is an approval.
 	ApprovalsGiven int `json:"approvals_given,omitempty"`

@@ -122,6 +122,8 @@
       // The printed YAML key is authoritative; a control's data-section/data-key
       // pair is a config-dialog section name that may omit the top-level
       // prefix (replan.enabled vs governor.replan.enabled).
+      const marker = row.querySelector('.settings-yaml-hint[data-yaml-key]');
+      if (marker) return marker.getAttribute('data-yaml-key');
       const hint = row.querySelector('.settings-yaml-hint code');
       if (hint) return settingsSearchText(hint);
       return settingsSearchKeyFromField(row);
@@ -134,6 +136,10 @@
         const key = settingsRowKey(row);
         if (key) row.setAttribute('data-setting-key', key);
       });
+    }
+
+    function settingsHintRow(hint) {
+      return hint.closest(SETTINGS_ROW_SELECTOR) || hint.parentElement;
     }
 
     // Which of `keys` a search hit for `key` should land on: the exact key;
@@ -158,6 +164,13 @@
     // innermost match so the flash lands on the control, not its container.
     function settingsRowsForKey(root, key) {
       if (!root || !key) return [];
+      // A row can contain more than one hint. Match the marker itself before
+      // consulting the single legacy data-setting-key annotation on the row.
+      const marked = Array.from(root.querySelectorAll('.settings-yaml-hint[data-yaml-key]'))
+        .filter(hint => hint.getAttribute('data-yaml-key') === key)
+        .map(settingsHintRow)
+        .filter(row => row && root.contains(row));
+      if (marked.length) return marked;
       const rows = Array.from(root.querySelectorAll(SETTINGS_ROW_SELECTOR)).filter(r => r.getAttribute('data-setting-key'));
       const want = settingsMatchKeys(rows.map(r => r.getAttribute('data-setting-key')), key);
       const picked = rows.filter(r => want.indexOf(r.getAttribute('data-setting-key')) >= 0);
@@ -206,6 +219,18 @@
         const wrap = document.createElement('div');
         wrap.innerHTML = html;
         settingsAnnotateRows(wrap);
+        // Index every YAML hint, not just the first key on each enclosing row.
+        // These entries precede broad row and legacy group entries so the
+        // exact field supplies the label and destination for its key.
+        wrap.querySelectorAll('.settings-yaml-hint[data-yaml-key]').forEach(hint => {
+          const key = hint.getAttribute('data-yaml-key');
+          const field = settingsHintRow(hint);
+          if (!key || !field || !wrap.contains(field)) return;
+          if (!keyTabs[key]) keyTabs[key] = [];
+          if (keyTabs[key].indexOf(tab) < 0) keyTabs[key].push(tab);
+          out.push({ tab, section: settingsSearchSectionName(field, tab),
+            label: settingsSearchLabel(field) || key, key, text: settingsSearchText(field), yamlHint: true });
+        });
         const fields = wrap.querySelectorAll(SETTINGS_ROW_SELECTOR);
         fields.forEach(field => {
           const key = settingsRowKey(field);
@@ -222,21 +247,19 @@
       });
       _configState.tab = previousTab;
       _settingsSearch.keyTabs = keyTabs;
-      // Static entries are hints that describe a group of controls; their tab
-      // is re-derived from where the key actually rendered.
+      // Merge curated search terms into rendered entries without replacing
+      // their exact-field labels or destinations.
       const statics = SETTINGS_SEARCH_STATIC_HITS.map(item => {
         const tabs = settingsSearchTabsForKeyIn(keyTabs, item.key);
         const tab = !tabs.length || tabs.indexOf(item.tab) >= 0 ? item.tab : tabs[0];
         return Object.assign({}, item, { tab });
       });
-      // One entry per tab+key: a static hint and the rendered row it points
-      // at (or a wrapper and the field inside it) merge, keeping both texts
-      // searchable, so the result list shows each control once.
       const seen = {};
-      _settingsSearch.index = statics.concat(out).filter(item => {
+      _settingsSearch.index = out.concat(statics).filter(item => {
         const id = (item.key ? [item.tab, item.key] : [item.tab, item.section, item.label]).join('\n').toLowerCase();
         if (seen[id]) {
-          if (seen[id].text.indexOf(item.text) < 0) seen[id].text += ' ' + item.text;
+          const terms = [item.label, item.text].filter(Boolean).join(' ');
+          if (terms && seen[id].text.indexOf(terms) < 0) seen[id].text += ' ' + terms;
           return false;
         }
         seen[id] = item;
@@ -277,6 +300,11 @@
       if (!body) return;
       const q = (query || '').trim();
       const matches = q ? settingsSearchBuildIndex().filter(item => settingsSearchMatches(item, q)) : [];
+      // A complete key names one setting. Prefer the actual YAML hint over an
+      // inferred row key if the same key appears on multiple tabs.
+      const exactMatches = matches.filter(item => item.key && item.key.toLowerCase() === q.toLowerCase());
+      const exact = exactMatches.find(item => item.yamlHint) || exactMatches[0];
+      if (exact) matches.splice(0, matches.length, exact);
       if (c.count) c.count.textContent = q ? (matches.length + ' setting' + (matches.length === 1 ? '' : 's') + ' match') : 'Search settings';
       if (c.clear) c.clear.hidden = !q;
       if (!q) return;
@@ -330,6 +358,9 @@
       _settingsSearch.active = false;
       _settingsSearch.query = '';
       switchConfigTab(target);
+      if (key && (!location.hash || location.hash.startsWith('#config/') || location.hash.startsWith('#settings/')) && typeof history !== 'undefined' && typeof history.replaceState === 'function') {
+        history.replaceState(history.state, '', '#settings/' + encodeURIComponent(key));
+      }
       // The tab body renders synchronously but layout has not run yet, so wait
       // a frame before scrolling; panels that fill in after their own fetch
       // (Health, Knowledge connectors) get a few short retries.
@@ -342,6 +373,15 @@
         if (--attempts > 0) setTimeout(reveal, SETTINGS_REVEAL_RETRY_MS);
       };
       if (typeof requestAnimationFrame === 'function') requestAnimationFrame(reveal); else reveal();
+    }
+
+    // Open an exact indexed key from a #settings link after config loads.
+    function settingsSearchOpenKey(key) {
+      const matches = settingsSearchBuildIndex().filter(hit => hit.key === key);
+      const item = matches.find(hit => hit.yamlHint) || matches[0];
+      if (!item) return false;
+      settingsSearchOpenHit(item.tab, item.key, item.label);
+      return true;
     }
 
     const SETTINGS_REVEAL_ATTEMPTS = 12;

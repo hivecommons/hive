@@ -32,7 +32,9 @@ func (m *Manager) mintAgentTokenUnlocked(ctx context.Context, agent *AgentProces
 		return
 	}
 	tier := m.agentTokenTier(agent)
-	if err := m.appAuth.WriteAgentToken(ctx, agent.Name, tier, agent.UID); err != nil && errors.Is(err, crux.ErrGitHubAppNotInstalled) {
+	err := m.appAuth.WriteAgentToken(ctx, agent.Name, tier, agent.UID)
+	m.noteAgentTokenCondition(agent.Name, err != nil)
+	if err != nil && errors.Is(err, crux.ErrGitHubAppNotInstalled) {
 		// Static misconfiguration: every tick would fail identically, so log
 		// once per agent until a mint succeeds instead of every supervisor tick.
 		if _, seen := m.appNotInstalledWarned.LoadOrStore(agent.Name, struct{}{}); !seen {

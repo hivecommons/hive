@@ -7,7 +7,9 @@ CLI is a fake script that answers --version and the unauthenticated probe.
     python3 .github/scripts/test-claude-model-freshness.py
 """
 
+import contextlib
 import importlib.util
+import io
 import os
 import re
 import shutil
@@ -16,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(HERE, "check-static-model-freshness.py")
@@ -211,6 +214,27 @@ class Report(unittest.TestCase):
         self.assertEqual(not_found, ["claude-opus-9"])
         self.assertIn(("anthropic", "claude-fable-5-2"), newer)
         self.assertIn(("anthropic", "claude-fable-5-1"), newer)
+
+    def test_report_skips_claude_alias_but_flags_unknown_ids(self):
+        cli_src = """var claudeStaticModels = []string{
+    "fable",
+    "claude-unknown-1",
+}
+"""
+        catalog = {"data": [{"id": "anthropic/claude-fable-5"}]}
+        output = io.StringIO()
+
+        def open_source(path, *args, **kwargs):
+            return io.StringIO(cli_src if path == freshness.CLI_MODELS_GO else "")
+
+        with mock.patch("builtins.open", side_effect=open_source), \
+             mock.patch.object(freshness, "fetch_json", return_value=catalog), \
+             mock.patch.object(freshness, "GO_LISTS", {"claudeStaticModels": "anthropic"}), \
+             contextlib.redirect_stdout(output):
+            freshness.main()
+
+        self.assertNotIn("- `fable`", output.getvalue())
+        self.assertIn("- `claude-unknown-1`", output.getvalue())
 
 
 if __name__ == "__main__":

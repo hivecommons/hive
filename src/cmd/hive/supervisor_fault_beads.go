@@ -16,9 +16,24 @@ import (
 // "scanner-3 Ready=False" would land on one bead.
 const supervisorFaultRefPrefix = "supervisor-fault:"
 
+// supervisorFaultClearedReason is the close_reason of a fault bead the eval
+// cycle closes because its fault cleared.
+const supervisorFaultClearedReason = "auto-closed: supervisor fault cleared"
+
 // supervisorFaultRef is the stable identity of one fault bead.
 func supervisorFaultRef(f agentStatusFault) string {
 	return supervisorFaultRefPrefix + f.Agent + ":" + f.Condition
+}
+
+// supervisorFaultSet compares the same fault identities as bead reconciliation,
+// not the changing reason or diagnostic text attached to a fault.
+func supervisorFaultSet(procs map[string]*crux.Process) map[string]struct{} {
+	faults := buildAgentStatus(procs).Faults
+	set := make(map[string]struct{}, len(faults))
+	for _, fault := range faults {
+		set[supervisorFaultRef(fault)] = struct{}{}
+	}
+	return set
 }
 
 // supervisorFaultTitle is the stable title of one fault bead,
@@ -98,6 +113,9 @@ func syncSupervisorFaultBeads(procs map[string]*crux.Process, stores map[string]
 			}
 			continue
 		}
+		if err := store.MarkHiveFiled(b.ID); err != nil && logger != nil {
+			logger.Warn("supervisor fault bead: provenance stamp failed", "bead", b.ID, "fault", ref, "error", err)
+		}
 		if err := store.SetLastSeenAt(b.ID, now); err != nil && logger != nil {
 			logger.Warn("supervisor fault bead: refresh failed", "bead", b.ID, "fault", ref, "error", err)
 		}
@@ -110,7 +128,7 @@ func syncSupervisorFaultBeads(procs map[string]*crux.Process, stores map[string]
 		if current[ref] {
 			continue
 		}
-		if err := store.Close(id); err != nil {
+		if err := store.CloseHiveFiled(id, supervisorFaultClearedReason); err != nil {
 			if logger != nil {
 				logger.Warn("supervisor fault bead: close failed", "bead", id, "fault", ref, "error", err)
 			}

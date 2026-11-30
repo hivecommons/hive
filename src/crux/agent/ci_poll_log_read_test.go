@@ -21,6 +21,8 @@ func TestCIPollCommandsLogReads(t *testing.T) {
 		{"gh run view 123 --log-failed=false", 1},
 		{"gh pr checks 123", 1},
 		{"gh run view 123; gh run view 456 --log", 1},
+		{"gh pr checks 1; hive-gh pr checks 2", 1},
+		{"gh run view 123 --log; gh pr checks 5", 1},
 	} {
 		t.Run(tt.command, func(t *testing.T) {
 			if got := countCIPollCommands(tt.command); got != tt.want {

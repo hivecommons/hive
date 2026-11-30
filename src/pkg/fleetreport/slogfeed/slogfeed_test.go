@@ -232,6 +232,36 @@ func TestUnauthorizedLoginRejectedStaysInLogsWithoutFleetReport(t *testing.T) {
 	}
 }
 
+// A hive with no per-agent UID attribution (no uid-map.json, or one shared
+// UID) blocks every agent write the same way until the operator changes the
+// deployment; that is not a fleet defect (hivecommons/hive#20496). A
+// per-request attribution miss stays reportable.
+func TestUnidentifiedWriterDeploymentShapeStaysInLogsWithoutFleetReport(t *testing.T) {
+	logger, seen, out := newFeed(t)
+	const msg = unidentifiedWriterMessagePrefix + ": defaulting to ADVISORY and blocking a write"
+	for range 6 {
+		logger.Warn(msg, "method", "POST", "path", "/repos/o/r/commits/b7009e81", "reason", "no_uid_map", "peer_uid", -1)
+		logger.Warn(msg, "method", "POST", "path", "/repos/o/r/issues", "reason", "shared_uid_mode", "peer_uid", -1)
+	}
+	if len(*seen) != 0 {
+		t.Fatalf("deployment-shape unidentified writes produced observations: %+v", *seen)
+	}
+	if n := strings.Count(out.String(), "agent could not be identified"); n != 12 {
+		t.Fatalf("local logs lost the warnings: got %d, want 12: %s", n, out.String())
+	}
+	for _, reason := range []string{"no_peer_port", "port_not_in_socket_table", "uid_not_in_map"} {
+		logger.Warn(msg, "method", "POST", "path", "/repos/o/r/issues", "reason", reason, "peer_uid", 1001)
+	}
+	if len(*seen) != 3 {
+		t.Fatalf("per-request attribution misses must remain reportable: %+v", *seen)
+	}
+	for _, o := range *seen {
+		if o.class != fleetreport.ClassProxyWriterUnidentified {
+			t.Fatalf("class = %q, want %q", o.class, fleetreport.ClassProxyWriterUnidentified)
+		}
+	}
+}
+
 func TestCanceledStageDigestStaysLocal(t *testing.T) {
 	logger, seen, out := newFeed(t)
 	const msg = "stage labels: check digest failed"
@@ -1496,6 +1526,27 @@ func TestAppTokenRefreshTimeoutStaysInLog(t *testing.T) {
 	logger.Warn(msg, "installation_id", 148549259, "error", "creating installation token: POST https://api.github.com/app/installations/148549259/access_tokens: 401 A JSON web token could not be decoded []")
 	if len(*seen) != 1 {
 		t.Fatalf("non-timeout refresh failure must stay reportable, observed %+v", *seen)
+	}
+}
+
+// #20552: a trajectory review whose LLM endpoint times out fails open and is
+// retried on the next pass; it is not a hive defect.
+func TestTrajectoryReviewTimeoutStaysInLog(t *testing.T) {
+	const msg = "trajectory review error"
+	logger, seen, out := newFeed(t)
+	for range 10 {
+		logger.Warn(msg, "agent", "ci-maintainer",
+			"err", `review request failed: Post "https://llm.example/v1/chat/completions": context deadline exceeded`)
+	}
+	if len(*seen) != 0 {
+		t.Fatalf("trajectory review timeout was observed for fleet reporting: %+v", *seen)
+	}
+	if n := strings.Count(out.String(), "\n"); n != 10 {
+		t.Fatalf("wrapped handler saw %d records, want 10", n)
+	}
+	logger.Warn(msg, "agent", "ci-maintainer", "err", "review request failed: status 401: invalid api key")
+	if len(*seen) != 1 {
+		t.Fatalf("non-timeout trajectory review failure must stay reportable, observed %+v", *seen)
 	}
 }
 

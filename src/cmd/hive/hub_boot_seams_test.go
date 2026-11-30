@@ -123,7 +123,7 @@ func TestWireHubReachGatesPRSourceOnToken(t *testing.T) {
 		wantDisable bool
 	}{
 		{"token present wires the github source", "ghp_testtoken", true, false},
-		{"no token leaves the endpoint at 503", "", false, true},
+		{"no token leaves the endpoint disabled", "", false, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
