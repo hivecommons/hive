@@ -1,0 +1,1 @@
+- Settings → Workflows Ingest now shows the real pipeline count and lists the ingested pipelines; it read only a list while the ingest API returns a count, so it always said "0 pipelines" (#20664).
