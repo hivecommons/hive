@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-30 (v6.71.2)
+
+### Changed
+
+- v6 carries v5's changes up to v5.373.6 (stage 3 of the v5 to v6 top-up, [#20689](https://github.com/hivecommons/hive/pull/20689)): per-repo open-PRs mode, the stale-hold signal and `hold/until-green` release, the decision gate on credential paths, Forgejo integration tokens, file-based forge token sources, dashboard overlay carry, and hardened agent config writes.
+
+### Fixed
+
+- Another bot's pull request that the hive's review returned for changes only because a check the base requires was red when the review ran (a build that died on a network error before any build step, say) no longer waits forever after a person re-runs that check and it passes. The hive never pushes to such a branch and a verdict settles its head until the head moves, so nothing reviewed the head again and the PR sat at `stage/070-fixing` as the `bot_pr_review_changes` your-turn row ("close it, or wait for the bot's next version"). The review planner now asks that head once more when every required check it saw red at the verdict has passed and no required check is red or running. It reads this from check-run conclusions and completion times against when the verdict's reports reached the relay (their `received_at`, not the `recorded_at` every collect restamps), never from the review's words, so a check already green when the review ran, or one the base does not require, asks nothing, and a head whose security review asked for changes is never re-asked this way. The ask is recorded per head in the review dispatch state (`check_recovered_revisits`), so it happens at most once per head, across restarts too, is spent only when a review kick is actually planned, and ends only when every perspective the head is owed has answered the re-review's own dispatch or been kicked by it with nothing left pending (asked one at a time when `combined_perspectives` is off, none ever kicked twice). An approve then follows the PR's normal lane; a second `changes_requested` keeps the `bot_pr_review_changes` row. Persons' PRs, contributors' PRs and the hive's own PRs are unchanged.
+- A trusted maintainer's `/hive decision approve` on a pull request parked at `stage/085-needs-decision` is now recorded even when a newer comment only says "approved" in prose. The un-park sweep took any newer comment whose first line read as assent (`approved`, `lgtm`, `go ahead`, ...) from someone with write access as the newest candidate, and on a pull request, where prose earns no hint, that hid the older command: the approval was never recorded, no reply was posted, and the PR stayed at 085 on its `requires_human` verdict. Seen on a contributor PR whose maintainer approved a security finding and, one second later, posted a sentinel note saying they had approved it in the decision above. Prose assent now counts only on the issue sweep, as the decision hint already did. A `/hive decision` on a pull request read for its 085 or 070 label now also applies only to a head pushed before the comment was posted: one posted before the current head was pushed is not recorded for it and gets one reply asking for it again, so a decision on an older head never approves a head nobody looked at. While the head's push time cannot be read, nothing is recorded or posted until a later pass reads it.
+
 ## 2026-11-30 (v6.71.1)
 
 ### Fixed

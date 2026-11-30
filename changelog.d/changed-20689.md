@@ -1,1 +1,0 @@
-- v6 carries v5's changes up to v5.373.6 (stage 3 of the v5 to v6 top-up, [#20689](https://github.com/hivecommons/hive/pull/20689)): per-repo open-PRs mode, the stale-hold signal and `hold/until-green` release, the decision gate on credential paths, Forgejo integration tokens, file-based forge token sources, dashboard overlay carry, and hardened agent config writes.
