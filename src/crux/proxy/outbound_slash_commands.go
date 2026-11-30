@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"regexp"
 	"strings"
@@ -38,10 +39,64 @@ import (
 // or oversized body there is refused rather than forwarded unread. Linear runs
 // no command bots and is left alone.
 
-// errSlashCommandUncheckable is returned for a write the escape must read but
-// cannot: a content-encoded or oversized body on an issue, PR or GraphQL path.
-// The caller drops the exchange.
+// errSlashCommandUncheckable is matched (errors.Is) by every
+// slashCommandUncheckableError: a write the escape must read but cannot, on an
+// issue, PR or GraphQL path. The caller answers it with the error's status and
+// closes the connection, never forwarding the body.
 var errSlashCommandUncheckable = errors.New("agent write body cannot be checked for bot slash commands")
+
+// slashCommandUncheckableError says why a write was refused and which HTTP
+// status the agent gets for it.
+type slashCommandUncheckableError struct {
+	status int
+	reason string
+}
+
+func (e *slashCommandUncheckableError) Error() string {
+	return errSlashCommandUncheckable.Error() + ": " + e.reason
+}
+
+func (e *slashCommandUncheckableError) Is(target error) bool {
+	return target == errSlashCommandUncheckable
+}
+
+// The refusals of an uncheckable issue, PR or GraphQL write.
+var (
+	errSlashCommandEncoded = &slashCommandUncheckableError{http.StatusUnsupportedMediaType,
+		"a content-encoded body is not accepted on issue, PR or GraphQL writes; send it uncompressed"}
+	errSlashCommandTooLarge = &slashCommandUncheckableError{http.StatusRequestEntityTooLarge,
+		"the body is larger than the proxy reads on issue, PR or GraphQL writes"}
+	errSlashCommandNotJSON = &slashCommandUncheckableError{http.StatusBadRequest,
+		"the body is not a single JSON document; send plain JSON"}
+)
+
+// slashCommandRefusalResponse is what the agent gets for an uncheckable
+// write. The connection is closed after it, as the body was not read whole.
+func slashCommandRefusalResponse(err error) *http.Response {
+	status, reason := http.StatusBadRequest, err.Error()
+	var e *slashCommandUncheckableError
+	if errors.As(err, &e) {
+		status, reason = e.status, e.Error()
+	}
+	resp := &http.Response{
+		StatusCode: status,
+		Proto:      "HTTP/1.1",
+		ProtoMajor: 1,
+		ProtoMinor: 1,
+		Header:     make(http.Header),
+		Body:       io.NopCloser(strings.NewReader("hive proxy: " + reason + "\n")),
+		Close:      true,
+	}
+	resp.Header.Set("Content-Type", "text/plain")
+	resp.Header.Set("X-Hive-Proxy-Blocked", "true")
+	return resp
+}
+
+// mayHoldSlashCommandJSON reports whether a body could hold a slash in a JSON
+// string: raw, as `\/`, or as a \u escape.
+func mayHoldSlashCommandJSON(body []byte) bool {
+	return bytes.Contains(body, []byte("/")) || bytes.Contains(body, []byte(`\u`))
+}
 
 // slashCommandRESTKeys are the REST JSON fields a command bot reads: issue, PR,
 // review and comment bodies.

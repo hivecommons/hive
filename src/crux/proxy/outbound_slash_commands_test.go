@@ -214,7 +214,7 @@ func TestAgentWriteEscapesHiddenSlashCommands(t *testing.T) {
 		want                          string
 	}{
 		{name: "JSON unicode-escaped slash", path: "/repos/o/r/issues/1/comments",
-			body: `{"body":"/approve"}`, field: []string{"body"}, want: `\/approve`},
+			body: `{"body":"\u002fapprove"}`, field: []string{"body"}, want: `\/approve`},
 		{name: "JSON escaped slash", path: "/repos/o/r/issues/1/comments",
 			body: `{"body":"\/lgtm"}`, field: []string{"body"}, want: `\/lgtm`},
 		{name: "lone carriage return separator", path: "/repos/o/r/issues/1/comments",
@@ -238,7 +238,7 @@ func TestAgentWriteEscapesHiddenSlashCommands(t *testing.T) {
 			want: `mutation { addComment(input: {subjectId: "X", body: "see\n\\/approve\nPosted by @m"}) { clientMutationId } }`},
 		{name: "GraphQL inline unicode-escaped literal", path: "/graphql",
 			body: mustJSON(t, map[string]any{
-				"query": `mutation { addComment(input: {subjectId: "X", body: "/lgtm"}) { clientMutationId } }`,
+				"query": `mutation { addComment(input: {subjectId: "X", body: "\u002flgtm"}) { clientMutationId } }`,
 			}), field: []string{"query"},
 			want: `mutation { addComment(input: {subjectId: "X", body: "\\/lgtm"}) { clientMutationId } }`},
 		{name: "GraphQL inline block string", path: "/graphql",
@@ -317,6 +317,14 @@ func TestAgentWriteSlashCommandUncheckableBodyRefused(t *testing.T) {
 		t.Fatalf("oversized issue comment: err = %v, want errSlashCommandUncheckable", err)
 	}
 
+	// JSON that Go cannot read (GitHub might be more lenient) is refused.
+	for _, odd := range []string{`{"body":"/lgtm"} /*x*/`, "\ufeff{\"body\":\"/lgtm\"}", `{"body":"/lgtm"}{}`} {
+		req, _ = http.NewRequest(http.MethodPost, "https://api.github.com/repos/o/r/issues/1/comments", strings.NewReader(odd))
+		if err := p.sanitizeAgentWriteProse(req, "scanner", false); !errors.Is(err, errSlashCommandUncheckable) {
+			t.Fatalf("unreadable JSON %q: err = %v, want errSlashCommandUncheckable", odd, err)
+		}
+	}
+
 	// Elsewhere an encoded body is still forwarded as before.
 	req, _ = http.NewRequest(http.MethodPut, "https://api.github.com/repos/o/r/contents/a.md", strings.NewReader("\x1f\x8b gzip"))
 	req.Header.Set("Content-Encoding", "gzip")
@@ -332,9 +340,9 @@ func TestDecodeGraphQLString(t *testing.T) {
 	}{
 		{`"plain"`, "plain", true},
 		{`"a\nb\t\"c\"\\\/"`, "a\nb\t\"c\"\\/", true},
-		{`"/x"`, "/x", true},
+		{`"\u002fx"`, "/x", true},
 		{`"\u{1F600}"`, "\U0001F600", true},
-		{`"😀"`, "\U0001F600", true},
+		{`"\ud83d\ude00"`, "\U0001F600", true},
 		{`"\q"`, "", false},
 		{`"\u12"`, "", false},
 		{"\"a\nb\"", "", false},
@@ -397,5 +405,65 @@ func TestProxyHTTPEscapesAgentSlashCommands(t *testing.T) {
 				t.Errorf("forwarded body = %q, want %q", text, want+"\n\nreason")
 			}
 		})
+	}
+}
+
+// The agent is told why an uncheckable write was refused, with a status that
+// fits, and the connection is closed.
+func TestSlashCommandRefusalResponse(t *testing.T) {
+	cases := map[error]int{
+		errSlashCommandEncoded:  http.StatusUnsupportedMediaType,
+		errSlashCommandTooLarge: http.StatusRequestEntityTooLarge,
+		errSlashCommandNotJSON:  http.StatusBadRequest,
+	}
+	for err, want := range cases {
+		if !errors.Is(err, errSlashCommandUncheckable) {
+			t.Errorf("%v does not match errSlashCommandUncheckable", err)
+		}
+		resp := slashCommandRefusalResponse(err)
+		if resp.StatusCode != want || !resp.Close || resp.Header.Get("X-Hive-Proxy-Blocked") != "true" {
+			t.Errorf("%v: status %d close %v, want %d and close", err, resp.StatusCode, resp.Close, want)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		if !strings.Contains(string(b), err.Error()) {
+			t.Errorf("%v: body %q does not say why", err, b)
+		}
+	}
+}
+
+// Through the MITM relay a refused write never reaches GitHub and the agent
+// reads the refusal.
+func TestProxyHTTPRefusesUncheckableAgentWrite(t *testing.T) {
+	p := newTestProxy()
+	clientConn, proxyClient := net.Pipe()
+	upstreamConn, proxyUpstream := net.Pipe()
+	defer clientConn.Close()
+	defer upstreamConn.Close()
+
+	go p.proxyHTTP(proxyClient, proxyUpstream, "quality", agent.ModeIssuesPRsMerge, agent.AgentCapabilities{})
+
+	upstreamSaw := make(chan bool, 1)
+	go func() {
+		_, err := http.ReadRequest(bufio.NewReader(upstreamConn))
+		upstreamSaw <- err == nil
+	}()
+
+	body := "{\"body\":\"/lgtm\"} /*x*/"
+	go func() {
+		fmt.Fprintf(clientConn, "POST /repos/org/repo/issues/1/comments HTTP/1.1\r\nHost: api.github.com\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", len(body), body)
+	}()
+
+	resp, err := http.ReadResponse(bufio.NewReader(clientConn), nil)
+	if err != nil {
+		t.Fatalf("read response: %v", err)
+	}
+	// 400 from this refusal, or a 4xx from an earlier gate that read the
+	// same body first: either way the agent is told, and nothing is sent on.
+	if resp.StatusCode < http.StatusBadRequest || resp.StatusCode >= http.StatusInternalServerError {
+		t.Fatalf("status = %d, want a 4xx refusal", resp.StatusCode)
+	}
+	_ = upstreamConn.Close()
+	if <-upstreamSaw {
+		t.Fatal("refused write reached upstream")
 	}
 }

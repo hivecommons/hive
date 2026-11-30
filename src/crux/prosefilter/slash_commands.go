@@ -103,7 +103,7 @@ func isASCIILetter(b byte) bool {
 }
 
 // mayHoldSlashJSON reports whether a JSON document could hold a slash in a
-// string: raw, as `\/`, or as a \u escape (`/`).
+// string: raw, as `\/`, or as a \u escape (`\u002f`).
 func mayHoldSlashJSON(body []byte) bool {
 	return bytes.Contains(body, []byte("/")) || bytes.Contains(body, []byte(`\u`))
 }

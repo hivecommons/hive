@@ -89,6 +89,9 @@ var graphQLProseMutations = map[string]bool{
 	"updateDiscussion":                true,
 	"updateDiscussionComment":         true,
 	"createPullRequest":               true,
+	"revertPullRequest":               true,
+	"addProjectV2DraftIssue":          true,
+	"updateProjectV2DraftIssue":       true,
 	"updatePullRequest":               true,
 	"createIssue":                     true,
 	"updateIssue":                     true,
@@ -98,8 +101,8 @@ var graphQLProseMutations = map[string]bool{
 // command escape, to an allowed agent write just before it is forwarded. It
 // replaces req.Body (and the length) only when a text field changed. A
 // non-nil error means the body could not be read, or is one the command
-// escape must read and cannot (errSlashCommandUncheckable); the caller drops
-// the exchange, as the other body gates do.
+// escape must read and cannot (errSlashCommandUncheckable); the caller
+// refuses it or drops the exchange, as the other body gates do.
 func (p *GitHubProxy) sanitizeAgentWriteProse(req *http.Request, agentName string, isLinear bool) error {
 	if agentName == internalCallerName || req.Body == nil || req.Body == http.NoBody || !proseWriteRequest(req) {
 		return nil
@@ -115,7 +118,7 @@ func (p *GitHubProxy) sanitizeAgentWriteProse(req *http.Request, agentName strin
 		return nil
 	}
 	if strict && contentEncoded(req) {
-		return errSlashCommandUncheckable
+		return errSlashCommandEncoded
 	}
 	body, err := io.ReadAll(io.LimitReader(req.Body, outboundProseBodyLimit+1))
 	if err != nil {
@@ -125,11 +128,17 @@ func (p *GitHubProxy) sanitizeAgentWriteProse(req *http.Request, agentName strin
 	if int64(len(body)) > outboundProseBodyLimit {
 		req.Body = bodyReadCloser{Reader: io.MultiReader(bytes.NewReader(body), req.Body), Closer: req.Body}
 		if strict {
-			return errSlashCommandUncheckable
+			return errSlashCommandTooLarge
 		}
 		return nil
 	}
 	_ = req.Body.Close()
+	// A body GitHub might read more leniently than Go (a comment, a BOM,
+	// trailing bytes) cannot be checked, so it is not forwarded on a strict
+	// path.
+	if strict && mayHoldSlashCommandJSON(body) && !json.Valid(body) {
+		return errSlashCommandNotJSON
+	}
 	out := body
 	var st, attr, cmd prosefilter.Stats
 	if dashes {
