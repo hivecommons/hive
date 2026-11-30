@@ -269,6 +269,19 @@ func TestResolveParams(t *testing.T) {
 	if _, err := s.ResolveParams(map[string]string{"build": "x", "extra": "y"}); err == nil {
 		t.Fatal("unknown param must fail")
 	}
+	// Values come from run-trigger token holders and land in prompts:
+	// bounded, and no control or format characters beyond newline and tab.
+	if _, err := s.ResolveParams(map[string]string{"build": strings.Repeat("x", MaxParamValueLen+1)}); err == nil {
+		t.Fatal("oversized param value must fail")
+	}
+	for _, bad := range []string{"a\x00b", "a\x1bb", "a\x7fb", "a\u202eb", "\xff"} {
+		if _, err := s.ResolveParams(map[string]string{"build": bad}); err == nil {
+			t.Fatalf("param value %q must fail", bad)
+		}
+	}
+	if got, err := s.ResolveParams(map[string]string{"build": "line 1\n\tline 2 \u00e9"}); err != nil || got["build"] == "" {
+		t.Fatalf("newline, tab and non-ASCII text must pass: %v", err)
+	}
 }
 
 func TestBackoffBefore(t *testing.T) {

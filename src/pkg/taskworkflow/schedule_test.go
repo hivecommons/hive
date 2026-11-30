@@ -80,3 +80,21 @@ func TestScheduleDueBadSpec(t *testing.T) {
 		t.Fatal("bad tz reported ok")
 	}
 }
+
+// Reset (schedules turned back on) looks forward only: a fire time that
+// fell while schedules were off is not replayed.
+func TestSchedulerResetDoesNotReplay(t *testing.T) {
+	h := newHarness(t, scheduledYAML, "a1")
+	h.clock.t = time.Date(2026, 11, 30, 1, 0, 0, 0, time.UTC)
+	s := NewScheduler(h.eng)
+	s.Tick(h.clock.now())
+	h.clock.advance(3 * time.Hour) // 04:00, past the 02:00 fire
+	s.Reset()
+	if got := s.Tick(h.clock.now()); len(got) != 0 {
+		t.Fatalf("a missed fire was replayed after Reset: %v", got)
+	}
+	h.clock.advance(23 * time.Hour) // 03:00 next day, past the next fire
+	if got := s.Tick(h.clock.now()); len(got) != 1 {
+		t.Fatalf("the next fire after Reset did not start a run: %v", got)
+	}
+}

@@ -71,6 +71,11 @@ func TestTokenLimitsAndNames(t *testing.T) {
 	if _, _, err := ts.Create("w", "a\nb", "o", 0); !errors.Is(err, ErrTokenName) {
 		t.Fatalf("control char: %v", err)
 	}
+	for _, bad := range []string{"a\x7fb", "ci\u202emoc"} {
+		if _, _, err := ts.Create("w", bad, "o", 0); !errors.Is(err, ErrTokenName) {
+			t.Fatalf("name %q: %v", bad, err)
+		}
+	}
 	for i := 0; i < MaxTokensPerWorkflow; i++ {
 		if _, _, err := ts.Create("w", "t", "o", 0); err != nil {
 			t.Fatal(err)

@@ -87,7 +87,7 @@ func ValidRunID(id string) bool { return runIDRe.MatchString(id) }
 
 // SaveDefinition writes d, bumping its revision over the stored one.
 func (s *Store) SaveDefinition(d *Definition) error {
-	if !idRe.MatchString(d.Name) || ReservedName(d.Name) {
+	if !validName(d.Name) {
 		return fmt.Errorf("%w: bad name %q", ErrNotFound, d.Name)
 	}
 	s.mu.Lock()
@@ -108,7 +108,7 @@ func (s *Store) SaveDefinition(d *Definition) error {
 
 // Definition reads one definition.
 func (s *Store) Definition(name string) (*Definition, error) {
-	if !idRe.MatchString(name) {
+	if !validName(name) {
 		return nil, ErrNotFound
 	}
 	s.mu.Lock()
@@ -146,7 +146,7 @@ func (s *Store) Definitions() ([]*Definition, error) {
 	var out []*Definition
 	for _, e := range entries {
 		name, ok := strings.CutSuffix(e.Name(), ".json")
-		if !ok || e.IsDir() || !idRe.MatchString(name) {
+		if !ok || e.IsDir() || !validName(name) {
 			continue
 		}
 		if d, err := s.readDefinition(name); err == nil {
@@ -160,7 +160,7 @@ func (s *Store) Definitions() ([]*Definition, error) {
 // DeleteDefinition removes a definition. Its runs are kept until retention
 // prunes them.
 func (s *Store) DeleteDefinition(name string) error {
-	if !idRe.MatchString(name) {
+	if !validName(name) {
 		return ErrNotFound
 	}
 	s.mu.Lock()
@@ -174,7 +174,7 @@ func (s *Store) DeleteDefinition(name string) error {
 
 // SaveRun writes a run.
 func (s *Store) SaveRun(r *Run) error {
-	if !idRe.MatchString(r.Workflow) || !ValidRunID(r.ID) {
+	if !validName(r.Workflow) || !ValidRunID(r.ID) {
 		return ErrBadRunID
 	}
 	r.SchemaVersion = SchemaVersion
@@ -185,7 +185,7 @@ func (s *Store) SaveRun(r *Run) error {
 
 // Run reads one run.
 func (s *Store) Run(name, id string) (*Run, error) {
-	if !idRe.MatchString(name) || !ValidRunID(id) {
+	if !validName(name) || !ValidRunID(id) {
 		return nil, ErrRunUnknown
 	}
 	s.mu.Lock()
@@ -210,7 +210,7 @@ func (s *Store) readRun(path string) (*Run, error) {
 
 // Runs lists a workflow's runs, newest first.
 func (s *Store) Runs(name string) ([]*Run, error) {
-	if !idRe.MatchString(name) {
+	if !validName(name) {
 		return nil, ErrNotFound
 	}
 	s.mu.Lock()
@@ -254,7 +254,7 @@ func (s *Store) ActiveRuns() ([]*Run, error) {
 	}
 	var out []*Run
 	for _, e := range entries {
-		if !e.IsDir() || !idRe.MatchString(e.Name()) {
+		if !e.IsDir() || !validName(e.Name()) {
 			continue
 		}
 		runs, err := s.runsLocked(e.Name())
@@ -275,7 +275,7 @@ func (s *Store) ActiveRuns() ([]*Run, error) {
 // finished before now minus maxAge. Active runs are never pruned. It returns
 // how many runs it removed.
 func (s *Store) Prune(name string, keep int, maxAge time.Duration, now time.Time) (int, error) {
-	if !idRe.MatchString(name) {
+	if !validName(name) {
 		return 0, ErrNotFound
 	}
 	s.mu.Lock()
@@ -342,3 +342,7 @@ func writeJSONAtomic(path string, v any) error {
 	ok = true
 	return nil
 }
+
+// validName reports whether name can name a stored workflow: the id shape,
+// and not a word the API reserves for its own routes ("hooks", "validate").
+func validName(name string) bool { return idRe.MatchString(name) && !ReservedName(name) }

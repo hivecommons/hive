@@ -8,7 +8,7 @@ import (
 func TestWorkflowTasksDefaultsAreOff(t *testing.T) {
 	for _, env := range []string{EnvWorkflowTasksEnabled, EnvWorkflowTasksSchedulesEnabled, EnvWorkflowTasksTriggerTokensEnabled,
 		EnvWorkflowTasksMaxConcurrentSteps, EnvWorkflowTasksDefaultStepTimeout, EnvWorkflowTasksReportGrace,
-		EnvWorkflowTasksRetentionRuns, EnvWorkflowTasksRetentionDays} {
+		EnvWorkflowTasksRetentionRuns, EnvWorkflowTasksRetentionDays, EnvWorkflowTasksMaxActiveRuns} {
 		t.Setenv(env, "")
 	}
 	var c WorkflowTasksConfig
@@ -22,7 +22,8 @@ func TestWorkflowTasksDefaultsAreOff(t *testing.T) {
 		c.EffectiveDefaultStepTimeout() != DefaultWorkflowTasksStepTimeout ||
 		c.EffectiveReportGrace() != DefaultWorkflowTasksReportGrace ||
 		c.EffectiveRetentionRuns() != DefaultWorkflowTasksRetentionRuns ||
-		c.EffectiveRetentionDays() != DefaultWorkflowTasksRetentionDays {
+		c.EffectiveRetentionDays() != DefaultWorkflowTasksRetentionDays ||
+		c.EffectiveMaxActiveRuns() != DefaultWorkflowTasksMaxActiveRuns {
 		t.Fatal("defaults wrong")
 	}
 }
@@ -53,5 +54,19 @@ func TestWorkflowTasksConfigAndEnv(t *testing.T) {
 	}
 	if c.EffectiveMaxConcurrentSteps() != 2 || c.EffectiveReportGrace() != 45*time.Second {
 		t.Fatal("env numbers ignored")
+	}
+}
+
+func TestWorkflowTasksMaxActiveRuns(t *testing.T) {
+	t.Setenv(EnvWorkflowTasksMaxActiveRuns, "")
+	if got := (WorkflowTasksConfig{MaxActiveRuns: 3}).EffectiveMaxActiveRuns(); got != 3 {
+		t.Fatalf("configured cap = %d, want 3", got)
+	}
+	if got := (WorkflowTasksConfig{MaxActiveRuns: 100000}).EffectiveMaxActiveRuns(); got != MaxWorkflowTasksMaxActiveRuns {
+		t.Fatalf("cap above ceiling = %d, want %d", got, MaxWorkflowTasksMaxActiveRuns)
+	}
+	t.Setenv(EnvWorkflowTasksMaxActiveRuns, "2")
+	if got := (WorkflowTasksConfig{MaxActiveRuns: 3}).EffectiveMaxActiveRuns(); got != 2 {
+		t.Fatalf("env must win: %d", got)
 	}
 }

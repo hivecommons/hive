@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/hivecommons/hive/pkg/keystore"
 )
@@ -125,7 +126,7 @@ func (t *TokenStore) save(f *tokenFile) error {
 // stored. ttl <= 0 means no expiry.
 func (t *TokenStore) Create(workflow, name, by string, ttl time.Duration) (string, Token, error) {
 	name = strings.TrimSpace(name)
-	if name == "" || len(name) > MaxTokenNameLen || strings.ContainsFunc(name, func(r rune) bool { return r < ' ' }) {
+	if name == "" || len(name) > MaxTokenNameLen || strings.ContainsFunc(name, func(r rune) bool { return !unicode.IsPrint(r) }) {
 		return "", Token{}, ErrTokenName
 	}
 	if ttl > MaxTokenTTL {

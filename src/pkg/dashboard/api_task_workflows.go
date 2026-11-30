@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,9 +26,6 @@ import (
 // owner-only and audited. The hooks routes accept only a run-trigger token
 // and are the only routes that do. While the feature is off (no engine was
 // handed over), every route answers 404.
-
-// taskWorkflowHooksPrefix is the token-authenticated route prefix.
-const taskWorkflowHooksPrefix = "/api/task-workflows/hooks/"
 
 // Hook refusal rate limit, per client address.
 const (
@@ -239,8 +237,10 @@ func taskWorkflowStoreError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, taskworkflow.ErrNotFound), errors.Is(err, taskworkflow.ErrRunUnknown):
 		jsonError(w, err.Error(), http.StatusNotFound)
-	case errors.Is(err, taskworkflow.ErrRunEnded), errors.Is(err, taskworkflow.ErrNotAwaiting), errors.Is(err, taskworkflow.ErrNotEnabled):
+	case errors.Is(err, taskworkflow.ErrRunEnded), errors.Is(err, taskworkflow.ErrNotAwaiting), errors.Is(err, taskworkflow.ErrNotEnabled), errors.Is(err, taskworkflow.ErrRunActive):
 		jsonError(w, err.Error(), http.StatusConflict)
+	case errors.Is(err, taskworkflow.ErrTooManyRuns):
+		jsonError(w, err.Error(), http.StatusTooManyRequests)
 	case errors.Is(err, taskworkflow.ErrInvalid):
 		jsonError(w, err.Error(), http.StatusUnprocessableEntity)
 	default:
@@ -293,12 +293,21 @@ func (s *Server) handleTaskWorkflowDelete(w http.ResponseWriter, r *http.Request
 		jsonError(w, "cancel the workflow's active run before deleting it", http.StatusConflict)
 		return
 	}
-	if err := eng.Store().DeleteDefinition(name); err != nil {
+	if _, err := eng.Store().Definition(name); err != nil {
 		taskWorkflowStoreError(w, err)
 		return
 	}
+	// Revoke first: a token that outlived its workflow would start runs of
+	// a later workflow saved under the same name.
 	if tw, _ := s.taskWorkflows(); tw.Tokens != nil {
-		_ = tw.Tokens.RevokeWorkflow(name, requestUser(r))
+		if err := tw.Tokens.RevokeWorkflow(name, requestUser(r)); err != nil {
+			jsonError(w, "could not revoke the workflow's run-trigger tokens; nothing was deleted: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+	}
+	if err := eng.Store().DeleteDefinition(name); err != nil {
+		taskWorkflowStoreError(w, err)
+		return
 	}
 	s.auditFromRequest(r, "task_workflow_deleted", auditDetail("workflow", name), "")
 	jsonResponse(w, map[string]any{"ok": true})
@@ -510,30 +519,58 @@ func (s *Server) hookToken(w http.ResponseWriter, r *http.Request) (*taskworkflo
 	tw, _ := s.taskWorkflows()
 	name := r.PathValue("name")
 	client := clientAddress(r)
-	// Only refusals spend the client's budget; once it is spent, the
-	// client is refused without a token check until it refills.
+	// A valid token is always accepted: only refusals spend the client's
+	// budget, and a client whose budget is spent is refused without a
+	// token check until it refills. Behind a shared ingress address, bogus
+	// requests therefore cannot lock out a scheduler holding a real token.
 	limiter := s.taskHookLimiter(client)
-	if limiter.Tokens() < 1 {
-		jsonError(w, "too many refused run-trigger requests", http.StatusTooManyRequests)
-		return nil, taskworkflow.Token{}, false
-	}
 	refuse := func(reason string, code int) {
 		limiter.Allow()
 		s.audit.Log("token:"+client, "task_workflow_token_refused", auditDetail("workflow", name, "reason", reason), "")
 		jsonError(w, "run-trigger token refused", code)
 	}
 	secret, found := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if !found || strings.TrimSpace(secret) == "" {
-		refuse("missing bearer token", http.StatusUnauthorized)
-		return nil, taskworkflow.Token{}, false
-	}
-	tok, err := tw.Tokens.Verify(name, strings.TrimSpace(secret))
-	if err != nil {
+	secret = strings.TrimSpace(secret)
+	if found && secret != "" {
+		tok, err := tw.Tokens.Verify(name, secret)
+		if err == nil {
+			return tw.Engine, tok, true
+		}
+		if !taskTokenRefusal(err) {
+			// The token store could not be read: not the caller's fault,
+			// so it does not spend their refusal budget.
+			jsonError(w, "run-trigger tokens are unavailable", http.StatusInternalServerError)
+			return nil, taskworkflow.Token{}, false
+		}
+		if limiter.Tokens() < 1 {
+			jsonError(w, "too many refused run-trigger requests", http.StatusTooManyRequests)
+			return nil, taskworkflow.Token{}, false
+		}
 		refuse(err.Error(), http.StatusUnauthorized)
 		return nil, taskworkflow.Token{}, false
 	}
-	return tw.Engine, tok, true
+	if limiter.Tokens() < 1 {
+		jsonError(w, "too many refused run-trigger requests", http.StatusTooManyRequests)
+		return nil, taskworkflow.Token{}, false
+	}
+	refuse("missing bearer token", http.StatusUnauthorized)
+	return nil, taskworkflow.Token{}, false
 }
+
+// taskTokenRefusal reports whether err is the caller presenting a bad token
+// (as opposed to the token store failing).
+func taskTokenRefusal(err error) bool {
+	return errors.Is(err, taskworkflow.ErrTokenUnknown) || errors.Is(err, taskworkflow.ErrTokenRevoked) ||
+		errors.Is(err, taskworkflow.ErrTokenExpired) || errors.Is(err, taskworkflow.ErrTokenWrongWorkflow)
+}
+
+// taskWorkflowHookPathRe is the exact shape of the two hook routes. Only
+// these are public; any other path under the hooks prefix stays behind the
+// dashboard's own authentication.
+var taskWorkflowHookPathRe = regexp.MustCompile(`^/api/task-workflows/hooks/[a-z0-9][a-z0-9-]{0,62}/runs(/[A-Za-z0-9-]{1,64})?$`)
+
+// isTaskWorkflowHookPath reports whether path is one of the hook routes.
+func isTaskWorkflowHookPath(path string) bool { return taskWorkflowHookPathRe.MatchString(path) }
 
 // taskHookLimiter is the client's refusal limiter.
 func (s *Server) taskHookLimiter(client string) *rate.Limiter {
