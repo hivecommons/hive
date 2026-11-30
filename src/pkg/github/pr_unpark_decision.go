@@ -832,7 +832,7 @@ func (c *Client) prDecisionBranchMoved(ctx context.Context, opts IssueUnparkSwee
 // recorded-decision wording or head marker, so reconcileAnsweredPRDecision
 // never re-records it.
 func renderPRDecisionBeforeForcePushReply(liveHead string) string {
-	return fmt.Sprintf("Nothing was recorded: this PR's branch was force-pushed after this decision was posted (or too close to it to tell), so the current %s may not be the head you decided on. If it still stands for %s, post it again and it is recorded for that head.",
+	return fmt.Sprintf("Nothing was recorded: this PR's branch was force-pushed after the hive first saw this head, and this decision is not clearly newer than the head's return, so the current %s may not be the head you decided on. If it still stands for %s, post it again and it is recorded for that head.",
 		prHeadRef(liveHead), prHeadRef(liveHead))
 }
 

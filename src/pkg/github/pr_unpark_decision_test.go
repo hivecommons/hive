@@ -1268,7 +1268,7 @@ func TestSweepIssueUnparkCommandsPRDecisionBranchMovedAfterTheCommand(t *testing
 			t.Fatalf("the reply reads as a recorded decision, which the restart path would re-record:\n%s", got[0])
 		}
 	}
-	const forcePushedReply = "force-pushed after this decision was posted"
+	const forcePushedReply = "may not be the head you decided on"
 
 	t.Run("force-pushed back to a head seen before the command", func(t *testing.T) {
 		rec, store, results := sweep(t, fixture{timeline: []unparkWireTimelineEvent{forcePushed(posted.Add(30*time.Minute), liveDecisionHead)}}, 2)
