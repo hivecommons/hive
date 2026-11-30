@@ -121,7 +121,7 @@ func (s *Server) clankerStatsEntries(profiles []ContributorProfile, now time.Tim
 		if st == nil {
 			continue
 		}
-		out[strings.ToLower(p.GitHubUsername)] = ClankerStatsEntry{Stats: *st, PRs: ledger.Rows(p.GitHubUsername, clankerPRRowsMax)}
+		out[strings.ToLower(p.GitHubUsername)] = ClankerStatsEntry{ClankerStats: *st, PRs: ledger.Rows(p.GitHubUsername, clankerPRRowsMax)}
 	}
 	return out
 }
