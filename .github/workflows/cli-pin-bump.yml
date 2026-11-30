@@ -210,7 +210,7 @@ jobs:
           # The hub image carries every pinned CLI (the contributor image
           # mirrors the same pins, which the PR's docker workflow builds for
           # both architectures). One amd64 build here is the pre-PR gate.
-          docker build --build-arg BASE_REGISTRY="$BASE_REGISTRY" -f src/Dockerfile -t hive-pin-smoke:"$CLI" .
+          python3 .github/scripts/docker_base_registry_retry.py run -- docker build --build-arg BASE_REGISTRY="$BASE_REGISTRY" -f src/Dockerfile -t hive-pin-smoke:"$CLI" .
           case "$CLI" in
             gh)  bin=/opt/hive/bin/gh-real ;;   # off-PATH by design (Layer 2b)
             *)   bin="$CLI" ;;

@@ -404,6 +404,9 @@ type Client struct {
 	// agent (agent_action_hook.go).
 	agentActionHook        atomic.Pointer[AgentActionHook]
 	prTerminalObservedHook atomic.Pointer[PRTerminalObservedHook]
+	// branchUpdatedHook observes every successful update-branch the hive
+	// performs (clanker rework stats, hivecommons/hive#20604).
+	branchUpdatedHook atomic.Pointer[BranchUpdatedHook]
 	// prReviewObservedHook and prTerminalReviews: other people's reviews on
 	// terminal PRs, read once per PR by the settle scan (#16116). See
 	// prreviews_observed.go.

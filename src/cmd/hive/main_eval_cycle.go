@@ -732,7 +732,7 @@ func runEvalCycle(
 		}
 	}
 	refreshReviewVerdictsForPRs(cfg, reviewTargets, logger)
-	recordReviewOutcomes(ctx, cfg, ghClient, actionable, logger)
+	recordReviewOutcomes(ctx, cfg, reviewOutcomeStatesFor(cfg, ghClient), actionable, logger)
 	requiredCheckSet, _ := cfg.AutoMerge.RequiredCheckSetForRepo("")
 
 	// Hold guard (#5589): snapshot hold-gated PR heads, and when a hold lifts
@@ -820,7 +820,7 @@ func runEvalCycle(
 	// the writeback gate. Skipped with the other optional sweeps when the
 	// GitHub budget is tight.
 	if !budgetDecision.SkipOptional {
-		runHotspotAdvisor(ctx, cfg, ghClient, actionable, logger)
+		runHotspotAdvisor(ctx, cfg, ghClient, githubPRView(cfg, actionable), logger)
 	}
 
 	if !budgetDecision.SkipUnstick {
@@ -1034,19 +1034,19 @@ func runEvalCycle(
 	dueBeforeDeferral := append([]string(nil), agentsDue...)
 	agentsDue = sched.FilterFirstScanDeferredAgents(agentsDue)
 	agentsSkipped = append(agentsSkipped, firstScanDeferredSkips(dueBeforeDeferral, agentsDue)...)
-	reviewPlan := planReviewDispatchWith(ctx, cfg, actionable, agentMgr, beadStores, reviewPlannerGitHubFor(ghClient), logger)
+	reviewPlan := planReviewDispatchWith(ctx, cfg, actionable, agentMgr, beadStores, reviewPlannerReadsFor(cfg, ghClient, logger), logger)
 	// Size the reviewer lane to what the planner just left waiting
 	// (hivecommons/hive#14685). A replica added here takes kicks from the
 	// next cycle on; a retire only lands once the reviewer is idle.
 	reviewerAutoscaler.Run(ctx, cfg, reviewPlan, agentMgr, gov, logger, time.Now())
 	auditWithheldReviewFixes(reviewPlan, dashSrv, logger)
 	if ghClient != nil {
-		postReviewAcknowledgements(ctx, ghClient, reviewPlan, logger)
+		postReviewAcknowledgements(ctx, reviewAckPosterFor(cfg, ghClient, logger), reviewPlan, logger)
 	}
 	applyHumanDecisionLabels(ctx, cfg, ghClient, actionable, reviewPlan, logger)
 	if ghClient != nil {
-		applyReviewPriorityLabels(ctx, cfg, ghClient, reviewQueue, logger)
-		applyReviewVerdictLabels(ctx, cfg, ghClient, actionable, reviewPlan, logger)
+		applyReviewPriorityLabels(ctx, cfg, ghClient, githubReviewQueue(cfg, reviewQueue), logger)
+		applyReviewVerdictLabels(ctx, cfg, ghClient, githubPRView(cfg, actionable), reviewPlan, logger)
 		sweepClosedPRVerdictLabels(ctx, cfg, ghClient, time.Now(), logger)
 	}
 	messages, messageSkips := sched.BuildKickMessagesWithSkips(kickActionable, agentsDue, func() map[string]struct{} {

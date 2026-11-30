@@ -37,6 +37,108 @@ revoked profiles. `/api/contributors` exposes the underlying per-profile
 `abandoned` and `abandoned_prs` data. These counters are independent of
 Completed/Failed task counts and do not change contributor trust tiers.
 
+## Clanker MTTR and rework
+
+Two stats describe how ClankeR (Contributor Relay) clankers finish their work
+([#20604](https://github.com/hivecommons/hive/issues/20604)).
+
+**MTTR** is the median time from the clanker's grab of an issue to the merge of
+the PR it opened for that issue.
+
+- The **grab** is the hub's task assignment of the issue to that clanker (the
+  moment the `relay_task_assigned` audit row records). When the clanker was
+  assigned the same issue more than once, the earliest assignment within the 30
+  days before its PR was reported counts; with none recorded, the assignment
+  of the task that shipped the PR counts.
+- **Re-assignment:** when an issue moves from one clanker to another, the clanker
+  whose PR merged gets the credit, measured from its own grab. The first
+  clanker's grab never starts the second clanker's clock, and the first
+  clanker's own PR (if any) counts for it only as closed.
+- Only **merged** PRs count toward MTTR. A PR closed without merging, or one the
+  hive adopted (see [Abandoned contributor PRs](#abandoned-contributor-prs)),
+  is counted as `closed` and never enters the median.
+
+**Rework** counts the times a clanker pushed again to its PR because of a
+kickback:
+
+- a **CI rework** is a new head pushed after a check finished red on the previous
+  head (a red only on the base branch, a fork guard, or a shared-CI incident
+  does not count);
+- a **review rework** is a new head pushed while a review sent the PR back: a
+  person's change request, or the review swarm's `changes_requested` verdict;
+- one push that answers both counts once, as review;
+- a kickback counts once: a GitHub change request keeps standing across pushes
+  until the reviewer re-reviews, so after the first push that answers it, later
+  pushes count only for a red CI on their previous head, until a new kickback is
+  raised (a change request or a swarm verdict against the current head). A
+  kickback withdrawn without a push is not counted;
+- a head the hive pushed itself (an update-branch merge of the base on any
+  path: the merge lane, the PR follow-up base sync, supersession, an operator
+  merge request; or an in-place adoption push) is a **rebase**, never a rework.
+  A red CI or a kickback that stood before the rebase still counts against the
+  clanker's next push, until the rebased head's own CI is seen green (a stage
+  pass that stops on a reason unrelated to CI leaves it unknown and keeps the
+  owed red);
+- a push nobody asked for (the clanker iterating on its own) is not a rework.
+
+Each PR carries its CI and review rework counts. Per clanker, the stats give
+the median and the mean reworks per merged PR, the mean for CI and for review,
+and the CI and review totals.
+
+**Windows.** Every stat is reported for all-time and for the last 30 days (by
+the PR's merge or close time), each with its sample size `n` (`n` for MTTR,
+`rework_n` for rework). When `n` is under 5 the value is still shown, with a
+"low sample" hint (`low_sample` / `rework_low_sample`).
+
+**Where it shows.**
+
+- `GET /api/leaderboard` (public): each contributor row carries
+  `clanker_stats` with the `all_time` and `last_30d` windows and `rework_since`.
+  Aggregates only, absent until the clanker has a resolved PR. The dashboard
+  Leaderboard shows MTTR and Rework columns.
+- The public contribute page (`/contribute/leaderboard`, the **Rankings**
+  table) shows **MTTR** and **Rework** columns after Abandoned, read from the
+  same public `clanker_stats`. MTTR is the 30-day median time to merge (for
+  example `3h 20m` or `2.1d`); Rework is the 30-day mean reworks per merged
+  PR whose pushes were tracked (PRs from before `rework_since` are left out). The tooltip carries the all-time value, the CI and review split, and
+  each window's `n`. Under 5 the value shows with a "low sample" hint; no data
+  shows `—`; a window whose merged PRs predate rework tracking shows `—` with
+  "Rework counted since <date>". Below 1100px wide the row reflows and MTTR and
+  Rework take their own line, so the table never scrolls sideways on a phone.
+  No per-PR detail appears there.
+- `GET /api/contributors` (dashboard auth): a top-level `clanker_stats` object
+  keyed by lowercase login, each with the same windows plus `prs`, the 20 most
+  recent PRs (`repo`, `pr`, `issue`, `state`, `grabbed_at`, `resolved_at`,
+  `mttr_s`, `rework_tracked`, `rework_ci`, `rework_review`). The Contributors
+  tile shows the MTTR and rework per PR, with the recent PRs in the tooltip.
+- The spoke heartbeat carries each contributor row's `clanker_stats` to the hub;
+  `GET /api/hub/leaderboard` and the hub page show MTTR and Rework columns.
+
+Per-PR rows stay on the authenticated contributors list, as `abandoned_prs` do;
+nothing beyond public PR numbers and timings is recorded.
+
+**Where the events come from.** The ledger at
+`/data/contributors/clanker-resolution.json` joins events the hive already
+records: the task assignment (grab), the verified PR on `task_complete` (the
+task-run log's `pr_url`), the stage pass's observation of each PR head with its
+CI and review state, the hive's own update-branch calls, the merged ledger
+(merge), the audit log's `pr_closed` (close), and the abandoned recorder
+(adoption).
+
+**Backfill.** On the first boot with the ledger, the hive backfills from what it
+still has: completed runs with a verified PR in the task-run log (and its one
+rotated file), grabs from `relay_task_assigned` audit rows, merges from the
+merged ledger, closes from `pr_closed` audit rows, and adoptions from the
+contributor profiles. The audit log and the merged ledger keep 90 days, so
+backfilled MTTR reaches back at most that far; a backfilled PR whose outcome is
+unknown and that was reported more than 90 days ago is skipped. Rework is not
+recoverable from history (no record kept the head sequence), so backfilled PRs
+count toward MTTR only (`rework_tracked: false`) and rework is counted from the
+ledger's creation, reported as `rework_since`.
+
+A PR whose merge or adoption was recorded before the clanker reported it (a
+slow relay, a fast merge) is settled when it is linked.
+
 ## Minimum required configuration
 
 Most of `hive.yaml.example` is optional. The smallest config the hive will start
@@ -229,7 +331,7 @@ Top-level YAML keys accepted by `config.Config`:
 | `customers.hub_import` | Import of the real name, organization and country a confirmed customer entered on the hub and consented to share with this hive. The hive posts salted hashes of confirmed customers' GitHub logins (never a suggestion, never plaintext) hourly and on accept. A hub value shows "from the hub", outranks the GitHub profile and never overwrites a value set by hand; a withdrawal or three days without confirmation clears it. See [customers-hub-consent](../design/customers-hub-consent.md). | Default OFF; `enabled: true` (or `HIVE_CUSTOMERS_HUB_IMPORT_ENABLED=true`, or Settings, Features) also needs a hub registration. |
 | `customers.profile_fill` | Fills a confirmed customer's empty real name, organization and location from their own public profile on the hive's forge (GitHub, GitHub Enterprise, GitLab, Gitea/Forgejo; by login) and the connected Linear workspace (member name only; by a confirmed email), and derives the country from the location. Never a suggestion, never over a value set by hand or from the hub; each field records its source (`github_profile`, `ghe_profile`, `gitlab_profile`, `gitea_profile`, `linear_profile`), login and fetch time, shown in the dashboard tooltip. Backfills existing customers (including dashboard users) a few per pass after it is turned on, refreshes weekly, runs on accept and on "Refresh from profiles". See [customers](../design/customers.md#profile-fill). | Default OFF (new periodic network lookups about people); `enabled: true` (or `HIVE_CUSTOMERS_PROFILE_FILL_ENABLED=true`, or Settings, Features) turns it on. `max_requests_per_hour` (default 60, at most 300) bounds all lookups; a pass runs every 15 minutes, looks up at most 20 people, stands down while the GitHub API budget is below normal, the secondary-limit caution window is engaged or the core bucket is low, and backs off 15 minutes to 6 hours after a rate-limit refusal. Independent of `customers.mention_search`. |
 | `customers.mention_search` | Step E of Customers: when an owner accepts a suggested GitHub login, the hive makes one budgeted GitHub search (issues and pull requests that mention the login, and ones the login commented on, in the hive's own repositories) so the new profile starts with history beyond what the hive already holds. The results become `mentioned_in` and `commented_on` edges. Never run by the discovery sweep, and never for an email address. | Default OFF (`enabled: false`) because it sends the login to GitHub and spends shared API quota; `enabled: true` (or `HIVE_CUSTOMERS_MENTION_SEARCH_ENABLED=true`) turns it on. Needs `customers.enabled`. `max_requests_per_hour` (default 10, at most 60) bounds all accepts together; each accept spends at most 2 requests and keeps at most 60 results. It stands down while the API budget is below normal or the secondary-limit caution window is engaged. |
-| `customers.enrichment` | Public affiliation (gitdm, crowd.dev) and activity (devstats) for confirmed customers, through the hivecommons/colony resolver. An affiliation is only ever a suggestion to accept or dismiss and never overwrites a manual or hub value; Forget erases enrichment. gitdm downloads public files and sends nothing about a person; devstats and crowd.dev send the GitHub login only. See [customers-enrichment](../customers-enrichment.md). | Master switch defaults OFF. With `enabled: true`, gitdm defaults on; devstats and crowd.dev require their own switches (or the `HIVE_CUSTOMERS_ENRICHMENT_*` env vars, or Settings, Features). `gitdm.refresh_interval` default `24h` (at least `1h`); `devstats.hourly_limit` default 30 (at most 120); the crowd.dev token is keystore-sealed at `crowddev.token_file`. |
+| `customers.enrichment` | Public affiliation (gitdm, crowd.dev) and activity (devstats) for confirmed customers, through the hivecommons/colony resolver. An affiliation is only ever a suggestion to accept or dismiss and never overwrites a manual or hub value; Forget erases enrichment. gitdm downloads public files and sends nothing about a person; devstats and crowd.dev send the GitHub login only. See [customers-enrichment](../customers-enrichment.md). | With Customers on, the master switch and gitdm default ON; devstats defaults ON only on a CNCF-project hive (a managed repo belongs to a CNCF project, per the public devstats repo list) and OFF otherwise; crowd.dev defaults OFF. An explicit `enabled: true` or `false` (hive.yaml, the `HIVE_CUSTOMERS_ENRICHMENT_*` env vars, or Settings, Features) always wins. `gitdm.refresh_interval` default `24h` (at least `1h`); `devstats.hourly_limit` default 30 (at most 120); the crowd.dev token is keystore-sealed at `crowddev.token_file`. |
 | `governor.first_timer_welcome` | First-time contributor welcome: when a human whose GitHub `author_association` is `FIRST_TIME_CONTRIBUTOR`/`FIRST_TIMER` opens a PR, post one comment (per author per repo, marker `<!-- hive:first-timer-welcome -->`) that thanks them and invites them to run their own hive — profile, leaderboard, trust-tier progression, offline review-fix/rebase handling. Bots, `author/clanker`/`author/hive` PRs, drafts and known relay contributors are skipped. | Default ON; `enabled: false` opts out; `template_path` overrides the text. Silent without a public dashboard URL. See [Welcoming first-time contributors](../good-first-issue.md#welcoming-first-time-contributors). |
 | `sla` | Delivery SLA targets (`sla.targets.start_to_pr_h`, `pr_to_merge_h`, `open_to_merge_h`, hours; defaults 4 / 24 / 72) the dashboard's Throughput section colours its Delivery SLA spans against. | Metrics are derived from the lifecycle timeline; no extra GitHub calls. Also editable from **Settings → Thresholds**. See [Delivery SLA](sweeps-and-operations.md#delivery-sla). |
 | `sentinel` | Suspicious-activity alerts: flags open PRs (any author) that touch sensitive files or look like security overrides, privilege escalation, or codebase damage. | Default ON; observe-and-alert only. See [Suspicious-activity alerts](sweeps-and-operations.md#suspicious-activity-alerts-sentinel). |

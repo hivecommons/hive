@@ -458,5 +458,10 @@ func (p *GitHubProxy) reviewLookupToken(req *http.Request, agentName, repo strin
 			return strings.TrimSpace(auth[len(scheme):])
 		}
 	}
+	// git over HTTPS sends the token as the Basic password
+	// (x-access-token:<token>).
+	if _, pass, ok := req.BasicAuth(); ok {
+		return strings.TrimSpace(pass)
+	}
 	return ""
 }

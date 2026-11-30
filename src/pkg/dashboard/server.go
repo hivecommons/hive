@@ -119,6 +119,11 @@ type Server struct {
 
 	feedbackRefreshBackoff feedbackBackoff
 
+	// taskWF is the task workflow runner, tokens and hook rate limiter
+	// (api_task_workflows.go, hivecommons/hive#20642). Empty while
+	// workflow.tasks.enabled is off, and every task workflow route 404s.
+	taskWF taskWorkflowsState
+
 	// forgeProbe caches the github_auth token probe so a dead forge host
 	// cannot hold HealthSummary past forgeProbeBudget (health_forge_probe.go).
 	forgeProbe forgeProbeState
@@ -232,6 +237,10 @@ type Server struct {
 	// "Merged" chip (merged_ledger.go); built lazily by mergedLedger.
 	merged     *MergedLedger
 	mergedOnce sync.Once
+	// clanker is the clanker MTTR / rework ledger (clanker_resolution.go,
+	// hivecommons/hive#20604); built lazily by clankerLedger.
+	clanker     *clankerLedger
+	clankerOnce sync.Once
 	// recentlyClosed is the in-memory list behind
 	// StageTrackerResponse.RecentlyClosed (stage_tracker_recently_closed.go).
 	recentlyClosedMu sync.Mutex
@@ -2634,6 +2643,11 @@ func (s *Server) isPublicPath(path string) bool {
 		// rate limits per client address.
 		return true
 	case path == "/auth/return":
+		return true
+	case strings.HasPrefix(path, taskWorkflowHooksPrefix) && s.taskWorkflowHooksOn():
+		// Task workflow run-trigger hooks (#20642). Public only while task
+		// workflows and run-trigger tokens are on; the handler does the real
+		// authentication (a scoped, revocable token) and audits every use.
 		return true
 	case path == publicKnowledgeMCPPath && s.publicKnowledgeEnabled():
 		// Owner-switched, read-only MCP knowledge endpoint (#10615). Public only

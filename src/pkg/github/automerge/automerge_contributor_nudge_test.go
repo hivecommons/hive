@@ -2,6 +2,7 @@ package automerge
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -21,6 +22,18 @@ type fakeNudgeSink struct {
 	// mirrors outcome.Online) returned by Presence.
 	presence *ContributorPresence
 	abandons []ContributorAbandon
+	// heads / branchUpdates record the ContributorHeadSink calls
+	// (hivecommons/hive#20604).
+	heads         []ContributorHead
+	branchUpdates []string
+}
+
+func (f *fakeNudgeSink) ContributorHead(_ context.Context, h ContributorHead) {
+	f.heads = append(f.heads, h)
+}
+
+func (f *fakeNudgeSink) HiveBranchUpdated(_ context.Context, repo string, number int, fromHead string, _ time.Time) {
+	f.branchUpdates = append(f.branchUpdates, fmt.Sprintf("%s#%d@%s", repo, number, fromHead))
 }
 
 func (f *fakeNudgeSink) Abandoned(_ context.Context, a ContributorAbandon) {

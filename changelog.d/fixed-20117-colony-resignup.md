@@ -1,1 +1,0 @@
-- A hub sign-up after an erasure is a new colony person with fresh consent; its consent grant no longer fails with HTTP 500, and the erased record stays tombstoned.

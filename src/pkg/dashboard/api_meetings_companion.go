@@ -27,6 +27,9 @@ type CompanionStartRequest struct {
 	// ConsentAttested is the person's confirmation that the participants
 	// were told and agreed.
 	ConsentAttested bool `json:"consent_attested"`
+	// SpeechAllowed is the person's opt-in, for this meeting only, to let
+	// Betty speak through their microphone after a spoken AI disclosure.
+	SpeechAllowed bool `json:"speech_allowed,omitempty"`
 }
 
 // CompanionMeetingsService is the companion side of the meetings feature.

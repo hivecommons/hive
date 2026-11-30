@@ -11,7 +11,7 @@ import (
 )
 
 func TestColonyParseStoreModeAndNil(t *testing.T) {
-	for raw, want := range map[string]StoreMode{"": StoreJSON, "json": StoreJSON, " Shadow ": StoreShadow,
+	for raw, want := range map[string]StoreMode{"": StoreJSON, "json": StoreJSON, " Shadow ": StoreJSON,
 		"COLONY": StoreColony, "colony-only": StoreColonyOnly, "colony_only": StoreJSON} {
 		if got := ParseStoreMode(raw); got != want {
 			t.Fatalf("ParseStoreMode(%q) = %q, want %q", raw, got, want)
@@ -27,7 +27,7 @@ func TestColonyParseStoreModeAndNil(t *testing.T) {
 	if got := c.enrichmentFromColony("p_x", pe); len(got.Affiliations) != 1 {
 		t.Fatal("a nil Colony must not change enrichment")
 	}
-	if c, err := AttachColony(nil, StoreShadow, nil); c != nil || err != nil {
+	if c, err := AttachColony(nil, StoreColony, nil); c != nil || err != nil {
 		t.Fatal("AttachColony(nil) must be a no-op")
 	}
 }
@@ -150,7 +150,7 @@ func TestColonyEnrichmentFactsLocality(t *testing.T) {
 // Enrichment changes that drop a source or prune a person reach colony.
 func TestColonyEnrichmentDropAndPrune(t *testing.T) {
 	dir := fixtureDir(t)
-	b := bootColony(t, dir, StoreShadow, newClock())
+	b := bootColony(t, dir, StoreColony, newClock())
 	if n, err := b.enrich.DropSource(EnrichSourceDevstats); err != nil || n != 1 {
 		t.Fatalf("DropSource = %d, %v", n, err)
 	}
@@ -173,7 +173,7 @@ func TestColonyEnrichmentDropAndPrune(t *testing.T) {
 // Dismissing an affiliation in hive removes colony's suggestion of it.
 func TestColonyDismissDropsSuggestion(t *testing.T) {
 	dir := fixtureDir(t)
-	b := bootColony(t, dir, StoreShadow, newClock())
+	b := bootColony(t, dir, StoreColony, newClock())
 	if _, err := b.store.DismissAffiliation(fixAda, "Hooli"); err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +221,7 @@ func TestColonyModeActivityRead(t *testing.T) {
 // unreadable enrichment backup is removed rather than kept.
 func TestColonyForgetInBackupsRefs(t *testing.T) {
 	dir := fixtureDir(t)
-	b := bootColony(t, dir, StoreShadow, newClock())
+	b := bootColony(t, dir, StoreColony, newClock())
 	if err := os.WriteFile(filepath.Join(dir, EnrichmentFileName+PreColonySuffix), []byte("{bad"), storeFileMode); err != nil {
 		t.Fatal(err)
 	}

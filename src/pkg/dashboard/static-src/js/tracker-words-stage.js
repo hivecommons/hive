@@ -21,6 +21,25 @@
     const STAGE_TRACKER_SENTINEL_CHIP = 'sentinel';
     const STAGE_TRACKER_SENTINEL_TIP = 'Sentinel flagged security-relevant changes';
     const STAGE_TRACKER_SENTINEL_TIP_FALLBACK = 'possible security override, privilege escalation or codebase damage — a maintainer must review before merge';
+    // The one red "⚠ Sentinel" chip. The row and the "Let hive decide"
+    // dialog both draw it through stageTrackerSentinelAlertChipHtml, and both
+    // decide whether it shows through stageTrackerSentinelAlertOpen, from the
+    // payload's sentinel_alert minus the trusted-author notice. The dialog
+    // showed it for a PR whose row only said "sentinel" inside the amber
+    // gate pill's word, so the two could not be read side by side.
+    const STAGE_TRACKER_SENTINEL_ALERT_CHIP = '⚠ Sentinel';
+    function stageTrackerSentinelAlertOpen(item) {
+      return !!(item && item.sentinel_alert && !item.sentinel_notice);
+    }
+    // Pure: the chip markup; finding is its hover (the sentinel line, with
+    // the files when the caller has them). '' without a finding.
+    function stageTrackerSentinelAlertChipHtml(finding) {
+      const text = String(finding == null ? '' : finding);
+      if (!text.trim()) return '';
+      const attr = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      // The finding is the accessible name too, not only the hover.
+      return '<span class="ham-plan-chip" title="' + attr + '" aria-label="Sentinel alert — ' + attr + '">' + STAGE_TRACKER_SENTINEL_ALERT_CHIP + '</span>';
+    }
     // Merge-gate pills the server held back (payload deferred_modifiers:
     // sentinel, needs-human, needs-decision, a merge-time unauthorized
     // step) because the PR has not reached the gate yet: nothing a person

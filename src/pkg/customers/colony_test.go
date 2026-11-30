@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -95,7 +96,7 @@ func factAt(t *testing.T, p cstore.Person, field string, rank cstore.Rank) cstor
 // dismissed affiliations, and a parity check that agrees.
 func TestColonyImportFromFixture(t *testing.T) {
 	dir := fixtureDir(t)
-	b := bootColony(t, dir, StoreShadow, newClock())
+	b := bootColony(t, dir, StoreColony, newClock())
 
 	for _, name := range []string{FileName, EnrichmentFileName} {
 		want, _ := os.ReadFile(filepath.Join("testdata", "colony", name))
@@ -190,7 +191,7 @@ func TestColonyImportFromFixture(t *testing.T) {
 func TestColonyImportIsIdempotent(t *testing.T) {
 	dir := fixtureDir(t)
 	clk := newClock()
-	b := bootColony(t, dir, StoreShadow, clk)
+	b := bootColony(t, dir, StoreColony, clk)
 	b.colony.mu.Lock()
 	first, _, _ := b.colony.db.Migration(colonyMigrationName)
 	st1, _ := b.colony.db.Stats()
@@ -200,7 +201,7 @@ func TestColonyImportIsIdempotent(t *testing.T) {
 	}
 	backup, _ := os.ReadFile(filepath.Join(dir, FileName+PreColonySuffix))
 
-	again := bootColony(t, dir, StoreShadow, clk)
+	again := bootColony(t, dir, StoreColony, clk)
 	again.colony.mu.Lock()
 	second, _, _ := again.colony.db.Migration(colonyMigrationName)
 	st2, _ := again.colony.db.Stats()
@@ -222,9 +223,9 @@ func TestColonyImportIsIdempotent(t *testing.T) {
 // Writes in shadow mode reach both stores; precedence holds in colony: an
 // enrichment value never displaces a value a person set, and hub_shared
 // outranks enrichment.
-func TestColonyShadowWritesAndPrecedence(t *testing.T) {
+func TestColonyWritesAndPrecedence(t *testing.T) {
 	dir := fixtureDir(t)
-	b := bootColony(t, dir, StoreShadow, newClock())
+	b := bootColony(t, dir, StoreColony, newClock())
 	if _, err := b.store.SetProfileField(fixAda, FieldOrganization, "Vandelay", "owner"); err != nil {
 		t.Fatal(err)
 	}
@@ -286,7 +287,7 @@ func TestColonyShadowWritesAndPrecedence(t *testing.T) {
 // from the .pre-colony backups.
 func TestColonyForgetErasesEverywhere(t *testing.T) {
 	dir := fixtureDir(t)
-	b := bootColony(t, dir, StoreShadow, newClock())
+	b := bootColony(t, dir, StoreColony, newClock())
 	if _, err := b.store.Forget(fixAda); err != nil {
 		t.Fatal(err)
 	}
@@ -326,7 +327,7 @@ func TestColonyForgetErasesEverywhere(t *testing.T) {
 func TestColonyForgetInJSONMode(t *testing.T) {
 	dir := fixtureDir(t)
 	clk := newClock()
-	b := bootColony(t, dir, StoreShadow, clk)
+	b := bootColony(t, dir, StoreColony, clk)
 	if err := b.colony.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -411,7 +412,7 @@ func TestColonyRollbackToJSONAndBack(t *testing.T) {
 func TestColonyModeReadsColony(t *testing.T) {
 	dir := fixtureDir(t)
 	clk := newClock()
-	b := bootColony(t, dir, StoreShadow, clk)
+	b := bootColony(t, dir, StoreColony, clk)
 	b.colony.mu.Lock()
 	_, err := b.colony.db.SetFact(fixBea, cstore.Fact{Field: FieldRealName, Value: "Beatrix Sample", Rank: cstore.RankUser,
 		Source: colonySourceManual, By: "owner", At: clk.now()})
@@ -420,10 +421,10 @@ func TestColonyModeReadsColony(t *testing.T) {
 		t.Fatal(err)
 	}
 	if par, _ := b.store.ColonyParity(); par.Mismatches != 1 {
-		t.Fatalf("shadow parity = %+v, want the one difference counted", par)
+		t.Fatalf("parity = %+v, want the one difference counted", par)
 	}
 	if p, _ := b.store.Get(fixBea); p.Profile.RealName.Value != "" {
-		t.Fatalf("shadow mode read colony: %+v", p.Profile.RealName)
+		t.Fatalf("a colony-side write reached the record before a boot: %+v", p.Profile.RealName)
 	}
 	if err := b.colony.Close(); err != nil {
 		t.Fatal(err)
@@ -485,7 +486,7 @@ func TestColonyModeEnrichmentRead(t *testing.T) {
 // from one.
 func TestColonyLocalOnlyNeverHubBound(t *testing.T) {
 	dir := fixtureDir(t)
-	b := bootColony(t, dir, StoreShadow, newClock())
+	b := bootColony(t, dir, StoreColony, newClock())
 	hub := &fakeHub{byLogin: map[string]HubMatchEntry{}}
 	imp := &HubImport{Store: b.store, Matcher: hub, Enabled: func() bool { return true }, Key: func() string { return testHubKey }}
 	imp.Run(context.Background(), "")
@@ -564,7 +565,7 @@ func TestColonyDamagedFileFailsClosed(t *testing.T) {
 // owner per identity, and unmerging brings the merged person back.
 func TestColonyMergeAndUnmerge(t *testing.T) {
 	dir := fixtureDir(t)
-	b := bootColony(t, dir, StoreShadow, newClock())
+	b := bootColony(t, dir, StoreColony, newClock())
 	if _, err := b.store.Merge(fixAda, fixBea, "owner"); err != nil {
 		t.Fatal(err)
 	}
@@ -596,7 +597,7 @@ func TestColonyMergeAndUnmerge(t *testing.T) {
 func TestColonyFailedWriteForcesCatchUp(t *testing.T) {
 	dir := fixtureDir(t)
 	clk := newClock()
-	b := bootColony(t, dir, StoreShadow, clk)
+	b := bootColony(t, dir, StoreColony, clk)
 	b.colony.mu.Lock()
 	b.colony.dirty["x"] = true
 	b.colony.mu.Unlock()
@@ -611,7 +612,7 @@ func TestColonyFailedWriteForcesCatchUp(t *testing.T) {
 	if err := b.colony.Close(); err != nil {
 		t.Fatal(err)
 	}
-	again := bootColony(t, dir, StoreShadow, clk)
+	again := bootColony(t, dir, StoreColony, clk)
 	m, _ = again.colony.readMarker()
 	if m.People != h {
 		t.Fatal("the next boot did not catch up and record the JSON it matched")
@@ -625,7 +626,7 @@ func TestColonyFailedWriteForcesCatchUp(t *testing.T) {
 // colony.db and from the backups.
 func TestColonyForgetMergeTargetErasesMerged(t *testing.T) {
 	dir := fixtureDir(t)
-	b := bootColony(t, dir, StoreShadow, newClock())
+	b := bootColony(t, dir, StoreColony, newClock())
 	if _, err := b.store.Merge(fixAda, fixBea, "owner"); err != nil {
 		t.Fatal(err)
 	}
@@ -650,7 +651,7 @@ func TestColonyForgetMergeTargetErasesMerged(t *testing.T) {
 func TestColonyJSONModeForgetIsRetried(t *testing.T) {
 	dir := fixtureDir(t)
 	clk := newClock()
-	b := bootColony(t, dir, StoreShadow, clk)
+	b := bootColony(t, dir, StoreColony, clk)
 	if err := b.colony.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -680,7 +681,7 @@ func TestColonyJSONModeForgetIsRetried(t *testing.T) {
 	if err := os.Rename(aside, db); err != nil {
 		t.Fatal(err)
 	}
-	again := bootColony(t, dir, StoreShadow, clk)
+	again := bootColony(t, dir, StoreColony, clk)
 	again.colony.mu.Lock()
 	_, err = again.colony.db.Get(fixBea)
 	again.colony.mu.Unlock()
@@ -701,7 +702,7 @@ func TestColonyJSONModeForgetIsRetried(t *testing.T) {
 func TestColonyForgottenHiveUserCanReturn(t *testing.T) {
 	dir := fixtureDir(t)
 	clk := newClock()
-	b := bootColony(t, dir, StoreShadow, clk)
+	b := bootColony(t, dir, StoreColony, clk)
 	if _, err := b.store.Forget(fixCy); err != nil {
 		t.Fatal(err)
 	}
@@ -765,93 +766,62 @@ func TestColonyUpgradeFromJSONExplicitColony(t *testing.T) {
 	}
 }
 
-// A spoke that ran the short-lived colony default (#20060) drops back to the
-// shadow default on its next upgrade (#20081). Booting shadow over the
-// colony.db and sync marker colony mode left keeps the JSON authoritative,
-// imports nothing a second time, loses and duplicates nothing, parity stays
-// clean, and going back to colony afterwards works (#19972).
-func TestColonyShadowAfterColonyDefault(t *testing.T) {
-	dir := fixtureDir(t)
+// A people.json that lost most people (a bad restore, a half-written copy)
+// never makes a boot forget them all: past the burst limit nobody is
+// forgotten and colony.db keeps everyone (#20150).
+func TestColonyBootHoldsOrphanBurst(t *testing.T) {
+	dir := t.TempDir()
 	clk := newClock()
-	migration := func(c *Colony) cstore.MigrationRecord {
+	boot := func() (*Store, *Colony) {
 		t.Helper()
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		rec, ran, err := c.db.Migration(colonyMigrationName)
-		if err != nil || !ran {
-			t.Fatalf("migration record: ran %v, err %v", ran, err)
-		}
-		return rec
-	}
-	checkParity := func(s *Store, want StoreMode) {
-		t.Helper()
-		par, err := s.ColonyParity()
+		s, err := Open(dir, clk.now)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if par.Mode != want || par.JSONPeople != 3 || par.ColonyPeople != 3 || par.Mismatches != 0 || par.Failures != 0 ||
-			par.JSONIdentities != par.ColonyIdent || par.JSONHeld != par.ColonyHeld {
-			t.Fatalf("parity in %s = %+v", want, par)
+		c, err := AttachColony(s, StoreColony, nil)
+		if err != nil || c == nil {
+			t.Fatalf("attach: %v", err)
 		}
+		return s, c
 	}
-
-	// v5.376.0: the colony default, with a change written to both stores.
-	c1 := bootColony(t, dir, StoreColony, clk)
-	if _, err := c1.store.SetNotes(fixBea, "written in colony mode"); err != nil {
+	s, c := boot()
+	if _, err := s.Add("Person Zero", []Identity{{Kind: KindGitHub, Value: "p0-example"}}, "test"); err != nil {
 		t.Fatal(err)
 	}
-	first := migration(c1.colony)
-	if err := c1.colony.Close(); err != nil {
+	_ = c.Close()
+	one := readFile(t, filepath.Join(dir, FileName))
+
+	s, c = boot()
+	var ids []string
+	for i := 1; i <= colonyOrphanFloor+1; i++ {
+		p, err := s.Add(fmt.Sprintf("Person %d", i), []Identity{{Kind: KindGitHub, Value: fmt.Sprintf("p%d-example", i)}}, "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, p.ID)
+	}
+	_ = c.Close()
+
+	if err := os.WriteFile(filepath.Join(dir, FileName), one, 0o600); err != nil {
 		t.Fatal(err)
 	}
-
-	// The upgrade to the shadow default, with nothing changed in between.
-	s1 := bootColony(t, dir, StoreShadow, clk)
-	if got := migration(s1.colony); !got.At.Equal(first.At) || got.Fingerprint != first.Fingerprint {
-		t.Fatalf("shadow ran the import again: %+v, first %+v", got, first)
-	}
-	checkParity(s1.store, StoreShadow)
-	if bea, _ := s1.store.Get(fixBea); bea.Notes != "written in colony mode" {
-		t.Fatalf("shadow lost a colony-mode change: %+v", bea)
-	}
-	if err := s1.colony.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	// A json-mode run changes people.json behind colony.db's back; the next
-	// shadow boot catches colony up from the JSON (the JSON wins) and does
-	// not import again.
-	j, err := Open(dir, clk.now)
+	// The boot holds the burst, and then fails closed on the count check.
+	s, err := Open(dir, clk.now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := j.SetProfileField(fixBea, FieldOrganization, "Json Org", "owner"); err != nil {
+	if c, err := AttachColony(s, StoreColony, nil); err == nil {
+		_ = c.Close()
+		t.Fatal("a people.json missing most people attached without complaint")
+	}
+	db, err := cstore.Open(filepath.Join(dir, ColonyFileName), cstore.Options{})
+	if err != nil {
 		t.Fatal(err)
 	}
-	s2 := bootColony(t, dir, StoreShadow, clk)
-	if got := migration(s2.colony); !got.At.Equal(first.At) {
-		t.Fatalf("the catch-up re-ran the import: %+v", got)
-	}
-	checkParity(s2.store, StoreShadow)
-	bea := colonyPerson(t, s2.colony, fixBea)
-	if f := factAt(t, bea, FieldOrganization, cstore.RankUser); f.Value != "Json Org" {
-		t.Fatalf("colony did not catch up from the JSON: %+v", f)
-	}
-	if got, _ := s2.store.Get(fixBea); got.Profile.Organization.Value != "Json Org" || got.Notes != "written in colony mode" {
-		t.Fatalf("shadow read = %+v, want the JSON as written", got)
-	}
-	if err := s2.colony.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	// And back to colony.
-	c2 := bootColony(t, dir, StoreColony, clk)
-	checkParity(c2.store, StoreColony)
-	got, _ := c2.store.Get(fixBea)
-	if got.Profile.Organization.Value != "Json Org" || got.Notes != "written in colony mode" {
-		t.Fatalf("back in colony mode bea = %+v", got)
-	}
-	if len(c2.store.People()) != 3 {
-		t.Fatalf("people back in colony mode = %d, want 3", len(c2.store.People()))
+	defer db.Close()
+	for _, id := range ids {
+		if _, err := db.Get(id); err != nil {
+			t.Fatalf("person %s forgotten by a burst of missing records: %v", id, err)
+		}
 	}
 }

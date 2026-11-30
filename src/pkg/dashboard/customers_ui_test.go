@@ -30,7 +30,7 @@ func TestCustomersSectionWiring(t *testing.T) {
 		`id="customers-section" data-dashboard-section="customers-section" hidden>`,
 		`id="customers-panel"`,
 		`🪪 Customers</h2>`,
-		`'customers-section': { title: '🪪 Customers', summary: 'your profile' }`,
+		`'customers-section': { title: '🪪 Customers', summary: 'your profile', badgeHtml: poweredByBadgeHtml('colony') }`,
 		`'customers-section': { heading: 'Customers', help:`,
 		`if(id==='customers-section')return !customersFeatureEnabled();`,
 		`window._customersEnabled = data.enabled === true;`,

@@ -60,7 +60,7 @@ const _wfIngestSrc = {
   cluster: { open: false, context: '', namespace: '', allNamespaces: false, selector: '', name: '', busy: false, result: null, error: '' },
   spec: { open: false, mode: 'text', text: '', url: '', repo: '', path: '', useLLM: true, name: '', busy: false, result: null, error: '' },
 };
-` + jsFunc(t, html, "wfIngestSrcCaps") + jsFunc(t, html, "renderWorkflowIngestSourceResult") + jsFunc(t, html, "renderWorkflowIngestClusterRuns") +
+` + jsFunc(t, html, "wfIngestSrcCaps") + jsFunc(t, html, "wfIngestPipelines") + jsFunc(t, html, "renderWorkflowIngestSourceResult") + jsFunc(t, html, "renderWorkflowIngestClusterRuns") +
 		jsFunc(t, html, "renderWorkflowIngestSpecNotes") + jsFunc(t, html, "renderWorkflowIngestClusterPanel") + jsFunc(t, html, "renderWorkflowIngestSpecPanel") +
 		jsFunc(t, html, "renderWorkflowIngestSources") + jsFunc(t, html, "wfIngestSrcToggle") + jsFunc(t, html, "wfIngestSrcSet") + jsFunc(t, html, "wfIngestSrcRequest") + `
 // Unknown capabilities: cluster panel disabled with the install hint, no AI checkbox.
@@ -161,6 +161,12 @@ assert.ok(out.includes('Namespaces:') && out.includes('<span class="mono">ops</s
 assert.ok(out.includes('cluster/ci/pipeline/build.yaml'));
 assert.ok(out.includes('<ul class="wf-diags">1</ul>') && out.includes('wf-diagram'));
 assert.ok(renderWorkflowIngestClusterRuns([]).includes('No PipelineRuns observed'));
+// The cluster endpoint answers pipelines as a count; the list comes from the model.
+const clCount = Object.assign({}, cl, { pipelines: 2, model: { spec: { pipelines: [{ system: 'tekton', name: 'build', path: 'a.yaml' }, { system: 'tekton', name: 'deploy', path: 'b.yaml' }] } } });
+_wfIngestSrc.cluster.result = clCount;
+out = renderWorkflowIngestClusterPanel(caps, true);
+assert.ok(out.includes('2 pipelines') && out.includes('b.yaml'), 'numeric pipelines count is shown, list taken from model.spec');
+_wfIngestSrc.cluster.result = cl;
 _wfIngestSrc.cluster.error = 'Ingest failed: boom';
 assert.ok(renderWorkflowIngestClusterPanel(caps, true).includes('<div class="wf-ingest-error">Ingest failed: boom</div>'));
 

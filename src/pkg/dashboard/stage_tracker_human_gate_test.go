@@ -134,7 +134,11 @@ assert.ok(gateTip(row).includes(question.replace(/\?/g, '?')) && gateTip(row).in
 assert.deepStrictEqual(verbs(row), ['Approve', 'Request changes…', 'Let hive decide', 'Confirm safe'], 'union of the review and sentinel verb sets, de-duplicated');
 assert.ok(row.includes('data-ham-gate-more') && /<template class="ham-gate-menu-tpl"><div class="ham-menu ham-gate-menu"[^>]*>[\s\S]*?Confirm safe/.test(row), 'the fourth verb waits in the … menu template: ' + row);
 assert.ok(!/ham-gate-menu-tpl[\s\S]*Let hive decide/.test(row), 'the menu holds only the folded verbs, not copies of the inline ones');
-assert.ok(!row.includes('ham-badge-sentinel') && !row.includes('ham-mod-needs-decision') && !row.includes('ham-lead-pill'), 'no sentinel chip, needs-decision pill or loose lead buttons beside the gate: ' + row);
+assert.ok(!row.includes('ham-mod-needs-decision') && !row.includes('ham-lead-pill'), 'no needs-decision pill or loose lead buttons beside the gate: ' + row);
+// The operator's #20376 row: the amber pill read "Needs human · review,
+// sentinel" while only the Let hive decide dialog showed the red chip.
+// The row draws the same chip, through the same helper.
+assert.ok(row.includes('<span class="ham-plan-chip" title="') && row.includes('>' + STAGE_TRACKER_SENTINEL_ALERT_CHIP + '</span>') && row.includes(stageTrackerSentinelAlertChipHtml(stageTrackerSentinelTip(row17481))), 'the red sentinel chip sits beside the gate: ' + row);
 assert.ok(row.includes('<p class="ham-current-stage">') && row.includes('Needs human decision'), 'the expander line still names the decision');
 
 // (b) crux#139 / PR #140: a green, reviewed PR at 090 with a sentinel
@@ -155,7 +159,7 @@ assert.strictEqual(reasons(row), 'sentinel');
 assert.strictEqual(gateWord(row), 'Needs human · sentinel');
 assert.ok(gateTip(row).includes('touches release signing'), 'the hover is the sentinel rule: ' + gateTip(row));
 assert.deepStrictEqual(verbs(row), ['Confirm safe', 'Let hive decide']);
-assert.ok(!row.includes('ham-badge-sentinel'), 'the sentinel chip is folded into the gate');
+assert.ok(row.includes(stageTrackerSentinelAlertChipHtml(stageTrackerSentinelTip(row140))), 'the red sentinel chip stays beside the gate: ' + row);
 // The same PR with CI green: the Merge queue chevron is lit, amber, and still reads its own column word.
 const settled = stageTrackerRowHtml(Object.assign({}, row140, { ci_activity: { head: head140, state: 'passing', caption: 'CI green', checks_passed: 19, checks_total: 19, source: 'checks', observed_at: seen } }), stages, ctx);
 assert.ok(/<li class="ham-seg active[^"]*ham-human-gated"/.test(settled), 'the stage chevron wears the outline: ' + strip(settled));

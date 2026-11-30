@@ -3,30 +3,25 @@ package hub
 // The hub CRM fields on the colony store (hivecommons/hive#19856, phase 4 of
 // src/docs/design/colony-customer-data-backend.md).
 //
-// HIVE_HUB_CUSTOMER_STORE picks the mode, read once at boot. Unset means
-// colony (the default since #19972); a set but unknown value means json.
+// colony-only (customer_store_only.go) is the only store since #20150:
+// HIVE_HUB_CUSTOMER_STORE no longer picks a mode, and a retired or unknown
+// value is logged at boot. Before the colony-only migration has run, a boot
+// imports every SaaSUser JSON record into /data/saas/colony.db (first boot:
+// one transaction, with the source fingerprint recorded), reconciles person
+// by person and checks counts; the migration then takes over. Two internal
+// states remain, and nothing configures them:
 //
-//   - json: the behaviour before the colony store, and the rollback. No
-//     colony.db is created. If one exists from an earlier shadow or colony
-//     boot, it is opened only so that deleting a user also erases them from
-//     it.
-//   - shadow: on boot, every SaaSUser JSON record is imported into
-//     /data/saas/colony.db (first boot: one transaction, with the source
-//     fingerprint recorded), then reconciled person by person and checked by
-//     counts. Every later write goes to both stores; the JSON stays
-//     authoritative for reads.
-//   - colony (the default): as shadow, and reads of the CRM fields come from
-//     colony. A field or person colony does not hold reads from the JSON
-//     (dual-read), and the JSON is still written, so setting json again
-//     loses nothing. A hub upgrading from the json default runs the import
-//     on that boot; if it fails, the hub stays on json.
-//   - colony-only (opt-in, never the default; customer_store_only.go): after
-//     a verified boot, colony.db is the only copy of the CRM fields and the
-//     consent records, and user records are written without the CRM fields.
+//   - json: colony.db could not be opened. The hub serves the user JSON,
+//     refuses consent writes and deletes that need colony, and leaves the
+//     file untouched.
+//   - colony: a first boot whose sync or read-back did not verify. Reads of
+//     the CRM fields come from colony, falling back to the JSON per field
+//     and per person, and the JSON is still written, so the next boot can
+//     migrate again.
 //
-// The JSON files are never rewritten by the migration. They are the backup
-// and the rollback path. Before each shadow or colony boot opens colony.db,
-// a copy of it is kept as colony.db.bak-<time> (newest few only).
+// The JSON files are never rewritten by the import, and the migration keeps
+// them as users.migrated and consents.migrated. Before each boot that opens
+// colony.db, a copy of it is kept as colony.db.bak-<time> (newest few only).
 //
 // Failure never blocks the hub: a file that is unreadable, written by a newer
 // colony release, or still locked by another process after the boot retry
@@ -59,8 +54,13 @@ const (
 	// hubCustomerStoreEnv selects the mode.
 	hubCustomerStoreEnv = "HIVE_HUB_CUSTOMER_STORE"
 
-	hubCustomerStoreJSON   = "json"
-	hubCustomerStoreShadow = "shadow"
+	// hubCustomerStoreJSON is the effective state when colony.db cannot be
+	// opened: the hub serves the user JSON and refuses customer writes that
+	// need colony. It is never requested (#20150).
+	hubCustomerStoreJSON = "json"
+	// hubCustomerStoreColony is the fail-safe state of a first colony-only
+	// boot whose sync or read-back did not verify: the JSON stays written
+	// and read per field, and the next boot tries the migration again.
 	hubCustomerStoreColony = "colony"
 
 	// hubCustomerStoreMigration names the one-time import in colony's meta
@@ -161,21 +161,22 @@ func openHubCustomerStoreFile(ctx context.Context, logger *slog.Logger, path, mo
 	}
 }
 
-// hubCustomerStoreDefault is the mode when HIVE_HUB_CUSTOMER_STORE is unset
-// or blank (#19972). json stays a valid value and the rollback.
-const hubCustomerStoreDefault = hubCustomerStoreColony
+// hubCustomerStoreDefault is the hub's customer store (#19972, #20150): the
+// colony store is the only one. The first boot of a hub that ran on the
+// retired json or shadow mode, or on the old colony mode, imports and
+// verifies every record, then keeps the JSON as *.migrated copies
+// (customer_store_only.go); nothing is deleted.
+const hubCustomerStoreDefault = hubCustomerStoreColonyOnly
 
-// parseHubCustomerStoreMode reads the mode. Unset is the colony default; an
-// unknown value is json, so a mistyped rollback can never move the hub onto
-// colony.
+// parseHubCustomerStoreMode reads HIVE_HUB_CUSTOMER_STORE. Every value runs
+// the colony store: unset, colony and colony-only are ok; the retired json
+// and shadow values, and unknown ones, are not ok, so boot logs them.
 func parseHubCustomerStoreMode(raw string) (string, bool) {
 	switch m := strings.ToLower(strings.TrimSpace(raw)); m {
-	case "":
+	case "", hubCustomerStoreColony, hubCustomerStoreColonyOnly:
 		return hubCustomerStoreDefault, true
-	case hubCustomerStoreJSON, hubCustomerStoreShadow, hubCustomerStoreColony, hubCustomerStoreColonyOnly:
-		return m, true
 	}
-	return hubCustomerStoreJSON, false
+	return hubCustomerStoreDefault, false
 }
 
 // hubCustomerStorePath is /data/saas/colony.db: next to the users directory
@@ -288,9 +289,11 @@ type hubCustomerStoreSyncReport struct {
 	Parity     bool
 }
 
-// openHubCustomerStore opens the store for mode and, in shadow or colony
-// mode, runs the boot sync. It returns the effective mode: json whenever the
-// store cannot be used.
+// openHubCustomerStore opens the store and, before the colony-only
+// migration has run, the boot sync. mode is colony-only in production; tests
+// may ask for the colony fail-safe state, which a migrated store never takes
+// (#20150). It returns the effective mode: json whenever the store cannot be
+// used.
 func openHubCustomerStore(ctx context.Context, logger *slog.Logger, mode string) string {
 	if logger == nil {
 		logger = slog.Default()
@@ -299,14 +302,12 @@ func openHubCustomerStore(ctx context.Context, logger *slog.Logger, mode string)
 	path := hubCustomerStorePath()
 	_, statErr := os.Stat(path)
 	exists := statErr == nil
-	if mode == hubCustomerStoreJSON && !exists {
-		return hubCustomerStoreJSON
+	if mode != hubCustomerStoreColony {
+		mode = hubCustomerStoreColonyOnly
 	}
-	if mode != hubCustomerStoreJSON {
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			logger.Warn("hub customer store: mkdir failed; staying in json mode", "error", crmErrClass(err))
-			return hubCustomerStoreJSON
-		}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		logger.Warn("hub customer store: mkdir failed; staying in json mode", "error", crmErrClass(err))
+		return hubCustomerStoreJSON
 	}
 	st, err := openHubCustomerStoreFile(ctx, logger, path, mode, hubCustomerStoreLockWait(logger))
 	if err != nil {
@@ -329,31 +330,18 @@ func openHubCustomerStore(ctx context.Context, logger *slog.Logger, mode string)
 			"requested", mode, "error", crmErrClass(err))
 		return hubCustomerStoreJSON
 	}
-	if mode != hubCustomerStoreColonyOnly {
-		// Back from colony-only: the CRM fields and consent files are
-		// written back from colony first (#19972).
-		if restored, err := restoreHubFromColonyOnly(st, time.Now()); err != nil {
-			// The data is only in colony: stay colony-only rather than
-			// serve records without it. The next boot tries again.
-			logger.Warn("hub customer store: restore from colony-only failed; staying colony-only", "requested", mode,
-				"error", crmErrClass(err))
-			mode = hubCustomerStoreColonyOnly
-		} else if restored {
-			logger.Info("hub customer store: restored json from colony-only", "mode", mode)
-			if err := syncHubColonyOnlyGuard(st); err != nil {
-				logger.Warn("hub customer store: colony-only guard not cleared", "error", crmErrClass(err))
-			}
-		}
+	// A store the colony-only migration took over is always run colony-only:
+	// its user records are stripped, and nothing writes them back (#20150).
+	migrated, err := hubColonyOnlyMigrated(st)
+	if err != nil {
+		_ = st.Close()
+		logger.Warn("hub customer store: colony-only check failed; json mode", "error", crmErrClass(err))
+		return hubCustomerStoreJSON
 	}
-	migrated := false
+	if migrated {
+		mode = hubCustomerStoreColonyOnly
+	}
 	if mode == hubCustomerStoreColonyOnly {
-		m, err := hubColonyOnlyMigrated(st)
-		if err != nil {
-			_ = st.Close()
-			logger.Warn("hub customer store: colony-only check failed; json mode", "error", crmErrClass(err))
-			return hubCustomerStoreJSON
-		}
-		migrated = m
 		if migrated {
 			// A consents directory beside a store colony-only took over is
 			// never read as the truth: it is set aside, not deleted.
@@ -372,7 +360,7 @@ func openHubCustomerStore(ctx context.Context, logger *slog.Logger, mode string)
 			}
 		}
 	}
-	if mode != hubCustomerStoreJSON && exists {
+	if exists {
 		// Backed up only once the lock is held, from a consistent read of
 		// the open store, so a boot that fails closed never rotates a good
 		// backup out.
@@ -392,7 +380,7 @@ func openHubCustomerStore(ctx context.Context, logger *slog.Logger, mode string)
 			logger.Info("hub customer store: colony-only forget pass", "forgotten", forgotten, "orphans_held", held)
 		}
 	}
-	if mode != hubCustomerStoreJSON && !migrated {
+	if !migrated {
 		rep, err := syncHubCustomerStore(ctx, st)
 		if err != nil {
 			_ = st.Close()
@@ -472,7 +460,7 @@ func (s *HubServer) startHubCustomerStore(ctx context.Context) {
 	raw := os.Getenv(hubCustomerStoreEnv)
 	mode, ok := parseHubCustomerStoreMode(raw)
 	if !ok {
-		logger.Warn("hub customer store: unknown mode; using json", "env", hubCustomerStoreEnv)
+		logger.Warn("hub customer store: retired or unknown mode; the colony store is used", "env", hubCustomerStoreEnv)
 	}
 	if got := openHubCustomerStore(ctx, logger, mode); got != mode {
 		logger.Warn("hub customer store: running in json mode", "requested", mode)
@@ -1090,7 +1078,7 @@ func crmConsentEqual(a, b store.Consent) bool {
 		a.DeliveredRev == b.DeliveredRev
 }
 
-// crmMirrorUser is the dual-write hook in saveSaaSUser (shadow and colony).
+// crmMirrorUser is the dual-write hook in saveSaaSUser (colony fail-safe state).
 func crmMirrorUser(u *SaaSUser) {
 	st, mode := hubCRM.active()
 	if st == nil || mode == hubCustomerStoreJSON || u == nil {

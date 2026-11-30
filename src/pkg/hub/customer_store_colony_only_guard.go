@@ -10,7 +10,7 @@ package hub
 // and keeps the real one beside it. This hub puts the real version back
 // before it opens the file and raises it again once the store is open, so
 // the file is guarded for as long as it is colony-only, including after a
-// crash. A store that is not colony-only (json, shadow or colony mode) is
+// crash. A store that is not colony-only (the colony fail-safe state, or a store before its migration) is
 // never guarded.
 
 import (

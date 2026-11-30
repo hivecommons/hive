@@ -44,7 +44,7 @@ func clearCustomersStoreEnv(t *testing.T) {
 	t.Setenv(config.EnvCustomersEnrichmentAutoAccept, "")
 }
 
-// The store mode and the auto-accept policy default to shadow (#19972) and
+// The store is colony, the only store (#20150), and the auto-accept policy defaults to
 // off, only
 // an owner can change them, the saved value round-trips with its effective
 // value, an unrelated PUT leaves them alone, and an empty value goes back to
@@ -53,11 +53,11 @@ func TestGovernorFeatures_CustomersStoreAndAutoAcceptRoundTrip(t *testing.T) {
 	clearCustomersStoreEnv(t)
 	s := covApiServer(t)
 	got := readCustomersStoreFeatures(t, s).Features
-	if got.Store != "" || got.StoreEffective != config.CustomersStoreShadow ||
+	if got.Store != "" || got.StoreEffective != config.CustomersStoreColony ||
 		got.AutoAccept != "" || got.AutoAcceptEffective != config.CustomersAutoAcceptOff {
-		t.Fatalf("default payload = %+v, want unset, shadow and off", got)
+		t.Fatalf("default payload = %+v, want unset, colony and off", got)
 	}
-	if got.Defaults.Store != config.CustomersStoreShadow || got.Defaults.AutoAccept != config.CustomersAutoAcceptOff {
+	if got.Defaults.Store != config.CustomersStoreColony || got.Defaults.AutoAccept != config.CustomersAutoAcceptOff {
 		t.Fatalf("defaults = %+v", got.Defaults)
 	}
 
@@ -65,7 +65,7 @@ func TestGovernorFeatures_CustomersStoreAndAutoAcceptRoundTrip(t *testing.T) {
 		"customersEnrichmentEnabled":      true,
 		"customersEnrichmentGitdmEnabled": true,
 		"customersEnrichmentAutoAccept":   " GITDM_HIGH ",
-		"customersStore":                  "Shadow",
+		"customersStore":                  "Colony-Only",
 	}
 	if rec := putFeatures(s, body, func(r *http.Request) {
 		r.Header.Set("X-Hive-Role", "read-write")
@@ -78,11 +78,11 @@ func TestGovernorFeatures_CustomersStoreAndAutoAcceptRoundTrip(t *testing.T) {
 	if rec := doPut(s, "/api/config/governor/features", body); rec.Code != http.StatusOK {
 		t.Fatalf("PUT: %d - %s", rec.Code, rec.Body.String())
 	}
-	if c := s.deps.Config.Customers; c.Store != config.CustomersStoreShadow || c.Enrichment.AutoAccept != config.CustomersAutoAcceptGitdmHigh {
-		t.Fatalf("saved store=%q auto_accept=%q, want normalised shadow and gitdm_high", c.Store, c.Enrichment.AutoAccept)
+	if c := s.deps.Config.Customers; c.Store != config.CustomersStoreColonyOnly || c.Enrichment.AutoAccept != config.CustomersAutoAcceptGitdmHigh {
+		t.Fatalf("saved store=%q auto_accept=%q, want normalised colony-only and gitdm_high", c.Store, c.Enrichment.AutoAccept)
 	}
 	got = readCustomersStoreFeatures(t, s).Features
-	if got.Store != config.CustomersStoreShadow || got.StoreEffective != config.CustomersStoreShadow ||
+	if got.Store != config.CustomersStoreColonyOnly || got.StoreEffective != config.CustomersStoreColony ||
 		got.AutoAccept != config.CustomersAutoAcceptGitdmHigh || got.AutoAcceptEffective != config.CustomersAutoAcceptGitdmHigh {
 		t.Fatalf("after PUT = %+v", got)
 	}
@@ -90,7 +90,7 @@ func TestGovernorFeatures_CustomersStoreAndAutoAcceptRoundTrip(t *testing.T) {
 	if rec := doPut(s, "/api/config/governor/features", map[string]any{"retroEnabled": true}); rec.Code != http.StatusOK {
 		t.Fatalf("unrelated PUT: %d", rec.Code)
 	}
-	if c := s.deps.Config.Customers; c.Store != config.CustomersStoreShadow || c.Enrichment.AutoAccept != config.CustomersAutoAcceptGitdmHigh {
+	if c := s.deps.Config.Customers; c.Store != config.CustomersStoreColonyOnly || c.Enrichment.AutoAccept != config.CustomersAutoAcceptGitdmHigh {
 		t.Fatal("a PUT that did not mention them changed the store or auto-accept")
 	}
 
@@ -103,10 +103,10 @@ func TestGovernorFeatures_CustomersStoreAndAutoAcceptRoundTrip(t *testing.T) {
 		t.Fatalf("gitdm off = %+v, want saved gitdm_high, effective off", got)
 	}
 
-	// Env overrides are reported as effective.
-	t.Setenv(config.EnvCustomersStore, config.CustomersStoreColony)
-	if got = readCustomersStoreFeatures(t, s).Features; got.Store != config.CustomersStoreShadow || got.StoreEffective != config.CustomersStoreColony {
-		t.Fatalf("env override = %+v, want saved shadow, effective colony", got)
+	// A retired env value changes nothing: the store is colony.
+	t.Setenv(config.EnvCustomersStore, "json")
+	if got = readCustomersStoreFeatures(t, s).Features; got.StoreEffective != config.CustomersStoreColony {
+		t.Fatalf("retired env value = %+v, want effective colony", got)
 	}
 	t.Setenv(config.EnvCustomersStore, "")
 
@@ -117,16 +117,18 @@ func TestGovernorFeatures_CustomersStoreAndAutoAcceptRoundTrip(t *testing.T) {
 	if c := s.deps.Config.Customers; c.Store != "" || c.Enrichment.AutoAccept != "" {
 		t.Fatalf("empty saved store=%q auto_accept=%q, want both unset", c.Store, c.Enrichment.AutoAccept)
 	}
-	if got = readCustomersStoreFeatures(t, s).Features; got.StoreEffective != config.CustomersStoreShadow {
-		t.Fatalf("store effective after clear = %q, want the shadow default", got.StoreEffective)
+	if got = readCustomersStoreFeatures(t, s).Features; got.StoreEffective != config.CustomersStoreColony {
+		t.Fatalf("store effective after clear = %q, want colony", got.StoreEffective)
 	}
 
-	// An explicit json is saved and stays json: it is the rollback.
-	if rec := doPut(s, "/api/config/governor/features", map[string]any{"customersStore": "json"}); rec.Code != http.StatusOK {
-		t.Fatalf("PUT json: %d", rec.Code)
-	}
-	if got = readCustomersStoreFeatures(t, s).Features; got.Store != config.CustomersStoreJSON || got.StoreEffective != config.CustomersStoreJSON {
-		t.Fatalf("explicit json = %+v, want saved and effective json", got)
+	// The retired json and shadow values are refused, and nothing is saved.
+	for _, retired := range []string{"json", "shadow"} {
+		if rec := doPut(s, "/api/config/governor/features", map[string]any{"customersStore": retired}); rec.Code != http.StatusBadRequest {
+			t.Fatalf("PUT %s: %d, want 400", retired, rec.Code)
+		}
+		if s.deps.Config.Customers.Store != "" {
+			t.Fatalf("a refused %s PUT saved %q", retired, s.deps.Config.Customers.Store)
+		}
 	}
 }
 
@@ -145,7 +147,7 @@ func TestGovernorFeatures_CustomersStoreRejectsUnknownValues(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Errorf("%v = %d, want 400", body, rec.Code)
 		}
-		if c := s.deps.Config.Customers; c.Enrichment.IsEnabled() || c.Store != "" || c.Enrichment.AutoAccept != "" {
+		if c := s.deps.Config.Customers; c.Enrichment.Enabled != nil || c.Store != "" || c.Enrichment.AutoAccept != "" {
 			t.Fatalf("%v changed the config: store=%q auto_accept=%q", body, c.Store, c.Enrichment.AutoAccept)
 		}
 	}
@@ -160,8 +162,7 @@ func TestFeaturesTab_CustomersStoreMarkup(t *testing.T) {
 		`yamlHint('customers.enrichment.auto_accept')`,
 		`data-arg1="customersStore" data-arg-types="s,s,v"`,
 		`data-arg1="customersEnrichmentAutoAccept" data-arg-types="s,s,v"`,
-		`['shadow', 'shadow']`,
-		`['colony', 'colony']`,
+		`['', 'default (colony)'], ['colony', 'colony'], ['colony-only', 'colony-only']]`,
 		`['gitdm_high', 'gitdm_high']`,
 		`key: 'customers.store'`,
 		`key: 'customers.enrichment.auto_accept'`,
@@ -170,9 +171,11 @@ func TestFeaturesTab_CustomersStoreMarkup(t *testing.T) {
 			t.Errorf("index.html missing %q", want)
 		}
 	}
-	// colony-only (#19972) is offered, after the default and never as it.
-	if !strings.Contains(html, `['json', 'json'], ['colony-only', 'colony-only']]`) {
-		t.Error("the Settings select does not offer colony-only")
+	// json and shadow are retired (#20150): the select no longer offers them.
+	for _, retired := range []string{`['json', 'json']`, `['shadow', 'shadow']`} {
+		if strings.Contains(html, retired) {
+			t.Errorf("the Settings select still offers the retired %s", retired)
+		}
 	}
 	if strings.Contains(html, `['', 'default (colony-only)']`) {
 		t.Error("colony-only must never be the default")

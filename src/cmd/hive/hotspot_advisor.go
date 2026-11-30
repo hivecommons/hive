@@ -280,6 +280,11 @@ func runHotspotAdvisor(ctx context.Context, cfg *config.Config, ghClient *github
 		if ctx.Err() != nil {
 			return
 		}
+		// A mixed hive's forge repo is never read or filed against
+		// through GitHub (hivecommons/hive#19709).
+		if githubClientForRepo(cfg, ghClient, repo) == nil {
+			continue
+		}
 		prs, conflicts := store.Snapshot(repo)
 		hs := hotspot.Analyze(repo, prs, conflicts, read, opts, now)
 		if g.HotspotIssuesEnabled() {

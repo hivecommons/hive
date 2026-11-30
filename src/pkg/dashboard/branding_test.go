@@ -87,7 +87,7 @@ const sampleIndex = `<html><head><title>Hive Dashboard</title>` +
 	`</head><body><span class="oc-logo-icon">🐝</span>` +
 	`<div class="oc-logo-title">HIVE</div>` +
 	`<div class="oc-logo-sub">GATEWAY DASHBOARD</div>` +
-	`<h1><span class="bee">🐝</span> KubeStellar Hive Dashboard</h1>` +
+	`<h1><span class="bee">🐝</span> Hive Dashboard</h1>` +
 	`<span class="wb-bee">&#x1F41D;</span>` +
 	`<script>const s="HIVE appears in script too";</script></body></html>`
 

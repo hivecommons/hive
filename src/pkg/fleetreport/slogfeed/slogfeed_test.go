@@ -807,6 +807,30 @@ func TestDiskPressureErrorsReportAsDataDiskPressure(t *testing.T) {
 	}
 }
 
+// A revoked or wrong GitHub token makes every call site log its own WARN with
+// a "401 Bad credentials" error. It must land under the local-only
+// github_credentials_rejected class, not as unclassified_error_repeated
+// (hivecommons/hive#20621).
+func TestGitHubBadCredentialsReportAsCredentialsRejected(t *testing.T) {
+	logger, seen, _ := newFeed(t)
+	logger.Warn("failed to fetch issues", "repo", "runner-images",
+		"error", "listing issues for acme/runner-images: GET https://api.github.com/repos/acme/runner-images/issues?page=1&per_page=100&state=open: 401 Bad credentials []")
+	logger.With("error", errors.New("GET https://api.github.com/repos/acme/x/pulls: 401 Bad credentials []")).Warn("failed to fetch PRs")
+	if len(*seen) != 2 {
+		t.Fatalf("observed = %+v, want two", *seen)
+	}
+	for i, got := range *seen {
+		if got.class != fleetreport.ClassGitHubCredentialsRejected || got.key != fleetreport.LogFedKeyPrefix+githubBadCredentialsKey {
+			t.Fatalf("observed[%d] = %+v, want class %q", i, got, fleetreport.ClassGitHubCredentialsRejected)
+		}
+	}
+	// Other fetch failures stay unclassified.
+	logger.Warn("failed to fetch issues", "repo", "runner-images", "error", "GET https://api.github.com/x: 404 Not Found []")
+	if len(*seen) != 3 || (*seen)[2].class != fleetreport.ClassUnclassifiedRepeated {
+		t.Fatalf("non-401 errors must stay unclassified: %+v", *seen)
+	}
+}
+
 func TestMergeCIRefusalLogsWithoutFleetReport(t *testing.T) {
 	now := time.Date(2026, 10, 26, 14, 30, 19, 0, time.UTC)
 	tr := fleetreport.NewRuntimeTracker(func() time.Time { return now })

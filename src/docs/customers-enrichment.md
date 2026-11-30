@@ -6,9 +6,17 @@ contributions to CNCF projects. Hive uses the
 [hivecommons/colony](https://github.com/hivecommons/colony) resolver for the
 lookups.
 
-**Enrichment is off by default.** When an owner turns it on, gitdm is on
-unless explicitly disabled; devstats and crowd.dev remain off. With enrichment
-off, no file is downloaded, no lookup is made and nothing extra is stored or shown.
+**Defaults (changed in [#20704](https://github.com/hivecommons/hive/issues/20704)).**
+With the Customers section on (its own default), enrichment and its gitdm
+source are **on by default**. devstats is **on by default only on a
+CNCF-project hive**, one whose managed repos include a repo of a CNCF project
+(see [CNCF-project detection](#cncf-project-detection)), and off everywhere
+else. crowd.dev and auto-accept stay off. An explicit setting always wins:
+`enabled: true` or `enabled: false` in hive.yaml, a Settings switch, or the
+`HIVE_CUSTOMERS_ENRICHMENT_*` environment variable. A hive that saved
+`enabled: false` for any of these keeps it off. With Customers off, or
+enrichment set off, no file is downloaded, no lookup is made and nothing extra
+is stored or shown.
 
 ## Sources
 
@@ -38,6 +46,36 @@ switch on it:
    `/data/customers/enrichment.json`, and writes one audit line
    (`customer_enrichment`, person id and provider) when a person's facts
    change.
+
+## CNCF-project detection
+
+When `customers.enrichment.devstats.enabled` is unset and no
+`HIVE_CUSTOMERS_ENRICHMENT_DEVSTATS_ENABLED` is given, the devstats default
+is decided by whether this hive manages a repo that belongs to a CNCF project:
+
+1. The enrichment sweep fetches the public devstats project and repo list
+   (the `Repos` call of the devstats API at `devstats.cncf.io`, for every
+   repository group of the All CNCF database). It is one request that carries
+   no login, email, repo name or anything else from the hive; the answer is
+   the same for every hive.
+2. Each managed repo (`project.repos`) is matched against it, ignoring case.
+   An exact repo match wins. Otherwise a repo whose owner's devstats repos all
+   belong to one CNCF project matches that project, which covers a new repo
+   devstats has not listed yet. The groups `Not specified`, `CNCF` and
+   `CNCF TOC` are not projects and never match.
+3. The answer is cached for 24 hours and computed again at once when the
+   managed repos change. The decision is logged at info level once, when it
+   changes, with the matched project and repo.
+4. Detection fails closed. Until it has succeeded, and when it fails with no
+   earlier answer for the same repos, devstats stays off. A refresh that fails
+   keeps an earlier answer for the same repos for up to 72 hours, so a short
+   devstats outage does not switch devstats off and delete stored activity,
+   and is retried after an hour.
+
+Detection runs only while it decides something: with Customers and enrichment
+on and the devstats switch unset. Settings shows the outcome next to the
+devstats switch, for example "On (default: CNCF project detected: Argo)",
+"Off (default: no CNCF project repos)" or "Off (set in config)".
 
 ## How devstats works
 
@@ -85,10 +123,11 @@ it stands down when the hive's API budget asks optional work to wait.
   and the provider, and each change to the crowd.dev token writes one saying
   only that the token changed. Never the facts found or the token.
 
-Enrichment results are kept in `/data/customers/enrichment.json` (mode 0600),
-keyed by person id with the source and fetch time of each fact. The file can be
-deleted at any time; it is rebuilt from the sources. With `customers.store`
-`shadow` (the default) or `colony` they are also written to `/data/customers/colony.db` as
+Enrichment results are kept in the colony store, `/data/customers/colony.db`
+([#20150](https://github.com/hivecommons/hive/issues/20150)), keyed by person
+id with the source and fetch time of each fact; they are rebuilt from the
+sources. A hive that kept them in `enrichment.json` imports it once and keeps it
+as `enrichment.json.migrated`. They are written as
 suggested enrichment facts: the current gitdm affiliation (source
 `colony:gitdm`, with its confidence and the identity it matched) and one
 `activity:<project>` count per devstats project (source `colony:devstats`).
@@ -108,38 +147,53 @@ the one above it on, and the whole block needs Customers on.
 
 | hive.yaml key | Default | Environment override | Meaning |
 |---|---|---|---|
-| `customers.enrichment.enabled` | `false` | `HIVE_CUSTOMERS_ENRICHMENT_ENABLED` | Master switch |
+| `customers.enrichment.enabled` | `true` (needs Customers on) | `HIVE_CUSTOMERS_ENRICHMENT_ENABLED` | Master switch. `false` turns every source off |
 | `customers.enrichment.gitdm.enabled` | `true` | `HIVE_CUSTOMERS_ENRICHMENT_GITDM_ENABLED` | gitdm source (requires enrichment on) |
 | `customers.enrichment.gitdm.refresh_interval` | `24h` | `HIVE_CUSTOMERS_ENRICHMENT_GITDM_REFRESH_INTERVAL` | How often the public gitdm files are downloaded again (a Go duration, at least `1h`) |
-| `customers.enrichment.devstats.enabled` | `false` | `HIVE_CUSTOMERS_ENRICHMENT_DEVSTATS_ENABLED` | devstats source |
+| `customers.enrichment.devstats.enabled` | unset: `true` on a CNCF-project hive, `false` otherwise | `HIVE_CUSTOMERS_ENRICHMENT_DEVSTATS_ENABLED` | devstats source (requires enrichment on). See [CNCF-project detection](#cncf-project-detection) |
 | `customers.enrichment.devstats.hourly_limit` | `30` | `HIVE_CUSTOMERS_ENRICHMENT_DEVSTATS_HOURLY_LIMIT` | devstats lookups all people may make in one hour (at most `120`) |
 | `customers.enrichment.crowddev.enabled` | `false` | `HIVE_CUSTOMERS_ENRICHMENT_CROWDDEV_ENABLED` | crowd.dev source |
 | `customers.enrichment.auto_accept` | `off` | `HIVE_CUSTOMERS_ENRICHMENT_AUTO_ACCEPT` | Auto-accept policy: `off` or `gitdm_high`. Off whenever gitdm is off; an unknown value means `off` (Settings refuses one). Settings shows it as **Auto-accept gitdm affiliations** under Enrichment sources |
 | `customers.enrichment.crowddev.token_file` | `/data/secrets/customers_crowddev_token` | `HIVE_CUSTOMERS_ENRICHMENT_CROWDDEV_TOKEN_FILE` | Keystore-sealed crowd.dev API token. `HIVE_CUSTOMERS_ENRICHMENT_CROWDDEV_TOKEN` supplies the token directly and wins over the file |
-| `customers.store` | `shadow` | `HIVE_CUSTOMERS_STORE` | Where person records and enrichment results live: `shadow` (the default since [#19972](https://github.com/hivecommons/hive/issues/19972): the JSON stays authoritative and colony is written alongside it), `colony`, `json` (the rollback) or `colony-only` (opt-in, never the default: `colony.db` only, the JSON files renamed `*.migrated`; setting another mode writes them back on the next start) (see [the colony store](design/colony-customer-data-backend.md#migration)). The default moves to `colony` once parity is confirmed on the project's own hive. An unknown `HIVE_CUSTOMERS_STORE` falls back to `customers.store`; an unknown value with nothing valid saved means `json`. Read at startup. Settings shows it as **Customer record store**, below Enrichment sources, and refuses an unknown value |
+| `customers.store` | `colony` | `HIVE_CUSTOMERS_STORE` | Where person records and enrichment results live: always the colony store, `/data/customers/colony.db` ([#20150](https://github.com/hivecommons/hive/issues/20150)). `colony` and `colony-only` are accepted and mean the same; `json` and `shadow` are retired (refused by Settings, logged at startup and ignored). A hive that ran on another mode imports `people.json` and `enrichment.json` on its first start, verifies the copy and renames them `*.migrated` (never deleted); `hive colony export --format hive-people-json` writes them back out (see [the colony store](design/colony-customer-data-backend.md#migration)). Settings shows it as **Customer record store**, below Enrichment sources |
 
 The crowd.dev token is never stored in hive.yaml. Settings saves it through the
 owner-only `POST /api/customers/enrichment/settings`, which seals it into the
 token file and only ever reports whether a token is set.
 
+To opt out, set the switch you want off explicitly:
+
 ```yaml
 customers:
   enrichment:
-    enabled: true
-    gitdm:
-      enabled: true
-      refresh_interval: 24h
+    enabled: false        # every source off
+    # or keep enrichment and turn one source off:
+    # devstats:
+    #   enabled: false    # no login is ever sent to devstats
+    # gitdm:
+    #   enabled: false
 ```
 
 ## Privacy
 
 The Customers section's rule is that nothing it stores leaves the hive
 ([design, section 12](design/customers.md#12-agents-and-privacy-guard-rails)).
-Enrichment is the reviewed exception, and only when an owner turns it on:
+Enrichment is the reviewed exception:
 
-- gitdm sends nothing about anyone. It downloads public files.
-- devstats and crowd.dev send a confirmed customer's public GitHub login, and
-  nothing else, to a CNCF or Linux Foundation service. Both are listed in
+- gitdm sends nothing about anyone. It downloads public files. It is on by
+  default with Customers.
+- CNCF-project detection sends nothing about anyone. It downloads the public
+  devstats project and repo list.
+- devstats sends a confirmed customer's public GitHub login, and nothing else,
+  to CNCF devstats. **This happens by default on a CNCF-project hive with
+  Customers on**; on every other hive it happens only when an owner turns
+  devstats on. To make sure no login is ever sent, set
+  `customers.enrichment.devstats.enabled: false` (or
+  `HIVE_CUSTOMERS_ENRICHMENT_DEVSTATS_ENABLED=false`, or switch devstats off
+  in Settings, Features), or set `customers.enrichment.enabled: false`.
+- crowd.dev, when an owner turns it on and supplies a token, sends a confirmed
+  customer's public GitHub login to the crowd.dev API.
+- devstats, detection and crowd.dev are listed in
   [telemetry.md](telemetry.md) with their switches.
 - No request carries the hive's identity, a user name or a token other than the
   crowd.dev API token the owner supplied. Requests use a generic User-Agent and

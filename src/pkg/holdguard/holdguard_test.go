@@ -365,6 +365,7 @@ func TestCommentBodyNamesEvidenceWithoutMentions(t *testing.T) {
 		"`mallory`",
 		"sneak: saas.go",
 		"`" + ReHoldLabel + "`",
+		"submit an approval of the current head as a trusted merger",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("comment missing %q:\n%s", want, body)
@@ -479,5 +480,29 @@ func TestLiftCoversObservedHead(t *testing.T) {
 				t.Fatalf("LiftCoversObservedHead(%+v, %+v, %q) = %v, want %v", tc.lift, tc.rec, tc.current, got, tc.want)
 			}
 		})
+	}
+}
+
+// A first-hold snapshot was never re-held by the guard, so the approval
+// probe must skip it; only a re-hold with proven or legacy provenance runs.
+func TestApprovalReleasableOnlyForGuardReHolds(t *testing.T) {
+	s := Load(filepath.Join(t.TempDir(), "hold-guard.json"))
+	s.Snapshot("r", 1, "h1", nil)
+	rec, _ := s.Recorded("r", 1)
+	if rec.ReHoldEventID != ReHoldNone || rec.ApprovalReleasable() {
+		t.Fatalf("snapshot entry = %+v, want ReHoldNone and not releasable", rec)
+	}
+	s.ReArm("r", 1, "h2", nil)
+	rec, _ = s.Recorded("r", 1)
+	if rec.ApprovalReleasable() {
+		t.Fatal("unproven re-hold must not be approval-releasable")
+	}
+	s.RecordReHoldEvent("r", 1, "h2", 42)
+	rec, _ = s.Recorded("r", 1)
+	if !rec.ApprovalReleasable() {
+		t.Fatal("proven re-hold must be approval-releasable")
+	}
+	if !(Entry{}).ApprovalReleasable() {
+		t.Fatal("legacy entry (zero ReHoldEventID) must stay approval-releasable")
 	}
 }

@@ -718,6 +718,14 @@ func (s *Server) handleResume(w http.ResponseWriter, r *http.Request) {
 	// No-op guard, mirror of handlePause: resuming an agent that is not
 	// paused must report changed:false with the authoritative state.
 	if proc, err := s.deps.AgentMgr.GetStatus(name); err == nil && proc != nil && !proc.Paused {
+		// A running agent can still carry a stale `paused: true` in its
+		// per-agent file that would re-pause it at the next restart
+		// (#20628); the owner asked for it to run, so clear that too.
+		if s.deps.Config != nil {
+			if err := s.deps.Config.ClearAgentFilePauseFor(name); err != nil {
+				s.deps.Logger.Warn("resume: could not clear per-agent file pause", "agent", name, "error", err)
+			}
+		}
 		s.auditFromRequest(r, "resume", auditDetail("result", "noop-not-paused"), name)
 		pauseToggleResponse(w, "resumed", name, false, false, s.currentStatusSeq())
 		return
