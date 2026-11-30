@@ -20,3 +20,13 @@ func TestDelegatesToCrux(t *testing.T) {
 		t.Fatalf("SanitizeJSON = %s (%+v)", out, st)
 	}
 }
+
+// TestStripAIAttributionDelegates pins the root-module entry point to the
+// shared crux attribution filter (hivecommons/hive#20620).
+func TestStripAIAttributionDelegates(t *testing.T) {
+	in := "Fix\n\nSigned-off-by: A <a@example.com>\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+	got, n := StripAIAttribution(in)
+	if got != "Fix\n\nSigned-off-by: A <a@example.com>" || n != 1 {
+		t.Fatalf("StripAIAttribution = %q (%d)", got, n)
+	}
+}
