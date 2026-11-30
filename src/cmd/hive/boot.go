@@ -49,6 +49,7 @@ import (
 	"github.com/hivecommons/hive/pkg/rotation"
 	"github.com/hivecommons/hive/pkg/scheduler"
 	"github.com/hivecommons/hive/pkg/snapshot"
+	"github.com/hivecommons/hive/pkg/taskworkflow"
 	"github.com/hivecommons/hive/pkg/tokens"
 	"github.com/hivecommons/hive/pkg/writeback"
 )
@@ -149,20 +150,23 @@ type boot struct {
 	// userSessions is the one Sessions runtime behind /api/sessions; the
 	// dashboard dependencies are rebuilt, the runtime (and its workspace
 	// lock) is not. See userSessionRuntime.
-	userSessions                  *cruxruntime.UserSessions
-	ciFailureKicker               *ciFailureKicker
-	gov                           *governor.Governor
-	sched                         *scheduler.Scheduler
-	notifier                      *notify.Notifier
-	repoTargetMisconfigured       func() bool
-	repoTargetIssueMessage        func() string
-	advisoryIssues                map[string]int
-	advisoryStore                 *advisory.Store
-	agentMgr                      hostedRuntime
-	approvalDesk                  *toolapprove.Desk
-	approvalInbox                 *toolapprove.Inbox
-	issueClaims                   *claims.Ledger
-	dashSrv                       *dashboard.Server
+	userSessions            *cruxruntime.UserSessions
+	ciFailureKicker         *ciFailureKicker
+	gov                     *governor.Governor
+	sched                   *scheduler.Scheduler
+	notifier                *notify.Notifier
+	repoTargetMisconfigured func() bool
+	repoTargetIssueMessage  func() string
+	advisoryIssues          map[string]int
+	advisoryStore           *advisory.Store
+	agentMgr                hostedRuntime
+	approvalDesk            *toolapprove.Desk
+	approvalInbox           *toolapprove.Inbox
+	issueClaims             *claims.Ledger
+	dashSrv                 *dashboard.Server
+	// taskEngine runs task workflows (hivecommons/hive#20642); nil unless
+	// workflow.tasks.enabled is on.
+	taskEngine                    *taskworkflow.Engine
 	writeback                     *writeback.Gate
 	writebackOnce                 sync.Once
 	sessionTaintOnce              sync.Once
