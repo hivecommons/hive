@@ -1,12 +1,27 @@
 package hub
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 )
+
+// strayBrandToken is the name of a different project that hub copy once
+// carried by mistake (#20612). Declared here so this guard does not depend on
+// another test file.
+const strayBrandToken = "kubestellar"
+
+// strayBrandTextExts are the hub asset types that carry user-visible text.
+// Every file under static/ and assets/ with one of these extensions is
+// scanned, including subdirectories such as static/infra and
+// static/integrations.
+var strayBrandTextExts = map[string]bool{
+	".html": true, ".js": true, ".css": true, ".txt": true,
+	".xml": true, ".yaml": true, ".svg": true,
+}
 
 // strayBrandExemptFiles are hub pages whose subject is a different project
 // that really is named KubeStellar: the KubeStellar Console adopter reference
@@ -31,19 +46,19 @@ var strayBrandAllowed = regexp.MustCompile(strings.Join([]string{
 // brands Hive or the hub as KubeStellar again. Hive is a Hive Commons project.
 func TestHubPagesHaveNoStrayBranding(t *testing.T) {
 	var files []string
-	for _, pattern := range []string{
-		filepath.Join("static", "*.html"),
-		filepath.Join("static", "*.js"),
-		filepath.Join("static", "*.css"),
-		filepath.Join("static", "*.txt"),
-		filepath.Join("static", "*.xml"),
-		filepath.Join("assets", "*.html"),
-	} {
-		matches, err := filepath.Glob(pattern)
+	for _, root := range []string{"static", "assets"} {
+		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if !d.IsDir() && strayBrandTextExts[strings.ToLower(filepath.Ext(path))] {
+				files = append(files, path)
+			}
+			return nil
+		})
 		if err != nil {
-			t.Fatalf("glob %s: %v", pattern, err)
+			t.Fatalf("walk %s: %v", root, err)
 		}
-		files = append(files, matches...)
 	}
 	if len(files) == 0 {
 		t.Fatal("no hub pages found; the guard would be vacuous")
@@ -58,7 +73,7 @@ func TestHubPagesHaveNoStrayBranding(t *testing.T) {
 		}
 		for i, line := range strings.Split(string(raw), "\n") {
 			rest := strayBrandAllowed.ReplaceAllString(line, "")
-			if strings.Contains(strings.ToLower(rest), strayBrand) {
+			if strings.Contains(strings.ToLower(rest), strayBrandToken) {
 				t.Errorf("%s:%d carries stray KubeStellar branding: %s", f, i+1, strings.TrimSpace(line))
 			}
 		}
