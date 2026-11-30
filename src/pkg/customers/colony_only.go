@@ -796,9 +796,11 @@ func migrateColonyOnly(s *Store, logger *slog.Logger) (*Colony, error) {
 			"error", err)
 		return c, nil
 	}
-	// An enrichment.json that does not parse is never renamed away as if it
-	// were empty: the migration waits, and the file stays where it is.
-	if len(enrichData) > 0 && !json.Valid(enrichData) {
+	// An enrichment.json that does not decode (bad JSON or the wrong shape)
+	// is never renamed away as if it were empty, where a later forget would
+	// remove it as unreadable: the migration waits, and the file stays.
+	var enrichShape enrichmentFile
+	if len(enrichData) > 0 && json.Unmarshal(enrichData, &enrichShape) != nil {
 		c.logWarn("[customers] colony-only migration not run: enrichment.json does not parse; running in colony mode, the JSON kept")
 		return c, nil
 	}

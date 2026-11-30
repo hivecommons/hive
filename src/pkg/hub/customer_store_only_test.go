@@ -750,3 +750,75 @@ func TestHubColonyOnlyExportRefusesInPlace(t *testing.T) {
 		t.Fatal("an export over the live files was allowed")
 	}
 }
+
+// hive colony export is the only way back out (#20150): a record an older
+// image rewrote without crm_in_colony exports with the colony fields it
+// lacks filled in and the JSON's own values kept.
+func TestHubColonyOnlyExportFlaglessRewrite(t *testing.T) {
+	defer helperSetupTempDirs(t)()
+	users := fixtureUsers(t)
+	useHubCustomerStore(t, hubCustomerStoreColonyOnly)
+	if err := saveSaaSUser(loadSaaSUser("ada-example")); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := readHubUserForSync(mustUserPath(t, users[0]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw.CRMInColony = false
+	raw.Company = "Json Org"
+	data, _ := json.Marshal(raw)
+	if err := os.WriteFile(mustUserPath(t, users[0]), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	closeHubCustomerStore()
+
+	rep, err := ExportHubCustomerStore(filepath.Dir(saasUsersDir), t.TempDir(), false)
+	if err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	out, err := os.ReadFile(filepath.Join(rep.UsersDir, "ada-example.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got SaaSUser
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.FullName != "Ada Example" || got.Notes != users[0].Notes || got.Company != "Json Org" || got.CRMInColony {
+		t.Fatalf("exported flagless rewrite = %+v", got)
+	}
+}
+
+// A stripped record whose colony copy is gone exports as what it is, an
+// account without CRM fields and without the flag; the export still runs.
+func TestHubColonyOnlyExportStrippedWithoutColonyCopy(t *testing.T) {
+	defer helperSetupTempDirs(t)()
+	users := fixtureUsers(t)
+	st := useHubCustomerStore(t, hubCustomerStoreColonyOnly)
+	if err := saveSaaSUser(loadSaaSUser("ada-example")); err != nil {
+		t.Fatal(err)
+	}
+	if onDisk := userFileJSON(t, users[0]); onDisk["crm_in_colony"] != true {
+		t.Fatalf("record not stripped: %v", onDisk)
+	}
+	if _, err := st.Forget(crmPersonID(users[0])); err != nil {
+		t.Fatal(err)
+	}
+	closeHubCustomerStore()
+
+	rep, err := ExportHubCustomerStore(filepath.Dir(saasUsersDir), t.TempDir(), false)
+	if err != nil {
+		t.Fatalf("export with a missing colony copy: %v", err)
+	}
+	out, err := os.ReadFile(filepath.Join(rep.UsersDir, "ada-example.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(out), "crm_in_colony") {
+		t.Fatalf("exported record still flagged: %s", out)
+	}
+	if rep.Users != len(users) {
+		t.Fatalf("export report = %+v, want every user", rep)
+	}
+}

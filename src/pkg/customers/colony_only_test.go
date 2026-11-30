@@ -849,7 +849,7 @@ func TestColonyOnlyNewerJSONFailsClosed(t *testing.T) {
 	if err := os.Chtimes(pp, future, future); err != nil {
 		t.Fatal(err)
 	}
-	for _, mode := range []StoreMode{StoreColonyOnly, StoreColony, StoreColony} {
+	for _, mode := range []StoreMode{StoreColonyOnly, StoreColony} {
 		s, err := Open(dir, clk.now)
 		if err != nil {
 			t.Fatal(err)
@@ -930,5 +930,61 @@ func TestColonyOnlyFinishesAnInterruptedRename(t *testing.T) {
 	}
 	if pe, ok := again.enrich.Get(fixAda); !ok || len(pe.Affiliations) != 2 {
 		t.Errorf("enrichment = %+v", pe)
+	}
+}
+
+// hive colony export in place (the CLI default) is the way back out
+// (#20150): it writes people.json and enrichment.json back, drops the
+// colony-only document and the migration time, and the next colony-only
+// boot migrates again with nobody lost, keeping the first *.migrated copy
+// and stamping the new one.
+func TestColonyOnlyExportInPlaceThenMigrateAgain(t *testing.T) {
+	dir := fixtureDir(t)
+	clk := newClock()
+	b := bootColony(t, dir, StoreColonyOnly, clk)
+	want := len(b.store.People())
+	firstCopy := readFile(t, filepath.Join(dir, FileName+MigratedSuffix))
+	if err := b.colony.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	rep, err := ExportColony(dir, "", false)
+	if err != nil {
+		t.Fatalf("export in place: %v", err)
+	}
+	if rep.People != want {
+		t.Fatalf("exported %d people, want %d", rep.People, want)
+	}
+	if _, err := os.Stat(filepath.Join(dir, FileName)); err != nil {
+		t.Fatalf("people.json not written back: %v", err)
+	}
+	c := &Colony{dir: dir, now: clk.now}
+	if m, _ := c.readMarker(); !m.MigratedAt.IsZero() {
+		t.Fatal("the migration time survived an in-place export")
+	}
+	db, err := cstore.Open(filepath.Join(dir, ColonyFileName), cstore.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cc, err := readColonyOnly(db)
+	_ = db.Close()
+	if err != nil || cc.hasDoc {
+		t.Fatalf("colony-only document after an in-place export = %v, %v", cc.hasDoc, err)
+	}
+
+	clk.t = clk.t.Add(time.Minute)
+	b = bootColony(t, dir, StoreColonyOnly, clk)
+	if b.colony.Mode() != StoreColonyOnly {
+		t.Fatalf("mode after migrating again = %s", b.colony.Mode())
+	}
+	if got := len(b.store.People()); got != want {
+		t.Fatalf("%d people after migrating again, want %d", got, want)
+	}
+	if kept := readFile(t, filepath.Join(dir, FileName+MigratedSuffix)); string(kept) != string(firstCopy) {
+		t.Fatal("the first people.json.migrated was overwritten")
+	}
+	stamped, _ := filepath.Glob(filepath.Join(dir, FileName+MigratedSuffix+"-*"))
+	if len(stamped) != 1 {
+		t.Fatalf("second migrated copies = %v, want one stamped copy", stamped)
 	}
 }

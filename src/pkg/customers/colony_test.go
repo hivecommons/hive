@@ -421,10 +421,10 @@ func TestColonyModeReadsColony(t *testing.T) {
 		t.Fatal(err)
 	}
 	if par, _ := b.store.ColonyParity(); par.Mismatches != 1 {
-		t.Fatalf("shadow parity = %+v, want the one difference counted", par)
+		t.Fatalf("parity = %+v, want the one difference counted", par)
 	}
 	if p, _ := b.store.Get(fixBea); p.Profile.RealName.Value != "" {
-		t.Fatalf("shadow mode read colony: %+v", p.Profile.RealName)
+		t.Fatalf("a colony-side write reached the record before a boot: %+v", p.Profile.RealName)
 	}
 	if err := b.colony.Close(); err != nil {
 		t.Fatal(err)
