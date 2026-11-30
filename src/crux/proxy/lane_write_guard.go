@@ -2,12 +2,14 @@ package proxy
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -661,12 +663,53 @@ func (p *GitHubProxy) resolveGraphQLNodes(req *http.Request, agentName string, i
 	}
 	out := make(map[string]graphQLNode, len(uniq))
 	for i, n := range resp.Data.Nodes {
-		if n == nil || n.ID != uniq[i] {
+		if n == nil || !sameGraphQLNode(uniq[i], *n) {
 			return nil, fmt.Errorf("GitHub did not resolve node %s", uniq[i])
 		}
 		out[uniq[i]] = *n
 	}
 	return out, nil
+}
+
+// sameGraphQLNode reports whether n, the answer at sent's position, is the
+// node sent names. GitHub answers nodes(ids:) positionally, and answers a
+// legacy-format id (base64 of "<len>:<Type><key>") with the object's
+// next-format id, so the ids differ only by format; that answer is accepted
+// when its __typename is the type the legacy id encodes. Any other
+// mismatch is not.
+func sameGraphQLNode(sent string, n graphQLNode) bool {
+	if n.ID == sent {
+		return true
+	}
+	typ, ok := legacyNodeType(sent)
+	return ok && n.ID != "" && n.Typename == typ
+}
+
+// legacyNodeType decodes a legacy-format GraphQL node id, base64 of
+// "<len>:<Type><key>" where <len> is the length of <Type> (for example
+// "010:Repository1296269"), and returns <Type>.
+func legacyNodeType(id string) (string, bool) {
+	raw, err := base64.StdEncoding.DecodeString(id)
+	if err != nil {
+		if raw, err = base64.RawStdEncoding.DecodeString(id); err != nil {
+			return "", false
+		}
+	}
+	lenText, rest, ok := strings.Cut(string(raw), ":")
+	if !ok || lenText == "" {
+		return "", false
+	}
+	n, err := strconv.Atoi(lenText)
+	if err != nil || n <= 0 || n >= len(rest) {
+		return "", false
+	}
+	typ := rest[:n]
+	for _, r := range typ {
+		if !(r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z') {
+			return "", false
+		}
+	}
+	return typ, true
 }
 
 // graphQLEndpoint is the GraphQL URL for the forge host a request is bound

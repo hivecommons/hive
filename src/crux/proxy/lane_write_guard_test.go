@@ -14,7 +14,8 @@ import (
 )
 
 // labelGuardProxy is a test proxy whose REST lookup answers current (the
-// item's labels) for a labels URL and prs for a pulls URL, and whose GraphQL
+// item's labels) for a labels URL, prs for a pulls URL and o/r itself for
+// the repository lookup, and whose GraphQL
 // lookup answers nodes. Calls are counted per kind.
 type labelGuardProxy struct {
 	*GitHubProxy
@@ -27,6 +28,9 @@ func newLabelGuardProxy(current, prs string, nodes func(ids []string) string) *l
 		atomic.AddInt32(&lp.restCalls, 1)
 		if strings.Contains(url, "/pulls?") {
 			return []byte(prs), nil
+		}
+		if strings.HasSuffix(url, "/repos/o/r") {
+			return []byte(personPRRepoJSON), nil
 		}
 		return []byte(current), nil
 	}
@@ -495,5 +499,64 @@ func TestProxyHTTPHostGraphQLCaseVariantKeyRefused(t *testing.T) {
 	resp := h.readResponse(t)
 	if resp.StatusCode != http.StatusForbidden || resp.Header.Get(ProxyDenialHeader) != DenyReasonGraphQL {
 		t.Fatalf("status = %d, reason = %q; want 403 %s", resp.StatusCode, resp.Header.Get(ProxyDenialHeader), DenyReasonGraphQL)
+	}
+}
+
+// Legacy-format node ids (#20638): GitHub answers them with the object's
+// next-format id at the same position, so a legacy id whose answer has the
+// type it encodes resolves; a null node, a type mismatch or a changed
+// next-format id still refuses.
+func TestLaneGraphQLRefusalLegacyNodeIDs(t *testing.T) {
+	legacyRef := "MDM6UmVmMTI5NjI2OTpyZWZzL2hlYWRzL3g=" // 03:Ref1296269:refs/heads/x
+	legacyTag := "MDM6UmVmMTI5NjI2OTpyZWZzL3RhZ3MvdjE=" // 03:Ref1296269:refs/tags/v1
+	table := map[string]string{
+		legacyRef: guardNodes["REF_x"],
+		legacyTag: guardNodes["REF_tag"],
+	}
+	updateRef := func(id string) []byte {
+		return guardGraphQLBody(`mutation($i:ID!){updateRef(input:{refId:$i,oid:"abc"}){clientMutationId}}`, map[string]any{"i": id})
+	}
+
+	// A legacy tag id resolves, so the write passes (it was refused before).
+	lp := newLabelGuardProxy(`[]`, personPRJSON, nodeAnswer(table))
+	if reason := lp.laneGraphQLRefusal(restReq("POST", "/graphql", ""), "scanner", updateRef(legacyTag)); reason != "" {
+		t.Fatalf("a legacy tag ref id must resolve and pass, got %q", reason)
+	}
+	// A legacy id of a person's PR branch resolves and is refused as one.
+	if reason := lp.laneGraphQLRefusal(restReq("POST", "/graphql", ""), "scanner", updateRef(legacyRef)); !strings.Contains(reason, "#42") {
+		t.Fatalf("a legacy ref id of a person's PR branch must be refused as such, got %q", reason)
+	}
+
+	for name, node := range map[string]string{
+		"null node":  "null",
+		"other type": `{"__typename":"Label","id":"LA_x","name":"x"}`,
+		"no id":      `{"__typename":"Ref","name":"v1","prefix":"refs/tags/","repository":{"nameWithOwner":"o/r"}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			bad := newLabelGuardProxy(`[]`, `[]`, nodeAnswer(map[string]string{legacyTag: node}))
+			if reason := bad.laneGraphQLRefusal(restReq("POST", "/graphql", ""), "scanner", updateRef(legacyTag)); !strings.Contains(reason, "could not confirm") {
+				t.Fatalf("an unresolved legacy id must refuse, got %q", reason)
+			}
+		})
+	}
+	// A next-format id answered with a different id is not a format change.
+	swapped := newLabelGuardProxy(`[]`, `[]`, nodeAnswer(map[string]string{"REF_y": guardNodes["REF_tag"]}))
+	if reason := swapped.laneGraphQLRefusal(restReq("POST", "/graphql", ""), "scanner", updateRef("REF_y")); !strings.Contains(reason, "could not confirm") {
+		t.Fatalf("a different next-format id must refuse, got %q", reason)
+	}
+}
+
+func TestLegacyNodeType(t *testing.T) {
+	for id, want := range map[string]string{
+		"MDEwOlJlcG9zaXRvcnkxMjk2MjY5":         "Repository",
+		"MDM6UmVmMTI5NjI2OTpyZWZzL2hlYWRzL3g=": "Ref",
+		"REF_kwDOABCD":                         "",
+		"PR_plain":                             "",
+		"":                                     "",
+	} {
+		got, ok := legacyNodeType(id)
+		if got != want || ok != (want != "") {
+			t.Errorf("legacyNodeType(%q) = %q, %v; want %q", id, got, ok, want)
+		}
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -31,22 +32,25 @@ import (
 // (pkg/github reservedLabelPrefixes), so the label on a PR was put there by a
 // person or by the hive's own stage pass.
 //
-// A PR counts as the hive's when GitHub reports its author as a Bot (an App),
-// when the author is one of the hive's own logins (the review-thread guard's
-// HiveLogins, the App bot login), or when the audit trail says a hive agent
+// A PR counts as the hive's when its author is one of the hive's own logins
+// (the review-thread guard's HiveLogins, the App bot login), or when the audit trail says a hive agent
 // opened it (ReviewThreadGuard.OwnPR, which counts only PRs the relay
 // opened, never a person's PR it reused). A reference repo's write Login is
 // not used: it is the owner's own account, whose hand-made PRs are a
-// person's.
+// person's. Any other Bot author (a third-party App) counts as a person's.
 //
-// Fail closed: a refs list, PR lookup or ownership seam that errors or times
+// The repository is canonicalized with GET /repos/{repo} first, so a lane
+// naming a renamed or transferred repository by its old slug is still
+// matched, and when it is a fork the parent and source are asked too, since
+// a PR from the fork into them lives there (#20629).
+//
+// Fail closed: a repository lookup, refs list, PR lookup or ownership seam that errors or times
 // out refuses the write and says why.
 //
 // PRs in every state are looked up, so a lane cannot close a person's PR,
 // push, and reopen it.
 //
-// Not covered here (tracked in #20598): a PR opened from a fork into another
-// repository is not found from the fork's push; pulls/N/update-branch
+// Not covered here (tracked in #20598): pulls/N/update-branch
 // and GraphQL updatePullRequestBranch (they merge the base and add no lane
 // content); the hive's push relay (it runs in the control plane, not through
 // this proxy); and any pod whose github.com traffic is not decrypted, which
@@ -143,34 +147,130 @@ func (p *GitHubProxy) personPRPushRefusal(req *http.Request, agentName string) s
 	return ""
 }
 
-// personPRBranchRefusal refuses a lane write to branch of repo when an open
-// PR a person opened has it as head and does not carry the exemption label.
+// personPRBranchRefusal refuses a lane write to branch of repo when a PR a
+// person opened has it as head and does not carry the exemption label.
 // verb names the write in the reason ("push" or "write").
 func (p *GitHubProxy) personPRBranchRefusal(req *http.Request, agentName, verb, repo, branch string) string {
 	ref := "refs/heads/" + branch
-	owner, _, _ := strings.Cut(repo, "/")
-	prs, err := p.pushHeadPRs(req, agentName, repo, owner+":"+branch)
+	token := p.reviewLookupToken(req, agentName, repo)
+	get := p.referenceLookupOrDefault()
+	lookup := func(u string) ([]byte, error) { return get(u, token) }
+	prs, err := branchHeadPRs(lookup, referenceAPIBase(req), repo, branch)
 	if err != nil {
-		return personPRLookupFailedText(verb, ref, "open PR lookup failed: "+err.Error())
+		return personPRLookupFailedText(verb, ref, err.Error())
 	}
-	for _, pr := range prs {
-		hive, err := p.hiveAuthoredPR(repo, pr)
+	for _, h := range prs {
+		hive, err := p.hiveAuthoredPR(h.repo, h.pr)
 		if err != nil {
 			return personPRLookupFailedText(verb, ref, err.Error())
 		}
-		if hive || pr.hasLabel(mergeMethodMergeLabel) {
+		if hive || h.pr.hasLabel(mergeMethodMergeLabel) {
 			continue
 		}
-		return personPRRefusalText(verb, ref, pr)
+		return personPRRefusalText(verb, ref, h.pr)
 	}
 	return ""
 }
 
+// headLookupFunc is the GitHub GET behind the person's-PR lookup: a REST URL
+// in, the response body out. It carries no *http.Request, so a caller
+// outside this proxy (the control-plane push relay) can reuse
+// branchHeadPRs with its own client.
+type headLookupFunc func(url string) ([]byte, error)
+
+// headPR is a PR whose head is the written branch, with the repository it
+// lives in (the pushed repository, or the parent or source of a fork).
+type headPR struct {
+	repo string
+	pr   pushHeadPR
+}
+
+// pushRepoInfo is the slice of GET /repos/{repo} the lookup reads.
+type pushRepoInfo struct {
+	FullName string `json:"full_name"`
+	Fork     bool   `json:"fork"`
+	Parent   *struct {
+		FullName string `json:"full_name"`
+	} `json:"parent"`
+	Source *struct {
+		FullName string `json:"full_name"`
+	} `json:"source"`
+}
+
+// validRepoSlug reports whether s is a plain owner/name slug.
+func validRepoSlug(s string) bool {
+	owner, name, ok := strings.Cut(s, "/")
+	return ok && owner != "" && name != "" && !strings.Contains(name, "/")
+}
+
+// pushPRRepos canonicalizes repo with GET /repos/{repo} (a renamed or
+// transferred repository answers under its current full_name) and returns
+// the canonical slug followed by every repository a PR from it may live in:
+// for a fork, its parent and, when different, its source. A lookup that
+// fails or answers without a full_name is an error (fail closed).
+func pushPRRepos(lookup headLookupFunc, apiBase, repo string) ([]string, error) {
+	body, err := lookup(fmt.Sprintf("%s/repos/%s", apiBase, repo))
+	if err != nil {
+		return nil, fmt.Errorf("repository lookup failed: %w", err)
+	}
+	var info pushRepoInfo
+	if err := json.Unmarshal(body, &info); err != nil {
+		return nil, fmt.Errorf("unreadable repository answer for %s", repo)
+	}
+	if !validRepoSlug(info.FullName) {
+		return nil, fmt.Errorf("the repository answer for %s has no full_name", repo)
+	}
+	repos := []string{info.FullName}
+	if !info.Fork {
+		return repos, nil
+	}
+	if info.Parent == nil || !validRepoSlug(info.Parent.FullName) {
+		return nil, fmt.Errorf("%s is a fork but its parent could not be read", info.FullName)
+	}
+	for _, base := range []string{info.Parent.FullName, sourceFullName(info)} {
+		if base == "" || slices.ContainsFunc(repos, func(r string) bool { return strings.EqualFold(r, base) }) {
+			continue
+		}
+		repos = append(repos, base)
+	}
+	return repos, nil
+}
+
+func sourceFullName(info pushRepoInfo) string {
+	if info.Source == nil || !validRepoSlug(info.Source.FullName) {
+		return ""
+	}
+	return info.Source.FullName
+}
+
+// branchHeadPRs lists the PRs, in any state, whose head is branch of repo:
+// in the repository itself under its canonical slug, and, when it is a
+// fork, in its parent and source from {canonical-fork-owner}:{branch}.
+func branchHeadPRs(lookup headLookupFunc, apiBase, repo, branch string) ([]headPR, error) {
+	repos, err := pushPRRepos(lookup, apiBase, repo)
+	if err != nil {
+		return nil, err
+	}
+	owner, _, _ := strings.Cut(repos[0], "/")
+	head := owner + ":" + branch
+	var out []headPR
+	for _, r := range repos {
+		prs, err := pushHeadPRs(lookup, apiBase, r, head)
+		if err != nil {
+			return nil, fmt.Errorf("PR lookup in %s failed: %w", r, err)
+		}
+		for _, pr := range prs {
+			out = append(out, headPR{repo: r, pr: pr})
+		}
+	}
+	return out, nil
+}
+
 // pushHeadPRs lists the PRs in repo, open or closed, whose head is head
 // ("owner:branch").
-func (p *GitHubProxy) pushHeadPRs(req *http.Request, agentName, repo, head string) ([]pushHeadPR, error) {
-	u := fmt.Sprintf("%s/repos/%s/pulls?state=all&per_page=%d&head=%s", referenceAPIBase(req), repo, pushPRLookupPage, url.QueryEscape(head))
-	body, err := p.referenceLookupOrDefault()(u, p.reviewLookupToken(req, agentName, repo))
+func pushHeadPRs(lookup headLookupFunc, apiBase, repo, head string) ([]pushHeadPR, error) {
+	u := fmt.Sprintf("%s/repos/%s/pulls?state=all&per_page=%d&head=%s", apiBase, repo, pushPRLookupPage, url.QueryEscape(head))
+	body, err := lookup(u)
 	if err != nil {
 		return nil, err
 	}
@@ -190,11 +290,11 @@ func (p *GitHubProxy) pushHeadPRs(req *http.Request, agentName, repo, head strin
 }
 
 // hiveAuthoredPR reports whether pr was opened by the hive rather than a
-// person. An ownership seam that fails is an error (fail closed).
+// person. A Bot author is not enough on its own: a third-party App's PR (a
+// coding agent a person assigned) is that person's, so only the hive's own
+// logins and the relay's audit trail count. An ownership seam that fails is
+// an error (fail closed).
 func (p *GitHubProxy) hiveAuthoredPR(repo string, pr pushHeadPR) (bool, error) {
-	if strings.EqualFold(pr.User.Type, "Bot") {
-		return true, nil
-	}
 	var failed bool
 	g := p.guardedReviewThreadGuard(&failed)
 	var logins []string
