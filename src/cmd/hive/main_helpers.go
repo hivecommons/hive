@@ -174,6 +174,65 @@ func enforceHoldGuard(
 		}
 	}
 
+	// A standing GitHub approval can resolve only the guard's own re-hold.
+	// Keep the ledger at the approved head so a later push still detects drift.
+	if ghClient != nil && writer != nil {
+		if remover, ok := writer.(interface {
+			RemoveLabel(context.Context, string, int, string) error
+		}); ok {
+			for _, pr := range actionable.PRs.Held {
+				if pr.HeadSHA == "" {
+					continue
+				}
+				hasLabel := false
+				for _, label := range pr.Labels {
+					if strings.EqualFold(label, github.DecisionNeededLabelName()) {
+						hasLabel = true
+						break
+					}
+				}
+				if !hasLabel {
+					continue
+				}
+				repo := fullRepoName(pr.Repo, org)
+				rec, ok := store.Recorded(repo, pr.Number)
+				if !ok || !rec.ApprovalReleasable() {
+					continue
+				}
+				if d := ghClient.WritebackAllowed(repo, ghClient.WritebackItemForPR(pr), writeback.KindHoldGateNotice, ""); !d.Allowed {
+					continue
+				}
+				approved, err := ghClient.HoldGuardApproved(ctx, pr.Repo, pr.Number, pr.HeadSHA, rec.ReHoldEventID, trustedMergerFunc(cfg))
+				if err != nil {
+					logger.Warn("hold guard: approval provenance unavailable", "repo", repo, "pr", pr.Number, "error", err)
+					continue
+				}
+				if !approved {
+					continue
+				}
+				current, err := ghClient.HoldGuardHeadStillHeld(ctx, pr.Repo, pr.Number, pr.HeadSHA)
+				if err != nil || !current {
+					if err != nil {
+						logger.Warn("hold guard: could not verify current head", "repo", repo, "pr", pr.Number, "error", err)
+					}
+					continue
+				}
+				if rec.ReHoldEventID > 0 {
+					eventID, labeled, own, err := ghClient.HoldGuardLabelEvent(ctx, pr.Repo, pr.Number)
+					if err != nil || !labeled || !own || eventID != rec.ReHoldEventID {
+						continue
+					}
+				}
+				if err := remover.RemoveLabel(ctx, pr.Repo, pr.Number, github.DecisionNeededLabelName()); err != nil { // writeback:gated
+					logger.Warn("hold guard: approved re-hold release failed", "repo", repo, "pr", pr.Number, "error", err)
+					continue
+				}
+				store.ReArm(repo, pr.Number, pr.HeadSHA, fetchCommits(pr.Repo, pr.Number))
+				logger.Info("hold guard: trusted approval released re-hold", "repo", repo, "pr", pr.Number, "head_sha", pr.HeadSHA)
+			}
+		}
+	}
+
 	// (1.5) Keep already-tracked held PRs mergeable (#10437): "held" must gate
 	// the MERGE, not the branch. Runs after the snapshot step above so a PR
 	// held for the first time this tick is pinned before this ever touches
@@ -306,6 +365,10 @@ func enforceHoldGuard(
 			}
 			store.MarkCommented(repo, pr.Number)
 		}
+		// Capture the transition surrounding our write. If the label was
+		// already present, or either history read fails, its ownership is
+		// ambiguous and no release provenance is recorded.
+		beforeEvent, alreadyLabeled, _, beforeErr := ghClient.HoldGuardLabelEvent(ctx, pr.Repo, pr.Number)
 		if err := writer.AddLabels(ctx, pr.Repo, pr.Number, []string{github.DecisionNeededLabelName()}); err != nil { // writeback:gated
 			// Commented but not re-held: the snapshot stays on the OLD head,
 			// so next tick re-detects the drift (comment deduped) and retries
@@ -314,7 +377,15 @@ func enforceHoldGuard(
 				"repo", repo, "pr", pr.Number, "error", err)
 			continue
 		}
+		var eventID int64
+		if beforeErr == nil && !alreadyLabeled {
+			afterEvent, labeled, own, err := ghClient.HoldGuardLabelEvent(ctx, pr.Repo, pr.Number)
+			if err == nil && labeled && own && afterEvent > beforeEvent {
+				eventID = afterEvent
+			}
+		}
 		store.ReArm(repo, pr.Number, pr.HeadSHA, current)
+		store.RecordReHoldEvent(repo, pr.Number, pr.HeadSHA, eventID)
 	}
 
 	// (3) Age out entries with no clearing event (PR merged or closed while

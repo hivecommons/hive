@@ -34,15 +34,19 @@ func keptCopyExists(p string) bool {
 	return err == nil
 }
 
-// Every kind of kept copy goes once the retention window has passed since
-// it was set aside; a newer one and the live consents directory stay.
+// Every set-aside consents directory goes once the retention window has
+// passed since it was set aside; a newer one, the live consents directory
+// and the migration's own users.migrated and consents.migrated copies stay
+// (#20150: never deleted).
 func TestPruneHubKeptCopiesAfterRetention(t *testing.T) {
 	defer helperSetupTempDirs(t)()
 	now := time.Now()
 	old := now.Add(-customerConsentRetention - time.Hour)
-	expired := []string{
+	migrated := []string{
 		keptCopy(t, "users"+hubMigratedSuffix, old),
 		keptCopy(t, "consents"+hubMigratedSuffix+"-20260101T000000Z", old),
+	}
+	expired := []string{
 		keptCopy(t, "consents"+hubRestoredAsideSuffix, old),
 		keptCopy(t, "consents"+hubIgnoredSuffix, old),
 	}
@@ -63,6 +67,11 @@ func TestPruneHubKeptCopiesAfterRetention(t *testing.T) {
 	}
 	if !keptCopyExists(live) {
 		t.Error("the live consents directory was removed")
+	}
+	for _, d := range migrated {
+		if !keptCopyExists(d) {
+			t.Errorf("%s was removed; the migration's copies are never deleted", filepath.Base(d))
+		}
 	}
 }
 
@@ -108,9 +117,12 @@ func TestHubKeptCopyRetentionStartsWhenSetAside(t *testing.T) {
 			if _, err := pruneHubKeptCopies(time.Now().Add(customerConsentRetention + time.Hour)); err != nil {
 				t.Fatal(err)
 			}
-			for _, d := range []string{aside, migratedDir("users"), migratedDir("consents")} {
-				if keptCopyExists(d) {
-					t.Errorf("%s outlived the retention window", filepath.Base(d))
+			if keptCopyExists(aside) {
+				t.Errorf("%s outlived the retention window", filepath.Base(aside))
+			}
+			for _, d := range []string{migratedDir("users"), migratedDir("consents")} {
+				if !keptCopyExists(d) {
+					t.Errorf("%s was removed; the migration's copies are never deleted", filepath.Base(d))
 				}
 			}
 		})

@@ -110,13 +110,15 @@ The prose may be reworded; the codes are stable identifiers:
 | `agent_repo_scope` | proxy | agent not scoped to the repo (#6204) |
 | `repo_auto_merge_disabled` | proxy | `repo_policies[].auto_merge=false` |
 | `linear_policy` | proxy | Linear GraphQL policy |
-| `graphql_mutation`, `graphql_denied` | proxy | GraphQL refused by mode/capability |
+| `graphql_mutation`, `graphql_denied` | proxy | GraphQL refused by mode/capability; `graphql_denied` also when the body has a case-variant or duplicate `query`/`variables`/`operationName` key, non-object `variables`, or the URL carries a query string (#19545) |
 | `hard_deny` | proxy | hard-deny rule (direct PR create/merge → use the relay named in the line) |
 | `mode_denied` | proxy | REST rule refused by mode/capability |
 | `repo_not_in_config` | proxy | repo filter |
 | `issue_shape` | proxy | issue/comment shape gate (#7014) |
 | `canary_egress` | proxy | canary token on egress (ADR 0008) |
-| `push_signoff` | proxy | in-pod push refused: lane commit without the lane's `Signed-off-by`, or lane sign-off on a commit the lane did not author and commit; also any receive-pack body over 64 MiB or with a pack the proxy cannot parse (fail closed) (#19297) |
+| `push_signoff` | proxy | in-pod push refused: lane commit without the lane's `Signed-off-by`, or lane sign-off on a commit the lane did not author and commit; also any receive-pack body over 64 MiB or with a pack the proxy cannot parse, and every lane push while the App bot identity is unresolved on an App-authored hive (fail closed) (#19297, #19545) |
+| `push_person_pr` | proxy | in-pod lane write refused: a push (any ref update, including an empty-pack fast-forward or a delete), a REST `DELETE git/refs/heads/<branch>`, or a GraphQL `createCommitOnBranch`/`updateRef`/`updateRefs`/`deleteRef`/`mergeBranch` targets the head branch of a PR (open or closed) a person opened (a squash would land the lane's work under that person), unless the PR has `merge-method/merge`. Keyed on the pushing lane, not on commit author or committer. Also when the PR, ownership or node lookup errors or times out (fail closed) (#19545) |
+| `merge_method_label` | proxy | in-pod lane write refused: it adds, removes, replaces or clears a `merge-method/*` label (REST issue labels and edits, GraphQL label mutations), so a lane cannot grant itself the `push_person_pr` exemption; also when the item's current labels cannot be read (fail closed) (#19545) |
 
 `HIVE_GH_DENY_VERBOSE=1` makes the wrapper append a second line pointing at the
 docs; it is never set in agent images.

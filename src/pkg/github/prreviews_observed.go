@@ -137,7 +137,8 @@ func (c *Client) observedReview(r *gh.PullRequestReview, repo string, number int
 	}
 	login := safeGetLogin(r.GetUser())
 	class := prTerminalMergeAttribution(login, identity, c.appBotLogin)
-	if class == PRMergeAttributionHive {
+	if class == PRMergeAttributionHive || c.isReviewerLogin(login) {
+		// The reviewer App's reviews are the hive's own too (#20562).
 		return PRReviewObservation{}, false
 	}
 	return PRReviewObservation{

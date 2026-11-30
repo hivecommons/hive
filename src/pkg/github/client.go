@@ -669,13 +669,45 @@ func (c *Client) SetAdditionalBotLogins(logins []string) {
 
 // hiveBotLogins returns every configured hive-filed-issue author login: the
 // client's own App bot plus any additional ones. Empty for PAT-auth clients
-// with nothing configured.
+// with nothing configured. It never includes the reviewer App: that login
+// only ever posts reviews, and must not pass author trust checks (#20561);
+// see isHiveReviewLogin.
 func (c *Client) hiveBotLogins() []string {
 	var out []string
 	if l := strings.TrimSpace(c.appBotLogin); l != "" {
 		out = append(out, l)
 	}
 	return append(out, c.additionalBotLogins...)
+}
+
+// reviewerBotLogin returns the reviewer App's bot login, or "" when no
+// reviewer identity is installed.
+func (c *Client) reviewerBotLogin() string {
+	_, login, ok := c.reviewerClient()
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(login)
+}
+
+// isReviewerLogin reports whether login is the installed reviewer App's bot
+// login. GraphQL names an App bot without the REST "[bot]" suffix, so both
+// spellings match. It is false whenever no reviewer identity is installed.
+func (c *Client) isReviewerLogin(login string) bool {
+	reviewer := strings.TrimSuffix(c.reviewerBotLogin(), "[bot]")
+	login = strings.TrimSuffix(strings.TrimSpace(login), "[bot]")
+	return reviewer != "" && login != "" && strings.EqualFold(login, reviewer)
+}
+
+// isHiveReviewLogin reports whether login posted a review, review comment or
+// thread reply as the hive: one of the hive's own accounts (isHiveLogin,
+// IsHiveAuthorLogin) or the reviewer App (#20561). It is for review sites
+// only; PR, issue and comment authorship stay on the author identities.
+func (c *Client) isHiveReviewLogin(login string) bool {
+	if c == nil {
+		return false
+	}
+	return c.isReviewerLogin(login) || c.isHiveLogin(login) || c.IsHiveAuthorLogin(login)
 }
 
 func isHiveBotLogin(logins []string, login string) bool {
@@ -3393,7 +3425,7 @@ func (c *Client) QueuePRAutoMergeWithNoteResultAtHead(ctx context.Context, repo 
 			Target: strconv.Itoa(number),
 			Inputs: map[string]string{"event": "APPROVE", "head_sha": headSHA, "body": effects.StableDigest(body)},
 		}, func(ctx context.Context) (effects.ExternalState, error) {
-			return c.observeReviewSubmit(ctx, owner, repoName, number, body, headSHA, provenance)
+			return c.observeReviewSubmit(ctx, owner, repoName, number, body, headSHA, "", provenance)
 		}, effects.DefaultUnresolvedTTL, func(ctx context.Context) (effects.Result, error) {
 			_, _, apiErr := c.client.PullRequests.CreateReview(ctx, owner, repoName, number, &gh.PullRequestReviewRequest{
 				CommitID: gh.Ptr(headSHA),
@@ -3448,7 +3480,10 @@ func (c *Client) QueuePRAutoMergeWithNoteResultAtHead(ctx context.Context, repo 
 // the PR already carries a review with the same body (and, when commitID is
 // set, on the same commit). Bodies are compared after normalising line endings
 // and surrounding whitespace, which GitHub does not preserve byte-for-byte.
-func (c *Client) observeReviewSubmit(ctx context.Context, owner, repoName string, number int, body, commitID, provenance string) (effects.ExternalState, error) {
+// When author is set, only a review by that login counts: the review relay
+// names the identity it posts with (the author or the reviewer App, #20562),
+// so another account's review with the same text is not taken as ours.
+func (c *Client) observeReviewSubmit(ctx context.Context, owner, repoName string, number int, body, commitID, author, provenance string) (effects.ExternalState, error) {
 	if c == nil || c.client == nil {
 		return effects.ExternalState{}, ErrNoGitHubClient
 	}
@@ -3466,6 +3501,9 @@ func (c *Client) observeReviewSubmit(ctx context.Context, owner, repoName string
 		}
 		for _, r := range reviews {
 			if commitID != "" && !strings.EqualFold(r.GetCommitID(), commitID) {
+				continue
+			}
+			if author = strings.TrimSpace(author); author != "" && !strings.EqualFold(SafeGetLogin(r.GetUser()), author) {
 				continue
 			}
 			if normalizeReviewBody(r.GetBody()) == want {

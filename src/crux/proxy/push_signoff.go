@@ -462,27 +462,60 @@ func splitPushIdent(s string) (name, email string) {
 	return strings.TrimSpace(s[:lt]), strings.TrimSpace(s[lt+1 : gt])
 }
 
-// pushAppBotIdentity returns the App bot's GitHub user id and login, or a
-// zero id when the hive has no App bot (or it is not resolvable yet).
+// pushAppBotIdentity returns the App bot's GitHub user id and login, a zero
+// id when the hive has no App bot (App-authored PRs off), or
+// AppBotIdentityPending while the hive is App-authored but the bot's user id
+// has not resolved yet.
 type pushAppBotIdentity func() (userID int64, login string)
+
+// AppBotIdentityPending is the user id an App bot identity lookup answers
+// while the hive is App-authored but the bot's user id is not resolved yet.
+// Lanes on such a hive may commit as the App noreply address the proxy cannot
+// name yet, so a push is refused until it resolves (fail closed, #19545).
+const AppBotIdentityPending int64 = -1
+
+// AppBotPushIdentity is the App bot identity answer for the push check: zero
+// when the hive is not App-authored (userID is not called), the bot's user id
+// and login once resolved, and AppBotIdentityPending while userID still
+// answers zero or less.
+func AppBotPushIdentity(appAuthored bool, userID func() int64, login string) (int64, string) {
+	if !appAuthored {
+		return 0, ""
+	}
+	if userID == nil {
+		return AppBotIdentityPending, login
+	}
+	if id := userID(); id > 0 {
+		return id, login
+	}
+	return AppBotIdentityPending, login
+}
+
+// appBotPendingText is the refusal while the App bot identity is pending.
+const appBotPendingText = "push refused: the hive's App bot identity is not resolved yet, so this push cannot be checked against the lane's commit identity; retry shortly, and if it keeps happening report it to the operator as a hive fault"
 
 // lanePushIdentity resolves the identities agentName may commit as: always
 // the HIVE_GIT_BOT_EMAIL_DOMAIN address, plus the App bot noreply address
-// when appBot resolves one. ok is false when the lane has no git identity.
-func lanePushIdentity(agentName string, appBot pushAppBotIdentity) (gitidentity.SignoffLane, bool) {
+// when appBot resolves one. ok is false when the lane has no git identity;
+// pending is true when appBot says the App bot identity is not resolved yet.
+func lanePushIdentity(agentName string, appBot pushAppBotIdentity) (lane gitidentity.SignoffLane, ok, pending bool) {
 	name, email, ok := gitidentity.AgentIdentity(agentName)
 	if !ok {
-		return gitidentity.SignoffLane{}, false
+		return gitidentity.SignoffLane{}, false, false
 	}
-	lane := gitidentity.SignoffLane{Name: name, Emails: []string{email}}
+	lane = gitidentity.SignoffLane{Name: name, Emails: []string{email}}
 	if appBot != nil {
-		if userID, login := appBot(); userID > 0 {
+		userID, login := appBot()
+		if userID < 0 {
+			return lane, true, true
+		}
+		if userID > 0 {
 			if _, appEmail, ok := gitidentity.AppLinkedAgentIdentity(agentName, userID, login); ok && !strings.EqualFold(appEmail, email) {
 				lane.Emails = append(lane.Emails, appEmail)
 			}
 		}
 	}
-	return lane, true
+	return lane, true, false
 }
 
 // pushSignoffViolation applies the broker's sign-off rules to commits for the
@@ -508,9 +541,12 @@ func pushSignoffRefusal(req *http.Request, agentName string, appBot pushAppBotId
 	if req == nil || req.Method != http.MethodPost || !isGitReceivePack(req.URL.Path) || req.Body == nil {
 		return "", false, false
 	}
-	lane, ok := lanePushIdentity(agentName, appBot)
+	lane, ok, pending := lanePushIdentity(agentName, appBot)
 	if !ok {
 		return "", false, false
+	}
+	if pending {
+		return appBotPendingText, true, false
 	}
 	if enc := req.Header.Get("Content-Encoding"); enc != "" && enc != "identity" {
 		return "push refused: content-encoded push body cannot be checked for sign-off", true, false

@@ -334,8 +334,7 @@ func (c *Client) appendReviewFollowUps(ctx context.Context, req ReviewRequest, p
 			slog.String("repo", req.Repo), slog.Int("number", req.Number), slog.Int("items", len(listed)))
 		return
 	}
-	login := strings.TrimSpace(c.appBotLogin)
-	if login == "" || !strings.EqualFold(safeGetLogin(posted.GetUser()), login) {
+	if logins := c.ownReviewLogins(); len(logins) == 0 || !isHiveBotLogin(logins, safeGetLogin(posted.GetUser())) {
 		c.logger.Warn("review backlog: decided review is not the hive's own; follow-ups not listed",
 			slog.String("repo", req.Repo), slog.Int("number", req.Number))
 		return
@@ -348,7 +347,7 @@ func (c *Client) appendReviewFollowUps(ctx context.Context, req ReviewRequest, p
 		return
 	}
 	owner, repoName := c.splitRepo(req.Repo)
-	if _, _, err := c.client.PullRequests.UpdateReview(ctx, owner, repoName, req.Number, posted.GetID(), body); err != nil {
+	if _, _, err := c.clientForOwnReview(posted).PullRequests.UpdateReview(ctx, owner, repoName, req.Number, posted.GetID(), body); err != nil {
 		c.logger.Warn("review backlog: follow-ups not added to the decided review",
 			slog.String("repo", req.Repo), slog.Int("number", req.Number), slog.String("error", err.Error()))
 		return

@@ -1,0 +1,1 @@
+- colony is the only customer store on the hub and the spoke. The `json` and `shadow` modes are retired: a saved or env value of either is logged and colony is used. A deployment that ran on another mode imports and verifies its JSON on the first start, then keeps it as `*.migrated` copies; `hive colony export` writes it back out.

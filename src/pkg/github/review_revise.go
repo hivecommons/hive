@@ -45,16 +45,43 @@ func reviseBodyDigest(body string) string {
 	return hex.EncodeToString(sum[:8])
 }
 
+// ownReviewLogins returns the logins whose reviews are the hive's own for
+// revising and refreshing: the author App bot and, when installed, the
+// reviewer App bot (#20561). Reviews posted by the author App before the
+// reviewer identity was turned on stay revisable.
+func (c *Client) ownReviewLogins() []string {
+	var out []string
+	if l := strings.TrimSpace(c.appBotLogin); l != "" {
+		out = append(out, l)
+	}
+	if l := c.reviewerBotLogin(); l != "" {
+		out = append(out, l)
+	}
+	return out
+}
+
+// clientForOwnReview returns the client that may edit review: the reviewer
+// App client for a review the reviewer App posted, the author App client for
+// any other. GitHub lets only a review's author edit it, so an edit must go
+// through the identity that posted it (#20562).
+func (c *Client) clientForOwnReview(review *gh.PullRequestReview) *gh.Client {
+	if cl, login, ok := c.reviewerClient(); ok && login != "" &&
+		strings.EqualFold(safeGetLogin(review.GetUser()), strings.TrimSpace(login)) {
+		return cl
+	}
+	return c.client
+}
+
 // findOwnLatestReview returns the most recent review on the PR written by this
-// App, or nil when there is none.
+// App (or by its reviewer App), or nil when there is none.
 //
 // It deliberately reads GitHub rather than review-links.json: the links file
 // records a URL but no review ID, and the PRs this exists to correct were
 // reviewed before any of this shipped. Asking the API is the only way to find
 // the review that is actually there.
 func (c *Client) findOwnLatestReview(ctx context.Context, owner, repoName string, number int) (*gh.PullRequestReview, error) {
-	login := strings.TrimSpace(c.appBotLogin)
-	if login == "" {
+	logins := c.ownReviewLogins()
+	if len(logins) == 0 {
 		// Without an identity we cannot tell our own review from a human's,
 		// and editing a person's review would be a serious breach. Fail
 		// closed.
@@ -69,7 +96,7 @@ func (c *Client) findOwnLatestReview(ctx context.Context, owner, repoName string
 			return nil, fmt.Errorf("list reviews: %w", err)
 		}
 		for _, r := range reviews {
-			if !strings.EqualFold(safeGetLogin(r.GetUser()), login) {
+			if !isHiveBotLogin(logins, safeGetLogin(r.GetUser())) {
 				continue
 			}
 			// Only advisory comments are revisable. An APPROVED or
@@ -136,7 +163,7 @@ func (c *Client) reviseReview(ctx context.Context, req ReviewRequest, body strin
 		return existing, false, nil
 	}
 
-	updated, _, err := c.client.PullRequests.UpdateReview(ctx, owner, repoName, req.Number, existing.GetID(), body)
+	updated, _, err := c.clientForOwnReview(existing).PullRequests.UpdateReview(ctx, owner, repoName, req.Number, existing.GetID(), body)
 	if err != nil {
 		return nil, false, fmt.Errorf("update review %d: %w", existing.GetID(), err)
 	}
@@ -165,8 +192,8 @@ func (c *Client) findOwnOpenDecisionReview(ctx context.Context, owner, repoName 
 	if !ok || key == "" || c == nil || c.client == nil {
 		return nil
 	}
-	login := strings.TrimSpace(c.appBotLogin)
-	if login == "" {
+	logins := c.ownReviewLogins()
+	if len(logins) == 0 {
 		return nil
 	}
 	opts := &gh.ListOptions{PerPage: 100}
@@ -177,7 +204,7 @@ func (c *Client) findOwnOpenDecisionReview(ctx context.Context, owner, repoName 
 			return nil
 		}
 		for _, r := range reviews {
-			if !strings.EqualFold(safeGetLogin(r.GetUser()), login) || !strings.EqualFold(r.GetState(), "COMMENTED") {
+			if !isHiveBotLogin(logins, safeGetLogin(r.GetUser())) || !strings.EqualFold(r.GetState(), "COMMENTED") {
 				continue
 			}
 			if existingKey, ok := writeback.DecisionKeyFromBody(r.GetBody()); !ok || existingKey != key {
@@ -202,7 +229,7 @@ func (c *Client) refreshDecisionReview(ctx context.Context, owner, repoName stri
 	if reviseBodyDigest(existing.GetBody()) == reviseBodyDigest(body) {
 		return existing, nil
 	}
-	updated, _, err := c.client.PullRequests.UpdateReview(ctx, owner, repoName, number, existing.GetID(), body)
+	updated, _, err := c.clientForOwnReview(existing).PullRequests.UpdateReview(ctx, owner, repoName, number, existing.GetID(), body)
 	if err != nil {
 		return nil, fmt.Errorf("refresh decision review %d: %w", existing.GetID(), err)
 	}
