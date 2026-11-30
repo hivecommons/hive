@@ -338,6 +338,7 @@ func stageTrackerResolveLinkedPRs(items []StageTrackerItem, open func(repo strin
 				lp.AdmittedBy, lp.DCOUnsigned, lp.DCOTotal = pr.AdmittedBy, pr.DCOUnsigned, pr.DCOTotal
 				lp.BaseRef = pr.BaseRef
 				lp.Finisher, lp.FinisherVerb, lp.FinisherReason = pr.Finisher, pr.FinisherVerb, pr.FinisherReason
+				lp.ReviewConversationBlocker = pr.ReviewConversationBlocker
 				lp.DecisionNeeded = pr.DecisionNeeded
 				lp.UnauthorizedStep = pr.UnauthorizedStep
 				lp.SoakRemainingSeconds, lp.MergeGate = pr.SoakRemainingSeconds, pr.MergeGate

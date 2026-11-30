@@ -12,6 +12,23 @@ conversations by hand.
 The hive now reconciles those threads itself, for every PR it opened, with no
 per-agent prompt rule. Three pieces, and one config key that turns them on.
 
+## Conversation blockers on v5
+
+When GitHub reports a PR as blocked and its base branch requires conversation
+resolution, the Activity Monitor PR row shows the number of unresolved review
+threads. The count includes threads GitHub still marks unresolved after the
+lines they refer to become outdated. Other merge rules may also be unmet.
+The Hive status comment can link to the blocking threads on Hive-authored PRs
+when repository pause and write-back policy permit the notice.
+Hive updates that section in place when the blocker changes and removes it
+once GitHub confirms the PR is no longer blocked on conversations. An
+incomplete read leaves the last notice intact.
+
+On v5, `classification.review_bots` only reconciles threads opened by configured
+external review bots. It does not resolve the Hive reviewer's own threads, even
+non-blocking notes. Address those threads and resolve them on GitHub by hand;
+the blocker line disappears after the next refresh once they are all resolved.
+
 ## Which PRs qualify
 
 A PR is the hive's to follow up on — *hive-mediated* — when **either** of two
@@ -527,3 +544,17 @@ again, and so is a head where every resolve call failed. The extra cost is
 bounded: only a head entering 090 that was not checked before, one cached
 rule read per repository and branch, one thread query for the PR, and one
 reply and one resolve per thread.
+  merge itself (a human-merge path, a workflow fence), so without this the person's merge was refused for the
+**Which merge paths.** The automerge sweep lanes - self-authored (including
+contributor lane - on both of their merge calls: the native merge-queue
+resolved.") and the direct REST merge (405 "Repository rule violations found …
+All comments must be resolved."). The
+- every unresolved thread is the hive's own and marked non-blocking: it
+  resolves them all and reports `review-threads-resolved`
+  (`100-merge-queue`); the next pass merges or enqueues the same head;
+- neither - the thread read failed, GitHub still counts a thread that was
+  is that person's too;
+`trigger=ready-for-human-merge` at a person's merge, below).
+else's reply is never resolved.
+pass that writes the 090 label and entry comment:
+  marked non-blocking, it replies once in each of those threads to say the

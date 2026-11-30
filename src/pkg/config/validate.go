@@ -530,6 +530,9 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 		if err := ValidateExperimentEngine(effectiveRole(name, agent), agent.Engine); err != nil {
 			return fmt.Errorf("agent %s: %w", label, err)
 		}
+		if err := ValidateAutoCompactWindowTokens(agent.AutoCompactWindowTokens); err != nil {
+			return fmt.Errorf("agent %s: %w", label, err)
+		}
 		if agent.ContinuousCooldown < 0 {
 			return fmt.Errorf("agent %s: continuous_cooldown must be positive", name)
 		}
@@ -586,6 +589,14 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	return nil
 }
 
+// ValidateAutoCompactWindowTokens checks the optional Claude compaction window.
+func ValidateAutoCompactWindowTokens(tokens int) error {
+	if tokens != 0 && tokens < 100000 {
+		return fmt.Errorf("auto_compact_window_tokens must be 0 (unset) or at least 100000")
+	}
+	return nil
+}
+
 func (c *Config) validateJobAffinities() error {
 	if c.AgentSandbox.Job != nil {
 		if err := c.AgentSandbox.Job.GitHubReadProxy.Validate(); err != nil {
@@ -602,6 +613,9 @@ func (c *Config) validateJobAffinities() error {
 		if err := cruxconfig.ValidateSandboxJobTransport(c.AgentSandbox.Job); err != nil {
 			return fmt.Errorf("agent_sandbox.%w", err)
 		}
+		if err := cruxconfig.ValidateSandboxJobMetadata(c.AgentSandbox.Job); err != nil {
+			return fmt.Errorf("agent_sandbox.%w", err)
+		}
 	}
 	names := make([]string, 0, len(c.Agents))
 	for name := range c.Agents {
@@ -616,6 +630,13 @@ func (c *Config) validateJobAffinities() error {
 			}
 			if err := cruxconfig.ValidateSandboxJobTransport(agent.Sandbox.Job); err != nil {
 				return fmt.Errorf("agents.%s.sandbox.%w", name, err)
+			}
+			if err := cruxconfig.ValidateSandboxJobMetadata(agent.Sandbox.Job); err != nil {
+				return fmt.Errorf("agents.%s.sandbox.%w", name, err)
+			}
+			effective := agent.SandboxJob(c.AgentSandbox)
+			if err := cruxconfig.ValidateSandboxJobMetadata(&effective); err != nil {
+				return fmt.Errorf("agents.%s.sandbox effective %w", name, err)
 			}
 		}
 	}

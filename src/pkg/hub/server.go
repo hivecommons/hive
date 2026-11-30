@@ -172,12 +172,12 @@ type RegistryEntry struct {
 	Name  string   `json:"name"`
 	Org   string   `json:"org"`
 	Repos []string `json:"repos"`
-	// ProjectName is the hive's operator-editable display name, overlaid onto the
-	// registry entry from the authoritative SaaSHive record (sh.ProjectName) on
-	// the heartbeat path — NOT reported by the spoke. It is what the My Hives row
-	// renders as the editable top line; when empty the client falls back to the
-	// org/repo-derived label (see hiveLabel in the dashboard JS), exactly as
-	// before this field existed. handleRenameHive is the only writer.
+	// ProjectName is reported by self-hosted spokes; for hosted hives the
+	// operator-editable SaaS record is authoritative and handleRenameHive
+	// persists changes to that record. The My Hives row renders the name
+	// as its top line; when empty, the client falls back to an org/repo
+	// label. Older spokes that omit the field retain their last reported
+	// name rather than clearing it on the next heartbeat.
 	ProjectName string `json:"projectName,omitempty"`
 	// AIAuthor is the GitHub account this hive's agents open PRs as, as
 	// reported by the spoke. The hub needs it to echo project config back
@@ -344,6 +344,15 @@ type RegistryEntry struct {
 	Agents      []AgentSummary     `json:"agents,omitempty"`
 	Leaderboard []LeaderboardEntry `json:"leaderboard,omitempty"`
 	Online      bool               `json:"online"`
+	// ForgeKind, ForgeBaseURL and ForgeLogin are the spoke-reported forge of
+	// the hive's primary repo (heartbeat_forge.go). For a kind other than
+	// GitHub they, not GitHubHost, drive the Location pill, the repo link and
+	// the "as:" identity line: a Forgejo-only spoke's GitHubHost is the
+	// github.com default of an empty github block (hivecommons/hive#20181).
+	// ForgeBaseURL and ForgeLogin are empty for a GitHub hive.
+	ForgeKind    string `json:"forgeKind,omitempty"`
+	ForgeBaseURL string `json:"forgeBaseUrl,omitempty"`
+	ForgeLogin   string `json:"forgeLogin,omitempty"`
 	// StatsStale marks a liveness beat whose expensive heartbeat stats came
 	// from cache. The hive is online, but health/agent-derived truth must be
 	// rendered as stale/unknown unless the beat explicitly carried a fresh
@@ -1689,7 +1698,7 @@ func NewHubServer(port int, logger *slog.Logger, gitHash, gitBranch string) *Hub
 		// Restore the rotation timestamp too, or the cooldown would reset on
 		// every hub roll and stop guarding anything.
 		s.lastKeyRotation = rotatedAt
-		setLiveGenerations(gs, false)
+		installLiveGenerations(gs, secret)
 	case generationsNeverRotated:
 		// Legitimate fallback: keep the provisional legacy set built from
 		// hub-secret.key. This is the state of every hub in the fleet today.
@@ -1700,7 +1709,7 @@ func NewHubServer(port int, logger *slog.Logger, gitHash, gitBranch string) *Hub
 		// byte-identical to the pre-F19 legacyGenerationSet(provisionMasterSecret())
 		// whenever HIVE_HUB_SECRET and hub-secret.key agree, which is the whole
 		// fleet today — so this arm is a no-op in effect, by construction.
-		setLiveGenerations(gs, false)
+		installLiveGenerations(gs, secret)
 	case generationsUntrusted:
 		// FAIL CLOSED. Drop the provisional legacy set rather than serve on it.
 		//
@@ -1719,8 +1728,8 @@ func NewHubServer(port int, logger *slog.Logger, gitHash, gitBranch string) *Hub
 		// So: nil the generation set. Every consumer of it is already
 		// fail-closed on nil by contract — currentGeneration returns
 		// (zero,false), currentSecret returns "", deriveDomainKey returns "" for
-		// an empty master, and acceptableGenerations returns nil — so nothing
-		// mints on a key the hub cannot vouch for. Heartbeat verification and
+		// an empty master, and acceptableGenerations returns nil (signing falls back to
+		// s.hubSecret via mintingSecret, single-master, #20102). Heartbeat verification and
 		// session verification both fall through to their documented
 		// single-master paths (hub_keys.go:287, hub_session_revocation.go:434),
 		// which key off s.hubSecret and are untouched here, so EXISTING SPOKES
@@ -2076,6 +2085,12 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 			}
 			return safe
 		}(),
+		ProjectName: func() string {
+			if payload.ProjectName == nil {
+				return ""
+			}
+			return sanitizeProseField(strings.TrimSpace(*payload.ProjectName))
+		}(),
 		PrimaryRepo:       safePrimary,
 		AIAuthor:          sanitizeField(payload.AIAuthor),
 		AIAuthorEffective: sanitizeField(payload.AIAuthorEffective),
@@ -2154,6 +2169,9 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 			}
 			return sanitizeHeartbeatField(githubHostLabel(payload.GitHubHost))
 		}(),
+		ForgeKind:    sanitizeHeartbeatForgeKind(payload.ForgeKind),
+		ForgeBaseURL: sanitizeHeartbeatForgeBaseURL(payload.ForgeKind, payload.ForgeBaseURL),
+		ForgeLogin:   sanitizeHeartbeatForgeLogin(payload.ForgeKind, payload.ForgeLogin),
 		Agents: func() []AgentSummary {
 			for i := range payload.Agents {
 				payload.Agents[i].Name = sanitizeHeartbeatField(payload.Agents[i].Name)
@@ -2353,10 +2371,7 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 		entry.ProvStatus = sh.Status
 		isPub := sh.IsPublic
 		saasVisibility = &isPub
-		// The SaaS store is authoritative for the operator-editable display name
-		// (handleRenameHive persists it here), so overlay it onto the registry
-		// entry the dashboard renders. The spoke never reports this, so a blank
-		// ProjectName simply leaves the client on its org/repo fallback label.
+		// Hosted names remain authoritative over the spoke's report.
 		entry.ProjectName = sh.ProjectName
 		// SECURITY (C1/N3, CWE-639): Owner is an authorization principal — every
 		// saas.go handler gates writes on `h.Owner == username`. The SaaS store is
@@ -2496,6 +2511,12 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 					}
 					if len(entry.Repos) == 0 && len(h.Repos) > 0 {
 						entry.Repos = h.Repos
+					}
+					// The identity-only minimal beat carries no forge
+					// fields; without this a Forgejo hive falls back to a
+					// github.com pill and link until the next full collect.
+					if entry.ForgeKind == "" && h.ForgeKind != "" {
+						entry.ForgeKind, entry.ForgeBaseURL, entry.ForgeLogin = h.ForgeKind, h.ForgeBaseURL, h.ForgeLogin
 					}
 				}
 				if entry.StartedAt == "" && h.StartedAt != "" {
@@ -2804,6 +2825,10 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 				if len(entry.PRHistory) > sparkMaxPoints {
 					entry.PRHistory = entry.PRHistory[len(entry.PRHistory)-sparkMaxPoints:]
 				}
+			}
+			// Older spokes omit this field; preserve the last reported name.
+			if !hasSaaSRecord && payload.ProjectName == nil {
+				entry.ProjectName = h.ProjectName
 			}
 			s.registry.Hives[i] = entry
 			found = true

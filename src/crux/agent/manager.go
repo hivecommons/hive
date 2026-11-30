@@ -213,18 +213,18 @@ type AgentProcess struct {
 	StartedAt *time.Time
 	LastKick  *time.Time
 	// KicksUndeliverable counts consecutive kicks that could not be delivered
-	// because the pane never became safe for input. It resets on successful
-	// delivery or restart and is surfaced so operators can distinguish "due
-	// now" from "due but still busy".
+	// because the pane never became safe for input. It resets on delivery or
+	// restart, so operators can tell "due now" from "due but still busy".
 	KicksUndeliverable int
 	// ConsecutiveKickFailures survives restarts and resets only on delivery.
 	ConsecutiveKickFailures int
 	LastKickError           string
 	// BusySince is the first undeliverable-kick time in the current busy run.
 	BusySince time.Time
-	// LastTranscriptActivity is the newest events.jsonl mtime seen under this
-	// agent's own Copilot session-state tree.
+	// LastTranscriptActivity is the newest backend transcript mtime seen;
+	// LastInferenceActivity is the last translator-authenticated request.
 	LastTranscriptActivity time.Time
+	LastInferenceActivity  time.Time
 	CodeWork               *crux.CodeWork
 	BusyCondition          string
 	BusyConditionMessage   string
@@ -397,14 +397,14 @@ type AgentProcess struct {
 	LastPaneChange          time.Time
 	consentSeenAt           time.Time // watcher: when a consent screen was first seen in the pane
 	lastConsentDismiss      time.Time // watcher: cooldown for re-running dismissInferencePrompts
+	claudeHeadlessTurnCmd   string    // headless_turns per-kick claude line, rebuilt on every launch pass (claude_headless.go)
 	lastInferKickAt         time.Time // stall watchdog: when the last kick was delivered to an inference agent
 	lastInferKickPane       string    // stall watchdog: hash of the visible pane just after kick delivery
 	lastInferKickVisible    string    // stall watchdog: visible pane text just after kick delivery
 	stallNudgeSent          bool      // stall watchdog: at most one nudge per kick
 	lastSessionStallRestart time.Time // session-liveness: last restart for a hung Copilot session
-	// SessionRSSMB is the last sampled RSS of the CLI process tree (MiB);
-	// SessionRecycles counts #14842 policy recycles; lastSessionRecycle
-	// enforces the per-agent backoff after one.
+	// SessionRSSMB is the last sampled CLI process-tree RSS (MiB); SessionRecycles
+	// counts #14842 policy recycles; lastSessionRecycle enforces the backoff after one.
 	SessionRSSMB       int
 	SessionRecycles    int
 	lastSessionRecycle time.Time
@@ -453,7 +453,7 @@ type AgentProcess struct {
 	TransientNudges             int       // total transient-API-error nudges sent (surfaced to the dashboard)
 	launchGen                   int       // increments per launch; stale deliverStartupKick goroutines check it and drop
 	lastCLILaunchAt             time.Time // when the CLI was last typed into the pane; dates watchdog boot grace on relaunch (#17320)
-	lastInferKickMarks          int       // no-action watchdog: tool-marker count in pane+scrollback just after kick delivery
+	noActionWatch                         // no-action watchdog kick baseline; see manager_kick.go
 	ProviderErrorClass          string
 	ProviderErrorLine           string
 	ProviderErrorBackoffUntil   time.Time

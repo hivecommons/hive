@@ -669,7 +669,7 @@ RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" && \
 # Tolerant of failure like the copilot/codex layers: agents configured for
 # backend: pi simply won't launch if this is absent, same degradation as
 # any other missing backend binary.
-ARG PI_VERSION=1.6.0
+ARG PI_VERSION=1.7.0
 RUN npm install -g --ignore-scripts --no-fund --no-audit \
     "@earendil-works/pi-coding-agent@${PI_VERSION}" && npm cache clean --force || \
     echo "WARN: pi CLI install failed — skipping"
@@ -868,7 +868,12 @@ COPY bin/hive-merge.sh /usr/local/bin/hive-merge
 COPY bin/hive-review.sh /usr/local/bin/hive-review
 COPY bin/hive-topic.sh /usr/local/bin/hive-topic
 COPY bin/hive-push-branch.sh /usr/local/bin/hive-push-branch
+COPY bin/hive-clone.sh /usr/local/bin/hive-clone
 COPY bin/hive-baseline-check.sh /usr/local/bin/hive-baseline-check.sh
+# issue-coauthor prints the Co-authored-by trailer that credits an issue's
+# author. Default policies tell agents to run `issue-coauthor --amend <n>`, and
+# hive-open-pr uses it to check the trailer; it needs only bash, gh and git.
+COPY src/scripts/issue-coauthor.sh /usr/local/bin/issue-coauthor
 COPY bin/gh-wrapper.sh /usr/local/bin/gh
 # Compact `gh --json` projections for the common read verbs (#12127); runs the
 # wrapper above, so every gate still applies — it is a projection, not a bypass.
@@ -881,8 +886,8 @@ COPY config/backends.conf /usr/local/etc/hive/backends.conf
 RUN chmod +x /usr/local/bin/ttyd-tmux.sh /usr/local/bin/hive-panes /usr/local/bin/gh-app-token.sh \
     /usr/local/bin/hive-config.sh /usr/local/bin/agent-launch.sh /usr/local/bin/gh /usr/local/go/bin/go \
     /usr/local/bin/git-credential-hive.sh /usr/local/bin/hive-open-pr /usr/local/bin/hive-open-issue /usr/local/bin/hive-merge /usr/local/bin/hive-review /usr/local/bin/hive-topic \
-    /usr/local/bin/hive-push-branch /usr/local/bin/hive-gh \
-    /usr/local/bin/hive-baseline-check.sh
+    /usr/local/bin/hive-push-branch /usr/local/bin/hive-clone /usr/local/bin/hive-gh \
+    /usr/local/bin/hive-baseline-check.sh /usr/local/bin/issue-coauthor
 
 # SECURITY (#4045): interactive-shell arm of the agent credential scrub.
 # BASH_ENV (exported by agent-launch.sh) only reaches NON-interactive shells;

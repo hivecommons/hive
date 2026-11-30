@@ -19,6 +19,7 @@ import (
 
 	"github.com/hivecommons/hive/crux/effects"
 	"github.com/hivecommons/hive/pkg/forge"
+	"github.com/hivecommons/hive/pkg/reviewgate"
 	"github.com/hivecommons/hive/pkg/writeback"
 )
 
@@ -271,7 +272,8 @@ func (s *Sweeper) tryMerge(ctx context.Context, api forge.SweepAPI, repo string,
 		if errors.Is(err, forge.ErrAlreadyMerged) {
 			return effects.Result{Provenance: pr.HeadSHA}, nil
 		}
-		if errors.Is(err, forge.ErrConflict) || errors.Is(err, forge.ErrNotMergeable) || errors.Is(err, forge.ErrHoldActive) {
+		if errors.Is(err, forge.ErrConflict) || errors.Is(err, forge.ErrNotMergeable) || errors.Is(err, forge.ErrHoldActive) ||
+			errors.Is(err, reviewgate.ErrChangesRequested) {
 			return effects.Result{}, effects.NotApplied(err)
 		}
 		return effects.Result{Provenance: pr.HeadSHA}, err
@@ -286,6 +288,12 @@ func (s *Sweeper) tryMerge(ctx context.Context, api forge.SweepAPI, repo string,
 		return skip("forge-refused")
 	case errors.Is(err, forge.ErrHoldActive):
 		return skip("held")
+	case errors.Is(err, reviewgate.ErrUnreadable):
+		return skip("review-read-failed")
+	case errors.Is(err, reviewgate.ErrChangesRequested):
+		// A writer's open change request (#20067): the merge waits until
+		// that reviewer approves or the review is dismissed.
+		return skip("changes-requested")
 	case errors.Is(err, effects.ErrDenied):
 		return skip("mutation-denied")
 	}
@@ -342,7 +350,7 @@ func (s *Sweeper) CloseOnMerge(ctx context.Context) []CloseOutcome {
 		}
 		self, err := api.Self(ctx)
 		if err != nil {
-			s.log().Warn("forgejo close-on-merge: token user unknown", "repo", repo, "error", err)
+			s.log().Warn("forgejo close-on-merge: token user unknown (if the token is limited to specific repositories, set forgejo.login to the token's own user)", "repo", repo, "error", err)
 			continue
 		}
 		pulls, err := api.RecentlyMergedPulls(ctx, repo, DefaultMergedPullsScanned)
@@ -350,6 +358,16 @@ func (s *Sweeper) CloseOnMerge(ctx context.Context) []CloseOutcome {
 			s.log().Warn("forgejo close-on-merge: listing merged pull requests failed", "repo", repo, "error", err)
 			continue
 		}
+		// self skips the permission check for its own pull requests and marks
+		// its own issues hive-authored, so it must hold write on the repo
+		// before it is trusted. Forgejo answers the permission API about
+		// another user only for an admin, so for a write-but-not-admin token
+		// a forgejo.login that names someone else fails here (#19994). For a
+		// repo or site admin token this only proves the login is a writer,
+		// which is why the docs say forgejo.login must be the token's own
+		// user. It is checked once per repo, at the first pull request that
+		// would close something.
+		selfChecked, selfTrusted := false, false
 		for _, pr := range pulls {
 			age := now.Sub(pr.MergedAt)
 			if age < DefaultCloseGrace || age > DefaultCloseMaxAge {
@@ -361,6 +379,17 @@ func (s *Sweeper) CloseOnMerge(ctx context.Context) []CloseOutcome {
 			refs := ClosingRefs(pr.Title + "\n" + pr.Body)
 			if len(refs) == 0 {
 				continue
+			}
+			if !selfChecked {
+				selfChecked = true
+				perm, err := api.Permission(ctx, repo, self)
+				selfTrusted = err == nil && writeAccess[perm]
+				if !selfTrusted {
+					s.log().Warn("forgejo close-on-merge: the hive's own user lacks write on the repo; check forgejo.login", "repo", repo, "login", self, "permission", perm, "error", err)
+				}
+			}
+			if !selfTrusted {
+				break
 			}
 			if !s.trustedAuthor(ctx, api, repo, self, pr.Author) {
 				continue

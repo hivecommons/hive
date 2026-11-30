@@ -1316,8 +1316,14 @@ func (s *HubServer) buildMyHivesResponse(username string, queryValues url.Values
 		"candidate_bypasses_schedule": !candidateAutoUpgradeScheduleOverride(),
 		"channel_targets":             channelTargets,
 		"stable_promotion":            stablePromotion,
-		"hub_auto_upgrade":            isHubAutoUpgrade(),
-		"hub_upgrade_state":           s.hubUpgradeState(),
+		// HIVE_HUB_RELEASE_TRACKING_DISABLED (#20188): with tracking off the
+		// latest image is never known, so the dashboard must not render its
+		// "waiting for latest version" Upgrade button and spinner, the auto
+		// checkbox, the channel block or the image-pulls line, whose wait
+		// would never end. It shows "Release tracking is off" instead.
+		"release_tracking_disabled": releaseTrackingDisabled(),
+		"hub_auto_upgrade":          isHubAutoUpgrade(),
+		"hub_upgrade_state":         s.hubUpgradeState(),
 		// Kill-switch state rides the top-level payload (NOT the hive-row
 		// shape, so no HIVES_CACHE_VERSION bump): the dashboard shows a
 		// prominent banner while anything is paused, and admins get toggles.
@@ -1810,7 +1816,7 @@ func (s *HubServer) handleOpenHive(w http.ResponseWriter, r *http.Request) {
 	// mints with its Ed25519 signing seed, and a spoke that cannot verify
 	// Ed25519 tokens simply falls through to the plain dashboard redirect below.
 	if s.hubSecret != "" {
-		if tok := MintSSOToken(s.ssoSigningSeed(), username, role, id, time.Now()); tok != "" {
+		if tok := spoke.MintSSOTokenWithGitHubLink(s.ssoSigningSeedForHive(id, time.Now()), username, role, id, s.ssoGitHubLinkForRequest(r, username), time.Now()); tok != "" {
 			http.Redirect(w, r, base+"/sso?token="+url.QueryEscape(tok), http.StatusSeeOther)
 			return
 		}
