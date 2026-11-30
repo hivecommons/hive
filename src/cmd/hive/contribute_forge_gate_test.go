@@ -3,12 +3,15 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/dashboard"
+	"github.com/hivecommons/hive/pkg/forge"
 	"github.com/hivecommons/hive/pkg/github"
 )
 
@@ -113,5 +116,25 @@ func TestContributeIssueGateResolvesGitHubClientPerCall(t *testing.T) {
 	got, err := gate(context.Background(), "acme/widgets", 42)
 	if err != nil || got.Reason != github.ClaimBlockReasonIssueClosed || !got.Closed {
 		t.Fatalf("gate = %+v, %v; want closed issue after client initialization", got, err)
+	}
+}
+
+// TestVerifyForgejoContributorCredentialAdapter: the composition root's check
+// passes the dashboard's request through to the forge check unchanged, so a
+// contributor_login naming the hive is refused before any request.
+func TestVerifyForgejoContributorCredentialAdapter(t *testing.T) {
+	err := verifyForgejoContributorCredential(context.Background(), dashboard.ForgejoContributorCredentialCheck{
+		BaseURL: "https://forge.example", Token: "jwt", Repo: "acme/widgets",
+		HiveLogin: "hive-bot", ContributorLogin: "Hive-Bot", ProbeRepos: []string{"acme/other"},
+	})
+	if !errors.Is(err, forge.ErrForgejoContributorIsHive) {
+		t.Fatalf("err = %v, want ErrForgejoContributorIsHive", err)
+	}
+	err = verifyForgejoContributorCredential(context.Background(), dashboard.ForgejoContributorCredentialCheck{
+		BaseURL: "http://forge.example", Token: "jwt", Repo: "acme/widgets",
+		HiveLogin: "hive-bot", ContributorLogin: "relay-bot", ProbeRepos: []string{"acme/other"},
+	})
+	if err == nil {
+		t.Fatal("http forge accepted")
 	}
 }

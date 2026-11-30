@@ -587,7 +587,7 @@ type WSMessage struct {
 	Host     string `json:"host,omitempty"`
 	ForgeURL string `json:"forge_url,omitempty"`
 	// ForgeLogin is the forge user the task credential acts as, when it is
-	// not the contributor's GitHub login: forgejo.integration.contributor_login
+	// not the contributor's GitHub login: the integration contributor_login
 	// on a Forgejo task. The relay attributes a PR to the task only when that
 	// user opened it.
 	ForgeLogin string   `json:"forge_login,omitempty"`

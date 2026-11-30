@@ -13,7 +13,6 @@ import (
 	"github.com/hivecommons/hive/crux/forgejwt"
 	"github.com/hivecommons/hive/pkg/agentaudit"
 	"github.com/hivecommons/hive/pkg/config"
-	forgepkg "github.com/hivecommons/hive/pkg/forge"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 )
 
@@ -411,7 +410,11 @@ func (h *ContributeWSHub) mintTaskToken(forge, tier, repo string) (string, error
 	if h != nil && h.server != nil && h.server.deps != nil {
 		cfg = h.server.deps.Config
 	}
-	if repo != "" && cfg.ForgeKindForRepo(repo) != forge {
+	// An unknown repository forge is treated as GitHub (config.RepoOnGitHub),
+	// as the catalog does; a GitLab, Gitea or Forgejo repository never gets
+	// a GitHub credential, and a Forgejo credential needs a Forgejo repository.
+	if repo != "" && ((forge == config.ForgeGitHub && !cfg.RepoOnGitHub(repo)) ||
+		(forge != config.ForgeGitHub && cfg.ForgeKindForRepo(repo) != forge)) {
 		return "", fmt.Errorf("task forge %q does not match configured forge for repository %q", forge, repo)
 	}
 	switch forge {
@@ -493,7 +496,7 @@ const forgejoCredentialVerifyTimeout = 45 * time.Second
 
 // verifyForgejoContributorCredential refuses a contributor credential that
 // acts as the hive's own Forgejo user, or that can write to a repository
-// other than repo (forgepkg.VerifyForgejoContributorCredential). A success is
+// other than repo (Dependencies.ForgejoContributorCheck). A success is
 // cached per repository, audience and login for forgejoCredentialVerifyTTL;
 // a failure is never cached, so every later mint checks again.
 func (h *ContributeWSHub) verifyForgejoContributorCredential(cfg *config.Config, repo, aud, tok string) error {
@@ -519,9 +522,9 @@ func (h *ContributeWSHub) verifyForgejoContributorCredential(cfg *config.Config,
 	}
 	check := h.server.deps.ForgejoContributorCheck
 	if check == nil {
-		check = forgepkg.VerifyForgejoContributorCredential
+		return errors.New("Forgejo contributor credential check is not wired; no credential is handed out")
 	}
-	if _, err := check(ctx, forgepkg.ForgejoContributorCheck{
+	if err := check(ctx, ForgejoContributorCredentialCheck{
 		BaseURL:          cfg.ForgeURLForRepo(repo),
 		Token:            tok,
 		Repo:             repo,
@@ -544,7 +547,7 @@ func (h *ContributeWSHub) verifyForgejoContributorCredential(cfg *config.Config,
 }
 
 // forgejoHiveLogin is the hive's own Forgejo login: the #20059 binding when
-// wired, else forgejo.login. Empty is an error, so an unknown hive identity
+// wired, else the forgejo login setting. Empty is an error, so an unknown hive identity
 // never lets a contributor credential through.
 func (h *ContributeWSHub) forgejoHiveLogin(ctx context.Context, cfg *config.Config, repo string) (string, error) {
 	if h.server != nil && h.server.deps != nil && h.server.deps.ForgejoHiveLogin != nil {
@@ -560,7 +563,7 @@ func (h *ContributeWSHub) forgejoHiveLogin(ctx context.Context, cfg *config.Conf
 	if login := strings.TrimSpace(cfg.Forgejo.Login); login != "" {
 		return login, nil
 	}
-	return "", errors.New("set forgejo.login or a Forgejo token that can read GET /user")
+	return "", errors.New("set login under the forgejo block, or use a Forgejo token that can read GET /user")
 }
 
 // forgejoContributorLogin is the Forgejo user a Forgejo task credential acts

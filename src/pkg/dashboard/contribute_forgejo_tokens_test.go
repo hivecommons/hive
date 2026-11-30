@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
-	forgepkg "github.com/hivecommons/hive/pkg/forge"
 )
 
 func TestForgejoTaskTokenRepositoryIsolation(t *testing.T) {
@@ -26,8 +25,8 @@ func TestForgejoTaskTokenRepositoryIsolation(t *testing.T) {
 	s.deps.Config.Forgejo.Login = "hive-bot"
 	in.ContributorLogin = "relay-bot"
 	in.ContributorAudiences = map[string]string{"org/one": "one-audience", "org/two": "two-audience"}
-	s.deps.ForgejoContributorCheck = func(_ context.Context, in forgepkg.ForgejoContributorCheck) (string, error) {
-		return in.ContributorLogin, nil
+	s.deps.ForgejoContributorCheck = func(_ context.Context, in ForgejoContributorCredentialCheck) error {
+		return nil
 	}
 	h := &ContributeWSHub{server: s}
 	for _, tc := range []struct{ repo, audience, tier string }{

@@ -17,7 +17,6 @@ import (
 
 	"github.com/hivecommons/hive/pkg/claims"
 	"github.com/hivecommons/hive/pkg/config"
-	forgepkg "github.com/hivecommons/hive/pkg/forge"
 )
 
 func forgejoSelectionConfig(t *testing.T, s *Server) {
@@ -40,11 +39,11 @@ func forgejoSelectionConfig(t *testing.T, s *Server) {
 	}
 	// The identity and scope check talks to Forgejo; its own tests are in
 	// pkg/forge. Here it answers as a correctly configured integration.
-	s.deps.ForgejoContributorCheck = func(_ context.Context, in forgepkg.ForgejoContributorCheck) (string, error) {
+	s.deps.ForgejoContributorCheck = func(_ context.Context, in ForgejoContributorCredentialCheck) error {
 		if in.HiveLogin != "hive-bot" || in.ContributorLogin != "relay-bot" || in.Repo == "" {
-			return "", fmt.Errorf("unexpected credential check input %+v", in)
+			return fmt.Errorf("unexpected credential check repo %q", in.Repo)
 		}
-		return in.ContributorLogin, nil
+		return nil
 	}
 	if s.deps.IssueClaims == nil {
 		ledger, err := claims.New("", claims.DefaultPolicy(), claims.Hooks{})

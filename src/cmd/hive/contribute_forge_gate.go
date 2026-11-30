@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/forge"
 	"github.com/hivecommons/hive/pkg/github"
 )
@@ -83,4 +84,19 @@ func forgejoHiveLogin(ctx context.Context, cfg *config.Config, repo string) (str
 		return "", err
 	}
 	return api.Self(ctx)
+}
+
+// verifyForgejoContributorCredential is the dashboard's Forgejo contributor
+// credential check: identity against the hive's login and a write probe of
+// every other repository (forge.VerifyForgejoContributorCredential).
+func verifyForgejoContributorCredential(ctx context.Context, c dashboard.ForgejoContributorCredentialCheck) error {
+	_, err := forge.VerifyForgejoContributorCredential(ctx, forge.ForgejoContributorCheck{
+		BaseURL:          c.BaseURL,
+		Token:            c.Token,
+		Repo:             c.Repo,
+		HiveLogin:        c.HiveLogin,
+		ContributorLogin: c.ContributorLogin,
+		ProbeRepos:       c.ProbeRepos,
+	})
+	return err
 }

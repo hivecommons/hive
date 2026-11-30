@@ -1164,6 +1164,7 @@ func (b *boot) wireBootClosures() {
 			ForgejoHiveLogin: func(ctx context.Context, repo string) (string, error) {
 				return forgejoHiveLogin(ctx, b.cfg, repo)
 			},
+			ForgejoContributorCheck: verifyForgejoContributorCredential,
 			RepoHoldForge: func(repo string) dashboard.RepoHoldForge {
 				f, _ := forgeForRepo(b.cfg, repo, b.ghClient, b.logger).(dashboard.RepoHoldForge)
 				return f
