@@ -1805,6 +1805,10 @@ func BuildFixPrompt(pr PullRequest, agg Aggregate, attempt, maxAttempts int) str
 	// re-signs every commit in the range, a contributor's too
 	// (hivecommons/hive#19267 and its follow-up audit).
 	b.WriteString("REQUIRED: every follow-up commit MUST carry a Signed-off-by trailer: create it with `git commit -s`, and if a commit you authored lacks one, sign off ONLY your own commits before pushing: `git rebase <base> --exec " + stagelabels.OwnSignoffRebaseExec + "`. Never add your Signed-off-by to a commit someone else wrote. An unsigned fix commit bounces the PR to no-dco.\n\n")
+	// Session notes (hivecommons/hive#20678): per-PR notes in a shared file
+	// conflict with every concurrent PR, and a rework must not delete
+	// another session's notes.
+	b.WriteString(stagelabels.SessionNotesRule + " " + stagelabels.SessionNotesRebaseRule + "\n\n")
 	if req := pr.HumanChangeRequest; req != nil && strings.TrimSpace(req.Body) != "" {
 		b.WriteString(humanChangeRequestPromptSection(*req))
 	}
