@@ -199,9 +199,21 @@ spec:
 	if r := read(forged); r.OK || !strings.Contains(r.Error, "authorization denied") {
 		t.Fatalf("a request naming another agent must be denied, got %+v", r)
 	}
+	// The sandbox's request body cannot impersonate the agent assigned to the
+	// step: only its authenticated manifest determines the reporting agent.
+	spoof := write("sandbox-spoof.json", stepDoneRequest{Agent: "bob-1", Run: run.ID, Step: "s", Attempt: 1, Status: "succeeded"})
+	handleStepRequestAs(nil, spoof, eng, nil, now, "other")
+	if r := read(spoof); r.OK {
+		t.Fatal("sandbox manifest for another agent must be denied")
+	}
+	disabled := write("sandbox-disabled.json", stepDoneRequest{Agent: "bob-1", Run: run.ID, Step: "s", Attempt: 1, Status: "succeeded"})
+	handleStepRequestAs(nil, disabled, nil, nil, now, "bob-1")
+	if r := read(disabled); r.OK || !strings.Contains(r.Error, "unavailable") {
+		t.Fatalf("disabled workflow runner must refuse: %+v", r)
+	}
 
-	ok := write("bob-1-2.json", stepDoneRequest{Agent: "bob-1", Run: run.ID, Step: "s", Attempt: 1, Status: "succeeded", Result: "done"})
-	processStepRequestsOnce(nil, dir, eng, statuses, now)
+	ok := write("bob-1-2.json", stepDoneRequest{Agent: "other", Run: run.ID, Step: "s", Attempt: 1, Status: "succeeded", Result: "done"})
+	handleStepRequestAs(nil, ok, eng, nil, now, "bob-1")
 	if r := read(ok); !r.OK || r.SchemaVersion != stepResponseSchemaVersion {
 		t.Fatalf("own report refused: %+v", r)
 	}

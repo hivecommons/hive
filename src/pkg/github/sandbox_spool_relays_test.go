@@ -482,3 +482,72 @@ func TestSandboxSpool_StagedNameIsUniqueAcrossKinds(t *testing.T) {
 		t.Error("reviews must stay at the staging root")
 	}
 }
+
+func TestSandboxSpoolStep_DispatchAndFailure(t *testing.T) {
+	for _, forge := range []bool{false, true} {
+		name := "github"
+		if forge {
+			name = "forge"
+		}
+		t.Run(name, func(t *testing.T) {
+			manifests := withSandboxSpools(t)
+			spool, _ := newSandboxSpool(t, manifests, "trusted-agent", false)
+			key := testSpoolKey("trusted-agent")
+			c := testClient(t, "http://localhost")
+			run := func() {
+				if forge {
+					c.ServeSandboxSpools(context.Background(), time.Now, func(context.Context, string, string) {})
+				} else {
+					c.processSandboxReviewSpools(context.Background(), time.Now)
+				}
+			}
+			calls := 0
+			c.SetSandboxStepHandler(func(path, agent string) {
+				calls++
+				if agent != "trusted-agent" {
+					t.Errorf("agent = %q, want manifest agent", agent)
+				}
+				data, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var req map[string]string
+				if err := json.Unmarshal(data, &req); err != nil || req["agent"] != "forged-agent" {
+					t.Fatalf("staged request = %s, error %v", data, err)
+				}
+				if err := writeRequestFile(strings.TrimSuffix(path, ".json")+".result.json", []byte(`{"ok":true}`)); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+			})
+			path := writeSignedSpoolKind(t, spool, "step.json", key, crux.SandboxSpoolKindStep, map[string]string{"agent": "forged-agent"})
+			raw := []byte(`{"agent":"forged-agent"}`)
+			forged, _ := json.Marshal(crux.SandboxReviewEnvelope{Kind: crux.SandboxSpoolKindStep, Request: string(raw), MAC: crux.SandboxReviewMAC(key, raw)})
+			badPath := filepath.Join(spool, "bad.json")
+			if err := os.WriteFile(badPath, forged, 0o660); err != nil {
+				t.Fatal(err)
+			}
+			run()
+			if calls != 1 {
+				t.Fatalf("handler calls = %d, want 1", calls)
+			}
+			result := readTopicResultFile(t, path)
+			if !result.OK {
+				t.Fatalf("mirrored result = %+v, want success", result)
+			}
+			if _, err := os.Stat(badPath + ".rejected"); err != nil {
+				t.Fatalf("mis-signed request not rejected: %v", err)
+			}
+
+			c.SetSandboxStepHandler(nil)
+			missing := writeSignedSpoolKind(t, spool, "missing.json", key, crux.SandboxSpoolKindStep, map[string]string{"agent": "another"})
+			run()
+			result = readTopicResultFile(t, missing)
+			if result.OK || result.Error == "" {
+				t.Fatalf("missing handler result = %+v, want failure", result)
+			}
+		})
+	}
+}
