@@ -40,11 +40,11 @@ func (c *Client) HoldGuardApproved(ctx context.Context, repo string, number int,
 			}
 			if latest == nil || ev.GetCreatedAt().After(latest.GetCreatedAt().Time) {
 				previous, latest = latest, ev
-			} else if ev.GetCreatedAt().Equal(latest.GetCreatedAt().Time) {
+			} else if ev.GetCreatedAt().Equal(latest.GetCreatedAt()) {
 				return false, nil
 			} else if previous == nil || ev.GetCreatedAt().After(previous.GetCreatedAt().Time) {
 				previous = ev
-			} else if ev.GetCreatedAt().Equal(previous.GetCreatedAt().Time) {
+			} else if ev.GetCreatedAt().Equal(previous.GetCreatedAt()) {
 				return false, nil
 			}
 		}
@@ -168,7 +168,7 @@ func (c *Client) HoldGuardLabelEvent(ctx context.Context, repo string, number in
 			}
 			if latest == nil || ev.GetCreatedAt().After(latest.GetCreatedAt().Time) {
 				latest = ev
-			} else if ev.GetCreatedAt().Equal(latest.GetCreatedAt().Time) {
+			} else if ev.GetCreatedAt().Equal(latest.GetCreatedAt()) {
 				return 0, false, false, fmt.Errorf("ambiguous label events")
 			}
 		}
