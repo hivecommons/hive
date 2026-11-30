@@ -80,7 +80,13 @@ type Settings struct {
 	ReportGrace        time.Duration
 	RetentionRuns      int
 	RetentionDays      int
+	// MaxActiveRuns caps the runs active at once across the hive
+	// (workflow.tasks.max_active_runs). A workflow never has more than one.
+	MaxActiveRuns int
 }
+
+// DefaultMaxActiveRuns is the hive-wide cap on active runs when unset.
+const DefaultMaxActiveRuns = 8
 
 // dispatchTimeout bounds the dispatching phase: the runtime's own prompt
 // wait is 120s, so a delivery that has not settled well after that failed.
@@ -119,6 +125,12 @@ var (
 	ErrRunEnded        = errors.New("run has already ended")
 	ErrNotAwaiting     = errors.New("step is not awaiting approval")
 	ErrReportNoAttempt = errors.New("no running attempt matches this report")
+	// ErrRunActive refuses a start while the workflow has a run that has
+	// not ended: runs of one workflow never overlap, whatever started them.
+	ErrRunActive = errors.New("the workflow already has an active run")
+	// ErrTooManyRuns refuses a start once the hive-wide cap on active runs
+	// (workflow.tasks.max_active_runs) is reached.
+	ErrTooManyRuns = errors.New("too many task workflow runs are active on this hive")
 )
 
 // Engine runs task workflows.
@@ -191,6 +203,9 @@ func (e *Engine) cfg() Settings {
 	if s.ReportGrace <= 0 {
 		s.ReportGrace = 30 * time.Second
 	}
+	if s.MaxActiveRuns <= 0 {
+		s.MaxActiveRuns = DefaultMaxActiveRuns
+	}
 	return s
 }
 
@@ -226,8 +241,19 @@ func (e *Engine) Start(name string, params map[string]string, trig Trigger) (*Ru
 	for _, st := range w.Spec.Steps {
 		r.Steps = append(r.Steps, StepRun{ID: st.ID, Status: StepPending})
 	}
+	limit := e.cfg().MaxActiveRuns
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	// Checked under the lock with the insert, so two starts cannot both
+	// pass: the schedule, the API and a run-trigger token share this gate.
+	for _, ar := range e.runs {
+		if ar.Workflow == name {
+			return nil, ErrRunActive
+		}
+	}
+	if len(e.runs) >= limit {
+		return nil, ErrTooManyRuns
+	}
 	if err := e.store.SaveRun(r); err != nil {
 		return nil, err
 	}
