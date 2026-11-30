@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-30 (v6.69.6)
+
+### Fixed
+
+- A hive-authored pull request stalled at `stage/070-fixing` whose red is deferred to an open `[shared-ci]` incident, or to external CI, is no longer put on the owner's turn as `hive_pr_fix_stalled` ([#20404](https://github.com/hivecommons/hive/pull/20404)). The rule never read the deferral, so a PR red only on a non-required check that the ci-maintainer had already deferred to an open incident sat on the Decide row telling the owner to declare `auto_merge.required_checks`. Such a PR now waits elsewhere: the Overview card shows it on Waiting on another item with the incident named as #N (`wait:shared_ci`, or `wait:external_ci`), the Activity monitor no longer lists it in Waiting on you and its next move reads as waiting on the incident, A shared-CI wait ends when the incident closes; the shared-CI rerun sweep then re-runs the failed jobs unless the incident was closed as not planned, and a re-run that fails again brings the PR back to `hive_pr_fix_stalled`. An external-CI wait ends only on a push, a newly failing check or a re-run, which nothing in the hive makes, so a PR past the stale period keeps the stale safety net instead of waiting with no end. The same PR with no deferral keeps its `hive_pr_fix_stalled` decision.
+
 ## 2026-11-30 (v6.69.5)
 
 ### Fixed
