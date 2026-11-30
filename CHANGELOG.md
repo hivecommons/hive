@@ -11,6 +11,21 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-30 (v5.397.1)
+
+### Changed
+
+- colony is the only customer store on the hub and the spoke. The `json` and `shadow` modes are retired: a saved or env value of either is logged and colony is used. A deployment that ran on another mode imports and verifies its JSON on the first start, then keeps it as `*.migrated` copies; `hive colony export` writes it back out.
+
+### Fixed
+
+- The default ADVISORY supervisor policy no longer closes beads it should keep. It closes nothing when `hive-status` fails or prints nothing, so a health-tool outage no longer reads as "all faults cleared"; it closes only fault-shaped beads (`<agent> <Condition>=False`) whose fault `hive-status faults` no longer prints, so live faults and delegation beads stay open, and a fault bead hive writes in code (#20445) is closed only once its fault is no longer printed; it reads the 20 least recently confirmed fault-shaped beads with `bd list --status=open --sort seen --brief`, filtered before the cap so delegation beads cannot fill the slice, and closes with `bd close`; and it no longer writes fault beads itself, since `bd create` folded `scanner-2 Ready=False` and `scanner-3 Ready=False` into one bead while hive's own fault beads are kept per agent. Follow-up to kellyaa's #20376 ([#20373](https://github.com/hivecommons/hive/issues/20373)).
+- A trusted merger's current-head approval can lift a hold-gate integrity re-hold after its drift notice, without lifting other holds.
+
+### Security
+
+- In-pod lane writes onto a person's PR branch are now refused at the egress proxy with reason `push_person_pr`, unless the PR carries `merge-method/merge`, so a squash merge can no longer land a lane's work under that person. The rule is keyed on the pushing lane's authenticated identity, not on commit author or committer, and judges every ref update (an empty-pack fast-forward or a branch delete included) against the branch's PRs in any state, plus REST `DELETE git/refs/heads/<branch>` and the GraphQL ref mutations. Lanes can no longer add or remove `merge-method/*` labels themselves (proxy reason `merge_method_label`, and the label relay now reserves the namespace). A PR counts as the hive's only by its author or a PR the relay itself opened, never one it reused. GraphQL requests with case-variant or duplicate top-level keys, stringified variables or a URL query string are refused (`graphql_denied`), so the proxy and GitHub always read the same document. Lookups that fail, time out or meet an unresolved App bot identity refuse the write (fail closed). Not covered (#20598): pods without `HIVE_PROXY_INJECT_GH_AUTH=true` (pushes are not decrypted), the hive's push relay, `update-branch`, fork PRs, a lane stacking a PR onto a person's branch, and forged commit authors on an exempted PR (#19545).
+
 ## 2026-11-30 (v5.397.0)
 
 ### Added
