@@ -109,6 +109,21 @@
       + '<button type="button" class="ham-display-control" data-display-control="fullscreen" data-action="toggleStageTrackerFullscreen" aria-label="Full screen" aria-pressed="false">⛶ Full screen</button>'
       + '<button type="button" class="ham-display-control" data-display-control="wakelock" data-action="stageTrackerToggleWakeLock" aria-label="Keep screen awake" aria-pressed="false">☀ Keep awake</button>'
       + '<input type="text" class="ham-input ham-display-link" id="activity-monitor-display-link" readonly aria-label="Display link" hidden>';
+    // "Powered by" credits (#20675): the project behind a dashboard surface,
+    // shown as a header badge that opens the project's repo in a new tab.
+    // Spektacular backs Inception (spek), Colony the Customers records, and
+    // Quorum the meetings surfaces (Meetings with its live panel, Calendar,
+    // and the Meetings and Meeting attendee settings tabs).
+    const POWERED_BY_PROJECTS = Object.freeze({
+      spektacular: Object.freeze({ name: 'Spektacular', url: 'https://github.com/jumppad-labs/spektacular' }),
+      colony: Object.freeze({ name: 'Colony', url: 'https://github.com/hivecommons/colony' }),
+      quorum: Object.freeze({ name: 'Quorum', url: 'https://github.com/hivecommons/quorum' }),
+    });
+    function poweredByBadgeHtml(key) {
+      const p = Object.prototype.hasOwnProperty.call(POWERED_BY_PROJECTS, key) ? POWERED_BY_PROJECTS[key] : null;
+      if (!p) return '';
+      return '<a class="dash-card-badge" href="' + p.url + '" target="_blank" rel="noopener noreferrer" data-stop="1" title="' + p.name + ' project">⚡ Powered by ' + p.name + '</a>';
+    }
     const DASHBOARD_SECTION_CARD_CONFIG = Object.freeze({
       'overview-section': { title: '🍩 Overview', summary: 'overview', actionIds: ['overview-chart-settings'], settingsHtml: sectionSettingsGear('Overview', 'toggleOverviewChartSettings', 'Configure Overview chart types, carousel timing, and transitions', ' aria-haspopup="true" aria-expanded="false" aria-controls="overview-chart-settings"') },
       'governor': { title: '🚦 Governor', summary: 'idle', settingsHtml: sectionSettingsGear('Governor', 'openConfigDialog', 'Open Governor configuration — manage agents, thresholds, budget, notifications, health checks, and sensing patterns', ' data-arg0="governor"') },
@@ -129,12 +144,12 @@
       'review-pipeline-subsection': { title: 'Pipeline', summary: '—' },
       'review-queue-subsection': { title: 'Queue', summary: '—' },
       'nous-section': { title: '🧪 Experiment Lab (nous)', summary: '—', settingsHtml: sectionSettingsGear('Experiment Lab', 'openNousConfig', 'Experiment Lab Configuration') },
-      'sessions-section': { title: '💡 Inception (spek)', summary: '0 running · 0 total', badgeHtml: '<a class="dash-card-badge" href="https://github.com/jumppad-labs/spektacular" target="_blank" rel="noopener noreferrer" data-stop="1" title="Spektacular project">⚡ Powered by Spektacular</a>' },
+      'sessions-section': { title: '💡 Inception (spek)', summary: '0 running · 0 total', badgeHtml: poweredByBadgeHtml('spektacular') },
       'knowledge-section': { title: '📚 Knowledge', summary: '0 facts' },
       'inbox-section': { title: '📥 Inbox', summary: '0 to triage' },
-      'calendar-section': { title: '📅 Calendar', summary: 'nothing scheduled' },
-      'meetings-section': { title: '🎙 Meetings', summary: 'no live meetings' },
-      'customers-section': { title: '🪪 Customers', summary: 'your profile' },
+      'calendar-section': { title: '📅 Calendar', summary: 'nothing scheduled', badgeHtml: poweredByBadgeHtml('quorum') },
+      'meetings-section': { title: '🎙 Meetings', summary: 'no live meetings', badgeHtml: poweredByBadgeHtml('quorum') },
+      'customers-section': { title: '🪪 Customers', summary: 'your profile', badgeHtml: poweredByBadgeHtml('colony') },
       'contributors-section': { title: '👥 Contributors', summary: '0 online / 0 registered' },
       'debug-section': { title: '🩺 Diagnostics', summary: 'health' },
       'logs-section': { title: '📋 Agent Logs', summary: 'logs' },
