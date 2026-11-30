@@ -2625,6 +2625,141 @@ test('#7922: an omp store from before disabled_cause existed still describes, st
   }
 });
 
+// Container mode runs on bridge networking, where localhost is the container
+// itself: an omp whose primary model is on a host-local server (ollama at
+// 127.0.0.1:11434) printed `Default model <x> not found. Using <y>` and
+// worked on a hosted model. ompHostNetworkDecision is what grants it pi's
+// --network host exception, and only for a local PRIMARY.
+function makeOmpNetworkHome(configYml, modelsYml) {
+  const scratchRoot = path.join(__dirname, '..', '.relay-test-tmp');
+  fs.mkdirSync(scratchRoot, { recursive: true });
+  const root = fs.mkdtempSync(path.join(scratchRoot, 'omp-net-'));
+  const agentDir = path.join(root, 'agent');
+  fs.mkdirSync(agentDir, { recursive: true });
+  if (configYml !== undefined) fs.writeFileSync(path.join(agentDir, 'config.yml'), configYml);
+  if (modelsYml !== undefined) fs.writeFileSync(path.join(agentDir, 'models.yml'), modelsYml);
+  return root;
+}
+
+test('omp host networking: a local primary (config.yml default or AGENT_MODEL) needs it, a hosted primary never does', () => {
+  const localDefault = makeOmpNetworkHome('modelRoles:\n  default: ollama/qwen3.6-35b-a3b-text:64k\n  advisor: openai-codex/gpt-5.6-luna\n');
+  const hostedDefault = makeOmpNetworkHome('modelRoles:\n  default: openai-codex/gpt-5.6-luna\n  advisor: ollama/qwen3:8b\n');
+  const allHosted = makeOmpNetworkHome('modelRoles:\n  default: openai-codex/gpt-5.6-luna\n  advisor: anthropic/claude-opus-5:high\n');
+  try {
+    const d = ompBackend.ompHostNetworkDecision(localDefault, '');
+    assert.strictEqual(d.needed, true, 'the reported case: modelRoles.default on ollama with a hosted advisor');
+    assert.strictEqual(d.model, 'ollama/qwen3.6-35b-a3b-text:64k');
+    assert.strictEqual(d.provider, 'ollama');
+    assert.match(d.reason, /ollama is a local model provider/);
+    for (const p of ['llama.cpp', 'lm-studio', 'lmstudio', 'lemonade', 'vllm']) {
+      assert.strictEqual(ompBackend.ompHostNetworkDecision(allHosted, `${p}/some-model`).needed, true, `${p} is served on this host by default`);
+    }
+    // Only the primary decides: a local advisor does not widen the network.
+    assert.strictEqual(ompBackend.ompHostNetworkDecision(hostedDefault, '').needed, false, 'hosted primary + local advisor keeps bridge networking');
+    assert.strictEqual(ompBackend.ompHostNetworkDecision(allHosted, '').needed, false, 'hosted primary + hosted advisor keeps bridge networking');
+    // AGENT_MODEL is the primary when it names a provider, either way round.
+    assert.strictEqual(ompBackend.ompHostNetworkDecision(localDefault, 'anthropic/claude-sonnet-5').needed, false,
+      'AGENT_MODEL on a hosted provider overrides a local config.yml default');
+    assert.strictEqual(ompBackend.ompHostNetworkDecision(hostedDefault, 'ollama/qwen3:8b').needed, true,
+      'AGENT_MODEL on ollama overrides a hosted config.yml default');
+    // A fuzzy AGENT_MODEL names no provider, so nothing proves it is local,
+    // and the local config.yml default is not what this run uses.
+    assert.strictEqual(ompBackend.ompHostNetworkDecision(localDefault, 'qwen3').needed, false);
+    // A repeated `default:` key: the last one wins, as in the relay's
+    // parseOmpConfig, so the gate and the reported model agree.
+    const repeated = makeOmpNetworkHome('modelRoles:\n  default: ollama/qwen3:8b\n  default: anthropic/claude-sonnet-5\n');
+    try {
+      const r = ompBackend.ompHostNetworkDecision(repeated, '');
+      assert.strictEqual(r.model, 'anthropic/claude-sonnet-5');
+      assert.strictEqual(r.needed, false, 'the effective (last) default is hosted');
+    } finally { fs.rmSync(repeated, { recursive: true, force: true }); }
+    // No config at all: nothing selected, nothing granted.
+    assert.strictEqual(ompBackend.ompHostNetworkDecision(path.join(localDefault, 'missing'), '').needed, false);
+  } finally {
+    for (const r of [localDefault, hostedDefault, allHosted]) fs.rmSync(r, { recursive: true, force: true });
+  }
+});
+
+test('omp host networking: a models.yml provider counts as local exactly when its baseUrl is on this host', () => {
+  const models = [
+    'providers:',
+    '  box-localhost:',
+    '    baseUrl: http://localhost:8080/v1',
+    '    auth: none',
+    '  box-v4:',
+    '    baseUrl: "http://127.0.0.1:8000/v1"',
+    '  box-v6:',
+    '    baseUrl: http://[::1]:1234/v1',
+    '  box-any:',
+    '    baseUrl: http://0.0.0.0:9000/v1',
+    '  box-lan:',
+    '    baseUrl: http://gpu.lan.example:8080/v1',
+    '    auth: none',
+    '  ollama:',
+    '    baseUrl: http://gpu.lan.example:11434',
+    '  lm-studio:',
+    '    models:',
+    '      - id: picked',
+    '',
+  ].join('\n');
+  const root = makeOmpNetworkHome('modelRoles:\n  default: box-localhost/q\n', models);
+  try {
+    const d = ompBackend.ompHostNetworkDecision(root, '');
+    assert.strictEqual(d.needed, true, 'a custom provider whose baseUrl is localhost');
+    assert.match(d.reason, /models\.yml serves box-localhost from http:\/\/localhost:8080\/v1/);
+    for (const p of ['box-v4', 'box-v6', 'box-any']) {
+      assert.strictEqual(ompBackend.ompHostNetworkDecision(root, `${p}/q`).needed, true, `${p} is loopback`);
+    }
+    assert.strictEqual(ompBackend.ompHostNetworkDecision(root, 'box-lan/q').needed, false,
+      'a LAN server is reachable over bridge networking; no exception');
+    assert.strictEqual(ompBackend.ompHostNetworkDecision(root, 'ollama/q').needed, false,
+      'models.yml moved ollama off this host, so the provider name alone does not decide');
+    assert.strictEqual(ompBackend.ompHostNetworkDecision(root, 'lm-studio/picked').needed, true,
+      'a models.yml block with no baseUrl keeps omp\'s own loopback default');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  // A quoted key is still baseUrl; a spelling omp does not read, or a value
+  // this cannot parse, is not proof of a local server: bridge networking.
+  const odd = makeOmpNetworkHome('modelRoles:\n  default: ollama/q\n', [
+    'providers:',
+    '  ollama:',
+    '    "baseUrl": http://gpu.lan.example:11434',
+    '  lm-studio:',
+    '    baseURL: http://127.0.0.1:1234/v1',
+    '  vllm:',
+    '    base_url: http://127.0.0.1:8000/v1',
+    '  box-quoted:',
+    "    'baseUrl': \"http://127.0.0.1:8080/v1\"  # this host",
+    '  box-wrapped:',
+    '    baseUrl:',
+    '      http://127.0.0.1:8080/v1',
+    '',
+  ].join('\n'));
+  try {
+    assert.strictEqual(ompBackend.ompHostNetworkDecision(odd, '').needed, false,
+      'a quoted "baseUrl" key on a LAN host must not fall through to the ollama name rule');
+    assert.strictEqual(ompBackend.ompHostNetworkDecision(odd, 'lm-studio/q').needed, false, 'baseURL is not a key omp reads');
+    assert.strictEqual(ompBackend.ompHostNetworkDecision(odd, 'vllm/q').needed, false, 'base_url is not a key omp reads');
+    assert.strictEqual(ompBackend.ompHostNetworkDecision(odd, 'box-quoted/q').needed, true, 'a quoted baseUrl key on loopback is local');
+    assert.strictEqual(ompBackend.ompHostNetworkDecision(odd, 'box-wrapped/q').needed, false, 'a value this cannot read is not local');
+  } finally { fs.rmSync(odd, { recursive: true, force: true }); }
+});
+
+test('omp host networking: --needs-host-network exits 0 with the reason for a local primary and 1, silently, otherwise', () => {
+  const { spawnSync } = require('child_process');
+  const root = makeOmpNetworkHome('modelRoles:\n  default: ollama/qwen3.6-35b-a3b-text:64k\n  advisor: openai-codex/gpt-5.6-luna\n');
+  const run = (...args) => spawnSync(process.execPath, [path.join(__dirname, 'omp-backend.js'), '--needs-host-network', ...args], { encoding: 'utf8' });
+  try {
+    let r = run(root);
+    assert.strictEqual(r.status, 0, r.stderr);
+    assert.strictEqual(r.stdout, 'ollama/qwen3.6-35b-a3b-text:64k is served on this host (ollama is a local model provider)\n');
+    r = run(root, 'openai-codex/gpt-5.6-luna');
+    assert.strictEqual(r.status, 1, 'a hosted AGENT_MODEL keeps bridge networking');
+    assert.strictEqual(r.stdout, '');
+    r = run();
+    assert.strictEqual(r.status, 2, 'usage error');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test('omp model spellings: only provider/model names a provider; config.yml roles are read as a minimal YAML subset', () => {
   assert.strictEqual(ompBackend.parseOmpProvider('openai-codex/gpt-5.6-luna:max'), 'openai-codex');
   assert.strictEqual(ompBackend.parseOmpProvider('Anthropic/claude-opus-5'), 'anthropic');
@@ -7144,6 +7279,100 @@ test('#7922: the detected-model log names config.yml as its source when no sessi
     assert.strictEqual(relay.refreshDetectedModel(), 'anthropic/claude-opus-5');
     assert.ok(logged.some((l) => l === 'Detected running model from omp session transcript: anthropic/claude-opus-5'), JSON.stringify(logged));
   } finally { console.log = origLog; teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+// omp could not reach its configured default (a host-local ollama, from a
+// bridge-networked container) and said so on its pane, then worked the task
+// on a hosted model. Before its first turn writes a session, config.yml was
+// the relay's only source, so the hub was told the ollama model.
+const OMP_LOCAL_DEFAULT_CONFIG = 'modelRoles:\n  default: ollama/qwen3.6-35b-a3b-text:64k\n  advisor: openai-codex/gpt-5.6-luna\n';
+const OMP_FALLBACK_WARNING = 'Warning: Default model ollama/qwen3.6-35b-a3b-text:64k not found. Using openai-codex/gpt-5.6-luna';
+
+test('omp fallback: parseOmpDefaultFallback reads both of omp\'s fallback warnings and nothing else', () => {
+  const relay = loadRelay({ backend: 'omp' });
+  try {
+    const want = { from: 'ollama/qwen3.6-35b-a3b-text:64k', to: 'openai-codex/gpt-5.6-luna' };
+    assert.deepStrictEqual(relay.parseOmpDefaultFallback(OMP_FALLBACK_WARNING), want);
+    assert.deepStrictEqual(relay.parseOmpDefaultFallback(`${OMP_FALLBACK_WARNING}.`), want, 'trailing punctuation is not part of the model');
+    assert.deepStrictEqual(relay.parseOmpDefaultFallback('Warning: Default model ollama/qwen3.6-35b-a3b-text:64k not\nfound. Using openai-codex/gpt-5.6-luna'), want,
+      'a pane line wrap between words still matches');
+    assert.deepStrictEqual(
+      relay.parseOmpDefaultFallback('Warning: Default model anthropic/claude-sonnet-5:high is unavailable (no credentials, or not in enabledModels). Using openai-codex/gpt-5.6-luna'),
+      { from: 'anthropic/claude-sonnet-5', to: 'openai-codex/gpt-5.6-luna' }, 'the effort suffix is split off, as for config.yml');
+    const escaped = 'Warning: Default model ollama/q\u001b]0;x\u0007 not found. Using openai-codex/gpt-5.6-luna';
+    const quoted = `The agent wrote: ${OMP_FALLBACK_WARNING}`;
+    for (const text of ['', OMP_READY_PANE, 'The default model is not found in this repo. Using a mock instead.', escaped, quoted, null]) {
+      assert.strictEqual(relay.parseOmpDefaultFallback(text), null, JSON.stringify(text).slice(0, 60));
+    }
+  } finally { teardown(relay); }
+});
+
+test('omp fallback: once the pane shows omp fell back from its default, the relay reports the model it fell back to, and still advertises ready', () => {
+  const fx = makeOmpFixture({ config: OMP_LOCAL_DEFAULT_CONFIG });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', paneText: `${OMP_FALLBACK_WARNING}\n${OMP_READY_PANE}`, env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  const logged = [];
+  const origLog = console.log;
+  console.log = (...args) => { logged.push(args.join(' ')); };
+  try {
+    // Before the pane has been read, config.yml is all there is.
+    assert.strictEqual(relay.refreshDetectedModel(), 'ollama/qwen3.6-35b-a3b-text:64k');
+    assert.strictEqual(relay.getCLIState(), 'ready', 'the operator may accept the fallback: ready is not withheld');
+    assert.deepStrictEqual(relay.getOmpDefaultFallback(), { from: 'ollama/qwen3.6-35b-a3b-text:64k', to: 'openai-codex/gpt-5.6-luna' });
+    assert.deepStrictEqual(relay.detectOmpSelection(), {
+      model: 'openai-codex/gpt-5.6-luna', effort: '', advisorModel: '', advisorEffort: '', source: 'fallback',
+    });
+    assert.ok(logged.includes('Detected running model from omp\'s startup warning (it fell back from its configured default ollama/qwen3.6-35b-a3b-text:64k, which it could not use): openai-codex/gpt-5.6-luna'),
+      JSON.stringify(logged));
+    relay.handleMessage(JSON.stringify({ type: 'auth_challenge' }));
+    const auth = relay.__sent.find(m => m.type === 'auth_response');
+    assert.strictEqual(auth.model, 'openai-codex/gpt-5.6-luna', 'the hub is told the model omp is actually running');
+  } finally { console.log = origLog; teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('omp fallback: only the first sighting before any task prompt counts; the pane is not read for it once a task has started', () => {
+  const fx = makeOmpFixture({ config: OMP_LOCAL_DEFAULT_CONFIG });
+  let pane = OMP_READY_PANE;
+  let relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', paneText: () => pane, env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    assert.strictEqual(relay.getCLIState(), 'ready');
+    assert.strictEqual(relay.getOmpDefaultFallback(), null);
+    // A task prompt reached the pane: from here on it holds agent output,
+    // which could print a line shaped like the warning.
+    relay.setTaskPromptDelivered(true);
+    pane = `${OMP_FALLBACK_WARNING}\n${OMP_READY_PANE}`;
+    relay.getCLIState();
+    assert.strictEqual(relay.getOmpDefaultFallback(), null, 'a warning that appears after a task started is ignored');
+    assert.strictEqual(relay.detectOmpSelection().model, 'ollama/qwen3.6-35b-a3b-text:64k');
+  } finally { teardown(relay); }
+  pane = `${OMP_FALLBACK_WARNING}\n${OMP_READY_PANE}`;
+  relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', paneText: () => pane, env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    relay.getCLIState();
+    pane = `Warning: Default model ollama/qwen3.6-35b-a3b-text:64k not found. Using anthropic/claude-opus-5\n${OMP_READY_PANE}`;
+    relay.getCLIState();
+    assert.deepStrictEqual(relay.getOmpDefaultFallback(), { from: 'ollama/qwen3.6-35b-a3b-text:64k', to: 'openai-codex/gpt-5.6-luna' },
+      'the first sighting is kept; a later one does not replace it');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('omp fallback: a sighting for some other default is ignored, and a session transcript still wins', () => {
+  const fx = makeOmpFixture({ config: OMP_LOCAL_DEFAULT_CONFIG });
+  const otherDefault = 'Warning: Default model ollama/llama3:8b not found. Using openai-codex/gpt-5.6-luna';
+  let relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', paneText: `${otherDefault}\n${OMP_READY_PANE}`, env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    relay.getCLIState();
+    assert.deepStrictEqual(relay.getOmpDefaultFallback(), { from: 'ollama/llama3:8b', to: 'openai-codex/gpt-5.6-luna' });
+    assert.strictEqual(relay.detectOmpSelection().model, 'ollama/qwen3.6-35b-a3b-text:64k',
+      'the warning was about a default config.yml no longer names');
+  } finally { teardown(relay); }
+  relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', paneText: `${OMP_FALLBACK_WARNING}\n${OMP_READY_PANE}`, env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    relay.getCLIState();
+    fs.mkdirSync(path.join(fx.agentDir, 'sessions', 'x'), { recursive: true });
+    fs.writeFileSync(path.join(fx.agentDir, 'sessions', 'x', 's.jsonl'), JSON.stringify({ type: 'model_change', model: 'anthropic/claude-opus-5' }) + '\n');
+    assert.deepStrictEqual(relay.detectOmpSelection().source, 'transcript', 'what omp resolved, once recorded, outranks the startup warning');
+    assert.strictEqual(relay.detectOmpSelection().model, 'anthropic/claude-opus-5');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
 });
 
 test('#7922: omp\'s "No API key found for <provider>. Use /login" is a login wall, not a completed turn', () => {

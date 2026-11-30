@@ -642,6 +642,17 @@ contains "omp in krun mode gets a TTY" "$(cat "$CAPTURE")" "--tty"
 contains "omp in krun mode prints the attach command" "$OUT" "podman attach hive-contributor-omp-"
 lacks "omp in krun mode prints no exec command" "$OUT" "exec -it"
 
+# omp takes pi's host-networking exception only when its primary model is
+# served on this host, so only that omp is refused in krun; a hosted one runs.
+OUT="$(run_krun "" omp CONTRIBUTOR_MODE= AGENT_MODEL=ollama/qwen3:8b)"; RC=$?
+check "krun with omp on a local model exits non-zero" "1" "$RC"
+contains "local-model omp refusal names the backend" "$OUT" "does not support backend 'omp' with a model served on this host"
+contains "local-model omp refusal explains host networking" "$OUT" "omp needs host networking to reach it"
+started_nothing "krun with omp on a local model"
+OUT="$(run_krun "" omp CONTRIBUTOR_MODE= AGENT_MODEL=openai-codex/gpt-5.6-luna)"; RC=$?
+check "krun with omp on a hosted model still launches" "0" "$RC"
+lacks "krun with omp on a hosted model is not refused for networking" "$OUT" "omp needs host networking"
+
 # Interactive krun keeps every refusal: no docker, no local, no pi.
 OUT="$(run_krun docker codex CONTRIBUTOR_MODE=interactive)"; RC=$?
 check "interactive krun with docker exits non-zero" "1" "$RC"
@@ -693,6 +704,37 @@ OUT="$(run_contributor docker)"; RC=$?
 check "launch with the role only in contributor.env succeeds" "0" "$RC"
 check "a role set only in contributor.env is forwarded" "HIVE_AGENT_ROLE=scanner" "$(env_args | grep "^HIVE_AGENT_ROLE=")"
 cp "$WORK/contributor.env.orig" "$FAKE_HOME/.config/hive/contributor.env"
+
+echo ""
+echo "-- omp gets host networking only for a model served on this host --"
+# Bridge networking makes "localhost" the container itself, so an omp whose
+# primary model is on a host-local server (ollama) fell back to a hosted
+# model. Only that omp gets pi's --network host exception, on both runtimes.
+for runtime in docker podman; do
+  OUT="$(run_recipe "$runtime" omp AGENT_MODEL=ollama/qwen3:8b)"; RC=$?
+  check "$runtime: omp on a local model launches" "0" "$RC"
+  check "$runtime: omp on a local model gets host networking" "host" "$(arg_after --network)"
+  contains "$runtime: the launch says why" "$OUT" "omp: selected model ollama/qwen3:8b is served on this host"
+  OUT="$(run_recipe "$runtime" omp AGENT_MODEL=openai-codex/gpt-5.6-luna)"; RC=$?
+  check "$runtime: omp on a hosted model launches" "0" "$RC"
+  check "$runtime: omp on a hosted model keeps bridge networking" "" "$(arg_after --network)"
+  lacks "$runtime: no host-networking notice for a hosted model" "$OUT" "uses host networking"
+done
+# The reported case: no AGENT_MODEL, config.yml's default on ollama and a
+# hosted advisor. Only the primary decides, so a hosted default with a local
+# advisor keeps bridge networking.
+mkdir -p "$FAKE_HOME/.omp/agent"
+printf '%s\n' 'modelRoles:' '  default: ollama/qwen3.6-35b-a3b-text:64k' '  advisor: openai-codex/gpt-5.6-luna' \
+  > "$FAKE_HOME/.omp/agent/config.yml"
+OUT="$(run_recipe docker omp)"; RC=$?
+check "omp with a local config.yml default launches" "0" "$RC"
+check "omp with a local config.yml default gets host networking" "host" "$(arg_after --network)"
+printf '%s\n' 'modelRoles:' '  default: openai-codex/gpt-5.6-luna' '  advisor: ollama/qwen3:8b' \
+  > "$FAKE_HOME/.omp/agent/config.yml"
+OUT="$(run_recipe docker omp)"; RC=$?
+check "omp with a hosted default and a local advisor launches" "0" "$RC"
+check "omp with a hosted default and a local advisor keeps bridge networking" "" "$(arg_after --network)"
+rm -rf "$FAKE_HOME/.omp"
 
 echo ""
 echo "-- the quota-guard switches reach the contributor container --"
