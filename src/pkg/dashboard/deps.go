@@ -20,6 +20,7 @@ import (
 	"github.com/hivecommons/hive/pkg/convergence/proof"
 	"github.com/hivecommons/hive/pkg/dashboard/collect"
 	"github.com/hivecommons/hive/pkg/delegatedecision"
+	forgepkg "github.com/hivecommons/hive/pkg/forge"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/github/automerge"
 	"github.com/hivecommons/hive/pkg/governor"
@@ -106,10 +107,21 @@ type Dependencies struct {
 	Governor          *governor.Governor
 	// KickOutcomes is the durable per-kick outcome record behind
 	// GET /api/kick-outcomes (hivecommons/hive#18916). Nil answers 503.
-	KickOutcomes  KickOutcomeSource
-	GHClient      *ghpkg.Client
-	RepoHoldForge func(repo string) RepoHoldForge
-	GHAppAuth     *ghpkg.AppAuth
+	KickOutcomes KickOutcomeSource
+	GHClient     *ghpkg.Client
+	// ContributeIssueGate reads and classifies a live issue on its own forge.
+	ContributeIssueGate func(ctx context.Context, repo string, number int) (ghpkg.IssueAssignGate, error)
+	// ForgejoHiveLogin resolves the hive's own Forgejo login for repo through
+	// the forgejo.login binding (GET /user with the hive's token, #20059). A
+	// Forgejo contributor credential acting as that login is refused. Nil
+	// falls back to forgejo.login; with neither, no credential is handed out.
+	ForgejoHiveLogin func(ctx context.Context, repo string) (string, error)
+	// ForgejoContributorCheck verifies a Forgejo contributor credential's
+	// identity and scope before it is handed out. Nil means
+	// forgepkg.VerifyForgejoContributorCredential; tests inject a fake.
+	ForgejoContributorCheck func(context.Context, forgepkg.ForgejoContributorCheck) (string, error)
+	RepoHoldForge           func(repo string) RepoHoldForge
+	GHAppAuth               *ghpkg.AppAuth
 	// GHTokenScopes is the boot-time PAT scope probe result (see
 	// ghpkg.CheckTokenScopes). It is set only on the token-auth path; the App
 	// path leaves it at ScopeStatusSkipped because Apps carry permissions, not

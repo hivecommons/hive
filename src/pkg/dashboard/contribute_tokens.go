@@ -2,10 +2,18 @@ package dashboard
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"net/url"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/crux/forgejwt"
 	"github.com/hivecommons/hive/pkg/agentaudit"
+	"github.com/hivecommons/hive/pkg/config"
+	forgepkg "github.com/hivecommons/hive/pkg/forge"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 )
 
@@ -57,12 +65,12 @@ func auditRelayText(s string) string {
 // wsTokenTTL. The relay's token_refresh handler consumes github_token +
 // token_expires_at (bin/contributor-relay.js). See #2393 item 2.
 func (h *ContributeWSHub) maybeRefreshToken(c *ContributorConnection) {
-	tier, repo, due := tokenRefreshDue(c, time.Now())
+	tier, fence, due := tokenRefreshSnapshot(c, time.Now())
 	if !due {
 		return
 	}
 
-	tok, err := h.mintScopedToken(tier, repo)
+	tok, err := h.mintTaskToken(fence.forge, tier, fence.repo)
 	if err != nil {
 		h.logger.Warn("[contribute-ws] token refresh: mint failed, will retry next heartbeat",
 			"username", c.profile.GitHubUsername, "tier", tier, "error", err)
@@ -75,7 +83,7 @@ func (h *ContributeWSHub) maybeRefreshToken(c *ContributorConnection) {
 		return
 	}
 
-	if err := h.sendTokenRefresh(c, tok); err != nil {
+	if err := h.sendTokenRefresh(c, tok, fence); err != nil {
 		h.logger.Info("[contribute-ws] token refresh: send failed", "username", c.profile.GitHubUsername, "error", err)
 		return
 	}
@@ -95,18 +103,12 @@ func (h *ContributeWSHub) maybeRefreshToken(c *ContributorConnection) {
 // place — the same lenient policy maybeRefreshToken uses — and tokenMintedAt stays
 // zero, so the next reconnect (or a later mint success) can still arm it.
 func (h *ContributeWSHub) resumeTaskToken(c *ContributorConnection, lease *taskLease) {
-	// C4: mint for the SERVER-issued lease's tier and repository, not the client's
-	// self-report, so a resumed session's credential is scoped to exactly the task the
-	// hub assigned.
-	tier := ""
-	repo := ""
-	if lease != nil {
-		tier = lease.tier
-		repo = lease.repo
-	} else if c.profile != nil {
-		tier = c.profile.TrustTier
+	// Only a server-issued lease can authorize a refresh.
+	if lease == nil || lease.repo == "" {
+		return
 	}
-	tok, err := h.mintScopedToken(tier, repo)
+	tier, repo, forge := lease.tier, lease.repo, lease.forge
+	tok, err := h.mintTaskToken(forge, tier, repo)
 	if err != nil {
 		h.logger.Warn("[contribute-ws] resume token refresh: mint failed, refresh will re-arm on next resume/heartbeat",
 			"username", c.profile.GitHubUsername, "tier", tier, "error", err)
@@ -117,7 +119,8 @@ func (h *ContributeWSHub) resumeTaskToken(c *ContributorConnection, lease *taskL
 		// No new token available: leave the relay's existing token in place.
 		return
 	}
-	if err := h.sendTokenRefresh(c, tok); err != nil {
+	fence := taskCredentialFence{taskID: lease.taskID, generation: lease.gen, repo: lease.repo, forge: lease.forge}
+	if err := h.sendTokenRefresh(c, tok, fence); err != nil {
 		h.logger.Info("[contribute-ws] resume token refresh: send failed", "username", c.profile.GitHubUsername, "error", err)
 		return
 	}
@@ -131,19 +134,34 @@ func (h *ContributeWSHub) resumeTaskToken(c *ContributorConnection, lease *taskL
 // to mint a repository-scoped token for (C4). Pure and clock-injectable so the
 // timing can be tested without a real clock.
 func tokenRefreshDue(c *ContributorConnection, now time.Time) (tier, repo string, due bool) {
+	tier, repo, _, due = tokenRefreshTask(c, now)
+	return
+}
+
+func tokenRefreshTask(c *ContributorConnection, now time.Time) (tier, repo, forge string, due bool) {
+	tier, fence, due := tokenRefreshSnapshot(c, now)
+	return tier, fence.repo, fence.forge, due
+}
+
+type taskCredentialFence struct {
+	taskID     string
+	generation uint64
+	repo       string
+	forge      string
+	pending    bool
+}
+
+func tokenRefreshSnapshot(c *ContributorConnection, now time.Time) (tier string, fence taskCredentialFence, due bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.currentTask == nil || c.tokenMintedAt.IsZero() {
-		return "", "", false
-	}
-	if now.Sub(c.tokenMintedAt) < wsTokenRefreshPeriod {
-		return "", "", false
+	if c.currentTask == nil || c.tokenMintedAt.IsZero() || now.Sub(c.tokenMintedAt) < wsTokenRefreshPeriod {
+		return "", taskCredentialFence{}, false
 	}
 	if c.profile != nil {
 		tier = c.profile.TrustTier
 	}
-	repo = c.currentTask.Repo
-	return tier, repo, true
+	t := c.currentTask
+	return tier, taskCredentialFence{taskID: t.TaskID, generation: c.currentTaskGen, repo: t.Repo, forge: t.Forge}, true
 }
 
 // sendTokenRefreshFailed tells the relay that a mid-task re-mint FAILED, so the
@@ -191,22 +209,65 @@ func (h *ContributeWSHub) sendTokenRefreshFailed(c *ContributorConnection, reaso
 // expiry, then records the new mint time. The field names (github_token,
 // token_expires_at) match exactly what the relay's token_refresh handler
 // consumes in bin/contributor-relay.js. See #2393 item 2.
-func (h *ContributeWSHub) sendTokenRefresh(c *ContributorConnection, tok string) error {
+//
+// A fenced delivery checks the fence while it holds writeMu, so a frame that
+// passes the check reaches the wire before any later task_assign for another
+// task: the relay applies the credential to the task it was minted for. c.mu is
+// taken only briefly, for the check and for the stamp after the write, and is
+// never held across the write itself (the writeMu invariant in contribute_ws.go),
+// so a stalled peer cannot hold c.mu for wsWriteDeadline.
+func (h *ContributeWSHub) sendTokenRefresh(c *ContributorConnection, tok string, fences ...taskCredentialFence) error {
 	msg := WSMessage{
 		Type:           "token_refresh",
 		Seq:            h.nextSeq(),
 		GitHubToken:    tok,
 		TokenExpiresAt: time.Now().Add(wsTokenTTL).UTC().Format(time.RFC3339),
 	}
-	if err := c.send(msg); err != nil {
+	var fence *taskCredentialFence
+	if len(fences) != 0 {
+		fence = &fences[0]
+	}
+	c.writeMu.Lock()
+	c.mu.Lock()
+	ok := fence == nil || credentialFenceMatches(c, *fence, tok)
+	c.mu.Unlock()
+	if !ok {
+		c.writeMu.Unlock()
+		return errors.New("task changed before credential delivery")
+	}
+	err := c.sendLocked(msg)
+	c.writeMu.Unlock()
+	if err != nil {
 		return err
 	}
 	c.mu.Lock()
+	if fence != nil && !credentialFenceMatches(c, *fence, tok) {
+		// The task moved on after the frame was written. The relay already
+		// applied it to the earlier task; do not re-arm the new task's refresh
+		// or mark its credential delivered.
+		c.mu.Unlock()
+		return errors.New("task changed during credential delivery")
+	}
 	c.tokenMintedAt = time.Now()
 	task := c.currentTask
+	if fence != nil && fence.pending {
+		c.credentialDelivered = true
+		c.pendingToken = ""
+	}
 	c.mu.Unlock()
 	h.auditTokenMinted(c, task, msg.TokenExpiresAt)
 	return nil
+}
+
+// credentialFenceMatches reports whether c's current task is still the one f
+// names and, for a pending credential, that tok is still undelivered. The
+// caller holds c.mu.
+func credentialFenceMatches(c *ContributorConnection, f taskCredentialFence, tok string) bool {
+	t := c.currentTask
+	if t == nil || t.TaskID != f.taskID || c.currentTaskGen != f.generation || t.Repo != f.repo || t.Forge != f.forge {
+		return false
+	}
+	return !f.pending || (!c.credentialDelivered && c.pendingToken == tok)
 }
 
 // auditTokenMinted records that an installation token was issued or re-minted
@@ -259,14 +320,15 @@ func (h *ContributeWSHub) requireExplicitAccept() bool {
 // credential already went out is therefore a no-op, and a duplicate acceptance
 // cannot double-send. It NEVER logs the token value. Returns true when it actually
 // delivered (an assignment→acceptance→credential ordering point for tests/audit).
-func (h *ContributeWSHub) deliverTaskCredential(c *ContributorConnection, reason string) bool {
+func (h *ContributeWSHub) deliverTaskCredential(c *ContributorConnection, reason string, expectedTaskID ...string) bool {
 	c.mu.Lock()
-	if c.currentTask == nil || c.credentialDelivered || c.pendingToken == "" {
+	if c.currentTask == nil || c.credentialDelivered || c.pendingToken == "" || (len(expectedTaskID) != 0 && c.currentTask.TaskID != expectedTaskID[0]) {
 		c.mu.Unlock()
 		return false
 	}
 	tok := c.pendingToken
 	taskID := c.currentTask.TaskID
+	fence := taskCredentialFence{taskID: taskID, generation: c.currentTaskGen, repo: c.currentTask.Repo, forge: c.currentTask.Forge, pending: true}
 	username := ""
 	if c.profile != nil {
 		username = c.profile.GitHubUsername
@@ -276,7 +338,7 @@ func (h *ContributeWSHub) deliverTaskCredential(c *ContributorConnection, reason
 	// sendTokenRefresh writes the github_token + token_expires_at frame and
 	// re-stamps tokenMintedAt on success, anchoring the #2393 refresh cycle on when
 	// the relay actually received the credential.
-	if err := h.sendTokenRefresh(c, tok); err != nil {
+	if err := h.sendTokenRefresh(c, tok, fence); err != nil {
 		// Delivery failed (socket gone): leave the token PENDING and undelivered so
 		// a reconnect/resume or a retried acceptance can deliver it. Never log the
 		// token value.
@@ -284,11 +346,6 @@ func (h *ContributeWSHub) deliverTaskCredential(c *ContributorConnection, reason
 			"username", username, "task", taskID, "accept_reason", reason, "error", err)
 		return false
 	}
-
-	c.mu.Lock()
-	c.credentialDelivered = true
-	c.pendingToken = ""
-	c.mu.Unlock()
 
 	h.logger.Info("[contribute-ws] task credential delivered after acceptance",
 		"username", username, "task", taskID, "accept_reason", reason)
@@ -306,13 +363,7 @@ func (h *ContributeWSHub) acceptTaskCredential(c *ContributorConnection, taskID 
 	if c == nil || taskID == "" {
 		return false
 	}
-	c.mu.Lock()
-	match := c.currentTask != nil && c.currentTask.TaskID == taskID
-	c.mu.Unlock()
-	if !match {
-		return false
-	}
-	return h.deliverTaskCredential(c, "explicit_accept")
+	return h.deliverTaskCredential(c, "explicit_accept", taskID)
 }
 
 // mintScopedToken produces a scoped GitHub token for the given trust tier via the
@@ -348,6 +399,213 @@ func (h *ContributeWSHub) mintScopedToken(tier, repo string) (string, error) {
 	// No App auth: mint nothing rather than leak a full credential (see the note
 	// above — the cache fallback is deliberately gone).
 	return "", nil
+}
+
+// mintTaskToken never substitutes a forge's broad credential for a task token.
+// Each Forgejo audience must identify an integration restricted to exactly repo.
+func (h *ContributeWSHub) mintTaskToken(forge, tier, repo string) (string, error) {
+	if forge == "" {
+		forge = config.ForgeGitHub
+	}
+	var cfg *config.Config
+	if h != nil && h.server != nil && h.server.deps != nil {
+		cfg = h.server.deps.Config
+	}
+	if repo != "" && cfg.ForgeKindForRepo(repo) != forge {
+		return "", fmt.Errorf("task forge %q does not match configured forge for repository %q", forge, repo)
+	}
+	switch forge {
+	case "github":
+		return h.mintScopedToken(tier, repo)
+	case "forgejo":
+		switch tier {
+		case "contributor", "trusted", "merger":
+		default:
+			return "", fmt.Errorf("Forgejo task credentials are not available for tier %q", tier)
+		}
+		if h == nil || h.server == nil || h.server.deps == nil {
+			return "", fmt.Errorf("Forgejo contributor integration is not configured")
+		}
+		cfg := h.server.deps.Config
+		aud, err := forgejoTaskAudience(cfg, repo)
+		if err != nil {
+			return "", err
+		}
+		in := cfg.Forgejo.Integration
+		signer := forgejwt.Signer{Issuer: forgejwt.Issuer(in.IssuerOrigin()), KeyFile: strings.TrimSpace(in.KeyFile)}
+		tok, err := signer.Mint(forgejwt.Audience(aud), config.ContributorRelaySubject)
+		if err != nil {
+			return "", err
+		}
+		if err := h.verifyForgejoContributorCredential(cfg, repo, aud, tok); err != nil {
+			return "", err
+		}
+		return tok, nil
+	default:
+		return "", fmt.Errorf("unsupported task forge %q", forge)
+	}
+}
+
+// forgejoTaskAudience validates operator-controlled scope and transport inputs.
+func forgejoTaskAudience(cfg *config.Config, repo string) (string, error) {
+	if cfg == nil || cfg.Forgejo.Integration == nil {
+		return "", fmt.Errorf("Forgejo contributor integration is not configured")
+	}
+	if cfg.ForgeKindForRepo(repo) != config.ForgeForgejo {
+		return "", fmt.Errorf("repository %q is not configured for Forgejo", repo)
+	}
+	for _, raw := range []string{cfg.Forgejo.URL, cfg.ForgeURLForRepo(repo)} {
+		u, err := url.Parse(raw)
+		port := 0
+		if err == nil && u.Port() != "" {
+			port, _ = strconv.Atoi(u.Port())
+		}
+		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil ||
+			u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.EscapedPath() != "" && u.EscapedPath() != "/") ||
+			port == 443 {
+			return "", fmt.Errorf("Forgejo task credentials require a root HTTPS forge URL without an explicit default port")
+		}
+	}
+	if err := cfg.CheckForgeTokenHost(repo); err != nil {
+		return "", fmt.Errorf("Forgejo task credential host: %w", err)
+	}
+	in := cfg.Forgejo.Integration
+	if err := in.Validate(); err != nil {
+		return "", fmt.Errorf("invalid Forgejo contributor integration: %w", err)
+	}
+	if err := cfg.Forgejo.ValidateContributorLogin(); err != nil {
+		return "", err
+	}
+	aud := strings.TrimSpace(in.ContributorAudiences[repo])
+	if aud == "" {
+		return "", fmt.Errorf("no Forgejo contributor audience for repository %q", repo)
+	}
+	return aud, nil
+}
+
+// forgejoCredentialVerifyTTL is how long a verified Forgejo contributor
+// credential's identity and scope stay trusted before the next mint for the
+// same repository, audience and login checks them again.
+const forgejoCredentialVerifyTTL = time.Hour
+
+// forgejoCredentialVerifyTimeout bounds one identity and scope check.
+const forgejoCredentialVerifyTimeout = 45 * time.Second
+
+// verifyForgejoContributorCredential refuses a contributor credential that
+// acts as the hive's own Forgejo user, or that can write to a repository
+// other than repo (forgepkg.VerifyForgejoContributorCredential). A success is
+// cached per repository, audience and login for forgejoCredentialVerifyTTL;
+// a failure is never cached, so every later mint checks again.
+func (h *ContributeWSHub) verifyForgejoContributorCredential(cfg *config.Config, repo, aud, tok string) error {
+	in := cfg.Forgejo.Integration
+	login := strings.TrimSpace(in.ContributorLogin)
+	probes := forgejoScopeProbeRepos(cfg, repo)
+	// The key covers everything the check depends on, so a new repository or
+	// probe, or a changed login, is checked again at once.
+	key := strings.Join([]string{repo, aud, strings.ToLower(login), strings.Join(probes, ",")}, "\x00")
+	now := time.Now()
+	h.forgejoVerifiedMu.Lock()
+	until, ok := h.forgejoVerified[key]
+	h.forgejoVerifiedMu.Unlock()
+	if ok && now.Before(until) {
+		return nil
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), forgejoCredentialVerifyTimeout)
+	defer cancel()
+	hive, err := h.forgejoHiveLogin(ctx, cfg, repo)
+	if err != nil {
+		return fmt.Errorf("Forgejo contributor credential: resolve the hive's own login: %w", err)
+	}
+	check := h.server.deps.ForgejoContributorCheck
+	if check == nil {
+		check = forgepkg.VerifyForgejoContributorCredential
+	}
+	if _, err := check(ctx, forgepkg.ForgejoContributorCheck{
+		BaseURL:          cfg.ForgeURLForRepo(repo),
+		Token:            tok,
+		Repo:             repo,
+		HiveLogin:        hive,
+		ContributorLogin: login,
+		ProbeRepos:       probes,
+	}); err != nil {
+		h.forgejoVerifiedMu.Lock()
+		delete(h.forgejoVerified, key)
+		h.forgejoVerifiedMu.Unlock()
+		return err
+	}
+	h.forgejoVerifiedMu.Lock()
+	if h.forgejoVerified == nil {
+		h.forgejoVerified = make(map[string]time.Time)
+	}
+	h.forgejoVerified[key] = now.Add(forgejoCredentialVerifyTTL)
+	h.forgejoVerifiedMu.Unlock()
+	return nil
+}
+
+// forgejoHiveLogin is the hive's own Forgejo login: the #20059 binding when
+// wired, else forgejo.login. Empty is an error, so an unknown hive identity
+// never lets a contributor credential through.
+func (h *ContributeWSHub) forgejoHiveLogin(ctx context.Context, cfg *config.Config, repo string) (string, error) {
+	if h.server != nil && h.server.deps != nil && h.server.deps.ForgejoHiveLogin != nil {
+		login, err := h.server.deps.ForgejoHiveLogin(ctx, repo)
+		if err != nil {
+			return "", err
+		}
+		if strings.TrimSpace(login) == "" {
+			return "", errors.New("the hive's Forgejo token has no login")
+		}
+		return strings.TrimSpace(login), nil
+	}
+	if login := strings.TrimSpace(cfg.Forgejo.Login); login != "" {
+		return login, nil
+	}
+	return "", errors.New("set forgejo.login or a Forgejo token that can read GET /user")
+}
+
+// forgejoContributorLogin is the Forgejo user a Forgejo task credential acts
+// as, for the relay's PR attribution; empty for any other forge.
+func forgejoContributorLogin(h *ContributeWSHub, forge string) string {
+	if forge != config.ForgeForgejo || h == nil || h.server == nil || h.server.deps == nil ||
+		h.server.deps.Config == nil || h.server.deps.Config.Forgejo.Integration == nil {
+		return ""
+	}
+	return strings.TrimSpace(h.server.deps.Config.Forgejo.Integration.ContributorLogin)
+}
+
+// forgejoScopeProbeRepos lists the repositories a contributor credential for
+// repo must not reach: the hive's other Forgejo repositories, the other
+// contributor repositories and contributor_scope_probe_repos.
+func forgejoScopeProbeRepos(cfg *config.Config, repo string) []string {
+	seen := map[string]bool{strings.ToLower(repo): true}
+	var out []string
+	add := func(r string) {
+		r = strings.TrimSpace(r)
+		if r != "" && !strings.Contains(r, "/") && strings.TrimSpace(cfg.Project.Org) != "" {
+			r = strings.TrimSpace(cfg.Project.Org) + "/" + r
+		}
+		if r == "" || !strings.Contains(r, "/") || seen[strings.ToLower(r)] {
+			return
+		}
+		seen[strings.ToLower(r)] = true
+		out = append(out, r)
+	}
+	for _, r := range cfg.ForgejoSweepRepos() {
+		add(r)
+	}
+	in := cfg.Forgejo.Integration
+	others := make([]string, 0, len(in.ContributorAudiences))
+	for r := range in.ContributorAudiences {
+		others = append(others, r)
+	}
+	sort.Strings(others)
+	for _, r := range others {
+		add(r)
+	}
+	for _, r := range in.ContributorScopeProbeRepos {
+		add(r)
+	}
+	return out
 }
 
 // appOrgAndInstallURL returns the org this hive serves and the GitHub App

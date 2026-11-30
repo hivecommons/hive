@@ -348,8 +348,8 @@ func TestContributeRepositories_ExcludesUnsupportedForges(t *testing.T) {
 		t.Fatalf("ready queue must contain only GitHub work: %+v", queue)
 	}
 	snap := hub.admissionQueueSnapshot(readyQueueDefaultLimit, withheldAll)
-	if item, ok := findWithheld(snap.withheld, "myorg/review#638"); !ok || item.Reason != filterUnsupportedForge {
-		t.Fatalf("unsupported repository must be explained: %+v", snap.withheld)
+	if item, ok := findWithheld(snap.withheld, "myorg/review#638"); !ok || item.Reason != filterMissingForgejoCredential {
+		t.Fatalf("missing Forgejo credential must be explained: %+v", snap.withheld)
 	}
 	conn := lockScopeConn(hub, "forge-test", "c-forge-test")
 	msg := hub.selectTask(conn)
@@ -363,7 +363,7 @@ func TestContributeRepositories_ExcludesUnsupportedForges(t *testing.T) {
 	}
 	other := lockScopeConn(hub, "forge-other", "c-forge-other")
 	msg = hub.selectTask(other)
-	if msg == nil || msg.Type != "task_unavailable" || msg.Reason != taskUnavailableNoMatchingWork || msg.Filtered[filterUnsupportedForge] != 2 {
+	if msg == nil || msg.Type != "task_unavailable" || msg.Reason != taskUnavailableNoMatchingWork || msg.Filtered[filterMissingForgejoCredential] != 2 {
 		t.Fatalf("Forgejo-only hive must report two unsupported issues: %+v", msg)
 	}
 
@@ -381,7 +381,7 @@ func TestContributeRepositories_ExcludesUnsupportedForges(t *testing.T) {
 			selected := lockScopeConn(hub, "forge-selected-"+tc.id, "c-forge-selected-"+tc.id)
 			ackScope(selected, 1, repoScopeModeSelected, tc.id)
 			msg := hub.selectTask(selected)
-			if msg == nil || msg.Reason != taskUnavailableNoSelectedWork || msg.Filtered[filterUnsupportedForge] != tc.count {
+			if msg == nil || msg.Reason != taskUnavailableNoSelectedWork || msg.Filtered[filterMissingForgejoCredential] != tc.count {
 				t.Fatalf("selected scope must report %d unsupported issues: %+v", tc.count, msg)
 			}
 		})

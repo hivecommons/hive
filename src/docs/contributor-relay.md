@@ -1,14 +1,25 @@
 # ClankeR contributor relay
 
-ClankeR lets you lend your AI coding tool to a hive. A **CLI** is a command-line program; its **backend** is the tool selected for the relay to drive. A **hive** assigns tasks from a project's work queue. The **relay** runs on your machine, receives a task, drives your chosen tool/model, and reports the result, including any **PR** (pull request), over a WebSocket connection. Your **registration token** identifies you to that hive; it is separate from your coding-provider login and the task's GitHub credential.
+ClankeR lets you lend your AI coding tool to a hive. A **CLI** is a command-line program; its **backend** is the tool selected for the relay to drive. A **hive** assigns tasks from a project's work queue. The **relay** runs on your machine, receives a task, drives your chosen tool/model, and reports the result, including any **PR** (pull request), over a WebSocket connection. Your **registration token** identifies you to that hive; it is separate from your coding-provider login and the task's forge credential.
 
 For labels that make work eligible or ineligible for contributors, see [Hive Labels and Control Signals](labels-and-control-signals.md). For help getting to your first PR, [Join our Discord](https://hivecommons.dev/discord).
 
-The hive operator chooses eligible repositories, labels, and models. You choose the coding tool, model, and machine. Your provider credentials stay local; Hive supplies short-lived GitHub access for each assigned task.
+The hive operator chooses eligible repositories, labels, and models. You choose the coding tool, model, and machine. Your provider credentials stay local; Hive supplies short-lived forge access for each assigned task.
 
-Contributor assignments currently support GitHub repositories only: task credentials are minted by a GitHub App. GitLab, Gitea, and Forgejo repositories are excluded from the repository catalog and issue selection, including on mixed-forge hives. A hive with only those repositories therefore has no contributor work to offer.
+Contributor assignments support GitHub and Forgejo repositories. GitHub tasks use a GitHub App; Forgejo tasks require an HTTPS forge and an operator-configured integration scoped to the individual repository, acting as a dedicated Forgejo user (`contributor_login`) that is never the hive's own user. Before a Forgejo credential is handed out, the hub checks that it does not act as the hive and cannot write to the hive's other repositories; a credential that fails either check is never sent. A Forgejo task's PR must come from the branch `hive-task/<task id>`, which the relay names in the prompt, because every contributor on that repository shares the one Forgejo user. See [Forgejo contributor task credentials](forge-app-setup.md#contributor-task-credentials). GitLab and Gitea repositories remain excluded from the catalog and issue selection.
 
-When actionable issues are skipped for this reason, `task_unavailable.filtered` includes `unsupported_forge` with the number skipped. An unrestricted relay receives `no_matching_work`; a relay with a selected repository scope receives `no_selected_work` and only counts matching repositories, including their configured forge and host. Forgejo repositories also match existing `gitea` scope IDs on the same host. The ready queue excludes unsupported repositories and identifies them as `unsupported_forge` in withheld diagnostics.
+When actionable issues on unsupported forges are skipped, `task_unavailable.filtered` includes `unsupported_forge` with the number skipped. An unrestricted relay receives `no_matching_work`; a relay with a selected repository scope receives `no_selected_work` and only counts matching repositories. Forgejo repositories also match existing `gitea` scope IDs on the same host. The ready queue identifies unsupported repositories as `unsupported_forge` in withheld diagnostics.
+
+Forgejo repositories without a valid per-repository audience or HTTPS forge
+configuration are omitted from the catalog and withheld as
+`missing_forgejo_credential`. Relays must advertise `forgejo_contributor_v1`;
+otherwise selection reports `forgejo_capability_required`. Only contributor,
+trusted and merger tiers can receive Forgejo task credentials; other tiers are
+filtered as `forgejo_tier_ineligible`. External execution is not supported for
+Forgejo tasks (`forgejo_external_execution_unsupported`).
+Forgejo assignments also require the claims ledger and its live admission
+checks to be enabled. If admission cannot be verified, the task is not
+assigned and no task credential is delivered.
 
 ## Pick your route
 
@@ -997,7 +1008,8 @@ Withheld rows carry a stable reason code and, where the refusing gate had one, t
 | `dependency_blocked` | A declared dependency is established as unsatisfied. | Blocker keys, observed record/generation |
 | `dependency_unknown` | A declared dependency could not be resolved, so satisfaction cannot be asserted. | Blocker keys, observed record/generation |
 | `disabled_repo` | The repository is switched off for contribution (`disabled_repos`). | — |
-| `unsupported_forge` | The repository is not on GitHub; contributor credentials require a GitHub App. | — |
+| `unsupported_forge` | The repository is on an unsupported forge, such as GitLab or Gitea. | — |
+| `missing_forgejo_credential` | The Forgejo repository lacks a valid per-repository integration audience or HTTPS forge configuration. | — |
 | `tracker` | A tracker/umbrella issue; its children carry the work and queue independently. Recognised by an `epic`/`tracker`/`tracking`/`meta-tracker` label (including prefixed spellings such as `kind/epic`), an `[Epic]`/`[Tracker]` title prefix, or a body listing three or more child issues. | — |
 | `umbrella` | An umbrella, epic, tracker or decomposed parent under the `hub.contribute_umbrella` rules: a label (default `umbrella`, `tracker`, `epic`, `meta-tracker`), the `<!-- hive:umbrella -->` body marker, a title prefix (default `[Tracking]`, `[Epic]`, `[Umbrella]`, `[Tracker]`), a task list of two or more issue or PR references, or sub-issues. It stays actionable for the owner and the hive and is never offered to a contributor ([#19078](https://github.com/hivecommons/hive/issues/19078)). | Matched rule |
 | `human_only` | The issue waits on a person: label `needs-human`, `human-only` or `human-only:*`, or the `<!-- hive:human-only -->` body marker. Never offered to a contributor. | Matched rule |

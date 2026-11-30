@@ -222,6 +222,10 @@ func (h *ContributeWSHub) unrecordAssignment(identity string, at time.Time) {
 // is bumped as on every other release path, so the never-shipped generation can
 // never be echoed back and accepted.
 func (h *ContributeWSHub) rollbackAssignment(c *ContributorConnection, taskID string) {
+	h.rollbackAssignmentClaim(c, taskID, true)
+}
+
+func (h *ContributeWSHub) rollbackAssignmentClaim(c *ContributorConnection, taskID string, releaseClaim bool) {
 	if c == nil || taskID == "" {
 		return
 	}
@@ -231,6 +235,7 @@ func (h *ContributeWSHub) rollbackAssignment(c *ContributorConnection, taskID st
 		return
 	}
 	assignedAt := c.taskAssignedAt
+	task := c.currentTask
 	c.currentTask = nil
 	c.currentPrompt = ""
 	c.currentLabels = nil
@@ -245,24 +250,33 @@ func (h *ContributeWSHub) rollbackAssignment(c *ContributorConnection, taskID st
 	c.mu.Unlock()
 	h.revokeLease(identityOf(c), taskID)
 	h.unrecordAssignment(identityOf(c), assignedAt)
+	if releaseClaim && task.Forge == config.ForgeForgejo {
+		if ledger := h.claimsLedger(); ledger != nil {
+			ledger.ReleaseByHolderID(identityOf(c), "assignment not delivered", task.Key)
+		}
+	}
 }
 
 // Filter names carried in task_unavailable.filtered (#19052). Additive; relays
 // that do not know a key can print it as is.
 const (
-	filterDisabledRepo     = "disabled_repo"
-	filterUnsupportedForge = "unsupported_forge"
-	filterOperatorHold     = "operator_hold"
-	filterCooldown         = "cooldown"
-	filterNoWorkVerdict    = "no_work_verdict"
-	filterFailureCooldown  = "failure_cooldown"
-	filterReclaimCooldown  = "reclaim_cooldown"
-	filterInFlight         = "in_flight"
-	filterAdmission        = "claimed_by_pr"
-	filterExcluded         = "excluded"
-	filterRoleMismatch     = "role_mismatch"
-	filterConfigFilter     = "denied_by_filter"
-	filterAssignedToOthers = "assigned_to_others"
+	filterDisabledRepo               = "disabled_repo"
+	filterUnsupportedForge           = "unsupported_forge"
+	filterMissingForgejoCredential   = "missing_forgejo_credential"
+	filterForgejoCapabilityRequired  = "forgejo_capability_required"
+	filterForgejoTierIneligible      = "forgejo_tier_ineligible"
+	filterForgejoExternalUnsupported = "forgejo_external_execution_unsupported"
+	filterOperatorHold               = "operator_hold"
+	filterCooldown                   = "cooldown"
+	filterNoWorkVerdict              = "no_work_verdict"
+	filterFailureCooldown            = "failure_cooldown"
+	filterReclaimCooldown            = "reclaim_cooldown"
+	filterInFlight                   = "in_flight"
+	filterAdmission                  = "claimed_by_pr"
+	filterExcluded                   = "excluded"
+	filterRoleMismatch               = "role_mismatch"
+	filterConfigFilter               = "denied_by_filter"
+	filterAssignedToOthers           = "assigned_to_others"
 )
 
 // taskUnavailable builds the explicit negative-ack the ready handler sends in
@@ -738,6 +752,9 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 	type candidate struct {
 		repoFull string
 		number   int
+		forge    string
+		host     string
+		forgeURL string
 		// ref is the candidate's canonical, source-aware identity
 		// (kubestellar/hive#4245). Every exclusion below keys on ref.Key(), so
 		// two zero-numbered external items are distinct work rather than one
@@ -801,10 +818,19 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 			filtered[filterDisabledRepo] += len(repo.ActionableIssues)
 			continue
 		}
-		onGitHub := h.server.deps == nil || h.server.deps.Config.RepoOnGitHub(repo.Full)
-		inScope := repoScope.allows(repoScopeID(repoScopeDefaultForge, scopeHost, repo.Full))
-		if !inScope && !onGitHub {
-			cfg := h.server.deps.Config
+		var cfg *config.Config
+		if h.server.deps != nil {
+			cfg = h.server.deps.Config
+		}
+		forge, host, forgeURL, eligible := contributorRepoIdentity(cfg, repo.Full)
+		onGitHub := cfg == nil || cfg.RepoOnGitHub(repo.Full)
+		inScope := false
+		if eligible {
+			inScope = repoScope.allows(repoScopeID(forge, host, repo.Full))
+		} else {
+			inScope = repoScope.allows(repoScopeID(repoScopeDefaultForge, scopeHost, repo.Full))
+		}
+		if !eligible && !inScope && !onGitHub {
 			forge := cfg.ForgeKindForRepo(repo.Full)
 			if u, err := url.Parse(cfg.ForgeURLForRepo(repo.Full)); err == nil && u.Host != "" {
 				inScope = repoScope.allows(repoScopeID(forge, u.Host, repo.Full))
@@ -816,11 +842,22 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 		if !inScope {
 			continue
 		}
-		// Contributor credentials are minted by the GitHub App.
-		if !onGitHub {
+		if !eligible {
 			issuesSeen += len(repo.ActionableIssues)
-			filtered[filterUnsupportedForge] += len(repo.ActionableIssues)
+			filtered[contributorRepoRefusal(cfg, repo.Full)] += len(repo.ActionableIssues)
 			continue
+		}
+		if forge == config.ForgeForgejo {
+			if declaredCaps == nil || !declaredCaps.DeclaresCapability("forgejo_contributor_v1") {
+				issuesSeen += len(repo.ActionableIssues)
+				filtered[filterForgejoCapabilityRequired] += len(repo.ActionableIssues)
+				continue
+			}
+			if c.profile.TrustTier != "contributor" && c.profile.TrustTier != "trusted" && c.profile.TrustTier != "merger" {
+				issuesSeen += len(repo.ActionableIssues)
+				filtered[filterForgejoTierIneligible] += len(repo.ActionableIssues)
+				continue
+			}
 		}
 		if h.repoUnmintable(repo.Full, time.Now()) {
 			unmintableRepoSeen = true
@@ -903,6 +940,12 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 			extCapability := ""
 			extWorkflowVersion := ""
 			if extEngine != "" {
+				// External execution has no Forgejo credential handoff; never dispatch
+				// it as though the external engine could work this repository.
+				if forge == config.ForgeForgejo {
+					filtered[filterForgejoExternalUnsupported]++
+					return
+				}
 				if ok, reason := h.extExecAdmissible(extEngine, c); !ok {
 					capabilityMismatchSeen = true
 					h.logger.Info("[contribute-ws] skip: external execution item refused",
@@ -1097,7 +1140,8 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 				// stays eligible; only issues assigned solely to OTHER users are
 				// skipped when the toggle is on.
 				if hub.ContributeSkipAssignedToOthers &&
-					assignedToOthers(assignees, c.profile.GitHubUsername) {
+					((forge == config.ForgeForgejo && len(assignees) > 0) ||
+						(forge != config.ForgeForgejo && assignedToOthers(assignees, c.profile.GitHubUsername))) {
 					filtered[filterAssignedToOthers]++
 					return
 				}
@@ -1110,6 +1154,9 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 			// so every appended candidate is genuinely assignable.
 			candidates = append(candidates, candidate{
 				repoFull: repo.Full,
+				forge:    forge,
+				host:     host,
+				forgeURL: forgeURL,
 				number:   number,
 				ref:      ref,
 				title:    title,
@@ -1127,7 +1174,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 				// candidate was authored by the connected contributor. When the
 				// username is unknown (empty), nothing is own → we keep today's
 				// ordering untouched.
-				isOwn:         ownUsername != "" && strings.EqualFold(author, ownUsername),
+				isOwn:         forge != config.ForgeForgejo && ownUsername != "" && strings.EqualFold(author, ownUsername),
 				interestMatch: interestMatchesLabels(labels),
 				requirements:  requirements,
 				// #2435: carry any lingering failure history so the ordering below
@@ -1156,8 +1203,13 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 		}
 		if repoScope.restricts() {
 			msg := h.taskUnavailable(taskUnavailableNoSelectedWork)
-			if filtered[filterUnsupportedForge] > 0 {
-				msg.Filtered = map[string]int{filterUnsupportedForge: filtered[filterUnsupportedForge]}
+			for _, reason := range []string{filterUnsupportedForge, filterMissingForgejoCredential, filterForgejoCapabilityRequired, filterForgejoTierIneligible, filterForgejoExternalUnsupported} {
+				if count := filtered[reason]; count > 0 {
+					if msg.Filtered == nil {
+						msg.Filtered = make(map[string]int)
+					}
+					msg.Filtered[reason] = count
+				}
 			}
 			return msg
 		}
@@ -1304,6 +1356,9 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 		SourceType: chosen.ref.SourceType,
 		ExternalID: chosen.ref.ExternalID,
 		URL:        chosen.url,
+		Forge:      chosen.forge,
+		Host:       chosen.host,
+		ForgeURL:   chosen.forgeURL,
 		Complexity: taskComplexityFromLabels(chosen.labels),
 		Requirements: func() *ContributorTaskRequirements {
 			if chosen.requirements.IsZero() {
@@ -1348,7 +1403,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 	// have no record of after its next restart. No task-MCP lease token is
 	// minted for it either: that mint sits downstream of the task_assign.
 	if err := h.recordLeaseForKeyStage(identityOf(c), taskID, chosen.repoFull, chosen.number,
-		chosen.ref.Key(), c.profile.TrustTier, chosen.stage, gen, assignedAt); err != nil {
+		chosen.ref.Key(), c.profile.TrustTier, chosen.stage, gen, assignedAt, chosen.forge); err != nil {
 		h.rollbackAssignment(c, taskID)
 		h.logger.Warn("[contribute-ws] refusing task: lease could not be persisted — "+
 			"the grant would not survive a hub restart; check the lease registry directory",
@@ -1368,10 +1423,34 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 	// gate.
 	h.recordAssignment(identityOf(c), assignedAt)
 
-	// #8380: mirror the lease into the worker-claim ledger so humans, hub
-	// agents and other hives can see this contributor holds the item. Issues
-	// only — synthetic pr-review and external items key a claim on nothing.
-	if chosen.number > 0 {
+	// Forgejo's live claim admission protects against human claims and linked
+	// PRs, so a durable lease is not sufficient without an admitted ledger claim.
+	if chosen.forge == config.ForgeForgejo {
+		ledger := h.claimsLedger()
+		if ledger == nil || !ledger.AdmissionCheckInstalled() || chosen.number <= 0 {
+			h.rollbackAssignmentClaim(c, taskID, false)
+			msg := h.taskUnavailable(taskUnavailableNoMatchingWork)
+			msg.Filtered = map[string]int{filterAdmission: 1}
+			return msg
+		}
+		result, err := h.claimIssueForContributor(c, chosen.repoFull, chosen.number)
+		if err != nil || !result.Outcome.Changed() {
+			h.rollbackAssignmentClaim(c, taskID, result.Outcome.Changed())
+			if result.Outcome.Changed() {
+				ledger.ReleaseByHolderID(identityOf(c), "claim admission failed", chosen.ref.Key())
+			}
+			msg := h.taskUnavailable(taskUnavailableNoMatchingWork)
+			msg.Filtered = map[string]int{filterAdmission: 1}
+			return msg
+		}
+		c.mu.Lock()
+		live := c.currentTask != nil && c.currentTask.TaskID == taskID
+		c.mu.Unlock()
+		if !live {
+			ledger.ReleaseByHolderID(identityOf(c), "assignment released during claim admission", chosen.ref.Key())
+			return nil
+		}
+	} else if chosen.number > 0 {
 		h.claimIssueForContributor(c, chosen.repoFull, chosen.number)
 	}
 
@@ -1379,6 +1458,11 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 	// touches the shared selection state, so the fleet-wide lock is released
 	// BEFORE the GitHub round-trips (#7775).
 	unlock()
+
+	var contribLabels []string
+	if chosen.forge == config.ForgeGitHub {
+		contribLabels = []string{"contributor/" + c.profile.GitHubUsername}
+	}
 
 	if chosen.extEngine != "" {
 		prompt := buildTaskPromptForContributorWithIssue(chosen.ref, chosen.title, chosen.body,
@@ -1421,7 +1505,9 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 		pending := task
 		c.pendingExternalTask = &pending
 		c.mu.Unlock()
-		h.recordAgentClaim(context.Background(), c, taskID, chosen.repoFull, chosen.number, time.Now())
+		if chosen.forge == config.ForgeGitHub {
+			h.recordAgentClaim(context.Background(), c, taskID, chosen.repoFull, chosen.number, time.Now())
+		}
 		return &WSMessage{
 			Type:           "task_assign_external",
 			Seq:            h.nextSeq(),
@@ -1439,7 +1525,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 			ExternalEngine: chosen.extEngine,
 			Prompt:         prompt,
 			Labels:         chosen.labels,
-			ContribLabels:  []string{"contributor/" + c.profile.GitHubUsername},
+			ContribLabels:  contribLabels,
 		}
 	}
 
@@ -1447,7 +1533,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 	// advertise tokens minted the same way (#2393 item 2). tokenMintedAt below
 	// arms the refresh ticker for the token we hand out here. C4: the token is
 	// scoped to the chosen issue's REPOSITORY, not the whole installation.
-	ghToken, err := h.mintScopedToken(c.profile.TrustTier, chosen.repoFull)
+	ghToken, err := h.mintTaskToken(chosen.forge, c.profile.TrustTier, chosen.repoFull)
 	if err != nil {
 		// #7775: the claim was committed before the mint; hand it back in full so
 		// the item is offerable again at once and no slot, lease or cooldown
@@ -1506,7 +1592,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 	// the prompt), so previewing the prompt can never leak the token. buildTaskPrompt
 	// itself carries the #2545 workspace-clone instruction (real checkout into
 	// $HIVE_WORKSPACE_DIR rather than a fork-only --clone=false).
-	canPush := h.contributorCanPush(chosen.repoFull, ownUsername)
+	canPush := chosen.forge != config.ForgeForgejo && h.contributorCanPush(chosen.repoFull, ownUsername)
 	// #8124: the guide is THIS hive's project.writing_guide, resolved here
 	// rather than inside the builder — the builder stays a pure function of task
 	// metadata, and the assigning hub is the only party that should decide how
@@ -1561,22 +1647,26 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 	// the tier may write comments, on the lease alone otherwise. Runs after the
 	// assignment is confirmed still live and off the selection lock, like the
 	// mint; a failed post never refuses the task.
-	h.recordAgentClaim(context.Background(), c, taskID, chosen.repoFull, chosen.number, time.Now())
+	if chosen.forge == config.ForgeGitHub {
+		h.recordAgentClaim(context.Background(), c, taskID, chosen.repoFull, chosen.number, time.Now())
+	}
 
 	return &WSMessage{
-		Type:    "task_assign",
-		Seq:     h.nextSeq(),
-		TaskID:  taskID,
-		TaskGen: gen,
-		Stage:   chosen.stage,
-		Kind:    "issue",
-		Role:    requestedRole,
-		Repo:    chosen.repoFull,
-		Number:  chosen.number,
-		Title:   chosen.title,
-		URL:     chosen.url,
-		Forge:   repoScopeDefaultForge,
-		Host:    h.assignmentHost(),
+		Type:       "task_assign",
+		Seq:        h.nextSeq(),
+		TaskID:     taskID,
+		TaskGen:    gen,
+		Stage:      chosen.stage,
+		Kind:       "issue",
+		Role:       requestedRole,
+		Repo:       chosen.repoFull,
+		Number:     chosen.number,
+		Title:      chosen.title,
+		URL:        chosen.url,
+		Forge:      chosen.forge,
+		Host:       chosen.host,
+		ForgeURL:   chosen.forgeURL,
+		ForgeLogin: forgejoContributorLogin(h, chosen.forge),
 		// Source-aware identity (kubestellar/hive#4245). Additive: a GitHub
 		// assignment carries exactly the fields it always did, and these tell a
 		// relay working a Linear or Jira item what the item actually IS instead
@@ -1604,7 +1694,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 		// but never populated, so a client reading it got nothing (kubestellar/
 		// hive#2393 item 8). Carried on the candidate from the scan above.
 		Labels:         chosen.labels,
-		ContribLabels:  []string{"contributor/" + c.profile.GitHubUsername},
+		ContribLabels:  contribLabels,
 		TurnEnvelopeID: turnEnvelopeID,
 	}
 }

@@ -36,6 +36,25 @@ type ForgejoIntegrationConfig struct {
 	// Audiences maps a token tier (agentmode.KnownTokenTiers) to the aud
 	// Forgejo generated for that tier's integration.
 	Audiences map[string]string `yaml:"audiences"`
+	// ContributorAudiences maps each exact owner/repo to a distinct Forgejo
+	// integration scoped to that repository and contributor-level permissions.
+	// Its claim rule must require sub=ContributorRelaySubject, and it must be
+	// created for ContributorLogin, never for the hive's own user.
+	ContributorAudiences map[string]string `yaml:"contributor_audiences,omitempty"`
+	// ContributorLogin is the dedicated Forgejo user every contributor
+	// integration acts as. It must differ from forgejo.login and from the
+	// user behind the hive's own token: contributor work done as the hive's
+	// user would be trusted as hive-authored (hivecommons/hive#20059).
+	// Required when ContributorAudiences is set.
+	ContributorLogin string `yaml:"contributor_login,omitempty"`
+	// ContributorScopeProbeRepos are extra owner/repo names a contributor
+	// credential must not be able to write to, beside the hive's other
+	// Forgejo repositories. Forgejo has no API that reports an integration's
+	// repositories, so before a contributor credential is handed out the hive
+	// sends a write with an empty body to each of them and refuses the
+	// credential unless Forgejo refuses the write. A hive with one Forgejo
+	// repository needs at least one here.
+	ContributorScopeProbeRepos []string `yaml:"contributor_scope_probe_repos,omitempty"`
 	// RESTAudience is the aud of the integration for the hive's own Forgejo
 	// REST calls (work discovery, the relays, merges and the sweeps). When
 	// set, those calls send a JWT with sub hive:rest instead of the forgejo
@@ -79,7 +98,7 @@ func (c *ForgejoIntegrationConfig) Validate() error {
 	if err := c.validatePreviousKeyFiles(field); err != nil {
 		return err
 	}
-	if len(c.Audiences) == 0 && !c.ServeKeyList {
+	if len(c.Audiences) == 0 && len(c.ContributorAudiences) == 0 && !c.ServeKeyList {
 		return fmt.Errorf("%s.audiences: at least one token tier needs the audience of its Forgejo integration", field)
 	}
 	if c.RESTAudience != "" && strings.TrimSpace(c.RESTAudience) == "" {
@@ -100,6 +119,80 @@ func (c *ForgejoIntegrationConfig) Validate() error {
 		if rest != "" && aud == rest {
 			return fmt.Errorf("%s.rest_audience: same audience as audiences.%s; the REST integration needs its own", field, tier)
 		}
+	}
+	seen := make(map[string]string, len(c.ContributorAudiences))
+	for repo, value := range c.ContributorAudiences {
+		if !validForgejoOwnerRepo(repo) {
+			return fmt.Errorf("%s.contributor_audiences: invalid owner/repo %q", field, repo)
+		}
+		aud := strings.TrimSpace(value)
+		if aud == "" {
+			return fmt.Errorf("%s.contributor_audiences.%s: audience is empty", field, repo)
+		}
+		if other, ok := seen[aud]; ok {
+			return fmt.Errorf("%s.contributor_audiences: repositories %s and %s share an audience", field, other, repo)
+		}
+		if aud == rest && rest != "" {
+			return fmt.Errorf("%s.contributor_audiences.%s: audience is also used for REST", field, repo)
+		}
+		for tier, tierAud := range c.Audiences {
+			if aud == strings.TrimSpace(tierAud) {
+				return fmt.Errorf("%s.contributor_audiences.%s: audience is also used for tier %s", field, repo, tier)
+			}
+		}
+		seen[aud] = repo
+	}
+	return c.validateContributorIdentity(field)
+}
+
+// ContributorRelaySubject is the sub claim of a contributor task credential.
+// It differs from the hive's own contributor tier (hive:contributor), so a
+// contributor credential never satisfies a hive tier integration's claim rule.
+const ContributorRelaySubject = "hive:relay-contributor"
+
+// validateContributorIdentity checks contributor_login and
+// contributor_scope_probe_repos.
+func (c *ForgejoIntegrationConfig) validateContributorIdentity(field string) error {
+	login := strings.TrimSpace(c.ContributorLogin)
+	if len(c.ContributorAudiences) > 0 && login == "" {
+		return fmt.Errorf("%s.contributor_login: required with contributor_audiences; name the dedicated Forgejo user the contributor integrations act as, never the hive's own user", field)
+	}
+	if login != c.ContributorLogin || strings.ContainsAny(login, " \t\r\n/") {
+		return fmt.Errorf("%s.contributor_login: invalid Forgejo login %q", field, c.ContributorLogin)
+	}
+	for _, repo := range c.ContributorScopeProbeRepos {
+		if !validForgejoOwnerRepo(repo) {
+			return fmt.Errorf("%s.contributor_scope_probe_repos: invalid owner/repo %q", field, repo)
+		}
+		if _, ok := c.ContributorAudiences[repo]; ok {
+			return fmt.Errorf("%s.contributor_scope_probe_repos: %s has a contributor audience; a probe repository must be one no contributor credential may write", field, repo)
+		}
+	}
+	return nil
+}
+
+// validForgejoOwnerRepo reports whether repo is a plain owner/repo.
+func validForgejoOwnerRepo(repo string) bool {
+	parts := strings.Split(repo, "/")
+	return len(parts) == 2 && parts[0] != "" && parts[1] != "" && strings.TrimSpace(repo) == repo &&
+		!strings.ContainsAny(repo, " \t\r\n\\?#%") && parts[0] != "." && parts[0] != ".." && parts[1] != "." && parts[1] != ".."
+}
+
+// ValidateContributorLogin requires forgejo.login beside contributor
+// audiences and refuses a contributor_login that names it. The check against
+// the user behind the hive's token (the #20059 binding) runs when a
+// contributor credential is resolved.
+func (f ForgejoConfig) ValidateContributorLogin() error {
+	in := f.Integration
+	if in == nil || len(in.ContributorAudiences) == 0 {
+		return nil
+	}
+	hive := strings.TrimSpace(f.Login)
+	if hive == "" {
+		return fmt.Errorf("forgejo.login: required with forgejo.integration.contributor_audiences, so a contributor credential can be told apart from the hive's own user")
+	}
+	if strings.EqualFold(strings.TrimSpace(in.ContributorLogin), hive) {
+		return fmt.Errorf("forgejo.integration.contributor_login: %q is forgejo.login, the hive's own user; contributor integrations need a separate Forgejo user", in.ContributorLogin)
 	}
 	return nil
 }

@@ -1,0 +1,251 @@
+package dashboard
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/config"
+	forgepkg "github.com/hivecommons/hive/pkg/forge"
+)
+
+// trustForgejo is a Forgejo that answers GET /user as userLogin and a scope
+// probe write to probeRepo with probeStatus (404 for any other repository).
+type trustForgejo struct {
+	mu          sync.Mutex
+	userLogin   string
+	probeStatus map[string]int
+	requests    []string
+}
+
+func (f *trustForgejo) server(t *testing.T) *httptest.Server {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		f.requests = append(f.requests, r.Method+" "+r.URL.Path)
+		login, probes := f.userLogin, f.probeStatus
+		f.mu.Unlock()
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/user":
+			_ = json.NewEncoder(w).Encode(map[string]string{"login": login})
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/pulls"):
+			_, _ = io.Copy(io.Discard, r.Body)
+			repo := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/v1/repos/"), "/pulls")
+			status, ok := probes[repo]
+			if !ok {
+				status = http.StatusNotFound
+			}
+			w.WriteHeader(status)
+		default:
+			t.Errorf("unexpected Forgejo request %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func (f *trustForgejo) take() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := f.requests
+	f.requests = nil
+	return out
+}
+
+// forgejoTrustHub wires a hub whose Forgejo contributor credential check is
+// the real forgepkg.VerifyForgejoContributorCredential, pointed at srv.
+func forgejoTrustHub(t *testing.T, srv *httptest.Server) (*ContributeWSHub, *config.ForgejoIntegrationConfig, *Server) {
+	t.Helper()
+	s, in := keyListServer(t, false)
+	s.deps.Config.Project.Forge = config.ForgeForgejo
+	s.deps.Config.Forgejo.URL = "https://forge.example"
+	s.deps.Config.Forgejo.Login = "hive-bot"
+	s.deps.Config.Project.Org = "org"
+	s.deps.Config.Project.Repos = nil
+	in.ContributorAudiences = map[string]string{"org/one": "one-audience", "org/two": "two-audience"}
+	in.ContributorLogin = "relay-bot"
+	s.deps.ForgejoHiveLogin = func(context.Context, string) (string, error) { return "hive-bot", nil }
+	s.deps.ForgejoContributorCheck = func(ctx context.Context, c forgepkg.ForgejoContributorCheck) (string, error) {
+		if c.BaseURL != "https://forge.example" {
+			t.Errorf("credential check base = %q", c.BaseURL)
+		}
+		c.BaseURL, c.HTTP = srv.URL, srv.Client()
+		return forgepkg.VerifyForgejoContributorCredential(ctx, c)
+	}
+	return &ContributeWSHub{server: s, logger: slog.Default()}, in, s
+}
+
+// TestForgejoTaskTokenRefusesHiveIdentityCredential is finding 1 of the
+// #20423 review: an integration created for the hive's own Forgejo user would
+// make contributor PRs, comments and labels hive-authored. The hub refuses to
+// hand out such a credential, whichever way it learns the hive's login.
+func TestForgejoTaskTokenRefusesHiveIdentityCredential(t *testing.T) {
+	fake := &trustForgejo{userLogin: "hive-bot"}
+	srv := fake.server(t)
+	h, _, s := forgejoTrustHub(t, srv)
+
+	tok, err := h.mintTaskToken("forgejo", "contributor", "org/one")
+	if !errors.Is(err, forgepkg.ErrForgejoContributorIsHive) || tok != "" {
+		t.Fatalf("hive-identity credential: tok=%q err=%v, want ErrForgejoContributorIsHive", tok, err)
+	}
+	// A refusal is not cached: the next mint checks again.
+	fake.take()
+	if _, err := h.mintTaskToken("forgejo", "contributor", "org/one"); err == nil {
+		t.Fatal("second mint accepted the hive identity")
+	}
+	if len(fake.take()) == 0 {
+		t.Fatal("a refused credential was cached instead of checked again")
+	}
+
+	// No #20059 binding wired: forgejo.login stands in.
+	s.deps.ForgejoHiveLogin = nil
+	s.deps.Config.Forgejo.Login = "HIVE-BOT"
+	if _, err := h.mintTaskToken("forgejo", "contributor", "org/one"); !errors.Is(err, forgepkg.ErrForgejoContributorIsHive) {
+		t.Fatalf("forgejo.login fallback: err = %v", err)
+	}
+	// Neither: the hive's identity is unknown, so nothing is handed out
+	// (forgejo.login is required beside contributor audiences).
+	s.deps.Config.Forgejo.Login = ""
+	fake.mu.Lock()
+	fake.userLogin = "relay-bot"
+	fake.mu.Unlock()
+	if tok, err := h.mintTaskToken("forgejo", "contributor", "org/one"); err == nil || tok != "" {
+		t.Fatal("credential handed out with no known hive login")
+	}
+	// The binding failing is a refusal too, not a pass.
+	s.deps.ForgejoHiveLogin = func(context.Context, string) (string, error) { return "", errors.New("GET /user: 500") }
+	if tok, err := h.mintTaskToken("forgejo", "contributor", "org/one"); err == nil || tok != "" {
+		t.Fatal("credential handed out when the hive login binding failed")
+	}
+	// contributor_login naming forgejo.login is refused before any mint.
+	s.deps.ForgejoHiveLogin = nil
+	s.deps.Config.Forgejo.Login = "relay-bot"
+	fake.take()
+	if tok, err := h.mintTaskToken("forgejo", "contributor", "org/one"); err == nil || tok != "" {
+		t.Fatal("contributor_login equal to forgejo.login accepted")
+	}
+	if got := fake.take(); len(got) != 0 {
+		t.Fatalf("contacted Forgejo for a config that names the hive: %v", got)
+	}
+}
+
+// TestForgejoTaskTokenRefusesUnrestrictedScope is finding 2: a contributor
+// integration created with --repo all would reach every repository. The hub
+// probes the hive's other repositories with a body-less write and refuses the
+// credential unless Forgejo refuses the write.
+func TestForgejoTaskTokenRefusesUnrestrictedScope(t *testing.T) {
+	fake := &trustForgejo{userLogin: "relay-bot", probeStatus: map[string]int{"org/two": http.StatusUnprocessableEntity}}
+	srv := fake.server(t)
+	h, in, _ := forgejoTrustHub(t, srv)
+	in.ContributorScopeProbeRepos = []string{"org/canary"}
+
+	tok, err := h.mintTaskToken("forgejo", "contributor", "org/one")
+	if !errors.Is(err, forgepkg.ErrForgejoContributorScope) || tok != "" {
+		t.Fatalf("unrestricted credential: tok=%q err=%v, want ErrForgejoContributorScope", tok, err)
+	}
+
+	fake.mu.Lock()
+	fake.probeStatus = map[string]int{"org/two": http.StatusForbidden}
+	fake.mu.Unlock()
+	fake.take()
+	tok, err = h.mintTaskToken("forgejo", "trusted", "org/one")
+	if err != nil || tok == "" {
+		t.Fatalf("restricted credential refused: %v", err)
+	}
+	got := strings.Join(fake.take(), "\n")
+	for _, want := range []string{"GET /api/v1/user", "POST /api/v1/repos/org/two/pulls", "POST /api/v1/repos/org/canary/pulls"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("check requests missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "/repos/org/one/") {
+		t.Fatalf("probed the credential's own repository:\n%s", got)
+	}
+	// A verified credential is not re-probed on every mint.
+	if _, err := h.mintTaskToken("forgejo", "contributor", "org/one"); err != nil {
+		t.Fatal(err)
+	}
+	if got := fake.take(); len(got) != 0 {
+		t.Fatalf("re-probed a verified credential within its TTL: %v", got)
+	}
+
+	// One Forgejo repository and no canary: nothing to prove the scope with.
+	delete(in.ContributorAudiences, "org/two")
+	in.ContributorScopeProbeRepos = nil
+	if tok, err := h.mintTaskToken("forgejo", "contributor", "org/one"); err == nil || tok != "" {
+		t.Fatal("credential handed out with no repository to verify its scope against")
+	}
+}
+
+// TestTaskTokenRefusesGitHubMintForForgejoRepo: the task's forge field must
+// agree with the repository's configured forge.
+func TestTaskTokenRefusesGitHubMintForForgejoRepo(t *testing.T) {
+	fake := &trustForgejo{userLogin: "relay-bot"}
+	h, _, _ := forgejoTrustHub(t, fake.server(t))
+	for _, forge := range []string{"", "github"} {
+		if tok, err := h.mintTaskToken(forge, "contributor", "org/one"); err == nil || tok != "" {
+			t.Fatalf("forge %q minted for a Forgejo repository", forge)
+		}
+	}
+}
+
+// TestSendTokenRefreshDoesNotHoldConnMuAcrossSend is finding 4: a stalled
+// websocket write must not hold c.mu (lease reclaim takes h.mu.RLock and then
+// c.mu), and the fence is checked once the write lock is held, so a task that
+// changed while the write waited gets nothing.
+func TestSendTokenRefreshDoesNotHoldConnMuAcrossSend(t *testing.T) {
+	server, client := wsPair(t)
+	h := &ContributeWSHub{logger: slog.Default()}
+	c := &ContributorConnection{
+		ws: server, profile: &ContributorProfile{TrustTier: "contributor"},
+		currentTask:    &WSTaskAssign{TaskID: "task-a", Repo: "org/one", Forge: "forgejo"},
+		currentTaskGen: 1,
+	}
+	fence := taskCredentialFence{taskID: "task-a", generation: 1, repo: "org/one", forge: "forgejo"}
+
+	// Stall the write: another writer holds writeMu, as a wedged peer would.
+	c.writeMu.Lock()
+	done := make(chan error, 1)
+	go func() { done <- h.sendTokenRefresh(c, "secret-a", fence) }()
+	deadline := time.Now().Add(300 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		if !c.mu.TryLock() {
+			c.writeMu.Unlock()
+			t.Fatal("sendTokenRefresh holds c.mu while its write is blocked")
+		}
+		c.mu.Unlock()
+		time.Sleep(5 * time.Millisecond)
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("send finished while the write lock was held: %v", err)
+	default:
+	}
+	// The task moves on while the write waits: the credential must not follow.
+	c.mu.Lock()
+	c.currentTask = &WSTaskAssign{TaskID: "task-b", Repo: "org/two", Forge: "forgejo"}
+	c.currentTaskGen = 2
+	c.mu.Unlock()
+	c.writeMu.Unlock()
+	if err := <-done; err == nil {
+		t.Fatal("credential for task-a delivered after the task changed")
+	}
+	_ = client.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+	if _, data, err := client.ReadMessage(); err == nil {
+		t.Fatalf("a frame was written for the stale task: %s", data)
+	}
+	c.mu.Lock()
+	minted := c.tokenMintedAt
+	c.mu.Unlock()
+	if !minted.IsZero() {
+		t.Fatal("stale delivery re-armed the refresh timer")
+	}
+}

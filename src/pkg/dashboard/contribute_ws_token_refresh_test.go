@@ -263,10 +263,11 @@ func TestResumeTaskTokenReArmsRefresh(t *testing.T) {
 	// State exactly as task_progress leaves it on a reconnect resume: currentTask
 	// rebuilt, tokenMintedAt zeroed by the disconnect defer.
 	conn := &ContributorConnection{
-		ws:            serverConn,
-		profile:       &ContributorProfile{TrustTier: "contributor", GitHubUsername: "resume-user"},
-		currentTask:   &WSTaskAssign{TaskID: "t-resume", Repo: "o/r", Number: 7},
-		tokenMintedAt: time.Time{},
+		ws:             serverConn,
+		profile:        &ContributorProfile{TrustTier: "contributor", GitHubUsername: "resume-user"},
+		currentTask:    &WSTaskAssign{TaskID: "t-resume", Repo: "o/r", Number: 7},
+		currentTaskGen: 1,
+		tokenMintedAt:  time.Time{},
 	}
 
 	// Precondition: with a zero mint time, refresh is NOT due — the bug's steady

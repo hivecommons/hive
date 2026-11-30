@@ -262,8 +262,11 @@ type ContributorConnection struct {
 	// races surface as a "concurrent write to websocket connection" panic (seen in
 	// TestStaleGeneration_RevokedWorkerCannotOverwriteNewOwner). It is a SEPARATE
 	// lock from mu (which guards the state fields above): no write path holds mu
-	// while calling send, so the two never nest. See hivecommons/hive
-	// contribute-ws concurrent-write fix.
+	// while calling send. The one nesting is the other way round:
+	// sendTokenRefresh holds writeMu and takes mu briefly to check its task
+	// fence, never across a write. mu is never held while taking writeMu, so
+	// the two cannot deadlock. See hivecommons/hive contribute-ws
+	// concurrent-write fix.
 	writeMu sync.Mutex
 }
 
@@ -286,6 +289,11 @@ func (c *ContributorConnection) setAuditCloseReason(reason string) {
 func (c *ContributorConnection) send(msg WSMessage) error {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
+	return c.sendLocked(msg)
+}
+
+// sendLocked writes msg; the caller holds writeMu.
+func (c *ContributorConnection) sendLocked(msg WSMessage) error {
 	// Bound the write (kubestellar/hive#5090). WriteJSON on a gorilla connection
 	// with no write deadline blocks INDEFINITELY once the peer's receive window
 	// closes — a half-open socket (an L7 proxy that dropped the tunnel without
@@ -575,10 +583,16 @@ type WSMessage struct {
 	// Forge and Host identify the forge an assignment's Repo belongs to, in the
 	// same terms as the repository-scope ids this hub advertises
 	// (forge/host/owner/name). Additive and omitempty.
-	Forge  string   `json:"forge,omitempty"`
-	Host   string   `json:"host,omitempty"`
-	Labels []string `json:"labels,omitempty"`
-	Prompt string   `json:"prompt,omitempty"`
+	Forge    string `json:"forge,omitempty"`
+	Host     string `json:"host,omitempty"`
+	ForgeURL string `json:"forge_url,omitempty"`
+	// ForgeLogin is the forge user the task credential acts as, when it is
+	// not the contributor's GitHub login: forgejo.integration.contributor_login
+	// on a Forgejo task. The relay attributes a PR to the task only when that
+	// user opened it.
+	ForgeLogin string   `json:"forge_login,omitempty"`
+	Labels     []string `json:"labels,omitempty"`
+	Prompt     string   `json:"prompt,omitempty"`
 	// Requirements carries the hub-derived task-side capability requirements
 	// used by #2547 routing. Additive and advisory: older relays ignore it, and
 	// enforcement already happened server-side before assignment.
@@ -817,6 +831,9 @@ type WSTaskAssign struct {
 	SourceType string `json:"source_type,omitempty"`
 	ExternalID string `json:"external_id,omitempty"`
 	URL        string `json:"url,omitempty"`
+	Forge      string `json:"forge,omitempty"`
+	Host       string `json:"host,omitempty"`
+	ForgeURL   string `json:"forge_url,omitempty"`
 	// Requirements is the task-side capability requirement set used for
 	// contributor routing. Nil means this task carried no explicit requirements.
 	Requirements *ContributorTaskRequirements `json:"requirements,omitempty"`
@@ -963,8 +980,12 @@ type ContributeWSHub struct {
 	// assignBlockedMu.
 	assignBlocked   map[string]time.Time
 	assignBlockedMu sync.Mutex
-	logger          *slog.Logger
-	seq             int
+	// forgejoVerified maps a verified credential (repo, audience, login) to
+	// when its check lapses; guarded by forgejoVerifiedMu.
+	forgejoVerified   map[string]time.Time
+	forgejoVerifiedMu sync.Mutex
+	logger            *slog.Logger
+	seq               int
 	// taskGen is the monotonically increasing source of assignment GENERATION tokens
 	// (kubestellar/hive#2568, the Gate). nextTaskGen() hands out a fresh value for
 	// every assignment and every release, so a generation is never reused across the
@@ -3746,6 +3767,47 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 				_ = sendJSON(s.conn, WSMessage{Type: "task_revoke", Seq: h.nextSeq(), TaskID: msg.TaskID, Reason: reason})
 				return
 			}
+			var resumeHost, resumeForgeURL string
+			forgejoResume := lease.forge == config.ForgeForgejo
+			if forgejoResume {
+				h.selectMu.Lock()
+				caps, _ := capabilityRoutingInputs(s.contributor)
+				var cfg *config.Config
+				if h.server != nil && h.server.deps != nil {
+					cfg = h.server.deps.Config
+				}
+				forge, host, forgeURL, eligible := contributorRepoIdentity(cfg, lease.repo)
+				ledger := h.claimsLedger()
+				admitted := false
+				claimChanged := false
+				if eligible && forge == config.ForgeForgejo && lease.number > 0 &&
+					caps != nil && caps.DeclaresCapability("forgejo_contributor_v1") &&
+					ledger != nil && ledger.AdmissionCheckInstalled() {
+					result, err := h.claimIssueForContributor(s.contributor, lease.repo, lease.number)
+					claimChanged = result.Outcome.Changed()
+					admitted = err == nil && result.Outcome.Changed()
+				}
+				if !admitted {
+					if claimChanged {
+						ledger.ReleaseByHolderID(identity, "resume admission failed", leaseClaimKey(lease))
+					}
+					h.selectMu.Unlock()
+					h.revokeLease(identity, lease.taskID)
+					h.recordDecision(s.contributor.profile.GitHubUsername, decisionResumeRejected,
+						lease.taskID, lease.repo, lease.number, "refused by Forgejo claim admission")
+					_ = sendJSON(s.conn, WSMessage{Type: "task_revoke", Seq: h.nextSeq(), TaskID: lease.taskID, Reason: "Forgejo claim admission failed"})
+					return
+				}
+				resumeHost, resumeForgeURL = host, forgeURL
+				// The admission check may perform network I/O; the original lease
+				// must still exist before its task can be adopted.
+				if h.lookupLease(identity, lease.taskID, lease.repo, lease.number, lease.gen, time.Now()) == nil {
+					ledger.ReleaseByHolderID(identity, "lease revoked during resume admission", leaseClaimKey(lease))
+					h.selectMu.Unlock()
+					_ = sendJSON(s.conn, WSMessage{Type: "task_revoke", Seq: h.nextSeq(), TaskID: lease.taskID, Reason: "no active lease for this task"})
+					return
+				}
+			}
 			// Adopt the task from the AUTHORITATIVE lease record, not the client
 			// fields: repo/number/tier are the server's, and the task keeps its
 			// ORIGINAL generation so it stays fenced against any older-generation
@@ -3767,13 +3829,16 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 			// "#0"; SourceType is not in the lease and a client-declared value is
 			// not adopted here, exactly as repo and number are not.
 			rebuilt := &WSTaskAssign{
-				TaskID: lease.taskID,
-				Kind:   msg.Kind,
-				Stage:  lease.stage,
-				Repo:   lease.repo,
-				Number: lease.number,
-				Key:    lease.key,
-				Title:  msg.Title,
+				TaskID:   lease.taskID,
+				Kind:     msg.Kind,
+				Stage:    lease.stage,
+				Repo:     lease.repo,
+				Forge:    lease.forge,
+				Host:     resumeHost,
+				ForgeURL: resumeForgeURL,
+				Number:   lease.number,
+				Key:      lease.key,
+				Title:    msg.Title,
 			}
 			if lease.number == 0 {
 				if ref, ok := worksource.ParseKey(lease.key); ok {
@@ -3781,6 +3846,16 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 				}
 			}
 			s.contributor.mu.Lock()
+			if forgejoResume && s.contributor.currentTask != nil {
+				sameIssue := s.contributor.currentTask.Number == lease.number &&
+					sameRepoSpelling(s.contributor.currentTask.Repo, lease.repo)
+				s.contributor.mu.Unlock()
+				if !sameIssue {
+					h.claimsLedger().ReleaseByHolderID(identity, "task changed during resume admission", leaseClaimKey(lease))
+				}
+				h.selectMu.Unlock()
+				return
+			}
 			s.contributor.currentTask = rebuilt
 			s.contributor.currentTaskGen = lease.gen
 			s.contributor.taskIssuedAt = lease.issuedAt
@@ -3788,6 +3863,9 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 			s.contributor.tmuxOutput = msg.TmuxOutput
 			s.contributor.tmuxOutputTask = lease.taskID
 			s.contributor.mu.Unlock()
+			if forgejoResume {
+				h.selectMu.Unlock()
+			}
 
 			// #4260: a resume is itself proof of life, so restart the lease
 			// window alongside lastLeaseRenew. Without this a relay that
@@ -3819,7 +3897,7 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 			// re-assert it; if a hive agent took the issue meanwhile the
 			// ledger keeps the higher claim and the takeover hook preempts
 			// this relay the usual way.
-			if lease.number > 0 {
+			if lease.number > 0 && !forgejoResume {
 				h.claimIssueForContributor(s.contributor, lease.repo, lease.number)
 			}
 
