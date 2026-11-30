@@ -1,8 +1,10 @@
 # Extra grants for the claim workspace transport with network: none (#19971),
 # kept apart from sandbox-job-rbac.yaml and NOT in kustomization.yaml: apply
 # it, and bind it, only on a spoke that runs Job kicks with network: none and
-# workspace_transport: claim (the default). Without it such a kick fails at
-# the resume, and the error names this Role:
+# workspace_transport: claim (the default), or `crux serve` contained runs
+# with backend: job and job_network none or unset (their default), which take
+# the same path. Without it such a kick fails at the resume, and the error
+# names this Role:
 #   kubejob: resuming job hive-kick-<agent>-<unix> (needs the patch verb on
 #   jobs; bind the hive-sandbox-jobs-claim-netnone Role ...): ... HTTP 403 ...
 #

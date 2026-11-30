@@ -83,6 +83,15 @@ keys a driver's operator will touch:
 | `default_max_output_bytes`, `max_output_bytes_cap` | S2 | bounds on `max_output_bytes`; the full output is kept as an artifact regardless |
 | `network_restricted` | S2 | operator's assertion that a podman network named `restricted` exists |
 
+With `backend: job` and `job_network` `none` (the default when unset), each
+run's Job is created suspended, its deny-all NetworkPolicy is owned by the
+Job, and the Job is then resumed. The service account the runs launch under
+needs `create` on `networkpolicies` and `patch` on `jobs` in the Job
+namespace, as in `src/deploy/k8s/sandbox-job-claim-netnone-rbac.yaml`, on top
+of the Job grants. **Upgrading:** earlier releases needed `create` and
+`delete` on `networkpolicies` instead; grant `patch` on `jobs` before you
+upgrade, or every contained run fails at the resume with a 403 (#19971).
+
 Server flags and env the slices read:
 
 | Flag / env | Slice | Meaning |

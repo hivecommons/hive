@@ -177,13 +177,15 @@ cannot be deleted (409 `conflict`); once the run settles, it can.
 
 **Kubernetes Job network (S2 follow-up).** The `job` backend takes
 `job_network: none | host | default` in the runs config. The default is
-`none`: before each Job the launcher creates a `NetworkPolicy` in the Job
-namespace, named after the Job and selecting its pod by the
+`none`: the launcher creates the Job suspended, then a `NetworkPolicy`
+in the Job namespace, named after the Job and selecting its pod by the
 `hive.kubestellar.io/job=<name>` label, with `policyTypes: [Ingress,
-Egress]` and no rules — deny all, both ways — and deletes it when the
-Job is deleted (success, timeout, failed Job create) or when the Job is
-left behind for inspection. If the policy cannot be created the run is
-refused rather than started open. `host` sets `hostNetwork: true` (with
+Egress]` and no rules (deny all, both ways) and an ownerReference to the
+Job, then resumes the Job. The policy goes with the Job through garbage
+collection, so the launcher deletes nothing by name; it needs `create` on
+`networkpolicies` and `patch` on `jobs` (#19971). If the policy cannot be
+created, or the resume is refused, the suspended Job is deleted and the run
+is refused rather than started open. `host` sets `hostNetwork: true` (with
 `dnsPolicy: ClusterFirstWithHostNet`); `default` is the pod network with
 nothing added. The backend claims the `none` capability when
 `job_network` is `none` or the operator asserts `job_network_policy`
