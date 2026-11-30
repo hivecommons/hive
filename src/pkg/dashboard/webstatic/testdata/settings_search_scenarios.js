@@ -108,6 +108,16 @@ module.exports = {
     return { found, hash: location.hash };
   },
 
+  async tabAfterSettingLink(h) {
+    openSettings(h);
+    const location = { hash: '#settings/governor.trajectory.endpoint', pathname: '/', search: '' };
+    h.define('location', location);
+    h.define('history', { replaceState(_state, _title, url) { location.hash = url; } });
+    h.define('hiveURLWithHash', hash => hash);
+    h.call('switchConfigTab', 'Dashboard');
+    return { tab: activeTab(h), hash: location.hash };
+  },
+
   async openEndpointKey(h) {
     openSettings(h);
     const opened = h.call('settingsSearchOpenKey', 'governor.trajectory.endpoint');

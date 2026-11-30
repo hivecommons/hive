@@ -119,6 +119,17 @@ func TestSettingsSearchCuratedTermsAndPageAnchor(t *testing.T) {
 	}
 }
 
+func TestSettingsSearchTabSwitchUpdatesFieldLink(t *testing.T) {
+	var got struct {
+		Tab  string `json:"tab"`
+		Hash string `json:"hash"`
+	}
+	settingsSearchScenario(t, "tabAfterSettingLink", &got)
+	if got.Tab != "Dashboard" || got.Hash != "#config/governor/Dashboard" {
+		t.Errorf("tab switch after field link: %+v", got)
+	}
+}
+
 func TestSettingsSearchEndpointDeepLink(t *testing.T) {
 	var got struct {
 		Opened  bool   `json:"opened"`
