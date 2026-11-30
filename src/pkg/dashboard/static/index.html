@@ -8206,7 +8206,11 @@
     /* ── Getting-Started header banner: a bee buzzes to an SVG skep hive and
        back. All selectors are .wb-* scoped so nothing leaks into the dialog.
        Flight bounds are percentage-based so it adapts to the header width. ── */
-    .wb-stage{ position:relative; width:100%; height:64px; margin:2px 0 10px;
+    /* --wb-bee-box is the bee's layout box (26px glyph plus flutter room) and
+       --wb-bob its vertical swing; the flyer is centered on the stage with them
+       so the lowest bob frame stays inside --wb-stage-h. */
+    .wb-stage{ --wb-stage-h:64px; --wb-bee-box:30px; --wb-bob:8px;
+      position:relative; width:100%; height:var(--wb-stage-h); margin:2px 0 10px;
       border-radius:10px; overflow:hidden;
       background:linear-gradient(180deg, color-mix(in srgb, var(--amber) 6%, transparent), transparent 70%); }
     .wb-stage::before{ content:""; position:absolute; inset:0; opacity:.06; pointer-events:none;
@@ -8219,7 +8223,9 @@
     @keyframes wb-sway{ 0%,100%{ transform:translateY(-50%) rotate(-3deg); } 50%{ transform:translateY(-50%) rotate(3deg); } }
     /* full-width so translateX(100%) in wb-fly spans the STAGE, not the bee's
        own box; the bee sits at this element's left edge and is moved across. */
-    .wb-flyer{ position:absolute; top:50%; left:0; width:100%; will-change:transform; animation:wb-fly 20s ease-in-out infinite; }
+    /* top is the bee box's TOP edge, so center it on the stage; line-height:0
+       drops the inherited text strut so the box is exactly the bee. */
+    .wb-flyer{ position:absolute; top:calc(50% - var(--wb-bee-box) / 2); left:0; width:100%; line-height:0; will-change:transform; animation:wb-fly 20s ease-in-out infinite; }
     .wb-facing{ display:inline-block; animation:wb-bank 20s ease-in-out infinite; }
     .wb-bob{ display:inline-block; animation:wb-bob 3.6s ease-in-out infinite; }
     .wb-bee{ display:inline-block; font-size:26px; line-height:1; filter:drop-shadow(0 2px 3px rgba(0,0,0,.35));
@@ -8230,7 +8236,7 @@
       46%,54%  { transform:translateX(calc(100% - 72px)); }
       94%,100% { transform:translateX(14px); }
     }
-    @keyframes wb-bob{ 0%,100%{ transform:translateY(-8px); } 50%{ transform:translateY(8px); } }
+    @keyframes wb-bob{ 0%,100%{ transform:translateY(calc(-1 * var(--wb-bob))); } 50%{ transform:translateY(var(--wb-bob)); } }
     @keyframes wb-flutter{ 0%{ transform:rotate(-5deg) scaleY(1); } 100%{ transform:rotate(5deg) scaleY(.94); } }
     /* 🐝 faces left by default; one edge-on pivot per end (seam-safe) */
     @keyframes wb-bank{
@@ -8242,13 +8248,22 @@
     }
     .wb-trail{ position:absolute; top:0; left:0; pointer-events:none;
       animation:wb-bob 3.6s ease-in-out infinite; animation-delay:-0.22s; }
-    .wb-trail i{ position:absolute; top:10px; width:4px; height:2px; border-radius:2px; background:var(--amber);
+    .wb-trail i{ position:absolute; top:calc(var(--wb-bee-box) / 2 - 3px); width:4px; height:2px; border-radius:2px; background:var(--amber);
       opacity:0; animation:wb-puff 3.6s ease-out infinite; }
     /* trail sits behind the bee's tail (positive offset = right = rear when unflipped) */
     .wb-trail i:nth-child(1){ left:32px; animation-delay:0s; }
     .wb-trail i:nth-child(2){ left:40px; animation-delay:.18s; }
     .wb-trail i:nth-child(3){ left:48px; animation-delay:.36s; }
     @keyframes wb-puff{ 0%{ opacity:.4; transform:translateY(0) scale(1);} 100%{ opacity:0; transform:translateY(5px) scale(.4);} }
+    /* Getting Started banner (#20722): the bee and hive draw in FRONT of the
+       checklist and are never clipped. The modal is a flex column, and an
+       overflow:hidden flex item has min-height 0, so a long checklist used to
+       shrink this 64px strip and cut off the bee's lower half and the hive's
+       base. flex:none pins the height; overflow:visible lets the drop shadows
+       and bob frames paint past the strip; z-index lifts it above the
+       position:relative .modal-scroll body that follows. The .config-modal
+       panel keeps overflow:hidden, so nothing escapes the dialog. */
+    .welcome-modal > .wb-stage{ flex:none; overflow:visible; z-index:1; }
     /* Compact ACMM loading overlay: keep the shared bee/hive visuals, but center
        the rendezvous over the status label instead of using the banner's
        right-edge hive target. */
