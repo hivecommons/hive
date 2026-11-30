@@ -3,8 +3,11 @@ package hub
 // The hub CRM fields on the colony store (hivecommons/hive#19856, phase 4 of
 // src/docs/design/colony-customer-data-backend.md).
 //
-// HIVE_HUB_CUSTOMER_STORE picks the mode, read once at boot. Unset means
-// colony (the default since #19972); a set but unknown value means json.
+// colony-only (customer_store_only.go) is the only store since #20150:
+// HIVE_HUB_CUSTOMER_STORE no longer picks a mode, and a retired or unknown
+// value is logged at boot. The json, shadow and colony modes below remain
+// only as the first boot's import and as fail-safe states when colony.db
+// cannot be opened or a migration does not verify; nothing configures them.
 //
 //   - json: the behaviour before the colony store, and the rollback. No
 //     colony.db is created. If one exists from an earlier shadow or colony
@@ -161,21 +164,22 @@ func openHubCustomerStoreFile(ctx context.Context, logger *slog.Logger, path, mo
 	}
 }
 
-// hubCustomerStoreDefault is the mode when HIVE_HUB_CUSTOMER_STORE is unset
-// or blank (#19972). json stays a valid value and the rollback.
-const hubCustomerStoreDefault = hubCustomerStoreColony
+// hubCustomerStoreDefault is the hub's customer store (#19972, #20150): the
+// colony store is the only one. The first boot of a hub that ran on the
+// retired json or shadow mode, or on the old colony mode, imports and
+// verifies every record, then keeps the JSON as *.migrated copies
+// (customer_store_only.go); nothing is deleted.
+const hubCustomerStoreDefault = hubCustomerStoreColonyOnly
 
-// parseHubCustomerStoreMode reads the mode. Unset is the colony default; an
-// unknown value is json, so a mistyped rollback can never move the hub onto
-// colony.
+// parseHubCustomerStoreMode reads HIVE_HUB_CUSTOMER_STORE. Every value runs
+// the colony store: unset, colony and colony-only are ok; the retired json
+// and shadow values, and unknown ones, are not ok, so boot logs them.
 func parseHubCustomerStoreMode(raw string) (string, bool) {
 	switch m := strings.ToLower(strings.TrimSpace(raw)); m {
-	case "":
+	case "", hubCustomerStoreColony, hubCustomerStoreColonyOnly:
 		return hubCustomerStoreDefault, true
-	case hubCustomerStoreJSON, hubCustomerStoreShadow, hubCustomerStoreColony, hubCustomerStoreColonyOnly:
-		return m, true
 	}
-	return hubCustomerStoreJSON, false
+	return hubCustomerStoreDefault, false
 }
 
 // hubCustomerStorePath is /data/saas/colony.db: next to the users directory
@@ -472,7 +476,7 @@ func (s *HubServer) startHubCustomerStore(ctx context.Context) {
 	raw := os.Getenv(hubCustomerStoreEnv)
 	mode, ok := parseHubCustomerStoreMode(raw)
 	if !ok {
-		logger.Warn("hub customer store: unknown mode; using json", "env", hubCustomerStoreEnv)
+		logger.Warn("hub customer store: retired or unknown mode; the colony store is used", "env", hubCustomerStoreEnv)
 	}
 	if got := openHubCustomerStore(ctx, logger, mode); got != mode {
 		logger.Warn("hub customer store: running in json mode", "requested", mode)

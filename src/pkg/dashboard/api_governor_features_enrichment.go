@@ -34,9 +34,10 @@ type featuresEnrichmentBody struct {
 	// empty (the default, off), "off" or "gitdm_high". Any other value is
 	// rejected, so a typo is never saved and silently read as off.
 	CustomersEnrichmentAutoAccept *string `json:"customersEnrichmentAutoAccept"`
-	// CustomersStore is customers.store: empty (the default, shadow), "json",
-	// "shadow", "colony" or "colony-only". Any other value is rejected. It is read once at
-	// startup, so a change applies on the next restart.
+	// CustomersStore is customers.store: empty (the default), "colony" or
+	// "colony-only", which all mean the colony store, the only one since
+	// #20150. The retired "json" and "shadow" and any other value are
+	// rejected.
 	CustomersStore *string `json:"customersStore"`
 }
 
@@ -103,9 +104,8 @@ func (b featuresEnrichmentBody) prepare() (func(*config.Config), error) {
 	}
 	if b.CustomersStore != nil {
 		v, err := featuresChoice(b.CustomersStore, config.ParseCustomersStoreMode, fmt.Sprintf(
-			"customers store must be empty (default %s), %s, %s, %s or %s",
-			config.DefaultCustomersStore, config.CustomersStoreJSON, config.CustomersStoreShadow, config.CustomersStoreColony,
-			config.CustomersStoreColonyOnly))
+			"customers store must be empty (default %s), %s or %s; json and shadow are retired",
+			config.DefaultCustomersStore, config.CustomersStoreColony, config.CustomersStoreColonyOnly))
 		if err != nil {
 			return nil, err
 		}
@@ -140,7 +140,7 @@ func featuresEnrichmentResponse(cfg *config.Config) map[string]interface{} {
 		"customersEnrichmentAutoAccept":          e.AutoAccept,
 		"customersEnrichmentAutoAcceptEffective": cfg.CustomersEnrichmentAutoAccept(),
 		"customersStore":                         cfg.Customers.Store,
-		"customersStoreEffective":                cfg.CustomersStoreMode(),
+		"customersStoreEffective":                config.CustomersStoreColony,
 		"customersEnrichmentDefaults": map[string]interface{}{
 			"customersEnrichmentGitdmRefresh":        config.DefaultCustomersEnrichmentGitdmRefresh.String(),
 			"customersEnrichmentDevstatsHourlyLimit": config.DefaultCustomersEnrichmentDevstatsHourlyLimit,

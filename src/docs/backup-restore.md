@@ -337,9 +337,9 @@ On Docker and LXC the entrypoint treats `/data` as the boot-time source of truth
 - `gh-app-key*.pem`, the GitHub App private keys;
 - `beads/`, the agent work ledger;
 - `customers/`, the Customers people store: `people.json`, `enrichment.json`
-  and, with `customers.store` `shadow` (the default) or `colony`, `colony.db` with its
+  and `colony.db` (the only Customers store since #20150) with its
   `colony-sync.json` marker and the `*.pre-colony` copies taken before the
-  first import. With `colony-only`, `colony.db` is the only live copy, and
+  first import. `colony.db` is the only live copy, and
   `people.json.migrated` and `enrichment.json.migrated` are the files as they
   stood when it took over: back up `colony.db`, or write the JSON out with
   `hive colony export --format hive-people-json` while the hive is stopped. The downloadable spoke backup does not carry them; a backup of

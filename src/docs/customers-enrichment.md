@@ -85,10 +85,11 @@ it stands down when the hive's API budget asks optional work to wait.
   and the provider, and each change to the crowd.dev token writes one saying
   only that the token changed. Never the facts found or the token.
 
-Enrichment results are kept in `/data/customers/enrichment.json` (mode 0600),
-keyed by person id with the source and fetch time of each fact. The file can be
-deleted at any time; it is rebuilt from the sources. With `customers.store`
-`shadow` (the default) or `colony` they are also written to `/data/customers/colony.db` as
+Enrichment results are kept in the colony store, `/data/customers/colony.db`
+([#20150](https://github.com/hivecommons/hive/issues/20150)), keyed by person
+id with the source and fetch time of each fact; they are rebuilt from the
+sources. A hive that kept them in `enrichment.json` imports it once and keeps it
+as `enrichment.json.migrated`. They are written as
 suggested enrichment facts: the current gitdm affiliation (source
 `colony:gitdm`, with its confidence and the identity it matched) and one
 `activity:<project>` count per devstats project (source `colony:devstats`).
@@ -116,7 +117,7 @@ the one above it on, and the whole block needs Customers on.
 | `customers.enrichment.crowddev.enabled` | `false` | `HIVE_CUSTOMERS_ENRICHMENT_CROWDDEV_ENABLED` | crowd.dev source |
 | `customers.enrichment.auto_accept` | `off` | `HIVE_CUSTOMERS_ENRICHMENT_AUTO_ACCEPT` | Auto-accept policy: `off` or `gitdm_high`. Off whenever gitdm is off; an unknown value means `off` (Settings refuses one). Settings shows it as **Auto-accept gitdm affiliations** under Enrichment sources |
 | `customers.enrichment.crowddev.token_file` | `/data/secrets/customers_crowddev_token` | `HIVE_CUSTOMERS_ENRICHMENT_CROWDDEV_TOKEN_FILE` | Keystore-sealed crowd.dev API token. `HIVE_CUSTOMERS_ENRICHMENT_CROWDDEV_TOKEN` supplies the token directly and wins over the file |
-| `customers.store` | `shadow` | `HIVE_CUSTOMERS_STORE` | Where person records and enrichment results live: `shadow` (the default since [#19972](https://github.com/hivecommons/hive/issues/19972): the JSON stays authoritative and colony is written alongside it), `colony`, `json` (the rollback) or `colony-only` (opt-in, never the default: `colony.db` only, the JSON files renamed `*.migrated`; setting another mode writes them back on the next start) (see [the colony store](design/colony-customer-data-backend.md#migration)). The default moves to `colony` once parity is confirmed on the project's own hive. An unknown `HIVE_CUSTOMERS_STORE` falls back to `customers.store`; an unknown value with nothing valid saved means `json`. Read at startup. Settings shows it as **Customer record store**, below Enrichment sources, and refuses an unknown value |
+| `customers.store` | `colony` | `HIVE_CUSTOMERS_STORE` | Where person records and enrichment results live: always the colony store, `/data/customers/colony.db` ([#20150](https://github.com/hivecommons/hive/issues/20150)). `colony` and `colony-only` are accepted and mean the same; `json` and `shadow` are retired (refused by Settings, logged at startup and ignored). A hive that ran on another mode imports `people.json` and `enrichment.json` on its first start, verifies the copy and renames them `*.migrated` (never deleted); `hive colony export --format hive-people-json` writes them back out (see [the colony store](design/colony-customer-data-backend.md#migration)). Settings shows it as **Customer record store**, below Enrichment sources |
 
 The crowd.dev token is never stored in hive.yaml. Settings saves it through the
 owner-only `POST /api/customers/enrichment/settings`, which seals it into the

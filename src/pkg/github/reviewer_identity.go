@@ -17,8 +17,8 @@ import (
 // Opt-in reviewer App identity (github.identities.reviewer), phase 1 of
 // RFC #20153. A second, least-privilege App posts reviews so they do not come
 // from the bot that authored the PR. This file builds its client and records
-// whether boot fell back to the author App; no call site uses the reviewer
-// client yet.
+// whether boot fell back to the author App. The review relay posts with it
+// (review_relay_reviewer_identity.go, #20562).
 
 // MetricGitHubReviewerIdentityFallbacks counts boots (and reinits) where a
 // configured reviewer identity could not be loaded and reviews fall back to
