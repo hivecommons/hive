@@ -317,7 +317,7 @@ func TestStepDefaults(t *testing.T) {
 }
 
 func TestReservedNames(t *testing.T) {
-	for _, n := range []string{"hooks", "validate", "settings"} {
+	for _, n := range []string{"hooks", "validate", "settings", "import"} {
 		w := mustParse(t, strings.Replace(base("    - {id: a, agent: scanner, prompt: x}\n"), "name: t}", "name: "+n+"}", 1))
 		if !hasCode(Validate(w, bobEnv()), CodeBadName) {
 			t.Errorf("%s must be reserved", n)

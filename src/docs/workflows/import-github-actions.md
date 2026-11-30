@@ -285,6 +285,98 @@ and the transitions that link them:
 The `environment: production` on `publish` does not add a Deploy column: environments only
 create deploy columns for pipelines whose role is `deploy`.
 
+## Import as a task workflow draft
+
+The sections above make an **observed** pipeline inside a lifecycle model. A workflow file can
+also be converted into a [task workflow](../design/task-workflows.md) draft: a `TaskWorkflow`
+whose steps hive runs on its own agents. This needs task workflows turned on
+(`workflow.tasks.enabled`); while they are off the route answers `404`.
+
+The conversion takes only the **shape** of the workflow. Each job becomes a step, and `needs`
+becomes `depends_on`. A job's commands are never copied into a prompt, and nothing in the file
+is executed or fetched: not the jobs, not the actions they use, not a reusable workflow they
+call. The result is a draft that cannot run as it is:
+
+- every step has no agent and no prompt, so the draft does not validate until an owner assigns
+  an agent (or pool) and writes the prompt for each step;
+- it carries no schedule and no notification target;
+- saved, it is stored **disabled**, and an import never replaces an existing workflow.
+
+Enabling it, and starting a run, stay separate owner actions after review.
+
+`POST /api/task-workflows/import` (owner only):
+
+| Field | Type | Meaning |
+|---|---|---|
+| `files` | object, path → file text | The workflow files, for example `{".github/workflows/ci.yml": "..."}` |
+| `system` | string | `github-actions` or `tekton`; empty detects each file (`.github/workflows/*.yml` is GitHub Actions) |
+| `name` | string | The draft's name; a prefix when several drafts result. The default is a slug of the workflow's `name:` |
+| `pipeline` | string | Keep only the pipeline with this name or workflow-model id |
+| `save` | boolean | Store every draft, disabled (audited as `task_workflow_imported`) |
+
+```bash
+jq -n --rawfile ci .github/workflows/ci.yml \
+  '{files: {".github/workflows/ci.yml": $ci}, name: "ci-agents"}' |
+curl -s -X POST https://hive.example/api/task-workflows/import \
+  -H "Authorization: Bearer $HIVE_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d @-
+```
+
+The response has `drafts[]` and file-level `findings[]`. Each draft has `workflow` (the
+`TaskWorkflow`), `yaml` (the same, for the editor), `source` (system, path, pipeline name and
+id), `step_sources` (step id → job id), `findings[]` and `diagnostics` (validation, which lists
+the missing agents and prompts). Open the YAML in the task workflow editor, complete it, then
+save it enabled.
+
+Limits: at most 16 files, 512 KiB per file and 2 MiB in all (`413` above that), and at most
+50 jobs per workflow (a larger workflow gives no draft and a `too-many-steps` finding).
+
+### What maps
+
+| GitHub Actions | Task workflow draft |
+|---|---|
+| each job, in file order | a step; the id is the job id in lower case with other characters turned into `-` (reported as `id-renamed` when it changes) |
+| `needs:` | `depends_on`, rewritten to the step ids |
+| `timeout-minutes:` | the step's `timeout`, kept within 1m to 24h (`timeout` finding when moved) |
+| `workflow_dispatch` and `workflow_call` `inputs` | `spec.params` with description, `required` and `default` |
+
+### What does not map
+
+Every construct below is reported as a finding with a stable `code`, a `severity`
+(`unsupported`: not in the draft, so the draft behaves differently; `lossy`: mapped
+approximately; `info`: noted for the reviewer) and the step it concerns. None is dropped
+silently.
+
+| Code | Construct | What the draft does instead |
+|---|---|---|
+| `step-commands-not-carried` | the job's `steps` | Nothing; write the step's prompt |
+| `matrix` | `strategy.matrix` | One step, run once |
+| `services`, `container` | service containers, a job container | The step runs on its agent |
+| `if-condition` | a job's `if:` | The step runs whenever its dependencies succeed |
+| `environment` | `environment:` and its protection rules | Nothing; consider `approval: required` on the step |
+| `continue-on-error` | `continue-on-error:` | Nothing; `on_failure: continue` skips the step's dependants instead |
+| `results` | job `outputs` | A later step reads the reported result as `{{steps.<id>.result}}` |
+| `reusable-workflow` | a job that calls `uses: owner/repo/.github/workflows/x.yml@ref` | One step; the called workflow is not fetched |
+| `secret-reference` | `${{ secrets.NAME }}`, `secrets` in an `if:`, `secrets: inherit`, `workflow_call` secrets | Nothing; the finding carries the placeholder `<secret:NAME>`. Give the step's agent its own credential |
+| `secret-default-dropped` | an input whose name says credential (token, secret, password, key, auth, cert) or whose default looks like one | The default is not carried; the param becomes required |
+| `param-type` | a `choice` input | A free-text param |
+| `triggers-not-carried` | `on:` events and `schedule` crons | Nothing; add `spec.schedule` or start runs from the API after review |
+| `concurrency-not-carried` | `concurrency:` | Nothing; `spec.concurrency` caps steps within a run |
+| `dependency-dropped` | a `needs` that names no job | The edge is dropped |
+| `timeout` | a `timeout-minutes` outside 1m to 24h | Raised or lowered into the range |
+| `id-renamed`, `param-renamed` | a job id or input name that is not a valid step id or param name | Renamed; a param that collides with another after renaming is not carried |
+| `param-default-clipped` | a default longer than 1 KiB | The default is not carried; the param becomes required |
+| `too-many-params` | more than 32 inputs | The rest are not carried |
+| `incomplete-source` | a file only partly readable (for example a duplicate key) | No draft; fix the file |
+
+File-level findings: `unrecognised-file` (neither GitHub Actions nor Tekton), `parse-error`,
+`no-pipeline`, `too-many-steps` (more than 50 jobs; no draft) and `too-many-drafts` (more than
+20 pipelines in one call). A file path may be at most 512 bytes.
+
+No secret value is ever carried: GitHub Actions files hold only secret names, and those appear
+only as placeholders in findings.
+
 ## Next steps
 
 - Review the draft in the editor, confirm the inferred states, then bind it on Settings →
@@ -292,3 +384,5 @@ create deploy columns for pipelines whose role is `deploy`.
 - Use **Simulate** on the model's detail page to check where real issues and PRs would land.
 - To hand states to agents, add agent grants; see [Workflow models](../design/workflow-models.md)
   and [Agent configuration](../agent-configuration.md).
+- To have hive run the same DAG on its own agents, import it as a
+  [task workflow draft](#import-as-a-task-workflow-draft) and complete it.

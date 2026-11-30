@@ -87,6 +87,7 @@ func (s *Server) registerTaskWorkflowRoutes() {
 	s.mux.HandleFunc("GET /api/task-workflows/settings", s.handleTaskWorkflowSettingsGet)
 	s.mux.HandleFunc("PUT /api/task-workflows/settings", s.handleTaskWorkflowSettingsPut)
 	s.mux.HandleFunc("POST /api/task-workflows/validate", s.handleTaskWorkflowValidate)
+	s.mux.HandleFunc("POST /api/task-workflows/import", s.handleTaskWorkflowImport)
 	s.mux.HandleFunc("GET /api/task-workflows/{name}", s.handleTaskWorkflowGet)
 	s.mux.HandleFunc("PUT /api/task-workflows/{name}", s.handleTaskWorkflowSave)
 	s.mux.HandleFunc("DELETE /api/task-workflows/{name}", s.handleTaskWorkflowDelete)

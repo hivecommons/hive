@@ -512,11 +512,23 @@ indexed by the settings search.
 Phase (f). The ingesters already produce `workflowmodel.Pipeline` with
 `Nodes` and `Needs`. A converter turns one pipeline into a **draft**
 TaskWorkflow: each task or job becomes a step with the same id (sanitised),
-`runAfter`/`needs` become `depends_on`, `finally` tasks depend on every
-other step with `on_failure: continue` upstream, and matrix jobs become one
-step (noted in a comment). Agent and prompt are left empty, so the draft does
-not validate until the owner assigns them; it is saved disabled. Nothing about
-the source pipeline is executed.
+`runAfter`/`needs` become `depends_on`, `finally` tasks become steps that
+depend on every other step, and matrix jobs become one step. Agent and prompt
+are left empty, so the draft does not validate until the owner assigns them;
+it is saved only disabled. Nothing about the source pipeline is executed or
+fetched, and a job's commands are not copied into prompts.
+
+`finally` is imported as explicitly lossy (decision on
+[#20648](https://github.com/hivecommons/hive/issues/20648)): `depends_on`
+waits for success, so the step runs only if every other step succeeded, and
+the import reports `finally-not-guaranteed`. Upstream `on_failure` is not
+rewritten. Every construct that does not map (matrix, `if` and `when`,
+services and containers, results and outputs, workspaces, environments,
+triggers, secret references) is reported as a finding with a stable code, and
+secret references become `<secret:NAME>` placeholders; no secret value is
+carried. The user guides list the codes:
+[GitHub Actions](../workflows/import-github-actions.md#import-as-a-task-workflow-draft),
+[Tekton](../workflows/import-tekton.md#import-as-a-task-workflow-draft).
 
 ## Safety
 
