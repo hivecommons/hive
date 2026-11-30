@@ -126,6 +126,11 @@ func taskWorkflowSettings(c config.WorkflowTasksConfig) taskworkflow.Settings {
 	}
 }
 
+// taskWorkflowNotifyConfig snapshots workflow.tasks.notify.
+func taskWorkflowNotifyConfig(c config.WorkflowTasksConfig) taskworkflow.NotifyConfig {
+	return taskworkflow.NotifyConfig{Enabled: c.NotifyOn(), AllowedPrivateHosts: c.NotifyAllowedPrivateHosts()}
+}
+
 // startTaskWorkflows starts the runner when the feature is on. It returns
 // the engine (nil when off) so the dashboard can be handed it.
 func (b *boot) startTaskWorkflows() *taskworkflow.Engine {
@@ -138,6 +143,9 @@ func (b *boot) startTaskWorkflows() *taskworkflow.Engine {
 	settings.Store(&initial)
 	schedulesOn.Store(b.cfg.Workflow.Tasks.SchedulesOn())
 	tokensOn.Store(b.cfg.Workflow.Tasks.TriggerTokensOn())
+	var notifyCfg atomic.Pointer[taskworkflow.NotifyConfig]
+	initialNotify := taskWorkflowNotifyConfig(b.cfg.Workflow.Tasks)
+	notifyCfg.Store(&initialNotify)
 	// The loop re-reads the knobs under the config lock each tick, so a
 	// Settings change applies without a restart.
 	snap := func() {
@@ -148,6 +156,8 @@ func (b *boot) startTaskWorkflows() *taskworkflow.Engine {
 		settings.Store(&s)
 		schedulesOn.Store(tc.SchedulesOn())
 		tokensOn.Store(tc.TriggerTokensOn())
+		nc := taskWorkflowNotifyConfig(tc)
+		notifyCfg.Store(&nc)
 	}
 	var budget taskworkflow.Budget
 	if b.gov != nil {
@@ -183,6 +193,18 @@ func (b *boot) startTaskWorkflows() *taskworkflow.Engine {
 		}
 		return nil
 	}
+	// Outbound notifications (#20647): wired always, sending only while
+	// workflow.tasks.notify.enabled is on and a workflow names a URL.
+	notifySecrets := taskworkflow.NewNotifySecretStore(eng.Store().Dir(), nil)
+	notifier := taskworkflow.NewNotifier(taskworkflow.NotifierOptions{
+		Secrets: notifySecrets,
+		Config:  func() taskworkflow.NotifyConfig { return *notifyCfg.Load() },
+		Record:  eng.RecordNotification,
+		Logger:  b.logger,
+	})
+	notifier.Start(b.ctx)
+	eng.OnRunFinished = notifier.RunFinished
+	eng.OnStepFinished = notifier.StepFinished
 	sched := taskworkflow.NewScheduler(eng)
 	schedWasOn := schedulesOn.Load()
 	tick := func(now time.Time) {
@@ -203,6 +225,8 @@ func (b *boot) startTaskWorkflows() *taskworkflow.Engine {
 			Engine:        eng,
 			Tokens:        taskworkflow.NewTokenStore(eng.Store().Dir(), nil),
 			TokensEnabled: tokensOn.Load,
+			NotifySecrets: notifySecrets,
+			NotifyConfig:  func() taskworkflow.NotifyConfig { return *notifyCfg.Load() },
 		})
 	}
 	startTaskWorkflowLoop(b.ctx, b.logger, eng, stepRequestDir, mgr.AllStatuses, tick)

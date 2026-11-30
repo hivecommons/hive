@@ -492,9 +492,11 @@ func (v *validator) checkNotify() {
 	}
 	u, err := url.Parse(strings.TrimSpace(n.URL))
 	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
-		v.errorf(CodeBadNotify, "spec.notify", "notify url %q must be an absolute http or https URL", n.URL)
+		v.errorf(CodeBadNotify, "spec.notify", "notify url %q must be an absolute https URL", n.URL)
 	} else if u.User != nil {
 		v.errorf(CodeBadNotify, "spec.notify", "notify url must not carry credentials; hive signs the payload instead")
+	} else if err := notifyURLScheme(u); err != nil {
+		v.errorf(CodeBadNotify, "spec.notify", "notify url refused: %v", err)
 	}
 	for _, e := range n.Events {
 		if e != NotifyEventRun && e != NotifyEventStep {

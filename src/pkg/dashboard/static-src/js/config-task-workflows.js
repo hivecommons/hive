@@ -105,6 +105,8 @@
         check('trigger_tokens_enabled', 'Accept run-trigger tokens', savedOn(saved.trigger_tokens_enabled, true), 'Scoped tokens let an external scheduler start runs of one workflow. When off, only dashboard users with the merger or owner role can start runs.') +
         num('retention_runs', 'Finished runs kept per workflow', saved.retention_runs, eff.retention_runs || 50, 'Older finished runs are pruned; active runs never are.') +
         num('retention_days', 'Keep finished runs for (days)', saved.retention_days, eff.retention_days || 30, 'Finished runs older than this are pruned.') +
+        `<label class="config-field twf-check" title="Hive-wide switch for signed run and step notifications. A workflow also needs spec.notify.url and a signing secret."><input type="checkbox" id="twf-set-notify_enabled" ${savedOn((saved.notify || {}).enabled, false) ? 'checked' : ''} ${locked ? 'disabled' : ''}> Send run and step notifications <span class="text-muted">(workflow.tasks.notify.enabled)</span>${envNote('notify.enabled')}</label>` +
+        `<label class="config-field" title="Host names or IP addresses a notification may reach although they resolve to private addresses. Link-local and cloud metadata addresses stay refused.">Notification hosts allowed on private addresses <span class="text-muted">(workflow.tasks.notify.allowed_private_hosts)</span><input type="text" id="twf-set-notify_allowed_private_hosts" value="${esc(((saved.notify || {}).allowed_private_hosts || []).join(', '))}" placeholder="none" ${locked ? 'disabled' : ''}></label>` +
         '</div>' +
         `<div class="kc-actions"><button type="button" class="hv-btn btn-primary btn-sm" data-action="twfSaveSettings" ${locked ? 'disabled' : ''}>${_twf.settingsBusy ? 'Saving…' : 'Save task workflow settings'}</button></div>` +
         '</div>';
@@ -126,6 +128,10 @@
         enabled: on('enabled'), schedules_enabled: on('schedules_enabled'), trigger_tokens_enabled: on('trigger_tokens_enabled'),
         max_concurrent_steps: int('max_concurrent_steps'), max_active_runs: int('max_active_runs'), retention_runs: int('retention_runs'), retention_days: int('retention_days'),
         default_step_timeout: val('default_step_timeout'), report_grace: val('report_grace'),
+        notify: {
+          enabled: on('notify_enabled'),
+          allowed_private_hosts: val('notify_allowed_private_hosts').split(',').map(h => h.trim()).filter(Boolean),
+        },
       };
       if (bad) { showToast('workflow.tasks.' + bad + ' must be a whole number, 0 or more (0 or empty for the default).', 'error'); return; }
       _twf.settingsBusy = true; wfLibRerender();

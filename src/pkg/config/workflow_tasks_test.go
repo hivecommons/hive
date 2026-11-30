@@ -70,3 +70,23 @@ func TestWorkflowTasksMaxActiveRuns(t *testing.T) {
 		t.Fatalf("env must win: %d", got)
 	}
 }
+
+func TestWorkflowTasksNotifyDefaultsOffAndEnv(t *testing.T) {
+	t.Setenv(EnvWorkflowTasksNotifyEnabled, "")
+	var c WorkflowTasksConfig
+	if c.NotifyOn() {
+		t.Fatal("notifications must default off")
+	}
+	on := true
+	c.Notify = WorkflowTasksNotifyConfig{Enabled: &on, AllowedPrivateHosts: []string{" hooks.internal ", "", "10.0.0.5"}}
+	if !c.NotifyOn() {
+		t.Fatal("config enabled must turn notifications on")
+	}
+	if got := c.NotifyAllowedPrivateHosts(); len(got) != 2 || got[0] != "hooks.internal" || got[1] != "10.0.0.5" {
+		t.Fatalf("allowlist = %v", got)
+	}
+	t.Setenv(EnvWorkflowTasksNotifyEnabled, "false")
+	if c.NotifyOn() {
+		t.Fatal("the env override must win")
+	}
+}
