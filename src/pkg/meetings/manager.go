@@ -264,6 +264,8 @@ type Manager struct {
 	wg           sync.WaitGroup
 	// tails keeps ended companion meetings' last lines (companion_tail.go).
 	tails companionTails
+	// discloseMu makes the companion AI disclosure go out once.
+	discloseMu sync.Mutex
 }
 
 // ErrInvalidRequest wraps a rejected JoinRequest.
