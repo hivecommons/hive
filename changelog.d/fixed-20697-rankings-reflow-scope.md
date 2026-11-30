@@ -1,1 +1,0 @@
-- The contribute page's Rankings reflow below 1100px no longer catches the Team leagues rows on tablets, shrinks the header labels across the whole 600-1100px range so "Findings" stays inside its track, and lets the MTTR "low sample" hint wrap on narrow phones ([#20697](https://github.com/hivecommons/hive/issues/20697)).
