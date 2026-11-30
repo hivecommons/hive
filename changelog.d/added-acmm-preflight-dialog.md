@@ -1,0 +1,1 @@
+- Dashboard: applying an ACMM level now runs the pack preflight first and, when the level needs settings this hive has not configured, lists each one with its reason and where to set it, and offers Set it now, Apply anyway, or (when the input classifier is missing) Apply with classifier fail-open. A ready level keeps the existing confirm.

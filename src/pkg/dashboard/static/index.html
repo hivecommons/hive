@@ -66650,6 +66650,63 @@ function burnAreaChart() {
       }).join('');
     }
 
+    // The pack preflight (GET /api/packs/{level}/preflight) names what a level
+    // needs that this hive has not configured yet (#20526). Any failure to load
+    // it returns null so the apply keeps its plain confirm: the preflight is
+    // advice, never a gate.
+    async function fetchACMMPreflight(level) {
+      try {
+        const res = await fetch(`/api/packs/${level}/preflight`);
+        if (!res.ok) return null;
+        return await res.json();
+      } catch (err) {
+        return null;
+      }
+    }
+
+    // Resolves 'apply', 'failopen', { anchor } (Set it now) or false (Cancel).
+    function acmmPreflightChoice(level, pack, unmet) {
+      const classifier = unmet.some(u => u && u.id === 'ioscan-classifier');
+      const items = unmet.map(u => `<li class="mt-2">${hiveDialogEscape(u.reason || u.id)}${u.settings ? ' <span class="text-muted">(' + hiveDialogEscape(u.settings) + ')</span>' : ''}${u.anchor ? ' <button type="button" class="hv-btn btn-secondary btn-sm acmm-pf-set" data-anchor="' + hiveDialogEscape(u.anchor) + '">Set it now</button>' : ''}</li>`).join('');
+      // The body is white-space: pre-wrap, so it is built without layout whitespace.
+      const body = [
+        `<div>L${hiveDialogEscape(level)} needs settings this hive has not configured yet:</div>`,
+        `<ul class="acmm-preflight-unmet">${items}</ul>`,
+        '<div class="mt-2"><strong>Set it now</strong> opens the setting and does not apply the level yet.</div>',
+        '<div class="mt-2"><strong>Apply anyway</strong> applies the level now.' + (classifier ? ' The input classifier fails closed, so kicks that carry untrusted text are withheld until it is configured.' : ' The settings above stay unset until you configure them.') + '</div>',
+        classifier ? '<div class="mt-2"><strong>Apply with classifier fail-open</strong> applies the level and sets the ioscan fail mode to open, so text passes on rule-cleaned when the classifier cannot answer.</div>' : '',
+        '<div class="mt-2">Setting a reviewer endpoint turns the Trajectory Review lane into a running lane. It pauses agents on divergence by default (<code>governor.trajectory.on_divergence</code>, default <code>pause</code>).</div>',
+      ].join('');
+      return new Promise(resolve => {
+        const overlay = document.createElement('div');
+        overlay.className = 'hive-dialog-overlay';
+        hiveRememberModalOpen(overlay);
+        overlay.innerHTML = `<div class="hive-dialog" role="dialog" aria-modal="true" aria-labelledby="acmm-preflight-title">
+          <div id="acmm-preflight-title" class="hive-dialog-title">${hiveDialogEscape(`Apply ACMM Level ${level} (${pack.name})?`)}</div>
+          <div class="hive-dialog-body long modal-scroll">${body}</div>
+          <div class="hive-dialog-buttons">
+            <button type="button" class="hv-btn btn-secondary hive-dialog-btn cancel">Cancel</button>
+            ${classifier ? '<button type="button" class="hv-btn btn-secondary hive-dialog-btn acmm-pf-failopen">Apply with classifier fail-open</button>' : ''}
+            <button type="button" class="hv-btn btn-primary hive-dialog-btn acmm-pf-apply">Apply anyway</button>
+          </div></div>`;
+        document.body.appendChild(overlay);
+        const close = hiveWireDialog(overlay, resolve, false, '.acmm-pf-apply', '.cancel', done => done('apply'), false);
+        const failOpen = overlay.querySelector('.acmm-pf-failopen');
+        if (failOpen) failOpen.addEventListener('click', () => close('failopen'));
+        for (const btn of overlay.querySelectorAll('.acmm-pf-set')) {
+          btn.addEventListener('click', () => close({ anchor: btn.getAttribute('data-anchor') }));
+        }
+      });
+    }
+
+    // Set it now: open Settings on the preflight item's #config/governor/<tab>/<search> anchor.
+    function openACMMPreflightAnchor(anchor) {
+      if (!anchor || !String(anchor).startsWith('#config/')) return;
+      closeACMMDialog();
+      if (location.hash === anchor) handleConfigHash();
+      else location.hash = anchor;
+    }
+
     async function applyACMMPack(level) {
       const errEl = document.getElementById('acmm-apply-error');
       errEl.style.display = 'none';
@@ -66657,7 +66714,15 @@ function burnAreaChart() {
       const pack = (_acmmPacks || []).find(p => p.level === level);
       if (!pack) return;
 
-      if (!(await hiveConfirm(`Apply ACMM Level ${level} (${pack.name})?\n\nThis will:\n• Create ${pack.agentCount} agent(s) (existing agents with the same name are skipped)\n• Pause agents not in this level's pack\n• Resume agents that are in this level's pack${level === 6 ? '\n\nLevel 6 merges unattended. Read the operating guide first: https://docs.hivecommons.dev/docs/hive/running-at-level-6' : ''}`))) return;
+      const preflight = await fetchACMMPreflight(level);
+      const unmet = preflight && preflight.ready === false && Array.isArray(preflight.unmet) ? preflight.unmet : [];
+      let failOpen = false;
+      if (unmet.length) {
+        const choice = await acmmPreflightChoice(level, pack, unmet);
+        if (!choice) return;
+        if (choice.anchor) { openACMMPreflightAnchor(choice.anchor); return; }
+        failOpen = choice === 'failopen';
+      } else if (!(await hiveConfirm(`Apply ACMM Level ${level} (${pack.name})?\n\nThis will:\n• Create ${pack.agentCount} agent(s) (existing agents with the same name are skipped)\n• Pause agents not in this level's pack\n• Resume agents that are in this level's pack${level === 6 ? '\n\nLevel 6 merges unattended. Read the operating guide first: https://docs.hivecommons.dev/docs/hive/running-at-level-6' : ''}`))) return;
 
       showACMMLoading('Applying Level ' + level + '…');
       try {
@@ -66689,6 +66754,7 @@ function burnAreaChart() {
           render(window._lastStatus);
         }
         showToast(`Level ${level} applied: ${created} created, ${skipped} skipped` + (governorChanges ? ' — governor settings changed' : ''), governorChanges ? 'info' : 'success');
+        if (failOpen) await setACMMClassifierFailOpen();
         if (governorChanges) await hiveAlert(governorChanges, 'Governor settings changed');
         _acmmPacks = null;
       } catch (err) {
@@ -66698,6 +66764,23 @@ function burnAreaChart() {
       }
     }
 
+
+    // Apply with classifier fail-open: the same save the Security tab's
+    // Input Defense fail mode control uses. The classifier follows
+    // ioscan.fail_mode unless ioscan.classifier.fail_mode is set.
+    async function setACMMClassifierFailOpen() {
+      try {
+        const res = await fetch('/api/config/governor/security', {
+          method: 'PUT',
+          headers: _inceptionAuthHeaders(),
+          body: JSON.stringify({ ioscanFailMode: 'open' }),
+        });
+        if (!res.ok) throw new Error(await saveErrorMessage(res));
+        showToast('ioscan fail mode set to open', 'success');
+      } catch (err) {
+        showToast('Level applied, but setting the ioscan fail mode to open failed: ' + err.message, 'error');
+      }
+    }
 
     // Packs reconcile scheduling as part of an explicit level apply. Show the
     // exact mutation instead of leaving an operator to discover it after restart.

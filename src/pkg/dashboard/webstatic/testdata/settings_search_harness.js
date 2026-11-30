@@ -79,6 +79,7 @@ class Element extends Node {
   hasAttribute(k) { return this.attrs.has(k); }
   removeAttribute(k) { this.attrs.delete(k); if (k === 'open') this.open = false; }
   appendChild(c) { if (c.parentNode) c.remove(); c.parentNode = this; this.childNodes.push(c); return c; }
+  insertBefore(c, ref) { if (c.parentNode) c.remove(); c.parentNode = this; const i = this.childNodes.indexOf(ref); if (i < 0) this.childNodes.push(c); else this.childNodes.splice(i, 0, c); return c; }
   remove() { if (this.parentNode) { const p = this.parentNode; p.childNodes = p.childNodes.filter(x => x !== this); this.parentNode = null; } }
   contains(n) { while (n) { if (n === this) return true; n = n.parentNode; } return false; }
   get textContent() { return this.childNodes.map(n => n.textContent).join(''); }
