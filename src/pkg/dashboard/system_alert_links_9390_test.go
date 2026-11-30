@@ -70,12 +70,12 @@ assert.match(hostile, /<a class="system-alert-link" href="https:\/\/example\.com
 // A message with no URL is left byte-identical to plain escaping.
 const plain = 'GitHub App permission missing: contents:write';
 assert.equal(escapeHtmlAndLinkify(plain), escapeHtml(plain));
-// Only the classifier alert gets an internal deep link to the exact setting.
+// Classifier alerts must not suggest enabling trajectory review as a side effect.
 const banner = { style: {}, innerHTML: '', querySelectorAll: () => [] };
 globalThis.document = { getElementById: () => banner };
 globalThis.esc = escapeHtml;
 renderSystemAlerts([{ id: 'ioscan-classifier-blocked', severity: 'error', message: '<unsafe>' }]);
-assert.ok(banner.innerHTML.includes('href="#settings/governor.trajectory.endpoint"'));
+assert.ok(!banner.innerHTML.includes('#settings/governor.trajectory.endpoint'));
 assert.ok(banner.innerHTML.includes('&lt;unsafe&gt;'));
 renderSystemAlerts([{ id: 'other', severity: 'error', message: 'other' }]);
 assert.ok(!banner.innerHTML.includes('#settings/'));
