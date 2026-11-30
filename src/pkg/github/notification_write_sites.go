@@ -21,18 +21,19 @@ type NotificationWriteSite struct {
 // same table is documented in src/docs/notifications.md.
 var notificationWriteSites = map[string]NotificationWriteSite{
 	// Passthrough wrappers.
-	"github.(*Client).CreateIssueCommentBudgeted":  {Class: NotificationClassStatus, Passthrough: true},
-	"github.(*Client).PostNoteOrFold":              {Class: NotificationClassStatus, Passthrough: true},
-	"github.(*Client).RequestReviewers":            {Class: NotificationClassRequiredReview, Passthrough: true},
-	"main.(*repoForgeRouter).CreateIssueComment":   {Class: NotificationClassAttention, Passthrough: true},
-	"main.liveTriageCommenter.CreateIssueComment":  {Class: NotificationClassAttention, Passthrough: true},
-	"github.(*Client).UpsertIssueMarkerComment":    {Class: NotificationClassStatus, Passthrough: true},
-	"github.(*Client).editIssueMarkerComment":      {Class: NotificationClassStatus, Passthrough: true},
-	"github.(*clientStatusForge).CreateComment":    {Class: NotificationClassStatus, Passthrough: true},
-	"github.(*Client).PostIssueNote":               {Class: NotificationClassStatus, Passthrough: true},
-	"github.(*Client).PostInformationalIssueNote":  {Class: NotificationClassStatus, Passthrough: true},
-	"github.(*Client).foldReviewFollowUps":         {Class: NotificationClassStatus},
-	"automerge.(*engineStatusForge).CreateComment": {Class: NotificationClassStatus, Passthrough: true},
+	"github.(*Client).CreateIssueCommentBudgeted":          {Class: NotificationClassStatus, Passthrough: true},
+	"github.(*Client).PostNoteOrFold":                      {Class: NotificationClassStatus, Passthrough: true},
+	"github.(*Client).RequestReviewers":                    {Class: NotificationClassRequiredReview, Passthrough: true},
+	"main.(*repoForgeRouter).CreateIssueComment":           {Class: NotificationClassAttention, Passthrough: true},
+	"main.(*reviewForgeRouter).CreateIssueCommentBudgeted": {Class: NotificationClassStatus, Passthrough: true},
+	"main.liveTriageCommenter.CreateIssueComment":          {Class: NotificationClassAttention, Passthrough: true},
+	"github.(*Client).UpsertIssueMarkerComment":            {Class: NotificationClassStatus, Passthrough: true},
+	"github.(*Client).editIssueMarkerComment":              {Class: NotificationClassStatus, Passthrough: true},
+	"github.(*clientStatusForge).CreateComment":            {Class: NotificationClassStatus, Passthrough: true},
+	"github.(*Client).PostIssueNote":                       {Class: NotificationClassStatus, Passthrough: true},
+	"github.(*Client).PostInformationalIssueNote":          {Class: NotificationClassStatus, Passthrough: true},
+	"github.(*Client).foldReviewFollowUps":                 {Class: NotificationClassStatus},
+	"automerge.(*engineStatusForge).CreateComment":         {Class: NotificationClassStatus, Passthrough: true},
 
 	// status: bookkeeping readable on demand.
 	"main.reviewFeedbackSweep.acknowledgeRules":               {Class: NotificationClassStatus},
