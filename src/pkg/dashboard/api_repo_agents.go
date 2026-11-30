@@ -107,7 +107,7 @@ func (s *Server) handleDiscoveredAgentApprove(w http.ResponseWriter, r *http.Req
 	}
 
 	agentCfg := discoveredAgentConfig(def, entry, body.Backend, body.Model, body.Mode)
-	if status, err := s.registerDefinedAgent(name, agentCfg, def.Spec.PromptTemplate); err != nil {
+	if status, err := s.registerDefinedAgent(name, agentCfg, def.Spec.PromptTemplate, def.Spec.Cadences); err != nil {
 		jsonError(w, err.Error(), status)
 		return
 	}

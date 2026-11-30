@@ -426,6 +426,10 @@ func (s *Server) handleAgentImport(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if body.Preview {
+		if err := validateDefinitionCadences(&s.deps.Config.Governor, def.Spec.Cadences); err != nil {
+			jsonError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 		jsonResponse(w, map[string]any{
 			"ok":     true,
 			"parsed": def,
@@ -471,7 +475,7 @@ func (s *Server) handleAgentImport(w http.ResponseWriter, r *http.Request) {
 		agentCfg.DefinitionSource = defSrc
 	}
 
-	if status, err := s.registerDefinedAgent(name, agentCfg, def.Spec.PromptTemplate); err != nil {
+	if status, err := s.registerDefinedAgent(name, agentCfg, def.Spec.PromptTemplate, def.Spec.Cadences); err != nil {
 		jsonError(w, err.Error(), status)
 		return
 	}
@@ -506,11 +510,23 @@ func (s *Server) checkNewAgentName(name string) (int, error) {
 // prompt template, when the definition carries one), adds it to the live
 // config and starts it. Shared by the import handler and the approval of a
 // repo-discovered agent so both create agents identically.
-func (s *Server) registerDefinedAgent(name string, agentCfg config.AgentConfig, promptTemplate string) (int, error) {
-	agentsDir := s.deps.Config.Data.AgentsDir
-	if err := config.SaveAgentFile(agentsDir, name, agentCfg); err != nil {
-		s.logger.Error("failed to save imported agent file", "agent", name, "error", err)
-		return http.StatusInternalServerError, fmt.Errorf("failed to save agent: %w", err)
+//
+// cadences are the definition's per-mode schedules (hivecommons/hive#20599).
+// When there are any, the agent and its cadences are saved to the config
+// before its overlay file is written; see saveDefinedAgentWithCadences.
+func (s *Server) registerDefinedAgent(name string, agentCfg config.AgentConfig, promptTemplate string, cadences map[string]config.Cadence) (int, error) {
+	if err := validateDefinitionCadences(&s.deps.Config.Governor, cadences); err != nil {
+		return http.StatusBadRequest, err
+	}
+	if len(cadences) > 0 && s.deps.Config.SourcePath == "" {
+		return http.StatusConflict, fmt.Errorf("cadences not saved: %w", errNoConfigSource)
+	}
+	// Serialises this with the agent config section writers, which also
+	// change governor cadences and save the config.
+	s.agentConfigMu.Lock()
+	defer s.agentConfigMu.Unlock()
+	if _, exists := s.deps.Config.Agents[name]; exists {
+		return http.StatusConflict, fmt.Errorf("agent already exists: %s", name)
 	}
 
 	// Save prompt template if provided
@@ -526,11 +542,24 @@ func (s *Server) registerDefinedAgent(name string, agentCfg config.AgentConfig, 
 				s.logger.Error("failed to save imported prompt template", "agent", name, "error", err)
 			}
 		}
+	}
 
-		// Re-save agent with updated KickTemplate
-		if err := config.SaveAgentFile(agentsDir, name, agentCfg); err != nil {
-			s.logger.Error("failed to re-save agent with template", "agent", name, "error", err)
+	var undoCadences func()
+	if len(cadences) > 0 {
+		undo, status, err := s.saveDefinedAgentWithCadences(name, agentCfg, cadences)
+		if err != nil {
+			return status, err
 		}
+		undoCadences = undo
+	}
+
+	agentsDir := s.deps.Config.Data.AgentsDir
+	if err := config.SaveAgentFile(agentsDir, name, agentCfg); err != nil {
+		s.logger.Error("failed to save imported agent file", "agent", name, "error", err)
+		if undoCadences != nil {
+			undoCadences()
+		}
+		return http.StatusInternalServerError, fmt.Errorf("failed to save agent: %w", err)
 	}
 
 	// Importing an agent under a previously-deleted name is an explicit

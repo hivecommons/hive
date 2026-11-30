@@ -1,0 +1,1 @@
+- An imported agent definition, or an approved repo-discovered one, now keeps its `spec.cadences`. They are validated, saved with the agent and marked operator-owned, so they survive restarts and pack applies. Invalid cadences are refused at preview and import.
