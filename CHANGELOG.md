@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-30 (v5.395.0)
+
+### Added
+
+- New opt-in `github.identities.reviewer` setting names a second, least-privilege GitHub App that will post reviews separately from the author App (phase 1 of #20153, #20559). It is off by default and nothing reads it yet, so behaviour is unchanged; the loader refuses a reviewer that reuses `github.app_id`, lacks `installation_id`, sits on a PAT-only or non-GitHub-forge hive, or sets `allow_approve` (a reviewer APPROVE is always posted as COMMENT). Setup is in `src/docs/github-app-setup.md`.
+
+### Fixed
+
+- The ACMM level-change dialog's "Set it now" button opens Settings on the exact field each preflight item needs, the same link the post-apply checklist uses; it did nothing for field links before.
+
 ## 2026-11-30 (v5.394.0)
 
 ### Added
