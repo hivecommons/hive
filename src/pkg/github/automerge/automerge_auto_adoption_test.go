@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
+	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -478,10 +480,14 @@ func TestAutoAdoptionAuthorReplyOnlyForReviewAsks(t *testing.T) {
 
 // A person's change request standing on the held head is kept with the
 // hold: the park's reason says so and the entry comment does not offer
-// merging as is.
+// merging as is. With the decision store wired, that standing request is
+// still no answer, so the head stays parked; a new change request on the
+// head from another maintainer (a GitHub changes-requested review) is a
+// direction: the park lifts and, the author still offline, the hive adopts.
 func TestAutoAdoptionAuthorReplyOverPersonChangeRequest(t *testing.T) {
 	h, done := newAdoptHarness(t, ContributorNudgeOutcome{Mode: "queued"}, adoptPolicy())
 	defer done()
+	h.e.humanChangeRequests = review.NewHumanChangeRequests("")
 	nudged := authorReplyPR(t, h)
 	h.setPRComments(prComment(1, "mallory", "User", nudged.Add(5*time.Minute)))
 	h.e.noteStageHumanChangeRequest("acme", "widget", 7, "aaa", "maint1")
@@ -493,6 +499,151 @@ func TestAutoAdoptionAuthorReplyOverPersonChangeRequest(t *testing.T) {
 	}
 	if entries := decisionEntries(h.api); len(entries) != 1 || !strings.Contains(entries[0], "not on offer while `maint1`'s change request stands") {
 		t.Fatalf("085 entry comment: %v", h.api.comments)
+	}
+
+	h.passAt(nudged, 18*time.Minute, "aaa", authorReplyAt085, contributorLaneReasonChangesRequested, askedVerdict)
+	if rec, _ = h.e.stageStoreOrShared().Get(stageKey("acme", "widget", 7)); h.adopted() || rec.Stage != stagelabels.NeedsDecision {
+		t.Fatalf("the change request that stood at the hold released it: adopted=%v stage=%v", h.adopted(), rec.Stage)
+	}
+
+	h.e.noteStageHumanChangeRequest("acme", "widget", 7, "aaa", "maint2")
+	for _, at := range []time.Duration{19 * time.Minute, 20 * time.Minute} {
+		labels := authorReplyAt085
+		if at > 19*time.Minute {
+			labels = authorReplyAt072
+		}
+		h.passAt(nudged, at, "aaa", labels, contributorLaneReasonChangesRequested, askedVerdict)
+		if h.adopted() {
+			break
+		}
+	}
+	if c := adoptionComments(h.api); len(c) != 1 || !strings.Contains(c[0], "reason="+AdoptReasonOffline) {
+		t.Fatalf("a new change request did not lift the hold: pulls=%d comments=%v", len(h.adopt.pulls), h.api.comments)
+	}
+}
+
+// When the review verdict on the head is not known (the first pass after a
+// restart, a drained detail), a 072 whose own reason is the review's
+// changes request still counts as the review's asks: the replies are read
+// and the author's reply parks it.
+func TestAutoAdoptionAuthorReplyVerdictUnknownChangesRequested(t *testing.T) {
+	h, done := newAdoptHarness(t, ContributorNudgeOutcome{Mode: "queued"}, adoptPolicy())
+	defer done()
+	h.sink.presence = &ContributorPresence{Registered: true, Online: false}
+	nudged := h.clock.at
+	h.observe(adoptPR(7, "aaa"), contributorLaneReasonChangesRequested)
+	h.setPRComments(prComment(1, "mallory", "User", nudged.Add(5*time.Minute)))
+	h.api.reset()
+	h.clock.at = nudged.Add(16 * time.Minute)
+	h.observe(adoptPR(7, "aaa", authorReplyAt072...), contributorLaneReasonChangesRequested)
+	if h.adopted() {
+		t.Fatalf("adopted with no verdict known although the 072 is the review's: %v", h.api.comments)
+	}
+	if rec, _ := h.e.stageStoreOrShared().Get(stageKey("acme", "widget", 7)); !rec.AuthorReplied("aaa") {
+		t.Fatalf("reply not recorded: %+v", rec)
+	}
+}
+
+// When the verdict is not known and the 072's reason does not say it is the
+// review's (here a red check), an author reply defers the adoption, logged
+// once per head and with nothing recorded, until a pass knows the verdict:
+// then a verdict that does not ask for changes adopts as before.
+func TestAutoAdoptionAuthorReplyVerdictUnknownDefers(t *testing.T) {
+	const red, line = "required-check-failing:unit", "the review verdict on the head is not known yet"
+	h, done := newAdoptHarness(t, ContributorNudgeOutcome{Mode: "queued"}, adoptPolicy())
+	defer done()
+	var logs bytes.Buffer
+	h.e.logger = slog.New(slog.NewTextHandler(&logs, nil))
+	h.sink.presence = &ContributorPresence{Registered: true, Online: false}
+	nudged := h.clock.at
+	h.observe(adoptPR(7, "aaa"), red)
+	h.setPRComments(prComment(1, "mallory", "User", nudged.Add(5*time.Minute)))
+	for _, at := range []time.Duration{16 * time.Minute, 17 * time.Minute} {
+		h.api.reset()
+		h.clock.at = nudged.Add(at)
+		h.observe(adoptPR(7, "aaa", authorReplyAt072...), red)
+		if h.adopted() {
+			t.Fatalf("adopted at +%v with an author reply and no verdict known: %v", at, h.api.comments)
+		}
+	}
+	if n := strings.Count(logs.String(), line); n != 1 {
+		t.Fatalf("deferral logged %d times, want once per head:\n%s", n, logs.String())
+	}
+	if rec, _ := h.e.stageStoreOrShared().Get(stageKey("acme", "widget", 7)); rec.AuthorReplied("aaa") {
+		t.Fatalf("a deferral recorded a reply: %+v", rec)
+	}
+	h.passAt(nudged, 18*time.Minute, "aaa", authorReplyAt072, red, authorReplyApprovedVerdict)
+	if c := adoptionComments(h.api); len(c) != 1 || !strings.Contains(c[0], "reason="+AdoptReasonOffline) {
+		t.Fatalf("not adopted once the verdict was known: pulls=%d comments=%v", len(h.adopt.pulls), h.api.comments)
+	}
+}
+
+// A "no reply" read is kept per head with its time: a due adoption that
+// keeps deferring further down (here the diff fence cannot read the files)
+// does not re-read every list in full each sweep. The comments and the
+// review-thread comments are read again only since the last read, the
+// reviews only after authorReplyReviewsReread, and a reply posted later is
+// still found and parks the head.
+func TestAutoAdoptionAuthorReplyNoReplyReadsOnlyWhatIsNew(t *testing.T) {
+	h, done := newAdoptHarness(t, ContributorNudgeOutcome{Mode: "queued"}, adoptPolicy())
+	defer done()
+	nudged := authorReplyPR(t, h)
+	h.adopt.mu.Lock()
+	h.adopt.failPRFiles = true
+	h.adopt.mu.Unlock()
+	reads := func() (comments, threads []string, reviews int) {
+		h.adopt.mu.Lock()
+		defer h.adopt.mu.Unlock()
+		return append([]string(nil), h.adopt.commentSincesOf[7]...), append([]string(nil), h.adopt.prReviewCommentSincesOf[7]...), h.adopt.prReviewReadsOf[7]
+	}
+	full := func(sinces []string) int {
+		n := 0
+		for _, s := range sinces {
+			if s == "" {
+				n++
+			}
+		}
+		return n
+	}
+
+	h.passAt(nudged, 16*time.Minute, "aaa", authorReplyAt072, contributorLaneReasonChangesRequested, askedVerdict)
+	if h.adopted() {
+		t.Fatalf("adopted with the files unreadable: %v", h.api.comments)
+	}
+	comments0, threads0, reviews0 := reads()
+	if reviews0 != 1 || len(threads0) != 1 || threads0[0] != "" || full(comments0) == 0 {
+		t.Fatalf("first read not full: comments=%q threads=%q reviews=%d", comments0, threads0, reviews0)
+	}
+	if rec, _ := h.e.stageStoreOrShared().Get(stageKey("acme", "widget", 7)); rec.AuthorReplyCheckedHead != "aaa" || !rec.AuthorReplyCheckedAt.Equal(h.clock.at) || !rec.AuthorReplyReviewsAt.Equal(h.clock.at) {
+		t.Fatalf("no-reply read not recorded: %+v", rec)
+	}
+
+	for _, at := range []time.Duration{17 * time.Minute, 20 * time.Minute} {
+		h.passAt(nudged, at, "aaa", authorReplyAt072, contributorLaneReasonChangesRequested, askedVerdict)
+		if h.adopted() {
+			t.Fatalf("adopted at +%v with the files unreadable: %v", at, h.api.comments)
+		}
+	}
+	comments1, threads1, reviews1 := reads()
+	if reviews1 != 1 {
+		t.Fatalf("reviews re-read inside %v: %d reads", authorReplyReviewsReread, reviews1)
+	}
+	if full(comments1) != full(comments0) || len(comments1)-len(comments0) != 2 {
+		t.Fatalf("comments re-read in full: before=%q after=%q", comments0, comments1)
+	}
+	if len(threads1) != 3 || threads1[1] == "" || threads1[2] == "" {
+		t.Fatalf("review-thread comments re-read in full: %q", threads1)
+	}
+
+	h.passAt(nudged, 27*time.Minute, "aaa", authorReplyAt072, contributorLaneReasonChangesRequested, askedVerdict)
+	if _, _, reviews2 := reads(); reviews2 != 2 {
+		t.Fatalf("reviews not re-read after %v: %d reads", authorReplyReviewsReread, reviews2)
+	}
+
+	h.setPRComments(prComment(1, "mallory", "User", nudged.Add(28*time.Minute)))
+	h.passAt(nudged, 29*time.Minute, "aaa", authorReplyAt072, contributorLaneReasonChangesRequested, askedVerdict)
+	if rec, _ := h.e.stageStoreOrShared().Get(stageKey("acme", "widget", 7)); h.adopted() || !rec.AuthorReplied("aaa") {
+		t.Fatalf("a reply posted after a no-reply read did not hold the head: adopted=%v %+v", h.adopted(), rec)
 	}
 }
 
@@ -574,13 +725,12 @@ func TestAutoAdoptionAuthorReplyForcedAndRequestedStillAdopt(t *testing.T) {
 
 // A maintainer's answer on the parked head lifts the park. A direction
 // lets the automatic adoption go ahead (on the next pass, with the author
-// still offline: the clock is not restarted). An approval does only once
-// the review stops asking for changes: a recorded approval folds into the
-// verdict as an answered decision and leaves its changes_requested as it
-// was, so while that stands the adoption of a head the lane still reads
-// at 072 (here a red check) stays held, recorded as approved-as-is for the
-// tracker row. When the swarm's verdict on the head no longer blocks, the
-// red-CI 072 adopts as before.
+// still offline: the clock is not restarted). A recorded approval answers
+// the review for this head on every pass, whichever lane noted the raw
+// changes_requested verdict (foldAuthorReplyApproval), so a red-CI 072 left
+// after it adopts as before; while the 072 is still the review's own (a
+// lane reason from before the approval) the adoption waits, and nothing is
+// recorded as a hold.
 func TestAutoAdoptionAuthorReplyApprovalHoldsDirectionAdopts(t *testing.T) {
 	const red = "required-check-failing:unit"
 	for _, tc := range []struct {
@@ -590,8 +740,8 @@ func TestAutoAdoptionAuthorReplyApprovalHoldsDirectionAdopts(t *testing.T) {
 		after   ContributorLaneVerdict
 		adopted bool
 	}{
-		{"approval, review still asks", review.HumanChangeRequestKindApprove, red, askedVerdict, false},
-		{"approval, review no longer asks", review.HumanChangeRequestKindApprove, red, authorReplyApprovedVerdict, true},
+		{"approval, raw verdict, red check", review.HumanChangeRequestKindApprove, red, askedVerdict, true},
+		{"approval, the review's own 072", review.HumanChangeRequestKindApprove, contributorLaneReasonChangesRequested, askedVerdict, false},
 		{"direction", "", contributorLaneReasonChangesRequested, askedVerdict, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -626,10 +776,106 @@ func TestAutoAdoptionAuthorReplyApprovalHoldsDirectionAdopts(t *testing.T) {
 				}
 				return
 			}
-			// The park lifted (the lane's 072 for the red check stands) and
-			// the adoption due on it stays held, with the reason recorded.
-			if rec.Stage != stagelabels.ReturnedToContributor || !rec.AuthorReplied("aaa") || rec.AdoptionBlocked("aaa") != stagelabels.AdoptBlockedApprovedAsIs {
+			// The park lifted; the lane's 072 is still the review's own, so
+			// the adoption waits, and no hold is recorded on the record.
+			if rec.Stage != stagelabels.ReturnedToContributor || !rec.AuthorReplied("aaa") || rec.AdoptionBlocked("aaa") != "" {
 				t.Fatalf("after the approval: stage=%v replied=%v blocked_by=%q", rec.Stage, rec.AuthorReplied("aaa"), rec.AdoptionBlocked("aaa"))
+			}
+		})
+	}
+}
+
+// The contributor lane takes a maintainer's approval of a head the author's
+// reply parked as the answer to the swarm's changes request for that head
+// only: a decision approve recorded after the hold, or a trusted merger's
+// GitHub approval after it. The head is then read as
+// approved (the noted verdict) and goes on to the merge gates instead of
+// back to the author. Without the park on the head, with the approval from
+// before the hold, over a person's change request that stood at the hold,
+// for a reject, or for an approval by the PR's own author, the general rule
+// stands: changes requested.
+func TestContributorLaneAuthorReplyApprovalAnswersChanges(t *testing.T) {
+	held := time.Date(2026, 10, 9, 17, 0, 0, 0, time.UTC)
+	approve := func(at time.Time) func(*contributorLaneFixture, *review.HumanChangeRequests, *stagelabels.Store, string) {
+		return func(_ *contributorLaneFixture, d *review.HumanChangeRequests, _ *stagelabels.Store, _ string) {
+			_ = d.Record(review.HumanChangeRequest{Repo: "acme/widget", Number: 7, HeadSHA: "sha7", Source: review.HumanChangeRequestSourceDecision, SourceID: 1, Actor: "maint1", Body: "approve", Kind: review.HumanChangeRequestKindApprove, RecordedAt: at})
+		}
+	}
+	githubApproval := func(fx *contributorLaneFixture, _ *review.HumanChangeRequests, _ *stagelabels.Store, _ string) {
+		fx.reviews = []map[string]any{humanReview(1, "maint1", "APPROVED", "sha7", "fine as is")} // submitted 17:29
+	}
+	byAuthor := func(_ *contributorLaneFixture, d *review.HumanChangeRequests, _ *stagelabels.Store, _ string) {
+		_ = d.Record(review.HumanChangeRequest{Repo: "acme/widget", Number: 7, HeadSHA: "sha7", Source: review.HumanChangeRequestSourceDecision, SourceID: 1, Actor: contributorLaneTestAuthor, Body: "approve", Kind: review.HumanChangeRequestKindApprove, RecordedAt: held.Add(10 * time.Minute)})
+	}
+	// The hold records maint1's GitHub approval, which maint1 then
+	// dismissed: the lane confirms it on its own read before treating the
+	// head as approved, and clears it.
+	dismissed := func(fx *contributorLaneFixture, _ *review.HumanChangeRequests, s *stagelabels.Store, key string) {
+		s.MarkAuthorRepliedApproved(key, "sha7", "maint1", held.Add(29*time.Minute))
+		fx.reviews = []map[string]any{humanReview(1, "maint1", "DISMISSED", "sha7", "fine as is")}
+	}
+	rejected := ContributorLaneVerdict{Configured: true, Verdict: "reject", HumanSummaries: []string{"wrong approach"}}
+	for _, tc := range []struct {
+		name      string
+		park      bool
+		heldAt    time.Time
+		changesBy string
+		setup     func(*contributorLaneFixture, *review.HumanChangeRequests, *stagelabels.Store, string)
+		answered  bool
+		verdict   *ContributorLaneVerdict
+	}{
+		{"decision approve after the hold", true, held, "", approve(held.Add(10 * time.Minute)), true, nil},
+		{"GitHub approval after the hold", true, held, "", githubApproval, true, nil},
+		{"GitHub approval before the hold", true, held.Add(time.Hour), "", githubApproval, false, nil},
+		{"decision approve before the hold", true, held, "", approve(held.Add(-10 * time.Minute)), false, nil},
+		{"no park on the head", false, held, "", approve(held.Add(10 * time.Minute)), false, nil},
+		{"over a person's change request at the hold", true, held, "maint2", approve(held.Add(10 * time.Minute)), false, nil},
+		{"a reject is not answered by an approval", true, held, "", approve(held.Add(10 * time.Minute)), false, &rejected},
+		{"the PR's author approving it", true, held, "", byAuthor, false, nil},
+		{"recorded GitHub approval since dismissed", true, held, "", dismissed, false, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := validContributorFixture()
+			clock := &contributorLaneClock{at: held.Add(2 * time.Hour)}
+			store := stagelabels.NewStore(filepath.Join(t.TempDir(), "stage.json"), clock.now)
+			key := stageKey("acme", "widget", 7)
+			store.Observe(key, stagelabels.ReturnedToContributor, contributorLaneReasonChangesRequested)
+			if tc.park {
+				store.MarkAuthorReplied(key, "sha7", tc.changesBy, tc.heldAt)
+			}
+			decisions := review.NewHumanChangeRequests("")
+			tc.setup(&fx, decisions, store, key)
+			api := newContributorLaneAPI(t, &fx)
+			defer api.Close()
+			policy := defaultContributorLanePolicy()
+			verdict := askedVerdict
+			if tc.verdict != nil {
+				verdict = *tc.verdict
+			}
+			engine := newContributorLaneEngine(api.URL, policy, clock, Options{
+				ContributorLaneVerdict: func(string, int, string) ContributorLaneVerdict { return verdict },
+				StageStore:             store,
+			})
+			engine.SetMergerAuthorizer(func(login string) bool { return login == "maint1" })
+			engine.humanChangeRequests = decisions
+			engine.stageTracker = NewStageTracker()
+			engine.stageLabelPolicy = func() StageLabelPolicy { return StageLabelPolicy{Enabled: true} }
+			_, reason, err := engine.trySweepContributorLanePR(context.Background(), "widget", "acme", "widget", 7, policy)
+			if err != nil {
+				t.Fatalf("err=%v reason=%s", err, reason)
+			}
+			detail := engine.stageTracker.details[key]
+			if tc.answered {
+				if reason == contributorLaneReasonChangesRequested || !detail.VerdictKnown || !detail.Verdict.Approved || verdictBlocks(detail) {
+					t.Fatalf("approval did not answer the changes request: reason=%s verdict=%+v", reason, detail.Verdict)
+				}
+				return
+			}
+			if reason != contributorLaneReasonChangesRequested || detail.Verdict.Approved {
+				t.Fatalf("general rule broken: reason=%s verdict=%+v", reason, detail.Verdict)
+			}
+			if rec, _ := store.Get(key); rec.AuthorRepliedApprovedBy != "" {
+				t.Fatalf("a GitHub approval that does not stand is still recorded: %+v", rec)
 			}
 		})
 	}
@@ -686,31 +932,38 @@ func TestAuthorReplyAfterSkipsTheAppLogin(t *testing.T) {
 		h.e.transport.(*hgithub.Client).SetAppBotLogin(tc.app)
 		h.setPRComments(prComment(1, "acme-hive-app", "User", since.Add(5*time.Minute)))
 		obs := stageObservation{Owner: "acme", Repo: "widget", Number: 7, Author: tc.author, HeadSHA: "aaa"}
-		_, _, replied, err := h.e.authorReplyAfter(context.Background(), obs, since)
+		_, _, replied, err := h.e.authorReplyAfter(context.Background(), obs, since, time.Time{}, true)
 		if err != nil || replied != tc.want {
 			t.Fatalf("app=%q author=%q: replied=%v err=%v, want %v", tc.app, tc.author, replied, err, tc.want)
 		}
 	}
 }
 
-// A person's answer on the held head: whether there is one since the hold,
-// and whether the newest is a direction (anything but an approval). An
-// approval admits the head or is a decision approve; a decision from
-// before the hold, or on another head, is no answer.
+// A person's answer on the held head (authorReplyAnswerFor): whether there
+// is one since the hold, whether it is a direction, and who approved it. A
+// decision recorded after the hold answers (the newest of it and a GitHub
+// approval recorded on the hold wins); a decision from before the hold, on
+// another head, or by the PR's own author does not, and neither does an
+// admission alone. A trusted person's change request on the head is a
+// direction unless it already stood when the hive held the head.
 func TestAuthorReplyAnswer(t *testing.T) {
 	held := time.Date(2026, 11, 29, 22, 30, 0, 0, time.UTC)
 	decisions := review.NewHumanChangeRequests("")
 	direction := func(number int, head string, at time.Time) review.HumanChangeRequest {
 		return review.HumanChangeRequest{Repo: "acme/widget", Number: number, HeadSHA: head, Source: review.HumanChangeRequestSourceDecision, SourceID: int64(number), Actor: "maint1", Body: "rename the flag", RecordedAt: at}
 	}
-	approval := direction(8, "bbb", held.Add(time.Hour))
-	approval.Kind = review.HumanChangeRequestKindApprove
+	approval := func(number int, head, by string, at time.Time) review.HumanChangeRequest {
+		r := direction(number, head, at)
+		r.Actor, r.Kind = by, review.HumanChangeRequestKindApprove
+		return r
+	}
 	for _, req := range []review.HumanChangeRequest{
 		direction(7, "aaa", held.Add(time.Hour)),
-		approval,
+		approval(8, "bbb", "maint1", held.Add(time.Hour)),
 		direction(9, "ccc", held.Add(-time.Hour)),
-		direction(11, "fff", held.Add(20*time.Minute)),
-		direction(12, "ggg", held.Add(10*time.Minute)),
+		approval(10, "ddd", "contrib1", held.Add(time.Hour)),
+		direction(11, "eee", held.Add(10*time.Minute)),
+		direction(12, "fff", held.Add(30*time.Minute)),
 	} {
 		if err := decisions.Record(req); err != nil {
 			t.Fatal(err)
@@ -718,40 +971,340 @@ func TestAuthorReplyAnswer(t *testing.T) {
 	}
 	c := &Engine{humanChangeRequests: decisions}
 	obs := func(number int, head string) stageObservation {
-		return stageObservation{Owner: "acme", Repo: "widget", Number: number, HeadSHA: head}
+		return stageObservation{Owner: "acme", Repo: "widget", Number: number, HeadSHA: head, Author: "contrib1"}
 	}
 	rec := func(head string) stagelabels.Record {
 		return stagelabels.Record{AuthorRepliedHead: head, AuthorRepliedAt: held}
 	}
-	admitted := func(head string, at time.Time) stagelabels.Record {
+	githubApproved := func(head, by string, at time.Time) stagelabels.Record {
 		r := rec(head)
-		r.AdmittedHead, r.AdmittedAt = head, at
+		r.AuthorRepliedApprovedBy, r.AuthorRepliedApprovedAt = by, at
 		return r
 	}
+	admitted := rec("ggg")
+	admitted.AdmittedHead, admitted.AdmittedAt, admitted.AdmittedBy = "ggg", held.Add(time.Minute), stagelabels.OperatorApprovalAdmission("maint1")
+	standing := func(head, by string) stagelabels.Record {
+		r := rec(head)
+		r.AuthorRepliedChangesBy = by
+		return r
+	}
+	changesBy := func(number int, head, by string) stageObservation {
+		o := obs(number, head)
+		o.Detail.HumanChangeRequester, o.Detail.HumanChangeRequestHead = by, head
+		return o
+	}
 	for _, tc := range []struct {
-		name                string
-		obs                 stageObservation
-		rec                 stagelabels.Record
-		answered, direction bool
+		name string
+		obs  stageObservation
+		rec  stagelabels.Record
+		want authorReplyAnswer
 	}{
-		{"direction after the hold", obs(7, "aaa"), rec("aaa"), true, true},
-		{"decision approve after the hold", obs(8, "bbb"), rec("bbb"), true, false},
-		{"decision before the hold", obs(9, "ccc"), rec("ccc"), false, false},
-		{"decision on another head", obs(7, "zzz"), rec("zzz"), false, false},
-		{"approval admitted the head", obs(10, "ddd"), admitted("ddd", held.Add(time.Minute)), true, false},
-		{"direction after the admission", obs(11, "fff"), admitted("fff", held.Add(10*time.Minute)), true, true},
-		{"admission after the direction", obs(12, "ggg"), admitted("ggg", held.Add(20*time.Minute)), true, false},
-		{"nothing", obs(13, "hhh"), rec("hhh"), false, false},
+		{"direction after the hold", obs(7, "aaa"), rec("aaa"), authorReplyAnswer{answered: true, direction: true}},
+		{"decision approve after the hold", obs(8, "bbb"), rec("bbb"), authorReplyAnswer{answered: true, approver: "maint1"}},
+		{"decision before the hold", obs(9, "ccc"), rec("ccc"), authorReplyAnswer{}},
+		{"decision on another head", obs(7, "zzz"), rec("zzz"), authorReplyAnswer{}},
+		{"approval by the PR's author", obs(10, "ddd"), rec("ddd"), authorReplyAnswer{}},
+		{"GitHub approval recorded on the hold", obs(13, "hhh"), githubApproved("hhh", "maint1", held.Add(time.Minute)), authorReplyAnswer{answered: true, approver: "maint1", fromReview: true}},
+		{"GitHub approval by the PR's author", obs(13, "hhh"), githubApproved("hhh", "contrib1", held.Add(time.Minute)), authorReplyAnswer{}},
+		{"direction after the GitHub approval", obs(12, "fff"), githubApproved("fff", "maint1", held.Add(20*time.Minute)), authorReplyAnswer{answered: true, direction: true}},
+		{"GitHub approval after the direction", obs(11, "eee"), githubApproved("eee", "maint1", held.Add(20*time.Minute)), authorReplyAnswer{answered: true, approver: "maint1", fromReview: true}},
+		{"an admission alone", obs(14, "ggg"), admitted, authorReplyAnswer{}},
+		{"nothing", obs(15, "iii"), rec("iii"), authorReplyAnswer{}},
+		{"new change request, none at the hold", changesBy(16, "jjj", "maint1"), rec("jjj"), authorReplyAnswer{answered: true, direction: true}},
+		{"change request that stood at the hold", changesBy(17, "kkk", "maint1"), standing("kkk", "maint1"), authorReplyAnswer{}},
+		{"another person's new change request", changesBy(18, "lll", "maint2"), standing("lll", "maint1"), authorReplyAnswer{answered: true, direction: true}},
 	} {
-		answered, direction := c.authorReplyAnswer(tc.obs, tc.rec)
-		if answered != tc.answered || direction != tc.direction {
-			t.Errorf("%s: answered=%v direction=%v, want %v %v", tc.name, answered, direction, tc.answered, tc.direction)
+		got := c.authorReplyAnswerFor(context.Background(), tc.obs.Owner, tc.obs.Repo, tc.obs.Number, "", tc.obs.HeadSHA, tc.obs.Author, tc.obs.Detail, tc.rec)
+		if got != tc.want {
+			t.Errorf("%s: answer=%+v, want %+v", tc.name, got, tc.want)
 		}
-		if got := c.authorReplyAnswered(tc.obs, tc.rec); got != tc.answered {
-			t.Errorf("%s: authorReplyAnswered=%v", tc.name, got)
+		if a := c.authorReplyAnswered(context.Background(), tc.obs, tc.rec); a != tc.want.answered {
+			t.Errorf("%s: authorReplyAnswered=%v", tc.name, a)
 		}
 	}
-	if answered, _ := (&Engine{}).authorReplyAnswer(obs(7, "aaa"), rec("aaa")); answered {
-		t.Fatal("no decision store and no admission must read as unanswered")
+	if got := (&Engine{}).authorReplyAnswerFor(context.Background(), "acme", "widget", 7, "", "aaa", "contrib1", stageDetail{}, rec("aaa")); got.answered {
+		t.Fatal("no decision store and nothing recorded on the hold must read as unanswered")
+	}
+}
+
+// replyApprovalReview is a trusted merger's GitHub APPROVED review of head
+// submitted at at, as GET pulls/7/reviews serves it.
+func replyApprovalReview(login, head string, at time.Time) map[string]any {
+	return map[string]any{"id": int64(41), "state": "APPROVED", "body": "fine as is", "commit_id": head, "submitted_at": at.Format(time.RFC3339), "user": map[string]any{"login": login, "type": "User"}}
+}
+
+// A trusted merger's GitHub approval of a parked head, submitted after the
+// hold, answers it on the stage pass itself, whichever lane noted the raw
+// verdict: the pass reads the head's reviews, records the approval on the
+// hold, reads the verdict as approved, and the PR leaves 085 for the merge
+// gates (here the lane is soaking it).
+func TestAutoAdoptionAuthorReplyGitHubApprovalLeaves085(t *testing.T) {
+	h, done := newAdoptHarness(t, ContributorNudgeOutcome{Mode: "queued"}, adoptPolicy())
+	defer done()
+	h.e.SetMergerAuthorizer(func(login string) bool { return login == "maint1" })
+	h.e.humanChangeRequests = review.NewHumanChangeRequests("")
+	nudged := authorReplyPR(t, h)
+	h.setPRComments(prComment(1, "mallory", "User", nudged.Add(5*time.Minute)))
+	parkAuthorReply(t, h, nudged)
+
+	// The parking pass (+17m) already read the reviews this window; the
+	// next read comes in the next authorReplyReviewsReread window (+21m).
+	h.setPRReviews(replyApprovalReview("maint1", "aaa", nudged.Add(17*time.Minute+30*time.Second)))
+	h.passAt(nudged, 21*time.Minute, "aaa", authorReplyAt085, contributorLaneReasonSoaking, askedVerdict)
+	rec, _ := h.e.stageStoreOrShared().Get(stageKey("acme", "widget", 7))
+	if rec.Stage == stagelabels.NeedsDecision || rec.AuthorRepliedApprovedBy != "maint1" {
+		t.Fatalf("GitHub approval did not answer the park: stage=%v reason=%q approved_by=%q", rec.Stage, rec.Reason, rec.AuthorRepliedApprovedBy)
+	}
+	if !containsLabel(h.api.removed, "stage/085-needs-decision") || h.adopted() {
+		t.Fatalf("085 not lifted, or adopted: removed=%v comments=%v", h.api.removed, h.api.comments)
+	}
+}
+
+// A dashboard Approve (a recorded decision approve) answers the parked head
+// on a pass where no lane rewrote the verdict: another lane noted the raw
+// changes_requested, and the pass itself reads the approval, so the head
+// goes to the merge gates (the lane is soaking it: 095) instead of back to
+// 072 with the adoption silently held.
+func TestAutoAdoptionAuthorReplyRecordedApprovalIndependentOfLane(t *testing.T) {
+	h, done := newAdoptHarness(t, ContributorNudgeOutcome{Mode: "queued"}, adoptPolicy())
+	defer done()
+	decisions := review.NewHumanChangeRequests("")
+	h.e.humanChangeRequests = decisions
+	nudged := authorReplyPR(t, h)
+	h.setPRComments(prComment(1, "mallory", "User", nudged.Add(5*time.Minute)))
+	parkAuthorReply(t, h, nudged)
+	if err := decisions.Record(review.HumanChangeRequest{Repo: "acme/widget", Number: 7, HeadSHA: "aaa", Source: review.HumanChangeRequestSourceDecision, SourceID: 1, Actor: "maint1", Body: "approve", Kind: review.HumanChangeRequestKindApprove, RecordedAt: h.clock.at.Add(30 * time.Second)}); err != nil {
+		t.Fatal(err)
+	}
+	h.passAt(nudged, 18*time.Minute, "aaa", authorReplyAt085, contributorLaneReasonSoaking, askedVerdict)
+	if rec, _ := h.e.stageStoreOrShared().Get(stageKey("acme", "widget", 7)); rec.Stage != stagelabels.PreMergeSoak || h.adopted() {
+		t.Fatalf("approved head not at the merge gates: stage=%v reason=%q adopted=%v", rec.Stage, rec.Reason, h.adopted())
+	}
+}
+
+// A conflicting 072 carries no noted verdict (the contributor lane stops on
+// the conflict before it notes one): the hive reads the verdict from the
+// reviewer directly, and a changes_requested there with an author reply
+// parks the head instead of deferring it for good.
+func TestAutoAdoptionAuthorReplyConflictingReadsVerdict(t *testing.T) {
+	h, done := newAdoptHarness(t, ContributorNudgeOutcome{Mode: "queued"}, adoptPolicy())
+	defer done()
+	h.e.contributorLaneVerdict = func(string, int, string) ContributorLaneVerdict { return askedVerdict }
+	h.sink.presence = &ContributorPresence{Registered: true, Online: false}
+	nudged := h.clock.at
+	h.observe(adoptPR(7, "aaa"), "conflicting")
+	h.setPRComments(prComment(1, "mallory", "User", nudged.Add(5*time.Minute)))
+	h.api.reset()
+	h.clock.at = nudged.Add(16 * time.Minute)
+	h.observe(adoptPR(7, "aaa", authorReplyAt072...), "conflicting")
+	if rec, _ := h.e.stageStoreOrShared().Get(stageKey("acme", "widget", 7)); h.adopted() || !rec.AuthorReplied("aaa") {
+		t.Fatalf("conflicting 072 with a reply: adopted=%v replied=%v", h.adopted(), rec.AuthorReplied("aaa"))
+	}
+}
+
+// Only an exact changes_requested verdict is the review an author's reply
+// answers: a reject on the head, with an author reply, adopts as before.
+// And a 072 whose reason is the changes-requested one while the swarm's
+// verdict approves (an untrusted reviewer's change request) adopts as
+// before too: the reason stands in only when no verdict is known.
+func TestAutoAdoptionAuthorReplyOnlyExactChangesRequested(t *testing.T) {
+	rejected := ContributorLaneVerdict{Configured: true, Verdict: "reject", HumanSummaries: []string{"wrong approach"}}
+	for _, tc := range []struct {
+		name    string
+		verdict ContributorLaneVerdict
+	}{
+		{"reject", rejected},
+		{"swarm approved, untrusted change request", authorReplyApprovedVerdict},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, done := newAdoptHarness(t, ContributorNudgeOutcome{Mode: "queued"}, adoptPolicy())
+			defer done()
+			h.sink.presence = &ContributorPresence{Registered: true, Online: false}
+			nudged := h.clock.at
+			h.observeAsked(adoptPR(7, "aaa"), contributorLaneReasonChangesRequested, tc.verdict)
+			h.setPRComments(prComment(1, "mallory", "User", nudged.Add(5*time.Minute)))
+			h.passAt(nudged, 16*time.Minute, "aaa", authorReplyAt072, contributorLaneReasonChangesRequested, tc.verdict)
+			if c := adoptionComments(h.api); len(c) != 1 || !strings.Contains(c[0], "reason="+AdoptReasonOffline) {
+				t.Fatalf("not adopted as before: pulls=%d comments=%v", len(h.adopt.pulls), h.api.comments)
+			}
+			if rec, _ := h.e.stageStoreOrShared().Get(stageKey("acme", "widget", 7)); rec.AuthorReplied("aaa") {
+				t.Fatalf("reply recorded: %+v", rec)
+			}
+		})
+	}
+}
+
+// The hold, and the approval that answered it, follow the PR onto a head
+// that is nothing but the hive's own merge of the base branch (its
+// update-branch): the stage pass moves the hold to the new head and reads
+// the carried approval there. A merge by anyone else ends the hold.
+func TestAuthorReplyHoldCarriesOverHiveBaseRefresh(t *testing.T) {
+	const oldHead, newHead, baseTip = "aaaa", "72246f98", "b45e"
+	held := time.Date(2026, 11, 30, 8, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name        string
+		mergeAuthor string
+		carried     bool
+	}{
+		{"base refresh by the App", testHiveAppBotLogin, true},
+		{"merge by a person", "contrib1", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := &baseRefreshAPI{mergeAuthor: tc.mergeAuthor, oldHead: oldHead, newHead: newHead, baseTip: baseTip, newFiles: refreshFiles("blob1")}
+			server := httptest.NewServer(api.handler(t))
+			defer server.Close()
+			decisions := review.NewHumanChangeRequests("")
+			if err := decisions.Record(review.HumanChangeRequest{Repo: "hivecommons/hive", Number: 15649, HeadSHA: oldHead, Source: review.HumanChangeRequestSourceDecision, SourceID: 1, Actor: "maint1", Body: "approve", Kind: review.HumanChangeRequestKindApprove, RecordedAt: held.Add(10 * time.Minute)}); err != nil {
+				t.Fatal(err)
+			}
+			store := stagelabels.NewStore(filepath.Join(t.TempDir(), "stage.json"), time.Now)
+			key := stageKey("hivecommons", "hive", 15649)
+			store.Observe(key, stagelabels.NeedsDecision, stagelabels.AuthorRepliedReason(false))
+			store.MarkAuthorReplied(key, oldHead, "", held)
+			client := hgithub.NewClient("token", "hivecommons", []string{"hive"}, nil, server.URL)
+			client.SetAppBotLogin(testHiveAppBotLogin)
+			c := New(client, Options{HeadFirstSeen: NewHeadFirstSeenTracker(), HumanChangeRequests: decisions, StageStore: store, MergerAuthorizer: func(login string) bool { return login == "maint1" }})
+			list := []stageObservation{{Lane: stageLaneContributor, Owner: "hivecommons", Repo: "hive", Number: 15649, HeadSHA: newHead, BaseRef: "v5", Author: "contrib1", Reason: contributorLaneReasonChangesRequested, Detail: stageDetail{VerdictKnown: true, Verdict: askedVerdict}}}
+			c.foldAuthorReplyApproval(context.Background(), store, list)
+			rec, _ := store.Get(key)
+			if rec.AuthorReplied(newHead) != tc.carried || list[0].Detail.Verdict.Approved != tc.carried {
+				t.Fatalf("carried=%v approved=%v, want %v (record %+v)", rec.AuthorReplied(newHead), list[0].Detail.Verdict.Approved, tc.carried, rec)
+			}
+			if !tc.carried && rec.AuthorRepliedHead != "" {
+				t.Fatalf("a merge by someone else left the hold on the old head: %+v", rec)
+			}
+		})
+	}
+}
+
+// An approval never answers the hold on a head the hive has adopted (Adopt
+// now on the same head): the general rule stands there.
+func TestAuthorReplyApprovalSkipsAnAdoptedHead(t *testing.T) {
+	held := time.Date(2026, 11, 30, 8, 0, 0, 0, time.UTC)
+	for _, adopted := range []bool{false, true} {
+		store := stagelabels.NewStore(filepath.Join(t.TempDir(), "stage.json"), time.Now)
+		key := stageKey("acme", "widget", 7)
+		store.Observe(key, stagelabels.NeedsDecision, stagelabels.AuthorRepliedReason(false))
+		if adopted {
+			store.MarkAdopted(key, "aaa", 90, held.Add(-time.Minute))
+		}
+		store.MarkAuthorReplied(key, "aaa", "", held)
+		decisions := review.NewHumanChangeRequests("")
+		if err := decisions.Record(review.HumanChangeRequest{Repo: "acme/widget", Number: 7, HeadSHA: "aaa", Source: review.HumanChangeRequestSourceDecision, SourceID: 1, Actor: "maint1", Body: "approve", Kind: review.HumanChangeRequestKindApprove, RecordedAt: held.Add(time.Minute)}); err != nil {
+			t.Fatal(err)
+		}
+		c := &Engine{stageStore: store, humanChangeRequests: decisions}
+		_, ok := c.authorReplyApproval(context.Background(), "acme", "widget", 7, "", "aaa", "contrib1", stageDetail{VerdictKnown: true, Verdict: askedVerdict}, nil, false)
+		if ok == adopted {
+			t.Fatalf("adopted=%v: approval answered=%v", adopted, ok)
+		}
+	}
+}
+
+// The merge comment for a head an approval answered after the author's reply
+// says the review asked for changes and who approved it as is, never
+// "reviewer verdict approve".
+func TestContributorLaneMergeCommentNamesTheAuthorReplyApprover(t *testing.T) {
+	c := contributorLaneMergeComment("contrib1", contributorClaimMatch{Issue: 5}, 30*time.Minute, authorReplyApproved(askedVerdict, "maint1", "sha7"))
+	if !strings.Contains(c, "the review asked for changes; approved as is by @maint1 after the author's reply") || strings.Contains(c, "reviewer verdict approve") {
+		t.Fatalf("merge comment = %q", c)
+	}
+	if by := authorReplyApprovedBy(authorReplyApprovedVerdict); by != "" {
+		t.Fatalf("a swarm approval read as an author-reply approval by %q", by)
+	}
+}
+
+// Right before an automatic adoption, which cannot be undone, the PR's
+// reviews are read again even inside authorReplyReviewsReread: a reply the
+// author left only as a review since the last full read holds the head.
+func TestAutoAdoptionAuthorReplyReviewsReadBeforeAdopting(t *testing.T) {
+	h, done := newAdoptHarness(t, ContributorNudgeOutcome{Mode: "queued"}, adoptPolicy())
+	defer done()
+	nudged := authorReplyPR(t, h)
+	h.adopt.mu.Lock()
+	h.adopt.failPRFiles = true
+	h.adopt.mu.Unlock()
+	h.passAt(nudged, 16*time.Minute, "aaa", authorReplyAt072, contributorLaneReasonChangesRequested, askedVerdict)
+	if h.adopted() {
+		t.Fatalf("adopted with the files unreadable: %v", h.api.comments)
+	}
+	h.adopt.mu.Lock()
+	h.adopt.failPRFiles = false
+	h.adopt.mu.Unlock()
+	h.setPRReviews(prReview(1, "mallory", "User", "COMMENTED", nudged.Add(17*time.Minute)))
+	h.passAt(nudged, 18*time.Minute, "aaa", authorReplyAt072, contributorLaneReasonChangesRequested, askedVerdict)
+	rec, _ := h.e.stageStoreOrShared().Get(stageKey("acme", "widget", 7))
+	if reviews, _ := h.prReviewReads(); h.adopted() || !rec.AuthorReplied("aaa") || reviews != 2 {
+		t.Fatalf("review reply missed before adopting: adopted=%v replied=%v review reads=%d", h.adopted(), rec.AuthorReplied("aaa"), reviews)
+	}
+}
+
+// Nothing is recorded as read when there was nothing to read against (no
+// author, or no nudge time): a later pass reads in full.
+func TestAuthorReplyNoReadNoRecord(t *testing.T) {
+	h, done := newAdoptHarness(t, ContributorNudgeOutcome{Mode: "queued"}, adoptPolicy())
+	defer done()
+	authorReplyPR(t, h)
+	store := h.e.stageStoreOrShared()
+	key := stageKey("acme", "widget", 7)
+	rec, _ := store.Get(key)
+	obs := stageObservation{Owner: "acme", Repo: "widget", Number: 7, HeadSHA: "aaa", Reason: contributorLaneReasonChangesRequested, Detail: stageDetail{VerdictKnown: true, Verdict: askedVerdict}}
+	if hold, _ := h.e.adoptionAwaitsAuthorReply(context.Background(), store, key, obs, rec, AdoptReasonOffline, h.clock.at); hold {
+		t.Fatal("held with no author to read against")
+	}
+	if rec, _ = store.Get(key); rec.AuthorReplyCheckedHead != "" {
+		t.Fatalf("a read that never happened was recorded: %+v", rec)
+	}
+}
+
+// A hold an earlier release recorded as approved-as-is is no hold: it never
+// shows as a blocked adoption, and the stage pass clears it when it sees it.
+func TestAuthorReplyLegacyApprovedAsIsCleared(t *testing.T) {
+	h, done := newAdoptHarness(t, ContributorNudgeOutcome{Mode: "queued"}, adoptPolicy())
+	defer done()
+	nudged := authorReplyPR(t, h)
+	store := h.e.stageStoreOrShared()
+	key := stageKey("acme", "widget", 7)
+	store.NoteAdoptionBlocked(key, "aaa", stagelabels.AdoptBlockedLegacyApprovedAsIs, h.clock.at)
+	if rec, _ := store.Get(key); rec.AdoptionBlocked("aaa") != "" {
+		t.Fatalf("legacy approved-as-is read as a hold: %q", rec.AdoptionBlocked("aaa"))
+	}
+	h.passAt(nudged, time.Minute, "aaa", authorReplyAt072, contributorLaneReasonChangesRequested, askedVerdict)
+	if rec, _ := store.Get(key); rec.AdoptBlockedBy != "" {
+		t.Fatalf("legacy approved-as-is not cleared: %+v", rec)
+	}
+}
+
+// A maintainer who dismisses the GitHub approval that answered a parked
+// head stops the merge: the next read of the head's reviews finds the
+// approval no longer standing, clears it from the hold, the verdict is no
+// longer read as approved and the park returns.
+func TestAutoAdoptionAuthorReplyDismissedApprovalReturnsThePark(t *testing.T) {
+	h, done := newAdoptHarness(t, ContributorNudgeOutcome{Mode: "queued"}, adoptPolicy())
+	defer done()
+	h.e.SetMergerAuthorizer(func(login string) bool { return login == "maint1" })
+	h.e.humanChangeRequests = review.NewHumanChangeRequests("")
+	nudged := authorReplyPR(t, h)
+	h.setPRComments(prComment(1, "mallory", "User", nudged.Add(5*time.Minute)))
+	parkAuthorReply(t, h, nudged)
+	key := stageKey("acme", "widget", 7)
+
+	approved := replyApprovalReview("maint1", "aaa", nudged.Add(17*time.Minute+30*time.Second))
+	h.setPRReviews(approved)
+	h.passAt(nudged, 21*time.Minute, "aaa", authorReplyAt085, contributorLaneReasonSoaking, askedVerdict)
+	if rec, _ := h.e.stageStoreOrShared().Get(key); rec.Stage == stagelabels.NeedsDecision || rec.AuthorRepliedApprovedBy != "maint1" {
+		t.Fatalf("approval did not lift the park first: stage=%v approved_by=%q", rec.Stage, rec.AuthorRepliedApprovedBy)
+	}
+
+	dismissed := replyApprovalReview("maint1", "aaa", nudged.Add(17*time.Minute+30*time.Second))
+	dismissed["state"] = "DISMISSED"
+	h.setPRReviews(dismissed)
+	h.passAt(nudged, 31*time.Minute, "aaa", authorReplyAt072, contributorLaneReasonSoaking, askedVerdict)
+	rec, _ := h.e.stageStoreOrShared().Get(key)
+	if rec.AuthorRepliedApprovedBy != "" || rec.Stage != stagelabels.NeedsDecision || rec.Reason != stagelabels.LaneReasonAuthorRepliedAfterNudge {
+		t.Fatalf("dismissed approval kept: stage=%v reason=%q approved_by=%q", rec.Stage, rec.Reason, rec.AuthorRepliedApprovedBy)
+	}
+	if h.adopted() {
+		t.Fatalf("adopted after the dismissal: %v", h.api.comments)
 	}
 }

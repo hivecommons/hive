@@ -101,6 +101,10 @@ type adoptAPI struct {
 	prReviewReadsOf        map[int]int
 	prReviewCommentReadsOf map[int]int
 	failPRReviews          bool // GET pulls/n/reviews answers 500
+	// commentSincesOf / prReviewCommentSincesOf record the since query of
+	// each GET issues/n/comments and pulls/n/comments ("" for a full read).
+	commentSincesOf         map[int][]string
+	prReviewCommentSincesOf map[int][]string
 	// mergeStatus, when non-zero, is the status POST merges answers (the
 	// supersede replay onto the base); merges records base←head pairs;
 	// deletedRefs records DELETE git/refs targets.
@@ -244,6 +248,10 @@ func (a *adoptAPI) handle(w http.ResponseWriter, r *http.Request) bool {
 			a.commentReadsOf = map[int]int{}
 		}
 		a.commentReadsOf[n]++
+		if a.commentSincesOf == nil {
+			a.commentSincesOf = map[int][]string{}
+		}
+		a.commentSincesOf[n] = append(a.commentSincesOf[n], r.URL.Query().Get("since"))
 		out := a.issueComments[n]
 		if out == nil {
 			out = []map[string]any{}
@@ -277,6 +285,10 @@ func (a *adoptAPI) handle(w http.ResponseWriter, r *http.Request) bool {
 			out = a.prReviews[n]
 		} else {
 			a.prReviewCommentReadsOf[n]++
+			if a.prReviewCommentSincesOf == nil {
+				a.prReviewCommentSincesOf = map[int][]string{}
+			}
+			a.prReviewCommentSincesOf[n] = append(a.prReviewCommentSincesOf[n], r.URL.Query().Get("since"))
 		}
 		if out == nil {
 			out = []map[string]any{}

@@ -533,6 +533,12 @@ func blockedGateClause(repo string, number int) string {
 // humanEvidence gathers the Evidence for one human-routed observation.
 func (c *Engine) humanEvidence(ctx context.Context, tracker *StageTracker, key string, obs stageObservation, cause stagelabels.HumanCause, now time.Time) stagelabels.Evidence {
 	contributorVerdict := normalizeContributorLaneVerdict(c.contributorLaneVerdictFor(obs.Owner+"/"+obs.Repo, obs.Number, obs.HeadSHA))
+	if by := authorReplyApprovedBy(obs.Detail.Verdict); by != "" && obs.Detail.VerdictKnown {
+		// The pass read a maintainer's approval as the answer to the
+		// review's changes request on this head (foldAuthorReplyApproval):
+		// route on that, not on the reviewer's raw verdict.
+		contributorVerdict = authorReplyApproved(contributorVerdict, by, obs.HeadSHA)
+	}
 	// A head that touches auto_merge.human_merge_paths is a person's merge:
 	// an owner's approval releases the workflow fence only into the
 	// human-merge-path refusal, so it is never asked for.
@@ -557,6 +563,7 @@ func (c *Engine) humanEvidence(ctx context.Context, tracker *StageTracker, key s
 		Head:             obs.HeadSHA,
 		HeadDirty:        headDirty,
 		Verdict:          humanVerdict(contributorVerdict),
+		ApprovedAsIsBy:   authorReplyApprovedBy(contributorVerdict),
 		Conflict:         humanConflict(obs) || stageGatedConflict(obs, headDirty),
 		Holds:            stagelabels.Holds(obs.Labels),
 		Hold:             obs.Hold,

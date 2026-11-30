@@ -1130,30 +1130,56 @@ When a contributor-agent PR goes red the hive does not just relabel it (a human-
    accepts it; an errored lane's weak 080 does not lift it). A new head from the author re-arms the normal path. An explicit
    owner-delegated adoption request is still recorded and parks at once.
    An author who **answered the review in writing** is not adopted
-   automatically. When one of these rules comes due on a head that was
-   sent back for the review swarm's requested changes, has not changed
-   since the nudge, and the PR's author replied on the PR after the nudge
-   (a comment, a review, or a comment in a review thread), the hive does
-   not adopt: the PR moves to `085` with the reason
-   `author-replied-after-nudge`, one entry comment says the author replied
-   instead of pushing and that a maintainer decides, and the Decide card
-   names the author and offers **Approve** (merge as is), **Give
-   direction** and **Adopt now**. A `072` for red CI, a conflict or DCO
-   adopts as before. The reply's words are not read, and only the author's
-   own replies count (not a bot's, the hive's or another person's). The
-   replies are read once per head, only when adoption is otherwise due, and
-   the head stays at `085` whatever the lanes read on it until a person
-   answers or the author pushes a new head, which restarts the clock as
-   above. A direction lifts the hold: the adoption clock is not restarted,
-   so if the author's hive is still offline the hive adopts the PR on its
-   next pass. An approval lifts the park but not the hold while the review
-   swarm's verdict on the head still asks for changes (a recorded approval
-   does not change that verdict): a head the lanes still read at `072`
-   stays with its author, and its row says a maintainer approved it as is
-   and that a push or Adopt now moves it on (`blocked_by: approved-as-is`).
-   Once the verdict no longer asks for changes, a `072` left for red CI, a
-   conflict or DCO adopts as before. Adopt now and an owner-delegated
-   adoption request still adopt at once.
+   automatically. When one of these rules comes due on a head the review
+   swarm's verdict asks for changes on (exactly `changes_requested`; a
+   `reject` is not held), that has not changed since the nudge, and the
+   PR's author replied on the PR after the nudge (a comment, a review, or a
+   comment in a review thread), the hive does not adopt: the PR moves to
+   `085` with the reason `author-replied-after-nudge`, one entry comment
+   says the author replied instead of pushing and that a maintainer
+   decides, and the Decide card names the author and offers **Approve**
+   (merge as is), **Give direction** and **Adopt now**. A `072` for red CI,
+   a conflict or DCO adopts as before. When no verdict was noted on the
+   pass (the contributor lane stops early on a conflict, or a restart
+   drained it), the hive reads the head's verdict from the reviewer
+   directly; only when there is none at all does a `072` whose own reason
+   is the changes-requested one count, and with any other reason an author
+   reply makes the adoption wait for a pass that has the verdict. The
+   reply's words are not read, and only the author's own replies count
+   (not a bot's, the hive's or another person's). The replies are read
+   only when adoption is otherwise due: a reply found is kept for the head,
+   and a "no reply" read is kept with its time, so a due adoption that
+   keeps deferring re-reads the comments and review-thread comments only
+   from the last read on, and the reviews at most every 10 minutes, except
+   right before an adoption, when they are always read. The head stays at
+   `085` whatever the lanes read on it until a person answers or the author
+   pushes a new head, which ends the hold and restarts the clock as above.
+   The hive's own merge of the base branch into the head (its update-branch)
+   does not: the hold, and any approval of it, follow the PR onto that
+   head. A direction lifts the hold: a maintainer's new GitHub
+   change-request review on the head (one that was not already standing
+   when the hive held it; on a PR the hive did not open, Give direction and
+   `/hive decision <text>` point there), or any other decision recorded on
+   the head after the hold that is not an approval. The adoption clock is
+   not restarted, so if the author's hive is still offline the hive adopts
+   the PR on its next pass. An approval made after the hold by someone
+   other than the PR's author (Approve on the dashboard, `/hive decision
+   approve`, or a trusted merger's GitHub **Approve** review of the head,
+   which the hive records on the hold when it reads it) answers the swarm's
+   requested changes for that head only. A recorded GitHub approval is
+   checked against the PR's reviews each time they are read, and always by
+   the contributor lane before it merges: once its author dismisses it (or
+   their latest review is no longer an approval) it is dropped and the park
+   returns. Every pass reads it the same way,
+   whichever lane noted the verdict: the park lifts, the head reads as
+   approved, and it goes on to the normal merge gates (CI, holds and the
+   rest still apply), so it merges as is; the merge comment says the review
+   asked for changes and who approved it as is. If a gate sends it back to
+   `072` (red CI, a conflict, DCO), the adoption due there goes ahead as
+   before. A head a person's change request stood on when it was held, a
+   `reject`, and a head the hive has adopted are not cleared by an
+   approval. Adopt now and an owner-delegated adoption request still adopt
+   at once.
    - `reason=dco-rehome` (always `mode=supersede`) — not a fresh adoption
      but a second takeover: an in-place-adopted head stayed
      DCO-red with unsigned commits the hive cannot rewrite on the contributor

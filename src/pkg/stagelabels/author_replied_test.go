@@ -102,3 +102,28 @@ func TestStoreAuthorReplied(t *testing.T) {
 		t.Fatalf("supersede adoption kept the hold: %+v", r)
 	}
 }
+
+// A head an approval answered after the author's reply is summarised as the
+// review having asked for changes and who approved it as is, not as an
+// approve verdict; the approver is named once.
+func TestSummaryNamesTheAuthorReplyApprover(t *testing.T) {
+	got := summarize(Evidence{Head: "2d4b7195abcdef", Verdict: VerdictApproved, ApprovedAsIsBy: "maint1", HumanApprover: "maint1"})
+	if !strings.Contains(got, "the review asked for changes @2d4b719; approved as is by @maint1 after the author's reply") || strings.Contains(got, "verdict approved") || strings.Count(got, "maint1") != 1 {
+		t.Fatalf("summary = %q", got)
+	}
+	if plain := summarize(Evidence{Head: "2d4b7195abcdef", Verdict: VerdictApproved, HumanApprover: "maint1"}); !strings.Contains(plain, "verdict approved @2d4b719") || !strings.Contains(plain, "approved by @maint1") {
+		t.Fatalf("plain approval summary = %q", plain)
+	}
+}
+
+// An approved-as-is hold an earlier release recorded is no hold now.
+func TestAdoptionBlockedIgnoresLegacyApprovedAsIs(t *testing.T) {
+	r := Record{AdoptBlockedHead: "aaa", AdoptBlockedBy: AdoptBlockedLegacyApprovedAsIs}
+	if got := r.AdoptionBlocked("aaa"); got != "" {
+		t.Fatalf("AdoptionBlocked = %q", got)
+	}
+	r.AdoptBlockedBy = AdoptBlockedHumanClaim
+	if got := r.AdoptionBlocked("aaa"); got != AdoptBlockedHumanClaim {
+		t.Fatalf("AdoptionBlocked = %q", got)
+	}
+}
