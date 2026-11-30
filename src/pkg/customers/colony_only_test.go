@@ -839,6 +839,34 @@ func TestColonyOnlyUnreadableEnrichmentFailsClosed(t *testing.T) {
 	}
 }
 
+// An enrichment.json that does not parse is never renamed away as if it
+// were empty (#20150): the migration waits and both files stay as they are.
+func TestColonyOnlyCorruptEnrichmentNotMigrated(t *testing.T) {
+	dir := fixtureDir(t)
+	ep := filepath.Join(dir, EnrichmentFileName)
+	garbage := []byte("{not json, synthetic")
+	if err := os.WriteFile(ep, garbage, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	clk := newClock()
+	s, err := Open(dir, clk.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, err := AttachColony(s, StoreColonyOnly, nil); err == nil && c != nil {
+		defer c.Close()
+		if c.colonyOnly() {
+			t.Fatal("colony-only took over with an enrichment.json that does not parse")
+		}
+	}
+	if got, err := os.ReadFile(ep); err != nil || string(got) != string(garbage) {
+		t.Fatalf("enrichment.json was moved or changed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, FileName)); err != nil {
+		t.Errorf("people.json renamed although the migration did not run: %v", err)
+	}
+}
+
 // Enrichment for an id that is not a person stays in the migrated file and
 // does not block the migration.
 func TestColonyOnlyEnrichmentOrphanKeptInMigratedFile(t *testing.T) {

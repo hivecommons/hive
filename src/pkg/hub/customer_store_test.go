@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hivecommons/colony/store"
 )
@@ -611,76 +612,103 @@ func TestHubCustomerStoreUnreadableFileFailsClosed(t *testing.T) {
 }
 
 func TestParseHubCustomerStoreMode(t *testing.T) {
-	// Unset is the colony default (#19972); an explicit json still works; an
-	// unknown value fails closed to json and reports it.
-	for raw, want := range map[string]string{"": "colony", "  ": "colony", "JSON": "json", "json": "json", " shadow ": "shadow",
-		"colony": "colony", "colony-only": "colony-only", " Colony-Only ": "colony-only", "colony_only": "json", "bogus": "json"} {
+	// colony is the only store (#20150): every value runs it; the retired
+	// json and shadow values and unknown ones are reported for the log.
+	for raw, known := range map[string]bool{"": true, "  ": true, "colony": true, "colony-only": true, " Colony-Only ": true,
+		"JSON": false, "json": false, " shadow ": false, "colony_only": false, "bogus": false} {
 		got, ok := parseHubCustomerStoreMode(raw)
-		if got != want {
-			t.Errorf("%q -> %q, want %q", raw, got, want)
+		if got != hubCustomerStoreColonyOnly {
+			t.Errorf("%q -> %q, want the colony store", raw, got)
 		}
-		known := raw != "colony_only" && raw != "bogus"
 		if ok != known {
 			t.Errorf("%q ok = %v, want %v", raw, ok, known)
 		}
 	}
 }
 
-// A hub that ran on the old json default and is upgraded with
-// HIVE_HUB_CUSTOMER_STORE unset boots on colony (#19972): the boot sync
-// imports every user, parity holds, the JSON files are not rewritten, and
-// reads come back the same. A second boot imports nothing again and keeps a
-// colony.db backup.
-func TestHubCustomerStoreDefaultUpgradeFromJSON(t *testing.T) {
-	defer helperSetupTempDirs(t)()
-	users := fixtureUsers(t)
-	before := map[string][]byte{}
-	files, err := listHubUserFiles()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, f := range files {
-		data, err := os.ReadFile(f.Path)
-		if err != nil {
-			t.Fatal(err)
+// A hub upgraded onto the colony-only store (#20150), from the json era (no
+// colony.db), from the old colony default or from shadow, with
+// HIVE_HUB_CUSTOMER_STORE unset or still set to a retired value: the real
+// boot entry point imports and verifies every user, keeps a copy of every
+// user file and the consents as *.migrated, loses no record, field or
+// consent, and a second boot imports nothing again.
+func TestHubCustomerStoreDefaultUpgrade(t *testing.T) {
+	for _, prev := range []string{"", hubCustomerStoreJSON, hubCustomerStoreShadow, hubCustomerStoreColony} {
+		for _, env := range []string{"", prev} {
+			t.Run("from-"+prev+"-env-"+env, func(t *testing.T) {
+				defer helperSetupTempDirs(t)()
+				users := fixtureUsers(t)
+				if prev != "" && prev != hubCustomerStoreJSON {
+					useHubCustomerStore(t, prev)
+					closeHubCustomerStore()
+				}
+				before := map[string][]byte{}
+				files, err := listHubUserFiles()
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, f := range files {
+					data, err := os.ReadFile(f.Path)
+					if err != nil {
+						t.Fatal(err)
+					}
+					before[filepath.Base(f.Path)] = data
+				}
+				consentBefore := readMatchConsent(t, users[0], "own")
+				consentFile, err := os.ReadFile(filepath.Join(customerConsentDir(), "ada-example.json"))
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				t.Setenv(hubCustomerStoreEnv, env)
+				(&HubServer{logger: slog.Default()}).startHubCustomerStore(context.Background())
+				t.Cleanup(closeHubCustomerStore)
+				st, active := hubCRM.active()
+				if st == nil || active != hubCustomerStoreColonyOnly {
+					t.Fatalf("boot = %q (store %v), want the colony store", active, st != nil)
+				}
+				if ok, err := hubColonyOnlyMigrated(st); err != nil || !ok {
+					t.Fatalf("colony-only migration done = %v, %v", ok, err)
+				}
+				for name, data := range before {
+					kept, err := os.ReadFile(filepath.Join(migratedDir("users"), name))
+					if err != nil || string(kept) != string(data) {
+						t.Fatalf("users.migrated copy of %s = %v; want the file as it stood", name, err)
+					}
+				}
+				for _, u := range users {
+					got := loadSaaSUser(u.GitHubUsername)
+					if got == nil || got.FullName != u.FullName || got.Notes != u.Notes || got.Company != u.Company {
+						t.Fatalf("%s after the upgrade = %+v", u.GitHubUsername, got)
+					}
+				}
+				if c := readMatchConsent(t, users[0], "own"); c.Fields != consentBefore.Fields || !c.GrantedAt.Equal(consentBefore.GrantedAt) {
+					t.Fatalf("consent after the upgrade = %+v, want %+v", c, consentBefore)
+				}
+				if kept, err := os.ReadFile(filepath.Join(migratedDir("consents"), "ada-example.json")); err != nil || string(kept) != string(consentFile) {
+					t.Fatalf("consents.migrated copy = %v; want the consent file as it stood", err)
+				}
+				first, ran, err := st.Migration(hubCustomerStoreMigration)
+				if err != nil || !ran {
+					t.Fatalf("import record = %v, %v", ran, err)
+				}
+
+				closeHubCustomerStore()
+				(&HubServer{logger: slog.Default()}).startHubCustomerStore(context.Background())
+				st, active = hubCRM.active()
+				if st == nil || active != hubCustomerStoreColonyOnly {
+					t.Fatalf("second boot = %q, want the colony store", active)
+				}
+				if again, _, err := st.Migration(hubCustomerStoreMigration); err != nil || !again.At.Equal(first.At) {
+					t.Fatalf("second boot ran the import again: %+v then %+v (%v)", first, again, err)
+				}
+				for _, u := range users {
+					if got := loadSaaSUser(u.GitHubUsername); got == nil || got.Notes != u.Notes {
+						t.Fatalf("%s after the second boot = %+v", u.GitHubUsername, got)
+					}
+				}
+			})
 		}
-		before[f.Path] = data
-	}
-	if _, err := os.Stat(hubCustomerStorePath()); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("json era left a colony.db: %v", err)
-	}
-	t.Setenv(hubCustomerStoreEnv, "")
-	mode, ok := parseHubCustomerStoreMode(os.Getenv(hubCustomerStoreEnv))
-	if !ok || mode != hubCustomerStoreColony {
-		t.Fatalf("default mode = %q (ok %v), want colony", mode, ok)
-	}
-	// The real boot entry point reads the unset env and opens colony.
-	(&HubServer{logger: slog.Default()}).startHubCustomerStore(context.Background())
-	t.Cleanup(closeHubCustomerStore)
-	st, active := hubCRM.active()
-	if st == nil || active != hubCustomerStoreColony {
-		t.Fatalf("boot with the env unset = %q (store %v), want colony", active, st != nil)
-	}
-	rec, ran, err := st.Migration(hubCustomerStoreMigration)
-	if err != nil || !ran || rec.Report.People != len(users) {
-		t.Fatalf("upgrade import = %+v ran=%v err=%v", rec, ran, err)
-	}
-	for path, data := range before {
-		if got, _ := os.ReadFile(path); string(got) != string(data) {
-			t.Fatalf("the upgrade boot rewrote %s", filepath.Base(path))
-		}
-	}
-	if got := loadSaaSUser("ada-example"); got == nil || got.FullName != "Ada Example" || got.Notes != users[0].Notes {
-		t.Fatalf("colony read after the upgrade = %+v", got)
-	}
-	closeHubCustomerStore()
-	st = useHubCustomerStore(t, mode)
-	again, _, err := st.Migration(hubCustomerStoreMigration)
-	if err != nil || !again.At.Equal(rec.At) || again.Fingerprint != rec.Fingerprint {
-		t.Fatalf("second boot ran the import again: %+v then %+v (%v)", rec, again, err)
-	}
-	if backups, _ := filepath.Glob(hubCustomerStorePath() + hubCustomerStoreBackupPrefix + "*"); len(backups) != 1 {
-		t.Fatalf("%d colony.db backups after the second boot, want 1", len(backups))
 	}
 }
 
@@ -692,7 +720,7 @@ func TestHubCustomerStoreDefaultFreshHub(t *testing.T) {
 	if err := os.RemoveAll(saasUsersDir); err != nil {
 		t.Fatal(err)
 	}
-	useHubCustomerStore(t, hubCustomerStoreColony)
+	useHubCustomerStore(t, hubCustomerStoreDefault)
 }
 
 // Nothing local_only reaches a spoke: not through the match answer to a
@@ -746,5 +774,33 @@ func TestHubCustomerStoreLocalOnlyNeverReachesSpokes(t *testing.T) {
 		if strings.Contains(string(raw), s) {
 			t.Fatalf("Shareable export leaked a local_only value: %s", raw)
 		}
+	}
+}
+
+// While a colony.db on disk is not open (a fallback boot), a consent write
+// is refused with 503 and writes nothing beside it: a consents directory
+// written then could only be set aside by the next boot (#20150).
+func TestHubConsentWriteRefusedWhileStoreClosed(t *testing.T) {
+	defer helperSetupTempDirs(t)()
+	users := fixtureUsers(t)
+	useHubCustomerStore(t, hubCustomerStoreDefault)
+	closeHubCustomerStore()
+	path, err := customerConsentPath(users[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	err = saveCustomerConsents(path, map[string]customerConsent{"own": {Person: users[1].GitHubUsername, HiveID: "own",
+		TextVersion: customerConsentTextVersion, GrantedAt: now, UpdatedAt: now, Fields: customerConsentFields{RealName: true}}})
+	if !errors.Is(err, errCRMStoreUnavailable) {
+		t.Fatalf("consent write with colony.db closed = %v, want refused", err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a refused consent write left a file: %v", err)
+	}
+	w := httptest.NewRecorder()
+	(&HubServer{logger: slog.Default()}).customerConsentError(w, err)
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("refused consent write answered %d, want 503", w.Code)
 	}
 }

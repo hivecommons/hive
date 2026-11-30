@@ -107,6 +107,10 @@ const (
 	colonyMaxByBytes = 256
 	// colonyMaxScore is the top of colony's identity score range.
 	colonyMaxScore = 1.0
+	// colonyOrphanFloor and colonyMaxOrphanPercent bound how many people
+	// one boot may forget because people.json no longer holds them.
+	colonyOrphanFloor      = 10
+	colonyMaxOrphanPercent = 10
 	// colonyCompactTxBytes bounds one compaction transaction.
 	colonyCompactTxBytes = 64 << 20
 )
@@ -437,6 +441,14 @@ func (c *Colony) forgetOrphansLocked(keep map[string]bool) error {
 		if !keep[id] {
 			orphans = append(orphans, id)
 		}
+	}
+	// A burst of people missing from people.json looks like a lost or
+	// half-restored file, not forgets, and a forget tombstones for good:
+	// none is forgotten this boot (as on the hub).
+	if limit := max(colonyOrphanFloor, len(keep)*colonyMaxOrphanPercent/100); len(orphans) > limit {
+		c.logWarn("[customers] too many people missing from people.json; none forgotten this boot",
+			"orphans", len(orphans), "limit", limit)
+		return nil
 	}
 	for _, id := range orphans {
 		if _, pending := c.marker.PendingForget[id]; !pending {
