@@ -22,7 +22,8 @@ const (
 
 // PackRequirement is one setting a pack level needs and the hive does not
 // have yet. Settings names the dashboard place to fix it; Anchor is the
-// dashboard hash that opens that Settings tab with the field searched.
+// dashboard hash (#settings/<yaml.key>) that opens that Settings tab, scrolls
+// to the exact field and highlights it (#20519).
 type PackRequirement struct {
 	ID       string `json:"id"`
 	Reason   string `json:"reason"`
@@ -41,12 +42,12 @@ type packRequirementCheck struct {
 var packRequirementChecks = map[string]packRequirementCheck{
 	PackRequirementIoscanClassifier: {
 		settings: "Settings → Security → Input Defense",
-		anchor:   "#config/governor/Security/ioscan.classifier",
+		anchor:   "#settings/ioscan.classifier.backend",
 		unmet:    ioscanClassifierRequirementUnmet,
 	},
 	PackRequirementTrajectoryReviewer: {
 		settings: "Settings → Features → Trajectory Review",
-		anchor:   "#config/governor/Features/governor.trajectory.endpoint",
+		anchor:   "#settings/governor.trajectory.endpoint",
 		unmet:    trajectoryReviewerRequirementUnmet,
 	},
 }
@@ -110,7 +111,8 @@ func ioscanClassifierRequirementUnmet(cfg *Config, level int) string {
 	if IoscanClassifierGateway(cfg) != nil {
 		return ""
 	}
-	return withheld + ". No model endpoint resolves (governor.trajectory, governor.litellm or Settings → Model Gateways) and no ioscan.classifier.backend is set."
+	return withheld + ". No model endpoint resolves (governor.trajectory, governor.litellm or Settings → Model Gateways) and no ioscan.classifier.backend is set. " +
+		"Setting governor.trajectory.endpoint also turns on the trajectory review lane, which can pause agents; a model gateway or ioscan.classifier.backend fixes the classifier alone."
 }
 
 // IoscanClassifierGateway is the model gateway the classifier uses when

@@ -71,8 +71,13 @@ const withSettings = escapeHtmlAndLinkify('Open: [Input Defense](#config/governo
 assert.match(withSettings, /<a class="system-alert-link" href="#config\/governor\/Security\/ioscan\.classifier">Input Defense<\/a>/);
 assert.match(withSettings, /<a class="system-alert-link" href="#config\/governor\/Model%20Gateways">Model Gateways<\/a>\.$/);
 assert.ok(!withSettings.includes('target="_blank"'), 'a Settings deep link must open in the same tab: ' + withSettings);
-const notSettings = escapeHtmlAndLinkify('[click](javascript:alert(1)) [x](#plan=1)');
-assert.ok(!notSettings.includes('<a '), 'only #config/ targets may become links: ' + notSettings);
+// A per-field [label](#settings/<yaml.key>) anchor (#20519) renders the same
+// way, so an alert can open the exact field.
+const withField = escapeHtmlAndLinkify('Open: [Reviewer endpoint](#settings/governor.trajectory.endpoint).');
+assert.match(withField, /<a class="system-alert-link" href="#settings\/governor\.trajectory\.endpoint">Reviewer endpoint<\/a>\.$/);
+assert.ok(!withField.includes('target="_blank"'), 'a field deep link must open in the same tab: ' + withField);
+const notSettings = escapeHtmlAndLinkify('[click](javascript:alert(1)) [x](#plan=1) [y](#settingsx/a)');
+assert.ok(!notSettings.includes('<a '), 'only #config/ and #settings/ targets may become links: ' + notSettings);
 
 // A message with no URL is left byte-identical to plain escaping.
 const plain = 'GitHub App permission missing: contents:write';

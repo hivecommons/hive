@@ -431,8 +431,10 @@ func TestInstallIoscanClassifier_RuntimeUnavailableAlert(t *testing.T) {
 }
 
 // The blocked-kick alert names the agents whose kicks were withheld while the
-// classifier was failing, once each, sorted and bounded, and links the two
-// Settings tabs that fix it (#20523). A successful score forgets the names.
+// classifier was failing, once each, sorted and bounded, and links the
+// Settings that fix it: exact fields by their #settings/<key> anchor (#20519),
+// with a warning that the reviewer endpoint also starts the trajectory lane,
+// and the Model Gateways tab (#20523). A successful score forgets the names.
 func TestInstallIoscanClassifier_AlertNamesBlockedAgentsAndLinksSettings(t *testing.T) {
 	sink := &fakeClassifierSink{}
 	alerts := &fakeClassifierAlerts{}
@@ -457,8 +459,11 @@ func TestInstallIoscanClassifier_AlertNamesBlockedAgentsAndLinksSettings(t *test
 	}
 	for _, want := range []string{
 		"Kicks withheld so far for: reviewer, scanner.",
-		"[Input Defense](#config/governor/Security/ioscan.classifier)",
+		"[Classifier backend](#settings/ioscan.classifier.backend)",
 		"[Model Gateways](#config/governor/Model%20Gateways)",
+		"[Reviewer endpoint](#settings/governor.trajectory.endpoint)",
+		"also turns on the trajectory review lane",
+		"pauses an agent that drifts",
 	} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("alert %q lacks %q", msg, want)
