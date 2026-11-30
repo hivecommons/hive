@@ -205,6 +205,7 @@ stateDiagram-v2
     s071 --> s050: author pushes a new head
     s072 --> s050: author pushes a new head
     s072 --> s074: contributor agent unavailable (offline / unregistered / grace), adopted in place or superseded
+    s072 --> s085: adoption due on an unchanged head sent back for the review's asks, but the author replied on the PR after the nudge (author-replied-after-nudge)
     s074 --> s080: in-place fix green and approved (adoption outranks 050/060; the merge gate takes it)
     s074 --> s095: lane admits the hive's head, soak running
     s074 --> s100: lane admits the hive's head, soak complete
