@@ -24,6 +24,7 @@ import (
 
 	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/crux/egressmark"
+	"github.com/hivecommons/hive/pkg/clankerstats"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/fleetreport"
 	"github.com/hivecommons/hive/pkg/hivestate"
@@ -566,6 +567,9 @@ type LeaderboardEntry struct {
 	Active         bool   `json:"active"`
 	CurrentTask    string `json:"current_task,omitempty"`
 	HiveName       string `json:"hive_name,omitempty"`
+	// ClankerStats is the clanker's MTTR and rework on this hive
+	// (hivecommons/hive#20604); absent until a PR of theirs resolved.
+	ClankerStats *clankerstats.Stats `json:"clanker_stats,omitempty"`
 }
 
 // UpgradeDrainReport is the spoke's account of a self-upgrade it is

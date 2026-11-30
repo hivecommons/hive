@@ -1354,6 +1354,10 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 		if out.Changed() {
 			c.info("stage labels reconciled", "repo", obs.Display, "pr", obs.Number, "stage", out.Stage.String(), "role", role.String(), "author_kind", obs.AuthorKind.String(), "added", out.Added, "removed", out.Removed, "healed", out.Healed, "clamped", out.Clamped, "wanted", out.Wanted.String(), "reason", obs.Reason, "lane", obs.Lane)
 		}
+		// Clanker rework stats (hivecommons/hive#20604): the hub sees every
+		// observed head so it can count pushes after a red CI or a review
+		// kickback; it ignores PRs no clanker linked.
+		c.observeContributorHead(ctx, store, key, obs, now)
 		if p.mergeCommit != nil && err == nil && !out.Suppressed {
 			// The note promises the label; it is posted only once the
 			// write landed (hivecommons/hive#15710). A suppressed write

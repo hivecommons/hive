@@ -95,6 +95,11 @@ func recordContributorAbandon(a automerge.ContributorAbandon) (counted bool, err
 // Abandoned implements automerge.ContributorAbandonSink.
 func (h *ContributeWSHub) Abandoned(_ context.Context, a automerge.ContributorAbandon) {
 	counted, err := recordContributorAbandon(a)
+	if h != nil && h.server != nil {
+		// An adopted PR is the hive's to finish: it leaves the clanker's
+		// MTTR and is counted with its closed PRs (hivecommons/hive#20604).
+		h.server.clankerLedger().Resolve(a.Repo, a.PR, clankerPRStateAbandoned, a.At)
+	}
 	if h == nil || h.logger == nil {
 		return
 	}
