@@ -54,7 +54,8 @@ func newApprovedRequiresHumanStage(t *testing.T, soak time.Duration, reviews []m
 
 // sweep runs one cycle: the contributor lane's observation and verdict, then
 // the stage pass. clanker marks the PR an agent's (attribution trailer); a
-// person's requires_human head with no approval goes to its author (071).
+// requires_human head with no approval is the maintainer's decision (085)
+// either way (hivecommons/hive#20750).
 func (s *approvedRequiresHumanStage) sweep(t *testing.T, clanker bool, labels ...string) stagelabels.Record {
 	t.Helper()
 	s.api.reset()

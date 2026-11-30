@@ -1,6 +1,7 @@
 package stagelabels
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -174,19 +175,26 @@ func TestStoreNoteTrustedAuthorMerges(t *testing.T) {
 	}
 }
 
-// A person's own PR with the reviewer's question routes to 071 (the author
-// answers it, hivecommons/hive#15202). The route carries the lane's note so
-// the author's note can say the PR will still merge; a hold label, or a 071
-// for a conflict, red check or requested change (which do stop the merge),
-// does not carry it.
-func TestRouteHumanAuthorQuestionCarriesTrustedAuthorMerges(t *testing.T) {
+// A person's own PR with the reviewer's question is the maintainer's
+// decision at 085 (hivecommons/hive#20750), and the trusted-author lane's
+// note moved there with it: the route carries it and the 085 comment says
+// the PR will still merge and names the label that stops it. A hold label,
+// or a 071 for a conflict, red check or requested change (which do stop the
+// merge), does not carry it.
+func TestRouteHumanAuthorQuestionDecisionCarriesTrustedAuthorMerges(t *testing.T) {
 	e := trustedAuthorQuestionEvidence()
 	e.AuthorKind = authorkind.Human
 	e.Checks = CheckSummary{Total: 3, Green: 3, Known: true}
 	e.TrustedAuthorMerges, e.TrustedAuthorHoldLabel = true, "do-not-merge"
 	r := RouteHuman(e)
-	if r.Stage != NeedsAuthor || r.LaneReason != LaneReasonReviewerQuestion || !r.TrustedAuthorMerges || r.TrustedAuthorHoldLabel != "do-not-merge" {
+	if r.Stage != NeedsDecision || r.LaneReason == LaneReasonReviewerQuestion || !r.TrustedAuthorMerges || r.TrustedAuthorHoldLabel != "do-not-merge" {
 		t.Fatalf("route = %+v", r)
+	}
+	body := DecisionComment(r)
+	for _, want := range []string{"Needs a decision, but the hive will still merge this PR", "`do-not-merge`", "should the hive resolve its own threads?"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("085 comment missing %q:\n%s", want, body)
+		}
 	}
 	cases := map[string]func(*Evidence){
 		"hold label":        func(e *Evidence) { e.Holds = Holds([]string{"hold"}) },
@@ -201,6 +209,32 @@ func TestRouteHumanAuthorQuestionCarriesTrustedAuthorMerges(t *testing.T) {
 		if r := RouteHuman(c); r.TrustedAuthorMerges {
 			t.Fatalf("%s: route = %+v", name, r)
 		}
+	}
+}
+
+// A record stored while the reviewer's question still parked a person's PR
+// at 071 (LaneReasonReviewerQuestion, Human071TrustedMerges) still reads:
+// the reason constant and the field stay, so the record decodes and keeps
+// its stage and reason until the next pass re-routes it to 085
+// (hivecommons/hive#20750).
+func TestOld071ReviewerQuestionRecordStillReads(t *testing.T) {
+	if LaneReasonReviewerQuestion != "reviewer-verdict:requires_human" {
+		t.Fatalf("the stored 071 reason changed: %q", LaneReasonReviewerQuestion)
+	}
+	var rec Record
+	if err := json.Unmarshal([]byte(`{"reason":"reviewer-verdict:requires_human","human_071_trusted_merges":true}`), &rec); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Reason != LaneReasonReviewerQuestion || !rec.Human071TrustedMerges {
+		t.Fatalf("decoded record = %+v", rec)
+	}
+	s := NewStore("", nil)
+	key := Key("acme/widget", 21)
+	s.Observe(key, NeedsAuthor, LaneReasonReviewerQuestion)
+	s.MarkHuman071TrustedMerges(key, true)
+	got, ok := s.Get(key)
+	if !ok || got.Stage != NeedsAuthor || got.Reason != LaneReasonReviewerQuestion || !got.Human071TrustedMerges {
+		t.Fatalf("stored record = %+v", got)
 	}
 }
 

@@ -341,8 +341,7 @@ func TestRequiresHumanLandsAt085WithEntryComment(t *testing.T) {
 	sweep := func(labels ...string) {
 		t.Helper()
 		api.reset()
-		// A clanker PR (attribution trailer): a person's requires_human
-		// routes to 071 instead (hivecommons/hive#15202).
+		// A clanker PR (attribution trailer).
 		pr := stagePR(13, labels...)
 		pr.Body = gh.Ptr("Fixes the widget.\n\n-- hive: backend=pi model=gpt-6\n")
 		e.recordStage(stageLaneContributor, "acme/widget", "acme", "widget", pr, contributorLaneReasonNoVerdict, false, nil)
@@ -498,12 +497,13 @@ func TestRequiresHumanLandsAt085WithSummary(t *testing.T) {
 	}
 }
 
-// TestRequiresHumanOnPersonPRRoutesToAuthor: a requires_human verdict on a
-// PR a person pushed themselves is the author's question to answer, not a
-// maintainer's decision (hivecommons/hive#15202). It lands at 071, the
-// author is told what the reviewer asked whatever their role, and nothing
-// ever queues adoption. A hive-authored PR has nobody to ask and keeps 085.
-func TestRequiresHumanOnPersonPRRoutesToAuthor(t *testing.T) {
+// TestRequiresHumanOnPersonPRRoutesToDecision: a requires_human verdict on
+// a PR a person pushed themselves is the maintainer's decision (085), the
+// same as on a hive-authored PR, whatever the author's role
+// (hivecommons/hive#20750). It used to park at 071 on the author, who
+// cannot settle the reviewer's question; no 071 note is posted for it and
+// nothing ever queues adoption.
+func TestRequiresHumanOnPersonPRRoutesToDecision(t *testing.T) {
 	api, closeAPI := seededStageAPI(t)
 	defer closeAPI()
 	clock := &contributorLaneClock{at: time.Date(2026, 10, 28, 20, 24, 0, 0, time.UTC)}
@@ -530,39 +530,49 @@ func TestRequiresHumanOnPersonPRRoutesToAuthor(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	addedLabel := func(want string) bool {
+		for _, set := range api.added {
+			for _, l := range set {
+				if l == want {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	decisionAsked := func() bool {
+		for _, c := range api.comments {
+			if strings.HasPrefix(c, stagelabels.DecisionCommentMarker) && strings.Contains(c, "should this groundwork land before its consumer?") {
+				return true
+			}
+		}
+		return false
+	}
 
 	sweep(21, stagelabels.RoleContributor, "role/contributor", "author/human", "stage/050-review-pending")
-	if got := stageOf(t, store, 21); got != stagelabels.NeedsAuthor {
-		t.Fatalf("stage=%v want 071", got)
+	if got := stageOf(t, store, 21); got != stagelabels.NeedsDecision {
+		t.Fatalf("stage=%v want 085", got)
 	}
-	if !reflect.DeepEqual(api.added, [][]string{{"stage/071-needs-author"}}) {
+	if !addedLabel("stage/085-needs-decision") || addedLabel("stage/071-needs-author") {
 		t.Fatalf("added=%v", api.added)
 	}
-	if rec, _ := store.Get(stageKey("acme", "widget", 21)); rec.Reason != stagelabels.LaneReasonReviewerQuestion {
-		t.Fatalf("recorded reason = %q", rec.Reason)
+	if rec, _ := store.Get(stageKey("acme", "widget", 21)); rec.Reason == stagelabels.LaneReasonReviewerQuestion {
+		t.Fatalf("recorded the retired 071 reason %q", rec.Reason)
 	}
-	if len(api.comments) != 1 || !strings.HasPrefix(api.comments[0], "<!-- hive:human-071-note") ||
-		!strings.Contains(api.comments[0], "@clubanderson") ||
-		!strings.Contains(api.comments[0], "the reviewer asked you: should this groundwork land before its consumer?") ||
-		strings.Contains(api.comments[0], stagelabels.DecisionCommentMarker) {
-		t.Fatalf("071 note = %q", api.comments)
-	}
-	// Same head again: told once.
-	sweep(21, stagelabels.RoleContributor, "role/contributor", "author/human", "stage/071-needs-author")
-	if len(api.comments) != 0 || api.writes() != 0 {
-		t.Fatalf("071 dedupe: comments=%q writes=%d", api.comments, api.writes())
+	if len(humanNoteComments(api)) != 0 || !decisionAsked() {
+		t.Fatalf("085 entry comment = %q", api.comments)
 	}
 
-	// An owner (trusted role) gets the same route and note.
+	// An owner (trusted role) gets the same 085 route, and no 071 note.
 	sweep(22, stagelabels.RoleTrusted, "role/trusted", "author/human", "stage/050-review-pending")
-	if got := stageOf(t, store, 22); got != stagelabels.NeedsAuthor {
-		t.Fatalf("owner stage=%v want 071", got)
+	if got := stageOf(t, store, 22); got != stagelabels.NeedsDecision {
+		t.Fatalf("owner stage=%v want 085", got)
 	}
-	if len(api.comments) != 1 || !strings.Contains(api.comments[0], "the reviewer asked you:") {
-		t.Fatalf("owner 071 note = %q", api.comments)
+	if len(humanNoteComments(api)) != 0 || !decisionAsked() {
+		t.Fatalf("owner 085 entry comment = %q", api.comments)
 	}
 
-	// A hive-authored PR has no person to ask: still a decision.
+	// A hive-authored PR: a decision, as before.
 	sweep(23, stagelabels.RoleTrusted, "role/trusted", "author/hive", "stage/050-review-pending")
 	if got := stageOf(t, store, 23); got != stagelabels.NeedsDecision {
 		t.Fatalf("hive-authored stage=%v want 085", got)
@@ -927,10 +937,10 @@ func TestApplyStageLabelsHumanPRNeverAskedSupersededCloser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The reviewer's question on a person's own PR goes to the author
-	// (071, hivecommons/hive#15202); the point here is that the closer is
-	// never asked and no PR read happens.
-	if len(spy.calls) != 0 || res.ClosedSuperseded != 0 || !reflect.DeepEqual(api.added, [][]string{{"stage/071-needs-author"}}) {
+	// The reviewer's question on a person's own PR is the maintainer's
+	// decision (085, hivecommons/hive#20750); the point here is that the
+	// closer is never asked and no PR read happens.
+	if len(spy.calls) != 0 || res.ClosedSuperseded != 0 || !reflect.DeepEqual(api.added, [][]string{{"stage/085-needs-decision"}}) {
 		t.Fatalf("calls=%v result=%+v added=%v", spy.calls, res, api.added)
 	}
 }

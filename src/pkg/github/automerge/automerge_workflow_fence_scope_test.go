@@ -12,7 +12,6 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	hgithub "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/intent"
-	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // testReleaseWorkflow is the release-critical workflow the scope tests list
@@ -258,16 +257,20 @@ func scopedStageFence(release bool) func(*Engine) {
 // sentinel alert (which the lane reaches before its diff fence) an unlisted
 // workflow edit is not called a manual merge or an approval-gated fence,
 // and a listed one still is. The sentinel is a gate riding the head's real
-// stage (hivecommons/hive#17327): with no fence the requires_human verdict's
-// concrete remediation is the author's to make (071) and no 085 note is
-// posted, so nothing can call it a manual merge.
+// stage (hivecommons/hive#17327): with no fence the requires_human verdict
+// is the maintainer's decision (085, hivecommons/hive#20750), and its note
+// must not call it a manual merge or name the workflow fence.
 func TestWorkflowFenceScopeStageNoteAgreesWithLane(t *testing.T) {
 	t.Run("unlisted workflow", func(t *testing.T) {
-		_, closeAPI, sweep := manualMergeSweepTo(t, stagelabels.NeedsAuthor, scopedStageFence(false), []string{".github/workflows/lint.yml"}, requiresHumanVerdict,
+		_, closeAPI, sweep := manualMergeSweepWith(t, scopedStageFence(false), []string{".github/workflows/lint.yml"}, requiresHumanVerdict,
 			contributorLaneReasonSentinelBlocked, "role/trusted", "author/clanker", "stage/050-review-pending", "sentinel-alert")
 		defer closeAPI()
-		if comments := sweep(); len(comments) != 0 {
-			t.Fatalf("a workflow edit outside the fence scope must not be parked at 085: %q", comments)
+		for _, c := range sweep() {
+			for _, unwanted := range []string{"Needs a manual merge decision", "merge this PR manually", "edits CI workflow / action files"} {
+				if strings.Contains(c, unwanted) {
+					t.Fatalf("a workflow edit outside the fence scope must not be called a manual merge (%q):\n%s", unwanted, c)
+				}
+			}
 		}
 	})
 	t.Run("listed workflow", func(t *testing.T) {

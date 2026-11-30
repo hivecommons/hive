@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-30 (v6.71.3)
+
+### Fixed
+
+- Every release and key download in the hive and contributor images now retries any error, as the tmux, ffmpeg, whisper and `just` downloads already did. curl's plain `--retry` skips responses it does not consider transient, so a release host answering with an unusual status (HTTP 618 on the spektacular release, three times in one afternoon) failed the image build at once and needed a manual re-run.
+
 ## 2026-11-30 (v6.71.2)
 
 ### Changed

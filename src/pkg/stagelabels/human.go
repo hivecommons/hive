@@ -445,9 +445,8 @@ type Route struct {
 	// changes_requested verdict: what the review asked for, for the
 	// author's nudge. Empty on every other route.
 	ReviewAsks []string
-	// TrustedAuthorMerges is set on a requires_human 085, or the 071 that
-	// asks a human author the reviewer's question, that the trusted-author
-	// lane merges anyway (Evidence.TrustedAuthorMerges, with nothing else
+	// TrustedAuthorMerges is set on a requires_human 085 that the
+	// trusted-author lane merges anyway (Evidence.TrustedAuthorMerges, with nothing else
 	// listed that stops it): the comment or the author's note says the PR
 	// will still merge and that the TrustedAuthorHoldLabel label stops it.
 	TrustedAuthorMerges    bool
@@ -467,11 +466,11 @@ const (
 	// mergeConflictReason is the route reason for a conflicting head; the
 	// contributor nudge matches its "merge conflict" prefix.
 	mergeConflictReason = "merge conflict with the base branch"
-	// LaneReasonReviewerQuestion is the 071 reason when the reviewer's
-	// requires_human verdict lands on a PR a person pushed themselves
-	// (hivecommons/hive#15202): the human the reviewer wants is the author,
-	// so the question goes to them — not to a decision queue, and never to
-	// adoption.
+	// LaneReasonReviewerQuestion was the 071 reason when the reviewer's
+	// requires_human verdict landed on a PR a person pushed themselves
+	// (hivecommons/hive#15202). That verdict now routes to the maintainer's
+	// decision (085) whoever pushed the PR (hivecommons/hive#20750), so no
+	// route emits it; it stays so records stored with it still read.
 	LaneReasonReviewerQuestion = "reviewer-verdict:requires_human"
 	laneReasonCheckFailing     = "check-failing:"
 	// LaneReasonForkGuardPrefix is the 085 reason, with the checks after
@@ -790,31 +789,12 @@ func routeProgress(e Evidence) Route {
 		return r
 	}
 	// A person's own PR with a requires_human verdict and nothing else
-	// outstanding: the reviewer's question is the author's to answer. It
-	// routes to 071 Needs author with the question, like a change request
-	// (hivecommons/hive#15202). A hold, sentinel or lane rule still makes it
-	// a decision below; a hive-authored or clanker PR has no human author
-	// to ask, so it keeps the 085 route.
-	if HumanAuthorOwesAnswer(e) {
-		reasons := []string{"the reviewer asked the author a question @" + ShortSHA(e.Head)}
-		if q := strings.TrimSpace(e.DecisionQuestion); q != "" {
-			reasons = append(reasons, "reviewer question: "+q)
-		} else {
-			for _, summary := range e.HumanSummaries {
-				if s := strings.TrimSpace(summary); s != "" {
-					reasons = append(reasons, "reviewer summary: "+s)
-				}
-			}
-		}
-		route := Route{Stage: fixing, Reasons: reasons, LaneReason: LaneReasonReviewerQuestion, Summary: summary, Head: e.Head, Verdict: e.Verdict}
-		if e.TrustedAuthorMerges && !e.ManualMerge && !e.HeadDirty && !e.Conflict && len(GateReasons(e)) == 0 {
-			// The trusted-author lane merges this head over the question
-			// (hivecommons/hive#19421): the author's note must not say the
-			// hive will not merge it.
-			route.TrustedAuthorMerges, route.TrustedAuthorHoldLabel = true, TrustedAuthorHoldLabelOr(e.TrustedAuthorHoldLabel)
-		}
-		return route
-	}
+	// outstanding is the maintainer's decision (085), the same as anyone
+	// else's: whoever pushed the PR, the reviewer deferred to a maintainer,
+	// and parking it on the author at 071 left it waiting on someone who
+	// cannot settle it (hivecommons/hive#20750). The 085 route below carries
+	// the trusted-author lane's note when that lane merges it anyway.
+	//
 	// A fresh head waits for its verdict, unless the reviewer has already
 	// answered for this very head. requires_human owes the person a decision
 	// now, not after CI reports (hivecommons/hive#13115). An approve verdict
@@ -1572,12 +1552,13 @@ func selfImposedHoldStep(h *HoldProvenance) string {
 	return "The hive set `hold` itself for " + reason + ". Resolve that, then remove the `hold` label; `/hive approve` does not remove it"
 }
 
-// HumanAuthorOwesAnswer reports whether a requires_human verdict on a PR a
-// person pushed themselves routes to the author (071) rather than to a
-// decision (085): the author is human and not this hive, no trusted merger
-// has approved the head, and nothing else — a fork guard, a human-only
-// lane rule — asks a maintainer for a decision. A sentinel alert or a hold
-// label is a gate riding the route, not a decision (hivecommons/hive#17327).
+// HumanAuthorOwesAnswer reports whether a requires_human verdict is on a PR
+// a person pushed themselves with nothing else owed: the author is human
+// and not this hive, no trusted merger has approved the head, and nothing
+// else (a fork guard, a human-only lane rule) asks a maintainer for a
+// decision. It used to route that verdict to the author (071); RouteHuman
+// no longer consults it, and the verdict is the maintainer's decision (085)
+// whoever pushed the PR (hivecommons/hive#20750).
 func HumanAuthorOwesAnswer(e Evidence) bool {
 	if e.SelfAuthored || e.AuthorKind != authorkind.Human || e.Verdict != VerdictRequiresHuman {
 		return false
