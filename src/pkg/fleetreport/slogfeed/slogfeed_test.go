@@ -1529,6 +1529,27 @@ func TestAppTokenRefreshTimeoutStaysInLog(t *testing.T) {
 	}
 }
 
+// #20552: a trajectory review whose LLM endpoint times out fails open and is
+// retried on the next pass; it is not a hive defect.
+func TestTrajectoryReviewTimeoutStaysInLog(t *testing.T) {
+	const msg = "trajectory review error"
+	logger, seen, out := newFeed(t)
+	for range 10 {
+		logger.Warn(msg, "agent", "ci-maintainer",
+			"err", `review request failed: Post "https://llm.example/v1/chat/completions": context deadline exceeded`)
+	}
+	if len(*seen) != 0 {
+		t.Fatalf("trajectory review timeout was observed for fleet reporting: %+v", *seen)
+	}
+	if n := strings.Count(out.String(), "\n"); n != 10 {
+		t.Fatalf("wrapped handler saw %d records, want 10", n)
+	}
+	logger.Warn(msg, "agent", "ci-maintainer", "err", "review request failed: status 401: invalid api key")
+	if len(*seen) != 1 {
+		t.Fatalf("non-timeout trajectory review failure must stay reportable, observed %+v", *seen)
+	}
+}
+
 // #19407: an unresolved-conversation refusal of the native enqueue is a normal not-ready state.
 func TestUnresolvedConversationsSkipLogsWithoutFleetReport(t *testing.T) {
 	const refusal = "effect outcome uncertain, reconciliation required: graphql: UNPROCESSABLE: Pull request All comments must be resolved."

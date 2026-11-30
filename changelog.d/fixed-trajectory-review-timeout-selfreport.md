@@ -1,0 +1,1 @@
+- Trajectory reviewer timeouts no longer file fleet self-report issues; the fail-open review WARN stays in local logs, and other review errors are still reported.
