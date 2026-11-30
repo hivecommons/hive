@@ -1,12 +1,12 @@
 {
   "openapi": "3.0.3",
   "info": {
-    "title": "KubeStellar Hive API",
-    "description": "Reference for the KubeStellar Hive Dashboard API. Covers the dashboard server's registered GET/POST/PUT/DELETE operations.",
+    "title": "Hive API",
+    "description": "Reference for the Hive Dashboard API. Covers the dashboard server's registered GET/POST/PUT/DELETE operations.",
     "version": "1.0.0",
     "contact": {
-      "name": "KubeStellar",
-      "url": "https://kubestellar.io"
+      "name": "Hive Commons",
+      "url": "https://hivecommons.dev"
     },
     "license": {
       "name": "Apache 2.0",
