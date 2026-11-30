@@ -158,6 +158,42 @@ assert "empty token file yields no credential" \
   "$(run_helper ADVISORY 2 "$EMPTY_TOKEN" "$GET_STDIN" -- get)" \
   "exit=1 ::: *"
 
+# ── #20222: a hive with no GitHub repository names the relays ──
+# HIVE_NO_GITHUB_FORGE only changes the wording of a refusal that already
+# exits 1; it never hands out a credential and never changes the path where a
+# scoped token exists.
+# The helper only runs for GitHub hosts, so it names the host it refuses and
+# points at the relays for the hive's own repos; push only for a push mode.
+assert "no-GitHub Forgejo hive, push mode, missing token: refused, names host and relays, no token fault" \
+  "$(HIVE_NO_GITHUB_FORGE=forgejo run_helper ISSUES_AND_PRS 4 "${WORK}/no-such-token" "$GET_STDIN" -- get)" \
+  "exit=1 ::: *no GitHub repository (forge: forgejo)*no credential for github.com*hive-clone --repo*hive-push-branch*not a token fault*"
+NOGH_RO="$(HIVE_NO_GITHUB_FORGE=forgejo run_helper ADVISORY 2 "${WORK}/no-such-token" "$GET_STDIN" -- get)"
+if [[ "$NOGH_RO" == "exit=1"* && "$NOGH_RO" == *"hive-clone --repo"* && "$NOGH_RO" != *"hive-push-branch"* \
+  && "$NOGH_RO" != *"password="* && "$NOGH_RO" != *"token delivery is repaired"* ]]; then
+  PASS=$((PASS + 1))
+  echo "PASS: no-GitHub Forgejo hive, read-only mode: refused without naming hive-push-branch"
+else
+  FAIL=$((FAIL + 1))
+  echo "FAIL: no-GitHub Forgejo hive, read-only mode: refused without naming hive-push-branch"
+  echo "  got:  $NOGH_RO"
+fi
+assert "no-GitHub Forgejo hive, empty token: refused with the same wording" \
+  "$(HIVE_NO_GITHUB_FORGE=forgejo run_helper ADVISORY 2 "$EMPTY_TOKEN" "$GET_STDIN" -- get)" \
+  "exit=1 ::: *no GitHub repository (forge: forgejo)*"
+NOGH_GENERIC="$(HIVE_NO_GITHUB_FORGE=gitlab run_helper ADVISORY 2 "" "$GET_STDIN" -- get)"
+if [[ "$NOGH_GENERIC" == "exit=1"* && "$NOGH_GENERIC" == *"forge: gitlab"* \
+  && "$NOGH_GENERIC" != *"hive-clone"* && "$NOGH_GENERIC" != *"password="* ]]; then
+  PASS=$((PASS + 1))
+  echo "PASS: no-GitHub non-Forgejo hive is refused with the generic hint"
+else
+  FAIL=$((FAIL + 1))
+  echo "FAIL: no-GitHub non-Forgejo hive is refused with the generic hint"
+  echo "  got:  $NOGH_GENERIC"
+fi
+assert "HIVE_NO_GITHUB_FORGE does not change the path where a scoped token exists" \
+  "$(HIVE_NO_GITHUB_FORGE=forgejo run_helper ADVISORY 2 "$TOKEN_CACHE" "$GET_STDIN" -- get)" \
+  "exit=0 ::: *username=x-access-token*password=ghs_stubtoken*"
+
 # ── protocol / host handling unchanged ──
 NONHTTPS_RESULT="$(run_helper CONTRIBUTOR 4 "$TOKEN_CACHE" 'protocol=ssh\nhost=github.com\n\n' -- get)"
 NONHTTPS_EXIT="$(printf '%s\n' "$NONHTTPS_RESULT" | head -n1)"
