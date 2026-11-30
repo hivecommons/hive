@@ -5,6 +5,8 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+
+	"github.com/hivecommons/hive/pkg/config"
 )
 
 // settingsSearchScenario runs one scenario from testdata/settings_search_scenarios.js
@@ -227,5 +229,47 @@ func TestSettingsSearchIndexResolvesToControls(t *testing.T) {
 	}
 	for _, p := range got.Problems {
 		t.Errorf("search index entry %q (tab %s, key %q): %s", p.Entry, p.Tab, p.Key, p.Problem)
+	}
+}
+
+// Every ACMM pack requirement anchor must be a #settings/<yaml.key> field
+// anchor that opens exactly one rendered field, so the preflight dialog's
+// "Set it now" and the post-apply checklist land on the field that fixes the
+// item, not on a tab (#20528).
+func TestACMMPackRequirementAnchorsResolveToFields(t *testing.T) {
+	anchors := config.PackRequirementAnchors()
+	if len(anchors) == 0 {
+		t.Fatal("no pack requirements")
+	}
+	ids := make([]string, 0, len(anchors))
+	keys := make([]string, 0, len(anchors))
+	for id, anchor := range anchors {
+		key, ok := strings.CutPrefix(anchor, "#settings/")
+		if !ok || key == "" {
+			t.Errorf("requirement %s anchor %q is not a #settings/<yaml.key> field anchor", id, anchor)
+			continue
+		}
+		ids = append(ids, id)
+		keys = append(keys, key)
+	}
+	t.Setenv("HIVE_SETTING_KEYS", strings.Join(keys, ","))
+	var got []struct {
+		Key     string         `json:"key"`
+		Rows    map[string]int `json:"rows"`
+		Indexed []string       `json:"indexed"`
+	}
+	settingsSearchScenario(t, "packRequirementAnchors", &got)
+	if len(got) != len(keys) {
+		t.Fatalf("scenario checked %d keys, want %d: %+v", len(got), len(keys), got)
+	}
+	for i, g := range got {
+		if len(g.Rows) == 0 || len(g.Indexed) == 0 {
+			t.Errorf("requirement %s anchor #settings/%s opens no rendered field: %+v", ids[i], g.Key, g)
+		}
+		for tab, n := range g.Rows {
+			if n != 1 {
+				t.Errorf("requirement %s anchor #settings/%s matches %d rows in %s, want exactly one", ids[i], g.Key, n, tab)
+			}
+		}
 	}
 }

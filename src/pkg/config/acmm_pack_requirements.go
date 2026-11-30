@@ -59,6 +59,17 @@ func KnownPackRequirement(id string) bool {
 	return ok
 }
 
+// PackRequirementAnchors returns each known requirement's Settings anchor by
+// id, so the dashboard tests can check every anchor opens a field that
+// Settings renders.
+func PackRequirementAnchors() map[string]string {
+	out := make(map[string]string, len(packRequirementChecks))
+	for id, check := range packRequirementChecks {
+		out[id] = check.anchor
+	}
+	return out
+}
+
 // UnmetPackRequirements returns the requirements the pack declares that cfg
 // does not meet at the pack's level, in the pack's order. Applying a pack
 // does not write the settings these checks read (ioscan, governor.litellm,

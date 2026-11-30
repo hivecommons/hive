@@ -3955,6 +3955,32 @@ func (m ModeConfig) MarshalYAML() (interface{}, error) {
 	return out, nil
 }
 
+// GitHubIdentities lists optional GitHub App identities that act beside the
+// author App (github.app_id). Phase 1 of #20153 defines only the reviewer
+// identity; nothing reads it yet, so setting it changes no behaviour.
+type GitHubIdentities struct {
+	// Reviewer is a second, least-privilege App that posts reviews so they do
+	// not come from the same bot that authored the PR. Its APPROVE is always
+	// posted as COMMENT, and merge stays on the author App.
+	Reviewer *GitHubAppIdentity `yaml:"reviewer,omitempty" json:"reviewer,omitempty"`
+}
+
+// GitHubAppIdentity names one GitHub App installation.
+type GitHubAppIdentity struct {
+	AppID          int64 `yaml:"app_id" json:"app_id"`
+	InstallationID int64 `yaml:"installation_id" json:"installation_id"`
+	// KeyFile is optional; empty means the per-app-id lookup
+	// (gh-app-key-<app_id>.pem, see pkg/appkey).
+	KeyFile string `yaml:"key_file,omitempty" json:"key_file,omitempty"`
+	// AppSlug is optional; it gives the "<slug>[bot]" login.
+	AppSlug string `yaml:"app_slug,omitempty" json:"app_slug,omitempty"`
+	// AllowApprove is NOT a setting. A reviewer APPROVE is always posted as
+	// COMMENT (maintainer decision on #20153). The field exists only so the
+	// loader can see the key and refuse it, instead of the YAML decoder
+	// silently dropping it.
+	AllowApprove interface{} `yaml:"allow_approve,omitempty" json:"-"`
+}
+
 type GitHubConfig struct {
 	// SharedUIDReadToken opts shared-UID agents into per-agent read-only App
 	// token caches. Default off; agents sharing a UID can read each other's
@@ -3966,6 +3992,9 @@ type GitHubConfig struct {
 	DocsInstallationID int64  `yaml:"docs_installation_id"`
 	KeyFile            string `yaml:"key_file"`
 	Token              string `yaml:"token"`
+	// Identities holds optional extra GitHub App identities beside the author
+	// App above. Absent by default; see GitHubIdentities (#20153).
+	Identities *GitHubIdentities `yaml:"identities,omitempty" json:"identities,omitempty"`
 	// AdditionalBotLogins lists other App-bot accounts (e.g. a second hive's
 	// "<slug>[bot]") whose issues count as hive-filed for twin, fold and
 	// rejected-twin dedupe. Also the only identity source for PAT-auth hives.
@@ -4750,6 +4779,35 @@ func (g GitHubConfig) BotLogin() string {
 		return ""
 	}
 	return g.ResolvedAppSlug() + "[bot]"
+}
+
+// ReviewerIdentity returns the opt-in reviewer App identity
+// (github.identities.reviewer). It reports true only when the reviewer has
+// both app_id and installation_id set AND the author App is usable
+// (HasUsableApp): the reviewer identity never stands in for a missing author
+// App. Absent identities return the zero value and false.
+func (g GitHubConfig) ReviewerIdentity() (GitHubAppIdentity, bool) {
+	if g.Identities == nil || g.Identities.Reviewer == nil {
+		return GitHubAppIdentity{}, false
+	}
+	r := *g.Identities.Reviewer
+	if r.AppID <= 0 || r.InstallationID <= 0 || !g.HasUsableApp() {
+		return GitHubAppIdentity{}, false
+	}
+	r.KeyFile = strings.TrimSpace(r.KeyFile)
+	r.AppSlug = strings.TrimSpace(r.AppSlug)
+	r.AllowApprove = nil
+	return r, true
+}
+
+// ReviewerBotLogin returns the reviewer App's bot login ("<slug>[bot]"), or
+// "" when no usable reviewer identity is configured or its app_slug is unset.
+func (g GitHubConfig) ReviewerBotLogin() string {
+	r, ok := g.ReviewerIdentity()
+	if !ok || r.AppSlug == "" {
+		return ""
+	}
+	return r.AppSlug + "[bot]"
 }
 
 // EffectiveAIAuthor returns the GitHub identity agents should author PRs and
