@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-30 (v5.398.0)
+
+### Added
+
+- Clanker MTTR and rework stats: each ClankeR (Contributor Relay) clanker now shows the median time from grabbing an issue to its PR merging, and how many times it pushed again after a red CI or a review kickback (split into CI and review, per PR and as median and mean per merged PR), over all-time and the last 30 days with sample sizes and a low-sample hint under 5. Closed and adopted PRs are counted separately; a hive rebase is never a rework. Shown on the dashboard leaderboard and Contributors tile, in `/api/leaderboard`, `/api/contributors` and the hub leaderboard; backfilled for MTTR from the 90-day audit and merged ledgers, rework counted from the upgrade ([#20604](https://github.com/hivecommons/hive/issues/20604)).
+
+### Fixed
+
+- An imported agent definition now keeps its `spec.cadences`. They are validated, saved with the agent and marked operator-owned, so they survive restarts and pack applies. Invalid cadences are refused at preview and import.
+- On a hive whose repos are all off GitHub, a direct `gh` call and the git credential helper now say that the hive has no GitHub repository (`reason=no_github_repo`) instead of telling the agent to report a token-delivery fault. On Forgejo the message names the `hive-gh` reads (`pr view`, `issue view`, `pr checks`, reviews, comments and run logs) and `hive-clone`, plus `hive-push-branch` for a mode that can push; a `NO_GITHUB` agent is told it has no forge access. The call is still denied (#20608).
+- The dashboard no longer shows "KubeStellar Hive Dashboard for KubeStellar/Console" while it loads. That text was the `<h1>` placeholder until `/api/config` arrived, so it was what a phone showed first. It now reads "Hive Dashboard", and the project name fills in once config loads. Other stray KubeStellar branding is also gone. The GitHub App install banner and onboarding nudges now name "the Hive GitHub App". Docs links in the agent import dialog, the variable substitution help and the hub dashboard now point at docs.hivecommons.dev. The prompt-source and repo examples now use hivecommons. The hub API docs no longer claim the session cookie is set on `.kubestellar.io`. The Bluefin reference architecture now credits Hive Commons instead of the KubeStellar organization. New tests fail if KubeStellar branding comes back into the dashboard shell, the PWA manifest or hub pages. Functional identifiers stay unchanged: the `kubestellar-prow` bot, legacy App slugs, `hive.kubestellar.io/*` labels and legacy hosted hostnames ([#20612](https://github.com/hivecommons/hive/issues/20612)).
+
 ## 2026-11-30 (v5.397.1)
 
 ### Changed
