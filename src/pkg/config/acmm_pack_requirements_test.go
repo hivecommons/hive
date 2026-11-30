@@ -52,6 +52,12 @@ func TestUnmetPackRequirementsIoscanClassifier(t *testing.T) {
 		{"no endpoint and no backend", 5, func(*Config) {}, true},
 		{"litellm endpoint", 5, func(c *Config) { c.Governor.LiteLLM.Endpoint = "http://litellm:4000" }, false},
 		{"trajectory endpoint", 5, func(c *Config) { c.Governor.Trajectory.Endpoint = "http://vllm:8000" }, false},
+		{"model gateway", 5, func(c *Config) {
+			c.Governor.Gateways = []GatewayConfig{{Name: "corp", Kind: GatewayKindLiteLLM, Endpoint: "http://corp:4000"}}
+		}, false},
+		{"only a watsonx gateway", 5, func(c *Config) {
+			c.Governor.Gateways = []GatewayConfig{{Name: "ibm", Kind: GatewayKindWatsonx, Endpoint: "https://ibm.example"}}
+		}, true},
 		{"tool-less backend", 5, func(c *Config) { c.Ioscan.Classifier.Backend = "claude" }, false},
 		{"backend that cannot run tool-less", 5, func(c *Config) { c.Ioscan.Classifier.Backend = "not-a-cli" }, true},
 		{"model-less backend with no model", 5, func(c *Config) { c.Ioscan.Classifier.Backend = "omp" }, true},

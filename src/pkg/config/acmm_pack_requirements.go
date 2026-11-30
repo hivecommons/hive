@@ -84,8 +84,9 @@ func UnmetPackRequirements(cfg *Config, pack ACMMPack) []PackRequirement {
 // does (ClassifierEnabledAtLevel, ClassifierFailClosedAtLevel): a hive that
 // turned the classifier off or set it to fail open has nothing blocking.
 // Otherwise the classifier needs a configured CLI backend that can run
-// tool-less, or a model endpoint from ResolveReviewer, the endpoint boot
-// gives the HTTP classifier. Boot's last resort, the CLI most agents run on,
+// tool-less, or a model endpoint: ResolveReviewer's, else the model gateway
+// IoscanClassifierGateway picks, the endpoints boot gives the HTTP
+// classifier. Boot's last resort, the CLI most agents run on,
 // does not count: whether that CLI is signed in cannot be known before it is
 // tried, and an unusable one is what blocked kicks in hivecommons/hive#20518.
 func ioscanClassifierRequirementUnmet(cfg *Config, level int) string {
@@ -106,7 +107,33 @@ func ioscanClassifierRequirementUnmet(cfg *Config, level int) string {
 	if endpoint, _, _ := cfg.Governor.ResolveReviewer(); endpoint != "" {
 		return ""
 	}
-	return withheld + ". No model endpoint resolves (governor.trajectory or governor.litellm) and no ioscan.classifier.backend is set."
+	if IoscanClassifierGateway(cfg) != nil {
+		return ""
+	}
+	return withheld + ". No model endpoint resolves (governor.trajectory, governor.litellm or Settings → Model Gateways) and no ioscan.classifier.backend is set."
+}
+
+// IoscanClassifierGateway is the model gateway the classifier uses when
+// governor.trajectory and governor.litellm resolve no endpoint: the default
+// (first) gateway, else the first gateway of kind litellm. A gateway with no
+// endpoint, or of kind watsonx (which needs an IAM-minted bearer, not the raw
+// key), is skipped. nil when none is usable. Boot and the pack preflight
+// both read it, so they agree on whether the classifier has an endpoint.
+func IoscanClassifierGateway(cfg *Config) *GatewayConfig {
+	usable := func(gw GatewayConfig) bool {
+		return strings.TrimSpace(gw.Endpoint) != "" && !strings.EqualFold(strings.TrimSpace(gw.Kind), GatewayKindWatsonx)
+	}
+	gws := cfg.Governor.ResolvedGateways()
+	if len(gws) > 0 && usable(gws[0]) {
+		gw := gws[0]
+		return &gw
+	}
+	for _, gw := range gws {
+		if strings.EqualFold(strings.TrimSpace(gw.Kind), GatewayKindLiteLLM) && usable(gw) {
+			return &gw
+		}
+	}
+	return nil
 }
 
 // agentOnBackendHasModel reports whether any agent on backend names a model,
