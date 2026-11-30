@@ -589,8 +589,16 @@ func forgejoContributorLogin(h *ContributeWSHub, forge string) string {
 // contributor repositories and contributor_scope_probe_repos.
 func forgejoScopeProbeRepos(cfg *config.Config, repo string) []string {
 	seen := map[string]bool{strings.ToLower(repo): true}
+	// A repository on another Forgejo host answers 404 to this credential
+	// whatever its scope, so it proves nothing and is not probed. Only
+	// contributor_scope_probe_repos, which the operator names for this
+	// instance, are taken as given.
+	forgeRoot := func(r string) string {
+		return strings.TrimRight(strings.ToLower(strings.TrimSpace(cfg.ForgeURLForRepo(r))), "/")
+	}
+	home := forgeRoot(repo)
 	var out []string
-	add := func(r string) {
+	add := func(r string, sameHostOnly bool) {
 		r = strings.TrimSpace(r)
 		if r != "" && !strings.Contains(r, "/") && strings.TrimSpace(cfg.Project.Org) != "" {
 			r = strings.TrimSpace(cfg.Project.Org) + "/" + r
@@ -598,11 +606,14 @@ func forgejoScopeProbeRepos(cfg *config.Config, repo string) []string {
 		if r == "" || !strings.Contains(r, "/") || seen[strings.ToLower(r)] {
 			return
 		}
+		if sameHostOnly && forgeRoot(r) != home {
+			return
+		}
 		seen[strings.ToLower(r)] = true
 		out = append(out, r)
 	}
 	for _, r := range cfg.ForgejoSweepRepos() {
-		add(r)
+		add(r, true)
 	}
 	in := cfg.Forgejo.Integration
 	others := make([]string, 0, len(in.ContributorAudiences))
@@ -611,10 +622,10 @@ func forgejoScopeProbeRepos(cfg *config.Config, repo string) []string {
 	}
 	sort.Strings(others)
 	for _, r := range others {
-		add(r)
+		add(r, true)
 	}
 	for _, r := range in.ContributorScopeProbeRepos {
-		add(r)
+		add(r, false)
 	}
 	return out
 }

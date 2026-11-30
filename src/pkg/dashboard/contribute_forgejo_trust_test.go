@@ -323,3 +323,34 @@ func TestForgejoTaskPRNeverVerifiedAgainstGitHub(t *testing.T) {
 		t.Fatal("nil task verified")
 	}
 }
+
+// TestForgejoScopeProbesStayOnTheCredentialsHost: a repository on another
+// Forgejo host answers 404 to the credential whatever its scope, so it is not
+// counted as a probe. An explicit contributor_scope_probe_repos entry is kept.
+func TestForgejoScopeProbesStayOnTheCredentialsHost(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Project.Forge = config.ForgeForgejo
+	cfg.Project.Org = "org"
+	cfg.Forgejo.URL = "https://forge.example"
+	cfg.Project.RepoPolicies = []config.RepoPolicy{{Repo: "elsewhere", ForgeURL: "https://other.example"}}
+	cfg.Forgejo.Integration = &config.ForgejoIntegrationConfig{
+		ContributorLogin: "relay-bot",
+		ContributorAudiences: map[string]string{
+			"org/one": "one", "org/two": "two", "org/elsewhere": "elsewhere",
+		},
+		ContributorScopeProbeRepos: []string{"org/canary"},
+	}
+	got := forgejoScopeProbeRepos(cfg, "org/one")
+	joined := strings.Join(got, ",")
+	if strings.Contains(joined, "org/elsewhere") {
+		t.Errorf("probes = %v: a repository on another Forgejo host was probed", got)
+	}
+	for _, want := range []string{"org/two", "org/canary"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("probes = %v, want %s", got, want)
+		}
+	}
+	if strings.Contains(joined, "org/one") {
+		t.Errorf("probes = %v include the credential's own repository", got)
+	}
+}

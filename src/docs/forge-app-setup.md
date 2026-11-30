@@ -463,7 +463,12 @@ cannot merge. Contributor work is credited only through review: a Forgejo
 task's reported PR is never verified against GitHub, so it earns no
 PR-gated trust credit. An assignment or `/claim` comment by
 `contributor_login` is ignored by the claim gate, since any contributor
-could have made it.
+could have made it. For the same reason the Forgejo automerge sweep never
+counts an automerge label added by `contributor_login` as a release, and
+the close-on-merge sweep does not trust a PR it authored, whatever its
+repository permission. The scope probes count only repositories on the
+credential's own Forgejo host (plus every `contributor_scope_probe_repos`
+entry), since a repository on another host answers 404 whatever the scope.
 
 **What it cannot check.** The probe covers only the repositories the hive
 knows about. A repository the contributor user can write to that is not in
