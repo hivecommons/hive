@@ -231,6 +231,33 @@ func TestSandboxExecutorBrokerHandoff(t *testing.T) {
 	}
 }
 
+type appSignoffRunner struct{ *sandboxFakeRunner }
+
+func (r appSignoffRunner) Run(ctx context.Context, dir string, env []string, name string, args ...string) ([]byte, error) {
+	if name == "git" && strings.HasPrefix(strings.Join(stripGitConfigArgs(args), " "), "log --no-merges --format=") {
+		const email = "280983584+hivecommons-hive[bot]@users.noreply.github.com"
+		return []byte("abc123\x00scanner\x00" + email + "\x00scanner\x00" + email + "\x00unsigned fix\x1e"), nil
+	}
+	return r.sandboxFakeRunner.Run(ctx, dir, env, name, args...)
+}
+
+func TestSandboxExecutorPassesAppIdentityToBroker(t *testing.T) {
+	t.Setenv("HIVE_GIT_BOT_EMAIL_DOMAIN", "bots.example.org")
+	runner := appSignoffRunner{&sandboxFakeRunner{commits: 1}}
+	exec := &SandboxExecutor{Runner: runner, Launcher: sandboxFakeLauncher{}, PushEnabled: true, Minter: sandboxFakeMinter{}}
+	_, err := exec.Run(context.Background(), SandboxKickSpec{
+		Agent: "scanner", AgentConfig: configSnapshot{Backend: "claude"}, Message: "fix",
+		Org: "kubestellar", Repo: "hive", WorkspaceDir: t.TempDir(), Image: "agent-image",
+		appBotUserID: func() int64 { return 280983584 }, appBotLogin: "hivecommons-hive[bot]",
+	})
+	if err == nil || !strings.Contains(err.Error(), "without scanner's Signed-off-by") {
+		t.Fatalf("Run = %v, want unsigned App-linked commit refusal", err)
+	}
+	if runner.pushed {
+		t.Fatal("pushed unsigned App-linked commit")
+	}
+}
+
 func TestSandboxExecutorTimeout(t *testing.T) {
 	runner := &sandboxFakeRunner{}
 	exec := &SandboxExecutor{Runner: runner, Launcher: sandboxFakeLauncher{waitForCancel: true}}
