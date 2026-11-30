@@ -4439,11 +4439,11 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 		// proxy accepts it as the lane's identity alongside the
 		// HIVE_GIT_BOT_EMAIL_DOMAIN one. Read per call: cfg reloads.
 		if botUserID := b.appBotUserIDResolver(); botUserID != nil {
+			// While the bot's user id is unresolved the answer is
+			// AppBotIdentityPending, so pushes are refused until it resolves
+			// (fail closed, #19545).
 			b.githubProxy.SetAppBotIdentityFunc(func() (int64, string) {
-				if !b.cfg.GitHub.AppAuthoredPRsEnabled() {
-					return 0, ""
-				}
-				return botUserID(), b.cfg.GitHub.BotLogin()
+				return proxy.AppBotPushIdentity(b.cfg.GitHub.AppAuthoredPRsEnabled(), botUserID, b.cfg.GitHub.BotLogin())
 			})
 		}
 		// #1861: the proxy resolves an identified agent to its hub-held scoped

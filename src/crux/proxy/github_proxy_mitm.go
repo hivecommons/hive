@@ -193,14 +193,6 @@ func (p *GitHubProxy) proxyHTTPHost(client net.Conn, upstream net.Conn, host str
 					writeSurfaceKind = WriteSurfaceKindGraphQL
 				}
 			}
-			if !blocked && IsGitHubHost(host) {
-				// Only the hive sets merge-method/* labels (#19545 review).
-				if reason, refused := p.graphQLMergeMethodLabelRefusal(req, agentName, body); refused {
-					blocked = true
-					blockReason = reason
-					blockCode = DenyReasonMergeMethodLabel
-				}
-			}
 			allowed, isMutation := GraphQLAllowedCaps(autonomyGraphQLMode(agentName, body, mode), caps, body)
 			graphQLMutation = isMutation
 			if !blocked && !allowed {
@@ -211,6 +203,15 @@ func (p *GitHubProxy) proxyHTTPHost(client net.Conn, upstream net.Conn, host str
 				} else {
 					blockReason = "graphql"
 					blockCode = DenyReasonGraphQL
+				}
+			}
+			if !blocked && agentName != internalCallerName && IsGitHubHost(host) {
+				// Lane label writes of merge-method/* and GraphQL ref writes
+				// onto a person's PR branch (#19545).
+				if reason := p.laneGraphQLRefusal(req, agentName, body); reason != "" {
+					blocked = true
+					blockReason = reason
+					blockCode = laneWriteDenyCode(reason)
 				}
 			}
 			req.Body = io.NopCloser(strings.NewReader(string(body)))
@@ -272,15 +273,6 @@ func (p *GitHubProxy) proxyHTTPHost(client net.Conn, upstream net.Conn, host str
 				}
 			}
 		}
-		if !blocked && IsGitHubHost(host) {
-			// Only the hive sets merge-method/* labels: the label exempts a
-			// PR from the person-PR push rule (#19545 review).
-			if reason, refused := laneMergeMethodLabelRESTRefusal(req, agentName); refused {
-				blocked = true
-				blockReason = reason
-				blockCode = DenyReasonMergeMethodLabel
-			}
-		}
 		if !blocked && IsGitHubHost(host) && agentName != internalCallerName {
 			// Apply the push broker's sign-off rules to in-pod pushes (#19297).
 			// GitHub hosts only: Forgejo pushes are intercepted too, but their
@@ -293,10 +285,18 @@ func (p *GitHubProxy) proxyHTTPHost(client net.Conn, upstream net.Conn, host str
 				blockCode = DenyReasonPushSignoff
 			} else if reason := p.personPRPushRefusal(req, agentName); reason != "" {
 				// A lane push onto a person's PR branch would land the lane's
-				// work under that person on squash (#19545).
+				// work under that person on squash (#19545). Keyed on the
+				// pushing lane and every ref it updates, not on the pack.
 				blocked = true
 				blockReason = reason
 				blockCode = DenyReasonPushPersonPR
+			} else if reason, refused, closeConn := p.laneRESTWriteRefusal(req, agentName); refused {
+				// The merge-method exemption is not self-grantable, and a
+				// REST ref delete is held to the same rule as a push (#19545).
+				closeAfterBlock = closeConn
+				blocked = true
+				blockReason = reason
+				blockCode = laneWriteDenyCode(reason)
 			}
 		}
 		if reason, code, deny, ok := p.inspectGitHubWriteEgress(agentName, req); ok {
