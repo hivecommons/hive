@@ -416,12 +416,8 @@ func inferenceProjectTrustSeed() map[string]any {
 // flagSettings file keeps the Remote Control bridge off at every relaunch;
 // the merge-only repair in seedJSONFile preserves an operator's explicit
 // true. See claude_remote_control.go for the full mechanism.
-//
-// The attribution keys (claudeAttributionSeed) keep Claude Code from adding
-// a Co-Authored-By: Claude trailer to commits and a "Generated with" line to
-// PR bodies (hivecommons/hive#20620).
 func inferenceSettingsSeed() map[string]any {
-	seed := map[string]any{
+	return map[string]any{
 		"permissions":                       map[string]any{"allow": []any{}, "deny": []any{}},
 		"hasCompletedOnboarding":            true,
 		"bypassPermissions":                 true,
@@ -429,10 +425,6 @@ func inferenceSettingsSeed() map[string]any {
 		"skipDangerousModePermissionPrompt": true,
 		remoteControlSettingKey:             false,
 	}
-	for k, v := range claudeAttributionSeed() {
-		seed[k] = v
-	}
-	return seed
 }
 
 // seedClaudeUserConfig writes or repairs the inference agent's .claude.json.

@@ -24,20 +24,6 @@ func assertClaudeAttributionOff(t *testing.T, path string) {
 	}
 }
 
-func TestInferenceSettingsSeedTurnsAttributionOff(t *testing.T) {
-	seed := inferenceSettingsSeed()
-	if !reflect.DeepEqual(seed[claudeAttributionKey], map[string]any{"commit": "", "pr": ""}) {
-		t.Fatalf("inferenceSettingsSeed[%s] = %#v", claudeAttributionKey, seed[claudeAttributionKey])
-	}
-	if seed[claudeIncludeCoAuthoredByKey] != false {
-		t.Fatalf("inferenceSettingsSeed[%s] = %v, want false", claudeIncludeCoAuthoredByKey, seed[claudeIncludeCoAuthoredByKey])
-	}
-	// The attribution keys join the seed; they never replace its other keys.
-	if seed["skipDangerousModePermissionPrompt"] != true || seed[remoteControlSettingKey] != false {
-		t.Fatalf("existing seed keys lost: %#v", seed)
-	}
-}
-
 func TestEnsureClaudeSettingsTurnsAttributionOff(t *testing.T) {
 	orig := inferenceHomePrefixOverride
 	inferenceHomePrefixOverride = filepath.Join(t.TempDir(), "inference-home") + "-"
