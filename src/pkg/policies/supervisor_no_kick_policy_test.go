@@ -77,7 +77,10 @@ func TestSupervisorPolicyDoesNotInstructKicks(t *testing.T) {
 // "reaffirmed"), so the title fold in bd create could not merge a re-report.
 // The policy must take the agents from ${AGENT_LIST}, keep titles to the
 // stable "<agent> <Condition>=False" part of a hive-status faults line, read a
-// bounded slice of the store, name its tools, and end after one pass.
+// bounded slice of the store, name its tools, and end after one pass. Its
+// review (#20376) then made the pass safe next to the fault beads #20445
+// writes in code: no model-written fault beads, no closes after a failed
+// health read, and closes limited to fault beads whose fault cleared.
 func TestSupervisorPolicyDedupesBeadsAndEndsPass(t *testing.T) {
 	required := []string{
 		// Which agents, and what counts as a fault.
@@ -85,16 +88,23 @@ func TestSupervisorPolicyDedupesBeadsAndEndsPass(t *testing.T) {
 		"`Ready`, `Authenticated` or `Producing`",
 		"`Unknown` is not a fault. A paused agent is not a fault",
 		"An empty bead store is not a fault",
-		// Stable titles: a re-run of bd create is the confirmation.
-		`--title "<agent> <Condition>=False"`,
-		"Keep the title exactly as the command printed those fields",
-		"Running `bd create` again with the same title is how you confirm a finding",
+		// A failed or empty health read changes nothing (#20376 review).
+		"If it exits non-zero or prints nothing, also skip steps 2 to 4: write no bead and close no bead",
+		// Hive writes the per-agent fault beads in code (#20445), so the
+		// model writes none: bd create folds scanner-2 and scanner-3 into one.
+		"Do not write fault beads. Hive writes one advisory bead per fault itself",
+		"Do not run `bd create` for a `hive-status faults` line",
 		`Never put "still", "again" or "reaffirmed" in a title`,
 		"Write at most 5 beads in a pass",
-		// A bounded read, and closing what nobody confirmed.
-		"sort_by(.last_seen_at // .updated_at) | .[:20][]",
+		// A bounded read with the bd flags from #20374.
+		"bd list --status=open --limit 20 --sort seen --brief",
 		"never print the full list",
-		"`bd update <id> --status closed`, except a bead whose title you wrote in step 2",
+		// Close only cleared faults: not faults past a cap, not delegation
+		// beads, not faults hive still reports.
+		"`bd close <id>` only when both hold: its title has the fault shape `<agent> <Condition>=False` and nothing else",
+		"no line `hive-status faults` printed in step 1 starts with that title",
+		"Close no other bead: not a fault that is still printed, not a delegation bead",
+		"`bd update` and `bd close`",
 		// The tools, and the end of the pass.
 		"Use only the commands named in this policy",
 		"Do not search the process list, `/proc` or the file system",
@@ -108,6 +118,12 @@ func TestSupervisorPolicyDedupesBeadsAndEndsPass(t *testing.T) {
 		"no bead activity in expected window",
 		"run `bd list --status=open`",
 		"jq -r '(.agents",
+		// The whole-store jq read and the close-what-you-did-not-write rule
+		// that closed live faults and delegation beads (#20376 review).
+		"sort_by(.last_seen_at // .updated_at)",
+		"--status closed",
+		"except a bead whose title you wrote in step 2",
+		"Running `bd create` again with the same title is how you confirm a finding",
 	}
 
 	for _, name := range supervisorPolicyTemplates {

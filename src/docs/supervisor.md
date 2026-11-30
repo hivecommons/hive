@@ -10,8 +10,8 @@ On each governor kick, the supervisor follows its configured policy template and
 
 - Monitors all configured agents for stalls, rate limits, login problems, and other anomalies.
 - Reads agent health with `hive-status faults`, which reports a fault only for a `False` watchdog condition on an enabled, unpaused agent. It does not judge health from bead activity or parse `/data/hive-state.json`.
-- Reports each fault in an advisory bead titled `<agent> <Condition>=False`, a title that stays the same from pass to pass, so a re-run of `bd create` confirms the finding instead of adding a bead ([#20373](https://github.com/hivecommons/hive/issues/20373)). It does not kick agents: the governor does that on each agent's cadence.
-- Reads at most the 20 open beads confirmed least recently, closes the ones it did not confirm in this pass, and ends the turn with a short reply.
+- Reports faults through the advisory beads hive writes for it: one per fault, titled `<agent> <Condition>=False` and kept per agent, refreshed while the fault holds and closed when it clears ([#20445](https://github.com/hivecommons/hive/pull/20445)). The supervisor writes no fault bead itself, because `bd create` matches titles by their letters only and would fold `scanner-2 Ready=False` and `scanner-3 Ready=False` into one bead ([#20373](https://github.com/hivecommons/hive/issues/20373)). It does not kick agents: the governor does that on each agent's cadence.
+- Reads at most the 20 open beads confirmed least recently (`bd list --status=open --limit 20 --sort seen --brief`), and with `bd close` closes only fault-shaped beads (`<agent> <Condition>=False`) whose fault `hive-status faults` no longer prints. It never closes a delegation bead or a fault still printed, and closes nothing when `hive-status` fails or prints nothing. Then it ends the turn with a short reply.
 - Coordinates agent lanes so duplicate or conflicting work is surfaced early.
 - Delegates code, issue, pull request, and repository analysis to specialist agents, using beads as the only channel.
 - Produces sweep reports and health assessments for the dashboard/operator.
@@ -72,7 +72,7 @@ Both templates enforce:
 - No kicking: no dashboard kick API, `hive` binary, `pluk-send`, or tmux. A stale or stuck agent goes into one advisory bead with the agent name and the evidence.
 - No beads with an `--external-ref`, so no forge item references such as `gh-*` or Forgejo items.
 - Delegation of analysis and code actions to specialist agents, with beads as the only channel for it.
-- One bounded pass: `hive-status faults`, at most 5 new beads, the 20 open beads confirmed least recently, and a reply of at most 6 lines with no tool call. The policy names every command the supervisor may run and forbids the process list, `/proc` and the file system.
+- One bounded pass: `hive-status faults`, no fault beads of its own and at most 5 new beads in all, the 20 open beads confirmed least recently, and a reply of at most 6 lines with no tool call. The policy names every command the supervisor may run and forbids the process list, `/proc` and the file system.
 
 The ACMM mode remains advisory for the supervisor at every level. `${GH_AUTH}` is only injected for measured, hold-gated, and full templates, so the supervisor does not receive GitHub credentials through the policy template path.
 
