@@ -340,8 +340,10 @@ func (l *Launcher) createPerJobObjects(ctx context.Context, ns, name, jobsPath s
 		if l.copyPlan != nil {
 			l.copyPlan.allowBridgeIngress(policyBody)
 		}
-	default:
+	case l.copyPlan != nil:
 		policyBody = l.copyPlan.ingressOnlyPolicy(ns, name)
+	default:
+		return fail(fmt.Errorf("kubejob: job %s: no per-Job NetworkPolicy for this transport and network", name))
 	}
 	ownedBy(policyBody, name, uid)
 	policy, err := json.Marshal(policyBody)

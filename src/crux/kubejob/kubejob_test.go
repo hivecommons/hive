@@ -1117,6 +1117,40 @@ func TestNetworkNoneFallsBackWithoutThePatchGrant(t *testing.T) {
 	}
 }
 
+// TestNetworkNoneFallbackNeverRunsWithoutItsPolicy: on the fallback path a
+// refused policy create creates no Job, and a refused Job create removes the
+// policy it no longer needs.
+func TestNetworkNoneFallbackNeverRunsWithoutItsPolicy(t *testing.T) {
+	t.Run("policy refused", func(t *testing.T) {
+		api := newFakeAPI()
+		api.patchDenied = true
+		api.policyErr = http.StatusForbidden
+		srv := httptest.NewServer(api.handler(t))
+		defer srv.Close()
+		_, err := newLauncher(srv, Options{Network: NetworkNone}).Run(context.Background(), specFor("/data/agents/sandbox/deps-123"))
+		if err == nil || !strings.Contains(err.Error(), "creating the NetworkPolicy") {
+			t.Fatalf("Run err = %v, want the policy refusal", err)
+		}
+		if api.created != nil {
+			t.Error("a Job was created although its policy was refused")
+		}
+	})
+	t.Run("job refused", func(t *testing.T) {
+		api := newFakeAPI()
+		api.patchDenied = true
+		api.createErr = http.StatusForbidden
+		srv := httptest.NewServer(api.handler(t))
+		defer srv.Close()
+		_, err := newLauncher(srv, Options{Network: NetworkNone}).Run(context.Background(), specFor("/data/agents/sandbox/deps-123"))
+		if err == nil || !strings.Contains(err.Error(), "creating job") {
+			t.Fatalf("Run err = %v, want the job refusal", err)
+		}
+		if api.policy == nil || !api.policyDeleted {
+			t.Errorf("policy created = %v, deleted = %v; want it created first and deleted after the refused Job", api.policy != nil, api.policyDeleted)
+		}
+	})
+}
+
 // TestNetworkNonePatchGrantAnswerIsCachedAndRechecked: the review answer is
 // reused for claimGrantRecheckInterval, then asked again, so binding the Role
 // while hive runs moves kicks back to the owned path without a restart.

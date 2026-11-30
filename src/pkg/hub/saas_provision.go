@@ -2947,7 +2947,9 @@ subjects:
 # hive-sandbox-jobs lets a spoke run a sandboxed agent kick as a Kubernetes
 # Job in its OWN namespace (sandbox.runtime: job, #6311; pkg/kubejob). The
 # spoke creates the Job, polls it, reads the pod's log and exit code, and
-# deletes it. Namespace-scoped: no exec, no secrets, no NetworkPolicies — the
+# deletes it. Namespace-scoped: no exec, no secrets, no NetworkPolicies in
+# this Role (the bound hive-sandbox-jobs-claim-netnone Role below adds create
+# on networkpolicies and patch on jobs) — the
 # Job's own secrets are referenced by name in the pod template and resolved
 # by Kubernetes, never read by hive. Unconditional like hive-self-upgrade:
 # the Job runtime is a spoke feature on every cluster. Note that "jobs"
