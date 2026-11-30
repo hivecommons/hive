@@ -49,7 +49,7 @@ func TestReviewerAppChangeRequestBlocksMerge(t *testing.T) {
 	hc.SetAppBotLogin(testHiveAppBotLogin)
 	hc.SetReviewerIdentity(gh.NewClient(nil), testReviewerAppLogin)
 	engine := New(hc, Options{})
-	if blocked, err := engine.hasOutstandingChangesRequested(context.Background(), "acme", "widget", 7); err != nil || !blocked {
-		t.Fatalf("blocked=%v err=%v, want a standing reviewer App change request to block the merge", blocked, err)
+	if st, err := engine.hasOutstandingChangesRequested(context.Background(), "acme", "widget", 7, ""); err != nil || !st.onHead {
+		t.Fatalf("blocked=%v err=%v, want a standing reviewer App change request to block the merge", st.onHead, err)
 	}
 }
