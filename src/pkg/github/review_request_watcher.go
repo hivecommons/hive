@@ -556,11 +556,38 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 		}
 	}
 
+	// The reviewer App identity (#20562) posts every review it writes, and
+	// never approves: an APPROVE that survived the gates above becomes a
+	// COMMENT, recorded as asked, the same way the contributor guard
+	// downgrades one. That approval, or any verdict whose report is clean,
+	// lifts the reviewer's own earlier change request on the PR.
+	postClient, postLogin, viaReviewer := c.reviewPoster()
+	if !viaReviewer {
+		// The author path reconciles exactly as before, on the body alone.
+		postLogin = ""
+	}
+	reviewerNote := ""
+	clearsReviewerChange := false
+	if viaReviewer {
+		if apiEvent == "APPROVE" {
+			apiEvent, state, _ = reviewEventToAPI("comment")
+			req.Body = contributorCommentBody(req.Body)
+			reviewerNote = reviewerApproveAsCommentNote
+			clearsReviewerChange = true
+		} else if verdictClearsChangeRequest(req.Report, c.perspectives) {
+			clearsReviewerChange = true
+		}
+	}
+
 	// Authorized and well-formed, but nothing to post: record and finish
 	// without touching the GitHub API. A forge-only hive serves the same
 	// event through ServeRecordVerdict (review_verdict_forge_relay.go,
 	// hivecommons/hive#20292); keep the two admission paths in step.
 	if recordOnly {
+		if clearsReviewerChange {
+			ro, rn := c.splitRepo(req.Repo)
+			c.clearReviewerChangesRequested(ctx, ro, rn, req.Number)
+		}
 		if noFindingsSuppressed {
 			// The clean verdict lands in the status comment, edited in
 			// place, instead of a review submission of its own.
@@ -652,7 +679,7 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 		created, revised, err = c.reviseReview(ctx, req, body)
 		if err == nil && created == nil && !revised {
 			reviewSubmitted = true
-			created, _, err = c.client.PullRequests.CreateReview(ctx, owner, repoName, req.Number, reviewReq)
+			created, _, err = postClient.PullRequests.CreateReview(ctx, owner, repoName, req.Number, reviewReq)
 		}
 	} else if existing := c.findOwnOpenDecisionReview(ctx, owner, repoName, req.Number, req.Body); existing != nil && apiEvent == "COMMENT" {
 		// The same decision question is already standing on this PR from
@@ -684,11 +711,11 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 				// already applied and the request retried until quarantine.
 				Inputs: map[string]string{"event": apiEvent, "body": effects.StableDigest(body), "request": filepath.Base(path)},
 			}, func(ctx context.Context) (effects.ExternalState, error) {
-				return c.observeReviewSubmit(ctx, owner, repoName, req.Number, body, "", provenance)
+				return c.observeReviewSubmit(ctx, owner, repoName, req.Number, body, "", postLogin, provenance)
 			}, effects.DefaultUnresolvedTTL, func(ctx context.Context) (effects.Result, error) {
 				var apiErr error
 				for {
-					created, _, apiErr = c.client.PullRequests.CreateReview(ctx, owner, repoName, req.Number, reviewReq)
+					created, _, apiErr = postClient.PullRequests.CreateReview(ctx, owner, repoName, req.Number, reviewReq)
 					if !IsOwnPullRequestReviewRefusal(apiErr) || ownPRNote != "" {
 						return effects.Result{Provenance: provenance}, apiErr
 					}
@@ -768,8 +795,14 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 	if sentinelBlockNote != "" {
 		resp.Note = sentinelBlockNote
 	}
+	if reviewerNote != "" {
+		resp.Note = reviewerNote
+	}
 	if decisionDeduped {
 		resp.Note = decisionDedupedNote
+	}
+	if clearsReviewerChange {
+		c.clearReviewerChangesRequested(ctx, owner, repoName, req.Number)
 	}
 
 	// Record where the review landed so the queue views can link to it. A

@@ -110,8 +110,9 @@ func (c *Client) CommentReactors(ctx context.Context, repo string, commentID int
 }
 
 // IsHiveAuthorLogin reports whether login is one of this hive's own posting
-// identities: the GitHub App bot login (SetAppBotLogin) or an account in the
-// configured HiveIdentity (project.ai_author, the App slug's "[bot]" login).
+// identities: the GitHub App bot login (SetAppBotLogin), the opt-in reviewer
+// App login (SetReviewerIdentity, #20561) or an account in the configured
+// HiveIdentity (project.ai_author, the App slug's "[bot]" login).
 // Any other account, including other bots, is not the hive. With no identity
 // configured nothing matches, so callers that need hive authorship fail closed.
 func (c *Client) IsHiveAuthorLogin(login string) bool {
@@ -120,6 +121,9 @@ func (c *Client) IsHiveAuthorLogin(login string) bool {
 		return false
 	}
 	if c.appBotLogin != "" && strings.EqualFold(login, c.appBotLogin) {
+		return true
+	}
+	if c.isReviewerLogin(login) {
 		return true
 	}
 	return c.getHiveIdentity().Matches(login)

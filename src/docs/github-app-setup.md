@@ -305,7 +305,7 @@ Leave it off (the default) on hives whose base branches do not require signature
 
 ### Optional reviewer App identity (`identities.reviewer`)
 
-By default every review the hive posts comes from the same App bot that authored the PR. A hive can name a second, least-privilege App to post reviews instead (#20153). The setting is off by default and, in this release, only loaded and validated: nothing uses it yet.
+By default every review the hive posts comes from the same App bot that authored the PR. A hive can name a second, least-privilege App to post reviews instead (#20153). The setting is off by default.
 
 1. Create a second GitHub App with **Pull requests: Read and write**, **Contents: Read-only** and **Metadata: Read-only**, and nothing else. Do not grant Administration, Workflows, Secrets or Actions.
 2. Install it on the same organization or repositories as the author App and note its installation ID.
@@ -323,6 +323,8 @@ github:
       key_file: /secrets/reviewer.pem  # optional; else gh-app-key-234567.pem
       app_slug: example-reviewer       # optional; gives the example-reviewer[bot] login
 ```
+
+When the reviewer App loads and `app_slug` is set, the review relay posts reviews and review-thread replies as the reviewer, so the hive can request changes on a PR its author App opened. Without `app_slug` the hive cannot recognise the reviewer's login, so reviews stay on the author App. The hive treats the reviewer login as its own in the review gates (its own change requests, thread-reply counts, revising its own review), but the merge gates stay on the author App: a reviewer review never counts as a queue approval, and a standing reviewer change request blocks merging until a later clean verdict (an approval, or a report with no findings) dismisses it. On a person's PR a reviewer REQUEST_CHANGES still becomes a COMMENT, as before.
 
 A reviewer APPROVE is always posted as COMMENT, and merging stays with the author App. There is no `allow_approve` setting: the loader refuses the key. It also refuses a reviewer `app_id` equal to `github.app_id`, a missing reviewer `installation_id`, a reviewer on a PAT-only hive (no author App), and `identities` on a hive whose repos are all on a non-GitHub forge.
 

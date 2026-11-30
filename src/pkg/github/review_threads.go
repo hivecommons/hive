@@ -153,14 +153,18 @@ func (c *Client) getFixHumanPRs() bool {
 }
 
 // isHiveLogin reports whether login is one of this hive's own accounts: the
-// App bot, or project.ai_author when configured. It is the "hive-authored"
-// test for PRs and the "our reply" test for the per-thread attempt counter.
+// App bot, the opt-in reviewer App (#20561), or project.ai_author when
+// configured. It is the "hive-authored" test for PRs and the "our reply" test
+// for the per-thread attempt counter, which must count the reviewer's replies.
 func (c *Client) isHiveLogin(login string) bool {
 	login = strings.TrimSpace(login)
 	if login == "" {
 		return false
 	}
 	if c.appBotLogin != "" && strings.EqualFold(login, c.appBotLogin) {
+		return true
+	}
+	if c.isReviewerLogin(login) {
 		return true
 	}
 	return c.getHiveIdentity().Matches(login)
@@ -551,9 +555,15 @@ func (c *Client) resolveReviewThread(ctx context.Context, threadID string) error
 }
 
 // replyToReviewThread runs the addPullRequestReviewThreadReply mutation.
+// With a reviewer App identity installed the reply is posted as the reviewer
+// (#20562); without one it is posted by the author App as before.
 func (c *Client) replyToReviewThread(ctx context.Context, threadID, body string) error {
 	const q = `mutation($id: ID!, $body: String!) {
   addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: $id, body: $body}) { comment { id } }
 }`
-	return c.graphQL(ctx, q, map[string]any{"id": threadID, "body": body}, nil)
+	vars := map[string]any{"id": threadID, "body": body}
+	if cl, _, ok := c.postingReviewer(); ok {
+		return graphQLWith(ctx, cl, q, vars, nil)
+	}
+	return c.graphQL(ctx, q, vars, nil)
 }
