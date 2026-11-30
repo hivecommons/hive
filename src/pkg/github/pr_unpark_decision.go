@@ -61,7 +61,9 @@ import (
 // A PR admitted by its label binds a recorded decision to the live head only
 // when the command was posted at or after the hive first saw that head
 // (SetHeadFirstSeen): an older command gets one reply asking for it again,
-// and with no sighting on record nothing is recorded or posted.
+// and with no sighting on record the sweep records its own clock as the
+// sighting, so that command gets the same reply. Only with no record wired
+// is nothing recorded or posted.
 func (c *Client) tryUnparkPullRequest(ctx context.Context, displayRepo, owner, repo string, issue *gh.Issue, cutoff time.Time, asked prDecisionQuestion, opts IssueUnparkSweepOptions, result *IssueUnparkSweepResult) (bool, error) {
 	number := issue.GetNumber()
 	comments, err := c.unparkComments(ctx, owner, repo, issue, time.Time{})
