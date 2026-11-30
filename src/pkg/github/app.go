@@ -26,8 +26,13 @@ const (
 	tokenRefreshBuffer = 20 * time.Minute
 	TokenCachePath     = "/var/run/hive-metrics/gh-app-token.cache"
 	DocsTokenCachePath = "/var/run/hive-metrics/gh-app-token-docs.cache"
+	// ReviewerTokenCachePath caches the opt-in reviewer App's installation
+	// token (github.identities.reviewer, #20153). It sits beside the author
+	// cache under the same tokenCachePerms so the reviewer token never
+	// overwrites the author one and is never readable by agents.
+	ReviewerTokenCachePath = "/var/run/hive-metrics/gh-app-token-reviewer.cache" // #nosec G101 -- a file path, not a credential
 	// tokenCachePerms guards the SHARED, FULL-privilege installation-token cache
-	// (TokenCachePath / DocsTokenCachePath). It MUST stay owner-only (0600): the
+	// (TokenCachePath / DocsTokenCachePath / ReviewerTokenCachePath). It MUST stay owner-only (0600): the
 	// hive process runs as the "dev" user, and every agent UID is a member of the
 	// shared "node" group, so anything group-readable here would hand every agent
 	// the full-privilege installation token and defeat the per-agent scoped-token
@@ -835,6 +840,15 @@ func (a *AppAuth) VerifyRepoRead(ctx context.Context, owner, repo string) error 
 type appTransport struct {
 	auth *AppAuth
 	base http.RoundTripper
+	// restCallerPrefix, when set, prefixes the REST caller tag of every
+	// request so its rate-limit headers are accounted to a separate
+	// installation bucket (the reviewer identity, #20153 requirement 9).
+	restCallerPrefix string
+	// pacer, when set, replaces the process-wide sharedSlowStartState for
+	// this transport's requests, so a rate-limit 403 on a separate
+	// installation (the reviewer identity, #20153) does not pace the author
+	// App's traffic and vice versa.
+	pacer *slowStartState
 }
 
 func (t *appTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -843,7 +857,11 @@ func (t *appTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, fmt.Errorf("getting app token: %w", err)
 	}
 
-	req2 := req.Clone(req.Context())
+	ctx := req.Context()
+	if t.restCallerPrefix != "" {
+		ctx = WithRESTCaller(ctx, t.restCallerPrefix+restCallerFromContext(ctx))
+	}
+	req2 := req.Clone(ctx)
 	req2.Header.Set("Authorization", "Bearer "+token)
 	base := t.base
 	if base == nil {
@@ -852,7 +870,14 @@ func (t *appTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		// transport — outside the post-rate-limit pacing every OTHER client
 		// got, and with no conditional requests (#7430). Same chain as
 		// proxyTrustingHTTPClient now.
-		base = githubTransportChain(sharedProxyTrust.sharedTransport())
+		if t.pacer != nil {
+			base = otelWrap(&slowStartTransport{
+				inner: githubUnpacedTransportChain(sharedProxyTrust.sharedTransport()),
+				state: t.pacer,
+			})
+		} else {
+			base = githubTransportChain(sharedProxyTrust.sharedTransport())
+		}
 	}
 	return base.RoundTrip(req2)
 }
