@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-30 (v5.393.1)
+
+### Fixed
+
+- Settings search finds individual YAML fields and links directly to them.
+
 ## 2026-11-30 (v5.393.0)
 
 ### Added

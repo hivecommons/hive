@@ -1,1 +1,0 @@
-- Settings search finds individual YAML fields and links directly to them.
