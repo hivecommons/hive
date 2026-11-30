@@ -160,7 +160,8 @@ unreadable reply), `open` passes the rule-cleaned text on and records a skip.
 marker and records a fail-closed entry. `classifier.fail_mode` left unset
 follows `ioscan.fail_mode`, so it is `closed` at L5–L6 and `open` below. At
 L5–L6 a hive with no model endpoint configured therefore withholds all
-untrusted text until one is set, or until the owner sets
+untrusted text until one is set (including a model gateway, see **Which model
+endpoint** below), or until the owner sets
 `classifier.backend: claude`, `copilot` or `omp` (see **CLI backend** below),
 `classifier.enabled: false` or `classifier.fail_mode: open`. The boot log
 says so in one line, and the dashboard shows a persistent
@@ -179,6 +180,20 @@ L4↔L5 level change, applies immediately; a model endpoint change or a direct
 `hive.yaml` edit takes effect after a restart. The Security tab exposes
 `ioscan.fail_mode` (which the classifier inherits), not
 `classifier.fail_mode`; the alert names that dashboard key.
+
+**Which model endpoint.** With `classifier.backend` empty, the classifier
+uses the first of these that has an endpoint: `governor.trajectory`, then
+`governor.litellm`, then a model gateway from Settings → Model Gateways
+(`governor.gateways`). For the gateway it takes the first gateway listed,
+or else the first gateway of kind `litellm`, with that gateway's
+`default_model`. It skips a gateway with no endpoint or of kind `watsonx`,
+which needs an IAM-minted bearer rather than the raw key. The gateway is
+used by the classifier only and does not turn on Trajectory Review, which
+still reads `governor.trajectory` and `governor.litellm` alone. Only when
+none of these resolves does boot fall back to the agents' CLI. The boot log
+line `ioscan semantic classifier enabled` names the source in
+`endpoint_from`, and the `ioscan-classifier-blocked` alert says which route
+was tried (#20518).
 
 **What still passes.** The classifier has a budget of 64 calls per scheduler
 pass (8 with a CLI backend, see below). Text beyond that budget is passed on with a `budget_exhausted` skip in
