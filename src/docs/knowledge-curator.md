@@ -361,6 +361,21 @@ Body...
   advances), and the connector's status `last_error` lists each offending
   `repo/path` until it is fixed.
 
+**Freshness review.** The guide lane reviews repository-carried knowledge
+(`.hive/wiki/`, `docs/knowledge/`, `src/docs/knowledge/`, `.hive/knowledge/`
+and any directory the hive indexes as knowledge through
+`knowledge.bead_synthesizer.publish.path`, `knowledge.git_sources[].subpath`
+or a repo-wiki connector `dir`) once per repository per 7 days. Every guide policy mode
+(`pkg/policies/defaults/guide*.md`) compares each approved
+note (including a git note with no `state`, which the hive treats as approved) with what changed since its last commit and checks that the paths,
+identifiers and thresholds it names still exist. A stale note is reported only
+through that mode's existing gates, in the note's repository: an advisory bead
+at L2, an issue, or a documentation PR that edits or deprecates the note.
+That PR always carries the `documentation,hold` labels in every mode that
+opens one, so a human approves the note change before it merges; the guide
+never removes the hold. The review never changes a fact's `state` or `status`
+directly; a note changes only when a reviewed change to it merges.
+
 ### Facts written by connectors
 
 Each page becomes one fact with the deterministic slug
