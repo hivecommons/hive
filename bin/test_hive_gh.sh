@@ -241,6 +241,31 @@ forge_kind run-log/12 run view 12 --log --repo acme/widgets
 forge_kind run-log-failed/12 run view 12 --log-failed --repo acme/widgets
 forge_kind job-log/77 run view --job 77 --log --repo acme/widgets
 forge_kind job-log/78 run view 12 --job=78 --log --repo acme/widgets
+
+echo "=== Forgejo repos: the caller's own --json / --comments still go through the read relay (#20222) ==="
+forge_kind reviews/50 pr view 50 --json reviews,state --repo acme/widgets
+forge_kind reviews/50 pr view --json=latestReviews 50 --repo acme/widgets
+forge_kind comments/50 pr view 50 --comments --repo acme/widgets
+forge_kind comments/3 issue view 3 --json comments,title -R acme/widgets
+forge_kind pr/50 pr view 50 --json title,headRefOid --jq .title --repo acme/widgets
+forge_kind issue/3 issue view 3 --json labels --repo acme/widgets
+forge_kind checks/50 pr checks 50 --json name,state --repo acme/widgets
+forge_kind reviews/50 pr reviews 50 --json reviews --repo acme/widgets
+: >"$ARGV_LOG"
+out="$(fake_relay true & run_forge pr view 50 --json reviews --repo acme/widgets; wait)"
+if grep -q "answers this as its reviews read" <<<"$out" && grep -q -- "--jq and --template are not applied" <<<"$out"; then
+  pass "an own --json on a forge repo says the relay's JSON comes back unselected"
+else fail "own --json note" "$out"; fi
+: >"$ARGV_LOG"
+run_forge pr view 50 --web --repo acme/widgets >/dev/null
+if argv_has "--web" && [ -z "$(find "$READ_DIR" -name '*.json' ! -name '*.result.json' ! -name '*.rejected')" ]; then
+  pass "pr view --web on a forge repo still goes to gh"
+else fail "--web to gh" "$(tr '\n' ' ' <"$ARGV_LOG")"; fi
+: >"$ARGV_LOG"
+run_forge pr view 7 --json reviews --repo github.com/o/r >/dev/null
+if argv_has "--json" && argv_has "reviews" && [ -z "$(find "$READ_DIR" -name '*.json' ! -name '*.result.json' ! -name '*.rejected')" ]; then
+  pass "an own --json on a github.com repo goes to gh untouched"
+else fail "own --json on github.com to gh" "$(tr '\n' ' ' <"$ARGV_LOG")"; fi
 : >"$ARGV_LOG"
 run_forge run view 12 --repo acme/widgets >/dev/null
 if argv_has "--json" && [ -z "$(find "$READ_DIR" -name '*.json' ! -name '*.result.json' ! -name '*.rejected')" ]; then

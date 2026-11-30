@@ -22,6 +22,7 @@ type fakeClassifierSink struct {
 	sets        int
 	budget      int
 	unavailable func(error)
+	blockedKick func(agent string)
 }
 
 func (f *fakeClassifierSink) SetClassifier(c ioscan.Classifier, _ ioscan.Thresholds) {
@@ -32,6 +33,8 @@ func (f *fakeClassifierSink) SetClassifier(c ioscan.Classifier, _ ioscan.Thresho
 func (f *fakeClassifierSink) SetClassifierBudgetPerEval(n int) { f.budget = n }
 
 func (f *fakeClassifierSink) SetClassifierUnavailableFunc(fn func(error)) { f.unavailable = fn }
+
+func (f *fakeClassifierSink) SetClassifierBlockedKickFunc(fn func(string)) { f.blockedKick = fn }
 
 type fakeClassifierAlerts struct {
 	alerts map[string]string
@@ -427,6 +430,70 @@ func TestInstallIoscanClassifier_RuntimeUnavailableAlert(t *testing.T) {
 	}
 }
 
+// The blocked-kick alert names the agents whose kicks were withheld while the
+// classifier was failing, once each, sorted and bounded, and links the
+// Settings that fix it: exact fields by their #settings/<key> anchor (#20519),
+// with a warning that the reviewer endpoint also starts the trajectory lane,
+// and the Model Gateways tab (#20523). A successful score forgets the names.
+func TestInstallIoscanClassifier_AlertNamesBlockedAgentsAndLinksSettings(t *testing.T) {
+	sink := &fakeClassifierSink{}
+	alerts := &fakeClassifierAlerts{}
+	logger, _ := ioscanBootLogger()
+	installIoscanClassifier(sink, alerts, ioscanBootConfig(6, "copilot", ""), logger, ioscanBootNow)
+	if sink.blockedKick == nil {
+		t.Fatal("install did not attach a blocked-kick callback to the scheduler")
+	}
+
+	// A blocked kick before any error is remembered but raises nothing.
+	sink.blockedKick("scanner")
+	if _, ok := alerts.blocked(); ok {
+		t.Fatal("blocked kick with no classifier error raised the alert")
+	}
+	sink.unavailable(fmt.Errorf("authentication failed"))
+	sink.blockedKick("reviewer")
+	sink.blockedKick("reviewer")
+	sink.blockedKick(" ")
+	msg, ok := alerts.blocked()
+	if !ok {
+		t.Fatal("alert not raised")
+	}
+	for _, want := range []string{
+		"Kicks withheld so far for: reviewer, scanner.",
+		"[Classifier backend](#settings/ioscan.classifier.backend)",
+		"[Model Gateways](#config/governor/Model%20Gateways)",
+		"[Reviewer endpoint](#settings/governor.trajectory.endpoint)",
+		"also turns on the trajectory review lane",
+		"pauses an agent that drifts",
+	} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("alert %q lacks %q", msg, want)
+		}
+	}
+	addsBefore := alerts.adds
+	sink.blockedKick("scanner")
+	if alerts.adds != addsBefore {
+		t.Fatalf("a repeated agent re-raised the alert: adds %d -> %d", addsBefore, alerts.adds)
+	}
+
+	for i := 0; i < ioscanClassifierMaxBlockedAgents+2; i++ {
+		sink.blockedKick(fmt.Sprintf("agent-%02d", i))
+	}
+	msg, _ = alerts.blocked()
+	if !strings.Contains(msg, " and 4 more.") || strings.Contains(msg, "agent-11") {
+		t.Fatalf("blocked-agent list is not bounded to %d names: %q", ioscanClassifierMaxBlockedAgents, msg)
+	}
+
+	// A successful score clears the alert and the names.
+	sink.unavailable(nil)
+	if _, ok := alerts.blocked(); ok {
+		t.Fatal("alert remains after a successful score")
+	}
+	sink.unavailable(fmt.Errorf("authentication failed"))
+	if msg, _ := alerts.blocked(); strings.Contains(msg, "Kicks withheld so far") {
+		t.Fatalf("names survived a successful score: %q", msg)
+	}
+}
+
 // A dashboard save re-runs the install against the live config (#16973):
 // switching to fail-open drops the stale unavailable classifier and clears
 // the alert, and naming a tool-less backend installs it, with no restart.
@@ -504,7 +571,7 @@ func TestOnACMMLevelChanged_ReinstallsIoscanClassifier(t *testing.T) {
 }
 
 // ioscanAlerts yields a nil interface, not a typed nil *dashboard.Server,
-// when the boot has no dashboard, so raiseIoscanClassifierAlert's nil check
+// when the boot has no dashboard, so the blocked-kick alert's nil check
 // holds.
 func TestBootIoscanAlerts_NilWithoutDashboard(t *testing.T) {
 	var b *boot
@@ -598,5 +665,90 @@ func TestIoscanClassifierGateway(t *testing.T) {
 	installIoscanClassifier(sink, nil, cfg, logger, ioscanBootNow)
 	if !strings.Contains(logs.String(), "governor.litellm") || strings.Contains(logs.String(), "Model Gateways") {
 		t.Fatalf("governor.litellm did not win over the gateway fallback:\n%s", logs.String())
+	}
+}
+
+// stubIoscanCLIAuthProbe replaces the fallback CLI's sign-in check for one
+// test and records which backends were probed.
+func stubIoscanCLIAuthProbe(t *testing.T, state ioscan.CLIAuthState) *[]string {
+	t.Helper()
+	var probed []string
+	prev := ioscanClassifierCLIAuthProbe
+	ioscanClassifierCLIAuthProbe = func(_ context.Context, backend string) ioscan.CLIAuthState {
+		probed = append(probed, backend)
+		return state
+	}
+	t.Cleanup(func() { ioscanClassifierCLIAuthProbe = prev })
+	return &probed
+}
+
+// A fallback CLI whose own sign-in check reports it signed out is not
+// installed (it would fail every score); the alert says why and points at
+// the model gateway instead (#20524).
+func TestInstallIoscanClassifier_SkipsSignedOutFallbackCLI(t *testing.T) {
+	probed := stubIoscanCLIAuthProbe(t, ioscan.CLIAuthSignedOut)
+	sink := &fakeClassifierSink{}
+	alerts := &fakeClassifierAlerts{}
+	logger, logs := ioscanBootLogger()
+	installIoscanClassifier(sink, alerts, ioscanBootConfigWithAgents(t, 6, "claude", "claude"), logger, ioscanBootNow)
+	if len(*probed) != 1 || (*probed)[0] != "claude" {
+		t.Fatalf("probed %v, want [claude]", *probed)
+	}
+	if _, ok := sink.classifier.(ioscan.UnavailableClassifier); !ok || sink.budget != 0 {
+		t.Fatalf("installed %T (budget %d), want UnavailableClassifier and no CLI budget", sink.classifier, sink.budget)
+	}
+	msg, ok := alerts.blocked()
+	if !ok {
+		t.Fatal("signed-out fallback CLI raised no blocked-kick alert")
+	}
+	for _, want := range []string{"claude CLI most of the hive's agents run on, which was skipped", "not signed in on the hive host", "add a model gateway", ioscanModelGatewaysLink} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("alert %q lacks %q", msg, want)
+		}
+	}
+	if !strings.Contains(logs.String(), "signed_out_cli=claude") {
+		t.Errorf("boot log does not name the signed-out CLI:\n%s", logs.String())
+	}
+
+	// Fail-open: nothing installed, no alert.
+	stubIoscanCLIAuthProbe(t, ioscan.CLIAuthSignedOut)
+	cfg := ioscanBootConfigWithAgents(t, 6, "claude")
+	cfg.Ioscan.Classifier.FailMode = "open"
+	sink, alerts = &fakeClassifierSink{}, &fakeClassifierAlerts{}
+	installIoscanClassifier(sink, alerts, cfg, logger, ioscanBootNow)
+	if _, ok := alerts.blocked(); ok || sink.sets != 0 {
+		t.Fatalf("fail-open with a signed-out CLI: alerts=%v sets=%d", alerts.alerts, sink.sets)
+	}
+}
+
+// A signed-in or unknown answer keeps today's fallback, and an explicit
+// backend or a resolved endpoint is never probed.
+func TestInstallIoscanClassifier_ProbeKeepsFallbackUnlessSignedOut(t *testing.T) {
+	for _, state := range []ioscan.CLIAuthState{ioscan.CLIAuthUnknown, ioscan.CLIAuthSignedIn} {
+		stubIoscanCLIAuthProbe(t, state)
+		sink := &fakeClassifierSink{}
+		logger, logs := ioscanBootLogger()
+		installIoscanClassifier(sink, &fakeClassifierAlerts{}, ioscanBootConfigWithAgents(t, 6, "claude"), logger, ioscanBootNow)
+		if _, ok := sink.classifier.(*ioscan.CachedClassifier); !ok {
+			t.Fatalf("state %v: installed %T, want the claude CLI classifier", state, sink.classifier)
+		}
+		if !strings.Contains(logs.String(), "backend_from_agents=true") {
+			t.Fatalf("state %v: fallback not used:\n%s", state, logs.String())
+		}
+	}
+
+	probed := stubIoscanCLIAuthProbe(t, ioscan.CLIAuthSignedOut)
+	cfg := ioscanBootConfigWithAgents(t, 6, "copilot")
+	cfg.Ioscan.Classifier.Backend = "claude"
+	sink := &fakeClassifierSink{}
+	installIoscanClassifier(sink, nil, cfg, slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)), ioscanBootNow)
+	if _, ok := sink.classifier.(*ioscan.CachedClassifier); !ok {
+		t.Fatalf("explicit backend: installed %T, want the CLI classifier", sink.classifier)
+	}
+	cfg = ioscanBootConfigWithAgents(t, 6, "claude")
+	cfg.Governor.LiteLLM.Endpoint = "http://litellm.example:4000"
+	installIoscanClassifier(&fakeClassifierSink{}, nil, cfg, slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)), ioscanBootNow)
+	if len(*probed) != 0 {
+		t.Fatalf("probed %v for an explicit backend or a resolved endpoint", *probed)
 	}
 }

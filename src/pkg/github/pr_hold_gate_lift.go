@@ -39,6 +39,7 @@ func (c *Client) LatestHoldGateLift(ctx context.Context, repo string, number int
 		lift        holdguard.GateLift
 		found       bool
 		forcePushAt time.Time
+		liftLabel   string
 	)
 	for {
 		page, resp, err := c.client.Issues.ListIssueTimeline(ctx, owner, repoName, number, opts)
@@ -65,6 +66,7 @@ func (c *Client) LatestHoldGateLift(ctx context.Context, repo string, number int
 					ActorIsHive: c.isHiveAccount(actor),
 					ActorIsBot:  isBotUser(actor),
 				}
+				liftLabel = label
 				found = true
 			case "head_ref_force_pushed":
 				// Only a force-push that produced the current head dates its
@@ -88,6 +90,15 @@ func (c *Client) LatestHoldGateLift(ctx context.Context, repo string, number int
 	}
 	if !forcePushAt.IsZero() {
 		lift.LatestPushAt, lift.PushEvidence = forcePushAt, holdguard.PushEvidenceForcePush
+	}
+	if lift.ActorIsHive {
+		// A hold released from the Hive dashboard is written with the App's
+		// token; the dashboard's actor note names the person (#20450).
+		actor, err := c.dashboardHoldReleaseActor(ctx, owner, repoName, number, liftLabel, lift.LiftedAt)
+		if err != nil {
+			return holdguard.GateLift{}, false, err
+		}
+		lift.DashboardActor = actor
 	}
 	return lift, true, nil
 }
