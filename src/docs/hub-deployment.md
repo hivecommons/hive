@@ -183,7 +183,7 @@ per request with the hive id and counts.
 
 **colony is the only hub customer store
 ([#20150](https://github.com/hivecommons/hive/issues/20150)).** Every hub
-boots the colony-only store described under [colony-only](#colony-only)
+boots the colony-only store described under [colony-only](#colony-only-opt-in)
 below, whatever `HIVE_HUB_CUSTOMER_STORE` says. `json` and `shadow` are
 retired: a hub that still sets either (or an unknown value) logs
 `hub customer store: retired or unknown mode; the colony store is used` and
