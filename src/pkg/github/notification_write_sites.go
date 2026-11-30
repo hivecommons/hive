@@ -100,6 +100,7 @@ var notificationWriteSites = map[string]NotificationWriteSite{
 	"github.(*Client).appendFoldedFinding":                   {Class: NotificationClassAttention},
 	"github.(*Client).bindProwLgtm":                          {Class: NotificationClassAttention},
 	"github.(*Client).commentOnHumanFiledTwin":               {Class: NotificationClassAttention},
+	"github.(*Client).createIssue":                           {Class: NotificationClassAttention},
 	"main.(*forgeRequestRelay).handleIssue":                  {Class: NotificationClassAttention},
 	"github.(*Client).handleOneIssueRequestFrom":             {Class: NotificationClassAttention},
 	"github.(*Client).parkClankerRequestedPR":                {Class: NotificationClassAttention},

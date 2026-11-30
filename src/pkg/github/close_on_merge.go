@@ -595,14 +595,6 @@ func closeOnMergePRHasClosingKeyword(pr *gh.PullRequest, prRepo, issueRepo strin
 	return ok
 }
 
-// closeOnMergePRRefsOnly reports whether the PR's only textual reference to
-// the issue is non-closing (`Refs`, `Part of`, ...): such a PR never closes
-// the issue through close-on-merge, whatever the claim ledger or the branch
-// name say (hivecommons/hive#19956).
-func closeOnMergePRRefsOnly(pr *gh.PullRequest, prRepo, issueRepo string, issue int) bool {
-	return !closeOnMergePRHasClosingKeyword(pr, prRepo, issueRepo, issue) && closeOnMergePRRefsIssue(pr, prRepo, issueRepo, issue)
-}
-
 func closeOnMergePRRefsIssue(pr *gh.PullRequest, prRepo, issueRepo string, issue int) bool {
 	if pr == nil || issue <= 0 {
 		return false

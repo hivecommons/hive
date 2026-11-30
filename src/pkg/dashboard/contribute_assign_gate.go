@@ -111,7 +111,10 @@ func (h *ContributeWSHub) assignGateRefusal(ctx context.Context, repoFull string
 	if res.Reason != "" {
 		return res.Reason, nil
 	}
-	if label, ok := h.contributeSkipLabel(res.Labels); ok {
+	// The live read carries no author trust, so a trusted author's
+	// reporter-trust awaiting label still counts here (the cached candidate
+	// check already applied the trusted exemption).
+	if label, ok := h.contributeSkipLabel(res.Labels, false); ok {
 		return "contribute skip label: " + label, nil
 	}
 	return "", nil
