@@ -98,6 +98,30 @@ func (o *reviewThreadOwners) owner(repo string, number int) (string, bool) {
 	return "", false
 }
 
+// newRelayOpenedPRLookup is the relay's record of the PRs it opened for a
+// lane (audit trail agent_pr_created, reused and duplicate rows excluded),
+// cached like the proxy's OwnPR seam. The person's-PR base gate (#20634)
+// reads it.
+func newRelayOpenedPRLookup(org func() string) github.RelayOpenedPRLookup {
+	owners := &reviewThreadOwners{
+		org: org,
+		load: func(org string, since time.Time) map[string]string {
+			return auditPRAgentsOpened(org, since, "")
+		},
+		now: time.Now,
+	}
+	return relayOpenedFromOwners(owners)
+}
+
+// relayOpenedFromOwners adapts the audit-trail owner cache to the relay's
+// opened-PR lookup: any agent on record means the relay opened the PR.
+func relayOpenedFromOwners(owners *reviewThreadOwners) github.RelayOpenedPRLookup {
+	return func(repo string, number int) bool {
+		_, ok := owners.owner(repo, number)
+		return ok
+	}
+}
+
 // newReviewThreadGuard builds the proxy's review-thread gate seams (#19096):
 // PR ownership from the audit trail, the hive's App bot login, and the hook
 // that keeps a refused reply for the sweep's needs-human note.

@@ -9,6 +9,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	gh "github.com/google/go-github/v72/github"
 )
 
 // personBaseMock serves the ordinary pr-request mock, except that a PR list
@@ -120,4 +122,106 @@ func fullPRPage() string {
 		parts = append(parts, fmt.Sprintf(`{"number":%d,"state":"closed","user":{"login":"hive-app[bot]","type":"Bot"}}`, i))
 	}
 	return "[" + strings.Join(parts, ",") + "]"
+}
+
+// TestPRRequestWatcher_PersonPRBaseOwnership pins who counts as the hive for
+// the gate (#20634 review): the App bot login, configured hive bot logins and
+// the relay's own record of PRs it opened. The token's resolved GET /user
+// login and the configured ai_author are the owner's person account on a PAT
+// hive, so a PR they authored by hand must still be refused, and another
+// organisation's bot counts as a person (fail closed).
+func TestPRRequestWatcher_PersonPRBaseOwnership(t *testing.T) {
+	const base = "owner-person/feature"
+	prBy := func(login, typ string) string {
+		return fmt.Sprintf(`[{"number":7,"state":"open","user":{"login":%q,"type":%q},"labels":[]}]`, login, typ)
+	}
+	cases := []struct {
+		name        string
+		headPRs     string
+		selfLogin   string
+		aiAuthor    string
+		extraBots   []string
+		relayOpened map[string]bool
+		wantCreate  int
+		wantGate    bool
+	}{
+		{name: "author is the client's resolved self login: refused", headPRs: prBy("owner-person", "User"), selfLogin: "owner-person", wantGate: true},
+		{name: "self login match is case-insensitive and still refused", headPRs: prBy("Owner-Person", "User"), selfLogin: "owner-person", wantGate: true},
+		{name: "author is the configured ai_author: refused", headPRs: prBy("owner-person", "User"), aiAuthor: "owner-person", wantGate: true},
+		{name: "dependabot is a person here: refused", headPRs: prBy("dependabot[bot]", "Bot"), wantGate: true},
+		{name: "renovate is a person here: refused", headPRs: prBy("renovate[bot]", "Bot"), wantGate: true},
+		{name: "configured hive bot login opens", headPRs: prBy("other-hive[bot]", "Bot"), extraBots: []string{"other-hive[bot]"}, wantCreate: 1},
+		{name: "relay-opened PR under the owner's login opens", headPRs: prBy("owner-person", "User"), selfLogin: "owner-person", relayOpened: map[string]bool{"o/r#7": true}, wantCreate: 1},
+		{name: "relay record for another PR does not count", headPRs: prBy("owner-person", "User"), selfLogin: "owner-person", relayOpened: map[string]bool{"o/r#8": true}, wantGate: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			created, lookups := 0, 0
+			srv := personBaseMock(t, base, tc.headPRs, 0, &created, &lookups)
+			defer srv.Close()
+			c := testClient(t, srv.URL)
+			c.appBotLogin = "hive-app[bot]"
+			c.SetAdditionalBotLogins(tc.extraBots)
+			if tc.selfLogin != "" {
+				c.selfLoginMu.Lock()
+				c.selfLogin = tc.selfLogin
+				c.selfLoginMu.Unlock()
+			}
+			if tc.aiAuthor != "" {
+				c.SetHiveIdentity(HiveIdentity{AIAuthor: tc.aiAuthor, AppLogin: "hive-app[bot]"})
+			}
+			if tc.selfLogin != "" || tc.aiAuthor != "" {
+				// The trap the gate must avoid: the broad helper calls this
+				// author the hive's.
+				if !c.isHiveAccount(&gh.User{Login: gh.Ptr("owner-person")}) {
+					t.Fatal("test setup: isHiveAccount should match the owner's login here")
+				}
+			}
+			var asked []string
+			if tc.relayOpened != nil {
+				c.SetRelayOpenedPRLookup(func(repo string, number int) bool {
+					key := fmt.Sprintf("%s#%d", repo, number)
+					asked = append(asked, key)
+					return tc.relayOpened[key]
+				})
+			}
+
+			reqPath := runPersonBaseRequest(t, c, base)
+
+			if created != tc.wantCreate {
+				t.Fatalf("PRs created = %d, want %d", created, tc.wantCreate)
+			}
+			if lookups == 0 {
+				t.Fatal("base was not looked up")
+			}
+			res := readPRResult(t, reqPath)
+			gated := strings.Contains(res.Error, "PR "+GatePersonPRBase+" rejected")
+			if gated != tc.wantGate {
+				t.Fatalf("gate refusal = %v, want %v (result %+v)", gated, tc.wantGate, res)
+			}
+			if tc.relayOpened != nil && (len(asked) == 0 || asked[0] != "o/r#7") {
+				t.Fatalf("relay record asked %v, want o/r#7", asked)
+			}
+		})
+	}
+}
+
+func TestSetRelayOpenedPRLookup_NilClearsAndNilClientSafe(t *testing.T) {
+	var nilClient *Client
+	nilClient.SetRelayOpenedPRLookup(func(string, int) bool { return true })
+	if nilClient.personPRBaseOwnedByHive("o/r", 1, "x") {
+		t.Fatal("nil client must own nothing")
+	}
+	c := testClient(t, "http://127.0.0.1:0")
+	c.SetRelayOpenedPRLookup(func(string, int) bool { return true })
+	if !c.personPRBaseOwnedByHive("o/r", 1, "owner-person") {
+		t.Fatal("relay record should count the PR as the hive's")
+	}
+	if c.personPRBaseOwnedByHive("o/r", 1, " ") {
+		t.Fatal("an empty author is never the hive's")
+	}
+	c.SetRelayOpenedPRLookup(nil)
+	if c.personPRBaseOwnedByHive("o/r", 1, "owner-person") {
+		t.Fatal("cleared lookup must no longer count the PR as the hive's")
+	}
 }
