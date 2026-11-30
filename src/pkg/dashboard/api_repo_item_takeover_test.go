@@ -523,7 +523,7 @@ func TestDelegatedDecisionForkRehomeRefusedNoAdoption(t *testing.T) {
 	store.MarkForkRehomeRefused(key, "feed")
 	s := newTestServer()
 	s.stageStore = store
-	var in delegatedecision.Input
+	in = delegatedecision.Input{}
 	s.gatherDelegatedRecordedPark("o/r", 7, "feed", &in)
 	if !in.ForkRehomeRefused {
 		t.Fatalf("gather did not read the refusal: %+v", in)
