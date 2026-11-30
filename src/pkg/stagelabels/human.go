@@ -1238,7 +1238,9 @@ func DecisionComment(r Route) string {
 // route is reached only when it cannot (no issue, or the issue was
 // already re-authored once: reauthoredFrom names that earlier PR) and
 // lists the answers left: give direction, hand it to a person, or close
-// it as not planned. Re-authoring is never offered as a human choice.
+// it as not planned. Re-authoring is never offered as a human choice. A
+// contributor's PR the hive adopted in place takes the same route, never
+// re-authored, since the PR is not the hive's.
 func FixerExhaustedRoute(head string, attempts int, summary string, reauthoredFrom int) Route {
 	reasons := []string{"the hive's fixer gave up after " + strconv.Itoa(attempts) + " attempts on `" + ShortSHA(head) + "`; no fix job is running"}
 	if summary = strings.TrimSpace(summary); summary != "" {
@@ -1255,10 +1257,34 @@ func FixerExhaustedRoute(head string, attempts int, summary string, reauthoredFr
 		ActionsHeading: "Your options:",
 		Actions: []string{
 			"**Give direction** — reply `/hive decision <what to change>` (or *Give direction* in the tracker); the hive's fixer gets one more run with your note.",
-			"**Hand it to a person** — push to the branch yourself or say who takes it; the hive steps back while a human owns it.",
-			"**Close as not planned** — close the PR (or *Close as not planned* under Decide… in the tracker) when the change is no longer wanted.",
+			fixerExhaustedHandOverAction,
+			fixerExhaustedCloseAction,
 		},
 	}
+}
+
+// The fixer-exhausted answers both routes share.
+const (
+	fixerExhaustedHandOverAction = "**Hand it to a person** — push to the branch yourself or say who takes it; the hive steps back while a human owns it."
+	fixerExhaustedCloseAction    = "**Close as not planned** — close the PR (or *Close as not planned* under Decide… in the tracker) when the change is no longer wanted."
+)
+
+// FixerExhaustedContributorRoute is FixerExhaustedRoute for a contributor's
+// PR the hive adopted in place. It is never re-authored (the PR is not the
+// hive's), and no fixer run is promised: at the cap the dispatcher refuses
+// every further fix, a person's direction included. The fix cycle cap makes
+// the head's verdict requires_human, so approving the head leads: it is
+// named whether or not the verdict has flipped when this comment is written,
+// since the comment is posted once per head.
+func FixerExhaustedContributorRoute(head string, attempts int, summary string) Route {
+	r := FixerExhaustedRoute(head, attempts, summary, 0)
+	r.SelfAuthored = false
+	r.Actions = []string{
+		"**Approve to merge as is**: a trusted merger's GitHub **Approve** review of `" + ShortSHA(head) + "`, or a `/hive approve` or `/hive decision approve` reply, releases the review hold (the fix cycle cap made the verdict `requires_human`); the PR then follows the merge path once CI and the other gates pass. Nothing more is fixed.",
+		fixerExhaustedHandOverAction,
+		fixerExhaustedCloseAction,
+	}
+	return r
 }
 
 // BotAuthorFindingRoute is the 085 route for a PR another bot opened when

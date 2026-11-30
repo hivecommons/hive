@@ -42,6 +42,11 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 	// hivecommons/hive#15744: the hive's own PR after its fixer spent the
 	// re-engagement cap; nobody is fixing it any more.
 	fixerAttempts, fixerExhausted := stagelabels.ParseFixerExhausted(base)
+	// A contributor's PR the hive adopted in place parks the same way once
+	// its fixer gave up. At the cap the dispatcher refuses every further
+	// fix, a person's direction included, and the head's verdict is the fix
+	// cycle cap's requires_human, so an approval is the answer that moves it.
+	fixerExhaustedContributor := fixerExhausted && fixerExhaustedContributorPR(it)
 	// Another bot's PR the reviewer asked to change: nobody pushes to the
 	// branch that bot regenerates, so the fix lands on the base branch.
 	botAuthorFinding := lower == stagelabels.LaneReasonBotAuthorFinding
@@ -132,7 +137,11 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 		if finding := decisionFixerExhaustedFinding(it, verdict); finding != "" {
 			d.Question += ": " + finding
 		}
-		d.Question += ". Give direction, hand it to a person, or close it as not planned?"
+		if fixerExhaustedContributor {
+			d.Question += ". Approve it to merge as is, or close it as not planned?"
+		} else {
+			d.Question += ". Give direction, hand it to a person, or close it as not planned?"
+		}
 	case botOptionalRed:
 		d.Question = "Only the non-required check `" + botOptionalRedCheck + "` is red on this bot's PR, which a person merges; the merge-request relay refuses any failed check and the hive won't fix a bot's branch. Merge it by hand, re-run or fix the check, or close it?"
 	case botAuthorFinding:
@@ -257,7 +266,9 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 		approveOK, approveWhy = false, "Approving does not clear the reviewer's change request. Merge it yourself on GitHub to take it as is."
 	case fixerExhausted:
 		d.Blocker = "The fix dispatcher refuses another fix for this head (" + strconv.Itoa(fixerAttempts) + " attempts spent). No agent is on it until a person decides."
-		approveOK, approveWhy = false, "The head still carries the reviewer's unresolved findings; approving does not fix them."
+		if !fixerExhaustedContributor {
+			approveOK, approveWhy = false, "The head still carries the reviewer's unresolved findings; approving does not fix them."
+		}
 	case reviewerDeferred:
 		d.Blocker = "The hive will not merge until a person decides."
 		if hold := strings.TrimSpace(it.TrustedAuthorMerges); hold != "" {
@@ -308,7 +319,9 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 		// for merge-now (rebaseMergeFailureOptions).
 		d.Options = slices.Insert(d.Options, 0, decisionOption(decisionActionAdopt, rebasemerge.OptionAdoptFreshLabel, true, ""))
 	}
-	if fixerExhausted {
+	if fixerExhaustedContributor {
+		d.Options = decisionLeadFixerExhaustedContributor(d.Options)
+	} else if fixerExhausted {
 		d.Options = decisionLeadFixerExhausted(d.Options, it)
 	}
 	if botAuthorFinding || botOptionalRed {
@@ -485,6 +498,43 @@ func decisionLeadFixerExhausted(opts []StageTrackerDecisionOption, it StageTrack
 	for _, o := range opts {
 		switch o.Action {
 		case decisionActionDirection, decisionActionAdopt:
+			continue
+		case decisionActionCloseWontfix:
+			o.Label = "Close as not planned"
+			o.Consequence = "Closes this PR as not planned; the issue stays open for someone else."
+		}
+		out = append(out, o)
+	}
+	return out
+}
+
+// fixerExhaustedContributorPR reports whether a fixer-exhausted row is a
+// contributor's PR (an agent's or a person's) rather than the hive's own:
+// the stage engine parks one only when the hive adopted it in place.
+func fixerExhaustedContributorPR(it StageTrackerItem) bool {
+	return it.AuthorKind == authorKindClanker || it.AuthorKind == authorKindHuman
+}
+
+// decisionLeadFixerExhaustedContributor shapes the options for an adopted
+// contributor's PR whose fixer gave up: Approve leads (the fix cycle cap
+// made the head's verdict requires_human, which an approval releases), and
+// close reads "not planned". Neither Give direction nor Adopt is offered:
+// the dispatcher refuses every fix at the cap, so a direction reaches no
+// one, and the hive already owns the branch.
+func decisionLeadFixerExhaustedContributor(opts []StageTrackerDecisionOption) []StageTrackerDecisionOption {
+	out := make([]StageTrackerDecisionOption, 0, len(opts))
+	for _, o := range opts {
+		switch o.Action {
+		case decisionActionDirection, decisionActionAdopt:
+			continue
+		case decisionActionApprove:
+			if !o.Enabled {
+				out = append(out, o)
+				continue
+			}
+			o.Lead = true
+			o.Consequence = "Merges this head as is once CI and the other merge gates pass; the reviewer's last findings stay unfixed."
+			out = append([]StageTrackerDecisionOption{o}, out...)
 			continue
 		case decisionActionCloseWontfix:
 			o.Label = "Close as not planned"

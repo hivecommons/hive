@@ -1306,26 +1306,42 @@ func (c *Engine) workflowApprovalSnippet(reason string) string {
 }
 
 // fixDispatchStatusFor reads the review fixer's standing on obs's head for
-// a hive-authored PR; ok is false when the engine has no dispatch reader or
-// the PR is not the hive's (the hive never fixes a PR it did not open).
-func (c *Engine) fixDispatchStatusFor(obs stageObservation, pass *stageengine.PRPassFacts) (review.FixDispatchStatus, bool) {
+// a PR the hive fixes: one it authored (hiveFixedPR), or a contributor's PR
+// it adopted in place (adoptedInPlace, the store's in-place adoption
+// record), whose branch the hive's fixer pushes. ok is false when the
+// engine has no dispatch reader or the PR is neither (the hive never fixes
+// a PR it did not open or adopt in place).
+func (c *Engine) fixDispatchStatusFor(obs stageObservation, pass *stageengine.PRPassFacts, adoptedInPlace bool) (review.FixDispatchStatus, bool) {
 	if c == nil || c.fixDispatch == nil || obs.Number <= 0 {
 		return review.FixDispatchStatus{}, false
 	}
-	if obs.Lane != stageLaneSelf && !(pass != nil && pass.AuthorIsApp) && obs.AuthorKind != authorkind.Hive {
+	if !hiveFixedPR(obs, pass) && !adoptedInPlace {
 		return review.FixDispatchStatus{}, false
 	}
 	return c.fixDispatch(obs.Owner+"/"+obs.Repo, obs.Number, obs.HeadSHA)
 }
 
+// hiveFixedPR reports whether obs is the hive's own PR for the fixer's
+// standing: the self lane, the App's login, or the hive author kind.
+func hiveFixedPR(obs stageObservation, pass *stageengine.PRPassFacts) bool {
+	return obs.Lane == stageLaneSelf || (pass != nil && pass.AuthorIsApp) || obs.AuthorKind == authorkind.Hive
+}
+
 // fixerExhaustedRoute is the 085 route (and so the entry comment, once per
-// head) for a hive PR whose fixer gave up (hivecommons/hive#15744).
-func (c *Engine) fixerExhaustedRoute(obs stageObservation, fixer review.FixDispatchStatus, reauthoredFrom int) stagelabels.Route {
+// head) for a PR whose fixer gave up (hivecommons/hive#15744): the hive's
+// own, or, with contributor set, a contributor's PR it adopted in place
+// (stagelabels.FixerExhaustedContributorRoute: approve leads, no fixer run
+// promised).
+func (c *Engine) fixerExhaustedRoute(obs stageObservation, fixer review.FixDispatchStatus, reauthoredFrom int, contributor bool) stagelabels.Route {
 	v := obs.Detail.Verdict
 	if !obs.Detail.VerdictKnown {
 		v = c.contributorLaneVerdictFor(obs.Owner+"/"+obs.Repo, obs.Number, obs.HeadSHA)
 	}
-	return stagelabels.FixerExhaustedRoute(obs.HeadSHA, fixer.Attempts, fixerExhaustedSummary(v, obs.LaneReason), reauthoredFrom)
+	summary := fixerExhaustedSummary(v, obs.LaneReason)
+	if contributor {
+		return stagelabels.FixerExhaustedContributorRoute(obs.HeadSHA, fixer.Attempts, summary)
+	}
+	return stagelabels.FixerExhaustedRoute(obs.HeadSHA, fixer.Attempts, summary, reauthoredFrom)
 }
 
 // botAuthorFinding returns the author login when obs is another bot's PR

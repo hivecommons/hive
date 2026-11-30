@@ -337,7 +337,16 @@ the hive still asks the question. Such a PR also takes `/hive help`,
 comment posted after the question was asked answers it, so an answer to an
 earlier head's question never answers a later one. A decision given after the
 head moved past the question gets one reply saying nothing was recorded and
-that the hive asks again if the new head still needs a person. On any PR, at
+that the hive asks again if the new head still needs a person. A trusted
+merger's `/hive decision` on a PR the hive is not asking about (not at 085 or
+070, and no verdict on the head asking a person) is not recorded either: it
+gets one reply saying so (none when the hive already recorded a decision
+from that comment), naming the PR's stage and what works on it now (an
+**Approve** review or `/hive approve` after a `requires_human` verdict, a
+*changes requested* review), instead of silence. Anyone else's gets no reply.
+An adopted contributor PR whose fixer ran out of attempts is asked about: its
+verdict becomes `requires_human` at the fix cycle cap, so the decision is
+recorded there. On any PR, at
 085 and 070 too, when a recorded approval cannot act yet because the PR
 conflicts with its base branch, the reply says so. A recorded `/hive decision
 approve` does not lift the review hold on the dashboard, which follows the

@@ -66,7 +66,8 @@ func TestStageTrackerFixerExhaustedCaption(t *testing.T) {
 
 // The hive re-authors its own exhausted PR by itself, so the 085 card on a
 // hive-authored PR never offers "re-author": Give direction leads, close
-// reads "not planned". A contributor clanker's PR gets Adopt instead.
+// reads "not planned". A contributor's PR (adopted in place) is covered by
+// TestDecisionForPRFixerExhaustedContributorLeadsWithApprove.
 func TestDecisionForPRFixerExhaustedNoReauthorOnHivePR(t *testing.T) {
 	it := StageTrackerItem{
 		Repo: "hivecommons/hive", Number: 15308, Kind: "pr", Stage: trackerNumberNeedsDecision,
@@ -98,10 +99,34 @@ func TestDecisionForPRFixerExhaustedNoReauthorOnHivePR(t *testing.T) {
 	if !sawClose {
 		t.Fatalf("no close-as-not-planned option: %+v", d.Options)
 	}
-	agent := it
-	agent.AuthorKind, agent.Author = authorKindClanker, "thatguywob"
-	d = decisionForPR(agent, nil, "", false)
-	if len(d.Options) < 2 || d.Options[0].Action != decisionActionDirection || d.Options[1].Action != decisionActionAdopt || d.Options[1].Label != "Adopt as hive PR" {
-		t.Fatalf("contributor options = %+v", d.Options)
+}
+
+// A contributor's PR the hive adopted in place parks at 085 fixer-exhausted
+// too. At the cap the dispatcher refuses every fix, a person's direction
+// included, and the head's verdict is the fix cycle cap's requires_human:
+// Approve leads, enabled, and neither Give direction (it would reach no
+// fixer) nor Adopt (the hive owns the branch already) is offered.
+func TestDecisionForPRFixerExhaustedContributorLeadsWithApprove(t *testing.T) {
+	for _, kind := range []string{authorKindClanker, authorKindHuman} {
+		it := StageTrackerItem{
+			Repo: "acme/widgets", Number: 7, Kind: "pr", Stage: trackerNumberNeedsDecision,
+			AuthorKind: kind, Author: "contributor",
+			Reason: stagelabels.FixerExhaustedReason(6),
+		}
+		d := decisionForPR(it, &review.Aggregate{Verdict: review.VerdictRequiresHuman, HumanSummaries: []string{"Close error is dropped"}}, "", false)
+		if d == nil || !strings.Contains(d.Question, "6 attempts") || !strings.Contains(d.Question, "Approve it to merge as is") || strings.Contains(d.Question, "Give direction") {
+			t.Fatalf("%s: decision = %+v", kind, d)
+		}
+		if len(d.Options) == 0 || d.Options[0].Action != decisionActionApprove || !d.Options[0].Lead || !d.Options[0].Enabled {
+			t.Fatalf("%s: lead option = %+v", kind, d.Options)
+		}
+		for i, o := range d.Options {
+			if o.Action == decisionActionDirection || o.Action == decisionActionAdopt || o.Action == "decide:re-author" {
+				t.Fatalf("%s: offered %q at %d: %+v", kind, o.Action, i, d.Options)
+			}
+			if o.Action == decisionActionApprove && i != 0 {
+				t.Fatalf("%s: duplicate approve option at %d: %+v", kind, i, d.Options)
+			}
+		}
 	}
 }
