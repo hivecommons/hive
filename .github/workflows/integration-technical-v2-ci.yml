@@ -137,6 +137,9 @@ jobs:
     - name: Go tool cache guard tests
       working-directory: .
       run: bash .github/scripts/test-go-toolcache-guard.sh
+    - name: Base registry fallback tests
+      working-directory: .
+      run: bash .github/scripts/test-base-registry-fallback.sh
     - name: Runner cache prune tests
       working-directory: .
       run: python3 .github/scripts/test-runner-cache-prune.py
@@ -586,7 +589,7 @@ jobs:
       uses: ./.github/actions/docker-base-registry
     - name: Build Docker image
       if: env.skip != 'true'
-      run: docker buildx build --load --network host --build-arg BASE_REGISTRY="$BASE_REGISTRY" -f "${{ matrix.file }}" -t "hive-ci-${{ matrix.name }}:test" .
+      run: bash .github/scripts/base-registry-fallback.sh run -- docker buildx build --load --network host --build-arg BASE_REGISTRY="$BASE_REGISTRY" -f "${{ matrix.file }}" -t "hive-ci-${{ matrix.name }}:test" .
     - name: Smoke test
       if: env.skip != 'true' && matrix.smoke == 'true'
       shell: bash
