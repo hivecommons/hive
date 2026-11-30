@@ -510,6 +510,60 @@ else
   FAIL=$((FAIL + 1))
 fi
 
+# ── #20222: a hive with no GitHub repository names the forge tools ───────────
+# On a Forgejo-only hive no GitHub token is minted, so the token-delivery
+# message sent operators to repair something that is not broken. With
+# HIVE_NO_GITHUB_FORGE set the call is still denied (rc 1, stub never called),
+# with reason=no_github_repo. The text must say only that gh cannot reach the
+# repo and name the hive-gh reads that the read relay serves (#20233, #20279),
+# never that hive-gh cannot reach Forgejo or that checks cannot be read.
+echo "-- no-GitHub hive denies with the forge tools, not a token fault (#20222) --"
+: >"$STUB_LOG"
+nogh_run() {
+  HIVE_GH_WRAPPER_REAL_GH="$STUB" \
+  STUB_LOG="$STUB_LOG" \
+  HIVE_AGENT="testagent" \
+  HIVE_AGENT_ID="testagent" \
+  HIVE_AGENT_MODE="ISSUES_PRS_MERGE" \
+  HIVE_AGENT_TOKEN_CACHE="$EMPTY_CACHE" \
+  HIVE_NO_GITHUB_FORGE="$1" \
+  HIVE_CONTRIBUTOR_MODE="false" \
+  bash "$WRAPPER" pr view 50 --repo owner/repo 2>&1
+}
+out="$(nogh_run forgejo)"
+rc=$?
+nogh_ok=true
+for want in "reason=no_github_repo" "gh cannot reach its repos" \
+  "hive-gh pr view <N>" "hive-gh issue view <N>" "hive-gh pr checks <N>" \
+  "hive-clone --repo" "hive-push-branch" "do not report a token fault"; do
+  [[ "$out" == *"$want"* ]] || { nogh_ok=false; echo "        missing: $want"; }
+done
+for unwanted in "repair token delivery" "hive-gh cannot" "and hive-gh" \
+  "no agent tool" "checks cannot"; do
+  [[ "$out" != *"$unwanted"* ]] || { nogh_ok=false; echo "        unexpected: $unwanted"; }
+done
+if [[ $rc -eq 1 && "$nogh_ok" == true && ! -s "$STUB_LOG" ]]; then
+  echo "  PASS: Forgejo-only hive is denied, names the hive-gh reads, hive-clone and hive-push-branch, and does not blame token delivery"
+  PASS=$((PASS + 1))
+else
+  echo "  FAIL: Forgejo-only hive is denied, names the hive-gh reads, hive-clone and hive-push-branch, and does not blame token delivery"
+  echo "        got rc=$rc out='$out'"
+  FAIL=$((FAIL + 1))
+fi
+# Any other off-GitHub forge (or a mixed one) is denied too, without the
+# Forgejo-only relay tools.
+out="$(nogh_run gitlab)"
+rc=$?
+if [[ $rc -eq 1 && "$out" == *"reason=no_github_repo"* && "$out" == *"forge: gitlab"* \
+  && "$out" != *"hive-clone"* && "$out" != *"repair token delivery"* && ! -s "$STUB_LOG" ]]; then
+  echo "  PASS: non-Forgejo no-GitHub hive is denied with the generic hint"
+  PASS=$((PASS + 1))
+else
+  echo "  FAIL: non-Forgejo no-GitHub hive is denied with the generic hint"
+  echo "        got rc=$rc out='$out'"
+  FAIL=$((FAIL + 1))
+fi
+
 # ── #4044: author gate must work for App INSTALLATION tokens ─────────────────
 # Staff agents hold ghs_ installation tokens, for which `gh api user` 403s
 # unconditionally — the #3982 oracle could NEVER resolve for them, so every

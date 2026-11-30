@@ -157,6 +157,21 @@ if ! _contributor_mode; then
     # mangled a multiline command) hung until the tool timeout and read as a
     # network failure. Fail loud and instant instead.
     export GH_PROMPT_DISABLED=1
+  elif [[ -n "${HIVE_NO_GITHUB_FORGE:-}" ]]; then
+    # Every repo of this hive is on another forge (#20222), so no GitHub token
+    # is ever minted and there is nothing for the operator to repair. Say so,
+    # and name the tools that do work. The variable only picks this wording:
+    # the call is denied either way, exactly as in the branch below.
+    # On Forgejo, hive-gh answers its reads through the hive's read relay
+    # (bin/hive-gh.sh, #20233/#20279) before gh is ever called, so this text
+    # appears for a direct gh call, a verb the relay does not serve, or a
+    # relay that did not answer. Only gh is unable to reach the repo.
+    _forge="${HIVE_NO_GITHUB_FORGE}"
+    _hint="work from this kick's prompt and the hive's relays (hive-open-issue, hive-open-pr, hive-push-branch)"
+    if [[ "$_forge" == "forgejo" ]]; then
+      _hint="read one pull request or issue with 'hive-gh pr view <N> --repo <owner/repo>', 'hive-gh issue view <N> --repo <owner/repo>' or 'hive-gh pr checks <N> --repo <owner/repo>' (reviews and comments with 'hive-gh pr reviews', 'hive-gh pr comments' or 'hive-gh issue comments'); for a checkout run 'hive-clone --repo <owner/repo> [--pr <N>]' (update with --fetch), and push with 'hive-push-branch'"
+    fi
+    _deny no_github_repo "this hive has no GitHub repository (forge: ${_forge}), so gh cannot reach its repos and no GitHub token exists to repair; do not report a token fault. Instead ${_hint}."
   else
     _deny token_cache_unavailable "per-agent scoped GitHub token not available, unreadable, or empty (${HIVE_AGENT_TOKEN_CACHE:-HIVE_AGENT_TOKEN_CACHE unset}); not falling back to the shared App token (audit H3) — report to the operator: on per-UID deployments repair token delivery, on native/shared-UID GitHub Enterprise set GH_HOST (e.g. github.ibm.com) before launch; see src/docs/troubleshooting.md#hive_agent_token_cache-unset-no-read-credential-available."
   fi

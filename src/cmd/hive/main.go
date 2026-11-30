@@ -1920,11 +1920,35 @@ func (b *boot) bootAdvisoryWith(deps bootAdvisoryDeps) bool {
 		AppBotLogin:        b.cfg.GitHub.BotLogin(),
 		AppBotUserID:       b.appBotUserIDResolver(),
 		BobSessionPrefix:   b.cfg.Governor.Bob.SessionPrefix,
+		NonGitHubForge:     b.nonGitHubForge,
 		InferenceDefaultModel: func(backend string) string {
 			return b.cfg.Governor.DefaultInferenceModel(backend)
 		},
 	}
 	return true
+}
+
+// nonGitHubForgeMixed is what nonGitHubForge returns for a hive whose repos
+// are all off GitHub but not all on the project's forge (for example a
+// Forgejo hive with one repo moved to GitLab by repo_policies). The gh wrapper
+// gives such a hive the generic hint, not the Forgejo relay tools.
+const nonGitHubForgeMixed = "mixed"
+
+// nonGitHubForge is crux.ProjectContext.NonGitHubForge: the hive's forge kind
+// when every repo is off GitHub (config.AllReposOffGitHub), else "". It reports
+// Forgejo under the same predicate as the scheduler's hiveOnForgejoOnly, so
+// the wrapper names the Forgejo relays only when the kick text does too.
+func (b *boot) nonGitHubForge() string {
+	if b.cfg == nil || !b.cfg.AllReposOffGitHub() {
+		return ""
+	}
+	kind := b.cfg.Project.ForgeKind()
+	for _, repo := range b.cfg.Project.Repos {
+		if b.cfg.ForgeKindForRepo(repo) != kind {
+			return nonGitHubForgeMixed
+		}
+	}
+	return kind
 }
 
 // appBotUserIDResolver returns the lazy lookup of the App bot's GitHub USER id
