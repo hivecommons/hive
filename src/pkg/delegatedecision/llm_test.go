@@ -120,6 +120,11 @@ func TestParseLLMDecision(t *testing.T) {
 		{name: "close under a direction verdict", in: llmIssue, raw: `{"verdict":"direction","text":"x","rationale":"y","actions":[{"kind":"comment-decision"},{"kind":"close-as-duplicate","target":3}]}`, wantErr: true},
 		{name: "approve-review under a direction verdict", in: llmPR, raw: `{"verdict":"direction","text":"x","rationale":"y","actions":[{"kind":"comment-decision"},{"kind":"approve-review"}]}`, wantErr: true},
 		{
+			name: "adopt-supersede on a fork head the hive cannot push to",
+			in:   Input{Repo: "acme/console", Kind: KindPR, Number: 8, ContributorOnline: false, ForkRehomeRefused: true},
+			raw:  `{"verdict":"adopt-supersede","text":"adopt now in supersede mode","rationale":"author offline","actions":[{"kind":"comment-decision"},{"kind":"adopt-supersede"}]}`, wantErr: true,
+		},
+		{
 			name:    "adopt-supersede verdict with its action",
 			in:      Input{Repo: "acme/console", Kind: KindPR, Number: 8, ContributorOnline: false},
 			raw:     `{"verdict":"adopt-supersede","text":"adopt now in supersede mode","rationale":"author offline","actions":[{"kind":"comment-decision"},{"kind":"adopt-supersede"}]}`,
@@ -248,5 +253,31 @@ func TestDeciderPrompts(t *testing.T) {
 	}
 	if got := strings.Count(DeciderUserPrompt(llmIssue, long), "---\nentry"); got != llmMaxThreadEntries {
 		t.Fatalf("thread entries = %d, want %d", got, llmMaxThreadEntries)
+	}
+}
+
+// A fork head the adoption engine declined: the decider is told adoption is
+// not available, its adopt-supersede reply is refused and the rules'
+// default stands, and the popover's facts name the refusal even at an
+// adoption-stalled park.
+func TestRunWithLLMForkRehomeRefused(t *testing.T) {
+	t.Parallel()
+	in := Input{Repo: "acme/console", Kind: KindPR, Number: 8, Title: "Fix exporter", CIGreen: true, ForkRehomeRefused: true, AdoptionStalled: true}
+	r := &fakeRunner{reply: `{"verdict":"adopt-supersede","text":"adopt now in supersede mode","rationale":"author offline","actions":[{"kind":"comment-decision"},{"kind":"adopt-supersede"}]}`}
+	d, outcome, err := RunWithLLM(context.Background(), in, LLMContext{}, r)
+	if r.calls != 1 || outcome != LLMFallback || err == nil || d.Verdict == VerdictAdoptSupersede {
+		t.Fatalf("calls=%d outcome=%s err=%v decision=%+v", r.calls, outcome, err, d)
+	}
+	if !strings.Contains(r.user, "the hive cannot push to this fork's branch, so it will not adopt it") {
+		t.Fatalf("user prompt does not say adoption is unavailable:\n%s", r.user)
+	}
+	var got string
+	for _, f := range in.Facts() {
+		if f.Label == "Adoption" {
+			got = f.Value
+		}
+	}
+	if got != "the hive cannot push to this fork's branch, so it will not adopt it" {
+		t.Fatalf("adoption fact = %q", got)
 	}
 }

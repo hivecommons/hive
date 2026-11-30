@@ -77,6 +77,8 @@
           case 'author-is-person': return 'author-owned';
           case 'author-is-maintainer': return 'maintainer-owned';
           case 'operator-admission': return 'contributor-managed';
+          // A fork head the hive cannot push to: it stays with its author.
+          case 'fork-rehome-refused': return 'fork: stays with author';
           default: return 'adoption blocked';
         }
       }

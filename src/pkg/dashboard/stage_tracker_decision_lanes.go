@@ -142,6 +142,13 @@ func decisionForWaitingOnContributor(it StageTrackerItem, held bool, now time.Ti
 	if it.PersonTakeover != nil {
 		d.Blocker = "The PR waits on " + who + "'s hive; adoption is held (" + a.BlockerReason() + ") until this repository's takeover timer runs."
 	}
+	if a.BlockedBy == stagelabels.AdoptBlockedForkRehomeRefused {
+		// Neither the clock, Adopt now nor the person-PR takeover timer
+		// adopts a fork head the hive cannot push to, so the question
+		// offers no takeover and the timer's promise is dropped.
+		d.Question = who + " " + gone + ". The hive cannot push to this fork's branch, so it will not adopt the PR and Adopt now cannot take it over; reroute its follow-up work to another clanker, or leave it with its author?"
+		d.Blocker = "The PR waits on " + who + "'s hive; the hive cannot push to this fork's branch, so it will not adopt it (" + a.BlockedBy + "). It stays with its author."
+	}
 	if held {
 		d.Blocker += " " + decisionHeldBlocker(it.Hold)
 	}

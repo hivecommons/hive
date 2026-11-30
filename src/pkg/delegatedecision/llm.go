@@ -147,6 +147,9 @@ func DeciderUserPrompt(in Input, c LLMContext) string {
 	if in.Kind == KindPR {
 		fmt.Fprintf(&b, "CI green: %t\nConflicting: %t\nDCO missing: %t\nSmall: %t\nLow-risk paths only: %t\nContributor online: %t\n",
 			in.CIGreen, in.Conflicting, in.DCOMissing, in.IsSmall(), in.LowRiskPaths, in.ContributorOnline)
+		if in.ForkRehomeRefused {
+			b.WriteString("Adoption: the hive cannot push to this fork's branch, so it will not adopt it; adopt-supersede is not available for this item\n")
+		}
 	}
 	if in.SentinelAlert || len(c.SentinelFindings) > 0 {
 		fmt.Fprintf(&b, "Sentinel alert: %t", in.SentinelAlert)
@@ -225,6 +228,11 @@ func ParseLLMDecision(in Input, raw string) (Decision, error) {
 	verdict := Verdict(strings.TrimSpace(r.Verdict))
 	if !knownVerdict(verdict) {
 		return Decision{}, invalid("unknown verdict %q", r.Verdict)
+	}
+	if verdict == VerdictAdoptSupersede && in.ForkRehomeRefused {
+		// The adoption engine declined this fork head: an adopt-supersede
+		// would be decided and never carried out (Input.ForkRehomeRefused).
+		return Decision{}, invalid("adopt-supersede on a fork head the hive cannot push to")
 	}
 	text, rationale := strings.TrimSpace(r.Text), strings.TrimSpace(r.Rationale)
 	if text == "" || rationale == "" {

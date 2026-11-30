@@ -499,6 +499,42 @@ func TestStageStoreForcedAndRerouteMarks(t *testing.T) {
 
 // Delegated "Let hive decide": grace elapsed → adopt now.
 
+// A fork head the adoption engine declined is never adopted by the
+// delegate: an adopt-supersede there is decided and never carried out. The
+// fixture's head is red (no checks green or pending) and its author
+// offline, so without the refusal the ladder adopts it now; with it the
+// ordinary rules name the fix for the author instead.
+func TestDelegatedDecisionForkRehomeRefusedNoAdoption(t *testing.T) {
+	in := delegatedecision.Input{Kind: delegatedecision.KindPR, Number: 7, AdoptionGraceElapsed: true}
+	if d := delegatedecision.Decide(in); d.Rule != delegatedecision.RuleAdoptNow {
+		t.Fatalf("control: decision = %+v, want adopt-now", d)
+	}
+	in.ForkRehomeRefused = true
+	d := delegatedecision.Decide(in)
+	if d.Verdict != delegatedecision.VerdictDirection || d.Rule != "fix-then-merge" || len(d.Actions) != 1 || d.Actions[0].Kind != delegatedecision.ActionCommentDecision {
+		t.Fatalf("decision = %+v, want a fix-then-merge direction", d)
+	}
+	if !strings.HasPrefix(d.Text, "make CI green without widening scope") {
+		t.Fatalf("text = %q", d.Text)
+	}
+	store := stagelabels.NewStore("", time.Now)
+	key := stagelabels.Key("o/r", 7)
+	store.Observe(key, stagelabels.ReturnedToContributor, "check-failing:ratchet")
+	store.MarkForkRehomeRefused(key, "feed")
+	s := newTestServer()
+	s.stageStore = store
+	in = delegatedecision.Input{}
+	s.gatherDelegatedRecordedPark("o/r", 7, "feed", &in)
+	if !in.ForkRehomeRefused {
+		t.Fatalf("gather did not read the refusal: %+v", in)
+	}
+	in = delegatedecision.Input{}
+	s.gatherDelegatedRecordedPark("o/r", 7, "newhead", &in)
+	if in.ForkRehomeRefused {
+		t.Fatalf("a new head re-arms: %+v", in)
+	}
+}
+
 func TestDelegatedDecisionGraceElapsedAdoptsNow(t *testing.T) {
 	d := delegatedecision.Decide(delegatedecision.Input{Kind: delegatedecision.KindPR, AdoptionGraceElapsed: true})
 	if d.Rule != delegatedecision.RuleAdoptNow || d.Verdict != delegatedecision.VerdictAdoptSupersede || !slices.ContainsFunc(d.Actions, func(a delegatedecision.Action) bool { return a.Kind == delegatedecision.ActionAdoptSupersede }) {

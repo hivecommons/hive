@@ -1097,6 +1097,11 @@ func (s *Server) gatherDelegatedRecordedPark(repoFull string, number int, head s
 			in.ReviewerRequiresHuman = true
 		}
 	}
+	if rec, ok := s.stageStoreOrShared().Get(stagelabels.Key(repoFull, number)); ok && !in.AdoptedByHive {
+		// A fork head the adoption engine declined (and the hive has not
+		// adopted): the ladder must not decide an adoption it cannot take.
+		in.ForkRehomeRefused = rec.ForkRehomeRefused(head)
+	}
 	art, err := review.LoadArtifact("")
 	if err != nil {
 		return

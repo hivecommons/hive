@@ -298,6 +298,12 @@ type Input struct {
 	// or nothing moved). The delegate picks Adopt now
 	// (RuleAdoptNow) rather than wait any longer (hivecommons/hive#15038).
 	AdoptionGraceElapsed bool
+	// ForkRehomeRefused: the adoption engine declined this contributor
+	// PR's current head as a fork it cannot push to and never copies into
+	// the base repository (stagelabels.Record.ForkRehomeRefused). An
+	// adopt-supersede, Adopt now included, cannot take it over, so the
+	// ladder's adoption rung is skipped for it.
+	ForkRehomeRefused bool
 	// WorkflowPath: the PR edits `.github/workflows/*` (read from its file
 	// list or from an `adoption-stalled:…workflow-path` park reason). The
 	// hive's App has no `workflows` permission, so supersede-adoption is

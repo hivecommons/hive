@@ -174,6 +174,10 @@ func (in Input) Facts() []Fact {
 			add("Adoption", "the hive cannot push this branch: "+strings.TrimSpace(in.AdoptedPushRefused), FactBlocks)
 		case in.AdoptedByHive:
 			add("Adoption", "adopted by the hive; its fixer owns the branch", FactInfo)
+		case in.ForkRehomeRefused:
+			// Before a stall: an adoption-stalled:fork-rehome-refused park
+			// is this same refusal, and this names it.
+			add("Adoption", "the hive cannot push to this fork's branch, so it will not adopt it", FactBlocks)
 		case in.AdoptionStalled:
 			add("Adoption", "adoption stalled on a lane blocker", FactBlocks)
 		case in.AdoptionGraceElapsed:

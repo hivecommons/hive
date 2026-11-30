@@ -2306,6 +2306,15 @@ const AdoptBlockedSelfAuthored = "self-authored"
 // work.
 const AdoptBlockedHumanClaim = "human-claim"
 
+// AdoptBlockedForkRehomeRefused names a fork PR the hive declined to adopt
+// at its head because it cannot push to the fork's own branch and never
+// moves fork code into the base repository. The engine records it as
+// ForkRehomeRefusedHead, not AdoptBlockedBy; the tracker reports it as the
+// adoption hold, and the engine uses the same word as the
+// adoption-stalled suffix when it hands the PR to a person after the 072
+// dwell.
+const AdoptBlockedForkRehomeRefused = "fork-rehome-refused"
+
 // AdoptBlockedCoveredByOpenPR is the AdoptBlockedBy reason for a contributor
 // PR the hive did not adopt because another open PR (a person's or the
 // hive's) already covers an issue it closes (hivecommons/hive#18900). The
