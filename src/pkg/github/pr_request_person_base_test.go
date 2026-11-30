@@ -2,7 +2,6 @@ package github
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -50,19 +49,6 @@ func runPersonBaseRequest(t *testing.T, c *Client, base string) (reqPath string)
 	}
 	c.ProcessPRRequestsOnce(context.Background())
 	return reqPath
-}
-
-func readPRResult(t *testing.T, reqPath string) PRResponse {
-	t.Helper()
-	b, err := os.ReadFile(strings.TrimSuffix(reqPath, ".json") + ".result.json")
-	if err != nil {
-		t.Fatalf("result file missing: %v", err)
-	}
-	var res PRResponse
-	if err := json.Unmarshal(b, &res); err != nil {
-		t.Fatal(err)
-	}
-	return res
 }
 
 func TestPRRequestWatcher_PersonPRBase(t *testing.T) {
