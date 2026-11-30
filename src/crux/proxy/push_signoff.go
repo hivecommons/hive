@@ -6,6 +6,7 @@ import (
 	"compress/zlib"
 	"crypto/sha1"
 	"encoding/binary"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"net/http"
@@ -60,6 +61,10 @@ type pushCommit struct {
 	committerName, committerEmail string
 	message                       string
 	merge                         bool
+	// sha is the commit's object id in hex, and parents its parents' ids
+	// as the commit names them (#20636 walks a ref update's new commits).
+	sha     string
+	parents []string
 }
 
 const (
@@ -236,7 +241,7 @@ func parsePushCommits(body []byte) ([]pushCommit, error) {
 			}
 			obj = &packObj{typ: packTypeCommit, data: data}
 			sha = hashPackObject("commit", data)
-			commits = append(commits, parseCommitObject(data))
+			commits = append(commits, parsePackCommit(sha, data))
 		default: // 6, 7
 			var base *packObj
 			if typ == 6 {
@@ -268,7 +273,7 @@ func parsePushCommits(body []byte) ([]pushCommit, error) {
 				}
 				obj = &packObj{typ: packTypeCommit, data: data}
 				sha = hashPackObject("commit", data)
-				commits = append(commits, parseCommitObject(data))
+				commits = append(commits, parsePackCommit(sha, data))
 			default:
 				// Base outside the pack (thin push) or of unknown type: the
 				// result cannot be typed. Refuse one that visibly starts a
@@ -435,6 +440,14 @@ func readPackObjectHeader(br *bufio.Reader) (typ int, size int64, err error) {
 	return typ, size, nil
 }
 
+// parsePackCommit is parseCommitObject with the commit's id, rawID being
+// the binary sha1 the pack walk computed.
+func parsePackCommit(rawID string, data []byte) pushCommit {
+	c := parseCommitObject(data)
+	c.sha = hex.EncodeToString([]byte(rawID))
+	return c
+}
+
 func parseCommitObject(data []byte) pushCommit {
 	var c pushCommit
 	head, msg, _ := strings.Cut(string(data), "\n\n")
@@ -444,6 +457,7 @@ func parseCommitObject(data []byte) pushCommit {
 		switch {
 		case strings.HasPrefix(line, "parent "):
 			parents++
+			c.parents = append(c.parents, strings.ToLower(strings.TrimSpace(line[len("parent "):])))
 		case strings.HasPrefix(line, "author "):
 			c.authorName, c.authorEmail = splitPushIdent(line[len("author "):])
 		case strings.HasPrefix(line, "committer "):

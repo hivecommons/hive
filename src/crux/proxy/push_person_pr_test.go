@@ -113,7 +113,10 @@ func TestPersonPRPushRefusal(t *testing.T) {
 				return "scanner", repo == "o/r" && number == 42
 			}},
 		},
-		{name: "merge-method/merge exemption", prs: `[{"number":42,"user":{"login":"andy","type":"User"},"labels":[{"name":"merge-method/merge"}]}]`},
+		// laneCommitPush creates the branch (zero old id), so the exempt PR's
+		// added commits cannot be told apart and the push fails closed
+		// (#20636); push_person_pr_exempt_test.go covers exempt updates.
+		{name: "merge-method/merge exemption, branch created by the push", prs: `[{"number":42,"user":{"login":"andy","type":"User"},"labels":[{"name":"merge-method/merge"}]}]`, refused: true},
 		{name: "branch with no PR", prs: `[]`},
 	}
 	for _, tc := range cases {
