@@ -58,3 +58,8 @@ func StripAgentAttribution(s string) string {
 	out, _ := cruxprose.StripAIAttribution(s)
 	return out
 }
+
+// NeutralizeSlashCommands escapes every bot-slash-command-shaped line in
+// agent-authored text with a backslash before the slash
+// (hivecommons/hive#20580, #20584).
+func NeutralizeSlashCommands(s string) string { return cruxprose.NeutralizeSlashCommands(s) }
