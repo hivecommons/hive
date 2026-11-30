@@ -47,6 +47,9 @@ fi
 if [ "${1:-}" = "api" ]; then
   case "${2:-}" in
     */issues/*)
+      if [ -n "${STUB_LOG:-}" ]; then
+        printf '%s\n' "$2" >> "$STUB_LOG"
+      fi
       n="${2##*/}"
       f="${STUB_FIXTURES}/${n}.tsv"
       if [ ! -f "$f" ]; then
@@ -318,6 +321,62 @@ else
   else
     pass "--amend adds the trailer, keeps the sign-off, and keeps the author"
   fi
+fi
+
+# --- the issue is resolved in the checkout's own repository -----------------
+#
+# hivecommons/hive#20522: the policies tell agents to run `issue-coauthor
+# --amend N` in every repo they work on. With a fixed hivecommons/hive default,
+# a run from another repo's checkout credited the author of the same-numbered
+# hive issue, exited 0 and said nothing. The repo must come from `origin`.
+
+repo_of() { # repo_of <dir> [env...]; prints the API path the script requested
+  dir="$1"
+  shift
+  log="$TMP/stub-log"
+  : > "$log"
+  (
+    cd "$dir" || exit 1
+    env "$@" PATH="$STUB_DIR:$PATH" HIVE_GH_BIN="$STUB_DIR/gh" \
+      STUB_FIXTURES="$FIXTURES" STUB_SELF="maintainer" STUB_LOG="$log" \
+      bash "$SCRIPT" 100 >/dev/null 2>"$TMP/repo-err"
+  )
+  cat "$log"
+}
+
+for spec in \
+  "git@github.com:hivecommons/dibs.git" \
+  "https://github.com/hivecommons/dibs.git" \
+  "https://github.com/hivecommons/dibs" \
+  "ssh://git@github.com/hivecommons/dibs.git"; do
+  other="$TMP/other-$(printf '%s' "$spec" | tr -c 'A-Za-z0-9' '_')"
+  mkdir -p "$other"
+  (cd "$other" && git init -q && git remote add origin "$spec") || bad "could not build the origin fixture for ${spec}"
+  got=$(repo_of "$other" HIVE_COAUTHOR_REPO=)
+  if [ "$got" = "repos/hivecommons/dibs/issues/100" ]; then
+    pass "resolves the issue in the origin repo (${spec})"
+  else
+    bad "origin ${spec} resolved the issue as '${got}', not hivecommons/dibs"
+  fi
+done
+
+# An explicit HIVE_COAUTHOR_REPO still wins over origin.
+got=$(repo_of "$other" HIVE_COAUTHOR_REPO=example/override)
+if [ "$got" = "repos/example/override/issues/100" ]; then
+  pass "HIVE_COAUTHOR_REPO overrides the origin remote"
+else
+  bad "HIVE_COAUTHOR_REPO was not honoured: '${got}'"
+fi
+
+# No usable origin: fall back to hivecommons/hive, but say so.
+noorigin="$TMP/no-origin"
+mkdir -p "$noorigin"
+(cd "$noorigin" && git init -q) || bad "could not build the no-origin fixture"
+got=$(repo_of "$noorigin" HIVE_COAUTHOR_REPO=)
+if [ "$got" = "repos/hivecommons/hive/issues/100" ] && grep -q 'warning' "$TMP/repo-err"; then
+  pass "without an origin it falls back to hivecommons/hive with a warning"
+else
+  bad "no-origin fallback wrong: '${got}', stderr: $(cat "$TMP/repo-err")"
 fi
 
 # --- the DCO invariant -------------------------------------------------------
