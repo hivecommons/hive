@@ -43,6 +43,12 @@ const (
 	topRepoAnswerMaxURL     = 2048
 )
 
+// topRepoUnstampedAt is the FetchedAt of an answer moved from a cache that
+// recorded no refresh time. colony stamps a zero time as now, which would make
+// the value look fresh; this time reads back as "no time" (topRepoCacheOfPerson),
+// so such a user stays due for a refresh, as before.
+var topRepoUnstampedAt = time.Unix(0, 0).UTC()
+
 // errTopRepoUnstorable marks a cached value colony would refuse. It is kept
 // where it is (the JSON or the hub.crm attachment) rather than dropped.
 var errTopRepoUnstorable = errors.New("hub top repo: value colony does not accept")
@@ -151,7 +157,7 @@ func topRepoCacheOfPerson(p store.Person) (topRepoCache, bool) {
 		return topRepoCache{}, false
 	}
 	var c topRepoCache
-	if !a.FetchedAt.IsZero() {
+	if !a.FetchedAt.IsZero() && !a.FetchedAt.Equal(topRepoUnstampedAt) {
 		c.UpdatedAt = a.FetchedAt.UTC().Format(time.RFC3339)
 	}
 	if len(a.Activity) > 0 {
@@ -253,7 +259,8 @@ func topRepoPut(st *store.Store, id string, c topRepoCache) (bool, error) {
 		return false, nil
 	}
 	repo, url := strings.TrimSpace(c.TopRepo), strings.TrimSpace(c.TopRepoURL)
-	if !topRepoStorable(repo, url) {
+	// A URL without its repo would have no activity to sit on.
+	if !topRepoStorable(repo, url) || (repo == "" && url != "") {
 		return false, errTopRepoUnstorable
 	}
 	p, err := st.Get(id)
@@ -261,9 +268,16 @@ func topRepoPut(st *store.Store, id string, c topRepoCache) (bool, error) {
 		return false, err
 	}
 	at, stamped := c.fetchedAt()
+	if !stamped {
+		at = topRepoUnstampedAt
+	}
 	have, found := p.Answer(crmSourceTopRepo)
+	held, _ := topRepoCacheOfPerson(p)
+	differs := held.TopRepo != repo || held.TopRepoURL != url
+	// Newer wins; at the same refresh time a different value does too (two
+	// refreshes in one second). An older copy never replaces the answer.
 	wrote := false
-	if !found || (stamped && at.After(have.FetchedAt)) {
+	if !found || (stamped && (at.After(have.FetchedAt) || (at.Equal(have.FetchedAt) && differs))) {
 		a := store.Answer{Source: crmSourceTopRepo, FetchedAt: at}
 		if repo != "" {
 			a.Activity = []resolver.Activity{{Project: repo, URL: url, Source: crmSourceTopRepo}}

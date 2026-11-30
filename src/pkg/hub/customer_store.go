@@ -966,10 +966,11 @@ func syncPerson(st *store.Store, u *SaaSUser) error {
 			}
 		}
 	}
-	// The JSON's top-repo cache moves to colony's answer; one colony cannot
-	// take stays in the JSON and fails nothing.
-	if _, err := topRepoPut(st, id, u.topRepo); err != nil && !errors.Is(err, errTopRepoUnstorable) {
-		return err
+	// The JSON's top-repo cache moves to colony's answer. One colony does
+	// not take stays in the JSON and fails nothing: a cache problem never
+	// holds up the consents below or the colony-only migration.
+	if _, err := topRepoPut(st, id, u.topRepo); err != nil {
+		slog.Warn("hub top repo: not moved to colony; kept in the user json", "error", crmErrClass(err))
 	}
 
 	path, err := customerConsentPath(u)

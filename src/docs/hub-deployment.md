@@ -238,7 +238,10 @@ on the JSON. Check the first boot's `hub customer store: boot sync` line for
   notes, location, bio, the top-repo cache and every email are `local_only`;
   colony's own `Shareable()` export never carries them. The top-repo cache
   is also a colony answer (source `hub:top_repo`), which never leaves the
-  hub; every boot moves any copy still in a user JSON into it (#20118).
+  hub; every boot moves any copy still in a user JSON into it (#20118). An
+  older image rolled back onto the same colony.db shows empty top repos until
+  its own refresh refills them; nothing is lost, and rolling forward again
+  keeps the newer value.
 - **Precedence** is unchanged: a user-set value is never replaced by an admin
   edit or a login inference.
 - **Migration safety.** The migration never rewrites a JSON file, so the JSON

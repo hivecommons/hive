@@ -5,6 +5,7 @@ package hub
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -356,5 +357,93 @@ func TestNewerTopRepo(t *testing.T) {
 		if got := newerTopRepo(c.a, c.b); got != c.want {
 			t.Errorf("newerTopRepo(%+v, %+v) = %+v, want %+v", c.a, c.b, got, c.want)
 		}
+	}
+}
+
+// A save carrying an older copy never rolls a newer answer back.
+func TestTopRepoStaleSaveKeepsNewerAnswer(t *testing.T) {
+	defer helperSetupTempDirs(t)()
+	users := fixtureUsers(t)
+	st := useHubCustomerStore(t, hubCustomerStoreColonyOnly)
+	now := time.Date(2026, 9, 25, 12, 0, 0, 0, time.UTC)
+	assoc := topRepoAssociation{TopRepo: "acme/repo", TopRepoURL: "https://github.com/acme/repo"}
+	if err := saveUserTopRepoCache(users[0], assoc, now); err != nil {
+		t.Fatal(err)
+	}
+	ada := loadSaaSUser("ada-example")
+	ada.topRepo = topRepoCache{TopRepo: topRepoTestRepo, TopRepoURL: topRepoTestURL, UpdatedAt: topRepoTestStamp}
+	if err := saveSaaSUser(ada); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := colonyTopRepoAnswer(t, st, users[0])
+	if !ok {
+		t.Fatal("answer gone")
+	}
+	wantTopRepo(t, "after a stale save", got, "acme/repo", "https://github.com/acme/repo", now.Format(time.RFC3339))
+}
+
+// A cache that recorded no refresh time moves without one, so the user
+// stays due for a refresh, and a URL without its repo is never moved.
+func TestTopRepoUnstampedAndURLOnly(t *testing.T) {
+	defer helperSetupTempDirs(t)()
+	users := fixtureUsers(t)
+	st := useHubCustomerStore(t, hubCustomerStoreColonyOnly)
+	// Stripped first, so colony is the only copy.
+	if err := saveSaaSUser(loadSaaSUser("ada-example")); err != nil {
+		t.Fatal(err)
+	}
+	id := crmPersonID(users[0])
+	if err := st.DeleteAnswer(id, crmSourceTopRepo); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := topRepoPut(st, id, topRepoCache{TopRepo: "example-org/unstamped"}); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := colonyTopRepoAnswer(t, st, users[0])
+	if !ok {
+		t.Fatal("unstamped cache not moved")
+	}
+	wantTopRepo(t, "unstamped", got, "example-org/unstamped", "", "")
+	ada := loadSaaSUser("ada-example")
+	if !topRepoRefreshDue(ada, time.Now()) {
+		t.Fatal("an unstamped cache must stay due for a refresh")
+	}
+	if _, err := topRepoPut(st, id, topRepoCache{TopRepoURL: topRepoTestURL, UpdatedAt: "2027-01-01T00:00:00Z"}); !errors.Is(err, errTopRepoUnstorable) {
+		t.Fatalf("a URL without its repo = %v, want errTopRepoUnstorable", err)
+	}
+}
+
+// Colony (fail-safe) mode: the save mirrors the cache into colony and keeps
+// the JSON as the full rollback copy; a person whose sync failed reads the
+// JSON.
+func TestTopRepoColonyModeMirrorsAndDirtyReadsJSON(t *testing.T) {
+	defer helperSetupTempDirs(t)()
+	users := fixtureUsers(t)
+	st := useHubCustomerStore(t, hubCustomerStoreColony)
+	now := time.Date(2026, 9, 25, 12, 0, 0, 0, time.UTC)
+	assoc := topRepoAssociation{TopRepo: "acme/repo", TopRepoURL: "https://github.com/acme/repo"}
+	if err := saveUserTopRepoCache(users[0], assoc, now); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := colonyTopRepoAnswer(t, st, users[0])
+	if !ok {
+		t.Fatal("colony mode did not mirror the cache")
+	}
+	wantTopRepo(t, "colony mode", got, "acme/repo", "https://github.com/acme/repo", now.Format(time.RFC3339))
+	if raw := rawUserFile(t, "ada-example"); !strings.Contains(raw, `"top_repo": "acme/repo"`) {
+		t.Fatalf("colony mode dropped the JSON rollback copy: %s", raw)
+	}
+
+	// Colony behind the JSON for a dirty person: the JSON copy is read.
+	id := crmPersonID(users[0])
+	if _, err := topRepoPut(st, id, topRepoCache{TopRepo: "acme/newer", UpdatedAt: now.Add(time.Hour).Format(time.RFC3339)}); err != nil {
+		t.Fatal(err)
+	}
+	hubCRM.mu.Lock()
+	hubCRM.markCRM(id, errCRMNotStored)
+	hubCRM.mu.Unlock()
+	t.Cleanup(func() { hubCRM.mu.Lock(); hubCRM.markCRM(id, nil); hubCRM.mu.Unlock() })
+	if c := userTopRepoCache(loadSaaSUser("ada-example")); c.TopRepo != "acme/repo" {
+		t.Fatalf("dirty person read %+v, want the JSON copy", c)
 	}
 }
