@@ -455,7 +455,7 @@ func skipReason(pr *github.PullRequest, opts Options) string {
 	switch {
 	case pr.Draft:
 		return SkipDraft
-	case pr.FromFork && !needsBaseSync(pr):
+	case pr.FromFork && !ownerBaseRepair(pr):
 		return SkipFork
 	case opts.Skip != nil && opts.Skip(pr.Repo, pr.Number):
 		return SkipEscalated
@@ -533,7 +533,7 @@ func routeOne(ctx context.Context, env *turn.SessionEnvelope, pr *github.PullReq
 		pending = append(pending, ev)
 	}
 	for _, e := range env.Journal.Ambiguous() {
-		if e.Kind == turn.OpFollowUpKick && !live[e.IdempotencyKey] && !needsBaseSync(pr) {
+		if e.Kind == turn.OpFollowUpKick && !live[e.IdempotencyKey] && !ownerBaseRepair(pr) {
 			env.Journal.Settle(e.IdempotencyKey, turn.OpFailed, "", fallbackPrefix+ReasonSuperseded, now)
 			changed = true
 		}
@@ -666,6 +666,15 @@ func needsBaseSync(pr *github.PullRequest) bool {
 	return pr.BaseSHA != "" && (pr.MergeableState == "dirty" || pr.MergeableState == "behind")
 }
 
+// ownerBaseRepair reports whether the PR's owner should be asked to merge or
+// rebase the base into it. Never for a held PR: an author agent's own merge
+// of the base reads as drift to the hold guard and re-holds the PR
+// (hivecommons/hive#20453), so base-sync on a held PR is left to the hive's
+// mergeability upkeep and the owner only gets the other follow-up events.
+func ownerBaseRepair(pr *github.PullRequest) bool {
+	return needsBaseSync(pr) && !github.HasHoldLabel(pr.Labels)
+}
+
 func baseSyncKey(pr *github.PullRequest) string {
 	return "base-sync:" + pr.BaseSHA + ":" + pr.HeadSHA
 }
@@ -786,7 +795,8 @@ func detectEvents(env *turn.SessionEnvelope, pr *github.PullRequest, threads []g
 	// Key by base, not head: pushing onto the stale head must not create a
 	// fresh repair event on every tick. Include state so behind -> dirty wakes
 	// the owner again even if an earlier update attempt did not complete.
-	if needsBaseSync(pr) {
+	// A held PR never gets a base repair event (ownerBaseRepair).
+	if ownerBaseRepair(pr) {
 		if env.Variables[varBaseSyncSuccessPrefix+baseHeadKey(pr)] != "" {
 			return nil
 		}

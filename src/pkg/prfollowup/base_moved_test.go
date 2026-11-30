@@ -263,3 +263,80 @@ func TestUpdateBranchExpectedHeadMismatchWaitsForFreshSnapshot(t *testing.T) {
 		t.Fatalf("fresh head did not retry update: out=%+v updates=%+v", out, updater.updates)
 	}
 }
+
+// A held PR never gets a base repair event, kick or comment: an author
+// agent's own merge of the base reads as drift to the hold guard and re-holds
+// the PR, so base-sync on a held PR is the mergeability upkeep's job
+// (hivecommons/hive#20453). The owner still gets the PR's other events.
+func TestHeldPRGetsNoBaseRepair(t *testing.T) {
+	for _, label := range []string{"hold", "do-not-merge/hold", github.DefaultDecisionNeededLabel, github.DefaultReadyForReviewLabel} {
+		for _, state := range []string{"dirty", "behind"} {
+			t.Run(label+"/"+state, func(t *testing.T) {
+				ctx := context.Background()
+				now := time.Now()
+				dir := t.TempDir()
+				record(t, dir, "s1", now)
+				r := newFakeResumer("s1")
+				updater := &fakeBranchUpdater{}
+				pr := redPR()
+				pr.Labels = []string{label}
+				pr.BaseSHA = "base-one"
+				pr.BaseRef = "v5"
+				pr.MergeableState = state
+				pr.HeadSHA = "head-one"
+				o := opts(dir)
+				o.BranchUpdater = updater
+				o.BaseSyncEnabled = func(string) bool { return true }
+				for i, head := range []string{"head-one", "head-two"} {
+					pr.HeadSHA = head
+					out := Route(ctx, []github.PullRequest{pr}, r, o, now.Add(time.Duration(i)*time.Minute))
+					for _, oc := range out {
+						for _, ev := range oc.Events {
+							if ev.Kind == EventBaseMoved || ev.Kind == EventStaleHeadPush {
+								t.Fatalf("held PR got base repair event %q: %+v", ev.Kind, out)
+							}
+						}
+					}
+				}
+				if len(r.sent) == 0 {
+					t.Fatalf("held red PR got no follow-up at all; the CI event must still route")
+				}
+				for _, msg := range r.sent {
+					for _, banned := range []string{"hive-base-moved", "hive-stale-head-push"} {
+						if strings.Contains(msg, banned) {
+							t.Errorf("held PR kick asks for base repair (%s): %s", banned, msg)
+						}
+					}
+				}
+				if len(updater.comments) != 0 || len(updater.updates) != 0 {
+					t.Errorf("held PR got base comments %v / branch updates %v", updater.comments, updater.updates)
+				}
+			})
+		}
+	}
+}
+
+// A held fork PR is not routed for base sync either: the owner-gated
+// update-branch would push a head the hold guard reads as drift.
+func TestHeldForkPRSkipsOwnerGatedBaseSync(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now()
+	dir := t.TempDir()
+	record(t, dir, "s1", now)
+	r := newFakeResumer("s1")
+	updater := &fakeBranchUpdater{}
+	pr := redPR()
+	pr.FromFork = true
+	pr.MaintainerCanModify = true
+	pr.Labels = []string{"hold"}
+	pr.BaseSHA = "base-one"
+	pr.BaseRef = "v5"
+	pr.MergeableState = "behind"
+	o := opts(dir)
+	o.BranchUpdater = updater
+	o.BaseSyncEnabled = func(string) bool { return true }
+	Route(ctx, []github.PullRequest{pr}, r, o, now)
+	if len(updater.updates) != 0 || len(updater.comments) != 0 || len(r.sent) != 0 {
+		t.Fatalf("held fork PR was base-synced or kicked: updates=%v comments=%v sent=%v", updater.updates, updater.comments, r.sent)
+	}
+}

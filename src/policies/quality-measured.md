@@ -62,8 +62,9 @@ test problem. Check these before diagnosing any single PR:
    the shared-baseline helper on a red check is a repair, not a refresh, and
    still applies.
    **Never merge or rebase the base branch into a held PR** (one carrying
-   `hold`, `on-hold`, `hold/review`, `ready-for-review` or
-   `decision-needed`), not even to repair a conflict: the hold guard reads any
+   any hold label (`hold`, `on-hold`, `hold/review`, `do-not-merge/hold`,
+   `hive-pause/...`), `ready-for-review` or `decision-needed`, or that your
+   kick marks `held for human review`), not even to repair a conflict: the hold guard reads any
    head the hive's own upkeep did not make as drift and re-holds the PR
    (hivecommons/hive#20453). Leave base-sync on a held PR to the hive's
    mergeability upkeep, which reports a conflict it cannot clear itself.

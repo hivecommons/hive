@@ -46,7 +46,9 @@ manual diagnosis — never treat an API failure as evidence that the PR is at
 fault. Act on the `action` field, not just the exit code: `DEFER_TO_INCIDENT`
 (shared — stop), `MERGE_BASE` (the branch is behind the default branch —
 merge it and re-check before diagnosing anything; but on a PR carrying
-`hold`, `on-hold`, `hold/review`, `ready-for-review` or `decision-needed`,
+any hold label (`hold`, `on-hold`, `hold/review`, `do-not-merge/hold`,
+`hive-pause/...`), `ready-for-review` or `decision-needed`, or that your
+kick marks `held for human review`,
 do not merge the base: leave base-sync on a held PR to the hive's
 mergeability upkeep, because the hold guard re-holds on any head the
 upkeep did not make, hivecommons/hive#20453), `FIX_DIFF` (the PR's own

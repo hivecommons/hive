@@ -117,18 +117,18 @@ func TestPoliciesKeepBaseOutOfHeldPRs(t *testing.T) {
 		triageRule   = "do not merge the base: leave base-sync on a held PR"
 		conflictRule = "on a held PR do not merge or rebase the base at all"
 	)
-	// Scanner lanes reach a base merge two ways: the MERGE_BASE verdict of the
-	// shared-baseline triage (every scanner mode that pushes) and, in the full
-	// and automerge modes, the conflict-resolution step. Both must exclude
-	// held PRs.
+	// Lanes reach a base merge through the MERGE_BASE verdict of the
+	// shared-baseline triage (every mode with that section), the quality and
+	// ci-maintainer "Behind the base" item, and the scanner full/automerge
+	// conflict-resolution step. Each must exclude held PRs.
 	markers := map[string][]string{
-		"quality.md":                 {laneRule},
-		"quality-full.md":            {laneRule},
-		"quality-holdgated.md":       {laneRule},
+		"quality.md":                 {laneRule, triageRule},
+		"quality-full.md":            {laneRule, triageRule},
+		"quality-holdgated.md":       {laneRule, triageRule},
 		"quality-measured.md":        {laneRule},
-		"ci-maintainer.md":           {laneRule},
-		"ci-maintainer-full.md":      {laneRule},
-		"ci-maintainer-holdgated.md": {laneRule},
+		"ci-maintainer.md":           {laneRule, triageRule},
+		"ci-maintainer-full.md":      {laneRule, triageRule},
+		"ci-maintainer-holdgated.md": {laneRule, triageRule},
 		"scanner.md":                 {triageRule},
 		"scanner-holdgated.md":       {triageRule},
 		"scanner-full.md":            {triageRule, conflictRule},
