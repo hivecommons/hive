@@ -1422,10 +1422,13 @@ func (c *Client) eligibleUnparkCommand(ctx context.Context, owner, repo string, 
 		if !isCommand && proseDecision {
 			cmd, isCommand = parseUnparkProseDecision(cm.GetBody())
 		}
-		// The decision hint (a bare `B`, `option 1`, `decide ...`) is only for
-		// the issue sweep. On a PR a one-letter reply is common, and as the
-		// newest candidate it would hide an older valid `/hive decision`.
-		if !isCommand && !isUnparkProseAssent(cm.GetBody()) && !(proseDecision && isUnparkProseDecisionHint(cm.GetBody())) {
+		// The decision hint (a bare `B`, `option 1`, `decide ...`) and prose
+		// assent (`approved`, `lgtm`, ...) are only for the issue sweep, the
+		// one place they earn a hint. The PR sweep posts no hint, so there
+		// such a comment could only hide an older valid `/hive decision` as
+		// the newest candidate: a one-letter reply is common on a PR, and so
+		// is a note that says the maintainer "approved" in the decision above.
+		if !isCommand && !(proseDecision && (isUnparkProseAssent(cm.GetBody()) || isUnparkProseDecisionHint(cm.GetBody()))) {
 			continue
 		}
 		if !c.isHumanAuthor(cm.GetUser()) {

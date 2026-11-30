@@ -109,6 +109,14 @@ type unparkServer struct {
 	orgLookups, permLookups, timelineReads int
 	// commentReads counts comment-list GETs per issue number.
 	commentReads map[int]int
+	// headPushedAt maps a head SHA to the committer date GET
+	// /git/commits/{sha} reports (HeadCommitPushedAt). An unset SHA
+	// reports eight days ago, before every comment in the sweep's window.
+	// commitStatus, when non-zero, fails every commit read with that status.
+	headPushedAt map[string]time.Time
+	commitStatus int
+	// commitReads counts commit GETs.
+	commitReads int
 }
 
 type unparkWireTimelineEvent struct {
@@ -341,6 +349,20 @@ func newUnparkServer(t *testing.T, owner, repo string, issues []unparkWireIssue,
 				events = []unparkWireTimelineEvent{}
 			}
 			_ = json.NewEncoder(w).Encode(events)
+
+		case strings.HasPrefix(path, "git/commits/") && r.Method == http.MethodGet:
+			rec.commitReads++
+			if rec.commitStatus != 0 {
+				w.WriteHeader(rec.commitStatus)
+				return
+			}
+			sha := strings.TrimPrefix(path, "git/commits/")
+			at, ok := rec.headPushedAt[sha]
+			if !ok {
+				at = time.Now().Add(-8 * 24 * time.Hour)
+			}
+			date := at.UTC().Format(time.RFC3339)
+			_ = json.NewEncoder(w).Encode(map[string]any{"sha": sha, "committer": map[string]any{"name": "dev", "date": date}})
 
 		case strings.HasPrefix(path, "collaborators/") && strings.HasSuffix(path, "/permission"):
 			rec.permLookups++
