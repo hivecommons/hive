@@ -181,6 +181,23 @@ per request with the hive id and counts.
 
 ### Hub CRM on the colony store
 
+**colony is the only hub customer store
+([#20150](https://github.com/hivecommons/hive/issues/20150)).** Every hub
+boots the colony-only store described under [colony-only](#colony-only)
+below, whatever `HIVE_HUB_CUSTOMER_STORE` says. `json` and `shadow` are
+retired: a hub that still sets either (or an unknown value) logs
+`hub customer store: retired or unknown mode; the colony store is used` and
+runs colony-only. A hub that ran on the old `json`, `shadow` or `colony`
+mode is moved on its first boot of this release: the boot sync imports and
+verifies every user, then copies `/data/saas/users` to `users.migrated` and
+renames `/data/saas/consents` to `consents.migrated`; nothing is deleted. If
+the sync has no parity, a user cannot be held in colony, or the read-back
+does not match, the hub logs why and keeps running on the JSON (`colony`
+mode, a fail-safe state, not a setting) until a later boot verifies. Setting
+another mode no longer writes the JSON back: the way out is
+`hive colony export --format hive-hub-json` (see *Rolling back* below). The
+rest of this section describes the earlier modes for reference.
+
 `HIVE_HUB_CUSTOMER_STORE` (default `colony` since
 [#19972](https://github.com/hivecommons/hive/issues/19972); before that
 `json`) moves the hub's person and fact data
@@ -367,7 +384,9 @@ colony-only `colony.db`), a change to the CRM fields of a stripped record is
 refused, and deleting a user answers `503` until the hub has opened
 `colony.db` again, so a deleted person is always forgotten there too.
 
-**Rolling back:** set `HIVE_HUB_CUSTOMER_STORE` to `colony`, `shadow` or
+**Rolling back:** with `json` and `shadow` retired (#20150), only an older
+image that still has those modes can run a hub from the JSON again; use the
+export below first. On those older images, set `HIVE_HUB_CUSTOMER_STORE` to `colony`, `shadow` or
 `json` and roll the hub. The boot finds the colony-only marker in `colony.db`
 and writes the CRM fields back into every stripped user record and the
 consent files back into `/data/saas/consents` first, then drops the marker

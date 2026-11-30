@@ -54,6 +54,12 @@ func wireCustomers(cfg *config.Config, resolvers customers.Resolvers, logger *sl
 	if !cfg.CustomersEnabled() {
 		return nil, nil
 	}
+	// colony is the only store (#20150): a retired json or shadow setting
+	// is logged and the hive runs on colony, importing the JSON once.
+	if retired := cfg.RetiredCustomersStore(); retired != "" && logger != nil {
+		logger.Warn("[customers] customers.store / HIVE_CUSTOMERS_STORE value is retired; the colony store is used",
+			"value", retired)
+	}
 	mode := customers.ParseStoreMode(cfg.CustomersStoreMode())
 	return wireCustomersAtMode(customersDataDir, customersGraphDir, mode, resolvers, logger)
 }
