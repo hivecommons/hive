@@ -122,7 +122,7 @@ module.exports = {
     const statics = h.resolveName('SETTINGS_SEARCH_STATIC_HITS');
     statics.push({ tab: 'Features', section: 'Dashboard', label: 'Drifted Lab', key: 'dashboard.experiment_lab', text: 'zzdrifted' });
     h.resolveName('_settingsSearch').index = null;
-    h.call('applySettingsSearch', 'dashboard.experiment_lab');
+    h.call('applySettingsSearch', 'zzdrifted');
     const groups = Array.from(d.querySelectorAll('.settings-search-group')).map(g => g.getAttribute('data-settings-search-tab'));
     const resolved = h.call('settingsSearchResolveTab', 'Features', 'dashboard.experiment_lab');
     const hit = d.querySelector('.settings-search-hit');
@@ -187,7 +187,8 @@ module.exports = {
       // An exact key must land on one row; a group key (governor.modes) may
       // cover several, and "Open tab" scrolls to the first.
       const rows = h.call('settingsRowsForKey', rendered[resolvedTab], item.key);
-      if (rows.length === 0) problems.push({ entry: item.label, tab: item.tab, key: item.key, problem: 'no row matches in ' + resolvedTab });
+      const exact = rows.some(r => r.getAttribute('data-setting-key') === item.key || r.querySelector('[data-yaml-key="' + item.key + '"]'));
+      if (rows.length === 0 || (exact && rows.length !== 1)) problems.push({ entry: item.label, tab: item.tab, key: item.key, problem: rows.length + ' innermost rows match in ' + resolvedTab });
     });
     // Rendered (non-static) entries: each key must resolve to one innermost row in its own tab.
     const seen = new Set();
@@ -197,7 +198,7 @@ module.exports = {
       if (seen.has(id)) return;
       seen.add(id);
       const rows = h.call('settingsRowsForKey', rendered[item.tab], item.key);
-      if (rows.length === 0) problems.push({ entry: item.label, tab: item.tab, key: item.key, problem: 'no row matches' });
+      if (rows.length !== 1) problems.push({ entry: item.label, tab: item.tab, key: item.key, problem: rows.length + ' innermost rows match' });
     });
     return { entries: index.length, statics: statics.length, keys: Object.keys(keyTabs).length, problems, missing: h.report.missing() };
   },

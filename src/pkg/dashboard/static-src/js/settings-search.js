@@ -212,7 +212,6 @@
       if (_settingsSearch.index) return _settingsSearch.index;
       const out = [];
       const keyTabs = {};
-      const hintedKeys = new Set();
       const previousTab = _configState.tab;
       GOVERNOR_CONFIG_TABS.forEach(tab => {
         let html = '';
@@ -227,7 +226,6 @@
           const key = hint.getAttribute('data-yaml-key');
           const field = settingsHintRow(hint);
           if (!key || !field || !wrap.contains(field)) return;
-          hintedKeys.add(key.toLowerCase());
           if (!keyTabs[key]) keyTabs[key] = [];
           if (keyTabs[key].indexOf(tab) < 0) keyTabs[key].push(tab);
           out.push({ tab, section: settingsSearchSectionName(field, tab),
@@ -249,8 +247,9 @@
       });
       _configState.tab = previousTab;
       _settingsSearch.keyTabs = keyTabs;
-      // Group hints remain only for keys without a rendered YAML field.
-      const statics = SETTINGS_SEARCH_STATIC_HITS.filter(item => !hintedKeys.has(item.key.toLowerCase())).map(item => {
+      // Merge curated search terms into rendered entries without replacing
+      // their exact-field labels or destinations.
+      const statics = SETTINGS_SEARCH_STATIC_HITS.map(item => {
         const tabs = settingsSearchTabsForKeyIn(keyTabs, item.key);
         const tab = !tabs.length || tabs.indexOf(item.tab) >= 0 ? item.tab : tabs[0];
         return Object.assign({}, item, { tab });
@@ -259,7 +258,8 @@
       _settingsSearch.index = out.concat(statics).filter(item => {
         const id = (item.key ? [item.tab, item.key] : [item.tab, item.section, item.label]).join('\n').toLowerCase();
         if (seen[id]) {
-          if (seen[id].text.indexOf(item.text) < 0) seen[id].text += ' ' + item.text;
+          const terms = [item.label, item.text].filter(Boolean).join(' ');
+          if (terms && seen[id].text.indexOf(terms) < 0) seen[id].text += ' ' + terms;
           return false;
         }
         seen[id] = item;
@@ -305,7 +305,6 @@
       const exactMatches = matches.filter(item => item.key && item.key.toLowerCase() === q.toLowerCase());
       const exact = exactMatches.find(item => item.yamlHint) || exactMatches[0];
       if (exact) matches.splice(0, matches.length, exact);
-      _settingsSearch.matches = matches;
       if (c.count) c.count.textContent = q ? (matches.length + ' setting' + (matches.length === 1 ? '' : 's') + ' match') : 'Search settings';
       if (c.clear) c.clear.hidden = !q;
       if (!q) return;
@@ -351,7 +350,7 @@
     }
 
     function settingsSearchOpenHit(tab, key, label) {
-      if (key && typeof history !== 'undefined' && typeof history.replaceState === 'function') {
+      if (key && (!location.hash || location.hash.startsWith('#config/') || location.hash.startsWith('#settings/')) && typeof history !== 'undefined' && typeof history.replaceState === 'function') {
         history.replaceState(history.state, '', '#settings/' + encodeURIComponent(key));
       }
       const c = settingsSearchControls();
