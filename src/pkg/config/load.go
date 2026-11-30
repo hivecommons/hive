@@ -93,6 +93,7 @@ func loadWithOverrides(path, envPath string, validateOpts ValidateOptions) (*Con
 	}
 
 	cfg.SourcePath = path
+	cfg.recordLayerSum(path, sumBytes(data))
 	cfg.applyBootstrapEnv()
 	cfg.applyDefaults()
 
@@ -167,6 +168,10 @@ func loadWithDashboardOverlay(path string, validateOpts ValidateOptions) (*Confi
 		// No overlay (or unreadable) — the seed is authoritative, as at boot.
 		return cfg, nil
 	}
+	// The overlay's agents and blocks win over the config file below, so a
+	// hand edit to it must be protected from the next save the same way as
+	// an edit to the config file (hivecommons/hive#19561).
+	cfg.recordLayerSum(DashboardOverlayFile, sumBytes(data))
 	var overlay Config
 	if err := yaml.Unmarshal([]byte(expandEnvVars(string(data))), &overlay); err != nil {
 		return cfg, nil // malformed overlay: fall back to seed, don't fail the reload

@@ -278,8 +278,9 @@ func TestEvaluateGitHubAppNotInstalledSkippedOnUnclaimedHive(t *testing.T) {
 		{name: "legacy placeholder org counts as unclaimed", org: "placeholder-org", evidence: []Evidence{appEv}, wantClasses: nil},
 		{name: "placeholder org still reports other classes", org: "available-lke648397-260827-boq9", evidence: []Evidence{appEv, panicEv}, wantClasses: []string{ClassPanicRecovered}},
 		{name: "unclaimed hive still reports other classes", org: "", evidence: []Evidence{appEv, panicEv}, wantClasses: []string{ClassPanicRecovered}},
-		{name: "org configured still reports app-not-installed", org: "acme", evidence: []Evidence{appEv}, wantClasses: []string{ClassGitHubAppNotInstalled}},
-		{name: "real org merely containing the prefix is still reported", org: "unavailable-corp", evidence: []Evidence{appEv}, wantClasses: []string{ClassGitHubAppNotInstalled}},
+		{name: "org configured self-hosted spoke skips app-not-installed (#19614)", org: "acme", evidence: []Evidence{appEv}, wantClasses: nil},
+		{name: "real org merely containing the prefix skips app-not-installed", org: "unavailable-corp", evidence: []Evidence{appEv}, wantClasses: nil},
+		{name: "real org still reports other classes", org: "acme", evidence: []Evidence{appEv, panicEv}, wantClasses: []string{ClassPanicRecovered}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -518,6 +519,7 @@ func TestEveryRuntimeClassTriggerAndNonTriggerThresholds(t *testing.T) {
 		{class: ClassGitHubAppRepoNotCovered, message: "github app recheck: installation does not cover every configured repo"},
 		{class: ClassGitHubAppAlertsPermission, message: "scoped token mint with vulnerability_alerts:read failed; retrying without it"},
 		{class: ClassGitHubAppStatusesPermission, message: "could not set the prow/lgtm commit status: the GitHub App lacks the statuses: write permission"},
+		{class: ClassGitHubAppStatusesPermission, message: "pr-gate: verify PR contents is missing on recent heads: the GitHub App lacks the statuses: write permission"},
 		{class: ClassHubHeartbeatUnprovisioned, message: "hub heartbeat rejected: hive id is not provisioned on the hub (403); backing off"},
 		{class: ClassGitHubAppNotInstalled, message: "github app installation id is unset — per-agent scoped token NOT delivered"},
 		{class: ClassProxyConnectDialFailed, message: "proxy: CONNECT dial failed"},
@@ -605,6 +607,11 @@ func TestRuntimeClassThresholdValues(t *testing.T) {
 	}
 	if got := Classes[ClassModelDiscoveryDegraded].MinDuration; got != time.Hour {
 		t.Fatalf("model_discovery_degraded MinDuration = %s, want 1h", got)
+	}
+	// A single launch-time forge blip is cleared by the next token refresh
+	// (40m by default); only an outage outliving it is filed (#19403).
+	if s := Classes[ClassForgeUnreachable]; s.MinCount != 1 || s.MinDuration != time.Hour {
+		t.Fatalf("forge_unreachable MinCount=%d MinDuration=%s, want 1 and 1h", s.MinCount, s.MinDuration)
 	}
 	if s := Classes[ClassUnclassifiedRepeated]; s.MinCount != 5 || s.Window != 10*time.Minute {
 		t.Fatalf("unclassified_error_repeated = %d in %s, want 5 in 10m", s.MinCount, s.Window)

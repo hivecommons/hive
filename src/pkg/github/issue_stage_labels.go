@@ -452,8 +452,16 @@ func issueDiscussionLabel(labels []string) string {
 
 // issueDiscussionSignal is what IssueFacts.DiscussionLabel carries: the
 // discussion label the issue wears, or rfcTitleDiscussionReason when it
-// wears none but its title opens with an RFC marker, or "".
+// wears none but its title opens with an RFC marker, or "". An issue that
+// carries `approved-direction` has a recorded owner decision and is past
+// discussion, so it carries no signal whatever its labels or title say: an
+// approved RFC epic in rollout keeps the stage the doc gives it (010 for a
+// decomposed parent waiting on children) instead of being forced back to
+// 018 on every sweep.
 func issueDiscussionSignal(labels []string, title string) string {
+	if issueHasLabel(labels, HumanAckLabel) {
+		return ""
+	}
 	if label := issueDiscussionLabel(labels); label != "" {
 		return label
 	}
@@ -1039,6 +1047,17 @@ func handleMergedPRIssueStage(ctx context.Context, client *Client, in IssueStage
 		commented = true
 	}
 	if err := client.CloseIssue(ctx, in.Repo, in.Number, IssueCloseOptions{OverrideReason: fmt.Sprintf("merged Hive-authored PR #%d is the full fix", in.Claim.PRNumber), SuppressOverrideComment: true, StateReason: IssueStateReasonCompleted}); err != nil {
+		if errors.Is(err, ErrItemNotOpen) {
+			// The confirming re-read found the issue already closed — most
+			// often GitHub's own closing keyword beat this sweep to it. The
+			// close this lane wanted has happened; report it as done so the
+			// sweep stops retrying and warning every pass
+			// (hivecommons/hive#19369).
+			if logger != nil {
+				logger.Debug("issue stage labels: merged full-fix PR issue already closed", "repo", in.Repo, "issue", in.Number, "pr", in.Claim.PRNumber)
+			}
+			return true, commented
+		}
 		if logger != nil {
 			logger.Warn("issue stage labels: merged full-fix PR issue close failed", "repo", in.Repo, "issue", in.Number, "pr", in.Claim.PRNumber, "error", err)
 		}

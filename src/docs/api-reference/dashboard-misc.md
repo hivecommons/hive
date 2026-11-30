@@ -5,7 +5,7 @@ Part of the [Dashboard REST API reference](../api-reference.md); see that page f
 
 `GET /api/stage-tracker` adds independent PR `ci_activity`, `review_activity`
 and `code_activity` observations, also copied to `linked_prs[]`. Each is
-`{head, state, caption, detail?, actor?, source, observed_at?, since?, blocker?, url?, active?, checks_passed?, checks_total?, checks_failed?, checks_failing?, checks_pending?, checks_stuck?, stuck_since?, perspectives_done?, perspectives_total?, perspectives?}`.
+`{head, state, caption, detail?, actor?, source, observed_at?, since?, blocker?, url?, active?, checks_passed?, checks_total?, checks_failed?, checks_failing?, checks_pending?, checks_skipped?, checks_stuck?, stuck_since?, perspectives_done?, perspectives_total?, perspectives?}`.
 These are display evidence, **not merge authorization**. An absent timestamp
 means unknown freshness; a different head invalidates the observation.
 `detail?` is the longer, plain-language sentence behind caption. `checks_failing?`
@@ -15,6 +15,10 @@ that have been queued or in progress longer than `HIVE_TRACKER_CHECK_STUCK_AFTER
 (default `2h`) and `stuck_since?` is when the oldest of them started: such a
 check is not running in any useful sense, and when every pending check is stuck
 the caption reads `CI stuck · …` and `active` is false.
+`checks_skipped?` names the counted checks that finished as `skipped` or
+`neutral` (a job left out by its own `if:` condition, such as a Pages deploy
+that runs only on push): the merge gate does not block on them, so they count in
+`checks_passed`, never in `checks_pending`, and are never called stuck.
 
 Every open issue and PR row (and each `linked_prs[]` entry that mirrors a listed
 PR) also carries `human_gate`: `{reasons, actions, answered?, answered_by?, answered_via?, waiting_on?}`.
@@ -58,6 +62,12 @@ review are settled.
 |---|---|---|---|---|
 | `GET` | `/api/audit` | Read-write role | Audit Log — `{"entries": [...]}` envelope, newest first, capped at 200; response shape and the serve-time `user_name` field in [audit-log.md](../audit-log.md#get-apiaudit) | `pkg/dashboard/api.go:65` |
 | `GET` | `/api/watchdog/activity` | Read-write role | Watchdog activity readout for the Health tab (#7254): `watchdog-*` audit actions over `?days=` (default 30, clamped to 90) — total / taken / observed / `byAction`, a zero-filled per-day `daily` histogram, per-agent `agents` liveness, and the Observe → Heal `promotion` hint; see [agent-watchdog.md](../agent-watchdog.md#watchdog-activity-strip) | `pkg/dashboard/api.go:530` |
+| `GET` | `/api/ask/status` | Dashboard auth/session | Ask AI help status for the signed-in person (`enabled`, `text_version`, `disclosure`, `consented`, `docs_url`, `ai_label`); `404` unless `ask.enabled` is on and configured. See [Ask AI help](../ask-ai-help.md) | `pkg/dashboard/api.go:83` |
+| `PUT` | `/api/ask/consent` | Dashboard auth/session | Confirm the Ask disclosure (`{text_version}`); `409` on an older text; `204` | `pkg/dashboard/api.go:84` |
+| `DELETE` | `/api/ask/consent` | Dashboard auth/session | Withdraw Ask consent; `204` | `pkg/dashboard/api.go:85` |
+| `POST` | `/api/ask` | Dashboard auth/session | Ask a docs-help question (`{question, section?, conversation?}`); always `200` with an `outcome`; direct mode calls Kapa.ai, hub mode the hub relay | `pkg/dashboard/api.go:86` |
+| `GET` | `/ask-panel.js` | Dashboard auth/session | Ask AI help panel script, the shared component in `pkg/askai/web`; `404` while Ask is off | `pkg/dashboard/api.go:87` |
+| `GET` | `/ask-panel.css` | Dashboard auth/session | Ask AI help panel stylesheet; `404` while Ask is off | `pkg/dashboard/api.go:88` |
 | `POST` | `/api/presence` | Dashboard auth/session | Presence | `pkg/dashboard/api.go:75` |
 | `POST` | `/api/upgrade/announce` | Owner role | Announce a pod roll before it happens ([#15788](https://github.com/hivecommons/hive/issues/15788)): body `{"target": "<sha|tag>", "source": "hub"|"operator", "reason": "..."}` (`version` is an alias of `target`; all fields optional). Marks `/api/status`/`/api/version` `upgradeProgress` as `state: pulling, phase: announced` with the target and publishes an SSE `upgrading` event so every open dashboard shows the upgrade animation; a SIGTERM afterwards (or with no announce at all) publishes `phase: restarting` from the same record. The hub sends the same announce through the heartbeat response (`upgrade_announce`) for hub-managed hives; an announce with no kill expires after 15 minutes. Returns `{ok, upgradeProgress}` | `pkg/dashboard/api.go:78` |
 | `GET` | `/api/prompt-history` | Dashboard auth/session | Prompt History | `pkg/dashboard/api.go:76` |
