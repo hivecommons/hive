@@ -126,3 +126,26 @@ func (s *HeadSightings) FirstSeen(fullRepo string, number int, sha string) (time
 	at, ok := s.first[headSightingKey(fullRepo, number, sha)]
 	return at, ok
 }
+
+// SightHead is the process-wide record's first sighting of sha as
+// fullRepo#number's head, recording candidate as that sighting when none is
+// on record. The un-park sweep binds a PR `/hive decision` to the head with
+// it: the record is the hive's own clock, so a pusher-written commit date
+// cannot move it earlier. Zero for an empty sha, or a zero candidate with no
+// record.
+func SightHead(fullRepo string, number int, sha string, candidate time.Time) time.Time {
+	return sharedHeadSightings.sightOne(fullRepo, number, sha, candidate)
+}
+
+// sightOne records candidate for sha unless a sighting is on record, and
+// returns the sighting on record.
+func (s *HeadSightings) sightOne(fullRepo string, number int, sha string, candidate time.Time) time.Time {
+	if s == nil || strings.TrimSpace(sha) == "" || number <= 0 {
+		return time.Time{}
+	}
+	if !candidate.IsZero() {
+		s.Sight(fullRepo, map[int]string{number: sha}, candidate)
+	}
+	at, _ := s.FirstSeen(fullRepo, number, sha)
+	return at
+}

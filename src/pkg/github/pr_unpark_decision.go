@@ -59,9 +59,11 @@ import (
 // ignored in silence like any PR the sweep does not read.
 //
 // A PR admitted by its label binds a recorded decision to the live head only
-// when the command was posted after that head was pushed (HeadCommitPushedAt):
-// an older command gets one reply asking for it again, and a failed lookup
-// records nothing until a later pass reads the head's time.
+// when the command was posted at or after the hive first saw that head
+// (SetHeadFirstSeen): an older command gets one reply asking for it again,
+// and with no sighting on record the sweep records its own clock as the
+// sighting, so that command gets the same reply. Only with no record wired
+// is nothing recorded or posted.
 func (c *Client) tryUnparkPullRequest(ctx context.Context, displayRepo, owner, repo string, issue *gh.Issue, cutoff time.Time, asked prDecisionQuestion, opts IssueUnparkSweepOptions, result *IssueUnparkSweepResult) (bool, error) {
 	number := issue.GetNumber()
 	comments, err := c.unparkComments(ctx, owner, repo, issue, time.Time{})
@@ -131,16 +133,19 @@ func (c *Client) tryUnparkPullRequest(ctx context.Context, displayRepo, owner, r
 	if recordsDecision && asked.head == "" {
 		// A PR admitted by its label reads the whole command window, so the
 		// command may predate the head it would be recorded for. It binds
-		// only to a head pushed before it was posted, as a typed
-		// `/hive approve` does for the human-merge path
-		// (humanMergeApproveCommandActor). The asked path is bound by the
+		// only to a head the hive had already seen when the command was
+		// posted (SetHeadFirstSeen), never by the head commit's date,
+		// which the pusher writes. The asked path is bound by the
 		// question's head and time above.
-		pushedAt, err := HeadCommitPushedAt(ctx, c.client, owner, repo, head, pr)
-		if err != nil {
-			// Fail closed: nothing recorded or posted; the next pass retries.
-			return false, fmt.Errorf("`/hive decision` on %s/%s#%d by %s not recorded: %w", owner, repo, number, actor, err)
+		seen := c.prDecisionHeadFirstSeen(opts, owner, repo, number, head, pr)
+		if seen.IsZero() {
+			// Fail closed: nothing recorded or posted; a later pass retries.
+			if c.logger != nil {
+				c.logger.Info("pr decision not recorded: no first sighting of the head yet", "repo", displayRepo, "pr", number, "head", head, "actor", actor, "comment_id", candidate.GetID())
+			}
+			return false, nil
 		}
-		if candidate.GetCreatedAt().Time.Before(pushedAt) {
+		if candidate.GetCreatedAt().Time.Before(seen) {
 			if err := c.postUnparkReply(ctx, owner, repo, number, candidate.GetID(), renderPRDecisionBeforeHeadReply(head)); err != nil {
 				return false, err
 			}
@@ -651,11 +656,30 @@ func renderPRDecisionApprovedConflictNote() string {
 	return "\n\nThis PR conflicts with its base branch, so it cannot merge yet. The approval is kept for this head; resolving the conflict pushes a new head, which is reviewed again and may ask for your decision again."
 }
 
+// prDecisionHeadFirstSeen is when the hive first saw head as the PR's head
+// (SetHeadFirstSeen), offering as the sighting the later of the sweep's
+// clock and the PR's updated_at, both no earlier than the push that made
+// the head. Zero when nothing is wired or nothing is on record.
+func (c *Client) prDecisionHeadFirstSeen(opts IssueUnparkSweepOptions, owner, repo string, number int, head string, pr *gh.PullRequest) time.Time {
+	if c == nil || c.headFirstSeen == nil || strings.TrimSpace(head) == "" {
+		return time.Time{}
+	}
+	candidate := time.Now()
+	if opts.Now != nil {
+		candidate = opts.Now()
+	}
+	if updated := pr.GetUpdatedAt().Time; updated.After(candidate) {
+		candidate = updated
+	}
+	return c.headFirstSeen(owner+"/"+repo, number, head, candidate)
+}
+
 // renderPRDecisionBeforeHeadReply answers a `/hive decision` posted before
-// the PR's current head was pushed. It never carries the recorded-decision
-// wording or head marker, so reconcileAnsweredPRDecision never re-records it.
+// the hive first saw the PR's current head. It never carries the
+// recorded-decision wording or head marker, so reconcileAnsweredPRDecision
+// never re-records it.
 func renderPRDecisionBeforeHeadReply(liveHead string) string {
-	return fmt.Sprintf("Nothing was recorded: this decision was posted before this PR's %s was pushed, so it does not apply to it. If it still stands, post it again and it is recorded for %s.",
+	return fmt.Sprintf("Nothing was recorded: this decision was posted before the hive first saw this PR's %s, so it does not apply to it. That includes a decision typed in the minutes between a push and the hive's next look at the PR. If it still stands, post it again and it is recorded for %s.",
 		prHeadRef(liveHead), prHeadRef(liveHead))
 }
 
