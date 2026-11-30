@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-30 (v5.392.0)
+
+### Added
+
+- Dashboard API: `GET /api/packs/{level}/preflight` lists the settings an ACMM level needs that the hive has not configured yet, such as the L5 and L6 input classifier endpoint and the Trajectory Review reviewer, each with a reason and where to set it. Pack levels declare these under `requires:`.
+
 ## 2026-11-30 (v5.391.4)
 
 ### Fixed
