@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -1242,4 +1243,98 @@ func TestIssueRequestWatcher_NoConsolidateReason(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A comment-only grant (an ADVISORY agent with `converse`) passes the
+// authorizer for kind=comment but not for kind=label. A comment that would
+// park the item (--blocked-on-pr, or a not-agent-work verdict as a field or a
+// body marker) labels and parks too, so it must be denied before any GitHub
+// write; a plain comment still posts (hivecommons/hive#20351).
+func TestIssueRequestWatcher_ParkingCommentNeedsLabelTier(t *testing.T) {
+	var mu sync.Mutex
+	var calls []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/comments") {
+			_, _ = io.WriteString(w, `{"id":9}`)
+			return
+		}
+		if r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/comments") {
+			_, _ = io.WriteString(w, `[]`)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	for name, req := range map[string]IssueRequest{
+		"blocked_on_pr":       {BlockedOnPR: 5, Body: "Blocked on #5."},
+		"verdict field":       {NotAgentWork: NotAgentWorkVerdictNeedsEnvironment, Body: "needs real logins"},
+		"verdict body marker": {Body: NotAgentWorkMarker(NotAgentWorkVerdictNeedsEnvironment) + "\nneeds real logins"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mu.Lock()
+			calls = nil
+			mu.Unlock()
+			c := testClient(t, srv.URL)
+			var kinds []string
+			c.issueAuthz = func(agent string, uid int, kind string) error {
+				kinds = append(kinds, kind)
+				if kind == "comment" {
+					return nil
+				}
+				return errors.New("may not create issues or comments at this ACMM level")
+			}
+			dir := withIssueDir(t)
+			req.Kind, req.Repo, req.Number, req.Agent = "comment", "o/r", 12, "talker"
+			reqPath, err := WriteIssueRequest(dir, req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.ProcessIssueRequestsOnce(context.Background())
+
+			if got := strings.Join(kinds, ","); got != "comment,label" {
+				t.Errorf("authorizer kinds = %q, want comment,label", got)
+			}
+			if _, err := os.Stat(reqPath); !os.IsNotExist(err) {
+				t.Errorf("denied request should be consumed")
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if len(calls) != 0 {
+				t.Errorf("a denied parking comment must make no GitHub call, got %v", calls)
+			}
+		})
+	}
+
+	t.Run("plain comment", func(t *testing.T) {
+		mu.Lock()
+		calls = nil
+		mu.Unlock()
+		c := testClient(t, srv.URL)
+		var kinds []string
+		c.issueAuthz = func(agent string, uid int, kind string) error {
+			kinds = append(kinds, kind)
+			if kind == "comment" {
+				return nil
+			}
+			return errors.New("denied")
+		}
+		dir := withIssueDir(t)
+		if _, err := WriteIssueRequest(dir, IssueRequest{Kind: "comment", Repo: "o/r", Number: 12, Agent: "talker", Body: "looks fine to me"}); err != nil {
+			t.Fatal(err)
+		}
+		c.ProcessIssueRequestsOnce(context.Background())
+		if got := strings.Join(kinds, ","); got != "comment" {
+			t.Errorf("authorizer kinds = %q, want comment only", got)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if !strings.Contains(strings.Join(calls, "\n"), "POST /repos/o/r/issues/12/comments") {
+			t.Errorf("plain comment should post, calls = %v", calls)
+		}
+	})
 }
