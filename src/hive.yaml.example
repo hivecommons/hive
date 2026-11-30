@@ -1423,7 +1423,8 @@ data:
 # what the hive already holds. Dashboard users and people added by hand are
 # customers; anyone else the hive has seen is only a suggestion until someone
 # accepts them. Stored in /data/customers and /data/graph; nothing leaves the
-# hive. Default on.
+# hive except enrichment lookups (customers.enrichment below; devstats sends
+# GitHub logins by default on CNCF-project hives). Default on.
 # customers:
 #   enabled: true            # false (or env HIVE_CUSTOMERS_ENABLED=false) opens no store and hides the section
 #   inference:
@@ -1437,7 +1438,12 @@ data:
 #     enabled: false         # true (or env HIVE_CUSTOMERS_PROFILE_FILL_ENABLED=true) fills empty real name, organization, location and country from each confirmed customer's public GitHub, GitHub Enterprise, GitLab or Gitea/Forgejo profile (and Linear member name); default off
 #     max_requests_per_hour: 60  # forge requests the fill may spend per hour across backfill, refresh, accepts and "Refresh from profiles" (default 60, at most 300)
 #   store: colony            # colony is the only store (#20150): /data/customers/colony.db; colony-only means the same; json and shadow are retired (logged at startup, colony used). A hive that ran on another mode imports people.json and enrichment.json on its first start, verifies, and renames them *.migrated (never deleted); hive colony export --format hive-people-json writes them back out
-#   enrichment:
+#   enrichment:                # public affiliation and activity for confirmed customers (docs/customers-enrichment.md)
+#     enabled: true            # default on with Customers; false (or env HIVE_CUSTOMERS_ENRICHMENT_ENABLED=false) turns every source off
+#     gitdm:
+#       enabled: true          # default on; downloads public cncf/gitdm files and sends nothing about a person
+#     devstats:
+#       enabled: false         # unset = on only when a managed repo belongs to a CNCF project, off otherwise; true/false (or env HIVE_CUSTOMERS_ENRICHMENT_DEVSTATS_ENABLED) forces it. On sends a confirmed customer's GitHub login to devstats.cncf.io
 #     auto_accept: off       # off (default) | gitdm_high (or env HIVE_CUSTOMERS_ENRICHMENT_AUTO_ACCEPT): gitdm_high fills an empty or automatic organization from a current gitdm match by GitHub login; never a hand-set or hub value
 
 

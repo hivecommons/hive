@@ -77,8 +77,9 @@ func TestCustomersEnrichmentAutoAccept(t *testing.T) {
 			t.Fatalf("default = %q, want off", got)
 		}
 	}
-	on := true
+	on, off := true, false
 	cfg := &Config{Customers: CustomersConfig{Enrichment: CustomersEnrichmentConfig{
+		Enabled:    &off,
 		AutoAccept: "gitdm_high",
 	}}}
 	if got := cfg.CustomersEnrichmentAutoAccept(); got != CustomersAutoAcceptOff {

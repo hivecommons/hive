@@ -88,12 +88,14 @@ function opsSortableTable(id,opts){return {rows:opts.rows,ariaSort:()=> 'none',h
 const entries=[{github_username:'alice',rank:1,tasks_completed:10,tasks_failed:2,abandoned:7},
  {github_username:'bob',rank:2,tasks_completed:5}];
 `
-	landingJS := common + extractJSFunc(t, landing, "function lbRow(e,rank){") + "\n" +
+	landingJS := common + rankingsClankerBlock(t, landing) + "\n" +
+		extractJSFunc(t, landing, "function lbRow(e,rank){") + "\n" +
 		extractJSFunc(t, landing, "function renderLeaderboard(contribs){") + `
 renderLeaderboard(entries);
 assert.match(panel.innerHTML, /Abandoned/);
-assert.match(lbRow(entries[0],1), /<div class="lb-stat">7<\/div><\/div>$/);
-assert.match(lbRow(entries[1],2), /<div class="lb-stat">0<\/div><\/div>$/);
+// Abandoned is the eighth cell; the clanker MTTR and Rework cells follow it.
+assert.match(lbRow(entries[0],1), /<div class="lb-stat">7<\/div><div class="lb-stat lb-clanker">/);
+assert.match(lbRow(entries[1],2), /<div class="lb-stat">0<\/div><div class="lb-stat lb-clanker">/);
 `
 	dashboardJS := common + `
 const CONTRIBUTOR_AVATAR_PX=32;

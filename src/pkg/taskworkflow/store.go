@@ -87,7 +87,7 @@ func ValidRunID(id string) bool { return runIDRe.MatchString(id) }
 
 // SaveDefinition writes d, bumping its revision over the stored one.
 func (s *Store) SaveDefinition(d *Definition) error {
-	if !idRe.MatchString(d.Name) {
+	if !idRe.MatchString(d.Name) || ReservedName(d.Name) {
 		return fmt.Errorf("%w: bad name %q", ErrNotFound, d.Name)
 	}
 	s.mu.Lock()

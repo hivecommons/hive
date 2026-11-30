@@ -362,7 +362,7 @@ type boot struct {
 	// (hivecommons/hive#18742); nil when customers are off.
 	customers *customersDashboard
 	// customersEnricher holds the colony providers across enrichment
-	// passes (customers.enrichment, off by default); built on first use.
+	// passes (customers.enrichment); built on first use.
 	customersEnricher *customersEnricher
 	// meetingsLive is the Spektacular live loop (hivecommons/hive#18291).
 	meetingsLive *live.Runner

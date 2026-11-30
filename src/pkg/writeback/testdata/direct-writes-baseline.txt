@@ -55,6 +55,7 @@ raw pkg/github/task_list_sweep.go 7
 raw pkg/upstreamwatch/github_filer.go 1
 wrap cmd/hive/claimescalation.go 2
 wrap cmd/hive/claimswire.go 3
+wrap cmd/hive/forge_enumerate.go 1
 wrap cmd/hive/forgewire.go 2
 wrap cmd/hive/github_client_provider.go 2
 wrap cmd/hive/main_sweeps.go 6
@@ -95,7 +96,7 @@ wrap pkg/github/hive_hold_migration.go 1
 wrap pkg/github/hive_id_label_retire.go 1
 wrap pkg/github/issue_blocked.go 1
 wrap pkg/github/issue_comment_budget.go 1
-wrap pkg/github/issue_request_watcher.go 7
+wrap pkg/github/issue_request_watcher.go 6
 wrap pkg/github/issue_stage_labels.go 5
 wrap pkg/github/issue_unpark_command.go 1
 wrap pkg/github/item_refresh_hook.go 1

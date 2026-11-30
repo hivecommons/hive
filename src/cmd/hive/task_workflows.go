@@ -13,6 +13,7 @@ import (
 
 	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/governor"
 	"github.com/hivecommons/hive/pkg/taskworkflow"
@@ -131,15 +132,21 @@ func (b *boot) startTaskWorkflows() *taskworkflow.Engine {
 		return nil
 	}
 	var settings atomic.Pointer[taskworkflow.Settings]
+	var schedulesOn, tokensOn atomic.Bool
 	initial := taskWorkflowSettings(b.cfg.Workflow.Tasks)
 	settings.Store(&initial)
+	schedulesOn.Store(b.cfg.Workflow.Tasks.SchedulesOn())
+	tokensOn.Store(b.cfg.Workflow.Tasks.TriggerTokensOn())
 	// The loop re-reads the knobs under the config lock each tick, so a
 	// Settings change applies without a restart.
 	snap := func() {
 		b.lockCfg()
-		s := taskWorkflowSettings(b.cfg.Workflow.Tasks)
+		tc := b.cfg.Workflow.Tasks
 		b.unlockCfg()
+		s := taskWorkflowSettings(tc)
 		settings.Store(&s)
+		schedulesOn.Store(tc.SchedulesOn())
+		tokensOn.Store(tc.TriggerTokensOn())
 	}
 	var budget taskworkflow.Budget
 	if b.gov != nil {
@@ -175,13 +182,27 @@ func (b *boot) startTaskWorkflows() *taskworkflow.Engine {
 		}
 		return nil
 	}
-	startTaskWorkflowLoop(b.ctx, b.logger, eng, stepRequestDir, mgr.AllStatuses, snap)
+	sched := taskworkflow.NewScheduler(eng)
+	tick := func(now time.Time) {
+		snap()
+		if schedulesOn.Load() {
+			sched.Tick(now)
+		}
+	}
+	if b.dashSrv != nil {
+		b.dashSrv.SetTaskWorkflows(dashboard.TaskWorkflows{
+			Engine:        eng,
+			Tokens:        taskworkflow.NewTokenStore(eng.Store().Dir(), nil),
+			TokensEnabled: tokensOn.Load,
+		})
+	}
+	startTaskWorkflowLoop(b.ctx, b.logger, eng, stepRequestDir, mgr.AllStatuses, tick)
 	return eng
 }
 
 // startTaskWorkflowLoop ticks the engine and serves the step-done queue
 // until ctx is done. The returned channel closes once the loop has exited.
-func startTaskWorkflowLoop(ctx context.Context, logger *slog.Logger, eng *taskworkflow.Engine, dir string, statuses func() map[string]*crux.Process, refresh func()) <-chan struct{} {
+func startTaskWorkflowLoop(ctx context.Context, logger *slog.Logger, eng *taskworkflow.Engine, dir string, statuses func() map[string]*crux.Process, before func(time.Time)) <-chan struct{} {
 	done := make(chan struct{})
 	dropBox := github.EnsureRequestDir(logger, "step", dir)
 	go func() {
@@ -193,8 +214,8 @@ func startTaskWorkflowLoop(ctx context.Context, logger *slog.Logger, eng *taskwo
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				if refresh != nil {
-					refresh()
+				if before != nil {
+					before(time.Now())
 				}
 				if dropBox {
 					processStepRequestsOnce(logger, dir, eng, statuses, time.Now)

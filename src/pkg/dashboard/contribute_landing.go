@@ -551,7 +551,7 @@ code{background:var(--surface-0);padding:var(--sp-1) var(--sp-4);border-radius:v
 .effective-link{color:var(--cc-accent);text-decoration:none}
 .effective-link:hover{text-decoration:underline}
 .effective-section-title{padding:var(--sp-5) var(--sp-7) var(--sp-3);color:var(--text-muted);font-size:var(--fs-xs);text-transform:uppercase;letter-spacing:.08em;font-weight:700}
-.lb-row{display:grid;grid-template-columns:56px 1fr 120px 70px 70px 80px 72px 90px;align-items:center;gap:var(--sp-4);padding:10px 20px;border-bottom:1px solid var(--line-subtle);font-size:.85rem}
+.lb-row{display:grid;grid-template-columns:56px minmax(0,1fr) 120px 70px 70px 80px 72px 90px 76px 76px;align-items:center;gap:var(--sp-4);padding:10px 20px;border-bottom:1px solid var(--line-subtle);font-size:.85rem}
 .lb-row:last-child{border-bottom:none}
 /* Subtle self-highlight for the logged-in viewer's own row: a faint tint + a left
    accent border, professional not loud. Readability preserved. */
@@ -569,6 +569,12 @@ code{background:var(--surface-0);padding:var(--sp-1) var(--sp-4);border-radius:v
 .lb-stat{text-align:right;color:var(--text);font-variant-numeric:tabular-nums}
 .lb-head .lb-stat,.lb-head .lb-rank{text-align:right;color:var(--text-muted)}
 .lb-head .lb-rank{text-align:left}
+/* Clanker MTTR / Rework cells (#20604): the value, then an optional muted
+   "low sample" hint on its own line so a narrow track never widens the row. */
+.lb-clanker{white-space:nowrap}
+.lb-clanker-val,.lb-clanker-none{cursor:help}
+.lb-clanker-none{color:var(--text-muted)}
+.lb-low-sample{display:block;font-size:var(--fs-2xs);font-weight:400;color:var(--text-muted);letter-spacing:.02em}
 /* ── Subtle "ranked/alive" accent pass on Operations + Leaderboard (SUBTLE +
    PROFESSIONAL — light watermarking only). Theme-aware: built entirely from the
    existing dark palette (var(--surface-2) card / var(--line-strong) border / var(--surface-0) deep). Every
@@ -1526,6 +1532,30 @@ select.admin-act{min-width:0;max-width:100%%}
    Kept as one block at the end of the sheet so the phone overrides win on
    source order without inflating specificity. It stays ahead of the %%s custom
    CSS slot below, so an operator's own stylesheet still has the last word. */
+/* Leaderboard reflow (#20604). The ten desktop tracks are ~710px of fixed
+   widths plus gaps and padding, so below 1100px the name column would starve
+   and the row would push the card sideways. Instead the cells reflow onto four
+   lines: rank + contributor, then tier + the three counts, then the sparkline +
+   abandoned count, then MTTR + rework. Placement is by child position because
+   .lb-head and the body rows emit the same ten children in the same order, so
+   the header keeps sitting over the column it labels. The stat tracks stay
+   fixed rem widths for exactly that reason: auto would size per row and the
+   header would drift out of alignment with the numbers. */
+@media(max-width:1100px){
+  .lb-row{grid-template-columns:2.1rem minmax(0,1fr) 3.2rem 3.2rem 3.4rem;column-gap:var(--sp-3);row-gap:var(--sp-2)}
+  .lb-row>:nth-child(1){grid-column:1;grid-row:1}
+  .lb-row>:nth-child(2){grid-column:2/-1;grid-row:1}
+  .lb-row>:nth-child(3){grid-column:1/3;grid-row:2}
+  .lb-row>:nth-child(4){grid-column:3;grid-row:2}
+  .lb-row>:nth-child(5){grid-column:4;grid-row:2}
+  .lb-row>:nth-child(6){grid-column:5;grid-row:2}
+  .lb-row>:nth-child(7){grid-column:1/3;grid-row:3;text-align:left}
+  .lb-row>:nth-child(8){grid-column:3/-1;grid-row:3}
+  .lb-row>:nth-child(9){grid-column:1/3;grid-row:4;text-align:left}
+  .lb-row>:nth-child(10){grid-column:3/-1;grid-row:4}
+  .lb-spark{justify-content:flex-start}
+  .lb-low-sample{display:inline;margin-left:var(--sp-2)}
+}
 @media(max-width:600px){
   /* Wrap rather than scroll: a horizontal scroller with no visible scrollbar
      hides the trailing tabs just as effectively as the overflow did. Wrapping
@@ -1546,26 +1576,11 @@ select.admin-act{min-width:0;max-width:100%%}
   /* Slightly tighter card-internal gutters on the densest rows. */
   .clanker-row,.lb-row,.cc-q-item,.cc-tg-item,.cc-tg-head{padding-left:14px;padding-right:14px}
 
-  /* Leaderboard: the eight desktop cells reflow
-     onto three lines — rank + contributor, then tier + the three counts, then
-     the sparkline + abandoned count — instead of scrolling sideways. Placement is by child
-     position because .lb-head and the body rows emit the same eight children in
-     the same order, so the header keeps sitting over the column it labels. The
-     stat tracks stay fixed rem widths for exactly that reason: auto would size
-     per row and the header would drift out of alignment with the numbers. */
-  .lb-row{grid-template-columns:2.1rem minmax(0,1fr) 3.2rem 3.2rem 3.4rem;column-gap:var(--sp-3);row-gap:var(--sp-2)}
-  .lb-row>:nth-child(1){grid-column:1;grid-row:1}
-  .lb-row>:nth-child(2){grid-column:2/-1;grid-row:1}
-  .lb-row>:nth-child(3){grid-column:1/3;grid-row:2}
-  .lb-row>:nth-child(4){grid-column:3;grid-row:2}
-  .lb-row>:nth-child(5){grid-column:4;grid-row:2}
-  .lb-row>:nth-child(6){grid-column:5;grid-row:2}
-  .lb-row>:nth-child(7){grid-column:1/3;grid-row:3;text-align:left}
-  .lb-row>:nth-child(8){grid-column:3/-1;grid-row:3}
+  /* Leaderboard: the four-line reflow above already applies; phones only
+     tighten the header labels. */
   /* The uppercase, letter-spaced header labels are the widest thing in the stat
      tracks; drop them a notch so "Findings" fits 3.4rem. */
   .lb-head .lb-stat,.lb-head .lb-rank{font-size:var(--fs-2xs)}
-  .lb-spark{justify-content:flex-start}
   .lb-trend{padding-left:14px;padding-right:14px}
 }
 </style>%s%s</head><body>
@@ -3319,6 +3334,74 @@ function ccResolveViewer(){
     if(typeof lbLastData!=='undefined'&&lbLastData){try{renderLeaderboard(lbLastData.contribs);}catch(e){}}
   }).catch(function(e){console.error('viewer identity lookup failed',e);});
 }
+// ── Clanker MTTR and rework on the Rankings (#20604) ─────────────────────────
+// The cells read ONLY the clanker_stats aggregates GET /api/leaderboard already
+// publishes (medians, means, totals, sample sizes, rework_since). The per-PR
+// rows stay on the authenticated contributors API and never reach this page.
+// The cell shows the last-30-days value; the all-time value and both sample
+// sizes go in the tooltip. Rules match the dashboard Leaderboard: under
+// LB_CLANKER_LOW_SAMPLE_N the value stays with a "low sample" hint, no data is
+// a dash, and a window with no tracked rework says since when it is counted.
+var LB_CLANKER_LOW_SAMPLE_N=5;   // spoke.ClankerLowSampleN
+var LB_SECONDS_PER_MINUTE=60;
+var LB_MINUTES_PER_HOUR=60;
+var LB_HOURS_PER_DAY=24;
+var LB_DAYS_FROM_HOURS=48;       // durations of 48h or more read as days
+var LB_ISO_DATE_LEN=10;          // "YYYY-MM-DD" prefix of an RFC3339 stamp
+var LB_DASH='—';
+function lbClankerDuration(sec){
+  var m=Math.round((Number(sec)||0)/LB_SECONDS_PER_MINUTE);
+  if(m<LB_MINUTES_PER_HOUR)return m+'m';
+  var h=Math.floor(m/LB_MINUTES_PER_HOUR),rem=m%%LB_MINUTES_PER_HOUR;
+  if(h<LB_DAYS_FROM_HOURS)return rem?(h+'h '+rem+'m'):(h+'h');
+  return (Math.round(m/LB_MINUTES_PER_HOUR/LB_HOURS_PER_DAY*10)/10)+'d';
+}
+function lbClankerFixed(v){return String(Math.round((Number(v)||0)*10)/10);}
+function lbClankerSince(st){return (st&&st.rework_since)?String(st.rework_since).slice(0,LB_ISO_DATE_LEN):'';}
+// lbClankerWindowText is one window's value for the tooltip, or '' when the
+// window has no sample for that stat.
+function lbClankerWindowText(w,kind){
+  if(!w)return '';
+  if(kind==='mttr'){
+    var n=Number(w.n)||0;
+    if(!n)return '';
+    return lbClankerDuration(w.mttr_median_s)+' (n='+n+(n<LB_CLANKER_LOW_SAMPLE_N?', low sample':'')+')';
+  }
+  var rn=Number(w.rework_n)||0;
+  if(!rn)return '';
+  return 'mean '+lbClankerFixed(w.rework_mean)+', median '+lbClankerFixed(w.rework_median)
+    +' (CI '+(Number(w.rework_ci)||0)+', review '+(Number(w.rework_review)||0)
+    +'; n='+rn+(rn<LB_CLANKER_LOW_SAMPLE_N?', low sample':'')+')';
+}
+// lbClankerSortValue is the 30-day value a column sorts by; '' (sorted last)
+// when the window has no sample.
+function lbClankerSortValue(st,kind){
+  var w=st&&st.last_30d;
+  if(!w)return '';
+  if(kind==='mttr')return (Number(w.n)||0)?(Number(w.mttr_median_s)||0):'';
+  return (Number(w.rework_n)||0)?(Number(w.rework_mean)||0):'';
+}
+function lbClankerCell(st,kind){
+  var label=kind==='mttr'?'MTTR':'Rework';
+  var recent=st&&st.last_30d, all=st&&st.all_time;
+  var recentText=lbClankerWindowText(recent,kind), allText=lbClankerWindowText(all,kind);
+  var since=lbClankerSince(st);
+  var sinceLine=(kind==='rework'&&since)?('Rework counted since '+since):'';
+  if(!recentText){
+    // Merged PRs whose pushes were never tracked (they predate rework_since)
+    // read as "counted since"; anything else with no sample is "no data".
+    var untracked=!!sinceLine&&!!recent&&(Number(recent.n)||0)>0;
+    var why=untracked?sinceLine:('No '+label+' data in the last 30 days');
+    var tipNone=why+(allText?('\nAll-time: '+allText):'')+((sinceLine&&!untracked)?('\n'+sinceLine):'');
+    return '<span class="lb-clanker-none" title="'+esc(tipNone)+'">'+LB_DASH+'</span>';
+  }
+  var n=kind==='mttr'?(Number(recent.n)||0):(Number(recent.rework_n)||0);
+  var value=kind==='mttr'?lbClankerDuration(recent.mttr_median_s):lbClankerFixed(recent.rework_mean);
+  var head=kind==='mttr'?'Median time to merge':'Reworks per merged PR';
+  var tip=head+', last 30 days: '+recentText+'\nAll-time: '+(allText||'no data')+(sinceLine?('\n'+sinceLine):'');
+  var low=n<LB_CLANKER_LOW_SAMPLE_N?'<span class="lb-low-sample">low sample</span>':'';
+  return '<span class="lb-clanker-val" title="'+esc(tip)+'">'+esc(value)+low+'</span>';
+}
 function lbRow(e,rank){
   var uname=e.github_username||'';
   var name=esc(uname);
@@ -3364,6 +3447,8 @@ function lbRow(e,rank){
     // load (renders a flat baseline), never fabricated.
     +'<div class="lb-spark" data-user="'+esc(uname)+'"></div>'
     +'<div class="lb-stat">'+abandoned+'</div>'
+    +'<div class="lb-stat lb-clanker">'+lbClankerCell(e.clanker_stats,'mttr')+'</div>'
+    +'<div class="lb-stat lb-clanker">'+lbClankerCell(e.clanker_stats,'rework')+'</div>'
     +'</div>';
 }
 function opsLeaderboardTrendValue(username){
@@ -3398,7 +3483,9 @@ function renderLeaderboard(contribs){
     {key:'failed',type:'number',value:function(r){return r.entry.tasks_failed;}},
     {key:'findings',type:'number',value:function(r){return r.entry.findings;}},
     {key:'trend',type:'number',value:function(r){return opsLeaderboardTrendValue(r.entry.github_username);}},
-    {key:'abandoned',type:'number',value:function(r){return r.entry.abandoned||0;}}
+    {key:'abandoned',type:'number',value:function(r){return r.entry.abandoned||0;}},
+    {key:'mttr',type:'number',value:function(r){return lbClankerSortValue(r.entry.clanker_stats,'mttr');}},
+    {key:'rework',type:'number',value:function(r){return lbClankerSortValue(r.entry.clanker_stats,'rework');}}
   ];
   var rankedRows=contribs.map(function(e,i){return{entry:e,rank:Number(e.rank||0)||i+1};});
   var sortable=opsSortableTable('leaderboard',{rows:rankedRows,columns:lbColumns});
@@ -3410,7 +3497,9 @@ function renderLeaderboard(contribs){
     '<div class="lb-stat" aria-sort="'+sortable.ariaSort('failed')+'">'+sortable.header('failed','Failed')+'</div>'+
     '<div class="lb-stat" aria-sort="'+sortable.ariaSort('findings')+'">'+sortable.header('findings','Findings')+'</div>'+
     '<div class="lb-stat" aria-sort="'+sortable.ariaSort('trend')+'">'+sortable.header('trend','Trend')+'</div>'+
-    '<div class="lb-stat" aria-sort="'+sortable.ariaSort('abandoned')+'">'+sortable.header('abandoned','Abandoned')+'</div></div>';
+    '<div class="lb-stat" aria-sort="'+sortable.ariaSort('abandoned')+'">'+sortable.header('abandoned','Abandoned')+'</div>'+
+    '<div class="lb-stat lb-clanker" aria-sort="'+sortable.ariaSort('mttr')+'" title="Median time from grabbing an issue to the merge of its PR, last 30 days">'+sortable.header('mttr','MTTR')+'</div>'+
+    '<div class="lb-stat lb-clanker" aria-sort="'+sortable.ariaSort('rework')+'" title="Mean reworks (pushes after a CI failure or a review kickback) per merged PR, last 30 days">'+sortable.header('rework','Rework')+'</div></div>';
   var i;
   for(i=0;i<sortable.rows.length;i++){html+=lbRow(sortable.rows[i].entry,sortable.rows[i].rank);}
   el.innerHTML=html;

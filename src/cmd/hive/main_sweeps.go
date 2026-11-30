@@ -1782,9 +1782,16 @@ func applyDuplicatePRGuard(
 	// sweep re-derived 020 under the PR-opened 040 and the stage store
 	// recorded a spurious regression (hivecommons/hive#13174 et al.). The
 	// ledger's open-issue set (OpenIssuesOf) likewise needs the full list.
+	// On a mixed hive the GitHub-writing steps below see only the issues on
+	// GitHub, and the claim scan lists only repos on GitHub: a forge issue's
+	// number must never be labelled, commented on or closed on a same-named
+	// GitHub repo (hivecommons/hive#20690). A GitHub-only hive withholds
+	// nothing and scans every repo, as before.
 	ledger := getClaimLedger(logger)
 	if ledger != nil {
-		github.ApplyDuplicatePRGuard(ctx, ghClient, ledger, hiveIdentity(cfg), actionable, claimingPRRedStale(cfg, actionable), logger)
+		restoreForge := withholdForgeIssues(cfg, actionable)
+		github.ApplyDuplicatePRGuardScoped(ctx, ghClient, ledger, hiveIdentity(cfg), actionable, claimingPRRedStale(cfg, actionable), claimScanReposFor(cfg), logger)
+		restoreForge()
 	}
 	// #8380: a LIVE issue claim covers an issue the same way an open PR does,
 	// for every kick prompt (the scanner's included). The claim fields are
@@ -1801,6 +1808,7 @@ func applyDuplicatePRGuard(
 	if ledger == nil {
 		return
 	}
+	defer withholdForgeIssues(cfg, actionable)()
 	// The in-progress sweep runs after the PR-claim guard so an issue whose
 	// PR just opened sheds the start mark here, and a lapsed mark frees the
 	// issue before kicks are built. Independent of governor.claims: the
@@ -1814,10 +1822,12 @@ func applyDuplicatePRGuard(
 	// hivecommons/hive#12983: the run loop holds cfgReloadMu for the whole
 	// pass, so bound the sync; a paced request whose slot would miss the
 	// deadline fails fast and the best-effort sync retries next cycle.
+	// Built after the in-progress sweep, whose withholds it must see.
+	ghSweepView := githubIssueSweepView(cfg, actionable)
 	stageCtx, stageCancel := context.WithTimeout(ctx, issueStageSyncTimeout)
 	stageCtx, stageSpan := tracing.StartSpan(stageCtx, "governor.stage_labels")
 	syncStageEngineMode(cfg, ghClient, logger)
-	res := github.SyncIssueStageLabelsWith(stageCtx, ghClient, actionable, nil, time.Now(), logger, stageEngineOptions(cfg, logger))
+	res := github.SyncIssueStageLabelsWith(stageCtx, ghClient, ghSweepView, nil, time.Now(), logger, stageEngineOptions(cfg, logger))
 	stageSpan.SetAttributes(
 		attribute.Int("hive.stage_labels.items", res.Items),
 		attribute.Int("hive.stage_labels.writes", res.Writes))
@@ -1840,7 +1850,7 @@ func applyDuplicatePRGuard(
 	if rb := github.ReconcileReviewBacklogBlocks(blockedCtx, ghClient, logger); rb.Lifted+rb.Retriaged+rb.Errors > 0 {
 		logger.Info("review backlog blocks reconciled", "checked", rb.Checked, "lifted", rb.Lifted, "retriaged", rb.Retriaged, "errors", rb.Errors)
 	}
-	if br := github.ReconcileBlockedIssues(blockedCtx, ghClient, actionable, logger); br.Unblocked+br.Retargeted+br.Stripped+br.SoakTriaged+br.Errors > 0 {
+	if br := github.ReconcileBlockedIssues(blockedCtx, ghClient, ghSweepView, logger); br.Unblocked+br.Retargeted+br.Stripped+br.SoakTriaged+br.Errors > 0 {
 		logger.Info("blocked issues reconciled", "items", br.Items, "unblocked", br.Unblocked, "retargeted", br.Retargeted, "help_wanted_stripped", br.Stripped, "soak_triaged", br.SoakTriaged, "errors", br.Errors)
 	}
 	blockedCancel()

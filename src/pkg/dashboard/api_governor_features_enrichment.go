@@ -119,21 +119,34 @@ func (b featuresEnrichmentBody) prepare() (func(*config.Config), error) {
 }
 
 // featuresEnrichmentResponse is the GET side of featuresEnrichmentBody. Each
-// switch is reported as saved and as effective (env overrides and parent
-// switches applied), so the dialog can say when something else decides.
+// switch is reported as configured (the saved value, or its default when
+// unset), as effective (env overrides and parent switches applied), and with
+// the reason for the effective state, such as "On (default: CNCF project
+// detected: Argo)" or "Off (set in config)", which Settings shows.
 func featuresEnrichmentResponse(cfg *config.Config) map[string]interface{} {
 	e := cfg.Customers.Enrichment
 	// Only whether a token resolves, never its value.
 	tok, tokErr := e.CrowdDev.Token(context.Background())
+	master := cfg.CustomersEnrichmentDecision()
+	gitdm := cfg.CustomersEnrichmentGitdmDecision()
+	ds := cfg.CustomersEnrichmentDevstatsDecision()
+	crowd := cfg.CustomersEnrichmentCrowdDevDecision()
+	cncf := config.CustomersCNCFProject()
 	return map[string]interface{}{
 		"customersEnrichmentEnabled":             e.IsEnabled(),
-		"customersEnrichmentEffective":           cfg.CustomersEnrichmentEnabled(),
+		"customersEnrichmentEffective":           master.On,
+		"customersEnrichmentReason":              master.Reason,
 		"customersEnrichmentGitdmEnabled":        e.Gitdm.IsEnabled(),
-		"customersEnrichmentGitdmEffective":      cfg.CustomersEnrichmentGitdmEnabled(),
+		"customersEnrichmentGitdmEffective":      gitdm.On,
+		"customersEnrichmentGitdmReason":         gitdm.Reason,
 		"customersEnrichmentDevstatsEnabled":     e.Devstats.IsEnabled(),
-		"customersEnrichmentDevstatsEffective":   cfg.CustomersEnrichmentDevstatsEnabled(),
+		"customersEnrichmentDevstatsEffective":   ds.On,
+		"customersEnrichmentDevstatsReason":      ds.Reason,
+		"customersEnrichmentCNCFProject":         cncf.Project,
+		"customersEnrichmentCNCFState":           cncf.State,
 		"customersEnrichmentCrowdDevEnabled":     e.CrowdDev.IsEnabled(),
-		"customersEnrichmentCrowdDevEffective":   cfg.CustomersEnrichmentCrowdDevEnabled(),
+		"customersEnrichmentCrowdDevEffective":   crowd.On,
+		"customersEnrichmentCrowdDevReason":      crowd.Reason,
 		"customersEnrichmentCrowdDevTokenSet":    tokErr == nil && tok != "",
 		"customersEnrichmentGitdmRefresh":        e.Gitdm.RefreshInterval,
 		"customersEnrichmentDevstatsHourlyLimit": e.Devstats.HourlyLimit,
