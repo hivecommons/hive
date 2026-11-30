@@ -600,6 +600,29 @@ seen in a log yet. Where GitHub reports no review decision and the wording
 is not recognised, the PR is not named as waiting on a review: it waits
 under the backoff below, with GitHub's text in its reason.
 
+**A refusal for a failing required check asks a person.** GitHub can
+refuse the enqueue because a check the base requires failed on the commit,
+although Hive's own CI gate passed it: `Pull request has failing required
+statuses and Pull request Required status check "<check>" is failing.`
+Only those words identify it; the queue read carries no check state. The
+PR parks at `stage/085-needs-decision` with
+`merge-refused:required-check-failing:<check>` (the bare
+`merge-refused:required-check-failing` when GitHub names no check). Hive's
+GitHub App cannot re-run a check, so the comment names the check, links
+the PR's checks, and asks a person to re-run it or push a fix. Hive does
+not enqueue that commit again until the commit changes, the PR's
+`mergeable_state` or `reviewDecision` changes, Hive's own CI read of the
+commit shows that check itself red or running (it failed there too, or a
+re-run started; another check that is not green does not count, and a
+refusal that names no check waits for the other triggers), or 30 minutes
+have passed. The summary alone (`has failing required statuses`) beside a
+required check GitHub says is still `expected` is a missing check, not
+this refusal, and backs off as before. A refusal while a review is
+outstanding is still named as the review refusal above. Before this was
+named it waited under the backoff below at `stage/100-merge-queue`, and
+the Overview card said the PR merges on its own: a fork PR whose required
+check failed was retried once an hour for 13 hours.
+
 A refusal of another kind is never read as a missing review, whatever
 `reviewDecision` says. `FORBIDDEN` (the App may not enqueue) and `NOT_FOUND`
 back off under their own text, so a lost App permission does not read as "a
@@ -624,11 +647,12 @@ may or may not have queued the PR, and is reconciled on the next try as
 before. Its 15-minute cap keeps a waiting retry under the journal's
 30-minute stuck-operation report.
 
-| GitHub's answer             | Mutation journal | The pass that made the call                | Longest wait | Log line, once per wait                                            |
-|-----------------------------|------------------|--------------------------------------------|--------------|--------------------------------------------------------------------|
-| a refusal, review missing   | not applied      | `merge-refused:review-required`, no error  | 30 minutes   | INFO `automerge native queue enqueue refused for a missing review` |
-| a refusal, any other reason | not applied      | the backoff reason above, no error         | 1 hour       | WARN `automerge native queue enqueue refused, backing off`         |
-| anything else               | uncertain        | `native-merge-queue-enqueue` and the error | 15 minutes   | INFO `automerge native queue enqueue failed, backing off`          |
+| GitHub's answer             | Mutation journal | The pass that made the call                              | Longest wait | Log line, once per wait                                                    |
+|-----------------------------|------------------|----------------------------------------------------------|--------------|----------------------------------------------------------------------------|
+| a refusal, review missing   | not applied      | `merge-refused:review-required`, no error                | 30 minutes   | INFO `automerge native queue enqueue refused for a missing review`         |
+| a refusal, required check   | not applied      | `merge-refused:required-check-failing:<check>`, no error | 30 minutes   | INFO `automerge native queue enqueue refused for a failing required check` |
+| a refusal, any other reason | not applied      | the backoff reason above, no error                       | 1 hour       | WARN `automerge native queue enqueue refused, backing off`                 |
+| anything else               | uncertain        | `native-merge-queue-enqueue` and the error               | 15 minutes   | INFO `automerge native queue enqueue failed, backing off`                  |
 
 A PR that is already in the queue is left alone, whatever its
 `reviewDecision` says. The waits are kept in memory, like the other

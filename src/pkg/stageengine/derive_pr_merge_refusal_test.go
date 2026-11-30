@@ -39,6 +39,14 @@ func TestClassifyStagePermanentMergeRefusals(t *testing.T) {
 		{name: "native queue rejected repeatedly", reason: "native-merge-queue-rejected-repeatedly", want: stagelabels.NeedsDecision, wantHuman: true},
 		{name: "native queue rejected repeatedly but needs-rebase", reason: "native-merge-queue-rejected-repeatedly", labels: []string{"needs-rebase"}, want: stagelabels.Fixing},
 		{name: "unclassified merge failure", reason: "merge-failed", want: stagelabels.MergeQueue},
+		// GitHub refused the enqueue for a required check that failed on
+		// the head: the App cannot re-run it, so a person re-runs it or
+		// pushes a fix. It used to back off at 100 under the generic
+		// enqueue reason, which reads as merging on its own.
+		{name: "required check refused", reason: "merge-refused:required-check-failing:Smoke", want: stagelabels.NeedsDecision, wantHuman: true},
+		{name: "required check refused, a name like a CI reason", reason: "merge-refused:required-check-failing:e2e-pending", want: stagelabels.NeedsDecision, wantHuman: true},
+		{name: "required check refused, no check named", reason: "merge-refused:required-check-failing", want: stagelabels.NeedsDecision, wantHuman: true},
+		{name: "required check refused but needs-rebase", reason: "merge-refused:required-check-failing:Smoke", labels: []string{"needs-rebase"}, want: stagelabels.Fixing},
 		// GitHub requires conversation resolution and a thread the hive may
 		// not resolve is open: a person's call, not merge-imminent.
 		{name: "unresolved review threads", reason: "unresolved-review-threads", want: stagelabels.NeedsDecision, wantHuman: true},
@@ -105,5 +113,26 @@ func TestDerivePRMergeRefusedKeepsDecisionOverRedCheck(t *testing.T) {
 		if red.Stage != stagelabels.Fixing || red.Reason != "check-failing:e2e" {
 			t.Fatalf("%s without a refused merge: derived %+v, want 070 check-failing:e2e", reason, red)
 		}
+	}
+}
+
+// The required-check refusal names GitHub's check, whatever that name ends
+// in. It is never read as the lane's own CI state: a name ending like a CI
+// reason ("-pending", "-skipped", "-neutral") used to read as pending, which
+// fed the activity, regression and adoption reads.
+func TestClassifyCIReasonRequiredCheckRefusalIsNone(t *testing.T) {
+	for _, reason := range []string{
+		"merge-refused:required-check-failing:e2e-pending",
+		"merge-refused:required-check-failing:lint-skipped",
+		"merge-refused:required-check-failing:docs-neutral",
+		"merge-refused:required-check-failing:Smoke",
+		"merge-refused:required-check-failing",
+	} {
+		if got := ClassifyCIReason(reason); got != CIReasonNone {
+			t.Errorf("ClassifyCIReason(%q) = %v, want none", reason, got)
+		}
+	}
+	if got := ClassifyCIReason("required-check-failing:e2e-pending"); got == CIReasonNone {
+		t.Errorf("the lane's own red required check must still read as CI state, got %v", got)
 	}
 }

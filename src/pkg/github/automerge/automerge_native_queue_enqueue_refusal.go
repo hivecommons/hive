@@ -1,6 +1,8 @@
 package automerge
 
 import (
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -8,6 +10,7 @@ import (
 	gh "github.com/google/go-github/v72/github"
 
 	hgithub "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 )
 
 // Enqueues GitHub does not accept.
@@ -52,6 +55,25 @@ import (
 //     mergeRefusalRecheck, the direct path's window, so the 085 note's
 //     "within 30 minutes" holds on both paths. The cost is one refused
 //     mutation per head, plus that recheck, not one per pass.
+//   - A refusal in GitHub's words for a required check that failed on the
+//     head (nativeQueueEnqueueRefusedRequiredCheck) is the required-check
+//     refusal: effects.NotApplied, and the reason
+//     merge-refused:required-check-failing:<check>
+//     (prstage.MergeRefusedRequiredCheckReason). The lane's CI gate passed
+//     the head, but GitHub judges it on a run that failed, and the App
+//     cannot re-run a check: stage 085, a person re-runs it or pushes a
+//     fix. Before it was named it backed off below, and a fork PR whose
+//     required check failed was retried hourly at stage 100 for 13 hours,
+//     its card reading "merges on its own" throughout. It is remembered
+//     per head (noteNativeQueueRequiredCheckRefusal) and re-arms like the
+//     review mark: on a new head, a change of mergeable_state or
+//     reviewDecision, after mergeRefusalRecheck, and when the lane's own CI
+//     read of the head shows the refused check itself red or running (it
+//     failed there too, or a re-run started: forgetRequiredCheckRefusal),
+//     so the head is sent again once that check reads green. A refusal
+//     that named no check re-arms on the others only. The review refusal is
+//     named first: a refusal under an outstanding review keeps its review
+//     reason.
 //   - Any other failed enqueue backs off on an unchanged head
 //     (nativeQueueEnqueueBackoff): the wait doubles from
 //     nativeQueueEnqueueBackoffBase, and the reason carries GitHub's error
@@ -139,14 +161,62 @@ func nativeQueueEnqueueRefusedReview(err error) bool {
 	return err != nil && mergeRefusedReviewRE.MatchString(err.Error())
 }
 
+// GitHub's words for an enqueue refused for a failing required check, as
+// enqueuePullRequest gave them live: "Pull request has failing required
+// statuses and Pull request Required status check "<name>" is failing."
+// requiredCheckFailingRE names the checks (one, or a list of quoted names);
+// requiredStatusesFailingRE is the summary, which names none.
+// requiredCheckExpectedRE is GitHub's sentence for a required check that has
+// not reported at all ("Required status check "build" is expected.", "1 of
+// 2 required status checks are expected."): a missing check, not a failed
+// one, so beside the summary alone it does not name this refusal.
+var (
+	requiredCheckFailingRE    = regexp.MustCompile(`(?i)required status checks? ((?:"[^"]*"[ ,]*(?:and )?)+)(?:is|are) failing`)
+	requiredStatusesFailingRE = regexp.MustCompile(`(?i)has failing required status(?:es| checks)`)
+	requiredCheckExpectedRE   = regexp.MustCompile(`(?i)status checks? (?:"[^"]*"[ ,]*(?:and )?)*(?:is|are) expected`)
+	quotedCheckNameRE         = regexp.MustCompile(`"([^"]*)"`)
+)
+
+// nativeQueueEnqueueRefusedRequiredCheck reports whether err is GitHub
+// refusing an enqueue because a check its rules require failed on the
+// head, and returns the checks it names, in GitHub's order (none when it
+// gives only the summary). The summary alone does not name it when the only
+// check GitHub names is one that has not reported (requiredCheckExpectedRE).
+// It is a definite refusal: nothing was queued.
+//
+// Only the words identify it. UNPROCESSABLE is the type of every enqueue
+// refusal, and the queue read the lane makes carries no check state, so
+// there is no structured signal to read without another call.
+func nativeQueueEnqueueRefusedRequiredCheck(err error) (checks []string, ok bool) {
+	if err == nil {
+		return nil, false
+	}
+	text := err.Error()
+	for _, m := range requiredCheckFailingRE.FindAllStringSubmatch(text, -1) {
+		for _, q := range quotedCheckNameRE.FindAllStringSubmatch(m[1], -1) {
+			if name := strings.TrimSpace(q[1]); name != "" && !slices.Contains(checks, name) {
+				checks = append(checks, name)
+			}
+		}
+	}
+	if len(checks) > 0 {
+		return checks, true
+	}
+	return nil, requiredStatusesFailingRE.MatchString(text) && !requiredCheckExpectedRE.MatchString(text)
+}
+
 // nativeQueueEnqueueNotApplied reports whether err proves GitHub queued
 // nothing, so the journal must not hold the enqueue as an uncertain outcome:
-// the unresolved-conversations refusal, the review wording, or a GraphQL
-// error GitHub typed as a refusal. It is the one place that decides it, for
-// the effect that journals the enqueue and for the lane that reads the
-// answer afterwards.
+// the unresolved-conversations refusal, the review or required-check
+// wording, or a GraphQL error GitHub typed as a refusal. It is the one place
+// that decides it, for the effect that journals the enqueue and for the
+// lane that reads the answer afterwards.
 func nativeQueueEnqueueNotApplied(err error) bool {
-	return err != nil && (hgithub.IsUnresolvedConversationsError(err) || nativeQueueEnqueueRefusedReview(err) || hgithub.IsGraphQLRefusal(err))
+	if err == nil {
+		return false
+	}
+	_, checkRefused := nativeQueueEnqueueRefusedRequiredCheck(err)
+	return hgithub.IsUnresolvedConversationsError(err) || nativeQueueEnqueueRefusedReview(err) || checkRefused || hgithub.IsGraphQLRefusal(err)
 }
 
 // nativeQueueEnqueueBackoff is the wait after the n-th failed enqueue in a
@@ -194,8 +264,9 @@ func nativeQueueEnqueueBackoffReason(wait time.Duration, detail string) string {
 // knownNativeQueueEnqueueRefusal returns the reason to skip the enqueue of
 // a while an earlier answer from GitHub still stands, or "" when the lane
 // may try: merge-refused:review-required for a remembered review refusal
-// (reviewRefusalKnown), or the backoff reason while a failed enqueue waits
-// out its delay. A head GitHub has not refused is never held here, whatever
+// (reviewRefusalKnown), the required-check reason for a remembered
+// required-check refusal (requiredCheckRefusalKnown), or the backoff reason
+// while a failed enqueue waits out its delay. A head GitHub has not refused is never held here, whatever
 // its reviewDecision. A backoff mark whose wait has passed stays, so a try
 // that fails again waits longer; one whose head, mergeable_state or
 // reviewDecision changed is dropped.
@@ -209,6 +280,9 @@ func (c *Engine) knownNativeQueueEnqueueRefusal(a mergeAttempt) string {
 	defer m.mergeRefusalsMu.Unlock()
 	if c.reviewRefusalKnown(a, now) {
 		return autoMergeReasonMergeRefusedReview
+	}
+	if reason := c.requiredCheckRefusalKnown(a, now); reason != "" {
+		return reason
 	}
 	key := nativeQueueEnqueueKey(a)
 	r, ok := m.mergeRefusals[key]
@@ -263,6 +337,68 @@ func (c *Engine) noteNativeQueueReviewRefusal(a mergeAttempt, err error) {
 	c.rememberReviewRefusal(a)
 	c.info("automerge native queue enqueue refused for a missing review", "repo", a.owner+"/"+a.repo, "pr", a.number, "head", strings.TrimSpace(a.head),
 		"review_decision", a.review, "next_try_after", mergeRefusalRecheck.String(), "error", nativeQueueEnqueueDetail(err))
+}
+
+func mergeRefusalRequiredCheckKey(a mergeAttempt) string {
+	return "required-check|" + strings.ToLower(a.owner+"/"+a.repo) + "#" + strconv.Itoa(a.number)
+}
+
+// requiredCheckRefusalKnown returns the lane reason for a remembered
+// required-check refusal of the head of a, or "", dropping a mark that has
+// re-armed: the recheck window passed (mergeRefusalRecheck), the head
+// moved, or GitHub's mergeable_state or reviewDecision for the PR changed.
+// The caller holds mergeRefusalsMu.
+func (c *Engine) requiredCheckRefusalKnown(a mergeAttempt, now time.Time) string {
+	m := c.memory()
+	key := mergeRefusalRequiredCheckKey(a)
+	r, ok := m.mergeRefusals[key]
+	if !ok {
+		return ""
+	}
+	if now.Sub(r.at) >= mergeRefusalRecheck || r.rearmedBy(a) {
+		delete(m.mergeRefusals, key)
+		return ""
+	}
+	return prstage.MergeRefusedRequiredCheckReason(r.detail)
+}
+
+// noteNativeQueueRequiredCheckRefusal remembers that GitHub refused the
+// enqueue of a for the failing required checks (the first one is the one
+// the reason names), logs GitHub's own words once per mark, and returns
+// the lane reason.
+func (c *Engine) noteNativeQueueRequiredCheckRefusal(a mergeAttempt, checks []string, err error) string {
+	first := ""
+	if len(checks) > 0 {
+		first = checks[0]
+	}
+	c.rememberMergeRefusal(mergeRefusalRequiredCheckKey(a), mergeRefusal{head: strings.TrimSpace(a.head), state: comparableMergeableState(a.state), review: strings.TrimSpace(a.review), detail: first})
+	c.info("automerge native queue enqueue refused for a failing required check", "repo", a.owner+"/"+a.repo, "pr", a.number, "head", strings.TrimSpace(a.head),
+		"checks", checks, "next_try_after", mergeRefusalRecheck.String(), "error", nativeQueueEnqueueDetail(err))
+	return prstage.MergeRefusedRequiredCheckReason(first)
+}
+
+// forgetRequiredCheckRefusal drops the required-check refusal of head on
+// owner/repo#number when a CI read of that head shows the refused check
+// itself red or still running (notGreen, hgithub.CommitCIState.NotGreen):
+// the check failed there too, or a re-run has started. Once a read shows it
+// passing the lane sends the enqueue at once, not after the recheck window.
+// Any other check that is not green says nothing about the refusal: some
+// lanes read a head twice in one pass, the first read expected to fail (a
+// required check skipped by design, one that never reports), and dropping
+// the mark on that read sent the refused enqueue again on every pass. A
+// refusal that named no check is left to the recheck window and the other
+// re-arms, and a mark for another head to rearmedBy.
+func (c *Engine) forgetRequiredCheckRefusal(owner, repo string, number int, head string, notGreen map[string]bool) {
+	if c == nil || number <= 0 || len(notGreen) == 0 {
+		return
+	}
+	key := mergeRefusalRequiredCheckKey(mergeAttempt{owner: owner, repo: repo, number: number})
+	m := c.memory()
+	m.mergeRefusalsMu.Lock()
+	defer m.mergeRefusalsMu.Unlock()
+	if r, ok := m.mergeRefusals[key]; ok && r.detail != "" && notGreen[r.detail] && strings.EqualFold(r.head, strings.TrimSpace(head)) {
+		delete(m.mergeRefusals, key)
+	}
 }
 
 // forgetNativeQueueEnqueueFailure drops the backoff of a: GitHub accepted
