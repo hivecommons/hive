@@ -98,14 +98,16 @@ const issueReconcileMaxAttempts = 3
 // removes plain labels on an existing issue or PR (Number required), refusing
 // the hive-controlled labels listed in issue_request_label.go;
 // "request_review" asks users and/or teams to review an existing PR (Number
-// required), validated in issue_request_review.go.
+// required), validated in issue_request_review.go; "edit_pr" replaces the
+// title and/or body of a PR one of this hive's accounts opened (Number
+// required), gated in issue_request_edit_pr.go.
 type IssueRequest struct {
-	Kind   string   `json:"kind,omitempty"` // "issue" (default) | "comment" | "claim" | "close" | "label" | "request_review"
+	Kind   string   `json:"kind,omitempty"` // "issue" (default) | "comment" | "claim" | "close" | "label" | "request_review" | "edit_pr"
 	Repo   string   `json:"repo"`
-	Title  string   `json:"title,omitempty"` // issue only
+	Title  string   `json:"title,omitempty"` // issue; edit_pr: the new PR title (empty leaves it)
 	Body   string   `json:"body,omitempty"`
 	Labels []string `json:"labels,omitempty"` // issue: labels to create with; label: labels to add
-	Number int      `json:"number,omitempty"` // comment/claim/close/label/request_review: issue/PR number
+	Number int      `json:"number,omitempty"` // comment/claim/close/label/request_review/edit_pr: issue/PR number
 	Agent  string   `json:"agent,omitempty"`
 	// RemoveLabels are the labels a "label" request takes OFF the item. It may
 	// be combined with Labels in one request (an add and a remove of the same
@@ -240,6 +242,9 @@ type IssueResponse struct {
 	// asking again would only re-ping them for the same ask.
 	ReviewersAlreadyPending     []string `json:"reviewers_already_pending,omitempty"`
 	TeamReviewersAlreadyPending []string `json:"team_reviewers_already_pending,omitempty"`
+	// Edited reports which fields an "edit_pr" request replaced ("title",
+	// "body"), so the agent can confirm the edit without re-reading the PR.
+	Edited []string `json:"edited,omitempty"`
 	// ParentLinked reports that the created issue was linked as a GitHub
 	// sub-issue of req.Parent. ParentLinkError carries the (non-fatal) reason
 	// when a requested link did not succeed; the issue is still created OK.
@@ -381,7 +386,8 @@ func (c *Client) issueBackoffAllows(path string, nowFn func() time.Time) bool {
 // when the request has exceeded a give-up horizon and should be quarantined:
 // the 24h age horizon for every kind; for a create also
 // issueRequestMaxIdenticalFailures consecutive identical errors and
-// issueReconcileMaxAttempts needs-reconciliation refusals.
+// issueReconcileMaxAttempts needs-reconciliation refusals. An operator repo
+// pause (issueRequestPaused) never gives up: it only schedules the backoff.
 func (c *Client) issueNoteFailure(path, kind string, nowFn func() time.Time, err error) string {
 	c.issueRetryMu.Lock()
 	defer c.issueRetryMu.Unlock()
@@ -417,6 +423,13 @@ func (c *Client) issueNoteFailure(path, kind string, nowFn func() time.Time, err
 		backoff = retryableGitHubDelay(err, now, backoff, issueRetryMax, issueRetryRateLimitMax)
 	}
 	st.nextTry = now.Add(backoff)
+	if issueRequestPaused(err) {
+		// An operator pause lifts on its own and repeats the identical
+		// error every tick; neither the age nor the identical-error
+		// horizon may quarantine a request that is only waiting
+		// (hivecommons/hive#19400).
+		return ""
+	}
 	switch {
 	case now.Sub(st.firstTry) > issueRequestMaxAge:
 		return "request exceeded retry horizon"
@@ -539,6 +552,8 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 		} else {
 			shapeErr = reviewRequestShapeError(normalizeReviewers(req.Reviewers), normalizeTeamReviewers(req.TeamReviewers))
 		}
+	case "edit_pr":
+		shapeErr = editPRShapeError(req)
 	default:
 		shapeErr = "unknown kind " + strconv.Quote(kind)
 	}
@@ -749,6 +764,7 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 		}
 	}
 	closedPR := false
+	editPRBodySHA := "" // edit_pr: digest of the body written, for the audit entry
 	switch kind {
 	case "claim":
 		var reason string
@@ -1073,6 +1089,52 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 			resp.ReviewersAlreadyPending = pendingUsers
 			resp.TeamReviewersAlreadyPending = pendingTeams
 		}
+	case "edit_pr":
+		// Authorship gate (#19399): only a PR one of this hive's accounts
+		// opened, and not a merged one. A failed lookup takes the retry
+		// path; it is never read as permission to edit.
+		var currentBody, reason string
+		var refused bool
+		currentBody, reason, refused, err = c.editPRRefusal(ctx, req.Repo, req.Number)
+		if err != nil {
+			break
+		}
+		if refused {
+			c.denyIssueRequest(path, req, reason, nowFn)
+			return
+		}
+		var titlePtr, bodyPtr *string
+		var edited []string
+		if title := strings.TrimSpace(req.Title); title != "" {
+			titlePtr = &title
+			edited = append(edited, "title")
+		}
+		if strings.TrimSpace(req.Body) != "" {
+			// body is the relay-filtered text plus the attribution trailer
+			// (AppendTrailer is a no-op when the agent kept the PR's own).
+			// A carried-fence marker the current body holds is re-added
+			// when the rewrite dropped it: it is the only thing keeping an
+			// adopted contributor PR out of unattended merge. A rewrite that
+			// adds a marker the current body lacks is refused: only the
+			// adoption path writes them, and a decoy placed ahead of the
+			// real one must never reach the merge lanes.
+			if introducesCarriedFenceMarker(currentBody, body) {
+				c.denyIssueRequest(path, req, fmt.Sprintf("edit_pr refused: the new body of %s#%d carries a `%s` marker the current body does not; only the hive's adoption path writes these markers. Keep the existing markers verbatim and add none", req.Repo, req.Number, CarriedFenceMarkerPrefix), nowFn)
+				return
+			}
+			body = preserveCarriedFenceMarkers(currentBody, body)
+			bodyPtr = &body
+			edited = append(edited, "body")
+		}
+		err = c.EditPullRequest(ctx, req.Repo, req.Number, titlePtr, bodyPtr)
+		if err == nil {
+			resp.OK = true
+			resp.Number = req.Number
+			resp.Edited = edited
+			if bodyPtr != nil {
+				editPRBodySHA = editPRBodyDigest(*bodyPtr)
+			}
+		}
 	case "close":
 		// An issue with an open sub-issue is not finished, so an agent may
 		// not close it, with or without an override reason
@@ -1242,6 +1304,8 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 		action = AuditActionAgentLabelApplied
 	case "request_review":
 		action = AuditActionAgentReviewRequested
+	case "edit_pr":
+		action = AuditActionAgentPREdited
 	}
 	extra := []string{
 		"url", resp.URL,
@@ -1269,6 +1333,12 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 			"reviewers", strings.Join(resp.ReviewersRequested, " "),
 			"team_reviewers", strings.Join(resp.TeamReviewersRequested, " "),
 			"already_pending", strings.Join(append(append([]string{}, resp.ReviewersAlreadyPending...), resp.TeamReviewersAlreadyPending...), " "),
+		}
+	}
+	if kind == "edit_pr" {
+		extra = []string{"edited", strings.Join(resp.Edited, " ")}
+		if editPRBodySHA != "" {
+			extra = append(extra, "body_sha256", editPRBodySHA)
 		}
 	}
 	if closedPR {
@@ -1621,6 +1691,8 @@ func issueRequestWriteOp(kind string) string {
 		return WriteOpLabel
 	case "request_review":
 		return WriteOpRequestReview
+	case "edit_pr":
+		return WriteOpEditPR
 	default:
 		return WriteOpCreateIssue
 	}
@@ -1650,6 +1722,11 @@ func (c *Client) failIssueRequest(path string, req IssueRequest, kind string, re
 	}
 	c.logger.Warn("issue-request watcher: request failed, will retry with backoff",
 		slog.String("repo", req.Repo), slog.String("kind", kind), slog.String("error", err.Error()))
+	if issueRequestPaused(err) {
+		// An operator pause is deliberate quiet, not a clogged queue.
+		clearIssueRequestStuck(path)
+		return
+	}
 	c.observeIssueRequestStuck(path, req.Repo, kind, err, nowFn())
 }
 

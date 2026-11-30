@@ -248,8 +248,8 @@ func TestGraphQLPRBatchReviewSignalsParity(t *testing.T) {
 			got := c.fetchReviewDecisions(context.Background(), "org/repo")[42]
 			want := prReviewState{
 				decision: ReviewDecision(tt.decision), approvals: 1,
-				changesRequestedBy: changes,
-				latestHumanState:   latestState, latestHumanBy: latestBy,
+				changesRequestedBy: changes, changesRequestedByWriters: changes,
+				latestHumanState: latestState, latestHumanBy: latestBy,
 				latestHumanAt: mustTime(latestAt), comments: 7, reviewThreads: 3,
 				linkedIssues: []PRLinkedIssue{{Number: 9, Title: "issue", Repo: "org/repo", State: "open", URL: "https://example.com/9"}},
 			}

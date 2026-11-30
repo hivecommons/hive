@@ -351,13 +351,18 @@ func (c *Engine) trustedHumanApprovalForRequiresHuman(ctx context.Context, owner
 	// when the read failed, so the stage does not flap during an outage, but
 	// an unverified approval never releases requires_human on its own; the
 	// next pass that reads the review releases it.
-	if c.humanChangeRequests == nil {
-		return "", false
+	if c.humanChangeRequests != nil {
+		if req, ok := c.humanChangeRequests.For(owner+"/"+repo, number, head); ok && req.IsApproval() && req.Source == review.HumanChangeRequestSourceReview {
+			return "", false
+		}
 	}
-	if req, ok := c.humanChangeRequests.For(owner+"/"+repo, number, head); ok && req.IsApproval() && req.Source == review.HumanChangeRequestSourceReview {
-		return "", false
+	if login, ok := c.recordedHumanApprovalForHead(ctx, owner, repo, number, head); ok {
+		return login, true
 	}
-	return c.recordedHumanApprovalForHead(ctx, owner, repo, number, head)
+	// The dashboard's head-bound `/approve` comment is the durable record of
+	// the owner's decision on GitHub; it counts when the store write did not
+	// reach this process (hivecommons/hive#19536).
+	return c.dashboardApprovalForHead(ctx, owner, repo, number, head)
 }
 
 // recordedHumanApprovalForHead is a bare `/hive decision approve` the un-park

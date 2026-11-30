@@ -11,16 +11,19 @@ import "gopkg.in/yaml.v3"
 // serialized by this. The caller must not hold the save lock; the
 // after-save observer runs once it is released.
 func (c *Config) SnapshotForPublish() (*Config, error) {
-	saveMu.Lock()
-	defer saveMu.Unlock()
+	// Snapshot takes the save lock itself (v5 #19640); taking it here too
+	// would deadlock.
 	return c.Snapshot()
 }
 
 // Snapshot copies persisted configuration for background readers. Callers must
-// serialize this with configuration writers and treat the result as immutable.
+// serialize this with writers that do not use Save's lock and treat the result
+// as immutable.
 // YAML (rather than JSON) includes internal notification credentials that are
 // deliberately omitted from API responses. Never log the serialized bytes.
 func (c *Config) Snapshot() (*Config, error) {
+	saveMu.Lock()
+	defer saveMu.Unlock()
 	data, err := yaml.Marshal(c)
 	if err != nil {
 		return nil, err
@@ -43,4 +46,12 @@ func (c *Config) Snapshot() (*Config, error) {
 		out.GitHub.reporterTrustHoldEnvOverride = &v
 	}
 	return &out, nil
+}
+
+// ReplaceFromReload installs a loaded config without racing config saves or
+// readers of the live write-back policy.
+func (c *Config) ReplaceFromReload(next *Config) {
+	saveMu.Lock()
+	defer saveMu.Unlock()
+	*c = *next
 }

@@ -112,6 +112,7 @@ const staleDropStarvationThreshold = 5
 
 type Server struct {
 	nativeQueueTracker  nativeQueueTrackerRuntime
+	ask                 askRuntime // Ask AI help asker, built on first use (#19183)
 	integration         integrationRuntime
 	webhookNoSecretOnce sync.Once               // warn once per process about a missing webhook secret (#13666)
 	prGateOnce          sync.Once               // builds the PR gate on first use (#19038)
@@ -978,7 +979,7 @@ type FrontendPlatform struct {
 }
 
 // FrontendForge describes the configured source forge. Kind is one of
-// "github" | "gitlab" | "gitea". InstanceURL is set only for a non-default
+// "github" | "gitlab" | "gitea" | "forgejo". InstanceURL is set only for a non-default
 // self-managed instance (empty for github.com / gitlab.com defaults).
 type FrontendForge struct {
 	Kind        string   `json:"kind"`
@@ -2695,7 +2696,7 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 			} else {
 				w.Header().Set("Content-Type", "text/html; charset=utf-8")
 				w.WriteHeader(http.StatusUnauthorized)
-				_, _ = w.Write([]byte(loginPage))
+				_, _ = w.Write([]byte(s.signInPage()))
 			}
 			return
 		}
@@ -3067,6 +3068,64 @@ async function poll(interval,flowId){
 }
 </script></body></html>`
 
+// signInPage returns the page served to an unauthenticated browser: the
+// GitHub device-flow loginPage, or hubSignInPage when the operator turned
+// GitHub sign-in off with dashboard.github_sign_in: false (#19618).
+func (s *Server) signInPage() string {
+	if s.githubSignInEnabled() {
+		return loginPage
+	}
+	return hubSignInPage(s.deps.Config.HubSignInLink())
+}
+
+// githubSignInEnabled reports whether the GitHub device flow is offered.
+// Without a config it stays on, as it always has.
+func (s *Server) githubSignInEnabled() bool {
+	if s.deps == nil || s.deps.Config == nil {
+		return true
+	}
+	return s.deps.Config.Dashboard.GitHubSignInEnabled()
+}
+
+// hubSignInPage is the login page of a hive whose GitHub sign-in is off. It
+// has no script: the only way in is a plain link to the hub's /open route,
+// which signs the person in at the hub and hands them back through /sso. An
+// empty link means the hive cannot build one (no hub URL or hive ID), and the
+// page says so instead of showing a dead link.
+func hubSignInPage(link string) string {
+	action := `<p class="error">Sign-in through the hub is not configured on this hive. ` +
+		`Ask the hive operator to set hub.url (or dashboard.hub_sign_in_url) and hive_id.</p>`
+	if link != "" {
+		action = `<a class="btn" href="` + html.EscapeString(link) + `">Sign in through the hub</a>`
+	}
+	return `<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+` + dashboardRobotsMetaTag + `
+<title>Hive Sign In</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;
+  background:#0f172a;color:#e2e8f0;display:flex;align-items:center;justify-content:center;min-height:100vh}
+.card{background:#1e293b;border-radius:12px;padding:40px;max-width:420px;width:90%;text-align:center;
+  box-shadow:0 4px 24px rgba(0,0,0,.4)}
+h1{font-size:1.5rem;margin-bottom:8px;color:#f8fafc}
+.subtitle{color:#94a3b8;margin-bottom:28px;font-size:.9rem}
+.logo{font-size:2.5rem;margin-bottom:16px}
+.btn{display:block;background:#238636;color:#fff;padding:12px 24px;border-radius:8px;font-size:1rem;
+  font-weight:600;text-decoration:none}
+.btn:hover{background:#2ea043}
+.error{color:#f87171;font-size:.9rem;line-height:1.6}
+</style></head><body>
+<div class="card">
+  <div class="logo">🐝</div>
+  <h1>Hive</h1>
+  <p class="subtitle">Sign in through your hub to access this dashboard</p>
+  ` + action + `
+</div>
+</body></html>`
+}
+
 func (s *Server) Handler() http.Handler {
 	return s.withRequestLog(s.withHostedGatewayPassthrough(s.noIndex(withDashboardRESTCaller(s.authenticatedMux()))))
 }
@@ -3347,7 +3406,7 @@ func (s *Server) UpdateStatusIfFresh(status *StatusPayload, buildEpoch uint64) b
 	// read a file, so it is refreshed first, outside the lock.
 	s.cardFixDispatch(time.Now().UTC())
 	s.statusMu.RLock()
-	data, err := json.Marshal(s.statusWithOverviewBands(status, time.Now().UTC()))
+	data, err := json.Marshal(s.statusForDashboard(status, time.Now().UTC()))
 	s.statusMu.RUnlock()
 	if err != nil {
 		s.logger.Warn("failed to marshal status for SSE", "error", err)
@@ -4347,15 +4406,14 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now().UTC()
 	status := s.status
-	snapshot := s.statusWithOverviewBands(status, now)
+	snapshot := s.statusForDashboard(status, now)
 	s.statusMu.RUnlock()
-	payload := statusWithWebhooks{StatusPayload: snapshot, Webhooks: github.WebhookHealthSnapshot(), CIFailureSignals: github.CIFailureSignals().Snapshot(), MatrixEnabled: s.currentMatrixConfig().Active(), ReviewQuestionsAutodecided1h: s.reviewQuestionsAutodecided1h(now)}
+	payload := statusWithWebhooks{statusWithWriteback: snapshot, Webhooks: github.WebhookHealthSnapshot(), CIFailureSignals: github.CIFailureSignals().Snapshot(), MatrixEnabled: s.currentMatrixConfig().Active(), ReviewQuestionsAutodecided1h: s.reviewQuestionsAutodecided1h(now)}
 	if s.deps != nil && s.deps.EvalLoop != nil {
 		loop := s.deps.EvalLoop()
 		payload.EvalLoopStatus = &loop
 	}
 	payload.UpgradeProgress = s.upgradeProgress(status, now)
-	payload.Writeback = s.WritebackStatus()
 	payload.Hotspots = s.HotspotStatusBlock()
 	payload.Benchmarks = s.BenchmarksStatusBlock()
 	payload.Config = s.configHealthStatus()
@@ -4390,7 +4448,7 @@ func (s *Server) configHealthStatus() *ConfigHealthStatus {
 // governor loop's pacing (evalMode, lastWakeReason) to the cached status
 // payload at serve time, so neither is a whole eval cycle stale.
 type statusWithWebhooks struct {
-	*StatusPayload
+	statusWithWriteback
 	Webhooks github.WebhookHealth `json:"webhooks"`
 	// CIFailureSignals is the webhook CI-failure signal store: retained
 	// signals, the last one, webhook-triggered kicks and unmatched heads.
@@ -4416,10 +4474,6 @@ type statusWithWebhooks struct {
 	// countdown, derived at serve time (#14856). Absent on a hive the hub
 	// does not manage and that has no upgrade in flight.
 	UpgradeProgress *spoke.UpgradeProgress `json:"upgradeProgress,omitempty"`
-	// Writeback is the unsolicited write-back gate's live state: suppressed
-	// writes in the last 24h, per-repo first_seen / writable / mode, and the
-	// banners for repos the hive can now write to but left untouched.
-	Writeback *writeback.Status `json:"writeback,omitempty"`
 	// Hotspots is the merge-hotspot advisor's one-line summary: files hit by
 	// concurrent PRs in the window, how many warrant a split, how many have
 	// a modularize issue filed. Absent when the advisor is not wired.
@@ -4599,7 +4653,7 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 	s.cardFixDispatch(time.Now().UTC())
 	s.statusMu.RLock()
 	if s.status != nil {
-		data, _ := json.Marshal(s.statusWithOverviewBands(s.status, time.Now().UTC()))
+		data, _ := json.Marshal(s.statusForDashboard(s.status, time.Now().UTC()))
 		if _, err := fmt.Fprintf(w, "data: %s\n\n", data); err != nil {
 			s.statusMu.RUnlock()
 			return

@@ -9,7 +9,7 @@ const MAX_COMMITS = 1000;
 const MAX_AUTHOR_BATCH = 50;
 // This literal is inside the enrolled .github closure. A caller-supplied
 // preparedBy.sourceSHA must never choose a new executable verifier tree.
-const TRUSTED_SCRIPTS_TREE = 'bce155d9724208e199819ecbf5d80c727646c80d';
+const TRUSTED_SCRIPTS_TREE = '24ad30737b412d4c68e92f6d551d111a0f39ceae';
 const SOURCE = 'https://github.com/kubernetes-sigs/kubebuilder-release-tools/tree/012269a88fa4c034a0acf1ba84c26b195c0dbab4';
 const sha = value => crypto.createHash('sha256').update(value).digest('hex');
 const git = (args, cwd = process.cwd()) =>
@@ -174,7 +174,7 @@ async function verify(kind, subject, members, github) {
   if (kind === 'dco') {
     run('check-dco-trailers.sh', [String(count), range], root, {
       DCO_SKIP_BOT_AUTHORS: 'false', DCO_WAIVED_COMMITS: '', DCO_ALLOWLIST_EMAILS: '',
-      DCO_AUTHOR_LOGIN_MAP: '', DCO_SAME_PERSON_EVIDENCE_REFS: '',
+      DCO_AUTHOR_LOGIN_MAP: '', DCO_SAME_PERSON_EVIDENCE_REFS: '', DCO_PR_EVIDENCE: 'false',
       DCO_GITHUB_REPOSITORY: subject.repo,
     });
     for (const prefix of subject.prefixes) {

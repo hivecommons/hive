@@ -108,10 +108,9 @@ var outboundSites = map[string]outboundSite{
 	"worksource.(*jiraSource).doJSON":              filtered(),
 	"worksource.linearGraphQL":                     filtered(),
 	"notify.(*Notifier).sendNtfy":                  via("notify.(*Notifier).Send", "ntfy alert"),
-	"notify.(*Notifier).sendSlack":                 via("notify.(*Notifier).Send", "Slack webhook alert"),
-	"notify.(*Notifier).sendDiscordWebhook":        via("notify.(*Notifier).Send", "Discord webhook alert"),
 	"main.hubSelfReportRelay":                      via("hub.postHubGitHubIssue", "spoke self-report; the hub files it"),
 	"dashboard.(*Server).forwardFeedbackToHub":     via("hub.postHubGitHubIssue", "operator feedback; the hub files it"),
+	"notify.(*Notifier).postWebhook":               via("notify.(*Notifier).Send", "Slack and Discord webhook alert"),
 
 	// Hive-rendered text under the emit ratchet.
 	"hub.postHubGitHubIssueComment":      template("pkg/fleetreport", reasonFleetReport),
@@ -119,6 +118,7 @@ var outboundSites = map[string]outboundSite{
 	"hub.patchHubGitHubIssueComment":     template("pkg/fleetreport", reasonFleetReport),
 	"forge.(*gitLabForge).doWrite":       template("pkg/forge", reasonForgeWrite),
 	"forge.(*giteaForge).doWrite":        template("pkg/forge", reasonForgeWrite),
+	"forge.(*giteaForge).doWriteJSON":    template("pkg/forge", reasonForgeWrite),
 	"forge.(*giteaForge).Merge":          template("pkg/forge", "merge request on a non-GitHub forge"),
 	"forge.(*gitLabForge).doAcceptMerge": template("pkg/forge", "merge request on a non-GitHub forge"),
 	"feedbackbundle.githubJSON":          template("pkg/feedbackbundle", "feedback bundle commit message"),
@@ -127,6 +127,7 @@ var outboundSites = map[string]outboundSite{
 	"agent.(*sharedSessionPoolClient).request":         machine(reasonInternalAPI),
 	"api.(*Client).request":                            machine(reasonInternalAPI),
 	"askai.(*KapaClient).Chat":                         machine(reasonModelPrompt),
+	"askai.(*RelayAsker).ask":                          machine(reasonSpokeToHub),
 	"auth.(*Provider).fetchIDToken":                    machine(reasonAuth),
 	"callback.(*Client).do":                            machine(reasonInternalAPI),
 	"client.(*Client).doJSON":                          machine(reasonInternalAPI),

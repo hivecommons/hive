@@ -9,7 +9,7 @@
 > [Forge setup: GitLab, Gitea, and Forgejo](forge-app-setup.md) for exactly what
 > is and is not implemented before you attempt an install.
 
-Hive can authenticate with either a personal access token or a GitHub App. Use a GitHub App for production hives because installation tokens are scoped to selected repositories and can author PRs as the app bot when `github.app_authored_prs` is enabled.
+Hive can authenticate with either a personal access token or a GitHub App. A PAT is enough only for L1-L2. **L3 and above need a GitHub App**, because agents never write to GitHub directly: every agent issue, claim, review, PR, and merge goes through request relays that start only when the hive has a usable App (`app_id` set and an installation). On a PAT-only hive those requests stay queued on disk, unprocessed, with no warning. Use a GitHub App for production hives because installation tokens are scoped to selected repositories and can author PRs as the app bot when `github.app_authored_prs` is enabled.
 
 ## Personal access token (PAT) scopes
 
@@ -19,19 +19,19 @@ Hive never validates token scopes at startup. A PAT with missing scopes fails **
 
 ### Classic PATs
 
-Classic scopes are coarse, so one scope covers every ACMM tier:
+Classic scopes are coarse, so one scope covers every ACMM tier. The PAT alone only covers L1-L2 in practice; the L3+ rows list the scopes for the hive's own writes and assume a GitHub App is also configured:
 
 | ACMM tier | Minimum classic scopes | Why |
 | --- | --- | --- |
 | L1–L2 (advisory) | `repo` (private repos) or `public_repo` (public repos only) | Read issues/PRs/contents; post advisory digest comments to the pinned tracking issue (an issues **write**, even though the tier is otherwise read-only). |
-| L3–L4 (issue filing) | same | Create, label, comment on, and close issues. |
-| L5–L6 (PR/merge) | same, plus `workflow` if agent PRs may touch `.github/workflows/` | Push branches, open/update/merge PRs, read checks/statuses. GitHub rejects workflow-file pushes without `workflow`. |
+| L3–L4 (issue filing) | same, **plus a GitHub App** | Create, label, comment on, and close issues. Agent issue requests are carried out by the App-gated relays, so a PAT alone does not file them. |
+| L5–L6 (PR/merge) | same, **plus a GitHub App**, plus `workflow` if agent PRs may touch `.github/workflows/` | Push branches, open/update/merge PRs, read checks/statuses. GitHub rejects workflow-file pushes without `workflow`. |
 
 Add `read:org` when Hive should identify org members and contributor roles (recommended for org-owned hives).
 
 ### Fine-grained PATs
 
-Fine-grained PATs are supported — the token is sent as a plain bearer, same as a classic PAT. Grant the token access to every repository the hive works on, with repository permissions mirroring the App table below:
+Fine-grained PATs are supported — the token is sent as a plain bearer, same as a classic PAT. Grant the token access to every repository the hive works on, with repository permissions mirroring the App table below. The L3–L4 and L5–L6 columns apply only alongside a GitHub App, because agent issues, PRs, reviews, and merges are carried out by the App-gated request relays:
 
 | Permission | L1–L2 (advisory) | L3–L4 (issues) | L5–L6 (PR/merge) |
 | --- | --- | --- | --- |
@@ -251,7 +251,7 @@ auto_merge:
 
 The verdict logic is a Go port of the PR title verifier (`PR Type`, `PR Issue`); both implementations replay one shared golden corpus in CI, so they cannot drift. The poster can write exactly four contexts: `verify PR contents`, `PR Type`, `PR Issue` and `verify PR contents (hive)`. Any other context, `DCO` included, is refused in code before a request is made. Drafts and closed PRs are skipped, the head is re-read from GitHub before posting, and an identical status is never posted twice.
 
-**Backstop sweep.** Every 10 minutes the hive lists the open PRs (one page, most recently updated first) of each repository in scope and posts the gate on any non-draft head that does not carry it yet: a webhook lost while the hive restarted, a burst it dropped, or a `github.token` autofix push. It reads a head's statuses from GitHub before posting, so a restart does not repost every head, and a head whose title changed while the hive was down gets the new verdict. Each missed head goes through the same path as a webhook event (the listed head is pinned, the PR is re-read, drafts and closed PRs are skipped), at most 25 heads are posted per sweep, and a repository in `off`, with the grant missing or in its 403 cooldown costs no request. The log line is `pr-gate: backstop posted the gate on a head the hive had missed`.
+**Backstop sweep.** Every 10 minutes the hive lists the open PRs (one page, most recently updated first) of each repository in scope and posts the gate on any non-draft head that does not carry it yet: a webhook lost while the hive restarted, a burst it dropped, or a `github.token` autofix push. It reads a head's statuses from GitHub before posting, so a restart does not repost every head, and a head whose title changed while the hive was down gets the new verdict. Each missed head goes through the same path as a webhook event (the listed head is pinned, the PR is re-read, drafts and closed PRs are skipped), at most 25 heads are posted per sweep, and a repository in `off`, with the grant missing or in its 403 cooldown costs no request. The log line is `pr-gate: backstop posted the gate on a head the hive had missed`. From the cutoff (2026-12-02), when the grant is still missing and none of a repository's three most recent non-draft heads carries `verify PR contents` (as a check run or a status), the sweep logs `pr-gate: verify PR contents is missing on recent heads: the GitHub App lacks the statuses: write permission`, which the fleet report files under `github_app_statuses_permission_missing`. A head that still carries the context (the Actions policy allows `pull_request_target`) raises nothing.
 
 **Grant check and visible failure.** The gate never fails silently. At startup and every 15 minutes the hive reads the Commit statuses permission the installation was actually granted (an owner must accept a permission change before an installation holds it). A missing grant forces the gate off, never promotes it to `enforce`, and logs `pr-gate: the installation has no Commit statuses write grant, the gate is forced off`. A 403 on a status write is recorded per repository, counted, and not retried for 15 minutes. While either holds, the dashboard shows a **PR-contents gate cannot be posted** banner that names the installation, says what is missing and where an owner accepts it (the App's pending permission request in the organization settings), and counts the days left before the cutoff. The hub's hive health shows the same cause with a remediation hint: red when a required check depends on the gate, amber otherwise (see [fleet health](fleet-health.md#pr-gate-cannot-be-posted)). In `enforce`, a PR whose required gate context is missing for this reason shows the held reason `unauthorized:post-pr-gate-status` ("the hive's GitHub App is not permitted to post pr gate status") instead of a bare `required-check-missing`.
 
