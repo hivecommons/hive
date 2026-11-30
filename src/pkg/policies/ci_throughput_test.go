@@ -112,19 +112,30 @@ func TestPoliciesDoNotRefreshMerelyBehindPRs(t *testing.T) {
 func TestPoliciesKeepBaseOutOfHeldPRs(t *testing.T) {
 	t.Parallel()
 
-	markers := map[string]string{
-		"quality.md":                 "Never merge or rebase the base branch into a held PR",
-		"quality-full.md":            "Never merge or rebase the base branch into a held PR",
-		"quality-holdgated.md":       "Never merge or rebase the base branch into a held PR",
-		"quality-measured.md":        "Never merge or rebase the base branch into a held PR",
-		"ci-maintainer.md":           "Never merge or rebase the base branch into a held PR",
-		"ci-maintainer-full.md":      "Never merge or rebase the base branch into a held PR",
-		"ci-maintainer-holdgated.md": "Never merge or rebase the base branch into a held PR",
-		"scanner-full.md":            "on a held PR do not merge or rebase the base at all",
-		"scanner-automerge.md":       "on a held PR do not merge or rebase the base at all",
+	const (
+		laneRule     = "Never merge or rebase the base branch into a held PR"
+		triageRule   = "do not merge the base: leave base-sync on a held PR"
+		conflictRule = "on a held PR do not merge or rebase the base at all"
+	)
+	// Scanner lanes reach a base merge two ways: the MERGE_BASE verdict of the
+	// shared-baseline triage (every scanner mode that pushes) and, in the full
+	// and automerge modes, the conflict-resolution step. Both must exclude
+	// held PRs.
+	markers := map[string][]string{
+		"quality.md":                 {laneRule},
+		"quality-full.md":            {laneRule},
+		"quality-holdgated.md":       {laneRule},
+		"quality-measured.md":        {laneRule},
+		"ci-maintainer.md":           {laneRule},
+		"ci-maintainer-full.md":      {laneRule},
+		"ci-maintainer-holdgated.md": {laneRule},
+		"scanner.md":                 {triageRule},
+		"scanner-holdgated.md":       {triageRule},
+		"scanner-full.md":            {triageRule, conflictRule},
+		"scanner-automerge.md":       {triageRule, conflictRule},
 	}
-	for name, marker := range markers {
-		name, marker := name, marker
+	for name, want := range markers {
+		name, want := name, want
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			embedded, err := DefaultPolicies.ReadFile(path.Join("defaults", name))
@@ -136,8 +147,10 @@ func TestPoliciesKeepBaseOutOfHeldPRs(t *testing.T) {
 				t.Fatalf("read source policy: %v", err)
 			}
 			for variant, policy := range map[string][]byte{"embedded": embedded, "source": source} {
-				if !bytes.Contains(policy, []byte(marker)) {
-					t.Errorf("%s %s no longer keeps the base out of held PRs (%q)", variant, name, marker)
+				for _, marker := range want {
+					if !bytes.Contains(policy, []byte(marker)) {
+						t.Errorf("%s %s no longer keeps the base out of held PRs (%q)", variant, name, marker)
+					}
 				}
 				if !bytes.Contains(policy, []byte("decision-needed")) {
 					t.Errorf("%s %s does not name decision-needed as a hold label", variant, name)

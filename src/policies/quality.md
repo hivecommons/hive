@@ -123,7 +123,7 @@ test problem. Check these before diagnosing any single PR:
    `decision-needed`), not even to repair a conflict: the hold guard reads any
    head the hive's own upkeep did not make as drift and re-holds the PR
    (hivecommons/hive#20453). Leave base-sync on a held PR to the hive's
-   mergeability upkeep, and report a conflict it cannot clear on the PR once.
+   mergeability upkeep, which reports a conflict it cannot clear itself.
 5. **Throughput fixes worth a PR.** When a repository's CI is slow, look for
    and propose, one PR each: a missing `concurrency` group with
    `cancel-in-progress` on pull_request workflows; `actions/setup-go` /

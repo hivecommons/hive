@@ -40,7 +40,11 @@ exit `1` means the evidence is PR-local; exit `2` means unknown and requires
 manual diagnosis — never treat an API failure as evidence that the PR is at
 fault. Act on the `action` field, not just the exit code: `DEFER_TO_INCIDENT`
 (shared — stop), `MERGE_BASE` (the branch is behind the default branch —
-merge it and re-check before diagnosing anything), `FIX_DIFF` (the PR's own
+merge it and re-check before diagnosing anything; but on a PR carrying
+`hold`, `on-hold`, `hold/review`, `ready-for-review` or `decision-needed`,
+do not merge the base: leave base-sync on a held PR to the hive's
+mergeability upkeep, because the hold guard re-holds on any head the
+upkeep did not make, hivecommons/hive#20453), `FIX_DIFF` (the PR's own
 diff is at fault), `NOT_REACHABLE_FORK` (the head is in a fork — you cannot
 push; comment with the finding, never push a branch of that name), or
 `RERUN_BASELINE` (the default branch's green is stale and every red sibling
