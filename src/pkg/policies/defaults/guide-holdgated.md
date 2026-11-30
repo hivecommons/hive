@@ -222,12 +222,12 @@ reviews it and removes that label. Waiting buys nothing.
 Approved knowledge notes are injected into kicks as fact, so a note that no
 longer matches its repository misleads every lane that reads it. Once per
 repository per 7 days, review the knowledge each authorized repository carries
-(`docs/knowledge/` and `.hive/wiki/`, including nested folders). Skip a
-repository when your beads (`bd list --actor guide`, open or closed) show a
+(`docs/knowledge/`, `src/docs/knowledge/` and `.hive/wiki/`, including
+nested folders). Skip a repository when your beads (`bd list --actor guide`, open or closed) show a
 `[guide] Knowledge freshness review: <owner/repo>` bead from the last 7 days.
 
-1. List the approved notes: front matter `state: approved` (`docs/knowledge`) or
-   `status: approved` or no `status` (`.hive/wiki`, where approved is the
+1. List the approved notes: front matter `state: approved` (`docs/knowledge`,
+   `src/docs/knowledge`) or `status: approved` or no `status` (`.hive/wiki`, where approved is the
    default). Ignore `draft` and `deprecated` notes.
 2. For each note, find its last commit (`git log -1 --format=%H -- <note>`) and
    read what changed since then in the paths its `scope` or body names
