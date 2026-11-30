@@ -110,10 +110,11 @@ var recoveredGreenCycleAt = recoveredGreenAt.Add(10 * time.Minute)
 // cycle plans no kick. It returns the state, the perspectives asked in
 // order, the receipts and the last cycle's time. The head's ask must stay
 // open while kicks are still planned.
-func recoveredAnswer(t *testing.T, state DispatchState, kicks []DispatchKick, kickedAt, last time.Time, receipts []ReportReceipt, unstamped bool) (DispatchState, []Perspective, []ReportReceipt, time.Time) {
+func recoveredAnswer(t *testing.T, state DispatchState, kicks []DispatchKick, kickedAt, last time.Time, receipts []ReportReceipt, unstamped bool) (DispatchState, []Perspective, []ReportReceipt, time.Time, []CheckRecoveredEnd) {
 	t.Helper()
 	receipts = slices.Clone(receipts)
 	var asked []Perspective
+	var ended []CheckRecoveredEnd
 	for round := 0; len(kicks) > 0; round++ {
 		if round > 2*len(DefaultPerspectives) {
 			t.Fatalf("re-review never ended: asked %v", asked)
@@ -136,11 +137,12 @@ func recoveredAnswer(t *testing.T, state DispatchState, kicks []DispatchKick, ki
 		last = last.Add(10 * time.Minute)
 		next := recoveredCycle(recoveredGreenPR("depbot[bot]", last.Add(-time.Minute)), receipts, state, last)
 		state, kicks, kickedAt = next.State, next.ReviewKicks, last
+		ended = append(ended, next.CheckRecoveredEnded...)
 		if len(kicks) > 0 && (len(state.CheckRecovered) != 1 || !state.CheckRecovered[0].AnsweredAt.IsZero()) {
 			t.Fatalf("round %d: the ask ended with perspectives still to ask (asked %v): %+v", round, asked, state.CheckRecovered)
 		}
 	}
-	return state, asked, receipts, last
+	return state, asked, receipts, last, ended
 }
 
 func TestCheckRecoveredRevisitAsksOncePerHead(t *testing.T) {
@@ -187,7 +189,7 @@ func TestCheckRecoveredRevisitAsksOncePerHead(t *testing.T) {
 
 	// The re-review runs to its end and asks for changes again, the same
 	// verdict. No second re-review, however many cycles run.
-	state, _, receipts, last := recoveredAnswer(t, state, green.ReviewKicks, recoveredGreenCycleAt, last, recoveredOriginal(), false)
+	state, _, receipts, last, _ := recoveredAnswer(t, state, green.ReviewKicks, recoveredGreenCycleAt, last, recoveredOriginal(), false)
 	for i := 1; i <= 3; i++ {
 		last = last.Add(10 * time.Minute)
 		after := recoveredCycle(recoveredGreenPR("depbot[bot]", last.Add(-time.Minute)), receipts, state, last)
@@ -207,12 +209,15 @@ func TestCheckRecoveredRevisitAsksOncePerHead(t *testing.T) {
 // and the ask ends only after the last one answered.
 func TestCheckRecoveredRevisitAsksEachPerspectiveOnce(t *testing.T) {
 	_, green := recoveredFirstTwoCycles(t, "depbot[bot]")
-	state, asked, _, _ := recoveredAnswer(t, green.State, green.ReviewKicks, recoveredGreenCycleAt, recoveredGreenCycleAt, recoveredOriginal(), false)
+	state, asked, _, _, ended := recoveredAnswer(t, green.State, green.ReviewKicks, recoveredGreenCycleAt, recoveredGreenCycleAt, recoveredOriginal(), false)
 	if !slices.Equal(asked, DefaultPerspectives) {
 		t.Fatalf("perspectives asked after the recovery = %v, want each of %v once", asked, DefaultPerspectives)
 	}
 	if len(state.CheckRecovered) != 1 || state.CheckRecovered[0].AnsweredAt.IsZero() {
 		t.Fatalf("record = %+v, want the ask ended after the last perspective", state.CheckRecovered)
+	}
+	if want := (CheckRecoveredEnd{Repo: "acme/hive", Number: 7, HeadSHA: "sha1", Verdict: VerdictChangesRequested, Answered: len(DefaultPerspectives)}); len(ended) != 1 || ended[0] != want {
+		t.Fatalf("plan.CheckRecoveredEnded = %+v, want one %+v for the caller to log", ended, want)
 	}
 }
 
@@ -222,12 +227,15 @@ func TestCheckRecoveredRevisitAsksEachPerspectiveOnce(t *testing.T) {
 // ask ends once every perspective was kicked and nothing is pending.
 func TestCheckRecoveredRevisitUnstampedAnswerNotAskedAgain(t *testing.T) {
 	_, green := recoveredFirstTwoCycles(t, "depbot[bot]")
-	state, asked, _, _ := recoveredAnswer(t, green.State, green.ReviewKicks, recoveredGreenCycleAt, recoveredGreenCycleAt, recoveredOriginal(), true)
+	state, asked, _, _, ended := recoveredAnswer(t, green.State, green.ReviewKicks, recoveredGreenCycleAt, recoveredGreenCycleAt, recoveredOriginal(), true)
 	if !slices.Equal(asked, DefaultPerspectives) {
 		t.Fatalf("perspectives asked after the recovery = %v, want each of %v once", asked, DefaultPerspectives)
 	}
 	if len(state.CheckRecovered) != 1 || state.CheckRecovered[0].AnsweredAt.IsZero() || len(state.CheckRecovered[0].Kicked) != len(DefaultPerspectives) {
 		t.Fatalf("record = %+v, want every perspective kicked once and the ask ended", state.CheckRecovered)
+	}
+	if want := (CheckRecoveredEnd{Repo: "acme/hive", Number: 7, HeadSHA: "sha1", Verdict: VerdictChangesRequested, KickedOnly: len(DefaultPerspectives)}); len(ended) != 1 || ended[0] != want {
+		t.Fatalf("plan.CheckRecoveredEnded = %+v, want one %+v (every perspective only kicked)", ended, want)
 	}
 }
 
@@ -377,6 +385,77 @@ func TestCheckRecoveredRevisitNotForSecurityFinding(t *testing.T) {
 	}
 }
 
+// A re-review the head's verdict takes off this path (here requires_human,
+// before every perspective answered) ends there: the record is closed and
+// logged with that verdict, and when the head later returns to
+// changes_requested with the check red and green again, the closed record
+// is not picked up again and nothing is asked.
+func TestCheckRecoveredRevisitClosedByOtherVerdict(t *testing.T) {
+	_, green := recoveredFirstTwoCycles(t, "depbot[bot]")
+	held := recoveredGreenCycleAt.Add(10 * time.Minute)
+	pr := recoveredGreenPR("depbot[bot]", held.Add(-time.Minute))
+	art := recoveredVerdict(pr, recoveredOriginal(), held)
+	art.Items[0].Verdict = VerdictRequiresHuman
+	opts := otherBotOpts()
+	opts.Now = held
+	closed := PlanDispatch([]PullRequest{pr}, art, green.State, opts)
+	if want := (CheckRecoveredEnd{Repo: "acme/hive", Number: 7, HeadSHA: "sha1", Verdict: VerdictRequiresHuman, KickedOnly: len(DefaultPerspectives)}); len(closed.CheckRecoveredEnded) != 1 || closed.CheckRecoveredEnded[0] != want {
+		t.Fatalf("plan.CheckRecoveredEnded = %+v, want one %+v", closed.CheckRecoveredEnded, want)
+	}
+	if len(closed.State.CheckRecovered) != 1 || closed.State.CheckRecovered[0].AnsweredAt.IsZero() {
+		t.Fatalf("record = %+v, want it closed", closed.State.CheckRecovered)
+	}
+
+	state, last := closed.State, held
+	for i, runs := range [][]RequiredCheckRun{
+		{recoveredRun("build", "failure", held.Add(-5*time.Minute))},
+		{recoveredRun("build", "success", held.Add(2*time.Hour))},
+		{recoveredRun("build", "success", held.Add(2*time.Hour))},
+	} {
+		last = last.Add(time.Hour)
+		plan := recoveredCycle(recoveredPR("depbot[bot]", last.Add(-time.Minute), runs...), recoveredOriginal(), state, last)
+		if len(plan.ReviewKicks) != 0 || len(plan.CheckRecoveredRevisits) != 0 || len(plan.CheckRecoveredEnded) != 0 {
+			t.Fatalf("cycle %d back at changes_requested: review kicks %d, revisits %d, ends %d; want none", i, len(plan.ReviewKicks), len(plan.CheckRecoveredRevisits), len(plan.CheckRecoveredEnded))
+		}
+		state = plan.State
+	}
+}
+
+// A head the security review routed to a person, or one whose verdict puts
+// a question to a person, is not re-asked either, though security's own
+// perspective verdict reads approve: no record, no kick.
+func TestCheckRecoveredRevisitNotForSecurityRoutedToPerson(t *testing.T) {
+	cases := []struct {
+		name string
+		edit func(*Aggregate)
+	}{
+		{"security routed to a person", func(a *Aggregate) { a.SecurityRoutedToPerson = true }},
+		{"security human summary", func(a *Aggregate) {
+			a.HumanSummaries = []string{string(PerspectiveSecurity) + RequiresHumanSummarySeparator + "a person must read the token scope"}
+		}},
+		{"decision question for a person", func(a *Aggregate) {
+			a.DecisionRequested, a.DecisionQuestion = true, "Should this token be allowed to write packages?"
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cycle := func(pr PullRequest, state DispatchState, now time.Time) DispatchPlan {
+				art := recoveredVerdict(pr, recoveredOriginal(), now)
+				tc.edit(&art.Items[0])
+				opts := otherBotOpts()
+				opts.Now = now
+				return PlanDispatch([]PullRequest{pr}, art, state, opts)
+			}
+			redAt := recoveredVerdictAt.Add(5 * time.Minute)
+			red := cycle(recoveredPR("depbot[bot]", redAt.Add(-time.Minute), recoveredRun("build", "failure", recoveredFailedAt)), DispatchState{}, redAt)
+			green := cycle(recoveredGreenPR("depbot[bot]", recoveredGreenCycleAt.Add(-time.Minute)), red.State, recoveredGreenCycleAt)
+			if len(red.State.CheckRecovered) != 0 || len(green.State.CheckRecovered) != 0 || len(green.ReviewKicks) != 0 {
+				t.Fatalf("records %+v / %+v, review kicks %d; want no record and no kick", red.State.CheckRecovered, green.State.CheckRecovered, len(green.ReviewKicks))
+			}
+		})
+	}
+}
+
 // A person's PR, the hive's own and a bot's PR the hive is answerable for
 // in the same shape are never re-asked: only another bot's withheld head.
 func TestCheckRecoveredRevisitOnlyForAnotherBot(t *testing.T) {
@@ -441,7 +520,7 @@ func TestCheckRecoveredRevisitCapSurvivesReload(t *testing.T) {
 
 	// The re-review runs to its end across restarts; then the check goes
 	// red and a later re-run passes. The head had its one re-review.
-	state, _, receipts, last := recoveredAnswer(t, reload(inFlight.State), green.ReviewKicks, recoveredGreenCycleAt, inFlightAt, recoveredOriginal(), false)
+	state, _, receipts, last, _ := recoveredAnswer(t, reload(inFlight.State), green.ReviewKicks, recoveredGreenCycleAt, inFlightAt, recoveredOriginal(), false)
 	state = reload(state)
 	last = last.Add(10 * time.Minute)
 	redAgain := recoveredPR("depbot[bot]", last.Add(-time.Minute), recoveredRun("build", "failure", last.Add(-20*time.Minute)))

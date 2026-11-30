@@ -109,21 +109,17 @@ func verdictArrivedAt(agg Aggregate) time.Time {
 // stamps no dispatch time on a report recorded before the kick was marked
 // delivered, and such an answer, or one that never comes, must not get the
 // perspective asked a second time. deliveredHeads are the review heads
-// kicked per perspective, for the same reason. done is every perspective
-// the head is owed (checkRecoveredOwed) answered or kicked, with no row the
-// re-review dispatched still pending.
-func (p *DispatchPlan) checkRecoveredAnswered(pr PullRequest, agg Aggregate, rec CheckRecoveredRevisit, opts DispatchOptions) (answered map[Perspective]Verdict, deliveredHeads map[Perspective][]string, done bool) {
-	for _, r := range agg.ReportReceipts {
-		if r.DispatchedAt.IsZero() || r.DispatchedAt.Before(rec.RevisitAt) || !r.ReceivedAt.After(rec.RevisitAt) {
-			continue
-		}
-		if strings.TrimSpace(r.Head) != "" && !r.Decided {
-			continue
-		}
+// kicked per perspective, for the same reason. reported are the
+// perspectives answered by a report alone (checkRecoveredReported). done is
+// every perspective the head is owed (checkRecoveredOwed) answered or
+// kicked, with no row the re-review dispatched still pending.
+func (p *DispatchPlan) checkRecoveredAnswered(pr PullRequest, agg Aggregate, rec CheckRecoveredRevisit, opts DispatchOptions) (answered map[Perspective]Verdict, deliveredHeads map[Perspective][]string, reported map[Perspective]bool, done bool) {
+	reported = checkRecoveredReported(agg, rec)
+	for persp := range reported {
 		if answered == nil {
 			answered = map[Perspective]Verdict{}
 		}
-		answered[r.Perspective] = agg.Perspectives[r.Perspective]
+		answered[persp] = agg.Perspectives[persp]
 	}
 	kickedHeadsOnly := map[Perspective]bool{}
 	for _, k := range rec.Kicked {
@@ -146,15 +142,61 @@ func (p *DispatchPlan) checkRecoveredAnswered(pr PullRequest, agg Aggregate, rec
 	}
 	for _, persp := range checkRecoveredOwed(agg, opts) {
 		if _, ok := answered[persp]; !ok && !kickedHeadsOnly[persp] {
-			return answered, deliveredHeads, false
+			return answered, deliveredHeads, reported, false
 		}
 	}
 	for _, row := range p.State.Pending {
 		if samePRHead(row.Repo, row.Number, row.HeadSHA, pr.Repo, pr.Number, pr.HeadSHA) && !row.Dispatched.Before(rec.RevisitAt) {
-			return answered, deliveredHeads, false
+			return answered, deliveredHeads, reported, false
 		}
 	}
-	return answered, deliveredHeads, true
+	return answered, deliveredHeads, reported, true
+}
+
+// checkRecoveredReported are the perspectives with a report that answers
+// the re-review's own dispatch (checkRecoveredAnswered's receipt rule).
+func checkRecoveredReported(agg Aggregate, rec CheckRecoveredRevisit) map[Perspective]bool {
+	out := map[Perspective]bool{}
+	for _, r := range agg.ReportReceipts {
+		if r.DispatchedAt.IsZero() || r.DispatchedAt.Before(rec.RevisitAt) || !r.ReceivedAt.After(rec.RevisitAt) {
+			continue
+		}
+		if strings.TrimSpace(r.Head) != "" && !r.Decided {
+			continue
+		}
+		out[r.Perspective] = true
+	}
+	return out
+}
+
+// CheckRecoveredEnd is a head whose re-review ended THIS cycle: the head's
+// verdict then (Verdict), and of the perspectives it was owed, how many
+// answered the re-review's own dispatch and how many did not (only kicked:
+// an answer the relay recorded without a dispatch time, none at all, or one
+// the verdict ended the re-review before). The caller logs each one.
+type CheckRecoveredEnd struct {
+	Repo       string
+	Number     int
+	HeadSHA    string
+	Verdict    Verdict
+	Answered   int
+	KickedOnly int
+}
+
+// endCheckRecovered ends rec's re-review now (AnsweredAt) and lists the end
+// for the caller to log, counting the owed perspectives in reported as
+// answered and the rest as only kicked.
+func (p *DispatchPlan) endCheckRecovered(rec *CheckRecoveredRevisit, pr PullRequest, agg Aggregate, opts DispatchOptions, reported map[Perspective]bool, now time.Time) {
+	rec.AnsweredAt = now
+	end := CheckRecoveredEnd{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, Verdict: agg.Verdict}
+	for _, persp := range checkRecoveredOwed(agg, opts) {
+		if reported[persp] {
+			end.Answered++
+		} else {
+			end.KickedOnly++
+		}
+	}
+	p.CheckRecoveredEnded = append(p.CheckRecoveredEnded, end)
 }
 
 // checkRecoveredRevisitDue reports whether pr's current head, whose verdict
@@ -172,23 +214,34 @@ func (p *DispatchPlan) checkRecoveredAnswered(pr PullRequest, agg Aggregate, rec
 // the in-flight guard's line: when the verdict being redone arrived, as the
 // record kept it, so the re-review's own answers never move it past the
 // rows still in flight.
+//
+// A re-review the head's verdict takes out of this path (an approve, a
+// requires_human, a reject, a security or person signal, a head the hive
+// now owns) ends there and then: the record is closed and logged with that
+// verdict, so it is never picked up again if the head later returns to
+// changes_requested.
 func (p *DispatchPlan) checkRecoveredRevisitDue(pr PullRequest, agg Aggregate, opts DispatchOptions, now time.Time) (due bool, cutoff time.Time, answered map[Perspective]Verdict, deliveredHeads map[Perspective][]string) {
+	i := checkRecoveredIndex(p.State.CheckRecovered, pr)
+	askOpen := i >= 0 && !p.State.CheckRecovered[i].RevisitAt.IsZero() && p.State.CheckRecovered[i].AnsweredAt.IsZero()
 	if agg.Verdict != VerdictChangesRequested || !otherBotFixWithheldHead(pr, opts) || securityAskedForChanges(agg) {
+		if askOpen {
+			rec := &p.State.CheckRecovered[i]
+			p.endCheckRecovered(rec, pr, agg, opts, checkRecoveredReported(agg, *rec), now)
+		}
 		return false, time.Time{}, nil, nil
 	}
 	verdictAt := verdictArrivedAt(agg)
 	if verdictAt.IsZero() {
 		return false, time.Time{}, nil, nil
 	}
-	i := checkRecoveredIndex(p.State.CheckRecovered, pr)
 	if i >= 0 && !p.State.CheckRecovered[i].RevisitAt.IsZero() {
 		rec := &p.State.CheckRecovered[i]
-		if !rec.AnsweredAt.IsZero() {
+		if !askOpen {
 			return false, time.Time{}, nil, nil
 		}
-		answered, deliveredHeads, done := p.checkRecoveredAnswered(pr, agg, *rec, opts)
+		answered, deliveredHeads, reported, done := p.checkRecoveredAnswered(pr, agg, *rec, opts)
 		if done {
-			rec.AnsweredAt = now
+			p.endCheckRecovered(rec, pr, agg, opts, reported, now)
 			return false, time.Time{}, nil, nil
 		}
 		return true, rec.VerdictAt, answered, deliveredHeads
@@ -229,10 +282,25 @@ func (p *DispatchPlan) checkRecoveredRevisitDue(pr PullRequest, agg Aggregate, o
 // it do so). In a changes_requested aggregate a security requires_human
 // already reads changes_requested (markRequiresHumanPerspectivesAsChangesRequested)
 // and a reject makes the aggregate a reject; all three are refused anyway.
+//
+// A head the security review routed to a person is refused the same way,
+// read from the aggregate's own records of it: SecurityRoutedToPerson (the
+// security report returned requires_human), a HumanSummaries entry the
+// security perspective wrote (SecurityRequiresHumanSummary), and a decision
+// question for a person (DecisionRequested), whoever asked it, since a
+// green build answers no question put to a person.
 func securityAskedForChanges(agg Aggregate) bool {
 	switch agg.Perspectives[PerspectiveSecurity] {
 	case VerdictChangesRequested, VerdictRequiresHuman, VerdictReject:
 		return true
+	}
+	if agg.SecurityRoutedToPerson || agg.DecisionRequested {
+		return true
+	}
+	for _, summary := range agg.HumanSummaries {
+		if SecurityRequiresHumanSummary(summary) {
+			return true
+		}
 	}
 	return false
 }
@@ -341,7 +409,9 @@ func requiredCheckGreen(conclusion string) bool {
 }
 
 // requiredCheckPassedAfter reports whether every run of the required check
-// name on the head completed success after verdictAt, and there is one.
+// name on the head completed success after verdictAt, and there is one. A
+// re-run that concludes neutral or skipped is not evidence the failure was
+// transient (the job may simply not have run), so only success re-asks.
 func requiredCheckPassedAfter(runs []RequiredCheckRun, name string, verdictAt time.Time) bool {
 	seen := false
 	for _, run := range runs {
