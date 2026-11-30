@@ -31,9 +31,8 @@ import (
 // people.json. Tags, goals, satisfaction, suggestions, pins, hints, merge
 // records and the edge index stay in hive, keyed by the same person ids.
 //
-// customers.store picks the mode (config.CustomersStoreMode). Unset, a spoke
-// runs shadow until parity is confirmed on the project's own hive, then
-// colony; the hub's default is already colony (#19972):
+// customers.store picks the mode (config.CustomersStoreMode). Unset, it is
+// colony on spoke and hub (#19972):
 //
 //   - json: people.json and enrichment.json only. colony.db is never
 //     created; an existing one is opened only to forget a person. It is the
@@ -45,8 +44,7 @@ import (
 //   - colony: as shadow, but colony.db is authoritative for what it holds:
 //     on boot its records replace the JSON copy, and enrichment is read from
 //     it. The JSON is still written, so switching back to json loses
-//     nothing. It becomes the spoke default once parity is confirmed on the
-//     project's own hive (#19972); the hub default is already colony.
+//     nothing. The default (#19972).
 //   - colony-only (opt-in, never the default; colony_only.go): colony.db is
 //     the only store. The first colony-only boot writes everything into it,
 //     reads it all back and compares, and only then renames people.json and

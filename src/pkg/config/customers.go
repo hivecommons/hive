@@ -54,9 +54,8 @@ type CustomersConfig struct {
 	// (#19302). Default OFF: it is a periodic network lookup about people.
 	ProfileFill CustomersProfileFillConfig `yaml:"profile_fill,omitempty" json:"profile_fill,omitempty"`
 	// Store picks where person records and enrichment results live on the
-	// hivecommons/colony store (#19855, #19972): "shadow" (the default until
-	// parity is confirmed on the project's own hive, then "colony"), "colony"
-	// "json" or "colony-only" (opt-in). See CustomersStoreMode and
+	// hivecommons/colony store (#19855, #19972): "colony" (the default),
+	// "shadow", "json" or "colony-only" (opt-in). See CustomersStoreMode and
 	// src/docs/design/colony-customer-data-backend.md.
 	Store string `yaml:"store,omitempty" json:"store,omitempty"`
 }
@@ -75,8 +74,7 @@ const (
 	CustomersStoreShadow = "shadow"
 	// CustomersStoreColony reads person records and enrichment from
 	// colony.db and still writes the JSON, so switching back to json loses
-	// nothing. It becomes the default once parity is confirmed on the
-	// project's own hive.
+	// nothing. The default on hub and spoke (#19972).
 	CustomersStoreColony = "colony"
 	// CustomersStoreColonyOnly makes colony.db the only store (#19972):
 	// after a verified full write it renames people.json and
@@ -87,10 +85,10 @@ const (
 )
 
 // DefaultCustomersStore is the store mode when neither HIVE_CUSTOMERS_STORE
-// nor customers.store names one. It is shadow (JSON stays authoritative and
-// colony is written alongside) until parity is confirmed on the project's own
-// hive; the hub default is colony.
-const DefaultCustomersStore = CustomersStoreShadow
+// nor customers.store names one: colony, as on the hub, since shadow parity
+// was confirmed on the project's own hive (#19972). The JSON is still
+// written, so json stays a lossless rollback.
+const DefaultCustomersStore = CustomersStoreColony
 
 // ParseCustomersStoreMode reads a store mode. An empty or unknown value is
 // not ok; the caller then falls back.
@@ -104,7 +102,7 @@ func ParseCustomersStoreMode(raw string) (string, bool) {
 
 // CustomersStoreMode is the customers store mode: HIVE_CUSTOMERS_STORE when
 // it names a known mode, then customers.store, then DefaultCustomersStore
-// (shadow). A value that is set but unknown (a typo, or a mode from a newer
+// (colony). A value that is set but unknown (a typo, or a mode from a newer
 // release) fails closed to json rather than to the default, so a mistyped
 // rollback can never move a hive onto colony.
 func (c *Config) CustomersStoreMode() string {

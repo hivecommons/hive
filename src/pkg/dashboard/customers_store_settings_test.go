@@ -44,7 +44,7 @@ func clearCustomersStoreEnv(t *testing.T) {
 	t.Setenv(config.EnvCustomersEnrichmentAutoAccept, "")
 }
 
-// The store mode and the auto-accept policy default to shadow (#19972) and
+// The store mode and the auto-accept policy default to colony (#19972) and
 // off, only
 // an owner can change them, the saved value round-trips with its effective
 // value, an unrelated PUT leaves them alone, and an empty value goes back to
@@ -53,11 +53,11 @@ func TestGovernorFeatures_CustomersStoreAndAutoAcceptRoundTrip(t *testing.T) {
 	clearCustomersStoreEnv(t)
 	s := covApiServer(t)
 	got := readCustomersStoreFeatures(t, s).Features
-	if got.Store != "" || got.StoreEffective != config.CustomersStoreShadow ||
+	if got.Store != "" || got.StoreEffective != config.CustomersStoreColony ||
 		got.AutoAccept != "" || got.AutoAcceptEffective != config.CustomersAutoAcceptOff {
-		t.Fatalf("default payload = %+v, want unset, shadow and off", got)
+		t.Fatalf("default payload = %+v, want unset, colony and off", got)
 	}
-	if got.Defaults.Store != config.CustomersStoreShadow || got.Defaults.AutoAccept != config.CustomersAutoAcceptOff {
+	if got.Defaults.Store != config.CustomersStoreColony || got.Defaults.AutoAccept != config.CustomersAutoAcceptOff {
 		t.Fatalf("defaults = %+v", got.Defaults)
 	}
 
@@ -117,8 +117,8 @@ func TestGovernorFeatures_CustomersStoreAndAutoAcceptRoundTrip(t *testing.T) {
 	if c := s.deps.Config.Customers; c.Store != "" || c.Enrichment.AutoAccept != "" {
 		t.Fatalf("empty saved store=%q auto_accept=%q, want both unset", c.Store, c.Enrichment.AutoAccept)
 	}
-	if got = readCustomersStoreFeatures(t, s).Features; got.StoreEffective != config.CustomersStoreShadow {
-		t.Fatalf("store effective after clear = %q, want the shadow default", got.StoreEffective)
+	if got = readCustomersStoreFeatures(t, s).Features; got.StoreEffective != config.CustomersStoreColony {
+		t.Fatalf("store effective after clear = %q, want the colony default", got.StoreEffective)
 	}
 
 	// An explicit json is saved and stays json: it is the rollback.
@@ -160,6 +160,7 @@ func TestFeaturesTab_CustomersStoreMarkup(t *testing.T) {
 		`yamlHint('customers.enrichment.auto_accept')`,
 		`data-arg1="customersStore" data-arg-types="s,s,v"`,
 		`data-arg1="customersEnrichmentAutoAccept" data-arg-types="s,s,v"`,
+		`['', 'default (colony)']`,
 		`['shadow', 'shadow']`,
 		`['colony', 'colony']`,
 		`['gitdm_high', 'gitdm_high']`,

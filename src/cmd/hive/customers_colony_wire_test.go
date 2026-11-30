@@ -65,8 +65,8 @@ func TestWireCustomersStoreMode(t *testing.T) {
 func TestCustomersStoreModeFromConfig(t *testing.T) {
 	t.Setenv(config.EnvCustomersStore, "")
 	cfg := &config.Config{}
-	if got := customers.ParseStoreMode(cfg.CustomersStoreMode()); got != customers.StoreShadow {
-		t.Fatalf("default mode = %q, want shadow (#19972)", got)
+	if got := customers.ParseStoreMode(cfg.CustomersStoreMode()); got != customers.StoreColony {
+		t.Fatalf("default mode = %q, want colony (#19972)", got)
 	}
 	cfg.Customers.Store = "json"
 	if got := customers.ParseStoreMode(cfg.CustomersStoreMode()); got != customers.StoreJSON {
@@ -92,9 +92,9 @@ func TestCustomersStoreModeFromConfig(t *testing.T) {
 }
 
 // A hive that ran on the old json default and is upgraded with nothing set
-// boots on shadow (#19972): the boot migration imports people.json, keeps the
-// .pre-colony backup, JSON stays authoritative, and colony is written
-// alongside it.
+// boots on colony (#19972): the boot migration imports people.json, keeps the
+// .pre-colony backup, and the JSON is still written beside colony, so json
+// stays a lossless rollback.
 func TestWireCustomersDefaultUpgradeFromJSON(t *testing.T) {
 	t.Setenv(config.EnvCustomersStore, "")
 	dir := t.TempDir()
@@ -118,16 +118,16 @@ func TestWireCustomersDefaultUpgradeFromJSON(t *testing.T) {
 	}
 
 	mode := customers.ParseStoreMode((&config.Config{}).CustomersStoreMode())
-	if mode != customers.StoreShadow {
-		t.Fatalf("default mode = %q, want shadow", mode)
+	if mode != customers.StoreColony {
+		t.Fatalf("default mode = %q, want colony", mode)
 	}
 	svc, stop = wireCustomersAtMode(data, graph, mode, nil, nil)
 	if svc == nil {
 		t.Fatal("the default mode did not wire")
 	}
 	t.Cleanup(stop)
-	if got := svc.svc.Store().Colony().Mode(); got != customers.StoreShadow {
-		t.Fatalf("colony mirror mode = %q, want shadow", got)
+	if got := svc.svc.Store().Colony().Mode(); got != customers.StoreColony {
+		t.Fatalf("colony mirror mode = %q, want colony", got)
 	}
 	backup, err := os.ReadFile(filepath.Join(data, customers.FileName+customers.PreColonySuffix))
 	if err != nil || string(backup) != string(before) {
@@ -137,18 +137,72 @@ func TestWireCustomersDefaultUpgradeFromJSON(t *testing.T) {
 	if err != nil || got.Name != "Ada Example" {
 		t.Fatalf("person after the upgrade = %+v, %v", got, err)
 	}
-	// Shadow keeps the JSON authoritative and writes colony alongside it: a
-	// change after the upgrade lands in people.json and in colony.db.
+	// colony still writes the JSON: a change after the upgrade lands in
+	// people.json and in colony.db.
 	if _, err := svc.svc.Add(ownerViewer, "Cy Example", []customers.Identity{{Kind: customers.KindGitHub, Value: "cy-example"}}); err != nil {
 		t.Fatal(err)
 	}
 	after, err := os.ReadFile(filepath.Join(data, customers.FileName))
 	if err != nil || !strings.Contains(string(after), "Cy Example") {
-		t.Fatalf("people.json after a shadow write = %v, want the new person in it", err)
+		t.Fatalf("people.json after a colony write = %v, want the new person in it", err)
 	}
 	par, err := svc.svc.Store().ColonyParity()
 	if err != nil || par.ColonyPeople != par.JSONPeople || par.Mismatches != 0 || par.Failures != 0 {
 		t.Fatalf("parity after the upgrade = %+v, %v", par, err)
+	}
+}
+
+// A spoke that ran the earlier shadow default and is upgraded with nothing
+// set boots on colony (#19972) over the colony.db and sync marker shadow
+// left: nothing is imported twice or lost, parity stays clean, and a change
+// still lands in people.json.
+func TestWireCustomersDefaultUpgradeFromShadow(t *testing.T) {
+	t.Setenv(config.EnvCustomersStore, "")
+	dir := t.TempDir()
+	data := filepath.Join(dir, "customers")
+	graph := filepath.Join(dir, "graph")
+	svc, stop := wireCustomersAtMode(data, graph, customers.StoreShadow, nil, nil)
+	if svc == nil {
+		t.Fatal("shadow mode did not wire")
+	}
+	ada, err := svc.svc.Add(ownerViewer, "Ada Example", []customers.Identity{{Kind: customers.KindGitHub, Value: "ada-example"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bea, err := svc.svc.Add(ownerViewer, "Bea Example", []customers.Identity{{Kind: customers.KindGitHub, Value: "bea-example"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop()
+
+	mode := customers.ParseStoreMode((&config.Config{}).CustomersStoreMode())
+	if mode != customers.StoreColony {
+		t.Fatalf("default mode = %q, want colony", mode)
+	}
+	svc, stop = wireCustomersAtMode(data, graph, mode, nil, nil)
+	if svc == nil {
+		t.Fatal("the default mode did not wire over a shadow store")
+	}
+	t.Cleanup(stop)
+	if got := svc.svc.Store().Colony().Mode(); got != customers.StoreColony {
+		t.Fatalf("colony mirror mode = %q, want colony", got)
+	}
+	for _, want := range []customers.PersonView{ada, bea} {
+		if got, err := svc.svc.Store().Get(want.ID); err != nil || got.Name != want.Name {
+			t.Fatalf("%s after the upgrade from shadow = %+v, %v", want.Name, got, err)
+		}
+	}
+	par, err := svc.svc.Store().ColonyParity()
+	if err != nil || par.JSONPeople != 2 || par.ColonyPeople != par.JSONPeople ||
+		par.ColonyIdent != par.JSONIdentities || par.Mismatches != 0 || par.Failures != 0 {
+		t.Fatalf("parity after the upgrade from shadow = %+v, %v", par, err)
+	}
+	if _, err := svc.svc.Add(ownerViewer, "Cy Example", []customers.Identity{{Kind: customers.KindGitHub, Value: "cy-example"}}); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(filepath.Join(data, customers.FileName))
+	if err != nil || !strings.Contains(string(after), "Cy Example") {
+		t.Fatalf("people.json after a colony write = %v, want the new person in it", err)
 	}
 }
 

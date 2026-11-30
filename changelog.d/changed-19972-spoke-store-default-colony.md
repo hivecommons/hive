@@ -1,0 +1,1 @@
+- The spoke customer store (`customers.store`, `HIVE_CUSTOMERS_STORE`) now defaults to `colony`, as on the hub. `json` stays the rollback and `shadow` stays available.
