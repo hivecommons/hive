@@ -5,6 +5,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/crux/config"
 )
 
 // These tests pin #7421 on the manager side: how a kicked turn ENDED is
@@ -162,6 +164,29 @@ func TestKickOutcomeDueGates(t *testing.T) {
 	later := kickAt.Add(time.Hour)
 	if a.KickOutcome.Settled(&later) {
 		t.Error("an outcome for an older kick must not read as settled for a newer one")
+	}
+}
+
+func TestKickOutcomePollingEnabled(t *testing.T) {
+	interactive := &AgentProcess{Config: config.AgentConfig{Backend: "litellm"}}
+	if kickOutcomePollingEnabled(interactive) {
+		t.Fatal("interactive inference agent should use the stall watchdog")
+	}
+
+	headless := &AgentProcess{
+		Config:                config.AgentConfig{Backend: "litellm"},
+		claudeHeadlessTurnCmd: "'claude' '--model' 'qwen'",
+	}
+	if !kickOutcomePollingEnabled(headless) {
+		t.Fatal("headless Claude agent should use pane outcome polling")
+	}
+
+	cli := &AgentProcess{Config: config.AgentConfig{Backend: "copilot"}}
+	if !kickOutcomePollingEnabled(cli) {
+		t.Fatal("CLI agent should use pane outcome polling")
+	}
+	if kickOutcomePollingEnabled(nil) {
+		t.Fatal("nil agent should not enable outcome polling")
 	}
 }
 
