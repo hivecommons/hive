@@ -37,7 +37,7 @@ import (
 // Sources (list prices as of this date):
 //   - OpenRouter catalogue: https://openrouter.ai/api/v1/models (automated)
 //   - Anthropic Claude:    https://platform.claude.com/docs/en/about-claude/models/overview
-//   - OpenAI (GPT-5.x):    https://openai.com/api/pricing/
+//   - OpenAI (GPT-5.x):    https://developers.openai.com/api/docs/pricing
 //   - DeepSeek:            https://api-docs.deepseek.com/quick_start/pricing
 //   - Kimi:                https://platform.kimi.ai/docs/pricing/chat
 //   - Meta Llama / Gemini: representative OpenRouter/provider list prices
@@ -202,9 +202,11 @@ var modelPrices = map[string]ModelPrice{
 	// / $0.15 from 2027-01-01, which needs a hand edit then.
 	"gemini-3-8-flash": {InputPerMTok: 0.75, OutputPerMTok: 3.75, CacheReadPerMTok: 0.075, CacheWritePerMTok: 0.75},
 
-	// ---- Other Copilot/AGY selectors with no separately published price ----
-	// These reuse the closest sibling tier so every offered dropdown value has
-	// a deterministic price entry instead of relying on the coarse fallback.
+	// ---- Other Copilot/AGY selectors ----
+	// Grok 4.5 and the two Kimi rows carry their vendors' published prices.
+	// The rest have no separately published price and reuse the closest
+	// sibling tier so every offered dropdown value has a deterministic price
+	// entry instead of relying on the coarse fallback.
 	"grok-4-5": {InputPerMTok: 2.00, OutputPerMTok: 6.00, CacheReadPerMTok: 0.30, CacheWritePerMTok: 2.00},
 	"kimi-k3":  {InputPerMTok: 3.00, OutputPerMTok: 15.00, CacheReadPerMTok: 0.30, CacheWritePerMTok: 3.00},
 	// Kimi K2.7 Code: platform.kimi.ai/docs/pricing/chat, checked 2026-11-30
