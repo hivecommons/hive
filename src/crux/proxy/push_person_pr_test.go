@@ -386,3 +386,24 @@ func TestProxyHTTPHostPushOwnBranchForwarded(t *testing.T) {
 		t.Fatal("a lane push to a branch with no PR was not forwarded")
 	}
 }
+
+// A push from a shallow clone lists "shallow <oid>" lines before its
+// commands. They are skipped, so the command after them is still judged; a
+// malformed shallow line still refuses.
+func TestPersonPRPushRefusalShallowClone(t *testing.T) {
+	p, calls, _ := personPRProxy(personPRJSON, nil)
+	shallow := "shallow " + oldOID + "\n"
+	cmd := oldOID + " " + newOID + " refs/heads/x\x00 report-status"
+	body := []byte(fmt.Sprintf("%04x%s%04x%s0000", len(shallow)+4, shallow, len(cmd)+4, cmd))
+	if reason := runPersonPRCheck(t, p, body); !strings.Contains(reason, "#42") {
+		t.Fatalf("a shallow push onto a person's PR branch must be refused, got %q", reason)
+	}
+	if atomic.LoadInt32(calls) != 1 {
+		t.Fatalf("lookups = %d, want 1", atomic.LoadInt32(calls))
+	}
+	bad := "shallow nothex"
+	badBody := []byte(fmt.Sprintf("%04x%s%04x%s0000", len(bad)+4, bad, len(cmd)+4, cmd))
+	if reason := runPersonPRCheck(t, p, badBody); !strings.Contains(reason, "unreadable") {
+		t.Fatalf("a malformed shallow line must refuse, got %q", reason)
+	}
+}
