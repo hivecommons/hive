@@ -218,8 +218,9 @@ func TestOmpRefreshedCredentialIsCopiedBackWhileTheContainerRuns(t *testing.T) {
 // host-networking exception. Under bridge networking an omp whose primary
 // model is on a host-local server (ollama on 127.0.0.1:11434) cannot reach
 // it and silently works on a hosted model, so the omp case grants
-// --network host, but only when bin/omp-backend.js --needs-host-network says
-// the primary is served on this host; a hosted omp keeps bridge networking.
+// --network host, but only when the operator opted in with
+// HIVE_OMP_HOST_NETWORK=1 AND bin/omp-backend.js --needs-host-network says
+// the primary is served on this host; anything else keeps bridge networking.
 // src/deploy/test_contributor_container_resources.sh exercises the launch.
 func TestOmpHostNetworkingOnlyForALocalPrimary(t *testing.T) {
 	block := contributeHiveOmpStagingBlock(t)
@@ -234,6 +235,10 @@ func TestOmpHostNetworkingOnlyForALocalPrimary(t *testing.T) {
 	}
 	if grant < gate {
 		t.Error("the omp case grants host networking before (outside) the local-primary check; a hosted omp must keep bridge networking")
+	}
+	optIn := strings.Index(block, `[[ "${HIVE_OMP_HOST_NETWORK:-}" == "1" ]]`)
+	if optIn < 0 || optIn < gate || optIn > grant {
+		t.Error("host networking for omp is opt-in: the grant must sit behind an explicit HIVE_OMP_HOST_NETWORK=1 check inside the local-primary check")
 	}
 	if !strings.Contains(block[gate:], "uses host networking") {
 		t.Error("taking the exception must be announced at launch")
