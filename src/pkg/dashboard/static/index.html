@@ -9637,6 +9637,7 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
       </div>
     </div>
     <div class="section-body">
+      <div id="acmm-preflight-checklist" role="region" aria-label="ACMM setup checklist" hidden></div>
       <div class="overview-usage-gauge" id="overview-usage-gauge" role="region" aria-label="Plan usage" hidden></div>
       <div class="overview-card" id="overview-card"></div>
     </div>
@@ -11249,6 +11250,13 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
         var href = base + '/' + owner + '/' + repo + '/issues/' + number;
         return '<a class="system-alert-link" href="' + escapeHtml(href) + '" target="_blank" rel="noopener noreferrer">' + label + '</a>';
       }
+      // [label](#config/...) and [label](#settings/...) are in-page Settings
+      // deep links (#config/governor/<tab>/<search>, or #settings/<yaml.key>
+      // for one field): they open in the same tab and only those hash shapes
+      // are accepted, so a message cannot carry another scheme.
+      s = s.replace(/\[([^\[\]\n]{1,80})\]\((#(?:config|settings)\/[A-Za-z0-9%._~\/-]+)\)/g, function(_, label, href) {
+        return stash('<a class="system-alert-link" href="' + href + '">' + label + '</a>');
+      });
       s = s.replace(/https?:\/\/[^\s<>"']+/g, function(url) {
         var trailing = '';
         var trailingMatch = url.match(/[).,;:!?]+$/);
@@ -58114,6 +58122,71 @@ function burnAreaChart() {
       window.scrollTo(0, anchor.scrollY);
     }
 
+    // Keep the current pack's declared requirements visible, including after a
+    // reload or a settings change made by another operator.
+    let acmmChecklistLevel = 0;
+    let acmmChecklistSequence = 0;
+    let acmmChecklistDenied = false;
+    async function refreshACMMChecklist(level) {
+      const el = document.getElementById('acmm-preflight-checklist');
+      const overview = document.getElementById('overview-section');
+      if (!el || !overview || !overview.getClientRects().length || document.hidden ||
+          window._hiveRole !== 'owner' || acmmChecklistDenied ||
+          !Number.isInteger(level) || level < 1 || level > 6) return;
+      const sequence = ++acmmChecklistSequence;
+      try {
+        const response = await fetch(`/api/packs/${level}/preflight`);
+        if (sequence !== acmmChecklistSequence || level !== acmmChecklistLevel) return;
+        if (response.status === 403) {
+          acmmChecklistDenied = true;
+          dashboardClearInterval('acmm-checklist');
+          el.hidden = true;
+          el.innerHTML = '';
+          return;
+        }
+        if (!response.ok) return;
+        const data = await response.json();
+        if (sequence !== acmmChecklistSequence || level !== acmmChecklistLevel) return;
+        const items = Array.isArray(data.unmet) ? data.unmet : [];
+        if (data.ready !== true && items.length) {
+          el.innerHTML = `<div class="overview-card" style="margin-bottom:var(--sp-4);padding:var(--sp-4)"><strong>ACMM L${level} setup checklist</strong><ul>${items.map(item => {
+            const anchor = typeof item.anchor === 'string' && (item.anchor.startsWith('#config/governor/') || item.anchor.startsWith('#settings/')) ? item.anchor : '';
+            const link = anchor ? `<a href="${esc(anchor)}">${esc(item.settings || 'Open Settings')}</a>` : esc(item.settings || '');
+            return `<li>${esc(item.reason || '')} ${link}</li>`;
+          }).join('')}</ul></div>`;
+          el.hidden = false;
+        } else if (data.ready === true) {
+          el.hidden = true;
+          el.innerHTML = '';
+        }
+      } catch (_) {
+        // Retain the last known checklist on a transient network failure.
+      }
+    }
+
+    function updateACMMChecklist(level) {
+      const changed = level !== acmmChecklistLevel;
+      if (changed || window._hiveRole !== 'owner') {
+        acmmChecklistLevel = level;
+        ++acmmChecklistSequence;
+        const el = document.getElementById('acmm-preflight-checklist');
+        if (el) { el.hidden = true; el.innerHTML = ''; }
+      }
+      if (window._hiveRole !== 'owner' || acmmChecklistDenied ||
+          !Number.isInteger(level) || level < 1 || level > 6) {
+        dashboardClearInterval('acmm-checklist');
+        return;
+      }
+      if (changed || !DASHBOARD_INTERVALS['acmm-checklist']) refreshACMMChecklist(level);
+      if (!DASHBOARD_INTERVALS['acmm-checklist']) {
+        dashboardSetInterval('acmm-checklist', () => refreshACMMChecklist(acmmChecklistLevel), 5000);
+      }
+    }
+    (window._hiveRoleListeners = window._hiveRoleListeners || []).push(() => {
+      acmmChecklistDenied = false;
+      updateACMMChecklist(acmmChecklistLevel);
+    });
+
     function render(data) {
       if (!data || data.error || data.status === 'initializing') return;
       // ── Stale-snapshot guard (#4348) ──────────────────────────────────
@@ -58170,6 +58243,7 @@ function burnAreaChart() {
           window._lastStatus.acmmPackAgents = window._acmmOverride.packAgents;
         }
       }
+      updateACMMChecklist(Number(window._lastStatus.acmmLevel) || 0);
       window._lastBudget = data.budget || {};
       // Keep the fleet-breaker toggle in sync with server truth on every status
       // refresh (another operator may have engaged it, or a restart restored it).
@@ -62854,6 +62928,15 @@ function burnAreaChart() {
         '</div>';
     }
 
+    // acmmUnscoredChip marks a criterion that is listed as a practice but
+    // counts toward no level (#20125), so a red row there does not read as
+    // the reason a level failed.
+    function acmmUnscoredChip(c) {
+      if (!c.unscored) return '';
+      return '<span style="font-size:var(--fs-2xs);padding:1px 6px;border-radius:9px;border:1px solid var(--border);color:var(--muted);white-space:nowrap"' +
+        ' title="Recommended practice, listed for reference. It does not count toward any level.">practice, not scored</span>';
+    }
+
     function acmmCriterionRow(c, repoName) {
       const icon = c.passed ? '✅' : '❌';
       const tip = ACMM_CRITERION_TIPS[c.id] || '';
@@ -62888,6 +62971,7 @@ function burnAreaChart() {
         '<span style="font-size:0.9rem">' + icon + '</span>' +
         '<span style="font-size:var(--fs-base);font-weight:500;flex:1">' + escapeHtml(c.name) + '</span>' +
         waivedChip +
+        acmmUnscoredChip(c) +
         issueBtn +
         '</div>' +
         '<div id="' + rowId + '" style="display:none;margin-top:var(--sp-3);padding-top:var(--sp-3);border-top:1px solid var(--border)">' +
@@ -63276,11 +63360,12 @@ function burnAreaChart() {
       const active = acmmGetActiveData();
       const results = active.criteria_results || active.CriteriaResults || [];
       const levels = active.levels || active.Levels || [];
-      const totalPassed = results.filter(c => c.passed).length;
+      const scoredResults = results.filter(c => !c.unscored);
+      const totalPassed = scoredResults.filter(c => c.passed).length;
       const hasMultiRepo = (d.repo_results || []).length > 1;
 
       const criteriaScope = _acmmSelectedRepo ? ' for ' + escapeHtml(_acmmSelectedRepo) : (hasMultiRepo ? ' (union aggregate across ' + d.repo_results.length + ' repos)' : '');
-      let html = '<p class="dialog-note">' + totalPassed + ' of ' + results.length + ' criteria detected' + criteriaScope + '. Click a level row to see details.</p>';
+      let html = '<p class="dialog-note">' + totalPassed + ' of ' + scoredResults.length + ' scored criteria detected' + criteriaScope + '. Click a level row to see details.</p>';
 
       for (const lvl of levels) {
         const criteria = results.filter(c => c.level === lvl.level);
@@ -63300,11 +63385,12 @@ function burnAreaChart() {
             '<span>' + (c.passed ? '✅' : '❌') + '</span>' +
             '<span>' + escapeHtml(c.name) + '</span>' +
             (c.waived ? '<span class="fs-2xs text-success" title="' + escapeHtml('Satisfied by ' + (c.waiver_satisfied_by || '.acmm.yml') + ', not by a file in this repo') + '">⌾ waived</span>' : '') +
+            acmmUnscoredChip(c) +
             '</div>';
         }
         html += '</div>';
       }
-      acmmShowDialog('All Criteria — ' + totalPassed + '/' + results.length, html);
+      acmmShowDialog('All Criteria — ' + totalPassed + '/' + scoredResults.length, html);
     }
 
     function acmmShowDialog(title, bodyHtml) {
@@ -66027,6 +66113,8 @@ function burnAreaChart() {
       // The printed YAML key is authoritative; a control's data-section/data-key
       // pair is a config-dialog section name that may omit the top-level
       // prefix (replan.enabled vs governor.replan.enabled).
+      const marker = row.querySelector('.settings-yaml-hint[data-yaml-key]');
+      if (marker) return marker.getAttribute('data-yaml-key');
       const hint = row.querySelector('.settings-yaml-hint code');
       if (hint) return settingsSearchText(hint);
       return settingsSearchKeyFromField(row);
@@ -66039,6 +66127,10 @@ function burnAreaChart() {
         const key = settingsRowKey(row);
         if (key) row.setAttribute('data-setting-key', key);
       });
+    }
+
+    function settingsHintRow(hint) {
+      return hint.closest(SETTINGS_ROW_SELECTOR) || hint.parentElement;
     }
 
     // Which of `keys` a search hit for `key` should land on: the exact key;
@@ -66063,6 +66155,13 @@ function burnAreaChart() {
     // innermost match so the flash lands on the control, not its container.
     function settingsRowsForKey(root, key) {
       if (!root || !key) return [];
+      // A row can contain more than one hint. Match the marker itself before
+      // consulting the single legacy data-setting-key annotation on the row.
+      const marked = Array.from(root.querySelectorAll('.settings-yaml-hint[data-yaml-key]'))
+        .filter(hint => hint.getAttribute('data-yaml-key') === key)
+        .map(settingsHintRow)
+        .filter(row => row && root.contains(row));
+      if (marked.length) return marked;
       const rows = Array.from(root.querySelectorAll(SETTINGS_ROW_SELECTOR)).filter(r => r.getAttribute('data-setting-key'));
       const want = settingsMatchKeys(rows.map(r => r.getAttribute('data-setting-key')), key);
       const picked = rows.filter(r => want.indexOf(r.getAttribute('data-setting-key')) >= 0);
@@ -66111,6 +66210,18 @@ function burnAreaChart() {
         const wrap = document.createElement('div');
         wrap.innerHTML = html;
         settingsAnnotateRows(wrap);
+        // Index every YAML hint, not just the first key on each enclosing row.
+        // These entries precede broad row and legacy group entries so the
+        // exact field supplies the label and destination for its key.
+        wrap.querySelectorAll('.settings-yaml-hint[data-yaml-key]').forEach(hint => {
+          const key = hint.getAttribute('data-yaml-key');
+          const field = settingsHintRow(hint);
+          if (!key || !field || !wrap.contains(field)) return;
+          if (!keyTabs[key]) keyTabs[key] = [];
+          if (keyTabs[key].indexOf(tab) < 0) keyTabs[key].push(tab);
+          out.push({ tab, section: settingsSearchSectionName(field, tab),
+            label: settingsSearchLabel(field) || key, key, text: settingsSearchText(field), yamlHint: true });
+        });
         const fields = wrap.querySelectorAll(SETTINGS_ROW_SELECTOR);
         fields.forEach(field => {
           const key = settingsRowKey(field);
@@ -66127,21 +66238,19 @@ function burnAreaChart() {
       });
       _configState.tab = previousTab;
       _settingsSearch.keyTabs = keyTabs;
-      // Static entries are hints that describe a group of controls; their tab
-      // is re-derived from where the key actually rendered.
+      // Merge curated search terms into rendered entries without replacing
+      // their exact-field labels or destinations.
       const statics = SETTINGS_SEARCH_STATIC_HITS.map(item => {
         const tabs = settingsSearchTabsForKeyIn(keyTabs, item.key);
         const tab = !tabs.length || tabs.indexOf(item.tab) >= 0 ? item.tab : tabs[0];
         return Object.assign({}, item, { tab });
       });
-      // One entry per tab+key: a static hint and the rendered row it points
-      // at (or a wrapper and the field inside it) merge, keeping both texts
-      // searchable, so the result list shows each control once.
       const seen = {};
-      _settingsSearch.index = statics.concat(out).filter(item => {
+      _settingsSearch.index = out.concat(statics).filter(item => {
         const id = (item.key ? [item.tab, item.key] : [item.tab, item.section, item.label]).join('\n').toLowerCase();
         if (seen[id]) {
-          if (seen[id].text.indexOf(item.text) < 0) seen[id].text += ' ' + item.text;
+          const terms = [item.label, item.text].filter(Boolean).join(' ');
+          if (terms && seen[id].text.indexOf(terms) < 0) seen[id].text += ' ' + terms;
           return false;
         }
         seen[id] = item;
@@ -66182,6 +66291,11 @@ function burnAreaChart() {
       if (!body) return;
       const q = (query || '').trim();
       const matches = q ? settingsSearchBuildIndex().filter(item => settingsSearchMatches(item, q)) : [];
+      // A complete key names one setting. Prefer the actual YAML hint over an
+      // inferred row key if the same key appears on multiple tabs.
+      const exactMatches = matches.filter(item => item.key && item.key.toLowerCase() === q.toLowerCase());
+      const exact = exactMatches.find(item => item.yamlHint) || exactMatches[0];
+      if (exact) matches.splice(0, matches.length, exact);
       if (c.count) c.count.textContent = q ? (matches.length + ' setting' + (matches.length === 1 ? '' : 's') + ' match') : 'Search settings';
       if (c.clear) c.clear.hidden = !q;
       if (!q) return;
@@ -66235,6 +66349,9 @@ function burnAreaChart() {
       _settingsSearch.active = false;
       _settingsSearch.query = '';
       switchConfigTab(target);
+      if (key && (!location.hash || location.hash.startsWith('#config/') || location.hash.startsWith('#settings/')) && typeof history !== 'undefined' && typeof history.replaceState === 'function') {
+        history.replaceState(history.state, '', '#settings/' + encodeURIComponent(key));
+      }
       // The tab body renders synchronously but layout has not run yet, so wait
       // a frame before scrolling; panels that fill in after their own fetch
       // (Health, Knowledge connectors) get a few short retries.
@@ -66247,6 +66364,15 @@ function burnAreaChart() {
         if (--attempts > 0) setTimeout(reveal, SETTINGS_REVEAL_RETRY_MS);
       };
       if (typeof requestAnimationFrame === 'function') requestAnimationFrame(reveal); else reveal();
+    }
+
+    // Open an exact indexed key from a #settings link after config loads.
+    function settingsSearchOpenKey(key) {
+      const matches = settingsSearchBuildIndex().filter(hit => hit.key === key);
+      const item = matches.find(hit => hit.yamlHint) || matches[0];
+      if (!item) return false;
+      settingsSearchOpenHit(item.tab, item.key, item.label);
+      return true;
     }
 
     const SETTINGS_REVEAL_ATTEMPTS = 12;
@@ -66344,7 +66470,9 @@ function burnAreaChart() {
             // first tab renders, so the form shows it.
             if (type === 'agent' && typeof applyChatConfigProposal === 'function') applyChatConfigProposal();
             switchConfigTab(initialTab);
-            if (type === 'governor' && _configState.initialSearch) settingsSearchPrefill(_configState.initialSearch);
+            if (type === 'governor' && _configState.initialSetting) {
+              if (!settingsSearchOpenKey(_configState.initialSetting)) settingsSearchPrefill(_configState.initialSetting);
+            } else if (type === 'governor' && _configState.initialSearch) settingsSearchPrefill(_configState.initialSearch);
           } catch (err) {
             document.getElementById('config-body').innerHTML =
               '<div style="text-align:center;padding:40px;color:var(--red)">Failed to render tab: ' + err.message + '</div>';
@@ -66366,7 +66494,7 @@ function burnAreaChart() {
       if (chatProposalBanner) chatProposalBanner.remove();
       setupSettingsSearchControls(null);
       document.getElementById('config-overlay').classList.add('hidden');
-      if (location.hash.startsWith('#config/')) history.replaceState(null, '', window.hiveURLWithHash ? window.hiveURLWithHash('') : location.pathname);
+      if (location.hash.startsWith('#config/') || location.hash.startsWith('#settings/')) history.replaceState(null, '', window.hiveURLWithHash ? window.hiveURLWithHash('') : location.pathname + location.search);
     }
 
     function handleConfigHash() {
@@ -66384,6 +66512,17 @@ function burnAreaChart() {
     }
     window.addEventListener('hashchange', () => { if (location.hash.startsWith('#config/')) handleConfigHash(); });
     setTimeout(() => { if (location.hash.startsWith('#config/')) handleConfigHash(); }, 1000);
+    // Setting links share the same field keys as Settings search.
+    function handleSettingHash() {
+      if (!location.hash.startsWith('#settings/')) return;
+      let key;
+      try { key = decodeURIComponent(location.hash.slice(10)); } catch (_) { return; }
+      if (!key) return;
+      openConfigDialog('governor', null, null, '');
+      _configState.initialSetting = key;
+    }
+    window.addEventListener('hashchange', handleSettingHash);
+    setTimeout(handleSettingHash, 1000);
     // #plan=<epicId> deep-links into the plan review — it is the link the
     // mirrored issue checklist carries back to the dashboard (hivecommons/hive#8011).
     function handlePlanHash() {
@@ -66836,7 +66975,7 @@ function burnAreaChart() {
       document.querySelector('.config-tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       renderConfigTab(tabId);
       const hashTarget = _configState.type === 'governor' ? 'governor' : _configState.agent;
-      if (hashTarget) history.replaceState(null, '', window.hiveURLWithHash ? window.hiveURLWithHash('#config/' + encodeURIComponent(hashTarget) + '/' + encodeURIComponent(tabId)) : '#config/' + encodeURIComponent(hashTarget) + '/' + encodeURIComponent(tabId));
+      if (hashTarget && (!location.hash || location.hash.startsWith('#config/') || location.hash.startsWith('#settings/'))) history.replaceState(null, '', window.hiveURLWithHash ? window.hiveURLWithHash('#config/' + encodeURIComponent(hashTarget) + '/' + encodeURIComponent(tabId)) : '#config/' + encodeURIComponent(hashTarget) + '/' + encodeURIComponent(tabId));
     }
 
     /* loadConfigData fills _configState.data from the server, or records why
@@ -67838,7 +67977,7 @@ function burnAreaChart() {
     const HONEYCOMB_WATERMARK = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='97' viewBox='0 0 56 97'%3E%3Cpath d='M28 1l27 15.5v31L28 63 1 47.5v-31zM28 34l27 15.5v31L28 96 1 80.5v-31z' fill='none' stroke='%23e0a33a' stroke-opacity='.09'/%3E%3C/svg%3E";
 
     function yamlHint(path) {
-      return '<span class="settings-yaml-hint">YAML <code>' + esc(path) + '</code></span>';
+      return '<span class="settings-yaml-hint" data-yaml-key="' + esc(path) + '">YAML <code>' + esc(path) + '</code></span>';
     }
 
     function splitConfigLines(value) {

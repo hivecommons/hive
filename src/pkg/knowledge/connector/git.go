@@ -152,8 +152,10 @@ func (g *gitConnector) Sync(ctx context.Context, cur Cursor, emit func(Page) err
 			Title:    f.Title,
 			URL:      g.src.URL,
 			Markdown: f.Body,
-			Archived: strings.EqualFold(f.Status, StatusDeprecated),
-			Attrs:    map[string]string{"branch": g.src.Branch},
+			// The file's last commit time; zero when history is unavailable.
+			UpdatedAt: f.Updated,
+			Archived:  strings.EqualFold(f.Status, StatusDeprecated),
+			Attrs:     map[string]string{"branch": g.src.Branch},
 		}
 		if g.src.Subpath != "" {
 			p.Path = []string{g.src.Subpath}

@@ -809,6 +809,14 @@
          from hub_mode in /api/auth/user; !important wins over the inline
          display the pollers write. Mode unset: the class is never set. */
       .hub-self-hosted .hosted-fleet-only { display: none !important; }
+      /* GitHub login link panel (#20467). */
+      .github-link-panel { margin-top: var(--sp-4); padding: var(--sp-4) var(--sp-5); border: 1px solid var(--line); border-radius: var(--r); font-size: var(--fs-base); }
+      .github-link-panel p { margin: 0 0 var(--sp-3); }
+      .github-link-panel form { display: inline-flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
+      .github-link-panel input[name="login"] { font: inherit; padding: var(--sp-1) var(--sp-3); }
+      .github-link-notice { font-weight: 600; }
+      .github-link-notice[data-status="warn"] { color: var(--amber); }
+      .github-link-notice[data-status="error"] { color: var(--red); }
   </style>
 </head>
 <body>
@@ -854,6 +862,10 @@
         <h1>My Hives</h1>
         <p class="subtitle">Hive instances you own or have access to</p>
         <p id="profile-share-link" hidden><a href="/profile-share">Profile sharing</a></p>
+        <!-- GitHub login link (#19992, UI #20467): shown only to a non-GitHub
+             sign-in on a hub with GitHub OAuth configured. loadGitHubLink()
+             fills it from GET /api/auth/github-link. -->
+        <div id="github-link-panel" class="github-link-panel" hidden></div>
         <p style="margin-top:var(--sp-4);padding:8px 14px;border:1px solid var(--line);border-radius:8px;background:color-mix(in srgb,var(--hub-dashboard-accent) 8%,transparent);font-size:0.85rem">👋 New to Hive? Read the <a href="https://docs.kubestellar.io/docs/hive/getting-started" target="_blank" rel="noopener" style="color:var(--amber);font-weight:700">Getting Started Guide</a> before diving in.</p>
         <p id="benchmarks-pointer" class="benchmarks-pointer">📊 See how models perform across the fleet &mdash; merge rate, CI first-try and estimated cost per PR, from real hive output. <a href="https://hivecommons.dev/benchmarks/" target="_blank" rel="noopener">Open the benchmarks ↗</a></p>
         <p id="latest-image-sha" style="font-size:0.7rem;color:var(--muted);margin-top:var(--sp-2)"></p>
@@ -4260,7 +4272,10 @@
       var title = bad.map(function(a) { return a.restartProblem; }).join('\n');
       var label = 'agent restarts: ' + first.name + ' ×' + restartStormCount(first) + '/24h';
       if (bad.length > 1) label = bad.length + ' restart storms';
-      var reset = roleAtLeast(h.role, 'owner')
+      /* The reset is stored in the hub's SaaS record, so only a hive the hub
+         provisioned can take it; a heartbeat-registered spoke on a
+         self-hosted hub would only get a 404 (#20454). */
+      var reset = roleAtLeast(h.role, 'owner') && h.hubProvisioned
         /* Inline text action, not a full hv-btn: a padded button nested inside
            the pill inflates it to twice the height of its sibling pills. */
         ? '<button type="button" class="reset-agent-restarts" title="Reset restart counters for ' + escAttr(first.name) + '" data-hive-id="' + escAttr(h.id) + '" data-agent-name="' + escAttr(first.name) + '">reset</button>'
@@ -4322,6 +4337,30 @@
         '<div style="padding:0 0 1px 12px;color:var(--muted);font-size:0.65rem">' +
         esc('satisfies the method/model requirement') + '</div>';
     }
+
+    /* Per-event presentation: a colour and a short label per event kind, so the
+       timeline is scannable rather than a wall of text. Kinds come from the
+       Timeline* constants in timeline.go; unknown kinds fall through to a
+       neutral default so an older dashboard never renders a blank row. Defined
+       in this first script block because hoverEventRows reads it during
+       init()'s cached paint, before the timeline script block has run. */
+    var TIMELINE_KINDS = {
+      version_changed:   { label: 'Version',    color: '#3fb950' },
+      branch_changed:    { label: 'Branch',     color: '#60a5fa' },
+      went_offline:      { label: 'Offline',    color: '#f85149' },
+      came_online:       { label: 'Online',     color: '#3fb950' },
+      health_changed:    { label: 'Health',     color: '#f59e0b' },
+      upgrade_started:   { label: 'Upgrade',    color: '#60a5fa' },
+      upgrade_completed: { label: 'Upgraded',   color: '#3fb950' },
+      upgrade_stale:     { label: 'Stuck',      color: '#f85149' },
+      restarted:         { label: 'Restart',    color: '#f59e0b' },
+      acmm_changed:      { label: 'ACMM',       color: '#a371f7' },
+      agents_changed:    { label: 'Agents',     color: '#a371f7' },
+      github_app_changed:{ label: 'GitHub App', color: '#f59e0b' },
+      access:            { label: 'Access',     color: '#60a5fa' },
+      ownership:         { label: 'Ownership',  color: '#60a5fa' },
+      admin:             { label: 'Admin',      color: '#8b949e' }
+    };
 
     /* ---- Recent activity (hover panel) --------------------------------
        Events ride the My Hives payload as h.recentEvents (owner/admin only,
@@ -4923,8 +4962,94 @@
             '<span id="nav-country">' + countryNavHTML(data.country) + '</span>' +
             '<span style="font-size:0.85rem">' + esc(data.login) + '</span>' +
             '<span style="font-size:0.65rem;color:var(--muted);margin-left:var(--sp-3)">' + roleText + '</span>';
+          /* Not awaited: the link panel is independent of the hive rows. An
+             admin viewing as someone else gets no panel, because every link
+             write is refused while impersonating. */
+          if (!data.impersonating) loadGitHubLink();
         }
       } catch(e) {}
+    }
+
+    /* GitHub login link (#19992, UI #20467). A person signed in through an
+       OIDC provider proves a GitHub login by completing GitHub OAuth; the
+       start endpoint answers a 303 to GitHub, so it is a plain form POST (a
+       top-level navigation), not a fetch. The status payload carries when the
+       proof lapses (spokes refuse a proof older than 90 days) and whether
+       that is within a week, so the panel can ask for a new proof in time. */
+    var GITHUB_LINK_STATUS_PATH = '/api/auth/github-link';
+    var GITHUB_LINK_START_PATH = '/api/auth/github-link/start';
+    var GITHUB_LINK_UNLINK_PATH = '/api/auth/github-link/unlink';
+    /* The success redirect's query value (githubLinkDoneRedirect). */
+    var GITHUB_LINK_DONE_PARAM = 'linked';
+
+    function githubLinkDate(iso) {
+      var d = new Date(iso);
+      return isNaN(d.getTime()) ? String(iso || '') : d.toISOString().slice(0, 10);
+    }
+
+    /* A start form. With a login it re-proves that login (hidden field);
+       without one the person types the login GitHub must return. */
+    function githubLinkStartFormHTML(login, label) {
+      var field = login
+        ? '<input type="hidden" name="login" value="' + escAttr(login) + '">'
+        : '<label>GitHub login <input name="login" required maxlength="39" autocomplete="off" spellcheck="false" placeholder="your-github-login"></label>';
+      return '<form method="post" action="' + GITHUB_LINK_START_PATH + '">' + field +
+        '<button type="submit" class="hv-btn btn-primary btn-sm">' + esc(label) + '</button></form>';
+    }
+
+    /* The panel's HTML for a status payload, or '' when this viewer cannot
+       link (a GitHub sign-in, or a hub without GitHub OAuth). justLinked is
+       true right after the success redirect. */
+    function githubLinkPanelHTML(st, justLinked) {
+      if (!st || !st.linkable || !st.available) return '';
+      if (!st.github_login) {
+        return '<p>Link the GitHub login you use, so the hives you open from here show your contributor profile. ' +
+          'GitHub asks you to sign in, and the account it returns must be the login you type.</p>' +
+          githubLinkStartFormHTML('', 'Link GitHub');
+      }
+      var login = st.github_login;
+      var lapses = githubLinkDate(st.lapses_at);
+      var html = '';
+      if (justLinked) html += '<p class="github-link-notice" role="status">Linked GitHub login ' + esc(login) + '.</p>';
+      html += '<p>GitHub: <strong>' + esc(login) + '</strong> &middot; proven ' + esc(githubLinkDate(st.linked_at)) +
+        ' &middot; ' + (st.lapsed ? 'lapsed ' : 'lapses ') + esc(lapses) + '</p>';
+      if (st.lapsed) {
+        html += '<p class="github-link-notice" data-status="error" role="alert">Your GitHub link lapsed on ' + esc(lapses) +
+          '. Hives no longer use it. Prove it again to restore it.</p>';
+      } else if (st.lapse_soon) {
+        html += '<p class="github-link-notice" data-status="warn" role="alert">Your GitHub link lapses on ' + esc(lapses) +
+          '. Prove it again before then to keep it.</p>';
+      }
+      return html + githubLinkStartFormHTML(login, 'Prove again') +
+        ' <button type="button" class="hv-btn btn-sm" onclick="unlinkGitHub()">Unlink</button>';
+    }
+
+    async function loadGitHubLink() {
+      var panel = document.getElementById('github-link-panel');
+      if (!panel) return;
+      try {
+        var resp = await fetch(GITHUB_LINK_STATUS_PATH);
+        if (!resp.ok) { panel.hidden = true; return; }
+        var st = await resp.json();
+        var justLinked = new URLSearchParams(location.search).get('github_link') === GITHUB_LINK_DONE_PARAM;
+        var html = githubLinkPanelHTML(st, justLinked);
+        panel.innerHTML = html;
+        panel.hidden = !html;
+      } catch (e) { panel.hidden = true; }
+    }
+
+    async function unlinkGitHub() {
+      try {
+        var resp = await fetch(GITHUB_LINK_UNLINK_PATH, {method: 'POST'});
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      } catch (e) {
+        var panel = document.getElementById('github-link-panel');
+        if (panel) panel.insertAdjacentHTML('afterbegin',
+          '<p class="github-link-notice" data-status="error" role="alert">Could not unlink GitHub (' + esc(e.message) + '). Try again.</p>');
+        return;
+      }
+      if (history.replaceState) history.replaceState(null, '', location.pathname);
+      loadGitHubLink();
     }
 
     var _userQuota = 0, _userUsed = 0, _isAdmin = false, _isRootAdmin = false;
@@ -12427,10 +12552,15 @@
           document.getElementById('reach-section').style.display = 'none';
           return;
         }
-        /* 503 = hub running without GitHub credentials: no PR facts exist, so
-           the section stays hidden rather than rendering an empty shell. */
         if (!resp.ok) return;
         var data = await resp.json();
+        /* enabled === false = hub running without GitHub credentials (#20462):
+           no PR facts exist, so the section stays hidden rather than rendering
+           an empty shell. */
+        if (data && data.enabled === false) {
+          document.getElementById('reach-section').style.display = 'none';
+          return;
+        }
         document.getElementById('reach-section').style.display = '';
 
         var reports = data.reports || [];
@@ -15735,27 +15865,9 @@
     var _accessUsers = [];
     var _timelineHiveId = '';
 
-    /* Per-event presentation: a colour and a short label per event kind, so the
-       timeline is scannable rather than a wall of text. Kinds come from the
-       Timeline* constants in timeline.go; unknown kinds fall through to a
-       neutral default so an older dashboard never renders a blank row. */
-    var TIMELINE_KINDS = {
-      version_changed:   { label: 'Version',    color: '#3fb950' },
-      branch_changed:    { label: 'Branch',     color: '#60a5fa' },
-      went_offline:      { label: 'Offline',    color: '#f85149' },
-      came_online:       { label: 'Online',     color: '#3fb950' },
-      health_changed:    { label: 'Health',     color: '#f59e0b' },
-      upgrade_started:   { label: 'Upgrade',    color: '#60a5fa' },
-      upgrade_completed: { label: 'Upgraded',   color: '#3fb950' },
-      upgrade_stale:     { label: 'Stuck',      color: '#f85149' },
-      restarted:         { label: 'Restart',    color: '#f59e0b' },
-      acmm_changed:      { label: 'ACMM',       color: '#a371f7' },
-      agents_changed:    { label: 'Agents',     color: '#a371f7' },
-      github_app_changed:{ label: 'GitHub App', color: '#f59e0b' },
-      access:            { label: 'Access',     color: '#60a5fa' },
-      ownership:         { label: 'Ownership',  color: '#60a5fa' },
-      admin:             { label: 'Admin',      color: '#8b949e' }
-    };
+    /* TIMELINE_KINDS now lives in the first script block, beside
+       hoverEventRows: init() -> paintCachedHives renders hover rows before
+       this block runs (#20460). */
 
     /* Relative time, coarse on purpose: "what happened to this hive" is
        answered by ordering and rough age, not by seconds. */

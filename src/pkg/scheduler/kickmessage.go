@@ -292,16 +292,20 @@ type KickMessage struct {
 	Forge     string
 	Message   string
 	IssueRefs []string
+
+	supervisorFaults map[string]struct{}
 }
 
 func (s *Scheduler) BuildKickMessages(actionable *github.ActionableResult, agentsDue []string) []KickMessage {
-	messages, _ := s.BuildKickMessagesWithSkips(actionable, agentsDue)
+	messages, _ := s.BuildKickMessagesWithSkips(actionable, agentsDue, nil)
 	return messages
 }
 
 // BuildKickMessagesWithSkips also explains due targets that produced no kick,
 // so the governor does not log an intentionally idle lane as a delivery attempt.
-func (s *Scheduler) BuildKickMessagesWithSkips(actionable *github.ActionableResult, agentsDue []string) ([]KickMessage, []string) {
+// loadSupervisorFaults is called at most once, and only for due supervisors.
+// It returns a fresh set of fault identities (nil if the snapshot is unavailable).
+func (s *Scheduler) BuildKickMessagesWithSkips(actionable *github.ActionableResult, agentsDue []string, loadSupervisorFaults func() map[string]struct{}) ([]KickMessage, []string) {
 	s.resetClassifierBudget()
 	classifiedIssues := classify.ClassifyAll(actionable.Issues.Items)
 	s.recordClassified(classifiedIssues)
@@ -310,8 +314,21 @@ func (s *Scheduler) BuildKickMessagesWithSkips(actionable *github.ActionableResu
 
 	var messages []KickMessage
 	var skipped []string
+	var supervisorFaults map[string]struct{}
 	for _, targetKey := range agentsDue {
 		agentName, repo := config.SplitCadenceTargetKey(targetKey)
+		var faults map[string]struct{}
+		if (loadSupervisorFaults != nil || supervisorFaults != nil) && s.agentRole(agentName) == "supervisor" {
+			if loadSupervisorFaults != nil {
+				supervisorFaults = loadSupervisorFaults()
+				loadSupervisorFaults = nil
+			}
+			faults = supervisorFaults
+			if faults != nil && s.supervisorLaneIdle(targetKey, faults) {
+				skipped = append(skipped, targetKey+" (supervisor fault set unchanged)")
+				continue
+			}
+		}
 		targetActionable := actionableForRepo(actionable, repo)
 		targetIssues := classifiedIssues
 		if repo != "" {
@@ -347,6 +364,8 @@ func (s *Scheduler) BuildKickMessagesWithSkips(actionable *github.ActionableResu
 				Forge:     s.cfg.ForgeKindForRepo(repo),
 				Message:   msg,
 				IssueRefs: issueRefsForAgent(agentName, s.kickIssueRefs(targetIssues), s.issueCap()),
+
+				supervisorFaults: faults,
 			})
 		}
 	}

@@ -88,16 +88,15 @@ func wireHubHooks(logger *slog.Logger, configPath string) {
 // consumer #3994): it has no external dependencies, and without it the
 // endpoint would keep answering from the empty stub forever.
 // The token-gated branch is announced at boot. Without it the only symptom of
-// a missing token is a 503 at request time, with nothing in the log tying it
-// back to credentials — the operator sees a broken endpoint, not a
-// configuration gap.
+// a missing token is /api/reach answering enabled=false at request time, with
+// nothing in the log tying it back to credentials.
 func wireHubReach(srv *hub.HubServer, logger *slog.Logger, ghToken string) {
 	if ghToken != "" {
 		reachGH := github.NewClient(ghToken, "hivecommons", []string{"hive"}, logger, "")
 		srv.SetReachPRSource(hub.NewGitHubPRSource(reachGH, gitBranch))
 		logger.Info("reach PR source wired", "source", "github", "branch", gitBranch)
 	} else {
-		logger.Warn("reach PR source disabled: HIVE_GITHUB_TOKEN not set, /api/reach will report 503")
+		logger.Warn("reach PR source disabled: HIVE_GITHUB_TOKEN not set, /api/reach will report enabled=false")
 	}
 
 	srv.SetReachReporter(srv.RegistryReachReporter())

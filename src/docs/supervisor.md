@@ -9,7 +9,7 @@ The supervisor agent is the hive's internal health-and-orchestration agent. It r
 On each governor kick, the supervisor follows its configured policy template and work order. In the built-in ACMM packs this means it:
 
 - Monitors all configured agents for stalls, rate limits, login problems, and other anomalies.
-- Reads recent bead activity and compares it with each agent's `stale_timeout` when that field is configured.
+- Reads agent health with `hive-status faults`, which reports a fault only for a `False` watchdog condition on an enabled, unpaused agent. It does not judge health from bead activity or parse `/data/hive-state.json`.
 - Reports stale or stuck agents in an advisory bead. It does not kick agents: the governor does that on each agent's cadence.
 - Coordinates agent lanes so duplicate or conflicting work is surfaced early.
 - Delegates code, issue, pull request, and repository analysis to specialist agents, using beads as the only channel.
@@ -24,7 +24,7 @@ The governor and supervisor are different layers:
 | Layer | Component | What it does |
 |-------|-----------|--------------|
 | Scheduler | Governor (Go binary) | Evaluates queue depth on a timer. Selects idle, quiet, busy, or surge mode. Applies configured agent cadences, including `pause` and time-of-day/cron cadence objects. Controls *when* agents are kicked. |
-| Orchestrator | Supervisor (AI agent) | Reviews agent health and bead activity, detects stalls, coordinates lane boundaries, and routes work to specialist agents. Controls *what operational guidance* agents receive. |
+| Orchestrator | Supervisor (AI agent) | Reviews agent health with `hive-status faults`, detects stalls, coordinates lane boundaries, and routes work to specialist agents. Controls *what operational guidance* agents receive. |
 
 The governor can kick the supervisor like any other enabled agent. In the ACMM packs, the supervisor then performs a health sweep and reports what it finds. The governor, not the supervisor, kicks the workers. Agents have no kick route: `POST /api/kick/{agent}` is owner-only, because a kick types text into the target agent's CLI ([#6557](https://github.com/hivecommons/hive/issues/6557)), so the supervisor policy tells it not to look for one ([#19891](https://github.com/hivecommons/hive/issues/19891)).
 
@@ -39,10 +39,10 @@ A small hive can run without it when one or two simple agents are watched manual
 Supervisor cadence is configuration-driven:
 
 - `hive.yaml.example` defines a supervisor agent, but its sample governor table does not assign supervisor cadences.
-- Built-in ACMM packs set supervisor cadences. L2 uses `5m`; L3/L4 pause the supervisor in surge mode and use `5m` otherwise; L5 uses `5m`; L6 uses `1m`, `2m`, `3m`, or `5m` depending on mode.
+- Built-in ACMM packs set supervisor cadences. L2 through L5 use `5m` in all four modes (idle, quiet, busy, and surge); L6 pauses the supervisor in all four modes.
 - Cadences may be plain intervals, `pause`/`off`, or the time-of-day and cron cadence objects supported by the governor.
 
-If token budget is tight, lengthen the supervisor cadence before disabling the agent entirely.
+At each eligible check, the governor skips the supervisor kick if the fault set matches the last delivered scheduled kick and less than six hours have passed. It reports that skip under `agents_skipped`. A new or cleared fault, or six hours since the last delivered scheduled kick, lets the kick proceed at the next eligible check. Manual kicks are not gated by the fault set.
 
 ## `bead_role: supervisor` vs. `bead_role: worker`
 
@@ -76,7 +76,7 @@ The ACMM mode remains advisory for the supervisor at every level. `${GH_AUTH}` i
 
 ## How the supervisor interacts with other agents
 
-The supervisor checks each agent's health inputs, including recent bead activity and configured stale timeouts. When it finds a problem, it records it in an advisory bead and does nothing further for that agent. It does not kick, restart, or type into another agent's session.
+The supervisor checks agent health with `hive-status faults` (and `hive-status agents --json` for one agent's detail). Cumulative counters such as `restart_count` and `turn_loss` are not faults. If `hive-status` exits non-zero, the supervisor writes no health bead, says so in its reply, and does not look for another source such as `/data/hive-state.json`. When it finds a problem, it records it in an advisory bead and does nothing further for that agent. It does not kick, restart, or type into another agent's session.
 
 The supervisor never restarts agents, at any ACMM level. It stays no-GitHub and delegates code or repository actions; runtime restart behavior is controlled by agent configuration such as `restart_strategy`, not by GitHub access.
 

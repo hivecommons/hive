@@ -215,7 +215,7 @@ func RemoveChild(store *beads.Store, epicID, childID string) error {
 	if err := verifyChild(store, epicID, childID); err != nil {
 		return err
 	}
-	if err := store.Close(childID); err != nil {
+	if err := store.CloseHiveFiled(childID, "removed in plan review"); err != nil {
 		return fmt.Errorf("planning: removing child %s: %w", childID, err)
 	}
 	return nil

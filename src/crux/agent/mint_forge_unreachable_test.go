@@ -186,6 +186,50 @@ func TestRefreshTransportFailureReobservesForgeUnreachable(t *testing.T) {
 	}
 }
 
+// An agent whose mint failed and that then stopped is no longer refreshed, so
+// the next refresh tick clears its token conditions instead of leaving them
+// open to be filed as a sustained forge outage (hivecommons/hive#20473).
+func TestRefreshClearsTokenConditionsOfStoppedAgent(t *testing.T) {
+	minter := &failingMinter{err: context.DeadlineExceeded}
+	m, a := mintClassManager(t, minter)
+	m.mu.Lock()
+	a.State = StateRunning
+	m.mu.Unlock()
+	rec := recordConditions(t, m)
+	m.refreshAgentTokens(context.Background())
+	if got := rec.active(crux.ClassForgeUnreachable); len(got) != 1 {
+		t.Fatalf("forge_unreachable active = %+v, want one", got)
+	}
+
+	m.mu.Lock()
+	a.State = StateStopped
+	m.mu.Unlock()
+	m.refreshAgentTokens(context.Background())
+	if got := rec.active(crux.ClassForgeUnreachable); len(got) != 0 {
+		t.Fatalf("stopped agent kept forge_unreachable open: %+v", got)
+	}
+	clears := len(rec.clears(crux.ClassForgeUnreachable))
+	m.refreshAgentTokens(context.Background())
+	if got := rec.clears(crux.ClassForgeUnreachable); len(got) != clears {
+		t.Fatalf("stopped agent cleared again on a later tick: %d clears, want %d", len(got), clears)
+	}
+}
+
+// A launch mint that failed for an agent that never reached running is also
+// retired by the refresh tick.
+func TestRefreshClearsLaunchMintConditionOfNonRunningAgent(t *testing.T) {
+	m, a := mintClassManager(t, &failingMinter{err: context.DeadlineExceeded})
+	rec := recordConditions(t, m)
+	m.mintAgentTokenUnlocked(context.Background(), a)
+	if got := rec.active(crux.ClassForgeUnreachable); len(got) != 1 {
+		t.Fatalf("forge_unreachable active = %+v, want one", got)
+	}
+	m.refreshAgentTokens(context.Background())
+	if got := rec.active(crux.ClassForgeUnreachable); len(got) != 0 {
+		t.Fatalf("non-running agent kept forge_unreachable open: %+v", got)
+	}
+}
+
 func TestRefreshTokenFailureConditionsAndRecovery(t *testing.T) {
 	for _, method := range []string{"periodic", "single"} {
 		t.Run(method, func(t *testing.T) {

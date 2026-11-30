@@ -11,6 +11,156 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-30 (v5.393.1)
+
+### Fixed
+
+- Settings search finds individual YAML fields and links directly to them.
+
+## 2026-11-30 (v5.393.0)
+
+### Added
+
+- The dashboard keeps an ACMM setup checklist for unmet requirements at the current level, with links to Settings; it updates as requirements are met.
+
+### Fixed
+
+- On a Forgejo-only hive, `hive-gh pr view <N> --json reviews` (or `latestReviews`, `comments`, `--comments`, `--jq`) and the other relay-served reads with the caller's own projection are now answered by the hive's read relay instead of `gh`, so an agent that asks for reviews the GitHub way gets the reviews instead of a GitHub token error it reports as an operator fault. (#20222)
+
+## 2026-11-30 (v5.392.2)
+
+### Fixed
+
+- The ioscan classifier no longer falls back to an agent CLI that is not signed in on the hive host: at boot the fallback CLI's own read-only sign-in check runs (today `claude auth status`, bounded to 10s, as the hive process user with the classifier's scrubbed environment), and when it clearly reports signed out the CLI is skipped and the blocked-kick alert says so and points at Settings → Model Gateways. Backends with no sign-in check, and unclear answers, keep the previous behaviour. (#20524)
+- Status endpoints (`/api/status` and the summary) no longer log `status gzip close failed` or the matching write failures at WARN when the client hangs up mid-response (broken pipe, connection reset, cancelled request); those disconnects now log at DEBUG via the existing `isClientDisconnect` helper, so routine probe and browser disconnects stop tripping the `unclassified_error_repeated` self-report. Genuine write failures still WARN. (#20544)
+
+## 2026-11-30 (v5.392.1)
+
+### Fixed
+
+- A Forgejo-only hive no longer logs about 26 warnings an hour for GitHub-only work that can never run on it ([#20515](https://github.com/hivecommons/hive/issues/20515)). The eval cycle now skips the SHA hold sweep at debug level when it has no GitHub client, the duplicate-PR guard says at debug level that it filters with the persisted ledger instead of warning "claim fetch failed" every cycle, and the monthly complexity snapshot lists only repositories on GitHub. A new test runs a full eval cycle on a quiet forge-only hive and fails on any WARN or ERROR line, so the next ungated GitHub-only sweep is caught.
+- The ioscan blocked-kick alert now names the agents whose kicks were withheld while the classifier was failing and links straight to Settings → Security → Input Defense and Settings → Model Gateways (#20523).
+
+## 2026-11-30 (v5.392.0)
+
+### Added
+
+- Dashboard API: `GET /api/packs/{level}/preflight` lists the settings an ACMM level needs that the hive has not configured yet, such as the L5 and L6 input classifier endpoint and the Trajectory Review reviewer, each with a reason and where to set it. Pack levels declare these under `requires:`.
+
+## 2026-11-30 (v5.391.4)
+
+### Fixed
+
+- The ioscan semantic classifier now uses a model gateway from Settings → Model Gateways when governor.trajectory and governor.litellm have no endpoint, instead of falling back to an agent CLI that may not be signed in; a failing classifier CLI now reports its last stderr line, and the blocked-kick alert says which option was tried and names Settings → Model Gateways and Settings → Security → Input Defense (#20518).
+
+## 2026-11-30 (v5.391.3)
+
+### Changed
+
+- build(deps): Bump github.com/ai-openshell/sdk-go from 0.1.9 to 0.1.10 in /src (#20508)
+- build(deps): Bump github.com/charmbracelet/x/ansi from 0.11.9 to 0.12.0 in /src (#20509)
+
+## 2026-11-30 (v5.391.2)
+
+### Fixed
+
+- The hive no longer files a `proxy_writer_unidentified` self-report when the proxy blocks a write because the deployment has no per-agent UID attribution (`reason=no_uid_map` or `shared_uid_mode`); that is operator configuration already explained in the startup log, and the WARN stays in local logs (#20496).
+
+## 2026-11-30 (v5.391.1)
+
+### Fixed
+
+- Hive-filed canary, ioscan classifier, sandbox broker, and prior-art advisory beads now carry hive provenance, so they are distinguished from agent work.
+
+## 2026-11-30 (v5.391.0)
+
+### Added
+
+- Hub: the My Hives dashboard has a GitHub link panel for OIDC sign-ins (link, prove again, unlink, and a notice a week before the link lapses); a refused link names both the requested and the returned GitHub login; the docs say a GitHub App's client id and secret work and list its settings.
+
+### Fixed
+
+- Kick outcomes: the run epics and children a Spektacular plan import writes, the epics minted from GitHub issues for planning, and the children removed in plan review are stamped `filed_by=hive` / `closed_by=hive` and no longer count as the agent's work ([#20487](https://github.com/hivecommons/hive/issues/20487)).
+
+## 2026-11-30 (v5.390.2)
+
+### Fixed
+
+- The hub dashboard no longer offers the restart-counter **reset** link for a hive the hub did not provision (a heartbeat-registered spoke on a self-hosted hub), and the reset endpoint now explains that case instead of answering "hive not found" ([#20454](https://github.com/hivecommons/hive/issues/20454)).
+- Kick outcomes: supervisor fault beads the hive opens and closes are stamped `filed_by=hive` / `closed_by=hive` and no longer count as beads the supervisor recorded during its kick.
+
+## 2026-11-30 (v5.390.1)
+
+### Changed
+
+- Knowledge: git-source facts now score freshness from the last commit that touched each file instead of the clone time; a source without usable history scores freshness as unknown.
+
+### Fixed
+
+- Clear an agent's GitHub token delivery conditions once it stops being refreshed, so a failed mint of a stopped agent is no longer self-reported as a sustained forge outage hours later.
+
+## 2026-11-29 (v5.390.0)
+
+### Added
+
+- The dashboard now shows a warning when a knowledge git source has failed to sync for an hour, and clears it once the source syncs again or is disconnected.
+
+### Fixed
+
+- Hub: `GET /api/saas/admin/notifications` answers the default notification settings instead of HTTP 500 on a hub whose config file does not exist, so the self-hosted hub dashboard no longer logs a 500 on every load.
+- The CI-poll guard counts a compound command line such as `gh pr checks 1; hive-gh pr checks 2` once instead of once per `gh` it contains, so checking two PRs twice each no longer reads as four repeated polls and no longer triggers a stop-polling nudge and a `ci_poll_nudge` self-report. ([#20459](https://github.com/hivecommons/hive/issues/20459))
+
+### Security
+
+- Hub: the GitHub OAuth token exchange now sends the client secret and the one-time code in the POST form body instead of the URL query, and a transport failure no longer logs the request URL, so the client secret can no longer leak into hub logs. If your hub ever logged "OAuth token exchange failed", rotate your GitHub OAuth client secret.
+
+## 2026-11-29 (v5.389.1)
+
+### Fixed
+
+- Hub dashboard: the cached first paint no longer fails with `ReferenceError: TIMELINE_KINDS is not defined` for hives with recent events, so the dashboard renders from cache again instead of always falling back to the network (#20460).
+- The hub answers `GET /api/reach` with 200 and `{"enabled": false}` when no `HIVE_GITHUB_TOKEN` is set, instead of an expected 503, so the dashboard no longer logs a console error on every load. Real failures still answer 4xx/5xx. ([#20462](https://github.com/hivecommons/hive/issues/20462))
+
+## 2026-11-29 (v5.389.0)
+
+### Added
+
+- Dashboard: a held PR that a trusted human approved at its current head now shows as "waiting for you", naming the hold label to remove or the dashboard release action.
+
+## 2026-11-29 (v5.388.9)
+
+### Fixed
+
+- The governor skips scheduled supervisor kicks when the fault set has not changed, with a six-hour fallback so persistent faults still get a fresh summary ([#20443](https://github.com/hivecommons/hive/issues/20443)).
+
+## 2026-11-29 (v5.388.8)
+
+### Changed
+
+- The hive now writes the supervisor's fault beads itself each eval cycle: one `advisory` bead per `False` `Ready`/`Authenticated`/`Producing` condition on an enabled, unpaused agent, titled `<agent> <Condition>=False`, refreshed while the fault holds and closed when it clears.
+
+## 2026-11-29 (v5.388.7)
+
+### Changed
+
+- The supervisor policies now read agent health with `hive-status faults` (and `hive-status agents --json` for detail) instead of bead activity, say that the cumulative `restart_count` and `turn_loss` counters are not faults, and tell the supervisor not to parse `/data/hive-state.json` and to write no health bead when `hive-status` exits non-zero, so it stops reporting healthy agents as faulted from a counter that only grows (#20377).
+
+## 2026-11-29 (v5.388.6)
+
+### Changed
+
+- **ACMM L3 no longer requires `.claude/` files.** `acmm:layered-safety`, `acmm:mechanical-enforcement`, `acmm:structural-gates` and `acmm:session-summary` matched only `.claude/*` paths, so a project without Claude Code could not reach L3 while an empty `.claude/settings.json` passed three of them. They are now listed on the ACMM panel as "practice, not scored" and still offer Open Issue, but they count toward no level total or `criteria_total`; L3 passes at 3 of its 4 scored criteria. Criterion IDs are unchanged ([#20125](https://github.com/hivecommons/hive/issues/20125)).
+
+## 2026-11-29 (v5.388.5)
+
+### Changed
+
+- **Dashboard actor notes name a person's proven GitHub login.** When someone signed in through SSO releases or adds a hold, accepts triage or approves from the dashboard, and their session carries an active proven GitHub login link, the note on the item names that login as a plain profile link instead of the opaque `custom:<sub>` identity. It is not an @-mention, so nobody is notified of their own action. Without an active link, a non-GitHub identity now reads `` `custom:<sub>` (no linked GitHub login) ``. Audit entries, roles, the allowlist and the `Posted by` line on `/lgtm` and `/approve` comments keep the sign-in identity ([#20126](https://github.com/hivecommons/hive/issues/20126)).
+
+### Fixed
+
+- Honor a trusted dashboard hold release for the reviewed PR head, without treating it as a general approval.
+
 ## 2026-11-29 (v5.388.4)
 
 ### Fixed

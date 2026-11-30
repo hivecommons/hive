@@ -57,6 +57,12 @@ handed to a `FileStore`, which indexes markdown files under it
 fails with `subpath "<x>" not found after clone` — check the path relative
 to the *repository root*, not the branch's top-level display in GitHub's UI.
 
+After cloning, and on each later sync while the clone is still shallow, the
+source fetches its full history (`git fetch --unshallow`) so freshness can be
+scored from each file's last commit (see `knowledge-confidence.md`). A failed
+history fetch is logged, retried after an hour, and leaves freshness unknown;
+it does not fail the connect or the sync.
+
 ### Layer semantics
 
 `layer` places the source's facts in the same 4-layer precedence used
@@ -108,10 +114,18 @@ in-cluster git server (e.g. an internal GitLab) needs
 
 Once connected, a background loop pulls and reindexes every 5 minutes
 (`gitSourceSyncInterval`, `gitsource.go:25`, `StartSyncLoop`,
-`gitsource.go:161-180`). A failed sync is logged at `warn` and the loop
-keeps retrying on the next tick — it does not surface as a dashboard alert,
-so staleness is only visible in the hive's logs
-(`git source sync failed`). There is no operator-facing "last synced"
+`gitsource.go:161-180`). A failed sync is logged at `warn`
+(`git source sync failed`) and the loop keeps retrying on the next tick.
+
+A single failed tick is not surfaced, but once a source has failed every
+sync for one hour (`GitSourceSyncWarnAfter`,
+`pkg/knowledge/gitsource_sync_health.go`) the dashboard shows a `warning`
+system alert naming the source and when the failures began. The alert is
+keyed per source (`knowledge-git-sync-failed:<id>`) and is reconciled on
+every status refresh (`pkg/dashboard/knowledge_git_sync_alert.go`): it
+clears as soon as the source syncs successfully again or is disconnected.
+The git error itself stays in the log, since it can echo the remote URL.
+There is no operator-facing "last synced"
 timestamp in `GitSourceInfo` (`gitsource.go:531-540`) — only whether the
 source is `Ready` and its current page count.
 
