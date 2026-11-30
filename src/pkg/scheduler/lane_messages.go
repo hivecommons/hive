@@ -209,6 +209,9 @@ func (s *Scheduler) buildCIFailingList() string {
 // The agent name is no longer a parameter: nothing in this block is per-agent
 // any more, which is the point — there is no per-agent path for the agent to
 // read, because the hive applies the per-agent token on its behalf.
+// The "Session notes" bullet (#20678) sits between the PR-opening bullet and
+// the gh CLI bullet on purpose: ghAuthInstructionsFor cuts that span for an
+// agent that cannot push, and commit guidance means nothing to it.
 func (s *Scheduler) ghAuthInstructions() string {
 	return `## Project Authentication
 

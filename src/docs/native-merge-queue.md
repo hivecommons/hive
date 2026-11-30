@@ -483,13 +483,12 @@ handles rejected/broken heads; there is no second fixer or merge engine.
 
 A file that every PR edits sends each queued PR into a conflict as soon as the one ahead of it merges (hivecommons/hive#20678). Two kinds of file cause this most often in target repositories.
 
-**Per-PR agent session notes.** Agents used to append one entry per PR to `.claude/session-summary.md` or `.claude/memory/corrections.md`. Every kick that lets an agent push, along with the rebase-resolve and review-fix rework prompts, now tells it the following:
+**Per-PR agent session notes.** Agents used to append one entry per PR to `.claude/session-summary.md` or `.claude/memory/corrections.md`. The hive now gives agents the following rules in the `${GH_AUTH}` block of every kick that can push, in the operations and telemetry policies (which carry no `${GH_AUTH}`), in the rebase-resolve and review-fix rework prompts, and in the contributor-relay task prompt:
 
-- Keep this PR's notes in a file of their own (`.claude/sessions/<pr-number>.md`) or out of the repository.
-- When a shared notes file conflicts, keep every entry from the base branch.
-- Never delete another session's notes.
+- Keep this PR's notes in a file of their own (`.claude/sessions/<branch-name>.md`, keyed by the branch because the PR has no number before it is pushed) or out of the repository. This holds even where the repository's own `AGENTS.md` or `CLAUDE.md` says to append to a shared notes file.
+- When a shared notes file conflicts, keep every entry from the base branch, and never delete another session's notes. Notes a person or another agent wrote stay exactly as they are.
 
-The ACMM `acmm:session-summary` and `acmm:session-continuity` criteria accept `.claude/sessions/` as well as the single files. The gap issue the hive opens asks for the per-PR layout. `acmm:correction-capture` already accepts any file under `.claude/memory/`. A repository whose own `AGENTS.md` or `CLAUDE.md` tells agents to append to a shared notes file should change that instruction too, because the hive cannot override it.
+These are prompt rules. Nothing mechanically rejects a PR that deletes base-branch notes, so a repository that wants a hard guarantee needs a check of its own. The ACMM `acmm:session-summary` and `acmm:session-continuity` criteria accept `.claude/sessions/` as well as the single files, and the gap issue the hive opens asks for the per-PR layout. `acmm:correction-capture` already accepts any file under `.claude/memory/`. Per-PR files accumulate; pruning them, for example after merge, is the repository's choice. A repository should also update its own instructions if they tell agents to append to a shared notes file.
 
 **Test-coverage floors.** A floor file such as `.github/test-floors.json` that every test-adding PR bumps conflicts in the same way. When several PRs land together, the resolved floor ends up as the higher of two numbers rather than either PR's real count. This belongs to the target repository's CI, so the hive does not pick a fix. The options are:
 

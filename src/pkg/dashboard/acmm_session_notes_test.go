@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // hivecommons/hive#20678: the session criteria must not reward only one
@@ -32,18 +34,45 @@ func TestACMMSessionCriteriaAcceptPerPRLayout(t *testing.T) {
 }
 
 func TestACMMSessionGapIssueAsksForPerPRNotes(t *testing.T) {
+	// The example path in each gap issue must itself satisfy that criterion,
+	// or an agent following it literally leaves the gap open.
+	examples := map[string]string{
+		acmmSessionSummaryID:    ".claude/sessions/<branch-name>.md",
+		acmmSessionContinuityID: ".claude/sessions/<branch-name>.md",
+		acmmCorrectionCaptureID: ".claude/memory/corrections/<branch-name>.md",
+	}
 	for _, c := range universalCriteria {
 		_, body := acmmIssueContent(&c)
-		perPR := strings.Contains(body, ".claude/sessions/<pr-number>.md")
-		switch c.ID {
-		case acmmSessionSummaryID, acmmSessionContinuityID, acmmCorrectionCaptureID:
-			if !perPR || !strings.Contains(body, "rather than appending an entry per PR to one shared file") {
-				t.Errorf("%s gap issue does not ask for per-PR notes:\n%s", c.ID, body)
-			}
-		default:
+		perPR := strings.Contains(body, "rather than appending an entry per PR to one shared file")
+		example, want := examples[c.ID]
+		if !want {
 			if perPR {
 				t.Errorf("%s gap issue carries the session-notes guidance it does not need", c.ID)
 			}
+			continue
+		}
+		if !perPR || !strings.Contains(body, "`"+example+"`") {
+			t.Errorf("%s gap issue does not ask for per-PR notes at %s:\n%s", c.ID, example, body)
+		}
+		matched := false
+		for _, p := range c.Patterns {
+			if strings.HasSuffix(p, "/") && strings.HasPrefix(example, p) {
+				matched = true
+			}
+		}
+		if !matched {
+			t.Errorf("%s example %s satisfies none of its patterns %v", c.ID, example, c.Patterns)
+		}
+	}
+}
+
+// The contributor-relay task prompt pushes into the same target repositories,
+// so it carries the session-notes rules too.
+func TestContributeTaskPromptCarriesSessionNotesRules(t *testing.T) {
+	prompt := buildTaskPromptBody("acme/saiku", "acme/saiku#2569", "a title", "", "")
+	for _, want := range []string{stagelabels.SessionNotesRule, stagelabels.SessionNotesRebaseRule} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("contributor task prompt missing %q", want)
 		}
 	}
 }
