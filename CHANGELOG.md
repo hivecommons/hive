@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-30 (v5.392.2)
+
+### Fixed
+
+- The ioscan classifier no longer falls back to an agent CLI that is not signed in on the hive host: at boot the fallback CLI's own read-only sign-in check runs (today `claude auth status`, bounded to 10s, as the hive process user with the classifier's scrubbed environment), and when it clearly reports signed out the CLI is skipped and the blocked-kick alert says so and points at Settings → Model Gateways. Backends with no sign-in check, and unclear answers, keep the previous behaviour. (#20524)
+- Status endpoints (`/api/status` and the summary) no longer log `status gzip close failed` or the matching write failures at WARN when the client hangs up mid-response (broken pipe, connection reset, cancelled request); those disconnects now log at DEBUG via the existing `isClientDisconnect` helper, so routine probe and browser disconnects stop tripping the `unclassified_error_repeated` self-report. Genuine write failures still WARN. (#20544)
+
 ## 2026-11-30 (v5.392.1)
 
 ### Fixed
