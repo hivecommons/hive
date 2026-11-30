@@ -530,6 +530,19 @@ func (c *Colony) retryPendingLocked() {
 // again gets a fresh profile), so those are detached first and only what
 // hive tombstones is tombstoned in colony too.
 func colonyForgetOne(db *cstore.Store, id string) error {
+	return colonyForget(db, id)
+}
+
+// colonyForgetter is the part of a colony store, or of a batch on one, that
+// colonyForget uses.
+type colonyForgetter interface {
+	Get(id string) (cstore.Person, error)
+	RemoveIdentity(id string, ref cstore.IdentityRef) error
+	Forget(id string) (int, error)
+}
+
+// colonyForget is colonyForgetOne on a store or inside a batch.
+func colonyForget(db colonyForgetter, id string) error {
 	cp, err := db.Get(id)
 	if errors.Is(err, cstore.ErrNotFound) {
 		return nil
