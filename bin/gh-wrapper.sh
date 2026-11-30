@@ -635,7 +635,7 @@ _pr_list_merged_only() {
 # forgotten flag cannot widen: the sole flags accepted are --repo/-R, --state/-s
 # (must resolve to open), --limit/-L (at most 100, what the helper sends) and
 # --json whose every field is one of number, headRefOid, isCrossRepository,
-# statusCheckRollup. Any other flag or positional (--label, --search, --author,
+# baseRefName, statusCheckRollup. Any other flag or positional (--label, --search, --author,
 # --base, -q, ...) refuses, since each would turn it into a general work queue.
 _pr_list_baseline_check() {
   [[ "${HIVE_BASELINE_CHECK:-}" = "1" ]] || return 1
@@ -673,7 +673,7 @@ _pr_list_baseline_check() {
   IFS=',' read -ra _fields <<<"$json"
   for f in "${_fields[@]}"; do
     case "$f" in
-      number|headRefOid|isCrossRepository|statusCheckRollup) ;;
+      number|headRefOid|isCrossRepository|baseRefName|statusCheckRollup) ;;
       *) return 1 ;;
     esac
   done

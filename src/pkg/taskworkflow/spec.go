@@ -16,6 +16,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 )
@@ -294,6 +296,9 @@ func (s Spec) ResolveParams(given map[string]string) (map[string]string, error) 
 		v, ok := given[p.Name]
 		switch {
 		case ok:
+			if err := checkParamValue(p.Name, v); err != nil {
+				return nil, err
+			}
 			out[p.Name] = v
 		case p.Required && p.Default == "":
 			return nil, fmt.Errorf("param %q is required", p.Name)
@@ -302,4 +307,29 @@ func (s Spec) ResolveParams(given map[string]string) (map[string]string, error) 
 		}
 	}
 	return out, nil
+}
+
+// MaxParamValueLen caps one param value given to a run, in bytes. Values
+// are substituted into prompts and stored on the run, and a run-trigger
+// token holder supplies them.
+const MaxParamValueLen = 4096
+
+// checkParamValue refuses an oversized value or one with control
+// characters other than newline and tab.
+func checkParamValue(name, v string) error {
+	if len(v) > MaxParamValueLen {
+		return fmt.Errorf("param %q is longer than %d bytes", name, MaxParamValueLen)
+	}
+	if !utf8.ValidString(v) {
+		return fmt.Errorf("param %q is not valid UTF-8", name)
+	}
+	for _, r := range v {
+		if r == '\n' || r == '\t' {
+			continue
+		}
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return fmt.Errorf("param %q contains a control or format character", name)
+		}
+	}
+	return nil
 }

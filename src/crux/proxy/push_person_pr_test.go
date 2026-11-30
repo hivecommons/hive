@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -17,23 +18,29 @@ const (
 	personPRSigned = "msg\n\nSigned-off-by: scanner <scanner@hive.kubestellar.io>"
 	personPRPerson = "Andy <andy@example.com>"
 	personPRJSON   = `[{"number":42,"user":{"login":"andy","type":"User"},"labels":[{"name":"kind/bug"}]}]`
-	zeroOID        = "0000000000000000000000000000000000000000"
-	oldOID         = "1111111111111111111111111111111111111111"
-	newOID         = "3333333333333333333333333333333333333333"
+	// personPRRepoJSON is GET /repos/o/r: not renamed, not a fork.
+	personPRRepoJSON = `{"full_name":"o/r","fork":false}`
+	zeroOID          = "0000000000000000000000000000000000000000"
+	oldOID           = "1111111111111111111111111111111111111111"
+	newOID           = "3333333333333333333333333333333333333333"
 )
 
 // personPRProxy is a test proxy whose GitHub lookup answers prJSON (or err)
-// and counts calls; lastURL keeps the URL of the most recent call.
+// for a PR list and personPRRepoJSON (or err) for the repository lookup. It
+// counts PR list calls; lastURL keeps the URL of the most recent one.
 func personPRProxy(prJSON string, err error) (*GitHubProxy, *int32, *atomic.Value) {
 	p := newTestProxy()
 	var calls int32
 	var lastURL atomic.Value
 	p.referenceLookup = func(url, token string) ([]byte, error) {
-		atomic.AddInt32(&calls, 1)
-		lastURL.Store(url)
 		if err != nil {
 			return nil, err
 		}
+		if !strings.Contains(url, "/pulls?") {
+			return []byte(personPRRepoJSON), nil
+		}
+		atomic.AddInt32(&calls, 1)
+		lastURL.Store(url)
 		return []byte(prJSON), nil
 	}
 	return p, &calls, &lastURL
@@ -90,6 +97,11 @@ func TestPersonPRPushRefusal(t *testing.T) {
 		{name: "person-authored PR", prs: personPRJSON, refused: true},
 		{name: "hive App bot PR", prs: `[{"number":42,"user":{"login":"hive-app[bot]","type":"Bot"}}]`},
 		{
+			name:  "hive login Bot PR",
+			prs:   `[{"number":42,"user":{"login":"hive-other[bot]","type":"Bot"}}]`,
+			guard: &ReviewThreadGuard{HiveLogins: func() []string { return []string{"hive-other[bot]"} }},
+		},
+		{
 			name:  "hive login PR",
 			prs:   `[{"number":42,"user":{"login":"hive-machine","type":"User"}}]`,
 			guard: &ReviewThreadGuard{HiveLogins: func() []string { return []string{"Hive-Machine"} }},
@@ -107,6 +119,7 @@ func TestPersonPRPushRefusal(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			p, calls, lastURL := personPRProxy(tc.prs, nil)
+			p.SetAppBotIdentityFunc(func() (int64, string) { return 1, "hive-app[bot]" })
 			if tc.guard != nil {
 				p.SetReviewThreadGuard(*tc.guard)
 			}
@@ -188,6 +201,9 @@ func TestPersonPRPushRefusalMultiRefAndTags(t *testing.T) {
 	p := newTestProxy()
 	var urls []string
 	p.referenceLookup = func(url, token string) ([]byte, error) {
+		if !strings.Contains(url, "/pulls?") {
+			return []byte(personPRRepoJSON), nil
+		}
 		urls = append(urls, url)
 		if strings.Contains(url, "head=o%3Aperson") {
 			return []byte(personPRJSON), nil
@@ -453,5 +469,188 @@ func TestReviewLookupTokenBasicAuth(t *testing.T) {
 	req.SetBasicAuth("x-access-token", "tok123")
 	if got := p.reviewLookupToken(req, "scanner", "o/r"); got != "tok123" {
 		t.Fatalf("token = %q, want the Basic password", got)
+	}
+}
+
+// Bot ownership (#20638): only the hive's own App bot (or a configured hive
+// login) counts as the hive. A PR another App opened, such as a coding agent
+// a person assigned, is that person's and is refused.
+func TestPersonPRPushRefusalThirdPartyBot(t *testing.T) {
+	t.Setenv("HIVE_GIT_BOT_EMAIL_DOMAIN", "")
+	other := `[{"number":42,"user":{"login":"Copilot","type":"Bot"}}]`
+	p, _, _ := personPRProxy(other, nil)
+	p.SetAppBotIdentityFunc(func() (int64, string) { return 1, "hive-app[bot]" })
+	if reason := runPersonPRCheck(t, p, laneCommitPush(t)); !strings.Contains(reason, "#42") || !strings.Contains(reason, "Copilot") {
+		t.Fatalf("a third-party Bot PR must be refused, got %q", reason)
+	}
+
+	own, _, _ := personPRProxy(`[{"number":42,"user":{"login":"hive-app[bot]","type":"Bot"}}]`, nil)
+	own.SetAppBotIdentityFunc(func() (int64, string) { return 1, "hive-app[bot]" })
+	if reason := runPersonPRCheck(t, own, laneCommitPush(t)); reason != "" {
+		t.Fatalf("the hive App bot's PR must pass, got %q", reason)
+	}
+
+	// A Bot PR the relay opened (audit trail) is still the hive's.
+	relayed, _, _ := personPRProxy(other, nil)
+	relayed.SetReviewThreadGuard(ReviewThreadGuard{OwnPR: func(repo string, number int) (string, bool) {
+		return "scanner", repo == "o/r" && number == 42
+	}})
+	if reason := runPersonPRCheck(t, relayed, laneCommitPush(t)); reason != "" {
+		t.Fatalf("a relay-opened PR must pass, got %q", reason)
+	}
+}
+
+// githubRepoFake answers the person's-PR lookups from fixed tables: repos
+// maps a slug to its GET /repos answer, prs maps "repo|head" to a PR list
+// (default []). Every URL is recorded.
+type githubRepoFake struct {
+	repos map[string]string
+	prs   map[string]string
+	urls  []string
+}
+
+func (f *githubRepoFake) lookup(u, token string) ([]byte, error) {
+	f.urls = append(f.urls, u)
+	rest, ok := strings.CutPrefix(u, "https://api.github.com/repos/")
+	if !ok {
+		return nil, fmt.Errorf("unexpected URL %s", u)
+	}
+	if repo, query, isPulls := strings.Cut(rest, "/pulls?"); isPulls {
+		q, err := url.ParseQuery(query)
+		if err != nil {
+			return nil, err
+		}
+		if prs, ok := f.prs[repo+"|"+q.Get("head")]; ok {
+			return []byte(prs), nil
+		}
+		return []byte(`[]`), nil
+	}
+	if r, ok := f.repos[rest]; ok {
+		return []byte(r), nil
+	}
+	return nil, errors.New("GitHub answered 404")
+}
+
+func (f *githubRepoFake) pullsCalls() int {
+	n := 0
+	for _, u := range f.urls {
+		if strings.Contains(u, "/pulls?") {
+			n++
+		}
+	}
+	return n
+}
+
+// Renamed or transferred repositories and fork PRs (#20629): the lookup
+// canonicalizes the slug with GET /repos and, for a fork, asks the parent
+// and source for PRs from {fork-owner}:{branch}.
+func TestPersonPRPushRefusalCanonicalRepoAndForks(t *testing.T) {
+	t.Setenv("HIVE_GIT_BOT_EMAIL_DOMAIN", "")
+	cases := []struct {
+		name      string
+		fake      *githubRepoFake
+		refused   string // substring of the reason; "" = allowed
+		pullsWant int
+	}{
+		{
+			name: "old slug answers a new full_name",
+			fake: &githubRepoFake{
+				repos: map[string]string{"o/r": `{"full_name":"neworg/renamed","fork":false}`},
+				prs:   map[string]string{"neworg/renamed|neworg:x": personPRJSON},
+			},
+			refused:   "#42",
+			pullsWant: 1,
+		},
+		{
+			name: "fork PR into the parent",
+			fake: &githubRepoFake{
+				repos: map[string]string{"o/r": `{"full_name":"o/r","fork":true,"parent":{"full_name":"up/r"},"source":{"full_name":"up/r"}}`},
+				prs:   map[string]string{"up/r|o:x": personPRJSON},
+			},
+			refused:   "#42",
+			pullsWant: 2,
+		},
+		{
+			name: "fork PR into the source of a fork of a fork",
+			fake: &githubRepoFake{
+				repos: map[string]string{"o/r": `{"full_name":"o/r","fork":true,"parent":{"full_name":"mid/r"},"source":{"full_name":"up/r"}}`},
+				prs:   map[string]string{"up/r|o:x": personPRJSON},
+			},
+			refused:   "#42",
+			pullsWant: 3,
+		},
+		{
+			name: "renamed fork asks the parent under the canonical owner",
+			fake: &githubRepoFake{
+				repos: map[string]string{"o/r": `{"full_name":"neworg/r","fork":true,"parent":{"full_name":"up/r"},"source":{"full_name":"up/r"}}`},
+				prs:   map[string]string{"up/r|neworg:x": personPRJSON},
+			},
+			refused:   "#42",
+			pullsWant: 2,
+		},
+		{
+			name:      "repository lookup fails",
+			fake:      &githubRepoFake{},
+			refused:   "could not confirm",
+			pullsWant: 0,
+		},
+		{
+			name:      "repository answer without full_name",
+			fake:      &githubRepoFake{repos: map[string]string{"o/r": `{"fork":false}`}},
+			refused:   "could not confirm",
+			pullsWant: 0,
+		},
+		{
+			name:      "fork without a readable parent",
+			fake:      &githubRepoFake{repos: map[string]string{"o/r": `{"full_name":"o/r","fork":true}`}},
+			refused:   "could not confirm",
+			pullsWant: 0,
+		},
+		{
+			name: "parent PR lookup fails",
+			fake: &githubRepoFake{
+				repos: map[string]string{"o/r": `{"full_name":"o/r","fork":true,"parent":{"full_name":"up/r"}}`},
+				prs:   map[string]string{"up/r|o:x": `{`},
+			},
+			refused:   "could not confirm",
+			pullsWant: 2,
+		},
+		{
+			name:      "not renamed, not a fork: one PR lookup",
+			fake:      &githubRepoFake{repos: map[string]string{"o/r": personPRRepoJSON}},
+			pullsWant: 1,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newTestProxy()
+			p.referenceLookup = tc.fake.lookup
+			reason := runPersonPRCheck(t, p, laneCommitPush(t))
+			if tc.refused == "" && reason != "" {
+				t.Fatalf("refused: %q", reason)
+			}
+			if !strings.Contains(reason, tc.refused) {
+				t.Fatalf("reason = %q, want it to contain %q", reason, tc.refused)
+			}
+			if got := tc.fake.pullsCalls(); got != tc.pullsWant {
+				t.Fatalf("PR lookups = %d (%v), want %d", got, tc.fake.urls, tc.pullsWant)
+			}
+			if len(tc.fake.urls) == 0 || tc.fake.urls[0] != "https://api.github.com/repos/o/r" {
+				t.Fatalf("first lookup = %v, want the repository canonicalization", tc.fake.urls)
+			}
+		})
+	}
+}
+
+// The core lookup needs no *http.Request, so the control-plane push relay can
+// reuse it with its own GET.
+func TestBranchHeadPRsPlainLookup(t *testing.T) {
+	fake := &githubRepoFake{
+		repos: map[string]string{"o/r": `{"full_name":"o/r","fork":true,"parent":{"full_name":"up/r"}}`},
+		prs:   map[string]string{"up/r|o:x": personPRJSON},
+	}
+	prs, err := branchHeadPRs(func(u string) ([]byte, error) { return fake.lookup(u, "") }, "https://api.github.com", "o/r", "x")
+	if err != nil || len(prs) != 1 || prs[0].repo != "up/r" || prs[0].pr.Number != 42 {
+		t.Fatalf("branchHeadPRs = %+v, %v; want #42 in up/r", prs, err)
 	}
 }

@@ -22,10 +22,10 @@ case "$1:$2" in
   api:repos/acme/widgets)
     printf '{"default_branch":"trunk"}\n'
     ;;
-  api:repos/acme/widgets/commits/trunk/check-runs?per_page=100)
+  api:repos/acme/widgets/commits/*/check-runs?per_page=100)
     cat "$MOCK_BASE_RUNS"
     ;;
-  api:repos/acme/widgets/compare/trunk...*)
+  api:repos/acme/widgets/compare/*)
     # MOCK_COMPARE maps head oid → behind_by; an unmapped oid fails the call.
     oid="${2##*...}"
     # Not ${MOCK_COMPARE:-{}}: bash ends that expansion at the first "}", so a
@@ -269,6 +269,29 @@ check_status 1 "an up-to-date PR under a missing base is PR-local"
 check_output '"action":"FIX_DIFF"' "an up-to-date PR fixes its own diff"
 MOCK_COMPARE='{"s81":0,"s82":0,"s83":0,"s84":5}' run_helper acme/widgets signoff --json
 check_status 0 "missing base with THRESHOLD up-to-date red siblings is shared"
+
+# #20654: a PR targeting another release line is measured against its own
+# base, and siblings on a different base are not evidence.
+write_base '{"check_runs":[{"name":"lint","status":"completed","conclusion":"success","completed_at":"2026-08-30T01:00:00Z"}]}'
+write_prs '[
+  {"number":91,"headRefOid":"r91","baseRefName":"trunk","statusCheckRollup":[{"name":"lint","conclusion":"FAILURE"}]},
+  {"number":92,"headRefOid":"r92","baseRefName":"v6","statusCheckRollup":[{"name":"lint","conclusion":"FAILURE"}]}
+]'
+printf '{"number":90,"headRefOid":"fff","isCrossRepository":false,"baseRefName":"v6"}\n' >"$MOCK_PR_VIEW"
+: >"$MOCK_GH_LOG"
+MOCK_COMPARE='{"fff":0}' run_helper acme/widgets lint 90 --json --threshold 1
+check_output '"base_branch":"v6"' "JSON reports the PR base, not the default branch"
+check_output '"sibling_prs":[92]' "a sibling on another base is not counted"
+check_output '"pr_behind_by":0' "behind_by is computed against the PR base"
+check_file_contains "$MOCK_GH_LOG" 'compare/v6...fff' "the PR head is compared with its own base"
+check_file_contains "$MOCK_GH_LOG" 'commits/v6/check-runs' "the baseline run is read from the PR base"
+if grep -Fq 'trunk' "$MOCK_GH_LOG"; then
+  echo "  FAIL: nothing is looked up on the default branch for a PR on another base"
+  FAIL=$((FAIL + 1))
+else
+  echo "  PASS: nothing is looked up on the default branch for a PR on another base"
+  PASS=$((PASS + 1))
+fi
 
 MOCK_GH_FAIL=1 run_helper acme/widgets build
 check_status 2 "GitHub lookup failures are unknown, never isolated"

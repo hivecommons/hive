@@ -2260,7 +2260,10 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 			}
 		}
 
-		if s.isPublicPath(r.URL.Path) {
+		// A hook path is public only as written: an escaped form (%2F) is
+		// decoded here but routed by the mux to some other handler.
+		escapedHook := r.URL.RawPath != "" && isTaskWorkflowHookPath(r.URL.Path)
+		if s.isPublicPath(r.URL.Path) && !escapedHook {
 			// Public endpoints remain reachable anonymously, but identity headers are
 			// visible to handlers only when backed by the hub's proxy proof.
 			trustProxyIdentity(true)
@@ -2644,7 +2647,7 @@ func (s *Server) isPublicPath(path string) bool {
 		return true
 	case path == "/auth/return":
 		return true
-	case strings.HasPrefix(path, taskWorkflowHooksPrefix) && s.taskWorkflowHooksOn():
+	case isTaskWorkflowHookPath(path) && s.taskWorkflowHooksOn():
 		// Task workflow run-trigger hooks (#20642). Public only while task
 		// workflows and run-trigger tokens are on; the handler does the real
 		// authentication (a scoped, revocable token) and audits every use.

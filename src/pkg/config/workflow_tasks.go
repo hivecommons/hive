@@ -23,6 +23,7 @@ import (
 //	    retention_runs: 50           # finished runs kept per workflow
 //	    retention_days: 30           # finished runs older than this are pruned
 //	    trigger_tokens_enabled: true # run-trigger tokens are accepted
+//	    max_active_runs: 8           # hive-wide cap on active runs
 type WorkflowTasksConfig struct {
 	Enabled              *bool  `yaml:"enabled,omitempty" json:"enabled,omitempty"`
 	MaxConcurrentSteps   int    `yaml:"max_concurrent_steps,omitempty" json:"max_concurrent_steps,omitempty"`
@@ -32,6 +33,7 @@ type WorkflowTasksConfig struct {
 	RetentionRuns        int    `yaml:"retention_runs,omitempty" json:"retention_runs,omitempty"`
 	RetentionDays        int    `yaml:"retention_days,omitempty" json:"retention_days,omitempty"`
 	TriggerTokensEnabled *bool  `yaml:"trigger_tokens_enabled,omitempty" json:"trigger_tokens_enabled,omitempty"`
+	MaxActiveRuns        int    `yaml:"max_active_runs,omitempty" json:"max_active_runs,omitempty"`
 }
 
 // Environment overrides for workflow.tasks.
@@ -44,6 +46,7 @@ const (
 	EnvWorkflowTasksRetentionRuns        = "HIVE_WORKFLOW_TASKS_RETENTION_RUNS"
 	EnvWorkflowTasksRetentionDays        = "HIVE_WORKFLOW_TASKS_RETENTION_DAYS"
 	EnvWorkflowTasksTriggerTokensEnabled = "HIVE_WORKFLOW_TASKS_TRIGGER_TOKENS_ENABLED" // #nosec G101 -- the name of an on/off switch, not a credential
+	EnvWorkflowTasksMaxActiveRuns        = "HIVE_WORKFLOW_TASKS_MAX_ACTIVE_RUNS"
 )
 
 // Defaults and bounds for workflow.tasks.
@@ -57,6 +60,8 @@ const (
 	MaxWorkflowTasksRetentionRuns          = 1000
 	DefaultWorkflowTasksRetentionDays      = 30
 	MaxWorkflowTasksRetentionDays          = 365
+	DefaultWorkflowTasksMaxActiveRuns      = 8
+	MaxWorkflowTasksMaxActiveRuns          = 256
 )
 
 // IsEnabled reports whether task workflows are on (default false).
@@ -108,6 +113,12 @@ func (c WorkflowTasksConfig) EffectiveRetentionRuns() int {
 // EffectiveRetentionDays is the age after which finished runs are pruned.
 func (c WorkflowTasksConfig) EffectiveRetentionDays() int {
 	return boundedInt(envIntOr(EnvWorkflowTasksRetentionDays, c.RetentionDays), DefaultWorkflowTasksRetentionDays, MaxWorkflowTasksRetentionDays)
+}
+
+// EffectiveMaxActiveRuns is the hive-wide cap on active runs. A workflow
+// never has more than one active run whatever this is.
+func (c WorkflowTasksConfig) EffectiveMaxActiveRuns() int {
+	return boundedInt(envIntOr(EnvWorkflowTasksMaxActiveRuns, c.MaxActiveRuns), DefaultWorkflowTasksMaxActiveRuns, MaxWorkflowTasksMaxActiveRuns)
 }
 
 // envIntOr returns the env var as an int when it parses, else fallback.

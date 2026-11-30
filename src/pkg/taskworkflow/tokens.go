@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/hivecommons/hive/pkg/keystore"
 )
@@ -78,6 +79,20 @@ type TokenStore struct {
 	path string
 	now  func() time.Time
 	mu   sync.Mutex
+	// known holds the hash of every stored token, refreshed on each load
+	// and save, so an unknown token is refused from memory without
+	// reading (decrypting) the sealed file. This process is the file's
+	// only writer, so the index cannot go stale. Nil until the first load.
+	known map[string]bool
+}
+
+// remember refreshes the in-memory hash index from f.
+func (t *TokenStore) remember(f *tokenFile) {
+	known := make(map[string]bool, len(f.Tokens))
+	for _, tok := range f.Tokens {
+		known[tok.Hash] = true
+	}
+	t.known = known
 }
 
 // NewTokenStore returns the token store in dir (the task workflow store
@@ -97,7 +112,9 @@ func hashToken(secret string) string {
 func (t *TokenStore) load() (*tokenFile, error) {
 	b, err := keystore.ReadFile(context.Background(), t.path)
 	if errors.Is(err, os.ErrNotExist) {
-		return &tokenFile{SchemaVersion: tokenStoreSchemaLevel}, nil
+		f := &tokenFile{SchemaVersion: tokenStoreSchemaLevel}
+		t.remember(f)
+		return f, nil
 	}
 	if err != nil {
 		return nil, err
@@ -106,6 +123,7 @@ func (t *TokenStore) load() (*tokenFile, error) {
 	if err := json.Unmarshal(b, &f); err != nil {
 		return nil, fmt.Errorf("run-trigger tokens: %w", err)
 	}
+	t.remember(&f)
 	return &f, nil
 }
 
@@ -118,14 +136,18 @@ func (t *TokenStore) save(f *tokenFile) error {
 	if err := os.MkdirAll(filepath.Dir(t.path), tokensDirMode); err != nil {
 		return err
 	}
-	return keystore.WriteFile(context.Background(), t.path, b)
+	if err := keystore.WriteFile(context.Background(), t.path, b); err != nil {
+		return err
+	}
+	t.remember(f)
+	return nil
 }
 
 // Create mints a token for workflow. The secret is returned once and never
 // stored. ttl <= 0 means no expiry.
 func (t *TokenStore) Create(workflow, name, by string, ttl time.Duration) (string, Token, error) {
 	name = strings.TrimSpace(name)
-	if name == "" || len(name) > MaxTokenNameLen || strings.ContainsFunc(name, func(r rune) bool { return r < ' ' }) {
+	if name == "" || len(name) > MaxTokenNameLen || strings.ContainsFunc(name, func(r rune) bool { return !unicode.IsPrint(r) }) {
 		return "", Token{}, ErrTokenName
 	}
 	if ttl > MaxTokenTTL {
@@ -240,6 +262,11 @@ func (t *TokenStore) Verify(workflow, secret string) (Token, error) {
 	h := hashToken(secret)
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.known != nil && !t.known[h] {
+		// Refused from memory: a flood of made-up tokens never reaches
+		// the keystore.
+		return Token{}, ErrTokenUnknown
+	}
 	f, err := t.load()
 	if err != nil {
 		return Token{}, err

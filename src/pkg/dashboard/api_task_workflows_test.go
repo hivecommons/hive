@@ -128,6 +128,36 @@ func TestTaskWorkflowSaveRunCancel(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("start without required param = %d", rec.Code)
 	}
+	rec, _ = taskReq(t, s, http.MethodPost, "/api/task-workflows/regression/runs", map[string]any{"params": map[string]string{"build": "1.0"}}, false, map[string]string{"X-Hive-Role": "read-write"})
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("read-write start = %d, want 403", rec.Code)
+	}
+	// A merger may cancel and re-run runs, and start one on the defaults,
+	// but may not supply params (they land in prompts), save or approve.
+	merger := map[string]string{"X-Hive-Role": "merger"}
+	if rec, _ = taskReq(t, s, http.MethodPost, "/api/task-workflows/regression/runs", map[string]any{"params": map[string]string{"build": "1.0"}}, false, merger); rec.Code != http.StatusForbidden {
+		t.Fatalf("merger start with params = %d, want 403", rec.Code)
+	}
+	if rec, _ = taskReq(t, s, http.MethodPost, "/api/task-workflows/regression/runs", map[string]any{}, false, merger); rec.Code != http.StatusBadRequest {
+		t.Fatalf("merger start on defaults, required param missing = %d, want 400 (the role check passed)", rec.Code)
+	}
+	if rec, _ = taskReq(t, s, http.MethodPut, "/api/task-workflows/regression", map[string]any{"yaml": apiTaskYAML, "enabled": true}, false, merger); rec.Code != http.StatusForbidden {
+		t.Fatalf("merger save = %d, want 403", rec.Code)
+	}
+	rec, out = taskReq(t, s, http.MethodPost, "/api/task-workflows/regression/runs", map[string]any{"params": map[string]string{"build": "0.9"}}, true, nil)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("owner start = %d %v", rec.Code, out)
+	}
+	first := out["run_id"].(string)
+	if rec, _ = taskReq(t, s, http.MethodPost, "/api/task-workflows/regression/runs", map[string]any{"params": map[string]string{"build": "0.9"}}, true, nil); rec.Code != http.StatusConflict {
+		t.Fatalf("second active run = %d, want 409", rec.Code)
+	}
+	if rec, _ = taskReq(t, s, http.MethodPost, "/api/task-workflows/regression/runs/"+first+"/steps/deploy/approve", nil, false, merger); rec.Code != http.StatusForbidden {
+		t.Fatalf("merger approve = %d, want 403", rec.Code)
+	}
+	if rec, _ = taskReq(t, s, http.MethodPost, "/api/task-workflows/regression/runs/"+first+"/cancel", nil, false, merger); rec.Code != http.StatusOK {
+		t.Fatalf("merger cancel = %d", rec.Code)
+	}
 	rec, out = taskReq(t, s, http.MethodPost, "/api/task-workflows/regression/runs", map[string]any{"params": map[string]string{"build": "1.0"}}, true, nil)
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("start = %d %v", rec.Code, out)
@@ -138,7 +168,7 @@ func TestTaskWorkflowSaveRunCancel(t *testing.T) {
 		t.Fatalf("run = %d %v", rec.Code, out)
 	}
 	rec, out = taskReq(t, s, http.MethodGet, "/api/task-workflows/regression/runs", nil, false, nil)
-	if rec.Code != http.StatusOK || len(out["runs"].([]any)) != 1 {
+	if rec.Code != http.StatusOK || len(out["runs"].([]any)) != 2 {
 		t.Fatalf("runs = %d %v", rec.Code, out)
 	}
 	rec, _ = taskReq(t, s, http.MethodDelete, "/api/task-workflows/regression", nil, true, nil)
@@ -230,6 +260,64 @@ func TestTaskWorkflowTokensAndHooks(t *testing.T) {
 	if !limited {
 		t.Fatal("repeated refusals were not rate limited")
 	}
+
+	// Refusals from the same address (every caller behind a shared ingress)
+	// never lock out a valid token: it reaches the engine, which refuses a
+	// second active run of the workflow with 409.
+	rec, out = taskReq(t, s, http.MethodPost, "/api/task-workflows/regression/tokens", map[string]any{"name": "ci2"}, true, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("token create = %d %v", rec.Code, out)
+	}
+	auth2 := map[string]string{"Authorization": "Bearer " + out["token"].(string)}
+	rec, _ = taskReq(t, s, http.MethodGet, "/api/task-workflows/hooks/regression/runs/"+runID, nil, false, auth2)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("valid token after a refusal flood = %d, want 200", rec.Code)
+	}
+	rec, _ = taskReq(t, s, http.MethodPost, "/api/task-workflows/hooks/regression/runs", map[string]any{"params": map[string]string{"build": "4"}}, false, auth2)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("second active run through a token = %d, want 409", rec.Code)
+	}
+
+	// Deleting the workflow revokes its tokens, so a workflow saved again
+	// under the same name does not inherit them.
+	if rec, _ = taskReq(t, s, http.MethodPost, "/api/task-workflows/regression/runs/"+runID+"/cancel", nil, true, nil); rec.Code != http.StatusOK {
+		t.Fatalf("cancel = %d", rec.Code)
+	}
+	if rec, _ = taskReq(t, s, http.MethodDelete, "/api/task-workflows/regression", nil, true, nil); rec.Code != http.StatusOK {
+		t.Fatalf("delete = %d", rec.Code)
+	}
+	if rec, _ = taskReq(t, s, http.MethodPut, "/api/task-workflows/regression", map[string]any{"yaml": apiTaskYAML, "enabled": true}, true, nil); rec.Code != http.StatusOK {
+		t.Fatalf("re-save = %d", rec.Code)
+	}
+	s.taskWF.limiters = nil // a fresh refusal budget, so the answer is the token's
+	rec, _ = taskReq(t, s, http.MethodPost, "/api/task-workflows/hooks/regression/runs", map[string]any{"params": map[string]string{"build": "5"}}, false, auth2)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("token of a deleted workflow = %d, want 401", rec.Code)
+	}
+}
+
+// Only the two hook routes are public; nothing else under the prefix is,
+// and the reserved name "hooks" cannot be stored or read.
+func TestTaskWorkflowHookPathsAreExact(t *testing.T) {
+	s := newTaskWorkflowTestServer(t, true)
+	for _, p := range []string{"/api/task-workflows/hooks/regression/runs", "/api/task-workflows/hooks/regression/runs/r-20261130-020000-0a1b2c3d"} {
+		if !s.isPublicPath(p) {
+			t.Errorf("%s must be public", p)
+		}
+	}
+	for _, p := range []string{"/api/task-workflows/hooks/runs", "/api/task-workflows/hooks/runs/r-1", "/api/task-workflows/hooks/tokens",
+		"/api/task-workflows/hooks/regression/tokens", "/api/task-workflows/hooks/regression/runs/r-1/cancel", "/api/task-workflows/hooks"} {
+		if s.isPublicPath(p) {
+			t.Errorf("%s must not be public", p)
+		}
+	}
+	hooksYAML := strings.Replace(apiTaskYAML, "name: regression", "name: hooks", 1)
+	if rec, _ := taskReq(t, s, http.MethodPut, "/api/task-workflows/hooks", map[string]any{"yaml": hooksYAML, "enabled": false}, true, nil); rec.Code == http.StatusOK {
+		t.Fatal("a workflow named hooks was saved")
+	}
+	if rec, _ := taskReq(t, s, http.MethodGet, "/api/task-workflows/hooks/runs", nil, false, nil); rec.Code == http.StatusOK {
+		t.Fatal("runs of a reserved name were listed")
+	}
 }
 
 func TestTaskWorkflowHooksOffWhenTokensOff(t *testing.T) {
@@ -244,5 +332,21 @@ func TestTaskWorkflowHooksOffWhenTokensOff(t *testing.T) {
 	rec, _ = taskReq(t, s, http.MethodPost, "/api/task-workflows/regression/tokens", map[string]any{"name": "x"}, true, nil)
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("token create with tokens off = %d", rec.Code)
+	}
+}
+
+// Engine refusals map to the status a caller can act on.
+func TestTaskWorkflowStoreErrorStatus(t *testing.T) {
+	for err, want := range map[error]int{
+		taskworkflow.ErrRunActive:   http.StatusConflict,
+		taskworkflow.ErrTooManyRuns: http.StatusTooManyRequests,
+		taskworkflow.ErrNotFound:    http.StatusNotFound,
+		taskworkflow.ErrNotEnabled:  http.StatusConflict,
+	} {
+		rec := httptest.NewRecorder()
+		taskWorkflowStoreError(rec, err)
+		if rec.Code != want {
+			t.Errorf("%v -> %d, want %d", err, rec.Code, want)
+		}
 	}
 }

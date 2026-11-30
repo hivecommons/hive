@@ -122,6 +122,7 @@ func taskWorkflowSettings(c config.WorkflowTasksConfig) taskworkflow.Settings {
 		ReportGrace:        c.EffectiveReportGrace(),
 		RetentionRuns:      c.EffectiveRetentionRuns(),
 		RetentionDays:      c.EffectiveRetentionDays(),
+		MaxActiveRuns:      c.EffectiveMaxActiveRuns(),
 	}
 }
 
@@ -183,9 +184,17 @@ func (b *boot) startTaskWorkflows() *taskworkflow.Engine {
 		return nil
 	}
 	sched := taskworkflow.NewScheduler(eng)
+	schedWasOn := schedulesOn.Load()
 	tick := func(now time.Time) {
 		snap()
-		if schedulesOn.Load() {
+		on := schedulesOn.Load()
+		if on && !schedWasOn {
+			// Back on after a pause: look forward only, no replay of
+			// fires that fell while schedules were off.
+			sched.Reset()
+		}
+		schedWasOn = on
+		if on {
 			sched.Tick(now)
 		}
 	}

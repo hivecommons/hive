@@ -786,6 +786,15 @@ var benignSubstrings = []string{
 	// every agent warn once in the same boot — an operator configuration
 	// condition, not a repeated runtime defect (hivecommons/hive#14020).
 	"copilot cli substituted the configured model",
+	// NormalizeModelIDConventions (src/pkg/config/agent_overlay.go) rewrites
+	// a Claude model id stored in the other CLI's spelling to the agent's
+	// backend form (claude-sonnet-4-6 to claude-sonnet-4.6 on copilot) and
+	// warns once per (agent, from, to) per process (#19330). A hive with
+	// many agents in that state warns once per agent in the same boot, and
+	// the rewrite is the intended repair, surfaced on the dashboard via
+	// ModelIDNormalizations, not a repeated runtime defect
+	// (hivecommons/hive#20716).
+	"rewrote a claude model id to the naming convention of the agent's backend",
 	// The inference translator (src/crux/proxy/github_proxy_inference.go)
 	// refuses every request from an agent with neither an agent model nor a
 	// gateway default_model, and names the remedy on the agent's dashboard
