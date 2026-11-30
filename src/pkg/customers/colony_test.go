@@ -810,7 +810,7 @@ func TestColonyBootHoldsOrphanBurst(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c, err := AttachColony(s, StoreShadow, nil); err == nil {
+	if c, err := AttachColony(s, StoreColony, nil); err == nil {
 		_ = c.Close()
 		t.Fatal("a people.json missing most people attached without complaint")
 	}
