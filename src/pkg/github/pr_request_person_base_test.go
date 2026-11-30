@@ -58,6 +58,7 @@ func TestPRRequestWatcher_PersonPRBase(t *testing.T) {
 	cases := []struct {
 		name       string
 		base       string
+		lookupBase string // branch the mock serves; defaults to base
 		headPRs    string
 		status     int
 		wantCreate int
@@ -72,13 +73,19 @@ func TestPRRequestWatcher_PersonPRBase(t *testing.T) {
 		{name: "branch with no PR opens", base: "release-1.2", headPRs: `[]`, wantCreate: 1, wantLookup: true},
 		{name: "empty base opens without a lookup", base: "", headPRs: personPR, wantCreate: 1},
 		{name: "default branch opens without a lookup", base: "main", headPRs: personPR, wantCreate: 1},
+		{name: "fully qualified person's PR head is refused", base: "refs/heads/alice/feature", lookupBase: "alice/feature", headPRs: personPR, wantLookup: true, wantGate: true},
+		{name: "fully qualified default branch opens without a lookup", base: "refs/heads/main", lookupBase: "main", headPRs: personPR, wantCreate: 1},
 		{name: "lookup failure is retried, not created", base: "alice/feature", status: http.StatusInternalServerError, wantLookup: true, wantQueued: true},
 		{name: "full page is refused", base: "alice/feature", headPRs: fullPRPage(), wantLookup: true, wantGate: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			created, lookups := 0, 0
-			srv := personBaseMock(t, tc.base, tc.headPRs, tc.status, &created, &lookups)
+			lookupBase := tc.base
+			if tc.lookupBase != "" {
+				lookupBase = tc.lookupBase
+			}
+			srv := personBaseMock(t, lookupBase, tc.headPRs, tc.status, &created, &lookups)
 			defer srv.Close()
 			c := testClient(t, srv.URL)
 			c.appBotLogin = "hive-app[bot]"

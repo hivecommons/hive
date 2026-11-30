@@ -99,7 +99,10 @@ func (c *Client) personPRBaseOwnedByHive(repo string, number int, login string) 
 // person's PR. It returns a non-empty reason to refuse the request, or an
 // error when the lookup failed and the request should be retried.
 func (c *Client) personPRBaseRefusal(ctx context.Context, req PRRequest) (string, error) {
-	base := strings.TrimSpace(req.Base)
+	// A fully qualified ref names the same branch; strip it so the default
+	// branch comparison and the head lookup see the short name (otherwise a
+	// "refs/heads/<person's branch>" base would match no PR and pass).
+	base := strings.TrimPrefix(strings.TrimSpace(req.Base), "refs/heads/")
 	if base == "" {
 		return "", nil
 	}
