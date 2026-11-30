@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-30 (v5.391.1)
+
+### Fixed
+
+- Hive-filed canary, ioscan classifier, sandbox broker, and prior-art advisory beads now carry hive provenance, so they are distinguished from agent work.
+
 ## 2026-11-30 (v5.391.0)
 
 ### Added
