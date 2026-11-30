@@ -1160,7 +1160,7 @@ func (b *boot) wireBootClosures() {
 			ChatGrounder:         newChatGroundingRunner(func() *config.Config { return b.cfg }),
 			Governor:             b.gov,
 			GHClient:             b.ghClient,
-			ContributeIssueGate:  contributeIssueGate(b.cfg, b.ghClient),
+			ContributeIssueGate:  contributeIssueGate(b.cfg, func() *github.Client { return b.ghClient }),
 			RepoHoldForge: func(repo string) dashboard.RepoHoldForge {
 				f, _ := forgeForRepo(b.cfg, repo, b.ghClient, b.logger).(dashboard.RepoHoldForge)
 				return f
@@ -3759,7 +3759,7 @@ func (b *boot) bootDashboardAPIWith(deps bootDashboardAPIDeps) {
 	b.dashSrv.InstallClaimHooks(gfiClaimHooks(b.ctx, b.cfg, b.gfiState(), ghClientFn, b.dashSrv, b.logger,
 		githubClaimHooks(b.ctx, b.cfg, ghClientFn, b.logger)))
 	b.dashSrv.SetGoodFirstIssueStats(func() any { return b.gfiState().sweeper.Stats() })
-	installClaimAdmissionCheck(b.ctx, b.issueClaims, func() *github.Client { return b.ghClient }, b.cfg, contributeIssueGate(b.cfg, b.ghClient), contributeForgeClaimGate(b.cfg), b.dashSrv.IntegrationClaimBlockReason)
+	installClaimAdmissionCheck(b.ctx, b.issueClaims, ghClientFn, b.cfg, contributeIssueGate(b.cfg, ghClientFn), contributeForgeClaimGate(b.cfg), b.dashSrv.IntegrationClaimBlockReason)
 	releaseClaimsOnAgentRelaunch(b.agentMgr, b.dashSrv.IssueClaims, b.logger)
 	installContributorClaimGuard(b.cfg, b.dashSrv, b.logger)
 	// Forge App tab inventory: the resolved active key path and the per-app-id

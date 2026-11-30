@@ -78,9 +78,7 @@ func contributeForgeClaimGate(cfg *config.Config) func(context.Context, string, 
 			}
 		}
 		for _, assignee := range issue.Assignees {
-			if !strings.EqualFold(assignee, holder) {
-				return claims.HumanClaimReason("assignee", assignee), nil
-			}
+			return claims.HumanClaimReason("assignee", assignee), nil
 		}
 		comments, err := reader.IssueComments(ctx, repo, number)
 		if err != nil {
@@ -100,9 +98,6 @@ func contributeForgeClaimGate(cfg *config.Config) func(context.Context, string, 
 			author := strings.TrimSpace(comment.Author)
 			if author == "" {
 				return "", fmt.Errorf("claim comment has no author on %s#%d", repo, number)
-			}
-			if strings.EqualFold(author, holder) {
-				continue
 			}
 			key := strings.ToLower(author)
 			if forgeUnclaimComment.MatchString(comment.Body) {

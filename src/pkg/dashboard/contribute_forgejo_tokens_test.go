@@ -21,6 +21,8 @@ func TestForgejoTaskTokenRepositoryIsolation(t *testing.T) {
 	s, in := keyListServer(t, false)
 	s.deps.Config.Project.Forge = config.ForgeForgejo
 	s.deps.Config.Forgejo.URL = "https://forge.example"
+	s.deps.Config.Forgejo.Login = "hive-bot"
+	in.ContributorLogin = "relay-bot"
 	in.ContributorAudiences = map[string]string{"org/one": "one-audience", "org/two": "two-audience"}
 	h := &ContributeWSHub{server: s}
 	for _, tc := range []struct{ repo, audience, tier string }{
@@ -49,7 +51,7 @@ func TestForgejoTaskTokenRepositoryIsolation(t *testing.T) {
 		if err := json.Unmarshal(payload, &claims); err != nil {
 			t.Fatal(err)
 		}
-		if claims.Iss != testKeyListIssuer || claims.Aud != tc.audience || claims.Sub != "hive:contributor" || claims.Exp <= time.Now().Unix() || claims.Exp > time.Now().Add(time.Hour+time.Second).Unix() {
+		if claims.Iss != testKeyListIssuer || claims.Aud != tc.audience || claims.Sub != "hive:relay-contributor" || claims.Exp <= time.Now().Unix() || claims.Exp > time.Now().Add(time.Hour+time.Second).Unix() {
 			t.Fatalf("unexpected claims: %+v", claims)
 		}
 		keyPEM, err := os.ReadFile(in.KeyFile)
@@ -79,6 +81,37 @@ func TestForgejoTaskTokenRepositoryIsolation(t *testing.T) {
 			t.Fatalf("unexpected credential for %+v", tc)
 		}
 	}
+	for _, forge := range []string{"", "github"} {
+		if tok, err := h.mintTaskToken(forge, "contributor", "org/one"); err == nil || !strings.Contains(err.Error(), "does not match configured forge") || tok != "" {
+			t.Fatalf("forge mismatch %q: token %q, error %v", forge, tok, err)
+		}
+	}
+	for _, login := range []string{"", "HIVE-BOT", " hive-bot "} {
+		in.ContributorLogin = login
+		if tok, err := h.mintTaskToken("forgejo", "contributor", "org/one"); err == nil || tok != "" {
+			t.Fatalf("invalid contributor login %q accepted", login)
+		}
+	}
+	in.ContributorLogin = "relay-bot"
+	s.deps.Config.Forgejo.Login = ""
+	if tok, err := h.mintTaskToken("forgejo", "contributor", "org/one"); err == nil || tok != "" {
+		t.Fatal("missing hive login accepted")
+	}
+	s.deps.Config.Forgejo.Login = "hive-bot"
+	for _, u := range []string{"https://forge.example/path", "https://forge.example?x=1", "https://forge.example#fragment", "https://forge.example:443"} {
+		s.deps.Config.Forgejo.URL = u
+		if tok, err := h.mintTaskToken("forgejo", "contributor", "org/one"); err == nil || tok != "" {
+			t.Fatalf("invalid forge URL %q accepted", u)
+		}
+	}
+	s.deps.Config.Forgejo.URL = "https://forge.example"
+	for _, u := range []string{"https://forge.example/path", "https://forge.example?x=1", "https://forge.example#fragment", "https://forge.example:443"} {
+		s.deps.Config.Project.RepoPolicies = []config.RepoPolicy{{Repo: "org/one", ForgeURL: u}}
+		if tok, err := h.mintTaskToken("forgejo", "contributor", "org/one"); err == nil || tok != "" {
+			t.Fatalf("invalid repo URL %q accepted", u)
+		}
+	}
+	s.deps.Config.Project.RepoPolicies = nil
 	s.deps.Config.Forgejo.URL = "http://forge.example"
 	if tok, err := h.mintTaskToken("forgejo", "contributor", "org/one"); err == nil || tok != "" {
 		t.Fatal("HTTP forge accepted")

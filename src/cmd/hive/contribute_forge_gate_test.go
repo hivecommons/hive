@@ -33,7 +33,7 @@ func TestContributeForgeIssueGate(t *testing.T) {
 	cfg.Project.IssueFilter.ReporterTrust.Enabled = &enabled
 	cfg.Project.IssueFilter.ReporterTrust.TrustedLogins = []string{"trusted"}
 	cfg.Governor.Claims.NeverClaimLabels = []string{"umbrella"}
-	gate := contributeIssueGate(cfg, nil)
+	gate := contributeIssueGate(cfg, func() *github.Client { return nil })
 	for _, tc := range []struct {
 		name, state, author, label string
 		want                       string
@@ -87,10 +87,31 @@ func TestContributeForgeIssueGateReadFailureDoesNotFallBackToGitHub(t *testing.T
 	t.Setenv(forgejoTestTokenEnv, forgejoTestToken)
 	cfg := forgejoOnlyConfig(forgeServer.URL)
 	gh := github.NewClientForTest(githubServer.URL, "acme", []string{"widgets"}, nil)
-	if _, err := contributeIssueGate(cfg, gh)(context.Background(), "acme/widgets", 42); err == nil {
+	if _, err := contributeIssueGate(cfg, func() *github.Client { return gh })(context.Background(), "acme/widgets", 42); err == nil {
 		t.Fatal("failed forge read admitted")
 	}
 	if githubRequests != 0 {
 		t.Fatalf("Forgejo lookup made %d GitHub requests", githubRequests)
+	}
+}
+
+func TestContributeIssueGateResolvesGitHubClientPerCall(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/repos/acme/widgets/issues/42" {
+			t.Errorf("unexpected GitHub request: %s %s", r.Method, r.URL.Path)
+		}
+		_, _ = w.Write([]byte(`{"number":42,"state":"closed","labels":[]}`))
+	}))
+	defer server.Close()
+
+	var client *github.Client
+	gate := contributeIssueGate(&config.Config{}, func() *github.Client { return client })
+	if _, err := gate(context.Background(), "acme/widgets", 42); err == nil {
+		t.Fatal("missing GitHub client admitted")
+	}
+	client = github.NewClientForTest(server.URL, "acme", []string{"widgets"}, nil)
+	got, err := gate(context.Background(), "acme/widgets", 42)
+	if err != nil || got.Reason != github.ClaimBlockReasonIssueClosed || !got.Closed {
+		t.Fatalf("gate = %+v, %v; want closed issue after client initialization", got, err)
 	}
 }

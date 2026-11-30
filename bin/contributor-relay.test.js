@@ -14406,6 +14406,18 @@ test('Forgejo rejects HTTP before accepting or storing credentials', () => {
   } finally { teardown(relay); }
 });
 
+test('Forgejo refuses non-numeric issue numbers before accepting credentials', () => {
+  const relay = loadRelay({ env: { HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
+  try {
+    const hub = relay.getHubs()[0];
+    for (const number of ['7/comments', '../7', 0, -1]) {
+      relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'bad-number', kind: 'issue', repo: 'acme/widgets', number, forge: 'forgejo', host: 'forge.example', forge_url: 'https://forge.example', github_token: 'secret' }), hub);
+      assert.ok(!fs.existsSync(relay.FORGEJO_TOKEN_CACHE));
+      assert.strictEqual(relay.getCurrentTask(), null);
+    }
+  } finally { teardown(relay); }
+});
+
 test('Forgejo PR attribution and labels use scoped API with header only on stdin', () => {
   const relay = loadRelay({ forgejoResponse: input => {
     if (input.includes('/api/v1/user')) return { login: 'forge-user' };
@@ -14418,7 +14430,8 @@ test('Forgejo PR attribution and labels use scoped API with header only on stdin
     fs.writeFileSync(relay.FORGEJO_TOKEN_CACHE, 'secret-jwt');
     const finding = relay.resolveTaskPR(['HIVE_VERDICT: complete — PR #12'], { task, repo: task.repo, taskStartedAt: Date.now(), contributorLogin: 'different-github-user' });
     assert.strictEqual(finding.url, 'https://forge.example:3000/acme/widgets/pulls/12');
-    assert.strictEqual(finding.evidence.status, relay.PR_ATTRIBUTION_CONFIRMED);
+    assert.strictEqual(finding.evidence.status, relay.PR_ATTRIBUTION_UNKNOWN);
+    assert.strictEqual(finding.suppressesVerdict, false);
     relay.getHubs()[0].permissions = ['issues:write'];
     relay.markIssueBlocked(task, 'waiting on a release');
     const calls = relay.__execFileSyncCalls.filter(c => c.bin === 'curl');
@@ -14431,6 +14444,18 @@ test('Forgejo PR attribution and labels use scoped API with header only on stdin
       assert.ok(call.opts.input.includes('https://forge.example:3000/api/v1/'));
     }
     assert.ok(!relay.__commands.some(c => /gh (pr|issue|label)/.test(c)));
+  } finally { teardown(relay); }
+});
+
+test('Forgejo attribution still refutes PRs by another author', () => {
+  const relay = loadRelay({ forgejoResponse: input => input.includes('/api/v1/user')
+    ? { login: 'relay-user' }
+    : { user: { login: 'another-user' }, created_at: new Date().toISOString() } });
+  try {
+    const task = { repo: 'acme/widgets', forge: 'forgejo', host: 'forge.example', forge_url: 'https://forge.example' };
+    fs.writeFileSync(relay.FORGEJO_TOKEN_CACHE, 'secret-jwt');
+    const finding = relay.resolveTaskPR(['HIVE_VERDICT: complete — PR #12'], { task, repo: task.repo });
+    assert.strictEqual(finding.url, '');
   } finally { teardown(relay); }
 });
 

@@ -376,27 +376,39 @@ for example an unreadable key file, builds no REST client and names
 
 #### Contributor task credentials
 
-Contributor tasks need a separate authorized integration for **each**
-repository. Create each integration with exactly one `--repo`, never `all` or
-several repositories: Forgejo enforces repository access on the integration,
-not on a claim in the JWT. Use a distinct audience from every other
-integration and grant only the permissions needed for contributor work.
+Contributor tasks need a dedicated Forgejo user, separate from the hive user
+named in `forgejo.login`. Do not grant this user the hive's trusted identity or
+unnecessary repository access. Set both logins in the configuration below;
+the hub refuses to mint if either is missing or they match (case-insensitively).
+The configured username must match the actual integration owner: Hive cannot
+verify Forgejo's integration configuration from the audience.
+
+Create a separate authorized integration for **each** repository, with
+exactly one `--repo`, never `all` or several repositories. Forgejo enforces
+repository access on the integration, not on a claim in the JWT. Use a
+distinct audience from every other integration and grant only the permissions
+needed for contributor work.
 
 ```sh
-forgejo admin user create-authorized-integration --username <hive user> --name hive-contributor-repo \
+forgejo admin user create-authorized-integration --username <dedicated contributor user> --name hive-contributor-repo \
   --issuer https://keys.example.com --scope write:repository,write:issue,read:user,read:organization \
-  --repo <owner/repo> --claim-eq sub=hive:contributor
+  --repo <owner/repo> --claim-eq sub=hive:relay-contributor
 ```
 
 Put the returned audience under `forgejo.integration.contributor_audiences`,
 keyed by the exact `owner/repo`. Repeat for each repository. A missing
 repository audience must not be replaced with a tier-wide or REST audience.
-The operator is responsible for checking the Forgejo-side repository and
-scope restrictions; the audience alone does not prove those restrictions.
+Hive warns during validation because it cannot verify the Forgejo-side repository
+or permission restrictions. A misconfigured integration can expose every
+repository it can write to any contributor receiving its credential for up to
+an hour. A probe of one outside repository cannot prove all others are denied.
+The operator must inspect and maintain the Forgejo-side restrictions.
 
 ```yaml
 forgejo:
+  login: hive-bot
   integration:
+    contributor_login: relay-bot
     contributor_audiences:
       "my-org/my-repo": "<repository integration audience>"
 ```

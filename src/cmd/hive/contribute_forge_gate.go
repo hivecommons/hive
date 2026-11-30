@@ -12,9 +12,10 @@ import (
 
 // contributeIssueGate routes the read by repository before selecting a client;
 // a same-named GitHub repository must never answer for a Forgejo issue.
-func contributeIssueGate(cfg *config.Config, gh *github.Client) func(context.Context, string, int) (github.IssueAssignGate, error) {
+func contributeIssueGate(cfg *config.Config, client func() *github.Client) func(context.Context, string, int) (github.IssueAssignGate, error) {
 	return func(ctx context.Context, repo string, number int) (github.IssueAssignGate, error) {
 		if cfg.ForgeKindForRepo(repo) == config.ForgeGitHub {
+			gh := client()
 			if gh == nil {
 				return github.IssueAssignGate{}, fmt.Errorf("GitHub live issue gate unavailable for %s", repo)
 			}

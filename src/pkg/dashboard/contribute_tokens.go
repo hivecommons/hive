@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -375,8 +376,18 @@ func (h *ContributeWSHub) mintScopedToken(tier, repo string) (string, error) {
 // mintTaskToken never substitutes a forge's broad credential for a task token.
 // Each Forgejo audience must identify an integration restricted to exactly repo.
 func (h *ContributeWSHub) mintTaskToken(forge, tier, repo string) (string, error) {
+	if forge == "" {
+		forge = config.ForgeGitHub
+	}
+	var cfg *config.Config
+	if h != nil && h.server != nil && h.server.deps != nil {
+		cfg = h.server.deps.Config
+	}
+	if repo != "" && cfg.ForgeKindForRepo(repo) != forge {
+		return "", fmt.Errorf("task forge %q does not match configured forge for repository %q", forge, repo)
+	}
 	switch forge {
-	case "", "github":
+	case "github":
 		return h.mintScopedToken(tier, repo)
 	case "forgejo":
 		switch tier {
@@ -394,7 +405,7 @@ func (h *ContributeWSHub) mintTaskToken(forge, tier, repo string) (string, error
 		}
 		in := cfg.Forgejo.Integration
 		signer := forgejwt.Signer{Issuer: forgejwt.Issuer(in.IssuerOrigin()), KeyFile: strings.TrimSpace(in.KeyFile)}
-		return signer.Mint(forgejwt.Audience(aud), forgejwt.SubjectPrefix+"contributor")
+		return signer.Mint(forgejwt.Audience(aud), forgejwt.SubjectPrefix+"relay-contributor")
 	default:
 		return "", fmt.Errorf("unsupported task forge %q", forge)
 	}
@@ -408,13 +419,17 @@ func forgejoTaskAudience(cfg *config.Config, repo string) (string, error) {
 	if cfg.ForgeKindForRepo(repo) != config.ForgeForgejo {
 		return "", fmt.Errorf("repository %q is not configured for Forgejo", repo)
 	}
-	base, err := url.Parse(cfg.Forgejo.URL)
-	if err != nil || base.Scheme != "https" || base.Host == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" {
-		return "", fmt.Errorf("Forgejo task credentials require an HTTPS forge URL")
-	}
-	u, err := url.Parse(cfg.ForgeURLForRepo(repo))
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return "", fmt.Errorf("Forgejo task credentials require an HTTPS forge URL")
+	for _, raw := range []string{cfg.Forgejo.URL, cfg.ForgeURLForRepo(repo)} {
+		u, err := url.Parse(raw)
+		port := 0
+		if err == nil && u.Port() != "" {
+			port, _ = strconv.Atoi(u.Port())
+		}
+		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil ||
+			u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.EscapedPath() != "" && u.EscapedPath() != "/") ||
+			port == 443 {
+			return "", fmt.Errorf("Forgejo task credentials require a root HTTPS forge URL without an explicit default port")
+		}
 	}
 	if err := cfg.CheckForgeTokenHost(repo); err != nil {
 		return "", fmt.Errorf("Forgejo task credential host: %w", err)
@@ -422,6 +437,11 @@ func forgejoTaskAudience(cfg *config.Config, repo string) (string, error) {
 	in := cfg.Forgejo.Integration
 	if err := in.Validate(); err != nil {
 		return "", fmt.Errorf("invalid Forgejo contributor integration: %w", err)
+	}
+	login := strings.TrimSpace(cfg.Forgejo.Login)
+	contributorLogin := strings.TrimSpace(in.ContributorLogin)
+	if login == "" || contributorLogin == "" || strings.EqualFold(login, contributorLogin) {
+		return "", fmt.Errorf("Forgejo contributor login must be configured and distinct from the hive login")
 	}
 	aud := strings.TrimSpace(in.ContributorAudiences[repo])
 	if aud == "" {
