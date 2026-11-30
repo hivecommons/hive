@@ -323,3 +323,95 @@ func TestStoredUnreadSecurityDoesNotLetContributorHoldResolveToApprove(t *testin
 		t.Fatalf("want the security perspective re-asked, got %+v", plan.ReviewKicks)
 	}
 }
+
+// tokenMissingStoredReports are the reports of a review the missing per-agent
+// token kept from reading (2026-11-28), stored as verdicts before the relay
+// learned to set them aside. The security one is the second summary, the
+// one that read on the live hive as "the security review withheld approval".
+func tokenMissingStoredReports() []PerspectiveReport {
+	var reports []PerspectiveReport
+	for _, p := range DefaultPerspectives {
+		summary := tokenMissingSummaries[0]
+		if p == PerspectiveSecurity {
+			summary = tokenMissingSummaries[1]
+		}
+		reports = append(reports, storedReport(p, VerdictRequiresHuman, summary))
+	}
+	return reports
+}
+
+// A stored requires_human that rests only on reports the missing token kept
+// from reading is withdrawn like the rate-limited one, with no push: the head
+// reads unreviewed and every perspective is asked again. The live aggregate
+// carried the security report as its decision finding; that finding is the
+// unread report's own, so it does not keep the hold. A reviewer that never
+// gets its token still reaches a person: each re-ask that ends without a
+// verdict spends review.max_redispatch, since no proxy refusal stands behind
+// it, and the head is held as review-dispatch-exhausted when that runs out.
+func TestStoredMissingTokenRequiresHumanIsWithdrawnAndReaskedUnderTheCap(t *testing.T) {
+	root := t.TempDir()
+	reportDir := filepath.Join(root, "reports")
+	artifactPath := filepath.Join(root, "data", ReviewVerdictsFile)
+	recorded := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	now := recorded.Add(8 * time.Hour)
+	reports := tokenMissingStoredReports()
+	seedPreUpgradeVerdict(t, reportDir, artifactPath, reports, recorded)
+	seeded, err := LoadArtifact(artifactPath)
+	if err != nil || len(seeded.Items) != 1 {
+		t.Fatalf("seed: artifact = %+v, %v", seeded.Items, err)
+	}
+	seeded.Items[0].DecisionFinding = "the security review withheld approval: " + tokenMissingSummaries[1]
+	if err := WriteArtifact(artifactPath, seeded); err != nil {
+		t.Fatal(err)
+	}
+
+	artifact, err := CollectAndMerge(reportDir, artifactPath, AggregateOptions{}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if artifact.Collection.UnreadableSkipped != len(reports) {
+		t.Errorf("UnreadableSkipped = %d, want %d", artifact.Collection.UnreadableSkipped, len(reports))
+	}
+	if agg, ok := storedAggregateFor(artifact); ok {
+		t.Fatalf("stored missing-token requires_human still stands for the head: %s %v (finding %q)", agg.Verdict, agg.Reasons, agg.DecisionFinding)
+	}
+	if hold, held := artifact.VerdictHoldFor(unreadableStoredRepo, unreadableStoredNumber); held {
+		t.Fatalf("head still held by the stored verdict: %+v", hold)
+	}
+
+	plan := PlanDispatch([]PullRequest{unreadableStoredPR()}, artifact, DispatchState{}, unreadableStoredDispatchOpts(now))
+	if len(plan.NewHuman) != 0 || len(plan.State.Human) != 0 {
+		t.Fatalf("planner parked the head for a person: %+v", plan.State.Human)
+	}
+	if len(plan.ReviewKicks) != 1 || len(plan.ReviewKicks[0].Perspectives) != len(DefaultPerspectives) {
+		t.Fatalf("want one combined re-review of every perspective, got %+v", plan.ReviewKicks)
+	}
+
+	// The token never arrives: every re-ask ends without a verdict.
+	state, at := plan.State, now
+	for cycle := 1; cycle <= DefaultMaxRedispatch; cycle++ {
+		at = at.Add(DefaultPendingReviewTTL + time.Minute)
+		artifact, err = CollectAndMerge(reportDir, artifactPath, AggregateOptions{}, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		next := PlanDispatch([]PullRequest{unreadableStoredPR()}, artifact, state, unreadableStoredDispatchOpts(at))
+		if got := next.State.RedispatchCountFor(unreadableStoredRepo, unreadableStoredNumber, unreadableStoredHead); got != cycle {
+			t.Fatalf("cycle %d: redispatch count = %d, want %d", cycle, got, cycle)
+		}
+		var exhausted bool
+		for _, h := range next.State.Human {
+			if h.Number == unreadableStoredNumber && strings.HasPrefix(h.Reason, HoldReasonDispatchExhausted) {
+				exhausted = true
+			}
+		}
+		if cycle < DefaultMaxRedispatch {
+			if exhausted || len(next.ReviewKicks) != 1 {
+				t.Fatalf("cycle %d: exhausted=%v kicks=%+v, want one more re-ask", cycle, exhausted, next.ReviewKicks)
+			}
+		} else if !exhausted || len(next.ReviewKicks) != 0 {
+			t.Fatalf("cycle %d: exhausted=%v kicks=%+v, want the head held for a person", cycle, exhausted, next.ReviewKicks)
+		}
+		state = next.State
+	}
+}

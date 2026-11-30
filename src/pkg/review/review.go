@@ -409,7 +409,8 @@ type CollectionStats struct {
 	NewReports   int
 	MaxReportLag time.Duration
 	// UnreadableSkipped counts report files set aside because they only
-	// say a rate limit kept the reviewer from reading the PR
+	// say the hive's own plumbing (a rate limit, or a gh the agent could
+	// not use) kept the reviewer from reading the PR
 	// (UnreadableReviewReason). They are not verdicts.
 	UnreadableSkipped int
 	// unreadable are those reports, kept so the merge can withdraw a stored
@@ -1534,12 +1535,13 @@ func collectForPRs(dir string, opts AggregateOptions, prs []PullRequest) (Artifa
 			continue
 		}
 		if _, unread := UnreadableReviewReason(*report); unread {
-			// A rate limit kept this reviewer from reading the PR: that is
-			// no verdict. The relay no longer records such a report, but
-			// files written before it learned to skip them are still on
-			// disk, and read as a verdict they park the head at 085
-			// (projectbluefin/testsuite#1116). Set it aside as missing, so
-			// the head reads incomplete and the planner asks again.
+			// A rate limit or an undelivered token kept this reviewer from
+			// reading the PR: that is no verdict. The relay no longer
+			// records such a report, but files written before it learned
+			// to skip them are still on disk, and read as a verdict they
+			// park the head at 085 (projectbluefin/testsuite#1116). Set it
+			// aside as missing, so the head reads incomplete and the
+			// planner asks again.
 			stats.UnreadableSkipped++
 			stats.unreadable = append(stats.unreadable, unreadableReport{Repo: report.Repo, Number: report.Number,
 				HeadSHA: report.HeadSHA, Perspective: report.Perspective, HumanSummary: humanSummaryReason(*report),
@@ -2035,8 +2037,9 @@ func hasRequiredCoverage(agg Aggregate, opts AggregateOptions) bool {
 
 // incompleteForMissingCoverage is the verdict of a head that would resolve
 // to an advisory approve but that a perspective it is owed never reported
-// on: a reviewer kick that died, or a rate-limited security review the relay
-// did not record (hivecommons/hive#16994). That perspective judged nothing,
+// on: a reviewer kick that died, or a security review the relay did not
+// record because a rate limit or a missing token kept it from reading
+// (hivecommons/hive#16994). That perspective judged nothing,
 // so the head is still under review, as on the all-approve path: incomplete,
 // nobody is asked, and the planner re-asks only the missing perspectives
 // under pending_ttl / max_redispatch. Once they report, the same reports

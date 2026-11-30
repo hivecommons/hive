@@ -374,7 +374,8 @@ func UnansweredMissingHeads(agg Aggregate) []string {
 // delta re-review at all: a verdict the delta rules accept (approve,
 // changes_requested or requires_human) that no review head left
 // unanswered, and in which no perspective's summary says only that a rate
-// limit kept it from reading the PR (priorLeftPerspectiveUnread). A head
+// limit or a missing token kept it from reading the PR
+// (priorLeftPerspectiveUnread). A head
 // that never answered, or a perspective that never read the PR, judged
 // nothing at that head, so the next head is reviewed in full and nothing
 // is re-stamped. Such a perspective is still in Perspectives (its
