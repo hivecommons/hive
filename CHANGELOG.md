@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-30 (v5.390.1)
+
+### Changed
+
+- Knowledge: git-source facts now score freshness from the last commit that touched each file instead of the clone time; a source without usable history scores freshness as unknown.
+
+### Fixed
+
+- Clear an agent's GitHub token delivery conditions once it stops being refreshed, so a failed mint of a stopped agent is no longer self-reported as a sustained forge outage hours later.
+
 ## 2026-11-29 (v5.390.0)
 
 ### Added

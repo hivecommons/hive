@@ -1,1 +1,0 @@
-- Knowledge: git-source facts now score freshness from the last commit that touched each file instead of the clone time; a source without usable history scores freshness as unknown.
