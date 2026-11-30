@@ -266,7 +266,9 @@ func TestClaimNetworkNoneRoleGrantsNoSecrets(t *testing.T) {
 
 	var hubRole string
 	for _, doc := range strings.Split(k8sManifestTemplate, "\n---\n") {
-		if strings.Contains(doc, "kind: Role\n") && strings.Contains(doc, "name: hive-sandbox-jobs-claim-netnone\n") {
+		// Top-level kind only: a RoleBinding's indented roleRef also reads
+		// "kind: Role".
+		if (strings.HasPrefix(doc, "kind: Role\n") || strings.Contains(doc, "\nkind: Role\n")) && strings.Contains(doc, "name: hive-sandbox-jobs-claim-netnone\n") {
 			hubRole = doc
 		}
 	}
