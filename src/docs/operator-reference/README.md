@@ -96,6 +96,16 @@ the PR's merge or close time), each with its sample size `n` (`n` for MTTR,
   `clanker_stats` with the `all_time` and `last_30d` windows and `rework_since`.
   Aggregates only, absent until the clanker has a resolved PR. The dashboard
   Leaderboard shows MTTR and Rework columns.
+- The public contribute page (`/contribute/leaderboard`, the **Rankings**
+  table) shows **MTTR** and **Rework** columns after Abandoned, read from the
+  same public `clanker_stats`. MTTR is the 30-day median time to merge (for
+  example `3h 20m` or `2.1d`); Rework is the 30-day mean reworks per merged
+  PR. The tooltip carries the all-time value, the CI and review split, and
+  each window's `n`. Under 5 the value shows with a "low sample" hint; no data
+  shows `—`; a window whose merged PRs predate rework tracking shows `—` with
+  "Rework counted since <date>". Below 1100px wide the row reflows and MTTR and
+  Rework take their own line, so the table never scrolls sideways on a phone.
+  No per-PR detail appears there.
 - `GET /api/contributors` (dashboard auth): a top-level `clanker_stats` object
   keyed by lowercase login, each with the same windows plus `prs`, the 20 most
   recent PRs (`repo`, `pr`, `issue`, `state`, `grabbed_at`, `resolved_at`,
