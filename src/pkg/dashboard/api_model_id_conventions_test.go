@@ -58,10 +58,16 @@ func TestCanonicalizeModelForBackend(t *testing.T) {
 // the Claude CLI spelling and warn, instead of keeping an id the CLI rejects.
 func TestHandleSwitch_ToClaudeRewritesCarriedDottedModel(t *testing.T) {
 	s, deps := apiServer(t)
+	// On copilot first: v6's SetModelOverride spells the id for the agent's
+	// current backend, so on claude it would already store the dashed id.
+	if err := deps.AgentMgr.SetBackendOverride("scanner", "copilot"); err != nil {
+		t.Fatalf("SetBackendOverride: %v", err)
+	}
 	if err := deps.AgentMgr.SetModelOverride("scanner", dottedClaudeModel); err != nil {
 		t.Fatalf("SetModelOverride: %v", err)
 	}
 	ac := deps.Config.Agents["scanner"]
+	ac.Backend = "copilot"
 	ac.Model = dottedClaudeModel
 	deps.Config.Agents["scanner"] = ac
 
@@ -164,37 +170,9 @@ func TestHandleSwitch_KeepsValidAndNonClaudeModels(t *testing.T) {
 	}
 }
 
-// The Settings model endpoint stores the Claude CLI spelling for a claude
-// agent and returns the warning for the UI to show.
-func TestHandleAgentConfigModels_NormalizesDottedClaudeModel(t *testing.T) {
-	s, deps := apiServer(t)
-	rec := doPut(s, "/api/config/agent/scanner/models", map[string]any{"model": dottedClaudeModel})
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200 (%s)", rec.Code, rec.Body.String())
-	}
-	body := decodeBody18905(t, rec)
-	if w, _ := body["warning"].(string); !strings.Contains(w, dashedClaudeModel) {
-		t.Fatalf("response must carry the rewrite warning, got %v", body)
-	}
-	if got := deps.Config.Agents["scanner"].Model; got != dashedClaudeModel {
-		t.Fatalf("config model = %q, want %q", got, dashedClaudeModel)
-	}
-	proc, err := deps.AgentMgr.GetStatus("scanner")
-	if err != nil || proc == nil {
-		t.Fatalf("GetStatus: %v", err)
-	}
-	if proc.ModelOverride != dashedClaudeModel {
-		t.Fatalf("ModelOverride = %q, want %q", proc.ModelOverride, dashedClaudeModel)
-	}
-
-	// A later save with a valid id clears the warning.
-	if rec := doPut(s, "/api/config/agent/scanner/models", map[string]any{"model": "opus"}); rec.Code != http.StatusOK {
-		t.Fatalf("second save status = %d (%s)", rec.Code, rec.Body.String())
-	}
-	if _, ok := findSystemAlert(s, modelIDNormalizedAlertPrefix+"scanner"); ok {
-		t.Fatalf("warning must clear once a valid id is saved")
-	}
-}
+// The Settings model endpoint keeps v6's rule for a dotted claude- id sent
+// for a claude agent: it is refused as typed with a 400 that names the dashed
+// id (TestHandleAgentConfigModels_RejectsDottedClaudeModelID), not rewritten.
 
 // Rewrites done by the config loader are surfaced as warnings at startup and
 // written to the agent overlay so they do not repeat on every boot.

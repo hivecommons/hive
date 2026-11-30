@@ -476,8 +476,9 @@ func (s *Server) handleSwitch(w http.ResponseWriter, r *http.Request) {
 				backend, strings.Join(config.SupportedBackends(), ", ")), http.StatusBadRequest)
 			return
 		}
+		_, carriedModel := s.agentEffectiveBackendAndModel(name)
 		s.claimAgentFieldOwnership(name, "", backend)
-		modelWarning := s.healCarriedModel(name, backend)
+		modelWarning := s.healCarriedModel(name, backend, carriedModel)
 		s.noteModelIDNormalization(name, modelWarning)
 		s.deps.Logger.Info("audit: backend saved for agent not running", "agent", name, "backend", backend, "trigger", "dashboard-api")
 		s.auditFromRequest(r, "switch_backend", auditDetail("backend", backend), name)
@@ -486,6 +487,9 @@ func (s *Server) handleSwitch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Read before SetBackendOverride, which re-spells the model override for
+	// the new backend: healCarriedModel reports the rewrite from this value.
+	_, carriedModel := s.agentEffectiveBackendAndModel(name)
 	if err := s.deps.AgentMgr.SetBackendOverride(name, backend); err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
@@ -497,7 +501,7 @@ func (s *Server) handleSwitch(w http.ResponseWriter, r *http.Request) {
 	// The switch changes only the backend: an agent moving between copilot
 	// and claude carries the other CLI's spelling of its Claude model, which
 	// the new CLI rejects. Rewrite it before the restart below.
-	modelWarning := s.healCarriedModel(name, backend)
+	modelWarning := s.healCarriedModel(name, backend, carriedModel)
 	s.noteModelIDNormalization(name, modelWarning)
 
 	s.deps.Logger.Info("audit: backend switched", "agent", name, "backend", backend, "trigger", "dashboard-api")
@@ -539,10 +543,16 @@ func (s *Server) handleModelSet(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// A Claude id in the other CLI's convention is stored in this backend's
-	// spelling (claude-sonnet-5-5 on claude, claude-sonnet-5.5 on copilot),
-	// with a warning, instead of being saved as an id the CLI rejects.
+	// A dotted claude- id sent for a claude agent is refused as typed, before
+	// any rewrite (malformedModelIDError). Otherwise a Claude id in the other
+	// CLI's convention is stored in this backend's spelling
+	// (claude-sonnet-5.5 on copilot), with a warning, instead of being saved
+	// as an id the CLI rejects.
 	backend, _ := s.agentEffectiveBackendAndModel(name)
+	if err := malformedModelIDError(backend, model); err != nil {
+		jsonError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	model, modelWarning := canonicalizeModelForBackend(name, backend, model)
 
 	// Reject a model the effective backend cannot serve BEFORE storing it.

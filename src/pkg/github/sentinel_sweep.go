@@ -778,16 +778,18 @@ func (c *Client) trySentinelPR(ctx context.Context, displayRepo, owner, repo str
 		c.observeSentinelPatch(ctx, owner, repo, pr, files, opts.PatchObserver)
 	}
 	findings := sentinel.Evaluate(sentinel.PR{Author: author, Title: pr.GetTitle(), Files: files}, opts.sentinelEvaluatorForRepo(owner+"/"+repo))
-	if len(findings) == 0 {
-		return SentinelSweepEvent{}, false, nil
+	if len(findings) > 0 {
+		var exempted bool
+		findings, exempted = c.sentinelPromotionExemption(ctx, displayRepo, owner, repo, key, pr, findings, opts)
+		if exempted {
+			// Not a verdict on this head for good: the source branch can move
+			// on, a rule can be removed, the pull request can be retargeted.
+			// The next pass evaluates the head again.
+			c.sentinelHeads.forget(key)
+		}
 	}
-	findings, exempted := c.sentinelPromotionExemption(ctx, displayRepo, owner, repo, key, pr, findings, opts)
-	if exempted {
-		// Not a verdict on this head for good: the source branch can move
-		// on, a rule can be removed, the pull request can be retargeted.
-		// The next pass evaluates the head again.
-		c.sentinelHeads.forget(key)
-	}
+	// No findings: v5's clean-head path below clears a label the hive added
+	// for an earlier head (a trusted author's PR) before returning.
 	if len(findings) == 0 {
 		if hasAlertLabel {
 			// A trusted author's PR still wearing a label the hive added

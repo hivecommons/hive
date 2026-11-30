@@ -1274,7 +1274,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 		// no_matching_work like any other relay with nothing to take, so an
 		// existing relay backs off as it does today and RoleCoverage stops
 		// counting it after coverageNoWorkWindow. The message says why.
-		if issuesSeen == 0 {
+		if issuesSeen == 0 && len(pushHeldRepos) == 0 {
 			return h.taskUnavailable(taskUnavailableQueueEmpty)
 		}
 		msg := h.taskUnavailable(taskUnavailableNoMatchingWork)
