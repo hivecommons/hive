@@ -356,7 +356,7 @@ func (r *forgeRequestRelay) handlePR(ctx context.Context, path string) {
 		Head:   req.Head,
 		Base:   req.Base,
 		Title:  prosefilter.SanitizeTitle(req.Title),
-		Body:   prosefilter.Sanitize(req.Body),
+		Body:   github.NeutralizeSlashCommands(prosefilter.Sanitize(req.Body)),
 		Labels: []string{cfg.Governor.Labels.ReadyForReviewLabelOrDefault()},
 	})
 	if err != nil && !errors.Is(err, forge.ErrLabelsNotApplied) {
@@ -490,7 +490,7 @@ func (r *forgeRequestRelay) handleIssue(ctx context.Context, path string) {
 	case "issue":
 		labels := append(append([]string{}, req.Labels...), config.OriginLabelForAgent(req.Agent))
 		var ref forge.IssueRef
-		ref, err = w.CreateIssue(ctx, req.Repo, prosefilter.SanitizeTitle(req.Title), prosefilter.Sanitize(req.Body), labels) // writeback:solicited the agent's own issue request
+		ref, err = w.CreateIssue(ctx, req.Repo, prosefilter.SanitizeTitle(req.Title), github.NeutralizeSlashCommands(prosefilter.Sanitize(req.Body)), labels) // writeback:solicited the agent's own issue request
 		if err == nil || errors.Is(err, forge.ErrLabelsNotApplied) {
 			resp.Number, resp.URL = ref.Number, ref.URL
 			if err != nil {
@@ -498,7 +498,7 @@ func (r *forgeRequestRelay) handleIssue(ctx context.Context, path string) {
 			}
 		}
 	case "comment":
-		err = w.CreateIssueComment(ctx, req.Repo, req.Number, prosefilter.Sanitize(req.Body)) // writeback:solicited the agent's own comment request
+		err = w.CreateIssueComment(ctx, req.Repo, req.Number, github.NeutralizeSlashCommands(prosefilter.Sanitize(req.Body))) // writeback:solicited the agent's own comment request
 	case "label":
 		if err = w.AddLabels(ctx, req.Repo, req.Number, req.Labels); err == nil { // writeback:solicited the agent's own label request
 			for _, l := range req.RemoveLabels {
