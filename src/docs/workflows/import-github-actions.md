@@ -358,12 +358,21 @@ silently.
 | `continue-on-error` | `continue-on-error:` | Nothing; `on_failure: continue` skips the step's dependants instead |
 | `results` | job `outputs` | A later step reads the reported result as `{{steps.<id>.result}}` |
 | `reusable-workflow` | a job that calls `uses: owner/repo/.github/workflows/x.yml@ref` | One step; the called workflow is not fetched |
-| `secret-reference` | `${{ secrets.NAME }}`, `secrets: inherit`, `workflow_call` secrets | Nothing; the finding carries the placeholder `<secret:NAME>`. Give the step's agent its own credential |
-| `secret-default-dropped` | an input whose name says credential (token, secret, password, key) or whose default looks like one | The default is not carried; the param becomes required |
+| `secret-reference` | `${{ secrets.NAME }}`, `secrets` in an `if:`, `secrets: inherit`, `workflow_call` secrets | Nothing; the finding carries the placeholder `<secret:NAME>`. Give the step's agent its own credential |
+| `secret-default-dropped` | an input whose name says credential (token, secret, password, key, auth, cert) or whose default looks like one | The default is not carried; the param becomes required |
 | `param-type` | a `choice` input | A free-text param |
 | `triggers-not-carried` | `on:` events and `schedule` crons | Nothing; add `spec.schedule` or start runs from the API after review |
 | `concurrency-not-carried` | `concurrency:` | Nothing; `spec.concurrency` caps steps within a run |
 | `dependency-dropped` | a `needs` that names no job | The edge is dropped |
+| `timeout` | a `timeout-minutes` outside 1m to 24h | Raised or lowered into the range |
+| `id-renamed`, `param-renamed` | a job id or input name that is not a valid step id or param name | Renamed; a param that collides with another after renaming is not carried |
+| `param-default-clipped` | a default longer than 1 KiB | The default is not carried; the param becomes required |
+| `too-many-params` | more than 32 inputs | The rest are not carried |
+| `incomplete-source` | a file only partly readable (for example a duplicate key) | No draft; fix the file |
+
+File-level findings: `unrecognised-file` (neither GitHub Actions nor Tekton), `parse-error`,
+`no-pipeline`, `too-many-steps` (more than 50 jobs; no draft) and `too-many-drafts` (more than
+20 pipelines in one call). A file path may be at most 512 bytes.
 
 No secret value is ever carried: GitHub Actions files hold only secret names, and those appear
 only as placeholders in findings.

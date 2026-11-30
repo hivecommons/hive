@@ -430,3 +430,115 @@ func TestImportHelpers(t *testing.T) {
 		t.Error("intOf fraction")
 	}
 }
+
+func TestImportReviewHardening(t *testing.T) {
+	// Duplicate keys: no draft, rather than a draft missing its findings.
+	dup := "on: push\njobs:\n  a: {runs-on: x, steps: [{run: x}], env: {K: '${{ secrets.HIDDEN }}'}}\n  a: {runs-on: y}\n"
+	res, err := Import([]ImportFileInput{{Path: ".github/workflows/dup.yml", Data: []byte(dup)}}, ImportOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Drafts) != 0 || (hasFinding(res.Findings, ImportCodeIncomplete, "") == nil && hasFinding(res.Findings, ImportCodeParse, "") == nil) {
+		t.Fatalf("duplicate keys: %+v", res)
+	}
+
+	// Path length is limited.
+	if _, err := Import([]ImportFileInput{{Path: strings.Repeat("p", MaxImportPathLen+1) + ".yml", Data: []byte("on: push")}}, ImportOptions{}); !errors.Is(err, ErrImportTooLarge) {
+		t.Fatalf("long path: %v", err)
+	}
+
+	// Secrets in a bare if:, a long default, a duplicate param after
+	// renaming, and an absurd timeout.
+	gha := `name: x
+on:
+  workflow_dispatch:
+    inputs:
+      a.b: {default: one}
+      a_b: {default: two}
+      notes: {default: "` + strings.Repeat("n", maxImportDefaultLen+1) + `"}
+      ssh_key: {default: abc}
+jobs:
+  deploy:
+    if: secrets.DEPLOY_KEY != ''
+    timeout-minutes: 9223372036854775807
+    runs-on: x
+    steps: [{run: x}]
+`
+	_, d := importOne(t, ImportFileInput{Path: ".github/workflows/x.yml", Data: []byte(gha)}, ImportOptions{})
+	if f := hasFinding(d.Findings, ImportCodeSecretReference, "deploy"); f == nil || f.Placeholder != "<secret:DEPLOY_KEY>" {
+		t.Errorf("a secret in a bare if: must be reported: %+v", d.Findings)
+	}
+	if hasFinding(d.Findings, ImportCodeParamDefault, "") == nil {
+		t.Error("a long default must be reported")
+	}
+	params := map[string]Param{}
+	for _, p := range d.Workflow.Spec.Params {
+		params[p.Name] = p
+	}
+	if params["notes"].Default != "" || !params["notes"].Required || params["ssh_key"].Default != "" {
+		t.Errorf("params = %+v", params)
+	}
+	renamed := 0
+	for _, f := range d.Findings {
+		if f.Code == ImportCodeParamRenamed && f.Severity == ImportUnsupported {
+			renamed++
+		}
+	}
+	if renamed != 1 {
+		t.Errorf("a param dropped after renaming must be reported once: %+v", d.Findings)
+	}
+	if got := d.Workflow.Step("deploy").Timeout; got != MaxStepTimeout.String() {
+		t.Errorf("huge timeout-minutes = %q, want capped", got)
+	}
+
+	// Tekton: Pipelines-as-Code triggers, a secret workspace binding and
+	// run params on the PipelineRun, a git resolver URL with credentials,
+	// and retries that would overflow.
+	tkn := `apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata: {name: build}
+spec:
+  tasks:
+    - name: fetch
+      retries: 9223372036854775807
+      taskRef:
+        resolver: git
+        params:
+          - {name: url, value: "https://user:hunter2@git.example/tasks.git"}
+          - {name: pathInRepo, value: task.yaml}
+---
+apiVersion: tekton.dev/v1
+kind: PipelineRun
+metadata:
+  name: build-on-push
+  annotations:
+    pipelinesascode.tekton.dev/on-event: "[push]"
+spec:
+  pipelineRef: {name: build}
+  params:
+    - {name: revision, value: main}
+  workspaces:
+    - name: git-auth
+      secret: {secretName: pac-git-basic-auth}
+`
+	res, d = importOne(t, ImportFileInput{Path: ".tekton/build.yaml", Data: []byte(tkn)}, ImportOptions{})
+	if hasFinding(d.Findings, ImportCodeTriggers, "") == nil {
+		t.Error("Tekton triggers must be reported")
+	}
+	found := false
+	for _, f := range d.Findings {
+		if f.Code == ImportCodeSecretReference && f.Placeholder == "<secret:pac-git-basic-auth>" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("a PipelineRun secret workspace must be reported: %+v", d.Findings)
+	}
+	if hasFinding(d.Findings, ImportCodeRunParams, "") == nil {
+		t.Error("PipelineRun params must be reported")
+	}
+	if st := d.Workflow.Step("fetch"); st.Retry == nil || st.Retry.MaxAttempts != MaxAttemptsLimit {
+		t.Errorf("huge retries = %+v, want capped", st.Retry)
+	}
+	assertNothingCarried(t, res, "hunter2")
+}

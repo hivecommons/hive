@@ -48,6 +48,16 @@ type taskWorkflowImportDraft struct {
 	Saved       *taskworkflow.Definition   `json:"saved,omitempty"`
 }
 
+// taskImportAuditMax caps a source path or pipeline name in an audit line.
+const taskImportAuditMax = 128
+
+func clipAudit(v string) string {
+	if len(v) <= taskImportAuditMax {
+		return v
+	}
+	return v[:taskImportAuditMax]
+}
+
 func (s *Server) handleTaskWorkflowImport(w http.ResponseWriter, r *http.Request) {
 	eng, ok := s.taskEngine(w)
 	if !ok || !requireOwnerRole(w, r) {
@@ -110,16 +120,22 @@ func (s *Server) handleTaskWorkflowImport(w http.ResponseWriter, r *http.Request
 			}
 		}
 		user := requestUser(r)
+		var saved []string
 		for i := range out {
 			d := &out[i]
 			def := &taskworkflow.Definition{Name: d.Workflow.Metadata.Name, Enabled: false, Workflow: *d.Workflow, SavedBy: user, SavedAt: time.Now().UTC()}
-			if err := eng.Store().SaveDefinition(def); err != nil {
-				jsonError(w, err.Error(), http.StatusBadRequest)
+			if err := eng.Store().CreateDefinition(def); err != nil {
+				status := http.StatusBadRequest
+				if errors.Is(err, taskworkflow.ErrExists) {
+					status = http.StatusConflict
+				}
+				jsonStatusResponse(w, status, map[string]any{"ok": false, "error": err.Error(), "workflow": def.Name, "saved": saved})
 				return
 			}
 			d.Saved = def
+			saved = append(saved, def.Name)
 			s.auditFromRequest(r, "task_workflow_imported", auditDetail("workflow", def.Name, "revision", strconv.Itoa(def.Revision),
-				"enabled", "false", "system", d.Source.System, "source", d.Source.Path, "pipeline", d.Source.Pipeline), "")
+				"enabled", "false", "system", d.Source.System, "source", clipAudit(d.Source.Path), "pipeline", clipAudit(d.Source.Pipeline)), "")
 		}
 	}
 	jsonResponse(w, map[string]any{"drafts": out, "findings": res.Findings})

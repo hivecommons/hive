@@ -404,11 +404,19 @@ Findings have the same shape as for GitHub Actions. Tekton-specific codes:
 | `remote-task-ref` | a resolver or bundle `taskRef` | Noted; it is not fetched |
 | `custom-task` | a `taskRef` to a non-Tekton `apiVersion` | Nothing |
 | `step-commands-not-carried` | the task's `taskRef` or inline `taskSpec` steps | Nothing; write the step's prompt |
-| `secret-reference` | `secretKeyRef`, `secretRef` and secret workspace bindings | Nothing; the finding carries `<secret:NAME>` |
-| `secret-resource` | a `Secret` document in the file | Skipped; its values are not read |
+| `secret-reference` | `secretKeyRef`, `secretRef` and secret workspace bindings, in the pipeline and in the file's PipelineRuns and Tasks | Nothing; the finding carries `<secret:NAME>` |
+| `secret-resource` | a `Secret` document in the file | Skipped; its values are not carried |
 | `secret-default-dropped` | a param whose name or default looks like a credential | The default is not carried; the param becomes required |
 | `param-type` | an `array` or `object` param | A text param without the default |
 | `dependency-dropped` | a `runAfter` to an unknown task, a cycle, a duplicate task | The edge or task is dropped |
+| `triggers-not-carried` | Pipelines-as-Code annotations and Tekton Triggers that start the pipeline | Nothing; add `spec.schedule` or start runs from the API |
+| `run-params-not-carried` | a PipelineRun's `params` values | Nothing; pass them when starting a run |
+| `tekton-triggers`, `pipeline-resources`, `task-definitions`, `pipelineref-external` | Triggers resources, PipelineResources, Task documents, a PipelineRun naming a pipeline not in the files | Reported per file; not carried |
+| `retries`, `timeout` | `retries` of 10 or more, a `timeout` outside 1m to 24h | Capped or moved into the range |
+| `incomplete-source` | a task whose definition could not be matched | Its settings were not checked |
+
+The GitHub Actions guide lists the codes both systems share (`id-renamed`, `param-renamed`,
+`param-default-clipped`, file-level findings and limits).
 
 ## Next steps
 

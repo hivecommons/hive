@@ -39,6 +39,8 @@ var (
 	ErrNotFound   = errors.New("task workflow not found")
 	ErrRunUnknown = errors.New("task workflow run not found")
 	ErrBadRunID   = errors.New("bad run id")
+	// ErrExists is CreateDefinition's refusal: the name is taken.
+	ErrExists = errors.New("a task workflow with this name already exists")
 )
 
 var runIDRe = regexp.MustCompile(`^r-[0-9]{8}-[0-9]{6}-[0-9a-f]{8}$`)
@@ -101,6 +103,27 @@ func (s *Store) SaveDefinition(d *Definition) error {
 	default:
 		return err
 	}
+	d.SchemaVersion = SchemaVersion
+	d.Hash = Hash(&d.Workflow)
+	return writeJSONAtomic(s.defPath(d.Name), d)
+}
+
+// CreateDefinition writes d only if no definition has its name; the check
+// and the write happen under one lock, so it never replaces a workflow.
+func (s *Store) CreateDefinition(d *Definition) error {
+	if !idRe.MatchString(d.Name) || ReservedName(d.Name) {
+		return fmt.Errorf("%w: bad name %q", ErrNotFound, d.Name)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.readDefinition(d.Name)
+	switch {
+	case err == nil:
+		return ErrExists
+	case !errors.Is(err, ErrNotFound):
+		return err
+	}
+	d.Revision = 1
 	d.SchemaVersion = SchemaVersion
 	d.Hash = Hash(&d.Workflow)
 	return writeJSONAtomic(s.defPath(d.Name), d)

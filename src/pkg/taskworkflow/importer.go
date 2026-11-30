@@ -1,6 +1,7 @@
 package taskworkflow
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"path"
@@ -50,6 +51,14 @@ const (
 	maxImportDocuments = 200
 	// maxImportDetail caps the text a finding quotes from the source.
 	maxImportDetail = 200
+	// MaxImportPathLen caps a file path.
+	MaxImportPathLen = 512
+	// maxImportNameLen caps a pipeline name quoted in a draft's source.
+	maxImportNameLen = 128
+	// maxImportDefaultLen caps a param default carried from the source.
+	maxImportDefaultLen = 1024
+	// maxImportMinutes bounds timeout-minutes before it is multiplied.
+	maxImportMinutes = 7 * 24 * 60
 )
 
 // Import source systems.
@@ -104,6 +113,9 @@ const (
 	ImportCodeFinallyNotGuaranteed = "finally-not-guaranteed"
 	ImportCodeTriggers             = "triggers-not-carried"
 	ImportCodeConcurrency          = "concurrency-not-carried"
+	ImportCodeIncomplete           = "incomplete-source"
+	ImportCodeParamDefault         = "param-default-clipped"
+	ImportCodeRunParams            = "run-params-not-carried"
 )
 
 // ErrImportTooLarge is returned when the input is over an import limit.
@@ -179,6 +191,10 @@ func Import(files []ImportFileInput, opts ImportOptions) (*ImportResult, error) 
 	}
 	total := 0
 	for _, f := range files {
+		if len(f.Path) > MaxImportPathLen || strings.TrimSpace(f.Path) == "" {
+			return nil, fmt.Errorf("%w: a file path is empty or longer than %d bytes", ErrImportTooLarge, MaxImportPathLen)
+		}
+		total += len(f.Path)
 		if len(f.Data) > MaxImportFileBytes {
 			return nil, fmt.Errorf("%w: %s is larger than %d bytes", ErrImportTooLarge, f.Path, MaxImportFileBytes)
 		}
@@ -295,6 +311,7 @@ func importDescription(src ImportSource) string {
 
 // newDraft starts a draft for one pipeline.
 func newDraft(src ImportSource) *ImportedDraft {
+	src.Pipeline = clip(src.Pipeline, maxImportNameLen)
 	return &ImportedDraft{
 		Source: src,
 		Workflow: &TaskWorkflow{
@@ -401,8 +418,15 @@ func importGitHubActions(f ImportFileInput) (*ImportedDraft, []ImportFinding) {
 	if err != nil {
 		return nil, []ImportFinding{{Code: ImportCodeParse, Severity: ImportUnsupported, Path: f.Path, Detail: clip(err.Error(), maxImportDetail)}}
 	}
+	// The ingester reads a yaml.Node tree, which accepts duplicate keys; a
+	// map decode refuses them. If the map decode fails, the per-job checks
+	// below could not see the file, so no draft is made rather than one
+	// whose findings are silently missing.
 	var raw map[string]any
-	_ = yaml.Unmarshal(f.Data, &raw)
+	if err := yaml.Unmarshal(f.Data, &raw); err != nil {
+		return nil, []ImportFinding{{Code: ImportCodeIncomplete, Severity: ImportUnsupported, Path: f.Path,
+			Detail: "the file could not be read completely (" + clip(err.Error(), maxImportDetail) + "); fix it and import again"}}
+	}
 	jobs := mapOf(raw["jobs"])
 
 	d := newDraft(ImportSource{System: ImportSystemGitHubActions, Path: f.Path, Pipeline: pl.Name, PipelineID: pl.ID})
@@ -413,7 +437,7 @@ func importGitHubActions(f ImportFileInput) (*ImportedDraft, []ImportFinding) {
 	}
 	d.graphFindings(ingestFindings, ids)
 	ghaParams(d, mapOf(raw["on"]))
-	ghaTriggers(d, pl.Triggers)
+	reportTriggers(d, pl.Triggers)
 	if _, ok := raw["concurrency"]; ok {
 		d.find(ImportCodeConcurrency, ImportInfo, "", "", "the workflow's concurrency group is not carried; spec.concurrency caps steps within one run, and schedules never overlap runs")
 	}
@@ -445,6 +469,9 @@ func ghaJob(d *ImportedDraft, id string, n workflowmodel.Node, job map[string]an
 		d.find(ImportCodeContainer, ImportUnsupported, id, src, "the job container is not carried; the step runs on its agent")
 	}
 	if n.If != "" {
+		for _, name := range secretNamesInExpr(n.If) {
+			d.secretRef(id, src, name, "the job's if: condition")
+		}
 		d.find(ImportCodeIfCondition, ImportUnsupported, id, src, "the job's if: condition is not carried; the step runs whenever its dependencies succeed")
 	}
 	if n.Environment != "" {
@@ -507,8 +534,9 @@ func ghaParams(d *ImportedDraft, on map[string]any) {
 	}
 }
 
-// ghaTriggers reports the workflow's triggers, which a draft never carries.
-func ghaTriggers(d *ImportedDraft, triggers []workflowmodel.Trigger) {
+// reportTriggers reports the pipeline's triggers, which a draft never
+// carries.
+func reportTriggers(d *ImportedDraft, triggers []workflowmodel.Trigger) {
 	if len(triggers) == 0 {
 		return
 	}
@@ -530,6 +558,11 @@ func importTekton(files []ImportFileInput) ([]ImportedDraft, []ImportFinding) {
 	in := make([]tekton.File, 0, len(files))
 	raw := map[string][]map[string]any{}
 	for _, f := range files {
+		// Bound the documents before decoding any of them.
+		if bytes.Count(f.Data, []byte("\n---")) >= maxImportDocuments {
+			findings = append(findings, ImportFinding{Code: ImportCodeParse, Severity: ImportUnsupported, Path: f.Path, Detail: fmt.Sprintf("more than %d YAML documents", maxImportDocuments)})
+			continue
+		}
 		docs, err := tekton.SplitDocuments(f.Data)
 		if err != nil {
 			findings = append(findings, ImportFinding{Code: ImportCodeParse, Severity: ImportUnsupported, Path: f.Path, Detail: clip(err.Error(), maxImportDetail)})
@@ -549,9 +582,15 @@ func importTekton(files []ImportFileInput) ([]ImportedDraft, []ImportFinding) {
 		in = append(in, tekton.File{Path: f.Path, Data: f.Data})
 	}
 	res := tekton.Ingest(in)
+	for _, f := range res.Coverage.Findings {
+		if sev, ok := tektonFileCodes[f.Code]; ok {
+			findings = append(findings, ImportFinding{Code: f.Code, Severity: sev, Path: f.Path, Detail: clip(stripUserinfo(f.Detail), maxImportDetail) + "; not carried into a task workflow"})
+		}
+	}
 	drafts := []ImportedDraft{}
+	used := map[*map[string]any]bool{}
 	for _, pl := range res.Pipelines {
-		spec := tektonSpec(raw[pl.Path], pl.Name)
+		spec := tektonSpec(raw[pl.Path], pl.Name, used)
 		d := newDraft(ImportSource{System: ImportSystemTekton, Path: pl.Path, Pipeline: pl.Name, PipelineID: pl.ID})
 		ids, ok := d.addSteps(pl.Nodes)
 		if !ok {
@@ -559,7 +598,9 @@ func importTekton(files []ImportFileInput) ([]ImportedDraft, []ImportFinding) {
 			continue
 		}
 		d.graphFindings(res.Coverage.Findings, ids)
+		reportTriggers(d, pl.Triggers)
 		tektonPipeline(d, ids, pl, spec)
+		tektonOtherDocs(d, raw[pl.Path])
 		drafts = append(drafts, *d)
 	}
 	if len(res.Pipelines) == 0 && len(in) > 0 {
@@ -570,23 +611,56 @@ func importTekton(files []ImportFileInput) ([]ImportedDraft, []ImportFinding) {
 }
 
 // tektonSpec finds the pipeline spec named name among docs: a Pipeline's
-// spec, or a PipelineRun's embedded pipelineSpec.
-func tektonSpec(docs []map[string]any, name string) map[string]any {
-	for _, doc := range docs {
-		if tektonName(doc) != name {
+// spec, or a PipelineRun's embedded pipelineSpec. A document is matched to
+// one pipeline only, so two pipelines with one name each get their own.
+func tektonSpec(docs []map[string]any, name string, used map[*map[string]any]bool) map[string]any {
+	for i := range docs {
+		doc := docs[i]
+		if tektonName(doc) != name || used[&docs[i]] {
 			continue
 		}
 		spec := mapOf(doc["spec"])
 		switch stringOf(doc["kind"]) {
 		case "Pipeline":
+			used[&docs[i]] = true
 			return spec
 		case "PipelineRun":
 			if ps := mapOf(spec["pipelineSpec"]); ps != nil {
+				used[&docs[i]] = true
 				return ps
 			}
 		}
 	}
 	return nil
+}
+
+// tektonFileCodes are the ingester findings about a file that a draft
+// cannot carry, with the severity they are reported at.
+var tektonFileCodes = map[string]string{
+	tekton.CodeTektonTriggers:      ImportUnsupported,
+	tekton.CodePipelineResources:   ImportUnsupported,
+	tekton.CodeTaskDefinitions:     ImportInfo,
+	tekton.CodePipelineRefExternal: ImportInfo,
+}
+
+// tektonOtherDocs reports what the file's PipelineRuns and Tasks carry that
+// the draft does not: secrets (workspace bindings, secretKeyRef) and run
+// params.
+func tektonOtherDocs(d *ImportedDraft, docs []map[string]any) {
+	for _, doc := range docs {
+		kind := stringOf(doc["kind"])
+		switch kind {
+		case "PipelineRun", "Task", "ClusterTask", "TaskRun":
+		default:
+			continue
+		}
+		for _, name := range tektonSecretNames(doc) {
+			d.secretRef("", tektonName(doc), name, kind+" "+clip(tektonName(doc), maxImportDetail))
+		}
+		if kind == "PipelineRun" && len(mapsOf(mapOf(doc["spec"])["params"])) > 0 {
+			d.find(ImportCodeRunParams, ImportInfo, "", tektonName(doc), "the PipelineRun's param values are not carried; set them when starting a run")
+		}
+	}
 }
 
 func tektonName(doc map[string]any) string {
@@ -652,6 +726,7 @@ func tektonTask(d *ImportedDraft, id string, n workflowmodel.Node, t map[string]
 		d.find(ImportCodeMatrix, ImportUnsupported, id, src, "matrix is not expanded: the step runs once, not once per combination")
 	}
 	if t == nil {
+		d.find(ImportCodeIncomplete, ImportUnsupported, id, src, "the task's definition could not be matched in the file; its retries, timeout, secrets and other settings were not checked")
 		return
 	}
 	if _, ok := t["workspaces"]; ok {
@@ -672,7 +747,7 @@ func tektonTask(d *ImportedDraft, id string, n workflowmodel.Node, t map[string]
 	if ref := mapOf(t["taskRef"]); ref != nil {
 		switch {
 		case stringOf(ref["resolver"]) != "" || stringOf(ref["bundle"]) != "":
-			d.find(ImportCodeRemoteTask, ImportInfo, id, src, fmt.Sprintf("the task is resolved remotely (%s); it was not fetched", clip(n.Ref, maxImportDetail)))
+			d.find(ImportCodeRemoteTask, ImportInfo, id, src, fmt.Sprintf("the task is resolved remotely (%s); it was not fetched", clip(stripUserinfo(n.Ref), maxImportDetail)))
 		case stringOf(ref["apiVersion"]) != "" && !strings.HasPrefix(stringOf(ref["apiVersion"]), "tekton.dev/"):
 			d.find(ImportCodeCustomTask, ImportUnsupported, id, src, "custom task "+clip(stringOf(ref["apiVersion"]), maxImportDetail)+" is not carried")
 		}
@@ -680,7 +755,7 @@ func tektonTask(d *ImportedDraft, id string, n workflowmodel.Node, t map[string]
 	if _, ok := t["taskSpec"]; ok {
 		d.find(ImportCodeStepCommands, ImportInfo, id, src, "the inline taskSpec's steps are not copied into the prompt; write what the agent should do")
 	} else {
-		d.find(ImportCodeStepCommands, ImportInfo, id, src, fmt.Sprintf("task %s is not copied into the prompt; write what the agent should do", clip(n.Ref, maxImportDetail)))
+		d.find(ImportCodeStepCommands, ImportInfo, id, src, fmt.Sprintf("task %s is not copied into the prompt; write what the agent should do", clip(stripUserinfo(n.Ref), maxImportDetail)))
 	}
 	for _, name := range tektonSecretNames(t) {
 		d.secretRef(id, src, name, "the task")
@@ -691,7 +766,7 @@ func tektonTask(d *ImportedDraft, id string, n workflowmodel.Node, t map[string]
 			switch {
 			case !isInt || retries < 0:
 				d.find(ImportCodeRetries, ImportLossy, id, src, "retries is not a number and was not carried")
-			case retries+1 > MaxAttemptsLimit:
+			case retries >= MaxAttemptsLimit:
 				d.find(ImportCodeRetries, ImportLossy, id, src, fmt.Sprintf("retries %d is capped at %d attempts", retries, MaxAttemptsLimit))
 				st.Retry = &Retry{MaxAttempts: MaxAttemptsLimit}
 			case retries > 0:
@@ -771,6 +846,7 @@ func addParam(d *ImportedDraft, name string, p Param, seen map[string]bool) {
 		d.find(ImportCodeParamRenamed, ImportInfo, "", name, fmt.Sprintf("param %q is %q in the source", clean, clip(name, maxImportDetail)))
 	}
 	if seen[clean] {
+		d.find(ImportCodeParamRenamed, ImportUnsupported, "", name, fmt.Sprintf("param %q has the same name as another after renaming; this one was not carried", clean))
 		return
 	}
 	if len(d.Workflow.Spec.Params) >= MaxParams {
@@ -786,6 +862,12 @@ func addParam(d *ImportedDraft, name string, p Param, seen map[string]bool) {
 		p.Default = ""
 		p.Required = true
 	}
+	if len(p.Default) > maxImportDefaultLen {
+		d.Findings = append(d.Findings, ImportFinding{Code: ImportCodeParamDefault, Severity: ImportLossy, Path: d.Source.Path, Source: name,
+			Detail: fmt.Sprintf("the default is longer than %d bytes and was not carried; the param is required instead", maxImportDefaultLen)})
+		p.Default = ""
+		p.Required = true
+	}
 	if p.Default != "" {
 		p.Required = false
 	}
@@ -793,7 +875,7 @@ func addParam(d *ImportedDraft, name string, p Param, seen map[string]bool) {
 }
 
 // secretNameRe marks a param name that names a credential.
-var secretNameRe = regexp.MustCompile(`(?i)(secret|token|passw|pwd|api[-_]?key|private[-_]?key|credential|auth)`)
+var secretNameRe = regexp.MustCompile(`(?i)(secret|token|passw|pwd|key|credential|auth|cert)`)
 
 // secretValueRes are value shapes that are credentials whatever the name.
 var secretValueRes = []*regexp.Regexp{
@@ -829,18 +911,40 @@ func secretNamesIn(v any) []string {
 		if !strings.Contains(s, "${{") {
 			return
 		}
-		for _, m := range ghaSecretRe.FindAllStringSubmatch(s, -1) {
-			name := m[1]
-			if name == "" {
-				name = m[2]
-			}
-			if name != "" {
-				set[clip(name, maxImportDetail)] = true
-			}
+		for _, name := range secretNamesInExpr(s) {
+			set[name] = true
 		}
 	})
 	return sortedSet(set)
 }
+
+// ghaBareSecretRe finds a bare secrets context (toJSON(secrets)).
+var ghaBareSecretRe = regexp.MustCompile(`\bsecrets\b`)
+
+// secretNamesInExpr lists secret references in an expression, with or
+// without ${{ }}; "*" stands for the whole secrets context.
+func secretNamesInExpr(expr string) []string {
+	set := map[string]bool{}
+	for _, m := range ghaSecretRe.FindAllStringSubmatch(expr, -1) {
+		name := m[1]
+		if name == "" {
+			name = m[2]
+		}
+		if name != "" {
+			set[clip(name, maxImportDetail)] = true
+		}
+	}
+	if len(set) == 0 && ghaBareSecretRe.MatchString(expr) {
+		set["*"] = true
+	}
+	return sortedSet(set)
+}
+
+// userinfoRe matches the user:password@ part of a URL.
+var userinfoRe = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^/@\s]+@`)
+
+// stripUserinfo removes credentials from any URL in s.
+func stripUserinfo(s string) string { return userinfoRe.ReplaceAllString(s, "$1") }
 
 func walkStringsIn(v any, fn func(string)) {
 	switch x := v.(type) {
@@ -966,8 +1070,14 @@ func intOf(v any) (int, bool) {
 func minutesOf(v any) time.Duration {
 	switch x := v.(type) {
 	case int:
+		if x > maxImportMinutes {
+			x = maxImportMinutes
+		}
 		return time.Duration(x) * time.Minute
 	case float64:
+		if x > maxImportMinutes {
+			x = maxImportMinutes
+		}
 		return time.Duration(x * float64(time.Minute))
 	}
 	return 0
