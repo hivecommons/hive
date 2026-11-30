@@ -310,7 +310,7 @@ func FallbackPrice(model string) (ModelPrice, bool) {
 	switch {
 	case id == "":
 		return tierMid, false
-	case strings.Contains(id, "mini") || strings.Contains(id, "flash") ||
+	case hasIDSegment(id, "mini") || strings.Contains(id, "flash") ||
 		strings.Contains(id, "haiku") || strings.Contains(id, "lite") ||
 		strings.Contains(id, "small") || strings.Contains(id, "nano"):
 		return tierCheap, false
@@ -322,6 +322,18 @@ func FallbackPrice(model string) (ModelPrice, bool) {
 		// Unknown mid-size (most GPT-5.x/codex/sonnet-class ids land here).
 		return tierMid, false
 	}
+}
+
+// hasIDSegment reports whether seg is a whole dash-separated segment of a
+// normalized id ("gpt-5-mini", "o4-mini"). A plain substring check is wrong for
+// "mini" because every Gemini id contains it ("ge-mini").
+func hasIDSegment(id, seg string) bool {
+	for _, part := range strings.Split(id, "-") {
+		if part == seg {
+			return true
+		}
+	}
+	return false
 }
 
 // EstimateCostUSD computes the estimated dollar cost for the given token counts.
