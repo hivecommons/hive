@@ -24,53 +24,68 @@ func reviewerGateClient(t *testing.T, withReviewer bool) *Client {
 	return c
 }
 
-func TestReviewerLoginIsTheHiveInReviewGates(t *testing.T) {
+// reviewerThreadComment is a thread comment as GraphQL names the reviewer
+// App: a Bot with no "[bot]" suffix.
+func reviewerThreadComment() rawReviewComment {
+	var cmt rawReviewComment
+	cmt.Author.Login = "example-reviewer"
+	cmt.Author.Typename = "Bot"
+	return cmt
+}
+
+func TestReviewerLoginIsTheHiveInReviewSitesOnly(t *testing.T) {
 	c := reviewerGateClient(t, true)
-	if !c.IsHiveAuthorLogin(testReviewerLogin) {
-		t.Error("IsHiveAuthorLogin must match the reviewer App login")
+	for _, login := range []string{testReviewerLogin, "example-reviewer"} {
+		if !c.isHiveReviewLogin(login) {
+			t.Errorf("isHiveReviewLogin(%q) = false, want the reviewer App counted in review sites", login)
+		}
 	}
-	if !c.isHiveLogin(testReviewerLogin) {
-		t.Error("isHiveLogin must match the reviewer App login, so thread-reply counts include its replies")
+	if !c.isOwnThreadAuthor(reviewerThreadComment()) {
+		t.Error("a reviewer App thread comment must be the hive's own thread")
 	}
-	if !c.isHiveAccount(&gh.User{Login: gh.Ptr(testReviewerLogin)}) {
-		t.Error("isHiveAccount must match the reviewer App login")
+	// Author trust stays on the author identities: a PR, issue or comment
+	// from the reviewer App is not hive-authored.
+	if c.IsHiveAuthorLogin(testReviewerLogin) || c.isHiveLogin(testReviewerLogin) ||
+		c.isHiveAccount(&gh.User{Login: gh.Ptr(testReviewerLogin)}) || isHiveBotLogin(c.hiveBotLogins(), testReviewerLogin) {
+		t.Error("the reviewer App login must not pass the author trust checks")
 	}
-	if !isHiveBotLogin(c.hiveBotLogins(), testReviewerLogin) {
-		t.Errorf("hiveBotLogins = %v, want the reviewer App login", c.hiveBotLogins())
-	}
-	if !c.IsHiveAuthorLogin(testAuthorLogin) || !c.isHiveLogin(testAuthorLogin) {
+	if !c.isHiveReviewLogin(testAuthorLogin) || !c.IsHiveAuthorLogin(testAuthorLogin) {
 		t.Error("the author App login must still be the hive")
 	}
-	if c.IsHiveAuthorLogin("someone-else[bot]") || c.isHiveLogin("alice") {
+	if c.isHiveReviewLogin("someone-else[bot]") || c.isHiveReviewLogin("alice") {
 		t.Error("another account must never be the hive")
 	}
 }
 
 func TestReviewerLoginUnsetChangesNothing(t *testing.T) {
 	c := reviewerGateClient(t, false)
-	if c.IsHiveAuthorLogin(testReviewerLogin) || c.isHiveLogin(testReviewerLogin) ||
-		c.isHiveAccount(&gh.User{Login: gh.Ptr(testReviewerLogin)}) || isHiveBotLogin(c.hiveBotLogins(), testReviewerLogin) {
+	if c.isHiveReviewLogin(testReviewerLogin) ||
+		c.isOwnThreadAuthor(reviewerThreadComment()) {
 		t.Fatal("with no reviewer identity the reviewer login must not be the hive")
-	}
-	if !isHiveBotLogin(c.hiveBotLogins(), testAuthorLogin) {
-		t.Fatalf("hiveBotLogins = %v, want the author App login", c.hiveBotLogins())
 	}
 }
 
-func TestReviewerChangeRequestIsSupersededAsOwn(t *testing.T) {
+func TestReviewerChangeRequestIsSupersededOnlyByTheReviewer(t *testing.T) {
 	prev := openChangeRequestsCheck
 	openChangeRequestsCheck = func(context.Context, *gh.Client, string, string, int) ([]reviewgate.Block, error) {
 		return []reviewgate.Block{{Reviewer: testReviewerLogin, ReviewID: 3}}, nil
 	}
 	t.Cleanup(func() { openChangeRequestsCheck = prev })
 
-	opts := changesRequestedGateOptions{supersedesOwn: true}
-	with := reviewerGateClient(t, true)
-	if err := with.gateChangesRequested(context.Background(), "o/r", 7, ChangesRequestedGateActionApprove, PRAuditPathRelay, opts); err != nil {
-		t.Fatalf("reviewer App change request blocked the hive's own approval: %v", err)
+	ctx := context.Background()
+	c := reviewerGateClient(t, true)
+	relay := changesRequestedGateOptions{supersedesOwn: true, supersedesReviewer: true}
+	if err := c.gateChangesRequested(ctx, "o/r", 7, ChangesRequestedGateActionApprove, PRAuditPathRelay, relay); err != nil {
+		t.Fatalf("the reviewer's own verdict must supersede its change request: %v", err)
+	}
+	// The queue approval posts as the author App, which does not supersede
+	// the reviewer's change request.
+	queue := changesRequestedGateOptions{allowOverride: true, supersedesOwn: true}
+	if err := c.gateChangesRequested(ctx, "o/r", 7, ChangesRequestedGateActionApprove, PRAuditPathQueue, queue); err == nil {
+		t.Fatal("a reviewer App change request must block an author-App queue approval")
 	}
 	without := reviewerGateClient(t, false)
-	if err := without.gateChangesRequested(context.Background(), "o/r", 7, ChangesRequestedGateActionApprove, PRAuditPathRelay, opts); err == nil {
+	if err := without.gateChangesRequested(ctx, "o/r", 7, ChangesRequestedGateActionApprove, PRAuditPathRelay, relay); err == nil {
 		t.Fatal("with no reviewer identity that login is a stranger, and its change request must block")
 	}
 }

@@ -69,6 +69,11 @@ type changesRequestedGateOptions struct {
 	// supersedesOwn drops the hive's own change requests: the approval about
 	// to be posted from that identity is what supersedes them on GitHub.
 	supersedesOwn bool
+	// supersedesReviewer also drops the reviewer App's change requests. Only
+	// the review relay posting as the reviewer sets it: that verdict is what
+	// clears them (it dismisses them afterwards). An author-App approval,
+	// such as a queue approval, never supersedes the reviewer's request.
+	supersedesReviewer bool
 }
 
 func (c *Client) gateChangesRequested(ctx context.Context, repo string, number int, action, path string, opts changesRequestedGateOptions) error {
@@ -85,9 +90,13 @@ func (c *Client) gateChangesRequested(ctx context.Context, repo string, number i
 	if opts.supersedesOwn {
 		kept := blocks[:0]
 		for _, b := range blocks {
-			if !c.IsHiveAuthorLogin(b.Reviewer) && !c.isHiveAccount(&gh.User{Login: gh.Ptr(b.Reviewer)}) {
-				kept = append(kept, b)
+			if c.IsHiveAuthorLogin(b.Reviewer) || c.isHiveAccount(&gh.User{Login: gh.Ptr(b.Reviewer)}) {
+				continue
 			}
+			if opts.supersedesReviewer && c.isReviewerLogin(b.Reviewer) {
+				continue
+			}
+			kept = append(kept, b)
 		}
 		blocks = kept
 	}

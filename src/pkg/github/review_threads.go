@@ -153,18 +153,15 @@ func (c *Client) getFixHumanPRs() bool {
 }
 
 // isHiveLogin reports whether login is one of this hive's own accounts: the
-// App bot, the opt-in reviewer App (#20561), or project.ai_author when
-// configured. It is the "hive-authored" test for PRs and the "our reply" test
-// for the per-thread attempt counter, which must count the reviewer's replies.
+// App bot, or project.ai_author when configured. It is the "hive-authored"
+// test for PRs; the per-thread attempt counter uses isHiveReviewLogin, which
+// also counts the reviewer App's replies.
 func (c *Client) isHiveLogin(login string) bool {
 	login = strings.TrimSpace(login)
 	if login == "" {
 		return false
 	}
 	if c.appBotLogin != "" && strings.EqualFold(login, c.appBotLogin) {
-		return true
-	}
-	if c.isReviewerLogin(login) {
 		return true
 	}
 	return c.getHiveIdentity().Matches(login)
@@ -405,7 +402,7 @@ func (c *Client) CollectReviewThreads(ctx context.Context, prs []PullRequest, no
 		if !hasBotThread(raw, bots) {
 			continue
 		}
-		threads, excluded := filterReviewThreadsWithPriorityCount(raw, bots, c.isHiveLogin)
+		threads, excluded := filterReviewThreadsWithPriorityCount(raw, bots, c.isHiveReviewLogin)
 		if threads == nil {
 			threads = []ReviewThread{}
 		}
@@ -521,7 +518,7 @@ func (c *Client) fetchReviewThreadNode(ctx context.Context, threadID string) (*r
 	if len(n.Comments.Nodes) > 0 {
 		out.FirstAuthor = n.Comments.Nodes[0].Author.Login
 		for _, cmt := range n.Comments.Nodes[1:] {
-			if c.isHiveLogin(cmt.Author.Login) {
+			if c.isHiveReviewLogin(cmt.Author.Login) {
 				out.HiveReplies++
 			}
 		}
@@ -555,14 +552,15 @@ func (c *Client) resolveReviewThread(ctx context.Context, threadID string) error
 }
 
 // replyToReviewThread runs the addPullRequestReviewThreadReply mutation.
-// With a reviewer App identity installed the reply is posted as the reviewer
-// (#20562); without one it is posted by the author App as before.
-func (c *Client) replyToReviewThread(ctx context.Context, threadID, body string) error {
+// asReviewer posts it as the reviewer App when one is usable (#20562): only
+// the review relay's thread replies ask for that. Without a reviewer identity,
+// and for every other caller, the author App posts as before.
+func (c *Client) replyToReviewThread(ctx context.Context, threadID, body string, asReviewer bool) error {
 	const q = `mutation($id: ID!, $body: String!) {
   addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: $id, body: $body}) { comment { id } }
 }`
 	vars := map[string]any{"id": threadID, "body": body}
-	if cl, _, ok := c.postingReviewer(); ok {
+	if cl, _, ok := c.postingReviewer(); ok && asReviewer {
 		return graphQLWith(ctx, cl, q, vars, nil)
 	}
 	return c.graphQL(ctx, q, vars, nil)

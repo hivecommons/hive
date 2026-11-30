@@ -473,7 +473,7 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 	// it into the same suppressed verdict or COMMENT a sentinel label does.
 	if apiEvent == "APPROVE" {
 		if gateErr := c.gateChangesRequested(ctx, req.Repo, req.Number, ChangesRequestedGateActionApprove, PRAuditPathRelay,
-			changesRequestedGateOptions{supersedesOwn: true}); gateErr != nil {
+			changesRequestedGateOptions{supersedesOwn: true, supersedesReviewer: c.HasPostingReviewer()}); gateErr != nil {
 			if errors.Is(gateErr, reviewgate.ErrUnreadable) {
 				// A failed review read is transient: retry the request
 				// rather than downgrade the verdict for good.
@@ -569,14 +569,18 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 	reviewerNote := ""
 	clearsReviewerChange := false
 	if viaReviewer {
+		requestedChanges := apiEvent == "REQUEST_CHANGES"
 		if apiEvent == "APPROVE" {
 			apiEvent, state, _ = reviewEventToAPI("comment")
 			req.Body = contributorCommentBody(req.Body)
 			reviewerNote = reviewerApproveAsCommentNote
-			clearsReviewerChange = true
-		} else if verdictClearsChangeRequest(req.Report, c.perspectives) {
-			clearsReviewerChange = true
 		}
+		// Only a verdict that is clean for every perspective on the PR's
+		// current head clears the reviewer's change request: one
+		// perspective's clean verdict says nothing of another's request,
+		// and a late verdict on an older head says nothing of a newer one.
+		clearsReviewerChange = !requestedChanges && !resolveThread && !threadReply &&
+			c.verdictClearsOnCurrentHead(ctx, req.Repo, req.Number, req.Report)
 	}
 
 	// Authorized and well-formed, but nothing to post: record and finish
@@ -927,7 +931,7 @@ func (c *Client) handleReviewThreadRequest(ctx context.Context, path string, req
 		if leak, ok := c.scanCanaryText(req.Body, "hive-review:"+req.Repo); ok && c.canaryFailClosed {
 			err = fmt.Errorf("ioscan canary leak detected: agent=%s source=%s", leak.Agent, leak.Source)
 		} else {
-			err = c.replyToReviewThread(ctx, threadID, body)
+			err = c.replyToReviewThread(ctx, threadID, body, true)
 		}
 	}
 	if err != nil {

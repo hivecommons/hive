@@ -668,20 +668,16 @@ func (c *Client) SetAdditionalBotLogins(logins []string) {
 }
 
 // hiveBotLogins returns every configured hive-filed-issue author login: the
-// client's own App bot plus any additional ones, and the opt-in reviewer App
-// login when one is installed (#20561), so the hive reads its reviewer's
-// reviews and comments as its own. Empty for PAT-auth clients with nothing
-// configured.
+// client's own App bot plus any additional ones. Empty for PAT-auth clients
+// with nothing configured. It never includes the reviewer App: that login
+// only ever posts reviews, and must not pass author trust checks (#20561);
+// see isHiveReviewLogin.
 func (c *Client) hiveBotLogins() []string {
 	var out []string
 	if l := strings.TrimSpace(c.appBotLogin); l != "" {
 		out = append(out, l)
 	}
-	out = append(out, c.additionalBotLogins...)
-	if l := c.reviewerBotLogin(); l != "" {
-		out = append(out, l)
-	}
-	return out
+	return append(out, c.additionalBotLogins...)
 }
 
 // reviewerBotLogin returns the reviewer App's bot login, or "" when no
@@ -695,11 +691,23 @@ func (c *Client) reviewerBotLogin() string {
 }
 
 // isReviewerLogin reports whether login is the installed reviewer App's bot
-// login. It is false whenever no reviewer identity is installed.
+// login. GraphQL names an App bot without the REST "[bot]" suffix, so both
+// spellings match. It is false whenever no reviewer identity is installed.
 func (c *Client) isReviewerLogin(login string) bool {
-	reviewer := c.reviewerBotLogin()
-	login = strings.TrimSpace(login)
+	reviewer := strings.TrimSuffix(c.reviewerBotLogin(), "[bot]")
+	login = strings.TrimSuffix(strings.TrimSpace(login), "[bot]")
 	return reviewer != "" && login != "" && strings.EqualFold(login, reviewer)
+}
+
+// isHiveReviewLogin reports whether login posted a review, review comment or
+// thread reply as the hive: one of the hive's own accounts (isHiveLogin,
+// IsHiveAuthorLogin) or the reviewer App (#20561). It is for review sites
+// only; PR, issue and comment authorship stay on the author identities.
+func (c *Client) isHiveReviewLogin(login string) bool {
+	if c == nil {
+		return false
+	}
+	return c.isReviewerLogin(login) || c.isHiveLogin(login) || c.IsHiveAuthorLogin(login)
 }
 
 func isHiveBotLogin(logins []string, login string) bool {

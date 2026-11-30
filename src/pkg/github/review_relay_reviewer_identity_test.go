@@ -35,6 +35,7 @@ type reviewerCall struct {
 type reviewerRelayFake struct {
 	mu       sync.Mutex
 	prAuthor string
+	headSHA  string
 	reviews  []map[string]any
 	calls    []reviewerCall
 }
@@ -91,7 +92,7 @@ func (f *reviewerRelayFake) serve(t *testing.T) *httptest.Server {
 			if !strings.HasSuffix(f.prAuthor, "[bot]") {
 				typ = "User"
 			}
-			_, _ = io.WriteString(w, `{"number":5,"user":{"login":"`+f.prAuthor+`","type":"`+typ+`"}}`)
+			_, _ = io.WriteString(w, `{"number":5,"head":{"sha":"`+f.headSHA+`"},"user":{"login":"`+f.prAuthor+`","type":"`+typ+`"}}`)
 		default:
 			f.record(r, "")
 			w.WriteHeader(http.StatusNotFound)
@@ -155,16 +156,41 @@ func TestReviewRelay_ReviewerRequestChangesOnOwnPRSignedByReviewer(t *testing.T)
 	}
 }
 
+// reviewerTestReviews is PR 5's review list: a reviewer App change request,
+// a maintainer's change request and a reviewer COMMENT.
+func reviewerTestReviews() []map[string]any {
+	return []map[string]any{
+		{"id": 3, "state": "CHANGES_REQUESTED", "submitted_at": "2026-11-01T00:00:00Z", "user": map[string]string{"login": testReviewerLogin}},
+		{"id": 4, "state": "CHANGES_REQUESTED", "submitted_at": "2026-11-01T00:00:00Z", "user": map[string]string{"login": "maintainer"}},
+		{"id": 6, "state": "COMMENTED", "submitted_at": "2026-11-01T00:00:00Z", "user": map[string]string{"login": testReviewerLogin}},
+	}
+}
+
+// singlePerspective makes c review with the correctness perspective only, so
+// one report covers every perspective.
+func singlePerspective(t *testing.T, c *Client, names ...string) {
+	t.Helper()
+	set, err := review.NewPerspectiveSet(names, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.SetPerspectives(set)
+}
+
+const testHead = "abc1234def5678"
+
 func TestReviewRelay_ReviewerApproveBecomesCommentAndDismissesOwnChangeRequest(t *testing.T) {
-	f := &reviewerRelayFake{prAuthor: testAuthorLogin, reviews: []map[string]any{
+	f := &reviewerRelayFake{prAuthor: testAuthorLogin, headSHA: testHead, reviews: []map[string]any{
 		{"id": 3, "state": "CHANGES_REQUESTED", "submitted_at": "2026-11-01T00:00:00Z", "user": map[string]string{"login": testReviewerLogin}},
 		{"id": 4, "state": "CHANGES_REQUESTED", "submitted_at": "2026-11-01T00:00:00Z", "user": map[string]string{"login": "maintainer"}},
 		{"id": 6, "state": "COMMENTED", "submitted_at": "2026-11-01T00:00:00Z", "user": map[string]string{"login": testReviewerLogin}},
 	}}
 	srv := f.serve(t)
 	c := reviewerRelayClient(t, srv.URL, true)
+	singlePerspective(t, c, "correctness")
 
-	resp := runReviewRequest(t, c, ReviewRequest{Repo: "o/r", Number: 5, Event: "approve", Agent: "reviewer"})
+	resp := runReviewRequest(t, c, ReviewRequest{Repo: "o/r", Number: 5, Event: "approve", Agent: "reviewer",
+		Report: validVerdictJSONWithHead(t, "o/r", 5, "correctness", "approve", testHead)})
 
 	posts := f.matching(http.MethodPost, "/pulls/5/reviews")
 	if len(posts) != 1 || posts[0].event != "COMMENT" || !strings.Contains(posts[0].auth, testReviewerToken) {
@@ -236,7 +262,7 @@ func TestReplyToReviewThreadPostsAsReviewer(t *testing.T) {
 			f := &reviewerRelayFake{prAuthor: testAuthorLogin}
 			srv := f.serve(t)
 			c := reviewerRelayClient(t, srv.URL, tc.withReviewer)
-			if err := c.replyToReviewThread(context.Background(), "PRRT_bot", "Fixed in the next push."); err != nil {
+			if err := c.replyToReviewThread(context.Background(), "PRRT_bot", "Fixed in the next push.", true); err != nil {
 				t.Fatal(err)
 			}
 			calls := f.matching(http.MethodPost, "/graphql")
@@ -273,12 +299,25 @@ func TestReviseUsesTheClientThatPostedTheReview(t *testing.T) {
 	}
 }
 
-func TestVerdictClearsChangeRequest(t *testing.T) {
-	if verdictClearsChangeRequest("", review.PerspectiveSet{}) {
+func TestCleanReportHead(t *testing.T) {
+	one, err := review.NewPerspectiveSet([]string{"correctness"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cleanReportHead("", one); ok {
 		t.Fatal("an empty report must never clear a change request")
 	}
-	if verdictClearsChangeRequest("{not json", review.PerspectiveSet{}) {
+	if _, ok := cleanReportHead("{not json", one); ok {
 		t.Fatal("an invalid report must never clear a change request")
+	}
+	if _, ok := cleanReportHead(validVerdictJSON(t, "o/r", 5, "correctness", "approve"), one); ok {
+		t.Fatal("a report with no head must never clear a change request")
+	}
+	if _, ok := cleanReportHead(validVerdictJSONWithHead(t, "o/r", 5, "correctness", "request_changes", testHead), one); ok {
+		t.Fatal("a non-approving report must never clear a change request")
+	}
+	if head, ok := cleanReportHead(validVerdictJSONWithHead(t, "o/r", 5, "correctness", "approve", testHead), one); !ok || head != testHead {
+		t.Fatalf("clean full report = %q, %v; want %q, true", head, ok, testHead)
 	}
 }
 
@@ -295,5 +334,47 @@ func TestReviewRelay_ReviewerWithoutLoginStaysOnAuthorApp(t *testing.T) {
 		if strings.Contains(p.auth, testReviewerToken) {
 			t.Fatalf("call %+v used the reviewer token although its login is unknown", p)
 		}
+	}
+}
+
+func TestReviewRelay_ReviewerDismissalNeedsACleanVerdictOnTheCurrentHead(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		perspectives []string
+		event, body  string
+		reportHead   string
+	}{
+		{"one perspective of two", []string{"correctness", "security"}, "approve", "", testHead},
+		{"verdict on an older head", []string{"correctness"}, "approve", "", "0000000older"},
+		{"a change request with a clean report", []string{"correctness"}, "request_changes", "Please rename this.", testHead},
+		{"no report", []string{"correctness"}, "approve", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &reviewerRelayFake{prAuthor: testAuthorLogin, headSHA: testHead, reviews: reviewerTestReviews()}
+			srv := f.serve(t)
+			c := reviewerRelayClient(t, srv.URL, true)
+			singlePerspective(t, c, tc.perspectives...)
+			req := ReviewRequest{Repo: "o/r", Number: 5, Event: tc.event, Body: tc.body, Agent: "reviewer"}
+			if tc.reportHead != "" {
+				req.Report = validVerdictJSONWithHead(t, "o/r", 5, "correctness", "approve", tc.reportHead)
+			}
+			runReviewRequest(t, c, req)
+			if got := f.matching(http.MethodPut, "/dismissals"); len(got) != 0 {
+				t.Fatalf("dismissals = %+v, want none", got)
+			}
+		})
+	}
+}
+
+func TestReplyToReviewThreadStaysOnAuthorForOtherCallers(t *testing.T) {
+	f := &reviewerRelayFake{prAuthor: testAuthorLogin}
+	srv := f.serve(t)
+	c := reviewerRelayClient(t, srv.URL, true)
+	if err := c.replyToReviewThread(context.Background(), "PRRT_bot", "Ready for a person to merge.", false); err != nil {
+		t.Fatal(err)
+	}
+	calls := f.matching(http.MethodPost, "/graphql")
+	if len(calls) != 1 || strings.Contains(calls[0].auth, testReviewerToken) {
+		t.Fatalf("graphql calls = %+v, want one signed by the author App", calls)
 	}
 }

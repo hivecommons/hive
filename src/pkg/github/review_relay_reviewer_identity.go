@@ -49,32 +49,74 @@ func (c *Client) reviewPoster() (*gh.Client, string, bool) {
 	return c.client, strings.TrimSpace(c.appBotLogin), false
 }
 
-// verdictClearsChangeRequest reports whether a verdict report says the PR is
-// clean: every perspective approves (or does not apply) with no findings and
-// no decision asked. Such a verdict lifts the reviewer's own earlier change
-// request. An empty or invalid report never does.
-func verdictClearsChangeRequest(report string, set review.PerspectiveSet) bool {
+// HasPostingReviewer reports whether reviews are posted as the reviewer App.
+func (c *Client) HasPostingReviewer() bool {
+	_, _, ok := c.postingReviewer()
+	return ok
+}
+
+// cleanReportHead returns the head SHA a verdict report is clean for: every
+// perspective of set has a report, each approves (or does not apply) with no
+// findings and no decision asked, none is a review head's raw report, and all
+// name the same head. ok is false otherwise, and for an empty or invalid
+// report.
+func cleanReportHead(report string, set review.PerspectiveSet) (string, bool) {
 	report = strings.TrimSpace(report)
 	if report == "" {
-		return false
+		return "", false
 	}
 	reports, err := review.ValidateReportsFor([]byte(report), set)
 	if err != nil || len(reports) == 0 {
-		return false
+		return "", false
 	}
+	covered := map[review.Perspective]bool{}
+	head := ""
 	for _, r := range reports {
 		if r.DecisionRequested || len(r.Findings) > 0 {
-			return false
+			return "", false
 		}
 		if !r.NotApplicable && r.Verdict != review.VerdictApprove {
-			return false
+			return "", false
+		}
+		if strings.TrimSpace(r.Head) != "" && !r.Decided {
+			return "", false
+		}
+		sha := strings.TrimSpace(r.HeadSHA)
+		if sha == "" || (head != "" && !review.SameHeadSHA(head, sha)) {
+			return "", false
+		}
+		head = sha
+		covered[r.Perspective] = true
+	}
+	for _, p := range set.List() {
+		if !covered[p] {
+			return "", false
 		}
 	}
-	return true
+	return head, true
+}
+
+// verdictClearsOnCurrentHead reports whether report is clean for every
+// perspective on the PR's current head (cleanReportHead). The head is read
+// fresh; a read failure never clears.
+func (c *Client) verdictClearsOnCurrentHead(ctx context.Context, repo string, number int, report string) bool {
+	head, ok := cleanReportHead(report, c.perspectives)
+	if !ok || c == nil || c.client == nil {
+		return false
+	}
+	owner, repoName := c.splitRepo(repo)
+	pr, _, err := c.client.PullRequests.Get(WithRESTCaller(ctx, "hive:reviewer_clear_head"), owner, repoName, number)
+	if err != nil {
+		return false
+	}
+	current := strings.TrimSpace(pr.GetHead().GetSHA())
+	return current != "" && review.SameHeadSHA(current, head)
 }
 
 // dismissReviewerChangesRequested dismisses every standing CHANGES_REQUESTED
-// review the reviewer App posted on the PR. A COMMENT does not lift a change
+// review the reviewer App posted on the PR. The caller has checked that the
+// verdict is clean for every perspective on the current head (an earlier
+// head's request is superseded by it). A COMMENT does not lift a change
 // request on GitHub, so without this a PR the reviewer later cleared would stay
 // blocked by its own earlier request. Only the reviewer App's own reviews are
 // touched, through the reviewer client; with no reviewer identity it does
