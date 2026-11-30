@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-30 (v5.391.3)
+
+### Changed
+
+- build(deps): Bump github.com/ai-openshell/sdk-go from 0.1.9 to 0.1.10 in /src (#20508)
+- build(deps): Bump github.com/charmbracelet/x/ansi from 0.11.9 to 0.12.0 in /src (#20509)
+
 ## 2026-11-30 (v5.391.2)
 
 ### Fixed
