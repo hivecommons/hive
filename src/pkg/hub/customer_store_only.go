@@ -31,11 +31,8 @@ package hub
 // narrow-only and set aside, or refuses the boot when the merge cannot
 // classify it (customer_store_only_merge.go).
 //
-// Rollback: a boot in colony, shadow or json mode that finds the
-// colony-only document writes the CRM fields back into every stripped user
-// record and the consent files back from colony first, then drops the
-// document. hive colony export --format hive-hub-json writes the same files
-// elsewhere, by hand.
+// No mode writes the JSON back (#20150): hive colony export --format
+// hive-hub-json writes the user records and consent files elsewhere, by hand.
 //
 // Nothing here changes who customer data may reach: the match and consent
 // paths still gate every answer on HIVE_HUB_CUSTOMERS_TRUSTED_HIVES

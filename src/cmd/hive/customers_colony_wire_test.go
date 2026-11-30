@@ -10,7 +10,7 @@ import (
 	"github.com/hivecommons/hive/pkg/customers"
 )
 
-// customers.store shadow opens colony.db beside people.json; json never
+// colony mode opens colony.db beside people.json; a store with none attached never
 // creates it.
 func TestWireCustomersStoreMode(t *testing.T) {
 	t.Setenv(config.EnvCustomersStore, "")
@@ -25,16 +25,16 @@ func TestWireCustomersStoreMode(t *testing.T) {
 		t.Fatalf("json mode created colony.db: %v", err)
 	}
 
-	svc, stop = wireCustomersAtMode(data, filepath.Join(dir, "graph"), customers.StoreShadow, nil, nil)
+	svc, stop = wireCustomersAtMode(data, filepath.Join(dir, "graph"), customers.StoreColony, nil, nil)
 	if svc == nil {
-		t.Fatal("shadow mode did not wire")
+		t.Fatal("colony mode did not wire")
 	}
 	t.Cleanup(stop)
-	if svc.svc.Store().Colony().Mode() != customers.StoreShadow {
-		t.Fatal("shadow mode attached no colony store")
+	if svc.svc.Store().Colony().Mode() != customers.StoreColony {
+		t.Fatal("colony mode attached no colony store")
 	}
 	if _, err := os.Stat(filepath.Join(data, customers.ColonyFileName)); err != nil {
-		t.Fatalf("shadow mode: %v", err)
+		t.Fatalf("colony mode: %v", err)
 	}
 	p, err := svc.svc.Add(ownerViewer, "Ada", []customers.Identity{{Kind: customers.KindGitHub, Value: "ada"}})
 	if err != nil {
@@ -81,7 +81,7 @@ func TestCustomersStoreModeFromConfig(t *testing.T) {
 // deletes it), loses nobody, and writes no JSON afterwards; a restart keeps
 // everyone.
 func TestWireCustomersDefaultUpgrade(t *testing.T) {
-	for _, prev := range []customers.StoreMode{customers.StoreJSON, customers.StoreShadow, customers.StoreColony} {
+	for _, prev := range []customers.StoreMode{customers.StoreJSON, customers.StoreColony} {
 		t.Run(string(prev), func(t *testing.T) {
 			t.Setenv(config.EnvCustomersStore, "")
 			dir := t.TempDir()
@@ -186,5 +186,37 @@ func TestWireCustomersDefaultDamagedStoreLeavesDataAlone(t *testing.T) {
 	}
 	if left, _ := os.ReadFile(filepath.Join(data, customers.FileName)); string(left) != string(people) {
 		t.Fatal("people.json was changed")
+	}
+}
+
+// A data directory whose people.json is in colony.db only is never started
+// outside the colony store: that would begin an empty people.json. Nothing
+// writes the JSON back on such a boot (#20150).
+func TestWireCustomersOutsideColonyRefusesMigratedStore(t *testing.T) {
+	t.Setenv(config.EnvCustomersStore, "")
+	dir := t.TempDir()
+	data := filepath.Join(dir, "customers")
+	graph := filepath.Join(dir, "graph")
+	svc, stop := wireCustomersAtMode(data, graph, customers.StoreJSON, nil, nil)
+	if svc == nil {
+		t.Fatal("json state did not wire")
+	}
+	if _, err := svc.svc.Add(ownerViewer, "Ada Example", []customers.Identity{{Kind: customers.KindGitHub, Value: "ada-example"}}); err != nil {
+		t.Fatal(err)
+	}
+	stop()
+	svc, stop = wireCustomersAtMode(data, graph, customers.StoreColonyOnly, nil, nil)
+	if svc == nil {
+		t.Fatal("colony store did not wire")
+	}
+	stop()
+	for _, mode := range []customers.StoreMode{customers.StoreJSON, customers.StoreColony} {
+		if svc, stop := wireCustomersAtMode(data, graph, mode, nil, nil); svc != nil {
+			stop()
+			t.Fatalf("%s state started over a colony-only store", mode)
+		}
+		if _, err := os.Stat(filepath.Join(data, customers.FileName)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("%s state wrote people.json back: %v", mode, err)
+		}
 	}
 }

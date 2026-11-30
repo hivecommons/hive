@@ -197,49 +197,13 @@ func TestColonyOnlyExportAndRollback(t *testing.T) {
 		t.Errorf("exported bea = %+v", bea)
 	}
 
-	// Rollback to colony: just the mode change.
-	restored, err := RestoreFromColony(dir, nil)
-	if err != nil || !restored {
-		t.Fatalf("RestoreFromColony = %v, %v", restored, err)
-	}
-	if again, err := RestoreFromColony(dir, nil); err != nil || again {
-		t.Errorf("a second restore = %v, %v; want nothing to do", again, err)
-	}
-	c := bootColony(t, dir, StoreColony, clk)
-	if bea, _ := c.store.Get(fixBea); bea.Notes != "fixture note" {
-		t.Errorf("after rollback to colony bea = %+v", bea)
-	}
-	c.colony.mu.Lock()
-	_, hasDoc, err := c.colony.db.StoreAttachment(colonyAttachDoc)
-	c.colony.mu.Unlock()
-	if err != nil || hasDoc {
-		t.Errorf("the colony-only document is still there after the rollback (%v): a later restore could go back in time", err)
-	}
+	// No mode change writes the JSON back any more (#20150): the export is
+	// the way out, and the live store keeps its migrated copy.
 	if _, err := os.Stat(filepath.Join(dir, FileName+MigratedSuffix)); err != nil {
 		t.Errorf("the migrated file must be kept: %v", err)
 	}
-}
-
-// Rollback straight to json: the restored people.json is read.
-func TestColonyOnlyRollbackToJSON(t *testing.T) {
-	dir := fixtureDir(t)
-	clk := newClock()
-	b := bootColony(t, dir, StoreColonyOnly, clk)
-	if _, err := b.store.SetNotes(fixCy, "fixture note"); err != nil {
-		t.Fatal(err)
-	}
-	if err := b.colony.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if ok, err := RestoreFromColony(dir, nil); err != nil || !ok {
-		t.Fatalf("RestoreFromColony = %v, %v", ok, err)
-	}
-	s, err := Open(dir, clk.now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cy, _ := s.Get(fixCy); cy.Notes != "fixture note" {
-		t.Errorf("json mode after rollback: cy = %+v", cy)
+	if _, err := os.Stat(filepath.Join(dir, FileName)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the export wrote into the live directory: %v", err)
 	}
 }
 
@@ -296,7 +260,7 @@ func backupIDsIn(t *testing.T, path string) []string {
 func TestColonyOnlyRefusesForeignStoreWithoutJSON(t *testing.T) {
 	dir := fixtureDir(t)
 	clk := newClock()
-	b := bootColony(t, dir, StoreShadow, clk)
+	b := bootColony(t, dir, StoreColony, clk)
 	if err := b.colony.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -311,14 +275,11 @@ func TestColonyOnlyRefusesForeignStoreWithoutJSON(t *testing.T) {
 		_ = c.Close()
 		t.Fatal("colony-only attached to a shadow colony.db with no people.json")
 	}
-	if restored, err := RestoreFromColony(dir, nil); err != nil || restored {
-		t.Errorf("RestoreFromColony on a shadow store = %v, %v; want nothing to do", restored, err)
-	}
 }
 
 // A second identity holder is kept as a colony held identity in shadow
 // mode, and parity counts it.
-func TestColonyShadowHoldsConflictingIdentity(t *testing.T) {
+func TestColonyHoldsConflictingIdentity(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "customers")
 	if err := os.MkdirAll(dir, storeDirMode); err != nil {
 		t.Fatal(err)
@@ -334,7 +295,7 @@ func TestColonyShadowHoldsConflictingIdentity(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, FileName), []byte(people), storeFileMode); err != nil {
 		t.Fatal(err)
 	}
-	b := bootColony(t, dir, StoreShadow, newClock())
+	b := bootColony(t, dir, StoreColony, newClock())
 	two := colonyPerson(t, b.colony, "p_00000000000b")
 	if len(two.Held) != 1 || two.Held[0].Value != "fixture-dup" || two.Held[0].By != "two" {
 		t.Fatalf("second claimant = %+v, want the login held with its provenance", two)
@@ -537,26 +498,17 @@ func TestColonyOnlyDecodeErrors(t *testing.T) {
 	}
 }
 
-func TestColonyExportAndRestoreEdges(t *testing.T) {
+func TestColonyExportEdges(t *testing.T) {
 	dir := t.TempDir()
 	if _, err := ExportColony(dir, "", false); err == nil {
 		t.Error("export with no colony.db succeeded")
 	}
-	if ok, err := RestoreFromColony(dir, nil); ok || err != nil {
-		t.Errorf("restore with no colony.db = %v, %v", ok, err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, FileName), []byte(`{"version":1}`), storeFileMode); err != nil {
-		t.Fatal(err)
-	}
-	if ok, err := RestoreFromColony(dir, nil); ok || err != nil {
-		t.Errorf("restore with people.json present = %v, %v", ok, err)
-	}
 }
 
 // shadow writes the full answers too, and drops one when its source goes.
-func TestColonyShadowWritesAndDropsAnswers(t *testing.T) {
+func TestColonyWritesAndDropsAnswers(t *testing.T) {
 	dir := fixtureDir(t)
-	b := bootColony(t, dir, StoreShadow, newClock())
+	b := bootColony(t, dir, StoreColony, newClock())
 	ada := colonyPerson(t, b.colony, fixAda)
 	if _, ok := ada.Answer(colonyAnswerSource(EnrichSourceDevstats)); !ok {
 		t.Fatal("the shadow import wrote no devstats answer")
@@ -682,29 +634,6 @@ func TestColonyOnlyStrayJSONIsSetAside(t *testing.T) {
 	}
 	if pe, ok := again.enrich.Get(fixAda); !ok || len(pe.Affiliations) != 2 {
 		t.Errorf("enrichment after the stray file = %+v", pe)
-	}
-}
-
-// A restore drops the colony-only document, so a later missing people.json
-// is never filled from the old snapshot again.
-func TestColonyOnlyRestoreIsOneShot(t *testing.T) {
-	dir := fixtureDir(t)
-	clk := newClock()
-	b := bootColony(t, dir, StoreColonyOnly, clk)
-	if err := b.colony.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if ok, err := RestoreFromColony(dir, nil); err != nil || !ok {
-		t.Fatalf("RestoreFromColony = %v, %v", ok, err)
-	}
-	if has, err := colonyHasDoc(dir, clk.now); err != nil || has {
-		t.Fatalf("after a restore the document is still there: %v, %v", has, err)
-	}
-	if err := os.Remove(filepath.Join(dir, FileName)); err != nil {
-		t.Fatal(err)
-	}
-	if ok, err := RestoreFromColony(dir, nil); err != nil || ok {
-		t.Errorf("a second restore = %v, %v; want nothing restored", ok, err)
 	}
 }
 
@@ -920,7 +849,7 @@ func TestColonyOnlyNewerJSONFailsClosed(t *testing.T) {
 	if err := os.Chtimes(pp, future, future); err != nil {
 		t.Fatal(err)
 	}
-	for _, mode := range []StoreMode{StoreColonyOnly, StoreColony, StoreShadow} {
+	for _, mode := range []StoreMode{StoreColonyOnly, StoreColony, StoreColony} {
 		s, err := Open(dir, clk.now)
 		if err != nil {
 			t.Fatal(err)

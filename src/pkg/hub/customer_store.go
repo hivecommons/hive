@@ -5,31 +5,23 @@ package hub
 //
 // colony-only (customer_store_only.go) is the only store since #20150:
 // HIVE_HUB_CUSTOMER_STORE no longer picks a mode, and a retired or unknown
-// value is logged at boot. The json, shadow and colony modes below remain
-// only as the first boot's import and as fail-safe states when colony.db
-// cannot be opened or a migration does not verify; nothing configures them.
+// value is logged at boot. Before the colony-only migration has run, a boot
+// imports every SaaSUser JSON record into /data/saas/colony.db (first boot:
+// one transaction, with the source fingerprint recorded), reconciles person
+// by person and checks counts; the migration then takes over. Two internal
+// states remain, and nothing configures them:
 //
-//   - json: the behaviour before the colony store, and the rollback. No
-//     colony.db is created. If one exists from an earlier shadow or colony
-//     boot, it is opened only so that deleting a user also erases them from
-//     it.
-//   - shadow: on boot, every SaaSUser JSON record is imported into
-//     /data/saas/colony.db (first boot: one transaction, with the source
-//     fingerprint recorded), then reconciled person by person and checked by
-//     counts. Every later write goes to both stores; the JSON stays
-//     authoritative for reads.
-//   - colony (the default): as shadow, and reads of the CRM fields come from
-//     colony. A field or person colony does not hold reads from the JSON
-//     (dual-read), and the JSON is still written, so setting json again
-//     loses nothing. A hub upgrading from the json default runs the import
-//     on that boot; if it fails, the hub stays on json.
-//   - colony-only (opt-in, never the default; customer_store_only.go): after
-//     a verified boot, colony.db is the only copy of the CRM fields and the
-//     consent records, and user records are written without the CRM fields.
+//   - json: colony.db could not be opened. The hub serves the user JSON,
+//     refuses consent writes and deletes that need colony, and leaves the
+//     file untouched.
+//   - colony: a first boot whose sync or read-back did not verify. Reads of
+//     the CRM fields come from colony, falling back to the JSON per field
+//     and per person, and the JSON is still written, so the next boot can
+//     migrate again.
 //
-// The JSON files are never rewritten by the migration. They are the backup
-// and the rollback path. Before each shadow or colony boot opens colony.db,
-// a copy of it is kept as colony.db.bak-<time> (newest few only).
+// The JSON files are never rewritten by the import, and the migration keeps
+// them as users.migrated and consents.migrated. Before each boot that opens
+// colony.db, a copy of it is kept as colony.db.bak-<time> (newest few only).
 //
 // Failure never blocks the hub: a file that is unreadable, written by a newer
 // colony release, or still locked by another process after the boot retry
@@ -1086,7 +1078,7 @@ func crmConsentEqual(a, b store.Consent) bool {
 		a.DeliveredRev == b.DeliveredRev
 }
 
-// crmMirrorUser is the dual-write hook in saveSaaSUser (shadow and colony).
+// crmMirrorUser is the dual-write hook in saveSaaSUser (colony fail-safe state).
 func crmMirrorUser(u *SaaSUser) {
 	st, mode := hubCRM.active()
 	if st == nil || mode == hubCustomerStoreJSON || u == nil {
