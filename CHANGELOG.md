@@ -11,6 +11,24 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-30 (v5.399.0)
+
+### Added
+
+- `GET /api/contribute/repositories` now also returns `refused`: each monitored repository the catalog does not offer, with its forge, host and reason (`unsupported_forge` or `disabled_repo`), so a Forgejo-only hive's empty catalog says why. The Forgejo hive lane checks this as its `catalog-contract` scenario (#20417).
+- Companion meetings can speak: starting a companion meeting with `speech_allowed: true` (off by default, per meeting, never saved as a default) passes Quorum's new `speech_allowed` join flag and turns voice on, so the usual voice gates decide whether Betty answers aloud through the person's microphone; before her first spoken line she says a short disclosure that an AI assistant is speaking, recorded in the transcript. Without the opt-in a companion meeting never reaches `say`, and any failed spoken line still goes to the companion window ([#20615](https://github.com/hivecommons/hive/issues/20615)).
+- Task workflows, phase (a): the `TaskWorkflow` spec (`workflow.hivecommons.dev/v1alpha1`) with steps, `depends_on`, retries with backoff, timeouts, `on_failure`, agent pools, params, schedule and notify fields, plus parsing, validation (cycles, unknown dependencies and agents, template references, limits) and prompt rendering in `src/pkg/taskworkflow`. Nothing runs yet and nothing is wired; see `src/docs/design/task-workflows.md` (#20643, #20642).
+
+### Changed
+
+- Design for executable DAG task workflows (`kind: TaskWorkflow`): agent steps ordered by `depends_on`, with retries, timeouts, agent pools, completion reported through a `hive-step-done` command, cron and API triggers, and a runs dashboard, all off by default behind `workflow.tasks.enabled`. See `src/docs/design/task-workflows.md` (#20642).
+
+### Fixed
+
+- CI image builds no longer go red when mirror.gcr.io starts rate limiting after the base-registry probe has already passed (#20622). The probe picks `BASE_REGISTRY` once, before the build, so a `429 Too Many Requests` on the build's own blob GET (or the "failed to resolve source metadata for mirror.gcr.io/..." form that follows one) used to fail the job with no fallback. Every build that takes `BASE_REGISTRY` (`build`, `build-contributor`, `build-hub`, `build-mx`, the `docker` hive/contributor/mx matrix, the containerd/overlayfs guard, the nightly push and the CLI pin smoke) now runs through `.github/scripts/docker_base_registry_retry.py`, which rebuilds once with `BASE_REGISTRY=docker.io/library` on exactly that failure and fails immediately on any other. The base images stay pinned to the same `@sha256` manifest-list digests, which are identical on both registries.
+- Resuming an agent from the dashboard now lasts past the next restart when its per-agent file (`/data/agent-configs/<name>.yaml`) says `paused: true`. The resume used to update only hive.yaml and the dashboard overlay, so the file re-paused the agent on every pod restart or upgrade and it looked as if the agent paused itself. A resume now sets `paused: false` in that file too and leaves the rest of the file as it was. A pause that comes from the file now shows as `agent-config-file: paused: true in <file>` in the agent's pause details and in the boot `restoring N paused agent(s)` line, instead of `state-restore: persisted pause state` ([#20628](https://github.com/hivecommons/hive/issues/20628)).
+- Selfreport no longer files a GitHub `401 Bad credentials` (a revoked or wrong token on one hive) as an `unclassified_error_repeated` fleet issue; it is now the local-only `github_credentials_rejected` class (#20621).
+
 ## 2026-11-30 (v5.398.1)
 
 ### Fixed

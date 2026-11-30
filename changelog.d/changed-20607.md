@@ -1,0 +1,1 @@
+- The `json` and `shadow` customer-store modes and the automatic restore of the JSON from a colony-only store are removed from the hub and the spoke. colony-only is the only store; `hive colony export` writes the JSON back out (#20607).

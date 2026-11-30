@@ -2,8 +2,8 @@
 
 **Status: phase 1 implemented** (ingest, model, renderers and the proving harness —
 [#17620](https://github.com/hivecommons/hive/issues/17620)); phases 2–4 (editor, stage-engine
-binding, marketplace) are design only. Lands on the `v6` branch; the v5 and v6 lifecycles are
-untouched until phase 2 opts a hive in.
+binding, marketplace) are design only. Lands on the `v5` branch (the default); a hive's built-in
+lifecycle is untouched until `workflow.enabled` is on and a repository is bound to a model.
 
 ## What this is
 
@@ -120,9 +120,16 @@ numbered state starts a new built-in stage record.
 - Prow (`kubernetes/*`) is a third syntax not read; those repos render the default columns.
 - `pull_request_target`-only bot workflows (labelers, welcome bots) count as PR verify and inflate
   the first CI level; the editor (phase 2) is where a maintainer deselects them.
-- Pipelines-as-Code `on-cel-expression` triggers are recorded as `cel` events and not classified
-  into roles, so a tag-push expressed in CEL does not add *Release*.
+- Pipelines-as-Code `on-cel-expression` triggers are recorded as `cel` events. When the expression
+  contains `event == "pull_request"` or `event == "push"` (that exact spelling), the pipeline also
+  gets a plain `pull_request` or `push` trigger and is classified as PR verify or push verify. The
+  CEL is not evaluated further, so a tag push written in CEL is classified as push verify and
+  still produces no *Release* column.
 - Bare Tekton `Pipeline` library files (catalogs) have no trigger and bind nowhere (`no-trigger`).
+- A Tekton post-merge PipelineRun observer exists (`tekton.Observe`, configured per pipeline by
+  `tektonRuns` on the model, [#18646](https://github.com/hivecommons/hive/issues/18646)) but
+  nothing calls it yet: `tektonRuns` is validated on compile and otherwise ignored, so Tekton
+  post-merge columns stay `unknown` even in Simulate.
 
 ## Store, bindings and engine wiring (RFC phase 2)
 
@@ -162,9 +169,13 @@ composes on top of it:
 4. Every post-merge state the process half produced (main CI, release, `deploy-<env>`, done)
    becomes a state in its own column after Merged, `confidence: inferred`, with the environment
    guards carried over. The chain's transitions fire on `pipeline-succeeded` =
-   `pipeline.status is green`. The engine does not observe post-merge runs yet and reports
-   `unknown` for that fact, so a bound ingested model derives exactly like hive-default today;
-   the extra columns render, nothing lands in them until post-merge observation exists.
+   `pipeline.status is green`. A GitHub Actions post-merge run observer exists
+   (`githubactions.ObservePostMerge`, [#18645](https://github.com/hivecommons/hive/issues/18645)),
+   but it is only wired into Simulate: `POST /api/workflows/{name}/{version}/simulate` on a merged
+   PR read from the forge fills `pr.pipeline` from it. Live derivation (the stage engine and the
+   Activity Monitor) does not call it and still reports `unknown` for `pipeline.status`, so a bound
+   ingested model derives exactly like hive-default; the extra columns render, but nothing lands in
+   them yet.
 
 The compiler warns once per inferred element; a human confirming them in the editor (phase 4)
 is what moves provenance to `local`/`curated`.

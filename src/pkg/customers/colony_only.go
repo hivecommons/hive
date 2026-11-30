@@ -796,9 +796,11 @@ func migrateColonyOnly(s *Store, logger *slog.Logger) (*Colony, error) {
 			"error", err)
 		return c, nil
 	}
-	// An enrichment.json that does not parse is never renamed away as if it
-	// were empty: the migration waits, and the file stays where it is.
-	if len(enrichData) > 0 && !json.Valid(enrichData) {
+	// An enrichment.json that does not decode (bad JSON or the wrong shape)
+	// is never renamed away as if it were empty, where a later forget would
+	// remove it as unreadable: the migration waits, and the file stays.
+	var enrichShape enrichmentFile
+	if len(enrichData) > 0 && json.Unmarshal(enrichData, &enrichShape) != nil {
 		c.logWarn("[customers] colony-only migration not run: enrichment.json does not parse; running in colony mode, the JSON kept")
 		return c, nil
 	}
@@ -808,7 +810,7 @@ func migrateColonyOnly(s *Store, logger *slog.Logger) (*Colony, error) {
 		// migrated store.
 		c.mu.Lock()
 		if cerr := c.clearColonyOnlyLocked(); cerr != nil {
-			c.logWarn("[customers] colony-only leftovers not cleared; the next colony or shadow boot drops them", "error", cerr)
+			c.logWarn("[customers] colony-only leftovers not cleared; the next colony boot drops them", "error", cerr)
 		}
 		c.mu.Unlock()
 		c.logWarn("[customers] colony-only migration not verified; running in colony mode, people.json and enrichment.json kept",
@@ -1092,35 +1094,6 @@ func clearMigratedMarker(dir string) error {
 	m.Migrated, m.MigratedAt = nil, time.Time{}
 	c.marker = m
 	return c.writeMarkerLocked()
-}
-
-// RestoreFromColony is the automatic rollback from colony-only: when dir has
-// no people.json and its colony.db was written in colony-only mode, it
-// writes people.json and enrichment.json back from colony.db, so a hive set
-// back to colony, shadow or json finds its data. It does nothing otherwise
-// and reports whether it restored. Call it before Open, in every mode but
-// colony-only.
-func RestoreFromColony(dir string, logger *slog.Logger) (bool, error) {
-	if _, err := os.Stat(filepath.Join(dir, FileName)); err == nil || !errors.Is(err, os.ErrNotExist) {
-		return false, err
-	}
-	if _, err := os.Stat(filepath.Join(dir, ColonyFileName)); errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
-	rep, err := ExportColony(dir, dir, false)
-	if errors.Is(err, errNoColonyOnlyDoc) {
-		return false, nil
-	}
-	if err != nil {
-		// Only an error with people.json written counts as restored.
-		_, statErr := os.Stat(filepath.Join(dir, FileName))
-		return statErr == nil, err
-	}
-	if logger != nil {
-		logger.Info("[customers] restored people.json and enrichment.json from the colony-only store",
-			"people", rep.People, "enrichment", rep.Enrichment)
-	}
-	return true, nil
 }
 
 // dropColonyOnlyDocLocked removes the colony-only document from dir's

@@ -1,1 +1,0 @@
-- Selfreport no longer files a GitHub `401 Bad credentials` (a revoked or wrong token on one hive) as an `unclassified_error_repeated` fleet issue; it is now the local-only `github_credentials_rejected` class (#20621).
