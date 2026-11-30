@@ -3393,6 +3393,8 @@ func (b *boot) bootKnowledgeWith(deps bootKnowledgeDeps) {
 	b.startCLIMemoryDrainRequests()
 	// hive-status: read-only agent health for the supervisor (#20372).
 	b.startAgentStatusRequests()
+	// Task workflows (#20642): off unless workflow.tasks.enabled.
+	b.taskEngine = b.startTaskWorkflows()
 
 	// Generated repository code maps (#11106); opt-in, connects its vault
 	// before stores are registered with the primer below.

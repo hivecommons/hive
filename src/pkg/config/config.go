@@ -345,6 +345,9 @@ type WorkflowConfig struct {
 	// Dispatch maps a bound model's agent profiles to hive agents
 	// (workflow_dispatch.go).
 	Dispatch WorkflowDispatchConfig `yaml:"dispatch,omitempty" json:"dispatch,omitzero"`
+	// Tasks configures executable task workflows (workflow_tasks.go,
+	// hivecommons/hive#20642). Off by default.
+	Tasks WorkflowTasksConfig `yaml:"tasks,omitempty" json:"tasks,omitzero"`
 }
 
 // LabelGCEnabled is the effective workflow.label_gc (default true).
