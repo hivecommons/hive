@@ -186,6 +186,22 @@ func TestIoscanClassifierConfig_CLIDefaults(t *testing.T) {
 	}
 }
 
+// The endpoint classifier has its own per-pass call limit, larger than the
+// CLI one and than the old fixed 64 (hivecommons/hive#20763).
+func TestIoscanClassifierConfig_EndpointCallsPerEval(t *testing.T) {
+	var c IoscanClassifierConfig
+	if got := c.EndpointCallsPerEvalOrDefault(); got != ioscan.DefaultEndpointClassifierCallsPerEval {
+		t.Fatalf("EndpointCallsPerEvalOrDefault() = %d, want %d", got, ioscan.DefaultEndpointClassifierCallsPerEval)
+	}
+	if ioscan.DefaultEndpointClassifierCallsPerEval <= ioscan.DefaultClassifierBudgetPerEval {
+		t.Fatalf("endpoint default %d must be above the old fixed %d", ioscan.DefaultEndpointClassifierCallsPerEval, ioscan.DefaultClassifierBudgetPerEval)
+	}
+	c.EndpointCallsPerEval = 500
+	if got := c.EndpointCallsPerEvalOrDefault(); got != 500 {
+		t.Fatalf("explicit endpoint_calls_per_eval not honoured: %d", got)
+	}
+}
+
 func TestIoscanClassifierConfig_ValidateCLI(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -198,6 +214,9 @@ func TestIoscanClassifierConfig_ValidateCLI(t *testing.T) {
 		{"negative budget", IoscanClassifierConfig{CLIBudgetPerEval: -1}, true},
 		{"budget above HTTP ceiling", IoscanClassifierConfig{CLIBudgetPerEval: ioscan.DefaultClassifierBudgetPerEval + 1}, true},
 		{"negative quota", IoscanClassifierConfig{CLIDailyQuota: -1}, true},
+		{"endpoint limit at ceiling", IoscanClassifierConfig{EndpointCallsPerEval: ioscan.MaxEndpointClassifierCallsPerEval}, false},
+		{"negative endpoint limit", IoscanClassifierConfig{EndpointCallsPerEval: -1}, true},
+		{"endpoint limit above ceiling", IoscanClassifierConfig{EndpointCallsPerEval: ioscan.MaxEndpointClassifierCallsPerEval + 1}, true},
 		// Backend names are refused at boot with a log line, not at load.
 		{"refused backend still loads", IoscanClassifierConfig{Backend: "copilot"}, false},
 	}

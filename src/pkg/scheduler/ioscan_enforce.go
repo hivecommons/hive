@@ -46,9 +46,10 @@ func (s *Scheduler) SetClassifier(c ioscan.Classifier, thresholds ioscan.Thresho
 	s.classifierBudget = s.classifierBudgetPerEval
 }
 
-// SetClassifierBudgetPerEval replaces the per-pass classifier budget set by
-// SetClassifier. Boot lowers it for a CLI classifier backend, where each call
-// starts a process. Zero or less keeps DefaultClassifierBudgetPerEval.
+// SetClassifierBudgetPerEval replaces the per-pass classifier call limit set
+// by SetClassifier. Boot lowers it for a CLI classifier backend, where each
+// call starts a process, and raises it for a model endpoint (#20763). It
+// counts calls, not money. Zero or less keeps DefaultClassifierBudgetPerEval.
 func (s *Scheduler) SetClassifierBudgetPerEval(n int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -214,6 +215,34 @@ var reviewSource = ioscan.Source{Surface: ioscan.SurfaceReview}
 
 // warnOnce logs the first occurrence of key at Warn and every repeat at Debug,
 // so a persistent condition does not flood the log on every call.
+// classifierErrorWarnInterval is how often the same classifier error reason
+// is logged at WARN; repeats inside the interval go to DEBUG (#20763).
+const classifierErrorWarnInterval = time.Hour
+
+// warnPerInterval logs msg at WARN at most once per interval for key, and at
+// DEBUG otherwise, so a recurring cause stays visible in the log.
+func (s *Scheduler) warnPerInterval(key string, interval time.Duration, msg string, args ...any) {
+	if s.logger == nil {
+		return
+	}
+	now := time.Now()
+	for {
+		prev, loaded := s.ioscanWarned.LoadOrStore(key, now)
+		if !loaded {
+			break
+		}
+		last, _ := prev.(time.Time)
+		if now.Sub(last) < interval {
+			s.logger.Debug(msg, args...)
+			return
+		}
+		if s.ioscanWarned.CompareAndSwap(key, prev, now) {
+			break
+		}
+	}
+	s.logger.Warn(msg, args...)
+}
+
 func (s *Scheduler) warnOnce(key, msg string, args ...any) {
 	if s.logger == nil {
 		return
@@ -411,8 +440,9 @@ func (s *Scheduler) warnBlockedKick(agentName string, heldPR bool) {
 // branches log at most once per distinct error so a dead backend does not
 // emit one WARN per string per eval.
 func (s *Scheduler) classifierErrored(sanitized string, v ioscan.Verdict, err error) (string, ioscan.Verdict) {
+	cause := ioscan.ClassifierErrorReason(err)
 	if s.classifierFailClosed() {
-		s.recordClassifierSkip("error_fail_closed")
+		s.recordClassifierError("error_fail_closed", cause)
 		s.classifierUnavailable(err)
 		s.lastClassifierErr.Store(err.Error())
 		if s.logger != nil {
@@ -421,8 +451,8 @@ func (s *Scheduler) classifierErrored(sanitized string, v ioscan.Verdict, err er
 					"error", err,
 					"fix", classifierFixHint)
 			} else {
-				s.warnOnce("classifier-error:"+err.Error(), "ioscan classifier failed closed; text withheld",
-					"error", err,
+				s.warnPerInterval("classifier-error:"+cause, classifierErrorWarnInterval, "ioscan classifier failed closed; text withheld",
+					"error", err, "error_reason", cause,
 					"fix", classifierFixHint)
 			}
 		}
@@ -430,7 +460,7 @@ func (s *Scheduler) classifierErrored(sanitized string, v ioscan.Verdict, err er
 		s.recordIoscanFailClosed(cv)
 		return ioscan.UnavailableRedactionMarker("error"), cv
 	}
-	s.recordClassifierSkip("error")
+	s.recordClassifierError("error", cause)
 	if s.logger != nil && isNoEndpointErr(err) {
 		// Unconfigured is an operator-config state, not a runtime defect; the
 		// wording avoids the fleet-report "failed open" keyword.
@@ -438,8 +468,8 @@ func (s *Scheduler) classifierErrored(sanitized string, v ioscan.Verdict, err er
 			"error", err,
 			"fix", classifierFixHintOpen)
 	} else if s.logger != nil {
-		s.warnOnce("classifier-open-error:"+err.Error(), "ioscan classifier failed open; text passes on unclassified",
-			"error", err,
+		s.warnPerInterval("classifier-open-error:"+cause, classifierErrorWarnInterval, "ioscan classifier failed open; text passes on unclassified",
+			"error", err, "error_reason", cause,
 			"fix", classifierFixHintOpenError)
 	}
 	return sanitized, v
@@ -547,6 +577,19 @@ func (s *Scheduler) recordClassifierSkip(reason string) {
 	}
 	detail := fmt.Sprintf("rule=%s, action=skip, reason=%s",
 		ioscan.SemanticClassifierRule, reason)
+	log(auditActionIoscanClassifier, detail, ioscanAuditUser)
+}
+
+// recordClassifierError is recordClassifierSkip for a failed call: the
+// entry keeps reason (error or error_fail_closed) and adds cause, the
+// ioscan.ClassifierErrorReason token, so the audit trail says why (#20763).
+func (s *Scheduler) recordClassifierError(reason, cause string) {
+	log := s.auditLogger()
+	if log == nil {
+		return
+	}
+	detail := fmt.Sprintf("rule=%s, action=skip, reason=%s, error=%s",
+		ioscan.SemanticClassifierRule, reason, cause)
 	log(auditActionIoscanClassifier, detail, ioscanAuditUser)
 }
 

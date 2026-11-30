@@ -94,6 +94,7 @@ ioscan:
     backend: ""          # empty = model endpoint, or the agents' CLI when none; "claude"/"copilot"/"omp" = tool-less CLI
     cli_budget_per_eval: 8   # CLI backend only: calls per scheduler pass (max 64)
     cli_daily_quota: 500     # CLI backend only: calls per UTC day
+    endpoint_calls_per_eval: 256  # model endpoint only: calls per scheduler pass (max 4096)
     warn_threshold: 0.55
     block_threshold: 0.85
   source_memory_days: 30 # default 30; 0 turns the source memory off
@@ -200,10 +201,23 @@ line `ioscan semantic classifier enabled` names the source in
 `endpoint_from`, and the `ioscan-classifier-blocked` alert says which route
 was tried (#20518).
 
-**What still passes.** The classifier has a budget of 64 calls per scheduler
-pass (8 with a CLI backend, see below). Text beyond that budget is passed on with a `budget_exhausted` skip in
-the audit log, in either fail mode; with a CLI backend, so is text beyond
-the daily quota. Text from a flagged source (see **Source memory** below) is
+**What still passes.** The classifier makes at most a fixed number of calls
+per scheduler pass, one per uncached untrusted string: 256 with a model
+endpoint (`classifier.endpoint_calls_per_eval`, at most 4096) and 8 with a
+CLI backend (`classifier.cli_budget_per_eval`, see below). This limit is a
+count of calls, not money: it has nothing to do with spend or a budget in
+the model gateway. Text beyond the limit is passed on with a
+`budget_exhausted` skip in the audit log, in either fail mode; the reason
+string is kept as is so existing audit readers keep working. With a CLI
+backend, text beyond the daily quota passes on the same way.
+
+**Failed calls.** When a call fails, the audit entry names the cause after
+the skip reason, for example `reason=error_fail_closed, error=timeout`. The
+cause is one of `timeout`, `http_<status>` (the endpoint's HTTP status),
+`invalid_reply` (no usable verdict), `no_endpoint` or `error` (anything
+else, such as a refused connection). The scheduler logs one WARN per cause
+per hour with the full error in `error` and the cause in `error_reason`;
+repeats inside the hour go to DEBUG. Text from a flagged source (see **Source memory** below) is
 the exception: it is always classified. Review-bot threads are not sent to
 the classifier; the rules alone cover them.
 

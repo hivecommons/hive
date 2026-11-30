@@ -485,3 +485,35 @@ func TestClassifierUnavailableCallback_Recovery(t *testing.T) {
 		t.Fatalf("callback errors = %v, want failure then recovery", calls)
 	}
 }
+
+// A failed call names its cause in the audit entry and the WARN line, and
+// the same cause is logged at WARN once per interval, not once per process
+// (hivecommons/hive#20763).
+func TestClassifierError_AuditAndLogNameTheCause(t *testing.T) {
+	s := newSchedulerWithIoscanFailMode(true, "closed")
+	var logs bytes.Buffer
+	s.logger = slog.New(slog.NewTextHandler(&logs, nil))
+	s.SetClassifier(&fakeInjectionClassifier{err: context.DeadlineExceeded}, ioscan.Thresholds{Warn: 0.5, Block: 0.8})
+	calls := collectClassifierAudit(s)
+
+	s.enforceIssueTextVerdict("first string the timed-out classifier never scores")
+	s.enforceIssueTextVerdict("second string the timed-out classifier never scores")
+
+	skips := classifierEntries(*calls)
+	if len(skips) != 2 || !strings.Contains(skips[0].detail, "reason=error_fail_closed, error=timeout") {
+		t.Fatalf("classifier audit entries = %+v, want error_fail_closed skips naming error=timeout", skips)
+	}
+	if n := strings.Count(logs.String(), "level=WARN msg=\"ioscan classifier failed closed; text withheld\""); n != 1 {
+		t.Fatalf("WARN lines = %d, want 1 inside the interval:\n%s", n, logs.String())
+	}
+	if !strings.Contains(logs.String(), "error_reason=timeout") {
+		t.Fatalf("WARN line does not name the cause:\n%s", logs.String())
+	}
+
+	// Once the interval has passed, the same cause is logged at WARN again.
+	s.ioscanWarned.Store("classifier-error:timeout", time.Now().Add(-2*classifierErrorWarnInterval))
+	s.enforceIssueTextVerdict("third string the timed-out classifier never scores")
+	if n := strings.Count(logs.String(), "level=WARN msg=\"ioscan classifier failed closed; text withheld\""); n != 2 {
+		t.Fatalf("WARN lines = %d, want 2 after the interval:\n%s", n, logs.String())
+	}
+}

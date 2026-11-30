@@ -772,16 +772,24 @@ func (c IoscanConfig) SourceMemoryDaysOrDefault() int {
 // HTTP path. Boot refuses a backend ioscan.SupportsToolless rejects. With a
 // CLI backend, CLIBudgetPerEval replaces the per-pass budget and
 // CLIDailyQuota caps calls per UTC day; zero uses the defaults. Read them
-// via CLIBudgetPerEvalOrDefault / CLIDailyQuotaOrDefault.
+// via CLIBudgetPerEvalOrDefault / CLIDailyQuotaOrDefault. With the HTTP
+// endpoint, EndpointCallsPerEval is the per-pass limit instead; read it via
+// EndpointCallsPerEvalOrDefault. Both per-pass limits count classifier calls
+// (one per untrusted string), not money: text past the limit passes on
+// unclassified with a budget_exhausted skip (hivecommons/hive#20763).
 type IoscanClassifierConfig struct {
-	Enabled          *bool   `yaml:"enabled,omitempty" json:"enabled,omitempty"`
-	FailMode         string  `yaml:"fail_mode,omitempty" json:"fail_mode,omitempty"`
-	Model            string  `yaml:"model,omitempty" json:"model,omitempty"`
-	Backend          string  `yaml:"backend,omitempty" json:"backend,omitempty"`
-	CLIBudgetPerEval int     `yaml:"cli_budget_per_eval,omitempty" json:"cli_budget_per_eval,omitempty"`
-	CLIDailyQuota    int     `yaml:"cli_daily_quota,omitempty" json:"cli_daily_quota,omitempty"`
-	WarnThreshold    float64 `yaml:"warn_threshold,omitempty" json:"warn_threshold,omitempty"`
-	BlockThreshold   float64 `yaml:"block_threshold,omitempty" json:"block_threshold,omitempty"`
+	Enabled          *bool  `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	FailMode         string `yaml:"fail_mode,omitempty" json:"fail_mode,omitempty"`
+	Model            string `yaml:"model,omitempty" json:"model,omitempty"`
+	Backend          string `yaml:"backend,omitempty" json:"backend,omitempty"`
+	CLIBudgetPerEval int    `yaml:"cli_budget_per_eval,omitempty" json:"cli_budget_per_eval,omitempty"`
+	CLIDailyQuota    int    `yaml:"cli_daily_quota,omitempty" json:"cli_daily_quota,omitempty"`
+	// EndpointCallsPerEval is the classifier call limit per scheduler pass
+	// when the classifier uses a model endpoint; zero uses
+	// ioscan.DefaultEndpointClassifierCallsPerEval.
+	EndpointCallsPerEval int     `yaml:"endpoint_calls_per_eval,omitempty" json:"endpoint_calls_per_eval,omitempty"`
+	WarnThreshold        float64 `yaml:"warn_threshold,omitempty" json:"warn_threshold,omitempty"`
+	BlockThreshold       float64 `yaml:"block_threshold,omitempty" json:"block_threshold,omitempty"`
 }
 
 // EnabledAtLevel reports whether the classifier runs for a hive at the given
@@ -808,6 +816,15 @@ func (c IoscanClassifierConfig) CLIBudgetPerEvalOrDefault() int {
 	return ioscan.DefaultCLIClassifierBudgetPerEval
 }
 
+// EndpointCallsPerEvalOrDefault returns the per-pass classifier call limit
+// used with a model endpoint.
+func (c IoscanClassifierConfig) EndpointCallsPerEvalOrDefault() int {
+	if c.EndpointCallsPerEval > 0 {
+		return c.EndpointCallsPerEval
+	}
+	return ioscan.DefaultEndpointClassifierCallsPerEval
+}
+
 // CLIDailyQuotaOrDefault returns the per-UTC-day call quota used with a CLI
 // backend.
 func (c IoscanClassifierConfig) CLIDailyQuotaOrDefault() int {
@@ -817,7 +834,8 @@ func (c IoscanClassifierConfig) CLIDailyQuotaOrDefault() int {
 	return ioscan.DefaultCLIClassifierDailyQuota
 }
 
-// ValidateCLI rejects CLI budget and quota values that cannot be honoured.
+// ValidateCLI rejects CLI budget and quota values, and an endpoint call
+// limit, that cannot be honoured.
 // The backend name itself is checked at boot, which refuses it with a log
 // line rather than failing config load.
 func (c IoscanClassifierConfig) ValidateCLI() error {
@@ -826,6 +844,9 @@ func (c IoscanClassifierConfig) ValidateCLI() error {
 	}
 	if c.CLIDailyQuota < 0 {
 		return fmt.Errorf("ioscan.classifier.cli_daily_quota: %d is negative", c.CLIDailyQuota)
+	}
+	if c.EndpointCallsPerEval < 0 || c.EndpointCallsPerEval > ioscan.MaxEndpointClassifierCallsPerEval {
+		return fmt.Errorf("ioscan.classifier.endpoint_calls_per_eval: %d is not between 0 and %d", c.EndpointCallsPerEval, ioscan.MaxEndpointClassifierCallsPerEval)
 	}
 	return nil
 }
