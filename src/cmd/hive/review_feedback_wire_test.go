@@ -320,3 +320,25 @@ func TestNewReviewThreadGuard_LoginsAndRefusedReplyKept(t *testing.T) {
 		t.Fatalf("refused reply not kept: %+v", due)
 	}
 }
+
+// The person's-PR base gate (#20634) counts a PR as the hive's only when the
+// relay's audit record says it opened it.
+func TestRelayOpenedFromOwners_OnlyRecordedPRs(t *testing.T) {
+	now := time.Now()
+	lookup := relayOpenedFromOwners(&reviewThreadOwners{
+		org: func() string { return "o" },
+		load: func(string, time.Time) map[string]string {
+			return map[string]string{"o/r#7": "scanner"}
+		},
+		now: func() time.Time { return now },
+	})
+	if !lookup("o/r", 7) {
+		t.Fatal("relay-opened PR o/r#7 not recognised")
+	}
+	if lookup("o/r", 8) || lookup("o/other", 7) {
+		t.Fatal("a PR the relay did not open counted as the hive's")
+	}
+	if newRelayOpenedPRLookup(func() string { return "o" }) == nil {
+		t.Fatal("newRelayOpenedPRLookup returned nil")
+	}
+}
