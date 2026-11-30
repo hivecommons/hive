@@ -2,7 +2,6 @@ package github
 
 import (
 	"context"
-	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -59,7 +58,16 @@ func newUnparkPRClient(t *testing.T, issues []unparkWireIssue, permissions map[s
 	c := newTestClient(t, server, "org", []string{"repo"})
 	c.SetAppBotLogin("hive[bot]")
 	c.SetStageFactSink(&stageenginetest.Recorder{})
+	// Every head was first seen eight days ago, before any comment in the
+	// sweep's window, so a label-admitted PR decision binds to it.
+	c.SetHeadFirstSeen(headFirstSeenAt(time.Now().Add(-8 * 24 * time.Hour)))
 	return c, rec
+}
+
+// headFirstSeenAt is a SetHeadFirstSeen record that first saw every head at
+// at; a zero at is a record with no sighting.
+func headFirstSeenAt(at time.Time) func(string, int, string, time.Time) time.Time {
+	return func(string, int, string, time.Time) time.Time { return at }
 }
 
 // prDecisionFacts returns the PRDecided facts the client submitted.
@@ -1034,24 +1042,24 @@ func TestSweepIssueUnparkCommandsPRProseAssentDoesNotHideDecision(t *testing.T) 
 // A PR admitted by its 085 label reads the whole command window, so a
 // `/hive decision` there may predate the head it would be recorded for: a
 // maintainer approves head A, the contributor pushes head B, and the old
-// command must not approve B, which nobody saw. It binds only to a head
-// pushed before it was posted (HeadCommitPushedAt), as a typed
-// `/hive approve` does for the human-merge path; an older command gets one
-// reply asking for it again, and a failed lookup records and posts nothing.
-func TestSweepIssueUnparkCommandsPRDecisionBindsOnlyToAHeadPushedBefore(t *testing.T) {
+// command must not approve B, which nobody saw. It binds only to a head the
+// hive had already seen when the command was posted (SetHeadFirstSeen),
+// never by the head commit's date, which the pusher writes
+// (GIT_COMMITTER_DATE). An older command gets one reply asking for it again;
+// with no sighting on record nothing is recorded or posted.
+func TestSweepIssueUnparkCommandsPRDecisionBindsOnlyToAHeadSeenBefore(t *testing.T) {
 	const number = 2078
 	posted := time.Now().UTC().Add(-2 * time.Hour)
 	approval := humanComment(6100, "maint1", "/hive decision approve\n\nmaint1: the new job may hold `actions: write`.")
 	approval.CreatedAt = posted.Format(time.RFC3339)
 	approval.UpdatedAt = approval.CreatedAt
-	sweep := func(t *testing.T, headPushedAt time.Time, commitStatus int, passes int) (*unparkServer, *review.HumanChangeRequests, []*IssueUnparkSweepResult) {
+	sweep := func(t *testing.T, seen func(string, int, string, time.Time) time.Time, passes int) (*unparkServer, *review.HumanChangeRequests, []*IssueUnparkSweepResult) {
 		t.Helper()
 		stagelabels.Shared().Forget(stagelabels.Key("org/repo", number))
 		issues := []unparkWireIssue{parkedPR(number, "contrib1", []string{PRNeedsDecisionStageLabel, "author/clanker"}, approval)}
 		c, rec := newUnparkPRClient(t, issues, map[string]string{"maint1": "admin"})
 		rec.postAuthor = "hive[bot]"
-		rec.headPushedAt = map[string]time.Time{liveDecisionHead: headPushedAt}
-		rec.commitStatus = commitStatus
+		c.SetHeadFirstSeen(seen)
 		store := review.NewHumanChangeRequests("")
 		var results []*IssueUnparkSweepResult
 		for i := 0; i < passes; i++ {
@@ -1063,27 +1071,55 @@ func TestSweepIssueUnparkCommandsPRDecisionBindsOnlyToAHeadPushedBefore(t *testi
 		}
 		return rec, store, results
 	}
+	staleReply := func(t *testing.T, rec *unparkServer) {
+		t.Helper()
+		got := rec.posted[number]
+		if len(got) != 1 || !strings.Contains(got[0], unparkReplyMarkerPrefix+"6100 -->") || !strings.Contains(got[0], "posted before the hive first saw this PR's head `e653b6d`") || !strings.Contains(got[0], "post it again") {
+			t.Fatalf("posted = %v, want one reply asking for the decision again on head e653b6d", got)
+		}
+		if strings.Contains(got[0], "Approval recorded by") || strings.Contains(got[0], prDecisionHeadMarker) {
+			t.Fatalf("the reply reads as a recorded decision, which the restart path would re-record:\n%s", got[0])
+		}
+	}
 
-	t.Run("posted before the head was pushed", func(t *testing.T) {
-		rec, store, results := sweep(t, posted.Add(time.Hour), 0, 2)
+	t.Run("head first seen after the command", func(t *testing.T) {
+		rec, store, results := sweep(t, headFirstSeenAt(posted.Add(time.Hour)), 2)
 		for i, result := range results {
 			if len(result.PRDecisions) != 0 {
-				t.Fatalf("pass %d recorded %+v, want nothing for a head pushed after the command", i+1, result.PRDecisions)
+				t.Fatalf("pass %d recorded %+v, want nothing for a head first seen after the command", i+1, result.PRDecisions)
 			}
 		}
 		if store.Len() != 0 {
 			t.Fatalf("store holds %d records, want none", store.Len())
 		}
-		if got := rec.posted[number]; len(got) != 1 || !strings.Contains(got[0], unparkReplyMarkerPrefix+"6100 -->") || !strings.Contains(got[0], "posted before this PR's head `e653b6d` was pushed") || !strings.Contains(got[0], "post it again") {
-			t.Fatalf("posted = %v, want one reply over two passes asking for the decision again on head e653b6d", got)
-		}
-		if strings.Contains(rec.posted[number][0], "Approval recorded by") || strings.Contains(rec.posted[number][0], prDecisionHeadMarker) {
-			t.Fatalf("the reply reads as a recorded decision, which the restart path would re-record:\n%s", rec.posted[number][0])
-		}
+		staleReply(t, rec)
 	})
 
-	t.Run("posted after the head was pushed", func(t *testing.T) {
-		rec, store, results := sweep(t, posted.Add(-time.Hour), 0, 1)
+	// The reviewer's case: the pushed head carries a committer date older
+	// than the approval, but the hive first saw it after the approval. The
+	// sweep never reads the commit date, so the backdated head inherits
+	// nothing.
+	t.Run("backdated head first seen after the command", func(t *testing.T) {
+		var offered time.Time
+		seen := func(repo string, n int, sha string, candidate time.Time) time.Time {
+			if repo != "org/repo" || n != number || sha != liveDecisionHead {
+				t.Errorf("sighting asked for %s#%d at %s", repo, n, sha)
+			}
+			offered = candidate
+			return posted.Add(time.Minute)
+		}
+		rec, store, results := sweep(t, seen, 1)
+		if len(results[0].PRDecisions) != 0 || store.Len() != 0 {
+			t.Fatalf("result = %+v store=%d, want nothing recorded", results[0], store.Len())
+		}
+		if offered.Before(posted) {
+			t.Fatalf("candidate sighting %s predates the command at %s; it must be the sweep's own clock", offered, posted)
+		}
+		staleReply(t, rec)
+	})
+
+	t.Run("head first seen before the command", func(t *testing.T) {
+		rec, store, results := sweep(t, headFirstSeenAt(posted.Add(-time.Hour)), 1)
 		if len(results[0].PRDecisions) != 1 || results[0].PRDecisions[0].Mode != string(prDecisionApprove) {
 			t.Fatalf("result = %+v, want the approval recorded", results[0])
 		}
@@ -1095,16 +1131,20 @@ func TestSweepIssueUnparkCommandsPRDecisionBindsOnlyToAHeadPushedBefore(t *testi
 		}
 	})
 
-	t.Run("head time unreadable", func(t *testing.T) {
-		rec, store, results := sweep(t, time.Time{}, http.StatusNotFound, 1)
-		if len(results[0].PRDecisions) != 0 || store.Len() != 0 || results[0].Skipped == 0 {
-			t.Fatalf("result = %+v store=%d, want nothing recorded and the PR skipped", results[0], store.Len())
-		}
-		if rec.commitReads == 0 {
-			t.Fatal("the head's push time was never read")
-		}
-		if got := rec.posted[number]; len(got) != 0 {
-			t.Fatalf("posted = %v, want silence until the head's time can be read", got)
-		}
-	})
+	for name, seen := range map[string]func(string, int, string, time.Time) time.Time{
+		"no sighting on record": headFirstSeenAt(time.Time{}),
+		"no record wired":       nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec, store, results := sweep(t, seen, 2)
+			for i, result := range results {
+				if len(result.PRDecisions) != 0 || result.Replies != 0 {
+					t.Fatalf("pass %d = %+v, want nothing recorded or posted", i+1, result)
+				}
+			}
+			if store.Len() != 0 || len(rec.posted[number]) != 0 {
+				t.Fatalf("store=%d posted=%v, want silence until the head is seen", store.Len(), rec.posted[number])
+			}
+		})
+	}
 }
