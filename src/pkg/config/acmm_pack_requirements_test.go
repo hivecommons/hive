@@ -84,8 +84,8 @@ func TestUnmetPackRequirementsIoscanClassifier(t *testing.T) {
 			if (len(got) == 1) != tc.unmet {
 				t.Fatalf("unmet = %+v, want unmet=%v", got, tc.unmet)
 			}
-			if tc.unmet && (got[0].ID != PackRequirementIoscanClassifier || got[0].Reason == "" || got[0].Settings == "" || got[0].Anchor == "") {
-				t.Errorf("requirement = %+v, want id, reason, settings and anchor", got[0])
+			if tc.unmet && (got[0].ID != PackRequirementIoscanClassifier || got[0].Reason == "" || got[0].Settings == "" || got[0].Anchor != "#settings/ioscan.classifier.backend") {
+				t.Errorf("requirement = %+v, want id, reason, settings and the classifier backend field anchor", got[0])
 			}
 		})
 	}

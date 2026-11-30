@@ -497,7 +497,7 @@
         const items = Array.isArray(data.unmet) ? data.unmet : [];
         if (data.ready !== true && items.length) {
           el.innerHTML = `<div class="overview-card" style="margin-bottom:var(--sp-4);padding:var(--sp-4)"><strong>ACMM L${level} setup checklist</strong><ul>${items.map(item => {
-            const anchor = typeof item.anchor === 'string' && item.anchor.startsWith('#config/governor/') ? item.anchor : '';
+            const anchor = typeof item.anchor === 'string' && (item.anchor.startsWith('#config/governor/') || item.anchor.startsWith('#settings/')) ? item.anchor : '';
             const link = anchor ? `<a href="${esc(anchor)}">${esc(item.settings || 'Open Settings')}</a>` : esc(item.settings || '');
             return `<li>${esc(item.reason || '')} ${link}</li>`;
           }).join('')}</ul></div>`;
