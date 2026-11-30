@@ -483,20 +483,26 @@ compares identity provenance.
 - The match answer and the consent paths still gate every answer on
   `HIVE_HUB_CUSTOMERS_TRUSTED_HIVES` (`customer_trust.go`); colony-only
   changes where the records live, not who they may reach.
-- The top-repo affiliation cache fields stay on `SaaSUser`: every mode still
-  reads them through the record, and colony-only only moves where they are
-  stored.
+- The top-repo affiliation cache is not a `SaaSUser` field any more
+  ([#20118](https://github.com/hivecommons/hive/issues/20118)): colony holds
+  it as one answer per person from source `hub:top_repo` (the repo as an
+  activity, the refresh time as `fetched_at`), mirrored as the `local_only`
+  `top_repo` and `top_repo_url` enrichment facts. The refresh, the admin
+  users API (same JSON keys) and the export read it from colony. A user JSON
+  or `hub.crm` record written before that keeps its old keys until colony
+  holds the value: every boot that opens `colony.db` moves them, a write
+  that reaches colony moves them first and only then leaves them out, and a
+  value colony refuses stays where it was. In `json` mode the cache is kept
+  in the user JSON under the old keys.
 
 **Retention of `*.migrated`:** kept until an operator removes them. They are
 the JSON as it stood when colony-only took over, so they are a backup like
 `*.pre-colony`: a forget scrubs them, and once the hive has run on
 colony-only for a release with clean parity they can be removed.
 
-**Cleanup:** the duplicated enrichment types in
-`src/pkg/customers/enrichment.go` and the hub's top-repo affiliation cache
-fields stay: `json`, `shadow` and `colony` mode still read and write them,
-and colony-only uses the same types for its read-back, so no path is dead
-yet. They go when `json` and `shadow` are retired.
+**Cleanup:** done. `src/pkg/customers/enrichment.go` defines no duplicate
+types, and the hub's top-repo cache moved to colony's answer and facts
+([#20118](https://github.com/hivecommons/hive/issues/20118)).
 
 ## Providers
 

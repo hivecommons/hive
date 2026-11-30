@@ -5,8 +5,9 @@ package hub
 // src/docs/design/colony-customer-data-backend.md).
 //
 // Only person and fact data moves: name, organization, country, affiliation,
-// Slack id, notes, the profile location and bio, and the top-repo cache,
-// plus the identities and the customer consent records. Account and access
+// Slack id, notes, the profile location and bio, plus the identities and the
+// customer consent records. The top-repo cache has its own colony answer and
+// facts (top_repo_colony.go, #20118). Account and access
 // data (hives, expiry, quota, tokens, engagement stats) stays in the
 // SaaSUser JSON.
 //
@@ -48,7 +49,8 @@ const (
 	crmSourceBrowserLanguage = "browser_language"
 	// crmSourceGitHubProfile: the forge profile (bio, location).
 	crmSourceGitHubProfile = "github_profile"
-	// crmSourceTopRepo: the top-repo footprint cache.
+	// crmSourceTopRepo: the top-repo footprint cache, as the source of its
+	// colony answer and facts and of the public activity fact.
 	crmSourceTopRepo = store.HubSourcePrefix + "top_repo"
 	// crmSourceDevstats: the colony devstats contribution count.
 	crmSourceDevstats = store.ColonySourcePrefix + "devstats"
@@ -211,8 +213,9 @@ func crmFactsFromUser(u *SaaSUser) []store.Fact {
 	if v := strings.TrimSpace(u.Notes); v != "" {
 		add(store.Fact{Field: store.FieldNotes, Value: v, Rank: store.RankAdmin, Source: crmSourceAdmin, Locality: store.LocalityLocalOnly})
 	}
-	// The forge-profile and top-repo cache. Location is consent-first and
-	// bio is free text, so both stay local_only; the rest is hub bookkeeping.
+	// The forge-profile cache. Location is consent-first and bio is free
+	// text, so both stay local_only; the rest is hub bookkeeping. The
+	// top-repo facts are written with its answer (topRepoPut).
 	enrich := func(field, value, source string) {
 		if v := strings.TrimSpace(value); v != "" {
 			add(store.Fact{Field: field, Value: v, Rank: store.RankEnrichment, Source: source, Locality: store.LocalityLocalOnly})
@@ -220,8 +223,6 @@ func crmFactsFromUser(u *SaaSUser) []store.Fact {
 	}
 	enrich(store.FieldLocation, u.ProfileLocation, crmSourceGitHubProfile)
 	enrich(crmFieldBio, u.ProfileBio, crmSourceGitHubProfile)
-	enrich(crmFieldTopRepo, u.TopRepo, crmSourceTopRepo)
-	enrich(crmFieldTopRepoURL, u.TopRepoURL, crmSourceTopRepo)
 	enrich(crmFieldPublicActivity, u.PublicActivity, crmSourceTopRepo)
 	if u.CNCFContributions > 0 {
 		enrich(crmFieldCNCFContributions, strconv.Itoa(u.CNCFContributions), crmSourceDevstats)
@@ -378,8 +379,6 @@ func crmOverlay(u *SaaSUser, p store.Person) {
 	str(store.FieldNotes, &u.Notes)
 	str(store.FieldLocation, &u.ProfileLocation)
 	str(crmFieldBio, &u.ProfileBio)
-	str(crmFieldTopRepo, &u.TopRepo)
-	str(crmFieldTopRepoURL, &u.TopRepoURL)
 	str(crmFieldPublicActivity, &u.PublicActivity)
 	if f, ok := differs(crmFieldCNCFContributions); ok {
 		if n, err := strconv.Atoi(f.Value); err == nil && n >= 0 {

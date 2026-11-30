@@ -90,42 +90,64 @@ func (l *Launcher) runAttempt(ctx context.Context, spec sandbox.LaunchSpec, ns, 
 		jobSpec["activeDeadlineSeconds"] = l.activeDeadline(ctx)
 	}
 	avoidNodes(manifest, l.Options.Affinity, avoid)
+	// owned: the per-Job objects carry an ownerReference to a suspended Job.
+	// A claim + network: none kick on a spoke that cannot patch Jobs (an older
+	// manifest without the claim-only Role) takes the earlier path instead:
+	// an unowned policy created before the Job and deleted by name.
+	owned := l.copyPlan != nil
+	var unownedPolicy bool
+	if l.copyPlan == nil && l.Options.network() == NetworkNone {
+		owned = l.claimOwnsPolicy(ctx, ns)
+		unownedPolicy = !owned
+	}
+	if owned {
+		// No pod may start before its NetworkPolicy exists, and the policy
+		// names the Job's UID as its owner, so the Job starts suspended. A
+		// manifest that cannot be suspended is refused, never created
+		// running ahead of its policy.
+		if err := suspendJob(manifest); err != nil {
+			return res, err
+		}
+	}
 	body, err := json.Marshal(manifest)
 	if err != nil {
 		return res, err
 	}
 	jobsPath := fmt.Sprintf("/apis/batch/v1/namespaces/%s/jobs", ns)
 	jobPath := jobsPath + "/" + name
-	// policyPath is the claim transport's network-none policy, the only
-	// per-Job object hive deletes by name.
+	// policyPath is set only on the unowned fallback: the one per-Job object
+	// hive then deletes by name, at every exit below.
 	var policyPath string
 	cleanup := func(c context.Context) {
 		l.deletePolicyOrWarn(c, policyPath)
 	}
-	if l.copyPlan != nil {
-		// The Job is created suspended, then its Secret and NetworkPolicy,
-		// which carry an ownerReference to it, then it is resumed. Both go
-		// with the Job, so cleanup has nothing to delete by name and hive
-		// needs no delete verb on Secrets or NetworkPolicies.
+	switch {
+	case owned:
+		// The Job is created suspended, then its per-Job objects (the copy
+		// transport's Secret, and the NetworkPolicy of either transport),
+		// which carry an ownerReference to it, then it is resumed. They go
+		// with the Job, so hive deletes nothing by name and needs no delete
+		// verb on Secrets or NetworkPolicies (#19971).
 		if err := l.createPerJobObjects(ctx, ns, name, jobsPath, body); err != nil {
 			return res, err
 		}
-	} else {
+	case unownedPolicy:
+		// The policy exists before the Job, so no pod can start without it.
 		policiesPath := fmt.Sprintf("/apis/networking.k8s.io/v1/namespaces/%s/networkpolicies", ns)
-		if l.Options.network() == NetworkNone {
-			// The policy exists before any pod can: a Job created first could
-			// start its pod in the window before the policy lands.
-			policy, err := json.Marshal(denyAllPolicy(ns, name))
-			if err != nil {
-				return res, err
-			}
-			if _, err := l.do(ctx, http.MethodPost, policiesPath, policy); err != nil {
-				return res, fmt.Errorf("kubejob: creating the NetworkPolicy for %s: %w", name, err)
-			}
-			policyPath = policiesPath + "/" + name
+		policy, err := json.Marshal(denyAllPolicy(ns, name))
+		if err != nil {
+			return res, err
 		}
+		if _, err := l.do(ctx, http.MethodPost, policiesPath, policy); err != nil {
+			return res, fmt.Errorf("kubejob: creating the NetworkPolicy for %s: %w", name, err)
+		}
+		policyPath = policiesPath + "/" + name
 		if _, err := l.do(ctx, http.MethodPost, jobsPath, body); err != nil {
 			cleanup(ctx)
+			return res, fmt.Errorf("kubejob: creating job %s: %w", name, err)
+		}
+	default:
+		if _, err := l.do(ctx, http.MethodPost, jobsPath, body); err != nil {
 			return res, fmt.Errorf("kubejob: creating job %s: %w", name, err)
 		}
 	}
@@ -208,9 +230,9 @@ func (l *Launcher) runAttempt(ctx context.Context, spec sandbox.LaunchSpec, ns, 
 		return res, waitErr
 	}
 	if !done.succeeded {
-		// The Job stays for inspection; its pods are finished, so the
-		// claim transport's policy has nothing left to isolate and goes. A
-		// copy-transport Job's objects are owned by it and go with it.
+		// The Job stays for inspection; its pods are finished, and its
+		// per-Job objects are owned by it and go with it at its TTL. An
+		// unowned fallback policy has nothing left to isolate and goes.
 		cleanup(live())
 		res.Stderr = done.reason
 		if msg, bad := l.Options.preflightFailure(res); bad {
@@ -230,7 +252,6 @@ func (l *Launcher) runAttempt(ctx context.Context, spec sandbox.LaunchSpec, ns, 
 		// it); otherwise nothing ran, and it goes.
 		if !errors.As(copyErr, &kept) {
 			_ = l.delete(live(), jobPath)
-			cleanup(live())
 		}
 		return res, copyErr
 	}
@@ -246,13 +267,37 @@ func (l *Launcher) runAttempt(ctx context.Context, spec sandbox.LaunchSpec, ns, 
 	return res, nil
 }
 
-// createPerJobObjects creates a copy-transport Job suspended, then its token
-// Secret and its NetworkPolicy, each with an ownerReference to the Job so the
-// garbage collector removes them with it even after a hive restart or crash,
-// then resumes the Job. A failure deletes the Job, which takes whatever was
-// already created with it; a Job left suspended by a crash is an unfinished
-// Job the boot sweep deletes once it is old enough. Hive never deletes the
-// Secret or the policy by name, so the copy Role grants only create on them.
+// suspendJob sets spec.suspend on a Job manifest, and fails when the
+// manifest has no spec map to set it on.
+func suspendJob(manifest map[string]any) error {
+	jobSpec, ok := manifest["spec"].(map[string]any)
+	if !ok {
+		return errors.New("kubejob: the job manifest has no spec, so it cannot be created suspended ahead of its per-Job objects")
+	}
+	jobSpec["suspend"] = true
+	return nil
+}
+
+// deletePolicyOrWarn deletes the unowned fallback NetworkPolicy of a claim +
+// network: none kick and logs a failure other than not-found: a failed delete
+// leaves the policy behind, and the log says so instead of hiding it.
+func (l *Launcher) deletePolicyOrWarn(ctx context.Context, policyPath string) {
+	if policyPath == "" {
+		return
+	}
+	if err := l.delete(ctx, policyPath); err != nil && !strings.Contains(err.Error(), "HTTP 404") {
+		slog.Warn("kubejob: could not delete the per-Job NetworkPolicy; it stays until removed by hand (apply the "+claimNetworkNoneRoleName+" Role and RoleBinding so the policy is owned by its Job, or grant delete on networkpolicies)", "policy", policyPath, "err", err)
+	}
+}
+
+// createPerJobObjects creates the Job suspended, then its per-Job objects
+// (the copy transport's token Secret, and the NetworkPolicy), each with an
+// ownerReference to the Job so the garbage collector removes them with it
+// even after a hive restart or crash, then resumes the Job. A failure deletes
+// the Job, which takes whatever was already created with it; a Job left
+// suspended by a crash is an unfinished Job the boot sweep deletes once it is
+// old enough. Hive never deletes the Secret or the policy by name, so it
+// needs only create on them (and patch on jobs, for the resume).
 func (l *Launcher) createPerJobObjects(ctx context.Context, ns, name, jobsPath string, jobBody []byte) error {
 	created, err := l.do(ctx, http.MethodPost, jobsPath, jobBody)
 	if err != nil {
@@ -273,25 +318,32 @@ func (l *Launcher) createPerJobObjects(ctx context.Context, ns, name, jobsPath s
 	}
 	uid := jobUID(created)
 	if uid == "" {
-		return fail(fmt.Errorf("kubejob: job %s: the API server returned no uid, so its Secret and NetworkPolicy cannot be owned by it", name))
+		return fail(fmt.Errorf("kubejob: job %s: the API server returned no uid, so its per-Job objects cannot be owned by it", name))
 	}
-	secretBody := l.copyPlan.tokenSecret(ns, name)
-	ownedBy(secretBody, name, uid)
-	secret, err := json.Marshal(secretBody)
-	if err != nil {
-		return fail(err)
-	}
-	secretsPath := fmt.Sprintf("/api/v1/namespaces/%s/secrets", ns)
-	if _, err := l.do(ctx, http.MethodPost, secretsPath, secret); err != nil {
-		return fail(fmt.Errorf("kubejob: creating the bridge token Secret for %s: %w", name, err))
+	if l.copyPlan != nil {
+		secretBody := l.copyPlan.tokenSecret(ns, name)
+		ownedBy(secretBody, name, uid)
+		secret, err := json.Marshal(secretBody)
+		if err != nil {
+			return fail(err)
+		}
+		secretsPath := fmt.Sprintf("/api/v1/namespaces/%s/secrets", ns)
+		if _, err := l.do(ctx, http.MethodPost, secretsPath, secret); err != nil {
+			return fail(fmt.Errorf("kubejob: creating the bridge token Secret for %s: %w", name, err))
+		}
 	}
 
 	var policyBody map[string]any
-	if l.Options.network() == NetworkNone {
+	switch {
+	case l.Options.network() == NetworkNone:
 		policyBody = denyAllPolicy(ns, name)
-		l.copyPlan.allowBridgeIngress(policyBody)
-	} else {
+		if l.copyPlan != nil {
+			l.copyPlan.allowBridgeIngress(policyBody)
+		}
+	case l.copyPlan != nil:
 		policyBody = l.copyPlan.ingressOnlyPolicy(ns, name)
+	default:
+		return fail(fmt.Errorf("kubejob: job %s: no per-Job NetworkPolicy for this transport and network", name))
 	}
 	ownedBy(policyBody, name, uid)
 	policy, err := json.Marshal(policyBody)
@@ -305,20 +357,26 @@ func (l *Launcher) createPerJobObjects(ctx context.Context, ns, name, jobsPath s
 
 	resume, _ := json.Marshal(map[string]any{"spec": map[string]any{"suspend": false}})
 	if err := l.patch(ctx, jobPath, resume); err != nil {
-		return fail(fmt.Errorf("kubejob: resuming job %s (needs the patch verb on jobs): %w", name, err))
+		return fail(fmt.Errorf("kubejob: resuming job %s (needs the patch verb on jobs; %s): %w", name, l.resumeGrantHint(), err))
 	}
 	return nil
 }
 
-// deletePolicyOrWarn deletes the claim transport's per-Job NetworkPolicy and
-// logs a failure other than not-found. That policy has no owner, so a failed
-// delete (for example a spoke whose only NetworkPolicy grant is the copy
-// Role's create) leaves it behind; the log says so instead of hiding it.
-func (l *Launcher) deletePolicyOrWarn(ctx context.Context, policyPath string) {
-	if policyPath == "" {
-		return
+// The Roles that grant the patch on jobs a resume needs (#19971).
+const (
+	copyRoleName             = "hive-sandbox-jobs-copy"
+	copyRoleFile             = "deploy/k8s/sandbox-job-copy-rbac.yaml"
+	claimNetworkNoneRoleName = "hive-sandbox-jobs-claim-netnone"
+	claimNetworkNoneRoleFile = "deploy/k8s/sandbox-job-claim-netnone-rbac.yaml"
+)
+
+// resumeGrantHint names the Role that grants the resume's patch for this
+// transport, so a spoke upgraded without it sees which one to bind: the
+// claim transport with network: none has its own narrower Role, and must not
+// be pointed at the copy Role.
+func (l *Launcher) resumeGrantHint() string {
+	if l.copyPlan != nil {
+		return fmt.Sprintf("bind the %s Role from %s", copyRoleName, copyRoleFile)
 	}
-	if err := l.delete(ctx, policyPath); err != nil && !strings.Contains(err.Error(), "HTTP 404") {
-		slog.Warn("kubejob: could not delete the per-Job NetworkPolicy; it stays until removed by hand (grant delete on networkpolicies for the claim transport with network: none)", "policy", policyPath, "err", err)
-	}
+	return fmt.Sprintf("bind the %s Role from %s", claimNetworkNoneRoleName, claimNetworkNoneRoleFile)
 }

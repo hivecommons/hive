@@ -294,7 +294,7 @@ func TestTopRepoProfileResolvesIBMidGHEEndpointAndIDPFallback(t *testing.T) {
 
 func TestLegacyTopRepoOnlyCacheIsAffiliationRefreshDue(t *testing.T) {
 	now := time.Date(2026, 9, 25, 12, 0, 0, 0, time.UTC)
-	u := &SaaSUser{TopRepo: "kubestellar/console", TopRepoUpdatedAt: now.Format(time.RFC3339)}
+	u := &SaaSUser{topRepo: topRepoCache{TopRepo: "kubestellar/console", UpdatedAt: now.Format(time.RFC3339)}}
 	if !topRepoRefreshDue(u, now) {
 		t.Fatal("top-repo-only cache from the previous implementation must refresh immediately for affiliation fields")
 	}
@@ -306,11 +306,13 @@ func TestLegacyTopRepoOnlyCacheIsAffiliationRefreshDue(t *testing.T) {
 
 func TestTopRepoRefreshDueUsesCachedTimestamp(t *testing.T) {
 	now := time.Date(2026, 9, 25, 12, 0, 0, 0, time.UTC)
-	fresh := &SaaSUser{TopRepo: "acme/repo", Affiliation: "acme", AffiliationSource: affiliationSourceContributions, TopRepoUpdatedAt: now.Add(-topRepoRefreshInterval + time.Minute).Format(time.RFC3339)}
+	fresh := &SaaSUser{Affiliation: "acme", AffiliationSource: affiliationSourceContributions,
+		topRepo: topRepoCache{TopRepo: "acme/repo", UpdatedAt: now.Add(-topRepoRefreshInterval + time.Minute).Format(time.RFC3339)}}
 	if topRepoRefreshDue(fresh, now) {
 		t.Fatal("fresh cached affiliation should not refresh")
 	}
-	stale := &SaaSUser{TopRepo: "acme/repo", Affiliation: "acme", AffiliationSource: affiliationSourceContributions, TopRepoUpdatedAt: now.Add(-topRepoRefreshInterval - time.Minute).Format(time.RFC3339)}
+	stale := &SaaSUser{Affiliation: "acme", AffiliationSource: affiliationSourceContributions,
+		topRepo: topRepoCache{TopRepo: "acme/repo", UpdatedAt: now.Add(-topRepoRefreshInterval - time.Minute).Format(time.RFC3339)}}
 	if !topRepoRefreshDue(stale, now) {
 		t.Fatal("stale cached affiliation should refresh")
 	}
@@ -336,7 +338,8 @@ func TestSaveUserTopRepoCacheMergesLatestRecord(t *testing.T) {
 	if got.FullName != "new contact value" {
 		t.Fatalf("FullName was overwritten by stale refresh copy: %q", got.FullName)
 	}
-	if got.TopRepo != "acme/repo" || got.TopRepoURL != "https://github.com/acme/repo" || got.Affiliation != "acme" || got.AffiliationSource != affiliationSourceContributions || got.TopRepoUpdatedAt != now.Format(time.RFC3339) {
+	cache := userTopRepoCache(got)
+	if cache.TopRepo != "acme/repo" || cache.TopRepoURL != "https://github.com/acme/repo" || got.Affiliation != "acme" || got.AffiliationSource != affiliationSourceContributions || cache.UpdatedAt != now.Format(time.RFC3339) {
 		t.Fatalf("affiliation cache not persisted: %+v", got)
 	}
 	if got.ProfileBio != "OSS maintainer" || got.ProfileLocation != "Raleigh" || got.PublicActivity != publicActivityProlific {
@@ -348,7 +351,7 @@ func TestAdminUsersCarriesCachedAffiliation(t *testing.T) {
 	s := sessionTestHub()
 	useTempUserDir(t)
 	updated := time.Date(2026, 9, 25, 12, 0, 0, 0, time.UTC).Format(time.RFC3339)
-	if err := saveSaaSUser(&SaaSUser{GitHubUsername: "alice", Affiliation: "acme", AffiliationSource: affiliationSourceCompany, ProfileBio: "Kubernetes SIG contributor", ProfileLocation: "Boston", PublicActivity: publicActivityActive, TopRepo: "acme/profile", TopRepoURL: "https://github.com/acme/profile", TopRepoUpdatedAt: updated}); err != nil {
+	if err := saveSaaSUser(&SaaSUser{GitHubUsername: "alice", Affiliation: "acme", AffiliationSource: affiliationSourceCompany, ProfileBio: "Kubernetes SIG contributor", ProfileLocation: "Boston", PublicActivity: publicActivityActive, topRepo: topRepoCache{TopRepo: "acme/profile", TopRepoURL: "https://github.com/acme/profile", UpdatedAt: updated}}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -364,6 +367,7 @@ func TestAdminUsersCarriesCachedAffiliation(t *testing.T) {
 			PublicActivity    string `json:"public_activity"`
 			TopRepo           string `json:"top_repo"`
 			TopRepoURL        string `json:"top_repo_url"`
+			TopRepoUpdatedAt  string `json:"top_repo_updated_at"`
 		} `json:"users"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
@@ -371,7 +375,7 @@ func TestAdminUsersCarriesCachedAffiliation(t *testing.T) {
 	}
 	for _, u := range resp.Users {
 		if u.GitHubUsername == "alice" {
-			if u.Affiliation != "acme" || u.AffiliationSource != affiliationSourceCompany || u.TopRepo != "acme/profile" || u.TopRepoURL != "https://github.com/acme/profile" {
+			if u.Affiliation != "acme" || u.AffiliationSource != affiliationSourceCompany || u.TopRepo != "acme/profile" || u.TopRepoURL != "https://github.com/acme/profile" || u.TopRepoUpdatedAt != updated {
 				t.Fatalf("cached affiliation = %+v", u)
 			}
 			if u.ProfileBio != "Kubernetes SIG contributor" || u.ProfileLocation != "Boston" || u.PublicActivity != publicActivityActive {

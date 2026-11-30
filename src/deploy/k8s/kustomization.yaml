@@ -10,6 +10,7 @@ resources:
   - pvc.yaml
   - dashboard-route-rbac.yaml
   - sandbox-job-rbac.yaml
+  - sandbox-job-claim-netnone-rbac.yaml
   - deployment.yaml
   - service.yaml
 

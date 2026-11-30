@@ -2947,7 +2947,9 @@ subjects:
 # hive-sandbox-jobs lets a spoke run a sandboxed agent kick as a Kubernetes
 # Job in its OWN namespace (sandbox.runtime: job, #6311; pkg/kubejob). The
 # spoke creates the Job, polls it, reads the pod's log and exit code, and
-# deletes it. Namespace-scoped: no exec, no secrets, no NetworkPolicies — the
+# deletes it. Namespace-scoped: no exec, no secrets, no NetworkPolicies in
+# this Role (the bound hive-sandbox-jobs-claim-netnone Role below adds create
+# on networkpolicies and patch on jobs) — the
 # Job's own secrets are referenced by name in the pod template and resolved
 # by Kubernetes, never read by hive. Unconditional like hive-self-upgrade:
 # the Job runtime is a spoke feature on every cluster. Note that "jobs"
@@ -2962,6 +2964,13 @@ subjects:
 # collected with it) and patch on jobs. RBAC cannot scope create by name, so
 # bind it only with the enforcing admission policy in
 # deploy/k8s/sandbox-job-copy-admission.yaml: see docs/sandbox-isolation.md.
+#
+# The claim transport with network: none needs patch on jobs and create on
+# networkpolicies (#19971), in the SEPARATE Role
+# hive-sandbox-jobs-claim-netnone below: no Secret grant, so a claim spoke
+# never binds the copy Role. Unlike the copy Role it is bound here, like
+# hive-sandbox-jobs, so an upgraded spoke needs no manual step; a spoke
+# without it falls back to an unowned, deleted-by-name policy.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -2995,6 +3004,19 @@ rules:
   verbs: ["create"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: hive-sandbox-jobs-claim-netnone
+  namespace: {{.Namespace}}
+rules:
+- apiGroups: ["batch"]
+  resources: ["jobs"]
+  verbs: ["patch"]
+- apiGroups: ["networking.k8s.io"]
+  resources: ["networkpolicies"]
+  verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: hive-sandbox-jobs
@@ -3003,6 +3025,24 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: hive-sandbox-jobs
+subjects:
+- kind: ServiceAccount
+{{- if .RequiresSCC}}
+  name: hive-sa
+{{- else}}
+  name: default
+{{- end}}
+  namespace: {{.Namespace}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: hive-sandbox-jobs-claim-netnone
+  namespace: {{.Namespace}}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: hive-sandbox-jobs-claim-netnone
 subjects:
 - kind: ServiceAccount
 {{- if .RequiresSCC}}
