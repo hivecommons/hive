@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"log"
 	"net/url"
 	"path/filepath"
 	"slices"
@@ -38,8 +39,11 @@ type ForgejoIntegrationConfig struct {
 	Audiences map[string]string `yaml:"audiences"`
 	// ContributorAudiences maps each exact owner/repo to a distinct Forgejo
 	// integration scoped to that repository and contributor-level permissions.
-	// Its claim rule must require sub=hive:contributor.
+	// Its claim rule must require sub=hive:relay-contributor.
 	ContributorAudiences map[string]string `yaml:"contributor_audiences,omitempty"`
+	// ContributorLogin is the dedicated Forgejo user that owns these
+	// integrations, distinct from forgejo.login.
+	ContributorLogin string `yaml:"contributor_login,omitempty"`
 	// RESTAudience is the aud of the integration for the hive's own Forgejo
 	// REST calls (work discovery, the relays, merges and the sweeps). When
 	// set, those calls send a JWT with sub hive:rest instead of the forgejo
@@ -104,6 +108,12 @@ func (c *ForgejoIntegrationConfig) Validate() error {
 		if rest != "" && aud == rest {
 			return fmt.Errorf("%s.rest_audience: same audience as audiences.%s; the REST integration needs its own", field, tier)
 		}
+	}
+	if len(c.ContributorAudiences) > 0 {
+		if strings.TrimSpace(c.ContributorLogin) == "" {
+			return fmt.Errorf("%s.contributor_login: dedicated Forgejo contributor user is required", field)
+		}
+		log.Printf("WARNING: forgejo.integration.contributor_audiences repository and permission scopes cannot be verified by hive; restrict each Forgejo integration to exactly its configured repository and least privilege")
 	}
 	seen := make(map[string]string, len(c.ContributorAudiences))
 	for repo, value := range c.ContributorAudiences {

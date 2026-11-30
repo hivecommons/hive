@@ -260,10 +260,9 @@ type ContributorConnection struct {
 	// per-connection heartbeat ping ticker, the message-handling read loop, and
 	// the operator revoke/yank/reassign + lease-reclaim paths. Without this the
 	// races surface as a "concurrent write to websocket connection" panic (seen in
-	// TestStaleGeneration_RevokedWorkerCannotOverwriteNewOwner). It is a SEPARATE
-	// lock from mu (which guards the state fields above): no write path holds mu
-	// while calling send, so the two never nest. See hivecommons/hive
-	// contribute-ws concurrent-write fix.
+	// TestStaleGeneration_RevokedWorkerCannotOverwriteNewOwner). It is separate
+	// from mu, which guards the state fields above. Credential delivery currently
+	// holds mu through send to fence task changes; other writes do not.
 	writeMu sync.Mutex
 }
 
@@ -3762,13 +3761,18 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 				forge, host, forgeURL, eligible := contributorRepoIdentity(cfg, lease.repo)
 				ledger := h.claimsLedger()
 				admitted := false
+				claimChanged := false
 				if eligible && forge == config.ForgeForgejo && lease.number > 0 &&
 					caps != nil && caps.DeclaresCapability("forgejo_contributor_v1") &&
 					ledger != nil && ledger.AdmissionCheckInstalled() {
 					result, err := h.claimIssueForContributor(s.contributor, lease.repo, lease.number)
+					claimChanged = result.Outcome.Changed()
 					admitted = err == nil && result.Outcome.Changed()
 				}
 				if !admitted {
+					if claimChanged {
+						ledger.ReleaseByHolderID(identity, "resume admission failed", leaseClaimKey(lease))
+					}
 					h.selectMu.Unlock()
 					h.revokeLease(identity, lease.taskID)
 					h.recordDecision(s.contributor.profile.GitHubUsername, decisionResumeRejected,
@@ -3780,7 +3784,7 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 				// The admission check may perform network I/O; the original lease
 				// must still exist before its task can be adopted.
 				if h.lookupLease(identity, lease.taskID, lease.repo, lease.number, lease.gen, time.Now()) == nil {
-					ledger.ReleaseByHolderID(identity, "lease revoked during resume admission", lease.key)
+					ledger.ReleaseByHolderID(identity, "lease revoked during resume admission", leaseClaimKey(lease))
 					h.selectMu.Unlock()
 					_ = sendJSON(s.conn, WSMessage{Type: "task_revoke", Seq: h.nextSeq(), TaskID: lease.taskID, Reason: "no active lease for this task"})
 					return
@@ -3825,7 +3829,12 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 			}
 			s.contributor.mu.Lock()
 			if forgejoResume && s.contributor.currentTask != nil {
+				sameIssue := s.contributor.currentTask.Number == lease.number &&
+					sameRepoSpelling(s.contributor.currentTask.Repo, lease.repo)
 				s.contributor.mu.Unlock()
+				if !sameIssue {
+					h.claimsLedger().ReleaseByHolderID(identity, "task changed during resume admission", leaseClaimKey(lease))
+				}
 				h.selectMu.Unlock()
 				return
 			}

@@ -69,6 +69,7 @@ func TestForgejoIntegrationValidate(t *testing.T) {
 func TestForgejoContributorAudiencesValidate(t *testing.T) {
 	valid := func() *ForgejoIntegrationConfig {
 		c := validIntegration()
+		c.ContributorLogin = "relay-user"
 		c.ContributorAudiences = map[string]string{"org/repo": "repo-aud", "org/other": "other-aud"}
 		return c
 	}
@@ -81,6 +82,7 @@ func TestForgejoContributorAudiencesValidate(t *testing.T) {
 		t.Fatalf("contributor-only integration: %v", err)
 	}
 	for name, mutate := range map[string]func(*ForgejoIntegrationConfig){
+		"missing login":       func(c *ForgejoIntegrationConfig) { c.ContributorLogin = " " },
 		"missing owner":       func(c *ForgejoIntegrationConfig) { c.ContributorAudiences["repo"] = "x" },
 		"extra component":     func(c *ForgejoIntegrationConfig) { c.ContributorAudiences["org/repo/extra"] = "x" },
 		"path traversal":      func(c *ForgejoIntegrationConfig) { c.ContributorAudiences["org/.."] = "x" },

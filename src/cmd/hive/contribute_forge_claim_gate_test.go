@@ -62,8 +62,17 @@ func TestForgeClaimGate(t *testing.T) {
 		t.Fatalf("external assignee = %q, %v", reason, err)
 	}
 	issue = `{"number":42,"state":"open","labels":[],"assignees":[{"login":"worker"}]}`
+	if reason, err := check(false); err != nil || reason == "" {
+		t.Fatalf("assignee matching GitHub holder = %q, %v", reason, err)
+	}
+	issue = `{"number":42,"state":"open","labels":[],"assignees":[]}`
+	comments = `[{"id":1,"user":{"login":"WORKER"},"body":"/claim"}]`
+	if reason, err := check(false); err != nil || reason == "" {
+		t.Fatalf("commenter matching GitHub holder = %q, %v", reason, err)
+	}
+	comments = `[{"id":1,"user":{"login":"WORKER"},"body":"/claim"},{"id":2,"user":{"login":"worker"},"body":"/unclaim"}]`
 	if reason, err := check(false); err != nil || reason != "" {
-		t.Fatalf("own assignment = %q, %v", reason, err)
+		t.Fatalf("withdrawn matching claim = %q, %v", reason, err)
 	}
 	comments = `[{"id":1,"user":{"login":"alice"},"body":"/claim"}]`
 	if reason, err := check(false); err != nil || reason == "" {

@@ -30,8 +30,10 @@ func forgejoSelectionConfig(t *testing.T, s *Server) {
 	}
 	s.deps.Config.Project.Forge = config.ForgeForgejo
 	s.deps.Config.Forgejo.URL = "https://code.example.com"
+	s.deps.Config.Forgejo.Login = "hive-bot"
 	s.deps.Config.Forgejo.Integration = &config.ForgejoIntegrationConfig{
 		Issuer: "https://hive.example.com", KeyFile: path,
+		ContributorLogin:     "relay-bot",
 		ContributorAudiences: map[string]string{"myorg/review": "review-audience"},
 	}
 	if s.deps.IssueClaims == nil {
@@ -105,7 +107,7 @@ func TestForgejoContributorCatalogQueueAndSelection(t *testing.T) {
 	if err := json.Unmarshal(payload, &claims); err != nil {
 		t.Fatal(err)
 	}
-	if claims.Subject != "hive:contributor" || !strings.Contains(string(payload), "review-audience") {
+	if claims.Subject != "hive:relay-contributor" || !strings.Contains(string(payload), "review-audience") {
 		t.Fatalf("unexpected JWT claims: %s", payload)
 	}
 }
@@ -285,6 +287,72 @@ func TestForgejoResumeRequiresLiveClaimAdmission(t *testing.T) {
 					hub.lookupLease(identityOf(conn), taskID, "myorg/review", 638, 7, time.Now()) != nil {
 					t.Fatalf("unsafe resume: wire=%v task=%+v", wire, conn.currentTask)
 				}
+			}
+		})
+	}
+}
+
+func TestForgejoResumeReleasesClaimWhenAdoptionAborts(t *testing.T) {
+	for _, mode := range []string{"task changed", "same issue adopted", "lease revoked", "persistence error after revoke"} {
+		t.Run(mode, func(t *testing.T) {
+			hub, s := covK2Hub(t)
+			forgejoSelectionConfig(t, s)
+			ledger := s.deps.IssueClaims
+			if mode == "persistence error after revoke" {
+				blocker := filepath.Join(t.TempDir(), "not-a-dir")
+				if err := os.WriteFile(blocker, []byte("x"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				var err error
+				ledger, err = claims.New(filepath.Join(blocker, "claims.json"), claims.DefaultPolicy(), claims.Hooks{})
+				if err == nil {
+					t.Fatal("expected ledger persistence error")
+				}
+				s.deps.IssueClaims = ledger
+			}
+			conn := lockScopeConn(hub, "resume-race", "resume-race")
+			conn.capabilities = &ContributorCapabilities{RelayCapabilities: []string{"forgejo_contributor_v1"}}
+			server, client := wsPipe(t)
+			conn.ws = server
+			identity := identityOf(conn)
+			const taskID = "ct-resume-race"
+			if err := hub.recordLeaseForKeyStage(identity, taskID, "myorg/review", 638,
+				"", "contributor", "", 7, time.Now(), config.ForgeForgejo); err != nil {
+				t.Fatal(err)
+			}
+			other := claims.Request{Repo: "myorg/review", Issue: 639, Holder: conn.profile.GitHubUsername, HolderID: identity, Kind: claims.KindContributor}
+			if result, err := ledger.Claim(other); !result.Outcome.Changed() || (err != nil) != (mode == "persistence error after revoke") {
+				t.Fatalf("other claim = %+v, %v", result, err)
+			}
+			ledger.SetAdmissionCheck(func(claims.Request) (string, error) {
+				if mode == "task changed" || mode == "same issue adopted" {
+					number := 639
+					if mode == "same issue adopted" {
+						number = 638
+					}
+					conn.mu.Lock()
+					conn.currentTask = &WSTaskAssign{TaskID: "other", Repo: "myorg/review", Number: number}
+					conn.mu.Unlock()
+				} else {
+					hub.revokeLease(identity, taskID)
+				}
+				return "", nil
+			})
+			(&wsSession{h: hub, conn: server, contributor: conn}).handleTaskProgress(WSMessage{
+				Type: "task_progress", TaskID: taskID, TaskGen: 7, Repo: "myorg/review", Number: 638,
+			})
+			if mode == "lease revoked" || mode == "persistence error after revoke" {
+				if wire := readWire(t, client); wire["type"] != "task_revoke" {
+					t.Fatalf("revoked lease response = %v", wire)
+				}
+			} else if conn.currentTask == nil || conn.currentTask.TaskID != "other" {
+				t.Fatalf("competing task lost: %+v", conn.currentTask)
+			}
+			if claim, ok := ledger.LookupKey("myorg/review#638"); ok != (mode == "same issue adopted") {
+				t.Fatalf("aborted resume claim = %+v (live %v), mode %q", claim, ok, mode)
+			}
+			if claim, ok := ledger.LookupKey("myorg/review#639"); !ok || claim.HolderID != identity {
+				t.Fatalf("unrelated claim lost: %+v (live %v)", claim, ok)
 			}
 		})
 	}

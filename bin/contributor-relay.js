@@ -6274,7 +6274,11 @@ function verifyTaskPR(url, opts) {
       const pr = forgejoAPI(task, 'GET', `/repos/${task.repo}/pulls/${url.slice(prefix.length)}`);
       const user = forgejoAPI(task, 'GET', '/user');
       if (!user || !user.login || !pr || !pr.user || !pr.user.login) throw new Error('missing author');
-      return prAttributionEvidence({ author: pr.user, createdAt: pr.created_at, mergedAt: pr.merged_at }, { ...opts, contributorLogin: user.login });
+      const evidence = prAttributionEvidence({ author: pr.user, createdAt: pr.created_at, mergedAt: pr.merged_at }, { ...opts, contributorLogin: user.login });
+      // The integration user is shared across tasks; matching its author and
+      // timestamp cannot identify which task opened this PR.
+      return evidence.status === PR_ATTRIBUTION_REFUTED ? evidence :
+        { status: PR_ATTRIBUTION_UNKNOWN, reason: 'shared Forgejo integration user cannot identify this task' };
     } catch (_) {
       return { status: PR_ATTRIBUTION_UNKNOWN, reason: 'could not query Forgejo' };
     }
@@ -9660,7 +9664,7 @@ function handleMessage(data, hub) {
       // quota/continue-once accounting, using THIS hub's latest saved scope.
       if (refuseOutOfScopeAssignment(hub, msg)) break;
       if ((msg.forge && msg.forge !== 'github' && msg.forge !== 'forgejo') ||
-          (msg.forge === 'forgejo' && !forgejoBase(msg)) ||
+          (msg.forge === 'forgejo' && (!forgejoBase(msg) || !/^[1-9]\d*$/.test(String(msg.number || '')))) ||
           (currentTask && msg.kind === FIX_PR_KIND && (msg.forge === 'forgejo' || currentTask.forge === 'forgejo'))) {
         sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: msg.task_id, reason: 'Invalid or unsupported Forgejo assignment', failure_kind: 'environment' });
         break;
