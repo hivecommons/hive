@@ -107,7 +107,10 @@ func (s *Server) handleDiscoveredAgentApprove(w http.ResponseWriter, r *http.Req
 	}
 
 	agentCfg := discoveredAgentConfig(def, entry, body.Backend, body.Model, body.Mode)
-	if status, err := s.registerDefinedAgent(name, agentCfg, def.Spec.PromptTemplate, def.Spec.Cadences); err != nil {
+	// The file's cadences are not applied: like backend and model, the
+	// schedule an outside repo's agent runs on is the owner's choice, and an
+	// imported cadence is claimed operator-owned (hivecommons/hive#20599).
+	if status, err := s.registerDefinedAgent(name, agentCfg, def.Spec.PromptTemplate, nil); err != nil {
 		jsonError(w, err.Error(), status)
 		return
 	}

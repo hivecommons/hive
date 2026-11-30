@@ -42,32 +42,44 @@ func validateDefinitionCadences(gov *config.GovernorConfig, cadences map[string]
 // a lone overlay file without them.
 //
 // Each cadence is claimed as operator-owned, as a dashboard cadence edit is,
-// so the pack apply on every boot does not reset it.
+// so the pack apply on every boot does not reset it. Operator-owned cadences
+// an earlier agent of the same name left in other modes are dropped, so a
+// re-import runs on the new definition's schedule only.
 //
-// On success it returns an undo for the caller to run if a later step fails.
-// On failure it has already undone its changes. Callers hold agentConfigMu.
-func (s *Server) saveDefinedAgentWithCadences(name string, agentCfg config.AgentConfig, cadences map[string]config.Cadence) (func(), int, error) {
+// On success it returns an undo for the caller to run if a later step fails;
+// the undo reports a failed re-save. On failure it has already undone its
+// changes. Callers hold agentConfigMu.
+func (s *Server) saveDefinedAgentWithCadences(name string, agentCfg config.AgentConfig, cadences map[string]config.Cadence) (func() error, int, error) {
 	cfg := s.deps.Config
 	gov := &cfg.Governor
 	prevRemoved := slices.Clone(cfg.RemovedAgents)
 	prevOwners := cloneCadenceOwners(gov.CadenceOwners)
-	prevModes := make(map[string]config.ModeConfig, len(cadences))
-	for modeName, cadence := range cadences {
+	prevModes := make(map[string]config.ModeConfig, len(gov.Modes))
+	for modeName, mode := range gov.Modes {
+		_, declared := cadences[modeName]
+		stale := !declared && gov.CadenceIsOperatorOwned(modeName, name)
+		if !declared && !stale {
+			continue
+		}
 		// A fresh Cadences map per mode, so restoring prevModes undoes it.
-		mode := gov.Modes[modeName]
 		prevModes[modeName] = mode
 		next := make(map[string]config.Cadence, len(mode.Cadences)+1)
 		maps.Copy(next, mode.Cadences)
-		next[name] = cadence
+		if stale {
+			delete(next, name)
+			gov.ReleaseCadenceOwnership(modeName, name)
+		} else {
+			next[name] = cadences[modeName]
+			gov.ClaimCadenceOwnership(modeName, name)
+		}
 		mode.Cadences = next
 		gov.Modes[modeName] = mode
-		gov.ClaimCadenceOwnership(modeName, name)
 	}
 	cfg.ClearAgentRemoved(name)
 	cfg.Agents[name] = agentCfg
 	cfg.ApplyAgentDefaults(name)
 
-	undo := func() {
+	undo := func() error {
 		delete(cfg.Agents, name)
 		cfg.RemovedAgents = prevRemoved
 		maps.Copy(gov.Modes, prevModes)
@@ -79,11 +91,15 @@ func (s *Server) saveDefinedAgentWithCadences(name string, agentCfg config.Agent
 			if s.deps.Governor != nil {
 				s.deps.Governor.UpdateConfig(cfg.Governor)
 			}
+			return fmt.Errorf("the saved config may still list agent %s: %w", name, err)
 		}
+		return nil
 	}
 	if status, err := s.saveConfigStrict(); err != nil {
 		s.logger.Error("failed to save imported agent cadences", "agent", name, "error", err)
-		undo()
+		// The undo's own save is expected to fail the same way; the first
+		// error is the one to report.
+		_ = undo()
 		return nil, status, fmt.Errorf("cadences not saved: %w", err)
 	}
 	return undo, http.StatusOK, nil

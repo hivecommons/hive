@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -426,8 +427,11 @@ func (s *Server) handleAgentImport(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if body.Preview {
-		if err := validateDefinitionCadences(&s.deps.Config.Governor, def.Spec.Cadences); err != nil {
-			jsonError(w, err.Error(), http.StatusBadRequest)
+		s.agentConfigMu.Lock()
+		status, err := s.checkDefinitionCadences(def.Spec.Cadences)
+		s.agentConfigMu.Unlock()
+		if err != nil {
+			jsonError(w, err.Error(), status)
 			return
 		}
 		jsonResponse(w, map[string]any{
@@ -515,16 +519,49 @@ func (s *Server) checkNewAgentName(name string) (int, error) {
 // When there are any, the agent and its cadences are saved to the config
 // before its overlay file is written; see saveDefinedAgentWithCadences.
 func (s *Server) registerDefinedAgent(name string, agentCfg config.AgentConfig, promptTemplate string, cadences map[string]config.Cadence) (int, error) {
+	if status, err := s.addDefinedAgent(name, agentCfg, promptTemplate, cadences); err != nil {
+		return status, err
+	}
+	addedAgents := s.deps.AgentMgr.ReconcileAgents(s.deps.Config.EnabledAgents())
+	for _, added := range addedAgents {
+		if ac, ok := s.deps.Config.Agents[added]; ok && !ac.OnDemand {
+			if err := s.deps.AgentMgr.Start(s.deps.Ctx, added); err != nil {
+				s.logger.Warn("failed to start reconciled agent", "agent", added, "error", err)
+			}
+		}
+	}
+	if s.deps.Governor != nil {
+		s.deps.Governor.UpdateAgents(s.deps.Config.EnabledAgents())
+	}
+
+	s.reInitSubsystems()
+	s.refreshAndPersist()
+	return http.StatusOK, nil
+}
+
+// checkDefinitionCadences answers whether cadences can be saved: each is
+// valid for a configured mode, and the config has a writable source. Callers
+// hold agentConfigMu, which guards the governor modes it reads.
+func (s *Server) checkDefinitionCadences(cadences map[string]config.Cadence) (int, error) {
 	if err := validateDefinitionCadences(&s.deps.Config.Governor, cadences); err != nil {
 		return http.StatusBadRequest, err
 	}
 	if len(cadences) > 0 && s.deps.Config.SourcePath == "" {
 		return http.StatusConflict, fmt.Errorf("cadences not saved: %w", errNoConfigSource)
 	}
-	// Serialises this with the agent config section writers, which also
-	// change governor cadences and save the config.
+	return http.StatusOK, nil
+}
+
+// addDefinedAgent persists a definition-created agent and adds it to the live
+// config, under agentConfigMu so it cannot interleave with the agent config
+// section writers, which also change governor cadences and save the config.
+// Starting the agent happens after, outside the lock.
+func (s *Server) addDefinedAgent(name string, agentCfg config.AgentConfig, promptTemplate string, cadences map[string]config.Cadence) (int, error) {
 	s.agentConfigMu.Lock()
 	defer s.agentConfigMu.Unlock()
+	if status, err := s.checkDefinitionCadences(cadences); err != nil {
+		return status, err
+	}
 	if _, exists := s.deps.Config.Agents[name]; exists {
 		return http.StatusConflict, fmt.Errorf("agent already exists: %s", name)
 	}
@@ -544,7 +581,7 @@ func (s *Server) registerDefinedAgent(name string, agentCfg config.AgentConfig, 
 		}
 	}
 
-	var undoCadences func()
+	var undoCadences func() error
 	if len(cadences) > 0 {
 		undo, status, err := s.saveDefinedAgentWithCadences(name, agentCfg, cadences)
 		if err != nil {
@@ -556,10 +593,11 @@ func (s *Server) registerDefinedAgent(name string, agentCfg config.AgentConfig, 
 	agentsDir := s.deps.Config.Data.AgentsDir
 	if err := config.SaveAgentFile(agentsDir, name, agentCfg); err != nil {
 		s.logger.Error("failed to save imported agent file", "agent", name, "error", err)
+		err = fmt.Errorf("failed to save agent: %w", err)
 		if undoCadences != nil {
-			undoCadences()
+			err = errors.Join(err, undoCadences())
 		}
-		return http.StatusInternalServerError, fmt.Errorf("failed to save agent: %w", err)
+		return http.StatusInternalServerError, err
 	}
 
 	// Importing an agent under a previously-deleted name is an explicit
@@ -571,22 +609,13 @@ func (s *Server) registerDefinedAgent(name string, agentCfg config.AgentConfig, 
 	s.deps.Config.ApplyAgentDefaults(name)
 
 	if err := s.deps.Config.ExpandAgentReplicas(); err != nil {
+		if undoCadences != nil {
+			// The agent and its cadences were already saved; take them back
+			// out so the operator can fix the definition and import again.
+			err = errors.Join(err, undoCadences(), config.RemoveAgentFile(agentsDir, name))
+		}
 		return http.StatusBadRequest, err
 	}
-	addedAgents := s.deps.AgentMgr.ReconcileAgents(s.deps.Config.EnabledAgents())
-	for _, added := range addedAgents {
-		if ac, ok := s.deps.Config.Agents[added]; ok && !ac.OnDemand {
-			if err := s.deps.AgentMgr.Start(s.deps.Ctx, added); err != nil {
-				s.logger.Warn("failed to start reconciled agent", "agent", added, "error", err)
-			}
-		}
-	}
-	if s.deps.Governor != nil {
-		s.deps.Governor.UpdateAgents(s.deps.Config.EnabledAgents())
-	}
-
-	s.reInitSubsystems()
-	s.refreshAndPersist()
 	return http.StatusOK, nil
 }
 

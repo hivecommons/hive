@@ -188,6 +188,43 @@ func TestAgentImport_InvalidCadencesRefused(t *testing.T) {
 	}
 }
 
+// An agent deleted and imported again under the same name must not keep the
+// operator-owned cadences the earlier agent had in modes the new definition
+// does not declare.
+func TestAgentImport_ReimportDropsStaleOwnedCadences(t *testing.T) {
+	s := newFullServerWithAgents(t)
+	gov := &s.deps.Config.Governor
+	surge := gov.Modes["surge"]
+	surge.Cadences[importedCadenceAgent] = "1m"
+	gov.Modes["surge"] = surge
+	gov.ClaimCadenceOwnership("surge", importedCadenceAgent)
+
+	if code, body := importDefinition(t, s, cadenceDefinition("    idle: 30m\n"), false); code != http.StatusOK {
+		t.Fatalf("import: status %d: %s", code, body)
+	}
+	assertImportedCadences(t, "after re-import", s.deps.Config, map[string]config.Cadence{"idle": "30m"})
+	if gov.CadenceIsOperatorOwned("surge", importedCadenceAgent) {
+		t.Fatal("stale surge cadence is still operator-owned")
+	}
+	reloaded, err := config.Load(s.deps.Config.SourcePath)
+	if err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	if _, ok := reloaded.Governor.Modes["surge"].Cadences[importedCadenceAgent]; ok {
+		t.Fatal("stale surge cadence was saved")
+	}
+}
+
+// Preview gives the same answer as the import on a hive with no config
+// source.
+func TestAgentImport_PreviewRefusesCadencesWithoutConfigSource(t *testing.T) {
+	s := newFullServerWithAgents(t)
+	s.deps.Config.SourcePath = ""
+	if code, body := importDefinition(t, s, cadenceDefinition("    idle: 30m\n"), true); code != http.StatusConflict {
+		t.Fatalf("preview: status %d, want 409: %s", code, body)
+	}
+}
+
 // When the config cannot be saved, the import fails and leaves no agent, no
 // overlay file and no cadences behind.
 func TestAgentImport_CadenceSaveFailureLeavesNothing(t *testing.T) {
