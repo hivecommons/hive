@@ -417,6 +417,34 @@ func TestReviewRequestChanges_ReviewerIdentityDismissesOwnChangeRequest(t *testi
 	}
 }
 
+// GitHub and the merge gate count only a login's latest review, and a
+// dismissed review still counts as that opinion. Security then correctness
+// raised change requests on H1 as the same login; a correctness approve on
+// H2 must not dismiss the later correctness request, or the security block
+// would stop holding the PR. A change request by a different hive login is
+// judged on its own.
+func TestReviewRequestChanges_SameLoginBlockHeldByOtherPerspective(t *testing.T) {
+	g := &requestChangesGitHub{author: "outside-contributor", head: requestChangesH2, reviewList: `[
+		` + changeRequestJSONBy("11", testReviewerLogin, "security") + `,
+		` + changeRequestJSONBy("12", testReviewerLogin, "correctness") + `,
+		` + changeRequestJSONBy("14", requestChangesBot, "correctness") + `
+	]`}
+	c, dir := requestChangesRelay(t, g, true)
+	c.SetReviewerIdentity(reviewerGitHubClient(t, g.url), testReviewerLogin)
+	submitRequestChangesReview(t, c, dir, ReviewRequest{
+		Repo: "o/r", Number: 5, Event: "comment", Body: "the fix holds", Agent: "reviewer",
+		Report: validVerdictJSONWithHead(t, "o/r", 5, "correctness", "approve", requestChangesH2),
+	})
+	var ids []string
+	for _, d := range g.dismissals {
+		id, _, _ := strings.Cut(d, "|")
+		ids = append(ids, id)
+	}
+	if strings.Join(ids, ",") != "14" {
+		t.Fatalf("dismissed %v, want only the author App's change request 14: the reviewer login still has security's block standing", ids)
+	}
+}
+
 // GitHub refusing an inline anchor resubmits the change request once with
 // every comment folded into the body; that body still carries the
 // perspectives marker, so a later clearing verdict can dismiss it.

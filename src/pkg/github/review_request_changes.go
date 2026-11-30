@@ -296,7 +296,9 @@ func (c *Client) ReviewerBotLogin() string {
 // (older) head are dismissed, and only those whose marker names perspectives
 // this request's reports all re-judged: an approve from one perspective
 // leaves another perspective's change request standing until that
-// perspective clears it too. Every failure is logged and swallowed: the
+// perspective clears it too. A login's change requests are dismissed only
+// when every one of them clears, because GitHub keeps just a login's latest
+// review as its opinion. Every failure is logged and swallowed: the
 // verdict is already recorded, and a dismissal the relay could not make is
 // retried by the next clearing verdict.
 func (c *Client) dismissOwnStaleChangeRequests(ctx context.Context, req ReviewRequest, reports []review.PerspectiveReport) {
@@ -316,7 +318,16 @@ func (c *Client) dismissOwnStaleChangeRequests(ctx context.Context, req ReviewRe
 		review *gh.PullRequestReview
 		client *gh.Client
 	}
-	var stale []staleChangeRequest
+	// GitHub and the hive's merge gate count only each login's latest
+	// review, and a dismissed review is still that login's latest opinion.
+	// Every perspective posts as the same login, so dismissing one
+	// perspective's change request can lift another's still-standing block
+	// when it was the later one. A login's change requests are therefore
+	// cleared all together or not at all: one this verdict cannot clear
+	// keeps every other change request by that login in place.
+	candidates := map[string][]staleChangeRequest{}
+	held := map[string]bool{}
+	var logins []string
 	opts := &gh.ListOptions{PerPage: 100}
 	for {
 		reviews, resp, err := c.client.PullRequests.ListReviews(rctx, owner, repoName, req.Number, opts)
@@ -329,19 +340,32 @@ func (c *Client) dismissOwnStaleChangeRequests(ctx context.Context, req ReviewRe
 			if !strings.EqualFold(r.GetState(), "CHANGES_REQUESTED") {
 				continue
 			}
-			cl, own := c.hiveChangeRequestDismisser(SafeGetLogin(r.GetUser()))
+			login := SafeGetLogin(r.GetUser())
+			cl, own := c.hiveChangeRequestDismisser(login)
 			if !own {
 				continue
 			}
+			key := strings.ToLower(strings.TrimSpace(login))
+			if _, seen := candidates[key]; !seen && !held[key] {
+				logins = append(logins, key)
+			}
 			if sameCommit(r.GetCommitID(), head) || !clearsPerspectives(reports, requestChangesPerspectivesFromBody(r.GetBody())) {
+				held[key] = true
 				continue
 			}
-			stale = append(stale, staleChangeRequest{review: r, client: cl})
+			candidates[key] = append(candidates[key], staleChangeRequest{review: r, client: cl})
 		}
 		if resp == nil || resp.NextPage == 0 {
 			break
 		}
 		opts.Page = resp.NextPage
+	}
+	var stale []staleChangeRequest
+	for _, key := range logins {
+		if held[key] {
+			continue
+		}
+		stale = append(stale, candidates[key]...)
 	}
 	if len(stale) == 0 {
 		return

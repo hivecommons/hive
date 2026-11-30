@@ -115,7 +115,10 @@ request_changes` (default `comment`) opts in to blocking reviews
   `<!-- hive:request-changes perspectives=... -->` line naming the
   perspectives that blocked, and the relay dismisses it only when the
   clearing verdict covers every one of them: one perspective's `approve`
-  never clears another perspective's change request. A change request with
+  never clears another perspective's change request. Because GitHub keeps
+  only a login's latest review as its opinion, the relay dismisses one
+  login's change requests only when it can clear all of them; one it
+  cannot clear keeps the rest by that login in place. A change request with
   no such line is left for a trusted person to clear. The marker rides
   every change request, including the resubmission without inline threads
   when GitHub refuses an inline anchor.
