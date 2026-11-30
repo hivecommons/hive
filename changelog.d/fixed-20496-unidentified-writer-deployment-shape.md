@@ -1,0 +1,1 @@
+- The hive no longer files a `proxy_writer_unidentified` self-report when the proxy blocks a write because the deployment has no per-agent UID attribution (`reason=no_uid_map` or `shared_uid_mode`); that is operator configuration already explained in the startup log, and the WARN stays in local logs (#20496).

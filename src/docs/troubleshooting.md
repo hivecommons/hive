@@ -493,7 +493,9 @@ Common causes:
   port is not visible in `/proc/net/tcp{,6}`), `uid_not_in_map` (the socket
   owner's UID, logged as `peer_uid`, belongs to no agent) or `no_peer_port`.
   The fleet reporter files this as the operator-action class
-  `proxy_writer_unidentified`, not as a fleet bug.
+  `proxy_writer_unidentified`, not as a fleet bug, except for `no_uid_map` and
+  `shared_uid_mode`: those are the deployment shape, not a defect, and stay in
+  local logs only (#20496).
 
   For `no_uid_map`, look for `no UID map found, agents will share dev UID` and
   `proxy: no UID map` in the startup log. The proxy and the agent manager read
