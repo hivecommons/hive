@@ -145,8 +145,6 @@ var auditSensitiveActions = map[string]bool{
 	"signed_commit_reauthored":                true,
 	"tool_approval":                           true,
 	"user_session_login_adopted":              true,
-	"config_repo_parent_autoclose":            true,
-	"config_review_feedback_rules":            true,
 }
 
 type auditSummary struct {

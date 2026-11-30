@@ -101,6 +101,7 @@ var outboundSites = map[string]outboundSite{
 	"hub.(*HubServer).pushAuthAuditAlert":          filtered(),
 	"hub.postDiscordRequestWebhook":                filtered(),
 	"hub.postHubGitHubIssue":                       filtered(),
+	"hub.sendSlackDM":                              filtered(),
 	"inbox.(*DibsDestination).Deliver":             filtered(),
 	"linearagent.doGraphQL":                        filtered(),
 	"meetings.(*Client).post":                      filtered(),

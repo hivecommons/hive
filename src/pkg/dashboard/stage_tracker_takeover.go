@@ -127,6 +127,7 @@ func stageTrackerTakeover(it StageTrackerItem, rec stagelabels.Record, hasRec bo
 		}
 	}
 	held := stageTrackerTakeoverAdoptNow(out, it, rec, hasRec, clock)
+	forkRefused := hasRec && stageTrackerForkRehomeRefused(it, rec)
 	var cands []RerouteCandidate
 	if candidates != nil {
 		cands = candidates(it.Author)
