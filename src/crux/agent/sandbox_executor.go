@@ -538,7 +538,7 @@ func sandboxCommand(cfg configSnapshot, promptRel string) ([]string, error) {
 			cmd += " --model " + shellQuote(cfg.Model)
 		}
 		if backend == "claude" || IsInferenceBackend(backend) {
-			cmd += " --dangerously-skip-permissions"
+			cmd += " --dangerously-skip-permissions --settings " + shellQuote(claudeAttributionSettingsJSON)
 		}
 	}
 	return []string{"sh", "-lc", cmd + " < " + shellQuote(promptRel)}, nil

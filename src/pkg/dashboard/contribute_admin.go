@@ -115,13 +115,14 @@ func (s *Server) clankerStatsEntries(profiles []ContributorProfile, now time.Tim
 	if len(all) == 0 {
 		return out
 	}
-	ledger := s.clankerLedger()
+	rows := s.clankerLedger().RowsByUser(clankerPRRowsMax)
 	for _, p := range profiles {
 		st := clankerStatsFor(all, p.GitHubUsername)
 		if st == nil {
 			continue
 		}
-		out[strings.ToLower(p.GitHubUsername)] = ClankerStatsEntry{ClankerStats: *st, PRs: ledger.Rows(p.GitHubUsername, clankerPRRowsMax)}
+		login := strings.ToLower(p.GitHubUsername)
+		out[login] = ClankerStatsEntry{ClankerStats: *st, PRs: rows[login]}
 	}
 	return out
 }

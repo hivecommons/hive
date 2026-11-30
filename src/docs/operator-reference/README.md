@@ -67,10 +67,18 @@ kickback:
 - a **review rework** is a new head pushed while a review sent the PR back: a
   person's change request, or the review swarm's `changes_requested` verdict;
 - one push that answers both counts once, as review;
-- a head the hive pushed itself (an update-branch merge of the base, an
-  in-place adoption push) is a **rebase**, never a rework. A red CI or a
-  kickback that stood before the rebase still counts against the clanker's next
-  push, until the rebased head's own CI settles green;
+- a kickback counts once: a GitHub change request keeps standing across pushes
+  until the reviewer re-reviews, so after the first push that answers it, later
+  pushes count only for a red CI on their previous head, until a new kickback is
+  raised (a change request or a swarm verdict against the current head). A
+  kickback withdrawn without a push is not counted;
+- a head the hive pushed itself (an update-branch merge of the base on any
+  path: the merge lane, the PR follow-up base sync, supersession, an operator
+  merge request; or an in-place adoption push) is a **rebase**, never a rework.
+  A red CI or a kickback that stood before the rebase still counts against the
+  clanker's next push, until the rebased head's own CI is seen green (a stage
+  pass that stops on a reason unrelated to CI leaves it unknown and keeps the
+  owed red);
 - a push nobody asked for (the clanker iterating on its own) is not a rework.
 
 Each PR carries its CI and review rework counts. Per clanker, the stats give
@@ -117,6 +125,9 @@ unknown and that was reported more than 90 days ago is skipped. Rework is not
 recoverable from history (no record kept the head sequence), so backfilled PRs
 count toward MTTR only (`rework_tracked: false`) and rework is counted from the
 ledger's creation, reported as `rework_since`.
+
+A PR whose merge or adoption was recorded before the clanker reported it (a
+slow relay, a fast merge) is settled when it is linked.
 
 ## Minimum required configuration
 

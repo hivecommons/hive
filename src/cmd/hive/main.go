@@ -2552,6 +2552,10 @@ func (b *boot) bootState() { b.bootStateWith(defaultBootStateDeps()) }
 // bootStateWith is bootState with its disk reads/writes injected; see
 // bootStateDeps.
 func (b *boot) bootStateWith(deps bootStateDeps) {
+	// Runs after the persisted pauses are replayed, on every path, so an
+	// agent paused only by its per-agent file shows that file as the cause
+	// (hivecommons/hive#20628).
+	defer attributeAgentFilePauses(b.cfg, b.agentMgr, b.logger)
 	var stateErr error
 	b.saved, stateErr = deps.loadState(b.logger)
 	if stateErr != nil {
@@ -3393,6 +3397,8 @@ func (b *boot) bootKnowledgeWith(deps bootKnowledgeDeps) {
 	b.startCLIMemoryDrainRequests()
 	// hive-status: read-only agent health for the supervisor (#20372).
 	b.startAgentStatusRequests()
+	// Task workflows (#20642): off unless workflow.tasks.enabled.
+	b.taskEngine = b.startTaskWorkflows()
 
 	// Generated repository code maps (#11106); opt-in, connects its vault
 	// before stores are registered with the primer below.

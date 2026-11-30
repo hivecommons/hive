@@ -27,12 +27,13 @@
     function renderWorkflowIngestSourceResult(r, extras) {
       const e = r.entry || null;
       const cols = (r.profile && r.profile.columns) || (r.model && r.model.spec && r.model.spec.columns) || [];
-      const pipelines = Array.isArray(r.pipelines) ? r.pipelines : [];
+      const pl = wfIngestPipelines(r);
+      const pipelines = pl.list;
       return '<div class="wf-ingest-result" data-wf-ingest-result="1">' +
         `<div class="wf-ingest-summary">${r.compiled ? '<span class="wf-compiled wf-compiled-ok">compiles</span>' : '<span class="wf-compiled wf-compiled-no">does not compile</span>'}` +
         (r.source ? ` · <span class="mono">${esc(r.source)}</span>` : '') +
         (typeof r.files === 'number' ? ` · ${esc(String(r.files))} file${r.files === 1 ? '' : 's'}` : '') +
-        (Array.isArray(r.pipelines) ? ` · ${pipelines.length} pipeline${pipelines.length === 1 ? '' : 's'}` : '') +
+        (pl.count !== null ? ` · ${pl.count} pipeline${pl.count === 1 ? '' : 's'}` : '') +
         ` · ${cols.length} column${cols.length === 1 ? '' : 's'}` +
         (e ? ` · saved as <a href="#" class="mono" data-action="wfLibOpen" data-arg0="${esc(e.name)}" data-arg1="${esc(e.version)}" data-prevent="1">${esc(e.name + '@' + e.version)}</a>` : '') +
         '</div>' +

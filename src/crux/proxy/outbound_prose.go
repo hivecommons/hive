@@ -40,6 +40,15 @@ import (
 //     filtered (or deliberately left as rendered) before it reaches here.
 //
 // The switch is prosefilter.AgentWritesEnv (default on).
+//
+// The same fields also lose AI tool attribution (hivecommons/hive#20620): a
+// `Co-authored-by:` naming Claude, Copilot or another AI tool, and a
+// "Generated with Claude Code" style footer, are removed from a PR body (and
+// from issue, comment and REST commit `message` text) while a human
+// co-author and every Signed-off-by stay. Its switch is
+// prosefilter.AIAttributionEnv (default on). Rewriting is the right posture
+// here, as for dashes: the text is the agent's own and the write is
+// otherwise allowed, so refusing it would only cost a retry.
 
 // outboundProseBodyLimit bounds the body the filter buffers. A larger body is
 // forwarded unchanged rather than truncated: GitHub caps a comment body at
@@ -82,7 +91,8 @@ var graphQLProseMutations = map[string]bool{
 // only when a text field changed. A non-nil error means the body could not be
 // read; the caller drops the exchange, as the other body gates do.
 func (p *GitHubProxy) sanitizeAgentWriteProse(req *http.Request, agentName string, isLinear bool) error {
-	if p.proseFilterOff || agentName == internalCallerName || req.Body == nil || req.Body == http.NoBody {
+	dashes, attribution := !p.proseFilterOff, !p.aiAttributionFilterOff
+	if (!dashes && !attribution) || agentName == internalCallerName || req.Body == nil || req.Body == http.NoBody {
 		return nil
 	}
 	if !proseFilterApplies(req) {
@@ -98,18 +108,29 @@ func (p *GitHubProxy) sanitizeAgentWriteProse(req *http.Request, agentName strin
 		return nil
 	}
 	_ = req.Body.Close()
-	out, st := sanitizeProseBody(req.URL.Path, body, isLinear)
+	out := body
+	var st, attr prosefilter.Stats
+	if dashes {
+		out, st = sanitizeProseBody(req.URL.Path, out, isLinear)
+	}
+	if attribution {
+		out, attr = stripAttributionProseBody(req.URL.Path, out, isLinear)
+	}
 	req.Body = io.NopCloser(bytes.NewReader(out))
-	if st.Fields == 0 {
+	if st.Fields == 0 && attr.Fields == 0 {
 		return nil
 	}
 	req.ContentLength = int64(len(out))
 	req.Header.Set("Content-Length", strconv.Itoa(len(out)))
 	// A chunked request is now a fixed-length one.
 	req.TransferEncoding = nil
-	if p.logger != nil {
+	if p.logger != nil && st.Fields > 0 {
 		p.logger.Debug("proxy: rewrote dashes in agent write text", "agent", agentName,
 			"method", req.Method, "path", req.URL.Path, "fields", st.Fields, "dashes", st.Dashes)
+	}
+	if p.logger != nil && attr.Fields > 0 {
+		p.logger.Info("proxy: removed AI tool attribution from agent write text", "agent", agentName,
+			"method", req.Method, "path", req.URL.Path, "fields", attr.Fields, "lines", attr.Attributions)
 	}
 	return nil
 }
@@ -132,15 +153,30 @@ func proseFilterApplies(req *http.Request) bool {
 // sanitizeProseBody returns body with its text fields filtered, and what
 // changed. A body it does not recognise is returned as is.
 func sanitizeProseBody(path string, body []byte, isLinear bool) ([]byte, prosefilter.Stats) {
-	if isLinear || IsGraphQLPath(path) {
-		return sanitizeGraphQLProse(body, isLinear)
-	}
-	return prosefilter.SanitizeJSON(body, restProseKeys)
+	return rewriteProseBody(path, body, isLinear, prosefilter.SanitizeJSON)
 }
 
-// sanitizeGraphQLProse filters only the variables of a mutation document,
-// never its query text.
-func sanitizeGraphQLProse(body []byte, isLinear bool) ([]byte, prosefilter.Stats) {
+// stripAttributionProseBody returns body with AI tool attribution removed
+// from its text fields, and what changed (hivecommons/hive#20620).
+func stripAttributionProseBody(path string, body []byte, isLinear bool) ([]byte, prosefilter.Stats) {
+	return rewriteProseBody(path, body, isLinear, prosefilter.StripAIAttributionJSON)
+}
+
+// proseRewrite rewrites the string values under keys in a JSON document.
+type proseRewrite func(body []byte, keys prosefilter.Keys) ([]byte, prosefilter.Stats)
+
+// rewriteProseBody applies rewrite to the text fields of a REST body, or to
+// the variables of a GraphQL (or Linear) mutation.
+func rewriteProseBody(path string, body []byte, isLinear bool, rewrite proseRewrite) ([]byte, prosefilter.Stats) {
+	if isLinear || IsGraphQLPath(path) {
+		return rewriteGraphQLProse(body, isLinear, rewrite)
+	}
+	return rewrite(body, restProseKeys)
+}
+
+// rewriteGraphQLProse applies rewrite to the variables of a mutation
+// document, never its query text.
+func rewriteGraphQLProse(body []byte, isLinear bool, rewrite proseRewrite) ([]byte, prosefilter.Stats) {
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(body, &obj); err != nil || obj == nil {
 		return body, prosefilter.Stats{}
@@ -160,7 +196,7 @@ func sanitizeGraphQLProse(body []byte, isLinear bool) ([]byte, prosefilter.Stats
 	if !ok {
 		return body, prosefilter.Stats{}
 	}
-	vars, st := prosefilter.SanitizeJSON(rawVars, keys)
+	vars, st := rewrite(rawVars, keys)
 	if st.Fields == 0 {
 		return body, prosefilter.Stats{}
 	}

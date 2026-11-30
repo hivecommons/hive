@@ -62,12 +62,11 @@ func mergeWithdrawnConsent(hive string, at time.Time) customerConsent {
 }
 
 // A withdrawal made in the directory while colony-only was not running wins
-// over colony's grant, in a colony-only boot and in a rollback, and the
-// directory is then set aside, kept.
+// over colony's grant in a colony-only boot, and the directory is then set
+// aside, kept. (The rollback by mode is gone, #20150.)
 func TestHubColonyOnlyMergeDirectoryWithdrawalWins(t *testing.T) {
 	for _, tc := range []struct{ mode, aside string }{
 		{hubCustomerStoreColonyOnly, hubIgnoredSuffix},
-		{hubCustomerStoreColony, hubRestoredAsideSuffix},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			defer helperSetupTempDirs(t)()
@@ -119,7 +118,7 @@ func TestHubColonyOnlyMergeColonyWithdrawalWins(t *testing.T) {
 // only the fields both grant, and a grant only the directory holds is not
 // added.
 func TestHubColonyOnlyMergeNeverWidens(t *testing.T) {
-	for _, mode := range []string{hubCustomerStoreColonyOnly, hubCustomerStoreColony} {
+	for _, mode := range []string{hubCustomerStoreColonyOnly} {
 		t.Run(mode, func(t *testing.T) {
 			defer helperSetupTempDirs(t)()
 			users, at := mergeMigratedFixture(t)

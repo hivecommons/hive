@@ -60,6 +60,14 @@ const (
 
 var idRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
+// reservedNames are route segments under /api/task-workflows. A workflow
+// named "hooks" would put its owner routes under the token-only public
+// prefix, so these names are refused.
+var reservedNames = map[string]bool{"hooks": true, "validate": true}
+
+// ReservedName reports whether name cannot be a workflow name.
+func ReservedName(name string) bool { return reservedNames[name] }
+
 // paramNameRe allows the identifiers a template can reference.
 var paramNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]{0,62}$`)
 
@@ -128,6 +136,8 @@ func (v *validator) run() {
 	}
 	if !idRe.MatchString(w.Metadata.Name) {
 		v.errorf(CodeBadName, "metadata.name", "name %q must be lower-case letters, digits and hyphens, at most %d characters", w.Metadata.Name, MaxNameLen)
+	} else if ReservedName(w.Metadata.Name) {
+		v.errorf(CodeBadName, "metadata.name", "name %q is reserved by the task workflow API", w.Metadata.Name)
 	}
 	if utf8.RuneCountInString(w.Metadata.Description) > MaxDescriptionLen {
 		v.errorf(CodeLimit, "metadata.description", "description is longer than %d characters", MaxDescriptionLen)

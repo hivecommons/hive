@@ -737,6 +737,21 @@
       }).filter(Boolean);
     }
 
+    // The ingest endpoints answer `pipelines` with a count (the number of
+    // pipelines in model.spec.pipelines); older or other callers may send
+    // the list itself. Accept both: count is null when the response carries
+    // no pipelines field at all, and list falls back to the model's spec.
+    function wfIngestPipelines(r) {
+      const res = r || {};
+      const spec = res.model && res.model.spec;
+      const specList = spec && Array.isArray(spec.pipelines) ? spec.pipelines : [];
+      const list = Array.isArray(res.pipelines) ? res.pipelines : specList;
+      let count = null;
+      if (Array.isArray(res.pipelines)) count = res.pipelines.length;
+      else if (typeof res.pipelines === 'number' && Number.isFinite(res.pipelines) && res.pipelines >= 0) count = Math.floor(res.pipelines);
+      return { count, list };
+    }
+
     function renderWorkflowIngest(state, owner) {
       const st = state || _wfLib.ingest;
       const choices = wfRepoChoices();
@@ -747,10 +762,12 @@
       else if (r) {
         const e = r.entry || null;
         const cols = (r.profile && r.profile.columns) || (r.model && r.model.spec && r.model.spec.columns) || [];
-        const pipelines = Array.isArray(r.pipelines) ? r.pipelines : [];
+        const pl = wfIngestPipelines(r);
+        const pipelines = pl.list;
+        const nPipelines = pl.count === null ? pipelines.length : pl.count;
         result = '<div class="wf-ingest-result" data-wf-ingest-result="1">' +
           `<div class="wf-ingest-summary">${r.compiled ? '<span class="wf-compiled wf-compiled-ok">compiles</span>' : '<span class="wf-compiled wf-compiled-no">does not compile</span>'}` +
-          ` · ${esc(String(r.files || 0))} pipeline file${r.files === 1 ? '' : 's'} · ${pipelines.length} pipeline${pipelines.length === 1 ? '' : 's'} · ${cols.length} column${cols.length === 1 ? '' : 's'}` +
+          ` · ${esc(String(r.files || 0))} pipeline file${r.files === 1 ? '' : 's'} · ${nPipelines} pipeline${nPipelines === 1 ? '' : 's'} · ${cols.length} column${cols.length === 1 ? '' : 's'}` +
           (r.ref ? ` · <span class="mono">${esc(String(r.ref).slice(0, 12))}</span>` : '') +
           (e ? ` · saved as <a href="#" class="mono" data-action="wfLibOpen" data-arg0="${esc(e.name)}" data-arg1="${esc(e.version)}" data-prevent="1">${esc(e.name + '@' + e.version)}</a>` : '') +
           (owner && r.model ? ` <button type="button" class="hv-btn btn-secondary btn-sm" data-action="wfEdOpenIngestResult" title="Open this draft on the editor canvas.">Open in editor</button>` : '') +

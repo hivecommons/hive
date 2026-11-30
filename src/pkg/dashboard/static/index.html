@@ -11398,6 +11398,21 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
       + '<button type="button" class="ham-display-control" data-display-control="fullscreen" data-action="toggleStageTrackerFullscreen" aria-label="Full screen" aria-pressed="false">⛶ Full screen</button>'
       + '<button type="button" class="ham-display-control" data-display-control="wakelock" data-action="stageTrackerToggleWakeLock" aria-label="Keep screen awake" aria-pressed="false">☀ Keep awake</button>'
       + '<input type="text" class="ham-input ham-display-link" id="activity-monitor-display-link" readonly aria-label="Display link" hidden>';
+    // "Powered by" credits (#20675): the project behind a dashboard surface,
+    // shown as a header badge that opens the project's repo in a new tab.
+    // Spektacular backs Inception (spek), Colony the Customers records, and
+    // Quorum the meetings surfaces (Meetings with its live panel, Calendar,
+    // and the Meetings and Meeting attendee settings tabs).
+    const POWERED_BY_PROJECTS = Object.freeze({
+      spektacular: Object.freeze({ name: 'Spektacular', url: 'https://github.com/jumppad-labs/spektacular' }),
+      colony: Object.freeze({ name: 'Colony', url: 'https://github.com/hivecommons/colony' }),
+      quorum: Object.freeze({ name: 'Quorum', url: 'https://github.com/hivecommons/quorum' }),
+    });
+    function poweredByBadgeHtml(key) {
+      const p = Object.prototype.hasOwnProperty.call(POWERED_BY_PROJECTS, key) ? POWERED_BY_PROJECTS[key] : null;
+      if (!p) return '';
+      return '<a class="dash-card-badge" href="' + p.url + '" target="_blank" rel="noopener noreferrer" data-stop="1" title="' + p.name + ' project">⚡ Powered by ' + p.name + '</a>';
+    }
     const DASHBOARD_SECTION_CARD_CONFIG = Object.freeze({
       'overview-section': { title: '🍩 Overview', summary: 'overview', actionIds: ['overview-chart-settings'], settingsHtml: sectionSettingsGear('Overview', 'toggleOverviewChartSettings', 'Configure Overview chart types, carousel timing, and transitions', ' aria-haspopup="true" aria-expanded="false" aria-controls="overview-chart-settings"') },
       'governor': { title: '🚦 Governor', summary: 'idle', settingsHtml: sectionSettingsGear('Governor', 'openConfigDialog', 'Open Governor configuration — manage agents, thresholds, budget, notifications, health checks, and sensing patterns', ' data-arg0="governor"') },
@@ -11418,12 +11433,12 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
       'review-pipeline-subsection': { title: 'Pipeline', summary: '—' },
       'review-queue-subsection': { title: 'Queue', summary: '—' },
       'nous-section': { title: '🧪 Experiment Lab (nous)', summary: '—', settingsHtml: sectionSettingsGear('Experiment Lab', 'openNousConfig', 'Experiment Lab Configuration') },
-      'sessions-section': { title: '💡 Inception (spek)', summary: '0 running · 0 total', badgeHtml: '<a class="dash-card-badge" href="https://github.com/jumppad-labs/spektacular" target="_blank" rel="noopener noreferrer" data-stop="1" title="Spektacular project">⚡ Powered by Spektacular</a>' },
+      'sessions-section': { title: '💡 Inception (spek)', summary: '0 running · 0 total', badgeHtml: poweredByBadgeHtml('spektacular') },
       'knowledge-section': { title: '📚 Knowledge', summary: '0 facts' },
       'inbox-section': { title: '📥 Inbox', summary: '0 to triage' },
-      'calendar-section': { title: '📅 Calendar', summary: 'nothing scheduled' },
-      'meetings-section': { title: '🎙 Meetings', summary: 'no live meetings' },
-      'customers-section': { title: '🪪 Customers', summary: 'your profile' },
+      'calendar-section': { title: '📅 Calendar', summary: 'nothing scheduled', badgeHtml: poweredByBadgeHtml('quorum') },
+      'meetings-section': { title: '🎙 Meetings', summary: 'no live meetings', badgeHtml: poweredByBadgeHtml('quorum') },
+      'customers-section': { title: '🪪 Customers', summary: 'your profile', badgeHtml: poweredByBadgeHtml('colony') },
       'contributors-section': { title: '👥 Contributors', summary: '0 online / 0 registered' },
       'debug-section': { title: '🩺 Diagnostics', summary: 'health' },
       'logs-section': { title: '📋 Agent Logs', summary: 'logs' },
@@ -53443,7 +53458,7 @@ function burnAreaChart() {
 
     // Settings → Meetings: enable, Vexa gateway, write-only secrets.
     function renderGovMeetings() {
-      return '<div class="config-section" data-config-section="Meetings"><h3>Meetings</h3>' +
+      return '<div class="config-section" data-config-section="Meetings"><h3>Meetings ' + poweredByBadgeHtml('quorum') + '</h3>' +
         '<p class="text-muted fs-base">Send hive into Google Meet, Teams, Zoom or Discord meetings to take notes, ask clarifying questions and run research. ' +
         yamlHint('meetings.enabled') + ' ' + yamlHint('meetings.vexa.url') + ' ' + yamlHint('meetings.vexa.api_key_file') + ' ' + yamlHint('meetings.discord.token_file') + ' ' + yamlHint('meetings.transcribe_url') + ' ' + yamlHint('meetings.transcribe_token_file') + ' ' + yamlHint('meetings.tts_url') + ' ' + yamlHint('meetings.tts_token_file') + ' Changes apply after a restart.</p>' +
         '<div id="meetings-settings-inline"><p class="muted-xs">Loading…</p></div></div>';
@@ -54147,7 +54162,7 @@ function burnAreaChart() {
     }
 
     function renderGovMeetingAttendee() {
-      return '<div class="config-section" data-config-section="Meeting attendee"><h3>Meeting attendee</h3>' +
+      return '<div class="config-section" data-config-section="Meeting attendee"><h3>Meeting attendee ' + poweredByBadgeHtml('quorum') + '</h3>' +
         '<p class="text-muted fs-base">Who hive is in meetings: the persona\'s name, voice, language and manners, how often she speaks up unprompted, and how people invite her. ' +
         yamlHint('meetings.persona') + ' Changes apply after a restart.</p>' +
         '<div id="meeting-attendee-inline"><p class="muted-xs">Loading…</p></div></div>';
@@ -54960,6 +54975,11 @@ function burnAreaChart() {
     // A row shows this many identity pills and tag pills, then "+N".
     const CUSTOMERS_SOURCE_PILLS_SHOWN = 2;
     const CUSTOMERS_TAG_PILLS_SHOWN = 3;
+    // A row that moved by less than this after a re-draw is left alone.
+    const CUSTOMERS_ANCHOR_MIN_DELTA_PX = 1;
+    // When an opened profile starts below the bottom of the screen, the page
+    // scrolls just enough to show this much of its top, and no more.
+    const CUSTOMERS_REVEAL_PX = 48;
     // A GitHub login: letters, digits and single hyphens, at most 39 long.
     const CUSTOMERS_GITHUB_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
     // The avatar box is 28 CSS pixels (see .customers-avatar); the picture is
@@ -55084,7 +55104,7 @@ function burnAreaChart() {
     // What the panel remembers across a refresh: which disclosures are open
     // (the Suggested group and each "Why is this suggested?"), which groups
     // are expanded, and which picker is showing.
-    let _customersUi = { open: {}, expanded: {}, picker: '', profilePicker: false, focusRow: '' };
+    let _customersUi = { open: {}, expanded: {}, picker: '', profilePicker: false, focusRow: '', anchorRow: '' };
 
     function customersInitial(name) {
       const m = /[A-Za-z0-9]/.exec(String(name || ''));
@@ -55727,19 +55747,49 @@ function burnAreaChart() {
       // Typing in a form must survive the background refresh.
       const active = document.activeElement;
       if (active && host.contains(active) && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT')) return;
-      // A refresh keeps the page where the person was reading.
+      // A refresh keeps the page where the person was reading. An expand or
+      // collapse keeps the row that was clicked where it was on screen.
       const y = window.scrollY;
+      const anchorId = _customersUi.anchorRow;
+      _customersUi.anchorRow = '';
+      const anchorEl = anchorId ? customersRowEl(host, anchorId) : null;
+      const anchorTop = anchorEl ? anchorEl.getBoundingClientRect().top : null;
       host.innerHTML = customersListHtml(data);
-      if (Math.abs(window.scrollY - y) > 1) window.scrollTo(window.scrollX, y);
+      if (Math.abs(window.scrollY - y) > CUSTOMERS_ANCHOR_MIN_DELTA_PX) window.scrollTo(window.scrollX, y);
+      if (anchorTop !== null) customersKeepRow(host, anchorId, anchorTop);
       const pick = host.querySelector('[data-customers-picker] [data-customers-field="picker-filter"]');
       if (pick && _customersUi.focusPicker) { _customersUi.focusPicker = false; pick.focus(); }
-      // A toggle re-draws the list; the focus goes back to the chevron it came from.
+      // A toggle re-draws the list; the focus goes back to the chevron it came
+      // from, without scrolling the page to it.
       if (_customersUi.focusRow) {
         const want = _customersUi.focusRow;
         _customersUi.focusRow = '';
         const chev = Array.prototype.find.call(host.querySelectorAll('.row-chevron'), c => c.getAttribute('data-arg0') === want);
-        if (chev) chev.focus();
+        if (chev) chev.focus({ preventScroll: true });
       }
+    }
+
+    // customersRowEl is the list item (row plus its open profile) of one
+    // customer, "me" for the viewer's own.
+    function customersRowEl(host, id) {
+      return Array.prototype.find.call(host.querySelectorAll('[data-customer-item]'), el => el.getAttribute('data-customer-item') === id) || null;
+    }
+
+    // customersKeepRow puts the row back at the screen position it had before
+    // a re-draw, so the profile opens (or folds) in place under it instead of
+    // the page jumping to it. The page only scrolls on its own when the opened
+    // profile would be entirely off-screen, and then just enough to show its top.
+    function customersKeepRow(host, id, top) {
+      const row = customersRowEl(host, id);
+      if (!row) return;
+      const delta = row.getBoundingClientRect().top - top;
+      if (Math.abs(delta) >= CUSTOMERS_ANCHOR_MIN_DELTA_PX) window.scrollBy(0, delta);
+      const profile = row.querySelector('.customers-profile');
+      if (!profile) return;
+      const r = profile.getBoundingClientRect();
+      const view = window.innerHeight || document.documentElement.clientHeight || 0;
+      if (view > 0 && r.top >= view) window.scrollBy(0, r.top - view + Math.min(CUSTOMERS_REVEAL_PX, r.height));
+      else if (r.bottom <= 0) window.scrollBy(0, r.top);
     }
 
     // The open state of each disclosure is kept, so a refresh or an action
@@ -55876,11 +55926,12 @@ function burnAreaChart() {
       _customersUi.profilePicker = false;
       try {
         _customersOpen = await customersRequest('GET', '/api/customers/' + encodeURIComponent(id));
+        // The profile opens in place under its row: the row stays put and
+        // nothing scrolls the page to the profile.
+        _customersUi.anchorRow = _customersOpen && _customersOpen.me ? 'me' : id;
         customersShow();
         customersTimelineLoad(true);
-        const item = document.querySelector('#customers-panel [data-customer-item="' + (_customersOpen && _customersOpen.me ? 'me' : id) + '"]');
-        if (item && typeof item.scrollIntoView === 'function') item.scrollIntoView({ block: 'nearest' });
-      } catch (e) { _customersUi.focusRow = ''; showToast('Could not open the profile: ' + e.message, 'error'); }
+      } catch (e) { _customersUi.focusRow = ''; _customersUi.anchorRow = ''; showToast('Could not open the profile: ' + e.message, 'error'); }
     }
 
     // customersToggle opens the profile under its row, or folds it when it is
@@ -55892,6 +55943,7 @@ function burnAreaChart() {
     }
 
     function customersClose() {
+      if (_customersOpen) _customersUi.anchorRow = _customersOpen.me ? 'me' : _customersOpen.id;
       _customersOpen = null;
       _customersUi.profilePicker = false;
       customersShow();
@@ -76672,6 +76724,21 @@ function burnAreaChart() {
       }).filter(Boolean);
     }
 
+    // The ingest endpoints answer `pipelines` with a count (the number of
+    // pipelines in model.spec.pipelines); older or other callers may send
+    // the list itself. Accept both: count is null when the response carries
+    // no pipelines field at all, and list falls back to the model's spec.
+    function wfIngestPipelines(r) {
+      const res = r || {};
+      const spec = res.model && res.model.spec;
+      const specList = spec && Array.isArray(spec.pipelines) ? spec.pipelines : [];
+      const list = Array.isArray(res.pipelines) ? res.pipelines : specList;
+      let count = null;
+      if (Array.isArray(res.pipelines)) count = res.pipelines.length;
+      else if (typeof res.pipelines === 'number' && Number.isFinite(res.pipelines) && res.pipelines >= 0) count = Math.floor(res.pipelines);
+      return { count, list };
+    }
+
     function renderWorkflowIngest(state, owner) {
       const st = state || _wfLib.ingest;
       const choices = wfRepoChoices();
@@ -76682,10 +76749,12 @@ function burnAreaChart() {
       else if (r) {
         const e = r.entry || null;
         const cols = (r.profile && r.profile.columns) || (r.model && r.model.spec && r.model.spec.columns) || [];
-        const pipelines = Array.isArray(r.pipelines) ? r.pipelines : [];
+        const pl = wfIngestPipelines(r);
+        const pipelines = pl.list;
+        const nPipelines = pl.count === null ? pipelines.length : pl.count;
         result = '<div class="wf-ingest-result" data-wf-ingest-result="1">' +
           `<div class="wf-ingest-summary">${r.compiled ? '<span class="wf-compiled wf-compiled-ok">compiles</span>' : '<span class="wf-compiled wf-compiled-no">does not compile</span>'}` +
-          ` · ${esc(String(r.files || 0))} pipeline file${r.files === 1 ? '' : 's'} · ${pipelines.length} pipeline${pipelines.length === 1 ? '' : 's'} · ${cols.length} column${cols.length === 1 ? '' : 's'}` +
+          ` · ${esc(String(r.files || 0))} pipeline file${r.files === 1 ? '' : 's'} · ${nPipelines} pipeline${nPipelines === 1 ? '' : 's'} · ${cols.length} column${cols.length === 1 ? '' : 's'}` +
           (r.ref ? ` · <span class="mono">${esc(String(r.ref).slice(0, 12))}</span>` : '') +
           (e ? ` · saved as <a href="#" class="mono" data-action="wfLibOpen" data-arg0="${esc(e.name)}" data-arg1="${esc(e.version)}" data-prevent="1">${esc(e.name + '@' + e.version)}</a>` : '') +
           (owner && r.model ? ` <button type="button" class="hv-btn btn-secondary btn-sm" data-action="wfEdOpenIngestResult" title="Open this draft on the editor canvas.">Open in editor</button>` : '') +
@@ -78881,12 +78950,13 @@ function burnAreaChart() {
     function renderWorkflowIngestSourceResult(r, extras) {
       const e = r.entry || null;
       const cols = (r.profile && r.profile.columns) || (r.model && r.model.spec && r.model.spec.columns) || [];
-      const pipelines = Array.isArray(r.pipelines) ? r.pipelines : [];
+      const pl = wfIngestPipelines(r);
+      const pipelines = pl.list;
       return '<div class="wf-ingest-result" data-wf-ingest-result="1">' +
         `<div class="wf-ingest-summary">${r.compiled ? '<span class="wf-compiled wf-compiled-ok">compiles</span>' : '<span class="wf-compiled wf-compiled-no">does not compile</span>'}` +
         (r.source ? ` · <span class="mono">${esc(r.source)}</span>` : '') +
         (typeof r.files === 'number' ? ` · ${esc(String(r.files))} file${r.files === 1 ? '' : 's'}` : '') +
-        (Array.isArray(r.pipelines) ? ` · ${pipelines.length} pipeline${pipelines.length === 1 ? '' : 's'}` : '') +
+        (pl.count !== null ? ` · ${pl.count} pipeline${pl.count === 1 ? '' : 's'}` : '') +
         ` · ${cols.length} column${cols.length === 1 ? '' : 's'}` +
         (e ? ` · saved as <a href="#" class="mono" data-action="wfLibOpen" data-arg0="${esc(e.name)}" data-arg1="${esc(e.version)}" data-prevent="1">${esc(e.name + '@' + e.version)}</a>` : '') +
         '</div>' +

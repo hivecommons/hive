@@ -21,13 +21,13 @@ func TestSquashSignoffMessage(t *testing.T) {
 	scanner := "[scanner] fix: de-flake two tests\n\n" +
 		"Signed-off-by: scanner <280983584+hivecommons-hive[bot]@users.noreply.github.com>\n\n" +
 		"Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
-	t.Run("empty message is rebuilt from the branch and keeps the sign-off", func(t *testing.T) {
+	t.Run("empty message is rebuilt from the branch and keeps the sign-off but not the AI co-author", func(t *testing.T) {
 		got, err := squashSignoffMessage([]*gh.RepositoryCommit{commitWithMessage(scanner)}, "")
 		if err != nil {
 			t.Fatalf("squashSignoffMessage: %v", err)
 		}
-		want := "Signed-off-by: scanner <280983584+hivecommons-hive[bot]@users.noreply.github.com>\n\n" +
-			"Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+		// hivecommons/hive#20620: the Claude trailer never reaches the squash.
+		want := "Signed-off-by: scanner <280983584+hivecommons-hive[bot]@users.noreply.github.com>"
 		if got != want {
 			t.Fatalf("message =\n%s\nwant\n%s", got, want)
 		}

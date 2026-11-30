@@ -198,7 +198,7 @@ func TestCRMOverlayRoundTrip(t *testing.T) {
 func TestHubCustomerStoreImportFromFixtures(t *testing.T) {
 	defer helperSetupTempDirs(t)()
 	users := fixtureUsers(t)
-	st := useHubCustomerStore(t, hubCustomerStoreShadow)
+	st := useHubCustomerStore(t, hubCustomerStoreColony)
 
 	rec, ok, err := st.Migration(hubCustomerStoreMigration)
 	if err != nil || !ok || rec.Fingerprint == "" || rec.Report.People != len(users) {
@@ -233,7 +233,7 @@ func TestHubCustomerStoreImportFromFixtures(t *testing.T) {
 func TestHubCustomerStoreBootSyncIdempotent(t *testing.T) {
 	defer helperSetupTempDirs(t)()
 	users := fixtureUsers(t)
-	st := useHubCustomerStore(t, hubCustomerStoreShadow)
+	st := useHubCustomerStore(t, hubCustomerStoreColony)
 	first, err := st.Export()
 	if err != nil {
 		t.Fatal(err)
@@ -241,7 +241,7 @@ func TestHubCustomerStoreBootSyncIdempotent(t *testing.T) {
 	closeHubCustomerStore()
 
 	for i := 0; i < hubCustomerStoreBackupsKept+2; i++ {
-		st = useHubCustomerStore(t, hubCustomerStoreShadow)
+		st = useHubCustomerStore(t, hubCustomerStoreColony)
 		again, err := st.Export()
 		if err != nil {
 			t.Fatal(err)
@@ -270,7 +270,7 @@ func TestHubCustomerStoreBootSyncIdempotent(t *testing.T) {
 	}
 	// Each change makes a new backup; only the newest few are kept.
 	for i := 0; i < hubCustomerStoreBackupsKept+1; i++ {
-		useHubCustomerStore(t, hubCustomerStoreShadow)
+		useHubCustomerStore(t, hubCustomerStoreColony)
 		u := loadSaaSUser("bob-example")
 		u.Notes = "synthetic note " + strings.Repeat("x", i+1)
 		if err := saveSaaSUser(u); err != nil {
@@ -278,7 +278,7 @@ func TestHubCustomerStoreBootSyncIdempotent(t *testing.T) {
 		}
 		closeHubCustomerStore()
 	}
-	useHubCustomerStore(t, hubCustomerStoreShadow)
+	useHubCustomerStore(t, hubCustomerStoreColony)
 	backups, _ = filepath.Glob(hubCustomerStorePath() + hubCustomerStoreBackupPrefix + "*")
 	if len(backups) != hubCustomerStoreBackupsKept {
 		t.Fatalf("%d backups kept, want %d", len(backups), hubCustomerStoreBackupsKept)
@@ -306,14 +306,14 @@ func TestHubCustomerStoreBootHoldsMassOrphans(t *testing.T) {
 		}
 		users = append(users, u)
 	}
-	useHubCustomerStore(t, hubCustomerStoreShadow)
+	useHubCustomerStore(t, hubCustomerStoreColony)
 	closeHubCustomerStore()
 	for _, u := range users {
 		for _, p := range saaSUserFilePaths(u.GitHubUsername) {
 			_ = os.Remove(p)
 		}
 	}
-	st := useHubCustomerStore(t, hubCustomerStoreShadow)
+	st := useHubCustomerStore(t, hubCustomerStoreColony)
 	if stats, err := st.Stats(); err != nil || stats.People != len(users) || stats.Tombstones != 0 {
 		t.Fatalf("mass orphan pass erased people: %+v %v", stats, err)
 	}
@@ -323,7 +323,7 @@ func TestHubCustomerStoreBootHoldsMassOrphans(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(closeHubCustomerStore)
-	if got := openHubCustomerStore(context.Background(), nil, hubCustomerStoreShadow); got != hubCustomerStoreJSON {
+	if got := openHubCustomerStore(context.Background(), nil, hubCustomerStoreColony); got != hubCustomerStoreJSON {
 		t.Fatalf("missing users dir: mode %q, want json", got)
 	}
 }
@@ -361,7 +361,7 @@ func TestHubCustomerStoreDirtyPersonReadsJSON(t *testing.T) {
 func TestHubCustomerStoreMirrorUsesDiskCopy(t *testing.T) {
 	defer helperSetupTempDirs(t)()
 	users := fixtureUsers(t)
-	st := useHubCustomerStore(t, hubCustomerStoreShadow)
+	st := useHubCustomerStore(t, hubCustomerStoreColony)
 	older := loadSaaSUser("bob-example")
 	newer := loadSaaSUser("bob-example")
 	newer.Company, newer.CompanySource = "Newer Co", countrySourceAdmin
@@ -391,10 +391,10 @@ func TestCustomerMatchAffiliationRespectsOrganizationClear(t *testing.T) {
 	}
 }
 
-func TestHubCustomerStoreShadowDualWrite(t *testing.T) {
+func TestHubCustomerStoreColonyDualWrite(t *testing.T) {
 	defer helperSetupTempDirs(t)()
 	users := fixtureUsers(t)
-	st := useHubCustomerStore(t, hubCustomerStoreShadow)
+	st := useHubCustomerStore(t, hubCustomerStoreColony)
 
 	u := loadSaaSUser("bob-example")
 	u.Company, u.CompanySource = "New Co", countrySourceAdmin
@@ -498,7 +498,7 @@ func TestHubCustomerStorePrecedenceAndAdminEdits(t *testing.T) {
 
 // Colony mode reads from colony and keeps writing the JSON, so setting json
 // again loses nothing.
-func TestHubCustomerStoreColonyReadsAndRollback(t *testing.T) {
+func TestHubCustomerStoreColonyReads(t *testing.T) {
 	defer helperSetupTempDirs(t)()
 	users := fixtureUsers(t)
 	st := useHubCustomerStore(t, hubCustomerStoreColony)
@@ -520,13 +520,12 @@ func TestHubCustomerStoreColonyReadsAndRollback(t *testing.T) {
 		t.Fatalf("dual-read fallback = %+v", got)
 	}
 
-	// A write in colony mode lands in the JSON too.
-	putAdminUser(t, newHandlerHub(), "bob-example", `{"notes":"rollback synthetic note"}`)
-	closeHubCustomerStore()
-	useHubCustomerStore(t, hubCustomerStoreJSON)
-	got := loadSaaSUser("bob-example")
-	if got.Notes != "rollback synthetic note" || got.Company != "Colony Co" {
-		t.Fatalf("after rollback to json: notes %q company %q", got.Notes, got.Company)
+	// A write in the colony fail-safe state lands in the JSON too, so the
+	// next boot's migration still starts from a complete JSON.
+	putAdminUser(t, newHandlerHub(), "bob-example", `{"notes":"fail-safe synthetic note"}`)
+	raw, err := readHubUserForSync(mustUserPath(t, users[1]))
+	if err != nil || raw.Notes != "fail-safe synthetic note" {
+		t.Fatalf("JSON after a colony-mode write = %+v, %v", raw, err)
 	}
 }
 
@@ -542,17 +541,11 @@ func deleteAdminUser(t *testing.T, srv *HubServer, username string) {
 }
 
 func TestHubCustomerStoreForgetOnDelete(t *testing.T) {
-	for _, mode := range []string{hubCustomerStoreShadow, hubCustomerStoreColony, hubCustomerStoreJSON} {
+	for _, mode := range []string{hubCustomerStoreColony, hubCustomerStoreColonyOnly} {
 		t.Run(mode, func(t *testing.T) {
 			defer helperSetupTempDirs(t)()
 			users := fixtureUsers(t)
-			// Create colony.db first, so json mode has one to erase from.
-			useHubCustomerStore(t, hubCustomerStoreShadow)
-			closeHubCustomerStore()
 			st := useHubCustomerStore(t, mode)
-			if st == nil {
-				t.Fatal("json mode must open an existing colony.db for erasure")
-			}
 
 			deleteAdminUser(t, newHandlerHub(), "ada-example")
 			if _, err := st.Get(crmPersonID(users[0])); !errors.Is(err, store.ErrNotFound) {
@@ -572,7 +565,7 @@ func TestHubCustomerStoreForgetOnDelete(t *testing.T) {
 func TestHubCustomerStoreBootErasesDeletedUsers(t *testing.T) {
 	defer helperSetupTempDirs(t)()
 	users := fixtureUsers(t)
-	useHubCustomerStore(t, hubCustomerStoreShadow)
+	useHubCustomerStore(t, hubCustomerStoreColony)
 	closeHubCustomerStore()
 	for _, p := range saaSUserFilePaths("bob-example") {
 		_ = os.Remove(p)
@@ -581,7 +574,7 @@ func TestHubCustomerStoreBootErasesDeletedUsers(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(saasUsersDir, "ada-example.json"), []byte("{not json"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	st := useHubCustomerStore(t, hubCustomerStoreShadow)
+	st := useHubCustomerStore(t, hubCustomerStoreColony)
 	if _, err := st.Get(crmPersonID(users[1])); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("deleted user kept: %v", err)
 	}
@@ -633,12 +626,15 @@ func TestParseHubCustomerStoreMode(t *testing.T) {
 // user file and the consents as *.migrated, loses no record, field or
 // consent, and a second boot imports nothing again.
 func TestHubCustomerStoreDefaultUpgrade(t *testing.T) {
-	for _, prev := range []string{"", hubCustomerStoreJSON, hubCustomerStoreShadow, hubCustomerStoreColony} {
-		for _, env := range []string{"", prev} {
+	// prev "" is a hub from the json era (no colony.db); colony stands for
+	// a hub that ran the old shadow or colony mode (both wrote the JSON and
+	// colony.db alike). env is unset or still set to a retired value.
+	for _, prev := range []string{"", hubCustomerStoreColony} {
+		for _, env := range []string{"", "json", "shadow"} {
 			t.Run("from-"+prev+"-env-"+env, func(t *testing.T) {
 				defer helperSetupTempDirs(t)()
 				users := fixtureUsers(t)
-				if prev != "" && prev != hubCustomerStoreJSON {
+				if prev != "" {
 					useHubCustomerStore(t, prev)
 					closeHubCustomerStore()
 				}

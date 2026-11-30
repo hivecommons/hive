@@ -152,7 +152,7 @@ func (c *Client) SetMentionNeutralizeFunc(fn func(agent string) bool) {
 // on the agent-supplied text only, before the attribution trailer is
 // appended, so hive-generated additions are never rewritten.
 func (c *Client) relayBody(agent, body string) string {
-	body = NeutralizeSlashCommands(prosefilter.Sanitize(body))
+	body = NeutralizeSlashCommands(prosefilter.StripAgentAttribution(prosefilter.Sanitize(body)))
 	if c == nil || body == "" || strings.TrimSpace(agent) == "" {
 		return body
 	}
