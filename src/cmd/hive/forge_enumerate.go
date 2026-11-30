@@ -700,11 +700,11 @@ func (r *reviewForgeRouter) ReviewPRChangedFiles(ctx context.Context, repo strin
 	return r.gh.ReviewPRChangedFiles(ctx, repo, number)
 }
 
-func (r *reviewForgeRouter) ReviewDeltaDiff(ctx context.Context, repo, previousHead, head string) review.DeltaDiff {
+func (r *reviewForgeRouter) ReviewDeltaDiff(ctx context.Context, repo, baseRef, previousHead, head string) review.DeltaDiff {
 	if !r.onGitHub(repo) {
 		return review.DeltaDiff{PreviousHead: strings.TrimSpace(previousHead)}
 	}
-	return r.gh.ReviewDeltaDiff(ctx, repo, previousHead, head)
+	return r.gh.ReviewDeltaDiff(ctx, repo, baseRef, previousHead, head)
 }
 
 func (r *reviewForgeRouter) ReviewHeadsSamePatch(ctx context.Context, repo, base, h1, h2 string) bool {

@@ -377,7 +377,7 @@ func TestReviewLaneKeepsForgePRsOffGitHubOnMixedHive(t *testing.T) {
 	if files, known := reads.ReviewPRChangedFiles(ctx, "widgets", 10); known || files != nil {
 		t.Errorf("forge PR changed files = %v known=%v, want unknown", files, known)
 	}
-	if d := reads.ReviewDeltaDiff(ctx, "acme/widgets", "aaa", "bbb"); d.Known || d.PreviousHead != "aaa" {
+	if d := reads.ReviewDeltaDiff(ctx, "acme/widgets", "main", "aaa", "bbb"); d.Known || d.PreviousHead != "aaa" {
 		t.Errorf("forge PR delta = %+v, want unknown against aaa", d)
 	}
 	if reads.ReviewHeadsSamePatch(ctx, "widgets", "main", "aaa", "bbb") {
