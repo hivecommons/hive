@@ -403,7 +403,8 @@ func TestPersonPRPushRefusalShallowClone(t *testing.T) {
 	}
 	bad := "shallow nothex"
 	badBody := []byte(fmt.Sprintf("%04x%s%04x%s0000", len(bad)+4, bad, len(cmd)+4, cmd))
-	if reason := runPersonPRCheck(t, p, badBody); !strings.Contains(reason, "unreadable") {
+	// A refused push is not forwarded, so its body need not be restored.
+	if reason := p.personPRPushRefusal(pushReq(badBody), "scanner"); !strings.Contains(reason, "unreadable") {
 		t.Fatalf("a malformed shallow line must refuse, got %q", reason)
 	}
 }
