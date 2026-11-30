@@ -224,8 +224,8 @@ RUN (ARCH="${TARGETARCH:-$(uname -m)}" && \
     esac && \
     SPEKTACULAR_ASSET="spektacular_${SPEKTACULAR_VERSION}_linux_${SPEKTACULAR_ARCH}.tar.gz" && \
     SPEKTACULAR_URL="https://github.com/hivecommons/spektacular/releases/download/${SPEKTACULAR_VERSION}/${SPEKTACULAR_ASSET}" && \
-    curl -fsSL --retry 5 --retry-delay 5 -o "/tmp/${SPEKTACULAR_ASSET}" "$SPEKTACULAR_URL" && \
-    curl -fsSL --retry 5 --retry-delay 5 -o /tmp/spektacular-checksums.txt \
+    curl -fsSL --retry 30 --retry-delay 10 --retry-max-time 300 --retry-connrefused --retry-all-errors -o "/tmp/${SPEKTACULAR_ASSET}" "$SPEKTACULAR_URL" && \
+    curl -fsSL --retry 30 --retry-delay 10 --retry-max-time 300 --retry-connrefused --retry-all-errors -o /tmp/spektacular-checksums.txt \
       "https://github.com/hivecommons/spektacular/releases/download/${SPEKTACULAR_VERSION}/checksums.txt" && \
     grep "  ${SPEKTACULAR_ASSET}$" /tmp/spektacular-checksums.txt > /tmp/spektacular.sha256 && \
     (cd /tmp && sha256sum -c spektacular.sha256) && \
@@ -245,7 +245,7 @@ RUN (ARCH="${TARGETARCH:-$(uname -m)}" && \
 # fingerprint (6F71F5252828 41EEDAF851B4 2F59B5F99B1B E0B4) before bumping.
 ARG NODESOURCE_KEY_SHA256=b42e0321dabdc24e892115da705cf061167eac12a317f23d329862d0aa0a271d
 RUN mkdir -p /etc/apt/keyrings \
-  && curl -fsSL -o /tmp/nodesource.key https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key \
+  && curl -fsSL --retry 30 --retry-delay 10 --retry-max-time 300 --retry-connrefused --retry-all-errors -o /tmp/nodesource.key https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key \
   && echo "${NODESOURCE_KEY_SHA256}  /tmp/nodesource.key" | sha256sum -c - \
   && gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg /tmp/nodesource.key \
   && rm -f /tmp/nodesource.key \
@@ -382,8 +382,8 @@ RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
      fi
 
 # Install gh CLI
-RUN curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
-    | dd of=/usr/share/keyrings/githubcli-archive-keyring.gpg \
+RUN curl -fsSL --retry 30 --retry-delay 10 --retry-max-time 300 --retry-connrefused --retry-all-errors https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+    -o /usr/share/keyrings/githubcli-archive-keyring.gpg \
   && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
     > /etc/apt/sources.list.d/github-cli.list \
   && apt-get update && apt-get install -y gh && rm -rf /var/lib/apt/lists/*
@@ -403,7 +403,7 @@ RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
        *) echo "unsupported arch for goose: $ARCH" >&2; exit 1 ;; \
      esac \
   && mkdir -p /tmp/goose-dl \
-  && if curl -fsSL "https://github.com/aaif-goose/goose/releases/download/v${GOOSE_VERSION}/goose-${GOOSE_ARCH}-unknown-linux-gnu.tar.gz" \
+  && if curl -fsSL --retry 30 --retry-delay 10 --retry-max-time 300 --retry-connrefused --retry-all-errors "https://github.com/aaif-goose/goose/releases/download/v${GOOSE_VERSION}/goose-${GOOSE_ARCH}-unknown-linux-gnu.tar.gz" \
        -o /tmp/goose-dl/goose.tar.gz; then \
        echo "${GOOSE_SHA256}  /tmp/goose-dl/goose.tar.gz" | sha256sum -c - \
        && cd /tmp/goose-dl && tar -xzf goose.tar.gz \
@@ -437,7 +437,7 @@ RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" && \
       *) echo "unsupported arch for spektacular: $ARCH" >&2; exit 1 ;; \
     esac && \
     mkdir -p /tmp/spek-dl && \
-    if curl -fsSL --retry 5 --retry-delay 5 --retry-connrefused "https://github.com/hivecommons/spektacular/releases/download/${SPEKTACULAR_VERSION}/spektacular_${SPEKTACULAR_VERSION}_linux_${SPEK_ARCH}.tar.gz" -o /tmp/spek-dl/spektacular.tar.gz; then \
+    if curl -fsSL --retry 30 --retry-delay 10 --retry-max-time 300 --retry-connrefused --retry-all-errors "https://github.com/hivecommons/spektacular/releases/download/${SPEKTACULAR_VERSION}/spektacular_${SPEKTACULAR_VERSION}_linux_${SPEK_ARCH}.tar.gz" -o /tmp/spek-dl/spektacular.tar.gz; then \
       echo "${SPEK_SHA256}  /tmp/spek-dl/spektacular.tar.gz" | sha256sum -c - && \
       tar xz -C /usr/local/bin -f /tmp/spek-dl/spektacular.tar.gz spektacular && \
       chmod +x /usr/local/bin/spektacular && \
@@ -607,7 +607,7 @@ RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
        arm64) GO_SHA256="$GO_SHA256_ARM64" ;; \
        *) echo "unsupported arch for Go toolchain: $ARCH" >&2; exit 1 ;; \
      esac \
-  && curl -fsSL -o /tmp/go.tar.gz "https://go.dev/dl/go${GO_VERSION}.linux-${ARCH}.tar.gz" \
+  && curl -fsSL --retry 30 --retry-delay 10 --retry-max-time 300 --retry-connrefused --retry-all-errors -o /tmp/go.tar.gz "https://go.dev/dl/go${GO_VERSION}.linux-${ARCH}.tar.gz" \
   && echo "${GO_SHA256}  /tmp/go.tar.gz" | sha256sum -c - \
   && tar -C /usr/local -xzf /tmp/go.tar.gz \
   && rm -f /tmp/go.tar.gz \

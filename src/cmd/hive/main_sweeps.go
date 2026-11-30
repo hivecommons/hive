@@ -2739,6 +2739,37 @@ func carryReviewDispatchAcrossHeadMoves(ctx context.Context, ghr reviewPlannerGi
 	return state
 }
 
+// reviewRequiredChecks is the runs of the base's required checks on pr's
+// head, from the CI snapshot the cycle listed (pr.CIActivity, the set the
+// dashboard's bot_pr_review_rerun row reads), each with when it completed,
+// and when the snapshot was taken: the older of the check-run listing and,
+// when they were read, the commit statuses. A snapshot of another head, or
+// none, is no runs.
+func reviewRequiredChecks(pr github.PullRequest) ([]review.RequiredCheckRun, time.Time) {
+	a := pr.CIActivity
+	if a == nil || strings.TrimSpace(pr.HeadSHA) == "" || !strings.EqualFold(strings.TrimSpace(a.Head), strings.TrimSpace(pr.HeadSHA)) {
+		return nil, time.Time{}
+	}
+	var runs []review.RequiredCheckRun
+	for _, name := range a.Required {
+		for _, check := range a.ChecksForRequired(name) {
+			run := review.RequiredCheckRun{Name: name, State: check.State, Conclusion: check.Conclusion}
+			if check.State == "completed" && check.Since != nil {
+				run.CompletedAt = *check.Since
+			}
+			runs = append(runs, run)
+		}
+	}
+	var observed time.Time
+	if a.ObservedAt != nil {
+		observed = *a.ObservedAt
+	}
+	if a.StatusesKnown && a.StatusesObservedAt != nil && (observed.IsZero() || a.StatusesObservedAt.Before(observed)) {
+		observed = *a.StatusesObservedAt
+	}
+	return runs, observed
+}
+
 // reviewMergeReady reports a PR whose review verdict is the only thing
 // between it and a merge: CI settled green, GitHub says mergeable, not a
 // draft.
@@ -2921,6 +2952,10 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 		// original, but its fixes go to the hive's copy: the fix gate must
 		// not read the label as an in-place adoption of this branch.
 		item.SupersedingPR, item.SupersededByHive = reviewSupersedingCopy(fullRepo, pr.Number)
+		// The base's required checks on this head, for the one re-review of
+		// another bot's changes_requested head after a check that was red
+		// when the verdict arrived has passed.
+		item.RequiredChecks, item.RequiredChecksObservedAt = reviewRequiredChecks(pr)
 		// Repository rules and dependency preflight (hivecommons/hive#19069),
 		// gathered once per head for a PR about to be reviewed.
 		item.PreflightSection = reviewPreflightFor(ctx, cfg, ghr, artifact, state, fullRepo, pr, logger)
@@ -3031,6 +3066,16 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 	reviewExpiredWarn.retain(expiredNow)
 	for _, h := range plan.Exhausted {
 		logger.Warn("review dispatch exhausted; holding PR for a human", "repo", h.Repo, "pr", h.Number, "head", h.HeadSHA, "reason", h.Reason)
+	}
+	for _, r := range plan.CheckRecoveredRevisits {
+		logger.Info("review revisit planned: a required check red when the verdict arrived has passed", "repo", r.Repo, "pr", r.Number, "head", r.HeadSHA, "checks", strings.Join(r.Checks, ","), "verdict_at", r.VerdictAt)
+	}
+	for _, e := range plan.CheckRecoveredEnded {
+		if e.KickedOnly == 0 {
+			logger.Info("review revisit ended: every owed perspective answered the re-review", "repo", e.Repo, "pr", e.Number, "head", e.HeadSHA, "verdict", string(e.Verdict), "answered", e.Answered, "kicked_only", e.KickedOnly)
+		} else {
+			logger.Info("review revisit ended: some owed perspectives answered without a dispatch stamp, or not at all", "repo", e.Repo, "pr", e.Number, "head", e.HeadSHA, "verdict", string(e.Verdict), "answered", e.Answered, "kicked_only", e.KickedOnly)
+		}
 	}
 	for _, f := range plan.ForcedFixes {
 		logger.Warn("review fix forced: changes_requested head starved by the revisit path", "repo", f.Repo, "pr", f.Number, "head", f.HeadSHA, "reason", f.Reason, "cycles", f.Cycles, "limit", review.RevisitStarvationCycles)

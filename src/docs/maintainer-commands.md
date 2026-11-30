@@ -216,7 +216,9 @@ unedited rules; the lines after it are kept as part of the decision. A first
 line that names a decision without recording one (`Decision:` with no text,
 `decide ...`, `option 1`, or a bare option letter such as `B`) un-parks nothing
 and gets a reply telling the commenter to use `/hive decision <text>`. PRs keep
-the strict `/hive decision` shape.
+the strict `/hive decision` shape, and on a PR a newer comment that only reads
+as assent in prose (`approved`, `lgtm`, `go ahead`) or names an option is not
+read at all, so it never hides an older `/hive decision`.
 The on-demand `/hive help` workflow uses the same first-line command shape, is
 ignored for bot comments, and allows `triage`, `write`, `maintain`, or `admin`
 because it only posts reference text and changes no labels.
@@ -333,6 +335,17 @@ PR follows the normal merge path. An acknowledged decision whose record did
 not survive a pod restart is rebuilt from the comment thread; a decision
 answered for an older head is left alone
 ([#14679](https://github.com/hivecommons/hive/issues/14679)).
+On a PR read for its 085 or 070 label, a decision applies only to a head the
+hive had already seen when the comment was posted: the time the hive first
+listed that commit as the PR's head, on its own clock and kept across restarts
+(never the commit's date, which whoever pushes writes). A `/hive decision`
+posted before the hive first saw the current head does not apply to it, and
+gets one reply asking you to post it again for that head. That includes a
+decision typed in the minutes between a push and the hive's next look at the
+PR: it is judged stale and must be posted again, the price of not trusting a
+pusher-written date. When the hive has no sighting of the head yet, the sweep
+records its own clock as the sighting, so a command already posted gets the
+same reply.
 The sweep also reads `/hive decision` at `stage/070-fixing`: approve the
 current head after a body or metadata fix to release a standing request without
 pushing a cosmetic commit. A later trusted GitHub APPROVED review on the same
