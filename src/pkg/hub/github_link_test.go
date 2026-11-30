@@ -182,6 +182,104 @@ func TestGitHubLink_MismatchedOAuthIdentityIsRefused(t *testing.T) {
 	if u := loadSaaSUser(linkTestOIDCUser); u.LinkedGitHubLogin != "" {
 		t.Fatalf("mismatch wrote a link: %q", u.LinkedGitHubLogin)
 	}
+	// The refusal page names both logins (#20467), so a typo in the requested
+	// login is told apart from a browser signed in to another GitHub account.
+	body := rec.Body.String()
+	for _, want := range []string{"alice-gh", "someone-else", `href="/dashboard"`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("mismatch refusal does not contain %q: %s", want, body)
+		}
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
+		t.Fatalf("refusal Content-Type = %q, want text/html", ct)
+	}
+}
+
+// The refusal page escapes what it shows: the requested login is validated at
+// start, but the page must not depend on that.
+func TestGitHubLinkRefusal_EscapesMessage(t *testing.T) {
+	rec := httptest.NewRecorder()
+	githubLinkRefusal(rec, http.StatusForbidden, githubLinkMismatchMessage("<b>x</b>", "y"))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("code = %d", rec.Code)
+	}
+	if strings.Contains(rec.Body.String(), "<b>x</b>") || !strings.Contains(rec.Body.String(), "&lt;b&gt;x&lt;/b&gt;") {
+		t.Fatalf("refusal did not escape the message: %s", rec.Body.String())
+	}
+	if rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatal("refusal must set nosniff")
+	}
+}
+
+// A GitHub App's user authorization answers the token exchange with an
+// expiring user token and a refresh token (access_token, expires_in,
+// refresh_token, refresh_token_expires_in). The link completes with it the
+// same as with an OAuth App's response (#20467).
+func TestGitHubLink_GitHubAppTokenResponseLinks(t *testing.T) {
+	s := linkTestHub(t)
+	tok := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"ghu_app","expires_in":28800,"refresh_token":"ghr_app",` +
+			`"refresh_token_expires_in":15897600,"token_type":"bearer","scope":""}`))
+	}))
+	usr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer ghu_app" {
+			http.Error(w, "bad token", http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(`{"login":"alice-gh","id":1}`))
+	}))
+	t.Cleanup(tok.Close)
+	t.Cleanup(usr.Close)
+	oldTok, oldUsr := defaultGHTokenURL, defaultGHUserURL
+	defaultGHTokenURL, defaultGHUserURL = tok.URL, usr.URL
+	t.Cleanup(func() { defaultGHTokenURL, defaultGHUserURL = oldTok, oldUsr })
+
+	nonce, rec := startLink(t, s, linkTestOIDCUser, "alice-gh")
+	if rec.Code != http.StatusSeeOther || nonce == "" {
+		t.Fatalf("start = %d, body %s", rec.Code, rec.Body.String())
+	}
+	rec = callback(t, s, linkTestOIDCUser, nonce)
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != githubLinkDoneRedirect {
+		t.Fatalf("callback = %d %q, body %s", rec.Code, rec.Header().Get("Location"), rec.Body.String())
+	}
+	if u := loadSaaSUser(linkTestOIDCUser); u.LinkedGitHubLogin != "alice-gh" || u.LinkedGitHubProvenAt.IsZero() {
+		t.Fatalf("GitHub App response did not link: %+v", u)
+	}
+}
+
+// The status payload says when the link lapses and warns a week ahead.
+func TestGitHubLinkStatus_Lapse(t *testing.T) {
+	linkTestHub(t)
+	proven := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	u := &SaaSUser{GitHubUsername: linkTestOIDCUser, CanonicalID: linkTestOIDCUser, Provider: "custom",
+		LinkedGitHubLogin: "alice-gh", LinkedGitHubProvenAt: proven}
+	lapses := proven.Add(spoke.GitHubLinkMaxProofAge)
+	cases := []struct {
+		name            string
+		now             time.Time
+		lapseSoon, gone bool
+	}{
+		{"fresh", proven.Add(time.Hour), false, false},
+		{"eight days left", lapses.Add(-8 * 24 * time.Hour), false, false},
+		{"six days left", lapses.Add(-6 * 24 * time.Hour), true, false},
+		{"lapsed", lapses.Add(time.Minute), false, true},
+	}
+	for _, c := range cases {
+		st := githubLinkStatus(u, c.now)
+		if st["lapses_at"] != lapses.Format(time.RFC3339) || st["github_login"] != "alice-gh" || st["available"] != true || st["linkable"] != true {
+			t.Fatalf("%s: status = %v", c.name, st)
+		}
+		if st["lapse_soon"] != c.lapseSoon || st["lapsed"] != c.gone {
+			t.Fatalf("%s: lapse_soon=%v lapsed=%v, want %v %v", c.name, st["lapse_soon"], st["lapsed"], c.lapseSoon, c.gone)
+		}
+	}
+	// No link: no lapse fields. No GitHub OAuth: not available.
+	t.Setenv("HIVE_HUB_OAUTH_CLIENT_ID", "")
+	st := githubLinkStatus(&SaaSUser{GitHubUsername: linkTestOIDCUser, CanonicalID: linkTestOIDCUser, Provider: "custom"}, proven)
+	if _, ok := st["lapses_at"]; ok || st["available"] != false {
+		t.Fatalf("unlinked status on a hub without GitHub OAuth = %v", st)
+	}
 }
 
 // Linking someone else: the callback must run in the session that started

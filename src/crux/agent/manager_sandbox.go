@@ -280,6 +280,10 @@ func (m *Manager) startSandboxKickLocked(agent *AgentProcess, message string) er
 		Environment: sandboxEnvironmentForLauncher(launcher, runtime, agent.Config.SandboxJob(m.sandboxConfig), agent.Config.SandboxPreflight(m.sandboxConfig)).
 			withSetup(launcher, agent.Config.SandboxSetup(m.sandboxConfig)),
 	}
+	if m.project.AppAuthoredPRs {
+		spec.appBotUserID = m.project.AppBotUserID
+		spec.appBotLogin = m.project.AppBotLogin
+	}
 	if spec.AgentConfig.Backend == "cline" {
 		spec.AgentConfig.Model = agent.effectiveModel()
 	}

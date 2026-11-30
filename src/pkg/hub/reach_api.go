@@ -222,6 +222,10 @@ func (r registryReachReporter) LatestReach() map[string][]reach.ComponentReach {
 
 // reachResponse is the /api/reach payload.
 type reachResponse struct {
+	// Enabled is false when the hub has no GitHub PR source (no
+	// HIVE_GITHUB_TOKEN). A disabled feature is an expected state, not a
+	// failure, so it answers 200 with empty lists rather than 503 (#20462).
+	Enabled     bool      `json:"enabled"`
 	GeneratedAt time.Time `json:"generated_at"`
 	// HivesReporting counts hives with a persisted component_reach report —
 	// zero until phase 2a (#3993) merges and is wired.
@@ -246,8 +250,17 @@ func writeReachError(w http.ResponseWriter, status int, msg string) {
 func (s *HubServer) handleReach(w http.ResponseWriter, r *http.Request) {
 	src := s.reachPRSource
 	if src == nil {
-		writeReachError(w, http.StatusServiceUnavailable,
-			"reach: no GitHub PR source configured (hub is running without GitHub credentials)")
+		// Feature off (hub running without GitHub credentials): answer 200
+		// with enabled=false and empty lists so the dashboard renders
+		// nothing and the console stays free of expected errors (#20462).
+		// Real failures below still answer 4xx/5xx.
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(reachResponse{
+			Enabled:         false,
+			GeneratedAt:     time.Now().UTC(),
+			DeployedCommits: []string{},
+			Reports:         []reach.PRReachReport{},
+		})
 		return
 	}
 	reporter := s.reachReporter
@@ -316,6 +329,7 @@ func (s *HubServer) handleReach(w http.ResponseWriter, r *http.Request) {
 	}
 	analyzer := &reach.Analyzer{Ancestry: s.reachAncestry, Reporter: reporter, History: history}
 	resp := reachResponse{
+		Enabled:         true,
 		GeneratedAt:     time.Now().UTC(),
 		HivesReporting:  len(reports),
 		DeployedCommits: deployed,

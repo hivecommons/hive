@@ -1,0 +1,38 @@
+name: Dupl report
+
+on:
+  pull_request:
+    branches: [v4, v5, v6]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dupl-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  dupl:
+    name: dupl (report only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    # Observe findings for two weeks after this lands before making it blocking.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          cache: false
+          go-version-file: src/go.mod
+      - uses: ./.github/actions/go-mod-download-retry
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.13.1
+          working-directory: src
+          # The workspace's ./... excludes the nested Crux module.
+          args: --config=.golangci-dupl.yml --new-from-merge-base=${{ github.event.pull_request.base.sha }} ./... ./crux/...
+          skip-cache: true

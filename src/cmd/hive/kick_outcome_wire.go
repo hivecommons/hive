@@ -186,8 +186,10 @@ const (
 )
 
 // hiveFiledBead reports a bead the hive itself filed under the agent's actor.
+// A bead stamped filed_by=hive (beads.MarkHiveFiled) is the hive's whatever
+// writer filed it; the clauses after it match beads written before the stamp.
 func hiveFiledBead(b *beads.Bead) bool {
-	return strings.HasPrefix(b.ExternalRef, beads.TopicRefPrefix) || b.Meta("rule") == ioscan.CanaryLeakRule ||
+	return b.IsHiveFiled() || strings.HasPrefix(b.ExternalRef, beads.TopicRefPrefix) || b.Meta("rule") == ioscan.CanaryLeakRule ||
 		strings.HasPrefix(b.Title, canaryLeakBeadTitlePrefix) ||
 		b.Meta(ioscanClassifierBeadKey) != "" || b.Meta(sandboxBrokerRejectionBeadKey) != "" ||
 		b.Meta(priorArtRefusalBeadKey) != ""
@@ -205,7 +207,8 @@ func hiveFiledBead(b *beads.Bead) bool {
 // closes under the agent's actor are skipped too: topic-claim beads (the hive
 // opens and closes them as pull requests move), canary-leak advisories, the
 // ioscan classifier, sandbox broker rejection and prior-art refusal beads,
-// and the heal sweeps' auto-closes (the creation of such a bead still counts).
+// any bead stamped filed_by=hive, and the heal sweeps' and other hive closes
+// (closed_by=hive; the creation of such a bead still counts).
 func kickOutcomeBeads(rs []kickoutcome.Record, store *beads.Store, agent string, now time.Time) {
 	if store == nil || len(rs) == 0 {
 		return
@@ -248,7 +251,7 @@ func kickOutcomeBeads(rs []kickoutcome.Record, store *beads.Store, agent string,
 			if in(i, b.CreatedAt.Time) {
 				note(i, b.CreatedAt.Time, false)
 			}
-			if b.ClosedAt != nil && !advisory.IsHiveAutoClosed(b) && in(i, b.ClosedAt.Time) {
+			if b.ClosedAt != nil && !advisory.IsHiveAutoClosed(b) && !b.IsHiveClosed() && in(i, b.ClosedAt.Time) {
 				note(i, b.ClosedAt.Time, true)
 			}
 		}

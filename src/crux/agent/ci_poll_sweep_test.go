@@ -42,6 +42,14 @@ func TestCountRepeatedCIPollCommands(t *testing.T) {
 			pane: "no `gh pr checks` loops\ngh pr checks 5",
 			want: 0,
 		},
+		{
+			// #20459: one compound line run twice (each PR checked twice, within
+			// policy) is two reads, not four: the compound
+			// line's tail must not count as a standalone read.
+			name: "compound line counts once and its tail is not a separate read",
+			pane: strings.Repeat("gh pr checks 670 2>&1 | head -30; echo \"---772---\"; hive-gh pr checks 772 2>&1 | head -30\n", 2),
+			want: 2,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

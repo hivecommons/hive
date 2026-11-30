@@ -2734,6 +2734,7 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 	b.sched.SetAdvisoryFunc(func(title, detail, agentName string) {
 		if store := b.beadStoreFor(agentName); store != nil {
 			if b, err := store.Create(title, beads.TypeAdvisory, beads.PriorityHigh, agentName, ""); err == nil {
+				_ = store.MarkHiveFiled(b.ID)
 				_ = store.SetMetadata(b.ID, ioscanClassifierBeadKey, detail)
 			}
 		}
@@ -2750,6 +2751,7 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 		if action == "sandbox_broker_rejected" {
 			if store, ok := b.beadStores[agentName]; ok && store != nil {
 				if b, err := store.Create("Sandbox push broker rejected changes", beads.TypeAdvisory, beads.PriorityHigh, agentName, ""); err == nil {
+					_ = store.MarkHiveFiled(b.ID)
 					_ = store.SetMetadata(b.ID, sandboxBrokerRejectionBeadKey, detail)
 				}
 			}
@@ -3544,7 +3546,11 @@ func (b *boot) bootSupervision() {
 		// cadence: a daily lane is on schedule for a day (#13817).
 		CadencePeriod: func(name string) (time.Duration, bool) {
 			mode := strings.ToLower(string(b.gov.GetState().Mode))
-			return b.cfg.CadenceValueForMode(name, mode).Period(time.Now())
+			period, ok := b.cfg.CadenceValueForMode(name, mode).Period(time.Now())
+			if !ok {
+				return period, false
+			}
+			return b.sched.KickProductionPeriod(name, period), true
 		},
 	})
 	switch {

@@ -41,6 +41,32 @@ func TestImportRunPlanEngineSource(t *testing.T) {
 	}
 }
 
+// TestImportRunPlanStampsHiveFiled pins hivecommons/hive#20487: the run epic
+// and children the hive writes under the architect actor carry filed_by=hive.
+func TestImportRunPlanStampsHiveFiled(t *testing.T) {
+	_, s, store, _ := spekHub(t)
+	if err := s.ImportRunPlan(spekRunKey, spekRepo, "1. [T1] Add helpers [agent_suitable]\n2. [T2] Wire helpers [agent_suitable]"); err != nil {
+		t.Fatal(err)
+	}
+	_, epic := s.findRunEpic(spekRunKey)
+	if epic == nil || !epic.IsHiveFiled() {
+		t.Fatalf("run epic not stamped filed_by=hive: %+v", epic)
+	}
+	tree, err := planning.GetPlanTree(store, epic.ID)
+	if err != nil || len(tree.Children) == 0 {
+		t.Fatalf("plan tree = %+v, err = %v", tree, err)
+	}
+	for _, c := range tree.Children {
+		child, err := store.Get(c.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !child.IsHiveFiled() {
+			t.Fatalf("plan child %s not stamped filed_by=hive: %+v", child.ID, child.Metadata)
+		}
+	}
+}
+
 func TestImportRunPlanLeavesOtherPlannerAlone(t *testing.T) {
 	for _, owner := range []string{"spektacular", "another-planner"} {
 		for _, hasPlan := range []bool{false, true} {

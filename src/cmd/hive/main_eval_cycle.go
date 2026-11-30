@@ -816,25 +816,7 @@ func runEvalCycle(
 	}
 
 	if !budgetDecision.SkipUnstick {
-		shaResult, shaErr := ghClient.EnforceSHAHold(ctx, github.SHAHoldConfig{
-			PrimaryRepo:     cfg.Project.PrimaryRepo,
-			AIAuthor:        cfg.Project.AIAuthor,
-			InternalAuthors: []string{"hivecommons-hive[bot]", "kubestellar-hive[bot]", "hivecommons-hive-ghe[bot]", "kubestellar-hive-ghe[bot]", "github-actions[bot]", "dependabot[bot]", "copilot-swe-agent[bot]"},
-			// Trusted reporters get the soft needs-sha label, not the hard
-			// hold (hivecommons/hive#12002).
-			TrustedAssociations: cfg.Project.IssueFilter.ReporterTrust.EffectiveTrustedAssociations(),
-			TrustedLabel:        cfg.Issues.EffectiveSHAHoldTrustedLabel(),
-		})
-		if shaErr != nil {
-			logger.Warn("SHA hold enforcement failed", "error", shaErr)
-		} else {
-			logger.Info("SHA hold enforcement complete",
-				"held", shaResult.Held,
-				"unheld", shaResult.Unheld,
-				"softened", shaResult.Softened,
-				"skipped", shaResult.Skipped,
-			)
-		}
+		enforceSHAHoldForCycle(ctx, cfg, ghClient, logger)
 		runHardSuppressReconcile(ctx, cfg, ghClient, logger)
 	}
 
@@ -1059,12 +1041,13 @@ func runEvalCycle(
 		applyReviewVerdictLabels(ctx, cfg, ghClient, actionable, reviewPlan, logger)
 		sweepClosedPRVerdictLabels(ctx, cfg, ghClient, time.Now(), logger)
 	}
-	messages, messageSkips := sched.BuildKickMessagesWithSkips(kickActionable, agentsDue)
+	messages, messageSkips := sched.BuildKickMessagesWithSkips(kickActionable, agentsDue, func() map[string]struct{} {
+		return supervisorFaultSet(agentMgr.AllStatuses())
+	})
 	agentsSkipped = append(agentsSkipped, messageSkips...)
-	// Message construction can withhold a due kick (notably an idle reviewer
-	// lane). Report only assembled targets as due. Skipped targets dispatch
-	// nothing, so (as before) no LastKick is recorded for them and new lane
-	// work stays eligible on the next evaluation.
+	// Report only assembled targets as due. An idle reviewer lane or
+	// unchanged supervisor fault set dispatches nothing and records no
+	// LastKick, so a change can make the target eligible next evaluation.
 	assembledTargets := make([]string, 0, len(messages))
 	for _, msg := range messages {
 		assembledTargets = append(assembledTargets, config.CadenceTargetKey(msg.Agent, msg.Repo))
@@ -1333,6 +1316,7 @@ func runEvalCycle(
 					agentQuotaHold.MarkProbeDelivered(msg.Agent, deliveredAt)
 				}
 				gov.RecordKickForRepoAt(msg.Agent, msg.Repo, deliveredAt)
+				sched.RecordSupervisorKick(msg, deliveredAt)
 				dashSrv.AuditLog("governor", "kick", "trigger=governor-eval", msg.Agent)
 				if k, ok := workflowKickByMessage[workflowDispatchKickKey(msg)]; ok {
 					recordWorkflowDispatchDelivered(cfg, k, deliveredAt, logger)
@@ -1433,6 +1417,7 @@ func runEvalCycle(
 				recordLeakBead: func(leak ioscan.CanaryLeak) {
 					if store, ok := beadStores[leak.Agent]; ok && store != nil {
 						if b, berr := store.Create(canaryLeakBeadTitlePrefix+leak.Source, beads.TypeAdvisory, beads.PriorityCritical, leak.Agent, ""); berr == nil {
+							_ = store.MarkHiveFiled(b.ID)
 							_ = store.SetMetadata(b.ID, "rule", ioscan.CanaryLeakRule)
 							_ = store.SetMetadata(b.ID, "source", leak.Source)
 						}
@@ -1453,6 +1438,12 @@ func runEvalCycle(
 	// #18493: release topic claims whose PR merged or closed, and follow a
 	// claimed PR's renamed head branch.
 	syncTopicClaims(beadStores, actionable, logger)
+	// #20441: the supervisor's fault beads are written here, from the same
+	// buildAgentStatus hive-status faults reads, and before the digest so it
+	// shows them this cycle.
+	if agentMgr != nil {
+		syncSupervisorFaultBeads(agentMgr.AllStatuses(), beadStores, time.Now(), logger)
+	}
 
 	// Phase 4 Part B: `plan`/`epic` label trigger. An actionable issue carrying a
 	// plan label auto-mints an epic and requests decomposition — the same flow as

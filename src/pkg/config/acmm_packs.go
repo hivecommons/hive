@@ -20,6 +20,11 @@ type ACMMPack struct {
 	Description string       `json:"description" yaml:"description"`
 	Agents      []PackAgent  `json:"agents" yaml:"agents"`
 	Governor    PackGovernor `json:"governor" yaml:"governor"`
+	// Requires lists the PackRequirement* ids this level needs configured
+	// before it works as described (hivecommons/hive#20520). The pack
+	// declares them so the apply preflight cannot drift from the level;
+	// UnmetPackRequirements checks each one against a hive's config.
+	Requires []string `json:"requires,omitempty" yaml:"requires,omitempty"`
 }
 
 // PackAgent describes an agent within an ACMM pack.

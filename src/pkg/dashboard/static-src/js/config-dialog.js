@@ -44,7 +44,9 @@
             // first tab renders, so the form shows it.
             if (type === 'agent' && typeof applyChatConfigProposal === 'function') applyChatConfigProposal();
             switchConfigTab(initialTab);
-            if (type === 'governor' && _configState.initialSearch) settingsSearchPrefill(_configState.initialSearch);
+            if (type === 'governor' && _configState.initialSetting) {
+              if (!settingsSearchOpenKey(_configState.initialSetting)) settingsSearchPrefill(_configState.initialSetting);
+            } else if (type === 'governor' && _configState.initialSearch) settingsSearchPrefill(_configState.initialSearch);
           } catch (err) {
             document.getElementById('config-body').innerHTML =
               '<div style="text-align:center;padding:40px;color:var(--red)">Failed to render tab: ' + err.message + '</div>';
@@ -66,7 +68,7 @@
       if (chatProposalBanner) chatProposalBanner.remove();
       setupSettingsSearchControls(null);
       document.getElementById('config-overlay').classList.add('hidden');
-      if (location.hash.startsWith('#config/')) history.replaceState(null, '', window.hiveURLWithHash ? window.hiveURLWithHash('') : location.pathname);
+      if (location.hash.startsWith('#config/') || location.hash.startsWith('#settings/')) history.replaceState(null, '', window.hiveURLWithHash ? window.hiveURLWithHash('') : location.pathname + location.search);
     }
 
     function handleConfigHash() {
@@ -84,6 +86,17 @@
     }
     window.addEventListener('hashchange', () => { if (location.hash.startsWith('#config/')) handleConfigHash(); });
     setTimeout(() => { if (location.hash.startsWith('#config/')) handleConfigHash(); }, 1000);
+    // Setting links share the same field keys as Settings search.
+    function handleSettingHash() {
+      if (!location.hash.startsWith('#settings/')) return;
+      let key;
+      try { key = decodeURIComponent(location.hash.slice(10)); } catch (_) { return; }
+      if (!key) return;
+      openConfigDialog('governor', null, null, '');
+      _configState.initialSetting = key;
+    }
+    window.addEventListener('hashchange', handleSettingHash);
+    setTimeout(handleSettingHash, 1000);
     // #plan=<epicId> deep-links into the plan review — it is the link the
     // mirrored issue checklist carries back to the dashboard (hivecommons/hive#8011).
     function handlePlanHash() {
@@ -338,6 +351,76 @@
       }).join('');
     }
 
+    // The pack preflight (GET /api/packs/{level}/preflight) names what a level
+    // needs that this hive has not configured yet (#20526). Any failure to load
+    // it returns null so the apply keeps its plain confirm: the preflight is
+    // advice, never a gate.
+    async function fetchACMMPreflight(level) {
+      try {
+        const res = await fetch(`/api/packs/${level}/preflight`);
+        if (!res.ok) return null;
+        return await res.json();
+      } catch (err) {
+        return null;
+      }
+    }
+
+    // What an apply does, plus the Level 6 operating-guide warning. Both the
+    // plain confirm and the preflight dialog show it, so an operator always
+    // sees it before the level is applied.
+    function acmmApplySummary(level, pack) {
+      return `This will:\n• Create ${pack.agentCount} agent(s) (existing agents with the same name are skipped)\n• Pause agents not in this level's pack\n• Resume agents that are in this level's pack${level === 6 ? '\n\nLevel 6 merges unattended. Read the operating guide first: https://docs.hivecommons.dev/docs/hive/running-at-level-6' : ''}`;
+    }
+
+    // Resolves 'apply', 'failopen', { anchor } (Set it now) or false (Cancel).
+    function acmmPreflightChoice(level, pack, unmet) {
+      const classifier = unmet.some(u => u && u.id === 'ioscan-classifier');
+      const items = unmet.map(u => `<li class="mt-2">${hiveDialogEscape(u.reason || u.id)}${u.settings ? ' <span class="text-muted">(' + hiveDialogEscape(u.settings) + ')</span>' : ''}${u.anchor ? ' <button type="button" class="hv-btn btn-secondary btn-sm acmm-pf-set" data-anchor="' + hiveDialogEscape(u.anchor) + '">Set it now</button>' : ''}</li>`).join('');
+      // The body is white-space: pre-wrap, so it is built without layout whitespace.
+      const body = [
+        `<div>L${hiveDialogEscape(level)} needs settings this hive has not configured yet:</div>`,
+        `<ul class="acmm-preflight-unmet">${items}</ul>`,
+        '<div class="mt-2"><strong>Set it now</strong> opens the setting and does not apply the level yet.</div>',
+        '<div class="mt-2"><strong>Apply anyway</strong> applies the level now.' + (classifier ? ' The input classifier fails closed, so kicks that carry untrusted text are withheld until it is configured.' : ' The settings above stay unset until you configure them.') + '</div>',
+        classifier ? '<div class="mt-2"><strong>Apply with classifier fail-open</strong> applies the level and sets only the input classifier fail mode (ioscan.classifier.fail_mode) to open, so text passes on rule-cleaned when the classifier cannot answer. The hive-wide ioscan fail mode for the rule scan is unchanged.</div>' : '',
+        '<div class="mt-2">Setting a reviewer endpoint turns the Trajectory Review lane into a running lane. It pauses agents on divergence by default (<code>governor.trajectory.on_divergence</code>, default <code>pause</code>).</div>',
+        `<div class="mt-2 acmm-pf-summary">${hiveDialogEscape(acmmApplySummary(level, pack))}</div>`,
+      ].join('');
+      return new Promise(resolve => {
+        const overlay = document.createElement('div');
+        overlay.className = 'hive-dialog-overlay';
+        hiveRememberModalOpen(overlay);
+        overlay.innerHTML = `<div class="hive-dialog" role="dialog" aria-modal="true" aria-labelledby="acmm-preflight-title">
+          <div id="acmm-preflight-title" class="hive-dialog-title">${hiveDialogEscape(`Apply ACMM Level ${level} (${pack.name})?`)}</div>
+          <div class="hive-dialog-body long modal-scroll">${body}</div>
+          <div class="hive-dialog-buttons">
+            <button type="button" class="hv-btn btn-secondary hive-dialog-btn cancel">Cancel</button>
+            ${classifier ? '<button type="button" class="hv-btn btn-secondary hive-dialog-btn acmm-pf-failopen">Apply with classifier fail-open</button>' : ''}
+            <button type="button" class="hv-btn btn-primary hive-dialog-btn acmm-pf-apply">Apply anyway</button>
+          </div></div>`;
+        document.body.appendChild(overlay);
+        const close = hiveWireDialog(overlay, resolve, false, '.acmm-pf-apply', '.cancel', done => done('apply'), false);
+        const failOpen = overlay.querySelector('.acmm-pf-failopen');
+        if (failOpen) failOpen.addEventListener('click', () => close('failopen'));
+        for (const btn of overlay.querySelectorAll('.acmm-pf-set')) {
+          btn.addEventListener('click', () => close({ anchor: btn.getAttribute('data-anchor') }));
+        }
+      });
+    }
+
+    // Set it now: open Settings on the preflight item's anchor, the same
+    // #settings/<yaml.key> field link the post-apply checklist uses (#20528),
+    // or a #config/governor/<tab>/<search> tab link.
+    function openACMMPreflightAnchor(anchor) {
+      anchor = String(anchor || '');
+      const field = anchor.startsWith('#settings/');
+      if (!field && !anchor.startsWith('#config/')) return;
+      closeACMMDialog();
+      if (location.hash !== anchor) location.hash = anchor;
+      else if (field) handleSettingHash();
+      else handleConfigHash();
+    }
+
     async function applyACMMPack(level) {
       const errEl = document.getElementById('acmm-apply-error');
       errEl.style.display = 'none';
@@ -345,7 +428,15 @@
       const pack = (_acmmPacks || []).find(p => p.level === level);
       if (!pack) return;
 
-      if (!(await hiveConfirm(`Apply ACMM Level ${level} (${pack.name})?\n\nThis will:\n• Create ${pack.agentCount} agent(s) (existing agents with the same name are skipped)\n• Pause agents not in this level's pack\n• Resume agents that are in this level's pack${level === 6 ? '\n\nLevel 6 merges unattended. Read the operating guide first: https://docs.hivecommons.dev/docs/hive/running-at-level-6' : ''}`))) return;
+      const preflight = await fetchACMMPreflight(level);
+      const unmet = preflight && preflight.ready === false && Array.isArray(preflight.unmet) ? preflight.unmet : [];
+      let failOpen = false;
+      if (unmet.length) {
+        const choice = await acmmPreflightChoice(level, pack, unmet);
+        if (!choice) return;
+        if (typeof choice === 'object' && choice.anchor) { openACMMPreflightAnchor(choice.anchor); return; }
+        failOpen = choice === 'failopen';
+      } else if (!(await hiveConfirm(`Apply ACMM Level ${level} (${pack.name})?\n\n${acmmApplySummary(level, pack)}`))) return;
 
       showACMMLoading('Applying Level ' + level + '…');
       try {
@@ -377,6 +468,7 @@
           render(window._lastStatus);
         }
         showToast(`Level ${level} applied: ${created} created, ${skipped} skipped` + (governorChanges ? ' — governor settings changed' : ''), governorChanges ? 'info' : 'success');
+        if (failOpen) await setACMMClassifierFailOpen();
         if (governorChanges) await hiveAlert(governorChanges, 'Governor settings changed');
         _acmmPacks = null;
       } catch (err) {
@@ -386,6 +478,24 @@
       }
     }
 
+
+    // Apply with classifier fail-open: sets ioscan.classifier.fail_mode only,
+    // which wins over ioscan.fail_mode for the classifier. The hive-wide
+    // ioscan.fail_mode (the rule scan's Critical-finding behavior) is left
+    // untouched (#20526).
+    async function setACMMClassifierFailOpen() {
+      try {
+        const res = await fetch('/api/config/governor/security', {
+          method: 'PUT',
+          headers: _inceptionAuthHeaders(),
+          body: JSON.stringify({ ioscanClassifierFailMode: 'open' }),
+        });
+        if (!res.ok) throw new Error(await saveErrorMessage(res));
+        showToast('Input classifier fail mode set to open', 'success');
+      } catch (err) {
+        showToast('Level applied, but setting the input classifier fail mode to open failed: ' + err.message, 'error');
+      }
+    }
 
     // Packs reconcile scheduling as part of an explicit level apply. Show the
     // exact mutation instead of leaving an operator to discover it after restart.
@@ -536,7 +646,7 @@
       document.querySelector('.config-tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       renderConfigTab(tabId);
       const hashTarget = _configState.type === 'governor' ? 'governor' : _configState.agent;
-      if (hashTarget) history.replaceState(null, '', window.hiveURLWithHash ? window.hiveURLWithHash('#config/' + encodeURIComponent(hashTarget) + '/' + encodeURIComponent(tabId)) : '#config/' + encodeURIComponent(hashTarget) + '/' + encodeURIComponent(tabId));
+      if (hashTarget && (!location.hash || location.hash.startsWith('#config/') || location.hash.startsWith('#settings/'))) history.replaceState(null, '', window.hiveURLWithHash ? window.hiveURLWithHash('#config/' + encodeURIComponent(hashTarget) + '/' + encodeURIComponent(tabId)) : '#config/' + encodeURIComponent(hashTarget) + '/' + encodeURIComponent(tabId));
     }
 
     /* loadConfigData fills _configState.data from the server, or records why

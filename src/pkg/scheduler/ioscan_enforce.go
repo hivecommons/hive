@@ -399,6 +399,7 @@ func (s *Scheduler) warnBlockedKick(agentName string, heldPR bool) {
 		key, outageMsg, injectionMsg = "blocked-held-pr-kick:", blockedHeldPRKickMsg, injectionWithheldHeldPRKickMsg
 	}
 	if e, _ := s.lastClassifierErr.Load().(string); e != "" {
+		s.classifierBlockedKick(agentName)
 		s.warnOnce(key+agentName, outageMsg, "agent", agentName, "classifier_error", e, "fix", classifierFixHint)
 		return
 	}
@@ -585,5 +586,25 @@ func (s *Scheduler) classifierUnavailable(err error) {
 	s.mu.RUnlock()
 	if f != nil {
 		f(err)
+	}
+}
+
+// SetClassifierBlockedKickFunc attaches a callback told the agent each time
+// fail-closed withholds its kick because the classifier is failing (the
+// "ioscan fail-closed blocked kick" case), so the blocked-kick alert can name
+// the agents (#20523). A kick withheld on an injection finding is not
+// reported: that is the defense working, not an outage.
+func (s *Scheduler) SetClassifierBlockedKickFunc(f func(agent string)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.classifierBlockedKickFunc = f
+}
+
+func (s *Scheduler) classifierBlockedKick(agentName string) {
+	s.mu.RLock()
+	f := s.classifierBlockedKickFunc
+	s.mu.RUnlock()
+	if f != nil {
+		f(agentName)
 	}
 }

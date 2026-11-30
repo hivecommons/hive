@@ -28,6 +28,16 @@ See the [backend support tiers and acceptance bar](../src/docs/backend-support-t
 
 </details>
 
+<details>
+<summary>Changing forge behavior? (delete if not applicable)</summary>
+
+Forge adapters, forge relays (`src/cmd/hive/forge_*`), the push broker, or the dashboard / contributor / scheduler paths on a Forgejo hive. The real-Forgejo lanes are the `.github/workflows/forgejo-*.yml` workflows (tests in `src/pkg/forge/forgejo_smoke_test.go`, `src/pkg/forge/forgee2e/` and `src/crux/forgejwt/`); see #20414 for the scenario list.
+
+- [ ] Forgejo e2e scenario that covers this change (for example `kick-tools-live`): 
+- [ ] Or: no scenario covers it, because: 
+
+</details>
+
 ## Contributor checklist
 
 - [ ] **Changelog** (required when `src/` code changes, or CI fails): added `changelog.d/<added|changed|deprecated|fixed|security>-<pr-or-slug>.md` (at the repository root — **not** `src/changelog.d/`, which is never compiled) containing one `- ` bullet — e.g. `echo '- Fix X when Y' > changelog.d/fixed-1234.md` — **or** the change is not user-visible and a maintainer added the `no-changelog` label. Never edit `CHANGELOG.md` directly (#5675).
