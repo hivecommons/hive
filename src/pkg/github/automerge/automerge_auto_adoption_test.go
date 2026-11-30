@@ -727,8 +727,8 @@ func TestAutoAdoptionAuthorReplyForcedAndRequestedStillAdopt(t *testing.T) {
 // lets the automatic adoption go ahead (on the next pass, with the author
 // still offline: the clock is not restarted). A recorded approval answers
 // the review for this head on every pass, whichever lane noted the raw
-// changes_requested verdict (foldAuthorReplyApproval), so a red-CI 072 left
-// after it adopts as before; while the 072 is still the review's own (a
+// changes_requested verdict (foldAuthorReplyApproval), so a 072 left after
+// it for a conflict adopts as before; while the 072 is still the review's own (a
 // lane reason from before the approval) the adoption waits, and nothing is
 // recorded as a hold.
 func TestAutoAdoptionAuthorReplyApprovalHoldsDirectionAdopts(t *testing.T) {
@@ -740,7 +740,7 @@ func TestAutoAdoptionAuthorReplyApprovalHoldsDirectionAdopts(t *testing.T) {
 		after   ContributorLaneVerdict
 		adopted bool
 	}{
-		{"approval, raw verdict, red check", review.HumanChangeRequestKindApprove, red, askedVerdict, true},
+		{"approval, raw verdict, conflicting head", review.HumanChangeRequestKindApprove, "conflicting", askedVerdict, true},
 		{"approval, the review's own 072", review.HumanChangeRequestKindApprove, contributorLaneReasonChangesRequested, askedVerdict, false},
 		{"direction", "", contributorLaneReasonChangesRequested, askedVerdict, true},
 	} {
@@ -749,6 +749,7 @@ func TestAutoAdoptionAuthorReplyApprovalHoldsDirectionAdopts(t *testing.T) {
 			defer done()
 			decisions := review.NewHumanChangeRequests("")
 			h.e.humanChangeRequests = decisions
+			h.e.SetMergerAuthorizer(func(login string) bool { return login == "maint1" })
 			nudged := authorReplyPR(t, h)
 			h.setPRComments(prComment(1, "mallory", "User", nudged.Add(5*time.Minute)))
 			parkAuthorReply(t, h, nudged)
@@ -777,9 +778,10 @@ func TestAutoAdoptionAuthorReplyApprovalHoldsDirectionAdopts(t *testing.T) {
 				return
 			}
 			// The park lifted; the lane's 072 is still the review's own, so
-			// the adoption waits, and no hold is recorded on the record.
-			if rec.Stage != stagelabels.ReturnedToContributor || !rec.AuthorReplied("aaa") || rec.AdoptionBlocked("aaa") != "" {
-				t.Fatalf("after the approval: stage=%v replied=%v blocked_by=%q", rec.Stage, rec.AuthorReplied("aaa"), rec.AdoptionBlocked("aaa"))
+			// the adoption waits (here the trusted merger's approval also
+			// admits the head, which keeps the hive off it too).
+			if rec.Stage != stagelabels.ReturnedToContributor || !rec.AuthorReplied("aaa") {
+				t.Fatalf("after the approval: stage=%v replied=%v", rec.Stage, rec.AuthorReplied("aaa"))
 			}
 		})
 	}
@@ -790,16 +792,32 @@ func TestAutoAdoptionAuthorReplyApprovalHoldsDirectionAdopts(t *testing.T) {
 // only: a decision approve recorded after the hold, or a trusted merger's
 // GitHub approval after it. The head is then read as
 // approved (the noted verdict) and goes on to the merge gates instead of
-// back to the author. Without the park on the head, with the approval from
-// before the hold, over a person's change request that stood at the hold,
-// for a reject, or for an approval by the PR's own author, the general rule
-// stands: changes requested.
+// back to the author, and merged once soaked and green. Without the park on
+// the head, with the approval from before the hold, over a person's change
+// request that stood at the hold (unless that person approves), for a
+// reject, or for an approval by the PR's own author, a write collaborator
+// who is not a trusted merger, a bot, anyone when no mergers are configured,
+// the hive's delegate, or a review-backed record whose review was
+// dismissed, the general rule stands: changes requested, nothing merged.
 func TestContributorLaneAuthorReplyApprovalAnswersChanges(t *testing.T) {
 	held := time.Date(2026, 10, 9, 17, 0, 0, 0, time.UTC)
-	approve := func(at time.Time) func(*contributorLaneFixture, *review.HumanChangeRequests, *stagelabels.Store, string) {
+	approveAs := func(by string, at time.Time, edit func(*review.HumanChangeRequest)) func(*contributorLaneFixture, *review.HumanChangeRequests, *stagelabels.Store, string) {
 		return func(_ *contributorLaneFixture, d *review.HumanChangeRequests, _ *stagelabels.Store, _ string) {
-			_ = d.Record(review.HumanChangeRequest{Repo: "acme/widget", Number: 7, HeadSHA: "sha7", Source: review.HumanChangeRequestSourceDecision, SourceID: 1, Actor: "maint1", Body: "approve", Kind: review.HumanChangeRequestKindApprove, RecordedAt: at})
+			req := review.HumanChangeRequest{Repo: "acme/widget", Number: 7, HeadSHA: "sha7", Source: review.HumanChangeRequestSourceDecision, SourceID: 1, Actor: by, Body: "approve", Kind: review.HumanChangeRequestKindApprove, RecordedAt: at}
+			if edit != nil {
+				edit(&req)
+			}
+			_ = d.Record(req)
 		}
+	}
+	approve := func(at time.Time) func(*contributorLaneFixture, *review.HumanChangeRequests, *stagelabels.Store, string) {
+		return approveAs("maint1", at, nil)
+	}
+	// A GitHub approval the stage pass recorded as a review-backed decision,
+	// whose review maint1 then dismissed.
+	dismissedReviewRecord := func(fx *contributorLaneFixture, d *review.HumanChangeRequests, s *stagelabels.Store, key string) {
+		approveAs("maint1", held.Add(29*time.Minute), func(r *review.HumanChangeRequest) { r.Source, r.SourceID = review.HumanChangeRequestSourceReview, 1 })(fx, d, s, key)
+		fx.reviews = []map[string]any{humanReview(1, "maint1", "DISMISSED", "sha7", "fine as is")}
 	}
 	githubApproval := func(fx *contributorLaneFixture, _ *review.HumanChangeRequests, _ *stagelabels.Store, _ string) {
 		fx.reviews = []map[string]any{humanReview(1, "maint1", "APPROVED", "sha7", "fine as is")} // submitted 17:29
@@ -823,16 +841,24 @@ func TestContributorLaneAuthorReplyApprovalAnswersChanges(t *testing.T) {
 		setup     func(*contributorLaneFixture, *review.HumanChangeRequests, *stagelabels.Store, string)
 		answered  bool
 		verdict   *ContributorLaneVerdict
+		// noMergers: no trusted mergers configured on the hive.
+		noMergers bool
 	}{
-		{"decision approve after the hold", true, held, "", approve(held.Add(10 * time.Minute)), true, nil},
-		{"GitHub approval after the hold", true, held, "", githubApproval, true, nil},
-		{"GitHub approval before the hold", true, held.Add(time.Hour), "", githubApproval, false, nil},
-		{"decision approve before the hold", true, held, "", approve(held.Add(-10 * time.Minute)), false, nil},
-		{"no park on the head", false, held, "", approve(held.Add(10 * time.Minute)), false, nil},
-		{"over a person's change request at the hold", true, held, "maint2", approve(held.Add(10 * time.Minute)), false, nil},
-		{"a reject is not answered by an approval", true, held, "", approve(held.Add(10 * time.Minute)), false, &rejected},
-		{"the PR's author approving it", true, held, "", byAuthor, false, nil},
-		{"recorded GitHub approval since dismissed", true, held, "", dismissed, false, nil},
+		{"decision approve after the hold", true, held, "", approve(held.Add(10 * time.Minute)), true, nil, false},
+		{"GitHub approval after the hold", true, held, "", githubApproval, true, nil, false},
+		{"GitHub approval before the hold", true, held.Add(time.Hour), "", githubApproval, false, nil, false},
+		{"decision approve before the hold", true, held, "", approve(held.Add(-10 * time.Minute)), false, nil, false},
+		{"no park on the head", false, held, "", approve(held.Add(10 * time.Minute)), false, nil, false},
+		{"over a person's change request at the hold", true, held, "maint2", approve(held.Add(10 * time.Minute)), false, nil, false},
+		{"a reject is not answered by an approval", true, held, "", approve(held.Add(10 * time.Minute)), false, &rejected, false},
+		{"the PR's author approving it", true, held, "", byAuthor, false, nil, false},
+		{"recorded GitHub approval since dismissed", true, held, "", dismissed, false, nil, false},
+		{"the person whose change request stood approves", true, held, "maint1", approve(held.Add(10 * time.Minute)), true, nil, false},
+		{"approval by a write collaborator who is not a merger", true, held, "", approveAs("writer1", held.Add(10*time.Minute), nil), false, nil, false},
+		{"approval by a bot the authorizer trusts", true, held, "", approveAs("deploy-bot[bot]", held.Add(10*time.Minute), nil), false, nil, false},
+		{"approval by an untrusted login, no mergers configured", true, held, "", approve(held.Add(10 * time.Minute)), false, nil, true},
+		{"approval the hive's delegate recorded", true, held, "", approveAs("maint1", held.Add(10*time.Minute), func(r *review.HumanChangeRequest) { r.Delegated = true }), false, nil, false},
+		{"review-backed approval record since dismissed", true, held, "", dismissedReviewRecord, false, nil, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fx := validContributorFixture()
@@ -855,8 +881,11 @@ func TestContributorLaneAuthorReplyApprovalAnswersChanges(t *testing.T) {
 			engine := newContributorLaneEngine(api.URL, policy, clock, Options{
 				ContributorLaneVerdict: func(string, int, string) ContributorLaneVerdict { return verdict },
 				StageStore:             store,
+				ContributorSoak:        soakedTracker(clock),
 			})
-			engine.SetMergerAuthorizer(func(login string) bool { return login == "maint1" })
+			if !tc.noMergers {
+				engine.SetMergerAuthorizer(func(login string) bool { return login == "maint1" || login == "deploy-bot[bot]" })
+			}
 			engine.humanChangeRequests = decisions
 			engine.stageTracker = NewStageTracker()
 			engine.stageLabelPolicy = func() StageLabelPolicy { return StageLabelPolicy{Enabled: true} }
@@ -869,10 +898,14 @@ func TestContributorLaneAuthorReplyApprovalAnswersChanges(t *testing.T) {
 				if reason == contributorLaneReasonChangesRequested || !detail.VerdictKnown || !detail.Verdict.Approved || verdictBlocks(detail) {
 					t.Fatalf("approval did not answer the changes request: reason=%s verdict=%+v", reason, detail.Verdict)
 				}
+				// End to end: the soaked, green, approved head is merged.
+				if fx.merges != 1 {
+					t.Fatalf("approved head not merged: reason=%s merges=%d", reason, fx.merges)
+				}
 				return
 			}
-			if reason != contributorLaneReasonChangesRequested || detail.Verdict.Approved {
-				t.Fatalf("general rule broken: reason=%s verdict=%+v", reason, detail.Verdict)
+			if reason != contributorLaneReasonChangesRequested || detail.Verdict.Approved || fx.merges != 0 {
+				t.Fatalf("general rule broken: reason=%s verdict=%+v merges=%d", reason, detail.Verdict, fx.merges)
 			}
 			if rec, _ := store.Get(key); rec.AuthorRepliedApprovedBy != "" {
 				t.Fatalf("a GitHub approval that does not stand is still recorded: %+v", rec)
@@ -942,10 +975,15 @@ func TestAuthorReplyAfterSkipsTheAppLogin(t *testing.T) {
 // A person's answer on the held head (authorReplyAnswerFor): whether there
 // is one since the hold, whether it is a direction, and who approved it. A
 // decision recorded after the hold answers (the newest of it and a GitHub
-// approval recorded on the hold wins); a decision from before the hold, on
-// another head, or by the PR's own author does not, and neither does an
-// admission alone. A trusted person's change request on the head is a
-// direction unless it already stood when the hive held the head.
+// approval recorded on the hold wins); a decision from before the hold
+// (typed before it, whenever the sweep recorded it), on another head, or by
+// the PR's own author does not, and neither does an admission alone. An
+// approval answers only from a trusted merger: not a write collaborator who
+// is not one, not a bot, not the hive's delegate, not with no mergers
+// configured, and over a standing change request only from that request's
+// author. A review-backed record is marked for confirmation. A trusted
+// person's change request on the head is a direction unless it already
+// stood when the hive held the head.
 func TestAuthorReplyAnswer(t *testing.T) {
 	held := time.Date(2026, 11, 29, 22, 30, 0, 0, time.UTC)
 	decisions := review.NewHumanChangeRequests("")
@@ -957,6 +995,13 @@ func TestAuthorReplyAnswer(t *testing.T) {
 		r.Actor, r.Kind = by, review.HumanChangeRequestKindApprove
 		return r
 	}
+	delegated := approval(21, "ooo", "maint1", held.Add(time.Hour))
+	delegated.Delegated = true
+	reviewBacked := approval(22, "sss", "maint1", held.Add(time.Hour))
+	reviewBacked.Source = review.HumanChangeRequestSourceReview
+	// Typed a minute before the hold, recorded by the sweep an hour after.
+	typedEarlier := approval(23, "ppp", "maint1", held.Add(time.Hour))
+	typedEarlier.CommentedAt = held.Add(-time.Minute)
 	for _, req := range []review.HumanChangeRequest{
 		direction(7, "aaa", held.Add(time.Hour)),
 		approval(8, "bbb", "maint1", held.Add(time.Hour)),
@@ -964,12 +1009,22 @@ func TestAuthorReplyAnswer(t *testing.T) {
 		approval(10, "ddd", "contrib1", held.Add(time.Hour)),
 		direction(11, "eee", held.Add(10*time.Minute)),
 		direction(12, "fff", held.Add(30*time.Minute)),
+		approval(19, "mmm", "writer1", held.Add(time.Hour)),
+		approval(20, "nnn", "deploy-bot[bot]", held.Add(time.Hour)),
+		delegated,
+		reviewBacked,
+		typedEarlier,
+		approval(24, "qqq", "maint1", held.Add(time.Hour)),
+		approval(25, "rrr", "maint2", held.Add(time.Hour)),
 	} {
 		if err := decisions.Record(req); err != nil {
 			t.Fatal(err)
 		}
 	}
 	c := &Engine{humanChangeRequests: decisions}
+	// Trusted mergers: maint1, maint2, and a bot login (which still never
+	// approves). writer1 has write access but is not a merger.
+	c.SetMergerAuthorizer(func(login string) bool { return login == "maint1" || login == "maint2" || login == "deploy-bot[bot]" })
 	obs := func(number int, head string) stageObservation {
 		return stageObservation{Owner: "acme", Repo: "widget", Number: number, HeadSHA: head, Author: "contrib1"}
 	}
@@ -1013,6 +1068,14 @@ func TestAuthorReplyAnswer(t *testing.T) {
 		{"new change request, none at the hold", changesBy(16, "jjj", "maint1"), rec("jjj"), authorReplyAnswer{answered: true, direction: true}},
 		{"change request that stood at the hold", changesBy(17, "kkk", "maint1"), standing("kkk", "maint1"), authorReplyAnswer{}},
 		{"another person's new change request", changesBy(18, "lll", "maint2"), standing("lll", "maint1"), authorReplyAnswer{answered: true, direction: true}},
+		{"approval by a write collaborator who is not a merger", obs(19, "mmm"), rec("mmm"), authorReplyAnswer{}},
+		{"approval by a bot, even one the authorizer trusts", obs(20, "nnn"), rec("nnn"), authorReplyAnswer{}},
+		{"approval the hive's delegate recorded", obs(21, "ooo"), rec("ooo"), authorReplyAnswer{}},
+		{"review-backed approval record", obs(22, "sss"), rec("sss"), authorReplyAnswer{answered: true, approver: "maint1", fromReview: true}},
+		{"approval typed before the hold, recorded after", obs(23, "ppp"), rec("ppp"), authorReplyAnswer{}},
+		{"the person whose change request stood approves", obs(24, "qqq"), standing("qqq", "maint1"), authorReplyAnswer{answered: true, approver: "maint1"}},
+		{"another merger approves over a standing change request", obs(25, "rrr"), standing("rrr", "maint1"), authorReplyAnswer{}},
+		{"GitHub approval by a non-merger on the hold", obs(13, "hhh"), githubApproved("hhh", "writer1", held.Add(time.Minute)), authorReplyAnswer{}},
 	} {
 		got := c.authorReplyAnswerFor(context.Background(), tc.obs.Owner, tc.obs.Repo, tc.obs.Number, "", tc.obs.HeadSHA, tc.obs.Author, tc.obs.Detail, tc.rec)
 		if got != tc.want {
@@ -1024,6 +1087,11 @@ func TestAuthorReplyAnswer(t *testing.T) {
 	}
 	if got := (&Engine{}).authorReplyAnswerFor(context.Background(), "acme", "widget", 7, "", "aaa", "contrib1", stageDetail{}, rec("aaa")); got.answered {
 		t.Fatal("no decision store and nothing recorded on the hold must read as unanswered")
+	}
+	// No trusted mergers configured: nobody's approval answers.
+	unconfigured := &Engine{humanChangeRequests: decisions}
+	if got := unconfigured.authorReplyAnswerFor(context.Background(), "acme", "widget", 8, "", "bbb", "contrib1", stageDetail{}, rec("bbb")); got.answered {
+		t.Fatalf("approval answered with no trusted mergers configured: %+v", got)
 	}
 }
 
@@ -1073,6 +1141,7 @@ func TestAutoAdoptionAuthorReplyRecordedApprovalIndependentOfLane(t *testing.T) 
 	defer done()
 	decisions := review.NewHumanChangeRequests("")
 	h.e.humanChangeRequests = decisions
+	h.e.SetMergerAuthorizer(func(login string) bool { return login == "maint1" })
 	nudged := authorReplyPR(t, h)
 	h.setPRComments(prComment(1, "mallory", "User", nudged.Add(5*time.Minute)))
 	parkAuthorReply(t, h, nudged)
@@ -1197,6 +1266,7 @@ func TestAuthorReplyApprovalSkipsAnAdoptedHead(t *testing.T) {
 			t.Fatal(err)
 		}
 		c := &Engine{stageStore: store, humanChangeRequests: decisions}
+		c.SetMergerAuthorizer(func(login string) bool { return login == "maint1" })
 		_, ok := c.authorReplyApproval(context.Background(), "acme", "widget", 7, "", "aaa", "contrib1", stageDetail{VerdictKnown: true, Verdict: askedVerdict}, nil, false)
 		if ok == adopted {
 			t.Fatalf("adopted=%v: approval answered=%v", adopted, ok)
@@ -1303,7 +1373,10 @@ func TestAutoAdoptionAuthorReplyDismissedApprovalReturnsThePark(t *testing.T) {
 	dismissed := replyApprovalReview("maint1", "aaa", nudged.Add(17*time.Minute+30*time.Second))
 	dismissed["state"] = "DISMISSED"
 	h.setPRReviews(dismissed)
-	h.passAt(nudged, 31*time.Minute, "aaa", authorReplyAt072, contributorLaneReasonSoaking, askedVerdict)
+	// Still inside the read window the approval was found in (+20m..+30m):
+	// the stage pass confirms a GitHub approval on every pass before it
+	// reads the head as approved.
+	h.passAt(nudged, 22*time.Minute, "aaa", authorReplyAt072, contributorLaneReasonSoaking, askedVerdict)
 	rec, _ := h.e.stageStoreOrShared().Get(key)
 	if rec.AuthorRepliedApprovedBy != "" || rec.Stage != stagelabels.NeedsDecision || rec.Reason != stagelabels.LaneReasonAuthorRepliedAfterNudge {
 		t.Fatalf("dismissed approval kept: stage=%v reason=%q approved_by=%q", rec.Stage, rec.Reason, rec.AuthorRepliedApprovedBy)

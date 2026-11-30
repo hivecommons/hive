@@ -10,6 +10,7 @@ import (
 	gh "github.com/google/go-github/v72/github"
 
 	hgithub "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stageengine"
 	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
@@ -373,7 +374,16 @@ func (c *Engine) authorReplyAnswered(ctx context.Context, obs stageObservation, 
 //     the GitHub approval recorded on the hold (Record.AuthorRepliedApprovedBy)
 //     answers: an approval, or else a direction.
 //
-// An answer by the PR's author never counts.
+// An approval answers only from a trusted merger (authorReplyTrustedApprover:
+// a person, configured and trusted, not the PR's author) and never from the
+// hive's delegate ("Let hive decide", review.HumanChangeRequest.Delegated):
+// it is what lets the head merge over the review's changes request. While a
+// person's change request stood when the hive held the head, only that
+// person's own approval answers (it replaces their request). A decision
+// typed as a comment counts from when it was posted (CommentedAt), not when
+// the sweep recorded it. A GitHub review, recorded on the hold or as a
+// review-backed decision, is marked fromReview: it can be dismissed, so it
+// is confirmed against the PR's reviews before it is acted on.
 func (c *Engine) authorReplyAnswerFor(ctx context.Context, owner, repo string, number int, baseRef, head, author string, d stageDetail, rec stagelabels.Record) authorReplyAnswer {
 	if strings.TrimSpace(head) == "" {
 		return authorReplyAnswer{}
@@ -381,6 +391,12 @@ func (c *Engine) authorReplyAnswerFor(ctx context.Context, owner, repo string, n
 	notAuthor := func(login string) bool {
 		login = strings.TrimSpace(login)
 		return login != "" && !strings.EqualFold(login, strings.TrimSpace(author))
+	}
+	approves := func(login string) bool {
+		if !c.authorReplyTrustedApprover(login, author) {
+			return false
+		}
+		return rec.AuthorRepliedChangesBy == "" || strings.EqualFold(strings.TrimSpace(login), rec.AuthorRepliedChangesBy)
 	}
 	if stageengine.TrustedHumanChangeRequested(d, head) {
 		by := strings.TrimSpace(stageengine.NormalizeStageDetail(d).HumanChangeRequester)
@@ -390,20 +406,46 @@ func (c *Engine) authorReplyAnswerFor(ctx context.Context, owner, repo string, n
 	}
 	var out authorReplyAnswer
 	var at time.Time
-	if by := rec.AuthorRepliedApprovedBy; notAuthor(by) && rec.AuthorRepliedApprovedAt.After(rec.AuthorRepliedAt) {
+	if by := rec.AuthorRepliedApprovedBy; approves(by) && rec.AuthorRepliedApprovedAt.After(rec.AuthorRepliedAt) {
 		out, at = authorReplyAnswer{answered: true, approver: by, fromReview: true}, rec.AuthorRepliedApprovedAt
 	}
 	if c == nil || c.humanChangeRequests == nil {
 		return out
 	}
 	req, ok := c.recordedDecisionFor(ctx, owner, repo, number, baseRef, head)
-	if !ok || !notAuthor(req.Actor) || !req.RecordedAt.After(rec.AuthorRepliedAt) || req.RecordedAt.Before(at) {
+	if !ok || req.Delegated || !notAuthor(req.Actor) {
 		return out
 	}
-	if req.IsApproval() {
-		return authorReplyAnswer{answered: true, approver: strings.ToLower(strings.TrimSpace(req.Actor))}
+	given := req.RecordedAt
+	if !req.CommentedAt.IsZero() {
+		given = req.CommentedAt
 	}
-	return authorReplyAnswer{answered: true, direction: true}
+	if !given.After(rec.AuthorRepliedAt) || given.Before(at) {
+		return out
+	}
+	if !req.IsApproval() {
+		return authorReplyAnswer{answered: true, direction: true}
+	}
+	if !approves(req.Actor) {
+		return out
+	}
+	return authorReplyAnswer{answered: true, approver: strings.ToLower(strings.TrimSpace(req.Actor)), fromReview: req.Source == review.HumanChangeRequestSourceReview}
+}
+
+// authorReplyTrustedApprover reports whether login may answer a held head
+// with an approval: a person (not a bot, not the hive's App), not the PR's
+// author, and a trusted merger on a hive that configures them. A write
+// collaborator who is not a trusted merger cannot merge over the review.
+func (c *Engine) authorReplyTrustedApprover(login, author string) bool {
+	login = strings.TrimSpace(login)
+	if c == nil || login == "" || strings.EqualFold(login, strings.TrimSpace(author)) || strings.HasSuffix(strings.ToLower(login), "[bot]") {
+		return false
+	}
+	if c.transport != nil && normalizeBotLogin(login) == normalizeBotLogin(c.transport.AppBotLogin()) {
+		return false
+	}
+	trusted, configured := c.isTrustedMerger(login)
+	return trusted && configured
 }
 
 // authorReplyApproval reports the trusted merger whose approval answers the
@@ -416,8 +458,9 @@ func (c *Engine) authorReplyAnswerFor(ctx context.Context, owner, repo string, n
 // read). The PR's author never approves it. The
 // general rule (an approval does not override changes_requested) stays for
 // every other PR and head, for a verdict other than changes_requested (a
-// reject), for a head a person's change request stood on when it was held
-// (the approval does not clear that review), and for a head the hive has
+// reject), for an approver who is not a trusted merger or is the hive's
+// delegate, for a head a person's change request stood on when it was held
+// unless that person approves it themselves, and for a head the hive has
 // adopted. The lane and the stage pass then read the verdict as approved
 // for this head (authorReplyApproved). A recorded GitHub approval is
 // confirmed against the PR's reviews whenever they are read here, and
@@ -431,7 +474,7 @@ func (c *Engine) authorReplyApproval(ctx context.Context, owner, repo string, nu
 	store := c.stageStoreOrShared()
 	key := stageKey(owner, repo, number)
 	rec, held := c.authorReplyHeld(ctx, store, key, owner, repo, number, baseRef, head)
-	if !held || rec.AuthorRepliedChangesBy != "" || rec.AdoptionLive(head) {
+	if !held || rec.AdoptionLive(head) {
 		return "", false
 	}
 	ans := c.authorReplyAnswerFor(ctx, owner, repo, number, baseRef, head, author, d, rec)
@@ -459,7 +502,7 @@ func (c *Engine) authorReplyApproval(ctx context.Context, owner, repo string, nu
 		return "", false
 	}
 	login := strings.TrimSpace(hgithub.SafeGetLogin(rv.GetUser()))
-	if login == "" || strings.EqualFold(login, strings.TrimSpace(author)) {
+	if !c.authorReplyTrustedApprover(login, author) || (rec.AuthorRepliedChangesBy != "" && !strings.EqualFold(login, rec.AuthorRepliedChangesBy)) {
 		return "", false
 	}
 	store.MarkAuthorRepliedApproved(key, head, login, rv.GetSubmittedAt().Time)
@@ -496,7 +539,9 @@ func (c *Engine) foldAuthorReplyApproval(ctx context.Context, store *stagelabels
 		}
 		readKey := key + "@" + strings.ToLower(o.HeadSHA) + "#author-reply-approval@" + strconv.FormatInt(now.Truncate(authorReplyReviewsReread).Unix(), 10)
 		readReviews := func() bool { return c.memory().markOnce(readKey, now) }
-		login, ok := c.authorReplyApproval(ctx, o.Owner, o.Repo, o.Number, o.BaseRef, o.HeadSHA, o.Author, o.Detail, readReviews, false)
+		// strict: a GitHub-review approval is confirmed on this pass before
+		// the verdict is rewritten, so a dismissal is never read as approved.
+		login, ok := c.authorReplyApproval(ctx, o.Owner, o.Repo, o.Number, o.BaseRef, o.HeadSHA, o.Author, o.Detail, readReviews, true)
 		if !ok {
 			continue
 		}

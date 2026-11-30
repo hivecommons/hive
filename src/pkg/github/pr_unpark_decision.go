@@ -136,6 +136,9 @@ func (c *Client) tryUnparkPullRequest(ctx context.Context, displayRepo, owner, r
 			Body:     command.DecisionText(),
 			URL:      candidate.GetHTMLURL(),
 			Kind:     mode.kind(),
+			// When the person typed it, which a hold that started in
+			// between compares against (RecordedAt is the sweep's time).
+			CommentedAt: candidate.GetCreatedAt().Time,
 		}
 		if opts.HumanChangeRequests == nil {
 			return false, fmt.Errorf("no human change request store; `/hive decision` on %s/%s#%d by @%s cannot be routed", owner, repo, number, actor)

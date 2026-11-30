@@ -1162,11 +1162,14 @@ When a contributor-agent PR goes red the hive does not just relabel it (a human-
    `/hive decision <text>` point there), or any other decision recorded on
    the head after the hold that is not an approval. The adoption clock is
    not restarted, so if the author's hive is still offline the hive adopts
-   the PR on its next pass. An approval made after the hold by someone
-   other than the PR's author (Approve on the dashboard, `/hive decision
-   approve`, or a trusted merger's GitHub **Approve** review of the head,
-   which the hive records on the hold when it reads it) answers the swarm's
-   requested changes for that head only. A recorded GitHub approval is
+   the PR on its next pass. An approval made after the hold by a trusted
+   merger other than the PR's author (Approve on the dashboard, `/hive
+   decision approve` counted from when it was typed, or a GitHub **Approve**
+   review of the head, which the hive records on the hold when it reads it)
+   answers the swarm's requested changes for that head only. A write
+   collaborator who is not a trusted merger, a bot, and "Let hive decide"
+   never answer it; while a person's change request stood when the head was
+   held, only that person's own approval does. A recorded GitHub approval is
    checked against the PR's reviews each time they are read, and always by
    the contributor lane before it merges: once its author dismisses it (or
    their latest review is no longer an approval) it is dropped and the park

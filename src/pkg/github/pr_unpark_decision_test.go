@@ -105,6 +105,11 @@ func TestSweepIssueUnparkCommandsDecisionOnHivePRRoutesFixKick(t *testing.T) {
 	if !ok || req.Body != liveDecisionText || req.Source != review.HumanChangeRequestSourceDecision || req.SourceID != 4242 || req.Actor != "clubanderson" || req.URL != "https://example.test/c/4242" {
 		t.Fatalf("recorded request = %+v, %v", req, ok)
 	}
+	// The record keeps when the comment was posted, which an author-reply
+	// hold that started in between compares against.
+	if req.CommentedAt.IsZero() || req.CommentedAt.After(req.RecordedAt) {
+		t.Fatalf("recorded request lost the comment's time: commented_at=%v recorded_at=%v", req.CommentedAt, req.RecordedAt)
+	}
 	if len(rec.posted[liveDecisionPR]) != 1 {
 		t.Fatalf("posted = %v, want one reply", rec.posted[liveDecisionPR])
 	}
