@@ -60,7 +60,13 @@ source of truth.
 `gh issue view` with the field above. On a Forgejo repo of a forge-only hive
 the hive's read relay answers them, and `run view <id> --log` /
 `--log-failed` / `run view --job <id> --log`, with the same keys; see
-[Forgejo](integrations/forgejo.md).
+[Forgejo](integrations/forgejo.md). A caller's own `--json`, `--jq` or
+`--comments` on such a repo (#20222) is answered by the same relay instead of
+`gh`, which cannot reach the repo: `pr view --json reviews` or
+`latestReviews` reads the reviews, `--comments` or `--json comments` the
+comments, anything else the compact view. The relay's JSON comes back as is,
+without the caller's field selection, `--jq` or `--template`, and `hive-gh`
+says so on stderr. `--web` and `--watch` still go to `gh`.
 
 Bold marks the gate fields. `body` is kept on the `view` verbs because it is
 the work content; it is dropped from the `list` verbs.
