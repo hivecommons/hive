@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-30 (v5.391.4)
+
+### Fixed
+
+- The ioscan semantic classifier now uses a model gateway from Settings → Model Gateways when governor.trajectory and governor.litellm have no endpoint, instead of falling back to an agent CLI that may not be signed in; a failing classifier CLI now reports its last stderr line, and the blocked-kick alert says which option was tried and names Settings → Model Gateways and Settings → Security → Input Defense (#20518).
+
 ## 2026-11-30 (v5.391.3)
 
 ### Changed
