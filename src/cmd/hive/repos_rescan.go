@@ -81,7 +81,9 @@ func rescanRepos(
 	// rescan produces the same red-held-PR view (hivecommons/hive#7438).
 	enrichGitHubPRs(cfg, actionable.PRs.Held, func(prs []github.PullRequest) { ghClient.EnrichCIStatus(ctx, prs) })
 	ghClient.EnrichReviewSignalsAndWorkPRs(ctx, actionable.PRs.StaleDrafts, actionable.WorkDetailsByRepo)
-	ghClient.EnrichLinkedIssueTitles(ctx, actionable.WorkDetailsByRepo, actionable.PRs.Items, actionable.PRs.Held, actionable.PRs.StaleDrafts)
+	// Only GitHub PRs, as in the eval cycle (hivecommons/hive#19709).
+	ghPRs := githubPRView(cfg, actionable)
+	ghClient.EnrichLinkedIssueTitles(ctx, actionable.WorkDetailsByRepo, ghPRs.PRs.Items, ghPRs.PRs.Held, ghPRs.PRs.StaleDrafts)
 	applyDuplicatePRGuard(ctx, cfg, ghClient, actionable, logger)
 
 	publishEnumeratedSnapshot(lastActionable, actionable, logger)

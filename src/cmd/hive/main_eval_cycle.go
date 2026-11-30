@@ -658,7 +658,10 @@ func runEvalCycle(
 				ghClient.PostReviewConversationBlockers(ctx, prs)
 			})
 		}
-		postRecommendationsForCycle(ctx, cfg, ghClient, actionable, logger)
+		// The digest is posted as a GitHub issue per repo: a mixed hive must
+		// not open one on a same-named GitHub repo for a forge repo's PRs
+		// (hivecommons/hive#19709).
+		postRecommendationsForCycle(ctx, cfg, ghClient, githubPRView(cfg, actionable), logger)
 	}
 
 	// Fold this pass's CI state into the fix-loop staleness clock BEFORE any
