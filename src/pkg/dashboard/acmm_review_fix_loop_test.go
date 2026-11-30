@@ -59,9 +59,20 @@ func acmmReviewApplyMux(t *testing.T, workflows ...string) *httptest.Server {
 				entries = append(entries, map[string]interface{}{"name": name, "type": "file"})
 			}
 			_ = json.NewEncoder(w).Encode(entries)
-		case ".github", ".github/ISSUE_TEMPLATE", ".github/prompts", ".github/agents", ".claude", "docs", "docs/security":
+		case ".github":
+			// Not empty: v6 reads an empty listing as "nothing below exists"
+			// (acmmKnownMissing), which would hide .github/workflows.
+			_ = json.NewEncoder(w).Encode([]map[string]interface{}{{"name": "workflows", "type": "dir"}})
+		case ".github/ISSUE_TEMPLATE", ".github/prompts", ".github/agents", ".claude", "docs", "docs/security":
 			_ = json.NewEncoder(w).Encode([]map[string]interface{}{})
 		default:
+			// A direct read of a workflow file the listing names.
+			for _, name := range workflows {
+				if path == ".github/workflows/"+name {
+					_ = json.NewEncoder(w).Encode(map[string]interface{}{"name": name, "path": path, "type": "file"})
+					return
+				}
+			}
 			http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
 		}
 	})
