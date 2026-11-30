@@ -86,6 +86,10 @@ func (o *reviewThreadOwners) owner(repo string, number int) (string, bool) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	now := o.now()
+	if o.owners == nil && o.record != nil {
+		org := o.org()
+		o.record.backfill(func(since time.Time) map[string]string { return o.load(org, since) })
+	}
 	if o.owners == nil || now.Sub(o.at) >= reviewThreadOwnersTTL {
 		o.owners = o.load(o.org(), now.Add(-auditPRAttributionWindow))
 		o.at = now

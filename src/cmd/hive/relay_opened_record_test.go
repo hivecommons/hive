@@ -105,3 +105,43 @@ func TestRelayOpenedRecord_NilIsEmpty(t *testing.T) {
 		t.Fatal("nil record answered")
 	}
 }
+
+// PRs already past the audit window when the record is first created are
+// seeded from the whole audit trail, once; an existing record is not
+// re-seeded (#20638 review).
+func TestReviewThreadOwners_BackfillsOldPRsWhenRecordIsNew(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay-opened-prs.jsonl")
+	var fullScans int
+	load := func(_ string, since time.Time) map[string]string {
+		if since.IsZero() {
+			fullScans++
+			return map[string]string{"o/r#3": "scanner"}
+		}
+		return map[string]string{}
+	}
+	owners := &reviewThreadOwners{
+		org:    func() string { return "o" },
+		load:   load,
+		now:    time.Now,
+		record: newRelayOpenedRecord(path),
+	}
+	if agent, ok := owners.owner("o/r", 3); !ok || agent != "scanner" {
+		t.Fatalf("pre-rollout PR not backfilled: owner=%q ok=%v", agent, ok)
+	}
+	owners.owner("o/r", 4)
+	if fullScans != 1 {
+		t.Fatalf("full audit scans = %d, want 1", fullScans)
+	}
+	restarted := &reviewThreadOwners{
+		org:    func() string { return "o" },
+		load:   load,
+		now:    time.Now,
+		record: newRelayOpenedRecord(path),
+	}
+	if _, ok := restarted.owner("o/r", 3); !ok {
+		t.Fatal("backfilled PR lost across a restart")
+	}
+	if fullScans != 1 {
+		t.Fatalf("existing record re-seeded: full audit scans = %d, want 1", fullScans)
+	}
+}

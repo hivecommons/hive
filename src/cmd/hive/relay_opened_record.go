@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Durable record of the PRs the relay opened for a lane (#20638). PR
@@ -40,7 +41,12 @@ type relayOpenedRecord struct {
 	mu     sync.Mutex
 	path   string
 	loaded bool
-	owners map[string]string // lower-cased "owner/repo#number" -> agent, on file
+	// fileMissing is set when the first load found no record on disk: the
+	// rollout (or a lost volume). backfillDone guards the one full scan of
+	// the audit trail that seeds the record in that case.
+	fileMissing  bool
+	backfillDone bool
+	owners       map[string]string // lower-cased "owner/repo#number" -> agent, on file
 	// unsaved holds PRs whose append failed: answered in memory, written
 	// again on the next remember.
 	unsaved map[string]string
@@ -77,6 +83,7 @@ func (r *relayOpenedRecord) loadLocked() {
 	r.loaded = true
 	f, err := os.Open(filepath.Clean(r.path))
 	if err != nil {
+		r.fileMissing = os.IsNotExist(err)
 		return
 	}
 	defer f.Close()
@@ -93,6 +100,26 @@ func (r *relayOpenedRecord) loadLocked() {
 		}
 		r.owners[key] = agent
 	}
+}
+
+// backfill seeds the record once per process, and only when no record file
+// existed at load, from load(time.Time{}): the whole audit trail rather than
+// the window, so relay-opened PRs already past the audit window when the
+// record is first rolled out are kept too. load must return only
+// auditPRAgentsOpened rows (reused and duplicate PRs excluded).
+func (r *relayOpenedRecord) backfill(load func(since time.Time) map[string]string) {
+	if r == nil || load == nil {
+		return
+	}
+	r.mu.Lock()
+	r.loadLocked()
+	run := r.fileMissing && !r.backfillDone
+	r.backfillDone = true
+	r.mu.Unlock()
+	if !run {
+		return
+	}
+	r.remember(load(time.Time{}))
 }
 
 // remember appends every PR in owners the record does not hold yet. A write
