@@ -1,0 +1,1 @@
+- Colony: remove the json and shadow store modes (#20607)
