@@ -89,8 +89,9 @@ element inferred. See [Workflow models](../design/workflow-models.md) for that p
 ## DAG task workflows (coming soon)
 
 Executable DAG task workflows, where hive itself schedules and runs a graph of steps, are being
-built and are not available in a released hive yet. This page will link to their guide once the
-feature lands.
+built and are not available end-to-end in a released hive yet. The
+[task workflows guide](../task-workflows.md) shows the planned regression pipeline and identifies
+which trigger and dashboard interfaces are still pending.
 
 Until then, hive starts agent work in two ways that exist today: a lifecycle model's agent
 dispatch (above), and [CEL triggers](../cel-triggers.md), which kick an agent when an event
