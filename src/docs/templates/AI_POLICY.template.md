@@ -18,8 +18,8 @@ Last reviewed: {{YYYY-MM-DD}}
 
 {{PROJECT_NAME}} welcomes contributions made with help from AI tools. This
 policy says how to use them so maintainers can trust what they review. It
-applies alongside [CONTRIBUTING.md]({{CONTRIBUTING_URL}}) and
-[SECURITY.md]({{SECURITY_URL}}).
+applies alongside CONTRIBUTING.md ({{CONTRIBUTING_URL}}) and
+SECURITY.md ({{SECURITY_URL}}).
 
 This policy is not legal advice. For background, read the Linux Foundation's
 [Guidance Regarding Use of Generative AI Tools for Open Source Software Development](https://www.linuxfoundation.org/legal/generative-ai).
@@ -100,7 +100,7 @@ sign-off (`git commit -s`).
 AI-assisted vulnerability reports are welcome. Before you file one, reproduce
 the issue on a supported version, check that every file and function it
 names exists, remove speculation, and disclose AI use. Report privately as
-described in [SECURITY.md]({{SECURITY_URL}}). Unverified or invented reports
+described in SECURITY.md ({{SECURITY_URL}}). Unverified or invented reports
 are closed.
 
 ## 8. Quality expectations
@@ -116,7 +116,7 @@ are closed.
 - Low effort or cannot be explained: we may close it with a link to this
   policy.
 - Fabricated content: we close it, and repeated cases go through the
-  [Code of Conduct]({{CODE_OF_CONDUCT_URL}}) process.
+  Code of Conduct ({{CODE_OF_CONDUCT_URL}}) process.
 - Agent PRs: a maintainer may close the PR, hold it, pause the agent, or
   lower the agent's autonomy level.
 
