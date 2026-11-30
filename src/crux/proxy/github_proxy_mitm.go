@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -439,6 +440,15 @@ func (p *GitHubProxy) proxyHTTPHost(client net.Conn, upstream net.Conn, host str
 		// as the agent sent it. Git smart-HTTP traffic is never touched.
 		if err := p.sanitizeAgentWriteProse(req, agentName, isLinear); err != nil {
 			_ = client.SetReadDeadline(time.Time{})
+			if errors.Is(err, errSlashCommandUncheckable) {
+				// #20584: fail closed. A content-encoded or oversized issue,
+				// PR or GraphQL write cannot be checked for bot commands.
+				if p.logger != nil {
+					p.logger.Warn("proxy: dropped agent write whose body cannot be checked for bot slash commands",
+						"agent", agentName, "method", req.Method, "path", req.URL.Path)
+				}
+				return
+			}
 			p.logTimeout("proxy prose-filter body read timed out", err, "agent", agentName, "path", req.URL.Path)
 			return
 		}

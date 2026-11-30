@@ -161,11 +161,13 @@ func TestSanitizeAgentWriteProse(t *testing.T) {
 	}
 }
 
-// A body bigger than the buffer bound is forwarded whole and unchanged.
+// A body bigger than the buffer bound is forwarded whole and unchanged, on a
+// path where bot commands are not read (an issue or PR path is refused
+// instead: TestAgentWriteSlashCommandUncheckableBodyRefused).
 func TestSanitizeAgentWriteProseOversizedBodyForwardedIntact(t *testing.T) {
 	p := newTestProxy()
-	big := mustJSON(t, map[string]any{"body": em + strings.Repeat("x", outboundProseBodyLimit)})
-	req, _ := http.NewRequest(http.MethodPost, "https://api.github.com/repos/o/r/issues/1/comments", strings.NewReader(big))
+	big := mustJSON(t, map[string]any{"message": em + strings.Repeat("x", outboundProseBodyLimit), "content": "YQ=="})
+	req, _ := http.NewRequest(http.MethodPut, "https://api.github.com/repos/o/r/contents/a.md", strings.NewReader(big))
 	if err := p.sanitizeAgentWriteProse(req, "quality", false); err != nil {
 		t.Fatal(err)
 	}

@@ -49,6 +49,10 @@ import (
 // prosefilter.AIAttributionEnv (default on). Rewriting is the right posture
 // here, as for dashes: the text is the agent's own and the write is
 // otherwise allowed, so refusing it would only cost a retry.
+//
+// Lines shaped like a bot slash command are escaped in the same writes, with
+// no switch and a stricter scope (outbound_slash_commands.go,
+// hivecommons/hive#20584).
 
 // outboundProseBodyLimit bounds the body the filter buffers. A larger body is
 // forwarded unchanged rather than truncated: GitHub caps a comment body at
@@ -79,24 +83,39 @@ var graphQLProseMutations = map[string]bool{
 	"addPullRequestReviewThreadReply": true,
 	"submitPullRequestReview":         true,
 	"updateIssueComment":              true,
+	"updatePullRequestReview":         true,
 	"updatePullRequestReviewComment":  true,
+	"createDiscussion":                true,
+	"updateDiscussion":                true,
+	"updateDiscussionComment":         true,
 	"createPullRequest":               true,
 	"updatePullRequest":               true,
 	"createIssue":                     true,
 	"updateIssue":                     true,
 }
 
-// sanitizeAgentWriteProse applies the shared prose filter to an allowed agent
-// write just before it is forwarded. It replaces req.Body (and the length)
-// only when a text field changed. A non-nil error means the body could not be
-// read; the caller drops the exchange, as the other body gates do.
+// sanitizeAgentWriteProse applies the shared prose filter, and the bot slash
+// command escape, to an allowed agent write just before it is forwarded. It
+// replaces req.Body (and the length) only when a text field changed. A
+// non-nil error means the body could not be read, or is one the command
+// escape must read and cannot (errSlashCommandUncheckable); the caller drops
+// the exchange, as the other body gates do.
 func (p *GitHubProxy) sanitizeAgentWriteProse(req *http.Request, agentName string, isLinear bool) error {
-	dashes, attribution := !p.proseFilterOff, !p.aiAttributionFilterOff
-	if (!dashes && !attribution) || agentName == internalCallerName || req.Body == nil || req.Body == http.NoBody {
+	if agentName == internalCallerName || req.Body == nil || req.Body == http.NoBody || !proseWriteRequest(req) {
 		return nil
 	}
-	if !proseFilterApplies(req) {
+	jsonBody := proseContentTypeJSON(req)
+	dashes := !p.proseFilterOff && jsonBody
+	attribution := !p.aiAttributionFilterOff && jsonBody
+	var commands, strict bool
+	if !isLinear {
+		commands, strict = slashCommandEscapeApplies(req, jsonBody)
+	}
+	if !dashes && !attribution && !commands {
 		return nil
+	}
+	if strict && contentEncoded(req) {
+		return errSlashCommandUncheckable
 	}
 	body, err := io.ReadAll(io.LimitReader(req.Body, outboundProseBodyLimit+1))
 	if err != nil {
@@ -105,19 +124,26 @@ func (p *GitHubProxy) sanitizeAgentWriteProse(req *http.Request, agentName strin
 	}
 	if int64(len(body)) > outboundProseBodyLimit {
 		req.Body = bodyReadCloser{Reader: io.MultiReader(bytes.NewReader(body), req.Body), Closer: req.Body}
+		if strict {
+			return errSlashCommandUncheckable
+		}
 		return nil
 	}
 	_ = req.Body.Close()
 	out := body
-	var st, attr prosefilter.Stats
+	var st, attr, cmd prosefilter.Stats
 	if dashes {
 		out, st = sanitizeProseBody(req.URL.Path, out, isLinear)
 	}
 	if attribution {
 		out, attr = stripAttributionProseBody(req.URL.Path, out, isLinear)
 	}
+	// Last, so no other rewrite can reintroduce a command-shaped line.
+	if commands {
+		out, cmd = neutralizeSlashCommandBody(req.URL.Path, out)
+	}
 	req.Body = io.NopCloser(bytes.NewReader(out))
-	if st.Fields == 0 && attr.Fields == 0 {
+	if st.Fields == 0 && attr.Fields == 0 && cmd.Fields == 0 {
 		return nil
 	}
 	req.ContentLength = int64(len(out))
@@ -132,20 +158,25 @@ func (p *GitHubProxy) sanitizeAgentWriteProse(req *http.Request, agentName strin
 		p.logger.Info("proxy: removed AI tool attribution from agent write text", "agent", agentName,
 			"method", req.Method, "path", req.URL.Path, "fields", attr.Fields, "lines", attr.Attributions)
 	}
+	if p.logger != nil && cmd.Fields > 0 {
+		p.logger.Info("proxy: escaped bot slash commands in agent write text", "agent", agentName,
+			"method", req.Method, "path", req.URL.Path, "fields", cmd.Fields, "lines", cmd.SlashCommands)
+	}
 	return nil
 }
 
-// proseFilterApplies is the cheap pre-check: a write method, not git or LFS
-// traffic, and a Content-Type that is JSON or absent.
-func proseFilterApplies(req *http.Request) bool {
+// proseWriteRequest reports a write method that is not git or LFS traffic.
+func proseWriteRequest(req *http.Request) bool {
 	switch req.Method {
 	case http.MethodPost, http.MethodPatch, http.MethodPut:
 	default:
 		return false
 	}
-	if isGitPath(req.URL.Path) || strings.Contains(req.URL.Path, ".git/") {
-		return false
-	}
+	return !isGitPath(req.URL.Path) && !strings.Contains(req.URL.Path, ".git/")
+}
+
+// proseContentTypeJSON reports a Content-Type that is JSON or absent.
+func proseContentTypeJSON(req *http.Request) bool {
 	ct := strings.ToLower(req.Header.Get("Content-Type"))
 	return ct == "" || strings.Contains(ct, "json")
 }
