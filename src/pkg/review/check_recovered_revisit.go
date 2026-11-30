@@ -300,7 +300,9 @@ func checkRecoveredKey(repo string, number int, head string) string {
 // completed failure or timed_out no later than verdictAt, in a snapshot
 // taken no earlier than verdictAt (pr.RequiredChecksObservedAt): the run was
 // still the check's latest after the verdict, so it was when the review ran.
-// settled is false while any required run is red now or is not completed;
+// settled is false while any required run is not completed or did not
+// conclude green (requiredCheckGreen: a cancelled, stale or action_required
+// run is red too, though only failure and timed_out are noted as the red);
 // a run that is not completed (queued, running, stuck, waiting on a
 // deployment approval, or "unknown" because its producer is not the one the
 // policy pins) keeps the head from being re-asked.
@@ -312,10 +314,12 @@ func requiredChecksAtVerdict(pr PullRequest, verdictAt time.Time) (redAtVerdict 
 			settled = false
 			continue
 		}
+		if !requiredCheckGreen(run.Conclusion) {
+			settled = false
+		}
 		if !requiredCheckFailed(run.Conclusion) {
 			continue
 		}
-		settled = false
 		if observedAfter && !run.CompletedAt.IsZero() && !run.CompletedAt.After(verdictAt) && !slices.Contains(redAtVerdict, run.Name) {
 			redAtVerdict = append(redAtVerdict, run.Name)
 		}
@@ -328,6 +332,12 @@ func requiredChecksAtVerdict(pr PullRequest, verdictAt time.Time) (redAtVerdict 
 // cancelled, stale or action_required run is red but not failed.
 func requiredCheckFailed(conclusion string) bool {
 	return conclusion == "failure" || conclusion == "timed_out"
+}
+
+// requiredCheckGreen is the conclusions a settled head may carry on every
+// required run: success, neutral and skipped.
+func requiredCheckGreen(conclusion string) bool {
+	return conclusion == "success" || conclusion == "neutral" || conclusion == "skipped"
 }
 
 // requiredCheckPassedAfter reports whether every run of the required check

@@ -334,6 +334,9 @@ func TestCheckRecoveredRevisitNotWhileRed(t *testing.T) {
 		{"recovered, another required check failed", []RequiredCheckRun{recoveredRun("build", "success", later), recoveredRun("e2e", "failure", later)}},
 		{"recovered, another required check running", []RequiredCheckRun{recoveredRun("build", "success", later), {Name: "e2e", State: "queued"}}},
 		{"recovered, another required check of unknown producer", []RequiredCheckRun{recoveredRun("build", "success", later), {Name: "e2e", State: "unknown"}}},
+		{"recovered, another required check cancelled", []RequiredCheckRun{recoveredRun("build", "success", later), recoveredRun("e2e", "cancelled", later)}},
+		{"recovered, another required check stale", []RequiredCheckRun{recoveredRun("build", "success", later), recoveredRun("e2e", "stale", later)}},
+		{"recovered, another required check action_required", []RequiredCheckRun{recoveredRun("build", "success", later), recoveredRun("e2e", "action_required", later)}},
 		{"no CI evidence this cycle", nil},
 	}
 	for _, tc := range cases {
