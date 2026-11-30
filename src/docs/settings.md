@@ -8,7 +8,9 @@ For the dashboard's other sections, see [Dashboard sections explained](dashboard
 
 ## Linking to a setting
 
-`<dashboard>/#config/governor/<tab>` opens Settings on a tab. Add a search term as a third part, `<dashboard>/#config/governor/<tab>/<query>`, and Settings opens with the search box already holding `<query>`, so the results list the matching settings. For example, `#config/governor/Features/issues.close_on_merge` opens Settings searching for that key.
+`<dashboard>/#config/governor/<tab>` opens Settings on a tab. Add a search term as a third part, `<dashboard>/#config/governor/<tab>/<query>`, and Settings opens with the search box already holding `<query>`. A full YAML key narrows the results to that exact setting when it is indexed. For example, `#config/governor/Features/issues.close_on_merge` searches for that key.
+
+`<dashboard>/#settings/<key>` opens the indexed setting directly, reveals its row and focuses its control. For example, `#settings/governor.trajectory.endpoint` opens the reviewer endpoint. Opening a search result also puts its field link in the address bar unless the page already has an unrelated anchor, such as `#section-agents`; that anchor is preserved instead.
 
 ### Triage: does this RFC already exist?
 

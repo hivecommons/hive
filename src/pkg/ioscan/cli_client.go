@@ -273,14 +273,20 @@ func (c *CLIChatClient) Complete(ctx context.Context, messages []chatMessage, _ 
 	}
 	stdout := &cappedBuffer{max: cliClassifierMaxOutput}
 	cmd.Stdout = stdout
-	cmd.Stderr = &cappedBuffer{max: cliClassifierMaxOutput}
+	stderr := &cappedBuffer{max: cliClassifierMaxOutput}
+	cmd.Stderr = stderr
 	cmd.WaitDelay = cliClassifierWaitDelay
 	runErr := cmd.Run()
 	if ctxErr := runCtx.Err(); ctxErr != nil {
 		return "", fmt.Errorf("classifier cli %s: %w", c.backend, ctxErr)
 	}
 	if runErr != nil {
-		return "", fmt.Errorf("classifier cli %s: %w", c.backend, runErr)
+		// A bare "exit status 1" does not tell the operator why (#20518):
+		// name the CLI's last stderr line and the usual cause.
+		if line := lastNonEmptyLine(stderr.String()); line != "" {
+			return "", fmt.Errorf("classifier cli %s: %w: %s (is the %s CLI signed in on the hive host?)", c.backend, runErr, line, c.backend)
+		}
+		return "", fmt.Errorf("classifier cli %s: %w (no stderr; is the %s CLI signed in on the hive host?)", c.backend, runErr, c.backend)
 	}
 	verdict, err := extractSingleJSONObject(stdout.String())
 	if err != nil {
@@ -290,6 +296,25 @@ func (c *CLIChatClient) Complete(ctx context.Context, messages []chatMessage, _ 
 		return "", fmt.Errorf("classifier cli %s: %w", c.backend, err)
 	}
 	return verdict, nil
+}
+
+// cliStderrLineMax caps the stderr line quoted in a classifier error, so a
+// long CLI message does not swamp the dashboard alert.
+const cliStderrLineMax = 200
+
+// lastNonEmptyLine is the last line of s with text on it, trimmed and capped
+// at cliStderrLineMax bytes.
+func lastNonEmptyLine(s string) string {
+	lines := strings.Split(s, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if line := strings.TrimSpace(lines[i]); line != "" {
+			if len(line) > cliStderrLineMax {
+				line = strings.ToValidUTF8(line[:cliStderrLineMax], "") + "..."
+			}
+			return line
+		}
+	}
+	return ""
 }
 
 func renderCLIPrompt(messages []chatMessage) string {

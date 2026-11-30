@@ -115,7 +115,7 @@ func Key(msg string) string {
 }
 
 func (h *Handler) feed(r slog.Record) {
-	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || appTokenRefreshTimeoutFallback(r) || selfUpgradeBoundedRetry(r) {
+	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) {
 		return
 	}
 	if kind := diskPressureError(r, h.attrs); kind != "" {
@@ -228,6 +228,41 @@ func selfUpgradeBoundedRetry(r slog.Record) bool {
 	return false
 }
 
+// unidentifiedWriterMessagePrefix is the start of the WARN crux/proxy logs
+// when it blocks a write from a caller it could not attribute to an agent
+// (src/crux/proxy/github_proxy_mitm.go); its "reason" attribute carries one
+// of the unidentified* constants in src/crux/proxy/github_proxy_identity.go.
+// Keep the strings in sync.
+const unidentifiedWriterMessagePrefix = "proxy: agent could not be identified"
+
+// unidentifiedWriterDeploymentShape is the proxy blocking an unattributed write
+// on a hive whose deployment has no per-agent UID attribution at all:
+// no_uid_map (no uid-map.json loaded at proxy start: a native install, local
+// dev, or a container booted with no agents) or shared_uid_mode (every process
+// shares one UID). Every such write fails the same way until the operator
+// restarts with agents configured, sets HIVE_PROXY_ADVISORY_OK or grants
+// per-agent UIDs, and the startup log already says so; a code change cannot fix
+// it, so filing it upstream was noise (hivecommons/hive#20496). The WARN stays
+// in local logs. Per-request misses (no_peer_port, port_not_in_socket_table,
+// uid_not_in_map) can be attribution bugs and stay reportable.
+func unidentifiedWriterDeploymentShape(r slog.Record) bool {
+	if r.Level != slog.LevelWarn || !strings.HasPrefix(strings.TrimSpace(r.Message), unidentifiedWriterMessagePrefix) {
+		return false
+	}
+	shape := false
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key != "reason" {
+			return true
+		}
+		switch a.Value.String() {
+		case "no_uid_map", "shared_uid_mode":
+			shape = true
+		}
+		return false
+	})
+	return shape
+}
+
 // unauthorizedLoginRejected is the dashboard refusing a GitHub user who is not
 // on the hive's allowlist (device-flow login or SSO handoff). The denial is
 // the designed, user-caused outcome and is already recorded in the audit log
@@ -287,6 +322,33 @@ func appTokenRefreshTimeoutFallback(r slog.Record) bool {
 	timedOut := false
 	r.Attrs(func(a slog.Attr) bool {
 		if a.Key != "error" {
+			return true
+		}
+		text := a.Value.String()
+		timedOut = strings.Contains(text, "context deadline exceeded") || strings.Contains(text, "Client.Timeout exceeded")
+		return false
+	})
+	return timedOut
+}
+
+// trajectoryReviewErrorMessage is the WARN crux/trajectory's lane logs when a
+// trajectory review call fails (src/crux/trajectory/lane.go). Keep the two
+// strings in sync.
+const trajectoryReviewErrorMessage = "trajectory review error"
+
+// trajectoryReviewTimeout reports whether r is that WARN caused by the
+// reviewer's LLM endpoint timing out. The review fails open (a reviewer outage
+// must not pause working agents) and runs again on the next pass, so a slow
+// operator-configured endpoint is a local condition, not a hive defect
+// (hivecommons/hive#20552). The WARN stays in local logs; non-timeout review
+// failures (auth, malformed responses) stay reportable.
+func trajectoryReviewTimeout(r slog.Record) bool {
+	if r.Level != slog.LevelWarn || strings.TrimSpace(r.Message) != trajectoryReviewErrorMessage {
+		return false
+	}
+	timedOut := false
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key != "err" && a.Key != "error" {
 			return true
 		}
 		text := a.Value.String()

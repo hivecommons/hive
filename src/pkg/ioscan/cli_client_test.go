@@ -158,6 +158,41 @@ func TestCLIChatClientFailureFeedsClassifierFailMode(t *testing.T) {
 	}
 }
 
+// A failing CLI's error names its last stderr line and the likely cause, so
+// the alert says more than "exit status 1" (#20518).
+func TestCLIChatClientFailureNamesStderr(t *testing.T) {
+	c, _ := fakeCLIFor(t, "copilot", "printf 'starting\\nError: not logged in, run copilot login\\n\\n' >&2; exit 1")
+	_, err := completeCLI(c, "hello")
+	if err == nil {
+		t.Fatal("Complete succeeded despite the CLI failing")
+	}
+	for _, want := range []string{"exit status 1", "Error: not logged in, run copilot login", "signed in"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q lacks %q", err, want)
+		}
+	}
+	if strings.Contains(err.Error(), "starting") {
+		t.Errorf("error %q quotes more than the last stderr line", err)
+	}
+
+	c, _ = fakeCLIFor(t, "copilot", "exit 1")
+	if _, err := completeCLI(c, "hello"); err == nil || !strings.Contains(err.Error(), "no stderr") || !strings.Contains(err.Error(), "signed in") {
+		t.Fatalf("silent failure error = %v, want a no-stderr hint", err)
+	}
+}
+
+func TestLastNonEmptyLine(t *testing.T) {
+	if got := lastNonEmptyLine("a\n  b  \n\n \n"); got != "b" {
+		t.Fatalf("lastNonEmptyLine = %q, want b", got)
+	}
+	if got := lastNonEmptyLine(" \n"); got != "" {
+		t.Fatalf("blank input = %q, want empty", got)
+	}
+	if got := lastNonEmptyLine(strings.Repeat("x", cliStderrLineMax+50)); len(got) != cliStderrLineMax+3 || !strings.HasSuffix(got, "...") {
+		t.Fatalf("long line not capped: len=%d", len(got))
+	}
+}
+
 // cliToolEnablingFlags must never appear in a classifier launch. copilot's
 // --available-tools is the one exception: it is an allowlist, and the
 // classifier passes it with a sentinel that names no tool, which

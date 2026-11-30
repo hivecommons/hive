@@ -605,6 +605,8 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	s.registerVersionContainsRoute()
 	// Per-kick outcome record (#18916, api_kick_outcomes.go).
 	s.registerKickOutcomeRoutes()
+	// What a pack level needs before applying it (#20520, api_packs.go).
+	s.mux.HandleFunc("GET /api/packs/{level}/preflight", s.handlePackPreflight)
 }
 
 var (

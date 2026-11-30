@@ -141,6 +141,11 @@ func EpicFromIssue(store *beads.Store, issue github.Issue, body string) (*beads.
 	if err != nil {
 		return nil, fmt.Errorf("planning: creating epic for issue %s: %w", ref, err)
 	}
+	// The hive mints this epic under the lane actor; stamp it so kick
+	// outcomes do not count it as that agent's work (hivecommons/hive#20487).
+	if err := store.MarkHiveFiled(epic.ID); err != nil {
+		return nil, fmt.Errorf("planning: stamping provenance on epic %s: %w", epic.ID, err)
+	}
 
 	// Carry the issue body so BuildPrompt has DETAILS to plan against. Notes is
 	// preferred by epicBody; set it via Update to keep a single persist.

@@ -46,7 +46,7 @@ query($owner: String!, $name: String!, $first: Int!, $cursor: String) {
             }
           }
         }
-        latestOpinionatedReviews(first: 20) { nodes { state submittedAt authorAssociation author { __typename login } } }
+        latestOpinionatedReviews(first: 20) { nodes { state submittedAt authorAssociation author { __typename login } commit { oid } } }
         comments(first: 1) { totalCount }
         reviewThreads(first: 1) { totalCount }
         closingIssuesReferences(first: 10) { nodes { number title state stateReason url repository { nameWithOwner } } }

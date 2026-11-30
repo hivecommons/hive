@@ -521,6 +521,29 @@ func TestBlockedKickWarnNamesClassifierError(t *testing.T) {
 	}
 }
 
+// A kick withheld during a classifier outage is reported to the blocked-kick
+// callback with the agent's name, so the dashboard alert can list it
+// (#20523); a kick withheld on an injection finding is not.
+func TestBlockedKickReportsAgentOnlyDuringOutage(t *testing.T) {
+	s := newSchedulerWithIoscanFailMode(true, "closed")
+	var got []string
+	s.SetClassifierBlockedKickFunc(func(agent string) { got = append(got, agent) })
+
+	s.warnBlockedKick("scanner", false)
+	if len(got) != 0 {
+		t.Fatalf("injection-withheld kick was reported as an outage: %v", got)
+	}
+
+	fc := &fakeInjectionClassifier{err: errors.New("model not found: ioscan-judge")}
+	s.SetClassifier(fc, ioscan.Thresholds{Warn: 0.5, Block: 0.8})
+	s.enforceIssueTextVerdict("some issue title")
+	s.warnBlockedKick("scanner", false)
+	s.warnBlockedKick("reviewer", true)
+	if strings.Join(got, ",") != "scanner,reviewer" {
+		t.Fatalf("blocked-kick callback got %v, want [scanner reviewer]", got)
+	}
+}
+
 // Once the classifier answers again, a withheld kick was the injection policy
 // tripping on content, not an outage (#18459): no stale classifier error and
 // no fleet report.

@@ -186,6 +186,10 @@ type CriterionResult struct {
 	// Unlike waivers, this is not repository-authored and can advance a level.
 	SatisfiedBy     string `json:"satisfied_by,omitempty"`
 	SatisfiedReason string `json:"satisfied_reason,omitempty"`
+	// Unscored mirrors ACMMCriterion.Unscored: the row is listed as a
+	// practice, can still be filed as a gap issue, and counts toward no
+	// level total, CriteriaTotal or CriteriaPassed (#20125).
+	Unscored bool `json:"unscored,omitempty"`
 }
 
 // ACMMIssueRequest is the payload for creating an ACMM gap issue.
@@ -484,6 +488,14 @@ func acmmIssueContent(criterion *ACMMCriterion) (title, body string) {
 		patternsStr.WriteString(fmt.Sprintf("- `%s`\n", p))
 	}
 
+	advance := fmt.Sprintf("Adding any one of these will satisfy this criterion and help the repository "+
+		"advance to ACMM Level %d (%s).", criterion.Level, levelName)
+	if !criterion.Scored() {
+		advance = "This criterion is listed as a recommended practice and is not scored: " +
+			"adding one of these does not change the repository's ACMM level, and a repository " +
+			"without them can still pass every level."
+	}
+
 	body = fmt.Sprintf("## ACMM Gap: %s\n\n"+
 		"**Level:** L%d %s\n"+
 		"**Category:** %s\n"+
@@ -491,8 +503,7 @@ func acmmIssueContent(criterion *ACMMCriterion) (title, body string) {
 		"### What's needed\n\n"+
 		"This repository is missing one of the following files or directories:\n\n"+
 		"%s\n"+
-		"Adding any one of these will satisfy this criterion and help the repository "+
-		"advance to ACMM Level %d (%s).\n\n"+
+		"%s\n\n"+
 		"### Why it matters\n\n"+
 		"%s\n\n"+
 		"### How to fix\n\n"+
@@ -504,7 +515,7 @@ func acmmIssueContent(criterion *ACMMCriterion) (title, body string) {
 		criterion.Category,
 		criterion.ID,
 		patternsStr.String(),
-		criterion.Level, levelName,
+		advance,
 		acmmCriterionWhyItMatters(criterion.Level, criterion.Category),
 		acmmCriterionHowToFix(criterion),
 	)
@@ -644,6 +655,7 @@ func (s *Server) evaluateAllRepos() ACMMEvaluation {
 				Patterns: c.Patterns,
 				Passed:   passed,
 				Repo:     repo,
+				Unscored: c.Unscored,
 			}
 			// A waiver is only consulted when detection failed, so a repo
 			// that later adds the real file stops depending on it silently
@@ -731,6 +743,7 @@ func (s *Server) evaluateAllRepos() ACMMEvaluation {
 			Category: c.Category,
 			Patterns: c.Patterns,
 			Passed:   aggPassed[c.ID],
+			Unscored: c.Unscored,
 		}
 		// Mark the aggregate waived only when no repo detected the real
 		// thing. One repo holding the file makes the fleet-wide claim true
@@ -1110,6 +1123,8 @@ func (s *Server) patternExists(ctx context.Context, owner, repo, path string, di
 }
 
 // scoreResults calculates per-level scores and the overall codebase level.
+// Unscored results stay in CriteriaResults for the panel but are left out of
+// every total, so they neither raise nor lower a level (#20125).
 func (s *Server) scoreResults(results []CriterionResult) ACMMEvaluation {
 	type levelBucket struct {
 		total    int
@@ -1118,8 +1133,12 @@ func (s *Server) scoreResults(results []CriterionResult) ACMMEvaluation {
 	}
 	buckets := make(map[int]*levelBucket)
 
-	totalPassed := 0
+	totalPassed, totalScored := 0, 0
 	for _, r := range results {
+		if r.Unscored {
+			continue
+		}
+		totalScored++
 		b, ok := buckets[r.Level]
 		if !ok {
 			b = &levelBucket{}
@@ -1197,7 +1216,7 @@ func (s *Server) scoreResults(results []CriterionResult) ACMMEvaluation {
 	return ACMMEvaluation{
 		CodebaseLevel:     codebaseLevel,
 		CodebaseLevelName: codeLevelName,
-		CriteriaTotal:     len(results),
+		CriteriaTotal:     totalScored,
 		CriteriaPassed:    totalPassed,
 		LastEvaluatedAt:   time.Now().UTC().Format(time.RFC3339),
 		Levels:            levelScores,
