@@ -94,7 +94,6 @@ func TestPruneHubKeptCopiesWaitsForUnopenedStore(t *testing.T) {
 func TestHubKeptCopyRetentionStartsWhenSetAside(t *testing.T) {
 	for _, tc := range []struct{ mode, aside string }{
 		{hubCustomerStoreColonyOnly, hubIgnoredSuffix},
-		{hubCustomerStoreColony, hubRestoredAsideSuffix},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			defer helperSetupTempDirs(t)()

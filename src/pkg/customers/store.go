@@ -69,8 +69,8 @@ type Store struct {
 	// saved is the bytes last written, so an unchanged store is not
 	// rewritten.
 	saved []byte
-	// colony mirrors every change into colony.db (customers.store shadow or
-	// colony); nil in json mode. See colony.go.
+	// colony mirrors every change into colony.db (the colony store); nil
+	// with no colony.db attached. See colony.go.
 	colony *Colony
 	// pendingForget holds, during one change, the people Forget removed and
 	// the tombstones it wrote for them, so the colony half forgets rather
@@ -863,8 +863,8 @@ func (s *Store) ClearProfileFetched() (int, error) {
 // again gets a fresh, empty profile.
 //
 // The person also leaves colony.db and the .pre-colony backups, in every
-// store mode (#19855): in shadow and colony mode through the mirror, in json
-// mode by opening colony.db only if an earlier run left one.
+// store state (#19855): through the mirror with a colony store attached,
+// and otherwise by opening colony.db only if one exists.
 func (s *Store) Forget(id string) (Person, error) {
 	var out Person
 	var tombs []string

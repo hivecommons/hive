@@ -359,7 +359,7 @@ person withdrew:
 
 - one that matches colony exactly, or was last changed before the
   migration (a stale copy put back), is set aside as `consents.ignored`
-  (colony-only) or `consents.pre-restore` (rollback), never deleted;
+  (kept for the retention window below, never overwritten);
 - one changed after the migration that differs from colony (written by an
   older hub image, or while the hub fell back to `json`) is merged into
   colony narrow-only, then set aside like an older one: a withdrawal on
@@ -368,49 +368,41 @@ person withdrew:
   kept from both. Anything the merge cannot classify (a file that is not a
   consent file of a known user, a field this release does not know, a grant
   colony holds that the directory lacks, a delivered grant colony has no
-  record of) refuses both colony-only and the rollback before anything is
+  record of) refuses colony-only before anything is
   written. The hub then runs in `json` mode and logs
   `consents_newer_than_colony_only`. To resolve
   it, set `HIVE_HUB_CUSTOMERS_SHARE_ENABLED=false` first, so nothing is
   delivered from either copy meanwhile; move the directory aside (for example
   to `consents.held`); boot again; apply any withdrawal or narrowed grant
   from it on the people's Profile sharing pages; then turn sharing back on.
-- a restore writes the consent files into `consents.restoring` and renames
-  it into place whole, so a crash part-way never leaves a partial directory
-  behind.
 
 **While colony-only is not running** (any fallback to `json` with a
 colony-only `colony.db`), a change to the CRM fields of a stripped record is
 refused, and deleting a user answers `503` until the hub has opened
 `colony.db` again, so a deleted person is always forgotten there too.
 
-**Rolling back:** with `json` and `shadow` retired (#20150), only an older
-image that still has those modes can run a hub from the JSON again; use the
-export below first. On those older images, set `HIVE_HUB_CUSTOMER_STORE` to `colony`, `shadow` or
-`json` and roll the hub. The boot finds the colony-only marker in `colony.db`
-and writes the CRM fields back into every stripped user record and the
-consent files back into `/data/saas/consents` first, then drops the marker
-and the colony-only copies of those records in one transaction. If that
-restore fails, the hub stays colony-only and retries on the next boot, so it
-never serves records without their CRM fields. By hand: stop the hub, run
+**Getting the JSON back out:** no mode writes the JSON back any more
+(#20150); this release has no automatic restore. Stop the hub, run
 `hive colony export --format hive-hub-json --dir /data/saas --out
 /tmp/hub-export` (without `--out` it writes `/data/saas/hub-export`; it never
-writes over the live files), check the files, copy `users/*.json` and
-`consents/*.json` into place, set the mode and start the hub; the restore on that boot finds
-the same files and drops the marker. The export never overwrites a file
-without `--force`.
+writes over the live files and never overwrites a file without `--force`),
+and check the files. Only an older image that still has the `json` mode can
+then run a hub from them: copy `users/*.json` and `consents/*.json` into
+place, set `HIVE_HUB_CUSTOMER_STORE=json` on that image and start it. Its
+restore on that boot finds the same files and drops the marker.
 
 `users.migrated` and `consents.migrated` are the JSON as it stood when
-colony-only took over. They, `consents.ignored` and `consents.pre-restore`
-are removed by the daily consent sweep 90 days after they were set aside
-(never while a `colony.db` on disk is not open). Deleting a user removes
-their copies there too.
+colony-only took over. They are never removed (#20150); deleting a user
+scrubs that user out of them. `consents.ignored`, and `consents.pre-restore`
+left by an older release's restore, are removed by the daily consent sweep
+90 days after they were set aside (never while a `colony.db` on disk is not
+open).
 
 **Never run a hub image older than colony-only against a colony-only
 store; roll back first.** While the store is colony-only, the hub records a
 `schema_version` in `colony.db` that no colony release accepts, from the
 moment it opens the store (so also after a crash), and puts the real one
-back before its own next open; a rollback drops it with the marker. An older
+back before its own next open; an older release's restore drops it with the marker. An older
 image therefore fails to open `colony.db` (`ErrSchemaTooNew`) and runs in
 `json` mode without writing it, so its boot sync can no longer empty colony's
 typed facts and consents. It still serves the stripped records with their

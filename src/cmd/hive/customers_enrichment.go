@@ -159,7 +159,7 @@ func wireCustomersEnrichment(svc *customers.Service, dataDir string, cfg func() 
 		}
 		return false
 	}
-	// In customers.store shadow or colony mode the enrichment results are
+	// With a colony store attached the enrichment results are
 	// mirrored into colony.db too (#19855); in colony-only they are read
 	// from it (#19972).
 	if err := e.SetColony(svc.Store().Colony()); err != nil {

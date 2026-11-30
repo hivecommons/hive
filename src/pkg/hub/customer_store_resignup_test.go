@@ -79,7 +79,7 @@ func assertNewPerson(t *testing.T, st *store.Store, u *SaaSUser) store.Person {
 // In every colony mode a sign-up after an erasure saves, and its consent
 // grant works (it was an HTTP 500 in colony-only), on a new colony person.
 func TestHubCustomerStoreResignupAfterErasure(t *testing.T) {
-	for _, mode := range []string{hubCustomerStoreColonyOnly, hubCustomerStoreColony, hubCustomerStoreShadow} {
+	for _, mode := range []string{hubCustomerStoreColonyOnly, hubCustomerStoreColony} {
 		t.Run(mode, func(t *testing.T) {
 			defer helperSetupTempDirs(t)()
 			fixtureUsers(t)
@@ -154,7 +154,7 @@ func TestHubColonyOnlyResignupSavedBeforeFix(t *testing.T) {
 // Nobody else gets a colony id of their own: an account colony never erased
 // keeps its canonical id, and nothing is added to its JSON.
 func TestHubCustomerStoreNoFreshIDWithoutErasure(t *testing.T) {
-	for _, mode := range []string{hubCustomerStoreColonyOnly, hubCustomerStoreShadow} {
+	for _, mode := range []string{hubCustomerStoreColonyOnly, hubCustomerStoreColony} {
 		t.Run(mode, func(t *testing.T) {
 			defer helperSetupTempDirs(t)()
 			users := fixtureUsers(t)
@@ -172,20 +172,6 @@ func TestHubCustomerStoreNoFreshIDWithoutErasure(t *testing.T) {
 				t.Fatal("crm_person_id written for an account colony never erased")
 			}
 		})
-	}
-}
-
-// json mode never opens a person for a sign-up: the JSON is the only store.
-func TestHubCustomerStoreResignupJSONModeUntouched(t *testing.T) {
-	defer helperSetupTempDirs(t)()
-	fixtureUsers(t)
-	useHubCustomerStore(t, hubCustomerStoreShadow)
-	deleteAdminUser(t, newHandlerHub(), resignupLogin)
-	closeHubCustomerStore()
-	useHubCustomerStore(t, hubCustomerStoreJSON)
-	u := signUpAgain(t)
-	if crmFreshPerson(u) {
-		t.Fatalf("json mode gave the account a colony person: %q", u.CRMPersonID)
 	}
 }
 
