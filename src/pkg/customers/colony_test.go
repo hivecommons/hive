@@ -896,10 +896,22 @@ func TestColonyBootHoldsOrphanBurst(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, FileName), one, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, c = boot()
-	defer c.Close()
+	// The boot holds the burst, and then fails closed on the count check.
+	s, err := Open(dir, clk.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, err := AttachColony(s, StoreShadow, nil); err == nil {
+		_ = c.Close()
+		t.Fatal("a people.json missing most people attached without complaint")
+	}
+	db, err := cstore.Open(filepath.Join(dir, ColonyFileName), cstore.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
 	for _, id := range ids {
-		if _, err := c.db.Get(id); err != nil {
+		if _, err := db.Get(id); err != nil {
 			t.Fatalf("person %s forgotten by a burst of missing records: %v", id, err)
 		}
 	}
