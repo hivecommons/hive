@@ -140,11 +140,26 @@ type Entry struct {
 	ReleasedBy   string `json:"released_by,omitempty"`
 	// ReHoldEventID identifies the label transition created by this guard.
 	// A later transition invalidates ownership even if it was by the same App.
-	// Zero is a legacy entry; -1 means the new transition could not be proven.
+	// Zero is a legacy entry; ReHoldUnproven means the new transition could
+	// not be proven; ReHoldNone means the guard never re-held this entry.
 	ReHoldEventID int64 `json:"re_hold_event_id,omitempty"`
 	// HeldAt is when the snapshot was first recorded.
 	HeldAt    time.Time `json:"held_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+}
+
+const (
+	// ReHoldUnproven marks a guard re-hold whose label event was not proven.
+	ReHoldUnproven int64 = -1
+	// ReHoldNone marks a first-hold snapshot the guard has not re-held.
+	ReHoldNone int64 = -2
+)
+
+// ApprovalReleasable reports whether a standing approval may release this
+// entry's hold: only a guard re-hold with proven (or legacy) provenance.
+// Callers skip the GitHub approval probe otherwise.
+func (e Entry) ApprovalReleasable() bool {
+	return e.ReHoldEventID >= 0
 }
 
 // Drift is the verdict comparing a lift-time head against the hold snapshot.
@@ -222,7 +237,7 @@ func (s *Store) Snapshot(repo string, number int, headSHA string, commits []Comm
 		return false
 	}
 	now := s.now()
-	e := &Entry{HeadSHA: headSHA, ObservedHeldHeadSHA: headSHA, HeldAt: now, UpdatedAt: now}
+	e := &Entry{HeadSHA: headSHA, ObservedHeldHeadSHA: headSHA, ReHoldEventID: ReHoldNone, HeldAt: now, UpdatedAt: now}
 	e.CommitSHAs, e.Authors = commitSets(commits)
 	s.entries[key] = e
 	s.saveLocked()
@@ -320,7 +335,7 @@ func (s *Store) ReArm(repo string, number int, headSHA string, commits []Commit)
 	e.ObservedHeldHeadSHA = headSHA
 	e.CommitSHAs, e.Authors = commitSets(commits)
 	e.Commented = false
-	e.ReHoldEventID = -1
+	e.ReHoldEventID = ReHoldUnproven
 	e.ReleasedHead, e.ReleasedBy = "", ""
 	e.UpdatedAt = now
 	s.saveLocked()

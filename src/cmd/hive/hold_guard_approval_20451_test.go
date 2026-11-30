@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/holdguard"
@@ -27,6 +29,7 @@ func TestHoldGuardReholdApproval(t *testing.T) {
 		failPath      string
 		denyWriteback bool
 		author        string
+		firstHold     bool
 	}
 	event := func(actor, kind, label, at string) map[string]any {
 		return map[string]any{"id": 1, "event": kind, "actor": map[string]any{"login": actor, "type": "Bot"}, "label": map[string]any{"name": label}, "created_at": at}
@@ -76,13 +79,18 @@ func TestHoldGuardReholdApproval(t *testing.T) {
 		{"live head read failure", func(f *fixture) { f.failPath = "/pulls/7" }, false},
 		{"live head moved", func(f *fixture) { f.liveHead = "newhead" }, false},
 		{"writeback denied for foreign PR", func(f *fixture) { f.author = "human-contributor"; f.denyWriteback = true }, false},
+		{"first-hold snapshot is never probed", func(f *fixture) { f.firstHold = true }, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := base()
 			tc.change(&f)
 			var removed []string
+			var eventReads int
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/events") {
+					eventReads++
+				}
 				if r.Method == http.MethodGet && f.failPath != "" && strings.HasSuffix(r.URL.Path, f.failPath) {
 					http.Error(w, "unavailable", http.StatusInternalServerError)
 					return
@@ -118,8 +126,18 @@ func TestHoldGuardReholdApproval(t *testing.T) {
 			}
 			cfg := escalationTestConfig()
 			cfg.Dashboard.AuthorizedUsers = []string{"merger:merger"}
-			store := newTestHoldGuardStore(t)
-			store.Snapshot("acme/widgets", 7, head, nil)
+			if f.firstHold {
+				newTestHoldGuardStore(t).Snapshot("acme/widgets", 7, head, nil)
+			} else {
+				// A re-hold recorded before ReHoldEventID existed: the field is absent.
+				path := filepath.Join(t.TempDir(), "hold-guard.json")
+				now := time.Now().UTC().Format(time.RFC3339)
+				legacy := `{"acme/widgets#7":{"head_sha":"` + head + `","observed_held_head_sha":"` + head + `","held_at":"` + now + `","updated_at":"` + now + `"}}`
+				if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				swapHoldGuardStore(t, holdguard.Load(path))
+			}
 			actionable := heldActionable(github.HoldItem{Repo: "widgets", Number: 7, Type: "pr", Author: f.author, HeadSHA: head, Labels: []string{holdguard.ReHoldLabel}})
 			actionable.PRs.Held = []github.PullRequest{{Repo: "widgets", Number: 7, Author: f.author, AppAuthored: f.author == app, HeadSHA: head, Labels: []string{holdguard.ReHoldLabel}}}
 			enforceHoldGuard(context.Background(), cfg, client, client, actionable, discardLogger())
@@ -129,6 +147,9 @@ func TestHoldGuardReholdApproval(t *testing.T) {
 				}
 			} else if len(removed) != 0 {
 				t.Fatalf("removed labels = %v, want none", removed)
+			}
+			if f.firstHold && eventReads != 0 {
+				t.Fatalf("first-hold snapshot read label events %d times, want no approval probe", eventReads)
 			}
 		})
 	}

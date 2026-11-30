@@ -188,7 +188,7 @@ func enforceHoldGuard(
 				}
 				repo := fullRepoName(pr.Repo, org)
 				rec, ok := store.Recorded(repo, pr.Number)
-				if !ok {
+				if !ok || !rec.ApprovalReleasable() {
 					continue
 				}
 				if d := ghClient.WritebackAllowed(repo, ghClient.WritebackItemForPR(pr), writeback.KindHoldGateNotice, ""); !d.Allowed {

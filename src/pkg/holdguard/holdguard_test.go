@@ -450,3 +450,27 @@ func TestLiftCoversObservedHead(t *testing.T) {
 		})
 	}
 }
+
+// A first-hold snapshot was never re-held by the guard, so the approval
+// probe must skip it; only a re-hold with proven or legacy provenance runs.
+func TestApprovalReleasableOnlyForGuardReHolds(t *testing.T) {
+	s := Load(filepath.Join(t.TempDir(), "hold-guard.json"))
+	s.Snapshot("r", 1, "h1", nil)
+	rec, _ := s.Recorded("r", 1)
+	if rec.ReHoldEventID != ReHoldNone || rec.ApprovalReleasable() {
+		t.Fatalf("snapshot entry = %+v, want ReHoldNone and not releasable", rec)
+	}
+	s.ReArm("r", 1, "h2", nil)
+	rec, _ = s.Recorded("r", 1)
+	if rec.ApprovalReleasable() {
+		t.Fatal("unproven re-hold must not be approval-releasable")
+	}
+	s.RecordReHoldEvent("r", 1, "h2", 42)
+	rec, _ = s.Recorded("r", 1)
+	if !rec.ApprovalReleasable() {
+		t.Fatal("proven re-hold must be approval-releasable")
+	}
+	if !(Entry{}).ApprovalReleasable() {
+		t.Fatal("legacy entry (zero ReHoldEventID) must stay approval-releasable")
+	}
+}
