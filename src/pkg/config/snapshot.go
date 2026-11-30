@@ -11,8 +11,8 @@ import "gopkg.in/yaml.v3"
 // serialized by this. The caller must not hold the save lock; the
 // after-save observer runs once it is released.
 func (c *Config) SnapshotForPublish() (*Config, error) {
-	saveMu.Lock()
-	defer saveMu.Unlock()
+	// Snapshot takes the save lock itself (v5 #19640); taking it here too
+	// would deadlock.
 	return c.Snapshot()
 }
 
