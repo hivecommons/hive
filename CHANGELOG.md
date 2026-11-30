@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-30 (v5.401.0)
+
+### Added
+
+- **Dashboard credits Colony and Quorum** (#20675): the Customers section header shows a **⚡ Powered by Colony** badge, and the Meetings and Calendar section headers, plus the Settings tabs Meetings and Meeting attendee, show **⚡ Powered by Quorum**, using the same header badge Inception uses for Spektacular. Each badge opens the project's repository (https://github.com/hivecommons/colony, https://github.com/hivecommons/quorum) in a new tab. The hub's Profile sharing page, whose records live in the hub's colony store, shows the Colony credit under its title.
+
+### Fixed
+
+- fix: inventory reviewForgeRouter.CreateIssueCommentBudgeted and tighten the direct-write ratchet (#20685)
+
 ## 2026-11-30 (v5.400.1)
 
 ### Changed
