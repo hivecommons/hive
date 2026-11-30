@@ -1,1 +1,0 @@
-- On a Forgejo-only hive, `hive-gh pr view <N> --json reviews` (or `latestReviews`, `comments`, `--comments`, `--jq`) and the other relay-served reads with the caller's own projection are now answered by the hive's read relay instead of `gh`, so an agent that asks for reviews the GitHub way gets the reviews instead of a GitHub token error it reports as an operator fault. (#20222)
