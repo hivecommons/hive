@@ -122,6 +122,10 @@ func (h *Handler) feed(r slog.Record) {
 		h.observe(fleetreport.ClassDataDiskPressure, fleetreport.LogFedKeyPrefix+kind, r.Message, diagnostics(r, h.attrs))
 		return
 	}
+	if githubBadCredentials(r, h.attrs) {
+		h.observe(fleetreport.ClassGitHubCredentialsRejected, fleetreport.LogFedKeyPrefix+githubBadCredentialsKey, r.Message, diagnostics(r, h.attrs))
+		return
+	}
 	class := fleetreport.ClassUnclassifiedRepeated
 	key := Key(r.Message)
 	if key == "" {
@@ -175,6 +179,37 @@ func diskPressureError(r slog.Record, bound []slog.Attr) string {
 	}
 	r.Attrs(check)
 	return kind
+}
+
+// githubBadCredentialsKey is the condition key suffix for every GitHub
+// "401 Bad credentials" record, whichever call site logged it.
+const githubBadCredentialsKey = "github 401 bad credentials"
+
+// githubBadCredentials reports whether the record's error attribute is a
+// GitHub API "401 Bad credentials" answer. Call sites log their own message
+// ("failed to fetch issues", ...), so a revoked or wrong token would otherwise
+// file an unclassified_error_repeated issue per caller upstream
+// (hivecommons/hive#20621). It is an operator credential problem on that
+// spoke, reported under the local-only ClassGitHubCredentialsRejected.
+func githubBadCredentials(r slog.Record, bound []slog.Attr) bool {
+	match := false
+	check := func(a slog.Attr) bool {
+		if a.Key != "error" {
+			return true
+		}
+		if strings.Contains(strings.ToLower(a.Value.String()), "401 bad credentials") {
+			match = true
+			return false
+		}
+		return true
+	}
+	for _, a := range bound {
+		if !check(a) {
+			return true
+		}
+	}
+	r.Attrs(check)
+	return match
 }
 
 // signedCommitOwnershipSkip is the reconciler's deliberate refusal to rewrite
