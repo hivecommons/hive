@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 )
 
 // The copy transport's admission check (hivecommons/hive#19971).
@@ -30,12 +31,18 @@ const (
 	// carries neither hive's label nor an owner, so the policy's first rule
 	// denies it.
 	copyAdmissionProbeName = "hive-copy-admission-probe"
+	// copyAdmissionRecheckInterval bounds how long a pass is trusted. A copy
+	// kick after it probes again, so a policy, binding or namespace label
+	// removed while hive runs refuses copy mode within this window instead of
+	// at the next restart.
+	copyAdmissionRecheckInterval = 5 * time.Minute
 )
 
-// copyAdmissionVerified holds "<api server>|<namespace>" keys whose probe the
-// policy denied. Only a pass is remembered, so a spoke whose operator installs
-// the policy later needs no restart, and one that removes it is caught at the
-// next boot.
+// copyAdmissionVerified maps "<api server>|<namespace>" keys whose probe the
+// policy denied to the time of that pass. Only a pass is remembered, so a
+// spoke whose operator installs the policy later needs no restart, and a pass
+// older than copyAdmissionRecheckInterval is probed again, so one whose
+// operator removes it is caught within that window.
 var copyAdmissionVerified sync.Map
 
 // VerifyCopyAdmission probes that the copy transport's admission policy is
@@ -52,18 +59,22 @@ func (l *Launcher) VerifyCopyAdmission(ctx context.Context) error {
 	return l.verifyCopyAdmission(ctx, ns)
 }
 
-// verifyCopyAdmission is VerifyCopyAdmission for a known namespace, with the
-// pass cached per API server and namespace.
+// verifyCopyAdmission is VerifyCopyAdmission for a known namespace, with a
+// pass cached per API server and namespace for copyAdmissionRecheckInterval.
 func (l *Launcher) verifyCopyAdmission(ctx context.Context, ns string) error {
 	key := l.APIServer + "|" + ns
-	if _, ok := copyAdmissionVerified.Load(key); ok {
-		return nil
+	now := l.now()
+	if v, ok := copyAdmissionVerified.Load(key); ok {
+		if passed, ok := v.(time.Time); ok && now.Sub(passed) < copyAdmissionRecheckInterval && !now.Before(passed) {
+			return nil
+		}
+		copyAdmissionVerified.Delete(key)
 	}
 	if err := l.probeCopyAdmission(ctx, ns); err != nil {
 		slog.Error("kubejob: refusing the copy workspace transport: its admission policy is not enforced", "namespace", ns, "policy", CopyAdmissionPolicyName, "err", err)
 		return err
 	}
-	copyAdmissionVerified.Store(key, struct{}{})
+	copyAdmissionVerified.Store(key, now)
 	return nil
 }
 

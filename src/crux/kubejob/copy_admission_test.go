@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestCopyTransportRefusedWhenTheAdmissionPolicyIsNotEnforced (#19971): copy
@@ -87,6 +88,55 @@ func TestCopyAdmissionProbeIsADryRunThePolicyMustDeny(t *testing.T) {
 	}
 	if api.probes != 1 {
 		t.Errorf("probes after a cached pass = %d, want 1", api.probes)
+	}
+}
+
+// TestCopyAdmissionPassExpires: a cached pass is trusted only for
+// copyAdmissionRecheckInterval. After that the next check probes again, so a
+// policy removed while hive runs refuses copy mode without a restart.
+func TestCopyAdmissionPassExpires(t *testing.T) {
+	api := newFakeAPI()
+	srv := httptest.NewServer(api.handler(t))
+	defer srv.Close()
+	l := newLauncher(srv, copyOptions())
+	now := time.Unix(1700000000, 0)
+	l.Now = func() time.Time { return now }
+	if err := l.VerifyCopyAdmission(context.Background()); err != nil {
+		t.Fatalf("first check: %v", err)
+	}
+	now = now.Add(copyAdmissionRecheckInterval - time.Second)
+	if err := l.VerifyCopyAdmission(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if api.probes != 1 {
+		t.Fatalf("probes inside the recheck window = %d, want 1", api.probes)
+	}
+	// The policy is removed while hive runs: the probe is now admitted.
+	api.probeAdmitted = true
+	now = now.Add(2 * time.Second)
+	err := l.VerifyCopyAdmission(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "was admitted") {
+		t.Fatalf("check after the recheck window with the policy gone = %v, want a refusal", err)
+	}
+	if api.probes != 2 {
+		t.Errorf("probes after the recheck window = %d, want 2", api.probes)
+	}
+	// The expired pass is not restored by the refusal.
+	if err := l.VerifyCopyAdmission(context.Background()); err == nil {
+		t.Fatal("a refused re-probe must not leave a cached pass behind")
+	}
+	// A clock that moves backwards does not extend a pass.
+	api.probeAdmitted = false
+	if err := l.VerifyCopyAdmission(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	probes := api.probes
+	now = now.Add(-time.Hour)
+	if err := l.VerifyCopyAdmission(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if api.probes != probes+1 {
+		t.Errorf("probes after the clock moved backwards = %d, want %d", api.probes, probes+1)
 	}
 }
 
