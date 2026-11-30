@@ -90,6 +90,10 @@ request_changes` (default `comment`) opts in to blocking reviews
 
 - The relay picks the event from the validated `--verdict-file` report, not
   from the agent's flag; the reviewer still calls `hive-review --comment`.
+  The report must pass the same checks a recorded verdict does: it names the
+  reviewed PR, and binds to a dispatch row or comes from a reviewer-role
+  agent, never the author judging their own work. A report from any other
+  agent stays a `COMMENT`.
   When the report's verdict is `changes_requested` or `reject`, no report
   asks for a maintainer decision, and its `head_sha` is the PR's current
   head, the review is submitted as `REQUEST_CHANGES` with `commit_id` set to
@@ -115,8 +119,12 @@ request_changes` (default `comment`) opts in to blocking reviews
   `<!-- hive:request-changes perspectives=... -->` line naming the
   perspectives that blocked, and the relay dismisses it only when the
   clearing verdict covers every one of them: one perspective's `approve`
-  never clears another perspective's change request. A change request with
-  no such line is left for a trusted person to clear. The marker rides
+  never clears another perspective's change request. GitHub counts only an
+  identity's latest review, so the relay dismisses one identity's change
+  requests together, once every one of them is clearable. A change request
+  with no such line is left for a trusted person to clear. On an opted-in
+  repo this path, not the reviewer App's whole-verdict clear, dismisses the
+  reviewer App's change requests. The marker rides
   every change request, including the resubmission without inline threads
   when GitHub refuses an inline anchor.
 - At the start of every automerge sweep pass, on every opted-in repo and
@@ -129,7 +137,8 @@ request_changes` (default `comment`) opts in to blocking reviews
   the contributor lane all off) the hive runs this clear on its own loop at
   the sweep's cadence. A PR whose `updated_at` has not moved since its last
   read is skipped for up to 30 minutes, so a pass does not re-read every
-  open PR's reviews. Without this, Hive's own lanes and required-review
+  open PR's reviews; a dismissal GitHub refuses is retried on the same
+  schedule. Without this, Hive's own lanes and required-review
   branch protection, which both count the hive's standing change request,
   would hold the PR forever.
 - Every dismissal is recorded in the audit log as `pr_review_dismissed`

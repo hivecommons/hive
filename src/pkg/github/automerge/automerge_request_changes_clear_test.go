@@ -33,6 +33,10 @@ type clearReviewsAPI struct {
 	dismissAuth []string // Authorization header of each dismissal
 	reviewReads int
 	updatedAt   string // the PR's updated_at in the open-PR list ("" omits it)
+	// refuseDismiss answers every dismissal with GitHub's 403 for a
+	// protected branch that restricts who may dismiss reviews.
+	refuseDismiss   bool
+	dismissAttempts int
 }
 
 func (a *clearReviewsAPI) counts() (dismissals, reads int) {
@@ -58,6 +62,12 @@ func (a *clearReviewsAPI) server(t *testing.T) *httptest.Server {
 			a.reviewReads++
 			_ = json.NewEncoder(w).Encode(a.reviews)
 		case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/repos/acme/widget/pulls/7/reviews/") && strings.HasSuffix(r.URL.Path, "/dismissals"):
+			a.dismissAttempts++
+			if a.refuseDismiss {
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = io.WriteString(w, `{"message":"You do not have permission to dismiss this review."}`)
+				return
+			}
 			var body struct {
 				Message string `json:"message"`
 			}
@@ -145,7 +155,7 @@ func clearEngine(t *testing.T, api *clearReviewsAPI, optIn bool) *Engine {
 func clearThenCheck(t *testing.T, engine *Engine, head string) bool {
 	t.Helper()
 	ctx := context.Background()
-	if err := engine.clearPRChangeRequestsApprovedByTrustedHuman(ctx, "acme", "widget", 7, head); err != nil {
+	if _, err := engine.clearPRChangeRequestsApprovedByTrustedHuman(ctx, "acme", "widget", 7, head); err != nil {
 		t.Fatalf("clear: %v", err)
 	}
 	blocked, err := engine.hasOutstandingChangesRequested(ctx, "acme", "widget", 7)
@@ -397,5 +407,31 @@ func TestStartSweepStaysOffWithoutRequestChanges(t *testing.T) {
 	}
 	if dismissals, reads := api.counts(); dismissals != 0 || reads != 0 {
 		t.Fatalf("dismissals = %d reads = %d, want none", dismissals, reads)
+	}
+}
+
+// A dismissal GitHub refuses is not retried on every pass: the PR is read
+// and the dismissal tried again only once it changes or the recheck bound
+// passes.
+func TestRequestChangesClearBacksOffRefusedDismissal(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	api := &clearReviewsAPI{reviews: []map[string]any{appChangeRequest(), humanApproval("maintainer", clearHeadNow, "2026-11-30T11:00:00Z")},
+		updatedAt: "2026-11-30T11:00:00Z", refuseDismiss: true}
+	engine, _ := clearEngineWith(t, api, true, Options{Now: func() time.Time { return now }})
+	ctx := context.Background()
+	attempts := func() (int, int) {
+		api.mu.Lock()
+		defer api.mu.Unlock()
+		return api.dismissAttempts, api.reviewReads
+	}
+	engine.clearTrustedApprovedChangeRequests(ctx, nil)
+	engine.clearTrustedApprovedChangeRequests(ctx, nil)
+	if tries, reads := attempts(); tries != 1 || reads != 1 {
+		t.Fatalf("attempts = %d reads = %d after two passes, want 1 and 1", tries, reads)
+	}
+	now = now.Add(changeRequestClearRecheck)
+	engine.clearTrustedApprovedChangeRequests(ctx, nil)
+	if tries, reads := attempts(); tries != 2 || reads != 2 {
+		t.Fatalf("attempts = %d reads = %d after the recheck bound, want 2 and 2", tries, reads)
 	}
 }

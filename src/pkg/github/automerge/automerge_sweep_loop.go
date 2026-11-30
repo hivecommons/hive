@@ -681,7 +681,7 @@ func (c *Engine) StartSelfAuthoredAutoMergeSweep(ctx context.Context, maxMerges 
 			defer close(done)
 			c.runChangeRequestClearLoop(lowPriority(ctx), interval)
 		}()
-		c.info("request-changes clear started without the automerge lanes", "interval", interval)
+		c.info("request-changes clear loop started without the automerge lanes (idle until a repo sets review_event: request_changes)", "interval", interval)
 		return done
 	}
 	if c.openPRs != nil {
