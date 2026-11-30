@@ -46,9 +46,13 @@ package main
 //     label on the PR, the Forgejo automerge sweep then refuses the PR, and
 //     Release removes the label (#20359, #20362).
 //
-// catalog-contract and contributor-assign (#20417) are not here yet: a
-// Forgejo-only hive lists no repository in /api/contribute/repositories and
-// states no reason for it there, and contributor work on Forgejo is #20413.
+//   - catalog-contract (#20417): every repository in project.repos is either
+//     offered by GET /api/contribute/repositories with forge: forgejo and the
+//     Forgejo host, or listed there as refused with a stated reason (#20249,
+//     #20250).
+//
+// contributor-assign (#20417) is not here yet: contributor work on Forgejo
+// (task credential, assignment and relay) is #20413.
 
 import (
 	"bytes"
@@ -60,6 +64,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -145,6 +150,7 @@ func TestForgejoHiveLane(t *testing.T) {
 	// hold not take.
 	t.Run("ci-state", lane.ciState)
 	t.Run("dashboard-hold", lane.dashboardHold)
+	t.Run("catalog-contract", lane.catalogContract)
 }
 
 // startForgejoHiveLane builds the spoke's forge relay on a Forgejo-only
@@ -1045,5 +1051,79 @@ func (l *fjHiveLane) dashboardHold(t *testing.T) {
 	toggle(false)
 	if got := l.labels(t, l.pr); slices.Contains(got, hold) {
 		t.Errorf("after Release, PR #%d on Forgejo still has %q: %v", l.pr, hold, got)
+	}
+}
+
+// catalogContract asks the dashboard the hive serves for its contributor
+// catalog and checks that no repository in project.repos vanishes from it:
+// each is offered on Forgejo or refused with a reason.
+func (l *fjHiveLane) catalogContract(t *testing.T) {
+	srv := dashboard.NewServer(0, l.logger)
+	srv.RegisterAPI(&dashboard.Dependencies{Config: l.cfg})
+	t.Cleanup(srv.CloseContributeHub)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/contribute/repositories", nil)
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /api/contribute/repositories: HTTP %d %s", w.Code, w.Body.String())
+	}
+	type entry struct {
+		ID       string `json:"id"`
+		Forge    string `json:"forge"`
+		Host     string `json:"host"`
+		FullName string `json:"full_name"`
+		Reason   string `json:"reason"`
+	}
+	var catalog struct {
+		Repositories []entry `json:"repositories"`
+		Refused      []entry `json:"refused"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &catalog); err != nil {
+		t.Fatalf("decoding the catalog %s: %v", w.Body.String(), err)
+	}
+	t.Logf("catalog: %s", w.Body.String())
+
+	u, err := url.Parse(l.url)
+	if err != nil || u.Host == "" {
+		t.Fatalf("FJHIVE_URL %q has no host: %v", l.url, err)
+	}
+	host := strings.ToLower(u.Host)
+	for _, name := range l.cfg.Project.Repos {
+		full := name
+		if !strings.Contains(full, "/") {
+			full = l.cfg.Project.Org + "/" + name
+		}
+		var offered, refused []entry
+		for _, e := range catalog.Repositories {
+			if strings.EqualFold(e.FullName, full) {
+				offered = append(offered, e)
+			}
+		}
+		for _, e := range catalog.Refused {
+			if strings.EqualFold(e.FullName, full) {
+				refused = append(refused, e)
+			}
+		}
+		switch {
+		case len(offered) == 0 && len(refused) == 0:
+			t.Errorf("%s is neither offered nor refused in the catalog: %s", full, w.Body.String())
+		case len(offered) > 0 && len(refused) > 0:
+			t.Errorf("%s is both offered %+v and refused %+v", full, offered, refused)
+		}
+		for _, e := range offered {
+			wantID := strings.ToLower(config.ForgeForgejo + "/" + host + "/" + full)
+			if e.Forge != config.ForgeForgejo || e.Host != host || e.ID != wantID {
+				t.Errorf("%s is offered as %+v, want forge %s, host %s, id %s (#20249)", full, e, config.ForgeForgejo, host, wantID)
+			}
+		}
+		for _, e := range refused {
+			if strings.TrimSpace(e.Reason) == "" {
+				t.Errorf("%s is refused with no reason: %+v (#20250)", full, e)
+			}
+			if e.Forge != config.ForgeForgejo || e.Host != host {
+				t.Errorf("%s is refused as %+v, want forge %s on host %s", full, e, config.ForgeForgejo, host)
+			}
+		}
 	}
 }

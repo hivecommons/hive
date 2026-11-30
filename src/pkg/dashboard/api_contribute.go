@@ -787,18 +787,19 @@ type contributeRepository struct {
 	FullName string `json:"full_name"`
 }
 
-// contributeEligibleRepositories lists the repositories contributors may be
-// offered work from: the hub's monitored repositories minus hub.disabled_repos,
-// matched with the same MatchesAny rule selectTask applies. The monitored set
-// is the status snapshot selection reads; before the first snapshot it is the
-// configured project repos, qualified with the org exactly as buildRepos does.
-func (s *Server) contributeEligibleRepositories() []contributeRepository {
-	type monitored struct{ name, full string }
-	var repos []monitored
+// contributeMonitoredRepo is one repository the hub monitors, as the
+// contribute catalog reads it.
+type contributeMonitoredRepo struct{ name, full string }
+
+// contributeMonitoredRepos returns the hub's monitored repositories: the
+// status snapshot selection reads, or before the first snapshot the configured
+// project repos, qualified with the org exactly as buildRepos does.
+func (s *Server) contributeMonitoredRepos() ([]contributeMonitoredRepo, *config.Config) {
+	var repos []contributeMonitoredRepo
 	s.statusMu.RLock()
 	if s.status != nil {
 		for _, r := range s.status.Repos {
-			repos = append(repos, monitored{name: r.Name, full: r.Full})
+			repos = append(repos, contributeMonitoredRepo{name: r.Name, full: r.Full})
 		}
 	}
 	s.statusMu.RUnlock()
@@ -813,9 +814,67 @@ func (s *Server) contributeEligibleRepositories() []contributeRepository {
 			if !strings.Contains(name, "/") {
 				full = cfg.Project.Org + "/" + name
 			}
-			repos = append(repos, monitored{name: name, full: full})
+			repos = append(repos, contributeMonitoredRepo{name: name, full: full})
 		}
 	}
+	return repos, cfg
+}
+
+// contributeRefusedRepository is one monitored repository the contribute
+// catalog does not offer, with the reason (hivecommons/hive#20414). Without
+// it a refused repository left no trace in GET /api/contribute/repositories,
+// so a Forgejo-only hive showed an empty catalog and no reason for it.
+type contributeRefusedRepository struct {
+	Forge    string `json:"forge"`
+	Host     string `json:"host,omitempty"`
+	FullName string `json:"full_name"`
+	// Reason is the same filter name a relay's no_task reports:
+	// unsupported_forge or disabled_repo.
+	Reason string `json:"reason"`
+}
+
+// contributeRefusedRepositories lists the monitored repositories
+// contributeEligibleRepositories leaves out, each with its reason.
+func (s *Server) contributeRefusedRepositories() []contributeRefusedRepository {
+	repos, cfg := s.contributeMonitoredRepos()
+	out := make([]contributeRefusedRepository, 0)
+	if cfg == nil {
+		return out
+	}
+	disabled := cfg.Hub.DisabledRepos
+	seen := make(map[string]bool, len(repos))
+	for _, r := range repos {
+		full := strings.Trim(strings.TrimSpace(r.full), "/")
+		if full == "" || !strings.Contains(full, "/") || seen[strings.ToLower(full)] {
+			continue
+		}
+		forge := cfg.ForgeKindForRepo(full)
+		host := ""
+		if u, err := url.Parse(cfg.ForgeURLForRepo(full)); err == nil {
+			host = strings.ToLower(u.Host)
+		}
+		reason := ""
+		switch {
+		case !cfg.RepoOnGitHub(full):
+			reason = filterUnsupportedForge
+		case config.MatchesAny(r.full, disabled) || config.MatchesAny(r.name, disabled):
+			reason = filterDisabledRepo
+		default:
+			continue
+		}
+		seen[strings.ToLower(full)] = true
+		out = append(out, contributeRefusedRepository{Forge: forge, Host: host, FullName: full, Reason: reason})
+	}
+	return out
+}
+
+// contributeEligibleRepositories lists the repositories contributors may be
+// offered work from: the hub's monitored repositories minus hub.disabled_repos,
+// matched with the same MatchesAny rule selectTask applies. The monitored set
+// is the status snapshot selection reads; before the first snapshot it is the
+// configured project repos, qualified with the org exactly as buildRepos does.
+func (s *Server) contributeEligibleRepositories() []contributeRepository {
+	repos, cfg := s.contributeMonitoredRepos()
 
 	host := repoScopeDefaultHost
 	var disabled []string
@@ -858,6 +917,7 @@ func (s *Server) contributeEligibleRepositories() []contributeRepository {
 func (s *Server) handleContributeRepositories(w http.ResponseWriter, r *http.Request) {
 	jsonResponse(w, map[string]any{
 		"repositories": s.contributeEligibleRepositories(),
+		"refused":      s.contributeRefusedRepositories(),
 		"generated_at": time.Now().UTC().Format(time.RFC3339),
 	})
 }
