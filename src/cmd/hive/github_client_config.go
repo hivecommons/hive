@@ -122,6 +122,10 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// scanner.skip_issues_with_open_pr, default on).
 	client.SetSkipIssuesWithOpenPR(b.cfg.Scanner.IsSkipIssuesWithOpenPR())
 	client.SetAdditionalBotLogins(b.cfg.GitHub.AdditionalBotLogins)
+	// The opt-in reviewer App identity (github.identities.reviewer, #20153)
+	// loaded at boot by startReviewerIdentity; a rebuilt client must carry it
+	// or reviews silently revert to the author App.
+	applyReviewerIdentity(client)
 	// Every unsolicited comment/label/review the client writes consults the
 	// one process-wide write-back gate (pkg/writeback); a rebuilt client
 	// must inherit it or the sweeps regress to ungated.

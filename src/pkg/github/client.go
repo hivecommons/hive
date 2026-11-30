@@ -213,7 +213,13 @@ type Client struct {
 	selfLoginFailedAt         time.Time     // last failed GET /user; retried after selfLoginRetryAfter
 	selfLoginPending          chan struct{} // closed when the in-flight GET /user completes
 	additionalBotLogins       []string
-	noBotIdentityWarned       sync.Once
+	// reviewer is the opt-in reviewer App client and its bot login
+	// (github.identities.reviewer, #20153). Nil means reviews use the author
+	// App; see SetReviewerIdentity and reviewerClient.
+	reviewerMu          sync.RWMutex
+	reviewer            *gh.Client
+	reviewerLogin       string
+	noBotIdentityWarned sync.Once
 	// approvalDesk is the RFC #4000 approval-desk consultation performed per PR
 	// by the self-authored auto-merge sweep. nil (the default) means the sweep
 	// behaves exactly as it did before the desk existed. Set by SetApprovalDesk
@@ -688,6 +694,44 @@ func (c *Client) SetAppBotLogin(login string) {
 		return
 	}
 	c.appBotLogin = strings.TrimSpace(login)
+}
+
+// SetReviewerIdentity installs the opt-in reviewer App client and its bot
+// login (#20153). A nil cl clears it, so reviews fall back to the author App.
+// The reviewer client must come from NewReviewerGitHubClient: its AppAuth is
+// never given a bot login, so WriteAgentToken never publishes it to agents.
+func (c *Client) SetReviewerIdentity(cl *gh.Client, login string) {
+	if c == nil {
+		return
+	}
+	c.reviewerMu.Lock()
+	defer c.reviewerMu.Unlock()
+	c.reviewer = cl
+	c.reviewerLogin = ""
+	if cl != nil {
+		c.reviewerLogin = strings.TrimSpace(login)
+	}
+}
+
+// reviewerClient returns the reviewer App client and its bot login. ok is
+// false when no reviewer identity is installed, and callers then use the
+// author App client.
+func (c *Client) reviewerClient() (*gh.Client, string, bool) {
+	if c == nil {
+		return nil, "", false
+	}
+	c.reviewerMu.RLock()
+	defer c.reviewerMu.RUnlock()
+	if c.reviewer == nil {
+		return nil, "", false
+	}
+	return c.reviewer, c.reviewerLogin, true
+}
+
+// HasReviewerIdentity reports whether a reviewer App client is installed.
+func (c *Client) HasReviewerIdentity() bool {
+	_, _, ok := c.reviewerClient()
+	return ok
 }
 
 // SetReviseRepos allowlists the repos where the reviewer may revise its own

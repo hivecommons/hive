@@ -23,7 +23,9 @@ exit `1` means the evidence is PR-local; exit `2` means unknown and requires
 manual diagnosis — never treat an API failure as evidence that the PR is at
 fault. Act on the `action` field, not just the exit code: `DEFER_TO_INCIDENT`
 (shared — stop), `MERGE_BASE` (the branch is behind the default branch —
-merge it and re-check before diagnosing anything), `FIX_DIFF` (the PR's own
+merge it and re-check before diagnosing anything; on a held PR (see
+"Behind the base" below) do not merge the base: leave base-sync on a held PR
+to the hive's mergeability upkeep), `FIX_DIFF` (the PR's own
 diff is at fault), `NOT_REACHABLE_FORK` (the head is in a fork — you cannot
 push; comment with the finding, never push a branch of that name), or
 `RERUN_BASELINE` (the default branch's green is stale and every red sibling
@@ -99,6 +101,13 @@ test problem. Check these before diagnosing any single PR:
    item 3 and follow your lane's conflict rules. A `MERGE_BASE` verdict from
    the shared-baseline helper on a red check is a repair, not a refresh, and
    still applies.
+   **Never merge or rebase the base branch into a held PR** (one carrying
+   any hold label (`hold`, `on-hold`, `hold/review`, `do-not-merge/hold`,
+   `hive-pause/...`), `ready-for-review` or `decision-needed`, or that your
+   kick marks `held for human review`), not even to repair a conflict: the hold guard reads any
+   head the hive's own upkeep did not make as drift and re-holds the PR
+   (hivecommons/hive#20453). Leave base-sync on a held PR to the hive's
+   mergeability upkeep, which reports a conflict it cannot clear itself.
 5. **Throughput fixes worth a PR.** When a repository's CI is slow, look for
    and propose each one separately, as a PR or, for a workflow file, as an
    issue under the workflow-file rule below: a missing `concurrency` group with
