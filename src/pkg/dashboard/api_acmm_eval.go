@@ -33,7 +33,21 @@ const (
 
 	acmmCrossSessionKnowledgeID    = "acmm:cross-session-knowledge"
 	acmmHiveKnowledgeStoreProvider = "Hive knowledge store"
+
+	acmmSessionSummaryID    = "acmm:session-summary"
+	acmmSessionContinuityID = "acmm:session-continuity"
+	acmmCorrectionCaptureID = "acmm:correction-capture"
 )
+
+// acmmPerPRNotesHowToFix is the how-to-fix text of the session and
+// correction criteria (hivecommons/hive#20678). Notes appended to one shared
+// file make every concurrent PR conflict on it, so the gap issue asks for one
+// file per PR, and the criteria accept that layout.
+const acmmPerPRNotesHowToFix = "Create one of the paths listed above. Keep notes that belong to one PR or session in a file of their own, " +
+	"for example `.claude/sessions/<pr-number>.md` or a file under `.claude/memory/`, rather than appending an entry per PR to one shared file: " +
+	"every PR open at the same time edits that file, so each merge sends the others into a conflict. " +
+	"A shared file such as `.claude/session-summary.md` can still hold a short, curated summary that is edited deliberately. " +
+	"The ACMM evaluation checks for existence only and does not read the content."
 
 // acmmLoadReviewArtifact reads Hive's recorded review verdicts. It is a
 // variable so tests can hand the evaluator a fixture instead of the hive's
@@ -549,6 +563,10 @@ func acmmCriterionHowToFix(criterion *ACMMCriterion) string {
 			fmt.Sprintf("%d days", acmmHiveAgentLoopLookbackDay) +
 			", and a `.acmm.yml` waiver at the repository root can declare that the work happens elsewhere " +
 			"(see Hive's `acmm-waivers.md` documentation; a waiver marks the row but does not advance a level)."
+	}
+	switch criterion.ID {
+	case acmmSessionSummaryID, acmmSessionContinuityID, acmmCorrectionCaptureID:
+		return acmmPerPRNotesHowToFix
 	}
 	return "Create one of the files listed above. The ACMM evaluation checks for file existence — " +
 		"the content can follow your project's conventions."

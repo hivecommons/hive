@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 func (s *Scheduler) buildScannerMessage(issues []github.Issue, actionable *github.ActionableResult) string {
@@ -251,6 +252,8 @@ func (s *Scheduler) ghAuthInstructions() string {
   or raw 'gh pr create' — those author the PR as the Copilot login user. 'gh pr create'
   is auto-redirected to hive-open-pr, but prefer calling hive-open-pr directly.
   (Push your branch first; hive-open-pr requests the PR, the hive opens it within ~10s.)
+- Session notes: ` + stagelabels.SessionNotesRule + `
+  ` + stagelabels.SessionNotesRebaseRule + `
 - git push / git fetch: run them normally. A credential helper supplies the
   App-scoped push token automatically. Do NOT export GH_TOKEN for git and do
   NOT use HIVE_GITHUB_TOKEN (it is read-only; overriding breaks pushes).
