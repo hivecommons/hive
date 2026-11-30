@@ -73,3 +73,28 @@ func TestTaskWorkflowSettingsWorkWhileOff(t *testing.T) {
 		t.Fatalf("hive.yaml workflow.tasks = %+v", onDisk.Workflow.Tasks)
 	}
 }
+
+func TestTaskWorkflowSettingsNotifyKnobs(t *testing.T) {
+	t.Setenv(config.EnvWorkflowTasksNotifyEnabled, "")
+	on := true
+	c := config.WorkflowTasksConfig{Notify: config.WorkflowTasksNotifyConfig{Enabled: &on, AllowedPrivateHosts: []string{"hooks.ci.svc", "10.0.0.5", "fd00::1"}}}
+	if msg := validateTaskWorkflowSettings(c); msg != "" {
+		t.Fatalf("valid notify settings refused: %s", msg)
+	}
+	if !taskWorkflowEffectiveOf(c).NotifyEnabled {
+		t.Fatal("effective notify_enabled must follow the config")
+	}
+	for _, bad := range []string{"https://hooks.example/x", "user@host", "a b"} {
+		c.Notify.AllowedPrivateHosts = []string{bad}
+		if validateTaskWorkflowSettings(c) == "" {
+			t.Errorf("%q must be refused as an allowed host", bad)
+		}
+	}
+	c.Notify.AllowedPrivateHosts = make([]string, maxTaskNotifyAllowedHosts+1)
+	for i := range c.Notify.AllowedPrivateHosts {
+		c.Notify.AllowedPrivateHosts[i] = "h"
+	}
+	if validateTaskWorkflowSettings(c) == "" {
+		t.Error("too many allowed hosts must be refused")
+	}
+}

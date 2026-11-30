@@ -24,6 +24,8 @@ workflow:
       allowed_private_hosts: [ci-hooks.ci.svc.cluster.local]
 ```
 
+Both knobs are also on Settings → Workflows → **Task workflows** (owner only).
+
 In the workflow:
 
 ```yaml
