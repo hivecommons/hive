@@ -296,7 +296,26 @@ func (l *Launcher) createPerJobObjects(ctx context.Context, ns, name, jobsPath s
 
 	resume, _ := json.Marshal(map[string]any{"spec": map[string]any{"suspend": false}})
 	if err := l.patch(ctx, jobPath, resume); err != nil {
-		return fail(fmt.Errorf("kubejob: resuming job %s (needs the patch verb on jobs): %w", name, err))
+		return fail(fmt.Errorf("kubejob: resuming job %s (needs the patch verb on jobs; %s): %w", name, l.resumeGrantHint(), err))
 	}
 	return nil
+}
+
+// The Roles that grant the patch on jobs a resume needs (#19971).
+const (
+	copyRoleName             = "hive-sandbox-jobs-copy"
+	copyRoleFile             = "deploy/k8s/sandbox-job-copy-rbac.yaml"
+	claimNetworkNoneRoleName = "hive-sandbox-jobs-claim-netnone"
+	claimNetworkNoneRoleFile = "deploy/k8s/sandbox-job-claim-netnone-rbac.yaml"
+)
+
+// resumeGrantHint names the Role that grants the resume's patch for this
+// transport, so a spoke upgraded without it sees which one to bind: the
+// claim transport with network: none has its own narrower Role, and must not
+// be pointed at the copy Role.
+func (l *Launcher) resumeGrantHint() string {
+	if l.copyPlan != nil {
+		return fmt.Sprintf("bind the %s Role from %s", copyRoleName, copyRoleFile)
+	}
+	return fmt.Sprintf("bind the %s Role from %s", claimNetworkNoneRoleName, claimNetworkNoneRoleFile)
 }

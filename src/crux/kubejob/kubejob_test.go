@@ -1014,6 +1014,30 @@ func TestNetworkNoneNeverDeletesItsPolicyByName(t *testing.T) {
 	}
 }
 
+// TestNetworkNoneResumeRefusalNamesTheClaimRole (#19971 review): a claim
+// spoke upgraded without the patch grant fails at the resume, and the error
+// names the claim-only Role to bind, never the copy Role.
+func TestNetworkNoneResumeRefusalNamesTheClaimRole(t *testing.T) {
+	api := newFakeAPI()
+	api.patchErr = http.StatusForbidden
+	srv := httptest.NewServer(api.handler(t))
+	defer srv.Close()
+	l := newLauncher(srv, Options{Network: NetworkNone})
+	_, err := l.Run(context.Background(), specFor("/data/agents/sandbox/deps-123"))
+	if err == nil {
+		t.Fatal("Run succeeded with the resume forbidden")
+	}
+	msg := err.Error()
+	for _, want := range []string{"needs the patch verb on jobs", claimNetworkNoneRoleName, claimNetworkNoneRoleFile} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("err = %q, want it to contain %q", msg, want)
+		}
+	}
+	if strings.Contains(msg, copyRoleName) {
+		t.Errorf("err = %q points a claim spoke at the copy Role", msg)
+	}
+}
+
 func TestNetworkHostAndDefaultManifests(t *testing.T) {
 	for _, network := range []string{NetworkHost, NetworkDefault, ""} {
 		api := newFakeAPI()
