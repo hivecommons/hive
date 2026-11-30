@@ -1713,6 +1713,9 @@ func runIssueUnparkSweepIfDue(ctx context.Context, ghClient *github.Client, cfg,
 		// is routed to the fix lane under the automerge lane's merger trust.
 		HumanChangeRequests: review.DefaultHumanChangeRequests(),
 		TrustedMerger:       trustedMergerFunc(cfg),
+		// A PR whose verdict asks a person takes the answer whatever its
+		// stage label says.
+		PRDecisionAsked: prDecisionAskedFunc(cfg, logger),
 		PRAudit: func(event github.PullRequestDecisionEvent) {
 			if dashSrv == nil {
 				return

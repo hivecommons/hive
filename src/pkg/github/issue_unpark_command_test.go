@@ -37,6 +37,8 @@ type unparkWireIssue struct {
 	MaintainerCanModify bool   `json:"-"`
 	// Files feeds pulls/{n}/files (an adopted fork's workflow-path check).
 	Files []string `json:"-"`
+	// MergeableState, when set, feeds the pulls/{n} mergeable_state.
+	MergeableState string `json:"-"`
 	// UpdatedAt is the item's updated_at in the list; empty omits it, which
 	// keeps the sweep's per-item read cache out of the test.
 	UpdatedAt string `json:"updated_at,omitempty"`
@@ -228,6 +230,9 @@ func newUnparkServer(t *testing.T, owner, repo string, issues []unparkWireIssue,
 			if issue.HeadRepo != "" {
 				pull["head"] = map[string]any{"sha": issue.HeadSHA, "repo": map[string]any{"full_name": issue.HeadRepo}}
 				pull["maintainer_can_modify"] = issue.MaintainerCanModify
+			}
+			if issue.MergeableState != "" {
+				pull["mergeable_state"] = issue.MergeableState
 			}
 			_ = json.NewEncoder(w).Encode(pull)
 

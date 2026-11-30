@@ -105,6 +105,39 @@ func (e ownershipEnv) answeredChangeRequest(pr github.PullRequest, holds []pipel
 	return req, verdictHeld
 }
 
+// answeredApproval is the person's `/hive decision approve` recorded on
+// pr's current head after every requires_human hold on the PR began. It
+// does not release the hold: the board lifts a verdict hold by the release
+// rules the self-merge sweep and the merge-request relay apply (an Approve
+// review or a `/hive approve` reply, #12962), and those do not read the
+// comment. It only keeps the row from saying nobody answered.
+func (e ownershipEnv) answeredApproval(pr github.PullRequest, holds []pipeline.ReviewHold) (review.HumanChangeRequest, bool) {
+	if e.reviewSwarm.answer == nil || strings.TrimSpace(pr.HeadSHA) == "" {
+		return review.HumanChangeRequest{}, false
+	}
+	req, ok := e.reviewSwarm.answer(pr.Repo, pr.Number, pr.HeadSHA)
+	if !ok || !req.IsApproval() || req.Source != review.HumanChangeRequestSourceDecision {
+		return review.HumanChangeRequest{}, false
+	}
+	for _, h := range holds {
+		if h.Kind == pipeline.ReviewHoldRequiresHuman && !h.Since.IsZero() && !req.RecordedAt.After(h.Since) {
+			return review.HumanChangeRequest{}, false
+		}
+	}
+	return req, true
+}
+
+// answeredApprovalReason is the your-turn reason for a requires_human hold
+// whose question a recorded `/hive decision approve` answered on the head:
+// the answer is kept, and the row names what lifts the hold.
+func answeredApprovalReason(req review.HumanChangeRequest) string {
+	who := "Your"
+	if a := strings.TrimSpace(req.Actor); a != "" {
+		who = "@" + a + "'s"
+	}
+	return "Hive's review needs a human decision: " + who + " /hive decision approve on this head is recorded; the review hold lifts on a GitHub Approve review or a /hive approve reply"
+}
+
 // answerableReviewHold reports whether a person's answer settles h: a
 // requires_human or reject verdict does; the dispatcher's hold and the
 // fix-loop cap stay with the owner whatever was answered.
@@ -248,6 +281,9 @@ func (e ownershipEnv) reviewHoldOwnership(pr github.PullRequest, withinAdjudicat
 		return yourTurn(OwnershipReasonReviewRejected, "Hive's review rejected this pull request"), true
 	}
 	if _, ok := pick(pipeline.ReviewHoldRequiresHuman); ok {
+		if req, ok := e.answeredApproval(pr, holds); ok {
+			return yourTurn(OwnershipReasonReviewRequiresHuman, answeredApprovalReason(req)), true
+		}
 		if o, ok := e.reviewDeciderOwnership(pr, holds); ok {
 			return o, true
 		}
