@@ -308,7 +308,11 @@ type JoinArgs struct {
 	// Vexa's per-speak voice). Empty uses Quorum's default.
 	VoiceID string `json:"voice_id,omitempty"`
 	// HostName names the companion's mic channel speaker.
-	HostName       string `json:"host_name,omitempty"`
+	HostName string `json:"host_name,omitempty"`
+	// SpeechAllowed lets a companion meeting's say speak through the
+	// person's microphone (quorum docs/contract.md). A Quorum without it
+	// ignores it and keeps answering say with platform_unavailable.
+	SpeechAllowed  bool `json:"speech_allowed,omitempty"`
 	beforeDispatch func() error
 }
 

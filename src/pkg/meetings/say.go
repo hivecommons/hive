@@ -74,6 +74,18 @@ func (m *Manager) Say(ctx context.Context, id, text string) (SayResult, error) {
 	if mt.ConsentPostedAt == nil {
 		return SayResult{}, ErrConsentPending
 	}
+	return m.speak(ctx, mt, text)
+}
+
+// speak says a reply in mt: a companion meeting without the speech opt-in
+// never reaches Quorum's say, and one with it says the AI disclosure first.
+func (m *Manager) speak(ctx context.Context, mt Meeting, text string) (SayResult, error) {
+	if !companionSpeech(mt) {
+		return SayResult{}, errCompanionTextOnly
+	}
+	if err := m.discloseSpeech(ctx, mt); err != nil {
+		return SayResult{}, err
+	}
 	return m.say(ctx, mt.NativeID, text)
 }
 
@@ -114,7 +126,7 @@ func (m *Manager) goodbye(ctx context.Context, mt Meeting, ev Event, heardAt tim
 	spoken := ev.Type == EventSegment && mt.VoiceEnabled
 	if spoken {
 		start := time.Now()
-		_, err := m.say(cctx, mt.NativeID, LeavingText)
+		_, err := m.speak(cctx, mt, LeavingText)
 		if err == nil {
 			m.RecordReply(mt.ID, LeavingText, ReplyKindVoice, ReplyTriggerLeave, heardAt, time.Since(start), nil)
 			return
@@ -126,7 +138,7 @@ func (m *Manager) goodbye(ctx context.Context, mt Meeting, ev Event, heardAt tim
 	if err != nil && !spoken && mt.VoiceEnabled {
 		m.log.Info("[meetings] leaving confirmation not posted; speaking it", "meeting", mt.ID, "error", err)
 		start = time.Now()
-		if _, sayErr := m.say(cctx, mt.NativeID, LeavingText); sayErr == nil {
+		if _, sayErr := m.speak(cctx, mt, LeavingText); sayErr == nil {
 			m.RecordReply(mt.ID, LeavingText, ReplyKindVoice, ReplyTriggerLeave, heardAt, time.Since(start), nil)
 			return
 		}
