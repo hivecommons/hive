@@ -252,7 +252,7 @@ func TestHubCustomerStoreUnreadableResignupFileKeepsPerson(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			defer helperSetupTempDirs(t)()
 			fixtureUsers(t)
-			st := useHubCustomerStore(t, mode)
+			useHubCustomerStore(t, mode)
 			deleteAdminUser(t, newHandlerHub(), resignupLogin)
 			u := signUpAgain(t)
 			writeMatchConsent(t, u, "own", func(c *customerConsent) { c.Fields.RealName = true })
@@ -266,7 +266,7 @@ func TestHubCustomerStoreUnreadableResignupFileKeepsPerson(t *testing.T) {
 			if err := os.WriteFile(path, []byte("{not json"), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			st = useHubCustomerStore(t, mode)
+			st := useHubCustomerStore(t, mode)
 			if _, err := st.Get(id); err != nil {
 				t.Fatalf("the re-sign-up person was erased while its file was unreadable: %v", err)
 			}
