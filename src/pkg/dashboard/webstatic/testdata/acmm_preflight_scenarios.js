@@ -43,7 +43,7 @@ function setup(preflight, level) {
     } else if (/\/apply$/.test(url)) {
       body = { level, created: [], skipped: [] };
     } else if (url === '/api/config/governor/security') {
-      body = { ioscanFailMode: 'open' };
+      body = { ioscanClassifierFailMode: 'open' };
     }
     return Promise.resolve({ ok: status < 400, status, json: async () => body });
   });

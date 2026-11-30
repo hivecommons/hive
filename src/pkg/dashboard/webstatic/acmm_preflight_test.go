@@ -114,11 +114,11 @@ func TestACMMApplyPreflightListsUnmetAndChoices(t *testing.T) {
 			t.Errorf("body missing %q: %q", s, got.Body)
 		}
 	}
-	// Fail-open applies first, then saves the fail mode through the Security tab's endpoint.
+	// Fail-open applies first, then saves only ioscan.classifier.fail_mode, leaving ioscan.fail_mode alone.
 	if want := []string{acmmPreflightGET, acmmApplyPOST, acmmSecurityPUT}; !slices.Equal(got.methods(), want) {
 		t.Fatalf("calls = %v, want %v", got.methods(), want)
 	}
-	if body := got.Calls[2].Body; body != `{"ioscanFailMode":"open"}` {
+	if body := got.Calls[2].Body; body != `{"ioscanClassifierFailMode":"open"}` {
 		t.Errorf("fail-open save body = %s", body)
 	}
 }

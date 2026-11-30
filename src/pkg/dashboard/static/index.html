@@ -66681,7 +66681,7 @@ function burnAreaChart() {
         `<ul class="acmm-preflight-unmet">${items}</ul>`,
         '<div class="mt-2"><strong>Set it now</strong> opens the setting and does not apply the level yet.</div>',
         '<div class="mt-2"><strong>Apply anyway</strong> applies the level now.' + (classifier ? ' The input classifier fails closed, so kicks that carry untrusted text are withheld until it is configured.' : ' The settings above stay unset until you configure them.') + '</div>',
-        classifier ? '<div class="mt-2"><strong>Apply with classifier fail-open</strong> applies the level and sets the ioscan fail mode to open, so text passes on rule-cleaned when the classifier cannot answer.</div>' : '',
+        classifier ? '<div class="mt-2"><strong>Apply with classifier fail-open</strong> applies the level and sets only the input classifier fail mode (ioscan.classifier.fail_mode) to open, so text passes on rule-cleaned when the classifier cannot answer. The hive-wide ioscan fail mode for the rule scan is unchanged.</div>' : '',
         '<div class="mt-2">Setting a reviewer endpoint turns the Trajectory Review lane into a running lane. It pauses agents on divergence by default (<code>governor.trajectory.on_divergence</code>, default <code>pause</code>).</div>',
         `<div class="mt-2 acmm-pf-summary">${hiveDialogEscape(acmmApplySummary(level, pack))}</div>`,
       ].join('');
@@ -66773,20 +66773,21 @@ function burnAreaChart() {
     }
 
 
-    // Apply with classifier fail-open: the same save the Security tab's
-    // Input Defense fail mode control uses. The classifier follows the
-    // ioscan fail mode unless its own classifier-level override is set.
+    // Apply with classifier fail-open: sets ioscan.classifier.fail_mode only,
+    // which wins over ioscan.fail_mode for the classifier. The hive-wide
+    // ioscan.fail_mode (the rule scan's Critical-finding behavior) is left
+    // untouched (#20526).
     async function setACMMClassifierFailOpen() {
       try {
         const res = await fetch('/api/config/governor/security', {
           method: 'PUT',
           headers: _inceptionAuthHeaders(),
-          body: JSON.stringify({ ioscanFailMode: 'open' }),
+          body: JSON.stringify({ ioscanClassifierFailMode: 'open' }),
         });
         if (!res.ok) throw new Error(await saveErrorMessage(res));
-        showToast('ioscan fail mode set to open', 'success');
+        showToast('Input classifier fail mode set to open', 'success');
       } catch (err) {
-        showToast('Level applied, but setting the ioscan fail mode to open failed: ' + err.message, 'error');
+        showToast('Level applied, but setting the input classifier fail mode to open failed: ' + err.message, 'error');
       }
     }
 
