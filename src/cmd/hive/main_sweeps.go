@@ -3060,6 +3060,13 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 	for _, r := range plan.CheckRecoveredRevisits {
 		logger.Info("review revisit planned: a required check red when the verdict arrived has passed", "repo", r.Repo, "pr", r.Number, "head", r.HeadSHA, "checks", strings.Join(r.Checks, ","), "verdict_at", r.VerdictAt)
 	}
+	for _, e := range plan.CheckRecoveredEnded {
+		if e.KickedOnly == 0 {
+			logger.Info("review revisit ended: every owed perspective answered the re-review", "repo", e.Repo, "pr", e.Number, "head", e.HeadSHA, "verdict", string(e.Verdict), "answered", e.Answered, "kicked_only", e.KickedOnly)
+		} else {
+			logger.Info("review revisit ended: some owed perspectives answered without a dispatch stamp, or not at all", "repo", e.Repo, "pr", e.Number, "head", e.HeadSHA, "verdict", string(e.Verdict), "answered", e.Answered, "kicked_only", e.KickedOnly)
+		}
+	}
 	for _, f := range plan.ForcedFixes {
 		logger.Warn("review fix forced: changes_requested head starved by the revisit path", "repo", f.Repo, "pr", f.Number, "head", f.HeadSHA, "reason", f.Reason, "cycles", f.Cycles, "limit", review.RevisitStarvationCycles)
 	}

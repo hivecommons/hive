@@ -55,6 +55,19 @@ func writeRecoveredReport(t *testing.T, dir string, p review.Perspective, receiv
 	if p == recoveredAsker {
 		verdict = review.VerdictChangesRequested
 	}
+	writeRecoveredReportVerdict(t, dir, p, verdict, received, dispatched)
+}
+
+// recoveredReportPath is where perspective p's report on the PR is kept.
+func recoveredReportPath(dir string, p review.Perspective) string {
+	return filepath.Join(dir, review.ReportFilePrefix("hivecommons/hive", 4321)+string(p)+".json")
+}
+
+// writeRecoveredReportVerdict records perspective p's verdict on the PR's
+// head, from the reviewer's dispatch at dispatched, reaching the relay at
+// received.
+func writeRecoveredReportVerdict(t *testing.T, dir string, p review.Perspective, verdict review.Verdict, received, dispatched time.Time) {
+	t.Helper()
 	report := review.PerspectiveReport{
 		AgentReport: outputschema.AgentReport{
 			Lane: "review-swarm", Kind: outputschema.KindReview, Summary: string(p) + " review",
@@ -67,7 +80,7 @@ func writeRecoveredReport(t *testing.T, dir string, p review.Perspective, receiv
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, review.ReportFilePrefix(report.Repo, report.Number)+string(p)+".json"), raw, 0o600); err != nil {
+	if err := os.WriteFile(recoveredReportPath(dir, p), raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -97,8 +110,9 @@ func recoveredWiringCycle(t *testing.T, checks ...github.PRActivityCheck) review
 
 // recoveredAnswerKicks has the reviewer answer each review kick of plan:
 // the kicked perspective's report, for the dispatch row the kick wrote,
-// reaching the relay now. It returns the perspectives answered.
-func recoveredAnswerKicks(t *testing.T, dir string, plan review.DispatchPlan) []review.Perspective {
+// reaching the relay now. It keeps each perspective's verdict, or approves
+// every one when approve is set. It returns the perspectives answered.
+func recoveredAnswerKicks(t *testing.T, dir string, plan review.DispatchPlan, approve bool) []review.Perspective {
 	t.Helper()
 	var answered []review.Perspective
 	for _, k := range plan.ReviewKicks {
@@ -108,7 +122,11 @@ func recoveredAnswerKicks(t *testing.T, dir string, plan review.DispatchPlan) []
 		if i < 0 {
 			t.Fatalf("no dispatch row for kick %+v", k)
 		}
-		writeRecoveredReport(t, dir, k.Perspective, time.Now().UTC(), plan.State.Pending[i].Dispatched)
+		if approve {
+			writeRecoveredReportVerdict(t, dir, k.Perspective, review.VerdictApprove, time.Now().UTC(), plan.State.Pending[i].Dispatched)
+		} else {
+			writeRecoveredReport(t, dir, k.Perspective, time.Now().UTC(), plan.State.Pending[i].Dispatched)
+		}
 		answered = append(answered, k.Perspective)
 	}
 	return answered
@@ -148,7 +166,7 @@ func TestPlanReviewDispatch_RequiredCheckRecoveredAsksOnce(t *testing.T) {
 		if round > 2*len(review.DefaultPerspectives) {
 			t.Fatalf("re-review never ended: asked %v", asked)
 		}
-		asked = append(asked, recoveredAnswerKicks(t, dir, plan)...)
+		asked = append(asked, recoveredAnswerKicks(t, dir, plan, false)...)
 		plan = recoveredWiringCycle(t, green)
 		if len(plan.ReviewKicks) > 0 && (len(plan.State.CheckRecovered) != 1 || !plan.State.CheckRecovered[0].AnsweredAt.IsZero()) {
 			t.Fatalf("round %d: the ask ended with perspectives still to ask (asked %v): %+v", round, asked, plan.State.CheckRecovered)
@@ -164,6 +182,78 @@ func TestPlanReviewDispatch_RequiredCheckRecoveredAsksOnce(t *testing.T) {
 		if plan := recoveredWiringCycle(t, green); len(plan.ReviewKicks) != 0 || len(plan.CheckRecoveredRevisits) != 0 {
 			t.Fatalf("cycle %d after the re-review's changes_requested: review kicks %d, revisits %d; want none", i, len(plan.ReviewKicks), len(plan.CheckRecoveredRevisits))
 		}
+	}
+}
+
+// The re-review approves: every perspective answers approve, the one that
+// asked for changes last. The test does not run the relay; it checks the
+// relay's gate (review.KeepsPriorReport) on the reports written with the
+// planner's dispatch time, which lets the softer answer replace the old one
+// because the re-review was asked after it. The collect records approve for
+// the head, the re-review ends with that verdict (one end event, AnsweredAt
+// set), and the planner sends the head down its normal lane: no more kicks
+// and no withheld fix. The dashboard's
+// bot_pr_review_changes row reads the head's verdict and needs
+// changes_requested, so it no longer applies; that row lives in
+// pkg/dashboard and is not exercised here.
+func TestPlanReviewDispatch_RequiredCheckRecoveredReReviewApproves(t *testing.T) {
+	dir := redirectReviewPaths(t)
+	verdictAt := time.Now().UTC().Add(-4 * time.Hour)
+	writeRecoveredReports(t, dir, verdictAt)
+	prior, priorAt, ok := review.ReadReportFile(recoveredReportPath(dir, recoveredAsker))
+	if !ok || prior.Verdict != review.VerdictChangesRequested {
+		t.Fatalf("prior %s report = %+v (ok %v), want changes_requested", recoveredAsker, prior, ok)
+	}
+	if plan := recoveredWiringCycle(t, recoveredWiringCheck(recoveredRequired, "failure", verdictAt.Add(-10*time.Minute))); len(plan.ReviewKicks) != 0 {
+		t.Fatalf("red cycle: review kicks %d, want none", len(plan.ReviewKicks))
+	}
+	green := recoveredWiringCheck(recoveredRequired, "success", time.Now().UTC().Add(-time.Minute))
+	plan := recoveredWiringCycle(t, green)
+	if len(plan.ReviewKicks) != 1 {
+		t.Fatalf("green cycle: review kicks %d, want the re-review's first kick", len(plan.ReviewKicks))
+	}
+	var asked []review.Perspective
+	var ended []review.CheckRecoveredEnd
+	for round := 0; len(plan.ReviewKicks) > 0; round++ {
+		if round > 2*len(review.DefaultPerspectives) {
+			t.Fatalf("re-review never ended: asked %v", asked)
+		}
+		asked = append(asked, recoveredAnswerKicks(t, dir, plan, true)...)
+		plan = recoveredWiringCycle(t, green)
+		ended = append(ended, plan.CheckRecoveredEnded...)
+	}
+	if !slices.Equal(asked, review.DefaultPerspectives) {
+		t.Fatalf("perspectives asked after the recovery = %v, want each of %v once", asked, review.DefaultPerspectives)
+	}
+
+	next, _, ok := review.ReadReportFile(recoveredReportPath(dir, recoveredAsker))
+	if !ok || next.Verdict != review.VerdictApprove {
+		t.Fatalf("re-review %s report = %+v (ok %v), want approve", recoveredAsker, next, ok)
+	}
+	if review.KeepsPriorReport(prior, priorAt, next) {
+		t.Fatalf("the relay would keep the prior changes_requested over the re-review's approve")
+	}
+	artifact, err := review.LoadArtifact("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agg, ok := artifact.AggregateFor("hivecommons/hive", 4321, reviewTestSHA)
+	if !ok || agg.Verdict != review.VerdictApprove {
+		t.Fatalf("head verdict after the re-review = %+v (ok %v), want approve", agg, ok)
+	}
+	for i := 0; i < 2; i++ {
+		after := recoveredWiringCycle(t, green)
+		if len(after.ReviewKicks) != 0 || len(after.FixKicks) != 0 || len(after.WithheldFixes) != 0 || len(after.CheckRecoveredRevisits) != 0 {
+			t.Fatalf("cycle %d after the approve: review kicks %d, fix kicks %d, withheld %d, revisits %d; want none", i, len(after.ReviewKicks), len(after.FixKicks), len(after.WithheldFixes), len(after.CheckRecoveredRevisits))
+		}
+		ended = append(ended, after.CheckRecoveredEnded...)
+		plan = after
+	}
+	if len(ended) != 1 || ended[0].Verdict != review.VerdictApprove {
+		t.Fatalf("re-review ends = %+v, want exactly one, with verdict approve", ended)
+	}
+	if len(plan.State.CheckRecovered) != 1 || plan.State.CheckRecovered[0].AnsweredAt.IsZero() {
+		t.Fatalf("record = %+v, want the re-review closed", plan.State.CheckRecovered)
 	}
 }
 
