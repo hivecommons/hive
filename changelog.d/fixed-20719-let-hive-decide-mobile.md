@@ -1,0 +1,1 @@
+- fix: Let hive decide on the phone layout opens its Needs human popover on a tap, shows the preview as the full-screen sheet with its spinner and then the recommendation, and shows an error with Retry instead of a stuck panel (#20719)
