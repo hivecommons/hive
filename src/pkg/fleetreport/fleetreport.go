@@ -450,9 +450,12 @@ func Evaluate(obs Observation, prev State, dryRun bool) Result {
 //     "Login required" notification with the login command, and the watchdog
 //     raises a dashboard alert. Every upstream sighting (#15021, #16953,
 //     #19628) ended in an owner re-login (#19628).
+//   - github_credentials_rejected: GitHub answered 401 Bad credentials, so
+//     the token this spoke uses was revoked, expired or is wrong. Only the
+//     operator can replace it; the WARN stays in the spoke's logs (#20621).
 func localOnlyCondition(ev Evidence) bool {
 	switch ev.Class {
-	case ClassGitHubAppNotInstalled, ClassAgentLoginRequired:
+	case ClassGitHubAppNotInstalled, ClassAgentLoginRequired, ClassGitHubCredentialsRejected:
 		return true
 	}
 	return false
