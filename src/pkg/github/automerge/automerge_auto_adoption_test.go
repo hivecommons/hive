@@ -732,7 +732,6 @@ func TestAutoAdoptionAuthorReplyForcedAndRequestedStillAdopt(t *testing.T) {
 // lane reason from before the approval) the adoption waits, and nothing is
 // recorded as a hold.
 func TestAutoAdoptionAuthorReplyApprovalHoldsDirectionAdopts(t *testing.T) {
-	const red = "required-check-failing:unit"
 	for _, tc := range []struct {
 		name    string
 		kind    string
