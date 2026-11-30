@@ -43,7 +43,7 @@ const (
 	EnvWorkflowTasksSchedulesEnabled     = "HIVE_WORKFLOW_TASKS_SCHEDULES_ENABLED"
 	EnvWorkflowTasksRetentionRuns        = "HIVE_WORKFLOW_TASKS_RETENTION_RUNS"
 	EnvWorkflowTasksRetentionDays        = "HIVE_WORKFLOW_TASKS_RETENTION_DAYS"
-	EnvWorkflowTasksTriggerTokensEnabled = "HIVE_WORKFLOW_TASKS_TRIGGER_TOKENS_ENABLED"
+	EnvWorkflowTasksTriggerTokensEnabled = "HIVE_WORKFLOW_TASKS_TRIGGER_TOKENS_ENABLED" // #nosec G101 -- the name of an on/off switch, not a credential
 )
 
 // Defaults and bounds for workflow.tasks.
