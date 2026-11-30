@@ -44,6 +44,8 @@ func TestSystemAlertMessagesAreEscapedThenLinkified(t *testing.T) {
 	script.WriteString(jsFunc(t, html, "normalizeGitHubRepoContext") + "\n")
 	script.WriteString(jsFunc(t, html, "linkifyGitHubRefs") + "\n")
 	script.WriteString(jsFunc(t, html, "escapeHtmlAndLinkify") + "\n")
+	script.WriteString(jsFunc(t, html, "stopSystemAlertLinkClicks") + "\n")
+	script.WriteString(jsFunc(t, html, "renderSystemAlerts") + "\n")
 	script.WriteString(`
 // A message containing a URL produces a clickable, new-tab anchor.
 const withUrl = escapeHtmlAndLinkify(
@@ -68,6 +70,15 @@ assert.match(hostile, /<a class="system-alert-link" href="https:\/\/example\.com
 // A message with no URL is left byte-identical to plain escaping.
 const plain = 'GitHub App permission missing: contents:write';
 assert.equal(escapeHtmlAndLinkify(plain), escapeHtml(plain));
+// Only the classifier alert gets an internal deep link to the exact setting.
+const banner = { style: {}, innerHTML: '', querySelectorAll: () => [] };
+globalThis.document = { getElementById: () => banner };
+globalThis.esc = escapeHtml;
+renderSystemAlerts([{ id: 'ioscan-classifier-blocked', severity: 'error', message: '<unsafe>' }]);
+assert.ok(banner.innerHTML.includes('href="#settings/governor.trajectory.endpoint"'));
+assert.ok(banner.innerHTML.includes('&lt;unsafe&gt;'));
+renderSystemAlerts([{ id: 'other', severity: 'error', message: 'other' }]);
+assert.ok(!banner.innerHTML.includes('#settings/'));
 console.log('ok');
 `)
 	if out, err := exec.Command(node, "-e", script.String()).CombinedOutput(); err != nil {

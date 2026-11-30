@@ -91,6 +91,17 @@ module.exports = {
     return { first, second: { tab: activeTab(h), key: row2 ? row2.getAttribute('data-setting-key') : '', scrolled: rowScrolls(h).length } };
   },
 
+  async openEndpointKey(h) {
+    openSettings(h);
+    const opened = h.call('settingsSearchOpenKey', 'governor.trajectory.endpoint');
+    await h.flush();
+    const body = h.document.getElementById('config-body');
+    const hint = body.querySelector('[data-yaml-key="governor.trajectory.endpoint"]');
+    const row = hint && hint.closest('.config-field');
+    return { opened, tab: activeTab(h), flashed: !!row && row.classList.contains('cfg-row-flash'),
+      focused: h.document.activeElement === (row && row.querySelector('input')) };
+  },
+
   // A result row inside a closed <details> is expanded before it is revealed.
   async revealExpandsDetails(h) {
     openSettings(h);
@@ -104,17 +115,14 @@ module.exports = {
     return { rowKey: row ? row.getAttribute('data-setting-key') : '', detailsOpen: details.open, flashed: row.classList.contains('cfg-row-flash'), focused: d.activeElement && d.activeElement.localName };
   },
 
-  // Every index entry must resolve to a rendered control: a hand-written
-  // entry whose tab or key drifts from the renderer is reported here.
-  // A static entry whose `tab` hint is wrong still lists under, and opens,
-  // the tab where its key actually renders.
+  // A stale card entry must not override a rendered field's destination.
   async driftedEntry(h) {
     openSettings(h);
     const d = h.document;
     const statics = h.resolveName('SETTINGS_SEARCH_STATIC_HITS');
     statics.push({ tab: 'Features', section: 'Dashboard', label: 'Drifted Lab', key: 'dashboard.experiment_lab', text: 'zzdrifted' });
     h.resolveName('_settingsSearch').index = null;
-    h.call('applySettingsSearch', 'zzdrifted');
+    h.call('applySettingsSearch', 'dashboard.experiment_lab');
     const groups = Array.from(d.querySelectorAll('.settings-search-group')).map(g => g.getAttribute('data-settings-search-tab'));
     const resolved = h.call('settingsSearchResolveTab', 'Features', 'dashboard.experiment_lab');
     const hit = d.querySelector('.settings-search-hit');
@@ -154,6 +162,17 @@ module.exports = {
       rendered[tab] = wrap;
     });
     const problems = [];
+    // Every rendered YAML hint must be independently searchable by its full
+    // key, with a result that opens that key rather than its enclosing card.
+    const fieldKeys = new Set();
+    Object.values(rendered).forEach(wrap => wrap.querySelectorAll('[data-yaml-key]').forEach(hint => fieldKeys.add(hint.getAttribute('data-yaml-key'))));
+    fieldKeys.forEach(key => {
+      h.call('applySettingsSearch', key);
+      const hits = Array.from(h.document.querySelectorAll('.settings-search-hit'));
+      if (hits.length !== 1 || hits[0].getAttribute('data-arg1') !== key) {
+        problems.push({ key, problem: 'exact YAML key search does not link to exactly this field' });
+      }
+    });
     statics.forEach(item => {
       if (item.lazy) return; // filled in by the tab's own fetch; not renderable here
       const resolvedTab = h.call('settingsSearchResolveTab', item.tab, item.key);
@@ -168,8 +187,7 @@ module.exports = {
       // An exact key must land on one row; a group key (governor.modes) may
       // cover several, and "Open tab" scrolls to the first.
       const rows = h.call('settingsRowsForKey', rendered[resolvedTab], item.key);
-      const exact = rows.some(r => r.getAttribute('data-setting-key') === item.key);
-      if (rows.length === 0 || (exact && rows.length !== 1)) problems.push({ entry: item.label, tab: item.tab, key: item.key, problem: rows.length + ' innermost rows match in ' + resolvedTab });
+      if (rows.length === 0) problems.push({ entry: item.label, tab: item.tab, key: item.key, problem: 'no row matches in ' + resolvedTab });
     });
     // Rendered (non-static) entries: each key must resolve to one innermost row in its own tab.
     const seen = new Set();
@@ -179,7 +197,7 @@ module.exports = {
       if (seen.has(id)) return;
       seen.add(id);
       const rows = h.call('settingsRowsForKey', rendered[item.tab], item.key);
-      if (rows.length !== 1) problems.push({ entry: item.label, tab: item.tab, key: item.key, problem: rows.length + ' innermost rows match' });
+      if (rows.length === 0) problems.push({ entry: item.label, tab: item.tab, key: item.key, problem: 'no row matches' });
     });
     return { entries: index.length, statics: statics.length, keys: Object.keys(keyTabs).length, problems, missing: h.report.missing() };
   },

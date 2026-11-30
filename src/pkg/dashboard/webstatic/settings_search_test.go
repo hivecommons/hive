@@ -103,6 +103,19 @@ func TestSettingsSearchRowClickAndEnter(t *testing.T) {
 	}
 }
 
+func TestSettingsSearchEndpointDeepLink(t *testing.T) {
+	var got struct {
+		Opened  bool   `json:"opened"`
+		Tab     string `json:"tab"`
+		Flashed bool   `json:"flashed"`
+		Focused bool   `json:"focused"`
+	}
+	settingsSearchScenario(t, "openEndpointKey", &got)
+	if !got.Opened || got.Tab != "Features" || !got.Flashed || !got.Focused {
+		t.Errorf("endpoint deep link: %+v", got)
+	}
+}
+
 // A target inside a collapsed <details> is expanded before being revealed.
 func TestSettingsSearchRevealExpandsDetails(t *testing.T) {
 	var got struct {
