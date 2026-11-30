@@ -389,14 +389,14 @@ func crmOnlySaveConsents(st *store.Store, path string, records map[string]custom
 	// A re-sign-up saved before #20117 has no colony person of its own yet:
 	// it gets one, recorded in its JSON, before its consent is written. A
 	// removal needs none (an account being deleted must not get one).
-	if len(records) > 0 {
-		if assigned, err := crmAssignFreshPersonID(u); err != nil {
+	reassigned := false
+	if len(records) > 0 && crmAssignFreshPersonID(u) {
+		// Only the new id is written into the record as it is on disk now;
+		// its other fields are left exactly as they are.
+		if err := crmRecordFreshPersonID(u); err != nil {
 			return err
-		} else if assigned {
-			if err := saveSaaSUser(u); err != nil {
-				return err
-			}
 		}
+		reassigned = true
 	}
 	hubCRM.mu.Lock()
 	defer hubCRM.mu.Unlock()
@@ -413,10 +413,14 @@ func crmOnlySaveConsents(st *store.Store, path string, records map[string]custom
 		}
 		// A record not yet moved: its CRM fields are still in the JSON.
 		full := *u
-		if full.CRMInColony {
+		if full.CRMInColony && !reassigned {
 			return fmt.Errorf("hub customer store: colony-only record missing for a stripped user")
 		}
-		rec.Fields = crmFieldsOf(&full)
+		// A stripped account whose own person was erased (it just got a
+		// new one) has no CRM fields left anywhere; it starts empty.
+		if !full.CRMInColony {
+			rec.Fields = crmFieldsOf(&full)
+		}
 	}
 	rec.Consents = nil
 	if len(records) > 0 {

@@ -345,6 +345,10 @@ type SaaSUser struct {
 	// (or found them in the JSON); never serialized. A colony-only save of a
 	// record read without it leaves the colony copy alone.
 	crmOverlaid bool
+	// crmNewSignup marks a record ensureSaaSUser just created; never
+	// serialized. Only such a save may give the account a new colony
+	// person after an erasure (#20117).
+	crmNewSignup bool
 }
 
 // Length caps for the admin-editable contact fields. These are free text

@@ -253,7 +253,14 @@ on the JSON. Check the first boot's `hub customer store: boot sync` line for
   `crm_person_id` in the user's JSON) and no identities, so the erased
   identity is never attached and nothing the erased person held comes back.
   The account works normally and its consent is its own, granted fresh.
-  Deleting it erases that new person the same way.
+  Deleting it erases that new person the same way. Its id starts with
+  `hub-resignup-`; while any user file is unreadable, a boot never erases
+  such a person. Releases before #20117 do not know `crm_person_id`: rolling
+  the hub back to one erases these people's colony records as orphans on its
+  next boot, so export first (`hive colony export`) if any account signed up
+  again after an erasure. An account saved after an erasure by such a
+  release gets its own person at the next boot sync or on its first consent
+  grant.
 - **Consent records** are mirrored as colony Consent records. In `colony`
   mode the match answer and the Profile sharing page also read the grant
   from colony, which can only narrow what the file grants (a field crosses

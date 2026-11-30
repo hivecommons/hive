@@ -740,6 +740,7 @@ func syncHubCustomerStore(ctx context.Context, st *store.Store) (hubCustomerStor
 	defer hubCRM.mu.Unlock()
 	onDisk := make(map[string]bool, len(files))
 	synced := make(map[string]bool, len(files))
+	unreadable := 0
 	for _, f := range files {
 		if err := ctx.Err(); err != nil {
 			return rep, err
@@ -749,8 +750,13 @@ func syncHubCustomerStore(ctx context.Context, st *store.Store) (hubCustomerStor
 		if err != nil {
 			hubCRM.markCRM(f.ID, err)
 			rep.Failed++
+			unreadable++
 			continue
 		}
+		// An account saved after an erasure by an earlier release gets its
+		// own colony person here (#20117), so it can sync and move to
+		// colony-only like everyone else.
+		crmBootFreshPersonLocked(st, u)
 		id := crmPersonID(u)
 		onDisk[id] = true
 		if synced[id] {
@@ -772,7 +778,7 @@ func syncHubCustomerStore(ctx context.Context, st *store.Store) (hubCustomerStor
 
 	// Erase people whose JSON record is gone (deleted while colony.db was
 	// not open).
-	if rep.Forgotten, rep.OrphansHeld, err = forgetHubOrphans(st, onDisk); err != nil {
+	if rep.Forgotten, rep.OrphansHeld, err = forgetHubOrphans(st, onDisk, unreadable); err != nil {
 		return rep, err
 	}
 
@@ -790,12 +796,21 @@ func syncHubCustomerStore(ctx context.Context, st *store.Store) (hubCustomerStor
 // onDisk, the user records found in /data/saas/users. onDisk is keyed by file
 // name as well as person id, so a record that exists but does not parse is
 // never treated as deleted. The caller holds hubCRM.mu.
-func forgetHubOrphans(st *store.Store, onDisk map[string]bool) (forgotten, held int, err error) {
+//
+// A person of a re-sign-up after an erasure (#20117) is named only inside
+// the user file, not by its file name, so while any user file is unreadable
+// no such person is erased: it is held until the file reads again.
+func forgetHubOrphans(st *store.Store, onDisk map[string]bool, unreadable int) (forgotten, held int, err error) {
 	var orphans []string
 	if err := st.List(func(p store.Person) error {
-		if !onDisk[p.ID] {
-			orphans = append(orphans, p.ID)
+		if onDisk[p.ID] {
+			return nil
 		}
+		if unreadable > 0 && crmIsFreshPersonID(p.ID) {
+			held++
+			return nil
+		}
+		orphans = append(orphans, p.ID)
 		return nil
 	}); err != nil {
 		return 0, 0, err
@@ -810,7 +825,7 @@ func forgetHubOrphans(st *store.Store, onDisk map[string]bool) (forgotten, held 
 	if len(orphans) > limit {
 		slog.Warn("hub customer store: too many people without a json record; none erased this boot",
 			"orphans", len(orphans), "limit", limit, "colony_people", people)
-		return 0, len(orphans), nil
+		return 0, held + len(orphans), nil
 	}
 	for _, id := range orphans {
 		if _, err := st.Forget(id); err != nil && !errors.Is(err, store.ErrNotFound) {
@@ -819,7 +834,7 @@ func forgetHubOrphans(st *store.Store, onDisk map[string]bool) (forgotten, held 
 		delete(hubCRM.dirty, id)
 		forgotten++
 	}
-	return forgotten, 0, nil
+	return forgotten, held, nil
 }
 
 // forgetHubOrphansColonyOnly is the forget pass of a colony-only boot, which
@@ -832,6 +847,7 @@ func forgetHubOrphansColonyOnly(ctx context.Context, st *store.Store) (forgotten
 		return 0, 0, err
 	}
 	onDisk := make(map[string]bool, 2*len(files))
+	unreadable := 0
 	for _, f := range files {
 		if err := ctx.Err(); err != nil {
 			return 0, 0, err
@@ -841,11 +857,13 @@ func forgetHubOrphansColonyOnly(ctx context.Context, st *store.Store) (forgotten
 			if id := crmPersonID(u); id != "" {
 				onDisk[id] = true
 			}
+		} else {
+			unreadable++
 		}
 	}
 	hubCRM.mu.Lock()
 	defer hubCRM.mu.Unlock()
-	return forgetHubOrphans(st, onDisk)
+	return forgetHubOrphans(st, onDisk, unreadable)
 }
 
 // errCRMSkipped marks a person colony refuses on purpose: a forgotten

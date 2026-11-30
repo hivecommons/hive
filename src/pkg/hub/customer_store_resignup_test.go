@@ -19,10 +19,15 @@ const resignupLogin = "ada-example"
 // on the new person.
 var erasedValues = []string{"Ada Example", "met at a synthetic conference", "Example Org", "U000EXAMPLE", "ada@corp.example"}
 
-// signUpAgain saves a new account for resignupLogin, as a sign-up does.
+// signUpAgain signs resignupLogin up through the real sign-up path, then
+// joins it to the "own" hive.
 func signUpAgain(t *testing.T) *SaaSUser {
 	t.Helper()
-	u := &SaaSUser{GitHubUsername: resignupLogin, CreatedAt: "2026-11-30T00:00:00Z", Hives: map[string]string{"own": "viewer"}}
+	if loadSaaSUser(resignupLogin) != nil {
+		t.Fatal("the account still exists before the sign-up")
+	}
+	u := ensureSaaSUser(resignupLogin)
+	u.Hives = map[string]string{"own": "viewer"}
 	if err := saveSaaSUser(u); err != nil {
 		t.Fatalf("sign-up after an erasure: %v", err)
 	}
@@ -40,7 +45,7 @@ func assertNewPerson(t *testing.T, st *store.Store, u *SaaSUser) store.Person {
 	t.Helper()
 	oldID := crmPersonID(&SaaSUser{GitHubUsername: resignupLogin})
 	newID := crmPersonID(u)
-	if !crmFreshPerson(u) || newID == oldID || strings.Contains(newID, resignupLogin) {
+	if !crmFreshPerson(u) || newID == oldID || strings.Contains(newID, resignupLogin) || !crmIsFreshPersonID(newID) {
 		t.Fatalf("new account colony id = %q (erased id %q), want a new id holding no login", newID, oldID)
 	}
 	if _, err := st.Get(oldID); !errors.Is(err, store.ErrNotFound) {
@@ -182,4 +187,125 @@ func TestHubCustomerStoreResignupJSONModeUntouched(t *testing.T) {
 	if crmFreshPerson(u) {
 		t.Fatalf("json mode gave the account a colony person: %q", u.CRMPersonID)
 	}
+}
+
+// freshPeople lists the colony people the hub gave re-sign-ups.
+func freshPeople(t *testing.T, st *store.Store) []string {
+	t.Helper()
+	var ids []string
+	if err := st.List(func(p store.Person) error {
+		if crmIsFreshPersonID(p.ID) {
+			ids = append(ids, p.ID)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return ids
+}
+
+// A save of a copy loaded before the delete never puts the erased record
+// into a new person: only a sign-up gets one.
+func TestHubCustomerStoreStaleSaveAfterErasureMakesNoPerson(t *testing.T) {
+	for _, mode := range []string{hubCustomerStoreColonyOnly, hubCustomerStoreColony} {
+		t.Run(mode, func(t *testing.T) {
+			defer helperSetupTempDirs(t)()
+			fixtureUsers(t)
+			st := useHubCustomerStore(t, mode)
+			stale := loadSaaSUser(resignupLogin)
+			deleteAdminUser(t, newHandlerHub(), resignupLogin)
+			_ = saveSaaSUser(stale)
+			if ids := freshPeople(t, st); len(ids) != 0 {
+				t.Fatalf("a stale save after the delete made colony people %v", ids)
+			}
+		})
+	}
+}
+
+// The boot sync gives an account saved after an erasure by an earlier
+// release its own person and records it, so it syncs like everyone else.
+func TestHubCustomerStoreBootGivesPreFixResignupAPerson(t *testing.T) {
+	defer helperSetupTempDirs(t)()
+	fixtureUsers(t)
+	useHubCustomerStore(t, hubCustomerStoreColony)
+	deleteAdminUser(t, newHandlerHub(), resignupLogin)
+	closeHubCustomerStore()
+	if err := os.WriteFile(filepath.Join(saasUsersDir, resignupLogin+".json"),
+		[]byte(`{"github_username":"`+resignupLogin+`","hives":{"own":"viewer"},"full_name":"New Name"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st := useHubCustomerStore(t, hubCustomerStoreColony)
+	u := loadSaaSUser(resignupLogin)
+	if u == nil || userFileJSON(t, u)["crm_person_id"] != crmPersonID(u) {
+		t.Fatalf("boot did not record a person for the pre-fix account: %+v", u)
+	}
+	assertNewPerson(t, st, u)
+	if hubCRM.isDirty(crmPersonID(u)) {
+		t.Fatal("the pre-fix account did not sync at boot")
+	}
+}
+
+// A user file that cannot be read never gets its re-sign-up person erased
+// by a boot's orphan pass: the person is held until the file reads again.
+func TestHubCustomerStoreUnreadableResignupFileKeepsPerson(t *testing.T) {
+	for _, mode := range []string{hubCustomerStoreColony, hubCustomerStoreColonyOnly} {
+		t.Run(mode, func(t *testing.T) {
+			defer helperSetupTempDirs(t)()
+			fixtureUsers(t)
+			st := useHubCustomerStore(t, mode)
+			deleteAdminUser(t, newHandlerHub(), resignupLogin)
+			u := signUpAgain(t)
+			writeMatchConsent(t, u, "own", func(c *customerConsent) { c.Fields.RealName = true })
+			id := crmPersonID(u)
+			path := mustUserPath(t, u)
+			good, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			closeHubCustomerStore()
+			if err := os.WriteFile(path, []byte("{not json"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			st = useHubCustomerStore(t, mode)
+			if _, err := st.Get(id); err != nil {
+				t.Fatalf("the re-sign-up person was erased while its file was unreadable: %v", err)
+			}
+			closeHubCustomerStore()
+			if err := os.WriteFile(path, good, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			st = useHubCustomerStore(t, mode)
+			if _, err := st.Get(id); err != nil {
+				t.Fatalf("the re-sign-up person is gone once the file reads again: %v", err)
+			}
+			if c := readMatchConsent(t, loadSaaSUser(resignupLogin), "own"); !c.Fields.RealName {
+				t.Fatalf("consent after the file came back = %+v", c)
+			}
+		})
+	}
+}
+
+// An account whose own person was erased behind its back (an older release
+// that did not know crm_person_id) is moved to another new person on its
+// next consent grant instead of failing with 500.
+func TestHubColonyOnlyResignupPersonErasedAgainRecovers(t *testing.T) {
+	defer helperSetupTempDirs(t)()
+	fixtureUsers(t)
+	st := useHubCustomerStore(t, hubCustomerStoreColonyOnly)
+	deleteAdminUser(t, newHandlerHub(), resignupLogin)
+	u := signUpAgain(t)
+	first := crmPersonID(u)
+	if _, err := st.Forget(first); err != nil {
+		t.Fatal(err)
+	}
+	delete(hubCRM.fresh, strings.TrimSpace(userCanonicalID(u)))
+	writeMatchConsent(t, loadSaaSUser(resignupLogin), "own", func(c *customerConsent) { c.Fields.RealName = true })
+	got := loadSaaSUser(resignupLogin)
+	if crmPersonID(got) == first {
+		t.Fatal("the account still names its erased person")
+	}
+	if c := readMatchConsent(t, got, "own"); !c.Fields.RealName {
+		t.Fatalf("consent = %+v", c)
+	}
+	assertNewPerson(t, st, got)
 }
