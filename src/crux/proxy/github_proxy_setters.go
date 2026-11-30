@@ -109,8 +109,33 @@ func (p *GitHubProxy) SetAppBotIdentityFunc(fn func() (userID int64, login strin
 	p.appBotIdentityMu.Unlock()
 }
 
+// pushAppBotIdentity returns the installed lookup routed through the
+// policy-seam guard (#19224), bounded like a GitHub lookup because the first
+// call may resolve the bot over the network: a lookup that panics or times
+// out answers AppBotIdentityPending, which refuses the push (fail closed).
+// nil when none is installed.
 func (p *GitHubProxy) pushAppBotIdentity() pushAppBotIdentity {
 	p.appBotIdentityMu.RLock()
-	defer p.appBotIdentityMu.RUnlock()
-	return p.appBotIdentity
+	fn := p.appBotIdentity
+	p.appBotIdentityMu.RUnlock()
+	if fn == nil {
+		return nil
+	}
+	return func() (int64, string) {
+		type answer struct {
+			userID int64
+			login  string
+		}
+		a, ok := callPolicySeam(p, appBotIdentityGate, referenceLookupTimeout, func() answer {
+			id, login := fn()
+			return answer{id, login}
+		})
+		if !ok {
+			return AppBotIdentityPending, ""
+		}
+		return a.userID, a.login
+	}
 }
+
+// appBotIdentityGate names the App bot identity seam in guard logs.
+const appBotIdentityGate = "App bot identity"

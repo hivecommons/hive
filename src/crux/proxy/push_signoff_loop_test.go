@@ -25,7 +25,20 @@ type pushSignoffLoopHarness struct {
 
 func newPushSignoffLoopHarness(t *testing.T) *pushSignoffLoopHarness {
 	t.Helper()
-	p := newTestProxy()
+	return newPushSignoffLoopHarnessFor(t, newTestProxy())
+}
+
+// newPushSignoffLoopHarnessFor is newPushSignoffLoopHarness over a proxy the
+// test configured (a stubbed GitHub lookup, ownership seams).
+func newPushSignoffLoopHarnessFor(t *testing.T, p *GitHubProxy) *pushSignoffLoopHarness {
+	t.Helper()
+	return newPushSignoffLoopHarnessForHost(t, p, "github.com")
+}
+
+// newPushSignoffLoopHarnessForHost is newPushSignoffLoopHarnessFor for
+// requests bound for host (api.github.com for REST and GraphQL writes).
+func newPushSignoffLoopHarnessForHost(t *testing.T, p *GitHubProxy, host string) *pushSignoffLoopHarness {
+	t.Helper()
 	clientConn, proxyClient := net.Pipe()
 	upstreamConn, proxyUpstream := net.Pipe()
 	h := &pushSignoffLoopHarness{
@@ -35,7 +48,7 @@ func newPushSignoffLoopHarness(t *testing.T) *pushSignoffLoopHarness {
 	}
 	go func() {
 		defer close(h.loopDone)
-		p.proxyHTTPHost(proxyClient, proxyUpstream, "github.com", "scanner", agent.ModeIssuesAndPRs, agent.AgentCapabilities{})
+		p.proxyHTTPHost(proxyClient, proxyUpstream, host, "scanner", agent.ModeIssuesAndPRs, agent.AgentCapabilities{})
 		_ = proxyClient.Close()
 	}()
 	go func() {

@@ -2218,6 +2218,19 @@ const auditPRAttributionWindow = 14 * 24 * time.Hour
 // stateless; OutputActionsSince touches no receiver state, so a zero-value
 // AuditLog is safe here.
 func auditPRAgents(org string, since time.Time, auditPath string) map[string]string {
+	return auditPRAgentsFiltered(org, since, auditPath, false)
+}
+
+// auditPRAgentsOpened is auditPRAgents without the reuse rows: a relay
+// request that was answered with an existing PR (reused=true, or a
+// duplicate redirect) never makes that PR the lane's. Ownership checks that
+// grant a lane write access to a PR use this (#19545): otherwise a lane
+// could point a request at a person's PR and then count it as its own.
+func auditPRAgentsOpened(org string, since time.Time, auditPath string) map[string]string {
+	return auditPRAgentsFiltered(org, since, auditPath, true)
+}
+
+func auditPRAgentsFiltered(org string, since time.Time, auditPath string, openedOnly bool) map[string]string {
 	entries := (&dashboard.AuditLog{}).OutputActionsSince(since,
 		map[string]bool{github.AuditActionAgentPRCreated: true}, auditPath)
 	out := make(map[string]string, len(entries))
@@ -2226,6 +2239,7 @@ func auditPRAgents(org string, since time.Time, auditPath string) map[string]str
 			continue
 		}
 		var repo, number string
+		var reusedOrDuplicate bool
 		for _, part := range strings.Split(e.Detail, ",") {
 			if k, v, ok := strings.Cut(strings.TrimSpace(part), "="); ok {
 				switch k {
@@ -2233,10 +2247,14 @@ func auditPRAgents(org string, since time.Time, auditPath string) map[string]str
 					repo = v
 				case "number":
 					number = v
+				case "reused", "duplicate_tree":
+					reusedOrDuplicate = reusedOrDuplicate || strings.TrimSpace(v) == "true"
+				case "duplicate_reason":
+					reusedOrDuplicate = reusedOrDuplicate || strings.TrimSpace(v) != ""
 				}
 			}
 		}
-		if repo == "" || number == "" {
+		if repo == "" || number == "" || (openedOnly && reusedOrDuplicate) {
 			continue
 		}
 		if !strings.Contains(repo, "/") && org != "" {

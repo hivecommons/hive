@@ -105,7 +105,7 @@ func newReviewThreadGuard(org func() string, botLogin func() string, logger *slo
 	owners := &reviewThreadOwners{
 		org: org,
 		load: func(org string, since time.Time) map[string]string {
-			return auditPRAgents(org, since, "")
+			return auditPRAgentsOpened(org, since, "")
 		},
 		now: time.Now,
 	}
