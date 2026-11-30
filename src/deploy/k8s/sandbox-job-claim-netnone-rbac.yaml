@@ -1,0 +1,56 @@
+# Extra grants for the claim workspace transport with network: none (#19971),
+# kept apart from sandbox-job-rbac.yaml and NOT in kustomization.yaml: apply
+# it, and bind it, only on a spoke that runs Job kicks with network: none and
+# workspace_transport: claim (the default). Without it such a kick fails at
+# the resume, and the error names this Role:
+#   kubejob: resuming job hive-kick-<agent>-<unix> (needs the patch verb on
+#   jobs; bind the hive-sandbox-jobs-claim-netnone Role ...): ... HTTP 403 ...
+#
+# Only the verbs claim plus network: none uses, and nothing to read or remove:
+#  - networkpolicies create: the per-Job deny-all NetworkPolicy.
+#  - jobs patch: the Job is created suspended so the policy can name it as its
+#    owner and exist before any pod, then resumed with a patch.
+# There is no Secret grant (the claim transport creates no Secret), and no
+# delete, get, list, watch or update on NetworkPolicies: the policy carries an
+# ownerReference to its Job and the garbage collector removes it with the Job.
+#
+# This is narrower than the copy Role (sandbox-job-copy-rbac.yaml), which also
+# creates Secrets and is meant to be bound only with its admission policy in
+# place. Do not bind the copy Role for claim mode.
+#
+# What remains, so you can weigh it: RBAC cannot scope `create` by name, and
+# the Job names are generated per run, so `create` on networkpolicies and
+# `patch` on jobs are namespace-wide. A holder could create a NetworkPolicy of
+# its choosing (an allow-all policy overrides default-deny) and patch any Job
+# in the namespace. Before #19971 this mode needed create and delete on
+# networkpolicies; it now needs no delete.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: hive-sandbox-jobs-claim-netnone
+  namespace: hive
+  labels:
+    app.kubernetes.io/name: hive
+rules:
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["patch"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: hive-sandbox-jobs-claim-netnone
+  namespace: hive
+  labels:
+    app.kubernetes.io/name: hive
+subjects:
+  - kind: ServiceAccount
+    name: hive
+    namespace: hive
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: hive-sandbox-jobs-claim-netnone

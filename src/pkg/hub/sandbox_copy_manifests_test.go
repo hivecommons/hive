@@ -235,3 +235,64 @@ func TestCopyRoleGrantsOnlyWhatCopyModeUses(t *testing.T) {
 	hubRole = strings.ReplaceAll(hubRole, "{{.Namespace}}", "ns")
 	assertCopyRoleVerbs(t, "hub hive-sandbox-jobs-copy Role", copyRoleVerbs(t, parseDocs(t, []byte(hubRole), "hub template")))
 }
+
+// claimNetworkNoneRBACPath is the claim-only Role for network: none (#19971).
+const claimNetworkNoneRBACPath = "../../deploy/k8s/sandbox-job-claim-netnone-rbac.yaml"
+
+// wantClaimNetworkNoneRoleVerbs is everything claim plus network: none needs
+// and nothing else: its deny-all policy is owned by the Job, so there is no
+// delete on networkpolicies, and it creates no Secret.
+var wantClaimNetworkNoneRoleVerbs = map[string][]string{
+	"jobs":            {"patch"},
+	"networkpolicies": {"create"},
+}
+
+// TestClaimNetworkNoneRoleGrantsNoSecrets (#19971 review): claim plus
+// network: none gets its own Role, narrower than the copy Role, so a claim
+// spoke never binds the copy Role's namespace-wide Secret create without the
+// copy admission policy that limits it.
+func TestClaimNetworkNoneRoleGrantsNoSecrets(t *testing.T) {
+	docs := readDocs(t, claimNetworkNoneRBACPath)
+	assertClaimNetworkNoneRole(t, claimNetworkNoneRBACPath, docs)
+	// docOfKind fails the test when the binding is missing.
+	docOfKind(t, docs, "RoleBinding", "hive-sandbox-jobs-claim-netnone")
+
+	// Hub-provisioned spokes get the same Role, emitted unbound like the
+	// copy Role, since the hub does not know a spoke's sandbox config.
+	var hubRole string
+	for _, doc := range strings.Split(k8sManifestTemplate, "\n---\n") {
+		if strings.Contains(doc, "kind: Role\n") && strings.Contains(doc, "name: hive-sandbox-jobs-claim-netnone\n") {
+			hubRole = doc
+		}
+		if strings.Contains(doc, "kind: RoleBinding\n") && strings.Contains(doc, "name: hive-sandbox-jobs-claim-netnone\n") {
+			t.Error("the hub manifest template binds hive-sandbox-jobs-claim-netnone; the operator binds it on a spoke that needs it")
+		}
+	}
+	if hubRole == "" {
+		t.Fatal("the hub manifest template has no hive-sandbox-jobs-claim-netnone Role")
+	}
+	hubRole = strings.ReplaceAll(hubRole, "{{.Namespace}}", "ns")
+	assertClaimNetworkNoneRole(t, "hub template", parseDocs(t, []byte(hubRole), "hub template"))
+}
+
+func assertClaimNetworkNoneRole(t *testing.T, what string, docs []k8sDoc) {
+	t.Helper()
+	role := docOfKind(t, docs, "Role", "hive-sandbox-jobs-claim-netnone")
+	got := map[string][]string{}
+	for _, r := range role.Rules {
+		for _, res := range r.Resources {
+			got[res] = append(got[res], r.Verbs...)
+		}
+	}
+	if len(got) != len(wantClaimNetworkNoneRoleVerbs) {
+		t.Errorf("%s: claim network-none Role grants %v, want exactly %v", what, got, wantClaimNetworkNoneRoleVerbs)
+	}
+	for res, want := range wantClaimNetworkNoneRoleVerbs {
+		if !slices.Equal(got[res], want) {
+			t.Errorf("%s: claim network-none Role %s verbs = %v, want %v", what, res, got[res], want)
+		}
+	}
+	if _, ok := got["secrets"]; ok {
+		t.Errorf("%s: claim network-none Role grants %v on secrets; claim mode creates no Secret", what, got["secrets"])
+	}
+}

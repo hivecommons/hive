@@ -22,6 +22,11 @@
 # NetworkPolicy, and patch on jobs). That is NOT here: it is the separate Role
 # in sandbox-job-copy-rbac.yaml, which you bind on purpose, after applying the
 # enforcing admission policy in sandbox-job-copy-admission.yaml that limits it.
+# The claim transport with network: none needs create on networkpolicies and
+# patch on jobs too (its Job starts suspended and its deny-all policy is owned
+# by the Job, #19971). Those are NOT here either: bind the claim-only Role in
+# sandbox-job-claim-netnone-rbac.yaml, which grants just those two verbs and
+# no Secrets. Do not bind the copy Role for claim mode.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
