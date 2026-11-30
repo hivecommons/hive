@@ -11,13 +11,13 @@ const CLASSIFIER = {
   id: 'ioscan-classifier',
   reason: 'L5 needs a model endpoint for the input classifier. Without one, kicks that carry untrusted text are withheld. <b>x</b>',
   settings: 'Settings → Security → Input Defense',
-  anchor: '#config/governor/Security/classifier',
+  anchor: '#settings/ioscan.classifier.backend',
 };
 const REVIEWER = {
   id: 'trajectory-reviewer',
   reason: 'Trajectory Review is on but has no reviewer endpoint.',
-  settings: 'Settings → Features → Agents & tooling',
-  anchor: '#config/governor/Features/trajectory',
+  settings: 'Settings → Features → Trajectory Review',
+  anchor: '#settings/governor.trajectory.endpoint',
 };
 
 // setup wires the stubs every scenario needs and returns the recorded calls.

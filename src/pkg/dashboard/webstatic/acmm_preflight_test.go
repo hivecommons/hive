@@ -103,7 +103,7 @@ func TestACMMApplyPreflightListsUnmetAndChoices(t *testing.T) {
 	if got.Injected != 0 || !strings.Contains(got.Items[0], "<b>x</b>") {
 		t.Errorf("reason text must be escaped, not rendered as markup: injected=%d item=%q", got.Injected, got.Items[0])
 	}
-	if want := []string{"#config/governor/Security/classifier", "#config/governor/Features/trajectory"}; !slices.Equal(got.SetNow, want) {
+	if want := []string{"#settings/ioscan.classifier.backend", "#settings/governor.trajectory.endpoint"}; !slices.Equal(got.SetNow, want) {
 		t.Errorf("Set it now anchors = %v, want %v", got.SetNow, want)
 	}
 	if want := []string{"Cancel", "Apply with classifier fail-open", "Apply anyway"}; !slices.Equal(got.Buttons, want) {
@@ -148,13 +148,15 @@ func TestACMMApplyPreflightApplyAnyway(t *testing.T) {
 	}
 }
 
+// Set it now follows the #settings/<yaml.key> field anchor the preflight
+// returns, the same link the post-apply checklist renders (#20528).
 func TestACMMApplyPreflightSetNowDoesNotApply(t *testing.T) {
 	got := acmmPreflightScenario(t, "unmetSetNow")
 	if want := []string{acmmPreflightGET}; !slices.Equal(got.methods(), want) {
 		t.Errorf("calls = %v, want only the preflight", got.methods())
 	}
-	if got.Hash != "#config/governor/Security/classifier" {
-		t.Errorf("hash = %q, want the item's anchor", got.Hash)
+	if got.Hash != "#settings/ioscan.classifier.backend" {
+		t.Errorf("hash = %q, want the item's field anchor", got.Hash)
 	}
 }
 
