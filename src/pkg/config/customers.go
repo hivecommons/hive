@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/hivecommons/hive/crux/keystore"
@@ -381,10 +382,12 @@ func (c *Config) CustomersMentionSearchEnabled() bool {
 
 // Customers enrichment (`customers.enrichment:`) adds public affiliation and
 // activity facts about confirmed customers from CNCF-published sources, through
-// the hivecommons/colony resolver. The master switch defaults off; gitdm
-// defaults on and the other providers default off. Each provider also needs
-// enrichment on, and an environment variable overrides each switch. See
-// src/docs/customers-enrichment.md.
+// the hivecommons/colony resolver. With Customers on, the master switch and
+// gitdm default on; devstats defaults on only when one of the hive's managed
+// repos belongs to a CNCF project (see CustomersCNCFProject); crowd.dev
+// defaults off. An explicit `enabled: true` or `enabled: false`, or the
+// environment variable, always wins over the default. Each provider also
+// needs enrichment on. See src/docs/customers-enrichment.md.
 const (
 	// EnvCustomersEnrichmentEnabled overrides customers.enrichment.enabled.
 	EnvCustomersEnrichmentEnabled = "HIVE_CUSTOMERS_ENRICHMENT_ENABLED"
@@ -433,8 +436,8 @@ const (
 // CustomersEnrichmentConfig (`customers.enrichment:`) is the master switch and
 // the per-provider settings for enrichment.
 type CustomersEnrichmentConfig struct {
-	// Enabled turns enrichment on. nil = false. Each provider needs its own
-	// switch on as well.
+	// Enabled turns enrichment on. nil = true (it still needs Customers on).
+	// Each provider needs its own switch on as well.
 	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
 	// Gitdm matches confirmed customers against the public cncf/gitdm
 	// affiliation files on this hive. Only the public snapshot is
@@ -497,9 +500,10 @@ func (c *Config) CustomersEnrichmentAutoAccept() string {
 	return CustomersAutoAcceptOff
 }
 
-// IsEnabled reports whether the enrichment block is on (default off).
+// IsEnabled reports whether the enrichment block is on as configured: the
+// saved value, or the default (on) when unset.
 func (c CustomersEnrichmentConfig) IsEnabled() bool {
-	return c.Enabled != nil && *c.Enabled
+	return c.Enabled == nil || *c.Enabled
 }
 
 // CustomersEnrichmentGitdmConfig (`customers.enrichment.gitdm:`).
@@ -519,7 +523,10 @@ func (c CustomersEnrichmentGitdmConfig) IsEnabled() bool {
 
 // CustomersEnrichmentDevstatsConfig (`customers.enrichment.devstats:`).
 type CustomersEnrichmentDevstatsConfig struct {
-	// Enabled turns the devstats provider on. nil = false.
+	// Enabled turns the devstats provider on. nil = on only when CNCF-project
+	// detection found a managed repo of a CNCF project
+	// (CustomersCNCFProject); off otherwise, and off while detection is
+	// pending or failed.
 	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
 	// HourlyLimit bounds the devstats lookups all people may make in one
 	// hour. 0 = DefaultCustomersEnrichmentDevstatsHourlyLimit; values above
@@ -527,9 +534,13 @@ type CustomersEnrichmentDevstatsConfig struct {
 	HourlyLimit int `yaml:"hourly_limit,omitempty" json:"hourly_limit,omitempty"`
 }
 
-// IsEnabled reports whether devstats is on (default off).
+// IsEnabled reports whether devstats is on as configured: the saved value,
+// or, when unset, whether this hive was detected as a CNCF project.
 func (c CustomersEnrichmentDevstatsConfig) IsEnabled() bool {
-	return c.Enabled != nil && *c.Enabled
+	if c.Enabled != nil {
+		return *c.Enabled
+	}
+	return CustomersCNCFProject().Detected()
 }
 
 // CustomersEnrichmentCrowdDevConfig (`customers.enrichment.crowddev:`). The
@@ -593,56 +604,225 @@ func WriteCustomersEnrichmentSecret(ctx context.Context, path, value string) err
 	return keystore.WriteFile(ctx, path, []byte(value))
 }
 
-// CustomersEnrichmentEnabled reports whether enrichment is on: the
-// HIVE_CUSTOMERS_ENRICHMENT_ENABLED env wins over customers.enrichment.enabled
-// when it holds a recognised boolean. It also needs the Customers section on.
-func (c *Config) CustomersEnrichmentEnabled() bool {
-	if !c.CustomersEnabled() {
-		return false
-	}
-	if v, ok := parseBoolEnv(EnvCustomersEnrichmentEnabled); ok {
-		return v
-	}
-	if c == nil {
-		return false
-	}
-	return c.Customers.Enrichment.IsEnabled()
+// CNCF-project detection states (CustomersCNCFProjectStatus.State). Only
+// CNCFProjectDetected turns the devstats default on; every other state,
+// including a failed or not yet run detection, leaves it off.
+const (
+	// CNCFProjectPending means detection has not finished yet.
+	CNCFProjectPending = ""
+	// CNCFProjectDetected means a managed repo belongs to a CNCF project.
+	CNCFProjectDetected = "detected"
+	// CNCFProjectNone means no managed repo belongs to a CNCF project.
+	CNCFProjectNone = "none"
+	// CNCFProjectUnavailable means detection failed (network, bad data).
+	CNCFProjectUnavailable = "unavailable"
+)
+
+// CustomersCNCFProjectStatus is the outcome of CNCF-project detection: does
+// one of this hive's managed repos belong to a CNCF project? It decides the
+// devstats default only; an explicit setting never reads it.
+type CustomersCNCFProjectStatus struct {
+	// State is one of the CNCFProject* constants.
+	State string
+	// Project is the matched CNCF project (devstats repository group) when
+	// State is CNCFProjectDetected.
+	Project string
+	// Repo is the managed repo ("owner/repo") that matched.
+	Repo string
+	// CheckedAt is when detection last finished, successfully or not.
+	CheckedAt time.Time
 }
 
-// customersEnrichmentProviderEnabled applies the shared rule for a provider
-// switch: enrichment on, then the env override, then the saved value.
-func (c *Config) customersEnrichmentProviderEnabled(env string, saved func(CustomersEnrichmentConfig) bool) bool {
-	if !c.CustomersEnrichmentEnabled() {
-		return false
+// Detected reports whether a CNCF project was found.
+func (s CustomersCNCFProjectStatus) Detected() bool {
+	return s.State == CNCFProjectDetected && s.Project != ""
+}
+
+// customersCNCFProject is the process-wide detection result. The enrichment
+// sweep writes it; config accessors and Settings read it. A nil value is
+// CNCFProjectPending, so devstats stays off until detection succeeds.
+var customersCNCFProject atomic.Pointer[CustomersCNCFProjectStatus]
+
+// SetCustomersCNCFProject records the latest CNCF-project detection result.
+func SetCustomersCNCFProject(s CustomersCNCFProjectStatus) {
+	customersCNCFProject.Store(&s)
+}
+
+// CustomersCNCFProject returns the latest CNCF-project detection result.
+func CustomersCNCFProject() CustomersCNCFProjectStatus {
+	if p := customersCNCFProject.Load(); p != nil {
+		return *p
 	}
+	return CustomersCNCFProjectStatus{}
+}
+
+// Where an enrichment switch's value came from
+// (CustomersEnrichmentDecision.Source).
+const (
+	// EnrichmentSourceEnv: the HIVE_CUSTOMERS_ENRICHMENT_* variable.
+	EnrichmentSourceEnv = "env"
+	// EnrichmentSourceConfig: an explicit enabled: true or false.
+	EnrichmentSourceConfig = "config"
+	// EnrichmentSourceDefault: unset, so the default applies.
+	EnrichmentSourceDefault = "default"
+	// EnrichmentSourceCustomersOff: the Customers section is off.
+	EnrichmentSourceCustomersOff = "customers_off"
+	// EnrichmentSourceEnrichmentOff: the enrichment master switch is off.
+	EnrichmentSourceEnrichmentOff = "enrichment_off"
+)
+
+// CustomersEnrichmentDecision is the effective state of one enrichment
+// switch and why: an explicit setting (env, then config) wins; otherwise the
+// default applies; a parent switch that is off turns it off regardless.
+type CustomersEnrichmentDecision struct {
+	// On is the effective state, parent switches applied.
+	On bool
+	// Source is one of the EnrichmentSource* constants.
+	Source string
+	// Reason is the Settings text, such as "On (set in config)" or
+	// "Off (default: no CNCF project repos)".
+	Reason string
+}
+
+// customersEnrichmentSwitch resolves one switch: the env override when it
+// holds a recognised boolean, then the saved value, then def. defDetail, when
+// not empty, explains the default in the reason text.
+func customersEnrichmentSwitch(env string, saved *bool, def bool, defDetail string) CustomersEnrichmentDecision {
+	var d CustomersEnrichmentDecision
+	detail := ""
 	if v, ok := parseBoolEnv(env); ok {
-		return v
+		d.On, d.Source, detail = v, EnrichmentSourceEnv, "set by "+env
+	} else if saved != nil {
+		d.On, d.Source, detail = *saved, EnrichmentSourceConfig, "set in config"
+	} else {
+		d.On, d.Source, detail = def, EnrichmentSourceDefault, "default"
+		if defDetail != "" {
+			detail += ": " + defDetail
+		}
 	}
-	if c == nil {
-		return saved(CustomersEnrichmentConfig{})
+	d.Reason = onOff(d.On) + " (" + detail + ")"
+	return d
+}
+
+// parentOff is the decision for a switch whose parent is off.
+func parentOff(customersOff bool) CustomersEnrichmentDecision {
+	if customersOff {
+		return CustomersEnrichmentDecision{Source: EnrichmentSourceCustomersOff, Reason: "Off (Customers is off)"}
 	}
-	return saved(c.Customers.Enrichment)
+	return CustomersEnrichmentDecision{Source: EnrichmentSourceEnrichmentOff, Reason: "Off (enrichment is off)"}
+}
+
+func onOff(on bool) string {
+	if on {
+		return "On"
+	}
+	return "Off"
+}
+
+// CustomersEnrichmentDecision is the master switch's effective state and
+// reason: HIVE_CUSTOMERS_ENRICHMENT_ENABLED, then
+// customers.enrichment.enabled, then on. It needs the Customers section on.
+func (c *Config) CustomersEnrichmentDecision() CustomersEnrichmentDecision {
+	if !c.CustomersEnabled() {
+		return parentOff(true)
+	}
+	var saved *bool
+	if c != nil {
+		saved = c.Customers.Enrichment.Enabled
+	}
+	return customersEnrichmentSwitch(EnvCustomersEnrichmentEnabled, saved, true, "")
+}
+
+// CustomersEnrichmentEnabled reports whether enrichment is on: the
+// HIVE_CUSTOMERS_ENRICHMENT_ENABLED env wins over customers.enrichment.enabled
+// when it holds a recognised boolean; unset means on. It also needs the
+// Customers section on.
+func (c *Config) CustomersEnrichmentEnabled() bool {
+	return c.CustomersEnrichmentDecision().On
+}
+
+// customersEnrichmentProvider applies the shared rule for a provider switch:
+// enrichment on, then the env override, then the saved value, then def.
+func (c *Config) customersEnrichmentProvider(env string, saved func(CustomersEnrichmentConfig) *bool, def bool, defDetail string) CustomersEnrichmentDecision {
+	if parent := c.CustomersEnrichmentDecision(); !parent.On {
+		return parentOff(parent.Source == EnrichmentSourceCustomersOff)
+	}
+	var e CustomersEnrichmentConfig
+	if c != nil {
+		e = c.Customers.Enrichment
+	}
+	return customersEnrichmentSwitch(env, saved(e), def, defDetail)
+}
+
+// CustomersEnrichmentGitdmDecision is the gitdm provider's effective state
+// and reason. Unset means on.
+func (c *Config) CustomersEnrichmentGitdmDecision() CustomersEnrichmentDecision {
+	return c.customersEnrichmentProvider(EnvCustomersEnrichmentGitdmEnabled,
+		func(e CustomersEnrichmentConfig) *bool { return e.Gitdm.Enabled }, true, "")
 }
 
 // CustomersEnrichmentGitdmEnabled reports whether the gitdm provider is on.
 // It needs enrichment on; HIVE_CUSTOMERS_ENRICHMENT_GITDM_ENABLED overrides
-// the saved value.
+// the saved value; unset means on.
 func (c *Config) CustomersEnrichmentGitdmEnabled() bool {
-	return c.customersEnrichmentProviderEnabled(EnvCustomersEnrichmentGitdmEnabled, func(e CustomersEnrichmentConfig) bool { return e.Gitdm.IsEnabled() })
+	return c.CustomersEnrichmentGitdmDecision().On
+}
+
+// customersDevstatsDefault is the devstats default and its explanation,
+// from the CNCF-project detection result. It fails closed: anything but a
+// detected project is off.
+func customersDevstatsDefault() (bool, string) {
+	s := CustomersCNCFProject()
+	switch {
+	case s.Detected():
+		return true, "CNCF project detected: " + s.Project
+	case s.State == CNCFProjectNone:
+		return false, "no CNCF project repos"
+	case s.State == CNCFProjectUnavailable:
+		return false, "CNCF project detection unavailable"
+	default:
+		return false, "CNCF project detection pending"
+	}
+}
+
+// CustomersEnrichmentDevstatsDecision is the devstats provider's effective
+// state and reason. Unset means on only when CNCF-project detection found a
+// managed repo of a CNCF project.
+func (c *Config) CustomersEnrichmentDevstatsDecision() CustomersEnrichmentDecision {
+	def, detail := customersDevstatsDefault()
+	return c.customersEnrichmentProvider(EnvCustomersEnrichmentDevstatsEnabled,
+		func(e CustomersEnrichmentConfig) *bool { return e.Devstats.Enabled }, def, detail)
 }
 
 // CustomersEnrichmentDevstatsEnabled reports whether the devstats provider is
 // on. It needs enrichment on; HIVE_CUSTOMERS_ENRICHMENT_DEVSTATS_ENABLED
-// overrides the saved value.
+// overrides the saved value; unset follows CNCF-project detection.
 func (c *Config) CustomersEnrichmentDevstatsEnabled() bool {
-	return c.customersEnrichmentProviderEnabled(EnvCustomersEnrichmentDevstatsEnabled, func(e CustomersEnrichmentConfig) bool { return e.Devstats.IsEnabled() })
+	return c.CustomersEnrichmentDevstatsDecision().On
+}
+
+// CustomersEnrichmentDevstatsDefaultApplies reports whether the devstats
+// switch is unset (no env override, no saved value), so CNCF-project
+// detection decides it. Detection runs only then.
+func (c *Config) CustomersEnrichmentDevstatsDefaultApplies() bool {
+	if _, ok := parseBoolEnv(EnvCustomersEnrichmentDevstatsEnabled); ok {
+		return false
+	}
+	return c == nil || c.Customers.Enrichment.Devstats.Enabled == nil
+}
+
+// CustomersEnrichmentCrowdDevDecision is the crowd.dev provider's effective
+// state and reason. Unset means off.
+func (c *Config) CustomersEnrichmentCrowdDevDecision() CustomersEnrichmentDecision {
+	return c.customersEnrichmentProvider(EnvCustomersEnrichmentCrowdDevEnabled,
+		func(e CustomersEnrichmentConfig) *bool { return e.CrowdDev.Enabled }, false, "")
 }
 
 // CustomersEnrichmentCrowdDevEnabled reports whether the crowd.dev provider
 // is on. It needs enrichment on; HIVE_CUSTOMERS_ENRICHMENT_CROWDDEV_ENABLED
 // overrides the saved value. A missing token is checked by the caller.
 func (c *Config) CustomersEnrichmentCrowdDevEnabled() bool {
-	return c.customersEnrichmentProviderEnabled(EnvCustomersEnrichmentCrowdDevEnabled, func(e CustomersEnrichmentConfig) bool { return e.CrowdDev.IsEnabled() })
+	return c.CustomersEnrichmentCrowdDevDecision().On
 }
 
 // CustomersEnrichmentGitdmRefresh is the gitdm snapshot refresh interval:

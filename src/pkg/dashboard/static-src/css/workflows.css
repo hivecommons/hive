@@ -106,3 +106,33 @@
     .wf-sim-unknown { color: var(--status-warn); font-weight: 700; }
     .wf-sim-fill { margin-top: var(--sp-3); color: var(--text); }
     .wf-dg-state.simulated .wf-dg-chip { stroke: var(--status-ok); stroke-width: 3; }
+    /* Settings → Workflows → Task workflows (#20642): settings, editor, runs, run DAG */
+    .twf-settings { display: grid; grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); gap: var(--sp-3) var(--sp-5); margin: var(--sp-3) var(--sp-0); }
+    .twf-check { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
+    .twf-warn { color: var(--status-warn); font-weight: 700; }
+    .twf-ok { color: var(--status-ok); }
+    .twf-yaml { width: 100%; min-height: 22rem; font-family: var(--font-mono); font-size: var(--fs-sm); background: var(--bg); color: var(--text); border: var(--line-width) solid var(--border); border-radius: var(--r-sm); padding: var(--sp-3); box-sizing: border-box; }
+    .twf-diags { list-style: none; padding: var(--sp-0); margin: var(--sp-2) var(--sp-0); font-size: var(--fs-sm); }
+    .twf-diags li { margin: var(--sp-1) var(--sp-0); overflow-wrap: anywhere; }
+    .twf-diag-error strong { color: var(--status-error); }
+    .twf-diag-warning strong { color: var(--status-warn); }
+    .twf-run-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--sp-3); margin: var(--sp-3) var(--sp-0); }
+    .twf-token-new { border: var(--line-width) solid var(--status-warn); border-radius: var(--r-sm); padding: var(--sp-3); margin: var(--sp-3) var(--sp-0); }
+    .twf-token-secret { display: block; overflow-wrap: anywhere; font-family: var(--font-mono); }
+    .twf-state { display: inline-block; border-radius: var(--r-pill); padding: var(--sp-0) var(--sp-2); font-size: var(--fs-xs); font-weight: 700; border: var(--line-width) solid var(--border); color: var(--muted); white-space: nowrap; }
+    .twf-state-running, .twf-state-queued, .twf-state-dispatching { color: var(--status-info); border-color: var(--status-info); }
+    .twf-state-succeeded { color: var(--status-ok); border-color: var(--status-ok); }
+    .twf-state-failed { color: var(--status-error); border-color: var(--status-error); }
+    .twf-state-retry-wait, .twf-state-awaiting-approval, .twf-state-paused { color: var(--status-warn); border-color: var(--status-warn); }
+    .twf-dag { display: flex; gap: var(--sp-4); overflow-x: auto; padding: var(--sp-3) var(--sp-0); align-items: flex-start; }
+    .twf-col { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 15rem; max-width: 20rem; }
+    .twf-col-head { color: var(--muted); font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; }
+    .twf-node { background: var(--panel-strong); border: var(--line-width) solid var(--line-strong); border-radius: var(--r-sm); padding: var(--sp-3); font-size: var(--fs-sm); }
+    .twf-node-running { border-color: var(--status-info); }
+    .twf-node-succeeded { border-color: var(--status-ok); }
+    .twf-node-failed { border-color: var(--status-error); }
+    .twf-node-retry-wait, .twf-node-awaiting-approval { border-color: var(--status-warn); }
+    .twf-node-skipped, .twf-node-cancelled { opacity: .6; }
+    .twf-node-head { display: flex; justify-content: space-between; gap: var(--sp-2); align-items: center; }
+    .twf-attempts { list-style: none; padding: var(--sp-0); margin: var(--sp-2) var(--sp-0); font-size: var(--fs-xs); }
+    .twf-result pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12rem; overflow: auto; font-size: var(--fs-xs); }

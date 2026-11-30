@@ -98,6 +98,41 @@
     }
   ],
   "paths": {
+    "/api/task-workflows/settings": {
+      "get": {
+        "tags": [
+          "Task workflows"
+        ],
+        "summary": "Task workflow settings",
+        "description": "The saved workflow.tasks block, effective values after env overrides, which keys an env var overrides, whether the runner is running, and whether a restart is needed. Works while the feature is off.",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "404": {
+            "description": "Task workflows are off (workflow.tasks.enabled), or the workflow or run does not exist"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Task workflows"
+        ],
+        "summary": "Save task workflow settings",
+        "description": "Saves the workflow.tasks block. Turning enabled on or off takes a restart; other knobs apply at the runner's next tick. Owner only; audited.",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "404": {
+            "description": "Task workflows are off (workflow.tasks.enabled), or the workflow or run does not exist"
+          },
+          "403": {
+            "description": "Owner access required"
+          }
+        }
+      }
+    },
     "/api/task-workflows": {
       "get": {
         "tags": [
