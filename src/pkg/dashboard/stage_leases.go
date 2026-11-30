@@ -516,6 +516,9 @@ func (s *Server) importRunPlanDirect(runKey, repo, taskList, source string) erro
 		if err != nil {
 			return fmt.Errorf("creating run epic: %w", err)
 		}
+		if err := store.MarkHiveFiled(created.ID); err != nil {
+			return fmt.Errorf("stamping run epic provenance: %w", err)
+		}
 		for key, value := range map[string]string{
 			planning.MetaRunKey:    runKey,
 			planning.MetaIssueRepo: repo,
@@ -543,6 +546,17 @@ func (s *Server) importRunPlanDirect(runKey, repo, taskList, source string) erro
 	result, err := planning.DecomposeFromOutput(store, epic, taskList, planning.Options{AutoApprove: false})
 	if err != nil {
 		return fmt.Errorf("importing %s plan: %w", source, err)
+	}
+	// The hive writes the imported children under the architect actor; stamp
+	// them so kick outcomes do not count them as architect work
+	// (hivecommons/hive#20487).
+	for _, child := range result.Children {
+		if child == nil {
+			continue
+		}
+		if err := store.MarkHiveFiled(child.ID); err != nil {
+			return fmt.Errorf("stamping plan child provenance: %w", err)
+		}
 	}
 	if updated, err := store.Get(epic.ID); err == nil {
 		epic = updated

@@ -74,6 +74,9 @@ func TestEpicFromIssue_CreatesEpic(t *testing.T) {
 	if epic.Type != beads.TypeEpic {
 		t.Errorf("type = %q, want epic", epic.Type)
 	}
+	if !epic.IsHiveFiled() {
+		t.Errorf("epic not stamped filed_by=hive: %+v", epic.Metadata)
+	}
 	if epic.Title != issue.Title {
 		t.Errorf("title = %q", epic.Title)
 	}
