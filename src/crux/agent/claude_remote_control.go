@@ -92,6 +92,9 @@ func (m *Manager) ensureClaudeRemoteControlDefault(agent *AgentProcess) {
 	m.rejectUntrustedSharedClaudeSettings(agent.Name, path)
 	m.seedJSONFile(agent.Name, path, claudeRemoteControlSeed())
 	m.seedJSONFile(agent.Name, path, claudeBypassConsentSeed())
+	// No Co-Authored-By: Claude on commits, no "Generated with" on PR
+	// bodies (hivecommons/hive#20620; claude_attribution.go).
+	m.seedJSONFile(agent.Name, path, claudeAttributionSeed())
 	sessionEnd, onWrite := m.claudeMemoryDrainHooksLocked()
 	m.mergeClaudeMemoryDrainHooks(agent.Name, path, sessionEnd, onWrite)
 	if reason := lockSharedClaudeSettings(path); reason != "" {

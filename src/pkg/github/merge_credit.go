@@ -11,6 +11,8 @@ import (
 	"sync"
 
 	gh "github.com/google/go-github/v72/github"
+
+	"github.com/hivecommons/hive/pkg/prosefilter"
 )
 
 // Issue-author credit at merge time (hivecommons/hive#14581).
@@ -325,14 +327,18 @@ func uncreditedAuthors(commits []*gh.RepositoryCommit, authors []IssueAuthorCred
 // with its body — and appends the credit trailers after it. Merge-from-base
 // commits are left out, as GitHub leaves them out. Every line the commits
 // carried, Signed-off-by included, is kept where it was; the post-merge DCO
-// monitor scans the whole body, not just the final trailer block.
+// monitor scans the whole body, not just the final trailer block. The one
+// exception is AI tool attribution (a Co-authored-by naming Claude, Copilot
+// and the like, or a "Generated with" footer): it is dropped, so it never
+// lands on the default branch (hivecommons/hive#20620).
 func squashCreditMessage(commits []*gh.RepositoryCommit, added []IssueAuthorCredit) string {
 	var messages []string
 	for _, rc := range commits {
 		if rc == nil || len(rc.Parents) > 1 {
 			continue
 		}
-		if msg := strings.TrimSpace(rc.GetCommit().GetMessage()); msg != "" {
+		msg, _ := prosefilter.StripAIAttribution(rc.GetCommit().GetMessage())
+		if msg = strings.TrimSpace(msg); msg != "" {
 			messages = append(messages, msg)
 		}
 	}

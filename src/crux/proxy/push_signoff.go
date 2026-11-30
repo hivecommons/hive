@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/hivecommons/hive/crux/gitidentity"
+	"github.com/hivecommons/hive/crux/prosefilter"
 )
 
 // Push sign-off enforcement at the egress proxy (#19297).
@@ -567,5 +568,31 @@ func pushSignoffRefusal(req *http.Request, agentName string, appBot pushAppBotId
 	if reason := pushSignoffViolation(lane, commits); reason != "" {
 		return reason, true, false
 	}
+	if prosefilter.AIAttributionEnabled() {
+		if reason := pushAIAttributionViolation(lane, commits); reason != "" {
+			return reason, true, false
+		}
+	}
 	return "", false, false
+}
+
+// pushAIAttributionViolation refuses a lane commit whose message carries AI
+// tool attribution: a Co-authored-by naming Claude, Copilot or another AI
+// tool, or a "Generated with" footer (hivecommons/hive#20620). The proxy can
+// only refuse here, never rewrite: the message is inside the pushed objects
+// and changing it would change their ids, so the push is refused with the
+// line to remove, the same posture as the sign-off rules above. Only the
+// lane's own commits are judged (a person's commit the lane carries is the
+// person's to word), merges included, and a human co-author or any
+// Signed-off-by never trips it. The switch is prosefilter.AIAttributionEnv.
+func pushAIAttributionViolation(lane gitidentity.SignoffLane, commits []pushCommit) string {
+	for _, c := range commits {
+		if !lane.Matches(c.authorName, c.authorEmail) {
+			continue
+		}
+		if lines := prosefilter.AIAttributionLines(c.message); len(lines) > 0 {
+			return fmt.Sprintf("push refused: a commit by %s <%s> carries AI tool attribution (%q); hive commits never credit an AI tool. Remove that line from the commit message (git commit --amend for the last commit, git rebase for an earlier one), keep the Signed-off-by, and push again", c.authorName, c.authorEmail, lines[0])
+		}
+	}
+	return ""
 }

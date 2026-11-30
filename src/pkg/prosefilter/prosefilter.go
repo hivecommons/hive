@@ -41,3 +41,20 @@ const (
 // document, with the shared rule. Anything that is not JSON, or has nothing
 // to change, is returned as is.
 func SanitizeJSON(body []byte, keys Keys) ([]byte, Stats) { return cruxprose.SanitizeJSON(body, keys) }
+
+// StripAIAttribution removes Co-authored-by trailers naming an AI tool and
+// "Generated with <AI tool>" lines from s, keeping human co-authors and every
+// Signed-off-by (hivecommons/hive#20620). It reports how many lines it removed.
+func StripAIAttribution(s string) (string, int) { return cruxprose.StripAIAttribution(s) }
+
+// StripAgentAttribution is StripAIAttribution for text an agent wrote (a PR,
+// issue or comment body a relay posts for it): it applies while the
+// HIVE_AGENT_AI_ATTRIBUTION_FILTER switch is on and returns s unchanged when
+// it is off.
+func StripAgentAttribution(s string) string {
+	if !cruxprose.AIAttributionEnabled() {
+		return s
+	}
+	out, _ := cruxprose.StripAIAttribution(s)
+	return out
+}
