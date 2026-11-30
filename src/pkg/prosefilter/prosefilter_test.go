@@ -30,3 +30,15 @@ func TestStripAIAttributionDelegates(t *testing.T) {
 		t.Fatalf("StripAIAttribution = %q (%d)", got, n)
 	}
 }
+
+func TestStripAgentAttributionHonoursTheSwitch(t *testing.T) {
+	in := "Summary\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)"
+	t.Setenv("HIVE_AGENT_AI_ATTRIBUTION_FILTER", "")
+	if got := StripAgentAttribution(in); got != "Summary" {
+		t.Fatalf("StripAgentAttribution = %q, want the footer gone", got)
+	}
+	t.Setenv("HIVE_AGENT_AI_ATTRIBUTION_FILTER", "false")
+	if got := StripAgentAttribution(in); got != in {
+		t.Fatalf("switch off must leave the text alone, got %q", got)
+	}
+}

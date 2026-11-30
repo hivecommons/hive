@@ -11,7 +11,9 @@ package agent
 // agents write, so hive turns it off in every Claude settings file it seeds:
 // the shared userSettings file interactive agents read
 // (ensureClaudeRemoteControlDefault) and both inference-agent files
-// (seedClaudeSettingsFiles).
+// (seedClaudeSettingsFiles). A sandbox Job seeds no settings file, so its
+// claude command line carries the same keys as --settings JSON
+// (claudeAttributionSettingsJSON, sandboxCommand).
 //
 // Two keys, because the CLI fleet spans versions:
 //   - "attribution" {"commit": "", "pr": ""} is the current setting; an empty
@@ -40,3 +42,7 @@ func claudeAttributionSeed() map[string]any {
 		claudeIncludeCoAuthoredByKey: false,
 	}
 }
+
+// claudeAttributionSettingsJSON is claudeAttributionSeed as the inline
+// --settings value a sandbox Job's claude command line carries.
+const claudeAttributionSettingsJSON = `{"attribution":{"commit":"","pr":""},"includeCoAuthoredBy":false}`

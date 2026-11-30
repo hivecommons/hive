@@ -60,3 +60,29 @@ func TestSquashMessageDropsAICoauthorTrailers(t *testing.T) {
 		t.Fatalf("issue-author credit must still be appended:\n%s", got)
 	}
 }
+
+// The App-signed re-author commit and the relays drop AI tool attribution
+// too (hivecommons/hive#20620).
+func TestSignedCommitAndRelayBodyDropAIAttribution(t *testing.T) {
+	t.Setenv("HIVE_AGENT_AI_ATTRIBUTION_FILTER", "")
+	headline, body := signedCommitMessage([]*gh.RepositoryCommit{
+		{Commit: &gh.Commit{Message: gh.Ptr("fix: a\n\nWhy.\n\nSigned-off-by: a <a@example.com>\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>")}},
+		{Commit: &gh.Commit{Message: gh.Ptr("test: b\n\nCo-authored-by: Copilot <175728472+Copilot@users.noreply.github.com>\nCo-authored-by: dana <4+dana@users.noreply.github.com>")}},
+	})
+	if headline != "fix: a" {
+		t.Fatalf("headline = %q", headline)
+	}
+	if strings.Contains(body, "Claude") || strings.Contains(body, "Copilot") {
+		t.Fatalf("signed commit body still credits an AI tool:\n%s", body)
+	}
+	for _, kept := range []string{"Signed-off-by: a <a@example.com>", "Co-authored-by: dana <4+dana@users.noreply.github.com>"} {
+		if !strings.Contains(body, kept) {
+			t.Fatalf("signed commit body lost %q:\n%s", kept, body)
+		}
+	}
+
+	c := &Client{}
+	if got := c.relayBody("scanner", "Summary\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)"); got != "Summary" {
+		t.Fatalf("relayBody = %q, want the footer gone", got)
+	}
+}

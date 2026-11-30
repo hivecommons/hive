@@ -235,7 +235,7 @@ func (c *Client) CreatePR(ctx context.Context, repo, head, base, title, body str
 		}
 	}
 	title = prosefilter.SanitizeTitle(logscrub.ScrubString(title))
-	body = prosefilter.Sanitize(logscrub.ScrubString(body))
+	body = prosefilter.StripAgentAttribution(prosefilter.Sanitize(logscrub.ScrubString(body)))
 
 	// Idempotency: don't open a second PR for a branch that already has an open
 	// one. GitHub itself 422s on a duplicate, but checking first lets us return

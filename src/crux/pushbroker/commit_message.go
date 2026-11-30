@@ -28,13 +28,15 @@ import (
 // The same amend removes AI tool attribution from the message
 // (hivecommons/hive#20620): a Co-authored-by naming Claude, Copilot or another
 // AI tool, and a "Generated with" footer. A human co-author and every
-// Signed-off-by stay. Its switch is prosefilter.AIAttributionEnv. An older
-// outgoing commit that still carries such a line is refused afterwards by
-// rejectAIAttribution, since the broker never rebases.
+// Signed-off-by stay, and only a HEAD the lane authored is touched (a
+// person's commit is theirs to word). Its switch is
+// prosefilter.AIAttributionEnv. An older outgoing commit that still carries
+// such a line is handled afterwards by cleanOutgoingAttribution.
 //
 // It is best-effort: a rewrite never blocks a push by itself. A failure to
 // read or amend the message is logged and the commit leaves as the agent
-// wrote it (rejectAIAttribution then refuses one that still credits an AI).
+// wrote it (cleanOutgoingAttribution then deals with one that still credits
+// an AI).
 func (b *Broker) sanitizeHeadCommitMessage(ctx context.Context) bool {
 	amended, err := b.rewriteHeadCommitMessage(ctx)
 	if err != nil && b.Logger != nil {
@@ -63,7 +65,7 @@ func (b *Broker) rewriteHeadCommitMessage(ctx context.Context) (amended bool, er
 		clean = sanitizeCommitMessage(clean)
 	}
 	removed := 0
-	if attribution {
+	if attribution && b.headIsLanes(ctx, string(raw)) {
 		clean, removed = prosefilter.StripAIAttribution(clean)
 	}
 	if clean == msg {
@@ -99,4 +101,21 @@ func sanitizeCommitMessage(msg string) string {
 		return subject
 	}
 	return subject + "\n" + prosefilter.Sanitize(rest)
+}
+
+// headIsLanes reports whether the commit object raw was authored by the
+// pushing lane. An unresolvable lane or author reads as not the lane's.
+func (b *Broker) headIsLanes(ctx context.Context, raw string) bool {
+	lane, ok, err := b.signoffLane(ctx)
+	if err != nil || !ok {
+		return false
+	}
+	header, _, _ := strings.Cut(raw, "\n\n")
+	for _, h := range strings.Split(header, "\n") {
+		if val, found := strings.CutPrefix(h, "author "); found {
+			m := commitIdentRE.FindStringSubmatch(val)
+			return m != nil && lane.Matches(m[1], m[2])
+		}
+	}
+	return false
 }

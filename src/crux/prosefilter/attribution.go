@@ -22,10 +22,12 @@ import (
 // Only two kinds of line are matched, and nothing else is touched:
 //
 //   - a Co-authored-by trailer whose name or address identifies an AI tool
-//     (aiCoauthorDomains, aiCoauthorLogins, aiCoauthorNames, or a Claude model
-//     name); a human co-author, including one whose first name is Claude, is
-//     kept;
-//   - a "Generated with <AI tool>" footer line.
+//     (aiCoauthorAddresses, aiCoauthorLogins, aiCoauthorNames, or a Claude
+//     model name); a human co-author, including one whose first name is
+//     Claude or who works at an AI vendor, is kept;
+//   - a "Generated with <AI tool>" footer line: the line is the footer alone
+//     (an optional emoji and Markdown link), never a sentence that happens
+//     to start with those words.
 //
 // Signed-off-by is never matched, so DCO trailers always survive. Lines in a
 // fenced code block or a blockquote are quoted content and are left alone.
@@ -46,15 +48,18 @@ func AIAttributionEnabled() bool {
 // email, `<id>+<login>@` or `<login>@`.
 const githubNoreplyDomain = "users.noreply.github.com"
 
-// aiCoauthorDomains are email domains only an AI tool's trailer uses.
-var aiCoauthorDomains = map[string]bool{
-	"anthropic.com": true,
-	"openai.com":    true,
-	"cursor.com":    true,
-	"cursor.sh":     true,
-	"aider.chat":    true,
-	"devin.ai":      true,
-	"cognition.ai":  true,
+// aiCoauthorAddresses are the exact addresses AI tools put in their
+// trailers. Whole vendor domains are deliberately not matched: a person who
+// works at an AI vendor is a human co-author like any other.
+var aiCoauthorAddresses = map[string]bool{
+	"noreply@anthropic.com":  true,
+	"claude@anthropic.com":   true,
+	"noreply@openai.com":     true,
+	"codex@openai.com":       true,
+	"cursoragent@cursor.com": true,
+	"noreply@cursor.com":     true,
+	"noreply@aider.chat":     true,
+	"aider@aider.chat":       true,
 }
 
 // aiCoauthorLogins are GitHub accounts of AI tools, matched as the login in a
@@ -64,7 +69,6 @@ var aiCoauthorLogins = map[string]bool{
 	"copilot-swe-agent":                  true,
 	"copilot-swe-agent[bot]":             true,
 	"copilot-pull-request-reviewer":      true,
-	"claude":                             true,
 	"claude[bot]":                        true,
 	"chatgpt-codex-connector[bot]":       true,
 	"openai-codex[bot]":                  true,
@@ -103,7 +107,7 @@ var (
 	claudeModelNameRE = regexp.MustCompile(`(?i)^claude\s+(opus|sonnet|haiku|fable|instant)\b`)
 	// generatedWithRE matches a "Generated with <AI tool>" footer line, with
 	// or without the leading emoji and the Markdown link.
-	generatedWithRE = regexp.MustCompile(`(?i)^[^\pL\pN\[]*generated\s+(with|by)\s+\[?\s*(claude|anthropic|github\s+copilot|copilot|openai\s+codex|codex|chatgpt|gemini|cursor|aider|devin)\b`)
+	generatedWithRE = regexp.MustCompile(`(?i)^[^\pL\pN\[]*generated\s+with\s+\[?\s*(claude\s+code|claude|github\s+copilot|copilot(\s+cli)?|openai\s+codex|codex(\s+cli)?|gemini(\s+cli)?|cursor|aider)\s*\]?(\(\S*\))?\s*\.?$`)
 )
 
 // IsAIAttributionLine reports whether line is a Co-authored-by trailer naming
@@ -124,7 +128,7 @@ func isAICoauthor(name, email string) bool {
 	if !ok {
 		return false
 	}
-	if aiCoauthorDomains[domain] || strings.HasSuffix(domain, ".anthropic.com") || strings.HasSuffix(domain, ".openai.com") {
+	if aiCoauthorAddresses[local+"@"+domain] {
 		return true
 	}
 	if domain != githubNoreplyDomain {
@@ -199,10 +203,18 @@ func walkAttributionIndexed(s string, fn func(i int)) {
 	}
 	var fenceChar byte
 	var fenceLen int
+	// Matches inside an open fence are held until the fence closes: a fence
+	// that never closes is not a code block, so an unclosed ``` cannot hide
+	// the trailers after it.
+	var fenced []int
 	for i, line := range strings.Split(s, "\n") {
 		if fenceChar != 0 {
 			if closesFence(line, fenceChar, fenceLen) {
-				fenceChar, fenceLen = 0, 0
+				fenceChar, fenceLen, fenced = 0, 0, nil
+				continue
+			}
+			if !isBlockquote(line) && IsAIAttributionLine(line) {
+				fenced = append(fenced, i)
 			}
 			continue
 		}
@@ -216,6 +228,9 @@ func walkAttributionIndexed(s string, fn func(i int)) {
 		if IsAIAttributionLine(line) {
 			fn(i)
 		}
+	}
+	for _, i := range fenced {
+		fn(i)
 	}
 }
 

@@ -1,9 +1,11 @@
 package agent
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/hivecommons/hive/crux/config"
@@ -51,4 +53,26 @@ func TestSharedClaudeSettingsTurnAttributionOff(t *testing.T) {
 	// Idempotent across relaunches.
 	m.ensureClaudeRemoteControlDefault(rcTestAgent())
 	assertClaudeAttributionOff(t, path)
+}
+
+// A sandbox Job seeds no settings file, so its claude command line must turn
+// attribution off itself, with the same keys as the seed.
+func TestSandboxClaudeCommandTurnsAttributionOff(t *testing.T) {
+	var inline map[string]any
+	if err := json.Unmarshal([]byte(claudeAttributionSettingsJSON), &inline); err != nil {
+		t.Fatalf("inline settings are not JSON: %v", err)
+	}
+	seed := claudeAttributionSeed()
+	if !reflect.DeepEqual(inline[claudeAttributionKey], seed[claudeAttributionKey]) || inline[claudeIncludeCoAuthoredByKey] != seed[claudeIncludeCoAuthoredByKey] {
+		t.Fatalf("inline settings %v drift from the seed %v", inline, seed)
+	}
+	for _, backend := range []string{"", "claude"} {
+		cmd, err := sandboxCommand(configSnapshot{Backend: backend, Model: "opus"}, sandboxPromptRelPath)
+		if err != nil {
+			t.Fatalf("sandboxCommand(%q): %v", backend, err)
+		}
+		if !strings.Contains(cmd[2], "--settings "+shellQuote(claudeAttributionSettingsJSON)) {
+			t.Fatalf("sandbox claude command %q must carry the attribution-off settings", cmd[2])
+		}
+	}
 }

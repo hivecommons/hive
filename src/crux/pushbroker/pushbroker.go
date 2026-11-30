@@ -252,8 +252,12 @@ func (b *Broker) Run(ctx context.Context) (res Result, err error) {
 			return b.fail(res, err)
 		}
 	}
-	if err := b.rejectAIAttribution(ctx, baseRef, baseExists); err != nil {
+	if rewritten, err := b.cleanOutgoingAttribution(ctx, baseRef, baseExists); err != nil {
 		return b.fail(res, err)
+	} else if rewritten {
+		if err := b.rejudgeReplayedHead(ctx, &res, baseRef, baseExists); err != nil {
+			return b.fail(res, err)
+		}
 	}
 	diff, err := b.outgoingDiff(ctx)
 	if err != nil {
