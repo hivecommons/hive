@@ -22,6 +22,11 @@
     // A row shows this many identity pills and tag pills, then "+N".
     const CUSTOMERS_SOURCE_PILLS_SHOWN = 2;
     const CUSTOMERS_TAG_PILLS_SHOWN = 3;
+    // A row that moved by less than this after a re-draw is left alone.
+    const CUSTOMERS_ANCHOR_MIN_DELTA_PX = 1;
+    // When an opened profile starts below the bottom of the screen, the page
+    // scrolls just enough to show this much of its top, and no more.
+    const CUSTOMERS_REVEAL_PX = 48;
     // A GitHub login: letters, digits and single hyphens, at most 39 long.
     const CUSTOMERS_GITHUB_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
     // The avatar box is 28 CSS pixels (see .customers-avatar); the picture is
@@ -146,7 +151,7 @@
     // What the panel remembers across a refresh: which disclosures are open
     // (the Suggested group and each "Why is this suggested?"), which groups
     // are expanded, and which picker is showing.
-    let _customersUi = { open: {}, expanded: {}, picker: '', profilePicker: false, focusRow: '' };
+    let _customersUi = { open: {}, expanded: {}, picker: '', profilePicker: false, focusRow: '', anchorRow: '' };
 
     function customersInitial(name) {
       const m = /[A-Za-z0-9]/.exec(String(name || ''));
@@ -789,19 +794,49 @@
       // Typing in a form must survive the background refresh.
       const active = document.activeElement;
       if (active && host.contains(active) && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT')) return;
-      // A refresh keeps the page where the person was reading.
+      // A refresh keeps the page where the person was reading. An expand or
+      // collapse keeps the row that was clicked where it was on screen.
       const y = window.scrollY;
+      const anchorId = _customersUi.anchorRow;
+      _customersUi.anchorRow = '';
+      const anchorEl = anchorId ? customersRowEl(host, anchorId) : null;
+      const anchorTop = anchorEl ? anchorEl.getBoundingClientRect().top : null;
       host.innerHTML = customersListHtml(data);
-      if (Math.abs(window.scrollY - y) > 1) window.scrollTo(window.scrollX, y);
+      if (Math.abs(window.scrollY - y) > CUSTOMERS_ANCHOR_MIN_DELTA_PX) window.scrollTo(window.scrollX, y);
+      if (anchorTop !== null) customersKeepRow(host, anchorId, anchorTop);
       const pick = host.querySelector('[data-customers-picker] [data-customers-field="picker-filter"]');
       if (pick && _customersUi.focusPicker) { _customersUi.focusPicker = false; pick.focus(); }
-      // A toggle re-draws the list; the focus goes back to the chevron it came from.
+      // A toggle re-draws the list; the focus goes back to the chevron it came
+      // from, without scrolling the page to it.
       if (_customersUi.focusRow) {
         const want = _customersUi.focusRow;
         _customersUi.focusRow = '';
         const chev = Array.prototype.find.call(host.querySelectorAll('.row-chevron'), c => c.getAttribute('data-arg0') === want);
-        if (chev) chev.focus();
+        if (chev) chev.focus({ preventScroll: true });
       }
+    }
+
+    // customersRowEl is the list item (row plus its open profile) of one
+    // customer, "me" for the viewer's own.
+    function customersRowEl(host, id) {
+      return Array.prototype.find.call(host.querySelectorAll('[data-customer-item]'), el => el.getAttribute('data-customer-item') === id) || null;
+    }
+
+    // customersKeepRow puts the row back at the screen position it had before
+    // a re-draw, so the profile opens (or folds) in place under it instead of
+    // the page jumping to it. The page only scrolls on its own when the opened
+    // profile would be entirely off-screen, and then just enough to show its top.
+    function customersKeepRow(host, id, top) {
+      const row = customersRowEl(host, id);
+      if (!row) return;
+      const delta = row.getBoundingClientRect().top - top;
+      if (Math.abs(delta) >= CUSTOMERS_ANCHOR_MIN_DELTA_PX) window.scrollBy(0, delta);
+      const profile = row.querySelector('.customers-profile');
+      if (!profile) return;
+      const r = profile.getBoundingClientRect();
+      const view = window.innerHeight || document.documentElement.clientHeight || 0;
+      if (view > 0 && r.top >= view) window.scrollBy(0, r.top - view + Math.min(CUSTOMERS_REVEAL_PX, r.height));
+      else if (r.bottom <= 0) window.scrollBy(0, r.top);
     }
 
     // The open state of each disclosure is kept, so a refresh or an action
@@ -938,11 +973,12 @@
       _customersUi.profilePicker = false;
       try {
         _customersOpen = await customersRequest('GET', '/api/customers/' + encodeURIComponent(id));
+        // The profile opens in place under its row: the row stays put and
+        // nothing scrolls the page to the profile.
+        _customersUi.anchorRow = _customersOpen && _customersOpen.me ? 'me' : id;
         customersShow();
         customersTimelineLoad(true);
-        const item = document.querySelector('#customers-panel [data-customer-item="' + (_customersOpen && _customersOpen.me ? 'me' : id) + '"]');
-        if (item && typeof item.scrollIntoView === 'function') item.scrollIntoView({ block: 'nearest' });
-      } catch (e) { _customersUi.focusRow = ''; showToast('Could not open the profile: ' + e.message, 'error'); }
+      } catch (e) { _customersUi.focusRow = ''; _customersUi.anchorRow = ''; showToast('Could not open the profile: ' + e.message, 'error'); }
     }
 
     // customersToggle opens the profile under its row, or folds it when it is
@@ -954,6 +990,7 @@
     }
 
     function customersClose() {
+      if (_customersOpen) _customersUi.anchorRow = _customersOpen.me ? 'me' : _customersOpen.id;
       _customersOpen = null;
       _customersUi.profilePicker = false;
       customersShow();
