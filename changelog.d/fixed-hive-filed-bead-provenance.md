@@ -1,0 +1,1 @@
+- Kick outcomes: supervisor fault beads the hive opens and closes are stamped `filed_by=hive` / `closed_by=hive` and no longer count as beads the supervisor recorded during its kick.
