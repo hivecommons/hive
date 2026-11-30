@@ -241,7 +241,7 @@
           "Task workflows"
         ],
         "summary": "Start a run",
-        "description": "Starts a run with {params}; answers 202 with run_id, 409 while the workflow already has an active run, 429 past workflow.tasks.max_active_runs. Merger or owner; audited.",
+        "description": "Starts a run with {params}; answers 202 with run_id, 409 while the workflow already has an active run, 429 past workflow.tasks.max_active_runs. Owner; a merger may start a run with no params (the workflow's defaults). Audited.",
         "responses": {
           "200": {
             "description": "OK"

@@ -88,3 +88,26 @@ func TestTokenLimitsAndNames(t *testing.T) {
 		t.Fatalf("limit is per workflow: %v", err)
 	}
 }
+
+// Unknown tokens are refused from the in-memory hash index once the store
+// has been read, without touching the sealed file.
+func TestVerifyRefusesUnknownFromMemory(t *testing.T) {
+	dir := t.TempDir()
+	ts := NewTokenStore(dir, nil)
+	secret, _, err := ts.Create("w", "ci", "o", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ts.Verify("w", secret); err != nil {
+		t.Fatalf("valid token: %v", err)
+	}
+	// Make the sealed file unreadable: a known token now fails to load,
+	// an unknown one is still refused as unknown.
+	if err := os.Chmod(ts.path, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(ts.path, 0o600) })
+	if _, err := ts.Verify("w", TokenPrefix+"bogus"); !errors.Is(err, ErrTokenUnknown) {
+		t.Fatalf("unknown token = %v, want ErrTokenUnknown from memory", err)
+	}
+}

@@ -89,6 +89,10 @@ func TestSchedulerResetDoesNotReplay(t *testing.T) {
 	s := NewScheduler(h.eng)
 	s.Tick(h.clock.now())
 	h.clock.advance(3 * time.Hour) // 04:00, past the 02:00 fire
+	// Control: without Reset, the fire that fell in between is due.
+	if due, ok := scheduleDue(&Schedule{Cron: "0 2 * * *", TZ: "UTC"}, s.last["nightly"], h.clock.now()); !ok || !due {
+		t.Fatal("control: the 02:00 fire should be due without Reset")
+	}
 	s.Reset()
 	if got := s.Tick(h.clock.now()); len(got) != 0 {
 		t.Fatalf("a missed fire was replayed after Reset: %v", got)

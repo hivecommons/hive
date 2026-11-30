@@ -22,9 +22,10 @@ import (
 // /api/task-workflows rather than /api/workflows/{id}/runs, because the
 // workflow model already routes /api/workflows/{name}/{version}.
 //
-// Reads are open to any authenticated dashboard user. Starting, cancelling
-// and re-running a run take the merger or owner role; every other write
-// (save, delete, approve, tokens) is owner-only. All writes are audited. The hooks routes accept only a run-trigger token
+// Reads are open to any authenticated dashboard user. Cancelling and
+// re-running a run, and starting one on the workflow's defaults, take the
+// merger or owner role; starting with params and every other write (save,
+// delete, approve, tokens) is owner-only. All writes are audited. The hooks routes accept only a run-trigger token
 // and are the only routes that do. While the feature is off (no engine was
 // handed over), every route answers 404.
 
@@ -306,6 +307,11 @@ func (s *Server) handleTaskWorkflowDelete(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
+	// A start may have slipped in while the tokens were being revoked.
+	if eng.ActiveRun(name) {
+		jsonError(w, "a run started meanwhile; cancel it before deleting the workflow", http.StatusConflict)
+		return
+	}
 	if err := eng.Store().DeleteDefinition(name); err != nil {
 		taskWorkflowStoreError(w, err)
 		return
@@ -359,6 +365,13 @@ func (s *Server) handleTaskWorkflowStart(w http.ResponseWriter, r *http.Request)
 			jsonError(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+	}
+	// Params are substituted verbatim into owner-authored prompts, as the
+	// owner-only kick API's text is. A merger may start a run on the
+	// workflow's defaults, but only an owner may supply params.
+	if len(body.Params) > 0 && !isOwnerRole(r.Header.Get("X-Hive-Role")) {
+		jsonError(w, "only an owner may start a run with params; a merger may start one on the workflow's defaults", http.StatusForbidden)
+		return
 	}
 	name := r.PathValue("name")
 	run, err := eng.Start(name, body.Params, taskworkflow.Trigger{Kind: taskworkflow.TriggerManual, By: requestUser(r)})
@@ -540,6 +553,7 @@ func (s *Server) hookToken(w http.ResponseWriter, r *http.Request) (*taskworkflo
 		if !taskTokenRefusal(err) {
 			// The token store could not be read: not the caller's fault,
 			// so it does not spend their refusal budget.
+			s.audit.Log("token:"+client, "task_workflow_token_refused", auditDetail("workflow", name, "reason", "token store unavailable"), "")
 			jsonError(w, "run-trigger tokens are unavailable", http.StatusInternalServerError)
 			return nil, taskworkflow.Token{}, false
 		}

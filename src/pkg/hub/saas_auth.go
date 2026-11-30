@@ -1044,7 +1044,9 @@ func isSaaSPublicPath(originalURI string) bool {
 			return true
 		}
 	}
-	if taskWorkflowHookPathRe.MatchString(path) {
+	// The hook routes match only as written: an escaped form (%2F) would
+	// decode to a hook path but route elsewhere on the spoke.
+	if u, err := url.Parse(originalURI); err == nil && u.RawPath == "" && taskWorkflowHookPathRe.MatchString(u.Path) {
 		return true
 	}
 	for _, p := range publicStaticAssetPrefixes {
