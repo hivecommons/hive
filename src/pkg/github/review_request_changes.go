@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -23,10 +24,13 @@ import (
 // The relay chooses the event from the validated report, never from the
 // agent's flag, and pins the review to the head it judged (commit_id). It
 // never chooses APPROVE. Because GitHub does not dismiss a change request on
-// push, the relay also clears its own: a later verdict on a newer head that
-// does not block dismisses the App's standing CHANGES_REQUESTED reviews on
-// older heads. The merge lanes clear it when a trusted person approves the
-// current head (automerge_sweep_trusted.go).
+// push, the relay also clears its own: each change request carries a hidden
+// marker naming the perspectives whose verdict blocked, and a later verdict
+// on a newer head dismisses it only when that request's non-blocking reports
+// cover every one of those perspectives. One perspective's approve never
+// clears another perspective's block. The automerge sweep clears it when a
+// trusted person approves the current head
+// (automerge_request_changes_clear.go).
 
 // SetReviewRequestChanges wires project.repo_policies[].review_event into
 // the review relay. fn reports whether a repo set request_changes; it is read
@@ -123,45 +127,120 @@ func clearingVerdictHead(reports []review.PerspectiveReport) string {
 	return reportsHead(reports)
 }
 
+// requestChangesPerspectivesMarker opens the hidden line a change request
+// carries naming the perspectives whose verdict blocked, comma-separated:
+// <!-- hive:request-changes perspectives=correctness,security -->.
+const requestChangesPerspectivesMarker = "<!-- hive:request-changes perspectives="
+
+// blockingPerspectives returns the sorted, de-duplicated perspectives whose
+// report in reports is changes_requested or reject.
+func blockingPerspectives(reports []review.PerspectiveReport) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, r := range reports {
+		p := strings.ToLower(strings.TrimSpace(string(r.Perspective)))
+		if p == "" || !isBlockingVerdict(r.Verdict) || seen[p] {
+			continue
+		}
+		seen[p] = true
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// requestChangesMarker is the hidden line appended to a change request's
+// body, or "" when no perspective is named.
+func requestChangesMarker(perspectives []string) string {
+	if len(perspectives) == 0 {
+		return ""
+	}
+	return requestChangesPerspectivesMarker + strings.Join(perspectives, ",") + " -->"
+}
+
+// requestChangesPerspectivesFromBody reads the marker back. nil means the
+// review names no perspective, and the relay then never dismisses it.
+func requestChangesPerspectivesFromBody(body string) []string {
+	_, rest, ok := strings.Cut(body, requestChangesPerspectivesMarker)
+	if !ok {
+		return nil
+	}
+	list, _, ok := strings.Cut(rest, "-->")
+	if !ok {
+		return nil
+	}
+	var out []string
+	for _, p := range strings.Split(list, ",") {
+		if p = strings.ToLower(strings.TrimSpace(p)); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 // requestChangesCommit decides whether a PR-level review request is posted
 // as REQUEST_CHANGES on an opted-in repo. It returns the PR's current head
 // (the review's commit_id) when the request's validated report is a blocking
-// verdict on that head, or "" to leave the event as it is. A verdict on a
-// stale head stays a COMMENT: blocking the new head on findings about an old
-// one is the next review's call. A failed PR read stays a COMMENT too.
-func (c *Client) requestChangesCommit(ctx context.Context, req ReviewRequest, apiEvent string) string {
+// verdict on that head, with the perspectives that blocked, or "" to leave
+// the event as it is. A verdict on a stale head stays a COMMENT: blocking the
+// new head on findings about an old one is the next review's call. A failed
+// PR read stays a COMMENT too.
+func (c *Client) requestChangesCommit(ctx context.Context, req ReviewRequest, apiEvent string) (string, []string) {
 	if apiEvent != "COMMENT" && apiEvent != "REQUEST_CHANGES" {
-		return ""
+		return "", nil
 	}
 	if !c.reviewRequestChangesOn(req.Repo) || c.client == nil || strings.TrimSpace(req.Report) == "" {
-		return ""
+		return "", nil
 	}
 	reports, err := review.ValidateReportsFor([]byte(strings.TrimSpace(req.Report)), c.perspectives)
 	if err != nil {
-		return ""
+		return "", nil
 	}
 	head := blockingVerdictHead(reports, req.Body)
-	if head == "" {
-		return ""
+	perspectives := blockingPerspectives(reports)
+	if head == "" || len(perspectives) == 0 {
+		return "", nil
 	}
 	owner, repoName := c.splitRepo(req.Repo)
 	pr, _, err := c.client.PullRequests.Get(WithRESTCaller(ctx, "hive:review_request_changes"), owner, repoName, req.Number)
 	if err != nil {
 		c.logger.Warn("review-request watcher: could not read PR head for a request-changes review; posting a COMMENT",
 			slog.String("repo", req.Repo), slog.Int("number", req.Number), slog.String("error", err.Error()))
-		return ""
+		return "", nil
 	}
 	current := strings.TrimSpace(pr.GetHead().GetSHA())
 	if current == "" || !sameCommit(head, current) {
-		return ""
+		return "", nil
 	}
-	return current
+	return current, perspectives
+}
+
+// clearsPerspectives reports whether the clearing reports re-judged every
+// perspective that raised a change request. A change request with no marker
+// (raised before the marker existed, or edited) is never cleared here: only
+// a trusted person's approval clears it.
+func clearsPerspectives(reports []review.PerspectiveReport, raised []string) bool {
+	if len(raised) == 0 {
+		return false
+	}
+	judged := map[string]bool{}
+	for _, r := range reports {
+		judged[strings.ToLower(strings.TrimSpace(string(r.Perspective)))] = true
+	}
+	for _, p := range raised {
+		if !judged[p] {
+			return false
+		}
+	}
+	return true
 }
 
 // dismissOwnStaleChangeRequests clears the App's standing CHANGES_REQUESTED
 // reviews on an opted-in repo once a verdict on the PR's current head does
-// not block. Only reviews on another (older) head are dismissed: on the same
-// head, another perspective's change request still stands. Every failure is
+// not block. Only reviews on another (older) head are dismissed, and only
+// those whose marker names perspectives this request's reports all re-judged:
+// an approve from one perspective leaves another perspective's change request
+// standing until that perspective clears it too. Every failure is
 // logged and swallowed: the verdict is already recorded, and a dismissal the
 // relay could not make is retried by the next clearing verdict.
 func (c *Client) dismissOwnStaleChangeRequests(ctx context.Context, req ReviewRequest, reports []review.PerspectiveReport) {
@@ -188,7 +267,7 @@ func (c *Client) dismissOwnStaleChangeRequests(ctx context.Context, req ReviewRe
 			if !strings.EqualFold(SafeGetLogin(r.GetUser()), login) || !strings.EqualFold(r.GetState(), "CHANGES_REQUESTED") {
 				continue
 			}
-			if sameCommit(r.GetCommitID(), head) {
+			if sameCommit(r.GetCommitID(), head) || !clearsPerspectives(reports, requestChangesPerspectivesFromBody(r.GetBody())) {
 				continue
 			}
 			stale = append(stale, r)
@@ -231,4 +310,17 @@ func (c *Client) dismissOwnStaleChangeRequests(ctx context.Context, req ReviewRe
 			slog.String("repo", req.Repo), slog.Int("number", req.Number),
 			slog.Int64("review_id", r.GetID()), slog.String("head", current))
 	}
+}
+
+// RecordPRReviewDismissedAudit records the automerge sweep dismissing the
+// App's own CHANGES_REQUESTED review after a trusted person approved head
+// (automerge's request-changes clear, hivecommons/hive#20137). The relay's
+// own dismissals record the same action from dismissOwnStaleChangeRequests.
+func (c *Client) RecordPRReviewDismissedAudit(repo string, number int, reviewID int64, head, approver string) {
+	if c == nil {
+		return
+	}
+	c.recordWriteAudit(AuditActionPRReviewDismissed, InvocationMeta{Agent: AttributionAgentGovernor},
+		WriteTarget{Repo: repo, Number: number},
+		"review_id", strconv.FormatInt(reviewID, 10), "head", head, "approver", approver)
 }

@@ -50,7 +50,7 @@ Each relay authorizes a request in this order. It stops at the first refusal.
 | `label` | `issue_request_watcher.go` kind `label` (`.../issue-requests`) | `hive-open-issue label` (also reached by `gh issue edit --add-label`/`--remove-label` and `gh pr edit --add-label`/`--remove-label`, which the `gh` wrapper translates into this relay) | `agent_label_applied` | yes | yes / issue or PR number |
 | `request_review` | `issue_request_watcher.go` kind `request_review` (`.../issue-requests`) | `hive-open-issue request-review` (also reached by `gh pr edit --add-reviewer`, which the `gh` wrapper translates into this relay) | `agent_review_requested` | yes | yes / PR number |
 | `edit_pr` | `issue_request_watcher.go` kind `edit_pr` (`.../issue-requests`), gated in `issue_request_edit_pr.go` | `hive-open-issue edit-pr` (also reached by `gh pr edit --title`/`--body`/`--body-file` from a lane under `write_surface.enforce`, which the `gh` wrapper translates into this relay) | `agent_pr_edited` (the detail names the fields edited and the written body's digest) | yes | yes / PR number |
-| `review` | `review_request_watcher.go` events `approve`, `request_changes`, `comment`, `record_verdict`, and thread replies (`.../review-requests`, plus sandbox review spools via `review_request_sandbox_spool.go`, #14986) | `hive-review` | `agent_pr_reviewed` | yes | yes / PR number |
+| `review` | `review_request_watcher.go` events `approve`, `request_changes`, `comment`, `record_verdict`, and thread replies (`.../review-requests`, plus sandbox review spools via `review_request_sandbox_spool.go`, #14986) | `hive-review` | `agent_pr_reviewed`; `pr_review_dismissed` when the relay clears the App's own change request (`review_event: request_changes`, below) | yes | yes / PR number |
 | `resolve_thread` | `review_request_watcher.go` event `resolve_thread` | `hive-review` | `agent_pr_reviewed` (`state=thread_resolved`) | yes | yes / PR number |
 | `merge_pr` | `merge_request_watcher.go` (`.../merge-requests`) | `hive-merge` | `pr_merged` (`path=relay`, via `MergePR`) | yes | yes / PR number |
 | `push_branch` | `push_branch_request_watcher.go` (`.../push-requests`) | `hive-push-branch` | `agent_branch_pushed` (branch and commit in the detail) | yes | yes / none (a branch push has no number) |
@@ -103,11 +103,24 @@ request_changes` (default `comment`) opts in to blocking reviews
 - The relay clears its own block. A push does not dismiss a change request
   (`dismiss_stale_reviews_on_push` covers approvals only), so the relay calls
   `PUT /repos/{o}/{r}/pulls/{n}/reviews/{id}/dismissals` on the App's
-  standing `CHANGES_REQUESTED` reviews when a verdict on the current head is
-  neither `changes_requested` nor `reject`, and the merge lanes do the same
-  when a trusted person (`isTrustedMerger`) submits `APPROVED` on the current
-  head after the App's change request. Without this, Hive's own lanes, which
-  count the App's standing change request, would hold the PR forever.
+  standing `CHANGES_REQUESTED` reviews on an older head when a verdict on the
+  current head is neither `changes_requested` nor `reject`. A change request
+  on the current head is not dismissed by a re-review of that same head.
+  Each change request carries a hidden
+  `<!-- hive:request-changes perspectives=... -->` line naming the
+  perspectives that blocked, and the relay dismisses it only when the
+  clearing verdict covers every one of them: one perspective's `approve`
+  never clears another perspective's change request. A change request with
+  no such line is left for a trusted person to clear.
+- At the start of every automerge sweep pass, on every opted-in repo and
+  whether or not `auto_merge` is on for it, the hive dismisses the App's
+  change request when a trusted person (`isTrustedMerger`) submits
+  `APPROVED` on the current head after it
+  (`automerge_request_changes_clear.go`). Without this, Hive's own lanes and
+  required-review branch protection, which both count the App's standing
+  change request, would hold the PR forever.
+- Every dismissal is recorded in the audit log as `pr_review_dismissed`
+  (detail `review_id`, `head`, and `approver` for a trusted approval).
 - The setting has no effect on merging unless a ruleset or classic branch
   protection rule requires pull request reviews. Where a protected branch
   restricts who may dismiss reviews, add the App to that list.
@@ -217,6 +230,7 @@ writes no entry.
 | Pinned advisory issue, advisory comments | `advisory.go` | yes (`hive_issue_created`, `advisory_commented`) | yes |
 | Auto-merge self-approval | `client.go` (`QueuePRAutoMerge`) | yes (`agent_pr_reviewed`, agent `governor`) | yes |
 | Auto-merge sweep merges | `pkg/github/automerge/automerge_sweep.go` | yes (`pr_merged`, `automerge-sweep-merged`) | yes |
+| Auto-merge request-changes clear (dismisses the App's own change request after a trusted approval of the current head, `review_event: request_changes` repos only) | `pkg/github/automerge/automerge_request_changes_clear.go` | yes (`pr_review_dismissed`, with `review_id`, `head`, `approver`) | yes |
 | Attribution trailer reconcile | `attribution.go` (`ReconcilePRAttribution`) | yes (`pr_attribution_reconciled`) | yes |
 | Task-list sweep closes | `task_list_sweep.go` | yes (`task-list-sweep-closed`) | yes |
 | Supersession sweep (notice, `hive/superseded` close, own-PR update-branch + body `Closes`→`Refs` rewrite, `needs-human` + `Parked` fact on escalation) | `pr_supersession_sweep.go`, `pr_supersession_autoclose.go`, `pr_supersession_resolve.go` | yes (`supersession-sweep-*`) | yes |

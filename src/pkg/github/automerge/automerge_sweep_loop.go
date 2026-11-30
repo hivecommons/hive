@@ -751,6 +751,10 @@ func (c *Engine) sweepPass(ctx context.Context, maxMerges int, acmmAllowed bool,
 	c.sweepClock.begin(cause, targets, c.now())
 	defer func() { c.sweepClock.end(c.now()) }()
 	result := &AutoMergeSweepResult{}
+	// Before any lane reads review state, and whether or not any lane may
+	// merge here: a trusted approval lifts the App's own change request on
+	// repos that set review_event: request_changes (hivecommons/hive#20137).
+	c.clearTrustedApprovedChangeRequests(ctx, targets)
 	if acmmAllowed {
 		var err error
 		result, err = c.SweepSelfAuthoredAutoMerges(ctx, AutoMergeSweepOptions{MaxMerges: maxMerges, Targets: targets})

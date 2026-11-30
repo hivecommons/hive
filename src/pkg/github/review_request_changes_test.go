@@ -32,6 +32,7 @@ type requestChangesGitHub struct {
 	reviewList string // JSON array served for GET .../reviews
 	events     []string
 	commitIDs  []string
+	bodies     []string
 	dismissals []string // "<review id>|<message>"
 }
 
@@ -46,11 +47,13 @@ func (g *requestChangesGitHub) server(t *testing.T) *httptest.Server {
 			var body struct {
 				Event    string `json:"event"`
 				CommitID string `json:"commit_id"`
+				Body     string `json:"body"`
 			}
 			b, _ := io.ReadAll(r.Body)
 			_ = json.Unmarshal(b, &body)
 			g.events = append(g.events, body.Event)
 			g.commitIDs = append(g.commitIDs, body.CommitID)
+			g.bodies = append(g.bodies, body.Body)
 			if g.ownPR && body.Event != "COMMENT" {
 				w.WriteHeader(http.StatusUnprocessableEntity)
 				_, _ = io.WriteString(w, `{"message":"Unprocessable Entity","errors":["Review Can not request changes on your own pull request"]}`)
@@ -138,6 +141,9 @@ func TestReviewRequestChanges_BlockingVerdictOnContributorPR(t *testing.T) {
 			if !resp.OK || resp.State != "changes_requested" || strings.Contains(resp.Note, "downgraded") {
 				t.Errorf("result = %+v, want ok, changes_requested, no downgrade note", resp)
 			}
+			if got := requestChangesPerspectivesFromBody(g.bodies[0]); strings.Join(got, ",") != "correctness" {
+				t.Errorf("change request names perspectives %v, want [correctness]; body:\n%s", got, g.bodies[0])
+			}
 		})
 	}
 }
@@ -209,12 +215,22 @@ func TestReviewRelay_OwnPRRequestChangesRefusedBecomesComment(t *testing.T) {
 	}
 }
 
+// appChangeRequestJSON is the App's CHANGES_REQUESTED review id on H1,
+// carrying the marker for perspectives ("" for no marker).
+func appChangeRequestJSON(id, perspectives string) string {
+	body := "the parser drops the last line"
+	if perspectives != "" {
+		body += "\\n\\n" + requestChangesMarker(strings.Split(perspectives, ","))
+	}
+	return `{"id":` + id + `,"state":"CHANGES_REQUESTED","commit_id":"` + requestChangesH1 + `","body":"` + body + `","user":{"login":"` + requestChangesBot + `","type":"Bot"},"submitted_at":"2026-11-01T10:00:00Z"}`
+}
+
 // The App's standing CHANGES_REQUESTED review on H1, then an approve verdict
 // on H2 (the current head): exactly one dismissal, naming H2. A person's
 // change request and the App's COMMENT are left alone.
 func TestReviewRequestChanges_LaterCleanVerdictDismissesOwnChangeRequest(t *testing.T) {
 	g := &requestChangesGitHub{author: "outside-contributor", head: requestChangesH2, reviewList: `[
-		{"id":11,"state":"CHANGES_REQUESTED","commit_id":"` + requestChangesH1 + `","user":{"login":"` + requestChangesBot + `","type":"Bot"},"submitted_at":"2026-11-01T10:00:00Z"},
+		` + appChangeRequestJSON("11", "correctness") + `,
 		{"id":12,"state":"CHANGES_REQUESTED","commit_id":"` + requestChangesH1 + `","user":{"login":"maintainer","type":"User"},"submitted_at":"2026-11-01T11:00:00Z"},
 		{"id":13,"state":"COMMENTED","commit_id":"` + requestChangesH1 + `","user":{"login":"` + requestChangesBot + `","type":"Bot"},"submitted_at":"2026-11-01T12:00:00Z"}
 	]`}
@@ -235,10 +251,70 @@ func TestReviewRequestChanges_LaterCleanVerdictDismissesOwnChangeRequest(t *test
 	}
 }
 
+// One perspective's approve never clears another perspective's change
+// request: a security block on H1 stands after a correctness approve on H2,
+// as does a block raised by both until both re-judge, and a change request
+// with no marker is left to a trusted person's approval.
+func TestReviewRequestChanges_OtherPerspectiveCannotClear(t *testing.T) {
+	for _, tc := range []struct{ name, raisedBy string }{
+		{name: "raised by security", raisedBy: "security"},
+		{name: "raised by correctness and security", raisedBy: "correctness,security"},
+		{name: "no marker", raisedBy: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := &requestChangesGitHub{author: "outside-contributor", head: requestChangesH2,
+				reviewList: `[` + appChangeRequestJSON("11", tc.raisedBy) + `]`}
+			c, dir := requestChangesRelay(t, g, true)
+			submitRequestChangesReview(t, c, dir, ReviewRequest{
+				Repo: "o/r", Number: 5, Event: "comment", Body: "the fix holds", Agent: "reviewer",
+				Report: validVerdictJSONWithHead(t, "o/r", 5, "correctness", "approve", requestChangesH2),
+			})
+			if len(g.dismissals) != 0 {
+				t.Fatalf("dismissals = %v, want none: correctness alone did not re-judge %q", g.dismissals, tc.raisedBy)
+			}
+		})
+	}
+}
+
+func TestRequestChangesMarkerRoundTrip(t *testing.T) {
+	reports := []review.PerspectiveReport{
+		{Perspective: review.PerspectiveSecurity, Verdict: review.VerdictReject},
+		{Perspective: review.PerspectiveCorrectness, Verdict: review.VerdictChangesRequested},
+		{Perspective: review.PerspectiveStyle, Verdict: review.VerdictApprove},
+	}
+	raised := blockingPerspectives(reports)
+	if strings.Join(raised, ",") != "correctness,security" {
+		t.Fatalf("blocking perspectives = %v, want [correctness security]", raised)
+	}
+	body := "findings\n\n" + requestChangesMarker(raised) + "\n\n<sub>trailer</sub>"
+	if got := requestChangesPerspectivesFromBody(body); strings.Join(got, ",") != "correctness,security" {
+		t.Fatalf("parsed %v from %q", got, body)
+	}
+	if requestChangesPerspectivesFromBody("no marker here") != nil {
+		t.Error("parsed perspectives from a body with no marker")
+	}
+	clearing := func(ps ...review.Perspective) []review.PerspectiveReport {
+		var out []review.PerspectiveReport
+		for _, p := range ps {
+			out = append(out, review.PerspectiveReport{Perspective: p, Verdict: review.VerdictApprove})
+		}
+		return out
+	}
+	if clearsPerspectives(clearing(review.PerspectiveCorrectness), raised) {
+		t.Error("correctness alone cleared a block correctness and security raised")
+	}
+	if !clearsPerspectives(clearing(review.PerspectiveCorrectness, review.PerspectiveSecurity), raised) {
+		t.Error("both perspectives did not clear their own block")
+	}
+	if clearsPerspectives(clearing(review.PerspectiveCorrectness), nil) {
+		t.Error("an unmarked change request was cleared")
+	}
+}
+
 // Without the setting nothing is ever dismissed, and a blocking verdict
 // never dismisses, even on the opted-in repo.
 func TestReviewRequestChanges_NoDismissalWhenOffOrBlocking(t *testing.T) {
-	list := `[{"id":11,"state":"CHANGES_REQUESTED","commit_id":"` + requestChangesH1 + `","user":{"login":"` + requestChangesBot + `","type":"Bot"},"submitted_at":"2026-11-01T10:00:00Z"}]`
+	list := `[` + appChangeRequestJSON("11", "correctness") + `]`
 	for _, tc := range []struct {
 		name    string
 		optIn   bool

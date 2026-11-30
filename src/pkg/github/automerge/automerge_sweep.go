@@ -133,8 +133,9 @@ type Options struct {
 	// ReviewRequestChanges reports whether owner/repo set
 	// project.repo_policies[].review_event: request_changes
 	// (hivecommons/hive#20137). On such a repo a trusted person's approval
-	// of the current head dismisses the App's standing change request
-	// before the lanes read review state. nil means off everywhere.
+	// of the current head dismisses the App's standing change request at
+	// the start of every sweep pass, before the lanes read review state and
+	// whether or not auto-merge is on for the repo. nil means off everywhere.
 	ReviewRequestChanges func(repo string) bool
 	// RequireCurrentBaseStrict reports whether owner/repo is explicitly
 	// listed in auto_merge.require_current_base. A strict repo parks a head

@@ -509,11 +509,11 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 	// pinned to that head, on any author's PR: the relay chose it from the
 	// validated report, so the guard is lifted for it alone. APPROVE is never
 	// chosen here and stays guarded. See review_request_changes.go.
-	requestChangesCommit := ""
+	requestChangesCommit, requestChangesBy := "", []string(nil)
 	if !recordOnly && !req.Revise {
-		if commit := c.requestChangesCommit(ctx, req, apiEvent); commit != "" {
+		if commit, by := c.requestChangesCommit(ctx, req, apiEvent); commit != "" {
 			apiEvent, state, _ = reviewEventToAPI("request_changes")
-			requestChangesCommit = commit
+			requestChangesCommit, requestChangesBy = commit, by
 		}
 	}
 	commentOnlyNote := ""
@@ -672,8 +672,10 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 	reviewReq := &gh.PullRequestReviewRequest{Event: gh.Ptr(apiEvent)}
 	if requestChangesCommit != "" {
 		// Pin the change request to the head the verdict judged, not
-		// whatever is current when GitHub receives it.
+		// whatever is current when GitHub receives it, and name the
+		// perspectives that blocked so only they can clear it.
 		reviewReq.CommitID = gh.Ptr(requestChangesCommit)
+		body = strings.TrimRight(body, "\n") + "\n\n" + requestChangesMarker(requestChangesBy)
 	}
 	if strings.TrimSpace(body) != "" {
 		reviewReq.Body = gh.Ptr(body)
