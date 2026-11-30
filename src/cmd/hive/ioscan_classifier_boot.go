@@ -216,26 +216,11 @@ func (r *ioscanClassifierSetRecorder) SetClassifier(c ioscan.Classifier, t iosca
 	r.ioscanClassifierSink.SetClassifier(c, t)
 }
 
-// ioscanClassifierGateway is the model gateway the classifier uses when
-// governor.trajectory and governor.litellm resolve no endpoint: the default
-// (first) gateway, else the first gateway of kind litellm. A gateway with no
-// endpoint, or of kind watsonx (which needs an IAM-minted bearer, not the raw
-// key), is skipped. nil when none is usable.
+// ioscanClassifierGateway is config.IoscanClassifierGateway: the model
+// gateway the classifier uses when governor.trajectory and governor.litellm
+// resolve no endpoint. The pack preflight reads the same function.
 func ioscanClassifierGateway(cfg *config.Config) *config.GatewayConfig {
-	usable := func(gw config.GatewayConfig) bool {
-		return strings.TrimSpace(gw.Endpoint) != "" && !strings.EqualFold(strings.TrimSpace(gw.Kind), config.GatewayKindWatsonx)
-	}
-	gws := cfg.Governor.ResolvedGateways()
-	if len(gws) > 0 && usable(gws[0]) {
-		gw := gws[0]
-		return &gw
-	}
-	for _, gw := range gws {
-		if strings.EqualFold(strings.TrimSpace(gw.Kind), config.GatewayKindLiteLLM) && usable(gw) {
-			return &gw
-		}
-	}
-	return nil
+	return config.IoscanClassifierGateway(cfg)
 }
 
 // ioscanClassifierFallbackBackend picks the subscription CLI the classifier
