@@ -63,7 +63,7 @@ var idRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 // reservedNames are route segments under /api/task-workflows. A workflow
 // named "hooks" would put its owner routes under the token-only public
 // prefix, so these names are refused.
-var reservedNames = map[string]bool{"hooks": true, "validate": true, "settings": true}
+var reservedNames = map[string]bool{"hooks": true, "validate": true, "settings": true, "import": true}
 
 // ReservedName reports whether name cannot be a workflow name.
 func ReservedName(name string) bool { return reservedNames[name] }

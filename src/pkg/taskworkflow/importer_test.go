@@ -377,6 +377,12 @@ func TestImportNamesAndFilter(t *testing.T) {
 	if err != nil || len(res.Drafts) != 1 || res.Drafts[0].Source.System != ImportSystemTekton {
 		t.Fatalf("pipeline filter: %v %+v", err, res)
 	}
+	// A pipeline named like a route segment gets a usable name.
+	hooks := ImportFileInput{Path: ".github/workflows/hooks.yml", Data: []byte("name: hooks\non: push\njobs: {a: {runs-on: x, steps: [{run: x}]}}\n")}
+	res, err = Import([]ImportFileInput{hooks}, ImportOptions{})
+	if err != nil || len(res.Drafts) != 1 || ReservedName(res.Drafts[0].Workflow.Metadata.Name) || !idRe.MatchString(res.Drafts[0].Workflow.Metadata.Name) {
+		t.Fatalf("reserved name: %v %+v", err, res)
+	}
 	// A forced system parses a file outside .github/workflows.
 	moved := gha
 	moved.Path = "ci/pipeline.yml"

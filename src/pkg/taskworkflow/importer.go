@@ -277,8 +277,12 @@ func nameDrafts(drafts []ImportedDraft, want string) {
 		default:
 			base = workflowmodel.Slug(d.Source.Pipeline)
 		}
-		name := uniqueID(sanitizeID(base), used)
-		d.Workflow.Metadata.Name = name
+		id := sanitizeID(base)
+		if ReservedName(id) {
+			// "hooks", "validate" and the like are route segments.
+			id = sanitizeID(id + "-workflow")
+		}
+		d.Workflow.Metadata.Name = uniqueID(id, used)
 	}
 }
 
