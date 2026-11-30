@@ -94,6 +94,39 @@ func TestAttributeAgentFilePauses(t *testing.T) {
 	}
 }
 
+// A pause attributed to the file on an earlier boot whose file no longer
+// holds it goes back to the generic label instead of naming that file.
+func TestAttributeAgentFilePauses_RelabelsStaleAttribution(t *testing.T) {
+	cfg := &config.Config{
+		Project: config.ProjectConfig{Org: "testorg", Repos: []string{"r"}},
+		AgentRuntimeConfig: config.AgentRuntimeConfig{
+			Agents: map[string]config.AgentConfig{
+				"sec-check": {Backend: "claude", Enabled: true},
+			},
+		},
+	}
+	pausedAt := time.Date(2026, 11, 25, 18, 13, 7, 0, time.UTC)
+	saved := &snapshot.PersistedState{
+		Agents: map[string]snapshot.AgentState{
+			"sec-check": {Paused: true, PausedAt: &pausedAt, PausedTrigger: agentFilePauseTrigger, PausedReason: "paused: true in /data/agent-configs/sec-check.yaml"},
+		},
+	}
+	m := cruxtest.NewRuntime(cfg.Agents, restoreTestLogger(), crux.ProjectContext{})
+	restoreAgentRuntimeState(saved, cfg, m, restoreTestLogger())
+	attributeAgentFilePauses(cfg, m, restoreTestLogger())
+
+	proc, err := m.GetStatusFast("sec-check")
+	if err != nil || proc == nil {
+		t.Fatalf("GetStatusFast: %v", err)
+	}
+	if !proc.Paused {
+		t.Fatalf("relabel must not change the pause itself")
+	}
+	if proc.PausedTrigger != stateRestorePauseTrigger || strings.Contains(proc.PausedReason, "agent-configs") {
+		t.Errorf("stale file attribution kept: trigger=%q reason=%q", proc.PausedTrigger, proc.PausedReason)
+	}
+}
+
 func TestAttributeAgentFilePauses_NilSafe(t *testing.T) {
 	attributeAgentFilePauses(nil, nil, restoreTestLogger())
 	attributeAgentFilePauses(&config.Config{AgentFilePauses: map[string]string{"x": "/p"}}, nil, restoreTestLogger())

@@ -8327,6 +8327,20 @@ func (c *Config) SetAgentPausedAndSave(name string, paused bool) (bool, error) {
 	return true, errors.Join(fileErr, c.saveLocked())
 }
 
+// ClearAgentFilePauseFor clears a `paused: true` from name's per-agent file
+// without changing the in-memory pause, under saveMu. It is the dashboard's
+// repair path for a resume of an agent that is already running: Resume is
+// not called then, but a stale file pause would still re-pause the agent at
+// the next restart (hivecommons/hive#20628).
+func (c *Config) ClearAgentFilePauseFor(name string) error {
+	saveMu.Lock()
+	defer saveMu.Unlock()
+	if ac, ok := c.Agents[name]; !ok || ac.ReplicaOf != "" {
+		return nil
+	}
+	return c.clearAgentFilePauseLocked(name)
+}
+
 // recordAgentFilePause notes that name is held paused by its per-agent file,
 // for AgentFilePauses. A tombstoned or unknown agent is not recorded.
 func (c *Config) recordAgentFilePause(name string) {

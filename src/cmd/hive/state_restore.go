@@ -194,6 +194,17 @@ func attributeAgentFilePauses(cfg *config.Config, agentMgr crux.Runtime, logger 
 	if cfg == nil || agentMgr == nil {
 		return
 	}
+	// A pause attributed to the file on an earlier boot, whose file no
+	// longer holds it, must not keep naming that file.
+	for name, proc := range agentMgr.AllStatuses() {
+		if proc == nil || !proc.Paused || proc.PausedTrigger != agentFilePauseTrigger {
+			continue
+		}
+		if _, held := cfg.AgentFilePauses[name]; held {
+			continue
+		}
+		agentMgr.SeedPauseState(name, proc.PausedAt, stateRestorePauseTrigger, "persisted pause state", proc.PausedBy)
+	}
 	for name, path := range cfg.AgentFilePauses {
 		proc, err := agentMgr.GetStatusFast(name)
 		if err != nil || proc == nil || !proc.Paused {

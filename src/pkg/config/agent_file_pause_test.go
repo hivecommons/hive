@@ -232,3 +232,75 @@ func TestClearAgentFilePause(t *testing.T) {
 		}
 	}
 }
+
+// A dashboard edit of a paused agent must not write the in-memory pause into
+// its per-agent file: that file pause is what kept re-pausing the reporter's
+// agent after every resume (#20628). The file's own value is kept.
+func TestSaveAgentFile_KeepsFilePauseValue(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sec-check.yaml")
+
+	edited := AgentConfig{Backend: "claude", Model: "claude-sonnet-4-6", Paused: true}
+	if err := SaveAgentFile(dir, "sec-check", edited); err != nil {
+		t.Fatalf("SaveAgentFile (new file): %v", err)
+	}
+	files, err := LoadAgentOverrides(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if files["sec-check"].Paused {
+		t.Fatalf("an edit of a paused agent wrote paused: true into a new per-agent file")
+	}
+
+	if err := os.WriteFile(path, []byte("backend: claude\npaused: true\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	edited.Paused = false
+	if err := SaveAgentFile(dir, "sec-check", edited); err != nil {
+		t.Fatalf("SaveAgentFile (hand-paused file): %v", err)
+	}
+	files, err = LoadAgentOverrides(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !files["sec-check"].Paused {
+		t.Errorf("an edit dropped the pause an operator wrote into the file")
+	}
+	if files["sec-check"].Model != "claude-sonnet-4-6" {
+		t.Errorf("edit not written: model = %q", files["sec-check"].Model)
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".tmp") {
+			t.Errorf("temp file left behind: %s", e.Name())
+		}
+	}
+}
+
+func TestClearAgentFilePauseFor(t *testing.T) {
+	seedPath, agentsDir := writeAgentFilePauseFixture(t, agentFilePauseFile)
+	cfg, err := LoadWithDashboardOverlay(seedPath)
+	if err != nil {
+		t.Fatalf("LoadWithDashboardOverlay: %v", err)
+	}
+	if err := cfg.ClearAgentFilePauseFor("ghost"); err != nil {
+		t.Errorf("unknown agent: %v", err)
+	}
+	if err := cfg.ClearAgentFilePauseFor("sec-check"); err != nil {
+		t.Fatalf("ClearAgentFilePauseFor: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(agentsDir, "sec-check.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "paused: true") {
+		t.Fatalf("file pause not cleared:\n%s", data)
+	}
+	if _, ok := cfg.AgentFilePauses["sec-check"]; ok {
+		t.Errorf("AgentFilePauses still names sec-check")
+	}
+}
