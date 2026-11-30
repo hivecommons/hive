@@ -22,6 +22,7 @@ type fakeClassifierSink struct {
 	sets        int
 	budget      int
 	unavailable func(error)
+	blockedKick func(agent string)
 }
 
 func (f *fakeClassifierSink) SetClassifier(c ioscan.Classifier, _ ioscan.Thresholds) {
@@ -32,6 +33,8 @@ func (f *fakeClassifierSink) SetClassifier(c ioscan.Classifier, _ ioscan.Thresho
 func (f *fakeClassifierSink) SetClassifierBudgetPerEval(n int) { f.budget = n }
 
 func (f *fakeClassifierSink) SetClassifierUnavailableFunc(fn func(error)) { f.unavailable = fn }
+
+func (f *fakeClassifierSink) SetClassifierBlockedKickFunc(fn func(string)) { f.blockedKick = fn }
 
 type fakeClassifierAlerts struct {
 	alerts map[string]string
@@ -427,6 +430,65 @@ func TestInstallIoscanClassifier_RuntimeUnavailableAlert(t *testing.T) {
 	}
 }
 
+// The blocked-kick alert names the agents whose kicks were withheld while the
+// classifier was failing, once each, sorted and bounded, and links the two
+// Settings tabs that fix it (#20523). A successful score forgets the names.
+func TestInstallIoscanClassifier_AlertNamesBlockedAgentsAndLinksSettings(t *testing.T) {
+	sink := &fakeClassifierSink{}
+	alerts := &fakeClassifierAlerts{}
+	logger, _ := ioscanBootLogger()
+	installIoscanClassifier(sink, alerts, ioscanBootConfig(6, "copilot", ""), logger, ioscanBootNow)
+	if sink.blockedKick == nil {
+		t.Fatal("install did not attach a blocked-kick callback to the scheduler")
+	}
+
+	// A blocked kick before any error is remembered but raises nothing.
+	sink.blockedKick("scanner")
+	if _, ok := alerts.blocked(); ok {
+		t.Fatal("blocked kick with no classifier error raised the alert")
+	}
+	sink.unavailable(fmt.Errorf("authentication failed"))
+	sink.blockedKick("reviewer")
+	sink.blockedKick("reviewer")
+	sink.blockedKick(" ")
+	msg, ok := alerts.blocked()
+	if !ok {
+		t.Fatal("alert not raised")
+	}
+	for _, want := range []string{
+		"Kicks withheld so far for: reviewer, scanner.",
+		"[Input Defense](#config/governor/Security/ioscan.classifier)",
+		"[Model Gateways](#config/governor/Model%20Gateways)",
+	} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("alert %q lacks %q", msg, want)
+		}
+	}
+	addsBefore := alerts.adds
+	sink.blockedKick("scanner")
+	if alerts.adds != addsBefore {
+		t.Fatalf("a repeated agent re-raised the alert: adds %d -> %d", addsBefore, alerts.adds)
+	}
+
+	for i := 0; i < ioscanClassifierMaxBlockedAgents+2; i++ {
+		sink.blockedKick(fmt.Sprintf("agent-%02d", i))
+	}
+	msg, _ = alerts.blocked()
+	if !strings.Contains(msg, " and 4 more.") || strings.Contains(msg, "agent-11") {
+		t.Fatalf("blocked-agent list is not bounded to %d names: %q", ioscanClassifierMaxBlockedAgents, msg)
+	}
+
+	// A successful score clears the alert and the names.
+	sink.unavailable(nil)
+	if _, ok := alerts.blocked(); ok {
+		t.Fatal("alert remains after a successful score")
+	}
+	sink.unavailable(fmt.Errorf("authentication failed"))
+	if msg, _ := alerts.blocked(); strings.Contains(msg, "Kicks withheld so far") {
+		t.Fatalf("names survived a successful score: %q", msg)
+	}
+}
+
 // A dashboard save re-runs the install against the live config (#16973):
 // switching to fail-open drops the stale unavailable classifier and clears
 // the alert, and naming a tool-less backend installs it, with no restart.
@@ -504,7 +566,7 @@ func TestOnACMMLevelChanged_ReinstallsIoscanClassifier(t *testing.T) {
 }
 
 // ioscanAlerts yields a nil interface, not a typed nil *dashboard.Server,
-// when the boot has no dashboard, so raiseIoscanClassifierAlert's nil check
+// when the boot has no dashboard, so the blocked-kick alert's nil check
 // holds.
 func TestBootIoscanAlerts_NilWithoutDashboard(t *testing.T) {
 	var b *boot
