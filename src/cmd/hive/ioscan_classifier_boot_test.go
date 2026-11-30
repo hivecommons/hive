@@ -609,6 +609,10 @@ func TestInstallIoscanClassifier_UsesModelGatewayAtL5(t *testing.T) {
 		Name: "litellm", Kind: config.GatewayKindLiteLLM, Endpoint: srv.URL,
 		APIKeyEnv: "IOSCAN_TEST_GATEWAY_KEY", DefaultModel: "gw-model",
 	}}
+	pack := config.ACMMPack{Level: 5, Requires: []string{config.PackRequirementIoscanClassifier}}
+	if unmet := config.UnmetPackRequirements(cfg, pack); len(unmet) != 0 {
+		t.Fatalf("gateway classifier rejected by preflight: %+v", unmet)
+	}
 	sink := &fakeClassifierSink{}
 	alerts := &fakeClassifierAlerts{}
 	alerts.AddSystemAlert(ioscanClassifierBlockedAlertID, "error", "stale from an earlier boot")
