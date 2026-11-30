@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stageengine"
 	"github.com/hivecommons/hive/pkg/worksource"
@@ -275,6 +276,7 @@ func (h *ContributeWSHub) reconcileHeldTasks(ctx context.Context) int {
 	type item struct {
 		repo   string
 		number int
+		forge  string
 	}
 	seen := map[string]bool{}
 	var items []item
@@ -285,7 +287,7 @@ func (h *ContributeWSHub) reconcileHeldTasks(ctx context.Context) int {
 			key := worksource.Ref{Repo: t.Repo, Number: t.Number}.Key()
 			if !seen[key] {
 				seen[key] = true
-				items = append(items, item{repo: t.Repo, number: t.Number})
+				items = append(items, item{repo: t.Repo, number: t.Number, forge: t.Forge})
 			}
 		}
 		c.mu.Unlock()
@@ -306,6 +308,10 @@ func (h *ContributeWSHub) reconcileHeldTasks(ctx context.Context) int {
 			released += h.PreemptIssueHeld(it.repo, it.number)
 		case res.AwaitingTriage:
 			released += h.PreemptIssueUntriaged(it.repo, it.number)
+		// The wider revocations below apply to Forgejo tasks only (#20413).
+		// A running GitHub task is revoked only for a hold or missing
+		// triage, as before; extending that is a separate change.
+		case !strings.EqualFold(it.forge, config.ForgeForgejo):
 		case res.Reason != "" || res.Closed:
 			released += h.preemptIssueBlocked(it.repo, it.number, revokeReasonIssueIneligible, revokeDetailIssueIneligible)
 		default:

@@ -12,14 +12,26 @@ import (
 )
 
 // fakeContributorForgejo answers GET /user with userStatus/userBody and every
-// POST /repos/{probe}/pulls with probeStatus[probe] (404 when unset).
+// GET /repos/{owner}/{repo} with repoAnswer[repo]. Unset, the credential's own
+// repository (acme/widgets) answers 200 with push permission and any other
+// repository answers 404.
 type fakeContributorForgejo struct {
-	mu          sync.Mutex
-	userStatus  int
-	userBody    string
-	probeStatus map[string]int
-	requests    []string
+	mu         sync.Mutex
+	userStatus int
+	userBody   string
+	repoAnswer map[string]repoAnswer
+	requests   []string
 }
+
+type repoAnswer struct {
+	status int
+	body   string
+}
+
+const (
+	ownRepoBody        = `{"full_name":"acme/widgets","private":true,"permissions":{"admin":false,"push":true,"pull":true}}`
+	publicReadOnlyRepo = `{"full_name":"acme/gadgets","private":false,"permissions":{"admin":false,"push":false,"pull":true}}`
+)
 
 func (f *fakeContributorForgejo) handler(t *testing.T) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -33,21 +45,18 @@ func (f *fakeContributorForgejo) handler(t *testing.T) http.Handler {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/user":
 			w.WriteHeader(f.userStatus)
 			_, _ = io.WriteString(w, f.userBody)
-		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/v1/repos/") && strings.HasSuffix(r.URL.Path, "/pulls"):
-			body, _ := io.ReadAll(r.Body)
-			if string(body) != "{}" {
-				t.Errorf("scope probe sent a body that could create something: %q", body)
-			}
-			repo := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/v1/repos/"), "/pulls")
-			status, ok := f.probeStatus[repo]
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/v1/repos/"):
+			repo := strings.TrimPrefix(r.URL.Path, "/api/v1/repos/")
+			ans, ok := f.repoAnswer[repo]
 			if !ok && repo == "acme/widgets" {
-				status = http.StatusUnprocessableEntity // the credential's own repo
+				ans = repoAnswer{http.StatusOK, ownRepoBody}
 			} else if !ok {
-				status = http.StatusNotFound
+				ans = repoAnswer{status: http.StatusNotFound}
 			}
-			w.WriteHeader(status)
+			w.WriteHeader(ans.status)
+			_, _ = io.WriteString(w, ans.body)
 		default:
-			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			t.Errorf("unexpected request %s %s (the check must only read)", r.Method, r.URL.Path)
 			http.NotFound(w, r)
 		}
 	})
@@ -77,7 +86,7 @@ func TestVerifyForgejoContributorCredentialRefusesHiveIdentity(t *testing.T) {
 		t.Fatalf("hive-identity credential: err = %v, want ErrForgejoContributorIsHive", err)
 	}
 	for _, req := range fake.requests {
-		if strings.HasPrefix(req, "POST") {
+		if strings.HasPrefix(req, "GET /api/v1/repos/") {
 			t.Fatalf("probed scope for a refused identity: %v", fake.requests)
 		}
 	}
@@ -116,50 +125,99 @@ func TestVerifyForgejoContributorCredentialRequiresContributorLogin(t *testing.T
 }
 
 func TestVerifyForgejoContributorCredentialRefusesUnrestrictedScope(t *testing.T) {
-	for _, status := range []int{http.StatusUnprocessableEntity, http.StatusCreated, http.StatusConflict, http.StatusLocked, http.StatusFound, http.StatusInternalServerError} {
-		fake := &fakeContributorForgejo{userStatus: http.StatusOK, userBody: `{"login":"relay-bot"}`, probeStatus: map[string]int{"acme/gadgets": status}}
-		srv := httptest.NewTLSServer(fake.handler(t))
-		_, err := VerifyForgejoContributorCredential(context.Background(), contributorCheck(srv))
-		srv.Close()
-		if err == nil {
-			t.Fatalf("probe answered %d: credential accepted", status)
-		}
+	cases := map[string]repoAnswer{
+		"push permission":       {http.StatusOK, `{"private":false,"permissions":{"admin":false,"push":true,"pull":true}}`},
+		"admin permission":      {http.StatusOK, `{"private":false,"permissions":{"admin":true,"push":false,"pull":true}}`},
+		"private repository":    {http.StatusOK, `{"private":true,"permissions":{"admin":false,"push":false,"pull":true}}`},
+		"internal repository":   {http.StatusOK, `{"private":false,"internal":true,"permissions":{"admin":false,"push":false,"pull":true}}`},
+		"no permissions object": {http.StatusOK, `{"private":false}`},
+		"unreadable answer":     {http.StatusOK, `not json`},
+		"redirect":              {status: http.StatusFound},
+		"conflict":              {status: http.StatusConflict},
+		"server error":          {status: http.StatusInternalServerError},
 	}
-	fake := &fakeContributorForgejo{userStatus: http.StatusOK, userBody: `{"login":"relay-bot"}`, probeStatus: map[string]int{"acme/gadgets": http.StatusUnprocessableEntity}}
+	for name, ans := range cases {
+		t.Run(name, func(t *testing.T) {
+			fake := &fakeContributorForgejo{userStatus: http.StatusOK, userBody: `{"login":"relay-bot"}`, repoAnswer: map[string]repoAnswer{"acme/gadgets": ans}}
+			srv := httptest.NewTLSServer(fake.handler(t))
+			defer srv.Close()
+			_, err := VerifyForgejoContributorCredential(context.Background(), contributorCheck(srv))
+			if !errors.Is(err, ErrForgejoContributorScope) {
+				t.Fatalf("probe answered %d %s: err = %v, want ErrForgejoContributorScope", ans.status, ans.body, err)
+			}
+		})
+	}
+}
+
+// TestVerifyForgejoContributorCredentialPushWithPullsDisabled: a probe
+// repository with pull requests turned off answers 404 to a PR write even for
+// a token that can push there. The check reads the repository instead, so
+// push permission is caught however the repository's units are set.
+func TestVerifyForgejoContributorCredentialPushWithPullsDisabled(t *testing.T) {
+	fake := &fakeContributorForgejo{userStatus: http.StatusOK, userBody: `{"login":"relay-bot"}`, repoAnswer: map[string]repoAnswer{
+		"acme/gadgets": {http.StatusOK, `{"private":false,"has_pull_requests":false,"permissions":{"admin":false,"push":true,"pull":true}}`},
+	}}
 	srv := httptest.NewTLSServer(fake.handler(t))
 	defer srv.Close()
 	if _, err := VerifyForgejoContributorCredential(context.Background(), contributorCheck(srv)); !errors.Is(err, ErrForgejoContributorScope) {
-		t.Fatalf("write reached another repo: err = %v, want ErrForgejoContributorScope", err)
+		t.Fatalf("push access to a repository with pulls disabled: err = %v, want ErrForgejoContributorScope", err)
+	}
+	for _, req := range fake.requests {
+		if !strings.HasPrefix(req, "GET ") {
+			t.Fatalf("the check sent a non-read request: %v", fake.requests)
+		}
 	}
 }
 
 func TestVerifyForgejoContributorCredentialAcceptsRestrictedScope(t *testing.T) {
-	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound} {
-		fake := &fakeContributorForgejo{userStatus: http.StatusOK, userBody: `{"login":"relay-bot"}`, probeStatus: map[string]int{"acme/gadgets": status}}
-		srv := httptest.NewTLSServer(fake.handler(t))
-		login, err := VerifyForgejoContributorCredential(context.Background(), contributorCheck(srv))
-		srv.Close()
-		if err != nil || login != "relay-bot" {
-			t.Fatalf("probe refused with %d: login %q, err %v", status, login, err)
-		}
-		if !strings.Contains(strings.Join(fake.requests, "\n"), "POST /api/v1/repos/acme/widgets/pulls") {
-			t.Fatalf("no positive control write to the credential's own repository: %v", fake.requests)
-		}
+	cases := map[string]repoAnswer{
+		"unauthorized":      {status: http.StatusUnauthorized},
+		"forbidden":         {status: http.StatusForbidden},
+		"not found":         {status: http.StatusNotFound},
+		"public, read only": {http.StatusOK, publicReadOnlyRepo},
+	}
+	for name, ans := range cases {
+		t.Run(name, func(t *testing.T) {
+			fake := &fakeContributorForgejo{userStatus: http.StatusOK, userBody: `{"login":"relay-bot"}`, repoAnswer: map[string]repoAnswer{"acme/gadgets": ans}}
+			srv := httptest.NewTLSServer(fake.handler(t))
+			defer srv.Close()
+			login, err := VerifyForgejoContributorCredential(context.Background(), contributorCheck(srv))
+			if err != nil || login != "relay-bot" {
+				t.Fatalf("probe answered %d: login %q, err %v", ans.status, login, err)
+			}
+			got := strings.Join(fake.requests, "\n")
+			if !strings.Contains(got, "GET /api/v1/repos/acme/widgets") || !strings.Contains(got, "GET /api/v1/repos/acme/gadgets") {
+				t.Fatalf("missing the positive control or the probe read: %v", fake.requests)
+			}
+		})
 	}
 }
 
 // TestVerifyForgejoContributorCredentialNeedsPositiveControl: if the
-// credential's own repository also refuses the body-less write, a refusal
-// from the probes proves nothing, so the credential is refused.
+// credential's own repository does not answer 200 with push permission, a
+// refusal from the probes proves nothing, so the credential is refused.
 func TestVerifyForgejoContributorCredentialNeedsPositiveControl(t *testing.T) {
-	for _, status := range []int{http.StatusNotFound, http.StatusForbidden, http.StatusCreated} {
-		fake := &fakeContributorForgejo{userStatus: http.StatusOK, userBody: `{"login":"relay-bot"}`, probeStatus: map[string]int{"acme/widgets": status}}
-		srv := httptest.NewTLSServer(fake.handler(t))
-		_, err := VerifyForgejoContributorCredential(context.Background(), contributorCheck(srv))
-		srv.Close()
-		if err == nil {
-			t.Fatalf("own repository answered %d: credential accepted", status)
-		}
+	cases := map[string]repoAnswer{
+		"not found":             {status: http.StatusNotFound},
+		"forbidden":             {status: http.StatusForbidden},
+		"read only":             {http.StatusOK, `{"private":true,"permissions":{"admin":false,"push":false,"pull":true}}`},
+		"no permissions object": {http.StatusOK, `{"private":true}`},
+		"unreadable answer":     {http.StatusOK, `<html>`},
+	}
+	for name, ans := range cases {
+		t.Run(name, func(t *testing.T) {
+			fake := &fakeContributorForgejo{userStatus: http.StatusOK, userBody: `{"login":"relay-bot"}`, repoAnswer: map[string]repoAnswer{"acme/widgets": ans}}
+			srv := httptest.NewTLSServer(fake.handler(t))
+			defer srv.Close()
+			if _, err := VerifyForgejoContributorCredential(context.Background(), contributorCheck(srv)); err == nil {
+				t.Fatalf("own repository answered %d %s: credential accepted", ans.status, ans.body)
+			}
+			for _, req := range fake.requests {
+				if req == "GET /api/v1/repos/acme/gadgets" {
+					t.Fatalf("probed other repositories after a failed positive control: %v", fake.requests)
+				}
+			}
+		})
 	}
 }
 

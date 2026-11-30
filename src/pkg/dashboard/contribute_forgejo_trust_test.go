@@ -19,33 +19,46 @@ import (
 )
 
 // trustForgejo is a Forgejo that answers GET /user as userLogin and a scope
-// probe write to probeRepo with probeStatus (404 for any other repository).
+// probe read of a repository with probeAnswer[repo]: the credential's own
+// repository (org/one) answers 200 with push permission when unset, and any
+// other repository 404.
 type trustForgejo struct {
 	mu          sync.Mutex
 	userLogin   string
-	probeStatus map[string]int
+	probeAnswer map[string]string
 	requests    []string
 }
+
+// Repository answers for trustForgejo: a status line, then the body.
+const (
+	trustRepoPushable = `{"private":false,"permissions":{"admin":false,"push":true,"pull":true}}`
+	trustRepoForbid   = "403"
+)
 
 func (f *trustForgejo) server(t *testing.T) *httptest.Server {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.requests = append(f.requests, r.Method+" "+r.URL.Path)
-		login, probes := f.userLogin, f.probeStatus
+		login, probes := f.userLogin, f.probeAnswer
 		f.mu.Unlock()
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/user":
 			_ = json.NewEncoder(w).Encode(map[string]string{"login": login})
-		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/pulls"):
-			_, _ = io.Copy(io.Discard, r.Body)
-			repo := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/v1/repos/"), "/pulls")
-			status, ok := probes[repo]
-			if !ok && repo == "org/one" {
-				status = http.StatusUnprocessableEntity // the credential's own repo
-			} else if !ok {
-				status = http.StatusNotFound
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/v1/repos/"):
+			repo := strings.TrimPrefix(r.URL.Path, "/api/v1/repos/")
+			answer, ok := probes[repo]
+			switch {
+			case !ok && repo == "org/one":
+				answer = trustRepoPushable // the credential's own repo
+			case !ok:
+				http.NotFound(w, r)
+				return
 			}
-			w.WriteHeader(status)
+			if answer == trustRepoForbid {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			_, _ = io.WriteString(w, answer)
 		default:
 			t.Errorf("unexpected Forgejo request %s %s", r.Method, r.URL.Path)
 			http.NotFound(w, r)
@@ -145,10 +158,10 @@ func TestForgejoTaskTokenRefusesHiveIdentityCredential(t *testing.T) {
 
 // TestForgejoTaskTokenRefusesUnrestrictedScope is finding 2: a contributor
 // integration created with --repo all would reach every repository. The hub
-// probes the hive's other repositories with a body-less write and refuses the
-// credential unless Forgejo refuses the write.
+// reads the hive's other repositories with the credential and refuses it when
+// Forgejo reports push or admin permission on any of them.
 func TestForgejoTaskTokenRefusesUnrestrictedScope(t *testing.T) {
-	fake := &trustForgejo{userLogin: "relay-bot", probeStatus: map[string]int{"org/two": http.StatusUnprocessableEntity}}
+	fake := &trustForgejo{userLogin: "relay-bot", probeAnswer: map[string]string{"org/two": trustRepoPushable}}
 	srv := fake.server(t)
 	h, in, _ := forgejoTrustHub(t, srv)
 	in.ContributorScopeProbeRepos = []string{"org/canary"}
@@ -159,7 +172,7 @@ func TestForgejoTaskTokenRefusesUnrestrictedScope(t *testing.T) {
 	}
 
 	fake.mu.Lock()
-	fake.probeStatus = map[string]int{"org/two": http.StatusForbidden}
+	fake.probeAnswer = map[string]string{"org/two": trustRepoForbid}
 	fake.mu.Unlock()
 	fake.take()
 	tok, err = h.mintTaskToken("forgejo", "trusted", "org/one")
@@ -167,13 +180,13 @@ func TestForgejoTaskTokenRefusesUnrestrictedScope(t *testing.T) {
 		t.Fatalf("restricted credential refused: %v", err)
 	}
 	got := strings.Join(fake.take(), "\n")
-	for _, want := range []string{"GET /api/v1/user", "POST /api/v1/repos/org/two/pulls", "POST /api/v1/repos/org/canary/pulls"} {
+	for _, want := range []string{"GET /api/v1/user", "GET /api/v1/repos/org/two", "GET /api/v1/repos/org/canary"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("check requests missing %q:\n%s", want, got)
 		}
 	}
-	if !strings.Contains(got, "POST /api/v1/repos/org/one/pulls") {
-		t.Fatalf("no positive control write to the credential's own repository:\n%s", got)
+	if !strings.Contains(got, "GET /api/v1/repos/org/one\n") && !strings.HasSuffix(got, "GET /api/v1/repos/org/one") {
+		t.Fatalf("no positive control read of the credential's own repository:\n%s", got)
 	}
 	// A verified credential is not re-probed on every mint.
 	if _, err := h.mintTaskToken("forgejo", "contributor", "org/one"); err != nil {

@@ -432,15 +432,20 @@ handed out and the task is not assigned.
   `read:user`: a credential that cannot read `GET /user` is refused, because
   it could be acting as the hive's user.
 - **Repository scope.** Forgejo has no API that reports an integration's
-  repositories. The hub therefore sends a write with an empty body
-  (`POST /repos/<other>/pulls` with `{}`) to each of the hive's other Forgejo
+  repositories. The hub therefore reads each of the hive's other Forgejo
   repositories, the other `contributor_audiences` repositories, and every
-  `contributor_scope_probe_repos` entry. Forgejo checks repository access
-  before it reads the body, so a credential limited to its repository gets
-  401, 403 or 404, and nothing is created either way. Any other answer means
-  the credential can write elsewhere, and it is refused. The same write to
-  the credential's own repository must answer 422 first; otherwise the
-  probes prove nothing and the credential is refused.
+  `contributor_scope_probe_repos` entry with the credential
+  (`GET /repos/<other>`). A credential limited to its repository gets 401,
+  403 or 404. A 200 is accepted only for a public repository on which Forgejo
+  reports neither `push` nor `admin` permission, which any credential can
+  read. Push or admin permission, a private or internal repository, a
+  missing `permissions` object or any other answer refuses the credential.
+  The check only reads: a write attempt such as opening a pull request would
+  measure the wrong thing, since opening one needs only read access and a
+  repository with pull requests turned off answers 404 even to a token that
+  can push there. The same read of the credential's own repository must
+  answer 200 with `push` permission first; otherwise the probes prove
+  nothing and the credential is refused.
 - A hive with a single Forgejo repository has nothing to probe, so it needs
   at least one `contributor_scope_probe_repos` entry: a repository on the same
   Forgejo that the contributor user can write to but no contributor

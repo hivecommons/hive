@@ -56,12 +56,18 @@ type ForgejoContributorCheck struct {
 //     integration's user, so a credential acting as the hive would make
 //     contributor work look hive-authored.
 //   - Scope: Forgejo has no API that reports an integration's repositories,
-//     so each probe repository gets a write request with an empty body
-//     (POST /repos/{probe}/pulls with {}). Forgejo checks repository access
-//     before it validates the body, so a credential limited to Repo is
-//     refused (401, 403 or 404) and nothing is created either way. Any other
-//     answer means the credential reached the probe repository. The same
-//     write to Repo must answer 422 first, so the probes are meaningful.
+//     so the check reads each probe repository with the credential
+//     (GET /repos/{probe}). A credential limited to Repo is refused there
+//     (401, 403 or 404). A 200 is accepted only for a public repository on
+//     which Forgejo reports neither push nor admin permission, which any
+//     credential can read; push or admin, a private or internal repository,
+//     or a missing permissions object refuses the credential. A write
+//     attempt is not used, because opening a pull request needs only read
+//     access and a repository with pull requests turned off answers 404 to
+//     it even for a token that can push there.
+//   - Positive control: the same read of Repo must answer 200 with push
+//     permission, so a refusal from the probes is meaningful and Forgejo is
+//     reporting permissions at all.
 //
 // Every failure, including a transport error, refuses the credential.
 func VerifyForgejoContributorCredential(ctx context.Context, c ForgejoContributorCheck) (string, error) {
@@ -91,7 +97,7 @@ func VerifyForgejoContributorCredential(ctx context.Context, c ForgejoContributo
 		}
 	}
 
-	login := want
+	var login string
 	status, body, err := forgejoContributorRequest(ctx, client, http.MethodGet, base+"/api/v1/user", c.Token, nil)
 	switch {
 	case err != nil:
@@ -118,19 +124,26 @@ func VerifyForgejoContributorCredential(ctx context.Context, c ForgejoContributo
 		return "", fmt.Errorf("forgejo contributor credential: read token user: status %d", status)
 	}
 
-	// Positive control: the same body-less write to the credential's own
-	// repository must get past Forgejo's access check (a 422 for the empty
-	// body), or a refusal from the probes below proves nothing.
+	// Positive control: the same read of the credential's own repository
+	// must answer 200 with push permission, or a refusal from the probes
+	// below proves nothing.
 	own, err := forgejoContributorRepoPath(c.Repo)
 	if err != nil {
 		return "", err
 	}
-	status, _, err = forgejoContributorRequest(ctx, client, http.MethodPost, base+"/api/v1"+own+"/pulls", c.Token, []byte("{}"))
+	status, body, err = forgejoContributorRequest(ctx, client, http.MethodGet, base+"/api/v1"+own, c.Token, nil)
 	if err != nil {
-		return "", fmt.Errorf("forgejo contributor credential: control write to %s: %w", c.Repo, err)
+		return "", fmt.Errorf("forgejo contributor credential: control read of %s: %w", c.Repo, err)
 	}
-	if status != http.StatusUnprocessableEntity {
-		return "", fmt.Errorf("forgejo contributor credential: a body-less write to its own repository %s answered %d, not 422, so the scope probes cannot be trusted", c.Repo, status)
+	if status != http.StatusOK {
+		return "", fmt.Errorf("forgejo contributor credential: a read of its own repository %s answered %d, not 200, so the scope probes cannot be trusted", c.Repo, status)
+	}
+	ownAccess, err := parseForgejoRepoAccess(body)
+	if err != nil {
+		return "", fmt.Errorf("forgejo contributor credential: own repository %s: %w", c.Repo, err)
+	}
+	if !ownAccess.canWrite() {
+		return "", fmt.Errorf("forgejo contributor credential: Forgejo reports no push permission on its own repository %s, so the scope probes cannot be trusted", c.Repo)
 	}
 
 	probes := 0
@@ -144,20 +157,60 @@ func VerifyForgejoContributorCredential(ctx context.Context, c ForgejoContributo
 			return "", err
 		}
 		probes++
-		status, _, err := forgejoContributorRequest(ctx, client, http.MethodPost, base+"/api/v1"+path+"/pulls", c.Token, []byte("{}"))
+		status, body, err := forgejoContributorRequest(ctx, client, http.MethodGet, base+"/api/v1"+path, c.Token, nil)
 		if err != nil {
 			return "", fmt.Errorf("forgejo contributor credential: scope probe %s: %w", probe, err)
 		}
 		switch status {
 		case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
+		case http.StatusOK:
+			access, err := parseForgejoRepoAccess(body)
+			if err != nil {
+				return "", fmt.Errorf("%w: scope probe %s: %v", ErrForgejoContributorScope, probe, err)
+			}
+			switch {
+			case access.canWrite():
+				return "", fmt.Errorf("%w: Forgejo reports push or admin permission on %s", ErrForgejoContributorScope, probe)
+			case access.Private || access.Internal:
+				return "", fmt.Errorf("%w: the credential can read the non-public repository %s", ErrForgejoContributorScope, probe)
+			}
 		default:
-			return "", fmt.Errorf("%w: a write to %s answered %d", ErrForgejoContributorScope, probe, status)
+			return "", fmt.Errorf("%w: a read of %s answered %d", ErrForgejoContributorScope, probe, status)
 		}
 	}
 	if probes == 0 {
 		return "", fmt.Errorf("forgejo contributor credential for %s: no other repository to verify its scope against; set forgejo.integration.contributor_scope_probe_repos", c.Repo)
 	}
 	return login, nil
+}
+
+// forgejoRepoAccess is the part of Forgejo's repository object the scope
+// check reads: its visibility and the caller's permissions on it.
+type forgejoRepoAccess struct {
+	Private     bool `json:"private"`
+	Internal    bool `json:"internal"`
+	Permissions *struct {
+		Admin bool `json:"admin"`
+		Push  bool `json:"push"`
+	} `json:"permissions"`
+}
+
+func (a forgejoRepoAccess) canWrite() bool {
+	return a.Permissions != nil && (a.Permissions.Admin || a.Permissions.Push)
+}
+
+// parseForgejoRepoAccess reads a GET /repos/{owner}/{repo} answer. A body
+// without a permissions object is an error, so a Forgejo that does not
+// report the caller's permissions fails the check closed.
+func parseForgejoRepoAccess(body []byte) (forgejoRepoAccess, error) {
+	var a forgejoRepoAccess
+	if err := json.Unmarshal(body, &a); err != nil {
+		return a, fmt.Errorf("unreadable repository answer: %w", err)
+	}
+	if a.Permissions == nil {
+		return a, errors.New("the repository answer carries no permissions")
+	}
+	return a, nil
 }
 
 func forgejoContributorBase(raw string) (string, error) {
