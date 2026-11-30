@@ -829,7 +829,7 @@ func generateStageGoldens() map[string][]stageGoldenCase {
 		},
 		{
 			Name: "regression/15202-human-author-decision-requested-green-is-071-with-question",
-			Note: "hivecommons/hive#15202: the same verdict on a green head routes the reviewer's question to the author (071), not to the decision queue (085).",
+			Note: "hivecommons/hive#15202, #20750: the same verdict on a green head is the maintainer's decision (085); it no longer parks on the author at 071.",
 			Input: stageGoldenInput{Observations: single(stageLaneContributor, contributorLaneReasonNoVerdict, stageGoldenDetail{Verdict: humanDecisionRequested, Role: "trusted"}), AuthorKind: string(authorkind.Human),
 				Route: &stageGoldenRoute{Checks: green, Verdict: humanDecisionRequested}},
 		},
