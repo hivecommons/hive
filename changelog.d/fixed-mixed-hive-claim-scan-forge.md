@@ -1,1 +1,0 @@
-- Mixed GitHub and forge hives no longer read workflow-dispatch replies or draft PRs for a forge repo from a same-named GitHub repo; a reply-gated forge item now fails closed instead (#19709).
