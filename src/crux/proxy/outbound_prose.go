@@ -49,6 +49,15 @@ import (
 // prosefilter.AIAttributionEnv (default on). Rewriting is the right posture
 // here, as for dashes: the text is the agent's own and the write is
 // otherwise allowed, so refusing it would only cost a retry.
+//
+// The `body` of an issue, PR, review or comment also has every line shaped
+// like a bot slash command (`/lgtm`, `/approve`, `/hold`, `/retest`,
+// `/hive decision`, ...) escaped with a backslash, exactly as the hive's
+// relays escape the text they post (prosefilter.NeutralizeSlashCommands,
+// hivecommons/hive#20584). The agent writes under the hive's account, so an
+// unescaped line would be obeyed by Prow, or trusted by the dashboard-approval
+// parser, as a command from the hive. Like the relays' escape this has no
+// switch, and it does not apply to Linear, which runs no command bots.
 
 // outboundProseBodyLimit bounds the body the filter buffers. A larger body is
 // forwarded unchanged rather than truncated: GitHub caps a comment body at
@@ -62,6 +71,10 @@ var restProseKeys = prosefilter.Keys{"body": prosefilter.Prose, "title": prosefi
 // graphQLProseKeys are the variable keys whose values are prose in a GitHub
 // mutation.
 var graphQLProseKeys = prosefilter.Keys{"body": prosefilter.Prose, "title": prosefilter.Title}
+
+// slashCommandKeys are the fields, REST or GraphQL variables, whose text a
+// command bot reads: issue, PR, review and comment bodies.
+var slashCommandKeys = prosefilter.Keys{"body": prosefilter.Prose}
 
 // linearProseKeys are the same for Linear, where an issue's text is
 // `description`.
@@ -92,7 +105,8 @@ var graphQLProseMutations = map[string]bool{
 // read; the caller drops the exchange, as the other body gates do.
 func (p *GitHubProxy) sanitizeAgentWriteProse(req *http.Request, agentName string, isLinear bool) error {
 	dashes, attribution := !p.proseFilterOff, !p.aiAttributionFilterOff
-	if (!dashes && !attribution) || agentName == internalCallerName || req.Body == nil || req.Body == http.NoBody {
+	commands := !isLinear
+	if (!dashes && !attribution && !commands) || agentName == internalCallerName || req.Body == nil || req.Body == http.NoBody {
 		return nil
 	}
 	if !proseFilterApplies(req) {
@@ -109,15 +123,18 @@ func (p *GitHubProxy) sanitizeAgentWriteProse(req *http.Request, agentName strin
 	}
 	_ = req.Body.Close()
 	out := body
-	var st, attr prosefilter.Stats
+	var st, attr, cmd prosefilter.Stats
 	if dashes {
 		out, st = sanitizeProseBody(req.URL.Path, out, isLinear)
 	}
 	if attribution {
 		out, attr = stripAttributionProseBody(req.URL.Path, out, isLinear)
 	}
+	if commands {
+		out, cmd = neutralizeSlashCommandBody(req.URL.Path, out)
+	}
 	req.Body = io.NopCloser(bytes.NewReader(out))
-	if st.Fields == 0 && attr.Fields == 0 {
+	if st.Fields == 0 && attr.Fields == 0 && cmd.Fields == 0 {
 		return nil
 	}
 	req.ContentLength = int64(len(out))
@@ -131,6 +148,10 @@ func (p *GitHubProxy) sanitizeAgentWriteProse(req *http.Request, agentName strin
 	if p.logger != nil && attr.Fields > 0 {
 		p.logger.Info("proxy: removed AI tool attribution from agent write text", "agent", agentName,
 			"method", req.Method, "path", req.URL.Path, "fields", attr.Fields, "lines", attr.Attributions)
+	}
+	if p.logger != nil && cmd.Fields > 0 {
+		p.logger.Info("proxy: escaped bot slash commands in agent write text", "agent", agentName,
+			"method", req.Method, "path", req.URL.Path, "fields", cmd.Fields, "lines", cmd.SlashCommands)
 	}
 	return nil
 }
@@ -160,6 +181,19 @@ func sanitizeProseBody(path string, body []byte, isLinear bool) ([]byte, prosefi
 // from its text fields, and what changed (hivecommons/hive#20620).
 func stripAttributionProseBody(path string, body []byte, isLinear bool) ([]byte, prosefilter.Stats) {
 	return rewriteProseBody(path, body, isLinear, prosefilter.StripAIAttributionJSON)
+}
+
+// neutralizeSlashCommandBody returns a GitHub REST or GraphQL body with every
+// command-shaped line of its issue, PR, review or comment text escaped, and
+// what changed (hivecommons/hive#20584).
+func neutralizeSlashCommandBody(path string, body []byte) ([]byte, prosefilter.Stats) {
+	escape := func(b []byte, _ prosefilter.Keys) ([]byte, prosefilter.Stats) {
+		return prosefilter.NeutralizeSlashCommandsJSON(b, slashCommandKeys)
+	}
+	if IsGraphQLPath(path) {
+		return rewriteGraphQLProse(body, false, escape)
+	}
+	return escape(body, nil)
 }
 
 // proseRewrite rewrites the string values under keys in a JSON document.
