@@ -1,0 +1,103 @@
+// Settings → Workflows → Task workflows (#20646): role gating, escaping,
+// DAG staging, kick matching and the settings rows' search keys.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const src = fs.readFileSync(path.join(__dirname, 'static-src', 'js', 'config-task-workflows.js'), 'utf8');
+const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const rank = { read: 1, 'read-write': 2, merger: 3, owner: 4 };
+const win = { _hiveRole: 'read' };
+
+function load() {
+  const names = ['_twf', 'twfLevels', 'twfKickFor', 'twfRenderRun', 'twfRenderRuns', 'twfRenderSettings', 'twfCanRun', 'twfOwner'];
+  return new Function('esc', 'window', 'dashboardRoleAtLeast', 'formatDashboardDateTime', 'formatDashboardDate', 'kickHistoryUrl',
+    src + '\nreturn {' + names.join(',') + '};')(esc, win, (role, tier) => (rank[role] || 0) >= (rank[tier] || 0),
+    v => String(v), v => String(v), a => '/agents/' + encodeURIComponent(a) + '/kicks');
+}
+
+const HOSTILE = '<img src=x onerror=alert(1)>';
+const run = {
+  id: 'r-1', workflow: 'regression', status: 'running', revision: 2, params: { build: HOSTILE },
+  trigger: { kind: 'token', by: HOSTILE }, created_at: '2026-11-30T02:00:00Z',
+  spec: { spec: { steps: [{ id: 'deploy' }, { id: 'test-a', depends_on: ['deploy'] }, { id: 'test-b', depends_on: ['deploy'] }, { id: 'report', depends_on: ['test-a', 'test-b'] }] } },
+  steps: [
+    { id: 'deploy', status: 'succeeded', result: HOSTILE, attempts: [{ n: 1, agent: HOSTILE, status: 'succeeded', reason: HOSTILE, kicked_at: '2026-11-30T02:00:01Z', finished_at: '2026-11-30T02:03:00Z' }] },
+    { id: 'test-a', status: 'awaiting-approval' }, { id: 'test-b', status: 'pending' }, { id: 'report', status: 'pending' },
+  ],
+};
+
+test('steps are staged by dependency depth', () => {
+  const api = load();
+  assert.deepStrictEqual(api.twfLevels(run.spec.spec.steps).map(c => c.map(s => s.id)), [['deploy'], ['test-a', 'test-b'], ['report']]);
+});
+
+test('kick matching picks the kick that delivered the attempt', () => {
+  const api = load();
+  const kicks = [{ started_at: '2026-11-30T01:00:00Z', summary: 'old' }, { started_at: '2026-11-30T02:00:03Z', summary: 'this' }];
+  assert.strictEqual(api.twfKickFor(kicks, '2026-11-30T02:00:01Z').summary, 'this');
+  assert.strictEqual(api.twfKickFor([{ started_at: '2026-11-30T09:00:00Z' }], '2026-11-30T02:00:01Z'), null);
+});
+
+test('run page escapes agent text and offers a kick log per kicked attempt', () => {
+  const api = load();
+  win._hiveRole = 'owner';
+  api._twf.run = run; api._twf.name = 'regression';
+  const html = api.twfRenderRun(true);
+  assert.ok(!html.includes('<img'), 'no raw agent markup');
+  assert.ok(html.includes('&lt;img'), 'escaped');
+  assert.ok(html.includes('data-action="twfLoadKickLog" data-arg0="r-1/deploy/1"'));
+});
+
+test('cancel and re-run follow the merger role; approve stays owner-only', () => {
+  const api = load();
+  api._twf.run = run; api._twf.name = 'regression';
+  win._hiveRole = 'merger';
+  let html = api.twfRenderRun(false);
+  assert.ok(html.includes('data-action="twfCancel"'), 'merger may cancel');
+  assert.ok(!html.includes('data-action="twfApprove"'), 'merger may not approve');
+  win._hiveRole = 'read';
+  html = api.twfRenderRun(false);
+  assert.ok(!html.includes('twfCancel') && !html.includes('twfRerun'), 'read gets no actions');
+  win._hiveRole = 'merger';
+  api._twf.run = Object.assign({}, run, { status: 'failed' });
+  assert.ok(api.twfRenderRun(false).includes('data-action="twfRerun"'));
+  win._hiveRole = 'owner';
+  api._twf.run = run;
+  assert.ok(api.twfRenderRun(true).includes('data-action="twfApprove" data-arg0="test-a"'));
+});
+
+test('runs page: merger runs on defaults, owner may set params', () => {
+  const api = load();
+  api._twf.name = 'regression'; api._twf.runs = [];
+  api._twf.def = { enabled: true, workflow: { spec: { params: [{ name: 'build', required: true }] } } };
+  win._hiveRole = 'merger';
+  let html = api.twfRenderRuns(false);
+  assert.ok(html.includes('data-action="twfStartRun"') && !html.includes('data-param="build"'));
+  win._hiveRole = 'owner';
+  api._twf.settings = { effective: { trigger_tokens_enabled: false } };
+  html = api.twfRenderRuns(true);
+  assert.ok(html.includes('data-param="build"'));
+  win._hiveRole = 'read';
+  assert.ok(!api.twfRenderRuns(false).includes('twfStartRun'));
+});
+
+test('every knob row carries its workflow.tasks search key', () => {
+  const api = load();
+  api._twf.settings = { saved: {}, effective: {}, env_overrides: {} };
+  const html = api.twfRenderSettings(true);
+  for (const k of ['enabled', 'max_concurrent_steps', 'max_active_runs', 'default_step_timeout', 'report_grace', 'schedules_enabled', 'trigger_tokens_enabled', 'retention_runs', 'retention_days']) {
+    assert.ok(html.includes(`data-setting-key="workflow.tasks.${k}"`), k);
+  }
+});
+
+test('the shown-once token can be dismissed', () => {
+  const api = load();
+  win._hiveRole = 'owner';
+  api._twf.name = 'regression'; api._twf.runs = []; api._twf.def = { enabled: true, workflow: { spec: {} } };
+  api._twf.settings = { effective: { trigger_tokens_enabled: true } };
+  api._twf.newToken = 'htw_secret';
+  const html = api.twfRenderRuns(true);
+  assert.ok(html.includes('htw_secret') && html.includes('data-action="twfForgetToken"'));
+});
