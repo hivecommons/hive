@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-30 (v5.392.1)
+
+### Fixed
+
+- A Forgejo-only hive no longer logs about 26 warnings an hour for GitHub-only work that can never run on it ([#20515](https://github.com/hivecommons/hive/issues/20515)). The eval cycle now skips the SHA hold sweep at debug level when it has no GitHub client, the duplicate-PR guard says at debug level that it filters with the persisted ledger instead of warning "claim fetch failed" every cycle, and the monthly complexity snapshot lists only repositories on GitHub. A new test runs a full eval cycle on a quiet forge-only hive and fails on any WARN or ERROR line, so the next ungated GitHub-only sweep is caught.
+- The ioscan blocked-kick alert now names the agents whose kicks were withheld while the classifier was failing and links straight to Settings → Security → Input Defense and Settings → Model Gateways (#20523).
+
 ## 2026-11-30 (v5.392.0)
 
 ### Added
