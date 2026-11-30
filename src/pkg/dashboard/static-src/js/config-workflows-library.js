@@ -10,7 +10,7 @@
     //
     // All HTML builders are pure functions of their inputs so the node
     // harness (workflows_library_ui_test.go) can run them without a DOM.
-    const WF_LIB_VIEWS = ['library', 'detail', 'ingest', 'editor', 'marketplace'];
+    const WF_LIB_VIEWS = ['library', 'detail', 'ingest', 'editor', 'marketplace', 'tasks'];
     const WF_PROVENANCE_LABELS = {
       'built-in': 'built-in',
       'curated': 'curated',
@@ -274,7 +274,7 @@
     }
 
     function wfLibNav(view) {
-      const items = [['library', 'Library'], ['ingest', 'Ingest'], ['editor', 'Editor'], ['marketplace', 'Marketplace']];
+      const items = [['library', 'Library'], ['ingest', 'Ingest'], ['editor', 'Editor'], ['marketplace', 'Marketplace'], ['tasks', 'Task workflows']];
       return '<div class="wf-nav" role="tablist">' + items.map(([id, label]) =>
         `<button type="button" role="tab" class="wf-nav-item${view === id || (id === 'library' && view === 'detail') ? ' active' : ''}" aria-selected="${view === id ? 'true' : 'false'}" data-action="wfLibShow" data-arg0="${id}">${label}</button>`
       ).join('') + '</div>';
@@ -819,6 +819,8 @@
         body = renderWorkflowEditor(owner);
       } else if (_wfLib.view === 'marketplace') {
         body = renderWorkflowMarketplaceView(owner);
+      } else if (_wfLib.view === 'tasks') {
+        body = renderTaskWorkflowsView(owner);
       } else {
         body = renderWorkflowLibraryTable(_workflowState.workflows, _workflowState.bindings, owner, _workflowState.enabled, _wfLib.enabledBusy);
       }
