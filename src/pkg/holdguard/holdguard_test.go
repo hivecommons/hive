@@ -333,6 +333,7 @@ func TestCommentBodyNamesEvidenceWithoutMentions(t *testing.T) {
 		"`mallory`",
 		"sneak: saas.go",
 		"`" + ReHoldLabel + "`",
+		"submit an approval of the current head as a trusted merger",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("comment missing %q:\n%s", want, body)

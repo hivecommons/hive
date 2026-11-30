@@ -138,6 +138,10 @@ type Entry struct {
 	// head supplied by the operator. ReArm clears them for the next hold.
 	ReleasedHead string `json:"released_head,omitempty"`
 	ReleasedBy   string `json:"released_by,omitempty"`
+	// ReHoldEventID identifies the label transition created by this guard.
+	// A later transition invalidates ownership even if it was by the same App.
+	// Zero is a legacy entry; -1 means the new transition could not be proven.
+	ReHoldEventID int64 `json:"re_hold_event_id,omitempty"`
 	// HeldAt is when the snapshot was first recorded.
 	HeldAt    time.Time `json:"held_at"`
 	UpdatedAt time.Time `json:"updated_at"`
@@ -316,9 +320,24 @@ func (s *Store) ReArm(repo string, number int, headSHA string, commits []Commit)
 	e.ObservedHeldHeadSHA = headSHA
 	e.CommitSHAs, e.Authors = commitSets(commits)
 	e.Commented = false
+	e.ReHoldEventID = -1
 	e.ReleasedHead, e.ReleasedBy = "", ""
 	e.UpdatedAt = now
 	s.saveLocked()
+}
+
+// RecordReHoldEvent binds a successful guard label write to its GitHub event.
+// The head check prevents a delayed lookup from attaching to a newer episode.
+func (s *Store) RecordReHoldEvent(repo string, number int, headSHA string, eventID int64) {
+	if headSHA == "" || eventID <= 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e := s.entries[Key(repo, number)]; e != nil && e.HeadSHA == headSHA {
+		e.ReHoldEventID = eventID
+		s.saveLocked()
+	}
 }
 
 // IsHygieneMerge reports whether head is provably the merge-from-base the hive
@@ -628,7 +647,7 @@ func CommentBody(d Drift) string {
 	}
 
 	b.WriteString("A human should review the FULL diff at the current head — a rebase or force-push renames every commit, so everything above needs eyes even if it looks familiar. ")
-	b.WriteString("Removing the hold label after that review is the fresh approval: the guard has re-pinned its snapshot to the current head, so a clean lift re-opens the merge lanes.\n")
+	b.WriteString("To lift this re-hold, remove the `" + ReHoldLabel + "` label after reviewing, or submit an approval of the current head as a trusted merger. Other hold labels and merge requirements still apply.\n")
 	return b.String()
 }
 

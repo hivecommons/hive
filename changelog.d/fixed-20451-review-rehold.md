@@ -1,0 +1,1 @@
+- A trusted merger's current-head approval can lift a hold-gate integrity re-hold after its drift notice, without lifting other holds.
