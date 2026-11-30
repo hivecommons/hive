@@ -95,7 +95,7 @@ wrap pkg/github/hive_hold_migration.go 1
 wrap pkg/github/hive_id_label_retire.go 1
 wrap pkg/github/issue_blocked.go 1
 wrap pkg/github/issue_comment_budget.go 1
-wrap pkg/github/issue_request_watcher.go 7
+wrap pkg/github/issue_request_watcher.go 6
 wrap pkg/github/issue_stage_labels.go 5
 wrap pkg/github/issue_unpark_command.go 1
 wrap pkg/github/item_refresh_hook.go 1
