@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-30 (v5.398.1)
+
+### Fixed
+
+- The legacy `dashboard/` prototype (page title and heading, OpenAPI title, description and contact, and the assistant prompt) and the Justfile header now say "Hive" instead of "KubeStellar Hive". A new test keeps it that way. Functional identifiers are unchanged ([#20612](https://github.com/hivecommons/hive/issues/20612)).
+
+### Security
+
+- The queue-automerge endpoint refuses a PR wearing the sentinel label with a 409 instead of submitting the App approval, and the red Sentinel chip names the alert for screen readers.
+- A PR wearing the sentinel label stays a person's gate in the Activity Monitor. The row shows the same red "⚠ Sentinel" chip as the "Let hive decide" dialog. The dialog names the finding and asks for Confirm safe instead of proposing "approve as it is", and it offers no merge. "Merge now as maintainer" and "Approve and let hive merge" refuse the PR with a 409 instead of merging through the alert or taking the label off on a rebase. An approve or merge plan also says that maintainer comments in the PR conversation were not checked.
+
 ## 2026-11-30 (v5.398.0)
 
 ### Added
