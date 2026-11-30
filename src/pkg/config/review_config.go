@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -649,6 +650,10 @@ type AutoMergeConfig struct {
 	// means no such paths. This key only declares the paths; enforcement
 	// lives in the merge sweeps.
 	HumanMergePaths map[string][]string `yaml:"human_merge_paths,omitempty" json:"human_merge_paths,omitempty"`
+	// DecisionGate holds credential, keystore, auth and secret paths (and
+	// sentinel-flagged PRs) for a person's decision on the head before any
+	// automerge lane merges them. Default on; see DecisionGateConfig.
+	DecisionGate DecisionGateConfig `yaml:"decision_gate,omitempty" json:"decision_gate,omitempty"`
 
 	// HumanMergePinOnly holds the opt-in pin-only exception, enforced by the
 	// automerge sweep and /approve gates (#16266), and the hive-merge relay
@@ -1678,6 +1683,76 @@ func (e EscalationConfig) EffectiveThreshold() int {
 		return e.Threshold
 	}
 	return DefaultEscalationThreshold
+}
+
+// DefaultStaleHoldAfter is how long a held PR may stay all green before the
+// hive raises it, when escalation.stale_hold_after is unset.
+const DefaultStaleHoldAfter = 2 * time.Hour
+
+// StaleHoldAfterEnv overrides escalation.stale_hold_after.
+const StaleHoldAfterEnv = "HIVE_STALE_HOLD_AFTER"
+
+// staleHoldOff is the spelling that disables the stale-hold signal or the
+// release-when-green label.
+const staleHoldOff = "off"
+
+// DefaultStaleHoldLabels are the hold labels the stale-hold signal watches
+// when escalation.stale_hold_labels is unset.
+var DefaultStaleHoldLabels = []string{"hold", "do-not-merge/hold"}
+
+// DefaultReleaseWhenGreenLabel is the opt-in release label when
+// escalation.release_when_green_label is unset.
+const DefaultReleaseWhenGreenLabel = "hold/until-green"
+
+// EffectiveStaleHoldAfter resolves the stale-hold threshold: the
+// HIVE_STALE_HOLD_AFTER value read through getenv (nil means os.Getenv)
+// wins over the config value, which wins over DefaultStaleHoldAfter. Zero
+// means disabled. An unparsable or negative value falls back to the next
+// source rather than disabling the signal by accident.
+func (e EscalationConfig) EffectiveStaleHoldAfter(getenv func(string) string) time.Duration {
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	for _, raw := range []string{getenv(StaleHoldAfterEnv), e.StaleHoldAfter} {
+		v := strings.TrimSpace(raw)
+		if v == "" {
+			continue
+		}
+		if strings.EqualFold(v, staleHoldOff) || v == "0" {
+			return 0
+		}
+		if d, err := time.ParseDuration(v); err == nil && d >= 0 {
+			return d
+		}
+	}
+	return DefaultStaleHoldAfter
+}
+
+// EffectiveStaleHoldLabels resolves the watched hold labels.
+func (e EscalationConfig) EffectiveStaleHoldLabels() []string {
+	var out []string
+	for _, l := range e.StaleHoldLabels {
+		if l = strings.TrimSpace(l); l != "" {
+			out = append(out, l)
+		}
+	}
+	if len(out) == 0 {
+		return append([]string(nil), DefaultStaleHoldLabels...)
+	}
+	return out
+}
+
+// EffectiveReleaseWhenGreenLabel resolves the opt-in release label; "" means
+// releases are disabled.
+func (e EscalationConfig) EffectiveReleaseWhenGreenLabel() string {
+	v := strings.TrimSpace(e.ReleaseWhenGreenLabel)
+	switch {
+	case v == "":
+		return DefaultReleaseWhenGreenLabel
+	case strings.EqualFold(v, staleHoldOff):
+		return ""
+	}
+	return v
 }
 
 // RecommendationsConfig controls the hive's "what should I merge next?" issue.

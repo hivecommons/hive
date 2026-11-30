@@ -16,7 +16,6 @@ import (
 	"github.com/hivecommons/hive/crux/config"
 	"github.com/hivecommons/hive/crux/effects"
 	"github.com/hivecommons/hive/crux/keystore"
-	"github.com/hivecommons/hive/crux/pushbroker"
 	"github.com/hivecommons/hive/crux/sandbox"
 	"github.com/hivecommons/hive/crux/taskmcp"
 	"github.com/hivecommons/hive/crux/watchdog"
@@ -777,7 +776,8 @@ type Manager struct {
 	// — the process never reaches MarkReady, /api/health stays "starting", and
 	// the startup probe kills the pod (a cluster-wide crash-loop we hit live).
 	// An atomic read is lock-free and safe from any lock context.
-	isGatewayBackend atomic.Pointer[func(backend string) bool]
+	isGatewayBackend       atomic.Pointer[func(backend string) bool]
+	inferenceContextWindow atomic.Pointer[func(agentName string) (window int, model string)] // see SetInferenceContextWindowLookup
 
 	// persistPauseCallback, when set, persists an agent's paused state to
 	// the on-disk config so it survives restarts. Nil in tests / bare setups.
@@ -852,7 +852,7 @@ type Manager struct {
 	sandboxRunner                   sandboxCommandRunner
 	// sandboxRunPersister overrides persistSandboxRun in tests.
 	sandboxRunPersister  func(workDir string, entry SandboxRunHistoryEntry) error
-	sandboxPushMinter    pushbroker.TokenMinter
+	sandboxGit           sandboxGitWiring
 	sandboxPRClient      PRCreator
 	sandboxMutation      effects.Boundary
 	sandboxAuditCallback atomic.Pointer[func(agent, action, detail string)]

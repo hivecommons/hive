@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/netip"
 	"net/url"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -137,6 +138,14 @@ type DashboardConfig struct {
 	StageTracker DashboardStageTrackerConfig `yaml:"stage_tracker,omitempty" json:"stage_tracker,omitempty"`
 	// Sessions configures the interactive Sessions terminals (default off).
 	Sessions DashboardSessionsConfig `yaml:"sessions,omitempty" json:"sessions,omitempty"`
+	// AttributeLabelActions posts one comment, kept up to date under a
+	// hidden marker, on an issue or PR whose labels the dashboard changed
+	// for a person (hold added/released, triage accepted, needs-human or
+	// sentinel label lifted by an approval), naming the signed-in user.
+	// GitHub records the Hive App as the actor of those label writes, so
+	// without it the history reads as automation overriding a person
+	// (hivecommons/hive#19852). Default true.
+	AttributeLabelActions *bool `yaml:"attribute_label_actions,omitempty" json:"attribute_label_actions,omitempty"`
 }
 
 type DashboardIssueBandsConfig struct {
@@ -347,9 +356,21 @@ func (d DashboardConfig) GitHubSignInEnabled() bool {
 	return d.GitHubSignIn == nil || *d.GitHubSignIn
 }
 
+// LabelActionAttributionEnabled reports whether a dashboard label action
+// leaves its attribution comment. An unset
+// dashboard.attribute_label_actions means yes.
+func (d DashboardConfig) LabelActionAttributionEnabled() bool {
+	return d.AttributeLabelActions == nil || *d.AttributeLabelActions
+}
+
+// HubURLEnvVar overrides hub.url at runtime. Hosted spokes are provisioned
+// with it (the hub's public URL) and often leave hub.url empty in hive.yaml.
+const HubURLEnvVar = "HIVE_HUB_URL"
+
 // HubSignInLink returns the browser URL that signs a person in to this hive
 // through its hub: <hub>/api/saas/hives/<hive_id>/open, where <hub> is
-// dashboard.hub_sign_in_url, else hub.url. It returns "" when either part is
+// dashboard.hub_sign_in_url, else HIVE_HUB_URL, else hub.url (the same
+// precedence the hub heartbeat uses). It returns "" when either part is
 // missing or the hub origin is not an http(s) URL.
 func (c *Config) HubSignInLink() string {
 	if c == nil {
@@ -357,6 +378,9 @@ func (c *Config) HubSignInLink() string {
 	}
 	hiveID := strings.TrimSpace(c.HiveID)
 	base := strings.TrimSpace(c.Dashboard.HubSignInURL)
+	if base == "" {
+		base = strings.TrimSpace(os.Getenv(HubURLEnvVar))
+	}
 	if base == "" {
 		base = strings.TrimSpace(c.Hub.URL)
 	}

@@ -283,7 +283,8 @@ type ClarityGateConfig struct {
 	// Threshold is the minimum clarity score (0-100) an issue needs to stay
 	// in the agent queue. Zero or negative means DefaultClarityGateThreshold;
 	// values above 100 are read as 100.
-	Threshold int `yaml:"threshold,omitempty" json:"threshold,omitempty"`
+	Threshold             int    `yaml:"threshold,omitempty" json:"threshold,omitempty"`
+	ReleaseWhenGreenLabel string `yaml:"release_when_green_label,omitempty" json:"release_when_green_label,omitempty"`
 }
 
 // EffectiveThreshold is Threshold with the default and the 100 cap applied.

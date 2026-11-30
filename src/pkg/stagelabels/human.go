@@ -1564,29 +1564,6 @@ func selfImposedHoldStep(h *HoldProvenance) string {
 	return "The hive set `hold` itself for " + reason + ". Resolve that, then remove the `hold` label; `/hive approve` does not remove it"
 }
 
-// HumanAuthorOwesAnswer reports whether a requires_human verdict on a PR a
-// person pushed themselves routes to the author (071) rather than to a
-// decision (085): the author is human and not this hive, no trusted merger
-// has approved the head, and nothing else — a fork guard, a human-only
-// lane rule — asks a maintainer for a decision. A sentinel alert or a hold
-// label is a gate riding the route, not a decision (hivecommons/hive#17327).
-func HumanAuthorOwesAnswer(e Evidence) bool {
-	if e.SelfAuthored || e.AuthorKind != authorkind.Human || e.Verdict != VerdictRequiresHuman {
-		return false
-	}
-	if strings.TrimSpace(e.HumanApprover) != "" || len(e.ForkGuard) > 0 {
-		return false
-	}
-	return e.Cause != CauseDecision || strings.TrimSpace(e.CauseReason) == "" || IsDecisionRequestedReason(e.CauseReason)
-}
-
-// IsDecisionRequestedReason matches the lane reason the reviewer's
-// decision-request verdict is recorded under; it names no lane rule of
-// its own, so it never turns a human author's question into a decision.
-func IsDecisionRequestedReason(reason string) bool {
-	return strings.EqualFold(strings.TrimSpace(reason), "contributor-lane:decision-requested")
-}
-
 // AlreadyLandedReason is LaneReasonAlreadyLanded with the PR that landed
 // the change (":#N"), or bare when none was named.
 func AlreadyLandedReason(landed int) string {

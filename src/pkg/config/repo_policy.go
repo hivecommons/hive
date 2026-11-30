@@ -17,6 +17,11 @@ type RepoPolicy struct {
 	AutoMerge             *bool  `yaml:"auto_merge,omitempty" json:"auto_merge,omitempty"`
 	LabelDriven           bool   `yaml:"label_driven,omitempty" json:"label_driven,omitempty"`
 	ReleaseOnApprove      bool   `yaml:"release_on_approve,omitempty" json:"release_on_approve,omitempty"`
+	// OpenPRs is the per-repo "open PRs" mode: "on" (also the meaning of
+	// empty), "off" or "workflow_only". Read it through
+	// Config.RepoOpenPRsMode, which applies the hive-wide project.open_prs
+	// switch first.
+	OpenPRs string `yaml:"open_prs,omitempty" json:"open_prs,omitempty"`
 	// ReleaseVersionSource is an optional repository-relative text file whose
 	// trimmed value must match the approved tag (with an optional leading v).
 	ReleaseVersionSource string `yaml:"release_version_source,omitempty" json:"release_version_source,omitempty"`
@@ -425,7 +430,8 @@ func (c *Config) SetSelfAuthorizationHoldForRepoAndSave(repo string, enabled *bo
 }
 
 func repoPolicyHasNoOverrides(rp RepoPolicy) bool {
-	return rp.SelfAuthorizationHold == nil && rp.ReporterTrustHold == nil && rp.AutoMerge == nil && rp.ACMMLevel == nil && !rp.ACMMPinned && rp.ACMMLastAutomatic == nil && !rp.LabelDriven && !rp.ReleaseOnApprove && rp.ReleaseVersionSource == "" && rp.MergeStrategy == "" && rp.MergeFrontTimeout == "" && rp.RedMainThreshold == "" && rp.MaxOpenHeldPRs == nil && len(rp.LabelDrivenApprovalLabels) == 0 && len(rp.LabelDrivenSupersedeParkActors) == 0 && len(rp.CompanionRepos) == 0 && rp.SentinelSensitivePaths == nil && strings.TrimSpace(rp.WorkflowFenceScope) == ""
+	return rp.SelfAuthorizationHold == nil && rp.ReporterTrustHold == nil && rp.AutoMerge == nil && strings.TrimSpace(rp.OpenPRs) == "" && rp.ACMMLevel == nil && !rp.ACMMPinned && rp.ACMMLastAutomatic == nil && !rp.LabelDriven && !rp.ReleaseOnApprove && rp.ReleaseVersionSource == "" && rp.MergeStrategy == "" && rp.MergeFrontTimeout == "" && rp.RedMainThreshold == "" && rp.MaxOpenHeldPRs == nil && len(rp.LabelDrivenApprovalLabels) == 0 && len(rp.LabelDrivenSupersedeParkActors) == 0 && len(rp.CompanionRepos) == 0 && rp.SentinelSensitivePaths == nil && strings.TrimSpace(rp.WorkflowFenceScope) == "" &&
+		strings.TrimSpace(rp.Forge) == "" && strings.TrimSpace(rp.ForgeURL) == ""
 }
 
 // ValidateRepoMergeStrategy accepts "" (unset, meaning direct), "direct" and

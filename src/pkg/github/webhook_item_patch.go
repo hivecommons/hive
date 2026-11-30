@@ -132,6 +132,7 @@ func (c *Client) classifyWebhookIssue(repo string, issue *gh.Issue, blockedBy in
 		Author:            author,
 		AuthorIsHuman:     authorIsHuman,
 		AuthorTrusted:     c.issueAuthorTrusted(issue),
+		AuthorAssociation: strings.TrimSpace(issue.GetAuthorAssociation()),
 		HumanAcknowledged: c.issueHasCheapHumanAcknowledgement(issue),
 		Labels:            labels,
 		Assignees:         extractAssignees(issue.Assignees),

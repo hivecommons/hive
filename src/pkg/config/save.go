@@ -514,6 +514,17 @@ func (c *Config) saveDashboardOverlay() error {
 	if guardLivePVCPathUnderTest(DashboardOverlayFile, defaultDashboardOverlayFile, "DashboardOverlayFile") {
 		return errLivePVCPathGuarded
 	}
+	// #19740: an overlay that was not valid YAML when this config loaded it
+	// is an operator's edit in progress. Overwriting it would erase that edit
+	// silently, so leave it until it is fixed (the fix changes its content,
+	// the #19561 guard then reloads it). The runtime config still carries
+	// this save, and it is the boot input whenever it exists.
+	if c.overlayKeptWhole() {
+		if data, rerr := os.ReadFile(DashboardOverlayFile); rerr == nil {
+			logOverlayOnce("file-save", data, "[config] WARNING: dashboard overlay %s is not valid YAML; this save leaves it as it is (fix or remove the file to let saves update it)", DashboardOverlayFile)
+		}
+		return nil
+	}
 	data, err := c.dashboardOverlayBytes()
 	if err != nil {
 		log.Printf("[config] warning: failed to marshal dashboard overlay: %v", err)
@@ -583,7 +594,13 @@ func (c *Config) dashboardOverlayBytes() ([]byte, error) {
 		}
 	}
 	cp = *cp.redactedForPersist()
-	return yaml.Marshal(&cp)
+	data, err := yaml.Marshal(&cp)
+	if err != nil || c.overlayCarry == nil {
+		return data, err
+	}
+	// #19740: blocks the overlay carried that this config could not load
+	// (unknown keys, values that do not parse) go back in as written.
+	return spliceOverlayBlocks(data, c.overlayCarry.preserved)
 }
 
 func (c *Config) redactedForPersist() *Config {
@@ -629,6 +646,19 @@ func (c *Config) redactedForPersist() *Config {
 		log.Printf("[config] warning: github.token could not be sealed for persistence; it is written as it was: %v", err)
 	}
 	return &cp
+}
+
+// GitHubTokenSealable reports whether Save would persist token as a
+// keystore envelope rather than plaintext: a provider is active and sealing
+// succeeds. False means the value would be written as it is (legacy mode, or
+// a seal failure), so the caller can protect the file that carries it
+// (hivecommons/hive#19633).
+func GitHubTokenSealable(token string) bool {
+	if token == "" {
+		return false
+	}
+	sealed, err := keystore.SealActive(context.Background(), token, githubTokenAAD)
+	return err == nil && sealed != token
 }
 
 // githubTokenAAD binds the persisted github.token envelope to its slot, so an
