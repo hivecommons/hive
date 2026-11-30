@@ -400,6 +400,10 @@ type Client struct {
 	// prOpenedDetailHook is the richer sibling of prOpenedHook (body and
 	// handoff summary included), used by PR follow-up resume (#9583).
 	prOpenedDetailHook atomic.Pointer[PROpenedDetailHook]
+	// relayOpenedPR, when set, reports whether the relay itself opened
+	// repo#number for a lane (audit trail, reused PRs excluded). The
+	// person's-PR base gate counts such a PR as the hive's (#20634).
+	relayOpenedPR atomic.Pointer[RelayOpenedPRLookup]
 	// agentActionHook is told of each push and comment the relay made for an
 	// agent (agent_action_hook.go).
 	agentActionHook        atomic.Pointer[AgentActionHook]

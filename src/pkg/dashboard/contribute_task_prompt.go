@@ -11,6 +11,7 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/decisionpolicy"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/worksource"
 )
 
@@ -596,6 +597,9 @@ func buildTaskPromptBodyWithHints(repoFull, issueRef, title, sourceHint, baseBra
 			"Commit with 'git commit -s' so every commit carries a Signed-off-by "+
 			"trailer — the DCO check blocks the merge without it, and the trailer's "+
 			"email must match the commit author's email. "+
+			// #20678: per-PR session notes appended to a shared file make
+			// every concurrent PR conflict on it.
+			stagelabels.SessionNotesRule+" "+stagelabels.SessionNotesRebaseRule+" "+
 			// #8124: the assigning hive's writing guide, immediately before the
 			// instruction to open the PR whose body it governs. Empty renders
 			// nothing.

@@ -900,6 +900,7 @@ func rebaseResolveInstructions(baseRef string, attempt, max int, trustedAuthor b
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "rebase-resolve (attempt %d/%d): `gh pr checkout`, `git rebase %s`, resolve every conflict keeping both sides' intent, re-run the build and tests, then `git push --force-with-lease` to the PR's OWN branch. Do not open a new PR; do not squash away the author's commits.", attempt, max, base)
+	b.WriteString(" " + stagelabels.SessionNotesRebaseRule)
 	if trustedAuthor {
 		b.WriteString(" This is a trusted author's PR the hive carries on their behalf: replay their commits with their authorship and sign-off intact, and add no commit or Signed-off-by of your own.")
 	}
