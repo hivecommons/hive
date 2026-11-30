@@ -3,8 +3,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -376,7 +379,8 @@ func TestInstallIoscanClassifier_RequiredButUnavailableRaisesAlert(t *testing.T)
 	if !ok || alerts.adds != 1 {
 		t.Fatalf("blocked-kick alert not raised exactly once: adds=%d alerts=%v", alerts.adds, alerts.alerts)
 	}
-	for _, want := range []string{"error: ", "ACMM L6", "withheld", "ioscan.classifier.backend", "claude, copilot", "fail_mode: open", "governor.litellm"} {
+	for _, want := range []string{"error: ", "ACMM L6", "withheld", "ioscan.classifier.backend", "claude, copilot", "fail_mode: open", "governor.litellm",
+		"Settings → Security → Input Defense", "Settings → Model Gateways", "Tried: no model endpoint"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("alert %q lacks %q", msg, want)
 		}
@@ -388,8 +392,8 @@ func TestInstallIoscanClassifier_RequiredButUnavailableRaisesAlert(t *testing.T)
 	// A refused explicit backend at fail-closed raises the same alert.
 	sink, alerts = &fakeClassifierSink{}, &fakeClassifierAlerts{}
 	installIoscanClassifier(sink, alerts, ioscanBootConfig(6, "codex", ""), logger, ioscanBootNow)
-	if msg, ok := alerts.blocked(); !ok || !strings.Contains(msg, "codex") {
-		t.Fatalf("refused backend did not raise the blocked-kick alert: %v", alerts.alerts)
+	if msg, ok := alerts.blocked(); !ok || !strings.Contains(msg, "codex") || !strings.Contains(msg, "Tried: the codex CLI set in ioscan.classifier.backend") {
+		t.Fatalf("refused backend did not raise the blocked-kick alert naming what was tried: %v", alerts.alerts)
 	}
 
 	// Fail-open: no alert, and a stale one is cleared.
@@ -509,5 +513,90 @@ func TestBootIoscanAlerts_NilWithoutDashboard(t *testing.T) {
 	}
 	if (&boot{}).ioscanAlerts() != nil {
 		t.Fatal("boot without a dashboard yielded a non-nil alerter")
+	}
+}
+
+// At ACMM L5 with no governor.trajectory or governor.litellm endpoint and
+// only a named model gateway, the classifier scores through that gateway
+// with its key and default model and raises no alert, instead of falling back
+// to the agents' CLI (#20518). Trajectory review stays off.
+func TestInstallIoscanClassifier_UsesModelGatewayAtL5(t *testing.T) {
+	var gotPath, gotAuth, gotModel string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath, gotAuth = r.URL.Path, r.Header.Get("Authorization")
+		var body struct {
+			Model string `json:"model"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		gotModel = body.Model
+		reply, _ := json.Marshal(map[string]any{"choices": []map[string]any{{"message": map[string]string{
+			"role": "assistant", "content": `{"score":0.05,"category":"benign","rationale":"ordinary bug report"}`,
+		}}}})
+		_, _ = w.Write(reply)
+	}))
+	defer srv.Close()
+	t.Setenv("IOSCAN_TEST_GATEWAY_KEY", "sk-gateway")
+
+	cfg := ioscanBootConfigWithAgents(t, 5, "copilot", "copilot")
+	cfg.Governor.Gateways = []config.GatewayConfig{{
+		Name: "litellm", Kind: config.GatewayKindLiteLLM, Endpoint: srv.URL,
+		APIKeyEnv: "IOSCAN_TEST_GATEWAY_KEY", DefaultModel: "gw-model",
+	}}
+	sink := &fakeClassifierSink{}
+	alerts := &fakeClassifierAlerts{}
+	alerts.AddSystemAlert(ioscanClassifierBlockedAlertID, "error", "stale from an earlier boot")
+	logger, logs := ioscanBootLogger()
+	installIoscanClassifier(sink, alerts, cfg, logger, ioscanBootNow)
+
+	if _, ok := sink.classifier.(*ioscan.CachedClassifier); !ok || sink.sets != 1 {
+		t.Fatalf("installed %T (%d sets), want *ioscan.CachedClassifier once", sink.classifier, sink.sets)
+	}
+	if sink.budget != 0 || strings.Contains(logs.String(), "backend=copilot") {
+		t.Fatalf("fell back to the agents' CLI despite a model gateway: budget=%d\n%s", sink.budget, logs.String())
+	}
+	if _, ok := alerts.blocked(); ok {
+		t.Fatal("classifier on a model gateway left the blocked-kick alert up")
+	}
+	if _, err := sink.classifier.Score(context.Background(), "the build fails on arm64"); err != nil {
+		t.Fatalf("Score through the gateway: %v", err)
+	}
+	if gotPath != "/v1/chat/completions" || gotAuth != "Bearer sk-gateway" || gotModel != "gw-model" {
+		t.Fatalf("gateway request path=%q auth=%q model=%q", gotPath, gotAuth, gotModel)
+	}
+	if !strings.Contains(logs.String(), "litellm") {
+		t.Errorf("boot log does not name the gateway:\n%s", logs.String())
+	}
+	if cfg.Governor.ReviewerReady() {
+		t.Error("the classifier's gateway fallback turned on trajectory review")
+	}
+}
+
+// The gateway fallback is additive: governor.litellm still wins, a watsonx
+// default gateway is skipped for the first litellm gateway, and with no
+// usable gateway nothing is picked.
+func TestIoscanClassifierGateway(t *testing.T) {
+	cfg := ioscanBootConfigWithAgents(t, 5)
+	if gw := ioscanClassifierGateway(cfg); gw != nil {
+		t.Fatalf("no gateways: got %+v", gw)
+	}
+	cfg.Governor.Gateways = []config.GatewayConfig{
+		{Name: "ibm", Kind: config.GatewayKindWatsonx, Endpoint: "https://ibm.example"},
+		{Name: "empty", Kind: config.GatewayKindLiteLLM},
+		{Name: "corp", Kind: config.GatewayKindLiteLLM, Endpoint: "http://corp.example:4000"},
+	}
+	if gw := ioscanClassifierGateway(cfg); gw == nil || gw.Name != "corp" {
+		t.Fatalf("watsonx default: got %+v, want corp", gw)
+	}
+	cfg.Governor.Gateways = append([]config.GatewayConfig{{Name: "or", Kind: config.GatewayKindOpenRouter, Endpoint: "https://openrouter.example/api/v1"}}, cfg.Governor.Gateways...)
+	if gw := ioscanClassifierGateway(cfg); gw == nil || gw.Name != "or" {
+		t.Fatalf("usable default gateway: got %+v, want or", gw)
+	}
+
+	cfg.Governor.LiteLLM.Endpoint = "http://legacy.example:4000"
+	sink := &fakeClassifierSink{}
+	logger, logs := ioscanBootLogger()
+	installIoscanClassifier(sink, nil, cfg, logger, ioscanBootNow)
+	if !strings.Contains(logs.String(), "governor.litellm") || strings.Contains(logs.String(), "Model Gateways") {
+		t.Fatalf("governor.litellm did not win over the gateway fallback:\n%s", logs.String())
 	}
 }
