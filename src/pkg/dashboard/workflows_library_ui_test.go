@@ -125,6 +125,69 @@ console.log('ok');
 	}
 }
 
+// POST /api/workflows/ingest answers `pipelines` with a count (len of
+// model.spec.pipelines), not a list. The Ingest result used to read only an
+// array and so always showed "0 pipelines". wfIngestPipelines accepts both
+// shapes; the summary shows the real number and lists the model's pipelines.
+func TestWorkflowsIngestPipelineCountNode(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	html := indexHTML(t)
+	script := `const assert = require('assert');
+function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'); }
+function wfRepoChoices() { return []; }
+function renderWorkflowDiagnostics(d) { return '<ul class="wf-diags"></ul>'; }
+function workflowDiagramSvg() { return '<svg class="wf-diagram"></svg>'; }
+const _wfLib = { ingest: { repo: '', name: '', busy: false, result: null, error: '' } };
+` + jsFunc(t, html, "wfIngestPipelines") + jsFunc(t, html, "wfIngestDefaultName") + jsFunc(t, html, "renderWorkflowIngest") + `
+const specPipes = [{ id: 'ci', name: 'CI', system: 'github-actions', path: '.github/workflows/ci.yml' },
+  { id: 'rel', name: 'Release', system: 'github-actions', path: '.github/workflows/release.yml' },
+  { id: 'dep', name: 'Deploy', system: 'tekton', path: '.tekton/deploy.yaml' }];
+
+assert.deepStrictEqual(wfIngestPipelines(null), { count: null, list: [] });
+assert.deepStrictEqual(wfIngestPipelines({}), { count: null, list: [] });
+assert.deepStrictEqual(wfIngestPipelines({ pipelines: 3, model: { spec: { pipelines: specPipes } } }), { count: 3, list: specPipes });
+assert.deepStrictEqual(wfIngestPipelines({ pipelines: 0 }), { count: 0, list: [] });
+assert.deepStrictEqual(wfIngestPipelines({ pipelines: specPipes.slice(0, 1) }), { count: 1, list: specPipes.slice(0, 1) });
+assert.strictEqual(wfIngestPipelines({ pipelines: -1 }).count, null, 'negative count ignored');
+assert.strictEqual(wfIngestPipelines({ pipelines: '3' }).count, null, 'string count ignored');
+
+// Count shape, as the API returns it today.
+let st = { repo: 'o/r', name: '', busy: false, error: '', result: { compiled: true, files: 2, pipelines: 3, model: { spec: { pipelines: specPipes } }, profile: { columns: [1, 2] } } };
+let out = renderWorkflowIngest(st, true);
+assert.ok(out.includes('2 pipeline files'), 'files count');
+assert.ok(out.includes('3 pipelines'), 'numeric pipelines count is shown, not 0');
+assert.ok(!out.includes('0 pipelines'));
+assert.ok(out.includes('class="wf-pipelines"') && out.includes('.tekton/deploy.yaml'), 'pipelines listed from model.spec');
+
+// Singular count.
+st.result = { compiled: true, files: 1, pipelines: 1, model: { spec: { pipelines: specPipes.slice(0, 1) } }, profile: { columns: [] } };
+out = renderWorkflowIngest(st, true);
+assert.ok(out.includes('1 pipeline file ') && out.includes('1 pipeline ·'), 'singular');
+
+// List shape still works.
+st.result = { compiled: false, files: 2, pipelines: specPipes.slice(0, 2), model: { spec: {} }, profile: { columns: [] } };
+out = renderWorkflowIngest(st, true);
+assert.ok(out.includes('2 pipelines') && out.includes('release.yml') && !out.includes('deploy.yaml'));
+
+// Count of zero with no spec pipelines.
+st.result = { compiled: true, files: 0, pipelines: 0, model: { spec: {} } };
+out = renderWorkflowIngest(st, true);
+assert.ok(out.includes('0 pipelines') && !out.includes('class="wf-pipelines"'));
+console.log('ok');
+`
+	cmd := exec.Command(node, "-e", script)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("node: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "ok") {
+		t.Fatalf("unexpected node output: %s", out)
+	}
+}
+
 // The Library header's workflow.enabled switch (hivecommons/hive#17620):
 // wired to PUT /api/workflows/enabled with a confirm on the way on, and the
 // Repos binding row's "columns only" hint when a binding exists while
