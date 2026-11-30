@@ -1038,6 +1038,22 @@ func TestNetworkNoneResumeRefusalNamesTheClaimRole(t *testing.T) {
 	}
 }
 
+// TestSuspendJobFailsClosedWithoutASpec (#19971 review): a manifest that
+// cannot be suspended is refused instead of created running before its
+// NetworkPolicy exists.
+func TestSuspendJobFailsClosedWithoutASpec(t *testing.T) {
+	if err := suspendJob(map[string]any{"kind": "Job"}); err == nil {
+		t.Fatal("suspendJob accepted a manifest with no spec")
+	}
+	m := map[string]any{"spec": map[string]any{}}
+	if err := suspendJob(m); err != nil {
+		t.Fatalf("suspendJob: %v", err)
+	}
+	if m["spec"].(map[string]any)["suspend"] != true {
+		t.Fatalf("spec = %v, want suspend: true", m["spec"])
+	}
+}
+
 func TestNetworkHostAndDefaultManifests(t *testing.T) {
 	for _, network := range []string{NetworkHost, NetworkDefault, ""} {
 		api := newFakeAPI()

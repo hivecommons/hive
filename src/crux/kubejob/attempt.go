@@ -90,10 +90,14 @@ func (l *Launcher) runAttempt(ctx context.Context, spec sandbox.LaunchSpec, ns, 
 		jobSpec["activeDeadlineSeconds"] = l.activeDeadline(ctx)
 	}
 	avoidNodes(manifest, l.Options.Affinity, avoid)
-	if jobSpec, ok := manifest["spec"].(map[string]any); ok && l.ownsPerJobObjects() {
+	if l.ownsPerJobObjects() {
 		// No pod may start before its NetworkPolicy exists, and the policy
-		// names the Job's UID as its owner, so the Job starts suspended.
-		jobSpec["suspend"] = true
+		// names the Job's UID as its owner, so the Job starts suspended. A
+		// manifest that cannot be suspended is refused, never created
+		// running ahead of its policy.
+		if err := suspendJob(manifest); err != nil {
+			return res, err
+		}
 	}
 	body, err := json.Marshal(manifest)
 	if err != nil {
@@ -222,6 +226,17 @@ func (l *Launcher) runAttempt(ctx context.Context, spec sandbox.LaunchSpec, ns, 
 	// context ensures the finished Job is still removed immediately.
 	_ = l.delete(live(), jobPath)
 	return res, nil
+}
+
+// suspendJob sets spec.suspend on a Job manifest, and fails when the
+// manifest has no spec map to set it on.
+func suspendJob(manifest map[string]any) error {
+	jobSpec, ok := manifest["spec"].(map[string]any)
+	if !ok {
+		return errors.New("kubejob: the job manifest has no spec, so it cannot be created suspended ahead of its per-Job objects")
+	}
+	jobSpec["suspend"] = true
+	return nil
 }
 
 // ownsPerJobObjects reports whether this run creates per-Job objects: the
