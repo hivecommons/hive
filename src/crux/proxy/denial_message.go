@@ -23,6 +23,8 @@ const (
 	DenyReasonIssueShape           = "issue_shape"
 	DenyReasonCanaryEgress         = "canary_egress"
 	DenyReasonPushSignoff          = "push_signoff"
+	DenyReasonPushPersonPR         = "push_person_pr"
+	DenyReasonMergeMethodLabel     = "merge_method_label"
 	DenyReasonCredentialShape      = "credential_shape" // #nosec G101 -- a reason-code label, not a credential
 	DenyReasonUnknown              = "denied"
 )

@@ -675,6 +675,18 @@ func (s *Server) handlePullRequestMergeDecision(ctx context.Context, w http.Resp
 		jsonError(w, "you opened this pull request; another maintainer has to merge it", http.StatusForbidden)
 		return
 	}
+	// The sentinel label is a person's gate, cleared only by a person who
+	// read the finding: Confirm safe (POST …/sentinel-confirm), or the row's
+	// Approve, whose dialog shows the finding. Merge-now merged straight through it and
+	// queue-merge answered a bare 502 from the approval guard; both now
+	// refuse before anything is admitted, commented or merged.
+	if on, err := s.pullRequestSentinelLabels(ctx, repoFull, number); err != nil {
+		jsonError(w, "reading the pull request labels: "+err.Error(), http.StatusBadGateway)
+		return
+	} else if len(on) > 0 {
+		jsonError(w, sentinelMergeRefusal(number, on[0]), http.StatusConflict)
+		return
+	}
 	base := state.BaseRef
 	if base == "" {
 		base = "the base branch"
@@ -758,6 +770,30 @@ func (s *Server) handlePullRequestMergeDecision(ctx context.Context, w http.Resp
 	s.invalidateStageTrackerForWebhook()
 	jsonResponse(w, repoItemDecisionResponse{OK: true, Repo: repoFull, Number: number, Decision: decision, Status: "merged", Head: state.HeadSHA, AdmittedBy: admitted,
 		Result: repoItemDecisionResult(repoFull, number, "pr", decision, comment, "", base, nil)})
+}
+
+// pullRequestSentinelLabels reads the PR's labels live (not the cached PR
+// detail GetPRState may answer from) and returns the sentinel labels on it.
+func (s *Server) pullRequestSentinelLabels(ctx context.Context, repoFull string, number int) ([]string, error) {
+	owner, name, ok := strings.Cut(repoFull, "/")
+	if !ok {
+		return nil, fmt.Errorf("repository %q is not owner/name", repoFull)
+	}
+	pr, _, err := s.deps.GHClient.GoGitHub().PullRequests.Get(ghpkg.WithRESTCaller(ctx, "hive:merge_decision_sentinel"), owner, name, number)
+	if err != nil {
+		return nil, err
+	}
+	labels := make([]string, 0, len(pr.Labels))
+	for _, l := range pr.Labels {
+		labels = append(labels, l.GetName())
+	}
+	return sentinelLabelsOn(labels, s.sentinelLabel()), nil
+}
+
+// sentinelMergeRefusal is the 409 a merge decision answers on a PR wearing
+// the sentinel label.
+func sentinelMergeRefusal(number int, label string) string {
+	return fmt.Sprintf("#%d carries the %s label: confirm the sentinel finding first (Confirm safe on the row); merging or queueing never clears or bypasses it", number, label)
 }
 
 // renderRepoItemDecisionMergeComment is the attributed note left on the PR

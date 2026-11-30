@@ -37,6 +37,87 @@ revoked profiles. `/api/contributors` exposes the underlying per-profile
 `abandoned` and `abandoned_prs` data. These counters are independent of
 Completed/Failed task counts and do not change contributor trust tiers.
 
+## Clanker MTTR and rework
+
+Two stats describe how ClankeR (Contributor Relay) clankers finish their work
+([#20604](https://github.com/hivecommons/hive/issues/20604)).
+
+**MTTR** is the median time from the clanker's grab of an issue to the merge of
+the PR it opened for that issue.
+
+- The **grab** is the hub's task assignment of the issue to that clanker (the
+  moment the `relay_task_assigned` audit row records). When the clanker was
+  assigned the same issue more than once, the earliest assignment within the 30
+  days before its PR was reported counts; with none recorded, the assignment
+  of the task that shipped the PR counts.
+- **Re-assignment:** when an issue moves from one clanker to another, the clanker
+  whose PR merged gets the credit, measured from its own grab. The first
+  clanker's grab never starts the second clanker's clock, and the first
+  clanker's own PR (if any) counts for it only as closed.
+- Only **merged** PRs count toward MTTR. A PR closed without merging, or one the
+  hive adopted (see [Abandoned contributor PRs](#abandoned-contributor-prs)),
+  is counted as `closed` and never enters the median.
+
+**Rework** counts the times a clanker pushed again to its PR because of a
+kickback:
+
+- a **CI rework** is a new head pushed after a check finished red on the previous
+  head (a red only on the base branch, a fork guard, or a shared-CI incident
+  does not count);
+- a **review rework** is a new head pushed while a review sent the PR back: a
+  person's change request, or the review swarm's `changes_requested` verdict;
+- one push that answers both counts once, as review;
+- a head the hive pushed itself (an update-branch merge of the base, an
+  in-place adoption push) is a **rebase**, never a rework. A red CI or a
+  kickback that stood before the rebase still counts against the clanker's next
+  push, until the rebased head's own CI settles green;
+- a push nobody asked for (the clanker iterating on its own) is not a rework.
+
+Each PR carries its CI and review rework counts. Per clanker, the stats give
+the median and the mean reworks per merged PR, the mean for CI and for review,
+and the CI and review totals.
+
+**Windows.** Every stat is reported for all-time and for the last 30 days (by
+the PR's merge or close time), each with its sample size `n` (`n` for MTTR,
+`rework_n` for rework). When `n` is under 5 the value is still shown, with a
+"low sample" hint (`low_sample` / `rework_low_sample`).
+
+**Where it shows.**
+
+- `GET /api/leaderboard` (public): each contributor row carries
+  `clanker_stats` with the `all_time` and `last_30d` windows and `rework_since`.
+  Aggregates only, absent until the clanker has a resolved PR. The dashboard
+  Leaderboard shows MTTR and Rework columns.
+- `GET /api/contributors` (dashboard auth): a top-level `clanker_stats` object
+  keyed by lowercase login, each with the same windows plus `prs`, the 20 most
+  recent PRs (`repo`, `pr`, `issue`, `state`, `grabbed_at`, `resolved_at`,
+  `mttr_s`, `rework_tracked`, `rework_ci`, `rework_review`). The Contributors
+  tile shows the MTTR and rework per PR, with the recent PRs in the tooltip.
+- The spoke heartbeat carries each contributor row's `clanker_stats` to the hub;
+  `GET /api/hub/leaderboard` and the hub page show MTTR and Rework columns.
+
+Per-PR rows stay on the authenticated contributors list, as `abandoned_prs` do;
+nothing beyond public PR numbers and timings is recorded.
+
+**Where the events come from.** The ledger at
+`/data/contributors/clanker-resolution.json` joins events the hive already
+records: the task assignment (grab), the verified PR on `task_complete` (the
+task-run log's `pr_url`), the stage pass's observation of each PR head with its
+CI and review state, the hive's own update-branch calls, the merged ledger
+(merge), the audit log's `pr_closed` (close), and the abandoned recorder
+(adoption).
+
+**Backfill.** On the first boot with the ledger, the hive backfills from what it
+still has: completed runs with a verified PR in the task-run log (and its one
+rotated file), grabs from `relay_task_assigned` audit rows, merges from the
+merged ledger, closes from `pr_closed` audit rows, and adoptions from the
+contributor profiles. The audit log and the merged ledger keep 90 days, so
+backfilled MTTR reaches back at most that far; a backfilled PR whose outcome is
+unknown and that was reported more than 90 days ago is skipped. Rework is not
+recoverable from history (no record kept the head sequence), so backfilled PRs
+count toward MTTR only (`rework_tracked: false`) and rework is counted from the
+ledger's creation, reported as `rework_since`.
+
 ## Minimum required configuration
 
 Most of `hive.yaml.example` is optional. The smallest config the hive will start

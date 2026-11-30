@@ -172,6 +172,9 @@ type LeaderboardEntry struct {
 	Active         bool   `json:"active"`
 	CurrentTask    string `json:"current_task,omitempty"`
 	HiveName       string `json:"hive_name,omitempty"`
+	// ClankerStats is the clanker's MTTR and rework; mergeLeaderboards
+	// combines it across public hives (hivecommons/hive#20604).
+	ClankerStats *spoke.ClankerStats `json:"clanker_stats,omitempty"`
 }
 
 // UpgradeDrainReport mirrors spoke.UpgradeDrainReport: the spoke is holding an

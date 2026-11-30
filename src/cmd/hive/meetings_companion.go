@@ -19,6 +19,9 @@ type companionInfo struct {
 	SampleRate     int      `json:"sample_rate"`
 	Channels       []string `json:"channels"`
 	MaxChunkBytes  int      `json:"max_chunk_bytes"`
+	// SpeechDisclosure is what Betty says before her first spoken line in
+	// a meeting started with speech_allowed.
+	SpeechDisclosure string `json:"speech_disclosure"`
 }
 
 // companionDashboardError adds the companion errors to
@@ -43,18 +46,19 @@ func companionDashboardError(err error) error {
 
 func (d *meetingsDashboard) CompanionInfo() any {
 	return companionInfo{
-		ConsentVersion: meetings.CompanionConsentVersion,
-		ConsentText:    meetings.CompanionConsentText,
-		SampleRate:     meetings.CompanionSampleRate,
-		Channels:       []string{meetings.CompanionChannelCall, meetings.CompanionChannelMic},
-		MaxChunkBytes:  meetings.CompanionMaxChunkBytes,
+		ConsentVersion:   meetings.CompanionConsentVersion,
+		ConsentText:      meetings.CompanionConsentText,
+		SampleRate:       meetings.CompanionSampleRate,
+		Channels:         []string{meetings.CompanionChannelCall, meetings.CompanionChannelMic},
+		MaxChunkBytes:    meetings.CompanionMaxChunkBytes,
+		SpeechDisclosure: meetings.CompanionDisclosureText,
 	}
 }
 
 func (d *meetingsDashboard) StartCompanion(ctx context.Context, req dashboard.CompanionStartRequest, user string) (any, error) {
 	m, err := d.mgr.StartCompanion(ctx, meetings.CompanionStart{
 		Title: req.Title, App: req.App, HostName: req.HostName,
-		ConsentVersion: req.ConsentVersion, Attested: req.ConsentAttested, User: user,
+		ConsentVersion: req.ConsentVersion, Attested: req.ConsentAttested, SpeechAllowed: req.SpeechAllowed, User: user,
 	})
 	if err != nil {
 		return nil, companionDashboardError(err)

@@ -1,0 +1,1 @@
+- The legacy `dashboard/` prototype (page title and heading, OpenAPI title, description and contact, and the assistant prompt) and the Justfile header now say "Hive" instead of "KubeStellar Hive". A new test keeps it that way. Functional identifiers are unchanged ([#20612](https://github.com/hivecommons/hive/issues/20612)).

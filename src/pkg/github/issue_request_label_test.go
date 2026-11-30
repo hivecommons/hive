@@ -119,6 +119,7 @@ func TestIssueRequestWatcher_LabelRefusesHiveControlledLabels(t *testing.T) {
 		AutoMergeQueuedLabel, "LGTM", "hold", "on-hold", HumanAckLabel,
 		"design-approved", "needs-decision", "needs-direction", "blocked",
 		"hive/claimed-by-other", "hive/likely-done", "stage/010-actionable", "stage/stalled",
+		"merge-method/merge", "Merge-Method/Merge",
 	} {
 		t.Run(label, func(t *testing.T) {
 			var added, removed []string

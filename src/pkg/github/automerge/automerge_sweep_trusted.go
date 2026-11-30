@@ -1008,6 +1008,11 @@ func (c *Engine) executeUpdateBranchEffect(ctx context.Context, owner, repo stri
 		(rejected.Response.StatusCode == http.StatusForbidden || rejected.Response.StatusCode == http.StatusUnprocessableEntity) {
 		c.forgetRejectedPreparationUpdate(owner, repo, number, headSHA)
 	}
+	if err == nil {
+		// The next head is the hive's merge of the base, not a clanker
+		// push (hivecommons/hive#20604).
+		c.noteHiveBranchUpdate(ctx, owner, repo, number, headSHA)
+	}
 	return err
 }
 

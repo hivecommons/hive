@@ -100,13 +100,17 @@ const CONTRIBUTOR_AVATAR_PX=32;
 function linkedAvatar(){return '';}
 function trustTierBadge(){return '';}
 function setIfChanged(el,html){el.innerHTML=html;}
-` + extractJSFunc(t, string(dashboard), "function renderLeaderboard(entries) {") + `
+const CLANKER_LOW_SAMPLE_N=5;
+` + extractJSFunc(t, string(dashboard), "function clankerDuration(sec) {") + "\n" +
+		extractJSFunc(t, string(dashboard), "function clankerWindowText(w, kind) {") + "\n" +
+		extractJSFunc(t, string(dashboard), "function clankerStatsCell(st, kind) {") + "\n" +
+		extractJSFunc(t, string(dashboard), "function renderLeaderboard(entries) {") + `
 renderLeaderboard(entries);
 assert.match(panel.innerHTML, />Abandoned<\/th>/);
 const rows=panel.innerHTML.match(/<tbody>([\s\S]*)<\/tbody>/)[1].split('</tr>').filter(r=>r.trim());
 assert.equal(rows.length,2);
-assert.match(rows[0], />7<\/td>\s*$/);
-assert.match(rows[1], />0<\/td>\s*$/);
+assert.match(rows[0], />7<\/td>\s*<td class="contrib-lb-stat">/);
+assert.match(rows[1], />0<\/td>\s*<td class="contrib-lb-stat">/);
 `
 	for name, script := range map[string]string{"landing": landingJS, "dashboard": dashboardJS} {
 		t.Run(name, func(t *testing.T) {
