@@ -1,0 +1,1 @@
+- `GET /api/contribute/repositories` now also returns `refused`: each monitored repository the catalog does not offer, with its forge, host and reason (`unsupported_forge` or `disabled_repo`), so a Forgejo-only hive's empty catalog says why. The Forgejo hive lane checks this as its `catalog-contract` scenario (#20417).
