@@ -11,6 +11,21 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-30 (v5.400.0)
+
+### Added
+
+- Task workflows, phase (b): the runner. With `workflow.tasks.enabled` on (default off, `HIVE_WORKFLOW_TASKS_ENABLED`), hive runs `TaskWorkflow` DAGs: it kicks each ready step's agent (or a free member of its pool) with a prompt naming the run, step and attempt, the agent reports with the new `hive-step-done` command (a request file attributed by the agent's UID, no token), and hive applies retries with backoff, per-step and per-run timeouts, turn-end-without-report as a failed attempt, `on_failure: stop|continue`, `approval: required`, a per-run and hive-wide concurrency cap, and pauses (never fails) a run while the governor budget is exhausted. Runs are stored under `/data/task-workflows/` with bounded retention (#20644, #20642).
+
+### Changed
+
+- The `json` and `shadow` customer-store modes and the automatic restore of the JSON from a colony-only store are removed from the hub and the spoke. colony-only is the only store; `hive colony export` writes the JSON back out (#20607).
+- The API reference now documents all 24 `/api/workflows` routes (method, auth, request and response shape), and the workflow-models design doc is corrected: it lives on `v5`, the GitHub Actions post-merge observer is wired only into Simulate, Pipelines-as-Code CEL triggers with `event == "pull_request"` or `event == "push"` are classified, and the Tekton post-merge observer is not yet wired (#20668).
+
+### Fixed
+
+- Settings → Workflows Ingest now shows the real pipeline count and lists the ingested pipelines; it read only a list while the ingest API returns a count, so it always said "0 pipelines" (#20664).
+
 ## 2026-11-30 (v5.399.0)
 
 ### Added
