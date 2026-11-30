@@ -17,7 +17,8 @@ responsibility (76% each). Far fewer cover licensing and copyright (39%), and
 almost none cover required tooling (6%). The report recommends that projects:
 
 - write the policy down rather than rely on informal norms;
-- require disclosure, and use a standard commit trailer for it;
+- require disclosure, and make it consistent rather than left to each
+  contributor;
 - make contributors review and test AI output before they submit it.
 
 The template covers all of these and adds a section on agent autonomy. Agent
@@ -32,8 +33,8 @@ Its eleven short sections are:
 
 1. Scope
 2. What is allowed
-3. Disclosure: an `Assisted-by: AGENT:MODEL` commit trailer and a note in
-   the PR description
+3. Disclosure: a note in the PR description, with an optional commit
+   trailer
 4. Human responsibility
 5. DCO and sign-off
 6. Licensing and copyright, stated as facts and pointing to the LF guidance
@@ -71,17 +72,22 @@ Its eleven short sections are:
 
 ## Disclosure in Hive
 
-A hive's agents open PRs through the hive's GitHub App (see
+Both the Hive Commons policy and the template put disclosure in the PR
+description. A hive's agents open PRs through the hive's GitHub App (see
 [hive-open-pr](hive-open-pr.md)), so agent authorship is visible on every
-PR. Each agent signs off only the commits it authored, and credits issue
-authors with `Co-authored-by`, never with a sign-off. Hive can also add an
-`Assisted-by` trailer naming the agent and model to agent commits. The
-setting is off by default.
+PR. The PR description ends with a footer naming the agent, backend and
+model, for example `-- hive: agent=quality backend=claude model=MODEL`.
+The `governor.attribution_trailer` setting controls the footer, and it is on
+by default. PRs sent through the contributor relay carry the same footer. Each
+agent signs off only the commits it authored, and credits issue authors with
+`Co-authored-by`, never with a sign-off.
 
-The Linux kernel introduced the `Assisted-by` format and later moved
-disclosure to patch cover letters. Kubernetes asks for disclosure in the PR
-description instead of a trailer. The template asks for both a trailer and a
-PR note, so a project can drop either one and still disclose.
+A project may also choose a commit trailer. The template's disclosure
+section has an optional line for one. For context: in 2026 the Linux kernel
+documented an `Assisted-by:` commit trailer, later dropped the model name
+from it, and then removed it in favor of disclosure in the cover letter or
+PR description. Kubernetes asks for disclosure in the PR description and
+does not use AI trailers.
 
 ## Sources
 

@@ -45,19 +45,19 @@ Disclose AI help whenever a tool wrote or substantially changed part of your
 contribution. Spell-checking, search and completions of a few words need no
 disclosure.
 
-- **Commit trailer:** one line per tool, on each commit it helped write:
-
-  ```text
-  Assisted-by: AGENT:MODEL [TOOL ...]
-  ```
-
-- **PR description:** one sentence on which tool you used, for what, and how
-  you checked the result.
-- **`Co-authored-by` is for people.** Name tools and models in
-  `Assisted-by`.
+- **PR description:** add a sentence saying which tool you used, what you
+  used it for, and how you checked the result.
+- **`Co-authored-by` is for people.** Do not use it to name a tool or model.
 - Optional, if you run Hive: agent PRs are opened by your GitHub App, and
-  agent commits carry `Assisted-by` when the hive's commit-trailer setting
-  is on.
+  their description ends with a footer naming the agent, backend and model
+  (`-- hive: agent=NAME backend=BACKEND model=MODEL`). The
+  `governor.attribution_trailer` setting controls it and is on by default.
+- Optional, commit trailer: {{TRAILER: delete this line, or require a trailer
+  such as `Assisted-by: AGENT:MODEL` on each commit a tool helped write.}}
+  <!-- Background: the Linux kernel documented an Assisted-by commit trailer
+  in 2026, later dropped the model name from it, and then removed it in
+  favor of disclosure in the cover letter or PR description. Projects differ
+  on this; a PR description note is the common baseline. -->
 
 ## 4. Human responsibility
 
