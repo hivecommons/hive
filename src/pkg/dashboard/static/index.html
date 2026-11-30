@@ -66112,6 +66112,8 @@ function burnAreaChart() {
       // The printed YAML key is authoritative; a control's data-section/data-key
       // pair is a config-dialog section name that may omit the top-level
       // prefix (replan.enabled vs governor.replan.enabled).
+      const marker = row.querySelector('.settings-yaml-hint[data-yaml-key]');
+      if (marker) return marker.getAttribute('data-yaml-key');
       const hint = row.querySelector('.settings-yaml-hint code');
       if (hint) return settingsSearchText(hint);
       return settingsSearchKeyFromField(row);
@@ -66124,6 +66126,10 @@ function burnAreaChart() {
         const key = settingsRowKey(row);
         if (key) row.setAttribute('data-setting-key', key);
       });
+    }
+
+    function settingsHintRow(hint) {
+      return hint.closest(SETTINGS_ROW_SELECTOR) || hint.parentElement;
     }
 
     // Which of `keys` a search hit for `key` should land on: the exact key;
@@ -66148,6 +66154,13 @@ function burnAreaChart() {
     // innermost match so the flash lands on the control, not its container.
     function settingsRowsForKey(root, key) {
       if (!root || !key) return [];
+      // A row can contain more than one hint. Match the marker itself before
+      // consulting the single legacy data-setting-key annotation on the row.
+      const marked = Array.from(root.querySelectorAll('.settings-yaml-hint[data-yaml-key]'))
+        .filter(hint => hint.getAttribute('data-yaml-key') === key)
+        .map(settingsHintRow)
+        .filter(row => row && root.contains(row));
+      if (marked.length) return marked;
       const rows = Array.from(root.querySelectorAll(SETTINGS_ROW_SELECTOR)).filter(r => r.getAttribute('data-setting-key'));
       const want = settingsMatchKeys(rows.map(r => r.getAttribute('data-setting-key')), key);
       const picked = rows.filter(r => want.indexOf(r.getAttribute('data-setting-key')) >= 0);
@@ -66196,6 +66209,18 @@ function burnAreaChart() {
         const wrap = document.createElement('div');
         wrap.innerHTML = html;
         settingsAnnotateRows(wrap);
+        // Index every YAML hint, not just the first key on each enclosing row.
+        // These entries precede broad row and legacy group entries so the
+        // exact field supplies the label and destination for its key.
+        wrap.querySelectorAll('.settings-yaml-hint[data-yaml-key]').forEach(hint => {
+          const key = hint.getAttribute('data-yaml-key');
+          const field = settingsHintRow(hint);
+          if (!key || !field || !wrap.contains(field)) return;
+          if (!keyTabs[key]) keyTabs[key] = [];
+          if (keyTabs[key].indexOf(tab) < 0) keyTabs[key].push(tab);
+          out.push({ tab, section: settingsSearchSectionName(field, tab),
+            label: settingsSearchLabel(field) || key, key, text: settingsSearchText(field), yamlHint: true });
+        });
         const fields = wrap.querySelectorAll(SETTINGS_ROW_SELECTOR);
         fields.forEach(field => {
           const key = settingsRowKey(field);
@@ -66212,21 +66237,19 @@ function burnAreaChart() {
       });
       _configState.tab = previousTab;
       _settingsSearch.keyTabs = keyTabs;
-      // Static entries are hints that describe a group of controls; their tab
-      // is re-derived from where the key actually rendered.
+      // Merge curated search terms into rendered entries without replacing
+      // their exact-field labels or destinations.
       const statics = SETTINGS_SEARCH_STATIC_HITS.map(item => {
         const tabs = settingsSearchTabsForKeyIn(keyTabs, item.key);
         const tab = !tabs.length || tabs.indexOf(item.tab) >= 0 ? item.tab : tabs[0];
         return Object.assign({}, item, { tab });
       });
-      // One entry per tab+key: a static hint and the rendered row it points
-      // at (or a wrapper and the field inside it) merge, keeping both texts
-      // searchable, so the result list shows each control once.
       const seen = {};
-      _settingsSearch.index = statics.concat(out).filter(item => {
+      _settingsSearch.index = out.concat(statics).filter(item => {
         const id = (item.key ? [item.tab, item.key] : [item.tab, item.section, item.label]).join('\n').toLowerCase();
         if (seen[id]) {
-          if (seen[id].text.indexOf(item.text) < 0) seen[id].text += ' ' + item.text;
+          const terms = [item.label, item.text].filter(Boolean).join(' ');
+          if (terms && seen[id].text.indexOf(terms) < 0) seen[id].text += ' ' + terms;
           return false;
         }
         seen[id] = item;
@@ -66267,6 +66290,11 @@ function burnAreaChart() {
       if (!body) return;
       const q = (query || '').trim();
       const matches = q ? settingsSearchBuildIndex().filter(item => settingsSearchMatches(item, q)) : [];
+      // A complete key names one setting. Prefer the actual YAML hint over an
+      // inferred row key if the same key appears on multiple tabs.
+      const exactMatches = matches.filter(item => item.key && item.key.toLowerCase() === q.toLowerCase());
+      const exact = exactMatches.find(item => item.yamlHint) || exactMatches[0];
+      if (exact) matches.splice(0, matches.length, exact);
       if (c.count) c.count.textContent = q ? (matches.length + ' setting' + (matches.length === 1 ? '' : 's') + ' match') : 'Search settings';
       if (c.clear) c.clear.hidden = !q;
       if (!q) return;
@@ -66320,6 +66348,9 @@ function burnAreaChart() {
       _settingsSearch.active = false;
       _settingsSearch.query = '';
       switchConfigTab(target);
+      if (key && (!location.hash || location.hash.startsWith('#config/') || location.hash.startsWith('#settings/')) && typeof history !== 'undefined' && typeof history.replaceState === 'function') {
+        history.replaceState(history.state, '', '#settings/' + encodeURIComponent(key));
+      }
       // The tab body renders synchronously but layout has not run yet, so wait
       // a frame before scrolling; panels that fill in after their own fetch
       // (Health, Knowledge connectors) get a few short retries.
@@ -66332,6 +66363,15 @@ function burnAreaChart() {
         if (--attempts > 0) setTimeout(reveal, SETTINGS_REVEAL_RETRY_MS);
       };
       if (typeof requestAnimationFrame === 'function') requestAnimationFrame(reveal); else reveal();
+    }
+
+    // Open an exact indexed key from a #settings link after config loads.
+    function settingsSearchOpenKey(key) {
+      const matches = settingsSearchBuildIndex().filter(hit => hit.key === key);
+      const item = matches.find(hit => hit.yamlHint) || matches[0];
+      if (!item) return false;
+      settingsSearchOpenHit(item.tab, item.key, item.label);
+      return true;
     }
 
     const SETTINGS_REVEAL_ATTEMPTS = 12;
@@ -66429,7 +66469,9 @@ function burnAreaChart() {
             // first tab renders, so the form shows it.
             if (type === 'agent' && typeof applyChatConfigProposal === 'function') applyChatConfigProposal();
             switchConfigTab(initialTab);
-            if (type === 'governor' && _configState.initialSearch) settingsSearchPrefill(_configState.initialSearch);
+            if (type === 'governor' && _configState.initialSetting) {
+              if (!settingsSearchOpenKey(_configState.initialSetting)) settingsSearchPrefill(_configState.initialSetting);
+            } else if (type === 'governor' && _configState.initialSearch) settingsSearchPrefill(_configState.initialSearch);
           } catch (err) {
             document.getElementById('config-body').innerHTML =
               '<div style="text-align:center;padding:40px;color:var(--red)">Failed to render tab: ' + err.message + '</div>';
@@ -66451,7 +66493,7 @@ function burnAreaChart() {
       if (chatProposalBanner) chatProposalBanner.remove();
       setupSettingsSearchControls(null);
       document.getElementById('config-overlay').classList.add('hidden');
-      if (location.hash.startsWith('#config/')) history.replaceState(null, '', window.hiveURLWithHash ? window.hiveURLWithHash('') : location.pathname);
+      if (location.hash.startsWith('#config/') || location.hash.startsWith('#settings/')) history.replaceState(null, '', window.hiveURLWithHash ? window.hiveURLWithHash('') : location.pathname + location.search);
     }
 
     function handleConfigHash() {
@@ -66469,6 +66511,17 @@ function burnAreaChart() {
     }
     window.addEventListener('hashchange', () => { if (location.hash.startsWith('#config/')) handleConfigHash(); });
     setTimeout(() => { if (location.hash.startsWith('#config/')) handleConfigHash(); }, 1000);
+    // Setting links share the same field keys as Settings search.
+    function handleSettingHash() {
+      if (!location.hash.startsWith('#settings/')) return;
+      let key;
+      try { key = decodeURIComponent(location.hash.slice(10)); } catch (_) { return; }
+      if (!key) return;
+      openConfigDialog('governor', null, null, '');
+      _configState.initialSetting = key;
+    }
+    window.addEventListener('hashchange', handleSettingHash);
+    setTimeout(handleSettingHash, 1000);
     // #plan=<epicId> deep-links into the plan review — it is the link the
     // mirrored issue checklist carries back to the dashboard (hivecommons/hive#8011).
     function handlePlanHash() {
@@ -66921,7 +66974,7 @@ function burnAreaChart() {
       document.querySelector('.config-tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       renderConfigTab(tabId);
       const hashTarget = _configState.type === 'governor' ? 'governor' : _configState.agent;
-      if (hashTarget) history.replaceState(null, '', window.hiveURLWithHash ? window.hiveURLWithHash('#config/' + encodeURIComponent(hashTarget) + '/' + encodeURIComponent(tabId)) : '#config/' + encodeURIComponent(hashTarget) + '/' + encodeURIComponent(tabId));
+      if (hashTarget && (!location.hash || location.hash.startsWith('#config/') || location.hash.startsWith('#settings/'))) history.replaceState(null, '', window.hiveURLWithHash ? window.hiveURLWithHash('#config/' + encodeURIComponent(hashTarget) + '/' + encodeURIComponent(tabId)) : '#config/' + encodeURIComponent(hashTarget) + '/' + encodeURIComponent(tabId));
     }
 
     /* loadConfigData fills _configState.data from the server, or records why
@@ -67923,7 +67976,7 @@ function burnAreaChart() {
     const HONEYCOMB_WATERMARK = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='97' viewBox='0 0 56 97'%3E%3Cpath d='M28 1l27 15.5v31L28 63 1 47.5v-31zM28 34l27 15.5v31L28 96 1 80.5v-31z' fill='none' stroke='%23e0a33a' stroke-opacity='.09'/%3E%3C/svg%3E";
 
     function yamlHint(path) {
-      return '<span class="settings-yaml-hint">YAML <code>' + esc(path) + '</code></span>';
+      return '<span class="settings-yaml-hint" data-yaml-key="' + esc(path) + '">YAML <code>' + esc(path) + '</code></span>';
     }
 
     function splitConfigLines(value) {
