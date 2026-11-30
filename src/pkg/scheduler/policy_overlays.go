@@ -393,7 +393,6 @@ func formatRedPRFixDataWithTopics(data []byte, agent string, signals []github.CI
 		AppAuthored      bool       `json:"app_authored"`
 		HeadPushedAt     *time.Time `json:"head_pushed_at"`
 		Issues           []int      `json:"issues"`
-		Author           string     `json:"author"`
 		HeadRef          string     `json:"head_ref"`
 	}
 	var payload struct {
