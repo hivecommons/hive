@@ -66900,7 +66900,7 @@ function burnAreaChart() {
       document.querySelector('.config-tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       renderConfigTab(tabId);
       const hashTarget = _configState.type === 'governor' ? 'governor' : _configState.agent;
-      if (hashTarget) history.replaceState(null, '', window.hiveURLWithHash ? window.hiveURLWithHash('#config/' + encodeURIComponent(hashTarget) + '/' + encodeURIComponent(tabId)) : '#config/' + encodeURIComponent(hashTarget) + '/' + encodeURIComponent(tabId));
+      if (hashTarget && (!location.hash || location.hash.startsWith('#config/'))) history.replaceState(null, '', window.hiveURLWithHash ? window.hiveURLWithHash('#config/' + encodeURIComponent(hashTarget) + '/' + encodeURIComponent(tabId)) : '#config/' + encodeURIComponent(hashTarget) + '/' + encodeURIComponent(tabId));
     }
 
     /* loadConfigData fills _configState.data from the server, or records why

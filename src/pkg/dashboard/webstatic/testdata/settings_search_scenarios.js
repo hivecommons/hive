@@ -91,6 +91,23 @@ module.exports = {
     return { first, second: { tab: activeTab(h), key: row2 ? row2.getAttribute('data-setting-key') : '', scrolled: rowScrolls(h).length } };
   },
 
+  // Curated terms remain searchable and opening a result preserves page anchors.
+  async curatedTermsAndAnchor(h) {
+    openSettings(h);
+    const location = { hash: '#section-agents', pathname: '/', search: '' };
+    h.define('location', location);
+    h.define('history', { replaceState(_state, _title, url) { location.hash = url; } });
+    const found = {};
+    for (const [query, key] of [['jev decisions', 'jev.provider'], ['agent policy repo', 'policies.repo'], ['pause', 'governor.trajectory.enabled']]) {
+      h.call('applySettingsSearch', query);
+      const hit = Array.from(h.document.querySelectorAll('.settings-search-hit')).find(el => el.getAttribute('data-arg1') === key);
+      found[query] = !!hit;
+      if (query === 'jev decisions' && hit) clickAction(h, hit);
+    }
+    await h.flush();
+    return { found, hash: location.hash };
+  },
+
   async openEndpointKey(h) {
     openSettings(h);
     const opened = h.call('settingsSearchOpenKey', 'governor.trajectory.endpoint');

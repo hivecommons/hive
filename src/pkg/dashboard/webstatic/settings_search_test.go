@@ -103,6 +103,22 @@ func TestSettingsSearchRowClickAndEnter(t *testing.T) {
 	}
 }
 
+func TestSettingsSearchCuratedTermsAndPageAnchor(t *testing.T) {
+	var got struct {
+		Found map[string]bool `json:"found"`
+		Hash  string          `json:"hash"`
+	}
+	settingsSearchScenario(t, "curatedTermsAndAnchor", &got)
+	for _, query := range []string{"jev decisions", "agent policy repo", "pause"} {
+		if !got.Found[query] {
+			t.Errorf("curated search %q did not find its setting", query)
+		}
+	}
+	if got.Hash != "#section-agents" {
+		t.Errorf("opening a search result changed the page anchor to %q", got.Hash)
+	}
+}
+
 func TestSettingsSearchEndpointDeepLink(t *testing.T) {
 	var got struct {
 		Opened  bool   `json:"opened"`
