@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/governor"
+	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/scheduler"
 )
 
@@ -53,6 +55,11 @@ func TestRunEvalCycle_ForgeOnlyQuietHiveLogsNoWarnings(t *testing.T) {
 	t.Cleanup(github.ResetRateLimitPacingForTest)
 	resetClaimLedgerForTest(t)
 	t.Setenv(forgejoTestTokenEnv, forgejoTestToken)
+	// The cycle saves the review-outcomes ledger; keep it off /data, which
+	// the CI runner cannot create.
+	origOutcomes := review.ReviewOutcomesPath
+	review.ReviewOutcomesPath = filepath.Join(t.TempDir(), review.ReviewOutcomesFile)
+	t.Cleanup(func() { review.ReviewOutcomesPath = origOutcomes })
 
 	srv := newQuietForgejoAPI(t)
 	cfg := &config.Config{}
