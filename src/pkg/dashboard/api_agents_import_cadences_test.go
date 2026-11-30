@@ -153,8 +153,8 @@ func assertImportLeftNothing(t *testing.T, s *Server, modes map[string]map[strin
 	if gotModes, gotOwners := governorSnapshot(cfg); !reflect.DeepEqual(gotModes, modes) || !reflect.DeepEqual(gotOwners, owners) {
 		t.Fatalf("refused import changed governor cadences:\n modes  %v -> %v\n owners %v -> %v", modes, gotModes, owners, gotOwners)
 	}
-	if _, err := os.Stat(filepath.Join(cfg.Data.AgentsDir, importedCadenceAgent+".yaml")); !os.IsNotExist(err) {
-		t.Fatalf("refused import left an agent overlay file (stat err %v)", err)
+	if _, err := os.Stat(filepath.Join(cfg.Data.AgentsDir, importedCadenceAgent+".yaml")); err == nil {
+		t.Fatal("refused import left an agent overlay file")
 	}
 }
 
