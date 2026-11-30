@@ -41,3 +41,8 @@ const (
 // document, with the shared rule. Anything that is not JSON, or has nothing
 // to change, is returned as is.
 func SanitizeJSON(body []byte, keys Keys) ([]byte, Stats) { return cruxprose.SanitizeJSON(body, keys) }
+
+// StripAIAttribution removes Co-authored-by trailers naming an AI tool and
+// "Generated with <AI tool>" lines from s, keeping human co-authors and every
+// Signed-off-by (hivecommons/hive#20620). It reports how many lines it removed.
+func StripAIAttribution(s string) (string, int) { return cruxprose.StripAIAttribution(s) }

@@ -25,19 +25,28 @@ import (
 // included); --cleanup=verbatim keeps the message byte-for-byte apart from
 // the rewritten dashes. The switch is prosefilter.AgentWritesEnv.
 //
-// It is best-effort: a dash rewrite never blocks a push. A failure to read or
-// amend the message is logged and the commit leaves as the agent wrote it.
+// The same amend removes AI tool attribution from the message
+// (hivecommons/hive#20620): a Co-authored-by naming Claude, Copilot or another
+// AI tool, and a "Generated with" footer. A human co-author and every
+// Signed-off-by stay. Its switch is prosefilter.AIAttributionEnv. An older
+// outgoing commit that still carries such a line is refused afterwards by
+// rejectAIAttribution, since the broker never rebases.
+//
+// It is best-effort: a rewrite never blocks a push by itself. A failure to
+// read or amend the message is logged and the commit leaves as the agent
+// wrote it (rejectAIAttribution then refuses one that still credits an AI).
 func (b *Broker) sanitizeHeadCommitMessage(ctx context.Context) bool {
 	amended, err := b.rewriteHeadCommitMessage(ctx)
 	if err != nil && b.Logger != nil {
-		b.Logger.Warn("pushbroker could not rewrite dashes in the HEAD commit message; pushing it unchanged",
+		b.Logger.Warn("pushbroker could not rewrite dashes or AI attribution in the HEAD commit message; pushing it unchanged",
 			"repo", b.Repo, "branch", b.Branch, "error", err)
 	}
 	return amended && err == nil
 }
 
 func (b *Broker) rewriteHeadCommitMessage(ctx context.Context) (amended bool, err error) {
-	if !prosefilter.AgentWritesEnabled() {
+	dashes, attribution := prosefilter.AgentWritesEnabled(), prosefilter.AIAttributionEnabled()
+	if !dashes && !attribution {
 		return false, nil
 	}
 	// cat-file gives the message exactly as stored; `git log --format=%B`
@@ -47,12 +56,16 @@ func (b *Broker) rewriteHeadCommitMessage(ctx context.Context) (amended bool, er
 		return false, fmt.Errorf("reading HEAD commit message: %w", err)
 	}
 	// A commit object always has a blank line before its message; without
-	// one msg is empty and HasDash below is false, so no separate check.
+	// one msg is empty and nothing below changes it, so no separate check.
 	_, msg, _ := strings.Cut(string(raw), "\n\n")
-	if !prosefilter.HasDash(msg) {
-		return false, nil
+	clean := msg
+	if dashes && prosefilter.HasDash(clean) {
+		clean = sanitizeCommitMessage(clean)
 	}
-	clean := sanitizeCommitMessage(msg)
+	removed := 0
+	if attribution {
+		clean, removed = prosefilter.StripAIAttribution(clean)
+	}
 	if clean == msg {
 		return false, nil
 	}
@@ -65,8 +78,14 @@ func (b *Broker) rewriteHeadCommitMessage(ctx context.Context) (amended bool, er
 		return false, err
 	}
 	if b.Logger != nil {
-		b.Logger.Info("pushbroker rewrote dashes in the HEAD commit message", "repo", b.Repo, "branch", b.Branch,
-			"dashes", prosefilter.DashCount(msg)-prosefilter.DashCount(clean))
+		if d := prosefilter.DashCount(msg) - prosefilter.DashCount(clean); d > 0 {
+			b.Logger.Info("pushbroker rewrote dashes in the HEAD commit message", "repo", b.Repo, "branch", b.Branch,
+				"dashes", d)
+		}
+		if removed > 0 {
+			b.Logger.Info("pushbroker removed AI tool attribution from the HEAD commit message", "repo", b.Repo, "branch", b.Branch,
+				"lines", removed)
+		}
 	}
 	return true, nil
 }

@@ -1,0 +1,308 @@
+package prosefilter
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"regexp"
+	"strings"
+)
+
+// AI tool attribution in commit messages and PR bodies (hivecommons/hive#20620).
+//
+// Coding CLIs credit themselves by default: Claude Code appends
+// `Co-authored-by: Claude ... <noreply@anthropic.com>` to every commit and a
+// "Generated with Claude Code" line to every PR body, and the Copilot CLI adds
+// `Co-authored-by: Copilot <...+Copilot@users.noreply.github.com>`. The owner
+// does not accept either in anything hive or its agents write. The agents'
+// CLI settings turn the Claude default off at the source; this is the
+// backstop every outward path shares: the push broker and egress proxy for
+// commits, the egress proxy for PR bodies, and the squash message hive builds.
+//
+// Only two kinds of line are matched, and nothing else is touched:
+//
+//   - a Co-authored-by trailer whose name or address identifies an AI tool
+//     (aiCoauthorDomains, aiCoauthorLogins, aiCoauthorNames, or a Claude model
+//     name); a human co-author, including one whose first name is Claude, is
+//     kept;
+//   - a "Generated with <AI tool>" footer line.
+//
+// Signed-off-by is never matched, so DCO trailers always survive. Lines in a
+// fenced code block or a blockquote are quoted content and are left alone.
+
+// AIAttributionEnv is the operator switch for removing (or, at the egress
+// proxy, refusing) AI tool attribution in text an agent wrote itself. It is on
+// unless set to one of agentWritesOffValues. The squash message hive builds
+// is always filtered.
+const AIAttributionEnv = "HIVE_AGENT_AI_ATTRIBUTION_FILTER"
+
+// AIAttributionEnabled reports whether AIAttributionEnv leaves the
+// agent-write attribution filter on.
+func AIAttributionEnabled() bool {
+	return !agentWritesOffValues[strings.ToLower(strings.TrimSpace(os.Getenv(AIAttributionEnv)))]
+}
+
+// githubNoreplyDomain is the address domain of a GitHub account's noreply
+// email, `<id>+<login>@` or `<login>@`.
+const githubNoreplyDomain = "users.noreply.github.com"
+
+// aiCoauthorDomains are email domains only an AI tool's trailer uses.
+var aiCoauthorDomains = map[string]bool{
+	"anthropic.com": true,
+	"openai.com":    true,
+	"cursor.com":    true,
+	"cursor.sh":     true,
+	"aider.chat":    true,
+	"devin.ai":      true,
+	"cognition.ai":  true,
+}
+
+// aiCoauthorLogins are GitHub accounts of AI tools, matched as the login in a
+// GitHub noreply address.
+var aiCoauthorLogins = map[string]bool{
+	"copilot":                            true,
+	"copilot-swe-agent":                  true,
+	"copilot-swe-agent[bot]":             true,
+	"copilot-pull-request-reviewer":      true,
+	"claude":                             true,
+	"claude[bot]":                        true,
+	"chatgpt-codex-connector[bot]":       true,
+	"openai-codex[bot]":                  true,
+	"gemini-code-assist[bot]":            true,
+	"google-labs-jules[bot]":             true,
+	"devin-ai-integration[bot]":          true,
+	"cursor[bot]":                        true,
+	"cursoragent":                        true,
+	"amazon-q-developer[bot]":            true,
+	"copilot-pull-request-reviewer[bot]": true,
+}
+
+// aiCoauthorNames are trailer names that are an AI tool, whatever the address.
+// A name that is also a given name (Claude, Devin) is left to the address
+// rules, so a person is never stripped by first name alone.
+var aiCoauthorNames = map[string]bool{
+	"claude code":        true,
+	"anthropic":          true,
+	"copilot":            true,
+	"github copilot":     true,
+	"codex":              true,
+	"openai codex":       true,
+	"chatgpt":            true,
+	"gemini":             true,
+	"gemini code assist": true,
+	"cursor agent":       true,
+	"aider":              true,
+}
+
+var (
+	// coauthorTrailerRE matches one Co-authored-by trailer line, capturing
+	// the name and the address.
+	coauthorTrailerRE = regexp.MustCompile(`(?i)^\s*co-authored-by:\s*(.*?)\s*<([^>]*)>\s*$`)
+	// claudeModelNameRE matches a Claude model as a trailer name, such as
+	// "Claude Opus 5.5" or "Claude Sonnet 4".
+	claudeModelNameRE = regexp.MustCompile(`(?i)^claude\s+(opus|sonnet|haiku|fable|instant)\b`)
+	// generatedWithRE matches a "Generated with <AI tool>" footer line, with
+	// or without the leading emoji and the Markdown link.
+	generatedWithRE = regexp.MustCompile(`(?i)^[^\pL\pN\[]*generated\s+(with|by)\s+\[?\s*(claude|anthropic|github\s+copilot|copilot|openai\s+codex|codex|chatgpt|gemini|cursor|aider|devin)\b`)
+)
+
+// IsAIAttributionLine reports whether line is a Co-authored-by trailer naming
+// an AI tool or a "Generated with <AI tool>" footer.
+func IsAIAttributionLine(line string) bool {
+	if m := coauthorTrailerRE.FindStringSubmatch(line); m != nil {
+		return isAICoauthor(m[1], m[2])
+	}
+	return generatedWithRE.MatchString(strings.TrimSpace(line))
+}
+
+func isAICoauthor(name, email string) bool {
+	name = strings.ToLower(strings.Join(strings.Fields(name), " "))
+	if aiCoauthorNames[name] || claudeModelNameRE.MatchString(name) {
+		return true
+	}
+	local, domain, ok := strings.Cut(strings.ToLower(strings.TrimSpace(email)), "@")
+	if !ok {
+		return false
+	}
+	if aiCoauthorDomains[domain] || strings.HasSuffix(domain, ".anthropic.com") || strings.HasSuffix(domain, ".openai.com") {
+		return true
+	}
+	if domain != githubNoreplyDomain {
+		return false
+	}
+	if _, login, hasID := strings.Cut(local, "+"); hasID {
+		local = login
+	}
+	return aiCoauthorLogins[local]
+}
+
+// AIAttributionLines returns the AI attribution lines in s that
+// StripAIAttribution would remove, trimmed, in order.
+func AIAttributionLines(s string) []string {
+	var out []string
+	walkAttribution(s, func(line string) {
+		out = append(out, strings.TrimSpace(line))
+	})
+	return out
+}
+
+// StripAIAttribution removes every AI attribution line from s and reports
+// how many it removed. A blank line the removal leaves doubled, or trailing
+// at the end, goes with it so no empty trailer block is left behind. Text
+// with nothing to remove is returned unchanged.
+func StripAIAttribution(s string) (string, int) {
+	removed := map[int]bool{}
+	walkAttributionIndexed(s, func(i int) { removed[i] = true })
+	if len(removed) == 0 {
+		return s, 0
+	}
+	lines := strings.Split(s, "\n")
+	kept := make([]string, 0, len(lines))
+	droppedSinceKept := false
+	for i, line := range lines {
+		if removed[i] {
+			droppedSinceKept = true
+			continue
+		}
+		blank := strings.TrimSpace(line) == ""
+		if blank && droppedSinceKept && (len(kept) == 0 || strings.TrimSpace(kept[len(kept)-1]) == "") {
+			continue
+		}
+		if !blank {
+			droppedSinceKept = false
+		}
+		kept = append(kept, line)
+	}
+	if droppedSinceKept {
+		// The removal ended the text: drop the blank lines it left behind,
+		// then restore the final newline the original had.
+		for len(kept) > 0 && strings.TrimSpace(kept[len(kept)-1]) == "" {
+			kept = kept[:len(kept)-1]
+		}
+		if strings.HasSuffix(s, "\n") {
+			kept = append(kept, "")
+		}
+	}
+	return strings.Join(kept, "\n"), len(removed)
+}
+
+func walkAttribution(s string, fn func(line string)) {
+	lines := strings.Split(s, "\n")
+	walkAttributionIndexed(s, func(i int) { fn(lines[i]) })
+}
+
+// walkAttributionIndexed calls fn with the index of each AI attribution line
+// of s outside fenced code blocks and blockquotes.
+func walkAttributionIndexed(s string, fn func(i int)) {
+	if !mayHoldAttribution(s) {
+		return
+	}
+	var fenceChar byte
+	var fenceLen int
+	for i, line := range strings.Split(s, "\n") {
+		if fenceChar != 0 {
+			if closesFence(line, fenceChar, fenceLen) {
+				fenceChar, fenceLen = 0, 0
+			}
+			continue
+		}
+		if c, n := opensFence(line); c != 0 {
+			fenceChar, fenceLen = c, n
+			continue
+		}
+		if isBlockquote(line) {
+			continue
+		}
+		if IsAIAttributionLine(line) {
+			fn(i)
+		}
+	}
+}
+
+// mayHoldAttribution is the cheap pre-check: both matched line kinds carry
+// one of these words.
+func mayHoldAttribution(s string) bool {
+	lower := strings.ToLower(s)
+	return strings.Contains(lower, "co-authored-by") || strings.Contains(lower, "generated")
+}
+
+// StripAIAttributionJSON removes AI attribution lines, at any depth of a JSON
+// document, from the string values stored under a key in keys (Title keys
+// are skipped: a title is one line and never a trailer). Every other value is
+// preserved. A body that is not JSON, or has nothing to remove, is returned
+// unchanged with zero Stats; only a changed body is re-encoded (keys sorted,
+// no HTML escaping). Stats.Fields counts the strings changed and
+// Stats.Attributions the lines removed.
+func StripAIAttributionJSON(body []byte, keys Keys) ([]byte, Stats) {
+	if len(keys) == 0 || !mayHoldAttributionJSON(body) {
+		return body, Stats{}
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber()
+	var doc any
+	if dec.Decode(&doc) != nil || dec.More() {
+		return body, Stats{}
+	}
+	var st Stats
+	doc = rewriteTree(doc, keys, func(s string, kind Kind) string {
+		if kind != Prose {
+			return s
+		}
+		clean, n := StripAIAttribution(s)
+		if n > 0 {
+			st.Fields++
+			st.Attributions += n
+		}
+		return clean
+	})
+	if st.Fields == 0 {
+		return body, Stats{}
+	}
+	out, err := marshalNoEscape(doc)
+	if err != nil {
+		return body, Stats{}
+	}
+	return out, st
+}
+
+// mayHoldAttributionJSON is mayHoldAttribution over a raw JSON body, where a
+// letter can also arrive as a \u escape.
+func mayHoldAttributionJSON(body []byte) bool {
+	if bytes.Contains(body, []byte(`\u`)) {
+		return true
+	}
+	return mayHoldAttribution(string(body))
+}
+
+// rewriteTree applies fn to every string value (and every string of a string
+// array) stored under a key in keys, at any depth of doc.
+func rewriteTree(v any, keys Keys, fn func(s string, kind Kind) string) any {
+	switch t := v.(type) {
+	case map[string]any:
+		for k, child := range t {
+			if kind, ok := keys[k]; ok {
+				switch c := child.(type) {
+				case string:
+					t[k] = fn(c, kind)
+					continue
+				case []any:
+					if allStrings(c) {
+						for i, s := range c {
+							c[i] = fn(s.(string), kind)
+						}
+						continue
+					}
+				}
+			}
+			t[k] = rewriteTree(child, keys, fn)
+		}
+		return t
+	case []any:
+		for i, child := range t {
+			t[i] = rewriteTree(child, keys, fn)
+		}
+		return t
+	default:
+		return v
+	}
+}

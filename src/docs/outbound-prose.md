@@ -92,12 +92,53 @@ branch is clean either way. Hive installs no git hooks in agent workspaces
 (hooks are disabled with `core.hooksPath=/dev/null`), so this is done by the
 broker rather than a `commit-msg` hook.
 
+## AI tool attribution
+
+Coding CLIs credit themselves by default: Claude Code adds
+`Co-Authored-By: Claude <model> <noreply@anthropic.com>` to every commit and a
+"Generated with Claude Code" line to every PR body, and the Copilot CLI adds a
+`Co-authored-by: Copilot` trailer. None of it may reach a hive commit or PR
+([#20620](https://github.com/hivecommons/hive/issues/20620)).
+
+- **At the source.** Every Claude settings file hive seeds (the shared
+  `~/.claude/settings.json` interactive agents read, and both inference-agent
+  files) carries `"attribution": {"commit": "", "pr": ""}` and the older
+  `"includeCoAuthoredBy": false`. Both are merged in only when absent, so an
+  operator's explicit value in the file wins. Every agent kick also carries
+  the house rule not to credit an AI tool, which covers the other backends.
+- **Push broker.** The HEAD commit amend that rewrites dashes also removes the
+  lines. An older outgoing commit the lane authored that still carries one is
+  refused, with the line to remove, because the broker never rebases.
+- **Egress proxy, pushes.** An in-pod lane push whose own commits carry one is
+  refused with the line to remove (the proxy cannot rewrite pushed objects).
+  This matches the sign-off rules the proxy already enforces on pushes, and
+  like them it runs only where the proxy reads the push.
+- **Egress proxy, text.** The same JSON text fields the dash filter covers (PR
+  and issue bodies, comments, contents-API commit messages, GraphQL mutation
+  variables) lose the lines.
+- **Squash merges hive performs.** The squash body hive rebuilds from the
+  branch commits drops the lines.
+
+Only two kinds of line match: a `Co-authored-by:` whose name or address
+identifies an AI tool (an `anthropic.com` or `openai.com` address, a GitHub
+noreply address of an AI account such as `Copilot`, or a name such as
+`Claude Opus 5.5`), and a `Generated with <AI tool>` footer. A human co-author,
+including one named Claude, and every `Signed-off-by:` are kept. Lines inside a
+fenced code block or a blockquote are quoted content and are left alone.
+Existing commits are never rewritten, and a squash GitHub or Prow composes
+without hive keeps whatever the branch commits say.
+
 ## Switch
 
 `HIVE_AGENT_PROSE_FILTER` turns off the rewriting of text an agent wrote
 itself (its writes through the proxy and its HEAD commit message). It is on by
 default; `false`, `0`, `off` or `no` turns it off. Text hive composes is always
 filtered.
+
+`HIVE_AGENT_AI_ATTRIBUTION_FILTER` does the same for the AI attribution rules
+above (proxy text, proxy push refusal, broker amend and refusal). It is on by
+default and takes the same off values. The squash message hive builds is
+always filtered.
 
 ## CI guards
 
