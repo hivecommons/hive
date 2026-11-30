@@ -238,9 +238,16 @@ func (c *Client) isOtherHoldLabel(label string) bool {
 	return c.classifyHoldLabels([]string{label}).otherHeld
 }
 
-func (d *holdSourceDetector) recordSources(key string) []string {
+// recordSources lists what Hive's local record says it applied to the item.
+// A recorded level-gate hold counts only while the gate's own label is on:
+// the record outlives a release that leaves another hold label in place, and
+// a level-gate source offers to release a hold that is already gone.
+func (d *holdSourceDetector) recordSources(key string, labels []string) []string {
 	var out []string
 	for src := range d.ledger.Applied[key] {
+		if src == HoldSourceLevelGate && !hasExactLabel(labels, ReadyForReviewLabelName()) {
+			continue
+		}
 		out = append(out, src)
 	}
 	return out
@@ -259,7 +266,7 @@ func (d *holdSourceDetector) issueSources(number int, labels []string) []string 
 		set[HoldSourceReporterTrust] = true
 	}
 	if class.otherHeld {
-		recorded := d.recordSources(key)
+		recorded := d.recordSources(key, labels)
 		for _, src := range recorded {
 			set[src] = true
 		}
@@ -276,6 +283,12 @@ func (d *holdSourceDetector) issueSources(number int, labels []string) []string 
 // changed since the last check.
 func (d *holdSourceDetector) prSources(ctx context.Context, number int, updatedAt time.Time, labels []string) []string {
 	key := holdSourceKey(HoldKindPR, d.repo, number)
+	return d.prSourcesWith(key, labels, func() (holdSourceCheck, bool) { return d.check(ctx, key, number, updatedAt) })
+}
+
+// prSourcesWith is prSources with the GitHub check supplied by the caller;
+// a nil check attributes from the labels and the local record alone.
+func (d *holdSourceDetector) prSourcesWith(key string, labels []string, check func() (holdSourceCheck, bool)) []string {
 	d.held[key] = true
 	class := d.c.classifyHoldLabels(labels)
 	set := map[string]bool{}
@@ -287,16 +300,19 @@ func (d *holdSourceDetector) prSources(ctx context.Context, number int, updatedA
 	}
 	if class.otherHeld {
 		attributed := false
-		for _, src := range d.recordSources(key) {
+		for _, src := range d.recordSources(key, labels) {
 			set[src] = true
 			attributed = true
 		}
-		if check, ok := d.check(ctx, key, number, updatedAt); ok {
-			for _, src := range check.Notices {
+		if check == nil {
+			check = func() (holdSourceCheck, bool) { return holdSourceCheck{}, false }
+		}
+		if got, ok := check(); ok {
+			for _, src := range got.Notices {
 				set[src] = true
 				attributed = true
 			}
-			switch check.LatestHoldBy {
+			switch got.LatestHoldBy {
 			case holdActorPerson:
 				set[HoldSourcePerson] = true
 				attributed = true
@@ -310,6 +326,23 @@ func (d *holdSourceDetector) prSources(ctx context.Context, number int, updatedA
 		}
 	}
 	return orderedHoldSources(set)
+}
+
+// webhookHoldSources is the hold-source detection a webhook re-read of one
+// held item can afford: its labels and Hive's local record, never GitHub. A
+// held issue gets what the enumeration would give (issueSources reads
+// nothing else). A held PR gets the enumeration's answer minus the notice
+// and hold-label-event check, so a hold label nothing here explains reads
+// `unknown` rather than leaving the set empty; applyWebhookItem carries a
+// still-held PR's checked sources over that fallback (withHoldSources).
+// Nothing is flushed: pruning the record is the enumeration's job.
+func (c *Client) webhookHoldSources(kind, repo string, number int, labels []string) []string {
+	owner, repoName := c.splitRepo(repo)
+	d := c.newHoldSourceDetector(kind, owner, repoName, time.Now())
+	if kind == HoldKindIssue {
+		return d.issueSources(number, labels)
+	}
+	return d.prSourcesWith(holdSourceKey(HoldKindPR, d.repo, number), labels, nil)
 }
 
 func (d *holdSourceDetector) check(ctx context.Context, key string, number int, updatedAt time.Time) (holdSourceCheck, bool) {

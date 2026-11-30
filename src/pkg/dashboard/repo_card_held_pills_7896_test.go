@@ -364,7 +364,7 @@ check('non-hold labels ignored', holdLabels(['bug', 'needs-human', 'dependencies
 check('null labels', holdLabels(null).length === 0);
 
 // The ACMM level gate on an agent's own PR: hold + hive-attributed.
-const gated = { labels: ['hold'], hive_attributed: true };
+const gated = { labels: ['hold'], hive_attributed: true, hold_sources: ['level_gate'] };
 check('gated says on hold', heldReason(gated).startsWith('On hold'));
 check('gated names the label', heldReason(gated).includes('label ` + "`hold`" + `'));
 check('gated mentions the level gate', heldReason(gated).includes('ACMM level gate'));
@@ -387,6 +387,8 @@ check('sentinel-only does not claim the level gate', !heldReason(sentinelOnly).i
 const holdguard = { labels: ['hold'], hive_attributed: true, hold_sources: ['holdguard'] };
 check('holdguard does not claim the level gate', !heldReason(holdguard).includes('ACMM level gate'));
 check('a recorded level gate keeps the sentence', heldReason({ labels: ['hold'], hive_attributed: true, hold_sources: ['level_gate'] }).includes('ACMM level gate'));
+check('lost sources do not claim the level gate', !heldReason({ labels: ['hold'], hive_attributed: true }).includes('ACMM level gate'));
+check('an unknown source does not claim the level gate', !heldReason({ labels: ['hold'], hive_attributed: true, hold_sources: ['unknown'] }).includes('ACMM level gate'));
 
 const reporterHeld = { labels: ['hold', 'needs-human'], hive_attributed: true, reporter_trust_reason: 'reporter-trust hold - issue #42 filed by @outsider' };
 check('reporter hold names the request reporter', heldReason(reporterHeld).includes(reporterHeld.reporter_trust_reason));

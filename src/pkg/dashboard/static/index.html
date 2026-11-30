@@ -37227,7 +37227,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const parts = [];
       // Same wording as the Go heldReason (bands.go): a hold label is named
       // only when the item wears one, and the ACMM sentence only for a
-      // generic hold whose sources are unknown or name the level gate.
+      // generic hold whose sources name the level gate.
       parts.push(held.length
         ? 'On hold — label ' + held.map(l => '`' + l + '`').join(', ') + ': agents will not act on this until the hold label is removed'
         : 'On hold: agents will not act on this until what holds it is cleared');
@@ -37236,7 +37236,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         return parts.join('; ');
       }
       const sources = (item && Array.isArray(item.hold_sources)) ? item.hold_sources : [];
-      if (item && item.hive_attributed && held.length && (!sources.length || sources.includes('level_gate'))) parts.push('opened by a hive agent — a generic `hold` here is usually the ACMM level gate; the dashboard hive-pause hold is only removed by an operator');
+      if (item && item.hive_attributed && held.length && sources.includes('level_gate')) parts.push('opened by a hive agent — a generic `hold` here is usually the ACMM level gate; the dashboard hive-pause hold is only removed by an operator');
       if (needsHuman) parts.push('labelled needs-human: automated fix attempts exhausted');
       return parts.join('; ');
     }

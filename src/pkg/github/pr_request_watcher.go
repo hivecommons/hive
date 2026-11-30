@@ -702,6 +702,18 @@ func (c *Client) handleOnePRRequest(ctx context.Context, path string, nowFn func
 			c.logger.Info("pr-request watcher: applied hold label (hold-gated ACMM level)",
 				slog.String("repo", req.Repo), slog.Int("number", res.Number), slog.String("agent", req.Agent))
 		}
+		// Hive's local record of hold sources: a webhook re-read of the new
+		// PR cannot read the level-gate notice below, and with no earlier
+		// held row to carry from it listed the hold as `unknown`. Only the
+		// gate's own label is recorded; a reporter-trust hold at a gated
+		// level wears the decision label instead.
+		if holdByLevel && !reporter.Held {
+			owner, name := c.splitRepo(req.Repo)
+			if err := RecordHoldSource(HoldKindPR, owner+"/"+name, res.Number, HoldSourceLevelGate); err != nil {
+				c.logger.Debug("pr-request watcher: level-gate hold source not recorded",
+					slog.String("repo", req.Repo), slog.Int("number", res.Number), slog.String("error", err.Error()))
+			}
+		}
 	}
 
 	// Explain the hold on the PR itself, once, when we opened it. A "hold" with

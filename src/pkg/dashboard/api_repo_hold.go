@@ -487,6 +487,9 @@ func repoHoldItemForSummary(raw any, repoFull string, number int, itemType, labe
 		Type:   itemType,
 		URL:    repoHoldItemString(raw, "url"),
 		Labels: repoHoldLabelsAfter(raw, true, label, nil, label),
+		// The next status refresh reads the sources from GitHub; until then
+		// the row says what the button just did.
+		HoldSources: repoHoldSources(label),
 	}
 	if item.Repo == "" {
 		item.Repo = repoFull
@@ -495,6 +498,47 @@ func repoHoldItemForSummary(raw any, repoFull string, number int, itemType, labe
 		item.Number = number
 	}
 	return item
+}
+
+// repoHoldSources is the hold source of the dashboard's own hold: its
+// hive-scoped pause label is the dashboard pause, as the enumeration reads
+// it. A hive without an ID applies plain `hold`, whose source only the
+// enumeration can tell, so it gets none here.
+func repoHoldSources(label string) []string {
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(label)), github.HiveHoldLabelPrefix) {
+		return []string{github.HoldSourceDashboardPause}
+	}
+	return nil
+}
+
+// repoHoldSetPRHoldSources sets a moved PR row's hold sources; a row of any
+// other shape is returned unchanged.
+func repoHoldSetPRHoldSources(raw any, sources []string) any {
+	if len(sources) == 0 {
+		return raw
+	}
+	sources = append([]string(nil), sources...)
+	switch v := raw.(type) {
+	case github.PullRequest:
+		v.HoldSources = sources
+		return v
+	case *github.PullRequest:
+		if v != nil {
+			cp := *v
+			cp.HoldSources = sources
+			return cp
+		}
+	case FrontendPR:
+		v.HoldSources = sources
+		return v
+	case *FrontendPR:
+		if v != nil {
+			cp := *v
+			cp.HoldSources = sources
+			return cp
+		}
+	}
+	return raw
 }
 
 func repoHoldAdjustBreakdown(repo *FrontendRepo, itemType string, held bool) {
@@ -559,6 +603,7 @@ func (s *Server) applyRepoHoldToStatus(repoFull string, number int, itemType str
 				repo.OpenPrs, moved, didMove = repoHoldRemoveFirst(repo.OpenPrs, number)
 				if didMove {
 					moved = repoHoldSetItemLabels(moved, repoHoldLabelsAfter(moved, true, label, nil, label))
+					moved = repoHoldSetPRHoldSources(moved, repoHoldSources(label))
 					repo.HeldPrs = append(slices.Clip(repo.HeldPrs), moved)
 				}
 			} else {

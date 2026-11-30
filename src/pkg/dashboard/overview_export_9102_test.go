@@ -229,6 +229,7 @@ func TestOverviewExportHelperBranches9102(t *testing.T) {
 		AppAuthored:        true,
 		HiveAttributed:     true,
 		Labels:             []string{"lgtm", "hold/review"},
+		HoldSources:        []string{"level_gate"},
 		CreatedAt:          now.Add(-time.Hour),
 		UpdatedAt:          now.Add(-4 * 24 * time.Hour),
 		CIStatus:           "failing",

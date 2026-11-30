@@ -348,6 +348,10 @@ func TestOwnershipHoldSources11565(t *testing.T) {
 		{"level gate and unknown", []string{github.HoldSourceLevelGate, github.HoldSourceUnknown}, want11565{OwnershipVerbReview, OwnershipReasonHoldSourceUnknown}, false},
 		{"person", []string{github.HoldSourcePerson, github.HoldSourceUnknown}, notYours11565, false},
 		{"dashboard pause", []string{github.HoldSourceDashboardPause}, notYours11565, false},
+		// Sources lost on the way (a webhook re-read) read as unknown,
+		// never as "Held by Hive policy ()".
+		{"no sources", nil, want11565{OwnershipVerbReview, OwnershipReasonHoldSourceUnknown}, false},
+		{"only blank sources", []string{" "}, want11565{OwnershipVerbReview, OwnershipReasonHoldSourceUnknown}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -361,6 +365,9 @@ func TestOwnershipHoldSources11565(t *testing.T) {
 			}
 			if tt.want.code == OwnershipReasonHoldSourceUnknown && !strings.Contains(got.Reason, "unknown") {
 				t.Fatalf("reason %q does not say the source is unknown", got.Reason)
+			}
+			if strings.Contains(got.Reason, "()") {
+				t.Fatalf("reason %q names an empty policy", got.Reason)
 			}
 		})
 	}
