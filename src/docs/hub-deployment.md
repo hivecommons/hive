@@ -247,6 +247,13 @@ on the JSON. Check the first boot's `hub customer store: boot sync` line for
   erasure must reach the disk. In `json` mode an existing `colony.db` is not
   mirrored, so a value cleared meanwhile stays in it until the next `shadow`
   or `colony` boot reconciles it, or until the user is deleted.
+- **Signing up again after an erasure.** The tombstones stay. In `shadow`,
+  `colony` and `colony-only` a new account whose sign-in identity colony
+  erased before becomes a new colony person with a new random id (recorded as
+  `crm_person_id` in the user's JSON) and no identities, so the erased
+  identity is never attached and nothing the erased person held comes back.
+  The account works normally and its consent is its own, granted fresh.
+  Deleting it erases that new person the same way.
 - **Consent records** are mirrored as colony Consent records. In `colony`
   mode the match answer and the Profile sharing page also read the grant
   from colony, which can only narrow what the file grants (a field crosses

@@ -201,6 +201,10 @@ type hubCustomerStoreState struct {
 	// A colony-mode read never overlays them, so a colony copy that fell
 	// behind the JSON can never be written back over it. Guarded by mu.
 	dirty map[string]bool
+	// fresh maps a canonical id to the new colony person id this process
+	// gave its re-sign-up after an erasure (#20117), so two saves racing
+	// before the JSON holds the id share one person. Guarded by mu.
+	fresh map[string]string
 }
 
 // markCRM records the outcome of a sync for person id. The caller holds mu.
@@ -450,6 +454,7 @@ func closeHubCustomerStore() {
 	hubCRM.rw.Unlock()
 	hubCRM.mu.Lock()
 	hubCRM.dirty = nil
+	hubCRM.fresh = nil
 	hubCRM.mu.Unlock()
 	if st != nil {
 		_ = st.Close()
@@ -881,13 +886,14 @@ func syncPerson(st *store.Store, u *SaaSUser) error {
 	}
 	changed := false
 	if !holds(primary) {
-		if err := upsertCRMPrimary(st, id, primary); err != nil {
-			if errors.Is(err, store.ErrTombstoned) || errors.Is(err, store.ErrIdentityConflict) {
+		created, perr := crmEnsurePrimary(st, id, u, primary, err == nil)
+		if perr != nil {
+			if errors.Is(perr, store.ErrTombstoned) || errors.Is(perr, store.ErrIdentityConflict) {
 				return errCRMSkipped
 			}
-			return err
+			return perr
 		}
-		changed = true
+		changed = created
 	}
 	secondary := crmSecondaryIdentities(u)
 	for _, ident := range secondary {
@@ -1240,5 +1246,7 @@ func crmForgetUser(u *SaaSUser) error {
 		return err
 	}
 	delete(hubCRM.dirty, crmPersonID(u))
+	// A later sign-up with the same identity is a new person again.
+	delete(hubCRM.fresh, strings.TrimSpace(userCanonicalID(u)))
 	return nil
 }

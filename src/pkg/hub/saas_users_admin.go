@@ -171,6 +171,11 @@ func saveSaaSUser(u *SaaSUser) error {
 	if strings.Contains(u.GitHubUsername, "..") || strings.Contains(u.GitHubUsername, "/") || strings.Contains(u.GitHubUsername, "\\") {
 		return fmt.Errorf("invalid username for save: %q", u.GitHubUsername)
 	}
+	// A sign-up whose identity colony erased earlier gets a new colony
+	// person, recorded in the JSON written below (#20117).
+	if _, err := crmAssignFreshPersonID(u); err != nil {
+		return err
+	}
 	// HIVE_HUB_CUSTOMER_STORE=colony-only: colony first, then the JSON
 	// without the CRM fields (customer_store_only.go).
 	if st, ok := crmColonyOnly(); ok {

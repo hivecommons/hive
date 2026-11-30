@@ -263,7 +263,7 @@ func crmPutRecord(st *store.Store, u *SaaSUser, rec hubCRMRecord) error {
 		if !ok {
 			return errCRMSkipped
 		}
-		if err := upsertCRMPrimary(st, id, primary); err != nil {
+		if _, err := crmEnsurePrimary(st, id, u, primary, false); err != nil {
 			return err
 		}
 	} else if err != nil {
@@ -385,6 +385,18 @@ func crmOnlySaveConsents(st *store.Store, path string, records map[string]custom
 	u, ok := consentPathPersonID(path)
 	if !ok {
 		return fmt.Errorf("hub customer store: no user for consent record: %w", fs.ErrNotExist)
+	}
+	// A re-sign-up saved before #20117 has no colony person of its own yet:
+	// it gets one, recorded in its JSON, before its consent is written. A
+	// removal needs none (an account being deleted must not get one).
+	if len(records) > 0 {
+		if assigned, err := crmAssignFreshPersonID(u); err != nil {
+			return err
+		} else if assigned {
+			if err := saveSaaSUser(u); err != nil {
+				return err
+			}
+		}
 	}
 	hubCRM.mu.Lock()
 	defer hubCRM.mu.Unlock()

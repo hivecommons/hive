@@ -334,6 +334,13 @@ type SaaSUser struct {
 	// colony-only mode: the CRM fields above were left out of this JSON and
 	// are kept in the colony store (customer_store_only.go, #19972).
 	CRMInColony bool `json:"crm_in_colony,omitempty"`
+	// CRMPersonID is the colony person id of a user who signed up again
+	// after their earlier account was erased (#20117). Colony keeps the
+	// erased person's tombstone, so the new account is a new colony person
+	// with its own id and fresh consent; nothing erased comes back. Empty
+	// for everyone else, whose colony id is the canonical id. Written by the
+	// hub only, never from a request.
+	CRMPersonID string `json:"crm_person_id,omitempty"`
 	// crmOverlaid is set by a read that put the CRM fields back from colony
 	// (or found them in the JSON); never serialized. A colony-only save of a
 	// record read without it leaves the colony copy alone.
