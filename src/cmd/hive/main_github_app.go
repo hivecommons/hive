@@ -19,7 +19,6 @@ import (
 	"github.com/hivecommons/hive/pkg/apphealth"
 	"github.com/hivecommons/hive/pkg/beads"
 	"github.com/hivecommons/hive/pkg/config"
-	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/github"
 	spoke "github.com/hivecommons/hive/pkg/hub/spoke"
 	"github.com/hivecommons/hive/pkg/mint"
@@ -389,9 +388,11 @@ func startDocsTokenRefresh(ctx context.Context, cfg *config.Config, appKeyFile s
 
 // reviewerIdentityIsolationActive gates the reviewer App identity on
 // per-agent UID isolation (#20153 requirement 7): in shared-UID mode every
-// agent can read key files, so a second key must not be loaded. A variable so
-// boot tests can stage either mode.
-var reviewerIdentityIsolationActive = dashboard.UIDIsolationExpected
+// agent can read key files, so a second key must not be loaded. It checks the
+// UID map isolation actually produced, not only the deployment's expectation
+// (see reviewerIsolationInEffect). A variable so boot tests can stage either
+// mode.
+var reviewerIdentityIsolationActive = reviewerIsolationInEffect
 
 // startReviewerIdentity loads the opt-in reviewer App identity
 // (github.identities.reviewer) beside the author client, the way
