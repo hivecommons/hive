@@ -351,6 +351,29 @@ func TestCheckRecoveredRevisitNotWhileRed(t *testing.T) {
 	}
 }
 
+// A security perspective that asked for changes is never re-asked because a
+// build went green, even when a required check was red at the verdict: a
+// softer re-review would replace the finding. No record, no kick.
+func TestCheckRecoveredRevisitNotForSecurityFinding(t *testing.T) {
+	for _, v := range []Verdict{VerdictChangesRequested, VerdictRequiresHuman} {
+		t.Run(string(v), func(t *testing.T) {
+			cycle := func(pr PullRequest, state DispatchState, now time.Time) DispatchPlan {
+				art := recoveredVerdict(pr, recoveredOriginal(), now)
+				art.Items[0].Perspectives[PerspectiveSecurity] = v
+				opts := otherBotOpts()
+				opts.Now = now
+				return PlanDispatch([]PullRequest{pr}, art, state, opts)
+			}
+			redAt := recoveredVerdictAt.Add(5 * time.Minute)
+			red := cycle(recoveredPR("depbot[bot]", redAt.Add(-time.Minute), recoveredRun("build", "failure", recoveredFailedAt)), DispatchState{}, redAt)
+			green := cycle(recoveredGreenPR("depbot[bot]", recoveredGreenCycleAt.Add(-time.Minute)), red.State, recoveredGreenCycleAt)
+			if len(red.State.CheckRecovered) != 0 || len(green.State.CheckRecovered) != 0 || len(green.ReviewKicks) != 0 {
+				t.Fatalf("records %+v / %+v, review kicks %d; want no record and no kick", red.State.CheckRecovered, green.State.CheckRecovered, len(green.ReviewKicks))
+			}
+		})
+	}
+}
+
 // A person's PR, the hive's own and a bot's PR the hive is answerable for
 // in the same shape are never re-asked: only another bot's withheld head.
 func TestCheckRecoveredRevisitOnlyForAnotherBot(t *testing.T) {

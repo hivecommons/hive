@@ -173,7 +173,7 @@ func (p *DispatchPlan) checkRecoveredAnswered(pr PullRequest, agg Aggregate, rec
 // record kept it, so the re-review's own answers never move it past the
 // rows still in flight.
 func (p *DispatchPlan) checkRecoveredRevisitDue(pr PullRequest, agg Aggregate, opts DispatchOptions, now time.Time) (due bool, cutoff time.Time, answered map[Perspective]Verdict, deliveredHeads map[Perspective][]string) {
-	if agg.Verdict != VerdictChangesRequested || !otherBotFixWithheldHead(pr, opts) {
+	if agg.Verdict != VerdictChangesRequested || !otherBotFixWithheldHead(pr, opts) || securityAskedForChanges(agg) {
 		return false, time.Time{}, nil, nil
 	}
 	verdictAt := verdictArrivedAt(agg)
@@ -220,6 +220,21 @@ func (p *DispatchPlan) checkRecoveredRevisitDue(pr PullRequest, agg Aggregate, o
 		}
 	}
 	return true, verdictAt, nil, nil
+}
+
+// securityAskedForChanges reports a verdict whose security perspective did
+// not approve. A security finding is never re-asked because a build went
+// green: the re-review would ask it from scratch, and its softer answer
+// would replace the finding (KeepsPriorReport lets a re-review asked after
+// it do so). In a changes_requested aggregate a security requires_human
+// already reads changes_requested (markRequiresHumanPerspectivesAsChangesRequested)
+// and a reject makes the aggregate a reject; all three are refused anyway.
+func securityAskedForChanges(agg Aggregate) bool {
+	switch agg.Perspectives[PerspectiveSecurity] {
+	case VerdictChangesRequested, VerdictRequiresHuman, VerdictReject:
+		return true
+	}
+	return false
 }
 
 // checkRecoveredOwed is what the re-review must hear from: the perspectives

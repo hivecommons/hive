@@ -25,8 +25,9 @@ import (
 const recoveredRequired, recoveredOptional = "PR image build", "lint"
 
 // recoveredAsker is the perspective whose review asked for changes. It is
-// not the first perspective a one-reviewer re-review asks.
-const recoveredAsker = review.PerspectiveSecurity
+// the last perspective a one-reviewer re-review asks, and not security,
+// which is never re-asked this way.
+const recoveredAsker = review.PerspectiveDocsCurrency
 
 // recoveredWiringPR is another bot's PR whose CI snapshot, observed at
 // observed, holds the given checks on its head, with "PR image build"
@@ -141,7 +142,7 @@ func TestPlanReviewDispatch_RequiredCheckRecoveredAsksOnce(t *testing.T) {
 	// One reviewer, one perspective per kick: the re-review asks each
 	// perspective once, the one that asked for changes included, and the
 	// ask stays open until the last one answers. Every answer keeps the
-	// verdict: security still asks for changes.
+	// verdict: docs-currency still asks for changes.
 	var asked []review.Perspective
 	for round := 0; len(plan.ReviewKicks) > 0; round++ {
 		if round > 2*len(review.DefaultPerspectives) {
