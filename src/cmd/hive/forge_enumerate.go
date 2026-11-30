@@ -599,6 +599,80 @@ func githubClientForRepo(cfg *config.Config, ghClient *github.Client, repo strin
 	return ghClient
 }
 
+// claimScanReposFor is the duplicate-PR guard's claim-scan repo filter: nil
+// (every active repo) on a GitHub-only hive, the "repo is on GitHub"
+// predicate on a mixed one, so a forge repo's claims are never read from a
+// same-named GitHub repo (hivecommons/hive#20690).
+func claimScanReposFor(cfg *config.Config) func(repo string) bool {
+	if !hiveMixesForges(cfg) {
+		return nil
+	}
+	return cfg.RepoOnGitHub
+}
+
+// withholdForgeIssues takes a mixed hive's off-GitHub issues out of
+// result.Issues while the duplicate-PR guard's GitHub sweeps label, comment on
+// or close them through the GitHub client (hivecommons/hive#20690). The
+// returned restore puts them back in their original order, beside the GitHub
+// issues the sweeps kept (with whatever the sweeps changed on those). On a
+// GitHub-only hive, or with no forge issue in the result, it changes nothing.
+func withholdForgeIssues(cfg *config.Config, result *github.ActionableResult) (restore func()) {
+	if result == nil || !hiveMixesForges(cfg) {
+		return func() {}
+	}
+	original := result.Issues.Items
+	onGitHub := cfg.RepoOnGitHub
+	ghIssues := keepGitHubItems(original, func(i github.Issue) string { return i.Repo }, onGitHub)
+	if len(ghIssues) == len(original) {
+		return func() {}
+	}
+	result.Issues = github.IssueResultFromItems(ghIssues)
+	return func() {
+		key := func(i github.Issue) string { return fmt.Sprintf("%s#%d", i.Repo, i.Number) }
+		kept := make(map[string]github.Issue, len(result.Issues.Items))
+		for _, issue := range result.Issues.Items {
+			kept[key(issue)] = issue
+		}
+		merged := make([]github.Issue, 0, len(result.Issues.Items)+len(original)-len(ghIssues))
+		for _, issue := range original {
+			if !onGitHub(issue.Repo) {
+				merged = append(merged, issue)
+				continue
+			}
+			if swept, ok := kept[key(issue)]; ok {
+				merged = append(merged, swept)
+				delete(kept, key(issue))
+			}
+		}
+		for _, issue := range result.Issues.Items {
+			if _, ok := kept[key(issue)]; ok {
+				merged = append(merged, issue)
+			}
+		}
+		result.Issues = github.IssueResultFromItems(merged)
+	}
+}
+
+// githubIssueSweepView is the result the guard's stage and blocked sweeps
+// read: the result itself on a GitHub-only hive, and on a mixed one a shallow
+// copy whose held items and work-detail rows keep only the repos on GitHub
+// (the sweeps only read it). Call it with the forge issues withheld.
+func githubIssueSweepView(cfg *config.Config, result *github.ActionableResult) *github.ActionableResult {
+	if result == nil || !hiveMixesForges(cfg) {
+		return result
+	}
+	view := githubPRView(cfg, result)
+	if result.WorkDetailsByRepo != nil {
+		view.WorkDetailsByRepo = make(map[string]github.RepoWorkDetails, len(result.WorkDetailsByRepo))
+		for repo, details := range result.WorkDetailsByRepo {
+			if cfg.RepoOnGitHub(repo) {
+				view.WorkDetailsByRepo[repo] = details
+			}
+		}
+	}
+	return view
+}
+
 // errRepoNotOnGitHub is what a mixed hive's GitHub-only read returns for a repo
 // it serves from another forge.
 var errRepoNotOnGitHub = errors.New("repo is served from another forge, not GitHub")
