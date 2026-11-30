@@ -1049,6 +1049,9 @@ func TestAutoAdoptionAuthorReplyGitHubApprovalLeaves085(t *testing.T) {
 
 	// The parking pass (+17m) already read the reviews this window; the
 	// next read comes in the next authorReplyReviewsReread window (+21m).
+	// The approval's reach to the head is read from the head commit
+	// (reviewReachesHead), which GitHub always has: serve it.
+	h.adopt.setCommitAuthor("aaa", "mallory")
 	h.setPRReviews(replyApprovalReview("maint1", "aaa", nudged.Add(17*time.Minute+30*time.Second)))
 	h.passAt(nudged, 21*time.Minute, "aaa", authorReplyAt085, contributorLaneReasonSoaking, askedVerdict)
 	rec, _ := h.e.stageStoreOrShared().Get(stageKey("acme", "widget", 7))
@@ -1289,6 +1292,7 @@ func TestAutoAdoptionAuthorReplyDismissedApprovalReturnsThePark(t *testing.T) {
 	parkAuthorReply(t, h, nudged)
 	key := stageKey("acme", "widget", 7)
 
+	h.adopt.setCommitAuthor("aaa", "mallory") // the approval's reach is read from the head commit
 	approved := replyApprovalReview("maint1", "aaa", nudged.Add(17*time.Minute+30*time.Second))
 	h.setPRReviews(approved)
 	h.passAt(nudged, 21*time.Minute, "aaa", authorReplyAt085, contributorLaneReasonSoaking, askedVerdict)
