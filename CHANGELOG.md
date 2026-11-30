@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-30 (v5.391.0)
+
+### Added
+
+- Hub: the My Hives dashboard has a GitHub link panel for OIDC sign-ins (link, prove again, unlink, and a notice a week before the link lapses); a refused link names both the requested and the returned GitHub login; the docs say a GitHub App's client id and secret work and list its settings.
+
+### Fixed
+
+- Kick outcomes: the run epics and children a Spektacular plan import writes, the epics minted from GitHub issues for planning, and the children removed in plan review are stamped `filed_by=hive` / `closed_by=hive` and no longer count as the agent's work ([#20487](https://github.com/hivecommons/hive/issues/20487)).
+
 ## 2026-11-30 (v5.390.2)
 
 ### Fixed
