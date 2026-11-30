@@ -1,0 +1,1 @@
+- Apply the same lane sign-off rules to brokered and in-pod pushes, including App-linked agent identities.
