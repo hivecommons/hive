@@ -1,1 +1,0 @@
-- Clear an agent's GitHub token delivery conditions once it stops being refreshed, so a failed mint of a stopped agent is no longer self-reported as a sustained forge outage hours later.
