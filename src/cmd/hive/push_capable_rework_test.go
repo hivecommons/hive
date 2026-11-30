@@ -62,15 +62,15 @@ func TestResolveRedPRFixerSkipsIssuesOnlyOwner(t *testing.T) {
 
 func TestResolveRedPRFixerBuiltinLaneMustBeConfiguredAndEnabled(t *testing.T) {
 	cfg := pushTestConfig("scanner")
-	if got := resolveRedPRFixer(cfg, "scanner", nil); got != "" {
+	if got := resolvePushCapableRedPRFixer(cfg, "scanner"); got != "" {
 		t.Fatalf("fixer = %q, want none: quality is not an agent of this hive", got)
 	}
 	cfg.Agents["quality"] = config.AgentConfig{Enabled: false}
-	if got := resolveRedPRFixer(cfg, "scanner", nil); got != "" {
+	if got := resolvePushCapableRedPRFixer(cfg, "scanner"); got != "" {
 		t.Fatalf("fixer = %q, want none: quality is disabled", got)
 	}
 	cfg.Agents["quality"] = config.AgentConfig{Enabled: true, Mode: "ISSUES_ONLY"}
-	if got := resolveRedPRFixer(cfg, "scanner", nil); got != "" {
+	if got := resolvePushCapableRedPRFixer(cfg, "scanner"); got != "" {
 		t.Fatalf("fixer = %q, want none: quality is configured ISSUES_ONLY", got)
 	}
 	if !noPushCapableRedPRFixer(cfg, "scanner") {

@@ -329,10 +329,20 @@ func ownerReEngageCooldown(cfg *config.Config, name string) time.Duration {
 // Only when a candidate was skipped for that reason are the enabled builder
 // lanes in review.PushCapableFixerFallbacks tried last, so a hive where nobody
 // is push-blocked routes exactly as before.
-//
-// A nil available asks about capability, not liveness: then a candidate must
-// also be a configured, enabled, unpaused, kickable agent.
 func resolveRedPRFixer(cfg *config.Config, owner string, available func(string) bool) string {
+	return resolveRedPRFixerWith(cfg, owner, available, false)
+}
+
+// resolvePushCapableRedPRFixer asks about capability, not liveness: the
+// first candidate that could take the PR's rework once it is free. Unlike
+// resolveRedPRFixer with a nil availability, a candidate must also be a
+// configured, enabled, unpaused, kickable agent, so a disabled fallback never
+// counts as a pusher.
+func resolvePushCapableRedPRFixer(cfg *config.Config, owner string) string {
+	return resolveRedPRFixerWith(cfg, owner, nil, true)
+}
+
+func resolveRedPRFixerWith(cfg *config.Config, owner string, available func(string) bool, requireConfigured bool) string {
 	candidates := []string{redPRFixOwner(owner), strings.TrimSpace(cfg.Review.FixerAgent), review.DefaultFixerAgent}
 	candidates = append(candidates, cfg.Review.EffectiveFixerFallbackAgents()...)
 	blocked := false
@@ -344,7 +354,7 @@ func resolveRedPRFixer(cfg *config.Config, owner string, available func(string) 
 			blocked = true
 			continue
 		}
-		if available == nil && !configuredFixerAgent(cfg, c) {
+		if requireConfigured && !configuredFixerAgent(cfg, c) {
 			continue
 		}
 		if available == nil || available(c) {
@@ -399,7 +409,7 @@ func noPushCapableRedPRFixer(cfg *config.Config, owner string) bool {
 	if cfg == nil || !cfg.AgentPushBlocked(redPRFixOwner(owner)) {
 		return false
 	}
-	return resolveRedPRFixer(cfg, owner, nil) == ""
+	return resolvePushCapableRedPRFixer(cfg, owner) == ""
 }
 
 // redPRFixOwnSignoffExec is the `git rebase --exec` step the no-dco repair

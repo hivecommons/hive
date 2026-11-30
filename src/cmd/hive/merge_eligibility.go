@@ -1041,7 +1041,7 @@ func routePushCapableRepair(agent, from string, cfg *config.Config) (string, str
 	if from == "" {
 		from = agent
 	}
-	return resolveRedPRFixer(cfg, agent, nil), from
+	return resolvePushCapableRedPRFixer(cfg, agent), from
 }
 
 func allConfiguredCadencesPaused(cfg *config.Config, agent string) bool {
