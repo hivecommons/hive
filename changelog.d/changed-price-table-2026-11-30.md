@@ -1,0 +1,1 @@
+- Re-verified the model list-price table against OpenRouter (no rate moved; list prices as of 2026-11-30).
