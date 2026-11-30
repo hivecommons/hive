@@ -337,6 +337,12 @@ func humanizeStageReason(reason string) string {
 	if reviewers, ok := stageengineprstage.ParseReReviewRequested(r); ok {
 		return "waiting on " + decisionReReviewNames(reviewers) + " to re-review: the change request is on an older commit"
 	}
+	if check, ok := stageengineprstage.ParseMergeRefusedRequiredCheck(r); ok {
+		if check == "" {
+			return "GitHub will not queue it: a required check failed on this head; re-run it or push a fix"
+		}
+		return "GitHub will not queue it: required check " + check + " failed on this head; re-run it or push a fix"
+	}
 	if rest, ok := strings.CutPrefix(r, "ci-reporting-stalled:"); ok {
 		return "CI reporting stalled — " + rest
 	}

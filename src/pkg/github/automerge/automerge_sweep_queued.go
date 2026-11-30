@@ -430,6 +430,13 @@ func (c *Engine) commitCIForPRSkippingWith(ctx context.Context, owner, repo, bra
 	if err != nil {
 		return st, actualKnown, err
 	}
+	if prNumber > 0 {
+		// A check GitHub refused the enqueue for reads red or running here
+		// too (it failed, or a re-run has started): the remembered refusal
+		// of this head re-arms, so the enqueue is sent once the check reads
+		// green again.
+		c.forgetRequiredCheckRefusal(owner, repo, prNumber, sha, st.NotGreen)
+	}
 	if prNumber > 0 && st.HeadTimeAheadBy > 0 {
 		c.info("automerge head time ahead of host clock; min_head_age not evaluable from it, measured from first observation", "repo", owner+"/"+repo, "pr", prNumber,
 			"sha", sha, "ahead_by", st.HeadTimeAheadBy.Round(time.Second), "green", st.Green, "reason", st.Reason)

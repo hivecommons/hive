@@ -602,6 +602,10 @@ func (c *Engine) humanEvidence(ctx context.Context, tracker *StageTracker, key s
 		// Link the repository's merge-group runs.
 		e.CauseReason = nativeQueueRejectedRepeatedlyCause(obs.Owner + "/" + obs.Repo)
 	}
+	if check, ok := prstage.ParseMergeRefusedRequiredCheck(obs.Reason); ok {
+		// Link the PR's checks, where the failed run is.
+		e.CauseReason = requiredCheckRefusedCause(check, obs.Owner+"/"+obs.Repo, obs.Number)
+	}
 	// The merge or enqueue was refused at the lane's merge step, for a
 	// person's step (mergeRefusalAsksPerson). The lane's CI gate passed on
 	// this head first, so a red check in the digest is one the lane merges
@@ -877,12 +881,33 @@ func decisionCauseFor(reason string, workflowManual bool) string {
 		return "GitHub refused the merge: this repository requires every review conversation to be resolved, and the hive left the open threads for a person. The hive resolves its own non-blocking threads itself when nothing else is open; it never resolves a person's or another bot's thread, a hive thread someone has replied in, or a hive finding not marked non-blocking (with `review.severity.block_at: P3` every finding blocks, so it resolves none). A reply from the pull request's author alone stops counting once the commented lines change or the hive's review approves a newer head after the reply. It also parks here when GitHub refused three times although the hive saw nothing left it could resolve. Answer and resolve the remaining threads; the hive tries again within 30 minutes or on a new push"
 	case reason == nativeQueueReasonRejectedRepeatedly:
 		return nativeQueueRejectedRepeatedlyCause("")
+	case mergeRefusedRequiredCheck(reason):
+		check, _ := prstage.ParseMergeRefusedRequiredCheck(reason)
+		return requiredCheckRefusedCause(check, "", 0)
 	case reason == autoMergeReasonMergeRefusedMethod:
 		return "GitHub refused the merge: the repository does not allow the merge method the hive chose for this PR. The hive does not switch methods on its own: a forward merge or a `" + stagelabels.MergeCommitLabel + "` PR must never be squashed. Merge it by hand with an allowed method, or allow the method in the repository settings and the hive retries within 30 minutes"
 	case reason == "":
 		return ""
 	}
 	return prstage.CauseLaneReported(reason)
+}
+
+// requiredCheckRefusedCause is the 085 prose for an enqueue GitHub refused
+// for a required check that failed on the head
+// (prstage.MergeRefusedRequiredCheckReason). check is the check GitHub
+// named ("" when it named none); with repo (owner/name) and number the
+// prose links the PR's checks, where the failed run is.
+func requiredCheckRefusedCause(check, repo string, number int) string {
+	what := "a check the base requires"
+	if check != "" {
+		what = "the required check `" + check + "`"
+	}
+	where := "the PR's checks"
+	if strings.Contains(repo, "/") && !strings.HasPrefix(repo, "/") && !strings.HasSuffix(repo, "/") && number > 0 {
+		where = "the [PR's checks](https://github.com/" + repo + "/pull/" + strconv.Itoa(number) + "/checks)"
+	}
+	return "GitHub refused the merge-queue entry: " + what + " failed on this head, although the hive's own CI read let it through. The hive's GitHub App cannot re-run a check. Find the failed run in " + where +
+		" and re-run it, or push a fix. The hive tries again on its own within " + strconv.Itoa(int(mergeRefusalRecheck.Minutes())) + " minutes, and at once on a new push"
 }
 
 // mergeRefusedReviewChangeRequestCause is the 085 prose for GitHub's

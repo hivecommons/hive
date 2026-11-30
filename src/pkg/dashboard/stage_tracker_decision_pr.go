@@ -73,6 +73,11 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 	// past: the refusal re-arms when GitHub's review decision changes, so
 	// the hive merges or queues the head itself once the approval is there.
 	reviewRefused := lower == stageengineprstage.AutoMergeReasonMergeRefusedReview
+	// GitHub refused the merge queue enqueue for a required check that
+	// failed on the head, which the hive's App cannot re-run: a person
+	// re-runs it or pushes a fix, and the hive queues the head itself
+	// afterwards.
+	refusedCheck, checkRefused := stageengineprstage.ParseMergeRefusedRequiredCheck(base)
 
 	// WHAT it is waiting on: the question, most specific source first. A
 	// reviewer's own question is quoted verbatim — it is the text the
@@ -192,6 +197,8 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 	case queueRejected:
 		d.Question = "GitHub's merge queue failed this head repeatedly on the same base, so the hive stopped queueing it every " + strconv.Itoa(int(stageengineprstage.MergeRefusalRecheck.Minutes())) + " minutes. Fix what the failing merge-group check needs (often in another repository), then Retry now; the hive also retries it on its own every " +
 			nativeQueueRepeatedHours(stageengineprstage.NativeQueueRepeatedRecheck) + ". Or close it?"
+	case checkRefused:
+		d.Question = "GitHub will not queue this PR: " + decisionRefusedCheckWords(refusedCheck) + " failed" + at + ", and the hive's App cannot re-run a check. Re-run it or push a fix, and the hive queues it again; or close it?"
 	case reviewRefused:
 		d.Question = "GitHub needs an approving review from someone with write access before the hive can merge this, and the hive's App cannot give it. Approve it on GitHub and the hive merges it on its next pass, or give direction, or close it?"
 	case laneRule:
@@ -229,6 +236,10 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 		d.Blocker = "The merge group fails the same way at this head and base, so queueing it again buys the same failure. The hive retries it " +
 			nativeQueueRepeatedHours(stageengineprstage.NativeQueueRepeatedRecheckFirst) + " after the second failure and then every " +
 			nativeQueueRepeatedHours(stageengineprstage.NativeQueueRepeatedRecheck) + ", and at once on a new commit, a base change or Retry now."
+	case checkRefused:
+		d.Blocker = "GitHub refused the merge queue entry because " + decisionRefusedCheckWords(refusedCheck) + " failed on this head. The hive tries again on a new push, and every " +
+			strconv.Itoa(int(stageengineprstage.MergeRefusalRecheck.Minutes())) + " minutes."
+		approveOK, approveWhy = false, "Approving does not re-run the check. Re-run it on GitHub, or push a fix."
 	case reviewRefused:
 		d.Blocker = "Branch protection refused the hive's merge until someone with write access approves this head on GitHub (or the reviewer who requested changes clears that review). Once GitHub's rule is met the hive merges or queues it on its next pass; it also tries again every " +
 			strconv.Itoa(int(stageengineprstage.MergeRefusalRecheck.Minutes())) + " minutes."
@@ -320,6 +331,15 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 		d.Options = decisionLeadWithCloseSuperseded(d.Options, verdict.RedundantOf)
 	}
 	return d
+}
+
+// decisionRefusedCheckWords names the check of a required-check refusal,
+// or says a required check when GitHub named none.
+func decisionRefusedCheckWords(check string) string {
+	if check == "" {
+		return "a required check"
+	}
+	return "the required check `" + check + "`"
 }
 
 // decisionRetryNowLabel is the Approve option on a PR the merge queue kept
