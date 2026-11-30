@@ -30,7 +30,7 @@ const (
 	// token (github.identities.reviewer, #20153). It sits beside the author
 	// cache under the same tokenCachePerms so the reviewer token never
 	// overwrites the author one and is never readable by agents.
-	ReviewerTokenCachePath = "/var/run/hive-metrics/gh-app-token-reviewer.cache"
+	ReviewerTokenCachePath = "/var/run/hive-metrics/gh-app-token-reviewer.cache" // #nosec G101 -- a file path, not a credential
 	// tokenCachePerms guards the SHARED, FULL-privilege installation-token cache
 	// (TokenCachePath / DocsTokenCachePath / ReviewerTokenCachePath). It MUST stay owner-only (0600): the
 	// hive process runs as the "dev" user, and every agent UID is a member of the

@@ -11,8 +11,10 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	gh "github.com/google/go-github/v72/github"
 	"github.com/hivecommons/hive/pkg/advisory"
 	"github.com/hivecommons/hive/pkg/apphealth"
 	"github.com/hivecommons/hive/pkg/beads"
@@ -409,7 +411,7 @@ func startReviewerIdentity(ctx context.Context, cfg *config.Config, client *gith
 			args = append(args, "error", err)
 		}
 		logger.Warn("reviewer App identity unavailable; reviews fall back to the author App", args...)
-		client.SetReviewerIdentity(nil, "")
+		reviewerIdentity.install(client, nil, "")
 		github.RecordReviewerIdentityFallback(reason)
 	}
 	if !reviewerIdentityIsolationActive() {
@@ -434,10 +436,51 @@ func startReviewerIdentity(ctx context.Context, cfg *config.Config, client *gith
 			fallback("reviewer installation token mint failed", err)
 			return
 		}
-		client.SetReviewerIdentity(github.NewReviewerGitHubClient(auth), login)
+		reviewerIdentity.install(client, github.NewReviewerGitHubClient(auth), login)
 		github.ClearReviewerIdentityFallback()
 		logger.Info("reviewer App identity loaded", "reviewer_app_id", reviewer.AppID, "reviewer_installation_id", reviewer.InstallationID, "login", login)
 	}()
+}
+
+// reviewerIdentityHolder remembers the reviewer App client startReviewerIdentity
+// loaded, so configureGitHubClient can install it on every rebuilt author
+// client (#9614): without it an App credential change would silently drop
+// the reviewer identity until the pod restarted. live is the most recently
+// configured client, so a background mint that finishes after a rebuild
+// lands on the client that is actually serving.
+type reviewerIdentityHolder struct {
+	mu    sync.Mutex
+	cl    *gh.Client
+	login string
+	live  *github.Client
+}
+
+var reviewerIdentity reviewerIdentityHolder
+
+// install records the reviewer identity (nil cl clears it) and applies it to
+// client and to the live client when a rebuild has replaced client.
+func (h *reviewerIdentityHolder) install(client *github.Client, cl *gh.Client, login string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.cl, h.login = cl, login
+	client.SetReviewerIdentity(cl, login)
+	if h.live != nil && h.live != client {
+		h.live.SetReviewerIdentity(cl, login)
+	}
+}
+
+// applyReviewerIdentity installs the remembered reviewer identity on client
+// and makes client the live target for a mint still in flight. Called from
+// configureGitHubClient on boot and on every rebuild.
+func applyReviewerIdentity(client *github.Client) {
+	if client == nil {
+		return
+	}
+	h := &reviewerIdentity
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.live = client
+	client.SetReviewerIdentity(h.cl, h.login)
 }
 
 // buildAgentMinter constructs the opt-in per-agent mint credential issuer from
