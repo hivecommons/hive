@@ -49,6 +49,25 @@ func stageTrackerChangesAddressedBy(pr github.PullRequest) []string {
 	return out
 }
 
+// stageTrackerChangesRequestedBy returns the logins whose change request
+// GitHub counts against pr: its review decision is changes requested, and
+// only reviewers whose association with the repository is OWNER, MEMBER or
+// COLLABORATOR are kept (ProtectionFacts.ChangesRequestedByWriters), since
+// GitHub's decision counts only reviews from people with write access. In
+// the order GitHub listed them; nil otherwise.
+func stageTrackerChangesRequestedBy(pr github.PullRequest) []string {
+	if pr.Protection == nil || pr.Protection.ReviewDecision != github.ReviewDecisionChangesRequested {
+		return nil
+	}
+	var out []string
+	for _, login := range pr.Protection.ChangesRequestedByWriters {
+		if login = strings.TrimPrefix(strings.TrimSpace(login), "\x40"); login != "" {
+			out = append(out, login)
+		}
+	}
+	return out
+}
+
 // changesAddressedQuestion is the decision popover's question for a PR
 // whose change requests are addressed and re-requested.
 func changesAddressedQuestion(reviewers []string, sha string) string {
