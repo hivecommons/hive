@@ -11,6 +11,19 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-30 (v5.400.1)
+
+### Changed
+
+- Hive agents no longer credit an AI tool on their commits and PRs ([#20620](https://github.com/hivecommons/hive/issues/20620)). Claude Code added `Co-Authored-By: Claude` to every agent commit and a "Generated with Claude Code" line to PR bodies, and hive's squash carried the trailers onto v5. Every Claude settings file hive seeds now sets `attribution` to empty and `includeCoAuthoredBy` to `false`, sandbox Jobs pass the same keys with `--settings`, and every kick tells the agent not to credit an AI tool. As a backstop, the push broker removes such lines from the lane's outgoing commits (amending HEAD, replaying older commits onto the base, refusing only when that is not possible), the egress proxy refuses an in-pod lane push that carries one and removes them from agent-written PR, issue and comment text, hive's PR, issue and comment relays and the App-signed re-author commit drop them, and the squash body hive builds drops them. Human co-authors and every `Signed-off-by` are kept. `HIVE_AGENT_AI_ATTRIBUTION_FILTER=false` turns off the agent-side filter. Existing commits are not rewritten.
+
+### Fixed
+
+- Expanding a customer in the dashboard's Customers section now opens the profile in place under the clicked row. The page used to jump so the whole profile was in view; on a phone this pushed the clicked row off the top of the screen. The clicked row now keeps its place on screen when it is expanded or collapsed, the focus returns to its chevron without scrolling, and the page only scrolls when the opened profile would be entirely below the screen, and then just enough to show its top ([#20679](https://github.com/hivecommons/hive/issues/20679)).
+- Clanker rework stats count a standing change request once instead of once per push, keep a red CI owed across a hive rebase until the rebased head's CI is seen green, treat every hive update-branch (any path) as a rebase, settle a PR that merged before the clanker reported it, and never move a merged PR to abandoned ([#20604](https://github.com/hivecommons/hive/issues/20604)).
+- The "close-first original reopen refused by the write-back gate" warning is now logged once per PR head and refusal for the life of the process, instead of every sweep: the once-only memory moved from the per-sweep engine to the shared stage tracker (#20640).
+- Security: on a hive that mixes GitHub and another forge, the review lane (acknowledgement comments, diff reads, decision, priority and verdict labels), intent evidence, review-outcome resolution and the hotspot advisor no longer send a forge PR's number to a same-named GitHub repo; acknowledgements go out through the PR's own forge (#19709).
+
 ## 2026-11-30 (v5.400.0)
 
 ### Added
