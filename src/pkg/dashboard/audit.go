@@ -220,6 +220,10 @@ type AuditLog struct {
 	// duplicates having been dropped by notePRThroughput. The merged ledger
 	// (merged_ledger.go) is its consumer.
 	onPRMerged func(AuditEntry)
+	// onPRClosed, when set, is called (outside the lock) with each pr_closed
+	// entry the log accepts; the clanker resolution ledger counts a clanker
+	// PR closed without merging from it (hivecommons/hive#20604).
+	onPRClosed func(AuditEntry)
 	// chain is the head of the on-disk hash chain (#19439): the seq and
 	// row_hash of the newest row written. Zero until the first chained row;
 	// only advanced when a write succeeds. Meaningless when writer is nil.
@@ -230,6 +234,13 @@ type AuditLog struct {
 func (a *AuditLog) SetPRMergedHook(fn func(AuditEntry)) {
 	a.mu.Lock()
 	a.onPRMerged = fn
+	a.mu.Unlock()
+}
+
+// SetPRClosedHook installs the pr_closed observer; nil removes it.
+func (a *AuditLog) SetPRClosedHook(fn func(AuditEntry)) {
+	a.mu.Lock()
+	a.onPRClosed = fn
 	a.mu.Unlock()
 }
 
@@ -343,7 +354,11 @@ func (a *AuditLog) logRecordAt(timestamp, user, action, detail, agent, repo stri
 		}
 	}
 	onMerged := a.onPRMerged
+	onClosed := a.onPRClosed
 	a.mu.Unlock()
+	if onClosed != nil && entry.Action == github.AuditActionPRClosed {
+		onClosed(entry)
+	}
 	if onMerged != nil && entry.Action == github.AuditActionPRMerged {
 		onMerged(entry)
 	}

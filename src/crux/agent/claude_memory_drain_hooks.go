@@ -54,6 +54,8 @@ func (m *Manager) seedClaudeSettingsFiles(agentName string, paths ...string) {
 	sessionEnd, onWrite := m.claudeMemoryDrainHooksLocked()
 	for _, path := range paths {
 		m.seedClaudeSettingsFile(agentName, path)
+		// Commit and PR attribution off (hivecommons/hive#20620).
+		m.seedJSONFile(agentName, path, claudeAttributionSeed())
 		m.mergeClaudeMemoryDrainHooks(agentName, path, sessionEnd, onWrite)
 	}
 }

@@ -75,10 +75,10 @@ func TestMeetingAttendeeTabBehaviour(t *testing.T) {
 		"let _owner = true; const viewerIsOwner = () => _owner;",
 	}
 	for _, c := range []string{"MA_LANGUAGE_LABELS", "MA_FLAG_BASE", "MA_PERSONA_FIELDS", "MA_LIST_FIELDS", "MA_CAP_FIELDS",
-		"MA_INTRO_PLAY_ICON", "MA_INTRO_STOP_ICON", "MA_INTRO_UNAVAILABLE"} {
+		"MA_INTRO_PLAY_ICON", "MA_INTRO_STOP_ICON", "MA_INTRO_UNAVAILABLE", "POWERED_BY_PROJECTS"} {
 		parts = append(parts, jsConstBlock(t, html, c))
 	}
-	for _, f := range []string{"maLanguageLabel", "maFlag", "maRenderIntro", "renderGovMeetingAttendee", "maSetData", "maPreset",
+	for _, f := range []string{"poweredByBadgeHtml", "maLanguageLabel", "maFlag", "maRenderIntro", "renderGovMeetingAttendee", "maSetData", "maPreset",
 		"maOverrideNote", "maPresetCardHtml", "maField", "maTextInput", "maVoiceOptions", "maLanguageOptions", "maVoiceTypeOptions",
 		"maPersonaHtml", "maBehaviourHtml", "maEmailHtml", "maRender", "maRefreshPreview", "maInput", "maCapInput",
 		"maLanguageChanged", "maPickPreset", "maRequestBody", "maSampleSrc", "maMyEmailsHtml", "maEmailToggle",
@@ -90,6 +90,8 @@ func TestMeetingAttendeeTabBehaviour(t *testing.T) {
 		"const data = "+string(data)+";",
 		`assert.strictEqual(maFlag('en-GB'), '🇬🇧'); assert.strictEqual(maFlag('pt-BR'), '🇧🇷'); assert.strictEqual(maFlag('es'), '');`,
 		`assert.ok(renderGovMeetingAttendee().includes('meeting-attendee-inline'));`,
+		// The tab header credits Quorum (#20675).
+		`assert.ok(renderGovMeetingAttendee().includes('<h3>Meeting attendee <a class="dash-card-badge" href="https://github.com/hivecommons/quorum" target="_blank" rel="noopener noreferrer" data-stop="1" title="Quorum project">⚡ Powered by Quorum</a></h3>'), 'Quorum credit in the header');`,
 		`assert.strictEqual(maRenderIntro({intro_template: 'I am {display_name} ({pronouns}); say "{leave}". {nope}', display_name: 'Betty Bee', pronouns: 'she/her', leave_phrases: ['betty leave']}), 'I am Betty Bee; say "betty leave". {nope}');`,
 		`assert.strictEqual(maRenderIntro({intro_template: 'Hi, I am {display_name} (she/her).', display_name: 'Betty Bee'}), 'Hi, I am Betty Bee.');`,
 		`maSetData(data);`,

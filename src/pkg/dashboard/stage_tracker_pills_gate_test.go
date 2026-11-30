@@ -223,13 +223,13 @@ assert.ok(stageTrackerChipsHtml(atGate).includes('>needs human<'), stageTrackerC
 assert.ok(stageTrackerNeedsAttention(atGate));
 assert.ok(stageTrackerTooltip(atGate, Date.now()).includes(STAGE_TRACKER_SENTINEL_TIP));
 const gate80 = { kind: 'pr', stage: 80, modifiers: [], sentinel_alert: true, head: HEAD };
-assert.ok(stageTrackerChipsHtml(gate80).includes('ham-badge-sentinel'), 'sentinel chip at 080');
+assert.ok(stageTrackerChipsHtml(gate80).includes('>' + STAGE_TRACKER_SENTINEL_ALERT_CHIP + '</span>'), 'sentinel chip at 080');
 // Actionable-now pills show wherever the row stands.
 assert.ok(stageTrackerChipsHtml({ kind: 'pr', stage: 50, modifiers: ['hold'], deferred_modifiers: ['needs-human'] }).includes('>hold<'));
 assert.ok(stageTrackerChipsHtml({ kind: 'pr', stage: 72, modifiers: ['unauthorized'], unauthorized: 'needs actions: write' }).includes('>hive bot lacks permission<'));
 assert.ok(stageTrackerNeedsAttention({ kind: 'pr', stage: 50, modifiers: ['hold'], deferred_modifiers: ['needs-human'] }));
 // A payload without the field (older server) renders exactly as before.
-assert.ok(stageTrackerChipsHtml({ kind: 'pr', stage: 50, modifiers: ['needs-human'], sentinel_alert: true }).includes('ham-badge-sentinel'));
+assert.ok(stageTrackerChipsHtml({ kind: 'pr', stage: 50, modifiers: ['needs-human'], sentinel_alert: true }).includes('>' + STAGE_TRACKER_SENTINEL_ALERT_CHIP + '</span>'));
 `
 	out, err := exec.Command(node, "-e", script).CombinedOutput()
 	if err != nil {

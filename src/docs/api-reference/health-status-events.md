@@ -28,6 +28,11 @@ one). The field is
 absent when there is no active hold. See
 [The hub holds a contributor whose provider is out of quota](../contributor-relay.md#the-hub-holds-a-contributor-whose-provider-is-out-of-quota).
 
+`GET /api/contributors` also carries `clanker_stats`, keyed by lowercase login:
+each clanker's MTTR and rework over `all_time` and `last_30d` with sample
+sizes, plus `prs`, its 20 most recent PRs with per-PR rework counts. See
+[Clanker MTTR and rework](../operator-reference.md#clanker-mttr-and-rework).
+
 ## Endpoints
 
 Part of the [Dashboard REST API reference](../api-reference.md); see that page for how auth levels and `pkg/<file>:<line>` source citations are read and checked. Edit this file for routes in this area and run `src/scripts/check-api-reference-citations.sh --fix` to resync citations.

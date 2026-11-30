@@ -121,6 +121,7 @@ github.com/hivecommons/hive/pkg/resolve
 github.com/hivecommons/hive/pkg/retro
 github.com/hivecommons/hive/pkg/review
 # reviewrules: the ACMM cross-session-knowledge credit reads the review-rules channel through reviewrules.VaultDir so it resolves the same vault the review-feedback sweep writes; a leaf importing no other hive package (hivecommons/hive#20128).
+# taskworkflow: the /api/task-workflows handlers validate specs, render drafts and answer runs and run-trigger tokens from the task workflow engine handed over by SetTaskWorkflows; a package importing only workflowmodel, netguard and keystore (hivecommons/hive#20645).
 github.com/hivecommons/hive/pkg/reviewrules
 github.com/hivecommons/hive/pkg/rotation
 github.com/hivecommons/hive/pkg/runtimeobs
@@ -130,6 +131,7 @@ github.com/hivecommons/hive/pkg/spokebackup
 github.com/hivecommons/hive/pkg/stageengine
 github.com/hivecommons/hive/pkg/stagelabels
 github.com/hivecommons/hive/pkg/standby
+github.com/hivecommons/hive/pkg/taskworkflow
 github.com/hivecommons/hive/pkg/terminalassert
 github.com/hivecommons/hive/pkg/timeline
 github.com/hivecommons/hive/pkg/tokens

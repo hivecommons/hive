@@ -170,6 +170,18 @@ func kickOutcomeDue(agent *AgentProcess, now time.Time) bool {
 	return changed.After(*agent.LastKick)
 }
 
+// kickOutcomePollingEnabled reports whether the pane poller should classify a
+// completed kick for this agent. Inference-backed interactive CLIs use the
+// stall watchdog because their pane is the only reliable completion signal.
+// A headless Claude pane has no watchdog by design, so its shell-ready marker
+// must still go through the regular outcome classifier.
+func kickOutcomePollingEnabled(agent *AgentProcess) bool {
+	if agent == nil {
+		return false
+	}
+	return !IsInferenceBackend(effectiveBackend(agent)) || paneIsClaudeHeadless(agent)
+}
+
 // settleKickOutcomeLocked classifies the kicked turn if visible shows it has
 // ended, records the verdict on the agent and notifies the outcome observer.
 // Returns the outcome and true when a verdict was recorded on this call.

@@ -286,8 +286,10 @@ func (c *Client) collectSignedFileChanges(ctx context.Context, owner, repo, head
 func signedCommitMessage(commits []*gh.RepositoryCommit) (headline, body string) {
 	var parts []string
 	for i, rc := range commits {
-		msg := strings.TrimSpace(rc.GetCommit().GetMessage())
-		msg = signedTrailersBracketFree(msg)
+		// AI tool attribution never reaches the signed commit
+		// (hivecommons/hive#20620), the same as the squash body.
+		msg, _ := prosefilter.StripAIAttribution(rc.GetCommit().GetMessage())
+		msg = signedTrailersBracketFree(strings.TrimSpace(msg))
 		if msg == "" {
 			continue
 		}

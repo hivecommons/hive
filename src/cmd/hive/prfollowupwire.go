@@ -163,6 +163,9 @@ func routePRFollowUps(ctx context.Context, cfg *config.Config, client *github.Cl
 		},
 		Comments: collectPRFollowUpComments(ctx, client, dir, prs, now, logger),
 		Logger:   logger,
+		// Held PRs get no base repair kick (#20453); the hive's own hold
+		// labels count, exactly as enumeration counts them.
+		HoldLabels: holdLabelsForConfig(cfg),
 	}
 	opts.BaseSyncEnabled = func(repo string) bool {
 		return cfg != nil && cfg.Review.ContributorPRs.BaseSync && !cfg.AutoMerge.RequireCurrentBaseFor(repo)

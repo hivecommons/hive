@@ -2243,7 +2243,7 @@ app.post('/api/chat', async (req, res) => {
       return res.json(rawResponse);
     }
 
-    let prompt = 'You are a concise assistant for the KubeStellar Hive dashboard. Answer in 2-4 sentences. Be specific with numbers, names, and URLs when available.';
+    let prompt = 'You are a concise assistant for the Hive dashboard. Answer in 2-4 sentences. Be specific with numbers, names, and URLs when available.';
     if (hasHistory) prompt += `\n\nConversation so far:\n${historyText}`;
     if (hasContext) prompt += `\n\nSearch results:\n${context}`;
     prompt += `\n\nUser: ${query}`;

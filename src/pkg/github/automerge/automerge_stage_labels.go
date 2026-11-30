@@ -377,6 +377,10 @@ type StageTracker struct {
 	// (humanMergeRequiredUnlessHumanChangesRequested), capped at
 	// humanMergeNoChangeRequestCap entries.
 	humanMergeNoChangeRequest map[string]humanMergeNoChangeRequestSeen
+	// warned remembers once-per-process warnings (key → true). It lives
+	// here, not on the engine, because each sweep builds a fresh engine
+	// (hivecommons/hive#20640).
+	warned map[string]bool
 }
 
 // stageOwner is the lane that set a PR's current stage, for which head, and
@@ -434,13 +438,28 @@ func stageOwnerHolds(owner stageOwner, ok bool, list []stageObservation, obs sta
 
 // NewStageTracker returns an empty tracker.
 func NewStageTracker() *StageTracker {
-	return &StageTracker{obs: map[string]map[string]stageObservation{}, details: map[string]stageDetail{}, ensured: map[string]bool{}, ensuredWorkflow: map[string]string{}, checks: map[string]humanChecksEntry{}, fences: map[string]humanFenceEntry{}, superseded: map[string]time.Time{}, owners: map[string]stageOwner{}}
+	return &StageTracker{obs: map[string]map[string]stageObservation{}, details: map[string]stageDetail{}, ensured: map[string]bool{}, ensuredWorkflow: map[string]string{}, checks: map[string]humanChecksEntry{}, fences: map[string]humanFenceEntry{}, superseded: map[string]time.Time{}, owners: map[string]stageOwner{}, warned: map[string]bool{}}
 }
 
 var sharedStageTracker = NewStageTracker()
 
 func stageKey(owner, repo string, number int) string {
 	return stagelabels.Key(owner+"/"+repo, number)
+}
+
+// markWarned reports whether key is new, remembering it: the first
+// caller logs, later passes (on any engine sharing the tracker) do not.
+func (t *StageTracker) markWarned(key string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.warned == nil {
+		t.warned = map[string]bool{}
+	}
+	if t.warned[key] {
+		return false
+	}
+	t.warned[key] = true
+	return true
 }
 
 func (t *StageTracker) note(key string, fn func(*stageDetail)) {
@@ -2205,6 +2224,10 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 		if out.Changed() {
 			c.info("stage labels reconciled", "repo", obs.Display, "pr", obs.Number, "stage", out.Stage.String(), "role", role.String(), "author_kind", obs.AuthorKind.String(), "added", out.Added, "removed", out.Removed, "healed", out.Healed, "clamped", out.Clamped, "wanted", out.Wanted.String(), "reason", obs.Reason, "lane", obs.Lane)
 		}
+		// Clanker rework stats (hivecommons/hive#20604): the hub sees every
+		// observed head so it can count pushes after a red CI or a review
+		// kickback; it ignores PRs no clanker linked.
+		c.observeContributorHead(ctx, store, key, obs, now)
 		if p.mergeCommit != nil && err == nil && !out.Suppressed {
 			// The note promises the label; it is posted only once the
 			// write landed (hivecommons/hive#15710). A suppressed write

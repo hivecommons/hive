@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/github/automerge"
@@ -56,3 +57,21 @@ func (s lateContributorNudgeSink) Abandoned(ctx context.Context, a automerge.Con
 }
 
 var _ automerge.ContributorAbandonSink = lateContributorNudgeSink{}
+
+// ContributorHead and HiveBranchUpdated implement
+// automerge.ContributorHeadSink so the clanker rework stats see every
+// observed head and every hive branch update (hivecommons/hive#20604);
+// without the forwarders the engine's type assertion fails on the wrapper.
+func (s lateContributorNudgeSink) ContributorHead(ctx context.Context, h automerge.ContributorHead) {
+	if hub := s.hub(); hub != nil {
+		hub.ContributorHead(ctx, h)
+	}
+}
+
+func (s lateContributorNudgeSink) HiveBranchUpdated(ctx context.Context, repo string, number int, fromHead string, at time.Time) {
+	if hub := s.hub(); hub != nil {
+		hub.HiveBranchUpdated(ctx, repo, number, fromHead, at)
+	}
+}
+
+var _ automerge.ContributorHeadSink = lateContributorNudgeSink{}

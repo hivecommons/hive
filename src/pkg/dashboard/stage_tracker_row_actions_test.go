@@ -902,6 +902,9 @@ func stageTrackerConfirmOptOutJS(t *testing.T, html string) string {
 		jsFunc(t, html, "stageTrackerSentinelTip"),
 		jsFunc(t, html, "stageTrackerSentinelPathLines"),
 		jsFunc(t, html, "stageTrackerSentinelTipWithPaths"),
+		jsConstLine(t, html, "STAGE_TRACKER_SENTINEL_ALERT_CHIP"),
+		jsFunc(t, html, "stageTrackerSentinelAlertOpen"),
+		jsFunc(t, html, "stageTrackerSentinelAlertChipHtml"),
 		jsFunc(t, html, "stageTrackerSentinelPreface"),
 		jsFunc(t, html, "stageTrackerConfirmSkipped"),
 		jsFunc(t, html, "stageTrackerSetConfirmSkip"),
@@ -1793,7 +1796,7 @@ for (const j of JARGON) assert.ok(!visible.toLowerCase().includes(j), 'visible t
 const details = detailsOf(html);
 assert.ok(details.includes('Sentinel flagged security-relevant changes at 7af26e9') && details.includes('mergeable-as-is: CI not green') && details.includes('Rails: never merges'), 'finding, ruled-out rungs and rails live under Details: ' + details);
 assert.ok(!visible.includes('Rails'), 'the rails are not visible by default');
-assert.ok(html.includes('<span class="ham-plan-chip" title="' + hiveDialogEscape(sentinel) + '">⚠ Sentinel</span>'), 'a compact chip flags the sentinel finding');
+assert.ok(html.includes('<span class="ham-plan-chip" title="' + hiveDialogEscape(sentinel) + '" aria-label="Sentinel alert — ' + hiveDialogEscape(sentinel) + '">⚠ Sentinel</span>'), 'a compact chip flags the sentinel finding, named for screen readers too');
 assert.deepStrictEqual(buttons(html), ['Cancel', 'Let hive do that'], 'exactly two buttons when the head is not mergeable');
 assert.ok(html.includes('btn-danger hive-dialog-btn primary" data-initial-focus'), 'the sentinel case keeps the danger primary');
 assert.ok(html.indexOf('hive-dialog-btn cancel') < html.indexOf('hive-dialog-btn primary'), 'Cancel first, primary last');
@@ -1813,7 +1816,7 @@ assert.strictEqual(preface, '⚠ hivecommons/hive#16230 — Sentinel flagged sec
 assert.strictEqual(stageTrackerSentinelPreface([Object.assign({}, flagged, { sentinel_details: [] })]), '⚠ hivecommons/hive#16230 — Sentinel flagged security-relevant changes at 4396f46: changes 1 sensitive path(s)', 'no details: the line is unchanged');
 html = stageTrackerDelegatePlanHtml(stageTrackerDelegatePlanView([Object.assign({}, pr15332, { ref: 'hivecommons/hive#16230', number: 16230 })], preface));
 assert.ok(detailsOf(html).includes('<p class="ham-plan-finding">' + hiveDialogEscape(preface) + '</p>'), 'the Details finding names the files: ' + detailsOf(html));
-assert.ok(html.includes('<span class="ham-plan-chip" title="' + hiveDialogEscape(preface) + '">⚠ Sentinel</span>'), 'the chip tooltip names the files too');
+assert.ok(html.includes('<span class="ham-plan-chip" title="' + hiveDialogEscape(preface) + '" aria-label="Sentinel alert — ' + hiveDialogEscape(preface) + '">⚠ Sentinel</span>'), 'the chip tooltip names the files too');
 assert.ok(!visibleOf(html).includes('.github/workflows/release.yml'), 'the paths stay behind Details');
 
 // 2. A stale "Hive would:" prefix in the payload is still rendered once.

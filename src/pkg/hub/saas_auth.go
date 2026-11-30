@@ -997,7 +997,16 @@ const (
 	forgejoKeyListPath   = "/jwks.json"
 )
 
-var publicTreePaths = []string{"/api/contribute", "/api/leaderboard", "/contribute", "/leaderboard", "/snapshot", spokeCompanionMeetingsPath}
+// taskWorkflowHooksPath is the spoke's task workflow run-trigger tree
+// (hivecommons/hive#20642). An external scheduler holds no hub session, so
+// the gated Ingress must let it through; the spoke does the real
+// authentication on this tree (a scoped, revocable run-trigger token,
+// dashboard api_task_workflows.go), answers 404 while task workflows or
+// tokens are off, and audits every use. The same class of exemption as
+// knowledgeExportPath.
+const taskWorkflowHooksPath = "/api/task-workflows/hooks"
+
+var publicTreePaths = []string{"/api/contribute", "/api/leaderboard", "/contribute", "/leaderboard", "/snapshot", spokeCompanionMeetingsPath, taskWorkflowHooksPath}
 
 var publicStaticAssetPrefixes = []string{"/static/infra/", "/static/integrations/"}
 

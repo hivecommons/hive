@@ -1085,6 +1085,14 @@ func (c *Client) logMergedClaimScanFailure(repo string, err error) {
 // FetchClaimScan is FetchClaims plus the churn history the same two listings
 // already contain (hivecommons/hive#7995). See ClaimScan.
 func (c *Client) FetchClaimScan(ctx context.Context, identity HiveIdentity) (ClaimScan, error) {
+	return c.FetchClaimScanFor(ctx, identity, nil)
+}
+
+// FetchClaimScanFor is FetchClaimScan over the active repos scanRepo keeps;
+// a nil scanRepo scans every active repo. A mixed hive passes its "repo is on
+// GitHub" predicate so a repo served from another forge is never listed on a
+// same-named GitHub repo (hivecommons/hive#20690).
+func (c *Client) FetchClaimScanFor(ctx context.Context, identity HiveIdentity, scanRepo func(repo string) bool) (ClaimScan, error) {
 	if c == nil || c.client == nil {
 		return ClaimScan{}, fmt.Errorf("nil github client")
 	}
@@ -1102,6 +1110,9 @@ func (c *Client) FetchClaimScan(ctx context.Context, identity HiveIdentity) (Cla
 	// Claims are what dispatch reads to decide who is already working what; a
 	// paused repo must contribute none (#6203).
 	for _, repo := range c.activeRepos() {
+		if scanRepo != nil && !scanRepo(repo) {
+			continue
+		}
 		owner, repoName := c.splitRepo(repo)
 		opts := &gh.PullRequestListOptions{
 			State:       "open",
@@ -2590,11 +2601,27 @@ func ApplyDuplicatePRGuard(
 	redStale RedStaleFunc,
 	logger *slog.Logger,
 ) int {
+	return ApplyDuplicatePRGuardScoped(ctx, client, ledger, identity, result, redStale, nil, logger)
+}
+
+// ApplyDuplicatePRGuardScoped is ApplyDuplicatePRGuard with the claim scan
+// limited to the repos scanRepo keeps (see FetchClaimScanFor); a nil scanRepo
+// is exactly ApplyDuplicatePRGuard.
+func ApplyDuplicatePRGuardScoped(
+	ctx context.Context,
+	client *Client,
+	ledger *ClaimLedger,
+	identity HiveIdentity,
+	result *ActionableResult,
+	redStale RedStaleFunc,
+	scanRepo func(repo string) bool,
+	logger *slog.Logger,
+) int {
 	if ledger == nil || result == nil {
 		return 0
 	}
 
-	scan, err := client.FetchClaimScan(ctx, identity)
+	scan, err := client.FetchClaimScanFor(ctx, identity, scanRepo)
 	authoritative := err == nil
 	switch {
 	case err == nil || logger == nil:

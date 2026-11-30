@@ -162,6 +162,8 @@
         const data = await res.json();
         if (requestID !== _contributorFetchID) return;
         if (!Array.isArray(data.contributors)) throw new Error('Invalid contributor roster');
+        const clankerStats = (data.clanker_stats && typeof data.clanker_stats === 'object') ? data.clanker_stats : {};
+        data.contributors.forEach(c => { c.clanker_stats = clankerStats[String(c.github_username || '').toLowerCase()] || null; });
         _cachedContributors = data.contributors;
         renderContributorFilters(_cachedContributors);
         renderContributors(_cachedContributors);
@@ -284,6 +286,43 @@
       });
     }
 
+    /* Clanker MTTR and rework (hivecommons/hive#20604): all-time and the last
+       30 days, each with its sample size n. Under CLANKER_LOW_SAMPLE_N the
+       value stays and gets a "low sample" hint. */
+    const CLANKER_LOW_SAMPLE_N = 5;
+    function clankerDuration(sec) {
+      const m = Math.round((Number(sec) || 0) / 60);
+      if (m < 60) return m + 'm';
+      const h = m / 60;
+      if (h < 48) return (Math.round(h * 10) / 10) + 'h';
+      return (Math.round(h / 24 * 10) / 10) + 'd';
+    }
+    function clankerWindowText(w, kind) {
+      if (!w) return 'n/a';
+      const n = kind === 'mttr' ? (Number(w.n) || 0) : (Number(w.rework_n) || 0);
+      if (!n) return 'n/a';
+      const low = n < CLANKER_LOW_SAMPLE_N ? ' (low sample)' : '';
+      if (kind === 'mttr') return `${clankerDuration(w.mttr_median_s)} n=${n}${low}`;
+      return `mean ${Number(w.rework_mean) || 0} / median ${Number(w.rework_median) || 0} (CI ${Number(w.rework_ci) || 0}, review ${Number(w.rework_review) || 0}) n=${n}${low}`;
+    }
+    function clankerStatsCell(st, kind) {
+      if (!st || !st.all_time) return '<span class="text-muted">n/a</span>';
+      const all = clankerWindowText(st.all_time, kind);
+      const recent = clankerWindowText(st.last_30d, kind);
+      const since = (kind !== 'mttr' && st.rework_since) ? `\nRework tracked since ${st.rework_since}` : '';
+      return `<span class="contrib-clanker-stat" title="${esc('All-time: ' + all + '\nLast 30 days: ' + recent + since)}">${esc(all)}<br><span class="text-muted">30d: ${esc(recent)}</span></span>`;
+    }
+    function contributorClankerStatsBadge(c) {
+      const st = c && c.clanker_stats;
+      if (!st || !st.all_time) return '';
+      const prs = (Array.isArray(st.prs) ? st.prs : []).slice(0, 10)
+        .map(r => `${r.repo}#${r.pr} ${r.state}${r.mttr_s ? ' in ' + clankerDuration(r.mttr_s) : ''} · rework CI ${r.rework_ci || 0}, review ${r.rework_review || 0}${r.rework_tracked ? '' : ' (not tracked)'}`)
+        .join('\n');
+      const closed = Number(st.all_time.closed) || 0;
+      const tip = `MTTR all-time: ${clankerWindowText(st.all_time, 'mttr')}\nMTTR 30d: ${clankerWindowText(st.last_30d, 'mttr')}\nRework all-time: ${clankerWindowText(st.all_time, 'rework')}\nRework 30d: ${clankerWindowText(st.last_30d, 'rework')}\nClosed or abandoned: ${closed}${prs ? '\n\n' + prs : ''}`;
+      return `<span class="contrib-clanker-stats" title="${esc(tip)}">MTTR ${esc(clankerWindowText(st.all_time, 'mttr'))} · Rework ${esc(st.all_time.rework_n ? String(Number(st.all_time.rework_mean) || 0) + '/PR' : 'n/a')}${closed ? ' · Closed ' + closed : ''}</span>`;
+    }
+
     function contributorAbandonedBadge(c) {
       const count = Number(c.abandoned) || 0;
       if (count <= 0) return '';
@@ -402,6 +441,7 @@
             <div style="display:flex;flex-wrap:wrap;gap:var(--sp-6);margin-bottom:var(--sp-3);font-size:0.8rem;color:var(--muted)">
               <span>Completed: <strong class="text-default">${c.total_tasks_completed || 0}</strong></span>
               ${contributorAbandonedBadge(c)}
+              ${contributorClankerStatsBadge(c)}
               <span>Failed: <strong style="color:${(c.total_tasks_failed || 0) > 0 ? 'var(--red)' : 'var(--fg)'}">${c.total_tasks_failed || 0}</strong></span>
             </div>
             ${contributorQuotaHolds(c)}
@@ -511,6 +551,8 @@
           <td class="contrib-lb-num" title="Run stage completions credited to this contributor (#8349)">${leaderboardStagesText(e)}</td>
           <td class="contrib-lb-num contrib-lb-failed${(e.tasks_failed || 0) > 0 ? ' has-failures' : ''}">${e.tasks_failed || 0}</td>
           <td class="contrib-lb-num">${e.abandoned || 0}</td>
+          <td class="contrib-lb-stat">${clankerStatsCell(e.clanker_stats, 'mttr')}</td>
+          <td class="contrib-lb-stat">${clankerStatsCell(e.clanker_stats, 'rework')}</td>
         </tr>`;
       }).join('');
       setIfChanged(panel, `<div style="background:var(--card-bg);border:1px solid var(--border);border-radius:8px;overflow:hidden">
@@ -524,6 +566,8 @@
             <th class="contrib-lb-num">Stages</th>
             <th class="contrib-lb-num">Failed</th>
             <th class="contrib-lb-num">Abandoned</th>
+            <th title="Median time from grabbing an issue to the merge of its PR">MTTR</th>
+            <th title="Pushes after a red CI or a review kickback, per merged PR">Rework</th>
           </tr></thead>
           <tbody>${rows}</tbody>
         </table>

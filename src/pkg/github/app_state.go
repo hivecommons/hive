@@ -578,7 +578,7 @@ func (d AppAuthDiagnosis) Message() string {
 			"Please contact your hub administrator."
 
 	case AppStateNotInstalled:
-		return fmt.Sprintf("The KubeStellar Hive GitHub App is not installed on %s. "+
+		return fmt.Sprintf("The Hive GitHub App is not installed on %s. "+
 			"Until it is, agents cannot read issues or open pull requests. Install it from the link on this banner.", owner)
 
 	case AppStateWrongInstallation:

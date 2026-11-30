@@ -127,6 +127,10 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// scanner.skip_issues_with_open_pr, default on).
 	client.SetSkipIssuesWithOpenPR(b.cfg.Scanner.IsSkipIssuesWithOpenPR())
 	client.SetAdditionalBotLogins(b.cfg.GitHub.AdditionalBotLogins)
+	// The opt-in reviewer App identity (github.identities.reviewer, #20153)
+	// loaded at boot by startReviewerIdentity; a rebuilt client must carry it
+	// or reviews silently revert to the author App.
+	applyReviewerIdentity(client)
 	// Every unsolicited comment/label/review the client writes consults the
 	// one process-wide write-back gate (pkg/writeback); a rebuilt client
 	// must inherit it or the sweeps regress to ungated.
@@ -537,6 +541,9 @@ func (b *boot) applyGitHubClientDashboardHooks(client *github.Client) {
 	// agent_pr_created → pr_opened and pr_merged → merged, see
 	// recordLifecycleFromAudit.
 	client.SetAttributionAuditRecord(b.recordWriteAudit)
+	// #20604: a base sync the hive makes on a clanker PR is a rebase, not
+	// the clanker's rework, whichever path made it.
+	client.SetBranchUpdatedHook(b.dashSrv.NoteHiveBranchUpdated)
 	client.SetPRTerminalObservedHook(func(obs github.PRTerminalObservation) {
 		// #18493: an observed merge or close releases the PR's topic claim.
 		if state := topicStateForTerminal(obs.State); state != "" {

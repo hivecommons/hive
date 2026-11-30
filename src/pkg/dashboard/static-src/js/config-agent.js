@@ -144,7 +144,7 @@
           <div class="config-field-row">
             <div class="config-field">
               <label style="font-size:0.7rem">Owner</label>
-              <input type="text" id="cfg-agent-ps-owner" value="${esc((g.promptSource && g.promptSource.owner) || '')}" placeholder="e.g. kubestellar" data-input-action="markPromptSourceDirty">
+              <input type="text" id="cfg-agent-ps-owner" value="${esc((g.promptSource && g.promptSource.owner) || '')}" placeholder="e.g. hivecommons" data-input-action="markPromptSourceDirty">
             </div>
             <div class="config-field">
               <label style="font-size:0.7rem">Repo</label>
@@ -1077,7 +1077,7 @@
           <summary style="font-size:0.72rem;font-weight:600;color:var(--text);cursor:pointer">Import from repo</summary>
           <p style="font-size:0.65rem;color:var(--muted);margin:var(--sp-3) var(--sp-0)">Pull this agent's kick prompt from a file in a GitHub repo. The repo must be on the operator's allowlist. Owner, repo, and path are all required.</p>
           <div class="config-field-row">
-            <div class="config-field"><label style="font-size:0.7rem">Owner</label><input type="text" id="pt-ps-owner" value="${esc(ps.owner || '')}" placeholder="e.g. kubestellar"></div>
+            <div class="config-field"><label style="font-size:0.7rem">Owner</label><input type="text" id="pt-ps-owner" value="${esc(ps.owner || '')}" placeholder="e.g. hivecommons"></div>
             <div class="config-field"><label style="font-size:0.7rem">Repo</label><input type="text" id="pt-ps-repo" value="${esc(ps.repo || '')}" placeholder="e.g. hive"></div>
           </div>
           <div class="config-field-row">

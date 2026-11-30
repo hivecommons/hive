@@ -34,9 +34,10 @@ type featuresEnrichmentBody struct {
 	// empty (the default, off), "off" or "gitdm_high". Any other value is
 	// rejected, so a typo is never saved and silently read as off.
 	CustomersEnrichmentAutoAccept *string `json:"customersEnrichmentAutoAccept"`
-	// CustomersStore is customers.store: empty (the default, shadow), "json",
-	// "shadow", "colony" or "colony-only". Any other value is rejected. It is read once at
-	// startup, so a change applies on the next restart.
+	// CustomersStore is customers.store: empty (the default), "colony" or
+	// "colony-only", which all mean the colony store, the only one since
+	// #20150. The retired "json" and "shadow" and any other value are
+	// rejected.
 	CustomersStore *string `json:"customersStore"`
 }
 
@@ -103,9 +104,8 @@ func (b featuresEnrichmentBody) prepare() (func(*config.Config), error) {
 	}
 	if b.CustomersStore != nil {
 		v, err := featuresChoice(b.CustomersStore, config.ParseCustomersStoreMode, fmt.Sprintf(
-			"customers store must be empty (default %s), %s, %s, %s or %s",
-			config.DefaultCustomersStore, config.CustomersStoreJSON, config.CustomersStoreShadow, config.CustomersStoreColony,
-			config.CustomersStoreColonyOnly))
+			"customers store must be empty (default %s), %s or %s; json and shadow are retired",
+			config.DefaultCustomersStore, config.CustomersStoreColony, config.CustomersStoreColonyOnly))
 		if err != nil {
 			return nil, err
 		}
@@ -119,28 +119,41 @@ func (b featuresEnrichmentBody) prepare() (func(*config.Config), error) {
 }
 
 // featuresEnrichmentResponse is the GET side of featuresEnrichmentBody. Each
-// switch is reported as saved and as effective (env overrides and parent
-// switches applied), so the dialog can say when something else decides.
+// switch is reported as configured (the saved value, or its default when
+// unset), as effective (env overrides and parent switches applied), and with
+// the reason for the effective state, such as "On (default: CNCF project
+// detected: Argo)" or "Off (set in config)", which Settings shows.
 func featuresEnrichmentResponse(cfg *config.Config) map[string]interface{} {
 	e := cfg.Customers.Enrichment
 	// Only whether a token resolves, never its value.
 	tok, tokErr := e.CrowdDev.Token(context.Background())
+	master := cfg.CustomersEnrichmentDecision()
+	gitdm := cfg.CustomersEnrichmentGitdmDecision()
+	ds := cfg.CustomersEnrichmentDevstatsDecision()
+	crowd := cfg.CustomersEnrichmentCrowdDevDecision()
+	cncf := config.CustomersCNCFProject()
 	return map[string]interface{}{
 		"customersEnrichmentEnabled":             e.IsEnabled(),
-		"customersEnrichmentEffective":           cfg.CustomersEnrichmentEnabled(),
+		"customersEnrichmentEffective":           master.On,
+		"customersEnrichmentReason":              master.Reason,
 		"customersEnrichmentGitdmEnabled":        e.Gitdm.IsEnabled(),
-		"customersEnrichmentGitdmEffective":      cfg.CustomersEnrichmentGitdmEnabled(),
+		"customersEnrichmentGitdmEffective":      gitdm.On,
+		"customersEnrichmentGitdmReason":         gitdm.Reason,
 		"customersEnrichmentDevstatsEnabled":     e.Devstats.IsEnabled(),
-		"customersEnrichmentDevstatsEffective":   cfg.CustomersEnrichmentDevstatsEnabled(),
+		"customersEnrichmentDevstatsEffective":   ds.On,
+		"customersEnrichmentDevstatsReason":      ds.Reason,
+		"customersEnrichmentCNCFProject":         cncf.Project,
+		"customersEnrichmentCNCFState":           cncf.State,
 		"customersEnrichmentCrowdDevEnabled":     e.CrowdDev.IsEnabled(),
-		"customersEnrichmentCrowdDevEffective":   cfg.CustomersEnrichmentCrowdDevEnabled(),
+		"customersEnrichmentCrowdDevEffective":   crowd.On,
+		"customersEnrichmentCrowdDevReason":      crowd.Reason,
 		"customersEnrichmentCrowdDevTokenSet":    tokErr == nil && tok != "",
 		"customersEnrichmentGitdmRefresh":        e.Gitdm.RefreshInterval,
 		"customersEnrichmentDevstatsHourlyLimit": e.Devstats.HourlyLimit,
 		"customersEnrichmentAutoAccept":          e.AutoAccept,
 		"customersEnrichmentAutoAcceptEffective": cfg.CustomersEnrichmentAutoAccept(),
 		"customersStore":                         cfg.Customers.Store,
-		"customersStoreEffective":                cfg.CustomersStoreMode(),
+		"customersStoreEffective":                config.CustomersStoreColony,
 		"customersEnrichmentDefaults": map[string]interface{}{
 			"customersEnrichmentGitdmRefresh":        config.DefaultCustomersEnrichmentGitdmRefresh.String(),
 			"customersEnrichmentDevstatsHourlyLimit": config.DefaultCustomersEnrichmentDevstatsHourlyLimit,

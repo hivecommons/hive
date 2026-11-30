@@ -4015,6 +4015,9 @@ func (s *wsSession) handleReady(msg WSMessage) (stop bool) {
 		h.auditRelay(s.contributor, agentaudit.AuditRelayTaskAssigned,
 			&WSTaskAssign{TaskID: task.TaskID, Repo: task.Repo, Number: task.Number},
 			"generation", task.TaskGen, "kind", task.Kind, "mcp", false)
+		// The grab that starts the clanker's MTTR clock (hivecommons/hive#20604).
+		h.noteClankerGrab(s.contributor.profile.GitHubUsername,
+			&WSTaskAssign{Kind: task.Kind, Repo: task.Repo, Number: task.Number}, time.Now())
 		h.addActivity(s.contributor.profile.GitHubUsername, "picked up", s.contributor.role, s.contributor.cliBackend, s.contributor.model, s.contributor.reasoningEffort, taskDesc, s.contributor.advisor())
 		h.logger.Info("[contribute-ws] task assigned",
 			"username", s.contributor.profile.GitHubUsername,
@@ -5047,6 +5050,9 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				"model", auditRelayText(s.contributor.model))
 			h.attestRelayAudit(s.contributor, completedTask, msg.AuditShare)
 			h.appendTaskRun(runRec)
+			// The verified PR this issue task shipped joins the clanker's
+			// MTTR / rework ledger (hivecommons/hive#20604).
+			h.noteClankerPRLinked(s.contributor.profile.GitHubUsername, completedTask, verifiedPR, taskAssignedAt)
 			// #6450: a genuine completion proves the runtime works — clear
 			// the contributor's fast-failure streak.
 			h.resetContributorFailureStreak(identityOf(s.contributor))

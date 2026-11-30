@@ -90,6 +90,13 @@ type GitHubProxy struct {
 	// (outbound_prose.go). Zero means on, so every proxy, test literals
 	// included, filters unless the operator set HIVE_AGENT_PROSE_FILTER=false.
 	proseFilterOff bool
+	// aiAttributionFilterOff turns off removing AI tool attribution
+	// (Co-authored-by: Claude and the like, "Generated with" footers) from
+	// agent-written PR, issue and comment text (outbound_prose.go,
+	// hivecommons/hive#20620). Zero means on; the operator switch is
+	// HIVE_AGENT_AI_ATTRIBUTION_FILTER=false, which push_signoff.go reads
+	// for pushed lane commits too.
+	aiAttributionFilterOff bool
 	// uidMap is read through loadedUIDMap and swapped only by refreshUIDMap
 	// under uidMapMu (#18184): agents added at runtime land in uid-map.json
 	// after construction. uidMapPath/uidMapInfo are what the refresh compares
@@ -110,6 +117,10 @@ type GitHubProxy struct {
 	referenceRepos    map[string]ReferenceRepoPolicy
 	referenceDefaults map[string]referenceDefaultBranch
 	referenceLookup   referenceLookupFunc
+	// graphQLLookup is the GraphQL POST the lane write guard uses to resolve
+	// label, ref and repository node ids (nil = defaultGraphQLLookup; tests
+	// inject one). See lane_write_guard.go (#19545).
+	graphQLLookup graphQLLookupFunc
 	// reviewGuard holds the ownership seams for review-thread replies and
 	// own-comment deletes on the hive's own PRs (#19096, review_thread.go).
 	reviewGuard reviewGuardState
@@ -350,29 +361,30 @@ func newGitHubProxyWithCA(caCert tls.Certificate, caX509 *x509.Certificate, logg
 	}
 
 	p := &GitHubProxy{
-		listenAddr:          fmt.Sprintf("127.0.0.1:%d", proxyListenPort),
-		caCert:              caCert,
-		caX509:              caX509,
-		logger:              logger,
-		uidMap:              uidMap,
-		uidMapPath:          uidMapPath,
-		uidMapInfo:          uidMapInfo,
-		proxyAdvisoryOK:     advisoryOK,
-		allowPrivateForward: allowPrivateForward,
-		injectGHAuth:        injectGHAuth,
-		proseFilterOff:      !prosefilter.AgentWritesEnabled(),
-		allowedRepos:        allowed,
-		violations:          make(map[string]int),
-		certCache:           make(map[string]cachedCert),
-		inference:           newInferenceRouter(),
-		entitlements:        newEntitlementStore(),
-		inferenceAuth:       &inferenceAuthState{},
-		inferenceLastErrors: newInferenceLastErrorState(),
-		inferenceBudget:     &inferenceBudgetState{},
-		gatewayHealth:       inferencehealth.NewStore(),
-		githubBudget:        newAgentGitHubBudget(time.Now),
-		githubBudgetCap:     func(string) int { return config.DefaultAgentsGitHubAPIHourlyCap },
-		githubReserveFloor:  func() int { return config.DefaultGitHubAgentReserveFloor },
+		listenAddr:             fmt.Sprintf("127.0.0.1:%d", proxyListenPort),
+		caCert:                 caCert,
+		caX509:                 caX509,
+		logger:                 logger,
+		uidMap:                 uidMap,
+		uidMapPath:             uidMapPath,
+		uidMapInfo:             uidMapInfo,
+		proxyAdvisoryOK:        advisoryOK,
+		allowPrivateForward:    allowPrivateForward,
+		injectGHAuth:           injectGHAuth,
+		proseFilterOff:         !prosefilter.AgentWritesEnabled(),
+		aiAttributionFilterOff: !prosefilter.AIAttributionEnabled(),
+		allowedRepos:           allowed,
+		violations:             make(map[string]int),
+		certCache:              make(map[string]cachedCert),
+		inference:              newInferenceRouter(),
+		entitlements:           newEntitlementStore(),
+		inferenceAuth:          &inferenceAuthState{},
+		inferenceLastErrors:    newInferenceLastErrorState(),
+		inferenceBudget:        &inferenceBudgetState{},
+		gatewayHealth:          inferencehealth.NewStore(),
+		githubBudget:           newAgentGitHubBudget(time.Now),
+		githubBudgetCap:        func(string) int { return config.DefaultAgentsGitHubAPIHourlyCap },
+		githubReserveFloor:     func() int { return config.DefaultGitHubAgentReserveFloor },
 	}
 
 	// Pre-warm cert cache for known GitHub hosts to avoid startup burst

@@ -28,6 +28,11 @@ type enrichmentFeatures struct {
 		CrowdDevTokenSet    bool   `json:"customersEnrichmentCrowdDevTokenSet"`
 		GitdmRefresh        string `json:"customersEnrichmentGitdmRefresh"`
 		DevstatsHourlyLimit int    `json:"customersEnrichmentDevstatsHourlyLimit"`
+		Reason              string `json:"customersEnrichmentReason"`
+		GitdmReason         string `json:"customersEnrichmentGitdmReason"`
+		DevstatsReason      string `json:"customersEnrichmentDevstatsReason"`
+		CrowdDevReason      string `json:"customersEnrichmentCrowdDevReason"`
+		CNCFProject         string `json:"customersEnrichmentCNCFProject"`
 	} `json:"features"`
 }
 
@@ -61,19 +66,33 @@ func readEnrichmentFeatures(t *testing.T, s *Server) enrichmentFeatures {
 	return p
 }
 
+// setCNCFProjectDashboard sets the CNCF-project detection result for one
+// test and restores the previous one afterwards.
+func setCNCFProjectDashboard(t *testing.T, st config.CustomersCNCFProjectStatus) {
+	t.Helper()
+	prev := config.CustomersCNCFProject()
+	config.SetCustomersCNCFProject(st)
+	t.Cleanup(func() { config.SetCustomersCNCFProject(prev) })
+}
+
 // TestGovernorFeatures_CustomersEnrichmentRoundTrip covers
-// customers.enrichment.*: gitdm defaults on but enrichment defaults off;
-// a non-owner is refused, and the owner's values persist with their effective
+// customers.enrichment.*: enrichment and gitdm default on with Customers,
+// devstats defaults off without a CNCF project; a non-owner is refused, and the owner's values persist with their effective
 // value, an unrelated PUT leaves them alone, a provider follows its parents,
 // and the env overrides win.
 func TestGovernorFeatures_CustomersEnrichmentRoundTrip(t *testing.T) {
 	clearEnrichmentEnvDashboard(t)
+	setCNCFProjectDashboard(t, config.CustomersCNCFProjectStatus{State: config.CNCFProjectNone})
 	s := covApiServer(t)
 	s.deps.Config.Customers.Enrichment.CrowdDev.TokenFile = filepath.Join(t.TempDir(), "crowd")
 	got := readEnrichmentFeatures(t, s).Features
-	if got.Enabled || got.Effective || !got.GitdmEnabled || got.GitdmEffective || got.DevstatsEnabled ||
+	if !got.Enabled || !got.Effective || !got.GitdmEnabled || !got.GitdmEffective || got.DevstatsEnabled ||
 		got.DevstatsEffective || got.CrowdDevEnabled || got.CrowdDevEffective || got.CrowdDevTokenSet {
-		t.Fatalf("default payload = %+v, want only gitdm configured on", got)
+		t.Fatalf("default payload = %+v, want enrichment and gitdm on by default, devstats and crowd.dev off", got)
+	}
+	if got.Reason != "On (default)" || got.GitdmReason != "On (default)" ||
+		got.DevstatsReason != "Off (default: no CNCF project repos)" || got.CrowdDevReason != "Off (default)" {
+		t.Fatalf("default reasons = %+v", got)
 	}
 	all := map[string]any{
 		"customersEnrichmentEnabled":             true,
@@ -88,7 +107,7 @@ func TestGovernorFeatures_CustomersEnrichmentRoundTrip(t *testing.T) {
 	}); rec.Code != http.StatusForbidden {
 		t.Fatalf("non-owner PUT = %d, want 403", rec.Code)
 	}
-	if e := s.deps.Config.Customers.Enrichment; e.IsEnabled() || e.Gitdm.Enabled != nil || e.Gitdm.RefreshInterval != "" || e.Devstats.HourlyLimit != 0 {
+	if e := s.deps.Config.Customers.Enrichment; e.Enabled != nil || e.Gitdm.Enabled != nil || e.Gitdm.RefreshInterval != "" || e.Devstats.HourlyLimit != 0 {
 		t.Fatalf("a refused PUT changed the config: %+v", e)
 	}
 	if rec := doPut(s, "/api/config/governor/features", all); rec.Code != http.StatusOK {
@@ -137,8 +156,8 @@ func TestGovernorFeatures_CustomersEnrichmentRejectsBadValues(t *testing.T) {
 		if rec := doPut(s, "/api/config/governor/features", body); rec.Code != http.StatusBadRequest {
 			t.Errorf("%v = %d, want 400", body, rec.Code)
 		}
-		if s.deps.Config.Customers.Enrichment.IsEnabled() {
-			t.Fatalf("%v: a refused PUT turned enrichment on", body)
+		if s.deps.Config.Customers.Enrichment.Enabled != nil {
+			t.Fatalf("%v: a refused PUT saved the enrichment switch", body)
 		}
 	}
 	if rec := doPut(s, "/api/config/governor/features", map[string]any{"customersEnrichmentGitdmRefresh": ""}); rec.Code != http.StatusOK {
@@ -147,8 +166,8 @@ func TestGovernorFeatures_CustomersEnrichmentRejectsBadValues(t *testing.T) {
 }
 
 // With every enrichment switch at its default, a PUT of the existing
-// Customers toggles behaves exactly as before: nothing under
-// customers.enrichment is written.
+// Customers toggles writes nothing under customers.enrichment, so the
+// defaults (enrichment on, devstats by CNCF-project detection) keep deciding.
 func TestGovernorFeatures_CustomersEnrichmentAllOffNoChange(t *testing.T) {
 	clearEnrichmentEnvDashboard(t)
 	s := covApiServer(t)
@@ -161,8 +180,8 @@ func TestGovernorFeatures_CustomersEnrichmentAllOffNoChange(t *testing.T) {
 		e.CrowdDev.Enabled != nil || e.Gitdm.RefreshInterval != "" || e.Devstats.HourlyLimit != 0 {
 		t.Fatalf("enrichment written by an unrelated Customers PUT: %+v", e)
 	}
-	if s.deps.Config.CustomersEnrichmentEnabled() {
-		t.Fatal("enrichment must stay off")
+	if !s.deps.Config.CustomersEnrichmentEnabled() {
+		t.Fatal("enrichment must follow its default (on)")
 	}
 }
 
@@ -247,6 +266,36 @@ func TestCustomersEnrichmentSettings_CrowdDevToken(t *testing.T) {
 	}
 }
 
+// TestGovernorFeatures_CustomersEnrichmentReasons pins the Settings reason
+// text for the devstats default and for an explicit setting.
+func TestGovernorFeatures_CustomersEnrichmentReasons(t *testing.T) {
+	clearEnrichmentEnvDashboard(t)
+	setCNCFProjectDashboard(t, config.CustomersCNCFProjectStatus{State: config.CNCFProjectDetected, Project: "Argo", Repo: "argoproj/argo-cd"})
+	s := covApiServer(t)
+	got := readEnrichmentFeatures(t, s).Features
+	if !got.DevstatsEnabled || !got.DevstatsEffective || got.DevstatsReason != "On (default: CNCF project detected: Argo)" || got.CNCFProject != "Argo" {
+		t.Fatalf("CNCF-project hive = %+v", got)
+	}
+	if rec := doPut(s, "/api/config/governor/features", map[string]any{"customersEnrichmentDevstatsEnabled": false}); rec.Code != http.StatusOK {
+		t.Fatalf("PUT devstats off: %d", rec.Code)
+	}
+	got = readEnrichmentFeatures(t, s).Features
+	if got.DevstatsEnabled || got.DevstatsEffective || got.DevstatsReason != "Off (set in config)" {
+		t.Fatalf("forced off = %+v", got)
+	}
+	setCNCFProjectDashboard(t, config.CustomersCNCFProjectStatus{State: config.CNCFProjectUnavailable})
+	if rec := doPut(s, "/api/config/governor/features", map[string]any{"customersEnrichmentDevstatsEnabled": true}); rec.Code != http.StatusOK {
+		t.Fatalf("PUT devstats on: %d", rec.Code)
+	}
+	if got = readEnrichmentFeatures(t, s).Features; !got.DevstatsEffective || got.DevstatsReason != "On (set in config)" {
+		t.Fatalf("forced on = %+v", got)
+	}
+	s.deps.Config.Customers.Enrichment.Devstats.Enabled = nil
+	if got = readEnrichmentFeatures(t, s).Features; got.DevstatsEffective || got.DevstatsReason != "Off (default: CNCF project detection unavailable)" {
+		t.Fatalf("failed detection = %+v, want off", got)
+	}
+}
+
 func TestFeaturesTab_CustomersEnrichmentMarkup(t *testing.T) {
 	html := featuresMarkup(t)
 	for _, want := range []string{
@@ -263,7 +312,14 @@ func TestFeaturesTab_CustomersEnrichmentMarkup(t *testing.T) {
 		`yamlHint('customers.enrichment.devstats.hourly_limit')`,
 		`yamlHint('customers.enrichment.crowddev.enabled')`,
 		`yamlHint('customers.enrichment.crowddev.token_file')`,
-		`f.customersEnrichmentEffective !== f.customersEnrichmentEnabled`,
+		`${enrichmentStateLine(f.customersEnrichmentReason)}`,
+		`${enrichmentStateLine(f.customersEnrichmentGitdmReason)}`,
+		`${enrichmentStateLine(f.customersEnrichmentDevstatsReason)}`,
+		`${enrichmentStateLine(f.customersEnrichmentCrowdDevReason)}`,
+		`function enrichmentStateLine(reason)`,
+		`Currently: <b>${esc(String(reason))}</b>`,
+		`ON only for a CNCF-project hive`,
+		`ON by default whenever Customers is on`,
 		`data-action="saveCustomersCrowdDevToken"`,
 		`function saveCustomersCrowdDevToken(`,
 		`'/api/customers/enrichment/settings'`,

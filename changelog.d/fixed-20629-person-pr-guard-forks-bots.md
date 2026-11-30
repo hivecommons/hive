@@ -1,0 +1,1 @@
+- The person's-PR lane write guard now canonicalizes renamed or transferred repositories and finds fork PRs opened into the parent or source repository, treats only the hive's own App bot or configured hive logins (not every Bot) as the hive, and accepts legacy-format GraphQL node ids that GitHub answers in the next format.

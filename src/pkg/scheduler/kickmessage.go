@@ -715,11 +715,13 @@ func renderTemplatedKick(agentName, template string, render func(string) (string
 
 const governorWorkSourceRule = "The PRs/issues for this kick are listed in this prompt by the governor. Do not run `gh pr list`, `gh issue list`, or `gh search` to discover work. Use `gh pr view <n>` on supplied PR numbers and `gh issue view <n> --comments` only on supplied GitHub issue numbers, so you read each issue with its comments. For merged PR history only, `gh pr list --state merged` (no `--search` or `-S`) may be used only when the wrapper permits it for your tier; this does not authorize open-work discovery. If refused, do not retry or bypass the restriction. Prefer the compact form `hive-gh pr view <n>` / `hive-gh pr checks <n>` / `hive-gh issue view <n>` (fixed --json projection that keeps labels, author, head SHA, merge state, review decision and check conclusions; issue comments still come from `gh issue view <n> --comments`); add `--full` only when you need the complete record."
 
-// plainDashRule is the one-sentence house rule every agent kick carries: the
-// owner does not accept em-dashes in anything hive or its agents write. The
-// outbound relays also rewrite them (pkg/prosefilter), but telling the agent
-// keeps them out of files, commits and local notes the relays never see.
-const plainDashRule = "Never use em-dashes (or en-dashes as dashes) in anything you write; use a hyphen or rewrite the sentence."
+// plainDashRule is the house writing rule every agent kick carries: the
+// owner does not accept em-dashes in anything hive or its agents write, nor
+// AI tool attribution on commits and PRs (hivecommons/hive#20620). The
+// outbound relays also rewrite both (pkg/prosefilter), but telling the agent
+// keeps them out of files, commits and local notes the relays never see, and
+// covers backends (Copilot, Codex) whose CLI settings hive does not seed.
+const plainDashRule = "Never use em-dashes (or en-dashes as dashes) in anything you write; use a hyphen or rewrite the sentence. Never credit an AI tool on a commit or PR: no Co-authored-by trailer naming Claude, Copilot, Codex or any other AI, and no \"Generated with\" line; keep your Signed-off-by."
 
 // addPlainDashRule splices plainDashRule in under the kick header once.
 func addPlainDashRule(message string) string {

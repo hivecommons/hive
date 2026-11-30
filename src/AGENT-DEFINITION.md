@@ -285,6 +285,8 @@ spec:
     surge: 15m
 ```
 
+Importing a definition writes these into `governor.modes.<mode>` for the new agent, marks each one operator-owned so a pack apply does not reset it, and saves them with the agent. Each key must be a governor mode the hive defines, and each value must be a positive duration, `continuous`, a pause value (`pause`, `off`) or a valid time-of-day or cron schedule. Otherwise the preview and the import answer 400 and nothing is written. Approving a repo-discovered definition does not apply its cadences: the owner sets that agent's schedule, as with its backend and model.
+
 ---
 
 ## Schema Versioning

@@ -146,7 +146,9 @@ fi
 # Pin all four workflow integrations (hive, contributor, hub, hive-mx). The publisher test alone would still
 # pass if a later workflow edit bypassed it or forgot to stamp build metadata.
 workflow="$script_dir/../../.github/workflows/docker.yml"
-[[ $(grep -c 'io.kubestellar.hive.github-actions-run-number=' "$workflow") -eq 4 ]]
+# Each of the four builds has a docker.io retry copy (#20622) that must stamp
+# the same metadata, so the label appears twice per image.
+[[ $(grep -c 'io.kubestellar.hive.github-actions-run-number=' "$workflow") -eq 8 ]]
 [[ $(grep -c 'src/scripts/publish-image-tags.sh' "$workflow") -eq 4 ]]
 # #7721 Phase 1: v6 owns edge only. :latest/candidate/stable belong to the
 # v5 line. Every image row on this lane (mirror steps too) must pass

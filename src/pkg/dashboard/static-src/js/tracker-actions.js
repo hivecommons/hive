@@ -1215,7 +1215,14 @@
       if (p.el.parentNode) p.el.parentNode.removeChild(p.el);
       const trig = stageTrackerDecisionTrigger(p.key);
       if (trig) trig.setAttribute('aria-expanded', 'false');
-      if (refocus && trig && typeof trig.focus === 'function') trig.focus();
+      // Focus goes back to the trigger without reopening the popover: its
+      // focusin would pin it open again, so Esc never closed it and a
+      // picked action (Let hive decide) left a stale popover behind the
+      // preview, showing through the phone's full-screen sheet.
+      if (refocus && trig && typeof trig.focus === 'function') {
+        trig._hamDecisionRefocus = true;
+        try { trig.focus(); } finally { trig._hamDecisionRefocus = false; }
+      }
     }
     function stageTrackerDecisionTrigger(key) {
       const el = document.getElementById('activity-monitor-panel');
@@ -1306,7 +1313,15 @@
         stageTrackerCloseDecisionPop(false);
       }, STAGE_TRACKER_DECISION_LEAVE_MS);
     }
+    // A press on the trigger focuses it before its click lands (a tap on a
+    // phone: pointerdown, pointerup, focusin, click). The focusin used to
+    // pin the popover open and the click then read "already pinned" and
+    // closed it, so on a touch screen the popover, and the Let hive decide
+    // it leads with, never stayed up. Focus that a press caused within
+    // this window leaves the opening to the click.
+    const STAGE_TRACKER_DECISION_PRESS_FOCUS_MS = 1500;
     function stageTrackerWireDecisionPop(el) {
+      let pressed = null;
       el.addEventListener('pointerover', e => {
         const b = e.target.closest ? e.target.closest('.ham-decision-trigger') : null;
         if (b && el.contains(b) && e.pointerType !== 'touch') stageTrackerOpenDecisionPop(b, false);
@@ -1315,12 +1330,19 @@
         const b = e.target.closest ? e.target.closest('.ham-decision-trigger') : null;
         if (b) stageTrackerDecisionPopLeave();
       });
+      el.addEventListener('pointerdown', e => {
+        const b = e.target.closest ? e.target.closest('.ham-decision-trigger') : null;
+        pressed = b ? { b, at: Date.now() } : null;
+      });
       el.addEventListener('focusin', e => {
         const b = e.target.closest ? e.target.closest('.ham-decision-trigger') : null;
-        if (b) stageTrackerOpenDecisionPop(b, true);
+        if (!b || b._hamDecisionRefocus) return;
+        if (pressed && pressed.b === b && Date.now() - pressed.at < STAGE_TRACKER_DECISION_PRESS_FOCUS_MS) return;
+        stageTrackerOpenDecisionPop(b, true);
       });
       el.addEventListener('click', e => {
         const b = e.target.closest ? e.target.closest('.ham-decision-trigger') : null;
+        pressed = null;
         if (!b || e.metaKey || e.ctrlKey || e.shiftKey) return;
         e.preventDefault(); e.stopPropagation();
         if (_stageTrackerDecisionPop && _stageTrackerDecisionPop.key === b.dataset.hamDecision && _stageTrackerDecisionPop.pinned) { stageTrackerCloseDecisionPop(false); return; }
@@ -1730,7 +1752,7 @@
     // flagged PR, so the operator reads the security reason before
     // choosing Approve; '' when nothing in items is flagged.
     function stageTrackerSentinelPreface(items) {
-      return (items || []).filter(it => it && it.sentinel_alert && !it.sentinel_notice).map(it => '⚠ ' + stageTrackerRefOf(it) + ' — ' + stageTrackerSentinelTipWithPaths(it)).join('\n');
+      return (items || []).filter(stageTrackerSentinelAlertOpen).map(it => '⚠ ' + stageTrackerRefOf(it) + ' — ' + stageTrackerSentinelTipWithPaths(it)).join('\n');
     }
     // Every confirm a row action raises can be opted out of per browser,
     // per action id (the dialog's "Don't ask again for this action" box;
@@ -1818,13 +1840,17 @@
     }
     // Pure: one view model for every decision the preview can show — a
     // PR or an issue; direction, adopt, close, approve, recommend-only.
-    //   { title, subject, finding, decisions: [{ ref, sentence, why, next[], saw[], rule, rationale }],
+    //   { title, subject, finding, decisions: [{ ref, sentence, why, unchecked, next[], saw[], rule, rationale }],
     //     ruledOut[], rails, mergeable, mergeWhy, mergeAction, mergeLabel, danger }
     // saw is the plan's "What hive saw" facts ({label, value, state}); rule
     // and rationale are the rule that decided and its whole reason. All three
     // sit under Details, so the visible budget is unchanged.
+    // The finding is the row's sentinel preface, or, when the row predates
+    // the alert, the plan's own sentinel_finding: the chip and the danger
+    // primary follow the server's sentinel label either way.
     function stageTrackerDelegatePlanView(plans, sentinel) {
       plans = plans || [];
+      const finding = sentinel || plans.filter(pl => pl && pl.sentinel_alert).map(pl => '⚠ ' + (pl.ref || ('#' + pl.number)) + ' — ' + String(pl.sentinel_finding || STAGE_TRACKER_SENTINEL_TIP)).join('\n');
       // One item: "repo#N · title"; a batch names each item on its own
       // block instead, so no reference is printed twice.
       let subject = plans.length + ' items';
@@ -1836,6 +1862,7 @@
         ref: pl.ref || ('#' + pl.number),
         sentence: stageTrackerPlanSentence(pl),
         why: pl.why ? String(pl.why).trim() : '',
+        unchecked: pl.unchecked ? String(pl.unchecked).trim() : '',
         next: (pl.consequences || []).slice(0, STAGE_TRACKER_PLAN_NEXT_MAX).map(String),
         saw: (pl.saw || []).filter(f => f && f.label).map(f => ({ label: String(f.label), value: String(f.value || ''), state: f.state === 'ok' || f.state === 'blocks' ? f.state : 'info' })),
         rule: pl.rule_plain ? String(pl.rule_plain).trim() : '',
@@ -1851,7 +1878,7 @@
       return {
         title: STAGE_TRACKER_PLAN_TITLE,
         subject,
-        finding: sentinel || '',
+        finding,
         decisions,
         ruledOut,
         rails: STAGE_TRACKER_PLAN_RAILS,
@@ -1860,7 +1887,7 @@
         showMerge: stageTrackerDelegatePlanOffersMerge(plans),
         mergeAction: stageTrackerDelegatePlanMergeAction(plans),
         mergeLabel: stageTrackerDelegatePlanMergeLabel(plans),
-        danger: !!sentinel,
+        danger: !!finding,
       };
     }
     // Pure: the dialog's inner HTML from the view model. The Details
@@ -1875,6 +1902,7 @@
           + '<div class="ham-plan-eyebrow">' + esc(STAGE_TRACKER_PLAN_EYEBROW) + '</div>'
           + '<p class="ham-plan-sentence">' + esc(d.sentence) + '</p>'
           + (d.why ? '<p class="ham-plan-why"><span class="ham-plan-label">Why</span> ' + esc(d.why) + '</p>' : '')
+          + (d.unchecked ? '<p class="ham-plan-why ham-plan-unchecked">' + esc(d.unchecked) + '</p>' : '')
           + (d.next.length ? '<div class="ham-plan-label">Then</div><ol class="ham-plan-next">' + d.next.map(n => '<li>' + esc(n) + '</li>').join('') + '</ol>' : '')
           + '</div>';
       }).join('');
@@ -1898,7 +1926,7 @@
         .concat(view.ruledOut.length ? ['<div class="ham-plan-label">Why not the others</div><ul class="ham-plan-ruled-out">' + view.ruledOut.map(r => '<li>' + esc(r) + '</li>').join('') + '</ul>'] : [])
         .concat(['<p class="ham-plan-rails">' + esc(view.rails) + '</p>']);
       return '<div id="hive-dialog-title" class="hive-dialog-title">' + esc(view.title) + '</div>'
-        + '<div class="ham-plan-subject">' + esc(view.subject) + (view.finding ? ' <span class="ham-plan-chip" title="' + esc(view.finding) + '">⚠ Sentinel</span>' : '') + '</div>'
+        + '<div class="ham-plan-subject">' + esc(view.subject) + (view.finding ? ' ' + stageTrackerSentinelAlertChipHtml(view.finding) : '') + '</div>'
         + '<div class="hive-dialog-body ham-plan-body">' + blocks + '</div>'
         + '<details class="ham-plan-details"><summary>Details</summary>' + details.join('') + '</details>'
         + '<div class="hive-dialog-buttons">'
@@ -2051,7 +2079,7 @@
       const esc = hiveDialogEscape;
       const lines = Array.from({ length: STAGE_TRACKER_PLAN_SKELETON_LINES }, () => '<span class="ham-plan-skeleton-line" aria-hidden="true"></span>').join('');
       return '<div id="hive-dialog-title" class="hive-dialog-title">' + esc(STAGE_TRACKER_PLAN_TITLE) + '</div>'
-        + '<div class="ham-plan-subject">' + esc(subject) + (sentinel ? ' <span class="ham-plan-chip" title="' + esc(sentinel) + '">⚠ Sentinel</span>' : '') + '</div>'
+        + '<div class="ham-plan-subject">' + esc(subject) + (sentinel ? ' ' + stageTrackerSentinelAlertChipHtml(sentinel) : '') + '</div>'
         + '<div class="hive-dialog-body ham-plan-body ham-plan-skeleton" role="status" aria-live="polite">'
         + '<div class="ham-plan-eyebrow">' + esc(STAGE_TRACKER_PLAN_EYEBROW) + '</div>'
         + '<p class="ham-plan-loading"><span class="toast-spinner cue-acting-spin" aria-hidden="true"></span> ' + esc(caption || 'Asking the hive…') + '</p>'
@@ -2060,9 +2088,13 @@
     // Pure: the whole skeleton dialog — the content plus the buttons the
     // filled preview keeps: Cancel (focused, enabled), the merge button
     // (hidden until a plan offers it) and Let hive do that (disabled).
-    function stageTrackerDelegatePlanSkeletonHtml(subject, sentinel, caption) {
+    // sheet (a phone, stageTrackerIsPhoneSheet) makes the content the
+    // dialog's .modal-scroll body, so hiveWireDialog turns the preview into
+    // the dashboard's full-screen sheet: ✕, the body the only scroller, the
+    // buttons pinned to the bottom. Desktop keeps the centred dialog.
+    function stageTrackerDelegatePlanSkeletonHtml(subject, sentinel, caption, sheet) {
       const esc = hiveDialogEscape;
-      return '<div class="ham-plan-content">' + stageTrackerDelegatePlanSkeletonContent(subject, sentinel, caption) + '</div>'
+      return '<div class="ham-plan-content' + (sheet ? ' modal-scroll' : '') + '">' + stageTrackerDelegatePlanSkeletonContent(subject, sentinel, caption) + '</div>'
         + STAGE_TRACKER_PLAN_BUTTONS_OPEN
         + '<button type="button" class="hv-btn btn-secondary hive-dialog-btn cancel" data-initial-focus>Cancel</button>'
         + '<button type="button" class="hv-btn btn-secondary hive-dialog-btn ham-plan-merge" hidden>' + esc(STAGE_TRACKER_PLAN_BUTTON_MERGE) + '</button>'
@@ -2133,6 +2165,25 @@
       if (items.length !== 1) return items.length + ' items';
       return stageTrackerRefOf(items[0]) + (items[0].title ? ' · ' + stageTrackerPlanTruncate(items[0].title, STAGE_TRACKER_PLAN_TITLE_MAX) : '');
     }
+    // Pure: what the preview shows once load() settles, as { html } for the
+    // content (the buttons stay put) plus { view, would } when there is a
+    // plan to act on. Never throws: a failed or missing plan, or a reply
+    // the preview cannot draw, reads as the inline error with Retry, never
+    // a blank panel or a spinner that never ends.
+    function stageTrackerDelegatePlanResult(subject, sentinel, plans) {
+      const list = Array.isArray(plans) ? plans : [];
+      const failed = list.filter(pl => !pl || pl.error);
+      if (failed.length || !list.length) return { html: stageTrackerDelegatePlanErrorContent(subject, failed.length ? failed : [{ ref: subject, error: 'no plan' }]) };
+      try {
+        const view = stageTrackerDelegatePlanView(list, sentinel);
+        const html = stageTrackerDelegatePlanHtml(view);
+        const cut = html.indexOf(STAGE_TRACKER_PLAN_BUTTONS_OPEN);
+        const would = list.map(pl => pl.would || '?').filter((v, i, a) => a.indexOf(v) === i).join('/');
+        return { html: cut >= 0 ? html.slice(0, cut) : html, view, would };
+      } catch (e) {
+        return { html: stageTrackerDelegatePlanErrorContent(subject, [{ ref: subject, error: 'the preview could not be drawn (' + String(e && e.message || e) + ')' }]) };
+      }
+    }
     // The preview: resolves { chosen } for Let hive do that, { chosen,
     // merge: <action id> } for the merge button, null on Cancel. load()
     // resolves the plans (one per item); it runs again on Retry. opts:
@@ -2143,7 +2194,8 @@
         const overlay = document.createElement('div');
         overlay.className = 'hive-dialog-overlay';
         hiveRememberModalOpen(overlay);
-        overlay.innerHTML = '<div class="hive-dialog ham-plan-dialog" role="dialog" aria-modal="true" aria-labelledby="hive-dialog-title" aria-busy="true">' + stageTrackerDelegatePlanSkeletonHtml(opts.subject || '', sentinel, opts.caption) + '</div>';
+        const sheet = typeof stageTrackerIsPhoneSheet === 'function' && stageTrackerIsPhoneSheet();
+        overlay.innerHTML = '<div class="hive-dialog ham-plan-dialog" role="dialog" aria-modal="true" aria-labelledby="hive-dialog-title" aria-busy="true">' + stageTrackerDelegatePlanSkeletonHtml(opts.subject || '', sentinel, opts.caption, sheet) + '</div>';
         document.body.appendChild(overlay);
         const dlg = overlay.querySelector('.ham-plan-dialog');
         const content = overlay.querySelector('.ham-plan-content');
@@ -2167,23 +2219,20 @@
           let plans;
           try { plans = await load(); } catch (e) { plans = [{ ref: opts.subject || '', error: String(e && e.message || e) }]; }
           loading = false;
-          if (typeof opts.onSettled === 'function') opts.onSettled();
+          try { if (typeof opts.onSettled === 'function') opts.onSettled(); } catch (e) { /* the row caption only; the preview still fills */ }
           if (!overlay.parentNode) return;
           dlg.removeAttribute('aria-busy');
-          const failed = (plans || []).filter(pl => !pl || pl.error);
-          if (failed.length || !plans || !plans.length) {
-            content.innerHTML = stageTrackerDelegatePlanErrorContent(opts.subject || '', failed.length ? failed : [{ ref: opts.subject || '', error: 'no plan' }]);
+          const result = stageTrackerDelegatePlanResult(opts.subject || '', sentinel, plans);
+          content.innerHTML = result.html;
+          if (!result.view) {
             // Retry takes focus when it is offered; else Cancel, the one
             // button left that does anything.
             const retry = content.querySelector('.ham-plan-retry') || overlay.querySelector('.cancel');
             if (retry) retry.focus();
             return;
           }
-          view = stageTrackerDelegatePlanView(plans, sentinel);
-          would = plans.map(pl => pl.would || '?').filter((v, i, a) => a.indexOf(v) === i).join('/');
-          const html = stageTrackerDelegatePlanHtml(view);
-          const cut = html.indexOf(STAGE_TRACKER_PLAN_BUTTONS_OPEN);
-          content.innerHTML = cut >= 0 ? html.slice(0, cut) : html;
+          view = result.view;
+          would = result.would;
           if (merge && view.showMerge) {
             merge.hidden = false;
             merge.textContent = view.mergeLabel || STAGE_TRACKER_PLAN_BUTTON_MERGE;

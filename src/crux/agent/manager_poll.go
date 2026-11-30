@@ -451,11 +451,13 @@ func (m *Manager) pollTmuxOutputForAgent(agent *AgentProcess, ctx context.Contex
 			// prompt), classify how it ended — a clarifying question, a policy
 			// stand-down, a nothing-produced report — so the governor stops
 			// counting a delivered-but-fruitless kick as a completed one.
-			// Inference backends are classified from the stall watchdog
-			// instead (nudgeIfKickStalled), which already tracks their turn.
+			// Interactive inference backends are classified from the stall
+			// watchdog instead (nudgeIfKickStalled), which already tracks their
+			// turn. A headless Claude pane deliberately has no watchdog because
+			// its nudge would be typed into the shell, so it must use this path.
 			// The gate is cheap; the visible-pane capture only happens once the
 			// gate passes, and is throttled to one in kickOutcomePollEvery ticks.
-			if !IsInferenceBackend(effectiveBackend(agent)) {
+			if kickOutcomePollingEnabled(agent) {
 				outcomeTick++
 				if outcomeTick%kickOutcomePollEvery == 0 {
 					m.maybeSettleKickOutcome(agent, func() string { return m.captureVisiblePaneForAgent(agent) })

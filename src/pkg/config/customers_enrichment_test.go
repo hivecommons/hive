@@ -29,14 +29,27 @@ func clearEnrichmentEnv(t *testing.T) {
 	}
 }
 
-// With nothing configured enrichment is inactive and the knobs hold their
-// defaults: enrichment changes nothing until an owner turns it on.
-func TestCustomersEnrichmentDefaultsOff(t *testing.T) {
+// setCNCFProject sets the CNCF-project detection result for one test and
+// restores the previous one afterwards.
+func setCNCFProject(t *testing.T, s CustomersCNCFProjectStatus) {
+	t.Helper()
+	prev := CustomersCNCFProject()
+	SetCustomersCNCFProject(s)
+	t.Cleanup(func() { SetCustomersCNCFProject(prev) })
+}
+
+// With nothing configured and Customers on (its default), enrichment and
+// gitdm are on, devstats is off until CNCF-project detection finds a CNCF
+// project, crowd.dev is off, and the knobs hold their defaults.
+func TestCustomersEnrichmentDefaults(t *testing.T) {
 	clearEnrichmentEnv(t)
+	setCNCFProject(t, CustomersCNCFProjectStatus{})
 	for _, cfg := range []*Config{nil, {}} {
-		if cfg.CustomersEnrichmentEnabled() || cfg.CustomersEnrichmentGitdmEnabled() ||
-			cfg.CustomersEnrichmentDevstatsEnabled() || cfg.CustomersEnrichmentCrowdDevEnabled() {
-			t.Fatalf("enrichment must default off (cfg=%v)", cfg)
+		if !cfg.CustomersEnrichmentEnabled() || !cfg.CustomersEnrichmentGitdmEnabled() {
+			t.Fatalf("enrichment and gitdm must default on (cfg=%v)", cfg)
+		}
+		if cfg.CustomersEnrichmentDevstatsEnabled() || cfg.CustomersEnrichmentCrowdDevEnabled() {
+			t.Fatalf("devstats (no CNCF project yet) and crowd.dev must default off (cfg=%v)", cfg)
 		}
 		if got := cfg.CustomersEnrichmentGitdmRefresh(); got != DefaultCustomersEnrichmentGitdmRefresh {
 			t.Fatalf("refresh = %v, want default", got)
@@ -45,10 +58,131 @@ func TestCustomersEnrichmentDefaultsOff(t *testing.T) {
 			t.Fatalf("hourly limit = %d, want default", got)
 		}
 	}
+	if got := (&Config{}).CustomersEnrichmentGitdmDecision().Reason; got != "On (default)" {
+		t.Fatalf("gitdm reason = %q", got)
+	}
+}
+
+// The devstats default follows CNCF-project detection and fails closed:
+// pending, no match and a failed detection are all off.
+func TestCustomersEnrichmentDevstatsDefaultFollowsCNCFProject(t *testing.T) {
+	clearEnrichmentEnv(t)
+	cfg := &Config{}
+	for _, tc := range []struct {
+		status CustomersCNCFProjectStatus
+		on     bool
+		reason string
+	}{
+		{CustomersCNCFProjectStatus{}, false, "Off (default: CNCF project detection pending)"},
+		{CustomersCNCFProjectStatus{State: CNCFProjectNone}, false, "Off (default: no CNCF project repos)"},
+		{CustomersCNCFProjectStatus{State: CNCFProjectUnavailable}, false, "Off (default: CNCF project detection unavailable)"},
+		{CustomersCNCFProjectStatus{State: CNCFProjectDetected}, false, "Off (default: CNCF project detection pending)"},
+		{CustomersCNCFProjectStatus{State: CNCFProjectDetected, Project: "Argo", Repo: "argoproj/argo-cd"}, true, "On (default: CNCF project detected: Argo)"},
+	} {
+		setCNCFProject(t, tc.status)
+		d := cfg.CustomersEnrichmentDevstatsDecision()
+		if d.On != tc.on || d.Reason != tc.reason || d.Source != EnrichmentSourceDefault {
+			t.Errorf("%+v: decision = %+v, want on=%v reason %q", tc.status, d, tc.on, tc.reason)
+		}
+		if cfg.CustomersEnrichmentDevstatsEnabled() != tc.on || cfg.Customers.Enrichment.Devstats.IsEnabled() != tc.on {
+			t.Errorf("%+v: enabled accessors disagree with the decision", tc.status)
+		}
+		if !cfg.CustomersEnrichmentDevstatsDefaultApplies() {
+			t.Error("an unset devstats switch must let the default apply")
+		}
+	}
+}
+
+// An explicit setting always wins over the new defaults, and the env wins
+// over an explicit setting.
+func TestCustomersEnrichmentExplicitWinsOverDefault(t *testing.T) {
+	clearEnrichmentEnv(t)
+	on, off := true, false
+	detected := CustomersCNCFProjectStatus{State: CNCFProjectDetected, Project: "Argo", Repo: "argoproj/argo-cd"}
+
+	setCNCFProject(t, detected)
+	cfg := &Config{}
+	cfg.Customers.Enrichment.Devstats.Enabled = &off
+	if d := cfg.CustomersEnrichmentDevstatsDecision(); d.On || d.Reason != "Off (set in config)" || d.Source != EnrichmentSourceConfig {
+		t.Fatalf("explicit false on a CNCF-project hive = %+v, want off", d)
+	}
+	if cfg.CustomersEnrichmentDevstatsDefaultApplies() {
+		t.Fatal("an explicit devstats value must not let the default apply")
+	}
+	cfg.Customers.Enrichment.Gitdm.Enabled = &off
+	if d := cfg.CustomersEnrichmentGitdmDecision(); d.On || d.Reason != "Off (set in config)" {
+		t.Fatalf("explicit gitdm false = %+v, want off", d)
+	}
+
+	setCNCFProject(t, CustomersCNCFProjectStatus{State: CNCFProjectNone})
+	cfg.Customers.Enrichment.Devstats.Enabled = &on
+	if d := cfg.CustomersEnrichmentDevstatsDecision(); !d.On || d.Reason != "On (set in config)" {
+		t.Fatalf("explicit true on a non-CNCF hive = %+v, want on", d)
+	}
+	cfg.Customers.Enrichment.Gitdm.Enabled = &on
+	if !cfg.CustomersEnrichmentGitdmEnabled() {
+		t.Fatal("explicit gitdm true must stay on")
+	}
+
+	// An existing hive that saved enrichment off stays off.
+	cfg.Customers.Enrichment.Enabled = &off
+	for _, d := range []CustomersEnrichmentDecision{cfg.CustomersEnrichmentDecision(), cfg.CustomersEnrichmentGitdmDecision(), cfg.CustomersEnrichmentDevstatsDecision()} {
+		if d.On {
+			t.Fatalf("explicit enrichment false must keep everything off: %+v", d)
+		}
+	}
+	if got := cfg.CustomersEnrichmentDevstatsDecision().Reason; got != "Off (enrichment is off)" {
+		t.Fatalf("devstats reason under enrichment off = %q", got)
+	}
+	cfg.Customers.Enrichment.Enabled = nil
+
+	// Env overrides win both ways.
+	setCNCFProject(t, detected)
+	cfg.Customers.Enrichment.Devstats.Enabled = nil
+	t.Setenv(EnvCustomersEnrichmentDevstatsEnabled, "false")
+	if d := cfg.CustomersEnrichmentDevstatsDecision(); d.On || d.Source != EnrichmentSourceEnv ||
+		d.Reason != "Off (set by "+EnvCustomersEnrichmentDevstatsEnabled+")" {
+		t.Fatalf("env false on a CNCF-project hive = %+v", d)
+	}
+	if cfg.CustomersEnrichmentDevstatsDefaultApplies() {
+		t.Fatal("an env override must not let the default apply")
+	}
+	setCNCFProject(t, CustomersCNCFProjectStatus{State: CNCFProjectUnavailable})
+	t.Setenv(EnvCustomersEnrichmentDevstatsEnabled, "true")
+	if !cfg.CustomersEnrichmentDevstatsEnabled() {
+		t.Fatal("env true must turn devstats on whatever detection says")
+	}
+	t.Setenv(EnvCustomersEnrichmentGitdmEnabled, "false")
+	if cfg.CustomersEnrichmentGitdmEnabled() {
+		t.Fatal("env false must turn the gitdm default off")
+	}
+	t.Setenv(EnvCustomersEnrichmentEnabled, "false")
+	if cfg.CustomersEnrichmentEnabled() || cfg.CustomersEnrichmentDevstatsEnabled() {
+		t.Fatal("env false on the block must turn every provider off")
+	}
+}
+
+// With Customers off, neither new default turns anything on.
+func TestCustomersEnrichmentDefaultsNeedCustomers(t *testing.T) {
+	clearEnrichmentEnv(t)
+	setCNCFProject(t, CustomersCNCFProjectStatus{State: CNCFProjectDetected, Project: "Argo", Repo: "argoproj/argo-cd"})
+	off := false
+	cfg := &Config{Customers: CustomersConfig{Enabled: &off}}
+	for _, d := range []CustomersEnrichmentDecision{cfg.CustomersEnrichmentDecision(), cfg.CustomersEnrichmentGitdmDecision(), cfg.CustomersEnrichmentDevstatsDecision()} {
+		if d.On || d.Source != EnrichmentSourceCustomersOff || d.Reason != "Off (Customers is off)" {
+			t.Fatalf("Customers off: %+v, want off", d)
+		}
+	}
+	cfg.Customers.Enabled = nil
+	t.Setenv(EnvCustomersEnabled, "false")
+	if cfg.CustomersEnrichmentGitdmEnabled() || cfg.CustomersEnrichmentDevstatsEnabled() {
+		t.Fatal("HIVE_CUSTOMERS_ENABLED=false must keep both providers off")
+	}
 }
 
 func TestCustomersEnrichmentGitdmDefault(t *testing.T) {
 	clearEnrichmentEnv(t)
+	setCNCFProject(t, CustomersCNCFProjectStatus{})
 	on, off := true, false
 	cfg := &Config{Customers: CustomersConfig{Enrichment: CustomersEnrichmentConfig{Enabled: &on}}}
 	if !cfg.CustomersEnrichmentGitdmEnabled() || cfg.CustomersEnrichmentDevstatsEnabled() {

@@ -275,3 +275,25 @@ test('opening locks page scroll and closing (button or Escape) unlocks it', asyn
     delete global.document; delete global.window; delete global.fetch;
   }
 });
+
+test('opener: false builds no Ask button, needs no slot, and closing returns focus to returnFocus', async () => {
+  const dom = fakeDom();
+  global.document = dom.doc;
+  global.window = { matchMedia: () => ({ matches: false }) };
+  global.fetch = async () => ({ ok: true, json: async () => ({ enabled: true, consented: false, docs_url: 'https://docs.hivecommons.dev/' }) });
+  try {
+    const api = require(PANEL_PATH);
+    let focused = 0;
+    const back = { focus() { focused += 1; } };
+    const panel = await api.mount({ opener: false, returnFocus: () => back });
+    assert.ok(panel, 'the panel is built without a slot');
+    assert.ok(!panel.all().some(n => n.className === 'hive-ask-opener'), 'no Ask button inside the panel');
+    assert.equal(api.open(), true);
+    assert.equal(panel.hidden, false);
+    panel.fire('keydown', { key: 'Escape' });
+    assert.equal(panel.hidden, true);
+    assert.equal(focused, 1, 'Escape hands focus to returnFocus');
+  } finally {
+    delete global.document; delete global.window; delete global.fetch;
+  }
+});

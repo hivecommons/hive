@@ -72,18 +72,78 @@ func (c *Config) Save() error {
 // under the SAME lock as every other saver eliminates both the map-mutation
 // race (two goroutines writing c.Agents) and the file-level lost-write race.
 // Returns whether a change was made (false when already at the target state).
+//
+// A resume also clears `paused: true` from the agent's per-agent file
+// (/data/agent-configs/<name>.yaml). That file is the higher layer and its
+// pause is carried over every other layer at load, so leaving it set made a
+// resume last only until the next restart: the agent came back paused as
+// "persisted pause state" with no visible cause (hivecommons/hive#20628).
+// The file is cleared even when the in-memory flag is already false, so a
+// stale file pause is repaired by the next resume.
 func (c *Config) SetAgentPausedAndSave(name string, paused bool) (bool, error) {
 	saveMu.Lock()
 	defer saveMu.Unlock()
 	ac, ok := c.Agents[name]
-	if !ok || ac.Paused == paused {
+	if !ok {
 		return false, nil
+	}
+	var fileErr error
+	if !paused && ac.ReplicaOf == "" {
+		fileErr = c.clearAgentFilePauseLocked(name)
+	}
+	if ac.Paused == paused {
+		return false, fileErr
 	}
 	ac.Paused = paused
 	c.Agents[name] = ac
 	err := c.saveLocked()
 	c.syncAgentOverlayPausedLocked(name, paused)
-	return true, err
+	return true, errors.Join(fileErr, err)
+}
+
+// ClearAgentFilePauseFor clears a `paused: true` from name's per-agent file
+// without changing the in-memory pause, under saveMu. It is the dashboard's
+// repair path for a resume of an agent that is already running: Resume is
+// not called then, but a stale file pause would still re-pause the agent at
+// the next restart (hivecommons/hive#20628).
+func (c *Config) ClearAgentFilePauseFor(name string) error {
+	saveMu.Lock()
+	defer saveMu.Unlock()
+	if ac, ok := c.Agents[name]; !ok || ac.ReplicaOf != "" {
+		return nil
+	}
+	return c.clearAgentFilePauseLocked(name)
+}
+
+// recordAgentFilePause notes that name is held paused by its per-agent file,
+// for AgentFilePauses. A tombstoned or unknown agent is not recorded.
+func (c *Config) recordAgentFilePause(name string) {
+	if _, ok := c.Agents[name]; !ok || c.IsAgentRemoved(name) || c.Data.AgentsDir == "" {
+		return
+	}
+	if c.AgentFilePauses == nil {
+		c.AgentFilePauses = map[string]string{}
+	}
+	c.AgentFilePauses[name] = filepath.Join(c.Data.AgentsDir, name+".yaml")
+}
+
+// clearAgentFilePauseLocked clears a `paused: true` from name's per-agent
+// file, if the config has an agents dir and the file sets one. Caller holds
+// saveMu.
+func (c *Config) clearAgentFilePauseLocked(name string) error {
+	dir := c.Data.AgentsDir
+	if dir == "" {
+		return nil
+	}
+	cleared, err := ClearAgentFilePause(dir, name)
+	if err != nil {
+		return fmt.Errorf("clearing paused in per-agent file for %s: %w", name, err)
+	}
+	if cleared {
+		delete(c.AgentFilePauses, name)
+		log.Printf("[config] resume of agent %s cleared paused: true from %s", name, filepath.Join(dir, name+".yaml"))
+	}
+	return nil
 }
 
 // ReconcilePausedAndSave sets each named agent's Paused field to the given

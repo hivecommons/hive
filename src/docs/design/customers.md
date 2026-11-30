@@ -620,11 +620,20 @@ Any later proposal to send customer data to a hub is its own RFC and falls
 under that review.
 
 **Enrichment.** [Customers enrichment](../customers-enrichment.md) is the one
-reviewed outbound path for this section, and it is off by default with a
-switch per source. gitdm downloads public CNCF files and sends nothing about a
-person; devstats and crowd.dev send a confirmed customer's public GitHub login
-only, and are listed in [telemetry.md](../telemetry.md). Suggested people are
-never looked up, an affiliation found this way is only a suggestion, and Forget
+reviewed exception to "nothing leaves the hive" for data the hive sends, with a
+switch per source. gitdm (on by default with Customers) downloads public CNCF
+files and sends nothing about a person. devstats sends a confirmed customer's
+public GitHub login, and nothing else, to CNCF devstats; it is **on by default
+only on a CNCF-project hive** (one of its managed repos belongs to a CNCF
+project, found from the public devstats repo list, which itself sends nothing
+about anyone) and off everywhere else. crowd.dev is off by default and sends a
+login only with an owner's token. All of them are listed in
+[telemetry.md](../telemetry.md). To keep every login on the hive, set
+`customers.enrichment.devstats.enabled: false` or
+`customers.enrichment.enabled: false` (or the matching
+`HIVE_CUSTOMERS_ENRICHMENT_*` variable, or the Settings, Features switch); an
+explicit `false` always wins over the default. Suggested people are never
+looked up, an affiliation found this way is only a suggestion, and Forget
 erases enrichment.
 
 **Audit.** Profile open, export, forget, merge, split, accept, suggestion

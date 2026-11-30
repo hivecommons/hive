@@ -304,7 +304,12 @@ func (c *Client) isOwnThreadAuthor(cmt rawReviewComment) bool {
 	}
 	app := strings.TrimSuffix(strings.TrimSpace(c.appBotLogin), "[bot]")
 	login := strings.TrimSuffix(strings.TrimSpace(cmt.Author.Login), "[bot]")
-	return app != "" && login != "" && strings.EqualFold(app, login)
+	if app != "" && login != "" && strings.EqualFold(app, login) {
+		return true
+	}
+	// The reviewer App posts the hive's reviews and their threads when one
+	// is installed (#20562); those threads are the hive's own too.
+	return c.isReviewerLogin(cmt.Author.Login)
 }
 
 // classifyOwnReviewThread classifies one unresolved thread. isOwn decides

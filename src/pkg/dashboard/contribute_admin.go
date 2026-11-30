@@ -107,7 +107,30 @@ func (s *Server) handleContributorsList(w http.ResponseWriter, r *http.Request) 
 	jsonResponse(w, map[string]any{
 		"contributors":    profiles,
 		"contributorPool": s.contributorPoolStatus(profiles, window),
+		// Per-clanker MTTR / rework with each clanker's recent PRs, keyed
+		// by lowercased username (hivecommons/hive#20604).
+		"clanker_stats": s.clankerStatsEntries(profiles, now),
 	})
+}
+
+// clankerStatsEntries is the contributors API's clanker_stats block: every
+// listed contributor with a resolved PR, its stats and its recent PRs.
+func (s *Server) clankerStatsEntries(profiles []ContributorProfile, now time.Time) map[string]ClankerStatsEntry {
+	out := map[string]ClankerStatsEntry{}
+	all := s.clankerStatsByUser(now)
+	if len(all) == 0 {
+		return out
+	}
+	rows := s.clankerLedger().RowsByUser(clankerPRRowsMax)
+	for _, p := range profiles {
+		st := clankerStatsFor(all, p.GitHubUsername)
+		if st == nil {
+			continue
+		}
+		login := strings.ToLower(p.GitHubUsername)
+		out[login] = ClankerStatsEntry{ClankerStats: *st, PRs: rows[login]}
+	}
+	return out
 }
 
 func (s *Server) handleContributorGet(w http.ResponseWriter, r *http.Request) {

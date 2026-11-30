@@ -49,7 +49,7 @@
     }
 
     function renderGovMeetingAttendee() {
-      return '<div class="config-section" data-config-section="Meeting attendee"><h3>Meeting attendee</h3>' +
+      return '<div class="config-section" data-config-section="Meeting attendee"><h3>Meeting attendee ' + poweredByBadgeHtml('quorum') + '</h3>' +
         '<p class="text-muted fs-base">Who hive is in meetings: the persona\'s name, voice, language and manners, how often she speaks up unprompted, and how people invite her. ' +
         yamlHint('meetings.persona') + ' Changes apply after a restart.</p>' +
         '<div id="meeting-attendee-inline"><p class="muted-xs">Loading…</p></div></div>';

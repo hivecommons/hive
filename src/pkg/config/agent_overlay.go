@@ -390,6 +390,15 @@ func (c *Config) ClearAgentRemoved(name string) bool {
 // routed to the base agent's overlay instead, with the replica's identity
 // (id, beads_dir) restored to the base's. A review head cannot be routed —
 // its backend and model differ from the base by design — so it is refused.
+//
+// The file's `paused` value is the file's own: SaveAgentFile keeps whatever
+// the file already says and never writes the in-memory pause. A dashboard
+// edit of a paused agent (model, effort, pack reconcile) used to copy
+// `paused: true` into the file, and because a file pause is carried over
+// every other layer at load, a later resume lasted only until the next
+// restart (hivecommons/hive#20628). Pause state persists through
+// SetAgentPausedAndSave; a resume clears a file pause through it. The write
+// holds saveMu so it cannot interleave with that clear.
 func SaveAgentFile(dir, name string, agent AgentConfig) error {
 	if strings.Contains(name, "..") || strings.Contains(name, "/") || strings.Contains(name, "\\") {
 		return fmt.Errorf("invalid agent name %q", name)
@@ -424,20 +433,119 @@ func SaveAgentFile(dir, name string, agent AgentConfig) error {
 	agent.Managed = false
 	agent.ClearLoadState()
 
+	path := filepath.Join(dir, name+".yaml")
+	saveMu.Lock()
+	defer saveMu.Unlock()
+	agent.Paused = agentFilePaused(path)
+
 	data, err := yaml.Marshal(&agent)
 	if err != nil {
 		return fmt.Errorf("marshaling agent %s: %w", name, err)
 	}
+	return writeAgentFileAtomic(path, data, 0o644)
+}
 
-	path := filepath.Join(dir, name+".yaml")
-	tmpPath := path + ".tmp"
-	if err := os.WriteFile(tmpPath, data, 0o644); err != nil {
+// agentFilePaused reports whether the agent file at path says `paused: true`.
+// A missing or unparseable file counts as not paused.
+func agentFilePaused(path string) bool {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	var cur struct {
+		Paused bool `yaml:"paused"`
+	}
+	if yaml.Unmarshal(data, &cur) != nil {
+		return false
+	}
+	return cur.Paused
+}
+
+// writeAgentFileAtomic writes data to path through a uniquely named temp
+// file in the same directory and renames it into place, so two writers can
+// never rename each other's half-written file over the agent file.
+func writeAgentFileAtomic(path string, data []byte, perm os.FileMode) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return fmt.Errorf("creating temp file for agent file %s: %w", path, err)
+	}
+	tmpPath := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
 		return fmt.Errorf("writing agent file %s: %w", tmpPath, err)
 	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("writing agent file %s: %w", tmpPath, err)
+	}
+	if err := os.Chmod(tmpPath, perm); err != nil {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("setting mode on agent file %s: %w", tmpPath, err)
+	}
 	if err := os.Rename(tmpPath, path); err != nil {
+		_ = os.Remove(tmpPath)
 		return fmt.Errorf("renaming agent file %s: %w", path, err)
 	}
 	return nil
+}
+
+// ClearAgentFilePause sets `paused: false` in dir/<name>.yaml when the file
+// sets `paused: true`, and reports whether it changed the file. Every other
+// key, comment and value in the file is kept: only the pause is the resume's
+// to clear, and rewriting the whole entry through SaveAgentFile would also
+// re-validate (and could refuse) fields the resume never touched. A missing
+// file is not an error. See SetAgentPausedAndSave (hivecommons/hive#20628).
+func ClearAgentFilePause(dir, name string) (bool, error) {
+	if strings.Contains(name, "..") || strings.Contains(name, "/") || strings.Contains(name, "\\") {
+		return false, fmt.Errorf("invalid agent name %q", name)
+	}
+	path := filepath.Join(dir, name+".yaml")
+	info, err := os.Stat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("reading agent file %s: %w", path, err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false, fmt.Errorf("reading agent file %s: %w", path, err)
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return false, fmt.Errorf("parsing agent file %s: %w", path, err)
+	}
+	if doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return false, nil
+	}
+	root := doc.Content[0]
+	changed := false
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		if root.Content[i].Value != "paused" {
+			continue
+		}
+		val := root.Content[i+1]
+		var on bool
+		if val.Kind != yaml.ScalarNode || val.Decode(&on) != nil || !on {
+			continue
+		}
+		val.Tag = "!!bool"
+		val.Value = "false"
+		val.Style = 0
+		changed = true
+	}
+	if !changed {
+		return false, nil
+	}
+	out, err := yaml.Marshal(&doc)
+	if err != nil {
+		return false, fmt.Errorf("marshaling agent file %s: %w", path, err)
+	}
+	if err := writeAgentFileAtomic(path, out, info.Mode().Perm()); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // RemoveAgentFile deletes dir/<name>.yaml.

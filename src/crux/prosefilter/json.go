@@ -25,6 +25,9 @@ type Keys map[string]Kind
 type Stats struct {
 	Fields int
 	Dashes int
+	// Attributions counts the AI attribution lines StripAIAttributionJSON
+	// removed (hivecommons/hive#20620).
+	Attributions int
 }
 
 // AgentWritesEnv is the operator switch for rewriting text that an agent

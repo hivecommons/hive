@@ -183,6 +183,35 @@ if ! BASE_BRANCH="$(jq -er '.default_branch | select(type == "string" and length
   error "repository metadata did not contain a default branch"
 fi
 
+# hivecommons/hive#20654: a PR is measured against the branch it targets, not
+# the default branch. A PR on another release line compared with the default
+# branch reads hundreds of commits behind and gets MERGE_BASE, which would
+# push a cross-line merge. With no PR given, the default branch is the base.
+PR_FORK=false
+PR_DEPENDENCY_BOT=false
+PR_BEHIND_BY="unknown"
+PR_OID=""
+if [[ -n "$PR_NUMBER" ]]; then
+  if ! PR_JSON="$(gh pr view "$PR_NUMBER" --repo "$REPO" --json number,headRefOid,isCrossRepository,headRefName,author,baseRefName)"; then
+    error "could not read PR $REPO#$PR_NUMBER"
+  fi
+  PR_FORK="$(jq -r 'if .isCrossRepository == true then "true" else "false" end' <<<"$PR_JSON")"
+  # The same test as the hive's github.DependencyBotBranch
+  # (src/pkg/github/dependency_bot.go; keep the bot list in step): a
+  # renovate/ head ref, or a dependency-bot author. gh names an App author
+  # app/<slug> where the REST API says <slug>[bot]; both are accepted, and a
+  # plain user login of the same name is not, as in IsDependencyBotAuthor.
+  PR_DEPENDENCY_BOT="$(jq -r '
+      ((.headRefName // "") | startswith("renovate/")) as $ref
+      | ((.author.login // "") | ascii_downcase) as $login
+      | (["renovate", "dependabot", "mergeraptor"] | map(. + "[bot]", "app/" + .)) as $bots
+      | if $ref or ($bots | index($login)) != null then "true" else "false" end
+    ' <<<"$PR_JSON" 2>/dev/null || echo false)"
+  PR_OID="$(jq -r '.headRefOid // ""' <<<"$PR_JSON")"
+  PR_BASE="$(jq -r '.baseRefName // ""' <<<"$PR_JSON")"
+  [[ -n "$PR_BASE" ]] && BASE_BRANCH="$PR_BASE"
+fi
+
 # A commit may contain older attempts of the same named check after a rerun.
 # Select the newest attempt so a successful rerun clears an earlier failure.
 if ! BASE_RUNS_JSON="$(gh api "repos/$REPO/commits/$BASE_BRANCH/check-runs?per_page=100")"; then
@@ -225,7 +254,9 @@ fi
 if ! PULLS_JSON="$(gh api "repos/$REPO/pulls?state=open&per_page=100")"; then
   error "could not read open PRs for $REPO"
 fi
-if ! PRS_JSON="$(jq -ce '[.[] | {number, headRefOid: (.head.sha // "")}]' <<<"$PULLS_JSON")"; then
+# Only siblings targeting the same base are evidence (#20654): a PR on
+# another release line runs against different code.
+if ! PRS_JSON="$(jq -ce --arg base "$BASE_BRANCH" '[.[] | select((.base.ref // $base) == $base) | {number, headRefOid: (.head.sha // "")}]' <<<"$PULLS_JSON")"; then
   error "invalid open PR response for $REPO"
 fi
 
@@ -358,30 +389,9 @@ if (( SIBLING_COUNT >= THRESHOLD && DRIFT_SAMPLE > 0 )); then
     ' <<<"$PRS_JSON")
 fi
 
-# The PR under triage, when given: is its head in a fork (unpushable), is its
-# branch a dependency bot's (never merged into), and is it behind base (merge
-# base before diagnosing anything)?
-PR_FORK=false
-PR_DEPENDENCY_BOT=false
-PR_BEHIND_BY="unknown"
-PR_OID=""
+# The PR under triage, when given: is its head in a fork (unpushable), and is
+# it behind base (merge base before diagnosing anything)?
 if [[ -n "$PR_NUMBER" ]]; then
-  if ! PR_JSON="$(gh pr view "$PR_NUMBER" --repo "$REPO" --json number,headRefOid,isCrossRepository,headRefName,author)"; then
-    error "could not read PR $REPO#$PR_NUMBER"
-  fi
-  PR_FORK="$(jq -r 'if .isCrossRepository == true then "true" else "false" end' <<<"$PR_JSON")"
-  # The same test as the hive's github.DependencyBotBranch
-  # (src/pkg/github/dependency_bot.go; keep the bot list in step): a
-  # renovate/ head ref, or a dependency-bot author. gh names an App author
-  # app/<slug> where the REST API says <slug>[bot]; both are accepted, and a
-  # plain user login of the same name is not, as in IsDependencyBotAuthor.
-  PR_DEPENDENCY_BOT="$(jq -r '
-      ((.headRefName // "") | startswith("renovate/")) as $ref
-      | ((.author.login // "") | ascii_downcase) as $login
-      | (["renovate", "dependabot", "mergeraptor"] | map(. + "[bot]", "app/" + .)) as $bots
-      | if $ref or ($bots | index($login)) != null then "true" else "false" end
-    ' <<<"$PR_JSON" 2>/dev/null || echo false)"
-  PR_OID="$(jq -r '.headRefOid // ""' <<<"$PR_JSON")"
   if [[ -n "$PR_OID" ]]; then
     PR_BEHIND_BY="$(behind_by "$REPO" "$BASE_BRANCH" "$PR_OID")"
   fi

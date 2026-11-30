@@ -234,7 +234,8 @@ func (b *Broker) Run(ctx context.Context) (res Result, err error) {
 	}
 	// The commit message travels inside the pushed objects, out of the
 	// egress proxy's reach, so the broker applies the outbound dash rule to
-	// it here (hivecommons/hive#19103).
+	// it here (hivecommons/hive#19103), and removes AI tool attribution
+	// from it (hivecommons/hive#20620).
 	if b.sanitizeHeadCommitMessage(ctx) {
 		amended = true
 	}
@@ -249,6 +250,13 @@ func (b *Broker) Run(ctx context.Context) (res Result, err error) {
 		}
 		// The amend rewrote HEAD, so judge the commit that actually leaves.
 		if err := b.guardChangedFiles(ctx, &res); err != nil {
+			return b.fail(res, err)
+		}
+	}
+	if rewritten, err := b.cleanOutgoingAttribution(ctx, baseRef, baseExists); err != nil {
+		return b.fail(res, err)
+	} else if rewritten {
+		if err := b.rejudgeReplayedHead(ctx, &res, baseRef, baseExists); err != nil {
 			return b.fail(res, err)
 		}
 	}
@@ -526,30 +534,15 @@ const foreignSignoffAdvice = "a lane signs off only commits it authored. Do not 
 // carry the lane's Signed-off-by, and a commit someone else authored (or
 // committed) must not.
 func (b *Broker) rejectForgedLaneSignoffs(ctx context.Context, base string, baseExists bool) error {
-	laneName, laneEmail, err := b.laneGitIdentity(ctx)
-	if err != nil {
+	lane, ok, err := b.signoffLane(ctx)
+	if err != nil || !ok {
 		return err
 	}
-	if laneName == "" || laneEmail == "" {
-		return nil
-	}
-	lane := gitidentity.SignoffLane{Name: laneName, Emails: []string{laneEmail}}
-	if b.AgentName != "" {
-		if _, appEmail, ok := gitidentity.AppLinkedAgentIdentity(strings.TrimSpace(b.AgentName), b.AppBotUserID, b.AppBotLogin); ok && !strings.EqualFold(appEmail, laneEmail) {
-			lane.Emails = append(lane.Emails, appEmail)
-		}
-	}
+	laneName, laneEmail := lane.Name, lane.Emails[0]
 
 	// Merge commits (e.g. `git merge origin/<base>` for conflict resolution)
 	// are skipped, as the DCO App and Prow's plugin skip them.
-	var logArgs []string
-	if baseExists {
-		rangeSpec := base + "..HEAD"
-		logArgs = []string{"log", "--no-merges", "--format=%H%x00%an%x00%ae%x00%cn%x00%ce%x00%B%x1e", rangeSpec}
-	} else {
-		logArgs = []string{"log", "-1", "--no-merges", "--format=%H%x00%an%x00%ae%x00%cn%x00%ce%x00%B%x1e", "HEAD"}
-	}
-	out, err := b.git(ctx, logArgs...)
+	out, err := b.git(ctx, outgoingCommitLogArgs(base, baseExists)...)
 	if err != nil {
 		return fmt.Errorf("reading outgoing commits for sign-off guard: %w", err)
 	}

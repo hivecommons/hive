@@ -38,6 +38,7 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// handlers answer "not enabled" when deps.IssueClaims is nil.
 	s.registerClaimsRoutes()
 	s.registerWorkflowRoutes()
+	s.registerTaskWorkflowRoutes()
 	// Approval desk (RFC #4000). Routes register unconditionally; the handlers
 	// report "not enabled" when deps.ApprovalInbox is nil, so a disabled desk is
 	// an honest 200 the panel can render rather than a 404 that looks broken.
@@ -1549,6 +1550,16 @@ func (s *Server) handleQueuePRAutoMerge(w http.ResponseWriter, r *http.Request) 
 	}
 	if strings.EqualFold(author, user) {
 		jsonError(w, "users cannot queue their own pull requests", http.StatusForbidden)
+		return
+	}
+	// QueuePRAutoMerge submits the App's APPROVE review: on a PR wearing the
+	// sentinel label that is an approval past a person's gate (#20605), so
+	// it is refused like merge-now and queue-merge.
+	if on, err := s.pullRequestSentinelLabels(r.Context(), repo, number); err != nil {
+		jsonError(w, "reading the pull request labels: "+err.Error(), http.StatusBadGateway)
+		return
+	} else if len(on) > 0 {
+		jsonError(w, sentinelMergeRefusal(number, on[0]), http.StatusConflict)
 		return
 	}
 	if err := s.deps.GHClient.QueuePRAutoMerge(r.Context(), repo, number, user); err != nil {

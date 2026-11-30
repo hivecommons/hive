@@ -2,13 +2,18 @@ package main
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/review"
+	"github.com/hivecommons/hive/pkg/workflowmodel"
 )
 
 // mixedHiveConfig is a Forgejo hive with one repo (widgets) on Forgejo and one
@@ -233,5 +238,225 @@ func TestEnrichGitHubPRsHandsGitHubHiveTheSameSlice(t *testing.T) {
 	})
 	if !called {
 		t.Error("enrich not called on a GitHub-only hive")
+	}
+}
+
+// TestGitHubPRViewKeepsOnlyGitHubPRsOnMixedHive pins hivecommons/hive#19709:
+// the GitHub-client steps of the eval cycle (review threads, PR follow-ups,
+// the hold guard's branch upkeep) see only the GitHub share of a mixed hive,
+// and the result they were derived from keeps its forge PRs.
+func TestGitHubPRViewKeepsOnlyGitHubPRsOnMixedHive(t *testing.T) {
+	cfg := mixedHiveConfig("https://fj.example")
+	prs := []github.PullRequest{{Repo: "widgets", Number: 1}, {Repo: "gh-repo", Number: 2}}
+	result := &github.ActionableResult{
+		PRs: github.PRResult{
+			Count:       len(prs),
+			Items:       prs,
+			Held:        []github.PullRequest{{Repo: "widgets", Number: 3}, {Repo: "gh-repo", Number: 4}},
+			Attributed:  []github.PullRequest{{Repo: "widgets", Number: 5}},
+			StaleDrafts: []github.PullRequest{{Repo: "gh-repo", Number: 6}, {Repo: "widgets", Number: 7}},
+		},
+	}
+	setHoldItems(result, []github.HoldItem{
+		{Repo: "widgets", Number: 3, Type: "pr"},
+		{Repo: "gh-repo", Number: 4, Type: "pr"},
+		{Repo: "widgets", Number: 9, Type: "issue"},
+	})
+
+	view := githubPRView(cfg, result)
+	if view == result {
+		t.Fatal("mixed hive got the result itself, not a GitHub-only view")
+	}
+	for name, list := range map[string][]github.PullRequest{
+		"items": view.PRs.Items, "held": view.PRs.Held, "attributed": view.PRs.Attributed, "stale drafts": view.PRs.StaleDrafts,
+	} {
+		for _, pr := range list {
+			if pr.Repo != "gh-repo" {
+				t.Errorf("%s: forge PR %s#%d reached the GitHub view", name, pr.Repo, pr.Number)
+			}
+		}
+	}
+	if view.PRs.Count != 1 || len(view.PRs.Held) != 1 || len(view.PRs.StaleDrafts) != 1 {
+		t.Errorf("view PRs = %+v, want one GitHub PR in items, held and stale drafts", view.PRs)
+	}
+	if view.Hold.Total != 1 || view.Hold.Items[0].Repo != "gh-repo" {
+		t.Errorf("view hold = %+v, want only gh-repo's held PR", view.Hold)
+	}
+	if result.PRs.Count != 2 || len(result.PRs.Held) != 2 || result.Hold.Total != 3 {
+		t.Errorf("source result was changed: prs=%+v hold=%+v", result.PRs, result.Hold)
+	}
+
+	if githubClientForRepo(cfg, &github.Client{}, "widgets") != nil {
+		t.Error("forge repo got a GitHub client for per-PR reads")
+	}
+	if githubClientForRepo(cfg, &github.Client{}, "gh-repo") == nil {
+		t.Error("GitHub repo lost its GitHub client")
+	}
+}
+
+// TestGitHubPRViewIsTheResultOnGitHubHive pins that a GitHub-only hive is
+// untouched: every step keeps acting on the result itself.
+func TestGitHubPRViewIsTheResultOnGitHubHive(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Project.Repos = []string{"a"}
+	result := &github.ActionableResult{PRs: github.PRResult{Items: []github.PullRequest{{Repo: "a", Number: 1}}}}
+	if githubPRView(cfg, result) != result {
+		t.Error("GitHub-only hive was handed a copy")
+	}
+	client := &github.Client{}
+	if githubClientForRepo(cfg, client, "a") != client {
+		t.Error("GitHub-only hive lost its client")
+	}
+}
+
+// githubHitCounter is a GitHub API stand-in that records every request, so a
+// test can pin that a forge PR never reached GitHub.
+type githubHitCounter struct {
+	mu    sync.Mutex
+	paths []string
+}
+
+func (g *githubHitCounter) handler() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		g.mu.Lock()
+		g.paths = append(g.paths, r.Method+" "+r.URL.Path)
+		g.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"message":"Not Found"}`))
+	}
+}
+
+func (g *githubHitCounter) hits() []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return append([]string(nil), g.paths...)
+}
+
+// TestReviewLaneKeepsForgePRsOffGitHubOnMixedHive pins the review lane's
+// GitHub-client steps on a mixed hive (hivecommons/hive#19709): a forge PR's
+// no-findings acknowledgement goes to its own forge, the planner's diff reads
+// report unknown, the outcome ledger does not resolve it, and neither the
+// human-decision nor the priority label is written to a same-named GitHub repo.
+func TestReviewLaneKeepsForgePRsOffGitHubOnMixedHive(t *testing.T) {
+	t.Setenv(forgejoTestTokenEnv, forgejoTestToken)
+	var (
+		fjMu    sync.Mutex
+		fjPosts []string
+	)
+	fj := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fjMu.Lock()
+		fjPosts = append(fjPosts, r.Method+" "+r.URL.Path)
+		fjMu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"id":1}`))
+	}))
+	defer fj.Close()
+	ghHits := &githubHitCounter{}
+	ghSrv := httptest.NewServer(ghHits.handler())
+	defer ghSrv.Close()
+
+	cfg := mixedHiveConfig(fj.URL)
+	cfg.Review.HumanDecisionLabel = "needs-human"
+	logger := discardLogger()
+	ghClient := github.NewClientForTest(ghSrv.URL, "acme", []string{"widgets", "gh-repo"}, logger)
+	ctx := context.Background()
+
+	postReviewAcknowledgements(ctx, reviewAckPosterFor(cfg, ghClient, logger), review.DispatchPlan{
+		Acknowledgements: []review.ReviewAcknowledgement{{Repo: "widgets", Number: 10, HeadSHA: "abc", Body: "no findings"}},
+	}, logger)
+	fjMu.Lock()
+	posts := append([]string(nil), fjPosts...)
+	fjMu.Unlock()
+	if len(posts) != 1 || posts[0] != "POST /api/v1/repos/acme/widgets/issues/10/comments" {
+		t.Errorf("forge posts = %v, want the acknowledgement on the forge PR", posts)
+	}
+
+	reads := reviewPlannerReadsFor(cfg, ghClient, logger)
+	if files, known := reads.ReviewPRChangedFiles(ctx, "widgets", 10); known || files != nil {
+		t.Errorf("forge PR changed files = %v known=%v, want unknown", files, known)
+	}
+	if d := reads.ReviewDeltaDiff(ctx, "acme/widgets", "aaa", "bbb"); d.Known || d.PreviousHead != "aaa" {
+		t.Errorf("forge PR delta = %+v, want unknown against aaa", d)
+	}
+	if reads.ReviewHeadsSamePatch(ctx, "widgets", "main", "aaa", "bbb") {
+		t.Error("forge PR heads read as the same patch")
+	}
+
+	if _, err := reviewOutcomeStatesFor(cfg, ghClient).GetPRState(ctx, "acme/widgets", 10); !errors.Is(err, errRepoNotOnGitHub) {
+		t.Errorf("forge PR state err = %v, want errRepoNotOnGitHub", err)
+	}
+
+	applyHumanDecisionLabels(ctx, cfg, ghClient, &github.ActionableResult{}, review.DispatchPlan{
+		State: review.DispatchState{Human: []review.HumanReviewHold{{Repo: "acme/widgets", Number: 10}}},
+	}, logger)
+
+	queue := githubReviewQueue(cfg, []github.ReviewQueueEntry{{Repo: "widgets", Number: 10}, {Repo: "gh-repo", Number: 8}})
+	if len(queue) != 1 || queue[0].Repo != "gh-repo" {
+		t.Errorf("priority-label queue = %+v, want only gh-repo#8", queue)
+	}
+
+	if hits := ghHits.hits(); len(hits) != 0 {
+		t.Errorf("GitHub was asked about the forge PR: %v", hits)
+	}
+}
+
+// TestReviewLaneGitHubHiveKeepsTheClient pins that a GitHub-only hive's review
+// lane takes the GitHub client itself, exactly as before.
+func TestReviewLaneGitHubHiveKeepsTheClient(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Project.Repos = []string{"a"}
+	client := &github.Client{}
+	if got, ok := reviewPlannerReadsFor(cfg, client, discardLogger()).(*github.Client); !ok || got != client {
+		t.Error("GitHub-only hive's planner lost its client")
+	}
+	if got, ok := reviewAckPosterFor(cfg, client, discardLogger()).(*github.Client); !ok || got != client {
+		t.Error("GitHub-only hive's acknowledgements lost their client")
+	}
+	if got, ok := reviewOutcomeStatesFor(cfg, client).(*github.Client); !ok || got != client {
+		t.Error("GitHub-only hive's outcome ledger lost its client")
+	}
+	if reviewPlannerReadsFor(cfg, nil, discardLogger()) != nil || reviewAckPosterFor(cfg, nil, discardLogger()) != nil {
+		t.Error("no client must read as a nil interface")
+	}
+	queue := []github.ReviewQueueEntry{{Repo: "a", Number: 1}}
+	if got := githubReviewQueue(cfg, queue); len(got) != 1 {
+		t.Errorf("GitHub-only queue = %+v, want it unchanged", got)
+	}
+}
+
+// TestWorkflowDispatchReplyKeepsForgeItemsOffGitHubOnMixedHive pins the
+// workflow-dispatch reply lookup on a mixed hive (hivecommons/hive#19709): a
+// forge item's reply is never read from a same-named GitHub repo's comments;
+// the lookup fails closed. A GitHub item on the same hive still reads GitHub.
+func TestWorkflowDispatchReplyKeepsForgeItemsOffGitHubOnMixedHive(t *testing.T) {
+	ghHits := &githubHitCounter{}
+	ghSrv := httptest.NewServer(ghHits.handler())
+	defer ghSrv.Close()
+
+	cfg := mixedHiveConfig("http://forgejo.invalid")
+	logger := discardLogger()
+	ghClient := github.NewClientForTest(ghSrv.URL, "acme", []string{"widgets", "gh-repo"}, logger)
+	reply := workflowDispatchReplyFor(context.Background(), cfg, ghClient)
+
+	forgeItem := github.WorkflowDispatch{Repo: "acme/widgets", Number: 10, Target: workflowmodel.DispatchTarget{Reply: "/go"}}
+	if _, found, err := reply(forgeItem); found || !errors.Is(err, errRepoNotOnGitHub) {
+		t.Errorf("forge item reply found=%v err=%v, want errRepoNotOnGitHub", found, err)
+	}
+	if hits := ghHits.hits(); len(hits) != 0 {
+		t.Errorf("GitHub was asked about the forge item: %v", hits)
+	}
+
+	githubItem := github.WorkflowDispatch{Repo: "acme/gh-repo", Number: 8, Target: workflowmodel.DispatchTarget{Reply: "/go"}}
+	_, _, _ = reply(githubItem)
+	hits := ghHits.hits()
+	if len(hits) == 0 {
+		t.Fatal("GitHub item's reply never reached GitHub")
+	}
+	for _, h := range hits {
+		if !strings.Contains(h, "/acme/gh-repo/") {
+			t.Errorf("unexpected GitHub request %q, want only gh-repo reads", h)
+		}
 	}
 }

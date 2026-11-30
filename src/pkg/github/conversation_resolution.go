@@ -269,7 +269,7 @@ func (c *Client) ResolveOwnReviewThreadsForHumanMerge(ctx context.Context, repo 
 			if c.ownThreadsReadyReplied(t) {
 				return
 			}
-			if err := c.replyToReviewThread(ctx, t.ID, ownThreadsReadyReply); err != nil {
+			if err := c.replyToReviewThread(ctx, t.ID, ownThreadsReadyReply, false); err != nil {
 				c.logger.Warn("review threads: could not reply in the hive's own thread before resolving it",
 					slog.String("repo", repo), slog.Int("number", number), slog.String("thread", t.ID),
 					slog.String("error", err.Error()))

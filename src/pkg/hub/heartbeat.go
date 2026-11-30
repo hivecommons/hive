@@ -187,6 +187,9 @@ type LeaderboardEntry struct {
 	// LeaderboardStageCreditWeight after cross-hive merge (#8349). nil when no
 	// hive reported stage counts for this contributor (unknown, never zero).
 	StageCredit *int `json:"stage_credit,omitempty"`
+	// ClankerStats is the clanker's MTTR and rework; mergeLeaderboards
+	// combines it across public hives (hivecommons/hive#20604).
+	ClankerStats *spoke.ClankerStats `json:"clanker_stats,omitempty"`
 }
 
 // UpgradeDrainReport mirrors spoke.UpgradeDrainReport: the spoke is holding an

@@ -1312,3 +1312,21 @@ func TestEnforceHoldGuardDashboardRelease(t *testing.T) {
 		})
 	}
 }
+
+// hivecommons/hive#19709: on a mixed hive a forge PR gets no GitHub client, so
+// the operator-approval lookup must still honour a head-keyed approval on the
+// exact current head, but never carry one over a "base refresh" read from a
+// same-named GitHub repo.
+func TestHoldGuardOperatorApprovalWithoutGitHubClientIsExactHeadOnly(t *testing.T) {
+	decisions := swapHoldGuardHumanChangeRequests(t)
+	recordHoldGuardDecision(t, decisions, "p1", "clubanderson", review.HumanChangeRequestKindApprove)
+	cfg := escalationTestConfig()
+	cfg.Dashboard.AuthorizedUsers = []string{"clubanderson:owner"}
+
+	if login, ok := holdGuardOperatorApproval(context.Background(), cfg, nil, "acme/widgets", 7, "p1"); !ok || login != "clubanderson" {
+		t.Fatalf("exact-head approval with no GitHub client = (%q, %v), want (clubanderson, true)", login, ok)
+	}
+	if login, ok := holdGuardOperatorApproval(context.Background(), cfg, nil, "acme/widgets", 7, "m1"); ok {
+		t.Fatalf("approval on p1 must not cover m1 without a GitHub base-refresh check, got %q", login)
+	}
+}

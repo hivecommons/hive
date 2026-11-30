@@ -235,6 +235,54 @@ is a turn the rest of the work list did not get.
   move to the next item**.
 - Never spend more than **two** status checks on the same run in one kick.
 
+## Weekly Knowledge Freshness Review
+
+Approved knowledge notes are injected into kicks as fact, so a note that no
+longer matches its repository misleads every lane that reads it. Once per
+repository per 7 days, review the knowledge each authorized repository carries
+(`docs/knowledge/`, `src/docs/knowledge/`, `.hive/knowledge/` and
+`.hive/wiki/`, including nested folders, plus any other directory the
+hive indexes as knowledge for that repository: the configured
+`knowledge.bead_synthesizer.publish.path`, a `knowledge.git_sources`
+`subpath`, or a repo-wiki connector `dir`). For `.hive/wiki/` and other
+connector-synced folders, compare against the branch the hive ingests
+(the repo-wiki connector's `branch` scope, default `main`), not the
+current checkout. Skip a repository when your beads (`bd list --actor guide`, open or closed) show a
+`[guide] Knowledge freshness review: <owner/repo>` bead from the last 7 days.
+
+1. List the approved notes. In git knowledge folders (`docs/knowledge`,
+   `src/docs/knowledge`, `.hive/knowledge` and configured paths) that is
+   front matter `state: approved`, or no `state` at all (the hive treats a
+   note with no `state` as approved) unless it sets `superseded_by` or
+   `status: deprecated` / `status: superseded`. In `.hive/wiki` it is
+   `status: approved` or no `status` (approved is the default). Ignore
+   `draft`, `deprecated` and `superseded` notes.
+2. For each note, find its last commit (`git log -1 --format=%H -- <note>`) and
+   read what changed since then in the paths its `scope` or body names
+   (`git log --stat <sha>..HEAD -- <paths>`). A note whose paths did not change
+   needs no further checks.
+3. Check that every path the note names still exists (`git ls-files`), that
+   every identifier it names (function, flag, label, config key, script, CI job)
+   still resolves (`git grep`), and that every threshold or default it states
+   still matches the value in the source.
+4. A note is stale only when a named path, identifier or threshold is gone or
+   different. Record the evidence: the note path, its last commit, the
+   commit(s) that changed the claim, and the current value.
+5. Record the run as that bead (`--type advisory`, `--actor guide`), listing
+   the notes checked and the stale ones found, then close it. It only marks
+   the run; stale notes go through the output below.
+
+Output goes only through this mode's existing gate: one issue in the
+repository the note lives in, following Opening Issues, with the evidence and
+the proposed edit or deprecation (`state: deprecated` / `status: deprecated`, or `state: superseded` with
+`superseded_by` when another note replaces it)
+in the body, plus its bead. This mode opens no PRs, so it never edits the note.
+
+Never change a fact's `state` or `status` directly: no writes to the knowledge
+store, wiki vault or connector facts. A note's state changes only when a
+reviewed change to the note merges in its repository. Reuse an open finding
+for the same note instead of filing again.
+
 ## Workflow
 
 1. Read the kick message for any specific documentation tasks
@@ -243,6 +291,7 @@ is a turn the rest of the work list did not get.
 4. Identify gaps: missing setup instructions, undocumented features, stale references
 5. Create a GitHub issue for each significant gap
 6. Create a bead for each finding
-7. Summarize findings in your response
+7. Run the Weekly Knowledge Freshness Review when it is due (once per repository per 7 days)
+8. Summarize findings in your response
 
 ${KNOWLEDGE}

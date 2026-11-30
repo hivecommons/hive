@@ -2,6 +2,7 @@ package hub
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -233,6 +234,10 @@ func (s *HubServer) handleChangeCustomerConsent(w http.ResponseWriter, r *http.R
 }
 
 func (s *HubServer) customerConsentError(w http.ResponseWriter, err error) {
+	if errors.Is(err, errCRMStoreUnavailable) {
+		writeJSONError(w, http.StatusServiceUnavailable, "customer store unavailable; try again once the hub has opened it")
+		return
+	}
 	s.logger.Warn("customer consent store failed", "error", err)
 	writeJSONError(w, http.StatusInternalServerError, "could not access consent records")
 }

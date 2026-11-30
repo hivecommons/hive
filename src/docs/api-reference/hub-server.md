@@ -12,6 +12,13 @@ Private hives, agent rows, and empty usernames are excluded. Contributors
 with only abandoned PRs remain visible; rows with no counts and no activity
 are omitted. The added count does not change ranking.
 
+Each row may also carry `clanker_stats`, the clanker's MTTR and rework over
+`all_time` and `last_30d` with sample sizes (see
+[Clanker MTTR and rework](../operator-reference.md#clanker-mttr-and-rework)).
+For a clanker on several public hives, counts and means are summed exactly;
+a median combined from more than one hive is the `n`-weighted mean of the
+per-hive medians, and the window is marked `"approximate": true`.
+
 
 Part of the [Dashboard REST API reference](../api-reference.md); see that page for how auth levels and `pkg/<file>:<line>` source citations are read and checked. Edit this file for routes in this area and run `src/scripts/check-api-reference-citations.sh --fix` to resync citations.
 
