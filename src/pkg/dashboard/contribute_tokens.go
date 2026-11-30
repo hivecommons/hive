@@ -383,8 +383,16 @@ func (h *ContributeWSHub) mintTaskToken(forge, tier, repo string) (string, error
 	if h != nil && h.server != nil && h.server.deps != nil {
 		cfg = h.server.deps.Config
 	}
-	if repo != "" && cfg.ForgeKindForRepo(repo) != forge {
-		return "", fmt.Errorf("task forge %q does not match configured forge for repository %q", forge, repo)
+	if repo != "" {
+		// Resolve the configured forge the way selection does: any kind that is
+		// not a known non-GitHub forge (including a typo or "GitHub") is GitHub.
+		configured := config.ForgeGitHub
+		if !cfg.RepoOnGitHub(repo) {
+			configured = cfg.ForgeKindForRepo(repo)
+		}
+		if configured != forge {
+			return "", fmt.Errorf("task forge %q does not match configured forge for repository %q", forge, repo)
+		}
 	}
 	switch forge {
 	case "github":
