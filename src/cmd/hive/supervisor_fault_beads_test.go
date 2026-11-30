@@ -6,6 +6,7 @@ import (
 
 	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/pkg/beads"
+	"github.com/hivecommons/hive/pkg/kickoutcome"
 )
 
 func supervisorFaultTestStores(t *testing.T) map[string]*beads.Store {
@@ -145,4 +146,30 @@ func TestSyncSupervisorFaultBeadsBeadRoleAndNoSupervisor(t *testing.T) {
 	}
 	// No stores: no panic.
 	syncSupervisorFaultBeads(statusTestProcs(), nil, time.Now(), nil)
+}
+
+// A fault bead the eval cycle opens and closes during a supervisor kick is the
+// hive's write, not the supervisor's, so the kick's Beads leaves it out
+// (hivecommons/hive#20486). A bead the supervisor files itself still counts.
+func TestSupervisorFaultBeadsDoNotCountTowardSupervisorKick(t *testing.T) {
+	procs := statusTestProcs()
+	stores := supervisorFaultTestStores(t)
+	store := stores["supervisor"]
+	start := time.Now().UTC().Add(-time.Minute)
+
+	syncSupervisorFaultBeads(procs, stores, time.Now(), nil)
+	procs["scanner"].WatchdogConditions[1].Status = crux.ConditionTrue
+	syncSupervisorFaultBeads(procs, stores, time.Now(), nil)
+	if open, closed := supervisorFaultBeads(store); len(open) != 0 || len(closed) != 1 {
+		t.Fatalf("fault bead not opened and closed: open=%v closed=%v", open, closed)
+	}
+	if _, err := store.Create("supervisor's own finding", beads.TypeTask, beads.PriorityMedium, "supervisor", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	rs := []kickoutcome.Record{{StartedAt: start}}
+	kickOutcomeBeads(rs, store, "supervisor", time.Now().UTC().Add(time.Minute))
+	if b := rs[0].Beads; b == nil || b.Created != 1 || b.Closed != 0 {
+		t.Fatalf("kick beads = %+v, want only the supervisor's own create", b)
+	}
 }
