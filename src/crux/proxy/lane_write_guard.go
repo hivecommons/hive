@@ -247,6 +247,18 @@ func (p *GitHubProxy) laneLabelRemovalRefusal(req *http.Request, agentName, repo
 // field, so a guarded mutation always matches.
 var laneGraphQLGuardedRe = regexp.MustCompile(`(?i)(label|\b(createCommitOnBranch|updateRef|updateRefs|deleteRef|mergeBranch)\b)`)
 
+// laneGraphQLGuarded reports whether the guard must parse gq. A label input
+// passed as a variable (updatePullRequest(input:$in) with labelIds inside
+// $in) never spells "label" in the document, so the decoded variables are
+// matched too; json.Marshal writes ASCII letters unescaped.
+func laneGraphQLGuarded(gq graphQLRequest) bool {
+	if laneGraphQLGuardedRe.MatchString(gq.Query) {
+		return true
+	}
+	vars, err := json.Marshal(gq.Variables)
+	return err != nil || laneGraphQLGuardedRe.Match(vars)
+}
+
 // laneGraphQLTargets is what a mutation document asks the guard to check.
 type laneGraphQLTargets struct {
 	labelNames []string    // label names set directly (createLabel, updateLabel)
@@ -274,7 +286,7 @@ func (p *GitHubProxy) laneGraphQLRefusal(req *http.Request, agentName string, bo
 	if err := json.Unmarshal(body, &gq); err != nil {
 		return "" // GraphQLAllowed refuses an unreadable body
 	}
-	if !isGitHubGraphQLMutation(gq.Query) || !laneGraphQLGuardedRe.MatchString(gq.Query) {
+	if !isGitHubGraphQLMutation(gq.Query) || !laneGraphQLGuarded(gq) {
 		return ""
 	}
 	g := parseScopedGraphQL(body)
