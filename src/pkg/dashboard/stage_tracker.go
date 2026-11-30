@@ -1056,13 +1056,24 @@ func stageTrackerBaseRedFinisherReason(it StageTrackerItem) string {
 		return "Red because the base branch is red" + checks + "; it moves on once the base branch's CI recovers"
 	}
 	if rest, ok := strings.CutPrefix(reason, stageengineprstage.StageReasonSharedCIIncident); ok {
-		incident := "a shared-CI incident"
-		if rest = strings.TrimSpace(rest); rest != "" {
-			incident = "shared-CI incident #" + rest
-		}
-		return "Red because of " + incident + "; it moves on once the incident closes"
+		return sharedCIIncidentWaitReason(strings.TrimSpace(rest))
 	}
 	return ""
+}
+
+// sharedCIIncidentWaitPrefix leads the wait reason of a PR red because of
+// a numbered shared-CI incident.
+const sharedCIIncidentWaitPrefix = "Red because of shared-CI incident #"
+
+// sharedCIIncidentWaitReason says that a PR red because of shared-CI
+// incident number incident ("" when unknown) waits on it. The 050 / 060
+// finisher above and the stalled 070 rule (ownership_hive_fix_stalled.go)
+// share it.
+func sharedCIIncidentWaitReason(incident string) string {
+	if incident == "" {
+		return "Red because of a shared-CI incident; it moves on once the incident closes"
+	}
+	return sharedCIIncidentWaitPrefix + incident + "; it moves on once the incident closes"
 }
 
 // Stage numbers the tracker lays out by. Pinned to stagelabels.Table in

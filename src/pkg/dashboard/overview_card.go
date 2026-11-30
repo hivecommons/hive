@@ -1159,6 +1159,12 @@ func cardStageCode(stage int, what string) string {
 }
 
 func cardPRWaitingBand(row cardPRRow, o *Ownership) OverviewCardBand {
+	if kind, ok := hivePRFixDeferredWaiting(o); ok {
+		// A stalled 070 hive PR whose red is deferred to an open shared-CI
+		// incident or to external CI (ownership_hive_fix_stalled.go): the
+		// reason names the incident, and the row moves on once it closes.
+		return cardBand(cardBandWaitingOnItem, "wait:"+kind, o.Reason)
+	}
 	switch cardPRWaitingCause(row.pr, row.held) {
 	case cardWaitHold:
 		return cardBand(cardBandHumanHold, "wait:hold", "A person put a hold on it or paused it from the dashboard.")
