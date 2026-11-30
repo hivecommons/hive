@@ -21,10 +21,6 @@ const (
 	nativeQueueReasonMethod  = prstage.AutoMergeReasonNativeQueueMethod
 	nativeQueueReasonPaused  = "repo-paused-or-disabled"
 
-	// nativeQueueReasonChecksFailing is the skip reason when GitHub refuses an
-	// enqueue because required status checks are failing.
-	nativeQueueReasonChecksFailing = prstage.AutoMergeReasonNativeQueuePrefix + "-checks-failing"
-
 	// Lanes passed to reconcileNativeQueueGate by callers outside the three
 	// authoring lanes.
 	nativeQueueLaneQueued   = "queued"
