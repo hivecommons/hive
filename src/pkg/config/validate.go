@@ -83,6 +83,9 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 		(strings.TrimSpace(c.GitHub.Forge_) == "" || c.GitHub.ResolvedAppID() == 0) {
 		return fmt.Errorf("github.token, github.app_id or github.forge is required")
 	}
+	if err := c.validateGitHubIdentities(); err != nil {
+		return err
+	}
 	if c.GitHub.GraphQLPRBatchPageSize < 0 || c.GitHub.GraphQLPRBatchPageSize > 100 {
 		return fmt.Errorf("github.graphql_pr_batch_page_size must be between 1 and 100, or 0 for the default")
 	}
@@ -616,6 +619,40 @@ func (c *Config) validateReviewPerspectiveModels() error {
 		if strings.TrimSpace(entry.Model) == "" {
 			return fmt.Errorf("review.perspective_models[%s]: model is required", name)
 		}
+	}
+	return nil
+}
+
+// validateGitHubIdentities refuses github.identities shapes that would put a
+// reviewer App where it cannot work or would weaken the author/reviewer split
+// (#20559, phase 1 of #20153). Absent identities pass untouched.
+func (c *Config) validateGitHubIdentities() error {
+	ids := c.GitHub.Identities
+	if ids == nil {
+		return nil
+	}
+	if c.AllReposOffGitHub() {
+		return fmt.Errorf("github.identities: not supported when every repo is on a non-GitHub forge (project.forge %q)", c.Project.ForgeKind())
+	}
+	r := ids.Reviewer
+	if r == nil {
+		return nil
+	}
+	if r.AllowApprove != nil {
+		return fmt.Errorf("github.identities.reviewer.allow_approve: not supported; a reviewer APPROVE is always posted as COMMENT and merge stays on the author App - remove the key")
+	}
+	if r.AppID <= 0 {
+		return fmt.Errorf("github.identities.reviewer.app_id is required and must be positive")
+	}
+	if r.InstallationID <= 0 {
+		return fmt.Errorf("github.identities.reviewer.installation_id is required and must be positive")
+	}
+	authorID := c.GitHub.ResolvedAppID()
+	if authorID == 0 || c.GitHub.IsPlaceholderApp() {
+		return fmt.Errorf("github.identities.reviewer requires the author GitHub App (github.app_id); PAT-only auth (github.token) cannot carry a reviewer App")
+	}
+	if r.AppID == authorID {
+		return fmt.Errorf("github.identities.reviewer.app_id %d is the author App (github.app_id); the reviewer must be a separate App", r.AppID)
 	}
 	return nil
 }
