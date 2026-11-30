@@ -51,8 +51,13 @@ type personPRFake struct {
 	listStatus int
 	base       string
 	listed     []string // the head= query of every list call
-	merges     int
-	green      *ciFixture
+	repoStatus int      // fails GET /repos/o/r when set
+	fork       bool     // o/r is a fork of up/r
+	upstream   []map[string]any
+	// upstreamListed is the head= query of every up/r list call.
+	upstreamListed []string
+	merges         int
+	green          *ciFixture
 }
 
 func (f *personPRFake) handler(w http.ResponseWriter, r *http.Request) {
@@ -78,7 +83,25 @@ func (f *personPRFake) handler(w http.ResponseWriter, r *http.Request) {
 		}
 		enc(prs)
 	case r.Method == http.MethodGet && r.URL.Path == "/repos/o/r":
+		if f.repoStatus != 0 {
+			w.WriteHeader(f.repoStatus)
+			return
+		}
+		if f.fork {
+			enc(map[string]any{"full_name": "o/r", "default_branch": "main", "fork": true, "parent": map[string]any{"full_name": "up/r"}, "source": map[string]any{"full_name": "up/r"}})
+			return
+		}
 		enc(map[string]any{"full_name": "o/r", "default_branch": "main"})
+	case r.Method == http.MethodGet && r.URL.Path == "/repos/old/r":
+		// A renamed repository answers under its current name.
+		enc(map[string]any{"full_name": "o/r", "default_branch": "main"})
+	case r.Method == http.MethodGet && r.URL.Path == "/repos/up/r/pulls":
+		f.upstreamListed = append(f.upstreamListed, r.URL.Query().Get("head"))
+		prs := f.upstream
+		if prs == nil {
+			prs = []map[string]any{}
+		}
+		enc(prs)
 	case r.Method == http.MethodGet && r.URL.Path == "/repos/o/r/pulls/42":
 		enc(map[string]any{
 			"number": 42, "state": "open",
@@ -347,4 +370,44 @@ func TestMergeRequestWatcherStackedOnPersonPR(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The control-plane lookup canonicalizes the repository and, for a fork,
+// asks its parent too, the same lookup the egress proxy makes (#20629).
+func TestPersonPRHeadRefusalCanonicalAndFork(t *testing.T) {
+	realPersonPRChecks(t)
+	t.Run("renamed repository", func(t *testing.T) {
+		f, c := newPersonPRFake(t)
+		f.heads["o:topic"] = []map[string]any{headPRJSON(7, "bob", "User")}
+		reason, err := c.PersonPRHeadRefusal(context.Background(), "old", "r", "topic", "")
+		if err != nil || !strings.Contains(reason, "#7") {
+			t.Fatalf("reason=%q err=%v, want the PR found under the current name", reason, err)
+		}
+	})
+	t.Run("fork PR into the parent", func(t *testing.T) {
+		f, c := newPersonPRFake(t)
+		f.fork = true
+		f.upstream = []map[string]any{headPRJSON(11, "bob", "User")}
+		reason, err := c.PersonPRHeadRefusal(context.Background(), "o", "r", "topic", "")
+		if err != nil || !strings.Contains(reason, "#11") {
+			t.Fatalf("reason=%q err=%v, want the parent's PR found", reason, err)
+		}
+		if len(f.upstreamListed) != 1 || f.upstreamListed[0] != "o:topic" {
+			t.Fatalf("parent list calls = %v, want one for head o:topic", f.upstreamListed)
+		}
+	})
+	t.Run("fork with no PR anywhere", func(t *testing.T) {
+		f, c := newPersonPRFake(t)
+		f.fork = true
+		if reason, err := c.PersonPRHeadRefusal(context.Background(), "o", "r", "topic", ""); reason != "" || err != nil {
+			t.Fatalf("reason=%q err=%v, want allowed", reason, err)
+		}
+	})
+	t.Run("repository lookup fails", func(t *testing.T) {
+		f, c := newPersonPRFake(t)
+		f.repoStatus = http.StatusBadGateway
+		if reason, err := c.PersonPRHeadRefusal(context.Background(), "o", "r", "topic", ""); err == nil || reason != "" {
+			t.Fatalf("reason=%q err=%v, want an error", reason, err)
+		}
+	})
 }

@@ -37,7 +37,11 @@ import (
 // local merge brings the base's commits, authored by people, into the push.
 //
 // GraphQL createCommitOnBranch onto an exempt branch is attributed to the
-// App by GitHub, so only the push path needs this.
+// App by GitHub, so it is left alone. The GraphQL ref moves (updateRef,
+// updateRefs, mergeBranch, mergePullRequest and the auto-merge and queue
+// mutations into the branch) could point it at commits authored as the
+// person, so lane_write_guard.go refuses them on an exempt person's PR head
+// outright (exemptRefMoveRefusalText).
 
 // maxExemptPushBoundaries bounds the compare lookups one ref update may
 // cost (each existing commit the new pack commits build on is one).
@@ -112,6 +116,14 @@ func exemptLaneIdentity(lane gitidentity.SignoffLane, name, email string) bool {
 // that adds a commit not authored and committed by a hive lane.
 func exemptPushRefusalText(ref string, pr pushHeadPR, why string) string {
 	return fmt.Sprintf("push refused: %s is the head branch of #%d, opened by %s. It carries the %s label, so its merge commit keeps each commit's author, and every commit a hive lane adds to it must be authored and committed by that lane (%s). Rewrite the commits with your own git identity and push again; to bring in the base branch, use the PR's update-branch instead of merging it locally", ref, pr.Number, pr.User.Login, mergeMethodMergeLabel, why)
+}
+
+// exemptRefMoveRefusalText refuses a GraphQL ref move (updateRef,
+// updateRefs, mergeBranch, or merging a PR into the branch) onto an exempt
+// person's PR head: it can point the branch at commits authored as anyone
+// (REST git/commits takes any author), and the guard does not read them.
+func exemptRefMoveRefusalText(ref string, pr pushHeadPR) string {
+	return fmt.Sprintf("write refused: %s is the head branch of #%d, opened by %s. It carries the %s label, so its merge commit keeps each commit's author, and a lane may add commits to it only by a git push (whose commits are checked) or createCommitOnBranch, never by moving the ref or merging into it. Push your commits instead", ref, pr.Number, pr.User.Login, mergeMethodMergeLabel)
 }
 
 // exemptPushIdentityRefusal applies the identity rule to one ref update of

@@ -95,8 +95,9 @@ var (
 	restIssuesRE      = regexp.MustCompile(`(?i)^(?:/api/v3)?/repos/([^/]+/[^/]+)/issues/?$`)
 	restHeadRefRE     = regexp.MustCompile(`(?i)^(?:/api/v3)?/repos/([^/]+/[^/]+)/git/refs/heads/(.+)$`)
 	// restPullUpdateBranchRE and restPullMergeRE match the update-branch and
-	// merge paths in every form the mode table lists (GitHub, GHE, /api/v1).
-	restPullUpdateBranchRE = regexp.MustCompile(`(?i)^(?:/api/v3|/api/v1)?/repos/([^/]+/[^/]+)/pulls/(\d+)/update-branch/?$`)
+	// merge paths in every form the mode table lists (GitHub, GHE, and the
+	// Gitea/Forgejo /api/v1 pulls/N/update).
+	restPullUpdateBranchRE = regexp.MustCompile(`(?i)^(?:/api/v3|/api/v1)?/repos/([^/]+/[^/]+)/pulls/(\d+)/update(?:-branch)?/?$`)
 	restPullMergeRE        = regexp.MustCompile(`(?i)^(?:/api/v3|/api/v1)?/repos/([^/]+/[^/]+)/pulls/(\d+)/merge/?$`)
 	// restIssueLabelsPrefixRE matches every labels path the mode table lets
 	// through (it matches issues/N/labels as a prefix), so a spelling the
@@ -335,7 +336,7 @@ func graphQLBodyAmbiguity(req *http.Request, body []byte) string {
 // spelling "label". A document that matches nothing is not parsed. Field
 // names cannot be escaped in GraphQL, and an alias still spells the real
 // field, so a guarded mutation always matches.
-var laneGraphQLGuardedRe = regexp.MustCompile(`(?i)(label|\b(createCommitOnBranch|updateRef|updateRefs|deleteRef|mergeBranch|updatePullRequestBranch|mergePullRequest|enablePullRequestAutoMerge)\b)`)
+var laneGraphQLGuardedRe = regexp.MustCompile(`(?i)(label|\b(createCommitOnBranch|updateRef|updateRefs|deleteRef|mergeBranch|updatePullRequestBranch|mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest)\b)`)
 
 // laneGraphQLGuarded reports whether the guard must parse gq. A label input
 // passed as a variable (updatePullRequest(input:$in) with labelIds inside
@@ -357,8 +358,9 @@ type laneGraphQLTargets struct {
 	refIDs     []string    // ref node ids written
 	branches   [][2]string // {repo, branch} written by name
 	repoRefs   []repoRefTarget
-	prHeads    []string // PR node ids whose own head is written (update-branch)
-	prBases    []string // PR node ids merged, or set to auto-merge, into their base
+	prHeads    []string        // PR node ids whose own head is written (update-branch)
+	deleteOnly map[string]bool // refIDs only deleteRef names (a delete adds no commit)
+	prBases    []string        // PR node ids merged, or set to auto-merge, into their base
 }
 
 // repoRefTarget is a ref named under a repository node id (updateRefs,
@@ -423,14 +425,25 @@ func (p *GitHubProxy) laneGraphQLRefusal(req *http.Request, agentName string, bo
 			}
 		}
 	}
+	// moves are writes that point a branch at commits the lane chose
+	// (updateRef, updateRefs, mergeBranch, merging a PR into it): on an
+	// exempt person's PR they could carry commits authored as the person,
+	// which the merge commit keeps, so they are refused there too (#20636).
+	// createCommitOnBranch is attributed to the App and a delete adds no
+	// commit, so those stay on the plain rule.
 	branches := append([][2]string(nil), t.branches...)
+	var moves [][2]string
 	for _, id := range t.refIDs {
 		n := nodes[id]
 		if n.Repository == nil || n.Repository.NameWithOwner == "" || n.Name == "" {
 			return personPRLookupFailedText("write", id, "the ref could not be resolved")
 		}
 		if n.Prefix == "refs/heads/" {
-			branches = append(branches, [2]string{n.Repository.NameWithOwner, n.Name})
+			if t.deleteOnly[id] {
+				branches = append(branches, [2]string{n.Repository.NameWithOwner, n.Name})
+			} else {
+				moves = append(moves, [2]string{n.Repository.NameWithOwner, n.Name})
+			}
 		}
 	}
 	for _, rr := range t.repoRefs {
@@ -442,7 +455,7 @@ func (p *GitHubProxy) laneGraphQLRefusal(req *http.Request, agentName string, bo
 			continue // a tag or another namespace is never a PR head
 		}
 		for _, b := range branchNameCandidates(rr.ref) {
-			branches = append(branches, [2]string{repo, b})
+			moves = append(moves, [2]string{repo, b})
 		}
 	}
 	for _, id := range t.prHeads {
@@ -460,14 +473,23 @@ func (p *GitHubProxy) laneGraphQLRefusal(req *http.Request, agentName string, bo
 		if n.Typename != "PullRequest" || n.BaseRefName == "" || n.BaseRepository == nil || n.BaseRepository.NameWithOwner == "" {
 			return personPRLookupFailedText("write", id, "the pull request's base could not be resolved")
 		}
-		if d := n.BaseRepository.DefaultBranchRef; d != nil && strings.EqualFold(d.Name, n.BaseRefName) {
+		if d := n.BaseRepository.DefaultBranchRef; d != nil && d.Name == n.BaseRefName {
 			continue // the default branch is never a PR head the rule protects
 		}
-		branches = append(branches, [2]string{n.BaseRepository.NameWithOwner, n.BaseRefName})
+		moves = append(moves, [2]string{n.BaseRepository.NameWithOwner, n.BaseRefName})
 	}
 	for _, b := range branches {
 		if reason := p.personPRBranchRefusal(req, agentName, "write", b[0], b[1]); reason != "" {
 			return reason
+		}
+	}
+	for _, b := range moves {
+		reason, exempt := p.personPRBranchVerdict(req, agentName, "write", b[0], b[1])
+		if reason != "" {
+			return reason
+		}
+		if exempt != nil {
+			return exemptRefMoveRefusalText("refs/heads/"+b[1], *exempt)
 		}
 	}
 	return ""
@@ -594,6 +616,14 @@ func collectLaneGraphQLTargets(g *scopedGraphQL) (laneGraphQLTargets, error) {
 			var id string
 			id, err = str("refId")
 			t.refIDs = append(t.refIDs, id)
+			if t.deleteOnly == nil {
+				t.deleteOnly = map[string]bool{}
+			}
+			// A ref only ever deleted adds no commit; one also updated in
+			// the same document is a move.
+			if seen, ok := t.deleteOnly[id]; !ok || seen {
+				t.deleteOnly[id] = f.Name == "deleteRef"
+			}
 		case "updateRefs":
 			var repoID string
 			if repoID, err = str("repositoryId"); err == nil {
@@ -615,7 +645,7 @@ func collectLaneGraphQLTargets(g *scopedGraphQL) (laneGraphQLTargets, error) {
 			var id string
 			id, err = str("pullRequestId")
 			t.prHeads = append(t.prHeads, id)
-		case "mergePullRequest", "enablePullRequestAutoMerge":
+		case "mergePullRequest", "enablePullRequestAutoMerge", "enqueuePullRequest":
 			var id string
 			id, err = str("pullRequestId")
 			t.prBases = append(t.prBases, id)

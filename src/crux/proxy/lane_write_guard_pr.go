@@ -63,7 +63,7 @@ func (p *GitHubProxy) laneStackedMergeRefusal(req *http.Request, agentName, repo
 	if baseRepo == "" || pr.Base.Ref == "" || pr.Base.Repo.DefaultBranch == "" {
 		return personPRLookupFailedText("write", "the base branch of #"+number, "the PR answer has no base branch or default branch")
 	}
-	if strings.EqualFold(pr.Base.Ref, pr.Base.Repo.DefaultBranch) {
+	if pr.Base.Ref == pr.Base.Repo.DefaultBranch {
 		return ""
 	}
 	return p.personPRBranchRefusal(req, agentName, "write", baseRepo, pr.Base.Ref)

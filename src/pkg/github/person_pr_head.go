@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	gh "github.com/google/go-github/v72/github"
@@ -67,7 +68,56 @@ func (c *Client) personPRHeadLookup(ctx context.Context, owner, repo, branch, sa
 	if c == nil || c.client == nil {
 		return "", ErrNoGitHubClient
 	}
-	head := owner + ":" + branch
+	repos, err := c.personPRHeadRepos(ctx, owner, repo)
+	if err != nil {
+		return "", err
+	}
+	canonOwner, _, _ := strings.Cut(repos[0], "/")
+	head := canonOwner + ":" + branch
+	for _, full := range repos {
+		o, r, _ := strings.Cut(full, "/")
+		reason, err := c.personPRHeadIn(ctx, o, r, head, branch, sameAuthor)
+		if err != nil || reason != "" {
+			return reason, err
+		}
+	}
+	return "", nil
+}
+
+// personPRHeadRepos canonicalizes owner/repo with GET /repos (a renamed or
+// transferred repository answers under its current full_name) and returns
+// the canonical slug followed by the repositories a PR from it may live
+// in: for a fork, its parent and, when different, its source. The same
+// lookup the egress proxy makes (#20629). A failed read is an error.
+func (c *Client) personPRHeadRepos(ctx context.Context, owner, repo string) ([]string, error) {
+	r, _, err := c.client.Repositories.Get(WithRESTCaller(ctx, "hive:person_pr_head"), owner, repo)
+	if err != nil {
+		return nil, fmt.Errorf("person's-PR check: repository lookup for %s/%s failed: %w", owner, repo, err)
+	}
+	full := r.GetFullName()
+	if o, n, ok := strings.Cut(full, "/"); !ok || o == "" || n == "" {
+		return nil, fmt.Errorf("person's-PR check: the repository answer for %s/%s has no full_name", owner, repo)
+	}
+	repos := []string{full}
+	if !r.GetFork() {
+		return repos, nil
+	}
+	parent := r.GetParent().GetFullName()
+	if !strings.Contains(parent, "/") {
+		return nil, fmt.Errorf("person's-PR check: %s is a fork but its parent could not be read", full)
+	}
+	for _, base := range []string{parent, r.GetSource().GetFullName()} {
+		if !strings.Contains(base, "/") || slices.ContainsFunc(repos, func(x string) bool { return strings.EqualFold(x, base) }) {
+			continue
+		}
+		repos = append(repos, base)
+	}
+	return repos, nil
+}
+
+// personPRHeadIn applies the rule to the PRs of owner/repo whose head is
+// head ("owner:branch").
+func (c *Client) personPRHeadIn(ctx context.Context, owner, repo, head, branch, sameAuthor string) (string, error) {
 	prs, _, err := c.client.PullRequests.List(WithRESTCaller(ctx, "hive:person_pr_head"), owner, repo, &gh.PullRequestListOptions{
 		State:       "all",
 		Head:        head,
@@ -139,7 +189,7 @@ func (c *Client) stackedOnPersonPRLookup(ctx context.Context, owner, repo string
 	if err != nil {
 		return "", fmt.Errorf("person's-PR check: could not resolve the default branch of %s/%s: %w", baseOwner, baseRepo, err)
 	}
-	if strings.EqualFold(base, def) {
+	if base == def {
 		return "", nil
 	}
 	sameAuthor := ""

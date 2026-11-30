@@ -210,3 +210,59 @@ func TestGraphQLNodePullRequestBotLogin(t *testing.T) {
 		}
 	}
 }
+
+// On an exempt person's PR head, a lane may add commits only by a checked
+// push or createCommitOnBranch: GraphQL ref moves and merges into it could
+// point it at commits authored as the person, so they are refused; a delete
+// adds no commit and passes (#20636).
+func TestLaneGraphQLRefMovesOntoExemptPersonPR(t *testing.T) {
+	nodes := map[string]string{}
+	for k, v := range guardNodes {
+		nodes[k] = v
+	}
+	for k, v := range prGuardNodes {
+		nodes[k] = v
+	}
+	// PR_stacked's base is "feature"; serve the exempt list for every head.
+	cases := []struct {
+		name    string
+		query   string
+		refused bool
+	}{
+		{"updateRef", `mutation{updateRef(input:{refId:"REF_x",oid:"abc"}){clientMutationId}}`, true},
+		{"updateRefs", `mutation{updateRefs(input:{repositoryId:"R_o_r",refUpdates:[{name:"refs/heads/x",afterOid:"abc"}]}){clientMutationId}}`, true},
+		{"mergeBranch into it", `mutation{mergeBranch(input:{repositoryId:"R_o_r",base:"x",head:"forged"}){clientMutationId}}`, true},
+		{"mergePullRequest into it", `mutation{mergePullRequest(input:{pullRequestId:"PR_stacked"}){clientMutationId}}`, true},
+		{"enqueuePullRequest into it", `mutation{enqueuePullRequest(input:{pullRequestId:"PR_stacked"}){clientMutationId}}`, true},
+		{"deleteRef then updateRef of the same ref", `mutation{a: deleteRef(input:{refId:"REF_x"}){clientMutationId} b: updateRef(input:{refId:"REF_x",oid:"abc"}){clientMutationId}}`, true},
+		{"deleteRef", `mutation{deleteRef(input:{refId:"REF_x"}){clientMutationId}}`, false},
+		{"createCommitOnBranch", `mutation{createCommitOnBranch(input:{branch:{repositoryNameWithOwner:"o/r",branchName:"x"},expectedHeadOid:"abc",message:{headline:"h"}}){clientMutationId}}`, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			lp := prGuardProxy(`[]`, exemptPRJSON, nodeAnswer(nodes))
+			reason := lp.laneGraphQLRefusal(restReq("POST", "/graphql", ""), "scanner", guardGraphQLBody(tc.query, nil))
+			if (reason != "") != tc.refused {
+				t.Fatalf("reason = %q, refused want %v", reason, tc.refused)
+			}
+			if tc.refused && (laneWriteDenyCode(reason) != DenyReasonPushPersonPR || !strings.Contains(reason, "#42") || !strings.Contains(reason, mergeMethodMergeLabel)) {
+				t.Fatalf("reason = %q, want a push_person_pr refusal naming #42 and the label", reason)
+			}
+		})
+	}
+	// The same moves onto a hive PR's head pass.
+	lp := prGuardProxy(`[]`, hivePRListJSON, nodeAnswer(nodes))
+	if reason := lp.laneGraphQLRefusal(restReq("POST", "/graphql", ""), "scanner", guardGraphQLBody(`mutation{updateRef(input:{refId:"REF_x",oid:"abc"}){clientMutationId}}`, nil)); reason != "" {
+		t.Fatalf("updateRef onto a hive PR head refused: %q", reason)
+	}
+}
+
+// update-branch has a Gitea/Forgejo spelling, POST pulls/N/update.
+func TestLaneRESTUpdateBranchForgeSpelling(t *testing.T) {
+	lp := prGuardProxy(pullPersonJSON, `[]`, nil)
+	for _, path := range []string{"/repos/o/r/pulls/7/update", "/api/v1/repos/o/r/pulls/7/update", "/api/v1/repos/o/r/pulls/7/update-branch"} {
+		if reason, refused, _ := lp.laneRESTWriteRefusal(restReq("POST", path, ""), "scanner"); !refused || !strings.Contains(reason, "#7") {
+			t.Fatalf("POST %s: got %v %q, want a refusal naming #7", path, refused, reason)
+		}
+	}
+}
