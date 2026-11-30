@@ -29,7 +29,7 @@ import (
 
 // TokenPrefix marks a run-trigger token so it is recognisable in logs and
 // secret scanners.
-const TokenPrefix = "htw_"
+const TokenPrefix = "htw_" // #nosec G101 -- a public marker prefix, not a credential
 
 // Token limits.
 const (
@@ -38,7 +38,7 @@ const (
 	MaxTokensPerWorkflow  = 20
 	MaxTokenNameLen       = 64
 	MaxTokenTTL           = 366 * 24 * time.Hour
-	tokensFile            = "tokens.sealed"
+	tokensFile            = "tokens.sealed" // #nosec G101 -- a file name; the file holds hashes only
 	tokensDirMode         = 0o700
 	tokenStoreSchemaLevel = 1
 )
