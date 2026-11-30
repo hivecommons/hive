@@ -782,4 +782,3 @@ workflow.tasks.report_grace # TODO #20646
 workflow.tasks.retention_days # TODO #20646
 workflow.tasks.retention_runs # TODO #20646
 workflow.tasks.schedules_enabled # TODO #20646
-workflow.tasks.trigger_tokens_enabled # TODO #20646
