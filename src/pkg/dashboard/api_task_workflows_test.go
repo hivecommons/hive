@@ -134,8 +134,8 @@ func TestTaskWorkflowSaveRunCancel(t *testing.T) {
 	}
 	runID := out["run_id"].(string)
 	rec, out = taskReq(t, s, http.MethodGet, "/api/task-workflows/regression/runs/"+runID, nil, false, nil)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("run = %d", rec.Code)
+	if rec.Code != http.StatusOK || out["run"] == nil {
+		t.Fatalf("run = %d %v", rec.Code, out)
 	}
 	rec, out = taskReq(t, s, http.MethodGet, "/api/task-workflows/regression/runs", nil, false, nil)
 	if rec.Code != http.StatusOK || len(out["runs"].([]any)) != 1 {
