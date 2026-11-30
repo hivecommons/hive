@@ -159,8 +159,8 @@ func (b *boot) sweepJobs() []sweepJob {
 		{"customers_hub_import", fixed(customersHubImportInterval), sweepOptional, func(ctx context.Context, _ *github.Client, cfg *config.Config) {
 			b.runCustomersHubImport(ctx, cfg, "")
 		}},
-		// Customers enrichment (customers.enrichment, off by default): the
-		// public gitdm snapshot, matched on the hive. Never handed the
+		// Customers enrichment (customers.enrichment): the public gitdm
+		// snapshot, matched on the hive, and devstats on CNCF-project hives. Never handed the
 		// GitHub client; with the sources off a pass only tidies.
 		{"customers_enrichment", fixed(customersEnrichmentInterval), sweepOptional, func(ctx context.Context, _ *github.Client, cfg *config.Config) {
 			b.runCustomersEnrichment(ctx, cfg)

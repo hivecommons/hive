@@ -147,7 +147,7 @@ func TestGovernorFeatures_CustomersStoreRejectsUnknownValues(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Errorf("%v = %d, want 400", body, rec.Code)
 		}
-		if c := s.deps.Config.Customers; c.Enrichment.IsEnabled() || c.Store != "" || c.Enrichment.AutoAccept != "" {
+		if c := s.deps.Config.Customers; c.Enrichment.Enabled != nil || c.Store != "" || c.Enrichment.AutoAccept != "" {
 			t.Fatalf("%v changed the config: store=%q auto_accept=%q", body, c.Store, c.Enrichment.AutoAccept)
 		}
 	}
