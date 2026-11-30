@@ -111,6 +111,9 @@ type ClankerPRRecord struct {
 	HeadCIFailed  bool   `json:"head_ci_failed,omitempty"`
 	HeadKickback  bool   `json:"head_kickback,omitempty"`
 	HeadInherited bool   `json:"head_inherited,omitempty"`
+	// KickbackAnswered: the standing kickback was already counted for a
+	// push; it is not counted again until a new one is raised.
+	KickbackAnswered bool `json:"kickback_answered,omitempty"`
 	// HiveUpdatedFrom is the head the hive last updated the branch from.
 	HiveUpdatedFrom string    `json:"hive_updated_from,omitempty"`
 	HiveUpdatedAt   time.Time `json:"hive_updated_at,omitzero"`
@@ -139,12 +142,42 @@ type ClankerStatsEntry struct {
 
 // clankerHeadObservation is what one stage pass saw on a PR's head.
 type clankerHeadObservation struct {
-	Head       string
-	CIFailed   bool
-	CIPending  bool
-	Kickback   bool
-	HivePushed bool
-	At         time.Time
+	Head      string
+	CIFailed  bool
+	CIPending bool
+	// CIGreen: the pass knows CI passed on Head. Neither CIFailed nor
+	// CIGreen means CI is unknown on this observation.
+	CIGreen  bool
+	Kickback bool
+	// KickbackHead is the head the standing kickback was raised against,
+	// when known.
+	KickbackHead string
+	HivePushed   bool
+	At           time.Time
+}
+
+// setClankerKickback records the kickback state observed on head. A
+// kickback is counted once: KickbackAnswered stays set while the same
+// kickback stands (a GitHub change request stands across pushes until the
+// reviewer re-reviews), and clears when none stands or one is raised
+// against head itself.
+func setClankerKickback(rec *ClankerPRRecord, o clankerHeadObservation, head string) {
+	rec.HeadKickback = o.Kickback
+	if !o.Kickback || (o.KickbackHead != "" && o.KickbackHead == head) {
+		rec.KickbackAnswered = false
+	}
+}
+
+// setClankerCI records the CI state observed on the record's head. A red is
+// a fact about the head and stays; a red carried over a hive rebase
+// (HeadInherited) is replaced only once the rebased head's CI is known.
+func setClankerCI(rec *ClankerPRRecord, o clankerHeadObservation) {
+	switch {
+	case o.CIFailed:
+		rec.HeadCIFailed, rec.HeadInherited = true, false
+	case rec.HeadInherited && o.CIGreen:
+		rec.HeadCIFailed, rec.HeadInherited = false, false
+	}
 }
 
 // applyClankerHead folds one head observation into rec. It returns what the
@@ -154,34 +187,27 @@ func applyClankerHead(rec *ClankerPRRecord, o clankerHeadObservation) (string, b
 	if o.Head == "" {
 		return "", false
 	}
+	before := *rec
 	if rec.Head == "" {
-		rec.Head, rec.HeadCIFailed, rec.HeadKickback = o.Head, o.CIFailed, o.Kickback
+		rec.Head = o.Head
+		setClankerCI(rec, o)
+		setClankerKickback(rec, o, o.Head)
 		return "", true
 	}
 	if o.Head == rec.Head {
-		if rec.HeadInherited && !o.CIPending {
-			// The rebased head's own CI settled: its result replaces the
-			// red carried over from the head before the rebase.
-			rec.HeadCIFailed, rec.HeadInherited = o.CIFailed, false
-			rec.HeadKickback = rec.HeadKickback || o.Kickback
-			return "", true
-		}
-		changed := (o.CIFailed && !rec.HeadCIFailed) || (o.Kickback && !rec.HeadKickback)
-		rec.HeadCIFailed = rec.HeadCIFailed || o.CIFailed
-		rec.HeadKickback = rec.HeadKickback || o.Kickback
-		return "", changed
+		setClankerCI(rec, o)
+		setClankerKickback(rec, o, rec.Head)
+		return "", *rec != before
 	}
 	kind := classifyClankerPush(*rec, o)
 	switch kind {
 	case clankerPushHiveRebase:
 		// A rebase answers nothing the clanker was asked: a standing
 		// kickback carries over, and so does a red CI until the rebased
-		// head's own CI settles.
+		// head's own CI is known.
 		rec.HeadKickback = rec.HeadKickback || o.Kickback
-		rec.HeadInherited = o.CIPending
-		if !o.CIPending {
-			rec.HeadCIFailed = o.CIFailed
-		}
+		rec.HeadInherited = true
+		setClankerCI(rec, o)
 	default:
 		if rec.ReworkTracked {
 			switch kind {
@@ -191,7 +217,11 @@ func applyClankerHead(rec *ClankerPRRecord, o clankerHeadObservation) (string, b
 				rec.ReworkReview++
 			}
 		}
-		rec.HeadCIFailed, rec.HeadKickback, rec.HeadInherited = o.CIFailed, o.Kickback, false
+		if kind == clankerPushReworkReview {
+			rec.KickbackAnswered = true
+		}
+		rec.HeadCIFailed, rec.HeadInherited = o.CIFailed, false
+		setClankerKickback(rec, o, o.Head)
 	}
 	rec.Head = o.Head
 	rec.HiveUpdatedFrom, rec.HiveUpdatedAt = "", time.Time{}
@@ -200,8 +230,10 @@ func applyClankerHead(rec *ClankerPRRecord, o clankerHeadObservation) (string, b
 
 // classifyClankerPush says what a new head on rec was: the hive's rebase,
 // a rework after a review kickback, a rework after a red CI, or a plain
-// push. A push that answers both a kickback and a red CI is one rework,
-// counted as review: the kickback is the request the clanker was answering.
+// push. A push that answers both a fresh kickback and a red CI is one
+// rework, counted as review: the kickback is the request the clanker was
+// answering. A kickback already answered by an earlier push is not counted
+// again, so a red CI behind it still counts as CI.
 func classifyClankerPush(rec ClankerPRRecord, o clankerHeadObservation) string {
 	if o.HivePushed {
 		return clankerPushHiveRebase
@@ -210,7 +242,7 @@ func classifyClankerPush(rec ClankerPRRecord, o clankerHeadObservation) string {
 		return clankerPushHiveRebase
 	}
 	switch {
-	case rec.HeadKickback:
+	case rec.HeadKickback && !rec.KickbackAnswered:
 		return clankerPushReworkReview
 	case rec.HeadCIFailed:
 		return clankerPushReworkCI
@@ -359,13 +391,21 @@ func (l *clankerLedger) ObserveHead(repo string, number int, o clankerHeadObserv
 // HiveBranchUpdated notes that the hive updated the PR's branch from
 // fromHead: the next new head is the hive's.
 func (l *clankerLedger) HiveBranchUpdated(repo string, number int, fromHead string, at time.Time) {
-	if l == nil || fromHead == "" {
+	if l == nil {
 		return
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	rec, ok := l.prs[clankerKey(repo, number)]
 	if !ok || rec.State != clankerPRStateOpen {
+		return
+	}
+	if fromHead == "" {
+		// An unpinned update-branch was made against whatever head the
+		// PR had: the last one the stage pass saw.
+		fromHead = rec.Head
+	}
+	if fromHead == "" {
 		return
 	}
 	rec.HiveUpdatedFrom, rec.HiveUpdatedAt = fromHead, at.UTC()
@@ -396,7 +436,9 @@ func (l *clankerLedger) Resolve(repo string, number int, state string, at time.T
 func clankerResolutionAllowed(from, to string) bool {
 	switch to {
 	case clankerPRStateAbandoned:
-		return from != clankerPRStateAbandoned
+		// A merged PR stays merged: a late adoption report (the engine
+		// reports second takeovers too) must not pull it out of MTTR.
+		return from == clankerPRStateOpen || from == clankerPRStateClosed
 	case clankerPRStateMerged:
 		return from == clankerPRStateOpen || from == clankerPRStateClosed
 	case clankerPRStateClosed:
@@ -449,18 +491,32 @@ func (l *clankerLedger) AllStats(now time.Time) map[string]spoke.ClankerStats {
 // Rows lists a clanker's PRs, newest first (by resolution, then link), at
 // most limit.
 func (l *clankerLedger) Rows(user string, limit int) []ClankerPRRow {
+	return l.RowsByUser(limit)[strings.ToLower(strings.TrimSpace(user))]
+}
+
+// RowsByUser is Rows for every clanker at once, keyed by lowercased
+// username, in one pass over the ledger.
+func (l *clankerLedger) RowsByUser(limit int) map[string][]ClankerPRRow {
+	out := map[string][]ClankerPRRow{}
 	if l == nil {
-		return nil
+		return out
 	}
-	want := strings.ToLower(strings.TrimSpace(user))
+	grouped := map[string][]ClankerPRRecord{}
 	l.mu.Lock()
-	var recs []ClankerPRRecord
 	for _, rec := range l.prs {
-		if strings.ToLower(rec.Username) == want {
-			recs = append(recs, *rec)
-		}
+		u := strings.ToLower(rec.Username)
+		grouped[u] = append(grouped[u], *rec)
 	}
 	l.mu.Unlock()
+	for u, recs := range grouped {
+		out[u] = clankerRows(recs, limit)
+	}
+	return out
+}
+
+// clankerRows renders recs newest first (by resolution, then link), at most
+// limit.
+func clankerRows(recs []ClankerPRRecord, limit int) []ClankerPRRow {
 	sort.Slice(recs, func(i, j int) bool {
 		a, b := clankerRecordTime(recs[i]), clankerRecordTime(recs[j])
 		if !a.Equal(b) {
@@ -783,7 +839,37 @@ func (h *ContributeWSHub) noteClankerPRLinked(user string, t *WSTaskAssign, prUR
 	if h == nil || h.server == nil || prURL == "" || !isClankerIssueTask(t) {
 		return
 	}
-	h.server.clankerLedger().LinkPR(user, t.Repo, t.Number, prURL, assignedAt, time.Now())
+	if h.server.clankerLedger().LinkPR(user, t.Repo, t.Number, prURL, assignedAt, time.Now()) {
+		h.server.resolveLateClankerLink(user, prURL)
+	}
+}
+
+// resolveLateClankerLink settles a PR whose outcome was recorded before the
+// clanker's task_complete linked it (a slow relay, a fast merge): the
+// merged ledger's and the abandoned recorder's hooks fired before there
+// was a record to resolve.
+func (s *Server) resolveLateClankerLink(user, prURL string) {
+	repo, pr := parsePRURL(prURL)
+	if repo == "" || pr <= 0 {
+		return
+	}
+	ledger := s.clankerLedger()
+	if p := findContributor(user); p != nil {
+		for _, a := range p.AbandonedPRs {
+			if clankerKey(a.Repo, a.PR) != clankerKey(repo, pr) {
+				continue
+			}
+			at, err := time.Parse(time.RFC3339, a.At)
+			if err != nil {
+				at = time.Now()
+			}
+			ledger.Resolve(repo, pr, clankerPRStateAbandoned, at)
+			return
+		}
+	}
+	if e, ok := s.mergedLedger().Entry(repo, pr); ok {
+		ledger.Resolve(repo, pr, clankerPRStateMerged, e.MergedAt)
+	}
 }
 
 // ContributorHead implements automerge.ContributorHeadSink.
@@ -792,7 +878,8 @@ func (h *ContributeWSHub) ContributorHead(_ context.Context, ch automerge.Contri
 		return
 	}
 	kind := h.server.clankerLedger().ObserveHead(ch.Repo, ch.Number, clankerHeadObservation{
-		Head: ch.HeadSHA, CIFailed: ch.CIFailed, CIPending: ch.CIPending, Kickback: ch.ReviewKickback, HivePushed: ch.HivePushed, At: ch.At,
+		Head: ch.HeadSHA, CIFailed: ch.CIFailed, CIPending: ch.CIPending, CIGreen: ch.CIGreen,
+		Kickback: ch.ReviewKickback, KickbackHead: ch.KickbackHead, HivePushed: ch.HivePushed, At: ch.At,
 	})
 	if kind != "" && kind != clankerPushPlain && h.logger != nil {
 		h.logger.Info("[contribute-ws] clanker PR head moved", "repo", ch.Repo, "pr", ch.Number, "author", ch.Author, "head", ch.HeadSHA, "kind", kind)
@@ -808,3 +895,13 @@ func (h *ContributeWSHub) HiveBranchUpdated(_ context.Context, repo string, numb
 }
 
 var _ automerge.ContributorHeadSink = (*ContributeWSHub)(nil)
+
+// NoteHiveBranchUpdated is the GitHub client's update-branch observer
+// (github.Client.SetBranchUpdatedHook): every base sync the hive makes on
+// a clanker PR, whichever path made it, is a rebase and not a rework.
+func (s *Server) NoteHiveBranchUpdated(repo string, number int, fromHead string, at time.Time) {
+	if s == nil {
+		return
+	}
+	s.clankerLedger().HiveBranchUpdated(s.mergedRepoQualifier()(repo), number, fromHead, at)
+}

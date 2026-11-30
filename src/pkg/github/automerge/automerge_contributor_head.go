@@ -26,9 +26,20 @@ type ContributorHead struct {
 	CIFailed bool
 	// CIPending: checks on this head have not settled yet.
 	CIPending bool
+	// CIGreen: the lane got past its CI gate on this head (its reason is
+	// one the lane only reaches with green checks). Neither CIFailed nor
+	// CIGreen means the pass cannot tell (the lane stopped earlier, on a
+	// reason that is not about CI).
+	CIGreen bool
 	// ReviewKickback: a change request (a person's, or the review swarm's
 	// changes_requested verdict) stands against this head.
 	ReviewKickback bool
+	// KickbackHead is the head the standing kickback was raised against
+	// when the pass knows it: the head of a person's recorded change
+	// request, or this head for the swarm's verdict on it. Empty when only
+	// a standing GitHub review state was seen. A kickback raised against an
+	// earlier head is one the author already pushed for.
+	KickbackHead string
 	// HivePushed: the hive itself pushed this head (an in-place adoption
 	// push recorded on the stage record).
 	HivePushed bool
@@ -47,31 +58,64 @@ type ContributorHeadSink interface {
 	HiveBranchUpdated(ctx context.Context, repo string, number int, fromHead string, at time.Time)
 }
 
+// contributorHeadSignals is what the observation says about the head's CI
+// and review state.
+type contributorHeadSignalSet struct {
+	ciFailed, ciPending, ciGreen, kickback bool
+	kickbackHead                           string
+}
+
+// laneReasonPastCIGate lists the contributor lane's skip reasons it only
+// returns after commitGreenForPR passed on the head (automerge_contributor_lane.go).
+var laneReasonPastCIGate = map[string]bool{
+	contributorLaneReasonNoReviewer: true,
+	contributorLaneReasonNoVerdict:  true,
+	contributorLaneReasonSoaking:    true,
+}
+
 // contributorHeadSignals reads the CI and review state of the observed head
 // from the lane reasons and the review detail.
-func contributorHeadSignals(obs stageObservation) (ciFailed, ciPending, kickback bool) {
+func contributorHeadSignals(obs stageObservation) contributorHeadSignalSet {
+	var sig contributorHeadSignalSet
 	excused := len(obs.BaseRedChecks) > 0 || len(obs.ForkGuardChecks) > 0 || obs.SharedCIIncident > 0
 	for _, r := range []string{obs.LaneReason, obs.Reason} {
 		r = strings.TrimSpace(r)
 		switch {
 		case r == "":
 		case strings.HasPrefix(r, stageReasonOptionalCheckFailing):
-			ciFailed = ciFailed || !excused
+			sig.ciFailed = sig.ciFailed || !excused
 		case classifyCIReason(r) == ciReasonRed:
 			if !excused && !strings.HasPrefix(r, stageReasonBaseBranchRed) {
-				ciFailed = true
+				sig.ciFailed = true
 			}
 		case classifyCIReason(r) == ciReasonPending:
-			ciPending = true
+			sig.ciPending = true
 		}
 		if reviewKickbackReason(r) {
-			kickback = true
+			sig.kickback = true
 		}
 	}
-	if verdictBlocks(obs.Detail) {
-		kickback = true
+	// A red non-required check the CI gate walked past is still red on
+	// this head, whatever reason the lane stopped on.
+	if !excused && len(obs.Detail.RedChecks) > 0 && strings.EqualFold(strings.TrimSpace(obs.Detail.RedChecksHead), strings.TrimSpace(obs.HeadSHA)) {
+		sig.ciFailed = true
 	}
-	return ciFailed, ciPending && !ciFailed, kickback
+	if !sig.ciFailed && !sig.ciPending && !obs.Err && laneReasonPastCIGate[strings.TrimSpace(obs.LaneReason)] {
+		sig.ciGreen = true
+	}
+	if sig.ciFailed {
+		sig.ciPending = false
+	}
+	switch {
+	case strings.TrimSpace(obs.Detail.HumanChangeRequestHead) != "":
+		sig.kickback = true
+		sig.kickbackHead = strings.TrimSpace(obs.Detail.HumanChangeRequestHead)
+	case verdictBlocks(obs.Detail):
+		// The swarm's verdict is the one recorded for this head.
+		sig.kickback = true
+		sig.kickbackHead = strings.TrimSpace(obs.HeadSHA)
+	}
+	return sig
 }
 
 // reviewKickbackReason reports whether a lane reason is a review sending the
@@ -97,7 +141,7 @@ func (c *Engine) observeContributorHead(ctx context.Context, store *stagelabels.
 	if head == "" || strings.TrimSpace(obs.Author) == "" {
 		return
 	}
-	ciFailed, ciPending, kickback := contributorHeadSignals(obs)
+	sig := contributorHeadSignals(obs)
 	hivePushed := false
 	if store != nil {
 		if rec, ok := store.Get(key); ok {
@@ -106,7 +150,8 @@ func (c *Engine) observeContributorHead(ctx context.Context, store *stagelabels.
 	}
 	sink.ContributorHead(ctx, ContributorHead{
 		Repo: obs.Owner + "/" + obs.Repo, Number: obs.Number, Author: obs.Author, HeadSHA: head,
-		CIFailed: ciFailed, CIPending: ciPending, ReviewKickback: kickback, HivePushed: hivePushed, At: now.UTC(),
+		CIFailed: sig.ciFailed, CIPending: sig.ciPending, CIGreen: sig.ciGreen,
+		ReviewKickback: sig.kickback, KickbackHead: sig.kickbackHead, HivePushed: hivePushed, At: now.UTC(),
 	})
 }
 

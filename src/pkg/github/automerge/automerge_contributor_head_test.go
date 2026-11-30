@@ -12,30 +12,34 @@ import (
 func TestContributorHeadSignals(t *testing.T) {
 	blocked := stageDetail{VerdictKnown: true, Verdict: ContributorLaneVerdict{Configured: true, Verdict: "changes_requested"}}
 	cases := []struct {
-		name                          string
-		obs                           stageObservation
-		ciFailed, ciPending, kickback bool
+		name string
+		obs  stageObservation
+		want contributorHeadSignalSet
 	}{
-		{name: "green", obs: stageObservation{LaneReason: "contributor-lane:no-reviewer"}},
-		{name: "required check red", obs: stageObservation{LaneReason: "required-check-failing:unit"}, ciFailed: true},
-		{name: "check red named only on Reason", obs: stageObservation{Reason: "check-failing:lint"}, ciFailed: true},
-		{name: "optional check red", obs: stageObservation{LaneReason: stageReasonOptionalCheckFailing + "e2e"}, ciFailed: true},
-		{name: "pending", obs: stageObservation{LaneReason: "required-check-pending:unit"}, ciPending: true},
+		{name: "lane past its CI gate is green", obs: stageObservation{LaneReason: contributorLaneReasonNoVerdict}, want: contributorHeadSignalSet{ciGreen: true}},
+		{name: "soaking is green", obs: stageObservation{LaneReason: contributorLaneReasonSoaking}, want: contributorHeadSignalSet{ciGreen: true}},
+		{name: "a non-CI stop says nothing about CI", obs: stageObservation{LaneReason: "contributor-lane:no-claim"}},
+		{name: "required check red", obs: stageObservation{LaneReason: "required-check-failing:unit"}, want: contributorHeadSignalSet{ciFailed: true}},
+		{name: "check red named only on Reason", obs: stageObservation{Reason: "check-failing:lint"}, want: contributorHeadSignalSet{ciFailed: true}},
+		{name: "optional check red", obs: stageObservation{LaneReason: stageReasonOptionalCheckFailing + "e2e"}, want: contributorHeadSignalSet{ciFailed: true}},
+		{name: "red check behind a non-CI reason", obs: stageObservation{HeadSHA: "aaa", LaneReason: contributorLaneReasonNoVerdict, Detail: stageDetail{RedChecks: []string{"e2e"}, RedChecksHead: "aaa"}}, want: contributorHeadSignalSet{ciFailed: true}},
+		{name: "red check recorded for an older head", obs: stageObservation{HeadSHA: "bbb", LaneReason: contributorLaneReasonNoVerdict, Detail: stageDetail{RedChecks: []string{"e2e"}, RedChecksHead: "aaa"}}, want: contributorHeadSignalSet{ciGreen: true}},
+		{name: "pending", obs: stageObservation{LaneReason: "required-check-pending:unit"}, want: contributorHeadSignalSet{ciPending: true}},
 		{name: "red on the base is not the author's", obs: stageObservation{LaneReason: stageReasonBaseBranchRed + "unit"}},
 		{name: "base-red checks excuse the head", obs: stageObservation{LaneReason: "check-failing:unit", BaseRedChecks: []string{"unit"}}},
 		{name: "fork guard excuses the head", obs: stageObservation{LaneReason: "check-failing:unit", ForkGuardChecks: []string{"unit"}}},
 		{name: "shared CI incident excuses the head", obs: stageObservation{LaneReason: "check-failing:unit", SharedCIIncident: 42}},
-		{name: "person requested changes", obs: stageObservation{Reason: "changes-requested"}, kickback: true},
-		{name: "swarm verdict reason", obs: stageObservation{Reason: stagelabels.LaneReasonChangesRequested}, kickback: true},
-		{name: "swarm verdict on the detail", obs: stageObservation{Detail: blocked}, kickback: true},
+		{name: "standing GitHub change request, head unknown", obs: stageObservation{Reason: "changes-requested"}, want: contributorHeadSignalSet{kickback: true}},
+		{name: "person's change request names its head", obs: stageObservation{HeadSHA: "bbb", Reason: "changes-requested", Detail: stageDetail{HumanChangeRequestHead: "aaa"}}, want: contributorHeadSignalSet{kickback: true, kickbackHead: "aaa"}},
+		{name: "swarm verdict reason", obs: stageObservation{Reason: stagelabels.LaneReasonChangesRequested}, want: contributorHeadSignalSet{kickback: true}},
+		{name: "swarm verdict on the detail is this head's", obs: stageObservation{HeadSHA: "ccc", Detail: blocked}, want: contributorHeadSignalSet{kickback: true, kickbackHead: "ccc"}},
 		{name: "conflict is not a review kickback", obs: stageObservation{Reason: "conflicting"}},
-		{name: "red and kicked back", obs: stageObservation{LaneReason: "check-failing:unit", Reason: "changes-requested"}, ciFailed: true, kickback: true},
+		{name: "red and kicked back", obs: stageObservation{LaneReason: "check-failing:unit", Reason: "changes-requested"}, want: contributorHeadSignalSet{ciFailed: true, kickback: true}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			ci, pending, kick := contributorHeadSignals(tc.obs)
-			if ci != tc.ciFailed || pending != tc.ciPending || kick != tc.kickback {
-				t.Fatalf("signals = ci %v pending %v kickback %v, want %v %v %v", ci, pending, kick, tc.ciFailed, tc.ciPending, tc.kickback)
+			if got := contributorHeadSignals(tc.obs); got != tc.want {
+				t.Fatalf("signals = %+v, want %+v", got, tc.want)
 			}
 		})
 	}
