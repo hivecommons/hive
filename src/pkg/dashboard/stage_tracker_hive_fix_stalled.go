@@ -7,7 +7,10 @@ import "strings"
 // (ownership_hive_fix_stalled.go). The Activity monitor says the same: the
 // row is Needs human with the decision's reason as its needs_human_why, and
 // its next move is a person's instead of "the hive re-kicks it on its next
-// cycle", so it is in the Waiting on you list too.
+// cycle", so it is in the Waiting on you list too. One whose red is
+// deferred to an open shared-CI incident or to external CI waits on that
+// instead: its finisher is elsewhere with the decision's reason, and its
+// next move is nobody's until the deferral lifts.
 
 // needsHumanSourceHiveFixStalled names this wait as a needs_human_why
 // source.
@@ -38,4 +41,18 @@ func stageTrackerHiveFixStalledReason(it StageTrackerItem) string {
 		return ""
 	}
 	return it.hiveFixStalled
+}
+
+// stageTrackerHiveFixDeferredReason is the waiting reason of a PR row at
+// 070 that the stalled rule left waiting on the shared-CI incident or the
+// external CI its red is deferred to, or "" for any other row. It reads the
+// finisher stageTrackerSetFinisher copied from the stored decision.
+func stageTrackerHiveFixDeferredReason(it StageTrackerItem) string {
+	if it.Kind != "pr" || it.Stage != trackerNumberFixing || it.Finisher != finisherElsewhere {
+		return ""
+	}
+	if _, ok := hivePRFixDeferredKind(it.FinisherReason); !ok {
+		return ""
+	}
+	return it.FinisherReason
 }

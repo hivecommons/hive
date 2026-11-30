@@ -187,8 +187,10 @@ const (
 // WaitingElsewhere marks a not-your-turn item that is gated on someone other
 // than the operator: a hold whose sources include a person or the dashboard's
 // pause, a hive needs-human PR still within the adjudicator wait, a pending
-// reporter confirmation, an issue an open PR covers, or a blocked issue with
-// an open GitHub blocked-by link. The Overview equation
+// reporter confirmation, an issue an open PR covers, a blocked issue with
+// an open GitHub blocked-by link, or a stalled 070 hive PR whose red is
+// deferred to an open shared-CI incident or to external CI
+// (ownership_hive_fix_stalled.go). The Overview equation
 // and charts read it; it is never set on a your-turn item and is not part of
 // the ownership identity. Reason may say what it waits on and until when
 // (the adjudicator wait does; hivecommons/hive#13183).
