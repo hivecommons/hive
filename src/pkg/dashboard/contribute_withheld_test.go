@@ -100,6 +100,48 @@ func withheldCases() []withheldCase {
 			decorate: func(issue map[string]any) { issue["is_tracker"] = true },
 		},
 		{
+			name:   "umbrella label",
+			reason: withheldReasonUmbrella,
+			decorate: func(issue map[string]any) {
+				issue["labels"] = []any{"epic"}
+			},
+		},
+		{
+			name:   "umbrella body marker",
+			reason: withheldReasonUmbrella,
+			decorate: func(issue map[string]any) {
+				issue["body"] = "plan\n<!-- hive:umbrella -->\n"
+			},
+		},
+		{
+			name:   "umbrella task list of two",
+			reason: withheldReasonUmbrella,
+			decorate: func(issue map[string]any) {
+				issue["body"] = "- [ ] #11\n- [ ] #12\n"
+			},
+		},
+		{
+			// A parent with open sub-issues is the tracker rule's case
+			// (contributeTrackerHoldFor), not an umbrella.
+			name:   "parent with open sub-issues",
+			reason: withheldReasonTracker,
+			decorate: func(issue map[string]any) {
+				issue["children"] = map[string]any{"total": float64(3), "completed": float64(1)}
+			},
+			evidence: func(t *testing.T, item AdmissionWithheldItem) {
+				if !strings.Contains(item.Detail, "has 2 open sub-issues") {
+					t.Errorf("detail = %q, want the open sub-issue count", item.Detail)
+				}
+			},
+		},
+		{
+			name:   "human-only label",
+			reason: withheldReasonHumanOnly,
+			decorate: func(issue map[string]any) {
+				issue["labels"] = []any{"human-only"}
+			},
+		},
+		{
 			name:   "completion cooldown",
 			reason: withheldReasonCooldown,
 			arrange: func(t *testing.T, hub *ContributeWSHub, s *Server) {
@@ -753,6 +795,8 @@ func TestWithheld_EveryReasonHasALabel(t *testing.T) {
 		withheldReasonDisabledRepo,
 		withheldReasonRepoUnmintable,
 		withheldReasonTracker,
+		withheldReasonUmbrella,
+		withheldReasonHumanOnly,
 		withheldReasonCooldown,
 		withheldReasonNoWorkNeeded,
 		withheldReasonFailureCooldown,

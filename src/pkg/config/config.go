@@ -194,6 +194,10 @@ type Config struct {
 	// escalation or codebase damage, from any author. Default on; see
 	// SentinelConfig.
 	Sentinel SentinelConfig `yaml:"sentinel,omitempty" json:"sentinel,omitempty"`
+
+	// SessionTaint is the observe-only session taint recorder (#18987). Off by
+	// default; see SessionTaintConfig.
+	SessionTaint SessionTaintConfig `yaml:"session_taint,omitempty" json:"session_taint,omitempty"`
 	// Security holds the hive-wide security knobs that are not one agent's
 	// or one sweep's; see SecurityConfig.
 	Security SecurityConfig `yaml:"security,omitempty" json:"security,omitempty"`
@@ -218,11 +222,16 @@ type Config struct {
 	Retro RetroConfig `yaml:"retro,omitempty" json:"retro,omitempty"`
 	// Meetings turns on hive as a live meeting participant through Quorum
 	// (hivecommons/hive#18284). Zero value: off, no Quorum process.
-	Meetings  MeetingsConfig  `yaml:"meetings,omitempty" json:"meetings,omitempty"`
-	Swarm     SwarmConfig     `yaml:"swarm,omitempty" json:"swarm,omitempty"`
-	Autonomy  AutonomyConfig  `yaml:"autonomy,omitempty" json:"autonomy,omitempty"`
-	Review    ReviewConfig    `yaml:"review,omitempty" json:"review,omitempty"`
-	AutoMerge AutoMergeConfig `yaml:"auto_merge,omitempty" json:"auto_merge,omitempty"`
+	Meetings MeetingsConfig `yaml:"meetings,omitempty" json:"meetings,omitempty"`
+	Swarm    SwarmConfig    `yaml:"swarm,omitempty" json:"swarm,omitempty"`
+	Autonomy AutonomyConfig `yaml:"autonomy,omitempty" json:"autonomy,omitempty"`
+	Review   ReviewConfig   `yaml:"review,omitempty" json:"review,omitempty"`
+	// ReviewFeedback holds the owner's preferences for capturing rules that
+	// reviewers state on the hive's own PRs (hivecommons/hive#19135). Nil:
+	// every preference falls back to its env var, then its default. Read and
+	// written through ReviewRulesSettingsSnapshot / SetReviewRulesSettings.
+	ReviewFeedback *ReviewFeedbackConfig `yaml:"review_feedback,omitempty" json:"review_feedback,omitempty"`
+	AutoMerge      AutoMergeConfig       `yaml:"auto_merge,omitempty" json:"auto_merge,omitempty"`
 	// Decisions tunes how decisions on needs-human items are recorded; its
 	// `delegate` block gates the activity monitor's "Let hive decide"
 	// action (default on).
@@ -342,6 +351,11 @@ type Config struct {
 	// dashboard can raise a banner for each. Runtime-only; see
 	// DegradeContradictingLaunchCmds.
 	LaunchCmdDegradations []LaunchCmdDegradation `yaml:"-" json:"-"`
+	// ModelIDNormalizations lists the claude/copilot agents whose Claude
+	// model id the loader rewrote to their backend's naming convention, so
+	// the dashboard can warn for each. Runtime-only; see
+	// NormalizeModelIDConventions.
+	ModelIDNormalizations []ModelIDNormalization `yaml:"-" json:"-"`
 	// GateRegressions lists the safety gates a previous runtime overlay
 	// carried that this config lacks or weakens, as detected at boot
 	// (hivecommons/hive#16438). Runtime-only; served in /api/status as

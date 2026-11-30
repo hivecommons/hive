@@ -3742,6 +3742,9 @@ func (b *boot) bootSupervision() {
 	// the PR rows of the FIX-BEFORE-NEW and held-PR blocks. Read b.beadStores
 	// at call time, not at wire time.
 	b.sched.SetTopicClaimLookup(func() []scheduler.TopicClaim { return topicClaimLookup(b.beadStores)() })
+	// #19325: the audit trail's PR-to-agent attribution tags each held PR an
+	// agent opened as its own, whatever its lane topic or labels.
+	b.sched.SetPRAuthorLookup(cachedPRAuthorLookup(b.cfg.Project.Org, auditPRAgents, time.Now))
 	// #9584: close answered question issues unless the author objects (default off).
 	b.questionAutoclose.Store(wireQuestionAutoclose(b.ctx, b.cfg, b.sched, func() *github.Client { return b.ghClient }, b.logger))
 	// The pr-request watcher's PR-opened hook (Linear session narration, the
@@ -3851,6 +3854,15 @@ func (b *boot) bootDashboardAPIWith(deps bootDashboardAPIDeps) {
 		// Step E (#18884): the budgeted GitHub search on accept. Off unless
 		// customers.mention_search.enabled; never reached by the sweep.
 		svc.mentions = newCustomersMentionSearch(svc.svc, b.customersMentionConfig, b.currentGitHubClient)
+		// Phase 3 of customers-hub-consent (#19163): pull hub-consented
+		// fields for a person just accepted. Off unless
+		// customers.hub_import.enabled and a hub registration.
+		svc.hubImport = func(ctx context.Context, person string) {
+			b.runCustomersHubImport(ctx, b.customersMentionConfig(), person)
+		}
+		// Customers enrichment: public affiliation from cncf/gitdm, off
+		// unless customers.enrichment and its gitdm switch are on.
+		wireCustomersEnrichment(svc.svc, customersDataDir, b.customersMentionConfig, b.logger)
 		b.dashSrv.SetCustomersService(svc)
 		if b.sched != nil {
 			installCustomersAgentContext(svc, b.sched.SetCustomerContextLookup)
@@ -4460,6 +4472,18 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 	// leak handler.
 	canaryLeakHandler := b.handleCanaryLeak
 
+	// Opt-in translator timeouts and bounded 429/5xx retry (#19057). The
+	// all-off default leaves the translator unchanged; settings are read once
+	// here, so a change needs a restart.
+	inferenceResilience, ignoredResilienceEnv := b.cfg.Governor.InferenceResilience.Resolve(os.Getenv)
+	proxy.SetInferenceResilience(inferenceResilience)
+	if len(ignoredResilienceEnv) > 0 {
+		b.logger.Warn("inference resilience env ignored (invalid value)", "vars", ignoredResilienceEnv)
+	}
+	if inferenceResilience.Enabled() {
+		b.logger.Info("inference resilience enabled", "settings", inferenceResilience.Summary())
+	}
+
 	b.githubProxy, err = deps.newGitHubProxy(b.logger, b.cfg.Project.Org, b.cfg.Project.Repos)
 	if err != nil {
 		b.logger.Error("failed to create github proxy", "error", err)
@@ -4498,6 +4522,17 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 		// unconditionally: with HIVE_PROXY_INJECT_GH_AUTH unset (the default)
 		// the proxy never consults the source and the registry stays empty.
 		b.githubProxy.SetAgentTokenSource(github.AgentProxyToken)
+		// Review-thread replies on the hive's own PRs (#19096): the proxy lets
+		// the agent that opened a PR (audit trail agent_pr_created) reply in
+		// its review threads, lets the hive retract its own comment for a
+		// short window, and keeps any refused reply for the review-feedback
+		// sweep's needs-human note. The closures read b.cfg and the live client per
+		// call because both are replaced on reload and key rotation.
+		b.githubProxy.SetReviewThreadGuard(newReviewThreadGuard(
+			func() string { return b.cfg.Project.Org },
+			func() string { return b.currentGitHubClient().AppBotLogin() },
+			b.logger,
+		))
 		// project.reference_repos (#18015): study-only repos outside the
 		// project, with a rare per-entry issues/prs opt-in served by a
 		// credential verified here (boot refuses otherwise).
@@ -5220,6 +5255,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 			providerLimitReason, providerLimitRebuffs, providerLimitHiveWide, providerLimitAgents := spoke.ProviderLimitHeartbeatFields(agents, dashboard.InferenceBudgetExceeded)
 			lastWriteKickAt, kickDisposition, kickSkipReason, notWritableQueued :=
 				outputFreshnessHeartbeatFields(acmmLvl, govState, agents)
+			prGateCause, prGateDependsOn := b.dashSrv.PRGateCause()
 			ghAppTokenStatus, ghAppTokenLastMintAt, ghAppTokenError :=
 				githubAppTokenHeartbeatFields(b.cfg, b.dashSrv.GetGitHubAppPermIssue())
 			ghAppErrorClass, ghAppHTTPStatus := githubAppStructuredFailure(
@@ -5413,6 +5449,8 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				GitHubAppRequired:        b.dashSrv.IsGitHubAppRequired(),
 				GitHubAppPermIssue:       b.dashSrv.GetGitHubAppPermIssue(),
 				GitHubAppState:           b.dashSrv.GetGitHubAppState(),
+				PRGateCause:              prGateCause,
+				PRGateDependsOn:          prGateDependsOn,
 				GitHubAppTokenStatus:     ghAppTokenStatus,
 				GitHubAppTokenLastMintAt: ghAppTokenLastMintAt,
 				GitHubAppTokenError:      ghAppTokenError,

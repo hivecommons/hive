@@ -228,6 +228,8 @@ stateDiagram-v2
     s100 --> [*]: merged (labels removed)
 ```
 
+**Umbrella and owner-only issues have no stage of their own.** An umbrella or tracker issue (and an issue that waits on a person) keeps whatever stage the engine derives (`010`, `018`, `040`, `045`) and stays actionable for the owner and the hive; it is shown with a derived **Umbrella · owner** or **Owner only** pill and is never handed to a contributor relay (`hub.contribute_umbrella`, [reference](reference.md#umbrella-also-tracker-epic-meta-tracker----hiveumbrella----human-only)). A dedicated `stage/0NN-umbrella` label was considered and not added: a stage is keyed in the engine table, the transition table, the dashboard column and filter vocabulary and every stage-aware harness (the `018` change touched more than fifty files), and the umbrella property is orthogonal to pipeline progress (a decomposed parent is still `010` while it waits on children and `040` while a PR covers it). The pill reads the same rules the contributor gate uses, so nothing can disagree. Because an umbrella is not a tracking archive, it is closable and closing it removes its stage labels like any other close.
+
 #### The regressed marker: when it is set, when it clears
 
 The dashboard's `regressed` chip and the `<!-- hive:stage-regressed -->`
@@ -557,6 +559,35 @@ is re-read and returns the PR to the normal path. A PR with no non-merge
 commits, or whose commits could not be read, is *unknown*: its existing DCO
 pills are left alone and no stage decision is made from DCO.
 
+When a hive agent repairs a red `no-dco` PR (the FIX-BEFORE-NEW kick,
+`redPRFixKick` in `cmd/hive/main_sweeps.go`), it signs off **only the commits
+it authored**: `git rebase <base> --exec` amends with `--signoff` only a commit
+whose author email is the agent's own lane identity. A commit someone else
+wrote keeps exactly the trailers its author gave it, and the agent asks that
+author on the PR to sign it off. A blanket `git rebase --signoff` appended a
+bot `Signed-off-by` under a person's own and failed the "Sign-off survives the
+squash" check ([#19102](https://github.com/hivecommons/hive/pull/19102)). The
+sandbox push broker enforces the same rule: it refuses to push a commit that
+carries the lane's `Signed-off-by` when another identity authored or committed
+it (see [Sandbox isolation](../sandbox-isolation.md)).
+
+On a **person's PR** (GitHub author not the hive App and not a bot) an agent
+pushes no commit of its own and never re-signs the person's commits, unless the
+PR carries `merge-method/merge`. The squash lands every commit under the PR
+author, and the attribution check counts no `Co-authored-by`, so an agent's
+self-signed follow-up (a test fix or refreshed citations after a rebase, a
+coverage fix) fails it just like a re-signed commit
+([#19110](https://github.com/hivecommons/hive/pull/19110),
+[#19102](https://github.com/hivecommons/hive/pull/19102),
+[#19063](https://github.com/hivecommons/hive/pull/19063)). The agent may
+rebase such a PR (replaying the person's commits with their own trailers);
+any other change goes in a PR comment for the author. Every kick that sends an
+agent to such a branch carries this rule (`stagelabels.PersonPRAgentCommitRule`):
+the FIX-BEFORE-NEW block marks the row `person_authored`, and the targeted
+re-engagement kick states it for any author. The rule is prompt-level for
+agents that push outside the sandbox push broker, which only sees sandboxed
+kicks.
+
 The labels are written on every managed repo; the **072 routing is per
 repo**. It applies only where the repo actually enforces DCO — detected when
 a `dco` / `DCO` context is in the branch's required checks or reported on
@@ -853,6 +884,7 @@ Per repo, `repos.<repo>.parent_autoclose` chooses the policy:
 |---|---|
 | `true` (default) | close a decomposed parent when all children are closed, except `epic`/`hold`-labelled issues |
 | `epics_too` | also close `epic`/`hold`-labelled parents |
+| `trackers_too` | `epics_too`, and also close tracker/umbrella issues that have no sub-issue children once everything they reference is finished (below) |
 | `false` | never auto-close a parent in this repo |
 
 ```yaml
@@ -861,8 +893,50 @@ repos:
     parent_autoclose: false
 ```
 
+You can also set it without editing YAML: Settings, Repos tab, "Parent auto-close"
+(owner only). Each monitored repo has a choice of "Close finished parents
+(default)", "Also close epics and holds", "Also close trackers whose work is done" and "Never auto-close parents"; saving
+applies it without a restart and is recorded in the audit log. Issues marked as
+tracking issues (`hive/tracking`, the `<!-- hive:tracking -->` marker, or "Keep
+this issue open") are never auto-closed under any value.
+
 The dashboard does not yet show a "kept open: reopened by <login>" pill; the
 kept-open decision is logged (`decomposed parent kept open`).
+
+**Trackers and umbrellas with no sub-issues (`trackers_too`).** Many umbrella and
+audit trackers are not decomposed parents: they have no sub-issue children and
+are referenced by `Refs`-only PRs. Under v5 a merge never closes an issue, so
+with `repos.<repo>.parent_autoclose: trackers_too` the sweep computes "done"
+from the state of what the tracker references, never from close keywords. It is
+off unless you choose it, and nothing changes for any other value.
+
+- *Which issues are read.* Only an issue that announces itself as a tracker: one
+  the shared umbrella classifier recognises (`umbrella`, `tracker`, `epic` or
+  `meta-tracker` label, the `<!-- hive:umbrella -->` marker, a `[Tracker]`-style
+  title prefix, or a task list of two or more issue references; see
+  `hub.contribute_umbrella`), an `audit` or `roadmap` label, or a `close_when`
+  checklist. A design or feature issue that merely has `Refs` PRs is never
+  closed this way, because a `Refs` PR is partial work by definition.
+- *The reference set.* With a `close_when` heading (or `close_when:` line) in the
+  body, the checklist under it is the whole set: the tracker is done when every
+  item is ticked or, for an item naming an issue or PR, closed. Otherwise the set
+  is every task-list item that names an issue or PR plus every PR that
+  references the tracker with `Refs`, a closing keyword or `Part of`. The tracker
+  is done when that set is non-empty, every PR in it is merged or closed and
+  every issue in it is closed.
+- *Safety.* `hive/tracking` issues (label, `<!-- hive:tracking -->` marker, "Keep
+  this issue open") and `hold`-labelled issues are never closed, even though
+  `trackers_too` implies `epics_too`. A tracker a person reopened after a hive
+  auto-close is never closed again. An unreadable reference or timeline, or more
+  than 50 references, means no close. Reads are cached per tracker, and the close
+  needs the same finished evidence on two fresh reads 15 minutes apart, so a
+  tracker is not closed between two PRs landing.
+- *Audit.* Before closing, the hive posts one comment (carrying
+  `<!-- hive:parent-autoclose -->`) listing every referenced issue and PR with
+  its state, then closes the tracker as completed. Reopening it is final.
+
+Closing done-but-open issues that sit in `stage/040-covered-by-pr` when the
+covering PR merges is not part of this rule.
 
 ### `stage/stalled` — "nobody is working this"
 
@@ -1927,7 +2001,7 @@ These existing labels qualify a stage and may coexist with any stage label;
 the reconciler never touches them: `hold` / `hold/*`, `needs-human`,
 `blocked`, `needs-rebase`, `hive:unauthorized` (the App lacks a permission
 for the next step; see the reference table),
-`hive/likely-done`, `hive/partially-addressed`, `hive/verified-open`,
+`hive/likely-done`, `hive/partially-addressed`, `hive/verified-open`, `hive/verify-close` (a 045 park, see below),
 `hive/claimed-by-<who>` (the grey "who" modifier a stage cannot carry),
 `lgtm`, `role/*`, `author/*`, `dco` / `no-dco`, and the agent provenance
 labels.
@@ -1943,6 +2017,17 @@ implement the remainder (`src/pkg/scheduler/kickmessage.go`,
 `src/pkg/github/prclaims.go`, `src/pkg/github/task_list_sweep.go`,
 `src/cmd/hive/verifyonce.go`). They are not a second stage and are not
 retired.
+
+A partially-addressed issue the scanner verified complete leaves that
+loop: its verify-once note ends with
+`<!-- hive:verification verdict=complete prs=N -->`, and the issue stage
+sweep closes it as completed (evidence comment citing the merged PRs) or,
+when a guard is not met, parks it at `stage/045-needs-decision` with
+`hive/verify-close`, the verify-close lane the activity monitor shows with
+a one-click **Close as completed** (`src/pkg/github/verified_close.go`).
+The lane is a park label rather than a numbered stage: issue stages run
+010 to 045 and PR stages 050 to 100, so a `stage/050-…` issue stage would
+cross the kinds the stage table keeps disjoint.
 
 #### `hive/claimed-by-<who>`: one rule for the suffix
 

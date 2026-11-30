@@ -296,6 +296,13 @@ governor.budget.coins.<key>.usd_per_coin # TODO #11854
 governor.ci_failure_kick_cooldown_s # webhook CI-failure kick cooldown (#15291); yaml-only
 governor.ci_failure_webhook_kick # webhook CI-failure kick flag (#15291); yaml-only
 governor.dependency_bot_rebase_after_s # stranded dependency-bot PR window (bot_rebase_request); yaml-only
+governor.inference_resilience.connect_timeout_s # inference translator timeouts and retry (#19057); yaml and HIVE_INFERENCE_* env only
+governor.inference_resilience.idle_stream_timeout_s # inference translator timeouts and retry (#19057); yaml and HIVE_INFERENCE_* env only
+governor.inference_resilience.response_header_timeout_s # inference translator timeouts and retry (#19057); yaml and HIVE_INFERENCE_* env only
+governor.inference_resilience.retry_base_delay_ms # inference translator timeouts and retry (#19057); yaml and HIVE_INFERENCE_* env only
+governor.inference_resilience.retry_enabled # inference translator timeouts and retry (#19057); yaml and HIVE_INFERENCE_* env only
+governor.inference_resilience.retry_max_delay_s # inference translator timeouts and retry (#19057); yaml and HIVE_INFERENCE_* env only
+governor.inference_resilience.retry_max_retries # inference translator timeouts and retry (#19057); yaml and HIVE_INFERENCE_* env only
 governor.release_feeds.agents.<key>.cooldown_s # release-feed watcher (#18494); yaml-only
 governor.release_feeds.agents.<key>.sources[].auth_var # release-feed watcher (#18494); yaml-only
 governor.release_feeds.agents.<key>.sources[].kind # release-feed watcher (#18494); yaml-only
@@ -423,6 +430,18 @@ hub.contribute_repo_filters.<key>.deny_titles[] # TODO #11854
 hub.contribute_repo_filters.<key>.labels_mode # TODO #11854
 hub.contribute_repo_filters.<key>.titles_mode # TODO #11854
 hub.contribute_skip_labels[] # TODO #11854
+hub.contribute_umbrella.enabled # TODO #19078 (umbrella/owner-only exclusion; Settings control pending)
+hub.contribute_umbrella.human_only_labels[] # TODO #19078 (umbrella/owner-only exclusion; Settings control pending)
+hub.contribute_umbrella.labels[] # TODO #19078 (umbrella/owner-only exclusion; Settings control pending)
+hub.contribute_umbrella.task_list_min # TODO #19078 (umbrella/owner-only exclusion; Settings control pending)
+hub.contribute_umbrella.title_prefixes[] # TODO #19078 (umbrella/owner-only exclusion; Settings control pending)
+hub.contribute_umbrella.withdraw_advertisement # TODO #19078 (umbrella/owner-only exclusion; Settings control pending)
+hub.contribute_umbrella.per_repo.<key>.enabled # TODO #19078 (umbrella/owner-only exclusion; Settings control pending)
+hub.contribute_umbrella.per_repo.<key>.human_only_labels[] # TODO #19078 (umbrella/owner-only exclusion; Settings control pending)
+hub.contribute_umbrella.per_repo.<key>.labels[] # TODO #19078 (umbrella/owner-only exclusion; Settings control pending)
+hub.contribute_umbrella.per_repo.<key>.task_list_min # TODO #19078 (umbrella/owner-only exclusion; Settings control pending)
+hub.contribute_umbrella.per_repo.<key>.title_prefixes[] # TODO #19078 (umbrella/owner-only exclusion; Settings control pending)
+hub.contribute_umbrella.per_repo.<key>.withdraw_advertisement # TODO #19078 (umbrella/owner-only exclusion; Settings control pending)
 hub.disabled_repos[] # TODO #11854
 hub.disabled_tiers[] # TODO #11854
 hub.heartbeat_omit[] # TODO #11854
@@ -561,9 +580,31 @@ repeat_failure.exclude[] # yaml-only until the check reaches the dashboard (#145
 repeat_failure.threshold # yaml-only until the check reaches the dashboard (#14550)
 repeat_failure.window_s # yaml-only until the check reaches the dashboard (#14550)
 repos.<key>.agents_md_max_bytes # TODO #18495 (per-repo AGENTS.md cap; Settings control pending)
-repos.<key>.parent_autoclose # TODO #18869 (per-repo decomposed-parent auto-close policy; Settings control pending)
 retro.lesson_confidence_cap # TODO #11854
 retro.lesson_confidence_step # TODO #11854
+repos.<key>.review_preflight.block_severity # TODO #19069 (review preflight; Settings control pending)
+repos.<key>.review_preflight.cache_ttl # TODO #19069 (review preflight; Settings control pending)
+repos.<key>.review_preflight.dependencies # TODO #19069 (review preflight; Settings control pending)
+repos.<key>.review_preflight.ignore[].expires # TODO #19069 (review preflight; Settings control pending)
+repos.<key>.review_preflight.ignore[].id # TODO #19069 (review preflight; Settings control pending)
+repos.<key>.review_preflight.ignore[].package # TODO #19069 (review preflight; Settings control pending)
+repos.<key>.review_preflight.ignore[].reason # TODO #19069 (review preflight; Settings control pending)
+repos.<key>.review_preflight.max_dependencies # TODO #19069 (review preflight; Settings control pending)
+repos.<key>.review_preflight.min_release_age_days # TODO #19069 (review preflight; Settings control pending)
+repos.<key>.review_preflight.offline # TODO #19069 (review preflight; Settings control pending)
+repos.<key>.review_preflight.osv_url # TODO #19069 (review preflight; Settings control pending)
+repos.<key>.review_preflight.registry_urls.<key> # TODO #19069 (review preflight; Settings control pending)
+repos.<key>.review_preflight.release_age # TODO #19069 (review preflight; Settings control pending)
+repos.<key>.review_preflight.request_timeout # TODO #19069 (review preflight; Settings control pending)
+repos.<key>.review_preflight.rule_doc_budget_bytes # TODO #19069 (review preflight; Settings control pending)
+repos.<key>.review_preflight.rule_doc_exclude[] # TODO #19069 (review preflight; Settings control pending)
+repos.<key>.review_preflight.rule_doc_paths[] # TODO #19069 (review preflight; Settings control pending)
+repos.<key>.review_preflight.rule_docs # TODO #19069 (review preflight; Settings control pending)
+repos.<key>.review_preflight.rules[].id # TODO #19069 (review preflight; Settings control pending)
+repos.<key>.review_preflight.rules[].severity # TODO #19069 (review preflight; Settings control pending)
+repos.<key>.review_preflight.rules[].text # TODO #19069 (review preflight; Settings control pending)
+repos.<key>.review_preflight.severity_floor # TODO #19069 (review preflight; Settings control pending)
+repos.<key>.review_preflight.vulnerabilities # TODO #19069 (review preflight; Settings control pending)
 review.analysis_factcheck.author_agents[] # TODO #19074 (yaml-only at first; Settings control pending)
 review.analysis_factcheck.authoritative_files[] # TODO #19074 (yaml-only at first; Settings control pending)
 review.analysis_factcheck.enabled # TODO #19074 (yaml-only at first; Settings control pending)
@@ -582,6 +623,29 @@ review.bot_authors[] # TODO #14625
 review.delta_max_age # TODO #14621
 review.delta_rereview # TODO #14621
 review.delta_trivial_lines # TODO #14621
+review.preflight.block_severity # TODO #19069 (review preflight; Settings control pending)
+review.preflight.cache_ttl # TODO #19069 (review preflight; Settings control pending)
+review.preflight.dependencies # TODO #19069 (review preflight; Settings control pending)
+review.preflight.ignore[].expires # TODO #19069 (review preflight; Settings control pending)
+review.preflight.ignore[].id # TODO #19069 (review preflight; Settings control pending)
+review.preflight.ignore[].package # TODO #19069 (review preflight; Settings control pending)
+review.preflight.ignore[].reason # TODO #19069 (review preflight; Settings control pending)
+review.preflight.max_dependencies # TODO #19069 (review preflight; Settings control pending)
+review.preflight.min_release_age_days # TODO #19069 (review preflight; Settings control pending)
+review.preflight.offline # TODO #19069 (review preflight; Settings control pending)
+review.preflight.osv_url # TODO #19069 (review preflight; Settings control pending)
+review.preflight.registry_urls.<key> # TODO #19069 (review preflight; Settings control pending)
+review.preflight.release_age # TODO #19069 (review preflight; Settings control pending)
+review.preflight.request_timeout # TODO #19069 (review preflight; Settings control pending)
+review.preflight.rule_doc_budget_bytes # TODO #19069 (review preflight; Settings control pending)
+review.preflight.rule_doc_exclude[] # TODO #19069 (review preflight; Settings control pending)
+review.preflight.rule_doc_paths[] # TODO #19069 (review preflight; Settings control pending)
+review.preflight.rule_docs # TODO #19069 (review preflight; Settings control pending)
+review.preflight.rules[].id # TODO #19069 (review preflight; Settings control pending)
+review.preflight.rules[].severity # TODO #19069 (review preflight; Settings control pending)
+review.preflight.rules[].text # TODO #19069 (review preflight; Settings control pending)
+review.preflight.severity_floor # TODO #19069 (review preflight; Settings control pending)
+review.preflight.vulnerabilities # TODO #19069 (review preflight; Settings control pending)
 review.pending_fix_ttl # TODO #14643
 review.perspective_models.<key>.backend # TODO #13243
 review.perspective_models.<key>.model # TODO #13243
@@ -647,6 +711,10 @@ self_experiments.scheduler.interval_s # TODO #11854
 self_experiments.scheduler.mode # TODO #11854
 shared_ci_issues.enabled # shared-CI tracking issue sweep; yaml-only
 shared_ci_issues.min_prs # shared-CI tracking issue sweep; yaml-only
+session_taint.enabled # observe-only recorder, yaml-only until its read-only view lands (#18987)
+session_taint.max_decisions # bound on the in-memory decision ring; yaml-only (#18987)
+session_taint.max_labels_per_session # bound on labels per session; yaml-only (#18987)
+session_taint.max_sessions # bound on tracked sessions; yaml-only (#18987)
 swarm.themes.<key>.call_to_arms # TODO #11854
 swarm.themes.<key>.event_name # TODO #11854
 swarm.themes.<key>.leaderboard_title # TODO #11854
