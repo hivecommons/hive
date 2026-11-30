@@ -70,6 +70,12 @@ type ssoClaims struct {
 	GitHubLinkedAt int64  `json:"ga,omitempty"`
 }
 
+// GitHubLinkMaxProofAge is the oldest hub proof of a GitHub login link a
+// spoke accepts. A GitHub login can be renamed and re-registered by someone
+// else, so a proof must be renewed on the hub after this long. The hub reads
+// it too, to tell the person when their link lapses (#20467).
+const GitHubLinkMaxProofAge = 90 * 24 * time.Hour
+
 // SSOGitHubLink is a proven GitHub login link carried by an SSO token.
 type SSOGitHubLink struct {
 	Login    string

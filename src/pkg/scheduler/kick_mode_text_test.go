@@ -155,7 +155,7 @@ func TestSupervisorKickFromPackHasNoGitHubInstructions(t *testing.T) {
 	for _, level := range []int{2, 3, 4, 5, 6} {
 		s := supervisorPackScheduler(t, level)
 		msg := modeKick(t, s, "supervisor")
-		if !strings.Contains(msg, "NO GitHub interaction whatsoever") {
+		if !strings.Contains(msg, "NO forge interaction whatsoever") {
 			t.Fatalf("L%d: supervisor kick did not render supervisor-nogithub.md:\n%s", level, msg)
 		}
 		for _, banned := range []string{
@@ -212,6 +212,34 @@ func TestNoGitHubVariantOnlyForAdvisorySupervisor(t *testing.T) {
 	s.cfg.Agents["supervisor"] = promoted
 	if s.isNoGitHubAgent("supervisor") {
 		t.Error("a supervisor promoted to ISSUES_ONLY must get the ordinary text")
+	}
+}
+
+// A Forgejo-only advisory supervisor cannot use the forge read or write
+// relays, unlike an ordinary agent on that hive.
+func TestForgejoSupervisorKickForbidsForgeAccess(t *testing.T) {
+	s := supervisorPackScheduler(t, 4)
+	s.cfg.Project.Forge = config.ForgeForgejo
+	msg := modeKick(t, s, "supervisor")
+	for _, seam := range []string{governorWorkSourceRuleNoForge, concreteKickClosingInstructionNoForge} {
+		if !strings.Contains(msg, seam) {
+			t.Errorf("Forgejo supervisor kick missing seam %q", seam)
+		}
+		for _, want := range []string{"Forgejo", "no forge access", "`gh`", "`hive-gh`", "`hive-clone`", "`hive-open-issue`", "`hive-push-branch`"} {
+			if !strings.Contains(seam, want) {
+				t.Errorf("Forgejo supervisor seam missing %q: %s", want, seam)
+			}
+		}
+	}
+	if strings.Contains(msg, governorWorkSourceRuleForgejo) {
+		t.Error("Forgejo supervisor must not receive forge access instructions")
+	}
+	s.cfg.Project.RepoPolicies = []config.RepoPolicy{{Repo: "test-org/docs", Forge: config.ForgeGitHub}}
+	if got := s.governorWorkSourceRuleFor("supervisor"); got != governorWorkSourceRuleNoGitHub {
+		t.Errorf("mixed hive work-source seam = %q", got)
+	}
+	if got := s.concreteKickClosingInstructionFor("supervisor"); got != concreteKickClosingInstructionNoGitHub {
+		t.Errorf("mixed hive closing seam = %q", got)
 	}
 }
 

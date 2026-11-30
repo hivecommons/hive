@@ -943,7 +943,7 @@
     const HONEYCOMB_WATERMARK = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='97' viewBox='0 0 56 97'%3E%3Cpath d='M28 1l27 15.5v31L28 63 1 47.5v-31zM28 34l27 15.5v31L28 96 1 80.5v-31z' fill='none' stroke='%23e0a33a' stroke-opacity='.09'/%3E%3C/svg%3E";
 
     function yamlHint(path) {
-      return '<span class="settings-yaml-hint">YAML <code>' + esc(path) + '</code></span>';
+      return '<span class="settings-yaml-hint" data-yaml-key="' + esc(path) + '">YAML <code>' + esc(path) + '</code></span>';
     }
 
     function splitConfigLines(value) {

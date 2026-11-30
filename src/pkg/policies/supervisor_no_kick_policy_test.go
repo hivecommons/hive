@@ -78,7 +78,7 @@ func TestSupervisorPolicyDedupesBeadsAndEndsPass(t *testing.T) {
 		"or write nothing",
 		`Never write a bead that only says a finding is "reaffirmed", "still open" or "noted again"`,
 		"Write a bead only when a fact changes",
-		"read the beads and the hive state once, write at most a few beads, then finish with the summary",
+		"read the beads and `hive-status faults` once, write at most a few beads, then finish with the summary",
 		"Do not re-verify beads you just wrote",
 	}
 
@@ -92,6 +92,49 @@ func TestSupervisorPolicyDedupesBeadsAndEndsPass(t *testing.T) {
 				for _, phrase := range required {
 					if !strings.Contains(body, phrase) {
 						t.Errorf("%s %s is missing bead-dedupe or pass-end guidance %q", tree, name, phrase)
+					}
+				}
+			}
+		})
+	}
+}
+
+// TestSupervisorPolicyReadsHealthWithHiveStatus pins hivecommons/hive#20377.
+// With no tool named for agent health, the supervisor fell back to parsing
+// /data/hive-state.json and flagged the cumulative turn_loss counter as a
+// fault. hive-status (#20372) is the supported read, and the policy must name
+// it, say the cumulative counters are not faults, and forbid the state file.
+func TestSupervisorPolicyReadsHealthWithHiveStatus(t *testing.T) {
+	forbidden := []string{
+		"query bead store for recent activity per actor",
+		"no bead activity in expected window",
+		"the hive state once",
+	}
+	required := []string{
+		"`hive-status faults`",
+		"`hive-status agents --json`",
+		"`restart_count` and `turn_loss` are cumulative counters that only grow, so they are not faults",
+		"Do not parse `/data/hive-state.json`",
+		"If `hive-status` exits non-zero, write no health bead, say so in your reply, and do not look for another source.",
+		"Flag stale or stuck agents only from `hive-status faults` output",
+		"Do not judge an agent by its bead activity",
+	}
+
+	for _, name := range supervisorPolicyTemplates {
+		t.Run(name, func(t *testing.T) {
+			source, embedded, ok := readPolicyPair(t, name)
+			if !ok {
+				return
+			}
+			for tree, body := range map[string]string{"source": source, "embedded": embedded} {
+				for _, phrase := range forbidden {
+					if strings.Contains(body, phrase) {
+						t.Errorf("%s %s still reads agent health from bead activity: %q", tree, name, phrase)
+					}
+				}
+				for _, phrase := range required {
+					if !strings.Contains(body, phrase) {
+						t.Errorf("%s %s is missing hive-status health guidance %q", tree, name, phrase)
 					}
 				}
 			}

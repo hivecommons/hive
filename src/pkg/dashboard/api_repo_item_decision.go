@@ -441,7 +441,7 @@ func (s *Server) handleRepoItemDecision(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		if itemType == "pr" {
-			s.handlePullRequestDecision(ctx, w, repoFull, number, user, decision, comment)
+			s.handlePullRequestDecision(ctx, w, repoFull, number, user, s.dashboardActorFromRequest(r), decision, comment)
 			return
 		}
 		text := ""
@@ -631,7 +631,7 @@ func (s *Server) handleRepoItemDecision(w http.ResponseWriter, r *http.Request) 
 			jsonError(w, "merger or owner access required to merge or queue a pull request", http.StatusForbidden)
 			return
 		}
-		s.handlePullRequestMergeDecision(ctx, w, repoFull, number, user, decision, comment)
+		s.handlePullRequestMergeDecision(ctx, w, repoFull, number, user, s.dashboardActorFromRequest(r), decision, comment)
 	default:
 		jsonError(w, "unknown decision; want approve, direction, model-reply, close-superseded, close-wontfix, close-read, close-issue, adopt, reroute, re-author, merge-now or queue-merge", http.StatusBadRequest)
 	}
@@ -650,7 +650,7 @@ func repoItemMergeDecisionAllowed(r *http.Request) bool {
 
 // handlePullRequestMergeDecision answers merge-now / queue-merge on a PR the
 // merge gate parked for a person (stage/090-ready-for-human-merge).
-func (s *Server) handlePullRequestMergeDecision(ctx context.Context, w http.ResponseWriter, repoFull string, number int, user, decision, comment string) {
+func (s *Server) handlePullRequestMergeDecision(ctx context.Context, w http.ResponseWriter, repoFull string, number int, user string, noteActor dashboardActor, decision, comment string) {
 	gh := s.deps.GHClient
 	numStr := strconv.Itoa(number)
 	state, err := gh.GetPRState(ctx, repoFull, number)
@@ -699,7 +699,7 @@ func (s *Server) handlePullRequestMergeDecision(ctx context.Context, w http.Resp
 		released := append(repoItemApprovalReleased(event), "admitted")
 		label := gh.AutoMergeLabel()
 		s.audit.LogRecord(user, auditRepoItemDecisionQueue, auditDetail("repo", repoFull, "number", numStr, "type", "pr", "head", state.HeadSHA, "author", author, "label", label, "admitted_by", admitted, "review_submitted", strconv.FormatBool(queued.ReviewSubmitted)), "", repoFull, number)
-		s.noteApprovalReleased(ctx, repoFull, number, user, released)
+		s.noteApprovalReleased(ctx, repoFull, number, noteActor, released)
 		s.invalidateStageTrackerForWebhook()
 		status := "queued-for-merge"
 		result := repoItemDecisionResult(repoFull, number, "pr", decision, comment, "", label, nil)
@@ -802,7 +802,7 @@ func renderRepoItemDecisionReauthorComment(user, comment string) string {
 }
 
 // handlePullRequestDecision answers approve / direction on a pull request.
-func (s *Server) handlePullRequestDecision(ctx context.Context, w http.ResponseWriter, repoFull string, number int, user, decision, comment string) {
+func (s *Server) handlePullRequestDecision(ctx context.Context, w http.ResponseWriter, repoFull string, number int, user string, noteActor dashboardActor, decision, comment string) {
 	gh := s.deps.GHClient
 	numStr := strconv.Itoa(number)
 	var (
@@ -863,7 +863,7 @@ func (s *Server) handlePullRequestDecision(ctx context.Context, w http.ResponseW
 	}
 	s.audit.LogRecord(user, action, auditDetail("repo", repoFull, "number", numStr, "type", "pr", "head", head, "decision", comment, "released", strings.Join(released, ","), "stage", stage, "admitted_by", admitted, "commands_skipped", commandsSkipped, "to_contributor", toContributor), "", repoFull, number)
 	if decision == repoItemDecisionApprove {
-		s.noteApprovalReleased(ctx, repoFull, number, user, released)
+		s.noteApprovalReleased(ctx, repoFull, number, noteActor, released)
 	}
 	result := repoItemDecisionResultWith(repoFull, number, "pr", decision, comment, "", "", repoItemApproveFacts{
 		User: user, Released: released, Stage: stage, SentinelOpen: sentinelOpen, SentinelLabel: s.sentinelLabel(), SoakMinutes: s.approveSoakMinutes(admitted != ""), Prow: prow, CommandsSkipped: commandsSkipped != "", ProwRejected: prowRejected, ToContributor: toContributor,

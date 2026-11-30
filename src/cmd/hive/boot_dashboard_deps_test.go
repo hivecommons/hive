@@ -188,6 +188,9 @@ func TestBootDashboardWithAdvisoryHookFallsBackAcrossStores(t *testing.T) {
 			if got[0].Metadata["ioscan_classifier"] != "score 0.91" {
 				t.Fatalf("metadata = %v", got[0].Metadata)
 			}
+			if !got[0].IsHiveFiled() {
+				t.Fatalf("advisory missing hive provenance: %+v", got[0])
+			}
 			for _, name := range tc.stores {
 				if name != tc.want && len(b.beadStores[name].List(beads.ListFilter{})) != 0 {
 					t.Fatalf("advisory leaked into store %q", name)
@@ -338,6 +341,9 @@ func TestBootDashboardWithSandboxAuditCreatesRejectionBead(t *testing.T) {
 	got := b.beadStores["scanner"].List(beads.ListFilter{})
 	if len(got) != 1 || got[0].Metadata["sandbox_broker_rejection"] != "push to main refused" {
 		t.Fatalf("beads = %+v", got)
+	}
+	if !got[0].IsHiveFiled() {
+		t.Fatalf("rejection missing hive provenance: %+v", got[0])
 	}
 }
 

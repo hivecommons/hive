@@ -3,6 +3,13 @@ name: Autonomous
 description: 'Autonomous operation. Sixteen agents run the complete roster: existing autonomous lanes can open issues, create PRs, and auto-merge on green CI, while outreach handles community engagement. Reviewer remains advisory, adjudicator repairs or closes escalated hive PRs without merging, dedupe posts a daily consolidation checklist of duplicate and overlapping issues and PRs, brainstorm stays advisory, telemetry/operations remain opt-in/paused and never merge their own PRs, and the redteam lane is opt-in/paused and hold-labels every PR.
 
   '
+# Settings this level needs before it works as described. The dashboard's
+# apply preflight (GET /api/packs/{level}/preflight) reports each one the hive
+# has not configured yet; ids are the PackRequirement* constants in
+# pkg/config/acmm_pack_requirements.go (hivecommons/hive#20520).
+requires:
+  - ioscan-classifier
+  - trajectory-reviewer
 governor:
   # The semantic injection classifier is on by default from L4 up: agents at
   # this level open PRs, so paraphrased injections the rules miss are worth a

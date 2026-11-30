@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"regexp"
 	"strings"
 
 	"github.com/hivecommons/hive/crux/gitidentity"
@@ -43,26 +42,17 @@ import (
 // Limits: this is a best-effort guard against accidental sign-off mistakes,
 // not the enforcement point. A crafted thin delta that starts with a copy op
 // instead of a "tree " literal is not inspected, and neither are commits made
-// through the REST git/commits API or GraphQL createCommitOnBranch. The
-// noreply@github.com committer skip below matches on the committer email
-// alone, which the pod controls, so a lane can set that committer to bypass
-// the check. GitHub-side DCO remains the enforcement.
+// through the REST git/commits API or GraphQL createCommitOnBranch.
+// GitHub-side DCO remains the enforcement.
 //
 // Scope: the proxy only reads a push when it decrypts github.com traffic,
 // which is when HIVE_PROXY_INJECT_GH_AUTH=true. On a hive without it, in-pod
 // pushes are tunneled unread and this guard does not run. Forgejo hosts are
-// not checked here. Commits GitHub created server-side (committer
-// noreply@github.com) are skipped.
-
-// githubWebCommitterEmail is the committer GitHub records on commits it
-// creates server-side (squash merges, web edits).
-const githubWebCommitterEmail = "noreply@github.com"
+// not checked here.
 
 // maxPushSignoffBody bounds the push body buffered for inspection. A larger
 // push is refused (fail closed) rather than forwarded uninspected.
 const maxPushSignoffBody = 64 << 20
-
-var pushSignedOffByRE = regexp.MustCompile(`(?mi)^Signed-off-by:\s*(.*?)\s*<([^<>]+)>\s*$`)
 
 type pushCommit struct {
 	authorName, authorEmail       string
@@ -472,27 +462,6 @@ func splitPushIdent(s string) (name, email string) {
 	return strings.TrimSpace(s[:lt]), strings.TrimSpace(s[lt+1 : gt])
 }
 
-// pushLaneIdentity is a lane's commit name and every email the pod can be
-// given for it.
-type pushLaneIdentity struct {
-	name   string
-	emails []string
-}
-
-// matches reports whether name/email is one of the lane's identities.
-func (l pushLaneIdentity) matches(name, email string) bool {
-	if !strings.EqualFold(strings.TrimSpace(name), l.name) {
-		return false
-	}
-	email = strings.TrimSpace(email)
-	for _, want := range l.emails {
-		if strings.EqualFold(email, want) {
-			return true
-		}
-	}
-	return false
-}
-
 // pushAppBotIdentity returns the App bot's GitHub user id and login, or a
 // zero id when the hive has no App bot (or it is not resolvable yet).
 type pushAppBotIdentity func() (userID int64, login string)
@@ -500,16 +469,16 @@ type pushAppBotIdentity func() (userID int64, login string)
 // lanePushIdentity resolves the identities agentName may commit as: always
 // the HIVE_GIT_BOT_EMAIL_DOMAIN address, plus the App bot noreply address
 // when appBot resolves one. ok is false when the lane has no git identity.
-func lanePushIdentity(agentName string, appBot pushAppBotIdentity) (pushLaneIdentity, bool) {
+func lanePushIdentity(agentName string, appBot pushAppBotIdentity) (gitidentity.SignoffLane, bool) {
 	name, email, ok := gitidentity.AgentIdentity(agentName)
 	if !ok {
-		return pushLaneIdentity{}, false
+		return gitidentity.SignoffLane{}, false
 	}
-	lane := pushLaneIdentity{name: name, emails: []string{email}}
+	lane := gitidentity.SignoffLane{Name: name, Emails: []string{email}}
 	if appBot != nil {
 		if userID, login := appBot(); userID > 0 {
 			if _, appEmail, ok := gitidentity.AppLinkedAgentIdentity(agentName, userID, login); ok && !strings.EqualFold(appEmail, email) {
-				lane.emails = append(lane.emails, appEmail)
+				lane.Emails = append(lane.Emails, appEmail)
 			}
 		}
 	}
@@ -518,34 +487,13 @@ func lanePushIdentity(agentName string, appBot pushAppBotIdentity) (pushLaneIden
 
 // pushSignoffViolation applies the broker's sign-off rules to commits for the
 // lane. It returns an agent-facing reason, or "".
-func pushSignoffViolation(lane pushLaneIdentity, commits []pushCommit) string {
+func pushSignoffViolation(lane gitidentity.SignoffLane, commits []pushCommit) string {
 	for _, c := range commits {
-		if c.merge {
-			continue // DCO App and Prow skip merge commits, as does the broker
-		}
-		if strings.EqualFold(strings.TrimSpace(c.committerEmail), githubWebCommitterEmail) {
-			// Made by GitHub itself (a squash or web merge): authored by a
-			// person and often carrying the lane's Signed-off-by from the
-			// squashed commits. A push that carries it to a remote lacking it
-			// (a stale fork, a fresh mirror) did not write it, and the lane
-			// cannot remediate it.
-			continue
-		}
-		authored := lane.matches(c.authorName, c.authorEmail)
-		committed := lane.matches(c.committerName, c.committerEmail)
-		signed := false
-		for _, m := range pushSignedOffByRE.FindAllStringSubmatch(c.message, -1) {
-			if lane.matches(m[1], m[2]) {
-				signed = true
-				break
-			}
-		}
-		laneName := lane.name
-		switch {
-		case authored && committed && !signed:
-			return fmt.Sprintf("push refused: a commit authored and committed by %s <%s> has no %s Signed-off-by trailer; amend it with git commit -s --amend before pushing", c.committerName, c.committerEmail, laneName)
-		case signed && !(authored && committed):
-			return fmt.Sprintf("push refused: a commit authored by %s <%s> and committed by %s <%s> carries %s's Signed-off-by; leave DCO remediation to the author", c.authorName, c.authorEmail, c.committerName, c.committerEmail, laneName)
+		switch lane.CheckSignoff(c.authorName, c.authorEmail, c.committerName, c.committerEmail, c.message, c.merge) {
+		case gitidentity.SignoffMissing:
+			return fmt.Sprintf("push refused: a commit authored and committed by %s <%s> has no %s Signed-off-by trailer; amend it with git commit -s --amend before pushing", c.committerName, c.committerEmail, lane.Name)
+		case gitidentity.SignoffForged:
+			return fmt.Sprintf("push refused: a commit authored by %s <%s> and committed by %s <%s> carries %s's Signed-off-by; leave DCO remediation to the author", c.authorName, c.authorEmail, c.committerName, c.committerEmail, lane.Name)
 		}
 	}
 	return ""

@@ -28,6 +28,21 @@ func TestComplexityRepos(t *testing.T) {
 	}
 }
 
+// A Forgejo repo has no GitHub tree to snapshot; listing it would only log a
+// failed snapshot per pass (hivecommons/hive#20515).
+func TestComplexityReposSkipsReposOffGitHub(t *testing.T) {
+	cfg := complexityTestConfig(true)
+	cfg.Project.Forge = config.ForgeForgejo
+	if got := complexityRepos(cfg); len(got) != 0 {
+		t.Fatalf("a forge-only hive must list no complexity repos, got %v", got)
+	}
+	cfg.Project.Forge = ""
+	cfg.Project.RepoPolicies = []config.RepoPolicy{{Repo: "a", Forge: config.ForgeForgejo}}
+	if got := complexityRepos(cfg); len(got) != 1 || got[0] != "x/b" {
+		t.Fatalf("a mixed hive must list only its GitHub repos, got %v", got)
+	}
+}
+
 func TestNewComplexityRunner(t *testing.T) {
 	noClient := func() *github.Client { return nil }
 	if r := newComplexityRunner(nil, noClient, nil); r != nil {
