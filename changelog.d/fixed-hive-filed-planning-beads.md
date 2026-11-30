@@ -1,0 +1,1 @@
+- Kick outcomes: the run epics and children a Spektacular plan import writes, the epics minted from GitHub issues for planning, and the children removed in plan review are stamped `filed_by=hive` / `closed_by=hive` and no longer count as the agent's work ([#20487](https://github.com/hivecommons/hive/issues/20487)).
