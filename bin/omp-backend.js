@@ -108,10 +108,23 @@ function parseOmpProvider(raw) {
 // supplies the primary provider, config.yml's default role is not the primary
 // for that run; keep non-default roles such as advisor, not the stale default.
 function configModelRoleProviders(configFile, opts = {}) {
-  let text;
-  try { text = fs.readFileSync(configFile, 'utf8'); } catch (_) { return []; }
   const includeDefault = opts.includeDefault !== false;
   const providers = new Set();
+  for (const { role, value } of configModelRoles(configFile)) {
+    if (!includeDefault && role === 'default') continue;
+    const provider = parseOmpProvider(value);
+    if (provider) providers.add(provider);
+  }
+  return [...providers].sort();
+}
+
+// configModelRoles returns the scalar entries under config.yml's
+// `modelRoles:` as [{ role, value }], quotes stripped; [] when the file is
+// missing. The YAML subset configModelRoleProviders describes.
+function configModelRoles(configFile) {
+  let text;
+  try { text = fs.readFileSync(configFile, 'utf8'); } catch (_) { return []; }
+  const roles = [];
   let inRoles = false;
   for (const rawLine of text.split('\n')) {
     const line = rawLine.replace(/\s+#.*$/, '').replace(/\r$/, '');
@@ -121,12 +134,10 @@ function configModelRoleProviders(configFile, opts = {}) {
       if (!/^\s/.test(line)) { inRoles = false; continue; }
       const m = /^\s+([A-Za-z0-9_-]+):\s*(.+?)\s*$/.exec(line);
       if (!m) continue;
-      if (!includeDefault && m[1] === 'default') continue;
-      const provider = parseOmpProvider(m[2].replace(/^["']|["']$/g, ''));
-      if (provider) providers.add(provider);
+      roles.push({ role: m[1], value: m[2].replace(/^["']|["']$/g, '') });
     }
   }
-  return [...providers].sort();
+  return roles;
 }
 
 // unquoteYamlKey strips one level of matching quotes from a mapping key.
@@ -424,6 +435,115 @@ function ompProviderSelection(model, configFile) {
   if (fromModel) return { source: 'model', providers, primaryProvider: fromModel, fuzzyModel: false };
   if (fromConfig.length) return { source: 'config', providers: fromConfig, primaryProvider: '', fuzzyModel };
   return { source: 'none', providers: [], primaryProvider: '', fuzzyModel };
+}
+
+// ── Host networking (contribute-hive, container mode) ───────────────────────
+//
+// The contributor container runs on bridge networking, where `localhost` is
+// the container itself. An omp whose primary model is served by a model
+// server on the contributor's own host (ollama on 127.0.0.1:11434, say) cannot
+// reach it from there: omp prints `Default model <x> not found. Using <y>`
+// and works the task on whatever hosted model it can find instead. pi has the
+// same need and a host-networking exception for it (the H6 note in the
+// Justfile's pi case); ompHostNetworkDecision says when omp needs the same
+// exception, and the Justfile grants it only then.
+//
+// The decision is deliberately conservative: only the PRIMARY model decides
+// (AGENT_MODEL when it is spelled provider/model, else config.yml's
+// modelRoles.default), because that is the model that does the work and the
+// one the relay reports. An advisor on a local server does not widen the
+// container's network, and a fuzzy AGENT_MODEL ("qwen3") that names no
+// provider never does either: nothing proves where it is served. The primary
+// provider is local when
+//   - models.yml defines it with a baseUrl whose host is loopback
+//     (localhost, 127.0.0.0/8, ::1) or 0.0.0.0; a models.yml endpoint on any
+//     other host, or one this cannot read, is not local, whatever the
+//     provider is called;
+//   - otherwise, it is one of the providers omp itself serves from a model
+//     server on this host by default (OMP_LOCAL_PROVIDERS).
+
+// omp's built-in providers whose default endpoint is a loopback model server
+// (omp 19.x: ollama 127.0.0.1:11434, llama.cpp 127.0.0.1:8080, lm-studio
+// 127.0.0.1:1234, vllm 127.0.0.1:8000), plus the spellings pi and the
+// effective-models panel use for the same servers (lemonade, lmstudio,
+// llamacpp, llama-cpp).
+const OMP_LOCAL_PROVIDERS = Object.freeze(['llama-cpp', 'llama.cpp', 'llamacpp', 'lemonade', 'lm-studio', 'lmstudio', 'ollama', 'vllm']);
+
+// providerBlockUrls returns the endpoint-like fields of a models.yml
+// provider block as [{ key, value }]: every field (at the block's first body
+// indent, as for providerBlockSelfAuthed) whose unquoted key mentions a URL,
+// endpoint or host. omp reads `baseUrl`; the other spellings are collected
+// so the caller can refuse to guess about them.
+function providerBlockUrls(lines) {
+  const urls = [];
+  let fieldIndent = -1;
+  for (const line of lines.slice(1)) {
+    const trimmed = line.trim();
+    if (trimmed === '' || trimmed.startsWith('#')) continue;
+    const indent = line.length - line.trimStart().length;
+    if (fieldIndent < 0) fieldIndent = indent;
+    if (indent !== fieldIndent) continue;
+    const m = /^("[^"]*"|'[^']*'|[^\s:#][^:#]*?)\s*:(?:\s+(.*?))?\s*$/.exec(trimmed);
+    if (!m) continue;
+    const key = unquoteYamlKey(m[1]);
+    if (!/url|endpoint|host/i.test(key)) continue;
+    const value = (m[2] || '').replace(/\s+#.*$/, '').replace(/^["']|["']$/g, '');
+    urls.push({ key, value });
+  }
+  return urls;
+}
+
+// isLoopbackUrl: does this URL's host name the machine it is dialled from?
+// 0.0.0.0 counts: dialled, it reaches the local host. Anything unparsable is
+// not loopback.
+function isLoopbackUrl(raw) {
+  let host;
+  try { host = new URL(raw).hostname.toLowerCase(); } catch (_) { return false; }
+  host = host.replace(/^\[|\]$/g, '');
+  if (host === 'localhost' || host === '::1' || host === '0.0.0.0') return true;
+  return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host);
+}
+
+// ompHostNetworkDecision returns { needed, model, provider, reason }. `needed`
+// is true only when the primary provider is local (rules above); `reason` is
+// the human explanation printed at launch, '' when not needed.
+function ompHostNetworkDecision(ompDir, model) {
+  const agentDir = ompAgentDir(ompDir);
+  const out = { needed: false, model: '', provider: '', reason: '' };
+  let spelling = '';
+  if (typeof model === 'string' && model.trim() !== '') {
+    // An explicit AGENT_MODEL is the primary for this run, config.yml's
+    // default is not; a fuzzy one names no provider, so nothing is decided.
+    if (!parseOmpProvider(model)) return out;
+    spelling = model.trim();
+  } else {
+    // The LAST `default:` wins, as in a YAML loader and the relay's
+    // parseOmpConfig, so this decides on the model the relay reports.
+    const role = configModelRoles(path.join(agentDir, 'config.yml')).filter((r) => r.role === 'default').pop();
+    spelling = role ? role.value : '';
+  }
+  const provider = parseOmpProvider(spelling);
+  if (!provider) return out;
+  out.model = printableCause(spelling);
+  out.provider = provider;
+  const block = modelsYmlBlocks(agentDir).find((b) => b.id === provider);
+  const urls = block ? providerBlockUrls(block.lines) : [];
+  if (urls.length) {
+    // Local only when every endpoint field is omp's own `baseUrl` and it is
+    // a loopback URL. A spelling omp does not read (baseURL, base_url, ...),
+    // an empty or multi-line value, or anything unparsable is not proof
+    // the server is on this host, so it keeps bridge networking.
+    if (urls.every((u) => u.key === 'baseUrl' && isLoopbackUrl(u.value))) {
+      out.needed = true;
+      out.reason = `models.yml serves ${provider} from ${printableCause(urls[0].value)}, on this host`;
+    }
+    return out;
+  }
+  if (OMP_LOCAL_PROVIDERS.includes(provider)) {
+    out.needed = true;
+    out.reason = `${provider} is a local model provider`;
+  }
+  return out;
 }
 
 // ── Describe (contribute-setup / contribute-check) ───────────────────────────
@@ -741,6 +861,8 @@ module.exports = {
   configModelRoleProviders,
   narrowModelsYml,
   ompProviderSelection,
+  OMP_LOCAL_PROVIDERS,
+  ompHostNetworkDecision,
   describeOmpHost,
   describeLines,
   stageOmp,
@@ -788,6 +910,22 @@ if (require.main === module) {
     process.stdout.write(`${syncBackLines(report).join('\n')}\n`);
     process.exit(0);
   }
-  process.stderr.write('usage: omp-backend.js --describe <omp-dir> [AGENT_MODEL] | --stage <omp-dir> <stage-dir> [AGENT_MODEL] | --sync-back <omp-dir> <stage-dir> [AGENT_MODEL]\n');
+  if (command === '--needs-host-network') {
+    // --needs-host-network <omp-dir> [AGENT_MODEL]
+    // Exit 0 and print "<model> is served on this host (<why>)" when the
+    // primary model is served by a local model provider; exit 1, printing
+    // nothing, otherwise. Any failure is also non-zero, so the caller keeps
+    // bridge networking unless this positively says otherwise.
+    const [ompDir, model] = rest;
+    if (!ompDir) {
+      process.stderr.write('usage: omp-backend.js --needs-host-network <omp-dir> [AGENT_MODEL]\n');
+      process.exit(2);
+    }
+    const decision = ompHostNetworkDecision(ompDir, model || '');
+    if (!decision.needed) process.exit(1);
+    process.stdout.write(`${decision.model} is served on this host (${decision.reason})\n`);
+    process.exit(0);
+  }
+  process.stderr.write('usage: omp-backend.js --describe <omp-dir> [AGENT_MODEL] | --stage <omp-dir> <stage-dir> [AGENT_MODEL] | --sync-back <omp-dir> <stage-dir> [AGENT_MODEL] | --needs-host-network <omp-dir> [AGENT_MODEL]\n');
   process.exit(2);
 }

@@ -1120,6 +1120,18 @@ contribute-hive backend="" mode="docker": check-version
         echo "  pi needs host networking to find a local model server, which a microVM cannot share."
         exit 1
       fi
+      # omp gets pi's host-networking exception only when the operator opted
+      # in (HIVE_OMP_HOST_NETWORK=1) AND its primary model is served on this
+      # host (see the omp case of the CLI staging below), so only that omp is
+      # refused here. Without the opt-in, or on a hosted model, omp runs in
+      # krun on its own network as every other backend does.
+      if [[ "$BACKEND" == "omp" && "${HIVE_OMP_HOST_NETWORK:-}" == "1" ]] \
+        && KRUN_OMP_LOCAL="$(node bin/omp-backend.js --needs-host-network "${HOME}/.omp" "${AGENT_MODEL:-}" 2>/dev/null)"; then
+        echo "ERROR: krun mode (HIVE_CONTAINER_OCI_RUNTIME=krun) does not support backend 'omp' with HIVE_OMP_HOST_NETWORK=1 and a model served on this host."
+        echo "  ${KRUN_OMP_LOCAL}; omp needs host networking to reach it, which a microVM cannot share."
+        echo "  Pick a hosted model (AGENT_MODEL=provider/model, or modelRoles.default in ~/.omp/agent/config.yml), unset HIVE_OMP_HOST_NETWORK, or drop krun mode."
+        exit 1
+      fi
       # Interactive krun mode (#12202) needs no headless entry: the session
       # is reached through the VM console (podman attach), never exec.
       if [[ "${CONTRIBUTOR_MODE:-}" == "headless" ]]; then
@@ -1784,7 +1796,9 @@ contribute-hive backend="" mode="docker": check-version
       # Networking: the relay only dials OUT (hub + GitHub + optional LiteLLM),
       # so the default bridge network is sufficient. No host networking —
       # with one narrow exception for the pi backend (see the pi) case below),
-      # which needs host networking to discover the host-local LLM server.
+      # which needs host networking to discover the host-local LLM server,
+      # and the same exception for omp only when its primary model is served
+      # on this host (see the omp) case below).
       NET_FLAGS=""
       if [[ "$RUNTIME" == "podman" ]]; then
         # keep-id must be pinned to the image's dev user (UID/GID 1000):
@@ -2114,7 +2128,8 @@ contribute-hive backend="" mode="docker": check-version
             node bin/pi-backend.js --stage "${AGENT_MODEL}" "${CLI_STAGE}/.pi"
             CLI_MOUNTS="-v ${CLI_STAGE}/.pi:/home/dev/.pi${VOLSUF}"
           fi
-          # SECURITY (H6 / CWE-668) EXCEPTION: pi alone gets host networking.
+          # SECURITY (H6 / CWE-668) EXCEPTION: pi gets host networking (omp
+          # gets it too, but only for a model served on this host; see omp).
           # The lemonade-pi-plugin discovers host-local LLM models via a UDP
           # beacon on port 13305 and HTTP fallbacks on localhost:8000/1234/
           # 9000/8080. Under bridge networking, "localhost" inside the
@@ -2175,6 +2190,47 @@ contribute-hive backend="" mode="docker": check-version
             echo "    keep it, quit this, run omp on the host and complete its setup, then"
             echo "    re-run: just contribute-hive ${BACKEND}"
             echo ""
+          fi
+          # SECURITY (H6 / CWE-668) EXCEPTION, the same one pi has above, but
+          # OPT-IN and ONLY when both hold: the operator set
+          # HIVE_OMP_HOST_NETWORK=1 (environment or contributor.env), and
+          # omp's primary model is served on this host: AGENT_MODEL
+          # (provider/model), else config.yml's modelRoles.default, names a
+          # local model provider (ollama, llama.cpp, lm-studio, vllm, ...) or
+          # a models.yml provider whose baseUrl is loopback. A local primary
+          # without the opt-in stays on bridge networking and the launch says
+          # how to opt in; a hosted primary ignores the flag. Under bridge
+          # networking "localhost" inside the container is the container
+          # itself, so omp could not reach that server, printed "Default
+          # model <x> not found. Using <y>" and worked the task on a hosted
+          # model instead. What host networking exposes: the container shares
+          # the host's network namespace, so every service on the host's
+          # loopback is reachable (the model server's own unauthenticated API
+          # included), as are host abstract UNIX sockets (X11, ICE); it can
+          # bind and listen on every host interface, LAN-facing ones too, and
+          # squat loopback ports; and its traffic leaves from the host's own
+          # address, past bridge-level firewall rules. What stays protected:
+          # ~/.omp is still the throwaway staged copy above (the container
+          # never writes the host's real config), the staged credential
+          # store and models.yml are still narrowed to the selected
+          # providers, and the only thing that travels back is the #7922
+          # sync-back of the selected provider's refreshed row. A hosted
+          # primary keeps bridge networking even with a local advisor, and
+          # any failure of the query below also keeps bridge networking
+          # (bin/omp-backend.js ompHostNetworkDecision has the rules). On
+          # macOS, podman machine's host network is its Linux VM, not this
+          # Mac, so it could not reach the server anyway: bridge networking
+          # stays, as pi's MLX route refuses podman machine above.
+          if OMP_LOCAL_MODEL="$(node bin/omp-backend.js --needs-host-network "${HOME}/.omp" "${AGENT_MODEL:-}" 2>/dev/null)"; then
+            if [[ "$(uname -s)" == "Darwin" && "$RUNTIME" == "podman" ]]; then
+              echo "omp: selected model ${OMP_LOCAL_MODEL}, but podman machine's host network is its Linux VM, not this Mac, so the container keeps bridge networking and omp will fall back to another model (Docker Desktop 4.34+ with host networking enabled can reach it)."
+            elif [[ "${HIVE_OMP_HOST_NETWORK:-}" == "1" ]]; then
+              NET_FLAGS="--network host"
+              echo "omp: selected model ${OMP_LOCAL_MODEL}; HIVE_OMP_HOST_NETWORK=1, so the container uses host networking (as pi does) so it can reach it."
+            else
+              echo "omp: selected model ${OMP_LOCAL_MODEL}, but the container stays on bridge networking, so omp cannot reach it and will fall back to another model."
+              echo "  To opt in, set HIVE_OMP_HOST_NETWORK=1 in contributor.env; what host networking exposes is listed in docs/backend-setup.md (the omp row)."
+            fi
           fi
           ;;
         agy)

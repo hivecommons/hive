@@ -350,6 +350,12 @@ type DispatchState struct {
 	// rest of the list; the record is dropped once it is dispatched or
 	// settled.
 	Waits []ReviewWaitRecord `json:"review_waits,omitempty"`
+	// CheckRecovered records, per head of another bot's PR, the required
+	// checks that were red when its changes_requested verdict arrived,
+	// and when the one re-review their recovery earns was asked
+	// (CheckRecoveredRevisit). It is what keeps that re-review to one per
+	// head, across restarts too.
+	CheckRecovered []CheckRecoveredRevisit `json:"check_recovered_revisits,omitempty"`
 }
 
 // ReviewWaitRecord is the durable form of ReviewWait: the per-head count of
@@ -652,7 +658,14 @@ type DispatchPlan struct {
 	// list because they had waited ReviewWaitStarvationCycles or more
 	// consecutive cycles for a reviewer. The caller logs each one.
 	Promoted []ReviewWaitRecord
-	State    DispatchState
+	// CheckRecoveredRevisits are the heads whose one re-review after a
+	// recovered required check was asked for THIS cycle. The caller logs
+	// each one.
+	CheckRecoveredRevisits []CheckRecoveredRevisit
+	// CheckRecoveredEnded are the heads whose recovered-check re-review
+	// ended THIS cycle (AnsweredAt set). The caller logs each one.
+	CheckRecoveredEnded []CheckRecoveredEnd
+	State               DispatchState
 }
 
 // ReviewWait is one PR left waiting for a reviewer this cycle.
@@ -705,6 +718,10 @@ const (
 	// to the reviewers instead of the fixer this cycle (hivecommons/hive#14665).
 	FixDispatchExcludedRevisitBodyEdited = "verdict-revisit:body-edited"
 	FixDispatchExcludedRevisitStale      = "verdict-revisit:stale-reviewer"
+	// FixDispatchExcludedRevisitCheckRecovered is another bot's head whose
+	// changes_requested verdict arrived while a required check was
+	// red, and that check has passed since (checkRecoveredRevisitDue).
+	FixDispatchExcludedRevisitCheckRecovered = "verdict-revisit:required-check-recovered"
 	// FixDispatchExcludedOtherBotAuthor is a PR another bot opened and
 	// keeps regenerating (otherBotAuthor): a fix pushed there is
 	// overwritten on the bot's next run, so it spends no fix attempt.
@@ -792,6 +809,9 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 	}
 	availableSlots := maxParallel
 	prs, plan.Promoted = promoteStarvedWaits(prs, plan.State.Waits, opts.ProjectOrg)
+	// recoveredDue are the heads sent down the recovered-check revisit this
+	// cycle; markCheckRecoveredAsked spends the ask of those that got a kick.
+	recoveredDue := map[string]bool{}
 	prs = orderByReviewPriority(prs, plan.Promoted, opts.ProjectOrg, lastReviewWasPreparation(plan.State.Recent))
 	for _, pr := range prs {
 		pr.Repo = fullRepoName(pr.Repo, opts.ProjectOrg)
@@ -804,6 +824,10 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 		// FanOut, checked above). Author kind still decides what happens AFTER
 		// the verdict: fixPushAllowed and the merge lanes, not this loop.
 		revisiting := false
+		// checkRecovered is a same-head revisit of another bot's head
+		// whose required check recovered (checkRecoveredRevisitDue). It is
+		// asked like any revisit, and like one it is never a delta.
+		checkRecovered := false
 		// recordedOnly: delivered holds only reports the relay recorded
 		// after this cycle's collect (recordedDelivered), not an aggregate.
 		recordedOnly := false
@@ -827,17 +851,31 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 			// by a known-broken reviewer stay frozen until someone happens to
 			// push a commit.
 			revisitReason := ""
+			// revisitCutoff is the in-flight guard's line: a review of the
+			// head dispatched after it is the revisit's own.
+			revisitCutoff := opts.ReviseVerdictsBefore
+			// recoveredAnswered are the perspectives a recovered-check
+			// re-review already has (checkRecoveredRevisitDue).
+			var recoveredAnswered map[Perspective]Verdict
+			var recoveredHeads map[Perspective][]string
 			if staleVerdictRevisitable(pr.Repo, agg, opts) {
 				revisitReason = FixDispatchExcludedRevisitStale
 			} else if bodyEditedVerdictRevisitable(pr, agg) {
 				revisitReason = FixDispatchExcludedRevisitBodyEdited
+			} else if due, cutoff, answered, heads := plan.checkRecoveredRevisitDue(pr, agg, opts, now); due {
+				revisitReason = FixDispatchExcludedRevisitCheckRecovered
+				revisitCutoff = cutoff
+				recoveredAnswered, recoveredHeads = answered, heads
 			}
 			// A revisit re-asks the reviewers; it must not keep the fixer
 			// away from a changes_requested head indefinitely. After
 			// RevisitStarvationCycles consecutive revisit cycles with no fix
 			// kick, the fix path is taken regardless (hivecommons/hive#14665).
+			// A recovered-check revisit keeps no fixer away: the head is
+			// another bot's, whose fix is withheld either way.
+			fixerWaits := revisitReason != "" && revisitReason != FixDispatchExcludedRevisitCheckRecovered && agg.Verdict == VerdictChangesRequested
 			forcedFix := false
-			if revisitReason != "" && agg.Verdict == VerdictChangesRequested {
+			if fixerWaits {
 				if starved := revisitStarvedCycles(plan.State, pr); starved >= RevisitStarvationCycles {
 					plan.ForcedFixes = append(plan.ForcedFixes, ForcedFix{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, Reason: revisitReason, Cycles: starved})
 					revisitReason = ""
@@ -890,7 +928,15 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 					continue
 				}
 			} else {
-				if agg.Verdict == VerdictChangesRequested {
+				checkRecovered = revisitReason == FixDispatchExcludedRevisitCheckRecovered
+				if checkRecovered {
+					recoveredDue[checkRecoveredKey(pr.Repo, pr.Number, pr.HeadSHA)] = true
+					// Asked one perspective at a time, the re-review must
+					// not ask again the ones that answered it or that it
+					// already kicked.
+					delivered, deliveredHeads = recoveredAnswered, recoveredHeads
+				}
+				if fixerWaits {
 					plan.noteRevisitStarvation(pr, revisitReason, now)
 				}
 				// Pending entries are the lifetime record of what this head has
@@ -901,7 +947,7 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 				// shows as entries dispatched after the cutoff, and clearing
 				// those would re-kick the same PR every cycle until its new
 				// verdict lands.
-				if revisitInFlight(plan.State, pr, opts.ReviseVerdictsBefore) {
+				if revisitInFlight(plan.State, pr, revisitCutoff) {
 					// A revisit whose reviewer died is stuck the same way an
 					// unreviewed head is: the stale verdict stands and nothing
 					// re-asks. Let the TTL release it.
@@ -950,7 +996,7 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 		// Reports recorded after the collect keep the delta re-review for
 		// the perspectives still owed; like pending entries, they rule out
 		// the restamp, which would race them.
-		if !revisiting && (delivered == nil || recordedOnly) {
+		if !revisiting && !checkRecovered && (delivered == nil || recordedOnly) {
 			mode, ctx, prior := planDelta(pr, artifact, plan.State, opts, now)
 			switch mode {
 			case deltaModeTrivial:
@@ -1140,6 +1186,7 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 		}
 	}
 	plan.State.Waits = reconcileWaits(plan.State.Waits, plan.Waiting, opts.ProjectOrg, now)
+	plan.markCheckRecoveredAsked(recoveredDue, now)
 	return plan
 }
 
@@ -2574,6 +2621,13 @@ func pruneState(state DispatchState, prs []PullRequest, org string) DispatchStat
 		}
 	}
 	state.Waits = waits
+	var recovered []CheckRecoveredRevisit
+	for _, r := range state.CheckRecovered {
+		if openHeads[reviewKey(r.Repo, r.Number, r.HeadSHA, "")] {
+			recovered = append(recovered, r)
+		}
+	}
+	state.CheckRecovered = recovered
 	state = pruneReviewHeadState(state, openHeads)
 	return state
 }

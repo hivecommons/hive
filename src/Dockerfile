@@ -509,7 +509,7 @@ RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" && \
       *) echo "unsupported arch for spektacular: $ARCH" >&2; exit 1 ;; \
     esac && \
     mkdir -p /tmp/spek-dl && \
-    if curl -fsSL --retry 5 --retry-delay 5 --retry-connrefused "https://github.com/hivecommons/spektacular/releases/download/${SPEKTACULAR_VERSION}/spektacular_${SPEKTACULAR_VERSION}_linux_${SPEK_ARCH}.tar.gz" -o /tmp/spek-dl/spektacular.tar.gz; then \
+    if curl -fsSL --retry 30 --retry-delay 10 --retry-max-time 300 --retry-connrefused --retry-all-errors "https://github.com/hivecommons/spektacular/releases/download/${SPEKTACULAR_VERSION}/spektacular_${SPEKTACULAR_VERSION}_linux_${SPEK_ARCH}.tar.gz" -o /tmp/spek-dl/spektacular.tar.gz; then \
       echo "${SPEK_SHA256}  /tmp/spek-dl/spektacular.tar.gz" | sha256sum -c - && \
       tar xz -C /usr/local/bin -f /tmp/spek-dl/spektacular.tar.gz spektacular && \
       chmod +x /usr/local/bin/spektacular && \
@@ -536,7 +536,7 @@ ARG QUORUM_DAVEY_VERSION=0.1.12
 RUN if [ -n "${QUORUM_VERSION}" ]; then \
       test -n "${QUORUM_SHA256}" || { echo "QUORUM_SHA256 is required with QUORUM_VERSION" >&2; exit 1; } && \
       mkdir -p /usr/local/lib/quorum && \
-      curl -fsSL --retry 5 --retry-delay 5 --retry-connrefused "https://github.com/hivecommons/quorum/releases/download/${QUORUM_VERSION}/quorum.mjs" -o /tmp/quorum.mjs && \
+      curl -fsSL --retry 30 --retry-delay 10 --retry-max-time 300 --retry-connrefused --retry-all-errors "https://github.com/hivecommons/quorum/releases/download/${QUORUM_VERSION}/quorum.mjs" -o /tmp/quorum.mjs && \
       echo "${QUORUM_SHA256}  /tmp/quorum.mjs" | sha256sum -c - && \
       install -m 0644 /tmp/quorum.mjs /usr/local/lib/quorum/quorum.mjs && \
       rm -f /tmp/quorum.mjs && \
@@ -969,8 +969,8 @@ RUN (ARCH="${TARGETARCH:-$(uname -m)}" && \
     esac && \
     SPEKTACULAR_ASSET="spektacular_${SPEKTACULAR_VERSION}_linux_${SPEKTACULAR_ARCH}.tar.gz" && \
     SPEKTACULAR_URL="https://github.com/hivecommons/spektacular/releases/download/${SPEKTACULAR_VERSION}/${SPEKTACULAR_ASSET}" && \
-    curl -fsSL --retry 5 --retry-delay 5 -o "/tmp/${SPEKTACULAR_ASSET}" "$SPEKTACULAR_URL" && \
-    curl -fsSL --retry 5 --retry-delay 5 -o /tmp/spektacular-checksums.txt \
+    curl -fsSL --retry 30 --retry-delay 10 --retry-max-time 300 --retry-connrefused --retry-all-errors -o "/tmp/${SPEKTACULAR_ASSET}" "$SPEKTACULAR_URL" && \
+    curl -fsSL --retry 30 --retry-delay 10 --retry-max-time 300 --retry-connrefused --retry-all-errors -o /tmp/spektacular-checksums.txt \
       "https://github.com/hivecommons/spektacular/releases/download/${SPEKTACULAR_VERSION}/checksums.txt" && \
     grep "  ${SPEKTACULAR_ASSET}$" /tmp/spektacular-checksums.txt > /tmp/spektacular.sha256 && \
     (cd /tmp && sha256sum -c spektacular.sha256) && \

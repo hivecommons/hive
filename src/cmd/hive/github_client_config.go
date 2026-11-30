@@ -17,6 +17,7 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/github/automerge"
 	"github.com/hivecommons/hive/pkg/ioscan"
 	"github.com/hivecommons/hive/pkg/mergelane"
 	"github.com/hivecommons/hive/pkg/upstreamwatch"
@@ -520,6 +521,10 @@ func (b *boot) applyGitHubClientAgentHooks(client *github.Client) {
 	// the self-merge sweep applies (#12374), released only by a trusted
 	// merger's approving review or `/hive approve` reply.
 	client.SetMergeReviewVerdictGate(reviewVerdictHoldFunc(b.logger), trustedMergerFunc(b.cfg))
+	// A PR read for its 085 or 070 label binds a `/hive decision` to a head
+	// the hive had already seen when it was posted: the merge lanes' durable
+	// first sightings of PR heads, never the pusher-written commit date.
+	client.SetHeadFirstSeen(automerge.SightHead)
 	// Merge-request CIWaits/attempts, poll backoff and "exhausted on this
 	// SHA" records live on the PVC so a restart cannot reset them (#11894).
 	client.SetMergeRequestStatePath(github.MergeRequestStatePath)

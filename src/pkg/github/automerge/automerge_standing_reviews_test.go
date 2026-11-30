@@ -32,10 +32,10 @@ func TestHasOutstandingChangesRequestedUsesSubmissionOrder(t *testing.T) {
 	defer api.Close()
 	engine := New(hgithub.NewClient("token", "acme", []string{"widget"}, nil, api.URL), Options{})
 
-	if blocked, err := engine.hasOutstandingChangesRequested(context.Background(), "acme", "widget", 7); err != nil || !blocked {
-		t.Fatalf("PR 7 blocked=%v err=%v, want the later-submitted change request to stand", blocked, err)
+	if st, err := engine.hasOutstandingChangesRequested(context.Background(), "acme", "widget", 7, ""); err != nil || !st.onHead {
+		t.Fatalf("PR 7 blocked=%v err=%v, want the later-submitted change request to stand", st.onHead, err)
 	}
-	if blocked, err := engine.hasOutstandingChangesRequested(context.Background(), "acme", "widget", 8); err != nil || blocked {
-		t.Fatalf("PR 8 blocked=%v err=%v, want the later-submitted approval to clear it", blocked, err)
+	if st, err := engine.hasOutstandingChangesRequested(context.Background(), "acme", "widget", 8, ""); err != nil || st.reason("changes-requested") != "" {
+		t.Fatalf("PR 8 blocked=%v err=%v, want the later-submitted approval to clear it", st.reason("changes-requested") != "", err)
 	}
 }

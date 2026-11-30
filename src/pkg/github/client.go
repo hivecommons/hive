@@ -621,6 +621,9 @@ type Client struct {
 	// the min_head_age skew fallback has a stable start (#16152). Guarded by
 	// mergeStateMu.
 	mergeHeadFirstSeen map[string]mergeRequestPRState
+	// headFirstSeen is the hive's durable first sighting of a PR head
+	// (SetHeadFirstSeen); nil binds no PR `/hive decision` read by label.
+	headFirstSeen func(repo string, number int, sha string, candidate time.Time) time.Time
 	// attribution holds the invocation-attribution hooks (trailer gate,
 	// per-agent metadata resolver, audit sink) — see attribution.go. Guarded by
 	// attribMu because the hooks are installed in stages during startup while
@@ -854,6 +857,21 @@ func (c *Client) reviewerClient() (*gh.Client, string, bool) {
 func (c *Client) HasReviewerIdentity() bool {
 	_, _, ok := c.reviewerClient()
 	return ok
+}
+
+// SetHeadFirstSeen installs the hive's record of when it first saw sha as the
+// head of repo#number (owner/repo), which records candidate as that sighting
+// when there is none yet. The un-park sweep records a `/hive decision` on a
+// PR admitted by its 085 or 070 label only when the comment was posted at or
+// after this time: the head commit's own date is whatever the pusher's git
+// wrote, so a later push could carry a date older than a decision on an
+// earlier head and inherit it. Unset, or a zero time, records nothing and
+// posts nothing on such a PR.
+func (c *Client) SetHeadFirstSeen(fn func(repo string, number int, sha string, candidate time.Time) time.Time) {
+	if c == nil {
+		return
+	}
+	c.headFirstSeen = fn
 }
 
 // SetReviseRepos allowlists the repos where the reviewer may revise its own

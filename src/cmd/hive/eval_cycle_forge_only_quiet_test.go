@@ -92,6 +92,7 @@ func TestRunEvalCycle_ForgeOnlyQuietHiveLogsNoWarnings(t *testing.T) {
 		nil, // metricsCollector
 		nil, // nousState
 		last,
+		nil, // lastMergeVerdicts
 		nil, // advisoryStore
 		map[string]int{},
 		nil, // restartedAgents
