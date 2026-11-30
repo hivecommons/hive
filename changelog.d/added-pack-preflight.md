@@ -1,1 +1,0 @@
-- Dashboard API: `GET /api/packs/{level}/preflight` lists the settings an ACMM level needs that the hive has not configured yet, such as the L5 and L6 input classifier endpoint and the Trajectory Review reviewer, each with a reason and where to set it. Pack levels declare these under `requires:`.
