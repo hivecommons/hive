@@ -86,6 +86,10 @@ var (
 	restIssueRE       = regexp.MustCompile(`(?i)^(?:/api/v3)?/repos/([^/]+/[^/]+)/issues/(\d+)/?$`)
 	restIssuesRE      = regexp.MustCompile(`(?i)^(?:/api/v3)?/repos/([^/]+/[^/]+)/issues/?$`)
 	restHeadRefRE     = regexp.MustCompile(`(?i)^(?:/api/v3)?/repos/([^/]+/[^/]+)/git/refs/heads/(.+)$`)
+	// restIssueLabelsPrefixRE matches every labels path the mode table lets
+	// through (it matches issues/N/labels as a prefix), so a spelling the
+	// guard does not model is refused rather than skipped.
+	restIssueLabelsPrefixRE = regexp.MustCompile(`(?i)^(?:/api/v3)?/repos/[^/]+/[^/]+/issues/\d+/labels`)
 )
 
 // laneRESTWriteRefusal applies the guard to a REST write from agentName (any
@@ -96,6 +100,14 @@ func (p *GitHubProxy) laneRESTWriteRefusal(req *http.Request, agentName string) 
 		return "", false, false
 	}
 	path := req.URL.Path
+	if req.Method != http.MethodGet && req.Method != http.MethodHead && req.Method != http.MethodOptions && restIssueLabelsPrefixRE.MatchString(path) {
+		if req.URL.RawQuery != "" {
+			return laneLabelLookupFailedText("a label write may not carry a query string"), true, false
+		}
+		if !restIssueLabelsRE.MatchString(path) && !restIssueLabelRE.MatchString(path) {
+			return laneLabelLookupFailedText("unrecognised labels path " + path), true, false
+		}
+	}
 	switch req.Method {
 	case http.MethodDelete:
 		if m := restIssueLabelRE.FindStringSubmatch(path); m != nil {
@@ -241,6 +253,60 @@ func (p *GitHubProxy) laneLabelRemovalRefusal(req *http.Request, agentName, repo
 	return "", false, false
 }
 
+// graphQLTopLevelKeys are the request keys GitHub reads, spelled exactly.
+var graphQLTopLevelKeys = []string{"query", "variables", "operationName"}
+
+// graphQLBodyAmbiguity refuses a GraphQL request this proxy and GitHub could
+// read differently. encoding/json matches struct keys case-insensitively and
+// lets the last duplicate win, so {"query":<mutation>,"Query":<read>} looks
+// like a read here while GitHub runs the mutation. Stringified variables
+// decode to nothing here. A query string could carry a second document. It
+// returns a refusal, or "" (an unreadable body is left to GraphQLAllowed).
+func graphQLBodyAmbiguity(req *http.Request, body []byte) string {
+	if req != nil && req.URL != nil && req.URL.RawQuery != "" {
+		return "graphql refused: a GraphQL request may not carry a URL query string; send the document in the body"
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	tok, err := dec.Token()
+	if err != nil {
+		return ""
+	}
+	if d, ok := tok.(json.Delim); !ok || d != '{' {
+		return ""
+	}
+	seen := map[string]bool{}
+	for dec.More() {
+		kt, err := dec.Token()
+		if err != nil {
+			return ""
+		}
+		key, _ := kt.(string)
+		var raw json.RawMessage
+		if err := dec.Decode(&raw); err != nil {
+			return ""
+		}
+		for _, canon := range graphQLTopLevelKeys {
+			if !strings.EqualFold(key, canon) {
+				continue
+			}
+			if key != canon {
+				return fmt.Sprintf("graphql refused: request key %q must be spelled %q", key, canon)
+			}
+			if seen[key] {
+				return fmt.Sprintf("graphql refused: request key %q appears more than once", key)
+			}
+			seen[key] = true
+			if key == "variables" {
+				v := bytes.TrimSpace(raw)
+				if len(v) == 0 || (v[0] != '{' && string(v) != "null") {
+					return "graphql refused: variables must be a JSON object"
+				}
+			}
+		}
+	}
+	return ""
+}
+
 // laneGraphQLGuardedRe names the mutations the guard reads, plus anything
 // spelling "label". A document that matches nothing is not parsed. Field
 // names cannot be escaped in GraphQL, and an alias still spells the real
@@ -345,10 +411,11 @@ func (p *GitHubProxy) laneGraphQLRefusal(req *http.Request, agentName string, bo
 		if repo == "" {
 			return personPRLookupFailedText("write", rr.ref, "the repository could not be resolved")
 		}
-		if b, ok := strings.CutPrefix(rr.ref, "refs/heads/"); ok {
+		if strings.HasPrefix(rr.ref, "refs/") && !strings.HasPrefix(rr.ref, "refs/heads/") {
+			continue // a tag or another namespace is never a PR head
+		}
+		for _, b := range branchNameCandidates(rr.ref) {
 			branches = append(branches, [2]string{repo, b})
-		} else if !strings.HasPrefix(rr.ref, "refs/") {
-			branches = append(branches, [2]string{repo, rr.ref}) // a bare branch name
 		}
 	}
 	for _, b := range branches {
@@ -357,6 +424,18 @@ func (p *GitHubProxy) laneGraphQLRefusal(req *http.Request, agentName string, bo
 		}
 	}
 	return ""
+}
+
+// branchNameCandidates is every branch a ref spelling may name: refs/heads/x
+// is x; heads/x may be the branch "heads/x" or x, so both are checked.
+func branchNameCandidates(ref string) []string {
+	if b, ok := strings.CutPrefix(ref, "refs/heads/"); ok {
+		return []string{b}
+	}
+	if b, ok := strings.CutPrefix(ref, "heads/"); ok && b != "" {
+		return []string{ref, b}
+	}
+	return []string{ref}
 }
 
 func repoIDs(rr []repoRefTarget) []string {
@@ -451,12 +530,17 @@ func collectLaneGraphQLTargets(g *scopedGraphQL) (laneGraphQLTargets, error) {
 			repo, _ := branch["repositoryNameWithOwner"].(string)
 			name, _ := branch["branchName"].(string)
 			id, _ := branch["id"].(string)
-			switch {
-			case id != "":
+			// Both spellings are checked when both are given: which one
+			// GitHub honours is not ours to guess.
+			if id != "" {
 				t.refIDs = append(t.refIDs, id)
-			case repo != "" && name != "":
-				t.branches = append(t.branches, [2]string{repo, strings.TrimPrefix(name, "refs/heads/")})
-			default:
+			}
+			if repo != "" && name != "" {
+				for _, b := range branchNameCandidates(name) {
+					t.branches = append(t.branches, [2]string{repo, b})
+				}
+			}
+			if id == "" && (repo == "" || name == "") {
 				err = fmt.Errorf("%w (%s.branch)", errGraphQLTarget, f.Name)
 			}
 		case "updateRef", "deleteRef":

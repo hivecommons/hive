@@ -176,7 +176,14 @@ func (p *GitHubProxy) proxyHTTPHost(client net.Conn, upstream net.Conn, host str
 				return
 			}
 			graphQLBody = body
-			if reason, refused := p.graphQLAgentRepoScopeRefusal(agentName, body); agentName != internalCallerName && refused {
+			if reason := graphQLBodyAmbiguity(req, body); agentName != internalCallerName && reason != "" {
+				// GitHub and this proxy must read the same document: a
+				// case-variant or duplicate key, or stringified variables,
+				// would let every GraphQL gate judge a different one.
+				blocked = true
+				blockReason = reason
+				blockCode = DenyReasonGraphQL
+			} else if reason, refused := p.graphQLAgentRepoScopeRefusal(agentName, body); agentName != internalCallerName && refused {
 				blocked = true
 				blockReason = reason
 				blockCode = DenyReasonAgentRepoScope

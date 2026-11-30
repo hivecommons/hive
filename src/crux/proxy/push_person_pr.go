@@ -33,15 +33,20 @@ import (
 //
 // A PR counts as the hive's when GitHub reports its author as a Bot (an App),
 // when the author is one of the hive's own logins (the review-thread guard's
-// HiveLogins, the App bot login, a reference repo's write Login), or when the
-// audit trail says a hive agent opened it (ReviewThreadGuard.OwnPR).
+// HiveLogins, the App bot login), or when the audit trail says a hive agent
+// opened it (ReviewThreadGuard.OwnPR, which counts only PRs the relay
+// opened, never a person's PR it reused). A reference repo's write Login is
+// not used: it is the owner's own account, whose hand-made PRs are a
+// person's.
 //
 // Fail closed: a refs list, PR lookup or ownership seam that errors or times
 // out refuses the write and says why.
 //
-// Not covered here (tracked in the follow-up issue): a PR opened from a fork
-// into another repository is not found from the fork's push; a closed PR is
-// not checked, so a lane could push and then reopen it; pulls/N/update-branch
+// PRs in every state are looked up, so a lane cannot close a person's PR,
+// push, and reopen it.
+//
+// Not covered here (tracked in #20598): a PR opened from a fork into another
+// repository is not found from the fork's push; pulls/N/update-branch
 // and GraphQL updatePullRequestBranch (they merge the base and add no lane
 // content); the hive's push relay (it runs in the control plane, not through
 // this proxy); and any pod whose github.com traffic is not decrypted, which
@@ -51,9 +56,13 @@ import (
 // lane's commits keep their own author.
 const mergeMethodMergeLabel = "merge-method/merge"
 
-// pushPRLookupPage bounds the open PRs read per pushed branch; a branch is
-// the head of at most one open PR per base repository.
-const pushPRLookupPage = 10
+// pushPRLookupPage bounds the PRs (any state) read per pushed branch. A full
+// page refuses the push (fail closed).
+const pushPRLookupPage = 30
+
+// maxPushRefsChecked bounds the branch updates one push may carry, since
+// each costs a GitHub lookup; a larger push is refused.
+const maxPushRefsChecked = 64
 
 // pushHeadPR is the slice of a GitHub pull request the check reads.
 type pushHeadPR struct {
@@ -119,6 +128,9 @@ func (p *GitHubProxy) personPRPushRefusal(req *http.Request, agentName string) s
 	if err != nil {
 		return personPRLookupFailedText("push", "the pushed branch", "push command list unreadable: "+err.Error())
 	}
+	if len(refs) > maxPushRefsChecked {
+		return personPRLookupFailedText("push", "the pushed branches", fmt.Sprintf("more than %d ref updates in one push; split it", maxPushRefsChecked))
+	}
 	for _, ref := range refs {
 		branch, ok := strings.CutPrefix(ref, "refs/heads/")
 		if !ok || branch == "" {
@@ -154,9 +166,10 @@ func (p *GitHubProxy) personPRBranchRefusal(req *http.Request, agentName, verb, 
 	return ""
 }
 
-// pushHeadPRs lists the open PRs in repo whose head is head ("owner:branch").
+// pushHeadPRs lists the PRs in repo, open or closed, whose head is head
+// ("owner:branch").
 func (p *GitHubProxy) pushHeadPRs(req *http.Request, agentName, repo, head string) ([]pushHeadPR, error) {
-	u := fmt.Sprintf("%s/repos/%s/pulls?state=open&per_page=%d&head=%s", referenceAPIBase(req), repo, pushPRLookupPage, url.QueryEscape(head))
+	u := fmt.Sprintf("%s/repos/%s/pulls?state=all&per_page=%d&head=%s", referenceAPIBase(req), repo, pushPRLookupPage, url.QueryEscape(head))
 	body, err := p.referenceLookupOrDefault()(u, p.reviewLookupToken(req, agentName, repo))
 	if err != nil {
 		return nil, err
@@ -166,7 +179,7 @@ func (p *GitHubProxy) pushHeadPRs(req *http.Request, agentName, repo, head strin
 		return nil, fmt.Errorf("unreadable PR list: %w", err)
 	}
 	if len(prs) >= pushPRLookupPage {
-		return nil, fmt.Errorf("%d or more open PRs share this head, more than one page", pushPRLookupPage)
+		return nil, fmt.Errorf("%d or more PRs share this head, more than one page", pushPRLookupPage)
 	}
 	for _, pr := range prs {
 		if pr.Number <= 0 || pr.User.Login == "" {
@@ -184,7 +197,10 @@ func (p *GitHubProxy) hiveAuthoredPR(repo string, pr pushHeadPR) (bool, error) {
 	}
 	var failed bool
 	g := p.guardedReviewThreadGuard(&failed)
-	logins := p.hiveLoginsFor(repo, g)
+	var logins []string
+	if g.HiveLogins != nil {
+		logins = append(logins, g.HiveLogins()...)
+	}
 	if appBot := p.pushAppBotIdentity(); appBot != nil {
 		// A pending or failed App bot lookup only loses a login here, which
 		// can refuse more, never less.

@@ -121,8 +121,8 @@ func TestPersonPRPushRefusal(t *testing.T) {
 				t.Fatalf("lookups = %d, want 1", atomic.LoadInt32(calls))
 			}
 			u, _ := lastURL.Load().(string)
-			if !strings.HasPrefix(u, "https://api.github.com/repos/o/r/pulls?") || !strings.Contains(u, "state=open") || !strings.Contains(u, "head=o%3Ax") {
-				t.Fatalf("lookup URL = %q, want open PRs of o/r with head o:x", u)
+			if !strings.HasPrefix(u, "https://api.github.com/repos/o/r/pulls?") || !strings.Contains(u, "state=all") || !strings.Contains(u, "head=o%3Ax") {
+				t.Fatalf("lookup URL = %q, want PRs of o/r in every state with head o:x", u)
 			}
 		})
 	}
@@ -406,5 +406,52 @@ func TestPersonPRPushRefusalShallowClone(t *testing.T) {
 	// A refused push is not forwarded, so its body need not be restored.
 	if reason := p.personPRPushRefusal(pushReq(badBody), "scanner"); !strings.Contains(reason, "unreadable") {
 		t.Fatalf("a malformed shallow line must refuse, got %q", reason)
+	}
+}
+
+// Close, push, reopen: a closed person's PR still guards its branch, because
+// PRs in every state are looked up.
+func TestPersonPRPushRefusalClosedPR(t *testing.T) {
+	p, _, lastURL := personPRProxy(`[{"number":42,"state":"closed","user":{"login":"andy","type":"User"}}]`, nil)
+	if reason := runPersonPRCheck(t, p, laneCommitPush(t)); !strings.Contains(reason, "#42") {
+		t.Fatalf("a push to a closed person's PR branch must be refused, got %q", reason)
+	}
+	if u, _ := lastURL.Load().(string); !strings.Contains(u, "state=all") {
+		t.Fatalf("lookup URL = %q, want state=all", u)
+	}
+}
+
+// A push with more ref updates than the rule will look up is refused.
+func TestPersonPRPushRefusalTooManyRefs(t *testing.T) {
+	p, calls, _ := personPRProxy(`[]`, nil)
+	cmds := make([]string, maxPushRefsChecked+1)
+	for i := range cmds {
+		cmds[i] = fmt.Sprintf("%s %s refs/heads/b%d", zeroOID, newOID, i)
+	}
+	if reason := runPersonPRCheck(t, p, testPushCommands(t, cmds)); !strings.Contains(reason, "split it") {
+		t.Fatalf("an oversized push must be refused, got %q", reason)
+	}
+	if atomic.LoadInt32(calls) != 0 {
+		t.Fatalf("lookups = %d, want 0", atomic.LoadInt32(calls))
+	}
+}
+
+// A reference repo's write Login is the owner's own account; a PR it opened
+// by hand is a person's, so lanes may not push to it.
+func TestPersonPRPushRefusalReferenceLoginIsAPerson(t *testing.T) {
+	p, _, _ := personPRProxy(`[{"number":42,"user":{"login":"owner","type":"User"}}]`, nil)
+	p.SetReferenceRepos([]ReferenceRepoPolicy{{Repo: "o/r", Login: "owner"}})
+	if reason := runPersonPRCheck(t, p, laneCommitPush(t)); !strings.Contains(reason, "#42") {
+		t.Fatalf("the owner's hand-made PR must count as a person's, got %q", reason)
+	}
+}
+
+// git over HTTPS sends the token as the Basic password; the lookup uses it.
+func TestReviewLookupTokenBasicAuth(t *testing.T) {
+	p := newTestProxy()
+	req := pushReq(nil)
+	req.SetBasicAuth("x-access-token", "tok123")
+	if got := p.reviewLookupToken(req, "scanner", "o/r"); got != "tok123" {
+		t.Fatalf("token = %q, want the Basic password", got)
 	}
 }

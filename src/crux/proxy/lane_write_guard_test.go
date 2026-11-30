@@ -82,6 +82,8 @@ func TestLaneRESTWriteRefusalMergeMethodLabel(t *testing.T) {
 		{"create without it", "POST", "/repos/o/r/issues", `{"title":"t","labels":["kind/bug"]}`, plain, false},
 		{"GHE prefix", "POST", "/api/v3/repos/o/r/issues/42/labels", `["merge-method/merge"]`, plain, true},
 		{"comment mentioning it", "POST", "/repos/o/r/issues/42/comments", `{"body":"add merge-method/merge"}`, plain, false},
+		{"unmodelled labels path", "POST", "/repos/o/r/issues/42/labels.json", `["kind/bug"]`, plain, true},
+		{"labels path with query", "POST", "/repos/o/r/issues/42/labels?labels[]=merge-method/merge", `[]`, plain, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -251,6 +253,9 @@ func TestLaneGraphQLRefusal(t *testing.T) {
 		{"unresolved ref", `mutation{updateRef(input:{refId:"REF_gone",oid:"abc"}){clientMutationId}}`, nil, DenyReasonPushPersonPR},
 		{"unresolved label", `mutation{addLabelsToLabelable(input:{labelableId:"PR_plain",labelIds:["LA_gone"]}){clientMutationId}}`, nil, DenyReasonMergeMethodLabel},
 		{"query only", `query{viewer{login}}`, nil, ""},
+		{"commit names both a tag id and a person branch", `mutation{createCommitOnBranch(input:{branch:{id:"REF_tag",repositoryNameWithOwner:"o/r",branchName:"x"},expectedHeadOid:"abc",message:{headline:"h"}}){clientMutationId}}`, nil, DenyReasonPushPersonPR},
+		{"mergeBranch heads/ spelling", `mutation{mergeBranch(input:{repositoryId:"R_o_r",base:"heads/x",head:"main"}){clientMutationId}}`, nil, DenyReasonPushPersonPR},
+		{"updateRefs tag", `mutation{updateRefs(input:{repositoryId:"R_o_r",refUpdates:[{name:"refs/tags/v1",afterOid:"abc"}]}){clientMutationId}}`, nil, ""},
 		{"unparseable guarded mutation", `mutation{updateRef(input:{refId:"REF_x"`, nil, DenyReasonPushPersonPR},
 	}
 	for _, tc := range cases {
@@ -444,5 +449,51 @@ func TestLaneWriteGuardHelpers(t *testing.T) {
 	}
 	if !bytes.Contains([]byte(laneLabelRefusalText("merge-method/merge")), []byte("merge-method/merge")) {
 		t.Fatal("refusal must name the label")
+	}
+}
+
+// GitHub and the proxy must read the same GraphQL document: case-variant or
+// duplicate top-level keys, stringified variables and a URL query string are
+// refused before any gate judges the body.
+func TestGraphQLBodyAmbiguity(t *testing.T) {
+	plain := restReq("POST", "/graphql", "")
+	for name, tc := range map[string]struct {
+		body    string
+		refused bool
+	}{
+		"plain":               {`{"query":"query{viewer{login}}","variables":{"a":1},"operationName":null}`, false},
+		"null variables":      {`{"query":"query{viewer{login}}","variables":null}`, false},
+		"case-variant key":    {`{"query":"mutation{x}","Query":"query{viewer{login}}"}`, true},
+		"duplicate key":       {`{"query":"mutation{x}","query":"query{viewer{login}}"}`, true},
+		"variables cased":     {`{"query":"q","Variables":{}}`, true},
+		"operationName cased": {`{"query":"q","OperationName":"A"}`, true},
+		"string variables":    {`{"query":"q","variables":"{\"in\":{}}"}`, true},
+		"other keys ignored":  {`{"query":"q","extensions":{"x":1}}`, false},
+		"not an object":       {`[1]`, false},
+		"unreadable":          {`{`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := graphQLBodyAmbiguity(plain, []byte(tc.body)); (got != "") != tc.refused {
+				t.Fatalf("refusal = %q, refused want %v", got, tc.refused)
+			}
+		})
+	}
+	withQuery, _ := http.NewRequest(http.MethodPost, "https://api.github.com/graphql?query=mutation", nil)
+	if graphQLBodyAmbiguity(withQuery, []byte(`{"query":"q"}`)) == "" {
+		t.Fatal("a GraphQL request with a URL query string must be refused")
+	}
+}
+
+// Through the MITM loop, a case-variant query key is refused as graphql_denied.
+func TestProxyHTTPHostGraphQLCaseVariantKeyRefused(t *testing.T) {
+	lp := newLabelGuardProxy(`[]`, `[]`, nodeAnswer(guardNodes))
+	h := newPushSignoffLoopHarnessForHost(t, lp.GitHubProxy, "api.github.com")
+	body := `{"query":"mutation{addLabelsToLabelable(input:{labelableId:\"PR_plain\",labelIds:[\"LA_merge\"]}){clientMutationId}}","Query":"query{viewer{login}}"}`
+	go func() {
+		_, _ = fmt.Fprintf(h.client, "POST /graphql HTTP/1.1\r\nHost: api.github.com\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", len(body), body)
+	}()
+	resp := h.readResponse(t)
+	if resp.StatusCode != http.StatusForbidden || resp.Header.Get(ProxyDenialHeader) != DenyReasonGraphQL {
+		t.Fatalf("status = %d, reason = %q; want 403 %s", resp.StatusCode, resp.Header.Get(ProxyDenialHeader), DenyReasonGraphQL)
 	}
 }
