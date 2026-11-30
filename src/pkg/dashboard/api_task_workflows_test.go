@@ -128,6 +128,22 @@ func TestTaskWorkflowSaveRunCancel(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("start without required param = %d", rec.Code)
 	}
+	rec, _ = taskReq(t, s, http.MethodPost, "/api/task-workflows/regression/runs", map[string]any{"params": map[string]string{"build": "1.0"}}, false, map[string]string{"X-Hive-Role": "read-write"})
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("read-write start = %d, want 403", rec.Code)
+	}
+	// A merger may start, cancel and re-run runs, but not save or approve.
+	merger := map[string]string{"X-Hive-Role": "merger"}
+	rec, out = taskReq(t, s, http.MethodPost, "/api/task-workflows/regression/runs", map[string]any{"params": map[string]string{"build": "1.0"}}, false, merger)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("merger start = %d %v", rec.Code, out)
+	}
+	if rec, _ = taskReq(t, s, http.MethodPut, "/api/task-workflows/regression", map[string]any{"yaml": apiTaskYAML, "enabled": true}, false, merger); rec.Code != http.StatusForbidden {
+		t.Fatalf("merger save = %d, want 403", rec.Code)
+	}
+	if rec, _ = taskReq(t, s, http.MethodPost, "/api/task-workflows/regression/runs/"+out["run_id"].(string)+"/cancel", nil, false, merger); rec.Code != http.StatusOK {
+		t.Fatalf("merger cancel = %d", rec.Code)
+	}
 	rec, out = taskReq(t, s, http.MethodPost, "/api/task-workflows/regression/runs", map[string]any{"params": map[string]string{"build": "1.0"}}, true, nil)
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("start = %d %v", rec.Code, out)
@@ -138,7 +154,7 @@ func TestTaskWorkflowSaveRunCancel(t *testing.T) {
 		t.Fatalf("run = %d %v", rec.Code, out)
 	}
 	rec, out = taskReq(t, s, http.MethodGet, "/api/task-workflows/regression/runs", nil, false, nil)
-	if rec.Code != http.StatusOK || len(out["runs"].([]any)) != 1 {
+	if rec.Code != http.StatusOK || len(out["runs"].([]any)) != 2 {
 		t.Fatalf("runs = %d %v", rec.Code, out)
 	}
 	rec, _ = taskReq(t, s, http.MethodDelete, "/api/task-workflows/regression", nil, true, nil)

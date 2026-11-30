@@ -22,8 +22,9 @@ import (
 // /api/task-workflows rather than /api/workflows/{id}/runs, because the
 // workflow model already routes /api/workflows/{name}/{version}.
 //
-// Reads are open to any authenticated dashboard user; every write is
-// owner-only and audited. The hooks routes accept only a run-trigger token
+// Reads are open to any authenticated dashboard user. Starting, cancelling
+// and re-running a run take the merger or owner role; every other write
+// (save, delete, approve, tokens) is owner-only. All writes are audited. The hooks routes accept only a run-trigger token
 // and are the only routes that do. While the feature is off (no engine was
 // handed over), every route answers 404.
 
@@ -349,7 +350,7 @@ type taskRunStartBody struct {
 
 func (s *Server) handleTaskWorkflowStart(w http.ResponseWriter, r *http.Request) {
 	eng, ok := s.taskEngine(w)
-	if !ok || !requireOwnerRole(w, r) {
+	if !ok || !requireMergerOrOwnerRole(w, r) {
 		return
 	}
 	var body taskRunStartBody
@@ -371,7 +372,7 @@ func (s *Server) handleTaskWorkflowStart(w http.ResponseWriter, r *http.Request)
 
 func (s *Server) handleTaskWorkflowCancel(w http.ResponseWriter, r *http.Request) {
 	eng, ok := s.taskEngine(w)
-	if !ok || !requireOwnerRole(w, r) {
+	if !ok || !requireMergerOrOwnerRole(w, r) {
 		return
 	}
 	name, id := r.PathValue("name"), r.PathValue("run")
@@ -385,7 +386,7 @@ func (s *Server) handleTaskWorkflowCancel(w http.ResponseWriter, r *http.Request
 
 func (s *Server) handleTaskWorkflowRerun(w http.ResponseWriter, r *http.Request) {
 	eng, ok := s.taskEngine(w)
-	if !ok || !requireOwnerRole(w, r) {
+	if !ok || !requireMergerOrOwnerRole(w, r) {
 		return
 	}
 	name, id := r.PathValue("name"), r.PathValue("run")

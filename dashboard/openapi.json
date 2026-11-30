@@ -241,7 +241,7 @@
           "Task workflows"
         ],
         "summary": "Start a run",
-        "description": "Starts a run with {params}; answers 202 with run_id. Owner only; audited.",
+        "description": "Starts a run with {params}; answers 202 with run_id, 409 while the workflow already has an active run, 429 past workflow.tasks.max_active_runs. Merger or owner; audited.",
         "responses": {
           "200": {
             "description": "OK"
@@ -281,7 +281,7 @@
           "Task workflows"
         ],
         "summary": "Cancel a run",
-        "description": "Starts no new step and marks unfinished steps cancelled; agents already working are not interrupted. Owner only; audited.",
+        "description": "Starts no new step and marks unfinished steps cancelled; agents already working are not interrupted. Merger or owner; audited.",
         "responses": {
           "200": {
             "description": "OK"
@@ -301,7 +301,7 @@
           "Task workflows"
         ],
         "summary": "Re-run",
-        "description": "Starts a new run with the same params on the current spec. Owner only; audited.",
+        "description": "Starts a new run with the same params on the current spec. Merger or owner; audited.",
         "responses": {
           "200": {
             "description": "OK"
