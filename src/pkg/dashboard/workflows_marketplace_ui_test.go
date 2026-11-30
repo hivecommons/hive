@@ -15,7 +15,7 @@ func TestWorkflowsMarketplaceTabWiring(t *testing.T) {
 	html := indexHTML(t)
 	for _, want := range []string{
 		`['marketplace', 'Marketplace']`,
-		`'editor', 'marketplace'];`,
+		`'editor', 'marketplace', 'tasks'];`,
 		`} else if (_wfLib.view === 'marketplace') {`,
 		`body = renderWorkflowMarketplaceView(owner);`,
 		`function renderWorkflowMarketplace(state, workflows, owner)`,
