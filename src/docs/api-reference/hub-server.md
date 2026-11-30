@@ -18,11 +18,11 @@ Part of the [Dashboard REST API reference](../api-reference.md); see that page f
 
 | Method | Path | Auth | Purpose | Source |
 |---|---|---|---|---|
-| `GET` | `/login` | Hub handler-specific | Login | `pkg/hub/oauth.go:71` |
-| `GET` | `/login/{provider}` | Hub handler-specific | Per-Provider Login (github or OIDC provider) | `pkg/hub/oauth.go:74` |
-| `GET` | `/api/auth/callback` | Hub handler-specific | OAuth Callback | `pkg/hub/oauth.go:75` |
-| `GET` | `/api/auth/user` | Hub handler-specific | Auth User | `pkg/hub/oauth.go:76` |
-| `POST` | `/api/auth/logout` | Hub handler-specific | Logout | `pkg/hub/oauth.go:77` |
+| `GET` | `/login` | Hub handler-specific | Login | `pkg/hub/oauth.go:72` |
+| `GET` | `/login/{provider}` | Hub handler-specific | Per-Provider Login (github or OIDC provider) | `pkg/hub/oauth.go:75` |
+| `GET` | `/api/auth/callback` | Hub handler-specific | OAuth Callback | `pkg/hub/oauth.go:76` |
+| `GET` | `/api/auth/user` | Hub handler-specific | Auth User | `pkg/hub/oauth.go:77` |
+| `POST` | `/api/auth/logout` | Hub handler-specific | Logout | `pkg/hub/oauth.go:78` |
 | `GET` | `/api/auth/github-link` | Hub auth | GitHub Link Status (the caller's proven GitHub login link) | `pkg/hub/github_link.go:119` |
 | `POST` | `/api/auth/github-link/start` | Hub auth | Start GitHub Link (OIDC sign-in proves a GitHub login through GitHub OAuth, #19992) | `pkg/hub/github_link.go:120` |
 | `POST` | `/api/auth/github-link/unlink` | Hub auth | Unlink Own GitHub Login | `pkg/hub/github_link.go:121` |
