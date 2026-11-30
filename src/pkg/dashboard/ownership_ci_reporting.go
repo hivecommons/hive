@@ -85,22 +85,38 @@ func ciReportingStalledReason(repo, prURL string, stall github.CIReportingObserv
 		command += " --job " + strconv.FormatInt(stall.JobID, 10)
 		what = "re-run that job"
 	}
-	if repo = strings.TrimSpace(repo); strings.Contains(repo, "/") {
-		command += " -R " + repo
-	}
+	command += ghRepoFlag(repo)
 	b.WriteString(" " + look + ", then " + what + ": " + command + ".")
 	return b.String()
+}
+
+// ghRepoFlag is the " -R owner/repo" suffix of a gh command, or "" when
+// repo is not a full name.
+func ghRepoFlag(repo string) string {
+	if repo = strings.TrimSpace(repo); strings.Contains(repo, "/") {
+		return " -R " + repo
+	}
+	return ""
+}
+
+// ciReportingRepoBase is the repository's web URL taken from the PR's own
+// .../pull/N URL, or "" when the PR URL is not one.
+func ciReportingRepoBase(prURL string) string {
+	prURL = strings.TrimSpace(prURL)
+	i := strings.LastIndex(prURL, "/pull/")
+	if i <= 0 {
+		return ""
+	}
+	return prURL[:i]
 }
 
 // ciReportingRunURL is the run attempt's page beside the PR's own
 // .../pull/N URL, or "" when the PR URL is not one.
 func ciReportingRunURL(prURL string, runID int64, attempt int) string {
-	prURL = strings.TrimSpace(prURL)
-	i := strings.LastIndex(prURL, "/pull/")
-	if i <= 0 || runID <= 0 {
+	base := ciReportingRepoBase(prURL)
+	if base == "" || runID <= 0 {
 		return ""
 	}
-	base := prURL[:i]
 	link := base + "/actions/runs/" + strconv.FormatInt(runID, 10)
 	if attempt > 0 {
 		link += "/attempts/" + strconv.Itoa(attempt)

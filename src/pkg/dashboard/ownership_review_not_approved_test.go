@@ -207,6 +207,116 @@ func TestBotPRReviewChangesIsYourTurn(t *testing.T) {
 	}
 }
 
+// The same bot's PR whose required check failed on its current head (a
+// registry flake before any build step) asks for a re-run, not a close,
+// and while a required check on the head is queued or running (a person's
+// re-run included) it is CI's turn, not yours. Only a failed or timed-out
+// required check counts: a green head, a red check the base does not
+// require and a cancelled run keep the close row.
+func TestBotPRReviewRerunOnFailedRequiredCheck(t *testing.T) {
+	const required, optional = "PR image build", "lint"
+	const runLink = "https://github.com/octo/demo/actions/runs/4242/job/99"
+	// Every check started ten minutes ago unless a case ages it; stale is
+	// just past the stage tracker's stuck threshold.
+	fresh, stale := ownershipNow11565.Add(-10*time.Minute), ownershipNow11565.Add(-trackerCheckStuckAfter()-time.Minute)
+	check := func(name, state, conclusion, url string) github.PRActivityCheck {
+		return github.PRActivityCheck{Name: name, State: state, Conclusion: conclusion, URL: url, ID: 99, Head: reviewChangesHead, Since: &fresh}
+	}
+	since := func(c github.PRActivityCheck, at *time.Time) github.PRActivityCheck {
+		c.Since = at
+		return c
+	}
+	withChecks := func(checks ...github.PRActivityCheck) github.PullRequest {
+		pr := reviewChangesPR(10, "deps-bot[bot]", "stage/050-review-pending", "stage/stalled")
+		pr.URL = "https://github.com/octo/demo/pull/10"
+		pr.CIActivity = &github.PRCIActivity{Head: reviewChangesHead, Source: "github-check-runs", RequiredKnown: true, Required: []string{required}, Checks: checks}
+		return pr
+	}
+	// The base's policy could not be read: the required set is the
+	// operator's auto_merge.required_checks list.
+	fromConfig := withChecks(check(required, "completed", "failure", runLink))
+	fromConfig.CIActivity.RequiredKnown, fromConfig.CIActivity.RequiredSource = false, "config"
+	// Two required checks: one stuck past the threshold, one failed.
+	twoRequired := withChecks(since(check(required, "in_progress", "", runLink), &stale), check("e2e", "completed", "failure", runLink))
+	twoRequired.CIActivity.Required = []string{"e2e", required}
+	// A required commit status that errored (read as failure); its target
+	// is not an Actions run, so there is no command.
+	status := check(required, "completed", "failure", "https://ci.example.com/job/1")
+	status.Kind = "commit_status"
+	// The policy pins the required check to one App; a failure of the same
+	// name from another App is not the required check.
+	actionsApp, otherApp := int64(15368), int64(999)
+	pinnedGreen, pinnedRed := check(required, "completed", "success", runLink), check(required, "completed", "failure", runLink)
+	pinnedGreen.AppID, pinnedRed.AppID = &actionsApp, &otherApp
+	pinned := withChecks(pinnedGreen, pinnedRed)
+	pinned.CIActivity.RequiredChecks = []github.PRRequiredCheck{{Name: required, AppID: &actionsApp, AppKnown: true}}
+	green := check(optional, "completed", "success", "")
+	rerun := want11565{OwnershipVerbReview, OwnershipReasonBotPRReviewRerun}
+	closeIt := want11565{OwnershipVerbReview, OwnershipReasonBotPRReviewChanges}
+	otherHead := withChecks(check(required, "completed", "failure", runLink))
+	otherHead.CIActivity.Head = "0123456789abcdef0123456789abcdef01234567"
+	cases := []struct {
+		name       string
+		pr         github.PullRequest
+		want       want11565
+		wantReason string
+	}{
+		{"required check failed", withChecks(check(required, "completed", "failure", runLink), green), rerun,
+			"Hive's review on this bot's PR waits on the required check `PR image build`, which failed. If the failure isn't caused by the change, re-run it (`gh run rerun 4242 --failed -R octo/demo`); otherwise close it or wait for the bot's next version."},
+		{"required check timed out", withChecks(check(required, "completed", "timed_out", runLink)), rerun,
+			"Hive's review on this bot's PR waits on the required check `PR image build`, which failed. If the failure isn't caused by the change, re-run it (`gh run rerun 4242 --failed -R octo/demo`); otherwise close it or wait for the bot's next version."},
+		// A link outside the PR's repository names no run the command may use.
+		{"required check failed, link elsewhere", withChecks(check(required, "completed", "failure", "https://ci.example.com/actions/runs/7")), rerun,
+			"Hive's review on this bot's PR waits on the required check `PR image build`, which failed. If the failure isn't caused by the change, re-run it; otherwise close it or wait for the bot's next version."},
+		{"required check re-run queued", withChecks(check(required, "queued", "", runLink), green), notYours11565, ""},
+		{"required check running", withChecks(check(required, "in_progress", "", runLink)), notYours11565, ""},
+		// A check that never leaves pending (no runner takes the job, a
+		// context that never reports) or waits on a deployment approval
+		// does not hide the PR for good.
+		{"required check running past the stuck threshold", withChecks(since(check(required, "in_progress", "", runLink), &stale)), closeIt, botPRReviewChangesReason},
+		{"required check queued with no start time", withChecks(since(check(required, "queued", "", runLink), nil)), closeIt, botPRReviewChangesReason},
+		{"required check waiting on a deployment approval", withChecks(check(required, "waiting", "", runLink)), closeIt, botPRReviewChangesReason},
+		{"one required check stuck, another failed", twoRequired, rerun,
+			"Hive's review on this bot's PR waits on the required check `e2e`, which failed. If the failure isn't caused by the change, re-run it (`gh run rerun 4242 --failed -R octo/demo`); otherwise close it or wait for the bot's next version."},
+		{"required set from the operator's config", fromConfig, rerun,
+			"Hive's review on this bot's PR waits on the required check `PR image build`, which failed. If the failure isn't caused by the change, re-run it (`gh run rerun 4242 --failed -R octo/demo`); otherwise close it or wait for the bot's next version."},
+		{"required commit status failed", withChecks(status), rerun,
+			"Hive's review on this bot's PR waits on the required check `PR image build`, which failed. If the failure isn't caused by the change, re-run it; otherwise close it or wait for the bot's next version."},
+		{"failure from an App the policy does not pin", pinned, closeIt, botPRReviewChangesReason},
+		{"required check green", withChecks(check(required, "completed", "success", runLink), green), closeIt, botPRReviewChangesReason},
+		{"only a check the base does not require failed", withChecks(check(required, "completed", "success", runLink), check(optional, "completed", "failure", "")), closeIt, botPRReviewChangesReason},
+		{"required check cancelled", withChecks(check(required, "completed", "cancelled", runLink)), closeIt, botPRReviewChangesReason},
+		{"failed check evidence for another head", otherHead, closeIt, botPRReviewChangesReason},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			env := reviewChangesEnv(tc.pr, otherBotWithheld(tc.pr, reviewChangesHead))
+			got := decidePROwnershipGated(tc.pr, nil, false, config.DashboardIssueBandsConfig{}, env)
+			checkOwnership11565(t, got, tc.want)
+			if tc.want == notYours11565 {
+				if got.WaitingElsewhere {
+					t.Errorf("got %+v, want not your turn and not waiting on a person", got)
+				}
+				band := decidePRCard(cardPRRow{repoFull: tc.pr.Repo, pr: tc.pr, ownership: &got}, cardTestInputs(nil))
+				if band.Key != cardBandWorking || band.ReasonCode != "stage:050:review" {
+					t.Errorf("card band %q code %q, want %q stage:050:review", band.Key, band.ReasonCode, cardBandWorking)
+				}
+				return
+			}
+			if got.Reason != tc.wantReason {
+				t.Errorf("reason = %q, want %q", got.Reason, tc.wantReason)
+			}
+			if strings.ContainsAny(got.Reason, "\u2014\u2013@") {
+				t.Errorf("reason has a dash or an at sign: %q", got.Reason)
+			}
+			band := decidePRCard(cardPRRow{repoFull: tc.pr.Repo, pr: tc.pr, ownership: &got}, cardTestInputs(nil))
+			if band.Key != cardBandTurnOther || band.ReasonCode != "ownership:"+tc.want.code || band.Group != cardGroupYourTurn {
+				t.Errorf("card band %q code %q group %q, want %q %q in Your turn", band.Key, band.ReasonCode, band.Group, cardBandTurnOther, "ownership:"+tc.want.code)
+			}
+		})
+	}
+}
+
 // A PR with no stage whose head the review returned for changes waits on its
 // author when a person or a contributor agent opened it: the card says Author
 // to update the PR, and on a repo whose auto-merge is off the new-PR
