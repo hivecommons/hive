@@ -225,7 +225,7 @@ func enforceHoldGuard(
 		// gate label on their behalf, so the timeline below shows a hive
 		// lift that can never cover the head. The head-keyed approval by a
 		// trusted merger is the review the guard asks for: accept it.
-		if login, ok := holdGuardOperatorApproval(ctx, cfg, ghClient, repo, pr.Number, pr.HeadSHA); ok {
+		if login, ok := holdGuardOperatorApproval(ctx, cfg, prReads, repo, pr.Number, pr.HeadSHA); ok {
 			store.Clear(repo, pr.Number)
 			logger.Info("hold guard: current head approved by a trusted merger through the hive's decision record; head accepted",
 				"repo", repo, "pr", pr.Number,
