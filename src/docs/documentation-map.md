@@ -163,6 +163,14 @@ Documentation for the current Hive line (branch `v5`; the code and docs live und
 - [Battle Log and Hive of the Week](hive-of-the-week.md) — the public showpiece feed for leaderboard pages: scrubbed activity feed, the featured project with embed snippets, and the Gource log.
 - [Contributor social cards](social-cards.md) — public cacheable 1200×630 SVG cards and share landing pages for players, achievements, and leaderboards.
 
+## Workflows
+
+- [Workflows in hive](workflows/overview.md) - the three kinds of workflow (lifecycle models, imported CI pipelines, DAG task workflows), when to use each, and which ones hive executes.
+- [Importing GitHub Actions workflows](workflows/import-github-actions.md) - turn a repository's workflow files into a draft lifecycle model: dashboard and API, how jobs and `needs` map into the model, and a worked example.
+- [Importing Tekton pipelines](workflows/import-tekton.md) - the same for Tekton files and for a live cluster through `kubectl`: context, RBAC, `runAfter` mapping, Pipelines-as-Code triggers and a worked example.
+- [Workflow models](design/workflow-models.md) - **developer/design:** the `workflow.hivecommons.dev/v1alpha1` format, compiler, editor, Simulate, agent dispatch and marketplace.
+- [CNCF TechDocs AI-assisted assessment](workflows/techdocs-assessment.md) - the first curated workflow model: intake, drafter and verifier dispatch, and human gates.
+
 ## Configuration and agents
 
 - [Agent configuration](agent-configuration.md) — agent fields, methods, models, pins, cadences, caveman mode, ACMM packs, and live-linked `definition_source` (with its seed-only trust model).
