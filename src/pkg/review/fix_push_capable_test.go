@@ -11,6 +11,7 @@ func pushGateOpts(agents ...AgentCapability) DispatchOptions {
 	opts.FixerAgent = DefaultFixerAgent
 	opts.Agents = append([]AgentCapability{reviewer("r1")}, agents...)
 	opts.FixerPushBlocked = func(name string) bool { return name == DefaultFixerAgent }
+	opts.FixerLanePushCapable = func(name string) bool { return name != DefaultFixerAgent }
 	return opts
 }
 
@@ -78,5 +79,35 @@ func TestFixReworkNoAgentsKeepsOldHold(t *testing.T) {
 	}
 	if len(plan.FixExclusions) != 1 || plan.FixExclusions[0].Reason != FixDispatchExcludedNoEnabledFixer {
 		t.Fatalf("exclusions = %+v, want no-enabled-fixer", plan.FixExclusions)
+	}
+}
+
+// A hive where nobody is push-blocked routes exactly as before: the built-in
+// lanes are not tried, and an unavailable fixer stays a retry.
+func TestFixReworkNoBlockedCandidateKeepsOldRouting(t *testing.T) {
+	pr := unlanedPR("sha1")
+	scanner := AgentCapability{Name: DefaultFixerAgent, Enabled: false, UsesKick: true}
+	quality := AgentCapability{Name: "quality", Enabled: true, UsesKick: true}
+	opts := pushGateOpts(scanner, quality)
+	opts.FixerPushBlocked = func(string) bool { return false }
+	plan := PlanDispatch([]PullRequest{pr}, Artifact{Items: []Aggregate{changesRequestedFor(pr)}}, DispatchState{}, opts)
+	if len(plan.FixKicks) != 0 {
+		t.Fatalf("fix kicks = %+v, want none: no candidate was push-blocked, so quality must not be drafted", plan.FixKicks)
+	}
+	if len(plan.State.Human) != 1 || plan.State.Human[0].Reason != "no enabled kick-capable fixer agent is available" {
+		t.Fatalf("human holds = %+v, want the old no-enabled-fixer hold", plan.State.Human)
+	}
+}
+
+// A built-in lane whose own mode cannot push is never drafted.
+func TestFixReworkLaneMustBePushCapable(t *testing.T) {
+	pr := unlanedPR("sha1")
+	scanner := AgentCapability{Name: DefaultFixerAgent, Enabled: true, UsesKick: true}
+	quality := AgentCapability{Name: "quality", Enabled: true, UsesKick: true}
+	opts := pushGateOpts(scanner, quality)
+	opts.FixerLanePushCapable = func(string) bool { return false }
+	plan := PlanDispatch([]PullRequest{pr}, Artifact{Items: []Aggregate{changesRequestedFor(pr)}}, DispatchState{}, opts)
+	if len(plan.FixKicks) != 0 || len(plan.State.Human) != 1 || plan.State.Human[0].Reason != NoPushCapableFixerHumanDecisionReason {
+		t.Fatalf("kicks=%+v holds=%+v, want no kick and a no-push-capable hold", plan.FixKicks, plan.State.Human)
 	}
 }

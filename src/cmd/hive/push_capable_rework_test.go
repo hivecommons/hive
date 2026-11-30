@@ -212,10 +212,12 @@ func TestPlanReviewDispatchFixSkipsIssuesOnlyScanner(t *testing.T) {
 	}
 }
 
-// C3: routing changes nothing about the scanner's credential tier.
+// C3: the fix routes around the scanner; it does not widen it. The
+// scanner's mode at L4 stays ISSUES_ONLY, which mints the read-only
+// `newcomer` tier (contents: read, no push). bin/git-credential-hive.sh and
+// the tier map in pkg/github/app.go are not touched by this change.
 func TestScannerTokenScopeUnchanged(t *testing.T) {
 	cfg := pushTestConfig("scanner", "quality")
-	_ = resolveRedPRFixer(cfg, "scanner", alwaysAvailable)
 	mode := cfg.AgentInteractionMode("scanner")
 	if mode != crux.ModeIssuesOnly {
 		t.Fatalf("scanner mode = %s, want ISSUES_ONLY", mode)
@@ -223,8 +225,62 @@ func TestScannerTokenScopeUnchanged(t *testing.T) {
 	if tier := mode.TokenTier(); tier != agentmode.TokenTierNewcomer {
 		t.Fatalf("scanner token tier = %s, want %s (read-only contents)", tier, agentmode.TokenTierNewcomer)
 	}
-	if mode.CanPush() {
+	if mode.CanPush() || !cfg.AgentPushBlocked("scanner") {
 		t.Fatal("scanner must stay unable to push")
+	}
+}
+
+// Nobody push-blocked (L5): an unavailable owner is not replaced by a
+// built-in lane, exactly as before.
+func TestResolveRedPRFixerNoBlockedCandidateKeepsRouting(t *testing.T) {
+	cfg := pushTestConfig("scanner", "quality")
+	level := 5
+	cfg.ACMMLevel = &level
+	if got := resolveRedPRFixer(cfg, "scanner", func(string) bool { return false }); got != "" {
+		t.Fatalf("fixer = %q, want none: no candidate is push-blocked", got)
+	}
+	if got := resolveRedPRFixer(cfg, "scanner", func(n string) bool { return n == "quality" }); got != "" {
+		t.Fatalf("fixer = %q, want none: quality is not a fallback unless a candidate is push-blocked", got)
+	}
+}
+
+// A push-capable fallback that is disabled is not a pusher: the PR escalates
+// at once and no row is handed to it.
+func TestDisabledFallbackIsNotAPusher(t *testing.T) {
+	cfg := pushTestConfig("scanner")
+	cfg.Agents["contributor"] = config.AgentConfig{Enabled: false, Mode: "ISSUES_AND_PRS"}
+	cfg.Review.FixerFallbackAgents = []string{"contributor"}
+	if !noPushCapableRedPRFixer(cfg, "scanner") {
+		t.Fatal("a disabled fallback must not count as a pusher")
+	}
+	if agent, _ := routePushCapableRepair("scanner", "", cfg); agent != "" {
+		t.Fatalf("repair routed to %q, want nobody", agent)
+	}
+	cfg.Agents["contributor"] = config.AgentConfig{Enabled: true, Mode: "ISSUES_AND_PRS"}
+	if noPushCapableRedPRFixer(cfg, "scanner") {
+		t.Fatal("an enabled push-capable fallback is a pusher")
+	}
+}
+
+// The escalation sweep resolves the owner like the ci-failing row does: an
+// unattributed PR whose branch names a push-capable lane is not escalated.
+func TestRunEscalationSweepOwnerFromBranchLane(t *testing.T) {
+	newTestEscalationStore(t)
+	cfg := pushTestConfig("scanner", "contributor")
+	cfg.Agents["contributor"] = config.AgentConfig{Enabled: true, Mode: "ISSUES_AND_PRS"}
+	w := &fakeIssueWriter{}
+	pr := redPR("widgets", 9, "hive-agent", "sha-1")
+	pr.HeadRef = "contributor/fix-thing"
+	got := runEscalationSweep(context.Background(), cfg, w, actionableWith(pr), nil, nil, discardLogger())
+	if got[escalation.Key("acme/widgets", 9)] || len(w.comments) != 0 {
+		t.Fatalf("escalated=%v comments=%v, want none: the branch's lane can push", got, w.comments)
+	}
+}
+
+func TestOnceSetFirst(t *testing.T) {
+	o := &onceSet{seen: map[string]bool{}}
+	if !o.first("a") || o.first("a") || !o.first("b") {
+		t.Fatal("onceSet must report only the first sighting of each key")
 	}
 }
 

@@ -326,18 +326,33 @@ func ownerReEngageCooldown(cfg *config.Config, name string) time.Duration {
 // A candidate whose mode cannot push to a PR branch (config.AgentPushBlocked,
 // e.g. an ISSUES_ONLY scanner) is never chosen: its token is minted without
 // contents: write, so the rework could never land (hivecommons/hive#20677).
-// When every configured candidate is push-blocked, the enabled builder lanes
-// in review.PushCapableFixerFallbacks are tried last.
+// Only when a candidate was skipped for that reason are the enabled builder
+// lanes in review.PushCapableFixerFallbacks tried last, so a hive where nobody
+// is push-blocked routes exactly as before.
+//
+// A nil available asks about capability, not liveness: then a candidate must
+// also be a configured, enabled, unpaused, kickable agent.
 func resolveRedPRFixer(cfg *config.Config, owner string, available func(string) bool) string {
 	candidates := []string{redPRFixOwner(owner), strings.TrimSpace(cfg.Review.FixerAgent), review.DefaultFixerAgent}
 	candidates = append(candidates, cfg.Review.EffectiveFixerFallbackAgents()...)
+	blocked := false
 	for _, c := range candidates {
-		if c == "" || cfg.AgentPushBlocked(c) {
+		if c == "" {
+			continue
+		}
+		if cfg.AgentPushBlocked(c) {
+			blocked = true
+			continue
+		}
+		if available == nil && !configuredFixerAgent(cfg, c) {
 			continue
 		}
 		if available == nil || available(c) {
 			return c
 		}
+	}
+	if !blocked {
+		return ""
 	}
 	for _, c := range review.PushCapableFixerFallbacks {
 		if !pushCapableBuilderLane(cfg, c) {
@@ -350,6 +365,17 @@ func resolveRedPRFixer(cfg *config.Config, owner string, available func(string) 
 	return ""
 }
 
+// configuredFixerAgent reports whether name is an agent of this hive that a
+// fix kick could reach once it is free: configured, enabled, not paused, not
+// on-demand, and taking governor kicks.
+func configuredFixerAgent(cfg *config.Config, name string) bool {
+	if cfg == nil {
+		return false
+	}
+	ac, ok := cfg.Agents[name]
+	return ok && ac.Enabled && !ac.Paused && !ac.OnDemand && ac.UsesGovernorKick()
+}
+
 // noPushCapableReworkReason is the hand-to-a-person reason PR rework records
 // when the agent that opened the PR cannot push in its mode and no
 // push-capable agent can take the rework (hivecommons/hive#20677).
@@ -360,14 +386,7 @@ const noPushCapableReworkReason = "the agent that opened it cannot push to the P
 // mode can push. Unlike the configured candidates, a built-in name the hive
 // never configured is not an agent at all.
 func pushCapableBuilderLane(cfg *config.Config, name string) bool {
-	if cfg == nil {
-		return false
-	}
-	ac, ok := cfg.Agents[name]
-	if !ok || !ac.Enabled || ac.Paused || ac.OnDemand {
-		return false
-	}
-	return cfg.AgentInteractionMode(name).CanPush()
+	return configuredFixerAgent(cfg, name) && cfg.AgentInteractionMode(name).CanPush()
 }
 
 // noPushCapableRedPRFixer reports whether a red PR has NO agent that could push
@@ -648,7 +667,9 @@ func runEscalationSweep(
 		}
 		// No agent can push this PR's repair: escalate now instead of
 		// re-dispatching rework that would be refused (#20677).
-		o.NoPushCapableFixer = o.Red && noPushCapableRedPRFixer(cfg, o.Agent)
+		// Resolve the owner the way the ci-failing row does (prFixAgent), so
+		// the sweep and the FIX-BEFORE-NEW row agree on who can push.
+		o.NoPushCapableFixer = o.Red && noPushCapableRedPRFixer(cfg, prFixAgent(*pr, o.Agent))
 		obs = append(obs, o)
 		meta[escalation.Key(o.Repo, o.Number)] = prMeta{checks: o.FailingChecks}
 	}
@@ -2737,6 +2758,7 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 		FixerFallbackAgents:  cfg.Review.EffectiveFixerFallbackAgents(),
 		FixerAvailable:       reviewFixerAvailability(cfg, agentMgr),
 		FixerPushBlocked:     cfg.AgentPushBlocked,
+		FixerLanePushCapable: func(name string) bool { return pushCapableBuilderLane(cfg, name) },
 		PostComments:         cfg.Review.PostComments,
 		WritingGuideSection:  cfg.Project.WritingGuideSection(),
 		FixHumanPRs:          cfg.Review.FixHumanPRsEnabled(),

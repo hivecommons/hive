@@ -191,12 +191,16 @@ type DispatchOptions struct {
 	// FixerPushBlocked reports a candidate whose mode cannot push to a PR
 	// branch (config.AgentPushBlocked). Such an agent never receives fix
 	// rework: its token cannot push, so the rework could never land
-	// (hivecommons/hive#20677). When it is set, PushCapableFixerFallbacks are
-	// tried after the configured candidates, and a PR with no push-capable
-	// candidate is held for a human at once. Nil keeps the old selection.
+	// (hivecommons/hive#20677). A PR with no push-capable candidate is held
+	// for a human at once. Nil keeps the old selection.
 	FixerPushBlocked func(string) bool
-	ProjectOrg       string
-	AIAuthor         string
+	// FixerLanePushCapable admits a PushCapableFixerFallbacks lane. The lanes
+	// are tried only after a configured candidate was skipped as
+	// push-blocked, so a hive where nobody is blocked routes exactly as
+	// before. Nil never tries them.
+	FixerLanePushCapable func(string) bool
+	ProjectOrg           string
+	AIAuthor             string
 	// PostComments carries config.ReviewConfig.PostComments into the prompt
 	// builder, so reviewers are told to publish their verdict on the PR.
 	PostComments bool
@@ -1625,14 +1629,15 @@ func (p *DispatchPlan) dispatchFix(pr PullRequest, agg Aggregate, opts DispatchO
 	}
 	agent := selectFixerAgent(pr, opts)
 	if agent == "" {
-		p.recordFixExclusion(pr, FixDispatchExcludedNoEnabledFixer, attempts)
 		// Temporary runtime backpressure must remain retryable rather than
 		// becoming a maintainer decision. Preserve the configuration hold only
 		// when no candidate is capable even without the liveness filter.
 		capabilityOnly := opts
 		capabilityOnly.FixerAvailable = nil
+		exclusion := FixDispatchExcludedNoEnabledFixer
+		hold := ""
 		if selectFixerAgent(pr, capabilityOnly) == "" {
-			reason := "no enabled kick-capable fixer agent is available"
+			hold = "no enabled kick-capable fixer agent is available"
 			if opts.FixerPushBlocked != nil {
 				noPushFilter := capabilityOnly
 				noPushFilter.FixerPushBlocked = nil
@@ -1640,11 +1645,14 @@ func (p *DispatchPlan) dispatchFix(pr PullRequest, agg Aggregate, opts DispatchO
 					// Agents exist, but none of them can push to the PR
 					// branch: hold for a human now instead of spending the
 					// fix budget on rework that cannot land (#20677).
-					reason = NoPushCapableFixerHumanDecisionReason
-					p.FixExclusions[len(p.FixExclusions)-1].Reason = FixDispatchExcludedNoPushCapableFixer
+					hold = NoPushCapableFixerHumanDecisionReason
+					exclusion = FixDispatchExcludedNoPushCapableFixer
 				}
 			}
-			p.State.Human = upsertHuman(p.State.Human, HumanReviewHold{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, Reason: reason, UpdatedAt: now})
+		}
+		p.recordFixExclusion(pr, exclusion, attempts)
+		if hold != "" {
+			p.State.Human = upsertHuman(p.State.Human, HumanReviewHold{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, Reason: hold, UpdatedAt: now})
 		}
 		return
 	}
@@ -1694,19 +1702,36 @@ func hasLabelFold(labels []string, want string) bool {
 func selectFixerAgent(pr PullRequest, opts DispatchOptions) string {
 	candidates := []string{strings.TrimSpace(opts.FixerAgent), strings.TrimSpace(pr.Lane), DefaultFixerAgent}
 	candidates = append(candidates, opts.FixerFallbackAgents...)
-	if opts.FixerPushBlocked != nil {
-		candidates = append(candidates, PushCapableFixerFallbacks...)
-	}
-	for _, candidate := range candidates {
-		if candidate == "" || (opts.FixerAvailable != nil && !opts.FixerAvailable(candidate)) {
-			continue
-		}
-		if opts.FixerPushBlocked != nil && opts.FixerPushBlocked(candidate) {
-			continue
+	usable := func(candidate string) bool {
+		if opts.FixerAvailable != nil && !opts.FixerAvailable(candidate) {
+			return false
 		}
 		for _, a := range opts.Agents {
 			if a.Name == candidate && a.Enabled && !a.Paused && !a.OnDemand && a.UsesKick {
-				return candidate
+				return true
+			}
+		}
+		return false
+	}
+	blocked := false
+	for _, candidate := range candidates {
+		if candidate == "" {
+			continue
+		}
+		if opts.FixerPushBlocked != nil && opts.FixerPushBlocked(candidate) {
+			blocked = true
+			continue
+		}
+		if usable(candidate) {
+			return candidate
+		}
+	}
+	// Only a hive whose configured fixer cannot push falls back to the
+	// built-in builder lanes (#20677).
+	if blocked && opts.FixerLanePushCapable != nil {
+		for _, lane := range PushCapableFixerFallbacks {
+			if opts.FixerLanePushCapable(lane) && usable(lane) {
+				return lane
 			}
 		}
 	}

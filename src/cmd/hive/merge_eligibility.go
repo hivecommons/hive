@@ -1001,6 +1001,32 @@ func routeConflictFixAgentLane(agent string, cfg *config.Config) (string, string
 	return owner, ""
 }
 
+// noPusherConflictLog dedupes the no-push-capable base-repair warning per PR
+// head, so a conflict that persists does not warn on every sweep.
+var noPusherConflictLog = &onceSet{seen: map[string]bool{}}
+
+// onceSet reports the first sighting of a key. It is bounded: past
+// onceSetMax keys it starts over, which at worst repeats a warning.
+type onceSet struct {
+	mu   sync.Mutex
+	seen map[string]bool
+}
+
+const onceSetMax = 4096
+
+func (o *onceSet) first(key string) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.seen[key] {
+		return false
+	}
+	if len(o.seen) >= onceSetMax {
+		o.seen = map[string]bool{}
+	}
+	o.seen[key] = true
+	return true
+}
+
 // routePushCapableRepair moves a PR-branch repair (base repair or a red PR's
 // fix) off an agent whose mode cannot push to the branch, onto the first
 // push-capable fixer (hivecommons/hive#20677). from is the lane the row was
@@ -1419,9 +1445,13 @@ func writeMergeEligible(actionable *github.ActionableResult, hold github.HoldRes
 			reroutedFrom := ""
 			agent, reroutedFrom = routeConflictFixAgent(agent, cfg)
 			if agent == "" {
-				// No agent of this hive can push the base repair (#20677).
-				logger.Warn("no push-capable agent for base repair; leaving the conflict to a person",
-					"repo", fullRepo, "number", pr.Number, "head", pr.HeadSHA, "owner", reroutedFrom)
+				// No agent of this hive can push the base repair (#20677):
+				// list it for nobody rather than for an agent whose push
+				// would be refused. Logged once per head, not every sweep.
+				if noPusherConflictLog.first(fmt.Sprintf("%s#%d@%s", fullRepo, pr.Number, pr.HeadSHA)) {
+					logger.Warn("no push-capable agent for base repair; leaving the conflict to a person",
+						"repo", fullRepo, "number", pr.Number, "head", pr.HeadSHA, "owner", reroutedFrom)
+				}
 				continue
 			}
 			row.Agent = agent
@@ -1451,6 +1481,11 @@ func writeMergeEligible(actionable *github.ActionableResult, hold github.HoldRes
 			reroutedFrom := ""
 			if adopted {
 				agent, reroutedFrom = routeConflictFixAgent("", cfg)
+				if agent == "" {
+					// Nobody can push the adopted PR's fix: an empty agent
+					// would default to the scanner in the overlay (#20677).
+					row.Escalated = true
+				}
 			} else if pushAgent, from := routePushCapableRepair(redPRFixOwner(agent), "", cfg); pushAgent != redPRFixOwner(agent) {
 				// The owner (or the scanner an unattributed row defaults
 				// to) cannot push the fix: hand the row to a push-capable
