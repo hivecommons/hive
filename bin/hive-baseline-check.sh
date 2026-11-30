@@ -144,6 +144,23 @@ if ! BASE_BRANCH="$(jq -er '.default_branch | select(type == "string" and length
   error "repository metadata did not contain a default branch"
 fi
 
+# hivecommons/hive#20654: a PR is measured against the branch it targets, not
+# the default branch. A PR on another release line compared with the default
+# branch reads hundreds of commits behind and gets MERGE_BASE, which would
+# push a cross-line merge. With no PR given, the default branch is the base.
+PR_FORK=false
+PR_BEHIND_BY="unknown"
+PR_OID=""
+if [[ -n "$PR_NUMBER" ]]; then
+  if ! PR_JSON="$(gh pr view "$PR_NUMBER" --repo "$REPO" --json number,headRefOid,isCrossRepository,baseRefName)"; then
+    error "could not read PR $REPO#$PR_NUMBER"
+  fi
+  PR_FORK="$(jq -r 'if .isCrossRepository == true then "true" else "false" end' <<<"$PR_JSON")"
+  PR_OID="$(jq -r '.headRefOid // ""' <<<"$PR_JSON")"
+  PR_BASE="$(jq -r '.baseRefName // ""' <<<"$PR_JSON")"
+  [[ -n "$PR_BASE" ]] && BASE_BRANCH="$PR_BASE"
+fi
+
 # A commit may contain older attempts of the same named check after a rerun.
 # Select the newest attempt so a successful rerun clears an earlier failure.
 if ! BASE_RUNS_JSON="$(gh api "repos/$REPO/commits/$BASE_BRANCH/check-runs?per_page=100")"; then
@@ -178,16 +195,19 @@ fi
 # narrow projection through its `gh pr list` enumeration gate (#17835).
 PRS_ERR_FILE="$(mktemp)"
 trap 'rm -f "$PRS_ERR_FILE"' EXIT
-if ! PRS_JSON="$(HIVE_BASELINE_CHECK=1 gh pr list --repo "$REPO" --state open --limit 100 --json number,headRefOid,isCrossRepository,statusCheckRollup 2>"$PRS_ERR_FILE")"; then
+if ! PRS_JSON="$(HIVE_BASELINE_CHECK=1 gh pr list --repo "$REPO" --state open --limit 100 --json number,headRefOid,isCrossRepository,baseRefName,statusCheckRollup 2>"$PRS_ERR_FILE")"; then
   if grep -qE 'enumeration_disabled|BLOCKED' "$PRS_ERR_FILE"; then
     error "gh wrapper policy blocked the open PR lookup for $REPO (not a GitHub API failure): $(head -c 300 "$PRS_ERR_FILE" | tr '\n' ' ')"
   fi
   cat "$PRS_ERR_FILE" >&2
   error "could not read open PR checks for $REPO (GitHub API failure)"
 fi
-if ! SIBLING_PRS="$(jq -cer --arg check "$CHECK_NAME" '
+# Only siblings targeting the same base are evidence (#20654): a PR on
+# another release line runs against different code.
+if ! SIBLING_PRS="$(jq -cer --arg check "$CHECK_NAME" --arg base "$BASE_BRANCH" '
     [
       .[]
+      | select((.baseRefName // $base) == $base)
       | select(any(.statusCheckRollup[]?;
           ((.name // .context // "") == $check) and
           (((.conclusion // .state // "") | ascii_downcase) as $state
@@ -277,14 +297,7 @@ fi
 
 # The PR under triage, when given: is its head in a fork (unpushable), and is
 # it behind base (merge base before diagnosing anything)?
-PR_FORK=false
-PR_BEHIND_BY="unknown"
 if [[ -n "$PR_NUMBER" ]]; then
-  if ! PR_JSON="$(gh pr view "$PR_NUMBER" --repo "$REPO" --json number,headRefOid,isCrossRepository)"; then
-    error "could not read PR $REPO#$PR_NUMBER"
-  fi
-  PR_FORK="$(jq -r 'if .isCrossRepository == true then "true" else "false" end' <<<"$PR_JSON")"
-  PR_OID="$(jq -r '.headRefOid // ""' <<<"$PR_JSON")"
   if [[ -n "$PR_OID" ]]; then
     PR_BEHIND_BY="$(behind_by "$REPO" "$BASE_BRANCH" "$PR_OID")"
   fi

@@ -1,0 +1,1 @@
+- `hive-baseline-check` measures a PR against the branch it targets instead of the default branch, and only counts sibling PRs on that same base ([#20654](https://github.com/hivecommons/hive/issues/20654)).
