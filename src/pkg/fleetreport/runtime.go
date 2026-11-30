@@ -111,6 +111,11 @@ const (
 	ClassTranscriptScanSlow          = "transcript_scan_slow"
 	ClassSharedCIRerunForbidden      = "shared_ci_rerun_forbidden"
 	ClassIssueClaimEffectFailed      = "issue_claim_effect_failed"
+	// ClassGitHubCredentialsRejected: GitHub answered a hive API call with
+	// 401 Bad credentials (hivecommons/hive#20621). The token the hive
+	// uses was revoked, expired or is wrong, which is an operator credential
+	// problem on that spoke, not a fleet defect, so it is local-only.
+	ClassGitHubCredentialsRejected = "github_credentials_rejected" // #nosec G101 -- a class name, not a credential
 	// ClassSpekStreamUnavailable: a Spektacular live meeting child
 	// (`spektacular meeting`) keeps exiting and is restarted with backoff
 	// (hivecommons/hive#18630). A spektacular without the command is
@@ -268,6 +273,7 @@ var Classes = map[string]ClassSpec{
 	ClassPRRequestHeadInvalid:        {Component: "github-relay", Severity: "medium", MinCount: 1, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"head is not a pushable branch"}},
 	ClassIOScanClassifierUnavail:     {Component: "inference-gateway", Severity: "medium", MinCount: 1, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"ioscan classifier failed closed", "ioscan classifier failed open", "ioscan fail-closed blocked kick", "ioscan fail-closed blocked held-pr coordination kick"}},
 	ClassGitHubFetchTransient:        {Component: "github-client", Severity: "low", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"channel commit date: fetch failed"}},
+	ClassGitHubCredentialsRejected:   {Component: "github-client", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"401 bad credentials"}},
 	ClassLabelProvisioningFailed:     {Component: "github-client", Severity: "low", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"issue stage labels: provisioning failed"}},
 	ClassAgentCLIRestartLoop:         {Component: "agent-runtime", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"agent cli crashed or stuck on consent screen"}},
 	ClassCopilotCLIHung:              {Component: "agent-runtime", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"copilot hung with no cli prompt", "diagnostic: timed out waiting for copilot error output"}},

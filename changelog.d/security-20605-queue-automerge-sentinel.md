@@ -1,0 +1,1 @@
+- The queue-automerge endpoint refuses a PR wearing the sentinel label with a 409 instead of submitting the App approval, and the red Sentinel chip names the alert for screen readers.

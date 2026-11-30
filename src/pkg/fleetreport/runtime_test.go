@@ -370,6 +370,19 @@ func TestEvaluateAgentLoginRequiredStaysLocal(t *testing.T) {
 	}
 }
 
+// A GitHub 401 Bad credentials is a revoked or wrong token on that spoke: an
+// operator credential problem, never filed upstream (#20621).
+func TestEvaluateGitHubCredentialsRejectedStaysLocal(t *testing.T) {
+	now := time.Date(2026, 11, 30, 16, 20, 0, 0, time.UTC)
+	credEv := Evidence{Class: ClassGitHubCredentialsRejected, Component: "github-client", Severity: "medium", Count: 13, Message: "failed to fetch issues", Attributable: true}
+	panicEv := Evidence{Class: ClassPanicRecovered, Component: "dashboard", Severity: "high", Count: 1, Message: "panic in handler: nil deref", Attributable: true}
+	obs := Observation{EpochStart: now, HiveID: "hive-a", Version: "v5.355.0", HiveSlug: "example", ProjectOrg: "acme", Evidence: []Evidence{credEv, panicEv}, Now: now}
+	res := Evaluate(obs, State{}, false)
+	if len(res.Reports) != 1 || res.Reports[0].Class != ClassPanicRecovered {
+		t.Fatalf("reports = %#v, want only %s", res.Reports, ClassPanicRecovered)
+	}
+}
+
 func TestDefaultTrackerPackageHelpersAndEviction(t *testing.T) {
 	now, advance := fakeClock(time.Date(2026, 9, 24, 12, 0, 0, 0, time.UTC))
 	tr := NewRuntimeTracker(now)
@@ -519,6 +532,7 @@ func TestEveryRuntimeClassTriggerAndNonTriggerThresholds(t *testing.T) {
 		{class: ClassIOScanClassifierUnavail, message: "ioscan fail-closed blocked kick"},
 		{class: ClassIOScanClassifierUnavail, message: "ioscan fail-closed blocked held-PR coordination kick"},
 		{class: ClassGitHubFetchTransient, message: "channel commit date: fetch failed — the row will render without a timestamp"},
+		{class: ClassGitHubCredentialsRejected, message: "failed to fetch issues"},
 		{class: ClassLabelProvisioningFailed, message: "issue stage labels: provisioning failed"},
 		{class: ClassAgentCLIRestartLoop, message: "agent CLI crashed or stuck on consent screen, restarting before kick"},
 		{class: ClassCopilotCLIHung, message: "copilot hung with no CLI prompt, running diagnostic"},

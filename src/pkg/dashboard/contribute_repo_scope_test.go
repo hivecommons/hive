@@ -388,6 +388,51 @@ func TestContributeRepositories_ExcludesUnsupportedForges(t *testing.T) {
 	}
 }
 
+// TestContributeRepositories_RefusedStatesReason pins the catalog contract
+// of hivecommons/hive#20414: every monitored repository is either offered or
+// listed as refused with a reason, so a Forgejo-only hive's empty catalog says
+// why it is empty.
+func TestContributeRepositories_RefusedStatesReason(t *testing.T) {
+	_, s := covK2Hub(t)
+	twoRepoStatus(s)
+	s.deps.Config.Project.Forge = config.ForgeForgejo
+	s.deps.Config.Forgejo.URL = "https://Code.Example.com"
+	s.deps.Config.Project.RepoPolicies = []config.RepoPolicy{{Repo: "testsuite", Forge: config.ForgeGitHub}}
+
+	refused := s.contributeRefusedRepositories()
+	if len(refused) != 1 {
+		t.Fatalf("mixed hive must refuse only the Forgejo repository: %+v", refused)
+	}
+	if r := refused[0]; r.FullName != "myorg/review" || r.Forge != config.ForgeForgejo || r.Host != "code.example.com" || r.Reason != filterUnsupportedForge {
+		t.Fatalf("refused Forgejo repository = %+v, want myorg/review on forgejo code.example.com, unsupported_forge", r)
+	}
+
+	s.deps.Config.Project.RepoPolicies = nil
+	if got := len(s.contributeEligibleRepositories()) + len(s.contributeRefusedRepositories()); got != 2 {
+		t.Fatalf("Forgejo-only hive: offered + refused = %d, want both monitored repositories", got)
+	}
+
+	s.deps.Config.Project.Forge = config.ForgeGitHub
+	s.deps.Config.Hub.DisabledRepos = []string{"myorg/review"}
+	refused = s.contributeRefusedRepositories()
+	if len(refused) != 1 || refused[0].FullName != "myorg/review" || refused[0].Reason != filterDisabledRepo {
+		t.Fatalf("a disabled repository must be refused as disabled_repo: %+v", refused)
+	}
+
+	w := httptest.NewRecorder()
+	s.handleContributeRepositories(w, httptest.NewRequest(http.MethodGet, "/api/contribute/repositories", nil))
+	var body struct {
+		Repositories []contributeRepository        `json:"repositories"`
+		Refused      []contributeRefusedRepository `json:"refused"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode %s: %v", w.Body.String(), err)
+	}
+	if len(body.Repositories) != 1 || len(body.Refused) != 1 || body.Refused[0].Reason != filterDisabledRepo {
+		t.Fatalf("endpoint must carry offered and refused repositories: %s", w.Body.String())
+	}
+}
+
 func TestContributeRepositories_UnknownForgeFallsBackToGitHub(t *testing.T) {
 	hub, s := covK2Hub(t)
 	twoRepoStatus(s)

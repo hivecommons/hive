@@ -47,6 +47,13 @@ const (
 	companionNameMax = 100
 	// maxCompanionReplyBytes bounds one outbox response from Quorum.
 	maxCompanionReplyBytes = 1 << 20
+	// CompanionDisclosureText is said once, before Betty's first spoken
+	// line, in a companion meeting the person allowed her to speak in: her
+	// voice comes out of their own microphone, so the room is told it is
+	// an AI assistant speaking.
+	CompanionDisclosureText = "Quick note before I answer: you are hearing an AI assistant, speaking through this person's microphone."
+	// ReplyTriggerDisclosure is the trigger recorded for that line.
+	ReplyTriggerDisclosure = "disclosure"
 )
 
 // CompanionInfo is what hive records about a companion meeting's consent.
@@ -56,6 +63,13 @@ type CompanionInfo struct {
 	ConsentVersion string    `json:"consent_version"`
 	AttestedBy     string    `json:"attested_by"`
 	AttestedAt     time.Time `json:"attested_at"`
+	// SpeechAllowed is the person's opt-in, for this meeting only, to let
+	// Betty speak through their microphone (hivecommons/hive#20615). It is
+	// never kept as a default for later meetings.
+	SpeechAllowed bool `json:"speech_allowed,omitempty"`
+	// DisclosedAt is when the spoken AI disclosure was said; nil until
+	// her first spoken line.
+	DisclosedAt *time.Time `json:"disclosed_at,omitempty"`
 }
 
 // CompanionStart starts a companion meeting.
@@ -67,6 +81,10 @@ type CompanionStart struct {
 	// be true: the person confirmed the participants were told.
 	ConsentVersion string
 	Attested       bool
+	// SpeechAllowed lets Betty speak in this meeting through the person's
+	// microphone (off by default). The meeting voice setting and
+	// meetings.voice_on_address still decide whether a reply is spoken.
+	SpeechAllowed bool
 	// User is the hive user starting it (the meeting's InvitedBy).
 	User string
 }
@@ -167,12 +185,62 @@ func (m *Manager) StartCompanion(ctx context.Context, req CompanionStart) (Meeti
 		host = user
 	}
 	now := m.opts.Now()
+	// Without the opt-in a companion meeting stays text-only. With it the
+	// meeting starts with voice on, like a join that asked for voice; it is
+	// not VoiceCapable, which describes a bot in the call and governs the
+	// consent notice, so the notice stays a chat line in the window.
 	mt := Meeting{
 		ID: newMeetingID(), Platform: PlatformCompanion, Title: title, InvitedBy: user, State: StateRequested,
-		Companion: &CompanionInfo{App: app, ConsentVersion: req.ConsentVersion, AttestedBy: user, AttestedAt: now},
+		VoiceEnabled: req.SpeechAllowed,
+		Companion: &CompanionInfo{App: app, ConsentVersion: req.ConsentVersion, AttestedBy: user, AttestedAt: now,
+			SpeechAllowed: req.SpeechAllowed},
 		CreatedAt: now, UpdatedAt: now,
 	}
-	return m.start(ctx, mt, JoinArgs{Platform: PlatformCompanion, DisplayName: m.opts.BotName, HostName: host})
+	return m.start(ctx, mt, JoinArgs{Platform: PlatformCompanion, DisplayName: m.opts.BotName, HostName: host,
+		SpeechAllowed: req.SpeechAllowed})
+}
+
+// companionSpeech reports whether a companion meeting allows speech; true
+// for every other platform.
+func companionSpeech(mt Meeting) bool {
+	return mt.Platform != PlatformCompanion || (mt.Companion != nil && mt.Companion.SpeechAllowed)
+}
+
+// errCompanionTextOnly is say on a companion meeting started without the
+// speech opt-in: answered as Quorum would, so the line goes to chat.
+var errCompanionTextOnly = &ToolError{Tool: "say", Code: CodePlatformUnavailable,
+	Message: "this companion meeting was started without speech"}
+
+// discloseSpeech says CompanionDisclosureText once, before the first spoken
+// line of a companion meeting with speech allowed, and records it in the
+// transcript. An error means the disclosure was not said, so the line that
+// asked for it must not be spoken either (it falls back to chat).
+func (m *Manager) discloseSpeech(ctx context.Context, mt Meeting) error {
+	if mt.Platform != PlatformCompanion {
+		return nil
+	}
+	m.discloseMu.Lock()
+	defer m.discloseMu.Unlock()
+	cur, err := m.opts.Store.Get(mt.ID)
+	if err != nil {
+		return err
+	}
+	if cur.Companion == nil || cur.Companion.DisclosedAt != nil {
+		return nil
+	}
+	start := time.Now()
+	if _, err := m.say(ctx, cur.NativeID, CompanionDisclosureText); err != nil {
+		m.log.Info("[meetings] companion: AI disclosure not spoken", "meeting", mt.ID, "error", err)
+		return err
+	}
+	m.RecordReply(mt.ID, CompanionDisclosureText, ReplyKindVoice, ReplyTriggerDisclosure, time.Time{}, time.Since(start), nil)
+	now := m.opts.Now()
+	_, err = m.update(mt.ID, nil, func(x *Meeting) {
+		if x.Companion != nil {
+			x.Companion.DisclosedAt = &now
+		}
+	})
+	return err
 }
 
 // companionMeeting loads a companion meeting user may use.

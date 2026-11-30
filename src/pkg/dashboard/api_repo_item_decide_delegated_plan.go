@@ -704,7 +704,7 @@ const (
 	// reason for.
 	delegatedPlanSentinelFallback = "security-relevant changes"
 	// delegatedPlanConfirmVerb is the row's sentinel verb
-	// (POST …/sentinel-confirm), the only dashboard path that clears it.
+	// (POST …/sentinel-confirm), the dedicated way a person clears it.
 	delegatedPlanConfirmVerb = "Confirm safe"
 )
 

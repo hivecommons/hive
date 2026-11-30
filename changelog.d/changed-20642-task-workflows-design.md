@@ -1,0 +1,1 @@
+- Design for executable DAG task workflows (`kind: TaskWorkflow`): agent steps ordered by `depends_on`, with retries, timeouts, agent pools, completion reported through a `hive-step-done` command, cron and API triggers, and a runs dashboard, all off by default behind `workflow.tasks.enabled`. See `src/docs/design/task-workflows.md` (#20642).

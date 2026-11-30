@@ -83,7 +83,8 @@ func (s *Server) armRebaseThenMerge(ctx context.Context, w http.ResponseWriter, 
 	}
 	// No SentinelLabel: merge-now is not the sentinel confirmation, so its
 	// approval never takes the alert off (handlePullRequestMergeDecision
-	// already refused a PR wearing it; Confirm safe is the only clearer).
+	// already refused a PR wearing it; a person's Confirm safe or Approve
+	// clears it).
 	event, err := gh.RecordOperatorPullRequestApprovalWith(ctx, repoFull, number, user, ghpkg.PullRequestApprovalOptions{
 		HumanChangeRequests: repoItemDecisionChangeRequests(),
 		LiftNeedsHuman:      true,
