@@ -269,11 +269,18 @@ func (p *GitHubProxy) proxyHTTPHost(client net.Conn, upstream net.Conn, host str
 			// GitHub hosts only: Forgejo pushes are intercepted too, but their
 			// lane identities (the forge user's noreply address) are not
 			// modelled here, so they are left to the forge relay's checks.
-			if reason, refused, closeConn := pushSignoffRefusal(req, agentName, p.pushAppBotIdentity()); refused {
+			push, reason, refused, closeConn := inspectLanePush(req, agentName, p.pushAppBotIdentity())
+			if refused {
 				closeAfterBlock = closeConn
 				blocked = true
 				blockReason = reason
 				blockCode = DenyReasonPushSignoff
+			} else if reason := p.personPRPushRefusal(req, agentName, push); reason != "" {
+				// A lane commit pushed onto a person's PR branch would land
+				// under that person on squash (#19545).
+				blocked = true
+				blockReason = reason
+				blockCode = DenyReasonPushPersonPR
 			}
 		}
 		if reason, code, deny, ok := p.inspectGitHubWriteEgress(agentName, req); ok {

@@ -25,7 +25,13 @@ type pushSignoffLoopHarness struct {
 
 func newPushSignoffLoopHarness(t *testing.T) *pushSignoffLoopHarness {
 	t.Helper()
-	p := newTestProxy()
+	return newPushSignoffLoopHarnessFor(t, newTestProxy())
+}
+
+// newPushSignoffLoopHarnessFor is newPushSignoffLoopHarness over a proxy the
+// test configured (a stubbed GitHub lookup, ownership seams).
+func newPushSignoffLoopHarnessFor(t *testing.T, p *GitHubProxy) *pushSignoffLoopHarness {
+	t.Helper()
 	clientConn, proxyClient := net.Pipe()
 	upstreamConn, proxyUpstream := net.Pipe()
 	h := &pushSignoffLoopHarness{
