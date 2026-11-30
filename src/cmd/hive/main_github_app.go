@@ -17,6 +17,7 @@ import (
 	"github.com/hivecommons/hive/pkg/apphealth"
 	"github.com/hivecommons/hive/pkg/beads"
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/github"
 	spoke "github.com/hivecommons/hive/pkg/hub/spoke"
 	"github.com/hivecommons/hive/pkg/mint"
@@ -278,6 +279,7 @@ func initGitHubAuth(ctx context.Context, cfg *config.Config, logger *slog.Logger
 		// same function every rebuild path uses (#9614).
 		out.Client = github.NewClientFromAppWithBotLogin(out.AppAuth, cfg.Project.Org, cfg.Project.Repos, logger, cfg.GitHub.BotLogin())
 		startDocsTokenRefresh(ctx, cfg, appKeyFile, logger)
+		startReviewerIdentity(ctx, cfg, out.Client, logger)
 		return out
 	}
 
@@ -380,6 +382,61 @@ func startDocsTokenRefresh(ctx context.Context, cfg *config.Config, appKeyFile s
 				}
 			}
 		}
+	}()
+}
+
+// reviewerIdentityIsolationActive gates the reviewer App identity on
+// per-agent UID isolation (#20153 requirement 7): in shared-UID mode every
+// agent can read key files, so a second key must not be loaded. A variable so
+// boot tests can stage either mode.
+var reviewerIdentityIsolationActive = dashboard.UIDIsolationExpected
+
+// startReviewerIdentity loads the opt-in reviewer App identity
+// (github.identities.reviewer) beside the author client, the way
+// startDocsTokenRefresh loads the docs installation. Any failure (shared-UID
+// mode, missing key, failed mint) leaves the reviewer unset so reviews keep
+// using the author App, and is reported once: a warning log, the dashboard's
+// reviewer_identity health check and a fallback counter (requirement 8).
+func startReviewerIdentity(ctx context.Context, cfg *config.Config, client *github.Client, logger *slog.Logger) {
+	reviewer, ok := cfg.GitHub.ReviewerIdentity()
+	if !ok || client == nil {
+		github.ClearReviewerIdentityFallback()
+		return
+	}
+	fallback := func(reason string, err error) {
+		args := []any{"reviewer_app_id", reviewer.AppID, "reviewer_installation_id", reviewer.InstallationID, "reason", reason}
+		if err != nil {
+			args = append(args, "error", err)
+		}
+		logger.Warn("reviewer App identity unavailable; reviews fall back to the author App", args...)
+		client.SetReviewerIdentity(nil, "")
+		github.RecordReviewerIdentityFallback(reason)
+	}
+	if !reviewerIdentityIsolationActive() {
+		fallback("per-agent UID isolation is not active, so no second App key is loaded", nil)
+		return
+	}
+	keyFile := appKeys.Resolve(reviewer.KeyFile, "", reviewer.AppID)
+	auth, err := github.NewAppAuthWithCache(
+		reviewer.AppID, reviewer.InstallationID,
+		keyFile, github.ReviewerTokenCachePath, logger, cfg.GitHub.ResolvedAPIURL(),
+	)
+	if err != nil {
+		fallback("reviewer App key could not be loaded", err)
+		return
+	}
+	login := cfg.GitHub.ReviewerBotLogin()
+	go func() {
+		// Mint in the BACKGROUND like the docs token: a hanging mint must
+		// not delay readiness. The reviewer client is installed only after a
+		// token exists, so a failed mint is a fallback, not a broken client.
+		if _, err := auth.Token(ctx); err != nil {
+			fallback("reviewer installation token mint failed", err)
+			return
+		}
+		client.SetReviewerIdentity(github.NewReviewerGitHubClient(auth), login)
+		github.ClearReviewerIdentityFallback()
+		logger.Info("reviewer App identity loaded", "reviewer_app_id", reviewer.AppID, "reviewer_installation_id", reviewer.InstallationID, "login", login)
 	}()
 }
 

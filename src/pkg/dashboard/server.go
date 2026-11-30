@@ -4020,6 +4020,14 @@ func (s *Server) handleHealthDeep(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Reviewer App identity fell back to the author App (#20153). Warn only.
+	if st, detail, ok := reviewerIdentityCheck(); ok {
+		checks[healthCheckReviewerIdentity] = map[string]any{"status": st, "detail": detail}
+		if overall == "ok" {
+			overall = "degraded"
+		}
+	}
+
 	// Slot-placeholder project.org with a bare repo (#11846).
 	if st, detail, ok := s.projectOrgCheck(); ok {
 		checks[healthCheckProjectOrg] = map[string]any{"status": st, "detail": detail}
@@ -5421,6 +5429,12 @@ func (s *Server) healthSummaryFor(status *StatusPayload, ready bool) map[string]
 		if st == "fail" {
 			fails++
 		}
+	}
+
+	// Reviewer App identity fell back to the author App (#20153). Warn only.
+	if st, detail, ok := reviewerIdentityCheck(); ok {
+		checks = append(checks, check{Name: healthCheckReviewerIdentity, Status: st, Detail: detail})
+		warns++
 	}
 
 	// Slot-placeholder project.org with a bare repo (#11846).
