@@ -18,7 +18,6 @@ import (
 
 	"github.com/hivecommons/hive/crux/logscrub"
 	"github.com/hivecommons/hive/pkg/acmmadvisor"
-	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/hivestate"
 )
 
@@ -385,7 +384,7 @@ func Evaluate(obs Observation, prev State, dryRun bool) Result {
 		if ev.Class == "" || !IsKnownClass(ev.Class) {
 			continue
 		}
-		if onboardingOnlyCondition(obs, ev) || localOnlyCondition(ev) {
+		if localOnlyCondition(ev) {
 			continue
 		}
 		fp := RuntimeFingerprint(ev.Class, ev.Message)
@@ -436,26 +435,15 @@ func Evaluate(obs Observation, prev State, dryRun bool) Result {
 	return res
 }
 
-// onboardingOnlyCondition reports whether ev is the expected state of a hive
-// that has not been onboarded yet rather than a fleet defect (#17593). An
-// unclaimed hosted slot has no real project.org — either none at all, or the
-// synthetic "available-<id>" / legacy "placeholder" org the pool replenisher
-// seeds and the hub templates into the spoke hive.yaml — so it legitimately
-// has no GitHub App installation; the dashboard already surfaces that as the
-// github_app_not_installed onboarding banner. Once a real org is configured, a
-// missing installation is a real misconfiguration and is still reported.
-func onboardingOnlyCondition(obs Observation, ev Evidence) bool {
-	if ev.Class != ClassGitHubAppNotInstalled {
-		return false
-	}
-	org := strings.TrimSpace(obs.ProjectOrg)
-	return org == "" || config.IsPlaceholderOrg(org)
-}
-
 // localOnlyCondition reports whether ev is an operator-action state on this
 // hive rather than a fleet defect, so it is never filed upstream. The local
 // signal already reaches the operator, and an upstream issue only gets triaged
 // back to them:
+//   - github_app_not_installed: the expected state of an unclaimed hosted slot
+//     (#17593) and, equally, of a hive with a real org whose owner has not
+//     installed the GitHub App or set github.installation_id (v5 #19614). The
+//     dashboard already surfaces it as the github_app_not_installed onboarding
+//     banner.
 //   - agent_login_required: the login scanner pauses an agent only once its
 //     credential probe found no valid credential, and the watchdog logs a
 //     credential failure only on a False auth verdict. Both mean the operator
@@ -469,7 +457,7 @@ func onboardingOnlyCondition(obs Observation, ev Evidence) bool {
 // path, because the skipped evidence no longer marks its fingerprint active.
 func localOnlyCondition(ev Evidence) bool {
 	switch ev.Class {
-	case ClassAgentLoginRequired:
+	case ClassGitHubAppNotInstalled, ClassAgentLoginRequired:
 		return true
 	}
 	return false

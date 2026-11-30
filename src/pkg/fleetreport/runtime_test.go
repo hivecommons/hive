@@ -278,8 +278,9 @@ func TestEvaluateGitHubAppNotInstalledSkippedOnUnclaimedHive(t *testing.T) {
 		{name: "legacy placeholder org counts as unclaimed", org: "placeholder-org", evidence: []Evidence{appEv}, wantClasses: nil},
 		{name: "placeholder org still reports other classes", org: "available-lke648397-260827-boq9", evidence: []Evidence{appEv, panicEv}, wantClasses: []string{ClassPanicRecovered}},
 		{name: "unclaimed hive still reports other classes", org: "", evidence: []Evidence{appEv, panicEv}, wantClasses: []string{ClassPanicRecovered}},
-		{name: "org configured still reports app-not-installed", org: "acme", evidence: []Evidence{appEv}, wantClasses: []string{ClassGitHubAppNotInstalled}},
-		{name: "real org merely containing the prefix is still reported", org: "unavailable-corp", evidence: []Evidence{appEv}, wantClasses: []string{ClassGitHubAppNotInstalled}},
+		{name: "org configured hive skips app-not-installed (v5 #19614)", org: "acme", evidence: []Evidence{appEv}, wantClasses: nil},
+		{name: "real org merely containing the prefix skips app-not-installed", org: "unavailable-corp", evidence: []Evidence{appEv}, wantClasses: nil},
+		{name: "real org still reports other classes", org: "acme", evidence: []Evidence{appEv, panicEv}, wantClasses: []string{ClassPanicRecovered}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -337,8 +338,8 @@ func TestEvaluateGitHubAppNotInstalledOpenTrackerRetiresOnUnclaimedHive(t *testi
 // probe found no valid credential, and the watchdog logs only a False auth
 // verdict. The pause notification and the dashboard alert already reach the
 // operator, so neither message is filed upstream (#19628, #20145). Other
-// classes in the same pass still are, including github_app_not_installed on a
-// hive with a real org, whose onboarding-only rule is unchanged.
+// classes in the same pass still are; github_app_not_installed stays local
+// too, even on a hive with a real org (v5 #19614).
 func TestEvaluateAgentLoginRequiredStaysLocal(t *testing.T) {
 	now := time.Date(2026, 11, 27, 4, 19, 0, 0, time.UTC)
 	loginEv := Evidence{Class: ClassAgentLoginRequired, Component: "agent-runtime", Severity: "medium", Count: 5, Message: "login required detected", Attributable: true}
@@ -352,9 +353,9 @@ func TestEvaluateAgentLoginRequiredStaysLocal(t *testing.T) {
 	for _, r := range res.Reports {
 		got[r.Class]++
 	}
-	want := map[string]int{ClassPanicRecovered: 1, ClassGitHubAppNotInstalled: 1}
+	want := map[string]int{ClassPanicRecovered: 1}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
-		t.Fatalf("report classes = %v, want %v (agent_login_required must stay local)", got, want)
+		t.Fatalf("report classes = %v, want %v (agent_login_required and github_app_not_installed must stay local)", got, want)
 	}
 	for _, ev := range []Evidence{loginEv, watchdogEv} {
 		if _, ok := res.State.Open[RuntimeFingerprint(ev.Class, ev.Message)]; ok {

@@ -40,6 +40,12 @@ type ProtectionFacts struct {
 	// ChangesRequestedBy are the logins whose latest review on this PR asked
 	// for changes.
 	ChangesRequestedBy []string `json:"changes_requested_by,omitempty"`
+	// ChangesRequestedByWriters is ChangesRequestedBy cut to the reviewers
+	// whose association with the repository is OWNER, MEMBER or
+	// COLLABORATOR: GitHub's review decision counts only reviews from people
+	// with write access, and a review from anyone else is listed above but
+	// does not block the merge.
+	ChangesRequestedByWriters []string `json:"changes_requested_by_writers,omitempty"`
 	// LatestHumanReviewState is the newest trusted human opinionated review
 	// (APPROVED or CHANGES_REQUESTED) observed on the PR. GitHub's aggregate
 	// ReviewDecision can stay CHANGES_REQUESTED after an agent pushed or

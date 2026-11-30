@@ -1221,7 +1221,7 @@ func (s *Server) executeDelegatedDecision(ctx context.Context, in delegatedecisi
 			event, err := client.RecordOperatorPullRequestApprovalWith(ctx, repoFull, number, user, ghpkg.PullRequestApprovalOptions{
 				HumanChangeRequests: repoItemDecisionChangeRequests(), LiftNeedsHuman: true,
 				ExpectedHead: in.HeadSHA, ExpectedBodyDigest: review.PullRequestBodyDigest(in.Title, in.Body), ExpectedAuthor: in.Author,
-				GuardSentinelLabel: s.sentinelLabel(), VerifyActorWrite: true,
+				GuardSentinelLabel: s.sentinelLabel(), VerifyActorWrite: true, Delegated: true,
 				Recorded: func(event ghpkg.PullRequestApprovalEvent) {
 					approvalApplied = event.Recorded
 					now := time.Now()
