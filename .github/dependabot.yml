@@ -37,6 +37,13 @@ updates:
       # overwritten by the next compile. Bump the compiler pin and recompile
       # instead.
       - dependency-name: "github/gh-aw-actions/setup"
+    groups:
+      # init and analyze must run the same codeql-action version; separate
+      # bump PRs each fail "Loaded a configuration file for version X, but
+      # running version Y" until both land.
+      codeql-action:
+        patterns:
+          - "github/codeql-action*"
 
   - package-ecosystem: "docker"
     directory: "/src"
