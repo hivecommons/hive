@@ -1551,7 +1551,7 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 			verdict = replacement
 			obs.Reason = replacement.Reason
 		}
-		fixer, fixerKnown := c.fixDispatchStatusFor(obs, pass)
+		fixer, fixerKnown := c.fixDispatchStatusFor(obs, pass, hadPrev && prevRec.AdoptedInPlace())
 		var reauthored reauthorRecord
 		pass.FixerExcluded = fixerKnown && fixer.Excluded()
 		if replacement, ok := stageengine.PreserveStageOnStaleDecisionAnswer(prevRec, hadPrev, obs, verdict, pass.FixerExcluded); ok {
@@ -1819,7 +1819,9 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 				// (085) with the lane reason named (hivecommons/hive#12858).
 				verdict.Stage = stagelabels.AdoptedByHive
 				pass.AdoptionLive = true
-				esc, n, err := c.escapeStalledAdoption(ctx, store, key, obs, policy, now)
+				// An adopted contributor PR whose fixer gave up parks at
+				// 085 fixer-exhausted below, not on the generic stall.
+				esc, n, err := c.escapeStalledAdoption(ctx, store, key, obs, policy, now, fixerKnown && !hiveFixedPR(obs, pass) && fixer.Exhausted())
 				result.Comments += n
 				if err != nil && firstErr == nil {
 					firstErr = err
@@ -1943,7 +1945,18 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 				route := stagelabels.BotAuthorOptionalRedRoute(obs.HeadSHA, obs.Author, reason)
 				obs.Route = &route
 			}
-			if !verdict.Terminal && verdict.Stage == fixingStage(obs) && fixerKnown && fixer.Exhausted() {
+			// The hive's own PR is fixed on its fixing stage; a contributor's
+			// PR it adopted in place is pinned at 074 while the adoption
+			// stays live and in place on this head. Its fixer gave up the
+			// same way, and before this sat at 074 with nobody fixing it.
+			fixerStage := fixingStage(obs)
+			if fixerKnown && !hiveFixedPR(obs, pass) {
+				fixerStage = stagelabels.None
+				if cur, ok := store.Get(key); ok && cur.AdoptedInPlace() && pass.AdoptionLive {
+					fixerStage = stagelabels.AdoptedByHive
+				}
+			}
+			if !verdict.Terminal && fixerStage != stagelabels.None && verdict.Stage == fixerStage && fixerKnown && fixer.Exhausted() {
 				// The hive's own PR whose fix dispatcher refuses another
 				// fix (re-engagement cap spent, hivecommons/hive#15744).
 				// First time for its issue: the hive re-authors it itself
@@ -1952,12 +1965,16 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 				// pill. Already re-authored once, or no issue to redo:
 				// a person decides (give direction / hand over / close
 				// as not planned) instead of the row reading "Fixing"
-				// with nobody on it for hours (#15308).
+				// with nobody on it for hours (#15308). An adopted
+				// contributor's PR is never re-authored: it is someone
+				// else's, so it goes straight to the person's 085.
 				var target reauthorTarget
-				if prev, ok := store.Get(key); ok && prev.Reauthored() {
-					target = reauthorTarget{Issue: prev.ReauthorIssue}
-				} else {
-					target = c.autoReauthorTarget(ctx, store, obs)
+				if hiveFixedPR(obs, pass) {
+					if prev, ok := store.Get(key); ok && prev.Reauthored() {
+						target = reauthorTarget{Issue: prev.ReauthorIssue}
+					} else {
+						target = c.autoReauthorTarget(ctx, store, obs)
+					}
 				}
 				if target.eligible() && policy.Adoption && !obs.Merged {
 					n, noted, err := c.reauthorExhaustedHivePR(ctx, store, key, obs, fixer, target.Issue, now)
@@ -1975,7 +1992,7 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 					verdict.Rank = stageRankOwned
 					obs.Reason = stagelabels.FixerExhaustedReason(fixer.Attempts)
 					pass.FixerExhausted = fixer.Attempts
-					route := c.fixerExhaustedRoute(obs, fixer, max(target.PriorPR, 0))
+					route := c.fixerExhaustedRoute(obs, fixer, max(target.PriorPR, 0), !hiveFixedPR(obs, pass))
 					obs.Route = &route
 				}
 			}

@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-30 (v6.69.6)
+
+### Fixed
+
+- A hive-authored pull request stalled at `stage/070-fixing` whose red is deferred to an open `[shared-ci]` incident, or to external CI, is no longer put on the owner's turn as `hive_pr_fix_stalled` ([#20404](https://github.com/hivecommons/hive/pull/20404)). The rule never read the deferral, so a PR red only on a non-required check that the ci-maintainer had already deferred to an open incident sat on the Decide row telling the owner to declare `auto_merge.required_checks`. Such a PR now waits elsewhere: the Overview card shows it on Waiting on another item with the incident named as #N (`wait:shared_ci`, or `wait:external_ci`), the Activity monitor no longer lists it in Waiting on you and its next move reads as waiting on the incident, A shared-CI wait ends when the incident closes; the shared-CI rerun sweep then re-runs the failed jobs unless the incident was closed as not planned, and a re-run that fails again brings the PR back to `hive_pr_fix_stalled`. An external-CI wait ends only on a push, a newly failing check or a re-run, which nothing in the hive makes, so a PR past the stale period keeps the stale safety net instead of waiting with no end. The same PR with no deferral keeps its `hive_pr_fix_stalled` decision.
+
+## 2026-11-30 (v6.69.5)
+
+### Fixed
+
+- A merge-queue enqueue GitHub refuses because a required check failed on the head (`has failing required statuses`, `Required status check "<check>" is failing`) now parks the pull request at `stage/085-needs-decision` under `merge-refused:required-check-failing:<check>`. The entry comment and the dashboard's Decide row name the check, link the PR's checks and ask a person to re-run it or push a fix, since the hive's GitHub App cannot re-run a check. The hive sends no further enqueue for that commit until it changes, its `mergeable_state` or `reviewDecision` changes, the hive's own CI read of it shows that check red or running (it failed there too, or a re-run started), or 30 minutes have passed. Before, the refusal had no name: it backed off at `stage/100-merge-queue` for up to an hour at a time while the Overview card said the PR merges on its own, and a fork PR whose required check failed was retried hourly for 13 hours. The hive's CI gate also no longer lets a passing run of a required check from another branch's check suite on the same commit outrank the pull request's own run of that check (a check the base does not require keeps every run): a later green run dispatched on another branch hid the PR's own failed run, so the gate passed a head GitHub then refused to queue.
+
 ## 2026-11-30 (v6.69.4)
 
 ### Fixed

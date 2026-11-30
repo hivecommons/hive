@@ -888,8 +888,15 @@ does not bump itself.
   lands. Existing pending fix rows are replaced with the next bounded attempt
   (adopted PRs at once; any other hive-owned PR once the row is older than
   `review.pending_fix_ttl`, default 2h, with the head unchanged);
-  once the attempt cap is exhausted the PR is visibly parked for a human at
-  085 with reason `fix-attempts-exhausted`, not left silent.
+  once the attempt cap is exhausted (the dispatcher's `fix-attempts-exhausted`)
+  and no fix is running, the PR is visibly parked for a human at 085 with
+  reason `fixer-exhausted:<N>`, not left silent. For an adopted contributor
+  PR the head's verdict also becomes `requires_human` ("fix cycle cap
+  reached (6/6)"), so a maintainer's GitHub **Approve**, `/hive approve` or
+  `/hive decision approve` on that head releases it; the hive never
+  re-authors a contributor's PR. Its decision comment and tracker row lead
+  with Approve and offer no *Give direction*: at the cap the dispatcher
+  refuses every further fix, a person's direction included.
 - **Cleared at once on any activity.** The next cycle that sees a new head,
   a new comment, a new review submission (an Approve / Request changes with
   only a body counts: the comment counters miss it) or a changed
@@ -1370,8 +1377,15 @@ When a contributor-agent PR goes red the hive does not just relabel it (a human-
      A review verdict of `changes_requested` on an in-place adoption is the
      hive's work: the review-fix dispatcher may push signed fixer commits to
      that adopted branch and keeps the PR in the fixer's work list every cycle
-     until a new head lands. If the bounded fix-attempt cap is exhausted, the
-     PR is escalated visibly with reason `fix-attempts-exhausted`. When no
+     until a new head lands. If the bounded fix-attempt cap is exhausted (the
+     dispatcher's `fix-attempts-exhausted`) and no fix is running, the PR
+     moves from 074 to 085 with reason `fixer-exhausted:<N>` and the
+     decision comment, and is never re-authored; the head's verdict becomes
+     `requires_human` ("fix cycle cap reached (6/6)"), so a maintainer's
+     approval of the head releases it. The park keeps that one reason and
+     one note past the 074 dwell: the generic `adoption-stalled:<lane
+     reason>` escalation below does not replace it (a specific blocker such
+     as a refused fork re-home still does). When no
      such fix lands for the 074 dwell the adoption converts to a supersession
      (`reason=in-place-stalled`, above) rather than sitting silently.
      **Stalled adoption → 085.** Whatever the mode, an adopted PR the hive

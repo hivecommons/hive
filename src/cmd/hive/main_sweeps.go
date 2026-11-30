@@ -3135,6 +3135,10 @@ func refreshReviewVerdictsForPRs(cfg *config.Config, prs []review.PullRequest, l
 		ModelStamps:                 review.ModelStampsFromState(state),
 		ExpectedHeads:               cfg.ExpectedReviewHeads(),
 		MissingHeads:                review.MissingHeadsFromState(state),
+		// The fixer's attempts on each contributor PR the hive adopted in
+		// place, so the fix cycle cap hands such a PR to a person once the
+		// dispatcher stops fixing it.
+		FixAttemptsFor: reviewFixAttemptsFor(cfg, state, prs),
 	}
 	var artifact review.Artifact
 	var err error
@@ -3153,6 +3157,50 @@ func refreshReviewVerdictsForPRs(cfg *config.Config, prs []review.PullRequest, l
 		"elapsed", time.Since(started), "report_files_read", artifact.Collection.FilesRead,
 		"new_report_receipts", artifact.Collection.NewReports, "max_new_report_lag", artifact.Collection.MaxReportLag,
 		"unreadable_reports_skipped", artifact.Collection.UnreadableSkipped)
+}
+
+// reviewFixAttemptsFor is the verdict refresh's FixAttemptsFor: the fix
+// attempts the dispatch state records for each PR in prs the hive adopted in
+// place and did not open, counted while no fix is pending on the judged head
+// (review.FixAttemptsFromState). Such a PR takes the hive's fixes, and when
+// the dispatcher refuses its next fix (fix-attempts-exhausted) the cap turns
+// its verdict into a requires_human a person's Approve or `/hive decision
+// approve` can release.
+//
+// The in-place adoption is read from the shared stage store
+// (adoptedInPlace, the record the stage engine's fixer-exhausted park reads),
+// not the 074 label, which is gone once the PR parks at 085. The dispatch
+// state keeps a PR's attempts for good, so a PR a person took back (no
+// longer adopted) gets no count: its later heads go back to its author as
+// before. The hive's own PRs, its superseding copies included, are left out
+// by the stage engine's own test (the App's login, or this hive's identity):
+// at the cap they keep the fixer-exhausted route (re-author, or 085
+// fixer-exhausted), which a requires_human would pre-empt. A PR with no
+// author known, or a hive with no identity configured, gets no count, as
+// before.
+func reviewFixAttemptsFor(cfg *config.Config, state review.DispatchState, prs []review.PullRequest) func(repo string, number int, headSHA string) int {
+	id := hiveIdentity(cfg)
+	if id.IsZero() {
+		return nil
+	}
+	notHive := map[string]bool{}
+	for _, pr := range prs {
+		author := strings.TrimSpace(pr.Author)
+		if author == "" || pr.AppAuthored || id.Matches(author) {
+			continue
+		}
+		fullRepo := fullRepoName(pr.Repo, cfg.Project.Org)
+		if !adoptedInPlace(fullRepo, pr.Number) {
+			continue
+		}
+		notHive[github.ReviewQueueKey(fullRepo, pr.Number)] = true
+	}
+	if len(notHive) == 0 {
+		return nil
+	}
+	return review.FixAttemptsFromState(state, func(repo string, number int) bool {
+		return notHive[github.ReviewQueueKey(repo, number)]
+	})
 }
 
 // reviewRefreshDispatchState reads the dispatch state for one verdict

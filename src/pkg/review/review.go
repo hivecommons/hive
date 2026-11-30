@@ -216,6 +216,15 @@ type AggregateOptions struct {
 	HumanThreshold outputschema.Severity
 	FixAttempts    int
 	MaxFixAttempts int
+	// FixAttemptsFor is the fix attempts spent on one PR, asked per
+	// aggregate with the head its reports judge (FixAttemptsFromState reads
+	// the dispatcher's own count). AggregateReports uses the larger of it
+	// and FixAttempts, so a scalar set for every PR still applies. Nil
+	// leaves FixAttempts alone. Without it the fix cycle cap never fired in
+	// production: the refresh set no FixAttempts, so a PR the dispatcher
+	// had stopped fixing kept its changes_requested verdict and no person's
+	// release could act on it.
+	FixAttemptsFor func(repo string, number int, headSHA string) int
 	// SelfAuthoredDecisionPolicy is "resolve" (default) or "escalate".
 	// Resolve lets Hive-authored PRs keep moving when the only human hold is
 	// a decision question that matches no DecisionRiskClass and carries no
@@ -493,6 +502,7 @@ func ValidateReportFor(raw []byte, set PerspectiveSet) (*PerspectiveReport, erro
 }
 
 func AggregateReports(reports []PerspectiveReport, opts AggregateOptions) Aggregate {
+	opts = opts.withPRFixAttempts(reports)
 	var agg Aggregate
 	if usesReviewHeads(reports) {
 		agg = aggregateWithHeads(reports, opts)
@@ -503,6 +513,20 @@ func AggregateReports(reports []PerspectiveReport, opts AggregateOptions) Aggreg
 		agg.Owed = opts.coverageOf(agg).owed()
 	}
 	return agg
+}
+
+// withPRFixAttempts folds FixAttemptsFor for the PR head reports judge into
+// FixAttempts; the larger count wins. Every report in one aggregate is for
+// the same PR head (the collector groups them by it).
+func (o AggregateOptions) withPRFixAttempts(reports []PerspectiveReport) AggregateOptions {
+	if o.FixAttemptsFor == nil || len(reports) == 0 {
+		return o
+	}
+	r := reports[0]
+	if n := o.FixAttemptsFor(r.Repo, r.Number, r.HeadSHA); n > o.FixAttempts {
+		o.FixAttempts = n
+	}
+	return o
 }
 
 // aggregatePlainReports is the aggregate of reports that need no

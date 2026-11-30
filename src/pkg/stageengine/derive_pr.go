@@ -355,7 +355,10 @@ func passDecision(verdict stageVerdict, role stagelabels.Role, obs stageObservat
 	if !verdict.Terminal && pass.Reauthoring > 0 && verdict.Stage == FixingStage(obs) {
 		obs.Reason = stagelabels.ReauthoringReason(pass.Reauthoring)
 	}
-	if !verdict.Terminal && pass.FixerExhausted > 0 && pass.Reauthoring == 0 && verdict.Stage == FixingStage(obs) {
+	// The pass records FixerExhausted for the hive's own PR on its fixing
+	// stage, and for a contributor's PR the hive adopted in place, pinned at
+	// 074 above while the adoption is live: either way its fixer gave up.
+	if !verdict.Terminal && pass.FixerExhausted > 0 && pass.Reauthoring == 0 && (verdict.Stage == FixingStage(obs) || (pass.AdoptionLive && verdict.Stage == stagelabels.AdoptedByHive)) {
 		verdict.Stage = stagelabels.NeedsDecision
 		verdict.Rank = stageRankOwned
 		obs.Reason = stagelabels.FixerExhaustedReason(pass.FixerExhausted)

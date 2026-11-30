@@ -118,6 +118,11 @@ type PullRequest struct {
 	// pushes here; the copy is where fixes go.
 	SupersededByHive bool
 	SupersedingPR    int
+	// AppAuthored is true when the hive's App login opened the PR
+	// (github.PullRequest.AppAuthored), the login test the stage engine's
+	// author kind makes. The verdict refresh reads it to leave the hive's
+	// own PRs out of the fix cycle cap's per-PR count.
+	AppAuthored bool
 }
 
 func PullRequestBodyDigest(title, body string) string {

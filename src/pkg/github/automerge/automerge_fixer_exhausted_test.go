@@ -2,6 +2,7 @@ package automerge
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -293,5 +294,109 @@ func TestFixerExhaustedRetryPassSkipsIssueGetWhenStoreHasTarget(t *testing.T) {
 	o.observeSelf(hiveFixingPR(90, "ccc", "stage/070-fixing"), contributorLaneReasonChangesRequested)
 	if got := o.api.issueGets[12]; got != 0 {
 		t.Fatalf("retry pass read issue 12 %d times, want 0", got)
+	}
+}
+
+// An adopted contributor's PR (stage/074, in-place adoption live on the
+// head) whose dispatcher stopped fixing it sat at 074 for hours with nobody
+// fixing it: the fixer-exhausted route read the hive's own PRs only. It now
+// parks at 085 fixer-exhausted:6 pass after pass (no 074/085 flap), and it
+// is never re-authored, though it closes an issue a hive PR would be
+// re-authored for. The comment leads with Approve and promises no fixer
+// run (the dispatcher refuses every fix at the cap), whether or not the
+// verdict refresh has made the head requires_human yet. Past the 074 dwell
+// the park keeps its reason and note: the generic adoption-stalled
+// escalation does not take over.
+func TestFixerExhaustedParksAdoptedContributorPRWithoutReauthor(t *testing.T) {
+	cases := []struct {
+		name    string
+		verdict ContributorLaneVerdict
+		reason  string
+		dwell   bool
+	}{
+		{name: "verdict at the fix cycle cap", reason: stageReasonVerdictRequiresHuman, dwell: true,
+			verdict: ContributorLaneVerdict{Configured: true, Verdict: "requires_human", DecisionFinding: "fix cycle cap reached (6/6)", HumanSummaries: []string{"handler drops the error from Close()"}}},
+		{name: "verdict not refreshed yet", reason: contributorLaneReasonChangesRequested,
+			verdict: ContributorLaneVerdict{Configured: true, Verdict: "changes_requested", HumanSummaries: []string{"handler drops the error from Close()"}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			o, done, status := fixerExhaustedHarness(t)
+			defer done()
+			setStagePRTruth(12)
+			o.e.contributorLaneVerdict = func(string, int, string) ContributorLaneVerdict { return tc.verdict }
+			key := adoptInPlaceAt(o.adoptHarness, "aaa", contributorLaneReasonChangesRequested)
+			observe := func(labels []string) {
+				t.Helper()
+				o.e.noteStageVerdict("acme", "widget", 7, tc.verdict)
+				o.observe(adoptPR(7, "aaa", labels...), tc.reason)
+			}
+			parked := []string{stagelabels.NeedsDecision.Label(), "role/contributor", "author/clanker"}
+			wantParked := func(when string) {
+				t.Helper()
+				rec, _ := o.e.stageStoreOrShared().Get(key)
+				if rec.Stage != stagelabels.NeedsDecision || rec.Reason != stagelabels.FixerExhaustedReason(6) {
+					t.Fatalf("%s = %s (%q), want 085 %q", when, rec.Stage, rec.Reason, stagelabels.FixerExhaustedReason(6))
+				}
+				if rec.Reauthored() {
+					t.Fatalf("%s: re-authored a contributor's PR: %+v", when, rec)
+				}
+			}
+
+			// Attempts left: the hive still owns the fixing, 074 stands.
+			status[7] = review.FixDispatchStatus{Attempts: 3}
+			o.clock.advance(time.Minute)
+			observe(adoptedLabels)
+			if rec, _ := o.e.stageStoreOrShared().Get(key); rec.Stage != stagelabels.AdoptedByHive {
+				t.Fatalf("with attempts left = %s (%q), want 074", rec.Stage, rec.Reason)
+			}
+
+			status[7] = review.FixDispatchStatus{Attempts: 6, Reason: review.FixDispatchExcludedAttemptsExhausted}
+			o.api.reset()
+			labels := adoptedLabels
+			for pass := 1; pass <= 3; pass++ {
+				o.clock.advance(5 * time.Minute)
+				observe(labels)
+				wantParked(fmt.Sprintf("pass %d after exhaustion", pass))
+				labels = parked
+			}
+			if tc.dwell {
+				var overrides map[string]time.Duration
+				if o.e.stageLabelPolicy != nil {
+					overrides = o.e.stageLabelPolicy().Dwell
+				}
+				o.clock.advance(stagelabels.Dwell(stagelabels.AdoptedByHive, overrides) + time.Minute)
+				observe(parked)
+				wantParked("past the 074 dwell")
+				if got := stalledComments(o.api); len(got) != 0 {
+					t.Fatalf("adoption-stalled note posted over the fixer-exhausted park: %q", got)
+				}
+			}
+			if len(o.adopt.prEdits) != 0 || len(o.adopt.pulls) != 0 {
+				t.Fatalf("PR edits = %q pulls = %v, want the contributor's PR left open and not re-homed", o.adopt.prEdits, o.adopt.pulls)
+			}
+			if got := o.e.stageStoreOrShared().ReauthoredFor("acme/widget", 12); got != 0 {
+				t.Fatalf("ReauthoredFor(12) = %d, want no re-author", got)
+			}
+			for _, c := range o.api.comments {
+				if strings.HasPrefix(c, reauthorMarker) {
+					t.Fatalf("re-author note posted on a contributor's PR:\n%s", c)
+				}
+			}
+			comments := decisionComments(o.api)
+			if len(comments) != 1 {
+				t.Fatalf("decision comments = %d, want 1: %q", len(comments), comments)
+			}
+			for _, want := range []string{"gave up after 6 attempts", "**Approve to merge as is**", "GitHub **Approve** review", "Hand it to a person", "Close as not planned"} {
+				if !strings.Contains(comments[0], want) {
+					t.Fatalf("decision comment lacks %q:\n%s", want, comments[0])
+				}
+			}
+			for _, unwanted := range []string{"Give direction", "one more run", "will push the fix"} {
+				if strings.Contains(comments[0], unwanted) {
+					t.Fatalf("decision comment promises a fixer run (%q):\n%s", unwanted, comments[0])
+				}
+			}
+		})
 	}
 }
