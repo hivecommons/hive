@@ -24,8 +24,10 @@ import (
 // same PR head is kept out, unless the review that produced it was asked for
 // after the stricter report was on disk. Only the planner asks for a review
 // of a head it already holds a verdict for, and only on purpose: a
-// review.revise_verdicts_before revisit, a body-edit revisit, or the whole
-// perspective set re-asked after an incomplete re-review's entries expired.
+// review.revise_verdicts_before revisit, a body-edit revisit, the one
+// re-review of another bot's head after a required check that was red at
+// its verdict passed, or the whole perspective set re-asked after an
+// incomplete re-review's entries expired.
 // Those dispatches are planned after the verdict they revisit, so they still
 // replace it. A queue-mode (advisory) review has no dispatch, and a kick
 // planned before the verdict landed was not planned in view of it; neither

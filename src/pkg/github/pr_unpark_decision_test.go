@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -970,4 +971,140 @@ func TestSweepIssueUnparkCommandsPRBareLetterDoesNotHideDecision(t *testing.T) {
 	if len(result.PRDecisions) != 1 || result.PRDecisions[0].Decision != liveDecisionText {
 		t.Fatalf("result = %+v, want the older /hive decision recorded despite the newer bare letter", result)
 	}
+}
+
+// Prose assent (`approved`, `lgtm`, ...) only earns a hint on the issue
+// sweep. On a PR a newer comment that merely says "approved" in prose must
+// not become the newest candidate and hide an older valid
+// `/hive decision approve`: the live case was a maintainer's approval of a
+// contributor PR parked at 085 on a `requires_human` verdict with a security
+// finding and no question, followed one second later by the same
+// maintainer's sentinel note whose first line said "approved". The sweep
+// recorded nothing and said nothing.
+func TestSweepIssueUnparkCommandsPRProseAssentDoesNotHideDecision(t *testing.T) {
+	const number = 2077
+	approval := humanComment(5150, "maint1", "/hive decision approve\n\nmaint1: yes, the new job may hold `actions: write`.\n\n- It runs only on push to main.")
+	later := time.Now().UTC().Add(time.Second).Format(time.RFC3339)
+	tests := []struct {
+		name  string
+		prose unparkWireComment
+	}{
+		{
+			name:  "same maintainer's sentinel note",
+			prose: humanComment(5151, "maint1", "Sentinel reviewed (maint1): the escalation is the new job's `actions: write`, which maint1 approved in the decision above. Clearing the label."),
+		},
+		{
+			name:  "contributor without write",
+			prose: humanComment(5151, "contrib1", "Thanks, maint1 has already approved this head, so I am leaving the optional hardening for later."),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stagelabels.Shared().Forget(stagelabels.Key("org/repo", number))
+			prose := tt.prose
+			prose.CreatedAt, prose.UpdatedAt = later, later
+			issues := []unparkWireIssue{parkedPR(number, "contrib1", []string{PRNeedsDecisionStageLabel, "author/clanker"}, approval, prose)}
+			c, rec := newUnparkPRClient(t, issues, map[string]string{"maint1": "admin", "contrib1": "read"})
+			store := review.NewHumanChangeRequests("")
+			result, err := c.SweepIssueUnparkCommands(context.Background(), IssueUnparkSweepOptions{
+				HumanChangeRequests: store,
+				TrustedMerger:       trustedMergerSet("maint1"),
+				// The verdict is requires_human with a finding but no
+				// question; the PR is read because it is at 085.
+				PRDecisionAsked: func(string, int) (string, time.Time, bool) { return "", time.Time{}, false },
+			})
+			if err != nil {
+				t.Fatalf("sweep: %v", err)
+			}
+			if len(result.PRDecisions) != 1 || result.PRDecisions[0].Mode != string(prDecisionApprove) || result.PRDecisions[0].HeadSHA != liveDecisionHead {
+				t.Fatalf("result = %+v, want the older /hive decision approve recorded despite the newer prose", result)
+			}
+			req, ok := review.DecisionAnswerFor(store, "org/repo", number, liveDecisionHead)
+			if !ok || !req.IsApproval() || req.Actor != "maint1" || req.SourceID != 5150 {
+				t.Fatalf("recorded = %+v, %v; want maint1's approval from comment 5150", req, ok)
+			}
+			posted := rec.posted[number]
+			if len(posted) != 1 || !strings.Contains(posted[0], "Approval recorded by \x40maint1") || !strings.Contains(posted[0], unparkReplyMarkerPrefix+"5150 -->") {
+				t.Fatalf("posted = %v, want one approval acknowledgement answering comment 5150", posted)
+			}
+		})
+	}
+}
+
+// A PR admitted by its 085 label reads the whole command window, so a
+// `/hive decision` there may predate the head it would be recorded for: a
+// maintainer approves head A, the contributor pushes head B, and the old
+// command must not approve B, which nobody saw. It binds only to a head
+// pushed before it was posted (HeadCommitPushedAt), as a typed
+// `/hive approve` does for the human-merge path; an older command gets one
+// reply asking for it again, and a failed lookup records and posts nothing.
+func TestSweepIssueUnparkCommandsPRDecisionBindsOnlyToAHeadPushedBefore(t *testing.T) {
+	const number = 2078
+	posted := time.Now().UTC().Add(-2 * time.Hour)
+	approval := humanComment(6100, "maint1", "/hive decision approve\n\nmaint1: the new job may hold `actions: write`.")
+	approval.CreatedAt = posted.Format(time.RFC3339)
+	approval.UpdatedAt = approval.CreatedAt
+	sweep := func(t *testing.T, headPushedAt time.Time, commitStatus int, passes int) (*unparkServer, *review.HumanChangeRequests, []*IssueUnparkSweepResult) {
+		t.Helper()
+		stagelabels.Shared().Forget(stagelabels.Key("org/repo", number))
+		issues := []unparkWireIssue{parkedPR(number, "contrib1", []string{PRNeedsDecisionStageLabel, "author/clanker"}, approval)}
+		c, rec := newUnparkPRClient(t, issues, map[string]string{"maint1": "admin"})
+		rec.postAuthor = "hive[bot]"
+		rec.headPushedAt = map[string]time.Time{liveDecisionHead: headPushedAt}
+		rec.commitStatus = commitStatus
+		store := review.NewHumanChangeRequests("")
+		var results []*IssueUnparkSweepResult
+		for i := 0; i < passes; i++ {
+			result, err := c.SweepIssueUnparkCommands(context.Background(), IssueUnparkSweepOptions{HumanChangeRequests: store, TrustedMerger: trustedMergerSet("maint1")})
+			if err != nil {
+				t.Fatalf("sweep %d: %v", i+1, err)
+			}
+			results = append(results, result)
+		}
+		return rec, store, results
+	}
+
+	t.Run("posted before the head was pushed", func(t *testing.T) {
+		rec, store, results := sweep(t, posted.Add(time.Hour), 0, 2)
+		for i, result := range results {
+			if len(result.PRDecisions) != 0 {
+				t.Fatalf("pass %d recorded %+v, want nothing for a head pushed after the command", i+1, result.PRDecisions)
+			}
+		}
+		if store.Len() != 0 {
+			t.Fatalf("store holds %d records, want none", store.Len())
+		}
+		if got := rec.posted[number]; len(got) != 1 || !strings.Contains(got[0], unparkReplyMarkerPrefix+"6100 -->") || !strings.Contains(got[0], "posted before this PR's head `e653b6d` was pushed") || !strings.Contains(got[0], "post it again") {
+			t.Fatalf("posted = %v, want one reply over two passes asking for the decision again on head e653b6d", got)
+		}
+		if strings.Contains(rec.posted[number][0], "Approval recorded by") || strings.Contains(rec.posted[number][0], prDecisionHeadMarker) {
+			t.Fatalf("the reply reads as a recorded decision, which the restart path would re-record:\n%s", rec.posted[number][0])
+		}
+	})
+
+	t.Run("posted after the head was pushed", func(t *testing.T) {
+		rec, store, results := sweep(t, posted.Add(-time.Hour), 0, 1)
+		if len(results[0].PRDecisions) != 1 || results[0].PRDecisions[0].Mode != string(prDecisionApprove) {
+			t.Fatalf("result = %+v, want the approval recorded", results[0])
+		}
+		if req, ok := review.DecisionAnswerFor(store, "org/repo", number, liveDecisionHead); !ok || !req.IsApproval() || req.SourceID != 6100 {
+			t.Fatalf("recorded = %+v, %v; want maint1's approval from comment 6100", req, ok)
+		}
+		if got := rec.posted[number]; len(got) != 1 || !strings.Contains(got[0], "Approval recorded by \x40maint1") {
+			t.Fatalf("posted = %v, want the approval acknowledgement", got)
+		}
+	})
+
+	t.Run("head time unreadable", func(t *testing.T) {
+		rec, store, results := sweep(t, time.Time{}, http.StatusNotFound, 1)
+		if len(results[0].PRDecisions) != 0 || store.Len() != 0 || results[0].Skipped == 0 {
+			t.Fatalf("result = %+v store=%d, want nothing recorded and the PR skipped", results[0], store.Len())
+		}
+		if rec.commitReads == 0 {
+			t.Fatal("the head's push time was never read")
+		}
+		if got := rec.posted[number]; len(got) != 0 {
+			t.Fatalf("posted = %v, want silence until the head's time can be read", got)
+		}
+	})
 }
