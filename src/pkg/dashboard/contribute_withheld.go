@@ -141,6 +141,8 @@ var withheldReasonTags = map[string]string{
 	contributorAdmissionReasonDependencyUnknown: "Dependency unclear",
 	contributorAdmissionReasonOwnerGrace:        "Owner's first pick",
 	contributorAdmissionReasonCoveringPRStalled: "Stalled PR covers it",
+	contributorAdmissionReasonHeld:              "On hold",
+	contributorAdmissionReasonAwaitingTriage:    "Awaiting triage",
 	withheldReasonDisabledRepo:                  "Repo switched off",
 	withheldReasonRepoUnmintable:                "Repo access failed",
 	withheldReasonTracker:                       "Epic or tracker",

@@ -433,6 +433,12 @@ func TestIdleCompletionWithNonexistentReportedPRKeepsTheAgentReason(t *testing.T
 			s, ts := setupWSTest(t)
 			defer ts.Close()
 			s.deps = idleNoSuchPRDeps(t)
+			// The 404-everything client would also fail v6's live assign
+			// gate and withhold the issue; this test is about the completion,
+			// so the gate passes.
+			s.contributeHub.assignGate = func(context.Context, string, int) (github.IssueAssignGate, error) {
+				return github.IssueAssignGate{}, nil
+			}
 
 			req := httptest.NewRequest(http.MethodPost, "/api/contribute/register", strings.NewReader(`{"github_username":"alice"}`))
 			req.Header.Set("Content-Type", "application/json")

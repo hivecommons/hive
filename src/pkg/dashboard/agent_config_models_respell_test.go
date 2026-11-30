@@ -15,6 +15,7 @@ import (
 // to hive-state again.
 func TestHandleAgentConfigModels_BackendOnlyPutReplacesStaleModelOverride(t *testing.T) {
 	s, deps := apiServer(t)
+	writableConfig(t, deps.Config)
 	cfg := deps.Config.Agents["scanner"]
 	cfg.Model = "claude-sonnet-5-5"
 	deps.Config.Agents["scanner"] = cfg
@@ -46,6 +47,7 @@ func TestHandleAgentConfigModels_BackendOnlyPutReplacesStaleModelOverride(t *tes
 // the live override, so the agent never launches with claude-sonnet-5.5.
 func TestHandleAgentConfigModels_CopilotToClaudeRespellsModel(t *testing.T) {
 	s, deps := apiServer(t)
+	writableConfig(t, deps.Config)
 	rec := doPut(s, "/api/config/agent/scanner/models", map[string]any{"backend": "copilot", "model": "claude-sonnet-5.5"})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("copilot save: status = %d: %s", rec.Code, rec.Body.String())
@@ -71,6 +73,7 @@ func TestHandleAgentConfigModels_CopilotToClaudeRespellsModel(t *testing.T) {
 // rather than kept for the Claude CLI to refuse.
 func TestHandleAgentConfigModels_CopilotToClaudeClearsUnrunnableModel(t *testing.T) {
 	s, deps := apiServer(t)
+	writableConfig(t, deps.Config)
 	rec := doPut(s, "/api/config/agent/scanner/models", map[string]any{"backend": "copilot", "model": "gpt-5.5"})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("copilot save: status = %d: %s", rec.Code, rec.Body.String())
