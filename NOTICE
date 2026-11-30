@@ -273,9 +273,9 @@ Source:   https://github.com/cel-expr/cel-spec/blob/v0.25.3/LICENSE
 -----------------------------------------------------------------------------
 
 Package:  github.com/ai-openshell/sdk-go
-Version:  v0.1.9
+Version:  v0.1.10
 License:  Apache-2.0
-Source:   https://github.com/ai-openshell/sdk-go/blob/v0.1.9/LICENSE
+Source:   https://github.com/ai-openshell/sdk-go/blob/v0.1.10/LICENSE
 
 Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 
@@ -6612,9 +6612,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 -----------------------------------------------------------------------------
 
 Package:  golang.org/x/oauth2
-Version:  v0.37.0
+Version:  v0.38.0
 License:  BSD-3-Clause
-Source:   https://cs.opensource.google/go/x/oauth2/+/v0.37.0:LICENSE
+Source:   https://cs.opensource.google/go/x/oauth2/+/v0.38.0:LICENSE
 
 Copyright 2009 The Go Authors.
 
