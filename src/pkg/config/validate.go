@@ -647,11 +647,12 @@ func (c *Config) validateGitHubIdentities() error {
 	if r.InstallationID <= 0 {
 		return fmt.Errorf("github.identities.reviewer.installation_id is required and must be positive")
 	}
-	authorID := c.GitHub.ResolvedAppID()
-	if authorID == 0 || c.GitHub.IsPlaceholderApp() {
+	// HasApp, not ResolvedAppID: the latter falls back to the forge's default
+	// App ID, which a PAT-only hive never actually authenticates as.
+	if !c.GitHub.HasApp() {
 		return fmt.Errorf("github.identities.reviewer requires the author GitHub App (github.app_id); PAT-only auth (github.token) cannot carry a reviewer App")
 	}
-	if r.AppID == authorID {
+	if r.AppID == c.GitHub.AppID {
 		return fmt.Errorf("github.identities.reviewer.app_id %d is the author App (github.app_id); the reviewer must be a separate App", r.AppID)
 	}
 	return nil
