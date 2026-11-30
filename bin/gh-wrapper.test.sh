@@ -497,6 +497,8 @@ _run_test_staff_gate 1 "$ENUM_DENY" "-" "pr list --state merged --search=x (bloc
   pr list --repo test/repo --state merged --search=x
 HIVE_BASELINE_CHECK=1 _run_test_staff_gate 0 "-" "$ENUM_DENY" "pr list --state open statusCheckRollup with HIVE_BASELINE_CHECK=1 (allowed: baseline helper's sibling lookup)" \
   pr list --repo test/repo --state open --limit 100 --json number,headRefOid,isCrossRepository,statusCheckRollup
+HIVE_BASELINE_CHECK=1 _run_test_staff_gate 0 "-" "$ENUM_DENY" "pr list with baseRefName and HIVE_BASELINE_CHECK=1 (allowed: siblings are filtered by base, #20654)" \
+  pr list --repo test/repo --state open --limit 100 --json number,headRefOid,isCrossRepository,baseRefName,statusCheckRollup
 HIVE_BASELINE_CHECK=1 _run_test_staff_gate 0 "-" "$ENUM_DENY" "pr list -R before the subcommand, equals/short forms with HIVE_BASELINE_CHECK=1 (allowed: same projection)" \
   -R test/repo pr list --state=open -L50 --json=number,statusCheckRollup
 HIVE_BASELINE_CHECK=1 _run_test_staff_gate 1 "$ENUM_DENY" "-" "pr list --state open --search with HIVE_BASELINE_CHECK=1 (blocked)" \
