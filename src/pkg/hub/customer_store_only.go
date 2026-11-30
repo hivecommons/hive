@@ -31,11 +31,8 @@ package hub
 // narrow-only and set aside, or refuses the boot when the merge cannot
 // classify it (customer_store_only_merge.go).
 //
-// Rollback: a boot in colony, shadow or json mode that finds the
-// colony-only document writes the CRM fields back into every stripped user
-// record and the consent files back from colony first, then drops the
-// document. hive colony export --format hive-hub-json writes the same files
-// elsewhere, by hand.
+// No mode writes the JSON back (#20150): hive colony export --format
+// hive-hub-json writes the user records and consent files elsewhere, by hand.
 //
 // Nothing here changes who customer data may reach: the match and consent
 // paths still gate every answer on HIVE_HUB_CUSTOMERS_TRUSTED_HIVES
@@ -70,11 +67,9 @@ const (
 	// hubMigratedSuffix names the copies the migration keeps.
 	hubMigratedSuffix = ".migrated"
 	// hubRestoredAsideSuffix names a consents directory set aside by a
-	// rollback restore.
+	// rollback restore of an earlier release (#20150 removed the restore);
+	// the retention sweep still expires such copies.
 	hubRestoredAsideSuffix = ".pre-restore"
-	// hubRestoringSuffix names the directory a restore writes the consent
-	// files into before renaming it into place.
-	hubRestoringSuffix = ".restoring"
 	// hubIgnoredSuffix names a consents directory that reappeared beside a
 	// colony-only store and was set aside.
 	hubIgnoredSuffix = ".ignored"
@@ -890,96 +885,6 @@ func hubCustomerFiles(st *store.Store, usersDir string) (map[string][]byte, map[
 	return users, consents, nil
 }
 
-// restoreHubFromColonyOnly is the automatic rollback, in every mode but
-// colony-only: when the colony-only document is there, it writes the CRM
-// fields back into every stripped user record and the consent files back
-// from colony, then drops the document and the attachments of the records
-// it wrote back, in one transaction. A consents directory that exists is
-// handled first, before anything is written (checkReappearedConsents): one
-// that matches colony is kept, an older one is set aside, never
-// overwritten, and a newer one is merged into colony narrow-only first and
-// then set aside, or refuses the restore when it cannot be. On error the
-// document stays and the next boot tries again.
-func restoreHubFromColonyOnly(st *store.Store, now time.Time) (bool, error) {
-	doc, migrated, err := hubColonyOnlyDocOf(st)
-	if err != nil || !migrated {
-		return false, err
-	}
-	users, consents, err := hubCustomerFiles(st, saasUsersDir)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return false, err
-	}
-	dir := customerConsentDir()
-	state, err := checkReappearedConsents(dir, consents, doc.MigratedAt)
-	if err != nil {
-		return false, err
-	}
-	if state == consentsNewer {
-		// Merged narrow-only into colony first (errConsentsNewer when it
-		// cannot be), then rendered again and set aside as an older one.
-		if err := mergeNewerConsents(st, dir, consents); err != nil {
-			return false, err
-		}
-		if users, consents, err = hubCustomerFiles(st, saasUsersDir); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return false, err
-		}
-		state = consentsOlder
-	}
-	// The consent files are written into consents.restoring and renamed
-	// into place whole, so a crash part-way never leaves a partial
-	// consents directory that a later boot would have to refuse. A
-	// leftover consents.restoring is this restore's own unfinished copy of
-	// what colony holds.
-	staging := dir + hubRestoringSuffix
-	if err := os.RemoveAll(staging); err != nil {
-		return false, err
-	}
-	if err := writeHubCustomerFiles(saasUsersDir, staging, users, consents); err != nil {
-		return false, err
-	}
-	if state != consentsAbsent {
-		// Older, or the same as colony: set aside, never overwritten.
-		aside, err := uniqueSibling(dir, hubRestoredAsideSuffix, now)
-		if err != nil {
-			return false, err
-		}
-		if err := os.Rename(dir, aside); err != nil {
-			return false, err
-		}
-		markHubKeptCopy(aside, now)
-	}
-	if len(consents) > 0 {
-		if err := os.Rename(staging, dir); err != nil {
-			return false, err
-		}
-	}
-	ids := make([]string, 0, len(users))
-	for name, data := range users {
-		var u SaaSUser
-		if json.Unmarshal(data, &u) == nil {
-			if id := crmPersonID(&u); id != "" {
-				ids = append(ids, id)
-			}
-		} else {
-			return false, fmt.Errorf("hub customer store: re-reading a restored record %s failed", name)
-		}
-	}
-	if err := st.Batch(func(b *store.Batch) error {
-		// The JSON holds these records again; the copies go with the
-		// document, so no stale copy outlives the rollback.
-		for _, id := range ids {
-			_ = b.SetAttachment(id, crmAttachRecord, nil)
-		}
-		_ = b.SetStoreAttachment(crmAttachDoc, nil)
-		return nil
-	}); err != nil {
-		return false, err
-	}
-	slog.Info("hub customer store: restored the user json and consent files from the colony-only store",
-		"users", len(users), "consents", len(consents))
-	return true, nil
-}
-
 // errConsentsNewer refuses a boot: a consents directory written after the
 // colony-only migration (by an older binary, or a json-mode fallback) holds
 // changes colony lacks that the narrow-only merge (mergeNewerConsents)
@@ -1123,7 +1028,7 @@ func ExportHubCustomerStore(saasDir, outDir string, force bool) (HubCustomerExpo
 	var rep HubCustomerExportReport
 	if absClean(saasDir) == absClean(outDir) {
 		// Writing over the live files would leave the colony-only marker
-		// behind them; the restore on the next boot does that in place.
+		// behind them, and the store would then read over them.
 		return rep, errors.New("hub customer store: export into a directory other than the hub data directory")
 	}
 	path := filepath.Join(saasDir, store.DefaultFileName)

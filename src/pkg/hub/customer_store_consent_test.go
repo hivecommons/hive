@@ -159,19 +159,15 @@ func TestCRMOverlayConsents(t *testing.T) {
 	colonyGrant := store.Consent{Scope: "own", Fields: []string{store.FieldOrganization},
 		TextVersion: "text-example", GrantedAt: granted.Add(2 * time.Hour), WithdrawnAt: granted.Add(3 * time.Hour)}
 
-	for _, mode := range []string{hubCustomerStoreJSON, hubCustomerStoreShadow} {
-		st := useHubCustomerStore(t, mode)
-		if st != nil {
-			if err := st.SetConsent(crmPersonID(users[0]), colonyGrant); err != nil {
-				t.Fatal(err)
-			}
-		}
+	// With no store open (json and shadow are retired, #20150) nothing is
+	// overlaid.
+	closeHubCustomerStore()
+	{
 		recs := fileRecord()
 		crmOverlayConsents(users[0], recs)
 		if got := recs["own"]; got.Fields != (customerConsentFields{RealName: true, Country: true}) || got.WithdrawnAt != nil {
-			t.Fatalf("%s mode overlaid the consent: %+v", mode, got)
+			t.Fatalf("no store overlaid the consent: %+v", got)
 		}
-		closeHubCustomerStore()
 	}
 
 	st := useHubCustomerStore(t, hubCustomerStoreColony)
