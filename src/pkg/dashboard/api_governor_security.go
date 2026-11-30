@@ -38,12 +38,9 @@ func (s *Server) handleGovernorSecurity(w http.ResponseWriter, r *http.Request) 
 		IoscanClassifierBackend          *string `json:"ioscanClassifierBackend"`
 		IoscanClassifierCLIBudgetPerEval *int    `json:"ioscanClassifierCliBudgetPerEval"`
 		IoscanClassifierCLIDailyQuota    *int    `json:"ioscanClassifierCliDailyQuota"`
-		// The classifier's own fail mode ("open", "closed", or "" to follow
-		// ioscan.fail_mode). It leaves the rule scan's fail mode alone (#20526).
-		IoscanClassifierFailMode *string `json:"ioscanClassifierFailMode"`
-		IntentEnforce            *bool   `json:"intentEnforce"`
-		IntentShadow             *bool   `json:"intentShadow"`
-		IntentAlignmentModel     *string `json:"intentAlignmentModel"`
+		IntentEnforce                    *bool   `json:"intentEnforce"`
+		IntentShadow                     *bool   `json:"intentShadow"`
+		IntentAlignmentModel             *string `json:"intentAlignmentModel"`
 		// Intent classifier lists. An empty list restores the built-in
 		// defaults (nil), matching how the intent package treats them.
 		IntentTestPathPatterns      *[]string                      `json:"intentTestPathPatterns"`
@@ -166,14 +163,6 @@ func (s *Server) handleGovernorSecurity(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
-	if body.IoscanClassifierFailMode != nil {
-		mode := strings.ToLower(strings.TrimSpace(*body.IoscanClassifierFailMode))
-		if mode != "" && mode != "open" && mode != "closed" {
-			jsonError(w, "ioscan classifier fail_mode must be open, closed or empty", http.StatusBadRequest)
-			return
-		}
-	}
-
 	if body.IoscanClassifierBackend != nil {
 		if b := strings.TrimSpace(*body.IoscanClassifierBackend); b != "" && !ioscan.SupportsToolless(b) {
 			jsonError(w, "ioscan classifier backend must be empty or one of "+strings.Join(ioscan.ToollessBackends(), ", ")+"; "+b+" cannot run without tools", http.StatusBadRequest)
@@ -258,9 +247,6 @@ func (s *Server) handleGovernorSecurity(w http.ResponseWriter, r *http.Request) 
 	}
 	if body.IoscanClassifierBackend != nil {
 		cfg.Ioscan.Classifier.Backend = strings.TrimSpace(*body.IoscanClassifierBackend)
-	}
-	if body.IoscanClassifierFailMode != nil {
-		cfg.Ioscan.Classifier.FailMode = strings.ToLower(strings.TrimSpace(*body.IoscanClassifierFailMode))
 	}
 	cfg.Ioscan.Classifier.CLIBudgetPerEval = nextClassifier.CLIBudgetPerEval
 	cfg.Ioscan.Classifier.CLIDailyQuota = nextClassifier.CLIDailyQuota
@@ -522,7 +508,6 @@ func securitySectionResponse(cfg *config.Config) map[string]interface{} {
 		"ioscanClassifierFailMode":           classifierFailMode,
 		"ioscanClassifierFailModeSetting":    strings.ToLower(cfg.Ioscan.Classifier.FailMode),
 		"ioscanClassifierBackend":            cfg.Ioscan.Classifier.Backend,
-		"ioscanClassifierFailMode":           cfg.Ioscan.Classifier.FailMode,
 		"ioscanClassifierCliBudgetPerEval":   cfg.Ioscan.Classifier.CLIBudgetPerEval,
 		"ioscanClassifierCliDailyQuota":      cfg.Ioscan.Classifier.CLIDailyQuota,
 		"ioscanCanaries":                     cfg.Ioscan.CanariesEnabled(),
