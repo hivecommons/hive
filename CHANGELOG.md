@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-30 (v5.394.0)
+
+### Added
+
+- Dashboard: applying an ACMM level now runs the pack preflight first and, when the level needs settings this hive has not configured, lists each one with its reason and where to set it, and offers Set it now, Apply anyway, or (when the input classifier is missing) Apply with classifier fail-open (sets only `ioscan.classifier.fail_mode`, through a new `ioscanClassifierFailMode` field on the governor security API). A ready level keeps the existing confirm.
+
+### Fixed
+
+- **A hold released from the Hive dashboard by a trusted merger no longer re-holds a PR whose head is already covered.** The dashboard writes the label removal with the Hive App's token, so the hold guard read it as the hive's own lift and failed closed, re-applying `decision-needed` over the person's release. The guard now reads the dashboard's hold actor note, only on a comment the App itself wrote at the release, and treats the lift as a human lift when the person it names is a trusted merger; a forged note or an untrusted actor still re-holds ([#20450](https://github.com/hivecommons/hive/issues/20450), part of [#20448](https://github.com/hivecommons/hive/issues/20448)).
+- Unlisted Gemini Pro and Ultra model ids (for example gemini-3-5-pro or gemini-3-ultra) are now cost-estimated at the big fallback tier instead of the cheap tier, which had understated their cost by about 20x because every Gemini id contains "mini".
+- `issue-coauthor` now resolves the issue in the current checkout's `origin` repository when `HIVE_COAUTHOR_REPO` is unset, instead of always using hivecommons/hive, so running it in another repo no longer credits the author of an unrelated same-numbered hive issue; it falls back to hivecommons/hive with a warning only when `origin` is not a github.com URL (#20522).
+
 ## 2026-11-30 (v5.393.3)
 
 ### Fixed
