@@ -62,6 +62,7 @@ func TestAgentConfigGet_ExposesContributorFirst(t *testing.T) {
 
 func TestAgentConfigGeneral_SetsContributorFirstAndGrace(t *testing.T) {
 	s, deps := apiServer(t)
+	writableConfig(t, deps.Config)
 	deps.Config.Data.AgentsDir = t.TempDir()
 
 	rec := doPut(s, "/api/config/agent/scanner/general", map[string]any{"contributorFirst": true, "contributorFirstGrace": 300})
@@ -105,6 +106,7 @@ func TestAgentConfigGeneral_SetsContributorFirstAndGrace(t *testing.T) {
 // the role — no restart.
 func TestAgentConfigGeneral_ContributorFirstReachesGovernor(t *testing.T) {
 	s, deps := apiServer(t)
+	writableConfig(t, deps.Config)
 	deps.Governor.SetContributorCoverage(map[string]governor.ContributorCoverage{"scanner": {Contributors: []string{"alice"}}})
 	deps.Governor.Evaluate(0, 0, 0, 0)
 	if len(deps.Governor.GetState().CoveredLanes) != 0 {
@@ -181,6 +183,7 @@ func TestAgentConfigGeneral_RefusesWhatTheLoadRefuses(t *testing.T) {
 
 func TestAgentConfigGeneral_OmittedContributorFirstIsPreserved(t *testing.T) {
 	s, deps := apiServer(t)
+	writableConfig(t, deps.Config)
 	cfg := deps.Config.Agents["scanner"]
 	cfg.ContributorFirst = true
 	cfg.ContributorFirstGrace = 20 * time.Minute

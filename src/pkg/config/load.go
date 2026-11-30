@@ -171,11 +171,28 @@ func loadWithDashboardOverlay(path string, validateOpts ValidateOptions) (*Confi
 	// The overlay's agents and blocks win over the config file below, so a
 	// hand edit to it must be protected from the next save the same way as
 	// an edit to the config file (hivecommons/hive#19561).
-	cfg.recordLayerSum(DashboardOverlayFile, sumBytes(data))
-	var overlay Config
-	if err := yaml.Unmarshal([]byte(expandEnvVars(string(data))), &overlay); err != nil {
+	overlayFileSum := sumBytes(data)
+	cfg.recordLayerSum(DashboardOverlayFile, overlayFileSum)
+	// Decoded key by key (#19740): a block that is unknown or does not parse
+	// is logged and kept for the next save instead of costing the whole
+	// overlay. A file that is not YAML at all falls back to the seed, as
+	// before, but is no longer overwritten by the next save.
+	// The config file as loadWithOverrides read it: the overlay is expanded
+	// with its resolver policy and compared against it. A read failure here
+	// (the file vanished since) leaves nothing to compare, so nothing is
+	// carried generically on this load.
+	primaryData, perr := os.ReadFile(path)
+	if perr != nil {
+		primaryData = nil
+	}
+	decoded, derr := decodeDashboardOverlay(data, primaryData)
+	if derr != nil {
+		logOverlayOnce("file", data, "[config] WARNING: dashboard overlay %s is not valid YAML (%v); none of it is loaded, and saves leave the file as it is until it is fixed", DashboardOverlayFile, derr)
+		cfg.overlayCarry = &overlayCarryState{keepWhole: &overlayFileSum}
 		return cfg, nil // malformed overlay: fall back to seed, don't fail the reload
 	}
+	cfg.overlayCarry = decoded.carry
+	overlay := decoded.cfg
 	// Tombstones live in the dashboard overlay because that is the only agent
 	// source the dashboard can write. Adopt them BEFORE the fullness guard below
 	// so a short/empty overlay (one that has no agents yet, or only carries the
@@ -227,6 +244,27 @@ func loadWithDashboardOverlay(path string, validateOpts ValidateOptions) (*Confi
 	}
 	if !reflect.DeepEqual(overlay.AgentSandbox, cruxconfig.AgentSandboxConfig{}) {
 		cfg.AgentSandbox = overlay.AgentSandbox
+	}
+	// Per-repo open-PRs modes: Settings → Repos saves them into the
+	// overlay, so a reload from the seed must carry them (same shape as
+	// #18804 and #19740). Only the open_prs field of each repo policy is
+	// adopted; BEFORE the fullness guard so a short overlay still wins.
+	adoptOverlayRepoOpenPRs(cfg, &overlay)
+	// Every other block (ask, chat, customers, …): carried generically so a
+	// hand edit or a dashboard save to any block survives the reload and the
+	// next persist (#19740). BEFORE the fullness guard, like the blocks
+	// above. Env and config.env overrides are re-applied afterwards so they
+	// still win over an adopted block, as they win over the config file.
+	if primaryData != nil && adoptOverlayBlocksGeneric(cfg, path, primaryData, decoded, validateOpts) {
+		// Adopted blocks replace the loaded ones whole; fill their defaults
+		// the way the load filled the config file's.
+		cfg.applyDefaults()
+		if envPath := findConfigEnv(path); envPath != "" {
+			if err := cfg.applyConfigEnv(envPath); err != nil {
+				return nil, fmt.Errorf("applying config.env %s: %w", envPath, err)
+			}
+		}
+		cfg.applyBootstrapEnv()
 	}
 	if len(overlay.RemovedAgents) > 0 {
 		cfg.RemovedAgents = overlay.RemovedAgents

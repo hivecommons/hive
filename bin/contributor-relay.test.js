@@ -1734,6 +1734,22 @@ test('muse headless argv uses `muse exec` with the prompt as a trailing position
   } finally { teardown(relay); }
 });
 
+test('opencode and kilo headless argv puts --auto and --model after the run subcommand (#19794)', () => {
+  for (const backend of ['opencode', 'kilo']) {
+    const relay = loadRelay({
+      backend, mode: 'headless', model: 'opencode/hy4-flash-free', backendPerm: '--auto',
+    });
+    try {
+      const a = relay.buildHeadlessArgv('say ok');
+      const run = a.args.indexOf('run');
+      assert.equal(run, 0, `${backend}: run must lead the argv: ${JSON.stringify(a.args)}`);
+      assert.ok(a.args.indexOf('--auto') > run, `${backend}: --auto must follow run: ${JSON.stringify(a.args)}`);
+      assert.ok(a.args.indexOf('--model') > run, `${backend}: --model must follow run: ${JSON.stringify(a.args)}`);
+      assert.equal(a.args[a.args.length - 1], 'say ok');
+    } finally { teardown(relay); }
+  }
+});
+
 test('openhands headless argv never carries --model and maps AGENT_MODEL to LLM_MODEL', () => {
   // OpenHands has no --model flag: an argv --model would be rejected by its
   // argparse (exit 2) and the task would be reported failed. The model
@@ -19239,4 +19255,44 @@ test('failCurrentTask prints the CLI output tail to the local log, not only the 
     console.error = err;
   }
   assert.ok(lines.some(l => l.includes('CLI output tail') && l.includes('Unrecognized flag: --auto')), lines.join('\n'));
+});
+
+// ── #19932 Codex API-key login: metered, not unknown ────────────────────────
+test('#19932 an api_key reading admits and says work spends API credits', () => {
+  const relay = loadRelay({ backend: 'codex', env: { HIVE_CONTRIBUTOR_QUOTA_READING_JSON: JSON.stringify({
+    state: 'available', captured_at: new Date().toISOString(), cause: 'api_key_login', auth_mode: 'api_key', limits: [],
+  }) } });
+  const lines = [];
+  const savedWarn = console.warn;
+  console.warn = (...args) => lines.push(args.join(' '));
+  try {
+    const d = relay.evaluateContributorQuota({ complexity: 'medium' });
+    assert.strictEqual(d.admit, true);
+    assert.strictEqual(d.reason, 'metered_api_key');
+    relay.evaluateContributorQuota({ complexity: 'medium' });
+    const metered = lines.filter((l) => l.includes('logged in with an API key'));
+    assert.strictEqual(metered.length, 1, lines.join('\n'));
+    assert.ok(metered[0].includes('metered API credits'), metered[0]);
+  } finally {
+    console.warn = savedWarn;
+    teardown(relay);
+  }
+});
+
+test('#19932 auth_mode never admits an unknown or stale reading', () => {
+  for (const state of ['unknown', 'stale']) {
+    const relay = loadRelay({ backend: 'codex', env: { HIVE_CONTRIBUTOR_QUOTA_READING_JSON: JSON.stringify({ state, auth_mode: 'api_key', limits: [] }) } });
+    try {
+      assert.strictEqual(relay.evaluateContributorQuota(null).admit, false);
+    } finally { teardown(relay); }
+  }
+});
+
+test('#19932 a windowed reading keeps its window reserve despite auth_mode', () => {
+  const relay = loadRelay({ backend: 'codex', env: { HIVE_CONTRIBUTOR_QUOTA_READING_JSON: JSON.stringify({
+    state: 'available', captured_at: new Date().toISOString(), auth_mode: 'api_key', limits: [{ id: 'p', kind: 'five_hour', pct_remaining: 0 }],
+  }) } });
+  try {
+    assert.strictEqual(relay.evaluateContributorQuota({ complexity: 'medium' }).admit, false);
+  } finally { teardown(relay); }
 });

@@ -36,6 +36,7 @@ func TestHandleAgentConfigModels_RejectsDottedClaudeModelID(t *testing.T) {
 // list, so it is saved — with a warning in the response, not a refusal.
 func TestHandleAgentConfigModels_WarnsOnUnknownWellFormedClaudeModel(t *testing.T) {
 	s, deps := apiServer(t)
+	writableConfig(t, deps.Config)
 	rec := doPut(s, "/api/config/agent/scanner/models", map[string]any{"backend": "claude", "model": "claude-sonnet-9-9"})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200 for a well-formed unknown id: %s", rec.Code, rec.Body.String())
@@ -62,7 +63,8 @@ func TestHandleAgentConfigModels_WarnsOnUnknownWellFormedClaudeModel(t *testing.
 // The dotted spelling is the Copilot CLI's own nomenclature for 5.5
 // (copilotPinnedCLIModels), so the shape rule must stay claude-only.
 func TestHandleAgentConfigModels_DottedIDStillValidOnCopilot(t *testing.T) {
-	s, _ := apiServer(t)
+	s, deps := apiServer(t)
+	writableConfig(t, deps.Config)
 	rec := doPut(s, "/api/config/agent/scanner/models", map[string]any{"backend": "copilot", "model": "claude-sonnet-5.5"})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200 for copilot's dotted id: %s", rec.Code, rec.Body.String())

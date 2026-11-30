@@ -166,6 +166,7 @@ var yourTurnPageConsts = []string{
 	"REPO_ORDER_KEY", "REPO_PILL_FILTER_KEY_PREFIX", "REPO_LEGEND_COLLAPSED_KEY_PREFIX", "OVERVIEW_ISSUE_BAND_ORDER",
 	"YOUR_TURN_GLYPH", "YOUR_TURN_VERB_ORDER", "YOUR_TURN_COLLAPSE_MIN_LEVEL", "YOUR_TURN_EXPANDED_KEY_PREFIX",
 	"OVERVIEW_REPOS_KEY", "repoHoldPermissionCache", "REPO_HEALTH_TTL_MS", "repoHealthCache",
+	"REPO_OPEN_PRS_MODES", "REPO_OPEN_PRS_RANK",
 }
 
 // yourTurnPageScript assembles a node script that holds the page's own

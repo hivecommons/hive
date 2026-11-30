@@ -53,6 +53,7 @@ func TestSwitchBackend_LiftsModelRejectedPause(t *testing.T) {
 
 func TestAgentConfigModels_LiftsModelRejectedPause(t *testing.T) {
 	s, deps := apiServer(t)
+	writableConfig(t, deps.Config)
 	if err := deps.AgentMgr.Pause("scanner", mrpModelRejectedTrigger, mrpRejectReason); err != nil {
 		t.Fatal(err)
 	}
@@ -65,6 +66,7 @@ func TestAgentConfigModels_LiftsModelRejectedPause(t *testing.T) {
 
 func TestAgentConfigModels_BackendChangeLiftsModelRejectedPause(t *testing.T) {
 	s, deps := apiServer(t)
+	writableConfig(t, deps.Config)
 	if err := deps.AgentMgr.Pause("scanner", mrpModelRejectedTrigger, mrpRejectReason); err != nil {
 		t.Fatal(err)
 	}
@@ -79,6 +81,7 @@ func TestAgentConfigModels_BackendChangeLiftsModelRejectedPause(t *testing.T) {
 // is not the runtime's model-rejection park, and a model change keeps it.
 func TestAgentConfigModels_OperatorPauseStays(t *testing.T) {
 	s, deps := apiServer(t)
+	writableConfig(t, deps.Config)
 	if err := deps.AgentMgr.PauseBy("scanner", "dashboard-api", "manual pause", "owner"); err != nil {
 		t.Fatal(err)
 	}

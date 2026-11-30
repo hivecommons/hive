@@ -754,7 +754,7 @@ Merged PR is verified as related while issue remains open; issue remains actiona
 
 **Applies to:** Issues. **Kind:** Display; suppresses likely-done.
 
-A merged PR covered only part of the issue ([#11931](https://github.com/hivecommons/hive/issues/11931)): applied instead of `hive/likely-done` when the PR has no closing keyword (`Fixes`/`Closes`/`Resolves #N`) for the issue, its body carries a remainder/out-of-scope paragraph, or none of the backtick-quoted paths cited in the issue body is among its changed files. No `/fixed` prompt is posted, `hive/likely-done` is suppressed, and the issue stays in the actionable pool; the `<!-- hive:task-list-sweep -->` comment lists the cited paths no merged PR changed as `Not yet touched: ...`.
+A merged PR covered only part of the issue ([#11931](https://github.com/hivecommons/hive/issues/11931)): applied instead of `hive/likely-done` when the PR has no closing keyword (`Fixes`/`Closes`/`Resolves #N`) for the issue, its body carries a remainder/out-of-scope paragraph, or none of the backtick-quoted paths cited in the issue body is among its changed files. No `/fixed` prompt is posted, `hive/likely-done` is suppressed, and the issue stays in the actionable pool; the `<!-- hive:task-list-sweep -->` comment lists the cited paths no merged PR changed as `Not yet touched: ...`. While the label is on, close-on-merge never closes the issue for a merged PR that lacks a closing keyword for it (a claim, a covered-by-PR comment or a branch name is not enough; skip reason `partially_addressed_no_closing_keyword`), and the task-list sweep does not close it on ticked boxes plus a merged `Refs` PR alone. Independently of the label, a merged PR that names the issue only with `Refs` / `Part of` never closes it through close-on-merge (skip reason `refs_only`, [#19956](https://github.com/hivecommons/hive/issues/19956)).
 
 **Who applies it:** Hive.
 
@@ -1014,7 +1014,7 @@ Queue label for human/owner merge action; the sweep also requires its normal aut
 
 **Release or override.** Remove label; head changes can de-queue
 
-**Configuration and implementation.** `governor.labels.automerge`, default `lgtm` (`src/pkg/config/governor_config.go:329-337`, where `LabelsConfig` appears; `src/pkg/config/dashboard_config.go:259`, where `DefaultAutoMergeLabel` appears; `src/pkg/github/automerge/automerge_sweep_loop.go:13-82`)
+**Configuration and implementation.** `governor.labels.automerge`, default `lgtm` (`src/pkg/config/governor_config.go:329-337`, where `LabelsConfig` appears; `src/pkg/config/dashboard_config.go:268`, where `DefaultAutoMergeLabel` appears; `src/pkg/github/automerge/automerge_sweep_loop.go:13-82`)
 
 #### `reviewer-passed`
 
