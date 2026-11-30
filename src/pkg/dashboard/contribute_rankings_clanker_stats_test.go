@@ -125,6 +125,8 @@ for (const kind of ['mttr', 'rework']) {
 const stale = {all_time: full.all_time, last_30d: {n: 0, rework_n: 0, closed: 1}};
 const staleM = lbClankerCell(stale, 'mttr');
 assert.ok(staleM.includes('>' + DASH + '<') && staleM.includes('No MTTR data in the last 30 days') && staleM.includes('All-time: 5h (n=12)'), staleM);
+const staleR = lbClankerCell({...stale, rework_since: '2026-11-01T00:00:00Z'}, 'rework');
+assert.ok(staleR.includes('>' + DASH + '<') && staleR.includes('No Rework data in the last 30 days') && staleR.includes('Rework counted since 2026-11-01'), staleR);
 
 // Merged PRs that predate rework tracking: MTTR shows, rework is a dash that
 // says since when it is counted.

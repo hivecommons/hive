@@ -3388,10 +3388,11 @@ function lbClankerCell(st,kind){
   var since=lbClankerSince(st);
   var sinceLine=(kind==='rework'&&since)?('Rework counted since '+since):'';
   if(!recentText){
-    // Untracked rework (PRs from before rework_since) reads as "counted since";
-    // anything else with no sample is plain "no data".
-    var why=sinceLine||('No '+label+' data in the last 30 days');
-    var tipNone=why+(allText?('\nAll-time: '+allText):'');
+    // Merged PRs whose pushes were never tracked (they predate rework_since)
+    // read as "counted since"; anything else with no sample is "no data".
+    var untracked=!!sinceLine&&!!recent&&(Number(recent.n)||0)>0;
+    var why=untracked?sinceLine:('No '+label+' data in the last 30 days');
+    var tipNone=why+(allText?('\nAll-time: '+allText):'')+((sinceLine&&!untracked)?('\n'+sinceLine):'');
     return '<span class="lb-clanker-none" title="'+esc(tipNone)+'">'+LB_DASH+'</span>';
   }
   var n=kind==='mttr'?(Number(recent.n)||0):(Number(recent.rework_n)||0);
