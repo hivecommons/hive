@@ -57,6 +57,11 @@ import (
 // head is the live head and still unanswered. A decision given after the
 // head moved past the question gets one reply saying so; anything else is
 // ignored in silence like any PR the sweep does not read.
+//
+// A PR admitted by its label binds a recorded decision to the live head only
+// when the command was posted after that head was pushed (HeadCommitPushedAt):
+// an older command gets one reply asking for it again, and a failed lookup
+// records nothing until a later pass reads the head's time.
 func (c *Client) tryUnparkPullRequest(ctx context.Context, displayRepo, owner, repo string, issue *gh.Issue, cutoff time.Time, asked prDecisionQuestion, opts IssueUnparkSweepOptions, result *IssueUnparkSweepResult) (bool, error) {
 	number := issue.GetNumber()
 	comments, err := c.unparkComments(ctx, owner, repo, issue, time.Time{})
@@ -123,6 +128,26 @@ func (c *Client) tryUnparkPullRequest(ctx context.Context, displayRepo, owner, r
 
 	reply := ""
 	recordsDecision := command.Kind == unparkCommandDecision && head != "" && (selfAuthored || adopted || prDecisionModeFor(command) == prDecisionApprove)
+	if recordsDecision && asked.head == "" {
+		// A PR admitted by its label reads the whole command window, so the
+		// command may predate the head it would be recorded for. It binds
+		// only to a head pushed before it was posted, as a typed
+		// `/hive approve` does for the human-merge path
+		// (humanMergeApproveCommandActor). The asked path is bound by the
+		// question's head and time above.
+		pushedAt, err := HeadCommitPushedAt(ctx, c.client, owner, repo, head, pr)
+		if err != nil {
+			// Fail closed: nothing recorded or posted; the next pass retries.
+			return false, fmt.Errorf("`/hive decision` on %s/%s#%d by %s not recorded: %w", owner, repo, number, actor, err)
+		}
+		if candidate.GetCreatedAt().Time.Before(pushedAt) {
+			if err := c.postUnparkReply(ctx, owner, repo, number, candidate.GetID(), renderPRDecisionBeforeHeadReply(head)); err != nil {
+				return false, err
+			}
+			result.Replies++
+			return true, nil
+		}
+	}
 	switch {
 	case recordsDecision:
 		mode := prDecisionModeFor(command)
@@ -624,6 +649,14 @@ func renderPRDecisionApprovedReply(actor, head string) string {
 // not move instead of waiting on a merge path that cannot start.
 func renderPRDecisionApprovedConflictNote() string {
 	return "\n\nThis PR conflicts with its base branch, so it cannot merge yet. The approval is kept for this head; resolving the conflict pushes a new head, which is reviewed again and may ask for your decision again."
+}
+
+// renderPRDecisionBeforeHeadReply answers a `/hive decision` posted before
+// the PR's current head was pushed. It never carries the recorded-decision
+// wording or head marker, so reconcileAnsweredPRDecision never re-records it.
+func renderPRDecisionBeforeHeadReply(liveHead string) string {
+	return fmt.Sprintf("Nothing was recorded: this decision was posted before this PR's %s was pushed, so it does not apply to it. If it still stands, post it again and it is recorded for %s.",
+		prHeadRef(liveHead), prHeadRef(liveHead))
 }
 
 // renderPRDecisionStaleQuestionReply answers a decision given on a PR the
