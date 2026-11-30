@@ -269,7 +269,8 @@ func TestUpdateBranchExpectedHeadMismatchWaitsForFreshSnapshot(t *testing.T) {
 // the PR, so base-sync on a held PR is the mergeability upkeep's job
 // (hivecommons/hive#20453). The owner still gets the PR's other events.
 func TestHeldPRGetsNoBaseRepair(t *testing.T) {
-	for _, label := range []string{"hold", "do-not-merge/hold", github.DefaultDecisionNeededLabel, github.DefaultReadyForReviewLabel} {
+	const pauseLabel = "hive-pause/test-hive"
+	for _, label := range []string{"hold", "do-not-merge/hold", github.DefaultDecisionNeededLabel, github.DefaultReadyForReviewLabel, pauseLabel} {
 		for _, state := range []string{"dirty", "behind"} {
 			t.Run(label+"/"+state, func(t *testing.T) {
 				ctx := context.Background()
@@ -287,6 +288,9 @@ func TestHeldPRGetsNoBaseRepair(t *testing.T) {
 				o := opts(dir)
 				o.BranchUpdater = updater
 				o.BaseSyncEnabled = func(string) bool { return true }
+				// The hive's pause label is held only through the configured
+				// extra hold labels, as in enumeration.
+				o.HoldLabels = []string{pauseLabel}
 				for i, head := range []string{"head-one", "head-two"} {
 					pr.HeadSHA = head
 					out := Route(ctx, []github.PullRequest{pr}, r, o, now.Add(time.Duration(i)*time.Minute))
