@@ -350,9 +350,6 @@
     }
 
     function settingsSearchOpenHit(tab, key, label) {
-      if (key && (!location.hash || location.hash.startsWith('#config/') || location.hash.startsWith('#settings/')) && typeof history !== 'undefined' && typeof history.replaceState === 'function') {
-        history.replaceState(history.state, '', '#settings/' + encodeURIComponent(key));
-      }
       const c = settingsSearchControls();
       const target = settingsSearchResolveTab(tab, key);
       if (c.input) c.input.value = '';
@@ -361,6 +358,9 @@
       _settingsSearch.active = false;
       _settingsSearch.query = '';
       switchConfigTab(target);
+      if (key && (!location.hash || location.hash.startsWith('#config/') || location.hash.startsWith('#settings/')) && typeof history !== 'undefined' && typeof history.replaceState === 'function') {
+        history.replaceState(history.state, '', '#settings/' + encodeURIComponent(key));
+      }
       // The tab body renders synchronously but layout has not run yet, so wait
       // a frame before scrolling; panels that fill in after their own fetch
       // (Health, Knowledge connectors) get a few short retries.

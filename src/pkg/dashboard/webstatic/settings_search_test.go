@@ -132,13 +132,17 @@ func TestSettingsSearchTabSwitchUpdatesFieldLink(t *testing.T) {
 
 func TestSettingsSearchEndpointDeepLink(t *testing.T) {
 	var got struct {
-		Opened  bool   `json:"opened"`
-		Tab     string `json:"tab"`
-		Flashed bool   `json:"flashed"`
-		Focused bool   `json:"focused"`
+		Opened       bool   `json:"opened"`
+		Tab          string `json:"tab"`
+		Flashed      bool   `json:"flashed"`
+		Focused      bool   `json:"focused"`
+		DeepLinkHash string `json:"deepLinkHash"`
+		SearchHash   string `json:"searchHash"`
+		FoundHit     bool   `json:"foundHit"`
 	}
 	settingsSearchScenario(t, "openEndpointKey", &got)
-	if !got.Opened || got.Tab != "Features" || !got.Flashed || !got.Focused {
+	if !got.Opened || got.Tab != "Features" || !got.Flashed || !got.Focused || !got.FoundHit ||
+		got.DeepLinkHash != "#settings/governor.trajectory.endpoint" || got.SearchHash != "#settings/governor.trajectory.endpoint" {
 		t.Errorf("endpoint deep link: %+v", got)
 	}
 }

@@ -120,13 +120,25 @@ module.exports = {
 
   async openEndpointKey(h) {
     openSettings(h);
+    const location = { hash: '#settings/governor.trajectory.endpoint', pathname: '/', search: '' };
+    h.define('location', location);
+    h.define('history', { replaceState(_state, _title, url) { location.hash = url; } });
+    h.define('hiveURLWithHash', hash => hash);
     const opened = h.call('settingsSearchOpenKey', 'governor.trajectory.endpoint');
     await h.flush();
     const body = h.document.getElementById('config-body');
     const hint = body.querySelector('[data-yaml-key="governor.trajectory.endpoint"]');
     const row = hint && hint.closest('.config-field');
-    return { opened, tab: activeTab(h), flashed: !!row && row.classList.contains('cfg-row-flash'),
-      focused: h.document.activeElement === (row && row.querySelector('input')) };
+    const flashed = !!row && row.classList.contains('cfg-row-flash');
+    const focused = h.document.activeElement === (row && row.querySelector('input'));
+    const deepLinkHash = location.hash;
+    h.call('switchConfigTab', 'General');
+    h.call('applySettingsSearch', 'governor.trajectory.endpoint');
+    const hit = h.document.querySelector('.settings-search-hit');
+    if (hit) clickAction(h, hit);
+    await h.flush();
+    return { opened, tab: activeTab(h), flashed, focused, deepLinkHash,
+      searchHash: location.hash, foundHit: !!hit };
   },
 
   // A result row inside a closed <details> is expanded before it is revealed.
