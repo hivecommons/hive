@@ -90,7 +90,17 @@ func (l *Launcher) runAttempt(ctx context.Context, spec sandbox.LaunchSpec, ns, 
 		jobSpec["activeDeadlineSeconds"] = l.activeDeadline(ctx)
 	}
 	avoidNodes(manifest, l.Options.Affinity, avoid)
-	if l.ownsPerJobObjects() {
+	// owned: the per-Job objects carry an ownerReference to a suspended Job.
+	// A claim + network: none kick on a spoke that cannot patch Jobs (an older
+	// manifest without the claim-only Role) takes the earlier path instead:
+	// an unowned policy created before the Job and deleted by name.
+	owned := l.copyPlan != nil
+	var unownedPolicy bool
+	if l.copyPlan == nil && l.Options.network() == NetworkNone {
+		owned = l.claimOwnsPolicy(ctx, ns)
+		unownedPolicy = !owned
+	}
+	if owned {
 		// No pod may start before its NetworkPolicy exists, and the policy
 		// names the Job's UID as its owner, so the Job starts suspended. A
 		// manifest that cannot be suspended is refused, never created
@@ -105,7 +115,14 @@ func (l *Launcher) runAttempt(ctx context.Context, spec sandbox.LaunchSpec, ns, 
 	}
 	jobsPath := fmt.Sprintf("/apis/batch/v1/namespaces/%s/jobs", ns)
 	jobPath := jobsPath + "/" + name
-	if l.ownsPerJobObjects() {
+	// policyPath is set only on the unowned fallback: the one per-Job object
+	// hive then deletes by name, at every exit below.
+	var policyPath string
+	cleanup := func(c context.Context) {
+		l.deletePolicyOrWarn(c, policyPath)
+	}
+	switch {
+	case owned:
 		// The Job is created suspended, then its per-Job objects (the copy
 		// transport's Secret, and the NetworkPolicy of either transport),
 		// which carry an ownerReference to it, then it is resumed. They go
@@ -114,8 +131,25 @@ func (l *Launcher) runAttempt(ctx context.Context, spec sandbox.LaunchSpec, ns, 
 		if err := l.createPerJobObjects(ctx, ns, name, jobsPath, body); err != nil {
 			return res, err
 		}
-	} else if _, err := l.do(ctx, http.MethodPost, jobsPath, body); err != nil {
-		return res, fmt.Errorf("kubejob: creating job %s: %w", name, err)
+	case unownedPolicy:
+		// The policy exists before the Job, so no pod can start without it.
+		policiesPath := fmt.Sprintf("/apis/networking.k8s.io/v1/namespaces/%s/networkpolicies", ns)
+		policy, err := json.Marshal(denyAllPolicy(ns, name))
+		if err != nil {
+			return res, err
+		}
+		if _, err := l.do(ctx, http.MethodPost, policiesPath, policy); err != nil {
+			return res, fmt.Errorf("kubejob: creating the NetworkPolicy for %s: %w", name, err)
+		}
+		policyPath = policiesPath + "/" + name
+		if _, err := l.do(ctx, http.MethodPost, jobsPath, body); err != nil {
+			cleanup(ctx)
+			return res, fmt.Errorf("kubejob: creating job %s: %w", name, err)
+		}
+	default:
+		if _, err := l.do(ctx, http.MethodPost, jobsPath, body); err != nil {
+			return res, fmt.Errorf("kubejob: creating job %s: %w", name, err)
+		}
 	}
 
 	waitCtx, abortWait := context.WithCancel(ctx)
@@ -164,6 +198,7 @@ func (l *Launcher) runAttempt(ctx context.Context, spec sandbox.LaunchSpec, ns, 
 		// No node took the pod in time: there is no log to read and nothing
 		// to inspect, so the Job goes and the agent's slot is released.
 		_ = l.delete(live(), jobPath)
+		cleanup(live())
 		res.ExitCode = exitCodeUnknown
 		res.FailReason = done.failReason
 		res.Stderr = done.reason
@@ -191,11 +226,14 @@ func (l *Launcher) runAttempt(ctx context.Context, spec sandbox.LaunchSpec, ns, 
 		// Context ended (kick timeout or cancel). The Job would otherwise
 		// keep running the workload on the accelerator node; stop it.
 		_ = l.delete(live(), jobPath)
+		cleanup(live())
 		return res, waitErr
 	}
 	if !done.succeeded {
 		// The Job stays for inspection; its pods are finished, and its
-		// per-Job objects are owned by it and go with it at its TTL.
+		// per-Job objects are owned by it and go with it at its TTL. An
+		// unowned fallback policy has nothing left to isolate and goes.
+		cleanup(live())
 		res.Stderr = done.reason
 		if msg, bad := l.Options.preflightFailure(res); bad {
 			res.FailReason = sandbox.FailReasonNodeUnhealthy
@@ -225,6 +263,7 @@ func (l *Launcher) runAttempt(ctx context.Context, spec sandbox.LaunchSpec, ns, 
 	// Collection may have expired the context even on success; the fresh
 	// context ensures the finished Job is still removed immediately.
 	_ = l.delete(live(), jobPath)
+	cleanup(live())
 	return res, nil
 }
 
@@ -239,11 +278,16 @@ func suspendJob(manifest map[string]any) error {
 	return nil
 }
 
-// ownsPerJobObjects reports whether this run creates per-Job objects: the
-// copy transport always does (its token Secret and NetworkPolicy), the claim
-// transport only its deny-all NetworkPolicy on network: none.
-func (l *Launcher) ownsPerJobObjects() bool {
-	return l.copyPlan != nil || l.Options.network() == NetworkNone
+// deletePolicyOrWarn deletes the unowned fallback NetworkPolicy of a claim +
+// network: none kick and logs a failure other than not-found: a failed delete
+// leaves the policy behind, and the log says so instead of hiding it.
+func (l *Launcher) deletePolicyOrWarn(ctx context.Context, policyPath string) {
+	if policyPath == "" {
+		return
+	}
+	if err := l.delete(ctx, policyPath); err != nil && !strings.Contains(err.Error(), "HTTP 404") {
+		slog.Warn("kubejob: could not delete the per-Job NetworkPolicy; it stays until removed by hand (apply the "+claimNetworkNoneRoleName+" Role and RoleBinding so the policy is owned by its Job, or grant delete on networkpolicies)", "policy", policyPath, "err", err)
+	}
 }
 
 // createPerJobObjects creates the Job suspended, then its per-Job objects

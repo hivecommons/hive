@@ -60,6 +60,10 @@ type fakeAPI struct {
 	probeMessage          string            // the probe's refusal message instead of the policy's denial
 	probes                int               // dry-run admission probes received
 	probeBody             string
+	patchDenied           bool   // the SelfSubjectAccessReview for patch on jobs answers not allowed
+	reviewErr             int    // when >0, the SelfSubjectAccessReview fails with this status
+	reviews               int    // SelfSubjectAccessReviews received
+	reviewBody            string // the last SelfSubjectAccessReview body
 
 	// Scripted per-call behavior for the node preflight and scheduling tests
 	// (#18811). Each slice is indexed by how many such calls came before and
@@ -100,6 +104,17 @@ func (f *fakeAPI) handler(t *testing.T) http.HandlerFunc {
 			return
 		}
 		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews":
+			f.reviews++
+			body, _ := io.ReadAll(r.Body)
+			f.reviewBody = string(body)
+			if f.reviewErr > 0 {
+				w.WriteHeader(f.reviewErr)
+				_, _ = w.Write([]byte(`{"kind":"Status","message":"review failed"}`))
+				return
+			}
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"kind":"SelfSubjectAccessReview","status":{"allowed":` + strconv.FormatBool(!f.patchDenied) + `}}`))
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/networkpolicies"):
 			if f.policyErr > 0 {
 				w.WriteHeader(f.policyErr)
@@ -285,6 +300,8 @@ func newLauncher(srv *httptest.Server, opts Options) *Launcher {
 	// A closed test server's port can be reused by the next one, so a pass
 	// cached for an earlier test must not answer a later test's probe.
 	copyAdmissionVerified.Clear()
+	claimGrantChecked.Clear()
+	claimGrantWarned.Clear()
 	return &Launcher{
 		Options:    opts,
 		APIServer:  srv.URL,
@@ -1044,6 +1061,127 @@ func TestNetworkNoneCancelledRunLeavesItsPolicyToGC(t *testing.T) {
 	}
 	if api.policyDeleted {
 		t.Error("the policy was deleted by name instead of left to garbage collection")
+	}
+}
+
+// TestNetworkNoneFallsBackWithoutThePatchGrant (#19971): a spoke on an older
+// manifest cannot patch Jobs. A claim + network: none kick then takes the
+// earlier path instead of failing at the resume: the unowned deny-all policy
+// is created before a Job that is not suspended, nothing is patched, and the
+// policy is deleted by name when the run ends.
+func TestNetworkNoneFallsBackWithoutThePatchGrant(t *testing.T) {
+	tests := []struct {
+		name       string
+		tweak      func(*fakeAPI)
+		wantJobDel bool
+	}{
+		{"job succeeded", func(a *fakeAPI) { a.statuses = []string{statusComplete} }, true},
+		{"job failed", func(a *fakeAPI) { a.statuses = []string{statusFailed} }, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			api := newFakeAPI()
+			api.patchDenied = true
+			tc.tweak(api)
+			srv := httptest.NewServer(api.handler(t))
+			defer srv.Close()
+			l := newLauncher(srv, Options{Network: NetworkNone})
+			_, _ = l.Run(context.Background(), specFor("/data/agents/sandbox/deps-123"))
+			if api.reviews != 1 {
+				t.Fatalf("SelfSubjectAccessReviews = %d, want 1", api.reviews)
+			}
+			for _, want := range []string{`"verb":"patch"`, `"resource":"jobs"`, `"group":"batch"`, `"namespace":"hive"`} {
+				if !strings.Contains(api.reviewBody, want) {
+					t.Errorf("review body %s lacks %s", api.reviewBody, want)
+				}
+			}
+			if len(api.order) < 2 || api.order[0] != "policy" || api.order[1] != "job" {
+				t.Fatalf("creation order = %v, want the policy before the job", api.order)
+			}
+			if md, _ := api.policy["metadata"].(map[string]any); md["ownerReferences"] != nil {
+				t.Errorf("fallback policy carries an owner: %v", md["ownerReferences"])
+			}
+			if spec, _ := api.created["spec"].(map[string]any); spec["suspend"] == true {
+				t.Error("fallback Job was created suspended with no way to resume it")
+			}
+			if len(api.patches) != 0 {
+				t.Errorf("fallback patched the Job: %v", api.patches)
+			}
+			if !api.policyDeleted {
+				t.Error("fallback policy was not deleted by name when the run ended")
+			}
+			if api.deleted != tc.wantJobDel {
+				t.Errorf("job deleted = %v, want %v", api.deleted, tc.wantJobDel)
+			}
+		})
+	}
+}
+
+// TestNetworkNonePatchGrantAnswerIsCachedAndRechecked: the review answer is
+// reused for claimGrantRecheckInterval, then asked again, so binding the Role
+// while hive runs moves kicks back to the owned path without a restart.
+func TestNetworkNonePatchGrantAnswerIsCachedAndRechecked(t *testing.T) {
+	api := newFakeAPI()
+	api.patchDenied = true
+	srv := httptest.NewServer(api.handler(t))
+	defer srv.Close()
+	l := newLauncher(srv, Options{Network: NetworkNone})
+	now := time.Unix(1700000000, 0)
+	l.Now = func() time.Time { return now }
+	if l.claimOwnsPolicy(context.Background(), "hive") {
+		t.Fatal("owned path chosen without the patch grant")
+	}
+	if l.claimOwnsPolicy(context.Background(), "hive") || api.reviews != 1 {
+		t.Fatalf("second check inside the window: reviews = %d, want 1 (cached)", api.reviews)
+	}
+	api.patchDenied = false
+	now = now.Add(claimGrantRecheckInterval)
+	if !l.claimOwnsPolicy(context.Background(), "hive") || api.reviews != 2 {
+		t.Fatalf("after the window with the grant bound: reviews = %d, want the owned path after a second review", api.reviews)
+	}
+}
+
+// TestNetworkNoneUnreadableReviewKeepsTheOwnedPath: a review that cannot be
+// read is not taken as a missing grant; the owned path runs, and a real 403
+// at the resume still names the Role.
+func TestNetworkNoneUnreadableReviewKeepsTheOwnedPath(t *testing.T) {
+	api := newFakeAPI()
+	api.reviewErr = http.StatusInternalServerError
+	api.statuses = []string{statusComplete}
+	srv := httptest.NewServer(api.handler(t))
+	defer srv.Close()
+	l := newLauncher(srv, Options{Network: NetworkNone})
+	if _, err := l.Run(context.Background(), specFor("/data/agents/sandbox/deps-123")); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(api.order) < 2 || api.order[0] != "job" || api.order[1] != "policy" || len(api.patches) != 1 {
+		t.Fatalf("order = %v patches = %v, want the owned path (suspended job, policy, resume)", api.order, api.patches)
+	}
+	if api.policyDeleted {
+		t.Error("an owned policy was deleted by name")
+	}
+}
+
+// TestCopyTransportSkipsThePatchGrantReview: only claim + network: none asks;
+// the copy transport always needs its Role and has its own admission check.
+func TestCopyTransportSkipsThePatchGrantReview(t *testing.T) {
+	api := newFakeAPI()
+	api.selfPod = labelledSelfPod
+	api.probeAdmitted = true // refused at the admission check, before any object
+	srv := httptest.NewServer(api.handler(t))
+	defer srv.Close()
+	l := newLauncher(srv, copyOptions())
+	_, _ = l.Run(context.Background(), specFor(t.TempDir()))
+	if api.reviews != 0 {
+		t.Errorf("copy transport sent %d SelfSubjectAccessReviews, want 0", api.reviews)
+	}
+	api2 := newFakeAPI()
+	api2.statuses = []string{statusComplete}
+	srv2 := httptest.NewServer(api2.handler(t))
+	defer srv2.Close()
+	_, _ = newLauncher(srv2, Options{}).Run(context.Background(), specFor("/data/agents/sandbox/deps-123"))
+	if api2.reviews != 0 {
+		t.Errorf("claim on the default network sent %d SelfSubjectAccessReviews, want 0", api2.reviews)
 	}
 }
 

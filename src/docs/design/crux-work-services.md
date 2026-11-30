@@ -185,7 +185,10 @@ Job, then resumes the Job. The policy goes with the Job through garbage
 collection, so the launcher deletes nothing by name; it needs `create` on
 `networkpolicies` and `patch` on `jobs` (#19971). If the policy cannot be
 created, or the resume is refused, the suspended Job is deleted and the run
-is refused rather than started open. `host` sets `hostNetwork: true` (with
+is refused rather than started open. When a SelfSubjectAccessReview says the
+launcher may not patch Jobs (an older RBAC manifest), it falls back to the
+earlier order instead: an unowned policy first, then the Job, and the policy
+deleted by name when the run ends. `host` sets `hostNetwork: true` (with
 `dnsPolicy: ClusterFirstWithHostNet`); `default` is the pod network with
 nothing added. The backend claims the `none` capability when
 `job_network` is `none` or the operator asserts `job_network_policy`

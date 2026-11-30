@@ -257,15 +257,10 @@ func TestClaimNetworkNoneRoleGrantsNoSecrets(t *testing.T) {
 	// docOfKind fails the test when the binding is missing.
 	docOfKind(t, docs, "RoleBinding", "hive-sandbox-jobs-claim-netnone")
 
-	// Hub-provisioned spokes get the same Role, emitted unbound like the
-	// copy Role, since the hub does not know a spoke's sandbox config.
 	var hubRole string
 	for _, doc := range strings.Split(k8sManifestTemplate, "\n---\n") {
 		if strings.Contains(doc, "kind: Role\n") && strings.Contains(doc, "name: hive-sandbox-jobs-claim-netnone\n") {
 			hubRole = doc
-		}
-		if strings.Contains(doc, "kind: RoleBinding\n") && strings.Contains(doc, "name: hive-sandbox-jobs-claim-netnone\n") {
-			t.Error("the hub manifest template binds hive-sandbox-jobs-claim-netnone; the operator binds it on a spoke that needs it")
 		}
 	}
 	if hubRole == "" {
@@ -273,6 +268,50 @@ func TestClaimNetworkNoneRoleGrantsNoSecrets(t *testing.T) {
 	}
 	hubRole = strings.ReplaceAll(hubRole, "{{.Namespace}}", "ns")
 	assertClaimNetworkNoneRole(t, "hub template", parseDocs(t, []byte(hubRole), "hub template"))
+}
+
+// TestClaimNetworkNoneRoleIsBoundOnEveryInstallPath (#19971 operator
+// decision): no spoke binds the claim-only Role by hand. The kustomize base
+// applies the manifest with its RoleBinding, and the hub template binds the
+// Role to the same service account as hive-sandbox-jobs.
+func TestClaimNetworkNoneRoleIsBoundOnEveryInstallPath(t *testing.T) {
+	raw, err := os.ReadFile("../../deploy/k8s/kustomization.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kust struct {
+		Resources []string `yaml:"resources"`
+	}
+	if err := yaml.Unmarshal(raw, &kust); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(kust.Resources, "sandbox-job-claim-netnone-rbac.yaml") {
+		t.Errorf("kustomization resources = %v, want sandbox-job-claim-netnone-rbac.yaml", kust.Resources)
+	}
+	if slices.Contains(kust.Resources, "sandbox-job-copy-rbac.yaml") {
+		t.Error("the kustomize base applies the copy Role; it must stay opt-in behind its admission policy")
+	}
+
+	bindings := map[string]string{}
+	for _, doc := range strings.Split(k8sManifestTemplate, "\n---\n") {
+		if !strings.Contains(doc, "kind: RoleBinding\n") {
+			continue
+		}
+		for _, name := range []string{"hive-sandbox-jobs", "hive-sandbox-jobs-claim-netnone", "hive-sandbox-jobs-copy"} {
+			if strings.Contains(doc, "  name: "+name+"\n") {
+				bindings[name] = doc[strings.Index(doc, "subjects:"):]
+			}
+		}
+	}
+	if _, ok := bindings["hive-sandbox-jobs-claim-netnone"]; !ok {
+		t.Fatal("the hub manifest template does not bind hive-sandbox-jobs-claim-netnone")
+	}
+	if bindings["hive-sandbox-jobs-claim-netnone"] != bindings["hive-sandbox-jobs"] {
+		t.Errorf("claim-netnone binding subjects %q differ from hive-sandbox-jobs %q", bindings["hive-sandbox-jobs-claim-netnone"], bindings["hive-sandbox-jobs"])
+	}
+	if _, ok := bindings["hive-sandbox-jobs-copy"]; ok {
+		t.Error("the hub manifest template binds the copy Role; it must stay opt-in behind its admission policy")
+	}
 }
 
 func assertClaimNetworkNoneRole(t *testing.T, what string, docs []k8sDoc) {

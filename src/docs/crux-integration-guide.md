@@ -88,9 +88,12 @@ run's Job is created suspended, its deny-all NetworkPolicy is owned by the
 Job, and the Job is then resumed. The service account the runs launch under
 needs `create` on `networkpolicies` and `patch` on `jobs` in the Job
 namespace, as in `src/deploy/k8s/sandbox-job-claim-netnone-rbac.yaml`, on top
-of the Job grants. **Upgrading:** earlier releases needed `create` and
-`delete` on `networkpolicies` instead; grant `patch` on `jobs` before you
-upgrade, or every contained run fails at the resume with a 403 (#19971).
+of the Job grants. **Upgrading:** no step is required. Before such a run the
+launcher asks the API server (a SelfSubjectAccessReview) whether it may
+patch Jobs; when it may not, it uses the earlier path, an unowned policy
+created before the Job and deleted by name (which needs `delete` on
+`networkpolicies`, as earlier releases did), and logs one WARN naming the
+Role to bind (#19971).
 
 Server flags and env the slices read:
 

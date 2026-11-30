@@ -2966,8 +2966,9 @@ subjects:
 # The claim transport with network: none needs patch on jobs and create on
 # networkpolicies (#19971), in the SEPARATE Role
 # hive-sandbox-jobs-claim-netnone below: no Secret grant, so a claim spoke
-# never binds the copy Role. Emitted and left unbound for the same reason;
-# the operator binds it on a spoke that runs claim kicks with network: none.
+# never binds the copy Role. Unlike the copy Role it is bound here, like
+# hive-sandbox-jobs, so an upgraded spoke needs no manual step; a spoke
+# without it falls back to an unowned, deleted-by-name policy.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -3022,6 +3023,24 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: hive-sandbox-jobs
+subjects:
+- kind: ServiceAccount
+{{- if .RequiresSCC}}
+  name: hive-sa
+{{- else}}
+  name: default
+{{- end}}
+  namespace: {{.Namespace}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: hive-sandbox-jobs-claim-netnone
+  namespace: {{.Namespace}}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: hive-sandbox-jobs-claim-netnone
 subjects:
 - kind: ServiceAccount
 {{- if .RequiresSCC}}
