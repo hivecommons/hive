@@ -119,6 +119,7 @@ func (b *boot) recordPriorArtRefusal(title, detail, agentName, ref string) {
 		}
 		return
 	}
+	_ = store.MarkHiveFiled(bead.ID)
 	_ = store.SetMetadata(bead.ID, priorArtRefusalBeadKey, detail)
 }
 
