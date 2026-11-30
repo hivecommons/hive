@@ -1435,6 +1435,7 @@ func runEvalCycle(
 				recordLeakBead: func(leak ioscan.CanaryLeak) {
 					if store, ok := beadStores[leak.Agent]; ok && store != nil {
 						if b, berr := store.Create(canaryLeakBeadTitlePrefix+leak.Source, beads.TypeAdvisory, beads.PriorityCritical, leak.Agent, ""); berr == nil {
+							_ = store.MarkHiveFiled(b.ID)
 							_ = store.SetMetadata(b.ID, "rule", ioscan.CanaryLeakRule)
 							_ = store.SetMetadata(b.ID, "source", leak.Source)
 						}

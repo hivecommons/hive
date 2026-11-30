@@ -1,0 +1,1 @@
+- Hive-filed canary, ioscan classifier, sandbox broker, and prior-art advisory beads now carry hive provenance, so they are distinguished from agent work.
