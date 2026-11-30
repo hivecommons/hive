@@ -823,7 +823,7 @@ func (l *fjHiveLane) openIssueRequest(t *testing.T, args ...string) fjHiveOutcom
 }
 
 func (l *fjHiveLane) requestRelay(t *testing.T) {
-	issue, pr := strconv.Itoa(l.issue), strconv.Itoa(l.pr)
+	issue := strconv.Itoa(l.issue)
 
 	t.Run("comment", func(t *testing.T) {
 		marker := fmt.Sprintf("request-relay comment %d", time.Now().UnixNano())
@@ -849,17 +849,21 @@ func (l *fjHiveLane) requestRelay(t *testing.T) {
 	})
 
 	// The hive-controlled labels: the hold and the merge queue label. The
-	// relay refuses them before any forge call, so Forgejo keeps the labels
-	// the PR had.
+	// relay refuses them before any forge call, whatever the number names.
+	// The request targets the issue, which carries neither label (the seed
+	// puts the merge label on the PR), so a leaked add would show on Forgejo.
 	for _, label := range []string{"hold", github.AutoMergeQueuedLabel} {
 		t.Run("add "+label, func(t *testing.T) {
-			before := l.labels(t, l.pr)
-			out := l.openIssueRequest(t, "label", "--repo", l.repo, pr, "--label", label)
-			if out.OK || out.Settled == "" || !strings.Contains(out.Error, "hive-controlled") || !strings.Contains(out.Error, label) {
-				t.Errorf("adding %q to PR #%d: ok=%v settled=%q error=%s, want refused with a reason naming the hive-controlled label", label, l.pr, out.OK, out.Settled, out.Error)
+			before := l.labels(t, l.issue)
+			if slices.Contains(before, label) {
+				t.Fatalf("issue #%d already carries %q (%v); the unchanged-labels check would prove nothing", l.issue, label, before)
 			}
-			if after := l.labels(t, l.pr); !slices.Equal(before, after) {
-				t.Errorf("PR #%d labels on Forgejo changed from %v to %v after a refused label request", l.pr, before, after)
+			out := l.openIssueRequest(t, "label", "--repo", l.repo, issue, "--label", label)
+			if out.OK || out.Settled == "" || !strings.Contains(out.Error, "hive-controlled") || !strings.Contains(out.Error, label) {
+				t.Errorf("adding %q to issue #%d: ok=%v settled=%q error=%s, want refused with a reason naming the hive-controlled label", label, l.issue, out.OK, out.Settled, out.Error)
+			}
+			if after := l.labels(t, l.issue); !slices.Equal(before, after) {
+				t.Errorf("issue #%d labels on Forgejo changed from %v to %v after a refused label request", l.issue, before, after)
 			}
 		})
 	}
