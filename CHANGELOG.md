@@ -11,6 +11,22 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-30 (v5.402.0)
+
+### Added
+
+- Task workflows, phase (c): the API and triggers. With `workflow.tasks.enabled` on, `/api/task-workflows` lists, validates, saves (owner, audited; a workflow with errors saves only disabled), deletes, starts runs with params, cancels, re-runs and approves held steps; every route answers 404 while the feature is off. A `schedule: {cron, tz, params}` in a spec starts runs on time (never overlapping a still-active run; `workflow.tasks.schedules_enabled`). For external schedulers, an owner can mint a run-trigger token scoped to one workflow: shown once, stored only as a hash in a keystore-sealed file, revocable, optionally expiring, accepted only on `/api/task-workflows/hooks/{name}/runs` to start a run or read its status, with every use and refusal audited and refusals rate limited; hosted hives let that one tree past the hub ingress and the spoke authenticates it (`workflow.tasks.trigger_tokens_enabled`) (#20645, #20642).
+- The public contribute page's Rankings table (`/contribute/leaderboard`) now shows each clanker's MTTR (30-day median time to merge) and Rework (30-day mean reworks per merged PR) after Abandoned, from the aggregates `GET /api/leaderboard` already publishes. The tooltip carries the all-time value, the CI and review split, and the sample size; under 5 PRs the value gets a "low sample" hint, no data shows a dash, and untracked rework says since when it is counted. On narrow screens the row reflows instead of scrolling sideways. No per-PR detail is shown ([#20697](https://github.com/hivecommons/hive/issues/20697), [#20604](https://github.com/hivecommons/hive/issues/20604)).
+
+### Changed
+
+- **Default change: Customers enrichment is now on by default, and devstats lookups are on by default for CNCF-project hives** ([#20704](https://github.com/hivecommons/hive/issues/20704)). Affected: every hive with the Customers section on (its default) that has not set `customers.enrichment.enabled`. After upgrading, enrichment and its gitdm source turn on (gitdm downloads the public cncf/gitdm files and sends nothing about any person), and on a hive whose managed repos include a repo of a CNCF project (found from the public devstats project and repo list) devstats also turns on, which sends each confirmed customer's GitHub login, never an email, to `devstats.cncf.io` within the hourly limit. Every other hive keeps devstats off, and detection fails closed. An explicit `enabled: true` or `enabled: false` in hive.yaml, Settings or the `HIVE_CUSTOMERS_ENRICHMENT_*` variables still wins, so a hive that saved `false` stays off. To opt out, set `customers.enrichment.devstats.enabled: false` (no logins sent) or `customers.enrichment.enabled: false` (no enrichment at all), or the matching `HIVE_CUSTOMERS_ENRICHMENT_DEVSTATS_ENABLED=false` / `HIVE_CUSTOMERS_ENRICHMENT_ENABLED=false`. Settings, Features, Customers now shows each switch's effective state and why, for example "On (default: CNCF project detected: Argo)" or "Off (set in config)". crowd.dev and auto-accept stay off by default.
+
+### Fixed
+
+- Mixed GitHub and forge hives no longer read workflow-dispatch replies or draft PRs for a forge repo from a same-named GitHub repo; a reply-gated forge item now fails closed instead (#19709).
+- On a mixed hive, the duplicate-PR guard no longer lists a forge repo's pull requests on GitHub or writes claim, in-progress, stage or blocked labels for a forge issue onto a same-named GitHub repo.
+
 ## 2026-11-30 (v5.401.0)
 
 ### Added
