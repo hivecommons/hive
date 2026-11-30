@@ -1,1 +1,1 @@
-- Re-verified the model list-price table against OpenRouter (no rate moved; list prices as of 2026-11-30).
+- Re-checked the model list-price table against OpenRouter where it lists a model and against the vendors' own price pages (list prices as of 2026-11-30): Gemini 3.8 Flash now carries Google's $0.75 / $3.75 / $0.075 (cached) and Kimi K2.7 Code Moonshot's $0.95 / $4.00 / $0.19, both of which OpenRouter quotes differently. Kimi K3 stays at $3 / $15, as Moonshot publishes. gpt-oss-120b has no vendor list price, so it keeps its current value.
