@@ -1,1 +1,0 @@
-- Fleet reports: a hive with a real org whose GitHub App is not installed, or whose github.installation_id is unset, no longer files github_app_not_installed upstream. The dashboard onboarding banner already tells the operator, matching v5. A tracker an earlier release opened closes through the normal recovery path.
