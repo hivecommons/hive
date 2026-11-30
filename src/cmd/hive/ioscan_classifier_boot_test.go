@@ -662,3 +662,88 @@ func TestIoscanClassifierGateway(t *testing.T) {
 		t.Fatalf("governor.litellm did not win over the gateway fallback:\n%s", logs.String())
 	}
 }
+
+// stubIoscanCLIAuthProbe replaces the fallback CLI's sign-in check for one
+// test and records which backends were probed.
+func stubIoscanCLIAuthProbe(t *testing.T, state ioscan.CLIAuthState) *[]string {
+	t.Helper()
+	var probed []string
+	prev := ioscanClassifierCLIAuthProbe
+	ioscanClassifierCLIAuthProbe = func(_ context.Context, backend string) ioscan.CLIAuthState {
+		probed = append(probed, backend)
+		return state
+	}
+	t.Cleanup(func() { ioscanClassifierCLIAuthProbe = prev })
+	return &probed
+}
+
+// A fallback CLI whose own sign-in check reports it signed out is not
+// installed (it would fail every score); the alert says why and points at
+// the model gateway instead (#20524).
+func TestInstallIoscanClassifier_SkipsSignedOutFallbackCLI(t *testing.T) {
+	probed := stubIoscanCLIAuthProbe(t, ioscan.CLIAuthSignedOut)
+	sink := &fakeClassifierSink{}
+	alerts := &fakeClassifierAlerts{}
+	logger, logs := ioscanBootLogger()
+	installIoscanClassifier(sink, alerts, ioscanBootConfigWithAgents(t, 6, "claude", "claude"), logger, ioscanBootNow)
+	if len(*probed) != 1 || (*probed)[0] != "claude" {
+		t.Fatalf("probed %v, want [claude]", *probed)
+	}
+	if _, ok := sink.classifier.(ioscan.UnavailableClassifier); !ok || sink.budget != 0 {
+		t.Fatalf("installed %T (budget %d), want UnavailableClassifier and no CLI budget", sink.classifier, sink.budget)
+	}
+	msg, ok := alerts.blocked()
+	if !ok {
+		t.Fatal("signed-out fallback CLI raised no blocked-kick alert")
+	}
+	for _, want := range []string{"claude CLI most of the hive's agents run on, which was skipped", "not signed in on the hive host", "add a model gateway", ioscanModelGatewaysLink} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("alert %q lacks %q", msg, want)
+		}
+	}
+	if !strings.Contains(logs.String(), "signed_out_cli=claude") {
+		t.Errorf("boot log does not name the signed-out CLI:\n%s", logs.String())
+	}
+
+	// Fail-open: nothing installed, no alert.
+	stubIoscanCLIAuthProbe(t, ioscan.CLIAuthSignedOut)
+	cfg := ioscanBootConfigWithAgents(t, 6, "claude")
+	cfg.Ioscan.Classifier.FailMode = "open"
+	sink, alerts = &fakeClassifierSink{}, &fakeClassifierAlerts{}
+	installIoscanClassifier(sink, alerts, cfg, logger, ioscanBootNow)
+	if _, ok := alerts.blocked(); ok || sink.sets != 0 {
+		t.Fatalf("fail-open with a signed-out CLI: alerts=%v sets=%d", alerts.alerts, sink.sets)
+	}
+}
+
+// A signed-in or unknown answer keeps today's fallback, and an explicit
+// backend or a resolved endpoint is never probed.
+func TestInstallIoscanClassifier_ProbeKeepsFallbackUnlessSignedOut(t *testing.T) {
+	for _, state := range []ioscan.CLIAuthState{ioscan.CLIAuthUnknown, ioscan.CLIAuthSignedIn} {
+		stubIoscanCLIAuthProbe(t, state)
+		sink := &fakeClassifierSink{}
+		logger, logs := ioscanBootLogger()
+		installIoscanClassifier(sink, &fakeClassifierAlerts{}, ioscanBootConfigWithAgents(t, 6, "claude"), logger, ioscanBootNow)
+		if _, ok := sink.classifier.(*ioscan.CachedClassifier); !ok {
+			t.Fatalf("state %v: installed %T, want the claude CLI classifier", state, sink.classifier)
+		}
+		if !strings.Contains(logs.String(), "backend_from_agents=true") {
+			t.Fatalf("state %v: fallback not used:\n%s", state, logs.String())
+		}
+	}
+
+	probed := stubIoscanCLIAuthProbe(t, ioscan.CLIAuthSignedOut)
+	cfg := ioscanBootConfigWithAgents(t, 6, "copilot")
+	cfg.Ioscan.Classifier.Backend = "claude"
+	sink := &fakeClassifierSink{}
+	installIoscanClassifier(sink, nil, cfg, slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)), ioscanBootNow)
+	if _, ok := sink.classifier.(*ioscan.CachedClassifier); !ok {
+		t.Fatalf("explicit backend: installed %T, want the CLI classifier", sink.classifier)
+	}
+	cfg = ioscanBootConfigWithAgents(t, 6, "claude")
+	cfg.Governor.LiteLLM.Endpoint = "http://litellm.example:4000"
+	installIoscanClassifier(&fakeClassifierSink{}, nil, cfg, slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)), ioscanBootNow)
+	if len(*probed) != 0 {
+		t.Fatalf("probed %v for an explicit backend or a resolved endpoint", *probed)
+	}
+}
