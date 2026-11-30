@@ -21,11 +21,12 @@ const REVIEWER = {
 };
 
 // setup wires the stubs every scenario needs and returns the recorded calls.
-function setup(preflight) {
+function setup(preflight, level) {
+  level = level || 5;
   const calls = [];
   const toasts = [];
   h.document.body.insertAdjacentHTML('beforeend', '<div id="acmm-overlay" class="acmm-overlay"><div id="acmm-apply-error"></div></div>');
-  h.define('_acmmPacks', [{ level: 5, name: 'Semi-Autonomous', agentCount: 4 }]);
+  h.define('_acmmPacks', [{ level: 5, name: 'Semi-Autonomous', agentCount: 4 }, { level: 6, name: 'Fully Autonomous', agentCount: 5 }]);
   h.define('showACMMLoading', () => {});
   h.define('hideACMMLoading', () => {});
   h.define('noteStatusMutation', () => {});
@@ -40,7 +41,7 @@ function setup(preflight) {
       if (preflight === null) status = 500;
       else body = preflight;
     } else if (/\/apply$/.test(url)) {
-      body = { level: 5, created: [], skipped: [] };
+      body = { level, created: [], skipped: [] };
     } else if (url === '/api/config/governor/security') {
       body = { ioscanFailMode: 'open' };
     }
@@ -86,9 +87,9 @@ function summary(d, rec, extra) {
 
 // clickAndRun opens the dialog, records it, clicks selector and lets the
 // apply finish.
-async function clickAndRun(preflight, selector) {
-  const rec = setup(preflight);
-  const done = h.call('applyACMMPack', 5);
+async function clickAndRun(preflight, selector, level) {
+  const rec = setup(preflight, level);
+  const done = h.call('applyACMMPack', level || 5);
   await settle();
   const d = dialog();
   const btn = d && d.overlay.querySelector(selector);
@@ -105,6 +106,7 @@ module.exports = {
   unmetApplyAnyway: () => clickAndRun({ level: 5, name: 'Semi-Autonomous', ready: false, unmet: [CLASSIFIER] }, '.acmm-pf-apply'),
   unmetSetNow: () => clickAndRun({ level: 5, name: 'Semi-Autonomous', ready: false, unmet: [CLASSIFIER, REVIEWER] }, '.acmm-pf-set'),
   unmetCancel: () => clickAndRun({ level: 5, name: 'Semi-Autonomous', ready: false, unmet: [CLASSIFIER] }, '.cancel'),
+  level6Unmet: () => clickAndRun({ level: 6, name: 'Fully Autonomous', ready: false, unmet: [CLASSIFIER, REVIEWER] }, '.acmm-pf-apply', 6),
   reviewerOnly: () => clickAndRun({ level: 5, name: 'Semi-Autonomous', ready: false, unmet: [REVIEWER] }, '.acmm-pf-apply'),
 };
 

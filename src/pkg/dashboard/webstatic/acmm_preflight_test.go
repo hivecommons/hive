@@ -123,6 +123,24 @@ func TestACMMApplyPreflightListsUnmetAndChoices(t *testing.T) {
 	}
 }
 
+// The preflight dialog keeps the apply summary and, at Level 6, the
+// unattended-merge warning that the plain confirm shows.
+func TestACMMApplyPreflightKeepsSummaryAndL6Warning(t *testing.T) {
+	got := acmmPreflightScenario(t, "level6Unmet")
+	for _, s := range []string{"This will:\n• Create 5 agent(s)", "Pause agents not in this level's pack", "Resume agents that are in this level's pack", "Level 6 merges unattended", "https://docs.hivecommons.dev/docs/hive/running-at-level-6"} {
+		if !strings.Contains(got.Body, s) {
+			t.Errorf("body missing %q: %q", s, got.Body)
+		}
+	}
+	if want := []string{"GET /api/packs/6/preflight", "POST /api/packs/6/apply"}; !slices.Equal(got.methods(), want) {
+		t.Errorf("calls = %v, want %v", got.methods(), want)
+	}
+	l5 := acmmPreflightScenario(t, "unmetApplyAnyway")
+	if !strings.Contains(l5.Body, "This will:\n• Create 4 agent(s)") || strings.Contains(l5.Body, "Level 6 merges unattended") {
+		t.Errorf("L5 preflight body = %q, want the summary without the L6 warning", l5.Body)
+	}
+}
+
 func TestACMMApplyPreflightApplyAnyway(t *testing.T) {
 	got := acmmPreflightScenario(t, "unmetApplyAnyway")
 	if want := []string{acmmPreflightGET, acmmApplyPOST}; !slices.Equal(got.methods(), want) {

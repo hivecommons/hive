@@ -352,6 +352,13 @@
       }
     }
 
+    // What an apply does, plus the Level 6 operating-guide warning. Both the
+    // plain confirm and the preflight dialog show it, so an operator always
+    // sees it before the level is applied.
+    function acmmApplySummary(level, pack) {
+      return `This will:\n• Create ${pack.agentCount} agent(s) (existing agents with the same name are skipped)\n• Pause agents not in this level's pack\n• Resume agents that are in this level's pack${level === 6 ? '\n\nLevel 6 merges unattended. Read the operating guide first: https://docs.hivecommons.dev/docs/hive/running-at-level-6' : ''}`;
+    }
+
     // Resolves 'apply', 'failopen', { anchor } (Set it now) or false (Cancel).
     function acmmPreflightChoice(level, pack, unmet) {
       const classifier = unmet.some(u => u && u.id === 'ioscan-classifier');
@@ -364,6 +371,7 @@
         '<div class="mt-2"><strong>Apply anyway</strong> applies the level now.' + (classifier ? ' The input classifier fails closed, so kicks that carry untrusted text are withheld until it is configured.' : ' The settings above stay unset until you configure them.') + '</div>',
         classifier ? '<div class="mt-2"><strong>Apply with classifier fail-open</strong> applies the level and sets the ioscan fail mode to open, so text passes on rule-cleaned when the classifier cannot answer.</div>' : '',
         '<div class="mt-2">Setting a reviewer endpoint turns the Trajectory Review lane into a running lane. It pauses agents on divergence by default (<code>governor.trajectory.on_divergence</code>, default <code>pause</code>).</div>',
+        `<div class="mt-2 acmm-pf-summary">${hiveDialogEscape(acmmApplySummary(level, pack))}</div>`,
       ].join('');
       return new Promise(resolve => {
         const overlay = document.createElement('div');
@@ -410,7 +418,7 @@
         if (!choice) return;
         if (typeof choice === 'object' && choice.anchor) { openACMMPreflightAnchor(choice.anchor); return; }
         failOpen = choice === 'failopen';
-      } else if (!(await hiveConfirm(`Apply ACMM Level ${level} (${pack.name})?\n\nThis will:\n• Create ${pack.agentCount} agent(s) (existing agents with the same name are skipped)\n• Pause agents not in this level's pack\n• Resume agents that are in this level's pack${level === 6 ? '\n\nLevel 6 merges unattended. Read the operating guide first: https://docs.hivecommons.dev/docs/hive/running-at-level-6' : ''}`))) return;
+      } else if (!(await hiveConfirm(`Apply ACMM Level ${level} (${pack.name})?\n\n${acmmApplySummary(level, pack)}`))) return;
 
       showACMMLoading('Applying Level ' + level + '…');
       try {
