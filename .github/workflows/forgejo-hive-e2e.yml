@@ -1,5 +1,5 @@
 # Forgejo-only hive e2e: the spoke's forge relays against a real Forgejo
-# (hivecommons/hive#20414, #20415, #20418).
+# (hivecommons/hive#20414, #20415, #20416, #20417, #20418).
 #
 # forgejo-smoke.yml, forgejo-e2e.yml and forgejo-jwt.yml test the forge
 # adapter, the push broker and the minted JWTs. None of them runs the forge
@@ -10,7 +10,8 @@
 #     private CA) that also publishes the key list `hive forge key-list`
 #     writes, so forgejo.integration JWTs are accepted;
 #   - seeds a PRIVATE repo with an issue and a PR that carries a commit
-#     status, a comment and a review;
+#     status, a comment, a review and the automerge label a second writer
+#     added;
 #   - runs TestForgejoHiveLane (src/cmd/hive, build tag forgejo_hive_e2e). It
 #     starts the spoke's forge request relay with project.forge: forgejo, the
 #     constructor and poll loop the hive boots (main.go), on the production
@@ -26,6 +27,26 @@
 #                    request without an "unsupported" reason (#20296). The
 #                    `run view --log` forms need a Forgejo Actions runner and
 #                    are skipped with that reason.
+#   push-relay       hive-push-branch puts a signed branch on Forgejo; an
+#                    unsigned hive commit and the default branch are refused
+#                    and the forge is unchanged.
+#   request-relay    a hive-open-issue comment lands on the issue; adding
+#                    hold or lgtm is refused with a reason and the Forgejo
+#                    labels do not change.
+#   record-verdict   hive-review --record-verdict is recorded, and the next
+#                    verdict refresh has an aggregate for the PR's current
+#                    head, which marks it [hive-reviewed: ...] in the next
+#                    kick (#20288).
+#   ci-state         after a failure commit status on the PR head, the
+#                    enumeration reports CI failure and the mergeability, the
+#                    merge verdict is not eligible and the Projects card band
+#                    is Blocked (#20363, #20365, #20367).
+#   dashboard-hold   the dashboard hold endpoint puts the hive hold label on
+#                    the PR, the Forgejo automerge sweep then refuses it, and
+#                    Release removes the label (#20359, #20362).
+# Not yet covered: catalog-contract and contributor-assign (#20417). A
+# Forgejo-only hive lists no repository in /api/contribute/repositories and
+# gives no reason there, and contributor work on Forgejo is #20413.
 #
 # NOT a required check. Promote it once it has run green for two weeks, like
 # the other Forgejo lanes. GitHub-hosted runners only: the lane needs docker
@@ -45,9 +66,18 @@ on:
     paths:
       - 'src/cmd/hive/forge_*relay*.go'
       - 'src/cmd/hive/forge_remote*.go'
+      - 'src/cmd/hive/forge_enumerate*.go'
+      - 'src/cmd/hive/forgejo_sweeps*.go'
+      - 'src/cmd/hive/merge_eligibility*.go'
       - 'src/cmd/hive/forgejo_hive_e2e_test.go'
       - 'src/pkg/dashboard/api_contribute*.go'
       - 'src/pkg/dashboard/contribute_*.go'
+      - 'src/pkg/dashboard/api_repo_hold*.go'
+      - 'src/pkg/dashboard/bands*.go'
+      - 'src/pkg/forgesweep/**'
+      - 'src/pkg/github/issue_request_label.go'
+      - 'src/pkg/github/push_branch_request_watcher.go'
+      - 'src/pkg/github/review_verdict_relay.go'
       - 'src/pkg/scheduler/kick_mode_text*.go'
       - 'bin/contributor-relay.js'
       - 'bin/hive-clone.sh'
@@ -98,7 +128,7 @@ jobs:
       - name: Guard shared Go cache (fall back when the runner volume is full)
         run: bash "$GITHUB_WORKSPACE/.github/scripts/go-cache-guard.sh"
 
-      - name: Forgejo-only hive scenarios (clone-private, read-relay, kick-tools-live)
+      - name: Forgejo-only hive scenarios (clone-private, read-relay, kick-tools-live, push-relay, request-relay, record-verdict, ci-state, dashboard-hold)
         env:
           FORGEJO_IMAGE: codeberg.org/forgejo/forgejo:17.0.2@sha256:879f4f10a98e3e167b32cde5f7ae3af0163d50bfacf567559a27a0e95a95670c
           NGINX_IMAGE: docker.io/library/nginx:1.29-alpine@sha256:5616878291a2eed594aee8db4dade5878cf7edcb475e59193904b198d9b830de

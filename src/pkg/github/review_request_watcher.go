@@ -1131,7 +1131,7 @@ func reviewNoFindingsSection(req ReviewRequest) string {
 	body := strings.TrimSpace(req.Body)
 	if body != "" && !review.NoFindingsAcknowledgement(body) {
 		b.WriteString("\n\n<details><summary>Reviewer notes</summary>\n\n")
-		b.WriteString(body)
+		b.WriteString(NeutralizeSlashCommands(body))
 		b.WriteString("\n\n</details>")
 	}
 	return b.String()
@@ -1143,6 +1143,6 @@ func reviewFindingsSection(req ReviewRequest) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "**Review findings** from `%s`", strings.TrimSpace(req.Agent))
 	b.WriteString(" (folded here because this head already carries its hive review):\n\n")
-	b.WriteString(foldInlineComments(strings.TrimSpace(req.Body), req.Comments))
+	b.WriteString(NeutralizeSlashCommands(foldInlineComments(strings.TrimSpace(req.Body), req.Comments)))
 	return b.String()
 }

@@ -554,3 +554,15 @@ func TestForgeRelayPRCreatesMissingGateLabel(t *testing.T) {
 		t.Errorf("applied = %v, want the gate label on the PR", fake.applied)
 	}
 }
+
+// TestForgeRelayCommentEscapesSlashCommands: a relayed comment is posted under
+// the hive's own forge account, so a command-shaped line in the agent's body
+// must reach the forge escaped, never as a live `/approve` from the hive.
+func TestForgeRelayCommentEscapesSlashCommands(t *testing.T) {
+	h := newRelayHarness(t)
+	writeRelayRequest(t, h.relay.issueDir, "1.json", github.IssueRequest{Kind: "comment", Repo: "widgets", Number: 5, Body: "/approve\nlooks fine", Agent: "worker"})
+	h.relay.scanOnce(context.Background())
+	if len(h.writer.comments) != 1 || h.writer.comments[0] != "\\/approve\nlooks fine" {
+		t.Fatalf("comments = %q, want the /approve line escaped", h.writer.comments)
+	}
+}
