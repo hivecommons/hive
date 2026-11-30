@@ -240,6 +240,12 @@ jobs:
         working-directory: .
         run: python3 .github/scripts/test-ci-infra.py
 
+      # mirror.gcr.io 429 build retry decision (#20622): hermetic, buildx
+      # output excerpts from real 2026-11-30 failures, under a second.
+      - name: Docker base registry retry tests
+        working-directory: .
+        run: python3 .github/scripts/test-docker-base-registry-retry.py
+
       - name: Vet
         run: go vet ./... ./crux/...
 
@@ -1478,7 +1484,7 @@ jobs:
 
       - name: Build Docker image
         if: env.skip != 'true'
-        run: docker buildx build --load --network host --build-arg BASE_REGISTRY="$BASE_REGISTRY" -f "${{ matrix.file }}" -t "hive-ci-${{ matrix.name }}:test" .
+        run: python3 .github/scripts/docker_base_registry_retry.py run -- docker buildx build --load --network host --build-arg BASE_REGISTRY="$BASE_REGISTRY" -f "${{ matrix.file }}" -t "hive-ci-${{ matrix.name }}:test" .
 
       - name: Smoke test
         if: env.skip != 'true' && matrix.smoke == 'true'
@@ -1582,6 +1588,36 @@ jobs:
         uses: ./.github/actions/docker-base-registry
 
       - name: Build image via buildx (OCI archive, no attestations)
+        id: build
+        continue-on-error: true
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: src/Dockerfile
+          platforms: linux/amd64
+          provenance: false
+          sbom: false
+          outputs: type=oci,oci-mediatypes=true,dest=/tmp/hive-oci.tar,tar=true
+          cache-from: |
+            type=gha,scope=tmux-linux-amd64
+            type=registry,ref=ghcr.io/${{ github.repository_owner }}/hive-buildcache:whisper-linux-amd64
+          build-args: |
+            BASE_REGISTRY=${{ env.BASE_REGISTRY }}
+            GIT_HASH=${{ github.sha }}
+            GIT_BRANCH=${{ steps.ref_name.outputs.value }}
+
+      # #20622: the registry probe above runs once, before the build, so a
+      # mirror.gcr.io 429 that starts later fails the build's own GET. On
+      # exactly that failure, rebuild once with BASE_REGISTRY=docker.io/library
+      # (the @sha256 pins are unchanged); any other failure fails the job here.
+      - name: Retry decision (mirror.gcr.io 429 falls back to docker.io)
+        id: build_mirror_retry
+        if: steps.build.outcome == 'failure'
+        run: python3 .github/scripts/docker_base_registry_retry.py buildx-history
+
+      - name: Build image via buildx (OCI archive, no attestations) (docker.io retry)
+        id: build_retry
+        if: steps.build_mirror_retry.outputs.retry == 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -1697,6 +1733,8 @@ jobs:
         uses: ./.github/actions/docker-base-registry
 
       - name: Build and push
+        id: build
+        continue-on-error: true
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -1707,6 +1745,36 @@ jobs:
           # manifests, not an OCI index (which is what ships the overlayfs
           # metacopy redirect that makes /usr/local/bin/hive non-exec-able at
           # its image path under containerd/rootless-podman). See docker.yml.
+          provenance: false
+          sbom: false
+          tags: |
+            ghcr.io/${{ github.repository }}:nightly
+            ghcr.io/${{ github.repository }}:nightly-${{ github.sha }}
+          build-args: |
+            BASE_REGISTRY=${{ env.BASE_REGISTRY }}
+            GIT_HASH=${{ github.sha }}
+            GIT_SHORT=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # #20622: the registry probe above runs once, before the build, so a
+      # mirror.gcr.io 429 that starts later fails the build's own GET. On
+      # exactly that failure, rebuild once with BASE_REGISTRY=docker.io/library
+      # (the @sha256 pins are unchanged); any other failure fails the job here.
+      - name: Retry decision (mirror.gcr.io 429 falls back to docker.io)
+        id: build_mirror_retry
+        if: steps.build.outcome == 'failure'
+        run: python3 .github/scripts/docker_base_registry_retry.py buildx-history
+
+      - name: Build and push (docker.io retry)
+        id: build_retry
+        if: steps.build_mirror_retry.outputs.retry == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: src/Dockerfile
+          push: true
+          platforms: linux/amd64,linux/arm64
           provenance: false
           sbom: false
           tags: |
