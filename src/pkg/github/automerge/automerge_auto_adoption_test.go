@@ -181,8 +181,8 @@ func TestAutoAdoptionExampleRows(t *testing.T) {
 // author-reply tests send PR 7 back for: the only 072 the hold applies to.
 var askedVerdict = ContributorLaneVerdict{Configured: true, Verdict: "changes_requested", HumanSummaries: []string{"rename the flag"}}
 
-// approvedVerdict is an approving verdict on the head.
-var approvedVerdict = ContributorLaneVerdict{Configured: true, Approved: true, Verdict: "approve"}
+// authorReplyApprovedVerdict is an approving verdict on the head.
+var authorReplyApprovedVerdict = ContributorLaneVerdict{Configured: true, Approved: true, Verdict: "approve"}
 
 // observeAsked is observe with the swarm's verdict v noted on PR 7 for the
 // pass, as the contributor lane notes it.
@@ -365,7 +365,7 @@ func TestAutoAdoptionAuthorReplyParkHoldsWhateverTheLaneReads(t *testing.T) {
 	h.setPRComments(prComment(1, "mallory", "User", nudged.Add(5*time.Minute)))
 	parkAuthorReply(t, h, nudged)
 
-	h.passAt(nudged, 20*time.Minute, "aaa", authorReplyAt085, "check-pending", approvedVerdict)
+	h.passAt(nudged, 20*time.Minute, "aaa", authorReplyAt085, "check-pending", authorReplyApprovedVerdict)
 	rec, _ := h.e.stageStoreOrShared().Get(stageKey("acme", "widget", 7))
 	if rec.Stage != stagelabels.NeedsDecision || rec.Reason != stagelabels.LaneReasonAuthorRepliedAfterNudge {
 		t.Fatalf("park dropped on a pass reading another stage: stage=%v reason=%q added=%v removed=%v", rec.Stage, rec.Reason, h.api.added, h.api.removed)
@@ -462,12 +462,12 @@ func TestAutoAdoptionAuthorReplyOnlyForReviewAsks(t *testing.T) {
 	const red = "required-check-failing:unit"
 	h.sink.presence = &ContributorPresence{Registered: true, Online: false}
 	nudged := h.clock.at
-	h.observeAsked(adoptPR(7, "aaa"), red, approvedVerdict)
+	h.observeAsked(adoptPR(7, "aaa"), red, authorReplyApprovedVerdict)
 	if len(nudgeComments(h.api)) != 1 {
 		t.Fatalf("no nudge: %v", h.api.comments)
 	}
 	h.setPRComments(prComment(1, "mallory", "User", nudged.Add(5*time.Minute)))
-	h.passAt(nudged, 16*time.Minute, "aaa", authorReplyAt072, red, approvedVerdict)
+	h.passAt(nudged, 16*time.Minute, "aaa", authorReplyAt072, red, authorReplyApprovedVerdict)
 	if c := adoptionComments(h.api); len(c) != 1 || !strings.Contains(c[0], "reason="+AdoptReasonOffline) {
 		t.Fatalf("red-CI 072 not adopted as today: pulls=%d comments=%v", len(h.adopt.pulls), h.api.comments)
 	}
@@ -591,7 +591,7 @@ func TestAutoAdoptionAuthorReplyApprovalHoldsDirectionAdopts(t *testing.T) {
 		adopted bool
 	}{
 		{"approval, review still asks", review.HumanChangeRequestKindApprove, red, askedVerdict, false},
-		{"approval, review no longer asks", review.HumanChangeRequestKindApprove, red, approvedVerdict, true},
+		{"approval, review no longer asks", review.HumanChangeRequestKindApprove, red, authorReplyApprovedVerdict, true},
 		{"direction", "", contributorLaneReasonChangesRequested, askedVerdict, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
