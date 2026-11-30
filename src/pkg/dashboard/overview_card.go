@@ -883,6 +883,14 @@ func cardIssueVerdictBand(row cardIssueRow, v cardVerdict, in cardInputs) Overvi
 		return cardBand(cardBandNotWork, code, "A tracker or umbrella issue; its child issues carry the work.")
 	case withheldReasonUmbrella:
 		return cardBand(cardBandNotWork, code, "An umbrella or epic issue; the owner and the hive coordinate it, so the contributor queue does not offer it.")
+	case contributorAdmissionReasonHeld:
+		return cardBand(cardBandHumanHold, code, "A maintainer put a hold label on it; it moves when the hold is released.")
+	case contributorAdmissionReasonAwaitingTriage:
+		// Reporter trust: the reporter is not trusted, so the queue waits for
+		// a maintainer's triage. The ownership decision owns whether that is
+		// the reader's turn; the verdict alone does not move it into Your
+		// turn, so the card and the your-turn surfaces keep agreeing.
+		return cardBand(cardBandWaitingOnItem, code, "Reporter trust is on: it waits for a maintainer to triage it before agents may take it.")
 	case withheldReasonHumanOnly:
 		// The same band a needs-human park gets (parkedOwnership).
 		return cardBand(cardBandReview, code, "It waits on something only a person can do (needs-human or human-only).")

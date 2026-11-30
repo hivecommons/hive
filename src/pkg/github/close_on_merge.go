@@ -574,8 +574,7 @@ func closeOnMergePRClaimsIssue(pr *gh.PullRequest, prRepo, issueRepo string, iss
 	if pr == nil || issue <= 0 {
 		return false
 	}
-	text := pr.GetTitle() + "\n" + pr.GetBody()
-	if _, ok := FindClosingKeywordReference(text, prRepo, issueRepo, issue); ok {
+	if closeOnMergePRHasClosingKeyword(pr, prRepo, issueRepo, issue) {
 		return true
 	}
 	// A dependency bot's branch number is a version, not an issue
@@ -584,6 +583,16 @@ func closeOnMergePRClaimsIssue(pr *gh.PullRequest, prRepo, issueRepo string, iss
 		return true
 	}
 	return false
+}
+
+// closeOnMergePRHasClosingKeyword reports whether the PR title or body names
+// the issue with an explicit closing keyword (Fixes/Closes/Resolves).
+func closeOnMergePRHasClosingKeyword(pr *gh.PullRequest, prRepo, issueRepo string, issue int) bool {
+	if pr == nil || issue <= 0 {
+		return false
+	}
+	_, ok := FindClosingKeywordReference(pr.GetTitle()+"\n"+pr.GetBody(), prRepo, issueRepo, issue)
+	return ok
 }
 
 func closeOnMergePRRefsIssue(pr *gh.PullRequest, prRepo, issueRepo string, issue int) bool {
@@ -692,8 +701,8 @@ func (c *Client) closeIssueForMergedPRClaimWithIssue(ctx context.Context, issueR
 		if opts.Logger != nil {
 			// This is PR metadata, not a failed runtime operation. WARN would
 			// turn repeated sweeps into an unclassified fleet self-report.
-			opts.Logger.Info("close-on-merge: PR used non-closing Refs for its claimed issue",
-				"repo", issueRepo, "issue", issueNumber, "pr", pr.GetNumber(), "author", author)
+			opts.Logger.Info("close-on-merge: PR used non-closing Refs for its claimed issue; leaving it open",
+				"repo", issueRepo, "issue", issueNumber, "pr", pr.GetNumber(), "author", author, "reason", "refs_only")
 		}
 	}
 	owner, repoName := c.splitRepo(issueRepo)

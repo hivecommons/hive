@@ -14,6 +14,7 @@ import (
 	"github.com/hivecommons/hive/pkg/beads"
 	itemblocker "github.com/hivecommons/hive/pkg/blocker"
 	"github.com/hivecommons/hive/pkg/claims"
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/ioscan"
@@ -163,6 +164,10 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// Lane write allowlist (#9587), same live-config contract as the two
 	// predicates above.
 	client.SetWriteAllowlistFunc(b.cfg.AgentMayWrite)
+	// Per-repo open-PRs mode (repo_policies[].open_prs), enforced on the
+	// relay and sandbox PR paths at every ACMM level, so it is installed
+	// whether or not the hive has a usable App (repo_open_prs.go).
+	client.SetPROpenModeGate(hiveOpenPRsGate(func() *config.Config { return b.cfg }, b.logger))
 	// Per-lane mention sanitizing for relay-posted bodies (#9587), same
 	// live-config contract.
 	client.SetMentionNeutralizeFunc(b.cfg.WriteSurfaceNeutralizesMentions)
@@ -531,22 +536,7 @@ func (b *boot) applyGitHubClientDashboardHooks(client *github.Client) {
 	// trailer toggle is on. The same stream feeds the lifecycle timeline:
 	// agent_pr_created → pr_opened and pr_merged → merged, see
 	// recordLifecycleFromAudit.
-	client.SetAttributionAuditRecord(func(rec github.AuditRecord) {
-		b.dashSrv.AuditLogRecord("system", rec.Action, rec.Detail, rec.Agent, rec.Repo, rec.Target)
-		recordLifecycleFromAudit(b.dashSrv, b.cfg.Project.Org, rec)
-		b.dashSrv.ApplyPRTerminalAudit(rec)
-		// #10927/#10933: the agent card's "what is it on" and stale warning
-		// read each agent's last hive-mediated write.
-		dashboard.RecordAgentLastAction(rec, time.Now())
-		// A PR the hive merged or closed itself leaves the tracker and the
-		// governor's cached snapshot now, instead of waiting for GitHub's
-		// `closed` delivery to come back round through the hub.
-		evictHiveClosedPR(b.dashSrv, rec, time.Now())
-		// #18493: a PR the hive merged or closed releases its topic claim.
-		if state := topicStateForAudit(rec.Action); state != "" {
-			releaseTopicClaimsForPR(b.beadStores, rec.Repo, rec.Target, state, b.logger)
-		}
-	})
+	client.SetAttributionAuditRecord(b.recordWriteAudit)
 	client.SetPRTerminalObservedHook(func(obs github.PRTerminalObservation) {
 		// #18493: an observed merge or close releases the PR's topic claim.
 		if state := topicStateForTerminal(obs.State); state != "" {
@@ -692,6 +682,30 @@ func recordPRTerminalObservedAudit(audit prTerminalAuditRecorder, org string, ob
 		audit.AuditLogRecordAt(ts, "system", github.AuditActionPRClosed,
 			fmt.Sprintf("repo=%s, number=%d, path=%s, reason=observed_closed, actor=%s", repo, obs.Number, path, obs.Actor),
 			github.AttributionAgentGovernor, repo, obs.Number)
+	}
+}
+
+// recordWriteAudit is the typed audit sink (#9587) for every hive-mediated
+// write: the GitHub client's attribution trail and the forge push relay
+// (#19960) both record here, so repo and target land as first-class audit
+// fields and the same entries feed the lifecycle timeline and the agent card.
+func (b *boot) recordWriteAudit(rec github.AuditRecord) {
+	if b.dashSrv == nil || b.cfg == nil {
+		return
+	}
+	b.dashSrv.AuditLogRecord("system", rec.Action, rec.Detail, rec.Agent, rec.Repo, rec.Target)
+	recordLifecycleFromAudit(b.dashSrv, b.cfg.Project.Org, rec)
+	b.dashSrv.ApplyPRTerminalAudit(rec)
+	// #10927/#10933: the agent card's "what is it on" and stale warning
+	// read each agent's last hive-mediated write.
+	dashboard.RecordAgentLastAction(rec, time.Now())
+	// A PR the hive merged or closed itself leaves the tracker and the
+	// governor's cached snapshot now, instead of waiting for GitHub's
+	// `closed` delivery to come back round through the hub.
+	evictHiveClosedPR(b.dashSrv, rec, time.Now())
+	// #18493: a PR the hive merged or closed releases its topic claim.
+	if state := topicStateForAudit(rec.Action); state != "" {
+		releaseTopicClaimsForPR(b.beadStores, rec.Repo, rec.Target, state, b.logger)
 	}
 }
 

@@ -1575,6 +1575,15 @@ func (c *Engine) evaluateContributorLanePR(ctx context.Context, displayRepo, own
 	c.noteStageRole(owner, repo, number, stagelabels.RoleFromTier(claim.ObservedTier, policy.RequireTiers))
 	fullRepo := owner + "/" + repo
 	verdict := c.contributorLaneVerdictFor(fullRepo, number, headSHA)
+	// A maintainer's approval of a head the author's written reply parked
+	// answers the swarm's changes request for that head only
+	// (authorReplyApproval): the lane and the stage engine read it as
+	// approved, so it goes on to the merge gates instead of back to 072.
+	if login, ok := c.authorReplyApproval(ctx, owner, repo, number, pr.GetBase().GetRef(), headSHA, author, stageDetail{Verdict: verdict, VerdictKnown: true}, func() bool { return true }, true); ok {
+		verdict = authorReplyApproved(verdict, login, headSHA)
+		c.noteStageTrustedHumanApproval(owner, repo, number, headSHA, login)
+		c.info("contributor-lane reviewer changes request answered by an approval of the author-replied head", "repo", displayRepo, "pr", number, "head", headSHA, "approver", login)
+	}
 	eval.verdict = verdict
 	c.noteStageVerdict(owner, repo, number, verdict)
 	// A trusted head-scoped change request answers the swarm's question
@@ -1761,6 +1770,12 @@ func (c *Engine) evaluateContributorLanePR(ctx context.Context, displayRepo, own
 	}
 	if linkedReason, err := c.linkedIssueGate(ctx, owner, repo, pr); err != nil || linkedReason != "" {
 		return eval, linkedReason, err
+	}
+	// Decision gate (auto_merge.decision_gate): a credential, keystore, auth
+	// or secret path waits for a person's decision on this head; the swarm
+	// verdict and the soak are not that decision.
+	if decisionReason, err := c.decisionGate(ctx, displayRepo, owner, repo, pr, headSHA); err != nil || decisionReason != "" {
+		return eval, decisionReason, err
 	}
 	// Current-base gate (hivecommons/hive#13634): only a green, soaked,
 	// approved head is worth an update-branch commit; a relay evaluation
@@ -1965,6 +1980,11 @@ func contributorLaneMergeComment(author string, claim contributorClaimMatch, soa
 		verdictText = "no reviewer agent configured"
 	case !verdict.Approved:
 		verdictText = "reviewer verdict not required"
+	}
+	if by := authorReplyApprovedBy(verdict); by != "" {
+		// The review asked for changes and a maintainer approved the head
+		// as is after the author's written reply (authorReplyApproved).
+		verdictText = "the review asked for changes; approved as is by @" + strings.TrimPrefix(by, "@") + " after the author's reply"
 	}
 	login := strings.TrimPrefix(author, "@")
 	if claim.admittedByAdoption() {

@@ -248,8 +248,9 @@ type Config struct {
 	// on). Nothing it stores leaves the hive.
 	Customers CustomersConfig `yaml:"customers,omitempty" json:"customers,omitempty"`
 	// Ask is the optional Ask AI help panel (#19177): docs questions answered
-	// server side by Kapa.ai, directly or through the hub relay. Default off
-	// and inert when unconfigured. See src/docs/design/dashboard-ask-ai-help.md.
+	// server side by Kapa.ai, directly or through the hub relay. Default on in
+	// hub mode for a hosted hive with a hub link and a hive id; default off and
+	// inert everywhere else. See src/docs/design/dashboard-ask-ai-help.md.
 	Ask AskConfig `yaml:"ask,omitempty" json:"ask,omitempty"`
 	// DuplicateSweep gates the cross-PR duplicate suggestion pass
 	// (hivecommons/hive#7469 capability B). Default off → zero behaviour
@@ -355,6 +356,11 @@ type Config struct {
 	// from or last saved to; Save refuses to overwrite a file whose content
 	// changed since (hivecommons/hive#19561). See disk_state.go.
 	disk *diskLayers
+	// overlayCarry holds the dashboard overlay content this config could
+	// not load (unknown or unparseable blocks, or an unparseable file) so
+	// saving the overlay keeps it instead of erasing it
+	// (hivecommons/hive#19740). See overlay_carry.go.
+	overlayCarry *overlayCarryState
 	// LaunchCmdDegradations lists the base-config agents whose launch_cmd the
 	// loader dropped because it contradicted the agent's backend, so the
 	// dashboard can raise a banner for each. Runtime-only; see

@@ -305,6 +305,7 @@ const (
 	stageLaneSelf        = prstage.StageLaneSelf
 	stageLaneTrusted     = prstage.StageLaneTrusted
 	stageLaneContributor = contributorLaneTier
+	stageLaneWorkflow    = prstage.StageLaneWorkflow
 )
 
 var stageLanePrecedence = map[string]int{stageLaneSelf: 3, stageLaneTrusted: 2, stageLaneContributor: 1}
@@ -477,6 +478,13 @@ func (t *StageTracker) record(obs stageObservation) {
 		t.obs[key] = lanes
 	}
 	lanes[obs.Lane] = obs
+}
+
+// has reports whether any lane recorded key since the last drain.
+func (t *StageTracker) has(key string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return len(t.obs[key]) > 0
 }
 
 // drain returns and clears the cycle's observations, sorted by key.
@@ -754,10 +762,11 @@ func (c *Engine) noteStageHumanChangeRequest(owner, repo string, number int, hea
 // when the hive's own base refresh is all that moved the head
 // (hivecommons/hive#15649). A direction the "Let hive decide" delegate
 // recorded gives way to a trusted approval of the head after it
-// (supersedeDelegatedDirection).
-func (c *Engine) foldRecordedDecision(ctx context.Context, list []stageObservation) {
+// (supersedeDelegatedDirection). It returns the heads whose approval it
+// took back this pass (dropRevokedApproval), for foldHeadApproval.
+func (c *Engine) foldRecordedDecision(ctx context.Context, list []stageObservation) map[string]bool {
 	if c == nil || c.humanChangeRequests == nil {
-		return
+		return nil
 	}
 	// The delegated-direction reads run once per head per pass, on the first
 	// observation that reaches it (tried). superseded is the direction an
@@ -767,6 +776,7 @@ func (c *Engine) foldRecordedDecision(ctx context.Context, list []stageObservati
 	tried := map[string]bool{}
 	superseded := map[string]review.HumanChangeRequest{}
 	revoked := map[string]review.HumanChangeRequest{}
+	revokedHeads := map[string]bool{}
 	for i := range list {
 		o := &list[i]
 		if o.HeadSHA == "" {
@@ -779,6 +789,7 @@ func (c *Engine) foldRecordedDecision(ctx context.Context, list []stageObservati
 		}
 		if approval, dropped := revoked[o.HeadSHA]; dropped && (!ok || !req.IsApproval()) {
 			dropRevokedApproval(o, approval)
+			revokedHeads[o.HeadSHA] = true
 		}
 		if !ok {
 			continue
@@ -799,12 +810,61 @@ func (c *Engine) foldRecordedDecision(ctx context.Context, list []stageObservati
 			// approval before it reconciled it away as dismissed. The
 			// instruction is what the next pass reads, so answer with it now.
 			dropRevokedApproval(o, review.HumanChangeRequest{Actor: v.DecisionAnsweredBy})
+			revokedHeads[o.HeadSHA] = true
 		}
 		if o.Detail.VerdictKnown && o.Detail.Verdict.DecisionAnswered && o.Detail.Verdict.DecisionAnsweredHead == o.HeadSHA {
 			continue
 		}
 		o.Detail.Verdict = o.Detail.Verdict.WithDecisionAnswer(strings.ToLower(req.Actor), o.HeadSHA, req.Directive())
 		o.Detail = normalizeStageDetail(o.Detail)
+	}
+	return revokedHeads
+}
+
+// foldHeadApproval stamps a trusted approval on the head onto every
+// observation of a requires_human head no lane noted it on this pass. A
+// lane notes the approval only when it reads it, and the contributor lane
+// refuses an author it does not admit before that read. Without the fold
+// such a PR derived 085 on most passes, and 090 (or 060 while its checks or
+// soak ran) on the one pass after the human route's own read noted the
+// approval for the next drain: the stage flipped on an unchanged head. The
+// approval answers the verdict (hivecommons/hive#14568) whichever pass reads
+// it, so it is read here, before the opinion is formed, from the head's
+// reviews and recorded decisions (headTrustedApproval, cached per head like
+// the human route's read, so a dismissal stops counting within the TTL).
+// A head in revoked had its approval taken back this pass
+// (foldRecordedDecision): it is not read, and the cached read from before
+// the dismissal is dropped, so neither this fold nor the human route puts
+// the approval back.
+func (c *Engine) foldHeadApproval(ctx context.Context, tracker *StageTracker, list []stageObservation, revoked map[string]bool, now time.Time) {
+	for i := range list {
+		o := &list[i]
+		d := normalizeStageDetail(o.Detail)
+		head := strings.TrimSpace(o.HeadSHA)
+		if head == "" {
+			continue
+		}
+		key := stageKey(o.Owner, o.Repo, o.Number)
+		if revoked[o.HeadSHA] {
+			if tracker != nil {
+				tracker.mu.Lock()
+				if entry, ok := tracker.approvals[key]; ok && entry.head == o.HeadSHA {
+					delete(tracker.approvals, key)
+				}
+				tracker.mu.Unlock()
+			}
+			continue
+		}
+		if o.Merged || !verdictNeedsHuman(d) {
+			continue
+		}
+		if (strings.TrimSpace(d.HumanApprover) != "" && strings.TrimSpace(d.HumanApprovalHead) == head) ||
+			(strings.TrimSpace(d.HumanChangeRequester) != "" && strings.TrimSpace(d.HumanChangeRequestHead) == head) {
+			continue
+		}
+		if login := c.headTrustedApproval(ctx, tracker, key, *o, d.Verdict, now); login != "" {
+			o.Detail.HumanApprover, o.Detail.HumanApprovalHead = login, o.HeadSHA
+		}
 	}
 }
 
@@ -1464,6 +1524,7 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 		return result, err
 	}
 	ctx = hgithub.WithRESTCaller(ctx, stageRESTCaller)
+	c.observeWorkflowModelPRs(ctx, tracker)
 	now := c.now()
 	var firstErr error
 	var pending []prStagePending
@@ -1475,11 +1536,22 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 		c.foldHumanReturnLabel(ctx, store, list)
 		c.foldObserveOnlyVerdict(list)
 		c.foldLaneNotedVerdict(list)
-		c.foldRecordedDecision(ctx, list)
+		revokedApprovals := c.foldRecordedDecision(ctx, list)
+		c.foldAuthorReplyApproval(ctx, store, list)
+		c.foldHeadApproval(ctx, tracker, list, revokedApprovals, now)
 		c.foldForkGuard(ctx, tracker, store, list, now)
 		c.foldBaseRed(ctx, tracker, list, now)
 		verdict, role, obs := resolveStage(list)
 		key := stageKey(obs.Owner, obs.Repo, obs.Number)
+		if verdict.Rank == stageRankNone && c.workflowDerivesPRs(obs.Owner, obs.Repo) {
+			// No lane has a built-in opinion (every one handed the PR
+			// off, or only the workflow lane listed it), but the bound
+			// model's rules derive PR state from the facts alone: the PR
+			// goes to the reconciler with no built-in stage, as a draft
+			// does, and the model writes its state's stage and whose-turn
+			// labels (hivecommons/hive#19768).
+			verdict = stageVerdict{Stage: stagelabels.None, Rank: stageRankOwned}
+		}
 		if verdict.Rank == stageRankNone {
 			result.Skipped++
 			continue
@@ -1868,7 +1940,7 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 					prevRec, _ = store.Get(key)
 				}
 			}
-			if hadPrev && !verdict.Terminal && verdict.Rank != stageRankNone && verdict.Stage != stagelabels.None && !prevRec.AdoptionLive(obs.HeadSHA) && prevRec.AuthorReplied(obs.HeadSHA) && !c.authorReplyAnswered(obs, prevRec) {
+			if hadPrev && !verdict.Terminal && verdict.Rank != stageRankNone && verdict.Stage != stagelabels.None && !prevRec.AdoptionLive(obs.HeadSHA) && prevRec.AuthorReplied(obs.HeadSHA) && !c.authorReplyAnswered(ctx, obs, prevRec) {
 				// The author answered the review in writing after the
 				// nudge instead of pushing, and adoption came due
 				// (adoptionAwaitsAuthorReply): a person decides, until one
@@ -2669,6 +2741,54 @@ func (c *Engine) workflowProfile(owner, repo string) *workflowmodel.Profile {
 		return nil
 	}
 	return p
+}
+
+// workflowDerivesPRs reports whether owner/repo is bound to a workflow
+// model whose rules derive PR state (derivation mode rules): its PRs have a
+// stage whatever the auto-merge lanes think of them.
+func (c *Engine) workflowDerivesPRs(owner, repo string) bool {
+	p := c.workflowProfile(owner, repo)
+	return p != nil && p.Mode == workflowmodel.DerivationRules
+}
+
+// observeWorkflowModelPRs records, on the workflow lane, every open PR of a
+// rules-mode bound repository that no auto-merge lane recorded since the
+// last drain. The lanes skip a repository with auto-merge off (every
+// repository below ACMM L6) before listing its PRs, so without this the
+// stage pass never saw a PR there and the model's PR rules never ran: the
+// deliverable PR carried no stage or whose-turn label while its request
+// issue was staged (hivecommons/hive#19768). A listing failure is logged
+// and the repository waits for the next pass.
+func (c *Engine) observeWorkflowModelPRs(ctx context.Context, tracker *StageTracker) {
+	if c == nil || c.stageEngine == nil || c.stageEngine.WorkflowFor == nil || tracker == nil {
+		return
+	}
+	for _, repo := range c.activeRepos() {
+		owner, name := c.transport.SplitRepo(repo)
+		if owner == "" || name == "" || !c.workflowDerivesPRs(owner, name) {
+			continue
+		}
+		prs, skipReason, err := c.openPullRequests(ctx, owner, name, nil)
+		if err != nil {
+			c.warn("stage labels: workflow lane could not list open PRs", "repo", repo, "error", err)
+			continue
+		}
+		if skipReason != "" {
+			c.debug("stage labels: workflow lane skipped repo", "repo", repo, "reason", skipReason)
+			continue
+		}
+		for _, pr := range prs {
+			if pr == nil || pr.GetNumber() <= 0 || tracker.has(stageKey(owner, name, pr.GetNumber())) {
+				continue
+			}
+			reason := prstage.StageReasonWorkflowModel
+			if pr.GetDraft() {
+				// The model's `draft` fact is read from this reason.
+				reason = "draft"
+			}
+			c.recordStage(stageLaneWorkflow, repo, owner, name, pr, reason, false, nil)
+		}
+	}
 }
 
 // ApplyStageLabels runs the reconcile pass on a one-shot engine. The

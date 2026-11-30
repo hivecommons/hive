@@ -809,6 +809,8 @@ func TestWithheld_EveryReasonHasALabel(t *testing.T) {
 		contributorAdmissionReasonIssueClaim,
 		contributorAdmissionReasonOwnerGrace,
 		contributorAdmissionReasonCoveringPRStalled,
+		contributorAdmissionReasonHeld,
+		contributorAdmissionReasonAwaitingTriage,
 	}
 	for _, reason := range reasons {
 		if label, ok := withheldReasonLabels[reason]; !ok || label == "" {

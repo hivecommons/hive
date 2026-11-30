@@ -599,6 +599,12 @@ type StageTrackerItem struct {
 	// re-approve" instead of a bare "needs decision", and an owner can
 	// approve the head.
 	ChangesAddressedBy []string `json:"changes_addressed_by,omitempty"`
+	// ChangesRequestedBy names the people whose CHANGES_REQUESTED review
+	// GitHub still counts against the PR: its review decision is changes
+	// requested, and the reviewer is an OWNER, MEMBER or COLLABORATOR of the
+	// repository (stageTrackerChangesRequestedBy), on any commit. At 090 the
+	// decision card says that review is what GitHub will not merge past.
+	ChangesRequestedBy []string `json:"changes_requested_by,omitempty"`
 	// HumanMergeReason is, at 090, the compact code naming why a person
 	// and not the hive merges this PR (prstage.HumanMergeReason*:
 	// "workflow-files", "untrusted-author", "branch-protection", …;
@@ -767,6 +773,16 @@ type StageTrackerItem struct {
 	// named in the stage reason first) with everything the tracker needs
 	// to draw each as a sub-row nested under the issue.
 	LinkedPRs []StageTrackerLinkedPR `json:"linked_prs,omitempty"`
+	// TriagePR is, on an issue waiting on a maintainer's triage (015, the
+	// needs-triage pill, or a 000-new reporter-trust hold), the open
+	// contributor PR that covers it: the row reads "Triage needed ·
+	// contributor PR #N open" and its menu links the PR beside Accept
+	// triage (hivecommons/hive#19843). Display only — the triage gate and
+	// the PR's merge-side reporter-trust hold are unchanged.
+	TriagePR *StageTrackerTriagePR `json:"triage_pr,omitempty"`
+	// triageWaiting latches stageTrackerWaitsOnTriage before the linked-PR
+	// pass clears a 000-new hold's New block (stageTrackerLinkedPRProgress).
+	triageWaiting bool
 	// NestedUnder is, on a PR, the issue in the same repo whose row nests
 	// it (0 when the PR has no listed issue and stands on its own).
 	NestedUnder int `json:"nested_under,omitempty"`

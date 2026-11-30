@@ -248,8 +248,6 @@ func stageTrackerAdoptionText(author string, a StageTrackerAdoption, now time.Ti
 		text += " — an owner or maintainer has claimed the issue: the hive will not adopt this PR unless they release the claim"
 	case a.BlockedBy == stagelabels.AdoptBlockedForkRehomeRefused:
 		text += ": the hive cannot push to this fork's branch, so it will not adopt it; it stays with its author"
-	case a.BlockedBy == stagelabels.AdoptBlockedApprovedAsIs:
-		text += ": a maintainer approved it as is while the review still asks for changes, so the hive will not adopt it on its own; a push or Adopt now moves it on"
 	case a.BlockedBy != "":
 		text += " — adoption blocked: " + a.BlockedBy
 	case a.AutoDue:

@@ -118,9 +118,12 @@ What is deliberately **absent** matters as much as what is present:
   (accept the MR with `merge`, `squash` or `rebase`, a head-SHA guard and branch
   removal). No production caller uses it yet; routing the merge gate by forge
   kind is [#14113](https://github.com/hivecommons/hive/issues/14113).
-- **No issue or change-request creation.** The interface has no `CreateIssue` and
-  no `CreatePR`. Even fully wired, the adapters could comment and label but could
-  not file the work.
+- **Creation is partial.** Gitea and Forgejo implement `CreateIssue` and
+  `CreateChangeRequest` through optional seams (`forge.IssueSeam`,
+  `forge.ChangeRequestCreator`), and on a forge-only hive the forge request
+  relay uses them for agents' `hive-open-pr`, issue, comment and label requests
+  ([#19670](https://github.com/hivecommons/hive/issues/19670)). GitLab has
+  neither seam, and the `Forge` interface itself still has no create methods.
 
 That second point is the ceiling on this path: the abstraction was scoped to the
 read path plus light write operations, not to the create-and-merge lifecycle an
@@ -157,10 +160,12 @@ Notes that will save you a wrong guess:
 
 - `gitlab:`, `gitea:` and `forgejo:` are **top-level** blocks, siblings of
   `github:` — not nested inside it.
-- `token_env` names the **environment variable to read the token from**. The
-  token value is never written to config, matching Hive's no-secrets-in-config
-  rule. Use `GITLAB_TOKEN` / `GITEA_TOKEN` / `FORGEJO_TOKEN` unless you have a
-  reason not to.
+- `token_env` names the **environment variable to read the token from**, and
+  `token_file` names a file under `/secrets` or `/data/secrets` that holds it.
+  When both are set, the file wins, and a bad file is an error with no
+  fallback to the env var. The token value is never written to config,
+  matching Hive's no-secrets-in-config rule. Use `GITLAB_TOKEN` /
+  `GITEA_TOKEN` / `FORGEJO_TOKEN` unless you have a reason not to.
 - Omitting `project.forge` means GitHub, so every existing config is unaffected.
 - GitLab defaults to `https://gitlab.com`. Gitea and Forgejo have **no** default
   — there is no single public host, so selecting either forge without a URL is a
@@ -168,6 +173,15 @@ Notes that will save you a wrong guess:
 - The instance URL is the **bare instance root**. The adapters append `/api/v4`
   (GitLab) and `/api/v1` (Gitea and Forgejo) themselves; adding the suffix
   yourself produces a doubled path.
+- A Forgejo instance configured as `gitea` is detected. The spoke reads
+  `/api/v1/version` from each instance a `gitea` repo resolves to, at startup
+  and every ten minutes for instances it has not read yet (a failed request,
+  or one added by a reload). When the answer is a Forgejo version
+  (`X.Y.Z+gitea-A.B.C` from Forgejo 7.0 on, `A.B.C+N` before), it logs one
+  warning per instance suggesting `forge: forgejo`, the only kind with the
+  Forgejo automerge and close-on-merge sweeps. The request carries the
+  `gitea.token_env` token only where that token may go (the `forge_url` host
+  rule below).
 - A single repo can live on a different forge from the rest of the project with
   `project.repo_policies[].forge` and `forge_url` (bare instance root; inherits
   `gitlab_url` / `gitea_url` / `forgejo_url` when omitted). Unlike
@@ -178,7 +192,7 @@ Notes that will save you a wrong guess:
   is a config error. The GitLab block URL defaults to `https://gitlab.com`. A
   Gitea or Forgejo block with no URL of its own is not checked. The governor's
   escalation writes and its repo-scoped kicks follow the per-repo value; the
-  token still comes from the forge-wide `token_env`.
+  token still comes from the forge-wide `token_env` or `token_file`.
 
 ```yaml
 project:
@@ -187,6 +201,85 @@ project:
       forge: gitea
       forge_url: https://codeberg.org
 ```
+
+### Forgejo git credentials: one short-lived token per tier
+
+Git clone and push on a Forgejo repo send a token only to that repo's forge
+host. By default the token is the `forgejo.token_env` access token, the one
+every agent tier shares, and it never expires. The read-only tiers (advisor
+and shared-uid-read) can then push with it, and hive logs a warning at boot
+and shows it in the dashboard's forge settings while this is the case. Set
+`forgejo.integration` to
+have hive sign a one-hour JWT for each push and clone instead. Forgejo's
+authorized integrations accept these tokens, and each tier gets its own
+integration, the Forgejo analogue of a GitHub App installation token:
+
+```yaml
+forgejo:
+  forgejo_url: https://forgejo.example.com
+  integration:
+    issuer: https://keys.example.com      # https origin serving the key list
+    key_file: /etc/hive/forgejo-jwt.pem   # RSA key, mode 0600/0400, or 0440 group hive-launch
+    audiences:                            # token tier -> integration audience
+      contributor: "<audience>"
+      advisor: "<audience>"
+```
+
+1. Generate the RSA key (2048 bits or more), and publish the two files that
+   `hive forge key-list --issuer https://keys.example.com --key /etc/hive/forgejo-jwt.pem --out DIR`
+   writes at the issuer, over https.
+2. For each tier, run
+   `forgejo admin user create-authorized-integration --issuer https://keys.example.com --scope <scope> --repo <owner/repo> --claim-eq sub=hive:<tier>`.
+   Pass `--scope` and `--repo` explicitly, because both default to `all`.
+3. Copy each integration's audience under `audiences`, keyed by tier.
+
+A tier with no audience gets the closest less-privileged tier that has one,
+and never a more-privileged one. A tier with none cannot clone or push. The
+`sub` claim is `hive:<tier>`, so a token minted for one tier is refused by
+every other tier's integration.
+
+The key file must be owner-only (0600 or 0400), or group-readable only by
+`hive-launch` (GID 1002, the pod `fsGroup`), which is how a Kubernetes Secret
+mounted at `/secrets` with `defaultMode: 0440` presents it. hive refuses a
+group-readable key under any other group, because agent UIDs share group
+`node` (GID 1000), and refuses any key that others can read. A key kept under
+`/data/secrets` is sealed in place by the keystore at boot and still loads
+afterwards. `hive validate` reports a `key_file` that does not exist or
+cannot be read.
+
+`forgejo.integration` covers git clone and push only. Work discovery, the
+issue and pull request relays, merges and both sweeps still call the Forgejo
+REST API with the access token from `forgejo.token_env` or
+`forgejo.token_file`, so keep that token set
+([#19920](https://github.com/hivecommons/hive/issues/19920) tracks moving
+REST to the JWTs too). The hive writes labels, comments and merges with it,
+so it needs `write:repository` and `write:issue`; the live end-to-end run in
+[#19909](https://github.com/hivecommons/hive/issues/19909) used
+`write:repository,write:issue,read:user,read:organization`. An unset
+`token_env` variable fails with an error that names it.
+
+#### Rotate the signing key
+
+The key file is read at every mint, so replacing it rotates the key. Forgejo
+caches the key list for about 10 minutes, and does not fetch it again when a
+token names a key ID it does not know. A token signed with a key that is not
+yet in Forgejo's cached copy is refused, and the clone or push fails with
+`Authentication failed`. Rotate in this order:
+
+1. Publish a key list with both the old and the new key:
+   `hive forge key-list --issuer https://keys.example.com --key old.pem --key new.pem --out DIR`.
+2. Wait more than 10 minutes, so Forgejo fetches the new list.
+3. Point `key_file` at the new key, or replace the file in place.
+4. One hour after step 3, when the last token signed with the old key has
+   expired, publish the key list with the new key only.
+
+#### The key host is a git dependency
+
+Forgejo keeps no stale copy of the key list. If the host that serves it at
+`issuer` is unreachable for longer than the cache window, about 10 minutes,
+Forgejo refuses every JWT, and every clone and push on a Forgejo repo fails
+until the host is back. Run the key host with the same availability you expect
+from git.
 
 ### Do not confuse `project.forge` with `github.forge`
 
@@ -236,9 +329,10 @@ Listed so the size of the gap is legible, not as a plan of record:
    with the label gates and issue filter applied above the forge boundary. A
    hive with any repository on GitHub still starts at
    `github.Client.EnumerateActionable` for every repository.
-2. `CreateIssue` and `CreateChangeRequest` on the `Forge` interface, plus
-   `Merge` on every adapter (GitLab has it; Gitea/Forgejo does not) — the
-   create-and-merge lifecycle agents depend on.
+2. Create seams on GitLab, and the create relay for repositories on another
+   forge inside a hive that also has GitHub repositories. Gitea and Forgejo
+   have `CreateIssue` and `CreateChangeRequest` (`forge.IssueSeam`,
+   `forge.ChangeRequestCreator`), served to agents on a forge-only hive.
 3. A forge-neutral agent execution path, since agents reach their forge through
    the `gh` CLI wrapper rather than through `pkg/forge`.
 4. Credential plumbing for token-based forges alongside the GitHub App minting

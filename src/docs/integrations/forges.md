@@ -49,10 +49,15 @@ project:
 | --- | --- | --- |
 | `gitlab.gitlab_url` | `https://gitlab.com` | Instance root. The adapter appends `/api/v4`. |
 | `gitlab.token_env` | `GITLAB_TOKEN` | Sent as the `PRIVATE-TOKEN` header. |
+| `gitlab.token_file` | none | A file holding the token. See below. |
 | `gitea.gitea_url` | none | Instance root. The adapter appends `/api/v1`. Without it the adapter cannot be built and the governor falls back to the GitHub client with a warning. |
 | `gitea.token_env` | `GITEA_TOKEN` | Sent as `Authorization: token <TOKEN>`. |
+| `gitea.token_file` | none | A file holding the token. See below. |
 | `forgejo.forgejo_url` | none | Instance root. The adapter appends `/api/v1`. Same fallback as Gitea when unset. |
 | `forgejo.token_env` | `FORGEJO_TOKEN` | Sent as `Authorization: token <TOKEN>`. |
+| `forgejo.token_file` | none | A file holding the token. See below. |
+
+Each block reads its token the same way. When `token_file` is set, hive reads the token from that file and ignores the env var. The path must be absolute and under `/secrets` or `/data/secrets`, like other secret files in hive. The file is read each time the token is needed, so a rotated file takes effect on the next tick. A path outside those directories, an unreadable file, or an empty file is an error, and no request is sent. This includes the token git clone and push use on a Forgejo repo when `forgejo.integration` is unset. With no `token_file`, hive reads the env var as before.
 
 The keys and defaults come from `GitLabConfig`, `GiteaConfig` and `ForgejoConfig` in `src/pkg/config/config.go`. The adapter is built per governor cycle in `src/cmd/hive/forgewire.go`, so a config reload takes effect on the next tick. An unknown `project.forge` value also falls back to the GitHub client and logs a warning.
 
@@ -92,7 +97,28 @@ When `project.forge` is `gitlab`, `gitea` or `forgejo` and no `project.repo_poli
 - A repository whose listing fails is marked stale. If every repository fails, the cycle keeps its previous snapshot.
 - The cycle runs with no GitHub client, even when one is configured. CI status, mergeability, review signals and dependency links are GitHub enrichments, so they stay unknown.
 
-A hive with any repository on GitHub keeps the GitHub enumeration unchanged. In such a mixed hive, a repository on another forge is still enumerated through GitHub and finds nothing. Agents also reach their forge through the `gh` CLI wrapper, not through `pkg/forge`. [Why: the agent execution path is GitHub-only](../forge-app-setup.md#why-the-agent-execution-path-is-github-only) explains this.
+A hive with every repository on GitHub keeps the GitHub enumeration unchanged.
+
+A mixed hive has repositories on GitHub and at least one on GitLab, Gitea or Forgejo ([#19703](https://github.com/hivecommons/hive/issues/19703)). It enumerates through the GitHub client first. The GitHub result's share for each non-GitHub repository is then dropped: its items, counts, patches and stale mark. Each such repository that is not paused is then listed through its forge adapter with the gates above, and the result is merged in.
+
+- If a forge listing fails, that repository is marked stale with a zero count, and the GitHub share of the pass is kept.
+- If the GitHub enumeration itself fails, the cycle keeps its previous snapshot, as on a GitHub hive.
+- CI status and workflow approval enrichment run only on PRs that live on GitHub. A change request on another forge keeps unknown CI and mergeability.
+
+Agent PR and issue requests for a non-GitHub repository in a mixed hive still go to the GitHub relays, and agents still reach their forge through the `gh` CLI wrapper, not through `pkg/forge`. [Why: the agent execution path is GitHub-only](../forge-app-setup.md#why-the-agent-execution-path-is-github-only) explains this.
+
+## Agent requests on a forge-only hive
+
+Agents do not write to a forge directly. They drop a request file (`hive-open-pr`, or an issue, comment or label request), and a hive relay makes the write. On a GitHub hive those relays run on the GitHub client. On a forge-only hive, the forge request relay serves the same request directories through `pkg/forge` ([#19670](https://github.com/hivecommons/hive/issues/19670)). The code is `src/cmd/hive/forge_request_relay.go`.
+
+- Each request is authorized by the same agent-manager gate as on GitHub. The file's owner must be the agent it names, and the agent must be allowed the write at the hive's ACMM level. With no authorizer, every request is denied.
+- The repository must be in `project.repos`, on a non-GitHub forge, not paused and in the agent's scope.
+- Every pull request opened this way carries the ready-for-review gate label, so a person releases it. The GitHub relay's self-authorization, reporter-trust and duplicate-claim checks read GitHub data and are not ported, so the label holds the pull request in their place. A retried request for the same head returns the open pull request.
+- An issue request files the issue with the agent's origin label. A comment request posts the comment. A label request adds and removes labels. No request may set or clear a hive-controlled label: the hold and gate labels, `approved-direction`, `needs-human`, `blocked`, the auto-merge label, `hive/*` and `stage/*`.
+- A forge 4xx other than 408 or 429 is final. Other failures are retried a few times.
+- Results are written next to the request as `<name>.result.json`. A refused request is renamed `.denied`, `.rejected` or `.bad`. A transient forge failure is retried a few times and then renamed `.failed`.
+
+Pushing the branch the pull request is opened from is a separate relay and is not covered here.
 
 ## Dashboard behavior
 
@@ -105,8 +131,9 @@ Each adapter has unit tests against a fake HTTP server (`src/pkg/forge/*_test.go
 
 ## Gaps
 
-- Enumeration through the forge covers only forge-only hives. The stage engine, the advisory report and the merge gate are GitHub-only ([#14113](https://github.com/hivecommons/hive/issues/14113), [#14096](https://github.com/hivecommons/hive/issues/14096)).
+- Enumeration through the forge covers forge-only hives and the non-GitHub repositories of a mixed hive. Agent request routing for a mixed hive is not done yet ([#19703](https://github.com/hivecommons/hive/issues/19703)). The stage engine, the advisory report and the merge gate are GitHub-only ([#14113](https://github.com/hivecommons/hive/issues/14113), [#14096](https://github.com/hivecommons/hive/issues/14096)).
 - No adapter can open a change request.
+- The forge request relay serves only `hive-open-pr` and the issue, comment and label requests. Claim, close, review-request and PR-edit requests are refused on a forge-only hive.
 - There is no GitLab or Gitea webhook receiver, dashboard login provider or egress-proxy rule table.
 
 The complete list is in [What full support would require](../forge-app-setup.md#what-full-support-would-require). For Forgejo specifically, what works on v5 and what is in progress is on [Forgejo](forgejo.md).

@@ -200,6 +200,18 @@ func DirectWriteRefusedAuditRecord(agent, kind, method, path, repo string) Audit
 		WriteTarget{Repo: repo}, "via", "proxy", "kind", kind, "method", method, "path", path, "outcome", "refused")
 }
 
+// AgentBranchPushedAuditRecord builds the agent_branch_pushed entry a push
+// relay records once it has published branch at sha to repo. The GitHub push
+// watcher and the forge push relay (hivecommons/hive#19960) both record it, so
+// a forge push is audited the same way as a GitHub one.
+func AgentBranchPushedAuditRecord(agent, repo, branch, sha string, forceWithLease bool) AuditRecord {
+	return writeAuditRecord(AuditActionAgentBranchPushed, InvocationMeta{Agent: agent},
+		WriteTarget{Repo: repo},
+		"branch", branch,
+		"sha", sha,
+		"force_with_lease", strconv.FormatBool(forceWithLease))
+}
+
 // WriteTarget names what one hive-mediated GitHub write touched. Write sites
 // pass it explicitly (#9587 phase 2) so the audit entry's typed repo and target
 // come from the value the write actually used, never from re-parsing a string.

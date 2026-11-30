@@ -131,3 +131,39 @@ func TestQueueApprovalRefusesChangedHeadBeforeAnyMutation(t *testing.T) {
 		t.Fatalf("stale queue approval wrote externally: err=%v writes=%d", err, writes.Load())
 	}
 }
+
+// An approval the hive's delegate records ("Let hive decide") is marked
+// Delegated on the record, so it never stands in for a person's own
+// approval (an author-replied hold reads it as no answer); a person's
+// Approve is not marked.
+func TestOperatorApprovalMarksDelegatedRecords(t *testing.T) {
+	for _, delegated := range []bool{false, true} {
+		store := review.NewHumanChangeRequests("")
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/pulls/") {
+				_, _ = w.Write([]byte(`{"state":"open","title":"fix","body":"body","user":{"login":"hive[bot]"},"head":{"sha":"head"},"labels":[]}`))
+				return
+			}
+			if r.Method == http.MethodGet {
+				_, _ = w.Write([]byte(`[]`))
+				return
+			}
+			_, _ = io.Copy(io.Discard, r.Body)
+			_, _ = w.Write([]byte(`{}`))
+		}))
+		c := newTestClient(t, server, "org", []string{"repo"})
+		c.SetStageFactSink(&stageenginetest.Recorder{})
+		event, err := c.RecordOperatorPullRequestApprovalWith(context.Background(), "org/repo", 1, "owner", PullRequestApprovalOptions{
+			HumanChangeRequests: store, Delegated: delegated, ReportingTimeout: 100 * time.Millisecond,
+		})
+		server.Close()
+		if err != nil || !event.Recorded {
+			t.Fatalf("delegated=%v: approval not recorded: %+v, %v", delegated, event, err)
+		}
+		req, ok := store.For("org/repo", 1, "head")
+		if !ok || !req.IsApproval() || req.Delegated != delegated {
+			t.Fatalf("delegated=%v: record %+v", delegated, req)
+		}
+	}
+}

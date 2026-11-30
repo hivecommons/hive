@@ -274,7 +274,8 @@ func TestHoldLabelsForConfigMatchesGitHubClient(t *testing.T) {
 
 // TestEnumerateActionableForCycleKeepsGitHubPath is the negative test: a
 // GitHub hive, and a hive with any repo on GitHub, must still enumerate
-// through the GitHub client and never build a forge lister.
+// through the GitHub client first. A failed GitHub pass returns before any
+// forge lister is built, so the cycle keeps its prior state.
 func TestEnumerateActionableForCycleKeepsGitHubPath(t *testing.T) {
 	prev := forgeListerForRepo
 	t.Cleanup(func() { forgeListerForRepo = prev })
@@ -314,10 +315,12 @@ func TestForgeListerForRepoRefusesGitHubAndForeignHost(t *testing.T) {
 		t.Errorf("foreign forge_url: err = %v, want the token host refusal", err)
 	}
 
+	t.Setenv(forgejoTestTokenEnv, forgejoTestToken)
 	for _, kind := range []string{config.ForgeGitLab, config.ForgeGitea, config.ForgeForgejo} {
 		cfg := &config.Config{}
 		cfg.Project.Forge = kind
 		cfg.GitLab.URL, cfg.Gitea.URL, cfg.Forgejo.URL = "https://gl.example", "https://gt.example", "https://fj.example"
+		cfg.Forgejo.TokenEnv = forgejoTestTokenEnv
 		l, err := forgeListerForRepo(cfg, "widgets")
 		if err != nil {
 			t.Fatalf("%s: %v", kind, err)

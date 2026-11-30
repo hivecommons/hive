@@ -11,6 +11,23 @@ type EscalationConfig struct {
 	// Threshold is the distinct-red-attempt count that triggers escalation.
 	// Zero means DefaultEscalationThreshold.
 	Threshold int `yaml:"threshold,omitempty" json:"threshold,omitempty"`
+	// StaleHoldAfter is how long an open PR may sit behind a hold label
+	// (StaleHoldLabels) with every check green before the hive raises it to
+	// a person, once per head: a notification plus a blocked lifecycle
+	// event. A Go duration ("2h", "90m"); empty means DefaultStaleHoldAfter;
+	// "off" or "0" disables it. The HIVE_STALE_HOLD_AFTER environment
+	// variable overrides it.
+	StaleHoldAfter string `yaml:"stale_hold_after,omitempty" json:"stale_hold_after,omitempty"`
+	// StaleHoldLabels are the hold labels the stale-hold signal and the
+	// release-when-green label act on, matched exactly and
+	// case-insensitively. Empty means DefaultStaleHoldLabels.
+	StaleHoldLabels []string `yaml:"stale_hold_labels,omitempty" json:"stale_hold_labels,omitempty"`
+	// ReleaseWhenGreenLabel is the opt-in label that asks the hive to remove
+	// a PR's StaleHoldLabels, and then this label, once every check on the
+	// head is green. A hold without it is never removed by the hive, and
+	// nothing else (no lgtm, no approval) is added. Empty means
+	// DefaultReleaseWhenGreenLabel; "off" disables releases.
+	ReleaseWhenGreenLabel string `yaml:"release_when_green_label,omitempty" json:"release_when_green_label,omitempty"`
 	// Email configures outbound SMTP escalation mail. Default disabled.
 	Email EscalationEmailConfig `yaml:"email,omitempty" json:"email,omitempty"`
 	// Push configures outbound push/on-call sinks. Default disabled.
