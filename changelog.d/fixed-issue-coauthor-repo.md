@@ -1,1 +1,0 @@
-- `issue-coauthor` now resolves the issue in the current checkout's `origin` repository when `HIVE_COAUTHOR_REPO` is unset, instead of always using hivecommons/hive, so running it in another repo no longer credits the author of an unrelated same-numbered hive issue; it falls back to hivecommons/hive with a warning only when `origin` is not a github.com URL (#20522).
