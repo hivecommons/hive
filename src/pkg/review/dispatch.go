@@ -662,7 +662,10 @@ type DispatchPlan struct {
 	// recovered required check was asked for THIS cycle. The caller logs
 	// each one.
 	CheckRecoveredRevisits []CheckRecoveredRevisit
-	State                  DispatchState
+	// CheckRecoveredEnded are the heads whose recovered-check re-review
+	// ended THIS cycle (AnsweredAt set). The caller logs each one.
+	CheckRecoveredEnded []CheckRecoveredEnd
+	State               DispatchState
 }
 
 // ReviewWait is one PR left waiting for a reviewer this cycle.
