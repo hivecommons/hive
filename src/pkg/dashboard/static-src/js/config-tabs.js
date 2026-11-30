@@ -93,7 +93,7 @@
       var rawURL = 'https://raw.githubusercontent.com/hivecommons/hive/HEAD/src/examples/agents/customized-agent.yaml';
       // Field-by-field reference on the docs site (documents the same v2 schema
       // as the example, and explains the ref+path "v2/src" URL). See #1929/#1930.
-      var docsURL = 'https://docs.kubestellar.io/hive/agent-definition-yaml';
+      var docsURL = 'https://docs.hivecommons.dev/docs/hive/agent-definition-yaml';
       var quickStarts = AGENT_QUICK_START_TEMPLATES.map(function(t) {
         return '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="applyAgentQuickStart" data-arg0="' + esc(t.id) + '" title="' + esc(t.description) + '">' + esc(t.emoji) + ' ' + esc(t.displayName) + '</button>';
       }).join('');
@@ -1610,7 +1610,7 @@
       type: http
       url: "https://vault.internal.example.com/v1/config/db-host"
       headers: { Authorization: "Bearer \${HIVE_VAULT_TOKEN}" }</code></pre>
-            <a class="text-accent" href="https://kubestellar.io/docs/hive/variable-substitution" target="_blank">Full documentation →</a>
+            <a class="text-accent" href="https://docs.hivecommons.dev/docs/hive/variable-substitution" target="_blank">Full documentation →</a>
           </div>
         </details>`;
     }

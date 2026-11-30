@@ -232,6 +232,10 @@ type Server struct {
 	// "Merged" chip (merged_ledger.go); built lazily by mergedLedger.
 	merged     *MergedLedger
 	mergedOnce sync.Once
+	// clanker is the clanker MTTR / rework ledger (clanker_resolution.go,
+	// hivecommons/hive#20604); built lazily by clankerLedger.
+	clanker     *clankerLedger
+	clankerOnce sync.Once
 	// recentlyClosed is the in-memory list behind
 	// StageTrackerResponse.RecentlyClosed (stage_tracker_recently_closed.go).
 	recentlyClosedMu sync.Mutex

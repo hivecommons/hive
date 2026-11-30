@@ -30,6 +30,7 @@ import (
 	"github.com/hivecommons/hive/pkg/auth"
 	"github.com/hivecommons/hive/pkg/dashboard/webstatic"
 	"github.com/hivecommons/hive/pkg/delegation"
+	"github.com/hivecommons/hive/pkg/hub/spoke"
 	"github.com/hivecommons/hive/pkg/inferencehealth"
 	"github.com/hivecommons/hive/pkg/netguard"
 	"github.com/hivecommons/hive/pkg/reach"
@@ -4604,6 +4605,22 @@ func (s *HubServer) markStaleHives() []offlineSweepEvent {
 	return offline
 }
 
+// mergeClankerStats combines one clanker's stats from two hives
+// (hivecommons/hive#20604); either side may be absent.
+func mergeClankerStats(a, b *spoke.ClankerStats) *spoke.ClankerStats {
+	switch {
+	case a == nil && b == nil:
+		return nil
+	case a == nil:
+		st := *b
+		return &st
+	case b == nil:
+		return a
+	}
+	st := spoke.MergeClankerStats(*a, *b)
+	return &st
+}
+
 func (s *HubServer) mergeLeaderboards() []LeaderboardEntry {
 	merged := map[string]*LeaderboardEntry{}
 	for _, h := range s.registry.Hives {
@@ -4618,6 +4635,7 @@ func (s *HubServer) mergeLeaderboards() []LeaderboardEntry {
 				existing.TasksCompleted += lb.TasksCompleted
 				existing.TasksFailed += lb.TasksFailed
 				existing.Abandoned += lb.Abandoned
+				existing.ClankerStats = mergeClankerStats(existing.ClankerStats, lb.ClankerStats)
 				if lb.Active {
 					existing.Active = true
 					existing.CurrentTask = lb.CurrentTask
@@ -4625,6 +4643,10 @@ func (s *HubServer) mergeLeaderboards() []LeaderboardEntry {
 				}
 			} else {
 				entry := lb
+				if lb.ClankerStats != nil {
+					st := *lb.ClankerStats
+					entry.ClankerStats = &st
+				}
 				merged[lb.GitHubUsername] = &entry
 			}
 		}
