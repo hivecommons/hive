@@ -53,7 +53,7 @@ func (s *Server) handleTaskWorkflowNotify(w http.ResponseWriter, r *http.Request
 		"signature_header": taskworkflow.NotifyHeaderSignature,
 	}
 	if has {
-		out["secret"] = info
+		out["secret_info"] = info
 	}
 	if n := d.Workflow.Spec.Notify; n != nil && n.URL != "" {
 		out["events"] = n.Events

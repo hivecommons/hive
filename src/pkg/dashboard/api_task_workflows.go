@@ -327,7 +327,11 @@ func (s *Server) handleTaskWorkflowDelete(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if tw, _ := s.taskWorkflows(); tw.NotifySecrets != nil {
-		_ = tw.NotifySecrets.Delete(name)
+		if err := tw.NotifySecrets.Delete(name); err != nil {
+			// The workflow is gone either way; say so rather than let a
+			// workflow re-created under this name inherit the old secret.
+			s.auditFromRequest(r, "task_workflow_notify_secret_delete_failed", auditDetail("workflow", name), "")
+		}
 	}
 	s.auditFromRequest(r, "task_workflow_deleted", auditDetail("workflow", name), "")
 	jsonResponse(w, map[string]any{"ok": true})

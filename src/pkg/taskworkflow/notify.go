@@ -24,6 +24,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hivecommons/hive/crux/upstreamproxy"
 	"github.com/hivecommons/hive/pkg/keystore"
 	"github.com/hivecommons/hive/pkg/netguard"
 )
@@ -88,7 +89,7 @@ const (
 	notifyQueueSize = 256
 	// notifyWorkers deliver in parallel so one slow receiver does not hold
 	// every other workflow's events.
-	notifyWorkers = 2
+	notifyWorkers = 4
 	// notifyMaxResponseBytes is how much of a response is read (and
 	// discarded) so the connection can be reused.
 	notifyMaxResponseBytes = 4 * 1024
@@ -410,6 +411,9 @@ type NotifierOptions struct {
 	Now    func() time.Time
 	// Resolve looks a host up. Nil means the system resolver.
 	Resolve netguard.Resolver
+	// Proxy returns the upstream proxy for a host, or nil to dial
+	// directly. Nil means hive's configured upstream proxy.
+	Proxy func(host string) *url.URL
 	// Attempts, Backoff, MaxBackoff and Timeout override the defaults.
 	Attempts   int
 	Backoff    time.Duration
@@ -444,6 +448,9 @@ func NewNotifier(o NotifierOptions) *Notifier {
 		o.Resolve = func(ctx context.Context, host string) ([]string, error) {
 			return net.DefaultResolver.LookupHost(ctx, host)
 		}
+	}
+	if o.Proxy == nil {
+		o.Proxy = func(host string) *url.URL { return upstreamproxy.Default().ProxyFor(host) }
 	}
 	if o.Attempts <= 0 {
 		o.Attempts = DefaultNotifyAttempts
@@ -616,7 +623,8 @@ func (n *Notifier) try(ctx context.Context, job notifyJob, body []byte, sig stri
 	req.Header.Set(NotifyHeaderDelivery, job.payload.DeliveryID)
 	resp, err := n.client(allowPrivate).Do(req)
 	if err != nil {
-		return true, deliveryError(err)
+		// A refused address will be refused again; do not retry it.
+		return !errors.Is(err, netguard.ErrRefused), deliveryError(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, notifyMaxResponseBytes))
@@ -648,8 +656,12 @@ func deliveryError(err error) string {
 	return "connection failed"
 }
 
-// client is a fresh client per attempt: no redirects, every dial pinned
-// to an address the target rules allow.
+// client is a fresh client per attempt: no redirects, and every
+// connection pinned to an address the target rules allow. The transport
+// never uses http.ProxyFromEnvironment, because a proxy would resolve the
+// name again and reopen the rebinding window. When hive's upstream proxy
+// applies to the host, the connection is chained through it to the checked
+// IP address (CONNECT ip:port), as inbox.LinkFetcher does.
 func (n *Notifier) client(allowPrivate bool) *http.Client {
 	dialer := netguard.PinnedDialer{
 		Resolve: n.o.Resolve,
@@ -665,8 +677,29 @@ func (n *Notifier) client(allowPrivate bool) *http.Client {
 			return refuseAddr(addr, allowPrivate)
 		},
 	}
-	tr := dialer.Transport()
-	tr.DisableKeepAlives = true
+	raw := &net.Dialer{Timeout: n.o.Timeout}
+	dial := func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, _, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, err
+		}
+		proxy := n.o.Proxy(host)
+		if proxy == nil {
+			return dialer.DialContext(ctx, network, addr)
+		}
+		targets, err := dialer.Targets(ctx, addr)
+		if err != nil {
+			return nil, err
+		}
+		return upstreamproxy.Dial(ctx, raw.DialContext, proxy, targets[0])
+	}
+	tr := &http.Transport{
+		Proxy:                 nil,
+		DialContext:           dial,
+		DisableKeepAlives:     true,
+		TLSHandshakeTimeout:   n.o.Timeout,
+		ResponseHeaderTimeout: n.o.Timeout,
+	}
 	return &http.Client{
 		Transport: tr,
 		Timeout:   n.o.Timeout,
@@ -769,8 +802,17 @@ func (n *Notifier) checkTarget(ctx context.Context, raw string, cfg NotifyConfig
 }
 
 func hostListed(host string, allowed []string) bool {
+	if host == "" {
+		return false
+	}
+	hostAddr, hostIsAddr := netguard.ParseHostLiteral(host)
 	for _, a := range allowed {
-		if strings.EqualFold(strings.TrimSuffix(strings.TrimSpace(a), "."), host) && host != "" {
+		entry := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(a), "."))
+		entry = strings.TrimSuffix(strings.TrimPrefix(entry, "["), "]")
+		if entry == host {
+			return true
+		}
+		if ea, ok := netguard.ParseHostLiteral(entry); ok && hostIsAddr && ea.Unmap() == hostAddr.Unmap() {
 			return true
 		}
 	}

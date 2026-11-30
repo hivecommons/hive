@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -65,6 +66,7 @@ func fastNotifier(t *testing.T, secrets *NotifySecretStore, cfg NotifyConfig, lo
 			}
 		},
 		Logger:     logger,
+		Proxy:      func(string) *url.URL { return nil },
 		Attempts:   3,
 		Backoff:    time.Millisecond,
 		MaxBackoff: 2 * time.Millisecond,
@@ -252,6 +254,7 @@ func TestNotifyDialRecheck(t *testing.T) {
 	var records []NotifyRecord
 	n := fastNotifier(t, nil, NotifyConfig{Enabled: true}, nil, &records)
 	n.o.Resolve = resolve
+	n.o.Proxy = func(string) *url.URL { return nil }
 	n.o.Attempts = 1
 	_, reason := n.try(context.Background(), testJob("https://rebind.example/hooks"), []byte("{}"), "sha256=x")
 	if !strings.Contains(reason, "private") {
@@ -490,6 +493,78 @@ func TestValidateNotifyTarget(t *testing.T) {
 		}
 		if bad == want {
 			t.Errorf("%s: task-bad-notify = %v, want ok=%v", url, bad, want)
+		}
+	}
+}
+
+func TestNotifyProxyNeverResolvesTheName(t *testing.T) {
+	// A proxy must only ever be asked for a checked IP address, and a name
+	// that resolves privately must be refused before the proxy is used.
+	proxyHits := make(chan string, 4)
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxyHits <- r.Method + " " + r.Host
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer proxy.Close()
+	pu, _ := url.Parse(proxy.URL)
+	resolve := func(_ context.Context, host string) ([]string, error) {
+		if host == "rebind.example" {
+			return []string{"10.0.0.9"}, nil
+		}
+		return []string{"93.184.216.34"}, nil
+	}
+	var records []NotifyRecord
+	n := fastNotifier(t, nil, NotifyConfig{Enabled: true}, nil, &records)
+	n.o.Resolve = resolve
+	n.o.Proxy = func(string) *url.URL { return pu }
+	n.o.Timeout = time.Second
+
+	if _, reason := n.try(context.Background(), testJob("https://rebind.example/h"), []byte("{}"), "sha256=x"); reason == "" {
+		t.Fatal("a private name must be refused")
+	}
+	if len(proxyHits) != 0 {
+		t.Fatal("the proxy must not be contacted for a refused target")
+	}
+	_, _ = n.try(context.Background(), testJob("https://public.example/h"), []byte("{}"), "sha256=x")
+	select {
+	case hit := <-proxyHits:
+		if hit != "CONNECT 93.184.216.34:443" {
+			t.Fatalf("proxy was asked for %q, want the pinned address", hit)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the proxy was not used for a public target")
+	}
+}
+
+func TestNotifyRefusedIsNotRetriedAndAllowlistForms(t *testing.T) {
+	calls := 0
+	resolve := func(_ context.Context, _ string) ([]string, error) {
+		calls++
+		if calls == 1 {
+			return []string{"93.184.216.34"}, nil
+		}
+		return []string{"127.0.0.1"}, nil
+	}
+	n := fastNotifier(t, nil, NotifyConfig{Enabled: true}, nil, nil)
+	n.o.Resolve = resolve
+	n.o.Proxy = func(string) *url.URL { return nil }
+	retry, reason := n.try(context.Background(), testJob("https://rebind.example/h"), []byte("{}"), "sha256=x")
+	if retry || !strings.Contains(reason, "private") {
+		t.Fatalf("a dial-time refusal must not be retried: retry=%v reason=%q", retry, reason)
+	}
+	for _, c := range []struct {
+		host  string
+		entry string
+		want  bool
+	}{
+		{"fd00::1", "[fd00::1]", true},
+		{"fd00::1", "FD00:0:0::1", true},
+		{"hooks.internal", "Hooks.Internal.", true},
+		{"hooks.internal", "other.internal", false},
+		{"", "", false},
+	} {
+		if got := hostListed(c.host, []string{c.entry}); got != c.want {
+			t.Errorf("hostListed(%q, %q) = %v", c.host, c.entry, got)
 		}
 	}
 }

@@ -33,6 +33,9 @@ spec:
     events: [run, step]   # run, step or both; empty means both
 ```
 
+The URL is part of the workflow spec, so everyone who can open the dashboard can read it, in
+the workflow and in each run. Do not put a token in it: the signature authenticates hive.
+
 Then create the signing secret (owner only). It is returned **once**; store it with the
 receiver. Creating it again replaces it, and deleting it stops notifications for the workflow.
 
@@ -130,10 +133,12 @@ GitHub webhooks can reuse their code with the hive secret.
 
 ## Delivery
 
-- Sent from the hive process, off the runner, through the hive's outbound proxy settings
-  (`HTTPS_PROXY`) like other outbound sends.
+- Sent from the hive process, off the runner. Hive resolves and checks the target itself and
+  connects to the checked address; when hive's upstream proxy applies to the host, the
+  connection is chained through it to that address (`CONNECT ip:port`), so the proxy never
+  resolves the name again.
 - Each try times out after 10 seconds. A connection failure, a timeout, `408`, `429` or a `5xx`
-  is retried, up to 4 tries in all, waiting 5 seconds and doubling (at most a minute). Any other
+  is retried (a refused address is not), up to 4 tries in all, waiting 5 seconds and doubling (at most a minute). Any other
   `4xx` is not retried. Answer `2xx` to acknowledge.
 - Redirects are not followed: a `3xx` counts as a failure.
 - The outcome of every delivery (delivered, failed, skipped, dropped, with the number of tries

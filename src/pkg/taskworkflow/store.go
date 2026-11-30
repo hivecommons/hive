@@ -206,6 +206,25 @@ func (s *Store) SaveRun(r *Run) error {
 	return writeJSONAtomic(s.runPath(r.Workflow, r.ID), r)
 }
 
+// UpdateRun applies fn to a stored run and writes it back, under the store
+// lock, only if the run file still exists. A run pruned in the meantime
+// stays pruned.
+func (s *Store) UpdateRun(name, id string, fn func(*Run)) error {
+	if !idRe.MatchString(name) || !ValidRunID(id) {
+		return ErrRunUnknown
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	path := s.runPath(name, id)
+	r, err := s.readRun(path)
+	if err != nil {
+		return err
+	}
+	fn(r)
+	r.SchemaVersion = SchemaVersion
+	return writeJSONAtomic(path, r)
+}
+
 // Run reads one run.
 func (s *Store) Run(name, id string) (*Run, error) {
 	if !validName(name) || !ValidRunID(id) {

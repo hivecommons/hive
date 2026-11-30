@@ -849,20 +849,23 @@ func (e *Engine) notifyStep(r Run, s StepRun) {
 func (e *Engine) RecordNotification(name, id string, rec NotifyRecord) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	r, ok := e.runs[id]
-	if !ok || r.Workflow != name {
-		stored, err := e.store.Run(name, id)
-		if err != nil {
-			// Pruned or never stored: nothing to annotate.
-			return
-		}
-		r = stored
+	if r, ok := e.runs[id]; ok && r.Workflow == name {
+		appendNotifyRecord(r, rec)
+		e.saveLocked(r)
+		return
 	}
+	// A finished run: update it in place under the store lock, so a prune
+	// that already removed it is not undone.
+	if err := e.store.UpdateRun(name, id, func(r *Run) { appendNotifyRecord(r, rec) }); err != nil && !errors.Is(err, ErrRunUnknown) {
+		e.logger.Warn("task workflows: cannot record a notification", "run", id, "error", err)
+	}
+}
+
+func appendNotifyRecord(r *Run, rec NotifyRecord) {
 	r.Notifications = append(r.Notifications, rec)
 	if n := len(r.Notifications); n > maxNotifyRecords {
 		r.Notifications = append([]NotifyRecord(nil), r.Notifications[n-maxNotifyRecords:]...)
 	}
-	e.saveLocked(r)
 }
 
 // runFingerprint is a cheap change detector for deciding whether to save.
