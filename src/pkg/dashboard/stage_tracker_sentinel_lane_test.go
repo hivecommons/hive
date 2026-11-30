@@ -406,7 +406,7 @@ const review = stageTrackerRowHtml(P('o/r', 110, 50, Object.assign({ modifiers: 
 assert.ok(!review.includes('<span class="ham-detour">') && review.includes('data-track="ci"') && review.includes('data-track="review"'), 'the informational notice preserves both independent tracks off the merge gate');
 const chips = /<span class="ham-badges">([\s\S]*?)<\/span><\/li>/.exec(review);
 assert.ok(chips, review);
-assert.ok(/^<span class="ham-badge ham-badge-mod ham-mod-needs-rebase">needs rebase<\/span><span class="ham-human-gate" data-ham-gate="o\/r\/pr#110" data-ham-gate-reasons="sentinel"/.test(chips[1]), 'the gate pill follows the modifier chip: ' + chips[1]);
+assert.ok(chips[1].startsWith(stageTrackerSentinelAlertChipHtml(TIP) + '<span class="ham-badge ham-badge-mod ham-mod-needs-rebase">needs rebase</span><span class="ham-human-gate" data-ham-gate="o/r/pr#110" data-ham-gate-reasons="sentinel"'), 'the red chip, then the modifier chip, then the gate pill: ' + chips[1]);
 assert.ok(chips[1].includes('title="sentinel: ' + TIP + '"'), chips[1]);
 assert.ok(review.includes(stageTrackerSentinelAlertChipHtml(TIP)), 'the red chip sits beside the gate: ' + review);
 assert.ok(!review.includes('ham-sentinel"'), 'the chevron is not tinted off the merge gate');
