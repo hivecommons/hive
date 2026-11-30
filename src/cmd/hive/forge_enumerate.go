@@ -12,6 +12,7 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/forge"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/review"
 )
 
 // Work discovery for a forge-only hive (hivecommons/hive#19669, #19494 item 3).
@@ -596,6 +597,117 @@ func githubClientForRepo(cfg *config.Config, ghClient *github.Client, repo strin
 		return nil
 	}
 	return ghClient
+}
+
+// errRepoNotOnGitHub is what a mixed hive's GitHub-only read returns for a repo
+// it serves from another forge.
+var errRepoNotOnGitHub = errors.New("repo is served from another forge, not GitHub")
+
+// reviewForgeRouter is the review lane's forge seam on a mixed hive
+// (hivecommons/hive#19709). Forge PRs still get reviewed, so it does not drop
+// them: the no-findings acknowledgement goes out through the repo's own forge
+// writer, and the planner's diff reads report "unknown" (no trivial-delta or
+// same-patch skip, so the head is reviewed in full) instead of asking a
+// same-named GitHub repo. GitHub repos take the GitHub client exactly as before.
+type reviewForgeRouter struct {
+	cfg    *config.Config
+	gh     *github.Client
+	logger *slog.Logger
+}
+
+func (r *reviewForgeRouter) onGitHub(repo string) bool {
+	return githubClientForRepo(r.cfg, r.gh, repo) != nil
+}
+
+func (r *reviewForgeRouter) ReviewPRChangedFiles(ctx context.Context, repo string, number int) ([]string, bool) {
+	if !r.onGitHub(repo) {
+		return nil, false
+	}
+	return r.gh.ReviewPRChangedFiles(ctx, repo, number)
+}
+
+func (r *reviewForgeRouter) ReviewDeltaDiff(ctx context.Context, repo, previousHead, head string) review.DeltaDiff {
+	if !r.onGitHub(repo) {
+		return review.DeltaDiff{PreviousHead: strings.TrimSpace(previousHead)}
+	}
+	return r.gh.ReviewDeltaDiff(ctx, repo, previousHead, head)
+}
+
+func (r *reviewForgeRouter) ReviewHeadsSamePatch(ctx context.Context, repo, base, h1, h2 string) bool {
+	if !r.onGitHub(repo) {
+		return false
+	}
+	return r.gh.ReviewHeadsSamePatch(ctx, repo, base, h1, h2)
+}
+
+func (r *reviewForgeRouter) CreateIssueCommentBudgeted(ctx context.Context, repo string, number int, body string) error {
+	if r.onGitHub(repo) {
+		return r.gh.CreateIssueCommentBudgeted(ctx, repo, number, body)
+	}
+	w := forgeForRepo(r.cfg, repo, r.gh, r.logger)
+	if w == nil {
+		return errRepoNotOnGitHub
+	}
+	return w.CreateIssueComment(ctx, repo, number, body)
+}
+
+// reviewPlannerReadsFor is the planner's diff reader: the GitHub client on a
+// GitHub-only hive, the forge router on a mixed one, nil without a client.
+func reviewPlannerReadsFor(cfg *config.Config, ghClient *github.Client, logger *slog.Logger) reviewPlannerGitHub {
+	if ghClient == nil {
+		return nil
+	}
+	if hiveMixesForges(cfg) {
+		return &reviewForgeRouter{cfg: cfg, gh: ghClient, logger: logger}
+	}
+	return ghClient
+}
+
+// reviewAckPosterFor is postReviewAcknowledgements' writer, routed the same way.
+func reviewAckPosterFor(cfg *config.Config, ghClient *github.Client, logger *slog.Logger) reviewCommentPoster {
+	if ghClient == nil {
+		return nil
+	}
+	if hiveMixesForges(cfg) {
+		return &reviewForgeRouter{cfg: cfg, gh: ghClient, logger: logger}
+	}
+	return ghClient
+}
+
+// githubOnlyPRStates resolves a vanished PR's state through GitHub only for a
+// repo on GitHub; a forge repo's PR stays unresolved rather than taking a
+// same-named GitHub repo's state.
+type githubOnlyPRStates struct {
+	cfg *config.Config
+	gh  *github.Client
+}
+
+func (g githubOnlyPRStates) GetPRState(ctx context.Context, repo string, number int) (github.PRState, error) {
+	if githubClientForRepo(g.cfg, g.gh, repo) == nil {
+		return github.PRState{}, errRepoNotOnGitHub
+	}
+	return g.gh.GetPRState(ctx, repo, number)
+}
+
+func (g githubOnlyPRStates) RecordReviewEvidenceOutcome(repo string, number int, st github.PRState, now time.Time) {
+	g.gh.RecordReviewEvidenceOutcome(repo, number, st, now)
+}
+
+// reviewOutcomeStatesFor is recordReviewOutcomes' state reader.
+func reviewOutcomeStatesFor(cfg *config.Config, ghClient *github.Client) prStateGetter {
+	if ghClient != nil && hiveMixesForges(cfg) {
+		return githubOnlyPRStates{cfg: cfg, gh: ghClient}
+	}
+	return ghClient
+}
+
+// githubReviewQueue keeps the review-queue entries whose PR lives on GitHub,
+// for the priority-label mirror (labels are mirrored on GitHub only).
+func githubReviewQueue(cfg *config.Config, queue []github.ReviewQueueEntry) []github.ReviewQueueEntry {
+	if !hiveMixesForges(cfg) {
+		return queue
+	}
+	return keepGitHubItems(queue, func(e github.ReviewQueueEntry) string { return e.Repo }, cfg.RepoOnGitHub)
 }
 
 // enrichGitHubPRs runs a GitHub enrichment step (CI status, workflow

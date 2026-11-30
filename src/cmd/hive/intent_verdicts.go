@@ -86,7 +86,11 @@ func writeIntentVerdicts(
 			records = append(records, record)
 			continue
 		}
-		body, files, approved, err := fetchIntentPREvidence(ctx, ghClient, fullRepo, pr.Number)
+		// A mixed hive's forge PR gets no GitHub client, so its evidence
+		// read fails closed instead of reading a same-named GitHub repo
+		// (hivecommons/hive#19709).
+		prClient := githubClientForRepo(cfg, ghClient, pr.Repo)
+		body, files, approved, err := fetchIntentPREvidence(ctx, prClient, fullRepo, pr.Number)
 		if err != nil {
 			verdict := intent.Verdict{
 				Tier:       intent.Tier1,
@@ -112,7 +116,7 @@ func writeIntentVerdicts(
 		}, intentCfg)
 		evidence := intent.BuildEvidenceForRepo(body, fullRepo, beadStores, approved)
 		verdict := intent.Evaluate(class, evidence)
-		issueTexts, issueErr := fetchIntentIssueTexts(ctx, ghClient, fullRepo, body)
+		issueTexts, issueErr := fetchIntentIssueTexts(ctx, prClient, fullRepo, body)
 		if issueErr != nil {
 			logger.Warn("intent alignment issue evidence fetch failed", "repo", fullRepo, "number", pr.Number, "error", issueErr)
 		}

@@ -2304,6 +2304,12 @@ func applyHumanDecisionLabels(ctx context.Context, cfg *config.Config, ghClient 
 	failing := map[string]struct{}{}
 	defer func() { humanLabelWarn.retain(failing) }()
 	for _, hold := range plan.State.Human {
+		// Labels are mirrored on GitHub only: a mixed hive's forge PR keeps
+		// its review marker but never labels a same-named GitHub repo
+		// (hivecommons/hive#19709).
+		if githubClientForRepo(cfg, ghClient, hold.Repo) == nil {
+			continue
+		}
 		if labeled[strings.ToLower(fmt.Sprintf("%s#%d", fullRepoName(hold.Repo, org), hold.Number))] {
 			continue
 		}
@@ -2816,15 +2822,6 @@ func recordReviewDeltaRestamps(plan review.DispatchPlan, logger *slog.Logger) {
 	if _, err := review.RecordDeltaRestamps("", plan.DeltaRestamps, time.Now().UTC()); err != nil {
 		logger.Warn("failed to record review delta re-stamps", "error", err, "count", len(plan.DeltaRestamps))
 	}
-}
-
-// reviewPlannerGitHubFor returns the GitHub client as a reviewPlannerGitHub,
-// or nil for a nil client: a typed nil in the interface would not read as nil.
-func reviewPlannerGitHubFor(c *github.Client) reviewPlannerGitHub {
-	if c == nil {
-		return nil
-	}
-	return c
 }
 
 func refreshReviewVerdicts(cfg *config.Config, logger *slog.Logger) {
