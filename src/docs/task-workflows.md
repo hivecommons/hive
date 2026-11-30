@@ -269,6 +269,15 @@ Replace the host and build with your own and never commit a token. Params from
 a token holder are untrusted input to agent prompts: decide in the spec where
 they appear.
 
+## Notify another system
+
+A workflow can tell a CI system or chat bridge when a run or a step finishes:
+hive sends a signed JSON `POST` to the workflow's `spec.notify.url`. It is off
+by default and needs the hive switch `workflow.tasks.notify.enabled` and a
+per-workflow signing secret as well. See
+[Task workflow notifications](workflows/task-workflow-notifications.md) for the
+payload, how a receiver verifies the signature and which targets are allowed.
+
 ## Settings
 
 Every `workflow.tasks` knob is under Settings → Workflows → **Task workflows**, and in
@@ -285,6 +294,8 @@ Every `workflow.tasks` knob is under Settings → Workflows → **Task workflows
 | `workflow.tasks.trigger_tokens_enabled` | `true` | Run-trigger tokens are accepted. |
 | `workflow.tasks.retention_runs` | 50 | Finished runs kept per workflow. |
 | `workflow.tasks.retention_days` | 30 | Finished runs older than this are pruned. |
+| `workflow.tasks.notify.enabled` | `false` | Signed run and step notifications may be sent. |
+| `workflow.tasks.notify.allowed_private_hosts` | empty | Notification hosts allowed on private addresses. |
 
 Each has a `HIVE_WORKFLOW_TASKS_*` environment override; see
 [environment variables](env-vars.md).
