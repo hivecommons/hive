@@ -96,9 +96,14 @@ func TestSupervisorPolicyDedupesBeadsAndEndsPass(t *testing.T) {
 		"Do not run `bd create` for a `hive-status faults` line",
 		`Never put "still", "again" or "reaffirmed" in a title`,
 		"Write at most 5 beads in a pass",
-		// A bounded read with the bd flags from #20374.
-		"bd list --status=open --limit 20 --sort seen --brief",
+		// A bounded read with the bd flags from #20374, filtered to the
+		// fault shape before the cap so delegation beads, which are never
+		// closed and never refreshed, cannot fill the slice for good.
+		"bd list --status=open --sort seen --brief | grep -E",
+		"(Ready|Authenticated|Producing)=False$' | head -n 20",
+		"Filter before you take 20, so delegation beads, which you never close, cannot fill the slice",
 		"never print the full list",
+		"Close a bead only with `bd close`, never with `bd update`",
 		// Close only cleared faults: not faults past a cap, not delegation
 		// beads, not faults hive still reports.
 		"`bd close <id>` only when both hold: its title has the fault shape `<agent> <Condition>=False` and nothing else",
