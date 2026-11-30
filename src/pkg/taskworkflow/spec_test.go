@@ -302,3 +302,15 @@ func TestStepDefaults(t *testing.T) {
 		t.Fatal("spec defaults wrong")
 	}
 }
+
+func TestReservedNames(t *testing.T) {
+	for _, n := range []string{"hooks", "validate"} {
+		w := mustParse(t, strings.Replace(base("    - {id: a, agent: scanner, prompt: x}\n"), "name: t}", "name: "+n+"}", 1))
+		if !hasCode(Validate(w, bobEnv()), CodeBadName) {
+			t.Errorf("%s must be reserved", n)
+		}
+		if err := OpenStore(t.TempDir()).SaveDefinition(&Definition{Name: n, Workflow: *w}); err == nil {
+			t.Errorf("store saved reserved name %s", n)
+		}
+	}
+}
