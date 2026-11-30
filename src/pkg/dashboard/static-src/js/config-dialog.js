@@ -408,7 +408,7 @@
       if (unmet.length) {
         const choice = await acmmPreflightChoice(level, pack, unmet);
         if (!choice) return;
-        if (choice.anchor) { openACMMPreflightAnchor(choice.anchor); return; }
+        if (typeof choice === 'object' && choice.anchor) { openACMMPreflightAnchor(choice.anchor); return; }
         failOpen = choice === 'failopen';
       } else if (!(await hiveConfirm(`Apply ACMM Level ${level} (${pack.name})?\n\nThis will:\n• Create ${pack.agentCount} agent(s) (existing agents with the same name are skipped)\n• Pause agents not in this level's pack\n• Resume agents that are in this level's pack${level === 6 ? '\n\nLevel 6 merges unattended. Read the operating guide first: https://docs.hivecommons.dev/docs/hive/running-at-level-6' : ''}`))) return;
 
@@ -454,8 +454,8 @@
 
 
     // Apply with classifier fail-open: the same save the Security tab's
-    // Input Defense fail mode control uses. The classifier follows
-    // ioscan.fail_mode unless ioscan.classifier.fail_mode is set.
+    // Input Defense fail mode control uses. The classifier follows the
+    // ioscan fail mode unless its own classifier-level override is set.
     async function setACMMClassifierFailOpen() {
       try {
         const res = await fetch('/api/config/governor/security', {
