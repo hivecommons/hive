@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/beads"
-	"github.com/hivecommons/hive/pkg/clankerstats"
+	"github.com/hivecommons/hive/pkg/hub/spoke"
 )
 
 // LeaderboardEntry is the JSON shape returned by the leaderboard API.
@@ -35,7 +35,7 @@ type LeaderboardEntry struct {
 	// last 30 days, with sample sizes (hivecommons/hive#20604). Aggregates
 	// only: the per-PR rows stay on the authenticated contributors API.
 	// Absent until the clanker has a resolved PR on this hive.
-	ClankerStats *clankerstats.Stats `json:"clanker_stats,omitempty"`
+	ClankerStats *spoke.ClankerStats `json:"clanker_stats,omitempty"`
 }
 
 // attachClankerStats fills ClankerStats on the contributor (non-agent)

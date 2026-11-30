@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/crux"
-	"github.com/hivecommons/hive/pkg/clankerstats"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/hub/spoke"
 	"github.com/hivecommons/hive/pkg/hubactivity"
@@ -175,7 +174,7 @@ type LeaderboardEntry struct {
 	HiveName       string `json:"hive_name,omitempty"`
 	// ClankerStats is the clanker's MTTR and rework; mergeLeaderboards
 	// combines it across public hives (hivecommons/hive#20604).
-	ClankerStats *clankerstats.Stats `json:"clanker_stats,omitempty"`
+	ClankerStats *spoke.ClankerStats `json:"clanker_stats,omitempty"`
 }
 
 // UpgradeDrainReport mirrors spoke.UpgradeDrainReport: the spoke is holding an

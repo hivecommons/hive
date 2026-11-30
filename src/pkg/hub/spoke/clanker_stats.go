@@ -1,14 +1,11 @@
-// Package clankerstats computes the per-clanker resolution stats
-// (hivecommons/hive#20604): MTTR, the median time from a clanker's grab of
-// an issue to the merge of its PR, and rework, how many times the clanker
-// pushed again because CI failed on its previous head or a review sent the
-// PR back.
-//
-// The package is pure: it holds the wire shape shared by the spoke's
-// dashboard APIs, the spoke heartbeat and the hub leaderboard, and the
-// arithmetic over per-PR samples. Recording the samples is the dashboard's
-// job (pkg/dashboard/clanker_resolution.go).
-package clankerstats
+// Clanker resolution stats (hivecommons/hive#20604): MTTR, the median time
+// from a clanker's grab of an issue to the merge of its PR, and rework, how
+// many times the clanker pushed again because CI failed on its previous head
+// or a review sent the PR back. Pure: the wire shape shared by the spoke's
+// dashboard APIs, the heartbeat and the hub leaderboard, plus the arithmetic
+// over per-PR samples. Recording is pkg/dashboard/clanker_resolution.go.
+
+package spoke
 
 import (
 	"math"
@@ -17,29 +14,29 @@ import (
 )
 
 const (
-	// LowSampleN is the sample size below which a window's value is shown
+	// ClankerLowSampleN is the sample size below which a window's value is shown
 	// with a "low sample" hint instead of being hidden.
-	LowSampleN = 5
-	// RecentWindow is the length of the short window the stats report next
+	ClankerLowSampleN = 5
+	// ClankerRecentWindow is the length of the short window the stats report next
 	// to all-time.
-	RecentWindow = 30 * 24 * time.Hour
+	ClankerRecentWindow = 30 * 24 * time.Hour
 )
 
 // PR outcomes a sample can carry.
 const (
-	// OutcomeMerged: the PR merged. Only merged PRs count toward MTTR and
+	// ClankerOutcomeMerged: the PR merged. Only merged PRs count toward MTTR and
 	// the rework aggregates.
-	OutcomeMerged = "merged"
-	// OutcomeClosed: the PR closed without merging, or the hive adopted it
+	ClankerOutcomeMerged = "merged"
+	// ClankerOutcomeClosed: the PR closed without merging, or the hive adopted it
 	// (the clanker abandoned it). Counted separately, never in the median.
-	OutcomeClosed = "closed"
+	ClankerOutcomeClosed = "closed"
 )
 
-// Sample is one resolved PR of a clanker.
-type Sample struct {
+// ClankerSample is one resolved PR of a clanker.
+type ClankerSample struct {
 	Outcome    string
 	ResolvedAt time.Time
-	// MTTR is grab-to-merge; meaningful only for OutcomeMerged.
+	// MTTR is grab-to-merge; meaningful only for ClankerOutcomeMerged.
 	MTTR time.Duration
 	// ReworkTracked is false for PRs whose pushes were never observed (they
 	// were backfilled from records that predate rework tracking); such a PR
@@ -49,10 +46,10 @@ type Sample struct {
 	ReworkReview  int
 }
 
-// Window is a clanker's stats over one time window. Every value carries its
+// ClankerStatsWindow is a clanker's stats over one time window. Every value carries its
 // sample size so a reader can judge it; LowSample / ReworkLowSample are set
-// when that size is under LowSampleN.
-type Window struct {
+// when that size is under ClankerLowSampleN.
+type ClankerStatsWindow struct {
 	// N is the number of merged PRs: the MTTR sample size.
 	N int `json:"n"`
 	// MTTRMedianSeconds is the median grab-to-merge time (0 when N is 0).
@@ -78,23 +75,23 @@ type Window struct {
 	Approximate bool `json:"approximate,omitempty"`
 }
 
-// Stats is the all-time and recent windows for one clanker.
-type Stats struct {
-	AllTime Window `json:"all_time"`
-	Last30d Window `json:"last_30d"`
+// ClankerStats is the all-time and recent windows for one clanker.
+type ClankerStats struct {
+	AllTime ClankerStatsWindow `json:"all_time"`
+	Last30d ClankerStatsWindow `json:"last_30d"`
 	// ReworkSince is when rework tracking began on the hive (RFC3339):
 	// pushes before it were never observed.
 	ReworkSince string `json:"rework_since,omitempty"`
 }
 
 // Empty reports whether s carries no resolved PR at all.
-func (s Stats) Empty() bool {
+func (s ClankerStats) Empty() bool {
 	return s.AllTime.N == 0 && s.AllTime.Closed == 0
 }
 
 // Median returns the median of xs (the mean of the two middle values for an
 // even count); 0 for an empty slice. xs is not modified.
-func Median(xs []float64) float64 {
+func ClankerMedian(xs []float64) float64 {
 	if len(xs) == 0 {
 		return 0
 	}
@@ -108,50 +105,50 @@ func Median(xs []float64) float64 {
 }
 
 // Summarize builds the all-time and last-30-days windows from samples. A
-// sample falls in the recent window when it resolved within RecentWindow
+// sample falls in the recent window when it resolved within ClankerRecentWindow
 // before now.
-func Summarize(samples []Sample, now time.Time, reworkSince time.Time) Stats {
-	cutoff := now.Add(-RecentWindow)
-	var recent []Sample
+func SummarizeClankerStats(samples []ClankerSample, now time.Time, reworkSince time.Time) ClankerStats {
+	cutoff := now.Add(-ClankerRecentWindow)
+	var recent []ClankerSample
 	for _, s := range samples {
 		if !s.ResolvedAt.Before(cutoff) {
 			recent = append(recent, s)
 		}
 	}
-	out := Stats{AllTime: summarizeWindow(samples), Last30d: summarizeWindow(recent)}
+	out := ClankerStats{AllTime: summarizeClankerWindow(samples), Last30d: summarizeClankerWindow(recent)}
 	if !reworkSince.IsZero() {
 		out.ReworkSince = reworkSince.UTC().Format(time.RFC3339)
 	}
 	return out
 }
 
-func summarizeWindow(samples []Sample) Window {
-	var w Window
+func summarizeClankerWindow(samples []ClankerSample) ClankerStatsWindow {
+	var w ClankerStatsWindow
 	var mttr, rework []float64
 	for _, s := range samples {
 		switch s.Outcome {
-		case OutcomeMerged:
+		case ClankerOutcomeMerged:
 			mttr = append(mttr, math.Max(0, s.MTTR.Seconds()))
 			if s.ReworkTracked {
 				rework = append(rework, float64(s.ReworkCI+s.ReworkReview))
 				w.ReworkCI += s.ReworkCI
 				w.ReworkReview += s.ReworkReview
 			}
-		case OutcomeClosed:
+		case ClankerOutcomeClosed:
 			w.Closed++
 		}
 	}
 	w.N = len(mttr)
-	w.MTTRMedianSeconds = int64(math.Round(Median(mttr)))
+	w.MTTRMedianSeconds = int64(math.Round(ClankerMedian(mttr)))
 	w.ReworkN = len(rework)
 	if w.ReworkN > 0 {
-		w.ReworkMedian = Median(rework)
-		w.ReworkMean = round2(float64(w.ReworkCI+w.ReworkReview) / float64(w.ReworkN))
-		w.ReworkCIMean = round2(float64(w.ReworkCI) / float64(w.ReworkN))
-		w.ReworkReviewMean = round2(float64(w.ReworkReview) / float64(w.ReworkN))
+		w.ReworkMedian = ClankerMedian(rework)
+		w.ReworkMean = clankerRound2(float64(w.ReworkCI+w.ReworkReview) / float64(w.ReworkN))
+		w.ReworkCIMean = clankerRound2(float64(w.ReworkCI) / float64(w.ReworkN))
+		w.ReworkReviewMean = clankerRound2(float64(w.ReworkReview) / float64(w.ReworkN))
 	}
-	w.LowSample = w.N < LowSampleN
-	w.ReworkLowSample = w.ReworkN < LowSampleN
+	w.LowSample = w.N < ClankerLowSampleN
+	w.ReworkLowSample = w.ReworkN < ClankerLowSampleN
 	return w
 }
 
@@ -159,8 +156,8 @@ func summarizeWindow(samples []Sample) Window {
 // leaderboard). Counts and means are exact; a median combined from two
 // non-empty sides is the n-weighted mean of the two medians and the window
 // is marked Approximate, because the hub never receives per-PR samples.
-func Merge(a, b Stats) Stats {
-	out := Stats{AllTime: mergeWindow(a.AllTime, b.AllTime), Last30d: mergeWindow(a.Last30d, b.Last30d)}
+func MergeClankerStats(a, b ClankerStats) ClankerStats {
+	out := ClankerStats{AllTime: mergeClankerWindow(a.AllTime, b.AllTime), Last30d: mergeClankerWindow(a.Last30d, b.Last30d)}
 	out.ReworkSince = a.ReworkSince
 	if out.ReworkSince == "" || (b.ReworkSince != "" && b.ReworkSince < out.ReworkSince) {
 		out.ReworkSince = b.ReworkSince
@@ -168,8 +165,8 @@ func Merge(a, b Stats) Stats {
 	return out
 }
 
-func mergeWindow(a, b Window) Window {
-	w := Window{
+func mergeClankerWindow(a, b ClankerStatsWindow) ClankerStatsWindow {
+	w := ClankerStatsWindow{
 		N:            a.N + b.N,
 		ReworkN:      a.ReworkN + b.ReworkN,
 		ReworkCI:     a.ReworkCI + b.ReworkCI,
@@ -188,7 +185,7 @@ func mergeWindow(a, b Window) Window {
 	}
 	switch {
 	case a.ReworkN > 0 && b.ReworkN > 0:
-		w.ReworkMedian = round2((a.ReworkMedian*float64(a.ReworkN) + b.ReworkMedian*float64(b.ReworkN)) / float64(w.ReworkN))
+		w.ReworkMedian = clankerRound2((a.ReworkMedian*float64(a.ReworkN) + b.ReworkMedian*float64(b.ReworkN)) / float64(w.ReworkN))
 		w.Approximate = true
 	case a.ReworkN > 0:
 		w.ReworkMedian = a.ReworkMedian
@@ -196,18 +193,18 @@ func mergeWindow(a, b Window) Window {
 		w.ReworkMedian = b.ReworkMedian
 	}
 	if w.ReworkN > 0 {
-		w.ReworkMean = round2(float64(w.ReworkCI+w.ReworkReview) / float64(w.ReworkN))
-		w.ReworkCIMean = round2(float64(w.ReworkCI) / float64(w.ReworkN))
-		w.ReworkReviewMean = round2(float64(w.ReworkReview) / float64(w.ReworkN))
+		w.ReworkMean = clankerRound2(float64(w.ReworkCI+w.ReworkReview) / float64(w.ReworkN))
+		w.ReworkCIMean = clankerRound2(float64(w.ReworkCI) / float64(w.ReworkN))
+		w.ReworkReviewMean = clankerRound2(float64(w.ReworkReview) / float64(w.ReworkN))
 	}
-	w.LowSample = w.N < LowSampleN
-	w.ReworkLowSample = w.ReworkN < LowSampleN
+	w.LowSample = w.N < ClankerLowSampleN
+	w.ReworkLowSample = w.ReworkN < ClankerLowSampleN
 	return w
 }
 
-// twoDecimalScale is the factor round2 rounds to (two decimal places).
-const twoDecimalScale = 100
+// clankerTwoDecimalScale is the factor clankerRound2 rounds to (two decimal places).
+const clankerTwoDecimalScale = 100
 
-func round2(x float64) float64 {
-	return math.Round(x*twoDecimalScale) / twoDecimalScale
+func clankerRound2(x float64) float64 {
+	return math.Round(x*clankerTwoDecimalScale) / clankerTwoDecimalScale
 }

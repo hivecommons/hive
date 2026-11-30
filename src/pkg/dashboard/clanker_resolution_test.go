@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hivecommons/hive/pkg/clankerstats"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/github/automerge"
+	"github.com/hivecommons/hive/pkg/hub/spoke"
 )
 
 var clankerT0 = time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
@@ -342,7 +342,7 @@ func TestClankerStatsAPIShape(t *testing.T) {
 	for _, row := range lb.Leaderboard {
 		seen[row.Username] = row.ClankerStats
 	}
-	var bob clankerstats.Stats
+	var bob spoke.ClankerStats
 	if err := json.Unmarshal(seen["bob"], &bob); err != nil {
 		t.Fatalf("bob clanker_stats: %v (%s)", err, w.Body.String())
 	}

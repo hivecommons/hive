@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/hivecommons/hive/pkg/clankerstats"
+	"github.com/hivecommons/hive/pkg/hub/spoke"
 )
 
 // hivecommons/hive#20604: the hub leaderboard carries each clanker's MTTR
@@ -25,7 +25,7 @@ func TestMergeLeaderboardsClankerStats(t *testing.T) {
 		s.registry.Hives = append(s.registry.Hives, RegistryEntry{IsPublic: true, Leaderboard: p.Leaderboard})
 	}
 	s.registry.Hives = append(s.registry.Hives, RegistryEntry{IsPublic: false, Leaderboard: []LeaderboardEntry{
-		{GitHubUsername: "alice", TasksCompleted: 1, ClankerStats: &clankerstats.Stats{AllTime: clankerstats.Window{N: 100, MTTRMedianSeconds: 1}}},
+		{GitHubUsername: "alice", TasksCompleted: 1, ClankerStats: &spoke.ClankerStats{AllTime: spoke.ClankerStatsWindow{N: 100, MTTRMedianSeconds: 1}}},
 	}})
 	rows := map[string]LeaderboardEntry{}
 	for _, row := range s.mergeLeaderboards() {

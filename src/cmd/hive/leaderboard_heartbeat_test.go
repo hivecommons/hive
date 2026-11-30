@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/hivecommons/hive/pkg/clankerstats"
 	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/hub/spoke"
 )
@@ -46,7 +45,7 @@ func TestLeaderboardForSpokeAbandonedSerialization(t *testing.T) {
 
 // hivecommons/hive#20604: the clanker stats ride the heartbeat to the hub.
 func TestLeaderboardForSpokeCarriesClankerStats(t *testing.T) {
-	st := &clankerstats.Stats{AllTime: clankerstats.Window{N: 4, MTTRMedianSeconds: 3600}}
+	st := &spoke.ClankerStats{AllTime: spoke.ClankerStatsWindow{N: 4, MTTRMedianSeconds: 3600}}
 	entries := leaderboardForSpoke([]dashboard.LeaderboardEntry{{GitHubUsername: "alice", ClankerStats: st}, {GitHubUsername: "bob"}})
 	data, err := json.Marshal(spoke.HeartbeatPayload{Leaderboard: entries})
 	if err != nil {
@@ -54,7 +53,7 @@ func TestLeaderboardForSpokeCarriesClankerStats(t *testing.T) {
 	}
 	var decoded struct {
 		Leaderboard []struct {
-			ClankerStats *clankerstats.Stats `json:"clanker_stats"`
+			ClankerStats *spoke.ClankerStats `json:"clanker_stats"`
 		} `json:"leaderboard"`
 	}
 	if err := json.Unmarshal(data, &decoded); err != nil {

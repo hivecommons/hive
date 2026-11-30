@@ -12,9 +12,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hivecommons/hive/pkg/clankerstats"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/github/automerge"
+	"github.com/hivecommons/hive/pkg/hub/spoke"
 )
 
 // Clanker MTTR and rework (hivecommons/hive#20604).
@@ -133,7 +133,7 @@ type ClankerPRRow struct {
 // ClankerStatsEntry is one clanker's stats plus its recent PRs, as the
 // contributors API carries them.
 type ClankerStatsEntry struct {
-	clankerstats.Stats
+	spoke.ClankerStats
 	PRs []ClankerPRRow `json:"prs,omitempty"`
 }
 
@@ -406,8 +406,8 @@ func clankerResolutionAllowed(from, to string) bool {
 }
 
 // samplesLocked groups the resolved records by lowercased username.
-func (l *clankerLedger) samplesLocked() map[string][]clankerstats.Sample {
-	out := map[string][]clankerstats.Sample{}
+func (l *clankerLedger) samplesLocked() map[string][]spoke.ClankerSample {
+	out := map[string][]spoke.ClankerSample{}
 	for _, rec := range l.prs {
 		s, ok := clankerSample(*rec)
 		if !ok {
@@ -419,29 +419,29 @@ func (l *clankerLedger) samplesLocked() map[string][]clankerstats.Sample {
 	return out
 }
 
-func clankerSample(rec ClankerPRRecord) (clankerstats.Sample, bool) {
+func clankerSample(rec ClankerPRRecord) (spoke.ClankerSample, bool) {
 	switch rec.State {
 	case clankerPRStateMerged:
-		return clankerstats.Sample{
-			Outcome: clankerstats.OutcomeMerged, ResolvedAt: rec.ResolvedAt, MTTR: rec.ResolvedAt.Sub(rec.GrabbedAt),
+		return spoke.ClankerSample{
+			Outcome: spoke.ClankerOutcomeMerged, ResolvedAt: rec.ResolvedAt, MTTR: rec.ResolvedAt.Sub(rec.GrabbedAt),
 			ReworkTracked: rec.ReworkTracked, ReworkCI: rec.ReworkCI, ReworkReview: rec.ReworkReview,
 		}, true
 	case clankerPRStateClosed, clankerPRStateAbandoned:
-		return clankerstats.Sample{Outcome: clankerstats.OutcomeClosed, ResolvedAt: rec.ResolvedAt}, true
+		return spoke.ClankerSample{Outcome: spoke.ClankerOutcomeClosed, ResolvedAt: rec.ResolvedAt}, true
 	}
-	return clankerstats.Sample{}, false
+	return spoke.ClankerSample{}, false
 }
 
 // AllStats returns every clanker's stats keyed by lowercased username.
-func (l *clankerLedger) AllStats(now time.Time) map[string]clankerstats.Stats {
-	out := map[string]clankerstats.Stats{}
+func (l *clankerLedger) AllStats(now time.Time) map[string]spoke.ClankerStats {
+	out := map[string]spoke.ClankerStats{}
 	if l == nil {
 		return out
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for u, samples := range l.samplesLocked() {
-		out[u] = clankerstats.Summarize(samples, now, l.reworkSince)
+		out[u] = spoke.SummarizeClankerStats(samples, now, l.reworkSince)
 	}
 	return out
 }
@@ -750,13 +750,13 @@ func (s *Server) noteClankerClosedAudit(e AuditEntry) {
 }
 
 // clankerStatsByUser returns every clanker's stats (lowercased username).
-func (s *Server) clankerStatsByUser(now time.Time) map[string]clankerstats.Stats {
+func (s *Server) clankerStatsByUser(now time.Time) map[string]spoke.ClankerStats {
 	return s.clankerLedger().AllStats(now)
 }
 
 // clankerStatsFor returns username's stats, nil when the clanker has no
 // resolved PR on this hive.
-func clankerStatsFor(all map[string]clankerstats.Stats, username string) *clankerstats.Stats {
+func clankerStatsFor(all map[string]spoke.ClankerStats, username string) *spoke.ClankerStats {
 	st, ok := all[strings.ToLower(strings.TrimSpace(username))]
 	if !ok || st.Empty() {
 		return nil

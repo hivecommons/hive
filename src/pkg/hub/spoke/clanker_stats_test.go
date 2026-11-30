@@ -1,4 +1,4 @@
-package clankerstats
+package spoke
 
 import (
 	"encoding/json"
@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-func TestMedian(t *testing.T) {
+func TestClankerMedian(t *testing.T) {
 	cases := []struct {
 		name string
 		in   []float64
@@ -21,8 +21,8 @@ func TestMedian(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			in := append([]float64(nil), tc.in...)
-			if got := Median(tc.in); got != tc.want {
-				t.Fatalf("Median(%v) = %v, want %v", tc.in, got, tc.want)
+			if got := ClankerMedian(tc.in); got != tc.want {
+				t.Fatalf("ClankerMedian(%v) = %v, want %v", tc.in, got, tc.want)
 			}
 			for i := range in {
 				if in[i] != tc.in[i] {
@@ -33,21 +33,21 @@ func TestMedian(t *testing.T) {
 	}
 }
 
-func TestSummarizeMTTRCountsOnlyMergedAndSplitsWindows(t *testing.T) {
+func TestSummarizeClankerMTTRCountsOnlyMergedAndSplitsWindows(t *testing.T) {
 	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
 	old := now.Add(-60 * 24 * time.Hour)
 	recent := now.Add(-2 * 24 * time.Hour)
-	samples := []Sample{
-		{Outcome: OutcomeMerged, ResolvedAt: old, MTTR: 10 * time.Hour, ReworkTracked: true, ReworkCI: 2},
-		{Outcome: OutcomeMerged, ResolvedAt: recent, MTTR: 2 * time.Hour, ReworkTracked: true, ReworkReview: 1},
-		{Outcome: OutcomeMerged, ResolvedAt: recent, MTTR: 4 * time.Hour, ReworkTracked: true},
+	samples := []ClankerSample{
+		{Outcome: ClankerOutcomeMerged, ResolvedAt: old, MTTR: 10 * time.Hour, ReworkTracked: true, ReworkCI: 2},
+		{Outcome: ClankerOutcomeMerged, ResolvedAt: recent, MTTR: 2 * time.Hour, ReworkTracked: true, ReworkReview: 1},
+		{Outcome: ClankerOutcomeMerged, ResolvedAt: recent, MTTR: 4 * time.Hour, ReworkTracked: true},
 		// Closed / abandoned PRs are counted, never part of the median.
-		{Outcome: OutcomeClosed, ResolvedAt: recent, MTTR: 1000 * time.Hour},
+		{Outcome: ClankerOutcomeClosed, ResolvedAt: recent, MTTR: 1000 * time.Hour},
 		// Backfilled: counts toward MTTR, not toward rework.
-		{Outcome: OutcomeMerged, ResolvedAt: old, MTTR: 6 * time.Hour, ReworkTracked: false, ReworkCI: 9},
+		{Outcome: ClankerOutcomeMerged, ResolvedAt: old, MTTR: 6 * time.Hour, ReworkTracked: false, ReworkCI: 9},
 	}
 	since := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
-	got := Summarize(samples, now, since)
+	got := SummarizeClankerStats(samples, now, since)
 
 	all := got.AllTime
 	if all.N != 4 || all.MTTRMedianSeconds != int64((5*time.Hour).Seconds()) {
@@ -75,25 +75,25 @@ func TestSummarizeMTTRCountsOnlyMergedAndSplitsWindows(t *testing.T) {
 	}
 }
 
-func TestSummarizeLowSampleClearsAtFive(t *testing.T) {
+func TestSummarizeClankerLowSampleClearsAtFive(t *testing.T) {
 	now := time.Now()
-	var samples []Sample
-	for i := 0; i < LowSampleN; i++ {
-		samples = append(samples, Sample{Outcome: OutcomeMerged, ResolvedAt: now, MTTR: time.Hour, ReworkTracked: true})
+	var samples []ClankerSample
+	for i := 0; i < ClankerLowSampleN; i++ {
+		samples = append(samples, ClankerSample{Outcome: ClankerOutcomeMerged, ResolvedAt: now, MTTR: time.Hour, ReworkTracked: true})
 	}
-	w := Summarize(samples, now, time.Time{}).AllTime
+	w := SummarizeClankerStats(samples, now, time.Time{}).AllTime
 	if w.LowSample || w.ReworkLowSample {
-		t.Fatalf("n=%d must not be low sample", LowSampleN)
+		t.Fatalf("n=%d must not be low sample", ClankerLowSampleN)
 	}
 	if w.ReworkMedian != 0 || w.ReworkMean != 0 {
 		t.Fatalf("zero reworks: median=%v mean=%v", w.ReworkMedian, w.ReworkMean)
 	}
 }
 
-func TestMergeCombinesHives(t *testing.T) {
-	a := Stats{AllTime: Window{N: 3, MTTRMedianSeconds: 100, ReworkN: 3, ReworkMedian: 1, ReworkCI: 3, Closed: 1}, ReworkSince: "2026-12-01T00:00:00Z"}
-	b := Stats{AllTime: Window{N: 1, MTTRMedianSeconds: 500, ReworkN: 1, ReworkMedian: 3, ReworkReview: 3}, ReworkSince: "2026-11-30T00:00:00Z"}
-	got := Merge(a, b)
+func TestMergeClankerStatsCombinesHives(t *testing.T) {
+	a := ClankerStats{AllTime: ClankerStatsWindow{N: 3, MTTRMedianSeconds: 100, ReworkN: 3, ReworkMedian: 1, ReworkCI: 3, Closed: 1}, ReworkSince: "2026-12-01T00:00:00Z"}
+	b := ClankerStats{AllTime: ClankerStatsWindow{N: 1, MTTRMedianSeconds: 500, ReworkN: 1, ReworkMedian: 3, ReworkReview: 3}, ReworkSince: "2026-11-30T00:00:00Z"}
+	got := MergeClankerStats(a, b)
 	w := got.AllTime
 	if w.N != 4 || w.MTTRMedianSeconds != 200 || !w.Approximate {
 		t.Fatalf("merged N=%d median=%d approx=%v, want 4, 200, true", w.N, w.MTTRMedianSeconds, w.Approximate)
@@ -105,7 +105,7 @@ func TestMergeCombinesHives(t *testing.T) {
 		t.Fatalf("rework_since = %q, want the earliest", got.ReworkSince)
 	}
 	// One side empty: the other passes through exactly.
-	only := Merge(a, Stats{})
+	only := MergeClankerStats(a, ClankerStats{})
 	if only.AllTime.MTTRMedianSeconds != 100 || only.AllTime.Approximate {
 		t.Fatalf("one-sided merge = %+v", only.AllTime)
 	}
@@ -113,8 +113,8 @@ func TestMergeCombinesHives(t *testing.T) {
 
 // TestStatsWireShape pins the JSON field names the dashboard, the spoke
 // heartbeat and the hub page read.
-func TestStatsWireShape(t *testing.T) {
-	data, err := json.Marshal(Stats{AllTime: Window{N: 1}})
+func TestClankerStatsWireShape(t *testing.T) {
+	data, err := json.Marshal(ClankerStats{AllTime: ClankerStatsWindow{N: 1}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func TestStatsWireShape(t *testing.T) {
 			}
 		}
 	}
-	if !(Stats{}).Empty() || (Stats{AllTime: Window{Closed: 1}}).Empty() {
+	if !(ClankerStats{}).Empty() || (ClankerStats{AllTime: ClankerStatsWindow{Closed: 1}}).Empty() {
 		t.Error("Empty must be true only when nothing resolved")
 	}
 }

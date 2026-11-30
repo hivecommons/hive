@@ -28,9 +28,9 @@ import (
 	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/crux/openrouter"
 	"github.com/hivecommons/hive/pkg/auth"
-	"github.com/hivecommons/hive/pkg/clankerstats"
 	"github.com/hivecommons/hive/pkg/dashboard/webstatic"
 	"github.com/hivecommons/hive/pkg/delegation"
+	"github.com/hivecommons/hive/pkg/hub/spoke"
 	"github.com/hivecommons/hive/pkg/inferencehealth"
 	"github.com/hivecommons/hive/pkg/netguard"
 	"github.com/hivecommons/hive/pkg/reach"
@@ -4607,7 +4607,7 @@ func (s *HubServer) markStaleHives() []offlineSweepEvent {
 
 // mergeClankerStats combines one clanker's stats from two hives
 // (hivecommons/hive#20604); either side may be absent.
-func mergeClankerStats(a, b *clankerstats.Stats) *clankerstats.Stats {
+func mergeClankerStats(a, b *spoke.ClankerStats) *spoke.ClankerStats {
 	switch {
 	case a == nil && b == nil:
 		return nil
@@ -4617,7 +4617,7 @@ func mergeClankerStats(a, b *clankerstats.Stats) *clankerstats.Stats {
 	case b == nil:
 		return a
 	}
-	st := clankerstats.Merge(*a, *b)
+	st := spoke.MergeClankerStats(*a, *b)
 	return &st
 }
 
