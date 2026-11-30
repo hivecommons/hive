@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
-	"strconv"
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -278,18 +277,52 @@ func decodeGraphQLUnicodeEscape(s string) (rune, int, bool) {
 		if end < 4 {
 			return 0, 0, false
 		}
-		v, err := strconv.ParseUint(s[3:end], 16, 32)
-		if err != nil || v > utf8.MaxRune {
+		r, ok := hexRune(s[3:end])
+		if !ok {
 			return 0, 0, false
 		}
-		return rune(v), end + 1, true
+		return r, end + 1, true
 	}
 	if len(s) < 2+graphQLHexEscapeLen {
 		return 0, 0, false
 	}
-	v, err := strconv.ParseUint(s[2:2+graphQLHexEscapeLen], 16, 32)
-	if err != nil {
+	r, ok := hexRune(s[2 : 2+graphQLHexEscapeLen])
+	if !ok {
 		return 0, 0, false
 	}
-	return rune(v), 2 + graphQLHexEscapeLen, true
+	return r, 2 + graphQLHexEscapeLen, true
+}
+
+const (
+	// hexLetterValue is the value of hex digit a/A.
+	hexLetterValue = 10
+	// hexDigitBits is the number of bits one hex digit carries.
+	hexDigitBits = 4
+)
+
+// hexRune parses a non-empty run of hex digits as a code point no greater
+// than utf8.MaxRune, without an integer-width conversion.
+func hexRune(digits string) (rune, bool) {
+	if digits == "" {
+		return 0, false
+	}
+	var r rune
+	for i := 0; i < len(digits); i++ {
+		var d rune
+		switch c := digits[i]; {
+		case c >= '0' && c <= '9':
+			d = rune(c - '0')
+		case c >= 'a' && c <= 'f':
+			d = rune(c-'a') + hexLetterValue
+		case c >= 'A' && c <= 'F':
+			d = rune(c-'A') + hexLetterValue
+		default:
+			return 0, false
+		}
+		r = r<<hexDigitBits | d
+		if r > utf8.MaxRune {
+			return 0, false
+		}
+	}
+	return r, true
 }
