@@ -1,1 +1,0 @@
-- The ACMM classifier alert and setup checklist now link to the exact settings field (#settings/ioscan.classifier.backend, #settings/governor.trajectory.endpoint) and warn that setting the trajectory reviewer endpoint also turns on the trajectory review lane, which can pause agents.

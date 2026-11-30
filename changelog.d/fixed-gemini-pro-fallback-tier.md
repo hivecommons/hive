@@ -1,0 +1,1 @@
+- Unlisted Gemini Pro and Ultra model ids (for example gemini-3-5-pro or gemini-3-ultra) are now cost-estimated at the big fallback tier instead of the cheap tier, which had understated their cost by about 20x because every Gemini id contains "mini".

@@ -35,7 +35,40 @@ set -u -o pipefail
 # GH is the GitHub CLI. Overridable so the self-test can stub the API without a
 # network or a token; nothing outside tests sets it.
 GH="${HIVE_GH_BIN:-gh}"
-REPO="${HIVE_COAUTHOR_REPO:-hivecommons/hive}"
+
+# origin_repo prints the GitHub owner/repo of the current checkout's `origin`
+# remote (https, ssh or scp-style URL), or fails when there is none or it is not
+# a github.com URL. The URL itself is never printed: an https remote can embed a
+# token.
+origin_repo() {
+  url=$(git remote get-url origin 2>/dev/null) || return 1
+  url="${url%/}"
+  url="${url%.git}"
+  case "$url" in
+    *github.com[:/]*/*) ;;
+    *) return 1 ;;
+  esac
+  path="${url##*github.com}"
+  path="${path#[:/]}"
+  case "$path" in
+    */*/*|/*|*/|*[!A-Za-z0-9._/-]*) return 1 ;;
+  esac
+  printf '%s\n' "$path"
+}
+
+# The repository the issue number belongs to. An explicit HIVE_COAUTHOR_REPO
+# wins; otherwise it is the checkout's own origin, because the policies tell
+# agents to run `issue-coauthor --amend N` in every repo they work on, and a
+# fixed default silently credited the author of the same-numbered issue in
+# hivecommons/hive instead (hivecommons/hive#20522).
+if [ -n "${HIVE_COAUTHOR_REPO:-}" ]; then
+  REPO="$HIVE_COAUTHOR_REPO"
+elif REPO=$(origin_repo); then
+  :
+else
+  REPO="hivecommons/hive"
+  echo "warning: cannot derive owner/repo from this checkout's origin remote; resolving the issue in ${REPO} (set HIVE_COAUTHOR_REPO to override)" >&2
+fi
 
 usage() {
   cat >&2 <<'USAGE'
@@ -48,7 +81,9 @@ Options:
   --append FILE   append the trailer to a commit-message FILE
 
 Environment:
-  HIVE_COAUTHOR_REPO  repository to resolve the issue in (default hivecommons/hive)
+  HIVE_COAUTHOR_REPO  repository to resolve the issue in (default: the
+                      current checkout's github.com origin remote, else
+                      hivecommons/hive with a warning)
   HIVE_GH_BIN         gh binary to use (test seam)
 USAGE
 }
