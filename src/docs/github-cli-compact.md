@@ -117,7 +117,8 @@ The prose may be reworded; the codes are stable identifiers:
 | `issue_shape` | proxy | issue/comment shape gate (#7014) |
 | `canary_egress` | proxy | canary token on egress (ADR 0008) |
 | `push_signoff` | proxy | in-pod push refused: lane commit without the lane's `Signed-off-by`, or lane sign-off on a commit the lane did not author and commit; also any receive-pack body over 64 MiB or with a pack the proxy cannot parse (fail closed) (#19297) |
-| `push_person_pr` | proxy | in-pod push refused: it carries a lane-authored commit and a pushed branch is the head of an open PR a person opened (a squash would land the commit under that person), unless the PR has `merge-method/merge`; also when the PR or ownership lookup errors or times out (fail closed) (#19545) |
+| `push_person_pr` | proxy | in-pod lane push refused: a pushed branch (any non-delete `refs/heads/` update, whatever the pack contains) is the head of an open PR a person opened, so a squash would land the lane's work under that person, unless the PR has `merge-method/merge`; also when the PR, login or ownership lookup errors or times out (fail closed). Not covered: GraphQL `createCommitOnBranch`/`updateRef`, `pulls/N/update-branch`, the push relay, fork PRs (#19545) |
+| `merge_method_label` | proxy | a lane tried to add or remove a `merge-method/*` label (REST label write, issue edit, or a GraphQL mutation whose `labelIds` resolve to one); only the hive sets these, or the label lookup failed (fail closed) (#19545) |
 
 `HIVE_GH_DENY_VERBOSE=1` makes the wrapper append a second line pointing at the
 docs; it is never set in agent images.

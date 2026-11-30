@@ -193,6 +193,14 @@ func (p *GitHubProxy) proxyHTTPHost(client net.Conn, upstream net.Conn, host str
 					writeSurfaceKind = WriteSurfaceKindGraphQL
 				}
 			}
+			if !blocked && IsGitHubHost(host) {
+				// Only the hive sets merge-method/* labels (#19545 review).
+				if reason, refused := p.graphQLMergeMethodLabelRefusal(req, agentName, body); refused {
+					blocked = true
+					blockReason = reason
+					blockCode = DenyReasonMergeMethodLabel
+				}
+			}
 			allowed, isMutation := GraphQLAllowedCaps(autonomyGraphQLMode(agentName, body, mode), caps, body)
 			graphQLMutation = isMutation
 			if !blocked && !allowed {
@@ -264,20 +272,28 @@ func (p *GitHubProxy) proxyHTTPHost(client net.Conn, upstream net.Conn, host str
 				}
 			}
 		}
+		if !blocked && IsGitHubHost(host) {
+			// Only the hive sets merge-method/* labels: the label exempts a
+			// PR from the person-PR push rule (#19545 review).
+			if reason, refused := laneMergeMethodLabelRESTRefusal(req, agentName); refused {
+				blocked = true
+				blockReason = reason
+				blockCode = DenyReasonMergeMethodLabel
+			}
+		}
 		if !blocked && IsGitHubHost(host) && agentName != internalCallerName {
 			// Apply the push broker's sign-off rules to in-pod pushes (#19297).
 			// GitHub hosts only: Forgejo pushes are intercepted too, but their
 			// lane identities (the forge user's noreply address) are not
 			// modelled here, so they are left to the forge relay's checks.
-			push, reason, refused, closeConn := inspectLanePush(req, agentName, p.pushAppBotIdentity())
-			if refused {
+			if reason, refused, closeConn := pushSignoffRefusal(req, agentName, p.pushAppBotIdentity()); refused {
 				closeAfterBlock = closeConn
 				blocked = true
 				blockReason = reason
 				blockCode = DenyReasonPushSignoff
-			} else if reason := p.personPRPushRefusal(req, agentName, push); reason != "" {
-				// A lane commit pushed onto a person's PR branch would land
-				// under that person on squash (#19545).
+			} else if reason := p.personPRPushRefusal(req, agentName); reason != "" {
+				// A lane push onto a person's PR branch would land the lane's
+				// work under that person on squash (#19545).
 				blocked = true
 				blockReason = reason
 				blockCode = DenyReasonPushPersonPR

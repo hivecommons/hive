@@ -3,6 +3,7 @@ package proxy
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -40,11 +41,10 @@ func runPersonPRCheck(t *testing.T, p *GitHubProxy, commit string) string {
 	t.Helper()
 	body := testPackBody(t, [2]any{1, commit}, [2]any{3, "blob data"})
 	req := pushReq(body)
-	push, reason, refused, _ := inspectLanePush(req, "scanner", nil)
-	if refused {
+	if reason, refused, _ := pushSignoffRefusal(req, "scanner", nil); refused {
 		t.Fatalf("sign-off check refused the push: %s", reason)
 	}
-	got := p.personPRPushRefusal(req, "scanner", push)
+	got := p.personPRPushRefusal(req, "scanner")
 	fwd, _ := io.ReadAll(req.Body)
 	if !bytes.Equal(fwd, body) {
 		t.Fatal("push body not restored for forwarding")
@@ -129,12 +129,11 @@ func TestPersonPRPushRefusalLookupTimeout(t *testing.T) {
 		return []byte(`[]`), nil
 	}
 	req := pushReq(testPackBody(t, [2]any{1, testCommit(personPRLane, personPRLane, personPRSigned, 1)}))
-	push, reason, refused, _ := inspectLanePush(req, "scanner", nil)
-	if refused {
+	if reason, refused, _ := pushSignoffRefusal(req, "scanner", nil); refused {
 		t.Fatalf("sign-off check refused the push: %s", reason)
 	}
 	done := make(chan string, 1)
-	go func() { done <- p.personPRPushRefusal(req, "scanner", push) }()
+	go func() { done <- p.personPRPushRefusal(req, "scanner") }()
 	select {
 	case reason := <-done:
 		if !strings.Contains(reason, "could not confirm") {
@@ -157,20 +156,134 @@ func TestPersonPRPushRefusalOwnershipSeamPanics(t *testing.T) {
 	}
 }
 
-// A push with no lane-authored commit is never looked up: the rule is about
-// the lane's own commits landing under a person.
-func TestPersonPRPushRefusalSkipsPersonCommits(t *testing.T) {
+// The rule is keyed on the pushing lane, not on commit identities: a person
+// commit amended by the lane, --author=, a committer-only lane commit, an
+// App-noreply commit while the App bot is unresolved, and an empty pack that
+// fast-forwards to a commit the server already has are all refused.
+func TestPersonPRPushRefusalKeyedOnPusher(t *testing.T) {
 	t.Setenv("HIVE_GIT_BOT_EMAIL_DOMAIN", "")
-	p, calls, _ := personPRProxy(`[{"number":42,"user":{"login":"andy","type":"User"}}]`, nil)
 	person := "Andy <andy@example.com>"
-	if reason := runPersonPRCheck(t, p, testCommit(person, person, "msg", 1)); reason != "" {
-		t.Fatalf("person-authored commit refused: %q", reason)
+	appNoreply := "scanner <280983584+hive-app[bot]@users.noreply.github.com>"
+	cases := map[string][]byte{
+		"person author and committer": testPackBody(t, [2]any{1, testCommit(person, person, "msg", 1)}),
+		"committer-only lane commit":  testPackBody(t, [2]any{1, testCommit(person, personPRLane, "msg", 1)}),
+		"App noreply lane commit":     testPackBody(t, [2]any{1, testCommit(appNoreply, appNoreply, "msg", 1)}),
+		"empty pack fast-forward":     testPackBody(t),
 	}
-	if atomic.LoadInt32(calls) != 0 {
-		t.Fatalf("lookups = %d, want 0", atomic.LoadInt32(calls))
+	for name, body := range cases {
+		t.Run(name, func(t *testing.T) {
+			p, calls, _ := personPRProxy(`[{"number":42,"user":{"login":"andy","type":"User"}}]`, nil)
+			req := pushReq(body)
+			reason := p.personPRPushRefusal(req, "scanner")
+			if !strings.Contains(reason, "#42") {
+				t.Fatalf("lane push onto a person's PR must be refused, got %q", reason)
+			}
+			if atomic.LoadInt32(calls) != 1 {
+				t.Fatalf("lookups = %d, want 1", atomic.LoadInt32(calls))
+			}
+			if fwd, _ := io.ReadAll(req.Body); !bytes.Equal(fwd, body) {
+				t.Fatal("push body not restored for forwarding")
+			}
+		})
 	}
-	if reason := p.personPRPushRefusal(pushReq(nil), "scanner", nil); reason != "" {
-		t.Fatalf("an uninspected push must pass, got %q", reason)
+}
+
+// pushCommandsBody is a receive-pack body with the given "<old> <new> <ref>"
+// commands and an empty pack.
+func pushCommandsBody(cmds ...string) []byte {
+	var buf bytes.Buffer
+	for i, c := range cmds {
+		if i == 0 {
+			c += "\x00 report-status"
+		}
+		fmt.Fprintf(&buf, "%04x%s", len(c)+4, c)
+	}
+	buf.WriteString("0000PACK\x00\x00\x00\x02\x00\x00\x00\x00")
+	return buf.Bytes()
+}
+
+const (
+	zeroID = "0000000000000000000000000000000000000000"
+	someID = "1111111111111111111111111111111111111111"
+)
+
+// Deletions, tags and non-pushes are not looked up; in a multi-ref push every
+// branch update is checked.
+func TestPersonPRPushRefusalRefSelection(t *testing.T) {
+	t.Run("delete and tag only", func(t *testing.T) {
+		p, calls, _ := personPRProxy(`[{"number":42,"user":{"login":"andy","type":"User"}}]`, nil)
+		body := pushCommandsBody(someID+" "+zeroID+" refs/heads/x", zeroID+" "+someID+" refs/tags/v1")
+		if reason := p.personPRPushRefusal(pushReq(body), "scanner"); reason != "" {
+			t.Fatalf("delete/tag push refused: %q", reason)
+		}
+		if atomic.LoadInt32(calls) != 0 {
+			t.Fatalf("lookups = %d, want 0", atomic.LoadInt32(calls))
+		}
+	})
+	t.Run("second branch is a person's PR", func(t *testing.T) {
+		p := newTestProxy()
+		var urls []string
+		p.referenceLookup = func(u, token string) ([]byte, error) {
+			urls = append(urls, u)
+			if strings.Contains(u, "head=o%3Ay") {
+				return []byte(`[{"number":7,"user":{"login":"andy","type":"User"}}]`), nil
+			}
+			return []byte(`[]`), nil
+		}
+		body := pushCommandsBody(zeroID+" "+someID+" refs/heads/x", zeroID+" "+someID+" refs/heads/y")
+		if reason := p.personPRPushRefusal(pushReq(body), "scanner"); !strings.Contains(reason, "refs/heads/y") || !strings.Contains(reason, "#7") {
+			t.Fatalf("multi-ref push must be refused on the person's branch, got %q (lookups %v)", reason, urls)
+		}
+	})
+	t.Run("not checked", func(t *testing.T) {
+		p, calls, _ := personPRProxy(`[{"number":42,"user":{"login":"andy","type":"User"}}]`, nil)
+		body := testPackBody(t)
+		if reason := p.personPRPushRefusal(pushReq(body), internalCallerName); reason != "" {
+			t.Fatalf("the hive's own push refused: %q", reason)
+		}
+		if reason := p.personPRPushRefusal(pushReq(body), ""); reason != "" {
+			t.Fatalf("an unidentified caller is handled elsewhere, got %q", reason)
+		}
+		get, _ := http.NewRequest(http.MethodGet, "https://github.com/o/r.git/info/refs", nil)
+		if reason := p.personPRPushRefusal(get, "scanner"); reason != "" {
+			t.Fatalf("a non-push refused: %q", reason)
+		}
+		if atomic.LoadInt32(calls) != 0 {
+			t.Fatalf("lookups = %d, want 0", atomic.LoadInt32(calls))
+		}
+	})
+}
+
+// A HiveLogins seam or App bot seam that fails, and a malformed PR list entry,
+// refuse the push (fail closed).
+func TestPersonPRPushRefusalSeamAndShapeFailures(t *testing.T) {
+	t.Setenv("HIVE_GIT_BOT_EMAIL_DOMAIN", "")
+	commit := testCommit(personPRLane, personPRLane, personPRSigned, 1)
+	t.Run("HiveLogins panics", func(t *testing.T) {
+		p, _, _ := personPRProxy(`[{"number":42,"user":{"login":"owner","type":"User"}}]`, nil)
+		p.SetReviewThreadGuard(ReviewThreadGuard{HiveLogins: func() []string { panic("config store down") }})
+		if reason := runPersonPRCheck(t, p, commit); !strings.Contains(reason, "could not confirm") {
+			t.Fatalf("failed HiveLogins seam must refuse, got %q", reason)
+		}
+	})
+	t.Run("App bot seam panics", func(t *testing.T) {
+		p, _, _ := personPRProxy(`[{"number":42,"user":{"login":"owner","type":"User"}}]`, nil)
+		p.SetAppBotIdentityFunc(func() (int64, string) { panic("App metadata down") })
+		if reason := p.personPRPushRefusal(pushReq(testPackBody(t, [2]any{1, commit})), "scanner"); !strings.Contains(reason, "could not confirm") {
+			t.Fatalf("failed App bot seam must refuse, got %q", reason)
+		}
+	})
+	for name, prs := range map[string]string{
+		"entry without author": `[{"number":42,"user":{"login":"","type":"User"}}]`,
+		"entry without number": `[{"number":0,"user":{"login":"andy","type":"User"}}]`,
+		"not a list":           `{"message":"Not Found"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			p, _, _ := personPRProxy(prs, nil)
+			if reason := runPersonPRCheck(t, p, commit); !strings.Contains(reason, "could not confirm") {
+				t.Fatalf("malformed PR list must refuse, got %q", reason)
+			}
+		})
 	}
 }
 

@@ -110,6 +110,9 @@ type GitHubProxy struct {
 	referenceRepos    map[string]ReferenceRepoPolicy
 	referenceDefaults map[string]referenceDefaultBranch
 	referenceLookup   referenceLookupFunc
+	// labelNameLookup resolves GraphQL label node ids to names for the
+	// lane merge-method label guard; nil uses defaultLabelNameLookup.
+	labelNameLookup labelNameLookupFunc
 	// reviewGuard holds the ownership seams for review-thread replies and
 	// own-comment deletes on the hive's own PRs (#19096, review_thread.go).
 	reviewGuard reviewGuardState

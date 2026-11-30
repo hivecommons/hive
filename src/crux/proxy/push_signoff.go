@@ -505,30 +505,15 @@ func pushSignoffViolation(lane gitidentity.SignoffLane, commits []pushCommit) st
 // with no derivable git identity. appBot (may be nil) supplies the App bot
 // identity lanes commit as on App-authored hives.
 func pushSignoffRefusal(req *http.Request, agentName string, appBot pushAppBotIdentity) (reason string, refused, closeConn bool) {
-	_, reason, refused, closeConn = inspectLanePush(req, agentName, appBot)
-	return reason, refused, closeConn
-}
-
-// lanePush is an in-pod push that passed the sign-off rules: the lane's
-// identity and the commits in its pack, for the checks that run after them.
-type lanePush struct {
-	lane    gitidentity.SignoffLane
-	commits []pushCommit
-}
-
-// inspectLanePush is pushSignoffRefusal that also hands back the parsed push
-// when it is not refused, so later checks reuse the same parse. push is nil
-// when the request was refused or not inspected.
-func inspectLanePush(req *http.Request, agentName string, appBot pushAppBotIdentity) (push *lanePush, reason string, refused, closeConn bool) {
 	if req == nil || req.Method != http.MethodPost || !isGitReceivePack(req.URL.Path) || req.Body == nil {
-		return nil, "", false, false
+		return "", false, false
 	}
 	lane, ok := lanePushIdentity(agentName, appBot)
 	if !ok {
-		return nil, "", false, false
+		return "", false, false
 	}
 	if enc := req.Header.Get("Content-Encoding"); enc != "" && enc != "identity" {
-		return nil, "push refused: content-encoded push body cannot be checked for sign-off", true, false
+		return "push refused: content-encoded push body cannot be checked for sign-off", true, false
 	}
 	body, err := io.ReadAll(io.LimitReader(req.Body, maxPushSignoffBody+1))
 	_ = req.Body.Close()
@@ -537,14 +522,14 @@ func inspectLanePush(req *http.Request, agentName string, appBot pushAppBotIdent
 	if err != nil || len(body) > maxPushSignoffBody {
 		// Only a prefix was read; the rest of the upload is still on the
 		// connection and must not be parsed as the next request.
-		return nil, "push refused: push body unreadable or too large to check for sign-off", true, true
+		return "push refused: push body unreadable or too large to check for sign-off", true, true
 	}
 	commits, err := parsePushCommits(body)
 	if err != nil {
-		return nil, "push refused: could not read the pushed commits to check sign-off (" + err.Error() + ")", true, false
+		return "push refused: could not read the pushed commits to check sign-off (" + err.Error() + ")", true, false
 	}
 	if reason := pushSignoffViolation(lane, commits); reason != "" {
-		return nil, reason, true, false
+		return reason, true, false
 	}
-	return &lanePush{lane: lane, commits: commits}, "", false, false
+	return "", false, false
 }
