@@ -159,12 +159,15 @@ func requestChangesMarker(perspectives []string) string {
 }
 
 // requestChangesPerspectivesFromBody reads the marker back. nil means the
-// review names no perspective, and the relay then never dismisses it.
+// review names no perspective, and the relay then never dismisses it. The
+// relay appends its marker last, so the last one is read: a marker-shaped
+// line in the agent's own text above it never decides what clears it.
 func requestChangesPerspectivesFromBody(body string) []string {
-	_, rest, ok := strings.Cut(body, requestChangesPerspectivesMarker)
-	if !ok {
+	i := strings.LastIndex(body, requestChangesPerspectivesMarker)
+	if i < 0 {
 		return nil
 	}
+	rest := body[i+len(requestChangesPerspectivesMarker):]
 	list, _, ok := strings.Cut(rest, "-->")
 	if !ok {
 		return nil
@@ -382,7 +385,7 @@ func (c *Client) dismissOwnStaleChangeRequests(ctx context.Context, req ReviewRe
 // it is one clearsPerspectives can never dismiss.
 func withRequestChangesMarker(body string, perspectives []string) string {
 	marker := requestChangesMarker(perspectives)
-	if marker == "" || strings.Contains(body, requestChangesPerspectivesMarker) {
+	if marker == "" {
 		return body
 	}
 	return strings.TrimRight(body, "\n") + "\n\n" + marker

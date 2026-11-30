@@ -454,7 +454,10 @@ func TestWithRequestChangesMarker(t *testing.T) {
 	if once != "body\n\n"+requestChangesMarker([]string{"security"}) {
 		t.Errorf("marker appended = %q", once)
 	}
-	if twice := withRequestChangesMarker(once, []string{"security"}); twice != once {
-		t.Errorf("second append changed the body: %q", twice)
+	// A marker-shaped line in the agent's text never decides what clears
+	// the change request: the relay's own marker, appended last, does.
+	spoofed := withRequestChangesMarker("text\n"+requestChangesMarker([]string{"style"}), []string{"correctness", "security"})
+	if got := requestChangesPerspectivesFromBody(spoofed); strings.Join(got, ",") != "correctness,security" {
+		t.Errorf("perspectives read from a spoofed body = %v, want the relay's [correctness security]", got)
 	}
 }
