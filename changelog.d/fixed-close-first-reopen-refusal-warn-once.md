@@ -1,1 +1,0 @@
-- The "close-first original reopen refused by the write-back gate" warning is now logged once per PR head and refusal for the life of the process, instead of every sweep: the once-only memory moved from the per-sweep engine to the shared stage tracker (#20640).

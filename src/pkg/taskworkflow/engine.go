@@ -844,3 +844,9 @@ func cloneRun(r *Run) Run {
 	}
 	return cp
 }
+
+// Store is the engine's store.
+func (e *Engine) Store() *Store { return e.store }
+
+// Env is the engine's validation environment.
+func (e *Engine) Env() Env { return e.env() }
