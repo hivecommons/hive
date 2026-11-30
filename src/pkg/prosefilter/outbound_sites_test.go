@@ -194,6 +194,7 @@ var outboundSites = map[string]outboundSite{
 	"spoke.postHeartbeatToHub":                           machine(reasonSpokeToHub),
 	"spoke.postHeartbeatToMirror":                        machine(reasonSpokeToHub),
 	"spoke.reportUpgradeOutcome":                         machine(reasonSpokeToHub),
+	"taskworkflow.(*Notifier).try":                       machine("task workflow run and step notification: ids, statuses and fixed reason codes only, HMAC signed (#20647)"),
 	"trajectory.(*Reviewer).Review":                      machine(reasonModelPrompt),
 	"transcribe.(*Deepgram).Transcribe":                  machine(reasonTranscribe),
 	"transcribe.(*Gemini).do":                            machine(reasonTranscribe),
