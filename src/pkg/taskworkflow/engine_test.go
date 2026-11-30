@@ -470,7 +470,9 @@ func TestStartRefusesOverlapAndHiveCap(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.start("three", nil)
-	h.start("one", nil)
+	if _, err := h.eng.Start("one", nil, Trigger{Kind: TriggerManual}); !errors.Is(err, ErrTooManyRuns) {
+		t.Fatalf("two of two slots in use: err = %v", err)
+	}
 }
 
 func TestUndeliveredKickDoesNotUseAnAttempt(t *testing.T) {
