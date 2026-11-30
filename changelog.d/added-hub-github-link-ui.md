@@ -1,1 +1,0 @@
-- Hub: the My Hives dashboard has a GitHub link panel for OIDC sign-ins (link, prove again, unlink, and a notice a week before the link lapses); a refused link names both the requested and the returned GitHub login; the docs say a GitHub App's client id and secret work and list its settings.
