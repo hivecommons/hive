@@ -62,8 +62,13 @@ const (
 	// hubCustomerStoreEnv selects the mode.
 	hubCustomerStoreEnv = "HIVE_HUB_CUSTOMER_STORE"
 
-	hubCustomerStoreJSON   = "json"
-	hubCustomerStoreShadow = "shadow"
+	// hubCustomerStoreJSON is the effective state when colony.db cannot be
+	// opened: the hub serves the user JSON and refuses customer writes that
+	// need colony. It is never requested (#20150).
+	hubCustomerStoreJSON = "json"
+	// hubCustomerStoreColony is the fail-safe state of a first colony-only
+	// boot whose sync or read-back did not verify: the JSON stays written
+	// and read per field, and the next boot tries the migration again.
 	hubCustomerStoreColony = "colony"
 
 	// hubCustomerStoreMigration names the one-time import in colony's meta
@@ -292,9 +297,11 @@ type hubCustomerStoreSyncReport struct {
 	Parity     bool
 }
 
-// openHubCustomerStore opens the store for mode and, in shadow or colony
-// mode, runs the boot sync. It returns the effective mode: json whenever the
-// store cannot be used.
+// openHubCustomerStore opens the store and, before the colony-only
+// migration has run, the boot sync. mode is colony-only in production; tests
+// may ask for the colony fail-safe state, which a migrated store never takes
+// (#20150). It returns the effective mode: json whenever the store cannot be
+// used.
 func openHubCustomerStore(ctx context.Context, logger *slog.Logger, mode string) string {
 	if logger == nil {
 		logger = slog.Default()
@@ -303,14 +310,12 @@ func openHubCustomerStore(ctx context.Context, logger *slog.Logger, mode string)
 	path := hubCustomerStorePath()
 	_, statErr := os.Stat(path)
 	exists := statErr == nil
-	if mode == hubCustomerStoreJSON && !exists {
-		return hubCustomerStoreJSON
+	if mode != hubCustomerStoreColony {
+		mode = hubCustomerStoreColonyOnly
 	}
-	if mode != hubCustomerStoreJSON {
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			logger.Warn("hub customer store: mkdir failed; staying in json mode", "error", crmErrClass(err))
-			return hubCustomerStoreJSON
-		}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		logger.Warn("hub customer store: mkdir failed; staying in json mode", "error", crmErrClass(err))
+		return hubCustomerStoreJSON
 	}
 	st, err := openHubCustomerStoreFile(ctx, logger, path, mode, hubCustomerStoreLockWait(logger))
 	if err != nil {
@@ -333,31 +338,18 @@ func openHubCustomerStore(ctx context.Context, logger *slog.Logger, mode string)
 			"requested", mode, "error", crmErrClass(err))
 		return hubCustomerStoreJSON
 	}
-	if mode != hubCustomerStoreColonyOnly {
-		// Back from colony-only: the CRM fields and consent files are
-		// written back from colony first (#19972).
-		if restored, err := restoreHubFromColonyOnly(st, time.Now()); err != nil {
-			// The data is only in colony: stay colony-only rather than
-			// serve records without it. The next boot tries again.
-			logger.Warn("hub customer store: restore from colony-only failed; staying colony-only", "requested", mode,
-				"error", crmErrClass(err))
-			mode = hubCustomerStoreColonyOnly
-		} else if restored {
-			logger.Info("hub customer store: restored json from colony-only", "mode", mode)
-			if err := syncHubColonyOnlyGuard(st); err != nil {
-				logger.Warn("hub customer store: colony-only guard not cleared", "error", crmErrClass(err))
-			}
-		}
+	// A store the colony-only migration took over is always run colony-only:
+	// its user records are stripped, and nothing writes them back (#20150).
+	migrated, err := hubColonyOnlyMigrated(st)
+	if err != nil {
+		_ = st.Close()
+		logger.Warn("hub customer store: colony-only check failed; json mode", "error", crmErrClass(err))
+		return hubCustomerStoreJSON
 	}
-	migrated := false
+	if migrated {
+		mode = hubCustomerStoreColonyOnly
+	}
 	if mode == hubCustomerStoreColonyOnly {
-		m, err := hubColonyOnlyMigrated(st)
-		if err != nil {
-			_ = st.Close()
-			logger.Warn("hub customer store: colony-only check failed; json mode", "error", crmErrClass(err))
-			return hubCustomerStoreJSON
-		}
-		migrated = m
 		if migrated {
 			// A consents directory beside a store colony-only took over is
 			// never read as the truth: it is set aside, not deleted.
@@ -376,7 +368,7 @@ func openHubCustomerStore(ctx context.Context, logger *slog.Logger, mode string)
 			}
 		}
 	}
-	if mode != hubCustomerStoreJSON && exists {
+	if exists {
 		// Backed up only once the lock is held, from a consistent read of
 		// the open store, so a boot that fails closed never rotates a good
 		// backup out.
@@ -396,7 +388,7 @@ func openHubCustomerStore(ctx context.Context, logger *slog.Logger, mode string)
 			logger.Info("hub customer store: colony-only forget pass", "forgotten", forgotten, "orphans_held", held)
 		}
 	}
-	if mode != hubCustomerStoreJSON && !migrated {
+	if !migrated {
 		rep, err := syncHubCustomerStore(ctx, st)
 		if err != nil {
 			_ = st.Close()

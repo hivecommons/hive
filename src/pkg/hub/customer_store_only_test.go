@@ -154,42 +154,41 @@ func mustUserPath(t *testing.T, u *SaaSUser) string {
 	return p
 }
 
-// Rollback is a mode change: a colony (or json) boot writes the CRM fields
-// and the consent files back from colony.
-func TestHubColonyOnlyRollback(t *testing.T) {
-	for _, mode := range []string{hubCustomerStoreColony, hubCustomerStoreJSON} {
-		t.Run(mode, func(t *testing.T) {
-			defer helperSetupTempDirs(t)()
-			users := fixtureUsers(t)
-			useHubCustomerStore(t, hubCustomerStoreColonyOnly)
-			ada := loadSaaSUser("ada-example")
-			ada.Notes = "note before rollback"
-			if err := saveSaaSUser(ada); err != nil {
-				t.Fatal(err)
-			}
-			writeMatchConsent(t, users[0], "own", func(c *customerConsent) { c.DeliveredRev = "rev-synthetic" })
-			closeHubCustomerStore()
+// colony is the only store (#20150): no mode change writes the JSON back.
+// A boot that asks for the colony fail-safe state over a migrated store runs
+// colony-only, the user records stay stripped, the CRM fields and consents
+// stay in colony, and users.migrated is kept. hive colony export is the way
+// back out (TestHubColonyOnlyExport).
+func TestHubColonyOnlyNoRollbackByMode(t *testing.T) {
+	defer helperSetupTempDirs(t)()
+	users := fixtureUsers(t)
+	useHubCustomerStore(t, hubCustomerStoreColonyOnly)
+	ada := loadSaaSUser("ada-example")
+	ada.Notes = "note kept in colony"
+	if err := saveSaaSUser(ada); err != nil {
+		t.Fatal(err)
+	}
+	writeMatchConsent(t, users[0], "own", func(c *customerConsent) { c.DeliveredRev = "rev-synthetic" })
+	closeHubCustomerStore()
 
-			st := useHubCustomerStore(t, mode)
-			onDisk := userFileJSON(t, users[0])
-			if onDisk["crm_in_colony"] == true || onDisk["notes"] != "note before rollback" || onDisk["full_name"] != "Ada Example" {
-				t.Fatalf("user JSON after rollback to %s = %v", mode, onDisk)
-			}
-			if c := readMatchConsent(t, users[0], "own"); c.DeliveredRev != "rev-synthetic" || !c.Fields.RealName {
-				t.Fatalf("consent file after rollback = %+v", c)
-			}
-			if st != nil {
-				if ok, _ := hubColonyOnlyMigrated(st); ok {
-					t.Error("the colony-only document survived the rollback")
-				}
-				if _, ok := colonyPerson(t, st, users[0]).Attachments[crmAttachRecord]; ok {
-					t.Error("the colony-only copy outlived the rollback")
-				}
-			}
-			if _, err := os.Stat(migratedDir("users")); err != nil {
-				t.Errorf("users.migrated must be kept: %v", err)
-			}
-		})
+	if got := openHubCustomerStore(context.Background(), nil, hubCustomerStoreColony); got != hubCustomerStoreColonyOnly {
+		t.Fatalf("a colony request over a migrated store = %q, want colony-only", got)
+	}
+	t.Cleanup(closeHubCustomerStore)
+	if onDisk := userFileJSON(t, users[0]); onDisk["crm_in_colony"] != true || onDisk["notes"] != nil {
+		t.Fatalf("user JSON was written back: %v", onDisk)
+	}
+	if got := loadSaaSUser("ada-example"); got.Notes != "note kept in colony" || got.FullName != "Ada Example" {
+		t.Fatalf("read after the boot = %+v", got)
+	}
+	if c := readMatchConsent(t, users[0], "own"); c.DeliveredRev != "rev-synthetic" || !c.Fields.RealName {
+		t.Fatalf("consent after the boot = %+v", c)
+	}
+	if _, err := os.Stat(customerConsentDir()); !os.IsNotExist(err) {
+		t.Fatalf("a consents directory was written back: %v", err)
+	}
+	if _, err := os.Stat(migratedDir("users")); err != nil {
+		t.Errorf("users.migrated must be kept: %v", err)
 	}
 }
 
@@ -400,7 +399,7 @@ func TestHubColonyOnlySetsAsideReappearedConsents(t *testing.T) {
 // written: neither copy can be chosen safely. The hub reads that directory in json
 // mode until an operator moves it aside.
 func TestHubColonyOnlyRefusesNewerConsents(t *testing.T) {
-	for _, mode := range []string{hubCustomerStoreColonyOnly, hubCustomerStoreColony, hubCustomerStoreShadow, hubCustomerStoreJSON} {
+	for _, mode := range []string{hubCustomerStoreColonyOnly, hubCustomerStoreColony} {
 		t.Run(mode, func(t *testing.T) {
 			defer helperSetupTempDirs(t)()
 			users := fixtureUsers(t)
@@ -451,73 +450,6 @@ func TestHubColonyOnlyRefusesNewerConsents(t *testing.T) {
 				t.Error("a refused boot dropped the colony record")
 			}
 		})
-	}
-}
-
-// The by-hand rollback copies the export into place: a consents directory
-// that holds only colony's own files is not a conflict (it is set aside,
-// kept), and the restore finishes, drops the document and clears the
-// colony-only copies.
-func TestHubColonyOnlyRestoreAcceptsMatchingConsents(t *testing.T) {
-	defer helperSetupTempDirs(t)()
-	users := fixtureUsers(t)
-	useHubCustomerStore(t, hubCustomerStoreColonyOnly)
-	if err := saveSaaSUser(loadSaaSUser("ada-example")); err != nil {
-		t.Fatal(err)
-	}
-	closeHubCustomerStore()
-	out := t.TempDir()
-	rep, err := ExportHubCustomerStore(filepath.Dir(saasUsersDir), out, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(customerConsentDir(), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	data, err := os.ReadFile(filepath.Join(rep.Consent, "ada-example.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(customerConsentDir(), "ada-example.json"), data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	st := useHubCustomerStore(t, hubCustomerStoreColony)
-	if ok, _ := hubColonyOnlyMigrated(st); ok {
-		t.Fatal("the colony-only document survived a restore over the exported files")
-	}
-	if _, ok := colonyPerson(t, st, users[0]).Attachments[crmAttachRecord]; ok {
-		t.Error("the colony-only copy outlived the restore")
-	}
-	if _, err := os.Stat(filepath.Join(customerConsentDir()+hubRestoredAsideSuffix, "ada-example.json")); err != nil {
-		t.Errorf("the matching consents directory was not kept aside: %v", err)
-	}
-	if _, err := os.Stat(customerConsentDir() + hubRestoringSuffix); !os.IsNotExist(err) {
-		t.Errorf("the restore left its staging directory: %v", err)
-	}
-	if c := readMatchConsent(t, users[0], "own"); !c.Fields.RealName {
-		t.Errorf("consent after the restore = %+v", c)
-	}
-	if u := loadSaaSUser("ada-example"); u.CRMInColony || u.FullName != "Ada Example" {
-		t.Errorf("user after the restore = %+v", u)
-	}
-}
-
-// An older consents directory is set aside by a rollback, never
-// overwritten, and the records come back from colony.
-func TestHubColonyOnlyRestoreSetsAsideOlderConsents(t *testing.T) {
-	defer helperSetupTempDirs(t)()
-	users := fixtureUsers(t)
-	st := useHubCustomerStore(t, hubCustomerStoreColonyOnly)
-	at := hubMigratedAt(t, st)
-	closeHubCustomerStore()
-	writeReappearedConsents(t, `{}`, at.Add(-time.Hour))
-	useHubCustomerStore(t, hubCustomerStoreColony)
-	if data, err := os.ReadFile(filepath.Join(customerConsentDir()+hubRestoredAsideSuffix, "ada-example.json")); err != nil || string(data) != `{}` {
-		t.Fatalf("the older consents directory was not kept aside: %v", err)
-	}
-	if c := readMatchConsent(t, users[0], "own"); !c.Fields.RealName {
-		t.Errorf("consent after the restore = %+v", c)
 	}
 }
 
@@ -752,19 +684,8 @@ func TestHubColonyOnlyFlaglessRewriteKeepsColonyFields(t *testing.T) {
 	if err := saveSaaSUser(got); err != nil {
 		t.Fatal(err)
 	}
-	closeHubCustomerStore()
-	// Rewritten without the flag again, then rolled back: the restore
-	// writes colony's fields into the JSON before dropping colony's copy.
-	raw3, _ := readHubUserForSync(mustUserPath(t, users[0]))
-	raw3.CRMInColony = false
-	data, _ = json.Marshal(raw3)
-	if err := os.WriteFile(mustUserPath(t, users[0]), data, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	useHubCustomerStore(t, hubCustomerStoreColony)
-	onDisk := userFileJSON(t, users[0])
-	if onDisk["full_name"] != "Ada Example" || onDisk["company"] != "Changed Org" || onDisk["notes"] != users[0].Notes {
-		t.Errorf("restored record = %v", onDisk)
+	if read := loadSaaSUser("ada-example"); read.Company != "Changed Org" || read.FullName != "Ada Example" {
+		t.Errorf("read after the change = %+v", read)
 	}
 }
 
@@ -815,55 +736,6 @@ func TestHubColonyOnlyDeleteRefusedWithStoreClosed(t *testing.T) {
 	deleteAdminUser(t, srv, "ada-example")
 	if _, err := st.Get(crmPersonID(users[0])); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("deleted user still in colony: %v", err)
-	}
-}
-
-// A consents directory left part-written (only colony's own files) is not
-// a conflict, so a crashed restore never wedges the next boot.
-func TestHubColonyOnlyPartialRestoreDirAccepted(t *testing.T) {
-	defer helperSetupTempDirs(t)()
-	users := fixtureUsers(t)
-	st := useHubCustomerStore(t, hubCustomerStoreColonyOnly)
-	_, consents, err := hubCustomerFiles(st, saasUsersDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	closeHubCustomerStore()
-	if err := os.MkdirAll(customerConsentDir(), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(customerConsentDir(), "ada-example.json"), consents["ada-example.json"], 0o600); err != nil {
-		t.Fatal(err)
-	}
-	// A leftover staging directory from the crash is the restore's own.
-	if err := os.MkdirAll(customerConsentDir()+hubRestoringSuffix, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	useHubCustomerStore(t, hubCustomerStoreColony)
-	if c := readMatchConsent(t, users[0], "own"); !c.Fields.RealName {
-		t.Errorf("consent after the restore = %+v", c)
-	}
-}
-
-// A stripped record whose colony copy is gone (a delete whose last step
-// failed) does not block the rollback: it is restored without CRM fields.
-func TestHubColonyOnlyRestoreSkipsMissingCopy(t *testing.T) {
-	defer helperSetupTempDirs(t)()
-	users := fixtureUsers(t)
-	st := useHubCustomerStore(t, hubCustomerStoreColonyOnly)
-	if err := saveSaaSUser(loadSaaSUser("ada-example")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.Forget(crmPersonID(users[0])); err != nil {
-		t.Fatal(err)
-	}
-	closeHubCustomerStore()
-	st = useHubCustomerStore(t, hubCustomerStoreColony)
-	if ok, _ := hubColonyOnlyMigrated(st); ok {
-		t.Fatal("the rollback did not finish")
-	}
-	if onDisk := userFileJSON(t, users[0]); onDisk["crm_in_colony"] == true {
-		t.Errorf("record still flagged after the rollback: %v", onDisk)
 	}
 }
 
