@@ -21,12 +21,12 @@ type hubKeptCopy struct {
 	migrated bool
 }
 
-// hubKeptCopies lists every copy colony-only keeps or sets aside: .migrated,
-// and the consents directories a restore or a colony-only boot set aside.
+// hubKeptCopies lists the copies the retention sweep removes: the consents
+// directories a restore or a colony-only boot set aside. users.migrated and
+// consents.migrated, the JSON as it stood when colony took over, are never
+// removed (#20150); a deleted user is scrubbed out of them instead.
 func hubKeptCopies() []hubKeptCopy {
 	return []hubKeptCopy{
-		{filepath.Base(saasUsersDir) + hubMigratedSuffix + "*", true},
-		{filepath.Base(customerConsentDir()) + hubMigratedSuffix + "*", true},
 		{filepath.Base(customerConsentDir()) + hubRestoredAsideSuffix + "*", false},
 		{filepath.Base(customerConsentDir()) + hubIgnoredSuffix + "*", false},
 	}

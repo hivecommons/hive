@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -853,5 +854,53 @@ func TestColonyShadowAfterColonyDefault(t *testing.T) {
 	}
 	if len(c2.store.People()) != 3 {
 		t.Fatalf("people back in colony mode = %d, want 3", len(c2.store.People()))
+	}
+}
+
+// A people.json that lost most people (a bad restore, a half-written copy)
+// never makes a boot forget them all: past the burst limit nobody is
+// forgotten and colony.db keeps everyone (#20150).
+func TestColonyBootHoldsOrphanBurst(t *testing.T) {
+	dir := t.TempDir()
+	clk := newClock()
+	boot := func() (*Store, *Colony) {
+		t.Helper()
+		s, err := Open(dir, clk.now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := AttachColony(s, StoreShadow, nil)
+		if err != nil || c == nil {
+			t.Fatalf("attach: %v", err)
+		}
+		return s, c
+	}
+	s, c := boot()
+	if _, err := s.Add("Person Zero", []Identity{{Kind: KindGitHub, Value: "p0-example"}}, "test"); err != nil {
+		t.Fatal(err)
+	}
+	_ = c.Close()
+	one := readFile(t, filepath.Join(dir, FileName))
+
+	s, c = boot()
+	var ids []string
+	for i := 1; i <= colonyOrphanFloor+1; i++ {
+		p, err := s.Add(fmt.Sprintf("Person %d", i), []Identity{{Kind: KindGitHub, Value: fmt.Sprintf("p%d-example", i)}}, "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, p.ID)
+	}
+	_ = c.Close()
+
+	if err := os.WriteFile(filepath.Join(dir, FileName), one, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, c = boot()
+	defer c.Close()
+	for _, id := range ids {
+		if _, err := c.db.Get(id); err != nil {
+			t.Fatalf("person %s forgotten by a burst of missing records: %v", id, err)
+		}
 	}
 }

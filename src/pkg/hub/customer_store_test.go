@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hivecommons/colony/store"
 )
@@ -654,6 +655,10 @@ func TestHubCustomerStoreDefaultUpgrade(t *testing.T) {
 					before[filepath.Base(f.Path)] = data
 				}
 				consentBefore := readMatchConsent(t, users[0], "own")
+				consentFile, err := os.ReadFile(filepath.Join(customerConsentDir(), "ada-example.json"))
+				if err != nil {
+					t.Fatal(err)
+				}
 
 				t.Setenv(hubCustomerStoreEnv, env)
 				(&HubServer{logger: slog.Default()}).startHubCustomerStore(context.Background())
@@ -680,12 +685,22 @@ func TestHubCustomerStoreDefaultUpgrade(t *testing.T) {
 				if c := readMatchConsent(t, users[0], "own"); c.Fields != consentBefore.Fields || !c.GrantedAt.Equal(consentBefore.GrantedAt) {
 					t.Fatalf("consent after the upgrade = %+v, want %+v", c, consentBefore)
 				}
+				if kept, err := os.ReadFile(filepath.Join(migratedDir("consents"), "ada-example.json")); err != nil || string(kept) != string(consentFile) {
+					t.Fatalf("consents.migrated copy = %v; want the consent file as it stood", err)
+				}
+				first, ran, err := st.Migration(hubCustomerStoreMigration)
+				if err != nil || !ran {
+					t.Fatalf("import record = %v, %v", ran, err)
+				}
 
 				closeHubCustomerStore()
 				(&HubServer{logger: slog.Default()}).startHubCustomerStore(context.Background())
 				st, active = hubCRM.active()
 				if st == nil || active != hubCustomerStoreColonyOnly {
 					t.Fatalf("second boot = %q, want the colony store", active)
+				}
+				if again, _, err := st.Migration(hubCustomerStoreMigration); err != nil || !again.At.Equal(first.At) {
+					t.Fatalf("second boot ran the import again: %+v then %+v (%v)", first, again, err)
 				}
 				for _, u := range users {
 					if got := loadSaaSUser(u.GitHubUsername); got == nil || got.Notes != u.Notes {
@@ -759,5 +774,33 @@ func TestHubCustomerStoreLocalOnlyNeverReachesSpokes(t *testing.T) {
 		if strings.Contains(string(raw), s) {
 			t.Fatalf("Shareable export leaked a local_only value: %s", raw)
 		}
+	}
+}
+
+// While a colony.db on disk is not open (a fallback boot), a consent write
+// is refused with 503 and writes nothing beside it: a consents directory
+// written then could only be set aside by the next boot (#20150).
+func TestHubConsentWriteRefusedWhileStoreClosed(t *testing.T) {
+	defer helperSetupTempDirs(t)()
+	users := fixtureUsers(t)
+	useHubCustomerStore(t, hubCustomerStoreDefault)
+	closeHubCustomerStore()
+	path, err := customerConsentPath(users[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	err = saveCustomerConsents(path, map[string]customerConsent{"own": {Person: users[1].GitHubUsername, HiveID: "own",
+		TextVersion: customerConsentTextVersion, GrantedAt: now, UpdatedAt: now, Fields: customerConsentFields{RealName: true}}})
+	if !errors.Is(err, errCRMStoreUnavailable) {
+		t.Fatalf("consent write with colony.db closed = %v, want refused", err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a refused consent write left a file: %v", err)
+	}
+	w := httptest.NewRecorder()
+	(&HubServer{logger: slog.Default()}).customerConsentError(w, err)
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("refused consent write answered %d, want 503", w.Code)
 	}
 }

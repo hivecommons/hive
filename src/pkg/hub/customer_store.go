@@ -3,8 +3,11 @@ package hub
 // The hub CRM fields on the colony store (hivecommons/hive#19856, phase 4 of
 // src/docs/design/colony-customer-data-backend.md).
 //
-// HIVE_HUB_CUSTOMER_STORE picks the mode, read once at boot. Unset means
-// colony (the default since #19972); a set but unknown value means json.
+// colony-only (customer_store_only.go) is the only store since #20150:
+// HIVE_HUB_CUSTOMER_STORE no longer picks a mode, and a retired or unknown
+// value is logged at boot. The json, shadow and colony modes below remain
+// only as the first boot's import and as fail-safe states when colony.db
+// cannot be opened or a migration does not verify; nothing configures them.
 //
 //   - json: the behaviour before the colony store, and the rollback. No
 //     colony.db is created. If one exists from an earlier shadow or colony
