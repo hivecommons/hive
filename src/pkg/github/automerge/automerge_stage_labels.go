@@ -2432,11 +2432,10 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 				c.info("stage labels: 07x without interrupt (author kind)", "stage", want.Stage.String(), "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "kind", string(kind))
 			}
 		}
-		// A person whose 071 is the reviewer's question used to get the 085
-		// entry comment; now that it routes to them (hivecommons/hive#15202)
-		// they are told whatever their role.
-		reviewerAsked := obs.AuthorKind == authorkind.Human && obs.Reason == stagelabels.LaneReasonReviewerQuestion
-		if want.Stage == stagelabels.NeedsAuthor && (role == stagelabels.RoleTrusted || reviewerAsked) && obs.AuthorKind != authorkind.Clanker && obs.Reason != stagelabels.LaneReasonHiveSignoffAttribution {
+		// The reviewer's requires_human question on a person's PR is the
+		// maintainer's decision at 085 (hivecommons/hive#20750), told by the
+		// 085 entry comment, so no 071 note is owed for it here.
+		if want.Stage == stagelabels.NeedsAuthor && role == stagelabels.RoleTrusted && obs.AuthorKind != authorkind.Clanker && obs.Reason != stagelabels.LaneReasonHiveSignoffAttribution {
 			// Silence is the worst outcome for a trusted person
 			// (hivecommons/hive#13636): always on, not gated on policy.
 			n, err := c.noteTrustedHuman071(ctx, store, key, obs, policy, now)

@@ -155,3 +155,14 @@ func TestStageTrackerNeedsHumanWiredInPage(t *testing.T) {
 		}
 	}
 }
+
+// A record stored while a person's requires_human PR still parked at 071
+// carries the retired reason (stagelabels.LaneReasonReviewerQuestion); its
+// row still renders a caption for it until the next pass re-routes the PR
+// to the 085 decision (hivecommons/hive#20750).
+func TestOld071ReviewerQuestionReasonStillRenders(t *testing.T) {
+	got := humanizeStageReason("reviewer-verdict:requires_human")
+	if !strings.Contains(got, "requires human") || strings.Contains(got, "reviewer-verdict:") {
+		t.Fatalf("caption = %q", got)
+	}
+}

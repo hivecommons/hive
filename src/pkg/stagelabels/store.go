@@ -400,6 +400,9 @@ type Record struct {
 	EntryCommentedTrustedMerges bool `json:"entry_commented_trusted_merges,omitempty"`
 	// Human071TrustedMerges is the same for the trusted human's 071 note on
 	// NudgeHead: whether it was last written saying the PR will still merge.
+	// No 071 note says so any more (a requires_human verdict on a person's
+	// PR is the 085 decision, hivecommons/hive#20750); the field stays so
+	// records stored with it still read.
 	Human071TrustedMerges bool `json:"human_071_trusted_merges,omitempty"`
 	// AdoptForcedBy / AdoptForcedAt record an operator's "Adopt now": the
 	// login that forced adoption and when. The next sweep adopts by
@@ -3516,7 +3519,9 @@ func (s *Store) MarkEntryCommentedTrustedMerges(key string, on bool) {
 }
 
 // MarkHuman071TrustedMerges records whether the trusted human's 071 note
-// just written says the trusted-author lane will still merge the PR.
+// just written says the trusted-author lane will still merge the PR. The
+// stage pass no longer writes that wording (hivecommons/hive#20750); the
+// method stays for records stored with the field.
 func (s *Store) MarkHuman071TrustedMerges(key string, on bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

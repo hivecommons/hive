@@ -154,13 +154,14 @@ func TestHumanEvidenceTrustedAuthorMerges(t *testing.T) {
 	}
 }
 
-// A person's own PR with the reviewer's question routes to 071, the author's
-// to answer (hivecommons/hive#15202). When the trusted-author lane merges
-// that head anyway, the author's note says so and names the label that stops
-// it instead of "the hive will not merge it yet"; it is still posted once
-// per head. A conflict on a PR with the same note keeps the held wording: it
-// really does stop the merge.
-func TestRequiresHumanOnTrustedPersonPRNoteSaysItStillMerges(t *testing.T) {
+// A trusted person's own PR with the reviewer's question is the
+// maintainer's decision at 085 (hivecommons/hive#20750), not a 071 on the
+// author. When the trusted-author lane merges that head anyway, the 085
+// comment says so and names the label that stops it; it is posted once per
+// head, and no 071 note goes to the author. A conflict on a PR with the same
+// note still goes to the author at 071 with the held wording: it really
+// does stop the merge.
+func TestRequiresHumanOnTrustedPersonPRDecisionSaysItStillMerges(t *testing.T) {
 	api, closeAPI := seededStageAPI(t)
 	defer closeAPI()
 	clock := &contributorLaneClock{at: time.Date(2026, 11, 21, 13, 54, 0, 0, time.UTC)}
@@ -188,30 +189,29 @@ func TestRequiresHumanOnTrustedPersonPRNoteSaysItStillMerges(t *testing.T) {
 	}
 
 	sweep(31, contributorLaneReasonNoVerdict, "role/trusted", "author/human", "stage/050-review-pending")
-	if got := stageOf(t, store, 31); got != stagelabels.NeedsAuthor {
-		t.Fatalf("stage=%v want 071", got)
+	if got := stageOf(t, store, 31); got != stagelabels.NeedsDecision {
+		t.Fatalf("stage=%v want 085", got)
 	}
-	if len(api.comments) != 1 || !strings.HasPrefix(api.comments[0], TrustedHuman071MarkerPrefix) {
-		t.Fatalf("071 note = %q", api.comments)
+	if got := humanNoteComments(api); len(got) != 0 {
+		t.Fatalf("071 note posted for a requires_human decision: %q", got)
 	}
-	note := api.comments[0]
+	if len(api.comments) != 1 || !strings.HasPrefix(api.comments[0], stagelabels.DecisionCommentMarker) {
+		t.Fatalf("085 comment = %q", api.comments)
+	}
+	body := api.comments[0]
 	for _, want := range []string{
-		"@clubanderson this PR is at `stage/071-needs-author` with a question from the reviewer for you, but the hive will still merge it",
-		"To stop that until you have answered, add the `hold` label.",
-		"the reviewer asked you: should this groundwork land before its consumer?",
-		"Next: answer the question here",
+		"Needs a decision, but the hive will still merge this PR",
+		"`hold`",
+		"should this groundwork land before its consumer?",
 	} {
-		if !strings.Contains(note, want) {
-			t.Fatalf("071 note missing %q:\n%s", want, note)
+		if !strings.Contains(body, want) {
+			t.Fatalf("085 comment missing %q:\n%s", want, body)
 		}
 	}
-	if strings.Contains(note, "will not merge it yet") {
-		t.Fatalf("071 note still promises no merge:\n%s", note)
-	}
 	// Same head again: told once.
-	sweep(31, contributorLaneReasonNoVerdict, "role/trusted", "author/human", "stage/071-needs-author")
+	sweep(31, contributorLaneReasonNoVerdict, "role/trusted", "author/human", "stage/085-needs-decision")
 	if len(api.comments) != 0 || api.writes() != 0 {
-		t.Fatalf("071 dedupe: comments=%q writes=%d", api.comments, api.writes())
+		t.Fatalf("085 dedupe: comments=%q writes=%d", api.comments, api.writes())
 	}
 
 	sweep(32, "conflicting", "role/trusted", "author/human", "stage/050-review-pending")
@@ -374,8 +374,8 @@ func TestDecisionCommentFollowsTrustedAuthorMergesOnOneHead(t *testing.T) {
 		pr := stagePR(41, append([]string{"role/trusted", "author/clanker"}, labels...)...)
 		pr.User = &gh.User{Login: gh.Ptr("Danathar")}
 		// A clanker PR (attribution trailer): the author/clanker label alone
-		// does not make it one, and a person's own requires_human routes to
-		// 071 instead (HumanAuthorOwesAnswer).
+		// does not make it one. A person's own PR takes the same 085 route
+		// (TestTrustedHumanRequiresHumanDecisionFollowsTrustedAuthorMerges).
 		pr.Body = gh.Ptr("Fixes the widget.\n\n-- hive: backend=pi model=gpt-6\n")
 		head := ""
 		if merges {
@@ -424,16 +424,19 @@ func TestDecisionCommentFollowsTrustedAuthorMergesOnOneHead(t *testing.T) {
 	step("on again", true, 0, "")
 }
 
-// The trusted human's 071 note follows the lane's note on one head the same
-// way: rewritten in place once per change, never posted again.
-func TestTrustedHuman071NoteFollowsTrustedAuthorMergesOnOneHead(t *testing.T) {
+// A trusted person's own PR with the reviewer's requires_human question is
+// the maintainer's decision at 085, not a 071 on the author
+// (hivecommons/hive#20750). The trusted-author lane's "will still merge"
+// note moved with it: the 085 comment says so, and follows the lane's note
+// on one head, rewritten in place once per change. No 071 note is posted.
+func TestTrustedHumanRequiresHumanDecisionFollowsTrustedAuthorMerges(t *testing.T) {
 	api, closeAPI := seededStageAPI(t)
 	defer closeAPI()
 	api.statefulComments = true
 	clock := &contributorLaneClock{at: time.Date(2026, 11, 21, 13, 54, 0, 0, time.UTC)}
 	verdict := &ContributorLaneVerdict{Configured: true, Verdict: "requires_human", DecisionRequested: true,
 		DecisionQuestion: "should this groundwork land before its consumer?"}
-	e, _ := humanStageEngine(t, api.url, clock, verdict, 0)
+	e, store := humanStageEngine(t, api.url, clock, verdict, 0)
 	e.SetReviewGate(&ReviewGate{})
 	sweep := func(merges bool, stageLabel string) {
 		t.Helper()
@@ -452,12 +455,24 @@ func TestTrustedHuman071NoteFollowsTrustedAuthorMergesOnOneHead(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	decisionComments := func() []string {
+		var out []string
+		for _, c := range api.comments {
+			if strings.HasPrefix(c, stagelabels.DecisionCommentMarker) {
+				out = append(out, c)
+			}
+		}
+		return out
+	}
 	step := func(name string, merges bool, wantEdits int, want string) {
 		t.Helper()
 		edits := len(api.commentEdits)
-		sweep(merges, "stage/071-needs-author")
-		if got := humanNoteComments(api); len(got) != 1 {
-			t.Fatalf("%s: 071 notes posted = %d, want the one", name, len(got))
+		sweep(merges, "stage/085-needs-decision")
+		if got := decisionComments(); len(got) != 1 {
+			t.Fatalf("%s: 085 comments posted = %d, want the one", name, len(got))
+		}
+		if got := humanNoteComments(api); len(got) != 0 {
+			t.Fatalf("%s: 071 note posted for a requires_human decision: %q", name, got)
 		}
 		if n := len(api.commentEdits) - edits; n != wantEdits {
 			t.Fatalf("%s: %d edits, want %d: %q", name, n, wantEdits, api.commentEdits[edits:])
@@ -468,12 +483,19 @@ func TestTrustedHuman071NoteFollowsTrustedAuthorMergesOnOneHead(t *testing.T) {
 	}
 
 	sweep(true, "stage/050-review-pending")
-	if got := humanNoteComments(api); len(got) != 1 || !strings.Contains(got[0], "but the hive will still merge it") {
-		t.Fatalf("071 note = %q", got)
+	if got := stageOf(t, store, 51); got != stagelabels.NeedsDecision {
+		t.Fatalf("stage=%v want 085", got)
+	}
+	if got := humanNoteComments(api); len(got) != 0 {
+		t.Fatalf("071 note posted: %q", got)
+	}
+	if got := decisionComments(); len(got) != 1 || !strings.Contains(got[0], "Needs a decision, but the hive will still merge this PR") ||
+		!strings.Contains(got[0], "should this groundwork land before its consumer?") {
+		t.Fatalf("085 comment = %q", got)
 	}
 	step("on again", true, 0, "")
-	step("off", false, 1, "the hive will not merge it yet")
+	step("off", false, 1, "will not merge this unattended")
 	step("off again", false, 0, "")
-	step("on", true, 1, "but the hive will still merge it")
+	step("on", true, 1, "Needs a decision, but the hive will still merge this PR")
 	step("on again", true, 0, "")
 }
