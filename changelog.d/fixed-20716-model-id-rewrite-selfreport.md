@@ -1,1 +1,0 @@
-- The config loader's notice that it rewrote a Claude model id to the agent backend's naming convention no longer self-reports as `unclassified_error_repeated` when several agents are normalized in the same boot.
