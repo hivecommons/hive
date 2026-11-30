@@ -71,15 +71,43 @@ func TestSupervisorPolicyDoesNotInstructKicks(t *testing.T) {
 // and no rule saying when its pass was over, so it ran one turn for hours and
 // kept writing beads that said an earlier finding was "reaffirmed" or "still
 // open". Each such bead was more for the next pass to read.
+//
+// hivecommons/hive#20373 replaced that text. The supervisor read the whole bead
+// store each pass (82-246 KB on live spokes), and its titles drifted ("still",
+// "reaffirmed"), so the title fold in bd create could not merge a re-report.
+// The policy must take the agents from ${AGENT_LIST}, keep titles to the
+// stable "<agent> <Condition>=False" part of a hive-status faults line, read a
+// bounded slice of the store, name its tools, and end after one pass.
 func TestSupervisorPolicyDedupesBeadsAndEndsPass(t *testing.T) {
 	required := []string{
-		"Before writing a bead, run `bd list --status=open`",
-		"If an open bead already covers the finding, run `bd update` on it",
-		"or write nothing",
-		`Never write a bead that only says a finding is "reaffirmed", "still open" or "noted again"`,
-		"Write a bead only when a fact changes",
-		"read the beads and `hive-status faults` once, write at most a few beads, then finish with the summary",
-		"Do not re-verify beads you just wrote",
+		// Which agents, and what counts as a fault.
+		"The agents the operator enabled are: ${AGENT_LIST}",
+		"`Ready`, `Authenticated` or `Producing`",
+		"`Unknown` is not a fault. A paused agent is not a fault",
+		"An empty bead store is not a fault",
+		// Stable titles: a re-run of bd create is the confirmation.
+		`--title "<agent> <Condition>=False"`,
+		"Keep the title exactly as the command printed those fields",
+		"Running `bd create` again with the same title is how you confirm a finding",
+		`Never put "still", "again" or "reaffirmed" in a title`,
+		"Write at most 5 beads in a pass",
+		// A bounded read, and closing what nobody confirmed.
+		"sort_by(.last_seen_at // .updated_at) | .[:20][]",
+		"never print the full list",
+		"`bd update <id> --status closed`, except a bead whose title you wrote in step 2",
+		// The tools, and the end of the pass.
+		"Use only the commands named in this policy",
+		"Do not search the process list, `/proc` or the file system",
+		"Never run `bd show`, `bd remember` or `bd <command> --help`",
+		"A reply with no tool call is correct here",
+		"Do not re-verify beads you just wrote, and do not start another pass in the same turn",
+	}
+	// The old rules behind the restated beads and the whole-store read.
+	forbidden := []string{
+		"recent activity per actor",
+		"no bead activity in expected window",
+		"run `bd list --status=open`",
+		"jq -r '(.agents",
 	}
 
 	for _, name := range supervisorPolicyTemplates {
@@ -92,6 +120,11 @@ func TestSupervisorPolicyDedupesBeadsAndEndsPass(t *testing.T) {
 				for _, phrase := range required {
 					if !strings.Contains(body, phrase) {
 						t.Errorf("%s %s is missing bead-dedupe or pass-end guidance %q", tree, name, phrase)
+					}
+				}
+				for _, phrase := range forbidden {
+					if strings.Contains(body, phrase) {
+						t.Errorf("%s %s still carries %q", tree, name, phrase)
 					}
 				}
 			}
