@@ -115,6 +115,8 @@ var glossary = []GlossaryEntry{
 		Detail: "Every red check on this fork PR refuses it only because its head is in a fork, and nothing else is owed. Neither the author nor the hive's fixer can turn such a check green, since both push to the fork's branch, so the hive hands the PR to neither. It recommends that a maintainer review the change, then do what the check's own message asks (run or admit it for this head, or push the branch to the base repository), or close the PR. The PR stays parked. When other items are owed too, they go to their owner as usual and the direction names the fork-guarded check as the maintainer's step after them."},
 	{Slug: RuleReturnToAuthor, Kind: GlossaryRule, Plain: "a person pushed this PR; the hive asked them, not adopted it",
 		Detail: "The PR was pushed by a person (author/human or one of this hive's owners), so the hive never adopts it. It told the author by name what to fix (rebase, sign-off, CI) and relayed the reviewer's question."},
+	{Slug: RuleHumanOnly, Kind: GlossaryRule, Plain: "only a person can answer this; the hive keeps it parked for the owner",
+		Detail: "The ask is a person's alone: a security review routed the change to a person, or the issue carries the human-only marker or label. A default approve would hand it to an agent that cannot act on it, so the hive labels it needs-owner and leaves it parked until a person decides or closes it."},
 	{Slug: "owner-only", Kind: GlossaryRule, Plain: "only the hive owner can do this",
 		Detail: "This needs a secret, token or organization permission that only the hive owner holds; the hive cannot do it for you.", Aliases: []string{"owner_only"}},
 	{Slug: RuleOnePRPerIssue, Kind: GlossaryRule, Plain: "two PRs fix the same issue; the merge queue keeps one",

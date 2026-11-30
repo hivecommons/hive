@@ -186,6 +186,7 @@ var (
 
 var (
 	APIKeySHA256              = cruxconfig.APIKeySHA256
+	CanonicalizeClaudeModel   = cruxconfig.CanonicalizeClaudeModel
 	CopiedSandboxBlock        = cruxconfig.CopiedSandboxBlock
 	AllowSecretFileRoot       = cruxconfig.AllowSecretFileRoot
 	DropDanglingModelFlag     = cruxconfig.DropDanglingModelFlag
@@ -272,3 +273,7 @@ const (
 var NormalizeStandbyTier = cruxconfig.NormalizeStandbyTier
 
 var DefaultRepeatFailureExclude = cruxconfig.DefaultRepeatFailureExclude
+
+// CanonicalizeModelForBackend is the one mapping between the Claude CLI and
+// Copilot CLI spellings of the same Claude model (see crux/config).
+var CanonicalizeModelForBackend = cruxconfig.CanonicalizeModelForBackend

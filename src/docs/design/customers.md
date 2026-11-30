@@ -32,7 +32,9 @@ Goals:
 Non-goals (this series):
 
 - Any outbound path. Nothing is published, written to GitHub, sent to a hub or
-  added to a heartbeat.
+  added to a heartbeat. The one later exception is the opt-in, consent-first
+  hub import in [customers-hub-consent.md](customers-hub-consent.md), off by
+  default.
 - An agent-callable query tool. Agents cannot query Hive's stores
   ([security-model.md](../security-model.md) section 4,
   [ADR-0011](../adr/0011-knowledge-system.md)); a query tool is a later RFC.
@@ -92,7 +94,7 @@ contributor is one of several sources of identity for a person.
 | `goals` | See section 8. |
 | `satisfaction` | See section 8. |
 | `notes` | Free text, written by people only. |
-| `profile` | Optional `real_name`, `organization` and `location`, each `{value, source, rule, at, by}`. `source` is `auto` (the person's own public GitHub profile name, company and location, fetched once on accept) or `manual` (a person typed it or cleared it; the fetch never changes it; `auto` hands it back). Nothing here comes from the hub. |
+| `profile` | Optional `real_name`, `organization`, `location` and `country`, each `{value, source, rule, at, by}`. `source` is `auto` (the person's own public GitHub profile name, company and location, fetched once on accept; the country derived offline from the location, rule `location`) or `manual` (a person typed it or cleared it; neither the fetch nor the location changes it; `auto` hands it back). `country` is an ISO 3166 alpha-2 code. Also `dismissed_affiliations`, the suggested organizations a person refused (at most 20). Nothing here comes from the hub, except a `real_name`, `organization` or `country` the person entered on the hub and consented to share with this hive, when `customers.hub_import.enabled` is on ([customers-hub-consent.md](customers-hub-consent.md)). |
 | `merged_from` | Merge history, so a merge can be undone. |
 
 **Identity** `{kind, value, source, confidence, manual, at, by}`. Kinds:
@@ -325,8 +327,30 @@ search, and keeps only the name, company and location the person published
 stand-down, spends one request of that budget, and is never run by the sweep. A
 suggested person has no profile fields until accepted. Forget deletes the fields
 with the person and export includes them. The hub's own records of the same people
-(name, company, country, notes, inferred affiliation) are not read or copied: that
-is the open question in section 15 and needs a consent decision first.
+(name, company, country, notes, inferred affiliation) are not read or copied,
+except, when the hub import is on, the name, organization and country a person
+entered on the hub and consented to share with this hive. Notes and affiliation
+never cross. See [customers-hub-consent.md](customers-hub-consent.md).
+
+Country and likely affiliation add no request of their own. The country is derived
+from the location text by a bundled table (country names and aliases, ISO codes, US
+states and Canadian provinces, major cities; `pkg/customers/country_data.go`), offline
+and deterministically. The last comma-separated piece decides, a bare two-letter code
+after a comma reads as a US state first unless a city of another country precedes it
+("Berlin, DE"), and "remote", "Earth" or an empty location give no country. It is a
+guess about free text: a small city with no state or country, or a location that is
+a joke, can be wrong or empty, so it is an automatic field a person overwrites or
+clears, and a hand-set or hand-cleared country is never touched. A likely
+affiliation is a view-time suggestion, never stored: the GitHub company text tidied
+(legal suffix and "@" dropped, a bare handle capitalized), or, while the organization
+is empty, the domain of an email identity a person confirmed by hand (never a
+free-mail or code-host domain, and the address itself is not shown). It carries its
+evidence ("from GitHub company field"), Accept writes it as a by-hand organization,
+Dismiss remembers the refusal on the profile. Public GitHub organization membership
+is deliberately not used: it is not fetched, and fetching it would be a new request.
+Notes are free text up to 4000 bytes, written by the owner and read-write users, never
+shown to a read-only user (not even on their own profile), part of the owner's export
+and deleted with the person on Forget.
 
 Step E, the budgeted GitHub search on accept, is built and opt-in.
 `customers.mention_search.enabled` defaults to **off** (env
@@ -539,6 +563,14 @@ feature adds no outbound path from the hive, which is what allows it to be on by
 Any later proposal to send customer data to a hub is its own RFC and falls
 under that review.
 
+**Enrichment.** [Customers enrichment](../customers-enrichment.md) is the one
+reviewed outbound path for this section, and it is off by default with a
+switch per source. gitdm downloads public CNCF files and sends nothing about a
+person; devstats and crowd.dev send a confirmed customer's public GitHub login
+only, and are listed in [telemetry.md](../telemetry.md). Suggested people are
+never looked up, an affiliation found this way is only a suggestion, and Forget
+erases enrichment.
+
 **Audit.** Profile open, export, forget, merge, split, accept, suggestion
 confirm and reject, and graph queries each write an audit line.
 
@@ -598,7 +630,8 @@ On a live hive:
 
 - Should a hub send a spoke the email and linked GitHub login it already holds
   for its users? It fills most blanks at once, but it is a hub change and a
-  consent question.
+  consent question. Decided in [customers-hub-consent.md](customers-hub-consent.md):
+  only on the person's per-hive consent, only values they entered, off by default.
 - Does `/data/customers` belong in backups? That moves personal data off the
   hive's volume.
 - Is the four-value satisfaction ordinal enough, or is a value above

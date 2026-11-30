@@ -29,6 +29,7 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	}
 	s.deps = deps
 	s.surfaceLaunchCmdDegradations()
+	s.surfaceModelIDNormalizations()
 	s.loadSidebarFromDisk()
 	s.mergedLedger()
 	s.registerContributeRoutes()
@@ -352,6 +353,7 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// monitor's ✓ badge remembers them (operator_actions.go).
 	s.mux.HandleFunc("GET /api/repos/{owner}/{repo}/items/{number}", s.handleRepoItemDetail)
 	s.mux.HandleFunc("POST /api/repos/{owner}/{repo}/items/{number}/hold", s.recordOperatorAction(s.handleRepoItemHold))
+	s.mux.HandleFunc("POST /api/repos/{owner}/{repo}/items/{number}/sha-waiver", s.handleRepoItemSHAWaiver)
 	s.mux.HandleFunc("POST /api/repos/{owner}/{repo}/items/{number}/decision", s.recordOperatorAction(s.handleRepoItemDecision))
 	s.mux.HandleFunc("POST /api/repos/{owner}/{repo}/items/{number}/sentinel-confirm", s.recordOperatorAction(s.handleRepoItemSentinelConfirm))
 	// Per-item maintainer notes shared across the hive's maintainers
@@ -598,6 +600,14 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// project.reference_repos editor on the Repos tab (#18136, api_config_reference_repos.go).
 	s.mux.HandleFunc("GET /api/config/reference-repos", s.handleReferenceReposGet)
 	s.mux.HandleFunc("PUT /api/config/reference-repos", s.handleReferenceReposPut)
+	// repos.<repo>.parent_autoclose editor on the Repos tab (#19070, api_config_parent_autoclose.go).
+	s.mux.HandleFunc("GET /api/config/repos/parent-autoclose", s.handleParentAutoCloseGet)
+	s.mux.HandleFunc("PUT /api/config/repos/parent-autoclose", s.handleParentAutoClosePut)
+	// review_feedback.rules.* editor on the Features tab (#19135, api_config_review_rules.go).
+	s.mux.HandleFunc("GET /api/config/review-feedback/rules", s.handleReviewRulesGet)
+	s.mux.HandleFunc("PUT /api/config/review-feedback/rules", s.handleReviewRulesPut)
+	s.mux.HandleFunc("GET /api/config/review-feedback/retry", s.handleReviewRetryGet)
+	s.mux.HandleFunc("PUT /api/config/review-feedback/retry", s.handleReviewRetryPut)
 	// project.remote_write_identity on the same Settings section (#18516, api_config_remote_write_identity.go).
 	s.mux.HandleFunc("PUT /api/config/reference-repos/write-identity", s.handleRemoteWriteIdentityPut)
 	// The hive owner's GitHub identity for remote repos (#18197,

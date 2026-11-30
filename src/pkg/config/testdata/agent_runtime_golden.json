@@ -589,7 +589,8 @@
       "BudgetOverride": false,
       "HoldoutPercent": 0,
       "OnError": ""
-    }
+    },
+    "SidecarAdvise": false
   },
   "inbox": {
     "spek": {},
@@ -661,6 +662,7 @@
     "StandbyModelTiers": null,
     "StandbyItemTiers": null,
     "StandbyAllowPrivateRepos": false,
+    "contribute_umbrella": {},
     "contribute_announcement": {},
     "DisabledRepos": null,
     "DisabledTiers": null,
@@ -746,6 +748,7 @@
   },
   "intent": {},
   "sentinel": {},
+  "session_taint": {},
   "security": {},
   "evidence": {
     "complexity": {}
@@ -806,7 +809,8 @@
     "analysis_factcheck": {},
     "contributor_prs": {},
     "recommendations": {},
-    "plan_match": {}
+    "plan_match": {},
+    "preflight": {}
   },
   "auto_merge": {
     "bot_takeover": {},
@@ -832,6 +836,12 @@
   "customers": {
     "inference": {},
     "avatars": {},
+    "hub_import": {},
+    "enrichment": {
+      "gitdm": {},
+      "devstats": {},
+      "crowddev": {}
+    },
     "mention_search": {}
   },
   "duplicate_sweep": {},
