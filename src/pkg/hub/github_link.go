@@ -71,7 +71,11 @@ const (
 type pendingGitHubLink struct {
 	CanonicalID   string
 	ExpectedLogin string
-	Expires       time.Time
+	// CodeVerifier is the link's PKCE code_verifier (RFC 7636, S256), kept
+	// server-side with the pending link; the authorize URL carries only its
+	// challenge, as on the sign-in path.
+	CodeVerifier string
+	Expires      time.Time
 }
 
 // githubLinkWriteMu serializes the "linked elsewhere" check with the save, so
@@ -179,16 +183,22 @@ func (s *HubServer) handleGitHubLinkStart(w http.ResponseWriter, r *http.Request
 		http.Error(w, `{"error":"link unavailable"}`, http.StatusInternalServerError)
 		return
 	}
+	verifier, err := oauthPKCEVerifier()
+	if err != nil {
+		s.logger.Warn("github link: cannot mint PKCE verifier", "error", err)
+		http.Error(w, `{"error":"link unavailable"}`, http.StatusInternalServerError)
+		return
+	}
 	now := time.Now()
-	if !putPendingGitHubLink(nonce, pendingGitHubLink{CanonicalID: canonicalizeLegacy(caller), ExpectedLogin: expected, Expires: now.Add(oauthStateTTL)}, now) {
+	if !putPendingGitHubLink(nonce, pendingGitHubLink{CanonicalID: canonicalizeLegacy(caller), ExpectedLogin: expected, CodeVerifier: verifier, Expires: now.Add(oauthStateTTL)}, now) {
 		http.Error(w, `{"error":"too many links in progress; try again shortly"}`, http.StatusServiceUnavailable)
 		return
 	}
 	setGitHubLinkStateCookie(w, nonce, int(oauthStateTTL.Seconds()))
 	s.logger.Info("audit: github link started", "user", caller, "expected_login", expected)
 	state := url.QueryEscape(nonce + oauthStateSeparator + githubLinkStateProvider + oauthStateSeparator)
-	authURL := fmt.Sprintf("%s?client_id=%s&scope=&redirect_uri=%s&state=%s",
-		defaultGHAuthorizeURL, url.QueryEscape(clientID), oauthRedirectURI(), state)
+	authURL := fmt.Sprintf("%s?client_id=%s&scope=&redirect_uri=%s&state=%s&code_challenge=%s&code_challenge_method=S256",
+		defaultGHAuthorizeURL, url.QueryEscape(clientID), oauthRedirectURI(), state, pkceS256Challenge(verifier))
 	http.Redirect(w, r, authURL, http.StatusSeeOther)
 }
 
@@ -278,7 +288,7 @@ func (s *HubServer) completeGitHubLink(w http.ResponseWriter, r *http.Request, n
 		http.Error(w, "the signed-in account changed during the link; sign in again and restart it", http.StatusForbidden)
 		return
 	}
-	login, _, _, ok := s.exchangeGitHubLogin(w, code)
+	login, _, _, ok := s.exchangeGitHubLogin(w, code, pending.CodeVerifier)
 	if !ok {
 		return // exchangeGitHubLogin wrote the error
 	}
