@@ -45,8 +45,13 @@ var reservedExactLabels = []string{
 // reservedLabelPrefixes are namespaces owned by the hive itself: claim
 // ownership (`hive/claimed-by-<agent>`), the PR-claim bookkeeping labels and
 // most verification state labels are written by hive code paths that read
-// them back as fact, and the `stage/*` family the reconcilers compute.
-var reservedLabelPrefixes = []string{"hive/", stagelabels.Prefix}
+// them back as fact, the `stage/*` family the reconcilers compute, and
+// `merge-method/*`, which lets a lane push onto a person's PR branch, so a
+// lane must not grant it to itself (hivecommons/hive#19545).
+var reservedLabelPrefixes = []string{"hive/", stagelabels.Prefix, mergeMethodLabelPrefix}
+
+// mergeMethodLabelPrefix is the namespace of stagelabels.MergeCommitLabel.
+const mergeMethodLabelPrefix = "merge-method/"
 
 // agentRecordableHiveStateLabels are the narrow exceptions agents may add
 // because hive explicitly asks for them as the agent's audited verdict. The

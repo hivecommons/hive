@@ -497,6 +497,9 @@ func peekReceivePackRefs(req *http.Request) ([]string, error) {
 			line = line[:i]
 		}
 		fields := strings.Fields(string(line))
+		if len(fields) == 2 && fields[0] == "shallow" && isHexOID(fields[1]) {
+			continue // a shallow clone's push lists its shallow roots first
+		}
 		if len(fields) != 3 {
 			return nil, fmt.Errorf("malformed command %q", line)
 		}
@@ -508,6 +511,21 @@ func peekReceivePackRefs(req *http.Request) ([]string, error) {
 	req.Body = io.NopCloser(io.MultiReader(bytes.NewReader(consumed.Bytes()), bytes.NewReader(append([]byte(nil), rest...)), req.Body))
 	return refs, nil
 }
+
+// isHexOID reports whether s is a SHA-1 or SHA-256 object id in hex.
+func isHexOID(s string) bool {
+	if len(s) != sha1HexLen && len(s) != sha256HexLen {
+		return false
+	}
+	_, err := hex.DecodeString(s)
+	return err == nil
+}
+
+// sha1HexLen and sha256HexLen are the hex lengths of git object ids.
+const (
+	sha1HexLen   = 40
+	sha256HexLen = 64
+)
 
 // referenceWriteAllowedByMode applies the agent's ACMM mode to an opt-in
 // reference write: the per-repo opt-in widens WHERE an agent may write, never

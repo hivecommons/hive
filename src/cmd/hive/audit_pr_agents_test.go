@@ -49,6 +49,36 @@ func TestAuditPRAgents(t *testing.T) {
 	}
 }
 
+// A relay request answered with an existing PR (a person's, reused or
+// redirected as a duplicate) must not make that PR the lane's for the
+// ownership checks that grant write access (#19545).
+func TestAuditPRAgentsOpenedSkipsReusedPRs(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "audit.jsonl")
+	recent := time.Now().UTC().Format(time.RFC3339)
+	lines := `{"ts":"` + recent + `","user":"app","action":"agent_pr_created","detail":"repo=o/r, number=1, author=bot, reused=false, duplicate_tree=false, duplicate_reason=","agent":"scanner"}
+{"ts":"` + recent + `","user":"app","action":"agent_pr_created","detail":"repo=o/r, number=2, author=andy, reused=true","agent":"scanner"}
+{"ts":"` + recent + `","user":"app","action":"agent_pr_created","detail":"repo=o/r, number=3, author=andy, reused=false, duplicate_tree=true","agent":"scanner"}
+{"ts":"` + recent + `","user":"app","action":"agent_pr_created","detail":"repo=o/r, number=4, author=andy, reused=false, duplicate_reason=fixes the same issue","agent":"scanner"}
+`
+	if err := os.WriteFile(path, []byte(lines), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	since := time.Now().Add(-auditPRAttributionWindow)
+	opened := auditPRAgentsOpened("o", since, path)
+	if opened["o/r#1"] != "scanner" {
+		t.Errorf("a PR the relay opened must be owned: %v", opened)
+	}
+	for _, n := range []string{"o/r#2", "o/r#3", "o/r#4"} {
+		if _, ok := opened[n]; ok {
+			t.Errorf("%s was reused or redirected, so it must not be owned: %v", n, opened)
+		}
+	}
+	if all := auditPRAgents("o", since, path); len(all) != 4 {
+		t.Errorf("auditPRAgents keeps reuse rows for attribution, got %v", all)
+	}
+}
+
 // Non-required-only red PRs (perma-red Playwright shards on a dependabot
 // bump) must not be classed as failing when a required-check set is declared.
 func TestAnyRequiredCheckFailing(t *testing.T) {

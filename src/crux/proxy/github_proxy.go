@@ -110,6 +110,10 @@ type GitHubProxy struct {
 	referenceRepos    map[string]ReferenceRepoPolicy
 	referenceDefaults map[string]referenceDefaultBranch
 	referenceLookup   referenceLookupFunc
+	// graphQLLookup is the GraphQL POST the lane write guard uses to resolve
+	// label, ref and repository node ids (nil = defaultGraphQLLookup; tests
+	// inject one). See lane_write_guard.go (#19545).
+	graphQLLookup graphQLLookupFunc
 	// reviewGuard holds the ownership seams for review-thread replies and
 	// own-comment deletes on the hive's own PRs (#19096, review_thread.go).
 	reviewGuard reviewGuardState

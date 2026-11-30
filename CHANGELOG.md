@@ -11,6 +11,22 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-30 (v5.397.0)
+
+### Added
+
+- With `github.identities.reviewer` loaded and its `app_slug` set, the review relay posts reviews and its review-thread replies as the reviewer App, so the hive can request changes on pull requests its author App opened ([#20562](https://github.com/hivecommons/hive/issues/20562), RFC [#20153](https://github.com/hivecommons/hive/issues/20153)). A reviewer APPROVE is posted as COMMENT, and a later verdict that is clean for every perspective on the current head dismisses the reviewer's own standing change request. Review sites read the reviewer login as the hive's own, while author trust and the merge, enqueue and queue-approval gates stay on the author App ([#20561](https://github.com/hivecommons/hive/issues/20561)). Without a reviewer identity nothing changes.
+
+### Fixed
+
+- A hub sign-up after an erasure is a new colony person with fresh consent; its consent grant no longer fails with HTTP 500, and the erased record stays tombstoned.
+- Record completed headless Claude turns so kick outcomes no longer remain stuck as still running ([#20429](https://github.com/hivecommons/hive/issues/20429)).
+- The default ADVISORY supervisor policy now checks only the agents in `${AGENT_LIST}`, titles each `hive-status faults` finding `<agent> <Condition>=False` so a re-run of `bd create` confirms it instead of adding a bead, reads only the 20 open beads confirmed least recently, closes those not confirmed in the pass, names the only commands it may run, and ends after one pass with a short reply ([#20373](https://github.com/hivecommons/hive/issues/20373)).
+
+### Security
+
+- On a hive with repositories on GitHub and on another forge, more of the eval cycle's GitHub-client steps stop acting on the other forge's pull requests. Review-thread collection, PR follow-up resume (its branch updates and stale-head notes), linked-issue title lookups (also on a manual rescan), the merge-recommendations digest and the hold guard's held-branch upkeep now see only GitHub PRs. The hold guard no longer reads commits, gate-lift provenance or self-authorization history for a non-GitHub PR from a same-named GitHub repository, so that repository can no longer clear a drifted hold. A moved head on such a PR fails closed into the drift path, and its notice still goes through the PR's own forge. GitHub-only hives behave exactly as before. Part of [#19709](https://github.com/hivecommons/hive/issues/19709).
+
 ## 2026-11-30 (v5.396.0)
 
 ### Added
