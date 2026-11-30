@@ -235,26 +235,85 @@ func clearsPerspectives(reports []review.PerspectiveReport, raised []string) boo
 	return true
 }
 
-// dismissOwnStaleChangeRequests clears the App's standing CHANGES_REQUESTED
+// hiveChangeRequestDismisser returns the client that dismisses a change
+// request posted by login, when login is one of the identities the relay
+// posts reviews as: the reviewer App when one is installed (#20562, the
+// identity reviewPoster picks), or the author App (every change request
+// raised before a reviewer identity was installed). ok is false for any
+// other login: the relay never dismisses a review it did not write.
+func (c *Client) hiveChangeRequestDismisser(login string) (*gh.Client, bool) {
+	login = strings.TrimSpace(login)
+	if login == "" {
+		return nil, false
+	}
+	if cl, reviewer, ok := c.postingReviewer(); ok && strings.EqualFold(login, reviewer) {
+		return cl, true
+	}
+	if app := strings.TrimSpace(c.appBotLogin); app != "" && strings.EqualFold(login, app) && c.client != nil {
+		return c.client, true
+	}
+	return nil, false
+}
+
+// DismissHiveChangeRequest dismisses review reviewID on owner/repo#number,
+// posted by author, through the identity that posted it: the reviewer App
+// client for the reviewer's own change request, the author App client for
+// the author App's. It refuses any other author. The automerge sweep's
+// trusted-approval clear calls it (hivecommons/hive#20137).
+func (c *Client) DismissHiveChangeRequest(ctx context.Context, owner, repo string, number int, reviewID int64, author, message string) error {
+	if c == nil {
+		return fmt.Errorf("no GitHub client")
+	}
+	cl, ok := c.hiveChangeRequestDismisser(author)
+	if !ok {
+		return fmt.Errorf("review %d by %q is not the hive's own", reviewID, author)
+	}
+	_, _, err := cl.PullRequests.DismissReview(WithRESTCaller(ctx, "hive:review_request_changes"), owner, repo, number, reviewID,
+		&gh.PullRequestReviewDismissalRequest{Message: gh.Ptr(message)})
+	return err
+}
+
+// ReviewerBotLogin returns the reviewer App's bot login when reviews are
+// posted as the reviewer App, or "" when the relay posts as the author App.
+// The automerge sweep reads it to recognise the reviewer's change requests
+// as the hive's own.
+func (c *Client) ReviewerBotLogin() string {
+	_, login, ok := c.postingReviewer()
+	if !ok {
+		return ""
+	}
+	return login
+}
+
+// dismissOwnStaleChangeRequests clears the hive's standing CHANGES_REQUESTED
 // reviews on an opted-in repo once a verdict on the PR's current head does
-// not block. Only reviews on another (older) head are dismissed, and only
-// those whose marker names perspectives this request's reports all re-judged:
-// an approve from one perspective leaves another perspective's change request
-// standing until that perspective clears it too. Every failure is
-// logged and swallowed: the verdict is already recorded, and a dismissal the
-// relay could not make is retried by the next clearing verdict.
+// not block. The hive's own are those of the identity the relay posts with
+// (the reviewer App when installed) and the author App's earlier ones, each
+// dismissed through the identity that posted it. Only reviews on another
+// (older) head are dismissed, and only those whose marker names perspectives
+// this request's reports all re-judged: an approve from one perspective
+// leaves another perspective's change request standing until that
+// perspective clears it too. Every failure is logged and swallowed: the
+// verdict is already recorded, and a dismissal the relay could not make is
+// retried by the next clearing verdict.
 func (c *Client) dismissOwnStaleChangeRequests(ctx context.Context, req ReviewRequest, reports []review.PerspectiveReport) {
 	if !c.reviewRequestChangesOn(req.Repo) || c.client == nil {
 		return
 	}
 	head := clearingVerdictHead(reports)
-	login := strings.TrimSpace(c.appBotLogin)
-	if head == "" || login == "" {
+	if head == "" {
+		return
+	}
+	if _, posterLogin, _ := c.reviewPoster(); strings.TrimSpace(posterLogin) == "" {
 		return
 	}
 	owner, repoName := c.splitRepo(req.Repo)
 	rctx := WithRESTCaller(ctx, "hive:review_request_changes")
-	var stale []*gh.PullRequestReview
+	type staleChangeRequest struct {
+		review *gh.PullRequestReview
+		client *gh.Client
+	}
+	var stale []staleChangeRequest
 	opts := &gh.ListOptions{PerPage: 100}
 	for {
 		reviews, resp, err := c.client.PullRequests.ListReviews(rctx, owner, repoName, req.Number, opts)
@@ -264,13 +323,17 @@ func (c *Client) dismissOwnStaleChangeRequests(ctx context.Context, req ReviewRe
 			return
 		}
 		for _, r := range reviews {
-			if !strings.EqualFold(SafeGetLogin(r.GetUser()), login) || !strings.EqualFold(r.GetState(), "CHANGES_REQUESTED") {
+			if !strings.EqualFold(r.GetState(), "CHANGES_REQUESTED") {
+				continue
+			}
+			cl, own := c.hiveChangeRequestDismisser(SafeGetLogin(r.GetUser()))
+			if !own {
 				continue
 			}
 			if sameCommit(r.GetCommitID(), head) || !clearsPerspectives(reports, requestChangesPerspectivesFromBody(r.GetBody())) {
 				continue
 			}
-			stale = append(stale, r)
+			stale = append(stale, staleChangeRequest{review: r, client: cl})
 		}
 		if resp == nil || resp.NextPage == 0 {
 			break
@@ -293,10 +356,11 @@ func (c *Client) dismissOwnStaleChangeRequests(ctx context.Context, req ReviewRe
 		return
 	}
 	verdict := string(reports[0].Verdict)
-	for _, r := range stale {
+	for _, s := range stale {
+		r := s.review
 		msg := fmt.Sprintf("Cleared by the hive: the review swarm's verdict for head %s is %s, so this change request on %s no longer applies.",
 			shortSHA(current), verdict, shortSHA(r.GetCommitID()))
-		if _, _, err := c.client.PullRequests.DismissReview(rctx, owner, repoName, req.Number, r.GetID(),
+		if _, _, err := s.client.PullRequests.DismissReview(rctx, owner, repoName, req.Number, r.GetID(),
 			&gh.PullRequestReviewDismissalRequest{Message: gh.Ptr(msg)}); err != nil {
 			c.logger.Warn("review-request watcher: could not dismiss the hive's stale change request",
 				slog.String("repo", req.Repo), slog.Int("number", req.Number),
@@ -312,8 +376,20 @@ func (c *Client) dismissOwnStaleChangeRequests(ctx context.Context, req ReviewRe
 	}
 }
 
+// withRequestChangesMarker appends the perspectives marker to a change
+// request's body. Every body posted with Event REQUEST_CHANGES carries it,
+// the inline-anchor retry's rebuilt body included: a change request without
+// it is one clearsPerspectives can never dismiss.
+func withRequestChangesMarker(body string, perspectives []string) string {
+	marker := requestChangesMarker(perspectives)
+	if marker == "" || strings.Contains(body, requestChangesPerspectivesMarker) {
+		return body
+	}
+	return strings.TrimRight(body, "\n") + "\n\n" + marker
+}
+
 // RecordPRReviewDismissedAudit records the automerge sweep dismissing the
-// App's own CHANGES_REQUESTED review after a trusted person approved head
+// hive's own CHANGES_REQUESTED review after a trusted person approved head
 // (automerge's request-changes clear, hivecommons/hive#20137). The relay's
 // own dismissals record the same action from dismissOwnStaleChangeRequests.
 func (c *Client) RecordPRReviewDismissedAudit(repo string, number int, reviewID int64, head, approver string) {

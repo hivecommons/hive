@@ -34,6 +34,12 @@ type requestChangesGitHub struct {
 	commitIDs  []string
 	bodies     []string
 	dismissals []string // "<review id>|<message>"
+	// dismissAuth is the Authorization header of each dismissal.
+	dismissAuth []string
+	// refuseInline refuses a review carrying inline comments with GitHub's
+	// 422 for an anchor outside the diff.
+	refuseInline bool
+	url          string // the fake's base URL, set by server
 }
 
 func (g *requestChangesGitHub) server(t *testing.T) *httptest.Server {
@@ -45,15 +51,21 @@ func (g *requestChangesGitHub) server(t *testing.T) *httptest.Server {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/repos/o/r/pulls/5/reviews":
 			var body struct {
-				Event    string `json:"event"`
-				CommitID string `json:"commit_id"`
-				Body     string `json:"body"`
+				Event    string            `json:"event"`
+				CommitID string            `json:"commit_id"`
+				Body     string            `json:"body"`
+				Comments []json.RawMessage `json:"comments"`
 			}
 			b, _ := io.ReadAll(r.Body)
 			_ = json.Unmarshal(b, &body)
 			g.events = append(g.events, body.Event)
 			g.commitIDs = append(g.commitIDs, body.CommitID)
 			g.bodies = append(g.bodies, body.Body)
+			if g.refuseInline && len(body.Comments) > 0 {
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				_, _ = io.WriteString(w, `{"message":"Unprocessable Entity","errors":["Line could not be resolved"]}`)
+				return
+			}
 			if g.ownPR && body.Event != "COMMENT" {
 				w.WriteHeader(http.StatusUnprocessableEntity)
 				_, _ = io.WriteString(w, `{"message":"Unprocessable Entity","errors":["Review Can not request changes on your own pull request"]}`)
@@ -74,6 +86,7 @@ func (g *requestChangesGitHub) server(t *testing.T) *httptest.Server {
 			_ = json.Unmarshal(b, &body)
 			id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/repos/o/r/pulls/5/reviews/"), "/dismissals")
 			g.dismissals = append(g.dismissals, id+"|"+body.Message)
+			g.dismissAuth = append(g.dismissAuth, r.Header.Get("Authorization"))
 			_, _ = io.WriteString(w, `{"id":`+id+`,"state":"DISMISSED"}`)
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/o/r/pulls/5":
 			_, _ = io.WriteString(w, `{"number":5,"user":{"login":"`+g.author+`","type":"User"},"head":{"sha":"`+g.head+`"},"base":{"ref":"v5"}}`)
@@ -90,6 +103,7 @@ func requestChangesRelay(t *testing.T, g *requestChangesGitHub, optIn bool) (*Cl
 	t.Helper()
 	srv := g.server(t)
 	t.Cleanup(srv.Close)
+	g.url = srv.URL
 	stateDir := t.TempDir()
 	oldBacklog, oldLinks, oldReportDir := ReviewBacklogPath, ReviewLinksPath, review.DefaultReportDir
 	ReviewBacklogPath = filepath.Join(stateDir, reviewBacklogFile)
@@ -355,5 +369,92 @@ func TestBlockingAndClearingVerdictHeads(t *testing.T) {
 	}
 	if got := clearingVerdictHead([]review.PerspectiveReport{report(review.VerdictRequiresHuman, requestChangesH1)}); got != requestChangesH1 {
 		t.Errorf("clearing head = %q, want %s for requires_human", got, requestChangesH1)
+	}
+}
+
+// changeRequestJSONBy is a CHANGES_REQUESTED review id on H1 by login,
+// carrying the marker for perspectives.
+func changeRequestJSONBy(id, login, perspectives string) string {
+	body := "the parser drops the last line\\n\\n" + requestChangesMarker(strings.Split(perspectives, ","))
+	return `{"id":` + id + `,"state":"CHANGES_REQUESTED","commit_id":"` + requestChangesH1 + `","body":"` + body + `","user":{"login":"` + login + `","type":"Bot"},"submitted_at":"2026-11-01T10:00:00Z"}`
+}
+
+// With the reviewer App identity installed (#20562) the relay's change
+// request is the reviewer's: a later clearing verdict from the same
+// perspective dismisses it through the reviewer client, and an author-App
+// change request from before the identity was installed through the author
+// App. A stranger bot's change request is left alone.
+func TestReviewRequestChanges_ReviewerIdentityDismissesOwnChangeRequest(t *testing.T) {
+	g := &requestChangesGitHub{author: "outside-contributor", head: requestChangesH2, reviewList: `[
+		` + changeRequestJSONBy("11", testReviewerLogin, "correctness") + `,
+		` + changeRequestJSONBy("14", requestChangesBot, "correctness") + `,
+		` + changeRequestJSONBy("15", "someone-else[bot]", "correctness") + `
+	]`}
+	c, dir := requestChangesRelay(t, g, true)
+	c.SetReviewerIdentity(reviewerGitHubClient(t, g.url), testReviewerLogin)
+	submitRequestChangesReview(t, c, dir, ReviewRequest{
+		Repo: "o/r", Number: 5, Event: "comment", Body: "the fix holds", Agent: "reviewer",
+		Report: validVerdictJSONWithHead(t, "o/r", 5, "correctness", "approve", requestChangesH2),
+	})
+	byID := map[string][]string{}
+	for i, d := range g.dismissals {
+		id, _, _ := strings.Cut(d, "|")
+		byID[id] = append(byID[id], g.dismissAuth[i])
+	}
+	if len(byID["11"]) == 0 {
+		t.Fatalf("dismissals = %v, want the reviewer's change request 11 dismissed", g.dismissals)
+	}
+	for _, auth := range byID["11"] {
+		if !strings.Contains(auth, testReviewerToken) {
+			t.Errorf("review 11 dismissed with %q, want the reviewer App's token", auth)
+		}
+	}
+	if len(byID["14"]) != 1 || strings.Contains(byID["14"][0], testReviewerToken) {
+		t.Errorf("review 14 dismissals = %v, want one through the author App", byID["14"])
+	}
+	if len(byID["15"]) != 0 {
+		t.Errorf("review 15 dismissed, want a stranger's change request left alone")
+	}
+}
+
+// GitHub refusing an inline anchor resubmits the change request once with
+// every comment folded into the body; that body still carries the
+// perspectives marker, so a later clearing verdict can dismiss it.
+func TestReviewRequestChanges_InlineAnchorRetryKeepsMarker(t *testing.T) {
+	g := &requestChangesGitHub{author: "outside-contributor", head: requestChangesH1, refuseInline: true}
+	c, dir := requestChangesRelay(t, g, true)
+	resp := submitRequestChangesReview(t, c, dir, ReviewRequest{
+		Repo: "o/r", Number: 5, Event: "comment", Body: "the parser drops the last line", Agent: "reviewer",
+		Report:   validVerdictJSONWithHead(t, "o/r", 5, "correctness", "changes_requested", requestChangesH1),
+		Comments: []ReviewInlineComment{{Path: "parser.go", Line: 12, Body: "the last line is dropped here"}},
+	})
+	if !resp.OK {
+		t.Fatalf("result = %+v, want ok", resp)
+	}
+	if strings.Join(g.events, ",") != "REQUEST_CHANGES,REQUEST_CHANGES" {
+		t.Fatalf("review events = %v, want the change request refused then resubmitted", g.events)
+	}
+	retry := g.bodies[len(g.bodies)-1]
+	if got := requestChangesPerspectivesFromBody(retry); strings.Join(got, ",") != "correctness" {
+		t.Fatalf("resubmitted body marker = %v, want [correctness]; body:\n%s", got, retry)
+	}
+	if strings.Count(retry, requestChangesPerspectivesMarker) != 1 {
+		t.Fatalf("resubmitted body carries %d markers, want 1", strings.Count(retry, requestChangesPerspectivesMarker))
+	}
+	if g.commitIDs[len(g.commitIDs)-1] != requestChangesH1 {
+		t.Errorf("resubmitted commit_id = %q, want %s", g.commitIDs[len(g.commitIDs)-1], requestChangesH1)
+	}
+}
+
+func TestWithRequestChangesMarker(t *testing.T) {
+	if got := withRequestChangesMarker("body", nil); got != "body" {
+		t.Errorf("no perspectives: %q, want the body unchanged", got)
+	}
+	once := withRequestChangesMarker("body\n", []string{"security"})
+	if once != "body\n\n"+requestChangesMarker([]string{"security"}) {
+		t.Errorf("marker appended = %q", once)
+	}
+	if twice := withRequestChangesMarker(once, []string{"security"}); twice != once {
+		t.Errorf("second append changed the body: %q", twice)
 	}
 }

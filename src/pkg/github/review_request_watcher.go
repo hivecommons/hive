@@ -675,7 +675,7 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 		// whatever is current when GitHub receives it, and name the
 		// perspectives that blocked so only they can clear it.
 		reviewReq.CommitID = gh.Ptr(requestChangesCommit)
-		body = strings.TrimRight(body, "\n") + "\n\n" + requestChangesMarker(requestChangesBy)
+		body = withRequestChangesMarker(body, requestChangesBy)
 	}
 	if strings.TrimSpace(body) != "" {
 		reviewReq.Body = gh.Ptr(body)
@@ -771,6 +771,11 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 			}
 			c.logInlineFold(req, len(anchored), "GitHub refused an inline anchor: "+err.Error())
 			body = buildBody(foldInlineComments(req.Body, req.Comments))
+			if requestChangesCommit != "" {
+				// The resubmission is still a change request: it keeps the
+				// marker so a later clearing verdict can dismiss it.
+				body = withRequestChangesMarker(body, requestChangesBy)
+			}
 			reviewReq.Body = gh.Ptr(body)
 			reviewReq.Comments = nil
 		}

@@ -378,6 +378,12 @@ type Engine struct {
 	requireCurrentBaseStrict func(repo string) bool
 	mergeForwardTrustedHuman func(repo string) bool
 
+	// changeRequestClearSeen remembers, per "owner/repo#number", the PR's
+	// updated_at when the request-changes clear last read its reviews and
+	// left nothing to retry (automerge_request_changes_clear.go).
+	changeRequestClearMu   sync.Mutex
+	changeRequestClearSeen map[string]changeRequestClearMark
+
 	currentBaseFallbackWarnedMu sync.Mutex
 	currentBaseFallbackWarned   map[string]struct{}
 

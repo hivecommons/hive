@@ -7,10 +7,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	gh "github.com/google/go-github/v72/github"
 	hgithub "github.com/hivecommons/hive/pkg/github"
 )
 
@@ -24,9 +27,18 @@ const (
 )
 
 type clearReviewsAPI struct {
-	mu         sync.Mutex
-	reviews    []map[string]any
-	dismissals []string
+	mu          sync.Mutex
+	reviews     []map[string]any
+	dismissals  []string
+	dismissAuth []string // Authorization header of each dismissal
+	reviewReads int
+	updatedAt   string // the PR's updated_at in the open-PR list ("" omits it)
+}
+
+func (a *clearReviewsAPI) counts() (dismissals, reads int) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.dismissals), a.reviewReads
 }
 
 func (a *clearReviewsAPI) server(t *testing.T) *httptest.Server {
@@ -37,8 +49,13 @@ func (a *clearReviewsAPI) server(t *testing.T) *httptest.Server {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/pulls":
-			_, _ = io.WriteString(w, `[{"number":7,"state":"open","head":{"sha":"`+clearHeadNow+`"},"user":{"login":"outside-contributor","type":"User"}}]`)
+			updated := ""
+			if a.updatedAt != "" {
+				updated = `"updated_at":"` + a.updatedAt + `",`
+			}
+			_, _ = io.WriteString(w, `[{"number":7,"state":"open",`+updated+`"head":{"sha":"`+clearHeadNow+`"},"user":{"login":"outside-contributor","type":"User"}}]`)
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/pulls/7/reviews":
+			a.reviewReads++
 			_ = json.NewEncoder(w).Encode(a.reviews)
 		case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/repos/acme/widget/pulls/7/reviews/") && strings.HasSuffix(r.URL.Path, "/dismissals"):
 			var body struct {
@@ -48,6 +65,7 @@ func (a *clearReviewsAPI) server(t *testing.T) *httptest.Server {
 			_ = json.Unmarshal(b, &body)
 			id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/repos/acme/widget/pulls/7/reviews/"), "/dismissals")
 			a.dismissals = append(a.dismissals, id+"|"+body.Message)
+			a.dismissAuth = append(a.dismissAuth, r.Header.Get("Authorization"))
 			// GitHub now lists the review as dismissed.
 			for _, rv := range a.reviews {
 				if jsonID(rv["id"]) == id {
@@ -82,10 +100,32 @@ func (t *clearAuditTransport) RecordPRReviewDismissedAudit(repo string, number i
 
 func clearEngineWith(t *testing.T, api *clearReviewsAPI, optIn bool, opts Options) (*Engine, *clearAuditTransport) {
 	t.Helper()
+	return clearEngineWithIdentity(t, api, optIn, false, opts)
+}
+
+const (
+	clearReviewerLogin = "example-reviewer[bot]"
+	clearReviewerToken = "reviewer-token"
+)
+
+// clearEngineWithIdentity is clearEngineWith with the opt-in reviewer App
+// identity (#20562) installed on the transport when withReviewer is set: the
+// relay then posts its change requests as clearReviewerLogin.
+func clearEngineWithIdentity(t *testing.T, api *clearReviewsAPI, optIn, withReviewer bool, opts Options) (*Engine, *clearAuditTransport) {
+	t.Helper()
 	srv := api.server(t)
 	t.Cleanup(srv.Close)
 	client := hgithub.NewClient("token", "acme", []string{"widget"}, nil, srv.URL)
 	client.SetAppBotLogin(testHiveAppBotLogin)
+	if withReviewer {
+		reviewer := gh.NewClient(nil).WithAuthToken(clearReviewerToken)
+		base, err := url.Parse(srv.URL + "/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		reviewer.BaseURL = base
+		client.SetReviewerIdentity(reviewer, clearReviewerLogin)
+	}
 	transport := &clearAuditTransport{Client: client}
 	opts.MergerAuthorizer = func(login string) bool { return strings.EqualFold(login, "maintainer") }
 	if optIn {
@@ -216,5 +256,146 @@ func TestTrustedApprovalNeverDismissesHumanChangeRequest(t *testing.T) {
 	}
 	if len(api.dismissals) != 0 {
 		t.Fatalf("dismissals = %v, want none", api.dismissals)
+	}
+}
+
+func reviewerChangeRequest() map[string]any {
+	return map[string]any{"id": 31, "state": "CHANGES_REQUESTED", "commit_id": clearHeadOld,
+		"submitted_at": "2026-11-01T10:00:00Z", "user": map[string]string{"login": clearReviewerLogin, "type": "Bot"}}
+}
+
+// With the reviewer App identity installed the relay's change request is the
+// reviewer's (hivecommons/hive#20137 with #20562): a trusted approval of the
+// head dismisses it, through the reviewer's own client, and the review-state
+// gate no longer holds.
+func TestTrustedApprovalDismissesReviewerChangeRequest(t *testing.T) {
+	api := &clearReviewsAPI{reviews: []map[string]any{reviewerChangeRequest(), humanApproval("maintainer", clearHeadNow, "2026-11-02T10:00:00Z")}}
+	engine, transport := clearEngineWithIdentity(t, api, true, true, Options{})
+
+	if clearThenCheck(t, engine, clearHeadNow) {
+		t.Fatal("blocked, want the trusted approval to clear the reviewer's change request")
+	}
+	if len(api.dismissals) != 1 || !strings.HasPrefix(api.dismissals[0], "31|") {
+		t.Fatalf("dismissals = %v, want review 31 dismissed", api.dismissals)
+	}
+	if got := api.dismissAuth[0]; !strings.Contains(got, clearReviewerToken) {
+		t.Fatalf("dismissal Authorization = %q, want the reviewer App's token", got)
+	}
+	want := "acme/widget#7|31|" + clearHeadNow + "|maintainer"
+	if len(transport.audited) != 1 || transport.audited[0] != want {
+		t.Fatalf("audited = %v, want [%s]", transport.audited, want)
+	}
+}
+
+// An author-App change request raised before the reviewer identity was
+// installed is still the hive's own and is dismissed through the author App.
+func TestTrustedApprovalDismissesAuthorChangeRequestWithReviewerInstalled(t *testing.T) {
+	api := &clearReviewsAPI{reviews: []map[string]any{appChangeRequest(), humanApproval("maintainer", clearHeadNow, "2026-11-02T10:00:00Z")}}
+	engine, _ := clearEngineWithIdentity(t, api, true, true, Options{})
+	if clearThenCheck(t, engine, clearHeadNow) {
+		t.Fatal("blocked, want the author App's change request cleared")
+	}
+	if len(api.dismissals) != 1 || !strings.HasPrefix(api.dismissals[0], "21|") {
+		t.Fatalf("dismissals = %v, want review 21 dismissed", api.dismissals)
+	}
+	if got := api.dismissAuth[0]; strings.Contains(got, clearReviewerToken) {
+		t.Fatalf("dismissal Authorization = %q, want the author App's token", got)
+	}
+}
+
+// Without a reviewer identity installed, a bot that merely shares the
+// reviewer's name is a stranger: its change request is never dismissed.
+func TestTrustedApprovalLeavesUnknownBotChangeRequest(t *testing.T) {
+	api := &clearReviewsAPI{reviews: []map[string]any{reviewerChangeRequest(), humanApproval("maintainer", clearHeadNow, "2026-11-02T10:00:00Z")}}
+	engine, _ := clearEngineWithIdentity(t, api, true, false, Options{})
+	if !clearThenCheck(t, engine, clearHeadNow) {
+		t.Fatal("not blocked, want the unknown bot's change request to hold")
+	}
+	if len(api.dismissals) != 0 {
+		t.Fatalf("dismissals = %v, want none", api.dismissals)
+	}
+}
+
+// A PR whose updated_at has not moved since a read that left nothing to do
+// is not read again within changeRequestClearRecheck; a moved updated_at, or
+// the recheck bound passing, reads it again.
+func TestRequestChangesClearSkipsUnchangedPR(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	api := &clearReviewsAPI{reviews: []map[string]any{appChangeRequest()}, updatedAt: "2026-11-30T11:00:00Z"}
+	engine, _ := clearEngineWith(t, api, true, Options{Now: func() time.Time { return now }})
+	ctx := context.Background()
+
+	engine.clearTrustedApprovedChangeRequests(ctx, nil)
+	engine.clearTrustedApprovedChangeRequests(ctx, nil)
+	if _, reads := api.counts(); reads != 1 {
+		t.Fatalf("review reads = %d after two passes on an unchanged PR, want 1", reads)
+	}
+
+	// A trusted approval lands: GitHub moves updated_at, and the next pass
+	// reads the PR and dismisses.
+	api.mu.Lock()
+	api.reviews = append(api.reviews, humanApproval("maintainer", clearHeadNow, "2026-11-30T11:30:00Z"))
+	api.updatedAt = "2026-11-30T11:30:00Z"
+	api.mu.Unlock()
+	engine.clearTrustedApprovedChangeRequests(ctx, nil)
+	if dismissals, reads := api.counts(); reads != 2 || dismissals != 1 {
+		t.Fatalf("reads = %d dismissals = %d after updated_at moved, want 2 and 1", reads, dismissals)
+	}
+
+	// Unchanged again, but the recheck bound has passed.
+	engine.clearTrustedApprovedChangeRequests(ctx, nil)
+	if _, reads := api.counts(); reads != 2 {
+		t.Fatalf("review reads = %d, want the unchanged PR skipped", reads)
+	}
+	now = now.Add(changeRequestClearRecheck)
+	engine.clearTrustedApprovedChangeRequests(ctx, nil)
+	if _, reads := api.counts(); reads != 3 {
+		t.Fatalf("review reads = %d after the recheck bound, want 3", reads)
+	}
+}
+
+// With every lane off (no ACMM self-merge, no trusted-author or contributor
+// lane), StartSelfAuthoredAutoMergeSweep still runs the request-changes
+// clear when review_event is wired, and the loop stops on cancel.
+func TestStartSweepRunsRequestChangesClearWithLanesOff(t *testing.T) {
+	api := &clearReviewsAPI{reviews: []map[string]any{appChangeRequest(), humanApproval("maintainer", clearHeadNow, "2026-11-02T10:00:00Z")}}
+	engine, _ := clearEngineWith(t, api, true, Options{})
+	if engine.currentTrustedAuthorPolicy().Enabled || engine.currentContributorLanePolicy().Enabled {
+		t.Fatal("a lane is on, want every lane off for this test")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := engine.StartSelfAuthoredAutoMergeSweep(ctx, 1, false, nil)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if dismissals, _ := api.counts(); dismissals == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			cancel()
+			t.Fatal("no dismissal: the clear did not run with the lanes off")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("clear loop did not stop after cancel")
+	}
+}
+
+// Without review_event wired the sweep does not start at all with the lanes
+// off: done is closed at once and nothing is read.
+func TestStartSweepStaysOffWithoutRequestChanges(t *testing.T) {
+	api := &clearReviewsAPI{reviews: []map[string]any{appChangeRequest(), humanApproval("maintainer", clearHeadNow, "2026-11-02T10:00:00Z")}}
+	engine, _ := clearEngineWith(t, api, false, Options{})
+	done := engine.StartSelfAuthoredAutoMergeSweep(context.Background(), 1, false, nil)
+	select {
+	case <-done:
+	default:
+		t.Fatal("done not closed, want the sweep not started")
+	}
+	if dismissals, reads := api.counts(); dismissals != 0 || reads != 0 {
+		t.Fatalf("dismissals = %d reads = %d, want none", dismissals, reads)
 	}
 }
