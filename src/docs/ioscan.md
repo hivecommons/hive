@@ -173,7 +173,12 @@ agents all run on a subscription CLI such as Copilot has no such endpoint;
 with `classifier.backend` left empty, boot then runs the classifier through
 the tool-less CLI most of the hive's agents run on (the most common of
 `claude`/`copilot`/`omp` across `agents.*.backend`, ties by name), so such a hive
-needs no extra setting. The classifier is built at boot and rebuilt whenever
+needs no extra setting. Before picking that CLI, boot runs its own read-only
+sign-in check (today only `claude auth status`, no tools, 10s timeout, as the
+hive process user); when the check clearly reports it signed out, the CLI is
+skipped and the alert says so, pointing at Settings → Model Gateways
+(#20524). A backend with no such check, or an unclear answer, is used as
+before. The classifier is built at boot and rebuilt whenever
 an ioscan setting is saved in Settings → Security → Input Defense or the ACMM
 level changes at runtime, so a new backend or fail mode saved there, or an
 L4↔L5 level change, applies immediately; a model endpoint change or a direct

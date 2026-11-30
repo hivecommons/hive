@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -41,7 +42,8 @@ const ioscanClassifierBlockedAlertID = "ioscan-classifier-blocked"
 // one is resolved (governor.trajectory, then governor.litellm, then a model
 // gateway from governor.gateways, #20518); with no endpoint it falls back to
 // the subscription CLI the hive's own agents run on, when that CLI can run
-// tool-less (#14499). A named
+// tool-less (#14499) and its own sign-in check does not report it signed
+// out (#20524; a backend with no check, or an unclear answer, keeps it). A named
 // backend runs the classifier through that CLI, tool-less, with the low
 // per-pass budget and the daily quota. A backend that cannot run tool-less
 // is refused with one log line and handled like any classifier that cannot
@@ -87,13 +89,24 @@ func installIoscanClassifier(sched ioscanClassifierSink, alerts ioscanClassifier
 		}
 	}
 	fallback := false
+	signedOut := ""
 	if backend == "" && endpoint == "" {
 		if backend = ioscanClassifierFallbackBackend(cfg); backend != "" {
 			fallback = true
+			// A fallback CLI its own sign-in check reports as signed out
+			// would fail every score (#20524): do not install it, and say
+			// so. An unknown answer keeps the CLI.
+			if ioscanClassifierCLIAuthProbe(context.Background(), backend) == ioscan.CLIAuthSignedOut {
+				signedOut, backend, fallback = backend, "", false
+			}
 		}
 	}
 	tried := ""
 	switch {
+	case signedOut != "":
+		tried = "no model endpoint (none in governor.trajectory, governor.litellm or Settings → Model Gateways), then the " + signedOut +
+			" CLI most of the hive's agents run on, which was skipped because its own sign-in check reports it is not signed in on the hive host (as the hive process user); " +
+			"add a model gateway, or sign that CLI in and save Input Defense"
 	case fallback:
 		tried = "no model endpoint (none in governor.trajectory, governor.litellm or Settings → Model Gateways), then the " + backend + " CLI most of the hive's agents run on"
 	case backend != "":
@@ -161,11 +174,11 @@ func installIoscanClassifier(sched ioscanClassifierSink, alerts ioscanClassifier
 		sched.SetClassifier(ioscan.UnavailableClassifier{Err: cerr}, ioscan.Thresholds{})
 		alert.raise(cerr)
 		logger.Error("ioscan classifier required at this ACMM level but not running; untrusted text is withheld and kicks carrying it are blocked",
-			"reason", cerr.Error(), "acmm_level", acmmLevel,
+			"reason", cerr.Error(), "acmm_level", acmmLevel, "signed_out_cli", signedOut,
 			"fix", "add a model gateway (Settings → Model Gateways) or configure governor.trajectory/litellm, set ioscan.classifier.backend to one of "+accepted+", or set ioscan.classifier.enabled: false or ioscan.classifier.fail_mode: open")
 	case cerr != nil:
 		alert.clear()
-		logger.Warn("ioscan classifier enabled but not running", "reason", cerr.Error())
+		logger.Warn("ioscan classifier enabled but not running", "reason", cerr.Error(), "signed_out_cli", signedOut)
 	default:
 		sched.SetClassifier(ioscan.NewCachedClassifier(classifier, ioscan.DefaultClassifierCacheEntries), thresholds)
 		alert.clear()
@@ -228,6 +241,10 @@ func (r *ioscanClassifierSetRecorder) SetClassifier(c ioscan.Classifier, t iosca
 func ioscanClassifierGateway(cfg *config.Config) *config.GatewayConfig {
 	return config.IoscanClassifierGateway(cfg)
 }
+
+// ioscanClassifierCLIAuthProbe is the fallback CLI's own sign-in check,
+// replaced in tests.
+var ioscanClassifierCLIAuthProbe = ioscan.ProbeCLIAuth
 
 // ioscanClassifierFallbackBackend picks the subscription CLI the classifier
 // runs through when no backend is configured and no model endpoint is
