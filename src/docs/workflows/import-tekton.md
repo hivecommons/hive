@@ -360,6 +360,56 @@ CI column after Merged, followed by Done:
 the pipeline file. Ingesting the same `Pipeline` from a cluster gives the same DAG, with paths
 such as `cluster/ci/pipeline/build.yaml`.
 
+## Import as a task workflow draft
+
+A Tekton `Pipeline`, or a `PipelineRun` with an embedded `pipelineSpec`, can also be converted
+into a [task workflow](../design/task-workflows.md) draft, with the same call, limits and
+guarantees as for GitHub Actions: see
+[Import as a task workflow draft](import-github-actions.md#import-as-a-task-workflow-draft).
+The draft has no agents, prompts, schedule or notification target, is stored only disabled,
+and nothing in the files is executed or fetched (no task, no resolver, no bundle).
+
+```bash
+jq -n --rawfile p .tekton/build-pipeline.yaml \
+  '{files: {".tekton/build-pipeline.yaml": $p}, system: "tekton", pipeline: "build"}' |
+curl -s -X POST https://hive.example/api/task-workflows/import \
+  -H "Authorization: Bearer $HIVE_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d @-
+```
+
+### What maps
+
+| Tekton | Task workflow draft |
+|---|---|
+| each entry of `spec.tasks`, then `spec.finally` | a step with the task's name (sanitised) |
+| `runAfter`, and `$(tasks.<name>.…)` references in `params`, `when`, `workspaces` or `matrix` | `depends_on` |
+| a `finally` task | a step that depends on every other step (see `finally-not-guaranteed` below) |
+| `retries: N` | `retry.max_attempts: N+1`, at most 10 |
+| `timeout:` | the step's `timeout`, kept within 1m to 24h |
+| `spec.params` (string) | `spec.params`; a param with no default is required |
+
+### What does not map
+
+Findings have the same shape as for GitHub Actions. Tekton-specific codes:
+
+| Code | Construct | What the draft does instead |
+|---|---|---|
+| `finally-not-guaranteed` | `finally` | The step runs only if every other step succeeded; Tekton runs it whatever the outcome. Task workflows have no "run after completion" dependency |
+| `when-expression` | `when` | The step runs whenever its dependencies succeed |
+| `results` | pipeline `results`, and a task reading `$(tasks.<name>.results.<r>)` | The ordering is kept; the value is not. Use `{{steps.<id>.result}}` in the prompt |
+| `workspaces` | pipeline and task `workspaces` | Steps share nothing but their reported results |
+| `matrix` | `matrix` | One step, run once |
+| `on-error` | `onError` | Nothing; set `on_failure` on the step |
+| `remote-task-ref` | a resolver or bundle `taskRef` | Noted; it is not fetched |
+| `custom-task` | a `taskRef` to a non-Tekton `apiVersion` | Nothing |
+| `step-commands-not-carried` | the task's `taskRef` or inline `taskSpec` steps | Nothing; write the step's prompt |
+| `secret-reference` | `secretKeyRef`, `secretRef` and secret workspace bindings | Nothing; the finding carries `<secret:NAME>` |
+| `secret-resource` | a `Secret` document in the file | Skipped; its values are not read |
+| `secret-default-dropped` | a param whose name or default looks like a credential | The default is not carried; the param becomes required |
+| `param-type` | an `array` or `object` param | A text param without the default |
+| `dependency-dropped` | a `runAfter` to an unknown task, a cycle, a duplicate task | The edge or task is dropped |
+
 ## Next steps
 
 - Review the draft in the editor, confirm the inferred states, then bind it on Settings →
@@ -367,3 +417,5 @@ such as `cluster/ci/pipeline/build.yaml`.
 - Use **Simulate** on the model's detail page to check where real issues and PRs would land.
 - To hand states to agents, add agent grants; see [Workflow models](../design/workflow-models.md)
   and [Agent configuration](../agent-configuration.md).
+- To have hive run the same DAG on its own agents, import it as a
+  [task workflow draft](#import-as-a-task-workflow-draft) and complete it.

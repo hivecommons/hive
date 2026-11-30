@@ -167,6 +167,35 @@
         }
       }
     },
+    "/api/task-workflows/import": {
+      "post": {
+        "tags": [
+          "Task workflows"
+        ],
+        "summary": "Import GitHub Actions or Tekton files as task workflow drafts",
+        "description": "Parses {files: {path: text}, system?, name?, pipeline?, save?} and returns one draft TaskWorkflow per pipeline, with findings for every construct that does not map. Parse only: nothing is executed or fetched. Drafts have no agent or prompt; with save they are stored disabled and never over an existing workflow. Owner only; a save is audited as task_workflow_imported.",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "No files, invalid JSON or an unknown system"
+          },
+          "403": {
+            "description": "Owner access required"
+          },
+          "404": {
+            "description": "Task workflows are off (workflow.tasks.enabled), or the workflow or run does not exist"
+          },
+          "409": {
+            "description": "save was set and a task workflow with a draft's name already exists"
+          },
+          "413": {
+            "description": "More than 16 files, a file over 512 KiB, or more than 2 MiB in total"
+          }
+        }
+      }
+    },
     "/api/task-workflows/{name}": {
       "get": {
         "tags": [
