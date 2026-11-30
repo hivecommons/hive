@@ -15,6 +15,9 @@ const complexityRunnerShutdownHook = "stop-complexity-runner"
 
 // complexityRepos lists the managed repos as "org/name" from the live config,
 // so a repo added or paused after boot is picked up on the next pass (#12363).
+// Only GitHub repos are listed: the snapshot source fetches the default-branch
+// tree through the GitHub client, so a Forgejo, Gitea or GitLab repo could
+// only ever fail and log a warning per pass (hivecommons/hive#20515).
 func complexityRepos(cfg *config.Config) []string {
 	if cfg == nil {
 		return nil
@@ -22,6 +25,9 @@ func complexityRepos(cfg *config.Config) []string {
 	repos := cfg.ActiveRepos()
 	out := make([]string, 0, len(repos))
 	for _, repo := range repos {
+		if !cfg.RepoOnGitHub(repo) {
+			continue
+		}
 		out = append(out, fullRepoName(repo, cfg.Project.Org))
 	}
 	return out

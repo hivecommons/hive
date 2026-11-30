@@ -3,6 +3,13 @@ name: Semi-Autonomous
 description: 'Semi-autonomous feedback. Fifteen agents can propose issues and pull requests, with level-applied hold labels requiring human review before merge. Architect and strategist coordinate RFC and cross-agent work; reviewer and adjudicator work the hold-gated queue; dedupe posts a daily consolidation checklist of duplicate and overlapping issues and PRs; telemetry, operations and the redteam lane are present but opt-in/paused. The system proposes and repairs, but does not merge autonomously.
 
   '
+# Settings this level needs before it works as described. The dashboard's
+# apply preflight (GET /api/packs/{level}/preflight) reports each one the hive
+# has not configured yet; ids are the PackRequirement* constants in
+# pkg/config/acmm_pack_requirements.go (hivecommons/hive#20520).
+requires:
+  - ioscan-classifier
+  - trajectory-reviewer
 governor:
   # The semantic injection classifier is on by default from L4 up: agents at
   # this level open PRs, so paraphrased injections the rules miss are worth a

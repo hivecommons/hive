@@ -44,7 +44,9 @@
             // first tab renders, so the form shows it.
             if (type === 'agent' && typeof applyChatConfigProposal === 'function') applyChatConfigProposal();
             switchConfigTab(initialTab);
-            if (type === 'governor' && _configState.initialSearch) settingsSearchPrefill(_configState.initialSearch);
+            if (type === 'governor' && _configState.initialSetting) {
+              if (!settingsSearchOpenKey(_configState.initialSetting)) settingsSearchPrefill(_configState.initialSetting);
+            } else if (type === 'governor' && _configState.initialSearch) settingsSearchPrefill(_configState.initialSearch);
           } catch (err) {
             document.getElementById('config-body').innerHTML =
               '<div style="text-align:center;padding:40px;color:var(--red)">Failed to render tab: ' + err.message + '</div>';
@@ -66,7 +68,7 @@
       if (chatProposalBanner) chatProposalBanner.remove();
       setupSettingsSearchControls(null);
       document.getElementById('config-overlay').classList.add('hidden');
-      if (location.hash.startsWith('#config/')) history.replaceState(null, '', window.hiveURLWithHash ? window.hiveURLWithHash('') : location.pathname);
+      if (location.hash.startsWith('#config/') || location.hash.startsWith('#settings/')) history.replaceState(null, '', window.hiveURLWithHash ? window.hiveURLWithHash('') : location.pathname + location.search);
     }
 
     function handleConfigHash() {
@@ -84,6 +86,17 @@
     }
     window.addEventListener('hashchange', () => { if (location.hash.startsWith('#config/')) handleConfigHash(); });
     setTimeout(() => { if (location.hash.startsWith('#config/')) handleConfigHash(); }, 1000);
+    // Setting links share the same field keys as Settings search.
+    function handleSettingHash() {
+      if (!location.hash.startsWith('#settings/')) return;
+      let key;
+      try { key = decodeURIComponent(location.hash.slice(10)); } catch (_) { return; }
+      if (!key) return;
+      openConfigDialog('governor', null, null, '');
+      _configState.initialSetting = key;
+    }
+    window.addEventListener('hashchange', handleSettingHash);
+    setTimeout(handleSettingHash, 1000);
     // #plan=<epicId> deep-links into the plan review — it is the link the
     // mirrored issue checklist carries back to the dashboard (hivecommons/hive#8011).
     function handlePlanHash() {
@@ -536,7 +549,7 @@
       document.querySelector('.config-tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       renderConfigTab(tabId);
       const hashTarget = _configState.type === 'governor' ? 'governor' : _configState.agent;
-      if (hashTarget) history.replaceState(null, '', window.hiveURLWithHash ? window.hiveURLWithHash('#config/' + encodeURIComponent(hashTarget) + '/' + encodeURIComponent(tabId)) : '#config/' + encodeURIComponent(hashTarget) + '/' + encodeURIComponent(tabId));
+      if (hashTarget && (!location.hash || location.hash.startsWith('#config/') || location.hash.startsWith('#settings/'))) history.replaceState(null, '', window.hiveURLWithHash ? window.hiveURLWithHash('#config/' + encodeURIComponent(hashTarget) + '/' + encodeURIComponent(tabId)) : '#config/' + encodeURIComponent(hashTarget) + '/' + encodeURIComponent(tabId));
     }
 
     /* loadConfigData fills _configState.data from the server, or records why

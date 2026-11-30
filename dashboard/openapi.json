@@ -13396,6 +13396,85 @@
         }
       }
     },
+    "/api/packs/{level}/preflight": {
+      "get": {
+        "tags": [
+          "Agents"
+        ],
+        "summary": "Preflight what an ACMM pack level needs",
+        "description": "Owner-only, read-only. Lists the settings the level's pack declares it requires (ACMMPack.Requires) that this hive does not have yet, each with a reason, the Settings location and a dashboard anchor, so the operator can fix them before POST /api/packs/{level}/apply.",
+        "parameters": [
+          {
+            "name": "level",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "ACMM pack level"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Preflight result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "level": {
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "requires": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Requirement ids the pack declares."
+                    },
+                    "ready": {
+                      "type": "boolean",
+                      "description": "True when no requirement is unmet."
+                    },
+                    "unmet": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "reason": {
+                            "type": "string"
+                          },
+                          "settings": {
+                            "type": "string",
+                            "description": "Settings tab and section to change."
+                          },
+                          "anchor": {
+                            "type": "string",
+                            "description": "Dashboard hash that opens that Settings section."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid level"
+          },
+          "403": {
+            "description": "Owner role required"
+          }
+        }
+      }
+    },
     "/api/packs/level": {
       "put": {
         "tags": [

@@ -103,6 +103,63 @@ func TestSettingsSearchRowClickAndEnter(t *testing.T) {
 	}
 }
 
+func TestSettingsSearchCuratedTermsAndPageAnchor(t *testing.T) {
+	var got struct {
+		Found map[string]bool `json:"found"`
+		Hash  string          `json:"hash"`
+	}
+	settingsSearchScenario(t, "curatedTermsAndAnchor", &got)
+	for _, query := range []string{"jev decisions", "agent policy repo", "pause"} {
+		if !got.Found[query] {
+			t.Errorf("curated search %q did not find its setting", query)
+		}
+	}
+	if got.Hash != "#section-agents" {
+		t.Errorf("opening a search result changed the page anchor to %q", got.Hash)
+	}
+}
+
+func TestSettingsSearchTabSwitchUpdatesFieldLink(t *testing.T) {
+	var got struct {
+		Tab  string `json:"tab"`
+		Hash string `json:"hash"`
+	}
+	settingsSearchScenario(t, "tabAfterSettingLink", &got)
+	if got.Tab != "Dashboard" || got.Hash != "#config/governor/Dashboard" {
+		t.Errorf("tab switch after field link: %+v", got)
+	}
+}
+
+func TestSettingsSearchEndpointDeepLink(t *testing.T) {
+	var got struct {
+		Opened       bool   `json:"opened"`
+		Tab          string `json:"tab"`
+		Flashed      bool   `json:"flashed"`
+		Focused      bool   `json:"focused"`
+		DeepLinkHash string `json:"deepLinkHash"`
+		SearchHash   string `json:"searchHash"`
+		FoundHit     bool   `json:"foundHit"`
+	}
+	settingsSearchScenario(t, "openEndpointKey", &got)
+	if !got.Opened || got.Tab != "Features" || !got.Flashed || !got.Focused || !got.FoundHit ||
+		got.DeepLinkHash != "#settings/governor.trajectory.endpoint" || got.SearchHash != "#settings/governor.trajectory.endpoint" {
+		t.Errorf("endpoint deep link: %+v", got)
+	}
+}
+
+func TestSettingsSearchStaleDeepLinkShowsSearch(t *testing.T) {
+	var got struct {
+		Query   string `json:"query"`
+		Count   string `json:"count"`
+		Message string `json:"message"`
+	}
+	settingsSearchScenario(t, "staleSettingLink", &got)
+	if got.Query != "governor.trajectory.removed" || got.Count != "0 settings match" ||
+		!strings.Contains(got.Message, "No settings match") {
+		t.Errorf("stale deep link: %+v", got)
+	}
+}
+
 // A target inside a collapsed <details> is expanded before being revealed.
 func TestSettingsSearchRevealExpandsDetails(t *testing.T) {
 	var got struct {

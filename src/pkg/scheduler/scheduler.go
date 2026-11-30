@@ -44,6 +44,10 @@ type Scheduler struct {
 	auditFunc                 AuditFunc
 	advisoryFunc              AdvisoryFunc
 	classifierUnavailableFunc func(error)
+	// classifierBlockedKickFunc is told the agent whose kick fail-closed
+	// withheld while the classifier was failing, so the dashboard alert can
+	// name it (#20523).
+	classifierBlockedKickFunc func(agent string)
 	classifier                ioscan.Classifier
 	classifierThresholds      ioscan.Thresholds
 	classifierBudget          int

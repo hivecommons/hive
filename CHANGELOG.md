@@ -11,6 +11,32 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-11-30 (v5.392.2)
+
+### Fixed
+
+- The ioscan classifier no longer falls back to an agent CLI that is not signed in on the hive host: at boot the fallback CLI's own read-only sign-in check runs (today `claude auth status`, bounded to 10s, as the hive process user with the classifier's scrubbed environment), and when it clearly reports signed out the CLI is skipped and the blocked-kick alert says so and points at Settings → Model Gateways. Backends with no sign-in check, and unclear answers, keep the previous behaviour. (#20524)
+- Status endpoints (`/api/status` and the summary) no longer log `status gzip close failed` or the matching write failures at WARN when the client hangs up mid-response (broken pipe, connection reset, cancelled request); those disconnects now log at DEBUG via the existing `isClientDisconnect` helper, so routine probe and browser disconnects stop tripping the `unclassified_error_repeated` self-report. Genuine write failures still WARN. (#20544)
+
+## 2026-11-30 (v5.392.1)
+
+### Fixed
+
+- A Forgejo-only hive no longer logs about 26 warnings an hour for GitHub-only work that can never run on it ([#20515](https://github.com/hivecommons/hive/issues/20515)). The eval cycle now skips the SHA hold sweep at debug level when it has no GitHub client, the duplicate-PR guard says at debug level that it filters with the persisted ledger instead of warning "claim fetch failed" every cycle, and the monthly complexity snapshot lists only repositories on GitHub. A new test runs a full eval cycle on a quiet forge-only hive and fails on any WARN or ERROR line, so the next ungated GitHub-only sweep is caught.
+- The ioscan blocked-kick alert now names the agents whose kicks were withheld while the classifier was failing and links straight to Settings → Security → Input Defense and Settings → Model Gateways (#20523).
+
+## 2026-11-30 (v5.392.0)
+
+### Added
+
+- Dashboard API: `GET /api/packs/{level}/preflight` lists the settings an ACMM level needs that the hive has not configured yet, such as the L5 and L6 input classifier endpoint and the Trajectory Review reviewer, each with a reason and where to set it. Pack levels declare these under `requires:`.
+
+## 2026-11-30 (v5.391.4)
+
+### Fixed
+
+- The ioscan semantic classifier now uses a model gateway from Settings → Model Gateways when governor.trajectory and governor.litellm have no endpoint, instead of falling back to an agent CLI that may not be signed in; a failing classifier CLI now reports its last stderr line, and the blocked-kick alert says which option was tried and names Settings → Model Gateways and Settings → Security → Input Defense (#20518).
+
 ## 2026-11-30 (v5.391.3)
 
 ### Changed

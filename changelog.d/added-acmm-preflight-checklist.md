@@ -1,0 +1,1 @@
+- The dashboard keeps an ACMM setup checklist for unmet requirements at the current level, with links to Settings; it updates as requirements are met.
