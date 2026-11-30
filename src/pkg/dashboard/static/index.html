@@ -58119,19 +58119,24 @@ function burnAreaChart() {
     // reload or a settings change made by another operator.
     let acmmChecklistLevel = 0;
     let acmmChecklistSequence = 0;
-    let acmmChecklistTimer = null;
+    let acmmChecklistDenied = false;
     async function refreshACMMChecklist(level) {
       const el = document.getElementById('acmm-preflight-checklist');
-      if (!el) return;
+      const overview = document.getElementById('overview-section');
+      if (!el || !overview || !overview.getClientRects().length || document.hidden ||
+          window._hiveRole !== 'owner' || acmmChecklistDenied ||
+          !Number.isInteger(level) || level < 1 || level > 6) return;
       const sequence = ++acmmChecklistSequence;
-      if (level !== acmmChecklistLevel) {
-        acmmChecklistLevel = level;
-        el.hidden = true;
-        el.innerHTML = '';
-      }
-      if (!Number.isInteger(level) || level < 1 || level > 6) return;
       try {
         const response = await fetch(`/api/packs/${level}/preflight`);
+        if (sequence !== acmmChecklistSequence || level !== acmmChecklistLevel) return;
+        if (response.status === 403) {
+          acmmChecklistDenied = true;
+          dashboardClearInterval('acmm-checklist');
+          el.hidden = true;
+          el.innerHTML = '';
+          return;
+        }
         if (!response.ok) return;
         const data = await response.json();
         if (sequence !== acmmChecklistSequence || level !== acmmChecklistLevel) return;
@@ -58153,11 +58158,27 @@ function burnAreaChart() {
     }
 
     function updateACMMChecklist(level) {
-      if (level !== acmmChecklistLevel || acmmChecklistTimer === null) refreshACMMChecklist(level);
-      if (acmmChecklistTimer === null) {
-        acmmChecklistTimer = setInterval(() => refreshACMMChecklist(acmmChecklistLevel), 5000);
+      const changed = level !== acmmChecklistLevel;
+      if (changed || window._hiveRole !== 'owner') {
+        acmmChecklistLevel = level;
+        ++acmmChecklistSequence;
+        const el = document.getElementById('acmm-preflight-checklist');
+        if (el) { el.hidden = true; el.innerHTML = ''; }
+      }
+      if (window._hiveRole !== 'owner' || acmmChecklistDenied ||
+          !Number.isInteger(level) || level < 1 || level > 6) {
+        dashboardClearInterval('acmm-checklist');
+        return;
+      }
+      if (changed || !DASHBOARD_INTERVALS['acmm-checklist']) refreshACMMChecklist(level);
+      if (!DASHBOARD_INTERVALS['acmm-checklist']) {
+        dashboardSetInterval('acmm-checklist', () => refreshACMMChecklist(acmmChecklistLevel), 5000);
       }
     }
+    (window._hiveRoleListeners = window._hiveRoleListeners || []).push(() => {
+      acmmChecklistDenied = false;
+      updateACMMChecklist(acmmChecklistLevel);
+    });
 
     function render(data) {
       if (!data || data.error || data.status === 'initializing') return;
