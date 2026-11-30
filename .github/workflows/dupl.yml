@@ -24,15 +24,18 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      # A PR branched before the dupl config landed has no config at its head;
-      # read it from the base so the report runs instead of erroring out.
-      - name: Use base dupl config when the head has none
+      # The dupl config always comes from the base, never the PR head: a PR
+      # must not be able to loosen the config that reports on it, and a PR
+      # branched before the config landed has none at its head (#20582).
+      - name: Use the base dupl config
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          if [ ! -f src/.golangci-dupl.yml ]; then
-            git show "$BASE_SHA:src/.golangci-dupl.yml" > src/.golangci-dupl.yml
+          if ! git cat-file -e "$BASE_SHA:src/.golangci-dupl.yml" 2>/dev/null; then
+            echo "::error::base $BASE_SHA has no src/.golangci-dupl.yml"
+            exit 1
           fi
+          git show "$BASE_SHA:src/.golangci-dupl.yml" > src/.golangci-dupl.yml
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           cache: false
