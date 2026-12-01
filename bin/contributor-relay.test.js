@@ -14384,6 +14384,19 @@ test('Forgejo task credentials reach both relay delivery modes without entering 
   }
 });
 
+test('a Forgejo assignment drops the previous task\'s GitHub token', () => {
+  const relay = loadRelay({ env: { HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
+  try {
+    const hub = relay.getHubs()[0];
+    relay.setCliReady(true);
+    plantTaskToken(relay);
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'fj-drop', task_gen: 1, kind: 'issue', repo: 'acme/widgets', number: 7, title: 'Fix', forge: 'forgejo', host: 'forge.example:3000', forge_url: 'https://forge.example:3000' }), hub);
+    assert.ok(relay.getCurrentTask(), 'setup: the Forgejo task was not accepted');
+    assert.ok(!fs.existsSync(relay.GH_TOKEN_CACHE),
+      'a Forgejo task agent could still read the previous GitHub task token');
+  } finally { teardown(relay); }
+});
+
 test('Forgejo rejects a mismatched host before accepting or storing credentials', () => {
   const relay = loadRelay({ env: { HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
   try {
