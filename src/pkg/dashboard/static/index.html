@@ -3957,13 +3957,15 @@
     .sg-dial[data-stale="true"] .sg-dial__hub { fill: var(--text-muted); }
     /* Mini usage gauges (#20894): pinned top right just under the navbar
        (js/usage-mini.js sets --usage-mini-top from the navbar's real bottom
-       edge), below the navbar and dialogs in the stacking order. Colours come
-       from the status tokens; the arc is the share used. */
+       edge). It stacks below the navbar, dialogs and the floating menus and
+       popovers of the page (FABs, tracker menus: 9000), so a menu opened near
+       the top right is never drawn under it. Colours come from the status
+       tokens; the arc is the share used. */
     .usage-mini {
       position: fixed;
       top: calc(var(--usage-mini-top, calc(var(--navbar-sticky-height) + env(safe-area-inset-top, 0px))) + var(--sp-3));
-      right: var(--sp-6);
-      z-index: calc(var(--navbar-sticky-z) - 1);
+      right: calc(var(--sp-6) + env(safe-area-inset-right, 0px));
+      z-index: 8990;
       display: flex; align-items: stretch; gap: var(--sp-1);
       padding: var(--sp-2) var(--sp-3);
       border: 1px solid var(--border); border-radius: var(--r-lg);
@@ -3977,6 +3979,8 @@
       opacity: 0; transform: translateY(-6px); visibility: hidden; pointer-events: none;
       transition: opacity .15s ease, transform .15s ease, visibility 0s linear .15s;
     }
+    /* During the fly-in the Web Animation owns opacity and transform. */
+    .usage-mini--flying { transition: none; }
     .usage-mini__item {
       position: relative; display: flex; flex-direction: column; align-items: center;
       width: 48px; margin: 0; padding: var(--sp-1) var(--sp-0);
@@ -3991,12 +3995,12 @@
     .usage-mini__fill { stroke: var(--status-ok); }
     .usage-mini__item[data-status="warn"] .usage-mini__fill { stroke: var(--status-warn); }
     .usage-mini__item[data-status="error"] .usage-mini__fill { stroke: var(--status-error); }
-    .usage-mini__item[data-stale="true"] .usage-mini__fill { stroke-opacity: 0.55; }
+    .usage-mini__item[data-stale="true"] .usage-mini__fill { stroke: var(--text-muted); }
     .usage-mini__pct { fill: var(--text); font-family: var(--font-mono); font-size: var(--fs-xs); font-weight: 600; }
     .usage-mini__tip {
       position: absolute; top: calc(100% + 8px); right: 0; z-index: 2;
       display: flex; flex-direction: column; align-items: flex-end; gap: var(--sp-1);
-      white-space: nowrap; padding: var(--sp-3) var(--sp-4);
+      width: max-content; max-width: calc(100vw - var(--sp-7) - var(--sp-7)); padding: var(--sp-3) var(--sp-4);
       border: 1px solid var(--border); border-radius: var(--r-sm);
       background: var(--surface-1); color: var(--text-muted); box-shadow: var(--shadow-raised);
       font-size: var(--fs-xs); text-align: right;
@@ -4007,7 +4011,7 @@
     .usage-mini__item:hover .usage-mini__tip, .usage-mini__item:focus-visible .usage-mini__tip { opacity: 1; transform: none; }
     body.kiosk-mode .usage-mini, body.ham-chromeless .usage-mini { display: none; }
     @media (max-width: 600px) {
-      .usage-mini { right: var(--sp-4); }
+      .usage-mini { right: calc(var(--sp-4) + env(safe-area-inset-right, 0px)); }
     }
     @media (prefers-reduced-motion: reduce) {
       .usage-mini, .usage-mini--away, .usage-mini__tip { transition: none; }
@@ -59506,6 +59510,7 @@ function burnAreaChart() {
     let _usageMiniShown = null;
     let _usageMiniAnim = null;
     let _usageMiniResizeBound = false;
+    let _usageMiniNavbar = 0;
 
     function usageMiniReduceMotion() {
       return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -59594,9 +59599,30 @@ function burnAreaChart() {
       const next = usageMiniVisibility(_usageMiniShown, overviewInView, usageMiniReduceMotion());
       if (next.effect === 'none') return;
       _usageMiniShown = next.shown;
-      if (_usageMiniAnim) { _usageMiniAnim.cancel(); _usageMiniAnim = null; }
+      usageMiniStopFlight(host);
+      if (!next.shown) usageMiniHandOffFocus(host);
+      // CSS transitions outrank script animations, so they are switched off
+      // before the class change that would start them under the fly-in.
+      if (next.effect === 'fly-in' && !host.hidden && typeof host.animate === 'function') host.classList.add('usage-mini--flying');
       host.classList.toggle('usage-mini--away', !next.shown);
       if (next.effect === 'fly-in' && !host.hidden) usageMiniFlyIn(host);
+    }
+
+    function usageMiniStopFlight(host) {
+      if (_usageMiniAnim) { _usageMiniAnim.cancel(); _usageMiniAnim = null; }
+      host.classList.toggle('usage-mini--flying', false);
+    }
+
+    // A gauge that had keyboard focus is about to become invisible (it was
+    // just activated, or the Overview scrolled into view): move focus to the
+    // Overview usage panel so it is not dropped to the document start.
+    function usageMiniHandOffFocus(host) {
+      const active = document.activeElement;
+      if (!active || !host.contains(active)) return;
+      const panel = document.getElementById('overview-usage-gauge');
+      if (!panel) return;
+      if (!panel.hasAttribute('tabindex')) panel.setAttribute('tabindex', '-1');
+      panel.focus({ preventScroll: true });
     }
 
     // The block grows out of the big Overview gauges: it starts centred on
@@ -59617,16 +59643,37 @@ function burnAreaChart() {
       }
       const anim = host.animate([away, home], { duration: USAGE_MINI_FLY_MS, easing: USAGE_MINI_FLY_EASING, fill: 'forwards' });
       _usageMiniAnim = anim;
-      anim.onfinish = () => { anim.cancel(); if (_usageMiniAnim === anim) _usageMiniAnim = null; };
+      anim.onfinish = () => {
+        anim.cancel();
+        if (_usageMiniAnim === anim) { _usageMiniAnim = null; host.classList.toggle('usage-mini--flying', false); }
+      };
+    }
+
+    function usageMiniNavbarBottom() {
+      const bar = document.getElementById('oc-topbar');
+      return bar ? Math.max(0, Math.round(bar.getBoundingClientRect().bottom)) : 0;
+    }
+
+    // The navbar grows when its chips wrap (narrow widths, rotation, chips
+    // appearing): re-place the block and rebuild the observer's top margin.
+    function usageMiniOnNavbarChange() {
+      const el = document.getElementById('usage-mini');
+      if (!el || el.hidden) return;
+      usageMiniPlace(el);
+      if (_usageMiniObserver && usageMiniNavbarBottom() !== _usageMiniNavbar) {
+        _usageMiniObserver.disconnect();
+        _usageMiniObserver = null;
+        _usageMiniObserved = undefined;
+        usageMiniObserve();
+      }
     }
 
     function usageMiniObserve() {
       if (!_usageMiniResizeBound) {
         _usageMiniResizeBound = true;
-        window.addEventListener('resize', () => {
-          const el = document.getElementById('usage-mini');
-          if (el && !el.hidden) usageMiniPlace(el);
-        }, { passive: true });
+        window.addEventListener('resize', usageMiniOnNavbarChange, { passive: true });
+        const bar = document.getElementById('oc-topbar');
+        if (bar && typeof ResizeObserver === 'function') new ResizeObserver(usageMiniOnNavbarChange).observe(bar);
       }
       const target = document.getElementById('overview-usage-gauge');
       if (target === _usageMiniObserved && (_usageMiniObserver || !target)) return;
@@ -59639,12 +59686,11 @@ function burnAreaChart() {
       }
       // The fixed navbar covers the top of the viewport, so the panel only
       // counts as on screen below it.
-      const bar = document.getElementById('oc-topbar');
-      const navbar = bar ? Math.max(0, Math.round(bar.getBoundingClientRect().bottom)) : 0;
+      _usageMiniNavbar = usageMiniNavbarBottom();
       _usageMiniObserver = new IntersectionObserver((entries) => {
         const entry = entries[entries.length - 1];
         usageMiniApply(usageMiniInView(entry));
-      }, { threshold: [0, USAGE_MINI_VISIBLE_RATIO], rootMargin: '-' + navbar + 'px 0px 0px 0px' });
+      }, { threshold: [0, USAGE_MINI_VISIBLE_RATIO], rootMargin: '-' + _usageMiniNavbar + 'px 0px 0px 0px' });
       _usageMiniObserver.observe(target);
     }
     // ── Sessions section ──
