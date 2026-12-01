@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/hivecommons/hive/crux/gitidentity"
 )
 
 // PushBranchRequestDir is where agents drop push-branch requests. An agent that
@@ -446,7 +448,10 @@ func (c *Client) handleOnePushBranchRequest(ctx context.Context, path string, no
 	// hive-minted token from the control plane, so the egress proxy's
 	// person's-PR rule never sees it; the same rule is applied here, before
 	// any git command runs. A failed lookup is retried, never read as "no PR".
-	if reason, err := c.PersonPRHeadRefusal(ctx, owner, repoName, branch, ""); err != nil {
+	// The same listing reports a merge-commit-exempt person's PR, whose
+	// added commits are checked for lane identities below.
+	reason, exempt, err := c.PersonPRHeadVerdict(ctx, owner, repoName, branch, "")
+	if err != nil {
 		c.recordPushBranchFailure(path, req, attempts, err.Error(), nowFn)
 		return
 	} else if reason != "" {
@@ -510,8 +515,51 @@ func (c *Client) handleOnePushBranchRequest(ctx context.Context, path string, no
 	header, _ := c.gitAuthHeader(ctx)
 	pushEnv := append(pushBranchGitEnv(gitDir, remote, header), isolation...)
 
+	var exemptOld string
+	if exempt {
+		name, email, ok := gitidentity.AgentIdentity(req.Agent)
+		if !ok {
+			c.denyPushBranchRequest(path, req, "exempt person's PR: the lane's commit identity could not be resolved", nowFn)
+			return
+		}
+		lane := gitidentity.SignoffLane{Name: name, Emails: []string{email}}
+		if c.appBotLogin != "" {
+			id := c.AppBotUserID(ctx)
+			if id == 0 {
+				c.recordPushBranchFailure(path, req, attempts, "exempt person's PR: the App bot identity could not be resolved", nowFn)
+				return
+			}
+			if _, appEmail, ok := gitidentity.AppLinkedAgentIdentity(req.Agent, id, c.appBotLogin); ok {
+				lane.Emails = append(lane.Emails, appEmail)
+			}
+		}
+		exemptOld, err = ExemptPushIdentityCheck(ctx, gitDir, pushEnv, remote, branch, sha, lane,
+			func(ctx context.Context, dir string, env []string, args ...string) (string, error) {
+				return pushBranchExec(ctx, dir, env, "git", args...)
+			})
+		if err != nil {
+			if errors.Is(err, ErrExemptPushIdentity) {
+				c.denyPushBranchRequest(path, req, "exempt person's PR: "+err.Error(), nowFn)
+				return
+			}
+			c.recordPushBranchFailure(path, req, attempts, "exempt person's PR: "+err.Error(), nowFn)
+			return
+		}
+		if !req.ForceWithLease {
+			// Retried, not denied: the remote head may move on (or the
+			// history become readable) before the next attempt, and only
+			// a non-lane identity is a final verdict (#20751).
+			if _, err := pushBranchExec(ctx, gitDir, ExemptPushHistoryEnv(pushEnv), "git", "merge-base", "--is-ancestor", exemptOld, sha); err != nil {
+				c.recordPushBranchFailure(path, req, attempts, "exempt person's PR: push is not a fast-forward or its history could not be read", nowFn)
+				return
+			}
+		}
+	}
+
 	args := []string{"push"}
-	if req.ForceWithLease {
+	if exempt {
+		args = append(args, "--force-with-lease=refs/heads/"+branch+":"+exemptOld)
+	} else if req.ForceWithLease {
 		args = append(args, "--force-with-lease")
 	}
 	args = append(args, remote, "refs/heads/"+branch+":refs/heads/"+branch)

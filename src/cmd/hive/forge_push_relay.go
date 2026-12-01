@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -155,6 +156,23 @@ func forgePersonPRBranchRefusal(crs []forge.ChangeRequest, branch string, hive g
 	return ""
 }
 
+// forgeExemptPersonPR identifies a matching person's change request whose
+// merge label requires checking the identity of every newly added commit.
+func forgeExemptPersonPR(crs []forge.ChangeRequest, branch string, hive github.HiveCommitIdentities) *forge.ChangeRequest {
+	for i := range crs {
+		cr := &crs[i]
+		if !strings.EqualFold(strings.TrimSpace(cr.SourceBranch), branch) || !stagelabels.HasMergeCommitLabel(cr.Labels) {
+			continue
+		}
+		author := strings.TrimSpace(cr.Author)
+		if author != "" && slices.ContainsFunc(hive.Logins, func(l string) bool { return strings.EqualFold(l, author) }) {
+			continue
+		}
+		return cr
+	}
+	return nil
+}
+
 // forgeHiveCommitIdentities is the hive's own commit identity on a forge,
 // for the push relay's sign-off check (#19960). The GitHub watcher matches
 // GitHub logins; on a forge the hive is the configured forge user
@@ -304,10 +322,12 @@ func (r *forgeRequestRelay) handlePushBranch(ctx context.Context, path string) {
 		retry("listing the open change requests: " + err.Error())
 		return
 	}
-	if reason := forgePersonPRBranchRefusal(crs, branch, forgeHiveCommitIdentities(cfg)); reason != "" {
+	hive := forgeHiveCommitIdentities(cfg)
+	if reason := forgePersonPRBranchRefusal(crs, branch, hive); reason != "" {
 		deny(reason)
 		return
 	}
+	exemptPR := forgeExemptPersonPR(crs, branch, hive)
 
 	token, err := pushbroker.WithTier(remote.Minter, forgePushRelayTier).MintPushToken(ctx, repo)
 	if err != nil {
@@ -361,8 +381,54 @@ func (r *forgeRequestRelay) handlePushBranch(ctx context.Context, path string) {
 	}
 	defer cleanup()
 	pushEnv := append(github.PushBranchGitEnv(gitDir, remoteURL, token), isolation...)
+	var exemptOldSHA string
+	if exemptPR != nil {
+		name, email, ok := gitidentity.AgentIdentity(req.Agent)
+		if !ok {
+			deny("the lane's commit identity could not be resolved")
+			return
+		}
+		lane := gitidentity.SignoffLane{Name: name, Emails: []string{email}}
+		if r.pushAppBotIdentity != nil {
+			id, login := r.pushAppBotIdentity()
+			if id < 0 {
+				// Pending, not refused: the App identity resolves shortly.
+				retry("the hive's App bot identity is not resolved yet, so the lane's commit identity cannot be checked")
+				return
+			}
+			if id > 0 {
+				if _, appEmail, ok := gitidentity.AppLinkedAgentIdentity(req.Agent, id, login); ok && !strings.EqualFold(appEmail, email) {
+					lane.Emails = append(lane.Emails, appEmail)
+				}
+			}
+		}
+		exemptOldSHA, err = github.ExemptPushIdentityCheck(ctx, gitDir, pushEnv, remoteURL, branch, sha, lane, forgePushExec)
+		if err != nil {
+			// Only a commit identity that is not the lane's
+			// (ErrExemptPushIdentity) is final; a remote, shallow or
+			// history read failure may clear on retry, as in the GitHub
+			// relay.
+			msg := fmt.Sprintf("branch %q is the head of exempt person's change request #%d: %s", branch, exemptPR.Number, err)
+			if errors.Is(err, github.ErrExemptPushIdentity) {
+				deny(msg)
+			} else {
+				retry(msg)
+			}
+			return
+		}
+		if !req.ForceWithLease {
+			// Retried, as in the GitHub relay: the remote head may move on
+			// or the history become readable before the next attempt.
+			if _, err := forgePushExec(ctx, gitDir, github.ExemptPushHistoryEnv(pushEnv), "merge-base", "--is-ancestor", exemptOldSHA, sha); err != nil {
+				retry(fmt.Sprintf("branch %q is the head of exempt person's change request #%d: the push is not a fast-forward or its history could not be read", branch, exemptPR.Number))
+				return
+			}
+		}
+	}
 	args := []string{"push"}
-	if req.ForceWithLease {
+	if exemptPR != nil {
+		args = append(args, "--force-with-lease=refs/heads/"+branch+":"+exemptOldSHA)
+	} else if req.ForceWithLease {
 		args = append(args, "--force-with-lease")
 	}
 	args = append(args, remoteURL, "refs/heads/"+branch+":refs/heads/"+branch)

@@ -26,6 +26,20 @@ func (l SignoffLane) Matches(name, email string) bool {
 	return false
 }
 
+// ExemptLaneIdentity reports whether an identity belongs to the pushing lane
+// or to another lane using its agent name and bot-domain email address.
+func ExemptLaneIdentity(lane SignoffLane, name, email string) bool {
+	if lane.Matches(name, email) {
+		return true
+	}
+	local, domain, ok := strings.Cut(strings.TrimSpace(email), "@")
+	if !ok || !strings.EqualFold(domain, BotEmailDomain()) {
+		return false
+	}
+	agent, laneEmail, ok := AgentIdentity(local)
+	return ok && strings.EqualFold(strings.TrimSpace(name), agent) && strings.EqualFold(strings.TrimSpace(email), laneEmail)
+}
+
 // SignoffViolation is the result of checking a commit against the lane.
 type SignoffViolation int
 
