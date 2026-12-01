@@ -31,7 +31,9 @@ const (
 // BlockedPullRequestTargetRun reports whether a workflow run with this event
 // and conclusion is the shape GitHub's default `pull_request_target` block
 // leaves behind: a completed run of event pull_request_target, conclusion
-// startup_failure, and zero jobs (a startup_failure never starts a job). Such
+// startup_failure, and zero jobs. Only event and conclusion are checked here
+// (a startup_failure never starts a job); callers that need the zero-job
+// guarantee, such as the merge CI gate, also check the job count. Such
 // a run says nothing about the commit: it is neutral, never red, and never a
 // reason to refuse a merge, file a "CI broken" issue, page an operator or
 // dispatch a repair. Required checks are judged only by branch protection's

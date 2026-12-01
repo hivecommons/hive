@@ -9,17 +9,19 @@ import (
 	"github.com/hivecommons/hive/pkg/cistatus"
 )
 
-// dropPullRequestTargetOnlyChecks removes from expected every check name that
-// the reference commit got ONLY from pull_request_target workflow runs.
-// GitHub blocks that event by default in public repositories from 2026-12-02,
-// so such a check will never start on a new head; waiting for it parks every
-// merge in a repository without required checks until the gate gives up.
-// Required checks are judged by branch protection's required contexts, never
-// by this inferred set. A name also produced by a run of any other event (or
-// by a check run outside any workflow run) stays expected. Listing the
-// workflow runs failing leaves expected untouched (keep waiting, never stop).
-func dropPullRequestTargetOnlyChecks(ctx context.Context, client *gh.Client, owner, repo, ref string, checkRuns []*gh.CheckRun, expected map[string]bool) map[string]bool {
-	if len(expected) == 0 || client == nil {
+// dropBlockedPullRequestTargetChecks removes from expected (the checks the
+// reference commit ref had, inferred when the base has no required checks)
+// every name that ref got ONLY from a pull_request_target run of a workflow in
+// blocked: the workflows whose pull_request_target run on the candidate head
+// ended as GitHub's default block (zero-job startup_failure; public
+// repositories, from 2026-12-02). Such a check will never start on the
+// candidate head, so waiting for it parks the merge until the gate gives up.
+// Workflows not blocked on the candidate head are untouched, so a repository
+// that still runs pull_request_target keeps waiting for those checks. A name
+// also produced under another event (or outside any workflow run) stays, and
+// any listing error leaves expected untouched (keep waiting, never stop).
+func dropBlockedPullRequestTargetChecks(ctx context.Context, client *gh.Client, owner, repo, ref string, expected map[string]bool, blocked map[int64]bool) map[string]bool {
+	if len(expected) == 0 || len(blocked) == 0 || client == nil || strings.TrimSpace(ref) == "" {
 		return expected
 	}
 	runs, _, err := client.Actions.ListRepositoryWorkflowRuns(ctx, owner, repo, &gh.ListWorkflowRunsOptions{
@@ -29,30 +31,44 @@ func dropPullRequestTargetOnlyChecks(ctx context.Context, client *gh.Client, own
 	if err != nil || runs == nil {
 		return expected
 	}
-	targetSuites := make(map[int64]bool)
+	blockedSuites := make(map[int64]bool)
 	for _, run := range runs.WorkflowRuns {
-		if run != nil && run.GetCheckSuiteID() != 0 && strings.EqualFold(run.GetEvent(), cistatus.EventPullRequestTarget) {
-			targetSuites[run.GetCheckSuiteID()] = true
+		if run != nil && run.GetCheckSuiteID() != 0 && blocked[run.GetWorkflowID()] &&
+			strings.EqualFold(run.GetEvent(), cistatus.EventPullRequestTarget) {
+			blockedSuites[run.GetCheckSuiteID()] = true
 		}
 	}
-	if len(targetSuites) == 0 {
+	if len(blockedSuites) == 0 {
 		return expected
 	}
-	fromOtherEvent := make(map[string]bool)
-	fromTarget := make(map[string]bool)
-	for _, cr := range checkRuns {
-		if cr == nil || !expected[cr.GetName()] {
-			continue
+	fromBlocked := make(map[string]bool)
+	fromOther := make(map[string]bool)
+	opts := &gh.ListCheckRunsOptions{ListOptions: gh.ListOptions{PerPage: workflowRunsPerPage}}
+	for {
+		checkRuns, resp, cerr := client.Checks.ListCheckRunsForRef(ctx, owner, repo, ref, opts)
+		if cerr != nil {
+			return expected
 		}
-		if targetSuites[cr.GetCheckSuite().GetID()] {
-			fromTarget[cr.GetName()] = true
-		} else {
-			fromOtherEvent[cr.GetName()] = true
+		if checkRuns != nil {
+			for _, cr := range checkRuns.CheckRuns {
+				if cr == nil || !expected[cr.GetName()] {
+					continue
+				}
+				if blockedSuites[cr.GetCheckSuite().GetID()] {
+					fromBlocked[cr.GetName()] = true
+				} else {
+					fromOther[cr.GetName()] = true
+				}
+			}
 		}
+		if resp == nil || resp.NextPage == 0 {
+			break
+		}
+		opts.Page = resp.NextPage
 	}
 	out := make(map[string]bool, len(expected))
 	for name := range expected {
-		if fromTarget[name] && !fromOtherEvent[name] {
+		if fromBlocked[name] && !fromOther[name] {
 			continue
 		}
 		out[name] = true
