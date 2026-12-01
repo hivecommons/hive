@@ -123,6 +123,8 @@
       <button class="nav-chip nav-chip--primary gh-auth-btn" id="oc-gh-login-btn" data-action="startGHLogin" style="display:none" title="Sign in" aria-label="Sign in">Sign in</button>
     </div>
   </header>
+  <!-- Mini usage gauges (#20894): one per provider, pinned under the navbar while the Overview usage panel is off screen. Filled by js/usage-mini.js. -->
+  <div class="usage-mini usage-mini--away" id="usage-mini" role="group" aria-label="Plan usage used" hidden></div>
 
   <div class="connection live" id="conn">
     <span class="dot-live">●</span> live
