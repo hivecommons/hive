@@ -232,6 +232,26 @@ func TestUnauthorizedLoginRejectedStaysInLogsWithoutFleetReport(t *testing.T) {
 	}
 }
 
+// An agent asking the task MCP for a repo or task outside its lease is refused
+// by design and answered with outside_lease_scope; the WARN is not a fleet
+// defect (hivecommons/hive#20816).
+func TestTaskMCPLeaseScopeRefusalStaysInLogsWithoutFleetReport(t *testing.T) {
+	logger, seen, out := newFeed(t)
+	for range 6 {
+		logger.Warn(taskMCPLeaseScopeRefusalMessage, "lease_id", "TjFKP_tNfsDG_Cb5IBYNEA", "tool", "ci_health", "repo", "o/other")
+	}
+	if len(*seen) != 0 {
+		t.Fatalf("lease scope refusals produced observations: %+v", *seen)
+	}
+	if n := strings.Count(out.String(), "lease scope refusal"); n != 6 {
+		t.Fatalf("local logs lost the refusal: got %d, want 6: %s", n, out.String())
+	}
+	logger.Error(taskMCPLeaseScopeRefusalMessage, "tool", "ci_health")
+	if len(*seen) != 1 {
+		t.Fatalf("error-level records must remain reportable: %+v", *seen)
+	}
+}
+
 // A hive with no per-agent UID attribution (no uid-map.json, or one shared
 // UID) blocks every agent write the same way until the operator changes the
 // deployment; that is not a fleet defect (hivecommons/hive#20496). A

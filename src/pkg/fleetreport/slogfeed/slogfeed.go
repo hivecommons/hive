@@ -115,7 +115,7 @@ func Key(msg string) string {
 }
 
 func (h *Handler) feed(r slog.Record) {
-	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) {
+	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) || taskMCPLeaseScopeRefusal(r) {
 		return
 	}
 	if kind := diskPressureError(r, h.attrs); kind != "" {
@@ -299,6 +299,22 @@ func unidentifiedWriterDeploymentShape(r slog.Record) bool {
 		return false
 	})
 	return shape
+}
+
+// taskMCPLeaseScopeRefusalMessage is the WARN the dashboard's task MCP
+// provider logs when a lease-authenticated agent asks for a task or repository
+// its lease does not cover (src/pkg/dashboard/task_mcp.go). Keep the strings
+// in sync.
+const taskMCPLeaseScopeRefusalMessage = "[task-mcp] lease scope refusal"
+
+// taskMCPLeaseScopeRefusal is the task MCP lease boundary refusing an
+// out-of-scope call, for example an agent passing another repo to ci_health.
+// The refusal is the designed security outcome and the agent receives a
+// structured outside_lease_scope answer, so repeats are agent behaviour, not a
+// hive defect to file upstream (hivecommons/hive#20816). The WARN stays in
+// local logs; an ERROR with the same message stays reportable.
+func taskMCPLeaseScopeRefusal(r slog.Record) bool {
+	return r.Level == slog.LevelWarn && strings.TrimSpace(r.Message) == taskMCPLeaseScopeRefusalMessage
 }
 
 // unauthorizedLoginRejected is the dashboard refusing a GitHub user who is not

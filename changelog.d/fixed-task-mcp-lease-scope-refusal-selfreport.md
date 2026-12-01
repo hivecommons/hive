@@ -1,0 +1,1 @@
+- Task MCP lease scope refusals (an agent asking a lease for a task or repository it does not cover) no longer file `unclassified_error_repeated` selfreports; the WARN stays in local logs (#20816).

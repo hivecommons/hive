@@ -72,6 +72,8 @@ func (p dashboardTaskMCPProvider) Scope(r *http.Request, args map[string]any) (t
 		}
 		tool := stringArg(args, "_tool")
 		if !lease.Claims.Matches(taskID, repo, number) {
+			// The message is matched by slogfeed.taskMCPLeaseScopeRefusalMessage
+			// so this designed refusal is not filed upstream (#20816).
 			if p.server != nil && p.server.logger != nil {
 				p.server.logger.Warn("[task-mcp] lease scope refusal", "lease_id", lease.Claims.ID, "tool", tool, "repo", repo)
 			}
