@@ -206,6 +206,21 @@ the header on every page, turn on **Also show the usage gauge in the header**
 needle shows the limit closest to empty across every provider, and clicking it
 opens the gauge on the Overview.
 
+While the usage gauge is on, a small block of mini gauges is pinned at the top
+right, just under the navbar, whenever the Overview's "Usage left" panel is
+off screen: on another section, or once the panel is scrolled away. It has one
+horseshoe per provider the hive is signed in with, showing that provider's
+total (Claude's weekly limit, Copilot's premium requests); model-specific
+limits such as "Weekly (Fable)" stay on the Overview only. Unlike the Overview
+dials, the mini gauges show the share **used**: the coloured arc and the number
+in the middle are the percentage used, green below 60, amber from 60 to 85 and
+red above 85. Hovering or focusing a gauge shows the provider, the percentage
+used and when it resets; clicking it goes to the usage panel on the Overview.
+The block hides again while that panel is on screen. It flies out of the big
+gauges into the corner when they leave the screen and simply fades out on the
+way back; with reduced motion turned on it just appears and disappears. It
+uses the same readings as the Overview gauge and makes no requests of its own.
+
 ## Governor card
 
 The dashboard **Governor** card summarizes queue depth, operating mode, budget
