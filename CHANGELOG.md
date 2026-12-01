@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-01 (v5.407.5)
+
+### Fixed
+
+- A dropped GitHub connection while reading a PR's check runs (unexpected EOF, connection reset) no longer files an unclassified repeated error self-report; the poller retries on its next tick.
+
 ## 2026-12-01 (v5.407.4)
 
 ### Fixed

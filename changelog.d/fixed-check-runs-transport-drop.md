@@ -1,1 +1,0 @@
-- A dropped GitHub connection while reading a PR's check runs (unexpected EOF, connection reset) no longer files an unclassified repeated error self-report; the poller retries on its next tick.
