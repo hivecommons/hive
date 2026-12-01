@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-01 (v6.77.0)
+
+### Added
+
+- Governor bulk agent switch: Settings → Governor → Agents now lists each agent with its backend and model and a checkbox, so you can select agents and use **Switch backend…**, **Switch model…** or **Undo last switch**. A dialog previews every agent's change with a per-agent verdict (`dry_run`), then applies only the valid rows; the previous assignment is kept so a switch (including an undo) can be reversed, which makes claude ↔ copilot flips quick. Backed by `POST /api/config/agents/bulk-models` (owner-only, same validation and `backends.allow`/`deny` checks as `PUT /api/config/agent/{name}/models`, one `agent_models_bulk` audit entry per agent) and `GET /api/config/agents/bulk-models/last`.
+
+### Changed
+
+- The mini usage gauges under the navbar now show the percentage remaining, matching the Overview "Usage left" dials and their colours (amber at 25% remaining or less, red at 10% or less), and their tooltip reads "Claude · N% remaining · resets …" ([#20894](https://github.com/hivecommons/hive/issues/20894)).
+
 ## 2026-12-01 (v6.76.1)
 
 ### Changed
