@@ -1030,6 +1030,11 @@ type HeartbeatHealthEntry struct {
 }
 
 type HubServer struct {
+	// openGateProbe overrides how the /open gate asks whether a spoke is
+	// serving (#20912). Nil means probeSpokeServing; tests set a stub so no
+	// handler test reaches the network.
+	openGateProbe func(ctx context.Context, base string) int
+
 	// webhookNoSecretOnce limits the missing-webhook-secret warning to once per process (#13666).
 	webhookNoSecretOnce  sync.Once
 	selfExperimentFlags  sync.Map // hive ID -> nous.SelfFlagAssignment; restart fails closed
