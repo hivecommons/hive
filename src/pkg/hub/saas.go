@@ -561,6 +561,10 @@ func (s *HubServer) registerSaaSRoutes() {
 	// pill is reporting. Names hives fleet-wide with their App state, so the
 	// same requireAdmin gate as cluster-health and /api/reach above.
 	s.mux.HandleFunc("GET /api/saas/admin/advisory-diagnostics", s.requireAdmin(s.handleAdvisoryDiagnostics))
+	// The effective LFX Insights project set and where each entry came from
+	// (affiliation_lfx_projects.go, #20968). Admin-only: it names the
+	// fleet's public repos that matched.
+	s.mux.HandleFunc("GET /api/saas/admin/lfx-insights-projects", s.requireAdmin(s.handleAdminLFXProjects))
 	// Acknowledging a fleet alert is an operator action on the operator's own
 	// view, so it is admin-only (see alerts.go).
 	s.mux.HandleFunc("POST /api/saas/admin/alert-ack", s.requireAdmin(s.handleAlertAck))

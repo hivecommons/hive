@@ -1025,6 +1025,23 @@ func codexAuthFilePath() string {
 	return filepath.Join(home, ".codex", "auth.json")
 }
 
+// CodexAuthFilePath is the auth.json the Codex usage probe reads, or "" when
+// no home is known. The dashboard reads the signed-in account's display
+// identity from it (#20897); nothing else in it leaves the process.
+func CodexAuthFilePath() string { return codexAuthFilePath() }
+
+// SharedCLIHomeDir is the home whose CLI sign-ins the agents share: the
+// durable shared CLI home when it exists, else the process's home.
+func SharedCLIHomeDir() string {
+	if fi, err := os.Stat(sharedCLIHomePath); err == nil && fi.IsDir() {
+		return sharedCLIHomePath
+	}
+	if h, err := os.UserHomeDir(); err == nil {
+		return h
+	}
+	return ""
+}
+
 // codexFileAuthModeAPIKey is the auth_mode Codex itself writes to auth.json
 // for an API-key login. Codex serializes its AuthMode enum with serde
 // rename_all = "lowercase", so ApiKey becomes "apikey" (and Chatgpt

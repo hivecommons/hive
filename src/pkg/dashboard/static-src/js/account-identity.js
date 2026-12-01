@@ -1,0 +1,75 @@
+    // Signed-in account identities (#20897): the GitHub account the agents act
+    // as and, per AI provider, the account the hive is signed in with (login
+    // and stable id, or "API key"). The server sends them only to viewers with
+    // write access or higher (GET /api/agents/identity answers everyone else
+    // with an empty object), so this file never fetches for a read-only
+    // viewer and renders nothing when no identity arrived.
+    const ACCOUNT_IDENTITY_POLL_MS = 5 * 60 * 1000;
+    let _accountIdentityData = null;
+
+    // accountIdentityClean keeps only the display fields of one identity.
+    function accountIdentityClean(raw) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+      const login = typeof raw.login === 'string' ? raw.login.trim() : '';
+      const id = typeof raw.id === 'string' ? raw.id.trim() : '';
+      const method = raw.method === 'api-key' ? 'api-key' : '';
+      if (!login && !id && !method) return null;
+      return { login: login, id: id, method: method };
+    }
+
+    // accountIdentityText: "owner@example.com (ID 8f3c...)", or "API key (no
+    // account login)" for a key sign-in. '' when there is nothing to show.
+    function accountIdentityText(raw) {
+      const a = accountIdentityClean(raw);
+      if (!a) return '';
+      if (!a.login && !a.id) return 'API key (no account login)';
+      if (!a.login) return 'ID ' + a.id;
+      return a.login + (a.id ? ' (ID ' + a.id + ')' : '');
+    }
+
+    function accountIdentityViewer() {
+      return typeof dashboardRoleAtLeast === 'function' && dashboardRoleAtLeast(window._hiveRole || 'read', 'read-write');
+    }
+
+    function accountIdentityRefresh() {
+      if (!accountIdentityViewer()) {
+        _accountIdentityData = null;
+        dashboardClearInterval('account-identity');
+        return;
+      }
+      if (!DASHBOARD_INTERVALS['account-identity']) {
+        dashboardSetInterval('account-identity', accountIdentityFetch, ACCOUNT_IDENTITY_POLL_MS);
+        accountIdentityFetch();
+      }
+    }
+
+    async function accountIdentityFetch() {
+      if (!accountIdentityViewer()) return;
+      try {
+        const res = await fetch('/api/agents/identity');
+        if (!res.ok) return;
+        const data = await res.json();
+        _accountIdentityData = data && typeof data === 'object' && !Array.isArray(data) ? data : null;
+      } catch (e) {
+        return;
+      }
+    }
+
+    // agentIdentityLineHtml is the agent card's identity line: the GitHub
+    // account and the provider account this agent's backend spends.
+    function agentIdentityLineHtml(name, data) {
+      const d = data === undefined ? _accountIdentityData : data;
+      if (!d || !d.agents || typeof d.agents !== 'object') return '';
+      const a = d.agents[name];
+      if (!a || typeof a !== 'object') return '';
+      const parts = [];
+      const gh = accountIdentityText(a.github);
+      if (gh) parts.push('GitHub: ' + gh);
+      const acct = accountIdentityText(a.account);
+      if (acct) {
+        const NAMES = { anthropic: 'Claude', github: 'Copilot', openai: 'Codex', google: 'Gemini', 'aws-kiro': 'Kiro', deepseek: 'DeepSeek' };
+        parts.push((NAMES[a.provider] || a.provider || 'Provider') + ': ' + acct);
+      }
+      if (!parts.length) return '';
+      return '<div class="agent-identity" title="Signed-in accounts this agent uses (visible to write access and above)">' + parts.map((p) => '<span class="agent-identity__item">' + esc(p) + '</span>').join('') + '</div>';
+    }

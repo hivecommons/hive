@@ -286,8 +286,8 @@ Digests for that row, as resolved from GHCR:
 | `hive-contributor` | `sha256:4258219243ef9f55ff51840ee161c6c5ee796dd186773611339641452fcc8f96` | `sha256:c8ab0a7ef4c70fccbbe5b516df3e392f50b9f0102d541e13583cc56754935f96` (v4 `c09a040`) |
 | `hive-hub` | `sha256:4d095bc56d8db4bb801c1e49f588635876e8410a215583809810556ab996b4bd` | `sha256:4c1741c154ad870970ebfdb4d75370efff70ede8f54533b5ea769e7393d716b3` (v4 `c09a040`) |
 
-The `ghcr.io/kubestellar/*` mirrors carry the same three `stable` digests, so the
-cross-org mirror step of that run landed.
+`ghcr.io/kubestellar/*` is no longer updated (it stopped on 2026-12-01), so
+digests are only resolved against `ghcr.io/hivecommons/*`.
 
 ### What the "before" column has to get right
 

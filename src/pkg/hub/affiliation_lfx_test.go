@@ -25,7 +25,8 @@ const lfxTestToken = "lfi_hub-test-secret-token"
 func clearLFXEnv(t *testing.T) {
 	t.Helper()
 	for _, name := range []string{lfxEnabledEnv, lfxTokenEnv, lfxTokenFileEnv, lfxAPIURLEnv, lfxProjectsEnv,
-		lfxHourlyLimitEnv, lfxCacheTTLEnv, lfxTimeoutEnv, lfxMaxPagesEnv, lfxPerLoginEnv} {
+		lfxHourlyLimitEnv, lfxCacheTTLEnv, lfxTimeoutEnv, lfxMaxPagesEnv, lfxPerLoginEnv,
+		lfxAutoProjectsEnv, lfxExcludeEnv, lfxProjectMapTTLEnv, lfxListMaxPagesEnv, lfxMaxProjectsEnv} {
 		t.Setenv(name, "")
 	}
 }
@@ -42,6 +43,25 @@ type fakeLFXClient struct {
 	logins    []string
 	projAsked []string
 	orgAsked  []string
+	listing   []lfxinsights.ProjectRepositories
+	listErr   error
+	listCalls int
+}
+
+func (f *fakeLFXClient) ListProjects(_ context.Context, _ int) ([]lfxinsights.ProjectRepositories, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.listCalls++
+	if f.listErr != nil {
+		return nil, false, f.listErr
+	}
+	return f.listing, false, nil
+}
+
+func (f *fakeLFXClient) listCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.listCalls
 }
 
 func (f *fakeLFXClient) ContributorByGitHubLogin(_ context.Context, login string) (lfxinsights.Contributor, error) {
@@ -369,6 +389,8 @@ func TestLFXEnrichAgainstFakeAPI(t *testing.T) {
 	t.Setenv(lfxEnabledEnv, "true")
 	t.Setenv(lfxProjectsEnv, "hive")
 	t.Setenv(lfxTokenEnv, lfxTestToken)
+	// Pins only: the derived set is covered in affiliation_lfx_projects_test.go.
+	t.Setenv(lfxAutoProjectsEnv, "false")
 	var logs bytes.Buffer
 	s := &HubServer{
 		logger: slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})),

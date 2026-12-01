@@ -51,6 +51,7 @@
       transition: opacity .12s ease, transform .12s ease;
     }
     .usage-mini__tip b { color: var(--text); font-weight: 600; }
+    .usage-mini__account { color: var(--text); overflow-wrap: anywhere; }
     .usage-mini__item:hover .usage-mini__tip, .usage-mini__item:focus-visible .usage-mini__tip { opacity: 1; transform: none; }
     body.kiosk-mode .usage-mini, body.ham-chromeless .usage-mini { display: none; }
     @media (max-width: 600px) {

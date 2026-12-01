@@ -1067,6 +1067,7 @@
             return '';
           })()}${kickOutcomeBadgeHtml(a)}${agentSpendChip(a.name)}</div>
           ${agentNowHtml(a)}
+          ${typeof agentIdentityLineHtml === 'function' ? agentIdentityLineHtml(a.name) : ''}
           ${agentRunLineHtml(a)}
           ${agentBlockerLineHtml(a)}
           ${(() => {

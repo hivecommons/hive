@@ -51,6 +51,10 @@ type fakeSubstrate struct {
 	deleted         []string
 	closed          bool
 	cleanupCtxDead  bool
+	// actorUID is the UID CreateActor assigns, as ate-api-server does.
+	actorUID string
+	// onRun and onPull run inside Run and Pull, for checks mid-kick.
+	onRun, onPull func()
 }
 
 func (f *fakeSubstrate) note(c string, ctx context.Context) {
@@ -86,6 +90,9 @@ func (f *fakeSubstrate) CreateActor(ctx context.Context, a *substrateapi.Actor) 
 		return nil, f.actorErr
 	}
 	f.actors = append(f.actors, a)
+	if f.actorUID != "" && a.Metadata != nil {
+		a.Metadata.Uid = f.actorUID
+	}
 	return a, nil
 }
 
@@ -155,6 +162,9 @@ func (f *fakeSubstrate) Push(ctx context.Context, _ *substrateapi.ObjectRef, ws 
 func (f *fakeSubstrate) Run(ctx context.Context, _ *substrateapi.ObjectRef, req substratebridge.RunRequest, live io.Writer) (substratebridge.RunResponse, error) {
 	f.note("Run", ctx)
 	f.runReq = req
+	if f.onRun != nil {
+		f.onRun()
+	}
 	if live != nil {
 		_, _ = io.WriteString(live, f.runResp.Stdout+f.runResp.Stderr)
 	}
@@ -166,6 +176,9 @@ func (f *fakeSubstrate) Run(ctx context.Context, _ *substrateapi.ObjectRef, req 
 
 func (f *fakeSubstrate) Pull(ctx context.Context, _ *substrateapi.ObjectRef, ws string) error {
 	f.note("Pull", ctx)
+	if f.onPull != nil {
+		f.onPull()
+	}
 	f.pulledWorkspace = ws
 	return f.pullErr
 }
