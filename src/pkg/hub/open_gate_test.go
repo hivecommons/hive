@@ -288,8 +288,13 @@ func TestOpenGateStatusTracksProbe(t *testing.T) {
 // cannot inject markup into the hub's origin.
 func TestOpenGatePageEscapesTargetVersion(t *testing.T) {
 	defer helperSetupTempDirs(t)()
-	s := gateHub(t, openGateProbeServing, RegistryEntry{Upgrading: true, UpgradeTarget: `<script>alert(1)</script>`, UpgradeStartedAt: time.Now()})
-	body := openAs(s, gateTestViewer, "/open").Body.String()
+	s := gateHub(t, func(context.Context, string) int { return http.StatusServiceUnavailable },
+		RegistryEntry{Upgrading: true, UpgradeTarget: `<script>alert(1)</script>`, UpgradeStartedAt: time.Now()})
+	rec := openAs(s, gateTestViewer, "/open")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want the 200 gate page", rec.Code)
+	}
+	body := rec.Body.String()
 	if strings.Contains(body, "<script>alert(1)") {
 		t.Fatal("target version rendered unescaped")
 	}
