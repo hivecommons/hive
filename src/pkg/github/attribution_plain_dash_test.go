@@ -27,8 +27,9 @@ func TestAttributionTrailerWritesNoDashAndReadsLegacy(t *testing.T) {
 	if !ok || got.Agent != "scanner" || got.Backend != "claude" {
 		t.Fatalf("legacy trailer parsed as %+v ok=%v", got, ok)
 	}
-	if again := AppendTrailer(legacy, meta); again != legacy {
-		t.Fatalf("a body with a legacy trailer must not get a second one: %q", again)
+	again := AppendTrailer(legacy, meta)
+	if strings.Count(again, "hive:") != 1 || !strings.HasSuffix(again, meta.Trailer()) {
+		t.Fatalf("a body with a legacy trailer must end with exactly one current trailer: %q", again)
 	}
 }
 
