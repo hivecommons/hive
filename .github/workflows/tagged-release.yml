@@ -153,14 +153,9 @@ name: Tagged Release
 # On a healthy repo the backstop is a no-op (Unreleased is empty =>
 # release=false).
 #
-# DUAL-PUBLISH (kubestellar -> hivecommons org transfer): during the transfer
-# window every publish targets BOTH ghcr.io/kubestellar and
-# ghcr.io/hivecommons. docker.yml's gate job carries the full
-# direction-agnostic story (native org = github.repository_owner, cross org +
-# PAT secret derived from it). In THIS workflow the native-org registry
-# references are owner-derived, and the immutable v<VERSION> tags are
-# additionally mirrored into the cross org by digest — see the cross-org
-# mirror steps in the release job below.
+# Images are published only to the owning org's registry (native org =
+# github.repository_owner, i.e. ghcr.io/hivecommons). The old cross-org
+# mirror into the pre-transfer org registry was removed (#20944).
 on:
   workflow_run:
     workflows: ["Build and Push Docker Image"]
@@ -535,12 +530,9 @@ jobs:
       RELEASE_MERGE_WAIT_SECONDS: ${{ vars.RELEASE_MERGE_WAIT_SECONDS || '300' }}
       RELEASE_MERGE_POLL_SECONDS: ${{ vars.RELEASE_MERGE_POLL_SECONDS || '30' }}
       RELEASE_MERGE_HOLD_SECONDS: ${{ vars.RELEASE_MERGE_HOLD_SECONDS || '300' }}
-      # Dual-publish (see the DUAL-PUBLISH note in this file's header): the
-      # NATIVE org is wherever this repo lives — the only org GITHUB_TOKEN
-      # can write packages to — and the CROSS org is the other side of the
-      # kubestellar <-> hivecommons transfer, written to with a classic PAT.
+      # The NATIVE org is wherever this repo lives, the only org
+      # GITHUB_TOKEN can write packages to.
       NATIVE_ORG: ${{ github.repository_owner }}
-      CROSS_ORG: ${{ github.repository_owner == 'kubestellar' && 'hivecommons' || 'kubestellar' }}
     steps:
       - name: Checkout the commit docker.yml just built
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -632,102 +624,6 @@ jobs:
             echo "::warning::v${VERSION} is tagged but the image's --version output does not embed that string (reports: ${reported}). This is the known gap in src/docs/releases.md — the image was built by an ordinary docker.yml run with no VERSION build-arg. The GHCR TAG is still correct and immutable; only the binary's self-report is stale."
           fi
 
-      # ---- Cross-org mirror of the immutable version tags (kubestellar <->
-      # hivecommons dual-publish; docker.yml's gate job has the full
-      # direction-agnostic story). The v${VERSION} tag just created above is
-      # copied into the other org's registry BY DIGEST, so both registries'
-      # version tags are digest-identical — REUSE, NOT REBUILD, one level
-      # further out.
-      #
-      # Best-effort, same as docker.yml's merge jobs (#20886): a missing
-      # secret, a denied login or a failed copy never blocks the release.
-      # Each skip is a loud ::warning plus a job summary naming the secret.
-      #
-      # ORDERING: ghcr.io is ONE registry host and docker keeps one
-      # credential per host, so the cross login below REPLACES the
-      # GITHUB_TOKEN login above. Every native-registry WRITE is already done
-      # at this point; the later steps (verify pull happened above, SBOMs
-      # below) only READ the native image, which remains possible because
-      # these packages are public.
-      - name: Check cross-registry credential
-        id: crosspat
-        env:
-          # Env indirection: `if:` cannot read the secrets context. The
-          # secret NAME follows the direction of the transfer:
-          #   owner=kubestellar -> GHCR_HIVECOMMONS_PAT (writes hivecommons)
-          #   owner=hivecommons -> GHCR_KUBESTELLAR_PAT (writes kubestellar)
-          CROSS_PAT: ${{ secrets[github.repository_owner == 'kubestellar' && 'GHCR_HIVECOMMONS_PAT' || 'GHCR_KUBESTELLAR_PAT'] }}
-          CROSS_SECRET_NAME: ${{ github.repository_owner == 'kubestellar' && 'GHCR_HIVECOMMONS_PAT' || 'GHCR_KUBESTELLAR_PAT' }}
-          OWNER: ${{ github.repository_owner }}
-        run: |
-          set -euo pipefail
-          if [ -n "$CROSS_PAT" ]; then
-            echo "available=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "available=false" >> "$GITHUB_OUTPUT"
-          # Best-effort (#20886): a missing cross-org secret never blocks the
-          # release; it is a loud warning plus a job summary instead.
-          msg="secret ${CROSS_SECRET_NAME} is not set, so v${VERSION} was NOT mirrored to ghcr.io/${CROSS_ORG}; it exists only in ghcr.io/${NATIVE_ORG}. Restore ${CROSS_SECRET_NAME} (classic PAT with write:packages from a ${CROSS_ORG} member) or repoint consumers of ghcr.io/${CROSS_ORG}."
-          echo "::warning title=Cross-org mirror skipped::${msg}"
-          { echo "### Cross-org mirror skipped"; echo; echo "$msg"; } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Log in to GHCR as the cross-org publisher
-        id: crosslogin
-        if: steps.crosspat.outputs.available == 'true'
-        continue-on-error: true
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets[github.repository_owner == 'kubestellar' && 'GHCR_HIVECOMMONS_PAT' || 'GHCR_KUBESTELLAR_PAT'] }}
-
-      - name: Mirror immutable version tags into the cross-org registry (by digest)
-        id: mirror
-        if: steps.crosspat.outputs.available == 'true' && steps.crosslogin.outcome == 'success'
-        continue-on-error: true
-        run: |
-          set -euo pipefail
-          for image in hive hive-contributor hive-hub; do
-            native="ghcr.io/${NATIVE_ORG}/${image}"
-            # The native v tag was created a few steps up in this same job,
-            # so ANY inspect failure here (including manifest unknown) is a
-            # hard error, not a skippable absence.
-            digest="$(docker buildx imagetools inspect "${native}:v${VERSION}" --format '{{.Manifest.Digest}}')"
-            dst="ghcr.io/${CROSS_ORG}/${image}:v${VERSION}"
-            echo "Mirroring ${dst} <- ${native}@${digest}"
-            docker buildx imagetools create -t "$dst" "${native}@${digest}"
-          done
-
-      # Best-effort mirror (#20886): the cross login and mirror above run
-      # with continue-on-error so a denied, expired or revoked cross-org PAT
-      # never blocks the release. Keep the failure loud: a ::warning plus a
-      # job summary naming the secret (by name only, never its value).
-      - name: Report cross-org mirror outcome
-        if: ${{ !cancelled() && steps.crosspat.outputs.available == 'true' && (steps.crosslogin.outcome == 'failure' || steps.mirror.outcome == 'failure') }}
-        env:
-          CROSS_SECRET_NAME: ${{ github.repository_owner == 'kubestellar' && 'GHCR_HIVECOMMONS_PAT' || 'GHCR_KUBESTELLAR_PAT' }}
-          LOGIN_OUTCOME: ${{ steps.crosslogin.outcome }}
-        run: |
-          set -euo pipefail
-          if [ "$LOGIN_OUTCOME" = "failure" ]; then
-            why="ghcr.io denied the login with secret ${CROSS_SECRET_NAME} (expired, revoked, or missing write:packages)"
-          else
-            why="the mirror step failed after a successful login (see its log)"
-          fi
-          msg="v${VERSION} was NOT mirrored to ghcr.io/${CROSS_ORG}: ${why}. The release and native images are unaffected; renew or remove ${CROSS_SECRET_NAME}."
-          echo "::warning title=Cross-org mirror skipped::${msg}"
-          { echo "### Cross-org mirror skipped"; echo; echo "$msg"; } >> "$GITHUB_STEP_SUMMARY"
-
-      # The cross login above may have replaced the GITHUB_TOKEN login (one
-      # credential per registry host); cosign needs native-org write access.
-      - name: Log in to GHCR (native org, for signing)
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
@@ -784,11 +680,7 @@ jobs:
       # AND in the generated release notes rather than silently shipping one
       # file and implying full multi-arch coverage.
       #
-      # REGISTRIES: the scans below reference the NATIVE org's v tag. That
-      # one SBOM per image covers BOTH registries: the cross-org v tag
-      # mirrored above is a by-digest copy of the very same manifest, so the
-      # two references resolve to byte-identical content and a second scan
-      # could only ever produce the same document twice.
+      # REGISTRIES: the scans below reference the NATIVE org's v tag.
       - name: Generate per-image SBOMs (SPDX JSON, Syft, linux/amd64)
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
