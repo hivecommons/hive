@@ -211,11 +211,11 @@ right, just under the navbar, whenever the Overview's "Usage left" panel is
 off screen: on another section, or once the panel is scrolled away. It has one
 horseshoe per provider the hive is signed in with, showing that provider's
 total (Claude's weekly limit, Copilot's premium requests); model-specific
-limits such as "Weekly (Fable)" stay on the Overview only. Unlike the Overview
-dials, the mini gauges show the share **used**: the coloured arc and the number
-in the middle are the percentage used, green below 60, amber from 60 to 85 and
-red above 85. Hovering or focusing a gauge shows the provider, the percentage
-used and when it resets; clicking it goes to the usage panel on the Overview.
+limits such as "Weekly (Fable)" stay on the Overview only. Like the Overview
+dials, the mini gauges show the share **remaining**: the coloured arc and the
+number in the middle are the percentage remaining, amber at 25% remaining or
+less and red at 10% or less. Hovering or focusing a gauge shows "Claude · 63%
+remaining · resets …"; clicking it goes to the usage panel on the Overview.
 The block hides again while that panel is on screen. It flies out of the big
 gauges into the corner when they leave the screen and simply fades out on the
 way back; with reduced motion turned on it just appears and disappears. It
