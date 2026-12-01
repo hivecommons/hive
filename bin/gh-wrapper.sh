@@ -157,6 +157,39 @@ if ! _contributor_mode; then
     # mangled a multiline command) hung until the tool timeout and read as a
     # network failure. Fail loud and instant instead.
     export GH_PROMPT_DISABLED=1
+  elif [[ -n "${HIVE_NO_GITHUB_FORGE:-}" ]]; then
+    # Every repo of this hive is on another forge (#20222), so no GitHub token
+    # is ever minted and there is nothing for the operator to repair. Say so,
+    # and name the tools that do work. The variable only picks this wording:
+    # the call is denied either way, exactly as in the branch below.
+    # On Forgejo, hive-gh answers its reads through the hive's read relay
+    # (bin/hive-gh.sh, #20233/#20279) before gh is ever called, so this text
+    # appears for a direct gh call, a verb the relay does not serve, or a
+    # relay that did not answer. Only gh is unable to reach the repo.
+    # The hint follows the agent's mode the way the kick text does
+    # (src/pkg/scheduler/kick_mode_text.go): a NO_GITHUB agent is told it
+    # has no forge access, and only a push-capable mode (ISSUES_AND_PRS and
+    # up, agentmode.CanPush) is told to push. The mode is read the same way
+    # as the mode gates below: the mode file first, else HIVE_AGENT_MODE.
+    _forge="${HIVE_NO_GITHUB_FORGE}"
+    _nogh_mode_file="/tmp/.hive-mode-${HIVE_AGENT:-${HIVE_AGENT_ID:-unknown}}"
+    if [[ -f "$_nogh_mode_file" && -r "$_nogh_mode_file" ]]; then
+      _nogh_mode="$(cat "$_nogh_mode_file" 2>/dev/null || true)"
+    else
+      _nogh_mode="${HIVE_AGENT_MODE:-}"
+    fi
+    _push=""
+    case "$_nogh_mode" in
+      ISSUES_AND_PRS|ISSUES_PRS_MERGE) _push=", and push with 'hive-push-branch'" ;;
+    esac
+    _hint="Work from this kick's prompt and the hive's relays as the prompt describes"
+    if [[ "$_forge" == "forgejo" ]]; then
+      _hint="Read one pull request or issue with 'hive-gh pr view <N> --repo <owner/repo>', 'hive-gh issue view <N> --repo <owner/repo>' or 'hive-gh pr checks <N> --repo <owner/repo>' (reviews, comments and run logs with 'hive-gh pr reviews', 'hive-gh pr comments', 'hive-gh issue comments' or 'hive-gh run view <run-id> --log'); for a checkout run 'hive-clone --repo <owner/repo> [--pr <N>]' (update with --fetch)${_push}. If hive-gh just said the hive's read relay did not answer, report that relay outage to the operator"
+    fi
+    if [[ "$_nogh_mode" == "NO_GITHUB" ]]; then
+      _hint="You have no forge access on this hive: do not run gh, hive-gh, hive-clone or hive-push-branch; work from the bead store and this kick's prompt"
+    fi
+    _deny no_github_repo "this hive has no GitHub repository (forge: ${_forge}), so gh cannot reach its repos and no GitHub token exists to repair; do not report a token fault. ${_hint}."
   else
     _deny token_cache_unavailable "per-agent scoped GitHub token not available, unreadable, or empty (${HIVE_AGENT_TOKEN_CACHE:-HIVE_AGENT_TOKEN_CACHE unset}); not falling back to the shared App token (audit H3) — report to the operator: on per-UID deployments repair token delivery, on native/shared-UID GitHub Enterprise set GH_HOST (e.g. github.ibm.com) before launch; see src/docs/troubleshooting.md#hive_agent_token_cache-unset-no-read-credential-available."
   fi
@@ -602,7 +635,7 @@ _pr_list_merged_only() {
 # forgotten flag cannot widen: the sole flags accepted are --repo/-R, --state/-s
 # (must resolve to open), --limit/-L (at most 100, what the helper sends) and
 # --json whose every field is one of number, headRefOid, isCrossRepository,
-# statusCheckRollup. Any other flag or positional (--label, --search, --author,
+# baseRefName, statusCheckRollup. Any other flag or positional (--label, --search, --author,
 # --base, -q, ...) refuses, since each would turn it into a general work queue.
 _pr_list_baseline_check() {
   [[ "${HIVE_BASELINE_CHECK:-}" = "1" ]] || return 1
@@ -640,7 +673,7 @@ _pr_list_baseline_check() {
   IFS=',' read -ra _fields <<<"$json"
   for f in "${_fields[@]}"; do
     case "$f" in
-      number|headRefOid|isCrossRepository|statusCheckRollup) ;;
+      number|headRefOid|isCrossRepository|baseRefName|statusCheckRollup) ;;
       *) return 1 ;;
     esac
   done

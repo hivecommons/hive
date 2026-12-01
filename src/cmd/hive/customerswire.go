@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 
 	"github.com/hivecommons/hive/pkg/config"
@@ -54,6 +56,12 @@ func wireCustomers(cfg *config.Config, resolvers customers.Resolvers, logger *sl
 	if !cfg.CustomersEnabled() {
 		return nil, nil
 	}
+	// colony is the only store (#20150): a retired json or shadow setting
+	// is logged and the hive runs on colony, importing the JSON once.
+	if retired := cfg.RetiredCustomersStore(); retired != "" && logger != nil {
+		logger.Warn("[customers] customers.store / HIVE_CUSTOMERS_STORE value is retired; the colony store is used",
+			"value", retired)
+	}
 	mode := customers.ParseStoreMode(cfg.CustomersStoreMode())
 	return wireCustomersAtMode(customersDataDir, customersGraphDir, mode, resolvers, logger)
 }
@@ -62,32 +70,19 @@ func wireCustomersAt(dataDir, graphDir string, resolvers customers.Resolvers, lo
 	return wireCustomersAtMode(dataDir, graphDir, customers.StoreJSON, resolvers, logger)
 }
 
-// wireCustomersAtMode is wireCustomersAt with a customers.store mode
-// (#19855). shadow (the spoke default, #19972) and colony open
-// /data/customers/colony.db beside people.json; a colony store that cannot be
-// opened or imported leaves the section on json, people.json untouched.
+// wireCustomersAtMode is wireCustomersAt with a store state. Production runs
+// colony-only (#20150); the json and colony states are for tests and
+// offline tools. A colony store that cannot be opened leaves the section
+// off and every file untouched.
 func wireCustomersAtMode(dataDir, graphDir string, mode customers.StoreMode, resolvers customers.Resolvers, logger *slog.Logger) (*customersDashboard, func()) {
-	if mode != customers.StoreColonyOnly {
-		// A hive set back from colony-only finds no people.json: it is
-		// written back from colony.db first (#19972).
-		if restored, err := customers.RestoreFromColony(dataDir, logger); err != nil && restored {
-			// people.json was written; only the cleanup after it failed.
-			// A later colony-only boot sees people.json is newer than the
-			// migration and refuses to choose, so nothing is lost.
-			if logger != nil {
-				logger.Warn("[customers] people.json restored from the colony-only store; cleaning up after it failed",
-					"error", err)
-			}
-		} else if err != nil {
-			// No people.json: starting would begin an empty one, which a
-			// colony or shadow boot would take as the truth. Customers
-			// stays off in every mode.
-			if logger != nil {
-				logger.Error("[customers] people.json could not be restored from the colony-only store; the Customers section is off",
-					"error", err)
-			}
-			return nil, nil
+	if mode != customers.StoreColonyOnly && customersOnlyInColony(dataDir) {
+		// The data lives only in colony.db and nothing writes it back any
+		// more: starting here would begin an empty people.json. The way out
+		// is hive colony export.
+		if logger != nil {
+			logger.Error("[customers] people.json is in colony.db only; the Customers section is off outside the colony store")
 		}
+		return nil, nil
 	}
 	store, err := customers.Open(dataDir, nil)
 	if err != nil {
@@ -110,7 +105,7 @@ func wireCustomersAtMode(dataDir, graphDir string, mode customers.StoreMode, res
 	if err != nil {
 		colony = nil
 		if logger != nil {
-			logger.Error("[customers] colony store unavailable; Customers stays on people.json (customers.store json)",
+			logger.Error("[customers] colony store unavailable; Customers stays on people.json",
 				"mode", string(mode), "error", err)
 		}
 	}
@@ -336,4 +331,15 @@ func (c *customersDashboard) Export(v dashboard.CustomersViewer, id string) (any
 		return nil, customersError(err)
 	}
 	return out, nil
+}
+
+// customersOnlyInColony reports a data directory whose people.json is gone
+// while colony.db is there: after the colony-only migration it holds the
+// only copy.
+func customersOnlyInColony(dataDir string) bool {
+	if _, err := os.Stat(filepath.Join(dataDir, customers.FileName)); !errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(dataDir, customers.ColonyFileName))
+	return err == nil
 }

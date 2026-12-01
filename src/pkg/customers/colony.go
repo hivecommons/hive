@@ -31,41 +31,37 @@ import (
 // people.json. Tags, goals, satisfaction, suggestions, pins, hints, merge
 // records and the edge index stay in hive, keyed by the same person ids.
 //
-// customers.store picks the mode (config.CustomersStoreMode). Unset, a spoke
-// runs shadow until parity is confirmed on the project's own hive, then
-// colony; the hub's default is already colony (#19972):
+// colony-only is the only store a hive is configured with (#20150,
+// colony_only.go): colony.db is the only copy. The first colony-only boot
+// imports people.json and enrichment.json the way colony mode does, writes
+// everything into colony.db, reads it all back and compares, and only then
+// renames the JSON to *.migrated (kept, never deleted). Nothing writes the
+// JSON after that; ExportColony writes it back out.
 //
-//   - json: people.json and enrichment.json only. colony.db is never
-//     created; an existing one is opened only to forget a person. It is the
-//     rollback, and what a hive falls back to when colony.db cannot be used.
-//   - shadow: the first boot imports both JSON files into colony.db in one
-//     transaction, records the source hash and keeps .pre-colony copies.
-//     Every change is written to the JSON and then to colony.db. Reads come
-//     from the JSON. A parity check logs counts only.
-//   - colony: as shadow, but colony.db is authoritative for what it holds:
-//     on boot its records replace the JSON copy, and enrichment is read from
-//     it. The JSON is still written, so switching back to json loses
-//     nothing. It becomes the spoke default once parity is confirmed on the
-//     project's own hive (#19972); the hub default is already colony.
-//   - colony-only (opt-in, never the default; colony_only.go): colony.db is
-//     the only store. The first colony-only boot writes everything into it,
-//     reads it all back and compares, and only then renames people.json and
-//     enrichment.json to *.migrated. Nothing writes the JSON after that;
-//     ExportColony writes it back out for a rollback.
+// Two internal states remain. json is a people store with no colony.db
+// attached (offline tools and tests). colony is the fail-safe state of a
+// first colony-only boot that did not verify: colony.db is authoritative
+// for what it holds, the JSON is still written, and the next boot migrates
+// again. The json and shadow modes are retired.
 //
 // The JSON is always written first. A colony write that fails leaves the
 // sync marker stale, so the next boot imports again from the JSON, which is
 // never older than colony.db.
 
-// StoreMode is the customers.store mode.
+// StoreMode is the state the people store runs in. colony-only is the only
+// store a hive is configured with (#20150); the others are internal states.
 type StoreMode string
 
-// Store modes; the strings match config.CustomersStore*.
+// Store states.
 const (
-	StoreJSON   StoreMode = "json"
-	StoreShadow StoreMode = "shadow"
+	// StoreJSON is a people store with no colony.db attached: the state of
+	// offline tools and tests. No configuration selects it.
+	StoreJSON StoreMode = "json"
+	// StoreColony is the fail-safe state of a first colony-only boot whose
+	// migration did not verify: colony.db is read and the JSON still written,
+	// so the next boot can migrate again.
 	StoreColony StoreMode = "colony"
-	// StoreColonyOnly stops the JSON writes (colony_only.go, #19972).
+	// StoreColonyOnly is the colony store (colony_only.go, #19972, #20150).
 	StoreColonyOnly StoreMode = "colony-only"
 )
 
@@ -107,6 +103,10 @@ const (
 	colonyMaxByBytes = 256
 	// colonyMaxScore is the top of colony's identity score range.
 	colonyMaxScore = 1.0
+	// colonyOrphanFloor and colonyMaxOrphanPercent bound how many people
+	// one boot may forget because people.json no longer holds them.
+	colonyOrphanFloor      = 10
+	colonyMaxOrphanPercent = 10
 	// colonyCompactTxBytes bounds one compaction transaction.
 	colonyCompactTxBytes = 64 << 20
 )
@@ -175,7 +175,7 @@ type ColonyParity struct {
 // ParseStoreMode reads a mode; anything unknown is json.
 func ParseStoreMode(raw string) StoreMode {
 	switch m := StoreMode(strings.ToLower(strings.TrimSpace(raw))); m {
-	case StoreShadow, StoreColony, StoreColonyOnly:
+	case StoreColony, StoreColonyOnly:
 		return m
 	}
 	return StoreJSON
@@ -437,6 +437,14 @@ func (c *Colony) forgetOrphansLocked(keep map[string]bool) error {
 		if !keep[id] {
 			orphans = append(orphans, id)
 		}
+	}
+	// A burst of people missing from people.json looks like a lost or
+	// half-restored file, not forgets, and a forget tombstones for good:
+	// none is forgotten this boot (as on the hub).
+	if limit := max(colonyOrphanFloor, len(keep)*colonyMaxOrphanPercent/100); len(orphans) > limit {
+		c.logWarn("[customers] too many people missing from people.json; none forgotten this boot",
+			"orphans", len(orphans), "limit", limit)
+		return nil
 	}
 	for _, id := range orphans {
 		if _, pending := c.marker.PendingForget[id]; !pending {
@@ -1510,12 +1518,12 @@ func forgetInEnrichmentBackup(ep, id string) error {
 }
 
 // ForgetOffline is Forget's colony half in json mode: colony.db and the
-// .pre-colony backups may remain from an earlier shadow or colony run, and a
+// .pre-colony backups may remain from an earlier run, and a
 // forgotten person must leave them too. forgets maps each person id to the
 // tombstones hive wrote for them. It opens colony.db only if it exists and
 // never creates it. What it cannot finish (colony.db damaged, locked or
 // written by a newer release) is recorded in colony-sync.json and retried by
-// the next forget and by the next shadow or colony boot; the error is
+// the next forget and by the next colony boot; the error is
 // returned for the log only, since people.json has already forgotten them.
 func ForgetOffline(dir string, forgets map[string][]string, now func() time.Time) error {
 	colonyFileMu.Lock()

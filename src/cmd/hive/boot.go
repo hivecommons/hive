@@ -56,6 +56,7 @@ import (
 	"github.com/hivecommons/hive/pkg/search"
 	"github.com/hivecommons/hive/pkg/snapshot"
 	"github.com/hivecommons/hive/pkg/startrec"
+	"github.com/hivecommons/hive/pkg/taskworkflow"
 	"github.com/hivecommons/hive/pkg/tokens"
 	"github.com/hivecommons/hive/pkg/writeback"
 )
@@ -174,21 +175,24 @@ type boot struct {
 	// userSessions is the one Sessions runtime behind /api/sessions; the
 	// dashboard dependencies are rebuilt, the runtime (and its workspace
 	// lock) is not. See userSessionRuntime.
-	userSessions                  *cruxruntime.UserSessions
-	ciFailureKicker               *ciFailureKicker
-	gov                           *governor.Governor
-	sched                         *scheduler.Scheduler
-	notifier                      *notify.Notifier
-	repoTargetMisconfigured       func() bool
-	repoTargetIssueMessage        func() string
-	advisoryIssues                map[string]int
-	advisoryStore                 *advisory.Store
-	agentMgr                      hostedRuntime
-	approvalDesk                  *toolapprove.Desk
-	approvalInbox                 *toolapprove.Inbox
-	dashChat                      *dashchat.Bot
-	issueClaims                   *claims.Ledger
-	dashSrv                       *dashboard.Server
+	userSessions            *cruxruntime.UserSessions
+	ciFailureKicker         *ciFailureKicker
+	gov                     *governor.Governor
+	sched                   *scheduler.Scheduler
+	notifier                *notify.Notifier
+	repoTargetMisconfigured func() bool
+	repoTargetIssueMessage  func() string
+	advisoryIssues          map[string]int
+	advisoryStore           *advisory.Store
+	agentMgr                hostedRuntime
+	approvalDesk            *toolapprove.Desk
+	approvalInbox           *toolapprove.Inbox
+	dashChat                *dashchat.Bot
+	issueClaims             *claims.Ledger
+	dashSrv                 *dashboard.Server
+	// taskEngine runs task workflows (hivecommons/hive#20642); nil unless
+	// workflow.tasks.enabled is on.
+	taskEngine                    *taskworkflow.Engine
 	writeback                     *writeback.Gate
 	writebackOnce                 sync.Once
 	sessionTaintOnce              sync.Once
@@ -390,7 +394,7 @@ type boot struct {
 	// (hivecommons/hive#18742); nil when customers are off.
 	customers *customersDashboard
 	// customersEnricher holds the colony providers across enrichment
-	// passes (customers.enrichment, off by default); built on first use.
+	// passes (customers.enrichment); built on first use.
 	customersEnricher *customersEnricher
 	// meetingsLive is the Spektacular live loop (hivecommons/hive#18291).
 	meetingsLive *live.Runner

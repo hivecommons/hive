@@ -1,12 +1,12 @@
 {
   "openapi": "3.0.3",
   "info": {
-    "title": "KubeStellar Hive API",
-    "description": "Reference for the KubeStellar Hive Dashboard API. Covers the dashboard server's registered GET/POST/PUT/DELETE operations.",
+    "title": "Hive API",
+    "description": "Reference for the Hive Dashboard API. Covers the dashboard server's registered GET/POST/PUT/DELETE operations.",
     "version": "1.0.0",
     "contact": {
-      "name": "KubeStellar",
-      "url": "https://kubestellar.io"
+      "name": "Hive Commons",
+      "url": "https://hivecommons.dev"
     },
     "license": {
       "name": "Apache 2.0",
@@ -20,6 +20,10 @@
     }
   ],
   "tags": [
+    {
+      "name": "Task workflows",
+      "description": "Executable DAG task workflows (workflow.tasks); see src/docs/task-workflows.md."
+    },
     {
       "name": "Status",
       "description": "Live hive status and monitoring"
@@ -102,6 +106,338 @@
     }
   ],
   "paths": {
+    "/api/task-workflows/settings": {
+      "get": {
+        "tags": [
+          "Task workflows"
+        ],
+        "summary": "Task workflow settings",
+        "description": "The saved workflow.tasks block, effective values after env overrides, which keys an env var overrides, whether the runner is running, and whether a restart is needed. Works while the feature is off.",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "404": {
+            "description": "Task workflows are off (workflow.tasks.enabled), or the workflow or run does not exist"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Task workflows"
+        ],
+        "summary": "Save task workflow settings",
+        "description": "Saves the workflow.tasks block. Turning enabled on or off takes a restart; other knobs apply at the runner's next tick. Owner only; audited.",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "404": {
+            "description": "Task workflows are off (workflow.tasks.enabled), or the workflow or run does not exist"
+          },
+          "403": {
+            "description": "Owner access required"
+          }
+        }
+      }
+    },
+    "/api/task-workflows": {
+      "get": {
+        "tags": [
+          "Task workflows"
+        ],
+        "summary": "List task workflows",
+        "description": "Saved task workflows with revision, enabled state, schedule and last run.",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "404": {
+            "description": "Task workflows are off (workflow.tasks.enabled), or the workflow or run does not exist"
+          }
+        }
+      }
+    },
+    "/api/task-workflows/validate": {
+      "post": {
+        "tags": [
+          "Task workflows"
+        ],
+        "summary": "Validate a task workflow",
+        "description": "Validates a TaskWorkflow given as yaml or workflow and returns diagnostics.",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "404": {
+            "description": "Task workflows are off (workflow.tasks.enabled), or the workflow or run does not exist"
+          }
+        }
+      }
+    },
+    "/api/task-workflows/{name}": {
+      "get": {
+        "tags": [
+          "Task workflows"
+        ],
+        "summary": "Get a task workflow",
+        "description": "The saved definition, its YAML and current diagnostics.",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "404": {
+            "description": "Task workflows are off (workflow.tasks.enabled), or the workflow or run does not exist"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Task workflows"
+        ],
+        "summary": "Save a task workflow",
+        "description": "Saves {yaml|workflow, enabled}. A workflow with validation errors can be saved only disabled (422 otherwise). Owner only; audited.",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "404": {
+            "description": "Task workflows are off (workflow.tasks.enabled), or the workflow or run does not exist"
+          },
+          "403": {
+            "description": "Owner access required"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Task workflows"
+        ],
+        "summary": "Delete a task workflow",
+        "description": "Refused with 409 while a run is active; revokes the workflow's run-trigger tokens. Owner only; audited.",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "404": {
+            "description": "Task workflows are off (workflow.tasks.enabled), or the workflow or run does not exist"
+          },
+          "403": {
+            "description": "Owner access required"
+          }
+        }
+      }
+    },
+    "/api/task-workflows/{name}/runs": {
+      "get": {
+        "tags": [
+          "Task workflows"
+        ],
+        "summary": "List runs",
+        "description": "Runs of the workflow, newest first.",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "404": {
+            "description": "Task workflows are off (workflow.tasks.enabled), or the workflow or run does not exist"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Task workflows"
+        ],
+        "summary": "Start a run",
+        "description": "Starts a run with {params}; answers 202 with run_id. Owner only; audited.",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "404": {
+            "description": "Task workflows are off (workflow.tasks.enabled), or the workflow or run does not exist"
+          },
+          "202": {
+            "description": "Run started"
+          },
+          "403": {
+            "description": "Owner access required"
+          }
+        }
+      }
+    },
+    "/api/task-workflows/{name}/runs/{run}": {
+      "get": {
+        "tags": [
+          "Task workflows"
+        ],
+        "summary": "Get a run",
+        "description": "The run with its spec snapshot, params, steps and attempts.",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "404": {
+            "description": "Task workflows are off (workflow.tasks.enabled), or the workflow or run does not exist"
+          }
+        }
+      }
+    },
+    "/api/task-workflows/{name}/runs/{run}/cancel": {
+      "post": {
+        "tags": [
+          "Task workflows"
+        ],
+        "summary": "Cancel a run",
+        "description": "Starts no new step and marks unfinished steps cancelled; agents already working are not interrupted. Owner only; audited.",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "404": {
+            "description": "Task workflows are off (workflow.tasks.enabled), or the workflow or run does not exist"
+          },
+          "403": {
+            "description": "Owner access required"
+          }
+        }
+      }
+    },
+    "/api/task-workflows/{name}/runs/{run}/rerun": {
+      "post": {
+        "tags": [
+          "Task workflows"
+        ],
+        "summary": "Re-run",
+        "description": "Starts a new run with the same params on the current spec. Owner only; audited.",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "404": {
+            "description": "Task workflows are off (workflow.tasks.enabled), or the workflow or run does not exist"
+          },
+          "403": {
+            "description": "Owner access required"
+          }
+        }
+      }
+    },
+    "/api/task-workflows/{name}/runs/{run}/steps/{step}/approve": {
+      "post": {
+        "tags": [
+          "Task workflows"
+        ],
+        "summary": "Approve a held step",
+        "description": "Releases a step with approval: required. Owner only; audited.",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "404": {
+            "description": "Task workflows are off (workflow.tasks.enabled), or the workflow or run does not exist"
+          },
+          "403": {
+            "description": "Owner access required"
+          }
+        }
+      }
+    },
+    "/api/task-workflows/{name}/tokens": {
+      "get": {
+        "tags": [
+          "Task workflows"
+        ],
+        "summary": "List run-trigger tokens",
+        "description": "Tokens of the workflow, without secrets or hashes. Owner only; audited.",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "404": {
+            "description": "Task workflows are off (workflow.tasks.enabled), or the workflow or run does not exist"
+          },
+          "403": {
+            "description": "Owner access required"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Task workflows"
+        ],
+        "summary": "Create a run-trigger token",
+        "description": "Creates {name, ttl_days}; the token is returned once. Owner only; audited.",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "404": {
+            "description": "Task workflows are off (workflow.tasks.enabled), or the workflow or run does not exist"
+          },
+          "403": {
+            "description": "Owner access required"
+          }
+        }
+      }
+    },
+    "/api/task-workflows/{name}/tokens/{id}": {
+      "delete": {
+        "tags": [
+          "Task workflows"
+        ],
+        "summary": "Revoke a run-trigger token",
+        "description": "Revokes the token at once. Owner only; audited.",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "404": {
+            "description": "Task workflows are off (workflow.tasks.enabled), or the workflow or run does not exist"
+          },
+          "403": {
+            "description": "Owner access required"
+          }
+        }
+      }
+    },
+    "/api/task-workflows/hooks/{name}/runs": {
+      "post": {
+        "tags": [
+          "Task workflows"
+        ],
+        "summary": "Start a run with a run-trigger token",
+        "description": "Authorization: Bearer htw_... scoped to this workflow. Every use and refusal is audited; refusals are rate limited.",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "404": {
+            "description": "Task workflows are off (workflow.tasks.enabled), or the workflow or run does not exist"
+          },
+          "202": {
+            "description": "Run started"
+          }
+        }
+      }
+    },
+    "/api/task-workflows/hooks/{name}/runs/{run}": {
+      "get": {
+        "tags": [
+          "Task workflows"
+        ],
+        "summary": "Read run status with a run-trigger token",
+        "description": "Status, steps, attempts and results of a run of the token's workflow.",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "404": {
+            "description": "Task workflows are off (workflow.tasks.enabled), or the workflow or run does not exist"
+          }
+        }
+      }
+    },
     "/api/companion/info": {
       "get": {
         "tags": [

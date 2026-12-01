@@ -207,6 +207,12 @@ func workflowDispatchItems(ctx context.Context, cfg *config.Config, ghClient *gi
 		}
 	}
 	for _, b := range cfg.Project.WorkflowBindings {
+		// The draft listing is a GitHub read: on a mixed hive a forge repo's
+		// binding would list a same-named GitHub repo's drafts and hand their
+		// numbers off as the forge repo's (hivecommons/hive#19709).
+		if githubClientForRepo(cfg, ghClient, b.Repo) == nil {
+			continue
+		}
 		p := ghClient.WorkflowModelFor(b.Repo)
 		if !dispatchesPRState(p) {
 			continue
@@ -239,10 +245,17 @@ func dispatchesPRState(p *workflowmodel.Profile) bool {
 	return false
 }
 
-// workflowDispatchReplyFor is the cached reply lookup the planner uses.
-func workflowDispatchReplyFor(ctx context.Context, ghClient *github.Client) func(d github.WorkflowDispatch) (github.DispatchReply, bool, error) {
+// workflowDispatchReplyFor is the cached reply lookup the planner uses. The
+// reply is read from the item's GitHub comments, so on a mixed hive a forge
+// item's lookup fails closed (errRepoNotOnGitHub: the item is skipped with a
+// reply error) instead of reading a same-named GitHub repo's comments
+// (hivecommons/hive#19709). A GitHub-only hive reads exactly as before.
+func workflowDispatchReplyFor(ctx context.Context, cfg *config.Config, ghClient *github.Client) func(d github.WorkflowDispatch) (github.DispatchReply, bool, error) {
 	rt := workflowDispatchRT
 	return func(d github.WorkflowDispatch) (github.DispatchReply, bool, error) {
+		if githubClientForRepo(cfg, ghClient, d.Repo) == nil {
+			return github.DispatchReply{}, false, errRepoNotOnGitHub
+		}
 		ref := d.Ref() + "|" + d.Target.Reply
 		at := d.UpdatedAt
 		rt.mu.Lock()
@@ -290,7 +303,7 @@ func planWorkflowDispatchKicks(ctx context.Context, cfg *config.Config, ghClient
 	dlog := rt.dispatchLog(cfg, logger)
 	now := time.Now()
 	items := workflowDispatchItems(ctx, cfg, ghClient, actionable, logger)
-	reply := workflowDispatchReplyFor(ctx, ghClient)
+	reply := workflowDispatchReplyFor(ctx, cfg, ghClient)
 	if rt.absences == nil {
 		rt.absences = map[string]int{}
 	}

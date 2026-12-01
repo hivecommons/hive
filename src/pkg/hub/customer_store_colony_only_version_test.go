@@ -68,7 +68,7 @@ func TestHubColonyOnlyGuardReopens(t *testing.T) {
 // A store that never went colony-only is not guarded: older images keep
 // opening it.
 func TestHubColonyOnlyGuardNotSetOutsideColonyOnly(t *testing.T) {
-	for _, mode := range []string{hubCustomerStoreShadow, hubCustomerStoreColony} {
+	for _, mode := range []string{hubCustomerStoreColony} {
 		t.Run(mode, func(t *testing.T) {
 			defer helperSetupTempDirs(t)()
 			fixtureUsers(t)
@@ -78,20 +78,6 @@ func TestHubColonyOnlyGuardNotSetOutsideColonyOnly(t *testing.T) {
 				t.Fatalf("older image open of a %s store = %v", mode, err)
 			}
 		})
-	}
-}
-
-// Rolling back from colony-only drops the guard with the marker.
-func TestHubColonyOnlyGuardClearedByRollback(t *testing.T) {
-	defer helperSetupTempDirs(t)()
-	fixtureUsers(t)
-	useHubCustomerStore(t, hubCustomerStoreColonyOnly)
-	closeHubCustomerStore()
-	useHubCustomerStore(t, hubCustomerStoreColony)
-	closeHubCustomerStore()
-
-	if err := openAsOlderImage(t); err != nil {
-		t.Fatalf("older image open after rollback = %v", err)
 	}
 }
 

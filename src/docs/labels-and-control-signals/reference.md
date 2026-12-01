@@ -272,13 +272,15 @@ If the head SHA changes while held, lifting the hold causes Hive to comment and 
 
 Commit committer dates and SHA-keyed `check_suite` / `status` times are never used; a push after the lift, or a head the hive never saw while held, still re-holds.
 
+Only the hive's own mergeability upkeep may merge the base into a held PR without re-holding it (#10437, #14534). A merge-from-base an author agent pushes itself is drift, even when the net patch is unchanged (#20453). The default quality, ci-maintainer and scanner policies therefore tell agents never to merge or rebase the base branch into a PR that carries any hold label (`hold`, `on-hold`, `hold/review`, `do-not-merge/hold`, `hive-pause/...`), `ready-for-review` or `decision-needed`, or that the agent's kick marks `held for human review`, and to leave base-sync to the upkeep. The pr-follow-up route also stops sending its "merge or rebase onto the base" repair event to held PRs, and the held-PR CI-repair marker says not to merge or rebase the base.
+
 **Who applies it:** Hive.
 
 **Checked by:** Holdguard ledger. **When:** Governor holdguard pass.
 
-**Release or override.** Human removes the re-applied `decision-needed`
+**Release or override.** Either a human removes the re-applied `decision-needed`, or a trusted merger (a non-bot GitHub `User` with at least the `merger` role in `dashboard.authorized_users`, not a Hive account) submits an approval whose standing state is APPROVED on the exact current head after the guard's drift notice (#20451). The approval path releases only the guard's own re-hold — the latest `decision-needed` labeled event must be the App bot's, matched to the recorded label event (or, for legacy entries, an unedited guard notice within a minute before it) — and rechecks the live head and label just before removal. Other hold labels and merge requirements still apply.
 
-**Configuration and implementation.** Built-in `holdguard.ReHoldLabel` (`src/pkg/holdguard/holdguard.go:1-43`)
+**Configuration and implementation.** Built-in `holdguard.ReHoldLabel` (`src/pkg/holdguard/holdguard.go:1-43`, `src/pkg/github/hold_guard_approval.go`)
 
 #### `hold` from SHA-hold (before #18468)
 

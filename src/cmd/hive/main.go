@@ -1958,6 +1958,7 @@ func (b *boot) bootAdvisoryWith(deps bootAdvisoryDeps) bool {
 		TaskMCPLaunchToken: b.taskMCPLaunchTokenForAgents,
 		BobSessionPrefix:   b.cfg.Governor.Bob.SessionPrefix,
 		ExperimentEnv:      experimentAgentEnv(b.cfg, os.Getenv),
+		NonGitHubForge:     b.nonGitHubForge,
 		InferenceDefaultModel: func(backend string) string {
 			return b.cfg.Governor.DefaultInferenceModel(backend)
 		},
@@ -2073,6 +2074,29 @@ func (b *boot) taskMCPLaunchTokenForAgents(scope taskmcp.LaunchScope) string {
 		return ""
 	}
 	return token
+}
+
+// nonGitHubForgeMixed is what nonGitHubForge returns for a hive whose repos
+// are all off GitHub but not all on the project's forge (for example a
+// Forgejo hive with one repo moved to GitLab by repo_policies). The gh wrapper
+// gives such a hive the generic hint, not the Forgejo relay tools.
+const nonGitHubForgeMixed = "mixed"
+
+// nonGitHubForge is crux.ProjectContext.NonGitHubForge: the hive's forge kind
+// when every repo is off GitHub (config.AllReposOffGitHub), else "". It reports
+// Forgejo under the same predicate as the scheduler's hiveOnForgejoOnly, so
+// the wrapper names the Forgejo relays only when the kick text does too.
+func (b *boot) nonGitHubForge() string {
+	if b.cfg == nil || !b.cfg.AllReposOffGitHub() {
+		return ""
+	}
+	kind := b.cfg.Project.ForgeKind()
+	for _, repo := range b.cfg.Project.Repos {
+		if b.cfg.ForgeKindForRepo(repo) != kind {
+			return nonGitHubForgeMixed
+		}
+	}
+	return kind
 }
 
 // appBotUserIDResolver returns the lazy lookup of the App bot's GitHub USER id
@@ -2665,6 +2689,10 @@ func (b *boot) bootState() { b.bootStateWith(defaultBootStateDeps()) }
 // bootStateWith is bootState with its disk reads/writes injected; see
 // bootStateDeps.
 func (b *boot) bootStateWith(deps bootStateDeps) {
+	// Runs after the persisted pauses are replayed, on every path, so an
+	// agent paused only by its per-agent file shows that file as the cause
+	// (hivecommons/hive#20628).
+	defer attributeAgentFilePauses(b.cfg, b.agentMgr, b.logger)
 	var stateErr error
 	b.saved, stateErr = deps.loadState(b.logger)
 	if stateErr != nil {
@@ -3533,6 +3561,8 @@ func (b *boot) bootKnowledgeWith(deps bootKnowledgeDeps) {
 	b.startCLIMemoryDrainRequests()
 	// hive-status: read-only agent health for the supervisor (#20372).
 	b.startAgentStatusRequests()
+	// Task workflows (#20642): off unless workflow.tasks.enabled.
+	b.taskEngine = b.startTaskWorkflows()
 
 	// Generated repository code maps (#11106); opt-in, connects its vault
 	// before stores are registered with the primer below.
@@ -3942,8 +3972,9 @@ func (b *boot) bootDashboardAPIWith(deps bootDashboardAPIDeps) {
 			logger:      b.logger,
 		})
 		b.cleanup.push(svc.startCustomersProfileFill(b.ctx))
-		// Customers enrichment: public affiliation from cncf/gitdm, off
-		// unless customers.enrichment and its gitdm switch are on.
+		// Customers enrichment: public affiliation from cncf/gitdm (on by
+		// default with Customers) and devstats activity (on by default only
+		// on a CNCF-project hive); explicit switches win.
 		wireCustomersEnrichment(svc.svc, customersDataDir, b.customersMentionConfig, b.logger)
 		b.dashSrv.SetCustomersService(svc)
 		if b.sched != nil {
@@ -4642,11 +4673,11 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 		// proxy accepts it as the lane's identity alongside the
 		// HIVE_GIT_BOT_EMAIL_DOMAIN one. Read per call: cfg reloads.
 		if botUserID := b.appBotUserIDResolver(); botUserID != nil {
+			// While the bot's user id is unresolved the answer is
+			// AppBotIdentityPending, so pushes are refused until it resolves
+			// (fail closed, #19545).
 			b.githubProxy.SetAppBotIdentityFunc(func() (int64, string) {
-				if !b.cfg.GitHub.AppAuthoredPRsEnabled() {
-					return 0, ""
-				}
-				return botUserID(), b.cfg.GitHub.BotLogin()
+				return proxy.AppBotPushIdentity(b.cfg.GitHub.AppAuthoredPRsEnabled(), botUserID, b.cfg.GitHub.BotLogin())
 			})
 		}
 		// #1861: the proxy resolves an identified agent to its hub-held scoped

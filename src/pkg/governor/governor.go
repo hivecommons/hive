@@ -1319,6 +1319,16 @@ func (g *Governor) budgetExempt(agentName string) bool {
 	return false
 }
 
+// BudgetGateClosedFor reports whether the weekly budget gate stops a kick
+// to agentName: the budget is exhausted and the agent is not on the
+// exemption list. Task workflows (hivecommons/hive#20642) ask before every
+// step kick and pause the run instead of failing it.
+func (g *Governor) BudgetGateClosedFor(agentName string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.budgetExhausted() && !g.budgetExempt(agentName)
+}
+
 // AllowResumeKick reports whether a crash-restarted agent may receive an
 // immediate "resume" kick ahead of its scheduled cadence slot, and records
 // the grant. The early kick exists so an agent whose CLI crashed mid-task

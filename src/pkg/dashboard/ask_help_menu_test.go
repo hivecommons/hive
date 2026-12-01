@@ -42,6 +42,30 @@ func TestAskHelpItemsStartHiddenAndOpenThePanel(t *testing.T) {
 	}
 }
 
+// TestHeaderHasNoAskButtonOnlyHelpAskHive pins the removal of the redundant
+// header Ask button: the top bar holds no Ask opener slot, the loader asks
+// the panel for no opener, and the Help menu still carries Ask Hive.
+func TestHeaderHasNoAskButtonOnlyHelpAskHive(t *testing.T) {
+	page := indexHTML(t)
+	start := strings.Index(page, `<header id="oc-topbar"`)
+	end := strings.Index(page, `</header>`)
+	if start < 0 || end < start {
+		t.Fatal("top bar header not found")
+	}
+	header := page[start:end]
+	if strings.Contains(header, `id="hive-ask-slot"`) || strings.Contains(header, `hive-ask-opener`) {
+		t.Error("the header must not render its own Ask button")
+	}
+	if !strings.Contains(page, `window.HiveAsk.mount({ opener: false`) {
+		t.Error("the loader must mount the panel with no header opener")
+	}
+	menu := regexp.MustCompile(`(?s)<div id="oc-help-menu"[^>]*>.*?</div>`).FindString(header)
+	item := regexp.MustCompile(`<button[^>]*id="ask-help-menu-item"[^>]*>[^<]*Ask Hive</button>`).FindString(menu)
+	if item == "" || !strings.Contains(item, `data-action="openAskFromHelp"`) {
+		t.Errorf("the Help menu must still offer Ask Hive: %q", menu)
+	}
+}
+
 // askHelpMenuStubJS is a small DOM for the Ask loader and the shared panel:
 // element ids are registered on setAttribute, listeners fire on demand, and
 // focus is recorded on document.activeElement.
@@ -74,7 +98,7 @@ global.document = {
 };
 global.window = global;
 function askItem(id) { const el = new AskEl('a'); el.setAttribute('id', id); el.style.display = 'none'; return el; }
-const slot = new AskEl('span'); slot.setAttribute('id', 'hive-ask-slot');
+const helpBtn = new AskEl('button'); helpBtn.setAttribute('id', 'welcome-topbar-btn');
 const menuItem = askItem('ask-help-menu-item');
 const navItem = askItem('ask-nav-item');
 let statusBody = { enabled: true, consented: false, disclosure: 'notice', docs_url: 'https://docs.hivecommons.dev/', text_version: 'v1' };
@@ -94,7 +118,8 @@ const loadedScript = () => document.head.children.find(c => c.tagName === 'SCRIP
 // the items stay hidden. With it on but the backend refusing this person, the
 // items stay hidden and open() reports no panel. With the panel built, both
 // items show, choosing one closes the Help menu and the phone drawer and opens
-// the panel with focus inside it, and close() hands focus back to the opener.
+// the panel with focus inside it, and close() hands focus back to the Help
+// button. No header Ask button is built.
 func TestAskHelpItemsFollowThePanel(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -112,7 +137,7 @@ func TestAskHelpItemsFollowThePanel(t *testing.T) {
 	script := askHelpMenuStubJS + "\n" + strings.Join([]string{
 		jsConstLine(t, html, "ASK_PANEL_SCRIPT"),
 		jsConstLine(t, html, "ASK_PANEL_STYLE"),
-		jsConstLine(t, html, "ASK_SLOT_ID"),
+		jsConstLine(t, html, "ASK_RETURN_FOCUS_ID"),
 		jsConstLine(t, html, "ASK_HELP_ITEM_IDS"),
 		jsFunc(t, html, "askShowHelpItems"),
 		jsFunc(t, html, "openAskFromHelp"),
@@ -155,15 +180,13 @@ func TestAskHelpItemsFollowThePanel(t *testing.T) {
   assert.strictEqual(panel.hidden, true, 'the panel starts closed');
   assert.strictEqual(menuItem.style.display, '', 'the top bar Help item must show once the panel is built');
   assert.strictEqual(navItem.style.display, '', 'the sidebar Help item must show once the panel is built');
-  const opener = slot.children[0];
-  assert.strictEqual(opener.getAttribute('aria-expanded'), 'false');
+  assert.ok(!document.body.children.some(c => c.className === 'hive-ask-opener'), 'no header Ask button may be built');
 
   // Choosing Ask Hive: Help menu and drawer close, the panel opens with focus inside.
   calls.length = 0;
   openAskFromHelp();
   assert.deepStrictEqual(calls, [['closeHelpMenu', false], ['drawer']]);
   assert.strictEqual(panel.hidden, false, 'Ask Hive must open the panel');
-  assert.strictEqual(opener.getAttribute('aria-expanded'), 'true');
   assert.ok(document.documentElement.classList.contains('hive-ask-open'));
   assert.strictEqual(document.activeElement && document.activeElement.textContent, 'I understand, continue', 'focus goes to the consent button before consent');
 
@@ -173,20 +196,21 @@ func TestAskHelpItemsFollowThePanel(t *testing.T) {
   assert.strictEqual(panel.hidden, false);
   assert.strictEqual(document.activeElement && document.activeElement.textContent, 'I understand, continue');
 
-  // close() reuses the panel's own close: hidden, collapsed, focus on the opener.
+  // close() reuses the panel's own close: hidden, focus on the Help button.
   assert.strictEqual(window.HiveAsk.close(), true);
   assert.strictEqual(panel.hidden, true);
-  assert.strictEqual(opener.getAttribute('aria-expanded'), 'false');
   assert.ok(!document.documentElement.classList.contains('hive-ask-open'));
-  assert.strictEqual(document.activeElement, opener);
+  assert.strictEqual(document.activeElement, helpBtn);
+  document.activeElement = null;
   assert.strictEqual(window.HiveAsk.close(), true, 'close() on a closed panel is a no-op');
-  assert.strictEqual(document.activeElement, opener);
+  assert.strictEqual(document.activeElement, null);
 
-  // The opener chip still toggles the same panel.
-  opener.fire('click');
+  // Escape closes it too and also returns focus to the Help button.
+  openAskFromHelp();
   assert.strictEqual(panel.hidden, false);
-  opener.fire('click');
+  panel.fire('keydown', { key: 'Escape' });
   assert.strictEqual(panel.hidden, true);
+  assert.strictEqual(document.activeElement, helpBtn);
 })().catch(e => { console.error(e); process.exit(1); });
 `
 	if out, err := runNodeStdin(node, script); err != nil {

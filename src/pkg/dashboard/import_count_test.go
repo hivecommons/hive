@@ -105,8 +105,10 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// counts approved reviewer rules from, so it reads the same vault the
 	// review-feedback sweep writes (hivecommons/hive#20128), plus pkg/holdguard
 	// so dashboard releases record the reviewed head in the same ledger used
-	// by the governor (hivecommons/hive#20164).
-	const maxDashboardInternalImports = 82
+	// by the governor (hivecommons/hive#20164), plus pkg/taskworkflow, whose
+	// engine, store and token store the /api/task-workflows handlers answer
+	// from once SetTaskWorkflows hands them over (hivecommons/hive#20645).
+	const maxDashboardInternalImports = 83
 
 	entries, err := os.ReadDir(".")
 	if err != nil {

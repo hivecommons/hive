@@ -88,26 +88,32 @@ function opsSortableTable(id,opts){return {rows:opts.rows,ariaSort:()=> 'none',h
 const entries=[{github_username:'alice',rank:1,tasks_completed:10,tasks_failed:2,abandoned:7},
  {github_username:'bob',rank:2,tasks_completed:5}];
 `
-	landingJS := common + extractJSFunc(t, landing, "function lbRow(e,rank){") + "\n" +
+	landingJS := common + rankingsClankerBlock(t, landing) + "\n" +
+		extractJSFunc(t, landing, "function lbRow(e,rank){") + "\n" +
 		extractJSFunc(t, landing, "function renderLeaderboard(contribs){") + `
 renderLeaderboard(entries);
 assert.match(panel.innerHTML, /Abandoned/);
-assert.match(lbRow(entries[0],1), /<div class="lb-stat">7<\/div><\/div>$/);
-assert.match(lbRow(entries[1],2), /<div class="lb-stat">0<\/div><\/div>$/);
+// Abandoned is the eighth cell; the clanker MTTR and Rework cells follow it.
+assert.match(lbRow(entries[0],1), /<div class="lb-stat">7<\/div><div class="lb-stat lb-clanker">/);
+assert.match(lbRow(entries[1],2), /<div class="lb-stat">0<\/div><div class="lb-stat lb-clanker">/);
 `
 	dashboardJS := common + `
 const CONTRIBUTOR_AVATAR_PX=32;
 function linkedAvatar(){return '';}
 function trustTierBadge(){return '';}
 function setIfChanged(el,html){el.innerHTML=html;}
-` + extractJSFunc(t, string(dashboard), "function leaderboardStagesText(e) {") + "\n" +
+const CLANKER_LOW_SAMPLE_N=5;
+` + extractJSFunc(t, string(dashboard), "function clankerDuration(sec) {") + "\n" +
+		extractJSFunc(t, string(dashboard), "function clankerWindowText(w, kind) {") + "\n" +
+		extractJSFunc(t, string(dashboard), "function clankerStatsCell(st, kind) {") + "\n" +
+		extractJSFunc(t, string(dashboard), "function leaderboardStagesText(e) {") + "\n" +
 		extractJSFunc(t, string(dashboard), "function renderLeaderboard(entries) {") + `
 renderLeaderboard(entries);
 assert.match(panel.innerHTML, />Abandoned<\/th>/);
 const rows=panel.innerHTML.match(/<tbody>([\s\S]*)<\/tbody>/)[1].split('</tr>').filter(r=>r.trim());
 assert.equal(rows.length,2);
-assert.match(rows[0], />7<\/td>\s*$/);
-assert.match(rows[1], />0<\/td>\s*$/);
+assert.match(rows[0], />7<\/td>\s*<td class="contrib-lb-stat">/);
+assert.match(rows[1], />0<\/td>\s*<td class="contrib-lb-stat">/);
 `
 	for name, script := range map[string]string{"landing": landingJS, "dashboard": dashboardJS} {
 		t.Run(name, func(t *testing.T) {

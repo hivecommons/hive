@@ -22,6 +22,11 @@
     // A row shows this many identity pills and tag pills, then "+N".
     const CUSTOMERS_SOURCE_PILLS_SHOWN = 2;
     const CUSTOMERS_TAG_PILLS_SHOWN = 3;
+    // A row that moved by less than this after a re-draw is left alone.
+    const CUSTOMERS_ANCHOR_MIN_DELTA_PX = 1;
+    // When an opened profile starts below the bottom of the screen, the page
+    // scrolls just enough to show this much of its top, and no more.
+    const CUSTOMERS_REVEAL_PX = 48;
     // A GitHub login: letters, digits and single hyphens, at most 39 long.
     const CUSTOMERS_GITHUB_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
     // The avatar box is 28 CSS pixels (see .customers-avatar); the picture is
@@ -146,7 +151,7 @@
     // What the panel remembers across a refresh: which disclosures are open
     // (the Suggested group and each "Why is this suggested?"), which groups
     // are expanded, and which picker is showing.
-    let _customersUi = { open: {}, expanded: {}, picker: '', profilePicker: false, focusRow: '' };
+    let _customersUi = { open: {}, expanded: {}, picker: '', profilePicker: false, focusRow: '', anchorRow: '', revealRow: '' };
 
     function customersInitial(name) {
       const m = /[A-Za-z0-9]/.exec(String(name || ''));
@@ -778,6 +783,12 @@
       refreshSectionCardShell('customers-section');
       const host = document.getElementById('customers-panel');
       if (!host) return;
+      // A row to keep in place or to bring into view belongs to this re-draw
+      // only; a later background refresh must not act on it.
+      const anchorId = _customersUi.anchorRow;
+      const revealId = _customersUi.revealRow;
+      _customersUi.anchorRow = '';
+      _customersUi.revealRow = '';
       if (_customersError && !_customersData) {
         host.innerHTML = '<p class="kc-error muted-xs">' + escapeHtml(_customersError) + '</p>';
         setSectionSummary('customers-section', 'unavailable');
@@ -789,19 +800,61 @@
       // Typing in a form must survive the background refresh.
       const active = document.activeElement;
       if (active && host.contains(active) && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT')) return;
-      // A refresh keeps the page where the person was reading.
+      // A refresh keeps the page where the person was reading. An expand or
+      // collapse keeps the row that was clicked where it was on screen.
       const y = window.scrollY;
+      const anchorEl = anchorId ? customersRowEl(host, anchorId) : null;
+      const anchorTop = anchorEl ? anchorEl.getBoundingClientRect().top : null;
       host.innerHTML = customersListHtml(data);
-      if (Math.abs(window.scrollY - y) > 1) window.scrollTo(window.scrollX, y);
+      if (Math.abs(window.scrollY - y) > CUSTOMERS_ANCHOR_MIN_DELTA_PX) window.scrollTo(window.scrollX, y);
+      if (anchorTop !== null) customersKeepRow(host, anchorId, anchorTop);
+      else if (revealId) customersRevealRow(host, revealId);
       const pick = host.querySelector('[data-customers-picker] [data-customers-field="picker-filter"]');
       if (pick && _customersUi.focusPicker) { _customersUi.focusPicker = false; pick.focus(); }
-      // A toggle re-draws the list; the focus goes back to the chevron it came from.
+      // A toggle re-draws the list; the focus goes back to the chevron it came
+      // from, without scrolling the page to it.
       if (_customersUi.focusRow) {
         const want = _customersUi.focusRow;
         _customersUi.focusRow = '';
         const chev = Array.prototype.find.call(host.querySelectorAll('.row-chevron'), c => c.getAttribute('data-arg0') === want);
-        if (chev) chev.focus();
+        if (chev) chev.focus({ preventScroll: true });
       }
+    }
+
+    // customersRowEl is the list item (row plus its open profile) of one
+    // customer, "me" for the viewer's own.
+    function customersRowEl(host, id) {
+      return Array.prototype.find.call(host.querySelectorAll('[data-customer-item]'), el => el.getAttribute('data-customer-item') === id) || null;
+    }
+
+    // customersKeepRow puts the row back at the screen position it had before
+    // a re-draw, so the profile opens (or folds) in place under it instead of
+    // the page jumping to it. The page only scrolls on its own when the row is
+    // on screen and its opened profile starts below the bottom of the screen,
+    // and then just enough to show the profile's top: at most the row's own
+    // height plus CUSTOMERS_REVEAL_PX. A row the person has scrolled away from
+    // is left alone.
+    function customersKeepRow(host, id, top) {
+      const row = customersRowEl(host, id);
+      if (!row) return;
+      const delta = row.getBoundingClientRect().top - top;
+      if (Math.abs(delta) >= CUSTOMERS_ANCHOR_MIN_DELTA_PX) window.scrollBy(0, delta);
+      const profile = row.querySelector('.customers-profile');
+      if (!profile) return;
+      const view = window.innerHeight || document.documentElement.clientHeight || 0;
+      const rowTop = row.getBoundingClientRect().top;
+      const r = profile.getBoundingClientRect();
+      if (view > 0 && rowTop >= 0 && rowTop < view && r.top >= view) window.scrollBy(0, r.top - view + Math.min(CUSTOMERS_REVEAL_PX, r.height));
+    }
+
+    // customersRevealRow brings a customer's row (not its whole profile) into
+    // view when the profile was opened from somewhere other than the row, such
+    // as a person in another profile's graph. The row lands at the nearest
+    // screen edge and the profile opens under it.
+    function customersRevealRow(host, id) {
+      const row = customersRowEl(host, id);
+      const card = row && row.querySelector('.customers-card');
+      if (card && typeof card.scrollIntoView === 'function') card.scrollIntoView({ block: 'nearest' });
     }
 
     // The open state of each disclosure is kept, so a refresh or an action
@@ -934,15 +987,19 @@
     }
 
     // ── Actions ──
-    async function customersOpen(id) {
+    // inPlace is true when the person opened the profile from its own row (or
+    // the open profile is re-read): the row stays put and the profile opens
+    // under it. Opened from elsewhere, such as a person in another profile's
+    // graph, the row is brought into view instead.
+    async function customersOpen(id, inPlace) {
       _customersUi.profilePicker = false;
       try {
         _customersOpen = await customersRequest('GET', '/api/customers/' + encodeURIComponent(id));
+        const rid = _customersOpen && _customersOpen.me ? 'me' : id;
+        if (inPlace === true) _customersUi.anchorRow = rid; else _customersUi.revealRow = rid;
         customersShow();
         customersTimelineLoad(true);
-        const item = document.querySelector('#customers-panel [data-customer-item="' + (_customersOpen && _customersOpen.me ? 'me' : id) + '"]');
-        if (item && typeof item.scrollIntoView === 'function') item.scrollIntoView({ block: 'nearest' });
-      } catch (e) { _customersUi.focusRow = ''; showToast('Could not open the profile: ' + e.message, 'error'); }
+      } catch (e) { _customersUi.focusRow = ''; _customersUi.anchorRow = ''; _customersUi.revealRow = ''; showToast('Could not open the profile: ' + e.message, 'error'); }
     }
 
     // customersToggle opens the profile under its row, or folds it when it is
@@ -950,10 +1007,11 @@
     function customersToggle(id) {
       const open = !!(_customersOpen && (id === 'me' ? _customersOpen.me : (!_customersOpen.me && _customersOpen.id === id)));
       _customersUi.focusRow = id;
-      if (open) customersClose(); else customersOpen(id);
+      if (open) customersClose(); else customersOpen(id, true);
     }
 
     function customersClose() {
+      if (_customersOpen) _customersUi.anchorRow = _customersOpen.me ? 'me' : _customersOpen.id;
       _customersOpen = null;
       _customersUi.profilePicker = false;
       customersShow();
@@ -1226,7 +1284,7 @@
       try {
         const fresh = await customersRequest('POST', '/api/customers/' + encodeURIComponent(id) + '/split', { identities: [key], name: name });
         showToast('Split off as ' + (fresh.name || 'a new customer'), 'success');
-        await customersOpen(id);
+        await customersOpen(id, true);
         fetchCustomers();
       } catch (e) { customersProfileError(e.message); }
     }

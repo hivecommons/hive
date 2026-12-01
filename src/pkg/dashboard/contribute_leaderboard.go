@@ -5,8 +5,10 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/beads"
+	"github.com/hivecommons/hive/pkg/hub/spoke"
 )
 
 // LeaderboardEntry is the JSON shape returned by the leaderboard API.
@@ -33,6 +35,29 @@ type LeaderboardEntry struct {
 	// tell "this spoke reported zero" from "this spoke never reported" (nil).
 	StagesCompleted *int                          `json:"stages_completed,omitempty"`
 	Achievement2    ContributorAchievementSummary `json:"achievement_2"`
+	// ClankerStats is the clanker's MTTR and rework over all-time and the
+	// last 30 days, with sample sizes (hivecommons/hive#20604). Aggregates
+	// only: the per-PR rows stay on the authenticated contributors API.
+	// Absent until the clanker has a resolved PR on this hive.
+	ClankerStats *spoke.ClankerStats `json:"clanker_stats,omitempty"`
+}
+
+// attachClankerStats fills ClankerStats on the contributor (non-agent)
+// entries.
+func (s *Server) attachClankerStats(entries []LeaderboardEntry) {
+	if len(entries) == 0 {
+		return
+	}
+	all := s.clankerStatsByUser(time.Now())
+	if len(all) == 0 {
+		return
+	}
+	for i := range entries {
+		if entries[i].IsAgent {
+			continue
+		}
+		entries[i].ClankerStats = clankerStatsFor(all, entries[i].GitHubUsername)
+	}
 }
 
 // buildLeaderboard loads all contributor profiles, sorts by tasks completed
@@ -86,6 +111,7 @@ func buildLeaderboard() []LeaderboardEntry {
 
 func (s *Server) handleLeaderboardAPI(w http.ResponseWriter, _ *http.Request) {
 	contributors := buildLeaderboardWithInputs(s.achievement2BaseInputs())
+	s.attachClankerStats(contributors)
 	agents := s.buildAgentLeaderboardEntries()
 	jsonResponse(w, map[string]any{
 		"leaderboard": contributors,
@@ -108,6 +134,7 @@ func (s *Server) ContributorSummary() (registered, active int) {
 
 func (s *Server) LeaderboardForHub() []LeaderboardEntry {
 	entries := buildLeaderboardWithInputs(s.achievement2BaseInputs())
+	s.attachClankerStats(entries)
 	if s.contributeHub != nil {
 		liveStates := s.contributeHub.LiveStates()
 		profiles := listContributorProfiles()

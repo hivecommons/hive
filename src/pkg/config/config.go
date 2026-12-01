@@ -366,6 +366,13 @@ type Config struct {
 	// dashboard can raise a banner for each. Runtime-only; see
 	// DegradeContradictingLaunchCmds.
 	LaunchCmdDegradations []LaunchCmdDegradation `yaml:"-" json:"-"`
+	// AgentFilePauses maps each agent held paused by `paused: true` in its
+	// per-agent file (/data/agent-configs/<name>.yaml) to that file's path,
+	// so boot can tell the owner WHICH layer paused it instead of an opaque
+	// "persisted pause state" (hivecommons/hive#20628). Runtime-only; set by
+	// the per-agent file carry in LoadWithDashboardOverlay and cleared when a
+	// resume clears the file.
+	AgentFilePauses map[string]string `yaml:"-" json:"-"`
 	// ModelIDNormalizations lists the claude/copilot agents whose Claude
 	// model id the loader rewrote to their backend's naming convention, so
 	// the dashboard can warn for each. Runtime-only; see
@@ -406,6 +413,9 @@ type WorkflowConfig struct {
 	// Dispatch maps a bound model's agent profiles to hive agents
 	// (workflow_dispatch.go).
 	Dispatch WorkflowDispatchConfig `yaml:"dispatch,omitempty" json:"dispatch,omitzero"`
+	// Tasks configures executable task workflows (workflow_tasks.go,
+	// hivecommons/hive#20642). Off by default.
+	Tasks WorkflowTasksConfig `yaml:"tasks,omitempty" json:"tasks,omitzero"`
 }
 
 // LabelGCEnabled is the effective workflow.label_gc (default true).

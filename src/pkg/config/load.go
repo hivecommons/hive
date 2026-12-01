@@ -106,8 +106,11 @@ func loadWithOverrides(path, envPath string, validateOpts ValidateOptions) (*Con
 		overlays = cfg.RejectInvalidAgentOverlays(overlays)
 		cfg.MergeAgentOverrides(overlays)
 		// Re-apply defaults for overlay agents.
-		for name := range overlays {
+		for name, o := range overlays {
 			cfg.ApplyAgentDefaults(name)
+			if o.Paused {
+				cfg.recordAgentFilePause(name)
+			}
 		}
 	}
 
@@ -352,8 +355,10 @@ func loadWithDashboardOverlay(path string, validateOpts ValidateOptions) (*Confi
 	// whole entry: an explicit overlay `converse: false` deliberately beats
 	// the file (#7503), and pack-reconciled fields live in the overlay.
 	// `paused: false` in a file is indistinguishable from unset, so only a
-	// pause is carried; unpause through the dashboard, which writes both
-	// layers. `headless_turns` is a pointer, so the file's explicit value,
+	// pause is carried; a resume clears the file's pause through
+	// SetAgentPausedAndSave (#20628: before that, a dashboard resume wrote
+	// only hive.yaml and the overlay, so the file re-paused the agent on
+	// every restart and the owner saw it "pause itself"). `headless_turns` is a pointer, so the file's explicit value,
 	// true or false, is carried and an absent key leaves the overlay's.
 	// `max_context_tokens` and `auto_compact_window_tokens` (#19913) are
 	// carried the same way when the file sets them (non-zero), so a gateway
@@ -369,6 +374,7 @@ func loadWithDashboardOverlay(path string, validateOpts ValidateOptions) (*Confi
 				if fa.Paused {
 					a.Paused = true
 					a.PauseOwner = fa.PauseOwner
+					cfg.recordAgentFilePause(name)
 				}
 				if fa.Sandbox != nil {
 					a.Sandbox = fa.Sandbox

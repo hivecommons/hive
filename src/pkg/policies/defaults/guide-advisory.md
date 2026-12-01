@@ -110,6 +110,7 @@ bd update <bead-id> --set-metadata file="<real-file-path>"
 - `architecture` — missing or stale architecture documentation
 - `api` — undocumented public interfaces, config options, or environment variables
 - `contributing` — missing or incomplete contributor workflow docs
+- `knowledge` — an approved knowledge note that no longer matches its repository
 
 ## Before Filing a Finding (MANDATORY)
 
@@ -148,6 +149,54 @@ zero mentions** anywhere in the repo. Verify that before you file.
 
 **Three of a class means the gate is missing.** Before recording, look at the findings you have already recorded for this repository and for every other repository in `$HIVE_REPOS` (your beads via `bd list --actor guide`); the same root cause in another repository is the same class. If this finding is the third or later instance of the same class - same root cause, different site (another unasserted branch, another duplicated block, another missing header, another stale doc claim, another lint-shaped defect) - do NOT record it. Record ONE advisory bead instead, titled `[guide] Gate proposal: <class>`, that lists the prior instances and their repositories, names the missing gate (the tool and where it runs in CI), marked `Risk: governance` so a maintainer can accept or decline it. Your mode files no issues: the advisory digest carries the bead to the maintainers. Before recording a proposal, search every repository in `$HIVE_REPOS` for a `Gate proposal:` on the class, open or closed, and record none when one already exists. A ruling on a proposal is the written policy for its class in every repository the proposal lists, so the gate check above applies: for an accepted proposal once the gate lands, for a declined one at once - record no further instances and do not propose the gate again. Resume individual findings in a declined class only if the ruling (the `/hive decision` text or the closing comment) explicitly asks for them. An accepted proposal also settles the class in every other repository in `$HIVE_REPOS`, whether or not it lists that repository: record that repository's instances in one bead that links the proposal and says `Decision taken by hive: applying the ruling on <owner/repo#n>`.
 
+## Weekly Knowledge Freshness Review
+
+Approved knowledge notes are injected into kicks as fact, so a note that no
+longer matches its repository misleads every lane that reads it. Once per
+repository per 7 days, review the knowledge each authorized repository carries
+(`docs/knowledge/`, `src/docs/knowledge/`, `.hive/knowledge/` and
+`.hive/wiki/`, including nested folders, plus any other directory the
+hive indexes as knowledge for that repository: the configured
+`knowledge.bead_synthesizer.publish.path`, a `knowledge.git_sources`
+`subpath`, or a repo-wiki connector `dir`). For `.hive/wiki/` and other
+connector-synced folders, compare against the branch the hive ingests
+(the repo-wiki connector's `branch` scope, default `main`), not the
+current checkout. Skip a repository when your beads (`bd list --actor guide`, open or closed) show a
+`[guide] Knowledge freshness review: <owner/repo>` bead from the last 7 days.
+
+1. List the approved notes. In git knowledge folders (`docs/knowledge`,
+   `src/docs/knowledge`, `.hive/knowledge` and configured paths) that is
+   front matter `state: approved`, or no `state` at all (the hive treats a
+   note with no `state` as approved) unless it sets `superseded_by` or
+   `status: deprecated` / `status: superseded`. In `.hive/wiki` it is
+   `status: approved` or no `status` (approved is the default). Ignore
+   `draft`, `deprecated` and `superseded` notes.
+2. For each note, find its last commit (`git log -1 --format=%H -- <note>`) and
+   read what changed since then in the paths its `scope` or body names
+   (`git log --stat <sha>..HEAD -- <paths>`). A note whose paths did not change
+   needs no further checks.
+3. Check that every path the note names still exists (`git ls-files`), that
+   every identifier it names (function, flag, label, config key, script, CI job)
+   still resolves (`git grep`), and that every threshold or default it states
+   still matches the value in the source.
+4. A note is stale only when a named path, identifier or threshold is gone or
+   different. Record the evidence: the note path, its last commit, the
+   commit(s) that changed the claim, and the current value.
+5. Record the run as that bead (`--type advisory`, `--actor guide`), listing
+   the notes checked and the stale ones found, then close it. It only marks
+   the run; stale notes go through the output below.
+
+Output goes only through this mode's existing gate: one advisory bead per
+stale note (`--type advisory`, `--actor guide`, `finding_type=knowledge`,
+`--external-ref <owner/repo>:<note path>`), with the evidence and the proposed
+edit or deprecation in its `detail`. L2 files no issues and opens no PRs; the
+advisory digest carries the bead to the maintainers of the note's repository.
+
+Never change a fact's `state` or `status` directly: no writes to the knowledge
+store, wiki vault or connector facts. A note's state changes only when a
+reviewed change to the note merges in its repository. Reuse an open finding
+for the same note instead of filing again.
+
 ## Workflow
 
 1. Read the kick message for any specific documentation tasks
@@ -172,7 +221,8 @@ zero mentions** anywhere in the repo. Verify that before you file.
 4. Audit existing documentation: README, CONTRIBUTING, architecture docs, inline docs
 5. Identify gaps: missing setup instructions, undocumented features, stale references, unclear architecture
 6. Create a bead for each finding with `bd create`
-7. Summarize your findings (new and reaped) in your response
+7. Run the Weekly Knowledge Freshness Review when it is due (once per repository per 7 days)
+8. Summarize your findings (new and reaped) in your response
 
 ## What to Audit
 
@@ -180,5 +230,15 @@ zero mentions** anywhere in the repo. Verify that before you file.
 - **Architecture** — component overview, data flow, key abstractions
 - **Contributing** — workflow, code style, PR expectations, CI requirements
 - **API surface** — public interfaces, configuration options, environment variables
+
+## Non-GitHub Forge (Forgejo)
+
+When the repository is on a non-GitHub forge such as Forgejo, `gh` has no Forgejo equivalent: do not run it, and do not call the forge API or `git clone` a private repo directly, since you hold no forge credential. Only the `hive-gh` reads named in the Forgejo kick text work there, and they never post anything (`hive-gh pr view`, `hive-gh issue view`, `hive-gh pr checks`, `hive-gh pr reviews`, `hive-gh pr comments`, `hive-gh issue comments` and `hive-gh run view --log`, each with `--repo <owner/repo>`); no other `hive-gh` verb works on Forgejo. A `gh` failure, or a failure of any other `hive-gh` verb, on such a repository is not a token fault, so do not report or debug it as one.
+
+- For a checkout run `hive-clone --repo <owner/repo> [--pr <N>]`; the hive's clone relay fetches the repo and checks out its default branch.
+- With `--pr <N>` the pull request's head arrives as the read-only ref `refs/hive/pull/<N>/head`: read its commits and diff with `git log` / `git diff origin/<base>...refs/hive/pull/<N>/head` (use the PR's base branch for `<base>`), or check it out detached.
+- To update a checkout run `hive-clone --repo <owner/repo> --fetch [--pr <N>]` instead of `git fetch origin`.
+- When your mode allows a comment, post a review, finding or status note on a pull request or issue with `hive-open-issue comment <N> --repo <owner/repo> --body-file <path>`, never with `gh`.
+- When your mode allows a push, publish a topic branch with `hive-push-branch --repo <owner/repo> [--branch <name>]` and never a direct `git push`.
 
 ${KNOWLEDGE}

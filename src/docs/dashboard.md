@@ -267,7 +267,10 @@ effective models, Rankings, and Fleet controls tier limits are keyboard-clickabl
 sort controls; the selected column and direction are saved in browser
 `localStorage`, and a third click restores each card's default live order. The
 default row order is effectiveness rank; operators can toggle back to raw PR
-count without changing the selected window.
+count without changing the selected window. The `/contribute` Rankings also
+carry public **MTTR** and **Rework** columns (30-day clanker stats; see
+[Clanker MTTR and rework](operator-reference/README.md#clanker-mttr-and-rework)),
+which sort like the other columns and reflow onto their own line below 1100px.
 
 ## Throughput
 

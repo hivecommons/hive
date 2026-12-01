@@ -2,10 +2,12 @@ package meetings
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -300,5 +302,118 @@ func TestClientCompanionRoutes(t *testing.T) {
 func TestIsCompanionChannel(t *testing.T) {
 	if !IsCompanionChannel("call") || !IsCompanionChannel("mic") || IsCompanionChannel("") {
 		t.Fatal("channel check")
+	}
+}
+
+func liveCompanion(t *testing.T, q *fakeCompanionQuorum, m *Manager, req CompanionStart) Meeting {
+	t.Helper()
+	mt, err := m.StartCompanion(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q.stream("qc1") <- Event{Type: EventState, MeetingID: "qc1", State: StateLive}
+	return waitConsent(t, m, mt.ID)
+}
+
+func TestCompanionWithoutSpeechOptInNeverSpeaks(t *testing.T) {
+	q := newCompanionFake()
+	m := newTestManager(t, q, time.Minute)
+	mt := liveCompanion(t, q, m, validStart())
+	if mt.VoiceEnabled || mt.Companion.SpeechAllowed {
+		t.Fatalf("meeting = %+v, companion = %+v", mt, mt.Companion)
+	}
+	q.mu.Lock()
+	join := q.joins[0]
+	q.mu.Unlock()
+	if join.SpeechAllowed {
+		t.Fatalf("join args = %+v", join)
+	}
+	// Even with voice turned on by hand, say never reaches Quorum and
+	// answers platform_unavailable, which the reply path sends to chat.
+	if _, err := m.SetVoice(mt.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Say(context.Background(), mt.ID, "Hello."); !IsCode(err, CodePlatformUnavailable) {
+		t.Fatalf("say err = %v", err)
+	}
+	q.mu.Lock()
+	says := append([]string(nil), q.says...)
+	q.mu.Unlock()
+	if len(says) != 0 {
+		t.Fatalf("says = %v", says)
+	}
+}
+
+func TestCompanionSpeechOptInSaysTheDisclosureFirst(t *testing.T) {
+	q := newCompanionFake()
+	m := newTestManager(t, q, time.Minute)
+	req := validStart()
+	req.SpeechAllowed = true
+	mt := liveCompanion(t, q, m, req)
+	if !mt.VoiceEnabled || mt.VoiceCapable || !mt.Companion.SpeechAllowed {
+		t.Fatalf("meeting = %+v, companion = %+v", mt, mt.Companion)
+	}
+	q.mu.Lock()
+	join := q.joins[0]
+	q.mu.Unlock()
+	if !join.SpeechAllowed || join.Voice {
+		t.Fatalf("join args = %+v", join)
+	}
+	ctx := context.Background()
+
+	// A failed disclosure keeps the reply from being spoken.
+	q.mu.Lock()
+	q.sayErr = &ToolError{Tool: "say", Code: CodePlatformUnavailable, Message: "companion not connected"}
+	q.mu.Unlock()
+	if _, err := m.Say(ctx, mt.ID, "Hello."); !IsCode(err, CodePlatformUnavailable) {
+		t.Fatalf("say err = %v", err)
+	}
+	if got, _ := m.Get(mt.ID); got.Companion.DisclosedAt != nil {
+		t.Fatal("disclosure recorded although it was not spoken")
+	}
+	q.mu.Lock()
+	q.sayErr, q.says = nil, nil
+	q.mu.Unlock()
+
+	for _, line := range []string{"Hello.", "Again."} {
+		if _, err := m.Say(ctx, mt.ID, line); err != nil {
+			t.Fatal(err)
+		}
+	}
+	q.mu.Lock()
+	says := append([]string(nil), q.says...)
+	q.mu.Unlock()
+	want := []string{SpeechText(CompanionDisclosureText), "Hello.", "Again."}
+	if len(says) != len(want) {
+		t.Fatalf("says = %q, want %q", says, want)
+	}
+	for i := range want {
+		if says[i] != want[i] {
+			t.Fatalf("says = %q, want %q", says, want)
+		}
+	}
+	if got, _ := m.Get(mt.ID); got.Companion.DisclosedAt == nil {
+		t.Fatal("disclosure not recorded on the meeting")
+	}
+	tr, err := m.Transcript(mt.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	for _, ev := range tr {
+		if ev.Reply != nil && ev.Reply.Trigger == ReplyTriggerDisclosure && ev.Reply.Kind == ReplyKindVoice && ev.Text == CompanionDisclosureText {
+			found++
+		}
+	}
+	if found != 1 {
+		t.Fatalf("disclosure in transcript %d times: %+v", found, tr)
+	}
+}
+
+func TestJoinArgsSpeechAllowedIsAdditive(t *testing.T) {
+	off, _ := json.Marshal(JoinArgs{Platform: PlatformCompanion, DisplayName: "hive"})
+	on, _ := json.Marshal(JoinArgs{Platform: PlatformCompanion, DisplayName: "hive", SpeechAllowed: true})
+	if strings.Contains(string(off), "speech_allowed") || !strings.Contains(string(on), `"speech_allowed":true`) {
+		t.Fatalf("off = %s, on = %s", off, on)
 	}
 }

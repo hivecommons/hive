@@ -577,6 +577,9 @@ type LeaderboardEntry struct {
 	// contributor (#8349). Pointer + omitempty: a v5 spoke never sends it and
 	// the hub must keep that as unknown (nil), never as zero.
 	StagesCompleted *int `json:"stages_completed,omitempty"`
+	// ClankerStats is the clanker's MTTR and rework on this hive
+	// (hivecommons/hive#20604); absent until a PR of theirs resolved.
+	ClankerStats *ClankerStats `json:"clanker_stats,omitempty"`
 }
 
 // UpgradeDrainReport is the spoke's account of a self-upgrade it is

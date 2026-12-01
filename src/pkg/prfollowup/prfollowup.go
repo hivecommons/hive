@@ -320,6 +320,10 @@ type Event struct {
 type Options struct {
 	// Dir is the pointer directory (see Dir).
 	Dir string
+	// HoldLabels are the hive-specific extra hold labels (the hive's pause
+	// label, the sentinel alert label, reporter-trust parking labels) that
+	// enumeration also treats as held; see ownerBaseRepair.
+	HoldLabels []string
 	// MaxAge is the resume window measured from the PR's pointer creation.
 	// Zero or negative disables the age check.
 	MaxAge time.Duration
@@ -455,7 +459,7 @@ func skipReason(pr *github.PullRequest, opts Options) string {
 	switch {
 	case pr.Draft:
 		return SkipDraft
-	case pr.FromFork && !needsBaseSync(pr):
+	case pr.FromFork && !ownerBaseRepair(pr, opts.HoldLabels):
 		return SkipFork
 	case opts.Skip != nil && opts.Skip(pr.Repo, pr.Number):
 		return SkipEscalated
@@ -500,7 +504,7 @@ func routeOne(ctx context.Context, env *turn.SessionEnvelope, pr *github.PullReq
 	if out, ok := tryOwnerGatedBaseSync(ctx, env, pr, opts, now, delta); ok {
 		return out, true
 	}
-	events := detectEvents(env, pr, threads, comments, env.CreatedAt)
+	events := detectEventsWith(env, pr, threads, comments, env.CreatedAt, opts.HoldLabels)
 	changed = rememberDirtyBaseHead(env, pr)
 	changed = reconcilePending(env, r, delta) || changed
 	// A PR is "live" while it still has follow-up activity: a fact that stays
@@ -533,7 +537,7 @@ func routeOne(ctx context.Context, env *turn.SessionEnvelope, pr *github.PullReq
 		pending = append(pending, ev)
 	}
 	for _, e := range env.Journal.Ambiguous() {
-		if e.Kind == turn.OpFollowUpKick && !live[e.IdempotencyKey] && !needsBaseSync(pr) {
+		if e.Kind == turn.OpFollowUpKick && !live[e.IdempotencyKey] && !ownerBaseRepair(pr, opts.HoldLabels) {
 			env.Journal.Settle(e.IdempotencyKey, turn.OpFailed, "", fallbackPrefix+ReasonSuperseded, now)
 			changed = true
 		}
@@ -666,6 +670,16 @@ func needsBaseSync(pr *github.PullRequest) bool {
 	return pr.BaseSHA != "" && (pr.MergeableState == "dirty" || pr.MergeableState == "behind")
 }
 
+// ownerBaseRepair reports whether the PR's owner should be asked to merge or
+// rebase the base into it. Never for a held PR: an author agent's own merge
+// of the base reads as drift to the hold guard and re-holds the PR
+// (hivecommons/hive#20453), so base-sync on a held PR is left to the hive's
+// mergeability upkeep and the owner only gets the other follow-up events.
+// extraHold is the hive-specific hold label set (Options.HoldLabels).
+func ownerBaseRepair(pr *github.PullRequest, extraHold []string) bool {
+	return needsBaseSync(pr) && !github.HasHoldLabelWith(pr.Labels, extraHold)
+}
+
 func baseSyncKey(pr *github.PullRequest) string {
 	return "base-sync:" + pr.BaseSHA + ":" + pr.HeadSHA
 }
@@ -781,12 +795,19 @@ func postStaleHeadPushNotes(ctx context.Context, env *turn.SessionEnvelope, comm
 }
 
 func detectEvents(env *turn.SessionEnvelope, pr *github.PullRequest, threads []github.ReviewThread, comments []github.PRComment, since time.Time) []Event {
+	return detectEventsWith(env, pr, threads, comments, since, nil)
+}
+
+// detectEventsWith is detectEvents with the hive's extra hold labels, so a
+// PR held only by one of them still gets no base repair event.
+func detectEventsWith(env *turn.SessionEnvelope, pr *github.PullRequest, threads []github.ReviewThread, comments []github.PRComment, since time.Time, extraHold []string) []Event {
 	// Base repair takes precedence over review feedback. Do not settle review
 	// events until the PR is mergeable again; they will be detected next pass.
 	// Key by base, not head: pushing onto the stale head must not create a
 	// fresh repair event on every tick. Include state so behind -> dirty wakes
 	// the owner again even if an earlier update attempt did not complete.
-	if needsBaseSync(pr) {
+	// A held PR never gets a base repair event (ownerBaseRepair).
+	if ownerBaseRepair(pr, extraHold) {
 		if env.Variables[varBaseSyncSuccessPrefix+baseHeadKey(pr)] != "" {
 			return nil
 		}

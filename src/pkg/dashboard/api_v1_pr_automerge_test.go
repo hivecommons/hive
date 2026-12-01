@@ -12,6 +12,9 @@ import (
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 )
 
+// apiV1QueuePRLabels are the labels the mock's acme/widget#7 wears.
+var apiV1QueuePRLabels []string
+
 func newAPIV1QueueServer(t *testing.T, role, tokenUser, prAuthor, headSHA string) (*Server, *bool, *bool) {
 	t.Helper()
 	// The shared PR-detail cache is keyed by repo+number; every test here uses
@@ -27,10 +30,15 @@ func newAPIV1QueueServer(t *testing.T, role, tokenUser, prAuthor, headSHA string
 			}
 			json.NewEncoder(w).Encode(map[string]string{"login": tokenUser})
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/pulls/7":
+			labels := make([]map[string]string, 0, len(apiV1QueuePRLabels))
+			for _, l := range apiV1QueuePRLabels {
+				labels = append(labels, map[string]string{"name": l})
+			}
 			json.NewEncoder(w).Encode(map[string]any{
 				"number": 7,
 				"user":   map[string]string{"login": prAuthor},
 				"head":   map[string]string{"sha": headSHA},
+				"labels": labels,
 			})
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/pulls/7/reviews":
 			// No reviews: the open change-request gate (#20067) passes.

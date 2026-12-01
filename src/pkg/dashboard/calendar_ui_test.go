@@ -30,7 +30,7 @@ func TestCalendarSectionWiring(t *testing.T) {
 	for _, want := range []string{
 		`id="calendar-sidebar-badge" class="badge-count oc-nav-count" data-zero hidden`,
 		`id="calendar-panel"`,
-		`'calendar-section': { title: '📅 Calendar', summary: 'nothing scheduled' }`,
+		`'calendar-section': { title: '📅 Calendar', summary: 'nothing scheduled', badgeHtml: poweredByBadgeHtml('quorum') }`,
 		`'calendar-section': { heading: 'Calendar', help:`,
 		`fetch('/api/meetings/schedule')`,
 		`calendarPost('/api/meetings/schedule', body)`,

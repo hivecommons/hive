@@ -20,7 +20,18 @@ const (
 	// without credentials; any authenticated bucket is far larger.
 	unauthenticatedCoreRateLimit = 60
 	agentRESTCallerPrefix        = "agent:"
+	// reviewerRESTCallerPrefix tags every request made with the opt-in
+	// reviewer App (#20153 requirement 9). That installation has its own
+	// core bucket, so its rate-limit headers never move the author snapshot.
+	reviewerRESTCallerPrefix = "identity:reviewer:"
 )
+
+// ownCoreBucketCaller reports whether caller's requests spend the author
+// App's core bucket: not an agent pass-through credential and not the
+// reviewer installation.
+func ownCoreBucketCaller(caller string) bool {
+	return !strings.HasPrefix(caller, agentRESTCallerPrefix) && !strings.HasPrefix(caller, reviewerRESTCallerPrefix)
+}
 
 type RESTConsumer struct {
 	Caller      string    `json:"caller"`
@@ -117,13 +128,13 @@ func (t *restAccountingTransport) RoundTrip(req *http.Request) (*http.Response, 
 	if resp != nil {
 		caller := restCallerFromContext(req.Context())
 		recordRESTRequest(caller, req.Method, req.URL.Path, resp.StatusCode, resp.Header,
-			!t.appJWT && !strings.HasPrefix(caller, agentRESTCallerPrefix))
+			!t.appJWT && ownCoreBucketCaller(caller))
 	}
 	return resp, err
 }
 
 func RecordRESTRequest(caller, method, path string, status int, h http.Header) {
-	recordRESTRequest(caller, method, path, status, h, !strings.HasPrefix(caller, agentRESTCallerPrefix))
+	recordRESTRequest(caller, method, path, status, h, ownCoreBucketCaller(caller))
 }
 
 // RecordInjectedRESTRequest records an agent's request that was made with the

@@ -1,4 +1,4 @@
-# Justfile — KubeStellar Hive contributor commands, for ClankeR (the contributor relay)
+# Justfile — Hive contributor commands, for ClankeR (the contributor relay)
 #
 # Install just: brew install just (macOS) or cargo install just
 # Usage: just contribute-check claude (optional, read-only preflight) && \

@@ -206,7 +206,8 @@ func (t *otelTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		)
 		// Mirror restaccounting's guard: an unauthenticated per-IP bucket
 		// (limit ≤ 60) is not the hive's quota and must not drive its cadence.
-		if limit > unauthenticatedCoreRateLimit || limit <= 0 {
+		// The reviewer installation is a separate bucket (#20153).
+		if (limit > unauthenticatedCoreRateLimit || limit <= 0) && !strings.HasPrefix(caller, reviewerRESTCallerPrefix) {
 			ins.remaining.Record(ctx, int64(remaining), metric.WithAttributes(attribute.String("bucket", bucket)))
 			sharedRateLimitBudget.observe(bucket, remaining, limit)
 		}

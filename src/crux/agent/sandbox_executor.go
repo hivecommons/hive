@@ -570,7 +570,7 @@ func sandboxCommand(cfg configSnapshot, promptRel string) ([]string, error) {
 			// skipped wholesale here, so the GitHub MCP write tools and the
 			// host-state commands stay denied (#10054). Denials still apply
 			// under --dangerously-skip-permissions.
-			cmd += " --dangerously-skip-permissions" + claudeGitHubWriteDenyFlags + claudeHostStateDenyFlags()
+			cmd += " --dangerously-skip-permissions --settings " + shellQuote(claudeAttributionSettingsJSON) + claudeGitHubWriteDenyFlags + claudeHostStateDenyFlags()
 		}
 	}
 	return []string{"sh", "-lc", cmd + " < " + shellQuote(promptRel)}, nil

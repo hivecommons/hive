@@ -46,7 +46,13 @@ exit `1` means the evidence is PR-local; exit `2` means unknown and requires
 manual diagnosis — never treat an API failure as evidence that the PR is at
 fault. Act on the `action` field, not just the exit code: `DEFER_TO_INCIDENT`
 (shared — stop), `MERGE_BASE` (the branch is behind the default branch —
-merge it and re-check before diagnosing anything), `BOT_REBASE` (the branch
+merge it and re-check before diagnosing anything; but on a PR carrying
+any hold label (`hold`, `on-hold`, `hold/review`, `do-not-merge/hold`,
+`hive-pause/...`), `ready-for-review` or `decision-needed`, or that your
+kick marks `held for human review`,
+do not merge the base: leave base-sync on a held PR to the hive's
+mergeability upkeep, because the hold guard re-holds on any head the
+upkeep did not make, hivecommons/hive#20453), `BOT_REBASE` (the branch
 is behind, but a dependency bot owns it: see below), `FIX_DIFF` (the PR's own
 diff is at fault), `NOT_REACHABLE_FORK` (the head is in a fork — you cannot
 push; comment with the finding, never push a branch of that name), or
@@ -275,7 +281,9 @@ For each PR in CI_FAILING:
 
 CI-repair runs AFTER the merge sweep (see Workflow) and must NEVER monopolize the session. Before spending effort on a CI_FAILING or PR_LIST entry, classify it and **skip hard targets so the cycle keeps moving**:
 
-- **`CONFLICTING` / `DIRTY` mergeable state** (check the PR_LIST annotation first, then MCP `get_pull_request` → `mergeable` / `mergeStateStatus` only when needed): a true merge conflict that `update_pull_request_branch` cannot resolve. For PRs authored by the hive App on branches this hive created — any branch opened by this hive's App/AI account, including sibling lanes, not human or fork branches — resolve up to **3** conflicted hive-created PRs per kick before moving on: fetch the base (`git fetch origin <base>`) and rebase onto it (`git rebase origin/<base>`, or `git merge origin/<base>` if that is safer), resolve conflicts while preserving the PR's intent, push with `git push --force-with-lease`, and let CI validate (do NOT run the repo's build/lint/tests locally). If the base changed `.github/workflows/**` and your token cannot push workflow files (GitHub refuses with "without `workflows` permission"), do not merge or rebase the base in: leave the PR for a person and move on. Rebasing a hive-created branch is allowed; never rewrite branches not created by this hive. If the conflict shows the fix already landed via a sibling PR, close this PR with a one-line comment citing the merged sibling. For PRs authored by humans or other bots, add/refresh a `needs-rebase` (or `do-not-merge`) label, leave a one-line comment noting the conflict, and **DEFER — move to the next PR**.
+- **`CONFLICTING` / `DIRTY` mergeable state** (check the PR_LIST annotation first, then MCP `get_pull_request` → `mergeable` / `mergeStateStatus` only when needed): a true merge conflict that `update_pull_request_branch` cannot resolve. For PRs authored by the hive App on branches this hive created — any branch opened by this hive's App/AI account, including sibling lanes, not human or fork branches — resolve up to **3** conflicted hive-created PRs per kick before moving on (never a held one, i.e. carrying any hold label (`hold`, `on-hold`, `hold/review`, `do-not-merge/hold`,
+`hive-pause/...`), `ready-for-review` or `decision-needed`, or that your
+kick marks `held for human review`; on a held PR do not merge or rebase the base at all, leave base-sync to the hive's mergeability upkeep, because the hold guard re-holds on any head the upkeep did not make, hivecommons/hive#20453): fetch the base (`git fetch origin <base>`) and rebase onto it (`git rebase origin/<base>`, or `git merge origin/<base>` if that is safer), resolve conflicts while preserving the PR's intent, push with `git push --force-with-lease`, and let CI validate (do NOT run the repo's build/lint/tests locally). If the base changed `.github/workflows/**` and your token cannot push workflow files (GitHub refuses with "without `workflows` permission"), do not merge or rebase the base in: leave the PR for a person and move on. Rebasing a hive-created branch is allowed; never rewrite branches not created by this hive. If the conflict shows the fix already landed via a sibling PR, close this PR with a one-line comment citing the merged sibling. For PRs authored by humans or other bots, add/refresh a `needs-rebase` (or `do-not-merge`) label, leave a one-line comment noting the conflict, and **DEFER — move to the next PR**.
 - **No forward progress across kicks**: if a PR is still failing the same check after **3 or more** attempts (commit count on the PR, or the same failing check across cycles), close it as unfixable and reopen the linked issue.
 - **Session time-box**: never let a single fix-target consume the whole session. Make at most ONE repair attempt per PR per kick, then fall through to the rest of the workflow. The next kick re-checks; a target that never progresses stays deferred.
 

@@ -468,7 +468,7 @@ func nextNudge(h *RegistryEntry, now time.Time) nudge {
 		case age >= stage1WarnAfter:
 			n.Severity = SeverityDeprovisionWarning
 			n.Message = fmt.Sprintf(
-				"Action required: the KubeStellar Hive GitHub App is still not installed on %s, %s after this hive registered. "+
+				"Action required: the Hive GitHub App is still not installed on %s, %s after this hive registered. "+
 					"Without it your agents cannot read issues or open pull requests, so this spoke is consuming cluster capacity and producing nothing. "+
 					"Install it from your hive dashboard (Settings → GitHub App) to start work immediately. "+
 					"Spokes left in this state are candidates for de-provisioning by an administrator.",
@@ -477,12 +477,12 @@ func nextNudge(h *RegistryEntry, now time.Time) nudge {
 			n.Severity = SeverityFirm
 			n.Message = fmt.Sprintf(
 				"Your hive still has no GitHub App installed after %s. Until it is installed, no agent can open an issue or a pull request — "+
-					"the hive is running but cannot do any work. Install the KubeStellar Hive GitHub App on %s from Settings → GitHub App on your dashboard.",
+					"the hive is running but cannot do any work. Install the Hive GitHub App on %s from Settings → GitHub App on your dashboard.",
 				humanDuration(age), orgLabel(h))
 		case age >= stage1GentleAfter:
 			n.Severity = SeverityGentle
 			n.Message = fmt.Sprintf(
-				"Welcome aboard! One step left before your agents can work: install the KubeStellar Hive GitHub App on %s. "+
+				"Welcome aboard! One step left before your agents can work: install the Hive GitHub App on %s. "+
 					"It grants the scoped, short-lived tokens agents use to read issues and raise pull requests. "+
 					"You can do it from Settings → GitHub App on your dashboard.",
 				orgLabel(h))

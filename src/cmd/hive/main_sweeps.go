@@ -1964,9 +1964,16 @@ func applyDuplicatePRGuard(
 	// sweep re-derived 020 under the PR-opened 040 and the stage store
 	// recorded a spurious regression (hivecommons/hive#13174 et al.). The
 	// ledger's open-issue set (OpenIssuesOf) likewise needs the full list.
+	// On a mixed hive the GitHub-writing steps below see only the issues on
+	// GitHub, and the claim scan lists only repos on GitHub: a forge issue's
+	// number must never be labelled, commented on or closed on a same-named
+	// GitHub repo (hivecommons/hive#20690). A GitHub-only hive withholds
+	// nothing and scans every repo, as before.
 	ledger := getClaimLedger(logger)
 	if ledger != nil {
-		github.ApplyDuplicatePRGuard(ctx, ghClient, ledger, hiveIdentity(cfg), actionable, claimingPRRedStale(cfg, actionable), logger)
+		restoreForge := withholdForgeIssues(cfg, actionable)
+		github.ApplyDuplicatePRGuardScoped(ctx, ghClient, ledger, hiveIdentity(cfg), actionable, claimingPRRedStale(cfg, actionable), claimScanReposFor(cfg), logger)
+		restoreForge()
 	}
 	// #8380: a LIVE issue claim covers an issue the same way an open PR does,
 	// for every kick prompt (the scanner's included). The claim fields are
@@ -1983,6 +1990,7 @@ func applyDuplicatePRGuard(
 	if ledger == nil {
 		return
 	}
+	defer withholdForgeIssues(cfg, actionable)()
 	// The in-progress sweep runs after the PR-claim guard so an issue whose
 	// PR just opened sheds the start mark here, and a lapsed mark frees the
 	// issue before kicks are built. Independent of governor.claims: the
@@ -1996,10 +2004,12 @@ func applyDuplicatePRGuard(
 	// hivecommons/hive#12983: the run loop holds cfgReloadMu for the whole
 	// pass, so bound the sync; a paced request whose slot would miss the
 	// deadline fails fast and the best-effort sync retries next cycle.
+	// Built after the in-progress sweep, whose withholds it must see.
+	ghSweepView := githubIssueSweepView(cfg, actionable)
 	stageCtx, stageCancel := context.WithTimeout(ctx, issueStageSyncTimeout)
 	stageCtx, stageSpan := tracing.StartSpan(stageCtx, "governor.stage_labels")
 	syncStageEngineMode(cfg, ghClient, logger)
-	res := github.SyncIssueStageLabelsWith(stageCtx, ghClient, actionable, nil, time.Now(), logger, stageEngineOptions(cfg, logger))
+	res := github.SyncIssueStageLabelsWith(stageCtx, ghClient, ghSweepView, nil, time.Now(), logger, stageEngineOptions(cfg, logger))
 	stageSpan.SetAttributes(
 		attribute.Int("hive.stage_labels.items", res.Items),
 		attribute.Int("hive.stage_labels.writes", res.Writes))
@@ -2022,7 +2032,7 @@ func applyDuplicatePRGuard(
 	if rb := github.ReconcileReviewBacklogBlocks(blockedCtx, ghClient, logger); rb.Lifted+rb.Retriaged+rb.Errors > 0 {
 		logger.Info("review backlog blocks reconciled", "checked", rb.Checked, "lifted", rb.Lifted, "retriaged", rb.Retriaged, "errors", rb.Errors)
 	}
-	if br := github.ReconcileBlockedIssues(blockedCtx, ghClient, actionable, logger); br.Unblocked+br.Retargeted+br.Stripped+br.SoakTriaged+br.Errors > 0 {
+	if br := github.ReconcileBlockedIssues(blockedCtx, ghClient, ghSweepView, logger); br.Unblocked+br.Retargeted+br.Stripped+br.SoakTriaged+br.Errors > 0 {
 		logger.Info("blocked issues reconciled", "items", br.Items, "unblocked", br.Unblocked, "retargeted", br.Retargeted, "help_wanted_stripped", br.Stripped, "soak_triaged", br.SoakTriaged, "errors", br.Errors)
 	}
 	blockedCancel()
@@ -2404,6 +2414,19 @@ const auditPRAttributionWindow = 14 * 24 * time.Hour
 // stateless; OutputActionsSince touches no receiver state, so a zero-value
 // AuditLog is safe here.
 func auditPRAgents(org string, since time.Time, auditPath string) map[string]string {
+	return auditPRAgentsFiltered(org, since, auditPath, false)
+}
+
+// auditPRAgentsOpened is auditPRAgents without the reuse rows: a relay
+// request that was answered with an existing PR (reused=true, or a
+// duplicate redirect) never makes that PR the lane's. Ownership checks that
+// grant a lane write access to a PR use this (#19545): otherwise a lane
+// could point a request at a person's PR and then count it as its own.
+func auditPRAgentsOpened(org string, since time.Time, auditPath string) map[string]string {
+	return auditPRAgentsFiltered(org, since, auditPath, true)
+}
+
+func auditPRAgentsFiltered(org string, since time.Time, auditPath string, openedOnly bool) map[string]string {
 	entries := (&dashboard.AuditLog{}).OutputActionsSince(since,
 		map[string]bool{github.AuditActionAgentPRCreated: true}, auditPath)
 	out := make(map[string]string, len(entries))
@@ -2412,6 +2435,7 @@ func auditPRAgents(org string, since time.Time, auditPath string) map[string]str
 			continue
 		}
 		var repo, number string
+		var reusedOrDuplicate bool
 		for _, part := range strings.Split(e.Detail, ",") {
 			if k, v, ok := strings.Cut(strings.TrimSpace(part), "="); ok {
 				switch k {
@@ -2419,10 +2443,14 @@ func auditPRAgents(org string, since time.Time, auditPath string) map[string]str
 					repo = v
 				case "number":
 					number = v
+				case "reused", "duplicate_tree":
+					reusedOrDuplicate = reusedOrDuplicate || strings.TrimSpace(v) == "true"
+				case "duplicate_reason":
+					reusedOrDuplicate = reusedOrDuplicate || strings.TrimSpace(v) != ""
 				}
 			}
 		}
-		if repo == "" || number == "" {
+		if repo == "" || number == "" || (openedOnly && reusedOrDuplicate) {
 			continue
 		}
 		if !strings.Contains(repo, "/") && org != "" {
@@ -2472,6 +2500,12 @@ func applyHumanDecisionLabels(ctx context.Context, cfg *config.Config, ghClient 
 	failing := map[string]struct{}{}
 	defer func() { humanLabelWarn.retain(failing) }()
 	for _, hold := range plan.State.Human {
+		// Labels are mirrored on GitHub only: a mixed hive's forge PR keeps
+		// its review marker but never labels a same-named GitHub repo
+		// (hivecommons/hive#19709).
+		if githubClientForRepo(cfg, ghClient, hold.Repo) == nil {
+			continue
+		}
 		if labeled[strings.ToLower(fmt.Sprintf("%s#%d", fullRepoName(hold.Repo, org), hold.Number))] {
 			continue
 		}
@@ -3184,15 +3218,6 @@ func recordReviewDeltaRestamps(plan review.DispatchPlan, logger *slog.Logger) {
 	if _, err := review.RecordDeltaRestamps("", plan.DeltaRestamps, time.Now().UTC()); err != nil {
 		logger.Warn("failed to record review delta re-stamps", "error", err, "count", len(plan.DeltaRestamps))
 	}
-}
-
-// reviewPlannerGitHubFor returns the GitHub client as a reviewPlannerGitHub,
-// or nil for a nil client: a typed nil in the interface would not read as nil.
-func reviewPlannerGitHubFor(c *github.Client) reviewPlannerGitHub {
-	if c == nil {
-		return nil
-	}
-	return c
 }
 
 func refreshReviewVerdicts(cfg *config.Config, logger *slog.Logger) {

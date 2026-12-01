@@ -1,8 +1,6 @@
 # Colony as the customer-data backend
 
-Status: **Accepted; phases 1 to 4 built, P5 cleanup built; the hub default is
-`colony`, the spoke default is `shadow` until parity is confirmed on the
-project's own hive; `colony-only` not built yet.** P3, the spoke on the colony store, is described in
+Status: **Accepted and built. colony is the only customer store on the hub and the spoke ([#20150](https://github.com/hivecommons/hive/issues/20150)): the `json` and `shadow` modes and the automatic restore from colony-only are removed from the code, every deployment runs the colony-only store, and a deployment that ran on another mode imports and verifies its JSON on the first boot, then keeps it as `*.migrated` copies (never deleted). `colony` remains only as the fail-safe state of a first boot that does not verify. `hive colony export` is the way back out. The duplicated enrichment types and the hub top-repo cache fields ([#20118](https://github.com/hivecommons/hive/issues/20118)) are still in place. Sections below that describe `json`, `shadow` and `colony` modes and the rollback are the history of the migration.** P3, the spoke on the colony store, is described in
 [Spoke implementation (P3)](#spoke-implementation-p3), and what P5 has done so
 far in [P5 status](#p5-status). Tracking issue
 [#19851](https://github.com/hivecommons/hive/issues/19851). Phase 1 (hub
@@ -378,9 +376,9 @@ v0.3.0 (`src/pkg/customers/colony.go`). What it does beyond the steps above:
   `json` default goes through the boot import and backups above; the tests
   that hold it are `TestColonyUpgradeFromJSONExplicitColony` (a hive that sets `colony` explicitly) and
   `TestColonyDamagedFileFailsClosed` (spoke store),
-  `TestWireCustomersDefaultUpgradeFromJSON` and
-  `TestWireCustomersDefaultFallsBackToJSON` (spoke wiring), and
-  `TestHubCustomerStoreDefaultUpgradeFromJSON` and
+  `TestWireCustomersDefaultUpgrade` and
+  `TestWireCustomersDefaultDamagedStoreLeavesDataAlone` (spoke wiring), and
+  `TestHubCustomerStoreDefaultUpgrade` and
   `TestHubCustomerStoreUnreadableFileFailsClosed` (hub).
 
 ### colony-only (P5)

@@ -510,6 +510,79 @@ else
   FAIL=$((FAIL + 1))
 fi
 
+# ── #20222: a hive with no GitHub repository names the forge tools ───────────
+# On a Forgejo-only hive no GitHub token is minted, so the token-delivery
+# message sent operators to repair something that is not broken. With
+# HIVE_NO_GITHUB_FORGE set the call is still denied (rc 1, stub never called),
+# with reason=no_github_repo. The text must say only that gh cannot reach the
+# repo and name the hive-gh reads that the read relay serves (#20233, #20279),
+# never that hive-gh cannot reach Forgejo or that checks cannot be read.
+echo "-- no-GitHub hive denies with the forge tools, not a token fault (#20222) --"
+# nogh_run <forge> <mode>: a direct gh call with no scoped token on a hive
+# whose repos are all on <forge>, as an agent in <mode>.
+nogh_run() {
+  : >"$STUB_LOG"
+  HIVE_GH_WRAPPER_REAL_GH="$STUB" \
+  STUB_LOG="$STUB_LOG" \
+  HIVE_AGENT="testagent" \
+  HIVE_AGENT_ID="testagent" \
+  HIVE_AGENT_MODE="$2" \
+  HIVE_AGENT_TOKEN_CACHE="$EMPTY_CACHE" \
+  HIVE_NO_GITHUB_FORGE="$1" \
+  HIVE_CONTRIBUTOR_MODE="false" \
+  bash "$WRAPPER" pr view 50 --repo owner/repo 2>&1
+}
+# nogh_check <label> <rc> <out> <wanted...> -- <unwanted...>: rc must be 1,
+# the stub must never be reached, every wanted string present and every
+# unwanted one absent. The denial must never blame token delivery.
+nogh_check() {
+  local label="$1" rc="$2" out="$3" ok=true seen_sep=false s
+  shift 3
+  for s in "$@" "--" "repair token delivery"; do
+    if [[ "$s" == "--" ]]; then seen_sep=true; continue; fi
+    if ! $seen_sep; then
+      [[ "$out" == *"$s"* ]] || { ok=false; echo "        missing: $s"; }
+    else
+      [[ "$out" != *"$s"* ]] || { ok=false; echo "        unexpected: $s"; }
+    fi
+  done
+  if [[ $rc -eq 1 && "$ok" == true && ! -s "$STUB_LOG" ]]; then
+    echo "  PASS: $label"
+    PASS=$((PASS + 1))
+  else
+    echo "  FAIL: $label"
+    echo "        got rc=$rc out='$out'"
+    FAIL=$((FAIL + 1))
+  fi
+}
+# A push-capable agent on Forgejo: only gh is said to be unable to reach the
+# repo, and the hive-gh reads served by the read relay (#20233, #20279),
+# hive-clone and hive-push-branch are named. Never that hive-gh cannot reach
+# Forgejo, that checks cannot be read, or that no agent tool exists.
+out="$(nogh_run forgejo ISSUES_PRS_MERGE)"; rc=$?
+nogh_check "Forgejo-only hive, push-capable mode: names the hive-gh reads, hive-clone and hive-push-branch" "$rc" "$out" \
+  "reason=no_github_repo" "gh cannot reach its repos" "do not report a token fault" \
+  "hive-gh pr view <N>" "hive-gh issue view <N>" "hive-gh pr checks <N>" "hive-gh run view" \
+  "hive-clone --repo" "hive-push-branch" "read relay did not answer" \
+  -- "hive-gh cannot" "and hive-gh" "no agent tool" "checks cannot"
+# A read-only agent is pointed at the reads but not told to push, which the
+# push relay would refuse.
+out="$(nogh_run forgejo ADVISORY)"; rc=$?
+nogh_check "Forgejo-only hive, read-only mode: names the reads, not hive-push-branch" "$rc" "$out" \
+  "reason=no_github_repo" "hive-gh pr view <N>" "hive-clone --repo" \
+  -- "hive-push-branch" "no agent tool"
+# A NO_GITHUB agent is told it has no forge access, as its kick text says.
+out="$(nogh_run forgejo NO_GITHUB)"; rc=$?
+nogh_check "Forgejo-only hive, NO_GITHUB mode: told it has no forge access" "$rc" "$out" \
+  "reason=no_github_repo" "no forge access" "bead store" \
+  -- "hive-gh pr view <N>" "Read one pull request"
+# Any other off-GitHub forge (or a mixed one) is denied too, with the generic
+# hint and without the Forgejo-only relay tools.
+out="$(nogh_run gitlab ISSUES_PRS_MERGE)"; rc=$?
+nogh_check "non-Forgejo no-GitHub hive: generic hint" "$rc" "$out" \
+  "reason=no_github_repo" "forge: gitlab" "do not report a token fault" "hive's relays" \
+  -- "hive-clone" "hive-gh pr view"
+
 # ── #4044: author gate must work for App INSTALLATION tokens ─────────────────
 # Staff agents hold ghs_ installation tokens, for which `gh api user` 403s
 # unconditionally — the #3982 oracle could NEVER resolve for them, so every

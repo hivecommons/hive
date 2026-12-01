@@ -473,7 +473,7 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 	// it into the same suppressed verdict or COMMENT a sentinel label does.
 	if apiEvent == "APPROVE" {
 		if gateErr := c.gateChangesRequested(ctx, req.Repo, req.Number, ChangesRequestedGateActionApprove, PRAuditPathRelay,
-			changesRequestedGateOptions{supersedesOwn: true}); gateErr != nil {
+			changesRequestedGateOptions{supersedesOwn: true, supersedesReviewer: c.HasPostingReviewer()}); gateErr != nil {
 			if errors.Is(gateErr, reviewgate.ErrUnreadable) {
 				// A failed review read is transient: retry the request
 				// rather than downgrade the verdict for good.
@@ -628,11 +628,42 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 		}
 	}
 
+	// The reviewer App identity (#20562) posts every review it writes, and
+	// never approves: an APPROVE that survived the gates above becomes a
+	// COMMENT, recorded as asked, the same way the contributor guard
+	// downgrades one. That approval, or any verdict whose report is clean,
+	// lifts the reviewer's own earlier change request on the PR.
+	postClient, postLogin, viaReviewer := c.reviewPoster()
+	if !viaReviewer {
+		// The author path reconciles exactly as before, on the body alone.
+		postLogin = ""
+	}
+	reviewerNote := ""
+	clearsReviewerChange := false
+	if viaReviewer {
+		requestedChanges := apiEvent == "REQUEST_CHANGES"
+		if apiEvent == "APPROVE" {
+			apiEvent, state, _ = reviewEventToAPI("comment")
+			req.Body = contributorCommentBody(req.Body)
+			reviewerNote = reviewerApproveAsCommentNote
+		}
+		// Only a verdict that is clean for every perspective on the PR's
+		// current head clears the reviewer's change request: one
+		// perspective's clean verdict says nothing of another's request,
+		// and a late verdict on an older head says nothing of a newer one.
+		clearsReviewerChange = !requestedChanges && !resolveThread && !threadReply &&
+			c.verdictClearsOnCurrentHead(ctx, req.Repo, req.Number, req.Report)
+	}
+
 	// Authorized and well-formed, but nothing to post: record and finish
 	// without touching the GitHub API. A forge-only hive serves the same
 	// event through ServeRecordVerdict (review_verdict_forge_relay.go,
 	// hivecommons/hive#20292); keep the two admission paths in step.
 	if recordOnly {
+		if clearsReviewerChange {
+			ro, rn := c.splitRepo(req.Repo)
+			c.clearReviewerChangesRequested(ctx, ro, rn, req.Number)
+		}
 		// A clean review over a stricter verdict on the same head is refused
 		// by the relay (review.KeepsPriorReport): no "Reviewed — no findings"
 		// line goes into the status comment for it either.
@@ -729,7 +760,7 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 		created, revised, err = c.reviseReview(ctx, req, body)
 		if err == nil && created == nil && !revised {
 			reviewSubmitted = true
-			created, _, err = c.client.PullRequests.CreateReview(ctx, owner, repoName, req.Number, reviewReq)
+			created, _, err = postClient.PullRequests.CreateReview(ctx, owner, repoName, req.Number, reviewReq)
 		}
 	} else if existing := c.findOwnOpenDecisionReview(ctx, owner, repoName, req.Number, req.Body); existing != nil && apiEvent == "COMMENT" {
 		// The same decision question is already standing on this PR from
@@ -761,11 +792,11 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 				// already applied and the request retried until quarantine.
 				Inputs: map[string]string{"event": apiEvent, "body": effects.StableDigest(body), "request": filepath.Base(path)},
 			}, func(ctx context.Context) (effects.ExternalState, error) {
-				return c.observeReviewSubmit(ctx, owner, repoName, req.Number, body, "", provenance)
+				return c.observeReviewSubmit(ctx, owner, repoName, req.Number, body, "", postLogin, provenance)
 			}, effects.DefaultUnresolvedTTL, func(ctx context.Context) (effects.Result, error) {
 				var apiErr error
 				for {
-					created, _, apiErr = c.client.PullRequests.CreateReview(ctx, owner, repoName, req.Number, reviewReq)
+					created, _, apiErr = postClient.PullRequests.CreateReview(ctx, owner, repoName, req.Number, reviewReq)
 					if !IsOwnPullRequestReviewRefusal(apiErr) || ownPRNote != "" {
 						return effects.Result{Provenance: provenance}, apiErr
 					}
@@ -845,11 +876,17 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 	if sentinelBlockNote != "" {
 		resp.Note = sentinelBlockNote
 	}
+	if reviewerNote != "" {
+		resp.Note = reviewerNote
+	}
 	if decisionDeduped {
 		resp.Note = decisionDedupedNote
 	}
 	if sameHeadNote != "" {
 		resp.Note = sameHeadNote
+	}
+	if clearsReviewerChange {
+		c.clearReviewerChangesRequested(ctx, owner, repoName, req.Number)
 	}
 
 	// Record where the review landed so the queue views can link to it. A
@@ -974,7 +1011,7 @@ func (c *Client) handleReviewThreadRequest(ctx context.Context, path string, req
 		if leak, ok := c.scanCanaryText(req.Body, "hive-review:"+req.Repo); ok && c.canaryFailClosed {
 			err = fmt.Errorf("ioscan canary leak detected: agent=%s source=%s", leak.Agent, leak.Source)
 		} else {
-			err = c.replyToReviewThread(ctx, threadID, body)
+			err = c.replyToReviewThread(ctx, threadID, body, true)
 		}
 	}
 	if err != nil {
@@ -1183,7 +1220,7 @@ func reviewNoFindingsSection(req ReviewRequest) string {
 	body := strings.TrimSpace(req.Body)
 	if body != "" && !review.NoFindingsAcknowledgement(body) {
 		b.WriteString("\n\n<details><summary>Reviewer notes</summary>\n\n")
-		b.WriteString(body)
+		b.WriteString(NeutralizeSlashCommands(body))
 		b.WriteString("\n\n</details>")
 	}
 	return b.String()
@@ -1202,6 +1239,6 @@ func reviewFindingsSection(req ReviewRequest) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "**Review findings** from `%s`", strings.TrimSpace(req.Agent))
 	b.WriteString(" (folded here because this head already carries its hive review):\n\n")
-	b.WriteString(foldInlineComments(strings.TrimSpace(req.Body), req.Comments))
+	b.WriteString(NeutralizeSlashCommands(foldInlineComments(strings.TrimSpace(req.Body), req.Comments)))
 	return b.String()
 }

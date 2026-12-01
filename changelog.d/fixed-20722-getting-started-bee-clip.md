@@ -1,0 +1,1 @@
+- The Getting Started guide's bee-to-hive progress strip no longer clips the bee or the hive; the animation now draws in front of the checklist (#20722).

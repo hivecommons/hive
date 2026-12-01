@@ -6,78 +6,64 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// The store mode defaults to shadow (#19972), an unknown value fails closed
-// to json, and the env wins over the saved value only when it names a known
-// mode.
+// colony is the only customer store (#20150): every customers.store and
+// HIVE_CUSTOMERS_STORE value, the retired json and shadow included, runs the
+// colony store, and only colony and colony-only are values Settings saves.
 func TestCustomersStoreMode(t *testing.T) {
 	t.Setenv(EnvCustomersStore, "")
-	for _, cfg := range []*Config{nil, {}} {
-		if got := cfg.CustomersStoreMode(); got != CustomersStoreShadow {
-			t.Fatalf("default mode = %q, want shadow", got)
+	if DefaultCustomersStore != CustomersStoreColony {
+		t.Fatalf("DefaultCustomersStore = %q, want colony", DefaultCustomersStore)
+	}
+	for _, env := range []string{"", "json", "JSON", "shadow", "colony", "colony-only", "bogus", "   "} {
+		t.Setenv(EnvCustomersStore, env)
+		for _, saved := range []string{"", "json", "shadow", "colony", " Colony-Only ", "colony_only_typo"} {
+			for _, cfg := range []*Config{nil, {Customers: CustomersConfig{Store: saved}}} {
+				if got := cfg.CustomersStoreMode(); got != CustomersStoreColonyOnly {
+					t.Fatalf("env %q saved %q: mode = %q, want the colony store", env, saved, got)
+				}
+			}
 		}
 	}
-	if DefaultCustomersStore != CustomersStoreShadow {
-		t.Fatalf("DefaultCustomersStore = %q, want shadow", DefaultCustomersStore)
+	for raw, ok := range map[string]bool{"colony": true, " Colony-Only ": true, "": false, "json": false, "shadow": false, "sqlite": false} {
+		if _, got := ParseCustomersStoreMode(raw); got != ok {
+			t.Errorf("ParseCustomersStoreMode(%q) ok = %v, want %v", raw, got, ok)
+		}
 	}
-	// An explicit json keeps working after the flip, from the file and from
-	// the env.
-	if got := (&Config{Customers: CustomersConfig{Store: "json"}}).CustomersStoreMode(); got != CustomersStoreJSON {
-		t.Fatalf("saved json = %q, want json", got)
+}
+
+// A retired or unknown value is reported for the startup log; colony,
+// colony-only and nothing are not.
+func TestRetiredCustomersStore(t *testing.T) {
+	cases := []struct{ env, saved, want string }{
+		{"", "", ""},
+		{"", "colony", ""},
+		{"colony-only", "", ""},
+		{"", "json", "json"},
+		{"Shadow", "", "shadow"},
+		{"", "sqlite", "unknown"},
+		{"colony", "json", "json"},
 	}
-	t.Setenv(EnvCustomersStore, "JSON")
-	if got := (&Config{}).CustomersStoreMode(); got != CustomersStoreJSON {
-		t.Fatalf("env json = %q, want json", got)
-	}
-	// A set but unknown env with nothing saved fails closed to json, not to
-	// the shadow default.
-	t.Setenv(EnvCustomersStore, "colony_only_typo")
-	if got := (&Config{}).CustomersStoreMode(); got != CustomersStoreJSON {
-		t.Fatalf("unknown env with nothing saved = %q, want json", got)
-	}
-	t.Setenv(EnvCustomersStore, "   ")
-	if got := (&Config{}).CustomersStoreMode(); got != CustomersStoreShadow {
-		t.Fatalf("blank env = %q, want the shadow default", got)
+	for _, c := range cases {
+		t.Setenv(EnvCustomersStore, c.env)
+		cfg := &Config{Customers: CustomersConfig{Store: c.saved}}
+		if got := cfg.RetiredCustomersStore(); got != c.want {
+			t.Errorf("env %q saved %q: retired = %q, want %q", c.env, c.saved, got, c.want)
+		}
 	}
 	t.Setenv(EnvCustomersStore, "")
-	cfg := &Config{Customers: CustomersConfig{Store: "Shadow"}}
-	if got := cfg.CustomersStoreMode(); got != CustomersStoreShadow {
-		t.Fatalf("saved mode = %q, want shadow", got)
-	}
-	cfg.Customers.Store = "colony_only"
-	if got := cfg.CustomersStoreMode(); got != CustomersStoreJSON {
-		t.Fatalf("unknown saved mode = %q, want json", got)
-	}
-	// colony-only is opt-in: valid when named, never the default (#19972).
-	cfg.Customers.Store = " Colony-Only "
-	if got := cfg.CustomersStoreMode(); got != CustomersStoreColonyOnly {
-		t.Fatalf("saved colony-only = %q, want colony-only", got)
-	}
-	if DefaultCustomersStore == CustomersStoreColonyOnly {
-		t.Fatal("colony-only must never be the default")
-	}
-	cfg.Customers.Store = CustomersStoreShadow
-	t.Setenv(EnvCustomersStore, "colony")
-	if got := cfg.CustomersStoreMode(); got != CustomersStoreColony {
-		t.Fatalf("env mode = %q, want colony", got)
-	}
-	t.Setenv(EnvCustomersStore, "bogus")
-	if got := cfg.CustomersStoreMode(); got != CustomersStoreShadow {
-		t.Fatalf("unknown env must fall back to the saved mode, got %q", got)
-	}
-	t.Setenv(EnvCustomersStore, "json")
-	if got := cfg.CustomersStoreMode(); got != CustomersStoreJSON {
-		t.Fatalf("env rollback = %q, want json", got)
+	if got := (*Config)(nil).RetiredCustomersStore(); got != "" {
+		t.Errorf("nil config retired = %q", got)
 	}
 }
 
 func TestCustomersStoreYAML(t *testing.T) {
 	t.Setenv(EnvCustomersStore, "")
 	var cfg Config
-	if err := yaml.Unmarshal([]byte("customers:\n  store: colony\n"), &cfg); err != nil {
+	if err := yaml.Unmarshal([]byte("customers:\n  store: shadow\n"), &cfg); err != nil {
 		t.Fatal(err)
 	}
-	if got := cfg.CustomersStoreMode(); got != CustomersStoreColony {
-		t.Fatalf("mode = %q, want colony", got)
+	if cfg.Customers.Store != "shadow" || cfg.CustomersStoreMode() != CustomersStoreColonyOnly || cfg.RetiredCustomersStore() != "shadow" {
+		t.Fatalf("saved shadow: store %q mode %q retired %q", cfg.Customers.Store, cfg.CustomersStoreMode(), cfg.RetiredCustomersStore())
 	}
 }
 
@@ -91,8 +77,9 @@ func TestCustomersEnrichmentAutoAccept(t *testing.T) {
 			t.Fatalf("default = %q, want off", got)
 		}
 	}
-	on := true
+	on, off := true, false
 	cfg := &Config{Customers: CustomersConfig{Enrichment: CustomersEnrichmentConfig{
+		Enabled:    &off,
 		AutoAccept: "gitdm_high",
 	}}}
 	if got := cfg.CustomersEnrichmentAutoAccept(); got != CustomersAutoAcceptOff {

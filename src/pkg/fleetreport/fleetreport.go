@@ -452,12 +452,15 @@ func Evaluate(obs Observation, prev State, dryRun bool) Result {
 //     raises a dashboard alert. The v5 sightings (#15021, #16953, #19628)
 //     all ended in an owner re-login, and #20145 is the same state filed by
 //     a v6 hive.
+//   - github_credentials_rejected: GitHub answered 401 Bad credentials, so
+//     the token this spoke uses was revoked, expired or is wrong. Only the
+//     operator can replace it; the WARN stays in the spoke's logs (#20621).
 //
 // A tracker a pre-fix release opened retires through the ordinary recovery
 // path, because the skipped evidence no longer marks its fingerprint active.
 func localOnlyCondition(ev Evidence) bool {
 	switch ev.Class {
-	case ClassGitHubAppNotInstalled, ClassAgentLoginRequired:
+	case ClassGitHubAppNotInstalled, ClassAgentLoginRequired, ClassGitHubCredentialsRejected:
 		return true
 	}
 	return false

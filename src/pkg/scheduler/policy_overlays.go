@@ -310,7 +310,7 @@ func (s *Scheduler) CIFailureKickMessage(agentName string, sig github.CIFailureS
 // block: the hold is a merge checkpoint, not a repair checkpoint
 // (hivecommons/hive#7438), and the agent's own policy says never to touch a
 // held item — this line is the explicit, narrow exception.
-const heldRedPRNote = "held for human review — fix CI, do not remove the hold"
+const heldRedPRNote = "held for human review — fix CI, do not remove the hold, do not merge or rebase the base into it"
 
 // heldRedPRExemptAgent is the one agent whose held PRs are NOT routed back
 // for repair: the level-hold comment tells humans that cross-repo outreach

@@ -81,6 +81,15 @@ type delegatedDecisionPlan struct {
 	RulePlain string                    `json:"rule_plain,omitempty"`
 	Rationale string                    `json:"rationale,omitempty"`
 	WhyNot    []delegatedecision.WhyNot `json:"why_not,omitempty"`
+	// SentinelAlert is true when the PR wears the sentinel label;
+	// SentinelFinding is what the sentinel flagged. The plan then names the
+	// finding, asks for a person's Confirm safe (POST …/sentinel-confirm)
+	// first, and offers neither merge button.
+	SentinelAlert   bool   `json:"sentinel_alert,omitempty"`
+	SentinelFinding string `json:"sentinel_finding,omitempty"`
+	// Unchecked names what the plan did not read before it proposed an
+	// approval or a merge, so "as it is" is not read as a clean bill.
+	Unchecked string `json:"unchecked,omitempty"`
 }
 
 // delegatedPlanAlternativeLabel is the preview's merge button: the
@@ -459,6 +468,8 @@ func (s *Server) planDelegatedDecision(ctx context.Context, repoFull string, num
 	if plan.Alternatives == nil {
 		plan.Alternatives = delegatedPlanAlternatives(in, d, mergerRole)
 	}
+	delegatedPlanGateSentinel(plan, in, d)
+	plan.Unchecked = delegatedPlanUnchecked(in, d, plan.MergeableAsIs)
 	kept := plan.Alternatives[:0]
 	for _, alt := range plan.Alternatives {
 		if alt.Action == decisionActionMergeNow || alt.Action == decisionActionQueueMerge {
@@ -779,4 +790,82 @@ func delegatedPlanAlternatives(in delegatedecision.Input, d delegatedecision.Dec
 		}
 	}
 	return opts
+}
+
+// The sentinel in "Let hive decide" (#20376's dialog): the plan said
+// "Approve #20376 as it is and let the merge queue merge it" and offered
+// "Merge now as maintainer" while the PR wore the sentinel label, and only
+// the dialog's chip hinted at it. The sentinel stays a person's gate: the
+// plan names the finding, asks for Confirm safe first, and offers no merge.
+const (
+	// delegatedPlanSentinelFallback names an alert the hive holds no
+	// reason for.
+	delegatedPlanSentinelFallback = "security-relevant changes"
+	// delegatedPlanConfirmVerb is the row's sentinel verb
+	// (POST …/sentinel-confirm), the dedicated way a person clears it.
+	delegatedPlanConfirmVerb = "Confirm safe"
+)
+
+// delegatedPlanApproves reports whether d approves the PR (or queues it):
+// the decisions a sentinel alert must stop until a person confirms it.
+func delegatedPlanApproves(d delegatedecision.Decision) bool {
+	if d.Verdict == delegatedecision.VerdictApprove {
+		return true
+	}
+	for _, a := range d.Actions {
+		if a.Kind == delegatedecision.ActionApproveReview {
+			return true
+		}
+	}
+	return false
+}
+
+// delegatedPlanGateSentinel rewrites a plan for a PR wearing the sentinel
+// label: the finding leads WHY; an approval reads as "confirm the finding
+// first" and both merge buttons are withdrawn (MergeableAsIs false), so
+// the preview never offers an unconfirmed approve or merge. The recorded
+// decision itself is unchanged: executeDelegatedDecision already defers the
+// approval while the label is on, and the merge paths refuse it
+// (sentinelMergeRefusal).
+func delegatedPlanGateSentinel(plan *delegatedDecisionPlan, in delegatedecision.Input, d delegatedecision.Decision) {
+	if plan == nil || in.Kind != delegatedecision.KindPR || !in.SentinelAlert {
+		return
+	}
+	finding := strings.TrimSpace(in.SentinelReason)
+	if finding == "" {
+		finding = delegatedPlanSentinelFallback
+	}
+	plan.SentinelAlert, plan.SentinelFinding = true, finding
+	plan.MergeableAsIs = false
+	ref := "#" + strconv.Itoa(in.Number)
+	why := "Sentinel alert: " + delegatedPlanPlain(finding) + "."
+	if delegatedPlanApproves(d) {
+		plan.Summary = "Confirm the sentinel finding on " + ref + " first (" + delegatedPlanConfirmVerb + "); hive will not approve or merge it while the alert is open."
+		plan.Consequences = []string{
+			"Let hive do that records the hive's view only; the sentinel label stays until a person presses " + delegatedPlanConfirmVerb + ".",
+			"After " + delegatedPlanConfirmVerb + ", decide again to approve " + ref + ".",
+		}
+		plan.Why = why
+		return
+	}
+	if plan.Why == "" {
+		plan.Why = why
+		return
+	}
+	plan.Why = why + " " + plan.Why
+}
+
+// delegatedPlanUncheckedComments is what an approve or merge plan says it
+// did not read: the decider sees formal GitHub reviews (the #20074 gate)
+// but not the PR conversation, where a maintainer's change request left
+// as a plain comment sits unread (#20376).
+const delegatedPlanUncheckedComments = "Open maintainer comments not checked: change requests left as PR comments, not GitHub reviews, are not read by this plan. Read the conversation before approving."
+
+// delegatedPlanUnchecked is the caveat for a PR plan that approves or
+// offers a merge; "" otherwise.
+func delegatedPlanUnchecked(in delegatedecision.Input, d delegatedecision.Decision, mergeable bool) string {
+	if in.Kind != delegatedecision.KindPR || (!delegatedPlanApproves(d) && !mergeable) {
+		return ""
+	}
+	return delegatedPlanUncheckedComments
 }

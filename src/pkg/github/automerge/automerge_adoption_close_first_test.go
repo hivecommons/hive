@@ -603,6 +603,17 @@ func TestAdoptionCloseFirstReopenPolicyRefusalWarns(t *testing.T) {
 	if out := logs.String(); strings.Contains(out, "hive-closed PR stays closed") {
 		t.Fatalf("unchanged refusal warned again: %q", out)
 	}
+	// Production builds a fresh engine per sweep (ApplyStageLabels); its
+	// per-engine memory starts empty, so the once-only warning must live
+	// on the shared stage tracker (hivecommons/hive#20640). v6's Engine
+	// keeps no per-engine warning memory to reset, so this pass reads the
+	// tracker alone.
+	logs.Reset()
+	h.clock.advance(adoptCheckInterval)
+	h.sweep()
+	if out := logs.String(); strings.Contains(out, "hive-closed PR stays closed") {
+		t.Fatalf("unchanged refusal warned again on a fresh engine: %q", out)
+	}
 }
 
 func TestAdoptionCopyFailedMarkerIsSettled(t *testing.T) {

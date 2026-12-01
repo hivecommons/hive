@@ -10,6 +10,11 @@ description: >-
   linux/arm64 layer blob, not just the manifest list.
   The manifest-list digests are identical on both registries. Pass the result
   to builds as --build-arg BASE_REGISTRY=$BASE_REGISTRY.
+  This probe runs once, before the build, so it cannot see a 429 that starts
+  during the build itself (#20622). Every build that uses BASE_REGISTRY goes
+  through .github/scripts/docker_base_registry_retry.py, which rebuilds once
+  on docker.io/library when, and only when, the build failed on a
+  mirror.gcr.io 429.
 runs:
   using: composite
   steps:

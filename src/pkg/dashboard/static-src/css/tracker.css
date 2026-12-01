@@ -674,6 +674,10 @@
     .ham-plan-error-why { margin: 0 0 var(--sp-4); color: var(--muted); }
     .ham-plan-error-rails { margin: 0 0 var(--sp-4); font-size: var(--fs-xs); color: var(--text-faint); }
     .ham-plan-merge[hidden] { display: none; }
+    /* On a phone the preview is the full-screen sheet (its content is the
+       .modal-scroll body): the title sits in that body, so it keeps clear
+       of the sheet's ✕ itself. */
+    .ham-plan-dialog.modal-sheet .ham-plan-content > .hive-dialog-title { padding-right: var(--modal-sheet-close-size); }
     /* A covered issue's "decision pending on #N" chip goes to the PR's row. */
     .ham-decision-pending { font-family: inherit; font-size: var(--fs-xs); background: transparent; cursor: pointer; }
     .ham-decision-pending:hover, .ham-decision-pending:focus-visible { color: var(--text); }

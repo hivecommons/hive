@@ -145,7 +145,7 @@ func slowStartWrap(inner http.RoundTripper) http.RoundTripper {
 // caution window for the whole test binary (every later request through the
 // shared chain is spaced ~2s apart); call this in that test's Cleanup.
 func ResetRateLimitPacingForTest() {
-	for _, st := range []*slowStartState{sharedSlowStartState, externalSlowStartState} {
+	for _, st := range []*slowStartState{sharedSlowStartState, externalSlowStartState, reviewerSlowStartState} {
 		st.mu.Lock()
 		st.cautiousUntil = time.Time{}
 		st.nextSlot = time.Time{}

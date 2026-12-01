@@ -2137,6 +2137,10 @@
     .ham-plan-error-why { margin: 0 0 var(--sp-4); color: var(--muted); }
     .ham-plan-error-rails { margin: 0 0 var(--sp-4); font-size: var(--fs-xs); color: var(--text-faint); }
     .ham-plan-merge[hidden] { display: none; }
+    /* On a phone the preview is the full-screen sheet (its content is the
+       .modal-scroll body): the title sits in that body, so it keeps clear
+       of the sheet's ✕ itself. */
+    .ham-plan-dialog.modal-sheet .ham-plan-content > .hive-dialog-title { padding-right: var(--modal-sheet-close-size); }
     /* A covered issue's "decision pending on #N" chip goes to the PR's row. */
     .ham-decision-pending { font-family: inherit; font-size: var(--fs-xs); background: transparent; cursor: pointer; }
     .ham-decision-pending:hover, .ham-decision-pending:focus-visible { color: var(--text); }
@@ -5791,6 +5795,36 @@
     .wf-sim-unknown { color: var(--status-warn); font-weight: 700; }
     .wf-sim-fill { margin-top: var(--sp-3); color: var(--text); }
     .wf-dg-state.simulated .wf-dg-chip { stroke: var(--status-ok); stroke-width: 3; }
+    /* Settings → Workflows → Task workflows (#20642): settings, editor, runs, run DAG */
+    .twf-settings { display: grid; grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); gap: var(--sp-3) var(--sp-5); margin: var(--sp-3) var(--sp-0); }
+    .twf-check { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
+    .twf-warn { color: var(--status-warn); font-weight: 700; }
+    .twf-ok { color: var(--status-ok); }
+    .twf-yaml { width: 100%; min-height: 22rem; font-family: var(--font-mono); font-size: var(--fs-sm); background: var(--bg); color: var(--text); border: var(--line-width) solid var(--border); border-radius: var(--r-sm); padding: var(--sp-3); box-sizing: border-box; }
+    .twf-diags { list-style: none; padding: var(--sp-0); margin: var(--sp-2) var(--sp-0); font-size: var(--fs-sm); }
+    .twf-diags li { margin: var(--sp-1) var(--sp-0); overflow-wrap: anywhere; }
+    .twf-diag-error strong { color: var(--status-error); }
+    .twf-diag-warning strong { color: var(--status-warn); }
+    .twf-run-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--sp-3); margin: var(--sp-3) var(--sp-0); }
+    .twf-token-new { border: var(--line-width) solid var(--status-warn); border-radius: var(--r-sm); padding: var(--sp-3); margin: var(--sp-3) var(--sp-0); }
+    .twf-token-secret { display: block; overflow-wrap: anywhere; font-family: var(--font-mono); }
+    .twf-state { display: inline-block; border-radius: var(--r-pill); padding: var(--sp-0) var(--sp-2); font-size: var(--fs-xs); font-weight: 700; border: var(--line-width) solid var(--border); color: var(--muted); white-space: nowrap; }
+    .twf-state-running, .twf-state-queued, .twf-state-dispatching { color: var(--status-info); border-color: var(--status-info); }
+    .twf-state-succeeded { color: var(--status-ok); border-color: var(--status-ok); }
+    .twf-state-failed { color: var(--status-error); border-color: var(--status-error); }
+    .twf-state-retry-wait, .twf-state-awaiting-approval, .twf-state-paused { color: var(--status-warn); border-color: var(--status-warn); }
+    .twf-dag { display: flex; gap: var(--sp-4); overflow-x: auto; padding: var(--sp-3) var(--sp-0); align-items: flex-start; }
+    .twf-col { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 15rem; max-width: 20rem; }
+    .twf-col-head { color: var(--muted); font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; }
+    .twf-node { background: var(--panel-strong); border: var(--line-width) solid var(--line-strong); border-radius: var(--r-sm); padding: var(--sp-3); font-size: var(--fs-sm); }
+    .twf-node-running { border-color: var(--status-info); }
+    .twf-node-succeeded { border-color: var(--status-ok); }
+    .twf-node-failed { border-color: var(--status-error); }
+    .twf-node-retry-wait, .twf-node-awaiting-approval { border-color: var(--status-warn); }
+    .twf-node-skipped, .twf-node-cancelled { opacity: .6; }
+    .twf-node-head { display: flex; justify-content: space-between; gap: var(--sp-2); align-items: center; }
+    .twf-attempts { list-style: none; padding: var(--sp-0); margin: var(--sp-2) var(--sp-0); font-size: var(--fs-xs); }
+    .twf-result pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12rem; overflow: auto; font-size: var(--fs-xs); }
 /* Settings → Workflows → Editor (#17620 phase 4): toolbar, palette, canvas, inspector, drawer */
     .wf-ed { display: flex; flex-direction: column; gap: var(--sp-2); min-height: 32rem; height: calc(100vh - 22rem); }
     .wf-ed-toolbar { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; padding: var(--sp-2) var(--sp-3); background: var(--panel); border: var(--line-width) solid var(--border); border-radius: var(--r-sm); }
@@ -8656,7 +8690,11 @@
     /* ── Getting-Started header banner: a bee buzzes to an SVG skep hive and
        back. All selectors are .wb-* scoped so nothing leaks into the dialog.
        Flight bounds are percentage-based so it adapts to the header width. ── */
-    .wb-stage{ position:relative; width:100%; height:64px; margin:2px 0 10px;
+    /* --wb-bee-box is the bee's layout box (26px glyph plus flutter room) and
+       --wb-bob its vertical swing; the flyer is centered on the stage with them
+       so the lowest bob frame stays inside --wb-stage-h. */
+    .wb-stage{ --wb-stage-h:64px; --wb-bee-box:30px; --wb-bob:8px;
+      position:relative; width:100%; height:var(--wb-stage-h); margin:2px 0 10px;
       border-radius:10px; overflow:hidden;
       background:linear-gradient(180deg, color-mix(in srgb, var(--amber) 6%, transparent), transparent 70%); }
     .wb-stage::before{ content:""; position:absolute; inset:0; opacity:.06; pointer-events:none;
@@ -8669,7 +8707,9 @@
     @keyframes wb-sway{ 0%,100%{ transform:translateY(-50%) rotate(-3deg); } 50%{ transform:translateY(-50%) rotate(3deg); } }
     /* full-width so translateX(100%) in wb-fly spans the STAGE, not the bee's
        own box; the bee sits at this element's left edge and is moved across. */
-    .wb-flyer{ position:absolute; top:50%; left:0; width:100%; will-change:transform; animation:wb-fly 20s ease-in-out infinite; }
+    /* top is the bee box's TOP edge, so center it on the stage; line-height:0
+       drops the inherited text strut so the box is exactly the bee. */
+    .wb-flyer{ position:absolute; top:calc(50% - var(--wb-bee-box) / 2); left:0; width:100%; line-height:0; will-change:transform; animation:wb-fly 20s ease-in-out infinite; }
     .wb-facing{ display:inline-block; animation:wb-bank 20s ease-in-out infinite; }
     .wb-bob{ display:inline-block; animation:wb-bob 3.6s ease-in-out infinite; }
     .wb-bee{ display:inline-block; font-size:26px; line-height:1; filter:drop-shadow(0 2px 3px rgba(0,0,0,.35));
@@ -8680,7 +8720,7 @@
       46%,54%  { transform:translateX(calc(100% - 72px)); }
       94%,100% { transform:translateX(14px); }
     }
-    @keyframes wb-bob{ 0%,100%{ transform:translateY(-8px); } 50%{ transform:translateY(8px); } }
+    @keyframes wb-bob{ 0%,100%{ transform:translateY(calc(-1 * var(--wb-bob))); } 50%{ transform:translateY(var(--wb-bob)); } }
     @keyframes wb-flutter{ 0%{ transform:rotate(-5deg) scaleY(1); } 100%{ transform:rotate(5deg) scaleY(.94); } }
     /* 🐝 faces left by default; one edge-on pivot per end (seam-safe) */
     @keyframes wb-bank{
@@ -8692,13 +8732,22 @@
     }
     .wb-trail{ position:absolute; top:0; left:0; pointer-events:none;
       animation:wb-bob 3.6s ease-in-out infinite; animation-delay:-0.22s; }
-    .wb-trail i{ position:absolute; top:10px; width:4px; height:2px; border-radius:2px; background:var(--amber);
+    .wb-trail i{ position:absolute; top:calc(var(--wb-bee-box) / 2 - 3px); width:4px; height:2px; border-radius:2px; background:var(--amber);
       opacity:0; animation:wb-puff 3.6s ease-out infinite; }
     /* trail sits behind the bee's tail (positive offset = right = rear when unflipped) */
     .wb-trail i:nth-child(1){ left:32px; animation-delay:0s; }
     .wb-trail i:nth-child(2){ left:40px; animation-delay:.18s; }
     .wb-trail i:nth-child(3){ left:48px; animation-delay:.36s; }
     @keyframes wb-puff{ 0%{ opacity:.4; transform:translateY(0) scale(1);} 100%{ opacity:0; transform:translateY(5px) scale(.4);} }
+    /* Getting Started banner (#20722): the bee and hive draw in FRONT of the
+       checklist and are never clipped. The modal is a flex column, and an
+       overflow:hidden flex item has min-height 0, so a long checklist used to
+       shrink this 64px strip and cut off the bee's lower half and the hive's
+       base. flex:none pins the height; overflow:visible lets the drop shadows
+       and bob frames paint past the strip; z-index lifts it above the
+       position:relative .modal-scroll body that follows. The .config-modal
+       panel keeps overflow:hidden, so nothing escapes the dialog. */
+    .welcome-modal > .wb-stage{ flex:none; overflow:visible; z-index:1; }
     /* Compact ACMM loading overlay: keep the shared bee/hive visuals, but center
        the rendezvous over the status label instead of using the banner's
        right-edge hive target. */
@@ -10028,8 +10077,6 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
       <span id="agent-navbar-upnext" class="agent-navbar-upnext" hidden aria-label="Upcoming agent run order" title="Upcoming agent run order"></span>
     </div>
     <div class="oc-topbar-right">
-      <!-- Ask AI help opener (#19184): stays empty unless /api/config says ask is on. -->
-      <span id="hive-ask-slot"></span>
       <button type="button" class="nav-chip nav-chip--icon nav-chip--action feedback-bug-btn" id="feedback-bug-btn" data-action="openFeedbackModal" data-arg0="submit" title="Report a bug or request a feature" aria-label="Report a bug or request a feature"><span class="nav-chip__icon" aria-hidden="true">🐛</span><span class="feedback-pill" id="feedback-unread-pill" hidden>0</span></button>
       <button class="nav-chip nav-chip--icon nav-chip--action layout-toggle" data-action="toggleLayout" title="Switch to Dark Mode" aria-label="Switch to Dark Mode">☾</button>
       <a class="nav-chip nav-chip--action" id="oc-matrix-tab" href="?kiosk=1&amp;view=reader" target="_blank" rel="noopener" title="Code activity — published pushed changes as readable paragraphs (opens in a new tab)" aria-label="Code activity" hidden><span class="nav-chip__label">Code activity</span></a>
@@ -10045,7 +10092,8 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
       <!-- Help menu: mirrors the sidebar Help group (#help-nav-group) with the
            same labels and targets. It reuses the account menu's .avatar-menu
            dropdown. Ask Hive starts hidden and is shown by askShowHelpItems()
-           only once the Ask panel is built (ask_enabled on). -->
+           only once the Ask panel is built (ask_enabled on). It is the only
+           top bar entry to the Ask panel; the header has no Ask button. -->
       <div id="oc-help-menu-wrap">
         <button type="button" class="nav-chip nav-chip--primary" id="welcome-topbar-btn" data-action="toggleHelpMenu" aria-haspopup="menu" aria-expanded="false" aria-controls="oc-help-menu" title="Help: Getting started, Ask Hive, Docs, FAQ, Report an issue" aria-label="Help menu"><span class="nav-chip__icon" aria-hidden="true">?</span><span class="nav-chip__label">Help</span><span class="nav-chip__caret" aria-hidden="true">▾</span></button>
         <div id="oc-help-menu" class="avatar-menu" role="menu" aria-label="Help" hidden>
@@ -10128,7 +10176,7 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
     <span class="dot-live">●</span> live
   </div>
 
-  <h1><span class="bee">🐝</span> KubeStellar Hive Dashboard&nbsp;<span id="project-name">for KubeStellar/Console</span> <span class="timestamp" id="ts"></span><span class="status-stale" id="status-stale" hidden></span>
+  <h1><span class="bee">🐝</span> Hive Dashboard&nbsp;<span id="project-name"></span> <span class="timestamp" id="ts"></span><span class="status-stale" id="status-stale" hidden></span>
     <span class="git-version" id="git-version"></span>
     <span class="git-version" id="hive-id-badge" title="Hive Instance ID" style="cursor:pointer;border:1px solid var(--border);padding:var(--sp-1) var(--sp-4);border-radius:var(--r-sm)" data-action="openConfigDialog" data-arg0="governor"></span>
     <span class="git-version" id="acmm-main-badge" title="Click to change maturity level" style="cursor:pointer;border:1px solid color-mix(in srgb, var(--amber) 45%, transparent);padding:var(--sp-1) var(--sp-4);border-radius:var(--r-pill);background:color-mix(in srgb, var(--amber) 14%, transparent);color:var(--amber);font-weight:600" data-action="openACMMDialog"></span>
@@ -11957,6 +12005,21 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
       + '<button type="button" class="ham-display-control" data-display-control="fullscreen" data-action="toggleStageTrackerFullscreen" aria-label="Full screen" aria-pressed="false">⛶ Full screen</button>'
       + '<button type="button" class="ham-display-control" data-display-control="wakelock" data-action="stageTrackerToggleWakeLock" aria-label="Keep screen awake" aria-pressed="false">☀ Keep awake</button>'
       + '<input type="text" class="ham-input ham-display-link" id="activity-monitor-display-link" readonly aria-label="Display link" hidden>';
+    // "Powered by" credits (#20675): the project behind a dashboard surface,
+    // shown as a header badge that opens the project's repo in a new tab.
+    // Spektacular backs Inception (spek), Colony the Customers records, and
+    // Quorum the meetings surfaces (Meetings with its live panel, Calendar,
+    // and the Meetings and Meeting attendee settings tabs).
+    const POWERED_BY_PROJECTS = Object.freeze({
+      spektacular: Object.freeze({ name: 'Spektacular', url: 'https://github.com/jumppad-labs/spektacular' }),
+      colony: Object.freeze({ name: 'Colony', url: 'https://github.com/hivecommons/colony' }),
+      quorum: Object.freeze({ name: 'Quorum', url: 'https://github.com/hivecommons/quorum' }),
+    });
+    function poweredByBadgeHtml(key) {
+      const p = Object.prototype.hasOwnProperty.call(POWERED_BY_PROJECTS, key) ? POWERED_BY_PROJECTS[key] : null;
+      if (!p) return '';
+      return '<a class="dash-card-badge" href="' + p.url + '" target="_blank" rel="noopener noreferrer" data-stop="1" title="' + p.name + ' project">⚡ Powered by ' + p.name + '</a>';
+    }
     const DASHBOARD_SECTION_CARD_CONFIG = Object.freeze({
       'runs-section': { title: '🏃 Runs', summary: '0 active' },
       'overview-section': { title: '🍩 Overview', summary: 'overview', actionIds: ['overview-chart-settings'], settingsHtml: sectionSettingsGear('Overview', 'toggleOverviewChartSettings', 'Configure Overview chart types, carousel timing, and transitions', ' aria-haspopup="true" aria-expanded="false" aria-controls="overview-chart-settings"') },
@@ -11979,13 +12042,13 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
       'review-pipeline-subsection': { title: 'Pipeline', summary: '—' },
       'review-queue-subsection': { title: 'Queue', summary: '—' },
       'nous-section': { title: '🧪 Experiment Lab (nous)', summary: '—', settingsHtml: sectionSettingsGear('Experiment Lab', 'openNousConfig', 'Experiment Lab Configuration') },
-      'sessions-section': { title: '💡 Inception (spek)', summary: '0 running · 0 total', badgeHtml: '<a class="dash-card-badge" href="https://github.com/jumppad-labs/spektacular" target="_blank" rel="noopener noreferrer" data-stop="1" title="Spektacular project">⚡ Powered by Spektacular</a>' },
+      'sessions-section': { title: '💡 Inception (spek)', summary: '0 running · 0 total', badgeHtml: poweredByBadgeHtml('spektacular') },
       'knowledge-section': { title: '📚 Knowledge', summary: '0 facts' },
       'search-section': { title: '🔍 Search', summary: 'search' },
       'inbox-section': { title: '📥 Inbox', summary: '0 to triage' },
-      'calendar-section': { title: '📅 Calendar', summary: 'nothing scheduled' },
-      'meetings-section': { title: '🎙 Meetings', summary: 'no live meetings' },
-      'customers-section': { title: '🪪 Customers', summary: 'your profile' },
+      'calendar-section': { title: '📅 Calendar', summary: 'nothing scheduled', badgeHtml: poweredByBadgeHtml('quorum') },
+      'meetings-section': { title: '🎙 Meetings', summary: 'no live meetings', badgeHtml: poweredByBadgeHtml('quorum') },
+      'customers-section': { title: '🪪 Customers', summary: 'your profile', badgeHtml: poweredByBadgeHtml('colony') },
       'contributors-section': { title: '👥 Contributors', summary: '0 online / 0 registered' },
       'debug-section': { title: '🩺 Diagnostics', summary: 'health' },
       'logs-section': { title: '📋 Agent Logs', summary: 'logs' },
@@ -18980,6 +19043,25 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     const STAGE_TRACKER_SENTINEL_CHIP = 'sentinel';
     const STAGE_TRACKER_SENTINEL_TIP = 'Sentinel flagged security-relevant changes';
     const STAGE_TRACKER_SENTINEL_TIP_FALLBACK = 'possible security override, privilege escalation or codebase damage — a maintainer must review before merge';
+    // The one red "⚠ Sentinel" chip. The row and the "Let hive decide"
+    // dialog both draw it through stageTrackerSentinelAlertChipHtml, and both
+    // decide whether it shows through stageTrackerSentinelAlertOpen, from the
+    // payload's sentinel_alert minus the trusted-author notice. The dialog
+    // showed it for a PR whose row only said "sentinel" inside the amber
+    // gate pill's word, so the two could not be read side by side.
+    const STAGE_TRACKER_SENTINEL_ALERT_CHIP = '⚠ Sentinel';
+    function stageTrackerSentinelAlertOpen(item) {
+      return !!(item && item.sentinel_alert && !item.sentinel_notice);
+    }
+    // Pure: the chip markup; finding is its hover (the sentinel line, with
+    // the files when the caller has them). '' without a finding.
+    function stageTrackerSentinelAlertChipHtml(finding) {
+      const text = String(finding == null ? '' : finding);
+      if (!text.trim()) return '';
+      const attr = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      // The finding is the accessible name too, not only the hover.
+      return '<span class="ham-plan-chip" title="' + attr + '" aria-label="Sentinel alert — ' + attr + '">' + STAGE_TRACKER_SENTINEL_ALERT_CHIP + '</span>';
+    }
     // Merge-gate pills the server held back (payload deferred_modifiers:
     // sentinel, needs-human, needs-decision, a merge-time unauthorized
     // step) because the PR has not reached the gate yet: nothing a person
@@ -21885,8 +21967,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
     function stageTrackerSentinelChipHtml(item) {
       if (!item || !item.sentinel_alert || stageTrackerDeferredMods(item).indexOf(STAGE_TRACKER_SENTINEL_CHIP) >= 0) return '';
-      const label = item.sentinel_notice ? 'Informational security notice' : 'Sentinel alert';
-      return `<span class="ham-badge ham-badge-sentinel${item.sentinel_notice ? ' ham-sentinel-notice' : ''}" title="${esc(stageTrackerSentinelTip(item))}" aria-label="${esc(label + ' — ' + stageTrackerSentinelTip(item))}">${esc(STAGE_TRACKER_SENTINEL_CHIP)}</span>`;
+      // An open alert draws the same red chip as the "Let hive decide"
+      // dialog, beside the human-gate pill too: the gate pill's word alone
+      // hid what the dialog flagged.
+      if (stageTrackerSentinelAlertOpen(item)) {
+        return stageTrackerSentinelAlertChipHtml(typeof stageTrackerSentinelTipWithPaths === 'function' ? stageTrackerSentinelTipWithPaths(item) : stageTrackerSentinelTip(item));
+      }
+      return `<span class="ham-badge ham-badge-sentinel ham-sentinel-notice" title="${esc(stageTrackerSentinelTip(item))}" aria-label="${esc('Informational security notice — ' + stageTrackerSentinelTip(item))}">${esc(STAGE_TRACKER_SENTINEL_CHIP)}</span>`;
     }
 
     // Pure: the hold pill text from the row's `hold` provenance ('' when the
@@ -21948,7 +22035,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
     function stageTrackerChipsHtml(item, opts) {
       // opts.gate: the row renders the one human-gate pill, which carries the
-      // sentinel / hold / needs-human reasons itself — those chips step aside.
+      // hold / needs-human reasons itself — those chips step aside. The red
+      // sentinel chip stays beside it, as in the "Let hive decide" dialog.
       const gated = !!(opts && opts.gate);
       // A row Hive cannot finish on its own: the server's your-turn decision
       // (item.finisher, from the status refresh rather than the current step)
@@ -21964,8 +22052,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const folded = allMods.filter(personMod).map(m => STAGE_TRACKER_MOD_TEXT[m] || m.replace(/-/g, ' '));
       const person = isPerson
         ? `<span class="ham-badge ham-finisher-person" title="${esc('Hive cannot finish this on its own' + (why ? ': ' + why : '') + (folded.length ? ' · also flagged: ' + folded.join(', ') : ''))}">🧑 needs a person</span>` : '';
-      // The informational notice is not a gate reason, so its chip stays.
-      const sentinel = person + (gated && !item.sentinel_notice ? '' : stageTrackerSentinelChipHtml(item)) + (typeof stageTrackerPreparationChipHtml === 'function' ? stageTrackerPreparationChipHtml(item) : '') + (typeof stageTrackerAdoptionChipHtml === 'function' ? stageTrackerAdoptionChipHtml(item) : '') + (typeof stageTrackerPresenceChipHtml === 'function' ? stageTrackerPresenceChipHtml(item) : '') + (typeof stageTrackerPushChipHtml === 'function' ? stageTrackerPushChipHtml(item, Date.now()) : '') + (typeof stageTrackerReroutePillHtml === 'function' ? stageTrackerReroutePillHtml(item) : '') + (typeof stageTrackerSupersedesChipHtml === 'function' ? stageTrackerSupersedesChipHtml(item, Date.now()) : '') + (typeof stageTrackerOverlapBadgeHtml === 'function' ? stageTrackerOverlapBadgeHtml(item) : '') + (typeof stageTrackerSHAHoldChipHtml === 'function' ? stageTrackerSHAHoldChipHtml(item) : '');
+      const sentinel = stageTrackerSentinelChipHtml(item) + (typeof stageTrackerPreparationChipHtml === 'function' ? stageTrackerPreparationChipHtml(item) : '') + (typeof stageTrackerAdoptionChipHtml === 'function' ? stageTrackerAdoptionChipHtml(item) : '') + (typeof stageTrackerPresenceChipHtml === 'function' ? stageTrackerPresenceChipHtml(item) : '') + (typeof stageTrackerPushChipHtml === 'function' ? stageTrackerPushChipHtml(item, Date.now()) : '') + (typeof stageTrackerReroutePillHtml === 'function' ? stageTrackerReroutePillHtml(item) : '') + (typeof stageTrackerSupersedesChipHtml === 'function' ? stageTrackerSupersedesChipHtml(item, Date.now()) : '') + (typeof stageTrackerOverlapBadgeHtml === 'function' ? stageTrackerOverlapBadgeHtml(item) : '') + (typeof stageTrackerSHAHoldChipHtml === 'function' ? stageTrackerSHAHoldChipHtml(item) : '');
+      // The person chip leads, then the sentinel and the other chips.
+      const lead = person + sentinel;
       const mods = allMods.slice()
         .filter(m => !personMod(m))
         .filter(m => !gated || STAGE_TRACKER_GATE_MODS.indexOf(m) < 0)
@@ -21980,7 +22069,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         mods.push('needs-decision');
         mods.sort((x, y) => STAGE_TRACKER_MOD_PRIORITY.indexOf(x) - STAGE_TRACKER_MOD_PRIORITY.indexOf(y));
       }
-      if (!mods.length) return sentinel;
+      if (!mods.length) return lead;
       // A regression the hive is working through yields the lead pill to any
       // other modifier and, alone, draws muted as "stage reset" rather than red.
       const handled = stageTrackerRegressionHandled(item);
@@ -22026,7 +22115,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const cls = 'ham-mod-' + mods[0] + (handled && mods[0] === 'regressed' ? ' ham-mod-handled' : '');
       const inner = `${esc(text)}${mods.length > 1 ? ' +' + (mods.length - 1) : ''}`;
       // The lead pill of a row blocked on a PR is the link to that PR.
-      if (blockedPR && blockedPR.url) return sentinel + `<a class="ham-badge ham-badge-mod ${esc(cls)}" href="${esc(blockedPR.url)}" target="_blank" rel="noopener"${tip ? ` title="${esc(tip)}"` : ''} aria-label="${esc(blockedPR.tip)}">${inner}</a>`;
+      if (blockedPR && blockedPR.url) return lead + `<a class="ham-badge ham-badge-mod ${esc(cls)}" href="${esc(blockedPR.url)}" target="_blank" rel="noopener"${tip ? ` title="${esc(tip)}"` : ''} aria-label="${esc(blockedPR.tip)}">${inner}</a>`;
       // A lead needs-human / needs human decision pill opens the decision
       // popover (what to decide, who asked, the applicable actions) instead
       // of a native tooltip.
@@ -22036,12 +22125,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // words fold into the icon so a nested PR's title keeps its line and
       // the popover / hover still carry the question (hivecommons/hive#17453).
       const askIco = askable && typeof stageTrackerIcon === 'function' ? stageTrackerIcon('human', 'ham-ico ham-mod-ico') : '';
-      if (decision) return sentinel + stageTrackerDecisionTriggerHtml(decision, askIco ? askIco + `<span class="ham-mod-word">${inner}</span>` : inner, tip, 'ham-badge ham-badge-mod ' + cls + (askIco ? ' ham-mod-ask' : ''));
+      if (decision) return lead + stageTrackerDecisionTriggerHtml(decision, askIco ? askIco + `<span class="ham-mod-word">${inner}</span>` : inner, tip, 'ham-badge ham-badge-mod ' + cls + (askIco ? ' ham-mod-ask' : ''));
       // No popover to open (the ask is the issue's own while a covering
       // PR drives the strip): the pill is a button that reveals the row's
       // "Needs human: …" note line and carries the full reason as its hover.
-      if (ask && typeof stageTrackerItemKey === 'function') return sentinel + `<button type="button" class="ham-badge ham-badge-mod ${esc(cls)} ham-needs-human-pill" data-action="stageTrackerNeedsHumanReveal" data-arg0="${esc(stageTrackerItemKey(item))}" data-stop="1" title="${esc(tip)}" aria-label="${esc(text + ' — ' + ask.reason + '. Click to show why on the row.')}">${inner}</button>`;
-      return sentinel + `<span class="ham-badge ham-badge-mod ${esc(cls)}"${tip ? ` title="${esc(tip)}"` : ''}>${inner}</span>`;
+      if (ask && typeof stageTrackerItemKey === 'function') return lead + `<button type="button" class="ham-badge ham-badge-mod ${esc(cls)} ham-needs-human-pill" data-action="stageTrackerNeedsHumanReveal" data-arg0="${esc(stageTrackerItemKey(item))}" data-stop="1" title="${esc(tip)}" aria-label="${esc(text + ' — ' + ask.reason + '. Click to show why on the row.')}">${inner}</button>`;
+      return lead + `<span class="ham-badge ham-badge-mod ${esc(cls)}"${tip ? ` title="${esc(tip)}"` : ''}>${inner}</span>`;
     }
 
     /* ---- "Did I act on this?" badge ------------------------------------
@@ -27661,7 +27750,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (p.el.parentNode) p.el.parentNode.removeChild(p.el);
       const trig = stageTrackerDecisionTrigger(p.key);
       if (trig) trig.setAttribute('aria-expanded', 'false');
-      if (refocus && trig && typeof trig.focus === 'function') trig.focus();
+      // Focus goes back to the trigger without reopening the popover: its
+      // focusin would pin it open again, so Esc never closed it and a
+      // picked action (Let hive decide) left a stale popover behind the
+      // preview, showing through the phone's full-screen sheet.
+      if (refocus && trig && typeof trig.focus === 'function') {
+        trig._hamDecisionRefocus = true;
+        try { trig.focus(); } finally { trig._hamDecisionRefocus = false; }
+      }
     }
     function stageTrackerDecisionTrigger(key) {
       const el = document.getElementById('activity-monitor-panel');
@@ -27752,7 +27848,15 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         stageTrackerCloseDecisionPop(false);
       }, STAGE_TRACKER_DECISION_LEAVE_MS);
     }
+    // A press on the trigger focuses it before its click lands (a tap on a
+    // phone: pointerdown, pointerup, focusin, click). The focusin used to
+    // pin the popover open and the click then read "already pinned" and
+    // closed it, so on a touch screen the popover, and the Let hive decide
+    // it leads with, never stayed up. Focus that a press caused within
+    // this window leaves the opening to the click.
+    const STAGE_TRACKER_DECISION_PRESS_FOCUS_MS = 1500;
     function stageTrackerWireDecisionPop(el) {
+      let pressed = null;
       el.addEventListener('pointerover', e => {
         const b = e.target.closest ? e.target.closest('.ham-decision-trigger') : null;
         if (b && el.contains(b) && e.pointerType !== 'touch') stageTrackerOpenDecisionPop(b, false);
@@ -27761,12 +27865,19 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         const b = e.target.closest ? e.target.closest('.ham-decision-trigger') : null;
         if (b) stageTrackerDecisionPopLeave();
       });
+      el.addEventListener('pointerdown', e => {
+        const b = e.target.closest ? e.target.closest('.ham-decision-trigger') : null;
+        pressed = b ? { b, at: Date.now() } : null;
+      });
       el.addEventListener('focusin', e => {
         const b = e.target.closest ? e.target.closest('.ham-decision-trigger') : null;
-        if (b) stageTrackerOpenDecisionPop(b, true);
+        if (!b || b._hamDecisionRefocus) return;
+        if (pressed && pressed.b === b && Date.now() - pressed.at < STAGE_TRACKER_DECISION_PRESS_FOCUS_MS) return;
+        stageTrackerOpenDecisionPop(b, true);
       });
       el.addEventListener('click', e => {
         const b = e.target.closest ? e.target.closest('.ham-decision-trigger') : null;
+        pressed = null;
         if (!b || e.metaKey || e.ctrlKey || e.shiftKey) return;
         e.preventDefault(); e.stopPropagation();
         if (_stageTrackerDecisionPop && _stageTrackerDecisionPop.key === b.dataset.hamDecision && _stageTrackerDecisionPop.pinned) { stageTrackerCloseDecisionPop(false); return; }
@@ -28176,7 +28287,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // flagged PR, so the operator reads the security reason before
     // choosing Approve; '' when nothing in items is flagged.
     function stageTrackerSentinelPreface(items) {
-      return (items || []).filter(it => it && it.sentinel_alert && !it.sentinel_notice).map(it => '⚠ ' + stageTrackerRefOf(it) + ' — ' + stageTrackerSentinelTipWithPaths(it)).join('\n');
+      return (items || []).filter(stageTrackerSentinelAlertOpen).map(it => '⚠ ' + stageTrackerRefOf(it) + ' — ' + stageTrackerSentinelTipWithPaths(it)).join('\n');
     }
     // Every confirm a row action raises can be opted out of per browser,
     // per action id (the dialog's "Don't ask again for this action" box;
@@ -28264,13 +28375,17 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
     // Pure: one view model for every decision the preview can show — a
     // PR or an issue; direction, adopt, close, approve, recommend-only.
-    //   { title, subject, finding, decisions: [{ ref, sentence, why, next[], saw[], rule, rationale }],
+    //   { title, subject, finding, decisions: [{ ref, sentence, why, unchecked, next[], saw[], rule, rationale }],
     //     ruledOut[], rails, mergeable, mergeWhy, mergeAction, mergeLabel, danger }
     // saw is the plan's "What hive saw" facts ({label, value, state}); rule
     // and rationale are the rule that decided and its whole reason. All three
     // sit under Details, so the visible budget is unchanged.
+    // The finding is the row's sentinel preface, or, when the row predates
+    // the alert, the plan's own sentinel_finding: the chip and the danger
+    // primary follow the server's sentinel label either way.
     function stageTrackerDelegatePlanView(plans, sentinel) {
       plans = plans || [];
+      const finding = sentinel || plans.filter(pl => pl && pl.sentinel_alert).map(pl => '⚠ ' + (pl.ref || ('#' + pl.number)) + ' — ' + String(pl.sentinel_finding || STAGE_TRACKER_SENTINEL_TIP)).join('\n');
       // One item: "repo#N · title"; a batch names each item on its own
       // block instead, so no reference is printed twice.
       let subject = plans.length + ' items';
@@ -28282,6 +28397,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         ref: pl.ref || ('#' + pl.number),
         sentence: stageTrackerPlanSentence(pl),
         why: pl.why ? String(pl.why).trim() : '',
+        unchecked: pl.unchecked ? String(pl.unchecked).trim() : '',
         next: (pl.consequences || []).slice(0, STAGE_TRACKER_PLAN_NEXT_MAX).map(String),
         saw: (pl.saw || []).filter(f => f && f.label).map(f => ({ label: String(f.label), value: String(f.value || ''), state: f.state === 'ok' || f.state === 'blocks' ? f.state : 'info' })),
         rule: pl.rule_plain ? String(pl.rule_plain).trim() : '',
@@ -28297,7 +28413,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return {
         title: STAGE_TRACKER_PLAN_TITLE,
         subject,
-        finding: sentinel || '',
+        finding,
         decisions,
         ruledOut,
         rails: STAGE_TRACKER_PLAN_RAILS,
@@ -28306,7 +28422,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         showMerge: stageTrackerDelegatePlanOffersMerge(plans),
         mergeAction: stageTrackerDelegatePlanMergeAction(plans),
         mergeLabel: stageTrackerDelegatePlanMergeLabel(plans),
-        danger: !!sentinel,
+        danger: !!finding,
       };
     }
     // Pure: the dialog's inner HTML from the view model. The Details
@@ -28321,6 +28437,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           + '<div class="ham-plan-eyebrow">' + esc(STAGE_TRACKER_PLAN_EYEBROW) + '</div>'
           + '<p class="ham-plan-sentence">' + esc(d.sentence) + '</p>'
           + (d.why ? '<p class="ham-plan-why"><span class="ham-plan-label">Why</span> ' + esc(d.why) + '</p>' : '')
+          + (d.unchecked ? '<p class="ham-plan-why ham-plan-unchecked">' + esc(d.unchecked) + '</p>' : '')
           + (d.next.length ? '<div class="ham-plan-label">Then</div><ol class="ham-plan-next">' + d.next.map(n => '<li>' + esc(n) + '</li>').join('') + '</ol>' : '')
           + '</div>';
       }).join('');
@@ -28344,7 +28461,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         .concat(view.ruledOut.length ? ['<div class="ham-plan-label">Why not the others</div><ul class="ham-plan-ruled-out">' + view.ruledOut.map(r => '<li>' + esc(r) + '</li>').join('') + '</ul>'] : [])
         .concat(['<p class="ham-plan-rails">' + esc(view.rails) + '</p>']);
       return '<div id="hive-dialog-title" class="hive-dialog-title">' + esc(view.title) + '</div>'
-        + '<div class="ham-plan-subject">' + esc(view.subject) + (view.finding ? ' <span class="ham-plan-chip" title="' + esc(view.finding) + '">⚠ Sentinel</span>' : '') + '</div>'
+        + '<div class="ham-plan-subject">' + esc(view.subject) + (view.finding ? ' ' + stageTrackerSentinelAlertChipHtml(view.finding) : '') + '</div>'
         + '<div class="hive-dialog-body ham-plan-body">' + blocks + '</div>'
         + '<details class="ham-plan-details"><summary>Details</summary>' + details.join('') + '</details>'
         + '<div class="hive-dialog-buttons">'
@@ -28497,7 +28614,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const esc = hiveDialogEscape;
       const lines = Array.from({ length: STAGE_TRACKER_PLAN_SKELETON_LINES }, () => '<span class="ham-plan-skeleton-line" aria-hidden="true"></span>').join('');
       return '<div id="hive-dialog-title" class="hive-dialog-title">' + esc(STAGE_TRACKER_PLAN_TITLE) + '</div>'
-        + '<div class="ham-plan-subject">' + esc(subject) + (sentinel ? ' <span class="ham-plan-chip" title="' + esc(sentinel) + '">⚠ Sentinel</span>' : '') + '</div>'
+        + '<div class="ham-plan-subject">' + esc(subject) + (sentinel ? ' ' + stageTrackerSentinelAlertChipHtml(sentinel) : '') + '</div>'
         + '<div class="hive-dialog-body ham-plan-body ham-plan-skeleton" role="status" aria-live="polite">'
         + '<div class="ham-plan-eyebrow">' + esc(STAGE_TRACKER_PLAN_EYEBROW) + '</div>'
         + '<p class="ham-plan-loading"><span class="toast-spinner cue-acting-spin" aria-hidden="true"></span> ' + esc(caption || 'Asking the hive…') + '</p>'
@@ -28506,9 +28623,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // Pure: the whole skeleton dialog — the content plus the buttons the
     // filled preview keeps: Cancel (focused, enabled), the merge button
     // (hidden until a plan offers it) and Let hive do that (disabled).
-    function stageTrackerDelegatePlanSkeletonHtml(subject, sentinel, caption) {
+    // sheet (a phone, stageTrackerIsPhoneSheet) makes the content the
+    // dialog's .modal-scroll body, so hiveWireDialog turns the preview into
+    // the dashboard's full-screen sheet: ✕, the body the only scroller, the
+    // buttons pinned to the bottom. Desktop keeps the centred dialog.
+    function stageTrackerDelegatePlanSkeletonHtml(subject, sentinel, caption, sheet) {
       const esc = hiveDialogEscape;
-      return '<div class="ham-plan-content">' + stageTrackerDelegatePlanSkeletonContent(subject, sentinel, caption) + '</div>'
+      return '<div class="ham-plan-content' + (sheet ? ' modal-scroll' : '') + '">' + stageTrackerDelegatePlanSkeletonContent(subject, sentinel, caption) + '</div>'
         + STAGE_TRACKER_PLAN_BUTTONS_OPEN
         + '<button type="button" class="hv-btn btn-secondary hive-dialog-btn cancel" data-initial-focus>Cancel</button>'
         + '<button type="button" class="hv-btn btn-secondary hive-dialog-btn ham-plan-merge" hidden>' + esc(STAGE_TRACKER_PLAN_BUTTON_MERGE) + '</button>'
@@ -28579,6 +28700,25 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (items.length !== 1) return items.length + ' items';
       return stageTrackerRefOf(items[0]) + (items[0].title ? ' · ' + stageTrackerPlanTruncate(items[0].title, STAGE_TRACKER_PLAN_TITLE_MAX) : '');
     }
+    // Pure: what the preview shows once load() settles, as { html } for the
+    // content (the buttons stay put) plus { view, would } when there is a
+    // plan to act on. Never throws: a failed or missing plan, or a reply
+    // the preview cannot draw, reads as the inline error with Retry, never
+    // a blank panel or a spinner that never ends.
+    function stageTrackerDelegatePlanResult(subject, sentinel, plans) {
+      const list = Array.isArray(plans) ? plans : [];
+      const failed = list.filter(pl => !pl || pl.error);
+      if (failed.length || !list.length) return { html: stageTrackerDelegatePlanErrorContent(subject, failed.length ? failed : [{ ref: subject, error: 'no plan' }]) };
+      try {
+        const view = stageTrackerDelegatePlanView(list, sentinel);
+        const html = stageTrackerDelegatePlanHtml(view);
+        const cut = html.indexOf(STAGE_TRACKER_PLAN_BUTTONS_OPEN);
+        const would = list.map(pl => pl.would || '?').filter((v, i, a) => a.indexOf(v) === i).join('/');
+        return { html: cut >= 0 ? html.slice(0, cut) : html, view, would };
+      } catch (e) {
+        return { html: stageTrackerDelegatePlanErrorContent(subject, [{ ref: subject, error: 'the preview could not be drawn (' + String(e && e.message || e) + ')' }]) };
+      }
+    }
     // The preview: resolves { chosen } for Let hive do that, { chosen,
     // merge: <action id> } for the merge button, null on Cancel. load()
     // resolves the plans (one per item); it runs again on Retry. opts:
@@ -28589,7 +28729,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         const overlay = document.createElement('div');
         overlay.className = 'hive-dialog-overlay';
         hiveRememberModalOpen(overlay);
-        overlay.innerHTML = '<div class="hive-dialog ham-plan-dialog" role="dialog" aria-modal="true" aria-labelledby="hive-dialog-title" aria-busy="true">' + stageTrackerDelegatePlanSkeletonHtml(opts.subject || '', sentinel, opts.caption) + '</div>';
+        const sheet = typeof stageTrackerIsPhoneSheet === 'function' && stageTrackerIsPhoneSheet();
+        overlay.innerHTML = '<div class="hive-dialog ham-plan-dialog" role="dialog" aria-modal="true" aria-labelledby="hive-dialog-title" aria-busy="true">' + stageTrackerDelegatePlanSkeletonHtml(opts.subject || '', sentinel, opts.caption, sheet) + '</div>';
         document.body.appendChild(overlay);
         const dlg = overlay.querySelector('.ham-plan-dialog');
         const content = overlay.querySelector('.ham-plan-content');
@@ -28613,23 +28754,20 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           let plans;
           try { plans = await load(); } catch (e) { plans = [{ ref: opts.subject || '', error: String(e && e.message || e) }]; }
           loading = false;
-          if (typeof opts.onSettled === 'function') opts.onSettled();
+          try { if (typeof opts.onSettled === 'function') opts.onSettled(); } catch (e) { /* the row caption only; the preview still fills */ }
           if (!overlay.parentNode) return;
           dlg.removeAttribute('aria-busy');
-          const failed = (plans || []).filter(pl => !pl || pl.error);
-          if (failed.length || !plans || !plans.length) {
-            content.innerHTML = stageTrackerDelegatePlanErrorContent(opts.subject || '', failed.length ? failed : [{ ref: opts.subject || '', error: 'no plan' }]);
+          const result = stageTrackerDelegatePlanResult(opts.subject || '', sentinel, plans);
+          content.innerHTML = result.html;
+          if (!result.view) {
             // Retry takes focus when it is offered; else Cancel, the one
             // button left that does anything.
             const retry = content.querySelector('.ham-plan-retry') || overlay.querySelector('.cancel');
             if (retry) retry.focus();
             return;
           }
-          view = stageTrackerDelegatePlanView(plans, sentinel);
-          would = plans.map(pl => pl.would || '?').filter((v, i, a) => a.indexOf(v) === i).join('/');
-          const html = stageTrackerDelegatePlanHtml(view);
-          const cut = html.indexOf(STAGE_TRACKER_PLAN_BUTTONS_OPEN);
-          content.innerHTML = cut >= 0 ? html.slice(0, cut) : html;
+          view = result.view;
+          would = result.would;
           if (merge && view.showMerge) {
             merge.hidden = false;
             merge.textContent = view.mergeLabel || STAGE_TRACKER_PLAN_BUTTON_MERGE;
@@ -57350,7 +57488,7 @@ function burnAreaChart() {
 
     // Settings → Meetings: enable, Vexa gateway, write-only secrets.
     function renderGovMeetings() {
-      return '<div class="config-section" data-config-section="Meetings"><h3>Meetings</h3>' +
+      return '<div class="config-section" data-config-section="Meetings"><h3>Meetings ' + poweredByBadgeHtml('quorum') + '</h3>' +
         '<p class="text-muted fs-base">Send hive into Google Meet, Teams, Zoom or Discord meetings to take notes, ask clarifying questions and run research. ' +
         yamlHint('meetings.enabled') + ' ' + yamlHint('meetings.vexa.url') + ' ' + yamlHint('meetings.vexa.api_key_file') + ' ' + yamlHint('meetings.discord.token_file') + ' ' + yamlHint('meetings.transcribe_url') + ' ' + yamlHint('meetings.transcribe_token_file') + ' ' + yamlHint('meetings.tts_url') + ' ' + yamlHint('meetings.tts_token_file') + ' Changes apply after a restart.</p>' +
         '<div id="meetings-settings-inline"><p class="muted-xs">Loading…</p></div></div>';
@@ -58054,7 +58192,7 @@ function burnAreaChart() {
     }
 
     function renderGovMeetingAttendee() {
-      return '<div class="config-section" data-config-section="Meeting attendee"><h3>Meeting attendee</h3>' +
+      return '<div class="config-section" data-config-section="Meeting attendee"><h3>Meeting attendee ' + poweredByBadgeHtml('quorum') + '</h3>' +
         '<p class="text-muted fs-base">Who hive is in meetings: the persona\'s name, voice, language and manners, how often she speaks up unprompted, and how people invite her. ' +
         yamlHint('meetings.persona') + ' Changes apply after a restart.</p>' +
         '<div id="meeting-attendee-inline"><p class="muted-xs">Loading…</p></div></div>';
@@ -58867,6 +59005,11 @@ function burnAreaChart() {
     // A row shows this many identity pills and tag pills, then "+N".
     const CUSTOMERS_SOURCE_PILLS_SHOWN = 2;
     const CUSTOMERS_TAG_PILLS_SHOWN = 3;
+    // A row that moved by less than this after a re-draw is left alone.
+    const CUSTOMERS_ANCHOR_MIN_DELTA_PX = 1;
+    // When an opened profile starts below the bottom of the screen, the page
+    // scrolls just enough to show this much of its top, and no more.
+    const CUSTOMERS_REVEAL_PX = 48;
     // A GitHub login: letters, digits and single hyphens, at most 39 long.
     const CUSTOMERS_GITHUB_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
     // The avatar box is 28 CSS pixels (see .customers-avatar); the picture is
@@ -58991,7 +59134,7 @@ function burnAreaChart() {
     // What the panel remembers across a refresh: which disclosures are open
     // (the Suggested group and each "Why is this suggested?"), which groups
     // are expanded, and which picker is showing.
-    let _customersUi = { open: {}, expanded: {}, picker: '', profilePicker: false, focusRow: '' };
+    let _customersUi = { open: {}, expanded: {}, picker: '', profilePicker: false, focusRow: '', anchorRow: '', revealRow: '' };
 
     function customersInitial(name) {
       const m = /[A-Za-z0-9]/.exec(String(name || ''));
@@ -59623,6 +59766,12 @@ function burnAreaChart() {
       refreshSectionCardShell('customers-section');
       const host = document.getElementById('customers-panel');
       if (!host) return;
+      // A row to keep in place or to bring into view belongs to this re-draw
+      // only; a later background refresh must not act on it.
+      const anchorId = _customersUi.anchorRow;
+      const revealId = _customersUi.revealRow;
+      _customersUi.anchorRow = '';
+      _customersUi.revealRow = '';
       if (_customersError && !_customersData) {
         host.innerHTML = '<p class="kc-error muted-xs">' + escapeHtml(_customersError) + '</p>';
         setSectionSummary('customers-section', 'unavailable');
@@ -59634,19 +59783,61 @@ function burnAreaChart() {
       // Typing in a form must survive the background refresh.
       const active = document.activeElement;
       if (active && host.contains(active) && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT')) return;
-      // A refresh keeps the page where the person was reading.
+      // A refresh keeps the page where the person was reading. An expand or
+      // collapse keeps the row that was clicked where it was on screen.
       const y = window.scrollY;
+      const anchorEl = anchorId ? customersRowEl(host, anchorId) : null;
+      const anchorTop = anchorEl ? anchorEl.getBoundingClientRect().top : null;
       host.innerHTML = customersListHtml(data);
-      if (Math.abs(window.scrollY - y) > 1) window.scrollTo(window.scrollX, y);
+      if (Math.abs(window.scrollY - y) > CUSTOMERS_ANCHOR_MIN_DELTA_PX) window.scrollTo(window.scrollX, y);
+      if (anchorTop !== null) customersKeepRow(host, anchorId, anchorTop);
+      else if (revealId) customersRevealRow(host, revealId);
       const pick = host.querySelector('[data-customers-picker] [data-customers-field="picker-filter"]');
       if (pick && _customersUi.focusPicker) { _customersUi.focusPicker = false; pick.focus(); }
-      // A toggle re-draws the list; the focus goes back to the chevron it came from.
+      // A toggle re-draws the list; the focus goes back to the chevron it came
+      // from, without scrolling the page to it.
       if (_customersUi.focusRow) {
         const want = _customersUi.focusRow;
         _customersUi.focusRow = '';
         const chev = Array.prototype.find.call(host.querySelectorAll('.row-chevron'), c => c.getAttribute('data-arg0') === want);
-        if (chev) chev.focus();
+        if (chev) chev.focus({ preventScroll: true });
       }
+    }
+
+    // customersRowEl is the list item (row plus its open profile) of one
+    // customer, "me" for the viewer's own.
+    function customersRowEl(host, id) {
+      return Array.prototype.find.call(host.querySelectorAll('[data-customer-item]'), el => el.getAttribute('data-customer-item') === id) || null;
+    }
+
+    // customersKeepRow puts the row back at the screen position it had before
+    // a re-draw, so the profile opens (or folds) in place under it instead of
+    // the page jumping to it. The page only scrolls on its own when the row is
+    // on screen and its opened profile starts below the bottom of the screen,
+    // and then just enough to show the profile's top: at most the row's own
+    // height plus CUSTOMERS_REVEAL_PX. A row the person has scrolled away from
+    // is left alone.
+    function customersKeepRow(host, id, top) {
+      const row = customersRowEl(host, id);
+      if (!row) return;
+      const delta = row.getBoundingClientRect().top - top;
+      if (Math.abs(delta) >= CUSTOMERS_ANCHOR_MIN_DELTA_PX) window.scrollBy(0, delta);
+      const profile = row.querySelector('.customers-profile');
+      if (!profile) return;
+      const view = window.innerHeight || document.documentElement.clientHeight || 0;
+      const rowTop = row.getBoundingClientRect().top;
+      const r = profile.getBoundingClientRect();
+      if (view > 0 && rowTop >= 0 && rowTop < view && r.top >= view) window.scrollBy(0, r.top - view + Math.min(CUSTOMERS_REVEAL_PX, r.height));
+    }
+
+    // customersRevealRow brings a customer's row (not its whole profile) into
+    // view when the profile was opened from somewhere other than the row, such
+    // as a person in another profile's graph. The row lands at the nearest
+    // screen edge and the profile opens under it.
+    function customersRevealRow(host, id) {
+      const row = customersRowEl(host, id);
+      const card = row && row.querySelector('.customers-card');
+      if (card && typeof card.scrollIntoView === 'function') card.scrollIntoView({ block: 'nearest' });
     }
 
     // The open state of each disclosure is kept, so a refresh or an action
@@ -59779,15 +59970,19 @@ function burnAreaChart() {
     }
 
     // ── Actions ──
-    async function customersOpen(id) {
+    // inPlace is true when the person opened the profile from its own row (or
+    // the open profile is re-read): the row stays put and the profile opens
+    // under it. Opened from elsewhere, such as a person in another profile's
+    // graph, the row is brought into view instead.
+    async function customersOpen(id, inPlace) {
       _customersUi.profilePicker = false;
       try {
         _customersOpen = await customersRequest('GET', '/api/customers/' + encodeURIComponent(id));
+        const rid = _customersOpen && _customersOpen.me ? 'me' : id;
+        if (inPlace === true) _customersUi.anchorRow = rid; else _customersUi.revealRow = rid;
         customersShow();
         customersTimelineLoad(true);
-        const item = document.querySelector('#customers-panel [data-customer-item="' + (_customersOpen && _customersOpen.me ? 'me' : id) + '"]');
-        if (item && typeof item.scrollIntoView === 'function') item.scrollIntoView({ block: 'nearest' });
-      } catch (e) { _customersUi.focusRow = ''; showToast('Could not open the profile: ' + e.message, 'error'); }
+      } catch (e) { _customersUi.focusRow = ''; _customersUi.anchorRow = ''; _customersUi.revealRow = ''; showToast('Could not open the profile: ' + e.message, 'error'); }
     }
 
     // customersToggle opens the profile under its row, or folds it when it is
@@ -59795,10 +59990,11 @@ function burnAreaChart() {
     function customersToggle(id) {
       const open = !!(_customersOpen && (id === 'me' ? _customersOpen.me : (!_customersOpen.me && _customersOpen.id === id)));
       _customersUi.focusRow = id;
-      if (open) customersClose(); else customersOpen(id);
+      if (open) customersClose(); else customersOpen(id, true);
     }
 
     function customersClose() {
+      if (_customersOpen) _customersUi.anchorRow = _customersOpen.me ? 'me' : _customersOpen.id;
       _customersOpen = null;
       _customersUi.profilePicker = false;
       customersShow();
@@ -60071,7 +60267,7 @@ function burnAreaChart() {
       try {
         const fresh = await customersRequest('POST', '/api/customers/' + encodeURIComponent(id) + '/split', { identities: [key], name: name });
         showToast('Split off as ' + (fresh.name || 'a new customer'), 'success');
-        await customersOpen(id);
+        await customersOpen(id, true);
         fetchCustomers();
       } catch (e) { customersProfileError(e.message); }
     }
@@ -61317,6 +61513,8 @@ function burnAreaChart() {
         const data = await res.json();
         if (requestID !== _contributorFetchID) return;
         if (!Array.isArray(data.contributors)) throw new Error('Invalid contributor roster');
+        const clankerStats = (data.clanker_stats && typeof data.clanker_stats === 'object') ? data.clanker_stats : {};
+        data.contributors.forEach(c => { c.clanker_stats = clankerStats[String(c.github_username || '').toLowerCase()] || null; });
         _cachedContributors = data.contributors;
         renderContributorFilters(_cachedContributors);
         renderContributors(_cachedContributors);
@@ -61439,6 +61637,43 @@ function burnAreaChart() {
       });
     }
 
+    /* Clanker MTTR and rework (hivecommons/hive#20604): all-time and the last
+       30 days, each with its sample size n. Under CLANKER_LOW_SAMPLE_N the
+       value stays and gets a "low sample" hint. */
+    const CLANKER_LOW_SAMPLE_N = 5;
+    function clankerDuration(sec) {
+      const m = Math.round((Number(sec) || 0) / 60);
+      if (m < 60) return m + 'm';
+      const h = m / 60;
+      if (h < 48) return (Math.round(h * 10) / 10) + 'h';
+      return (Math.round(h / 24 * 10) / 10) + 'd';
+    }
+    function clankerWindowText(w, kind) {
+      if (!w) return 'n/a';
+      const n = kind === 'mttr' ? (Number(w.n) || 0) : (Number(w.rework_n) || 0);
+      if (!n) return 'n/a';
+      const low = n < CLANKER_LOW_SAMPLE_N ? ' (low sample)' : '';
+      if (kind === 'mttr') return `${clankerDuration(w.mttr_median_s)} n=${n}${low}`;
+      return `mean ${Number(w.rework_mean) || 0} / median ${Number(w.rework_median) || 0} (CI ${Number(w.rework_ci) || 0}, review ${Number(w.rework_review) || 0}) n=${n}${low}`;
+    }
+    function clankerStatsCell(st, kind) {
+      if (!st || !st.all_time) return '<span class="text-muted">n/a</span>';
+      const all = clankerWindowText(st.all_time, kind);
+      const recent = clankerWindowText(st.last_30d, kind);
+      const since = (kind !== 'mttr' && st.rework_since) ? `\nRework tracked since ${st.rework_since}` : '';
+      return `<span class="contrib-clanker-stat" title="${esc('All-time: ' + all + '\nLast 30 days: ' + recent + since)}">${esc(all)}<br><span class="text-muted">30d: ${esc(recent)}</span></span>`;
+    }
+    function contributorClankerStatsBadge(c) {
+      const st = c && c.clanker_stats;
+      if (!st || !st.all_time) return '';
+      const prs = (Array.isArray(st.prs) ? st.prs : []).slice(0, 10)
+        .map(r => `${r.repo}#${r.pr} ${r.state}${r.mttr_s ? ' in ' + clankerDuration(r.mttr_s) : ''} · rework CI ${r.rework_ci || 0}, review ${r.rework_review || 0}${r.rework_tracked ? '' : ' (not tracked)'}`)
+        .join('\n');
+      const closed = Number(st.all_time.closed) || 0;
+      const tip = `MTTR all-time: ${clankerWindowText(st.all_time, 'mttr')}\nMTTR 30d: ${clankerWindowText(st.last_30d, 'mttr')}\nRework all-time: ${clankerWindowText(st.all_time, 'rework')}\nRework 30d: ${clankerWindowText(st.last_30d, 'rework')}\nClosed or abandoned: ${closed}${prs ? '\n\n' + prs : ''}`;
+      return `<span class="contrib-clanker-stats" title="${esc(tip)}">MTTR ${esc(clankerWindowText(st.all_time, 'mttr'))} · Rework ${esc(st.all_time.rework_n ? String(Number(st.all_time.rework_mean) || 0) + '/PR' : 'n/a')}${closed ? ' · Closed ' + closed : ''}</span>`;
+    }
+
     function contributorAbandonedBadge(c) {
       const count = Number(c.abandoned) || 0;
       if (count <= 0) return '';
@@ -61557,6 +61792,7 @@ function burnAreaChart() {
             <div style="display:flex;flex-wrap:wrap;gap:var(--sp-6);margin-bottom:var(--sp-3);font-size:0.8rem;color:var(--muted)">
               <span>Completed: <strong class="text-default">${c.total_tasks_completed || 0}</strong></span>
               ${contributorAbandonedBadge(c)}
+              ${contributorClankerStatsBadge(c)}
               <span>Failed: <strong style="color:${(c.total_tasks_failed || 0) > 0 ? 'var(--red)' : 'var(--fg)'}">${c.total_tasks_failed || 0}</strong></span>
             </div>
             ${contributorQuotaHolds(c)}
@@ -61666,6 +61902,8 @@ function burnAreaChart() {
           <td class="contrib-lb-num" title="Run stage completions credited to this contributor (#8349)">${leaderboardStagesText(e)}</td>
           <td class="contrib-lb-num contrib-lb-failed${(e.tasks_failed || 0) > 0 ? ' has-failures' : ''}">${e.tasks_failed || 0}</td>
           <td class="contrib-lb-num">${e.abandoned || 0}</td>
+          <td class="contrib-lb-stat">${clankerStatsCell(e.clanker_stats, 'mttr')}</td>
+          <td class="contrib-lb-stat">${clankerStatsCell(e.clanker_stats, 'rework')}</td>
         </tr>`;
       }).join('');
       setIfChanged(panel, `<div style="background:var(--card-bg);border:1px solid var(--border);border-radius:8px;overflow:hidden">
@@ -61679,6 +61917,8 @@ function burnAreaChart() {
             <th class="contrib-lb-num">Stages</th>
             <th class="contrib-lb-num">Failed</th>
             <th class="contrib-lb-num">Abandoned</th>
+            <th title="Median time from grabbing an issue to the merge of its PR">MTTR</th>
+            <th title="Pushes after a red CI or a review kickback, per merged PR">Rework</th>
           </tr></thead>
           <tbody>${rows}</tbody>
         </table>
@@ -70151,7 +70391,10 @@ function burnAreaChart() {
     // own /api/ask; the backend decides what, if anything, leaves.
     const ASK_PANEL_SCRIPT = '/ask-panel.js';
     const ASK_PANEL_STYLE = '/ask-panel.css';
-    const ASK_SLOT_ID = 'hive-ask-slot';
+    // The Help menu button. The header has no Ask button of its own (the
+    // Help menu's Ask Hive item opens the panel), so closing the panel
+    // returns focus here.
+    const ASK_RETURN_FOCUS_ID = 'welcome-topbar-btn';
     // The Ask Hive items in the top bar Help menu and the sidebar Help group.
     // They start hidden and are shown only once the panel is built.
     const ASK_HELP_ITEM_IDS = ['ask-help-menu-item', 'ask-nav-item'];
@@ -70211,7 +70454,6 @@ function burnAreaChart() {
 
     function loadAskPanel(cfg) {
       if (!cfg || cfg.ask_enabled !== true || askPanelRequested) return;
-      if (!document.getElementById(ASK_SLOT_ID)) return;
       askPanelRequested = true;
       const style = document.createElement('link');
       style.rel = 'stylesheet';
@@ -70221,7 +70463,7 @@ function burnAreaChart() {
       script.src = ASK_PANEL_SCRIPT;
       script.addEventListener('load', () => {
         if (window.HiveAsk && typeof window.HiveAsk.mount === 'function') {
-          Promise.resolve(window.HiveAsk.mount({ slot: ASK_SLOT_ID, base: '/api/ask', section: askCurrentSection, docsHref: askCurrentDocsHref }))
+          Promise.resolve(window.HiveAsk.mount({ opener: false, returnFocus: () => document.getElementById(ASK_RETURN_FOCUS_ID), base: '/api/ask', section: askCurrentSection, docsHref: askCurrentDocsHref }))
             .then(panel => askShowHelpItems(!!panel));
         }
       });
@@ -70354,9 +70596,9 @@ function burnAreaChart() {
       { tab: 'Features', section: 'Agents & tooling', label: 'Customer hub import', key: 'customers.hub_import.enabled', text: 'customers hub import consent shared real name organization country from the hub privacy HIVE_CUSTOMERS_HUB_IMPORT_ENABLED customers.hub_import.enabled' },
       { tab: 'Features', section: 'Agents & tooling', label: 'Customer profile fill', key: 'customers.profile_fill.enabled', text: 'customers profile fill public profile github gitlab gitea forgejo enterprise ghe linear real name organization company location country flag backfill refresh HIVE_CUSTOMERS_PROFILE_FILL_ENABLED customers.profile_fill.enabled' },
       { tab: 'Features', section: 'Agents & tooling', label: 'Customer GitHub search on accept', key: 'customers.mention_search.enabled', text: 'customers github search accept mention mentions comments history quota budget suggested person HIVE_CUSTOMERS_MENTION_SEARCH_ENABLED customers.mention_search.enabled' },
-      { tab: 'Features', section: 'Agents & tooling', label: 'Customer enrichment', key: 'customers.enrichment.enabled', text: 'customers enrichment public affiliation activity employer company organization cncf colony HIVE_CUSTOMERS_ENRICHMENT_ENABLED customers.enrichment.enabled' },
-      { tab: 'Features', section: 'Agents & tooling', label: 'Customer enrichment: gitdm', key: 'customers.enrichment.gitdm.enabled', text: 'customers enrichment gitdm cncf affiliation affiliations employer company dates snapshot refresh interval HIVE_CUSTOMERS_ENRICHMENT_GITDM_ENABLED HIVE_CUSTOMERS_ENRICHMENT_GITDM_REFRESH_INTERVAL customers.enrichment.gitdm.enabled customers.enrichment.gitdm.refresh_interval' },
-      { tab: 'Features', section: 'Agents & tooling', label: 'Customer enrichment: devstats', key: 'customers.enrichment.devstats.enabled', text: 'customers enrichment devstats cncf public contributions activity github login hourly limit budget HIVE_CUSTOMERS_ENRICHMENT_DEVSTATS_ENABLED HIVE_CUSTOMERS_ENRICHMENT_DEVSTATS_HOURLY_LIMIT customers.enrichment.devstats.enabled customers.enrichment.devstats.hourly_limit' },
+      { tab: 'Features', section: 'Agents & tooling', label: 'Customer enrichment', key: 'customers.enrichment.enabled', text: 'customers enrichment public affiliation activity employer company organization cncf colony default on HIVE_CUSTOMERS_ENRICHMENT_ENABLED customers.enrichment.enabled' },
+      { tab: 'Features', section: 'Agents & tooling', label: 'Customer enrichment: gitdm', key: 'customers.enrichment.gitdm.enabled', text: 'customers enrichment gitdm cncf affiliation affiliations employer company dates snapshot refresh interval default on HIVE_CUSTOMERS_ENRICHMENT_GITDM_ENABLED HIVE_CUSTOMERS_ENRICHMENT_GITDM_REFRESH_INTERVAL customers.enrichment.gitdm.enabled customers.enrichment.gitdm.refresh_interval' },
+      { tab: 'Features', section: 'Agents & tooling', label: 'Customer enrichment: devstats', key: 'customers.enrichment.devstats.enabled', text: 'customers enrichment devstats cncf public contributions activity github login hourly limit budget cncf project detected default on off detection repo groups HIVE_CUSTOMERS_ENRICHMENT_DEVSTATS_ENABLED HIVE_CUSTOMERS_ENRICHMENT_DEVSTATS_HOURLY_LIMIT customers.enrichment.devstats.enabled customers.enrichment.devstats.hourly_limit' },
       { tab: 'Features', section: 'Agents & tooling', label: 'Customer enrichment: auto-accept', key: 'customers.enrichment.auto_accept', text: 'customers enrichment auto accept auto-accept gitdm_high gitdm affiliation organization suggestion HIVE_CUSTOMERS_ENRICHMENT_AUTO_ACCEPT customers.enrichment.auto_accept' },
       { tab: 'Features', section: 'Agents & tooling', label: 'Customer record store', key: 'customers.store', text: 'customers store colony colony.db shadow json migration parity people.json HIVE_CUSTOMERS_STORE customers.store' },
       { tab: 'Features', section: 'Agents & tooling', label: 'Customer enrichment: crowd.dev', key: 'customers.enrichment.crowddev.enabled', text: 'customers enrichment crowd.dev crowddev lfx insights api token affiliation activity HIVE_CUSTOMERS_ENRICHMENT_CROWDDEV_ENABLED HIVE_CUSTOMERS_ENRICHMENT_CROWDDEV_TOKEN customers.enrichment.crowddev.enabled customers.enrichment.crowddev.token_file' },
@@ -70379,6 +70621,7 @@ function burnAreaChart() {
       { tab: 'Features', section: 'Auto-merge', label: 'Merge train', key: 'auto_merge.merge_train.enabled', text: 'merge train conflict overlap rebase attempts stall warning after seconds governor.merge_train_stall_warn_s auto_merge.merge_train.max_rebase_attempts' },
       { tab: 'Features', section: 'Auto-merge', label: 'Auto-merge sweep limits', key: 'auto_merge.min_head_age', text: 'auto merge max merges per sweep minimum head age required author role auto_merge.max_merges auto_merge.min_head_age auto_merge.trusted_authors.require_role bot takeover github-actions auto_merge.bot_takeover.enabled dependency bot adopt renovate dependabot red ci auto_merge.dependency_bot_adopt.enabled repository issue red bump base green auto_merge.dependency_bot_red_issue.enabled' },
       { tab: 'Features', section: 'Experimental', label: 'Long-running runs: checkpoints and triage', key: 'runs.checkpoints.implement', text: 'runs checkpoints spec plan implement hold owner approval wait timeout severity triage clarify comment body length spek spektacular runs.checkpoints.spec runs.checkpoints.implement runs.wait_timeout_seconds runs.wait_severity runs.triage.min_body_chars runs.triage.clarify_comment runs.spektacular.binary' },
+      { tab: 'Workflows', section: 'Task workflows', label: 'Task workflows', key: 'workflow.tasks.enabled', lazy: true, text: 'task workflows executable dag pipeline steps depends on retry backoff timeout pool regression schedule cron run trigger token external scheduler hive-step-done concurrency retention report grace workflow.tasks.enabled workflow.tasks.max_concurrent_steps workflow.tasks.default_step_timeout workflow.tasks.report_grace workflow.tasks.schedules_enabled workflow.tasks.retention_runs workflow.tasks.retention_days workflow.tasks.trigger_tokens_enabled' },
       { tab: 'Features', section: 'Experimental', label: 'External execution: Flue, OMP and vibe-kanban', key: 'runs.external.flue.mode', text: 'external execution flue omp vibe kanban workbench report-only shadow endpoint workflow version project state dir mcp command runs.external.flue.mode runs.external.flue.endpoint runs.external.flue.workflow_version runs.external.omp.mode runs.external.omp.workflow_version runs.external.vibe_kanban.enabled runs.external.vibe_kanban.mode runs.external.vibe_kanban.project_id runs.external.vibe_kanban.state_dir runs.external.vibe_kanban.workflow_version runs.external.vibe_kanban.mcp_command' },
       { tab: 'Features', section: 'Integrations & observability', label: 'OpenTelemetry export', key: 'otel.enabled', text: 'otel opentelemetry export endpoint headers insecure sample ratio service name otel.enabled otel.endpoint otel.headers.<key> otel.insecure otel.sample_ratio otel.service_name' },
       { tab: 'Thresholds', section: 'Thresholds', label: 'Restart thresholds', key: 'governor.modes', text: 'restart thresholds quiet busy surge pressure backoff governor.modes.quiet.threshold governor.modes.busy.threshold governor.modes.surge.threshold' },
@@ -71635,7 +71878,7 @@ function burnAreaChart() {
       var rawURL = 'https://raw.githubusercontent.com/hivecommons/hive/HEAD/src/examples/agents/customized-agent.yaml';
       // Field-by-field reference on the docs site (documents the same v2 schema
       // as the example, and explains the ref+path "v2/src" URL). See #1929/#1930.
-      var docsURL = 'https://docs.kubestellar.io/hive/agent-definition-yaml';
+      var docsURL = 'https://docs.hivecommons.dev/docs/hive/agent-definition-yaml';
       var quickStarts = AGENT_QUICK_START_TEMPLATES.map(function(t) {
         return '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="applyAgentQuickStart" data-arg0="' + esc(t.id) + '" title="' + esc(t.description) + '">' + esc(t.emoji) + ' ' + esc(t.displayName) + '</button>';
       }).join('');
@@ -73210,7 +73453,7 @@ function burnAreaChart() {
       type: http
       url: "https://vault.internal.example.com/v1/config/db-host"
       headers: { Authorization: "Bearer \${HIVE_VAULT_TOKEN}" }</code></pre>
-            <a class="text-accent" href="https://kubestellar.io/docs/hive/variable-substitution" target="_blank">Full documentation →</a>
+            <a class="text-accent" href="https://docs.hivecommons.dev/docs/hive/variable-substitution" target="_blank">Full documentation →</a>
           </div>
         </details>`;
     }
@@ -76112,7 +76355,7 @@ function burnAreaChart() {
           <div class="config-field-row">
             <div class="config-field">
               <label style="font-size:0.7rem">Owner</label>
-              <input type="text" id="cfg-agent-ps-owner" value="${esc((g.promptSource && g.promptSource.owner) || '')}" placeholder="e.g. kubestellar" data-input-action="markPromptSourceDirty">
+              <input type="text" id="cfg-agent-ps-owner" value="${esc((g.promptSource && g.promptSource.owner) || '')}" placeholder="e.g. hivecommons" data-input-action="markPromptSourceDirty">
             </div>
             <div class="config-field">
               <label style="font-size:0.7rem">Repo</label>
@@ -77045,7 +77288,7 @@ function burnAreaChart() {
           <summary style="font-size:0.72rem;font-weight:600;color:var(--text);cursor:pointer">Import from repo</summary>
           <p style="font-size:0.65rem;color:var(--muted);margin:var(--sp-3) var(--sp-0)">Pull this agent's kick prompt from a file in a GitHub repo. The repo must be on the operator's allowlist. Owner, repo, and path are all required.</p>
           <div class="config-field-row">
-            <div class="config-field"><label style="font-size:0.7rem">Owner</label><input type="text" id="pt-ps-owner" value="${esc(ps.owner || '')}" placeholder="e.g. kubestellar"></div>
+            <div class="config-field"><label style="font-size:0.7rem">Owner</label><input type="text" id="pt-ps-owner" value="${esc(ps.owner || '')}" placeholder="e.g. hivecommons"></div>
             <div class="config-field"><label style="font-size:0.7rem">Repo</label><input type="text" id="pt-ps-repo" value="${esc(ps.repo || '')}" placeholder="e.g. hive"></div>
           </div>
           <div class="config-field-row">
@@ -78903,7 +79146,7 @@ function burnAreaChart() {
           <div class="config-list-add" style="align-items:stretch">
             <div style="display:flex;flex:1;min-width:0;align-items:stretch;border:1px solid var(--border);border-radius:var(--r);overflow:hidden">
               <span style="display:inline-flex;align-items:center;padding:var(--sp-0) var(--sp-4);background:color-mix(in srgb, ${prefixColor} 12%, var(--surface));color:${prefixColor};font-size:0.78rem;font-weight:600;white-space:nowrap;border-right:1px solid var(--border)" title="This hive's forge — every repo must live on ${esc(ghHost)}">${esc(ghHost)}/</span>
-              <input type="text" id="cfg-repo-input" style="flex:1;min-width:0;border:none;border-radius:0" placeholder="org/repo or GitHub URL" data-keydown-action="addListItem" data-arg0="repos" data-arg1="list" data-arg2="cfg-repo-input" data-prevent="1" data-keys="Enter" title="GitHub repository in org/repo format (e.g. kubestellar/console) or a full GitHub URL. It must live on this hive's forge, ${esc(ghHost)} — saving a repo from a different org migrates this hive to that org. It will be monitored for issues, PRs, and CI status.">
+              <input type="text" id="cfg-repo-input" style="flex:1;min-width:0;border:none;border-radius:0" placeholder="org/repo or GitHub URL" data-keydown-action="addListItem" data-arg0="repos" data-arg1="list" data-arg2="cfg-repo-input" data-prevent="1" data-keys="Enter" title="GitHub repository in org/repo format (e.g. hivecommons/hive) or a full GitHub URL. It must live on this hive's forge, ${esc(ghHost)} — saving a repo from a different org migrates this hive to that org. It will be monitored for issues, PRs, and CI status.">
             </div>
             <button class="hv-btn btn-primary" data-action="addListItem" data-arg0="repos" data-arg1="list" data-arg2="cfg-repo-input" title="Add this repository to the monitored list">+ Add</button>
           </div>
@@ -81175,7 +81418,7 @@ function burnAreaChart() {
     //
     // All HTML builders are pure functions of their inputs so the node
     // harness (workflows_library_ui_test.go) can run them without a DOM.
-    const WF_LIB_VIEWS = ['library', 'detail', 'ingest', 'editor', 'marketplace'];
+    const WF_LIB_VIEWS = ['library', 'detail', 'ingest', 'editor', 'marketplace', 'tasks'];
     const WF_PROVENANCE_LABELS = {
       'built-in': 'built-in',
       'curated': 'curated',
@@ -81439,7 +81682,7 @@ function burnAreaChart() {
     }
 
     function wfLibNav(view) {
-      const items = [['library', 'Library'], ['ingest', 'Ingest'], ['editor', 'Editor'], ['marketplace', 'Marketplace']];
+      const items = [['library', 'Library'], ['ingest', 'Ingest'], ['editor', 'Editor'], ['marketplace', 'Marketplace'], ['tasks', 'Task workflows']];
       return '<div class="wf-nav" role="tablist">' + items.map(([id, label]) =>
         `<button type="button" role="tab" class="wf-nav-item${view === id || (id === 'library' && view === 'detail') ? ' active' : ''}" aria-selected="${view === id ? 'true' : 'false'}" data-action="wfLibShow" data-arg0="${id}">${label}</button>`
       ).join('') + '</div>';
@@ -81902,6 +82145,21 @@ function burnAreaChart() {
       }).filter(Boolean);
     }
 
+    // The ingest endpoints answer `pipelines` with a count (the number of
+    // pipelines in model.spec.pipelines); older or other callers may send
+    // the list itself. Accept both: count is null when the response carries
+    // no pipelines field at all, and list falls back to the model's spec.
+    function wfIngestPipelines(r) {
+      const res = r || {};
+      const spec = res.model && res.model.spec;
+      const specList = spec && Array.isArray(spec.pipelines) ? spec.pipelines : [];
+      const list = Array.isArray(res.pipelines) ? res.pipelines : specList;
+      let count = null;
+      if (Array.isArray(res.pipelines)) count = res.pipelines.length;
+      else if (typeof res.pipelines === 'number' && Number.isFinite(res.pipelines) && res.pipelines >= 0) count = Math.floor(res.pipelines);
+      return { count, list };
+    }
+
     function renderWorkflowIngest(state, owner) {
       const st = state || _wfLib.ingest;
       const choices = wfRepoChoices();
@@ -81912,10 +82170,12 @@ function burnAreaChart() {
       else if (r) {
         const e = r.entry || null;
         const cols = (r.profile && r.profile.columns) || (r.model && r.model.spec && r.model.spec.columns) || [];
-        const pipelines = Array.isArray(r.pipelines) ? r.pipelines : [];
+        const pl = wfIngestPipelines(r);
+        const pipelines = pl.list;
+        const nPipelines = pl.count === null ? pipelines.length : pl.count;
         result = '<div class="wf-ingest-result" data-wf-ingest-result="1">' +
           `<div class="wf-ingest-summary">${r.compiled ? '<span class="wf-compiled wf-compiled-ok">compiles</span>' : '<span class="wf-compiled wf-compiled-no">does not compile</span>'}` +
-          ` · ${esc(String(r.files || 0))} pipeline file${r.files === 1 ? '' : 's'} · ${pipelines.length} pipeline${pipelines.length === 1 ? '' : 's'} · ${cols.length} column${cols.length === 1 ? '' : 's'}` +
+          ` · ${esc(String(r.files || 0))} pipeline file${r.files === 1 ? '' : 's'} · ${nPipelines} pipeline${nPipelines === 1 ? '' : 's'} · ${cols.length} column${cols.length === 1 ? '' : 's'}` +
           (r.ref ? ` · <span class="mono">${esc(String(r.ref).slice(0, 12))}</span>` : '') +
           (e ? ` · saved as <a href="#" class="mono" data-action="wfLibOpen" data-arg0="${esc(e.name)}" data-arg1="${esc(e.version)}" data-prevent="1">${esc(e.name + '@' + e.version)}</a>` : '') +
           (owner && r.model ? ` <button type="button" class="hv-btn btn-secondary btn-sm" data-action="wfEdOpenIngestResult" title="Open this draft on the editor canvas.">Open in editor</button>` : '') +
@@ -81967,6 +82227,8 @@ function burnAreaChart() {
         body = renderWorkflowEditor(owner);
       } else if (_wfLib.view === 'marketplace') {
         body = renderWorkflowMarketplaceView(owner);
+      } else if (_wfLib.view === 'tasks') {
+        body = renderTaskWorkflowsView(owner);
       } else {
         body = renderWorkflowLibraryTable(_workflowState.workflows, _workflowState.bindings, owner, _workflowState.enabled, _wfLib.enabledBusy);
       }
@@ -84111,12 +84373,13 @@ function burnAreaChart() {
     function renderWorkflowIngestSourceResult(r, extras) {
       const e = r.entry || null;
       const cols = (r.profile && r.profile.columns) || (r.model && r.model.spec && r.model.spec.columns) || [];
-      const pipelines = Array.isArray(r.pipelines) ? r.pipelines : [];
+      const pl = wfIngestPipelines(r);
+      const pipelines = pl.list;
       return '<div class="wf-ingest-result" data-wf-ingest-result="1">' +
         `<div class="wf-ingest-summary">${r.compiled ? '<span class="wf-compiled wf-compiled-ok">compiles</span>' : '<span class="wf-compiled wf-compiled-no">does not compile</span>'}` +
         (r.source ? ` · <span class="mono">${esc(r.source)}</span>` : '') +
         (typeof r.files === 'number' ? ` · ${esc(String(r.files))} file${r.files === 1 ? '' : 's'}` : '') +
-        (Array.isArray(r.pipelines) ? ` · ${pipelines.length} pipeline${pipelines.length === 1 ? '' : 's'}` : '') +
+        (pl.count !== null ? ` · ${pl.count} pipeline${pl.count === 1 ? '' : 's'}` : '') +
         ` · ${cols.length} column${cols.length === 1 ? '' : 's'}` +
         (e ? ` · saved as <a href="#" class="mono" data-action="wfLibOpen" data-arg0="${esc(e.name)}" data-arg1="${esc(e.version)}" data-prevent="1">${esc(e.name + '@' + e.version)}</a>` : '') +
         '</div>' +
@@ -84492,6 +84755,356 @@ function burnAreaChart() {
     function renderWorkflowMarketplaceView(owner) {
       if (!_wfMkt.loaded && !_wfMkt.loading) wfMktLoad(false);
       return renderWorkflowMarketplace(_wfMkt, (typeof _workflowState !== 'undefined' && _workflowState.workflows) || [], owner);
+    }
+    // Settings → Workflows → Task workflows (hivecommons/hive#20642).
+    //
+    // Executable DAGs of agent steps. This view holds the workflow.tasks
+    // knobs (GET/PUT /api/task-workflows/settings, which work while the
+    // feature is off so an owner can turn it on), and, while the runner is
+    // on, the task workflow list, a YAML editor with live validation, the
+    // runs of a workflow, a run's DAG with step states, attempts, durations
+    // and results, run-trigger tokens, and Run, Cancel, Re-run and Approve.
+    // Every write is owner-only and audited server-side.
+    const TWF_STEP_STATES = ['pending', 'awaiting-approval', 'queued', 'running', 'retry-wait', 'succeeded', 'failed', 'skipped', 'cancelled'];
+    const TWF_TEMPLATE = 'apiVersion: workflow.hivecommons.dev/v1alpha1\nkind: TaskWorkflow\nmetadata:\n  name: my-workflow\nspec:\n  params:\n    - { name: build, required: true }\n  steps:\n    - id: deploy\n      agent: AGENT\n      prompt: Deploy build {{params.build}}. Report the deployed URL as the result.\n      retry: { max_attempts: 3, backoff: 2m }\n    - id: test\n      agent: AGENT\n      depends_on: [deploy]\n      prompt: Run the tests against {{steps.deploy.result}}.\n';
+    const _twf = { view: 'list', settings: null, settingsBusy: false, list: null, error: '', name: '', def: null, yaml: '', diags: [], runs: [], run: null, tokens: [], newToken: '', busy: false };
+
+    function twfOwner() { return dashboardRoleAtLeast(window._hiveRole || 'read', 'owner'); }
+
+    async function twfFetch(path, opts) {
+      const o = Object.assign({ headers: _inceptionAuthHeaders() }, opts || {});
+      const res = await fetch(path, o);
+      if (!res.ok) throw new Error(await saveErrorMessage(res));
+      return res.json();
+    }
+
+    async function twfLoadSettings() {
+      try { _twf.settings = await twfFetch('/api/task-workflows/settings'); }
+      catch (err) { _twf.error = 'Could not load task workflow settings: ' + err.message; }
+      if (_twf.settings && _twf.settings.running && _twf.list === null) await twfLoadList();
+      wfLibRerender();
+    }
+
+    async function twfLoadList() {
+      try { const d = await twfFetch('/api/task-workflows'); _twf.list = Array.isArray(d.workflows) ? d.workflows : []; }
+      catch (err) { _twf.list = []; _twf.error = err.message; }
+    }
+
+    function twfDuration(from, to) {
+      if (!from) return '';
+      const ms = (to ? new Date(to) : new Date()) - new Date(from);
+      if (!(ms >= 0)) return '';
+      const s = Math.round(ms / 1000);
+      if (s < 60) return s + 's';
+      if (s < 3600) return Math.floor(s / 60) + 'm ' + (s % 60) + 's';
+      return Math.floor(s / 3600) + 'h ' + Math.floor((s % 3600) / 60) + 'm';
+    }
+
+    function twfState(status) {
+      const st = TWF_STEP_STATES.indexOf(status) >= 0 || ['paused'].indexOf(status) >= 0 ? status : 'pending';
+      return `<span class="twf-state twf-state-${esc(st)}">${esc(status || 'pending')}</span>`;
+    }
+
+    function renderTaskWorkflowsView(owner) {
+      if (!_twf.settings && !_twf.error) {
+        twfLoadSettings();
+        return '<div class="config-section"><p class="text-muted">Loading task workflows…</p></div>';
+      }
+      const err = _twf.error ? `<p class="wf-ingest-error">${esc(_twf.error)}</p>` : '';
+      let body = '';
+      if (_twf.settings && _twf.settings.running) {
+        if (_twf.view === 'edit') body = twfRenderEditor(owner);
+        else if (_twf.view === 'runs') body = twfRenderRuns(owner);
+        else if (_twf.view === 'run') body = twfRenderRun(owner);
+        else body = twfRenderList(owner);
+      }
+      return err + body + twfRenderSettings(owner);
+    }
+
+    // ---- Settings ----
+    function twfRenderSettings(owner) {
+      const st = _twf.settings || {};
+      const saved = st.saved || {};
+      const eff = st.effective || {};
+      const env = st.env_overrides || {};
+      const locked = !owner || _twf.settingsBusy;
+      const envNote = (k) => env[k] ? ` <span class="rt-inherit" title="The ${esc(env[k])} environment variable overrides this value.">env: ${esc(env[k])}</span>` : '';
+      const check = (k, label, on, help) => `<label class="config-field twf-check" title="${esc(help)}"><input type="checkbox" id="twf-set-${k}" ${on ? 'checked' : ''} ${locked ? 'disabled' : ''}> ${esc(label)} <span class="text-muted">(workflow.tasks.${k})</span>${envNote(k)}</label>`;
+      const num = (k, label, v, ph, help) => `<label class="config-field" title="${esc(help)}">${esc(label)} <span class="text-muted">(workflow.tasks.${k})</span>${envNote(k)}<input type="number" min="0" id="twf-set-${k}" value="${v ? esc(String(v)) : ''}" placeholder="${esc(String(ph))}" ${locked ? 'disabled' : ''}></label>`;
+      const dur = (k, label, v, ph, help) => `<label class="config-field" title="${esc(help)}">${esc(label)} <span class="text-muted">(workflow.tasks.${k})</span>${envNote(k)}<input type="text" id="twf-set-${k}" value="${esc(v || '')}" placeholder="${esc(ph)}" ${locked ? 'disabled' : ''}></label>`;
+      const savedOn = (v, def) => (v === undefined || v === null ? def : !!v);
+      const restart = st.restart_required ? '<p class="twf-warn">workflow.tasks.enabled changed: restart the hive for the runner to ' + (eff.enabled ? 'start' : 'stop') + '.</p>' : '';
+      return '<div class="config-section" data-section="task-workflows-settings">' +
+        '<h3>Task workflow settings</h3>' +
+        '<p class="text-muted fs-base">Task workflows run declared DAGs of agent steps: each step is a kick, the agent reports with <code>hive-step-done</code>, and later steps start only when their dependencies succeeded. Off by default. Steps add no permission: what an agent may do is still decided by its mode, the ACMM level and the egress proxy.</p>' +
+        (owner ? '' : '<p class="text-muted fs-sm">Owner role is required to change these settings.</p>') + restart +
+        '<div class="twf-settings">' +
+        check('enabled', 'Enable task workflows', savedOn(saved.enabled, false), 'Starts the task workflow runner and the hive-step-done drop box. Takes effect after a restart.') +
+        num('max_concurrent_steps', 'Max steps running at once (hive-wide)', saved.max_concurrent_steps, eff.max_concurrent_steps || 4, 'Hive-wide cap on running task workflow steps; each workflow can set a lower spec.concurrency.') +
+        dur('default_step_timeout', 'Default step timeout', saved.default_step_timeout, eff.default_step_timeout || '60m', 'Per-attempt timeout for a step that sets none.') +
+        dur('report_grace', 'Report grace after a turn ends', saved.report_grace, eff.report_grace || '30s', 'How long after a step\'s agent turn ends the runner waits for its hive-step-done report before failing the attempt.') +
+        check('schedules_enabled', 'Run cron schedules', savedOn(saved.schedules_enabled, true), 'When off, no spec schedule fires; manual and API runs still work.') +
+        check('trigger_tokens_enabled', 'Accept run-trigger tokens', savedOn(saved.trigger_tokens_enabled, true), 'Scoped tokens let an external scheduler start runs of one workflow. When off, only the owner can start runs.') +
+        num('retention_runs', 'Finished runs kept per workflow', saved.retention_runs, eff.retention_runs || 50, 'Older finished runs are pruned; active runs never are.') +
+        num('retention_days', 'Keep finished runs for (days)', saved.retention_days, eff.retention_days || 30, 'Finished runs older than this are pruned.') +
+        '</div>' +
+        `<div class="kc-actions"><button type="button" class="hv-btn btn-primary btn-sm" data-action="twfSaveSettings" ${locked ? 'disabled' : ''}>${_twf.settingsBusy ? 'Saving…' : 'Save task workflow settings'}</button></div>` +
+        '</div>';
+    }
+
+    async function twfSaveSettings() {
+      if (!twfOwner()) { showToast('Owner role is required.', 'error'); return; }
+      const val = (k) => { const el = document.getElementById('twf-set-' + k); return el ? el.value.trim() : ''; };
+      const on = (k) => { const el = document.getElementById('twf-set-' + k); return !!(el && el.checked); };
+      const int = (k) => { const n = parseInt(val(k), 10); return Number.isFinite(n) && n > 0 ? n : 0; };
+      const body = {
+        enabled: on('enabled'), schedules_enabled: on('schedules_enabled'), trigger_tokens_enabled: on('trigger_tokens_enabled'),
+        max_concurrent_steps: int('max_concurrent_steps'), retention_runs: int('retention_runs'), retention_days: int('retention_days'),
+        default_step_timeout: val('default_step_timeout'), report_grace: val('report_grace'),
+      };
+      _twf.settingsBusy = true; wfLibRerender();
+      try {
+        _twf.settings = await twfFetch('/api/task-workflows/settings', { method: 'PUT', body: JSON.stringify(body) });
+        showToast(_twf.settings.restart_required ? 'Saved. Restart the hive to ' + (body.enabled ? 'start' : 'stop') + ' the task workflow runner.' : 'Task workflow settings saved.');
+      } catch (err) {
+        showToast('Could not save task workflow settings: ' + err.message, 'error');
+      } finally {
+        _twf.settingsBusy = false; wfLibRerender();
+      }
+    }
+
+    // ---- List ----
+    function twfRenderList(owner) {
+      const list = _twf.list || [];
+      const rows = list.map(w => {
+        const last = w.last_run ? twfState(w.last_run.status) + ` <span class="text-muted fs-xs">${esc(formatDashboardDateTime(w.last_run.created_at))}</span>` : '<span class="text-muted">never run</span>';
+        const sched = w.schedule ? `<code>${esc(w.schedule.cron)}</code> <span class="text-muted">${esc(w.schedule.tz)}</span>` : '<span class="text-muted">manual</span>';
+        return `<tr><td><a href="#" class="wf-key" data-action="twfOpenRuns" data-arg0="${esc(w.name)}" data-prevent="1">${esc(w.name)}</a>${w.description ? `<div class="wf-desc text-muted">${esc(w.description)}</div>` : ''}</td>` +
+          `<td class="wf-num">${esc(String(w.revision))}</td><td>${w.enabled ? '<span class="wf-compiled wf-compiled-ok">enabled</span>' : '<span class="wf-compiled wf-compiled-warn">disabled</span>'}</td>` +
+          `<td class="wf-num">${esc(String(w.steps))}</td><td>${sched}</td><td>${last}</td>` +
+          `<td><button type="button" class="hv-btn btn-secondary btn-sm" data-action="twfOpenEditor" data-arg0="${esc(w.name)}">Edit</button></td></tr>`;
+      }).join('');
+      return '<div class="config-section" data-section="task-workflows">' +
+        '<div class="wf-detail-head"><h3>Task workflows</h3>' +
+        (owner ? '<button type="button" class="hv-btn btn-primary btn-sm" data-action="twfOpenEditor" data-arg0="">New task workflow</button>' : '') + '</div>' +
+        (list.length ? `<table class="wf-table"><thead><tr><th>Name</th><th>Rev</th><th>State</th><th>Steps</th><th>Schedule</th><th>Last run</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="text-muted">No task workflows yet.</p>') +
+        '</div>';
+    }
+
+    // ---- Editor ----
+    async function twfOpenEditor(name) {
+      _twf.view = 'edit'; _twf.name = name || ''; _twf.def = null; _twf.diags = []; _twf.error = '';
+      _twf.yaml = TWF_TEMPLATE;
+      if (name) {
+        try {
+          const d = await twfFetch('/api/task-workflows/' + encodeURIComponent(name));
+          _twf.def = d.definition; _twf.yaml = d.yaml || ''; _twf.diags = d.diagnostics || [];
+        } catch (err) { _twf.error = err.message; }
+      }
+      wfLibRerender();
+    }
+
+    function twfRenderDiags(diags) {
+      if (!diags || !diags.length) return '<p class="twf-ok">No problems found.</p>';
+      return '<ul class="twf-diags">' + diags.map(d => `<li class="twf-diag-${esc(d.severity)}"><strong>${esc(d.severity)}</strong> <code>${esc(d.code)}</code> ${d.subject ? `<span class="text-muted">${esc(d.subject)}</span> ` : ''}${esc(d.detail)}</li>`).join('') + '</ul>';
+    }
+
+    function twfRenderEditor(owner) {
+      const enabled = _twf.def ? !!_twf.def.enabled : false;
+      const locked = !owner || _twf.busy;
+      return '<div class="config-section" data-section="task-workflow-editor">' +
+        `<div class="wf-detail-head"><h3>${_twf.name ? 'Edit ' + esc(_twf.name) : 'New task workflow'}</h3><button type="button" class="hv-btn btn-secondary btn-sm" data-action="twfShow" data-arg0="list">← Task workflows</button></div>` +
+        '<p class="text-muted fs-sm">YAML or JSON. Steps run when every <code>depends_on</code> step succeeded; parallel steps need a pool or separate agents. Values in prompts come from <code>{{params.x}}</code> and <code>{{steps.id.result}}</code>. A workflow with errors can be saved only disabled.</p>' +
+        `<textarea id="twf-yaml" class="twf-yaml" spellcheck="false" ${locked ? 'readonly' : ''}>${esc(_twf.yaml)}</textarea>` +
+        `<label class="config-field twf-check"><input type="checkbox" id="twf-enabled" ${enabled ? 'checked' : ''} ${locked ? 'disabled' : ''}> Enabled (may run)</label>` +
+        `<div class="kc-actions"><button type="button" class="hv-btn btn-secondary btn-sm" data-action="twfValidate" ${_twf.busy ? 'disabled' : ''}>Validate</button>` +
+        (owner ? `<button type="button" class="hv-btn btn-primary btn-sm" data-action="twfSave" ${locked ? 'disabled' : ''}>Save</button>` : '') +
+        (owner && _twf.name ? `<button type="button" class="hv-btn btn-danger btn-sm" data-action="twfDelete" data-arg0="${esc(_twf.name)}" ${locked ? 'disabled' : ''}>Delete</button>` : '') + '</div>' +
+        '<h4>Diagnostics</h4>' + twfRenderDiags(_twf.diags) + '</div>';
+    }
+
+    function twfEditorText() { const el = document.getElementById('twf-yaml'); if (el) _twf.yaml = el.value; return _twf.yaml; }
+
+    async function twfValidate() {
+      const yaml = twfEditorText();
+      _twf.busy = true; wfLibRerender();
+      try { const d = await twfFetch('/api/task-workflows/validate', { method: 'POST', body: JSON.stringify({ yaml }) }); _twf.diags = d.diagnostics || []; _twf.error = d.error || ''; }
+      catch (err) { _twf.error = err.message; }
+      finally { _twf.busy = false; wfLibRerender(); }
+    }
+
+    async function twfSave() {
+      if (!twfOwner()) { showToast('Owner role is required to save a task workflow.', 'error'); return; }
+      const yaml = twfEditorText();
+      const en = document.getElementById('twf-enabled');
+      const m = /^\s*name:\s*([a-z0-9][a-z0-9-]*)\s*$/m.exec(yaml) || /"name"\s*:\s*"([a-z0-9][a-z0-9-]*)"/.exec(yaml);
+      const name = m ? m[1] : '';
+      if (!name) { showToast('metadata.name is required.', 'error'); return; }
+      _twf.busy = true; wfLibRerender();
+      try {
+        const d = await twfFetch('/api/task-workflows/' + encodeURIComponent(name), { method: 'PUT', body: JSON.stringify({ yaml, enabled: !!(en && en.checked) }) });
+        _twf.def = d.definition; _twf.name = name; _twf.diags = d.diagnostics || []; _twf.error = '';
+        _twf.list = null; await twfLoadList();
+        showToast('Saved ' + name + ' (revision ' + d.definition.revision + ').');
+      } catch (err) {
+        _twf.error = err.message;
+        showToast('Could not save: ' + err.message, 'error');
+      } finally { _twf.busy = false; wfLibRerender(); }
+    }
+
+    async function twfDelete(name) {
+      const ok = await hiveConfirm({ title: 'Delete ' + name + '?', message: 'The workflow and its run-trigger tokens are removed. Past runs stay until retention prunes them.', confirmLabel: 'Delete' });
+      if (!ok) return;
+      try { await twfFetch('/api/task-workflows/' + encodeURIComponent(name), { method: 'DELETE' }); _twf.list = null; await twfLoadList(); twfShow('list'); showToast('Deleted ' + name + '.'); }
+      catch (err) { showToast('Could not delete: ' + err.message, 'error'); }
+    }
+
+    function twfShow(view) { _twf.view = view; _twf.error = ''; _twf.newToken = ''; if (view === 'list') { _twf.list = null; twfLoadList().then(wfLibRerender); } wfLibRerender(); }
+
+    // ---- Runs ----
+    async function twfOpenRuns(name) {
+      _twf.view = 'runs'; _twf.name = name; _twf.error = ''; _twf.newToken = '';
+      try {
+        const [d, r] = await Promise.all([twfFetch('/api/task-workflows/' + encodeURIComponent(name)), twfFetch('/api/task-workflows/' + encodeURIComponent(name) + '/runs')]);
+        _twf.def = d.definition; _twf.runs = r.runs || [];
+        _twf.tokens = [];
+        if (twfOwner() && _twf.settings && _twf.settings.effective && _twf.settings.effective.trigger_tokens_enabled) {
+          try { const t = await twfFetch('/api/task-workflows/' + encodeURIComponent(name) + '/tokens'); _twf.tokens = t.tokens || []; } catch (_) { _twf.tokens = []; }
+        }
+      } catch (err) { _twf.error = err.message; }
+      wfLibRerender();
+    }
+
+    function twfRenderRuns(owner) {
+      const d = _twf.def;
+      const params = (d && d.workflow && d.workflow.spec && d.workflow.spec.params) || [];
+      const paramInputs = params.map(p => `<label class="config-field">${esc(p.name)}${p.required ? ' *' : ''}<input type="text" class="twf-param" data-param="${esc(p.name)}" placeholder="${esc(p.default || '')}" title="${esc(p.description || '')}"></label>`).join('');
+      const rows = (_twf.runs || []).map(r => `<tr><td><a href="#" class="wf-key" data-action="twfOpenRun" data-arg0="${esc(r.id)}" data-prevent="1">${esc(r.id)}</a></td><td>${twfState(r.status)}</td><td>${esc(r.trigger && r.trigger.kind || '')}${r.trigger && r.trigger.by ? ' <span class="text-muted">' + esc(r.trigger.by) + '</span>' : ''}</td><td>${esc(formatDashboardDateTime(r.created_at))}</td><td class="wf-num">${esc(twfDuration(r.created_at, r.finished_at))}</td></tr>`).join('');
+      return '<div class="config-section" data-section="task-workflow-runs">' +
+        `<div class="wf-detail-head"><h3>${esc(_twf.name)}: runs</h3><button type="button" class="hv-btn btn-secondary btn-sm" data-action="twfShow" data-arg0="list">← Task workflows</button></div>` +
+        (owner && d && d.enabled ? `<div class="twf-run-form">${paramInputs}<div class="kc-actions"><button type="button" class="hv-btn btn-primary btn-sm" data-action="twfStartRun" ${_twf.busy ? 'disabled' : ''}>Run now</button></div></div>` : (d && !d.enabled ? '<p class="text-muted">This workflow is disabled; enable it in the editor to run it.</p>' : '')) +
+        (rows ? `<table class="wf-table"><thead><tr><th>Run</th><th>Status</th><th>Trigger</th><th>Started</th><th>Duration</th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="text-muted">No runs yet.</p>') +
+        (owner ? twfRenderTokens() : '') + '</div>';
+    }
+
+    function twfRenderTokens() {
+      const st = _twf.settings && _twf.settings.effective;
+      if (!st || !st.trigger_tokens_enabled) return '';
+      const fresh = _twf.newToken ? `<div class="twf-token-new"><p><strong>Copy this token now; it is shown once.</strong></p><code class="twf-token-secret">${esc(_twf.newToken)}</code><p class="text-muted fs-sm">POST /api/task-workflows/hooks/${esc(_twf.name)}/runs with <code>Authorization: Bearer &lt;token&gt;</code> and <code>{"params":{...}}</code>.</p></div>` : '';
+      const rows = (_twf.tokens || []).map(t => `<tr><td>${esc(t.name)}</td><td><code>${esc(t.id)}</code></td><td>${esc(formatDashboardDate(t.created_at))}</td><td>${t.expires_at ? esc(formatDashboardDate(t.expires_at)) : 'never'}</td><td>${t.revoked_at ? 'revoked' : esc(String(t.uses)) + ' uses'}</td><td>${t.revoked_at ? '' : `<button type="button" class="hv-btn btn-danger btn-sm" data-action="twfRevokeToken" data-arg0="${esc(t.id)}">Revoke</button>`}</td></tr>`).join('');
+      return '<h4>Run-trigger tokens</h4><p class="text-muted fs-sm">A token lets an external scheduler start runs of this one workflow and read their status, nothing else. Hive keeps only its hash; every use is audited.</p>' + fresh +
+        (rows ? `<table class="wf-table"><thead><tr><th>Name</th><th>ID</th><th>Created</th><th>Expires</th><th>Use</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : '') +
+        '<div class="twf-run-form"><label class="config-field">Token name<input type="text" id="twf-token-name" placeholder="ci-nightly"></label><label class="config-field">Expires after (days, 0 = never)<input type="number" min="0" max="366" id="twf-token-ttl" value="90"></label>' +
+        '<div class="kc-actions"><button type="button" class="hv-btn btn-secondary btn-sm" data-action="twfCreateToken">Create token</button></div></div>';
+    }
+
+    async function twfStartRun() {
+      const params = {};
+      document.querySelectorAll('.twf-param').forEach(el => { if (el.value.trim() !== '') params[el.getAttribute('data-param')] = el.value; });
+      _twf.busy = true; wfLibRerender();
+      try {
+        const d = await twfFetch('/api/task-workflows/' + encodeURIComponent(_twf.name) + '/runs', { method: 'POST', body: JSON.stringify({ params }) });
+        showToast('Started run ' + d.run_id + '.');
+        await twfOpenRun(d.run_id);
+      } catch (err) { showToast('Could not start the run: ' + err.message, 'error'); }
+      finally { _twf.busy = false; wfLibRerender(); }
+    }
+
+    async function twfCreateToken() {
+      const name = (document.getElementById('twf-token-name') || {}).value || '';
+      const ttl = parseInt((document.getElementById('twf-token-ttl') || {}).value || '0', 10) || 0;
+      try {
+        const d = await twfFetch('/api/task-workflows/' + encodeURIComponent(_twf.name) + '/tokens', { method: 'POST', body: JSON.stringify({ name, ttl_days: ttl }) });
+        const keep = d.token;
+        await twfOpenRuns(_twf.name);
+        _twf.newToken = keep;
+        wfLibRerender();
+      } catch (err) { showToast('Could not create the token: ' + err.message, 'error'); }
+    }
+
+    async function twfRevokeToken(id) {
+      const ok = await hiveConfirm({ title: 'Revoke token ' + id + '?', message: 'Any scheduler using it is refused from now on.', confirmLabel: 'Revoke' });
+      if (!ok) return;
+      try { await twfFetch('/api/task-workflows/' + encodeURIComponent(_twf.name) + '/tokens/' + encodeURIComponent(id), { method: 'DELETE' }); await twfOpenRuns(_twf.name); showToast('Token revoked.'); }
+      catch (err) { showToast('Could not revoke: ' + err.message, 'error'); }
+    }
+
+    // ---- Run detail ----
+    async function twfOpenRun(id) {
+      _twf.view = 'run'; _twf.error = '';
+      try { const d = await twfFetch('/api/task-workflows/' + encodeURIComponent(_twf.name) + '/runs/' + encodeURIComponent(id)); _twf.run = d.run; }
+      catch (err) { _twf.error = err.message; }
+      wfLibRerender();
+    }
+
+    // twfLevels groups step ids by topological level, for the DAG columns.
+    function twfLevels(steps) {
+      const level = {};
+      const byId = {};
+      steps.forEach(s => { byId[s.id] = s; });
+      const visit = (id, seen) => {
+        if (level[id] !== undefined) return level[id];
+        if (seen[id]) return 0;
+        seen[id] = true;
+        const deps = (byId[id] && byId[id].depends_on) || [];
+        level[id] = deps.length ? 1 + Math.max.apply(null, deps.map(d => byId[d] ? visit(d, seen) : 0)) : 0;
+        return level[id];
+      };
+      steps.forEach(s => visit(s.id, {}));
+      const cols = [];
+      steps.forEach(s => { const l = level[s.id] || 0; (cols[l] = cols[l] || []).push(s); });
+      return cols.filter(Boolean);
+    }
+
+    function twfRenderRun(owner) {
+      const r = _twf.run;
+      if (!r) return '<div class="config-section"><p class="text-muted">Loading run…</p></div>';
+      const specSteps = (r.spec && r.spec.spec && r.spec.spec.steps) || [];
+      const state = {};
+      (r.steps || []).forEach(s => { state[s.id] = s; });
+      const active = ['pending', 'running', 'paused'].indexOf(r.status) >= 0;
+      const cols = twfLevels(specSteps).map((col, i) => '<div class="twf-col"><div class="twf-col-head">stage ' + (i + 1) + '</div>' + col.map(sp => {
+        const s = state[sp.id] || { status: 'pending', attempts: [] };
+        const attempts = (s.attempts || []).map(a => `<li><span class="text-muted">#${esc(String(a.n))}</span> <a href="${esc(kickHistoryUrl(a.agent))}" target="_blank" rel="noopener" data-action="openAuthenticatedLink" title="Past kicks of ${esc(a.agent)}">${esc(a.agent)}</a> ${twfState(a.status)} <span class="text-muted">${esc(twfDuration(a.kicked_at || a.dispatched_at, a.finished_at))}</span>${a.reason ? ` <span class="text-muted">${esc(a.reason)}</span>` : ''}</li>`).join('');
+        const deps = sp.depends_on && sp.depends_on.length ? `<div class="text-muted fs-xs">after ${esc(sp.depends_on.join(', '))}</div>` : '';
+        const approve = owner && s.status === 'awaiting-approval' && active ? `<button type="button" class="hv-btn btn-primary btn-sm" data-action="twfApprove" data-arg0="${esc(sp.id)}">Approve</button>` : '';
+        const result = s.result ? `<details class="twf-result"><summary>result${s.result_truncated ? ' (truncated)' : ''}</summary><pre>${esc(s.result)}</pre></details>` : '';
+        return `<div class="twf-node twf-node-${esc(s.status)}"><div class="twf-node-head"><strong>${esc(sp.id)}</strong> ${twfState(s.status)}</div>${deps}${s.reason ? `<div class="text-muted fs-xs">${esc(s.reason)}</div>` : ''}${attempts ? `<ul class="twf-attempts">${attempts}</ul>` : ''}${result}${approve}</div>`;
+      }).join('') + '</div>').join('');
+      const params = Object.keys(r.params || {}).map(k => `<code>${esc(k)}=${esc(r.params[k])}</code>`).join(' ');
+      return '<div class="config-section" data-section="task-workflow-run">' +
+        `<div class="wf-detail-head"><h3>${esc(r.workflow)} · ${esc(r.id)}</h3><button type="button" class="hv-btn btn-secondary btn-sm" data-action="twfOpenRuns" data-arg0="${esc(r.workflow)}">← Runs</button></div>` +
+        `<dl class="wf-facts"><dt>Status</dt><dd>${twfState(r.status)}${r.paused_reason ? ' <span class="text-muted">' + esc(r.paused_reason) + '</span>' : ''}${r.reason ? ' <span class="text-muted">' + esc(r.reason) + '</span>' : ''}</dd>` +
+        `<dt>Trigger</dt><dd>${esc(r.trigger && r.trigger.kind || '')} ${esc(r.trigger && r.trigger.by || '')}</dd><dt>Params</dt><dd>${params || '<span class="text-muted">none</span>'}</dd>` +
+        `<dt>Duration</dt><dd>${esc(twfDuration(r.started_at || r.created_at, r.finished_at))}</dd><dt>Spec revision</dt><dd>${esc(String(r.revision))}</dd></dl>` +
+        `<div class="kc-actions"><button type="button" class="hv-btn btn-secondary btn-sm" data-action="twfOpenRun" data-arg0="${esc(r.id)}">Refresh</button>` +
+        (owner && active ? `<button type="button" class="hv-btn btn-danger btn-sm" data-action="twfCancel" data-arg0="${esc(r.id)}">Cancel run</button>` : '') +
+        (owner && !active ? `<button type="button" class="hv-btn btn-primary btn-sm" data-action="twfRerun" data-arg0="${esc(r.id)}">Re-run</button>` : '') + '</div>' +
+        `<div class="twf-dag">${cols}</div></div>`;
+    }
+
+    async function twfRunAction(path, done) {
+      try { const d = await twfFetch(path, { method: 'POST' }); showToast(done); return d; }
+      catch (err) { showToast(err.message, 'error'); return null; }
+    }
+
+    async function twfCancel(id) {
+      const ok = await hiveConfirm({ title: 'Cancel run ' + id + '?', message: 'No new step starts. Agents already working on a step are not interrupted.', confirmLabel: 'Cancel run' });
+      if (!ok) return;
+      await twfRunAction('/api/task-workflows/' + encodeURIComponent(_twf.name) + '/runs/' + encodeURIComponent(id) + '/cancel', 'Run cancelled.');
+      await twfOpenRun(id);
+    }
+
+    async function twfRerun(id) {
+      const d = await twfRunAction('/api/task-workflows/' + encodeURIComponent(_twf.name) + '/runs/' + encodeURIComponent(id) + '/rerun', 'Started a new run with the same params.');
+      if (d && d.run_id) await twfOpenRun(d.run_id);
+    }
+
+    async function twfApprove(step) {
+      const id = _twf.run && _twf.run.id;
+      if (!id) return;
+      await twfRunAction('/api/task-workflows/' + encodeURIComponent(_twf.name) + '/runs/' + encodeURIComponent(id) + '/steps/' + encodeURIComponent(step) + '/approve', 'Step ' + step + ' approved.');
+      await twfOpenRun(id);
     }
     // ── Watchdog activity strip (#7254) ──────────────────────────────────────
     // "Review the watchdog-*-observed entries in the Audit Log, then switch to
@@ -87331,25 +87944,25 @@ function burnAreaChart() {
           ${f.customersProfileFillEffective !== f.customersProfileFill ? `<p class="config-help">HIVE_CUSTOMERS_PROFILE_FILL_ENABLED (or turning Customers off) overrides this setting: the profile fill is currently <b>${f.customersProfileFillEffective ? 'on' : 'off'}</b>.</p>` : ''}
           <div class="config-toggle">
             <div class="config-toggle-switch ${f.customersEnrichmentEnabled ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="features" data-key="customersEnrichmentEnabled"></div>
-            <span class="config-toggle-label">Public affiliation and activity (enrichment) ${yamlHint('customers.enrichment.enabled')} ${settingHelpMark('settings', 'features', 'Customer enrichment', `OFF by default. The master switch for adding public facts about confirmed customers from CNCF sources: who they work for (cncf/gitdm, crowd.dev) and their public contributions (devstats). Each source below has its own switch; gitdm defaults on, the others off. Suggested people are never looked up, and nothing found ever replaces an organization a person set by hand or shared from the hub: an affiliation only appears as a suggestion you accept or dismiss. Forgetting a person deletes what was found for them. Needs Customers on. HIVE_CUSTOMERS_ENRICHMENT_ENABLED overrides it. See src/docs/customers-enrichment.md.`)}</span>
+            <span class="config-toggle-label">Public affiliation and activity (enrichment) ${yamlHint('customers.enrichment.enabled')} ${settingHelpMark('settings', 'features', 'Customer enrichment', `ON by default whenever Customers is on. The master switch for adding public facts about confirmed customers from CNCF sources: who they work for (cncf/gitdm, crowd.dev) and their public contributions (devstats). Each source below has its own switch: gitdm defaults on, devstats defaults on only when one of this hive's repos belongs to a CNCF project, crowd.dev defaults off. Turn this off (enabled: false) to stop every source. Suggested people are never looked up, and nothing found ever replaces an organization a person set by hand or shared from the hub: an affiliation only appears as a suggestion you accept or dismiss. Forgetting a person deletes what was found for them. Needs Customers on. HIVE_CUSTOMERS_ENRICHMENT_ENABLED overrides it. See src/docs/customers-enrichment.md.`)}</span>
           </div>
-          ${f.customersEnrichmentEffective !== f.customersEnrichmentEnabled ? `<p class="config-help">HIVE_CUSTOMERS_ENRICHMENT_ENABLED (or turning Customers off) overrides this setting: enrichment is currently <b>${f.customersEnrichmentEffective ? 'on' : 'off'}</b>.</p>` : ''}
+          ${enrichmentStateLine(f.customersEnrichmentReason)}
           <details class="settings-subsection-details"><summary class="settings-subsection-summary">Enrichment sources</summary>
             <div class="config-toggle">
               <div class="config-toggle-switch ${f.customersEnrichmentGitdmEnabled ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="features" data-key="customersEnrichmentGitdmEnabled"></div>
-              <span class="config-toggle-label">gitdm affiliations ${yamlHint('customers.enrichment.gitdm.enabled')} ${settingHelpMark('settings', 'features', 'Customer enrichment: gitdm', `ON by default when enrichment is on. Downloads the public CNCF affiliation files from github.com/cncf/gitdm (the same files for every hive) and matches confirmed customers against them on this hive. Nothing about any person is sent anywhere: the only request is for the public files, refreshed on the interval below (default 24h). A match is offered as an affiliation suggestion marked "gitdm" with its dates. Needs enrichment on. HIVE_CUSTOMERS_ENRICHMENT_GITDM_ENABLED overrides it.`)}</span>
+              <span class="config-toggle-label">gitdm affiliations ${yamlHint('customers.enrichment.gitdm.enabled')} ${settingHelpMark('settings', 'features', 'Customer enrichment: gitdm', `ON by default (unless set to false in config or by HIVE_CUSTOMERS_ENRICHMENT_GITDM_ENABLED). Downloads the public CNCF affiliation files from github.com/cncf/gitdm (the same files for every hive) and matches confirmed customers against them on this hive. Nothing about any person is sent anywhere: the only request is for the public files, refreshed on the interval below (default 24h). A match is offered as an affiliation suggestion marked "gitdm" with its dates. Needs enrichment on. HIVE_CUSTOMERS_ENRICHMENT_GITDM_ENABLED overrides it.`)}</span>
             </div>
-            ${f.customersEnrichmentGitdmEffective !== f.customersEnrichmentGitdmEnabled ? `<p class="config-help">HIVE_CUSTOMERS_ENRICHMENT_GITDM_ENABLED (or a switch above) overrides this setting: gitdm is currently <b>${f.customersEnrichmentGitdmEffective ? 'on' : 'off'}</b>.</p>` : ''}
+            ${enrichmentStateLine(f.customersEnrichmentGitdmReason)}
             <div class="config-toggle">
               <div class="config-toggle-switch ${f.customersEnrichmentDevstatsEnabled ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="features" data-key="customersEnrichmentDevstatsEnabled"></div>
-              <span class="config-toggle-label">devstats contributions ${yamlHint('customers.enrichment.devstats.enabled')} ${settingHelpMark('settings', 'features', 'Customer enrichment: devstats', `OFF by default. Looks up a confirmed customer's public contribution activity on CNCF devstats and shows it read-only in their details, with links. This sends the person's GitHub login, and nothing else (never an email), to devstats.cncf.io, so it is listed in src/docs/telemetry.md. Lookups are capped per hour (below, default 30). Needs enrichment on. HIVE_CUSTOMERS_ENRICHMENT_DEVSTATS_ENABLED overrides it.`)}</span>
+              <span class="config-toggle-label">devstats contributions ${yamlHint('customers.enrichment.devstats.enabled')} ${settingHelpMark('settings', 'features', 'Customer enrichment: devstats', `When not set, ON only for a CNCF-project hive: one whose managed repos include a repo of a CNCF project, checked once a day against the public devstats project and repo list (no person data is sent for that check). OFF everywhere else, and OFF while the check has not run or has failed. Turn the switch on or off to force it either way. Looks up a confirmed customer's public contribution activity on CNCF devstats and shows it read-only in their details, with links. This sends the person's GitHub login, and nothing else (never an email), to devstats.cncf.io, so it is listed in src/docs/telemetry.md. Lookups are capped per hour (below, default 30). Needs enrichment on. HIVE_CUSTOMERS_ENRICHMENT_DEVSTATS_ENABLED overrides it.`)}</span>
             </div>
-            ${f.customersEnrichmentDevstatsEffective !== f.customersEnrichmentDevstatsEnabled ? `<p class="config-help">HIVE_CUSTOMERS_ENRICHMENT_DEVSTATS_ENABLED (or a switch above) overrides this setting: devstats is currently <b>${f.customersEnrichmentDevstatsEffective ? 'on' : 'off'}</b>.</p>` : ''}
+            ${enrichmentStateLine(f.customersEnrichmentDevstatsReason)}
             <div class="config-toggle">
               <div class="config-toggle-switch ${f.customersEnrichmentCrowdDevEnabled ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="features" data-key="customersEnrichmentCrowdDevEnabled"></div>
               <span class="config-toggle-label">crowd.dev (LFX Insights) ${yamlHint('customers.enrichment.crowddev.enabled')} ${settingHelpMark('settings', 'features', 'Customer enrichment: crowd.dev', `OFF by default, and inert until this hive ships the crowd.dev source and you save an API token below. When active it sends a confirmed customer's GitHub login, and nothing else, to the crowd.dev API with your token. The token is sealed in the keystore and never shown again. Needs enrichment on. HIVE_CUSTOMERS_ENRICHMENT_CROWDDEV_ENABLED overrides it.`)}</span>
             </div>
-            ${f.customersEnrichmentCrowdDevEffective !== f.customersEnrichmentCrowdDevEnabled ? `<p class="config-help">HIVE_CUSTOMERS_ENRICHMENT_CROWDDEV_ENABLED (or a switch above) overrides this setting: crowd.dev is currently <b>${f.customersEnrichmentCrowdDevEffective ? 'on' : 'off'}</b>.</p>` : ''}
+            ${enrichmentStateLine(f.customersEnrichmentCrowdDevReason)}
             <div class="config-field-row">
               <div class="config-field"><label>gitdm refresh interval ${yamlHint('customers.enrichment.gitdm.refresh_interval')} ${settingHelpMark('settings', 'features', 'gitdm refresh interval', `How often the public gitdm files are downloaded again, as a Go duration such as 24h or 72h. Empty uses the default (24h); the shortest allowed is 1h. HIVE_CUSTOMERS_ENRICHMENT_GITDM_REFRESH_INTERVAL overrides it.`)}</label><input type="text" value="${esc(f.customersEnrichmentGitdmRefresh || '')}" placeholder="${esc(String((f.customersEnrichmentDefaults || {}).customersEnrichmentGitdmRefresh || '24h0m0s'))}" data-change-action="markDirty" data-arg0="features" data-arg1="customersEnrichmentGitdmRefresh" data-arg-types="s,s,w"></div>
               <div class="config-field"><label>devstats lookups per hour ${yamlHint('customers.enrichment.devstats.hourly_limit')} ${settingHelpMark('settings', 'features', 'devstats hourly limit', `How many devstats lookups all people together may make in one hour. 0 uses the default (30); the most allowed is 120. HIVE_CUSTOMERS_ENRICHMENT_DEVSTATS_HOURLY_LIMIT overrides it.`)}</label><input type="number" min="0" max="120" step="1" value="${esc(String(f.customersEnrichmentDevstatsHourlyLimit || ''))}" placeholder="${esc(String((f.customersEnrichmentDefaults || {}).customersEnrichmentDevstatsHourlyLimit || 30))}" data-change-action="markDirty" data-arg0="features" data-arg1="customersEnrichmentDevstatsHourlyLimit" data-arg-types="s,s,N"></div>
@@ -87358,7 +87971,7 @@ function burnAreaChart() {
             <div class="config-field"><label>Auto-accept gitdm affiliations ${yamlHint('customers.enrichment.auto_accept')} ${settingHelpMark('settings', 'features', 'Customer enrichment: auto-accept', `off by default: every affiliation a source finds is a suggestion you accept or dismiss. gitdm_high accepts a current gitdm affiliation matched by the person's confirmed GitHub login into an organization that is empty or was filled automatically before. It never replaces a value set by hand, a cleared value, a value shared from the hub or the company on the person's own forge profile, and an email-only match is never accepted. An accepted value is labelled as auto-accepted, and Dismiss clears it and keeps it from coming back. Needs gitdm on. HIVE_CUSTOMERS_ENRICHMENT_AUTO_ACCEPT overrides it. See src/docs/customers-enrichment.md.`)}</label><select data-change-action="markDirty" data-arg0="features" data-arg1="customersEnrichmentAutoAccept" data-arg-types="s,s,v">${[['', 'default (off)'], ['off', 'off'], ['gitdm_high', 'gitdm_high']].map(([v, l]) => `<option value="${esc(v)}"${String(f.customersEnrichmentAutoAccept || '').trim().toLowerCase() === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>${(() => { const saved = String(f.customersEnrichmentAutoAccept || '').trim().toLowerCase(); if (saved && !['off', 'gitdm_high'].includes(saved)) return `<div class="config-help">The saved value is not a known policy, so auto-accept is <b>off</b>. Pick one to replace it.</div>`; return f.customersEnrichmentAutoAcceptEffective && f.customersEnrichmentAutoAcceptEffective !== (saved || 'off') ? `<div class="config-help">HIVE_CUSTOMERS_ENRICHMENT_AUTO_ACCEPT (or gitdm being off) overrides this setting: auto-accept is currently <b>${esc(f.customersEnrichmentAutoAcceptEffective)}</b>.</div>` : ''; })()}</div>
           </details>
           <details class="settings-subsection-details"><summary class="settings-subsection-summary">Customer record store</summary>
-            <div class="config-field"><label>Store mode ${yamlHint('customers.store')} ${settingHelpMark('settings', 'features', 'Customer record store', `shadow by default, until parity is confirmed on the project's own hive; the default then moves to colony. shadow imports people.json and enrichment.json into /data/customers/colony.db once, keeps the JSON authoritative, writes every change to both, and logs a counts-only parity check at startup and after each discovery sweep. colony reads from the embedded colony store, /data/customers/colony.db, and still writes people.json and enrichment.json. json is the behaviour before the colony store and the rollback, and no colony.db is created. colony-only (opt-in) makes colony.db the only store: after a verified full write it renames people.json and enrichment.json to *.migrated and stops writing them; setting colony, shadow or json again writes them back from colony.db on the next start. Setting json again loses nothing. A colony.db that cannot be opened or imported falls back to json and is left untouched. Read at startup, so a change applies on the next restart. HIVE_CUSTOMERS_STORE overrides it. See src/docs/design/colony-customer-data-backend.md.`)}</label><select data-change-action="markDirty" data-arg0="features" data-arg1="customersStore" data-arg-types="s,s,v">${[['', 'default (shadow)'], ['shadow', 'shadow'], ['colony', 'colony'], ['json', 'json'], ['colony-only', 'colony-only']].map(([v, l]) => `<option value="${esc(v)}"${String(f.customersStore || '').trim().toLowerCase() === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>${(() => { const saved = String(f.customersStore || '').trim().toLowerCase(); if (saved && !['json', 'shadow', 'colony', 'colony-only'].includes(saved)) return `<div class="config-help">The saved value is not a known store mode, so the store mode is <b>json</b>. Pick one to replace it.</div>`; return f.customersStoreEffective && f.customersStoreEffective !== (saved || 'shadow') ? `<div class="config-help">HIVE_CUSTOMERS_STORE overrides this setting: the store mode is <b>${esc(f.customersStoreEffective)}</b> from the next restart.</div>` : ''; })()}</div>
+            <div class="config-field"><label>Store mode ${yamlHint('customers.store')} ${settingHelpMark('settings', 'features', 'Customer record store', `colony is the only store. Person records and enrichment results live in the embedded colony store, /data/customers/colony.db, and nothing writes people.json or enrichment.json. A hive that ran on the retired json or shadow mode, or the old colony mode, imports both files into colony.db on its first start, verifies the copy, and renames them to *.migrated; they are never deleted. hive colony export --format hive-people-json writes them back out. colony-only is the earlier name of the same store. json and shadow are retired: a saved or HIVE_CUSTOMERS_STORE value of either is logged at startup and colony is used. See src/docs/design/colony-customer-data-backend.md.`)}</label><select data-change-action="markDirty" data-arg0="features" data-arg1="customersStore" data-arg-types="s,s,v">${[['', 'default (colony)'], ['colony', 'colony'], ['colony-only', 'colony-only']].map(([v, l]) => `<option value="${esc(v)}"${String(f.customersStore || '').trim().toLowerCase() === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>${(() => { const saved = String(f.customersStore || '').trim().toLowerCase(); if (saved && !['colony', 'colony-only'].includes(saved)) return `<div class="config-help">The saved value <b>${esc(saved)}</b> is retired or unknown; the colony store is used. Pick a value to replace it.</div>`; return ''; })()}</div>
           </details>
         </div>
         <div class="settings-subsection">
@@ -88017,6 +88630,16 @@ function burnAreaChart() {
             ${csRows ? `<table class="am-fence-repo-table"><thead><tr><th>Repository</th><th>Sweep</th><th>Alerts</th></tr></thead><tbody>${csRows}</tbody></table>` : '<p class="am-trusted-authors-note">No repositories in project.repos yet.</p>'}
           </div>
         </div>`;
+    }
+
+    // enrichmentStateLine shows an enrichment switch's effective state and
+    // why, as the server reports it: "On (default: CNCF project detected:
+    // Argo)", "Off (default: no CNCF project repos)", "Off (set in config)",
+    // "On (set by HIVE_CUSTOMERS_ENRICHMENT_DEVSTATS_ENABLED)" or "Off
+    // (enrichment is off)".
+    function enrichmentStateLine(reason) {
+      if (!reason) return '';
+      return `<p class="config-help settings-enrichment-state">Currently: <b>${esc(String(reason))}</b></p>`;
     }
 
     // saveCustomersCrowdDevToken writes or clears the crowd.dev API token used

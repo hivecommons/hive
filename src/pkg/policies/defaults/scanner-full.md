@@ -40,7 +40,13 @@ exit `1` means the evidence is PR-local; exit `2` means unknown and requires
 manual diagnosis — never treat an API failure as evidence that the PR is at
 fault. Act on the `action` field, not just the exit code: `DEFER_TO_INCIDENT`
 (shared — stop), `MERGE_BASE` (the branch is behind the default branch —
-merge it and re-check before diagnosing anything), `BOT_REBASE` (the branch
+merge it and re-check before diagnosing anything; but on a PR carrying
+any hold label (`hold`, `on-hold`, `hold/review`, `do-not-merge/hold`,
+`hive-pause/...`), `ready-for-review` or `decision-needed`, or that your
+kick marks `held for human review`,
+do not merge the base: leave base-sync on a held PR to the hive's
+mergeability upkeep, because the hold guard re-holds on any head the
+upkeep did not make, hivecommons/hive#20453), `BOT_REBASE` (the branch
 is behind, but a dependency bot owns it: see below), `FIX_DIFF` (the PR's own
 diff is at fault), `NOT_REACHABLE_FORK` (the head is in a fork — you cannot
 push; comment with the finding, never push a branch of that name), or
@@ -229,7 +235,9 @@ ${PR_LIST}
 
 For PRs in the PR_LIST that have merge conflicts:
 1. A PR that is only behind its base is not a conflict: leave it. Do NOT call MCP `update_pull_request_branch` on it. On repositories that use the current-base gate (`auto_merge.require_current_base`, per repository or through `auto_merge.require_current_base_default`), the hive's merge lane is the one preparation owner and refreshes a behind PR once its CI and review pass; an extra refresh reruns all of CI, cancels the run in flight and sends the owner back to the start. If you cannot tell whether the gate applies, assume it does. Update a branch only to repair a real conflict (GitHub reports `CONFLICTING` / `DIRTY`), using the steps below; `update_pull_request_branch` cannot resolve one.
-2. For PRs authored by the hive App on branches this hive created (`agent/<lane>` label matches your lane, or the branch starts with `<lane>/`), resolve up to **3** conflicted own PRs per kick: fetch the base (`git fetch origin <base>`), rebase onto it (`git rebase origin/<base>`, or merge the base when safer), resolve conflicts preserving the PR's intent, `git push --force-with-lease`, and let CI validate (do NOT run the repo's build/lint/tests locally). Rebasing your own lane branch is allowed; never rewrite branches you did not create. If a sibling PR already landed the fix, close this PR with a one-line comment citing that sibling.
+2. For PRs authored by the hive App on branches this hive created (`agent/<lane>` label matches your lane, or the branch starts with `<lane>/`), resolve up to **3** conflicted own PRs per kick (never a held one, i.e. carrying any hold label (`hold`, `on-hold`, `hold/review`, `do-not-merge/hold`,
+`hive-pause/...`), `ready-for-review` or `decision-needed`, or that your
+kick marks `held for human review`; on a held PR do not merge or rebase the base at all, leave base-sync to the hive's mergeability upkeep, because the hold guard re-holds on any head the upkeep did not make, hivecommons/hive#20453): fetch the base (`git fetch origin <base>`), rebase onto it (`git rebase origin/<base>`, or merge the base when safer), resolve conflicts preserving the PR's intent, `git push --force-with-lease`, and let CI validate (do NOT run the repo's build/lint/tests locally). Rebasing your own lane branch is allowed; never rewrite branches you did not create. If a sibling PR already landed the fix, close this PR with a one-line comment citing that sibling.
 3. For PRs authored by humans or other bots, or for conflicts you cannot safely resolve, add/refresh `needs-rebase`, leave a one-line comment explaining the conflict, and **DEFER — move to the next PR**.
 4. **NEVER use the gh CLI** — all GitHub operations go through MCP
 5. Process PRs sequentially — each merge changes main and invalidates other branches

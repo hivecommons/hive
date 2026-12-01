@@ -6,7 +6,10 @@
     // own /api/ask; the backend decides what, if anything, leaves.
     const ASK_PANEL_SCRIPT = '/ask-panel.js';
     const ASK_PANEL_STYLE = '/ask-panel.css';
-    const ASK_SLOT_ID = 'hive-ask-slot';
+    // The Help menu button. The header has no Ask button of its own (the
+    // Help menu's Ask Hive item opens the panel), so closing the panel
+    // returns focus here.
+    const ASK_RETURN_FOCUS_ID = 'welcome-topbar-btn';
     // The Ask Hive items in the top bar Help menu and the sidebar Help group.
     // They start hidden and are shown only once the panel is built.
     const ASK_HELP_ITEM_IDS = ['ask-help-menu-item', 'ask-nav-item'];
@@ -66,7 +69,6 @@
 
     function loadAskPanel(cfg) {
       if (!cfg || cfg.ask_enabled !== true || askPanelRequested) return;
-      if (!document.getElementById(ASK_SLOT_ID)) return;
       askPanelRequested = true;
       const style = document.createElement('link');
       style.rel = 'stylesheet';
@@ -76,7 +78,7 @@
       script.src = ASK_PANEL_SCRIPT;
       script.addEventListener('load', () => {
         if (window.HiveAsk && typeof window.HiveAsk.mount === 'function') {
-          Promise.resolve(window.HiveAsk.mount({ slot: ASK_SLOT_ID, base: '/api/ask', section: askCurrentSection, docsHref: askCurrentDocsHref }))
+          Promise.resolve(window.HiveAsk.mount({ opener: false, returnFocus: () => document.getElementById(ASK_RETURN_FOCUS_ID), base: '/api/ask', section: askCurrentSection, docsHref: askCurrentDocsHref }))
             .then(panel => askShowHelpItems(!!panel));
         }
       });

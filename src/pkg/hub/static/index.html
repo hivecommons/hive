@@ -1687,6 +1687,34 @@
       if (e.stage_credit === null || e.stage_credit === undefined) return '<span style="color:var(--muted)">unknown</span>';
       return String(e.stage_credit);
     }
+    /* Clanker MTTR and rework (hivecommons/hive#20604): all-time and last 30
+       days, each with its sample size; n under 5 keeps the value and adds a
+       "low sample" hint. */
+    var CLANKER_LOW_SAMPLE_N = 5;
+    function clankerDuration(sec) {
+      var m = Math.round((sec || 0) / 60);
+      if (m < 60) return m + 'm';
+      var h = m / 60;
+      if (h < 48) return (Math.round(h * 10) / 10) + 'h';
+      return (Math.round(h / 24 * 10) / 10) + 'd';
+    }
+    function clankerWindowText(w, kind) {
+      if (!w) return '\u2014';
+      var n = kind === 'mttr' ? (w.n || 0) : (w.rework_n || 0);
+      if (!n) return '\u2014';
+      var low = n < CLANKER_LOW_SAMPLE_N ? ' (low sample)' : '';
+      if (kind === 'mttr') return clankerDuration(w.mttr_median_s) + ' n=' + n + low + (w.approximate ? ' (approx.)' : '');
+      return 'mean ' + (w.rework_mean || 0) + ' / median ' + (w.rework_median || 0) + ' (CI ' + (w.rework_ci || 0) + ', review ' + (w.rework_review || 0) + ') n=' + n + low;
+    }
+    function clankerStatCell(st, kind) {
+      if (!st || !st.all_time) return '<span class="text-muted fs-sm">\u2014</span>';
+      var all = clankerWindowText(st.all_time, kind);
+      var recent = clankerWindowText(st.last_30d, kind);
+      var closed = kind === 'mttr' && st.all_time.closed ? ' \u00b7 ' + st.all_time.closed + ' closed' : '';
+      var title = 'All-time: ' + all + '\nLast 30 days: ' + recent + (kind !== 'mttr' && /^[0-9TZ:.+-]+$/.test(st.rework_since || '') ? '\nRework tracked since ' + st.rework_since : '');
+      return '<span class="fs-sm" title="' + esc(title) + '">' + esc(all + closed) + '<br><span class="text-muted">30d: ' + esc(recent) + '</span></span>';
+    }
+
     function renderLeaderboard(entries) {
       if (!entries.length) { document.getElementById('leaderboard-container').innerHTML = '<div class="loading">No contributors yet</div>'; return; }
       entries.sort(function(a, b) { return (b.tasks_completed || 0) - (a.tasks_completed || 0); });
@@ -1700,12 +1728,14 @@
           '<td style="text-align:center">' + (e.tasks_completed || 0) + '</td>' +
           '<td style="text-align:center" title="Run stage completions credited across public hives (stage_credit); a hive on a release line that does not report stages shows unknown, never 0">' + stageCreditText(e) + '</td>' +
           '<td style="text-align:center"><span class="acmm-badge acmm-2">' + esc(e.trust_tier || 'newcomer') + '</span></td>' +
+          '<td>' + clankerStatCell(e.clanker_stats, 'mttr') + '</td>' +
+          '<td>' + clankerStatCell(e.clanker_stats, 'rework') + '</td>' +
           '<td>' + taskText + '</td>' +
           '</tr>';
       }).join('');
       document.getElementById('leaderboard-container').innerHTML =
         '<table class="hive-table"><thead><tr>' +
-        '<th>Contributor</th><th>Hive</th><th style="text-align:center">Completed</th><th style="text-align:center">Stages</th><th style="text-align:center">Tier</th><th>Current Task</th>' +
+        '<th>Contributor</th><th>Hive</th><th style="text-align:center">Completed</th><th style="text-align:center">Stages</th><th style="text-align:center">Tier</th><th title="Median time from grabbing an issue to the merge of its PR">MTTR</th><th title="Pushes after a red CI or a review kickback, per merged PR">Rework</th><th>Current Task</th>' +
         '</tr></thead><tbody>' + rows + '</tbody></table>';
     }
 
