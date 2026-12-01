@@ -162,6 +162,7 @@ js/scroll-stabilizer.js
 js/inception.js
 js/subscription-gauge.js
 js/usage-mini.js
+js/account-identity.js
 js/sessions.js
 js/debug-logs.js
 js/tooltips-dialogs.js

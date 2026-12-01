@@ -221,6 +221,34 @@ gauges into the corner when they leave the screen and simply fades out on the
 way back; with reduced motion turned on it just appears and disappears. It
 uses the same readings as the Overview gauge and makes no requests of its own.
 
+### Signed-in accounts
+
+Viewers with write access or higher (the owner, read-write and merger) see
+which accounts the hive's agents use:
+
+- Each **agent card** shows the GitHub account the agents act as (the App bot,
+  such as `hive-app[bot]`, or the account behind the hive's token) and the
+  account the hive is signed in with at the provider whose plan that agent's
+  backend spends, each with its stable ID.
+- Each **Overview** usage row says "Signed in as" that provider's account.
+- The **mini usage gauges** show it only in the hover tooltip, next to the
+  provider name and reset time, never on the gauge itself.
+
+Every provider hive measures is covered. Claude shows the account email Claude
+Code uses as its login and the account UUID; Copilot the GitHub login and user
+ID behind the Copilot token; Codex the ChatGPT account email and account ID;
+Gemini and Antigravity the active Google account and its Google ID. Kiro,
+DeepSeek and any provider signed in with an API key show "API key (no account
+login)", because a key has no account login. Agents on a gateway backend
+(OpenRouter, LiteLLM, vLLM) have no plan account to show.
+
+Only a login and an ID are ever sent: never a token, key or other credential.
+The check is made on the server: `GET /api/agents/identity` answers read-only
+and anonymous viewers with an empty object, and the `accounts` field of the
+usage readings is sent only with the owner-only `GET /api/providers/headroom`.
+The identities are read from the sign-ins the agents share and refreshed every
+five minutes.
+
 ## Governor card
 
 The dashboard **Governor** card summarizes queue depth, operating mode, budget
