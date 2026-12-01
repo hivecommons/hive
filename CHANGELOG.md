@@ -11,6 +11,27 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-01 (v5.410.0)
+
+### Added
+
+- The dashboard pins a compact block of mini usage gauges under the navbar, one per signed-in provider showing the share of its plan total used, whenever the Overview "Usage left" panel is off screen; it flies in from the big gauges, hides while they are visible, and reuses their readings ([#20894](https://github.com/hivecommons/hive/issues/20894)).
+
+### Changed
+
+- The Substrate preflight and docs now treat the podcert APIs as GA on Kubernetes 1.37 ([#17933](https://github.com/hivecommons/hive/issues/17933)). `PodCertificateRequest` and `ClusterTrustBundle` count as served under either `certificates.k8s.io/v1` (on by default from 1.37) or `v1beta1` (1.35 to 1.36 behind feature gates; 1.34's alpha `v1alpha1` is not accepted), and the boot warning for a missing API now says to upgrade to 1.37 before it mentions the pre-1.37 gates. `deploy/substrate.md` and ADR-0026 say the same, and the prerequisites table adds one check: the pinned Substrate release must support both the API version the cluster serves and its Kubernetes minor version.
+
+### Fixed
+
+- Contributor relay: `HIVE_REPO_SCOPE` now accepts Forgejo repository ids spelled `forgejo/<host>/<owner>/<repo>`, the same spelling the hub uses, so a Forgejo repository scope matches the hub instead of failing with "Invalid HIVE_REPO_SCOPE repository" ([#20899](https://github.com/hivecommons/hive/issues/20899)).
+- Docker builds: the quorum.mjs, spektacular and goose release downloads now retry on every error, so a transient GitHub HTTP 618 no longer fails unrelated image builds ([#20902](https://github.com/hivecommons/hive/issues/20902)).
+- The selfreport feed no longer files an `unclassified_error_repeated` fleet issue when the GitHub client serves a repo's last-good enumeration snapshot after a transient failure such as a refused connection: the client has already handled the failure, marks the repo stale and re-enumerates it next pass. The WARN stays in local logs, and a repo skipped with no snapshot to serve stays reportable. ([#20853](https://github.com/hivecommons/hive/issues/20853))
+- The selfreport feed no longer files an `unclassified_error_repeated` fleet issue when several conflicted PRs each log `no push-capable agent for base repair; leaving the conflict to a person`: it is a handled outcome, logged once per PR head, and the escalation sweep already labels the PR for a person. The WARN stays in local logs, and other lines that merely contain it stay reportable. ([#20874](https://github.com/hivecommons/hive/issues/20874))
+
+### Security
+
+- Push relays now reject forged commit identities on a person's pull request exempted for merge commits.
+
 ## 2026-12-01 (v5.409.0)
 
 ### Added
