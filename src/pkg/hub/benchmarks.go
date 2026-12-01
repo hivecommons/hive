@@ -196,8 +196,11 @@ func (s *HubServer) handleBenchmarksIngest(w http.ResponseWriter, r *http.Reques
 // storeBenchmarkRecords merges records by id into <hash>/<month>.json files
 // and returns the relative paths it changed. A record whose source.hive_id
 // is not the authenticated hash is rejected: a spoke publishes only as itself.
+// A record that moved month (opened in one, merged in the next) is dropped
+// from the hash's other month files so its id is filed exactly once.
 func storeBenchmarkRecords(hash string, recs []benchmarks.Record) (changed []string, rejected int, err error) {
 	byMonth := map[string][]benchmarks.Record{}
+	target := map[string]string{} // record id -> month it is filed under now
 	for _, r := range recs {
 		if r.Source.HiveID != hash || r.ID == "" {
 			rejected++
@@ -205,6 +208,11 @@ func storeBenchmarkRecords(hash string, recs []benchmarks.Record) (changed []str
 		}
 		r.Source.HiveID = hash
 		byMonth[benchmarkMonth(r)] = append(byMonth[benchmarkMonth(r)], r)
+		target[r.ID] = benchmarkMonth(r)
+	}
+	pruned, err := pruneBenchmarkMoves(hash, target)
+	if err != nil {
+		return changed, rejected, err
 	}
 	for month, add := range byMonth {
 		rel := filepath.Join(hash, month+".json")
@@ -238,8 +246,63 @@ func storeBenchmarkRecords(hash string, recs []benchmarks.Record) (changed []str
 		}
 		changed = append(changed, filepath.ToSlash(rel))
 	}
+	for _, rel := range pruned {
+		if _, ok := byMonth[strings.TrimSuffix(filepath.Base(rel), ".json")]; !ok {
+			changed = append(changed, rel)
+		}
+	}
 	sort.Strings(changed)
 	return changed, rejected, nil
+}
+
+// pruneBenchmarkMoves removes each incoming id from the hash's month files
+// other than the one it is now filed under, rewriting any file that changed,
+// and returns those relative paths. A file left with no records is written
+// as an empty array so the publisher commits the removal.
+func pruneBenchmarkMoves(hash string, target map[string]string) ([]string, error) {
+	dir := filepath.Join(benchmarksStoreDir, hash)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var pruned []string
+	for _, e := range entries {
+		month := strings.TrimSuffix(e.Name(), ".json")
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") || !monthRe.MatchString(month) {
+			continue
+		}
+		path := filepath.Join(dir, e.Name())
+		data, rerr := os.ReadFile(path)
+		if rerr != nil {
+			continue
+		}
+		var cur []benchmarks.Record
+		if json.Unmarshal(data, &cur) != nil {
+			continue
+		}
+		kept := make([]benchmarks.Record, 0, len(cur))
+		for _, r := range cur {
+			if m, ok := target[r.ID]; ok && m != month {
+				continue
+			}
+			kept = append(kept, r)
+		}
+		if len(kept) == len(cur) {
+			continue
+		}
+		out, merr := json.Marshal(kept)
+		if merr != nil {
+			return pruned, merr
+		}
+		if werr := os.WriteFile(path, append(out, '\n'), 0o644); werr != nil {
+			return pruned, werr
+		}
+		pruned = append(pruned, filepath.ToSlash(filepath.Join(hash, e.Name())))
+	}
+	return pruned, nil
 }
 
 // benchmarkMonth files a record under the month it merged, else opened,
