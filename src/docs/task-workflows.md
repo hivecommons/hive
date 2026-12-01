@@ -176,7 +176,7 @@ curl --fail-with-body --request PUT https://hive.example.com/api/task-workflows/
 
 A workflow with validation errors can be saved only with `"enabled": false`; a
 disabled workflow cannot run. `metadata.name` must match the path, and
-`hooks`, `settings` and `validate` are reserved names. On a hosted hive these owner routes
+`hooks`, `import`, `settings` and `validate` are reserved names. On a hosted hive these owner routes
 sit behind the hub's sign-in, so call them from a signed-in session.
 
 ## Start, watch and cancel runs
