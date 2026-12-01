@@ -3020,6 +3020,7 @@ func (b *boot) bootCollectorsWith(deps bootCollectorsDeps) {
 	// Bound the session-state directories the collectors above read. Nothing
 	// else deletes them, so without this the shared PVC grows forever.
 	b.wireSessionPrune()
+	b.wireDataJanitor()
 
 	// The coverage figure on the ci-maintainer card must describe THIS hive's
 	// repo. The built-in gist is the flagship project's own badge, so it is

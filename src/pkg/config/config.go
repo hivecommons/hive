@@ -6408,6 +6408,28 @@ type DataConfig struct {
 	// Pointer so an explicit 0 (disable pruning) is distinguishable from the
 	// key being absent (apply the default).
 	SessionRetentionDays *int `yaml:"session_retention_days,omitempty"`
+
+	// Janitor configures the periodic /data janitor (hivecommons/hive#20927).
+	Janitor DataJanitorConfig `yaml:"janitor,omitempty"`
+}
+
+// DataJanitorConfig holds the /data janitor knobs. Every zero value means
+// "use the default" (see pkg/datajanitor Default* constants); Enabled is a
+// pointer so the janitor defaults ON and an explicit false turns it off.
+type DataJanitorConfig struct {
+	Enabled            *bool `yaml:"enabled,omitempty"`
+	DryRun             bool  `yaml:"dry_run,omitempty"`
+	WorktreeMaxAgeDays int   `yaml:"worktree_max_age_days,omitempty"`
+	CacheMaxAgeDays    int   `yaml:"cache_max_age_days,omitempty"`
+	LogMaxAgeDays      int   `yaml:"log_max_age_days,omitempty"`
+	OrphanMaxAgeDays   int   `yaml:"orphan_max_age_days,omitempty"`
+	// IntervalHours is the scheduled pass period (default 6).
+	IntervalHours int `yaml:"interval_hours,omitempty"`
+	// PVCSizeGiB is the /data PVC capacity; 0 disables the size guard.
+	PVCSizeGiB int `yaml:"pvc_size_gib,omitempty"`
+	// GuardPercent is the usage percentage that triggers an immediate pass
+	// and a warning (default 80).
+	GuardPercent int `yaml:"guard_percent,omitempty"`
 }
 
 // Load reads hive.yaml, then applies config.env overrides if present.
