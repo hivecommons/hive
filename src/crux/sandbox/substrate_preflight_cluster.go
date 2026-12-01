@@ -24,9 +24,9 @@ import (
 // that explain *why* it is not, or why a kick would fail even though it is:
 // the operator's CRDs and Deployments, a ready WorkerPool for the class the
 // operator selected, gVisor (a SandboxConfig of class gvisor, or a runsc
-// RuntimeClass) or KVM for microVMs, the certificates.k8s.io APIs behind the
-// PodCertificateRequest and ClusterTrustBundle feature gates Substrate's
-// SPIFFE identities need, the node kernels, and whether atenet-router
+// RuntimeClass) or KVM for microVMs, the certificates.k8s.io
+// PodCertificateRequest and ClusterTrustBundle APIs (GA in Kubernetes 1.37,
+// feature-gated before) Substrate's SPIFFE identities need, the node kernels, and whether atenet-router
 // accepts hive's client certificate. Everything is read-only, bounded by one
 // request timeout per call, and skipped entirely when hive is not running in
 // a cluster (no projected ServiceAccount token), where the Control API probe
@@ -66,8 +66,15 @@ var substrateCRDs = []string{"workerpools.ate.dev", "sandboxconfigs.ate.dev"}
 var substrateOperatorDeployments = []string{"ate-api-server", "ate-controller", "atenet-router", "atenet-egress"}
 
 // substrateCertsVersions are the certificates.k8s.io versions that may serve
-// PodCertificateRequest and ClusterTrustBundle (beta in 1.34, GA later).
+// PodCertificateRequest and ClusterTrustBundle: v1 (GA, served by default
+// from Kubernetes 1.37) and v1beta1 (1.35 to 1.36, only with the feature
+// gates and the beta API turned on). A resource served by either counts.
+// v1alpha1 (PodCertificateRequest on 1.34) is deliberately not accepted:
+// Substrate's podcert controller does not use it.
 var substrateCertsVersions = []string{"v1", "v1beta1"}
+
+// substrateCertsHint tells the operator how to get the podcert APIs served.
+const substrateCertsHint = "upgrade to Kubernetes ≥ 1.37, where certificates.k8s.io/v1 serves it by default; on 1.35 to 1.36 enable the PodCertificateRequest, ClusterTrustBundle and ClusterTrustBundleProjection feature gates and certificates.k8s.io/v1beta1 on the API server and kubelets; 1.34 serves PodCertificateRequest only as alpha v1alpha1, which is not enough"
 
 // substrateKubeTokenPath is the projected Kubernetes ServiceAccount token
 // the kube client authenticates with. A variable so tests pin the
@@ -396,9 +403,9 @@ func (c *substrateClusterProbe) sandboxClasses(ctx context.Context) error {
 	return nil
 }
 
-// featureGates checks the certificates.k8s.io APIs that only exist when the
-// PodCertificateRequest and ClusterTrustBundle feature gates are on; without
-// them atelet, atenet-router and hive's own router client get no SPIFFE
+// featureGates checks the certificates.k8s.io PodCertificateRequest and
+// ClusterTrustBundle APIs are served, under v1 (Kubernetes ≥ 1.37) or v1beta1
+// (1.35 to 1.36 with the feature gates on); without them atelet, atenet-router and hive's own router client get no SPIFFE
 // certificates and every CONNECT to an actor fails.
 func (c *substrateClusterProbe) featureGates(ctx context.Context) error {
 	served := map[string]bool{}
@@ -419,10 +426,10 @@ func (c *substrateClusterProbe) featureGates(ctx context.Context) error {
 		}
 	}
 	if !served[substrateResourcePCR] {
-		c.warnf("the PodCertificateRequest API is not served; Substrate's SPIFFE identities (atelet, atenet-router, hive's router client) cannot be issued — enable the PodCertificateRequest feature gate and certificates.k8s.io/v1beta1 on the API server and kubelets (Kubernetes ≥ 1.34)")
+		c.warnf("the PodCertificateRequest API is not served; Substrate's SPIFFE identities (atelet, atenet-router, hive's router client) cannot be issued — %s", substrateCertsHint)
 	}
 	if !served[substrateResourceCTB] {
-		c.warnf("the ClusterTrustBundle API is not served; the Control API and router CA bundles cannot be projected into hive — enable the ClusterTrustBundle feature gate and certificates.k8s.io/v1beta1 on the API server and kubelets (Kubernetes ≥ 1.34)")
+		c.warnf("the ClusterTrustBundle API is not served; the Control API and router CA bundles cannot be projected into hive — %s", substrateCertsHint)
 	}
 	return nil
 }

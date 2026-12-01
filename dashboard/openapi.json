@@ -43592,6 +43592,85 @@
           }
         }
       },
+      "/api/workflows/dispatch/retry": {
+        "put": {
+          "tags": [
+            "Workflows"
+          ],
+          "summary": "Set how often a workflow hand-off that was not started is made again",
+          "description": "Owner only. The Hand-off retries row under the workflow dispatch profiles in Settings -> Repos (hivecommons/hive#20877). Saves workflow.dispatch.handoff_retry; a zero or missing field means the default (3 attempts in all, 1800 s, 14400 s). A hand-off that was not started goes to another agent that qualifies; when none does, back to the same agent after cooldown_s, doubling per attempt up to max_cooldown_s, never while the agent is paused or the item carries a hold or needs-human label. After max_attempts the item is labeled needs-human with one comment and waits for Send to <profile>, which starts the count over. The next scheduler pass reads the live config. Audited as workflow_handoff_retry; a no-op is not audited.",
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "max_attempts": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 10,
+                      "description": "Hand-offs of one item and state in all, the first included; 0 is the default (3)"
+                    },
+                    "cooldown_s": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 604800,
+                      "description": "Seconds before handing the item back to the same agent, doubling per attempt; 0 is the default (1800)"
+                    },
+                    "max_cooldown_s": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 604800,
+                      "description": "Cap on the doubled wait, in seconds; 0 is the default (14400)"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "responses": {
+            "200": {
+              "description": "Saved (or already as requested)",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "properties": {
+                      "changed": {
+                        "type": "boolean"
+                      },
+                      "handoff_retry": {
+                        "type": "object",
+                        "description": "The configured values (0 or missing means the default) plus effective, defaults and limits, each {max_attempts, cooldown_s, max_cooldown_s}. GET /api/workflows carries the same object."
+                      },
+                      "dispatch": {
+                        "type": "array",
+                        "description": "Every bound repository's profiles, as PUT /api/workflows/dispatch/profiles returns them; not_started entries also carry max_attempts, last_output (what the agent last showed, scrubbed and bounded), same_agent_retry_at and parked_at",
+                        "items": {
+                          "type": "object"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "400": {
+              "description": "A value is out of bounds"
+            },
+            "403": {
+              "description": "Not an owner"
+            },
+            "500": {
+              "description": "The config could not be saved"
+            },
+            "503": {
+              "description": "Config unavailable"
+            }
+          }
+        }
+      },
       "/api/workflows/enabled": {
         "put": {
           "tags": [

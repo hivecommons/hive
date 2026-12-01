@@ -3722,6 +3722,22 @@ test('scope projection preserves legacy, empty and per-hub selections', () => {
   } finally { teardown(relay); }
 });
 
+// hivecommons/hive#20899: the hub's repoScopeID (contributorRepoIdentity in
+// src/pkg/dashboard/api_contribute.go) spells a Forgejo repository as
+// forgejo/<host>/<owner>/<repo>. The relay must accept that exact id so the
+// scope it sends matches the hub's eligible repository.
+test('canonicalRepositoryID accepts the hub-emitted Forgejo repository id unchanged', () => {
+  const relay = loadRelay();
+  try {
+    const hubID = 'forgejo/code.tswn.us/marinatedconcrete/sunshine-buffalo';
+    const id = relay.canonicalRepositoryID(hubID);
+    assert.notStrictEqual(id, null);
+    assert.strictEqual(id, hubID);
+    assert.strictEqual(relay.canonicalRepositoryID('Forgejo/Code.TSWN.us/MarinatedConcrete/Sunshine-Buffalo'), hubID);
+    assert.deepStrictEqual(relay.hubListFromEnv({ ...SCOPE_ENV, HIVE_REPO_SCOPE: `*,${hubID}` })[1].repoScope, [hubID]);
+  } finally { teardown(relay); }
+});
+
 test('scoped ready waits for matching accepted acknowledgement, including direct sends', () => {
   const relay = loadRelay({ env: SCOPE_ENV });
   try {

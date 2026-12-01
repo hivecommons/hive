@@ -85,18 +85,22 @@ func TestReviewWorkflowHandoff(t *testing.T) {
 		t.Fatalf("a verifier comment seen at the ceiling = %+v", got)
 	}
 
-	// The second hand-off that is not started either is the last: the item
-	// waits for the owner.
+	// Under a two-attempt policy the second hand-off that is not started
+	// either is the last: the item waits for the owner.
+	two := WorkflowHandoffRetryPolicy{MaxAttempts: 2}
 	second := NextWorkflowDispatchEntry(WorkflowDispatchEntry{Key: e.Key, Ref: e.Ref, Profile: e.Profile, State: e.State, Agent: "ci-maintainer", At: at.Add(time.Hour)},
 		&WorkflowDispatchEntry{Agent: "quality", Status: WorkflowHandoffNotStarted, Attempts: 1, Tried: []string{"quality"}})
 	if second.Attempts != 2 || strings.Join(second.Tried, ",") != "quality,ci-maintainer" || second.Status != WorkflowHandoffPending {
 		t.Fatalf("the retry's record = %+v", second)
 	}
 	got, _ = ReviewWorkflowHandoff(second, WorkflowHandoffEvidence{Now: at.Add(2 * time.Hour), Declined: "no"})
-	if got.Retryable() || got.Attempts != 2 {
+	if got.RetryableUnder(two) || !got.Exhausted(two) || got.Attempts != 2 {
 		t.Fatalf("a second hand-off that was not started must not be retried: %+v", got)
 	}
-	if next := WorkflowHandoffNext(got); next != "left for the owner: Send to techdocs-drafter on the item's row" {
+	if !got.Retryable() || got.Exhausted(DefaultWorkflowHandoffRetryPolicy()) {
+		t.Fatalf("the default policy (%d attempts) leaves a third: %+v", WorkflowDispatchMaxAttempts, got)
+	}
+	if next := WorkflowHandoffNextUnder(got, two); next != "left for the owner after 2 hand-offs (labeled needs-human): Send to techdocs-drafter on the item's row" {
 		t.Fatalf("next = %q", next)
 	}
 	if next := WorkflowHandoffNext(WorkflowDispatchEntry{Status: WorkflowHandoffNotStarted, Attempts: 1}); !strings.Contains(next, "another agent") {
@@ -163,13 +167,14 @@ func TestPlanWorkflowDispatchRetriesNotStartedOnce(t *testing.T) {
 	if err := l.Record(pendingHandoff("quality", at)); err != nil {
 		t.Fatal(err)
 	}
+	two := WorkflowHandoffRetryPolicy{MaxAttempts: 2}
 	deps := func() WorkflowDispatchPlanDeps {
 		return WorkflowDispatchPlanDeps{
 			Agent: func(github.WorkflowDispatch) (string, bool) { return "quality", true },
-			Done:  l.Done,
+			Done:  func(k string) bool { return l.DoneUnder(k, two) },
 			Prior: func(k string) (WorkflowDispatchEntry, bool) {
 				e, ok := l.Get(k)
-				return e, ok && e.Retryable()
+				return e, ok && e.RetryableUnder(two)
 			},
 			RetryAgent: func(_ github.WorkflowDispatch, tried []string) (string, bool) {
 				for _, a := range []string{"quality", "ci-maintainer"} {
@@ -221,7 +226,7 @@ func TestPlanWorkflowDispatchRetriesNotStartedOnce(t *testing.T) {
 	if err := l.Record(failed); err != nil {
 		t.Fatal(err)
 	}
-	if !l.Done(key) {
+	if !l.DoneUnder(key, two) {
 		t.Fatal("after the one retry the hand-off must wait for the owner")
 	}
 	if cands, skips := PlanWorkflowDispatch([]github.WorkflowDispatch{d}, deps()); len(cands) != 0 || len(skips) != 1 || skips[0].Reason != WorkflowSkipDone {

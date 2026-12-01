@@ -197,7 +197,9 @@ func TestMirrorLifecycle(t *testing.T) {
 		{"create", func() {}, 1, 0, 0, 0, 1, "Cap retries at 3."},
 		{"unchanged skipped", func() {}, 0, 0, 0, 1, 0, ""},
 		{"update", func() { pubFact(t, vault, "retry-budgets.md", promotedFront, "Cap retries at 5.") }, 0, 1, 0, 0, 1, "Cap retries at 5."},
-		{"deprecate banner", func() { pubFact(t, vault, "retry-budgets.md", promotedFront+"\nstatus: deprecated", "Cap retries at 5.") }, 0, 0, 1, 0, 1, "> **Deprecated:** this fact is deprecated"},
+		{"deprecate banner", func() {
+			pubFact(t, vault, "retry-budgets.md", promotedFront+"\nstatus: deprecated", "Cap retries at 5.")
+		}, 0, 0, 1, 0, 1, "> **Deprecated:** this fact is deprecated"},
 		{"deprecated unchanged", func() {}, 0, 0, 0, 1, 0, ""},
 		{"removed tombstone", func() { _ = os.Remove(filepath.Join(vault, "retry-budgets.md")) }, 0, 1, 0, 0, 1, "removed from the Hive knowledge vault"},
 		{"tombstone unchanged", func() {}, 0, 0, 0, 1, 0, ""},
@@ -474,9 +476,24 @@ func TestMirrorStartAndTrigger(t *testing.T) {
 		o.Interval = time.Hour
 		o.Audit = func(r PublishReport) { send(r) }
 	})
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() { m.Start(ctx); close(done) }()
+	start := func(m *Mirror) func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { m.Start(ctx); close(done) }()
+		t.Cleanup(func() {
+			cancel()
+			<-done
+		})
+		return func() {
+			cancel()
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("Start did not stop on cancel")
+			}
+		}
+	}
+	stop := start(m)
 	wait := func(what string) PublishReport {
 		select {
 		case r := <-runs:
@@ -490,24 +507,21 @@ func TestMirrorStartAndTrigger(t *testing.T) {
 		t.Fatalf("initial run %+v", r)
 	}
 	m.Trigger()
-	m.Trigger() // coalesces with the pending request
+	m.Trigger()
 	wait("triggered run")
-	cancel()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("Start did not stop on cancel")
-	}
+	stop()
+
+	// A second trigger may have produced another report before shutdown.
+	runs = make(chan PublishReport, 16)
 
 	tick := pubMirror(t, vault, &fakePublisher{}, func(o *MirrorOptions) {
 		o.Interval = 10 * time.Millisecond
 		o.Audit = func(r PublishReport) { send(r) }
 	})
-	ctx, cancel = context.WithCancel(context.Background())
-	defer cancel()
-	go tick.Start(ctx)
+	stop = start(tick)
 	wait("first tick run")
 	wait("interval run")
+	stop()
 }
 
 func TestSharePointPublish(t *testing.T) {
