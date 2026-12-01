@@ -230,6 +230,52 @@ func TestBenchmarksStatePersistsAcrossLoad(t *testing.T) {
 	}
 }
 
+func TestStoreBenchmarkRecordsDropsOldMonthCopyWhenRecordMoves(t *testing.T) {
+	useTempBenchmarksStore(t)
+	hash := benchmarks.HiveHash("h1")
+	// Opened (published) in November, not yet merged: filed under 2026-11.
+	if _, _, err := storeBenchmarkRecords(hash, []benchmarks.Record{
+		benchRecord(hash, "19e5b53d05b0cab12707ffd7", ""),
+		benchRecord(hash, "keep", ""),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// The same id merges in December: it must leave the November file.
+	changed, _, err := storeBenchmarkRecords(hash, []benchmarks.Record{benchRecord(hash, "19e5b53d05b0cab12707ffd7", "2026-12-01T01:41:11Z")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{hash + "/2026-11.json", hash + "/2026-12.json"}
+	if strings.Join(changed, ",") != strings.Join(want, ",") {
+		t.Fatalf("changed = %v, want %v", changed, want)
+	}
+	read := func(month string) []benchmarks.Record {
+		data, err := os.ReadFile(filepath.Join(benchmarksStoreDir, hash, month+".json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var recs []benchmarks.Record
+		if err := json.Unmarshal(data, &recs); err != nil {
+			t.Fatal(err)
+		}
+		return recs
+	}
+	if nov := read("2026-11"); len(nov) != 1 || nov[0].ID != "keep" {
+		t.Fatalf("November file should keep only the unmoved record, got %+v", nov)
+	}
+	if dec := read("2026-12"); len(dec) != 1 || dec[0].ID != "19e5b53d05b0cab12707ffd7" || !dec[0].Outcome.PRMerged {
+		t.Fatalf("December file should hold the merged record, got %+v", dec)
+	}
+	// Re-storing the merged record touches only December.
+	changed, _, err = storeBenchmarkRecords(hash, []benchmarks.Record{benchRecord(hash, "19e5b53d05b0cab12707ffd7", "2026-12-01T01:41:11Z")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(changed, ",") != hash+"/2026-12.json" {
+		t.Fatalf("changed = %v, want only December", changed)
+	}
+}
+
 func TestPublishBenchmarksRecordsMissingIdentity(t *testing.T) {
 	useTempBenchmarksStore(t)
 	hash := benchmarks.HiveHash("h1")
