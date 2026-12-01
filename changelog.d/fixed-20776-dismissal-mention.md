@@ -1,0 +1,1 @@
+- The change-request dismissal messages no longer contain a raw `@login` mention (the auto-merge sweep names the approver in backticks), and the relay dismissal now names every perspective's verdict instead of only the first report's (#20776).

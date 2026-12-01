@@ -508,3 +508,23 @@ func TestReviewRequestChanges_SameLoginChangeRequestsClearTogether(t *testing.T)
 		t.Fatalf("dismissals = %v, want none while security's change request is not re-judged", g.dismissals)
 	}
 }
+
+// The relay's dismissal message names every perspective's verdict, not only
+// the first report's (hivecommons/hive#20776).
+func TestPerspectiveVerdictSummaryNamesEveryPerspective(t *testing.T) {
+	reports := []review.PerspectiveReport{
+		{Perspective: review.PerspectiveSecurity, Verdict: review.VerdictRequiresHuman},
+		{Perspective: review.PerspectiveCorrectness, Verdict: review.VerdictApprove},
+		{Perspective: review.PerspectiveCorrectness, Verdict: review.VerdictApprove},
+	}
+	got := perspectiveVerdictSummary(reports)
+	want := "correctness approve, security requires_human"
+	if got != want {
+		t.Fatalf("summary = %q, want %q", got, want)
+	}
+	for _, r := range reports {
+		if !strings.Contains(got, string(r.Perspective)+" "+string(r.Verdict)) {
+			t.Errorf("summary %q does not name %s's verdict %s", got, r.Perspective, r.Verdict)
+		}
+	}
+}

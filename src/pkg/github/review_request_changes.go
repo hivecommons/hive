@@ -149,6 +149,29 @@ func blockingPerspectives(reports []review.PerspectiveReport) []string {
 	return out
 }
 
+// perspectiveVerdictSummary names every report's perspective with its
+// verdict, sorted and de-duplicated, e.g. "correctness approve, security
+// approve", so a dismissal shows each perspective's verdict rather than only
+// the first report's. A report with no perspective is named "unnamed".
+func perspectiveVerdictSummary(reports []review.PerspectiveReport) string {
+	seen := map[string]bool{}
+	var out []string
+	for _, r := range reports {
+		p := strings.ToLower(strings.TrimSpace(string(r.Perspective)))
+		if p == "" {
+			p = "unnamed"
+		}
+		entry := p + " " + strings.TrimSpace(string(r.Verdict))
+		if seen[entry] {
+			continue
+		}
+		seen[entry] = true
+		out = append(out, entry)
+	}
+	sort.Strings(out)
+	return strings.Join(out, ", ")
+}
+
 // requestChangesMarker is the hidden line appended to a change request's
 // body, or "" when no perspective is named.
 func requestChangesMarker(perspectives []string) string {
@@ -401,11 +424,11 @@ func (c *Client) dismissOwnStaleChangeRequests(ctx context.Context, req ReviewRe
 	if current == "" || !sameCommit(head, current) {
 		return
 	}
-	verdict := string(reports[0].Verdict)
+	verdicts := perspectiveVerdictSummary(reports)
 	for _, s := range stale {
 		r := s.review
-		msg := fmt.Sprintf("Cleared by the hive: the review swarm's verdict for head %s is %s, so this change request on %s no longer applies.",
-			shortSHA(current), verdict, shortSHA(r.GetCommitID()))
+		msg := fmt.Sprintf("Cleared by the hive: the review swarm's verdicts for head %s are %s, so this change request on %s no longer applies.",
+			shortSHA(current), verdicts, shortSHA(r.GetCommitID()))
 		if _, _, err := s.client.PullRequests.DismissReview(rctx, owner, repoName, req.Number, r.GetID(),
 			&gh.PullRequestReviewDismissalRequest{Message: gh.Ptr(msg)}); err != nil {
 			c.logger.Warn("review-request watcher: could not dismiss the hive's stale change request",

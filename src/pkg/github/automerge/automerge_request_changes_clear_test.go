@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -185,7 +186,7 @@ func TestTrustedApprovalDismissesAppChangeRequest(t *testing.T) {
 	if clearThenCheck(t, engine, clearHeadNow) {
 		t.Fatal("blocked, want the trusted approval to clear the App's change request")
 	}
-	if len(api.dismissals) != 1 || !strings.HasPrefix(api.dismissals[0], "21|") || !strings.Contains(api.dismissals[0], "@maintainer") {
+	if len(api.dismissals) != 1 || !strings.HasPrefix(api.dismissals[0], "21|") || !strings.Contains(api.dismissals[0], "`maintainer`") {
 		t.Fatalf("dismissals = %v, want one of review 21 naming the approver", api.dismissals)
 	}
 	want := "acme/widget#7|21|" + clearHeadNow + "|maintainer"
@@ -433,5 +434,30 @@ func TestRequestChangesClearBacksOffRefusedDismissal(t *testing.T) {
 	engine.clearTrustedApprovedChangeRequests(ctx, nil)
 	if tries, reads := attempts(); tries != 2 || reads != 2 {
 		t.Fatalf("attempts = %d reads = %d after the recheck bound, want 2 and 2", tries, reads)
+	}
+}
+
+// rawMentionPattern matches a live GitHub @mention: an @ at the start or
+// after whitespace, followed by a login character.
+var rawMentionPattern = regexp.MustCompile(`(^|\s)@[A-Za-z0-9-]`)
+
+// The sweep's dismissal message names the approver in backticks, never as a
+// raw @mention: a raw one pings a real account every time the clear runs
+// (hivecommons/hive#20776).
+func TestTrustedApprovalDismissalMessageHasNoRawMention(t *testing.T) {
+	api := &clearReviewsAPI{reviews: []map[string]any{appChangeRequest(), humanApproval("maintainer", clearHeadNow, "2026-11-02T10:00:00Z")}}
+	engine, _ := clearEngineWith(t, api, true, Options{})
+	if clearThenCheck(t, engine, clearHeadNow) {
+		t.Fatal("blocked, want the trusted approval to clear the App's change request")
+	}
+	if len(api.dismissals) != 1 {
+		t.Fatalf("dismissals = %v, want exactly one", api.dismissals)
+	}
+	_, msg, _ := strings.Cut(api.dismissals[0], "|")
+	if rawMentionPattern.MatchString(msg) {
+		t.Errorf("dismissal message %q contains a raw @mention", msg)
+	}
+	if !strings.Contains(msg, "`maintainer`") {
+		t.Errorf("dismissal message %q does not name the approver in backticks", msg)
 	}
 }

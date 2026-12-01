@@ -223,7 +223,7 @@ func (c *Engine) clearAppChangeRequestsApprovedByTrustedHuman(ctx context.Contex
 			continue
 		}
 		approver := hgithub.SafeGetLogin(approval.GetUser())
-		msg := fmt.Sprintf("Cleared by the hive: @%s approved head %s after this change request.", approver, shortSHA(head))
+		msg := fmt.Sprintf("Cleared by the hive: `%s` approved head %s after this change request.", approver, shortSHA(head))
 		if err := c.dismissHiveChangeRequest(ctx, owner, repo, number, rv, msg); err != nil {
 			c.warn("automerge could not dismiss the hive's change request after a trusted approval",
 				"owner", owner, "repo", repo, "pr", number, "review_id", rv.GetID(), "error", err)
