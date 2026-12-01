@@ -55,6 +55,12 @@ type RefRecord struct {
 	FiledAt time.Time `json:"filed_at"`
 	// Reason explains a skip or a dismissal; empty otherwise.
 	Reason string `json:"reason,omitempty"`
+	// UpstreamCommit is the upstream PR's merge commit SHA the presence
+	// check compares, kept so a later pass can check a filed ref again.
+	UpstreamCommit string `json:"upstream_commit,omitempty"`
+	// Presence is the presence check's latest verdict for a filed ref, nil
+	// when none is known.
+	Presence *PresenceVerdict `json:"presence,omitempty"`
 }
 
 // RepoState is the durable state for one watched repo.
@@ -88,6 +94,9 @@ type Outcome struct {
 	IssueNumber int
 	// Reason explains a skip or dismissal.
 	Reason string
+	// UpstreamCommit and Presence are recorded as given; see RefRecord.
+	UpstreamCommit string
+	Presence       *PresenceVerdict
 }
 
 // Store persists the upstream watch state. Load returns an empty (non-nil)
@@ -157,11 +166,13 @@ func (r *RepoState) Put(o Outcome, now time.Time) {
 		issue = r.IssueFor(o.Ref)
 	}
 	r.Refs[o.Ref] = &RefRecord{
-		Ref:         o.Ref,
-		Status:      o.Status,
-		IssueNumber: issue,
-		FiledAt:     now,
-		Reason:      o.Reason,
+		Ref:            o.Ref,
+		Status:         o.Status,
+		IssueNumber:    issue,
+		FiledAt:        now,
+		Reason:         o.Reason,
+		UpstreamCommit: o.UpstreamCommit,
+		Presence:       o.Presence,
 	}
 	if advancesWatermark(o.Status) {
 		r.AdvanceWatermark(o.ItemTime)

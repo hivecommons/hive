@@ -26,6 +26,9 @@ const (
 	// presenceMaxCandidates bounds the fork commits whose diff is fetched
 	// per item.
 	presenceMaxCandidates = 5
+	// presenceRechecksPerRun bounds the open filed refs a pass checks
+	// again for the upstream-port kick, least recently checked first.
+	presenceRechecksPerRun = 5
 	// shortSHALen is how many hex digits of a commit SHA a reason shows.
 	shortSHALen = 7
 )
@@ -39,6 +42,17 @@ type Commit struct {
 	AuthorDate time.Time
 	CommitDate time.Time
 	Files      []*gh.CommitFile
+}
+
+// PresenceVerdict is Present's answer for a filed ref, recorded in the watch
+// state so the upstream-port kick hands the agent that closes the issue the
+// same verdict the filing used (hivecommons/hive#20911). ForkSHA and How are
+// set only when Present is true.
+type PresenceVerdict struct {
+	Present   bool      `json:"present"`
+	ForkSHA   string    `json:"fork_sha,omitempty"`
+	How       string    `json:"how,omitempty"`
+	CheckedAt time.Time `json:"checked_at"`
 }
 
 // CommitHistory is the slice of the GitHub commits API the presence check
@@ -75,9 +89,10 @@ type CommitHistory interface {
 //     removed lines per file, line numbers and whitespace ignored) equals the
 //     upstream commit's. A subject match whose patch differs is not present:
 //     subjects collide, as every "chore: bumping version" does.
-//   - Only when either patch cannot be digested (binary, too large, 300 or
-//     more files) does a candidate fall back to its subject, and then only
-//     with identical per-file stats (name, status, additions, deletions).
+//   - When either patch cannot be digested (a binary without a blob SHA, a
+//     patch GitHub omits as too large, 300 or more files) nothing proves the
+//     content is the same, so the candidate is not present: the subject and
+//     author date only select candidates, they never decide.
 //   - An upstream commit with an empty diff needs a subject match as well.
 //
 // Nothing to compare (no history, a PR without a merge commit SHA, an
@@ -85,6 +100,14 @@ type CommitHistory interface {
 // "not present", so the item is filed as before. An API error is returned as
 // an error, never as present.
 func Present(ctx context.Context, h CommitHistory, item Item) (present bool, forkSHA, how string, err error) {
+	return presentUntil(ctx, h, item, time.Time{})
+}
+
+// presentUntil is Present with the fork window reaching at least to until: a
+// recheck of a filed ref passes now, so a fork that takes the change long
+// after it was filed is still found among its newest presenceMaxCommits
+// commits. Filing passes zero.
+func presentUntil(ctx context.Context, h CommitHistory, item Item, until time.Time) (bool, string, string, error) {
 	ref := upstreamCommitRef(item)
 	if h == nil || ref == "" {
 		return false, "", "", nil
@@ -96,11 +119,14 @@ func Present(ctx context.Context, h CommitHistory, item Item) (present bool, for
 	if !found {
 		return false, "", "", nil
 	}
-	since, until, ok := presenceRange(up, item)
+	since, end, ok := presenceRange(up, item)
 	if !ok {
 		return false, "", "", nil
 	}
-	commits, err := h.ForkCommits(ctx, since, until, presenceMaxCommits)
+	if until.After(end) {
+		end = until
+	}
+	commits, err := h.ForkCommits(ctx, since, end, presenceMaxCommits)
 	if err != nil {
 		return false, "", "", fmt.Errorf("list fork commits: %w", err)
 	}
@@ -126,7 +152,7 @@ func Present(ctx context.Context, h CommitHistory, item Item) (present bool, for
 		if err != nil {
 			return false, "", "", fmt.Errorf("read fork commit %s: %w", shortSHA(c.SHA), err)
 		}
-		if match := sameChange(up, upID, upOK, full, bySubject); match != "" {
+		if match := sameChange(upID, upOK, len(up.Files) == 0, full, bySubject); match != "" {
 			return true, c.SHA, match, nil
 		}
 	}
@@ -169,50 +195,53 @@ func presenceRange(up Commit, item Item) (since, until time.Time, ok bool) {
 }
 
 // sameChange applies Present's content rule to one fetched fork candidate
-// and returns how it matched, or "" when it does not carry the change.
-func sameChange(up Commit, upID string, upOK bool, fork Commit, bySubject bool) string {
+// and returns how it matched, or "" when it does not carry the change or the
+// content cannot prove it does.
+func sameChange(upID string, upOK, upEmpty bool, fork Commit, bySubject bool) string {
 	forkID, forkOK := patchid.FromFiles(fork.Files)
-	if upOK && forkOK {
-		switch {
-		case forkID != upID:
-			return ""
-		case bySubject:
-			return "same patch, matched by subject"
-		case len(up.Files) == 0:
-			return ""
-		default:
-			return "same patch, matched by author date"
-		}
+	switch {
+	case !upOK || !forkOK || forkID != upID:
+		return ""
+	case bySubject:
+		return "same patch, matched by subject"
+	case upEmpty:
+		return ""
+	default:
+		return "same patch, matched by author date"
 	}
-	if bySubject && sameFileStats(up.Files, fork.Files) {
-		return "same subject and file stats; patch too large to compare"
-	}
-	return ""
 }
 
-// sameFileStats reports whether a and b touch the same files with the same
-// status and line counts.
-func sameFileStats(a, b []*gh.CommitFile) bool {
-	if len(a) == 0 || len(a) != len(b) {
-		return false
+// recheckItem rebuilds, from a filed ref's record, the Item Present needs.
+// ok is false when the record cannot name its upstream commit (a PR filed
+// before the commit was recorded).
+func recheckItem(rec *RefRecord) (Item, bool) {
+	var item Item
+	switch {
+	case strings.HasPrefix(rec.Ref, prRefPrefix):
+		item = Item{Kind: KindPR, Ref: rec.Ref, MergeCommitSHA: rec.UpstreamCommit}
+	case strings.HasPrefix(rec.Ref, releaseRefPrefix):
+		item = Item{Kind: KindRelease, Ref: rec.Ref}
+	default:
+		return Item{}, false
 	}
-	stats := func(files []*gh.CommitFile) map[string]string {
-		out := make(map[string]string, len(files))
-		for _, f := range files {
-			out[f.GetFilename()] = fmt.Sprintf("%s\x00%s\x00%d\x00%d", f.GetStatus(), f.GetPreviousFilename(), f.GetAdditions(), f.GetDeletions())
-		}
-		return out
+	return item, upstreamCommitRef(item) != ""
+}
+
+// PresenceFor returns the presence verdict recorded for the fork issue
+// numbered issue, filed for markerRef (the upstream-qualified ref its hidden
+// marker carries, as ParseMarkerRef returns it). ok is false unless the
+// marker names this repo's upstream, the ref is still filed as that very
+// issue, and a verdict is recorded.
+func (r *RepoState) PresenceFor(markerRef string, issue int) (PresenceVerdict, bool) {
+	upstream, ref, ok := MarkerStoredRef(markerRef)
+	if r == nil || !ok || issue == 0 || !strings.EqualFold(upstream, strings.TrimSpace(r.Upstream)) {
+		return PresenceVerdict{}, false
 	}
-	sa, sb := stats(a), stats(b)
-	if len(sa) != len(sb) {
-		return false
+	rec, ok := r.Record(ref)
+	if !ok || rec.Status != StatusFiled || rec.IssueNumber != issue || rec.Presence == nil {
+		return PresenceVerdict{}, false
 	}
-	for name, s := range sa {
-		if sb[name] != s {
-			return false
-		}
-	}
-	return true
+	return *rec.Presence, true
 }
 
 func shortSHA(sha string) string {

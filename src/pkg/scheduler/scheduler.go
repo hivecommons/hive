@@ -89,7 +89,10 @@ type Scheduler struct {
 	prAuthors      PRAuthorLookup
 	// newReleases feeds ${NEW_RELEASES} (new_releases.go); atomic because
 	// template substitution may run with s.mu held.
-	newReleases        atomic.Pointer[newReleasesHolder]
+	newReleases atomic.Pointer[newReleasesHolder]
+	// upstreamPresence feeds the upstream-port kick's presence line
+	// (upstream_port_presence.go); atomic for the same reason.
+	upstreamPresence   atomic.Pointer[upstreamPresenceHolder]
 	runAdmitter        RunAdmitter
 	triageCommenter    TriageCommenter
 	clarity            clarityGateState

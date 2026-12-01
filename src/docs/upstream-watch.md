@@ -142,15 +142,30 @@ checkout:
   removed lines per file, with line numbers and whitespace ignored. A subject
   match whose diff differs does not count, since subjects collide (every
   `chore: bumping version` looks alike).
-- Only when a diff cannot be compared (binary, too large, 300 files or more)
-  does a candidate fall back to its subject, and then only with identical
-  per-file line counts.
+- When a diff cannot be compared (a binary without a blob SHA, a patch too
+  large for GitHub to return, 300 files or more), nothing proves the content
+  is the same, so the candidate does not count. The subject and author date
+  only select candidates; they never decide.
 
 A change the fork took outside that window, or ported by hand with a
 different diff, is not recognised and is filed as before. A GitHub error
 during the check stops the repo's pass like any other error: the item is
 neither filed nor skipped, and the watermark stays before it so the next pass
 retries it.
+
+The same check serves whoever closes the issue. The watch records the
+verdict (and the upstream commit it checked) on every ref it files, and on
+each pass rechecks up to five open filed refs, oldest verdict first, with the
+fork window extended to the present so a port that lands after filing is
+found. A recheck error clears that ref's verdict and is reported like any
+other error. The kick for an issue with the upstream-port label and a
+well-formed marker then carries one line with that verdict: the fork commit
+that already carries the change and how it matched, that no commit carries
+it (a hand port with a different diff is not detected), or `unknown` when
+the watch has no verdict for the issue (for example an issue filed before
+the verdict was recorded). The line never closes, edits or suppresses an
+issue; a matching commit subject alone is not evidence that the change is in
+the fork.
 
 ## Dedupe and dismissal
 
