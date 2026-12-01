@@ -211,9 +211,10 @@ module.exports = {
   // one tab carries that exact key (#20528).
   packRequirementAnchors(h) {
     const state = openSettings(h);
-    // The live security API reports the classifier backend, which renders
-    // its field only when present.
-    state.data.security = { ioscanClassifierBackend: '' };
+    // The live security API reports the classifier settings; v6 renders the
+    // classifier fields (the backend among them) only when
+    // ioscanClassifierSetting is present.
+    state.data.security = { ioscanClassifierSetting: '', ioscanClassifierBackend: '' };
     h.resolveName('_settingsSearch').index = null;
     const keys = String(process.env.HIVE_SETTING_KEYS || '').split(',').filter(Boolean);
     const tabs = h.resolveName('GOVERNOR_CONFIG_TABS');

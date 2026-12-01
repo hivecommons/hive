@@ -40,6 +40,9 @@ function dashboardRoleAtLeast(role, tier) { return role === 'owner' || (role ===
 function esc(s) { return String(s); }
 function reviewPillTip() { return ''; }
 function repoPillFilterAttrs() { return ''; }
+function waitingElsewhereTip() { return ''; }
+const YOUR_TURN_GLYPH = '';
+` + extractJSFunc(t, html, "function queueAutoMergeGate(p) {") + `
 function render(r, p, held, needsHuman, queued) {
 ` + html[start:end] + `
   return queueBtn;
