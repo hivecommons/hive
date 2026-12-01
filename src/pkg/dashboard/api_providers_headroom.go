@@ -54,16 +54,16 @@ type headroomWithUsers struct {
 }
 
 // usageProvidersUsedBy groups the enabled agents by the provider whose plan
-// their backend spends (rotation.UsageProviderForBackend), names sorted.
-// Agents on a backend no provider is known for are left out.
+// their effective backend spends (rotation.UsageProviderForBackend), names
+// sorted. Agents on a backend no provider is known for are left out.
 func (s *Server) usageProvidersUsedBy() map[string][]string {
 	usedBy := map[string][]string{}
 	if s.deps == nil || s.deps.Config == nil {
 		return usedBy
 	}
 	configured := s.deps.Config.Governor.Rotation.Providers
-	for name, agent := range s.deps.Config.EnabledAgents() {
-		if provider := rotation.UsageProviderForBackend(agent.Backend, configured); provider != "" {
+	for name, backend := range s.enabledAgentEffectiveBackends() {
+		if provider := rotation.UsageProviderForBackend(backend, configured); provider != "" {
 			usedBy[provider] = append(usedBy[provider], name)
 		}
 	}
@@ -71,6 +71,38 @@ func (s *Server) usageProvidersUsedBy() map[string][]string {
 		sort.Strings(usedBy[provider])
 	}
 	return usedBy
+}
+
+// enabledAgentEffectiveBackends maps each enabled agent to the backend it
+// launches with: the runtime's EffectiveBackend (the configured backend plus
+// any per-agent override, the value the launcher and the "agent started" audit
+// use), falling back to the saved config for an agent the runtime does not
+// know. The saved config alone is wrong after a restart: a dashboard backend
+// switch is restored at boot as a runtime override while the config keeps the
+// old backend (#20890). Computed on every call, so overrides restored after
+// the dashboard started are always reflected.
+func (s *Server) enabledAgentEffectiveBackends() map[string]string {
+	backends := map[string]string{}
+	if s.deps == nil || s.deps.Config == nil {
+		return backends
+	}
+	for name, agent := range s.deps.Config.EnabledAgents() {
+		backends[name] = s.agentEffectiveBackend(name, agent.Backend)
+	}
+	return backends
+}
+
+// agentEffectiveBackend returns the runtime's effective backend for name, or
+// configured when the runtime is absent, does not know the agent, or reports
+// no backend.
+func (s *Server) agentEffectiveBackend(name, configured string) string {
+	if s.deps == nil || s.deps.AgentMgr == nil {
+		return configured
+	}
+	if backend, ok := s.deps.AgentMgr.EffectiveBackend(name); ok && backend != "" {
+		return backend
+	}
+	return configured
 }
 
 func headroomReporterDisabled(reporter interface{}) bool {
