@@ -27,6 +27,7 @@ type fakeRelayWriter struct {
 	removed  []string
 	crErr    error
 	issueErr error
+	existed  bool
 	writeErr error
 }
 
@@ -59,7 +60,7 @@ func (f *fakeRelayWriter) CreateChangeRequest(_ context.Context, _ string, spec 
 	if f.crErr != nil && !errors.Is(f.crErr, forge.ErrLabelsNotApplied) {
 		return forge.ChangeRequestRef{}, f.crErr
 	}
-	return forge.ChangeRequestRef{Number: 42, URL: "https://fj.example/acme/widgets/pulls/42"}, f.crErr
+	return forge.ChangeRequestRef{Number: 42, URL: "https://fj.example/acme/widgets/pulls/42", AlreadyExisted: f.existed}, f.crErr
 }
 
 type relayHarness struct {
@@ -94,6 +95,7 @@ func newRelayHarness(t *testing.T) *relayHarness {
 	h.relay.mergeDir = t.TempDir()
 	h.relay.cloneDir = t.TempDir()
 	h.relay.readDir = t.TempDir()
+	h.relay.openedPath = filepath.Join(t.TempDir(), "opened.json")
 	return h
 }
 
@@ -213,6 +215,9 @@ func TestForgeRelayPRBaseFailsClosed(t *testing.T) {
 		lookupErr  error
 		listErr    error
 		crs        []forge.ChangeRequest
+		opened     []forgeOpenedChangeRequest
+		rawOpened  string
+		openedMode os.FileMode
 		wantOpen   bool
 		wantLookup bool
 		wantSuffix string
@@ -225,12 +230,38 @@ func TestForgeRelayPRBaseFailsClosed(t *testing.T) {
 		{name: "qualified person branch", base: "refs/heads/person-fix", crs: []forge.ChangeRequest{{Number: 7, Author: "person"}}, wantLookup: true, wantSuffix: ".rejected"},
 		{name: "merge commit exemption", base: "topic", crs: []forge.ChangeRequest{{Number: 7, Author: "person", Labels: []string{"merge-method/merge"}}}, wantOpen: true, wantLookup: true},
 		{name: "unknown author", base: "topic", crs: []forge.ChangeRequest{{Number: 7}}, wantLookup: true},
+		{name: "hive-authored per record", base: "topic", crs: []forge.ChangeRequest{{Number: 7, Author: "hive-bot"}}, opened: []forgeOpenedChangeRequest{{Repo: "acme/widgets", Number: 7, Head: "topic"}}, wantOpen: true, wantLookup: true},
+		{name: "hive-authored qualified base", base: "refs/heads/topic", crs: []forge.ChangeRequest{{Number: 7, Author: "hive-bot"}}, opened: []forgeOpenedChangeRequest{{Repo: "acme/widgets", Number: 7, Head: "topic"}}, wantOpen: true, wantLookup: true},
+		{name: "record for another number", base: "topic", crs: []forge.ChangeRequest{{Number: 7, Author: "hive-bot"}}, opened: []forgeOpenedChangeRequest{{Repo: "acme/widgets", Number: 8, Head: "topic"}}, wantLookup: true, wantSuffix: ".rejected"},
+		{name: "record for another head", base: "topic", crs: []forge.ChangeRequest{{Number: 7, Author: "hive-bot"}}, opened: []forgeOpenedChangeRequest{{Repo: "acme/widgets", Number: 7, Head: "other"}}, wantLookup: true, wantSuffix: ".rejected"},
+		{name: "record for another repo", base: "topic", crs: []forge.ChangeRequest{{Number: 7, Author: "hive-bot"}}, opened: []forgeOpenedChangeRequest{{Repo: "acme/gadgets", Number: 7, Head: "topic"}}, wantLookup: true, wantSuffix: ".rejected"},
+		{name: "hive record and a person's PR", base: "topic", crs: []forge.ChangeRequest{{Number: 7, Author: "hive-bot"}, {Number: 9, Author: "person"}}, opened: []forgeOpenedChangeRequest{{Repo: "acme/widgets", Number: 7, Head: "topic"}}, wantLookup: true, wantSuffix: ".rejected"},
+		{name: "unknown author with record", base: "topic", crs: []forge.ChangeRequest{{Number: 7}}, opened: []forgeOpenedChangeRequest{{Repo: "acme/widgets", Number: 7, Head: "topic"}}, wantLookup: true},
+		{name: "unreadable record", base: "topic", crs: []forge.ChangeRequest{{Number: 7, Author: "hive-bot"}}, rawOpened: "{not json", wantLookup: true},
+		{name: "record writable by others", base: "topic", crs: []forge.ChangeRequest{{Number: 7, Author: "hive-bot"}}, opened: []forgeOpenedChangeRequest{{Repo: "acme/widgets", Number: 7, Head: "topic"}}, openedMode: 0o666, wantLookup: true},
 		{name: "listing failure", base: "topic", listErr: errors.New("forge unavailable"), wantLookup: true},
 		{name: "default lookup failure", base: "main", lookupErr: errors.New("forge unavailable"), wantLookup: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			h := newRelayHarness(t)
+			if tt.opened != nil || tt.rawOpened != "" {
+				raw := []byte(tt.rawOpened)
+				if tt.opened != nil {
+					var err error
+					if raw, err = json.Marshal(tt.opened); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := os.WriteFile(h.relay.openedPath, raw, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if tt.openedMode != 0 {
+					if err := os.Chmod(h.relay.openedPath, tt.openedMode); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
 			prev := forgeRepoDefaultBranch
 			t.Cleanup(func() { forgeRepoDefaultBranch = prev })
 			lookups := 0
@@ -280,6 +311,48 @@ func TestForgeRelayPRBaseFailsClosed(t *testing.T) {
 				assertExists(t, path+".failed", true)
 				if len(h.writer.specs) != 0 {
 					t.Fatalf("opened PR after lookup failures: %+v", h.writer.specs)
+				}
+			}
+		})
+	}
+}
+
+func TestForgeRelayRecordsOpenedChangeRequests(t *testing.T) {
+	tests := []struct {
+		name    string
+		repo    string
+		existed bool
+		want    []forgeOpenedChangeRequest
+	}{
+		{name: "new change request", repo: "widgets", want: []forgeOpenedChangeRequest{{Repo: "acme/widgets", Number: 42, Head: "fix-1"}}},
+		{name: "qualified repo", repo: "acme/widgets", want: []forgeOpenedChangeRequest{{Repo: "acme/widgets", Number: 42, Head: "fix-1"}}},
+		{name: "reused change request is not recorded", repo: "widgets", existed: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newRelayHarness(t)
+			h.writer.existed = tt.existed
+			req := goodPR()
+			req.Repo = tt.repo
+			writeRelayRequest(t, h.relay.prDir, "a.json", req)
+			h.relay.scanOnce(context.Background())
+			if len(h.writer.specs) != 1 {
+				t.Fatalf("specs = %+v, want one opened PR", h.writer.specs)
+			}
+			got, err := readForgeOpened(h.relay.openedPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if fmt.Sprint(got) != fmt.Sprint(tt.want) {
+				t.Fatalf("record = %+v, want %+v", got, tt.want)
+			}
+			if tt.want != nil {
+				fi, err := os.Stat(h.relay.openedPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if fi.Mode().Perm() != 0o600 {
+					t.Fatalf("record mode = %v, want 0600", fi.Mode().Perm())
 				}
 			}
 		})

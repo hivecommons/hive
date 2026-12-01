@@ -40,7 +40,9 @@ import (
 //   - A pull request must be allowed by the repo's open-PRs mode
 //     (repo_policies[].open_prs, repo_open_prs.go), as on GitHub.
 //   - A non-default PR base is checked against change requests in all states;
-//     a person's branch is refused unless its PR requires a merge commit.
+//     a person's branch is refused unless its PR requires a merge commit. A
+//     change request this relay opened itself, per its own record
+//     (forge_relay_opened.go, #20826), may be stacked on.
 //   - Every pull request opened here carries the ready-for-review gate label,
 //     so a human releases it. The GitHub relay's self-authorization,
 //     reporter-trust and duplicate-claim checks read GitHub data and are not
@@ -129,6 +131,10 @@ type forgeRequestRelay struct {
 	// The read queue (forge_read_relay.go, #20230). It is served with
 	// cloneAuthz.
 	readDir string
+
+	// openedPath is the hive-written record of change requests this relay
+	// opened, the PR base gate's proof of hive authorship (#20826).
+	openedPath string
 }
 
 func newForgeRequestRelay(cfg func() *config.Config, prAuthz github.PRRequestAuthorizer, issueAuthz github.IssueRequestAuthorizer, logger *slog.Logger) *forgeRequestRelay {
@@ -148,6 +154,7 @@ func newForgeRequestRelay(cfg func() *config.Config, prAuthz github.PRRequestAut
 		mergeDir:   github.MergeRequestDir,
 		cloneDir:   forgeCloneRequestDir,
 		readDir:    forgeReadRequestDir,
+		openedPath: forgeRelayOpenedPath,
 		verdicts:   newForgeVerdictClient(cfg, logger),
 	}
 }
@@ -387,9 +394,19 @@ func (r *forgeRequestRelay) handlePR(ctx context.Context, path string) {
 					r.settle(path, "", true)
 					return
 				}
-				// Configured forge account names can be personal PAT users, so
-				// they are not proof that the hive opened this change request.
 				if stagelabels.HasMergeCommitLabel(cr.Labels) {
+					continue
+				}
+				// Configured forge account names can be personal PAT users, so
+				// they are not proof that the hive opened this change request;
+				// only the relay's own record is (forge_relay_opened.go).
+				hive, err := forgeOpenedByHive(r.openedPath, forgeOpenedKey(cfg, req.Repo, cr.Number, base))
+				if err != nil {
+					fail("PR " + github.GatePersonPRBase + " check: could not read the hive's change request record: " + err.Error())
+					r.settle(path, "", true)
+					return
+				}
+				if hive {
 					continue
 				}
 				fail(fmt.Sprintf("PR %s rejected: base %q is the source branch of #%d opened by %s; hive lanes may not stack work on a person's PR branch. Use the default branch or ask a maintainer to add %s", github.GatePersonPRBase, base, cr.Number, cr.Author, stagelabels.MergeCommitLabel))
@@ -420,6 +437,12 @@ func (r *forgeRequestRelay) handlePR(ctx context.Context, path string) {
 		r.settle(path, "", true)
 		r.logger.Warn("forge request relay: PR open failed, will retry", "repo", req.Repo, "head", req.Head, "error", err.Error())
 		return
+	}
+	// A reused change request may be a person's, so only a new one is recorded.
+	if !ref.AlreadyExisted {
+		if err := recordForgeOpened(r.openedPath, forgeOpenedKey(cfg, req.Repo, ref.Number, req.Head)); err != nil {
+			r.logger.Warn("forge request relay: could not record the opened change request; lanes cannot stack on it", "repo", req.Repo, "number", ref.Number, "error", err.Error())
+		}
 	}
 	resp := github.PRResponse{OK: true, Number: ref.Number, URL: ref.URL, AlreadyExisted: ref.AlreadyExisted, At: r.stamp()}
 	if err != nil {
