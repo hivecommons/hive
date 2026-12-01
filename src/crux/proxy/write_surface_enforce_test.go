@@ -119,19 +119,21 @@ func TestWriteSurfaceRepo(t *testing.T) {
 	}
 }
 
-// An enforced lane has github.com intercepted too, so git push can be refused;
-// an unlisted lane keeps the historical opaque tunnel.
+// An enforced lane has github.com intercepted, so git push can be refused,
+// even when the operator rolls identified lanes back to the opaque tunnel
+// (HIVE_PROXY_LANE_GITHUB_TUNNEL, #20637).
 func TestHostNeedsMITMFor_EnforcedLaneInterceptsGitHost(t *testing.T) {
 	p := newTestProxy()
+	p.laneGitHubTunnel = true
 	if p.hostNeedsMITMFor("github.com", "scanner") {
-		t.Fatal("github.com intercepted with enforcement unset; default must be unchanged")
+		t.Fatal("github.com intercepted for a non-enforced lane under the tunnel rollback")
 	}
 	p.SetWriteSurfaceEnforceFunc(enforceOnly("scanner"))
 	if !p.hostNeedsMITMFor("github.com", "scanner") {
-		t.Error("enforced lane: github.com must be intercepted so git push can be refused")
+		t.Error("enforced lane: github.com must be intercepted so git push can be refused, rollback or not")
 	}
 	if p.hostNeedsMITMFor("github.com", "reviewer") {
-		t.Error("unlisted lane: github.com must stay an opaque tunnel")
+		t.Error("unlisted lane under the tunnel rollback: github.com must stay an opaque tunnel")
 	}
 	if p.hostNeedsMITMFor("github.com", internalCallerName) {
 		t.Error("the hive's own control plane is never enforced")
