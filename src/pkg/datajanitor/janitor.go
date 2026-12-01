@@ -1,0 +1,381 @@
+package datajanitor
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"os"
+	"sort"
+	"sync"
+	"time"
+)
+
+// Run triggers.
+const (
+	TriggerStartup   = "startup"
+	TriggerSchedule  = "schedule"
+	TriggerSizeGuard = "size-guard"
+	TriggerManual    = "manual"
+)
+
+// maxPathsPerRule bounds how many example paths a report keeps per rule, so
+// a run that trims a hundred thousand cache files does not bloat /api/status.
+const maxPathsPerRule = 20
+
+// RuleReport is what one rule selected and freed in one run.
+type RuleReport struct {
+	Selected   int      `json:"selected"`
+	Removed    int      `json:"removed"`
+	Failed     int      `json:"failed"`
+	Refused    int      `json:"refused"`
+	FreedBytes int64    `json:"freed_bytes"`
+	FreedFiles int64    `json:"freed_files"`
+	Examples   []string `json:"examples,omitempty"`
+}
+
+// Report summarises one janitor run. In dry-run mode the Freed* fields are
+// what the run would have freed.
+type Report struct {
+	Trigger     string                 `json:"trigger"`
+	DryRun      bool                   `json:"dry_run"`
+	StartedAt   time.Time              `json:"started_at"`
+	FinishedAt  time.Time              `json:"finished_at"`
+	FreedBytes  int64                  `json:"freed_bytes"`
+	FreedFiles  int64                  `json:"freed_files"`
+	FreedDirs   int64                  `json:"freed_dirs"`
+	Failed      int                    `json:"failed"`
+	PrunedRepos int                    `json:"pruned_repos"`
+	Rules       map[string]*RuleReport `json:"rules"`
+}
+
+// GuardStatus is the size guard's view of /data.
+type GuardStatus struct {
+	ThresholdPercent int        `json:"threshold_percent"`
+	Tripped          bool       `json:"tripped"`
+	Message          string     `json:"message,omitempty"`
+	LastTriggeredAt  *time.Time `json:"last_triggered_at,omitempty"`
+}
+
+// Status is the janitor block of /api/status.
+type Status struct {
+	Enabled         bool        `json:"enabled"`
+	DryRun          bool        `json:"dry_run"`
+	IntervalSeconds int64       `json:"interval_seconds"`
+	Usage           *Usage      `json:"usage,omitempty"`
+	SizeGuard       GuardStatus `json:"size_guard"`
+	LastRun         *Report     `json:"last_run,omitempty"`
+	Runs            int         `json:"runs"`
+	TotalFreedBytes int64       `json:"total_freed_bytes"`
+	TotalFreedFiles int64       `json:"total_freed_files"`
+}
+
+// Remover deletes a file or tree. The default is os.RemoveAll; the hive wires
+// a remover that can delete trees owned by per-agent UIDs.
+type Remover func(path string) error
+
+// Janitor runs the selection rules on a schedule and on demand.
+type Janitor struct {
+	s      Settings
+	git    Git
+	remove Remover
+	known  func() []string
+	extra  func(ctx context.Context)
+	logger *slog.Logger
+	now    func() time.Time
+
+	trigger chan string
+
+	mu     sync.Mutex
+	status Status
+}
+
+// Option customises a Janitor.
+type Option func(*Janitor)
+
+// WithGit sets the git implementation (default ExecGit).
+func WithGit(g Git) Option { return func(j *Janitor) { j.git = g } }
+
+// WithRemover sets how paths are deleted (default os.RemoveAll).
+func WithRemover(r Remover) Option { return func(j *Janitor) { j.remove = r } }
+
+// WithKnownAgents supplies the configured agent names, read at each run.
+func WithKnownAgents(f func() []string) Option { return func(j *Janitor) { j.known = f } }
+
+// WithExtra runs f at the start of every non-dry run. The hive uses it to run
+// the existing session-state and agent-home prunes on the same schedule.
+func WithExtra(f func(ctx context.Context)) Option { return func(j *Janitor) { j.extra = f } }
+
+// WithClock overrides time.Now (tests).
+func WithClock(now func() time.Time) Option { return func(j *Janitor) { j.now = now } }
+
+// New builds a Janitor. A nil logger discards logs.
+func New(s Settings, logger *slog.Logger, opts ...Option) *Janitor {
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+	j := &Janitor{
+		s:       s,
+		git:     ExecGit{},
+		remove:  os.RemoveAll,
+		known:   func() []string { return nil },
+		logger:  logger,
+		now:     time.Now,
+		trigger: make(chan string, 1),
+	}
+	for _, o := range opts {
+		o(j)
+	}
+	j.status = Status{
+		Enabled:         s.Enabled,
+		DryRun:          s.DryRun,
+		IntervalSeconds: int64(s.Interval / time.Second),
+		SizeGuard:       GuardStatus{ThresholdPercent: s.SizeGuardPercent},
+	}
+	return j
+}
+
+// Status returns a copy of the current status.
+func (j *Janitor) Status() Status {
+	if j == nil {
+		return Status{}
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	st := j.status
+	if st.Usage != nil {
+		u := *st.Usage
+		st.Usage = &u
+	}
+	return st
+}
+
+// Trigger asks the loop for a run as soon as possible. It never blocks; a
+// trigger while one is already pending is dropped.
+func (j *Janitor) Trigger(reason string) {
+	select {
+	case j.trigger <- reason:
+	default:
+	}
+}
+
+// Start runs the loop until ctx is done: once at startup, then every
+// Interval, on Trigger, and whenever the size guard trips. All runs and
+// measurements happen on this one goroutine, so runs never overlap.
+func (j *Janitor) Start(ctx context.Context) {
+	if !j.s.Enabled {
+		j.logger.Info("data janitor disabled by config")
+		return
+	}
+	j.logger.Info("data janitor enabled", "interval", j.s.Interval, "dry_run", j.s.DryRun,
+		"size_guard_percent", j.s.SizeGuardPercent)
+	// RunOnce re-measures afterwards, so the guard state is current without
+	// a second, back-to-back guard run.
+	j.RunOnce(ctx, TriggerStartup)
+
+	interval := j.s.Interval
+	if interval <= 0 {
+		interval = DefaultInterval
+	}
+	run := time.NewTicker(interval)
+	defer run.Stop()
+	var guardC <-chan time.Time
+	if j.s.SizeGuardPercent > 0 && j.s.SizeGuardCheckInterval > 0 {
+		g := time.NewTicker(j.s.SizeGuardCheckInterval)
+		defer g.Stop()
+		guardC = g.C
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-run.C:
+			j.RunOnce(ctx, TriggerSchedule)
+		case reason := <-j.trigger:
+			j.RunOnce(ctx, reason)
+		case <-guardC:
+			j.CheckSize(ctx)
+		}
+	}
+}
+
+// RunOnce selects and (unless dry-run) removes candidates, then re-measures
+// the volume. It returns the run's report.
+func (j *Janitor) RunOnce(ctx context.Context, trigger string) Report {
+	start := j.now()
+	rep := Report{Trigger: trigger, DryRun: j.s.DryRun, StartedAt: start, Rules: map[string]*RuleReport{}}
+	if j.extra != nil && !j.s.DryRun {
+		j.extra(ctx)
+	}
+	g := newGuard(j.s)
+	known := map[string]bool{}
+	for _, n := range j.known() {
+		known[n] = true
+	}
+	sel := &selector{s: j.s, git: j.git, known: known, now: start, prune: map[string]bool{},
+		warn: func(msg string, args ...any) { j.logger.Warn(msg, args...) }}
+
+	removedWorktree := map[string]bool{}
+	sel.selectAll(ctx, func(c candidate) {
+		if ctx.Err() != nil {
+			return
+		}
+		rr := rep.Rules[c.rule]
+		if rr == nil {
+			rr = &RuleReport{}
+			rep.Rules[c.rule] = rr
+		}
+		rr.Selected++
+		if reason := g.allow(c.path); reason != "" {
+			rr.Refused++
+			j.logger.Warn("data janitor: refused candidate", "rule", c.rule, "path", c.path, "reason", reason)
+			return
+		}
+		b, f, d := treeSize(c.path)
+		if !j.s.DryRun {
+			if err := j.remove(c.path); err != nil {
+				rr.Failed++
+				rep.Failed++
+				j.logger.Debug("data janitor: remove failed", "rule", c.rule, "path", c.path, "err", err)
+				return
+			}
+			if c.repo != "" {
+				removedWorktree[c.repo] = true
+			}
+		}
+		rr.Removed++
+		rr.FreedBytes += b
+		rr.FreedFiles += f
+		rep.FreedBytes += b
+		rep.FreedFiles += f
+		rep.FreedDirs += d
+		if len(rr.Examples) < maxPathsPerRule {
+			rr.Examples = append(rr.Examples, c.path)
+		}
+	})
+
+	if !j.s.DryRun {
+		for repo := range removedWorktree {
+			sel.prune[repo] = true
+		}
+		repos := make([]string, 0, len(sel.prune))
+		for r := range sel.prune {
+			repos = append(repos, r)
+		}
+		sort.Strings(repos)
+		for _, repo := range repos {
+			if err := j.git.Prune(ctx, repo); err != nil {
+				j.logger.Debug("data janitor: worktree prune failed", "repo", repo, "err", err)
+				continue
+			}
+			rep.PrunedRepos++
+		}
+		for rule, roots := range emptyDirRules {
+			if ret := j.retention(rule); ret > 0 {
+				rep.FreedDirs += int64(removeEmptyDirs(roots(j.s), start.Add(-ret), g))
+			}
+		}
+	}
+	rep.FinishedAt = j.now()
+
+	// Speak up at Info only when something happened (or would have, in
+	// dry-run); a quiet pass every six hours is noise.
+	level := slog.LevelDebug
+	if rep.FreedFiles > 0 || rep.FreedDirs > 0 || rep.Failed > 0 || rep.PrunedRepos > 0 {
+		level = slog.LevelInfo
+	}
+	j.logger.Log(ctx, level, "data janitor run complete", "trigger", trigger, "dry_run", rep.DryRun,
+		"freed_bytes", rep.FreedBytes, "freed_files", rep.FreedFiles, "freed_dirs", rep.FreedDirs,
+		"failed", rep.Failed, "pruned_repos", rep.PrunedRepos, "duration", rep.FinishedAt.Sub(start).Round(time.Millisecond))
+
+	j.mu.Lock()
+	j.status.Runs++
+	if !rep.DryRun {
+		j.status.TotalFreedBytes += rep.FreedBytes
+		j.status.TotalFreedFiles += rep.FreedFiles
+	}
+	r := rep
+	j.status.LastRun = &r
+	j.mu.Unlock()
+
+	j.measure()
+	return rep
+}
+
+func (j *Janitor) retention(rule string) time.Duration {
+	switch rule {
+	case RuleTmp:
+		return j.s.TmpRetention
+	case RuleTranscripts:
+		return j.s.TranscriptRetention
+	case RuleLogs:
+		return j.s.LogRetention
+	}
+	return 0
+}
+
+// measure refreshes Status.Usage and the guard state, returning the usage.
+func (j *Janitor) measure() (Usage, bool) {
+	u, err := MeasureUsage(j.s.DataRoot, j.s.CapacityBytes, j.s.WalkMaxFiles, j.now())
+	if err != nil {
+		j.logger.Debug("data janitor: measuring data volume failed", "root", j.s.DataRoot, "err", err)
+		return u, false
+	}
+	tripped := j.s.SizeGuardPercent > 0 && u.CapacityBytes > 0 && u.Percent >= float64(j.s.SizeGuardPercent)
+	j.mu.Lock()
+	j.status.Usage = &u
+	j.status.SizeGuard.Tripped = tripped
+	j.status.SizeGuard.Message = ""
+	if tripped {
+		j.status.SizeGuard.Message = GuardMessage(u, j.s.SizeGuardPercent)
+	}
+	j.mu.Unlock()
+	return u, true
+}
+
+// CheckSize measures /data and, when it is over the guard threshold, runs the
+// janitor immediately unless a guard-triggered run happened within the
+// cooldown. It returns whether a run was started.
+func (j *Janitor) CheckSize(ctx context.Context) bool {
+	if j.s.SizeGuardPercent <= 0 {
+		j.measure()
+		return false
+	}
+	u, ok := j.measure()
+	if !ok || u.CapacityBytes <= 0 || u.Percent < float64(j.s.SizeGuardPercent) {
+		return false
+	}
+	now := j.now()
+	j.mu.Lock()
+	last := j.status.SizeGuard.LastTriggeredAt
+	if last != nil && now.Sub(*last) < j.s.SizeGuardCooldown {
+		j.mu.Unlock()
+		return false
+	}
+	j.status.SizeGuard.LastTriggeredAt = &now
+	j.mu.Unlock()
+	j.logger.Warn("data janitor: size guard tripped, running now",
+		"percent", fmt.Sprintf("%.1f", u.Percent), "threshold", j.s.SizeGuardPercent,
+		"bytes", u.Bytes, "files", u.Files, "capacity_bytes", u.CapacityBytes)
+	j.RunOnce(ctx, TriggerSizeGuard)
+	return true
+}
+
+// GuardMessage is the operator-facing warning for a tripped guard.
+func GuardMessage(u Usage, threshold int) string {
+	return fmt.Sprintf("/data is %.0f%% full (%s of %s, %d files), over the %d%% size guard. The data janitor ran; check /api/status data_janitor.last_run for what it freed.",
+		u.Percent, HumanBytes(u.Bytes), HumanBytes(u.CapacityBytes), u.Files, threshold)
+}
+
+// HumanBytes formats n with binary units.
+func HumanBytes(n int64) string {
+	const unit = 1024
+	if n < unit {
+		return fmt.Sprintf("%d B", n)
+	}
+	div, exp := int64(unit), 0
+	for m := n / unit; m >= unit; m /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTPE"[exp])
+}

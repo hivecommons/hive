@@ -519,6 +519,8 @@ type RegistryEntry struct {
 	AwaitingReview   *int `json:"awaitingReview,omitempty"`
 	SLAViolations    *int `json:"slaViolations,omitempty"`
 	TasksCompleted7d *int `json:"tasksCompleted7d,omitempty"`
+	// DataVolume is the spoke's /data size and janitor state (#20927).
+	DataVolume *spoke.DataVolumeReport `json:"dataVolume,omitempty"`
 
 	// Remediation-hint detectors (#5577), always the sanitized product of
 	// sanitizeAgentErrorStreaks / sanitizeAgentNameList, never the raw
@@ -2299,6 +2301,7 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 		BudgetExhausted:      payload.BudgetExhausted,
 		BudgetIgnored:        payload.BudgetIgnored,
 		HoldTotal:            clampFleetCount(payload.HoldTotal),
+		DataVolume:           payload.DataVolume,
 		AwaitingReview:       clampFleetCount(payload.AwaitingReview),
 		SLAViolations:        clampFleetCount(payload.SLAViolations),
 		TasksCompleted7d:     clampFleetCount(payload.TasksCompleted7d),
@@ -2623,6 +2626,9 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 			}
 			if entry.HoldTotal == nil && h.HoldTotal != nil {
 				entry.HoldTotal = h.HoldTotal
+			}
+			if entry.DataVolume == nil && h.DataVolume != nil {
+				entry.DataVolume = h.DataVolume
 			}
 			if entry.AwaitingReview == nil && h.AwaitingReview != nil {
 				entry.AwaitingReview = h.AwaitingReview
