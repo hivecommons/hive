@@ -51,6 +51,16 @@ type topRepoAssociation struct {
 	PublicActivity        string
 	// CNCFContributions is the colony devstats all-time CNCF total.
 	CNCFContributions int
+	// LFXContributions, LFXRole and LFXOrgMembership are the LFX Insights
+	// facts (affiliation_lfx.go).
+	LFXContributions int
+	LFXRole          string
+	LFXOrgMembership string
+}
+
+// hasLFXFacts reports whether the association holds any LFX Insights fact.
+func (a topRepoAssociation) hasLFXFacts() bool {
+	return a.LFXContributions > 0 || a.LFXRole != "" || a.LFXOrgMembership != ""
 }
 
 type topRepoResolver struct {
@@ -74,6 +84,9 @@ func userTopRepoAssociation(u *SaaSUser, _ []RegistryEntry) topRepoAssociation {
 		ProfileLocation:       strings.TrimSpace(u.ProfileLocation),
 		PublicActivity:        strings.TrimSpace(u.PublicActivity),
 		CNCFContributions:     u.CNCFContributions,
+		LFXContributions:      u.LFXContributions,
+		LFXRole:               strings.TrimSpace(u.LFXRole),
+		LFXOrgMembership:      strings.TrimSpace(u.LFXOrgMembership),
 	}
 	if assoc.Affiliation == "" && assoc.TopRepo != "" {
 		assoc.Affiliation = repoOwner(assoc.TopRepo)
@@ -151,6 +164,14 @@ func (s *HubServer) refreshUserTopRepo(ctx context.Context, u *SaaSUser, now tim
 	// devstats, a login sent and budget spent) would be thrown away.
 	if err == nil || isTopRepoNoData(err) {
 		assoc, err = mergeColonyAffiliation(assoc, err, s.colonyAffiliationLookup(u, profile, now), u.CNCFContributions)
+		// LFX Insights runs after colony, so it sees the Affiliation colony
+		// chose. Its facts alone make a "no data" footprint saveable.
+		if err == nil || isTopRepoNoData(err) {
+			assoc = s.lfxInsightsEnrich(u, profile, assoc)
+			if err != nil && assoc.hasLFXFacts() {
+				err = nil
+			}
+		}
 	}
 	if err != nil {
 		if errors.Is(err, errTopRepoNoData) {

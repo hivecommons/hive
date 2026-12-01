@@ -271,12 +271,16 @@ metadata, not a fabricated last-member PR event.
   replay evidence), it executes only the trusted base's validator
   and waits up to 22.5 minutes for the five existing policy checks on that
   exact PR head. No candidate code is executed; tokens are read-only.
-  `verify PR contents` is accepted from either provider: the `pr-verifier.yml`
-  check run (events `pull_request`, `pull_request_target` or `workflow_dispatch`)
-  or a commit status of that context created by the App bot named in the
-  repository variable `HIVE_PR_GATE_CREATOR_LOGIN`. With the variable unset the
-  hive status provider is not configured and the legacy check run is the only
-  evidence; a status from any other creator is always ignored.
+  `verify PR contents` is accepted from either provider: a commit status of
+  that context created by the App bot named in the repository variable
+  `HIVE_PR_GATE_CREATOR_LOGIN`, or a check run of the retired `pr-verifier.yml`
+  (events `pull_request`, `pull_request_target` or `workflow_dispatch`) on a
+  head that already carries one. Since that workflow was retired
+  ([#19040](https://github.com/hivecommons/hive/issues/19040)) the hive's
+  status is the only evidence a new head gets, so the variable must be set:
+  with it unset the hive status provider is not configured and
+  `verify PR contents` stays missing. A status from any other creator is
+  always ignored.
   Label, edit, or unlabel events re-trigger this workflow and serialize behind
   any in-flight run (the concurrency group is per-PR and never cancels
   in-progress); the queued run re-reads mutable PR state after the prior run

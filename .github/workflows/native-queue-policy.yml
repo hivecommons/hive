@@ -32,7 +32,8 @@ jobs:
     name: native-queue-policy
     env:
       # App bot login whose `verify PR contents` commit status counts as
-      # evidence beside the legacy workflow run. Unset means the hive status
+      # evidence. Since pr-verifier.yml was retired (#19040) that status is
+      # the only evidence a new head gets. Unset means the hive status
       # provider is not configured, never "accept any creator".
       HIVE_PR_GATE_CREATOR_LOGIN: ${{ vars.HIVE_PR_GATE_CREATOR_LOGIN }}
     # Read-only, GitHub-hosted: do not run candidate code with write credentials

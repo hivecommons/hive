@@ -18,7 +18,7 @@ import (
 // saw their pushes. Making injection mandatory, or widening any credential,
 // is ruled out; this closes the gap without either.
 //
-// For an identified lane whose github.com (or GHE) traffic would otherwise be
+// For a caller whose github.com traffic would otherwise be
 // tunneled, the proxy terminates TLS and relays each request with
 // relayLanePushGuarded. That relay is deliberately NOT the full gate chain in
 // proxyHTTPHost: it forwards every request byte-for-byte as the old tunnel
@@ -35,12 +35,15 @@ import (
 //     and HTTP clients open a new connection for the next request, and each
 //     is read again.
 //
-// Unidentified callers and the hive's own control plane keep the tunnel, and
-// so do registered GHE hosts (lanePushGuardHost). Not covered: a lane that
-// deliberately reaches GitHub by IP literal or an unregistered alias with its
-// own TLS client, since the proxy only sees the CONNECT target or SNI it is
-// given. The operator rollback HIVE_PROXY_LANE_GITHUB_TUNNEL=true restores the tunnel for
-// identified lanes too, with a boot warning.
+// The hive's own control plane keeps the tunnel, and so do registered GHE
+// hosts (lanePushGuardHost; #20859). An unidentified caller goes through this
+// relay too (#20837): the PR lookup uses the caller's own credential, so the
+// rule needs no lane identity, and only the exempt-PR identity check
+// (exemptPushIdentityRefusal) does, which then fails closed for that push
+// alone. A lane reaching GitHub by IP literal or an unregistered alias is
+// routed here by its ClientHello (lane_github_sni.go). The operator rollback
+// HIVE_PROXY_LANE_GITHUB_TUNNEL=true restores the tunnel for all of it, with
+// a boot warning.
 
 // laneGitHubTunnelEnv is the operator rollback for #20637. Only the exact
 // string "true" turns it on.
@@ -60,12 +63,6 @@ func laneGitHubTunnelEnabled() bool {
 	return strings.TrimSpace(os.Getenv(laneGitHubTunnelEnv)) == laneGitHubTunnelOnValue
 }
 
-// laneIdentified reports whether agentName names an attributed agent lane:
-// not an unidentified caller and not the hive's own control plane.
-func laneIdentified(agentName string) bool {
-	return agentName != "" && agentName != internalCallerName
-}
-
 // lanePushGuardHost is the one host the guard relay covers. Registered GHE
 // hosts keep the tunnel: terminating TLS for them would make the proxy, not
 // the lane, verify a GHE certificate that may come from a private authority
@@ -73,11 +70,11 @@ func laneIdentified(agentName string) bool {
 const lanePushGuardHost = "github.com"
 
 // lanePushGuardOnly reports whether host would be tunneled for agentName but
-// must instead go through relayLanePushGuarded: an identified lane, a
-// GitHub-family host the full gate chain does not already intercept, and no
-// operator rollback.
+// must instead go through relayLanePushGuarded: any caller but the hive
+// itself (guardedCaller), a GitHub-family host the full gate chain does not
+// already intercept, and no operator rollback.
 func (p *GitHubProxy) lanePushGuardOnly(host, agentName string) bool {
-	return laneIdentified(agentName) && !p.laneGitHubTunnel &&
+	return guardedCaller(agentName) && !p.laneGitHubTunnel &&
 		canonicalHost(host) == lanePushGuardHost && !p.hostNeedsMITMFor(host, agentName)
 }
 
@@ -88,7 +85,7 @@ func looksLikeReceivePack(path string) bool {
 	return strings.Contains(strings.ToLower(path), "receive-pack")
 }
 
-// relayLanePushGuarded relays one request from an identified lane to a
+// relayLanePushGuarded relays one request from a guarded caller to a
 // GitHub-family host, refusing a push onto a person's PR branch. See the file
 // comment for what it does and, on purpose, does not do.
 func (p *GitHubProxy) relayLanePushGuarded(client, upstream net.Conn, host, agentName string) {

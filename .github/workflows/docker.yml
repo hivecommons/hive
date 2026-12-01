@@ -231,9 +231,9 @@ jobs:
       # workflow needs no edit when the transfer actually happens:
       #   owner=kubestellar -> cross=hivecommons, secret GHCR_HIVECOMMONS_PAT
       #   owner=hivecommons -> cross=kubestellar, secret GHCR_KUBESTELLAR_PAT
-      # The merge jobs consume these outputs. Whether a MISSING secret is a
-      # warning or a hard failure is decided there — see the asymmetry
-      # comment on each "Check cross-registry credential" step.
+      # The merge jobs consume these outputs. The mirror is best-effort
+      # there (#20886): a missing or denied secret is a warning plus a job
+      # summary, never a failed run — see the merge job's mirror comment.
       - name: Decide cross-registry mirror target
         id: registries
         env:
@@ -693,6 +693,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Create manifest list and push
+        id: publish
         env:
           REF_NAME: ${{ needs.gate.outputs.ref_name }}
           GATE_SHA: ${{ needs.gate.outputs.sha }}
@@ -710,14 +711,13 @@ jobs:
       # digest-identical manifest list — no second build, no drift. The gate
       # job computed which org is "cross" and which secret can write to it.
       #
-      # ASYMMETRY of the missing-secret handling, on purpose:
-      #   - owner=hivecommons (post-transfer): a missing PAT would mean the
-      #     OLD kubestellar registry silently stops receiving images while
-      #     every spoke still pinned there keeps pulling stale tags — the
-      #     dangerous one-sided publish — so it is a hard ::error failure.
-      #   - owner=kubestellar (pre-transfer staging): the PAT may simply not
-      #     exist yet; the mirror is purely additive and nothing that exists
-      #     today degrades, so it is only a ::warning and the run stays green.
+      # BEST-EFFORT, for both owners (#20886): a missing secret, a denied
+      # login (expired or revoked PAT) or a failed copy never fails this
+      # job. A one-sided publish is bad for anything still pinned to the
+      # cross org, but a red run is worse: it skips cosign signing of the
+      # native images and blocks tagged-release.yml (workflow_run on a green
+      # docker.yml only), so NO release can ship. Instead each skip is a
+      # loud ::warning annotation plus a job summary naming the secret.
       - name: Check cross-registry credential
         id: crosspat
         env:
@@ -734,11 +734,13 @@ jobs:
             exit 0
           fi
           echo "available=false" >> "$GITHUB_OUTPUT"
-          if [ "$OWNER" = "hivecommons" ]; then
-            echo "::error::secret ${CROSS_SECRET_NAME} is not set, so this run cannot mirror to ghcr.io/${CROSS_ORG}. Post-transfer that is a silent one-sided publish (spokes pinned to the old org keep pulling stale tags), so this fails hard. Create a classic PAT with write:packages from a ${CROSS_ORG} member and store it as ${CROSS_SECRET_NAME}."
-            exit 1
-          fi
-          echo "::warning::secret ${CROSS_SECRET_NAME} is not set — skipping the ghcr.io/${CROSS_ORG} mirror. Pre-transfer this is expected until that PAT is created; nothing that exists today degrades."
+          # Best-effort (#20886): a missing cross-org secret skips the mirror
+          # with a loud warning and job summary; it never fails the job, so
+          # the native publish, cosign signing and tagged-release.yml (which
+          # only fires on a green docker.yml) are never held hostage by it.
+          msg="secret ${CROSS_SECRET_NAME} is not set, so the ghcr.io/${CROSS_ORG} mirror was SKIPPED. Native ghcr.io/${OWNER} images are still published and signed; anything pinned to ghcr.io/${CROSS_ORG} keeps pulling stale tags until ${CROSS_SECRET_NAME} is restored (classic PAT with write:packages from a ${CROSS_ORG} member) or those consumers are repointed."
+          echo "::warning title=Cross-org mirror skipped::${msg}"
+          { echo "### Cross-org mirror skipped"; echo; echo "$msg"; } >> "$GITHUB_STEP_SUMMARY"
 
       # ghcr.io is ONE registry host and docker keeps one credential per
       # host, so this login REPLACES the GITHUB_TOKEN login above. Every
@@ -747,7 +749,9 @@ jobs:
       # works: these packages are public, and the PAT is a valid ghcr.io
       # credential for public reads regardless of org.
       - name: Log in to GHCR as the cross-org publisher
+        id: crosslogin
         if: steps.crosspat.outputs.available == 'true'
+        continue-on-error: true
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -755,7 +759,9 @@ jobs:
           password: ${{ secrets[needs.gate.outputs.cross_secret] }}
 
       - name: Mirror published tags into the cross-org registry (by digest)
-        if: steps.crosspat.outputs.available == 'true'
+        id: mirror
+        if: steps.crosspat.outputs.available == 'true' && steps.crosslogin.outcome == 'success'
+        continue-on-error: true
         env:
           NATIVE_IMAGE: ghcr.io/${{ github.repository_owner }}/hive
           CROSS_IMAGE: ghcr.io/${{ needs.gate.outputs.cross_org }}/hive
@@ -797,10 +803,35 @@ jobs:
             docker buildx imagetools create -t "${CROSS_IMAGE}:${tag}" "${NATIVE_IMAGE}@${digest}"
           done
 
+      # Best-effort mirror (#20886): the cross login and mirror above run
+      # with continue-on-error, so a denied, expired or revoked cross-org PAT
+      # can never fail this job, skip the cosign signing below, or block
+      # tagged-release.yml. This step keeps the failure loud instead: a
+      # ::warning annotation plus a job summary naming the secret (by name
+      # only, never its value).
+      - name: Report cross-org mirror outcome
+        if: ${{ !cancelled() && steps.crosspat.outputs.available == 'true' && (steps.crosslogin.outcome == 'failure' || steps.mirror.outcome == 'failure') }}
+        env:
+          CROSS_ORG: ${{ needs.gate.outputs.cross_org }}
+          CROSS_SECRET_NAME: ${{ needs.gate.outputs.cross_secret }}
+          LOGIN_OUTCOME: ${{ steps.crosslogin.outcome }}
+        run: |
+          set -euo pipefail
+          if [ "$LOGIN_OUTCOME" = "failure" ]; then
+            why="ghcr.io denied the login with secret ${CROSS_SECRET_NAME} (expired, revoked, or missing write:packages)"
+          else
+            why="the mirror step failed after a successful login (see its log)"
+          fi
+          msg="Cross-org mirror to ghcr.io/${CROSS_ORG} was SKIPPED: ${why}. Native images are published and signed; renew or remove ${CROSS_SECRET_NAME}."
+          echo "::warning title=Cross-org mirror skipped::${msg}"
+          { echo "### Cross-org mirror skipped"; echo; echo "$msg"; } >> "$GITHUB_STEP_SUMMARY"
+
       # Keyless signature of the manifest-list digest behind every tag we just
       # published, so `cosign verify` works on the tags users actually pull
       # (not just the per-arch digests). Runs AFTER the cross-org mirror so a
-      # Sigstore outage can never skip the mirror. cosign stores the signature
+      # Sigstore outage can never skip the mirror, and is gated ONLY on the
+      # native publish (`!cancelled()` + steps.publish), so a failed mirror
+      # can never skip signing either (#20886). cosign stores the signature
       # as a separate sha256-<digest>.sig object, leaving the image manifest
       # untouched (#3760). Verify: src/docs/releases.md.
       # Direct pinned install instead of sigstore/cosign-installer: the
@@ -810,6 +841,8 @@ jobs:
       # `just` installs: fixed version + per-arch SHA256 from the release's
       # cosign_checksums.txt. Installs into RUNNER_TEMP (no sudo needed).
       - name: Install cosign
+        id: cosign_install
+        if: ${{ !cancelled() && steps.publish.outcome == 'success' }}
         run: |
           set -euo pipefail
           COSIGN_VERSION=v3.1.4
@@ -839,6 +872,8 @@ jobs:
       # The mirror step may have replaced the GHCR login with the cross-org
       # PAT (one credential per host); cosign needs native-org write access.
       - name: Log in to GHCR (native org, for signing)
+        id: native_relogin
+        if: ${{ !cancelled() && steps.publish.outcome == 'success' }}
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -846,6 +881,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Sign published tags with cosign
+        if: ${{ !cancelled() && steps.publish.outcome == 'success' && steps.cosign_install.outcome == 'success' && steps.native_relogin.outcome == 'success' }}
         env:
           NATIVE_IMAGE: ghcr.io/${{ github.repository_owner }}/hive
           BRANCH: ${{ needs.gate.outputs.ref_name }}
@@ -1062,6 +1098,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Create contributor manifest list and push
+        id: publish
         env:
           REF_NAME: ${{ needs.gate.outputs.ref_name }}
           GATE_SHA: ${{ needs.gate.outputs.sha }}
@@ -1072,7 +1109,7 @@ jobs:
             "$REF_NAME" "$GATE_SHA" "$RUN_NUMBER" \
             v5 true candidate
 
-      # Cross-org mirror — same mechanics, same missing-secret asymmetry, and
+      # Cross-org mirror — same mechanics, same best-effort handling, and
       # same "one credential per registry host" ordering constraint as the
       # fully commented block in the `merge` job above.
       - name: Check cross-registry credential
@@ -1089,14 +1126,18 @@ jobs:
             exit 0
           fi
           echo "available=false" >> "$GITHUB_OUTPUT"
-          if [ "$OWNER" = "hivecommons" ]; then
-            echo "::error::secret ${CROSS_SECRET_NAME} is not set, so this run cannot mirror to ghcr.io/${CROSS_ORG}. Post-transfer that is a silent one-sided publish (spokes pinned to the old org keep pulling stale tags), so this fails hard. Create a classic PAT with write:packages from a ${CROSS_ORG} member and store it as ${CROSS_SECRET_NAME}."
-            exit 1
-          fi
-          echo "::warning::secret ${CROSS_SECRET_NAME} is not set — skipping the ghcr.io/${CROSS_ORG} mirror. Pre-transfer this is expected until that PAT is created; nothing that exists today degrades."
+          # Best-effort (#20886): a missing cross-org secret skips the mirror
+          # with a loud warning and job summary; it never fails the job, so
+          # the native publish, cosign signing and tagged-release.yml (which
+          # only fires on a green docker.yml) are never held hostage by it.
+          msg="secret ${CROSS_SECRET_NAME} is not set, so the ghcr.io/${CROSS_ORG} mirror was SKIPPED. Native ghcr.io/${OWNER} images are still published and signed; anything pinned to ghcr.io/${CROSS_ORG} keeps pulling stale tags until ${CROSS_SECRET_NAME} is restored (classic PAT with write:packages from a ${CROSS_ORG} member) or those consumers are repointed."
+          echo "::warning title=Cross-org mirror skipped::${msg}"
+          { echo "### Cross-org mirror skipped"; echo; echo "$msg"; } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Log in to GHCR as the cross-org publisher
+        id: crosslogin
         if: steps.crosspat.outputs.available == 'true'
+        continue-on-error: true
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -1104,7 +1145,9 @@ jobs:
           password: ${{ secrets[needs.gate.outputs.cross_secret] }}
 
       - name: Mirror published tags into the cross-org registry (by digest)
-        if: steps.crosspat.outputs.available == 'true'
+        id: mirror
+        if: steps.crosspat.outputs.available == 'true' && steps.crosslogin.outcome == 'success'
+        continue-on-error: true
         env:
           NATIVE_IMAGE: ghcr.io/${{ github.repository_owner }}/hive-contributor
           CROSS_IMAGE: ghcr.io/${{ needs.gate.outputs.cross_org }}/hive-contributor
@@ -1138,10 +1181,35 @@ jobs:
             docker buildx imagetools create -t "${CROSS_IMAGE}:${tag}" "${NATIVE_IMAGE}@${digest}"
           done
 
+      # Best-effort mirror (#20886): the cross login and mirror above run
+      # with continue-on-error, so a denied, expired or revoked cross-org PAT
+      # can never fail this job, skip the cosign signing below, or block
+      # tagged-release.yml. This step keeps the failure loud instead: a
+      # ::warning annotation plus a job summary naming the secret (by name
+      # only, never its value).
+      - name: Report cross-org mirror outcome
+        if: ${{ !cancelled() && steps.crosspat.outputs.available == 'true' && (steps.crosslogin.outcome == 'failure' || steps.mirror.outcome == 'failure') }}
+        env:
+          CROSS_ORG: ${{ needs.gate.outputs.cross_org }}
+          CROSS_SECRET_NAME: ${{ needs.gate.outputs.cross_secret }}
+          LOGIN_OUTCOME: ${{ steps.crosslogin.outcome }}
+        run: |
+          set -euo pipefail
+          if [ "$LOGIN_OUTCOME" = "failure" ]; then
+            why="ghcr.io denied the login with secret ${CROSS_SECRET_NAME} (expired, revoked, or missing write:packages)"
+          else
+            why="the mirror step failed after a successful login (see its log)"
+          fi
+          msg="Cross-org mirror to ghcr.io/${CROSS_ORG} was SKIPPED: ${why}. Native images are published and signed; renew or remove ${CROSS_SECRET_NAME}."
+          echo "::warning title=Cross-org mirror skipped::${msg}"
+          { echo "### Cross-org mirror skipped"; echo; echo "$msg"; } >> "$GITHUB_STEP_SUMMARY"
+
       # Keyless signature of the manifest-list digest behind every tag we just
       # published, so `cosign verify` works on the tags users actually pull
       # (not just the per-arch digests). Runs AFTER the cross-org mirror so a
-      # Sigstore outage can never skip the mirror. cosign stores the signature
+      # Sigstore outage can never skip the mirror, and is gated ONLY on the
+      # native publish (`!cancelled()` + steps.publish), so a failed mirror
+      # can never skip signing either (#20886). cosign stores the signature
       # as a separate sha256-<digest>.sig object, leaving the image manifest
       # untouched (#3760). Verify: src/docs/releases.md.
       # Direct pinned install instead of sigstore/cosign-installer: the
@@ -1151,6 +1219,8 @@ jobs:
       # `just` installs: fixed version + per-arch SHA256 from the release's
       # cosign_checksums.txt. Installs into RUNNER_TEMP (no sudo needed).
       - name: Install cosign
+        id: cosign_install
+        if: ${{ !cancelled() && steps.publish.outcome == 'success' }}
         run: |
           set -euo pipefail
           COSIGN_VERSION=v3.1.4
@@ -1180,6 +1250,8 @@ jobs:
       # The mirror step may have replaced the GHCR login with the cross-org
       # PAT (one credential per host); cosign needs native-org write access.
       - name: Log in to GHCR (native org, for signing)
+        id: native_relogin
+        if: ${{ !cancelled() && steps.publish.outcome == 'success' }}
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -1187,6 +1259,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Sign published tags with cosign
+        if: ${{ !cancelled() && steps.publish.outcome == 'success' && steps.cosign_install.outcome == 'success' && steps.native_relogin.outcome == 'success' }}
         env:
           NATIVE_IMAGE: ghcr.io/${{ github.repository_owner }}/hive-contributor
           BRANCH: ${{ needs.gate.outputs.ref_name }}
@@ -1419,6 +1492,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Create hub manifest list and push
+        id: publish
         env:
           REF_NAME: ${{ needs.gate.outputs.ref_name }}
           GATE_SHA: ${{ needs.gate.outputs.sha }}
@@ -1429,7 +1503,7 @@ jobs:
             "$REF_NAME" "$GATE_SHA" "$RUN_NUMBER" \
             v5 true candidate
 
-      # Cross-org mirror — same mechanics, same missing-secret asymmetry, and
+      # Cross-org mirror — same mechanics, same best-effort handling, and
       # same "one credential per registry host" ordering constraint as the
       # fully commented block in the `merge` job above.
       - name: Check cross-registry credential
@@ -1446,14 +1520,18 @@ jobs:
             exit 0
           fi
           echo "available=false" >> "$GITHUB_OUTPUT"
-          if [ "$OWNER" = "hivecommons" ]; then
-            echo "::error::secret ${CROSS_SECRET_NAME} is not set, so this run cannot mirror to ghcr.io/${CROSS_ORG}. Post-transfer that is a silent one-sided publish (spokes pinned to the old org keep pulling stale tags), so this fails hard. Create a classic PAT with write:packages from a ${CROSS_ORG} member and store it as ${CROSS_SECRET_NAME}."
-            exit 1
-          fi
-          echo "::warning::secret ${CROSS_SECRET_NAME} is not set — skipping the ghcr.io/${CROSS_ORG} mirror. Pre-transfer this is expected until that PAT is created; nothing that exists today degrades."
+          # Best-effort (#20886): a missing cross-org secret skips the mirror
+          # with a loud warning and job summary; it never fails the job, so
+          # the native publish, cosign signing and tagged-release.yml (which
+          # only fires on a green docker.yml) are never held hostage by it.
+          msg="secret ${CROSS_SECRET_NAME} is not set, so the ghcr.io/${CROSS_ORG} mirror was SKIPPED. Native ghcr.io/${OWNER} images are still published and signed; anything pinned to ghcr.io/${CROSS_ORG} keeps pulling stale tags until ${CROSS_SECRET_NAME} is restored (classic PAT with write:packages from a ${CROSS_ORG} member) or those consumers are repointed."
+          echo "::warning title=Cross-org mirror skipped::${msg}"
+          { echo "### Cross-org mirror skipped"; echo; echo "$msg"; } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Log in to GHCR as the cross-org publisher
+        id: crosslogin
         if: steps.crosspat.outputs.available == 'true'
+        continue-on-error: true
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -1461,7 +1539,9 @@ jobs:
           password: ${{ secrets[needs.gate.outputs.cross_secret] }}
 
       - name: Mirror published tags into the cross-org registry (by digest)
-        if: steps.crosspat.outputs.available == 'true'
+        id: mirror
+        if: steps.crosspat.outputs.available == 'true' && steps.crosslogin.outcome == 'success'
+        continue-on-error: true
         env:
           NATIVE_IMAGE: ghcr.io/${{ github.repository_owner }}/hive-hub
           CROSS_IMAGE: ghcr.io/${{ needs.gate.outputs.cross_org }}/hive-hub
@@ -1495,10 +1575,35 @@ jobs:
             docker buildx imagetools create -t "${CROSS_IMAGE}:${tag}" "${NATIVE_IMAGE}@${digest}"
           done
 
+      # Best-effort mirror (#20886): the cross login and mirror above run
+      # with continue-on-error, so a denied, expired or revoked cross-org PAT
+      # can never fail this job, skip the cosign signing below, or block
+      # tagged-release.yml. This step keeps the failure loud instead: a
+      # ::warning annotation plus a job summary naming the secret (by name
+      # only, never its value).
+      - name: Report cross-org mirror outcome
+        if: ${{ !cancelled() && steps.crosspat.outputs.available == 'true' && (steps.crosslogin.outcome == 'failure' || steps.mirror.outcome == 'failure') }}
+        env:
+          CROSS_ORG: ${{ needs.gate.outputs.cross_org }}
+          CROSS_SECRET_NAME: ${{ needs.gate.outputs.cross_secret }}
+          LOGIN_OUTCOME: ${{ steps.crosslogin.outcome }}
+        run: |
+          set -euo pipefail
+          if [ "$LOGIN_OUTCOME" = "failure" ]; then
+            why="ghcr.io denied the login with secret ${CROSS_SECRET_NAME} (expired, revoked, or missing write:packages)"
+          else
+            why="the mirror step failed after a successful login (see its log)"
+          fi
+          msg="Cross-org mirror to ghcr.io/${CROSS_ORG} was SKIPPED: ${why}. Native images are published and signed; renew or remove ${CROSS_SECRET_NAME}."
+          echo "::warning title=Cross-org mirror skipped::${msg}"
+          { echo "### Cross-org mirror skipped"; echo; echo "$msg"; } >> "$GITHUB_STEP_SUMMARY"
+
       # Keyless signature of the manifest-list digest behind every tag we just
       # published, so `cosign verify` works on the tags users actually pull
       # (not just the per-arch digests). Runs AFTER the cross-org mirror so a
-      # Sigstore outage can never skip the mirror. cosign stores the signature
+      # Sigstore outage can never skip the mirror, and is gated ONLY on the
+      # native publish (`!cancelled()` + steps.publish), so a failed mirror
+      # can never skip signing either (#20886). cosign stores the signature
       # as a separate sha256-<digest>.sig object, leaving the image manifest
       # untouched (#3760). Verify: src/docs/releases.md.
       # Direct pinned install instead of sigstore/cosign-installer: the
@@ -1508,6 +1613,8 @@ jobs:
       # `just` installs: fixed version + per-arch SHA256 from the release's
       # cosign_checksums.txt. Installs into RUNNER_TEMP (no sudo needed).
       - name: Install cosign
+        id: cosign_install
+        if: ${{ !cancelled() && steps.publish.outcome == 'success' }}
         run: |
           set -euo pipefail
           COSIGN_VERSION=v3.1.4
@@ -1537,6 +1644,8 @@ jobs:
       # The mirror step may have replaced the GHCR login with the cross-org
       # PAT (one credential per host); cosign needs native-org write access.
       - name: Log in to GHCR (native org, for signing)
+        id: native_relogin
+        if: ${{ !cancelled() && steps.publish.outcome == 'success' }}
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -1544,6 +1653,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Sign published tags with cosign
+        if: ${{ !cancelled() && steps.publish.outcome == 'success' && steps.cosign_install.outcome == 'success' && steps.native_relogin.outcome == 'success' }}
         env:
           NATIVE_IMAGE: ghcr.io/${{ github.repository_owner }}/hive-hub
           BRANCH: ${{ needs.gate.outputs.ref_name }}
@@ -1778,6 +1888,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Create hive-mx manifest list and push
+        id: publish
         env:
           REF_NAME: ${{ needs.gate.outputs.ref_name }}
           GATE_SHA: ${{ needs.gate.outputs.sha }}
@@ -1788,7 +1899,7 @@ jobs:
             "$REF_NAME" "$GATE_SHA" "$RUN_NUMBER" \
             v5 true candidate
 
-      # Cross-org mirror — same mechanics, same missing-secret asymmetry, and
+      # Cross-org mirror — same mechanics, same best-effort handling, and
       # same "one credential per registry host" ordering constraint as the
       # fully commented block in the `merge` job above.
       - name: Check cross-registry credential
@@ -1805,14 +1916,18 @@ jobs:
             exit 0
           fi
           echo "available=false" >> "$GITHUB_OUTPUT"
-          if [ "$OWNER" = "hivecommons" ]; then
-            echo "::error::secret ${CROSS_SECRET_NAME} is not set, so this run cannot mirror to ghcr.io/${CROSS_ORG}. Post-transfer that is a silent one-sided publish (spokes pinned to the old org keep pulling stale tags), so this fails hard. Create a classic PAT with write:packages from a ${CROSS_ORG} member and store it as ${CROSS_SECRET_NAME}."
-            exit 1
-          fi
-          echo "::warning::secret ${CROSS_SECRET_NAME} is not set — skipping the ghcr.io/${CROSS_ORG} mirror. Pre-transfer this is expected until that PAT is created; nothing that exists today degrades."
+          # Best-effort (#20886): a missing cross-org secret skips the mirror
+          # with a loud warning and job summary; it never fails the job, so
+          # the native publish, cosign signing and tagged-release.yml (which
+          # only fires on a green docker.yml) are never held hostage by it.
+          msg="secret ${CROSS_SECRET_NAME} is not set, so the ghcr.io/${CROSS_ORG} mirror was SKIPPED. Native ghcr.io/${OWNER} images are still published and signed; anything pinned to ghcr.io/${CROSS_ORG} keeps pulling stale tags until ${CROSS_SECRET_NAME} is restored (classic PAT with write:packages from a ${CROSS_ORG} member) or those consumers are repointed."
+          echo "::warning title=Cross-org mirror skipped::${msg}"
+          { echo "### Cross-org mirror skipped"; echo; echo "$msg"; } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Log in to GHCR as the cross-org publisher
+        id: crosslogin
         if: steps.crosspat.outputs.available == 'true'
+        continue-on-error: true
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -1820,7 +1935,9 @@ jobs:
           password: ${{ secrets[needs.gate.outputs.cross_secret] }}
 
       - name: Mirror published tags into the cross-org registry (by digest)
-        if: steps.crosspat.outputs.available == 'true'
+        id: mirror
+        if: steps.crosspat.outputs.available == 'true' && steps.crosslogin.outcome == 'success'
+        continue-on-error: true
         env:
           NATIVE_IMAGE: ghcr.io/${{ github.repository_owner }}/hive-mx
           CROSS_IMAGE: ghcr.io/${{ needs.gate.outputs.cross_org }}/hive-mx
@@ -1854,10 +1971,35 @@ jobs:
             docker buildx imagetools create -t "${CROSS_IMAGE}:${tag}" "${NATIVE_IMAGE}@${digest}"
           done
 
+      # Best-effort mirror (#20886): the cross login and mirror above run
+      # with continue-on-error, so a denied, expired or revoked cross-org PAT
+      # can never fail this job, skip the cosign signing below, or block
+      # tagged-release.yml. This step keeps the failure loud instead: a
+      # ::warning annotation plus a job summary naming the secret (by name
+      # only, never its value).
+      - name: Report cross-org mirror outcome
+        if: ${{ !cancelled() && steps.crosspat.outputs.available == 'true' && (steps.crosslogin.outcome == 'failure' || steps.mirror.outcome == 'failure') }}
+        env:
+          CROSS_ORG: ${{ needs.gate.outputs.cross_org }}
+          CROSS_SECRET_NAME: ${{ needs.gate.outputs.cross_secret }}
+          LOGIN_OUTCOME: ${{ steps.crosslogin.outcome }}
+        run: |
+          set -euo pipefail
+          if [ "$LOGIN_OUTCOME" = "failure" ]; then
+            why="ghcr.io denied the login with secret ${CROSS_SECRET_NAME} (expired, revoked, or missing write:packages)"
+          else
+            why="the mirror step failed after a successful login (see its log)"
+          fi
+          msg="Cross-org mirror to ghcr.io/${CROSS_ORG} was SKIPPED: ${why}. Native images are published and signed; renew or remove ${CROSS_SECRET_NAME}."
+          echo "::warning title=Cross-org mirror skipped::${msg}"
+          { echo "### Cross-org mirror skipped"; echo; echo "$msg"; } >> "$GITHUB_STEP_SUMMARY"
+
       # Keyless signature of the manifest-list digest behind every tag we just
       # published, so `cosign verify` works on the tags users actually pull
       # (not just the per-arch digests). Runs AFTER the cross-org mirror so a
-      # Sigstore outage can never skip the mirror. cosign stores the signature
+      # Sigstore outage can never skip the mirror, and is gated ONLY on the
+      # native publish (`!cancelled()` + steps.publish), so a failed mirror
+      # can never skip signing either (#20886). cosign stores the signature
       # as a separate sha256-<digest>.sig object, leaving the image manifest
       # untouched (#3760). Verify: src/docs/releases.md.
       # Direct pinned install instead of sigstore/cosign-installer: the
@@ -1867,6 +2009,8 @@ jobs:
       # `just` installs: fixed version + per-arch SHA256 from the release's
       # cosign_checksums.txt. Installs into RUNNER_TEMP (no sudo needed).
       - name: Install cosign
+        id: cosign_install
+        if: ${{ !cancelled() && steps.publish.outcome == 'success' }}
         run: |
           set -euo pipefail
           COSIGN_VERSION=v3.1.4
@@ -1896,6 +2040,8 @@ jobs:
       # The mirror step may have replaced the GHCR login with the cross-org
       # PAT (one credential per host); cosign needs native-org write access.
       - name: Log in to GHCR (native org, for signing)
+        id: native_relogin
+        if: ${{ !cancelled() && steps.publish.outcome == 'success' }}
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -1903,6 +2049,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Sign published tags with cosign
+        if: ${{ !cancelled() && steps.publish.outcome == 'success' && steps.cosign_install.outcome == 'success' && steps.native_relogin.outcome == 'success' }}
         env:
           NATIVE_IMAGE: ghcr.io/${{ github.repository_owner }}/hive-mx
           BRANCH: ${{ needs.gate.outputs.ref_name }}

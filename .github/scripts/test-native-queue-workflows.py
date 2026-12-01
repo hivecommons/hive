@@ -7,6 +7,8 @@ import unittest
 import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+# Contexts the hive posts as commit statuses (src/pkg/prgate, #19040).
+VERIFIER_CONTEXTS = ("verify PR contents", "PR Type", "PR Issue")
 
 
 def workflow(name):
@@ -131,84 +133,76 @@ class NativeQueueWorkflows(unittest.TestCase):
             held = script[script.index("isHeldVerdict(", script.index("require(")):]
             self.assertLess(held.index("core.notice("), held.index("core.info("))
 
-    def test_dependabot_runs_the_same_trusted_pr_verifier(self):
-        verifier = workflow("pr-verifier.yml")
-        events = verifier.get("on", verifier.get(True))
-        self.assertIn("opened", events["pull_request_target"]["types"])
-        # A github.token push fires no pull_request_target event; App/PAT label
-        # flips must re-run the required context on the current head (#17036).
-        for action in ("synchronize", "ready_for_review", "labeled", "unlabeled"):
-            self.assertIn(action, events["pull_request_target"]["types"])
-        job = verifier["jobs"]["verify"]
-        self.assertNotIn("if", job)
-        self.assertEqual(job["name"], "verify PR contents")
-        verify_step = next(step for step in job["steps"]
-                           if step.get("name") == "Verifier action")
-        # #18764: one completed create per check from the in-repo verifier,
-        # no image and no create-then-update.
-        self.assertTrue(verify_step["uses"].startswith("actions/github-script@"))
-        self.assertIn(".github/scripts/pr-verifier.cjs", verify_step["with"]["script"])
-        self.assertNotIn("continue-on-error", verify_step)
+    def test_hive_is_the_only_source_of_the_verifier_contexts(self):
+        # #19040: GitHub blocks pull_request_target by default on public
+        # repositories from 2026-12-02. The hive posts `verify PR contents`,
+        # `PR Type` and `PR Issue` as commit statuses on every PR head, so no
+        # workflow may report under those names on a PR head: a second source
+        # of a required name is a second verdict that can disagree with it.
+        self.assertFalse((ROOT / ".github/workflows/pr-verifier.yml").exists())
+        self.assertFalse((ROOT / ".github/scripts/pr-verifier.cjs").exists())
+        # integration-candidate.yml is generated, runs on workflow_dispatch
+        # only, and reports on the synthetic candidate commit of an
+        # integration run, never on a PR head.
+        candidate_only = {"integration-candidate.yml"}
+        # A check run or commit status written under one of the names
+        # (`-f name="verify PR contents"`, `context: 'PR Type'`, ...). Reading
+        # the contexts, as tagged-release.yml does, is fine.
+        writes_context = re.compile(
+            r"""(?:\bname|\bcontext)\s*[=:]\s*['"]?(?:%s)\b"""
+            % "|".join(re.escape(c) for c in VERIFIER_CONTEXTS))
+        found, scanned = [], 0
+        for path in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
+            data = yaml.safe_load(path.read_text())
+            scanned += 1
+            for key, job in (data.get("jobs") or {}).items():
+                if not isinstance(job, dict):
+                    continue
+                name = job.get("name", key)
+                if name in VERIFIER_CONTEXTS and path.name not in candidate_only:
+                    found.append(f"{path.name}: job {key!r} reports as {name!r}")
+                for step in job.get("steps") or []:
+                    body = str(step.get("run", "")) + str((step.get("with") or {}).get("script", ""))
+                    if writes_context.search(body):
+                        found.append(f"{path.name}: step {step.get('name')!r} writes a verifier context")
+        # Positive controls: the scan really walked the workflow tree, and the
+        # detector recognises the shape notice-autofix.yml used before #19040.
+        self.assertGreater(scanned, 50)
+        self.assertTrue(writes_context.search('gh api -X POST check-runs -f name="verify PR contents"'))
+        self.assertTrue(writes_context.search("checks.create({name: 'PR Type'})"))
+        self.assertFalse(writes_context.search("-f context=gate # waits for verify PR contents"))
+        self.assertEqual(found, [])
 
-    def test_pr_verifier_writes_completed_checks_and_fails_when_it_cannot(self):
-        # #18764: the image created PR Type / PR Issue in_progress and then
-        # PATCHed them; a 404 on the PATCH left the required runs in_progress
-        # for ever while the continue-on-error wrapper stayed green.
-        verifier = workflow("pr-verifier.yml")
-        job = verifier["jobs"]["verify"]
-        self.assertNotIn("packages", verifier["permissions"])
-        self.assertEqual(verifier["permissions"]["checks"], "write")
-        for step in job["steps"]:
-            self.assertNotIn("continue-on-error", step, step.get("name"))
-            self.assertNotIn("docker", str(step.get("run", "")) + str(step.get("uses", "")))
-        self.assertNotIn("env", job)
-        checkout = next(s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/checkout@"))
-        # pull_request_target: github.sha is the default-branch tip, never PR code.
-        self.assertEqual(checkout["with"]["ref"], "${{ github.sha }}")
-        self.assertFalse(checkout["with"]["persist-credentials"])
-        script = (ROOT / ".github/scripts/pr-verifier.cjs").read_text()
-        code = re.sub(r"(?m)^\s*//.*$", "", script)
-        self.assertIn("CHECK_NAMES = ['PR Type', 'PR Issue']", code)
-        self.assertIn("status: 'completed'", code)
-        for forbidden in ("checks.update", "listForRef", "PATCH", "in_progress"):
-            self.assertNotIn(forbidden, code)
-        self.assertIn("core.setFailed(", code)
-
-    def test_autofix_push_deterministically_redispatches_the_verifier(self):
-        # #16567: the autofix push landed after the last prow label and no
-        # label event followed for three days, so labeled/unlabeled alone has
-        # no producer. workflow_dispatch is one of the two events a
-        # github.token may trigger; the guard dispatches pr-verifier on the
-        # PR branch so the check lands on the pushed head (#17036).
-        verifier = workflow("pr-verifier.yml")
-        events = verifier.get("on", verifier.get(True))
-        self.assertIn("pr_number", events["workflow_dispatch"]["inputs"])
-        self.assertTrue(events["workflow_dispatch"]["inputs"]["pr_number"]["required"])
-        self.assertIn("inputs.pr_number", verifier["concurrency"]["group"])
-        steps = verifier["jobs"]["verify"]["steps"]
-        hydrate = next(s for s in steps if s.get("id") == "dispatch_event")
-        self.assertEqual(hydrate["if"], "github.event_name == 'workflow_dispatch'")
-        # Never verify a fork's PR or a commit that is no longer the PR head.
-        self.assertIn("only same-repo PRs may be dispatched", hydrate["run"])
-        self.assertIn('echo "stale=true"', hydrate["run"])
-        verify_step = next(s for s in steps if s.get("id") == "verifier")
-        self.assertIn("steps.dispatch_event.outputs.stale != 'true'", verify_step["if"])
-        self.assertIn("steps.dispatch_event.outputs.event_path", verify_step["env"]["VERIFIER_EVENT_PATH"])
-        self.assertIn("process.env.VERIFIER_EVENT_PATH", verify_step["with"]["script"])
-
+    def test_autofix_pushes_no_longer_redispatch_or_stand_in_for_the_verifier(self):
+        # The hive's backstop sweep posts the gate on a head pushed with
+        # github.token (#19040), so the autofix workflows neither dispatch a
+        # verifier run (#17036) nor record its context themselves (#11923).
         guard = workflow("changelog-fragment-guard.yml")
-        self.assertEqual(guard["permissions"]["actions"], "write")
+        self.assertNotIn("actions", guard["permissions"])
         gsteps = guard["jobs"]["changelog-fragment-guard"]["steps"]
-        autofix = next(s for s in gsteps if s.get("id") == "autofix")
-        dispatch = next(s for s in gsteps if "Dispatch pr-verifier" in s.get("name", ""))
-        self.assertLess(gsteps.index(autofix), gsteps.index(dispatch))
-        self.assertIn("steps.autofix.outputs.pushed == 'true'", dispatch["if"])
-        # A PAT push already fires pull_request_target: dispatch only on the
-        # github.token path, and dispatch the PR branch so the check lands on
-        # the pushed head.
-        self.assertEqual(dispatch["env"]["HAS_PUSH_TOKEN"], "${{ secrets.TOPUP_PUSH_TOKEN != '' }}")
-        self.assertIn('[ "$HAS_PUSH_TOKEN" = "true" ]', dispatch["run"])
-        self.assertIn('gh workflow run pr-verifier.yml --repo "$GITHUB_REPOSITORY" --ref "$HEAD_REF" -f "pr_number=${PR_NUMBER}"', dispatch["run"])
+        self.assertTrue(any(s.get("id") == "autofix" for s in gsteps))
+        for step in gsteps:
+            self.assertNotIn("gh workflow run", str(step.get("run", "")), step.get("name"))
+
+        notice = workflow("notice-autofix.yml")
+        self.assertNotIn("checks", notice["permissions"])
+        for job in notice["jobs"].values():
+            for step in job.get("steps") or []:
+                for context in VERIFIER_CONTEXTS:
+                    self.assertNotIn(context, str(step.get("run", "")), step.get("name"))
+
+        for file in ("changelog-fragment-guard.yml", "notice-autofix.yml", "cli-pin-bump.yml"):
+            self.assertNotIn("pr-verifier.yml", (ROOT / ".github/workflows" / file).read_text(), file)
+
+    def test_native_queue_gate_reads_the_hive_status_creator(self):
+        # With the workflow gone, the hive App's `verify PR contents` status is
+        # the only evidence for that context; the gate trusts it only from the
+        # App bot named in this repository variable.
+        policy = workflow("native-queue-policy.yml")["jobs"]["policy"]
+        self.assertEqual(policy["env"]["HIVE_PR_GATE_CREATOR_LOGIN"],
+                         "${{ vars.HIVE_PR_GATE_CREATOR_LOGIN }}")
+        script = (ROOT / ".github/scripts/native-queue-policy.cjs").read_text()
+        self.assertIn("const HIVE_STATUS_CHECKS = new Set(['verify PR contents']);", script)
 
     def test_gosec_concurrency_fits_the_runner_cpu_limit(self):
         # gosec defaults -concurrency to runtime.NumCPU(), which inside a

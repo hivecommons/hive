@@ -35,9 +35,10 @@ name: CLI pin bump
 #
 # Credentials: checkout, push and `gh pr create` all prefer TOPUP_PUSH_TOKEN
 # when set — the same optional fine-grained PAT v5-topup.yml uses — and fall
-# back to GITHUB_TOKEN otherwise. A PAT-created PR emits the normal
-# pull_request_target event for required PR-verifier checks; the fallback still
-# works but may need the held-run release step below (#11343).
+# back to GITHUB_TOKEN otherwise. The required `verify PR contents` is posted
+# by the hive as a commit status (its backstop sweep covers a GITHUB_TOKEN
+# head, #19040), so nothing here re-runs a verifier; the GITHUB_TOKEN fallback
+# may still need the held-run release step below (#11343).
 
 on:
   schedule:
