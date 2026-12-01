@@ -59393,14 +59393,16 @@ function burnAreaChart() {
     }
     // Mini usage gauges (#20894): a compact block pinned top right, just under
     // the navbar, with one horseshoe per provider the hive is signed in with.
-    // The coloured arc and the number are the share USED (the Overview dials
-    // show what is left). It reuses the Overview gauge's readings
+    // The coloured arc and the number are the share LEFT, exactly as the
+    // Overview "Usage left" dials read, coloured with the same thresholds. It reuses the Overview gauge's readings
     // (subscriptionGaugeCurrentModel) and renders from
     // renderSubscriptionGaugeSurfaces, so it adds no polling of its own.
     // It hides while the Overview "Usage left" panel is on screen and flies
     // out of that panel into the corner when the panel scrolls away.
-    const USAGE_MINI_WARN_USED = 60;
-    const USAGE_MINI_ERROR_USED = 85;
+    // The Overview dials' thresholds (subscriptionGaugeModel's statusFor):
+    // red at 10% left or less, amber at 25% or less.
+    const USAGE_MINI_ERROR_LEFT = 10;
+    const USAGE_MINI_WARN_LEFT = 25;
     const USAGE_MINI_PCT_MAX = 100;
     // Horseshoe geometry in the 44x36 viewBox: a 270 degree arc opening at the bottom.
     const USAGE_MINI_VIEW_W = 44;
@@ -59422,17 +59424,17 @@ function burnAreaChart() {
     const USAGE_MINI_FLY_CLAMP_TOP_PX = -80;
     const USAGE_MINI_FLY_CLAMP_BOTTOM_PX = 40;
 
-    // usageMiniUsedPct turns the Overview's "% left" into "% used".
-    function usageMiniUsedPct(pctLeft) {
+    // usageMiniLeftPct is the Overview's "% left", clamped to 0-100.
+    function usageMiniLeftPct(pctLeft) {
       const left = Number(pctLeft);
       if (!Number.isFinite(left)) return 0;
-      return Math.max(0, Math.min(USAGE_MINI_PCT_MAX, Math.round(USAGE_MINI_PCT_MAX - left)));
+      return Math.max(0, Math.min(USAGE_MINI_PCT_MAX, Math.round(left)));
     }
 
-    // usageMiniStatus: green below 60 used, amber from 60 to 85, red above 85.
-    function usageMiniStatus(used) {
-      if (used > USAGE_MINI_ERROR_USED) return 'error';
-      if (used >= USAGE_MINI_WARN_USED) return 'warn';
+    // usageMiniStatus colours by what is left, as the Overview dials do.
+    function usageMiniStatus(left) {
+      if (left <= USAGE_MINI_ERROR_LEFT) return 'error';
+      if (left <= USAGE_MINI_WARN_LEFT) return 'warn';
       return 'ok';
     }
 
@@ -59459,13 +59461,13 @@ function burnAreaChart() {
         const dial = usageMiniPickDial(row.dials);
         if (!dial) return;
         seen.add(row.provider);
-        const used = usageMiniUsedPct(dial.pctLeft);
+        const left = usageMiniLeftPct(dial.pctLeft);
         items.push({
           provider: row.provider,
           name: row.name || row.provider,
           label: dial.label || '',
-          used: used,
-          status: usageMiniStatus(used),
+          left: left,
+          status: usageMiniStatus(left),
           resetsAt: dial.resetsAt || '',
           outOfDate: !!row.outOfDate,
         });
@@ -59499,7 +59501,7 @@ function burnAreaChart() {
     }
 
     function usageMiniAriaLabel(item, resetText) {
-      return item.name + ' plan: ' + item.used + '% used' + (item.label ? ' of the ' + item.label + ' limit' : '') +
+      return item.name + ' plan: ' + item.left + '% remaining' + (item.label ? ' of the ' + item.label + ' limit' : '') +
         (resetText ? ', resets ' + resetText : '') + (item.outOfDate ? ' (reading out of date)' : '') +
         '. Open the usage gauges on the Overview.';
     }
@@ -59535,28 +59537,24 @@ function burnAreaChart() {
       const svg = node('svg', { viewBox: '0 0 ' + USAGE_MINI_VIEW_W + ' ' + USAGE_MINI_VIEW_H, class: 'usage-mini__dial', 'aria-hidden': 'true', focusable: 'false' });
       const start = USAGE_MINI_START_DEG;
       svg.appendChild(node('path', { class: 'usage-mini__track', d: usageMiniArc(start, start + USAGE_MINI_SWEEP_DEG) }));
-      if (item.used > 0) {
-        svg.appendChild(node('path', { class: 'usage-mini__fill', d: usageMiniArc(start, start + USAGE_MINI_SWEEP_DEG * item.used / USAGE_MINI_PCT_MAX) }));
+      if (item.left > 0) {
+        svg.appendChild(node('path', { class: 'usage-mini__fill', d: usageMiniArc(start, start + USAGE_MINI_SWEEP_DEG * item.left / USAGE_MINI_PCT_MAX) }));
       }
       const text = node('text', { class: 'usage-mini__pct', x: USAGE_MINI_CX, y: USAGE_MINI_CY + USAGE_MINI_TEXT_DY, 'text-anchor': 'middle' });
-      text.textContent = String(item.used);
+      text.textContent = String(item.left);
       svg.appendChild(text);
       btn.appendChild(svg);
       const tip = document.createElement('span');
       tip.className = 'usage-mini__tip';
       tip.setAttribute('aria-hidden', 'true');
+      // One line: "Claude · N% remaining · resets <time>".
       const line = document.createElement('span');
+      line.className = 'usage-mini__line';
       const name = document.createElement('b');
       name.textContent = item.name;
       line.appendChild(name);
-      line.appendChild(document.createTextNode(' · ' + item.used + '% used' + (item.outOfDate ? ' (out of date)' : '')));
+      line.appendChild(document.createTextNode(' · ' + item.left + '% remaining' + (resetText ? ' · resets ' + resetText : '') + (item.outOfDate ? ' (out of date)' : '')));
       tip.appendChild(line);
-      if (resetText) {
-        const reset = document.createElement('span');
-        reset.className = 'usage-mini__reset';
-        reset.textContent = 'resets ' + resetText;
-        tip.appendChild(reset);
-      }
       btn.appendChild(tip);
       return btn;
     }
@@ -76292,7 +76290,7 @@ function burnAreaChart() {
     // store (the model must exist and compile) and the tracker picks the new
     // columns up on its next poll.
     const WORKFLOW_DEFAULT_KEY = 'hive-default@1';
-    const _workflowState = { loaded: false, loading: null, enabled: false, workflows: [], bindings: [], dispatch: [], agents: [] };
+    const _workflowState = { loaded: false, loading: null, enabled: false, workflows: [], bindings: [], dispatch: [], agents: [], retry: null };
 
     function workflowKey(name, version) { return (name || '') + '@' + (version || ''); }
 
@@ -76357,7 +76355,7 @@ function burnAreaChart() {
       const flag = _workflowState.enabled || !bound
         ? ''
         : '<span class="rt-inherit wf-derivation-off" title="workflow.enabled is off: the binding is recorded and the monitor shows the model\'s columns, but stage derivation still runs the built-in engine. Turn on &quot;Derive stages from bound models&quot; on Settings → Workflows.">columns only — turn on derivation in Workflows</span>';
-      return `<div class="config-list-item ld-sub" data-wf-repo="${esc(repo)}"><label class="rt-check wf-repo-binding" title="Which workflow model this repository follows (hivecommons/hive#17620). hive-default is the built-in lifecycle; a custom model changes the monitor's columns and, when workflow.enabled is on, how stages are derived.">Workflow <select class="wf-repo-select" ${locked ? 'disabled' : ''} data-change-action="setRepoWorkflow" data-arg0="${esc(repo)}" data-arg-types="s,v">${options}</select></label>${flag}${bound ? `<span class="rt-inherit" title="Bound to ${esc(current)}">bound</span>` : '<span class="rt-inherit">default</span>'}</div>${bound ? renderRepoWorkflowProfileRows(repo, workflowDispatchProfilesFor(bound, _workflowState.dispatch), _workflowState.agents, locked) : ''}`;
+      return `<div class="config-list-item ld-sub" data-wf-repo="${esc(repo)}"><label class="rt-check wf-repo-binding" title="Which workflow model this repository follows (hivecommons/hive#17620). hive-default is the built-in lifecycle; a custom model changes the monitor's columns and, when workflow.enabled is on, how stages are derived.">Workflow <select class="wf-repo-select" ${locked ? 'disabled' : ''} data-change-action="setRepoWorkflow" data-arg0="${esc(repo)}" data-arg-types="s,v">${options}</select></label>${flag}${bound ? `<span class="rt-inherit" title="Bound to ${esc(current)}">bound</span>` : '<span class="rt-inherit">default</span>'}</div>${bound ? renderRepoWorkflowProfileRows(repo, workflowDispatchProfilesFor(bound, _workflowState.dispatch), _workflowState.agents, locked) : ''}${bound && workflowRetryRowRepo(_workflowState.bindings, _workflowState.dispatch) === bound.repo ? renderWorkflowHandoffRetryRow(_workflowState.retry, locked) : ''}`;
     }
 
     // Which hive agent fills each profile the bound model hands items to
@@ -76369,7 +76367,63 @@ function burnAreaChart() {
     // declined) and `agents` (who can be pinned).
     function workflowDispatchApply(data) {
       _workflowState.dispatch = Array.isArray(data && data.dispatch) ? data.dispatch : [];
-      _workflowState.agents = Array.isArray(data && data.agents) ? data.agents : [];
+      if (data && Array.isArray(data.agents)) _workflowState.agents = data.agents;
+      if (data && data.handoff_retry) _workflowState.retry = data.handoff_retry;
+    }
+
+    // Hand-off retries (workflow.dispatch.handoff_retry, hivecommons/hive#20877)
+    // are hive-wide, so the row is shown once: under the profiles of the
+    // first bound repository whose model hands items to a profile. Pure.
+    function workflowRetryRowRepo(bindings, dispatch) {
+      for (const b of (bindings || [])) {
+        if (workflowDispatchProfilesFor(b, dispatch).length) return b.repo;
+      }
+      return '';
+    }
+
+    // Pure: the hand-off retry row. retry is GET /api/workflows
+    // `handoff_retry`: the configured values (0 = default), `effective`,
+    // `defaults` and `limits`, durations in seconds; the row edits the waits
+    // in minutes.
+    function renderWorkflowHandoffRetryRow(retry, locked) {
+      if (!retry) return '';
+      const def = retry.defaults || {};
+      const lim = retry.limits || {};
+      const eff = retry.effective || {};
+      const mins = s => (s ? String(Math.round(Number(s) / 60)) : '');
+      const field = (key, label, value, placeholder, max, yaml) =>
+        `<label class="rt-check">${esc(label)} <input type="number" class="wf-retry-input" min="0" max="${esc(String(max || ''))}" step="1" value="${esc(value)}" placeholder="${esc(placeholder)}" ${locked ? 'disabled' : ''} data-change-action="setWorkflowHandoffRetry" data-arg0="${esc(key)}" data-arg-types="s,v"> ${yamlHint(yaml)}</label>`;
+      const tip = 'When a hand-off is not started, the hive hands the item to another agent that may do the work. When no other agent qualifies it hands it back to the same agent after a wait that doubles every attempt, never while the agent is paused or the item carries a hold or needs-human label. After the last attempt it labels the item needs-human with one comment and stops; Send to the profile on the item\'s row starts the count over. Empty uses the default.';
+      return `<div class="config-list-item ld-sub wf-handoff-retry" data-wf-handoff-retry="1"><span class="rt-inherit">Hand-off retries (every workflow repository) ${settingHelpMark('design/workflow-models', 'hand-off-retries', 'Hand-off retries', esc(tip))}</span>` +
+        field('max_attempts', 'Attempts in all', retry.max_attempts ? String(retry.max_attempts) : '', String(def.max_attempts || ''), lim.max_attempts, 'workflow.dispatch.handoff_retry.max_attempts') +
+        field('cooldown_s', 'First wait (minutes)', mins(retry.cooldown_s), mins(def.cooldown_s), Math.floor(Number(lim.cooldown_s || 0) / 60), 'workflow.dispatch.handoff_retry.cooldown_s') +
+        field('max_cooldown_s', 'Longest wait (minutes)', mins(retry.max_cooldown_s), mins(def.max_cooldown_s), Math.floor(Number(lim.max_cooldown_s || 0) / 60), 'workflow.dispatch.handoff_retry.max_cooldown_s') +
+        `<span class="rt-inherit" data-wf-retry-effective="1">in effect: ${esc(String(eff.max_attempts || ''))} attempts, first wait ${esc(mins(eff.cooldown_s))} min, longest ${esc(mins(eff.max_cooldown_s))} min</span></div>`;
+    }
+
+    // Saves one hand-off retry field through PUT /api/workflows/dispatch/retry
+    // (owner-only, audited). Waits are typed in minutes and stored in seconds;
+    // an empty field goes back to the default.
+    async function setWorkflowHandoffRetry(field, value) {
+      if (!dashboardRoleAtLeast(window._hiveRole || 'read', 'owner')) {
+        showToast('Owner role is required to change hand-off retries.', 'error');
+        renderConfigTab('Repos');
+        return;
+      }
+      const cur = _workflowState.retry || {};
+      const body = { max_attempts: Number(cur.max_attempts || 0), cooldown_s: Number(cur.cooldown_s || 0), max_cooldown_s: Number(cur.max_cooldown_s || 0) };
+      const n = String(value || '').trim() === '' ? 0 : Math.max(0, Math.floor(Number(value)));
+      if (!Number.isFinite(n)) { showToast('Enter a whole number, or leave it empty for the default.', 'error'); renderConfigTab('Repos'); return; }
+      body[field] = field === 'max_attempts' ? n : n * 60;
+      try {
+        const res = await fetch('/api/workflows/dispatch/retry', { method: 'PUT', headers: _inceptionAuthHeaders(), body: JSON.stringify(body) });
+        if (!res.ok) throw new Error(await saveErrorMessage(res));
+        workflowDispatchApply(await res.json());
+        showToast('Hand-off retries saved');
+      } catch (err) {
+        showToast('Failed to save hand-off retries: ' + err.message, 'error');
+      }
+      renderConfigTab('Repos');
     }
 
     // Pure: the dispatch entries of one binding.
@@ -76492,7 +76546,12 @@ function burnAreaChart() {
       if (h && h.stale) {
         return 'Earlier hand-off of ' + ref + ' (stale): ' + reason + '. ' + origin + ' A newer hand-off of this item exists, so this is history, not its state now.';
       }
-      return 'Hand-off of ' + ref + ' not started: ' + reason + '. ' + origin + ' ' + (h && h.retrying ? 'The hive hands it to another agent that may do the work, if there is one.' : 'It waits for an owner: use Send to ' + String(profile) + ' on the item\'s row in the Activity Monitor.');
+      // What happens next comes from the server when it says (retries back to
+      // the same agent, the park, hivecommons/hive#20877); what the agent last
+      // showed is already scrubbed and bounded there.
+      const next = h && h.next ? 'Next: ' + String(h.next) + '.' : (h && h.retrying ? 'The hive hands it to another agent that may do the work, if there is one.' : 'It waits for an owner: use Send to ' + String(profile) + ' on the item\'s row in the Activity Monitor.');
+      const shown = h && h.last_output ? ' The agent last showed: ' + String(h.last_output).replace(/\s+/g, ' ') : '';
+      return 'Hand-off of ' + ref + ' not started: ' + reason + '. ' + origin + ' ' + next + shown;
     }
 // Settings → Workflows (hivecommons/hive#17620, RFC phase 3).
     //

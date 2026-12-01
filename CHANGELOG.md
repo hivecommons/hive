@@ -11,6 +11,42 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-01 (v5.410.0)
+
+### Added
+
+- The dashboard pins a compact block of mini usage gauges under the navbar, one per signed-in provider showing the share of its plan total used, whenever the Overview "Usage left" panel is off screen; it flies in from the big gauges, hides while they are visible, and reuses their readings ([#20894](https://github.com/hivecommons/hive/issues/20894)).
+
+### Changed
+
+- The Substrate preflight and docs now treat the podcert APIs as GA on Kubernetes 1.37 ([#17933](https://github.com/hivecommons/hive/issues/17933)). `PodCertificateRequest` and `ClusterTrustBundle` count as served under either `certificates.k8s.io/v1` (on by default from 1.37) or `v1beta1` (1.35 to 1.36 behind feature gates; 1.34's alpha `v1alpha1` is not accepted), and the boot warning for a missing API now says to upgrade to 1.37 before it mentions the pre-1.37 gates. `deploy/substrate.md` and ADR-0026 say the same, and the prerequisites table adds one check: the pinned Substrate release must support both the API version the cluster serves and its Kubernetes minor version.
+
+### Fixed
+
+- Contributor relay: `HIVE_REPO_SCOPE` now accepts Forgejo repository ids spelled `forgejo/<host>/<owner>/<repo>`, the same spelling the hub uses, so a Forgejo repository scope matches the hub instead of failing with "Invalid HIVE_REPO_SCOPE repository" ([#20899](https://github.com/hivecommons/hive/issues/20899)).
+- Docker builds: the quorum.mjs, spektacular and goose release downloads now retry on every error, so a transient GitHub HTTP 618 no longer fails unrelated image builds ([#20902](https://github.com/hivecommons/hive/issues/20902)).
+- The selfreport feed no longer files an `unclassified_error_repeated` fleet issue when the GitHub client serves a repo's last-good enumeration snapshot after a transient failure such as a refused connection: the client has already handled the failure, marks the repo stale and re-enumerates it next pass. The WARN stays in local logs, and a repo skipped with no snapshot to serve stays reportable. ([#20853](https://github.com/hivecommons/hive/issues/20853))
+- The selfreport feed no longer files an `unclassified_error_repeated` fleet issue when several conflicted PRs each log `no push-capable agent for base repair; leaving the conflict to a person`: it is a handled outcome, logged once per PR head, and the escalation sweep already labels the PR for a person. The WARN stays in local logs, and other lines that merely contain it stay reportable. ([#20874](https://github.com/hivecommons/hive/issues/20874))
+
+### Security
+
+- Push relays now reject forged commit identities on a person's pull request exempted for merge commits.
+
+## 2026-12-01 (v5.409.0)
+
+### Added
+
+- **Hub Colony enrichment from LFX Insights.** The hub's daily affiliation refresh can now use the LFX Insights API as a third Colony source, off by default (`HIVE_HUB_LFX_INSIGHTS_ENABLED`) and inert without a token (`HIVE_HUB_LFX_INSIGHTS_TOKEN`, or a mounted file at `HIVE_HUB_LFX_INSIGHTS_TOKEN_FILE`). It reads the contributor leaderboards of the LFX projects listed in `HIVE_HUB_LFX_INSIGHTS_PROJECTS` and matches each user's proven github.com login against their verified `githubHandles` on the hub, so no login is sent (a future per-login route needs its own opt-in, `HIVE_HUB_LFX_INSIGHTS_PER_LOGIN`), and reads the organization profile of an Affiliation derived from public data for its Linux Foundation membership level. The facts appear in the admin Users tooltip, are stored local_only in colony, and never reach a hive. The new `pkg/lfxinsights` client sends the token as a bearer header and never logs it, follows no redirects, caps requests per hour, backs off on 429 (honouring `Retry-After`) and on 401/403, caches answers with a TTL and shares one fetch among concurrent refreshes, and has a seam for the per-login route requested in linuxfoundation/insights#2573. See [LFX Insights on the hub](src/docs/telemetry.md#lfx-insights-on-the-hub) ([#20878](https://github.com/hivecommons/hive/issues/20878)).
+
+### Changed
+
+- The hub wildcard certificate's DNS-01 path off Cloudflare is now ready to apply ([#18524](https://github.com/hivecommons/hive/issues/18524)). `src/deploy/hive-oke/acme-dns/` runs Knot DNS for the delegated zone `acme.hive.hivecommons.dev` as a non-root pod with a read-only root, behind an OCI network load balancer on the reserved IP 129.80.107.104 (53/udp and 53/tcp, security list managed by the CCM), with a NetworkPolicy that admits only DNS and allows no egress. TSIG-signed updates are limited to TXT records on the three challenge names. New ClusterIssuers `letsencrypt-rfc2136` and `letsencrypt-rfc2136-staging` (`cnameStrategy: Follow`) sit beside the Cloudflare issuer, and the README is a step-by-step runbook: create the TSIG Secrets, apply, verify with `dig` and `nsupdate`, add the five records in the Netlify zone, run a staging issuance, switch `hive-wildcard-tls` and force-renew before 2027-01-08, confirm the ingress and mail STARTTLS, then remove the Cloudflare solver. A Go test pins these properties in CI.
+- Hive's own repository no longer runs the `pull_request_target` PR verifier workflow, which GitHub blocks by default on public repositories from 2026-12-02. The hive posts `verify PR contents`, `PR Type` and `PR Issue` itself as commit statuses (`auto_merge.pr_gate.mode: enforce`), so `.github/workflows/pr-verifier.yml` and its recorder are deleted, the changelog-fragment guard no longer dispatches the verifier after a `github.token` autofix push, and the NOTICE autofix no longer records the verifier's context itself; the hive's backstop sweep covers those heads. CI now fails if any workflow provides a required context from `pull_request_target` or reports under one of the hive-posted names. Repositories that still use the verifier workflow can retire it the same way once their hive is verified in `enforce` (see "Retire the verifier workflow" in `src/docs/github-app-setup.md`) (#19040).
+
+### Fixed
+
+- Dashboard: the Overview "Usage left" panel now lists each agent under the provider it actually runs on, including a backend switched from the dashboard and restored after a restart, instead of the backend in the saved config. Gateway spend rows follow the same rule ([#20890](https://github.com/hivecommons/hive/issues/20890)).
+
 ## 2026-12-01 (v5.408.1)
 
 ### Changed
