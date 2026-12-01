@@ -189,7 +189,12 @@ type ContributorConnection struct {
 	// runStartLocked picks between the two. A fresh assignment clears both.
 	adoptedOnResume   bool
 	resumedAssignedAt time.Time
-	lastPong          time.Time
+	// taskIssuedAt is when the hub first issued currentTask, from a fresh
+	// assignment or, on a resume, from the task's lease. Unlike
+	// taskAssignedAt it survives a reconnect; the completion PR relevance
+	// check reads it (#19985). Zero when unknown.
+	taskIssuedAt time.Time
+	lastPong     time.Time
 	// tmuxOutput is the last pane snapshot the relay reported, and
 	// tmuxOutputTask is the task_id that report named (#7605). Every
 	// task_progress and task_complete frame overwrites both, so the pane on
@@ -4142,6 +4147,7 @@ func (s *wsSession) handleTaskDeclined(msg WSMessage) {
 		contributor.lastLeaseRenew = time.Time{}
 		contributor.taskAssignedAt = time.Time{}
 		contributor.clearResumeAnchorLocked()
+		contributor.taskIssuedAt = time.Time{}
 		contributor.currentPrompt = ""
 		contributor.currentLabels = nil
 		contributor.pendingToken = ""
@@ -4395,6 +4401,7 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 			s.contributor.currentTask = rebuilt
 			s.contributor.currentTaskGen = lease.gen
 			s.contributor.clearIdleReasonLocked()
+			s.contributor.taskIssuedAt = lease.issuedAt
 			s.contributor.lastLeaseRenew = time.Now()
 			// The run log measures this task from its ORIGINAL assignment,
 			// which the lease carries across a flap and a restart; a lease
@@ -4609,6 +4616,12 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 		// assignment time (zero, and duration omitted, when unknown).
 		taskAssignedAt := s.contributor.taskAssignedAt
 		runStart := s.contributor.runStartLocked()
+		// The relevance check needs when the task began even after a resume,
+		// which leaves taskAssignedAt zero (#19985).
+		taskIssuedAt := s.contributor.taskIssuedAt
+		if !taskAssignedAt.IsZero() {
+			taskIssuedAt = taskAssignedAt
+		}
 		// SECURITY (audit N9, CWE-862/639): clear ONLY when the reported
 		// task_id actually matches the held assignment.
 		//
@@ -4624,6 +4637,12 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 		// true whenever clientGen == 0, and omitting task_gen yields 0, so
 		// the guard is opt-in from the client.
 		if hasTask {
+			if msg.Model != "" {
+				s.contributor.model = msg.Model
+				if s.contributor.profile != nil {
+					s.contributor.profile.Model = msg.Model
+				}
+			}
 			s.contributor.currentTask = nil
 			// #2539: drop the previewable prompt with the task it belonged to
 			// so the ops tab does not show a stale instruction after completion.
@@ -4632,6 +4651,7 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 			s.contributor.tokenMintedAt = time.Time{}
 			s.contributor.taskAssignedAt = time.Time{}
 			s.contributor.clearResumeAnchorLocked()
+			s.contributor.taskIssuedAt = time.Time{}
 			// #2537: clear any pending/delivered credential state with the task.
 			s.contributor.pendingToken = ""
 			s.contributor.credentialDelivered = false
@@ -4664,6 +4684,9 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 			var prDetail ghpkg.PRVerification
 			if completedTask != nil {
 				prDetail = h.verifyReportedPRDetail(completedTask.Repo, msg.PRURL, s.contributor.profile.GitHubUsername)
+				// #19985: an older PR of the contributor's that the relay
+				// scraped from the agent's output is not this task's work.
+				prDetail = h.dropUnrelatedReportedPR(completedTask, prDetail, msg.PRURL, s.contributor.profile.GitHubUsername, taskIssuedAt)
 				// #17300: the scan ledger has usually not seen a PR the relay
 				// just opened with its own token, so record the verified PR
 				// before the revoke below decides whether the claim is kept.
@@ -5175,10 +5198,17 @@ func (s *wsSession) handleTaskFailed(msg WSMessage) {
 		// cooldown was booked and the abandoned issue became instantly
 		// re-admissible while the credential stayed live.
 		if hasTask {
+			if msg.Model != "" {
+				s.contributor.model = msg.Model
+				if s.contributor.profile != nil {
+					s.contributor.profile.Model = msg.Model
+				}
+			}
 			s.contributor.currentTask = nil
 			s.contributor.tokenMintedAt = time.Time{}
 			s.contributor.taskAssignedAt = time.Time{}
 			s.contributor.clearResumeAnchorLocked()
+			s.contributor.taskIssuedAt = time.Time{}
 			// #2537: clear any pending/delivered credential state with the task.
 			s.contributor.pendingToken = ""
 			s.contributor.credentialDelivered = false

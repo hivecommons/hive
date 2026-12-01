@@ -16,6 +16,7 @@ import (
 	"github.com/hivecommons/hive/pkg/forge"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/prosefilter"
+	"github.com/hivecommons/hive/pkg/reviewgate"
 )
 
 // The forge request relay (hivecommons/hive#19670, #19494 item 5).
@@ -108,6 +109,14 @@ type forgeRequestRelay struct {
 	reviewDir   string
 	mergeDir    string
 	queuesReady bool
+
+	// The clone queue (forge_clone_relay.go, #19997).
+	cloneAuthz forgeCloneAuthorizer
+	cloneDir   string
+
+	// The read queue (forge_read_relay.go, #20230). It is served with
+	// cloneAuthz.
+	readDir string
 }
 
 func newForgeRequestRelay(cfg func() *config.Config, prAuthz github.PRRequestAuthorizer, issueAuthz github.IssueRequestAuthorizer, logger *slog.Logger) *forgeRequestRelay {
@@ -125,6 +134,8 @@ func newForgeRequestRelay(cfg func() *config.Config, prAuthz github.PRRequestAut
 		pushDir:    github.PushBranchRequestDir,
 		reviewDir:  github.ReviewRequestDir,
 		mergeDir:   github.MergeRequestDir,
+		cloneDir:   forgeCloneRequestDir,
+		readDir:    forgeReadRequestDir,
 	}
 }
 
@@ -167,6 +178,10 @@ func (r *forgeRequestRelay) scanOnce(ctx context.Context) {
 	for _, path := range pendingRequestFiles(r.pushDir) {
 		r.handlePushBranch(ctx, path)
 	}
+	// Reads before clones: a clone can hold the scan for minutes, and
+	// hive-gh gives up on a read the relay has not answered in a few polls.
+	r.serveReadQueue(ctx)
+	r.serveCloneQueue(ctx)
 	for _, path := range pendingRequestFiles(r.prDir) {
 		r.handlePR(ctx, path)
 	}
@@ -377,6 +392,11 @@ func isPermanentForgeRefusal(err error) bool {
 	// looked the label up and tried to create it: a retry sends the same
 	// call (#19910).
 	if errors.Is(err, forge.ErrLabelsMissing) {
+		return true
+	}
+	// An approval label refused for an open change request (#20067) stays
+	// refused until the reviewer acts; a failed review read is retried.
+	if errors.Is(err, reviewgate.ErrChangesRequested) && !errors.Is(err, reviewgate.ErrUnreadable) {
 		return true
 	}
 	msg := err.Error()

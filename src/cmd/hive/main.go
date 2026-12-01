@@ -630,7 +630,7 @@ func (b *boot) bootConfigWith(deps bootConfigDeps) bool {
 				"current", gitShort,
 				"target", m.TargetSHA,
 				"attempts", m.Attempts,
-				"last_error", m.LastError,
+				"last_error", upgradeLastErrorForLog(m.LastError),
 			)
 		}
 	}
@@ -2597,10 +2597,16 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 	// way hands the queues to the right relays. It stops with b.ctx, which
 	// is all shutdown needs, so its done channel is not joined. It also
 	// serves push-branch requests with the manager's push authorizer, and
-	// answers review and merge requests with a reason (#19916).
+	// answers review and merge requests with a reason (#19916). Clone
+	// requests are served with the manager's clone authorizer when the
+	// runtime has one, and denied otherwise (#19997).
 	if deps.startForgeRequestRelay != nil {
-		_ = deps.startForgeRequestRelay(b.ctx, newForgeRequestRelay(func() *config.Config { return b.cfg },
-			b.agentMgr.AuthorizePROpen, b.agentMgr.AuthorizeIssueOpen, b.logger).withPushRelay(b.agentMgr.AuthorizePushBranch).withPushAudit(b.recordWriteAudit))
+		relay := newForgeRequestRelay(func() *config.Config { return b.cfg },
+			b.agentMgr.AuthorizePROpen, b.agentMgr.AuthorizeIssueOpen, b.logger).withPushRelay(b.agentMgr.AuthorizePushBranch).withPushAudit(b.recordWriteAudit)
+		if a, ok := b.agentMgr.(forgeCloneAuthorizerSource); ok {
+			relay.withCloneRelay(a.AuthorizeForgeClone)
+		}
+		_ = deps.startForgeRequestRelay(b.ctx, relay)
 	}
 	// Forgejo repos (#19671): the GitHub sweeps above skip them (RepoOnGitHub),
 	// so they get their own sweeps, which need no GitHub client. A gitea config
@@ -3105,6 +3111,8 @@ func (b *boot) bootCollectorsWith(deps bootCollectorsDeps) {
 	b.tokenCollector.SetBobSessionsDir(b.cfg.Data.BobSessionsDir)
 	b.tokenCollector.SetGeminiSessionsDir(tokens.GeminiHomeBesideClaude(b.cfg.Data.ClaudeSessionsDir))
 	b.tokenCollector.SetClineHomesRoot("/data/home")
+	// #20003: per-agent CODEX_HOME rollouts (/data/home/.codex-<agent>).
+	b.tokenCollector.SetCodexHomesRoot("/data/home")
 	b.tokenCollector.SetSandboxRunHistoryPath(crux.SandboxRunHistoryPath(crux.WorkDir()))
 	tokenStop := make(chan struct{})
 	deps.startTokenCollector(b.tokenCollector, tokenStop)
@@ -3134,6 +3142,10 @@ func (b *boot) bootCollectorsWith(deps bootCollectorsDeps) {
 		return github.NewReviewEvidenceVerifier(b.cfg.Evidence.SigningKeyPath())
 	})
 	b.metricsCollector.SetPRIssueWindowStartProvider(b.dashSrv.CostWindowStart)
+	// Merged / closed counts come from the GitHub Search API; repos on
+	// another forge are left out of them instead of failing every reconcile
+	// (#20179). Before wireForgeStateCounts, which builds the counters.
+	b.metricsCollector.SetRepoOnGitHubProvider(func(repo string) bool { return b.cfg.RepoOnGitHub(repo) })
 	// Merged / closed counts move on webhook events and the Search API is
 	// asked only hourly; with forgestate.enabled the Overview's open totals
 	// come from the cache the governor already reads (#13376).
@@ -4574,6 +4586,16 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 		b.logger.Error("failed to create github proxy", "error", err)
 	} else {
 		b.githubProxy.SetUpstreamProxy(upstreamproxy.Default())
+		b.inferenceSinkMu.Lock()
+		b.inferenceActivity = b.githubProxy.InferenceActivity
+		b.inferenceSinkMu.Unlock()
+		if mgr, ok := b.agentMgr.(interface {
+			StartInferenceActivityRefresh(context.Context, func(context.Context) (map[string]time.Time, error))
+		}); ok {
+			go mgr.StartInferenceActivityRefresh(b.ctx, func(context.Context) (map[string]time.Time, error) {
+				return b.githubProxy.InferenceActivity(), nil
+			})
+		}
 		b.githubProxy.SetCanaryScanner(b.cfg.Ioscan.IsEnabled() && b.cfg.Ioscan.CanariesEnabled(), b.cfg.Ioscan.FailClosedAtLevel(b.cfg.ACMMLevelOrZero()), ioscan.DefaultCanaries, canaryLeakHandler)
 		// REST accounting and the shared core-bucket snapshot the agent
 		// GitHub budget reads live in pkg/github; the proxy takes them through
@@ -5364,6 +5386,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 			// Head of the hash-chained audit log (#19439), held by the hub out
 			// of reach of a writer on /data. One read so seq and hash agree.
 			auditChainHead := b.dashSrv.AuditChainHead()
+			heartbeatForge := b.cfg.HeartbeatForge()
 
 			return &spoke.HeartbeatPayload{
 				AgentsWithModel:      &agentsWithModel,
@@ -5397,6 +5420,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				}(),
 				HiveID:            b.cfg.HiveID,
 				Org:               b.cfg.Project.Org,
+				ProjectName:       b.cfg.Project.Name,
 				AIAuthor:          b.cfg.Project.AIAuthor,
 				AIAuthorEffective: b.cfg.EffectiveAIAuthor(),
 				StartedAt:         b.processStartedAt.UTC().Format(time.RFC3339),
@@ -5538,6 +5562,11 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				// api_url: github.ibm.com must report github.ibm.com, not be
 				// silently rendered as github.com in the spokes table.
 				GitHubHost: b.cfg.GitHub.HostLabel(),
+				// The forge the primary repo is on, so the hub does not draw
+				// a Forgejo-only hive as github.com (hivecommons/hive#20181).
+				ForgeKind:    heartbeatForge.Kind,
+				ForgeBaseURL: heartbeatForge.BaseURL,
+				ForgeLogin:   heartbeatForge.Login,
 				// Read after Health above, so it reflects this beat's probe.
 				ForgeUnreachable:         b.dashSrv.ForgeUnreachable(),
 				GitHubAppRequired:        b.dashSrv.IsGitHubAppRequired(),
@@ -5668,7 +5697,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 								"current", gitShort,
 								"attempts", m.Attempts,
 								"max_attempts", selfUpgradeMaxAttempts,
-								"last_error", m.LastError,
+								"last_error", upgradeLastErrorForLog(m.LastError),
 								"hint", "the spoke must be able to get/patch its own Deployment; check the hive-self-upgrade Role/RoleBinding in this namespace",
 							)
 							spoke.ReportUpgradeFailure(b.hubURL, b.cfg.HiveID, targetSHA, gitShort,
@@ -5687,7 +5716,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 								"current", gitShort,
 								"attempts", m.Attempts,
 								"retry_in", (backoff - since).Round(time.Second),
-								"last_error", m.LastError,
+								"last_error", upgradeLastErrorForLog(m.LastError),
 							)
 							return
 						}
@@ -5696,7 +5725,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 							"current", gitShort,
 							"attempt", m.Attempts+1,
 							"max_attempts", selfUpgradeMaxAttempts,
-							"last_error", m.LastError,
+							"last_error", upgradeLastErrorForLog(m.LastError),
 						)
 						attemptCount = m.Attempts
 					} else {
@@ -5833,6 +5862,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 						acmmLvl = *b.cfg.ACMMLevel
 					}
 					providerLimitReason, providerLimitRebuffs, providerLimitHiveWide, providerLimitAgents := spoke.ProviderLimitHeartbeatFields(agents, dashboard.InferenceBudgetExceeded)
+					hbForge := b.cfg.HeartbeatForge()
 					lastWriteKickAt, kickDisposition, kickSkipReason, notWritableQueued :=
 						outputFreshnessHeartbeatFields(acmmLvl, govState, agents)
 					return &spoke.HeartbeatPayload{
@@ -5850,6 +5880,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 						// exactly as cheap as Org above.
 						Repos:                   b.cfg.Project.Repos,
 						PrimaryRepo:             b.cfg.Project.PrimaryRepo,
+						ProjectName:             b.cfg.Project.Name,
 						ACMMLevel:               acmmLvl,
 						Agents:                  agents,
 						GitHash:                 gitShort,
@@ -5876,6 +5907,11 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 						AgentErrorStreaks: b.tokenCollector.AgentErrorStreaks(),
 						ConsentWedged:     b.agentMgr.ConsentWedgedAgents(),
 						NoCadenceAgents:   b.gov.NoCadenceAgents(),
+						// Plain config reads like Repos above, so this beat does
+						// not redraw a Forgejo hive as github.com (#20181).
+						ForgeKind:    hbForge.Kind,
+						ForgeBaseURL: hbForge.BaseURL,
+						ForgeLogin:   hbForge.Login,
 					}
 
 				}, targetSHA, b.logger)
@@ -6529,6 +6565,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 					Org:                     b.cfg.Project.Org,
 					Repos:                   b.cfg.Project.Repos,
 					PrimaryRepo:             b.cfg.Project.PrimaryRepo,
+					ProjectName:             b.cfg.Project.Name,
 					ACMMLevel:               acmmLvl,
 					Agents:                  agents,
 					Governor:                spoke.GovernorSummary{Mode: string(govState.Mode), Issues: govState.QueueIssues, PRs: govState.QueuePRs, OpenIssues: openIssues, OpenPRs: openPRs},
@@ -8099,6 +8136,10 @@ func dispatchSubcommand(args []string, stdout, stderr io.Writer) (bool, int) {
 		// Run from inside a headless agy agent's pane, one per kick; see
 		// pkg/agent/agy_turn.go.
 		return true, cruxruntime.RunAgyTurn(args[1:], stdout, stderr)
+	case "claude-turn":
+		// Run from inside a headless_turns agent's pane, one per kick; see
+		// crux/agent/claude_turn.go.
+		return true, cruxruntime.RunClaudeTurn(args[1:], stdout, stderr)
 	case "cline-turn":
 		return true, cruxruntime.RunClineTurn(args[1:], stdout, stderr)
 	case jev.Subcommand:
@@ -8124,6 +8165,9 @@ func dispatchSubcommand(args []string, stdout, stderr io.Writer) (bool, int) {
 		return true, runAuditVerify(args[1:], stdout, stderr)
 	case forgeSubcommand:
 		return true, runForge(args[1:], stdout, stderr)
+	case colonySubcommand:
+		// Offline colony store tools (#19972); see colony_cmd.go.
+		return true, runColony(args[1:], stdout, stderr)
 	case memoryDrainSubcommand:
 		// Run as the agent by the Claude Code memory hooks Hive seeds; see
 		// memory_drain_cmd.go. Always exits 0.

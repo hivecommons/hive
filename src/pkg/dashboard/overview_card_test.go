@@ -258,6 +258,7 @@ func TestDecideIssueCardEveryWithheldReason(t *testing.T) {
 		withheldReasonAssignedToOther:               cardBandWorking,
 		contributorAdmissionReasonHeld:              cardBandHumanHold,
 		contributorAdmissionReasonAwaitingTriage:    cardBandWaitingOnItem,
+		filterUnsupportedForge:                      cardBandNotWork,
 	}
 	for reason := range withheldReasonLabels {
 		band, ok := want[reason]

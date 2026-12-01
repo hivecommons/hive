@@ -520,6 +520,9 @@ nothing explains the refusal it retries after 5 minutes (`review-threads-pending
 parking after three tries. With `review.severity.block_at: P3` no hive
 thread is non-blocking, so such a refusal always parks. See
 [The hive's own review threads](review-bot-threads.md#the-hives-own-review-threads).
+An enqueue GitHub refuses with "All comments must be resolved" (the base
+requires conversation resolution) is not an enqueue failure: when every open
+enqueues on the next pass (`review-threads-resolved`); when a thread only a
 
 Required workflows must subscribe to `merge_group` in addition to their PR
 triggers. `v2-ci.yml`, `v2-tests.yml` and `go-security-analysis.yml` subscribe

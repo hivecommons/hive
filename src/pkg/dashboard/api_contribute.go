@@ -572,6 +572,11 @@ func (s *Server) handleContributeRegister(w http.ResponseWriter, r *http.Request
 // page signed out. Same rule handleAuthToken already applies.
 func (s *Server) resolveViewerUsername(r *http.Request) string {
 	if sess := s.sessionFromRequest(r); sess != nil {
+		// A proven GitHub login link (#19992) is who this person is for
+		// contributor features, which are keyed by GitHub login.
+		if login := sess.activeGitHubLogin(time.Now()); login != "" {
+			return login
+		}
 		return sess.Username
 	}
 	if hubUser := r.Header.Get("X-Hive-User"); hubUser != "" {
@@ -835,6 +840,10 @@ func (s *Server) contributeEligibleRepositories() []contributeRepository {
 	for _, r := range repos {
 		full := strings.Trim(strings.TrimSpace(r.full), "/")
 		if full == "" || !strings.Contains(full, "/") {
+			continue
+		}
+		// Contributor credentials are minted by the GitHub App.
+		if !cfg.RepoOnGitHub(full) {
 			continue
 		}
 		if config.RepoMatchesAny(r.full, r.name, disabled) {

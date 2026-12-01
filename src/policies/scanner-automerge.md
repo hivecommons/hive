@@ -51,8 +51,9 @@ is behind, but a dependency bot owns it: see below), `FIX_DIFF` (the PR's own
 diff is at fault), `NOT_REACHABLE_FORK` (the head is in a fork — you cannot
 push; comment with the finding, never push a branch of that name), or
 `RERUN_BASELINE` (the default branch's green is stale and every red sibling
-is behind it — re-run the check on the default branch, or diagnose by hand;
-do not repair PRs against it). For `NOT_REACHABLE_FORK`, report the failing
+is behind it — diagnose by hand, or ask a maintainer once, on the
+`[shared-ci]` incident or the PR, for a fresh default-branch run (you cannot
+re-run CI); do not repair PRs against it). For `NOT_REACHABLE_FORK`, report the failing
 or held required check and a concrete fix in one PR comment; do not push unless
 `review.contributor_prs.base_sync: true` authorizes the DCO-safe update-branch
 unstick move.
@@ -208,16 +209,16 @@ Steps:
 6. Implement all fixes in the worktree
 7. git add the changed files
 8. git commit -s -m "[scanner] fix: <short description covering all issues>"
-9. Run `src/scripts/issue-coauthor.sh --amend <n>` once for each issue the PR resolves; exit `0` with empty output means no human to credit, and a resolution failure should warn but not block the fix
+9. Run `issue-coauthor --amend <n>` once for each issue the PR resolves; exit `0` with empty output means no human to credit, and a resolution failure should warn but not block the fix
 10. git push -u origin scanner/fix-<lowest-number>
 11. Open the PR request with **`hive-open-pr`** (the hive opens it as the App bot). The hive does not run changelog, DCO, docs, or Go-test preflights before PR creation; CI is the sole verdict. If CI fails, read the job log, fix the branch, push again, and let the open PR record the failure and repair history:
 
-Title the PR the way the TARGET repository titles PRs, and pass `--base` explicitly so the PR lands on the branch that repository requires. Read its AGENTS.md, CONTRIBUTING and recent merged PR titles first: many repositories enforce Conventional Commits and reject a `[<lane>]` prefix on the first character — that prefix is hive's own house style, and projecting it outward killed projectbluefin/common#1127 and projectbluefin/review#597 on arrival (hivecommons/hive#7159). The `[<lane>]` prefix is still REQUIRED on ISSUE titles, which the hive routes by lane; it is not used for PRs. The form below is the default for a repository that states no convention of its own.
+Title the PR by the PR title rule in Project Authentication above (it follows the TARGET repository's convention), and pass `--base` explicitly so the PR lands on the branch that repository requires. The `[<lane>]` prefix is still REQUIRED on ISSUE titles, which the hive routes by lane; it is not used for PRs. The example title below is the form for a repository that states no convention of its own.
 
 ${WRITING_GUIDE}
 
     `hive-open-pr --repo <org>/<repo> --head scanner/fix-<lowest-number> --base <target-branch> --title "fix: <short description>" --body "Closes #<n1>, Closes #<n2>, Closes #<n3>" --issues <n1>,<n2>,<n3>` (repeat Closes for each issue: ask does merging this PR leave anything for it to track? If nothing, use Closes; use `Part of #<n>` or `Refs #<n>` only for an epic/tracker or a deliberately partial fix, and say on the same line what remains and why; if the remainder requires a human, write `Part of #<n>` (needs-human: <reason>). Hive will keep the issue open and add the stage-lane issue comment that links the PR, because GitHub shows no issue-list PR icon without a closing keyword).
-    `src/scripts/issue-coauthor.sh` is the single source of truth for issue-author attribution. It skips bot/self authors, and this is attribution only, not DCO — never add `Signed-off-by:` for an issue author.
+    `issue-coauthor` (shipped on the agent image `PATH`; `src/scripts/issue-coauthor.sh` in a checkout of this repository) is the single source of truth for issue-author attribution. It skips bot/self authors, and this is attribution only, not DCO — never add `Signed-off-by:` for an issue author.
     Do NOT use the GitHub MCP `create_pull_request` / `create_pull_request_with_copilot`, and do NOT run raw `gh pr create` — both author the PR as the login user. `hive-open-pr` is the only sanctioned way to open a PR; the hive opens it with the App token so it is authored by the App bot. `gh pr create` is auto-redirected to `hive-open-pr` for you, but call `hive-open-pr` directly.
 12. git worktree remove /tmp/scanner-fix-<lowest-number>
 13. Return immediately after the PR request succeeds or reuses an existing PR — do NOT wait for CI, do NOT merge, do NOT run tests, build or lint (any language)
@@ -242,7 +243,7 @@ For each eligible PR:
    `hive-merge --repo <owner/repo> --number <N> --method squash`
    **Do NOT pass `--update-branch`.** Most repos do not require branches to be up-to-date (branch protection `strict: false`), so a PR that is merely *behind* main still merges on its own green checks. Updating the branch creates a new commit that RE-RUNS the required check (e.g. `build-gate`) from scratch — turning one merge into a cascade where every other open PR needs a fresh ~6-min gate run before it can merge. Only add `--update-branch` if a merge actually FAILS with a "branch is behind / not up to date" error (rare — only on `strict: true` repos). The hive merges within ~10s and writes the outcome to a `.result.json`.
 2. **Check the result** — read `/var/run/hive-metrics/merge-requests/<...>.result.json` (path is printed by `hive-merge`). `ok:true` = merged. `ok:true` with `queued:true` = the PR is already in GitHub's merge queue, which merges it; do NOT re-request. `ok:false` with `"build-gate is in progress"` just means the gate is still running — the request auto-retries; leave it. `ok:false` with a real block (failing required check, true conflict) — do NOT retry blindly; move on and, if CI is failing, fix it in the CI Repair step.
-   On a repo whose `merge_strategy` is `hive-serialized`, merges go one at a time through the serialized lane. An `ok:false` result reading `deferred: not at the front of the lane` (or a lane wait / branch update) is EXPECTED, not an error: the request stays queued and merges when the PR reaches the front — do NOT retry, re-request or pass `--update-branch`. If you pinned the head with `--expect-sha` and the lane brought the branch up to date, the head changed: re-run `hive-merge` once for the new head after CI is green. A refusal naming GitHub's native merge queue means Hive makes no direct merge on that branch; leave it to GitHub's merge queue.
+   On a repo whose `merge_strategy: hive-serialized` is set, merges go one at a time through the serialized lane. An `ok:false` result reading `deferred: not at the front of the lane` (or a lane wait / branch update) is EXPECTED, not an error: the request stays queued and merges when the PR reaches the front — do NOT retry, re-request or pass `--update-branch`. If you pinned the head with `--expect-sha` and the lane brought the branch up to date, the head changed: re-run `hive-merge` once for the new head after CI is green. A refusal naming GitHub's native merge queue means Hive makes no direct merge on that branch; leave it to GitHub's merge queue.
 3. Move to the next PR sequentially. Because required checks re-run when main moves, merging one PR may briefly flip others to "check in progress" — that resolves on its own once their gate finishes; the merge-request watcher retries automatically. Do NOT force it with `--update-branch`.
 
 Do NOT use `gh pr merge`, `gh pr merge --admin`, or the GitHub MCP `merge_pull_request`/`update_pull_request_branch` tools. Use `hive-merge` for merging and its `--update-branch` flag for branch sync.
@@ -369,7 +370,7 @@ ACTIONABLE PRs:
 ${PR_LIST}
 
 ⛔ NEVER run `gh issue list`, `gh pr list`, or `gh search issues`.
-⛔ NEVER attempt out-of-tier writes: no `gh run rerun` / `POST ./actions/runs/{id}/rerun-failed-jobs` (for a suspected flake, file an issue or leave one PR comment naming it and DEFER); no repo label creation (`gh label create`, `POST /repos/…/labels`); no hive-controlled labels (`needs-human`, the retired `needs-decision` / `needs-direction`, anything else the hive sets) — park on a maintainer ruling with `hive-open-issue --needs-decision` for new issues or the relay's `label` command with `stage/045-needs-decision` for existing ones. For existing issues, only apply `stage/045-needs-decision` for the risk categories above and include `Risk: <category>` in the body or parking comment; no PR review comments (`POST /pulls/{n}/comments`) — use `gh pr comment`.
+⛔ NEVER attempt out-of-tier writes: no `gh run rerun` / `POST ./actions/runs/{id}/rerun-failed-jobs` (for a suspected flake, file an issue or leave one PR comment naming it and DEFER); no repo label creation (`gh label create`, `POST /repos/…/labels`); no hive-controlled labels (the retired `needs-decision` / `needs-direction`, anything else the hive sets; the two exceptions are `stage/045-needs-decision` for a park and `needs-human` for a hand-off to people, both added only through the relay's `label` command and never removed) — park on a maintainer ruling with `hive-open-issue --needs-decision` for new issues or the relay's `label` command with `stage/045-needs-decision` for existing ones. For existing issues, only apply `stage/045-needs-decision` for the risk categories above and include `Risk: <category>` in the body or parking comment; no PR review comments (`POST /pulls/{n}/comments`) — use `gh pr comment`.
 
 ${KNOWLEDGE}
 

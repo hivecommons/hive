@@ -295,6 +295,9 @@ func (m *Manager) startSandboxKickLocked(agent *AgentProcess, message, source st
 		spec.AgentConfig.Model = agent.effectiveModel()
 	}
 	spec.InferenceRouted = m.routeSandboxInferenceLocked(agent, runtime)
+	if runtime == config.SandboxRuntimeJob {
+		spec.ClaudeContextEnv = m.claudeContextEnv(agent, effectiveBackend(agent), agent.effectiveModel())
+	}
 	// The verify list comes from config only. A kick message is not a trusted
 	// source for commands: by the time it reaches the manager it carries
 	// text from issue and PR titles, knowledge facts and delegated prompts,
@@ -649,6 +652,8 @@ func JobOptionsFromConfig(job config.SandboxJobConfig) kubejob.Options {
 		ServiceAccount:      job.ServiceAccount,
 		SchedulerName:       job.SchedulerName,
 		RuntimeClassName:    job.EffectiveRuntimeClassName(os.Getenv),
+		PodLabels:           job.PodLabels,
+		PodAnnotations:      job.PodAnnotations,
 		EnvFromSecrets:      append([]string(nil), job.EnvFromSecrets...),
 		ImagePullSecrets:    append([]string(nil), job.ImagePullSecrets...),
 		TTLSeconds:          job.TTLSeconds,

@@ -706,11 +706,12 @@ func (s *Server) handleGovernorFeatures(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	} else if err := s.saveConfig(); err != nil {
-		// A 200 here told the operator a read-only config volume had saved
-		// their change (#9172).
+		// A 200 here would tell the operator a change is saved while it is
+		// lost on the next restart (#9172, #20073), so roll the in-memory
+		// change back and report the failure.
 		*cfg = cfgBefore
 		s.logger.Error("failed to persist config after features update", "error", err)
-		jsonError(w, "failed to save config: "+err.Error(), http.StatusInternalServerError)
+		writeConfigSaveError(w, err, "")
 		return
 	}
 	s.auditFromRequest(r, "config_governor_features", auditDetail("section", "features"), "")

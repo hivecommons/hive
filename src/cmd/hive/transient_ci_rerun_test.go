@@ -206,7 +206,7 @@ func TestRerunTransientTriagedPRs_Skips(t *testing.T) {
 // projectbluefin/common#1647 the prose-only verdict was invisible and a lane
 // pushed an empty "retrigger CI" commit.
 func TestRedPRFixKickInfraVerdictUsesTransientMarker(t *testing.T) {
-	got := redPRFixKick(escalation.Observation{Repo: "projectbluefin/common", Number: 1647, HeadSHA: "6772623"}, false)
+	got := redPRFixKick(escalation.Observation{Repo: "projectbluefin/common", Number: 1647, HeadSHA: "6772623"}, false, false)
 	for _, want := range []string{
 		"do NOT push anything",
 		"\"retrigger CI\" commit",

@@ -82,6 +82,12 @@ type taskLease struct {
 	mcpTokenID    string
 	mcpTokenHash  string
 	mcpTokenStage string
+	// issuedAt is when the hub first issued this task to the identity. Kept
+	// across re-records of the same task and persisted, so a resume after a
+	// reconnect or hub restart still knows when the task began: a completion
+	// PR created before it, and naming no issue, is not the task's work
+	// (contribute_pr_relevance.go, #19985).
+	issuedAt time.Time
 	// claimedBy / claimExpiresAt / claimPosted record the issue claim the hub
 	// asserted for this task (hivecommons/hive#8380): who, until when, and
 	// whether the claim comment reached the forge or lives on this lease only
@@ -298,6 +304,10 @@ func (h *ContributeWSHub) recordLeaseForKeyStage(identity, taskID, repo string, 
 		assignedAt:      now,
 		expiresAt:       now.Add(leaseTTL),
 		stageRetries:    stageRetries,
+		issuedAt:        now,
+	}
+	if prev != nil && !prev.issuedAt.IsZero() && prev.taskID == taskID {
+		h.leases[k].issuedAt = prev.issuedAt
 	}
 	// #5681: a lease the hub issued must outlive the process that issued it.
 	if h.server != nil {
@@ -1090,6 +1100,7 @@ type persistedLease struct {
 	TriageRationale string                     `json:"triage_rationale,omitempty"`
 	WorkItem        worksource.WorkItemContext `json:"work_item,omitempty"`
 	ExpiresAt       time.Time                  `json:"expires_at"`
+	IssuedAt        time.Time                  `json:"issued_at,omitzero"`
 	MCPTokenID      string                     `json:"mcp_token_id,omitempty"`
 	MCPTokenHash    string                     `json:"mcp_token_hash,omitempty"`
 	MCPTokenStage   string                     `json:"mcp_token_stage,omitempty"`
@@ -1216,6 +1227,7 @@ func (h *ContributeWSHub) saveLeasesLocked() error {
 			MCPTokenID:      l.mcpTokenID,
 			MCPTokenHash:    l.mcpTokenHash,
 			MCPTokenStage:   l.mcpTokenStage,
+			IssuedAt:        l.issuedAt,
 			ClaimedBy:       l.claimedBy,
 			ClaimPosted:     l.claimPosted,
 			StageRetries:    l.stageRetries,
@@ -1388,6 +1400,7 @@ func (h *ContributeWSHub) loadLeases() {
 			mcpTokenID:      rec.MCPTokenID,
 			mcpTokenHash:    rec.MCPTokenHash,
 			mcpTokenStage:   rec.MCPTokenStage,
+			issuedAt:        rec.IssuedAt,
 			claimedBy:       rec.ClaimedBy,
 			claimPosted:     rec.ClaimPosted,
 			stageRetries:    rec.StageRetries,

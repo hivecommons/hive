@@ -896,10 +896,12 @@
         };
         if (generalData.bobSessionLabel) agent.bob = { session_label: generalData.bobSessionLabel };
         // Create mode has a Prompt Template tab but no agent to PUT to yet, so
-        // the edited template rides along in the create payload's kick_template.
+        // the edited template rides along in the create payload's
+        // prompt_template; the server writes it to <name>.md and points
+        // kick_template (a bare file name, never the text) at it (#20205).
         capturePromptTemplate();
         if (_configState.promptTemplateDirty && _configState.promptTemplateValue) {
-          agent.kick_template = _configState.promptTemplateValue;
+          agent.prompt_template = _configState.promptTemplateValue;
         }
         if (generalData.sandboxEnabled !== undefined) agent.sandbox = { enabled: generalData.sandboxEnabled };
         const ps = collectPromptSource();
@@ -1132,7 +1134,12 @@
             if (!clsRes.ok) throw new Error(await saveErrorMessage(clsRes));
             _configState.data.classifier = await clsRes.json().catch(() => _configState.data.classifier);
           } else {
-            const res = await fetch(`${base}/${section}`, {
+            // Attribution for a save opened from a chat proposal card (#19978).
+            // The server records via=chat only after checking the id against
+            // its stored proposal.
+            const chatProposal = _configState.chatProposal;
+            const viaChat = chatProposal && chatProposal.section === section ? '?via=chat&proposal=' + encodeURIComponent(chatProposal.id) : '';
+            const res = await fetch(`${base}/${section}${viaChat}`, {
               method: 'PUT',
               headers: _inceptionAuthHeaders(),
               body: JSON.stringify(values)

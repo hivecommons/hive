@@ -41,6 +41,7 @@ type giteaForge struct {
 	baseURL string // instance root, no trailing slash, no /api/v1
 	token   string
 	org     string
+	login   string // configured hive username; empty asks the API
 	http    *http.Client
 }
 
@@ -76,6 +77,7 @@ func newGiteaFamilyForge(kind Kind, token string, opts Options) (*giteaForge, er
 		baseURL: base,
 		token:   token,
 		org:     opts.Org,
+		login:   strings.TrimSpace(opts.Login),
 		http:    &http.Client{Timeout: giteaHTTPTimeout},
 	}, nil
 }
@@ -422,6 +424,11 @@ func (f *giteaForge) Merge(ctx context.Context, repo string, number int, opts Me
 	expect := strings.TrimSpace(opts.HeadSHA)
 	if have := pr.Head.SHA; expect != "" && have != "" && !strings.EqualFold(have, expect) {
 		return fmt.Errorf("%w: %s#%d head is %s, caller decided on %s", ErrConflict, slug, number, have, expect)
+	}
+	// An open change request from a writer refuses the merge, like the
+	// hold label, before the merge endpoint is called (#20067).
+	if err := f.gateChangesRequested(ctx, owner, name, number, "merge", true); err != nil {
+		return fmt.Errorf("%s: merge %s#%d: %w", f.label, slug, number, err)
 	}
 
 	endpoint := fmt.Sprintf("/repos/%s/%s/pulls/%d/merge", url.PathEscape(owner), url.PathEscape(name), number)
