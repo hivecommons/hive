@@ -64,9 +64,15 @@ type Options struct {
 	// label the current binding no longer declares may be deleted from the
 	// repository (workflow.label_gc). nil means true.
 	WorkflowLabelGC func() bool
-	Now             func() time.Time
-	Logger          *slog.Logger
-	Metrics         Metrics
+	// StickyLabels remembers whose-turn labels a person removed, and
+	// StickyLabelRemoval, read on every pass, says whether to honour that
+	// (workflow.sticky_label_removal). Either nil leaves the old behaviour:
+	// the reconciler re-adds a removed label. hivecommons/hive#20979.
+	StickyLabels       *StickyLabels
+	StickyLabelRemoval func() bool
+	Now                func() time.Time
+	Logger             *slog.Logger
+	Metrics            Metrics
 }
 
 // ErrNoWriter is returned by an enforce-mode Reconcile with no Writer.
@@ -206,8 +212,21 @@ func (r *reconciler) Reconcile(ctx context.Context, f Facts) (Transition, error)
 	}
 	noteCoveringPR(r.opts.Store, key, f, d.Stage)
 
-	out, err := r.opts.Writer.Apply(ctx, f.Ref, f.Labels, d.Desired())
+	want := d.Desired()
+	fp := stickyFingerprint(f, d)
+	sticky := r.stickyActive()
+	if sticky {
+		var dropped []string
+		want.ModelLabels, dropped = r.opts.StickyLabels.Filter(key, f.Merged, f.Labels, want.ModelLabels, fp, f.ObservedAt, r.opts.Now())
+		if len(dropped) > 0 {
+			r.opts.Logger.Info("stage engine: not re-adding labels a person removed", slog.String("ref", f.Ref.String()), slog.Any("labels", dropped))
+		}
+	}
+	out, err := r.opts.Writer.Apply(ctx, f.Ref, f.Labels, want)
 	tr.Outcome = out
+	if sticky && err == nil {
+		r.opts.StickyLabels.Wrote(key, fp, onlyLabels(out.Added, want.ModelLabels), out.Removed, r.opts.Now())
+	}
 	if err == nil && !out.Suppressed {
 		// Use the writer's fresh-read removal, not Store: legacy callers
 		// can pre-observe a different opinion before entering Reconcile.
@@ -232,6 +251,30 @@ func (r *reconciler) Reconcile(ctx context.Context, f Facts) (Transition, error)
 		return tr, fmt.Errorf("stage engine: write %s: %w", f.Ref, err)
 	}
 	return tr, nil
+}
+
+// stickyActive reports whether manual label removals are honoured this pass.
+// Turning the setting off forgets what was recorded.
+func (r *reconciler) stickyActive() bool {
+	if r.opts.StickyLabels == nil {
+		return false
+	}
+	if r.opts.StickyLabelRemoval != nil && !r.opts.StickyLabelRemoval() {
+		r.opts.StickyLabels.Reset()
+		return false
+	}
+	return true
+}
+
+// onlyLabels keeps the entries of labels that are in keep, case-insensitively.
+func onlyLabels(labels, keep []string) []string {
+	var out []string
+	for _, l := range labels {
+		if slices.ContainsFunc(keep, func(k string) bool { return strings.EqualFold(k, l) }) {
+			out = append(out, l)
+		}
+	}
+	return out
 }
 
 // noteTriageCleared records on the issue's record that this write took the

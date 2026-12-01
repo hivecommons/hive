@@ -37,6 +37,7 @@ func (s *Server) registerWorkflowRoutes() {
 	s.registerWorkflowEditorRoutes()
 	s.registerWorkflowIngestSourceRoutes()
 	s.registerWorkflowMarketplaceRoutes()
+	s.mux.HandleFunc("PUT /api/workflows/sticky-label-removal", s.handleWorkflowStickyLabelRemovalPut)
 }
 
 func (s *Server) workflowStore(w http.ResponseWriter) *wfstore.Store {
@@ -88,6 +89,8 @@ func (s *Server) handleWorkflowList(w http.ResponseWriter, r *http.Request) {
 		// does, and the agents the owner can pin (hivecommons/hive#18690).
 		"dispatch": s.workflowDispatchStatuses(),
 		"agents":   workflowDispatchAgentChoices(s.deps.Config),
+		// workflow.sticky_label_removal (hivecommons/hive#20979).
+		"sticky_label_removal": s.deps.Config == nil || s.deps.Config.Workflow.StickyLabelRemovalEnabled(),
 	})
 }
 
