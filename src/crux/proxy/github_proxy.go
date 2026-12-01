@@ -278,7 +278,8 @@ type GitHubProxy struct {
 
 	// connectTunnelDial and interceptDial, when set, override the raw leg of a
 	// CONNECT tunnel (openTunnelUpstream) and the TLS leg of an intercepted
-	// CONNECT (interceptConnect). Test seams only; production leaves them nil.
+	// CONNECT (interceptConnect) or transparent MITM (handleTransparentTLS).
+	// Test seams only; production leaves them nil.
 	connectTunnelDial func(hostport string) (net.Conn, error)
 	interceptDial     func(hostport, serverName string, timeout time.Duration) (net.Conn, error)
 
@@ -286,6 +287,10 @@ type GitHubProxy struct {
 	// through a corporate HTTP forward proxy (SetUpstreamProxy). nil keeps
 	// every upstream dial direct.
 	upstream *upstreamproxy.Selector
+
+	// gheRoots contains only host-specific bundles that passed boot validation.
+	gheMu    sync.RWMutex
+	gheRoots map[string]*x509.CertPool
 
 	canariesEnabled  bool
 	canaryFailClosed bool
@@ -408,13 +413,15 @@ func newGitHubProxyWithCA(caCert tls.Certificate, caX509 *x509.Certificate, logg
 		githubReserveFloor:     func() int { return config.DefaultGitHubAgentReserveFloor },
 	}
 
-	// Pre-warm cert cache for known GitHub hosts to avoid startup burst
+	// Pre-warm cert cache for known GitHub hosts to avoid startup burst.
+	githubHostsMu.RLock()
 	for host := range githubHosts {
 		if cert, err := p.forgeCert(host); err == nil {
 			_ = cert
 			logger.Info("pre-warmed cert cache", "host", host)
 		}
 	}
+	githubHostsMu.RUnlock()
 
 	return p
 }
