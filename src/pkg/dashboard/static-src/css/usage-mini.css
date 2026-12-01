@@ -1,0 +1,61 @@
+    /* Mini usage gauges (#20894): pinned top right just under the navbar
+       (js/usage-mini.js sets --usage-mini-top from the navbar's real bottom
+       edge). It stacks below the navbar, dialogs and the floating menus and
+       popovers of the page (FABs, tracker menus: 9000), so a menu opened near
+       the top right is never drawn under it. Colours come from the status
+       tokens; the arc is the share used. */
+    .usage-mini {
+      position: fixed;
+      top: calc(var(--usage-mini-top, calc(var(--navbar-sticky-height) + env(safe-area-inset-top, 0px))) + var(--sp-3));
+      right: calc(var(--sp-6) + env(safe-area-inset-right, 0px));
+      z-index: 8990;
+      display: flex; align-items: stretch; gap: var(--sp-1);
+      padding: var(--sp-2) var(--sp-3);
+      border: 1px solid var(--border); border-radius: var(--r-lg);
+      background: color-mix(in srgb, var(--surface-2) 94%, transparent);
+      box-shadow: var(--shadow-raised);
+      -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);
+      transition: opacity .15s ease, transform .15s ease, visibility 0s linear 0s;
+    }
+    .usage-mini[hidden] { display: none; }
+    .usage-mini--away {
+      opacity: 0; transform: translateY(-6px); visibility: hidden; pointer-events: none;
+      transition: opacity .15s ease, transform .15s ease, visibility 0s linear .15s;
+    }
+    /* During the fly-in the Web Animation owns opacity and transform. */
+    .usage-mini--flying { transition: none; }
+    .usage-mini__item {
+      position: relative; display: flex; flex-direction: column; align-items: center;
+      width: 48px; margin: 0; padding: var(--sp-1) var(--sp-0);
+      border: 0; border-radius: var(--r-sm); background: transparent; color: inherit;
+      font: inherit; cursor: pointer;
+    }
+    .usage-mini__item:hover { background: color-mix(in srgb, var(--text) 6%, transparent); }
+    .usage-mini__item:focus-visible { outline: 2px solid var(--status-info); outline-offset: 1px; }
+    .usage-mini__dial { display: block; width: 44px; height: 36px; overflow: visible; }
+    .usage-mini__track, .usage-mini__fill { fill: none; stroke-width: 4; stroke-linecap: round; }
+    .usage-mini__track { stroke: var(--border); }
+    .usage-mini__fill { stroke: var(--status-ok); }
+    .usage-mini__item[data-status="warn"] .usage-mini__fill { stroke: var(--status-warn); }
+    .usage-mini__item[data-status="error"] .usage-mini__fill { stroke: var(--status-error); }
+    .usage-mini__item[data-stale="true"] .usage-mini__fill { stroke: var(--text-muted); }
+    .usage-mini__pct { fill: var(--text); font-family: var(--font-mono); font-size: var(--fs-xs); font-weight: 600; }
+    .usage-mini__tip {
+      position: absolute; top: calc(100% + 8px); right: 0; z-index: 2;
+      display: flex; flex-direction: column; align-items: flex-end; gap: var(--sp-1);
+      width: max-content; max-width: calc(100vw - var(--sp-7) - var(--sp-7)); padding: var(--sp-3) var(--sp-4);
+      border: 1px solid var(--border); border-radius: var(--r-sm);
+      background: var(--surface-1); color: var(--text-muted); box-shadow: var(--shadow-raised);
+      font-size: var(--fs-xs); text-align: right;
+      opacity: 0; transform: translateY(-3px); pointer-events: none;
+      transition: opacity .12s ease, transform .12s ease;
+    }
+    .usage-mini__tip b { color: var(--text); font-weight: 600; }
+    .usage-mini__item:hover .usage-mini__tip, .usage-mini__item:focus-visible .usage-mini__tip { opacity: 1; transform: none; }
+    body.kiosk-mode .usage-mini, body.ham-chromeless .usage-mini { display: none; }
+    @media (max-width: 600px) {
+      .usage-mini { right: calc(var(--sp-4) + env(safe-area-inset-right, 0px)); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .usage-mini, .usage-mini--away, .usage-mini__tip { transition: none; }
+    }
