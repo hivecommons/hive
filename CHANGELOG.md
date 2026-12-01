@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-01 (v6.72.1)
+
+### Fixed
+
+- Task MCP lease scope refusals (an agent asking a lease for a task or repository it does not cover) no longer file `unclassified_error_repeated` selfreports; the WARN stays in local logs (#20816).
+
 ## 2026-12-01 (v6.72.0)
 
 ### Added
