@@ -218,6 +218,9 @@ func TestForgeRelayPRBaseFailsClosed(t *testing.T) {
 		opened     []forgeOpenedChangeRequest
 		rawOpened  string
 		openedMode os.FileMode
+		// openedAs replaces the record with a symlink to a valid record or a
+		// directory ("symlink", "dir").
+		openedAs   string
 		wantOpen   bool
 		wantLookup bool
 		wantSuffix string
@@ -230,15 +233,19 @@ func TestForgeRelayPRBaseFailsClosed(t *testing.T) {
 		{name: "qualified person branch", base: "refs/heads/person-fix", crs: []forge.ChangeRequest{{Number: 7, Author: "person"}}, wantLookup: true, wantSuffix: ".rejected"},
 		{name: "merge commit exemption", base: "topic", crs: []forge.ChangeRequest{{Number: 7, Author: "person", Labels: []string{"merge-method/merge"}}}, wantOpen: true, wantLookup: true},
 		{name: "unknown author", base: "topic", crs: []forge.ChangeRequest{{Number: 7}}, wantLookup: true},
-		{name: "hive-authored per record", base: "topic", crs: []forge.ChangeRequest{{Number: 7, Author: "hive-bot"}}, opened: []forgeOpenedChangeRequest{{Repo: "acme/widgets", Number: 7, Head: "topic"}}, wantOpen: true, wantLookup: true},
-		{name: "hive-authored qualified base", base: "refs/heads/topic", crs: []forge.ChangeRequest{{Number: 7, Author: "hive-bot"}}, opened: []forgeOpenedChangeRequest{{Repo: "acme/widgets", Number: 7, Head: "topic"}}, wantOpen: true, wantLookup: true},
-		{name: "record for another number", base: "topic", crs: []forge.ChangeRequest{{Number: 7, Author: "hive-bot"}}, opened: []forgeOpenedChangeRequest{{Repo: "acme/widgets", Number: 8, Head: "topic"}}, wantLookup: true, wantSuffix: ".rejected"},
-		{name: "record for another head", base: "topic", crs: []forge.ChangeRequest{{Number: 7, Author: "hive-bot"}}, opened: []forgeOpenedChangeRequest{{Repo: "acme/widgets", Number: 7, Head: "other"}}, wantLookup: true, wantSuffix: ".rejected"},
-		{name: "record for another repo", base: "topic", crs: []forge.ChangeRequest{{Number: 7, Author: "hive-bot"}}, opened: []forgeOpenedChangeRequest{{Repo: "acme/gadgets", Number: 7, Head: "topic"}}, wantLookup: true, wantSuffix: ".rejected"},
-		{name: "hive record and a person's PR", base: "topic", crs: []forge.ChangeRequest{{Number: 7, Author: "hive-bot"}, {Number: 9, Author: "person"}}, opened: []forgeOpenedChangeRequest{{Repo: "acme/widgets", Number: 7, Head: "topic"}}, wantLookup: true, wantSuffix: ".rejected"},
-		{name: "unknown author with record", base: "topic", crs: []forge.ChangeRequest{{Number: 7}}, opened: []forgeOpenedChangeRequest{{Repo: "acme/widgets", Number: 7, Head: "topic"}}, wantLookup: true},
+		{name: "hive-authored per record", base: "topic", crs: []forge.ChangeRequest{{Number: 7, Author: "hive-bot"}}, opened: []forgeOpenedChangeRequest{{Forge: testForgeInstance, Repo: "acme/widgets", Number: 7, Head: "topic"}}, wantOpen: true, wantLookup: true},
+		{name: "hive-authored qualified base", base: "refs/heads/topic", crs: []forge.ChangeRequest{{Number: 7, Author: "hive-bot"}}, opened: []forgeOpenedChangeRequest{{Forge: testForgeInstance, Repo: "acme/widgets", Number: 7, Head: "topic"}}, wantOpen: true, wantLookup: true},
+		{name: "record for another number", base: "topic", crs: []forge.ChangeRequest{{Number: 7, Author: "hive-bot"}}, opened: []forgeOpenedChangeRequest{{Forge: testForgeInstance, Repo: "acme/widgets", Number: 8, Head: "topic"}}, wantLookup: true, wantSuffix: ".rejected"},
+		{name: "record for another head", base: "topic", crs: []forge.ChangeRequest{{Number: 7, Author: "hive-bot"}}, opened: []forgeOpenedChangeRequest{{Forge: testForgeInstance, Repo: "acme/widgets", Number: 7, Head: "other"}}, wantLookup: true, wantSuffix: ".rejected"},
+		{name: "record for another repo", base: "topic", crs: []forge.ChangeRequest{{Number: 7, Author: "hive-bot"}}, opened: []forgeOpenedChangeRequest{{Forge: testForgeInstance, Repo: "acme/gadgets", Number: 7, Head: "topic"}}, wantLookup: true, wantSuffix: ".rejected"},
+		{name: "hive record and a person's PR", base: "topic", crs: []forge.ChangeRequest{{Number: 7, Author: "hive-bot"}, {Number: 9, Author: "person"}}, opened: []forgeOpenedChangeRequest{{Forge: testForgeInstance, Repo: "acme/widgets", Number: 7, Head: "topic"}}, wantLookup: true, wantSuffix: ".rejected"},
+		{name: "unknown author with record", base: "topic", crs: []forge.ChangeRequest{{Number: 7}}, opened: []forgeOpenedChangeRequest{{Forge: testForgeInstance, Repo: "acme/widgets", Number: 7, Head: "topic"}}, wantLookup: true},
 		{name: "unreadable record", base: "topic", crs: []forge.ChangeRequest{{Number: 7, Author: "hive-bot"}}, rawOpened: "{not json", wantLookup: true},
-		{name: "record writable by others", base: "topic", crs: []forge.ChangeRequest{{Number: 7, Author: "hive-bot"}}, opened: []forgeOpenedChangeRequest{{Repo: "acme/widgets", Number: 7, Head: "topic"}}, openedMode: 0o666, wantLookup: true},
+		{name: "record writable by others", base: "topic", crs: []forge.ChangeRequest{{Number: 7, Author: "hive-bot"}}, opened: []forgeOpenedChangeRequest{{Forge: testForgeInstance, Repo: "acme/widgets", Number: 7, Head: "topic"}}, openedMode: 0o666, wantLookup: true},
+		{name: "record for another forge instance", base: "topic", crs: []forge.ChangeRequest{{Number: 7, Author: "hive-bot"}}, opened: []forgeOpenedChangeRequest{{Forge: "https://other.example", Repo: "acme/widgets", Number: 7, Head: "topic"}}, wantLookup: true, wantSuffix: ".rejected"},
+		{name: "legacy record without forge instance", base: "topic", crs: []forge.ChangeRequest{{Number: 7, Author: "hive-bot"}}, rawOpened: `[{"repo":"acme/widgets","number":7,"head":"topic"}]`, wantLookup: true, wantSuffix: ".rejected"},
+		{name: "symlinked record", base: "topic", crs: []forge.ChangeRequest{{Number: 7, Author: "hive-bot"}}, opened: []forgeOpenedChangeRequest{{Forge: testForgeInstance, Repo: "acme/widgets", Number: 7, Head: "topic"}}, openedAs: "symlink", wantLookup: true},
+		{name: "directory at record path", base: "topic", crs: []forge.ChangeRequest{{Number: 7, Author: "hive-bot"}}, openedAs: "dir", wantLookup: true},
 		{name: "listing failure", base: "topic", listErr: errors.New("forge unavailable"), wantLookup: true},
 		{name: "default lookup failure", base: "main", lookupErr: errors.New("forge unavailable"), wantLookup: true},
 	}
@@ -262,6 +269,7 @@ func TestForgeRelayPRBaseFailsClosed(t *testing.T) {
 					}
 				}
 			}
+			placeOpenedRecordAs(t, h.relay.openedPath, tt.openedAs)
 			prev := forgeRepoDefaultBranch
 			t.Cleanup(func() { forgeRepoDefaultBranch = prev })
 			lookups := 0
@@ -322,16 +330,20 @@ func TestForgeRelayRecordsOpenedChangeRequests(t *testing.T) {
 		name    string
 		repo    string
 		existed bool
+		crErr   error
 		want    []forgeOpenedChangeRequest
 	}{
-		{name: "new change request", repo: "widgets", want: []forgeOpenedChangeRequest{{Repo: "acme/widgets", Number: 42, Head: "fix-1"}}},
-		{name: "qualified repo", repo: "acme/widgets", want: []forgeOpenedChangeRequest{{Repo: "acme/widgets", Number: 42, Head: "fix-1"}}},
+		{name: "new change request", repo: "widgets", want: []forgeOpenedChangeRequest{{Forge: testForgeInstance, Repo: "acme/widgets", Number: 42, Head: "fix-1"}}},
+		{name: "qualified repo", repo: "acme/widgets", want: []forgeOpenedChangeRequest{{Forge: testForgeInstance, Repo: "acme/widgets", Number: 42, Head: "fix-1"}}},
 		{name: "reused change request is not recorded", repo: "widgets", existed: true},
+		// Opened without its review gate label is still opened by the hive.
+		{name: "labels not applied", repo: "widgets", crErr: fmt.Errorf("%w: boom", forge.ErrLabelsNotApplied), want: []forgeOpenedChangeRequest{{Forge: testForgeInstance, Repo: "acme/widgets", Number: 42, Head: "fix-1"}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			h := newRelayHarness(t)
 			h.writer.existed = tt.existed
+			h.writer.crErr = tt.crErr
 			req := goodPR()
 			req.Repo = tt.repo
 			writeRelayRequest(t, h.relay.prDir, "a.json", req)
