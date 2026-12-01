@@ -27,3 +27,25 @@ func TestSignoffLaneCheckSignoff(t *testing.T) {
 		})
 	}
 }
+
+func TestExemptLaneIdentity(t *testing.T) {
+	t.Setenv("HIVE_GIT_BOT_EMAIL_DOMAIN", "bots.example")
+	lane := SignoffLane{Name: "scanner", Emails: []string{"scanner@example.com"}}
+	for _, tc := range []struct {
+		name, ident, email string
+		want               bool
+	}{
+		{"own lane", "scanner", "scanner@example.com", true},
+		{"sibling lane on bot domain", " Fixer ", " fixer@BOTS.example ", true},
+		{"sibling name mismatch", "scanner", "fixer@bots.example", false},
+		{"foreign domain", "fixer", "fixer@other.example", false},
+		{"no at sign", "fixer", "fixer", false},
+		{"unsafe local part", "a b", "a b@bots.example", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ExemptLaneIdentity(lane, tc.ident, tc.email); got != tc.want {
+				t.Errorf("ExemptLaneIdentity(%q, %q) = %v, want %v", tc.ident, tc.email, got, tc.want)
+			}
+		})
+	}
+}
