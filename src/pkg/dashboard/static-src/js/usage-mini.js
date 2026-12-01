@@ -77,6 +77,7 @@
           status: usageMiniStatus(left),
           resetsAt: dial.resetsAt || '',
           outOfDate: !!row.outOfDate,
+          account: row.account || null,
         });
       });
       return items;
@@ -107,8 +108,8 @@
       return 'M ' + pt(fromDeg) + ' A ' + USAGE_MINI_R + ' ' + USAGE_MINI_R + ' 0 ' + large + ' 1 ' + pt(toDeg);
     }
 
-    function usageMiniAriaLabel(item, resetText) {
-      return item.name + ' plan: ' + item.left + '% remaining' + (item.label ? ' of the ' + item.label + ' limit' : '') +
+    function usageMiniAriaLabel(item, resetText, who) {
+      return item.name + (who ? ' (' + who + ')' : '') + ' plan: ' + item.left + '% remaining' + (item.label ? ' of the ' + item.label + ' limit' : '') +
         (resetText ? ', resets ' + resetText : '') + (item.outOfDate ? ' (reading out of date)' : '') +
         '. Open the usage gauges on the Overview.';
     }
@@ -140,7 +141,8 @@
       btn.dataset.provider = item.provider;
       btn.dataset.status = item.status;
       btn.dataset.stale = item.outOfDate ? 'true' : 'false';
-      btn.setAttribute('aria-label', usageMiniAriaLabel(item, resetText));
+      const whoLabel = item.account && typeof accountIdentityText === 'function' ? accountIdentityText(item.account) : '';
+      btn.setAttribute('aria-label', usageMiniAriaLabel(item, resetText, whoLabel));
       const svg = node('svg', { viewBox: '0 0 ' + USAGE_MINI_VIEW_W + ' ' + USAGE_MINI_VIEW_H, class: 'usage-mini__dial', 'aria-hidden': 'true', focusable: 'false' });
       const start = USAGE_MINI_START_DEG;
       svg.appendChild(node('path', { class: 'usage-mini__track', d: usageMiniArc(start, start + USAGE_MINI_SWEEP_DEG) }));
@@ -162,6 +164,15 @@
       line.appendChild(name);
       line.appendChild(document.createTextNode(' · ' + item.left + '% remaining' + (resetText ? ' · resets ' + resetText : '') + (item.outOfDate ? ' (out of date)' : '')));
       tip.appendChild(line);
+      // The signed-in account (#20897) appears only here, in the tooltip,
+      // never on the gauge face, on the line under the usage line.
+      const who = item.account && typeof accountIdentityText === 'function' ? accountIdentityText(item.account) : '';
+      if (who) {
+        const acct = document.createElement('span');
+        acct.className = 'usage-mini__account';
+        acct.textContent = who;
+        tip.appendChild(acct);
+      }
       btn.appendChild(tip);
       return btn;
     }

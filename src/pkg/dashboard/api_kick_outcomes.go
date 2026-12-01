@@ -4,8 +4,6 @@ import (
 	"net/http"
 	"strings"
 	"time"
-
-	"github.com/hivecommons/hive/pkg/config"
 )
 
 // Per-kick outcome record (hivecommons/hive#18916).
@@ -52,11 +50,7 @@ func (s *Server) registerKickOutcomeRoutes() {
 // canSeeKickOutcomeDetail admits owner (verified) and read-write sessions to
 // the detail of a kick; a read-only session sees the one-line summary only.
 func canSeeKickOutcomeDetail(r *http.Request) bool {
-	role := r.Header.Get("X-Hive-Role")
-	if isOwnerRole(role) && r.Header.Get(ownerRoleVerifiedHeader) != "true" {
-		return false
-	}
-	return config.RoleAtLeast(role, config.RoleReadWrite)
+	return viewerHasWriteAccess(r)
 }
 
 func (s *Server) handleKickOutcomes(w http.ResponseWriter, r *http.Request) {
