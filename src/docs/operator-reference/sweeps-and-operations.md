@@ -941,6 +941,9 @@ not what it records:
   tier is the card's `stage-ready` line (hivecommons/hive#18606). A merge
   that waits on a specific step from a person (every 085 needs-decision
   entry, and a held or manual-merge 090) still posts a comment of its own.
+  The trusted-human 071 section is dropped from the card once the PR
+  leaves `stage/071-needs-author`, whatever stage it moved to, so the card
+  never says the PR is held at 071 next to a later stage's line.
   On the issue side the stage note naming the covering PR
   (`issue-pr-link`) is a section of the issue's card in quiet mode too.
 - **No "no findings" reviews.** A reviewer whose whole body is the clean
@@ -1011,6 +1014,10 @@ re-post never carried information the previous comment lacked:
   cycle has its existing entry comment rewritten, with an `Updated <ts>`
   line, instead of receiving a new one. Only the hive's own comment is
   reused; a stranger's comment carrying the marker is ignored.
+  When the PR leaves `stage/085-needs-decision` the hive edits that comment
+  once more to say it is superseded and name the stage the PR is at now
+  (for example `stage/090-ready-for-human-merge`), so it no longer asks for
+  a decision that is not pending.
 - **Sentinel alert** (`<!-- hive-sentinel --> <head>`): a new push rewrites
   the hive's existing sentinel comment for the new head rather than
   stamping the PR again. The label is what blocks; one explanation per PR
