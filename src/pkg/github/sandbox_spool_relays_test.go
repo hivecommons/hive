@@ -88,7 +88,7 @@ func TestSandboxSpoolIssue_CreatesAttributedToManifestAgent(t *testing.T) {
 	})
 
 	reqPath := writeSignedSpoolKind(t, spool, "i.json", testSpoolKey("deps-bump"), crux.SandboxSpoolKindIssue,
-		IssueRequest{Repo: "o/r", Title: "dependency X breaks us", Body: "detail", Agent: "someone-else"})
+		IssueRequest{Repo: "o/r", Title: "dependency X breaks us", Body: "Dependency X breaks the build after upgrading.", Agent: "someone-else"})
 	c.ProcessReviewRequestsOnce(context.Background())
 
 	if created != 1 {
@@ -122,7 +122,7 @@ func TestSandboxSpoolIssue_DedupesByTitle(t *testing.T) {
 	c.SetSandboxSpoolRelays(func(string, int, string) error { return nil }, nil)
 
 	reqPath := writeSignedSpoolKind(t, spool, "i.json", testSpoolKey("deps-bump"), crux.SandboxSpoolKindIssue,
-		IssueRequest{Repo: "o/r", Title: "dependency X breaks us", Body: "detail"})
+		IssueRequest{Repo: "o/r", Title: "dependency X breaks us", Body: "Dependency X breaks the build after upgrading."})
 	c.ProcessReviewRequestsOnce(context.Background())
 
 	if created != 0 {
@@ -192,7 +192,7 @@ func TestSandboxSpoolIssue_GatesRefuse(t *testing.T) {
 			tc.setup(c)
 
 			reqPath := writeSignedSpoolKind(t, spool, "i.json", testSpoolKey("deps-bump"), crux.SandboxSpoolKindIssue,
-				IssueRequest{Repo: tc.repo, Title: "t", Body: "b"})
+				IssueRequest{Repo: tc.repo, Title: "dependency X breaks us", Body: "Dependency X breaks the build after upgrading."})
 			c.ProcessReviewRequestsOnce(context.Background())
 
 			if created != 0 {
@@ -220,13 +220,13 @@ func TestSandboxSpoolIssue_MACBindsKindAndRefusesReplay(t *testing.T) {
 	c.SetSandboxSpoolRelays(func(string, int, string) error { return nil }, nil)
 	key := testSpoolKey("deps-bump")
 
-	raw, _ := json.Marshal(IssueRequest{Repo: "o/r", Title: "t", Body: "b"})
+	raw, _ := json.Marshal(IssueRequest{Repo: "o/r", Title: "dependency X breaks us", Body: "Dependency X breaks the build after upgrading."})
 	crossKind, _ := json.Marshal(crux.SandboxReviewEnvelope{Kind: crux.SandboxSpoolKindIssue, Request: string(raw), MAC: crux.SandboxReviewMAC(key, raw)})
 	if err := os.WriteFile(filepath.Join(spool, "cross.json"), crossKind, 0o660); err != nil {
 		t.Fatal(err)
 	}
-	otherRun := writeSignedSpoolKind(t, spool, "other.json", testSpoolKey("other-run"), crux.SandboxSpoolKindIssue, IssueRequest{Repo: "o/r", Title: "t2", Body: "b"})
-	unknown := writeSignedSpoolKind(t, spool, "unknown.json", key, "merge", IssueRequest{Repo: "o/r", Title: "t3", Body: "b"})
+	otherRun := writeSignedSpoolKind(t, spool, "other.json", testSpoolKey("other-run"), crux.SandboxSpoolKindIssue, IssueRequest{Repo: "o/r", Title: "dependency X breaks us", Body: "Dependency X breaks the build after upgrading."})
+	unknown := writeSignedSpoolKind(t, spool, "unknown.json", key, "merge", IssueRequest{Repo: "o/r", Title: "dependency X breaks us", Body: "Dependency X breaks the build after upgrading."})
 	c.ProcessReviewRequestsOnce(context.Background())
 
 	if created != 0 {
@@ -238,7 +238,7 @@ func TestSandboxSpoolIssue_MACBindsKindAndRefusesReplay(t *testing.T) {
 		}
 	}
 
-	first := writeSignedSpoolKind(t, spool, "first.json", key, crux.SandboxSpoolKindIssue, IssueRequest{Repo: "o/r", Title: "t", Body: "b"})
+	first := writeSignedSpoolKind(t, spool, "first.json", key, crux.SandboxSpoolKindIssue, IssueRequest{Repo: "o/r", Title: "dependency X breaks us", Body: "Dependency X breaks the build after upgrading."})
 	copied, _ := os.ReadFile(first)
 	c.ProcessReviewRequestsOnce(context.Background())
 	if created != 1 {

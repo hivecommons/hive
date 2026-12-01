@@ -110,7 +110,7 @@ func TestIssueRequestWatcher_CreatesAndConsumes(t *testing.T) {
 	dir := withIssueDir(t)
 
 	reqPath, err := WriteIssueRequest(dir, IssueRequest{
-		Repo: "o/r", Title: "[sec-check] High: CVE-2026-1", Body: "detail",
+		Repo: "o/r", Title: "[sec-check] High: CVE-2026-1", Body: "detail — additional report details",
 		Labels: []string{"agent/security"}, Agent: "sec-check",
 	})
 	if err != nil {
@@ -149,7 +149,7 @@ func TestIssueRequestWatcher_DedupesByTitle(t *testing.T) {
 	dir := withIssueDir(t)
 
 	reqPath, err := WriteIssueRequest(dir, IssueRequest{
-		Repo: "o/r", Title: "[sec-check] already filed", Body: "detail", Agent: "sec-check",
+		Repo: "o/r", Title: "[sec-check] already filed", Body: "detail — additional report details", Agent: "sec-check",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -185,7 +185,7 @@ func TestIssueRequestWatcher_RetriesTransientFailure(t *testing.T) {
 	dir := withIssueDir(t)
 
 	reqPath, err := WriteIssueRequest(dir, IssueRequest{
-		Repo: "o/r", Title: "[scanner] flaky forge", Body: "x", Agent: "scanner",
+		Repo: "o/r", Title: "[scanner] flaky forge", Body: "x — additional report details", Agent: "scanner",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -227,7 +227,7 @@ func TestIssueRequestWatcher_QuarantinesAfterMaxAge(t *testing.T) {
 	dir := withIssueDir(t)
 
 	reqPath, err := WriteIssueRequest(dir, IssueRequest{
-		Repo: "o/r", Title: "[scanner] never lands", Body: "x", Agent: "scanner",
+		Repo: "o/r", Title: "[scanner] never lands", Body: "x — additional report details", Agent: "scanner",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -403,7 +403,7 @@ func TestIssueRequestWatcher_AuthzFailsClosed(t *testing.T) {
 	// nil authorizer
 	c := testClient(t, srv.URL)
 	c.issueAuthz = nil
-	p1, _ := WriteIssueRequest(dir, IssueRequest{Repo: "o/r", Title: "t", Agent: "a"})
+	p1, _ := WriteIssueRequest(dir, IssueRequest{Repo: "o/r", Title: "a valid finding", Body: "A detailed report of the observed defect.", Agent: "a"})
 	c.ProcessIssueRequestsOnce(context.Background())
 	if _, err := os.Stat(p1 + ".denied"); err != nil {
 		t.Fatalf("nil authorizer must deny: %v", err)
@@ -414,7 +414,7 @@ func TestIssueRequestWatcher_AuthzFailsClosed(t *testing.T) {
 	c2.issueAuthz = func(agent string, uid int, kind string) error {
 		return errors.New("agent is advisory-only")
 	}
-	p2, _ := WriteIssueRequest(dir, IssueRequest{Repo: "o/r", Title: "t", Agent: "a"})
+	p2, _ := WriteIssueRequest(dir, IssueRequest{Repo: "o/r", Title: "a valid finding", Body: "A detailed report of the observed defect.", Agent: "a"})
 	c2.ProcessIssueRequestsOnce(context.Background())
 	if _, err := os.Stat(p2 + ".denied"); err != nil {
 		t.Fatalf("denial must quarantine: %v", err)
@@ -460,7 +460,7 @@ func TestIssueRequestWatcher_AuthzSeesKind(t *testing.T) {
 		return errors.New("deny to stop processing")
 	}
 	dir := withIssueDir(t)
-	_, _ = WriteIssueRequest(dir, IssueRequest{Repo: "o/r", Title: "t", Agent: "a"})
+	_, _ = WriteIssueRequest(dir, IssueRequest{Repo: "o/r", Title: "a valid finding", Body: "A detailed report of the observed defect.", Agent: "a"})
 	_, _ = WriteIssueRequest(dir, IssueRequest{Kind: "comment", Repo: "o/r", Number: 3, Body: "b", Agent: "a"})
 
 	c.ProcessIssueRequestsOnce(context.Background())
@@ -508,7 +508,7 @@ func TestIssueRequestWatcher_StartLoop(t *testing.T) {
 	drainAfter(t, cancel, done)
 
 	if _, err := WriteIssueRequest(dir, IssueRequest{
-		Repo: "o/r", Title: "[sec-check] via ticker", Body: "b", Agent: "sec-check",
+		Repo: "o/r", Title: "[sec-check] via ticker", Body: "b — additional report details", Agent: "sec-check",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -793,7 +793,7 @@ func TestIssueRequestWatcher_RateLimitBackoffUsesReset(t *testing.T) {
 	defer srv.Close()
 	c := issueTestClient(t, srv.URL)
 	dir := withIssueDir(t)
-	reqPath, err := WriteIssueRequest(dir, IssueRequest{Repo: "o/r", Title: "rate limited", Body: "body", Agent: "quality"})
+	reqPath, err := WriteIssueRequest(dir, IssueRequest{Repo: "o/r", Title: "rate limited", Body: "body — additional report details", Agent: "quality"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -954,7 +954,7 @@ func TestIssueRequestWatcher_LinksParentSubIssue(t *testing.T) {
 	dir := withIssueDir(t)
 
 	reqPath, err := WriteIssueRequest(dir, IssueRequest{
-		Repo: "o/r", Title: "[scanner] split child", Body: "Part of #100", Agent: "scanner", Parent: 100,
+		Repo: "o/r", Title: "[scanner] split child", Body: "Part of #100 — additional report details", Agent: "scanner", Parent: 100,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1004,7 +1004,7 @@ func TestIssueRequestWatcher_NoParent_NoSubIssueCall(t *testing.T) {
 	dir := withIssueDir(t)
 
 	_, err := WriteIssueRequest(dir, IssueRequest{
-		Repo: "o/r", Title: "[scanner] standalone", Body: "no parent here", Agent: "scanner",
+		Repo: "o/r", Title: "[scanner] standalone", Body: "no parent here — additional report details", Agent: "scanner",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1052,7 +1052,7 @@ func TestIssueRequestWatcher_ParentLinkFailureDoesNotFailCreate(t *testing.T) {
 	dir := withIssueDir(t)
 
 	reqPath, err := WriteIssueRequest(dir, IssueRequest{
-		Repo: "o/r", Title: "[scanner] split child", Body: "Part of #100", Agent: "scanner", Parent: 100,
+		Repo: "o/r", Title: "[scanner] split child", Body: "Part of #100 — additional report details", Agent: "scanner", Parent: 100,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1207,7 +1207,7 @@ func TestIssueRequestWatcher_NoConsolidateReason(t *testing.T) {
 			dir := withIssueDir(t)
 
 			reqPath, err := WriteIssueRequest(dir, IssueRequest{
-				Repo: "o/r", Title: "Fix capture path", Body: "detail", Agent: "scanner",
+				Repo: "o/r", Title: "Fix capture path", Body: "detail — additional report details", Agent: "scanner",
 				NoConsolidateReason: tt.reason,
 			})
 			if err != nil {

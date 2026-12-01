@@ -111,7 +111,7 @@ func TestIssueRequestWatcher_NeedsDecisionDefaultsLabel(t *testing.T) {
 // Without needs_decision the relay passes the agent's labels through as given.
 func TestIssueRequestWatcher_NoNeedsDecisionLeavesLabels(t *testing.T) {
 	labels := runNeedsDecisionCreate(t, needsDecisionFilter{label: "owner-call"}, IssueRequest{
-		Repo: "o/r", Title: "[architect] Refactor X", Body: "plain finding",
+		Repo: "o/r", Title: "[architect] Refactor X", Body: "plain finding — additional report details",
 		Labels: []string{"agent/architect"}, Agent: "architect",
 	})
 	if hasLabelFold(labels, "owner-call") || hasLabelFold(labels, issueNeedsDecisionLabel) {
