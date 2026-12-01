@@ -11,12 +11,12 @@
 # claude-opus-5-5 for six weeks).
 #
 # This script is the mechanical half of the fix. .github/workflows/cli-pin-bump.yml
-# runs it daily and opens one PR per CLI only for major/minor version changes.
-# Patch-only releases are resolved but skipped by default; set
-# HIVE_PIN_INCLUDE_PATCH=1 to force the old "bump every changed version"
-# behavior. It never guesses a hash: every digest below is computed from the
-# artifact it downloads, and cross-checked against the vendor's published
-# digest wherever one exists.
+# runs it daily and opens PRs for major/minor changes and patch-eligible CLIs.
+# Patch-only releases are resolved but skipped by default, except for CLIs
+# whose patch releases ship features needed by Hive; set HIVE_PIN_INCLUDE_PATCH=1
+# to force the old "bump every changed version" behavior. It never guesses a
+# hash: every digest below is computed from the artifact it downloads, and
+# cross-checked against the vendor's published digest wherever one exists.
 #
 # Usage:
 #   cli-pin-bump.sh current <cli>            print the version pinned in src/Dockerfile
@@ -46,7 +46,7 @@
 #   HIVE_PIN_INCLUDE_PATCH=1     include patch-only bumps (default: skip, except
 #                                for the patch-eligible CLIs below)
 #   HIVE_PIN_PATCH_ELIGIBLE      CLIs whose patch releases are bumped anyway
-#                                (default: "claude gh"; set empty to disable)
+#                                (default: "claude copilot gh"; set empty to disable)
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -59,10 +59,12 @@ PI_TEST="${HIVE_PIN_PI_TEST:-$ROOT/src/pkg/config/dockerfile_contributor_test.go
 # Every CLI this script knows. Order is the order the workflow's matrix uses.
 CLIS="claude codex copilot pi goose agy omp muse bob gh"
 
-# CLIs that ship features (new models) in patch releases: Claude Code's 2.1.x
-# line adds models as patches, so skipping patches leaves the image unable to
-# launch models Hive lists (#9805). See src/docs/cli-pins.md.
-PATCH_ELIGIBLE="${HIVE_PIN_PATCH_ELIGIBLE-claude gh}"
+# CLIs that ship Hive-relevant features in patch releases: Claude Code's 2.1.x
+# line adds models as patches, and Copilot CLI 1.0.104 made managed Fusion
+# launches start on Auto and apply fusionTier settings. Skipping those patches
+# leaves the image without features available to signed-in CLI users. See
+# src/docs/cli-pins.md.
+PATCH_ELIGIBLE="${HIVE_PIN_PATCH_ELIGIBLE-claude copilot gh}"
 
 # Digest lengths in hex characters — a value of any other length is never
 # written into a Dockerfile (the "never guess a hash" guard).

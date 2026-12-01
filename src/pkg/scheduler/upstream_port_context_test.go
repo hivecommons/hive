@@ -1,10 +1,13 @@
 package scheduler
 
 import (
+	"fmt"
 	"log/slog"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
@@ -127,5 +130,70 @@ func TestUpstreamPortKickCarriesSyncHint(t *testing.T) {
 	unconfigured := newUpstreamPortScheduler(t, nil)
 	if out, _ := unconfigured.formatIssueListWithPolicy([]github.Issue{release}); strings.Contains(out, "sync upstream") {
 		t.Errorf("unexpected upstream-sync hint without upstream_watch:\n%s", out)
+	}
+}
+
+// The upstream-port kick carries the upstream watch's own presence verdict
+// (upstreamwatch.Present, recorded in the watch state for the filed issue),
+// so the agent that closes a port issue uses the check the filing used
+// instead of matching commit subjects (hivecommons/hive#20911). The upstream
+// patch line stays, and a missing verdict reads as unknown.
+func TestUpstreamPortKickCarriesPresenceVerdict(t *testing.T) {
+	s := newUpstreamPortScheduler(t, map[string]config.UpstreamWatchRepo{"myorg/fork": {}})
+	issue := upstreamPortIssue([]string{config.DefaultUpstreamWatchLabel}, upstreamPortBody(t, "upstream#42"))
+	at := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+	verdicts := map[int]upstreamwatch.PresenceVerdict{}
+	var asked []string
+	s.SetUpstreamPresenceLookup(func(repo string, number int, markerRef string) (upstreamwatch.PresenceVerdict, bool) {
+		asked = append(asked, fmt.Sprintf("%s#%d %s", repo, number, markerRef))
+		v, ok := verdicts[number]
+		return v, ok
+	})
+	kick := func() string {
+		out, _ := s.formatIssueListWithPolicy([]github.Issue{issue})
+		if !strings.Contains(out, "https://github.com/up/stream/pull/42.diff") {
+			t.Errorf("kick list lost the upstream patch URL:\n%s", out)
+		}
+		return out
+	}
+
+	verdicts[7] = upstreamwatch.PresenceVerdict{Present: true, ForkSHA: "f1b2c3d4e5f60718", How: "same patch, matched by subject", CheckedAt: at}
+	out := kick()
+	for _, want := range []string{"presence check (2026-09-01 12:00 UTC)", "already carries the upstream change as f1b2c3d4e5f60718 (same patch, matched by subject)"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("present verdict missing %q:\n%s", want, out)
+		}
+	}
+	if want := []string{"myorg/fork#7 up/stream#42"}; !reflect.DeepEqual(asked, want) {
+		t.Errorf("lookup asked %v, want %v", asked, want)
+	}
+
+	verdicts[7] = upstreamwatch.PresenceVerdict{CheckedAt: at}
+	if out := kick(); !strings.Contains(out, "no commit on this fork's default branch carries the upstream change") ||
+		!strings.Contains(out, "hand port with a different diff is not detected") {
+		t.Errorf("not-present verdict missing:\n%s", out)
+	}
+
+	delete(verdicts, 7)
+	if out := kick(); !strings.Contains(out, "presence check: unknown") {
+		t.Errorf("missing verdict not reported as unknown:\n%s", out)
+	}
+	s.SetUpstreamPresenceLookup(nil)
+	if out := kick(); !strings.Contains(out, "presence check: unknown") {
+		t.Errorf("no lookup installed not reported as unknown:\n%s", out)
+	}
+
+	// Only an upstream-port issue with a well-formed marker gets the line.
+	for name, other := range map[string]github.Issue{
+		"plain issue":     upstreamPortIssue([]string{"bug"}, upstreamPortBody(t, "upstream#42")),
+		"label no marker": upstreamPortIssue([]string{config.DefaultUpstreamWatchLabel}, "an ordinary issue body"),
+		"forged marker":   upstreamPortIssue([]string{config.DefaultUpstreamWatchLabel}, "<!-- upstream-ref: https://evil.test/x#1 -->"),
+	} {
+		if out, _ := s.formatIssueListWithPolicy([]github.Issue{other}); strings.Contains(out, "presence check") {
+			t.Errorf("%s: unexpected presence line:\n%s", name, out)
+		}
+	}
+	if out, _ := newUpstreamPortScheduler(t, nil).formatIssueListWithPolicy([]github.Issue{issue}); strings.Contains(out, "presence check") {
+		t.Errorf("unexpected presence line without upstream_watch:\n%s", out)
 	}
 }
