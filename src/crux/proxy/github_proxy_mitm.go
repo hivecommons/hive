@@ -461,6 +461,11 @@ func (p *GitHubProxy) proxyHTTPHost(client net.Conn, upstream net.Conn, host str
 		// can't handle reliably. After the ACMM check passes, forward
 		// the request and switch to raw bidirectional streaming.
 		if isGitPath(req.URL.Path) {
+			// The relay below goes raw, so nothing after this request on the
+			// connection would be read by the gates. Close it after this
+			// exchange whatever the injection setting (#20637); with
+			// injection on, rewriteGitHubAuth already did.
+			req.Close = true
 			_ = upstream.SetWriteDeadline(time.Now().Add(httpWriteTimeout))
 			if err := req.Write(upstream); err != nil {
 				_ = upstream.SetWriteDeadline(time.Time{})

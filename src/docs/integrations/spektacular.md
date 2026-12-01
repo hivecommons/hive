@@ -8,7 +8,7 @@ Use this page to choose between operating the existing runner and implementing a
 
 Follow [Using Spektacular with Hive](https://docs.hivecommons.dev/docs/hive/spektacular-runs) for installation, project visibility, enablement, and a first run. Before enabling it, the Spektacular binary and the project/artifacts must be reachable **from the Hive process**, not just a contributor's clone.
 
-The `runs:` and `governor:` settings belong to **Hive's configuration** (the file selected by `--config`/`HIVE_CONFIG`, normally `hive.yaml`), not Spektacular's project `config.yaml`. Use the deployment's supported settings path; see [configuration ownership](../agent-configuration.md#where-configuration-lives). The runner is installed **at boot**, so restart after enabling it and check for `[spektacular] stage runner installed`. Then verify a known artifact with `spektacular spec status <name>` in Hive's own working directory and environment.
+The `runs:` and `governor:` settings belong to **Hive's configuration** (the file selected by `--config`/`HIVE_CONFIG`, normally `hive.yaml`), not Spektacular's project `config.yaml`. Use the deployment's supported settings path; see [configuration ownership](../agent-configuration.md#where-configuration-lives). The runner is installed **at boot**, so restart after enabling it and check for `[spektacular] stage runner installed`. Then verify a known artifact with `spektacular status <name> --format json` in Hive's own working directory and environment.
 
 Operators do not need to implement the interface below. Keep the tool's version compatible with the commands and JSON fields Hive consumes.
 
@@ -27,59 +27,52 @@ Spektacular owns artifact state; Hive owns the workflow lease. Hive polls Spekta
 
 Hive talks to a CLI executable, configured by `runs.spektacular.binary` with default `spektacular` (`src/pkg/config/runs_config.go:137`). The runner executes commands through `BinaryExec`, which runs the configured binary with arguments and captures stdout (`src/pkg/spektacular/runner.go:249`).
 
-Required status command:
+Hive is built against one spektacular release, `spektacular.PinnedVersion`, which both images install once (see [the spektacular pin](../cli-pins.md#the-spektacular-pin)).
+
+Required status command (`Runner.Status` in `src/pkg/spektacular/runner.go`):
 
 ```sh
-spektacular <spec|plan> status <name>
+spektacular status <name> --format json
 ```
 
-The JSON response maps to `ArtifactStatus` (`src/pkg/spektacular/runner.go:127`):
+The runner reads the `specs[]` entry whose `name` is the bare name: its `document_status` and `current_step` for the spec stage, and those of its `plan` for the plan stage. A trimmed example of the report the pinned release prints (full recordings are in `src/pkg/spektacular/testdata/status-0.35.0/`):
 
 ```json
 {
   "error": false,
-  "kind": "spec",
-  "name": "000057_git-commit",
-  "artifact_id": "artifact-uuid-or-stable-key",
-  "document_status": "draft",
-  "current_step": "outline",
-  "completed_steps": ["intake"],
-  "created_at": "2026-10-02T00:00:00Z",
-  "updated_at": "2026-10-02T12:00:00Z",
-  "closed_at": "",
-  "spec": "000057_git-commit",
-  "plan": "000057_git-commit"
-}
-```
-
-Hive decides progress from `document_status`, `current_step`, and `completed_steps`; `updated_at` is informational and never decides progress (`src/pkg/spektacular/runner.go:127`). `document_status: final` advances; `draft` waits; `stale` parks the run for human attention (`src/docs/spektacular.md:139`).
-
-Preferred final-plan export:
-
-```sh
-spektacular plan export <name> --format json
-```
-
-The response maps to `Plan`/`PlanTask` (`src/pkg/spektacular/runner.go:225`). This is a **fragment**, not a complete importable plan: `T0` must also exist in the full plan before `T1` can depend on it.
-
-```json
-{
-  "kind": "plan",
-  "name": "000057_git-commit",
-  "tasks": [
+  "epic": null,
+  "requested": "20261201151748-306bfe37-demo",
+  "specs": [
     {
-      "id": "T1",
-      "ref": "T1",
-      "repo": "hivecommons/hive",
-      "title": "Add encoding helpers",
-      "depends_on": ["T0"],
-      "execution": "agent_suitable"
+      "name": "20261201151748-306bfe37-demo",
+      "state": "in_progress",
+      "document_status": "final",
+      "current_step": "finished",
+      "plan": {
+        "name": "20261201151748-306bfe37-demo",
+        "document_status": "final",
+        "current_step": "finished",
+        "tasks": [
+          {
+            "id": "7c1e4b0a-9d3f-4e2a-8b61-0f5d2c9a7e34",
+            "title": "Export the task list",
+            "milestone": 1,
+            "repo": {"name": "smoke", "location": ""},
+            "depends_on": ["0b9f6d2e-5a41-4c7b-9e08-3d1f7a6c2b95"],
+            "execution": {"type": "agent", "reason": ""},
+            "completed": false
+          }
+        ]
+      }
     }
-  ]
+  ],
+  "workflow": null
 }
 ```
 
-If export is unavailable, Hive falls back to `spektacular plan file read <name>/tasks.json` and then `<name>/plan.md` (`src/pkg/spektacular/runner.go:429`, `src/pkg/spektacular/runner.go:445`).
+Hive decides progress from `document_status`, `current_step`, and the `workflow` block's `completed_steps`; `updated_at` is informational and never decides progress. `document_status: final` advances; `draft` (or empty) waits; `stale` parks the run for human attention.
+
+Final-plan task list: the same report's `plan.tasks`, mapped to `Plan`/`PlanTask` (`Runner.ExportPlan`). `execution.type` `agent` becomes `agent_suitable` and `human` becomes `human_required`; any other type is refused. A plan without task structure has no `tasks`, and Hive falls back to `spektacular plan file read <name> plan` and its small markdown task-list convention (`Runner.ExportPlanFallback`).
 
 </details>
 
@@ -99,29 +92,29 @@ If export is unavailable, Hive falls back to `spektacular plan file read <name>/
    ```
 
    Put these in the Hive configuration described above. These fields are `SpektacularConfig` and default off (`src/pkg/config/runs_config.go:137`); restart Hive to install the runner.
-2. Ensure the binary prints JSON for `spec status`, `plan status`, and preferably `plan export --format json`; Hive passes no `--json` flag.
-3. Use the bare artifact name as the CLI address. Hive normalizes `<name>.md` and `<name>/plan.md` to `<name>` with `ArtifactKey` (`src/pkg/spektacular/runner.go:65`).
+2. Ensure the binary prints the `status <name> --format json` report above and serves `plan file read <name> plan`; the per-kind `spec status` / `plan status` verbs were removed upstream in 0.25.0.
+3. Use the bare artifact name as the CLI address. Hive normalizes `<name>.md` and `<name>/plan.md` to `<name>` with `ArtifactKey` (`src/pkg/spektacular/runner.go`).
 4. Let Hive own stage leases. `RunStageLeaseAccessor` lists pending stages as work items when `run_stages: true` is enabled (`src/pkg/worksource/run_stage.go:37`).
 5. Let Hive import final plan tasks. `ImportRunPlan` admits exported tasks as a draft Hive plan; implement work is listed only after approval (`src/pkg/dashboard/stage_leases.go:485`).
 
 ## Example flow
 
 1. Run triage classifies an issue as `spec`; when Spektacular is enabled, Hive admits it as a `spec` run (see [Runs](../runs.md)).
-2. The runner polls `spektacular spec status <name>` until the spec is final (`src/pkg/spektacular/runner.go:359`).
+2. The runner polls `spektacular status <name> --format json` until the spec is final (`Runner.Status`).
 3. Hive writes a stage receipt and advances the lease to `plan` (`src/pkg/spektacular/adapter.go:97`).
-4. The runner polls `plan status`; on final it imports the structured plan (`src/pkg/spektacular/runner.go:403`).
+4. The runner polls the same report for the plan; on final it imports the plan's tasks (`Runner.ExportPlanWithFallback`).
 5. Hive exposes implement work as run-stage items after plan approval (`src/pkg/worksource/run_stage.go:62`).
 
 ## Testing
 
-Use `pkg/spektacular/testdata/spektacular-fake/spektacular`, which implements the CLI scenarios documented by the runner page. Tests cover no direct file access, status parsing, stale/final transitions, retries/escalations, plan export fallback, and dashboard lease integration (`src/docs/spektacular.md:277`, `src/pkg/spektacular/adapter_test.go:142`, `src/pkg/dashboard/spektacular_runner_test.go:153`).
+Use `pkg/spektacular/testdata/spektacular-fake/spektacular`, which implements the CLI scenarios documented by the runner page. Tests cover no direct file access, status parsing (including recorded output of the pinned release in `status_recorded_test.go`), stale/final transitions, retries/escalations, the plan document fallback, the single-install pin guard (`pin_test.go`), and dashboard lease integration (`src/pkg/spektacular/adapter_test.go`, `src/pkg/dashboard/spektacular_runner_test.go`).
 
 ## Operational notes
 
 - Auth and secrets: Hive invokes a local binary; any Spektacular backend credentials belong to that tool's own environment, not to Hive's dashboard token.
 - Rate limits: tune `poll_interval_s`; every active `spec` or `plan` stage is polled at that cadence (`src/pkg/config/runs_config.go:145`).
-- Failure modes: missing artifacts become typed not-found errors; stale/replaced documents are refused rather than silently rebound; expired leases retry until `max_stage_retries` then escalate (`src/pkg/spektacular/runner.go:300`, `src/pkg/spektacular/runner.go:520`).
-- What is exposable: status JSON, plan export JSON, run-stage work items and stage receipts. (The `/api/campaigns` projection was retired with inception campaigns.)
+- Failure modes: missing artifacts become typed not-found errors; stale/replaced documents are refused rather than silently rebound; expired leases retry until `max_stage_retries` then escalate (`src/pkg/spektacular/runner.go`, `src/pkg/spektacular/poll.go`).
+- What is exposable: the status report, run-stage work items and stage receipts. (The `/api/campaigns` projection was retired with inception campaigns.)
 - What is not exposable: Hive does not open Spektacular files directly, does not provide a generic planning-engine registry, and does not let a third-party engine mutate Hive's leases except through the configured runner boundary.
 
 ## Gaps

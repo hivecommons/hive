@@ -162,7 +162,7 @@ func (p *GitHubProxy) handleTransparentTLS(conn net.Conn, peeked []byte) {
 		return
 	}
 
-	if !NeedsInspection(host) && !p.hostNeedsMITMFor(host, agentName) {
+	if !NeedsInspection(host) && !p.hostNeedsMITMFor(host, agentName) && !p.lanePushGuardOnly(host, agentName) {
 		// Host we neither inspect nor (under #1861 injection) intercept:
 		// tunnel directly. SO_MARK the socket
 		// so the forced-egress redirect exempts this proxy-originated dial.
@@ -220,6 +220,10 @@ func (p *GitHubProxy) handleTransparentTLS(conn net.Conn, peeked []byte) {
 	}
 	defer func() { _ = upstreamConn.Close() }()
 
+	if p.lanePushGuardOnly(host, agentName) {
+		p.relayLanePushGuarded(tlsClientConn, upstreamConn, host, agentName)
+		return
+	}
 	p.proxyHTTPHost(tlsClientConn, upstreamConn, host, agentName, mode, caps)
 }
 
@@ -486,8 +490,10 @@ func (p *GitHubProxy) handleConnectDirect(conn net.Conn, r *http.Request) {
 	// request-level inspection for ACMM enforcement. Under #1861 injection,
 	// however, every GitHub-family host is intercepted (see hostNeedsMITM),
 	// because the agent's credential helper now serves an inert placeholder
-	// that only the proxy can replace with the real scoped token.
-	if !NeedsInspection(host) && !p.hostNeedsMITMFor(host, agentName) {
+	// that only the proxy can replace with the real scoped token. Without
+	// injection, an identified lane's GitHub-family traffic is still
+	// terminated so its pushes can be checked (#20637, lanePushGuardOnly).
+	if !NeedsInspection(host) && !p.hostNeedsMITMFor(host, agentName) && !p.lanePushGuardOnly(host, agentName) {
 		p.tunnelDirect(conn, r)
 		return
 	}
@@ -541,6 +547,10 @@ func (p *GitHubProxy) handleConnectDirect(conn net.Conn, r *http.Request) {
 	}
 	defer func() { _ = upstreamConn.Close() }()
 
+	if p.lanePushGuardOnly(host, agentName) {
+		p.relayLanePushGuarded(tlsClientConn, upstreamConn, host, agentName)
+		return
+	}
 	// Proxy HTTP requests, inspecting each one.
 	p.proxyHTTPHost(tlsClientConn, upstreamConn, host, agentName, mode, caps)
 }

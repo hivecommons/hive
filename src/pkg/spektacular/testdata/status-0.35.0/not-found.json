@@ -1,0 +1,7 @@
+{
+  "error": true,
+  "code": "artifact_not_found",
+  "message": "no epic, spec or plan named \"nosuch\" was found (searched the epic store \".spektacular/epics\", the spec store \".spektacular/specs\" and the plan store \".spektacular/plans\")",
+  "resource": "nosuch",
+  "next_action": "run `spektacular epic list`, `spektacular spec file list` or `spektacular plan file list` to see what exists"
+}

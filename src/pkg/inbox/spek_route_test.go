@@ -34,7 +34,7 @@ func TestSpekDestinationRoutesToAgent(t *testing.T) {
 		// The probe is LookPath only: a binary whose subcommands answer
 		// unknown command / unknown flag still routes to the agent.
 		{"binary lacks voice (unknown command)", present, "spektacular", `spektacular publish`},
-		{"binary rejects a flag (unknown flag)", present, "spektacular", `spektacular skill spek-new`},
+		{"binary rejects a flag (unknown flag)", present, "spektacular", `.claude/skills/spek-new/SKILL.md`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

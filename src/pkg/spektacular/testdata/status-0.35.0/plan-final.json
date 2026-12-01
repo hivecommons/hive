@@ -1,0 +1,108 @@
+{
+  "epic": null,
+  "error": false,
+  "requested": "20261201151748-306bfe37-demo",
+  "specs": [
+    {
+      "name": "20261201151748-306bfe37-demo",
+      "state": "in_progress",
+      "document_status": "final",
+      "current_step": "new",
+      "depends_on": [],
+      "ready": true,
+      "blocked_by": [],
+      "sources": [],
+      "published": [],
+      "plan": {
+        "name": "20261201151748-306bfe37-demo",
+        "document_status": "final",
+        "current_step": "finished",
+        "progress": {
+          "tasks_completed": 1,
+          "tasks_total": 3
+        },
+        "tasks": [
+          {
+            "id": "0b9f6d2e-5a41-4c7b-9e08-3d1f7a6c2b95",
+            "title": "Add a plan task reader",
+            "milestone": 1,
+            "repo": {
+              "name": "smoke",
+              "location": ""
+            },
+            "depends_on": [],
+            "execution": {
+              "type": "agent",
+              "reason": ""
+            },
+            "completed": true,
+            "acceptance_criteria": {
+              "met": 1,
+              "total": 1
+            }
+          },
+          {
+            "id": "7c1e4b0a-9d3f-4e2a-8b61-0f5d2c9a7e34",
+            "title": "Export the task list",
+            "milestone": 1,
+            "repo": {
+              "name": "smoke",
+              "location": ""
+            },
+            "depends_on": [
+              "0b9f6d2e-5a41-4c7b-9e08-3d1f7a6c2b95"
+            ],
+            "execution": {
+              "type": "agent",
+              "reason": ""
+            },
+            "completed": false,
+            "acceptance_criteria": {
+              "met": 0,
+              "total": 1
+            }
+          },
+          {
+            "id": "e4a8c3f1-2b6d-4f90-a7c5-91d0b3e6f428",
+            "title": "Publish the release signing key",
+            "milestone": 2,
+            "repo": {
+              "name": "smoke",
+              "location": ""
+            },
+            "depends_on": [
+              "7c1e4b0a-9d3f-4e2a-8b61-0f5d2c9a7e34"
+            ],
+            "execution": {
+              "type": "human",
+              "reason": "needs access to the production key vault"
+            },
+            "completed": false,
+            "acceptance_criteria": {
+              "met": 0,
+              "total": 1
+            }
+          }
+        ]
+      },
+      "run": {
+        "plan": {
+          "state": "done"
+        },
+        "implement": {
+          "state": "ready",
+          "repos": [
+            "smoke"
+          ]
+        }
+      }
+    }
+  ],
+  "workflow": {
+    "kind": "spec",
+    "name": "20261201151748-306bfe37-demo",
+    "current_step": "new",
+    "completed_steps": [],
+    "updated_at": "2026-12-01T15:17:48Z"
+  }
+}

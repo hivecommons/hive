@@ -19,7 +19,7 @@ flowchart LR
     Clanker[ClankeR contributor relay\n/api/contribute/ws] --> Agents
     Flue[Flue external workflow\nextwork adapter] --> Clanker
     Crustify[Crustify / Wavefront\nmigration graph] --> WorkSource
-    Spek[Spektacular CLI\nspec/plan status + plan export] --> Runs[Long-running run leases]
+    Spek[Spektacular CLI\nstatus --format json] --> Runs[Long-running run leases]
     Runs --> WorkSource
     Runs --> Governor
 ```
