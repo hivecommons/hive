@@ -186,10 +186,18 @@ type sniConnectHarness struct {
 
 func newSNIConnectHarness(t *testing.T, p *GitHubProxy, target, agentName string) *sniConnectHarness {
 	t.Helper()
+	clientConn, proxyClient := net.Pipe()
+	return newSNIConnectHarnessOn(t, p, target, agentName, clientConn, proxyClient)
+}
+
+// newSNIConnectHarnessOn is newSNIConnectHarness over a given client
+// connection pair, such as a loopback pair whose proxy side has a peer port
+// the socket table can be asked about.
+func newSNIConnectHarnessOn(t *testing.T, p *GitHubProxy, target, agentName string, clientConn, proxyClient net.Conn) *sniConnectHarness {
+	t.Helper()
 	p.proxyAdvisoryOK = true // no UID map in tests; accept the header identity
 	tunnelNear, tunnelFar := net.Pipe()
 	githubNear, githubFar := net.Pipe()
-	clientConn, proxyClient := net.Pipe()
 	h := &sniConnectHarness{client: clientConn, tunnelFar: tunnelFar, githubFar: githubFar, intercepted: make(chan string, 1), done: make(chan struct{})}
 	p.connectTunnelDial = func(string) (net.Conn, error) { return tunnelNear, nil }
 	p.interceptDial = func(hostport, _ string, _ time.Duration) (net.Conn, error) {
