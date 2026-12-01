@@ -49,6 +49,15 @@ func age(t *testing.T, path string, when time.Time) {
 	}
 }
 
+// forceWalk makes MeasureUsage fall back to the tree walk, so sizes depend on
+// the fixture rather than on the machine's disk.
+func forceWalk(t *testing.T) {
+	t.Helper()
+	old := statfs
+	statfs = func(string) (fsStat, error) { return fsStat{}, errors.New("no statfs in test") }
+	t.Cleanup(func() { statfs = old })
+}
+
 func exists(path string) bool {
 	_, err := os.Lstat(path)
 	return err == nil
@@ -130,6 +139,13 @@ func newFixture(t *testing.T) fixture {
 	for _, a := range []string{"scanner", "scanner-2", "fixer", "reviewer", "ghost", "ghost-keys"} {
 		age(t, j("agents", a), ancient)
 	}
+	// Shared crux state beside the workspaces: never an orphan.
+	old(j("agents", "sandbox", "kick-1", "transcript.jsonl"))
+	old(j("agents", "runs", "index.jsonl"))
+	for _, a := range []string{"sandbox", "runs"} {
+		age(t, j("agents", a), ancient)
+		f.keep = append(f.keep, j("agents", a))
+	}
 	f.gone = append(f.gone, j("agents", "ghost"))
 	f.keep = append(f.keep, j("agents", "ghost-keys", ".codex", "auth.json"), j("beads", "ghost", "beads.json"), j("knowledge", "index.db"))
 
@@ -176,15 +192,22 @@ func (f fixture) settings() Settings {
 	return s
 }
 
+// fixtureAgents: scanner was removed and then re-added (configured wins);
+// ghost and ghost-keys were removed; sandbox and runs are crux state.
+func fixtureAgents() ([]string, []string) {
+	return []string{"scanner", "fixer", "reviewer"}, []string{"scanner", "ghost", "ghost-keys"}
+}
+
 func (f fixture) janitor(s Settings) *Janitor {
 	return New(s, nil,
 		WithGit(f.git),
 		WithClock(func() time.Time { return testNow }),
-		WithKnownAgents(func() []string { return []string{"scanner", "fixer", "reviewer"} }),
+		WithAgents(fixtureAgents),
 	)
 }
 
 func TestRunRemovesStaleAndKeepsReferenced(t *testing.T) {
+	forceWalk(t)
 	f := newFixture(t)
 	rep := f.janitor(f.settings()).RunOnce(context.Background(), TriggerManual)
 
@@ -222,11 +245,17 @@ func TestRunRemovesStaleAndKeepsReferenced(t *testing.T) {
 }
 
 func TestDryRunChangesNothing(t *testing.T) {
+	forceWalk(t)
 	f := newFixture(t)
 	s := f.settings()
 	s.DryRun = true
-	j := f.janitor(s)
+	extraRuns := 0
+	j := New(s, nil, WithGit(f.git), WithClock(func() time.Time { return testNow }), WithAgents(fixtureAgents),
+		WithExtra(func(context.Context) { extraRuns++ }))
 	rep := j.RunOnce(context.Background(), TriggerManual)
+	if extraRuns != 1 {
+		t.Fatalf("session prunes ran %d times in dry-run, want 1: they are outside the dry-run contract", extraRuns)
+	}
 
 	for _, p := range append(append([]string{}, f.gone...), f.keep...) {
 		if !exists(p) {
@@ -261,23 +290,61 @@ func TestProtectedPathsAreRefusedEvenWhenSelected(t *testing.T) {
 	}
 }
 
-func TestOrphanRuleRefusesMassRemovalAndEmptyAgentList(t *testing.T) {
+func TestOrphanRuleRefusesMassRemovalAndNeedsTombstones(t *testing.T) {
 	f := newFixture(t)
 	s := f.settings()
-	// Nothing configured matches: every agent dir looks orphaned.
+	s.OrphanMaxFractionPercent = 25
+	// Every agent tombstoned and none configured: a mass removal.
 	j := New(s, nil, WithGit(f.git), WithClock(func() time.Time { return testNow }),
-		WithKnownAgents(func() []string { return []string{"someone-else"} }))
+		WithAgents(func() ([]string, []string) {
+			return nil, []string{"scanner", "fixer", "reviewer", "ghost"}
+		}))
 	j.RunOnce(context.Background(), TriggerManual)
-	for _, a := range []string{"scanner", "fixer", "reviewer", "ghost"} {
+	for _, a := range []string{"scanner", "scanner-2", "reviewer", "ghost"} {
 		if !exists(filepath.Join(f.root, "agents", a)) {
 			t.Fatalf("mass orphan removal was not refused: %s gone", a)
 		}
 	}
-	// No agent list at all: the rule does nothing.
-	j = New(s, nil, WithGit(f.git), WithClock(func() time.Time { return testNow }))
+	// No tombstones: an unconfigured name is not evidence of an orphan, so
+	// nothing is selected, not even the stale "ghost".
+	j = New(f.settings(), nil, WithGit(f.git), WithClock(func() time.Time { return testNow }),
+		WithAgents(func() ([]string, []string) { return []string{"scanner"}, nil }))
 	rep := j.RunOnce(context.Background(), TriggerManual)
-	if rep.Rules[RuleOrphans] != nil {
-		t.Fatalf("orphan rule ran with no known agents: %+v", rep.Rules[RuleOrphans])
+	if rep.Rules[RuleOrphans] != nil || !exists(filepath.Join(f.root, "agents", "ghost")) {
+		t.Fatalf("orphan rule ran without tombstones: %+v", rep.Rules[RuleOrphans])
+	}
+}
+
+func TestRulesNeverFollowSymlinkedRoots(t *testing.T) {
+	f := newFixture(t)
+	outside := t.TempDir()
+	victim := filepath.Join(outside, "sub", "precious.txt")
+	write(t, victim, "keep")
+	age(t, outside, ancient)
+	link := filepath.Join(f.root, "home", ".npm")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	s := f.settings()
+	// The link is an intermediate component, which a last-component Lstat
+	// would not catch.
+	s.CacheDirs = []string{filepath.Join(link, "sub")}
+	f.janitor(s).RunOnce(context.Background(), TriggerManual)
+	if !exists(victim) {
+		t.Fatal("a cache root that is a symlink led the janitor outside /data")
+	}
+}
+
+func TestSpecialFilesAreNeverSelected(t *testing.T) {
+	f := newFixture(t)
+	fifo := filepath.Join(f.root, "tmp", "lock.fifo")
+	if err := mkfifo(fifo); err != nil {
+		t.Skipf("mkfifo unavailable: %v", err)
+	}
+	age(t, fifo, ancient)
+	f.janitor(f.settings()).RunOnce(context.Background(), TriggerManual)
+	if !exists(fifo) {
+		t.Fatal("an old FIFO in tmp was removed")
 	}
 }
 
@@ -295,7 +362,7 @@ func TestRetentionZeroDisablesRule(t *testing.T) {
 func TestRemoveFailureIsCountedNotFatal(t *testing.T) {
 	f := newFixture(t)
 	j := New(f.settings(), nil, WithGit(f.git), WithClock(func() time.Time { return testNow }),
-		WithKnownAgents(func() []string { return []string{"scanner", "fixer", "reviewer"} }),
+		WithAgents(fixtureAgents),
 		WithRemover(func(string) error { return errors.New("EACCES") }))
 	rep := j.RunOnce(context.Background(), TriggerManual)
 	if rep.Failed == 0 || rep.FreedBytes != 0 {
@@ -304,6 +371,7 @@ func TestRemoveFailureIsCountedNotFatal(t *testing.T) {
 }
 
 func TestSizeGuardRunsImmediatelyAndRespectsCooldown(t *testing.T) {
+	forceWalk(t)
 	f := newFixture(t)
 	s := f.settings()
 	s.SizeGuardPercent = 80
@@ -312,8 +380,7 @@ func TestSizeGuardRunsImmediatelyAndRespectsCooldown(t *testing.T) {
 	// "full" before the run.
 	s.CapacityBytes = 64
 	clock := testNow
-	j := New(s, nil, WithGit(f.git), WithClock(func() time.Time { return clock }),
-		WithKnownAgents(func() []string { return []string{"scanner", "fixer", "reviewer"} }))
+	j := New(s, nil, WithGit(f.git), WithClock(func() time.Time { return clock }), WithAgents(fixtureAgents))
 
 	if !j.CheckSize(context.Background()) {
 		t.Fatal("guard over threshold did not run the janitor")
@@ -338,9 +405,17 @@ func TestSizeGuardRunsImmediatelyAndRespectsCooldown(t *testing.T) {
 	if !j.CheckSize(context.Background()) {
 		t.Fatal("guard did not re-run after the cooldown")
 	}
+	// Any run starts the cooldown: right after a scheduled run the guard
+	// does not repeat it.
+	clock = clock.Add(2 * time.Hour)
+	j.RunOnce(context.Background(), TriggerSchedule)
+	if j.CheckSize(context.Background()) {
+		t.Fatal("guard repeated a run that just finished")
+	}
 }
 
 func TestSizeGuardQuietUnderThreshold(t *testing.T) {
+	forceWalk(t)
 	f := newFixture(t)
 	s := f.settings()
 	s.SizeGuardPercent = 80
@@ -383,7 +458,23 @@ func TestMeasureUsagePrefersCephXattrs(t *testing.T) {
 	}
 }
 
+func TestMeasureUsageStatfs(t *testing.T) {
+	old := statfs
+	t.Cleanup(func() { statfs = old })
+	statfs = func(string) (fsStat, error) {
+		return fsStat{TotalBytes: 1000, UsedBytes: 900, UsedInodes: 42}, nil
+	}
+	u, err := MeasureUsage(t.TempDir(), 0, 0, testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.Source != SourceStatfs || u.Bytes != 900 || u.Files != 42 || u.CapacityBytes != 1000 || u.Percent != 90 {
+		t.Fatalf("usage = %+v", u)
+	}
+}
+
 func TestMeasureUsageWalkCap(t *testing.T) {
+	forceWalk(t)
 	root := t.TempDir()
 	for i := 0; i < 5; i++ {
 		write(t, filepath.Join(root, "d", string(rune('a'+i))), "x")

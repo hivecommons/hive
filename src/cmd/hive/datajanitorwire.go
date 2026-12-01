@@ -24,9 +24,14 @@ import (
 // starting it (tests never sweep the machine's real /data).
 func (b *boot) wireDataJanitor(start func(ctx context.Context, j *datajanitor.Janitor)) {
 	s := datajanitor.FromConfig(b.cfg.Data, datajanitor.DefaultDataRoot, datajanitor.Getenv)
+	// Never prune governor log backups sooner than the governor's own
+	// max_age_days keeps them; the logs rule shares its directory.
+	if govDays := datajanitor.Days(b.cfg.Governor.Logging.MaxAgeDays); s.LogRetention > 0 && govDays > s.LogRetention {
+		s.LogRetention = govDays
+	}
 	j := datajanitor.New(s, b.logger,
 		datajanitor.WithRemover(dashboard.RemoveTree),
-		datajanitor.WithKnownAgents(b.configuredAgentNames),
+		datajanitor.WithAgents(b.agentNamesForJanitor),
 		datajanitor.WithExtra(func(context.Context) { b.runSessionPrunes() }),
 	)
 	b.dataJanitor = j
@@ -85,18 +90,29 @@ func (b *boot) runSessionPrunes() {
 	runClaudeTmpPrune(b.logger, claudeTmpRoot, time.Duration(sessionprune.DefaultTmpRetentionHours)*time.Hour)
 }
 
-// configuredAgentNames lists every agent in the loaded config, enabled or
-// not: a disabled agent's directories are still its own.
-func (b *boot) configuredAgentNames() []string {
+// agentNamesForJanitor returns every configured agent (enabled or not: a
+// disabled agent's directories are still its own) and the tombstoned
+// removed_agents. The dashboard's agent editors change cfg.Agents in place
+// under agentConfigMu, so the snapshot is taken under that lock.
+func (b *boot) agentNamesForJanitor() (known, removed []string) {
 	if b.cfg == nil {
-		return nil
+		return nil, nil
 	}
-	names := make([]string, 0, len(b.cfg.Agents))
-	for name := range b.cfg.Agents {
-		names = append(names, name)
+	snap := func() {
+		known = make([]string, 0, len(b.cfg.Agents))
+		for name := range b.cfg.Agents {
+			known = append(known, name)
+		}
+		removed = append(removed, b.cfg.RemovedAgents...)
 	}
-	sort.Strings(names)
-	return names
+	if b.dashSrv != nil {
+		b.dashSrv.WithAgentConfigLock(snap)
+	} else {
+		snap()
+	}
+	sort.Strings(known)
+	sort.Strings(removed)
+	return known, removed
 }
 
 // dataVolumeForHeartbeat reports /data's size and the janitor's last run to
@@ -120,6 +136,7 @@ func dataVolumeReport(st datajanitor.Status) *spoke.DataVolumeReport {
 		GuardPercent:  st.SizeGuard.ThresholdPercent,
 		GuardTripped:  st.SizeGuard.Tripped,
 		DryRun:        st.DryRun,
+		MeasuredAt:    st.Usage.MeasuredAt.UTC().Format(time.RFC3339),
 	}
 	if st.LastRun != nil {
 		r.LastRunFreedBytes = st.LastRun.FreedBytes

@@ -53,12 +53,23 @@ func TestDataJanitorStatusAndSizeGuardAlert(t *testing.T) {
 	}
 
 	// Back under the threshold: the banner clears.
-	j2 := datajanitor.New(datajanitor.DefaultSettings(t.TempDir()), nil)
+	clean := datajanitor.DefaultSettings(t.TempDir())
+	clean.CapacityBytes = 1 << 60 // far above any disk's used bytes
+	j2 := datajanitor.New(clean, nil)
 	s.SetDataJanitor(j2)
 	j2.CheckSize(context.Background())
 	s.reconcileDataJanitorAlert()
 	if dataJanitorAlert(s) != nil {
 		t.Fatal("alert not cleared once the guard released")
+	}
+}
+
+func TestWithAgentConfigLockRunsFn(t *testing.T) {
+	s := NewServer(0, slog.Default())
+	ran := false
+	s.WithAgentConfigLock(func() { ran = true })
+	if !ran {
+		t.Fatal("fn not run")
 	}
 }
 

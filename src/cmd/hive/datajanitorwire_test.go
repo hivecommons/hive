@@ -21,8 +21,10 @@ func TestWireDataJanitorWithoutStartOnlyWiresStatus(t *testing.T) {
 	if b.dataJanitor == nil {
 		t.Fatal("janitor not built")
 	}
-	if got := b.configuredAgentNames(); !reflect.DeepEqual(got, []string{"fixer", "scanner"}) {
-		t.Fatalf("agent names = %v", got)
+	cfg.RemovedAgents = []string{"guide"}
+	known, removed := b.agentNamesForJanitor()
+	if !reflect.DeepEqual(known, []string{"fixer", "scanner"}) || !reflect.DeepEqual(removed, []string{"guide"}) {
+		t.Fatalf("agent names = %v / %v", known, removed)
 	}
 	// Never measured yet: the heartbeat reports unknown, not zero.
 	if b.dataVolumeForHeartbeat() != nil {
@@ -37,14 +39,14 @@ func TestDataVolumeReportCarriesUsageAndLastRun(t *testing.T) {
 	finished := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	st := datajanitor.Status{
 		DryRun:    true,
-		Usage:     &datajanitor.Usage{Bytes: 100, Files: 5, CapacityBytes: 200, Percent: 50},
+		Usage:     &datajanitor.Usage{Bytes: 100, Files: 5, CapacityBytes: 200, Percent: 50, MeasuredAt: finished},
 		SizeGuard: datajanitor.GuardStatus{ThresholdPercent: 40, Tripped: true},
 		LastRun:   &datajanitor.Report{FreedBytes: 7, FreedFiles: 2, FinishedAt: finished},
 	}
 	r := dataVolumeReport(st)
 	if r == nil || r.Bytes != 100 || r.Files != 5 || r.CapacityBytes != 200 || r.Percent != 50 ||
 		r.GuardPercent != 40 || !r.GuardTripped || !r.DryRun || r.LastRunFreedBytes != 7 ||
-		r.LastRunFreedFiles != 2 || r.LastRunAt != "2026-12-01T10:00:00Z" {
+		r.LastRunFreedFiles != 2 || r.LastRunAt != "2026-12-01T10:00:00Z" || r.MeasuredAt != "2026-12-01T10:00:00Z" {
 		t.Fatalf("report = %+v", r)
 	}
 }

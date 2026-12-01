@@ -159,7 +159,9 @@ func DefaultSettings(dataRoot string) Settings {
 		TmpDirs:        []string{j("tmp"), j("home", "tmp")},
 		LogDirs:        []string{j("logs")},
 		TranscriptDirs: []string{j("home", ".claude", "projects")},
-		AgentRoots:     []string{j("agents"), j("home", "agents")},
+		// Agent workspaces only. Interactive homes (/data/home/agents/<a>)
+		// hold CLI credentials and auto-memory and are never orphan-swept.
+		AgentRoots:     []string{j("agents")},
 		ProtectedPaths: DefaultProtectedPaths(dataRoot),
 		ReferencedPrefix: []string{
 			// Live user-session worktrees have their own sweeper that knows

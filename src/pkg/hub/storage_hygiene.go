@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -31,8 +32,19 @@ const (
 	// slotDataStaleBytesEnv / defaultSlotDataStaleBytes: an unclaimed slot
 	// whose /data holds more than this is reported and reset. A fresh slot
 	// holds well under it.
-	slotDataStaleBytesEnv     = "HIVE_HUB_SLOT_DATA_STALE_BYTES"
-	defaultSlotDataStaleBytes = 2 << 30 // 2 GiB
+	slotDataStaleBytesEnv           = "HIVE_HUB_SLOT_DATA_STALE_BYTES"
+	defaultSlotDataStaleBytes int64 = 2 << 30 // 2 GiB
+
+	// slotDataMaxAgeEnv / defaultSlotDataMaxAge: a slot is only judged on a
+	// size measured this recently. The hub carries the last report forward
+	// across beats that omit it, so an old number must not drive a reset.
+	slotDataMaxAgeEnv     = "HIVE_HUB_SLOT_DATA_MAX_AGE"
+	defaultSlotDataMaxAge = 6 * time.Hour
+
+	// slotStatusResetting marks a slot the storage lane is resetting. The
+	// claim paths only pick statusAvailable, so a slot in this state cannot
+	// be claimed, and a pass that finds one left by a hub restart resumes it.
+	slotStatusResetting = "resetting"
 
 	// slotStorageResetEnabledEnv turns the automatic slot reset off ("false").
 	// The report (alert) stays on either way.
@@ -64,8 +76,11 @@ const (
 
 // slotDataStaleBytes is the configured stale-slot threshold.
 func slotDataStaleBytes() int64 {
-	n := envInt(slotDataStaleBytesEnv, defaultSlotDataStaleBytes)
-	return int64(n)
+	n, err := strconv.ParseInt(strings.TrimSpace(os.Getenv(slotDataStaleBytesEnv)), 10, 64)
+	if err != nil || n < 1 {
+		return defaultSlotDataStaleBytes
+	}
+	return n
 }
 
 // slotStorageResetEnabled reports whether stale slots are reset automatically.
@@ -142,6 +157,16 @@ func releaseDynamicPVC(cluster *ClusterConfig, ns string, logger *slog.Logger) {
 		return
 	}
 	pv := strings.TrimSpace(string(out))
+	// Only flip a PV that is bound to exactly this claim; a static or
+	// migrated volume shared some other way keeps its own policy.
+	if pv != "" {
+		ref, err := kubectlForCluster(cluster, "get", "pv", pv,
+			"-o", "jsonpath={.spec.claimRef.namespace}/{.spec.claimRef.name}").Output()
+		if err != nil || strings.TrimSpace(string(ref)) != ns+"/"+hostedDataPVCName {
+			logger.Warn("deprovision: PV is not bound to this hive's data claim; leaving its reclaim policy", "pv", pv, "claim_ref", strings.TrimSpace(string(ref)))
+			pv = ""
+		}
+	}
 	if pv != "" {
 		patch := `{"spec":{"persistentVolumeReclaimPolicy":"Delete"}}`
 		if out, err := kubectlForCluster(cluster, "patch", "pv", pv, "--type=merge", "-p", patch).CombinedOutput(); err != nil {
@@ -188,9 +213,24 @@ func isUnclaimedSlot(h *SaaSHive) bool {
 		!hiveClaimed(h) && !assignmentInFlight(h)
 }
 
-// classifySlotStorage decides keep / stale / reset for one hive.
-func classifySlotStorage(h *SaaSHive, dv *spoke.DataVolumeReport, now time.Time, threshold int64, minIdle time.Duration) slotStorageVerdict {
+// isResettingSlot is a slot this lane marked for reset (a pass interrupted
+// by a hub restart leaves one behind; the next pass finishes it).
+func isResettingSlot(h *SaaSHive) bool {
+	return h.Status == slotStatusResetting && isHubAdmin(h.Owner) &&
+		strings.HasPrefix(h.Org, placeholderOrgPrefix) && h.VanityURL == ""
+}
+
+// classifySlotStorage decides keep / stale / reset for one hive. A size
+// older than maxAge (or with no timestamp) is ignored.
+func classifySlotStorage(h *SaaSHive, dv *spoke.DataVolumeReport, now time.Time, threshold int64, minIdle, maxAge time.Duration) slotStorageVerdict {
+	if h != nil && isResettingSlot(h) {
+		return slotReset
+	}
 	if h == nil || dv == nil || !isUnclaimedSlot(h) || dv.Bytes <= threshold {
+		return slotKeep
+	}
+	measured, err := time.Parse(time.RFC3339, dv.MeasuredAt)
+	if err != nil || now.Sub(measured) > maxAge {
 		return slotKeep
 	}
 	if now.Sub(slotIdleSince(h, now)) < minIdle {
@@ -223,22 +263,24 @@ func (s *HubServer) reconcileSlotStorageIfDue() {
 func (s *HubServer) reconcileSlotStorage(now time.Time) {
 	threshold := slotDataStaleBytes()
 	minIdle := envDuration(slotResetMinIdleEnv, defaultSlotResetMinIdle, 0, 0)
+	maxAge := envDuration(slotDataMaxAgeEnv, defaultSlotDataMaxAge, time.Minute, 0)
 	perPass := envIntBounded(slotResetsPerPassEnv, defaultSlotResetsPerPass, 0, maxSlotResetsPerPass)
 	resetOn := slotStorageResetEnabled()
 	resets := map[string]int{}
 	for _, h := range listSaaSHives() {
-		h := h
-		entry := s.registryEntryCopy(h.ID)
-		if entry == nil {
-			continue
+		var dv *spoke.DataVolumeReport
+		if entry := s.registryEntryCopy(h.ID); entry != nil {
+			dv = entry.DataVolume
 		}
-		verdict := classifySlotStorage(&h, entry.DataVolume, now, threshold, minIdle)
+		verdict := classifySlotStorage(&h, dv, now, threshold, minIdle, maxAge)
 		if verdict == slotKeep {
 			continue
 		}
-		s.logger.Info("storage: unclaimed slot holds stale data", "hive_id", h.ID,
-			"bytes", entry.DataVolume.Bytes, "files", entry.DataVolume.Files, "threshold", threshold,
-			"reset_due", verdict == slotReset)
+		if dv != nil {
+			s.logger.Info("storage: unclaimed slot holds stale data", "hive_id", h.ID,
+				"bytes", dv.Bytes, "files", dv.Files, "threshold", threshold,
+				"reset_due", verdict == slotReset)
+		}
 		if verdict != slotReset || !resetOn {
 			continue
 		}
@@ -255,20 +297,46 @@ func (s *HubServer) reconcileSlotStorage(now time.Time) {
 	}
 }
 
-// resetStaleSlot re-reads the slot, re-checks it is still unclaimed, then
-// removes its record and deprovisions it (namespace and PVC). The pool
-// replenisher seeds a clean slot on its next pass.
-//
-// The record goes first so the claim paths, which read meta.json, can no
-// longer pick the slot while its namespace is being torn down.
+// slotResetSettle is how long a reset waits between marking a slot
+// "resetting" and tearing it down. A claim that loaded the slot just before
+// the mark saves "assigned" within this window; the reset then sees that and
+// backs off. A var so tests can shorten it.
+var slotResetSettle = 10 * time.Second
+
+// resetStaleSlot resets one slot in two phases. First it re-reads the slot,
+// re-checks it is unclaimed (or already resetting) and saves it as
+// "resetting", which the claim paths never pick. Then, in the background
+// after slotResetSettle, it re-reads again and only if the slot is still
+// "resetting" removes the record and deprovisions it (namespace and PVC).
+// The pool replenisher seeds a clean slot on its next pass. The teardown
+// runs off the poller tick so a slow namespace delete does not stall the
+// other lanes.
 func (s *HubServer) resetStaleSlot(id string, cluster *ClusterConfig) bool {
 	h := loadSaaSHive(id)
-	if h == nil || !isUnclaimedSlot(h) {
+	if h == nil || !(isUnclaimedSlot(h) || isResettingSlot(h)) {
 		return false
 	}
+	if h.Status != slotStatusResetting {
+		h.Status = slotStatusResetting
+		if err := saveSaaSHive(h); err != nil {
+			s.logger.Warn("storage: marking slot for reset failed", "hive_id", id, "error", err)
+			return false
+		}
+		s.syncRegistryProvStatus(id, slotStatusResetting)
+	}
 	s.logger.Info("storage: resetting stale unclaimed slot", "hive_id", id, "cluster", cluster.ID)
-	removeHiveRecord(id, s.logger)
-	s.removeRegistryEntry(id, "storage-hygiene")
-	deprovisionHive(h, cluster, s.logger)
+	provisionWG.Add(1)
+	go func() {
+		defer provisionWG.Done()
+		time.Sleep(slotResetSettle)
+		cur := loadSaaSHive(id)
+		if cur == nil || !isResettingSlot(cur) {
+			s.logger.Warn("storage: slot changed while being reset; leaving it", "hive_id", id)
+			return
+		}
+		removeHiveRecord(id, s.logger)
+		s.removeRegistryEntry(id, "storage-hygiene")
+		deprovisionHive(cur, cluster, s.logger)
+	}()
 	return true
 }
