@@ -78,6 +78,32 @@ func (s *Scheduler) resetClassifierBudget() {
 	if s.classifier != nil {
 		s.classifierBudget = s.classifierBudgetPerEval
 	}
+	s.classifierPassErr = nil
+}
+
+// classifierPassStopped returns the error that stopped classifier calls for
+// the rest of this pass, or nil.
+func (s *Scheduler) classifierPassStopped() error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.classifierPassErr
+}
+
+// stopClassifierPassOn stops classifier calls for the rest of the pass when
+// err shows the endpoint is hung or missing (timeout, no_endpoint). Calls are
+// sequential with a per-call timeout, so without this a hung endpoint stalls
+// the pass for the whole per-pass call limit times the timeout. Later
+// strings in the pass take the same error path without a call, so fail_mode
+// still decides whether they are withheld or pass on.
+func (s *Scheduler) stopClassifierPassOn(err error) {
+	switch ioscan.ClassifierErrorReason(err) {
+	case "timeout", "no_endpoint":
+	default:
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.classifierPassErr = err
 }
 
 // markClassifierQuotaWarned reports whether day's daily-quota WARN has not
@@ -213,8 +239,6 @@ func trustedPRAuthor(pr github.PullRequest) bool {
 // PR text written by anyone, so they are never trusted.
 var reviewSource = ioscan.Source{Surface: ioscan.SurfaceReview}
 
-// warnOnce logs the first occurrence of key at Warn and every repeat at Debug,
-// so a persistent condition does not flood the log on every call.
 // classifierErrorWarnInterval is how often the same classifier error reason
 // is logged at WARN; repeats inside the interval go to DEBUG (#20763).
 const classifierErrorWarnInterval = time.Hour
@@ -243,6 +267,8 @@ func (s *Scheduler) warnPerInterval(key string, interval time.Duration, msg stri
 	s.logger.Warn(msg, args...)
 }
 
+// warnOnce logs the first occurrence of key at Warn and every repeat at Debug,
+// so a persistent condition does not flood the log on every call.
 func (s *Scheduler) warnOnce(key, msg string, args ...any) {
 	if s.logger == nil {
 		return
@@ -304,7 +330,12 @@ func (s *Scheduler) enforceTextFrom(text string, src ioscan.Source) (string, ios
 		s.recordClassifierSkip("budget_exhausted")
 		return sanitized, v
 	}
-	score, err := classifier.Score(context.Background(), sanitized)
+	var score ioscan.InjectionScore
+	err := s.classifierPassStopped()
+	if err == nil {
+		score, err = classifier.Score(context.Background(), sanitized)
+		s.stopClassifierPassOn(err)
+	}
 	var quotaErr *ioscan.DailyQuotaExhaustedError
 	if flagged && err != nil && (errors.As(err, &quotaErr) || !s.classifierFailClosed()) {
 		// Fail closed for a flagged source whatever fail_mode says.
