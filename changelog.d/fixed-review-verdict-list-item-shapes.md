@@ -1,0 +1,1 @@
+- The review relay's malformed-verdict refusal now shows a valid `prs_opened` and `beads_filed` element (with the required `type` and `title`), so a reviewer that filed a bead can fix its verdict instead of resubmitting the same rejected shape (#20823).

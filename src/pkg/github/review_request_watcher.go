@@ -1102,7 +1102,7 @@ func leadWithDecisionQuestion(body string) string {
 func malformedVerdictRefusal(err error) string {
 	return "verdict rejected, nothing posted: " + err.Error() +
 		". Fix the JSON and resubmit the same comment with it. One object per perspective, or an array of them, shaped exactly like: " +
-		review.VerdictSchemaExample
+		review.VerdictSchemaExample + ". " + review.VerdictListItemShapes + "."
 }
 
 // perHeadReviewRefusal returns a denial reason when the PR's current head has
