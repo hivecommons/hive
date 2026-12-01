@@ -32,7 +32,8 @@ package main
 //     an unsigned hive commit and the default branch are refused and the
 //     forge is unchanged.
 //   - request-relay (#20416): a hive-open-issue comment lands on the issue;
-//     a request to add hold or lgtm is refused with a reason and the labels
+//     a comment whose body is only a file reference is refused (#20789); a
+//     request to add hold or lgtm is refused with a reason and the labels
 //     on Forgejo do not change.
 //   - record-verdict (#20416): hive-review --record-verdict is recorded, and
 //     the next verdict refresh (the eval step) has an aggregate for the PR's
@@ -851,6 +852,26 @@ func (l *fjHiveLane) requestRelay(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("the relay answered ok, but issue #%d on Forgejo has no comment %q", l.issue, marker)
+		}
+	})
+
+	// A body that is only `@reply-N.md` is the filename an agent posted with
+	// `gh api -f body=@file` (hivecommons/hive#20789). The relay refuses it
+	// before any forge call, and no comment with that body lands on Forgejo.
+	t.Run("file-reference comment", func(t *testing.T) {
+		ref := fmt.Sprintf("@reply-%d.md", time.Now().UnixNano())
+		out := l.openIssueRequest(t, "comment", "--repo", l.repo, issue, "--body", ref)
+		if out.OK || out.Settled == "" || !strings.Contains(out.Error, "body looks like a file reference") {
+			t.Errorf("commenting %q on issue #%d: ok=%v settled=%q error=%s, want refused as a file reference", ref, l.issue, out.OK, out.Settled, out.Error)
+		}
+		var got []struct {
+			Body string `json:"body"`
+		}
+		l.api(t, fmt.Sprintf("/repos/%s/issues/%d/comments", l.repo, l.issue), &got)
+		for _, c := range got {
+			if strings.Contains(c.Body, ref) {
+				t.Errorf("the relay refused %q, but issue #%d on Forgejo has a comment carrying it", ref, l.issue)
+			}
 		}
 	})
 

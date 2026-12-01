@@ -10,6 +10,7 @@ description: 'Autonomous operation. Sixteen agents run the complete roster: exis
 requires:
   - ioscan-classifier
   - trajectory-reviewer
+  - github-app-permissions
 governor:
   # The semantic injection classifier is on by default from L4 up: agents at
   # this level open PRs, so paraphrased injections the rules miss are worth a

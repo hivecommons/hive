@@ -132,8 +132,20 @@ type Dependencies struct {
 	CruxRuntimeHealth func() CruxRuntimeHealth
 	// KickOutcomes is the durable per-kick outcome record behind
 	// GET /api/kick-outcomes (hivecommons/hive#18916). Nil answers 503.
-	KickOutcomes  KickOutcomeSource
-	RepoHoldForge func(repo string) RepoHoldForge
+	KickOutcomes KickOutcomeSource
+	// ContributeIssueGate reads and classifies a live issue on its own forge.
+	ContributeIssueGate func(ctx context.Context, repo string, number int) (ghpkg.IssueAssignGate, error)
+	// ForgejoHiveLogin resolves the hive's own Forgejo login for repo through
+	// the forgejo login binding (GET /user with the hive's token, #20059). A
+	// Forgejo contributor credential acting as that login is refused. Nil
+	// falls back to the forgejo login setting; with neither, no credential is handed out.
+	ForgejoHiveLogin func(ctx context.Context, repo string) (string, error)
+	// ForgejoContributorCheck verifies a Forgejo contributor credential's
+	// identity and scope before it is handed out (the composition root wires
+	// forge.VerifyForgejoContributorCredential). Nil refuses every Forgejo
+	// contributor credential.
+	ForgejoContributorCheck func(context.Context, ForgejoContributorCredentialCheck) error
+	RepoHoldForge           func(repo string) RepoHoldForge
 	// GHTokenScopes is the boot-time PAT scope probe result (see
 	// ghpkg.CheckTokenScopes). It is set only on the token-auth path; the App
 	// path leaves it at ScopeStatusSkipped because Apps carry permissions, not
@@ -845,4 +857,21 @@ type KnowledgePrimerControl interface {
 	SetKnowledgePrimer(enabled bool) KnowledgePrimerStatus
 	// KnowledgePrimerStatus reports the current primer registration.
 	KnowledgePrimerStatus() KnowledgePrimerStatus
+}
+
+// ForgejoContributorCredentialCheck is what the hub asks the Forgejo
+// contributor credential check about one freshly minted credential.
+type ForgejoContributorCredentialCheck struct {
+	// BaseURL is the Forgejo instance root the credential is for.
+	BaseURL string
+	// Token is the minted credential.
+	Token string
+	// Repo is the owner/repo it was minted for.
+	Repo string
+	// HiveLogin is the hive's own Forgejo login.
+	HiveLogin string
+	// ContributorLogin is the integration contributor_login.
+	ContributorLogin string
+	// ProbeRepos are repositories the credential must not be able to write.
+	ProbeRepos []string
 }

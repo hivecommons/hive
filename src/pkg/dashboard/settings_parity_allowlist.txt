@@ -259,6 +259,9 @@ escalation.stale_hold_labels[] # stale-hold watched labels; yaml-only, Settings 
 evidence.complexity.enabled # TODO #11854
 evidence.complexity.static_analysis # TODO #11854
 forgejo.integration.audiences.<key> # Forgejo JWT signer setup is yaml-only for now; see docs/forge-app-setup.md (#19679)
+forgejo.integration.contributor_audiences.<key> # Forgejo contributor JWT signer setup is yaml-only
+forgejo.integration.contributor_login # dedicated Forgejo user for contributor credentials; yaml-only, see docs/forge-app-setup.md (#20413)
+forgejo.integration.contributor_scope_probe_repos[] # repositories a contributor credential must not reach; yaml-only, see docs/forge-app-setup.md (#20413)
 forgejo.integration.issuer # Forgejo JWT signer setup is yaml-only for now; see docs/forge-app-setup.md (#19679)
 forgejo.integration.key_file # Forgejo JWT signer setup is yaml-only for now; see docs/forge-app-setup.md (#19679)
 forgejo.integration.previous_key_files[] # Forgejo JWT signer setup is yaml-only for now; see docs/forge-app-setup.md (#19996)

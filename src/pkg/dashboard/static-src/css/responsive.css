@@ -602,7 +602,7 @@
         padding-bottom: calc(var(--tap-target) + var(--sp-6) + env(safe-area-inset-bottom));
       }
       .oc-topbar {
-        --topbar-grid-columns: auto minmax(0, 1fr) auto;
+        --topbar-grid-columns: auto minmax(var(--topbar-center-min, 0px), 1fr) auto;
         --nav-chip-h: var(--tap-target);
         --nav-chip-icon: var(--tap-glyph);
         height: auto;

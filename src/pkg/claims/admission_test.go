@@ -5,6 +5,25 @@ import (
 	"testing"
 )
 
+func TestAdmissionCheckInstalled(t *testing.T) {
+	var absent *Ledger
+	if absent.AdmissionCheckInstalled() {
+		t.Fatal("nil ledger reported an admission check")
+	}
+	l, _ := newTestLedger(t, Hooks{})
+	if l.AdmissionCheckInstalled() {
+		t.Fatal("new ledger reported an admission check")
+	}
+	l.SetAdmissionCheck(func(Request) (string, error) { return "hold", nil })
+	if !l.AdmissionCheckInstalled() {
+		t.Fatal("installed admission check not reported")
+	}
+	l.SetAdmissionCheck(nil)
+	if l.AdmissionCheckInstalled() {
+		t.Fatal("removed admission check still reported")
+	}
+}
+
 func TestAdmissionRefusesAutomatedClaims(t *testing.T) {
 	for _, reason := range []string{"hold", "needs-human"} {
 		for _, kind := range []Kind{KindAgent, KindContributor, KindExternal} {

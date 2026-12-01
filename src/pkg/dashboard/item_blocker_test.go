@@ -44,7 +44,7 @@ func TestDecisionForBlockerWorkflowsPermission(t *testing.T) {
 	if it.Blocker == nil || it.Blocker.Kind != string(blocker.CapabilityWorkflowsPermission) || !it.Blocker.Capability || it.Blocker.Permission != "workflows" {
 		t.Fatalf("row blocker = %+v", it.Blocker)
 	}
-	if it.Blocker.Short != "App lacks workflows permission" {
+	if it.Blocker.Short != "Workflow push permission blocked" {
 		t.Fatalf("pill word = %q", it.Blocker.Short)
 	}
 	bctx := blockerOptionsContext{AppSettingsURL: "https://github.com/apps/hive/installations/new", PatchWhy: decisionWhyPatchNoIdentity}
@@ -52,10 +52,10 @@ func TestDecisionForBlockerWorkflowsPermission(t *testing.T) {
 	if d == nil {
 		t.Fatal("nil decision")
 	}
-	if !strings.HasPrefix(d.Question, "Hive can't do this one: the GitHub App has no `workflows` permission, so it cannot push changes to .github/workflows/*.") || !strings.Contains(d.Question, "(a) grant the App `workflows: write`") || !strings.Contains(d.Question, "(d) keep waiting") {
+	if !strings.HasPrefix(d.Question, "Hive couldn't push changes to .github/workflows/* with the reporting token.") || !strings.Contains(d.Question, "trusted tier carries `workflows: write`") || !strings.Contains(d.Question, "(d) keep waiting") {
 		t.Fatalf("question = %q", d.Question)
 	}
-	if !strings.HasPrefix(d.Blocker, "Blocked · App lacks workflows permission") || !strings.Contains(d.Blocker, "cannot push (no `workflows` permission)") {
+	if !strings.HasPrefix(d.Blocker, "Blocked · Workflow push permission blocked") || !strings.Contains(d.Blocker, "cannot push (no `workflows` permission)") {
 		t.Fatalf("blocker line = %q", d.Blocker)
 	}
 	if d.BlockerReason != "blocker:capability:workflows-permission" {
@@ -205,11 +205,11 @@ func TestDelegatedDecisionOnCapabilityBlockerIsNoEffect(t *testing.T) {
 	if res == nil || res.Action != rowActionNoEffect || res.Why != "blocker:capability:workflows-permission" {
 		t.Fatalf("result = %+v", res)
 	}
-	if !strings.HasPrefix(res.Outcome, "Hive can't do this one: the GitHub App has no `workflows` permission") || !strings.Contains(res.Next, "(a) grant the App `workflows: write`") {
+	if !strings.HasPrefix(res.Outcome, "Hive couldn't push changes to .github/workflows/* with the reporting token") || !strings.Contains(res.Next, "(a) grant the App `workflows: write`") {
 		t.Fatalf("outcome=%q next=%q", res.Outcome, res.Next)
 	}
 	labels := optionLabels(res.Options)
-	for _, want := range []string{"Grant the App `workflows: write`", "Re-check permissions", "Mark partially-addressed and close", "Keep waiting"} {
+	for _, want := range []string{"Check `workflows: write` in App settings", "Re-check permissions", "Mark partially-addressed and close", "Keep waiting"} {
 		if !strings.Contains(strings.Join(labels, "|"), want) {
 			t.Fatalf("options %v missing %q", labels, want)
 		}
@@ -306,7 +306,7 @@ func TestRepoItemBlockerRecheck(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
 		t.Fatal(err)
 	}
-	if !resp.OK || resp.Granted || resp.Released != 0 || resp.Permission != "workflows" || resp.Result.Action != rowActionNoEffect || !strings.Contains(resp.Result.Outcome, "Still missing") {
+	if !resp.OK || resp.Granted || resp.Released != 0 || resp.Permission != "workflows" || resp.Result.Action != rowActionNoEffect || !strings.Contains(resp.Result.Outcome, "App lacks") || !strings.Contains(resp.Result.Outcome, "GitHub App permissions") {
 		t.Fatalf("resp = %+v", resp)
 	}
 	if stageTrackerBlockerFor("testorg/testrepo", 7) == nil {

@@ -131,6 +131,7 @@ run_wrapper() {
   [[ "$out" == *"needs an explicit PR number or URL"* ]] && gate=no-identifier
   [[ "$out" == *"is not on the hive's allowlist"* ]] && gate=surface
   [[ "$out" == *"reason=ci_watch_blocked"* ]] && gate=ci_watch_blocked
+  [[ "$out" == *"reason=body_file_reference"* ]] && gate=file-reference
 
   echo "exit=${rc} stub=${reached} gate=${gate}"
   # Surface wrapper output only when debugging a failure.
@@ -399,6 +400,53 @@ assert_reached "repo fork (contributor flow) reaches gh" \
   "$(run_wrapper "ISSUES_PRS_MERGE" 5 -- repo fork owner/repo --clone=false)"
 assert_reached "read-only gh api reaches gh" \
   "$(run_wrapper "ISSUES_PRS_MERGE" 5 -- api repos/owner/repo/pulls)"
+
+# ── #20789: a body that is only a file reference is refused ─────────────────
+# `gh api -f body=@reply.md` posts the literal filename; only `-F` reads it.
+# The allowed cases assert only that THIS gate stayed quiet: whether a later
+# gate or the stub decides them is not what is under test here.
+assert_not_file_reference() {
+  local label="$1" result="$2"
+  if [[ "$result" != *"gate=file-reference"* && "$result" != harness-error* ]]; then
+    echo "  PASS: $label"
+    PASS=$((PASS + 1))
+  else
+    echo "  FAIL: $label"
+    echo "        got '$result', want the file-reference gate not to fire"
+    FAIL=$((FAIL + 1))
+  fi
+}
+echo "-- #20789 file-reference comment bodies --"
+assert_blocked "gh api -f body=@reply.md is refused" \
+  "$(run_wrapper "ISSUES_PRS_MERGE" 5 -- api repos/owner/repo/issues/1/comments -f body=@reply-6119971561.md)" file-reference
+assert_blocked "gh api -fbody=@reply.md (attached) is refused" \
+  "$(run_wrapper "ISSUES_PRS_MERGE" 5 -- api repos/owner/repo/issues/1/comments -fbody=@reply.md)" file-reference
+assert_blocked "gh api --raw-field body=@dir/reply is refused" \
+  "$(run_wrapper "ISSUES_PRS_MERGE" 5 -- api repos/owner/repo/issues/1/comments --raw-field body=@out/reply)" file-reference
+assert_blocked "gh api --raw-field=body=@reply.md is refused" \
+  "$(run_wrapper "ISSUES_PRS_MERGE" 5 -- api repos/owner/repo/issues/1/comments --raw-field=body=@reply.md)" file-reference
+assert_blocked "gh pr comment --body @reply.md is refused" \
+  "$(run_wrapper "ISSUES_PRS_MERGE" 5 -- pr comment 1 --repo owner/repo --body @reply.md)" file-reference
+assert_blocked "gh issue comment -b @reply.md is refused" \
+  "$(run_wrapper "ISSUES_PRS_MERGE" 5 -- issue comment 1 --repo owner/repo -b @reply.md)" file-reference
+assert_not_file_reference "gh api -F body=@reply.md (reads the file) is not refused" \
+  "$(run_wrapper "ISSUES_PRS_MERGE" 5 -- api repos/owner/repo/issues/1/comments -F body=@reply.md)"
+assert_not_file_reference "gh api -f body=@octocat (a mention) is not refused" \
+  "$(run_wrapper "ISSUES_PRS_MERGE" 5 -- api repos/owner/repo/issues/1/comments -f body=@octocat)"
+assert_not_file_reference "gh pr comment --body @octocat (a mention) is not refused" \
+  "$(run_wrapper "ISSUES_PRS_MERGE" 5 -- pr comment 1 --repo owner/repo --body @octocat)"
+assert_not_file_reference "gh pr comment with a mention and prose is not refused" \
+  "$(run_wrapper "ISSUES_PRS_MERGE" 5 -- pr comment 1 --repo owner/repo --body '@octocat see reply.md')"
+# The filesystem arm: a dot-free token that names a regular file in the
+# working directory is a file reference, but a directory of the same shape
+# (clones live at /tmp/<repo>) must not turn a real mention into a refusal.
+FSPROBE="${WORK}/fsprobe"
+mkdir -p "${FSPROBE}/octodir"
+: >"${FSPROBE}/replyfile"
+assert_blocked "gh pr comment --body @replyfile (a regular file in cwd) is refused" \
+  "$(cd "$FSPROBE" && run_wrapper "ISSUES_PRS_MERGE" 5 -- pr comment 1 --repo owner/repo --body @replyfile)" file-reference
+assert_not_file_reference "gh pr comment --body @octodir (a directory, not a file) is not refused" \
+  "$(cd "$FSPROBE" && run_wrapper "ISSUES_PRS_MERGE" 5 -- pr comment 1 --repo owner/repo --body @octodir)"
 
 # The allowlist admits `pr merge` as a VERB; the merge-eligibility allowlist is
 # what actually decides it. Asserting gate=eligibility here proves the surface

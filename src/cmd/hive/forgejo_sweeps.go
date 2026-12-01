@@ -82,15 +82,20 @@ func forgejoSweeperFor(cfg *config.Config, deps forgejoSweepDeps) *forgesweep.Sw
 	blocking = append(blocking, cfg.Governor.Labels.ReadyForReviewLabelOrDefault())
 	blocking = append(blocking, github.DefaultReadyForReviewLabel, github.DefaultDecisionNeededLabel)
 	blocking = append(blocking, cfg.Governor.Labels.Exempt...)
+	var contributorLogins []string
+	if in := cfg.Forgejo.Integration; in != nil && strings.TrimSpace(in.ContributorLogin) != "" {
+		contributorLogins = []string{in.ContributorLogin}
+	}
 	s := &forgesweep.Sweeper{
-		Repos:            repos,
-		API:              func(repo string) (forge.SweepAPI, error) { return forgejoSweepAPIForRepo(cfg, repo) },
-		AutoMergeEnabled: cfg.RepoAutoMergeEnabled,
-		AutoMergeLabel:   cfg.Governor.Labels.AutoMerge,
-		BlockingLabels:   blocking,
-		MaxMerges:        cfg.AutoMerge.MaxMerges,
-		Mutation:         deps.Mutation,
-		Logger:           deps.Logger,
+		ContributorLogins: contributorLogins,
+		Repos:             repos,
+		API:               func(repo string) (forge.SweepAPI, error) { return forgejoSweepAPIForRepo(cfg, repo) },
+		AutoMergeEnabled:  cfg.RepoAutoMergeEnabled,
+		AutoMergeLabel:    cfg.Governor.Labels.AutoMerge,
+		BlockingLabels:    blocking,
+		MaxMerges:         cfg.AutoMerge.MaxMerges,
+		Mutation:          deps.Mutation,
+		Logger:            deps.Logger,
 	}
 	if gate := deps.Gate; gate != nil {
 		s.Gate = func(repo string, item writeback.Item, kind writeback.Kind, preview string) writeback.Decision {
