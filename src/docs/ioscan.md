@@ -233,6 +233,14 @@ unscored. Each such string gets its own audit entry with the cause
 call was made for it. Text from a flagged source is still withheld in
 either fail mode. The next pass tries the endpoint again.
 
+**Outcome counts.** Settings → Security → Input Defense shows how the
+classifier's work came out over the last 24 hours, counted from the
+`ioscan_classifier` audit entries: scored, skipped for the per-pass call
+limit (`budget_exhausted`), skipped for the daily quota, and failed, split
+by cause with the number withheld under fail-closed. When any text was not
+scored the card says how much. The counts come from
+`GET /api/ioscan/classifier-outcomes?hours=N` (read-write role, default 24).
+
 **CLI backend.** A hive with no model endpoint, for example one whose agents
 all run on subscription CLIs, can run the classifier through a CLI instead
 with `classifier.backend`. Empty (the default) keeps the HTTP endpoint path

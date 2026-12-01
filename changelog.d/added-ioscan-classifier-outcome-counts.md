@@ -1,0 +1,1 @@
+- Settings, Security, Input Defense now shows how the input classifier's work came out over the last 24 hours: scored, skipped for the per-pass call limit (`budget_exhausted`), skipped for the daily quota, and failed by cause, with the share of text left unscored called out. The counts are served by `GET /api/ioscan/classifier-outcomes`.
