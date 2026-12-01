@@ -415,7 +415,7 @@ func (r *forgeRequestRelay) handlePushBranch(ctx context.Context, path string) {
 			return
 		}
 		if !req.ForceWithLease {
-			if _, err := forgePushExec(ctx, gitDir, pushEnv, "merge-base", "--is-ancestor", exemptOldSHA, sha); err != nil {
+			if _, err := forgePushExec(ctx, gitDir, github.ExemptPushHistoryEnv(pushEnv), "merge-base", "--is-ancestor", exemptOldSHA, sha); err != nil {
 				deny("exempt person's change request push is not a fast-forward or its history could not be read")
 				return
 			}

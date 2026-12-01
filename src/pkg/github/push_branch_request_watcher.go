@@ -546,8 +546,8 @@ func (c *Client) handleOnePushBranchRequest(ctx context.Context, path string, no
 			return
 		}
 		if !req.ForceWithLease {
-			if _, err := pushBranchExec(ctx, gitDir, pushEnv, "git", "merge-base", "--is-ancestor", exemptOld, sha); err != nil {
-				c.recordPushBranchFailure(path, req, attempts, "exempt person's PR: push is not a fast-forward or its history could not be read", nowFn)
+			if _, err := pushBranchExec(ctx, gitDir, ExemptPushHistoryEnv(pushEnv), "git", "merge-base", "--is-ancestor", exemptOld, sha); err != nil {
+				c.denyPushBranchRequest(path, req, "exempt person's PR: push is not a fast-forward or its history could not be read", nowFn)
 				return
 			}
 		}

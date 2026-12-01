@@ -753,6 +753,12 @@ func TestForgeRelayExemptPersonPRIdentity(t *testing.T) {
 			h.relay.scanOnce(context.Background())
 			var resp github.PushBranchResponse
 			readRelayResult(t, path, &resp)
+			for _, c := range h.calls {
+				joined := strings.Join(c.env, "\n")
+				if c.args[0] == "merge-base" && (!strings.Contains(joined, "GIT_NO_REPLACE_OBJECTS=1") || !strings.Contains(joined, "=core.commitGraph")) {
+					t.Errorf("fast-forward check reads the agent-owned commit-graph or replace refs: %v", c.env)
+				}
+			}
 			pushes := h.pushCalls()
 			if tc.pushed {
 				if !resp.OK || len(pushes) != 1 {

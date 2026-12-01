@@ -14,9 +14,9 @@ func TestPushBranchExemptPersonIdentity(t *testing.T) {
 	const old = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	const head = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	cases := []struct {
-		name, author, committer                                                        string
+		name, author, committer                                                         string
 		shallow, logError, remoteError, truncated, missingRemote, nonFastForward, force bool
-		wantPush, wantDenied                                                           bool
+		wantPush, wantDenied                                                            bool
 	}{
 		{name: "lane identities", author: "scanner", committer: "scanner", wantPush: true},
 		{name: "another lane", author: "other", committer: "scanner", force: true, wantPush: true},
@@ -27,7 +27,7 @@ func TestPushBranchExemptPersonIdentity(t *testing.T) {
 		{name: "remote failure", author: "scanner", committer: "scanner", remoteError: true},
 		{name: "truncated history", author: "scanner", committer: "scanner", truncated: true},
 		{name: "missing remote head", author: "scanner", committer: "scanner", missingRemote: true},
-		{name: "non fast forward", author: "scanner", committer: "scanner", nonFastForward: true},
+		{name: "non fast forward", author: "scanner", committer: "scanner", nonFastForward: true, wantDenied: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -74,6 +74,10 @@ func TestPushBranchExemptPersonIdentity(t *testing.T) {
 							return head + "\x00" + identity(tc.author) + "\x00" + identity(tc.committer) + "\x00", nil
 						}
 					case "merge-base":
+						joined := strings.Join(env, "\n")
+						if !strings.Contains(joined, "GIT_NO_REPLACE_OBJECTS=1") || !strings.Contains(joined, "=core.commitGraph") {
+							t.Errorf("fast-forward check reads the agent-owned commit-graph or replace refs: %v", env)
+						}
 						if tc.nonFastForward {
 							return "", errors.New("not ancestor")
 						}

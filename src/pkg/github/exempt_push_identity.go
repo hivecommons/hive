@@ -17,11 +17,10 @@ var ErrExemptPushIdentity = errors.New("not authored and committed by a hive lan
 // The caller must bind the subsequent push to the returned remote head with
 // an explicit lease, and separately preserve its non-force push policy.
 // exec runs git with the isolated git directory and its authenticated env.
+// Any later history read, such as the caller's fast-forward check, must use
+// ExemptPushHistoryEnv too.
 func ExemptPushIdentityCheck(ctx context.Context, dir string, env []string, remote, branch, head string, lane gitidentity.SignoffLane, exec func(context.Context, string, []string, ...string) (string, error)) (string, error) {
-	// The object store is agent-writable: ignore replace refs and any
-	// commit-graph file, so parents come from the commit objects themselves
-	// and a crafted graph cannot narrow the old..head walk.
-	env = withGitConfig(append(append([]string(nil), env...), "GIT_NO_REPLACE_OBJECTS=1"), "core.commitGraph", "false")
+	env = ExemptPushHistoryEnv(env)
 	ref := "refs/heads/" + branch
 	remoteHead, err := exec(ctx, dir, env, "ls-remote", "--refs", remote, ref)
 	if err != nil {
@@ -62,6 +61,14 @@ func ExemptPushIdentityCheck(ctx context.Context, dir string, env []string, remo
 		}
 	}
 	return old, nil
+}
+
+// ExemptPushHistoryEnv returns a copy of env for reading history from the
+// agent-writable object store: it ignores replace refs and any commit-graph
+// file, so parents come from the commit objects themselves and a crafted
+// graph cannot narrow the old..head walk or fake an ancestry check.
+func ExemptPushHistoryEnv(env []string) []string {
+	return withGitConfig(append(append([]string(nil), env...), "GIT_NO_REPLACE_OBJECTS=1"), "core.commitGraph", "false")
 }
 
 // withGitConfig adds one command-scope git config pair after any pairs env
