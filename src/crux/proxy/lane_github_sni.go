@@ -29,10 +29,11 @@ import (
 // is not GitHub, the bytes are replayed and the tunnel proceeds as before.
 // When it names a host the proxy terminates by name (github.com,
 // api.github.com, Linear, forge hosts) that the target did not, the
-// connection is handled as a CONNECT to that host: github.com goes through
-// the guard relay, the others through the full gate chain. Any other GitHub
-// host (a registered GHE host, codeload and other *.github.com names) reached
-// that way is refused. A ClientHello that cannot be read within
+// connection is handled as a CONNECT to that host: github.com and validated
+// GHE hosts use the guard relay, and other inspected hosts use the full gate chain.
+// Any other GitHub
+// host (including a GHE host without a validated bundle) reached that way is
+// refused. A ClientHello that cannot be read within
 // innerClientHelloTimeout, that does not parse, or that carries an IP-literal
 // SNI is refused: it is never tunneled unread. One with no SNI (what every
 // client sends for https://<address>/) is tunneled as before.
@@ -43,8 +44,8 @@ import (
 //
 // The hive's own control plane and the operator rollback
 // HIVE_PROXY_LANE_GITHUB_TUNNEL=true keep the old behaviour. Registered GHE
-// hosts reached by name keep the tunnel until the proxy can trust their CA
-// (#20859). People's dashboard terminal sessions (agent.IsUserSessionUID)
+// hosts are guarded only after their host-specific CA passes boot validation.
+// People's dashboard terminal sessions (agent.IsUserSessionUID)
 // are not lanes and keep the old behaviour (guardIdentity). Not covered: a
 // client that sends no SNI or a non-GitHub SNI to a GitHub address and then
 // speaks to GitHub under that name; by hostname that is indistinguishable

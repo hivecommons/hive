@@ -1,0 +1,1 @@
+- Protect registered GitHub Enterprise hosts from lane pushes to a person's PR branch when their configured CA bundle passes the proxy's startup TLS check.

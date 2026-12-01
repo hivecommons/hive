@@ -287,6 +287,10 @@ type GitHubProxy struct {
 	// every upstream dial direct.
 	upstream *upstreamproxy.Selector
 
+	// gheRoots contains only host-specific bundles that passed boot validation.
+	gheMu    sync.RWMutex
+	gheRoots map[string]*x509.CertPool
+
 	canariesEnabled  bool
 	canaryFailClosed bool
 	canaryRegistry   CanaryScanner
@@ -408,13 +412,15 @@ func newGitHubProxyWithCA(caCert tls.Certificate, caX509 *x509.Certificate, logg
 		githubReserveFloor:     func() int { return config.DefaultGitHubAgentReserveFloor },
 	}
 
-	// Pre-warm cert cache for known GitHub hosts to avoid startup burst
+	// Pre-warm cert cache for known GitHub hosts to avoid startup burst.
+	githubHostsMu.RLock()
 	for host := range githubHosts {
 		if cert, err := p.forgeCert(host); err == nil {
 			_ = cert
 			logger.Info("pre-warmed cert cache", "host", host)
 		}
 	}
+	githubHostsMu.RUnlock()
 
 	return p
 }

@@ -52,6 +52,7 @@ func (p *GitHubProxy) hostNeedsMITMFor(host, agentName string) bool {
 // Handles both explicit HTTP CONNECT proxy requests and transparent
 // iptables-redirected TLS connections (detected by TLS ClientHello).
 func (p *GitHubProxy) Start() error {
+	p.checkGHEHosts()
 	ln, err := net.Listen("tcp", p.listenAddr)
 	if err != nil {
 		return fmt.Errorf("listen %s: %w", p.listenAddr, err)
