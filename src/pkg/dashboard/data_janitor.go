@@ -42,3 +42,12 @@ func (s *Server) reconcileDataJanitorAlert() {
 // the hive process cannot delete it directly (see removeTree). The data
 // janitor uses it so trees owned by agent UIDs are reclaimable.
 func RemoveTree(path string) error { return removeTree(path) }
+
+// WithAgentConfigLock runs fn while holding the lock the agent config
+// writers hold, so a reader can range over cfg.Agents (which those writers
+// change in place) without a concurrent map read and write.
+func (s *Server) WithAgentConfigLock(fn func()) {
+	s.agentConfigMu.Lock()
+	defer s.agentConfigMu.Unlock()
+	fn()
+}

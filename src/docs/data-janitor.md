@@ -21,16 +21,18 @@ item, so an item still being written to is never selected.
 
 | Rule | Selects | Default retention |
 |---|---|---|
-| `worktrees` | Linked git worktrees under `/data/home/*` and `/data/agents/*/*` clones. A worktree qualifies only when its branch is merged into `origin/HEAD` or its upstream branch was deleted (`[gone]`), it has no uncommitted changes to tracked files, and it is not locked or detached. Metadata for worktrees whose directory is already gone is cleared with `git worktree prune`. | 7 days |
+| `worktrees` | Linked git worktrees under `/data/home/*` and `/data/agents/*/*` clones. A worktree qualifies only when its branch is merged into `origin/HEAD` or its upstream branch was deleted (`[gone]`), it has no uncommitted work (no modified tracked files and no new untracked files; ignored build output does not count), and it is not locked or detached. Metadata for worktrees whose directory is already gone is cleared with `git worktree prune`. | 7 days |
 | `caches` | Individual files in `/data/home/.cache/go-build`, `/data/home/.cache/pip`, `/data/home/.npm/_cacache` and `/data/home/go/pkg/mod/cache/download`, plus `extra_cache_dirs`. | 14 days |
 | `tmp` | Files in `/data/tmp` and `/data/home/tmp`, plus `extra_tmp_dirs`, and the empty directories they leave. | 3 days |
-| `logs` | Rotated logs only (`*.log.N`, `*.gz`, or a date in the name) in `data.logs_dir` and `/data/agents/*/.bob/.bob-errors`. The file a process is writing to is never selected. | 14 days |
+| `logs` | Rotated logs only (`*.log.N`, `*.gz`, or a date in the name) in `data.logs_dir` and `/data/agents/*/.bob/.bob-errors`. The file a process is writing to is never selected. The retention is never shorter than `governor.logging.max_age_days`. | 14 days |
 | `transcripts` | CLI transcripts (`*.jsonl`) in `data.claude_sessions_dir`. The default matches the token scanners' 30-day window, so dashboard token history is not cut short. | 30 days |
-| `orphan_agents` | Directories under `/data/agents` and `/data/home/agents` named for an agent that is no longer in `hive.yaml` (replicas such as `scanner-2` count as `scanner`). | 14 days |
+| `orphan_agents` | Workspace directories under `/data/agents` of agents the operator removed: names in `removed_agents` (replicas such as `guide-2` count as `guide`) that are not configured again. An unrecognised name alone is never treated as an orphan. Interactive homes under `/data/home/agents`, which hold CLI credentials and memory, are never swept. | 14 days |
 
 The janitor also runs the older session-state and agent-home prunes
 (`src/pkg/sessionprune`) on the same schedule. Before this change those prunes
 ran once at startup only, because their loop stopped as soon as it was wired.
+They run in dry-run mode too: they predate the janitor and are not part of its
+dry-run contract.
 
 The hourly workspace sweep (`HIVE_WORKSPACE_CLEANUP_*`, `pkg/dashboard/workspace_cleanup.go`)
 is separate and unchanged. It removes non-git scratch entries from agent
@@ -51,16 +53,20 @@ is refused when it is, is inside, or contains any of these:
 - anything in `extra_protected_paths`
 
 Live user-session worktrees under `/data/session-sandbox` are skipped. They have
-their own sweeper that knows which sessions are alive.
+their own sweeper that knows which sessions are alive. Shared crux state beside
+the agent workspaces (`/data/agents/sandbox`, `sandbox-runs`,
+`sandbox-review-spools`, `gates`, `runs`, `signals`, `checkouts`) is protected.
+
+Rules never follow symlinks. A rule root with a symlink anywhere below `/data`
+is skipped. Only regular files and symlinks are selected, never sockets, FIFOs
+or device files.
 
 The orphan rule has two extra safety checks:
 
-- It does nothing when the hive has no configured agents.
+- It acts only on tombstoned agents (`removed_agents`). With none, it does
+  nothing.
 - It skips a whole root when it would remove more than
-  `orphan_max_fraction_percent` of the agent directories there.
-
-A config that failed to load its agents looks the same as one where every agent
-was deleted, so either check turns that case into a log line. A directory that
+  `orphan_max_fraction_percent` of the agent directories there. A directory that
 holds anything named like a credential (`auth.json`, `.credentials.json`,
 `*.pem`, `*.key`) is never removed by the orphan rule.
 
@@ -68,14 +74,15 @@ holds anything named like a credential (`auth.json`, `.credentials.json`,
 
 Every `size_guard_check_minutes`, the janitor measures `/data`. On CephFS this
 reads the `ceph.dir.rbytes` and `ceph.dir.rfiles` xattrs, which is two cheap
-reads. Elsewhere it walks the tree, up to 2,000,000 entries.
+reads. Elsewhere it uses statfs (used blocks and inodes of the volume holding
+`/data`). Only if statfs fails does it walk the tree, up to 2,000,000 entries.
 
 Capacity comes from `capacity_bytes` if that is set. Otherwise it is the
 subvolume quota (`ceph.quota.max_bytes`), and failing that, statfs.
 
 When usage reaches `size_guard_percent` (80% by default), the guard:
 
-1. runs the janitor immediately, at most once per `size_guard_cooldown_minutes`;
+1. runs the janitor immediately, unless any run finished within `size_guard_cooldown_minutes`;
 2. raises a yellow dashboard banner (`data-janitor-size-guard`) until usage
    falls back under the threshold;
 3. reports `guard_tripped` to the hub in the heartbeat, which raises a
@@ -143,14 +150,18 @@ The hub handles the volumes of pool slots and deleted hives
 
 - **Deprovision frees the volume.** Before it deletes the namespace of a
   dynamic-storage hive, the hub sets the bound PV's reclaim policy to `Delete`
-  and deletes the `hive-data` PVC. Without that step, a `Retain` storage class
+  (only when that PV's `claimRef` is this hive's `hive-data` claim) and
+  deletes the PVC. This also applies when an owner deletes their own hive. Without that step, a `Retain` storage class
   would keep the CephFS subvolume, and its bytes, after the hive is gone.
 - **Stale unclaimed slots are reported.** An unclaimed slot whose reported
-  `/data` is over `HIVE_HUB_SLOT_DATA_STALE_BYTES` (2 GiB) raises a
+  `/data` (measured within `HIVE_HUB_SLOT_DATA_MAX_AGE`, 6h) is over `HIVE_HUB_SLOT_DATA_STALE_BYTES` (2 GiB) raises a
   `slot-data-stale` info alert.
 - **Idle stale slots are reset.** Once such a slot has sat unclaimed for
-  `HIVE_HUB_SLOT_RESET_MIN_IDLE` (24h), the hourly lane removes its record and
-  deprovisions it, which deletes its PVC. The pool replenisher then seeds a
+  `HIVE_HUB_SLOT_RESET_MIN_IDLE` (24h), the hourly lane marks it `resetting`
+  (which the claim paths never pick), waits a few seconds, re-reads it, and
+  only if it is still `resetting` removes its record and deprovisions it,
+  which deletes its PVC. A claim that raced the mark wins, and the reset backs
+  off. The pool replenisher then seeds a
   fresh slot with a clean volume. At most `HIVE_HUB_SLOT_RESETS_PER_PASS` (1)
   slots are reset per cluster per pass. Set
   `HIVE_HUB_SLOT_STORAGE_RESET_ENABLED=false` to report without resetting.

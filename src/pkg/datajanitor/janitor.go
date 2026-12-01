@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"sort"
 	"sync"
 	"time"
@@ -78,7 +79,7 @@ type Janitor struct {
 	s      Settings
 	git    Git
 	remove Remover
-	known  func() []string
+	agents func() (known, removed []string)
 	extra  func(ctx context.Context)
 	logger *slog.Logger
 	now    func() time.Time
@@ -87,6 +88,9 @@ type Janitor struct {
 
 	mu     sync.Mutex
 	status Status
+	// lastRunAt is when any run last finished; the guard's cooldown counts
+	// from it, so a startup run over the threshold is not repeated at once.
+	lastRunAt *time.Time
 }
 
 // Option customises a Janitor.
@@ -98,11 +102,16 @@ func WithGit(g Git) Option { return func(j *Janitor) { j.git = g } }
 // WithRemover sets how paths are deleted (default os.RemoveAll).
 func WithRemover(r Remover) Option { return func(j *Janitor) { j.remove = r } }
 
-// WithKnownAgents supplies the configured agent names, read at each run.
-func WithKnownAgents(f func() []string) Option { return func(j *Janitor) { j.known = f } }
+// WithAgents supplies, at each run, the configured agent names and the
+// tombstoned (removed_agents) names. Only tombstoned agents' directories are
+// ever treated as orphans.
+func WithAgents(f func() (known, removed []string)) Option {
+	return func(j *Janitor) { j.agents = f }
+}
 
-// WithExtra runs f at the start of every non-dry run. The hive uses it to run
-// the existing session-state and agent-home prunes on the same schedule.
+// WithExtra runs f at the start of every run, dry-run included: the hive uses
+// it for the session-state and agent-home prunes, which predate the janitor
+// and are not part of its dry-run contract.
 func WithExtra(f func(ctx context.Context)) Option { return func(j *Janitor) { j.extra = f } }
 
 // WithClock overrides time.Now (tests).
@@ -117,7 +126,7 @@ func New(s Settings, logger *slog.Logger, opts ...Option) *Janitor {
 		s:       s,
 		git:     ExecGit{},
 		remove:  os.RemoveAll,
-		known:   func() []string { return nil },
+		agents:  func() ([]string, []string) { return nil, nil },
 		logger:  logger,
 		now:     time.Now,
 		trigger: make(chan string, 1),
@@ -203,15 +212,24 @@ func (j *Janitor) Start(ctx context.Context) {
 func (j *Janitor) RunOnce(ctx context.Context, trigger string) Report {
 	start := j.now()
 	rep := Report{Trigger: trigger, DryRun: j.s.DryRun, StartedAt: start, Rules: map[string]*RuleReport{}}
-	if j.extra != nil && !j.s.DryRun {
+	if j.extra != nil {
 		j.extra(ctx)
 	}
 	g := newGuard(j.s)
-	known := map[string]bool{}
-	for _, n := range j.known() {
-		known[n] = true
+	knownNames, removedNames := j.agents()
+	set := func(names []string) map[string]bool {
+		m := make(map[string]bool, len(names))
+		for _, n := range names {
+			m[n] = true
+		}
+		return m
 	}
-	sel := &selector{s: j.s, git: j.git, known: known, now: start, prune: map[string]bool{},
+	rootResolved, err := filepath.EvalSymlinks(filepath.Clean(j.s.DataRoot))
+	if err != nil {
+		rootResolved = filepath.Clean(j.s.DataRoot)
+	}
+	sel := &selector{s: j.s, rootResolved: rootResolved, git: j.git, known: set(knownNames), removed: set(removedNames),
+		now: start, prune: map[string]bool{},
 		warn: func(msg string, args ...any) { j.logger.Warn(msg, args...) }}
 
 	removedWorktree := map[string]bool{}
@@ -271,7 +289,7 @@ func (j *Janitor) RunOnce(ctx context.Context, trigger string) Report {
 		}
 		for rule, roots := range emptyDirRules {
 			if ret := j.retention(rule); ret > 0 {
-				rep.FreedDirs += int64(removeEmptyDirs(roots(j.s), start.Add(-ret), g))
+				rep.FreedDirs += int64(sel.removeEmptyDirs(roots(j.s), start.Add(-ret), g))
 			}
 		}
 	}
@@ -288,6 +306,8 @@ func (j *Janitor) RunOnce(ctx context.Context, trigger string) Report {
 		"failed", rep.Failed, "pruned_repos", rep.PrunedRepos, "duration", rep.FinishedAt.Sub(start).Round(time.Millisecond))
 
 	j.mu.Lock()
+	finished := rep.FinishedAt
+	j.lastRunAt = &finished
 	j.status.Runs++
 	if !rep.DryRun {
 		j.status.TotalFreedBytes += rep.FreedBytes
@@ -346,7 +366,7 @@ func (j *Janitor) CheckSize(ctx context.Context) bool {
 	}
 	now := j.now()
 	j.mu.Lock()
-	last := j.status.SizeGuard.LastTriggeredAt
+	last := j.lastRunAt
 	if last != nil && now.Sub(*last) < j.s.SizeGuardCooldown {
 		j.mu.Unlock()
 		return false

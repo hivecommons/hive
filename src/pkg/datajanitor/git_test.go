@@ -79,6 +79,22 @@ func TestExecGitAgainstRealRepo(t *testing.T) {
 	if dirty, err := g.Dirty(ctx, wt); err != nil || dirty {
 		t.Fatalf("clean worktree reported dirty=%v err=%v", dirty, err)
 	}
+	// A new file that was never added is uncommitted work too.
+	write(t, filepath.Join(wt, "new.txt"), "draft")
+	if dirty, err := g.Dirty(ctx, wt); err != nil || !dirty {
+		t.Fatalf("worktree with an untracked file reported dirty=%v err=%v", dirty, err)
+	}
+	if err := os.Remove(filepath.Join(wt, "new.txt")); err != nil {
+		t.Fatal(err)
+	}
+	// Ignored build output is not.
+	write(t, filepath.Join(wt, ".gitignore"), "out/\n")
+	gitT(t, wt, "add", ".gitignore")
+	gitT(t, wt, "commit", "-q", "-m", "ignore")
+	write(t, filepath.Join(wt, "out", "bin"), "x")
+	if dirty, err := g.Dirty(ctx, wt); err != nil || dirty {
+		t.Fatalf("ignored output reported dirty=%v err=%v", dirty, err)
+	}
 	write(t, filepath.Join(wt, "g.txt"), "changed")
 	if dirty, err := g.Dirty(ctx, wt); err != nil || !dirty {
 		t.Fatalf("modified worktree reported dirty=%v err=%v", dirty, err)

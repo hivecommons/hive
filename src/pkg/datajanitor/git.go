@@ -130,10 +130,10 @@ func (g ExecGit) BranchState(ctx context.Context, repo, branch string) (BranchSt
 	return BranchActive, err
 }
 
-// Dirty reports whether tracked files in the worktree have uncommitted
-// changes. Untracked build output does not count.
+// Dirty reports whether the worktree has uncommitted work: modified tracked
+// files or new untracked files. Ignored files (build output) do not count.
 func (g ExecGit) Dirty(ctx context.Context, worktree string) (bool, error) {
-	out, err := g.run(ctx, worktree, "status", "--porcelain", "--untracked-files=no")
+	out, err := g.run(ctx, worktree, "status", "--porcelain", "--untracked-files=normal")
 	if err != nil {
 		return true, err
 	}

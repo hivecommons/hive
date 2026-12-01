@@ -32,6 +32,14 @@ func DefaultProtectedPaths(dataRoot string) []string {
 		j("proxy-ca.pem"),
 		j("webhook-relay.key"),
 		j("hive-id"),
+		// Shared crux state that lives beside the agent workspaces.
+		j("agents", "sandbox"),
+		j("agents", "sandbox-runs"),
+		j("agents", "sandbox-review-spools"),
+		j("agents", "gates"),
+		j("agents", "runs"),
+		j("agents", "signals"),
+		j("agents", "checkouts"),
 		// CLI credentials and settings on the shared HOME.
 		j("home", ".claude", ".credentials.json"),
 		j("home", ".claude.json"),

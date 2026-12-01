@@ -17,7 +17,7 @@ type Usage struct {
 	Files         int64     `json:"files"`
 	CapacityBytes int64     `json:"capacity_bytes,omitempty"`
 	Percent       float64   `json:"percent,omitempty"`
-	Source        string    `json:"source"`            // "cephfs" or "walk"
+	Source        string    `json:"source"`            // "cephfs", "statfs" or "walk"
 	Partial       bool      `json:"partial,omitempty"` // walk stopped at the file cap
 	MeasuredAt    time.Time `json:"measured_at"`
 }
@@ -25,6 +25,7 @@ type Usage struct {
 // Usage sources.
 const (
 	SourceCephFS = "cephfs"
+	SourceStatfs = "statfs"
 	SourceWalk   = "walk"
 )
 
@@ -52,25 +53,41 @@ func xattrInt(path, name string) (int64, bool) {
 	return v, err == nil
 }
 
-// statfsCapacity is a seam for tests.
-var statfsCapacity = func(path string) (int64, error) {
-	var st unix.Statfs_t
-	if err := unix.Statfs(path, &st); err != nil {
-		return 0, err
-	}
-	return int64(st.Blocks) * int64(st.Bsize), nil //nolint:gosec // block counts fit in int64
+// fsStat is the part of statfs the janitor uses.
+type fsStat struct {
+	TotalBytes, UsedBytes, UsedInodes int64
 }
 
-// MeasureUsage sizes root. On CephFS it reads the recursive xattrs; anywhere
-// else it walks the tree, stopping after maxFiles entries. Capacity comes from
-// capacityOverride, then the CephFS quota, then statfs.
+// statfs is a seam for tests.
+var statfs = func(path string) (fsStat, error) {
+	var st unix.Statfs_t
+	if err := unix.Statfs(path, &st); err != nil {
+		return fsStat{}, err
+	}
+	bsize := int64(st.Bsize) //nolint:gosec // block size fits in int64
+	return fsStat{
+		TotalBytes: int64(st.Blocks) * bsize,          //nolint:gosec // block counts fit in int64
+		UsedBytes:  int64(st.Blocks-st.Bfree) * bsize, //nolint:gosec // block counts fit in int64
+		UsedInodes: int64(st.Files) - int64(st.Ffree), //nolint:gosec // inode counts fit in int64
+	}, nil
+}
+
+// MeasureUsage sizes root. On CephFS it reads the recursive xattrs. Anywhere
+// else it uses statfs (used blocks and inodes of the volume holding root),
+// which costs nothing; only when statfs fails does it walk the tree, stopping
+// after maxFiles entries. Capacity comes from capacityOverride, then the
+// CephFS quota, then statfs.
 func MeasureUsage(root string, capacityOverride, maxFiles int64, now time.Time) (Usage, error) {
 	u := Usage{MeasuredAt: now}
-	if b, ok := xattrInt(root, xattrRBytes); ok {
+	st, stErr := statfs(root)
+	switch b, ok := xattrInt(root, xattrRBytes); {
+	case ok:
 		files, _ := xattrInt(root, xattrRFiles)
 		subdirs, _ := xattrInt(root, xattrRSubdirs)
 		u.Bytes, u.Files, u.Source = b, files+subdirs, SourceCephFS
-	} else {
+	case stErr == nil:
+		u.Bytes, u.Files, u.Source = st.UsedBytes, st.UsedInodes, SourceStatfs
+	default:
 		if err := walkUsage(root, maxFiles, &u); err != nil {
 			return u, err
 		}
@@ -79,8 +96,8 @@ func MeasureUsage(root string, capacityOverride, maxFiles int64, now time.Time) 
 	if u.CapacityBytes <= 0 {
 		if q, ok := xattrInt(root, xattrQuota); ok && q > 0 {
 			u.CapacityBytes = q
-		} else if c, err := statfsCapacity(root); err == nil {
-			u.CapacityBytes = c
+		} else if stErr == nil {
+			u.CapacityBytes = st.TotalBytes
 		}
 	}
 	if u.CapacityBytes > 0 {

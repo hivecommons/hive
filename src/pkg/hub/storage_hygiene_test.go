@@ -68,18 +68,20 @@ func TestClassifySlotStorage(t *testing.T) {
 	old := now.Add(-48 * time.Hour)
 	threshold := 2 * gib
 	minIdle := 24 * time.Hour
-	big := &spoke.DataVolumeReport{Bytes: 5 * gib}
+	maxAge := 6 * time.Hour
+	fresh := now.Add(-time.Minute).Format(time.RFC3339)
+	big := &spoke.DataVolumeReport{Bytes: 5 * gib, MeasuredAt: fresh}
 
-	if v := classifySlotStorage(staleSlot("s1", old), big, now, threshold, minIdle); v != slotReset {
+	if v := classifySlotStorage(staleSlot("s1", old), big, now, threshold, minIdle, maxAge); v != slotReset {
 		t.Fatalf("idle stale slot: verdict %d, want reset", v)
 	}
-	if v := classifySlotStorage(staleSlot("s2", now.Add(-time.Hour)), big, now, threshold, minIdle); v != slotStale {
+	if v := classifySlotStorage(staleSlot("s2", now.Add(-time.Hour)), big, now, threshold, minIdle, maxAge); v != slotStale {
 		t.Fatalf("recently created slot: verdict %d, want stale (report only)", v)
 	}
-	if v := classifySlotStorage(staleSlot("s3", old), &spoke.DataVolumeReport{Bytes: gib}, now, threshold, minIdle); v != slotKeep {
+	if v := classifySlotStorage(staleSlot("s3", old), &spoke.DataVolumeReport{Bytes: gib, MeasuredAt: fresh}, now, threshold, minIdle, maxAge); v != slotKeep {
 		t.Fatalf("slot under threshold: verdict %d, want keep", v)
 	}
-	if v := classifySlotStorage(staleSlot("s4", old), nil, now, threshold, minIdle); v != slotKeep {
+	if v := classifySlotStorage(staleSlot("s4", old), nil, now, threshold, minIdle, maxAge); v != slotKeep {
 		t.Fatalf("unknown size: verdict %d, want keep", v)
 	}
 
@@ -88,22 +90,22 @@ func TestClassifySlotStorage(t *testing.T) {
 	customer.Status = statusAssigned
 	customer.Owner = "github:someone"
 	customer.Org = "acme"
-	if v := classifySlotStorage(customer, big, now, threshold, minIdle); v != slotKeep {
+	if v := classifySlotStorage(customer, big, now, threshold, minIdle, maxAge); v != slotKeep {
 		t.Fatalf("customer hive: verdict %d, want keep", v)
 	}
 	legacy := staleSlot("c2", old)
 	legacy.Status = ""
-	if v := classifySlotStorage(legacy, big, now, threshold, minIdle); v != slotKeep {
+	if v := classifySlotStorage(legacy, big, now, threshold, minIdle, maxAge); v != slotKeep {
 		t.Fatalf("legacy (empty status) hive: verdict %d, want keep", v)
 	}
 	notAdmin := staleSlot("c3", old)
 	notAdmin.Owner = "github:someone"
-	if v := classifySlotStorage(notAdmin, big, now, threshold, minIdle); v != slotKeep {
+	if v := classifySlotStorage(notAdmin, big, now, threshold, minIdle, maxAge); v != slotKeep {
 		t.Fatalf("available but not admin-owned: verdict %d, want keep", v)
 	}
 	vanity := staleSlot("c4", old)
 	vanity.VanityURL = "https://acme.example"
-	if v := classifySlotStorage(vanity, big, now, threshold, minIdle); v != slotKeep {
+	if v := classifySlotStorage(vanity, big, now, threshold, minIdle, maxAge); v != slotKeep {
 		t.Fatalf("slot with a vanity URL: verdict %d, want keep", v)
 	}
 
@@ -111,23 +113,43 @@ func TestClassifySlotStorage(t *testing.T) {
 	// idle clock.
 	reset := staleSlot("s5", old)
 	reset.AssignedAt = now.Add(-time.Hour).Format(time.RFC3339)
-	if v := classifySlotStorage(reset, big, now, threshold, minIdle); v != slotStale {
+	if v := classifySlotStorage(reset, big, now, threshold, minIdle, maxAge); v != slotStale {
 		t.Fatalf("recently recycled slot: verdict %d, want stale", v)
 	}
+	// A stale or missing measurement is never acted on.
+	oldMeasure := &spoke.DataVolumeReport{Bytes: 5 * gib, MeasuredAt: now.Add(-7 * time.Hour).Format(time.RFC3339)}
+	if v := classifySlotStorage(staleSlot("s7", old), oldMeasure, now, threshold, minIdle, maxAge); v != slotKeep {
+		t.Fatalf("stale measurement: verdict %d, want keep", v)
+	}
+	if v := classifySlotStorage(staleSlot("s8", old), &spoke.DataVolumeReport{Bytes: 5 * gib}, now, threshold, minIdle, maxAge); v != slotKeep {
+		t.Fatalf("unstamped measurement: verdict %d, want keep", v)
+	}
+	// A slot left "resetting" by an interrupted pass is resumed.
+	resuming := staleSlot("s9", old)
+	resuming.Status = slotStatusResetting
+	if v := classifySlotStorage(resuming, nil, now, threshold, minIdle, maxAge); v != slotReset {
+		t.Fatalf("interrupted reset: verdict %d, want reset", v)
+	}
+
 	// No parseable timestamps: never reset on missing data.
 	noTime := staleSlot("s6", old)
 	noTime.CreatedAt = ""
-	if v := classifySlotStorage(noTime, big, now, threshold, minIdle); v != slotStale {
+	if v := classifySlotStorage(noTime, big, now, threshold, minIdle, maxAge); v != slotStale {
 		t.Fatalf("slot without timestamps: verdict %d, want stale", v)
 	}
 }
 
 // fakeKubectlLog installs a kubectl that logs every call and answers the PVC
 // volumeName read with pvName.
-func fakeKubectlLog(t *testing.T, pvName string) string {
+// fakeKubectlLog installs a kubectl that logs every call, answers the PVC
+// volumeName read with pvName and the PV claimRef read with claimRef.
+func fakeKubectlLog(t *testing.T, pvName, claimRef string) string {
 	t.Helper()
 	logPath := filepath.Join(t.TempDir(), "calls.log")
-	writeFakeKubectl(t, "#!/bin/sh\necho \"$*\" >> "+logPath+"\ncase \"$*\" in *\"get pvc\"*) printf '"+pvName+"';; esac\nexit 0\n")
+	writeFakeKubectl(t, "#!/bin/sh\necho \"$*\" >> "+logPath+"\ncase \"$*\" in\n"+
+		"  *\"get pvc\"*) printf '"+pvName+"';;\n"+
+		"  *\"get pv \"*) printf '"+claimRef+"';;\n"+
+		"esac\nexit 0\n")
 	return logPath
 }
 
@@ -141,7 +163,7 @@ func readCalls(t *testing.T, path string) []string {
 }
 
 func TestReleaseDynamicPVCFlipsReclaimPolicyBeforeDelete(t *testing.T) {
-	logPath := fakeKubectlLog(t, "pvc-0123")
+	logPath := fakeKubectlLog(t, "pvc-0123", "hive-hosted-x/hive-data")
 	cluster := &ClusterConfig{ID: "c1", InCluster: true, StorageType: storageTypeDynamic}
 	releaseDynamicPVC(cluster, "hive-hosted-x", slog.Default())
 
@@ -165,7 +187,7 @@ func TestReleaseDynamicPVCFlipsReclaimPolicyBeforeDelete(t *testing.T) {
 }
 
 func TestReleaseDynamicPVCWithoutBoundPVOnlyDeletesClaim(t *testing.T) {
-	logPath := fakeKubectlLog(t, "")
+	logPath := fakeKubectlLog(t, "", "")
 	releaseDynamicPVC(&ClusterConfig{ID: "c1", InCluster: true}, "hive-hosted-y", slog.Default())
 	for _, c := range readCalls(t, logPath) {
 		if strings.Contains(c, "patch pv") {
@@ -174,10 +196,33 @@ func TestReleaseDynamicPVCWithoutBoundPVOnlyDeletesClaim(t *testing.T) {
 	}
 }
 
+func TestReleaseDynamicPVCLeavesForeignPVPolicy(t *testing.T) {
+	logPath := fakeKubectlLog(t, "pvc-shared", "other-ns/other-claim")
+	releaseDynamicPVC(&ClusterConfig{ID: "c1", InCluster: true}, "hive-hosted-z", slog.Default())
+	calls := readCalls(t, logPath)
+	for _, c := range calls {
+		if strings.Contains(c, "patch pv") {
+			t.Fatalf("patched a PV bound to another claim: %q", c)
+		}
+	}
+	if !strings.Contains(strings.Join(calls, "\n"), "delete pvc hive-data -n hive-hosted-z") {
+		t.Fatalf("claim not deleted: %v", calls)
+	}
+}
+
+// fastSlotReset removes the settle wait so the background teardown runs at
+// once; callers wait on provisionWG before asserting.
+func fastSlotReset(t *testing.T) {
+	t.Helper()
+	old := slotResetSettle
+	slotResetSettle = 0
+	t.Cleanup(func() { slotResetSettle = old })
+}
+
 func TestReconcileSlotStorageResetsOnlyIdleStaleSlots(t *testing.T) {
 	t.Setenv(hubAdminsEnv, "") // the default admin owns the slots
 	srv, _ := helperDeleteHiveEnv(t)
-	logPath := fakeKubectlLog(t, "pvc-slot")
+	logPath := fakeKubectlLog(t, "pvc-slot", "")
 	if srv.clusters == nil {
 		srv.clusters = map[string]ClusterConfig{}
 	}
@@ -199,17 +244,20 @@ func TestReconcileSlotStorageResetsOnlyIdleStaleSlots(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	big := &spoke.DataVolumeReport{Bytes: 10 * gib}
+	stamp := now.Format(time.RFC3339)
+	big := &spoke.DataVolumeReport{Bytes: 10 * gib, MeasuredAt: stamp}
 	srv.mu.Lock()
 	srv.registry.Hives = []RegistryEntry{
 		{ID: slot.ID, DataVolume: big},
 		{ID: fresh.ID, DataVolume: big},
-		{ID: clean.ID, DataVolume: &spoke.DataVolumeReport{Bytes: gib / 4}},
+		{ID: clean.ID, DataVolume: &spoke.DataVolumeReport{Bytes: gib / 4, MeasuredAt: stamp}},
 		{ID: customer.ID, DataVolume: big},
 	}
 	srv.mu.Unlock()
 
+	fastSlotReset(t)
 	srv.reconcileSlotStorage(now)
+	provisionWG.Wait()
 
 	if loadSaaSHive(slot.ID) != nil {
 		t.Fatal("idle stale slot was not reset")
@@ -231,7 +279,7 @@ func TestReconcileSlotStorageResetsOnlyIdleStaleSlots(t *testing.T) {
 func TestReconcileSlotStorageResetDisabledReportsOnly(t *testing.T) {
 	t.Setenv(hubAdminsEnv, "") // the default admin owns the slots
 	srv, _ := helperDeleteHiveEnv(t)
-	logPath := fakeKubectlLog(t, "pvc-slot")
+	logPath := fakeKubectlLog(t, "pvc-slot", "")
 	if srv.clusters == nil {
 		srv.clusters = map[string]ClusterConfig{}
 	}
@@ -243,15 +291,53 @@ func TestReconcileSlotStorageResetDisabledReportsOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv.mu.Lock()
-	srv.registry.Hives = []RegistryEntry{{ID: slot.ID, DataVolume: &spoke.DataVolumeReport{Bytes: 10 * gib}}}
+	srv.registry.Hives = []RegistryEntry{{ID: slot.ID, DataVolume: &spoke.DataVolumeReport{Bytes: 10 * gib, MeasuredAt: time.Now().UTC().Format(time.RFC3339)}}}
 	srv.mu.Unlock()
 
 	srv.reconcileSlotStorage(time.Now())
+	provisionWG.Wait()
 
 	if loadSaaSHive(slot.ID) == nil {
 		t.Fatal("slot reset although the reset is disabled")
 	}
 	if _, err := os.Stat(logPath); err == nil {
 		t.Fatalf("kubectl was called with the reset disabled: %v", readCalls(t, logPath))
+	}
+}
+
+func TestResetStaleSlotBacksOffWhenClaimedDuringSettle(t *testing.T) {
+	t.Setenv(hubAdminsEnv, "")
+	srv, _ := helperDeleteHiveEnv(t)
+	logPath := fakeKubectlLog(t, "pvc-slot", "")
+	cluster := &ClusterConfig{ID: "c1", InCluster: true, StorageType: storageTypeDynamic}
+	slot := staleSlot("hosted-available-c1-race", time.Now().Add(-72*time.Hour))
+	if err := saveSaaSHive(slot); err != nil {
+		t.Fatal(err)
+	}
+	old := slotResetSettle
+	slotResetSettle = 200 * time.Millisecond
+	t.Cleanup(func() { slotResetSettle = old })
+
+	if !srv.resetStaleSlot(slot.ID, cluster) {
+		t.Fatal("reset not started")
+	}
+	if got := loadSaaSHive(slot.ID); got == nil || got.Status != slotStatusResetting {
+		t.Fatalf("slot not marked resetting: %+v", got)
+	}
+	// A claim that loaded the slot before the mark saves over it.
+	claimed := staleSlot(slot.ID, time.Now())
+	claimed.Status = statusAssigned
+	claimed.Owner = "github:someone"
+	claimed.Org = "acme"
+	if err := saveSaaSHive(claimed); err != nil {
+		t.Fatal(err)
+	}
+	provisionWG.Wait()
+
+	if got := loadSaaSHive(slot.ID); got == nil || got.Status != statusAssigned {
+		t.Fatalf("claimed hive was torn down: %+v", got)
+	}
+	if _, err := os.Stat(logPath); err == nil {
+		t.Fatalf("kubectl touched a claimed hive: %v", readCalls(t, logPath))
 	}
 }
