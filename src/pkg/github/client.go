@@ -28,6 +28,7 @@ import (
 	"github.com/hivecommons/hive/pkg/forgestate"
 	"github.com/hivecommons/hive/pkg/ioscan"
 	"github.com/hivecommons/hive/pkg/issueclaim"
+	"github.com/hivecommons/hive/pkg/prgate"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/spekmarker"
 	"github.com/hivecommons/hive/pkg/stageengine"
@@ -3564,21 +3565,59 @@ func isStatusesPermissionDenied(err error) bool {
 // prow/lgtm binding and the PR gate poster both go through it, so a 403 reads
 // the same everywhere (see isStatusesPermissionDenied). caller names the REST
 // caller for rate accounting; number is the PR the status belongs to.
+//
+// The description is made acceptable to GitHub first (prgate.StatusDescription:
+// no 4-byte runes, at most 140 characters), since GitHub answers either with
+// 422. A definite refusal (422 and the other non-rate-limit 4xx) is journaled
+// NotApplied so the next event may retry; any other failure is journaled
+// Unknown and settled on the next attempt from the head's statuses, so an
+// ambiguous failure can never fence every later write of the same status.
 func (c *Client) createCommitStatus(ctx context.Context, owner, repoName string, number int, headSHA, statusContext, state, desc, caller string) error {
-	_, err := effects.Execute(ctx, c.mutationBoundary(), effects.Claim{
-		Repo:   owner + "/" + repoName,
+	desc = prgate.StatusDescription(desc)
+	repo := owner + "/" + repoName
+	_, err := effects.ExecuteReconciling(ctx, c.mutationBoundary(), effects.Claim{
+		Repo:   repo,
 		Kind:   effects.KindStatusCreate,
 		Target: strconv.Itoa(number),
 		Inputs: map[string]string{"context": statusContext, "state": state, "head_sha": headSHA, "description": effects.StableDigest(desc)},
-	}, func(ctx context.Context) (effects.Result, error) {
+	}, func(ctx context.Context) (effects.ExternalState, error) {
+		return c.observeCommitStatus(WithRESTCaller(ctx, caller), repo, headSHA, statusContext, state, desc)
+	}, effects.DefaultUnresolvedTTL, func(ctx context.Context) (effects.Result, error) {
 		_, _, apiErr := c.client.Repositories.CreateStatus(WithRESTCaller(ctx, caller), owner, repoName, headSHA, &gh.RepoStatus{
 			Context:     gh.Ptr(statusContext),
 			State:       gh.Ptr(state),
 			Description: gh.Ptr(desc),
 		})
-		return effects.Result{Provenance: owner + "/" + repoName + "@" + headSHA}, apiErr
+		if apiErr != nil && isDefiniteIssueRefusal(apiErr) {
+			// GitHub answered and wrote nothing (422 validation, 403
+			// permission, 404/410): recording Unknown would fence this
+			// status on this head behind reconciliation.
+			return effects.Result{}, effects.NotApplied(apiErr)
+		}
+		return effects.Result{Provenance: repo + "@" + headSHA}, apiErr
 	})
 	return err
+}
+
+// errCommitStatusesUnreadable is the observation failure when the head's
+// combined status cannot be read completely.
+var errCommitStatusesUnreadable = errors.New("commit statuses of the head could not be read")
+
+// observeCommitStatus reports whether the latest status of statusContext on
+// headSHA is exactly state with desc: the authoritative answer to whether an
+// earlier, ambiguous write of that status took effect.
+func (c *Client) observeCommitStatus(ctx context.Context, repo, headSHA, statusContext, state, desc string) (effects.ExternalState, error) {
+	statuses, ok := c.commitStatuses(ctx, repo, headSHA)
+	if !ok {
+		return effects.ExternalState{}, errCommitStatusesUnreadable
+	}
+	for _, st := range statuses {
+		if st.GetContext() == statusContext {
+			applied := st.GetState() == state && st.GetDescription() == desc
+			return effects.ExternalState{Applied: applied, Provenance: repo + "@" + headSHA}, nil
+		}
+	}
+	return effects.ExternalState{}, nil
 }
 
 // bindProwLgtm records the `prow/lgtm` success status on headSHA, the commit
