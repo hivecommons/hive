@@ -2,6 +2,7 @@ package config
 
 import (
 	"testing"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/ioscan"
 )
@@ -202,6 +203,22 @@ func TestIoscanClassifierConfig_EndpointCallsPerEval(t *testing.T) {
 	}
 }
 
+// ioscan.classifier.timeout_s unset keeps the 20s endpoint request timeout
+// (hivecommons/hive#20784).
+func TestIoscanClassifierConfig_TimeoutOrDefault(t *testing.T) {
+	var c IoscanClassifierConfig
+	if got := c.TimeoutSecondsOrDefault(); got != 20 || got != ioscan.DefaultClassifierTimeoutSeconds {
+		t.Fatalf("TimeoutSecondsOrDefault() = %d, want 20", got)
+	}
+	if got := c.TimeoutOrDefault(); got != 20*time.Second {
+		t.Fatalf("TimeoutOrDefault() = %v, want 20s", got)
+	}
+	c.TimeoutS = 90
+	if got := c.TimeoutOrDefault(); got != 90*time.Second {
+		t.Fatalf("explicit timeout_s not honoured: %v", got)
+	}
+}
+
 func TestIoscanClassifierConfig_ValidateCLI(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -217,6 +234,12 @@ func TestIoscanClassifierConfig_ValidateCLI(t *testing.T) {
 		{"endpoint limit at ceiling", IoscanClassifierConfig{EndpointCallsPerEval: ioscan.MaxEndpointClassifierCallsPerEval}, false},
 		{"negative endpoint limit", IoscanClassifierConfig{EndpointCallsPerEval: -1}, true},
 		{"endpoint limit above ceiling", IoscanClassifierConfig{EndpointCallsPerEval: ioscan.MaxEndpointClassifierCallsPerEval + 1}, true},
+		// timeout_s: 0 is unset (the default), otherwise 1 to 300 (#20784).
+		{"timeout unset", IoscanClassifierConfig{TimeoutS: 0}, false},
+		{"timeout at floor", IoscanClassifierConfig{TimeoutS: 1}, false},
+		{"timeout at ceiling", IoscanClassifierConfig{TimeoutS: 300}, false},
+		{"timeout above ceiling", IoscanClassifierConfig{TimeoutS: 301}, true},
+		{"negative timeout", IoscanClassifierConfig{TimeoutS: -1}, true},
 		// Backend names are refused at boot with a log line, not at load.
 		{"refused backend still loads", IoscanClassifierConfig{Backend: "copilot"}, false},
 	}

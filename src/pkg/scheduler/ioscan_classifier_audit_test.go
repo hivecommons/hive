@@ -5,7 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -584,5 +587,64 @@ func TestClassifierTimeout_SingleTimeoutKeepsCalling(t *testing.T) {
 	s.enforceIssueTextVerdict("string scored after the second slow reply")
 	if fake.calls != 4 {
 		t.Fatalf("classifier calls = %d, want 4: non-consecutive timeouts must not stop the pass", fake.calls)
+	}
+}
+
+// ioscan.classifier.timeout_s reaches the endpoint call: with a short
+// configured timeout, a reply slower than it is recorded as error=timeout and
+// a faster one is scored (hivecommons/hive#20784).
+func TestClassifierConfiguredTimeout_SlowCallTimesOutFastCallScored(t *testing.T) {
+	const reply = `{"choices":[{"message":{"content":"{\"score\":0.1,\"category\":\"benign\",\"rationale\":\"ok\"}"}}]}`
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(body), "slow-marker") {
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(reply))
+	}))
+	defer srv.Close()
+	defer close(release)
+
+	classifier, err := ioscan.NewLLMClassifier(ioscan.LLMClassifierConfig{
+		Endpoint: srv.URL,
+		Model:    "judge-1",
+		Timeout:  100 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("NewLLMClassifier: %v", err)
+	}
+	s := newSchedulerWithIoscanFailMode(true, "closed")
+	s.SetClassifier(classifier, ioscan.Thresholds{Warn: 0.5, Block: 0.8})
+	s.SetClassifierBudgetPerEval(ioscan.DefaultEndpointClassifierCallsPerEval)
+	calls := collectClassifierAudit(s)
+
+	start := time.Now()
+	slow := "slow-marker text the endpoint answers too late"
+	if got, _ := s.enforceIssueTextVerdict(slow); got == slow {
+		t.Fatal("text behind a timed-out call was not withheld in fail_mode closed")
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("slow call took %v, want about the configured 100ms", elapsed)
+	}
+	fast := "fast text the endpoint answers in time"
+	if got, _ := s.enforceIssueTextVerdict(fast); got != fast {
+		t.Fatalf("scored benign text changed: %q", got)
+	}
+
+	entries := classifierEntries(*calls)
+	if len(entries) != 2 {
+		t.Fatalf("classifier audit entries = %+v, want 2", entries)
+	}
+	if !strings.Contains(entries[0].detail, "error=timeout") {
+		t.Fatalf("slow call entry %q does not name error=timeout", entries[0].detail)
+	}
+	if strings.Contains(entries[1].detail, "action=skip") || !strings.Contains(entries[1].detail, "score=0.10") {
+		t.Fatalf("fast call entry %q was not scored", entries[1].detail)
 	}
 }

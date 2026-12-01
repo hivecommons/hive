@@ -147,6 +147,8 @@ func installIoscanClassifier(sched ioscanClassifierSink, alerts ioscanClassifier
 		Endpoint: endpoint,
 		APIKey:   apiKey,
 		Model:    model,
+		// ioscan.classifier.timeout_s; unset keeps the 20s default (#20784).
+		Timeout: cl.TimeoutOrDefault(),
 	})
 	switch {
 	case cerr != nil && classifierFailClosed:
@@ -167,7 +169,7 @@ func installIoscanClassifier(sched ioscanClassifierSink, alerts ioscanClassifier
 		sched.SetClassifierBudgetPerEval(cl.EndpointCallsPerEvalOrDefault())
 		alert.clear()
 		logger.Info("ioscan semantic classifier enabled", "model", model, "endpoint_from", endpointSource,
-			"calls_per_eval", cl.EndpointCallsPerEvalOrDefault(), "fail_closed", classifierFailClosed)
+			"calls_per_eval", cl.EndpointCallsPerEvalOrDefault(), "timeout_s", cl.TimeoutSecondsOrDefault(), "fail_closed", classifierFailClosed)
 	}
 }
 
