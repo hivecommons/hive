@@ -188,6 +188,8 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	s.mux.HandleFunc("PUT /api/config/agent/{name}/general", s.handleAgentConfigGeneral)
 	s.mux.HandleFunc("PUT /api/config/agent/{name}/cadences", s.handleAgentConfigCadences)
 	s.mux.HandleFunc("PUT /api/config/agent/{name}/models", s.handleAgentConfigModels)
+	s.mux.HandleFunc("POST /api/config/agents/bulk-models", s.handleAgentConfigBulkModels)
+	s.mux.HandleFunc("GET /api/config/agents/bulk-models/last", s.handleBulkModelsLast)
 	s.mux.HandleFunc("PUT /api/config/agent/{name}/pipeline", s.handleAgentConfigPipeline)
 	s.mux.HandleFunc("PUT /api/config/agent/{name}/hooks", s.handleAgentConfigHooks)
 	s.mux.HandleFunc("PUT /api/config/agent/{name}/restrictions", s.handleAgentConfigRestrictions)

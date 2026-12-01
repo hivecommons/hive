@@ -133,3 +133,49 @@ test('mini gauge: the account appears only inside the tooltip, never on the face
   assert.ok(!face.includes('owner@example.com'), 'never on the gauge face');
   assert.ok(walk(tip).some(n => n.className === 'usage-mini__account' && n.textContent === 'owner@example.com (ID 8f3c)'), 'in the tooltip');
 });
+// The mini gauge tooltip (operator layout): "Claude · 63% remaining · resets
+// …" on one line, the account login and ID on the next. The account rides on
+// the same headroom response as the Overview rows: the server includes
+// `accounts` only for owner and write-access viewers, so a read-only or
+// anonymous viewer's response has none and the tooltip has no account line
+// and no placeholder.
+function miniTooltip(headroom) {
+  const I = loadIdentity();
+  const model = gaugeModel();
+  const host = { hidden: true, kids: [], style: { setProperty() {}, removeProperty() {} }, classList: { add() {}, toggle() {} },
+    contains: () => false, replaceChildren(...k) { this.kids = k; }, getBoundingClientRect: () => ({ left: 0, top: 0, width: 0, height: 0, bottom: 0 }) };
+  const ctx = vm.createContext({
+    document: { activeElement: null, getElementById: id => (id === 'usage-mini' ? host : null), querySelector: () => null,
+      createElement: fakeEl, createElementNS: (ns, tag) => fakeEl(tag), createTextNode: t => ({ textContent: t }) },
+    window: { innerHeight: 900, addEventListener() {}, matchMedia: () => ({ matches: true }) },
+    subscriptionGaugeOwner: () => true,
+    subscriptionGaugeOverviewEnabled: () => true,
+    subscriptionGaugeCurrentModel: () => model(headroom, Date.parse('2026-12-01T18:00:00Z')),
+    formatDashboardDateTime: iso => 'at ' + iso.slice(0, 10),
+    accountIdentityText: I.text,
+  });
+  vm.runInContext(read('usage-mini.js') + '\nrenderUsageMini();', ctx);
+  const tip = host.kids[0].children.find(c => c.className === 'usage-mini__tip');
+  const lineText = (n) => walk(n).filter(x => !(x.children && x.children.length)).map(x => x.textContent || '').join('');
+  return tip.children.map(lineText);
+}
+
+const MINI_HEADROOM = {
+  used_by: { anthropic: ['fixer'] },
+  providers: [{ provider: 'anthropic', captured_at: '2026-12-01T17:59:00Z', limits: [
+    { id: 'weekly_all', kind: 'weekly', pct_remaining: 63, duration_mins: 10080, resets_at: '2026-12-04T22:59:00Z' }] }],
+};
+
+test('mini tooltip: owner and write viewers get the account on the line under the usage line', () => {
+  for (const viewer of ['owner', 'write']) {
+    const lines = miniTooltip(Object.assign({ accounts: { anthropic: { login: 'owner@example.com', id: '8f3c' } } }, MINI_HEADROOM));
+    assert.deepEqual(lines, ['Claude · 63% remaining · resets at 2026-12-04', 'owner@example.com (ID 8f3c)'], viewer);
+  }
+});
+
+test('mini tooltip: read-only and anonymous viewers get no account line and no placeholder', () => {
+  for (const viewer of ['read-only', 'anonymous']) {
+    const lines = miniTooltip(MINI_HEADROOM);
+    assert.deepEqual(lines, ['Claude · 63% remaining · resets at 2026-12-04'], viewer);
+  }
+});

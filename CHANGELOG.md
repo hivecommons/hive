@@ -11,6 +11,37 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-01 (v5.411.0)
+
+### Added
+
+- Opening a hosted hive from the hub while it is down, upgrading or restarting now shows a hive-branded waiting page instead of the router or ingress error page (on OpenShift, "Application is not available") ([#20912](https://github.com/hivecommons/hive/issues/20912)). Before `/api/saas/hives/{id}/open` hands the browser to the spoke it probes the spoke's `/robots.txt` (3 second timeout, SSRF-guarded, answers briefly cached); a 502/503/504 (or CDN 520-524) answer gets the hub's page, which names the target version when an upgrade is in flight, polls the new `/api/saas/hives/{id}/open-status` on a backoff, continues through `/open` once the hive is serving, and after 10 minutes says it is still not up with a link to the operator (`HIVE_SUPPORT_URL`). The gate runs after the existing access check, so a user without access to the hive learns nothing new, and it fails open: a probe the hub cannot complete, an upgrade flag on a hive that is still serving, or the page's **Open anyway** link always lets the user through. On nginx-ingress clusters the hosted hive page Ingress now also routes `504` to the shared `hive-error-pages` backend (JSON Ingresses keep their narrower lists so a spoke's own JSON 504 passes through). Operators re-apply `deploy/k8s/error-pages.yaml`, confirm the controller's `--default-backend-service=ingress-nginx/hive-error-pages`, and annotate existing `hive` Ingresses as described in `src/docs/hosted-hive-upgrade-gate.md`. OpenShift router settings are unchanged, so a direct visit there during an upgrade still shows the router page.
+
+### Fixed
+
+- A workflow hand-off that is not started is no longer stuck for good when only one agent qualifies: the hive hands it back to the same agent after a cooldown that doubles per attempt (never while the agent is paused or the item carries a hold or `needs-human` label), and after the last attempt labels the item `needs-human` with one comment saying how many hand-offs failed, the last reason and how to resend. The limits are `workflow.dispatch.handoff_retry` (`max_attempts` 3, `cooldown_s` 1800, `max_cooldown_s` 14400), editable under the workflow dispatch profiles on Settings → Repos; **Send to *profile*** starts the count over, and each not-started record now keeps what the agent last showed (`last_output`, scrubbed and bounded) (#20877).
+
+## 2026-12-01 (v5.410.0)
+
+### Added
+
+- The dashboard pins a compact block of mini usage gauges under the navbar, one per signed-in provider showing the share of its plan total used, whenever the Overview "Usage left" panel is off screen; it flies in from the big gauges, hides while they are visible, and reuses their readings ([#20894](https://github.com/hivecommons/hive/issues/20894)).
+
+### Changed
+
+- The Substrate preflight and docs now treat the podcert APIs as GA on Kubernetes 1.37 ([#17933](https://github.com/hivecommons/hive/issues/17933)). `PodCertificateRequest` and `ClusterTrustBundle` count as served under either `certificates.k8s.io/v1` (on by default from 1.37) or `v1beta1` (1.35 to 1.36 behind feature gates; 1.34's alpha `v1alpha1` is not accepted), and the boot warning for a missing API now says to upgrade to 1.37 before it mentions the pre-1.37 gates. `deploy/substrate.md` and ADR-0026 say the same, and the prerequisites table adds one check: the pinned Substrate release must support both the API version the cluster serves and its Kubernetes minor version.
+
+### Fixed
+
+- Contributor relay: `HIVE_REPO_SCOPE` now accepts Forgejo repository ids spelled `forgejo/<host>/<owner>/<repo>`, the same spelling the hub uses, so a Forgejo repository scope matches the hub instead of failing with "Invalid HIVE_REPO_SCOPE repository" ([#20899](https://github.com/hivecommons/hive/issues/20899)).
+- Docker builds: the quorum.mjs, spektacular and goose release downloads now retry on every error, so a transient GitHub HTTP 618 no longer fails unrelated image builds ([#20902](https://github.com/hivecommons/hive/issues/20902)).
+- The selfreport feed no longer files an `unclassified_error_repeated` fleet issue when the GitHub client serves a repo's last-good enumeration snapshot after a transient failure such as a refused connection: the client has already handled the failure, marks the repo stale and re-enumerates it next pass. The WARN stays in local logs, and a repo skipped with no snapshot to serve stays reportable. ([#20853](https://github.com/hivecommons/hive/issues/20853))
+- The selfreport feed no longer files an `unclassified_error_repeated` fleet issue when several conflicted PRs each log `no push-capable agent for base repair; leaving the conflict to a person`: it is a handled outcome, logged once per PR head, and the escalation sweep already labels the PR for a person. The WARN stays in local logs, and other lines that merely contain it stay reportable. ([#20874](https://github.com/hivecommons/hive/issues/20874))
+
+### Security
+
+- Push relays now reject forged commit identities on a person's pull request exempted for merge commits.
+
 ## 2026-12-01 (v5.409.0)
 
 ### Added

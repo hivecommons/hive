@@ -1,1 +1,0 @@
-- Push relays now reject forged commit identities on a person's pull request exempted for merge commits.
