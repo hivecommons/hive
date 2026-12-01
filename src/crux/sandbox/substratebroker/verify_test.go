@@ -45,6 +45,10 @@ type testIssuer struct {
 	jwksURI  atomic.Value // string; "" means the server's own /jwks
 	fetches  atomic.Int32
 	redirect atomic.Bool
+	// redirectTo is a working discovery document of another issuer: a
+	// verifier that followed the redirect would fail with ErrIssuer, not
+	// ErrKeyFetch.
+	redirectTo atomic.Value // string
 }
 
 func newTestIssuer(t *testing.T) *testIssuer {
@@ -63,7 +67,8 @@ func newTestIssuer(t *testing.T) *testIssuer {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+discoveryPath, func(w http.ResponseWriter, r *http.Request) {
 		if ti.redirect.Load() {
-			http.Redirect(w, r, "https://elsewhere.example.test/", http.StatusFound)
+			target, _ := ti.redirectTo.Load().(string)
+			http.Redirect(w, r, target, http.StatusFound)
 			return
 		}
 		iss, _ := ti.docIss.Load().(string)
@@ -95,10 +100,11 @@ func (ti *testIssuer) pool() *x509.CertPool {
 func (ti *testIssuer) verifier(t *testing.T, mut func(*VerifierOptions)) *Verifier {
 	t.Helper()
 	opts := VerifierOptions{
-		Issuer:   ti.srv.URL,
-		Audience: testAudience,
-		RootCAs:  ti.pool(),
-		Now:      func() time.Time { return testNow },
+		Issuer:    ti.srv.URL,
+		Audience:  testAudience,
+		Atespaces: []string{testAtespace},
+		RootCAs:   ti.pool(),
+		Now:       func() time.Time { return testNow },
 	}
 	if mut != nil {
 		mut(&opts)
@@ -216,6 +222,17 @@ func TestVerifyRefuses(t *testing.T) {
 		{"unknown kid", signToken(t, map[string]any{"alg": algES256, "kid": "nope"}, ti.claims(), ti.ec), ErrUnknownKey},
 		{"wrong issuer", mutate(func(c map[string]any) { c["iss"] = "https://idp.elsewhere.test" }), ErrIssuer},
 		{"no issuer", mutate(func(c map[string]any) { delete(c, "iss") }), ErrIssuer},
+		{"another atespace", mutate(func(c map[string]any) {
+			c["sub"] = "actor/elsewhere/" + testActor
+			c[actorClaim] = map[string]string{"atespace": "elsewhere", "actorName": testActor, "actorUID": testUID}
+		}), ErrSubject},
+		{"name that is not a DNS label", mutate(func(c map[string]any) {
+			c["sub"] = "actor/" + testAtespace + "/Hive_Kick"
+			c[actorClaim] = map[string]string{"atespace": testAtespace, "actorName": "Hive_Kick", "actorUID": testUID}
+		}), ErrSubject},
+		{"quoted exp", mutate(func(c map[string]any) { c["exp"] = "1800000600" }), ErrMalformed},
+		{"fractional exp", mutate(func(c map[string]any) { c["exp"] = 1800000600.5 }), ErrMalformed},
+		{"huge exp", mutate(func(c map[string]any) { c["exp"] = int64(1) << 62 }), ErrMalformed},
 		{"wrong audience", mutate(func(c map[string]any) { c["aud"] = []string{"https://other-hive.test"} }), ErrAudience},
 		{"no audience", mutate(func(c map[string]any) { delete(c, "aud") }), ErrAudience},
 		{"worker-for-actor subject", mutate(func(c map[string]any) {
@@ -274,12 +291,12 @@ func TestVerifyClockSkewIsBounded(t *testing.T) {
 		t.Errorf("a token expired by less than the skew: %v", err)
 	}
 	for _, skew := range []time.Duration{-time.Second, MaxClockSkew + time.Second} {
-		if _, err := NewVerifier(VerifierOptions{Issuer: ti.srv.URL, Audience: testAudience, RootCAs: ti.pool(), ClockSkew: skew}); !errors.Is(err, ErrVerifierSetup) {
+		if _, err := NewVerifier(VerifierOptions{Issuer: ti.srv.URL, Audience: testAudience, Atespaces: []string{testAtespace}, RootCAs: ti.pool(), ClockSkew: skew}); !errors.Is(err, ErrVerifierSetup) {
 			t.Errorf("skew %s: err = %v, want ErrVerifierSetup", skew, err)
 		}
 	}
 	for _, life := range []time.Duration{-time.Second, MaxLifetimeCeiling + time.Second} {
-		if _, err := NewVerifier(VerifierOptions{Issuer: ti.srv.URL, Audience: testAudience, RootCAs: ti.pool(), MaxLifetime: life}); !errors.Is(err, ErrVerifierSetup) {
+		if _, err := NewVerifier(VerifierOptions{Issuer: ti.srv.URL, Audience: testAudience, Atespaces: []string{testAtespace}, RootCAs: ti.pool(), MaxLifetime: life}); !errors.Is(err, ErrVerifierSetup) {
 			t.Errorf("lifetime %s: err = %v, want ErrVerifierSetup", life, err)
 		}
 	}
@@ -294,10 +311,17 @@ func TestVerifyKeyFetchIsPinned(t *testing.T) {
 	tok := ti.es256(t, ti.claims())
 
 	// httptest servers share one certificate, so "another CA" is an empty
-	// bundle here: the system roots must never be consulted.
+	// bundle here.
 	v := ti.verifier(t, func(o *VerifierOptions) { o.RootCAs = x509.NewCertPool() })
 	if _, err := v.Verify(context.Background(), tok); !errors.Is(err, ErrKeyFetch) {
 		t.Errorf("issuer certificate outside the bundle: err = %v, want ErrKeyFetch", err)
+	}
+	// The configured bundle is the transport's whole trust: Go consults the
+	// system roots only when RootCAs is nil.
+	pinned := ti.pool()
+	v = ti.verifier(t, func(o *VerifierOptions) { o.RootCAs = pinned })
+	if tr, ok := v.client.Transport.(*http.Transport); !ok || tr.TLSClientConfig.RootCAs != pinned || tr.Proxy != nil {
+		t.Error("the key fetch transport does not trust exactly the configured bundle, directly")
 	}
 
 	ti.docIss.Store("https://idp.elsewhere.test")
@@ -311,11 +335,12 @@ func TestVerifyKeyFetchIsPinned(t *testing.T) {
 		t.Errorf("jwks_uri on another host: err = %v, want ErrKeyFetch", err)
 	}
 	ti.jwksURI.Store("http://" + strings.TrimPrefix(ti.srv.URL, "https://") + "/openid/v1/jwks")
-	if _, err := ti.verifier(t, nil).Verify(context.Background(), tok); !errors.Is(err, ErrKeyFetch) {
-		t.Errorf("plain-HTTP jwks_uri: err = %v, want ErrKeyFetch", err)
+	if _, err := ti.verifier(t, nil).Verify(context.Background(), tok); !errors.Is(err, ErrKeyFetch) || !strings.Contains(err.Error(), "jwks_uri") {
+		t.Errorf("plain-HTTP jwks_uri: err = %v, want the jwks_uri refusal", err)
 	}
 	ti.jwksURI.Store("")
 
+	ti.redirectTo.Store(elsewhere.srv.URL + discoveryPath)
 	ti.redirect.Store(true)
 	if _, err := ti.verifier(t, nil).Verify(context.Background(), tok); !errors.Is(err, ErrKeyFetch) {
 		t.Errorf("redirected discovery: err = %v, want ErrKeyFetch", err)
@@ -358,9 +383,10 @@ func TestVerifyUnknownKidRefetchIsRateLimited(t *testing.T) {
 func TestNewVerifierRequiresPinnedSettings(t *testing.T) {
 	pool := x509.NewCertPool()
 	for name, opts := range map[string]VerifierOptions{
-		"no issuer":   {Audience: testAudience, RootCAs: pool},
-		"no audience": {Issuer: "https://idp.ate-system.svc", RootCAs: pool},
-		"no bundle":   {Issuer: "https://idp.ate-system.svc", Audience: testAudience},
+		"no issuer":   {Audience: testAudience, Atespaces: []string{testAtespace}, RootCAs: pool},
+		"no audience": {Issuer: "https://idp.ate-system.svc", Atespaces: []string{testAtespace}, RootCAs: pool},
+		"no bundle":   {Issuer: "https://idp.ate-system.svc", Audience: testAudience, Atespaces: []string{testAtespace}},
+		"no atespace": {Issuer: "https://idp.ate-system.svc", Audience: testAudience, Atespaces: []string{" "}, RootCAs: pool},
 	} {
 		if _, err := NewVerifier(opts); !errors.Is(err, ErrVerifierSetup) {
 			t.Errorf("%s: err = %v, want ErrVerifierSetup", name, err)
@@ -442,5 +468,42 @@ func TestParseJWKRefusesWeakOrForeignKeys(t *testing.T) {
 		if _, err := parseJWK(k); err == nil {
 			t.Errorf("%s accepted", name)
 		}
+	}
+}
+
+// A key removed from the issuer's set stops verifying once the cached set
+// passes its max age, even though its kid is known: removal is Substrate's
+// only revocation.
+func TestVerifyRemovedKeyStopsAfterMaxAge(t *testing.T) {
+	ti := newTestIssuer(t)
+	now := testNow
+	v := ti.verifier(t, func(o *VerifierOptions) { o.Now = func() time.Time { return now } })
+	tok := ti.es256(t, ti.claims())
+	if _, err := v.Verify(context.Background(), tok); err != nil {
+		t.Fatal(err)
+	}
+	ti.keys.Store([]map[string]string{rsaJWK(testKidRSA, &ti.rsa.PublicKey)})
+	now = now.Add(DefaultKeyMaxAge)
+	// Keep the token itself inside its validity window.
+	c := ti.claims()
+	c["iat"], c["exp"] = now.Unix(), now.Add(testLifetime).Unix()
+	if _, err := v.Verify(context.Background(), ti.es256(t, c)); !errors.Is(err, ErrUnknownKey) {
+		t.Fatalf("a removed key after the max age: err = %v, want ErrUnknownKey", err)
+	}
+}
+
+// A requester that cancels its request cannot spend the refresh window: the
+// fetch runs on a context it does not control, so the keys load anyway.
+func TestVerifyCancelledRequestStillLoadsKeys(t *testing.T) {
+	ti := newTestIssuer(t)
+	v := ti.verifier(t, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	junk := signToken(t, map[string]any{"alg": algES256, "kid": "unknown"}, ti.claims(), ti.ec)
+	if _, err := v.Verify(ctx, junk); !errors.Is(err, ErrUnknownKey) {
+		t.Fatalf("junk kid: err = %v, want ErrUnknownKey", err)
+	}
+	if _, err := v.Verify(context.Background(), ti.es256(t, ti.claims())); err != nil {
+		t.Errorf("a valid token right after a cancelled fetch: %v", err)
 	}
 }

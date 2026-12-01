@@ -54,6 +54,11 @@ const (
 	// fetches triggered by an unknown kid, so invalid tokens cannot hammer
 	// ate-idp-server (actor-jwts.md asks relying parties to rate-limit).
 	DefaultKeyRefreshInterval = 30 * time.Second
+	// DefaultKeyMaxAge is how long a fetched key set is trusted before it is
+	// fetched again even for a known kid. Removing a key from the pool is
+	// Substrate's only revocation, and it takes effect only when relying
+	// parties refetch.
+	DefaultKeyMaxAge = 5 * time.Minute
 
 	fetchTimeout      = 10 * time.Second
 	maxDocumentBytes  = 1 << 20
@@ -62,6 +67,11 @@ const (
 	es256SignatureLen = 64
 	es256CoordLen     = 32
 	discoveryPath     = "/.well-known/openid-configuration"
+	// maxNumericDate bounds exp, iat and nbf (about the year 36812), so no
+	// value can overflow time arithmetic.
+	maxNumericDate = int64(1) << 40
+	// maxDNSLabel is the longest atespace or actor name Substrate allows.
+	maxDNSLabel = 63
 
 	algES256 = "ES256"
 	algRS256 = "RS256"
@@ -107,6 +117,11 @@ type VerifierOptions struct {
 	Issuer string
 	// Audience is the one audience this hive accepts.
 	Audience string
+	// Atespaces are the atespaces this hive creates actors in. A token for an
+	// actor in any other atespace is refused: an editor of another atespace
+	// on the same install can write an EgressPolicy that requests this
+	// hive's audience for their own actors. At least one is required.
+	Atespaces []string
 	// RootCAs is the only trust the issuer's TLS certificate may chain to:
 	// the servicedns ClusterTrustBundle projection. System roots are not
 	// added.
@@ -120,6 +135,9 @@ type VerifierOptions struct {
 	// KeyRefreshInterval is the least time between unknown-kid refetches;
 	// zero is DefaultKeyRefreshInterval.
 	KeyRefreshInterval time.Duration
+	// KeyMaxAge is how long a fetched key set is used before it is fetched
+	// again; zero is DefaultKeyMaxAge.
+	KeyMaxAge time.Duration
 	// Now overrides the clock in tests.
 	Now func() time.Time
 }
@@ -133,12 +151,19 @@ type Verifier struct {
 	maxLife  time.Duration
 	skew     time.Duration
 	refresh  time.Duration
+	maxAge   time.Duration
+	spaces   map[string]bool
 	now      func() time.Time
 	client   *http.Client
 
-	mu        sync.Mutex
-	keys      map[string]verifyKey
-	lastFetch time.Time
+	// fetchMu serialises key set fetches; it is never held by a
+	// verification that finds its key in a fresh cache.
+	fetchMu sync.Mutex
+	// mu guards the fields below and is never held across network I/O.
+	mu          sync.RWMutex
+	keys        map[string]verifyKey
+	lastAttempt time.Time
+	lastSuccess time.Time
 }
 
 type verifyKey struct {
@@ -159,6 +184,15 @@ func NewVerifier(opts VerifierOptions) (*Verifier, error) {
 	if opts.RootCAs == nil {
 		return nil, fmt.Errorf("%w: the issuer's trust bundle is required (system roots are never used)", ErrVerifierSetup)
 	}
+	spaces := map[string]bool{}
+	for _, a := range opts.Atespaces {
+		if a = strings.TrimSpace(a); a != "" {
+			spaces[a] = true
+		}
+	}
+	if len(spaces) == 0 {
+		return nil, fmt.Errorf("%w: at least one atespace is required", ErrVerifierSetup)
+	}
 	v := &Verifier{
 		issuer:   opts.Issuer,
 		host:     host,
@@ -166,6 +200,8 @@ func NewVerifier(opts VerifierOptions) (*Verifier, error) {
 		maxLife:  opts.MaxLifetime,
 		skew:     opts.ClockSkew,
 		refresh:  opts.KeyRefreshInterval,
+		maxAge:   opts.KeyMaxAge,
+		spaces:   spaces,
 		now:      opts.Now,
 		keys:     map[string]verifyKey{},
 	}
@@ -183,6 +219,9 @@ func NewVerifier(opts VerifierOptions) (*Verifier, error) {
 	}
 	if v.refresh <= 0 {
 		v.refresh = DefaultKeyRefreshInterval
+	}
+	if v.maxAge <= 0 {
+		v.maxAge = DefaultKeyMaxAge
 	}
 	if v.now == nil {
 		v.now = time.Now
@@ -273,7 +312,7 @@ func (v *Verifier) Verify(ctx context.Context, raw string) (Identity, error) {
 	if hdr.Kid == "" {
 		return Identity{}, fmt.Errorf("%w: no kid", ErrMalformed)
 	}
-	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
+	sig, err := b64.DecodeString(parts[2])
 	if err != nil {
 		return Identity{}, fmt.Errorf("%w: signature encoding", ErrMalformed)
 	}
@@ -312,8 +351,11 @@ func (v *Verifier) checkClaims(claims map[string]json.RawMessage) (Identity, err
 		return Identity{}, fmt.Errorf("%w: sub %q", ErrSubject, sub)
 	}
 	segs := strings.Split(strings.TrimPrefix(sub, ActorSubjectPrefix), "/")
-	if len(segs) != 2 || segs[0] == "" || segs[1] == "" {
+	if len(segs) != 2 || !dnsLabel(segs[0]) || !dnsLabel(segs[1]) {
 		return Identity{}, fmt.Errorf("%w: sub %q is not actor/<atespace>/<name>", ErrSubject, sub)
+	}
+	if !v.spaces[segs[0]] {
+		return Identity{}, fmt.Errorf("%w: atespace %q is not one this hive creates actors in", ErrSubject, segs[0])
 	}
 	var actor actorClaims
 	if err := json.Unmarshal(claims[actorClaim], &actor); err != nil {
@@ -369,28 +411,45 @@ func audienceContains(raw json.RawMessage, want string) bool {
 	return false
 }
 
-// numericDate reads a JSON number of Unix seconds.
+// numericDate reads an unquoted JSON integer of Unix seconds in
+// (0, maxNumericDate). Strings, fractions, exponents and out-of-range values
+// are refused.
 func numericDate(raw json.RawMessage) (time.Time, bool) {
-	if len(raw) == 0 {
+	if len(raw) == 0 || raw[0] < '0' || raw[0] > '9' {
 		return time.Time{}, false
 	}
-	var n json.Number
-	if err := json.Unmarshal(raw, &n); err != nil {
-		return time.Time{}, false
-	}
-	secs, err := n.Int64()
-	if err != nil {
-		f, ferr := n.Float64()
-		if ferr != nil {
+	for _, c := range raw {
+		if c < '0' || c > '9' {
 			return time.Time{}, false
 		}
-		secs = int64(f)
+	}
+	var secs int64
+	if err := json.Unmarshal(raw, &secs); err != nil || secs <= 0 || secs >= maxNumericDate {
+		return time.Time{}, false
 	}
 	return time.Unix(secs, 0), true
 }
 
+// b64 is strict base64url without padding: one encoding per byte string, no
+// ignored newlines or trailing bits.
+var b64 = base64.RawURLEncoding.Strict()
+
+// dnsLabel reports whether s is a lowercase RFC 1123 label, the shape of an
+// atespace and an actor name.
+func dnsLabel(s string) bool {
+	if s == "" || len(s) > maxDNSLabel || s[0] == '-' || s[len(s)-1] == '-' {
+		return false
+	}
+	for _, c := range s {
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
 func decodeSegment(seg string, out any) error {
-	data, err := base64.RawURLEncoding.DecodeString(seg)
+	data, err := b64.DecodeString(seg)
 	if err != nil {
 		return err
 	}
@@ -424,27 +483,66 @@ func verifySignature(key verifyKey, signingInput string, sig []byte) error {
 	return ErrSignature
 }
 
-// key returns the key for kid, fetching the key set the first time and again
-// for an unknown kid at most once per refresh interval.
+// key returns the key for kid. The key set is fetched the first time, again
+// once it is older than the max age, and for an unknown kid at most once per
+// refresh interval. Fetches run outside the cache lock and on a context the
+// requester cannot cancel, so a dropped connection cannot spend the refresh
+// window or block verifications whose key is cached.
 func (v *Verifier) key(ctx context.Context, kid string) (verifyKey, error) {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	if k, ok := v.keys[kid]; ok {
+	if k, ok, fresh := v.cached(kid); ok && fresh {
 		return k, nil
 	}
-	if !v.lastFetch.IsZero() && v.now().Sub(v.lastFetch) < v.refresh {
+	v.fetchMu.Lock()
+	defer v.fetchMu.Unlock()
+	// Another request may have fetched while this one waited.
+	k, ok, fresh := v.cached(kid)
+	if ok && fresh {
+		return k, nil
+	}
+	v.mu.RLock()
+	stale := v.lastSuccess.IsZero() || v.now().Sub(v.lastSuccess) >= v.maxAge
+	limited := !v.lastAttempt.IsZero() && v.now().Sub(v.lastAttempt) < v.refresh
+	v.mu.RUnlock()
+	if limited && !stale {
 		return verifyKey{}, fmt.Errorf("%w: %q", ErrUnknownKey, kid)
 	}
-	v.lastFetch = v.now()
-	keys, err := v.fetchKeys(ctx)
+	if limited && stale {
+		// The set is past its max age and the last attempt was recent and
+		// failed: refuse rather than trust an old key or hammer the issuer.
+		return verifyKey{}, fmt.Errorf("%w: the key set is stale and the issuer was just tried", ErrKeyFetch)
+	}
+	fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), fetchTimeout)
+	defer cancel()
+	v.mu.Lock()
+	v.lastAttempt = v.now()
+	v.mu.Unlock()
+	keys, err := v.fetchKeys(fetchCtx)
 	if err != nil {
+		if stale {
+			// A stale set is not used once its max age has passed.
+			v.mu.Lock()
+			v.keys = map[string]verifyKey{}
+			v.mu.Unlock()
+		}
 		return verifyKey{}, err
 	}
-	v.keys = keys
-	if k, ok := v.keys[kid]; ok {
+	v.mu.Lock()
+	v.keys, v.lastSuccess = keys, v.now()
+	v.mu.Unlock()
+	if k, ok := keys[kid]; ok {
 		return k, nil
 	}
 	return verifyKey{}, fmt.Errorf("%w: %q", ErrUnknownKey, kid)
+}
+
+// cached returns the cached key for kid and whether the cache is younger
+// than the max age.
+func (v *Verifier) cached(kid string) (verifyKey, bool, bool) {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	k, ok := v.keys[kid]
+	fresh := !v.lastSuccess.IsZero() && v.now().Sub(v.lastSuccess) < v.maxAge
+	return k, ok, fresh
 }
 
 type discoveryDoc struct {
@@ -507,8 +605,8 @@ func parseJWK(k jwk) (verifyKey, error) {
 		if k.Crv != "P-256" || (k.Alg != "" && k.Alg != algES256) {
 			return verifyKey{}, errors.New("unsupported EC key")
 		}
-		x, errX := base64.RawURLEncoding.DecodeString(k.X)
-		y, errY := base64.RawURLEncoding.DecodeString(k.Y)
+		x, errX := b64.DecodeString(k.X)
+		y, errY := b64.DecodeString(k.Y)
 		if errX != nil || errY != nil || len(x) != es256CoordLen || len(y) != es256CoordLen {
 			return verifyKey{}, errors.New("bad EC coordinates")
 		}
@@ -528,8 +626,8 @@ func parseJWK(k jwk) (verifyKey, error) {
 		if k.Alg != "" && k.Alg != algRS256 {
 			return verifyKey{}, errors.New("unsupported RSA alg")
 		}
-		n, errN := base64.RawURLEncoding.DecodeString(k.N)
-		e, errE := base64.RawURLEncoding.DecodeString(k.E)
+		n, errN := b64.DecodeString(k.N)
+		e, errE := b64.DecodeString(k.E)
 		if errN != nil || errE != nil || len(e) == 0 || len(e) > 4 {
 			return verifyKey{}, errors.New("bad RSA parameters")
 		}
