@@ -217,6 +217,7 @@ func startForgejoHiveLane(t *testing.T) *fjHiveLane {
 	relay := newForgeRequestRelay(cfgFn, owner, func(agent string, fileUID int, _ string) error { return owner(agent, fileUID) }, logger).
 		withPushRelay(owner).
 		withReviewRelay(owner, func(string, int) {})
+	relay.openedPath = filepath.Join(t.TempDir(), "opened.json")
 	relay.withCloneRelay(func(agent string, fileUID int) (agentmode.TokenTier, error) {
 		if err := owner(agent, fileUID); err != nil {
 			return "", err
