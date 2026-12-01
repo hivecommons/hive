@@ -271,3 +271,5 @@
     .sg-dial[data-status="error"] .sg-dial__hub { fill: var(--status-error); }
     .sg-dial[data-stale="true"] .sg-dial__needle, .sg-dial[data-stale="true"] .sg-dial__fill { stroke: var(--text-muted); }
     .sg-dial[data-stale="true"] .sg-dial__hub { fill: var(--text-muted); }
+    /* ACMM level setup checklist on the overview (v5 #20520 preflight). */
+    .overview-card.acmm-setup-checklist { margin-bottom: var(--sp-4); padding: var(--sp-4); }

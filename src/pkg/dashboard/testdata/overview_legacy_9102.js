@@ -261,7 +261,8 @@
 
     function prCIFailing(pr) {
       const checks = (pr && pr.failing_checks) || [];
-      return pr && String(pr.ci_status || '').toLowerCase() === 'failing' && Array.isArray(checks) && checks.length > 0;
+      const status = String((pr && pr.ci_status) || '').toLowerCase();
+      return !!pr && (status === 'failure' || status === 'failing') && Array.isArray(checks) && checks.length > 0;
     }
 
     function prGitHubReview(pr) {
@@ -343,7 +344,7 @@
       const cfg = repoIssueBandConfig();
       switch (band) {
         case 'waiting': return { label: 'Gated', rule: 'held, or labelled ' + Array.from(new Set(PR_HUMAN_GATE_LABELS.concat(cfg.waitingLabels || []).map(l => String(l).toLowerCase()))).join(', ') + ' — gated: automation does not continue until the hold is released or the label is removed' };
-        case 'eligible': return { label: 'Merge-eligible', rule: 'sweep verdict eligible, or queued for Hive auto-merge with nothing blocking before the sweep has a verdict — nothing needed; it merges on its own' };
+        case 'eligible': return { label: 'Merge-eligible', rule: 'sweep verdict eligible, or queued for Hive auto-merge with nothing blocking (CI not failing) before the sweep has a verdict; nothing needed, it merges once CI is green' };
         case 'blocked': return { label: 'Blocked', rule: 'blocked sweep verdict, merge conflicts, or failing CI' };
         case 'in-review': return { label: 'In review', rule: 'outstanding sweep verdict, a Hive review posted, or a GitHub review decision — nothing needed until the review resolves' };
         case 'draft': return { label: 'Draft', rule: 'draft on GitHub — nothing needed until it is marked ready for review' };

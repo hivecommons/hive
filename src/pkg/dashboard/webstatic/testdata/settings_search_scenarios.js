@@ -91,6 +91,75 @@ module.exports = {
     return { first, second: { tab: activeTab(h), key: row2 ? row2.getAttribute('data-setting-key') : '', scrolled: rowScrolls(h).length } };
   },
 
+  // Curated terms remain searchable and opening a result preserves page anchors.
+  async curatedTermsAndAnchor(h) {
+    openSettings(h);
+    const location = { hash: '#section-agents', pathname: '/', search: '' };
+    h.define('location', location);
+    h.define('history', { replaceState(_state, _title, url) { location.hash = url; } });
+    const found = {};
+    for (const [query, key] of [['jev decisions', 'jev.provider'], ['agent policy repo', 'policies.repo'], ['pause', 'governor.trajectory.enabled']]) {
+      h.call('applySettingsSearch', query);
+      const hit = Array.from(h.document.querySelectorAll('.settings-search-hit')).find(el => el.getAttribute('data-arg1') === key);
+      found[query] = !!hit;
+      if (query === 'jev decisions' && hit) clickAction(h, hit);
+    }
+    await h.flush();
+    return { found, hash: location.hash };
+  },
+
+  async tabAfterSettingLink(h) {
+    openSettings(h);
+    const location = { hash: '#settings/governor.trajectory.endpoint', pathname: '/', search: '' };
+    h.define('location', location);
+    h.define('history', { replaceState(_state, _title, url) { location.hash = url; } });
+    h.define('hiveURLWithHash', hash => hash);
+    h.call('switchConfigTab', 'Dashboard');
+    return { tab: activeTab(h), hash: location.hash };
+  },
+
+  async openEndpointKey(h) {
+    openSettings(h);
+    const location = { hash: '#settings/governor.trajectory.endpoint', pathname: '/', search: '' };
+    h.define('location', location);
+    h.define('history', { replaceState(_state, _title, url) { location.hash = url; } });
+    h.define('hiveURLWithHash', hash => hash);
+    const opened = h.call('settingsSearchOpenKey', 'governor.trajectory.endpoint');
+    await h.flush();
+    const body = h.document.getElementById('config-body');
+    const hint = body.querySelector('[data-yaml-key="governor.trajectory.endpoint"]');
+    const row = hint && hint.closest('.config-field');
+    const flashed = !!row && row.classList.contains('cfg-row-flash');
+    const focused = h.document.activeElement === (row && row.querySelector('input'));
+    const deepLinkHash = location.hash;
+    h.call('switchConfigTab', 'General');
+    h.call('applySettingsSearch', 'governor.trajectory.endpoint');
+    const hit = h.document.querySelector('.settings-search-hit');
+    if (hit) clickAction(h, hit);
+    await h.flush();
+    return { opened, tab: activeTab(h), flashed, focused, deepLinkHash,
+      searchHash: location.hash, foundHit: !!hit };
+  },
+
+  async staleSettingLink(h) {
+    const state = openSettings(h);
+    const location = { hash: '#settings/governor.trajectory.removed', pathname: '/', search: '' };
+    h.define('location', location);
+    h.define('history', { replaceState(_state, _title, url) { location.hash = url; } });
+    h.define('hiveURLWithHash', hash => hash);
+    h.define('loadConfigData', () => {
+      h.resolveName('_configState').data = state.data;
+      return Promise.resolve(true);
+    });
+    h.call('handleSettingHash');
+    await h.flush();
+    return {
+      query: h.document.getElementById('settings-search-input').value,
+      count: h.document.getElementById('settings-search-count').textContent,
+      message: h.document.getElementById('config-body').textContent,
+    };
+  },
+
   // A result row inside a closed <details> is expanded before it is revealed.
   async revealExpandsDetails(h) {
     openSettings(h);
@@ -104,10 +173,7 @@ module.exports = {
     return { rowKey: row ? row.getAttribute('data-setting-key') : '', detailsOpen: details.open, flashed: row.classList.contains('cfg-row-flash'), focused: d.activeElement && d.activeElement.localName };
   },
 
-  // Every index entry must resolve to a rendered control: a hand-written
-  // entry whose tab or key drifts from the renderer is reported here.
-  // A static entry whose `tab` hint is wrong still lists under, and opens,
-  // the tab where its key actually renders.
+  // A stale card entry must not override a rendered field's destination.
   async driftedEntry(h) {
     openSettings(h);
     const d = h.document;
@@ -140,6 +206,36 @@ module.exports = {
     return { flashedBefore: !!before, key: row ? row.getAttribute('data-setting-key') : '', scrolled: rowScrolls(h).length };
   },
 
+  // Each ACMM pack requirement anchor (#settings/<key>, keys in
+  // HIVE_SETTING_KEYS) must name a field Settings renders: exactly one row in
+  // one tab carries that exact key (#20528).
+  packRequirementAnchors(h) {
+    const state = openSettings(h);
+    // The live security API reports the classifier settings; v6 renders the
+    // classifier fields (the backend among them) only when
+    // ioscanClassifierSetting is present.
+    state.data.security = { ioscanClassifierSetting: '', ioscanClassifierBackend: '' };
+    h.resolveName('_settingsSearch').index = null;
+    const keys = String(process.env.HIVE_SETTING_KEYS || '').split(',').filter(Boolean);
+    const tabs = h.resolveName('GOVERNOR_CONFIG_TABS');
+    const rendered = {};
+    tabs.forEach(tab => {
+      const wrap = h.document.createElement('div');
+      wrap.innerHTML = h.call('renderGovernorTab', tab) || '';
+      h.call('settingsAnnotateRows', wrap);
+      rendered[tab] = wrap;
+    });
+    return keys.map(key => {
+      const rows = {};
+      tabs.forEach(tab => {
+        const exact = h.call('settingsRowsForKey', rendered[tab], key)
+          .filter(r => r.getAttribute('data-setting-key') === key || r.querySelector('[data-yaml-key="' + key + '"]'));
+        if (exact.length) rows[tab] = exact.length;
+      });
+      return { key, rows, indexed: h.call('settingsSearchTabsForKey', key) };
+    });
+  },
+
   audit(h) {
     openSettings(h);
     const index = h.call('settingsSearchBuildIndex');
@@ -154,6 +250,17 @@ module.exports = {
       rendered[tab] = wrap;
     });
     const problems = [];
+    // Every rendered YAML hint must be independently searchable by its full
+    // key, with a result that opens that key rather than its enclosing card.
+    const fieldKeys = new Set();
+    Object.values(rendered).forEach(wrap => wrap.querySelectorAll('[data-yaml-key]').forEach(hint => fieldKeys.add(hint.getAttribute('data-yaml-key'))));
+    fieldKeys.forEach(key => {
+      h.call('applySettingsSearch', key);
+      const hits = Array.from(h.document.querySelectorAll('.settings-search-hit'));
+      if (hits.length !== 1 || hits[0].getAttribute('data-arg1') !== key) {
+        problems.push({ key, problem: 'exact YAML key search does not link to exactly this field' });
+      }
+    });
     statics.forEach(item => {
       if (item.lazy) return; // filled in by the tab's own fetch; not renderable here
       const resolvedTab = h.call('settingsSearchResolveTab', item.tab, item.key);
@@ -168,7 +275,7 @@ module.exports = {
       // An exact key must land on one row; a group key (governor.modes) may
       // cover several, and "Open tab" scrolls to the first.
       const rows = h.call('settingsRowsForKey', rendered[resolvedTab], item.key);
-      const exact = rows.some(r => r.getAttribute('data-setting-key') === item.key);
+      const exact = rows.some(r => r.getAttribute('data-setting-key') === item.key || r.querySelector('[data-yaml-key="' + item.key + '"]'));
       if (rows.length === 0 || (exact && rows.length !== 1)) problems.push({ entry: item.label, tab: item.tab, key: item.key, problem: rows.length + ' innermost rows match in ' + resolvedTab });
     });
     // Rendered (non-static) entries: each key must resolve to one innermost row in its own tab.

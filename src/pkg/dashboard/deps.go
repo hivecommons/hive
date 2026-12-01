@@ -132,7 +132,8 @@ type Dependencies struct {
 	CruxRuntimeHealth func() CruxRuntimeHealth
 	// KickOutcomes is the durable per-kick outcome record behind
 	// GET /api/kick-outcomes (hivecommons/hive#18916). Nil answers 503.
-	KickOutcomes KickOutcomeSource
+	KickOutcomes  KickOutcomeSource
+	RepoHoldForge func(repo string) RepoHoldForge
 	// GHTokenScopes is the boot-time PAT scope probe result (see
 	// ghpkg.CheckTokenScopes). It is set only on the token-auth path; the App
 	// path leaves it at ScopeStatusSkipped because Apps carry permissions, not

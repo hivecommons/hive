@@ -117,6 +117,11 @@ type SandboxKickSpec struct {
 	// ClaudeContextEnv holds per-kick context and compaction settings.
 	ClaudeContextEnv map[string]string
 
+	// Trusted host App identity, captured at kick creation; never from the
+	// sandbox's git configuration.
+	appBotUserID func() int64
+	appBotLogin  string
+
 	// targetHead and targetURL are set by workspace prep for a TargetPR
 	// kick: the head commit checked out (the push's lease) and the PR URL.
 	targetHead string
@@ -413,18 +418,24 @@ func (e *SandboxExecutor) Run(ctx context.Context, spec SandboxKickSpec) (Sandbo
 			return res, err
 		}
 	}
+	var appBotUserID int64
+	if spec.appBotUserID != nil {
+		appBotUserID = spec.appBotUserID()
+	}
 	broker := &pushbroker.Broker{
-		Workspace: workspace,
-		Branch:    spec.Branch,
-		BaseRef:   baseSHA,
-		Repo:      spec.Org + "/" + spec.Repo,
-		AgentName: spec.Agent,
-		Remote:    pushbroker.DefaultRemote,
-		Minter:    e.Minter,
-		Runner:    e.runner(),
-		Logger:    e.Logger,
-		Mutation:  e.Mutation,
-		LeaseSHA:  spec.targetHead,
+		Workspace:    workspace,
+		Branch:       spec.Branch,
+		BaseRef:      baseSHA,
+		Repo:         spec.Org + "/" + spec.Repo,
+		AgentName:    spec.Agent,
+		AppBotUserID: appBotUserID,
+		AppBotLogin:  spec.appBotLogin,
+		Remote:       pushbroker.DefaultRemote,
+		Minter:       e.Minter,
+		Runner:       e.runner(),
+		Logger:       e.Logger,
+		Mutation:     e.Mutation,
+		LeaseSHA:     spec.targetHead,
 		// The workspace was cloned from this forge; the broker pushes to it
 		// and nowhere else.
 		RemoteBaseURL: spec.ForgeBaseURL,

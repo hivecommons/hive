@@ -226,14 +226,74 @@ notifications:
 	}
 }
 
+// TestHandleGetAdminNotificationsConfigLoadFailure: a config file that exists
+// but does not parse is still a real failure and answers 500.
 func TestHandleGetAdminNotificationsConfigLoadFailure(t *testing.T) {
+	t.Setenv("HIVE_HUB_SECRET", "test-secret-not-a-real-credential")
+	path := filepath.Join(t.TempDir(), "broken.yaml")
+	if err := os.WriteFile(path, []byte("hub: [not: valid\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv := NewHubServer(0, slog.Default(), "abc1234", "v5")
+	srv.SetHubConfigPath(path, "")
+	rec := httptest.NewRecorder()
+	srv.handleGetAdminNotifications(rec, httptest.NewRequest(http.MethodGet, "/api/saas/admin/notifications", nil))
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500 when the config cannot be parsed", rec.Code)
+	}
+}
+
+// TestHandleGetAdminNotificationsMissingConfigAnswersDefaults pins #20461: a
+// self-hosted hub runs with --config pointing at a file that does not exist,
+// and the dashboard GETs this endpoint on every load. A missing file is the
+// same normal state ReloadGitHubActivityFromConfig treats it as, so the GET
+// answers 200 with the default payload rather than 500.
+func TestHandleGetAdminNotificationsMissingConfigAnswersDefaults(t *testing.T) {
 	t.Setenv("HIVE_HUB_SECRET", "test-secret-not-a-real-credential")
 	srv := NewHubServer(0, slog.Default(), "abc1234", "v5")
 	srv.SetHubConfigPath(filepath.Join(t.TempDir(), "missing.yaml"), "")
 	rec := httptest.NewRecorder()
 	srv.handleGetAdminNotifications(rec, httptest.NewRequest(http.MethodGet, "/api/saas/admin/notifications", nil))
-	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("status = %d, want 500 when the config cannot be loaded", rec.Code)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 when the config file does not exist (body %q)", rec.Code, rec.Body.String())
+	}
+	p := decodeHubNotificationsPayload(t, rec)
+	if p.Enabled || p.HasFactory || p.FactoryWebhook != "" {
+		t.Fatalf("Enabled=%v HasFactory=%v FactoryWebhook=%q, want notifications off and no webhook", p.Enabled, p.HasFactory, p.FactoryWebhook)
+	}
+	if p.RepoScope != "all" || len(p.Repos) != 0 {
+		t.Fatalf("RepoScope=%q Repos=%v, want all/empty", p.RepoScope, p.Repos)
+	}
+	if !p.FilterBots {
+		t.Fatal("FilterBots should default to true")
+	}
+	if !reflect.DeepEqual(p.Events, factoryActivityEvents) {
+		t.Fatalf("Events = %v, want every factory event %v", p.Events, factoryActivityEvents)
+	}
+}
+
+// TestHubWithoutConfigFileDashboardLoadHasNo5xx pins the second half of
+// #20461: on a hub whose config file does not exist, the dashboard-load
+// endpoints that read that file answer without a 5xx.
+func TestHubWithoutConfigFileDashboardLoadHasNo5xx(t *testing.T) {
+	useTempNPSStore(t)
+	t.Setenv(config.NPSRelayURLEnvVar, "")
+	t.Setenv(config.NPSRelayPullSecretEnvVar, "")
+	t.Setenv(config.NPSEnabledEnvVar, "")
+	s := npsTestHub("h1")
+	s.SetHubConfigPath(filepath.Join(t.TempDir(), "missing.yaml"), "")
+	for _, tc := range []struct {
+		path    string
+		handler http.HandlerFunc
+	}{
+		{"/api/saas/admin/notifications", s.handleGetAdminNotifications},
+		{npsAdminPath, s.handleAdminNPS},
+	} {
+		rec := httptest.NewRecorder()
+		tc.handler(rec, httptest.NewRequest(http.MethodGet, tc.path, nil))
+		if rec.Code >= 500 {
+			t.Errorf("GET %s on a hub without a config file = %d, want no 5xx (body %q)", tc.path, rec.Code, rec.Body.String())
+		}
 	}
 }
 

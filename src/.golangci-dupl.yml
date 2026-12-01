@@ -1,0 +1,17 @@
+version: "2"
+
+run:
+  timeout: 10m
+  tests: false
+
+linters:
+  default: none
+  enable:
+    - dupl
+  settings:
+    dupl:
+      threshold: 120
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

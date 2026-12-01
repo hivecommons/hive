@@ -14,7 +14,7 @@ import (
 )
 
 // handleGovernorSecurity serves PUT /api/config/governor/security. It is
-// OWNER-ONLY: the body carries agentSandboxEnabled, ioscanFailMode and
+// OWNER-ONLY: the body carries agentSandboxEnabled, ioscanFailMode, ioscanClassifierFailMode and
 // intentEnforce, so an un-gated version let any read-write member turn the
 // agent sandbox off outright. Every sibling governor-config handler
 // (health/logging/hub/trajectory/thresholds/...) already calls requireOwnerRole;
@@ -383,7 +383,7 @@ func (s *Server) handleGovernorSecurity(w http.ResponseWriter, r *http.Request) 
 		s.logger.Error("failed to persist config after security update", "error", err)
 	}
 	ioscanChanged := body.IoscanEnabled != nil || body.IoscanFailMode != nil || body.IoscanClassifierBackend != nil ||
-		body.IoscanClassifierCLIBudgetPerEval != nil || body.IoscanClassifierCLIDailyQuota != nil
+		body.IoscanClassifierFailMode != nil || body.IoscanClassifierCLIBudgetPerEval != nil || body.IoscanClassifierCLIDailyQuota != nil
 	if ioscanChanged && s.deps.IoscanConfigApplied != nil {
 		s.deps.IoscanConfigApplied()
 	}

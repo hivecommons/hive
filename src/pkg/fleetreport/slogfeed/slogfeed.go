@@ -115,7 +115,11 @@ func Key(msg string) string {
 }
 
 func (h *Handler) feed(r slog.Record) {
-	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || appTokenRefreshTimeoutFallback(r) || selfUpgradeBoundedRetry(r) {
+	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) {
+		return
+	}
+	if kind := diskPressureError(r, h.attrs); kind != "" {
+		h.observe(fleetreport.ClassDataDiskPressure, fleetreport.LogFedKeyPrefix+kind, r.Message, diagnostics(r, h.attrs))
 		return
 	}
 	class := fleetreport.ClassUnclassifiedRepeated
@@ -134,6 +138,43 @@ func (h *Handler) feed(r slog.Record) {
 		}
 	}
 	h.observe(class, key, r.Message, diagnostics(r, h.attrs))
+}
+
+// diskPressureError returns the condition key suffix when the record's error
+// attribute says the write failed because the disk is full (ENOSPC) or the
+// quota is exhausted (EDQUOT), or "" otherwise. Every call site that writes to
+// a full or over-quota volume logs its own message ("failed to mark bead
+// synthesis skipped", ...), so one disk-pressure episode would otherwise file
+// one unclassified_error_repeated issue per caller (hivecommons/hive#20339).
+// Disk pressure is a real operator signal, so it is reported under
+// ClassDataDiskPressure keyed by the errno kind rather than dropped. The key
+// is distinct from crux/agent's statfs probe ("data") so that probe's clear
+// does not erase a quota the statfs check cannot see; instead the class
+// idle-clears log-fed keys once the error stops recurring.
+func diskPressureError(r slog.Record, bound []slog.Attr) string {
+	kind := ""
+	check := func(a slog.Attr) bool {
+		if a.Key != "error" {
+			return true
+		}
+		text := strings.ToLower(a.Value.String())
+		switch {
+		case strings.Contains(text, "disk quota exceeded"):
+			kind = "disk quota exceeded"
+		case strings.Contains(text, "no space left on device"):
+			kind = "no space left on device"
+		default:
+			return true
+		}
+		return false
+	}
+	for _, a := range bound {
+		if !check(a) {
+			return kind
+		}
+	}
+	r.Attrs(check)
+	return kind
 }
 
 // signedCommitOwnershipSkip is the reconciler's deliberate refusal to rewrite
@@ -185,6 +226,41 @@ func selfUpgradeBoundedRetry(r slog.Record) bool {
 		return true
 	}
 	return false
+}
+
+// unidentifiedWriterMessagePrefix is the start of the WARN crux/proxy logs
+// when it blocks a write from a caller it could not attribute to an agent
+// (src/crux/proxy/github_proxy_mitm.go); its "reason" attribute carries one
+// of the unidentified* constants in src/crux/proxy/github_proxy_identity.go.
+// Keep the strings in sync.
+const unidentifiedWriterMessagePrefix = "proxy: agent could not be identified"
+
+// unidentifiedWriterDeploymentShape is the proxy blocking an unattributed write
+// on a hive whose deployment has no per-agent UID attribution at all:
+// no_uid_map (no uid-map.json loaded at proxy start: a native install, local
+// dev, or a container booted with no agents) or shared_uid_mode (every process
+// shares one UID). Every such write fails the same way until the operator
+// restarts with agents configured, sets HIVE_PROXY_ADVISORY_OK or grants
+// per-agent UIDs, and the startup log already says so; a code change cannot fix
+// it, so filing it upstream was noise (hivecommons/hive#20496). The WARN stays
+// in local logs. Per-request misses (no_peer_port, port_not_in_socket_table,
+// uid_not_in_map) can be attribution bugs and stay reportable.
+func unidentifiedWriterDeploymentShape(r slog.Record) bool {
+	if r.Level != slog.LevelWarn || !strings.HasPrefix(strings.TrimSpace(r.Message), unidentifiedWriterMessagePrefix) {
+		return false
+	}
+	shape := false
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key != "reason" {
+			return true
+		}
+		switch a.Value.String() {
+		case "no_uid_map", "shared_uid_mode":
+			shape = true
+		}
+		return false
+	})
+	return shape
 }
 
 // unauthorizedLoginRejected is the dashboard refusing a GitHub user who is not
@@ -246,6 +322,33 @@ func appTokenRefreshTimeoutFallback(r slog.Record) bool {
 	timedOut := false
 	r.Attrs(func(a slog.Attr) bool {
 		if a.Key != "error" {
+			return true
+		}
+		text := a.Value.String()
+		timedOut = strings.Contains(text, "context deadline exceeded") || strings.Contains(text, "Client.Timeout exceeded")
+		return false
+	})
+	return timedOut
+}
+
+// trajectoryReviewErrorMessage is the WARN crux/trajectory's lane logs when a
+// trajectory review call fails (src/crux/trajectory/lane.go). Keep the two
+// strings in sync.
+const trajectoryReviewErrorMessage = "trajectory review error"
+
+// trajectoryReviewTimeout reports whether r is that WARN caused by the
+// reviewer's LLM endpoint timing out. The review fails open (a reviewer outage
+// must not pause working agents) and runs again on the next pass, so a slow
+// operator-configured endpoint is a local condition, not a hive defect
+// (hivecommons/hive#20552). The WARN stays in local logs; non-timeout review
+// failures (auth, malformed responses) stay reportable.
+func trajectoryReviewTimeout(r slog.Record) bool {
+	if r.Level != slog.LevelWarn || strings.TrimSpace(r.Message) != trajectoryReviewErrorMessage {
+		return false
+	}
+	timedOut := false
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key != "err" && a.Key != "error" {
 			return true
 		}
 		text := a.Value.String()

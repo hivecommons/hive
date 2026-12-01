@@ -220,6 +220,9 @@ func TestRemoveChild(t *testing.T) {
 	if got.Status != beads.StatusClosed {
 		t.Fatalf("want closed after remove, got %q", got.Status)
 	}
+	if !got.IsHiveClosed() {
+		t.Fatalf("removed child not stamped closed_by=hive: %+v", got.Metadata)
+	}
 
 	// Missing child + non-child bead.
 	if err := RemoveChild(store, epic.ID, "missing"); err == nil {

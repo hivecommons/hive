@@ -5,6 +5,8 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+
+	"github.com/hivecommons/hive/pkg/config"
 )
 
 // settingsSearchScenario runs one scenario from testdata/settings_search_scenarios.js
@@ -103,6 +105,63 @@ func TestSettingsSearchRowClickAndEnter(t *testing.T) {
 	}
 }
 
+func TestSettingsSearchCuratedTermsAndPageAnchor(t *testing.T) {
+	var got struct {
+		Found map[string]bool `json:"found"`
+		Hash  string          `json:"hash"`
+	}
+	settingsSearchScenario(t, "curatedTermsAndAnchor", &got)
+	for _, query := range []string{"jev decisions", "agent policy repo", "pause"} {
+		if !got.Found[query] {
+			t.Errorf("curated search %q did not find its setting", query)
+		}
+	}
+	if got.Hash != "#section-agents" {
+		t.Errorf("opening a search result changed the page anchor to %q", got.Hash)
+	}
+}
+
+func TestSettingsSearchTabSwitchUpdatesFieldLink(t *testing.T) {
+	var got struct {
+		Tab  string `json:"tab"`
+		Hash string `json:"hash"`
+	}
+	settingsSearchScenario(t, "tabAfterSettingLink", &got)
+	if got.Tab != "Dashboard" || got.Hash != "#config/governor/Dashboard" {
+		t.Errorf("tab switch after field link: %+v", got)
+	}
+}
+
+func TestSettingsSearchEndpointDeepLink(t *testing.T) {
+	var got struct {
+		Opened       bool   `json:"opened"`
+		Tab          string `json:"tab"`
+		Flashed      bool   `json:"flashed"`
+		Focused      bool   `json:"focused"`
+		DeepLinkHash string `json:"deepLinkHash"`
+		SearchHash   string `json:"searchHash"`
+		FoundHit     bool   `json:"foundHit"`
+	}
+	settingsSearchScenario(t, "openEndpointKey", &got)
+	if !got.Opened || got.Tab != "Features" || !got.Flashed || !got.Focused || !got.FoundHit ||
+		got.DeepLinkHash != "#settings/governor.trajectory.endpoint" || got.SearchHash != "#settings/governor.trajectory.endpoint" {
+		t.Errorf("endpoint deep link: %+v", got)
+	}
+}
+
+func TestSettingsSearchStaleDeepLinkShowsSearch(t *testing.T) {
+	var got struct {
+		Query   string `json:"query"`
+		Count   string `json:"count"`
+		Message string `json:"message"`
+	}
+	settingsSearchScenario(t, "staleSettingLink", &got)
+	if got.Query != "governor.trajectory.removed" || got.Count != "0 settings match" ||
+		!strings.Contains(got.Message, "No settings match") {
+		t.Errorf("stale deep link: %+v", got)
+	}
+}
+
 // A target inside a collapsed <details> is expanded before being revealed.
 func TestSettingsSearchRevealExpandsDetails(t *testing.T) {
 	var got struct {
@@ -170,5 +229,47 @@ func TestSettingsSearchIndexResolvesToControls(t *testing.T) {
 	}
 	for _, p := range got.Problems {
 		t.Errorf("search index entry %q (tab %s, key %q): %s", p.Entry, p.Tab, p.Key, p.Problem)
+	}
+}
+
+// Every ACMM pack requirement anchor must be a #settings/<yaml.key> field
+// anchor that opens exactly one rendered field, so the preflight dialog's
+// "Set it now" and the post-apply checklist land on the field that fixes the
+// item, not on a tab (#20528).
+func TestACMMPackRequirementAnchorsResolveToFields(t *testing.T) {
+	anchors := config.PackRequirementAnchors()
+	if len(anchors) == 0 {
+		t.Fatal("no pack requirements")
+	}
+	ids := make([]string, 0, len(anchors))
+	keys := make([]string, 0, len(anchors))
+	for id, anchor := range anchors {
+		key, ok := strings.CutPrefix(anchor, "#settings/")
+		if !ok || key == "" {
+			t.Errorf("requirement %s anchor %q is not a #settings/<yaml.key> field anchor", id, anchor)
+			continue
+		}
+		ids = append(ids, id)
+		keys = append(keys, key)
+	}
+	t.Setenv("HIVE_SETTING_KEYS", strings.Join(keys, ","))
+	var got []struct {
+		Key     string         `json:"key"`
+		Rows    map[string]int `json:"rows"`
+		Indexed []string       `json:"indexed"`
+	}
+	settingsSearchScenario(t, "packRequirementAnchors", &got)
+	if len(got) != len(keys) {
+		t.Fatalf("scenario checked %d keys, want %d: %+v", len(got), len(keys), got)
+	}
+	for i, g := range got {
+		if len(g.Rows) == 0 || len(g.Indexed) == 0 {
+			t.Errorf("requirement %s anchor #settings/%s opens no rendered field: %+v", ids[i], g.Key, g)
+		}
+		for tab, n := range g.Rows {
+			if n != 1 {
+				t.Errorf("requirement %s anchor #settings/%s matches %d rows in %s, want exactly one", ids[i], g.Key, n, tab)
+			}
+		}
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"io"
@@ -1011,6 +1012,21 @@ func (s *HubServer) parseCallbackState(r *http.Request) (provider, redirect stri
 	return provider, redirect
 }
 
+// oauthTransportErrorAttrs returns log attributes for an OAuth HTTP transport
+// failure without the request URL. A *url.Error renders its full URL, query
+// included, so only the wrapped cause and the host are logged.
+func oauthTransportErrorAttrs(err error) []any {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		host := ""
+		if u, perr := url.Parse(urlErr.URL); perr == nil {
+			host = u.Host
+		}
+		return []any{"op", urlErr.Op, "host", host, "error", urlErr.Err}
+	}
+	return []any{"error", err}
+}
+
 // exchangeGitHubLogin runs the GitHub OAuth code→token→/user flow and returns the
 // login, avatar, and user access token. On any failure it writes the HTTP error
 // and returns ok=false. This is the original callback logic, factored out so the
@@ -1023,8 +1039,11 @@ func (s *HubServer) exchangeGitHubLogin(w http.ResponseWriter, code, codeVerifie
 	clientID := os.Getenv("HIVE_HUB_OAUTH_CLIENT_ID")
 	clientSecret := os.Getenv("HIVE_HUB_OAUTH_CLIENT_SECRET")
 
-	// Credentials and code go in the form body, never the URL, so proxy and
-	// request logs cannot retain them. See src/docs/hub-login-token.md.
+	// The client secret and the one-time code travel in the form body, never in
+	// the URL query: a *url.Error from a failed client.Do prints the full URL, so
+	// a query-borne secret would land in the hub log on any TLS, proxy or DNS
+	// failure (#20474). This matches the OIDC path in pkg/auth/oidc_provider.go;
+	// see src/docs/hub-login-token.md.
 	form := url.Values{}
 	form.Set("client_id", clientID)
 	form.Set("client_secret", clientSecret)
@@ -1038,7 +1057,7 @@ func (s *HubServer) exchangeGitHubLogin(w http.ResponseWriter, code, codeVerifie
 	client := &http.Client{Timeout: oauthTimeout}
 	resp, err := client.Do(tokenReq)
 	if err != nil {
-		s.logger.Warn("OAuth token exchange failed", "error", err)
+		s.logger.Warn("OAuth token exchange failed", oauthTransportErrorAttrs(err)...)
 		http.Error(w, "token exchange failed", http.StatusBadGateway)
 		return "", "", "", false
 	}

@@ -118,11 +118,15 @@ func (m GitHubAppMinter) MintPushToken(ctx context.Context, repo string) (string
 }
 
 type Broker struct {
-	Workspace      string
-	Branch         string
-	BaseRef        string
-	Repo           string
-	AgentName      string
+	Workspace string
+	Branch    string
+	BaseRef   string
+	Repo      string
+	AgentName string
+	// AppBotUserID and AppBotLogin come from the host's trusted App identity,
+	// not the sandbox workspace or its git configuration.
+	AppBotUserID   int64
+	AppBotLogin    string
 	Remote         string
 	ProtectedPaths []string
 	Minter         TokenMinter
@@ -505,8 +509,6 @@ func (b *Broker) ensureDescendsFromLease(ctx context.Context, lease string) erro
 	return nil
 }
 
-var signedOffByRE = regexp.MustCompile(`(?mi)^Signed-off-by:\s*(.*?)\s*<([^<>]+)>\s*$`)
-
 // gitIdentRE parses the `git var GIT_AUTHOR_IDENT` output format:
 // "Name <email> <timestamp> <tzoffset>". Only the name/email prefix is used.
 var gitIdentRE = regexp.MustCompile(`^(.*?)\s*<([^<>]*)>`)
@@ -530,6 +532,12 @@ func (b *Broker) rejectForgedLaneSignoffs(ctx context.Context, base string, base
 	}
 	if laneName == "" || laneEmail == "" {
 		return nil
+	}
+	lane := gitidentity.SignoffLane{Name: laneName, Emails: []string{laneEmail}}
+	if b.AgentName != "" {
+		if _, appEmail, ok := gitidentity.AppLinkedAgentIdentity(strings.TrimSpace(b.AgentName), b.AppBotUserID, b.AppBotLogin); ok && !strings.EqualFold(appEmail, laneEmail) {
+			lane.Emails = append(lane.Emails, appEmail)
+		}
 	}
 
 	// Merge commits (e.g. `git merge origin/<base>` for conflict resolution)
@@ -558,28 +566,17 @@ func (b *Broker) rejectForgedLaneSignoffs(ctx context.Context, base string, base
 		authorName, authorEmail := strings.TrimSpace(parts[1]), strings.TrimSpace(parts[2])
 		committerName, committerEmail := strings.TrimSpace(parts[3]), strings.TrimSpace(parts[4])
 		msg := parts[5]
-		authorMatches := sameIdentity(authorName, authorEmail, laneName, laneEmail)
-		committerMatches := sameIdentity(committerName, committerEmail, laneName, laneEmail)
-		laneSigned := false
-		for _, match := range signedOffByRE.FindAllStringSubmatch(msg, -1) {
-			if len(match) == 3 && sameIdentity(strings.TrimSpace(match[1]), strings.TrimSpace(match[2]), laneName, laneEmail) {
-				laneSigned = true
-				break
-			}
+		violation := lane.CheckSignoff(authorName, authorEmail, committerName, committerEmail, msg, false)
+		if violation == gitidentity.SignoffMissing {
+			return fmt.Errorf("pushbroker: refusing to push commit %s authored and committed by %s <%s> without %s's Signed-off-by trailer; use git commit -s or amend with --signoff before pushing", shortSHA(sha), authorName, authorEmail, laneName)
 		}
-		if authorMatches && committerMatches {
-			if !laneSigned {
-				return fmt.Errorf("pushbroker: refusing to push commit %s authored and committed by %s <%s> without %s's Signed-off-by trailer; use git commit -s or amend with --signoff before pushing", shortSHA(sha), authorName, authorEmail, laneName)
-			}
-			continue
-		}
-		if !authorMatches && b.Logger != nil {
+		if !lane.Matches(authorName, authorEmail) && b.Logger != nil {
 			b.Logger.Warn("outgoing commit author differs from pushing lane identity",
 				"commit", shortSHA(sha),
 				"author", fmt.Sprintf("%s <%s>", authorName, authorEmail),
 				"lane", fmt.Sprintf("%s <%s>", laneName, laneEmail))
 		}
-		if laneSigned {
+		if violation == gitidentity.SignoffForged {
 			return fmt.Errorf("pushbroker: refusing to push commit %s authored by %s <%s> and committed by %s <%s> with %s's Signed-off-by trailer: %s", shortSHA(sha), authorName, authorEmail, committerName, committerEmail, laneName, foreignSignoffAdvice)
 		}
 	}
@@ -619,11 +616,6 @@ func parseGitIdent(ident string) (name, email string, ok bool) {
 		return "", "", false
 	}
 	return strings.TrimSpace(match[1]), strings.TrimSpace(match[2]), true
-}
-
-func sameIdentity(name, email, wantName, wantEmail string) bool {
-	return strings.EqualFold(strings.TrimSpace(name), strings.TrimSpace(wantName)) &&
-		strings.EqualFold(strings.TrimSpace(email), strings.TrimSpace(wantEmail))
 }
 
 func shortSHA(sha string) string {

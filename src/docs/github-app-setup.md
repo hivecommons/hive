@@ -320,6 +320,29 @@ Changes the signing mutation cannot safely express also leave the branch untouch
 
 Leave it off (the default) on hives whose base branches do not require signatures; it rewrites agent branches for no benefit there.
 
+### Optional reviewer App identity (`identities.reviewer`)
+
+By default every review the hive posts comes from the same App bot that authored the PR. A hive can name a second, least-privilege App to post reviews instead (#20153). The setting is off by default and, in this release, only loaded and validated: nothing uses it yet.
+
+1. Create a second GitHub App with **Pull requests: Read and write**, **Contents: Read-only** and **Metadata: Read-only**, and nothing else. Do not grant Administration, Workflows, Secrets or Actions.
+2. Install it on the same organization or repositories as the author App and note its installation ID.
+3. Put its private key at `gh-app-key-<APPID>.pem` (the per-app-id key lookup), or set `key_file`.
+4. Configure it beside the author App:
+
+```yaml
+github:
+  app_id: 123456               # author App, unchanged
+  installation_id: 7890123
+  identities:
+    reviewer:
+      app_id: 234567
+      installation_id: 7890123
+      key_file: /secrets/reviewer.pem  # optional; else gh-app-key-234567.pem
+      app_slug: example-reviewer       # optional; gives the example-reviewer[bot] login
+```
+
+A reviewer APPROVE is always posted as COMMENT, and merging stays with the author App. There is no `allow_approve` setting: the loader refuses the key. It also refuses a reviewer `app_id` equal to `github.app_id`, a missing reviewer `installation_id`, a reviewer on a PAT-only hive (no author App), and `identities` on a hive whose repos are all on a non-GitHub forge.
+
 ## Choosing a Setup URL
 
 The Setup URL is a **browser redirect target**, not a callback GitHub's servers

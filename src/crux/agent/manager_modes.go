@@ -218,7 +218,11 @@ func (m *Manager) AuthorizePushBranch(agentName string, fileUID int) error {
 // "comment", "claim", "close", "label" and "request_review" requests need the
 // same (commenting on, claiming, closing, labeling and requesting review on an
 // issue or PR are all issue-writes under the same tier); "edit_pr" (a PR
-// title/body edit) needs CanCreatePRs(), the tier of the direct PATCH. The same UID
+// title/body edit) needs CanCreatePRs(), the tier of the direct PATCH. A
+// "comment" is also admitted for an agent with the `converse` capability at
+// any mode, as the proxy admits a direct comment POST and
+// AuthorizeReviewRequest admits a review (#4492); converse only ever widens
+// comments, so every other kind stays on the mode tier. The same UID
 // forge-resistance applies: the request file's owner must BE the claimed
 // agent. A nil manager or unknown agent is denied.
 func (m *Manager) AuthorizeIssueOpen(agentName string, fileUID int, kind string) error {
@@ -239,6 +243,9 @@ func (m *Manager) AuthorizeIssueOpen(agentName string, fileUID int, kind string)
 	m.mu.RUnlock()
 	if agent == nil {
 		return fmt.Errorf("unknown agent %q", agentName)
+	}
+	if kind == "comment" && m.agentCapabilities(agent).CanConverse() {
+		return nil
 	}
 	if !m.agentMode(agent).CanCreateIssues() {
 		return fmt.Errorf("agent %q may not create issues or comments at this ACMM level (mode %s)",

@@ -364,6 +364,20 @@ Unset is off; `false` explicitly records the opt-out on the pod spec.
 boot and shown as Security-tab coherence warnings because real tokens remain
 in the agent cache.
 
+**Pushes are inspected too.** With injection on, the proxy decrypts
+`github.com` traffic, so it also reads in-pod `git push` bodies and applies the
+push broker's sign-off rules to them
+([#19297](https://github.com/hivecommons/hive/issues/19297)): a commit the lane
+authored and committed must carry the lane's `Signed-off-by`, and a lane
+sign-off on a commit someone else authored or committed is refused. It fails
+closed, so a push whose body is over 64 MiB, whose pack cannot be parsed, or
+that holds a commit object over 1 MiB is refused as well. Every refusal carries
+the reason code `push_signoff` (see
+[github-cli-compact.md](github-cli-compact.md)). This is a best-effort guard,
+not the enforcement point: commits made through the REST or GraphQL APIs are
+not inspected, Forgejo hosts are not checked, and GitHub-side DCO stays the
+hard gate. Without injection, in-pod pushes are tunnelled unread.
+
 <details>
 <summary>Token handling, verification and provisioning history</summary>
 
@@ -631,7 +645,7 @@ section requires for lookups.
 
 | Variable | Required | Default | Purpose |
 |---|---:|---|---|
-| `HIVE_HUB_OAUTH_CLIENT_ID` | Required to enable hub OAuth | none | Enables hub `/login` and OAuth callback routes. |
+| `HIVE_HUB_OAUTH_CLIENT_ID` | Required to enable hub OAuth | none | Enables hub `/login` and OAuth callback routes. An OAuth App's or a GitHub App's client id; see [Linking a GitHub login to an OIDC sign-in](#linking-a-github-login-to-an-oidc-sign-in) for the GitHub App settings. |
 | `HIVE_CONTRIBUTE_DISCONNECT_GRACE` | No | `5s` | Go duration the contribute hub waits after a contributor socket dies before booking the task as `abandoned_disconnect` (activity row + run-log row). A relay that reconnects and resumes the task — or finishes it — inside the window withdraws the booking; the short #2356 release cooldown is still booked immediately. `0` restores the pre-[#7838](https://github.com/hivecommons/hive/issues/7838) synchronous booking. |
 | `HIVE_HUB_OAUTH_CLIENT_SECRET` | Required when hub OAuth is enabled | none | OAuth client secret used during callback token exchange. |
 | `HIVE_HUB_SLACK_BOT_TOKEN` | No | none | Slack bot token for hub Slack notifications. |
@@ -776,14 +790,26 @@ With two or more providers configured, `/login` renders a provider picker; with 
 
 #### Linking a GitHub login to an OIDC sign-in
 
-A person signed in through an OIDC provider can link the GitHub login they control ([#19992](https://github.com/hivecommons/hive/issues/19992)). It needs `HIVE_HUB_OAUTH_CLIENT_ID`/`_CLIENT_SECRET`, because the person proves the GitHub side by completing GitHub OAuth from their own hub session: `POST /api/auth/github-link/start` (optional form field `login`, which the GitHub account must match). The callback refuses the link when the signed-in hub identity changed since the start, when GitHub returns a different account, or when the login is already linked to another hub user.
+A person signed in through an OIDC provider can link the GitHub login they control ([#19992](https://github.com/hivecommons/hive/issues/19992)). It needs `HIVE_HUB_OAUTH_CLIENT_ID`/`_CLIENT_SECRET`, because the person proves the GitHub side by completing GitHub OAuth from their own hub session: `POST /api/auth/github-link/start` (required form field `login`, which the GitHub account must match). The callback refuses the link when the signed-in hub identity changed since the start, when GitHub returns a different account, or when the login is already linked to another hub user.
+
+**In the hub UI** ([#20467](https://github.com/hivecommons/hive/issues/20467)), the My Hives dashboard shows a GitHub link panel to a person signed in through an OIDC provider on a hub with GitHub OAuth configured. Unlinked, it asks for the GitHub login and has a **Link GitHub** button. Linked, it shows the login, the date it was proven and the date it lapses, with **Prove again** and **Unlink** buttons. From a week before the link lapses, and after it has lapsed, the panel shows a notice asking for a new proof. `GET /api/auth/github-link` returns the same state: `available`, `linkable`, and for a link `github_login`, `linked_at`, `lapses_at`, `lapse_soon` and `lapsed`. A refused callback answers a page that says why; when GitHub returns another account, the page names both the login you asked for and the one GitHub returned.
+
+**A GitHub App works as the credential.** The link step uses GitHub's web flow (`login/oauth/authorize`, `login/oauth/access_token`) and `GET /user`, which a GitHub App's user authorization supports too, so `HIVE_HUB_OAUTH_CLIENT_ID`/`_CLIENT_SECRET` can be either an OAuth App's or a GitHub App's client id and secret. The expiring user token and refresh token a GitHub App returns are used once to read the login, then dropped. A GitHub App for this needs:
+
+- one callback URL, `<hub>/api/auth/callback`;
+- no repository, organization or account permissions (reading the signed-in user's login needs none);
+- no webhook (clear **Active**);
+- **Enable Device Flow** off;
+- installable by **Any account** if people outside the App owner's account must authorize it. A user authorizes a GitHub App without installing it, so this setting may not be needed; this has not been verified.
+
+The same client id and secret also serve GitHub sign-in to the hub, if that is enabled.
 
 - Nobody else can create a link. A hub admin can only remove one (`POST /api/admin/users/github-link` with `action: unlink`), and the person can remove their own (`POST /api/auth/github-link/unlink`).
 - The hub forwards a proven link to a spoke in the SSO handoff. The spoke uses it only for contributor features keyed by GitHub login (the contribute page, invites, label interests, dossier), so the person gets exactly the contributor access that login already has there.
 - The link never changes the person's spoke role, and the merge engine never reads it. A linked owner's PRs count as owner-authored only when `dashboard.authorized_users` already lists that GitHub login as an owner.
 - A spoke owner can revoke a link on that spoke with `POST /api/auth/github-link/revoke` and `{"identity": "<provider>:<subject>"}`. A later proof on the hub restores it.
 - Link, unlink, refusals and revocations are audited (hub `audit: github ...` log lines; spoke `github_link_session`, `github_link_revoked`, `github_link_refused`).
-- A hub-proxied spoke reads the visitor from the hub's injected header, not an SSO session, and does not use the link yet.
+- Which spokes use the link: a spoke the person opens from the hub through an SSO handoff (the hub mints an SSO token, the spoke turns it into its own session) uses it. A hub-proxied spoke reads the visitor from the hub's injected header, not an SSO session, and does not use the link yet.
 - The `login` field is required, so GitHub cannot silently link whichever account the browser is signed in to. The state cookie has the `__Host-` prefix, so the link flow needs an HTTPS hub.
 - A spoke honours a link on a session for 12 hours after the SSO handoff that attached it, and refuses a hub proof older than 90 days (a GitHub login can be renamed and re-registered), so an unlink on the hub reaches existing spoke sessions on their next handoff and a link must be proven again periodically.
 - An admin using "View as user" never carries that user's link into an SSO handoff.

@@ -1499,3 +1499,36 @@ func gatewayPlacement(packBackend string, backendReplaced bool, hiveGateway stri
 	}
 	return hiveGateway
 }
+
+// handlePackPreflight answers GET /api/packs/{level}/preflight: the settings
+// the level's pack declares it needs (ACMMPack.Requires) that this hive does
+// not have yet, each with a reason and where to set it. Read-only; the
+// dashboard asks before POST /api/packs/{level}/apply so an operator learns
+// what L5 needs before the apply, not from an alert afterwards
+// (hivecommons/hive#20520). Owner-only like the apply it precedes.
+func (s *Server) handlePackPreflight(w http.ResponseWriter, r *http.Request) {
+	if !requireOwnerRole(w, r) {
+		return
+	}
+
+	levelStr := r.PathValue("level")
+	level, err := strconv.Atoi(levelStr)
+	if err != nil {
+		jsonError(w, "invalid level: "+levelStr, http.StatusBadRequest)
+		return
+	}
+	pack, err := config.ACMMPackByLevel(level)
+	if err != nil {
+		jsonError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	unmet := config.UnmetPackRequirements(s.deps.Config, pack)
+	jsonResponse(w, map[string]interface{}{
+		"level":    level,
+		"name":     pack.Name,
+		"requires": pack.Requires,
+		"ready":    len(unmet) == 0,
+		"unmet":    unmet,
+	})
+}

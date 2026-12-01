@@ -229,6 +229,7 @@ workflow hand-off), when it started and ended, and what it came to:
 | `opened_pr` | the relay opened a pull request for the agent during the kick (or within 15 minutes after its turn ended); the record keeps the PR number and URL |
 | `pushed_commit` | the relay pushed a branch for the agent; the record keeps the branch and sha |
 | `commented` | the relay posted a comment for the agent |
+| `recorded_beads` | the agent created or closed beads in its own bead store during the kick; the summary and the record keep the counts ("closed 31, created 0") |
 | `stood_down` | the agent ended its turn on a stand-down line; the record quotes that line |
 | `refused` | the hive refused to deliver the kick (including a governor kick withheld during `provider_backoff`, recorded without the provider's error line), or the agent's model declined it; the record keeps the reason code from this page and the quoted text |
 | `still_running` | the kick's turn has not ended and no signal has arrived yet |
@@ -238,6 +239,30 @@ The outcome is derived only from those signals when it is read, so a pull
 request the relay opens a few minutes after the turn ends upgrades the outcome.
 Where the hive cannot tell, it says `ended_no_visible_action`; it never
 guesses. Refusals are recorded only for the reasons on this page.
+
+For `recorded_beads`, a kick's window runs from its start to its turn end, to
+the start of the agent's next kick, or to two hours after its start when the
+turn never ended, whichever comes first. Counted, for beads whose actor is the
+agent:
+
+- a bead created inside the window;
+- a bead closed inside the window.
+
+Not counted:
+
+- plain updates (a status change short of closing, a note, metadata): the hive
+  stamps metadata on agents' beads itself (staleness sweeps, digests,
+  synthesis), so an update time does not show the agent did anything;
+- topic-claim beads, which the hive opens and closes as pull requests move;
+- the canary-leak advisory bead the hive files under a leaking agent;
+- an advisory bead the hive's heal sweeps auto-closed (its close is not
+  counted; its creation, which was the agent's, still is).
+
+The counts come from the bead store as it is now, not from a write history, so
+a bead culled or edited later can change an old kick's counts. The
+`outcome_kind` on `kick outcome:` log lines comes from the relay and turn
+signals alone, so it does not show bead activity; use the dashboard or
+`GET /api/kick-outcomes?agent=<name>`.
 
 The quoted text is what an agent (or the hive) wrote, so it is untrusted: the
 hive redacts token-shaped strings, caps it at 200 characters and escapes it

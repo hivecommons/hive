@@ -48,6 +48,12 @@ type MyHiveEntry struct {
 	// hub-owned record like TrackedChannel. The dashboard renders it as the
 	// PINNED pill and hides the branch picker while it is set (#6290).
 	DigestPin *DigestPin `json:"digestPin,omitempty"`
+	// HubProvisioned is true when the hub's own SaaS store holds this hive
+	// (a meta.json record), set by enrichFromSaaSMeta. The dashboard gates
+	// actions whose handler needs that record, such as the restart-counter
+	// reset, on it, so a heartbeat-registered spoke on a self-hosted hub
+	// does not show a button that can only answer 404 (#20454).
+	HubProvisioned bool `json:"hubProvisioned,omitempty"`
 	// AutoUpgradeMode is always sent NORMALIZED (never empty when autoUpgrade is
 	// on) so the dashboard can render the effective mode without re-deriving the
 	// legacy empty-means-instant rule in JavaScript.
@@ -655,6 +661,7 @@ func (s *HubServer) buildMyHivesResponse(username string, queryValues url.Values
 			return
 		}
 		entry.ProvStatus = sh.Status
+		entry.HubProvisioned = true
 		// The tracked release channel comes from meta, never the registry: the
 		// spoke's heartbeat rewrites GitBranch with the image's baked-in branch
 		// every beat, which is exactly how the channel selection was being
@@ -2104,7 +2111,10 @@ func (s *HubServer) handleResetAgentRestarts(w http.ResponseWriter, r *http.Requ
 	}
 	h := loadSaaSHive(id)
 	if h == nil {
-		http.Error(w, `{"error":"hive not found"}`, http.StatusNotFound)
+		// The hive may well be on the page: a spoke registered by heartbeat
+		// has a registry entry but no SaaS record to store the reset in.
+		// Say what to do instead of "hive not found" (#20454).
+		http.Error(w, `{"error":"this hive was not provisioned by this hub; reset the restart counter on the hive's own dashboard"}`, http.StatusNotFound)
 		return
 	}
 	if !userIsHiveOwner(username, h) {

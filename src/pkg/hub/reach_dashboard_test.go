@@ -27,6 +27,8 @@ func TestDashboardReachSectionWired(t *testing.T) {
 		`setInterval(loadReach, REACH_POLL_MS)`,
 		// Admin gating mirror: the panel hides on 403 like cluster health.
 		`if (!_isAdmin) return;`,
+		// Feature-off answer (#20462): 200 with enabled=false keeps it hidden.
+		`data.enabled === false`,
 		// Table columns the epic promised: reach, latency, delta, flags.
 		`Reach (hives)`,
 		`First exec`,

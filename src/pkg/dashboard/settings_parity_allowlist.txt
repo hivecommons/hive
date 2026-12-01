@@ -270,6 +270,11 @@ github.attention.digest_recipients[] # opt-in attention digest recipients; yaml-
 github.attention.flap_window # single-admitter ownership and flap window are YAML-only rollout controls; see src/docs/attention-episodes.md
 github.attention.recipient_budget # per-recipient attention budget, off by default; yaml-only, see docs/notifications.md (#16271)
 github.attention.reminder_interval # attention-pilot reminder interval; yaml-only, see src/docs/attention-episodes.md (#16361)
+github.identities.reviewer.allow_approve # opt-in reviewer App identity, inert until later #20153 phases wire it; yaml-only
+github.identities.reviewer.app_id # opt-in reviewer App identity, inert until later #20153 phases wire it; yaml-only
+github.identities.reviewer.app_slug # opt-in reviewer App identity, inert until later #20153 phases wire it; yaml-only
+github.identities.reviewer.installation_id # opt-in reviewer App identity, inert until later #20153 phases wire it; yaml-only
+github.identities.reviewer.key_file # opt-in reviewer App identity, inert until later #20153 phases wire it; yaml-only
 github.notifications.attention_pilot # opt-in attention-pilot issue status card; yaml-only, see docs/notifications.md (#16358)
 github.notifications.claim_ledger # one per-issue claim-ledger comment edited in place; yaml-only, see operator-reference (#16433)
 github.notifications.mode # quiet|normal PR notification mode; yaml-only, see operator-reference.md

@@ -9,9 +9,12 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/hive/pkg/advisory"
+	"github.com/hivecommons/hive/pkg/beads"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/ioscan"
 	"github.com/hivecommons/hive/pkg/kickoutcome"
 	wfstore "github.com/hivecommons/hive/pkg/workflowmodel/store"
 )
@@ -121,8 +124,12 @@ func kickOutcomeBackoffWithheld(s *kickoutcome.Store, agent, class string, retry
 func isKickBusy(err error) bool { return errors.Is(err, crux.ErrAgentBusy) }
 
 // kickOutcomeSource adapts the store to the dashboard's KickOutcomeSource, so
-// the dashboard takes no import of pkg/kickoutcome.
-type kickOutcomeSource struct{ s *kickoutcome.Store }
+// the dashboard takes no import of pkg/kickoutcome. beadStores, when set,
+// gives each kick the agent's bead activity (kickOutcomeBeads).
+type kickOutcomeSource struct {
+	s          *kickoutcome.Store
+	beadStores func() map[string]*beads.Store
+}
 
 func (a kickOutcomeSource) Intend(agent, kind, actor string) {
 	a.s.Intend(agent, kickoutcome.Trigger{Kind: kind, Actor: actor})
@@ -132,15 +139,121 @@ func (a kickOutcomeSource) Refused(agent, kind, actor, code, reason string, at t
 	a.s.Refused(agent, kickoutcome.Trigger{Kind: kind, Actor: actor}, code, reason, at)
 }
 
-func (a kickOutcomeSource) Latest() any { return a.s.Latest() }
+func (a kickOutcomeSource) Latest() any {
+	now := a.s.Now()
+	out := map[string]kickoutcome.View{}
+	for _, agent := range a.s.Agents() {
+		if rs := a.records(agent, 1, now); len(rs) > 0 {
+			out[agent] = kickoutcome.ViewOf(rs[0], now, true)
+		}
+	}
+	return out
+}
 
 func (a kickOutcomeSource) Recent(agent string, n int) (any, any) {
-	kicks := a.s.Recent(agent, n)
-	if kicks == nil {
-		kicks = []kickoutcome.Detail{}
+	now := a.s.Now()
+	kicks := []kickoutcome.Detail{}
+	for i, r := range a.records(agent, n, now) {
+		kicks = append(kicks, kickoutcome.DetailOf(r, now, i == 0))
 	}
 	if len(kicks) == 0 {
 		return nil, kicks
 	}
 	return kicks[0].View, kicks
+}
+
+// records is the agent's last n kicks, newest first, with bead activity.
+func (a kickOutcomeSource) records(agent string, n int, now time.Time) []kickoutcome.Record {
+	rs := a.s.Records(agent, n)
+	if a.beadStores != nil {
+		kickOutcomeBeads(rs, a.beadStores()[agent], agent, now)
+	}
+	return rs
+}
+
+// canaryLeakBeadTitlePrefix starts the title of the advisory bead the hive
+// files under a leaking agent's actor when a canary token leaks.
+const canaryLeakBeadTitlePrefix = "Canary token leaked via "
+
+// Metadata keys the hive stamps on the beads it files under an agent's actor
+// while that agent's kick runs: the ioscan classifier advisory, the sandbox
+// push broker's rejection advisory, and the prior-art filing refusal. The
+// writers use these constants, so kickOutcomeBeads skips the same beads.
+const (
+	ioscanClassifierBeadKey       = "ioscan_classifier"
+	sandboxBrokerRejectionBeadKey = "sandbox_broker_rejection"
+	priorArtRefusalBeadKey        = "prior_art"
+)
+
+// hiveFiledBead reports a bead the hive itself filed under the agent's actor.
+// A bead stamped filed_by=hive (beads.MarkHiveFiled) is the hive's whatever
+// writer filed it; the clauses after it match beads written before the stamp.
+func hiveFiledBead(b *beads.Bead) bool {
+	return b.IsHiveFiled() || strings.HasPrefix(b.ExternalRef, beads.TopicRefPrefix) || b.Meta("rule") == ioscan.CanaryLeakRule ||
+		strings.HasPrefix(b.Title, canaryLeakBeadTitlePrefix) ||
+		b.Meta(ioscanClassifierBeadKey) != "" || b.Meta(sandboxBrokerRejectionBeadKey) != "" ||
+		b.Meta(priorArtRefusalBeadKey) != ""
+}
+
+// kickOutcomeBeads fills each record (newest first, as Store.Records returns
+// them) with the beads the agent created or closed in that kick's window
+// (hivecommons/hive#20368). The window runs from the kick's start to its turn
+// end, capped at RunningCeiling for a kick that never ended, at now, and at
+// the start of the next kick.
+//
+// Only creation and closure count, never a plain update: the hive itself
+// stamps metadata on agents' beads (sweeps, digests, synthesis), and those
+// stamps move UpdatedAt without any agent work. The hive's own creations and
+// closes under the agent's actor are skipped too: topic-claim beads (the hive
+// opens and closes them as pull requests move), canary-leak advisories, the
+// ioscan classifier, sandbox broker rejection and prior-art refusal beads,
+// any bead stamped filed_by=hive, and the heal sweeps' and other hive closes
+// (closed_by=hive; the creation of such a bead still counts).
+func kickOutcomeBeads(rs []kickoutcome.Record, store *beads.Store, agent string, now time.Time) {
+	if store == nil || len(rs) == 0 {
+		return
+	}
+	ends := make([]time.Time, len(rs))
+	for i, r := range rs {
+		end := r.StartedAt.Add(kickoutcome.RunningCeiling)
+		if r.EndedAt != nil && r.EndedAt.Before(end) {
+			end = *r.EndedAt
+		}
+		if now.Before(end) {
+			end = now
+		}
+		if i > 0 && rs[i-1].StartedAt.Before(end) {
+			end = rs[i-1].StartedAt
+		}
+		ends[i] = end
+	}
+	in := func(i int, t time.Time) bool {
+		return !t.IsZero() && !t.Before(rs[i].StartedAt) && t.Before(ends[i])
+	}
+	note := func(i int, t time.Time, closed bool) {
+		if rs[i].Beads == nil {
+			rs[i].Beads = &kickoutcome.BeadActivity{}
+		}
+		if closed {
+			rs[i].Beads.Closed++
+		} else {
+			rs[i].Beads.Created++
+		}
+		if t.After(rs[i].Beads.At) {
+			rs[i].Beads.At = t
+		}
+	}
+	store.ReadEach(beads.ListFilter{Actor: &agent}, func(b *beads.Bead) {
+		if hiveFiledBead(b) {
+			return
+		}
+		for i := range rs {
+			if in(i, b.CreatedAt.Time) {
+				note(i, b.CreatedAt.Time, false)
+			}
+			if b.ClosedAt != nil && !advisory.IsHiveAutoClosed(b) && !b.IsHiveClosed() && in(i, b.ClosedAt.Time) {
+				note(i, b.ClosedAt.Time, true)
+			}
+		}
+	})
 }

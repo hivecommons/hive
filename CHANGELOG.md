@@ -62,6 +62,346 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 - Fleet reports: a hive with a real org whose GitHub App is not installed, or whose github.installation_id is unset, no longer files github_app_not_installed upstream. The dashboard onboarding banner already tells the operator, matching v5. A tracker an earlier release opened closes through the normal recovery path.
 
 ## 2026-11-30 (v6.70.1)
+## 2026-11-30 (v5.395.0)
+
+### Added
+
+- New opt-in `github.identities.reviewer` setting names a second, least-privilege GitHub App that will post reviews separately from the author App (phase 1 of #20153, #20559). It is off by default and nothing reads it yet, so behaviour is unchanged; the loader refuses a reviewer that reuses `github.app_id`, lacks `installation_id`, sits on a PAT-only or non-GitHub-forge hive, or sets `allow_approve` (a reviewer APPROVE is always posted as COMMENT). Setup is in `src/docs/github-app-setup.md`.
+
+### Fixed
+
+- The ACMM level-change dialog's "Set it now" button opens Settings on the exact field each preflight item needs, the same link the post-apply checklist uses; it did nothing for field links before.
+
+## 2026-11-30 (v5.394.0)
+
+### Added
+
+- Dashboard: applying an ACMM level now runs the pack preflight first and, when the level needs settings this hive has not configured, lists each one with its reason and where to set it, and offers Set it now, Apply anyway, or (when the input classifier is missing) Apply with classifier fail-open (sets only `ioscan.classifier.fail_mode`, through a new `ioscanClassifierFailMode` field on the governor security API). A ready level keeps the existing confirm.
+
+### Fixed
+
+- **A hold released from the Hive dashboard by a trusted merger no longer re-holds a PR whose head is already covered.** The dashboard writes the label removal with the Hive App's token, so the hold guard read it as the hive's own lift and failed closed, re-applying `decision-needed` over the person's release. The guard now reads the dashboard's hold actor note, only on a comment the App itself wrote at the release, and treats the lift as a human lift when the person it names is a trusted merger; a forged note or an untrusted actor still re-holds ([#20450](https://github.com/hivecommons/hive/issues/20450), part of [#20448](https://github.com/hivecommons/hive/issues/20448)).
+- Unlisted Gemini Pro and Ultra model ids (for example gemini-3-5-pro or gemini-3-ultra) are now cost-estimated at the big fallback tier instead of the cheap tier, which had understated their cost by about 20x because every Gemini id contains "mini".
+- `issue-coauthor` now resolves the issue in the current checkout's `origin` repository when `HIVE_COAUTHOR_REPO` is unset, instead of always using hivecommons/hive, so running it in another repo no longer credits the author of an unrelated same-numbered hive issue; it falls back to hivecommons/hive with a warning only when `origin` is not a github.com URL (#20522).
+
+## 2026-11-30 (v5.393.3)
+
+### Fixed
+
+- Trajectory reviewer timeouts no longer file fleet self-report issues; the fail-open review WARN stays in local logs, and other review errors are still reported.
+
+## 2026-11-30 (v5.393.2)
+
+### Fixed
+
+- The ACMM classifier alert and setup checklist now link to the exact settings field (#settings/ioscan.classifier.backend, #settings/governor.trajectory.endpoint) and warn that setting the trajectory reviewer endpoint also turns on the trajectory review lane, which can pause agents.
+
+## 2026-11-30 (v5.393.1)
+
+### Fixed
+
+- Settings search finds individual YAML fields and links directly to them.
+
+## 2026-11-30 (v5.393.0)
+
+### Added
+
+- The dashboard keeps an ACMM setup checklist for unmet requirements at the current level, with links to Settings; it updates as requirements are met.
+
+### Fixed
+
+- On a Forgejo-only hive, `hive-gh pr view <N> --json reviews` (or `latestReviews`, `comments`, `--comments`, `--jq`) and the other relay-served reads with the caller's own projection are now answered by the hive's read relay instead of `gh`, so an agent that asks for reviews the GitHub way gets the reviews instead of a GitHub token error it reports as an operator fault. (#20222)
+
+## 2026-11-30 (v5.392.2)
+
+### Fixed
+
+- The ioscan classifier no longer falls back to an agent CLI that is not signed in on the hive host: at boot the fallback CLI's own read-only sign-in check runs (today `claude auth status`, bounded to 10s, as the hive process user with the classifier's scrubbed environment), and when it clearly reports signed out the CLI is skipped and the blocked-kick alert says so and points at Settings → Model Gateways. Backends with no sign-in check, and unclear answers, keep the previous behaviour. (#20524)
+- Status endpoints (`/api/status` and the summary) no longer log `status gzip close failed` or the matching write failures at WARN when the client hangs up mid-response (broken pipe, connection reset, cancelled request); those disconnects now log at DEBUG via the existing `isClientDisconnect` helper, so routine probe and browser disconnects stop tripping the `unclassified_error_repeated` self-report. Genuine write failures still WARN. (#20544)
+
+## 2026-11-30 (v5.392.1)
+
+### Fixed
+
+- A Forgejo-only hive no longer logs about 26 warnings an hour for GitHub-only work that can never run on it ([#20515](https://github.com/hivecommons/hive/issues/20515)). The eval cycle now skips the SHA hold sweep at debug level when it has no GitHub client, the duplicate-PR guard says at debug level that it filters with the persisted ledger instead of warning "claim fetch failed" every cycle, and the monthly complexity snapshot lists only repositories on GitHub. A new test runs a full eval cycle on a quiet forge-only hive and fails on any WARN or ERROR line, so the next ungated GitHub-only sweep is caught.
+- The ioscan blocked-kick alert now names the agents whose kicks were withheld while the classifier was failing and links straight to Settings → Security → Input Defense and Settings → Model Gateways (#20523).
+
+## 2026-11-30 (v5.392.0)
+
+### Added
+
+- Dashboard API: `GET /api/packs/{level}/preflight` lists the settings an ACMM level needs that the hive has not configured yet, such as the L5 and L6 input classifier endpoint and the Trajectory Review reviewer, each with a reason and where to set it. Pack levels declare these under `requires:`.
+
+## 2026-11-30 (v5.391.4)
+
+### Fixed
+
+- The ioscan semantic classifier now uses a model gateway from Settings → Model Gateways when governor.trajectory and governor.litellm have no endpoint, instead of falling back to an agent CLI that may not be signed in; a failing classifier CLI now reports its last stderr line, and the blocked-kick alert says which option was tried and names Settings → Model Gateways and Settings → Security → Input Defense (#20518).
+
+## 2026-11-30 (v5.391.3)
+
+### Changed
+
+- build(deps): Bump github.com/ai-openshell/sdk-go from 0.1.9 to 0.1.10 in /src (#20508)
+- build(deps): Bump github.com/charmbracelet/x/ansi from 0.11.9 to 0.12.0 in /src (#20509)
+
+## 2026-11-30 (v5.391.2)
+
+### Fixed
+
+- The hive no longer files a `proxy_writer_unidentified` self-report when the proxy blocks a write because the deployment has no per-agent UID attribution (`reason=no_uid_map` or `shared_uid_mode`); that is operator configuration already explained in the startup log, and the WARN stays in local logs (#20496).
+
+## 2026-11-30 (v5.391.1)
+
+### Fixed
+
+- Hive-filed canary, ioscan classifier, sandbox broker, and prior-art advisory beads now carry hive provenance, so they are distinguished from agent work.
+
+## 2026-11-30 (v5.391.0)
+
+### Added
+
+- Hub: the My Hives dashboard has a GitHub link panel for OIDC sign-ins (link, prove again, unlink, and a notice a week before the link lapses); a refused link names both the requested and the returned GitHub login; the docs say a GitHub App's client id and secret work and list its settings.
+
+### Fixed
+
+- Kick outcomes: the run epics and children a Spektacular plan import writes, the epics minted from GitHub issues for planning, and the children removed in plan review are stamped `filed_by=hive` / `closed_by=hive` and no longer count as the agent's work ([#20487](https://github.com/hivecommons/hive/issues/20487)).
+
+## 2026-11-30 (v5.390.2)
+
+### Fixed
+
+- The hub dashboard no longer offers the restart-counter **reset** link for a hive the hub did not provision (a heartbeat-registered spoke on a self-hosted hub), and the reset endpoint now explains that case instead of answering "hive not found" ([#20454](https://github.com/hivecommons/hive/issues/20454)).
+- Kick outcomes: supervisor fault beads the hive opens and closes are stamped `filed_by=hive` / `closed_by=hive` and no longer count as beads the supervisor recorded during its kick.
+
+## 2026-11-30 (v5.390.1)
+
+### Changed
+
+- Knowledge: git-source facts now score freshness from the last commit that touched each file instead of the clone time; a source without usable history scores freshness as unknown.
+
+### Fixed
+
+- Clear an agent's GitHub token delivery conditions once it stops being refreshed, so a failed mint of a stopped agent is no longer self-reported as a sustained forge outage hours later.
+
+## 2026-11-29 (v5.390.0)
+
+### Added
+
+- The dashboard now shows a warning when a knowledge git source has failed to sync for an hour, and clears it once the source syncs again or is disconnected.
+
+### Fixed
+
+- Hub: `GET /api/saas/admin/notifications` answers the default notification settings instead of HTTP 500 on a hub whose config file does not exist, so the self-hosted hub dashboard no longer logs a 500 on every load.
+- The CI-poll guard counts a compound command line such as `gh pr checks 1; hive-gh pr checks 2` once instead of once per `gh` it contains, so checking two PRs twice each no longer reads as four repeated polls and no longer triggers a stop-polling nudge and a `ci_poll_nudge` self-report. ([#20459](https://github.com/hivecommons/hive/issues/20459))
+
+### Security
+
+- Hub: the GitHub OAuth token exchange now sends the client secret and the one-time code in the POST form body instead of the URL query, and a transport failure no longer logs the request URL, so the client secret can no longer leak into hub logs. If your hub ever logged "OAuth token exchange failed", rotate your GitHub OAuth client secret.
+
+## 2026-11-29 (v5.389.1)
+
+### Fixed
+
+- Hub dashboard: the cached first paint no longer fails with `ReferenceError: TIMELINE_KINDS is not defined` for hives with recent events, so the dashboard renders from cache again instead of always falling back to the network (#20460).
+- The hub answers `GET /api/reach` with 200 and `{"enabled": false}` when no `HIVE_GITHUB_TOKEN` is set, instead of an expected 503, so the dashboard no longer logs a console error on every load. Real failures still answer 4xx/5xx. ([#20462](https://github.com/hivecommons/hive/issues/20462))
+
+## 2026-11-29 (v5.389.0)
+
+### Added
+
+- Dashboard: a held PR that a trusted human approved at its current head now shows as "waiting for you", naming the hold label to remove or the dashboard release action.
+
+## 2026-11-29 (v5.388.9)
+
+### Fixed
+
+- The governor skips scheduled supervisor kicks when the fault set has not changed, with a six-hour fallback so persistent faults still get a fresh summary ([#20443](https://github.com/hivecommons/hive/issues/20443)).
+
+## 2026-11-29 (v5.388.8)
+
+### Changed
+
+- The hive now writes the supervisor's fault beads itself each eval cycle: one `advisory` bead per `False` `Ready`/`Authenticated`/`Producing` condition on an enabled, unpaused agent, titled `<agent> <Condition>=False`, refreshed while the fault holds and closed when it clears.
+
+## 2026-11-29 (v5.388.7)
+
+### Changed
+
+- The supervisor policies now read agent health with `hive-status faults` (and `hive-status agents --json` for detail) instead of bead activity, say that the cumulative `restart_count` and `turn_loss` counters are not faults, and tell the supervisor not to parse `/data/hive-state.json` and to write no health bead when `hive-status` exits non-zero, so it stops reporting healthy agents as faulted from a counter that only grows (#20377).
+
+## 2026-11-29 (v5.388.6)
+
+### Changed
+
+- **ACMM L3 no longer requires `.claude/` files.** `acmm:layered-safety`, `acmm:mechanical-enforcement`, `acmm:structural-gates` and `acmm:session-summary` matched only `.claude/*` paths, so a project without Claude Code could not reach L3 while an empty `.claude/settings.json` passed three of them. They are now listed on the ACMM panel as "practice, not scored" and still offer Open Issue, but they count toward no level total or `criteria_total`; L3 passes at 3 of its 4 scored criteria. Criterion IDs are unchanged ([#20125](https://github.com/hivecommons/hive/issues/20125)).
+
+## 2026-11-29 (v5.388.5)
+
+### Changed
+
+- **Dashboard actor notes name a person's proven GitHub login.** When someone signed in through SSO releases or adds a hold, accepts triage or approves from the dashboard, and their session carries an active proven GitHub login link, the note on the item names that login as a plain profile link instead of the opaque `custom:<sub>` identity. It is not an @-mention, so nobody is notified of their own action. Without an active link, a non-GitHub identity now reads `` `custom:<sub>` (no linked GitHub login) ``. Audit entries, roles, the allowlist and the `Posted by` line on `/lgtm` and `/approve` comments keep the sign-in identity ([#20126](https://github.com/hivecommons/hive/issues/20126)).
+
+### Fixed
+
+- Honor a trusted dashboard hold release for the reviewed PR head, without treating it as a general approval.
+
+## 2026-11-29 (v5.388.4)
+
+### Fixed
+
+- **Guide's `HIVE_FLOW` line now says why it reports `clogged`.** A new `clogged_by=` field names each threshold that tripped (`surge`, `oldest`, `mttm`), so a long SURGE or one old item with `merged_sample=0` no longer reads as slow merges. Draft PRs and PRs whose review decision is `CHANGES_REQUESTED` no longer count toward `oldest_actionable`, because they wait on their author. The guide policies also tell Guide to check operator and repo knowledge for PRs held on purpose, such as release PRs, before it calls them blockers ([#20273](https://github.com/hivecommons/hive/issues/20273)).
+- Clarify that advisory supervisors on Forgejo-only hives cannot access the forge or use forge relays.
+
+## 2026-11-29 (v5.388.3)
+
+### Fixed
+
+- Kick outcomes now report `recorded_beads`, with closed and created counts, for a turn whose only output was beads the agent created or closed, instead of "ended, no visible action". Pull requests, pushes and comments still rank above it, and a refusal still wins. (#20368)
+
+## 2026-11-29 (v5.388.2)
+
+### Fixed
+
+- fix: deflake TestKickServerStopsWaitingForTheCollect (#20396)
+
+## 2026-11-29 (v5.388.1)
+
+### Fixed
+
+- Settled request results and set-aside requests in every agent request queue are now removed after 24 hours instead of piling up for as long as hive runs.
+
+## 2026-11-29 (v5.388.0)
+
+### Added
+
+- Added `hive-status`, a read-only agent tool the supervisor runs to read agent health (`hive-status faults`, `hive-status agents --json`) from the hive, so it no longer has to parse `/data/hive-state.json` (#20372).
+
+## 2026-11-29 (v5.387.1)
+
+### Fixed
+
+- The Projects card now puts a PR with red CI in the Blocked band, including one queued for auto-merge, unless the merge sweep has judged it eligible (red only on non-required checks); the band now recognises the `failure` CI status the GitHub client reports (#20361).
+
+## 2026-11-29 (v5.387.0)
+
+### Added
+
+- `bd list` can now bound, order and project its output: `--limit <n>`, `--sort created|updated|seen` with `--reverse`, `--fields id,title,...` (or `--brief`) and `--older-than <dur>`, so an agent can read "the 10 least recently confirmed beads" in about a kilobyte instead of a 246 KB full listing. `bd show <id>` prints one bead, `bd close` takes several ids, and `bd close --older-than <dur> [--actor <a>] [--dry-run]` retires stale open beads without reading them first (#20371).
+
+## 2026-11-29 (v5.386.13)
+
+### Fixed
+
+- A Forgejo pull request now gets a real merge verdict on the Projects card instead of "CI unknown": work discovery reads its combined commit status, failing checks and mergeability, and it is merge-eligible only when its combined status is green and it has no conflicts, the same rule the Forgejo sweep merges on (#20364).
+- Allow verified hive owners to hold and release Forgejo items from the dashboard, protect held pull requests from auto-merge, and hide unsupported queue actions.
+
+## 2026-11-29 (v5.386.12)
+
+### Fixed
+
+- A pull request on a Forgejo, Gitea or GitLab repo whose CI the hive has not read is no longer marked merge-eligible; its verdict is now "unknown" with the reason "CI unknown", and it stays out of the Merge-eligible band and `merge-eligible.json` (#20360).
+
+## 2026-11-29 (v5.386.11)
+
+### Fixed
+
+- `bd remember --help` and `-h` now show usage without creating a bead; unknown options are rejected, and `--` permits facts beginning with a dash.
+
+## 2026-11-29 (v5.386.10)
+
+### Fixed
+
+- The ADVISORY supervisor now checks open beads before writing one, updates an existing bead instead of restating it, and ends its pass with a summary; the inference-backend kick no longer forbids the tool-free final reply that ends a turn (#20356).
+
+## 2026-11-29 (v5.386.9)
+
+### Fixed
+
+- A WARN or ERROR whose `error` says `disk quota exceeded` or `no space left on device` is now self-reported as `data_disk_pressure` under one key per errno kind, instead of filing a separate `unclassified_error_repeated` issue for every call site that hit the full or over-quota volume. The log-fed key clears (and reports recovery) after an hour without a recurrence. `disk quota exceeded` also joins the class keywords for message matching and issue search. ([#20339](https://github.com/hivecommons/hive/issues/20339))
+
+## 2026-11-28 (v5.386.8)
+
+### Fixed
+
+- On a Forgejo-only hive, the kick text now tells a reviewer to record its verdict with `hive-review --record-verdict` after posting the review as a comment, and says every other `hive-review` form is not served, so a reviewer no longer runs a review step the forge relay rejects (#20291).
+
+## 2026-11-28 (v5.386.7)
+
+### Fixed
+
+- A sandboxed reviewer (a Podman container or Kubernetes Job kick) on a Forgejo-only hive can now record its verdict: the forge request relay reads sandbox review spools with the same manifest checks, MAC verification, replay guard, staging and result mirroring as the GitHub review watcher, and serves each spooled `record_verdict` as the manifest's agent through the same admission checks as a direct request. Spooled approve, request-changes, comment, thread, issue and topic requests are answered with a reason instead of waiting forever. ([#20308](https://github.com/hivecommons/hive/issues/20308))
+
+## 2026-11-28 (v5.386.6)
+
+### Changed
+
+- test: tie Forgejo kick text to forge relay capabilities (#20322)
+
+## 2026-11-28 (v5.386.5)
+
+### Fixed
+
+- The hub heartbeat no longer overruns its collect budget on hives with a slow `/data` volume: the `user_last_actions` collector reads its own lock instead of waiting behind in-flight audit-log disk writes ([#20300](https://github.com/hivecommons/hive/issues/20300)).
+
+## 2026-11-28 (v5.386.4)
+
+### Fixed
+
+- Channel commit dates now pause every GitHub commit-date lookup after a 403/429 (until the rate-limit reset, capped at an hour) and warn once, instead of re-fetching and warning for each other channel SHA (#20298).
+- A reviewer on a Forgejo-only hive can now record its verdict: the forge request relay serves `hive-review --record-verdict` with the same checks as the GitHub review relay (request-file owner and review authorizer, lane write allowlist, repo pause, `review.require_labels`, repo and number match, dispatch binding and the advisory rule), reading the PR from Forgejo, so the PR gets its `[hive-reviewed: ...]` annotation instead of returning on every kick. Approve, request-changes, comment and thread requests are still refused on a Forgejo-only hive. ([#20292](https://github.com/hivecommons/hive/issues/20292))
+
+## 2026-11-28 (v5.386.3)
+
+### Changed
+
+- The review verdict writer now reads the reviewed PR (head SHA, title, body, author, base and labels) through a forge-neutral `ReviewedPRReader` instead of the GitHub REST client directly, so verdict validation, dispatch binding and the advisory rule can run on a hive with no GitHub client. GitHub hives keep their current behaviour and checks; serving verdicts on the Forgejo relay follows in [#20292](https://github.com/hivecommons/hive/issues/20292). ([#20289](https://github.com/hivecommons/hive/issues/20289))
+
+## 2026-11-28 (v5.386.2)
+
+### Fixed
+
+- `hive-review --record-verdict` now says the verdict was queued for the relay instead of claiming it was recorded, since the relay can still reject the request after the script exits (#20290).
+
+## 2026-11-28 (v5.386.1)
+
+### Fixed
+
+- On a Forgejo-only hive, the kick text now names `hive-open-issue comment <N> --repo <owner/repo> --body-file <path>` as the way to publish a review, finding or status note, so a reviewer no longer ends its kick with its result left in the terminal (#20283).
+
+## 2026-11-28 (v5.386.0)
+
+### Added
+
+- On a Forgejo-only hive, agents can now read a pull request's reviews (`hive-gh pr reviews <N>`), the comments of a pull request or issue (`hive-gh pr comments <N>`, `hive-gh issue comments <N>`) and a Forgejo Actions job log (`hive-gh run view <run-id> --log`, `--log-failed`, or `--job <job-id> --log`, cut to the last 256 KiB a job) through the hive's read relay; on GitHub, `pr reviews` and `pr comments` / `issue comments` run `gh pr view` / `gh issue view` with the reviews or comments fields (#20277).
+
+## 2026-11-28 (v5.385.3)
+
+### Fixed
+
+- Automerge lanes and the intent maintainer-approval check now read a reviewer's standing review by submission time through the same rule as the merge-time change-request gate, instead of taking whichever review the API listed last.
+
+## 2026-11-28 (v5.385.2)
+
+### Changed
+
+- The egress proxy now applies the push broker's sign-off rules to in-pod agent pushes: a lane-authored commit without the lane's `Signed-off-by`, or a lane `Signed-off-by` on a commit the lane did not author and commit, is refused with reason `push_signoff` (#19297). The proxy buffers the receive-pack body to inspect it, so an in-pod push whose body is over 64 MiB, whose pack cannot be parsed, or whose pack holds a commit object over 1 MiB, is also refused with `push_signoff` (fail closed) and, for the oversize case, the connection is closed. A commit is the lane's when its name is the lane and its email is either identity the pod can be given: `<lane>@HIVE_GIT_BOT_EMAIL_DOMAIN`, or on App-authored hives the App bot's `<id>+<login>@users.noreply.github.com` address. This is a best-effort guard against accidental sign-off mistakes, not the enforcement point: a crafted thin delta that starts with a copy op, and commits made through the REST git/commits API or GraphQL `createCommitOnBranch`, are not inspected. GitHub-side DCO remains the enforcement. The guard runs only where the proxy decrypts github.com traffic (`HIVE_PROXY_INJECT_GH_AUTH=true`); elsewhere in-pod pushes are tunneled unread. Forgejo hosts are not checked, and commits GitHub created server-side (committer `noreply@github.com`) are skipped.
+
+### Fixed
+
+- Agent workdirs under `/data/agents/<agent>` and `/data/home/agents/<agent>` are regrouped to `node` at startup after a kubelet fsGroup re-group, so new clones no longer inherit the pod fsGroup gid, and the permissions watcher hint now names a repair that runs. SaaS spokes now set `fsGroupChangePolicy: OnRootMismatch`, as the base deployment does, so kubelet no longer re-groups the whole PVC on every mount; existing spokes pick the policy up from the hub reconcile sweep or on their next self-upgrade.
+- The egress proxy's in-pod push sign-off check now caps the total bytes of commits and resolved commit deltas it holds while parsing a pack at 64 MiB, refusing a larger total with reason `push_signoff` (fail closed). A chain of small deltas that each inflate to a 1 MiB commit could otherwise make the proxy retain far more memory than the 64 MiB body cap suggests (#20267).
+
+### Security
+
+- The egress proxy's in-pod push sign-off check now bounds the pack it parses: a pack whose header claims more than 100000 objects is refused with reason `push_signoff` (fail closed, like the 64 MiB body cap), one zlib inflater is reused across objects instead of allocating one per object, and trees, blobs and tags no longer get a per-object allocation while delta bases are tracked (#20265). Real pushes are unaffected; this stops a lane from making the proxy walk millions of minimal objects packed under the 64 MiB cap.
+
+## 2026-11-28 (v5.385.1)
+
+### Fixed
+
+- ACMM `acmm:cross-session-knowledge` now also passes, marked as satisfied by Hive's knowledge store, when the kick primer is registered and the store holds at least one approved git-source fact or reviewer rule; bead-synth facts do not count (#20128).
+
 ## 2026-11-28 (v5.385.0)
 
 ### Added

@@ -74,6 +74,8 @@ pinned:
   # ungated. v2 was never back-filled: the workflow never ran there and the
   # line is retired.
   docs-link-check.yml: []
+  # Report duplicate new code on PRs targeting any release line.
+  dupl.yml: []
   # Post-merge DCO monitor for protected branch history. It watches every
   # release line: v4 is the source line whose Tide squash commits triggered
   # #6312, and v5 and v6 are the sync targets that inherit those commits.
@@ -193,6 +195,9 @@ pinned:
   # The Forgejo e2e (#19683) follows the smoke lane: the forge path it drives
   # is v5 code, and v4 is feature-frozen.
   forgejo-e2e.yml: [-v4, -v6]
+  # The Forgejo-only hive lane (#20414) drives the forge relays, which are v5
+  # code like the e2e lane above; v4 is feature-frozen.
+  forgejo-hive-e2e.yml: [-v4, -v6]
   # Publishes the headless Twitch streamer image (#15594) from v5 only: the
   # image is operator tooling, not a hive release channel, so it follows the
   # default branch rather than every release line; v4 is feature-frozen.

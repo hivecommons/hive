@@ -1143,7 +1143,7 @@ func (b *boot) wireBootClosures() {
 			WorkflowProvisionLabels:  workflowProvisionLabels(b.cfg, func() *github.Client { return b.ghClient }, b.logger),
 			WorkflowDispatchPrepare:  workflowDispatchPrepare(b.cfg, func() *github.Client { return b.ghClient }, b.logger),
 			WorkflowDispatchHandoffs: workflowDispatchHandoffs(b.cfg, b.logger),
-			KickOutcomes:             kickOutcomeSource{kickOutcomesFor(b.cfg, b.logger)},
+			KickOutcomes:             kickOutcomeSource{s: kickOutcomesFor(b.cfg, b.logger), beadStores: func() map[string]*beads.Store { return b.beadStores }},
 			WorkflowEmitChecks:       workflowEmitChecks(b.cfg, func() *github.Client { return b.ghClient }),
 			WorkflowClusterRunner:    workflowClusterRunner(),
 			WorkflowSpecLLM:          newWorkflowSpecRunner(func() *config.Config { return b.cfg }),
@@ -1174,8 +1174,12 @@ func (b *boot) wireBootClosures() {
 				}
 				return dashboardChatPoll(b.dashChat, since)
 			},
-			Governor:                b.gov,
-			GHClient:                b.ghClient,
+			Governor: b.gov,
+			GHClient: b.ghClient,
+			RepoHoldForge: func(repo string) dashboard.RepoHoldForge {
+				f, _ := forgeForRepo(b.cfg, repo, b.ghClient, b.logger).(dashboard.RepoHoldForge)
+				return f
+			},
 			StageEngineStatus:       func() stageengine.Status { return stageEngineStatus(b.cfg, b.ghClient, b.logger) },
 			ReviewerAutoscaleStatus: func() autoscale.Status { return reviewerAutoscaler.Status() },
 			ReviewEvents:            b.reviewEvents,
@@ -2596,13 +2600,16 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 	// idles on each scan unless every repo is off GitHub, so a reload either
 	// way hands the queues to the right relays. It stops with b.ctx, which
 	// is all shutdown needs, so its done channel is not joined. It also
-	// serves push-branch requests with the manager's push authorizer, and
-	// answers review and merge requests with a reason (#19916). Clone
+	// serves push-branch requests with the manager's push authorizer,
+	// record_verdict review requests with the manager's review authorizer
+	// (#20292), and answers the other review events and merge requests with a
+	// reason (#19916). Clone
 	// requests are served with the manager's clone authorizer when the
 	// runtime has one, and denied otherwise (#19997).
 	if deps.startForgeRequestRelay != nil {
 		relay := newForgeRequestRelay(func() *config.Config { return b.cfg },
-			b.agentMgr.AuthorizePROpen, b.agentMgr.AuthorizeIssueOpen, b.logger).withPushRelay(b.agentMgr.AuthorizePushBranch).withPushAudit(b.recordWriteAudit)
+			b.agentMgr.AuthorizePROpen, b.agentMgr.AuthorizeIssueOpen, b.logger).withPushRelay(b.agentMgr.AuthorizePushBranch).withPushAudit(b.recordWriteAudit).
+			withReviewRelay(b.agentMgr.AuthorizeReviewRequest, b.wakeForReviewVerdict)
 		if a, ok := b.agentMgr.(forgeCloneAuthorizerSource); ok {
 			relay.withCloneRelay(a.AuthorizeForgeClone)
 		}
@@ -2870,7 +2877,8 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 	b.sched.SetAdvisoryFunc(func(title, detail, agentName string) {
 		if store := b.beadStoreFor(agentName); store != nil {
 			if b, err := store.Create(title, beads.TypeAdvisory, beads.PriorityHigh, agentName, ""); err == nil {
-				_ = store.SetMetadata(b.ID, "ioscan_classifier", detail)
+				_ = store.MarkHiveFiled(b.ID)
+				_ = store.SetMetadata(b.ID, ioscanClassifierBeadKey, detail)
 			}
 		}
 	})
@@ -2886,7 +2894,8 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 		if action == "sandbox_broker_rejected" {
 			if store, ok := b.beadStores[agentName]; ok && store != nil {
 				if b, err := store.Create("Sandbox push broker rejected changes", beads.TypeAdvisory, beads.PriorityHigh, agentName, ""); err == nil {
-					_ = store.SetMetadata(b.ID, "sandbox_broker_rejection", detail)
+					_ = store.MarkHiveFiled(b.ID)
+					_ = store.SetMetadata(b.ID, sandboxBrokerRejectionBeadKey, detail)
 				}
 			}
 		}
@@ -3522,6 +3531,8 @@ func (b *boot) bootKnowledgeWith(deps bootKnowledgeDeps) {
 	// registers stores below.
 	b.installCLIMemoryDrainer()
 	b.startCLIMemoryDrainRequests()
+	// hive-status: read-only agent health for the supervisor (#20372).
+	b.startAgentStatusRequests()
 
 	// Generated repository code maps (#11106); opt-in, connects its vault
 	// before stores are registered with the primer below.
@@ -3716,7 +3727,11 @@ func (b *boot) bootSupervision() {
 		// cadence: a daily lane is on schedule for a day (#13817).
 		CadencePeriod: func(name string) (time.Duration, bool) {
 			mode := strings.ToLower(string(b.gov.GetState().Mode))
-			return b.cfg.CadenceValueForMode(name, mode).Period(time.Now())
+			period, ok := b.cfg.CadenceValueForMode(name, mode).Period(time.Now())
+			if !ok {
+				return period, false
+			}
+			return b.sched.KickProductionPeriod(name, period), true
 		},
 	})
 	switch {
@@ -4622,6 +4637,18 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 			rec := github.DirectWriteRefusedAuditRecord(agentName, kind, method, path, repo)
 			b.dashSrv.AuditLogRecord("system", rec.Action, rec.Detail, rec.Agent, rec.Repo, rec.Target)
 		})
+		// In-pod push sign-off check (#19297): on App-authored hives lanes
+		// commit as the App bot's noreply address (agentGitIdentity), so the
+		// proxy accepts it as the lane's identity alongside the
+		// HIVE_GIT_BOT_EMAIL_DOMAIN one. Read per call: cfg reloads.
+		if botUserID := b.appBotUserIDResolver(); botUserID != nil {
+			b.githubProxy.SetAppBotIdentityFunc(func() (int64, string) {
+				if !b.cfg.GitHub.AppAuthoredPRsEnabled() {
+					return 0, ""
+				}
+				return botUserID(), b.cfg.GitHub.BotLogin()
+			})
+		}
 		// #1861: the proxy resolves an identified agent to its hub-held scoped
 		// token via the package-level registry WriteAgentToken feeds (NOT via
 		// the appAuth instance, which is replaced on key rotation — a closure

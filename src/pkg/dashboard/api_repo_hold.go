@@ -10,7 +10,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/holdguard"
 )
 
 const repoHoldPermissionCacheTTL = 2 * time.Minute
@@ -18,6 +20,7 @@ const repoHoldPermissionCacheTTL = 2 * time.Minute
 type repoHoldRequest struct {
 	Held bool   `json:"held"`
 	Type string `json:"type"`
+	Head string `json:"head"`
 }
 
 type repoHoldResponse struct {
@@ -99,6 +102,9 @@ func repoHoldPermissionLevelAllows(level string) bool {
 func (s *Server) canToggleRepoHold(r *http.Request, owner, repo string) (bool, int, string) {
 	if isOwnerRole(r.Header.Get("X-Hive-Role")) && r.Header.Get(ownerRoleVerifiedHeader) == "true" {
 		return true, http.StatusOK, ""
+	}
+	if kind := s.repoHoldForgeKind(owner + "/" + repo); kind != config.ForgeGitHub {
+		return false, http.StatusForbidden, kind + " hold changes require a verified hive owner"
 	}
 	user := strings.TrimSpace(r.Header.Get("X-Hive-User"))
 	if user == "" {
@@ -700,7 +706,7 @@ func (s *Server) handleRepoHoldPermission(w http.ResponseWriter, r *http.Request
 		jsonError(w, msg, status)
 		return
 	}
-	jsonResponse(w, map[string]any{"ok": true, "allowed": allowed})
+	jsonResponse(w, map[string]any{"ok": true, "allowed": allowed, "reason": msg})
 }
 
 // repoHoldDependencyStatus is the status a hold toggle answers when GitHub
@@ -711,6 +717,8 @@ func (s *Server) handleRepoHoldPermission(w http.ResponseWriter, r *http.Request
 // the hold label read as "the hive is down" (hivecommons/hive#17037). 424
 // passes through with the GitHub error the operator can act on.
 const repoHoldDependencyStatus = http.StatusFailedDependency
+
+var repoHoldGuardStore = holdguard.DefaultStore
 
 // repoHoldGitHubError answers a hold toggle whose GitHub step failed with
 // the step and GitHub's reason, and logs the same so the spoke's log names
@@ -732,13 +740,18 @@ func (s *Server) handleRepoItemHold(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, msg, status)
 		return
 	}
-	if s.deps == nil || s.deps.GHClient == nil {
-		jsonError(w, "GitHub client not configured", repoHoldDependencyStatus)
-		return
-	}
+	repoFull := owner + "/" + repoName
 	var body repoHoldRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)).Decode(&body); err != nil {
 		jsonError(w, "invalid request body: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	if s.repoHoldForgeKind(repoFull) != config.ForgeGitHub {
+		s.handleForgeRepoItemHold(w, r, repoFull, number, body)
+		return
+	}
+	if s.deps == nil || s.deps.GHClient == nil {
+		jsonError(w, "GitHub client not configured", repoHoldDependencyStatus)
 		return
 	}
 	ctx := context.Background()
@@ -746,7 +759,7 @@ func (s *Server) handleRepoItemHold(w http.ResponseWriter, r *http.Request) {
 		ctx = s.deps.Ctx
 	}
 	canonical := s.canonicalHoldLabel()
-	repoFull := owner + "/" + repoName
+
 	var removed []string
 	if body.Held {
 		if err := s.deps.GHClient.EnsureIssueLabel(ctx, repoFull, canonical, "8250df", "Hive dashboard hold: agents will not act on this item until an operator removes this label."); err != nil {
@@ -759,7 +772,7 @@ func (s *Server) handleRepoItemHold(w http.ResponseWriter, r *http.Request) {
 		}
 		s.auditFromRequest(r, "repo_item_hold_add", auditDetail("repo", repoFull, "number", strconv.Itoa(number), "label", canonical), "")
 		s.noteDashboardActor(ctx, repoFull, number, dashboardActorKindHold,
-			dashboardActorEntry("Hold added", r.Header.Get("X-Hive-User"), dashboardActorLabelChange([]string{canonical}, nil), time.Now()))
+			dashboardActorEntry("Hold added", s.dashboardActorFromRequest(r), dashboardActorLabelChange([]string{canonical}, nil), time.Now()))
 	} else {
 		labels, err := s.currentItemLabels(ctx, owner, repoName, number)
 		if err != nil {
@@ -767,16 +780,38 @@ func (s *Server) handleRepoItemHold(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		removed = holdCausingLabels(labels, canonical)
+		// The client supplies the head displayed when Release was clicked.
+		// Verify it against a fresh forge read; an older dashboard row must
+		// not silently authorize a newer push.
+		head := strings.TrimSpace(body.Head)
+		if len(removed) > 0 && strings.EqualFold(body.Type, "pr") {
+			if head == "" {
+				jsonError(w, "pull request head unavailable; refresh and review it before releasing the hold", http.StatusConflict)
+				return
+			}
+			pr, _, err := s.deps.GHClient.GoGitHub().PullRequests.Get(ctx, owner, repoName, number)
+			if err != nil {
+				s.repoHoldGitHubError(w, "read pull request", repoFull, number, canonical, err)
+				return
+			}
+			if !strings.EqualFold(pr.GetHead().GetSHA(), head) {
+				jsonError(w, "pull request head changed; refresh and review it before releasing the hold", http.StatusConflict)
+				return
+			}
+		}
 		for _, label := range removed {
 			if err := s.deps.GHClient.RemoveLabel(ctx, repoFull, number, label); err != nil {
 				s.repoHoldGitHubError(w, "remove hold label", repoFull, number, label, err)
 				return
 			}
 		}
+		if len(removed) > 0 && strings.EqualFold(body.Type, "pr") {
+			repoHoldGuardStore().RecordRelease(repoFull, number, head, requestUser(r))
+		}
 		s.auditFromRequest(r, "repo_item_hold_remove", auditDetail("repo", repoFull, "number", strconv.Itoa(number), "labels", strings.Join(removed, ",")), "")
 		if len(removed) > 0 {
 			s.noteDashboardActor(ctx, repoFull, number, dashboardActorKindHold,
-				dashboardActorEntry("Hold released", r.Header.Get("X-Hive-User"), dashboardActorLabelChange(nil, removed), time.Now()))
+				dashboardActorEntry("Hold released", s.dashboardActorFromRequest(r), dashboardActorLabelChange(nil, removed), time.Now()))
 		}
 	}
 	itemType := strings.ToLower(strings.TrimSpace(body.Type))

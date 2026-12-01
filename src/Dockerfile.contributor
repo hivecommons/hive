@@ -521,9 +521,9 @@ RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
 # No credential is baked in: omp reads the selected model's provider
 # credential from its documented environment variables (ANTHROPIC_API_KEY,
 # OPENAI_API_KEY, …), which the Justfile's container arm already forwards.
-ARG OMP_VERSION=19.2.1
-ARG OMP_SHA256_AMD64=e8b937f9bf023baa147bdd300ad5421af0a6ef8b1f350c47a9a93d5fca94feca
-ARG OMP_SHA256_ARM64=92d4cce4b14814f6b838aa86dcec6359f0cb089cbcc300e8463cbb5326991fe0
+ARG OMP_VERSION=19.3.0
+ARG OMP_SHA256_AMD64=426c08121237d300912ae86359bc3d5c56feb52e0b8b2159d7ec782468faed96
+ARG OMP_SHA256_ARM64=4cd48a025a55673ea93d9d041697eed52d8805822a856b50b8e7d0261ed8a7a5
 RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
   && case "$ARCH" in \
        amd64) OMP_ASSET=omp-linux-x64; OMP_SHA256="$OMP_SHA256_AMD64" ;; \

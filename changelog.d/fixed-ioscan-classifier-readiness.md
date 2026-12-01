@@ -1,0 +1,1 @@
+- The input classifier's readiness is now resolved in one shared place, so boot and the ACMM pack requirements agree on whether it can run.

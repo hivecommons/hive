@@ -4,6 +4,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
+	"html"
 	"net/http"
 	"net/url"
 	"os"
@@ -65,6 +66,11 @@ const (
 
 	// githubLinkActionUnlink is the only action the admin endpoint accepts.
 	githubLinkActionUnlink = "unlink"
+
+	// githubLinkLapseWarning is how long before a link lapses (a spoke stops
+	// honouring a proof older than spoke.GitHubLinkMaxProofAge) the hub
+	// dashboard starts asking the person to prove it again (#20467).
+	githubLinkLapseWarning = 7 * 24 * time.Hour
 )
 
 // pendingGitHubLink is a started link waiting for its GitHub callback.
@@ -136,23 +142,67 @@ func isNonGitHubIdentity(id string) bool {
 
 // handleGitHubLinkStatus serves GET /api/auth/github-link: the caller's own
 // link, if any.
+//
+// "available" reports whether this hub can run the link step at all (GitHub
+// OAuth configured). For a link, "lapses_at" is when spokes stop honouring the
+// proof, "lapse_soon" is true within githubLinkLapseWarning of that, and
+// "lapsed" once it has passed; the dashboard's GitHub link panel renders these
+// (#20467).
 func (s *HubServer) handleGitHubLinkStatus(w http.ResponseWriter, r *http.Request) {
-	u := loadSaaSUser(s.getAuthUser(r))
-	out := map[string]any{"linkable": false}
-	if u != nil {
-		out["linkable"] = isNonGitHubIdentity(userCanonicalID(u))
-		if login := provenLinkedGitHubLogin(u); login != "" {
-			out["github_login"] = login
-			out["linked_at"] = u.LinkedGitHubProvenAt.UTC().Format(time.RFC3339)
-		}
-	}
+	out := githubLinkStatus(loadSaaSUser(s.getAuthUser(r)), time.Now())
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(out)
 }
 
-// handleGitHubLinkStart serves POST /api/auth/github-link/start. The form or
-// JSON field "login" is optional: when set, the callback refuses any other
-// GitHub account.
+// githubLinkStatus is the status payload for u at now.
+func githubLinkStatus(u *SaaSUser, now time.Time) map[string]any {
+	out := map[string]any{
+		"linkable":  false,
+		"available": strings.TrimSpace(os.Getenv("HIVE_HUB_OAUTH_CLIENT_ID")) != "",
+	}
+	if u == nil {
+		return out
+	}
+	out["linkable"] = isNonGitHubIdentity(userCanonicalID(u))
+	if login := provenLinkedGitHubLogin(u); login != "" {
+		proven := u.LinkedGitHubProvenAt.UTC()
+		lapses := proven.Add(spoke.GitHubLinkMaxProofAge)
+		out["github_login"] = login
+		out["linked_at"] = proven.Format(time.RFC3339)
+		out["lapses_at"] = lapses.Format(time.RFC3339)
+		out["lapsed"] = !now.Before(lapses)
+		out["lapse_soon"] = now.Before(lapses) && lapses.Sub(now) <= githubLinkLapseWarning
+	}
+	return out
+}
+
+// githubLinkRefusal answers a refused link callback with a small HTML page.
+// The person arrives here from GitHub in a top-level navigation, so the page
+// says what happened and links back to the dashboard, where the link can be
+// started again. msg is HTML-escaped.
+func githubLinkRefusal(w http.ResponseWriter, status int, msg string) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_, _ = fmt.Fprintf(w, `<!doctype html><html><head><meta charset="utf-8"><title>GitHub link refused</title>`+
+		`<meta name="viewport" content="width=device-width,initial-scale=1"></head>`+
+		`<body style="font-family:system-ui,sans-serif;max-width:40rem;margin:3rem auto;padding:0 1rem;line-height:1.5">`+
+		`<h1 style="font-size:1.3rem">GitHub link refused</h1><p>%s</p>`+
+		`<p>Nothing was linked. <a href="/dashboard">Back to My Hives</a></p></body></html>`, html.EscapeString(msg))
+}
+
+// githubLinkMismatchMessage names both logins on a refused link, so the person
+// can tell a typo from a browser signed in to the wrong GitHub account.
+func githubLinkMismatchMessage(requested, got string) string {
+	return fmt.Sprintf("You asked to link the GitHub login %q, but GitHub signed you in as %q. "+
+		"If %q is the account you meant, start the link again with that login. "+
+		"Otherwise sign out of GitHub at github.com, or switch to %q, and start the link again.",
+		requested, got, got, requested)
+}
+
+// handleGitHubLinkStart serves POST /api/auth/github-link/start. The form
+// field "login" is required: the callback refuses any other GitHub account.
 func (s *HubServer) handleGitHubLinkStart(w http.ResponseWriter, r *http.Request) {
 	// requireAuth already refused a write while impersonating; read the REAL
 	// identity anyway so nothing here can act for an impersonation target.
@@ -244,7 +294,7 @@ func (s *HubServer) handleGitHubLinkCallback(w http.ResponseWriter, r *http.Requ
 	clearGitHubLinkStateCookie(w)
 	if !ok {
 		s.logger.Warn("audit: github link refused", "reason", "state does not match this browser's link cookie")
-		http.Error(w, "invalid link state; start the link again", http.StatusBadRequest)
+		githubLinkRefusal(w, http.StatusBadRequest, "This link step does not belong to this browser. Start the link again from My Hives.")
 		return
 	}
 	s.completeGitHubLink(w, r, nonce, code)
@@ -276,7 +326,7 @@ func (s *HubServer) completeGitHubLink(w http.ResponseWriter, r *http.Request, n
 	pending, ok := takePendingGitHubLink(nonce, time.Now())
 	if !ok {
 		s.logger.Warn("audit: github link refused", "reason", "no pending link for this state")
-		http.Error(w, "this link step expired or was already used; start it again", http.StatusBadRequest)
+		githubLinkRefusal(w, http.StatusBadRequest, "This link step expired or was already used. Start the link again from My Hives.")
 		return
 	}
 	// The OIDC session is the other half of the proof: the identity signed in
@@ -285,7 +335,7 @@ func (s *HubServer) completeGitHubLink(w http.ResponseWriter, r *http.Request, n
 	if caller == "" || !canonicalEqual(caller, pending.CanonicalID) {
 		s.logger.Warn("audit: github link refused", "reason", "signed-in identity does not match the one that started the link",
 			"started_by", pending.CanonicalID, "signed_in", caller)
-		http.Error(w, "the signed-in account changed during the link; sign in again and restart it", http.StatusForbidden)
+		githubLinkRefusal(w, http.StatusForbidden, "The signed-in hub account changed during the link. Sign in again and start the link again.")
 		return
 	}
 	login, _, _, ok := s.exchangeGitHubLogin(w, code, pending.CodeVerifier)
@@ -295,18 +345,18 @@ func (s *HubServer) completeGitHubLink(w http.ResponseWriter, r *http.Request, n
 	if !strings.EqualFold(login, pending.ExpectedLogin) {
 		s.logger.Warn("audit: github link refused", "reason", "GitHub account does not match the requested login",
 			"user", caller, "requested", pending.ExpectedLogin, "github", login)
-		http.Error(w, "GitHub signed you in as a different account than the one you asked to link", http.StatusForbidden)
+		githubLinkRefusal(w, http.StatusForbidden, githubLinkMismatchMessage(pending.ExpectedLogin, login))
 		return
 	}
 	u := loadSaaSUser(caller)
 	if u == nil {
 		s.logger.Warn("audit: github link refused", "reason", "unknown user", "user", caller)
-		http.Error(w, "unknown user; sign in again", http.StatusUnauthorized)
+		githubLinkRefusal(w, http.StatusUnauthorized, "The hub does not know this account. Sign in again and start the link again.")
 		return
 	}
 	if u.Blocked {
 		s.logger.Warn("audit: github link refused", "reason", "account blocked", "user", caller)
-		http.Error(w, "account blocked", http.StatusForbidden)
+		githubLinkRefusal(w, http.StatusForbidden, "This hub account is blocked.")
 		return
 	}
 	githubLinkWriteMu.Lock()
@@ -314,7 +364,8 @@ func (s *HubServer) completeGitHubLink(w http.ResponseWriter, r *http.Request, n
 	if holder := githubLoginLinkedElsewhere(login, u); holder != "" {
 		s.logger.Warn("audit: github link refused", "reason", "login already linked to another hub user",
 			"user", caller, "github", login, "holder", holder)
-		http.Error(w, "that GitHub login is already linked to another account", http.StatusConflict)
+		githubLinkRefusal(w, http.StatusConflict, fmt.Sprintf("The GitHub login %q is already linked to another hub account. "+
+			"That person or a hub admin must unlink it there before you can link it.", login))
 		return
 	}
 	before := provenLinkedGitHubLogin(u)
@@ -322,7 +373,7 @@ func (s *HubServer) completeGitHubLink(w http.ResponseWriter, r *http.Request, n
 	u.LinkedGitHubProvenAt = time.Now().UTC()
 	if err := saveSaaSUser(u); err != nil {
 		s.logger.Error("github link: save failed", "user", caller, "error", err)
-		http.Error(w, "could not save the link", http.StatusInternalServerError)
+		githubLinkRefusal(w, http.StatusInternalServerError, "The hub could not save the link. Try again; if it keeps failing, tell the hub admin.")
 		return
 	}
 	s.logger.Info("audit: github login linked", "user", caller, "github", login, "before", before)

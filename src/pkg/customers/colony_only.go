@@ -404,24 +404,7 @@ func colonyWriteEnrichment(b *cstore.Batch, id string, pe PersonEnrichment, held
 
 // colonyForgetInBatch is colonyForgetOne inside a batch.
 func colonyForgetInBatch(b *cstore.Batch, id string) error {
-	cp, err := b.Get(id)
-	if errors.Is(err, cstore.ErrNotFound) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	for _, i := range cp.Identities {
-		if i.Kind == cstore.KindOIDC || !i.Verified {
-			if err := b.RemoveIdentity(id, i.Ref()); err != nil && !errors.Is(err, cstore.ErrNotFound) {
-				return err
-			}
-		}
-	}
-	if _, err := b.Forget(id); err != nil && !errors.Is(err, cstore.ErrNotFound) {
-		return err
-	}
-	return nil
+	return colonyForget(b, id)
 }
 
 // colonyStrip empties the record of a person merged into someone else,
