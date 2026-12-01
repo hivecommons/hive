@@ -122,3 +122,40 @@ func TestIssueContributorDispatchBlockReason_ReporterTriage(t *testing.T) {
 		t.Fatalf("reason = %q, %v; want awaiting triage", reason, err)
 	}
 }
+
+// The live gate re-derives the author's trust from the same read, exactly
+// as the enumeration does (issueAuthorTrusted), so the relay can apply the
+// trusted exemption for the reporter-trust awaiting label at assignment as
+// the candidate scan did (hivecommons/hive#20885). A trusted author's
+// needs-triage issue is not refused here: needs-triage is a contribute skip
+// label, which the caller applies with this verdict.
+func TestIssueAssignBlockReason_AuthorTrusted(t *testing.T) {
+	for _, tc := range []struct {
+		name, user, association string
+		want                    bool
+	}{
+		{"this hive's App", `{"login":"acme-hive[bot]","type":"Bot"}`, "NONE", true},
+		{"maintainer", `{"login":"alice","type":"User"}`, "MEMBER", true},
+		{"stranger", `{"login":"mallory","type":"User"}`, "NONE", false},
+		{"third-party App as MEMBER", `{"login":"other-app[bot]","type":"Bot"}`, "MEMBER", false},
+		{"unknown author", `null`, "MEMBER", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := assignGateServer(t, fmt.Sprintf(
+				`{"number":42,"state":"open","user":%s,"author_association":%q,"labels":[{"name":"needs-triage"},{"name":"agent/scanner"}]}`,
+				tc.user, tc.association))
+			c := issueTestClient(t, srv.URL)
+			c.SetAppBotLogin("acme-hive[bot]")
+			gate, err := c.IssueAssignBlockReason(context.Background(), "o/r", 42)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if gate.AuthorTrusted != tc.want {
+				t.Fatalf("AuthorTrusted = %v, want %v (gate %+v)", gate.AuthorTrusted, tc.want, gate)
+			}
+			if tc.want && gate.Reason != "" {
+				t.Fatalf("gate = %+v, want a trusted author's needs-triage issue admitted by the forge gate", gate)
+			}
+		})
+	}
+}
