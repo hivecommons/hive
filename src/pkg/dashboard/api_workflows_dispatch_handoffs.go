@@ -46,6 +46,15 @@ type WorkflowDispatchHandoff struct {
 	ReasonAge     string     `json:"reason_age,omitempty"`
 	ReasonSession string     `json:"reason_session,omitempty"`
 	Stale         bool       `json:"stale"`
+	// MaxAttempts is workflow.dispatch.handoff_retry.max_attempts in effect;
+	// LastOutput what the agent last showed (scrubbed, bounded);
+	// SameAgentRetryAt when the item goes back to the same agent if no other
+	// qualifies (nil once no attempt is left); ParkedAt when it was labeled
+	// needs-human with one comment (hivecommons/hive#20877).
+	MaxAttempts      int        `json:"max_attempts,omitempty"`
+	LastOutput       string     `json:"last_output,omitempty"`
+	SameAgentRetryAt *time.Time `json:"same_agent_retry_at,omitempty"`
+	ParkedAt         *time.Time `json:"parked_at,omitempty"`
 }
 
 // StageTrackerWorkflowHandoff is a not-started hand-off on a tracker row.

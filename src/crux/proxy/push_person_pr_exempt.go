@@ -98,20 +98,6 @@ func (pk *exemptPushPack) load(req *http.Request) (map[string]pushCommit, error)
 	return pk.commits, nil
 }
 
-// exemptLaneIdentity reports whether name <email> is a hive lane: the
-// pushing lane, or any lane's AgentIdentity address under its agent name.
-func exemptLaneIdentity(lane gitidentity.SignoffLane, name, email string) bool {
-	if lane.Matches(name, email) {
-		return true
-	}
-	local, domain, ok := strings.Cut(strings.TrimSpace(email), "@")
-	if !ok || !strings.EqualFold(domain, gitidentity.BotEmailDomain()) {
-		return false
-	}
-	agent, laneEmail, ok := gitidentity.AgentIdentity(local)
-	return ok && strings.EqualFold(strings.TrimSpace(name), agent) && strings.EqualFold(strings.TrimSpace(email), laneEmail)
-}
-
 // exemptPushRefusalText is the refusal for a push to an exempt person's PR
 // that adds a commit not authored and committed by a hive lane.
 func exemptPushRefusalText(ref string, pr pushHeadPR, why string) string {
@@ -146,7 +132,7 @@ func (p *GitHubProxy) exemptPushIdentityRefusal(req *http.Request, agentName, re
 		return exemptPushRefusalText(ref, pr, "the pushed commits could not be read: "+err.Error())
 	}
 	judge := func(sha, an, ae, cn, ce string) string {
-		if exemptLaneIdentity(lane, an, ae) && exemptLaneIdentity(lane, cn, ce) {
+		if gitidentity.ExemptLaneIdentity(lane, an, ae) && gitidentity.ExemptLaneIdentity(lane, cn, ce) {
 			return ""
 		}
 		return exemptPushRefusalText(ref, pr, fmt.Sprintf("commit %s is authored by %s <%s> and committed by %s <%s>", shortOID(sha), an, ae, cn, ce))

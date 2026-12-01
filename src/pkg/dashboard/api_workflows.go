@@ -37,6 +37,7 @@ func (s *Server) registerWorkflowRoutes() {
 	s.registerWorkflowEditorRoutes()
 	s.registerWorkflowIngestSourceRoutes()
 	s.registerWorkflowMarketplaceRoutes()
+	s.mux.HandleFunc("PUT /api/workflows/dispatch/retry", s.handleWorkflowHandoffRetryPut)
 }
 
 func (s *Server) workflowStore(w http.ResponseWriter) *wfstore.Store {
@@ -86,8 +87,9 @@ func (s *Server) handleWorkflowList(w http.ResponseWriter, r *http.Request) {
 		"enabled":   s.deps.Config != nil && s.deps.Config.Workflow.Enabled,
 		// Which agent fills each bound model's profiles, or why none
 		// does, and the agents the owner can pin (hivecommons/hive#18690).
-		"dispatch": s.workflowDispatchStatuses(),
-		"agents":   workflowDispatchAgentChoices(s.deps.Config),
+		"dispatch":      s.workflowDispatchStatuses(),
+		"agents":        workflowDispatchAgentChoices(s.deps.Config),
+		"handoff_retry": workflowHandoffRetryStatusFor(s.deps.Config),
 	})
 }
 

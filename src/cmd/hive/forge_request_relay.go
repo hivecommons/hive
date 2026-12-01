@@ -111,13 +111,14 @@ type forgeRequestRelay struct {
 	openPRs func(agent, repo string, issues []int, via string) (string, string)
 
 	// The push-branch, review and merge queues (forge_push_relay.go, #19916).
-	pushAuthz   github.PushBranchRequestAuthorizer
-	pushRemote  pushbroker.ForgeRemoteResolver
-	pushAudit   func(github.AuditRecord)
-	pushDir     string
-	reviewDir   string
-	mergeDir    string
-	queuesReady bool
+	pushAuthz          github.PushBranchRequestAuthorizer
+	pushRemote         pushbroker.ForgeRemoteResolver
+	pushAudit          func(github.AuditRecord)
+	pushAppBotIdentity func() (int64, string)
+	pushDir            string
+	reviewDir          string
+	mergeDir           string
+	queuesReady        bool
 
 	// record_verdict on the review queue (forge_review_relay.go, #20292).
 	// Without reviewAuthz every verdict is denied (fail closed).

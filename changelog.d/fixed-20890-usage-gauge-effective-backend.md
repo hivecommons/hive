@@ -1,1 +1,0 @@
-- Dashboard: the Overview "Usage left" panel now lists each agent under the provider it actually runs on, including a backend switched from the dashboard and restored after a restart, instead of the backend in the saved config. Gateway spend rows follow the same rule ([#20890](https://github.com/hivecommons/hive/issues/20890)).
