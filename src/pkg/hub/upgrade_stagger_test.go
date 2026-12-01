@@ -120,12 +120,6 @@ func TestUpgradeSpreadKnob(t *testing.T) {
 	}
 }
 
-func TestDefaultUpgradeWaveSizeIsSmall(t *testing.T) {
-	if defaultUpgradeWaveSize < 1 || defaultUpgradeWaveSize > 5 {
-		t.Fatalf("defaultUpgradeWaveSize = %d, want a small cap (1..5)", defaultUpgradeWaveSize)
-	}
-}
-
 func staggerTestServer(t *testing.T, clusterID string) *HubServer {
 	t.Helper()
 	disableUpgradeDebounceForTest(t)

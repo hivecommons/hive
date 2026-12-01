@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"cmp"
 	"context"
 	_ "embed"
 	"encoding/json"
@@ -9,7 +10,6 @@ import (
 	"net/http"
 	"os"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -1178,6 +1178,18 @@ func (s *HubServer) waveClusterID(h *SaaSHive) string {
 	return clusterIDForHive(h)
 }
 
+func boolRank(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func heartbeatFresh(lastHeartbeat string, now time.Time) bool {
+	t, err := time.Parse(time.RFC3339, lastHeartbeat)
+	return err == nil && now.Sub(t) <= staleUpgradeTimeout
+}
+
 func (s *HubServer) triggerAutoUpgrades() {
 	// Admin kill switch: while spoke upgrades are paused this entire reconciler
 	// is a no-op — it must start no new upgrades, issue no kubectl restarts,
@@ -1194,8 +1206,8 @@ func (s *HubServer) triggerAutoUpgrades() {
 	// Placeholder slots last (#20919): nobody is using an available
 	// placeholder, so within a cycle every claimed hive gets first claim on
 	// the cluster's wave slots. Stable, so the existing order is otherwise kept.
-	sort.SliceStable(hives, func(i, j int) bool {
-		return !isPlaceholderSlot(&hives[i]) && isPlaceholderSlot(&hives[j])
+	slices.SortStableFunc(hives, func(a, b SaaSHive) int {
+		return cmp.Compare(boolRank(isPlaceholderSlot(&a)), boolRank(isPlaceholderSlot(&b)))
 	})
 	// Upgrade waves: bound how many hives may be UPGRADING per cluster at
 	// once. A merge used to roll every behind hive simultaneously — observed
@@ -1210,8 +1222,10 @@ func (s *HubServer) triggerAutoUpgrades() {
 	upgradingIDs := make(map[string]bool)
 	for _, reg := range s.registry.Hives {
 		// A spoke that reports it is mid-rollout is still pulling the image
-		// even if the hub latch has already cleared, so it holds a slot too.
-		if reg.Upgrading || reg.SpokeReportedUpgrading {
+		// even if the hub latch has already cleared, so it holds a slot too —
+		// but only while its heartbeat is fresh, so a silent spoke whose last
+		// beat said "upgrading" cannot hold cluster slots forever.
+		if reg.Upgrading || (reg.SpokeReportedUpgrading && heartbeatFresh(reg.LastHeartbeat, time.Now())) {
 			upgradingIDs[reg.ID] = true
 		}
 	}
@@ -1553,6 +1567,7 @@ func (s *HubServer) triggerAutoUpgrades() {
 		// seen after its slot (including a missed window) fires as before.
 		if decision.FireDate != "" {
 			if wait := autoUpgradeStaggerRemaining(h.ID, h.AutoUpgradeMode, time.Now(), spread); wait > 0 {
+				holdScheduled("waiting for the hive's staggered start slot in the upgrade window (" + wait.Round(time.Minute).String() + " left)")
 				s.logger.Debug("auto-upgrade held for the hive's staggered start slot",
 					"hive_id", h.ID, "mode", h.AutoUpgradeMode, "wait", wait.Round(time.Second), "spread", spread)
 				continue
