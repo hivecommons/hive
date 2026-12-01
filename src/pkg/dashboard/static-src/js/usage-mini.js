@@ -108,7 +108,7 @@
     }
 
     function usageMiniAriaLabel(item, resetText) {
-      return item.name + ' plan: ' + item.left + '% left' + (item.label ? ' of the ' + item.label + ' limit' : '') +
+      return item.name + ' plan: ' + item.left + '% remaining' + (item.label ? ' of the ' + item.label + ' limit' : '') +
         (resetText ? ', resets ' + resetText : '') + (item.outOfDate ? ' (reading out of date)' : '') +
         '. Open the usage gauges on the Overview.';
     }
@@ -154,13 +154,13 @@
       const tip = document.createElement('span');
       tip.className = 'usage-mini__tip';
       tip.setAttribute('aria-hidden', 'true');
-      // One line: "Claude · N% left · resets <time>", as the Overview reads.
+      // One line: "Claude · N% remaining · resets <time>".
       const line = document.createElement('span');
       line.className = 'usage-mini__line';
       const name = document.createElement('b');
       name.textContent = item.name;
       line.appendChild(name);
-      line.appendChild(document.createTextNode(' · ' + item.left + '% left' + (resetText ? ' · resets ' + resetText : '') + (item.outOfDate ? ' (out of date)' : '')));
+      line.appendChild(document.createTextNode(' · ' + item.left + '% remaining' + (resetText ? ' · resets ' + resetText : '') + (item.outOfDate ? ' (out of date)' : '')));
       tip.appendChild(line);
       btn.appendChild(tip);
       return btn;

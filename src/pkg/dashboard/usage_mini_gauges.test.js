@@ -272,15 +272,15 @@ test('renderUsageMini: one gauge per provider, number without a % sign, details 
   assert.equal(claude.dataset.action, 'openSubscriptionGaugeOverview', 'click goes to the Overview usage panel');
   assert.equal(copilot.dataset.status, 'ok');
   const centre = walk(claude).find(n => n.tag === 'text');
-  assert.equal(centre.textContent, '12', 'percentage left with no % sign');
+  assert.equal(centre.textContent, '12', 'percentage remaining with no % sign');
   const svg = claude.children[0];
   assert.equal(svg.attrs['aria-hidden'], 'true');
   const tip = claude.children[1];
   assert.equal(tip.className, 'usage-mini__tip');
-  assert.equal(textOf(tip), 'Claude · 12% left · resets at 2026-12-04');
-  assert.match(claude.attrs['aria-label'], /^Claude plan: 12% left of the Weekly limit, resets at 2026-12-04\./);
+  assert.equal(textOf(tip), 'Claude · 12% remaining · resets at 2026-12-04');
+  assert.match(claude.attrs['aria-label'], /^Claude plan: 12% remaining of the Weekly limit, resets at 2026-12-04\./);
   const visible = walk(claude).filter(n => n !== tip && !walk(tip).includes(n)).map(n => n.textContent || '').join('');
-  assert.ok(!/Claude|left|%/.test(visible), 'no provider name or caption outside the tooltip');
+  assert.ok(!/Claude|remaining|left|%/.test(visible), 'no provider name or caption outside the tooltip');
 });
 
 test('renderUsageMini hides the block when there is nothing to show', () => {
