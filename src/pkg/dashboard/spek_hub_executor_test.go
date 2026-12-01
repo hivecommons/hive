@@ -44,9 +44,9 @@ func TestSpekHubExecutorClaimPreservesTriageAndSkipsRelayLease(t *testing.T) {
 	}
 	e := NewSpekHubExecutor(s, config.RunsConfig{MaxStageRetries: 2, Spektacular: config.SpektacularConfig{Enabled: true}}, "copilot", "", nil, nil)
 	e.Exec = func(_ context.Context, _ string, _ []string, name string, args ...string) ([]byte, error) {
-		if name == "spektacular" && len(args) >= 3 && args[1] == "status" {
-			// The pinned 0.22 CLI does not emit artifact_id (#10074).
-			return []byte(`{"error":false,"kind":"spec","name":"` + args[2] + `","document_status":"draft"}`), nil
+		if name == "spektacular" && len(args) >= 2 && args[0] == "status" {
+			// The status report carries no artifact_id (#10074).
+			return spekStatusReportJSON(StageSpec, args[1], "draft", ""), nil
 		}
 		return []byte("ok"), nil
 	}
@@ -142,12 +142,12 @@ func TestSpekHubStagePromptSpecContainsRequiredInstructions(t *testing.T) {
 func TestSpekHubStagePromptSpecUsesIDPrefixedSpecName(t *testing.T) {
 	for _, source := range []string{"github", "linear"} {
 		p := SpekHubStagePromptWithContext(StageSpec, "myorg/repo1", 42, "myorg/repo1#42", "", "myorg-repo1-42", worksource.WorkItemContext{SourceType: source})
-		for _, want := range []string{`spektacular spec new --data '{"name":"myorg-repo1-42"}'`, "`spektacular spec status <spec-id>`", "`<id>-myorg-repo1-42` or `<id>_myorg-repo1-42`", "not `myorg-repo1-42`"} {
+		for _, want := range []string{`spektacular spec new --data '{"name":"myorg-repo1-42"}'`, "`spektacular status <spec-id> --format json`", "`<id>-myorg-repo1-42` or `<id>_myorg-repo1-42`", "not `myorg-repo1-42`"} {
 			if !strings.Contains(p, want) {
 				t.Fatalf("%s prompt missing %q:\n%s", source, want, p)
 			}
 		}
-		if strings.Contains(p, "spec status myorg-repo1-42") {
+		if strings.Contains(p, "status myorg-repo1-42 --format") || strings.Contains(p, "spec status") {
 			t.Fatalf("%s prompt polls the bare slug:\n%s", source, p)
 		}
 	}
@@ -166,7 +166,7 @@ func TestSpekHubExecutorPlanPromptNamesPlanAfterResolvedSpec(t *testing.T) {
 			t.Fatal(err)
 		}
 		p := e.stagePrompt(st, worktree, "myorg-repo1-42")
-		for _, want := range []string{`spektacular plan new --data '{"name":"` + specID + `"}'`, "`spektacular plan status " + specID + "`"} {
+		for _, want := range []string{`spektacular plan new --data '{"name":"` + specID + `"}'`, "`spektacular status " + specID + " --format json`", "`spektacular plan file read " + specID + " plan`"} {
 			if !strings.Contains(p, want) {
 				t.Fatalf("prompt missing %q:\n%s", want, p)
 			}
@@ -270,8 +270,8 @@ func TestSpekHubExecutorTickRestartsOwnStalledLeaseAndReportsRunning(t *testing.
 	e := NewSpekHubExecutor(s, config.RunsConfig{MaxStageRetries: 2, Spektacular: config.SpektacularConfig{Enabled: true, HubExecutor: config.SpektacularHubExecutorConfig{MaxConcurrent: 1}}}, "copilot", "", nil, nil)
 	e.Exec = func(_ context.Context, _ string, _ []string, name string, args ...string) ([]byte, error) {
 		if name == "git" || name == "spektacular" {
-			if name == "spektacular" && len(args) >= 3 && args[1] == "status" {
-				return []byte(`{"error":false,"kind":"spec","name":"kubestellar-console-57","document_status":"final"}`), nil
+			if name == "spektacular" && len(args) >= 2 && args[0] == "status" {
+				return spekStatusReportJSON(StageSpec, "kubestellar-console-57", "final", ""), nil
 			}
 			return []byte("ok"), nil
 		}
@@ -432,8 +432,8 @@ func TestSpekHubExecutorCaptureWithoutArtifactIDUsesName(t *testing.T) {
 	t.Cleanup(func() { runReceiptsDir = oldReceipts })
 	e := NewSpekHubExecutor(s, config.RunsConfig{Spektacular: config.SpektacularConfig{Enabled: true}}, "copilot", "", nil, nil)
 	e.Exec = func(_ context.Context, _ string, _ []string, name string, args ...string) ([]byte, error) {
-		if name == "spektacular" && len(args) >= 3 && args[1] == "status" {
-			return []byte(`{"error":false,"kind":"spec","name":"` + args[2] + `","document_status":"final","current_step":"finished"}`), nil
+		if name == "spektacular" && len(args) >= 2 && args[0] == "status" {
+			return spekStatusReportJSON(StageSpec, args[1], "final", "finished"), nil
 		}
 		return []byte("ok"), nil
 	}
@@ -1127,9 +1127,9 @@ func TestSpekHubExecutorDoesNotRelaunchWhenDocumentAlreadyFinal(t *testing.T) {
 		case "git":
 			return []byte("ok"), nil
 		case "spektacular":
-			if len(args) >= 3 && args[1] == "status" {
-				// 0.22 shape: the join key is the name, not an artifact_id.
-				return []byte(`{"error":false,"kind":"plan","name":"myorg-repo1-57","document_status":"final"}`), nil
+			if len(args) >= 2 && args[0] == "status" {
+				// The status report carries no artifact_id: the join key is the name.
+				return spekStatusReportJSON(StagePlan, "myorg-repo1-57", "final", ""), nil
 			}
 			return []byte("ok"), nil
 		}
@@ -1183,10 +1183,10 @@ func TestSpekHubExecutorStatusUsesConfiguredBinary(t *testing.T) {
 					want = "spektacular"
 				}
 				e.Exec = func(_ context.Context, dir string, env []string, name string, args ...string) ([]byte, error) {
-					if name != want || strings.Join(args, " ") != kind+" status my-artifact" || dir != "worktree" || strings.Join(env, " ") != "TEST=1" {
+					if name != want || strings.Join(args, " ") != "status my-artifact --format json" || dir != "worktree" || strings.Join(env, " ") != "TEST=1" {
 						t.Fatalf("unexpected invocation: %s %v in %s with %v", name, args, dir, env)
 					}
-					return []byte(`{"document_status":"final","name":"my-artifact"}`), nil
+					return spekStatusReportJSON(kind, "my-artifact", "final", ""), nil
 				}
 				status, err := e.spekStatus(context.Background(), "worktree", []string{"TEST=1"}, kind, "my-artifact")
 				if err != nil || status.DocumentStatus != "final" {
@@ -1210,14 +1210,20 @@ func TestSpekHubExecutorPromptUsesConfiguredBinary(t *testing.T) {
 					e := &SpekHubExecutor{Config: config.RunsConfig{Spektacular: config.SpektacularConfig{Binary: tc.binary}}}
 					st := spekHubStage{stage: stage, repo: "org/repo", number: 57, runKey: "org/repo#57", workItem: worksource.WorkItemContext{SourceType: source}}
 					prompt := e.stagePrompt(st, t.TempDir(), "my-artifact")
-					status := "status my-artifact"
+					status := "status my-artifact --format json"
 					if stage == StageSpec {
-						status = "status <spec-id>"
+						status = "status <spec-id> --format json"
 					}
-					for _, command := range []string{"new --data", status, "file ..."} {
+					for _, command := range []string{"new --data", "file ..."} {
 						if !strings.Contains(prompt, "`"+tc.command+" "+stage+" "+command) {
 							t.Errorf("prompt missing configured command %s: %s", command, prompt)
 						}
+					}
+					if !strings.Contains(prompt, "`"+tc.command+" "+status+"`") {
+						t.Errorf("prompt missing configured status command: %s", prompt)
+					}
+					if strings.Contains(prompt, " "+stage+" status ") {
+						t.Errorf("prompt still names the removed per-kind status verb: %s", prompt)
 					}
 					if tc.binary != "" && strings.Contains(prompt, "`spektacular") {
 						t.Errorf("prompt still uses bare spektacular: %s", prompt)

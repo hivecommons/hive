@@ -602,21 +602,26 @@ the requested tail as plain text.
 It then runs
 
 ```
-spektacular <spec|plan> status <name>
+spektacular status <name> --format json
 ```
 
+(the per-kind `spektacular <spec|plan> status <name>` the runner used before
+was removed upstream in 0.25.0; see [the spektacular pin](cli-pins.md#the-spektacular-pin))
 where `<name>` is a Spektacular-safe artifact slug. For GitHub issue runs
 (`owner/repo#N`) Hive binds the run to
 `spektacular.RunArtifactName(runKey)`, for example
 `kubestellar/console#23735` becomes `kubestellar-console-23735` (lowercase
 ASCII, `[a-z0-9-]`, collapsed dashes). Legacy file-address keys still use the
 bare-name rule (`000057_git-commit`, never `000057_git-commit.md` or
-`000057_git-commit/plan.md`) via `spektacular.ArtifactKey`. The CLI has no
-`--json` flag (its only global flag is
-`--fields`); every verb already prints JSON, and an unknown flag is a usage
-error. Then:
+`000057_git-commit/plan.md`) via `spektacular.ArtifactKey`. `status` prints
+a readable tree by default, so the runner always passes `--format json`. The
+report lists the spec (or, for a spec in an epic, every member spec), each
+with its `plan` (null until one is written) and the workflow in progress; the
+runner reads the entry whose `name` is the artifact: the spec's
+`document_status` / `current_step` for the spec stage, its plan's for the plan
+stage (a spec with no plan yet is `artifact_not_found`). Then:
 
-Spektacular v0.22 may persist artifacts with timestamped ids such as
+Spektacular may persist artifacts with timestamped ids such as
 `20260925163042-kubestellar-console-23725` even though Hive admitted the run as
 `kubestellar-console-23725`. When a direct status call reports
 `artifact_not_found`, Hive lists/inspects the Spektacular project and resolves
@@ -636,7 +641,7 @@ id is cached for the stage and used for subsequent status/export calls.
   after the spek changed. Hive refuses the plan-to-implement advance, parks the
   run with `waiting_on=human` and `waiting_reason=stale_plan`, and records a
   `blocked` timeline event. The lease is not retried; recovery is a fresh
-  plan/re-approval. Spektacular 0.22 never emits `stale`; 0.23+ does.
+  plan/re-approval.
 - `document_status: superseded` refuses with reason `replaced_document` and
   `document_status: archived` refuses with reason `archived_document`; both
   park the lease for an explicit reset.
@@ -644,18 +649,15 @@ id is cached for the stage and used for subsequent status/export calls.
   an unparseable export or no bead store for the import) refuses with reason
   `plan_import_failed` and parks the lease instead of re-exporting every poll;
   it is polled again once its generation changes.
-- The status payload's `artifact_id`, when present, is the durable
-  Spek artifact join key Hive stores in receipts and stage attributes.
-  The bare `name` remains the CLI address and backward-compatible display
-  alias; older CLIs that lack `artifact_id` fall back to `name`.
+- The bare `name` is the join key Hive stores in receipts and stage
+  attributes; the report carries no separate artifact id.
 - Progress is decided by `document_status`, `current_step` and
-  `completed_steps` only. The status document's `updated_at` is never read
-  for a progress or staleness decision: it is workflow activity only while
-  Spek's in-progress state matches the artifact, and otherwise a file
-  mtime that a `git checkout`, a reformat or a `touch` moves without anything
-  having happened. Spek may also omit it entirely when no workflow
-  state matches, so the parser treats an absent, `null` or empty
-  `updated_at` (and an empty `created_at` / `closed_at`) as unknown. Whether
+  `completed_steps` only. `completed_steps` and `updated_at` come from the
+  report's `workflow` block, and only while that workflow is this kind working
+  on this name; the block is `null` when nothing is in progress. `updated_at`
+  is never read for a progress or staleness decision, and the report carries
+  no per-document creation or close date, so a receipt starts and ends at the
+  advance instant. Whether
   a stage generation is spent is decided by the hub executor that ran it
   (below), never by the artifact's timestamps. `TestUpdatedAtNeverDecides` in
   `pkg/spektacular` keeps it that way.
@@ -744,60 +746,29 @@ window under its new generation.
 
 ### Plan import
 
-When a `plan` reaches `final` the runner runs
+When a `plan` reaches `final` the runner reads its task list from the same
+`spektacular status <name> --format json` report: a task-format plan carries
+`specs[].plan.tasks`, each `{"id", "title", "milestone", "repo": {"name",
+"location"}, "depends_on", "execution": {"type": "agent"|"human", "reason"},
+"completed"}` (Spek's `plantask.ExportTask`). The runner admits them through
+`planning.DecomposeFromOutput` with `AutoApprove: false`, rendered verbatim
+into the planner's task-list shape (`[<id>] title [repo:<repo>] (depends:
+<id>) [agent_suitable|human_required]`); no model is asked to redecompose an
+already-structured plan. The repo is `name` when it is `owner/repo`,
+otherwise an `owner/repo` derived from a GitHub `location`, otherwise `name`.
+An execution type other than `agent` or `human` is a contract error, so a
+task meant for a person is never defaulted to an agent.
+
+A plan without task structure (no `tasks` in the report, such as a phase
+plan) falls back to the plan document, read through Spek's store boundary:
 
 ```
-spektacular plan export <name> --format json
+spektacular plan file read <name> plan
 ```
 
-(shipped in Spektacular 0.23, requested in
-[spektacular#50](https://github.com/hivecommons/spektacular/issues/50)) and
-admits the returned tasks through `planning.DecomposeFromOutput` with
-`AutoApprove: false`. Spek's structure is rendered verbatim into the
-planner's task-list shape (`[T1] title (depends: T2) [agent_suitable]`); no
-model is asked to redecompose an already-structured plan.
-
-Spektacular 0.23+ emits each task's `repo` as `{"name","location"}` and
-`execution` as `{"type","reason"}`; Hive accepts those objects as well as the
-older string fields (the repo is `name` when it is `owner/repo`, otherwise an
-`owner/repo` derived from a GitHub `location`, otherwise `name`).
-
-Hive falls back only when export is unavailable (`unknown_subcommand` for
-`plan export`, or 0.22's `unknown flag: --format`) or when 0.23+ rejects the
-plan with `plan_structure_invalid` (no `#### - [ ] Task:` headings). The
-fallback reads the plan artifact through Spek's existing store boundary:
-
-```
-spektacular plan file read <name>/tasks.json
-spektacular plan file read <name>/plan.md
-```
-
-Spektacular 0.23+ addresses `file read` paths without the extension and
-answers `unexpected_extension` for `<name>.md` or `<name>/plan.md`; Hive then
-retries the same read once without the extension (`<name>/plan`, and
-`<name>` for the spec body).
-
-The preferred fallback file is `<name>/tasks.json`, using the same shape Hive
-asked upstream to standardize:
-
-```json
-{
-  "kind": "plan",
-  "name": "000057_git-commit",
-  "tasks": [
-    {
-      "id": "T1",
-      "title": "Add encoding helpers",
-      "repo": "hivecommons/hive",
-      "depends_on": ["T0"],
-      "execution": "agent_suitable"
-    }
-  ]
-}
-```
-
-If `tasks.json` is absent, Hive parses a deliberately small `plan.md` task-list
-convention from the same plan directory:
+(two arguments; the joined `<name>/plan.md` is refused with
+`unexpected_extension` since 0.25.0). Hive parses the document's phase
+headings, or else a deliberately small task-list convention:
 
 ```markdown
 - [T1] Add encoding helpers (repo: hivecommons/hive) [agent_suitable]
@@ -805,7 +776,7 @@ convention from the same plan directory:
 ```
 
 `repo`, `depends`, and the trailing execution marker are optional; a missing
-task id is assigned in order (`T1`, `T2`, ...). If neither fallback yields a
+task id is assigned in order (`T1`, `T2`, ...). If the fallback yields no
 task list, the final plan stays parked and the runner logs the import error.
 
 The epic is found by its `run_key` metadata (or created with it, bound to the
@@ -836,14 +807,12 @@ encodes the answers and still handles the alternatives it cannot rule out:
   plan and implement is the artifact name itself (`000057_git-commit`),
   shared by convention across the spek file, the plan directory and the
   changelog record, and recorded as the workflow's `data.name`. It is NOT the
-  `spec:` / `plan:` frontmatter cross-references the status response also
-  carries: those are almost never populated (0 of 57 speks, 3 of 55 plans in
-  the Spek repository itself), so the runner surfaces them as
-  `ArtifactStatus.Spec` / `.Plan` for diagnostics only and never joins on
-  them. Every spelling of an address (`<name>.md`, `<name>/plan.md`) reduces
-  to the bare name before it reaches the CLI. If a status answer ever
-  carries a different bare `name` than the one requested, the runner treats
-  it as a contract violation and does not advance.
+  `spec:` / `plan:` frontmatter cross-references: those are almost never
+  populated, and the runner never joins on them. Every spelling of an address
+  (`<name>.md`, `<name>/plan.md`) reduces to the bare name before it reaches
+  the CLI. If the status report lists no spec under the requested name, or
+  the spec's plan carries a different name, the runner treats it as a
+  contract violation and does not advance.
 - **Invalidation after `final`.** If `document_status` goes from `final` back
   to `draft` under the same name, the runner treats the artifact as a stale
   plan: it refuses to advance, logs, and records `lease_stage_refused` with
@@ -869,89 +838,51 @@ rather than treated as "not found" when the directory walk finds nothing.
 `TestNoDirectFileAccess` in `pkg/spektacular` keeps direct body reads out of
 the runner.
 
-## Contract: what is confirmed, what changed, what is still open
+## Contract and the fake CLI
+
+The contract is spektacular `PinnedVersion` (`pkg/spektacular/runner.go`,
+documented once in [cli-pins.md](cli-pins.md#the-spektacular-pin)). Real
+output of that release is recorded under
+`pkg/spektacular/testdata/status-0.35.0/` (a draft spec with its workflow in
+progress, a draft, final and stale plan, a final plan without tasks and its
+document, `artifact_not_found`, and the refusals of the removed per-kind
+status verb and the joined plan address), and `status_recorded_test.go`
+parses each one. The `spektacular-real-cli-smoke` workflow runs
+`TestRealSpektacularCLISmoke` against the pinned release binary: init, spec
+new, slug resolution, spec read, the refused `spec status`, a final spec, a
+written task-format plan and its task list.
+
+History: the runner was first written against the per-kind
+`spektacular <spec|plan> status <name>` verb (jumppad-labs/spektacular#45)
+and `plan export <name> --format json`. Spek 0.25.0 replaced the per-kind
+verb with the top-level `status` report, dropped `--format` from
+`plan export` (the command is gone by 0.35.0) and moved plan documents to a
+two-argument address. The images pinned 0.22.0 for runs while Inbox -> RFC
+needed `publish` from 0.30.0, and each image installed both versions to the
+same path ([#20838](https://github.com/hivecommons/hive/issues/20838)); the
+runner now speaks the pinned release's CLI and each image installs it once.
+
+What still holds from #45: a missing artifact exits non-zero and prints the
+JSON error envelope `{"error": true, "code", "message", "resource",
+"next_action"}` on stdout with code `artifact_not_found` (the `file` verbs use
+`not_found`; both are typed as `NotFoundError`, and the parser still accepts a
+string-valued `error` defensively); returning a `final` document to `draft`
+flips `document_status` on the same document, so `stale_plan` is the normal
+invalidation path and `replaced_document` the exception.
 
 `pkg/spektacular/testdata/spektacular-fake/spektacular` is a shell fake of the
-CLI. It encodes the per-artifact status contract exactly as
-jumppad-labs/spektacular#45 ships it, after the Spek maintainer's
-review of 2026-09-23 answered the questions Hive had left open. Everything it
-answers is gated on `SPEK_FAKE_VERSION` (default `0.22.0`, the pinned
-release), so a test cannot pass against behaviour the pinned CLI does not
-have: 0.22 has no `plan export` (it swallows `export` as a positional
-argument and rejects `--format`), never reports `stale`, never emits
-`artifact_id`, and addresses `file read` paths with the document extension,
-while 0.23+ is the opposite on each count and identifies exported tasks by
-UUID `id`. The fake also implements `init`, `<kind> new --data`,
-`<kind> file list` and `<kind> file read`, backed by a real `.spektacular`
-store in the working directory, so the resolver, the plan-export fallback and
-the hub executor's `init` flow run against the CLI boundary rather than a Go
-stub. `spec new` answers with the real 0.22.0 `new` envelope
-(`{"error":false,"instruction","spec_name","spec_path","step":"new"}`, as the
-real-CLI smoke observed) rather than a status envelope; the minted id is
-`spec_name`, and the fake's `plan new` mirrors it as `plan_name`/`plan_path`. Artifact ids the store mints are timestamped, which makes a bare slug
-`artifact_not_found` exactly as the real store answers it. The Go `plan
-export` stubs in the package tests print the same 0.23+ shape the fake does
-(UUID `id` tasks, object `repo` / `execution`), so no test passes against a
-`ref`-based export no release emits. The original assumptions from the first
-cut of the runner (PR #8398) and their fate:
-
-Confirmed:
-
-1. `spektacular <spec|plan> status <name>` prints one JSON object with
-   `kind`, `name`, `document_status` (`draft|final`), `current_step`,
-   `completed_steps[]`, `created_at`, `updated_at`, `closed_at` (#8301). The
-   response also carries `error: false` (every Spek result does) and
-   the `spec` / `plan` frontmatter cross-references. `created_at` and
-   `closed_at` are frontmatter dates emitted as RFC3339 midnight UTC.
-2. A missing artifact exits non-zero and prints the JSON error envelope on
-   stdout. The code is `artifact_not_found` (the `file` verbs use
-   `not_found` for the same condition; both are typed as `NotFoundError`).
-3. Returning a `final` artifact to `draft` flips `document_status` on the
-   same document and clears its close date; it does not create a new
-   document. This is stated in the #45 description from the metadata
-   lifecycle rules and was not contradicted in review, though the maintainer
-   did not address it explicitly. The `stale_plan` refusal is therefore the
-   normal invalidation path and `replaced_document` the exception.
-
-Changed:
-
-4. The join key is the bare artifact name, not the `spec:` / `plan:`
-   cross-references (see above). Hive now strips a document path and a
-   markdown extension from every address before it reaches the CLI.
-5. The error envelope is `{"error": true, "code", "message", "resource",
-   "next_action"}`, not `{"error": "<message>", "code"}`. The parser accepts
-   both (the string form stays as a defensive fallback).
-6. `updated_at` is "last modified", not "last activity", and may be absent.
-   Hive no longer uses it anywhere: the receipt ends at `closed_at` (or the
-   advance instant) and its input hash excludes `updated_at` so two
-   observations of one final document hash the same.
-7. `closed_at` is `""` while the document is open, not `null`; `created_at`
-   may be `""` when the frontmatter carries no date. Both decode as unknown.
-8. There is no `--json` flag on any verb (`unknown flag: --json`); output is
-   already JSON. Hive passes none. `spec file list` / `plan file list`
-   likewise take no flag; Hive does not call them today, but Spek may
-   add a `ModTime` per list entry so one list call can replace N status
-   calls, which is the shape a future list-based poll would consume.
-9. `plan status <name>` reports `plan.md` only (`PlanFilePath` hardcodes
-   it), so a plan's `document_status` is that of `plan.md`, not of the whole
-   plan document set. Hive advances on it as the plan's status; if a plan
-   ever grows documents whose completion matters, the verb has to widen
-   first.
-
-10. `spektacular plan export <name> --format json` printing `{kind: "plan",
-    name, tasks: [{id, title, repo, depends_on, execution}]}` for a final plan
-    ([spektacular#50](https://github.com/hivecommons/spektacular/issues/50))
-    shipped in 0.23 with object-valued `repo` and `execution`. On 0.22 and
-    earlier Hive advances final plans through the documented
-    `<name>/tasks.json` or `<name>/plan.md` fallback contract above.
-
-Scenarios: `draft-final` (draft, draft, final), `never-final`,
-`final-then-draft`, `final-no-updated-at` (final with the `updated_at`
-member absent), `superseded`, `archived`, `stale-plan` (refused unless
-`SPEK_FAKE_VERSION` is 0.23+, because 0.22 cannot report `stale`) and
-`missing`, selected through `SPEK_FAKE_SCENARIO`. The fake
-answers `artifact_not_found` for a name spelled with an extension or a
-document path, as the real store does, and a usage error for `--json`.
+same CLI: `--version`, `init`, `<kind> new`, `<kind> file list|read` and
+`status <name> --format json`. Scenarios: `draft-final` (draft, draft, final),
+`never-final`, `final-then-draft`, `final-no-updated-at` (final with a `null`
+workflow block), `stale-plan`, `superseded`, `archived`, `missing`, selected
+through `SPEK_FAKE_SCENARIO`; the scripted `document_status` applies to the
+spec and its plan. With a `.spektacular/` store in the working directory the
+answers are store-backed: ids are timestamped, a bare slug is
+`artifact_not_found`, the plan is null until its document exists and carries
+tasks only when the document has `Task:` headings. The fake answers
+`artifact_not_found` for a name spelled with an extension or a document path,
+`unexpected_extension` for such a `file read` address, and
+`unknown_subcommand` for the removed `spec status` / `plan status`.
 
 ## Writing a planning engine
 
