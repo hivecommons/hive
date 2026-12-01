@@ -270,14 +270,16 @@ call as its branch `-latest` and immutable short-SHA tags. Each tag points
 at an already-built multi-architecture digest (an exact image identifier).
 v5 builds publish `candidate`; stable promotion later retags the newest
 eligible build after its age and other gates pass. v6 builds publish `edge`.
-All three images have their line's channels in both published orgs:
+All three images have their line's channels in the `hivecommons` org:
 
-- `ghcr.io/hivecommons/hive` and `ghcr.io/kubestellar/hive`
-- `ghcr.io/hivecommons/hive-contributor` and `ghcr.io/kubestellar/hive-contributor`
-- `ghcr.io/hivecommons/hive-hub` and `ghcr.io/kubestellar/hive-hub`
+- `ghcr.io/hivecommons/hive`
+- `ghcr.io/hivecommons/hive-contributor`
+- `ghcr.io/hivecommons/hive-hub`
 
-The `kubestellar` packages mirror the same manifest digests during the org
-transfer; either registry can be used to verify or pin. Only release branches
+`ghcr.io/kubestellar/hive`, `ghcr.io/kubestellar/hive-hub` and
+`ghcr.io/kubestellar/hive-contributor` stopped updating on 2026-12-01. Anything
+still pinned to them keeps pulling stale tags; switch to the
+`ghcr.io/hivecommons/...` names above. Only release branches
 (`v5`, `v6`) publish channels, never feature branches.
 
 Publishing is monotonic by workflow run number. Each successful multi-arch

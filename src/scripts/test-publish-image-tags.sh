@@ -151,16 +151,17 @@ workflow="$script_dir/../../.github/workflows/docker.yml"
 [[ $(grep -c 'io.kubestellar.hive.github-actions-run-number=' "$workflow") -eq 8 ]]
 [[ $(grep -c 'src/scripts/publish-image-tags.sh' "$workflow") -eq 4 ]]
 # #7721 Phase 1: v6 owns edge only. :latest/candidate/stable belong to the
-# v5 line. Every image row on this lane (mirror steps too) must pass
-# INCLUDE_LATEST=false and publish no other channel.
+# v5 line. Every image row on this lane must pass include-latest=false and
+# publish no other channel.
 [[ $(grep -c 'v6 false edge' "$workflow") -eq 4 ]]
 if grep -q 'v6 true \|v5 false edge\|CHANNELS: "stable\|CHANNELS: "candidate' "$workflow"; then
   echo "docker workflow publishes a v5-owned tag (or still names v5) from the v6 lane" >&2
   exit 1
 fi
-[[ $(grep -c 'INCLUDE_LATEST: "false"' "$workflow") -eq 4 ]]
-if grep -q 'INCLUDE_LATEST: "true"' "$workflow"; then
-  echo "cross-org mirror step publishes v5-owned :latest from the v6 lane" >&2
+# The cross-org mirror to ghcr.io/kubestellar was removed (#20944): no
+# workflow may log in to, or push to, another org's registry again.
+if grep -rqE 'GHCR_KUBESTELLAR_PAT|cross_secret|ghcr\.io/kubestellar' "$script_dir/../../.github/workflows"; then
+  echo "a workflow references the removed kubestellar GHCR mirror" >&2
   exit 1
 fi
 if grep -q 'head-check\|Verify build commit is still HEAD' "$workflow"; then
