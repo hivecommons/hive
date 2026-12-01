@@ -1,0 +1,274 @@
+package hub
+
+// Hub-side storage hygiene for hosted hives (hivecommons/hive#20927).
+//
+// Three pieces, all on the existing deprovision and pool paths:
+//
+//   - releaseDynamicPVC frees a hive's CephFS volume on deprovision. The
+//     namespace delete cascades the PVC, but a PV with reclaimPolicy Retain
+//     then keeps the subvolume (and its bytes) on the Ceph pool forever.
+//     Flipping the PV to Delete first makes the CSI driver remove it.
+//   - dataVolumeAlerts turns the spoke's DataVolume report into fleet alerts:
+//     a hive over its size guard, and an unclaimed slot holding stale data.
+//   - reconcileSlotStorageIfDue resets unclaimed slots that hold stale data:
+//     it deprovisions the slot (deleting its PVC with it) and lets the pool
+//     replenisher seed a fresh one. Claimed (customer) hives are never
+//     touched.
+
+import (
+	"fmt"
+	"log/slog"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/hub/spoke"
+)
+
+// Storage-hygiene knobs. Each has an env override on the hub.
+const (
+	// slotDataStaleBytesEnv / defaultSlotDataStaleBytes: an unclaimed slot
+	// whose /data holds more than this is reported and reset. A fresh slot
+	// holds well under it.
+	slotDataStaleBytesEnv     = "HIVE_HUB_SLOT_DATA_STALE_BYTES"
+	defaultSlotDataStaleBytes = 2 << 30 // 2 GiB
+
+	// slotStorageResetEnabledEnv turns the automatic slot reset off ("false").
+	// The report (alert) stays on either way.
+	slotStorageResetEnabledEnv = "HIVE_HUB_SLOT_STORAGE_RESET_ENABLED"
+
+	// slotResetMinIdleEnv / defaultSlotResetMinIdle: a slot is reset only
+	// after it has sat unclaimed this long since it was created, last reset,
+	// or last assigned.
+	slotResetMinIdleEnv     = "HIVE_HUB_SLOT_RESET_MIN_IDLE"
+	defaultSlotResetMinIdle = 24 * time.Hour
+
+	// slotStorageIntervalEnv / defaultSlotStorageInterval: how often the
+	// lane runs.
+	slotStorageIntervalEnv     = "HIVE_HUB_SLOT_STORAGE_INTERVAL"
+	defaultSlotStorageInterval = time.Hour
+	minSlotStorageInterval     = time.Minute
+
+	// slotResetsPerPassEnv / defaultSlotResetsPerPass caps resets per cluster
+	// per pass, so the replenisher refills gradually instead of a burst of
+	// provisions landing on one cluster.
+	slotResetsPerPassEnv     = "HIVE_HUB_SLOT_RESETS_PER_PASS"
+	defaultSlotResetsPerPass = 1
+	maxSlotResetsPerPass     = 10
+
+	// hostedDataPVCName is the PVC every hosted hive mounts at /data (see
+	// k8sManifestTemplate).
+	hostedDataPVCName = "hive-data"
+)
+
+// slotDataStaleBytes is the configured stale-slot threshold.
+func slotDataStaleBytes() int64 {
+	n := envInt(slotDataStaleBytesEnv, defaultSlotDataStaleBytes)
+	return int64(n)
+}
+
+// slotStorageResetEnabled reports whether stale slots are reset automatically.
+func slotStorageResetEnabled() bool {
+	v, ok := parseEnvBool(slotStorageResetEnabledEnv)
+	return !ok || v
+}
+
+func parseEnvBool(name string) (bool, bool) {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(name))) {
+	case "1", "true", "yes", "on":
+		return true, true
+	case "0", "false", "no", "off":
+		return false, true
+	}
+	return false, false
+}
+
+// dataVolumeAlert is one alert dataVolumeAlerts wants raised.
+type dataVolumeAlert struct {
+	Type, Severity, Reason string
+}
+
+// dataVolumeAlerts maps a spoke's DataVolume report to fleet alerts. A nil
+// report (older spoke, or not measured yet) raises nothing.
+func dataVolumeAlerts(isPlaceholder bool, dv *spoke.DataVolumeReport) []dataVolumeAlert {
+	if dv == nil {
+		return nil
+	}
+	var out []dataVolumeAlert
+	if dv.GuardTripped {
+		out = append(out, dataVolumeAlert{
+			Type:     AlertTypeDataVolumeFull,
+			Severity: AlertSeverityWarning,
+			Reason: fmt.Sprintf("/data is %.0f%% full (%s of %s, %d files), over its %d%% size guard; the janitor's last run freed %s",
+				dv.Percent, humanBytes(dv.Bytes), humanBytes(dv.CapacityBytes), dv.Files, dv.GuardPercent, humanBytes(dv.LastRunFreedBytes)),
+		})
+	}
+	if isPlaceholder && dv.Bytes > slotDataStaleBytes() {
+		out = append(out, dataVolumeAlert{
+			Type:     AlertTypeSlotDataStale,
+			Severity: AlertSeverityInfo,
+			Reason: fmt.Sprintf("unclaimed slot holds %s in %d files on /data (threshold %s); the storage lane resets it once idle",
+				humanBytes(dv.Bytes), dv.Files, humanBytes(slotDataStaleBytes())),
+		})
+	}
+	return out
+}
+
+func humanBytes(n int64) string {
+	const unit = 1024
+	if n < unit {
+		return fmt.Sprintf("%d B", n)
+	}
+	div, exp := int64(unit), 0
+	for m := n / unit; m >= unit; m /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTPE"[exp])
+}
+
+// releaseDynamicPVC prepares a dynamic-storage hive's PVC for deletion: it
+// sets the bound PV's reclaim policy to Delete (so the CSI driver removes the
+// CephFS subvolume once the claim is gone) and deletes the PVC without
+// waiting. The namespace delete that follows would cascade the PVC anyway;
+// the policy flip is what actually frees the bytes on a Retain class. Every
+// step is best-effort, like the rest of deprovisionHive.
+func releaseDynamicPVC(cluster *ClusterConfig, ns string, logger *slog.Logger) {
+	out, err := kubectlForCluster(cluster, "get", "pvc", hostedDataPVCName, "-n", ns,
+		"-o", "jsonpath={.spec.volumeName}", "--ignore-not-found").Output()
+	if err != nil {
+		logger.Warn("deprovision: reading data PVC failed", "namespace", ns, "error", err)
+		return
+	}
+	pv := strings.TrimSpace(string(out))
+	if pv != "" {
+		patch := `{"spec":{"persistentVolumeReclaimPolicy":"Delete"}}`
+		if out, err := kubectlForCluster(cluster, "patch", "pv", pv, "--type=merge", "-p", patch).CombinedOutput(); err != nil {
+			logger.Warn("deprovision: setting PV reclaim policy failed; the volume may be retained", "pv", pv, "output", string(out), "error", err)
+		}
+	}
+	if out, err := kubectlForCluster(cluster, "delete", "pvc", hostedDataPVCName, "-n", ns, "--ignore-not-found", "--wait=false").CombinedOutput(); err != nil {
+		logger.Warn("deprovision: data PVC delete failed", "namespace", ns, "output", string(out), "error", err)
+		return
+	}
+	logger.Info("deprovision: data PVC released", "namespace", ns, "pv", pv)
+}
+
+// slotStorageVerdict decides what the lane does with one hive.
+type slotStorageVerdict int
+
+const (
+	slotKeep  slotStorageVerdict = iota // not a stale unclaimed slot
+	slotStale                           // stale, but not idle long enough (report only)
+	slotReset                           // stale and idle: reset it
+)
+
+// slotIdleSince is the latest of the slot's creation, last reset and last
+// assignment. Unparseable timestamps are ignored; a slot with none is treated
+// as just created, so it is never reset on missing data.
+func slotIdleSince(h *SaaSHive, now time.Time) time.Time {
+	latest := time.Time{}
+	for _, ts := range []string{h.CreatedAt, h.ResetAt, h.AssignedAt} {
+		if t, err := time.Parse(time.RFC3339, ts); err == nil && t.After(latest) {
+			latest = t
+		}
+	}
+	if latest.IsZero() {
+		return now
+	}
+	return latest
+}
+
+// isUnclaimedSlot is the strict predicate for "this is a pool slot nobody
+// owns". Every condition must hold, so a customer hive can never qualify.
+func isUnclaimedSlot(h *SaaSHive) bool {
+	return h.Status == statusAvailable && isHubAdmin(h.Owner) &&
+		strings.HasPrefix(h.Org, placeholderOrgPrefix) && h.VanityURL == "" &&
+		!hiveClaimed(h) && !assignmentInFlight(h)
+}
+
+// classifySlotStorage decides keep / stale / reset for one hive.
+func classifySlotStorage(h *SaaSHive, dv *spoke.DataVolumeReport, now time.Time, threshold int64, minIdle time.Duration) slotStorageVerdict {
+	if h == nil || dv == nil || !isUnclaimedSlot(h) || dv.Bytes <= threshold {
+		return slotKeep
+	}
+	if now.Sub(slotIdleSince(h, now)) < minIdle {
+		return slotStale
+	}
+	return slotReset
+}
+
+var (
+	slotStorageMu      sync.Mutex
+	slotStorageLastRun time.Time
+)
+
+// reconcileSlotStorageIfDue runs reconcileSlotStorage at most once per
+// interval. It is called from the SHA poller tick with the other lanes.
+func (s *HubServer) reconcileSlotStorageIfDue() {
+	interval := envDuration(slotStorageIntervalEnv, defaultSlotStorageInterval, minSlotStorageInterval, 0)
+	slotStorageMu.Lock()
+	if time.Since(slotStorageLastRun) < interval {
+		slotStorageMu.Unlock()
+		return
+	}
+	slotStorageLastRun = time.Now()
+	slotStorageMu.Unlock()
+	s.reconcileSlotStorage(time.Now())
+}
+
+// reconcileSlotStorage logs every stale unclaimed slot and, when enabled,
+// resets those idle long enough (capped per cluster per pass).
+func (s *HubServer) reconcileSlotStorage(now time.Time) {
+	threshold := slotDataStaleBytes()
+	minIdle := envDuration(slotResetMinIdleEnv, defaultSlotResetMinIdle, 0, 0)
+	perPass := envIntBounded(slotResetsPerPassEnv, defaultSlotResetsPerPass, 0, maxSlotResetsPerPass)
+	resetOn := slotStorageResetEnabled()
+	resets := map[string]int{}
+	for _, h := range listSaaSHives() {
+		h := h
+		entry := s.registryEntryCopy(h.ID)
+		if entry == nil {
+			continue
+		}
+		verdict := classifySlotStorage(&h, entry.DataVolume, now, threshold, minIdle)
+		if verdict == slotKeep {
+			continue
+		}
+		s.logger.Info("storage: unclaimed slot holds stale data", "hive_id", h.ID,
+			"bytes", entry.DataVolume.Bytes, "files", entry.DataVolume.Files, "threshold", threshold,
+			"reset_due", verdict == slotReset)
+		if verdict != slotReset || !resetOn {
+			continue
+		}
+		cluster := s.clusterForHive(&h)
+		if cluster == nil || !cluster.KubectlReachable() {
+			continue
+		}
+		if resets[cluster.ID] >= perPass {
+			continue
+		}
+		if s.resetStaleSlot(h.ID, cluster) {
+			resets[cluster.ID]++
+		}
+	}
+}
+
+// resetStaleSlot re-reads the slot, re-checks it is still unclaimed, then
+// removes its record and deprovisions it (namespace and PVC). The pool
+// replenisher seeds a clean slot on its next pass.
+//
+// The record goes first so the claim paths, which read meta.json, can no
+// longer pick the slot while its namespace is being torn down.
+func (s *HubServer) resetStaleSlot(id string, cluster *ClusterConfig) bool {
+	h := loadSaaSHive(id)
+	if h == nil || !isUnclaimedSlot(h) {
+		return false
+	}
+	s.logger.Info("storage: resetting stale unclaimed slot", "hive_id", id, "cluster", cluster.ID)
+	removeHiveRecord(id, s.logger)
+	s.removeRegistryEntry(id, "storage-hygiene")
+	deprovisionHive(h, cluster, s.logger)
+	return true
+}

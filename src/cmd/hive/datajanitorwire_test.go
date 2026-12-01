@@ -1,0 +1,61 @@
+package main
+
+import (
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/dashboard"
+	"github.com/hivecommons/hive/pkg/datajanitor"
+)
+
+func TestWireDataJanitorWithoutStartOnlyWiresStatus(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Agents = map[string]config.AgentConfig{"scanner": {}, "fixer": {}}
+	b, _ := newDepsTestBoot(t, cfg)
+	b.dashSrv = dashboard.NewServer(0, b.logger)
+
+	b.wireDataJanitor(nil)
+
+	if b.dataJanitor == nil {
+		t.Fatal("janitor not built")
+	}
+	if got := b.configuredAgentNames(); !reflect.DeepEqual(got, []string{"fixer", "scanner"}) {
+		t.Fatalf("agent names = %v", got)
+	}
+	// Never measured yet: the heartbeat reports unknown, not zero.
+	if b.dataVolumeForHeartbeat() != nil {
+		t.Fatal("unmeasured volume reported to the hub")
+	}
+}
+
+func TestDataVolumeReportCarriesUsageAndLastRun(t *testing.T) {
+	if dataVolumeReport(datajanitor.Status{}) != nil {
+		t.Fatal("no usage must mean no report")
+	}
+	finished := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	st := datajanitor.Status{
+		DryRun:    true,
+		Usage:     &datajanitor.Usage{Bytes: 100, Files: 5, CapacityBytes: 200, Percent: 50},
+		SizeGuard: datajanitor.GuardStatus{ThresholdPercent: 40, Tripped: true},
+		LastRun:   &datajanitor.Report{FreedBytes: 7, FreedFiles: 2, FinishedAt: finished},
+	}
+	r := dataVolumeReport(st)
+	if r == nil || r.Bytes != 100 || r.Files != 5 || r.CapacityBytes != 200 || r.Percent != 50 ||
+		r.GuardPercent != 40 || !r.GuardTripped || !r.DryRun || r.LastRunFreedBytes != 7 ||
+		r.LastRunFreedFiles != 2 || r.LastRunAt != "2026-12-01T10:00:00Z" {
+		t.Fatalf("report = %+v", r)
+	}
+}
+
+func TestRunSessionPrunesHonoursDisable(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Data.CopilotSessionsDir = t.TempDir()
+	zero := 0
+	cfg.Data.SessionRetentionDays = &zero
+	b, _ := newDepsTestBoot(t, cfg)
+	// Retention 0 disables the prunes; this must return without reaching
+	// the fixed /data roots.
+	b.runSessionPrunes()
+}

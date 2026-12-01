@@ -7,11 +7,6 @@ import (
 	"github.com/hivecommons/hive/pkg/sessionprune"
 )
 
-// sessionPruneInterval is how often the janitor re-runs. Session directories
-// accumulate at roughly 150-200/day on a busy spoke, so nothing is urgent here;
-// this only needs to be frequent enough that a restart loop cannot outpace it.
-const sessionPruneInterval = 6 * time.Hour
-
 // agentHomesRoot is the parent of the per-agent trees the home sweep walks for
 // dated pre-shared snapshots and regenerable caches (hivecommons/hive#9869). It
 // is the fixed workspace root every spoke uses; nothing in config points at it.
