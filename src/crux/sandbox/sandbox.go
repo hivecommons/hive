@@ -52,6 +52,9 @@ type LaunchSpec struct {
 	// read-only at RelayMountPath. PodmanLauncher.Run stages it when Relays
 	// is set; PodmanArgs mounts it and wraps the command when it is non-empty.
 	RelayHostDir string
+	// Broker registers a Substrate actor with hive's phase-3 broker for the
+	// run (#17933). Only the Substrate launcher reads it; nil runs phase 2.
+	Broker *BrokerLaunch
 }
 
 type Result struct {

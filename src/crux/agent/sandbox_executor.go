@@ -16,7 +16,6 @@ import (
 	"github.com/hivecommons/hive/crux/cline"
 	"github.com/hivecommons/hive/crux/config"
 	"github.com/hivecommons/hive/crux/effects"
-	"github.com/hivecommons/hive/crux/internal/textutil"
 	"github.com/hivecommons/hive/crux/kubejob"
 	"github.com/hivecommons/hive/crux/logscrub"
 	"github.com/hivecommons/hive/crux/outputschema"
@@ -115,6 +114,9 @@ type SandboxKickSpec struct {
 	InferenceRouted bool
 	// ClaudeContextEnv holds per-kick context and compaction settings.
 	ClaudeContextEnv map[string]string
+	// SubstrateBroker is hive's phase-3 broker when this agent opts in and
+	// one is running (#17933); nil runs phase 2.
+	SubstrateBroker *SubstrateBrokerInstall
 
 	// Trusted host App identity, captured at kick creation; never from the
 	// sandbox's git configuration.
@@ -290,9 +292,11 @@ func (e *SandboxExecutor) Run(ctx context.Context, spec SandboxKickSpec) (Sandbo
 	inferenceEnv, releaseInference := e.enrollInferenceRelay(spec, workspace)
 	defer releaseInference()
 	inferenceEnv = mergeSandboxEnv(inferenceEnv, spec.ClaudeContextEnv)
+	brokerLaunch, brokerState := e.brokerLaunch(spec, workspace, baseSHA)
 	runCtx, cancel := context.WithTimeout(ctx, spec.Timeout)
 	defer cancel()
 	sres, runErr := e.launcher().Run(runCtx, sandbox.LaunchSpec{
+		Broker:         brokerLaunch,
 		Image:          spec.Image,
 		Name:           sandbox.LaunchName(spec.Agent),
 		Workspace:      workspace,
@@ -395,6 +399,12 @@ func (e *SandboxExecutor) Run(ctx context.Context, spec SandboxKickSpec) (Sandbo
 		res.Error = err.Error()
 		return res, err
 	}
+	// What the broker published during the run (#17933), if anything.
+	brokerTip, brokerPushed, brokerPR, brokerPRAttributed := brokerState.snapshot()
+	if brokerPushed != "" && spec.TargetPR > 0 {
+		// The PR's head is now what the broker pushed.
+		spec.targetHead = brokerPushed
+	}
 	if spec.TargetPR > 0 {
 		// The PR may have closed, changed hands or moved while the sandbox
 		// ran: ask again, and push nothing unless it is still this agent's
@@ -405,9 +415,21 @@ func (e *SandboxExecutor) Run(ctx context.Context, spec SandboxKickSpec) (Sandbo
 			return res, err
 		}
 	}
+	if brokerPushed != "" && headSHA != brokerTip && brokerTip != brokerPushed {
+		res.PRWithheld = errBrokerRewrote.Error()
+		err := fmt.Errorf("%w; %d commit(s) not pushed", errBrokerRewrote, count)
+		res.Error = err.Error()
+		return res, err
+	}
 	var appBotUserID int64
 	if spec.appBotUserID != nil {
 		appBotUserID = spec.appBotUserID()
+	}
+	lease := spec.targetHead
+	if lease == "" {
+		// A branch the broker already published is only ever moved forward
+		// from what it pushed.
+		lease = brokerPushed
 	}
 	broker := &pushbroker.Broker{
 		Workspace:    workspace,
@@ -422,12 +444,19 @@ func (e *SandboxExecutor) Run(ctx context.Context, spec SandboxKickSpec) (Sandbo
 		Runner:       e.runner(),
 		Logger:       e.Logger,
 		Mutation:     e.Mutation,
-		LeaseSHA:     spec.targetHead,
+		LeaseSHA:     lease,
 		// The workspace was cloned from this forge; the broker pushes to it
 		// and nowhere else.
 		RemoteBaseURL: spec.ForgeBaseURL,
 	}
-	bres, brokerErr := broker.Run(ctx)
+	var bres pushbroker.Result
+	var brokerErr error
+	if brokerPushed != "" && headSHA == brokerTip {
+		// Nothing new since the broker published the branch.
+		bres = pushbroker.Result{Workspace: workspace, Repo: broker.Repo, Branch: spec.Branch, Remote: broker.Remote, Commit: brokerPushed, Pushed: true}
+	} else {
+		bres, brokerErr = broker.Run(ctx)
+	}
 	res.Broker = &bres
 	if brokerErr != nil {
 		res.Error = brokerErr.Error()
@@ -438,6 +467,11 @@ func (e *SandboxExecutor) Run(ctx context.Context, spec SandboxKickSpec) (Sandbo
 		// open, and the PR's credit was recorded when it was opened.
 		res.TargetPR = spec.TargetPR
 		res.PR = &crux.PRResult{Number: spec.TargetPR, URL: spec.targetURL, AlreadyExisted: true}
+		return res, nil
+	}
+	if brokerPR != nil {
+		// The actor opened its PR through the broker during the run.
+		res.PR, res.PRAttributed = brokerPR, brokerPRAttributed
 		return res, nil
 	}
 	if e.PRClient != nil && bres.Pushed {
@@ -458,53 +492,6 @@ func (e *SandboxExecutor) Run(ctx context.Context, spec SandboxKickSpec) (Sandbo
 	}
 	return res, nil
 }
-
-// sandboxPRText resolves the title and body for the PR the executor opens on
-// the agent's behalf. Precedence: files the agent wrote into .hive/ in the
-// workspace, then the HEAD commit's subject and body, then a generic
-// placeholder naming the agent. The Job never holds a GitHub credential, so
-// this is the only channel through which the agent's own PR description can
-// reach the PR (hivecommons/hive#14691 follow-up).
-func (e *SandboxExecutor) sandboxPRText(ctx context.Context, workspace, agent string) (string, string) {
-	title := readWorkspaceText(filepath.Join(workspace, sandboxPRTitleRelPath), sandboxPRTitleMaxLen)
-	body := readWorkspaceText(filepath.Join(workspace, sandboxPRBodyRelPath), sandboxPRBodyMaxLen)
-	if title == "" || body == "" {
-		if out, err := e.runner().Run(ctx, workspace, pushbroker.PushEnv(os.Environ()), "git", "log", "-1", "--format=%s%n%n%b", "HEAD"); err == nil {
-			subject, rest, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
-			if title == "" {
-				title = truncateRunes(strings.TrimSpace(subject), sandboxPRTitleMaxLen)
-			}
-			if body == "" {
-				body = truncateRunes(strings.TrimSpace(rest), sandboxPRBodyMaxLen)
-			}
-		}
-	}
-	if title == "" {
-		title = fmt.Sprintf("[%s] sandbox changes", agent)
-	}
-	if body == "" {
-		body = fmt.Sprintf("Changes produced by hive agent `%s` in a credential-free sandbox run.", agent)
-	}
-	return title, body
-}
-
-// readWorkspaceText returns the trimmed contents of path, bounded to max
-// runes, or "" when the file is absent or unreadable. The title file is
-// reduced to its first line so a stray paragraph cannot become a PR title.
-func readWorkspaceText(path string, max int) string {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return ""
-	}
-	text := strings.TrimSpace(string(data))
-	if filepath.Base(path) == filepath.Base(sandboxPRTitleRelPath) {
-		text, _, _ = strings.Cut(text, "\n")
-		text = strings.TrimSpace(text)
-	}
-	return truncateRunes(text, max)
-}
-
-func truncateRunes(s string, max int) string { return textutil.Runes(s, max) }
 
 func sandboxCommand(cfg configSnapshot, promptRel string) ([]string, error) {
 	if cfg.Backend == "cline" {

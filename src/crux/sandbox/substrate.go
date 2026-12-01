@@ -348,6 +348,16 @@ func (l *SubstrateLauncher) Run(ctx context.Context, spec LaunchSpec) (Result, e
 		cleanupTemplate()
 	}
 
+	// Phase 3 (#17933): bind the broker to this incarnation of the actor
+	// before it can run. The registration ends when the kick's command
+	// returns (below) or on any failure path; release is idempotent.
+	releaseBroker, err := registerBroker(spec.Broker, ref.Atespace, name, created.GetMetadata().GetUid())
+	if err != nil {
+		cleanupActor()
+		return res, err
+	}
+	defer releaseBroker()
+
 	if spec.NetworkNone {
 		policy.Rules = nil
 	}
@@ -387,6 +397,9 @@ func (l *SubstrateLauncher) Run(ctx context.Context, spec LaunchSpec) (Result, e
 		workDir = SubstrateWorkspaceMount
 	}
 	out, runErr := bridge.Run(ctx, ref, substratebridge.RunRequest{Command: spec.Command, Env: substrateEnv(spec), WorkDir: workDir}, kicks.output(kick))
+	// The kick is over: no broker write from here on, and none in flight
+	// while the workspace is pulled back.
+	releaseBroker()
 	if runErr == nil {
 		res.Stdout, res.Stderr, res.ExitCode = out.Stdout, out.Stderr, out.ExitCode
 		kicks.update(kick, func(i *SubstrateActorInfo) { i.Exited, i.ExitCode = true, out.ExitCode })
