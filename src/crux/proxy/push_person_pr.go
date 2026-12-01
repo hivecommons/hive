@@ -65,8 +65,8 @@ import (
 // using the lane's own credential for the lookup (reviewLookupToken) and
 // closes the connection after each request. Unidentified callers and lanes
 // reaching GitHub by IP literal or alias are held to it too (#20837,
-// lane_github_sni.go). Still not covered: registered GHE hosts (#20859) and
-// the operator rollback HIVE_PROXY_LANE_GITHUB_TUNNEL=true.
+// lane_github_sni.go). Registered GHE hosts with a validated CA are covered
+// too; the operator rollback HIVE_PROXY_LANE_GITHUB_TUNNEL=true disables it.
 
 // mergeMethodMergeLabel exempts a PR: it merges with a merge commit, so a
 // lane's commits keep their own author.

@@ -35,15 +35,10 @@ import (
 //     and HTTP clients open a new connection for the next request, and each
 //     is read again.
 //
-// The hive's own control plane keeps the tunnel, and so do registered GHE
-// hosts (lanePushGuardHost; #20859). An unidentified caller goes through this
-// relay too (#20837): the PR lookup uses the caller's own credential, so the
-// rule needs no lane identity, and only the exempt-PR identity check
-// (exemptPushIdentityRefusal) does, which then fails closed for that push
-// alone. A lane reaching GitHub by IP literal or an unregistered alias is
-// routed here by its ClientHello (lane_github_sni.go). The operator rollback
-// HIVE_PROXY_LANE_GITHUB_TUNNEL=true restores the tunnel for all of it, with
-// a boot warning.
+// The hive's own control plane keeps the tunnel. Registered GHE hosts join
+// the guard only after their configured host-specific CA passes boot validation.
+// Unidentified callers are guarded too (#20837). The operator rollback
+// HIVE_PROXY_LANE_GITHUB_TUNNEL=true restores the tunnel for all of it.
 
 // laneGitHubTunnelEnv is the operator rollback for #20637. Only the exact
 // string "true" turns it on.
@@ -63,10 +58,7 @@ func laneGitHubTunnelEnabled() bool {
 	return strings.TrimSpace(os.Getenv(laneGitHubTunnelEnv)) == laneGitHubTunnelOnValue
 }
 
-// lanePushGuardHost is the one host the guard relay covers. Registered GHE
-// hosts keep the tunnel: terminating TLS for them would make the proxy, not
-// the lane, verify a GHE certificate that may come from a private authority
-// the proxy does not trust.
+// lanePushGuardHost is the public GitHub host covered by the guard.
 const lanePushGuardHost = "github.com"
 
 // lanePushGuardOnly reports whether host would be tunneled for agentName but
@@ -75,7 +67,8 @@ const lanePushGuardHost = "github.com"
 // already intercept, and no operator rollback.
 func (p *GitHubProxy) lanePushGuardOnly(host, agentName string) bool {
 	return guardedCaller(agentName) && !p.laneGitHubTunnel &&
-		canonicalHost(host) == lanePushGuardHost && !p.hostNeedsMITMFor(host, agentName)
+		(canonicalHost(host) == lanePushGuardHost || (IsGitHubHost(host) && p.gheRootForHost(host) != nil)) &&
+		!p.hostNeedsMITMFor(host, agentName)
 }
 
 // looksLikeReceivePack is a deliberately loose match: any path that names

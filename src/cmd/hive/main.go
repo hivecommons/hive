@@ -4511,6 +4511,12 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 			func() string { return b.currentGitHubClient().AppBotLogin() },
 			b.logger,
 		))
+		// Agent-written comments and review replies get the hive attribution
+		// trailer here, where the calling agent is known (#20980). The live
+		// client is read per call because it is replaced on reload.
+		b.githubProxy.SetAgentCommentStamper(func(agent, body string) string {
+			return b.currentGitHubClient().StampAgentComment(agent, body)
+		})
 		// project.reference_repos (#18015): study-only repos outside the
 		// project, with a rare per-entry issues/prs opt-in served by a
 		// credential verified here (boot refuses otherwise).

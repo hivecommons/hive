@@ -52,6 +52,7 @@ func (p *GitHubProxy) hostNeedsMITMFor(host, agentName string) bool {
 // Handles both explicit HTTP CONNECT proxy requests and transparent
 // iptables-redirected TLS connections (detected by TLS ClientHello).
 func (p *GitHubProxy) Start() error {
+	p.checkGHEHosts()
 	ln, err := net.Listen("tcp", p.listenAddr)
 	if err != nil {
 		return fmt.Errorf("listen %s: %w", p.listenAddr, err)
@@ -226,7 +227,11 @@ func (p *GitHubProxy) handleTransparentTLS(conn net.Conn, peeked []byte) {
 	}
 	defer func() { _ = tlsClientConn.Close() }()
 
-	upstreamConn, err := p.dialUpstreamTLS(host+":443", host, upstreamDialTimeout)
+	dialTLS := p.dialUpstreamTLS
+	if p.interceptDial != nil {
+		dialTLS = p.interceptDial
+	}
+	upstreamConn, err := dialTLS(host+":443", host, upstreamDialTimeout)
 	if err != nil {
 		p.logger.Error("transparent proxy upstream dial failed", "host", host, "error_class", classifyDialError(err), "error", err)
 		return
@@ -237,7 +242,7 @@ func (p *GitHubProxy) handleTransparentTLS(conn net.Conn, peeked []byte) {
 		p.relayLanePushGuarded(tlsClientConn, upstreamConn, host, agentName)
 		return
 	}
-	p.proxyHTTPHost(tlsClientConn, upstreamConn, host, agentName, mode, caps)
+	p.proxyHTTPHostFor(tlsClientConn, upstreamConn, host, agentName, guardName, mode, caps)
 }
 
 // attributeTransparentConn names the agent behind an iptables-redirected
@@ -524,7 +529,7 @@ func (p *GitHubProxy) handleConnectDirect(conn net.Conn, r *http.Request) {
 		p.logger.Error("proxy CONNECT response write failed", "error", err)
 		return
 	}
-	p.interceptConnect(conn, conn, r.Host, host, agentName)
+	p.interceptConnect(conn, conn, r.Host, host, agentName, guardName)
 }
 
 // proxyHTTP reads HTTP requests from the client, checks them against

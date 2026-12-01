@@ -43,7 +43,11 @@ func compareEntry(sha, author, committer string) map[string]any {
 }
 
 func compareAnswer(total int, entries ...map[string]any) string {
-	b, _ := json.Marshal(map[string]any{"total_commits": total, "commits": entries})
+	return compareAnswerStatus("ahead", total, entries...)
+}
+
+func compareAnswerStatus(status string, total int, entries ...map[string]any) string {
+	b, _ := json.Marshal(map[string]any{"status": status, "total_commits": total, "commits": entries})
 	return string(b)
 }
 
@@ -123,10 +127,12 @@ func TestExemptPersonPRPushExistingCommits(t *testing.T) {
 		refused    string // substring; "" allows
 	}{
 		{name: "existing lane commits", compare: compareAnswer(1, compareEntry(existingOID, personPRLane, personPRLane))},
-		{name: "existing commit already behind the old head", compare: compareAnswer(0)},
+		{name: "existing commit already behind the old head", compare: compareAnswerStatus("behind", 0), refused: "not a fast-forward"},
+		{name: "existing commit diverged from the old head", compare: compareAnswerStatus("diverged", 1, compareEntry(existingOID, personPRLane, personPRLane)), refused: "not a fast-forward"},
+		{name: "compare without status", compare: `{"total_commits":0,"commits":[]}`, refused: "status"},
 		{name: "existing commit authored by a person", compare: compareAnswer(1, compareEntry(existingOID, personPRPerson, personPRPerson)), refused: "authored by Andy"},
 		{name: "truncated compare", compare: compareAnswer(exemptComparePage+1, full...), refused: "more than one page"},
-		{name: "compare without total", compare: `{"commits":[]}`, refused: "total_commits"},
+		{name: "compare without total", compare: `{"status":"ahead","commits":[]}`, refused: "total_commits"},
 		{name: "unreadable compare", compare: `{`, refused: "unreadable"},
 		{name: "compare lookup fails", compareErr: errors.New("GitHub answered 502"), refused: "502"},
 	}
@@ -148,6 +154,36 @@ func TestExemptPersonPRPushExistingCommits(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A force push onto an exempt PR head is refused whatever the identities
+// (#20933): a lane-authored commit that does not descend from the old head
+// rewinds the branch.
+func TestExemptPersonPRPushRefusesNonFastForward(t *testing.T) {
+	t.Setenv("HIVE_GIT_BOT_EMAIL_DOMAIN", "")
+	t.Run("pack-only rewrite never reaches the old head", func(t *testing.T) {
+		root, rootID := exemptCommit(personPRLane, personPRLane, personPRSigned)
+		commit, id := exemptCommit(personPRLane, personPRLane, personPRSigned, rootID)
+		p, compares, _ := exemptProxy(exemptPRJSON, "", nil)
+		reason := runPersonPRCheck(t, p, testPushCommands(t, []string{oldOID + " " + id + " refs/heads/x"}, [2]any{1, root}, [2]any{1, commit}))
+		if !strings.Contains(reason, "not a fast-forward") || !strings.Contains(reason, "#42") || len(*compares) != 0 {
+			t.Fatalf("reason = %q compares = %v, want the rewrite refused", reason, *compares)
+		}
+	})
+	t.Run("rewind onto an older commit", func(t *testing.T) {
+		p, _, _ := exemptProxy(exemptPRJSON, compareAnswerStatus("behind", 0), nil)
+		reason := runPersonPRCheck(t, p, testPushCommands(t, []string{oldOID + " " + newOID + " refs/heads/x"}))
+		if !strings.Contains(reason, "not a fast-forward") {
+			t.Fatalf("reason = %q, want the rewind refused", reason)
+		}
+	})
+	t.Run("fast-forward in the pack still allowed", func(t *testing.T) {
+		commit, id := exemptCommit(personPRLane, personPRLane, personPRSigned, oldOID)
+		p, _, _ := exemptProxy(exemptPRJSON, "", nil)
+		if reason := runPersonPRCheck(t, p, testPushCommands(t, []string{oldOID + " " + id + " refs/heads/x"}, [2]any{1, commit})); reason != "" {
+			t.Fatalf("refused %q, want a fast-forward allowed", reason)
+		}
+	})
 }
 
 // An empty-pack fast-forward of an exempt branch to a commit GitHub already
