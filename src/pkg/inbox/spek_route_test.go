@@ -13,7 +13,7 @@ import (
 // including a spektacular binary on PATH (the default image), hands the item
 // to an agent. The hive never runs a spektacular subcommand on the
 // transcript, so a binary that answers "unknown command" or "unknown flag"
-// (0.31.0 has no `voice`) cannot break the route.
+// (no release has a `voice` command) cannot break the route.
 func TestSpekDestinationRoutesToAgent(t *testing.T) {
 	const (
 		repo     = "o/r"
@@ -34,7 +34,7 @@ func TestSpekDestinationRoutesToAgent(t *testing.T) {
 		// The probe is LookPath only: a binary whose subcommands answer
 		// unknown command / unknown flag still routes to the agent.
 		{"binary lacks voice (unknown command)", present, "spektacular", `spektacular publish`},
-		{"binary rejects a flag (unknown flag)", present, "spektacular", `spektacular skill spek-new`},
+		{"binary rejects a flag (unknown flag)", present, "spektacular", `.claude/skills/spek-new/SKILL.md`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

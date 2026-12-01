@@ -1382,17 +1382,78 @@ func (s spekHubArtifactStatus) JoinKey() string {
 	return strings.TrimSpace(s.Name)
 }
 
+// spekStatusReport is the subset of `spektacular status <name> --format
+// json` (spektacular internal/status.Report) the hub executor reads: the
+// specs listed for the name, each with its plan, and the workflow in
+// progress. The per-kind `spec status` / `plan status` verbs were removed
+// upstream in 0.25.0 (hivecommons/hive#20838).
+type spekStatusReport struct {
+	Workflow *struct {
+		Kind           string   `json:"kind"`
+		Name           string   `json:"name"`
+		CompletedSteps []string `json:"completed_steps"`
+	} `json:"workflow"`
+	Specs []json.RawMessage `json:"specs"`
+}
+
+// spekStatusEntry is one spec, or its plan, in the status report.
+type spekStatusEntry struct {
+	Name           string          `json:"name"`
+	DocumentStatus string          `json:"document_status"`
+	CurrentStep    string          `json:"current_step"`
+	Plan           json.RawMessage `json:"plan"`
+}
+
 func (e *SpekHubExecutor) spekStatus(ctx context.Context, worktree string, env []string, kind, artifact string) (spekHubArtifactStatus, error) {
-	out, err := e.runner()(ctx, worktree, env, e.binary(), kind, "status", artifact)
+	out, err := e.runner()(ctx, worktree, env, e.binary(), "status", artifact, "--format", "json")
 	if err != nil {
-		return spekHubArtifactStatus{}, fmt.Errorf("spektacular %s status %s: %w: %s", kind, artifact, err, tailString(scrubSpekHubOutput(string(out)), spekHubOutputTailBytes))
+		return spekHubArtifactStatus{}, fmt.Errorf("spektacular status %s: %w: %s", artifact, err, tailString(scrubSpekHubOutput(string(out)), spekHubOutputTailBytes))
 	}
-	var st spekHubArtifactStatus
-	if err := json.Unmarshal(bytes.TrimSpace(out), &st); err != nil {
+	var report spekStatusReport
+	if err := json.Unmarshal(bytes.TrimSpace(out), &report); err != nil {
 		return spekHubArtifactStatus{}, err
 	}
-	_ = json.Unmarshal(bytes.TrimSpace(out), &st.Raw)
+	raw, entry, ok := spekReportEntry(report.Specs, artifact)
+	if !ok {
+		return spekHubArtifactStatus{}, fmt.Errorf("spektacular status %s: artifact_not_found: the report lists no spec named %q", artifact, artifact)
+	}
+	if kind == StagePlan {
+		plan := bytes.TrimSpace(entry.Plan)
+		if len(plan) == 0 || bytes.Equal(plan, []byte("null")) {
+			return spekHubArtifactStatus{}, fmt.Errorf("spektacular status %s: artifact_not_found: spec %q has no plan yet", artifact, entry.Name)
+		}
+		raw = plan
+		entry = spekStatusEntry{}
+		if err := json.Unmarshal(plan, &entry); err != nil {
+			return spekHubArtifactStatus{}, err
+		}
+	}
+	st := spekHubArtifactStatus{Name: entry.Name, DocumentStatus: entry.DocumentStatus, CurrentStep: entry.CurrentStep}
+	if w := report.Workflow; w != nil && w.Kind == kind && w.Name == entry.Name {
+		st.CompletedSteps = append([]string(nil), w.CompletedSteps...)
+	}
+	_ = json.Unmarshal(raw, &st.Raw)
 	return st, nil
+}
+
+// spekReportEntry picks the spec named artifact from the report's specs. A
+// standalone spec's report lists exactly that spec, so a single entry is
+// taken as it even when the CLI spelled the name differently (a plan name
+// resolves to its spec).
+func spekReportEntry(specs []json.RawMessage, artifact string) (json.RawMessage, spekStatusEntry, bool) {
+	entries := make([]spekStatusEntry, len(specs))
+	for i, raw := range specs {
+		if err := json.Unmarshal(raw, &entries[i]); err != nil {
+			return nil, spekStatusEntry{}, false
+		}
+		if strings.TrimSpace(entries[i].Name) == strings.TrimSpace(artifact) {
+			return raw, entries[i], true
+		}
+	}
+	if len(specs) == 1 {
+		return specs[0], entries[0], true
+	}
+	return nil, spekStatusEntry{}, false
 }
 
 // finalArtifact reports whether the stage's artifact already exists in the
@@ -2205,9 +2266,9 @@ func spekHubStagePromptWithBinary(stage, repo string, number int, runKey, title,
 	// Spektacular stores documents under an ID-prefixed name (`<id>-<slug>`
 	// or `000001_<slug>`) and only resolves that full name, so the prompt
 	// must steer every status/file command (and the plan name) to it.
-	stageNoun, cliSteps := "spec", fmt.Sprintf("Use the `%[1]s` CLI configured for this run: run `%[1]s spec new --data '{\"name\":\"%[2]s\"}'` (if `.spektacular/specs/` already holds a spec named `<id>-%[2]s` or `<id>_%[2]s`, continue that spec instead of creating another). Spektacular stores the spec under that ID-prefixed name — the spec file name under `.spektacular/specs/` without `.md` (e.g. `20260102150405-%[2]s`), referred to below as `<spec-id>`; every other spec command needs `<spec-id>`, not `%[2]s`. Follow each step it returns (`%[1]s spec status <spec-id>` shows the current step and its instruction; `%[1]s spec file ...` reads/writes the spec document) until the spec's `document_status` is `final`. Do not implement code, do not commit, do not push, do not open PRs. Stop when `%[1]s spec status <spec-id>` reports `document_status: final`.", cli, artifact)
+	stageNoun, cliSteps := "spec", fmt.Sprintf("Use the `%[1]s` CLI configured for this run: run `%[1]s spec new --data '{\"name\":\"%[2]s\"}'` (if `.spektacular/specs/` already holds a spec named `<id>-%[2]s` or `<id>_%[2]s`, continue that spec instead of creating another). Spektacular stores the spec under that ID-prefixed name — the spec file name under `.spektacular/specs/` without `.md` (e.g. `20260102150405-%[2]s`), referred to below as `<spec-id>`; every other spec command needs `<spec-id>`, not `%[2]s`. Follow each step it returns (`%[1]s status <spec-id> --format json` reports the spec's `document_status` and `current_step`; `%[1]s spec goto --data '{\"step\":\"<step>\"}'` returns a step's instruction again; `%[1]s spec file ...` reads/writes the spec document, addressed as `<spec-id>`) until the spec's `document_status` is `final`. Do not implement code, do not commit, do not push, do not open PRs. Stop when `%[1]s status <spec-id> --format json` reports the spec's `document_status` as `final`.", cli, artifact)
 	if stage == StagePlan {
-		stageNoun, cliSteps = "plan", fmt.Sprintf("Use the `%[1]s` CLI configured for this run: run `%[1]s plan new --data '{\"name\":\"%[2]s\"}'`, then follow each step it returns (`%[1]s plan status %[2]s` shows the current step and its instruction; `%[1]s plan file ...` reads/writes the plan document under `%[2]s/`) until the plan's `document_status` is `final`. The plan name must be the spec's full ID-prefixed name (the spec file name under `.spektacular/specs/` without `.md`); if `%[2]s` is not, use that full spec name in every plan command instead, otherwise the plan cannot find its spec and `plan file write` is rejected. Do not implement code, do not commit, do not push, do not open PRs. Stop when `%[1]s plan status %[2]s` reports `document_status: final`.", cli, artifact)
+		stageNoun, cliSteps = "plan", fmt.Sprintf("Use the `%[1]s` CLI configured for this run: run `%[1]s plan new --data '{\"name\":\"%[2]s\"}'`, then follow each step it returns (`%[1]s status %[2]s --format json` reports the plan's `document_status` and `current_step` under `specs[].plan`; `%[1]s plan file ...` reads/writes the plan documents, addressed as `%[2]s <document>`, e.g. `%[1]s plan file read %[2]s plan`) until the plan's `document_status` is `final`. The plan name must be the spec's full ID-prefixed name (the spec file name under `.spektacular/specs/` without `.md`); if `%[2]s` is not, use that full spec name in every plan command instead, otherwise the plan cannot find its spec and `plan file write` is rejected. Do not implement code, do not commit, do not push, do not open PRs. Stop when `%[1]s status %[2]s --format json` reports the plan's `document_status` as `final`.", cli, artifact)
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Hive-Run: %s\n\n", runKey)

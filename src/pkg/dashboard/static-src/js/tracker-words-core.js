@@ -104,7 +104,7 @@
       'hive signoff attribution': 'hive signoff attribution',
       'high-risk review': 'high-risk review',
       'optional check failing': 'optional check failing',
-      'capability:workflows-permission': 'App lacks workflows permission',
+      'capability:workflows-permission': 'Workflow push permission blocked',
     };
     const STAGE_TRACKER_NEEDS_HUMAN_SHORT_MAX = 48;
     const STAGE_TRACKER_NEEDS_HUMAN_WORD = 'Needs human';

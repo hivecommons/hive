@@ -151,7 +151,7 @@ Spektacular does not call an LLM: you draft the spec by driving its workflow, th
 Steps:
 1. {{if .Installed}}The spektacular CLI is installed in this hive ("{{.Binary}}"); check it with "{{.Binary}} version".{{else}}Install the spektacular CLI ("go install github.com/hivecommons/spektacular@latest" or a release binary); "{{.Binary}}" is not on this hive's PATH.{{end}}
 2. In a clone of {{.Repo}}, run "spektacular init <your agent kind, e.g. claude>" if .spektacular/ is missing.
-3. Fetch the workflow with "spektacular skill spek-new" and follow it to create a spec named "{{.Name}}" ("spektacular spec new --data '{"name":"{{.Name}}"}'", then each "spektacular spec goto" step until the CLI says the workflow is finished). Seed the interview from the envelope below.
+3. Follow the spek-new skill that "spektacular init" installed in the clone (for Claude, .claude/skills/spek-new/SKILL.md; "spektacular skill" only serves helper skills) to create a spec named "{{.Name}}" ("spektacular spec new --data '{"name":"{{.Name}}"}'", then each "spektacular spec goto" step until the CLI says the workflow is finished). Seed the interview from the envelope below.
 4. Run: spektacular publish {{.Name}} --repo {{.Repo}} --allow-draft --format json
 5. Reply with the rfc_url and the child issue URLs from the JSON output.
 

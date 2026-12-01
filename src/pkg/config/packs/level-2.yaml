@@ -1,4 +1,6 @@
 level: 2
+requires:
+  - github-app-permissions
 name: Advisory
 description: >
   Advisory feedback with a review-first entry point. Supervisor, guide,

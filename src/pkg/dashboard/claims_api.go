@@ -156,41 +156,40 @@ func (s *Server) contributorReleasedForHumanClaim(c claims.Claim, reason string)
 	s.AuditLog(login, "claim_preempt", fmt.Sprintf("%s released from %s (%s): %s; yanked=%d", c.Key(), c.Holder, c.Kind, reason, released), "")
 }
 
-// claimIssueForContributor records a contributor claim after the relay has
-// leased an item to a connection. Best-effort: a ledger error never blocks the
-// assignment — the lease is the source of truth for the relay; the claim is
-// what makes the hold visible to humans, agents and other hives.
-func (h *ContributeWSHub) claimIssueForContributor(c *ContributorConnection, repoFull string, number int) {
+// claimIssueForContributor records a contributor claim for a leased item.
+// The caller decides whether an absent ledger or a refused claim is fatal.
+func (h *ContributeWSHub) claimIssueForContributor(c *ContributorConnection, repoFull string, number int) (claims.Result, error) {
 	l := h.claimsLedger()
 	if l == nil || c == nil || c.profile == nil || number <= 0 || repoFull == "" {
-		return
+		return claims.Result{}, fmt.Errorf("contributor claim unavailable")
 	}
 	holder := c.profile.GitHubUsername
 	if holder == "" {
 		holder = c.profile.ContributorID
 	}
-	// tier= and verified= on the marker are what the contributor-lane
-	// auto-merge tier reads to decide whether this holder is vetted (#12041).
-	// A login that was never proven against GitHub is never verified.
+	// GitHub verification proves the relay's GitHub identity, not ownership
+	// of an identically named account on another forge.
+	verified := c.profile.GitHubUsername != "" && c.profile.GitHubVerifiedAt != ""
+	if h.server != nil && h.server.deps != nil && h.server.deps.Config != nil && !h.server.deps.Config.RepoOnGitHub(repoFull) {
+		verified = false
+	}
 	res, err := l.Claim(claims.Request{
 		Repo: repoFull, Issue: number,
 		Holder: holder, HolderID: identityOf(c), Kind: claims.KindContributor,
 		Session:  c.session,
 		Tier:     c.profile.TrustTier,
-		Verified: c.profile.GitHubUsername != "" && c.profile.GitHubVerifiedAt != "",
+		Verified: verified,
 	})
 	if err != nil {
 		h.logger.Warn("[claims] contributor claim not recorded", "repo", repoFull, "number", number, "holder", holder, "error", err)
-		return
+		return res, err
 	}
 	if !res.Outcome.Changed() {
-		// selectTask already excluded held items; reaching here means a
-		// higher-ranked holder claimed it between exclusion and lease. Log it —
-		// the ledger keeps the higher claim and the next takeover hook or
-		// expiry sorts the relay out.
-		h.logger.Warn("[claims] contributor assigned an item another holder claims",
-			"repo", repoFull, "number", number, "holder", holder, "held_by", res.Claim.Holder, "held_kind", res.Claim.Kind)
+		// Another holder or the live admission check refused the claim.
+		h.logger.Warn("[claims] contributor claim refused",
+			"repo", repoFull, "number", number, "holder", holder, "held_by", res.Claim.Holder, "held_kind", res.Claim.Kind, "reason", res.Reason)
 	}
+	return res, nil
 }
 
 // renewClaimForLease extends the contributor claim alongside a lease renewal.

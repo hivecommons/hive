@@ -374,6 +374,132 @@ for example an unreadable key file, builds no REST client and names
     an error that names `forgejo.login`. If Forgejo refuses `read:user` on
     an integration limited to repositories, set `forgejo.login`.
 
+#### Contributor task credentials
+
+Contributor tasks use a **separate Forgejo user** and a separate authorized
+integration for **each** repository.
+
+1. Create a dedicated Forgejo user for contributor work, for example
+   `relay-bot`. It must not be the hive's own user (`forgejo.login`, or the
+   user behind the hive's token or REST integration). Forgejo acts on an
+   integration JWT as the integration's user. If that were the hive's user,
+   contributor PRs, comments and labels would look like the hive's own work,
+   and the close-on-merge sweep and the write-back gate would trust them as
+   hive-authored ([#20059](https://github.com/hivecommons/hive/issues/20059)).
+   Give this user access only to the repositories contributors work on,
+   never admin access. Its merged pull requests are trusted like those of
+   any other user with write access.
+2. For each repository, create an integration for that user with exactly one
+   `--repo`, never `all` or several repositories. Forgejo enforces repository
+   access on the integration, not on a claim in the JWT. Use a distinct
+   audience from every other integration and grant only the permissions
+   needed for contributor work. The claim rule is
+   `sub=hive:relay-contributor`, which no hive tier token carries.
+   A contributor task clones, pushes a branch and opens a pull request, so
+   it needs `write:repository`, `read:issue` to read the issue it works on,
+   and `read:user` for the identity check below. Do not grant `write:issue`:
+   the task never comments on or labels issues, so a `blocked` or
+   already-done verdict leaves its label to the hive or a person, and the
+   relay keeps unaddressed advisor notes in its log instead of posting them
+   on the PR.
+
+   ```sh
+   forgejo admin user create-authorized-integration --username relay-bot --name hive-contributor-repo \
+     --issuer https://keys.example.com --scope write:repository,read:issue,read:user \
+     --repo <owner/repo> --claim-eq sub=hive:relay-contributor
+   ```
+
+3. Put the returned audience under `forgejo.integration.contributor_audiences`,
+   keyed by the exact `owner/repo`, and name the user in `contributor_login`.
+   A missing repository audience is never replaced with a tier-wide or REST
+   audience.
+
+```yaml
+forgejo:
+  login: hive-bot
+  integration:
+    contributor_login: relay-bot
+    contributor_audiences:
+      "my-org/my-repo": "<repository integration audience>"
+    # Needed when the hive has only one Forgejo repository; see below.
+    contributor_scope_probe_repos: ["my-org/scope-canary"]
+```
+
+**What the hive checks.** `hive validate` refuses `contributor_audiences`
+without `contributor_login` or without `forgejo.login`, and a
+`contributor_login` equal to `forgejo.login`. Before the first credential for a repository is handed to a
+contributor, and again 10 minutes later, the hub mints it and checks it against
+Forgejo. Any failure, including a network error, means no credential is
+handed out and the task is not assigned.
+
+- **Identity.** The hub reads the hive's own user through the `forgejo.login`
+  binding (`GET /user` with the hive's token). It then calls `GET /user` with
+  the contributor credential. The answer must be `contributor_login` and must
+  not be the hive's user. The contributor integration therefore needs
+  `read:user`: a credential that cannot read `GET /user` is refused, because
+  it could be acting as the hive's user.
+- **Repository scope.** Forgejo has no API that reports an integration's
+  repositories. The hub therefore reads each of the hive's other Forgejo
+  repositories, the other `contributor_audiences` repositories, and every
+  `contributor_scope_probe_repos` entry with the credential
+  (`GET /repos/<other>`). A credential limited to its repository gets 401,
+  403 or 404. A 200 is accepted only for a public repository on which Forgejo
+  reports neither `push` nor `admin` permission, which any credential can
+  read. Push or admin permission, a private or internal repository, a
+  missing `permissions` object or any other answer refuses the credential.
+  The check only reads: a write attempt such as opening a pull request would
+  measure the wrong thing, since opening one needs only read access and a
+  repository with pull requests turned off answers 404 even to a token that
+  can push there. The same read of the credential's own repository must
+  answer 200 with `push` permission first; otherwise the probes prove
+  nothing and the credential is refused. `admin` on its own repository is
+  refused too, since it would let a contributor's agent lift the branch
+  protection below. A refused credential puts the repository on the same
+  10-minute unmintable cooldown as a GitHub repository the App cannot mint
+  for, so the check is not repeated on every `ready`.
+- A hive with a single Forgejo repository has nothing to probe, so it needs
+  at least one `contributor_scope_probe_repos` entry: a repository on the same
+  Forgejo that the contributor user can write to but no contributor
+  integration lists. Without one, no credential is handed out. A probe
+  repository the contributor user cannot reach answers 404 whatever the
+  credential's scope, so it proves nothing. Configure a private canary that
+  `contributor_login` can write to even when the hive has other Forgejo
+  repositories.
+
+**Protect the repository.** Inside its repository the contributor user can do
+whatever its Forgejo permissions allow, and every contributor on that
+repository shares it. Protect the default branch and every branch the hive
+pushes, so `contributor_login` can push only to `hive-task/*` branches and
+cannot merge. Contributor branches are pushed into the repository itself,
+not a fork, so also:
+
+- protect tags, so a contributor cannot push a release tag;
+- keep Actions secrets away from unprotected branches, or require a
+  maintainer to approve workflow runs from `contributor_login`, since a
+  pushed branch can change `.forgejo/workflows/`;
+- set an approvals whitelist on protected branches that leaves out
+  `contributor_login`, since that user can submit an approving review on
+  any pull request, including the hive's own.
+
+Contributor work is credited only through review: a Forgejo
+task's reported PR is never verified against GitHub, so it earns no
+PR-gated trust credit. An assignment or `/claim` comment by
+`contributor_login` is ignored by the claim gate, since any contributor
+could have made it. For the same reason the Forgejo automerge sweep never
+counts an automerge label added by `contributor_login` as a release, and
+the close-on-merge sweep does not trust a PR it authored, whatever its
+repository permission. The scope probes count only repositories on the
+credential's own Forgejo host (plus every `contributor_scope_probe_repos`
+entry), since a repository on another host answers 404 whatever the scope.
+
+**What it cannot check.** The probe covers only the repositories the hive
+knows about. A repository the contributor user can write to that is not in
+the hive's config or in `contributor_scope_probe_repos` is not probed, which
+is why the contributor user should have access to nothing else. The relay
+keeps its own Forgejo API calls on the task's repository, but the agent on
+the contributor's machine holds the credential for up to an hour, so the
+Forgejo-side restriction is the real boundary.
+
 #### Pod-run agents clone through the hive
 
 An agent that runs in the hive pod (`sandbox.runtime` off) gets no

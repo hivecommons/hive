@@ -37,8 +37,10 @@ see the issue linked from the changelog entry.
     a kick prompt: `inbox.spek.agent` if set, otherwise the first enabled,
     unpaused agent by name. Spektacular never calls an LLM itself and has no
     command that turns a transcript into a spec (there is no `spektacular
-    voice`), so the agent drives the `spek-new` workflow (`spektacular skill
-    spek-new`, `spektacular spec new`, then each `spec goto` step), answers
+    voice`), so the agent drives the `spek-new` workflow (the `spek-new`
+    skill `spektacular init` installs in the clone, such as
+    `.claude/skills/spek-new/SKILL.md`; then `spektacular spec new` and each
+    `spec goto` step), answers
     the interview from the item, and files one RFC issue plus native child
     issues with `spektacular publish <name> --repo <owner/repo>
     --allow-draft --format json`. The hive's normal scanner then claims the
@@ -769,7 +771,8 @@ or a channel).
 ## Requirements on the hive image
 
 - Node.js ≥ 20 for the Plaud MCP server (the image ships Node 26).
-- `spektacular` for → RFC: the image ships a pinned release (0.31.0) on
+- `spektacular` for → RFC: the image ships the pinned release (see
+  [the spektacular pin](cli-pins.md#the-spektacular-pin)) on
   PATH for the agent to use; if it is missing, the agent prompt says to
   install it (`go install github.com/hivecommons/spektacular@latest`).
 - At least one enabled, unpaused agent (or `inbox.spek.agent`) for → RFC.

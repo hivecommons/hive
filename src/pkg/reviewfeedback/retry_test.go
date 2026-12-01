@@ -31,10 +31,10 @@ func TestCheckStranded_LegacyRecordRecovered(t *testing.T) {
 	s.PRs["o/r#1"].LastKickIDs = nil // as written by an older hive
 	p := RetryPolicy{MaxRetries: 2, Backoff: time.Hour}
 	now := kick.Add(20 * time.Hour)
-	if c, _ := s.CheckStranded("o/r#1", "sha", time.Time{}, items, now, p); c.Verdict != StrandedWaiting {
+	if c, _ := s.CheckStranded("o/r#1", "sha", time.Time{}, time.Time{}, items, now, p); c.Verdict != StrandedWaiting {
 		t.Fatalf("legacy first check = %+v, want waiting (baseline)", c)
 	}
-	c, _ := s.CheckStranded("o/r#1", "sha", time.Time{}, items, now.Add(61*time.Minute), p)
+	c, _ := s.CheckStranded("o/r#1", "sha", time.Time{}, time.Time{}, items, now.Add(61*time.Minute), p)
 	if c.Verdict != StrandedRetry || len(c.IDs) != 2 {
 		t.Fatalf("legacy retry = %+v", c)
 	}
@@ -50,13 +50,13 @@ func TestCheckStranded_OnlyStillUnanswered(t *testing.T) {
 	t0 := time.Date(2026, 11, 18, 20, 0, 0, 0, time.UTC)
 	_ = s.RecordKickHead("o/r#1", strandedItems("inline:1", "inline:2"), "sha", t0)
 	p := RetryPolicy{MaxRetries: 2, Backoff: time.Hour}
-	c, _ := s.CheckStranded("o/r#1", "sha", time.Time{}, strandedItems("inline:2", "inline:9"), t0.Add(2*time.Hour), p)
+	c, _ := s.CheckStranded("o/r#1", "sha", time.Time{}, time.Time{}, strandedItems("inline:2", "inline:9"), t0.Add(2*time.Hour), p)
 	if c.Verdict != StrandedRetry || len(c.IDs) != 1 || c.IDs[0] != "inline:2" {
 		t.Fatalf("check = %+v, want retry of inline:2 only", c)
 	}
 	s2, _ := Open(t.TempDir())
 	_ = s2.RecordKickHead("o/r#1", strandedItems("inline:1"), "sha", t0)
-	if c, _ := s2.CheckStranded("o/r#1", "sha", time.Time{}, nil, t0.Add(2*time.Hour), p); c.Verdict != StrandedNone {
+	if c, _ := s2.CheckStranded("o/r#1", "sha", time.Time{}, time.Time{}, nil, t0.Add(2*time.Hour), p); c.Verdict != StrandedNone {
 		t.Fatalf("answered kick = %+v", c)
 	}
 	if !s2.PRs["o/r#1"].StrandedClosed {
@@ -71,12 +71,12 @@ func TestRecordKickHead_RetryCounting(t *testing.T) {
 	items := strandedItems("inline:1")
 	_ = s.RecordKickHead("o/r#1", items, "sha", t0)
 	p := RetryPolicy{MaxRetries: 2, Backoff: time.Hour}
-	_, _ = s.CheckStranded("o/r#1", "sha", time.Time{}, items, t0.Add(2*time.Hour), p)
+	_, _ = s.CheckStranded("o/r#1", "sha", time.Time{}, time.Time{}, items, t0.Add(2*time.Hour), p)
 	_ = s.RecordKickHead("o/r#1", items, "sha", t0.Add(2*time.Hour))
 	if got := s.PRs["o/r#1"].Retries; got != 1 {
 		t.Fatalf("retries = %d, want 1", got)
 	}
-	if check, err := s.CheckStranded("o/r#1", "sha", time.Time{}, items, t0.Add(3*time.Hour), p); err != nil || check.Verdict != StrandedWaiting {
+	if check, err := s.CheckStranded("o/r#1", "sha", time.Time{}, time.Time{}, items, t0.Add(3*time.Hour), p); err != nil || check.Verdict != StrandedWaiting {
 		t.Fatalf("check during doubled backoff = %+v, %v", check, err)
 	}
 	_ = s.RecordKickHead("o/r#1", strandedItems("inline:5"), "sha2", t0.Add(3*time.Hour))
@@ -91,7 +91,7 @@ func TestCheckStranded_NoHeadWaits(t *testing.T) {
 	t0 := time.Date(2026, 11, 18, 20, 0, 0, 0, time.UTC)
 	items := strandedItems("inline:1")
 	_ = s.RecordKickHead("o/r#1", items, "sha", t0)
-	if c, _ := s.CheckStranded("o/r#1", "", time.Time{}, items, t0.Add(9*time.Hour), RetryPolicy{MaxRetries: 2, Backoff: time.Hour}); c.Verdict != StrandedWaiting {
+	if c, _ := s.CheckStranded("o/r#1", "", time.Time{}, time.Time{}, items, t0.Add(9*time.Hour), RetryPolicy{MaxRetries: 2, Backoff: time.Hour}); c.Verdict != StrandedWaiting {
 		t.Fatalf("check = %+v", c)
 	}
 }
@@ -109,7 +109,7 @@ func TestStrandedHandoff_PersistsWhileFreshFeedbackRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	exhaustedAt := t0.Add(2 * time.Hour)
-	if check, err := store.CheckStranded(key, "head", time.Time{}, items, exhaustedAt, policy); err != nil || check.Verdict != StrandedExhausted {
+	if check, err := store.CheckStranded(key, "head", time.Time{}, time.Time{}, items, exhaustedAt, policy); err != nil || check.Verdict != StrandedExhausted {
 		t.Fatalf("exhausted kick = %+v, %v", check, err)
 	}
 	fb := github.PRFeedback{HeadSHA: "head", Items: items}
@@ -128,7 +128,7 @@ func TestStrandedHandoff_PersistsWhileFreshFeedbackRoutes(t *testing.T) {
 	}
 	store = openStrandedTestStore(t, dir)
 	later := t0.Add(5 * time.Hour)
-	if check, err := store.CheckStranded(key, "head", time.Time{}, items, later, policy); err != nil || check.Verdict != StrandedExhausted {
+	if check, err := store.CheckStranded(key, "head", time.Time{}, time.Time{}, items, later, policy); err != nil || check.Verdict != StrandedExhausted {
 		t.Fatalf("second exhausted kick = %+v, %v", check, err)
 	}
 
@@ -171,13 +171,13 @@ func TestStrandedHandoff_DefersRefusedRetryAndWaitsForPersistence(t *testing.T) 
 		t.Fatal(err)
 	}
 	policy := RetryPolicy{MaxRetries: 1, Backoff: time.Hour}
-	if check, err := store.CheckStranded(key, "head", time.Time{}, items, t0.Add(2*time.Hour), policy); err != nil || check.Verdict != StrandedRetry {
+	if check, err := store.CheckStranded(key, "head", time.Time{}, time.Time{}, items, t0.Add(2*time.Hour), policy); err != nil || check.Verdict != StrandedRetry {
 		t.Fatalf("initial retry = %+v, %v", check, err)
 	}
 	store = openStrandedTestStore(t, dir) // the retry was refused, leaving an empty Handled map
 	policy = RetryPolicy{Backoff: 5 * time.Hour}
 	waitAt := t0.Add(3 * time.Hour)
-	if check, err := store.CheckStranded(key, "", time.Time{}, items, waitAt, policy); err != nil || check.Verdict != StrandedExhausted {
+	if check, err := store.CheckStranded(key, "", time.Time{}, time.Time{}, items, waitAt, policy); err != nil || check.Verdict != StrandedExhausted {
 		t.Fatalf("capped retry = %+v, %v", check, err)
 	}
 	fb := github.PRFeedback{Items: items}

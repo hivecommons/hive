@@ -51,12 +51,14 @@ func (e *Engine) Probe(ctx context.Context) (planengine.ProbeResult, error) {
 	return planengine.ProbeResult(result), err
 }
 
-// Status runs `spektacular <kind> status <artifact>` in dir.
+// Status runs `spektacular status <artifact> --format json` in dir and
+// returns the spec, or its plan, of that name.
 func (e *Engine) Status(ctx context.Context, dir, kind, artifact string) (ArtifactStatus, error) {
 	return e.runner.statusInDir(ctx, dir, kind, artifact)
 }
 
-// ExportPlan exports a final plan, including the on-disk fallbacks.
+// ExportPlan reads a final plan's tasks from the status report, falling back
+// to the plan document for a plan without task structure.
 func (e *Engine) ExportPlan(ctx context.Context, dir, artifact string) (Plan, error) {
 	return e.runner.exportPlanWithFallbackInDir(ctx, dir, artifact)
 }

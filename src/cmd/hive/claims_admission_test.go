@@ -30,7 +30,7 @@ func TestKickClaimsRespectNeedsHumanAndReleaseOnTick(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	client := github.NewClientForTest(api.URL, "o", []string{"r"}, logger)
 	ledger := testClaimsLedger(t)
-	installClaimAdmissionCheck(context.Background(), ledger, func() *github.Client { return client })
+	installClaimAdmissionCheck(context.Background(), ledger, func() *github.Client { return client }, nil, nil, nil)
 	srv := dashboard.NewServer(0, logger)
 	srv.RegisterAPI(&dashboard.Dependencies{Config: &config.Config{}, IssueClaims: ledger})
 	t.Cleanup(srv.CloseContributeHub)
@@ -76,7 +76,7 @@ func TestKickClaimsRefusePullRequests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	installClaimAdmissionCheck(context.Background(), ledger, func() *github.Client { return client })
+	installClaimAdmissionCheck(context.Background(), ledger, func() *github.Client { return client }, nil, nil, nil)
 
 	ledger.MarkListed("o/r", 12994, "scanner")
 	recordAgentStart(ledger, "o", "scanner", "r", 12994, github.AgentStartSignalComment, logger)
@@ -121,7 +121,7 @@ func TestKickClaimsRefuseEpicsAndParkedIssues(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			installClaimAdmissionCheck(context.Background(), ledger, func() *github.Client { return client })
+			installClaimAdmissionCheck(context.Background(), ledger, func() *github.Client { return client }, nil, nil, nil)
 
 			ledger.MarkListed("o/r", 12999, "scanner")
 			recordAgentStart(ledger, "o", "scanner", "r", 12999, github.AgentStartSignalClaim, logger)
@@ -175,7 +175,7 @@ func TestKickClaimsRefuseIssueWithOpenLinkedPR(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	client := github.NewClientForTest(api.URL, "o", []string{"r"}, logger)
 	ledger := testClaimsLedger(t)
-	installClaimAdmissionCheck(context.Background(), ledger, func() *github.Client { return client })
+	installClaimAdmissionCheck(context.Background(), ledger, func() *github.Client { return client }, nil, nil, nil)
 
 	res, err := ledger.Claim(claims.Request{Repo: "o/r", Issue: 14766, Holder: "relay", HolderID: "c-relay", Kind: claims.KindContributor})
 	if err != nil || res.Outcome != claims.OutcomeRefused || res.Reason != github.ClaimBlockReasonOpenPRPrefix+"14775" {
@@ -229,7 +229,7 @@ func TestKickClaimsRefuseFilerOfFiledForHelpIssue(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	client := github.NewClientForTest(api.URL, "o", []string{"r"}, logger)
 	ledger := testClaimsLedger(t)
-	installClaimAdmissionCheck(context.Background(), ledger, func() *github.Client { return client })
+	installClaimAdmissionCheck(context.Background(), ledger, func() *github.Client { return client }, nil, nil, nil)
 
 	res, err := ledger.Claim(claims.Request{Repo: "o/r", Issue: 17243, Holder: "scanner", HolderID: "scanner", Kind: claims.KindAgent})
 	if err != nil || res.Outcome != claims.OutcomeRefused || !strings.HasPrefix(res.Reason, github.ClaimBlockReasonFiledForHelpPrefix+"scanner") {
@@ -272,7 +272,7 @@ func TestRecordAgentStartFiledClaimLedgersSelfFiledIssue(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	client := github.NewClientForTest(api.URL, "o", []string{"r"}, logger)
 	ledger := testClaimsLedger(t)
-	installClaimAdmissionCheck(context.Background(), ledger, func() *github.Client { return client })
+	installClaimAdmissionCheck(context.Background(), ledger, func() *github.Client { return client }, nil, nil, nil)
 
 	// The plain claim signal a `claim` request raises: no kick listed the
 	// issue, so the ledger stays empty — the gap the filed-claim signal closes.
@@ -315,7 +315,7 @@ func TestContributorClaimRefusedInsideOwnerGrace(t *testing.T) {
 	client := github.NewClientForTest(api.URL, "o", []string{"r"}, logger)
 	client.SetContributorGrace(15 * time.Minute)
 	ledger := testClaimsLedger(t)
-	installClaimAdmissionCheck(context.Background(), ledger, func() *github.Client { return client })
+	installClaimAdmissionCheck(context.Background(), ledger, func() *github.Client { return client }, nil, nil, nil)
 
 	req := claims.Request{Repo: "o/r", Issue: 7, Holder: "karibhou", HolderID: "c-1", Kind: claims.KindContributor}
 	res, err := ledger.Claim(req)
@@ -371,7 +371,7 @@ func TestContributorLeaseReleasedByOutOfLedgerHumanClaim(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	installClaimAdmissionCheck(context.Background(), ledger, func() *github.Client { return client })
+	installClaimAdmissionCheck(context.Background(), ledger, func() *github.Client { return client }, nil, nil, nil)
 
 	req := claims.Request{Repo: "o/r", Issue: 9, Holder: "karibhou", HolderID: "c-1", Kind: claims.KindContributor}
 	if res, err := ledger.Claim(req); err != nil || res.Outcome != claims.OutcomeClaimed {
@@ -410,5 +410,104 @@ func TestContributorLeaseReleasedByOutOfLedgerHumanClaim(t *testing.T) {
 	// The person's own ledger claim is unaffected.
 	if res, err := ledger.Claim(claims.Request{Repo: "o/r", Issue: 9, Holder: "andy", Kind: claims.KindHuman}); err != nil || res.Outcome != claims.OutcomeClaimed {
 		t.Fatalf("human claim = %+v, %v; want claimed", res, err)
+	}
+}
+
+func TestForgejoClaimsUseLiveGateAndLocalLedger(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Project.Forge = config.ForgeForgejo
+	cfg.Hub.ContributeSkipLabels = []string{"not-for-contributors"}
+	cfg.Project.Org = "o"
+	ledger := testClaimsLedger(t)
+	var githubCalls, gateCalls int
+	var reason string
+	var labels []string
+	var gateErr error
+	var safetyReason string
+	var safetyFresh []bool
+	installClaimAdmissionCheck(context.Background(), ledger, func() *github.Client {
+		githubCalls++
+		return nil
+	}, cfg, func(_ context.Context, repo string, issue int) (github.IssueAssignGate, error) {
+		gateCalls++
+		if repo != "o/r" || issue != 1 {
+			t.Fatalf("gate called for %s#%d", repo, issue)
+		}
+		return github.IssueAssignGate{Reason: reason, Labels: labels}, gateErr
+	}, func(_ context.Context, repo string, issue int, holder string, fresh, contributor bool) (string, error) {
+		if repo != "o/r" || issue != 1 || holder != "alice" || !contributor {
+			t.Fatalf("unexpected safety gate arguments: %s#%d %s %v", repo, issue, holder, contributor)
+		}
+		safetyFresh = append(safetyFresh, fresh)
+		return safetyReason, nil
+	})
+	req := claims.Request{Repo: "o/r", Issue: 1, Holder: "alice", HolderID: "alice", Kind: claims.KindContributor}
+	reason = "hold"
+	res, err := ledger.Claim(req)
+	if err != nil || res.Outcome != claims.OutcomeRefused {
+		t.Fatalf("held claim = %+v, %v", res, err)
+	}
+	reason = ""
+	labels = []string{"not-for-contributors"}
+	res, err = ledger.Claim(req)
+	if err != nil || res.Outcome != claims.OutcomeRefused {
+		t.Fatalf("skip-labelled claim = %+v, %v", res, err)
+	}
+	labels = nil
+	gateErr = fmt.Errorf("forge unavailable")
+	res, err = ledger.Claim(req)
+	if err == nil && res.Outcome != claims.OutcomeRefused {
+		t.Fatalf("unavailable gate admitted claim: %+v", res)
+	}
+	gateErr = nil
+	safetyReason = "linked open PR"
+	res, err = ledger.Claim(req)
+	if err != nil || res.Outcome != claims.OutcomeRefused {
+		t.Fatalf("linked PR claim = %+v, %v", res, err)
+	}
+	safetyReason = ""
+	res, err = ledger.Claim(req)
+	if err != nil || res.Outcome != claims.OutcomeClaimed {
+		t.Fatalf("eligible claim = %+v, %v", res, err)
+	}
+	if _, held := ledger.Lookup("o/r", 1); !held {
+		t.Fatal("claim did not establish local fence")
+	}
+	safetyReason = "human claim"
+	res, err = ledger.Claim(req)
+	if err != nil || res.Outcome != claims.OutcomeRefused {
+		t.Fatalf("human-claimed renewal = %+v, %v", res, err)
+	}
+	if len(safetyFresh) != 3 || !safetyFresh[0] || !safetyFresh[1] || safetyFresh[2] {
+		t.Fatalf("safety gate fresh flags = %v", safetyFresh)
+	}
+	safetyReason = ""
+	reason = "hold"
+	if n := ledger.ReleaseBlocked(); n != 1 {
+		t.Fatalf("blocked claim release count = %d", n)
+	}
+	if _, held := ledger.Lookup("o/r", 1); held {
+		t.Fatal("blocked claim still held")
+	}
+	if githubCalls != 0 || gateCalls < 4 {
+		t.Fatalf("GitHub client calls = %d, live gate calls = %d", githubCalls, gateCalls)
+	}
+}
+
+func TestForgejoClaimHooksNeverUseGitHub(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Project.Forge = config.ForgeForgejo
+	cfg.Project.Org = "o"
+	var calls atomic.Int32
+	hooks := githubClaimHooks(context.Background(), cfg, func() *github.Client {
+		calls.Add(1)
+		return nil
+	}, nil)
+	c := claims.Claim{Repo: "o/r", Issue: 1, Holder: "alice"}
+	hooks.OnClaimed(c, claims.OutcomeClaimed)
+	hooks.OnTakenOver(c, c)
+	hooks.OnReleased(c, "released")
+	if calls.Load() != 0 {
+		t.Fatalf("Forgejo hooks resolved GitHub client %d times", calls.Load())
 	}
 }

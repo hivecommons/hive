@@ -10,6 +10,7 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stageengine"
+	"github.com/hivecommons/hive/pkg/worksource"
 )
 
 const (
@@ -348,5 +349,88 @@ func TestReconcileHeldTasks_MissedWebhook(t *testing.T) {
 	defer unknown.mu.Unlock()
 	if unknown.currentTask == nil || unknown.currentTask.Number != failing {
 		t.Fatalf("a failed read revoked the task: %+v", unknown.currentTask)
+	}
+}
+
+// TestReconcileHeldTasks_RevokesOtherLiveRefusals: a running Forgejo task is
+// revoked when its issue closes, is parked, blocked or skip-labelled, as well
+// as for a hold or missing triage (#20413).
+func TestReconcileHeldTasks_RevokesOtherLiveRefusals(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		gate ghpkg.IssueAssignGate
+	}{
+		{"closed", ghpkg.IssueAssignGate{Reason: ghpkg.ClaimBlockReasonIssueClosed, Closed: true}},
+		{"parked", ghpkg.IssueAssignGate{Reason: ghpkg.ClaimBlockReasonParkedPrefix + "stage/045-needs-decision"}},
+		{"skip", ghpkg.IssueAssignGate{Labels: []string{"blocked"}}},
+		{"untriaged", ghpkg.IssueAssignGate{Reason: "awaiting triage", AwaitingTriage: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hub, s := covK2Hub(t)
+			setStatusIssues(s)
+			hub.assignGate = (&fakeAssignGate{gates: map[int]ghpkg.IssueAssignGate{gateHeldIssue: tc.gate}}).read
+			worker := assignedConn(hub, "worker", gateHeldIssue)
+			worker.mu.Lock()
+			worker.currentTask.Forge = config.ForgeForgejo
+			worker.mu.Unlock()
+			if n := hub.reconcileHeldTasks(context.Background()); n != 1 {
+				t.Fatalf("reconcile released %d sessions, want 1", n)
+			}
+			requireRevoked(t, worker, gateHeldIssue)
+		})
+	}
+}
+
+// TestReconcileHeldTasks_GitHubTasksKeepTheirRevocationRules: the wider
+// revocations are Forgejo-only. A running GitHub task (forge "github" or
+// unset, from an older hub) is still revoked for a hold or missing triage,
+// and is left running when its issue closes, is parked or skip-labelled.
+func TestReconcileHeldTasks_GitHubTasksKeepTheirRevocationRules(t *testing.T) {
+	for _, forge := range []string{"", config.ForgeGitHub} {
+		for _, tc := range []struct {
+			name   string
+			gate   ghpkg.IssueAssignGate
+			revoke bool
+		}{
+			{"closed", ghpkg.IssueAssignGate{Reason: ghpkg.ClaimBlockReasonIssueClosed, Closed: true}, false},
+			{"parked", ghpkg.IssueAssignGate{Reason: ghpkg.ClaimBlockReasonParkedPrefix + "stage/045-needs-decision"}, false},
+			{"skip", ghpkg.IssueAssignGate{Labels: []string{"blocked"}}, false},
+			{"held", ghpkg.IssueAssignGate{Held: true}, true},
+			{"untriaged", ghpkg.IssueAssignGate{Reason: "awaiting triage", AwaitingTriage: true}, true},
+		} {
+			t.Run(forge+"/"+tc.name, func(t *testing.T) {
+				hub, s := covK2Hub(t)
+				setStatusIssues(s)
+				hub.assignGate = (&fakeAssignGate{gates: map[int]ghpkg.IssueAssignGate{gateHeldIssue: tc.gate}}).read
+				worker := assignedConn(hub, "worker", gateHeldIssue)
+				worker.mu.Lock()
+				worker.currentTask.Forge = forge
+				worker.mu.Unlock()
+				n := hub.reconcileHeldTasks(context.Background())
+				if tc.revoke {
+					if n != 1 {
+						t.Fatalf("reconcile released %d sessions, want 1", n)
+					}
+					requireRevoked(t, worker, gateHeldIssue)
+					return
+				}
+				if n != 0 {
+					t.Fatalf("reconcile released %d sessions for a GitHub task, want 0", n)
+				}
+				worker.mu.Lock()
+				defer worker.mu.Unlock()
+				if worker.currentTask == nil || worker.currentTask.Number != gateHeldIssue || worker.currentTaskGen != 7 {
+					t.Fatalf("GitHub task on #%d was revoked for %s", gateHeldIssue, tc.name)
+				}
+			})
+		}
+	}
+}
+
+func TestAssignGate_NonGitHubWithoutReaderFailsClosed(t *testing.T) {
+	hub, s := covK2Hub(t)
+	s.deps.Config.Project.Forge = config.ForgeForgejo
+	if _, err := hub.assignGateRefusal(context.Background(), gateRepo, gateHeldIssue, worksource.Ref{}); err == nil {
+		t.Fatal("missing Forgejo gate admitted an issue")
 	}
 }

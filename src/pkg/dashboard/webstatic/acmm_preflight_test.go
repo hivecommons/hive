@@ -90,6 +90,23 @@ func TestACMMApplyConfirmUnchangedWithoutUnmet(t *testing.T) {
 	}
 }
 
+func TestACMMApplyPreflightShowsTierNotes(t *testing.T) {
+	for _, scenario := range []string{"readyWithNotes", "unmetWithNotes"} {
+		t.Run(scenario, func(t *testing.T) {
+			got := acmmPreflightScenario(t, scenario)
+			if !strings.Contains(got.Body, "scanner tier lacks workflows") {
+				t.Fatalf("missing tier note: %q", got.Body)
+			}
+			if scenario == "readyWithNotes" && strings.Contains(got.Body, "needs settings") {
+				t.Fatalf("informational note presented as unmet: %q", got.Body)
+			}
+			if want := []string{acmmPreflightGET, acmmApplyPOST}; !slices.Equal(got.methods(), want) {
+				t.Fatalf("calls = %v, want %v", got.methods(), want)
+			}
+		})
+	}
+}
+
 // Unmet items are listed with their reason and settings text, escaped, and
 // the three choices are offered.
 func TestACMMApplyPreflightListsUnmetAndChoices(t *testing.T) {

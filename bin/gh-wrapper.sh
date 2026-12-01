@@ -78,6 +78,32 @@ _deny() {
   exit 1
 }
 
+# _body_is_file_reference <body>: succeeds when a comment body is nothing but
+# one `@token` that names a file rather than a person (hivecommons/hive#20789).
+#
+# `gh api -f body=@reply.md` posts the literal string "@reply.md": only `-F`
+# reads the file. An agent that wrote its reply to a file and passed the name
+# with `-f` (or to `--body`) posted the filename as the whole comment, and the
+# reviewer saw a filename instead of an answer. A lone `@username` is a real
+# mention and stays allowed; a token with `.` or `/`, or one that names a
+# regular file in the working directory or /tmp, is a file reference. Only
+# regular files count: clones live at /tmp/<repo>, so a directory named like a
+# login must not turn a real `@login` mention into a refusal. Mirrors
+# crux/issueshape.FileReferenceBody, which adds the same check where a comment
+# is posted without this wrapper (the issue-request relay and the proxy).
+BODY_FILE_REFERENCE_MSG='body looks like a file reference; `-f` posts it literally, use `-F` or `--body-file`.'
+_body_is_file_reference() {
+  local b="$1" tok
+  b="${b#"${b%%[![:space:]]*}"}"
+  b="${b%"${b##*[![:space:]]}"}"
+  [[ "$b" == @?* ]] || return 1
+  [[ "$b" =~ [[:space:]] ]] && return 1
+  tok="${b#@}"
+  [[ "$tok" == *[./]* ]] && return 0
+  [[ -f "$tok" || -f "/tmp/$tok" ]] && return 0
+  return 1
+}
+
 # Guard: if the real gh binary is not installed, tell the agent to use MCP instead.
 if [[ ! -x "$REAL_GH" ]]; then
   _deny gh_unavailable "gh CLI is not available in this environment; use the GitHub MCP server (get_pull_request, get_issue, get_file_contents, search_code) and do NOT install, symlink or download a gh binary."
@@ -1270,6 +1296,26 @@ if [ "$subcmd" = "api" ]; then
     api_method="POST"
   fi
 
+  # `-f body=@file` / `--raw-field body=@file` posts the filename, not the
+  # file (hivecommons/hive#20789); `-F` is the flag that reads it.
+  _next_is_raw_field=false
+  for arg in "${args[@]}"; do
+    _raw_field=""
+    _have_raw_field=false
+    if $_next_is_raw_field; then
+      _raw_field="$arg"; _have_raw_field=true; _next_is_raw_field=false
+    else
+      case "$arg" in
+        -f|--raw-field)  _next_is_raw_field=true ;;
+        --raw-field=*)   _raw_field="${arg#--raw-field=}"; _have_raw_field=true ;;
+        -f?*)            _raw_field="${arg#-f}"; _have_raw_field=true ;;
+      esac
+    fi
+    if $_have_raw_field && [[ "$_raw_field" == body=* ]] && _body_is_file_reference "${_raw_field#body=}"; then
+      _deny body_file_reference "$BODY_FILE_REFERENCE_MSG"
+    fi
+  done
+
   # Any mutating gh api (POST/PATCH/PUT/DELETE) stays blocked for contributor
   # agents — the read/write split opens READS only, never writes. Non-contributor
   # hive agents keep their existing write paths (governed by mode/ACMM gates above).
@@ -1442,8 +1488,10 @@ _guard_markdown_rules() {
 # _guard_agent_body refuses a body that would post nothing a reader can use:
 # empty once trimmed (the footer alone would land), or only an `@path` (gh does
 # not expand `@file` for --body, so the literal path is posted —
-# projectbluefin/testsuite#908 got "@/tmp/issue_comment_908.txt"). It runs on
-# the agent's own text, before the footer, so the footer cannot hide it.
+# projectbluefin/testsuite#908 got "@/tmp/issue_comment_908.txt"). A lone
+# `@login` mention is not a path and stays allowed (_body_is_file_reference,
+# #20789). It runs on the agent's own text, before the footer, so the footer
+# cannot hide it.
 # require_body=false (reviews) lets an empty body through: `gh pr review
 # --approve` needs none.
 _guard_agent_body() {
@@ -1454,7 +1502,7 @@ _guard_agent_body() {
     $require_body || return 0
     _deny empty_body "gh ${verb}: the body is empty, so only the hive footer would be posted. Write the text, or pass it with --body-file <path>."
   fi
-  if [[ "$trimmed" =~ ^@[^[:space:]]+$ ]]; then
+  if _body_is_file_reference "$trimmed"; then
     _deny body_file_reference "gh ${verb}: the body is only '${trimmed}'. gh posts that text literally; pass the file with --body-file ${trimmed#@} instead."
   fi
 }
@@ -1517,6 +1565,8 @@ _inject_identity() {
       fi
     fi
 
+    # Refuses an empty body and a body that is only `@reply.md`, which would
+    # post the filename (#20789).
     _guard_agent_body "$body_val" "$require_body" "$verb"
 
     # Normalized to the separated `--body` form. gh, hive-open-issue and
@@ -1534,6 +1584,11 @@ _inject_identity() {
     if blocker_kind="$(_blocker_kind "$body_val")"; then
       body_val="${body_val}
 <!-- hive:blocker kind=${blocker_kind} -->"
+    fi
+    if [[ "$blocker_kind" == "capability:workflows-permission" || "$body_val" == *"hive:blocker kind=capability:workflows-permission"* ]]; then
+      body_val="${body_val}
+
+The rejection alone does not establish whether the App lacks \`workflows: write\`. Check the App installation's permissions in App settings. If the reporting agent's token tier does not carry \`workflows\`, a trusted-tier agent can do this work when the App grants it."
     fi
     new_args+=("--body" "${body_val}
 

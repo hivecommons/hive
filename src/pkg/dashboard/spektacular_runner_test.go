@@ -38,57 +38,56 @@ const (
 	spekPoll     = time.Minute
 )
 
-// spekExec answers status calls from a per-kind queue (the last entry
-// repeats) and plan export calls with a fixed three-task plan.
+// spekExec answers `spektacular status <name> --format json` calls from one
+// queue of reports (the last entry repeats). A plan stage that reaches final
+// reads the report twice: the status poll and the task-list read. Any other
+// verb answers not_found.
 type spekExec struct {
-	queues map[string][]string
-	idx    map[string]int
-	calls  int
+	queue []string
+	idx   int
+	calls int
 }
 
 func newSpekExec() *spekExec {
-	return &spekExec{queues: map[string][]string{}, idx: map[string]int{}}
+	return &spekExec{}
 }
 
+// push queues one report per status, in the shape spektacular 0.35.0 prints
+// (pkg/spektacular/testdata/status-0.35.0): for a spec, the spec has the
+// status and no plan; for a plan, the spec is final and its plan has the
+// status and a three-task list with UUID ids.
 func (e *spekExec) push(kind string, statuses ...spektacular.DocumentStatus) {
+	const tasks = `[{"id":"8f1c2b7e-0000-4000-8000-000000000001","title":"Add encoding helpers","milestone":1,"repo":{"name":"","location":""},"depends_on":[],"execution":{"type":"agent","reason":"code change"},"completed":false},` +
+		`{"id":"8f1c2b7e-0000-4000-8000-000000000002","title":"Wire helpers","milestone":1,"repo":{"name":"","location":""},"depends_on":["8f1c2b7e-0000-4000-8000-000000000001"],"execution":{"type":"agent","reason":""},"completed":false},` +
+		`{"id":"8f1c2b7e-0000-4000-8000-000000000003","title":"Sign off","milestone":2,"repo":{"name":"","location":""},"depends_on":["8f1c2b7e-0000-4000-8000-000000000002"],"execution":{"type":"human","reason":"sign-off"},"completed":false}]`
 	for _, st := range statuses {
-		// The exact jumppad-labs/spektacular#45 shape: error:false envelope,
-		// closed_at "" while open, no updated_at once the document is closed
-		// and no workflow state matches it.
-		closed, updated := `""`, `,"updated_at":"2026-09-22T13:30:00Z"`
-		if st == spektacular.DocumentFinal {
-			closed, updated = `"2026-09-22T00:00:00Z"`, ``
+		spec, plan := string(st), "null"
+		if kind == spektacular.KindPlan {
+			spec = string(spektacular.DocumentFinal)
+			plan = fmt.Sprintf(`{"name":%q,"document_status":%q,"current_step":"authoring","progress":{"tasks_completed":0,"tasks_total":3},"tasks":%s}`, spekRunKey, st, tasks)
 		}
-		e.queues[kind] = append(e.queues[kind], fmt.Sprintf(
-			`{"error":false,"kind":%q,"name":%q,"document_status":%q,"current_step":"authoring","completed_steps":["interview"],"created_at":"2026-09-21T00:00:00Z"%s,"closed_at":%s,"spec":"","plan":""}`,
-			kind, spekRunKey, st, updated, closed))
+		e.queue = append(e.queue, fmt.Sprintf(
+			`{"epic":null,"error":false,"requested":%q,"specs":[{"name":%q,"state":"specified","document_status":%q,"current_step":"authoring","depends_on":[],"ready":true,"blocked_by":[],"sources":[],"published":[],"plan":%s}],"workflow":{"kind":%q,"name":%q,"current_step":"authoring","completed_steps":["interview"],"updated_at":"2026-09-22T13:30:00Z"}}`,
+			spekRunKey, spekRunKey, spec, plan, kind, spekRunKey))
 	}
 }
 
 func (e *spekExec) exec(_ context.Context, _ string, args []string) ([]byte, error) {
 	e.calls++
-	if len(args) > 3 && !(len(args) == 5 && args[1] == "export" && args[3] == "--format" && args[4] == "json") {
-		// The CLI has no --json flag; unexpected extra status args are usage errors.
-		return []byte(`{"error":true,"code":"usage","message":"unknown flag: ` + args[3] + `"}`), errors.New("exit status 64")
+	name := ""
+	if len(args) > 1 {
+		name = args[1]
 	}
-	if len(args) >= 2 && args[1] == "export" {
-		// Spektacular 0.23+ identifies exported tasks by UUID `id` (never a
-		// plan-local `ref`) and emits object-valued execution (#10074).
-		return []byte(`{"error":false,"kind":"plan","name":"` + spekRunKey + `","tasks":[` +
-			`{"id":"8f1c2b7e-0000-4000-8000-000000000001","title":"Add encoding helpers","execution":{"type":"agent_suitable","reason":"code change"}},` +
-			`{"id":"8f1c2b7e-0000-4000-8000-000000000002","title":"Wire helpers","depends_on":["8f1c2b7e-0000-4000-8000-000000000001"]},` +
-			`{"id":"8f1c2b7e-0000-4000-8000-000000000003","title":"Sign off","depends_on":["8f1c2b7e-0000-4000-8000-000000000002"],"execution":{"type":"human_required","reason":"sign-off"}}]}`), nil
+	notFound := []byte(`{"error":true,"code":"artifact_not_found","message":"no epic, spec or plan named \"` + name + `\" was found","resource":"` + name + `","next_action":"run spektacular spec file list"}`)
+	if len(args) != 4 || args[0] != "status" || args[2] != "--format" || args[3] != "json" || len(e.queue) == 0 {
+		return notFound, errors.New("exit status 1")
 	}
-	q := e.queues[args[0]]
-	if len(q) == 0 {
-		return []byte(`{"error":true,"code":"artifact_not_found","message":"` + args[0] + ` artifact \"` + args[2] + `\" was not found","resource":"` + args[2] + `","next_action":"run spektacular ` + args[0] + ` file list"}`), errors.New("exit status 1")
+	i := e.idx
+	if i >= len(e.queue) {
+		i = len(e.queue) - 1
 	}
-	i := e.idx[args[0]]
-	if i >= len(q) {
-		i = len(q) - 1
-	}
-	e.idx[args[0]]++
-	return []byte(q[i]), nil
+	e.idx++
+	return []byte(e.queue[i]), nil
 }
 
 func spekHub(t *testing.T) (*ContributeWSHub, *Server, *beads.Store, *hookCapture) {
@@ -539,8 +538,8 @@ func TestHubExecutorSpendsStageBudgetUnderCleanupLoop(t *testing.T) {
 				case "git":
 					return []byte("ok"), nil
 				case "spektacular":
-					if len(args) >= 3 && args[1] == "status" {
-						return []byte(`{"error":false,"kind":"spec","name":"` + args[2] + `","document_status":"draft","current_step":"authoring"}`), nil
+					if len(args) >= 2 && args[0] == "status" {
+						return spekStatusReportJSON(StageSpec, args[1], "draft", "authoring"), nil
 					}
 					return []byte("ok"), nil
 				}
@@ -678,7 +677,7 @@ func TestHubExecutorShutdownDoesNotSpendStageBudget(t *testing.T) {
 		case "git":
 			return []byte("ok"), nil
 		case "spektacular":
-			if len(args) >= 3 && args[1] == "status" {
+			if len(args) >= 2 && args[0] == "status" {
 				<-ctx.Done()
 				captureOnce.Do(func() { close(captureDone) })
 				return nil, ctx.Err()
@@ -737,7 +736,7 @@ func TestSpektacularRunner_StaleAndReplacedDocumentsAreRefused(t *testing.T) {
 	r := spekRunner(hub, ex)
 	r.Tick(context.Background(), now)
 	// The queue runs dry: the fake now answers not_found for the spec.
-	ex.queues[spektacular.KindSpec] = nil
+	ex.queue = nil
 	if res := r.Tick(context.Background(), now.Add(spekPoll)); res.Refused != 1 {
 		t.Fatalf("replaced-document tick = %+v", res)
 	}

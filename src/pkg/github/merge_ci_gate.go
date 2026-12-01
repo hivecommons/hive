@@ -10,6 +10,8 @@ import (
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
+
+	"github.com/hivecommons/hive/pkg/cistatus"
 )
 
 // mergeRequestCIGateReasonPrefix starts every reason the watcher's pre-merge
@@ -100,14 +102,6 @@ var workflowRunFailureConclusions = map[string]bool{
 	"action_required": true,
 }
 
-const (
-	// workflowRunStartupFailure is the conclusion of a run that never started.
-	workflowRunStartupFailure = "startup_failure"
-	// workflowRunEventPullRequestTarget is the event GitHub blocks by default in
-	// public repositories from 2026-12-02.
-	workflowRunEventPullRequestTarget = "pull_request_target"
-)
-
 // SetMergeRequestPolicy installs the per-repo merge-request policy sets
 // (#6281 compatibility): allowUnprotectedBase is accepted as a deprecated no-op
 // so existing configs keep loading; noCIOK repos have the "unverified" CI verdict
@@ -197,9 +191,24 @@ func (c *Client) verifyMergeRequestCI(ctx context.Context, repo string, number i
 		// checks still block on protected and unprotected branches alike.
 		required, requiredKnown = nil, false
 	}
+	// Workflow runs are the evidence that survives a zero-job failure. A run
+	// whose jobs exist is already represented by its check runs (which the
+	// required-set / ignore-list logic below judges); a run with NO jobs is
+	// opaque, and an opaque failure is a failure, an opaque in-flight run is
+	// pending. Completed runs that are not failures (success, cancelled,
+	// skipped) carry no verdict of their own here.
+	opaque, err := c.opaqueWorkflowRuns(ctx, owner, name, sha)
+	if err != nil {
+		return mergeCIUnverified, ciGateReason("workflow-runs"), fmt.Errorf(mergeRequestCIGateReasonPrefix+"listing workflow runs for %s/%s@%s: %w", owner, name, shortSHA(sha), err)
+	}
 	var expected map[string]bool
 	if !requiredKnown {
-		expected, _ = ExpectedCommitChecksFromLatestMergedPR(ctx, c.client, owner, name, baseBranch)
+		if ref, _ := LatestMergedPRHead(ctx, c.client, owner, name, baseBranch); ref != "" {
+			expected, _ = ExpectedCommitChecksFromRef(ctx, c.client, owner, name, ref)
+			// A workflow whose pull_request_target run is blocked on THIS head
+			// will never produce the checks it gave the reference commit.
+			expected = dropBlockedPullRequestTargetChecks(ctx, c.client, owner, name, ref, expected, opaque.blockedTargetWorkflows)
+		}
 	}
 	// headPushedAt feeds requiredCheckNeverCreated, whose terminal verdict
 	// must never age a head early, so it stays the never-earlier-than-push
@@ -251,29 +260,18 @@ func (c *Client) verifyMergeRequestCI(ctx context.Context, repo string, number i
 		c.info("merge-request CI gate blocked fresh or incomplete head", "repo", owner+"/"+name, "pr", number, "sha", sha, "reason", st.Reason)
 	}
 
-	// Workflow runs are the evidence that survives a zero-job failure. A run
-	// whose jobs exist is already represented by its check runs (which the
-	// required-set / ignore-list logic above judged); a run with NO jobs is
-	// opaque, and an opaque failure is a failure, an opaque in-flight run is
-	// pending. Completed runs that are not failures (success, cancelled,
-	// skipped) carry no verdict of their own here.
-	opaque, err := c.opaqueWorkflowRuns(ctx, owner, name, sha)
-	if err != nil {
-		return mergeCIUnverified, ciGateReason("workflow-runs"), fmt.Errorf(mergeRequestCIGateReasonPrefix+"listing workflow runs for %s/%s@%s: %w", owner, name, shortSHA(sha), err)
-	}
-
 	if len(opaque.targetStartupFailures) > 0 {
-		if requiredKnown && st.Green && len(st.MissingRequired) == 0 {
-			// The required context set is known and every required context is
-			// green: a pull_request_target run that could not start (GitHub
-			// blocks the event by default) is not what gates this merge. Log
-			// it instead of turning the verdict red, so repositories that never
-			// touch their workflows keep merging (hivecommons/hive#19038).
-			c.info("merge-request CI gate ignoring zero-job startup_failure pull_request_target run(s): every required context is known and green",
-				"repo", owner+"/"+name, "pr", number, "sha", sha, "runs", opaque.targetStartupFailures)
-		} else {
-			opaque.failed = append(opaque.failed, opaque.targetStartupFailures...)
-		}
+		// A zero-job startup_failure of a pull_request_target run is what
+		// GitHub's default block of that event (public repositories, from
+		// 2026-12-02) leaves behind. It is neutral: never red, never a reason
+		// to refuse, whether or not the base has required checks. Required
+		// checks are judged only by branch protection's required contexts
+		// (MissingRequired above), which report missing on their own if the
+		// blocked workflow was one of them. Counting it red refused every
+		// merge in unprotected repositories with any pull_request_target
+		// automation (hivecommons/hive#19038 follow-up).
+		c.info("merge-request CI gate ignoring zero-job startup_failure pull_request_target run(s): blocked event, neutral",
+			"repo", owner+"/"+name, "pr", number, "sha", sha, "runs", opaque.targetStartupFailures)
 	}
 
 	switch {
@@ -358,11 +356,12 @@ type opaqueWorkflowRunResult struct {
 	failed []string
 	// targetStartupFailures lists zero-job `startup_failure` runs of event
 	// `pull_request_target`: the shape GitHub's default block of that event
-	// leaves behind (hivecommons/hive#19038). Not a verdict on the head by
-	// itself; the caller counts them as failed unless every required context
-	// is known and green.
+	// leaves behind (hivecommons/hive#19038). Neutral: the caller logs them
+	// and never counts them as failed.
 	targetStartupFailures []string
-	actionRequired        []string
+	// blockedTargetWorkflows are the workflow IDs of targetStartupFailures.
+	blockedTargetWorkflows map[int64]bool
+	actionRequired         []string
 	// heldButVerified lists action_required runs whose workflow already
 	// succeeded on the same head under another event; reported, not gating.
 	heldButVerified []string
@@ -449,7 +448,7 @@ func (c *Client) opaqueWorkflowRuns(ctx context.Context, owner, repo, sha string
 		}
 		isActionRequired := status == "completed" && conclusion == "action_required"
 		isFailure := status == "completed" && workflowRunFailureConclusions[conclusion] && !isActionRequired
-		isTargetStartup := isFailure && conclusion == workflowRunStartupFailure && run.GetEvent() == workflowRunEventPullRequestTarget
+		isTargetStartup := isFailure && cistatus.BlockedPullRequestTargetRun(run.GetEvent(), conclusion)
 		isPending := status != "completed"
 		if !isFailure && !isActionRequired && !isPending {
 			continue
@@ -469,6 +468,10 @@ func (c *Client) opaqueWorkflowRuns(ctx context.Context, owner, repo, sha string
 			out.actionRequired = append(out.actionRequired, label)
 		case isTargetStartup:
 			out.targetStartupFailures = append(out.targetStartupFailures, label)
+			if out.blockedTargetWorkflows == nil {
+				out.blockedTargetWorkflows = make(map[int64]bool)
+			}
+			out.blockedTargetWorkflows[run.GetWorkflowID()] = true
 		case isFailure:
 			out.failed = append(out.failed, label)
 		default:

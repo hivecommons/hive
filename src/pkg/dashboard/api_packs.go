@@ -1524,11 +1524,21 @@ func (s *Server) handlePackPreflight(w http.ResponseWriter, r *http.Request) {
 	}
 
 	unmet := config.UnmetPackRequirements(s.deps.Config, pack)
+	var notes []string
+	for _, id := range pack.Requires {
+		if id == config.PackRequirementGitHubAppPermissions {
+			var appUnmet []config.PackRequirement
+			appUnmet, notes = s.githubAppPackRequirements(r.Context(), pack)
+			unmet = append(unmet, appUnmet...)
+			break
+		}
+	}
 	jsonResponse(w, map[string]interface{}{
 		"level":    level,
 		"name":     pack.Name,
 		"requires": pack.Requires,
 		"ready":    len(unmet) == 0,
 		"unmet":    unmet,
+		"notes":    notes,
 	})
 }

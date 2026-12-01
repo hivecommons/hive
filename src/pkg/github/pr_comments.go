@@ -202,11 +202,7 @@ func (c *Client) isAgentCommentAuthor(author *rawPRCommentAuthor, body string) b
 	if HasAttributionTrailer(body) {
 		return true
 	}
-	if author == nil {
-		return false
-	}
-	login := strings.TrimSpace(author.Login)
-	return login != "" && c.isHiveLogin(login)
+	return c.isHiveAuthor(author)
 }
 
 // filterHumanPRComments keeps a comment only when it is non-empty, created at

@@ -290,3 +290,44 @@ func TestRuleCandidates_IgnoreRoutingGates(t *testing.T) {
 		}
 	}
 }
+
+// GraphQL names a GitHub App bot without the "[bot]" suffix REST uses
+// (Danathar/zfs-aurora-complex#404: author {__typename: Bot, login:
+// "danathar-atomic-hive"}). The hive's own reply over GraphQL must still be
+// the hive's: its handled marker answers the change request, it counts as a
+// reply and it lets the addressed reviewer be re-requested. A person's
+// account spelled like the App's slug is not the App.
+func TestFetchPRFeedback_GraphQLBotLoginIsTheHive(t *testing.T) {
+	c := humanCommentTestClient(t, "http://127.0.0.1:1")
+	at := time.Date(2026, 11, 30, 12, 0, 24, 0, time.UTC)
+	reply := at.Add(2 * time.Hour)
+	var raw rawPRConversation
+	raw.Reviews.Nodes = []rawPRComment{{DatabaseID: 5, Body: "drop the privileged flag", State: "CHANGES_REQUESTED", CreatedAt: at, AuthorAssociation: "OWNER", Author: &rawPRCommentAuthor{Login: "nate", Typename: "User"}}}
+	marked := "done in c9cf807\n" + FeedbackHandledMarker([]string{"review:5"})
+
+	raw.Comments.Nodes = []rawPRComment{rawComment(7, "hive", "User", "NONE", marked, reply)}
+	if got := feedbackIDsOf(detect(c, raw)); got != "review:5" {
+		t.Fatalf("a User named like the App answered the review: items = %q", got)
+	}
+	if got := LastHiveReplyAt(raw, c.isHiveAuthor); !got.IsZero() {
+		t.Fatalf("a User named like the App counted as a hive reply at %v", got)
+	}
+
+	raw.Comments.Nodes = []rawPRComment{rawComment(7, "hive", "Bot", "NONE", marked, reply)}
+	if got := detect(c, raw); len(got) != 0 {
+		t.Fatalf("the hive's GraphQL-spelled reply did not answer the review: %v", got)
+	}
+	if got := LastHiveReplyAt(raw, c.isHiveAuthor); !got.Equal(reply) {
+		t.Fatalf("LastHiveReplyAt = %v, want %v", got, reply)
+	}
+	if got := HiveFeedbackReplies(raw, c.isHiveAuthor); len(got) != 1 {
+		t.Fatalf("agent replies = %d, want 1", len(got))
+	}
+	if !c.isAgentCommentAuthor(&rawPRCommentAuthor{Login: "hive", Typename: "Bot"}, "unsigned") {
+		t.Fatal("the hive's GraphQL-spelled login is not an agent comment author")
+	}
+	acr := AddressedChangeRequests(raw, "c9cf807", c.isHumanFeedbackAuthor, c.isHiveIdentityComment)
+	if len(acr) != 1 || acr[0].Reviewer != "nate" {
+		t.Fatalf("addressed change requests = %+v, want nate's", acr)
+	}
+}

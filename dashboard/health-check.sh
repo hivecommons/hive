@@ -34,8 +34,11 @@ CI_WF="${HEALTH_CI_WORKFLOW:-Build and Deploy KC}"
 REL_WF="${HEALTH_RELEASE_WORKFLOW:-Release}"
 
 # ── CI pass rate (last 10 completed runs) ────────────────────────────────────
-ci=$(gh run list --repo "$REPO" --status completed --limit 10 --json conclusion \
-  --jq 'if length > 0 then ([.[] | select(.conclusion=="success" or .conclusion=="skipped")] | length) * 100 / length | floor else 0 end' 2>/dev/null || echo 0)
+# A pull_request_target run that concluded startup_failure is GitHub's default
+# block of that event (public repositories, from 2026-12-02): neutral, so it is
+# left out of the sample instead of lowering the rate.
+ci=$(gh run list --repo "$REPO" --status completed --limit 10 --json conclusion,event \
+  --jq '[.[] | select((.event=="pull_request_target" and .conclusion=="startup_failure") | not)] | if length > 0 then ([.[] | select(.conclusion=="success" or .conclusion=="skipped")] | length) * 100 / length | floor else 0 end' 2>/dev/null || echo 0)
 
 # ── Brew formula freshness ───────────────────────────────────────────────────
 # Nightly releases set the formula to e.g. "0.3.26-nightly.20260505".
