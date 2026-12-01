@@ -245,14 +245,23 @@ func TestSendTokenRefreshDoesNotHoldConnMuAcrossSend(t *testing.T) {
 	c.writeMu.Lock()
 	done := make(chan error, 1)
 	go func() { done <- h.sendTokenRefresh(c, "secret-a", fence) }()
-	deadline := time.Now().Add(300 * time.Millisecond)
-	for time.Now().Before(deadline) {
+	// A negative check: sample c.mu for a fixed window while the write is
+	// stalled, so there is no condition to wait on.
+	sample := time.NewTicker(5 * time.Millisecond)
+	defer sample.Stop()
+	window := time.After(300 * time.Millisecond)
+sampling:
+	for {
 		if !c.mu.TryLock() {
 			c.writeMu.Unlock()
 			t.Fatal("sendTokenRefresh holds c.mu while its write is blocked")
 		}
 		c.mu.Unlock()
-		time.Sleep(5 * time.Millisecond)
+		select {
+		case <-window:
+			break sampling
+		case <-sample.C:
+		}
 	}
 	select {
 	case err := <-done:
