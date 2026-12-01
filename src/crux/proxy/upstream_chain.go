@@ -3,6 +3,7 @@ package proxy
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"net"
 	"net/netip"
 	"strings"
@@ -40,9 +41,16 @@ func redactedProxyURL(sel *upstreamproxy.Selector) string {
 // connect (+ CONNECT exchange) + TLS handshake together, as
 // tls.DialWithDialer did.
 func (p *GitHubProxy) dialUpstreamTLS(hostport, serverName string, timeout time.Duration) (net.Conn, error) {
+	return p.dialUpstreamTLSWithRoots(hostport, serverName, timeout, p.upstreamRoots(serverName))
+}
+
+// dialUpstreamTLSWithRoots is dialUpstreamTLS verifying the server against
+// roots; nil means the system roots. Only a GHE host that passed its CA
+// bundle check gets non-nil roots (lane_github_ghe.go, #20859).
+func (p *GitHubProxy) dialUpstreamTLSWithRoots(hostport, serverName string, timeout time.Duration, roots *x509.CertPool) (net.Conn, error) {
 	proxyURL := p.upstream.ProxyFor(hostport)
 	if proxyURL == nil {
-		return tls.DialWithDialer(markDialer(timeout), "tcp", hostport, &tls.Config{ServerName: serverName})
+		return tls.DialWithDialer(markDialer(timeout), "tcp", hostport, &tls.Config{ServerName: serverName, RootCAs: roots})
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
@@ -50,7 +58,7 @@ func (p *GitHubProxy) dialUpstreamTLS(hostport, serverName string, timeout time.
 	if err != nil {
 		return nil, err
 	}
-	tlsConn := tls.Client(raw, &tls.Config{ServerName: serverName})
+	tlsConn := tls.Client(raw, &tls.Config{ServerName: serverName, RootCAs: roots})
 	if err := tlsConn.HandshakeContext(ctx); err != nil {
 		_ = raw.Close()
 		return nil, err

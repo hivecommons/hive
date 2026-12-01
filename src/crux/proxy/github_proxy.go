@@ -282,6 +282,14 @@ type GitHubProxy struct {
 	connectTunnelDial func(hostport string) (net.Conn, error)
 	interceptDial     func(hostport, serverName string, timeout time.Duration) (net.Conn, error)
 
+	// gheGuard holds the registered GHE hosts that passed their CA bundle
+	// check at start (checkGHEPushGuardHosts, #20859); only those go through
+	// the person's-PR guard relay. gheCheckHostport, when set, overrides the
+	// address that check dials (test seam only).
+	gheGuardMu       sync.RWMutex
+	gheGuard         map[string]*gheGuardHost
+	gheCheckHostport func(host string) string
+
 	// upstream, when set, names the hosts whose upstream leg is chained
 	// through a corporate HTTP forward proxy (SetUpstreamProxy). nil keeps
 	// every upstream dial direct.

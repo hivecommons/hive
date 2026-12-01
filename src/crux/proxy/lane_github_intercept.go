@@ -36,7 +36,8 @@ import (
 //     is read again.
 //
 // The hive's own control plane keeps the tunnel, and so do registered GHE
-// hosts (lanePushGuardHost; #20859). An unidentified caller goes through this
+// hosts without a CA bundle that passed its boot check (lane_github_ghe.go,
+// #20859). An unidentified caller goes through this
 // relay too (#20837): the PR lookup uses the caller's own credential, so the
 // rule needs no lane identity, and only the exempt-PR identity check
 // (exemptPushIdentityRefusal) does, which then fails closed for that push
@@ -63,10 +64,11 @@ func laneGitHubTunnelEnabled() bool {
 	return strings.TrimSpace(os.Getenv(laneGitHubTunnelEnv)) == laneGitHubTunnelOnValue
 }
 
-// lanePushGuardHost is the one host the guard relay covers. Registered GHE
-// hosts keep the tunnel: terminating TLS for them would make the proxy, not
-// the lane, verify a GHE certificate that may come from a private authority
-// the proxy does not trust.
+// lanePushGuardHost is the host the guard relay always covers. A registered
+// GHE host is covered only once it passes its CA bundle check
+// (lanePushGuardCovers, lane_github_ghe.go): terminating TLS for it makes
+// the proxy, not the lane, verify a GHE certificate that may come from a
+// private authority the proxy does not otherwise trust (#20859).
 const lanePushGuardHost = "github.com"
 
 // lanePushGuardOnly reports whether host would be tunneled for agentName but
@@ -75,7 +77,7 @@ const lanePushGuardHost = "github.com"
 // already intercept, and no operator rollback.
 func (p *GitHubProxy) lanePushGuardOnly(host, agentName string) bool {
 	return guardedCaller(agentName) && !p.laneGitHubTunnel &&
-		canonicalHost(host) == lanePushGuardHost && !p.hostNeedsMITMFor(host, agentName)
+		p.lanePushGuardCovers(host) && !p.hostNeedsMITMFor(host, agentName)
 }
 
 // looksLikeReceivePack is a deliberately loose match: any path that names

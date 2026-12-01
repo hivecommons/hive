@@ -332,7 +332,11 @@ func referenceAPIBase(req *http.Request) string {
 type referenceLookupFunc func(url, token string) ([]byte, error)
 
 func defaultReferenceLookup(url, token string) ([]byte, error) {
-	client := &http.Client{Timeout: 10 * time.Second, CheckRedirect: egressCheckRedirect()}
+	return referenceLookupWith(&http.Client{Timeout: 10 * time.Second, CheckRedirect: egressCheckRedirect()}, url, token)
+}
+
+// referenceLookupWith is defaultReferenceLookup over client.
+func referenceLookupWith(client *http.Client, url, token string) ([]byte, error) {
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
@@ -362,7 +366,7 @@ func defaultReferenceLookup(url, token string) ([]byte, error) {
 func (p *GitHubProxy) referenceLookupOrDefault() referenceLookupFunc {
 	lookup := p.referenceLookup
 	if lookup == nil {
-		lookup = defaultReferenceLookup
+		lookup = p.defaultReferenceLookupFor
 	}
 	return func(url, token string) ([]byte, error) {
 		type answer struct {

@@ -58,6 +58,9 @@ func (p *GitHubProxy) Start() error {
 	}
 	defer func() { _ = ln.Close() }()
 	p.logger.Info("proxy listening", "addr", p.listenAddr)
+	// Registered GHE hosts join the person's-PR guard only after their CA
+	// bundle check passes; until then they keep the tunnel (#20859).
+	go p.checkGHEPushGuardHostsFromEnv()
 
 	for {
 		conn, err := ln.Accept()
