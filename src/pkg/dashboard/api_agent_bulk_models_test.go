@@ -59,14 +59,14 @@ func TestBulkModels_SwitchValidAndPartialFailure(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("status = %d", code)
 	}
-	if resp.OK || resp.Applied != 1 || resp.Failed != 2 {
-		t.Fatalf("ok=%v applied=%d failed=%d, want false/1/2: %+v", resp.OK, resp.Applied, resp.Failed, resp.Results)
+	if resp.OK || resp.Applied != 2 || resp.Failed != 1 {
+		t.Fatalf("ok=%v applied=%d failed=%d, want false/2/1: %+v", resp.OK, resp.Applied, resp.Failed, resp.Results)
 	}
 	if row := bulkRow(t, resp, "scribe"); !row.OK || row.To.Backend != "claude" || row.To.Model != "claude-sonnet-5-5" || row.Warning == "" {
 		t.Errorf("scribe row = %+v, want claude with canonicalized claude-sonnet-5-5", row)
 	}
-	if row := bulkRow(t, resp, "gptbot"); row.OK || !strings.Contains(row.Error, "not available") {
-		t.Errorf("gptbot row = %+v, want model-not-available rejection", row)
+	if row := bulkRow(t, resp, "gptbot"); !row.OK || row.To.Backend != "claude" || row.To.Model != "" || row.Warning == "" {
+		t.Errorf("gptbot row = %+v, want claude with the foreign model cleared and a warning", row)
 	}
 	if row := bulkRow(t, resp, "ghost"); row.OK || row.Error != "agent not found" {
 		t.Errorf("ghost row = %+v, want agent not found", row)
@@ -74,8 +74,8 @@ func TestBulkModels_SwitchValidAndPartialFailure(t *testing.T) {
 	if got := deps.Config.Agents["scribe"]; got.Backend != "claude" || got.Model != "claude-sonnet-5-5" || got.BackendOwner != config.FieldOwnerOperator {
 		t.Errorf("scribe config = %+v", got)
 	}
-	if got := deps.Config.Agents["gptbot"]; got.Backend != "copilot" || got.Model != "gpt-5-mini" {
-		t.Errorf("rejected agent must be untouched: %+v", got)
+	if got := deps.Config.Agents["gptbot"]; got.Backend != "claude" || got.Model != "" {
+		t.Errorf("gptbot config = %+v, want claude with the model cleared", got)
 	}
 	if row := bulkRow(t, resp, "scanner"); !row.OK || row.Changed {
 		t.Errorf("scanner already on claude must be an ok no-op: %+v", row)
