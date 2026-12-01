@@ -65,17 +65,17 @@ func TestAllTLSUpstreamDialsAreBound(t *testing.T) {
 	if got := strings.Count(text, "copilot sniff: client hung up before TLS handshake"); got != 1 {
 		t.Fatalf("copilot sniff handshake hangup demotion sites = %d, want 1", got)
 	}
-	if strings.Contains(text, "tls.DialWithDialer(markDialer(0)") {
-		t.Fatal("TLS upstream dials must not use an unbounded zero-timeout dialer")
-	}
-	// Every TLS upstream dial funnels through dialUpstreamTLS, whose direct
-	// leg is the single bounded tls.DialWithDialer(markDialer(timeout)) and
-	// whose chained leg is bounded by a context carrying the same timeout.
-	if got := strings.Count(text, "tls.DialWithDialer("); got != 1 {
-		t.Fatalf("tls.DialWithDialer sites = %d, want 1 (dialUpstreamTLS)", got)
-	}
-	if !strings.Contains(text, "tls.DialWithDialer(markDialer(timeout)") {
-		t.Fatal("dialUpstreamTLS direct leg must use the bounded markDialer(timeout)")
+	// Both direct and chained dials and the TLS handshake share the timeout.
+	for _, want := range []string{
+		"context.WithTimeout(parent, timeout)",
+		"markDialer(timeout).DialContext",
+		`dial(ctx, "tcp", hostport)`,
+		"upstreamproxy.Dial(ctx, dial, proxyURL, hostport)",
+		"tlsConn.HandshakeContext(ctx)",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("upstream TLS dial must be bounded; missing %s", want)
+		}
 	}
 	const wantBoundTLSUpstreamDials = 3
 	if got := strings.Count(text, "upstreamDialTimeout)"); got < wantBoundTLSUpstreamDials {
