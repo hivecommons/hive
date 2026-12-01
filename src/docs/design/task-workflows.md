@@ -1,9 +1,24 @@
 # Task workflows: executable DAGs of agent steps
 
-Status: **Design only.** Tracking issue
+Status: **Implemented.** Tracking issue
 [#20642](https://github.com/hivecommons/hive/issues/20642). Phases (a) to (g)
-below each have their own issue and PR; this page is the plan they build
-against and is not rewritten as they ship.
+shipped in
+[#20662](https://github.com/hivecommons/hive/pull/20662),
+[#20667](https://github.com/hivecommons/hive/pull/20667),
+[#20672](https://github.com/hivecommons/hive/pull/20672),
+[#20700](https://github.com/hivecommons/hive/pull/20700),
+[#20701](https://github.com/hivecommons/hive/pull/20701),
+[#20726](https://github.com/hivecommons/hive/pull/20726),
+[#20707](https://github.com/hivecommons/hive/pull/20707),
+[#20708](https://github.com/hivecommons/hive/pull/20708) and
+[#20710](https://github.com/hivecommons/hive/pull/20710). This page is the plan
+they were built against and is not rewritten as they ship; where it and the
+code differ, the code and the operator pages win:
+[DAG workflows](../workflows/dag-workflows.md) (reference) and the
+[task workflows guide](../task-workflows.md) (walkthrough). Not yet shipped: step reports
+from sandboxed kicks through the request spool (see
+[Reporting completion](#reporting-completion-hive-step-done)); today reports reach hive only
+through the in-pod drop box.
 
 Code references were checked against `v5` at `cc95e876`. Line numbers drift;
 the named symbols are the stable handles.

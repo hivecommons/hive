@@ -15,7 +15,9 @@ There are two sources:
 
 For how this fits with the other kinds of workflow, see [Workflows in hive](overview.md). The
 GitHub Actions equivalent is [Importing GitHub Actions workflows](import-github-actions.md);
-a repository ingest reads both at once.
+a repository ingest reads both at once. To have hive run a DAG on its own agents instead, author
+it natively as a [DAG workflow](dag-workflows.md), or import this pipeline as a
+[DAG workflow draft](#import-as-a-task-workflow-draft).
 
 ## Import from repository files
 
@@ -363,7 +365,7 @@ such as `cluster/ci/pipeline/build.yaml`.
 ## Import as a task workflow draft
 
 A Tekton `Pipeline`, or a `PipelineRun` with an embedded `pipelineSpec`, can also be converted
-into a [task workflow](../design/task-workflows.md) draft, with the same call, limits and
+into a [DAG workflow](dag-workflows.md) (task workflow) draft, with the same call, limits and
 guarantees as for GitHub Actions: see
 [Import as a task workflow draft](import-github-actions.md#import-as-a-task-workflow-draft).
 The draft has no agents, prompts, schedule or notification target, is stored only disabled,
@@ -426,4 +428,5 @@ The GitHub Actions guide lists the codes both systems share (`id-renamed`, `para
 - To hand states to agents, add agent grants; see [Workflow models](../design/workflow-models.md)
   and [Agent configuration](../agent-configuration.md).
 - To have hive run the same DAG on its own agents, import it as a
-  [task workflow draft](#import-as-a-task-workflow-draft) and complete it.
+  [task workflow draft](#import-as-a-task-workflow-draft) and complete it, or author it
+  natively as a [DAG workflow](dag-workflows.md).

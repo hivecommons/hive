@@ -1,13 +1,75 @@
 # Workflows in hive
 
-Hive works with three kinds of workflow. They answer different questions, and two of them
-are things hive runs itself.
+Hive works with two layers of workflow:
 
-| Kind | What it describes | Where it lives | Status |
+- **Pipelines**: a DAG of steps, jobs or tasks. There are three equal ways to bring one into
+  hive: author a **DAG workflow** that hive runs on its agents, **import GitHub Actions**
+  workflows, or **import Tekton** pipelines.
+- **Lifecycle workflow models**: how an issue or pull request moves from opened to merged, who
+  moves it, and which agent works in which state.
+
+## Three ways to bring a DAG into hive
+
+| | [DAG workflows](dag-workflows.md) | [GitHub Actions import](import-github-actions.md) | [Tekton import](import-tekton.md) |
 |---|---|---|---|
-| Lifecycle workflow model | How an issue or pull request moves from opened to merged (and on to release or deploy): its states, who moves it, and which agent works in which state | Settings → **Workflows**, stored per hive | Available |
-| Imported CI pipeline | The DAG of jobs or tasks a repository already runs in GitHub Actions or Tekton | Inside a lifecycle model, under `spec.pipelines` | Available (observed, not executed) |
-| DAG task workflow | A graph of agent steps that hive itself schedules and runs | `kind: TaskWorkflow`, saved through `/api/task-workflows`; runs under Settings → Workflows → **Task workflows** | Available, off by default (`workflow.tasks.enabled`) |
+| What it is | A graph of agent steps that hive schedules and runs | The DAG of jobs a repository already runs in GitHub Actions | The DAG of tasks a repository or cluster already runs in Tekton |
+| Source | A YAML or JSON `kind: TaskWorkflow` spec saved by an owner | `.github/workflows/*.yml` files | Tekton files in a repository, or a live cluster through `kubectl` |
+| Nodes and edges | Agent steps; `depends_on` | Jobs; `needs` | Tasks; `runAfter` and result references |
+| Who runs it | Hive: it kicks each step's agent, retries, times out and gates downstream steps | GitHub Actions; hive reads and renders it | Tekton; hive reads and renders it |
+| Where it shows | Settings → Workflows → **Task workflows**: editor, runs, steps by stage, attempts | Inside a lifecycle model: diagram, citations, raw JSON | Inside a lifecycle model: diagram, citations, raw JSON |
+| Status | Available, off by default (`workflow.tasks.enabled`) | Available | Available |
+| Guide | [DAG workflows](dag-workflows.md) | [Importing GitHub Actions workflows](import-github-actions.md) | [Importing Tekton pipelines](import-tekton.md) |
+
+The three meet: an imported GitHub Actions workflow or Tekton pipeline can also be converted
+into a disabled DAG workflow draft that keeps its shape, for an owner to complete with agents
+and prompts.
+
+### DAG workflows
+
+A DAG workflow (`kind: TaskWorkflow`) is a graph of agent steps that hive runs itself. Each step
+is a prompt to an agent or to any free member of an agent pool, `depends_on` orders the steps,
+and hive retries failed attempts, times them out and starts a step only once everything it
+depends on has succeeded. The agent reports each step with `hive-step-done`. Runs start from the
+dashboard, the API, a cron schedule, or an external scheduler holding a run-trigger token. The
+feature is off by default (`workflow.tasks.enabled`).
+
+Use it when the work is agent work that hive should drive in a set order, with parallel
+branches, retries and gates.
+
+- Guide: [DAG workflows](dag-workflows.md) covers the spec, validation, how a run executes,
+  failure handling and a worked example.
+- Walkthrough: [Task workflows](../task-workflows.md) sets up a regression pipeline end to end,
+  with schedules, run-trigger tokens and settings.
+- Design: [Task workflows design](../design/task-workflows.md).
+
+### GitHub Actions import
+
+Hive reads a repository's GitHub Actions workflow files and turns each one into a pipeline in a
+draft lifecycle model: jobs become nodes and `needs` becomes the edges. Hive derives each
+pipeline's role from its triggers and binds it into the lifecycle. GitHub Actions keeps running
+the jobs; hive does not trigger, re-run or cancel them.
+
+Use it when the pipeline already lives in GitHub Actions and you want a starting model that
+knows your CI.
+
+- Guide: [Importing GitHub Actions workflows](import-github-actions.md) covers the dashboard and
+  API, how jobs and `needs` map into the model, a worked example, and
+  [import as a DAG workflow draft](import-github-actions.md#import-as-a-task-workflow-draft).
+
+### Tekton import
+
+Hive reads Tekton `Pipeline`, `PipelineRun` and Tekton Triggers resources, from files in a
+repository (including Pipelines-as-Code `PipelineRun`s) or from a live cluster through
+`kubectl`, and turns each pipeline into a pipeline in a draft lifecycle model: tasks become
+nodes, and `runAfter` and result references become the edges. Tekton keeps running the
+pipelines; hive does not create, re-run or cancel PipelineRuns.
+
+Use it when the pipeline already lives in Tekton or OpenShift Pipelines and you want a starting
+model that knows how the repository builds and ships.
+
+- Guide: [Importing Tekton pipelines](import-tekton.md) covers files and live clusters, RBAC,
+  the `runAfter` mapping, Pipelines-as-Code triggers, a worked example, and
+  [import as a DAG workflow draft](import-tekton.md#import-as-a-task-workflow-draft).
 
 ## Lifecycle workflow models
 
@@ -55,58 +117,27 @@ drafting agent and a verifying agent.
 
 ## Imported CI pipelines (GitHub Actions and Tekton)
 
-Hive can read the CI definitions a repository already has and turn them into a draft
-lifecycle model. This is called **ingest**. It reads:
+The two imports above are called **ingest**. Each GitHub Actions workflow file or Tekton
+pipeline becomes an entry in the model's `spec.pipelines`. Pull-request pipelines sit on the
+CI / Review states, and pipelines that run after merge (default-branch CI, release, deploy) add
+Main CI, Release, Deploy and Done columns after Merged.
 
-- GitHub Actions workflow files (`.github/workflows/*.yml` and `*.yaml`);
-- Tekton `Pipeline`, `PipelineRun` and Tekton Triggers resources, from files in the
-  repository (including Pipelines-as-Code `PipelineRun`s) or from a live cluster through
-  `kubectl`.
-
-Each workflow file or Tekton pipeline becomes a **pipeline** in the model: a DAG whose nodes
-are jobs or tasks and whose edges come from `needs` (GitHub Actions) or `runAfter` and result
-references (Tekton). Hive derives each pipeline's role from its triggers and binds it into the
-lifecycle: pull-request pipelines sit on the CI / Review states, and pipelines that run after
-merge (default-branch CI, release, deploy) add Main CI, Release, Deploy and Done columns after
-Merged.
-
-Hive renders these pipelines and records what it found; **it does not execute them**. The
-jobs and tasks keep running in GitHub Actions or Tekton exactly as before. Ingest never uses an
-LLM: the same YAML always produces the same model. Everything ingest adds is marked
-`confidence: inferred` and the model is saved with provenance `ingested-unreviewed`, so a
+Hive renders these pipelines and records what it found; **it does not execute them**. Ingest
+never uses an LLM: the same YAML always produces the same model. Everything ingest adds is
+marked `confidence: inferred` and the model is saved with provenance `ingested-unreviewed`, so a
 person reviews it before binding it to a repository.
-
-Use ingest when you want a starting model that already knows your CI, instead of writing one
-by hand.
-
-- [Importing GitHub Actions workflows](import-github-actions.md)
-- [Importing Tekton pipelines](import-tekton.md)
 
 Ingest also accepts a written process document (`POST /api/workflows/ingest/spec`, the
 **From a written spec** panel on the Ingest view), which becomes a draft model with every
 element inferred. See [Workflow models](../design/workflow-models.md) for that path.
 
-## DAG task workflows
-
-A task workflow (`kind: TaskWorkflow`) is a graph of agent steps that hive runs itself: each
-step is a prompt to an agent or to any free member of an agent pool, `depends_on` orders the
-steps, and hive retries failed attempts, times them out and starts a step only once everything
-it depends on has succeeded. The agent reports each step with `hive-step-done`. Runs start from
-the dashboard, the API, a cron schedule, or an external scheduler holding a run-trigger token.
-The feature is off by default (`workflow.tasks.enabled`).
-
-See the [task workflows guide](../task-workflows.md) for a worked regression pipeline, and the
-[design](../design/task-workflows.md) for the full model. Turning an imported GitHub Actions or
-Tekton pipeline into a disabled task workflow draft is described in
-[Import as a task workflow draft](import-github-actions.md#import-as-a-task-workflow-draft).
-
 ## Comparison
 
-| | Lifecycle workflow model | Imported CI pipeline | DAG task workflow |
-|---|---|---|---|
-| Describes | Issue and PR states, transitions, roles, gates | Jobs or tasks and their dependencies | Steps and their dependencies |
-| Source | Built-in `hive-default`, the editor, the marketplace, or ingest | GitHub Actions files, Tekton files, a Tekton cluster | A YAML or JSON spec saved by an owner; or a draft imported from GitHub Actions or Tekton |
-| Hive executes it | Yes: hive derives each item's state and dispatches agents per state (with derivation on) | No: hive reads and renders it; GitHub Actions or Tekton runs it | Yes: hive kicks each step's agent, retries, times out and gates downstream steps |
-| Shown in the dashboard | Activity Monitor columns, Settings → Workflows | Inside the model: diagram, citations, raw JSON | Settings → Workflows → Task workflows: editor, runs, step DAG, attempts |
-| Human gates | Yes, required on every agent path | No (runs are outside hive) | Optional per step (`approval: required`) |
-| Bound per repository | Yes, Settings → Repos | Only as part of a model | No: started manually, on a cron schedule or by a run-trigger token |
+| | DAG workflow | GitHub Actions import | Tekton import | Lifecycle workflow model |
+|---|---|---|---|---|
+| Describes | Agent steps and their dependencies | Jobs and their dependencies | Tasks and their dependencies | Issue and PR states, transitions, roles, gates |
+| Source | A YAML or JSON spec saved by an owner, or a draft converted from an import | GitHub Actions workflow files | Tekton files or a live cluster | Built-in `hive-default`, the editor, the marketplace, or ingest |
+| Hive executes it | Yes: hive kicks each step's agent, retries, times out and gates downstream steps | No: GitHub Actions runs it | No: Tekton runs it | Yes: hive derives each item's state and dispatches agents per state (with derivation on) |
+| Shown in the dashboard | Settings → Workflows → Task workflows: editor, runs, steps by stage, attempts | Inside the model: diagram, citations, raw JSON | Inside the model: diagram, citations, raw JSON | Activity Monitor columns, Settings → Workflows |
+| Human gates | Optional per step (`approval: required`) | No (runs are outside hive) | No (runs are outside hive) | Yes, required on every agent path |
+| Started or bound | Manually, on a cron schedule or by a run-trigger token | Only as part of a model, bound per repository | Only as part of a model, bound per repository | Bound per repository on Settings → Repos |
