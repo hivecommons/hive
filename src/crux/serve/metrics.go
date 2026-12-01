@@ -163,6 +163,10 @@ func instrument(next http.Handler) http.Handler {
 			if !returned {
 				status = http.StatusInternalServerError
 				span.SetStatus(codes.Error, "handler panic")
+			} else if status >= http.StatusInternalServerError {
+				// OTel HTTP semconv: a server span is an error on 5xx only;
+				// 4xx is the client's fault and stays unset.
+				span.SetStatus(codes.Error, "")
 			}
 			route := req.Pattern
 			if route == "" {

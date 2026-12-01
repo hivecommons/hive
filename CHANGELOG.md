@@ -11,6 +11,23 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-01 (v5.407.0)
+
+### Added
+
+- Session taint phase 1 is complete: owners can now see the observe-only session taint store through the read-only `GET /api/session-taint` endpoint and `hivectl observe session-taint`, listing each session's labels (kind, origin id, source, first-seen time) and the recent would-act decisions; it reports `disabled` when `session_taint.enabled` is off and has no clear or release action (#20799).
+
+## 2026-12-01 (v5.406.0)
+
+### Added
+
+- The input classifier's model endpoint request timeout is now a setting, `ioscan.classifier.timeout_s` (default 20 seconds, 1 to 300), shown and saved as "Endpoint timeout (seconds)" in Settings > Security > Input Defense, which also shows the timeout in effect, so a busy or slow local model no longer fails every call as `timeout` and, at `fail_mode: closed`, withholds the text (#20784).
+- Session taint (observe only, `session_taint.enabled`): a sandboxed kick whose target repository is private, or whose visibility cannot be looked up, now records a `private-repo` label naming only that `owner/repo` on the agent's session (source S0, #20798).
+
+### Fixed
+
+- Proxy CONNECT and transparent tunnel refusals to non-globally-routable destinations are now classified as `proxy_tunnel_refused` in fleet self-reports instead of falling into `unclassified_error_repeated`. The refusal is an intended guard; set `HIVE_PROXY_ALLOW_PRIVATE_FORWARD=true` to allow private destinations. (#20790)
+
 ## 2026-12-01 (v5.405.0)
 
 ### Added

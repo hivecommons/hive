@@ -1,1 +1,0 @@
-- Proxy CONNECT and transparent tunnel refusals to non-globally-routable destinations are now classified as `proxy_tunnel_refused` in fleet self-reports instead of falling into `unclassified_error_repeated`. The refusal is an intended guard; set `HIVE_PROXY_ALLOW_PRIVATE_FORWARD=true` to allow private destinations. (#20790)
