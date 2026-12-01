@@ -28,9 +28,13 @@ func (s *Server) handleProvidersHeadroom(w http.ResponseWriter, r *http.Request)
 	spend := s.gatewaySpend(backends)
 	// Owner-only route, so the viewer already has write access; the check
 	// is repeated so the identity can never ride along if this gate changes.
+	// Only identities already resolved are attached: serving readings never
+	// reads credentials or calls GitHub (GET /api/agents/identity does).
 	var accounts map[string]accountIdentity
 	if viewerHasWriteAccess(r) {
-		accounts, _ = s.cachedAccountIdentities(r.Context())
+		if snap := s.cachedAccountIdentities(r.Context(), false); snap != nil {
+			accounts = copyAccountIdentities(snap.providers)
+		}
 	}
 	if !headroomReporterDisabled(s.deps.RotationMgr) {
 		resp := s.deps.RotationMgr.HeadroomResponse()

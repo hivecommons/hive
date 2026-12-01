@@ -228,26 +228,34 @@ which accounts the hive's agents use:
 
 - Each **agent card** shows the GitHub account the agents act as (the App bot,
   such as `hive-app[bot]`, or the account behind the hive's token) and the
-  account the hive is signed in with at the provider whose plan that agent's
-  backend spends, each with its stable ID.
-- Each **Overview** usage row says "Signed in as" that provider's account.
-- The **mini usage gauges** show it only in the hover tooltip, next to the
+  account the agent is signed in with at the provider whose plan its backend
+  spends, each with its stable ID.
+- For the owner, who is the only viewer of the usage gauges, each
+  **Overview** usage row also says "Signed in as" that provider's account, and
+  the **mini usage gauges** show it only in the hover tooltip, next to the
   provider name and reset time, never on the gauge itself.
 
-Every provider hive measures is covered. Claude shows the account email Claude
-Code uses as its login and the account UUID; Copilot the GitHub login and user
-ID behind the Copilot token; Codex the ChatGPT account email and account ID;
-Gemini and Antigravity the active Google account and its Google ID. Kiro,
-DeepSeek and any provider signed in with an API key show "API key (no account
-login)", because a key has no account login. Agents on a gateway backend
-(OpenRouter, LiteLLM, vLLM) have no plan account to show.
+Every provider hive measures is covered:
+
+- **Claude:** the account email Claude Code uses as its login and the account
+  UUID. They are read from each agent's own Claude Code record, then the
+  shared one.
+- **Copilot:** the GitHub login and user ID behind the Copilot token.
+- **Codex:** the ChatGPT account email and account ID.
+- **Antigravity (`agy`):** the Google account and its Google ID from agy's own
+  sign-in.
+- **Gemini CLI:** the active Google account and its Google ID.
+- **Kiro, DeepSeek and any API-key sign-in:** "API key (no account login)",
+  because a key has no account login.
+
+Agents on a backend with no measured plan, such as a gateway (OpenRouter,
+LiteLLM, vLLM) or a CLI hive does not measure, show only their GitHub account.
 
 Only a login and an ID are ever sent: never a token, key or other credential.
 The check is made on the server: `GET /api/agents/identity` answers read-only
 and anonymous viewers with an empty object, and the `accounts` field of the
 usage readings is sent only with the owner-only `GET /api/providers/headroom`.
-The identities are read from the sign-ins the agents share and refreshed every
-five minutes.
+The identities are refreshed every five minutes.
 
 ## Governor card
 
