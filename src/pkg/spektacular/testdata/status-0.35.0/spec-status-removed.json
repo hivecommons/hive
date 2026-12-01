@@ -1,0 +1,6 @@
+{
+  "error": true,
+  "code": "unknown_subcommand",
+  "message": "unknown subcommand \"status\" for \"spektacular spec\"",
+  "next_action": "run one of: amend, file, goto, new, steps"
+}

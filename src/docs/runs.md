@@ -174,8 +174,8 @@ lease generation, approving actor, plan epic id, and timestamp; `GET
 /api/runs/{key}` includes it in the observed `stages` timeline between the held
 plan receipt and the implement-stage transition.
 
-When Spek strict mode invalidates an approved plan, `plan status <name>`
-reports `document_status: stale`. Hive maps that status to a human hold instead
+When Spek strict mode invalidates an approved plan, `spektacular status <name>
+--format json` reports the plan's `document_status: stale`. Hive maps that status to a human hold instead
 of retrying or advancing: the run remains on the plan lease, `waiting_on` becomes
 `human` with `waiting_reason: stale_plan`, and the timeline records a blocked
 event until a fresh plan is reviewed and approved. Spek status

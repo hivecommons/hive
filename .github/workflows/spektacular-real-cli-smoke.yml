@@ -4,12 +4,14 @@ name: Spektacular real-CLI smoke
 # in the repo exercises the pinned release binary". Every pkg/spektacular
 # test drives the Runner through the in-tree shell fake
 # (testdata/spektacular-fake/spektacular) or a scripted Exec stub, so a
-# mismatch between those stand-ins and the real 0.22.0 release could pass
+# mismatch between those stand-ins and the real pinned release could pass
 # `go test ./pkg/spektacular/...` indefinitely. This workflow runs
 # TestRealSpektacularCLISmoke (build tag `integration`) against the release
 # pinned by `ARG SPEKTACULAR_VERSION` in src/Dockerfile.contributor, downloaded
 # and checksum-verified straight from the spektacular release page so the job
-# always exercises the pin in the checked-out tree.
+# always exercises the pin in the checked-out tree. Each Dockerfile must
+# declare that pin exactly once and both must agree (hivecommons/hive#20838:
+# a second, earlier ARG once made this job smoke a version no image shipped).
 #
 # It also runs on pull requests that touch the Spektacular contract surface
 # (the package, its fake, the pinned version in the contributor Dockerfile,
@@ -28,6 +30,7 @@ on:
   pull_request:
     paths:
       - 'src/pkg/spektacular/**'
+      - 'src/Dockerfile'
       - 'src/Dockerfile.contributor'
       - '.github/workflows/spektacular-real-cli-smoke.yml'
 
@@ -58,9 +61,17 @@ jobs:
         # published contributor image happens to ship. Same asset naming and
         # checksums.txt verification as the Dockerfile.
         run: |
-          VERSION="$(sed -n 's/^ARG SPEKTACULAR_VERSION=//p' src/Dockerfile.contributor | head -n1)"
-          if [ -z "$VERSION" ]; then
-            echo "::error::could not read ARG SPEKTACULAR_VERSION from src/Dockerfile.contributor"
+          for f in src/Dockerfile src/Dockerfile.contributor; do
+            n="$(grep -c '^ARG SPEKTACULAR_VERSION=' "$f" || true)"
+            if [ "$n" != "1" ]; then
+              echo "::error file=$f::declares ARG SPEKTACULAR_VERSION $n times; each image must install spektacular exactly once (#20838)"
+              exit 1
+            fi
+          done
+          VERSION="$(sed -n 's/^ARG SPEKTACULAR_VERSION=//p' src/Dockerfile.contributor)"
+          HUB_VERSION="$(sed -n 's/^ARG SPEKTACULAR_VERSION=//p' src/Dockerfile)"
+          if [ -z "$VERSION" ] || [ "$VERSION" != "$HUB_VERSION" ]; then
+            echo "::error::spektacular pins disagree or are missing: src/Dockerfile.contributor='$VERSION' src/Dockerfile='$HUB_VERSION'"
             exit 1
           fi
           ASSET="spektacular_${VERSION}_linux_x86_64.tar.gz"
