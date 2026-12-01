@@ -94,11 +94,11 @@ func TestCreateIssueTagsTitleAndDedupesAgainstUntaggedTwin(t *testing.T) {
 	c := issueTestClient(t, srv.URL)
 	ctx := context.Background()
 
-	res, err := c.CreateIssue(ctx, CreateIssueRequest{Repo: "o/r", Title: "Review backlog (security): token logged", Body: "body — additional report details", Origin: "reviewer-2"})
+	res, err := c.CreateIssue(ctx, CreateIssueRequest{Repo: "o/r", Title: "Review backlog (security): token logged", Body: "body", Origin: "reviewer-2"})
 	if err != nil || res.AlreadyExisted {
 		t.Fatalf("create: res=%+v err=%v", res, err)
 	}
-	res, err = c.CreateIssue(ctx, CreateIssueRequest{Repo: "o/r", Title: "[selfreport] already tagged", Body: "body — additional report details", Origin: config.OriginSourceSelfReport})
+	res, err = c.CreateIssue(ctx, CreateIssueRequest{Repo: "o/r", Title: "[selfreport] already tagged", Body: "body", Origin: config.OriginSourceSelfReport})
 	if err != nil || res.AlreadyExisted {
 		t.Fatalf("create tagged: res=%+v err=%v", res, err)
 	}
@@ -108,12 +108,12 @@ func TestCreateIssueTagsTitleAndDedupesAgainstUntaggedTwin(t *testing.T) {
 	}
 
 	listed = "Review backlog (security): token logged"
-	res, err = c.CreateIssue(ctx, CreateIssueRequest{Repo: "o/r", Title: "Review backlog (security): token logged", Body: "body — additional report details", Origin: "reviewer"})
+	res, err = c.CreateIssue(ctx, CreateIssueRequest{Repo: "o/r", Title: "Review backlog (security): token logged", Body: "body", Origin: "reviewer"})
 	if err != nil || !res.AlreadyExisted || res.Number != 7 {
 		t.Fatalf("untagged open twin must dedupe the tagged re-filing: res=%+v err=%v", res, err)
 	}
 	listed = "[reviewer] Review backlog (security): token logged"
-	res, err = c.CreateIssue(ctx, CreateIssueRequest{Repo: "o/r", Title: "Review backlog (security): token logged", Body: "body — additional report details", Origin: "reviewer"})
+	res, err = c.CreateIssue(ctx, CreateIssueRequest{Repo: "o/r", Title: "Review backlog (security): token logged", Body: "body", Origin: "reviewer"})
 	if err != nil || !res.AlreadyExisted || res.Number != 7 {
 		t.Fatalf("tagged open twin must dedupe: res=%+v err=%v", res, err)
 	}

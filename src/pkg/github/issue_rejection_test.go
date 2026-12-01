@@ -294,7 +294,7 @@ func TestCreateIssue_FilesWhenRejectionExpired(t *testing.T) {
 	c := issueTestClient(t, srv.URL)
 	c.appBotLogin = "hive-app[bot]"
 
-	res, err := c.CreateIssue(context.Background(), CreateIssueRequest{Repo: "o/r", Title: "bug in client.py", Body: "at client.py:290 — additional report details", Origin: "governor"})
+	res, err := c.CreateIssue(context.Background(), CreateIssueRequest{Repo: "o/r", Title: "bug in client.py", Body: "at client.py:290", Origin: "governor"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -311,7 +311,7 @@ func TestCreateIssue_FilesWhenRejectionLookupFails(t *testing.T) {
 	c := issueTestClient(t, srv.URL)
 	c.appBotLogin = "hive-app[bot]"
 
-	res, err := c.CreateIssue(context.Background(), CreateIssueRequest{Repo: "o/r", Title: "bug in client.py", Body: "at client.py:290 — additional report details", Origin: "governor"})
+	res, err := c.CreateIssue(context.Background(), CreateIssueRequest{Repo: "o/r", Title: "bug in client.py", Body: "at client.py:290", Origin: "governor"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -328,7 +328,7 @@ func TestCreateIssue_SkipsGateWithoutBotLogin(t *testing.T) {
 	defer srv.Close()
 	c := issueTestClient(t, srv.URL) // appBotLogin left empty
 
-	res, err := c.CreateIssue(context.Background(), CreateIssueRequest{Repo: "o/r", Title: "bug in client.py", Body: "at client.py:290 — additional report details", Origin: "governor"})
+	res, err := c.CreateIssue(context.Background(), CreateIssueRequest{Repo: "o/r", Title: "bug in client.py", Body: "at client.py:290", Origin: "governor"})
 	if err != nil {
 		t.Fatal(err)
 	}

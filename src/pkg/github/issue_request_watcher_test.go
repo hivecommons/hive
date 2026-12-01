@@ -584,7 +584,7 @@ func TestCreateIssue_ValidationAndDegradedPaths(t *testing.T) {
 	}
 
 	// Blank labels are skipped, usable ones attached; create succeeds.
-	res, err := c.CreateIssue(context.Background(), CreateIssueRequest{Repo: "o/r", Title: "with labels", Body: "b — additional report details", Labels: []string{" ", "security"}, Origin: "governor"})
+	res, err := c.CreateIssue(context.Background(), CreateIssueRequest{Repo: "o/r", Title: "with labels", Body: "b", Labels: []string{" ", "security"}, Origin: "governor"})
 	if err != nil || res.Number != 99 {
 		t.Fatalf("create with labels: res=%+v err=%v", res, err)
 	}
@@ -611,7 +611,7 @@ func TestCreateIssue_DedupeRetryableFailureFailsClosed(t *testing.T) {
 	defer srv.Close()
 	c := issueTestClient(t, srv.URL)
 
-	if _, err := c.CreateIssue(context.Background(), CreateIssueRequest{Repo: "o/r", Title: "finding details", Body: "body — additional report details", Origin: "governor"}); err == nil || !isRetryableGitHubError(err) {
+	if _, err := c.CreateIssue(context.Background(), CreateIssueRequest{Repo: "o/r", Title: "finding", Body: "body", Origin: "governor"}); err == nil || !isRetryableGitHubError(err) {
 		t.Fatalf("dedupe rate limit must return retryable error, got %v", err)
 	}
 	if created != 0 {
@@ -640,7 +640,7 @@ func TestCreateIssue_DedupeTooManyRequestsFailsClosed(t *testing.T) {
 	defer srv.Close()
 	c := issueTestClient(t, srv.URL)
 
-	if _, err := c.CreateIssue(context.Background(), CreateIssueRequest{Repo: "o/r", Title: "finding details", Body: "body — additional report details", Origin: "governor"}); err == nil || !isRetryableGitHubError(err) {
+	if _, err := c.CreateIssue(context.Background(), CreateIssueRequest{Repo: "o/r", Title: "finding", Body: "body", Origin: "governor"}); err == nil || !isRetryableGitHubError(err) {
 		t.Fatalf("dedupe 429 must return retryable error, got %v", err)
 	}
 	if created != 0 {
@@ -672,7 +672,7 @@ func TestCreateIssue_LabelEnsureRetryableFailureFailsClosed(t *testing.T) {
 	defer srv.Close()
 	c := issueTestClient(t, srv.URL)
 
-	if _, err := c.CreateIssue(context.Background(), CreateIssueRequest{Repo: "o/r", Title: "finding details", Body: "body — additional report details", Labels: []string{"agent/quality"}, Origin: "governor"}); err == nil || !isRetryableGitHubError(err) {
+	if _, err := c.CreateIssue(context.Background(), CreateIssueRequest{Repo: "o/r", Title: "finding", Body: "body", Labels: []string{"agent/quality"}, Origin: "governor"}); err == nil || !isRetryableGitHubError(err) {
 		t.Fatalf("label rate limit must return retryable error, got %v", err)
 	}
 	if created != 0 {
@@ -719,7 +719,7 @@ func TestCreateIssue_LabelEnsureConcurrentCreateKeepsLabel(t *testing.T) {
 	defer srv.Close()
 	c := issueTestClient(t, srv.URL)
 
-	res, err := c.CreateIssue(context.Background(), CreateIssueRequest{Repo: "o/r", Title: "finding details", Body: "body — additional report details", Labels: []string{"agent/quality"}, Origin: "governor"})
+	res, err := c.CreateIssue(context.Background(), CreateIssueRequest{Repo: "o/r", Title: "finding", Body: "body", Labels: []string{"agent/quality"}, Origin: "governor"})
 	if err != nil {
 		t.Fatalf("concurrent label creation should keep label: %v", err)
 	}
@@ -760,7 +760,7 @@ func TestCreateIssue_LabelEnsureTerminalFailureCreatesWithoutLabel(t *testing.T)
 	defer srv.Close()
 	c := issueTestClient(t, srv.URL)
 
-	res, err := c.CreateIssue(context.Background(), CreateIssueRequest{Repo: "o/r", Title: "finding details", Body: "body — additional report details", Labels: []string{"bad label"}, Origin: "governor"})
+	res, err := c.CreateIssue(context.Background(), CreateIssueRequest{Repo: "o/r", Title: "finding", Body: "body", Labels: []string{"bad label"}, Origin: "governor"})
 	if err != nil {
 		t.Fatalf("terminal label ensure failure should create without label: %v", err)
 	}
@@ -1126,16 +1126,16 @@ func TestCreateIssue_InjectsExactlyOneOriginLabel(t *testing.T) {
 	c := issueTestClient(t, srv.URL)
 	ctx := context.Background()
 
-	if _, err := c.CreateIssue(ctx, CreateIssueRequest{Repo: "o/r", Title: "finding details", Body: "body — additional report details"}); !errors.Is(err, ErrOriginRequired) {
+	if _, err := c.CreateIssue(ctx, CreateIssueRequest{Repo: "o/r", Title: "finding", Body: "body"}); !errors.Is(err, ErrOriginRequired) {
 		t.Fatalf("missing origin must be rejected before any write, got %v", err)
 	}
 	if len(createLabels) != 0 {
 		t.Fatalf("issue created without origin: %v", createLabels)
 	}
-	if _, err := c.CreateIssue(ctx, CreateIssueRequest{Repo: "o/r", Title: "finding details", Body: "body — additional report details", Labels: []string{"agent/scanner", "scanner", "kind/bug"}, Origin: "scanner"}); err != nil {
+	if _, err := c.CreateIssue(ctx, CreateIssueRequest{Repo: "o/r", Title: "finding", Body: "body", Labels: []string{"agent/scanner", "scanner", "kind/bug"}, Origin: "scanner"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.CreateIssue(ctx, CreateIssueRequest{Repo: "o/r", Title: "finding details", Body: "body — additional report details", Labels: []string{"origin/dashboard", "origin/forge", "agent/scanner", "scanner"}, Origin: "scanner"}); err != nil {
+	if _, err := c.CreateIssue(ctx, CreateIssueRequest{Repo: "o/r", Title: "finding", Body: "body", Labels: []string{"origin/dashboard", "origin/forge", "agent/scanner", "scanner"}, Origin: "scanner"}); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"agent/scanner,kind/bug", "origin/dashboard,agent/scanner"}
@@ -1178,7 +1178,7 @@ func TestCreateIssue_AgentLabelEnsureAllowsFilingWhenPresent(t *testing.T) {
 	defer srv.Close()
 	c := issueTestClient(t, srv.URL)
 
-	res, err := c.CreateIssue(context.Background(), CreateIssueRequest{Repo: "o/r", Title: "finding details", Body: "body — additional report details", Labels: []string{"agent/scanner"}, Origin: "scanner"})
+	res, err := c.CreateIssue(context.Background(), CreateIssueRequest{Repo: "o/r", Title: "finding", Body: "body", Labels: []string{"agent/scanner"}, Origin: "scanner"})
 	if err != nil || res.Number != 9 {
 		t.Fatalf("agent label present should allow filing: res=%+v err=%v", res, err)
 	}

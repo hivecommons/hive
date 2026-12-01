@@ -81,7 +81,8 @@ Operators can set `HIVE_ISSUE_MIN_TITLE_LENGTH` and
 `HIVE_ISSUE_MIN_BODY_LENGTH` on the hive process to positive character counts;
 unset or invalid values use the defaults. Refusals include retry guidance and
 are logged with the requesting agent. Use `--dry-run` to probe the tool instead
-of filing a real issue.
+of filing a real issue. Its report check uses the local environment's minimums;
+the relay's settings are authoritative and may differ.
 
 ### `--repo` is validated before anything is written
 
