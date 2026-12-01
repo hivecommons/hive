@@ -360,6 +360,15 @@ func (m *Manager) startSandboxKickLocked(agent *AgentProcess, message string) er
 			m.auditSandbox(agent.Name, crux.AuditActionAgentWriteRefused, "repo="+m.project.Org+"/"+repo+", op=open_pr, gate=open-prs, via=sandbox, outcome=refused, reason="+reason)
 		}
 	}
+	if runtime == config.SandboxRuntimeSubstrate {
+		// Phase 3 (#17933) is a per-agent opt-in; anything missing falls
+		// back to phase 2, where hive pushes after the kick.
+		var why string
+		spec.SubstrateBroker, why = substrateBrokerFor(agent.Config.SandboxSubstrate(m.sandboxConfig))
+		if why != "" {
+			m.logger.Warn("substrate broker not used for this kick", "name", agent.Name, "reason", why)
+		}
+	}
 	go m.runSandboxKick(runCtx, agent.Name, runtime, spec, launcher, runner, cloneMinter, pushMinter, pushEnabled, prClient, prReader, targetReader, mutationBoundary)
 	return nil
 }
