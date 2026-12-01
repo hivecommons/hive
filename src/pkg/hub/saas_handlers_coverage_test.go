@@ -98,6 +98,9 @@ func newHandlerHub() *HubServer {
 		// URL at all — which is the correct fail-closed answer, and is why this
 		// fixture must name the domain it is standing in for.
 		clusters: map[string]ClusterConfig{"hive-oke": {ID: "hive-oke", Domain: "hive.hivecommons.dev"}},
+		// The /open gate probes the spoke before redirecting (#20912); a
+		// handler test must never reach the network, so it sees a serving one.
+		openGateProbe: openGateProbeServing,
 	}
 }
 

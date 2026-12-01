@@ -3721,7 +3721,15 @@ metadata:
     cert-manager.io/cluster-issuer: {{.CertIssuer}}
 {{- end}}
     nginx.ingress.kubernetes.io/auth-url: "{{.HubPublicURL}}/api/saas/auth-check?hive={{.ID}}&uri=$request_uri"
-    nginx.ingress.kubernetes.io/custom-http-errors: "502,503"
+    # The page Ingress hands "the hive is not there to answer" to the shared
+    # error backend's branded starting page (#20912): 502 (pod refused or
+    # reset), 503 (no ready endpoint, the upgrade/restart window) and 504 (pod
+    # accepted but never answered). Nothing on this Ingress answers one of
+    # those on purpose: /api lives on hive-api-xhr and hive-contribute, which
+    # keep their own narrower lists because the spoke does answer 504 with a
+    # JSON body there, and /sso fails with 4xx precisely so it is never
+    # intercepted (#16652). 500 and every 4xx pass through untouched.
+    nginx.ingress.kubernetes.io/custom-http-errors: "502,503,504"
     nginx.ingress.kubernetes.io/default-backend: hive-error-pages
     nginx.ingress.kubernetes.io/auth-signin: "{{.HubPublicURL}}/login?redirect=$scheme://$http_host$request_uri"
     nginx.ingress.kubernetes.io/auth-response-headers: "X-Hive-User,X-Hive-Role,X-Hive-Proxy-Auth"
