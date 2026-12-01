@@ -1,7 +1,6 @@
 package dashboard
 
 import (
-	"github.com/hivecommons/hive/pkg/datajanitor"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/hub/spoke"
 )
@@ -46,5 +45,5 @@ type statusWithWebhooks struct {
 	// DataJanitor is the /data janitor's last run, the current /data size
 	// and file count, and the size guard (hivecommons/hive#20927). Absent
 	// when the janitor is not wired.
-	DataJanitor *datajanitor.Status `json:"data_janitor,omitempty"`
+	DataJanitor any `json:"data_janitor,omitempty"`
 }

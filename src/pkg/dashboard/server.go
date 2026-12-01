@@ -29,7 +29,6 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard/collect"
 	"github.com/hivecommons/hive/pkg/dashboard/webstatic"
-	"github.com/hivecommons/hive/pkg/datajanitor"
 	"github.com/hivecommons/hive/pkg/fleetreport"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/github/automerge"
@@ -640,7 +639,7 @@ type Server struct {
 	pendingGitHubAppInstallAt time.Time
 
 	systemAlertsMu sync.RWMutex
-	dataJanitor    atomic.Pointer[datajanitor.Janitor] // see data_janitor.go
+	dataJanitor    atomic.Pointer[dataJanitorHolder] // see data_janitor.go
 	systemAlerts   []SystemAlert
 
 	hubBannerMu sync.RWMutex

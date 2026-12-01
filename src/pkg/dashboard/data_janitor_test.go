@@ -1,14 +1,20 @@
 package dashboard
 
 import (
-	"context"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/hivecommons/hive/pkg/datajanitor"
 )
+
+type fakeJanitorReporter struct {
+	tripped bool
+	msg     string
+}
+
+func (f *fakeJanitorReporter) StatusBlock() any { return map[string]bool{"enabled": true} }
+
+func (f *fakeJanitorReporter) SizeGuardWarning() (bool, string) { return f.tripped, f.msg }
 
 func dataJanitorAlert(s *Server) *SystemAlert {
 	s.systemAlertsMu.RLock()
@@ -32,35 +38,31 @@ func TestDataJanitorStatusAndSizeGuardAlert(t *testing.T) {
 		t.Fatal("alert raised with no janitor wired")
 	}
 
-	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "blob"), make([]byte, 4096), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	set := datajanitor.DefaultSettings(root)
-	set.CapacityBytes = 1024 // 4 KiB on a 1 KiB volume: over any guard
-	j := datajanitor.New(set, nil)
-	s.SetDataJanitor(j)
-	j.CheckSize(context.Background())
-
-	st := s.dataJanitorStatus()
-	if st == nil || st.Usage == nil || !st.SizeGuard.Tripped {
-		t.Fatalf("status = %+v", st)
+	r := &fakeJanitorReporter{tripped: true, msg: "/data is 91% full"}
+	s.SetDataJanitor(r)
+	if s.dataJanitorStatus() == nil {
+		t.Fatal("status block missing once wired")
 	}
 	s.reconcileDataJanitorAlert()
 	a := dataJanitorAlert(s)
-	if a == nil || a.Severity != dataJanitorAlertSeverity || a.Message != st.SizeGuard.Message {
+	if a == nil || a.Severity != dataJanitorAlertSeverity || a.Message != r.msg {
 		t.Fatalf("alert = %+v", a)
 	}
 
 	// Back under the threshold: the banner clears.
-	clean := datajanitor.DefaultSettings(t.TempDir())
-	clean.CapacityBytes = 1 << 60 // far above any disk's used bytes
-	j2 := datajanitor.New(clean, nil)
-	s.SetDataJanitor(j2)
-	j2.CheckSize(context.Background())
+	r.tripped = false
 	s.reconcileDataJanitorAlert()
 	if dataJanitorAlert(s) != nil {
 		t.Fatal("alert not cleared once the guard released")
+	}
+
+	// Unwiring clears it too.
+	r.tripped = true
+	s.reconcileDataJanitorAlert()
+	s.SetDataJanitor(nil)
+	s.reconcileDataJanitorAlert()
+	if dataJanitorAlert(s) != nil || s.dataJanitorStatus() != nil {
+		t.Fatal("unwired janitor still reported")
 	}
 }
 
