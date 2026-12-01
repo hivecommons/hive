@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-01 (v5.407.1)
+
+### Fixed
+
+- The hub now drops a benchmark record from its old month file when the PR merges in a later month than it was opened, so hivecommons/benchmarks no longer receives the same record id in two month files (which broke its Pages deploy at the 2026-12 rollover).
+
 ## 2026-12-01 (v5.407.0)
 
 ### Added
