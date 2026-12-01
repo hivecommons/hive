@@ -104,8 +104,10 @@ func nonEmptyTrimmed(values []string) []string {
 // MergePolicyHistory returns who last changed each repo's merge-policy
 // settings and when, from the audit log's config_auto_merge entries, for the
 // scheduler's merge-policy kick seam. It reads only the setting names and
-// repo keys a save recorded, never the values or any credential. Saves from
-// before per-field recording count only toward LastSave.
+// repo keys a save recorded, never the values or any credential. The saver is
+// the authorized display name, else the login unless it looks like an email
+// (then empty, shown as unknown). Saves from before per-field recording count
+// only toward LastSave.
 func (s *Server) MergePolicyHistory() scheduler.MergePolicyHistory {
 	if s == nil || s.audit == nil {
 		return scheduler.MergePolicyHistory{}
@@ -131,8 +133,10 @@ func (s *Server) MergePolicyHistory() scheduler.MergePolicyHistory {
 		if err != nil {
 			continue
 		}
+		// Agents cite who changed a setting on public GitHub, so an
+		// email-like X-Hive-User (OAuth proxies) is never used as a name.
 		by := s.authorizedDisplayName(e.User)
-		if by == "" {
+		if by == "" && !strings.Contains(e.User, "@") {
 			by = e.User
 		}
 		if h.LastSave == nil || !at.Before(h.LastSave.At) {

@@ -214,7 +214,10 @@ to 10). For each repo it shows the `human_merge_paths` patterns, whether
 that apply: the repo's own `auto_merge.repos` override or the hive-wide list.
 Each line says when that setting was last changed and by whom, read from the
 `config_auto_merge` audit entries (see
-[audit-log.md](audit-log.md#merge-settings-saves-config_auto_merge)). Agents
+[audit-log.md](audit-log.md#merge-settings-saves-config_auto_merge)). "Whom"
+is the saver's `dashboard.authorized_user_names` display name, else their
+login. A login that looks like an email (an OAuth proxy's `X-Hive-User`) shows
+as `unknown`, because agents quote this line on public GitHub. Agents
 cannot change these settings. Every lane's `stage/045-needs-decision` rule
 tells the agent to check this section before it recommends a merge-policy
 change. If an owner changed the setting recently, the agent treats it as

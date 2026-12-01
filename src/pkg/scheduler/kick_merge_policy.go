@@ -30,7 +30,8 @@ const (
 )
 
 // MergePolicyChange is when a merge-policy setting last changed and who
-// changed it (a display name when the dashboard has one, else the login).
+// changed it (a display name when the dashboard has one, else the login; an
+// email-like identity is never shown).
 type MergePolicyChange struct {
 	At time.Time
 	By string
@@ -202,7 +203,8 @@ func mergePolicyChangeText(h MergePolicyHistory, setting, repo string) string {
 
 func mergePolicyWhen(c MergePolicyChange) string {
 	who := mergePolicyClean(c.By)
-	if who == "" {
+	// Never print an email-like identity: agents quote this on public GitHub.
+	if who == "" || strings.Contains(who, "@") {
 		who = "unknown"
 	}
 	return c.At.UTC().Format(time.RFC3339) + " by " + who
