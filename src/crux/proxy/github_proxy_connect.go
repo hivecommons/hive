@@ -52,12 +52,25 @@ func (p *GitHubProxy) hostNeedsMITMFor(host, agentName string) bool {
 // Handles both explicit HTTP CONNECT proxy requests and transparent
 // iptables-redirected TLS connections (detected by TLS ClientHello).
 func (p *GitHubProxy) Start() error {
+	return p.StartContext(context.Background())
+}
+
+// StartContext is Start with a lifetime: cancelling ctx closes the listener
+// and stops the background GHE validation retries.
+func (p *GitHubProxy) StartContext(ctx context.Context) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	p.checkGHEHosts()
 	ln, err := net.Listen("tcp", p.listenAddr)
 	if err != nil {
 		return fmt.Errorf("listen %s: %w", p.listenAddr, err)
 	}
 	defer func() { _ = ln.Close() }()
+	p.watchGHETrust(ctx)
+	go func() {
+		<-ctx.Done()
+		_ = ln.Close()
+	}()
 	p.logger.Info("proxy listening", "addr", p.listenAddr)
 
 	for {
@@ -164,6 +177,10 @@ func (p *GitHubProxy) handleTransparentTLS(conn net.Conn, peeked []byte) {
 	}
 
 	guardName := p.guardIdentity(conn, agentName)
+	if reason := p.gheRefusal(host, guardName); reason != "" {
+		p.logger.Debug("proxy: transparent TLS to unvalidated GHE host refused", "agent", agentName, "host", host)
+		return
+	}
 	if reason := p.transparentSNIRefusal(host, guardName); reason != "" {
 		// Loopback is a client that ignored NO_PROXY, as in refuseTunnel:
 		// refused without counting a violation.
@@ -513,6 +530,11 @@ func (p *GitHubProxy) handleConnectDirect(conn net.Conn, r *http.Request) {
 	// still terminated so its pushes can be checked (#20637, #20837,
 	// lanePushGuardOnly).
 	guardName := p.guardIdentity(conn, agentName)
+	if reason := p.gheRefusal(host, guardName); reason != "" {
+		p.logger.Debug("proxy: CONNECT to unvalidated GHE host refused", "agent", agentName, "host", host)
+		_, _ = fmt.Fprintf(conn, "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n%s\n", reason)
+		return
+	}
 	if !NeedsInspection(host) && !p.hostNeedsMITMFor(host, agentName) && !p.lanePushGuardOnly(host, guardName) {
 		if p.innerSNIPeekApplies(r.Host, guardName) {
 			// IP literal or unregistered alias: read the inner ClientHello
