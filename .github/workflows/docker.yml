@@ -843,7 +843,7 @@ jobs:
           # manifests, not an OCI index. See the note on the main build above.
           provenance: false
           sbom: false
-          # Owner-derived image name (dual-publish) — see the main build step.
+          # Owner-derived image name — see the main build step.
           outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/hive-contributor,push-by-digest=true,name-canonical=true,push=${{ needs.gate.outputs.push }},oci-mediatypes=false
           # Only push=true builds export: a PR-ref Actions cache entry is only
           # visible to that same PR, yet it counts against the repo's 10 GB
@@ -1128,7 +1128,7 @@ jobs:
           # manifests, not an OCI index. See the note on the main build above.
           provenance: false
           sbom: false
-          # Owner-derived image name (dual-publish) — see the main build step.
+          # Owner-derived image name — see the main build step.
           outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/hive-hub,push-by-digest=true,name-canonical=true,push=${{ needs.gate.outputs.push }},oci-mediatypes=false
           # No layer cache. src/Dockerfile.hub has exactly two stages, builder
           # and runtime, and no-cache-filters above forces both to re-execute,
@@ -1316,7 +1316,7 @@ jobs:
 
   # hive-mx, the receive-only mail receiver (src/Dockerfile.mx, #18395):
   # the same per-arch build-by-digest + manifest-list publish as the hub
-  # image above, dual-published through publish-image-tags.sh. The comments
+  # image above, published through publish-image-tags.sh. The comments
   # copied from the hub jobs apply unchanged; the build-args the hub stamps
   # are unused by Dockerfile.mx and kept only so the two jobs stay diffable.
   build-mx:
@@ -1420,7 +1420,7 @@ jobs:
           # manifests, not an OCI index. See the note on the main build above.
           provenance: false
           sbom: false
-          # Owner-derived image name (dual-publish) — see the main build step.
+          # Owner-derived image name — see the main build step.
           outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/hive-mx,push-by-digest=true,name-canonical=true,push=${{ needs.gate.outputs.push }},oci-mediatypes=false
           # No layer cache, for the same reason as the hub build: both stages
           # of src/Dockerfile.mx (builder, runtime) are in no-cache-filters.
