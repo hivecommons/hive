@@ -589,7 +589,8 @@ parameters, so a display link reproduces the view in a fresh browser profile:
 | `am.age` | `1h`, `1d`, `1w`, `stale` |
 | `am.author` | `human`, `clanker`, `hive` |
 | `am.acted` | `awaiting`, `acted`, `stuck` |
-| `am.sort` | `furthest`, `waiting`, `newest`, `number` |
+| `am.sort` | `furthest`, `waiting`, `newest`, `number`, `column` |
+| `am.col` | the column `am.sort=column` sorts by: a stage number (`0`, `10`, `20`, `30`, `80`), `ci`, `review`, or `wf:<name>@<version>:<index>` for a workflow model's column |
 | `am.dir` | `asc` (default `desc`) |
 | `am.group` | `repo` (default `none`) |
 
