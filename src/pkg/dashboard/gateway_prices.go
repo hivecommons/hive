@@ -340,9 +340,9 @@ func (s *Server) gatewaySpend() []gatewaySpendRow {
 		return nil
 	}
 	agentsBy := map[string][]string{}
-	for name, agent := range s.deps.Config.EnabledAgents() {
+	for name, backend := range s.enabledAgentEffectiveBackends() {
 		for _, gw := range gws {
-			if strings.EqualFold(agent.Backend, gw.Name) {
+			if strings.EqualFold(backend, gw.Name) {
 				agentsBy[gw.Name] = append(agentsBy[gw.Name], name)
 				break
 			}
