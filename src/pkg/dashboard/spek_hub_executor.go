@@ -623,6 +623,14 @@ func (e *SpekHubExecutor) executeStage(parent context.Context, st spekHubStage) 
 		// the generation instead of treating it like retryable infrastructure.
 		return err
 	}
+	if err := e.checkBinary(); err != nil {
+		// An image whose spektacular download was skipped (the layer only
+		// warns) would otherwise back off on `spektacular init` as a
+		// workspace failure indefinitely, or run an agent that cannot drive
+		// the stage and fail later on an opaque exec error. Fail the
+		// generation here, with the reason on the run (hivecommons/hive#20858).
+		return err
+	}
 	if err := e.prepareWorkspace(ctx, st); err != nil {
 		return &spekHubInfraError{err: err}
 	}
@@ -640,13 +648,6 @@ func (e *SpekHubExecutor) executeStage(parent context.Context, st spekHubStage) 
 	env, err := e.executorEnv()
 	if err != nil {
 		return &spekHubInfraError{err: err}
-	}
-	if err := e.checkBinary(); err != nil {
-		// An image whose spektacular download was skipped (the layer only
-		// warns) would otherwise run the agent, which cannot drive the
-		// stage, and fail later on an opaque exec error. Fail the
-		// generation here, with the reason on the run (hivecommons/hive#20858).
-		return err
 	}
 	if status, final := e.finalArtifact(ctx, worktree, env, st.stage, artifact); final {
 		// The document is already final (e.g. the plan is held for human
