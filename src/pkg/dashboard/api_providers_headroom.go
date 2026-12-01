@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"sort"
 
+	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/pkg/rotation"
 )
 
@@ -21,8 +22,10 @@ func (s *Server) handleProvidersHeadroom(w http.ResponseWriter, r *http.Request)
 		jsonResponse(w, rotation.HeadroomResponse{Providers: []rotation.Headroom{}, Enabled: false, Readings: false})
 		return
 	}
-	usedBy := s.usageProvidersUsedBy()
-	spend := s.gatewaySpend()
+	// One runtime snapshot per request feeds both groupings (#20890).
+	backends := s.enabledAgentEffectiveBackends()
+	usedBy := s.usageProvidersUsedBy(backends)
+	spend := s.gatewaySpend(backends)
 	if !headroomReporterDisabled(s.deps.RotationMgr) {
 		resp := s.deps.RotationMgr.HeadroomResponse()
 		resp.Enabled = true
@@ -53,16 +56,17 @@ type headroomWithUsers struct {
 	GatewaySpend []gatewaySpendRow `json:"gateway_spend,omitempty"`
 }
 
-// usageProvidersUsedBy groups the enabled agents by the provider whose plan
-// their effective backend spends (rotation.UsageProviderForBackend), names
-// sorted. Agents on a backend no provider is known for are left out.
-func (s *Server) usageProvidersUsedBy() map[string][]string {
+// usageProvidersUsedBy groups the enabled agents, given as name to effective
+// backend (enabledAgentEffectiveBackends), by the provider whose plan that
+// backend spends (rotation.UsageProviderForBackend), names sorted. Agents on
+// a backend no provider is known for are left out.
+func (s *Server) usageProvidersUsedBy(backends map[string]string) map[string][]string {
 	usedBy := map[string][]string{}
 	if s.deps == nil || s.deps.Config == nil {
 		return usedBy
 	}
 	configured := s.deps.Config.Governor.Rotation.Providers
-	for name, backend := range s.enabledAgentEffectiveBackends() {
+	for name, backend := range backends {
 		if provider := rotation.UsageProviderForBackend(backend, configured); provider != "" {
 			usedBy[provider] = append(usedBy[provider], name)
 		}
@@ -74,33 +78,42 @@ func (s *Server) usageProvidersUsedBy() map[string][]string {
 }
 
 // enabledAgentEffectiveBackends maps each enabled agent to the backend it
-// launches with: the runtime's EffectiveBackend (the configured backend plus
-// any per-agent override, the value the launcher and the "agent started" audit
-// use), falling back to the saved config for an agent the runtime does not
-// know. The saved config alone is wrong after a restart: a dashboard backend
-// switch is restored at boot as a runtime override while the config keeps the
-// old backend (#20890). Computed on every call, so overrides restored after
-// the dashboard started are always reflected.
+// launches with: the runtime's per-agent override, else the runtime's copy of
+// its configured backend (the launcher's effectiveBackend rule, and the value
+// the "agent started" audit logs), falling back to the saved config for an
+// agent the runtime does not know. The saved config alone is wrong after a
+// restart: a dashboard backend switch is restored at boot as a runtime
+// override while the config keeps the old backend (#20890). It reads one
+// locked AllStatuses snapshot, so a concurrent switch never races the read
+// and a sidecar runtime costs one round-trip, and it is computed per request,
+// so overrides restored after the dashboard started are always reflected.
 func (s *Server) enabledAgentEffectiveBackends() map[string]string {
 	backends := map[string]string{}
 	if s.deps == nil || s.deps.Config == nil {
 		return backends
 	}
+	var procs map[string]*crux.Process
+	if s.deps.AgentMgr != nil {
+		procs = s.deps.AgentMgr.AllStatuses()
+	}
 	for name, agent := range s.deps.Config.EnabledAgents() {
-		backends[name] = s.agentEffectiveBackend(name, agent.Backend)
+		backends[name] = effectiveBackendFromSnapshot(procs[name], agent.Backend)
 	}
 	return backends
 }
 
-// agentEffectiveBackend returns the runtime's effective backend for name, or
-// configured when the runtime is absent, does not know the agent, or reports
-// no backend.
-func (s *Server) agentEffectiveBackend(name, configured string) string {
-	if s.deps == nil || s.deps.AgentMgr == nil {
+// effectiveBackendFromSnapshot applies the launcher's rule to a runtime
+// snapshot: the override wins, then the runtime's configured backend, then
+// configured (the saved config) when there is no snapshot or it names none.
+func effectiveBackendFromSnapshot(proc *crux.Process, configured string) string {
+	if proc == nil {
 		return configured
 	}
-	if backend, ok := s.deps.AgentMgr.EffectiveBackend(name); ok && backend != "" {
-		return backend
+	if proc.BackendOverride != "" {
+		return proc.BackendOverride
+	}
+	if proc.Config.Backend != "" {
+		return proc.Config.Backend
 	}
 	return configured
 }

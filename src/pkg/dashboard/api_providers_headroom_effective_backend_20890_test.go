@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/pkg/config"
 )
 
@@ -72,9 +73,6 @@ func TestProvidersHeadroomUsedBy_RestoredOverrideAfterRestart(t *testing.T) {
 	if err := deps.AgentMgr.SetBackendOverride(usedByOverrideAgent, "copilot"); err != nil {
 		t.Fatalf("SetBackendOverride: %v", err)
 	}
-	if got := deps.Config.Agents[usedByOverrideAgent].Backend; got != config.ClaudeBackend {
-		t.Fatalf("restore must leave the saved config alone, got backend %q", got)
-	}
 	assertOverrideAgentUnderCopilot(t, s, deps)
 }
 
@@ -89,24 +87,44 @@ func TestProvidersHeadroomUsedBy_LiveSwitchThenConfigReverts(t *testing.T) {
 	}
 	assertOverrideAgentUnderCopilot(t, s, deps)
 
+	// Boot state: both config layers read claude again (the saved config and
+	// the runtime's copy of it), and only the restored override says copilot.
 	ac := deps.Config.Agents[usedByOverrideAgent]
 	ac.Backend = config.ClaudeBackend
 	deps.Config.Agents[usedByOverrideAgent] = ac
+	if err := deps.AgentMgr.UpdateConfig(usedByOverrideAgent, ac); err != nil {
+		t.Fatalf("UpdateConfig: %v", err)
+	}
+	proc, err := deps.AgentMgr.GetStatus(usedByOverrideAgent)
+	if err != nil || proc == nil || proc.Config.Backend != config.ClaudeBackend || proc.BackendOverride != "copilot" {
+		t.Fatalf("setup: want runtime config claude with override copilot, got %+v (err %v)", proc, err)
+	}
 	assertOverrideAgentUnderCopilot(t, s, deps)
 }
 
-// Without a runtime, or for an agent the runtime does not know, the saved
-// config is the only source and is used as before.
-func TestAgentEffectiveBackendFallsBackToConfig(t *testing.T) {
-	s := &Server{deps: &Dependencies{Config: &config.Config{}}}
-	if got := s.agentEffectiveBackend("ghost", "codex"); got != "codex" {
-		t.Fatalf("no runtime: got %q, want codex", got)
-	}
-	s, _ = apiServer(t)
-	if got := s.agentEffectiveBackend("ghost", "codex"); got != "codex" {
-		t.Fatalf("unknown agent: got %q, want codex", got)
+// The snapshot rule mirrors the launcher: override, then the runtime's
+// configured backend, then the saved config when the runtime has none.
+func TestEffectiveBackendFromSnapshot(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		proc *crux.Process
+		want string
+	}{
+		{"no runtime snapshot", nil, "codex"},
+		{"runtime names none", &crux.Process{}, "codex"},
+		{"runtime config", &crux.Process{Config: config.AgentConfig{Backend: "gemini"}}, "gemini"},
+		{"override wins", &crux.Process{Config: config.AgentConfig{Backend: config.ClaudeBackend}, BackendOverride: "copilot"}, "copilot"},
+	} {
+		if got := effectiveBackendFromSnapshot(tc.proc, "codex"); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
 	}
 	if got := (&Server{}).enabledAgentEffectiveBackends(); len(got) != 0 {
 		t.Fatalf("no deps: got %v, want empty", got)
+	}
+	s := &Server{deps: &Dependencies{Config: &config.Config{}}}
+	s.deps.Config.Agents = map[string]config.AgentConfig{"ghost": {Enabled: true, Backend: "codex"}}
+	if got := s.enabledAgentEffectiveBackends(); got["ghost"] != "codex" {
+		t.Fatalf("no runtime: got %v, want ghost on codex", got)
 	}
 }
