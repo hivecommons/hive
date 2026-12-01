@@ -119,10 +119,15 @@ func (h *leftNotesHarness) sweep(pr *gh.PullRequest, reason string, role stagela
 	}
 }
 
-// at071 holds a trusted person's conflicting head at 071.
+// at071 holds a trusted person's conflicting head "aaa" at 071.
 func (h *leftNotesHarness) at071() {
 	h.t.Helper()
-	h.sweep(trustedHuman071PR(9, "aaa", "author/human"), "conflicting", stagelabels.RoleTrusted, false)
+	h.at071On("aaa")
+}
+
+func (h *leftNotesHarness) at071On(head string) {
+	h.t.Helper()
+	h.sweep(trustedHuman071PR(9, head, "author/human"), "conflicting", stagelabels.RoleTrusted, false)
 	if rec := h.record(); rec.Stage != stagelabels.NeedsAuthor {
 		h.t.Fatalf("071 phase: stage=%v reason=%q, want 071", rec.Stage, rec.Reason)
 	}
@@ -269,5 +274,69 @@ func TestLeavingNeedsAuthorSupersedesTheNoteComment(t *testing.T) {
 	}
 	if !h.record().Human071NoteRetired {
 		t.Fatalf("the 071 note is not recorded as retired: %+v", h.record())
+	}
+}
+
+// The 071 note a PR gets again when it returns to 071 on the head it left
+// with (hivecommons/hive#20866) is not a fresh ping: in normal mode it
+// @-mentions the author only for a new head, or for a cause it has not
+// mentioned them for. Quiet mode already gated the mention on the cause.
+func TestReturnTo071OnSameHeadDoesNotMentionAgain(t *testing.T) {
+	const mention = "@clubanderson"
+	for _, quiet := range []bool{false, true} {
+		name := "normal"
+		if quiet {
+			name = "quiet"
+		}
+		t.Run(name, func(t *testing.T) {
+			h, done := newLeftNotesHarness(t, quiet)
+			defer done()
+			// The current 071 note: the newest standalone comment, or the
+			// status card's section.
+			note := func() string {
+				t.Helper()
+				if quiet {
+					body, ok := prstatus.Get(h.statusCard(), prstatus.KeyHuman071Note)
+					if !ok {
+						t.Fatalf("no human-071-note section on the card:\n%s", h.statusCard())
+					}
+					return body
+				}
+				last := ""
+				for _, b := range h.bodies() {
+					if strings.HasPrefix(b, TrustedHuman071MarkerPrefix) && !strings.Contains(b, human071SupersededMarker) {
+						last = b
+					}
+				}
+				if last == "" {
+					t.Fatalf("no current 071 note: %q", h.bodies())
+				}
+				return last
+			}
+
+			h.at071()
+			if body := note(); !strings.Contains(body, mention) {
+				t.Fatalf("the first 071 note does not mention the author:\n%s", body)
+			}
+
+			// 085 and back to 071 on the same head, for the same cause.
+			h.at085(stagelabels.NeedsAuthor.Label(), "aaa")
+			h.at071()
+			body := note()
+			if !strings.Contains(body, held071) {
+				t.Fatalf("the note was not posted again on the return to 071:\n%s", body)
+			}
+			if strings.Contains(body, mention) {
+				t.Fatalf("the return to 071 on the same head pinged the author again:\n%s", body)
+			}
+
+			// A new head is a new ask in normal mode; quiet mode mentions
+			// only for a new cause.
+			h.clock.at = h.clock.at.Add(time.Minute)
+			h.at071On("bbb")
+			if body := note(); strings.Contains(body, mention) == quiet {
+				t.Fatalf("new head: mention=%v, want %v:\n%s", strings.Contains(body, mention), !quiet, body)
+			}
+		})
 	}
 }
