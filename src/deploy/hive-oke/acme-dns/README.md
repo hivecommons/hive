@@ -174,6 +174,10 @@ afterwards:
   printf 'server 129.80.107.104 53\nzone acme.hive.hivecommons.dev\nupdate add other.acme.hive.hivecommons.dev 60 TXT "x"\nsend\n' | nsupdate -k "$D/k"
   printf 'server 129.80.107.104 53\nzone acme.hive.hivecommons.dev\nupdate add hive.acme.hive.hivecommons.dev 60 A 192.0.2.1\nsend\n' | nsupdate -k "$D/k"
   printf 'server 129.80.107.104 53\nzone acme.hive.hivecommons.dev\nupdate add hive.acme.hive.hivecommons.dev 60 TXT "x"\nsend\n' | nsupdate
+
+  # Clean-up in case any of the three was wrongly accepted (that is a bug in
+  # the ACL: stop and fix it). A pod restart also clears them.
+  printf 'server 129.80.107.104 53\nzone acme.hive.hivecommons.dev\nupdate delete other.acme.hive.hivecommons.dev TXT\nupdate delete hive.acme.hive.hivecommons.dev A\nupdate delete hive.acme.hive.hivecommons.dev TXT "x"\nsend\n' | nsupdate -k "$D/k"
 )
 ```
 
@@ -223,13 +227,15 @@ Certificate that uses it.
 
 ```sh
 k apply -f test/certificate-staging.yaml
-k -n acme-dns get certificate,challenge -w        # until the Certificate is READY True
+k -n acme-dns get certificate -w                  # until READY True
+k -n acme-dns get challenge                       # in another terminal, while it runs
 ```
 
-The test certificate covers `*.hive.hivecommons.dev`,
-`*.lke.hive.hivecommons.dev` and `dibs.hivecommons.dev`: exactly the three
-challenge names the production certificate needs, with no extra DNS record and
-no wider ACL. A single throwaway host such as `test-acme.hive.hivecommons.dev`
+The test certificate carries the production certificate's own names
+(`hive.hivecommons.dev`, `*.hive.hivecommons.dev`, `*.lke.hive.hivecommons.dev`,
+`dibs.hivecommons.dev`), so it uses exactly its three challenge names,
+including two TXT values at once on `hive.acme.hive.hivecommons.dev`, with no
+extra DNS record and no wider ACL. A single throwaway host such as `test-acme.hive.hivecommons.dev`
 would be validated at its own `_acme-challenge.test-acme...` name, which has
 no CNAME into the zone. If a challenge sticks, `k -n acme-dns describe
 challenge` shows the reason (a REFUSED from Knot points at the key or the ACL;
@@ -249,22 +255,28 @@ Well before 2027-01-08:
 ```sh
 k apply -f cert-manager/clusterissuer-letsencrypt-rfc2136.yaml
 k get clusterissuer letsencrypt-rfc2136           # READY True
-k -n hive-hub get certificate hive-wildcard-tls -o yaml > /tmp/hive-wildcard-tls.before.yaml
+k -n hive-hub get certificate hive-wildcard-tls -o jsonpath='{.spec.issuerRef}{"\n"}'   # note the old issuer
 k -n hive-hub patch certificate hive-wildcard-tls --type merge \
   -p '{"spec":{"issuerRef":{"kind":"ClusterIssuer","name":"letsencrypt-rfc2136"}}}'
 cmctl renew -n hive-hub hive-wildcard-tls --context "$KUBECONTEXT"
 k -n hive-hub get certificate hive-wildcard-tls -w  # READY True with a new revision
 k -n hive-hub get secret hive-wildcard-tls -o jsonpath='{.data.tls\.crt}' \
-  | base64 -d | openssl x509 -noout -serial -issuer -enddate -ext subjectAltName
+  | base64 -d | openssl x509 -noout -text | grep -E 'Serial|Not After|Issuer:|DNS:' -A1
 ```
 
-The new notAfter is about 90 days out, and the SANs are unchanged. To roll
-back, re-apply `/tmp/hive-wildcard-tls.before.yaml` (the Cloudflare issuer is
-still there until step 9).
+Changing `issuerRef` already makes cert-manager re-issue; `cmctl renew` just
+makes it immediate. The new Not After is about 90 days out, and the SANs are
+unchanged. To roll back (the Cloudflare issuer is still there until step 9):
+
+```sh
+k -n hive-hub patch certificate hive-wildcard-tls --type merge \
+  -p '{"spec":{"issuerRef":{"kind":"ClusterIssuer","name":"letsencrypt-dns01"}}}'
+```
 
 ### 8. Confirm the hub ingress and mail STARTTLS serve the new certificate
 
-Compare each serial with the Secret's from step 7:
+Compare each serial with the Secret's from step 7. Run the port 25 check from
+a host whose outbound 25 is not blocked:
 
 ```sh
 for h in hive.hivecommons.dev dibs.hivecommons.dev; do

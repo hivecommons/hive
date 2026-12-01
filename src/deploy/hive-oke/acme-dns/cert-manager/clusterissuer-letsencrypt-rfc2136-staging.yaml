@@ -16,12 +16,15 @@ spec:
     privateKeySecretRef:
       name: letsencrypt-rfc2136-staging-account
     solvers:
-      # Only names whose _acme-challenge CNAME points into the delegated zone.
-      # Anything else has no solver here and fails fast instead of sending an
-      # update Knot would refuse.
+      # Exactly the names whose _acme-challenge CNAME points into the
+      # delegated zone (they share the three challenge names). Any other name
+      # has no solver here and fails fast instead of sending an update Knot
+      # would refuse. Adding a name needs a CNAME and an ACL entry first.
       - selector:
-          dnsZones:
+          dnsNames:
             - hive.hivecommons.dev
+            - "*.hive.hivecommons.dev"
+            - "*.lke.hive.hivecommons.dev"
             - dibs.hivecommons.dev
         dns01:
           # Follow _acme-challenge.<name> CNAME -> <x>.acme.hive.hivecommons.dev

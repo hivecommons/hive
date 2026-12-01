@@ -14,6 +14,10 @@ data:
         # IPv4 only: the NLB in front of this pod forwards IPv4.
         listen: 0.0.0.0@53
         rundir: /rundir
+        # The pod already runs as knot (53:53). Naming it keeps knotd from
+        # trying to switch to its root:root default, which a non-root process
+        # cannot do.
+        user: knot:knot
         # Bound the worker pools so memory stays inside the container limit
         # on many-core ARM (A1.Flex) nodes, where the default is one per CPU.
         udp-workers: 2

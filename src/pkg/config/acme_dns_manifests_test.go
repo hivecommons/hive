@@ -429,9 +429,19 @@ func TestAcmeDNSClusterIssuersShareTheRFC2136Solver(t *testing.T) {
 		if acmeStr(acmeDig(r, "tsigSecretSecretRef", "name")) != acmeDNSTSIGKeyName || acmeStr(acmeDig(r, "tsigSecretSecretRef", "key")) != "tsig-secret" {
 			t.Errorf("%s: tsigSecretSecretRef must be %s/tsig-secret", name, acmeDNSTSIGKeyName)
 		}
-		zones := acmeList(acmeDig(sol, "selector", "dnsZones"))
-		if len(zones) == 0 {
-			t.Errorf("%s: solver must be limited by selector.dnsZones to the delegated names", name)
+		if acmeDig(sol, "selector", "dnsZones") != nil {
+			t.Errorf("%s: selector.dnsZones matches every name under a zone, including ones with no CNAME; use dnsNames", name)
+		}
+		names := acmeList(acmeDig(sol, "selector", "dnsNames"))
+		if len(names) == 0 {
+			t.Errorf("%s: solver must be limited by selector.dnsNames to the delegated names", name)
+		}
+		readme := acmeDNSRead(t, "README.md")
+		for _, n := range names {
+			host := strings.TrimPrefix(acmeStr(n), "*.")
+			if !strings.Contains(readme, "`_acme-challenge."+host+"`") {
+				t.Errorf("%s: selector name %v validates at _acme-challenge.%s, which has no CNAME into the delegated zone", name, n, host)
+			}
 		}
 		solvers = append(solvers, sol)
 	}

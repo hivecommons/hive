@@ -4,9 +4,10 @@
 # Why these names and not a single host such as test-acme.hive.hivecommons.dev:
 # a single host is validated at _acme-challenge.test-acme.hive.hivecommons.dev,
 # which has no CNAME into the delegated zone and which Knot's update ACL does
-# not cover. The wildcards are validated at exactly the three delegated
-# challenge names the production certificate uses, so this one certificate
-# exercises every CNAME, the TSIG key and the ACL with no extra DNS record. It
+# not cover. These are the production certificate's own names, validated at
+# its three delegated challenge names (the apex and *.hive share one, so two
+# TXT values coexist there as in production). This one certificate exercises
+# every CNAME, the TSIG key and the ACL with no extra DNS record. It
 # goes to its own Secret in the acme-dns namespace, never hive-hub.
 apiVersion: cert-manager.io/v1
 kind: Certificate
@@ -19,6 +20,7 @@ spec:
     kind: ClusterIssuer
     name: letsencrypt-rfc2136-staging
   dnsNames:
+    - hive.hivecommons.dev
     - "*.hive.hivecommons.dev"
     - "*.lke.hive.hivecommons.dev"
     - dibs.hivecommons.dev

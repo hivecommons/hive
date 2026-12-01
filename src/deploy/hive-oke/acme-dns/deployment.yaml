@@ -36,7 +36,8 @@ spec:
         sysctls:
           - {name: net.ipv4.ip_unprivileged_port_start, value: "53"}
       initContainers:
-        # Knot rewrites the zonefile, so seed a writable copy from the ConfigMap.
+        # Knot loads the zone from /storage (it never writes it back with
+        # zonefile-sync: -1); seed it from the ConfigMap on every start.
         # Keep this image reference identical to the knot container's below.
         - name: seed-zone
           image: cznic/knot:v3.5.10@sha256:e0a345a681c71aef0b680db4139ad56882ef21303ce7df0f1cac12d157301cfe
