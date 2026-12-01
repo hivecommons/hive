@@ -629,6 +629,31 @@ now also remembers what it provisioned and reconciles on change
   that was never bound, nothing is remembered and nothing is deleted; the pre-P4 path is unchanged
   and its tests are byte-identical.
 
+### Sticky label removal
+
+A bound model's whose-turn labels (`labels.entries` bound to a state) are kept in step with the item
+by the stage reconciler, so a label a maintainer removes would come back on the next pass. With
+`workflow.sticky_label_removal` (default `true`; `WorkflowConfig.StickyLabelRemoval`) the hive
+leaves it off.
+
+- **Detection.** After each pass the reconciler remembers which of the state's model labels were on
+  the item and under which *fingerprint* (head SHA, model state, stage, open/merged/draft). A label
+  that was there and is missing from a later read, with no hive write in between, was removed by
+  someone else, so it is recorded as a suppression keyed by (item, label). The record keeps the
+  fingerprint and the time but not who removed it: the removal is found by comparing reads, not by
+  the webhook actor. Facts read before the hive's own last write are ignored, and labels the hive
+  removes itself are never remembered as expected, so they never suppress.
+- **Effect.** While the fingerprint is unchanged the label is left out of what the reconciler
+  writes. Stage labels (`stage/*`), roles, gates and labels the model does not bind to a state are
+  unaffected. A person putting the label back clears the suppression.
+- **Clears** when the head SHA or the model state changes, the item is merged, or the setting is
+  turned off (turning it off forgets every suppression).
+- **Persistence.** Suppressions live in `sticky-label-removals.json` under the workflows data root
+  (`data.workflows_dir`, `HIVE_WORKFLOWS_DATA_DIR`), survive restarts, and an item untouched for 30
+  days is dropped.
+- **Settings.** Settings → Repos, under the first bound repository's workflow row; owners only,
+  `PUT /api/workflows/sticky-label-removal {enabled}`, applied on the next pass with no restart.
+
 ### Model replies as human-gate commands
 
 A model's `replies[state]` lists the verbs a human may answer the gate with. They now flow through
