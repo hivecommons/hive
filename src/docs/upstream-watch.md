@@ -81,15 +81,19 @@ repo under `upstream_watch.repos`, in key order, one pass:
    at least one touched file must exist on the fork's default branch. An item
    with none is recorded as `skipped`. Releases carry no file list and are
    always applicable.
-5. Files an issue for the rest, titled `upstream: <upstream title>`, with the
+5. Checks whether the fork already carries the change (see
+   [Already in the fork](#already-in-the-fork)). An item it carries is
+   recorded as `skipped` with the reason `already in the fork as <sha>
+   (<how>)`, and no issue is filed for it.
+6. Files an issue for the rest, titled `upstream: <upstream title>`, with the
    upstream link, a summary of the upstream body, the class, the affected
    files, the difficulty estimate and a hidden marker such as
    `<!-- upstream-ref: owner/repo#123 -->` (`owner/repo@<tag>` for a
    release). The configured `label` (default `upstream/port`) is applied.
    Mentions copied from upstream are neutralised so nobody upstream is pinged.
-6. Advances the watermark past every item that was filed, skipped or
+7. Advances the watermark past every item that was filed, skipped or
    deduplicated.
-7. Reconciles every previously filed ref against its fork issue: still open
+8. Reconciles every previously filed ref against its fork issue: still open
    leaves it `filed` (surfaced), closed as completed becomes `ported`, closed
    as *not planned* or labelled `upstream/dismissed` becomes `dismissed`. A
    ref filed earlier in the very same pass is left alone — it was just
@@ -117,6 +121,51 @@ the start point is still large. A GitHub error
 stops the repo's pass the same way, after saving what was already handled.
 Cancelling the hive's context stops the loop between items with the state
 saved.
+
+## Already in the fork
+
+A fork that keeps up with its upstream, by merging it, cherry-picking from it
+or carrying a copy of its history with rewritten hashes, already has most
+upstream changes by the time the watch lists them. Before filing, the watch
+checks the fork's default branch through the GitHub commits API, without a
+checkout:
+
+- The upstream change is one commit: a PR's merge commit (the whole PR for a
+  squash merge, its last commit for a rebase merge) or the commit a release's
+  tag points to.
+- If the fork's branch holds that very commit (shared history), it is present.
+- Otherwise the fork's commits from one day before the upstream commit's
+  dates to seven days after them (at most 300 commits) are candidates when
+  they share its subject or its author date, both of which a history rewrite
+  or a cherry-pick keeps. At most five candidates are fetched.
+- A candidate carries the change when its patch-id matches: the added and
+  removed lines per file, with line numbers and whitespace ignored. A subject
+  match whose diff differs does not count, since subjects collide (every
+  `chore: bumping version` looks alike).
+- When a diff cannot be compared (a binary without a blob SHA, a patch too
+  large for GitHub to return, 300 files or more), nothing proves the content
+  is the same, so the candidate does not count. The subject and author date
+  only select candidates; they never decide.
+
+A change the fork took outside that window, or ported by hand with a
+different diff, is not recognised and is filed as before. A GitHub error
+during the check stops the repo's pass like any other error: the item is
+neither filed nor skipped, and the watermark stays before it so the next pass
+retries it.
+
+The same check serves whoever closes the issue. The watch records the
+verdict (and the upstream commit it checked) on every ref it files, and on
+each pass rechecks up to five open filed refs, oldest verdict first, with the
+fork window extended to the present so a port that lands after filing is
+found. A recheck error clears that ref's verdict and is reported like any
+other error. The kick for an issue with the upstream-port label and a
+well-formed marker then carries one line with that verdict: the fork commit
+that already carries the change and how it matched, that no commit carries
+it (a hand port with a different diff is not detected), or `unknown` when
+the watch has no verdict for the issue (for example an issue filed before
+the verdict was recorded). The line never closes, edits or suppresses an
+issue; a matching commit subject alone is not evidence that the change is in
+the fork.
 
 ## Dedupe and dismissal
 
@@ -216,7 +265,7 @@ and never polls GitHub, so refreshing the panel costs no API quota. `state` is t
 recorded outcome as the watch knows it — `surfaced` while the fork issue is
 open, `ported` once the issue is completed, `dismissed` when it was closed as
 *not planned* or labelled `upstream/dismissed`, `skipped` when no touched file
-exists in the fork. A repo that is configured but has never run appears with
+exists in the fork or the fork already carries the change. A repo that is configured but has never run appears with
 empty times and zero counts; an unreadable state file is reported as
 `state_error` rather than silently looking idle.
 

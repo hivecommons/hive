@@ -60,6 +60,12 @@ type Options struct {
 	Label string
 	// MaxIssuesPerRun caps issues filed per run. Zero or less means no cap.
 	MaxIssuesPerRun int
+	// History is the commit history the presence check reads to skip an
+	// upstream change the fork already carries (see Present) and to keep
+	// each open filed ref's verdict current for the upstream-port kick. Nil
+	// skips the check, so every applicable item is filed and no verdict is
+	// recorded.
+	History CommitHistory
 	// StartFrom, when set, is where a first pass starts instead of the
 	// fork point (Source.ForkPoint). It is ignored once the repo has
 	// history: any saved ref or a non-zero watermark.
@@ -79,7 +85,8 @@ func (o Options) now() time.Time {
 type Result struct {
 	// Filed are refs a new fork issue was opened for.
 	Filed []string
-	// Skipped are refs judged not applicable to the fork.
+	// Skipped are refs judged not applicable to the fork, or whose change
+	// the fork already carries.
 	Skipped []string
 	// Deduped are refs already recorded in state or found on the fork by
 	// their marker.
@@ -208,7 +215,9 @@ func (w *Watch) process(ctx context.Context, rs *RepoState, res *Result, justFil
 	return nil
 }
 
-// handle judges one unseen item and files, skips or dedupes it.
+// handle judges one unseen item and files, skips or dedupes it. An item the
+// fork already carries (Present) is skipped before the marker search, so no
+// issue is ever filed for it.
 func (w *Watch) handle(ctx context.Context, rs *RepoState, res *Result, item Item, filed *int, justFiled map[string]bool) error {
 	now := w.opts.now()
 	j, err := Judge(ctx, w.contents, item)
@@ -219,6 +228,20 @@ func (w *Watch) handle(ctx context.Context, rs *RepoState, res *Result, item Ite
 		rs.Put(Outcome{Ref: item.Ref, Status: StatusSkipped, ItemTime: item.Timestamp, Reason: j.Reason}, now)
 		res.Skipped = append(res.Skipped, item.Ref)
 		return nil
+	}
+	present, forkSHA, how, err := Present(ctx, w.opts.History, item)
+	if err != nil {
+		return fmt.Errorf("presence check: %w", err)
+	}
+	if present {
+		rs.Put(Outcome{Ref: item.Ref, Status: StatusSkipped, ItemTime: item.Timestamp,
+			Reason: fmt.Sprintf("already in the fork as %s (%s)", shortSHA(forkSHA), how)}, now)
+		res.Skipped = append(res.Skipped, item.Ref)
+		return nil
+	}
+	var verdict *PresenceVerdict
+	if w.opts.History != nil {
+		verdict = &PresenceVerdict{CheckedAt: now}
 	}
 	existing, found, err := w.filer.FindMarker(ctx, Marker(w.opts.Upstream, item))
 	if err != nil {
@@ -232,7 +255,8 @@ func (w *Watch) handle(ctx context.Context, rs *RepoState, res *Result, item Ite
 			res.Dismissed = append(res.Dismissed, item.Ref)
 			return nil
 		}
-		rs.Put(Outcome{Ref: item.Ref, Status: StatusFiled, ItemTime: item.Timestamp, IssueNumber: existing.Number}, now)
+		rs.Put(Outcome{Ref: item.Ref, Status: StatusFiled, ItemTime: item.Timestamp, IssueNumber: existing.Number,
+			UpstreamCommit: item.MergeCommitSHA, Presence: verdict}, now)
 		res.Deduped = append(res.Deduped, item.Ref)
 		return nil
 	}
@@ -240,7 +264,8 @@ func (w *Watch) handle(ctx context.Context, rs *RepoState, res *Result, item Ite
 	if err != nil {
 		return fmt.Errorf("file issue: %w", err)
 	}
-	rs.Put(Outcome{Ref: item.Ref, Status: StatusFiled, ItemTime: item.Timestamp, IssueNumber: number}, now)
+	rs.Put(Outcome{Ref: item.Ref, Status: StatusFiled, ItemTime: item.Timestamp, IssueNumber: number,
+		UpstreamCommit: item.MergeCommitSHA, Presence: verdict}, now)
 	res.Filed = append(res.Filed, item.Ref)
 	justFiled[item.Ref] = true
 	*filed++
@@ -253,7 +278,8 @@ func (w *Watch) handle(ctx context.Context, rs *RepoState, res *Result, item Ite
 // earlier in this very call to process, since a freshly opened issue is
 // certainly still open, and stops at the first error so the rest are
 // retried next run; the watermark is left alone, since it already moved
-// past these refs when they were first filed.
+// past these refs when they were first filed. The refs whose issue is still
+// open then get their presence verdict refreshed (recheckPresence).
 func (w *Watch) reconcile(ctx context.Context, rs *RepoState, res *Result, justFiled map[string]bool) error {
 	refs := make([]string, 0, len(rs.Refs))
 	for ref, rec := range rs.Refs {
@@ -264,6 +290,7 @@ func (w *Watch) reconcile(ctx context.Context, rs *RepoState, res *Result, justF
 	}
 	sort.Strings(refs)
 	now := w.opts.now()
+	var open []string
 	for _, ref := range refs {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -275,6 +302,9 @@ func (w *Watch) reconcile(ctx context.Context, rs *RepoState, res *Result, justF
 		outcome, found, err := w.filer.GetIssue(ctx, rec.IssueNumber)
 		if err != nil {
 			return fmt.Errorf("%s (issue #%d): %w", ref, rec.IssueNumber, err)
+		}
+		if found && outcome.Open {
+			open = append(open, ref)
 		}
 		if !found || outcome.Open {
 			continue
@@ -289,7 +319,59 @@ func (w *Watch) reconcile(ctx context.Context, rs *RepoState, res *Result, justF
 			res.Ported = append(res.Ported, ref)
 		}
 	}
-	return nil
+	return w.recheckPresence(ctx, rs, open, now)
+}
+
+// recheckPresence runs Present again, with the fork window reaching to now,
+// for at most presenceRechecksPerRun of the open filed refs, least recently
+// checked first, and records each verdict for the upstream-port kick. It only
+// reads the fork and only changes the verdict: the ref stays filed and its
+// issue is never touched. A check that fails clears the verdict, so the kick
+// says unknown rather than repeat a stale one, and the error is returned
+// after the rest are checked. A PR filed before its merge commit was recorded
+// cannot be checked and keeps no verdict.
+func (w *Watch) recheckPresence(ctx context.Context, rs *RepoState, open []string, now time.Time) error {
+	if w.opts.History == nil {
+		return nil
+	}
+	type candidate struct {
+		rec  *RefRecord
+		item Item
+	}
+	var due []candidate
+	for _, ref := range open {
+		rec, ok := rs.Record(ref)
+		if !ok {
+			continue
+		}
+		if item, ok := recheckItem(rec); ok {
+			due = append(due, candidate{rec: rec, item: item})
+		}
+	}
+	checkedAt := func(c candidate) time.Time {
+		if c.rec.Presence == nil {
+			return time.Time{}
+		}
+		return c.rec.Presence.CheckedAt
+	}
+	sort.SliceStable(due, func(i, j int) bool { return checkedAt(due[i]).Before(checkedAt(due[j])) })
+	if len(due) > presenceRechecksPerRun {
+		due = due[:presenceRechecksPerRun]
+	}
+	var errs error
+	for _, c := range due {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(errs, err)
+		}
+		found, forkSHA, how, err := presentUntil(ctx, w.opts.History, c.item, now)
+		if err != nil {
+			c.rec.Presence = nil
+			errs = errors.Join(errs, fmt.Errorf("%s presence check: %w", c.rec.Ref, err))
+			continue
+		}
+		c.rec.Presence = &PresenceVerdict{Present: found, ForkSHA: forkSHA, How: how, CheckedAt: now}
+	}
+	return errs
 }
 
 // startPoint returns where a first pass starts: Options.StartFrom when set,

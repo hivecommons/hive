@@ -3850,6 +3850,9 @@ func (b *boot) bootSupervision() {
 	// Dashboard maintainer notes on a listed item ride its kick as private
 	// context (pkg/scheduler/kick_maintainer_notes.go).
 	b.sched.SetMaintainerNotesLookup(maintainernotes.Default().List)
+	// #20911: an upstream-port issue's kick carries the upstream watch's
+	// presence verdict, the same check the filing used.
+	b.sched.SetUpstreamPresenceLookup(upstreamPresenceLookup(b.cfg.Project.Org, loadUpstreamWatchState))
 	// The repo's effective merge policy and who last changed it ride the
 	// kick, so agents do not recommend undoing an owner's deliberate change
 	// (pkg/scheduler/kick_merge_policy.go).

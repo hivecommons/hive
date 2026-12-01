@@ -11,6 +11,19 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-01 (v6.74.0)
+
+### Added
+
+- **Agents now see a repo's merge policy and who last changed it.** Every agent kick that names a repo carries a read-only `MERGE POLICY` section with that repo's `auto_merge.human_merge_paths`, `human_merge_pin_only` and the `required_checks` that apply, each with when it was last changed and by whom, taken from the `config_auto_merge` audit entries. Those entries now name the fields and repos a merge-settings save changed (only names, never values). Every lane's `stage/045-needs-decision` rule tells the agent to check this before recommending a merge-policy change, and to propose fixing the repo's docs, CI or audit rather than undoing an owner's recent, deliberate change. On Danathar/goodreads-mcp#488 the scanner recommended re-adding paths the owner had removed on purpose a week earlier.
+
+### Fixed
+
+- Dashboard: the Overview "Usage left" panel now lists each agent under the provider it actually runs on, including a backend switched from the dashboard and restored after a restart, instead of the backend in the saved config. Gateway spend rows follow the same rule ([#20890](https://github.com/hivecommons/hive/issues/20890)).
+- **Review feedback goes to the agent allowed to answer it.** When another agent's PR request had been answered with an existing hive PR (reused, or redirected as a duplicate), the review-feedback sweep kicked that later agent, but the proxy lets only the agent that opened the PR reply in its review threads, so every reply was refused and a person was asked to post the drafts. The sweep now routes feedback to the agent that opened the PR, the same agent the proxy's review-thread gate allows.
+- A PR that moves on from `stage/071-needs-author` or `stage/085-needs-decision`, for example to `stage/090-ready-for-human-merge`, no longer keeps notes saying it is still there: the status card drops its "held at 071" section, and the 085 needs-decision comment is edited to say it is superseded and where the PR is now (projectbluefin/server#653).
+- Contributors can be assigned an issue filed by the hive's own account or another trusted author that carries `needs-triage`: the live check right before assignment, and the periodic re-check of running tasks, now pass over that label for a trusted author exactly as the contributor queue does, instead of refusing every such issue with `contribute skip label: needs-triage` (#20885).
+
 ## 2026-12-01 (v6.73.0)
 
 ### Added

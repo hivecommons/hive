@@ -73,6 +73,7 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	s.mux.HandleFunc("PUT /api/config/advisor/roles", s.handleAdvisorRolesPut)
 	s.mux.HandleFunc("PUT /api/config/advisor/agent/{name}", s.handleAdvisorAgentPut)
 	s.mux.HandleFunc("GET /api/providers/headroom", s.handleProvidersHeadroom)
+	s.mux.HandleFunc("GET /api/agents/identity", s.handleAgentsIdentity)
 	s.mux.HandleFunc("GET /api/presence", s.handlePresenceSnapshot)
 	s.mux.HandleFunc("POST /api/presence", s.handlePresence)
 	s.mux.HandleFunc("GET /api/prompt-history", s.handlePromptHistory)

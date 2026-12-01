@@ -56,31 +56,6 @@ func (s *Scheduler) upstreamPortDiffURL(issue github.Issue) string {
 	return upstreamwatch.MarkerDiffURL(ref)
 }
 
-// isUpstreamPortIssue reports whether issue carries a configured
-// upstream-port label.
-func (s *Scheduler) isUpstreamPortIssue(issue github.Issue) bool {
-	if s == nil || s.cfg == nil || len(s.cfg.UpstreamWatch.Repos) == 0 {
-		return false
-	}
-	return hasAnyIssueLabel(issue.Labels, s.upstreamPortLabels())
-}
-
-// upstreamPortLabels is the set of labels the upstream watch files issues
-// with across the configured repos (per-repo `label`, defaulting to
-// upstream/port). A label is matched against this whole set rather than the
-// issue's own repo entry because a kick list can span repos.
-func (s *Scheduler) upstreamPortLabels() []string {
-	labels := make([]string, 0, len(s.cfg.UpstreamWatch.Repos))
-	for _, rc := range s.cfg.UpstreamWatch.Repos {
-		label := strings.TrimSpace(rc.Label)
-		if label == "" {
-			label = config.DefaultUpstreamWatchLabel
-		}
-		labels = append(labels, label)
-	}
-	return labels
-}
-
 // spekPublishedContext is the Spek hand-off block for an issue carrying the
 // publish marker (pkg/spekmarker, spektacular#114): the RFC link and the spek
 // name/artifact id, so the fixer builds against the spek's acceptance
@@ -195,6 +170,7 @@ func (s *Scheduler) formatIssueListWithPolicyForAgent(issues []github.Issue, ref
 		if diff := s.upstreamPortDiffURL(issue); diff != "" {
 			b.WriteString(fmt.Sprintf("    ↳ upstream patch: %s — read it first, then port the change to this fork by hand; do not cherry-pick across repos\n", diff))
 		}
+		b.WriteString(s.upstreamPresenceContext(issue))
 		if s.isUpstreamPortIssue(issue) {
 			b.WriteString(fmt.Sprintf("    ↳ if you merge the upstream branch into this fork instead, title the PR `chore: sync upstream <range>` and label it `%s` so hive lands it as a merge commit, not a squash\n", github.UpstreamSyncLabel))
 		}
