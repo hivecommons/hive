@@ -89,3 +89,27 @@ func TestPushBranchExports(t *testing.T) {
 		t.Fatalf("queue = %v, %v; want a sticky directory", fi, err)
 	}
 }
+
+// ReadOwnedFile returns the bytes and the fstat of the descriptor they came
+// from, and refuses a symlink rather than following it.
+func TestReadOwnedFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state.json")
+	if err := os.WriteFile(path, []byte(`[]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b, fi, err := ReadOwnedFile(path, requestMaxBytes)
+	if err != nil || string(b) != `[]` || fi == nil || !fi.Mode().IsRegular() {
+		t.Fatalf("ReadOwnedFile = %q, %v, %v", b, fi, err)
+	}
+	if uid := FileInfoOwnerUID(fi); uid != -1 && uid != os.Geteuid() {
+		t.Errorf("FileInfoOwnerUID = %d, want %d", uid, os.Geteuid())
+	}
+	link := filepath.Join(dir, "link.json")
+	if err := os.Symlink(path, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := ReadOwnedFile(link, requestMaxBytes); err == nil || !IsRequestFileRejected(err) {
+		t.Fatalf("ReadOwnedFile(symlink) err = %v, want a rejection", err)
+	}
+}

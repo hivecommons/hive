@@ -2,6 +2,7 @@ package github
 
 import (
 	"errors"
+	"io/fs"
 	"log/slog"
 	"time"
 )
@@ -24,6 +25,22 @@ func ReadRequestFile(path string) ([]byte, error) {
 // file is unsafe (symlink, FIFO, oversize) rather than merely gone.
 func IsRequestFileRejected(err error) bool {
 	return errors.Is(err, errDropBoxFileRejected)
+}
+
+// ReadOwnedFile reads path once without following a symlink or blocking on
+// a FIFO, and returns its bytes (at most maxBytes) together with the fstat of
+// the descriptor they were read from, so the caller's type, mode and owner
+// checks (FileInfoOwnerUID) apply to exactly those bytes. A symlink, a
+// non-regular file or an oversize file returns an error for which
+// IsRequestFileRejected is true.
+func ReadOwnedFile(path string, maxBytes int64) ([]byte, fs.FileInfo, error) {
+	return readUntrustedFile(path, maxBytes)
+}
+
+// FileInfoOwnerUID returns the UID that owns the file fi describes, or -1
+// when the platform does not report one.
+func FileInfoOwnerUID(fi fs.FileInfo) int {
+	return fileOwnerUID(fi)
 }
 
 // RequestFileOwnerUID returns the UID that owns path, or -1 when it cannot be
