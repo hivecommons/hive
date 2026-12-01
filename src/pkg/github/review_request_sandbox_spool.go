@@ -57,13 +57,12 @@ import (
 // relies on.
 //
 // The spool is typed (hivecommons/hive#18572, #18573). An envelope's kind
-// says which relay a request is for: review (the default, hive-review),
-// issue (hive-open-issue) or topic (hive-topic). Each kind is staged in its
-// own dir and runs through the handler that serves it in-pod:
-// handleOneReviewRequest, handleOneIssueRequest, or the topic handler cmd/hive
-// installs over the agents' bead stores. The kind is bound into the MAC
-// (crux.SandboxSpoolMAC), so a request signed as one kind is refused as any
-// other, and the seen-MAC replay guard is shared across kinds.
+// selects review, issue, topic, or step, staged separately and delivered to
+// handleOneReviewRequest, handleOneIssueRequest, the topic relay, or the step
+// handler respectively. The manifest's agent supplies attribution for every
+// kind. The kind is bound into the MAC (crux.SandboxSpoolMAC), so a request
+// signed as one kind is refused as any other, and the seen-MAC replay guard
+// is shared across kinds.
 
 // sandboxReviewSpoolsDirForTest lets tests point the relay at a temp dir.
 var sandboxReviewSpoolsDirForTest string
@@ -168,6 +167,7 @@ func (c *Client) processSandboxReviewSpools(ctx context.Context, nowFn func() ti
 		c.processReviewRequestDir(ctx, staging, src, nowFn)
 		c.processSandboxIssueDir(ctx, stagingFor(staging, crux.SandboxSpoolKindIssue), src, nowFn)
 		c.processSandboxTopicDir(ctx, stagingFor(staging, crux.SandboxSpoolKindTopic), src, nowFn)
+		c.processSandboxStepDir(ctx, stagingFor(staging, crux.SandboxSpoolKindStep), s.Agent, nowFn)
 	})
 }
 

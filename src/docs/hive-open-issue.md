@@ -73,6 +73,17 @@ hive-open-issue edit-pr --repo <owner/repo> <number|url> [--title "<t>"] [--body
 | `--number` | — | comment, claim, close, label, request-review, edit-pr | the issue/PR number; a bare positional number or a `.../issues/N` or `.../pull/N` URL is also accepted |
 | `--dry-run` | `-n` | all | validate the arguments and print the exact request that would be written, then exit `0` **without writing it** — nothing is created, commented, claimed, or closed. **This is how you test the tool.** A live call creates a real GitHub issue/comment/label change under the hive's App identity |
 
+Issue creation requires a meaningful title and body, checked by both relays
+before authorization or quota is consumed. The default minimums are 8 title
+characters (excluding the `[agent]` tag) and 20 body characters, after
+trimming whitespace. Titles `x`, `test`, and `foo` are refused as placeholders.
+Operators can set `HIVE_ISSUE_MIN_TITLE_LENGTH` and
+`HIVE_ISSUE_MIN_BODY_LENGTH` on the hive process to positive character counts;
+unset or invalid values use the defaults. Refusals include retry guidance and
+are logged with the requesting agent. Use `--dry-run` to probe the tool instead
+of filing a real issue. Its report check uses the local environment's minimums;
+the relay's settings are authoritative and may differ.
+
 ### `--repo` is validated before anything is written
 
 Every shape checks `--repo` first, and a refusal exits `2` with the reason and

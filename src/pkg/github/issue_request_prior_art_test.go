@@ -113,7 +113,7 @@ func TestIssueRequestWatcher_PriorArtFilingVerdict(t *testing.T) {
 		},
 		{
 			name:  "non-feature kind: never searched, files unchanged",
-			title: "[bug] relay drops requests", body: "It drops them.", confidence: 90,
+			title: "[bug] relay drops requests", body: "It drops them during processing.", confidence: 90,
 			wantCreated: true,
 			wantNoBody:  []string{priorart.FindingsMarker},
 		},

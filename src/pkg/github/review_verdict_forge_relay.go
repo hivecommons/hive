@@ -40,10 +40,9 @@ const SandboxSpoolKindUnsupported = "this sandbox spool request kind is not serv
 // ServeSandboxSpools drains every registered sandbox spool for a relay with
 // no GitHub REST client (hivecommons/hive#20308). The manifest checks, MAC
 // verification, replay guard, staging and result mirroring are the review
-// watcher's own (drainSandboxSpools); only the handler of a staged review
-// request differs, and review serves it. A staged issue or topic request is
-// answered with SandboxSpoolKindUnsupported, so the sandbox does not wait on
-// it and the manifest can be pruned once its kick ends.
+// watcher's own (drainSandboxSpools). Review requests go to review, step
+// requests to the configured step handler, and issue and topic requests are
+// answered with SandboxSpoolKindUnsupported.
 func (c *Client) ServeSandboxSpools(ctx context.Context, nowFn func() time.Time, review SandboxSpoolReviewHandler) {
 	if c == nil || review == nil {
 		return
@@ -65,6 +64,7 @@ func (c *Client) ServeSandboxSpools(ctx context.Context, nowFn func() time.Time,
 		for _, path := range spoolRequestPaths(stagingFor(staging, crux.SandboxSpoolKindTopic)) {
 			c.finishSandboxTopicRequest(path, ".rejected", SandboxTopicResponse{Error: SandboxSpoolKindUnsupported}, nowFn)
 		}
+		c.processSandboxStepDir(ctx, stagingFor(staging, crux.SandboxSpoolKindStep), s.Agent, nowFn)
 	})
 }
 
