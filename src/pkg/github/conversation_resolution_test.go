@@ -287,7 +287,7 @@ func TestResolveOwnReviewThreadsForHumanMerge_AuthorReply(t *testing.T) {
 			if !out.Cleared() || out.Resolved != 1 || out.OwnAuthorAnswered != 1 || out.OwnAnswered != 0 || !slices.Equal(m.resolved, []string{"T-x"}) {
 				t.Fatalf("outcome = %+v resolved=%v, want the author-answered note resolved and counted", out, m.resolved)
 			}
-			if r := m.replies["T-x"]; len(r) != 1 || r[0] != ownThreadsReadyReply {
+			if r := m.replies["T-x"]; len(r) != 1 || !strings.HasPrefix(r[0], ownThreadsReadyReply+"\n\n"+AttributionTrailerPrefix) {
 				t.Fatalf("replies = %q, want the hive's one reply before the resolve", r)
 			}
 			if got, want := api.opList(), []string{"reply:T-x", "resolve:T-x"}; !slices.Equal(got, want) {
