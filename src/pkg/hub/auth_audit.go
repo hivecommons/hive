@@ -181,25 +181,40 @@ func (s *HubServer) reportURLHealth(hives []RegistryEntry, clusterProbed, cluste
 // best-effort: failure to alert is logged but never fatal. The log Warn above
 // is always emitted regardless, so an external log-based alert still fires.
 func (s *HubServer) pushAuthAuditAlert(message string) {
-	message = prosefilter.Sanitize(message)
+	s.pushNtfy("auth audit", "Hive: WIDE-OPEN spoke detected", "warning,lock", message)
+}
+
+// pushNtfy posts a high-priority ntfy notification when HIVE_NTFY_SERVER and
+// HIVE_NTFY_TOPIC are configured, and reports whether it was accepted.
+func (s *HubServer) pushNtfy(logPrefix, title, tags, message string) bool {
 	server := strings.TrimRight(os.Getenv("HIVE_NTFY_SERVER"), "/")
 	topic := os.Getenv("HIVE_NTFY_TOPIC")
 	if server == "" || topic == "" {
-		return // no ntfy configured — the Warn log is the alert channel
+		return false
 	}
-	req, err := http.NewRequest(http.MethodPost, server+"/"+topic, strings.NewReader(message))
+	req, err := http.NewRequest(http.MethodPost, server+"/"+topic, strings.NewReader(prosefilter.Sanitize(message)))
 	if err != nil {
-		s.logger.Warn("auth audit: failed to build ntfy request", "error", err)
-		return
+		s.logger.Warn(logPrefix+": failed to build ntfy request", "error", err)
+		return false
 	}
-	req.Header.Set("Title", "Hive: WIDE-OPEN spoke detected")
+	req.Header.Set("Title", title)
 	req.Header.Set("Priority", "high")
-	req.Header.Set("Tags", "warning,lock")
-	client := &http.Client{Timeout: authAuditProbeTimeout}
+	if tags != "" {
+		req.Header.Set("Tags", tags)
+	}
+	client := &http.Client{Timeout: ntfyPushTimeout}
 	resp, err := client.Do(req)
 	if err != nil {
-		s.logger.Warn("auth audit: ntfy push failed", "error", err)
-		return
+		s.logger.Warn(logPrefix+": ntfy push failed", "error", err)
+		return false
 	}
 	_ = resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		s.logger.Warn(logPrefix+": ntfy rejected notification", "status", resp.StatusCode)
+		return false
+	}
+	return true
 }
+
+// ntfyPushTimeout bounds one ntfy notification request.
+const ntfyPushTimeout = 8 * time.Second

@@ -68,7 +68,17 @@ type hostedPodIncidentView struct {
 	CSICorrelated bool      `json:"csiCorrelated,omitempty"`
 }
 
-func hostedPodView(incident hostedPodIncident) *hostedPodIncidentView {
+// redactHostedPodIncident drops raw Kubernetes text, node names and
+// cross-hive correlation, which are infrastructure detail only hub admins see.
+func redactHostedPodIncident(incident hostedPodIncident, isAdmin bool) hostedPodIncident {
+	if isAdmin {
+		return incident
+	}
+	return hostedPodIncident{ClusterID: incident.ClusterID, Namespace: incident.Namespace, Since: incident.Since}
+}
+
+func hostedPodView(incident hostedPodIncident, isAdmin bool) *hostedPodIncidentView {
+	incident = redactHostedPodIncident(incident, isAdmin)
 	return &hostedPodIncidentView{
 		Reason:        incident.Reason,
 		Node:          incident.Node,
@@ -91,7 +101,8 @@ func hostedPodIncidentReason(incident hostedPodIncident) string {
 	return reason
 }
 
-func hostedPodVerdict(incident hostedPodIncident, queuedWork, level int) *HealthVerdict {
+func hostedPodVerdict(incident hostedPodIncident, isAdmin bool, queuedWork, level int) *HealthVerdict {
+	incident = redactHostedPodIncident(incident, isAdmin)
 	return &HealthVerdict{
 		State:       HealthStateRed,
 		Reason:      hostedPodIncidentReason(incident),

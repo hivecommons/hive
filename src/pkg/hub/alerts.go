@@ -9,8 +9,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/hivecommons/hive/pkg/prosefilter"
 )
 
 // alertProvStatusError is the SaaS provisioning status that means the provision
@@ -132,7 +130,9 @@ const (
 	// example) is a real case. Whether overlap should ever BLOCK assignment, and
 	// how such a repo would be allowlisted, is still open on #5691 — so this
 	// reports and does not refuse.
-	AlertTypeRepoOverlap       = "repo-overlap"
+	AlertTypeRepoOverlap = "repo-overlap"
+	// AlertTypeHostedPodNotReady: a hosted hive has had no ready pod past the
+	// HIVE_HOSTED_POD_NO_READY_THRESHOLD. Always critical.
 	AlertTypeHostedPodNotReady = "hosted-pod-not-ready"
 )
 
@@ -1708,7 +1708,12 @@ func (s *HubServer) runHostedPodHealth() {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 	for {
-		s.updateHostedPodIncidents(tracker.poll(s, time.Now()))
+		incidents := tracker.poll(s, time.Now())
+		// Unloaded tracker state yields no incidents; applying that would
+		// prune the notified set and re-notify recurring incidents.
+		if tracker.loaded {
+			s.updateHostedPodIncidents(incidents)
+		}
 		select {
 		case <-ticker.C:
 		case <-s.saveLoopStop:
@@ -1760,28 +1765,5 @@ func (s *HubServer) updateHostedPodIncidents(incidents map[string]hostedPodIncid
 }
 
 func (s *HubServer) pushHostedPodAlert(message string) bool {
-	server := strings.TrimRight(os.Getenv("HIVE_NTFY_SERVER"), "/")
-	topic := os.Getenv("HIVE_NTFY_TOPIC")
-	if server == "" || topic == "" {
-		return false
-	}
-	req, err := http.NewRequest(http.MethodPost, server+"/"+topic, strings.NewReader(prosefilter.Sanitize(message)))
-	if err != nil {
-		s.logger.Warn("hosted pod alert: failed to build ntfy request", "error", err)
-		return false
-	}
-	req.Header.Set("Title", "Hive: hosted pod not ready")
-	req.Header.Set("Priority", "high")
-	client := &http.Client{Timeout: authAuditProbeTimeout}
-	resp, err := client.Do(req)
-	if err != nil {
-		s.logger.Warn("hosted pod alert: ntfy push failed", "error", err)
-		return false
-	}
-	_ = resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		s.logger.Warn("hosted pod alert: ntfy rejected notification", "status", resp.StatusCode)
-		return false
-	}
-	return true
+	return s.pushNtfy("hosted pod alert", "Hive: hosted pod not ready", "", message)
 }

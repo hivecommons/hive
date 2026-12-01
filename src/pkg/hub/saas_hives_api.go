@@ -1213,8 +1213,8 @@ func (s *HubServer) buildMyHivesResponse(username string, queryValues url.Values
 			result[i].HealthVerdict = &verdict
 		}
 		if incident, ok := podIncidents[result[i].ID]; ok {
-			result[i].HostedPodIncident = hostedPodView(incident)
-			result[i].HealthVerdict = hostedPodVerdict(incident, queuedWork, result[i].ACMMLevel)
+			result[i].HostedPodIncident = hostedPodView(incident, isAdmin)
+			result[i].HealthVerdict = hostedPodVerdict(incident, isAdmin, queuedWork, result[i].ACMMLevel)
 		}
 
 		// Sparkline history dominated this payload: at 42 hives the two series

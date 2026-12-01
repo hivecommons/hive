@@ -12,14 +12,24 @@ import (
 	"time"
 )
 
+func TestHostedPodIncidentRedactedForNonAdmin(t *testing.T) {
+	incident := hostedPodIncident{Reason: "FailedMount /mnt/pvc-1", Node: "worker-1", Since: time.Now(), CSICorrelated: true}
+	body, _ := json.Marshal(MyHiveEntry{HostedPodIncident: hostedPodView(incident, false), HealthVerdict: hostedPodVerdict(incident, false, 0, 1)})
+	for _, leak := range []string{"FailedMount", "worker-1", "pvc-1", "other hives", "csiCorrelated"} {
+		if strings.Contains(string(body), leak) {
+			t.Fatalf("non-admin payload leaks %q: %s", leak, body)
+		}
+	}
+}
+
 func TestHostedPodIncidentVerdictAndAlert(t *testing.T) {
 	since := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	incident := hostedPodIncident{Reason: "FailedMount", Node: "worker-1", Since: since, CSICorrelated: true}
-	verdict := hostedPodVerdict(incident, 3, 4)
+	verdict := hostedPodVerdict(incident, true, 3, 4)
 	if verdict.State != HealthStateRed || !strings.Contains(verdict.Reason, "FailedMount") || !strings.Contains(verdict.Reason, "worker-1") || !strings.Contains(verdict.Reason, "other hives") {
 		t.Fatalf("verdict = %+v", verdict)
 	}
-	entry := MyHiveEntry{RegistryEntry: RegistryEntry{ID: "hosted-a", Online: false}, HostedPodIncident: hostedPodView(incident), HealthVerdict: verdict}
+	entry := MyHiveEntry{RegistryEntry: RegistryEntry{ID: "hosted-a", Online: false}, HostedPodIncident: hostedPodView(incident, true), HealthVerdict: verdict}
 	body, err := json.Marshal(entry)
 	if err != nil {
 		t.Fatal(err)

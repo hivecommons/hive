@@ -26,7 +26,10 @@ Hosted hives also have a hub-side pod availability check. A hosted hive with
 no ready pod past the threshold is red even when its heartbeat is offline.
 Set the hub environment variable `HIVE_HOSTED_POD_NO_READY_THRESHOLD` to a Go
 duration such as `30m`; the default is `15m`. The reason and node, when
-available, appear in the WHY chip. A
+available, appear in the WHY chip for hub admins; other users see only that
+no pod is ready. `/api/saas/my-hives` entries carry this as `hostedPodIncident`
+(`reason`, `node`, `since`, `csiCorrelated`; `reason`, `node` and
+`csiCorrelated` are admin-only). A
 FailedMount affecting two or more hives on the same node is flagged as a
 likely node or CSI problem. The operator is notified once per observed
 incident; a ready pod clears the incident. A hub crash between notification
