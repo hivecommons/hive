@@ -173,6 +173,9 @@ type ReplyDraft struct {
 	Body      string    `json:"body"`
 	Agent     string    `json:"agent,omitempty"`
 	At        time.Time `json:"at"`
+	// Reason is why the proxy refused the reply (RefusalReason), "" when it
+	// gave none or the draft was recorded before reasons were kept.
+	Reason string `json:"reason,omitempty"`
 	// Transient marks a reply the proxy did not refuse but answered with a
 	// retryable 503 because its own GitHub lookup failed: the agent was told
 	// to retry and may have posted it since.
@@ -464,6 +467,7 @@ func (s *Store) RecordBlockedReply(key string, d ReplyDraft) error {
 	if d.Body == "" {
 		return nil
 	}
+	d.Reason = RefusalReason(d.Reason)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := s.get(key)

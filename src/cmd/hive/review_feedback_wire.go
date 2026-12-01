@@ -179,12 +179,12 @@ func recordRefusedReviewReply(store *reviewfeedback.Store, owner func(repo strin
 		r.Number = n
 	}
 	key := reviewfeedback.Key(r.Repo, r.Number)
-	err := store.RecordBlockedReply(key, reviewfeedback.ReplyDraft{InReplyTo: r.InReplyTo, Body: r.Body, Agent: r.Agent, At: r.At, Transient: r.Transient})
+	err := store.RecordBlockedReply(key, reviewfeedback.ReplyDraft{InReplyTo: r.InReplyTo, Body: r.Body, Agent: r.Agent, At: r.At, Reason: r.Reason, Transient: r.Transient})
 	if err != nil {
 		logger.Warn("review feedback: refused reply not kept for the needs-human note", "repo", r.Repo, "pr", r.Number, "agent", r.Agent, "error", err)
 		return
 	}
-	logger.Info("review feedback: reply refused by the proxy, kept for a person", "repo", r.Repo, "pr", r.Number, "agent", r.Agent, "in_reply_to", r.InReplyTo, "transient", r.Transient)
+	logger.Info("review feedback: reply refused by the proxy, kept for a person", "repo", r.Repo, "pr", r.Number, "agent", r.Agent, "in_reply_to", r.InReplyTo, "refusal_reason", reviewfeedback.RefusalReason(r.Reason), "transient", r.Transient)
 }
 
 // reviewFeedbackSource is the GitHub surface the sweep needs.
@@ -368,9 +368,10 @@ func (s reviewFeedbackSweep) run(ctx context.Context, parse func(key string) (re
 			s.captureRules(ctx, repo, number, redPRFixOwner(s.Owners[key]), fb.RuleCandidates, &res)
 		}
 		// Replies the agent drafted but the proxy refused (#19096): hand them
-		// to a person instead of letting them vanish.
+		// to a person instead of letting them vanish, saying why they were
+		// refused.
 		if drafts := s.Store.BlockedDraftsDue(key, s.Now, s.Limits.Window); len(drafts) > 0 {
-			s.needsHuman(ctx, key, repo, number, "the hive's proxy refused the reply, so it was not posted", nil, drafts, &res)
+			s.needsHuman(ctx, key, repo, number, reviewfeedback.RefusedReplyReason(drafts), nil, drafts, &res)
 		}
 		// A kick whose agent neither pushed nor replied is re-routed, then
 		// handed to a person (#19320).
@@ -490,7 +491,11 @@ func (s reviewFeedbackSweep) postNeedsHuman(ctx context.Context, key, repo strin
 	if len(drafts) == 0 && s.Store.NeedsHumanNoted(key) {
 		return
 	}
-	s.Logger.Warn("review feedback: cannot route to an agent, asking a person", "repo", repo, "pr", number, "reason", reason, "comments", numItems, "drafted_replies", len(drafts))
+	attrs := []any{"repo", repo, "pr", number, "reason", reason, "comments", numItems, "drafted_replies", len(drafts)}
+	if refusals := reviewfeedback.RefusalReasons(drafts); len(refusals) > 0 {
+		attrs = append(attrs, "refusal_reason", strings.Join(refusals, "; "))
+	}
+	s.Logger.Warn("review feedback: cannot route to an agent, asking a person", attrs...)
 	if err := s.Source.CreateIssueComment(ctx, repo, number, body); err != nil { // writeback:solicited a person's review feedback on this hive-authored PR
 		s.Logger.Warn("review feedback: needs-human note not posted", "repo", repo, "pr", number, "error", err)
 		return

@@ -757,7 +757,9 @@ func TestSpektacularRunner_StaleAndReplacedDocumentsAreRefused(t *testing.T) {
 	hub2, _, _, _ := spekHub(t)
 	spekLease(t, hub2, StagePlan, now)
 	ex2 := newSpekExec()
-	ex2.push(spektacular.KindPlan, spektacular.DocumentFinal, spektacular.DocumentDraft)
+	// Two final reports: the poll and the task-list read (which refuses a
+	// plan that is no longer final, #20858), then the draft.
+	ex2.push(spektacular.KindPlan, spektacular.DocumentFinal, spektacular.DocumentFinal, spektacular.DocumentDraft)
 	r2 := spekRunner(hub2, ex2)
 	old := runReceiptsDir
 	runReceiptsDir = filepath.Join(t.TempDir(), "not-a-dir")

@@ -603,6 +603,69 @@ func TestSpekHubExecutorPostExitStatusOutlivesStageDeadline(t *testing.T) {
 	}
 }
 
+// An image whose spektacular download was skipped still installs the hub
+// executor (the observer must keep watching, ADR-0021). The executor then
+// fails the generation before the agent launches, naming the missing binary,
+// instead of running an agent that cannot drive the stage
+// (hivecommons/hive#20858).
+func TestSpekHubExecutorMissingBinaryFailsBeforeLaunch(t *testing.T) {
+	_, s, _, _ := spekHub(t)
+	runs := config.RunsConfig{MaxStageRetries: 1, Spektacular: config.SpektacularConfig{Enabled: true, Binary: "/opt/missing/spektacular"}}
+	e := NewSpekHubExecutor(s, runs, "copilot", "", nil, nil)
+	worktree := spekHubRunWorktreePath(e.Identity, spekRunKey)
+	for _, dir := range []string{filepath.Join(worktree, ".spektacular"), filepath.Join(currentAgentWorkspaceRoot(), e.Identity, filepath.FromSlash(spekRepo), ".git")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var launched, spekCalls int
+	e.Exec = func(_ context.Context, _ string, _ []string, name string, _ ...string) ([]byte, error) {
+		switch name {
+		case "git":
+			return nil, nil
+		case "/opt/missing/spektacular":
+			spekCalls++
+			return nil, nil
+		}
+		launched++
+		return []byte("done"), nil
+	}
+	var looked string
+	e.LookPath = func(file string) (string, error) {
+		looked = file
+		return "", exec.ErrNotFound
+	}
+	st := spekHubStage{runKey: spekRunKey, key: spekRepo + "!" + spekRunKey + ":" + StageSpec, stage: StageSpec, identity: e.Identity, taskID: "run-hub-nobinary", repo: spekRepo, number: 57, gen: 1}
+	err := e.executeStage(context.Background(), st)
+	if err == nil || !strings.Contains(err.Error(), `spektacular binary "/opt/missing/spektacular" is not installed`) || !errors.Is(err, exec.ErrNotFound) {
+		t.Fatalf("executeStage = %v, want the missing-binary failure", err)
+	}
+	var infra *spekHubInfraError
+	if errors.As(err, &infra) {
+		t.Fatal("missing binary was retried as infrastructure instead of failing the generation visibly")
+	}
+	if looked != "/opt/missing/spektacular" || launched != 0 || spekCalls != 0 {
+		t.Fatalf("looked=%q launched=%d spektacular calls=%d, want the configured binary checked and nothing run", looked, launched, spekCalls)
+	}
+
+	// A resolvable binary passes the check.
+	e.LookPath = func(file string) (string, error) { return file, nil }
+	if err := e.checkBinary(); err != nil {
+		t.Fatalf("checkBinary with the binary present: %v", err)
+	}
+	// With no LookPath an injected Exec is a test double: no check.
+	e.LookPath = nil
+	if err := e.checkBinary(); err != nil {
+		t.Fatalf("checkBinary with an injected Exec: %v", err)
+	}
+	// With neither, the real PATH is searched.
+	e.Exec = nil
+	e.Config.Spektacular.Binary = filepath.Join(t.TempDir(), "spektacular")
+	if err := e.checkBinary(); err == nil {
+		t.Fatal("checkBinary accepted a binary that does not exist")
+	}
+}
+
 // A finished run's lock and empty run directory are removed by the sweep
 // (#10111), and a later fence on that path takes a fresh lock file.
 func TestSpekHubExecutorSweepRemovesFinishedRunLock(t *testing.T) {

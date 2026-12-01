@@ -1128,8 +1128,9 @@ func TestSpekHubExecutorDoesNotRelaunchWhenDocumentAlreadyFinal(t *testing.T) {
 			return []byte("ok"), nil
 		case "spektacular":
 			if len(args) >= 2 && args[0] == "status" {
-				// The status report carries no artifact_id: the join key is the name.
-				return spekStatusReportJSON(StagePlan, "myorg-repo1-57", "final", ""), nil
+				// The status report carries no artifact_id: the join key is the
+				// name, which is the resolved plan id the hub asked for.
+				return spekStatusReportJSON(StagePlan, args[1], "final", ""), nil
 			}
 			return []byte("ok"), nil
 		}
