@@ -113,7 +113,10 @@ func assignGateApplies(ref worksource.Ref, number int) bool {
 // assignGateRefusal runs the live gate on one candidate. It returns "" to
 // admit, or the refusal to log. A failed read refuses (fail closed). The
 // configured contribute skip labels are applied to the labels the forge
-// reports now, so a skip label added since the snapshot counts as well.
+// reports now, so a skip label added since the snapshot counts as well, with
+// the author trust derived from the same read (liveSkipSubject): the same
+// decision the candidate scan made, so a trusted author's needs-triage issue
+// the queue admits is not refused here (hivecommons/hive#20885).
 func (h *ContributeWSHub) assignGateRefusal(ctx context.Context, repoFull string, number int, ref worksource.Ref) (string, error) {
 	gate := h.assignGateFunc()
 	if gate == nil || !assignGateApplies(ref, number) {
@@ -129,10 +132,7 @@ func (h *ContributeWSHub) assignGateRefusal(ctx context.Context, repoFull string
 	if res.Reason != "" {
 		return res.Reason, nil
 	}
-	// The live read carries no author trust, so a trusted author's
-	// reporter-trust awaiting label still counts here (the cached candidate
-	// check already applied the trusted exemption).
-	if label, ok := h.contributeSkipLabel(res.Labels, false); ok {
+	if label, ok := h.contributeSkipLabel(liveSkipSubject(res)); ok {
 		return "contribute skip label: " + label, nil
 	}
 	return "", nil
@@ -318,9 +318,7 @@ func (h *ContributeWSHub) reconcileHeldTasks(ctx context.Context) int {
 		case res.Reason != "" || res.Closed:
 			released += h.preemptIssueBlocked(it.repo, it.number, revokeReasonIssueIneligible, revokeDetailIssueIneligible)
 		default:
-			// The live read carries no author trust, as in the assign gate
-			// above, so the reporter-trust awaiting label still counts.
-			if _, skip := h.contributeSkipLabel(res.Labels, false); skip {
+			if _, skip := h.contributeSkipLabel(liveSkipSubject(res)); skip {
 				released += h.preemptIssueBlocked(it.repo, it.number, revokeReasonIssueIneligible, revokeDetailIssueIneligible)
 			}
 		}

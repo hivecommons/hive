@@ -34,26 +34,60 @@ func labelSkippedAdmissionDecision(label string) contributorAdmissionDecision {
 	}
 }
 
-// contributeSkipLabel matches the contribute skip-label set for one
-// candidate. authorTrusted is the enumeration's verdict on who filed it
-// (github.Issue.AuthorTrusted, false when unknown): a trusted author's issue
+// contributeSkipSubject is what the contribute skip-label decision reads
+// about one issue: its labels and whether its author is trusted
+// (github.Issue.AuthorTrusted, false when unknown). A trusted author's issue
 // is not skipped for the reporter-trust awaiting label alone
 // (config.HubConfig.MatchContributeSkipLabelFor, hivecommons/hive#13298).
-func (h *ContributeWSHub) contributeSkipLabel(labels []string, authorTrusted bool) (string, bool) {
-	if h != nil && h.server != nil && h.server.deps != nil && h.server.deps.Config != nil {
-		return h.server.deps.Config.Hub.MatchContributeSkipLabelFor(labels, authorTrusted)
-	}
-	return (config.HubConfig{}).MatchContributeSkipLabelFor(labels, authorTrusted)
+//
+// Every path that applies the skip labels to a contributor candidate builds
+// one and decides with contributeSkipLabelFor: candidate admission (the
+// Ready and Operations queues and selection) and the convergence kick from
+// the enumerated candidate (contributorAdmissionCandidate.skipSubject), the
+// live assignment gate and the held-task reconcile from the live read
+// (liveSkipSubject). The trust travels with the labels, so no path can apply
+// the trusted exemption while another drops it (hivecommons/hive#20885).
+type contributeSkipSubject struct {
+	labels        []string
+	authorTrusted bool
 }
 
-func (s *Server) contributeSkipLabel(labels []string, authorTrusted bool) (string, bool) {
+// skipSubject is the candidate's skip-label input, as enumerated.
+func (c contributorAdmissionCandidate) skipSubject() contributeSkipSubject {
+	return contributeSkipSubject{labels: c.labels, authorTrusted: c.authorTrusted}
+}
+
+// liveSkipSubject is the skip-label input from a live issue read: the labels
+// and the author trust the forge reports now, derived as the enumeration
+// derives them.
+func liveSkipSubject(res ghpkg.IssueAssignGate) contributeSkipSubject {
+	return contributeSkipSubject{labels: res.Labels, authorTrusted: res.AuthorTrusted}
+}
+
+// contributeSkipLabelFor is the one contribute skip-label decision: the
+// first label of subject that matches hub's skip set, passing over the
+// reporter-trust awaiting label for a trusted author.
+func contributeSkipLabelFor(hub config.HubConfig, subject contributeSkipSubject) (string, bool) {
+	return hub.MatchContributeSkipLabelFor(subject.labels, subject.authorTrusted)
+}
+
+// contributeSkipLabel is contributeSkipLabelFor with the hub's live config.
+func (h *ContributeWSHub) contributeSkipLabel(subject contributeSkipSubject) (string, bool) {
+	if h != nil && h.server != nil && h.server.deps != nil && h.server.deps.Config != nil {
+		return contributeSkipLabelFor(h.server.deps.Config.Hub, subject)
+	}
+	return contributeSkipLabelFor(config.HubConfig{}, subject)
+}
+
+// contributeSkipLabel is contributeSkipLabelFor with the server's live config.
+func (s *Server) contributeSkipLabel(subject contributeSkipSubject) (string, bool) {
 	if s != nil && s.deps != nil && s.deps.Config != nil {
-		return s.deps.Config.Hub.MatchContributeSkipLabelFor(labels, authorTrusted)
+		return contributeSkipLabelFor(s.deps.Config.Hub, subject)
 	}
 	if s != nil && s.contributeHub != nil {
-		return s.contributeHub.contributeSkipLabel(labels, authorTrusted)
+		return s.contributeHub.contributeSkipLabel(subject)
 	}
-	return (config.HubConfig{}).MatchContributeSkipLabelFor(labels, authorTrusted)
+	return contributeSkipLabelFor(config.HubConfig{}, subject)
 }
 
 type contributorAdmissionCandidate struct {
@@ -280,7 +314,7 @@ func (h *ContributeWSHub) evaluateContributorNeutralAdmission(sweep *contributor
 			return contributorAdmissionDecision{reason: "integration_orchestration: " + d.Reason}
 		}
 	}
-	if label, ok := h.contributeSkipLabel(candidate.labels, candidate.authorTrusted); ok {
+	if label, ok := h.contributeSkipLabel(candidate.skipSubject()); ok {
 		if strings.EqualFold(strings.TrimSpace(label), blockedWorkflowLabel) {
 			return blockedWorkflowAdmissionDecision(label)
 		}
