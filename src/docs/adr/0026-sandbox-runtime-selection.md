@@ -269,8 +269,9 @@ Decision by the hive owner on #17695, option A:
 - **Phase 3 (future)**: SVID-authenticated broker delegation over the atenet
   mTLS channel, so hive can delegate scoped GitHub writes to the actor without
   a credential entering it. It is gated on hosted clusters serving the podcert
-  feature gates (`PodCertificateRequest` / `ClusterTrustBundle`,
-  `certificates.k8s.io/v1beta1`) and is tracked as a child issue of #17695.
+  APIs (`PodCertificateRequest` / `ClusterTrustBundle`; `certificates.k8s.io/v1`
+  on Kubernetes ≥ 1.37, `v1beta1` behind feature gates on 1.34 to 1.36) and is
+  tracked in #17933, a child of #17695.
 
 This supersedes the earlier statement that hive's credential brokering is
 unchanged for Substrate. The podman, `job` and `openshell` runtimes keep
@@ -283,10 +284,15 @@ Substrate's real requirement is **not** a kernel floor: the gVisor class runs
 microVM class needs `/dev/kvm` (nested virtualisation on cloud shapes). Both
 need the operator (`ate-setup deploy ate-system`: Control API, `atelet`
 DaemonSet, `atenet-router`, podcert controller, PostgreSQL, snapshot object
-storage) and Kubernetes with the `ClusterTrustBundle`,
-`ClusterTrustBundleProjection` and `PodCertificateRequest` feature gates — still
-off by default as of 1.36 — because actor identities are pod certificates.
-Survey on 2026-11-11:
+storage) and Kubernetes serving the `PodCertificateRequest` and
+`ClusterTrustBundle` APIs, because the identities of hive, the router and the
+workers are pod certificates. They are GA under `certificates.k8s.io/v1` and
+on by default from Kubernetes 1.37; on 1.34 to 1.36 they are beta and need the
+`ClusterTrustBundle`, `ClusterTrustBundleProjection` and
+`PodCertificateRequest` feature gates plus `certificates.k8s.io/v1beta1`, which
+managed control planes do not expose. The preflight accepts either version.
+Survey on 2026-11-11 (since then one hosted cluster has moved to 1.37 and
+serves the `v1` APIs; #17933):
 
 | cluster | kernel / Kubernetes | `gvisor` class | `microvm` class |
 |---|---|---|---|

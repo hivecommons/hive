@@ -311,6 +311,58 @@ func TestSubstratePreflightClusterFeatureGatesAndKernels(t *testing.T) {
 	}
 }
 
+// TestSubstratePreflightClusterPodcertVersions pins how the podcert APIs are
+// counted across certificates.k8s.io/v1 (GA, Kubernetes ≥ 1.37) and v1beta1
+// (1.34 to 1.36 behind feature gates): either version serves a resource, a
+// resource served by neither is always reported, and the warning names the
+// 1.37 upgrade as well as the pre-1.37 gates.
+func TestSubstratePreflightClusterPodcertVersions(t *testing.T) {
+	cases := []struct {
+		name        string
+		v1, v1beta1 []string
+		wantMissing []string
+	}{
+		{name: "v1 only (1.37 GA)", v1: []string{"podcertificaterequests", "clustertrustbundles"}},
+		{name: "v1beta1 only (1.36 with gates)", v1beta1: []string{"podcertificaterequests", "clustertrustbundles"}},
+		{name: "split across versions", v1: []string{"podcertificaterequests"}, v1beta1: []string{"clustertrustbundles"}},
+		{name: "both versions", v1: []string{"podcertificaterequests", "clustertrustbundles"}, v1beta1: []string{"podcertificaterequests", "clustertrustbundles"}},
+		{name: "v1 serves only CSRs (1.36 without gates)", v1: []string{"certificatesigningrequests"}, wantMissing: []string{"PodCertificateRequest", "ClusterTrustBundle"}},
+		{name: "PCR missing", v1: []string{"clustertrustbundles"}, wantMissing: []string{"PodCertificateRequest"}},
+		{name: "CTB missing", v1beta1: []string{"podcertificaterequests"}, wantMissing: []string{"ClusterTrustBundle"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := healthyKube()
+			delete(f.bodies, substrateCertsGroupPath+"v1beta1")
+			if tc.v1 != nil {
+				f.bodies[substrateCertsGroupPath+"v1"] = kubeResources(tc.v1...)
+			}
+			if tc.v1beta1 != nil {
+				f.bodies[substrateCertsGroupPath+"v1beta1"] = kubeResources(tc.v1beta1...)
+			}
+			p, opts := clusterPreflighter(t, f)
+			got := p.Check(context.Background(), opts)
+			var notServed []string
+			for _, w := range got {
+				if strings.Contains(w, "API is not served") {
+					notServed = append(notServed, w)
+					if !strings.Contains(w, "Kubernetes ≥ 1.37") || !strings.Contains(w, "certificates.k8s.io/v1beta1") {
+						t.Errorf("warning does not name both the 1.37 upgrade and the pre-1.37 gates: %q", w)
+					}
+				}
+			}
+			if len(notServed) != len(tc.wantMissing) {
+				t.Fatalf("not-served warnings = %q, want one each for %v", notServed, tc.wantMissing)
+			}
+			for i, want := range tc.wantMissing {
+				if !strings.Contains(notServed[i], "the "+want+" API is not served") {
+					t.Errorf("warning %d = %q, want %s", i, notServed[i], want)
+				}
+			}
+		})
+	}
+}
+
 // init pins the Kubernetes token path to a file that does not exist so the
 // Control-API-only tests behave the same on a laptop and in a CI Pod (where
 // the runner has a real ServiceAccount token). Tests that want the
