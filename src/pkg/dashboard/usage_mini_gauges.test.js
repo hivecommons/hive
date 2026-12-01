@@ -123,13 +123,30 @@ function fakeDom(opts) {
   const classes = new Set(['usage-mini', 'usage-mini--away']);
   const animations = [];
   const rect = (r) => () => Object.assign({ left: 0, top: 0, width: 0, height: 0, bottom: 0 }, r);
+  const doc = { activeElement: null };
+  const focusedChild = { name: 'gauge-button' };
   const host = {
     hidden: false,
-    classList: { toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)), contains: c => classes.has(c) },
+    classList: {
+      add: c => classes.add(c),
+      toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)),
+      contains: c => classes.has(c),
+    },
+    contains: el => el === focusedChild,
     getBoundingClientRect: rect({ left: 1300, top: 56, width: 110, height: 46, bottom: 102 }),
-    animate: (frames, timing) => { const a = { frames, timing, cancel() {} }; animations.push(a); return a; },
+    animate: (frames, timing) => {
+      const a = { frames, timing, flyingAtStart: classes.has('usage-mini--flying'), awayAtStart: classes.has('usage-mini--away'), cancel() {} };
+      animations.push(a);
+      return a;
+    },
   };
-  const panel = { getBoundingClientRect: rect({ left: 300, top: 400, width: 600, height: 200, bottom: 600 }) };
+  const attrs = {};
+  const panel = {
+    getBoundingClientRect: rect({ left: 300, top: 400, width: 600, height: 200, bottom: 600 }),
+    hasAttribute: n => n in attrs,
+    setAttribute: (n, v) => { attrs[n] = v; },
+    focus: () => { doc.activeElement = panel; },
+  };
   const els = { 'usage-mini': host, 'overview-usage-gauge': opts.panel === false ? null : panel, 'oc-topbar': { getBoundingClientRect: rect({ bottom: 48 }) } };
   let observerCb = null;
   let observerOpts = null;
@@ -139,12 +156,14 @@ function fakeDom(opts) {
     observe(t) { observed.push(t); }
     disconnect() {}
   }
+  doc.getElementById = id => els[id] || null;
+  doc.querySelector = () => (opts.panel === false ? null : panel);
   const ctx = loadMini({
-    document: { getElementById: id => els[id] || null, querySelector: () => panel },
+    document: doc,
     window: { innerHeight: 900, addEventListener() {}, matchMedia: () => ({ matches: !!opts.reduce }) },
     IntersectionObserver: FakeIO,
   });
-  return { ctx, host, classes, animations, fire: e => observerCb([e]), observed, observerOpts: () => observerOpts };
+  return { ctx, host, doc, panel, attrs, focusedChild, classes, animations, fire: e => observerCb([e]), observed, observerOpts: () => observerOpts };
 }
 
 test('wired to the Overview panel: hidden while it intersects, flies in when it scrolls away, no fly-back', () => {
@@ -159,14 +178,27 @@ test('wired to the Overview panel: hidden while it intersects, flies in when it 
   assert.ok(!d.classes.has('usage-mini--away'), 'shown once the panel leaves the viewport');
   assert.equal(d.animations.length, 1, 'flies in');
   const a = d.animations[0];
+  assert.equal(a.flyingAtStart, true, 'CSS transitions are off while the fly-in runs');
   assert.equal(a.timing.duration, 520);
   assert.equal(a.timing.easing, 'cubic-bezier(.2,.8,.2,1)');
   assert.equal(a.frames[0].opacity, 0);
   assert.match(a.frames[0].transform, /^translate\(-755px, 421px\) scale\(2\.2\)$/, 'starts centred on the big gauges');
   assert.equal(a.frames[1].transform, 'translate(0px, 0px) scale(1)');
+  a.onfinish();
+  assert.ok(!d.classes.has('usage-mini--flying'), 'transitions come back after the flight');
   d.fire({ isIntersecting: true, intersectionRatio: 0.5 });
   assert.ok(d.classes.has('usage-mini--away'), 'hidden again on return');
   assert.equal(d.animations.length, 1, 'returning only fades out: no reverse animation');
+});
+
+test('a focused gauge hands keyboard focus to the Overview panel when the block hides', () => {
+  const d = fakeDom({});
+  d.ctx.usageMiniObserve();
+  d.fire({ isIntersecting: false, intersectionRatio: 0 });
+  d.doc.activeElement = d.focusedChild;
+  d.fire({ isIntersecting: true, intersectionRatio: 0.9 });
+  assert.equal(d.doc.activeElement, d.panel);
+  assert.equal(d.attrs.tabindex, '-1');
 });
 
 test('reduced motion: shows and hides with no fly-in', () => {
@@ -177,9 +209,81 @@ test('reduced motion: shows and hides with no fly-in', () => {
   assert.equal(d.animations.length, 0);
 });
 
-test('no Overview panel rendered: the block shows', () => {
+test('no Overview panel rendered: the block shows, fading in without flying from anywhere', () => {
   const d = fakeDom({ panel: false });
   d.ctx.usageMiniObserve();
   assert.equal(d.observed.length, 0);
   assert.ok(!d.classes.has('usage-mini--away'));
+  assert.equal(d.animations.length, 1);
+  assert.equal(d.animations[0].frames[0].transform, 'translate(0px, 0px) scale(1)');
+  assert.equal(d.animations[0].frames[0].opacity, 0);
+});
+
+function fakeEl(tag) {
+  const el = {
+    tag, attrs: {}, dataset: {}, children: [], textContent: '', className: '',
+    setAttribute(n, v) { this.attrs[n] = String(v); },
+    appendChild(c) { this.children.push(c); return c; },
+  };
+  return el;
+}
+const walk = (el, out = []) => { out.push(el); (el.children || []).forEach(c => walk(c, out)); return out; };
+const textOf = el => walk(el).map(n => (n.children && n.children.length ? '' : (n.textContent || ''))).join('');
+
+test('renderUsageMini: one gauge per provider, number without a % sign, details only in the tooltip and aria-label', () => {
+  const host = {
+    hidden: true, kids: [], style: { setProperty() {}, removeProperty() {} },
+    classList: { add() {}, toggle() {}, contains: () => false },
+    contains: () => false,
+    replaceChildren(...k) { this.kids = k; },
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 0, height: 0, bottom: 0 }),
+  };
+  const els = { 'usage-mini': host };
+  const ctx = loadMini({
+    document: {
+      activeElement: null,
+      getElementById: id => els[id] || null,
+      querySelector: () => null,
+      createElement: fakeEl,
+      createElementNS: (ns, tag) => fakeEl(tag),
+      createTextNode: t => ({ textContent: t }),
+    },
+    window: { innerHeight: 900, addEventListener() {}, matchMedia: () => ({ matches: true }) },
+    subscriptionGaugeOwner: () => true,
+    subscriptionGaugeOverviewEnabled: () => true,
+    subscriptionGaugeCurrentModel: () => model(HEADROOM, NOW),
+    formatDashboardDateTime: iso => 'at ' + iso.slice(0, 10),
+  });
+  vm.runInContext('renderUsageMini();', ctx);
+  assert.equal(host.hidden, false);
+  assert.equal(host.kids.length, 2, 'Claude and Copilot only; no Fable gauge');
+  const [claude, copilot] = host.kids;
+  assert.equal(claude.dataset.provider, 'anthropic');
+  assert.equal(claude.dataset.status, 'error');
+  assert.equal(claude.dataset.action, 'openSubscriptionGaugeOverview', 'click goes to the Overview usage panel');
+  assert.equal(copilot.dataset.status, 'ok');
+  const centre = walk(claude).find(n => n.tag === 'text');
+  assert.equal(centre.textContent, '88', 'used percentage with no % sign');
+  const svg = claude.children[0];
+  assert.equal(svg.attrs['aria-hidden'], 'true');
+  const tip = claude.children[1];
+  assert.equal(tip.className, 'usage-mini__tip');
+  assert.equal(textOf(tip), 'Claude · 88% used' + 'resets at 2026-12-04');
+  assert.match(claude.attrs['aria-label'], /^Claude plan: 88% used of the Weekly limit, resets at 2026-12-04\./);
+  const visible = walk(claude).filter(n => n !== tip && !walk(tip).includes(n)).map(n => n.textContent || '').join('');
+  assert.ok(!/Claude|used|%/.test(visible), 'no provider name or caption outside the tooltip');
+});
+
+test('renderUsageMini hides the block when there is nothing to show', () => {
+  const host = { hidden: false, kids: ['x'], replaceChildren(...k) { this.kids = k; } };
+  const ctx = loadMini({
+    document: { getElementById: id => (id === 'usage-mini' ? host : null) },
+    window: {},
+    subscriptionGaugeOwner: () => true,
+    subscriptionGaugeOverviewEnabled: () => true,
+    subscriptionGaugeCurrentModel: () => model({ providers: [] }, NOW),
+  });
+  vm.runInContext('renderUsageMini();', ctx);
+  assert.equal(host.hidden, true);
+  assert.equal(host.kids.length, 0);
 });

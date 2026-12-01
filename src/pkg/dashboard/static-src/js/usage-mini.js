@@ -117,6 +117,7 @@
     let _usageMiniShown = null;
     let _usageMiniAnim = null;
     let _usageMiniResizeBound = false;
+    let _usageMiniNavbar = 0;
 
     function usageMiniReduceMotion() {
       return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -205,9 +206,30 @@
       const next = usageMiniVisibility(_usageMiniShown, overviewInView, usageMiniReduceMotion());
       if (next.effect === 'none') return;
       _usageMiniShown = next.shown;
-      if (_usageMiniAnim) { _usageMiniAnim.cancel(); _usageMiniAnim = null; }
+      usageMiniStopFlight(host);
+      if (!next.shown) usageMiniHandOffFocus(host);
+      // CSS transitions outrank script animations, so they are switched off
+      // before the class change that would start them under the fly-in.
+      if (next.effect === 'fly-in' && !host.hidden && typeof host.animate === 'function') host.classList.add('usage-mini--flying');
       host.classList.toggle('usage-mini--away', !next.shown);
       if (next.effect === 'fly-in' && !host.hidden) usageMiniFlyIn(host);
+    }
+
+    function usageMiniStopFlight(host) {
+      if (_usageMiniAnim) { _usageMiniAnim.cancel(); _usageMiniAnim = null; }
+      host.classList.toggle('usage-mini--flying', false);
+    }
+
+    // A gauge that had keyboard focus is about to become invisible (it was
+    // just activated, or the Overview scrolled into view): move focus to the
+    // Overview usage panel so it is not dropped to the document start.
+    function usageMiniHandOffFocus(host) {
+      const active = document.activeElement;
+      if (!active || !host.contains(active)) return;
+      const panel = document.getElementById('overview-usage-gauge');
+      if (!panel) return;
+      if (!panel.hasAttribute('tabindex')) panel.setAttribute('tabindex', '-1');
+      panel.focus({ preventScroll: true });
     }
 
     // The block grows out of the big Overview gauges: it starts centred on
@@ -228,16 +250,37 @@
       }
       const anim = host.animate([away, home], { duration: USAGE_MINI_FLY_MS, easing: USAGE_MINI_FLY_EASING, fill: 'forwards' });
       _usageMiniAnim = anim;
-      anim.onfinish = () => { anim.cancel(); if (_usageMiniAnim === anim) _usageMiniAnim = null; };
+      anim.onfinish = () => {
+        anim.cancel();
+        if (_usageMiniAnim === anim) { _usageMiniAnim = null; host.classList.toggle('usage-mini--flying', false); }
+      };
+    }
+
+    function usageMiniNavbarBottom() {
+      const bar = document.getElementById('oc-topbar');
+      return bar ? Math.max(0, Math.round(bar.getBoundingClientRect().bottom)) : 0;
+    }
+
+    // The navbar grows when its chips wrap (narrow widths, rotation, chips
+    // appearing): re-place the block and rebuild the observer's top margin.
+    function usageMiniOnNavbarChange() {
+      const el = document.getElementById('usage-mini');
+      if (!el || el.hidden) return;
+      usageMiniPlace(el);
+      if (_usageMiniObserver && usageMiniNavbarBottom() !== _usageMiniNavbar) {
+        _usageMiniObserver.disconnect();
+        _usageMiniObserver = null;
+        _usageMiniObserved = undefined;
+        usageMiniObserve();
+      }
     }
 
     function usageMiniObserve() {
       if (!_usageMiniResizeBound) {
         _usageMiniResizeBound = true;
-        window.addEventListener('resize', () => {
-          const el = document.getElementById('usage-mini');
-          if (el && !el.hidden) usageMiniPlace(el);
-        }, { passive: true });
+        window.addEventListener('resize', usageMiniOnNavbarChange, { passive: true });
+        const bar = document.getElementById('oc-topbar');
+        if (bar && typeof ResizeObserver === 'function') new ResizeObserver(usageMiniOnNavbarChange).observe(bar);
       }
       const target = document.getElementById('overview-usage-gauge');
       if (target === _usageMiniObserved && (_usageMiniObserver || !target)) return;
@@ -250,11 +293,10 @@
       }
       // The fixed navbar covers the top of the viewport, so the panel only
       // counts as on screen below it.
-      const bar = document.getElementById('oc-topbar');
-      const navbar = bar ? Math.max(0, Math.round(bar.getBoundingClientRect().bottom)) : 0;
+      _usageMiniNavbar = usageMiniNavbarBottom();
       _usageMiniObserver = new IntersectionObserver((entries) => {
         const entry = entries[entries.length - 1];
         usageMiniApply(usageMiniInView(entry));
-      }, { threshold: [0, USAGE_MINI_VISIBLE_RATIO], rootMargin: '-' + navbar + 'px 0px 0px 0px' });
+      }, { threshold: [0, USAGE_MINI_VISIBLE_RATIO], rootMargin: '-' + _usageMiniNavbar + 'px 0px 0px 0px' });
       _usageMiniObserver.observe(target);
     }
