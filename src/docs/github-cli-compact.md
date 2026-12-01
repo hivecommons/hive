@@ -107,6 +107,7 @@ The prose may be reworded; the codes are stable identifiers:
 | `supervisor_no_issues`, `acmm_level` | wrapper | level-based fallback gates |
 | `merge_no_identifier`, `merge_not_eligible`, `merge_gate_unavailable` | wrapper | merge-eligibility gate |
 | `contributor_api_write`, `api_write_issues_pulls` | wrapper | mutating `gh api` |
+| `body_file_reference` | wrapper | a comment body that is only an `@file` token (`gh api -f body=@reply.md`, `--raw-field body=@…`, `--body @reply.md`): `-f` posts the filename, so use `-F` or `--body-file`. The proxy (`issue_shape`) and the comment relays refuse the same body (#20789) |
 | `repo_paused` | proxy | repo paused by the operator (#6203) |
 | `agent_repo_scope` | proxy | agent not scoped to the repo (#6204) |
 | `repo_auto_merge_disabled` | proxy | `repo_policies[].auto_merge=false` |

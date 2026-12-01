@@ -92,6 +92,11 @@ func githubIssueShapeViolation(method, path string, body []byte) string {
 		if issueshape.BodyHasMisEscapedNewlines(*payload.Body) {
 			return "issue body contains literal newline escape sequences; use real newlines or --body-file"
 		}
+		// `gh api -f body=@reply.md` reaches here without the gh wrapper
+		// (hivecommons/hive#20789).
+		if issueshape.FileReferenceBody(*payload.Body) {
+			return issueshape.FileReferenceMessage
+		}
 	}
 	return ""
 }

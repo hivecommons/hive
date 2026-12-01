@@ -1,0 +1,1 @@
+- Agent comments whose whole body is a file reference such as `@reply-123.md` are now refused by the gh wrapper, the proxy and the comment relays, with a hint to use `-F` or `--body-file`; `gh api -f body=@file` used to post the filename instead of the file (#20789).

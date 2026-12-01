@@ -87,6 +87,23 @@ func TestEnforceIssueShapeRejectsMalformedAndPreservesBody(t *testing.T) {
 			errorSubstr: "unsubstituted template placeholder",
 		},
 		{
+			// hivecommons/hive#20789: `gh api -f body=@reply.md` posts the
+			// filename; this route never passes through the gh wrapper.
+			name:        "comment body that is only a file reference is rejected",
+			method:      http.MethodPost,
+			path:        "https://api.github.com/repos/org/repo/issues/12/comments",
+			body:        `{"body":"@reply-6119971561.md"}`,
+			wantDeny:    true,
+			errorSubstr: "body looks like a file reference",
+		},
+		{
+			name:     "comment body that is only a mention is accepted",
+			method:   http.MethodPost,
+			path:     "https://api.github.com/repos/org/repo/issues/12/comments",
+			body:     `{"body":"@octocat"}`,
+			wantDeny: false,
+		},
+		{
 			name:     "label sub-route is not shape-checked",
 			method:   http.MethodPost,
 			path:     "https://api.github.com/repos/org/repo/issues/12/labels",

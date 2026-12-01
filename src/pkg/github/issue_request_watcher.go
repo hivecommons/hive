@@ -516,6 +516,8 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 			shapeErr = "comment request body contains unsubstituted template placeholder " + strconv.Quote(placeholder)
 		} else if issueBodyHasMisEscapedNewlines(req.Body) {
 			shapeErr = "comment request body contains literal newline escape sequences; use real newlines or --body-file"
+		} else if reason := CommentFileReferenceError(req.Body); reason != "" {
+			shapeErr = reason
 		}
 	case "claim", "close":
 		if strings.TrimSpace(req.Repo) == "" || req.Number <= 0 || strings.TrimSpace(req.Agent) == "" {
@@ -1487,6 +1489,24 @@ func issueUnsubstitutedTemplatePlaceholder(text string) (string, bool) {
 
 func issueBodyHasMisEscapedNewlines(body string) bool {
 	return issueshape.BodyHasMisEscapedNewlines(body)
+}
+
+// CommentFileReferenceError returns the refusal for a comment body that,
+// once the gh-wrapper identity footer is set aside, is only an `@file`
+// reference such as `@reply-6119971561.md` (hivecommons/hive#20789), and ""
+// otherwise. The footer is stripped because a body relayed through the
+// wrapper arrives with it appended, and the filename is still the whole of
+// what the agent wrote. Every comment relay that posts without the wrapper
+// (this watcher and the Forgejo spoke's forge request relay) calls it.
+func CommentFileReferenceError(body string) string {
+	body = strings.ReplaceAll(body, "\r\n", "\n")
+	if loc := attributionIdentityFooter.FindStringIndex(body); loc != nil {
+		body = body[:loc[0]]
+	}
+	if !issueshape.FileReferenceBody(body) {
+		return ""
+	}
+	return "comment request " + issueshape.FileReferenceMessage
 }
 
 // failIssueRequest is the retry path for a request whose GitHub call or
