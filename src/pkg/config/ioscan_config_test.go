@@ -207,8 +207,12 @@ func TestIoscanClassifierConfig_EndpointCallsPerEval(t *testing.T) {
 // (hivecommons/hive#20784).
 func TestIoscanClassifierConfig_TimeoutOrDefault(t *testing.T) {
 	var c IoscanClassifierConfig
-	if got := c.TimeoutSecondsOrDefault(); got != 20 || got != ioscan.DefaultClassifierTimeoutSeconds {
-		t.Fatalf("TimeoutSecondsOrDefault() = %d, want 20", got)
+	secs := c.TimeoutSecondsOrDefault()
+	if secs != 20 {
+		t.Fatalf("TimeoutSecondsOrDefault() = %d, want 20", secs)
+	}
+	if secs != ioscan.DefaultClassifierTimeoutSeconds {
+		t.Fatalf("TimeoutSecondsOrDefault() = %d, want DefaultClassifierTimeoutSeconds %d", secs, ioscan.DefaultClassifierTimeoutSeconds)
 	}
 	if got := c.TimeoutOrDefault(); got != 20*time.Second {
 		t.Fatalf("TimeoutOrDefault() = %v, want 20s", got)
