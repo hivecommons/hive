@@ -103,3 +103,35 @@ func TestSessionTaintKickTargetOffRecordsNothing(t *testing.T) {
 		return true
 	})
 }
+
+// The read-only view reports disabled, and nothing else, when the feature is
+// off, and copies labels and ids only when it is on.
+func TestSessionTaintViewDisabledAndEnabled(t *testing.T) {
+	off := &boot{cfg: &config.Config{}, logger: slog.Default()}
+	if v := off.sessionTaintView(); v.Enabled || len(v.Sessions) != 0 || len(v.Recent) != 0 {
+		t.Fatalf("disabled view = %+v, want empty and not enabled", v)
+	}
+
+	cfg := &config.Config{}
+	cfg.SessionTaint.Enabled = true
+	b := &boot{cfg: cfg, logger: slog.Default()}
+	b.recordCanaryTaint(ioscan.CanaryLeak{Agent: "agent-a", Token: "HIVE-CANARY-synthetic", Source: "hive-comment:o/r"})
+	b.sessionTaintObserver().ObserveSink("agent-a", sessiontaint.SinkRelayComment, "o/pub",
+		func(string) sessiontaint.Audience { return sessiontaint.AudiencePublic })
+	v := b.sessionTaintView()
+	if !v.Enabled {
+		t.Fatal("enabled view reports disabled")
+	}
+	if len(v.Sessions) != 1 || v.Sessions[0].Agent != "agent-a" || len(v.Sessions[0].Labels) != 1 {
+		t.Fatalf("sessions = %+v", v.Sessions)
+	}
+	if l := v.Sessions[0].Labels[0]; l.Kind != string(sessiontaint.LabelSecret) || l.Origin != canaryTaintOrigin || l.Source != string(sessiontaint.SourceCanaryHit) {
+		t.Errorf("label = %+v", l)
+	}
+	if len(v.Recent) != 1 || v.Recent[0].Rule != sessiontaint.RuleSecretPublicWrite || v.Recent[0].DestRepo != "o/pub" {
+		t.Fatalf("recent = %+v", v.Recent)
+	}
+	if v.WouldAct[sessiontaint.RuleSecretPublicWrite] != 1 {
+		t.Errorf("would_act = %v", v.WouldAct)
+	}
+}

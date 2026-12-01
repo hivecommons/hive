@@ -39585,6 +39585,129 @@
         }
       }
     },
+    "/api/session-taint": {
+      "get": {
+        "tags": [
+          "Audit"
+        ],
+        "summary": "Session taint view (read-only)",
+        "description": "Observe-only session taint store (#18987 phase 1): every session the store holds with its labels (kind, origin id, source, first-seen time), most recently touched first, the bounded ring of recent would-act decisions (oldest first) and per-rule would-act counters. Read-only: there is no clear or release action. When session_taint.enabled is off it answers enabled false, status disabled and empty lists. Never carries a credential, body or file content. Owner only.",
+        "responses": {
+          "200": {
+            "description": "Session taint view",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "disabled",
+                        "observe"
+                      ]
+                    },
+                    "sessions": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "agent": {
+                            "type": "string"
+                          },
+                          "labels": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "description": "Label kind: secret, private-repo, credentialed-response or unknown."
+                                },
+                                "origin": {
+                                  "type": "string",
+                                  "description": "Origin id: a category name, an owner/repo or a host; never a value."
+                                },
+                                "source": {
+                                  "type": "string",
+                                  "description": "Source that set the label, for example canary-hit."
+                                },
+                                "first_seen": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "recent": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "agent": {
+                            "type": "string"
+                          },
+                          "rule": {
+                            "type": "string"
+                          },
+                          "verdict": {
+                            "type": "string",
+                            "description": "Would-be verdict; only recorded, never applied."
+                          },
+                          "sink": {
+                            "type": "string"
+                          },
+                          "dest_repo": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "origin": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "would_act": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "integer"
+                      }
+                    },
+                    "sinks_observed": {
+                      "type": "integer"
+                    },
+                    "sinks_clean": {
+                      "type": "integer"
+                    },
+                    "sessions_evicted": {
+                      "type": "integer"
+                    },
+                    "labels_dropped": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner access required"
+          }
+        }
+      }
+    },
     "/api/kick-outcomes": {
       "get": {
         "tags": [

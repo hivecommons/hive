@@ -396,3 +396,34 @@ func TestFieldShapeBoundaries(t *testing.T) {
 		t.Errorf("an unknown label has no valid origin")
 	}
 }
+
+// Sessions is the read-only view's listing: most recently touched first, a
+// copy the caller cannot use to change the store, and nil when disabled.
+func TestSessionsListsLabelsMostRecentFirst(t *testing.T) {
+	var off *Observer
+	if got := off.Sessions(); got != nil {
+		t.Fatalf("disabled sessions = %v, want none", got)
+	}
+	o, _, _ := newTestObserver(t, nil)
+	if got := o.Sessions(); len(got) != 0 {
+		t.Fatalf("empty store sessions = %v", got)
+	}
+	o.RecordLabel("agent-a", LabelSecret, "hive-canary", SourceCanaryHit)
+	o.RecordLabel("agent-b", LabelSecret, "hive-canary", SourceCanaryHit)
+	got := o.Sessions()
+	if len(got) != 2 || got[0].Agent != "agent-b" || got[1].Agent != "agent-a" {
+		t.Fatalf("sessions = %+v, want agent-b then agent-a", got)
+	}
+	l := got[1].Labels
+	if len(l) != 1 || l[0].Label != LabelSecret || l[0].Origin != "hive-canary" || l[0].Source != SourceCanaryHit || l[0].FirstSeen.IsZero() {
+		t.Fatalf("agent-a labels = %+v", l)
+	}
+	got[1].Labels[0].Origin = "changed"
+	if o.Labels("agent-a")[0].Origin != "hive-canary" {
+		t.Error("Sessions returned the store's own slice")
+	}
+	// Listing touches nothing: the order is unchanged by a read.
+	if again := o.Sessions(); again[0].Agent != "agent-b" {
+		t.Errorf("listing reordered the store: %+v", again)
+	}
+}

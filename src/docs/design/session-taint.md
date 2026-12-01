@@ -342,7 +342,7 @@ byte-for-byte today's behaviour.
 | Phase | Change | Behaviour change | Exit | Status |
 |---|---|---|---|---|
 | 0 | This record merges; RFC decides labels, scope, sink list, budget | none | RFC acceptance criteria met | Record merged; decisions proposed in the recorder PR, RFC open |
-| 1 | Taint store, audit entry type, read-only API and `hivectl` view, no sources | none | Store passes its tests | Store and audit entries built (in memory, bounded); read-only API and `hivectl` view not yet |
+| 1 | Taint store, audit entry type, read-only API and `hivectl` view, no sources | none | Store passes its tests | Built: store and audit entries (in memory, bounded), owner-only read-only `GET /api/session-taint` and `hivectl observe session-taint` |
 | 2a | S0 and S3 sources, observe | audit only | Labels appear for real kicks | S3 (canary hit) built; S0 (kick target) not yet |
 | 2b | S1 source, observe, off the request path | audit only | Latency and miss rate measured | Not started |
 | 2c | S2 source with visibility cache and response status hook, observe | audit only | Visibility lookup rate and failure rate known | Not started |

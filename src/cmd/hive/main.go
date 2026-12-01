@@ -2705,6 +2705,7 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 		}
 		return b.mutationStats.Snapshot()
 	})
+	b.dashSrv.SetSessionTaintView(b.sessionTaintView)
 	// SIGTERM (pod roll, hive self-upgrade) kills the process and every
 	// contributor WebSocket with it, and until #5390 it did so without a word:
 	// the peer saw a bare 1006, indistinguishable from a network fault, which is

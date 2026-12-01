@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/hivecommons/hive/crux/sessiontaint"
+	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/ioscan"
 )
 
@@ -110,4 +111,42 @@ func recordKickTargetTaint(obs *sessiontaint.Observer, agent, repo string, isPri
 		return
 	}
 	obs.RecordLabel(agent, sessiontaint.LabelPrivateRepo, repo, sessiontaint.SourceKickTarget)
+}
+
+// sessionTaintView converts the observer's state into the read-only GET
+// /api/session-taint view (#20799, phase 1). With the feature off it reports
+// Enabled false and nothing else. Only ids, label kinds and timestamps are
+// copied; the store holds no credential, body or file content.
+func (b *boot) sessionTaintView() dashboard.SessionTaintView {
+	obs := b.sessionTaintObserver()
+	if obs == nil {
+		return dashboard.SessionTaintView{}
+	}
+	st := obs.Stats()
+	view := dashboard.SessionTaintView{
+		Enabled:         true,
+		Sessions:        []dashboard.SessionTaintSession{},
+		Recent:          make([]dashboard.SessionTaintDecision, 0, len(st.Recent)),
+		WouldAct:        st.WouldAct,
+		SinksObserved:   st.SinksObserved,
+		SinksClean:      st.SinksClean,
+		SessionsEvicted: st.SessionsEvicted,
+		LabelsDropped:   st.LabelsDropped,
+	}
+	for _, sess := range obs.Sessions() {
+		labels := make([]dashboard.SessionTaintLabel, 0, len(sess.Labels))
+		for _, l := range sess.Labels {
+			labels = append(labels, dashboard.SessionTaintLabel{
+				Kind: string(l.Label), Origin: l.Origin, Source: string(l.Source), FirstSeen: l.FirstSeen,
+			})
+		}
+		view.Sessions = append(view.Sessions, dashboard.SessionTaintSession{Agent: sess.Agent, Labels: labels})
+	}
+	for _, d := range st.Recent {
+		view.Recent = append(view.Recent, dashboard.SessionTaintDecision{
+			At: d.At, Agent: d.Agent, Rule: d.Rule, Verdict: string(d.Verdict), Sink: string(d.Sink),
+			DestRepo: d.DestRepo, Label: string(d.Label), Origin: d.Origin,
+		})
+	}
+	return view
 }
