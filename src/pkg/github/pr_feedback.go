@@ -120,6 +120,10 @@ type PRFeedback struct {
 	// resolved or addressed state, oldest first. Rule capture reads these
 	// (hivecommons/hive#19136); kick routing reads Items.
 	RuleCandidates []FeedbackItem
+	// CommandRequests are `/hive <text>` comments that ask in plain words for
+	// a workflow command the item's state offers. They are not in Items: the
+	// drafter cannot run a command (hivecommons/hive#20978).
+	CommandRequests []WorkflowCommandRequest
 	// AddressedChangeRequests are the people's standing CHANGES_REQUESTED
 	// reviews whose every point the hive has handled
 	// (hivecommons/hive#19538): the sweep re-requests those reviewers.
@@ -142,6 +146,11 @@ type rawPRFeedback struct {
 			} `json:"commit"`
 		} `json:"nodes"`
 	} `json:"commits"`
+	Labels struct {
+		Nodes []struct {
+			Name string `json:"name"`
+		} `json:"nodes"`
+	} `json:"labels"`
 	rawPRConversation
 }
 
@@ -158,6 +167,7 @@ var prFeedbackQuery = fmt.Sprintf(`query($owner: String!, $repo: String!, $numbe
     pullRequest(number: $number) {
       state isDraft merged headRefName headRefOid
       commits(last: 1) { nodes { commit { committedDate } } }
+      labels(first: 50) { nodes { name } }
       comments(last: %d) { nodes { databaseId url body createdAt authorAssociation author { __typename login } } }
       reviews(last: %d) { nodes { databaseId url body createdAt authorAssociation state author { __typename login } } }
       reviewThreads(last: %d) {
@@ -209,14 +219,24 @@ func (c *Client) FetchPRFeedback(ctx context.Context, repo string, number int) (
 	case strings.EqualFold(raw.State, "CLOSED"):
 		state = "closed"
 	}
+	items := UnansweredFeedback(raw.rawPRConversation, c.isHumanFeedbackAuthor, c.isAgentCommentAuthor, c.isHiveIdentityComment, c.addressesHive)
+	var labels []string
+	for _, l := range raw.Labels.Nodes {
+		labels = append(labels, l.Name)
+	}
+	items, requests, err := c.splitWorkflowCommandRequests(ctx, repo, number, raw.IsDraft, labels, items)
+	if err != nil {
+		return PRFeedback{}, err
+	}
 	return PRFeedback{
+		CommandRequests:         requests,
 		State:                   state,
 		Draft:                   raw.IsDraft,
 		HeadRef:                 raw.HeadRefName,
 		HeadSHA:                 raw.HeadRefOid,
 		HeadCommittedAt:         raw.headCommittedAt(),
 		LastHiveReplyAt:         LastHiveReplyAt(raw.rawPRConversation, c.isHiveAuthor),
-		Items:                   UnansweredFeedback(raw.rawPRConversation, c.isHumanFeedbackAuthor, c.isAgentCommentAuthor, c.isHiveIdentityComment, c.addressesHive),
+		Items:                   items,
 		Source:                  source,
 		HiveReplies:             HiveRuleReplies(raw.rawPRConversation, c.isHiveAuthor),
 		AgentReplies:            HiveFeedbackReplies(raw.rawPRConversation, c.isHiveAuthor),
@@ -531,6 +551,11 @@ func (c *Client) fetchPRFeedbackREST(ctx context.Context, owner, repo string, nu
 		return nil, err
 	}
 	raw := &rawPRFeedback{State: strings.ToUpper(pr.GetState()), IsDraft: pr.GetDraft(), Merged: pr.GetMerged() || !pr.GetMergedAt().IsZero(), HeadRefName: pr.GetHead().GetRef(), HeadRefOid: pr.GetHead().GetSHA()}
+	for _, l := range pr.Labels {
+		raw.Labels.Nodes = append(raw.Labels.Nodes, struct {
+			Name string `json:"name"`
+		}{Name: l.GetName()})
+	}
 	author := func(u *gh.User) *rawPRCommentAuthor {
 		if u == nil {
 			return nil

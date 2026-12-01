@@ -264,7 +264,7 @@ func workflowDispatchReplyFor(ctx context.Context, cfg *config.Config, ghClient 
 		if ok && !at.IsZero() && cached.updatedAt.Equal(at) {
 			return cached.reply, cached.found, nil
 		}
-		r, found, err := ghClient.LatestDispatchReply(ctx, d.Repo, d.Number, d.Target.Reply)
+		r, found, err := ghClient.LatestDispatchReplyFor(ctx, d.Repo, d.Number, d.Target.Reply, github.WorkflowCommandsFor(d.Profile, d, d.Labels))
 		if err != nil {
 			return github.DispatchReply{}, false, err
 		}

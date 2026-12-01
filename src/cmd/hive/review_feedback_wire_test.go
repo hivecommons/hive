@@ -424,3 +424,25 @@ func TestNewReviewFeedbackSweep_KicksTheOpenerOfAReusedPR(t *testing.T) {
 		t.Fatalf("kicks = %v, want the one kick to scanner, the agent the review-thread gate lets reply", kicker.kicks)
 	}
 }
+
+// A plain-words request for a workflow command is answered once with the
+// exact command and never kicked to the drafter; a request the dispatch pass
+// runs needs no reply.
+func TestReviewFeedbackSweep_CommandRequestAnsweredNotKicked(t *testing.T) {
+	fb := github.PRFeedback{State: "open", Draft: true, HeadRef: "quality/x", Source: "graphql", CommandRequests: []github.WorkflowCommandRequest{
+		{Item: github.FeedbackItem{ID: "conversation:5", Author: "reader"}, Verdict: github.WorkflowRequestMatch,
+			Commands: []github.WorkflowCommand{{Text: "/verify", Kind: github.WorkflowCommandDispatch}}},
+		{Item: github.FeedbackItem{ID: "conversation:6", Author: "writer"}, Verdict: github.WorkflowRequestMatch, Dispatched: true,
+			Commands: []github.WorkflowCommand{{Text: "/verify", Kind: github.WorkflowCommandDispatch}}},
+	}}
+	src := &fakeFeedbackSource{byKey: map[string]github.PRFeedback{feedbackTestKey: fb}}
+	kicker := &recordingKicker{}
+	s := feedbackSweepFor(t, src, kicker, routeTo("quality"), time.Now())
+	res := s.run(context.Background(), parseReviewFeedbackKey)
+	if len(src.comments) != 1 || !strings.Contains(src.comments[0], "`/verify`") || !strings.Contains(src.comments[0], "conversation:5") {
+		t.Fatalf("comments = %q; want one reply naming /verify for the reader's request", src.comments)
+	}
+	if res.Kicked != 0 || len(kicker.kicks) != 0 {
+		t.Fatalf("res = %+v kicks = %v; a command request must not reach the drafter", res, kicker.kicks)
+	}
+}

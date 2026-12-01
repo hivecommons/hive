@@ -407,6 +407,11 @@ type WorkflowConfig struct {
 	// workflow_label_removed. nil means true; false leaves every label in
 	// place and logs what would have gone.
 	LabelGC *bool `yaml:"label_gc,omitempty" json:"label_gc,omitempty"`
+	// StickyLabelRemoval keeps a bound model's whose-turn label off an item
+	// once a person removes it, until the item's workflow state changes or a
+	// new commit lands (hivecommons/hive#20979). nil means true; false makes
+	// the stage engine re-add a removed label on its next pass. Applied live.
+	StickyLabelRemoval *bool `yaml:"sticky_label_removal,omitempty" json:"sticky_label_removal,omitempty"`
 	// Marketplace configures the spoke's view of the hub workflow catalogue
 	// (hivecommons/hive#17620 phase 7).
 	Marketplace MarketplaceConfig `yaml:"marketplace,omitempty" json:"marketplace,omitempty"`
@@ -421,6 +426,12 @@ type WorkflowConfig struct {
 // LabelGCEnabled is the effective workflow.label_gc (default true).
 func (c WorkflowConfig) LabelGCEnabled() bool {
 	return c.LabelGC == nil || *c.LabelGC
+}
+
+// StickyLabelRemovalEnabled is the effective workflow.sticky_label_removal
+// (default true).
+func (c WorkflowConfig) StickyLabelRemovalEnabled() bool {
+	return c.StickyLabelRemoval == nil || *c.StickyLabelRemoval
 }
 
 type DataConfig struct {

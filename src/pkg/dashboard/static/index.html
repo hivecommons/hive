@@ -82229,7 +82229,7 @@ function burnAreaChart() {
       const flag = _workflowState.enabled || !bound
         ? ''
         : '<span class="rt-inherit wf-derivation-off" title="workflow.enabled is off: the binding is recorded and the monitor shows the model\'s columns, but stage derivation still runs the built-in engine. Turn on &quot;Derive stages from bound models&quot; on Settings → Workflows.">columns only — turn on derivation in Workflows</span>';
-      return `<div class="config-list-item ld-sub" data-wf-repo="${esc(repo)}"><label class="rt-check wf-repo-binding" title="Which workflow model this repository follows (hivecommons/hive#17620). hive-default is the built-in lifecycle; a custom model changes the monitor's columns and, when workflow.enabled is on, how stages are derived.">Workflow <select class="wf-repo-select" ${locked ? 'disabled' : ''} data-change-action="setRepoWorkflow" data-arg0="${esc(repo)}" data-arg-types="s,v">${options}</select></label>${flag}${bound ? `<span class="rt-inherit" title="Bound to ${esc(current)}">bound</span>` : '<span class="rt-inherit">default</span>'}</div>${bound ? renderRepoWorkflowProfileRows(repo, workflowDispatchProfilesFor(bound, _workflowState.dispatch), _workflowState.agents, locked) : ''}`;
+      return `<div class="config-list-item ld-sub" data-wf-repo="${esc(repo)}"><label class="rt-check wf-repo-binding" title="Which workflow model this repository follows (hivecommons/hive#17620). hive-default is the built-in lifecycle; a custom model changes the monitor's columns and, when workflow.enabled is on, how stages are derived.">Workflow <select class="wf-repo-select" ${locked ? 'disabled' : ''} data-change-action="setRepoWorkflow" data-arg0="${esc(repo)}" data-arg-types="s,v">${options}</select></label>${flag}${bound ? `<span class="rt-inherit" title="Bound to ${esc(current)}">bound</span>` : '<span class="rt-inherit">default</span>'}</div>${bound ? renderRepoWorkflowProfileRows(repo, workflowDispatchProfilesFor(bound, _workflowState.dispatch), _workflowState.agents, locked) : ''}${bound && _workflowState.bindings[0] && _workflowState.bindings[0].repo === bound.repo ? renderWorkflowStickyLabelRow(_workflowState.stickyLabelRemoval !== false, locked) : ''}`;
     }
 
     // Which hive agent fills each profile the bound model hands items to
@@ -82242,6 +82242,35 @@ function burnAreaChart() {
     function workflowDispatchApply(data) {
       _workflowState.dispatch = Array.isArray(data && data.dispatch) ? data.dispatch : [];
       _workflowState.agents = Array.isArray(data && data.agents) ? data.agents : [];
+      if (data && typeof data.sticky_label_removal === 'boolean') _workflowState.stickyLabelRemoval = data.sticky_label_removal;
+    }
+
+    // Sticky label removal (workflow.sticky_label_removal, hivecommons/hive#20979):
+    // a whose-turn label a person removes stays off until the item's state
+    // changes or a new commit lands. Applies to every workflow repository.
+    function renderWorkflowStickyLabelRow(on, locked) {
+      const tip = 'When someone removes a whose-turn label the workflow model put on an item, the hive leaves it off until the item\'s workflow state changes or a new commit is pushed, then works the label out again. Off: the hive puts a removed label back on its next pass. Stage labels (stage/*) and gates are not affected.';
+      return `<div class="config-list-item ld-sub wf-sticky-labels" data-wf-sticky-labels="${on ? 'on' : 'off'}"><label class="rt-check" title="${esc(tip)}"><input type="checkbox" ${on ? 'checked' : ''} ${locked ? 'disabled' : ''} data-change-action="setWorkflowStickyLabelRemoval" data-arg-types="c"> Keep a label a person removed off until the state changes or a new commit lands ${yamlHint('workflow.sticky_label_removal')}</label></div>`;
+    }
+
+    // Saves the switch through PUT /api/workflows/sticky-label-removal
+    // (owner-only, audited, applied live).
+    async function setWorkflowStickyLabelRemoval(enabled) {
+      if (!dashboardRoleAtLeast(window._hiveRole || 'read', 'owner')) {
+        showToast('Owner role is required to change sticky label removal.', 'error');
+        renderConfigTab('Repos');
+        return;
+      }
+      try {
+        const res = await fetch('/api/workflows/sticky-label-removal', { method: 'PUT', headers: _inceptionAuthHeaders(), body: JSON.stringify({ enabled: !!enabled }) });
+        if (!res.ok) throw new Error(await saveErrorMessage(res));
+        const data = await res.json();
+        _workflowState.stickyLabelRemoval = !!data.sticky_label_removal;
+        showToast(_workflowState.stickyLabelRemoval ? 'Removed labels now stay off until the state changes or a new commit lands' : 'The hive will put a removed label back');
+      } catch (err) {
+        showToast('Failed to save sticky label removal: ' + err.message, 'error');
+      }
+      renderConfigTab('Repos');
     }
 
     // Pure: the dispatch entries of one binding.
