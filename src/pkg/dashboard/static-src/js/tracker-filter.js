@@ -169,6 +169,9 @@
       f.attention = !!f.attention;
       if (STAGE_TRACKER_ACTED_FILTERS.indexOf(f.acted) < 0) f.acted = 'any';
       if (STAGE_TRACKER_SORTS.indexOf(f.sort) < 0) f.sort = 'furthest';
+      f.col = typeof f.col === 'string' && /^(\d{1,3}|ci|review|wf:[^:]+:\d{1,2})$/.test(f.col) ? f.col : '';
+      if (f.sort === 'column' && !f.col) f.sort = 'furthest';
+      if (f.sort !== 'column') f.col = '';
       f.dir = f.dir === 'asc' ? 'asc' : 'desc';
       f.size = STAGE_TRACKER_PAGE_SIZES.indexOf(Number(f.size)) >= 0 ? Number(f.size) : STAGE_TRACKER_DEFAULT_PAGE_SIZE;
       f.page = Math.max(1, Math.floor(Number(f.page)) || 1);
@@ -500,7 +503,11 @@
     // person, each in strip order. Under 'furthest' and 'waiting' rows tier
     // attention-first within a column (stageTrackerAttentionTier); dir 'asc'
     // reverses the strip / age / repo / number keys but never the tier, and
-    // reverses 'finisher' whole (rows that need a person first).
+    // reverses 'finisher' whole (rows that need a person first). 'column'
+    // is a clicked column header (f.col, stageTrackerInSortColumn): the rows
+    // lit in that column first, attention-first then longest on step (dir
+    // 'asc' flips the age key to shortest first), then every other row in
+    // 'furthest' order.
     // On a phone (opts.phone) with f.attentionFirst the tier becomes the
     // top-level group, ahead of the column, so rows parked on a person lead
     // the list; desktop ordering never reads it.
@@ -520,6 +527,19 @@
           cmp = (x, y) => { const a = keyOf(x), b = keyOf(y); return sign * ((stageTrackerFinisherRank(x, stages) - stageTrackerFinisherRank(y, stages)) || (b.anchor - a.anchor) || (a.since - b.since) || byRepoNumber(x, y)); };
           break;
         }
+        case 'column': {
+          const keys = new Map(), inCol = new Map();
+          const keyOf = it => { if (!keys.has(it)) keys.set(it, stageTrackerSortKey(it, stages)); return keys.get(it); };
+          const lit = it => { if (!inCol.has(it)) inCol.set(it, stageTrackerInSortColumn(it, f.col, stages, opts && opts.workflows) ? 0 : 1); return inCol.get(it); };
+          cmp = (x, y) => {
+            const lx = lit(x), ly = lit(y);
+            if (lx !== ly) return lx - ly;
+            const a = keyOf(x), b = keyOf(y);
+            if (!lx) return byTier(x, y) || sign * (a.since - b.since) || byRepoNumber(x, y);
+            return (b.anchor - a.anchor) || byTier(x, y) || (a.since - b.since) || byRepoNumber(x, y);
+          };
+          break;
+        }
         default: {
           const keyOf = it => stageTrackerSortKey(it, stages);
           cmp = (x, y) => { const a = keyOf(x), b = keyOf(y); return sign * (b.anchor - a.anchor) || byTier(x, y) || sign * ((a.since - b.since) || byRepoNumber(x, y)); };
@@ -528,6 +548,50 @@
       const ordered = cmp;
       if (tierFirst) cmp = (x, y) => byTier(x, y) || ordered(x, y);
       return (rows || []).slice().sort(cmp);
+    }
+
+    // Pure: whether a row is lit in header column `col` — a
+    // data-ham-sort-col value: a path stage number, 'ci' / 'review' for the
+    // two column-050 lanes, or 'wf:<name@version>:<index>' for a bound
+    // workflow model's column. It reads the column the strip draws (the
+    // presentation anchor of the row's lead), so a header click lifts the
+    // rows lit under that header. A 050 row with neither lane leading
+    // (both done) counts under CI and Review alike.
+    function stageTrackerInSortColumn(item, col, stages, workflows) {
+      const wf = typeof stageTrackerWorkflowOf === 'function' ? stageTrackerWorkflowOf({ workflows }, item.repo) : null;
+      if (wf) return col === 'wf:' + wf.name + '@' + wf.version + ':' + Math.max(0, stageTrackerWorkflowColumnIndex(wf, item.stage));
+      if (String(col).indexOf('wf:') === 0) return false;
+      const l = stageTrackerLead(item, stages);
+      const anchor = stageTrackerAnchor(l.stage, stages, l.kind, l.lead);
+      if (col !== 'ci' && col !== 'review') return anchor === Number(col);
+      if (anchor !== 50) return false;
+      const lead = typeof stageTrackerTrackLead === 'function' ? stageTrackerTrackLead(l.lead) : null;
+      return !lead || lead.track === col;
+    }
+
+    // Pure: the Sort menu's per-column entries — hive-default's header
+    // columns (named as stageTrackerHeaderHtml names them), then each bound
+    // workflow model's columns with the model key — as { value, label }.
+    // Values are 'column:' + the header's data-ham-sort-col.
+    function stageTrackerSortColumnOptions(stages, workflows) {
+      const byNum = {};
+      (stages || []).forEach(st => { byNum[st.number] = st; });
+      const out = [];
+      STAGE_TRACKER_PATH.forEach(n => {
+        if (n === 50) { out.push({ value: 'column:ci', label: 'CI' }, { value: 'column:review', label: 'Review' }); return; }
+        out.push({ value: 'column:' + n, label: n === 0 ? 'Open' : String((byNum[n] || {}).short || (byNum[n] || {}).label || n) });
+      });
+      const seen = {};
+      const repos = workflows && workflows.repos ? Object.keys(workflows.repos).sort() : [];
+      repos.forEach(repo => {
+        const wf = typeof stageTrackerWorkflowOf === 'function' ? stageTrackerWorkflowOf({ workflows }, repo) : null;
+        if (!wf) return;
+        const key = wf.name + '@' + wf.version;
+        if (seen[key]) return;
+        seen[key] = true;
+        wf.columns.forEach((c, i) => out.push({ value: 'column:wf:' + key + ':' + i, label: (c.label || String(i)) + ' (' + key + ')' }));
+      });
+      return out;
     }
 
     // One page of rows plus the numbers the "showing X–Y of N" line needs.

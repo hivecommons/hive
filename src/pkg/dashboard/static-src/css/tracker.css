@@ -98,6 +98,14 @@
     .ham-cols .ham-strip { height: auto; }
     .ham-cols .ham-seg { background: transparent; clip-path: none; color: var(--text-faint); font-size: var(--fs-xs); justify-content: center; }
     .ham-cols .ham-since { color: var(--text-faint); font-family: inherit; }
+    /* Sortable column headers (stageTrackerHeaderSortSync): the active one
+       reads in full text colour with its direction arrow. */
+    .ham-cols .ham-sortable { cursor: pointer; }
+    .ham-cols .ham-sortable:hover { color: var(--text-muted); }
+    .ham-cols .ham-sortable:focus-visible { outline: var(--line-width) solid var(--line-strong); outline-offset: 1px; }
+    .ham-cols .ham-sorted { color: var(--text); font-weight: var(--fw-semibold); }
+    .ham-cols .ham-sorted[data-ham-sort-dir="desc"]::after { content: '\2193'; margin-left: var(--sp-1); }
+    .ham-cols .ham-sorted[data-ham-sort-dir="asc"]::after { content: '\2191'; margin-left: var(--sp-1); }
     /* The counter's row above the column names: blank spacers keep the
        grid, the slot takes the Merge gate column plus the ✓ cap and
        right-aligns the chip over the gate. It never wraps with the

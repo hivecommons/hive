@@ -1561,6 +1561,14 @@
     .ham-cols .ham-strip { height: auto; }
     .ham-cols .ham-seg { background: transparent; clip-path: none; color: var(--text-faint); font-size: var(--fs-xs); justify-content: center; }
     .ham-cols .ham-since { color: var(--text-faint); font-family: inherit; }
+    /* Sortable column headers (stageTrackerHeaderSortSync): the active one
+       reads in full text colour with its direction arrow. */
+    .ham-cols .ham-sortable { cursor: pointer; }
+    .ham-cols .ham-sortable:hover { color: var(--text-muted); }
+    .ham-cols .ham-sortable:focus-visible { outline: var(--line-width) solid var(--line-strong); outline-offset: 1px; }
+    .ham-cols .ham-sorted { color: var(--text); font-weight: var(--fw-semibold); }
+    .ham-cols .ham-sorted[data-ham-sort-dir="desc"]::after { content: '\2193'; margin-left: var(--sp-1); }
+    .ham-cols .ham-sorted[data-ham-sort-dir="asc"]::after { content: '\2191'; margin-left: var(--sp-1); }
     /* The counter's row above the column names: blank spacers keep the
        grid, the slot takes the Merge gate column plus the ✓ cap and
        right-aligns the chip over the gate. It never wraps with the
@@ -10590,7 +10598,7 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
         <button type="button" class="ham-chip" id="activity-monitor-attention" data-action="hamFilter" data-arg0="attention" data-arg1="toggle" aria-pressed="false" title="Stalled, held, hive bot lacks permission, needs-human, needs-decision, needs-rebase, blocked, on 045 / 071 / 072 / 085 / 090, or regressed while parked on a person. Merge-gate pills (sentinel, needs-human, needs-decision) count only once the PR reaches the merge gate">Needs attention</button>
         <button type="button" class="ham-chip ham-chip--waiting" id="activity-monitor-waiting" data-action="hamFilter" data-arg0="waitingOnYou" data-arg1="toggle" aria-pressed="false" title="Only items parked on you: a decision asked at 045 / 085, a PR ready for a human merge at 090, an approval the hive cannot give, or a contributor offline past their grace so you are the fallback. Same rows as the sidebar's orange badge and the topbar's Waiting on you pill">Waiting on you</button>
         <label class="ham-repo-filter"><span>Decisions</span><select id="activity-monitor-acted" class="ham-select" data-change-action="hamFilter" data-arg0="acted" data-arg-types="s,v" aria-label="Filter by whether you acted on the row" title="Awaiting my decision: parked on a person, no action recorded yet. I acted: an action was recorded from this dashboard (history badge). Acted, still stuck: acted, but the item has not moved past that stage (amber history badge)"><option value="any">Any</option><option value="awaiting">Awaiting my decision</option><option value="acted">I acted</option><option value="stuck">Acted, still stuck</option></select></label>
-        <label class="ham-repo-filter"><span>Sort</span><select id="activity-monitor-sort" class="ham-select" data-change-action="hamFilter" data-arg0="sort" data-arg-types="s,v"><option value="furthest">Furthest along</option><option value="waiting">Longest waiting</option><option value="newest">Newest</option><option value="number">Number</option><option value="finisher" title="Rows Hive can finish on its own first, then rows waiting on someone else, then rows that need a person. Reverse the direction for rows that need a person first.">Hive end to end first</option></select> <button type="button" class="ham-chip ham-dir" id="activity-monitor-dir" data-action="hamFilter" data-arg0="dir" data-arg1="toggle" aria-label="Reverse sort direction" title="Attention-first within each column; arrow flips age order">↓</button></label>
+        <label class="ham-repo-filter"><span>Sort</span><select id="activity-monitor-sort" class="ham-select" data-change-action="hamFilter" data-arg0="sort" data-arg-types="s,v"><option value="furthest">Furthest along</option><option value="waiting">Longest waiting</option><option value="newest">Newest</option><option value="number">Number</option><option value="finisher" title="Rows Hive can finish on its own first, then rows waiting on someone else, then rows that need a person. Reverse the direction for rows that need a person first.">Hive end to end first</option><optgroup label="Column — its rows first (or click a column header)" id="activity-monitor-sort-columns"></optgroup></select> <button type="button" class="ham-chip ham-dir" id="activity-monitor-dir" data-action="hamFilter" data-arg0="dir" data-arg1="toggle" aria-label="Reverse sort direction" title="Attention-first within each column; arrow flips age order">↓</button></label>
         <label class="ham-repo-filter"><span>Group</span><select id="activity-monitor-group" class="ham-select" data-change-action="hamGroup" data-arg-types="v" title="Group rows under one collapsible header per repository"><option value="none">None</option><option value="repo">Repo</option></select></label>
         <label class="ham-repo-filter"><span>Per page</span><select id="activity-monitor-size" class="ham-select" data-change-action="hamFilter" data-arg0="size" data-arg-types="s,v"><option value="25">25</option><option value="50" selected>50</option><option value="100">100</option></select></label>
         <button type="button" class="ham-chip ham-reset" id="activity-monitor-reset" data-action="hamFilter" data-arg0="reset" hidden>Clear filters</button>
@@ -19112,7 +19120,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // Label families a chip row is built from, in display order; other
     // labels follow when at least two items carry them.
     const STAGE_TRACKER_LABEL_FAMILIES = ['stage/', 'needs-', 'author/', 'role/', 'hold', 'on-hold', 'do-not-merge', 'hive-pause/'];
-    const STAGE_TRACKER_SORTS = ['furthest', 'waiting', 'newest', 'number', 'finisher'];
+    const STAGE_TRACKER_SORTS = ['furthest', 'waiting', 'newest', 'number', 'finisher', 'column'];
     // Attention tiers within a column (stageTrackerAttentionTier; same
     // values as Go): the pills that sink a row, and the direction button's
     // note that the arrow never flips the tier.
@@ -19149,7 +19157,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     const STAGE_TRACKER_SHARED_COLLAPSED_KEY = 'hive.tracker.shared.collapsed';
     var _stageTrackerSharedCollapsed = {};
     function stageTrackerDefaultFilter() {
-      return { kind: 'all', repo: '', q: '', labels: [], needsHuman: false, onHold: false, waitingOnYou: false, attentionFirst: true, age: 'any', author: 'any', attention: false, acted: 'any', sort: 'furthest', dir: 'desc', size: STAGE_TRACKER_DEFAULT_PAGE_SIZE, page: 1 };
+      return { kind: 'all', repo: '', q: '', labels: [], needsHuman: false, onHold: false, waitingOnYou: false, attentionFirst: true, age: 'any', author: 'any', attention: false, acted: 'any', sort: 'furthest', col: '', dir: 'desc', size: STAGE_TRACKER_DEFAULT_PAGE_SIZE, page: 1 };
     }
     var _stageTrackerFilter = stageTrackerDefaultFilter();
     // Type-to-filter text of the "all labels" dialog (not persisted).
@@ -21014,11 +21022,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const byNum = {};
       (stages || []).forEach(st => { byNum[st.number] = st; });
       const cols = STAGE_TRACKER_PATH.map(n => {
-        if (n === 50) return '<li class="ham-seg ham-track-head"><span class="ham-seg-t">CI</span></li><li class="ham-seg ham-track-head"><span class="ham-seg-t">Review</span></li>';
+        if (n === 50) return '<li class="ham-seg ham-track-head" data-ham-sort-col="ci"><span class="ham-seg-t">CI</span></li><li class="ham-seg ham-track-head" data-ham-sort-col="review"><span class="ham-seg-t">Review</span></li>';
         const name = n === 0 ? 'Open' : ((byNum[n] || {}).short || (byNum[n] || {}).label || String(n));
         // The Merge queue column wears the same train as the train header chip.
         const ico = n === 80 && typeof stageTrackerTrainIconHtml === 'function' ? stageTrackerTrainIconHtml('ham-ico ham-train-icon ham-col-ico') : '';
-        return `<li class="ham-seg"><span class="ham-seg-t">${ico}${esc(name)}</span></li>`;
+        return `<li class="ham-seg" data-ham-sort-col="${n}"><span class="ham-seg-t">${ico}${esc(name)}</span></li>`;
       }).join('');
       return `<div class="ham-cols" aria-hidden="true"><div class="ham-strip-row"><ol class="ham-strip">${cols}<li class="ham-seg cap ham-history-head" title="History — decisions and actions on this item">${stageTrackerIcon('history', 'ham-ico ham-history-ico', 'History — decisions and actions on this item')}</li></ol><span class="ham-since">since</span></div></div>`;
     }
@@ -22299,7 +22307,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // The model's column header, drawn under a bound repository's group
     // header in place of the shared hive-default header.
     function stageTrackerWorkflowHeaderHtml(wf) {
-      const cols = wf.columns.map(c => `<li class="ham-seg ham-wf-col${c.terminal ? ' cap' : ''}" title="${esc(c.hint || c.label)}"><span class="ham-seg-t">${stageTrackerWorkflowColumnIconHtml(c, 'ham-ico ham-col-ico ham-stage-ico')}${esc(c.label)}</span></li>`).join('');
+      const cols = wf.columns.map((c, i) => `<li class="ham-seg ham-wf-col${c.terminal ? ' cap' : ''}" title="${esc(c.hint || c.label)}" data-ham-sort-col="${esc('wf:' + wf.name + '@' + wf.version + ':' + i)}"><span class="ham-seg-t">${stageTrackerWorkflowColumnIconHtml(c, 'ham-ico ham-col-ico ham-stage-ico')}${esc(c.label)}</span></li>`).join('');
       return `<div class="ham-cols ham-wf-cols" aria-hidden="true" data-ham-workflow="${esc(wf.name + '@' + wf.version)}"><div class="ham-strip-row"><ol class="ham-strip">${cols}</ol><span class="ham-since">since</span></div></div>`;
     }
 
@@ -24525,6 +24533,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       f.attention = !!f.attention;
       if (STAGE_TRACKER_ACTED_FILTERS.indexOf(f.acted) < 0) f.acted = 'any';
       if (STAGE_TRACKER_SORTS.indexOf(f.sort) < 0) f.sort = 'furthest';
+      f.col = typeof f.col === 'string' && /^(\d{1,3}|ci|review|wf:[^:]+:\d{1,2})$/.test(f.col) ? f.col : '';
+      if (f.sort === 'column' && !f.col) f.sort = 'furthest';
+      if (f.sort !== 'column') f.col = '';
       f.dir = f.dir === 'asc' ? 'asc' : 'desc';
       f.size = STAGE_TRACKER_PAGE_SIZES.indexOf(Number(f.size)) >= 0 ? Number(f.size) : STAGE_TRACKER_DEFAULT_PAGE_SIZE;
       f.page = Math.max(1, Math.floor(Number(f.page)) || 1);
@@ -24856,7 +24867,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // person, each in strip order. Under 'furthest' and 'waiting' rows tier
     // attention-first within a column (stageTrackerAttentionTier); dir 'asc'
     // reverses the strip / age / repo / number keys but never the tier, and
-    // reverses 'finisher' whole (rows that need a person first).
+    // reverses 'finisher' whole (rows that need a person first). 'column'
+    // is a clicked column header (f.col, stageTrackerInSortColumn): the rows
+    // lit in that column first, attention-first then longest on step (dir
+    // 'asc' flips the age key to shortest first), then every other row in
+    // 'furthest' order.
     // On a phone (opts.phone) with f.attentionFirst the tier becomes the
     // top-level group, ahead of the column, so rows parked on a person lead
     // the list; desktop ordering never reads it.
@@ -24876,6 +24891,19 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           cmp = (x, y) => { const a = keyOf(x), b = keyOf(y); return sign * ((stageTrackerFinisherRank(x, stages) - stageTrackerFinisherRank(y, stages)) || (b.anchor - a.anchor) || (a.since - b.since) || byRepoNumber(x, y)); };
           break;
         }
+        case 'column': {
+          const keys = new Map(), inCol = new Map();
+          const keyOf = it => { if (!keys.has(it)) keys.set(it, stageTrackerSortKey(it, stages)); return keys.get(it); };
+          const lit = it => { if (!inCol.has(it)) inCol.set(it, stageTrackerInSortColumn(it, f.col, stages, opts && opts.workflows) ? 0 : 1); return inCol.get(it); };
+          cmp = (x, y) => {
+            const lx = lit(x), ly = lit(y);
+            if (lx !== ly) return lx - ly;
+            const a = keyOf(x), b = keyOf(y);
+            if (!lx) return byTier(x, y) || sign * (a.since - b.since) || byRepoNumber(x, y);
+            return (b.anchor - a.anchor) || byTier(x, y) || (a.since - b.since) || byRepoNumber(x, y);
+          };
+          break;
+        }
         default: {
           const keyOf = it => stageTrackerSortKey(it, stages);
           cmp = (x, y) => { const a = keyOf(x), b = keyOf(y); return sign * (b.anchor - a.anchor) || byTier(x, y) || sign * ((a.since - b.since) || byRepoNumber(x, y)); };
@@ -24884,6 +24912,50 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const ordered = cmp;
       if (tierFirst) cmp = (x, y) => byTier(x, y) || ordered(x, y);
       return (rows || []).slice().sort(cmp);
+    }
+
+    // Pure: whether a row is lit in header column `col` — a
+    // data-ham-sort-col value: a path stage number, 'ci' / 'review' for the
+    // two column-050 lanes, or 'wf:<name@version>:<index>' for a bound
+    // workflow model's column. It reads the column the strip draws (the
+    // presentation anchor of the row's lead), so a header click lifts the
+    // rows lit under that header. A 050 row with neither lane leading
+    // (both done) counts under CI and Review alike.
+    function stageTrackerInSortColumn(item, col, stages, workflows) {
+      const wf = typeof stageTrackerWorkflowOf === 'function' ? stageTrackerWorkflowOf({ workflows }, item.repo) : null;
+      if (wf) return col === 'wf:' + wf.name + '@' + wf.version + ':' + Math.max(0, stageTrackerWorkflowColumnIndex(wf, item.stage));
+      if (String(col).indexOf('wf:') === 0) return false;
+      const l = stageTrackerLead(item, stages);
+      const anchor = stageTrackerAnchor(l.stage, stages, l.kind, l.lead);
+      if (col !== 'ci' && col !== 'review') return anchor === Number(col);
+      if (anchor !== 50) return false;
+      const lead = typeof stageTrackerTrackLead === 'function' ? stageTrackerTrackLead(l.lead) : null;
+      return !lead || lead.track === col;
+    }
+
+    // Pure: the Sort menu's per-column entries — hive-default's header
+    // columns (named as stageTrackerHeaderHtml names them), then each bound
+    // workflow model's columns with the model key — as { value, label }.
+    // Values are 'column:' + the header's data-ham-sort-col.
+    function stageTrackerSortColumnOptions(stages, workflows) {
+      const byNum = {};
+      (stages || []).forEach(st => { byNum[st.number] = st; });
+      const out = [];
+      STAGE_TRACKER_PATH.forEach(n => {
+        if (n === 50) { out.push({ value: 'column:ci', label: 'CI' }, { value: 'column:review', label: 'Review' }); return; }
+        out.push({ value: 'column:' + n, label: n === 0 ? 'Open' : String((byNum[n] || {}).short || (byNum[n] || {}).label || n) });
+      });
+      const seen = {};
+      const repos = workflows && workflows.repos ? Object.keys(workflows.repos).sort() : [];
+      repos.forEach(repo => {
+        const wf = typeof stageTrackerWorkflowOf === 'function' ? stageTrackerWorkflowOf({ workflows }, repo) : null;
+        if (!wf) return;
+        const key = wf.name + '@' + wf.version;
+        if (seen[key]) return;
+        seen[key] = true;
+        wf.columns.forEach((c, i) => out.push({ value: 'column:wf:' + key + ':' + i, label: (c.label || String(i)) + ' (' + key + ')' }));
+      });
+      return out;
     }
 
     // One page of rows plus the numbers the "showing X–Y of N" line needs.
@@ -25013,7 +25085,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // `?filter=waiting-on-you`; it is never an `am.*` key.
     // tracker url view helpers begin
     const STAGE_TRACKER_URL_PREFIX = 'am.';
-    const STAGE_TRACKER_URL_KEYS = ['kind', 'repo', 'q', 'age', 'author', 'acted', 'sort', 'dir', 'labels', 'needsHuman', 'onHold', 'attention'];
+    const STAGE_TRACKER_URL_KEYS = ['kind', 'repo', 'q', 'age', 'author', 'acted', 'sort', 'col', 'dir', 'labels', 'needsHuman', 'onHold', 'attention'];
     const STAGE_TRACKER_URL_BOOLS = ['needsHuman', 'onHold', 'attention'];
     const STAGE_TRACKER_URL_CREDENTIAL_PARAMS = ['token', 'access_token'];
     // Pure: the { filter, group } an `am.*` URL describes, or null when it
@@ -25237,7 +25309,21 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         case 'author': f.author = value || 'any'; break;
         case 'attention': f.attention = value === 'toggle' ? !f.attention : !!value; break;
         case 'acted': f.acted = value || 'any'; break;
-        case 'sort': f.sort = value || 'furthest'; break;
+        case 'sort': {
+          const v = String(value || '');
+          if (v.indexOf('column:') === 0) { f.sort = 'column'; f.col = v.slice(7); } else { f.sort = v || 'furthest'; f.col = ''; }
+          break;
+        }
+        // A column header click (stageTrackerHeaderSortSync): the first
+        // click sorts by that column descending, the next flips it. The
+        // since header is the Longest waiting sort.
+        case 'column': {
+          const col = String(value || '');
+          const on = col === 'since' ? f.sort === 'waiting' : f.sort === 'column' && f.col === col;
+          if (on) f.dir = f.dir === 'asc' ? 'desc' : 'asc';
+          else { f.sort = col === 'since' ? 'waiting' : 'column'; f.col = col === 'since' ? '' : col; f.dir = 'desc'; }
+          break;
+        }
         case 'dir': f.dir = value === 'toggle' ? (f.dir === 'asc' ? 'desc' : 'asc') : value; break;
         case 'size': f.size = Number(value) || STAGE_TRACKER_DEFAULT_PAGE_SIZE; break;
         case 'label': { const l = String(value || '').toLowerCase(); const i = f.labels.indexOf(l); if (i >= 0) f.labels.splice(i, 1); else if (l) f.labels.push(l); break; }
@@ -25246,7 +25332,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         case 'waitingOnYou': f.waitingOnYou = value === 'toggle' ? !f.waitingOnYou : !!value; break;
         case 'labelsClear': f.labels = []; f.needsHuman = false; f.onHold = false; break;
         case 'page': f.page = value === 'prev' ? f.page - 1 : value === 'next' ? f.page + 1 : Number(value) || 1; break;
-        case 'reset': { const keep = { sort: f.sort, dir: f.dir, size: f.size }; _stageTrackerFilter = Object.assign(stageTrackerDefaultFilter(), keep); break; }
+        case 'reset': { const keep = { sort: f.sort, col: f.col, dir: f.dir, size: f.size }; _stageTrackerFilter = Object.assign(stageTrackerDefaultFilter(), keep); break; }
       }
       if (key !== 'page') _stageTrackerFilter.page = 1;
       _stageTrackerFilter = stageTrackerNormalizeFilter(_stageTrackerFilter);
@@ -25263,7 +25349,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       setVal('activity-monitor-age', f.age);
       setVal('activity-monitor-author', f.author);
       setVal('activity-monitor-acted', f.acted);
-      setVal('activity-monitor-sort', f.sort);
+      setVal('activity-monitor-sort', f.sort === 'column' ? 'column:' + f.col : f.sort);
       setVal('activity-monitor-group', _stageTrackerGroup);
       setVal('activity-monitor-size', f.size);
       const att = document.getElementById('activity-monitor-attention');
@@ -25275,6 +25361,45 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const reset = document.getElementById('activity-monitor-reset');
       if (reset) reset.hidden = !stageTrackerFilterActive(f);
       stageTrackerSyncCompact(f);
+    }
+    // Column headers sort the list (hamFilter 'column'): each header cell
+    // carrying data-ham-sort-col, and the since cell, becomes a button
+    // whose arrow shows the active column and direction. Applied to the
+    // live nodes after each render, so the header HTML stays one pure
+    // function and a kept header node keeps its focus.
+    function stageTrackerHeaderSortSync(root, f) {
+      if (!root || typeof root.querySelectorAll !== 'function') return;
+      for (const cols of root.querySelectorAll('.ham-cols')) {
+        cols.removeAttribute('aria-hidden');
+        const cells = Array.from(cols.querySelectorAll('[data-ham-sort-col]'));
+        const since = cols.querySelector('.ham-since');
+        if (since) { since.setAttribute('data-ham-sort-col', 'since'); cells.push(since); }
+        for (const cell of cells) {
+          const col = cell.getAttribute('data-ham-sort-col');
+          const on = col === 'since' ? f.sort === 'waiting' : f.sort === 'column' && f.col === col;
+          const t = cell.querySelector('.ham-seg-t');
+          const name = col === 'since' ? 'since' : (t ? Array.from(t.childNodes).filter(n => n.nodeType === 3).map(n => n.textContent).join('').trim() : '') || col;
+          if (!cell.hasAttribute('data-ham-col-hint')) cell.setAttribute('data-ham-col-hint', cell.getAttribute('title') || '');
+          const hint = cell.getAttribute('data-ham-col-hint');
+          cell.classList.add('ham-sortable');
+          cell.classList.toggle('ham-sorted', on);
+          cell.setAttribute('role', 'button');
+          cell.setAttribute('tabindex', '0');
+          cell.setAttribute('data-action', 'hamFilter');
+          cell.setAttribute('data-keydown-action', 'hamFilter');
+          cell.setAttribute('data-keys', 'Enter, ');
+          cell.setAttribute('data-prevent', '1');
+          cell.setAttribute('data-arg0', 'column');
+          cell.setAttribute('data-arg1', col);
+          cell.setAttribute('aria-pressed', on ? 'true' : 'false');
+          if (on) cell.setAttribute('data-ham-sort-dir', f.dir); else cell.removeAttribute('data-ham-sort-dir');
+          const label = col === 'since'
+            ? (!on ? 'Sort by time on step, longest waiting first' : f.dir === 'asc' ? 'Shortest waiting first — click for longest first' : 'Longest waiting first — click for shortest first')
+            : (!on ? `Sort by ${name}: its rows first, longest on step first` : f.dir === 'asc' ? `${name} rows first, shortest on step first — click for longest first` : `${name} rows first, longest on step first — click for shortest first`);
+          cell.setAttribute('title', hint && hint !== name ? hint + ' · ' + label : label);
+          cell.setAttribute('aria-label', label);
+        }
+      }
     }
     // The phone compact bar (#17159) mirrors the kind / attention /
     // waiting chips and counts the filters the sheet holds on ⋯ Filters.
@@ -26184,6 +26309,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         const want = '<option value="">All repos</option>' + repos.map(r => `<option value="${esc(r)}"${r === f.repo ? ' selected' : ''}>${esc(r)}</option>`).join('');
         if (sel.innerHTML !== want) sel.innerHTML = want;
       }
+      const sortCols = document.getElementById('activity-monitor-sort-columns');
+      if (sortCols && typeof stageTrackerSortColumnOptions === 'function') {
+        const want = stageTrackerSortColumnOptions(stages, d.workflows).map(o => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join('');
+        if (sortCols.innerHTML !== want) sortCols.innerHTML = want;
+      }
       stageTrackerSyncToolbar(f);
       const ctx = { nowMs, stages, moves: _stageTrackerMoves };
       // Workflow-model columns for bound repositories (hivecommons/hive#17620).
@@ -26196,7 +26326,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // Repo chips ride the setting against how many repos the payload spans.
       if (stageTrackerRepoChipOn(stageTrackerRepoChipSetting(), repos.length)) ctx.repoChips = { primary: stageTrackerPrimaryRepo(), active: f.repo };
       const visible = stageTrackerVisible(d.items, f, ctx);
-      const sorted = stageTrackerTrainContiguous(stageTrackerSort(visible, stages, f, { phone: stageTrackerPhone() }));
+      const sorted = stageTrackerTrainContiguous(stageTrackerSort(visible, stages, f, { phone: stageTrackerPhone(), workflows: ctx.workflows }));
       const prepared = typeof stageTrackerPreparationOrderRows === 'function' ? stageTrackerPreparationOrderRows(d, sorted, stages) : sorted;
       // Shared-PR groups last, so a secondary issue always sits right after
       // its primary whatever the lead sort or train put between them; the
@@ -26310,6 +26440,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // Selection is keyed on the row, never baked into its HTML, so a kept
       // node stays selected across the refresh and a departed row leaves it.
       stageTrackerSelectionSync(el, rows.map(r => r.key));
+      if (typeof stageTrackerHeaderSortSync === 'function') stageTrackerHeaderSortSync(el, f);
       if (typeof stageTrackerPendingSync === 'function') stageTrackerPendingSync(el);
       stageTrackerCueAgeSync(el, nowMs);
       stageTrackerCueTick();
