@@ -1,1 +1,0 @@
-- Docs: CONTRIBUTING.md now links the Hive Commons org-wide AI contribution policy, and a reusable `AI_POLICY.md` template with an ACMM-level section ships at `src/docs/templates/AI_POLICY.template.md`, explained in `src/docs/ai-contribution-policy.md` ([#20655](https://github.com/hivecommons/hive/issues/20655)).
