@@ -1,1 +1,0 @@
-- Fix flaky `TestCorrectTaskIDCompletionStillClears` by polling for the cleared assignment instead of a fixed 80ms sleep (#20938).
