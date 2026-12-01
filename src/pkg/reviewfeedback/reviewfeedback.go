@@ -647,6 +647,7 @@ func BuildBriefWithRules(repo string, number int, headRef, writingGuide string, 
 	fmt.Fprintf(&b, "  7. End every reply set with one hidden line so these comments are not routed again: %s\n", github.FeedbackHandledMarker(feedbackIDs(items)))
 	b.WriteString("Never post a test, probe or placeholder comment to check permissions: every comment you post is public on a person's review. If you post a comment by mistake you may delete your own comment within a few minutes (gh api -X DELETE repos/OWNER/REPO/issues/comments/ID or .../pulls/comments/ID); never anyone else's.\n")
 	b.WriteString("If a reply or any other write is refused (HTTP 403 from the hive proxy), STOP: do not retry, do not post the reply some other way (for example as an issue comment), and do not probe other routes. The hive keeps the reply you drafted and posts it in a needs-human note so a person can place it.\n")
+	b.WriteString("If a comment asks for something you cannot do yourself (for example running a workflow command such as a verifier pass), do not decline silently: name the exact command or control that does it in your reply.\n")
 	b.WriteString("If you cannot push (no write access to the branch), say so in a PR comment that names what you would change, and stop.\n")
 	b.WriteString("After replying, STOP. Do not poll CI or wait for the reviewer. More feedback that arrives while you work is sent as a separate follow-up.\n\n")
 	b.WriteString("Style: plain sentences, no em-dashes, no raw @mentions of people (put handles in backticks), and follow the hive's writing guide.\n")

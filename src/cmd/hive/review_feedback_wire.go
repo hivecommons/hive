@@ -386,6 +386,7 @@ func (s reviewFeedbackSweep) run(ctx context.Context, parse func(key string) (re
 			continue
 		}
 		s.rerequestAddressedReviews(ctx, repo, number, fb, &res)
+		s.answerCommandRequests(ctx, repo, number, fb.CommandRequests)
 		if s.Rules != nil {
 			s.applyRuleReplies(repo, number, fb.HiveReplies)
 			s.postRuleNotices(ctx, repo, number)
@@ -467,6 +468,25 @@ func (s reviewFeedbackSweep) run(ctx context.Context, parse func(key string) (re
 		}
 	}
 	return res
+}
+
+// answerCommandRequests replies once to each plain-words request for a
+// workflow command that the hive does not run itself, naming the exact
+// command (hivecommons/hive#20978). The reply carries the handled marker, so
+// the request is not answered again and never reaches an agent. A request
+// from someone who may run the command is handed off by the dispatch pass.
+func (s reviewFeedbackSweep) answerCommandRequests(ctx context.Context, repo string, number int, reqs []github.WorkflowCommandRequest) {
+	for _, r := range reqs {
+		body := r.HintReply()
+		if body == "" {
+			continue
+		}
+		if err := s.Source.CreateIssueComment(ctx, repo, number, body); err != nil { // writeback:solicited a person asked the hive for a workflow command in words
+			s.Logger.Warn("review feedback: command hint not posted, retrying next pass", "repo", repo, "pr", number, "comment", r.Item.ID, "error", err)
+			continue
+		}
+		s.Logger.Info("review feedback: answered a workflow command request with the exact command", "repo", repo, "pr", number, "comment", r.Item.ID, "author", r.Item.Author, "commands", len(r.Commands))
+	}
 }
 
 // retryStrandedHandoff retries a persisted note independently of agent kicks.
