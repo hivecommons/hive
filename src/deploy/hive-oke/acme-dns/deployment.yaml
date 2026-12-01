@@ -1,10 +1,18 @@
+# One Knot DNS pod. The image is pinned by the digest of the multi-arch index
+# (linux/amd64 and linux/arm64), so it runs on the hub's ARM A1.Flex nodes.
+# To bump it: take the index digest of the new tag, not a per-platform one, and
+# confirm it lists linux/arm64:
+#   crane manifest cznic/knot:<tag> | jq '.manifests[].platform'
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: acme-dns
   namespace: acme-dns
+  labels: {app: acme-dns}
 spec:
   replicas: 1
+  # The zone lives in an emptyDir and only one pod sits behind the reserved IP;
+  # two pods would each hold a different half of the in-flight challenges.
   strategy:
     type: Recreate
   selector:
@@ -14,20 +22,36 @@ spec:
       labels: {app: acme-dns}
     spec:
       automountServiceAccountToken: false
-      # Lets knotd bind :53 whatever user the image runs as (a non-root process
-      # gets no effective NET_BIND_SERVICE from the container capability set).
+      enableServiceLinks: false
       securityContext:
+        # The image's own `knot` user (53:53); it owns /storage and /rundir.
+        runAsNonRoot: true
+        runAsUser: 53
+        runAsGroup: 53
+        fsGroup: 53
+        seccompProfile: {type: RuntimeDefault}
+        # Lets the non-root knotd bind :53 with every capability dropped. This
+        # sysctl is namespaced to the pod and on the Kubernetes safe list, so
+        # the restricted Pod Security level allows it.
         sysctls:
-          - {name: net.ipv4.ip_unprivileged_port_start, value: "0"}
+          - {name: net.ipv4.ip_unprivileged_port_start, value: "53"}
       initContainers:
-        # Knot rewrites the zonefile, so seed a writable copy from the ConfigMap.
+        # Knot loads the zone from /storage (it never writes it back with
+        # zonefile-sync: -1); seed it from the ConfigMap on every start.
         # Keep this image reference identical to the knot container's below.
         - name: seed-zone
           image: cznic/knot:v3.5.10@sha256:e0a345a681c71aef0b680db4139ad56882ef21303ce7df0f1cac12d157301cfe
-          command: ["sh", "-c", "cp /seed/acme.hive.hivecommons.dev.zone /zones/ && chmod 0664 /zones/*"]
+          command: ["sh", "-c", "cp /seed/acme.hive.hivecommons.dev.zone /storage/ && chmod 0640 /storage/acme.hive.hivecommons.dev.zone"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 100m, memory: 32Mi}
           volumeMounts:
-            - {name: seed, mountPath: /seed}
-            - {name: zones, mountPath: /zones}
+            - {name: seed, mountPath: /seed, readOnly: true}
+            - {name: storage, mountPath: /storage}
       containers:
         - name: knot
           image: cznic/knot:v3.5.10@sha256:e0a345a681c71aef0b680db4139ad56882ef21303ce7df0f1cac12d157301cfe
@@ -37,18 +61,22 @@ spec:
             - {name: dns-tcp, containerPort: 53, protocol: TCP}
           securityContext:
             allowPrivilegeEscalation: false
-            capabilities:
-              drop: ["ALL"]
-              add: ["NET_BIND_SERVICE"]
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
           readinessProbe:
             tcpSocket: {port: 53}
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: {port: 53}
+            initialDelaySeconds: 10
+            periodSeconds: 20
           resources:
             requests: {cpu: 10m, memory: 32Mi}
-            limits: {memory: 128Mi}
+            limits: {cpu: 250m, memory: 128Mi}
           volumeMounts:
             - {name: config, mountPath: /config, readOnly: true}
             - {name: secret, mountPath: /secret, readOnly: true}
-            - {name: zones, mountPath: /zones}
+            - {name: storage, mountPath: /storage}
             - {name: rundir, mountPath: /rundir}
       volumes:
         - name: seed
@@ -59,7 +87,14 @@ spec:
           configMap:
             name: acme-dns-knot
             items: [{key: knot.conf, path: knot.conf}]
+        # Created by the operator (README.md); never committed.
         - name: secret
-          secret: {secretName: acme-dns-tsig}
-        - {name: zones, emptyDir: {}}
-        - {name: rundir, emptyDir: {}}
+          secret:
+            secretName: acme-dns-tsig
+            defaultMode: 0440
+            items: [{key: tsig-key.conf, path: tsig-key.conf}]
+        # Zone file and timer database. Not persistent on purpose: see README.md.
+        - name: storage
+          emptyDir: {sizeLimit: 16Mi}
+        - name: rundir
+          emptyDir: {sizeLimit: 1Mi}
