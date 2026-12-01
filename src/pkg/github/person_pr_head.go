@@ -68,20 +68,30 @@ func (c *Client) personPRHeadLookup(ctx context.Context, owner, repo, branch, sa
 	if c == nil || c.client == nil {
 		return "", ErrNoGitHubClient
 	}
+	reason, _, err := c.personPRHeadScan(ctx, owner, repo, branch, sameAuthor)
+	return reason, err
+}
+
+// personPRHeadScan applies the rule to every repository a PR from
+// owner/repo may live in. exempt reports whether a person's PR carrying
+// merge-method/merge has branch as its head; it is meaningful only when
+// reason and err are empty.
+func (c *Client) personPRHeadScan(ctx context.Context, owner, repo, branch, sameAuthor string) (reason string, exempt bool, err error) {
 	repos, err := c.personPRHeadRepos(ctx, owner, repo)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	canonOwner, _, _ := strings.Cut(repos[0], "/")
 	head := canonOwner + ":" + branch
 	for _, full := range repos {
 		o, r, _ := strings.Cut(full, "/")
-		reason, err := c.personPRHeadIn(ctx, o, r, head, branch, sameAuthor)
+		reason, found, err := c.personPRHeadIn(ctx, o, r, head, branch, sameAuthor)
 		if err != nil || reason != "" {
-			return reason, err
+			return reason, false, err
 		}
+		exempt = exempt || found
 	}
-	return "", nil
+	return "", exempt, nil
 }
 
 // personPRHeadRepos canonicalizes owner/repo with GET /repos (a renamed or
@@ -116,24 +126,25 @@ func (c *Client) personPRHeadRepos(ctx context.Context, owner, repo string) ([]s
 }
 
 // personPRHeadIn applies the rule to the PRs of owner/repo whose head is
-// head ("owner:branch").
-func (c *Client) personPRHeadIn(ctx context.Context, owner, repo, head, branch, sameAuthor string) (string, error) {
+// head ("owner:branch"). exempt reports a person's PR there that carries
+// merge-method/merge.
+func (c *Client) personPRHeadIn(ctx context.Context, owner, repo, head, branch, sameAuthor string) (reason string, exempt bool, err error) {
 	prs, _, err := c.client.PullRequests.List(WithRESTCaller(ctx, "hive:person_pr_head"), owner, repo, &gh.PullRequestListOptions{
 		State:       "all",
 		Head:        head,
 		ListOptions: gh.ListOptions{PerPage: personPRHeadLookupPage},
 	})
 	if err != nil {
-		return "", fmt.Errorf("person's-PR check: PR lookup for head %s in %s/%s failed: %w", head, owner, repo, err)
+		return "", false, fmt.Errorf("person's-PR check: PR lookup for head %s in %s/%s failed: %w", head, owner, repo, err)
 	}
 	if len(prs) >= personPRHeadLookupPage {
-		return fmt.Sprintf("could not confirm that %s is not a person's PR branch: %d or more PRs in %s/%s have it as head, more than one page", branch, personPRHeadLookupPage, owner, repo), nil
+		return fmt.Sprintf("could not confirm that %s is not a person's PR branch: %d or more PRs in %s/%s have it as head, more than one page", branch, personPRHeadLookupPage, owner, repo), false, nil
 	}
 	for _, pr := range prs {
 		user := pr.GetUser()
 		login := strings.TrimSpace(user.GetLogin())
 		if login == "" || pr.GetNumber() <= 0 {
-			return "", fmt.Errorf("person's-PR check: PR list entry for head %s in %s/%s without a number or author", head, owner, repo)
+			return "", false, fmt.Errorf("person's-PR check: PR list entry for head %s in %s/%s without a number or author", head, owner, repo)
 		}
 		if c.isHiveAccount(user) {
 			continue
@@ -146,11 +157,12 @@ func (c *Client) personPRHeadIn(ctx context.Context, owner, repo, head, branch, 
 			labels = append(labels, l.GetName())
 		}
 		if stagelabels.HasMergeCommitLabel(labels) {
+			exempt = true
 			continue
 		}
-		return personPRHeadRefusalText(branch, pr.GetNumber(), login), nil
+		return personPRHeadRefusalText(branch, pr.GetNumber(), login), false, nil
 	}
-	return "", nil
+	return "", exempt, nil
 }
 
 // personPRHeadRefusalText names the person's PR whose head branch is

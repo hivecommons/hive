@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -402,7 +403,15 @@ func (r *forgeRequestRelay) handlePushBranch(ctx context.Context, path string) {
 		}
 		exemptOldSHA, err = github.ExemptPushIdentityCheck(ctx, gitDir, pushEnv, remoteURL, branch, sha, lane, forgePushExec)
 		if err != nil {
-			deny(fmt.Sprintf("branch %q is the head of exempt person's change request #%d: %s", branch, exemptPR.Number, err))
+			// Only a commit identity that is not the lane's is final; a
+			// remote, shallow or history read failure may clear on retry,
+			// as in the GitHub relay.
+			msg := fmt.Sprintf("branch %q is the head of exempt person's change request #%d: %s", branch, exemptPR.Number, err)
+			if errors.Is(err, github.ErrExemptPushIdentity) {
+				deny(msg)
+			} else {
+				retry(msg)
+			}
 			return
 		}
 		if !req.ForceWithLease {

@@ -717,18 +717,19 @@ func TestForgeRelayExemptPersonPRIdentity(t *testing.T) {
 		ancestorErr error
 		force       bool
 		pushed      bool
+		retried     bool
 	}{
 		{name: "lane identities", history: record("worker", laneEmail, "worker", laneEmail), pushed: true},
 		{name: "other lane", history: record("scanner", otherEmail, "scanner", otherEmail), pushed: true, force: true},
 		{name: "person author", history: record("bob", "bob@example.com", "worker", laneEmail)},
 		{name: "forced person author", history: record("bob", "bob@example.com", "worker", laneEmail), force: true},
 		{name: "person committer", history: record("worker", laneEmail, "bob", "bob@example.com")},
-		{name: "missing remote branch", headMissing: true},
-		{name: "remote lookup failed", headErr: errors.New("offline")},
-		{name: "unreadable history", historyErr: errors.New("missing object")},
-		{name: "truncated history", history: forgePushTestSHA + "\x00worker"},
-		{name: "too many commits", history: strings.Repeat(record("worker", laneEmail, "worker", laneEmail), 10001)},
-		{name: "shallow history", shallow: true},
+		{name: "missing remote branch", headMissing: true, retried: true},
+		{name: "remote lookup failed", headErr: errors.New("offline"), retried: true},
+		{name: "unreadable history", historyErr: errors.New("missing object"), retried: true},
+		{name: "truncated history", history: forgePushTestSHA + "\x00worker", retried: true},
+		{name: "too many commits", history: strings.Repeat(record("worker", laneEmail, "worker", laneEmail), 10001), retried: true},
+		{name: "shallow history", shallow: true, retried: true},
 		{name: "non fast forward", ancestorErr: errors.New("not ancestor")},
 		{name: "forced non fast forward", ancestorErr: errors.New("not ancestor"), force: true, pushed: true},
 	}
@@ -761,6 +762,13 @@ func TestForgeRelayExemptPersonPRIdentity(t *testing.T) {
 				if !strings.Contains(strings.Join(pushes[0].args, " "), lease) {
 					t.Fatalf("push args = %v, want %s", pushes[0].args, lease)
 				}
+			} else if tc.retried {
+				// A transient read failure is retried, never denied.
+				if resp.OK || len(pushes) != 0 || resp.Attempts != 1 || strings.Contains(resp.Error, "authorization denied") {
+					t.Fatalf("resp = %+v, calls = %+v, want retry", resp, h.calls)
+				}
+				assertExists(t, path, true)
+				assertExists(t, path+".denied", false)
 			} else {
 				if resp.OK || len(pushes) != 0 || !strings.Contains(resp.Error, "authorization denied") {
 					t.Fatalf("resp = %+v, calls = %+v, want denial", resp, h.calls)

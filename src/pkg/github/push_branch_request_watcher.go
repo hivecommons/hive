@@ -448,17 +448,14 @@ func (c *Client) handleOnePushBranchRequest(ctx context.Context, path string, no
 	// hive-minted token from the control plane, so the egress proxy's
 	// person's-PR rule never sees it; the same rule is applied here, before
 	// any git command runs. A failed lookup is retried, never read as "no PR".
-	if reason, err := c.PersonPRHeadRefusal(ctx, owner, repoName, branch, ""); err != nil {
+	// The same listing reports a merge-commit-exempt person's PR, whose
+	// added commits are checked for lane identities below.
+	reason, exempt, err := pushPersonPRHeadCheck(c, ctx, owner, repoName, branch)
+	if err != nil {
 		c.recordPushBranchFailure(path, req, attempts, err.Error(), nowFn)
 		return
 	} else if reason != "" {
 		c.denyPushBranchRequest(path, req, reason, nowFn)
-		return
-	}
-
-	exempt, err := exemptPushHeadCheck(c, ctx, owner, repoName, branch)
-	if err != nil {
-		c.recordPushBranchFailure(path, req, attempts, err.Error(), nowFn)
 		return
 	}
 

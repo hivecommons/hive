@@ -4,51 +4,22 @@ import (
 	"context"
 	"fmt"
 	"strings"
-
-	gh "github.com/google/go-github/v72/github"
-	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
-// exemptPushHeadCheck is separate from the squash guard because only pushes
-// need to inspect identities on merge-commit-exempt heads.
-var exemptPushHeadCheck = (*Client).exemptPushHeadLookup
+// pushPersonPRHeadCheck is the person's-PR lookup behind the push relay. It
+// answers PersonPRHeadRefusal's question and, from the same PR listing,
+// whether branch is the head of a merge-commit-exempt person's PR, whose
+// added commits the relay must then check for lane identities. It is a
+// variable for the same reason as personPRHeadCheck.
+var pushPersonPRHeadCheck = (*Client).pushPersonPRHeadLookup
 
-func (c *Client) exemptPushHeadLookup(ctx context.Context, owner, repo, branch string) (bool, error) {
-	repos, err := c.personPRHeadRepos(ctx, owner, repo)
-	if err != nil {
-		return false, err
+func (c *Client) pushPersonPRHeadLookup(ctx context.Context, owner, repo, branch string) (reason string, exempt bool, err error) {
+	branch = strings.TrimPrefix(strings.TrimSpace(branch), "refs/heads/")
+	if branch == "" {
+		return "", false, fmt.Errorf("person's-PR check: no branch to check in %s/%s", owner, repo)
 	}
-	canonOwner, _, _ := strings.Cut(repos[0], "/")
-	head := canonOwner + ":" + branch
-	found := false
-	for _, full := range repos {
-		o, r, _ := strings.Cut(full, "/")
-		prs, _, err := c.client.PullRequests.List(WithRESTCaller(ctx, "hive:person_pr_head"), o, r, &gh.PullRequestListOptions{
-			State: "all", Head: head, ListOptions: gh.ListOptions{PerPage: personPRHeadLookupPage},
-		})
-		if err != nil {
-			return false, fmt.Errorf("exempt person's-PR check: PR lookup for head %s in %s failed: %w", head, full, err)
-		}
-		if len(prs) >= personPRHeadLookupPage {
-			return false, fmt.Errorf("exempt person's-PR check: PR list for head %s in %s is truncated", head, full)
-		}
-		for _, pr := range prs {
-			user := pr.GetUser()
-			if strings.TrimSpace(user.GetLogin()) == "" || pr.GetNumber() <= 0 {
-				return false, fmt.Errorf("exempt person's-PR check: PR list entry for head %s in %s without a number or author", head, full)
-			}
-			if c.isHiveAccount(user) {
-				continue
-			}
-			labels := make([]string, 0, len(pr.Labels))
-			for _, label := range pr.Labels {
-				labels = append(labels, label.GetName())
-			}
-			if !stagelabels.HasMergeCommitLabel(labels) {
-				return false, fmt.Errorf("%s", personPRHeadRefusalText(branch, pr.GetNumber(), user.GetLogin()))
-			}
-			found = true
-		}
+	if c == nil || c.client == nil {
+		return "", false, ErrNoGitHubClient
 	}
-	return found, nil
+	return c.personPRHeadScan(ctx, owner, repo, branch, "")
 }

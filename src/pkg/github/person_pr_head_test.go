@@ -21,16 +21,16 @@ import (
 // see no person's PR; the tests below restore the real lookups.
 func init() {
 	personPRHeadCheck = func(*Client, context.Context, string, string, string, string) (string, error) { return "", nil }
-	exemptPushHeadCheck = func(*Client, context.Context, string, string, string) (bool, error) { return false, nil }
+	pushPersonPRHeadCheck = func(*Client, context.Context, string, string, string) (string, bool, error) { return "", false, nil }
 	stackedOnPersonPRCheck = func(*Client, context.Context, string, string, *gh.PullRequest, bool) (string, error) { return "", nil }
 }
 
 func realPersonPRChecks(t *testing.T) {
 	t.Helper()
-	prevHead, prevStacked, prevExempt := personPRHeadCheck, stackedOnPersonPRCheck, exemptPushHeadCheck
-	personPRHeadCheck, stackedOnPersonPRCheck, exemptPushHeadCheck = (*Client).personPRHeadLookup, (*Client).stackedOnPersonPRLookup, (*Client).exemptPushHeadLookup
+	prevHead, prevStacked, prevPush := personPRHeadCheck, stackedOnPersonPRCheck, pushPersonPRHeadCheck
+	personPRHeadCheck, stackedOnPersonPRCheck, pushPersonPRHeadCheck = (*Client).personPRHeadLookup, (*Client).stackedOnPersonPRLookup, (*Client).pushPersonPRHeadLookup
 	t.Cleanup(func() {
-		personPRHeadCheck, stackedOnPersonPRCheck, exemptPushHeadCheck = prevHead, prevStacked, prevExempt
+		personPRHeadCheck, stackedOnPersonPRCheck, pushPersonPRHeadCheck = prevHead, prevStacked, prevPush
 	})
 }
 
