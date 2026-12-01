@@ -1,0 +1,1 @@
+- Session taint (observe only, `session_taint.enabled`): a sandboxed kick whose target repository is private, or whose visibility cannot be looked up, now records a `private-repo` label naming only that `owner/repo` on the agent's session (source S0, #20798).

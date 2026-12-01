@@ -4306,7 +4306,8 @@ func (b *boot) bootWatchersWith(deps bootWatchersDeps) {
 	// what their agents were actually told, over a day/week window, in the
 	// per-agent "Prompts" tab. Redaction and truncation happen inside the
 	// store, before anything is written to the PVC.
-	b.agentMgr.SetRecordPromptCallback(b.dashSrv.RecordPrompt)
+	// With session taint on, a sandboxed kick start also runs source S0.
+	b.agentMgr.SetRecordPromptCallback(b.recordPromptCallback())
 	// Mid-task knowledge advisor (#17052): the runtime asks this when an
 	// agent's pane first shows a scope its kick did not cover. Policy is read
 	// off the live config per call, so knowledge.advisor flips without a

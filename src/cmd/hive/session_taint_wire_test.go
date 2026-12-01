@@ -52,3 +52,54 @@ func TestSessionTaintConfigDefaultsMatchObserver(t *testing.T) {
 		t.Fatal("pkg/config defaults drifted from crux/sessiontaint defaults")
 	}
 }
+
+// Source S0: a private kick target sets private-repo(owner/repo) and a public
+// one sets nothing.
+func TestSessionTaintKickTargetPrivateSetsLabelPublicDoesNot(t *testing.T) {
+	obs := sessiontaint.New(sessiontaint.Options{Enabled: true})
+	private := func(repo string) bool { return repo == "o/private" }
+
+	recordKickTargetTaint(obs, "agent-a", "o/private", private)
+	labels := obs.Labels("agent-a")
+	if len(labels) != 1 {
+		t.Fatalf("labels = %v, want one", labels)
+	}
+	if l := labels[0]; l.Label != sessiontaint.LabelPrivateRepo || l.Origin != "o/private" || l.Source != sessiontaint.SourceKickTarget {
+		t.Errorf("label = %+v", l)
+	}
+
+	recordKickTargetTaint(obs, "agent-b", "o/public", private)
+	if got := obs.Labels("agent-b"); len(got) != 0 {
+		t.Errorf("public target labels = %v, want none", got)
+	}
+}
+
+// With no GitHub client the target's visibility cannot be established, which
+// counts as private for a source.
+func TestSessionTaintKickTargetUnresolvedCountsAsPrivate(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.SessionTaint.Enabled = true
+	b := &boot{cfg: cfg, logger: slog.Default()}
+	b.projectCtx.Org = "o"
+	b.projectCtx.PrimaryRepoName = "r"
+	b.recordKickTargetTaint("agent-a")
+	labels := b.sessionTaintObserver().Labels("agent-a")
+	if len(labels) != 1 || labels[0].Label != sessiontaint.LabelPrivateRepo || labels[0].Origin != "o/r" {
+		t.Fatalf("labels = %v, want private-repo(o/r)", labels)
+	}
+}
+
+// With the feature off, a kick start records nothing and makes no lookup.
+func TestSessionTaintKickTargetOffRecordsNothing(t *testing.T) {
+	b := &boot{cfg: &config.Config{}, logger: slog.Default()}
+	b.projectCtx.Org = "o"
+	b.projectCtx.PrimaryRepoName = "r"
+	b.recordKickTargetTaint("agent-a")
+	if got := b.sessionTaintObserver().Labels("agent-a"); got != nil {
+		t.Errorf("labels = %v, want none", got)
+	}
+	recordKickTargetTaint(nil, "agent-a", "o/r", func(string) bool {
+		t.Fatal("no visibility lookup may be made with the feature off")
+		return true
+	})
+}
