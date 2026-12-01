@@ -12,6 +12,7 @@ import (
 	"github.com/hivecommons/hive/pkg/advisory"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/scheduler"
 	"github.com/hivecommons/hive/pkg/upstreamwatch"
 )
 
@@ -165,4 +166,39 @@ func (f upstreamWatchFiler) File(ctx context.Context, issue upstreamwatch.Issue)
 	issue.Title = advisory.NeutralizeMentions(issue.Title)
 	issue.Body = advisory.NeutralizeMentions(issue.Body)
 	return f.Filer.File(ctx, issue)
+}
+
+// loadUpstreamWatchState reads the watch state file the upstream watch
+// writes.
+func loadUpstreamWatchState() (upstreamwatch.State, error) {
+	return upstreamwatch.NewFileStore(upstreamWatchStatePath).Load()
+}
+
+// upstreamPresenceLookup is the scheduler's upstream-port presence lookup
+// (hivecommons/hive#20911): the verdict the watch recorded for the issue's
+// repo, upstream ref and issue number (upstreamwatch.RepoState.PresenceFor).
+// It reads the state on each call, so the kick shows the latest verdict, and
+// only reads: an unreadable state, an unknown repo or an unrecorded ref is
+// unknown. A repo key or issue repo without an owner is qualified with org.
+func upstreamPresenceLookup(org string, load func() (upstreamwatch.State, error)) scheduler.UpstreamPresenceLookup {
+	return func(repo string, number int, markerRef string) (upstreamwatch.PresenceVerdict, bool) {
+		owner, name, ok := upstreamWatchFork(org, repo)
+		if !ok {
+			return upstreamwatch.PresenceVerdict{}, false
+		}
+		state, err := load()
+		if err != nil {
+			return upstreamwatch.PresenceVerdict{}, false
+		}
+		for key, rs := range state {
+			kOwner, kName, ok := upstreamWatchFork(org, key)
+			if !ok || !strings.EqualFold(kOwner, owner) || !strings.EqualFold(kName, name) {
+				continue
+			}
+			if v, ok := rs.PresenceFor(markerRef, number); ok {
+				return v, true
+			}
+		}
+		return upstreamwatch.PresenceVerdict{}, false
+	}
 }

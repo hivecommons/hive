@@ -204,6 +204,138 @@ func TestWatchRun_PresenceErrorHoldsTheItem(t *testing.T) {
 	}
 }
 
+// The verdict the filing used is recorded with the filed ref, and a later
+// pass checks each open filed ref again with the fork window reaching to now,
+// so the upstream-port kick hands the closing agent the same check's current
+// answer (hivecommons/hive#20911). The recheck only reads: the issue stays
+// open and filed.
+func TestWatchRun_RechecksPresenceOfOpenFiledRefs(t *testing.T) {
+	ctx := context.Background()
+	store := &memStore{state: State{}}
+	filer := &fakeFiler{}
+	hist := rewrittenFixture()
+	now := t0.Add(5 * time.Hour)
+	opts := Options{Repo: "widgets", Upstream: testUpstream, History: hist, Now: func() time.Time { return now }}
+	contents := &fakeContents{exists: map[string]bool{"a.go": true, "b.go": true, "manifest.json": true}}
+	if _, err := New(opts, &fakeSource{items: rewrittenItems()}, contents, store, filer).Run(ctx); err != nil {
+		t.Fatalf("first Run: %v", err)
+	}
+	rs := store.state["widgets"]
+	rec, _ := rs.Record("upstream#43")
+	if rec == nil || rec.UpstreamCommit != upFeatSHA || rec.Presence == nil || rec.Presence.Present || !rec.Presence.CheckedAt.Equal(now) {
+		t.Fatalf("filed record = %+v, want the upstream commit and the filing's not-present verdict", rec)
+	}
+
+	// A month later the fork cherry-picks the feature: the same patch and
+	// author date, committed far past the filing window.
+	feat := hist.upstream[upFeatSHA]
+	pick := commitAt("f5f5f5f5f5f5f5f5", feat.Subject, feat.AuthorDate, feat.Files...)
+	pick.CommitDate = t0.Add(30 * 24 * time.Hour)
+	hist.fork = append([]Commit{pick}, hist.fork...)
+	now = t0.Add(31 * 24 * time.Hour)
+	if _, err := New(opts, &fakeSource{items: rewrittenItems()}, contents, store, filer).Run(ctx); err != nil {
+		t.Fatalf("second Run: %v", err)
+	}
+	rec, _ = rs.Record("upstream#43")
+	if rec.Status != StatusFiled || rec.Presence == nil || !rec.Presence.Present || rec.Presence.ForkSHA != pick.SHA ||
+		!strings.Contains(rec.Presence.How, "same patch") || !rec.Presence.CheckedAt.Equal(now) {
+		t.Errorf("rechecked record = %+v presence %+v, want still filed and present as %s", rec, rec.Presence, pick.SHA)
+	}
+	rec, _ = rs.Record("upstream#44")
+	if rec.Presence == nil || rec.Presence.Present || !rec.Presence.CheckedAt.Equal(now) {
+		t.Errorf("upstream#44 presence = %+v, want a fresh not-present verdict", rec.Presence)
+	}
+	if len(filer.filed) != 2 {
+		t.Errorf("opened %d fork issues, want the first pass's 2 only", len(filer.filed))
+	}
+
+	// A recheck that cannot answer leaves the verdict unknown, never stale
+	// or present, and surfaces the error.
+	hist.listErr = errors.New("rate limited")
+	now = now.Add(24 * time.Hour)
+	_, err := New(opts, &fakeSource{items: rewrittenItems()}, contents, store, filer).Run(ctx)
+	if err == nil || !strings.Contains(err.Error(), "presence") {
+		t.Fatalf("err = %v, want the presence recheck error", err)
+	}
+	for _, ref := range []string{"upstream#43", "upstream#44"} {
+		if rec, _ := rs.Record(ref); rec.Status != StatusFiled || rec.Presence != nil {
+			t.Errorf("%s after a failed recheck = %+v presence %+v, want filed with no verdict", ref, rec, rec.Presence)
+		}
+	}
+}
+
+// Rechecks are bounded per pass and go to the refs checked longest ago (or
+// never) first, so every open ref is reached over successive passes.
+func TestWatchRun_PresenceRechecksAreBounded(t *testing.T) {
+	now := t0.Add(48 * time.Hour)
+	refs := make(map[string]*RefRecord)
+	total := presenceRechecksPerRun + 2
+	for i := 0; i < total; i++ {
+		ref := RefRelease(fmt.Sprintf("v1.%d", i))
+		rec := &RefRecord{Ref: ref, Status: StatusFiled, IssueNumber: 10 + i}
+		if i > 0 {
+			// v1.0 has never been checked; the others oldest-first by index.
+			rec.Presence = &PresenceVerdict{CheckedAt: t0.Add(time.Duration(i) * time.Hour)}
+		}
+		refs[ref] = rec
+	}
+	store := &memStore{state: State{"widgets": {Upstream: testUpstream, Watermark: t0, Refs: refs}}}
+	hist := &fakeHistory{upstream: map[string]Commit{}}
+	w := New(Options{Repo: "widgets", Upstream: testUpstream, History: hist, Now: func() time.Time { return now }},
+		&fakeSource{}, &fakeContents{}, store, &fakeFiler{})
+	if _, err := w.Run(context.Background()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	var fresh []string
+	for i := 0; i < total; i++ {
+		ref := RefRelease(fmt.Sprintf("v1.%d", i))
+		if p := store.state["widgets"].Refs[ref].Presence; p != nil && p.CheckedAt.Equal(now) {
+			fresh = append(fresh, ref)
+		}
+	}
+	var want []string
+	for i := 0; i < presenceRechecksPerRun; i++ {
+		want = append(want, RefRelease(fmt.Sprintf("v1.%d", i)))
+	}
+	if !reflect.DeepEqual(fresh, want) {
+		t.Errorf("rechecked %v, want the %d checked longest ago %v", fresh, presenceRechecksPerRun, want)
+	}
+}
+
+// PresenceFor answers the kick's question for one filed issue: the marker
+// must name this repo's upstream, the ref must be filed as that very issue,
+// and a verdict must be recorded. Anything else is unknown.
+func TestRepoStatePresenceFor(t *testing.T) {
+	v := &PresenceVerdict{Present: true, ForkSHA: forkFixSHA, How: "same patch, matched by subject", CheckedAt: t0}
+	rs := &RepoState{Upstream: testUpstream, Refs: map[string]*RefRecord{
+		"upstream#41":    {Ref: "upstream#41", Status: StatusFiled, IssueNumber: 7, Presence: v},
+		"release:v2.2.4": {Ref: "release:v2.2.4", Status: StatusFiled, IssueNumber: 8, Presence: v},
+		"upstream#42":    {Ref: "upstream#42", Status: StatusFiled, IssueNumber: 9},
+		"upstream#43":    {Ref: "upstream#43", Status: StatusPorted, IssueNumber: 10, Presence: v},
+	}}
+	tests := []struct {
+		marker string
+		issue  int
+		want   bool
+	}{
+		{"up/widgets#41", 7, true},
+		{"up/widgets@v2.2.4", 8, true},
+		{"up/widgets#41", 8, false},
+		{"other/widgets#41", 7, false},
+		{"up/widgets#42", 9, false},
+		{"up/widgets#43", 10, false},
+		{"up/widgets#4x1", 7, false},
+		{"https://evil.test/x#41", 7, false},
+		{"", 7, false},
+	}
+	for _, tc := range tests {
+		got, ok := rs.PresenceFor(tc.marker, tc.issue)
+		if ok != tc.want || (ok && got != *v) {
+			t.Errorf("PresenceFor(%q, %d) = %+v %v, want found=%v", tc.marker, tc.issue, got, ok, tc.want)
+		}
+	}
+}
+
 func TestPresent(t *testing.T) {
 	ctx := context.Background()
 	at := t0.Add(time.Hour)
@@ -232,18 +364,19 @@ func TestPresent(t *testing.T) {
 		}
 	})
 
-	t.Run("an undigestable patch falls back to subject and file stats", func(t *testing.T) {
+	t.Run("an undigestable patch is never present on its subject alone", func(t *testing.T) {
 		bin := func(adds int) *gh.CommitFile {
 			return &gh.CommitFile{Filename: gh.Ptr("logo.png"), Status: gh.Ptr("modified"), Changes: gh.Ptr(adds), Additions: gh.Ptr(adds)}
 		}
 		up := commitAt(upFixSHA, "chore: new logo (#2)", at, bin(3))
-		same := &fakeHistory{upstream: map[string]Commit{upFixSHA: up}, fork: []Commit{commitAt(forkFixSHA, up.Subject, at, bin(3))}}
-		if ok, sha, how, err := Present(ctx, same, mergedPR(2, at, upFixSHA, "logo.png")); err != nil || !ok || sha != forkFixSHA || !strings.Contains(how, "file stats") {
-			t.Fatalf("same stats: got %v %q %q %v", ok, sha, how, err)
+		// Same subject and the same per-file line counts, but nothing proves
+		// the content is the same, so the item is filed rather than hidden.
+		h := &fakeHistory{upstream: map[string]Commit{upFixSHA: up}, fork: []Commit{commitAt(forkFixSHA, up.Subject, at, bin(3))}}
+		if ok, sha, how, err := Present(ctx, h, mergedPR(2, at, upFixSHA, "logo.png")); err != nil || ok || sha != "" || how != "" {
+			t.Fatalf("got %v %q %q %v, want not present", ok, sha, how, err)
 		}
-		other := &fakeHistory{upstream: map[string]Commit{upFixSHA: up}, fork: []Commit{commitAt(forkFixSHA, up.Subject, at, bin(9))}}
-		if ok, _, _, err := Present(ctx, other, mergedPR(2, at, upFixSHA, "logo.png")); err != nil || ok {
-			t.Fatalf("a subject match alone counted as present: %v %v", ok, err)
+		if !reflect.DeepEqual(h.fetched, []string{forkFixSHA}) {
+			t.Errorf("fetched %v; the subject still selects the candidate", h.fetched)
 		}
 	})
 
