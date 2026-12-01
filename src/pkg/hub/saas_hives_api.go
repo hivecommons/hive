@@ -2357,31 +2357,7 @@ func (s *HubServer) handleDibsRepos(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.RUnlock()
 	for _, sh := range listSaaSHives() {
-		// GitHub family only — the pkg/forge adapters (gitlab/gitea) never
-		// point at github.com repos.
-		if sh.Forge != "" && sh.Forge != "github" {
-			continue
-		}
-		// "" and "github.com" both mean public GitHub; anything else is a
-		// real GHE host and excludes the hive. Production meta.json records
-		// carry the explicit "github.com" the spoke heartbeats (#4233).
-		explicitPublicHost := sh.GitHubHost != "" && sameGitHubHost(sh.GitHubHost, publicGitHubHost)
-		if sh.GitHubHost != "" && !explicitPublicHost {
-			continue
-		}
-		// A GHE pin elsewhere in the resolution chain (hive-level
-		// github_base_url, or the cluster default) also excludes — except
-		// that an explicit github.com github_host outranks the CLUSTER
-		// fallback: the host is spoke-reported truth, the cluster value only
-		// a default for hives that never said.
-		cluster := s.clusters[sh.ClusterID]
-		if explicitPublicHost {
-			cluster = ClusterConfig{}
-		}
-		if effectiveGitHubBaseURL(&sh, &cluster) != "" {
-			continue
-		}
-		if sh.Org == "" || strings.HasPrefix(sh.Org, placeholderOrgPrefix) {
+		if !s.saasHiveOnPublicGitHub(&sh) {
 			continue
 		}
 		// Same stable-key normalization as handleSaaSWhoami, so the two
@@ -2402,17 +2378,7 @@ func (s *HubServer) handleDibsRepos(w http.ResponseWriter, r *http.Request) {
 		if base != "" && !isPrivateURL(r.Context(), base) {
 			contributeURL = strings.TrimRight(base, "/") + "/contribute"
 		}
-		for _, repo := range append([]string{sh.PrimaryRepo}, sh.Repos...) {
-			if repo == "" {
-				continue
-			}
-			// A primary_repo may already carry "owner/repo" (GHE/legacy
-			// records do) — that pair IS the repo ID; otherwise the hive's
-			// org is the owner half.
-			repoID := repo
-			if !strings.Contains(repo, "/") {
-				repoID = sh.Org + "/" + repo
-			}
+		for _, repoID := range saasHiveRepoIDs(&sh) {
 			if seen[repoID] {
 				continue
 			}
@@ -2439,4 +2405,54 @@ func (s *HubServer) handleDibsRepos(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewEncoder(w).Encode(entries); err != nil {
 		s.logger.Warn("dibs repos: encoding response", "error", err)
 	}
+}
+
+// saasHiveOnPublicGitHub reports whether a hive's repos live on public
+// github.com under a real assigned org. It is the hive half of the DIBS
+// inclusion rules above, shared with the LFX Insights project derivation
+// (affiliation_lfx_projects.go), so both read "public" the same way.
+func (s *HubServer) saasHiveOnPublicGitHub(sh *SaaSHive) bool {
+	// GitHub family only — the pkg/forge adapters (gitlab/gitea) never
+	// point at github.com repos.
+	if sh.Forge != "" && sh.Forge != "github" {
+		return false
+	}
+	// "" and "github.com" both mean public GitHub; anything else is a
+	// real GHE host and excludes the hive. Production meta.json records
+	// carry the explicit "github.com" the spoke heartbeats (#4233).
+	explicitPublicHost := sh.GitHubHost != "" && sameGitHubHost(sh.GitHubHost, publicGitHubHost)
+	if sh.GitHubHost != "" && !explicitPublicHost {
+		return false
+	}
+	// A GHE pin elsewhere in the resolution chain (hive-level
+	// github_base_url, or the cluster default) also excludes — except
+	// that an explicit github.com github_host outranks the CLUSTER
+	// fallback: the host is spoke-reported truth, the cluster value only
+	// a default for hives that never said.
+	cluster := s.clusters[sh.ClusterID]
+	if explicitPublicHost {
+		cluster = ClusterConfig{}
+	}
+	if effectiveGitHubBaseURL(sh, &cluster) != "" {
+		return false
+	}
+	return sh.Org != "" && !strings.HasPrefix(sh.Org, placeholderOrgPrefix)
+}
+
+// saasHiveRepoIDs lists a hive's repos as "owner/repo" IDs, primary first.
+// A primary_repo may already carry "owner/repo" (GHE/legacy records do);
+// that pair IS the repo ID, otherwise the hive's org is the owner half.
+func saasHiveRepoIDs(sh *SaaSHive) []string {
+	var out []string
+	for _, repo := range append([]string{sh.PrimaryRepo}, sh.Repos...) {
+		if repo == "" {
+			continue
+		}
+		repoID := repo
+		if !strings.Contains(repo, "/") {
+			repoID = sh.Org + "/" + repo
+		}
+		out = append(out, repoID)
+	}
+	return out
 }

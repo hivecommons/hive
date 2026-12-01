@@ -605,6 +605,7 @@ The trust domain narrows "spokes" to the project's own hives.
 | Spoke to hub match request | Salted hashes of confirmed logins | Spoke to hub | No values sent | Existing. Unchanged. |
 | Spoke gitdm match | Confirmed login and confirmed emails, matched on the spoke | Local | Private-domain email stays on the spoke | Existing |
 | Spoke devstats, crowd.dev | Confirmed public GitHub login | Spoke to CNCF / LFX | Public forge identity | Existing, off. crowd.dev blocked. |
+| Hub LFX Insights (#20878, #20968) | The project listing request, project slugs (derived on the hub from public fleet repos, no repo name sent), and an organization slug from a publicly derived Affiliation; the login is matched on the hub | Hub to LFX Insights | No person identifier leaves the hub. Results are `local_only` and not in the customer match | New, off by default |
 | Spoke to hub: any customer fact | Nothing | n/a | customers.md section 12: any such proposal is its own RFC | **Not proposed here** |
 | colony.db on disk | Everything the deployment already holds | Local | No new egress. Locality is stored per fact. | P2 to P4 |
 
@@ -684,6 +685,7 @@ works. This section is about what to do with it once it does.
 | `HIVE_HUB_AFFILIATION_COLONY_DEVSTATS` | hub | `false` | P1 |
 | `HIVE_HUB_AFFILIATION_COLONY_DEVSTATS_HOURLY_LIMIT` | hub | `30` (at most `120`) | P1 |
 | `HIVE_HUB_AFFILIATION_COLONY_TIMEOUT` | hub | `2m` (at most `10m`) | P1 |
+| `HIVE_HUB_LFX_INSIGHTS_ENABLED` (and the other `HIVE_HUB_LFX_INSIGHTS_*`, see [telemetry](../telemetry.md#lfx-insights-on-the-hub)) | hub | `false` | #20878 |
 | `HIVE_HUB_CUSTOMERS_TRUSTED_HIVES` | hub | empty | P1 PR (#19854) |
 | `HIVE_HUB_CUSTOMER_STORE` | hub | `colony` (was `json` until #19972) | P4, default P5 |
 | `customers.store` / `HIVE_CUSTOMERS_STORE` | spoke | `shadow` (was `json` until #19972; moves to `colony` once parity is confirmed on the project's own hive) | P3, default P5 |

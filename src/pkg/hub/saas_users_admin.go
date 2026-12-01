@@ -379,6 +379,9 @@ func (s *HubServer) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
 		AffiliationSource     string `json:"affiliation_source,omitempty"`
 		AffiliationConfidence string `json:"affiliation_confidence,omitempty"`
 		CNCFContributions     int    `json:"cncf_contributions,omitempty"`
+		LFXContributions      int    `json:"lfx_contributions,omitempty"`
+		LFXRole               string `json:"lfx_role,omitempty"`
+		LFXOrgMembership      string `json:"lfx_org_membership,omitempty"`
 		ProfileBio            string `json:"profile_bio,omitempty"`
 		ProfileLocation       string `json:"profile_location,omitempty"`
 		PublicActivity        string `json:"public_activity,omitempty"`
@@ -406,6 +409,9 @@ func (s *HubServer) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
 			AffiliationSource:     topRepo.AffiliationSource,
 			AffiliationConfidence: topRepo.AffiliationConfidence,
 			CNCFContributions:     topRepo.CNCFContributions,
+			LFXContributions:      topRepo.LFXContributions,
+			LFXRole:               topRepo.LFXRole,
+			LFXOrgMembership:      topRepo.LFXOrgMembership,
 			ProfileBio:            topRepo.ProfileBio,
 			ProfileLocation:       topRepo.ProfileLocation,
 			PublicActivity:        topRepo.PublicActivity,

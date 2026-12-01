@@ -19,6 +19,7 @@ Hive sends a small number of operational signals outside the running hive only t
 | Customers enrichment: crowd.dev lookup | A confirmed customer's public GitHub login, never an email, name or id, and the owner-supplied crowd.dev API token. | crowd.dev / LFX Insights API. | **Off by default** (`customers.enrichment.enabled` and `customers.enrichment.crowddev.enabled`) and inert without a token. Not active: LFX Insights has no usable public API (hivecommons/colony#5), so no request is made. | Results are kept in `/data/customers/enrichment.json` until the person is forgotten. | Leave either switch off, clear the token, or set `HIVE_CUSTOMERS_ENRICHMENT_CROWDDEV_ENABLED=false`. | [Customers enrichment](customers-enrichment.md); `src/pkg/dashboard/api_customers_enrichment.go`. |
 | Hub affiliation: colony gitdm snapshot | Nothing about any person. The hub downloads the public cncf/gitdm affiliation files (the same files for every hub), with a generic User-Agent and no hub or user identity. Each user's public github.com login is matched against them on the hub; emails are never used for matching. | `raw.githubusercontent.com`, public `cncf/gitdm` repository. | **On by default** on the hub (`HIVE_HUB_AFFILIATION_COLONY_GITDM`), because no data about anyone leaves the hub. Revalidated every `HIVE_HUB_AFFILIATION_COLONY_GITDM_REFRESH` (default 24h) with ETags, so an unchanged file is not downloaded again. | The files are cached in `/data/saas/colony-cache`. A match is cached on the user record (`affiliation`, `affiliation_source: colony:gitdm`, `affiliation_confidence`) until the next daily refresh and is shown only in the hub admin Users table. | Set `HIVE_HUB_AFFILIATION_COLONY_GITDM=false` on the hub. | [Hub affiliation from colony](#hub-affiliation-from-colony); `src/pkg/hub/affiliation_colony.go`; `src/pkg/hub/top_repo.go` (`refreshUserTopRepo`); hivecommons/colony `gitdm`; [#19851](https://github.com/hivecommons/hive/issues/19851). |
 | Hub affiliation: colony devstats lookup | A hub user's public github.com login, never an email, name, hub id or GHE login, with a generic User-Agent and no hub identity. | CNCF DevStats (`devstats.cncf.io`). | **Off by default** on the hub (`HIVE_HUB_AFFILIATION_COLONY_DEVSTATS`). At most `HIVE_HUB_AFFILIATION_COLONY_DEVSTATS_HOURLY_LIMIT` lookups an hour across all users (default 30, at most 120), at most one per user per refresh, and none when the refresh's GitHub lookup failed. A user over the cap keeps their previous count until a later refresh. Sent as a POST to the public DevStats API by the hivecommons/colony client (generic User-Agent, no redirects, rate limited). | The CNCF-wide contribution count is cached on the user record (`cncf_contributions`) until the next refresh; with the switch off it is cleared at each user's next refresh. Shown only in the hub admin Users table. | Leave `HIVE_HUB_AFFILIATION_COLONY_DEVSTATS` unset or `false`. | [Hub affiliation from colony](#hub-affiliation-from-colony); `src/pkg/hub/affiliation_colony.go`; hivecommons/colony `devstats`. |
+| Hub affiliation: LFX Insights lookup | Nothing about any person, and no fleet repo name. A request for the project listing (page size and cursor only), the effective LFX project slugs (derived on the hub from the joined hives' public repos, plus `HIVE_HUB_LFX_INSIGHTS_PROJECTS`, minus `HIVE_HUB_LFX_INSIGHTS_EXCLUDE`), the slug form of an organization name the refresh derived from public github.com data (never a GHE or IdP value, never a name set on the hub by the person or an admin), and the operator's LFX Insights API token as a bearer token. A user's login is matched against the returned `githubHandles` on the hub and is not sent (a future per-login route needs its own opt-in, `HIVE_HUB_LFX_INSIGHTS_PER_LOGIN`, off by default). Generic User-Agent, no hub identity, no redirects. | LFX Insights API (`api.insights.linuxfoundation.org`). | **Off by default** on the hub (`HIVE_HUB_LFX_INSIGHTS_ENABLED`), and inert without a token. At most `HIVE_HUB_LFX_INSIGHTS_HOURLY_LIMIT` requests an hour (default 200), each answer reused for `HIVE_HUB_LFX_INSIGHTS_CACHE_TTL` (default `24h`), a pause after a 429 (its `Retry-After`, at most 1h) and after a 401 or 403 (30m). | The user's contribution total and strongest role across the listed projects and their organization's LF membership level are cached on the user record (`lfx_contributions`, `lfx_role`, `lfx_org_membership`, local_only in colony) until the next refresh; with the switch off they are cleared at each user's next refresh. Shown only in the hub admin Users table, never sent to any hive. | Leave `HIVE_HUB_LFX_INSIGHTS_ENABLED` unset or `false`, or remove the token. | [LFX Insights](#lfx-insights-on-the-hub); `src/pkg/hub/affiliation_lfx.go`; `src/pkg/lfxinsights`. |
 | Customers hub import (optional) | From the hive: its hive ID and a bounded batch of salted HMAC-SHA-256 hashes of the GitHub logins of its **confirmed** customers (never a suggested person, never plaintext, never any other identifier or profile field). From the hub, back to the hive: for a person who consented for this hive, the real name they entered themselves on the hub and the fields they switched on; for a grant holder of this hive, a labeled public country and organization, and a labeled affiliation derived from public github.com data only (never the identity-provider or GHE-host fallback, never anything from an email), without a consent record (only when the hive sends the `X-Hive-Customer-Match-Labels: 1` header, which it always does); for a person previously delivered and since withdrawn, only the names of the fields to clear. | The configured hub, `POST /api/customers/match`, authenticated with the per-hive heartbeat bearer. The hub compares hashes only against consenting people and never stores or logs a non-matching hash; for a match it learns that this hive has that person as a customer. Values received are visible to the hive owner and anyone with Customers access on that hive, who can export them. | Off by default at every layer: the hub switch `HIVE_HUB_CUSTOMERS_SHARE_ENABLED`, the hub's trust-domain allowlist `HIVE_HUB_CUSTOMERS_TRUSTED_HIVES` (empty by default; a hive not on it gets an empty answer whatever its own switch says), the hive switch `customers.hub_import.enabled` / `HIVE_CUSTOMERS_HUB_IMPORT_ENABLED` (Settings, Features), and consent on the hub's Profile sharing page for the real name, per person, per hive, with nothing pre-checked. Country and organization are treated as public and need no per-person consent once both switches are on. With the hive switch off no request is made. | On the hive, a hub value not refreshed within 72 hours is cleared. On the hub, a consent record lives with the person (deleted with the hub user); a withdrawn record is kept at most 90 days while a clear may be owed. | Turn the hive switch off; the person withdraws on the hub (takes effect on the hive at its next hourly sync); or leave the hub switch off. | `src/pkg/customers/hub_import.go`; `src/cmd/hive/customers_hub_import.go`; `src/pkg/hub/customer_match.go`; `src/pkg/hub/customer_consent.go`; [design](design/customers-hub-consent.md). |
 | Task workflow notifications (optional) | Run and step state of one task workflow: event, delivery id, workflow name and revision, run id and status, trigger kind, step ids, statuses, attempt numbers, fixed failure codes and timestamps. No params, prompts, step results, agent output, logs or credentials. Signed with an HMAC-SHA256 secret per workflow. | The URL the workflow owner sets in `spec.notify.url`, over https (plain http only to loopback), through the hive's outbound proxy. Private, internal and metadata addresses are refused unless the operator allowlists the host (metadata and link-local never). | **Off by default**: sent only when `workflow.tasks.notify.enabled` / `HIVE_WORKFLOW_TASKS_NOTIFY_ENABLED` is on, the workflow sets `spec.notify.url`, and an owner created its signing secret. | Hive keeps each delivery's outcome on the run, which follows run retention (`workflow.tasks.retention_runs`, `retention_days`). What the receiver keeps is up to it. | Turn the switch off, remove `spec.notify`, or delete the workflow's signing secret. | [Task workflow notifications](workflows/task-workflow-notifications.md); `src/pkg/taskworkflow/notify.go`; `src/cmd/hive/task_workflows.go`; `src/pkg/dashboard/api_task_workflow_notify.go`. |
 | Crash/error reporting | No Sentry/PostHog/Segment/Plausible crash reporter was found in `src` during the onboarding audit. Errors are logged locally; selected log-safe health/error strings can appear in hub heartbeats as described above. | Local logs and, for selected operational state, the configured hub. | No third-party crash reporting by default. | Local log/PVC retention is deployment-specific. | N/A for third-party crash reporting; disable hub link for heartbeat-carried operational errors. | Audit search: `telemetry|analytics|metrics push|phone.?home|posthog|segment|plausible|gtag|googletagmanager|sentry` over Go/HTML/JS/Markdown. |
@@ -147,6 +148,120 @@ organization email domains (see [Customers hub import](#customers-hub-import)).
 | `HIVE_HUB_AFFILIATION_COLONY_TIMEOUT` | `2m` | Time budget for one user's colony lookups (at most `10m`); the first gitdm load downloads every file |
 
 All are read on each refresh, so a change needs no restart.
+
+### LFX Insights on the hub
+
+A third source for the same refresh (`src/pkg/hub/affiliation_lfx.go`,
+[#20878](https://github.com/hivecommons/hive/issues/20878)), off by default and
+inert without a token. It uses the
+[LFX Insights API](https://api.insights.linuxfoundation.org) with an
+LFX-issued personal access token (`lfi_` prefix) sent as
+`Authorization: Bearer <token>`.
+
+LFX Insights has no route that takes a GitHub login yet
+(linuxfoundation/insights#2573), so the hub uses what exists:
+
+- **People facts.** For each project in the effective project set (see
+  [Which projects are read](#which-lfx-projects-are-read)) the hub reads the project's contributor leaderboard, following
+  `nextCursor` for up to `HIVE_HUB_LFX_INSIGHTS_MAX_PAGES` pages of 200, and
+  matches the user's proven public github.com login against each entry's
+  verified `githubHandles`, on the hub. The login is never sent. It keeps the
+  user's contribution total across the listed projects and their strongest
+  role there (`maintainer`, then `contributor`). With an empty set there
+  are no people facts.
+- **Organization facts.** When the refresh derived an Affiliation from
+  public github.com data (the person's profile company, an org membership,
+  a contributed-to org, colony gitdm or devstats), the hub reads the LFX
+  organization profile at that name's slug (`Red Hat` becomes `red-hat`) and,
+  when the profile's name matches the Affiliation, keeps its Linux Foundation
+  membership level. A GHE or IdP fallback is never looked up.
+
+The facts never change the Affiliation itself. They appear in the Affiliation
+tooltip of the admin Users table, are stored local_only in colony with source
+`colony:lfx_insights`, and are not part of the customer match any hive
+receives. A failed request keeps the facts already stored, and so does a
+setting that is on but unusable (an unreadable token file, a bad URL); the
+organization level is kept only while the Affiliation is unchanged. One user's
+LFX step is bounded at 3 minutes; past that the stored facts are kept.
+Concurrent refreshes share one read of a leaderboard. Keep the listed projects
+times `HIVE_HUB_LFX_INSIGHTS_MAX_PAGES` well under
+`HIVE_HUB_LFX_INSIGHTS_HOURLY_LIMIT`, since a leaderboard is cached only once
+all its pages are read.
+
+#### Which LFX projects are read
+
+The effective project set is derived from the hives that joined the hub
+([#20968](https://github.com/hivecommons/hive/issues/20968),
+`src/pkg/hub/affiliation_lfx_projects.go`):
+
+    effective = derived + HIVE_HUB_LFX_INSIGHTS_PROJECTS - HIVE_HUB_LFX_INSIGHTS_EXCLUDE
+
+- **Derived.** The union of the repos the registered hives manage, kept to
+  public github.com repos. A hive must be on public github.com with a real
+  org (the same hive rules as the DIBS repo feed), and each repo must be
+  verifiably public (the hub's cached GitHub repo visibility check, shared
+  with the DIBS feed). A
+  private repo, or one whose visibility is not known yet, is skipped, even on
+  a hive marked public. LFX Insights has no route that maps a repo to its
+  project, so the hub reads the project listing (`GET /v1-alpha/projects`,
+  each project with its repository URLs) and matches repos on the hub. No
+  fleet repo name is sent to LFX. The listing is read in the background,
+  every `HIVE_HUB_LFX_INSIGHTS_PROJECT_MAP_TTL` (default `24h`), one page of
+  100 after another, for at most `HIVE_HUB_LFX_INSIGHTS_LIST_MAX_PAGES` pages
+  and never more than half of `HIVE_HUB_LFX_INSIGHTS_HOURLY_LIMIT`, so one
+  listing always fits in an hour's budget. Every page spends a request from
+  that limit. Until the first listing after a start is read, a user's
+  refresh keeps their stored contribution total and role. A repo that matches
+  no project stays unmatched until the next read (a cached negative answer).
+  A failed read keeps the last good map and derived set and is retried after
+  30 minutes. The hub re-matches the fleet against the kept map every 10
+  minutes, so a new hive's repo is picked up without a new read. A derived
+  project drops off once no joined hive has managed a matching repo for one
+  map TTL.
+- **Pinned.** `HIVE_HUB_LFX_INSIGHTS_PROJECTS` is now an always-include list.
+- **Excluded.** `HIVE_HUB_LFX_INSIGHTS_EXCLUDE` is never read, even when
+  pinned.
+
+The set is capped at `HIVE_HUB_LFX_INSIGHTS_MAX_PROJECTS` (default 40): pins
+first, then derived projects by their number of matching repos. A user's
+refresh reads the set from memory and never the listing.
+`HIVE_HUB_LFX_INSIGHTS_AUTO_PROJECTS=false` turns the derivation off, leaving
+pins minus exclusions.
+
+Hub admins see the set at `GET /api/saas/admin/lfx-insights-projects`: the
+`effective` slugs, and for each project its `sources` (`pinned`, `derived`),
+the public fleet `repos` it was derived from, when it was last matched, and
+why it was `dropped` (`excluded`, `over_cap`), plus when the listing was read,
+when it is read next and the last error.
+
+When LFX ships a per-login route (linuxfoundation/insights#2573),
+`lfxinsights.Client.ContributorByGitHubLogin` is the one place that changes.
+That route would send each user's login to LFX, so the hub asks it only with
+its own opt-in, `HIVE_HUB_LFX_INSIGHTS_PER_LOGIN` (off by default); until
+then the login is not sent.
+
+| Setting (hub environment) | Default | Meaning |
+|---|---|---|
+| `HIVE_HUB_LFX_INSIGHTS_ENABLED` | `false` | The LFX Insights source |
+| `HIVE_HUB_LFX_INSIGHTS_TOKEN` | unset | The API token. Wins over the file. A secret |
+| `HIVE_HUB_LFX_INSIGHTS_TOKEN_FILE` | unset | A file holding the token, such as a mounted Secret key. Read on each refresh, so a rotated Secret needs no restart |
+| `HIVE_HUB_LFX_INSIGHTS_PROJECTS` | empty | LFX project slugs always read, on top of the derived ones, comma-separated (at most 20) |
+| `HIVE_HUB_LFX_INSIGHTS_EXCLUDE` | empty | LFX project slugs never read, even when pinned or derived, comma-separated (at most 200) |
+| `HIVE_HUB_LFX_INSIGHTS_AUTO_PROJECTS` | `true` | Derive projects from the joined hives' public repos while the source is on |
+| `HIVE_HUB_LFX_INSIGHTS_PROJECT_MAP_TTL` | `24h` | How long the repo-to-project map, and a derived project no hive matches any more, is kept (Go duration, `1h` to `168h`) |
+| `HIVE_HUB_LFX_INSIGHTS_LIST_MAX_PAGES` | `100` | Project listing pages (100 projects each) read per map refresh (at most `500`) |
+| `HIVE_HUB_LFX_INSIGHTS_MAX_PROJECTS` | `40` | Cap on the effective project set (at most `200`) |
+| `HIVE_HUB_LFX_INSIGHTS_API_URL` | `https://api.insights.linuxfoundation.org` | API base URL; must be https |
+| `HIVE_HUB_LFX_INSIGHTS_HOURLY_LIMIT` | `200` | API requests in one hour (at most `3600`) |
+| `HIVE_HUB_LFX_INSIGHTS_CACHE_TTL` | `24h` | How long an answer, or a not-found, is reused (Go duration, `5m` to `168h`) |
+| `HIVE_HUB_LFX_INSIGHTS_TIMEOUT` | `20s` | Timeout for one request (Go duration, at most `2m`) |
+| `HIVE_HUB_LFX_INSIGHTS_MAX_PAGES` | `10` | Leaderboard pages read per project (at most `50`) |
+| `HIVE_HUB_LFX_INSIGHTS_PER_LOGIN` | `false` | Allow the per-login route once it exists. It sends each user's login to LFX |
+
+All are read on each refresh. Neither the token nor a user's login is ever
+written to a log line or an error; a token file that cannot be read is
+logged once, naming the variable only, and a token LFX refuses (expired or
+revoked, HTTP 401 or 403) is logged once at warning level.
 
 ## Customers hub import
 
