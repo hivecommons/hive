@@ -145,26 +145,45 @@ func (c *dibsPublicChecker) verdict(repoID string) (public, known bool) {
 	return v.public, ok && !v.unverified
 }
 
+// verifyUnknownMaxFailures is how many transient failures in a row end a
+// verifyUnknown call: enough that one repo GitHub always fails on cannot
+// block the rest, few enough that a rate limit or outage stops it quickly.
+const verifyUnknownMaxFailures = 3
+
 // verifyUnknown checks, in the caller's goroutine, the repos that have no
-// real verdict (none yet, or only a failed check past its retry-after), so a background caller (the LFX Insights project
-// derivation) does not wait on lazy isPublic refreshes that a cold cache
-// admits only dibsPublicCheckParallel at a time. It checks at most limit repos,
-// one at a time through the same concurrency bound, and stops at the first
-// transient failure (rate limit, outage), so a cold cache never hammers
+// real verdict (none yet, or only a failed check past its retry-after), so
+// a background caller (the LFX Insights project derivation) does not wait on
+// lazy isPublic refreshes that a cold cache admits only
+// dibsPublicCheckParallel at a time. Never-checked repos go before failed
+// ones due a retry, so one repo GitHub always fails on cannot starve the
+// rest. It checks at most limit repos, one at a time through the same
+// concurrency bound, and stops after verifyUnknownMaxFailures transient
+// failures in a row (rate limit, outage), so a cold cache never hammers
 // GitHub: the rest are left for a later call. A repo with a check already in
 // flight is skipped. It returns the number of repos checked.
 func (c *dibsPublicChecker) verifyUnknown(ctx context.Context, repoIDs []string, limit int) int {
-	checked := 0
+	var fresh, retry []string
+	c.mu.Lock()
+	now := c.now()
 	for _, repoID := range repoIDs {
-		if checked >= limit || ctx.Err() != nil {
+		v, had := c.verdicts[repoID]
+		switch {
+		case c.inflight[repoID]:
+		case !had:
+			fresh = append(fresh, repoID)
+		case v.unverified && !now.Before(v.expires):
+			retry = append(retry, repoID)
+		}
+	}
+	c.mu.Unlock()
+	checked, failures := 0, 0
+	for _, repoID := range append(fresh, retry...) {
+		if checked >= limit || failures >= verifyUnknownMaxFailures || ctx.Err() != nil {
 			break
 		}
 		c.mu.Lock()
-		v, had := c.verdicts[repoID]
-		// A real verdict, or a failed check still inside its retry-after,
-		// needs no check now.
-		waiting := had && (!v.unverified || c.now().Before(v.expires))
-		if waiting || c.inflight[repoID] {
+		// A lazy check may have answered since the snapshot above.
+		if v, had := c.verdicts[repoID]; c.inflight[repoID] || (had && (!v.unverified || c.now().Before(v.expires))) {
 			c.mu.Unlock()
 			continue
 		}
@@ -179,8 +198,10 @@ func (c *dibsPublicChecker) verifyUnknown(ctx context.Context, repoIDs []string,
 			return checked
 		}
 		checked++
-		if !c.refresh(repoID) {
-			break
+		if c.refresh(repoID) {
+			failures = 0
+		} else {
+			failures++
 		}
 	}
 	return checked

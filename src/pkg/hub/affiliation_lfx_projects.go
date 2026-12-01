@@ -196,6 +196,8 @@ type lfxListingStep struct {
 	pages     int
 	completed bool
 	truncated bool
+	// stalled: the pass ended (deadline or client budget) before any page.
+	stalled bool
 }
 
 // lfxProjectState is the derivation's memory: the last good map, when to
@@ -252,9 +254,10 @@ func lfxRepoKey(raw string) (string, bool) {
 
 // lfxFleetHives is every hive the derivation scans: the hosted records, plus
 // hives known only from heartbeats (self-hosted spokes without a hosted
-// record). A heartbeat-only hive joins only when it reports github.com
-// explicitly: an old spoke that reports no host may be on GitHub Enterprise,
-// whose repo names must not be sent to github.com to check.
+// record). A heartbeat-only hive joins only when it reports github.com and
+// the github forge kind explicitly: an old spoke that reports no host or no
+// kind may be on GitHub Enterprise or another forge, whose repo names must
+// not be sent to github.com to check.
 func (s *HubServer) lfxFleetHives() (hives []SaaSHive, unknownHost int) {
 	hives = listSaaSHives()
 	hosted := make(map[string]bool, len(hives))
@@ -268,7 +271,10 @@ func (s *HubServer) lfxFleetHives() (hives []SaaSHive, unknownHost int) {
 		if e.ID == "" || hosted[e.ID] {
 			continue
 		}
-		if e.GitHubHost == "" || !sameGitHubHost(e.GitHubHost, publicGitHubHost) {
+		// A spoke on another forge reports the github.com default host
+		// with an empty github block, and spokes older than forge_kind
+		// report no kind at all, so the kind must say github too.
+		if e.GitHubHost == "" || !sameGitHubHost(e.GitHubHost, publicGitHubHost) || e.ForgeKind != string(ForgeGitHub) {
 			unknownHost++
 			continue
 		}
@@ -387,6 +393,14 @@ func (a *lfxAffiliator) advanceListing(ctx context.Context, client lfxClient, cf
 		st.walk = &lfxListingWalk{byRepo: make(map[string][]string), startedAt: now}
 	}
 	w := st.walk
+	if w.pages >= maxPages {
+		// The bound was lowered below a walk in progress: end it as
+		// truncated rather than stall.
+		step := lfxListingStep{}
+		a.finishWalkLocked(st, w, true, now, cfg, &step)
+		st.mu.Unlock()
+		return step, nil
+	}
 	allowance := min(lfxListHourlyPages(cfg)-len(st.listSpent), maxPages-w.pages)
 	cursor := w.cursor
 	st.mu.Unlock()
@@ -399,18 +413,38 @@ func (a *lfxAffiliator) advanceListing(ctx context.Context, client lfxClient, cf
 
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	if st.walk != w {
+		// Another pass replaced the walk meanwhile; its state wins.
+		return lfxListingStep{}, nil
+	}
 	now = a.clock()
-	for range chunk.Pages {
+	spent := chunk.Pages
+	if err != nil && !errors.Is(err, lfxinsights.ErrBudgetSpent) && !errors.Is(err, lfxinsights.ErrRateLimited) &&
+		!errors.Is(err, lfxinsights.ErrUnauthorized) {
+		// The failed request cost a request too (a refusal from the
+		// client's own budget or backoff sent nothing).
+		spent++
+	}
+	for range spent {
 		st.listSpent = append(st.listSpent, now)
 	}
 	w.add(chunk.Projects)
 	w.pages += chunk.Pages
-	w.cursor = chunk.NextCursor
+	if err == nil || chunk.Pages > 0 {
+		// On an error with no page read the cursor stays where it was, so
+		// an empty cursor never restarts a walk part way through.
+		w.cursor = chunk.NextCursor
+	}
 	step := lfxListingStep{pages: chunk.Pages}
+	if chunk.Pages > 0 && st.lastErr != "" {
+		// A page read again: the walk is moving, so an old error is stale.
+		st.lastErr, st.lastErrAt = "", time.Time{}
+	}
 	if err != nil {
 		if ctx.Err() != nil || errors.Is(err, lfxinsights.ErrBudgetSpent) {
 			// Out of pass time, or the leaderboards spent the client's
 			// budget: keep the progress and continue on the next pass.
+			step.stalled = chunk.Pages == 0
 			return step, nil
 		}
 		st.lastErr = redactToken(err.Error(), cfg.Token)
@@ -422,6 +456,16 @@ func (a *lfxAffiliator) advanceListing(ctx context.Context, client lfxClient, cf
 		// More pages: the next pass continues the walk.
 		return step, nil
 	}
+	if ferr := a.finishWalkLocked(st, w, chunk.NextCursor != "", now, cfg, &step); ferr != nil {
+		return step, ferr
+	}
+	return step, nil
+}
+
+// finishWalkLocked ends walk w: an empty walk keeps the last good map and
+// reports errLFXEmptyListing; otherwise its map replaces the last good one.
+// Called with st.mu held.
+func (a *lfxAffiliator) finishWalkLocked(st *lfxProjectState, w *lfxListingWalk, truncated bool, now time.Time, cfg lfxInsightsConfig, step *lfxListingStep) error {
 	st.walk = nil
 	if w.projects == 0 {
 		// An empty listing is an upstream fault, not a world with no
@@ -429,15 +473,15 @@ func (a *lfxAffiliator) advanceListing(ctx context.Context, client lfxClient, cf
 		st.lastErr = errLFXEmptyListing.Error()
 		st.lastErrAt = now
 		st.nextFetch = now.Add(lfxProjectMapRetry)
-		return step, errLFXEmptyListing
+		return errLFXEmptyListing
 	}
 	step.completed = true
-	step.truncated = chunk.NextCursor != ""
-	st.pmap = &lfxProjectMap{byRepo: w.byRepo, projects: w.projects, pages: w.pages, truncated: step.truncated, fetchedAt: now}
+	step.truncated = truncated
+	st.pmap = &lfxProjectMap{byRepo: w.byRepo, projects: w.projects, pages: w.pages, truncated: truncated, fetchedAt: now}
 	st.lastErr = ""
 	st.lastErrAt = time.Time{}
 	st.nextFetch = now.Add(cfg.ProjectMapTTL)
-	return step, nil
+	return nil
 }
 
 // matchProjects matches repos against the last good map and the walk in
@@ -660,6 +704,9 @@ func (s *HubServer) refreshLFXProjects() {
 		// The client keeps the token out of its errors; repos are not logged.
 		s.logger.Warn("lfx insights project listing failed; keeping the last good project map",
 			"error", redactToken(err.Error(), cfg.Token))
+	}
+	if step.stalled && s.logger != nil {
+		s.logger.Info("lfx insights project listing pass ended before reading a page; continuing next pass")
 	}
 	if step.truncated && s.logger != nil {
 		s.logger.Warn("lfx insights project listing hit its page bound; projects past it are not matched",
