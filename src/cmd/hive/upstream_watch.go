@@ -35,7 +35,8 @@ var upstreamWatchMu sync.Mutex
 // returns before touching GitHub or the disk. When on, at most once per
 // upstream_watch.interval it lists each configured repo's upstream merged PRs
 // and releases since the durable watermark, drops the ones that no longer
-// apply to the fork, and opens a labelled fork issue for the rest. It opens
+// apply to the fork or that the fork already carries, and opens a labelled
+// fork issue for the rest. It opens
 // issues only, never PRs. ctx bounds the pass: cancelling it stops the loop
 // between items with the state saved.
 func runUpstreamWatch(ctx context.Context, cfg *config.Config, ghClient *github.Client, logger *slog.Logger) {
@@ -92,6 +93,7 @@ func runUpstreamWatch(ctx context.Context, cfg *config.Config, ghClient *github.
 			Upstream:        upstream,
 			Label:           label,
 			MaxIssuesPerRun: rc.MaxIssuesPerRun,
+			History:         upstreamwatch.NewGitHubCommitHistory(client, owner, repo, upstream),
 			StartFrom:       startFrom,
 		}, src,
 			upstreamwatch.NewGitHubForkContents(client, owner, repo),

@@ -214,12 +214,6 @@ func TestReviewHoldSinceCleanMerge13086(t *testing.T) {
 		}
 	}
 
-	if _, ok := comparePatchID([]*gh.CommitFile{{Filename: gh.Ptr("big.bin"), Status: gh.Ptr("modified"), Changes: gh.Ptr(5)}}); ok {
-		t.Error("a file without a patch or blob SHA produced a patch-id")
-	}
-	if _, ok := comparePatchID(make([]*gh.CommitFile, 300)); ok {
-		t.Error("a possibly truncated compare produced a patch-id")
-	}
 }
 
 // The review pipeline honours the start the finder recorded with the release

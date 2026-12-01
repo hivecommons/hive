@@ -53,6 +53,10 @@ type Item struct {
 	// zero for releases.
 	Additions int
 	Deletions int
+	// MergeCommitSHA is the upstream PR's merge_commit_sha, the commit the
+	// presence check compares against the fork; always empty for releases,
+	// whose tag (from Ref) names their commit.
+	MergeCommitSHA string
 }
 
 // Source is the read-only view of a configured upstream the watch needs.

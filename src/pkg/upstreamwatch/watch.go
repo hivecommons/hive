@@ -60,6 +60,10 @@ type Options struct {
 	Label string
 	// MaxIssuesPerRun caps issues filed per run. Zero or less means no cap.
 	MaxIssuesPerRun int
+	// History is the commit history the presence check reads to skip an
+	// upstream change the fork already carries (see Present). Nil skips the
+	// check, so every applicable item is filed.
+	History CommitHistory
 	// StartFrom, when set, is where a first pass starts instead of the
 	// fork point (Source.ForkPoint). It is ignored once the repo has
 	// history: any saved ref or a non-zero watermark.
@@ -79,7 +83,8 @@ func (o Options) now() time.Time {
 type Result struct {
 	// Filed are refs a new fork issue was opened for.
 	Filed []string
-	// Skipped are refs judged not applicable to the fork.
+	// Skipped are refs judged not applicable to the fork, or whose change
+	// the fork already carries.
 	Skipped []string
 	// Deduped are refs already recorded in state or found on the fork by
 	// their marker.
@@ -208,7 +213,9 @@ func (w *Watch) process(ctx context.Context, rs *RepoState, res *Result, justFil
 	return nil
 }
 
-// handle judges one unseen item and files, skips or dedupes it.
+// handle judges one unseen item and files, skips or dedupes it. An item the
+// fork already carries (Present) is skipped before the marker search, so no
+// issue is ever filed for it.
 func (w *Watch) handle(ctx context.Context, rs *RepoState, res *Result, item Item, filed *int, justFiled map[string]bool) error {
 	now := w.opts.now()
 	j, err := Judge(ctx, w.contents, item)
@@ -217,6 +224,16 @@ func (w *Watch) handle(ctx context.Context, rs *RepoState, res *Result, item Ite
 	}
 	if !j.Applicable {
 		rs.Put(Outcome{Ref: item.Ref, Status: StatusSkipped, ItemTime: item.Timestamp, Reason: j.Reason}, now)
+		res.Skipped = append(res.Skipped, item.Ref)
+		return nil
+	}
+	present, forkSHA, how, err := Present(ctx, w.opts.History, item)
+	if err != nil {
+		return fmt.Errorf("presence check: %w", err)
+	}
+	if present {
+		rs.Put(Outcome{Ref: item.Ref, Status: StatusSkipped, ItemTime: item.Timestamp,
+			Reason: fmt.Sprintf("already in the fork as %s (%s)", shortSHA(forkSHA), how)}, now)
 		res.Skipped = append(res.Skipped, item.Ref)
 		return nil
 	}
