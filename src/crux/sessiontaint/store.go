@@ -148,3 +148,30 @@ func (s *store) counts() storeCounts {
 	}
 	return c
 }
+
+// SessionLabels is one session's labels, for the read-only view. It carries
+// the agent name and the label records only: no content.
+type SessionLabels struct {
+	Agent  string
+	Labels []LabelRecord
+}
+
+// list returns a copy of every session and its labels, most recently touched
+// first. It does not touch any session.
+func (s *store) list() []SessionLabels {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]SessionLabels, 0, len(s.sessions))
+	for e := s.lru.Front(); e != nil; e = e.Next() {
+		name, ok := e.Value.(string)
+		if !ok {
+			continue
+		}
+		sess, ok := s.sessions[name]
+		if !ok {
+			continue
+		}
+		out = append(out, SessionLabels{Agent: name, Labels: append([]LabelRecord(nil), sess.labels...)})
+	}
+	return out
+}

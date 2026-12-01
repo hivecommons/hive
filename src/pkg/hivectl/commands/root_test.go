@@ -360,6 +360,26 @@ func TestObserveTokensHitsExpectedPath(t *testing.T) {
 	}
 }
 
+// observe session-taint is a read-only GET; the server does the owner gating.
+func TestObserveSessionTaintHitsExpectedPath(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/session-taint" || r.Method != http.MethodGet {
+			t.Fatalf("request = %s %s", r.Method, r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"enabled":false,"status":"disabled","sessions":[],"recent":[],"would_act":{}}`)
+	}))
+	defer server.Close()
+
+	stdout, _, err := execute(t, server, "", "observe", "session-taint", "--output", "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stdout, "disabled") {
+		t.Fatalf("output = %q, want the disabled status", stdout)
+	}
+}
+
 func TestJSONInflatedBodyRejectedBeforeSend(t *testing.T) {
 	calls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {

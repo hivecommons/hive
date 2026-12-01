@@ -668,9 +668,13 @@ type Server struct {
 	// only). Set once at startup via SetForgeAppInventoryFn; nil in tests and
 	// early boot, which the handler tolerates.
 	forgeAppInventoryFn func() ForgeAppInventory
-	swarmMu             sync.Mutex
-	swarm               *swarmStore
-	swarmAnnouncer      SwarmAnnouncer
+	// sessionTaintViewFn supplies the read-only session taint view
+	// (api_session_taint.go). Set once at startup via SetSessionTaintView;
+	// nil in tests and early boot, which the handler reports as disabled.
+	sessionTaintViewFn func() SessionTaintView
+	swarmMu            sync.Mutex
+	swarm              *swarmStore
+	swarmAnnouncer     SwarmAnnouncer
 
 	// nps rate-limits NPS feedback submissions (#9610). Zero value is ready.
 	nps npsRateLimiter

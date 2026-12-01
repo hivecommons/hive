@@ -491,6 +491,7 @@ hivectl observe audit
 hivectl observe history
 hivectl observe timeline
 hivectl observe trends --range week        # or --hours 12 (1-720); not both
+hivectl observe session-taint -o json      # owner only; read-only session taint labels and would-act ring
 ```
 
 ### login / logout — hold a per-user session from the terminal
