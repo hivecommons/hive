@@ -195,6 +195,9 @@ type issueClaimGateResult struct {
 	// authorHuman is isHumanAuthor for the reporter: the reporter-trust
 	// triage gate judges only human-filed issues, as enumeration does.
 	authorHuman bool
+	// authorTrusted is issueAuthorTrusted for the reporter, the verdict the
+	// enumeration stamps on Issue.AuthorTrusted.
+	authorTrusted bool
 	// held is true when the refusal is needs-human or the hold family, the
 	// refusals a maintainer applies to say "nobody works this".
 	held bool
@@ -221,6 +224,7 @@ func (c *Client) issueClaimGate(ctx context.Context, repo string, number int) (i
 		association:    strings.TrimSpace(issue.GetAuthorAssociation()),
 		createdAt:      issue.GetCreatedAt().Time,
 		authorHuman:    c.isHumanAuthor(issue.GetUser()),
+		authorTrusted:  c.issueAuthorTrusted(issue),
 	}
 	// A configured needs-human spelling (the operator's parking bucket) parks
 	// the issue the same as the canonical label, ahead of every other gate.
@@ -369,6 +373,13 @@ type IssueAssignGate struct {
 	AwaitingTriage bool
 	// Closed is true when the forge reports the issue closed.
 	Closed bool
+	// AuthorTrusted is the author's trust derived from this read exactly as
+	// the enumeration derives Issue.AuthorTrusted (issueAuthorTrusted), so
+	// the caller applies the contribute skip labels at assignment with the
+	// same trusted exemption for the reporter-trust awaiting label as the
+	// candidate scan (hivecommons/hive#20885). False when unknown, and on a
+	// forge whose enumeration does not derive it.
+	AuthorTrusted bool
 }
 
 // IssueAssignLabelGate applies the claim label policy to a forge issue read.
@@ -415,7 +426,7 @@ func (c *Client) IssueAssignBlockReason(ctx context.Context, repo string, number
 	if err != nil {
 		return IssueAssignGate{}, err
 	}
-	out := IssueAssignGate{Reason: gate.reason, Labels: gate.labels, Held: gate.held, Closed: gate.closed}
+	out := IssueAssignGate{Reason: gate.reason, Labels: gate.labels, Held: gate.held, Closed: gate.closed, AuthorTrusted: gate.authorTrusted}
 	if out.Reason != "" {
 		return out, nil
 	}
