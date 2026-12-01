@@ -50,7 +50,11 @@ func (s *Server) githubAppPackRequirements(ctx context.Context, pack config.ACMM
 	if len(required) == 0 {
 		return nil
 	}
-	info, err := installationPermissionProbe(ctx, s.deps.GHAppAuth)
+	var info *ghpkg.InstallationInfo
+	var err error
+	if s.deps.GHAppAuth != nil {
+		info, err = installationPermissionProbe(ctx, s.deps.GHAppAuth)
+	}
 	names := make([]string, 0, len(required))
 	for name := range required {
 		names = append(names, name)
@@ -63,6 +67,9 @@ func (s *Server) githubAppPackRequirements(ctx context.Context, pack config.ACMM
 	for _, repo := range repos {
 		for _, limit := range tierLimits {
 			add(fmt.Sprintf("%s: %s.", repo, limit))
+		}
+		if s.deps.GHAppAuth == nil {
+			continue
 		}
 		if err != nil || info == nil {
 			add(fmt.Sprintf("%s: could not read the GitHub App installation's permissions; check the App installation and try again.", repo))

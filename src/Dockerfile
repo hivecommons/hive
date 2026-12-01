@@ -535,7 +535,7 @@ ARG QUORUM_DAVEY_VERSION=0.1.12
 RUN if [ -n "${QUORUM_VERSION}" ]; then \
       test -n "${QUORUM_SHA256}" || { echo "QUORUM_SHA256 is required with QUORUM_VERSION" >&2; exit 1; } && \
       mkdir -p /usr/local/lib/quorum && \
-      curl -fsSL --retry 30 --retry-delay 10 --retry-max-time 300 --retry-connrefused --retry-all-errors "https://github.com/hivecommons/quorum/releases/download/${QUORUM_VERSION}/quorum.mjs" -o /tmp/quorum.mjs && \
+      curl -fsSL --retry 5 --retry-delay 5 --retry-connrefused "https://github.com/hivecommons/quorum/releases/download/${QUORUM_VERSION}/quorum.mjs" -o /tmp/quorum.mjs && \
       echo "${QUORUM_SHA256}  /tmp/quorum.mjs" | sha256sum -c - && \
       install -m 0644 /tmp/quorum.mjs /usr/local/lib/quorum/quorum.mjs && \
       rm -f /tmp/quorum.mjs && \

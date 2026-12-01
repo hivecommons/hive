@@ -24,6 +24,7 @@ func TestPackPreflightGitHubAppPermissions(t *testing.T) {
 		return &ghpkg.InstallationInfo{Account: "testorg", Permissions: grants}, nil
 	}
 	srv := newFullServer(t)
+	srv.deps.GHAppAuth = &ghpkg.AppAuth{}
 	srv.deps.Config.Governor.LiteLLM.Endpoint = "http://litellm:4000"
 	srv.deps.Config.Governor.LiteLLM.DefaultModel = "m"
 	srv.deps.Config.Project.Repos = []string{"git", "forge"}
@@ -108,6 +109,7 @@ func TestPackPreflightDoesNotApplyAnotherOwnersGrant(t *testing.T) {
 		return &ghpkg.InstallationInfo{Account: "testorg", Permissions: map[string]string{}}, nil
 	}
 	srv := newFullServer(t)
+	srv.deps.GHAppAuth = &ghpkg.AppAuth{}
 	srv.deps.Config.Project.Repos = []string{"testorg/one", "other/two"}
 	_, resp := getPackPreflight(t, srv, "2")
 	var ownMissing, otherUnknown bool
@@ -146,8 +148,25 @@ func TestPackPreflightGitHubAppProbeFailureIsNotMissingGrant(t *testing.T) {
 		return nil, errors.New("unavailable")
 	}
 	srv := newFullServer(t)
+	srv.deps.GHAppAuth = &ghpkg.AppAuth{}
 	_, resp := getPackPreflight(t, srv, "2")
 	if resp.Ready || len(resp.Unmet) != 1 || !strings.Contains(resp.Unmet[0].Reason, "could not read") || strings.Contains(resp.Unmet[0].Reason, "lacks") {
 		t.Fatalf("probe failure: ready=%v unmet=%+v", resp.Ready, resp.Unmet)
+	}
+}
+
+func TestPackPreflightWithoutGitHubApp(t *testing.T) {
+	srv := newFullServer(t)
+	srv.deps.GHAppAuth = nil
+	srv.deps.Config.Project.Repos = []string{"testorg/one", "testorg/two"}
+	_, resp := getPackPreflight(t, srv, "2")
+	if !resp.Ready || len(resp.Unmet) != 0 {
+		t.Fatalf("no App configured: ready=%v unmet=%+v", resp.Ready, resp.Unmet)
+	}
+	_, resp = getPackPreflight(t, srv, "4")
+	for _, item := range resp.Unmet {
+		if item.ID == config.PackRequirementGitHubAppPermissions && !strings.Contains(item.Reason, "tier does not carry") {
+			t.Errorf("no App configured should only report tier limits: %s", item.Reason)
+		}
 	}
 }
