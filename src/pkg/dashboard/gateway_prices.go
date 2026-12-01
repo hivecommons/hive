@@ -328,10 +328,11 @@ type gatewaySpendRow struct {
 	UnknownPriceModels []string `json:"unknown_price_models"`
 }
 
-// gatewaySpend groups enabled agents by the gateway their backend names and
+// gatewaySpend groups enabled agents, given as name to effective backend
+// (enabledAgentEffectiveBackends), by the gateway that backend names and
 // sums their estimated cost over the token window the cost card uses.
 // Gateways with no enabled agent are left out; nil when nothing applies.
-func (s *Server) gatewaySpend() []gatewaySpendRow {
+func (s *Server) gatewaySpend(backends map[string]string) []gatewaySpendRow {
 	if s.deps == nil || s.deps.Config == nil || s.deps.Tokens == nil {
 		return nil
 	}
@@ -340,7 +341,7 @@ func (s *Server) gatewaySpend() []gatewaySpendRow {
 		return nil
 	}
 	agentsBy := map[string][]string{}
-	for name, backend := range s.enabledAgentEffectiveBackends() {
+	for name, backend := range backends {
 		for _, gw := range gws {
 			if strings.EqualFold(backend, gw.Name) {
 				agentsBy[gw.Name] = append(agentsBy[gw.Name], name)
