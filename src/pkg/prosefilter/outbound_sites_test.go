@@ -89,7 +89,7 @@ var outboundSites = map[string]outboundSite{
 	"discord.(*Bot).setChannelTopic":           filtered(),
 	"github.(*Client).createCommitOnBranch":    filtered(),
 	"hub.(*GitHubActivityFeed).postDiscord":    filtered(),
-	"hub.(*HubServer).pushAuthAuditAlert":      filtered(),
+	"hub.(*HubServer).pushNtfy":                filtered(),
 	"hub.postDiscordRequestWebhook":            filtered(),
 	"hub.postHubGitHubIssue":                   filtered(),
 	"hub.sendSlackDM":                          filtered(),

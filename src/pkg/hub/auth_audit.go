@@ -192,7 +192,8 @@ func (s *HubServer) pushNtfy(logPrefix, title, tags, message string) bool {
 	if server == "" || topic == "" {
 		return false
 	}
-	req, err := http.NewRequest(http.MethodPost, server+"/"+topic, strings.NewReader(prosefilter.Sanitize(message)))
+	message = prosefilter.Sanitize(message)
+	req, err := http.NewRequest(http.MethodPost, server+"/"+topic, strings.NewReader(message))
 	if err != nil {
 		s.logger.Warn(logPrefix+": failed to build ntfy request", "error", err)
 		return false
