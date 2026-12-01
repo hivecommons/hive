@@ -10,7 +10,7 @@
 // STAGE_TRACKER_AGE_MS, STAGE_TRACKER_ACTED_FILTERS, STAGE_TRACKER_SORTS,
 // STAGE_TRACKER_GROUPS and STAGE_TRACKER_GROUP_DEFAULT.
     function stageTrackerDefaultFilter() {
-      return { kind: 'all', repo: '', q: '', labels: [], needsHuman: false, onHold: false, waitingOnYou: false, attentionFirst: true, age: 'any', author: 'any', attention: false, acted: 'any', sort: 'furthest', dir: 'desc', size: STAGE_TRACKER_DEFAULT_PAGE_SIZE, page: 1 };
+      return { kind: 'all', repo: '', q: '', labels: [], needsHuman: false, onHold: false, waitingOnYou: false, attentionFirst: true, age: 'any', author: 'any', attention: false, acted: 'any', sort: 'furthest', col: '', dir: 'desc', size: STAGE_TRACKER_DEFAULT_PAGE_SIZE, page: 1 };
     }
     function stageTrackerNormalizeFilter(raw) {
       const d = stageTrackerDefaultFilter();
@@ -28,6 +28,9 @@
       f.attention = !!f.attention;
       if (STAGE_TRACKER_ACTED_FILTERS.indexOf(f.acted) < 0) f.acted = 'any';
       if (STAGE_TRACKER_SORTS.indexOf(f.sort) < 0) f.sort = 'furthest';
+      f.col = typeof f.col === 'string' && /^(\d{1,3}|ci|review|wf:[^:]+:\d{1,2})$/.test(f.col) ? f.col : '';
+      if (f.sort === 'column' && !f.col) f.sort = 'furthest';
+      if (f.sort !== 'column') f.col = '';
       f.dir = f.dir === 'asc' ? 'asc' : 'desc';
       f.size = STAGE_TRACKER_PAGE_SIZES.indexOf(Number(f.size)) >= 0 ? Number(f.size) : STAGE_TRACKER_DEFAULT_PAGE_SIZE;
       f.page = Math.max(1, Math.floor(Number(f.page)) || 1);
@@ -35,7 +38,7 @@
     }
     // tracker url view helpers begin
     const STAGE_TRACKER_URL_PREFIX = 'am.';
-    const STAGE_TRACKER_URL_KEYS = ['kind', 'repo', 'q', 'age', 'author', 'acted', 'sort', 'dir', 'labels', 'needsHuman', 'onHold', 'attention'];
+    const STAGE_TRACKER_URL_KEYS = ['kind', 'repo', 'q', 'age', 'author', 'acted', 'sort', 'col', 'dir', 'labels', 'needsHuman', 'onHold', 'attention'];
     const STAGE_TRACKER_URL_BOOLS = ['needsHuman', 'onHold', 'attention'];
     const STAGE_TRACKER_URL_CREDENTIAL_PARAMS = ['token', 'access_token'];
     // Pure: the { filter, group } an `am.*` URL describes, or null when it

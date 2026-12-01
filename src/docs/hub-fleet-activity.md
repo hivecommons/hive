@@ -104,7 +104,7 @@ How each `am.*` key applies here:
 | `am.repo` | One `owner/repo`, exact match. |
 | `am.q` | Title text, or the item number (`123` or `#123`). |
 | `am.author` | `human`, `clanker` or `hive`. |
-| `am.sort`, `am.dir` | `furthest` (default), `waiting` (longest in stage) or `number`; `asc` / `desc`. `newest` needs an opening time the digest does not carry, so it sorts as `furthest`. |
+| `am.sort`, `am.dir` | `furthest` (default), `waiting` (longest in stage) or `number`; `asc` / `desc`. `newest` needs an opening time the digest does not carry, and `column` (with `am.col`) needs the spoke's strip lanes, so both sort as `furthest` and `am.sort` is listed under *Not applied on the hub*. |
 | `am.group` | `none` turns grouping off. Grouping by hive is the default and is never written into the URL. A spoke value the hub board has no grouping for (`repo`) falls back to the default, as an unknown value does on the spoke. |
 | `am.labels`, `am.needsHuman`, `am.onHold`, `am.attention`, `am.age`, `am.acted` | Not applied: the activity digest carries no labels or verdicts for them. They stay in the URL, so the link still works on a spoke, and the coverage list names them under *Not applied on the hub*. |
 

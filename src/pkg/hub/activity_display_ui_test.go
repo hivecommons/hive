@@ -156,6 +156,8 @@ result = {
   regroup: activityViewHref(hub, h.filter, 'hive'),
   keepsSpokeKeys: activityViewHref('https://hub.example/activity', s.filter, s.group),
   newest: activityUnappliedKeys(activityUrlView('https://hub.example/activity?am.sort=newest').filter),
+  column: activityUnappliedKeys(activityUrlView('https://hub.example/activity?am.sort=column&am.col=80').filter),
+  columnItems: nums(activityVisibleView(view, activityUrlView('https://hub.example/activity?am.sort=column&am.col=80').filter)),
 };`
 	var got struct {
 		Defaults struct {
@@ -165,7 +167,7 @@ result = {
 		SpokeGroup, HubGroup                      string
 		SpokeItems, HubItems, Furthest, Untouched []string
 		Repo                                      []string
-		Unapplied, Newest                         []string
+		Unapplied, Newest, Column, ColumnItems    []string
 		Back, Regroup, KeepsSpokeKeys             string
 	}
 	runEvidenceJS(t, src, &got)
@@ -186,6 +188,9 @@ result = {
 	}
 	if strings.Join(got.Newest, ",") != "am.sort" {
 		t.Errorf("am.sort=newest needs created_at, which the digest lacks; unapplied = %v, want [am.sort]", got.Newest)
+	}
+	if strings.Join(got.Column, ",") != "am.sort" || strings.Join(got.ColumnItems, ",") != "o/a#12,o/a#7,o/b#9,o/a#3" {
+		t.Errorf("a spoke column sort is listed unapplied and sorts furthest on the hub; unapplied = %v, items = %v", got.Column, got.ColumnItems)
 	}
 	if got.HubGroup != "none" || strings.Join(got.HubItems, ",") != "o/a#3,o/a#7,o/a#12,o/b#9" {
 		t.Errorf("am.sort=number&am.dir=asc&am.group=none = %q %v", got.HubGroup, got.HubItems)

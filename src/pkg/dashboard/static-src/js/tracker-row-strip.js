@@ -6,11 +6,11 @@
       const byNum = {};
       (stages || []).forEach(st => { byNum[st.number] = st; });
       const cols = STAGE_TRACKER_PATH.map(n => {
-        if (n === 50) return '<li class="ham-seg ham-track-head"><span class="ham-seg-t">CI</span></li><li class="ham-seg ham-track-head"><span class="ham-seg-t">Review</span></li>';
+        if (n === 50) return '<li class="ham-seg ham-track-head" data-ham-sort-col="ci"><span class="ham-seg-t">CI</span></li><li class="ham-seg ham-track-head" data-ham-sort-col="review"><span class="ham-seg-t">Review</span></li>';
         const name = n === 0 ? 'Open' : ((byNum[n] || {}).short || (byNum[n] || {}).label || String(n));
         // The Merge queue column wears the same train as the train header chip.
         const ico = n === 80 && typeof stageTrackerTrainIconHtml === 'function' ? stageTrackerTrainIconHtml('ham-ico ham-train-icon ham-col-ico') : '';
-        return `<li class="ham-seg"><span class="ham-seg-t">${ico}${esc(name)}</span></li>`;
+        return `<li class="ham-seg" data-ham-sort-col="${n}"><span class="ham-seg-t">${ico}${esc(name)}</span></li>`;
       }).join('');
       return `<div class="ham-cols" aria-hidden="true"><div class="ham-strip-row"><ol class="ham-strip">${cols}<li class="ham-seg cap ham-history-head" title="History — decisions and actions on this item">${stageTrackerIcon('history', 'ham-ico ham-history-ico', 'History — decisions and actions on this item')}</li></ol><span class="ham-since">since</span></div></div>`;
     }
