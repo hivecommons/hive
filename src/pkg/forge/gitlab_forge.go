@@ -99,18 +99,20 @@ type glIssue struct {
 // glMergeRequest is the subset of a GitLab merge request we map onto
 // ChangeRequest.
 type glMergeRequest struct {
-	IID          int       `json:"iid"`
-	Title        string    `json:"title"`
-	State        string    `json:"state"`
-	Labels       []string  `json:"labels"`
-	WebURL       string    `json:"web_url"`
-	CreatedAt    time.Time `json:"created_at"`
-	Draft        bool      `json:"draft"`
-	WorkInProg   bool      `json:"work_in_progress"`
-	SourceBranch string    `json:"source_branch"`
-	TargetBranch string    `json:"target_branch"`
-	SHA          string    `json:"sha"`
-	Author       glUser    `json:"author"`
+	IID             int       `json:"iid"`
+	Title           string    `json:"title"`
+	State           string    `json:"state"`
+	Labels          []string  `json:"labels"`
+	WebURL          string    `json:"web_url"`
+	CreatedAt       time.Time `json:"created_at"`
+	Draft           bool      `json:"draft"`
+	WorkInProg      bool      `json:"work_in_progress"`
+	SourceBranch    string    `json:"source_branch"`
+	TargetBranch    string    `json:"target_branch"`
+	SourceProjectID int       `json:"source_project_id"`
+	TargetProjectID int       `json:"target_project_id"`
+	SHA             string    `json:"sha"`
+	Author          glUser    `json:"author"`
 }
 
 // projectSlug resolves a repo argument into a GitLab project path. GitLab
@@ -253,7 +255,12 @@ func (f *gitLabForge) ListChangeRequestsForSource(ctx context.Context, repo, bra
 				return nil, fmt.Errorf("gitlab: merge request !%d has no source branch", mr.IID)
 			}
 			if mr.SourceBranch == branch {
-				out = append(out, ChangeRequest{Number: mr.IID, Author: mr.Author.Username, Labels: normalizeLabels(mr.Labels), SourceBranch: mr.SourceBranch})
+				if mr.SourceProjectID == 0 || mr.TargetProjectID == 0 {
+					return nil, fmt.Errorf("gitlab: merge request !%d has no source or target project", mr.IID)
+				}
+				if mr.SourceProjectID == mr.TargetProjectID {
+					out = append(out, ChangeRequest{Number: mr.IID, Author: mr.Author.Username, Labels: normalizeLabels(mr.Labels), SourceBranch: mr.SourceBranch})
+				}
 			}
 		}
 		if next == 0 {

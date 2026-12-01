@@ -35,6 +35,8 @@ func TestLaneRESTRetargetBase(t *testing.T) {
 		{"person", "/repos/o/r/pulls/7", `{"base":"feature"}`, pullHiveJSON, personPRJSON, true},
 		{"qualified", "/api/v3/repos/o/r/pulls/7", `{"base":"refs/heads/feature"}`, pullHiveJSON, personPRJSON, true},
 		{"ambiguous", "/api/v1/repos/o/r/pulls/7", `{"base":"heads/feature"}`, pullHiveJSON, personPRJSON, true},
+		{"case varied", "/api/v1/repos/o/r/pulls/7", `{"Base":"feature"}`, pullHiveJSON, personPRJSON, true},
+		{"case varied duplicate", "/api/v1/repos/o/r/pulls/7", `{"base":"main","BASE":"feature"}`, pullHiveJSON, `[]`, true},
 		{"exempt", "/repos/o/r/pulls/7", `{"base":"feature"}`, pullHiveJSON, exemptPRJSON, false},
 		{"hive", "/repos/o/r/pulls/7", `{"base":"feature"}`, pullHiveJSON, hivePRListJSON, false},
 		{"unoccupied", "/repos/o/r/pulls/7", `{"base":"feature"}`, pullHiveJSON, `[]`, false},

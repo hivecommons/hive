@@ -346,7 +346,7 @@ func TestGiteaChangeRequestsForSourceIncludesClosedAcrossPages(t *testing.T) {
 		case "1":
 			_, _ = w.Write([]byte("[" + strings.Repeat(`{"number":1,"head":{"ref":"other"}},`, giteaPerPage-1) + `{"number":1,"head":{"ref":"other"}}]`))
 		case "2":
-			_, _ = w.Write([]byte(`[{"number":7,"state":"closed","user":{"login":"person"},"head":{"ref":"topic"},"labels":[{"name":"merge-method/merge"}]}]`))
+			_, _ = w.Write([]byte(`[{"number":7,"state":"closed","user":{"login":"person"},"head":{"ref":"topic","repo":{"full_name":"acme/widgets"}},"labels":[{"name":"merge-method/merge"}]},{"number":8,"head":{"ref":"topic","repo":{"full_name":"fork/widgets"}}}]`))
 		default:
 			t.Errorf("unexpected page %q", r.URL.Query().Get("page"))
 		}
@@ -359,7 +359,7 @@ func TestGiteaChangeRequestsForSourceIncludesClosedAcrossPages(t *testing.T) {
 }
 
 func TestGiteaChangeRequestsForSourceRejectsUnreadableListing(t *testing.T) {
-	for _, body := range []string{`null`, `[{"number":7,"user":{"login":"person"}}]`} {
+	for _, body := range []string{`null`, `[{"number":7,"user":{"login":"person"}}]`, `[{"number":7,"head":{"ref":"topic","repo":null}}]`} {
 		t.Run(body, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				_, _ = w.Write([]byte(body))

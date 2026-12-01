@@ -71,7 +71,7 @@ func (p *GitHubProxy) lanePullRetargetRefusal(req *http.Request, agentName, repo
 		if err := dec.Decode(&value); err != nil {
 			return fail("unreadable PR update")
 		}
-		if key == "base" {
+		if strings.EqualFold(key.(string), "base") {
 			if found || json.Unmarshal(value, &base) != nil || strings.TrimSpace(base) == "" {
 				return fail("unreadable or duplicate base")
 			}

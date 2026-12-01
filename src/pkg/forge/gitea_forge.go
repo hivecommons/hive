@@ -148,8 +148,9 @@ type gtPull struct {
 
 // gtBranch is the head/base branch shape on a Gitea pull request.
 type gtBranch struct {
-	Ref string `json:"ref"`
-	SHA string `json:"sha"`
+	Ref  string  `json:"ref"`
+	SHA  string  `json:"sha"`
+	Repo *gtRepo `json:"repo"`
 }
 
 // ownerRepo resolves a repo argument into Gitea owner + repo path segments. A
@@ -271,7 +272,8 @@ func (f *giteaForge) ListOpenChangeRequests(ctx context.Context, repo string) ([
 }
 
 // ListChangeRequestsForSource includes closed and merged PRs: they may be
-// reopened after a stacked PR merges. It fails if the bounded listing is incomplete.
+// reopened after a stacked PR merges. It fails if the listing exceeds 100
+// pages of 50 PRs or the source repository cannot be established.
 func (f *giteaForge) ListChangeRequestsForSource(ctx context.Context, repo, branch string) ([]ChangeRequest, error) {
 	owner, name := f.ownerRepo(repo)
 	endpoint := fmt.Sprintf("/repos/%s/%s/pulls", url.PathEscape(owner), url.PathEscape(name))
@@ -291,7 +293,12 @@ func (f *giteaForge) ListChangeRequestsForSource(ctx context.Context, repo, bran
 				return nil, fmt.Errorf("%s: pull request #%d has no source branch", f.label, pr.Number)
 			}
 			if pr.Head.Ref == branch {
-				out = append(out, ChangeRequest{Number: pr.Number, Author: pr.User.Login, Labels: labelNames(pr.Labels), SourceBranch: pr.Head.Ref})
+				if pr.Head.Repo == nil || pr.Head.Repo.FullName == "" {
+					return nil, fmt.Errorf("%s: pull request #%d has no source repository", f.label, pr.Number)
+				}
+				if strings.EqualFold(pr.Head.Repo.FullName, owner+"/"+name) {
+					out = append(out, ChangeRequest{Number: pr.Number, Author: pr.User.Login, Labels: labelNames(pr.Labels), SourceBranch: pr.Head.Ref})
+				}
 			}
 		}
 		if len(pulls) < giteaPerPage {

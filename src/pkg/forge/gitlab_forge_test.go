@@ -240,7 +240,7 @@ func TestGitLabChangeRequestsForSourceIncludesClosedAcrossPages(t *testing.T) {
 			w.Header().Set("X-Next-Page", "2")
 			_, _ = w.Write([]byte(`[]`))
 		case "2":
-			_, _ = w.Write([]byte(`[{"iid":7,"state":"closed","author":{"username":"person"},"source_branch":"topic","labels":["merge-method/merge"]}]`))
+			_, _ = w.Write([]byte(`[{"iid":7,"state":"closed","author":{"username":"person"},"source_branch":"topic","source_project_id":1,"target_project_id":1,"labels":["merge-method/merge"]},{"iid":8,"source_branch":"topic","source_project_id":2,"target_project_id":1}]`))
 		default:
 			t.Errorf("unexpected page %q", r.URL.Query().Get("page"))
 		}
@@ -258,7 +258,7 @@ func TestGitLabChangeRequestsForSourceProbesFullPageWithoutHeader(t *testing.T) 
 		case "1":
 			_, _ = w.Write([]byte("[" + strings.Repeat(`{"iid":1,"source_branch":"other"},`, gitLabPerPage-1) + `{"iid":1,"source_branch":"other"}]`))
 		case "2":
-			_, _ = w.Write([]byte(`[{"iid":7,"author":{"username":"person"},"source_branch":"topic"}]`))
+			_, _ = w.Write([]byte(`[{"iid":7,"author":{"username":"person"},"source_branch":"topic","source_project_id":1,"target_project_id":1}]`))
 		default:
 			t.Errorf("unexpected page %q", r.URL.Query().Get("page"))
 		}
@@ -271,7 +271,7 @@ func TestGitLabChangeRequestsForSourceProbesFullPageWithoutHeader(t *testing.T) 
 }
 
 func TestGitLabChangeRequestsForSourceRejectsUnreadableListing(t *testing.T) {
-	for _, body := range []string{`null`, `[{"iid":7,"author":{"username":"person"}}]`} {
+	for _, body := range []string{`null`, `[{"iid":7,"author":{"username":"person"}}]`, `[{"iid":7,"source_branch":"topic","target_project_id":1}]`} {
 		t.Run(body, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				_, _ = w.Write([]byte(body))
@@ -540,8 +540,7 @@ func TestGitLabPaginationCap(t *testing.T) {
 	}
 }
 
-// TestGitLabPaginationBadNextPage ensures a non-numeric X-Next-Page header is
-// treated as "no more pages" (nextPage stays 0) rather than erroring.
+// TestGitLabPaginationBadNextPage rejects an invalid pagination header.
 func TestGitLabPaginationBadNextPage(t *testing.T) {
 	var requests int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -553,15 +552,11 @@ func TestGitLabPaginationBadNextPage(t *testing.T) {
 	defer srv.Close()
 
 	f := newTestGitLab(t, srv.URL, "hivecommons")
-	issues, err := f.ListOpenIssues(context.Background(), "hivecommons/hive")
-	if err != nil {
-		t.Fatalf("ListOpenIssues: %v", err)
+	if _, err := f.ListOpenIssues(context.Background(), "hivecommons/hive"); err == nil {
+		t.Fatal("invalid pagination must return an error")
 	}
 	if requests != 1 {
-		t.Errorf("made %d requests, want 1 (bad X-Next-Page => stop)", requests)
-	}
-	if len(issues) != 1 {
-		t.Errorf("collected %d issues, want 1", len(issues))
+		t.Errorf("made %d requests, want 1", requests)
 	}
 }
 
