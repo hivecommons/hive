@@ -107,7 +107,9 @@ func transientLookupRetry(err error, now time.Time) (time.Duration, bool) {
 		}
 		return 0, false
 	}
-	if errors.Is(err, errReferenceLookupFailed) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+	// errReferenceLookupTimedOut only: a lookup that panicked is a hive bug
+	// that a retry would hit again.
+	if errors.Is(err, errReferenceLookupTimedOut) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 		return reviewLookupRetryDefault, true
 	}
 	switch classifyDialError(err) {

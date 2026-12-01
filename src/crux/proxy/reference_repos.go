@@ -358,7 +358,9 @@ func defaultReferenceLookup(url, token string) ([]byte, error) {
 
 // referenceLookupOrDefault returns the lookup wrapped in the policy-seam
 // guard (#19224): a lookup that panics or outlives referenceLookupTimeout
-// answers an error, which every caller already turns into a refusal.
+// answers an error, which every caller already turns into a refusal. The two
+// errors differ (errReferenceLookupPanicked, errReferenceLookupTimedOut) so
+// the review-thread gate retries only the timeout.
 func (p *GitHubProxy) referenceLookupOrDefault() referenceLookupFunc {
 	lookup := p.referenceLookup
 	if lookup == nil {
@@ -369,20 +371,33 @@ func (p *GitHubProxy) referenceLookupOrDefault() referenceLookupFunc {
 			body []byte
 			err  error
 		}
-		a, ok := callPolicySeam(p, "reference lookup", referenceLookupTimeout, func() answer {
+		a, ok := callPolicySeam(p, "reference lookup", referenceLookupTimeout, func() (a answer) {
+			// Recovered here, not in callPolicySeam, so !ok below is only
+			// the deadline.
+			defer func() {
+				if r := recover(); r != nil {
+					p.logPolicyCallbackFailure("reference lookup", fmt.Sprintf("panic: %v", r))
+					a = answer{err: errReferenceLookupPanicked}
+				}
+			}()
 			body, err := lookup(url, token)
 			return answer{body, err}
 		})
 		if !ok {
-			return nil, errReferenceLookupFailed
+			return nil, errReferenceLookupTimedOut
 		}
 		return a.body, a.err
 	}
 }
 
 // errReferenceLookupFailed is the error a guarded lookup answers when the
-// lookup itself panicked or timed out.
-var errReferenceLookupFailed = errors.New("the GitHub lookup failed or timed out")
+// lookup itself panicked or timed out; errors.Is matches both of the
+// reference lookup's own errors below against it.
+var (
+	errReferenceLookupFailed   = errors.New("the GitHub lookup failed or timed out")
+	errReferenceLookupTimedOut = fmt.Errorf("%w: timed out", errReferenceLookupFailed)
+	errReferenceLookupPanicked = fmt.Errorf("%w: panicked", errReferenceLookupFailed)
+)
 
 func (p *GitHubProxy) referenceToken(pol ReferenceRepoPolicy) string {
 	if pol.Token == nil {
