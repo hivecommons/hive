@@ -122,21 +122,26 @@ func TestManualMergeNamedWhileHoldLabelBlocks(t *testing.T) {
 }
 
 // A clean diff, or one that cannot be read, claims no manual merge: the
-// sentinel gate rides the head's real stage (hivecommons/hive#17327), and a
-// requires_human verdict whose summary is a concrete remediation is the
-// author's fix to make (071), so no 085 comment is posted at all.
+// sentinel gate rides the head's real stage (hivecommons/hive#17327), and
+// the requires_human verdict on a person's PR is the maintainer's decision
+// (085, hivecommons/hive#20750). Its entry comment must not call it a
+// manual merge or name a workflow fence.
 func TestManualMergeNotClaimedWithoutWorkflowFence(t *testing.T) {
 	for name, files := range map[string][]string{
 		"clean diff":      {"README.md", "src/x.go"},
 		"diff unreadable": nil,
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, closeAPI, sweep := manualMergeSweepTo(t, stagelabels.NeedsAuthor, nil, files, requiresHumanVerdict,
+			_, closeAPI, sweep := manualMergeSweep(t, files, requiresHumanVerdict,
 				contributorLaneReasonSentinelBlocked, "role/trusted", "author/clanker", "stage/050-review-pending", "sentinel-alert")
 			defer closeAPI()
 
-			if comments := sweep(); len(comments) != 0 {
-				t.Fatalf("a gated 071 must not post an 085 comment: %q", comments)
+			for _, c := range sweep() {
+				for _, unwanted := range []string{"Needs a manual merge decision", "merge this PR manually", "edits CI workflow / action files"} {
+					if strings.Contains(c, unwanted) {
+						t.Fatalf("085 comment without a workflow fence must not say %q:\n%s", unwanted, c)
+					}
+				}
 			}
 		})
 	}

@@ -63,7 +63,11 @@ import (
 // (SetHeadFirstSeen): an older command gets one reply asking for it again,
 // and with no sighting on record the sweep records its own clock as the
 // sighting, so that command gets the same reply. Only with no record wired
-// is nothing recorded or posted.
+// is nothing recorded or posted. On both paths the PR's timeline is then
+// read (prDecisionBranchMoved): a base change at or after the command, or a
+// force-push that may have let the head leave and come back after it was
+// first seen or asked about, gets the same kind of reply, and an unreadable
+// timeline records nothing.
 func (c *Client) tryUnparkPullRequest(ctx context.Context, displayRepo, owner, repo string, issue *gh.Issue, cutoff time.Time, asked prDecisionQuestion, opts IssueUnparkSweepOptions, result *IssueUnparkSweepResult) (bool, error) {
 	number := issue.GetNumber()
 	comments, err := c.unparkComments(ctx, owner, repo, issue, time.Time{})
@@ -130,23 +134,58 @@ func (c *Client) tryUnparkPullRequest(ctx context.Context, displayRepo, owner, r
 
 	reply := ""
 	recordsDecision := command.Kind == unparkCommandDecision && head != "" && (selfAuthored || adopted || prDecisionModeFor(command) == prDecisionApprove)
-	if recordsDecision && asked.head == "" {
-		// A PR admitted by its label reads the whole command window, so the
-		// command may predate the head it would be recorded for. It binds
-		// only to a head the hive had already seen when the command was
-		// posted (SetHeadFirstSeen), never by the head commit's date,
-		// which the pusher writes. The asked path is bound by the
-		// question's head and time above.
-		seen := c.prDecisionHeadFirstSeen(opts, owner, repo, number, head, pr)
-		if seen.IsZero() {
+	if recordsDecision {
+		// since is when the live head is known to have been the PR's head
+		// before the command: the hive's first sighting of the head on a PR
+		// admitted by its label; on the asked path (its head is the live
+		// head, checked above) the earlier of that sighting and the
+		// question's time, which is when the verdict was first recorded and
+		// may be after the head was force-pushed away.
+		since := asked.at
+		if asked.head != "" {
+			if seen := c.prDecisionHeadFirstSeen(opts, owner, repo, number, head, pr); !seen.IsZero() && (since.IsZero() || seen.Before(since)) {
+				since = seen
+			}
+		}
+		if asked.head == "" {
+			// A PR admitted by its label reads the whole command window, so
+			// the command may predate the head it would be recorded for. It
+			// binds only to a head the hive had already seen when the
+			// command was posted (SetHeadFirstSeen), never by the head
+			// commit's date, which the pusher writes.
+			seen := c.prDecisionHeadFirstSeen(opts, owner, repo, number, head, pr)
+			if seen.IsZero() {
+				// Fail closed: nothing recorded or posted; a later pass retries.
+				if c.logger != nil {
+					c.logger.Info("pr decision not recorded: no first sighting of the head yet", "repo", displayRepo, "pr", number, "head", head, "actor", actor, "comment_id", candidate.GetID())
+				}
+				return false, nil
+			}
+			if candidate.GetCreatedAt().Time.Before(seen) {
+				if err := c.postUnparkReply(ctx, owner, repo, number, candidate.GetID(), renderPRDecisionBeforeHeadReply(head)); err != nil {
+					return false, err
+				}
+				result.Replies++
+				return true, nil
+			}
+			since = seen
+		}
+		// Neither the sighting nor the question can tell a head that left
+		// and came back, or a base that changed under it: both paths read
+		// the branch's history on the PR's timeline (prDecisionBranchMoved).
+		moved, err := c.prDecisionBranchMoved(ctx, opts, owner, repo, number, head, pr, since, candidate.GetCreatedAt().Time)
+		if err != nil {
 			// Fail closed: nothing recorded or posted; a later pass retries.
+			return false, fmt.Errorf("`/hive decision` on %s/%s#%d by %s not recorded: %w", owner, repo, number, actor, err)
+		}
+		if moved.unknown {
 			if c.logger != nil {
-				c.logger.Info("pr decision not recorded: no first sighting of the head yet", "repo", displayRepo, "pr", number, "head", head, "actor", actor, "comment_id", candidate.GetID())
+				c.logger.Info("pr decision not recorded: no sighting of the head since the latest force-push", "repo", displayRepo, "pr", number, "head", head, "actor", actor, "comment_id", candidate.GetID())
 			}
 			return false, nil
 		}
-		if candidate.GetCreatedAt().Time.Before(seen) {
-			if err := c.postUnparkReply(ctx, owner, repo, number, candidate.GetID(), renderPRDecisionBeforeHeadReply(head)); err != nil {
+		if moved.reply != "" {
+			if err := c.postUnparkReply(ctx, owner, repo, number, candidate.GetID(), moved.reply); err != nil {
 				return false, err
 			}
 			result.Replies++
@@ -680,6 +719,128 @@ func (c *Client) prDecisionHeadFirstSeen(opts IssueUnparkSweepOptions, owner, re
 // never re-records it.
 func renderPRDecisionBeforeHeadReply(liveHead string) string {
 	return fmt.Sprintf("Nothing was recorded: this decision was posted before the hive first saw this PR's %s, so it does not apply to it. That includes a decision typed in the minutes between a push and the hive's next look at the PR. If it still stands, post it again and it is recorded for %s.",
+		prHeadRef(liveHead), prHeadRef(liveHead))
+}
+
+// prDecisionClockSkew is how far apart the hive's clock (a head's first
+// sighting) and GitHub's (a timeline event) are allowed to be. A force-push
+// within it of the sighting is read as after the sighting, which only ever
+// asks for a decision again, never binds one.
+const prDecisionClockSkew = 5 * time.Minute
+
+// prBranchEvents is what the PR's timeline says about its branches: the
+// newest `head_ref_force_pushed` (its time and the commit it produced) and
+// the newest base change (`base_ref_changed` or `base_ref_force_pushed`).
+// Times are GitHub's own; commit dates are never read, since the pusher
+// writes them.
+type prBranchEvents struct {
+	forcePushAt     time.Time
+	forcePushCommit string
+	baseChangedAt   time.Time
+}
+
+func (c *Client) readPRBranchEvents(ctx context.Context, owner, repo string, number int) (prBranchEvents, error) {
+	ctx = WithRESTCaller(ctx, "hive:issue_unpark_pr_decision")
+	opts := &gh.ListOptions{PerPage: labelTimelinePageSize}
+	var out prBranchEvents
+	for {
+		page, resp, err := c.client.Issues.ListIssueTimeline(ctx, owner, repo, number, opts)
+		if err != nil {
+			return prBranchEvents{}, fmt.Errorf("reading timeline of %s/%s#%d for branch changes: %w", owner, repo, number, err)
+		}
+		for _, ev := range page {
+			if ev == nil {
+				continue
+			}
+			at := ev.GetCreatedAt().Time
+			switch strings.ToLower(ev.GetEvent()) {
+			case "head_ref_force_pushed":
+				if at.After(out.forcePushAt) {
+					out.forcePushAt, out.forcePushCommit = at, strings.TrimSpace(ev.GetCommitID())
+				}
+			case "base_ref_changed", "base_ref_force_pushed":
+				if at.After(out.baseChangedAt) {
+					out.baseChangedAt = at
+				}
+			}
+		}
+		if resp == nil || resp.NextPage == 0 {
+			return out, nil
+		}
+		opts.Page = resp.NextPage
+	}
+}
+
+// prDecisionMove is prDecisionBranchMoved's answer: the reply when the
+// command does not bind to the live head, or unknown when the head's
+// return cannot be dated yet (nothing is recorded or posted).
+type prDecisionMove struct {
+	reply   string
+	unknown bool
+}
+
+// prDecisionBranchMoved reports whether a decision posted at commentAt may
+// not be about head, the live head, which was the PR's head at since (its
+// first sighting, or when the question about it was asked). It reads the
+// PR's timeline once:
+//
+//   - a base change at or after the command can widen the diff without
+//     moving the head, so the command does not bind;
+//   - the newest force-push F, when it is not clearly older than since
+//     (prDecisionClockSkew, fail closed), means the head may have left and
+//     come back. If F produced head, the head arrived at F and the command
+//     must be newer than F. If F produced another commit, the head came back
+//     after F by an ordinary push at a time no event records (a fast-forward
+//     onto a commit the hive saw before), so it is treated as unsighted: a
+//     fresh sighting of head after F is recorded (SetHeadFirstSeen, keyed by
+//     head and F's time so it survives restarts and a repost binds once it
+//     is newer), and a command not newer than that sighting does not bind.
+//
+// A head that left and came back always involves a force-push after it was
+// first seen: either it left by one, or it came back by one.
+func (c *Client) prDecisionBranchMoved(ctx context.Context, opts IssueUnparkSweepOptions, owner, repo string, number int, head string, pr *gh.PullRequest, since, commentAt time.Time) (prDecisionMove, error) {
+	events, err := c.readPRBranchEvents(ctx, owner, repo, number)
+	if err != nil {
+		return prDecisionMove{}, err
+	}
+	if !events.baseChangedAt.IsZero() && !commentAt.After(events.baseChangedAt) {
+		return prDecisionMove{reply: renderPRDecisionBaseChangedReply(head)}, nil
+	}
+	if events.forcePushAt.IsZero() || !events.forcePushAt.After(since.Add(-prDecisionClockSkew)) {
+		return prDecisionMove{}, nil
+	}
+	if review.SameHeadSHA(events.forcePushCommit, head) {
+		if !commentAt.After(events.forcePushAt) {
+			return prDecisionMove{reply: renderPRDecisionBeforeForcePushReply(head)}, nil
+		}
+		return prDecisionMove{}, nil
+	}
+	key := head + "\x40" + events.forcePushAt.UTC().Format(time.RFC3339)
+	back := c.prDecisionHeadFirstSeen(opts, owner, repo, number, key, pr)
+	if back.IsZero() {
+		return prDecisionMove{unknown: true}, nil
+	}
+	if !commentAt.After(back) {
+		return prDecisionMove{reply: renderPRDecisionBeforeForcePushReply(head)}, nil
+	}
+	return prDecisionMove{}, nil
+}
+
+// renderPRDecisionBeforeForcePushReply answers a `/hive decision` posted
+// before the PR's branch was last force-pushed, or before the head came back
+// after it. Like renderPRDecisionBeforeHeadReply it carries no
+// recorded-decision wording or head marker, so reconcileAnsweredPRDecision
+// never re-records it.
+func renderPRDecisionBeforeForcePushReply(liveHead string) string {
+	return fmt.Sprintf("Nothing was recorded: this PR's branch was force-pushed after the hive first saw this head, and this decision is not clearly newer than the head's return, so the current %s may not be the head you decided on. If it still stands for %s, post it again and it is recorded for that head.",
+		prHeadRef(liveHead), prHeadRef(liveHead))
+}
+
+// renderPRDecisionBaseChangedReply answers a `/hive decision` posted before
+// the PR's base branch last changed: the head is the same, but the change it
+// would merge may not be. No recorded-decision wording or head marker.
+func renderPRDecisionBaseChangedReply(liveHead string) string {
+	return fmt.Sprintf("Nothing was recorded: this PR's base branch changed after this decision was posted, so the change %s would merge may differ from the one you decided on. If it still stands, post it again and it is recorded for %s.",
 		prHeadRef(liveHead), prHeadRef(liveHead))
 }
 

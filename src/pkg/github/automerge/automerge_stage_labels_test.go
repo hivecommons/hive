@@ -1528,8 +1528,7 @@ func TestApplyStageLabelsRequiresHumanBeatsAdmissionReason(t *testing.T) {
 	ctx := context.Background()
 	observe := func(labels []string) {
 		pr := stagePR(336, labels...)
-		// A clanker PR: a person's requires_human routes to 071 instead
-		// (hivecommons/hive#15202).
+		// A clanker PR (attribution trailer).
 		pr.Body = gh.Ptr("Fixes the widget.\n\n-- hive: backend=pi model=gpt-6\n")
 		e.recordStage(stageLaneTrusted, "acme/widget", "acme", "widget", pr, "untrusted-author-role", false, nil)
 		e.recordStage(stageLaneContributor, "acme/widget", "acme", "widget", pr, contributorLaneReasonAuthorAssociation, false, nil)
