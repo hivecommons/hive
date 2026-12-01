@@ -216,7 +216,7 @@
         const name = typeof a === 'string' ? a : (a && a.name) || '';
         const sandboxed = (liveMap[name] && liveMap[name].sandboxed) || false;
         const badge = sandboxed ? ' <span class="status-badge done" title="This agent is opted into the sandbox and the global sandbox gate is on">sandboxed</span>' : '';
-        return `<li><span class="agent-link" data-action="openConfigDialog" data-config-type="agent" data-agent="${esc(name)}">${esc(name)}</span>${badge}<button class="remove-agent" data-action="removeAgent" data-agent="${esc(name)}">✕</button></li>`;
+        return govBulkRowHtml(name, badge);
       }).join('');
       const sandboxNote = sec.agentSandboxEnabled
         ? `${sec.sandboxedAgents || 0}/${sec.totalAgents || agents.length} agents sandboxed`
@@ -224,6 +224,7 @@
       return `
         <p class="fs-sm text-muted mb-4">Managed agents. Click name to configure.</p>
         <div style="font-size:0.72rem;color:var(--muted);margin-bottom:10px">${esc(sandboxNote)}</div>
+        ${govBulkToolbarHtml()}
         <ul class="config-agent-list">${list}</ul>
         <div class="config-list-add mt-5">
           <input type="text" id="cfg-new-agent" placeholder="agent name" title="Internal name for the new agent. Used as the tmux session name and config file name. Use lowercase with no spaces (e.g. scanner, code-reviewer).">
