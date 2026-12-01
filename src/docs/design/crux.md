@@ -1,15 +1,28 @@
 # Crux: the agent runtime boundary (#13536, continued in #14138)
 
-Status: **Stage 1 shipped (v5); Stage 2 step 4 shipped: the ring is the
-nested Go module `github.com/hivecommons/hive/crux` at `src/crux/`
-(#13950), joined to the root module by `src/go.work`; `crux.Process` is
-its own type and `crux/types` is folded into the root (#13982, #13996);
-the first cut of Stage 3's `crux serve` has landed (#13959).** The
-boundary is named, the inbound and outbound architecture ratchets and the
-tmux funnel are live, `crux.Runtime` exists, the dashboard is on it, Crux
-owns its value types and the hub, spoke, dashboard and `cmd/hive`
-reference them as `crux.<Name>`, CI path filters select Crux-only shards
-for Crux-only PRs, and the `crux` CLI ships. The inbound ratchet is
+Status: **The ring is now its own repository: the Go module
+`github.com/hivecommons/crux` lives in
+[hivecommons/crux](https://github.com/hivecommons/crux), and hive
+requires it as an ordinary dependency (no `replace`, no `src/go.work`;
+#17004). The first release hive consumes is `v0.5.0`, cut from hive v6's
+frozen `src/crux`; Crux PRs, CI and releases happen there, and hive bumps
+it with `go get` (see [crux-publish.md](../crux-publish.md)). Before that:
+Stage 1 shipped (v5); Stage 2 step 4 made the ring the nested module
+`github.com/hivecommons/hive/crux` at `src/crux/` joined by `src/go.work`
+(#13950); `crux.Process` became its own type and `crux/types` was folded
+into the root (#13982, #13996); the first cut of Stage 3's `crux serve`
+landed (#13959).** In hive, the inbound ratchet still applies: its
+baseline stays empty, so no root-module package imports `crux/agent`;
+hosts go through `crux.Runtime` and `crux/runtime.New`. The outbound
+ratchet, the nested-module and workspace mechanics, and the publish sync
+are retired: Crux is a separate module that does not depend on hive. Source links
+in this record point at `v0.5.0`. The sections below describe how the
+boundary was built and are kept as history. At the time of the cut the
+boundary was named, the inbound and outbound architecture ratchets and the
+tmux funnel were live, `crux.Runtime` existed, the dashboard was on it, Crux
+owned its value types and the hub, spoke, dashboard and `cmd/hive`
+referenced them as `crux.<Name>`, CI path filters selected Crux-only shards
+for Crux-only PRs, and the `crux` CLI shipped. The inbound ratchet is
 empty: `cmd/hive` holds `crux.Runtime` and constructs it through
 `crux/runtime.New` (#14138 stage 1, see
 [Stage 1: the Runtime seam](#stage-1-the-runtime-seam)), so no package in
@@ -17,9 +30,8 @@ the root module imports `crux/agent` any more. The ring's outbound closure, abou
 packages when this record began, is now zero, in test code too: the
 outbound baseline is empty (the ring's tests use their own
 `crux/internal/testutil` copy of `Eventually*` and `SkipUnlessRequired`);
-see [Outbound edges](#outbound-edges). What the move did and how to work
-in the two-module tree is under
-[Step 4: the module cut](#step-4-the-module-cut); what is left is under
+see [Outbound edges](#outbound-edges). What the nested-module move did is
+under [Step 4: the module cut](#step-4-the-module-cut); what was left is under
 [After the cut](#after-the-cut) and tracked in #14138 (#13536 was the
 Stage 1 RFC and is closed).
 
@@ -115,7 +127,7 @@ two-repo changes per day, which is why Stage 1 happens in this repo.
    `HasSession`); `pkg/tui` attaches through it and the ratchet's tmux
    baseline is zero everywhere else. Operations are added as call sites
    move behind the funnel, not ahead of them.
-3. `crux.Runtime` (shipped): `src/crux/runtime.go` is the exported
+3. `crux.Runtime` (shipped): [`crux/runtime.go`](https://github.com/hivecommons/crux/blob/v0.5.0/runtime.go) is the exported
    runtime surface, grouped as `Lifecycle`, `Observer`, `Kicker`,
    `Definitions`, `Fleet` and `Credentials`; every method is annotated with
    the consumer that needs it and `*agent.Manager` satisfies it directly, so
@@ -259,6 +271,10 @@ cut buys the churn without the benefit. Prerequisites, in order:
 
 ### Step 4: the module cut
 
+History: the nested module described here was replaced by the standalone
+`github.com/hivecommons/crux` module in #17004, and the paths below
+(`src/crux`, `src/go.work`) no longer exist in hive.
+
 Shipped in #13950 (after the pre-cut #13948), one PR on v5. What it did,
 against the plan this section carried before it:
 
@@ -322,34 +338,14 @@ against the plan this section carried before it:
 
 ### Working in the two-module tree
 
-`src/` is a Go workspace. The rules that follow from that, every one of
-which bit a CI script during #13950:
-
-- From `src/`, `./...` is the **root module only**. The Crux module is
-  `./crux/...` (and `./crux/<pkg>`), addressable from `src/` because of
-  `go.work`. Build, vet and test both with one invocation:
-  `go build ./... ./crux/...`, `go vet ./... ./crux/...`,
-  `go test ./... ./crux/...`. `cd crux && go test ./...` is the module on
-  its own.
-- `go list -m` in workspace mode prints both modules. A script that wants
-  the root module path says `GOWORK=off go list -m`.
-- `GOWORK=off` from `src/` is the Docker view: the root builds through the
-  `replace`, the nested module's packages are still reachable as imports,
-  but `./crux/...` is not a pattern the root module can list.
-- `go mod tidy` runs per module, with `GOWORK=off` in each (workspace mode
-  refuses to tidy). Keep the two `go.mod`s on the same Go version.
-- Ring packages import each other and the standard library only; the
-  outbound ratchet (`go test ./internal/testutil/ -run Crux`) fails any
-  ring file that imports `github.com/hivecommons/hive/pkg/...` or
-  `.../internal/...`. Test helpers the ring needs live in
-  `crux/internal/testutil`; `internal/testutil` keeps the canonical copy.
-- Root-module tests that read ring files by path (`internal/settingsparity`
-  walked `src/crux/config`; the docs citation and link checkers) name
-  `src/crux/...` now. `pkg/<ring>` paths in prose were left alone where
-  they describe history.
-- Relative paths inside ring tests kept their depth (`pkg/agent` and
-  `crux/agent` are both two below `src/`), so `../../../bin` and
-  `../../../config/backends.conf` still resolve.
+Retired (#17004). This section described how to build, vet, test and tidy
+`src/` while it was a Go workspace of the root module plus `src/crux`
+(`./... ./crux/...`, `GOWORK=off`, per-module `go mod tidy`). Since Crux
+moved to [hivecommons/crux](https://github.com/hivecommons/crux), `src/` is
+one module: `./...` covers everything hive builds, `go mod tidy` runs once,
+and Crux arrives as the `github.com/hivecommons/crux` requirement in
+`src/go.mod`. Crux's own build, tests and outbound ratchet run in that
+repository's CI. The rules as they were are in this file's history.
 
 ### After the cut
 
@@ -366,7 +362,8 @@ Still Stage 2, in this order:
   fetched by path either, so this is not a regression; it is the thing to
   settle when the first consumer outside this repository appears
   (`src/` → repo root, or the Stage 3 move to `hivecommons/crux`, which
-  fixes it by construction).
+  fixes it by construction). Settled by that move (#17004): the module is
+  `github.com/hivecommons/crux`, tagged `vX.Y.Z` in its own repository.
 - **`crux.Process` as its own type**, so the dashboard, hub and spoke stop
   importing `crux/agent` for the test-only constructors (`NewManager`,
   `ProjectContext`, `NewRingBuffer`) and the inbound baseline for
@@ -441,9 +438,10 @@ Still Stage 2, in this order:
   GitHub-shaped today; design record
   [crux-tool-policy.md](crux-tool-policy.md), #14228); and keeping this
   status section current.
-- **Done: move `cmd/crux` into the nested module** (#14138). The module now
-  ships `crux/cmd/crux`, buildable with `GOWORK=off` from `src/crux` alone
-  (`make build` / `make smoke` there), with the same verbs, `--server`
+- **Done: move `cmd/crux` into the nested module** (#14138). The module
+  ships `crux/cmd/crux` (now `cmd/crux` in
+  [hivecommons/crux](https://github.com/hivecommons/crux/tree/v0.5.0/cmd/crux),
+  built there with `make build` / `make smoke`), with the same verbs, `--server`
   remote mode and `--version`. The root `cmd/crux` remains as a thin host
   wrapper: same `cli.Env`, Hive's loader. See
   [Definition loaders](#definition-loaders) for the split.
@@ -974,7 +972,7 @@ answers are already cheap and the per-call timeout
 ## CLI
 
 The Stage 2 plan called for a `crux` binary; it shipped in Stage 1 instead
-(`src/cmd/crux`, logic in `src/crux/cli`, operator page
+(`src/cmd/crux`, logic in [`crux/cli/`](https://github.com/hivecommons/crux/tree/v0.5.0/cli), operator page
 [crux-cli.md](../crux-cli.md)) because it is the cheapest proof that
 `crux.Runtime` is a sufficient surface: every subcommand is written against
 the interface, and the only `*agent.Manager` reference is the constructor in
@@ -1110,22 +1108,16 @@ setters or `crux.<Name>` definitions, never new exported
 
 ## Running the Crux set alone
 
-The ring is the module at `src/crux`, so it is tested as one:
-
-```sh
-cd src && go test ./crux/...      # from the workspace
-cd src/crux && go test ./...      # from inside the module
-```
-
-`./cmd/crux` is a host that builds against it, like `./cmd/hive`, and is
-tested with the rest of the root module; `./crux/cmd/crux` is the module's
-own host and builds standalone (`cd src/crux && GOWORK=off go build
-./cmd/crux`; `make smoke` there exercises `crux serve` end to end). Both ratchets live in
-`./internal/testutil` and run with that package. In CI, a PR whose diff is
-entirely under `src/crux/` gets the `crux-only` verdict from
-`crux-scope.sh` and runs only the agent slices (Stage 1 item 5). Two
-`crux/agent` tests fail on macOS because the tmux socket path under
-`$TMPDIR` exceeds `sun_path`; they pass on Linux and in CI.
+The ring is the module `github.com/hivecommons/crux`, so its tests, the
+`agent` slices and the outbound ratchet run in
+[hivecommons/crux](https://github.com/hivecommons/crux)'s own CI, not in
+hive's. In hive, `./cmd/crux` is a host that builds against the released
+module, like `./cmd/hive`, and is tested with the rest of `src/`; the
+inbound ratchet lives in `./internal/testutil` and runs with that package.
+A hive PR cannot change Crux code any more; it can only bump the required
+version (see [crux-publish.md](../crux-publish.md)). Two `agent` tests in
+the Crux module fail on macOS because the tmux socket path under `$TMPDIR`
+exceeds `sun_path`; they pass on Linux and in CI.
 
 ## Not doing
 
@@ -1157,7 +1149,8 @@ Comb, Hum, Osmia, Apis.
   (stage 1, closed); stage 2/3 tracker
   [hivecommons/hive#14138](https://github.com/hivecommons/hive/issues/14138)
 - Ratchets: `src/internal/testutil/crux_boundary_ratchet_test.go` (inbound),
-  `src/internal/testutil/crux_outbound_ratchet_test.go` (outbound)
+  `src/internal/testutil/crux_outbound_ratchet_test.go` (outbound, retired
+  by #17004)
 - CI scope: `.github/scripts/crux-scope.sh` (#13541)
 - Prior extractions from Hive: pluk, promptargs, rationguard, hotshot,
   spektacular, dibs

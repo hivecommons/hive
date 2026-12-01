@@ -686,7 +686,7 @@ knowledge:
 The kick primer above runs once, when the kick is typed. The advisor
 (hivecommons/hive#17052) keeps watching after that: every poll tick it
 reads the scopes the agent's pane shows it working in — a directory prefix
-such as `src/crux/agent` from a `Read(...)`/`Edit ...` line, or a `gh pr` /
+such as [`crux/agent/`](https://github.com/hivecommons/crux/tree/v0.5.0/agent) from a `Read(...)`/`Edit ...` line, or a `gh pr` /
 `gh issue` / `gh run` command family — and the first time a scope appears
 that was not on screen when the kick landed, it asks the same `Primer`
 (under the same `knowledge.agent_scopes` restriction) for entries about it.

@@ -28,7 +28,7 @@ Hive does not see what is in those stores. A one-off inference written on
 Tuesday comes back on every later session, it is not scoped, nobody reviews
 it, and until #17039 lands it is shared across agents: v5 bridges `~/.claude`,
 `~/.gemini` and `~/.codex` whole into the shared home
-(`src/crux/agent/interactive_home.go:68-71`).
+([crux/agent/interactive_home.go#L68-L71](https://github.com/hivecommons/crux/blob/v0.5.0/agent/interactive_home.go#L68-L71)).
 
 From the 2026-11-05 community meeting, quoted in #17033:
 
@@ -153,8 +153,8 @@ to the one-shot legacy migration in phase 3.
 ## The drain, per CLI
 
 The drain logic lives in one Go package inside the Crux module
-(`src/crux/agent/memdrain`, beside `cli_memory.go`). It does not live in
-`src/pkg`: the agent manager that calls it is in `src/crux`, and the Crux
+(`crux/agent/memdrain`, beside `cli_memory.go`). It does not live in
+`src/pkg`: the agent manager that calls it is in the Crux module, and the Crux
 outbound ratchet (`src/internal/testutil/crux_outbound_ratchet_test.go`)
 forbids new imports from Crux into `src/pkg`. The package talks to the
 knowledge store only over the dashboard API, the same way `bd` does, so it
@@ -177,10 +177,10 @@ inside the session's own lifecycle rather than waiting for the next kick:
   rarely end. `SessionEnd` alone is the floor.
 - **Seeding.** The hooks are merged into the settings Hive already seeds. For
   interactive agents that is `sharedClaudeSettingsFile`
-  (`src/crux/agent/claude_remote_control.go:44-46`), which #17039 keeps as a
+  ([crux/agent/claude_remote_control.go#L44-L46](https://github.com/hivecommons/crux/blob/v0.5.0/agent/claude_remote_control.go#L44-L46)), which #17039 keeps as a
   per-agent bridge to one fleet file. For inference agents it is the two files
-  `ensureClaudeSettings` writes (`src/crux/agent/manager_homes.go:624`). The
-  merge goes through `seedJSONFile` (`src/crux/agent/manager_homes.go:582`),
+  `ensureClaudeSettings` writes ([crux/agent/manager_homes.go#L624](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_homes.go#L624)). The
+  merge goes through `seedJSONFile` ([crux/agent/manager_homes.go#L582](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_homes.go#L582)),
   so an operator's own `hooks` entries are kept and Hive adds its entry only
   when it is absent. The command reads the agent from `HIVE_AGENT`, so one
   fleet-wide entry serves every agent.
@@ -192,8 +192,8 @@ inside the session's own lifecycle rather than waiting for the next kick:
 
 Neither CLI documents a hook that fires on a memory write. The manager drains
 their stores itself at the same point #17040 clears them: inside
-`deliverKickLocked` (`src/crux/agent/manager_kick.go:242`), after
-`rotateKickLogOnKickLocked` (`src/crux/agent/manager_kick.go:271`) and
+`deliverKickLocked` ([crux/agent/manager_kick.go#L242](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_kick.go#L242)), after
+`rotateKickLogOnKickLocked` ([crux/agent/manager_kick.go#L271](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_kick.go#L271)) and
 **before** `clearCLIMemoryLocked`.
 
 - **Codex:** `$CODEX_HOME/memories` and `$CODEX_HOME/memories_v2`, the paths
@@ -334,7 +334,7 @@ Child: #17056.
   not `draft`, and refuses tags outside the allow-list on those requests.
 - `bd create --type knowledge [--state] [--tag]…` routes to that endpoint.
   Documented in [Beads CLI](../beads-cli.md).
-- `src/crux/agent/memdrain`: read a private store, split, normalise, hash, look
+- `crux/agent/memdrain`: read a private store, split, normalise, hash, look
   up `memhash` across all states, create the draft or add the `agent:` tag,
   truncate after success, spool on failure.
 - `agents.cli_memory.drain` config key with the settings-parity entry.
@@ -351,7 +351,7 @@ differs from the plan above, the shipped code is authoritative:
 
 - **Drain library.** The drain is `src/pkg/knowledge/climemory`, run in the
   hive process and installed on the in-process runtime through
-  `crux.CLIMemoryDrainHost`, not an HTTP-only `src/crux/agent/memdrain`. It
+  `crux.CLIMemoryDrainHost`, not an HTTP-only `crux/agent/memdrain`. It
   writes into the `bead-synth-wiki` vault the Primer already reads, so the
   Crux module still imports nothing from `src/pkg`.
 - **Names.** The config key is `agents.cli_memory.drain_to_knowledge`, and

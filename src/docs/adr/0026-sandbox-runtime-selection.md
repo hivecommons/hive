@@ -33,7 +33,7 @@ needs the code to exist.
 ### The contract a runtime must satisfy
 
 These are the requirements from `sandbox-isolation.md`. The seam is the
-`sandbox.Launcher` interface (`src/crux/sandbox/sandbox.go`):
+`sandbox.Launcher` interface ([`crux/sandbox/sandbox.go`](https://github.com/hivecommons/crux/blob/v0.5.0/sandbox/sandbox.go)):
 `Run(ctx, LaunchSpec) (Result, error)`. Podman and `crux/kubejob` already
 implement it. A new runtime is one more `sandbox.runtime` value behind that
 interface.
@@ -196,7 +196,7 @@ moves to `Accepted`:
 ## Implementation notes (phase 1)
 
 Phase 1 landed in hivecommons/hive#17646 (epic #17642) as
-`sandbox.runtime: openshell`, `src/crux/sandbox/openshell.go`, configured
+`sandbox.runtime: openshell`, [`crux/sandbox/openshell.go`](https://github.com/hivecommons/crux/blob/v0.5.0/sandbox/openshell.go), configured
 under `agent_sandbox.openshell` — see
 [sandbox-isolation.md](../sandbox-isolation.md#running-sandboxed-kicks-in-an-openshell-sandbox)
 for the operator view and [deploy/openshell.md](../../deploy/openshell.md) for

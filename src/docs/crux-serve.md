@@ -12,7 +12,7 @@ separate project-authenticated lane RPCs on this server; that does not change
 its agent-control hosting mode or grant lane tokens agent-control authority.
 
 The wire contract is the stdlib-only package `crux/api`
-(`src/crux/api`), which a client can import without pulling in the runtime.
+([`crux/api/`](https://github.com/hivecommons/crux/tree/v0.5.0/api)), which a client can import without pulling in the runtime.
 The server is `crux/serve`; the Go client is `api.NewClient`.
 
 ## Start a server
@@ -317,7 +317,7 @@ token.
 ## Drive it from Go
 
 ```go
-import "github.com/hivecommons/hive/crux/api"
+import "github.com/hivecommons/crux/api"
 
 c, err := api.NewClient(os.Getenv("CRUX_SERVER"), os.Getenv("CRUX_TOKEN"))
 procs, err := c.List(ctx)

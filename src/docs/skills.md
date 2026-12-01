@@ -60,7 +60,7 @@ name and the whole file becomes the body.
 ## Malformed files are tolerated, not rejected
 
 `Registry.Load` skips a file it cannot read or parse and continues
-(`src/crux/skillreg/skillreg.go:191`). It returns the count it *did* load.
+([crux/skillreg/skillreg.go#L191](https://github.com/hivecommons/crux/blob/v0.5.0/skillreg/skillreg.go#L191)). It returns the count it *did* load.
 
 This matters for an operator: **a typo in one skill's front matter does not
 fail startup and does not produce a loud error** — that skill is simply absent,

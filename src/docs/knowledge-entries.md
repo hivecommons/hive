@@ -107,9 +107,9 @@ touch.
 
 | Entry | Was | Applies when |
 |---|---|---|
-| `go-workspace-two-modules.md` | "src/ is a two-module Go workspace …" | editing Go under `src/` |
+| `go-module-crux-dependency.md` | "src/ is a two-module Go workspace …" (rewritten when Crux moved to `hivecommons/crux`) | editing Go under `src/` |
 | `ci-is-the-verdict.md` | rationale behind "CI runs the tests, you do not" | any `src/` change, test-failure issues |
-| `agent-pane-test-suite-hazard.md` | tmux / `/proc` / SIGKILL rationale, #9416 | `src/crux/agent/`, `src/pkg/dashboard/` |
+| `agent-pane-test-suite-hazard.md` | tmux / `/proc` / SIGKILL rationale, #9416 | `src/pkg/dashboard/` |
 | `changelog-fragment-exemptions.md` | the exact exemption set, `no-changelog`, `src/changelog.d/` trap | any `src/` or `changelog.d/` change |
 | `docs-citation-guard.md` | `check-docs-citations.py --fix` how-to and what triggers the guard | `src/docs/`, hub/dashboard `server.go` and `static/` |
 | `trusted-scripts-tree-repin.md` | `TRUSTED_SCRIPTS_TREE` re-pin | `src/scripts/`, `integration-governance.cjs` |

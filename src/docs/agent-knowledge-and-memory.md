@@ -351,7 +351,7 @@ applies to that agent only.
 
 **Conversation.** `clear_on_kick` defaults to `true` (`ClearOnKick`,
 `src/pkg/config/config.go`). `deliverKickLocked` in
-`src/crux/agent/manager_kick.go` types `/clear` ⏎ before the kick text for
+[`crux/agent/manager_kick.go`](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_kick.go) types `/clear` ⏎ before the kick text for
 every TUI backend (agy headless starts a new conversation instead). The one
 exception is a PR follow-up delivered with `SendResumeKick`
 (`pr_session_resume.go`), which deliberately continues the authoring
@@ -404,7 +404,7 @@ remembers it remembers across kicks and pod restarts — but, since #17031, not
 across agents. See [agent-configuration.md](agent-configuration.md#cli-auto-memory-agentscli_memory).
 
 **Memory → knowledge drain** (`agents.cli_memory.drain_to_knowledge`,
-`src/crux/agent/cli_memory_drain.go`, `src/pkg/knowledge/climemory`,
+[`crux/agent/cli_memory_drain.go`](https://github.com/hivecommons/crux/blob/v0.5.0/agent/cli_memory_drain.go), `src/pkg/knowledge/climemory`,
 [#17033](https://github.com/hivecommons/hive/issues/17033)). Default false.
 When on, `deliverKickLocked` runs the drain before the wipe on every
 non-resume kick: the manager lists the agent's own stores (never a shared or

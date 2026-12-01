@@ -381,11 +381,12 @@ what the saved records show.
 ## What hive uses today vs. post-cutover
 
 Hive is one driver among the ones the RFC names, and today a partial one.
-The code of every slice lives in hive `src/crux` and reaches
-[hivecommons/crux](https://github.com/hivecommons/crux) through the
-[publish sync](crux-publish.md) until the **2026-11-16 cutover**, after
-which the crux repository is the source of truth and hive pins a tagged
-release.
+The code of every slice lived in hive `src/crux` and reached
+[hivecommons/crux](https://github.com/hivecommons/crux) through a publish
+sync until the cutover (#17004), after which the crux repository is the
+source of truth and hive pins a tagged release (first `v0.5.0`; see
+[crux-publish.md](crux-publish.md)). The middle column below is how hive
+`v5` still works.
 
 | Concern | Hive today (`v5`) | After the cutover |
 |---|---|---|
@@ -412,4 +413,4 @@ fixing, not the guide.
 - [`crux serve`](crux-serve.md) — the server, its routes, events and the Go client
 - [`crux` CLI](crux-cli.md) — the local runtime verbs the work-service verbs sit beside
 - [Crux durable lanes](crux-lanes.md) — the transport the work-card contracts will ride on
-- [Publishing Crux](crux-publish.md) — how `src/crux` becomes `hivecommons/crux`
+- [Crux lives in hivecommons/crux](crux-publish.md) - how hive consumes and bumps the `github.com/hivecommons/crux` module

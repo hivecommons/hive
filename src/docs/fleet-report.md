@@ -236,7 +236,7 @@ a burst across unrelated templates is not a repeated runtime defect
 log, already deduped per path per process.
 
 It also skips `copilot CLI substituted the configured model`
-(`logCopilotModelFallback`, `src/crux/agent/manager_poll.go`): each copilot
+(`logCopilotModelFallback`, [`crux/agent/manager_poll.go`](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_poll.go)): each copilot
 agent warns once per (requested, running) model tuple (hivecommons/hive#13659)
 and shows the substitution on its dashboard `LastError`, so a hive whose
 copilot agents share one model id the account's Copilot CLI rejects emits one
@@ -245,7 +245,7 @@ change the agents' model — not a repeated runtime defect
 (hivecommons/hive#14020).
 
 It also skips `inference model not configured; request refused`
-(`logTranslateFailure`, `src/crux/proxy/github_proxy_inference.go`): the
+(`logTranslateFailure`, [`crux/proxy/github_proxy_inference.go`](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/github_proxy_inference.go)): the
 inference translator refuses every request from an agent that has neither an
 agent model nor a gateway `default_model`, and names that remedy on the
 agent's dashboard `LastError`. That is an operator configuration condition —
@@ -255,7 +255,7 @@ failures still log `inference translate request failed` at ERROR and stay
 under `inference_upstream_error`.
 
 It also skips `inference agent answered kick with prose only, sending action nudge`
-(`src/crux/agent/manager_kick.go`): the prose-only watchdog sends at most one
+([`crux/agent/manager_kick.go`](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_kick.go)): the prose-only watchdog sends at most one
 action nudge per kick and counts it in the agent's `ActionNudges`, so the WARN
 records a recovery action, not its failure. Repeating this notice across kicks
 is not a repeated runtime defect (hivecommons/hive#16795). The WARN and its
@@ -283,7 +283,7 @@ few active repos is network weather, not a repeated runtime defect
 (hivecommons/hive#18243). A 401, 403, 404 or malformed response stays a WARN.
 
 It also skips the exact WARN `proxy request blocked` (`recordViolation`,
-`src/crux/proxy/github_proxy_violations.go`): the GitHub proxy refusing a
+[`crux/proxy/github_proxy_violations.go`](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/github_proxy_violations.go)): the GitHub proxy refusing a
 request that the agent's mode, write-surface or issue-shape policy forbids is
 sandbox enforcement working as designed. The agent receives a denial body,
 the refusal is counted per agent and audited, and the WARN already fires only

@@ -161,7 +161,7 @@ sandbox, no deny-list, and no unattended-credential story still lands here.
      `CLAUDE_HOST_DENY_TOOLS` (privilege escalation plus the boot/deployment
      tools named in #4918), with a `HIVE_<NAME>_DANGEROUSLY_ALLOW_HOST_STATE`
      opt-out. `TestOpencodeLocalModeDeniesHostStateCommands` and
-     `TestShellAndGoDenyListsAgree` (`src/crux/agent/host_state_deny_test.go`)
+     `TestShellAndGoDenyListsAgree` ([`crux/agent/host_state_deny_test.go`](https://github.com/hivecommons/crux/blob/v0.5.0/agent/host_state_deny_test.go))
      are the templates. The local-mode banner must not call a deny-listed
      backend "confined" (`TestLocalModeBannerNeverCallsOpencodeConfined`).
 
@@ -306,7 +306,7 @@ under `pkg/extwork`, switched on per engine under `runs.external.<engine>` in
 
 The GitHub proxy hard-denies `POST /repos/{o}/{r}/pulls` and
 `PUT /repos/{o}/{r}/pulls/{n}/merge` for every agent mode (`denyRules` in
-`src/crux/proxy/rules.go`). Those denials only bind traffic that the iptables
+[`crux/proxy/rules.go`](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/rules.go)). Those denials only bind traffic that the iptables
 redirect forces through the proxy
 ([net-admin-requirement.md](net-admin-requirement.md)). Traffic from a hosted
 sandbox does not pass through it.
@@ -566,7 +566,7 @@ signal is what the "not receiving data" safeguard watches for a covered
 backend, or "safeguard unavailable" where the backend has none.
 
 This table is generated from the code table in
-`src/crux/agent/repeat_failure_coverage.go`;
+[`crux/agent/repeat_failure_coverage.go`](https://github.com/hivecommons/crux/blob/v0.5.0/agent/repeat_failure_coverage.go);
 `TestRepeatFailureCoverageDocsMatchCode` fails when a backend is missing or a
 row here differs from the code.
 

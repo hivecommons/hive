@@ -143,7 +143,7 @@ that status is the thing to check before treating a page as current behaviour:
   push-reported spokes, and records the fail-closed guard set (provider
   DKIM/DMARC verdicts, allowlist, caps, ioscan, audit). Nothing is built.
 
-- [Crux: the agent runtime boundary](crux.md) — **Stage 1 shipped (v5); Stage 2 blocked on `pkg/config`.** RFC [#13536](https://github.com/hivecommons/hive/issues/13536): names the agent runtime inside Hive (`pkg/agent` and its ring) as Crux, lists what stays in Hive, records the staged plan (in-repo boundary → nested module → `crux serve`) and the naming decision. Inbound and outbound ratchets in `src/internal/testutil/crux_*_ratchet_test.go`, the tmux funnel, `crux.Runtime`, Crux-owned value types, CI path filters and the `crux` CLI are live; the nested module waits on an agent-runtime config leaf (the doc lists the measured outbound edges and prerequisites).
+- [Crux: the agent runtime boundary](crux.md) — **Crux now lives in [hivecommons/crux](https://github.com/hivecommons/crux) and hive requires it as a Go module (#17004); the record below is the history of how the boundary was built.** RFC [#13536](https://github.com/hivecommons/hive/issues/13536): names the agent runtime inside Hive (`pkg/agent` and its ring) as Crux, lists what stays in Hive, records the staged plan (in-repo boundary → nested module → `crux serve`) and the naming decision. Inbound and outbound ratchets in `src/internal/testutil/crux_*_ratchet_test.go`, the tmux funnel, `crux.Runtime`, Crux-owned value types, CI path filters and the `crux` CLI are live; the nested module waits on an agent-runtime config leaf (the doc lists the measured outbound edges and prerequisites).
 
 - [Draining CLI auto-memory into draft knowledge](cli-memory-drain.md) — **Partly shipped** (phase 1: manager-side drain, dedup tags, spool, draft create path; phase 3: review flow, draft exclusion, legacy drain; phase 2, the Claude Code `SessionEnd` hook, is open). #17033: turns each coding CLI's hidden memory store (Claude Code `projects/*/memory`, Codex `memories`, Gemini `GEMINI.md`) into `draft` knowledge facts tagged `cli-memory` and `agent:<name>`. Claude Code drains through a `SessionEnd` hook; the others drain on the manager side at kick time, before `clear_on_kick`. Decides content-hash dedup across agents, an ingest-only drain with the existing curator as the only promoter, and untrusted-content handling (never primed while draft). Implementation is split into three child issues.
 
@@ -315,7 +315,7 @@ that status is the thing to check before treating a page as current behaviour:
   whether Copilot token usage can be captured per request with repo context and
   timestamps at the proxy. Its answer is a recommendation **against** building
   phase 4 as scoped: per-request usage is available and already captured
-  (`src/crux/proxy/github_proxy_copilot.go:236`), but per-request repo context is not
+  ([crux/proxy/github_proxy_copilot.go#L236](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/github_proxy_copilot.go#L236)), but per-request repo context is not
   available at the proxy in any form, and the nearest substitute — a "last
   `api.github.com` repo seen" from `ExtractRepo` — is an inference from read
   traffic, weaker than the audited `repo=` events phase 3 already joins against.
@@ -371,7 +371,7 @@ that status is the thing to check before treating a page as current behaviour:
   benign work on an assigned third-party repo ran that repo's own test suite,
   which reached the operator's real bootloader via `rpm-ostree kargs`, stopped
   only by polkit. Maps the default tmux launch path
-  (`src/crux/agent/manager.go`, `bin/agent-launch.sh`) against the three
+  ([`crux/agent/manager.go`](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager.go), `bin/agent-launch.sh`) against the three
   deployment modes (hub pod, containerized `contribute-hive`, `contribute-hive
   ... local`) and establishes precisely what #4938's merged host-state denylist
   covers — the reported command family, on the `Bash` tool surface, by bare

@@ -428,7 +428,7 @@ When a person reviews a PR the hive's own agent opened, the review-feedback
 sweep ([#19027](https://github.com/hivecommons/hive/issues/19027)) kicks that
 agent to answer. The proxy lets it answer in place, and nothing wider
 ([#19096](https://github.com/hivecommons/hive/issues/19096),
-`src/crux/proxy/review_thread.go`):
+[`crux/proxy/review_thread.go`](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/review_thread.go)):
 
 | Route | Allowed when |
 | --- | --- |

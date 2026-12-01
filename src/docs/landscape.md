@@ -268,8 +268,8 @@ returns on investment or approved roadmap changes.
 does not license vendor models, binaries or hosted services. Check the exact
 component/version license and service terms before redistribution; GitHub API
 `license: null`/`NOASSERTION` is not a product-license determination. Crux is
-maintained under `src/crux` here, not by changing the generated standalone
-repository ([sync marker, source revision 2026-11-02][crux-sync]).
+maintained in its own repository, [hivecommons/crux](https://github.com/hivecommons/crux),
+and Hive consumes it as a tagged Go module ([crux-publish.md](crux-publish.md)).
 Backend-list membership is not a support/service guarantee.
 When updating this section, record the observation date, release publication
 date, immutable source revision and whether evidence is documented, tested or
@@ -304,7 +304,6 @@ unknown; recheck it before procurement or a roadmap decision.
 [openhands-manifest]: https://github.com/OpenHands/OpenHands/blob/6c120073f5a1e1c838ba6fdd9a075c79ff997b98/package.json#L1-L20
 [goose-cli]: https://github.com/aaif-goose/goose/blob/30bba95105e59bc3e7df624cf6b4d433690cfe12/crates/goose-cli/src/cli.rs#L335-L385
 [opencode-run]: https://github.com/anomalyco/opencode/blob/9bbb8ce18c80f099e0e448775f59d965ead40a21/packages/cli/src/commands/handlers/run.ts#L15-L28
-[crux-sync]: https://github.com/hivecommons/crux/blob/9952e1127f1859bff2b406a71b2eb60db9fba7b8/.hive-sync#L1-L9
 
 ## New since August 2026
 

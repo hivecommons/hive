@@ -72,9 +72,9 @@ The last row is the only inbound trigger in the system, and it is not GitHub.
 **The reply half.** `AgentCapabilities.Converse` is documented in exactly the
 words this feature needs — "An ADVISORY agent with Converse can reply on a
 thread it was mentioned in; it still cannot file, edit or relabel anything"
-(`src/crux/agent/capabilities.go:32`). It is enforced at the MITM proxy as an
+([crux/agent/capabilities.go#L32](https://github.com/hivecommons/crux/blob/v0.5.0/agent/capabilities.go#L32)). It is enforced at the MITM proxy as an
 additional grant beside the mode ladder (`proxy.AllowedByModeCaps`,
-`src/crux/proxy/rules.go:160,189`), and the issue-request watcher already carries a
+[crux/proxy/rules.go#L160](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/rules.go#L160), [#L189](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/rules.go#L189)), and the issue-request watcher already carries a
 `Kind: "comment"` request that posts a comment as the App bot
 (`src/pkg/github/issue_request_watcher.go:70`). Outbound comment text is
 canary-scanned and secret-scrubbed on the way out
@@ -176,7 +176,7 @@ The header carries repo, item number, item kind (issue / PR), comment id and
 URL as structured context — the same shape the review swarm already hands its
 reviewers (`pkg/review`). The body is the human's text with the leading
 mention and any `ask <agent>` selector stripped, after the ioscan pass below.
-Delivery is `agent.Manager.SendKick` (`src/crux/agent/manager_kick.go:102`),
+Delivery is `agent.Manager.SendKick` ([crux/agent/manager_kick.go#L102](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_kick.go#L102)),
 recorded in the kick history with `source=mention` so the dashboard's kick
 outcome classifier (#7421) and the agent card can say where the turn came
 from.
@@ -385,8 +385,8 @@ the decision follows each one, with the code on `v6` that now carries it.
 - `src/pkg/linearagent/webhook.go` — the inbound mention model to mirror.
 - `src/pkg/linearagent/responder.go` — ack-first, resolve, kick, track.
 - `src/pkg/linearagent/oauth.go:56` — `app:mentionable`.
-- `src/crux/agent/capabilities.go:32` — `Converse`, documented for mentions.
-- `src/crux/proxy/rules.go:171,200` — where `Converse` is enforced.
+- [crux/agent/capabilities.go#L32](https://github.com/hivecommons/crux/blob/v0.5.0/agent/capabilities.go#L32) — `Converse`, documented for mentions.
+- [crux/proxy/rules.go#L171](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/rules.go#L171), [#L200](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/rules.go#L200) — where `Converse` is enforced.
 - `src/pkg/config/work_sources.go:119-123` — `linear.session_agent` resolution rule.
 - `src/pkg/config/validate.go:702` — the removed declarative channel types (#5591).
 - `src/pkg/config/review_bots.go:33` — `classification.review_bots`, the loop

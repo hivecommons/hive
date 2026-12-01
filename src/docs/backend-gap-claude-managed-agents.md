@@ -69,7 +69,7 @@ parsing.
 Hive's rule is that agents never hold the App installation token. Writes go
 through the relays in [github-write-surface.md](github-write-surface.md), and
 the GitHub proxy hard-denies two calls for every agent mode (`denyRules` in
-`src/crux/proxy/rules.go`):
+[`crux/proxy/rules.go`](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/rules.go)):
 
 - `POST /repos/{o}/{r}/pulls` (direct PR creation), and
 - `PUT /repos/{o}/{r}/pulls/{n}/merge` (direct merge).

@@ -31,8 +31,9 @@ project:
     - name: crux
       url: https://github.com/hivecommons/crux
       comment: |
-        The governed AI agent runtime from Hive, published for reuse. A synced
-        copy of this repository's src/crux module with its own releases.
+        The governed AI agent runtime from Hive, developed and released in
+        its own repository. This repository consumes it as the Go module
+        github.com/hivecommons/crux.
     - name: pluk
       url: https://github.com/hivecommons/pluk
       comment: |

@@ -80,17 +80,17 @@ has strong per-message checks and no memory.
 |---|---|---|---|
 | Per-kick canary plant | `addCanaryPreamble` (`src/pkg/scheduler/ioscan_canary.go:11`), called at `src/pkg/scheduler/kickmessage.go:341` | Adds a random `HIVE-CANARY-` token to each kick message. On by default: `CanariesEnabled` (`src/pkg/config/ioscan_config.go:129`) treats an absent key as true. | Only text Hive planted has a marker. A kick comment still says the canary is "opt-in"; the code defaults it on. |
 | Canary registry and scan | `CanaryRegistry.Scan` (`src/pkg/ioscan/canary.go:137`) | Checks text, including decoded variants, against the agent's tokens and then every other agent's. | A paraphrase has no token. The file has no eviction (`delete`, `Remove` and `Prune` do not appear in it), so the registry grows per kick. Elsewhere **(unverified)**. |
-| Canary at the proxy | `inspectCanaryEgress` (`src/crux/proxy/github_proxy_policy.go:266`), called at `src/crux/proxy/github_proxy_mitm.go:242` | Reads write bodies up to `maxGitHubWriteBodyScan` and denies with code `DenyReasonCanaryEgress` (`src/crux/proxy/denial_message.go:24`) in closed mode. Refuses `git-receive-pack` in closed mode because the pack cannot be scanned. | Only bodies on paths `githubWriteBodyMayLeak` accepts (`src/crux/proxy/github_proxy_policy.go:363`): issues, pulls, comments, reviews, git objects, GraphQL. |
+| Canary at the proxy | `inspectCanaryEgress` ([crux/proxy/github_proxy_policy.go#L266](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/github_proxy_policy.go#L266)), called at [crux/proxy/github_proxy_mitm.go#L242](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/github_proxy_mitm.go#L242) | Reads write bodies up to `maxGitHubWriteBodyScan` and denies with code `DenyReasonCanaryEgress` ([crux/proxy/denial_message.go#L24](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/denial_message.go#L24)) in closed mode. Refuses `git-receive-pack` in closed mode because the pack cannot be scanned. | Only bodies on paths `githubWriteBodyMayLeak` accepts ([crux/proxy/github_proxy_policy.go#L363](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/github_proxy_policy.go#L363)): issues, pulls, comments, reviews, git objects, GraphQL. |
 | Canary at the relays | `scanCanaryText` call sites at `src/pkg/github/issue_request_watcher.go:1596`, `src/pkg/github/pullrequest.go:233`, `src/pkg/github/review_request_watcher.go:598`; advisory findings at `src/cmd/hive/eval_cycle_seams.go:722` | Same scan on relay bodies and on agent advisory findings; leak recorded as `ioscan_canary_leak` with a critical bead by `handleCanaryLeak` (`src/cmd/hive/github_client_config.go:482`). | Same limit: marker only. |
-| Secret classifier | `FindSecret` (`src/crux/logscrub/handler.go:157`) over `secretPatterns` (`src/crux/logscrub/handler.go:37`) | Returns a category for the first exact-shape credential, never the value. Heuristic shapes are skipped on purpose "because refusing a push on one blocks legitimate work". | Exact shapes only. A token in an unknown format, or a reworded secret, is not found. |
-| Push broker | The secret gate in `Broker.Run` (`src/crux/pushbroker/pushbroker.go:267`) | Rejects an outgoing diff containing a `FindSecret` hit, after fast-forward, protected-path and sign-off checks. The push itself is recorded through the effects boundary and the broker is built by the sandbox executor. | The scan covers the diff (`git diff`, or `git show` when no base resolves), not commit messages **(unverified beyond reading the two git invocations)**. It has no idea what the agent read. |
-| Proxy modes and rules | `rules` (`src/crux/proxy/rules.go:135`), `AllowedByModeCaps` (`src/crux/proxy/rules.go:248`), `denyRules` (`src/crux/proxy/rules_deny.go:43`) | Method and path need a minimum ACMM mode; unknown writes are denied; direct PR create and merge are hard-denied. | Looks at the request, not at history. |
-| Write-surface gate | `WriteSurfaceEnforceRefusal` (`src/crux/proxy/write_surface_enforce.go:49`) | For a lane under `write_surface.enforce`, every direct write is refused so the relays are the only write path. | Says nothing about relay content. |
-| Which hosts are inspected | `NeedsMITM` (`src/crux/proxy/rules.go:89`), `IsCopilotAPIHost` (`src/crux/proxy/rules.go:124`) | TLS is terminated for the forge API host and the tracker host, and for completion hosts only to read usage. Everything else is an opaque tunnel (`tunnelDirect`, `src/crux/proxy/github_proxy_connect.go:605`) guarded by destination class (`plainForwardDenyReason`, `src/crux/proxy/plain_forward_guard.go:119`). | No payload visibility on other hosts, so no content-based egress rule is possible there. |
-| Inference translator | `translateAnthropicMessage` handles `tool_result` blocks (`src/crux/proxy/anthropic_translate.go:102`, `src/crux/proxy/anthropic_translate.go:122`); caller identity by `translatorAgentName` (`src/crux/proxy/github_proxy_inference.go:74`) | For a rerouted route the conversation, tool results included, passes through Hive. | Only rerouted backends. A CLI talking straight to its provider goes through the opaque tunnel. |
-| Agent identity | `identifyAgentFromReq` (`src/crux/proxy/github_proxy_identity.go:18`) | Attributes a connection to an agent by the socket owner's UID. With `HIVE_PROXY_ADVISORY_OK=true` it can accept a self-asserted name (`src/crux/proxy/github_proxy.go:303`). | Under that opt-out, attribution is forgeable, so taint keyed on it would be too. |
+| Secret classifier | `FindSecret` ([crux/logscrub/handler.go#L157](https://github.com/hivecommons/crux/blob/v0.5.0/logscrub/handler.go#L157)) over `secretPatterns` ([crux/logscrub/handler.go#L37](https://github.com/hivecommons/crux/blob/v0.5.0/logscrub/handler.go#L37)) | Returns a category for the first exact-shape credential, never the value. Heuristic shapes are skipped on purpose "because refusing a push on one blocks legitimate work". | Exact shapes only. A token in an unknown format, or a reworded secret, is not found. |
+| Push broker | The secret gate in `Broker.Run` ([crux/pushbroker/pushbroker.go#L267](https://github.com/hivecommons/crux/blob/v0.5.0/pushbroker/pushbroker.go#L267)) | Rejects an outgoing diff containing a `FindSecret` hit, after fast-forward, protected-path and sign-off checks. The push itself is recorded through the effects boundary and the broker is built by the sandbox executor. | The scan covers the diff (`git diff`, or `git show` when no base resolves), not commit messages **(unverified beyond reading the two git invocations)**. It has no idea what the agent read. |
+| Proxy modes and rules | `rules` ([crux/proxy/rules.go#L135](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/rules.go#L135)), `AllowedByModeCaps` ([crux/proxy/rules.go#L248](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/rules.go#L248)), `denyRules` ([crux/proxy/rules_deny.go#L43](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/rules_deny.go#L43)) | Method and path need a minimum ACMM mode; unknown writes are denied; direct PR create and merge are hard-denied. | Looks at the request, not at history. |
+| Write-surface gate | `WriteSurfaceEnforceRefusal` ([crux/proxy/write_surface_enforce.go#L49](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/write_surface_enforce.go#L49)) | For a lane under `write_surface.enforce`, every direct write is refused so the relays are the only write path. | Says nothing about relay content. |
+| Which hosts are inspected | `NeedsMITM` ([crux/proxy/rules.go#L89](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/rules.go#L89)), `IsCopilotAPIHost` ([crux/proxy/rules.go#L124](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/rules.go#L124)) | TLS is terminated for the forge API host and the tracker host, and for completion hosts only to read usage. Everything else is an opaque tunnel (`tunnelDirect`, [crux/proxy/github_proxy_connect.go#L605](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/github_proxy_connect.go#L605)) guarded by destination class (`plainForwardDenyReason`, [crux/proxy/plain_forward_guard.go#L119](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/plain_forward_guard.go#L119)). | No payload visibility on other hosts, so no content-based egress rule is possible there. |
+| Inference translator | `translateAnthropicMessage` handles `tool_result` blocks ([crux/proxy/anthropic_translate.go#L102](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/anthropic_translate.go#L102), [crux/proxy/anthropic_translate.go#L122](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/anthropic_translate.go#L122)); caller identity by `translatorAgentName` ([crux/proxy/github_proxy_inference.go#L74](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/github_proxy_inference.go#L74)) | For a rerouted route the conversation, tool results included, passes through Hive. | Only rerouted backends. A CLI talking straight to its provider goes through the opaque tunnel. |
+| Agent identity | `identifyAgentFromReq` ([crux/proxy/github_proxy_identity.go#L18](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/github_proxy_identity.go#L18)) | Attributes a connection to an agent by the socket owner's UID. With `HIVE_PROXY_ADVISORY_OK=true` it can accept a self-asserted name ([crux/proxy/github_proxy.go#L303](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/github_proxy.go#L303)). | Under that opt-out, attribution is forgeable, so taint keyed on it would be too. |
 | Sentinel | `Evaluate` (`src/pkg/sentinel/sentinel.go:214`) | Heuristic findings on a PR's diff; applies a label and comment, "never blocks on its own". Its repo-privacy lookup `sentinelRepoPrivate` (`src/pkg/github/sentinel_sweep.go:104`) treats a failed lookup as private. | Post-hoc, per PR, no session memory. The fail-toward-private precedent is reusable. |
-| Tool policy and desk | `ToolPresets` (`src/crux/config/tool_presets.go:5`), `Desk.Resolve` (`src/crux/toolapprove/desk.go:279`), [tool-approval-desk](tool-approval-desk.md) | Launch-time deny of the forge's MCP write tools; a desk with `auto-approve`, `security-scan`, `operator-approve`, `deny` verdicts and an ACMM ceiling. The page states the desk is default-off. | No taint input. Other MCP servers are not mediated by anything found. |
+| Tool policy and desk | `ToolPresets` ([crux/config/tool_presets.go#L5](https://github.com/hivecommons/crux/blob/v0.5.0/config/tool_presets.go#L5)), `Desk.Resolve` ([crux/toolapprove/desk.go#L279](https://github.com/hivecommons/crux/blob/v0.5.0/toolapprove/desk.go#L279)), [tool-approval-desk](tool-approval-desk.md) | Launch-time deny of the forge's MCP write tools; a desk with `auto-approve`, `security-scan`, `operator-approve`, `deny` verdicts and an ACMM ceiling. The page states the desk is default-off. | No taint input. Other MCP servers are not mediated by anything found. |
 | Transcript review | [trajectory-review](../trajectory-review.md) | A second model reads a tail of each running agent's terminal transcript; fail-open by design. | A window, a model judgement, and not deterministic. |
 
 What does not exist: any record of what a session has read, any label model,
@@ -141,7 +141,7 @@ union; labels never weaken inside an epoch.
 S2 does not need to parse the response body: the request line identifies the
 repository. It does need a response hook; today the proxy streams the response
 verbatim (`http.ReadResponse` then `resp.Write` in
-`src/crux/proxy/github_proxy_mitm.go`, around lines 396-429), so status
+[`crux/proxy/github_proxy_mitm.go`](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/github_proxy_mitm.go), around lines 396-429), so status
 capture is a small addition, not a body tap.
 
 Visibility lookups use Hive's own credential on the host, never the agent's,
@@ -174,8 +174,8 @@ agent, epoch)` and a pure function from `(labels, descriptor)` to a verdict.
 |---|---|---|
 | S-relay: `hive-open-issue`, `hive-open-pr`, `hive-review` and the spool-processed equivalents | beside `scanCanaryText` in `pkg/github` | Host-side, attribution comes from the manifest, so it works for sandboxed lanes without proxy identity. Highest value, lowest risk. |
 | S-proxy: direct REST and GraphQL writes by lanes not under `write_surface.enforce` | body-gate stage of the pipeline in [crux-tool-policy](crux-tool-policy.md), next to the canary gate | Requires UID attribution; observe-only when `HIVE_PROXY_ADVISORY_OK` is in effect. |
-| S-push: the broker and any `git-receive-pack` | the broker, beside its secret gate and before the push token is minted (`src/crux/pushbroker/pushbroker.go:255`) | Destination visibility is the point: a push to a public fork with a `private-repo` label is the RFC flow 1 in code form. |
-| S-pr: the sandbox PR step (`CreateAgentPR` after a broker push) | `src/crux/agent/sandbox_executor.go` after `broker.Run` | PR title and body come from workspace files (`sandboxPRText`), so they are agent-authored text. |
+| S-push: the broker and any `git-receive-pack` | the broker, beside its secret gate and before the push token is minted ([crux/pushbroker/pushbroker.go#L255](https://github.com/hivecommons/crux/blob/v0.5.0/pushbroker/pushbroker.go#L255)) | Destination visibility is the point: a push to a public fork with a `private-repo` label is the RFC flow 1 in code form. |
+| S-pr: the sandbox PR step (`CreateAgentPR` after a broker push) | [`crux/agent/sandbox_executor.go`](https://github.com/hivecommons/crux/blob/v0.5.0/agent/sandbox_executor.go) after `broker.Run` | PR title and body come from workspace files (`sandboxPRText`), so they are agent-authored text. |
 | S-advisory: agent advisory findings | the eval-cycle canary gate | Same text, same rule. |
 | S-egress: connections to hosts the proxy does not inspect | `tunnelDirect` | Destination-only: allow or hold by host, never content. Disabled by default even in enforce; see risks. |
 | S-mcp: non-forge MCP tools | none | Not mediated today. The desk could take labels as an input later. |
@@ -198,8 +198,8 @@ hard and not attempted.
 Verdicts are `allow`, `hold` (create a desk item in the `operator-approve`
 lane carrying a scrubbed summary of the proposed action) and `deny`. A `deny`
 returns an agent-facing directive in the style of `WriteSurfaceEnforceReason`
-(`src/crux/proxy/write_surface_enforce.go`) with a new reason code beside the
-others in `src/crux/proxy/denial_message.go`, so the agent knows which rule
+([`crux/proxy/write_surface_enforce.go`](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/write_surface_enforce.go)) with a new reason code beside the
+others in [`crux/proxy/denial_message.go`](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/denial_message.go), so the agent knows which rule
 fired and can reroute.
 
 ## Where it lives
@@ -217,9 +217,9 @@ fired and can reroute.
 
 - **Package placement.** `crux/proxy` and `crux/pushbroker` are Crux ring
   packages and cannot import host packages (the shared `CanaryLeak` type exists
-  for this reason: `src/crux/canary.go:9`). The store and evaluator therefore
+  for this reason: [crux/canary.go#L9](https://github.com/hivecommons/crux/blob/v0.5.0/canary.go#L9)). The store and evaluator therefore
   belong in a small Crux-ring package with an interface, wired by setters the
-  way `SetCanaryScanner` is (`src/crux/proxy/github_proxy_setters.go:46`). The
+  way `SetCanaryScanner` is ([crux/proxy/github_proxy_setters.go#L46](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/github_proxy_setters.go#L46)). The
   host supplies visibility lookups and the audit writer.
 - **One process.** The proxy, relays and the sandbox executor run in the hive
   process, so an in-memory store with a single owner needs no distributed
@@ -293,7 +293,7 @@ for enforcement.
 - **Latency.** The hot path is S1: the translator scans every request body.
   The messages API shape resends full history each turn, and the translator
   converts every message in the request
-  (`translateAnthropicToOpenAI`, `src/crux/proxy/anthropic_translate.go:24`),
+  (`translateAnthropicToOpenAI`, [crux/proxy/anthropic_translate.go#L24](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/anthropic_translate.go#L24)),
   so naive scanning is quadratic over a long session. Scan only `tool_result`
   blocks not seen before in this epoch (dedupe by block id), cap bytes scanned
   per result with a named constant, and measure in phase 2. Proposed target:
@@ -309,7 +309,7 @@ for enforcement.
   entries are written once per `(session, label, origin)` and once per
   decision that is not a plain allow on an unlabelled session, which keeps
   cardinality bounded by sessions, not requests. Counters are per rule, in the
-  style of `effects.Recorder` (`src/crux/effects/effects.go:246`).
+  style of `effects.Recorder` ([crux/effects/effects.go#L246](https://github.com/hivecommons/crux/blob/v0.5.0/effects/effects.go#L246)).
 - **Persistence.** In-memory by default. An optional best-effort file copy,
   pruned at epoch end, is phase 5; unlike the canary registry it must not
   grow without bound.

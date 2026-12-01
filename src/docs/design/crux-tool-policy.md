@@ -17,7 +17,7 @@ which decides approval-shaped requests before an agent acts, and
 `pkg/pushbroker`, which pushes for the agent with a hive-minted token. Both
 sit next to this policy. Neither one is part of it.
 
-Line references are to `src/crux/proxy/` on v5 at `6350270f1` and are given
+Line references are to [`src/crux/proxy/` on v5 at `6350270f1`](https://github.com/hivecommons/hive/tree/6350270f1/src/crux/proxy) (now `proxy/` in hivecommons/crux) and are given
 as orientation only. The identifiers are the stable reference.
 
 ## The problem: three classifiers and an implicit order
@@ -424,7 +424,7 @@ This record answers questions 1–9 of #14228 and draws the pipeline once
 
 - Spec issue: #14228. Tracker: #14138. Parent record: [crux.md](crux.md)
 - Forge pressure: #14211 (GitLab/Gitea rule table), #14116 (Forgejo smoke)
-- Code: `src/crux/proxy/rules.go`, `linear_rules.go`,
+- Code: [`crux/proxy/rules.go`](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/rules.go), `linear_rules.go`,
   `write_surface_enforce.go`, `agent_github_budget.go`,
   `autonomy_levels.go`, `github_proxy.go` (`proxyHTTPHost`),
   `denial_message.go`, `denial_message_test.go`

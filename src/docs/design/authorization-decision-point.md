@@ -45,9 +45,9 @@ live hive.
 ## Scope, and what this is not
 
 In scope: write-side decisions at the three places that already mediate
-writes to a forge or tracker: the MITM proxy (`src/crux/proxy`), the hive-side
+writes to a forge or tracker: the MITM proxy ([`crux/proxy/`](https://github.com/hivecommons/crux/tree/v0.5.0/proxy)), the hive-side
 request relays (`src/pkg/github/*_request_watcher.go`) and the push broker
-(`src/crux/pushbroker`). Plus the audit record and credential issuance for
+([`crux/pushbroker/`](https://github.com/hivecommons/crux/tree/v0.5.0/pushbroker)). Plus the audit record and credential issuance for
 those decisions.
 
 Not in scope:
@@ -75,91 +75,91 @@ Not in scope:
 
 The order of the proxy gates is the order of statements in one function. The
 table is that order at `122f546`. Reason codes are in
-`src/crux/proxy/denial_message.go:13-25`.
+[crux/proxy/denial_message.go#L13-L25](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/denial_message.go#L13-L25).
 
 | Step | Gate | Where | Reason code |
 |---|---|---|---|
-| 0 | hive's own traffic (`internalCallerName`) skips every agent gate | `src/crux/proxy/github_proxy_mitm.go:89-129`, `src/crux/proxy/github_proxy_violations.go:231` | n/a |
-| 1 | reference-repo write gate | `src/crux/proxy/github_proxy_mitm.go:89-100` | `reference_repo` |
-| 2 | repo paused | `src/crux/proxy/github_proxy_mitm.go:102-106`, `RepoPauseRefusal` in `src/crux/proxy/rules.go:478-489` | `repo_paused` |
-| 3 | agent repo scope | `src/crux/proxy/github_proxy_mitm.go:107-110`, `AgentRepoScopeRefusal` at `src/crux/proxy/rules.go:542-552` | `agent_repo_scope` |
-| 4 | repo auto-merge off (REST) | `src/crux/proxy/github_proxy_mitm.go:111-116`, `RepoAutoMergeRefusal` at `src/crux/proxy/rules.go:496-506` | `repo_auto_merge_disabled` |
-| 5 | write-surface enforcement for a listed lane (REST, git push advert) | `src/crux/proxy/github_proxy_mitm.go:117-123`, `WriteSurfaceEnforceRefusal` at `src/crux/proxy/write_surface_enforce.go:48-73` | `write_surface_enforce` |
-| 6 | Linear classifier | `src/crux/proxy/github_proxy_mitm.go:144-147`, `LinearGraphQLAllowed` at `src/crux/proxy/linear_rules.go:212-283` | `linear_policy` |
-| 7 | GraphQL: auto-merge off, write-surface, mode classifier | `src/crux/proxy/github_proxy_mitm.go:158-182`, `GraphQLAllowedCaps` at `src/crux/proxy/rules.go:794-828` | `repo_auto_merge_disabled`, `write_surface_enforce`, `graphql_mutation`, `graphql_denied` |
-| 8 | REST mode table with capability OR-grant and per-repo autonomy | `src/crux/proxy/github_proxy_mitm.go:196-214`, `AllowedByModeCaps` at `src/crux/proxy/rules.go:248-262` | `mode_denied`, or `hard_deny` when a deny rule matched |
-| 9 | allowed-repo filter | `src/crux/proxy/github_proxy_mitm.go:215-219` | `repo_not_in_config` |
-| 10 | issue shape | `src/crux/proxy/github_proxy_mitm.go:227-240` | `issue_shape` |
-| 11 | canary egress | `src/crux/proxy/github_proxy_mitm.go:242-250` | `canary_egress` |
-| 12 | write counters, then one 403 with `X-Hive-Proxy-Reason` | `src/crux/proxy/github_proxy_mitm.go:252-318` | (the code above) |
-| 13 | per-agent write budget, a 429 | `githubBudgetRefusal` at `src/crux/proxy/agent_github_budget.go:143-170` | not a deny code |
-| 14 | credential rewrite, then forward | `src/crux/proxy/github_proxy_mitm.go:347-355` | n/a |
+| 0 | hive's own traffic (`internalCallerName`) skips every agent gate | [crux/proxy/github_proxy_mitm.go#L89-L129](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/github_proxy_mitm.go#L89-L129), [crux/proxy/github_proxy_violations.go#L231](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/github_proxy_violations.go#L231) | n/a |
+| 1 | reference-repo write gate | [crux/proxy/github_proxy_mitm.go#L89-L100](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/github_proxy_mitm.go#L89-L100) | `reference_repo` |
+| 2 | repo paused | [crux/proxy/github_proxy_mitm.go#L102-L106](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/github_proxy_mitm.go#L102-L106), `RepoPauseRefusal` in [crux/proxy/rules.go#L478-L489](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/rules.go#L478-L489) | `repo_paused` |
+| 3 | agent repo scope | [crux/proxy/github_proxy_mitm.go#L107-L110](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/github_proxy_mitm.go#L107-L110), `AgentRepoScopeRefusal` at [crux/proxy/rules.go#L542-L552](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/rules.go#L542-L552) | `agent_repo_scope` |
+| 4 | repo auto-merge off (REST) | [crux/proxy/github_proxy_mitm.go#L111-L116](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/github_proxy_mitm.go#L111-L116), `RepoAutoMergeRefusal` at [crux/proxy/rules.go#L496-L506](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/rules.go#L496-L506) | `repo_auto_merge_disabled` |
+| 5 | write-surface enforcement for a listed lane (REST, git push advert) | [crux/proxy/github_proxy_mitm.go#L117-L123](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/github_proxy_mitm.go#L117-L123), `WriteSurfaceEnforceRefusal` at [crux/proxy/write_surface_enforce.go#L48-L73](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/write_surface_enforce.go#L48-L73) | `write_surface_enforce` |
+| 6 | Linear classifier | [crux/proxy/github_proxy_mitm.go#L144-L147](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/github_proxy_mitm.go#L144-L147), `LinearGraphQLAllowed` at [crux/proxy/linear_rules.go#L212-L283](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/linear_rules.go#L212-L283) | `linear_policy` |
+| 7 | GraphQL: auto-merge off, write-surface, mode classifier | [crux/proxy/github_proxy_mitm.go#L158-L182](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/github_proxy_mitm.go#L158-L182), `GraphQLAllowedCaps` at [crux/proxy/rules.go#L794-L828](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/rules.go#L794-L828) | `repo_auto_merge_disabled`, `write_surface_enforce`, `graphql_mutation`, `graphql_denied` |
+| 8 | REST mode table with capability OR-grant and per-repo autonomy | [crux/proxy/github_proxy_mitm.go#L196-L214](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/github_proxy_mitm.go#L196-L214), `AllowedByModeCaps` at [crux/proxy/rules.go#L248-L262](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/rules.go#L248-L262) | `mode_denied`, or `hard_deny` when a deny rule matched |
+| 9 | allowed-repo filter | [crux/proxy/github_proxy_mitm.go#L215-L219](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/github_proxy_mitm.go#L215-L219) | `repo_not_in_config` |
+| 10 | issue shape | [crux/proxy/github_proxy_mitm.go#L227-L240](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/github_proxy_mitm.go#L227-L240) | `issue_shape` |
+| 11 | canary egress | [crux/proxy/github_proxy_mitm.go#L242-L250](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/github_proxy_mitm.go#L242-L250) | `canary_egress` |
+| 12 | write counters, then one 403 with `X-Hive-Proxy-Reason` | [crux/proxy/github_proxy_mitm.go#L252-L318](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/github_proxy_mitm.go#L252-L318) | (the code above) |
+| 13 | per-agent write budget, a 429 | `githubBudgetRefusal` at [crux/proxy/agent_github_budget.go#L143-L170](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/agent_github_budget.go#L143-L170) | not a deny code |
+| 14 | credential rewrite, then forward | [crux/proxy/github_proxy_mitm.go#L347-L355](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/github_proxy_mitm.go#L347-L355) | n/a |
 
 The inputs the mode gates read:
 
 - **Mode** comes from `/tmp/.hive-mode-<agent>`, read per request by
-  `readAgentMode` (`src/crux/proxy/github_proxy_identity.go:168-181`). A
+  `readAgentMode` ([crux/proxy/github_proxy_identity.go#L168-L181](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/github_proxy_identity.go#L168-L181)). A
   missing, unreadable or unparseable file, or an unidentified agent, is
   `ModeAdvisory`: fail closed on that input. The four modes are
-  `src/crux/agentmode/agentmode.go:13-20`.
+  [crux/agentmode/agentmode.go#L13-L20](https://github.com/hivecommons/crux/blob/v0.5.0/agentmode/agentmode.go#L13-L20).
 - **Capabilities** come from `/tmp/.hive-caps-<agent>`. A missing file means
-  none (`src/crux/proxy/github_proxy.go:30-36`). Today only `converse` exists
-  (`src/crux/agent/capabilities.go:68-70`).
+  none ([crux/proxy/github_proxy.go#L30-L36](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/github_proxy.go#L30-L36)). Today only `converse` exists
+  ([crux/agent/capabilities.go#L68-L70](https://github.com/hivecommons/crux/blob/v0.5.0/agent/capabilities.go#L68-L70)).
 - **Per-repo autonomy** can swap the mode for one repository
-  (`autonomyModeForRepo`, `src/crux/proxy/autonomy_levels.go:23-34`). For
+  (`autonomyModeForRepo`, [crux/proxy/autonomy_levels.go#L23-L34](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/autonomy_levels.go#L23-L34)). For
   GraphQL it matches a `repository(owner:, name:)` literal in the query, and
   when repo levels exist but none matches, a merge or PR-write mutation is
-  decided at `ModeAdvisory` (`src/crux/proxy/autonomy_levels.go:36-57`).
+  decided at `ModeAdvisory` ([crux/proxy/autonomy_levels.go#L36-L57](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/autonomy_levels.go#L36-L57)).
 
 The rule tables:
 
 - **Mode table:** first match wins over `(method, path regexp)`, deny by
-  default on no match (`src/crux/proxy/rules.go:135-224`, evaluation
-  `src/crux/proxy/rules.go:248-262`). Rows cover GitHub, GitLab and Gitea
+  default on no match ([crux/proxy/rules.go#L135-L224](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/rules.go#L135-L224), evaluation
+  [crux/proxy/rules.go#L248-L262](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/rules.go#L248-L262)). Rows cover GitHub, GitLab and Gitea
   shapes. A `Capability` is an OR-grant that never narrows.
 - **Hard denies:** PR or MR create and merge for every mode, checked first
-  inside the mode function (`src/crux/proxy/rules_deny.go:43-93`,
-  `DeniedMessage` at `src/crux/proxy/rules_deny.go:96-103`).
+  inside the mode function ([crux/proxy/rules_deny.go#L43-L93](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/rules_deny.go#L43-L93),
+  `DeniedMessage` at [crux/proxy/rules_deny.go#L96-L103](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/rules_deny.go#L96-L103)).
 - **GraphQL:** a separate classifier keyed on mutation names
-  (`src/crux/proxy/rules.go:584-600`, `src/crux/proxy/rules.go:794-828`).
+  ([crux/proxy/rules.go#L584-L600](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/rules.go#L584-L600), [crux/proxy/rules.go#L794-L828](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/rules.go#L794-L828)).
 - **Linear:** a separate table keyed on the GraphQL operation, deny on
-  unknown, unparseable or truncated (`src/crux/proxy/linear_rules.go:212-283`).
+  unknown, unparseable or truncated ([crux/proxy/linear_rules.go#L212-L283](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/linear_rules.go#L212-L283)).
 
 Evidence: a block increments a per-agent counter and logs once per distinct
-`(agent, method, path)` (`src/crux/proxy/github_proxy_violations.go:233-270`);
+`(agent, method, path)` ([crux/proxy/github_proxy_violations.go#L233-L270](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/github_proxy_violations.go#L233-L270));
 a write-surface refusal also writes an `agent_write_refused` audit record via a
 setter wired in `src/cmd/hive/main.go:4281-4286`. **An allowed proxy request
 leaves no per-decision record** beyond the write counters.
 
 ### B. The push broker
 
-`Broker.Run` (`src/crux/pushbroker/pushbroker.go:174-300`) runs a fixed
+`Broker.Run` ([crux/pushbroker/pushbroker.go#L174-L300](https://github.com/hivecommons/crux/blob/v0.5.0/pushbroker/pushbroker.go#L174-L300)) runs a fixed
 sequence, each step an early return through `fail`
-(`src/crux/pushbroker/pushbroker.go:603-610`), which logs and returns the error:
+([crux/pushbroker/pushbroker.go#L603-L610](https://github.com/hivecommons/crux/blob/v0.5.0/pushbroker/pushbroker.go#L603-L610)), which logs and returns the error:
 
 1. required fields (`validate`, `:302`);
-2. hostile workspace config (`:181`, `src/crux/pushbroker/workspace_config.go:111`);
+2. hostile workspace config (`:181`, [crux/pushbroker/workspace_config.go#L111](https://github.com/hivecommons/crux/blob/v0.5.0/pushbroker/workspace_config.go#L111));
 3. empty outgoing commits (`:189`);
 4. fast-forward against remote and base (`:195-203`);
 5. descend-from-lease when updating an existing PR branch (`:205`);
 6. forged lane sign-off (`:209`, `:438`);
 7. changed-files guard: empty push, then protected paths (`:213`,
-   `src/crux/pushbroker/protected.go:15-33`);
+   [crux/pushbroker/protected.go#L15-L33](https://github.com/hivecommons/crux/blob/v0.5.0/pushbroker/protected.go#L15-L33));
 8. outgoing-diff secret scan (`:244`);
 9. mint token (`:248`), then push inside `effects.Execute` with
    `Kind: KindBranchPush` (`:283-288`).
 
 The protected-path list is `DefaultProtectedPaths`
-(`src/crux/pushbroker/pushbroker.go:31-39`). `Broker.ProtectedPaths` overrides
-it per call (`:131`, `src/crux/pushbroker/protected.go:53-58`), but the only
-production construction, `src/crux/agent/sandbox_executor.go:377-389`, does not
+([crux/pushbroker/pushbroker.go#L31-L39](https://github.com/hivecommons/crux/blob/v0.5.0/pushbroker/pushbroker.go#L31-L39)). `Broker.ProtectedPaths` overrides
+it per call (`:131`, [crux/pushbroker/protected.go#L53-L58](https://github.com/hivecommons/crux/blob/v0.5.0/pushbroker/protected.go#L53-L58)), but the only
+production construction, [crux/agent/sandbox_executor.go#L377-L389](https://github.com/hivecommons/crux/blob/v0.5.0/agent/sandbox_executor.go#L377-L389), does not
 set it, and a grep found no config key feeding it. So the list is effectively a
 code constant today. **(unverified outside the files searched.)**
 
-The broker records a `Result` (`src/crux/pushbroker/pushbroker.go:156-172`)
+The broker records a `Result` ([crux/pushbroker/pushbroker.go#L156-L172](https://github.com/hivecommons/crux/blob/v0.5.0/pushbroker/pushbroker.go#L156-L172))
 with `ProtectedReject`, `SecretRejected` and `Error`. It carries no rule id, no
 policy version and no credential descriptor. The `effects.Claim` it submits has
-an `Actor` field (`src/crux/effects/effects.go:182-188`) that the broker leaves
+an `Actor` field ([crux/effects/effects.go#L182-L188](https://github.com/hivecommons/crux/blob/v0.5.0/effects/effects.go#L182-L188)) that the broker leaves
 empty.
 
 ### C. The hive-side relays
@@ -187,24 +187,24 @@ refusals as well as its successes is **unverified**.
 - Base verdict: hard guardrails (direct PR create and merge by tool name),
   explicit tool deny patterns, repo allowlist, mode restrictions, read-only
   auto-approve, then an ACMM level ladder
-  (`src/crux/toolapprove/decide.go:14-180`).
+  ([crux/toolapprove/decide.go#L14-L180](https://github.com/hivecommons/crux/blob/v0.5.0/toolapprove/decide.go#L14-L180)).
 - Operator rules: CEL, compiled at load (`CompileRules`,
-  `src/crux/toolapprove/rules.go:170-224`), cost-bounded
-  (`maxRuleEvalCost`, `src/crux/toolapprove/rules.go:42`), typed
+  [crux/toolapprove/rules.go#L170-L224](https://github.com/hivecommons/crux/blob/v0.5.0/toolapprove/rules.go#L170-L224)), cost-bounded
+  (`maxRuleEvalCost`, [crux/toolapprove/rules.go#L42](https://github.com/hivecommons/crux/blob/v0.5.0/toolapprove/rules.go#L42)), typed
   `RuleRequest` variable (`:51-102`, `:126-143`). Error, non-bool and cost
-  overrun are **no-match** (`Match`, `src/crux/toolapprove/rules.go:233-260`).
+  overrun are **no-match** (`Match`, [crux/toolapprove/rules.go#L233-L260](https://github.com/hivecommons/crux/blob/v0.5.0/toolapprove/rules.go#L233-L260)).
 - Rule effects are only `auto-approve`, `security-scan` and
-  `operator-approve` (`src/crux/toolapprove/desk.go:49-76`). **There is no deny
+  `operator-approve` ([crux/toolapprove/desk.go#L49-L76](https://github.com/hivecommons/crux/blob/v0.5.0/toolapprove/desk.go#L49-L76)). **There is no deny
   effect.** A rule may move a verdict toward more authority; the ACMM ceiling
-  clamps it afterwards (`src/crux/toolapprove/desk.go:301-355`,
+  clamps it afterwards ([crux/toolapprove/desk.go#L301-L355](https://github.com/hivecommons/crux/blob/v0.5.0/toolapprove/desk.go#L301-L355),
   `ACMMCeiling` at `:122`). A base deny is terminal.
 - Record: one `tool_approval` audit event per `EvaluateAndAudit` call with
   decision, rule, ceiling flag and rationale
-  (`src/crux/toolapprove/decide.go:235-243`,
-  `src/crux/toolapprove/types.go:233-260`).
-- Default off (`src/crux/toolapprove/wire.go:28-31`). Wired in
+  ([crux/toolapprove/decide.go#L235-L243](https://github.com/hivecommons/crux/blob/v0.5.0/toolapprove/decide.go#L235-L243),
+  [crux/toolapprove/types.go#L233-L260](https://github.com/hivecommons/crux/blob/v0.5.0/toolapprove/types.go#L233-L260)).
+- Default off ([crux/toolapprove/wire.go#L28-L31](https://github.com/hivecommons/crux/blob/v0.5.0/toolapprove/wire.go#L28-L31)). Wired in
   `src/cmd/hive/approvalwire.go:35`. The proxy does not call it **(unverified:
-  no call from `src/crux/proxy` was found)**.
+  no call from [`crux/proxy/`](https://github.com/hivecommons/crux/tree/v0.5.0/proxy) was found)**.
 
 ### E. Credentials
 
@@ -213,7 +213,7 @@ refusals as well as its successes is **unverified**.
   repositories (`src/pkg/github/app.go:291-345`, `:440-444`). The
   `contributor` tier carries issues, contents and pull-requests write
   (`src/pkg/github/app.go:331-337`). The broker uses `DefaultTier = "contributor"`
-  (`src/crux/pushbroker/pushbroker.go:26`), so a push token also carries issue
+  ([crux/pushbroker/pushbroker.go#L26](https://github.com/hivecommons/crux/blob/v0.5.0/pushbroker/pushbroker.go#L26)), so a push token also carries issue
   and PR write that a push does not need.
 - **Callback mint.** `MintToken` returns a response with an `ExpiresAt` for
   the minted token (`src/pkg/cruxhost/cruxhost.go:220-241`). The relation
@@ -230,10 +230,10 @@ refusals as well as its successes is **unverified**.
 ### F. Per-agent permission modes
 
 The mode is a function of agent name and ACMM level (`DefaultAgentMode`,
-`src/crux/agentmode.go:25-60`), with an optional per-agent `Config.Mode`
+[crux/agentmode.go#L25-L60](https://github.com/hivecommons/crux/blob/v0.5.0/agentmode.go#L25-L60)), with an optional per-agent `Config.Mode`
 override, written to the mode file by `SyncModeFiles`
-(`src/crux/agent/manager_modes.go:38-90`). The token tier is a fixed mapping
-from mode (`TokenTier`, `src/crux/agentmode/agentmode.go:73-86`). The tool
+([crux/agent/manager_modes.go#L38-L90](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_modes.go#L38-L90)). The token tier is a fixed mapping
+from mode (`TokenTier`, [crux/agentmode/agentmode.go#L73-L86](https://github.com/hivecommons/crux/blob/v0.5.0/agentmode/agentmode.go#L73-L86)). The tool
 approval desk uses the ACMM **level** ladder; the proxy uses the **mode**
 ladder. Two ladders are in force.
 
@@ -246,7 +246,7 @@ ladder. Two ladders are in force.
 (`src/pkg/dashboard/audit.go:26-33`). A failed write is logged and dropped
 (`:290-294`). Runtime code reaches it through `crux.AuditSink`, a one-method
 interface the runtime defines and Hive implements
-(`src/crux/audit.go:84-90`). There is no hash chain; #17091 asks for one.
+([crux/audit.go#L84-L90](https://github.com/hivecommons/crux/blob/v0.5.0/audit.go#L84-L90)). There is no hash chain; #17091 asks for one.
 
 ## Where they disagree or duplicate
 
@@ -261,7 +261,7 @@ Each item is a reading of the code above, not a bug report. Items marked
    no protected-path check was found in the relay file **(unverified beyond
    that file)**.
 2. **PR create and merge are denied in three copies.** REST `denyRules`,
-   the tool-name guardrails in `src/crux/toolapprove/decide.go:14-40`, and
+   the tool-name guardrails in [crux/toolapprove/decide.go#L14-L40](https://github.com/hivecommons/crux/blob/v0.5.0/toolapprove/decide.go#L14-L40), and
    the relay authorizers. The wording is duplicated, not shared.
 3. **Decision parity across wire shapes.** The same operation can reach the
    proxy as REST or as GraphQL, through different classifiers. Verifying
@@ -283,9 +283,9 @@ Each item is a reading of the code above, not a bug report. Items marked
    audit, not as a record of which checks passed.
 8. **Error posture differs by layer.** Tool approval: error is no-match, which
    is safe for rules that grant. Proxy classifiers: unparseable bodies are
-   denied (`src/crux/proxy/linear_rules.go:212-235`,
-   `src/crux/proxy/rules.go:804-808`); issue-shape treats an unreadable body
-   as a refusal to continue (`src/crux/proxy/github_proxy_mitm.go:227-236`).
+   denied ([crux/proxy/linear_rules.go#L212-L235](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/linear_rules.go#L212-L235),
+   [crux/proxy/rules.go#L804-L808](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/rules.go#L804-L808)); issue-shape treats an unreadable body
+   as a refusal to continue ([crux/proxy/github_proxy_mitm.go#L227-L236](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/github_proxy_mitm.go#L227-L236)).
    Audit failure is logged and dropped. There is no single stated rule.
 9. **Credentials are tier-shaped, not action-shaped.** A push token carries
     more than a push needs, and the decision does not record what was
@@ -299,7 +299,7 @@ Each item is a reading of the code above, not a bug report. Items marked
 
 A typed, flat, documented struct. Flat on purpose: it is the stable surface
 operator rules are written against, as `RuleRequest` is for approvals
-(`src/crux/toolapprove/rules.go:47-50`).
+([crux/toolapprove/rules.go#L47-L50](https://github.com/hivecommons/crux/blob/v0.5.0/toolapprove/rules.go#L47-L50)).
 
 | Group | Fields |
 |---|---|
@@ -310,7 +310,7 @@ operator rules are written against, as `RuleRequest` is for approvals
 
 The action vocabulary is the existing `effects` kinds
 (`pull_request_create`, `branch_push`, `issue_create`, and so on, from
-`src/crux/effects/effects.go`) extended by the operation names
+[`crux/effects/effects.go`](https://github.com/hivecommons/crux/blob/v0.5.0/effects/effects.go)) extended by the operation names
 [crux-tool-policy.md](crux-tool-policy.md#1-policy-model-shared-operations-per-forge-adapters)
 already proposes (`ref.write`, `branch.protect`, `git.fetch`). **One
 vocabulary, not two.** The proxy adapter that crux-tool-policy.md describes
@@ -348,7 +348,7 @@ Written down once, replacing "order of statements in `proxyHTTPHost`":
    allowed. Effects: `deny`, `hold`. No `allow` effect exists, so a rule
    cannot widen.
 3. **Ceiling.** The ACMM ceiling is applied last, as the approval desk does
-   (`src/crux/toolapprove/desk.go:330-344`).
+   ([crux/toolapprove/desk.go#L330-L344](https://github.com/hivecommons/crux/blob/v0.5.0/toolapprove/desk.go#L330-L344)).
 
 Because a rule cannot widen, the first matching `deny` wins and `hold` loses
 only to `deny`: most restrictive wins, which is also the precedence the
@@ -361,7 +361,7 @@ section), and their different directions are documented rather than hidden.
 
 ### Where it runs
 
-In the Crux module, as a package (working name `src/crux/authz`), because the
+In the Crux module, as a package (working name [`crux/authz/`](https://github.com/hivecommons/crux/tree/v0.5.0/authz)), because the
 proxy and the broker are in that module and must not import Hive. The relays
 are in the Hive module and may import Crux. This is the existing seam shape:
 the runtime defines an interface and Hive supplies the implementation, as it
@@ -383,7 +383,7 @@ does for `crux.AuditSink`.
 
 | Option | For | Against |
 |---|---|---|
-| **A. CEL, same posture as approvals and triggers** (recommended) | Already a dependency and already reviewed; compile at load, typed native struct, cost cap, deny on error are all existing patterns (`src/crux/toolapprove/rules.go`, `src/pkg/celtrigger/celtrigger.go:141-153`); operators who wrote approval rules already know it | Two CEL environments to keep in step; CEL is expression-only so a rule is a predicate, not a program; error posture needs the per-effect inversion below |
+| **A. CEL, same posture as approvals and triggers** (recommended) | Already a dependency and already reviewed; compile at load, typed native struct, cost cap, deny on error are all existing patterns ([`crux/toolapprove/rules.go`](https://github.com/hivecommons/crux/blob/v0.5.0/toolapprove/rules.go), `src/pkg/celtrigger/celtrigger.go:141-153`); operators who wrote approval rules already know it | Two CEL environments to keep in step; CEL is expression-only so a rule is a predicate, not a program; error posture needs the per-effect inversion below |
 | B. Go tables only, versioned and logged | No new language; smallest change | Fails the RFC's second gap: an operator still needs a release to add a path rule |
 | C. A new Hive YAML policy DSL | Friendly for the common case (a path list) | A second language and compiler to maintain; the guardrails RFC chose a YAML language for host actions, but its compile target is a separate engine, which does not apply here |
 | D. An external policy engine | Mature tooling | A new runtime dependency and process on the proxy hot path; rules and Go types must be kept in agreement; heavy for a four-field request |
@@ -405,7 +405,7 @@ a deny. The seam makes the rule explicit.
 | Floor gate errors, panics or times out at an enforcement point | **deny**, reason `authz_error` |
 | Operator `deny` or `hold` rule evaluation error, cost overrun or non-bool result | **treated as matched**: deny (or hold) with reason `rule_error` and the rule id |
 | A required attribute is missing (repo, branch, agent) | deny, reason `missing_attribute` |
-| Agent could not be identified | existing behaviour kept: decided at `ModeAdvisory` (`src/crux/proxy/github_proxy_identity.go:168-181`) |
+| Agent could not be identified | existing behaviour kept: decided at `ModeAdvisory` ([crux/proxy/github_proxy_identity.go#L168-L181](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/github_proxy_identity.go#L168-L181)) |
 | Whole evaluation exceeds its time budget | deny, reason `authz_timeout` |
 | Policy file fails to load or compile | **keep the last good version**, raise an alert, never "no rules"; the built-in floor always runs |
 | Decision sink unavailable | decision still enforced; event spooled to a bounded local buffer; drop counter exported. Never fail open, and never block a deny on the sink |
@@ -545,7 +545,7 @@ the REST path is verified first, see open questions).
 
 | Phase | Status |
 |---|---|
-| 1. Types and schema | **Shipped for one gate.** `src/crux/authz` has `Request`, `Decision`, the `v1` event, and a rule id and reason code for the push broker's changed-files guard only. The registry for the other gates is not written |
+| 1. Types and schema | **Shipped for one gate.** [`crux/authz/`](https://github.com/hivecommons/crux/tree/v0.5.0/authz) has `Request`, `Decision`, the `v1` event, and a rule id and reason code for the push broker's changed-files guard only. The registry for the other gates is not written |
 | 2. Decision events behind a flag | **Started, one gate.** With `HIVE_AUTHZ_SHADOW=true` the push broker's changed-files guard emits one event per call to a bounded in-memory stream (`HIVE_AUTHZ_SHADOW_BUFFER`, default 1000, evictions counted). The proxy, the relays, the rest of the broker and the volume probe are not done, and there is no persistent stream or sink wiring yet, so the volume question stays open |
 | 3. Seam in shadow | **Started, one gate.** `authz.Decide` re-derives the broker's changed-files decision after the guard has decided, and a difference is counted and logged as a divergence. Parity is covered by `TestParityPushBrokerChangedFiles` and `TestParityPushBrokerPathShapes` over the broker's existing cases. The proxy mode table, GraphQL, Linear, the relays and tool approval have no evaluator yet |
 | 4. Enforce through the seam | Not started. Nothing reads a `Decision` to allow or refuse an action |
@@ -598,23 +598,23 @@ decisions, not rewritten.
 
 - `TestParityProxyModeTable`: every row of `rules` and `denyRules` crossed with
   the four modes and the capability on and off, through `AllowedByModeCaps`
-  and through the seam. Source: `src/crux/proxy/rules_test.go`.
+  and through the seam. Source: [`crux/proxy/rules_test.go`](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/rules_test.go).
 - `TestParityProxyGateOrder`: pause, scope, auto-merge, write-surface, mode and
   allowlist combinations, asserting the same first-denying reason code.
-  Source: `src/crux/proxy/write_surface_enforce_test.go`,
-  `src/crux/proxy/denial_message_test.go`.
+  Source: [`crux/proxy/write_surface_enforce_test.go`](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/write_surface_enforce_test.go),
+  [`crux/proxy/denial_message_test.go`](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/denial_message_test.go).
 - `TestParityGraphQL`: the mutation corpus in
-  `src/crux/proxy/graphql_mutation_prefix_test.go` and
-  `src/crux/proxy/graphql_repo_policy_test.go`, and any case where the REST
+  [`crux/proxy/graphql_mutation_prefix_test.go`](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/graphql_mutation_prefix_test.go) and
+  [`crux/proxy/graphql_repo_policy_test.go`](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/graphql_repo_policy_test.go), and any case where the REST
   and GraphQL paths differ is recorded as an explicit expected divergence,
   not smoothed over.
-- `TestParityLinear`: `src/crux/proxy/linear_rules_test.go` and the parser edge
+- `TestParityLinear`: [`crux/proxy/linear_rules_test.go`](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/linear_rules_test.go) and the parser edge
   tests.
 - `TestParityPushBroker`: protected paths, empty commits, non-fast-forward,
   lease, forged sign-off and secret scan over the cases in
-  `src/crux/pushbroker/pushbroker_test.go`.
-- `TestParityToolApproval`: the existing `src/crux/toolapprove/parity_test.go`
-  and `src/crux/toolapprove/bulk_parity_test.go` already pin the desk against
+  [`crux/pushbroker/pushbroker_test.go`](https://github.com/hivecommons/crux/blob/v0.5.0/pushbroker/pushbroker_test.go).
+- `TestParityToolApproval`: the existing [`crux/toolapprove/parity_test.go`](https://github.com/hivecommons/crux/blob/v0.5.0/toolapprove/parity_test.go)
+  and [`crux/toolapprove/bulk_parity_test.go`](https://github.com/hivecommons/crux/blob/v0.5.0/toolapprove/bulk_parity_test.go) already pin the desk against
   the legacy gates; they stay the oracle for that surface.
 - `TestParityRelays`: one case per relay authorizer, including the nil
   authorizer denying.

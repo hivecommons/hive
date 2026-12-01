@@ -4,10 +4,11 @@
 ([design record](design/crux.md), RFC
 [#13536](https://github.com/hivecommons/hive/issues/13536)). It runs an agent
 from a definition and observes and controls it through `crux.Runtime`
-(`src/crux/runtime.go`), with none of the governor, GitHub integration or
+([`crux/runtime.go`](https://github.com/hivecommons/crux/blob/v0.5.0/runtime.go)), with none of the governor, GitHub integration or
 dashboard around it. It is the Stage 1 proof that the runtime surface is
-enough to drive an agent; the Stage 2 binary ships the same commands from the
-nested module.
+enough to drive an agent; the standalone binary in
+[hivecommons/crux](https://github.com/hivecommons/crux) ships the same
+commands.
 
 ## Build
 
@@ -15,14 +16,14 @@ Two hosts build the same CLI (`crux/cli`); they differ only in where agent
 definitions come from:
 
 ```sh
-cd src && go build -o crux ./cmd/crux          # Hive-hosted: --config hive.yaml, pkg/config + pkg/defsrc
-cd src/crux && make build                      # module's own: --defs <dir|file>, plain YAML (crux/defs)
-cd src/crux && GOWORK=off go build ./cmd/crux  # the same, proving the module builds alone
+cd src && go build -o crux ./cmd/crux                     # Hive-hosted: --config hive.yaml, pkg/config + pkg/defsrc
+go install github.com/hivecommons/crux/cmd/crux@v0.5.0    # module's own: --defs <dir|file>, plain YAML (crux/defs)
 ```
 
 The image ships the Hive-hosted one at `/usr/local/bin/crux`. The module's
-binary is what a downstream checkout of `github.com/hivecommons/hive/crux`
-builds; see [`src/crux/README.md`](../crux/README.md). `--version` prints the
+binary is built from [hivecommons/crux](https://github.com/hivecommons/crux)
+(`make build` in a checkout there, or `go install` as above); see its
+[`docs/MODULE.md`](https://github.com/hivecommons/crux/blob/v0.5.0/docs/MODULE.md). `--version` prints the
 version set with `-ldflags "-X main.version=…"` (`dev` otherwise).
 
 ## Commands

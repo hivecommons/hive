@@ -52,7 +52,7 @@ All of the following are on `v5` unless noted:
   feature carries its own small OpenAI-compatible client with a
   `Complete(ctx, messages, maxTokens)` method:
   - the retro analysis, `src/pkg/retro/analysis.go` (`retro.analysis_model`);
-  - the trajectory reviewer, `src/crux/trajectory` (`governor.trajectory`,
+  - the trajectory reviewer, [`crux/trajectory/`](https://github.com/hivecommons/crux/tree/v0.5.0/trajectory) (`governor.trajectory`,
     resolved by `GovernorConfig.ResolveReviewer`);
   - the ioscan classifier, `src/pkg/ioscan`. It wraps its CLI client in a
     per-UTC-day call cap (`NewDailyQuotaClassifier`, `cli_daily_quota`).
@@ -67,7 +67,7 @@ All of the following are on `v5` unless noted:
   contributor PRs. The issue's "the `advisor` lane tier" therefore has nothing
   to route to. The advisor pass needs its own model setting, like
   `retro.analysis_model`.
-- **Per-agent budget precedent.** `src/crux/proxy/agent_github_budget.go`
+- **Per-agent budget precedent.** [`crux/proxy/agent_github_budget.go`](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/agent_github_budget.go)
   counts each agent's GitHub API calls through the proxy in a rolling one-hour
   window (`agents.github_api_hourly_cap`, default 300).
 - **Pane scrubbing.** `crux/logscrub.RedactPaneTokens` and `ScrubString`
