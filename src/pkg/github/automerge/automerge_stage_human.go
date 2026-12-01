@@ -1133,8 +1133,12 @@ func (c *Engine) postHumanEntry(ctx context.Context, store *stagelabels.Store, k
 	// were posted on a head, so a wording that differs from the one last
 	// written is rewritten in place; the record then matches and the next
 	// pass is quiet.
-	reworded := route.Stage == stagelabels.NeedsDecision && rec.EntryCommentedStage == stagelabels.NeedsDecision &&
-		rec.EntryCommentedHead != "" && rec.EntryCommentedTrustedMerges != route.TrustedAuthorMerges
+	// An 085 comment marked superseded when the PR left 085
+	// (retireLeftStageNotes) is rewritten on the return, whatever the
+	// record says it explained before.
+	revived := route.Stage == stagelabels.NeedsDecision && rec.DecisionCommentRetired
+	reworded := revived || (route.Stage == stagelabels.NeedsDecision && rec.EntryCommentedStage == stagelabels.NeedsDecision &&
+		rec.EntryCommentedHead != "" && rec.EntryCommentedTrustedMerges != route.TrustedAuthorMerges)
 	if !reworded && !headBound && rec.EntryCommentRepeatsDecision(decisionKey) {
 		// Same question, new head (hivecommons/hive#15499): the person
 		// has it already; the tracker shows the current wording.
@@ -1226,6 +1230,9 @@ func (c *Engine) postHumanEntry(ctx context.Context, store *stagelabels.Store, k
 		store.MarkEntryCommentedCause(key, obs.HeadSHA, cause)
 		store.MarkEntryCommentedDecisionKey(key, decisionKey)
 		store.MarkEntryCommentedTrustedMerges(key, route.TrustedAuthorMerges)
+		if route.Stage == stagelabels.NeedsDecision {
+			store.MarkDecisionCommentRetired(key, false)
+		}
 		c.info("stage labels: entry comment updated in place", "repo", obs.Display, "pr", obs.Number, "stage", route.Stage.String(), "reasons", route.Reasons)
 		return 0, nil
 	}
@@ -1236,6 +1243,9 @@ func (c *Engine) postHumanEntry(ctx context.Context, store *stagelabels.Store, k
 	store.MarkEntryCommentedCause(key, obs.HeadSHA, cause)
 	store.MarkEntryCommentedDecisionKey(key, decisionKey)
 	store.MarkEntryCommentedTrustedMerges(key, route.TrustedAuthorMerges)
+	if route.Stage == stagelabels.NeedsDecision {
+		store.MarkDecisionCommentRetired(key, false)
+	}
 	c.info("stage labels: entry comment posted", "repo", obs.Display, "pr", obs.Number, "stage", route.Stage.String(), "reasons", route.Reasons)
 	return 1, nil
 }

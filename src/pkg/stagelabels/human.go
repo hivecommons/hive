@@ -1062,6 +1062,27 @@ func EntryCommentUpdated(body string, at time.Time) string {
 	return strings.TrimRight(body, "\n") + "\n\n<sub>Updated " + at.UTC().Format("2006-01-02 15:04 UTC") + ".</sub>"
 }
 
+// DecisionSupersededMarker follows DecisionCommentMarker on an 085 entry
+// comment rewritten by SupersededDecisionComment.
+const DecisionSupersededMarker = "<!-- hive:stage-needs-decision-superseded -->"
+
+// SupersededDecisionComment is what the 085 entry comment is rewritten to
+// once the PR has left 085 for next: the question it asked is no longer
+// pending, and a reader of the thread must not take it for the PR's state.
+// It keeps DecisionCommentMarker, so a return to 085 rewrites this comment
+// again instead of posting a second one, and it drops the "Needs a
+// decision" text. An edit notifies nobody.
+func SupersededDecisionComment(next Stage, at time.Time) string {
+	var b strings.Builder
+	b.WriteString(DecisionCommentMarker + "\n" + DecisionSupersededMarker + "\n")
+	b.WriteString("**Superseded:** this PR has left `" + NeedsDecision.Label() + "`")
+	if label := next.Label(); label != "" {
+		b.WriteString(" and is now at `" + label + "`")
+	}
+	b.WriteString(", so the decision this comment asked for is no longer pending. The PR's stage label and the hive status comment show where it stands now.")
+	return EntryCommentUpdated(b.String(), at)
+}
+
 // ReadyComment renders the 090 entry comment:
 //
 //	Ready for a human merge: verdict approved @abc1234, 55/55 checks green,

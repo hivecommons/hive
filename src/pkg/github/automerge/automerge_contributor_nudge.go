@@ -821,6 +821,26 @@ func (c *Engine) resolveNudge(ctx context.Context, rec stagelabels.Record, had b
 // it idempotent per push.
 const TrustedHuman071MarkerPrefix = "<!-- hive:human-071-note"
 
+// human071SupersededMarker follows the marker line of a trusted human's 071
+// comment rewritten by SupersededHuman071Comment, so it is edited once.
+const human071SupersededMarker = "<!-- hive:human-071-note-superseded -->"
+
+// SupersededHuman071Comment is what a normal-mode 071 note comment is
+// rewritten to once the PR has left 071 for next. It keeps the original
+// marker line and drops the @-mention and the "held at" text: an edit
+// notifies nobody, and the correction is for whoever reads the thread.
+func SupersededHuman071Comment(previous string, next stagelabels.Stage) string {
+	marker, _, _ := strings.Cut(previous, "\n")
+	var b strings.Builder
+	b.WriteString(marker + "\n" + human071SupersededMarker + "\n")
+	b.WriteString("**Superseded:** this PR is no longer at `" + stagelabels.NeedsAuthor.Label() + "`")
+	if label := next.Label(); label != "" {
+		b.WriteString("; it is now at `" + label + "`")
+	}
+	b.WriteString(". The hold this note described no longer applies.\n")
+	return b.String()
+}
+
 // TrustedHuman071Comment renders the entry note: why the PR is held at 071
 // (conflict / sign-off / failing checks / requested changes) and what the
 // hive does next.
@@ -873,7 +893,7 @@ func (c *Engine) noteTrustedHuman071(ctx context.Context, store *stagelabels.Sto
 	if !ok || obs.Author == "" || obs.HeadSHA == "" {
 		return 0, nil
 	}
-	if rec.NudgeHead == obs.HeadSHA {
+	if rec.NudgeHead == obs.HeadSHA && !rec.Human071NoteRetired {
 		return 0, nil
 	}
 	checks, asks, human := nudgeDiagnosisRouted(obs.Reason, obs.Detail, obs.Route)
@@ -897,6 +917,7 @@ func (c *Engine) noteTrustedHuman071(ctx context.Context, store *stagelabels.Sto
 		return 0, err
 	}
 	store.MarkNudged(key, obs.HeadSHA, 1, false, now)
+	store.MarkHuman071NoteRetired(key, false)
 	if mention {
 		store.MarkMentioned(key, obs.Reason)
 	}
