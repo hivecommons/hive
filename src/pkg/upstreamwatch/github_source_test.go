@@ -212,6 +212,7 @@ type pullStub struct {
 	UpdatedAt string           `json:"updated_at"`
 	MergedAt  *string          `json:"merged_at,omitempty"`
 	Labels    []map[string]any `json:"labels,omitempty"`
+	MergeSHA  string           `json:"merge_commit_sha,omitempty"`
 }
 
 type releaseStub struct {
@@ -242,6 +243,7 @@ func TestList_HappyPath(t *testing.T) {
 		UpdatedAt: "2026-02-02T00:00:00Z",
 		MergedAt:  pStr("2026-02-01T12:00:00Z"),
 		Labels:    []map[string]any{{"name": "bug"}, {"name": "security"}},
+		MergeSHA:  "m42",
 	}
 	oldMerged := "2025-12-31T00:00:00Z"
 	old := pullStub{Number: 10, Title: "old", UpdatedAt: "2025-12-31T00:00:00Z", MergedAt: &oldMerged}
@@ -295,7 +297,7 @@ func TestList_HappyPath(t *testing.T) {
 	}
 	// Oldest first: the merged PR (2026-02-01) before the release (2026-03-01).
 	if items[0].Kind != KindPR || items[0].Ref != "upstream#42" || items[0].Title != "fix: null panic" ||
-		items[0].HTMLURL != "https://x/pr/42" || items[0].Body != "body" {
+		items[0].HTMLURL != "https://x/pr/42" || items[0].Body != "body" || items[0].MergeCommitSHA != "m42" {
 		t.Fatalf("pr item = %+v", items[0])
 	}
 	if !items[0].Timestamp.Equal(mustTime(t, "2026-02-01T12:00:00Z")) {
