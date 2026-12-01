@@ -80,7 +80,7 @@ func (f *fakeLeaseRegistry) ImportRunPlan(_, _, taskList string, engineName ...s
 
 func TestLeaseAdapter_AdvanceRetryRefuseThroughPrimitives(t *testing.T) {
 	reg := &fakeLeaseRegistry{stage: StagePlan, gen: 1, expiresAt: t0.Add(testLeaseTTL), present: true}
-	ex := &scriptedExec{statuses: []string{statusJSON(KindPlan, testRunKey, DocumentFinal)}, exportJSON: exportJSON}
+	ex := &scriptedExec{statuses: []string{statusJSON(KindPlan, testRunKey, DocumentFinal)}}
 	r := &Runner{Exec: ex.exec, Poll: testPoll, Registry: NewLeaseRegistryAdapter(reg), Escalate: EscalationSink(reg), Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 
 	if res := r.Tick(context.Background(), t0); res.Advanced != 1 {
@@ -167,7 +167,7 @@ func TestLeaseAdapter_SameInstantTickAfterAdvanceIsNoOp(t *testing.T) {
 		statusJSON(KindSpec, testRunKey, DocumentDraft),
 		statusJSON(KindSpec, testRunKey, DocumentFinal),
 		statusJSON(KindPlan, testRunKey, DocumentFinal),
-	}, exportJSON: exportJSON}
+	}}
 	r := &Runner{Exec: ex.exec, Poll: testPoll, Registry: NewLeaseRegistryAdapter(reg), Escalate: EscalationSink(reg), Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 
 	now := t0

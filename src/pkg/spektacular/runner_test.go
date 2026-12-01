@@ -33,38 +33,31 @@ const (
 
 var t0 = time.Date(2026, 9, 22, 13, 0, 0, 0, time.UTC)
 
-// scriptedExec answers status calls from a fixed sequence (the last entry
-// repeats) and plan export calls from exportJSON; it records every args slice.
+// scriptedExec answers `status` calls from a fixed sequence (the last entry
+// repeats) and `plan file read <name> plan` from files; it records every args
+// slice. ExportPlan reads the same `status` report Status does, so a plan
+// stage that reaches final consumes two entries: the status poll and the
+// task-list read.
 type scriptedExec struct {
-	mu         sync.Mutex
-	statuses   []string
-	exportJSON string
-	exportErr  error
-	files      map[string]string
-	calls      [][]string
-	idx        int
+	mu       sync.Mutex
+	statuses []string
+	files    map[string]string
+	calls    [][]string
+	idx      int
 }
 
 func (s *scriptedExec) exec(_ context.Context, args []string) ([]byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.calls = append(s.calls, append([]string(nil), args...))
-	if len(args) >= 2 && args[1] == verbExport {
-		if s.exportErr != nil {
-			if s.exportJSON != "" {
-				return []byte(s.exportJSON), s.exportErr
-			}
-			return nil, s.exportErr
+	if len(args) == 5 && args[0] == KindPlan && args[1] == verbFile && args[2] == verbRead && args[4] == planDocument {
+		if out, ok := s.files[args[3]]; ok {
+			return []byte(out), nil
 		}
-		return []byte(s.exportJSON), nil
+		return []byte(`{"error":true,"code":"not_found","message":"plan ` + args[3] + ` document plan not found","resource":"` + args[3] + `"}`), errors.New("exit status 1")
 	}
-	if len(args) >= 4 && args[0] == KindPlan && args[1] == verbFile && args[2] == verbRead {
-		if s.files != nil {
-			if out, ok := s.files[args[3]]; ok {
-				return []byte(out), nil
-			}
-		}
-		return []byte(`{"error":true,"code":"not_found","message":"file ` + args[3] + ` not found","resource":"` + args[3] + `"}`), errors.New("exit status 1")
+	if len(args) != 4 || args[0] != verbStatus || args[2] != flagFormat || args[3] != formatJSON {
+		return []byte(`{"error":true,"code":"unknown_subcommand","message":"unexpected argv"}`), errors.New("exit status 1")
 	}
 	if len(s.statuses) == 0 {
 		return nil, errors.New("no scripted status")
@@ -86,33 +79,56 @@ func (s *scriptedExec) statusCalls() int {
 	defer s.mu.Unlock()
 	n := 0
 	for _, c := range s.calls {
-		if len(c) >= 2 && c[1] == verbStatus {
+		if len(c) >= 1 && c[0] == verbStatus {
 			n++
 		}
 	}
 	return n
 }
 
-// statusJSON is the exact per-artifact status shape jumppad-labs/spektacular#45
-// prints: an `error:false` envelope, frontmatter dates as RFC3339 midnight
-// UTC with closed_at "" while open, and the (usually empty) spec / plan
-// cross-references.
-func statusJSON(kind, name string, status DocumentStatus) string {
-	closed := `""`
-	if status == DocumentFinal {
-		closed = `"2026-09-22T00:00:00Z"`
-	}
-	plan := ""
-	if kind == KindPlan {
-		plan = name
-	}
-	return fmt.Sprintf(`{"error":false,"kind":%q,"name":%q,"artifact_id":%q,"document_status":%q,"current_step":"authoring","completed_steps":["interview"],"created_at":"2026-09-21T00:00:00Z","updated_at":"2026-09-22T13:30:00Z","closed_at":%s,"spec":"","plan":%q}`, kind, name, name, status, closed, plan)
+// statusTasks is a plan's task list as the status report prints it
+// (spektacular internal/plantask.ExportTask).
+var statusTasks = []map[string]any{
+	{"id": "T1", "title": "Add encoding helpers", "milestone": 1, "repo": map[string]string{"name": "hivecommons/hive", "location": ""}, "depends_on": []string{}, "execution": map[string]string{"type": "agent", "reason": ""}, "completed": false},
+	{"id": "T2", "title": "Wire helpers into the parser", "milestone": 1, "repo": map[string]string{"name": "", "location": ""}, "depends_on": []string{"T1"}, "execution": map[string]string{"type": "agent", "reason": ""}, "completed": false},
+	{"id": "T3", "title": "Sign off on the public API", "milestone": 2, "repo": map[string]string{"name": "", "location": ""}, "depends_on": []string{"T2"}, "execution": map[string]string{"type": "human", "reason": "needs a maintainer"}, "completed": false},
 }
 
-// notFoundJSON is the #45 error envelope for a missing artifact.
-const notFoundJSON = `ERR:{"error":true,"code":"artifact_not_found","message":"plan artifact \"x\" was not found","resource":"x","next_action":"run ` + "`spektacular plan file list`" + ` to see available plans"}`
+// statusReportJSON builds a `spektacular status <name> --format json` report
+// in the shape of the recorded testdata/status-0.35.0 fixtures. For KindSpec
+// the spec has status and no plan; for KindPlan the spec is final and its
+// plan has status and tasks (nil tasks omits the list, as for a plan without
+// task structure). The workflow block is the kind's workflow on name.
+func statusReportJSON(kind, name string, status DocumentStatus, tasks []map[string]any) string {
+	spec := map[string]any{
+		"name": name, "state": "specified", "document_status": string(status), "current_step": "authoring",
+		"depends_on": []string{}, "ready": true, "blocked_by": []string{}, "sources": []any{}, "published": []any{}, "plan": nil,
+	}
+	if kind == KindPlan {
+		plan := map[string]any{"name": name, "document_status": string(status), "current_step": "authoring"}
+		if tasks != nil {
+			plan["tasks"] = tasks
+		}
+		spec["document_status"], spec["current_step"], spec["state"], spec["plan"] = "final", "finished", "in_progress", plan
+	}
+	raw, err := json.Marshal(map[string]any{
+		"epic": nil, "error": false, "requested": name, "specs": []any{spec},
+		"workflow": map[string]any{"kind": kind, "name": name, "current_step": "authoring", "completed_steps": []string{"interview"}, "updated_at": "2026-09-22T13:30:00Z"},
+	})
+	if err != nil {
+		panic(err)
+	}
+	return string(raw)
+}
 
-const exportJSON = `{"kind":"plan","name":"` + testRunKey + `","tasks":[{"ref":"T1","title":"Add encoding helpers","repo":"hivecommons/hive","execution":"agent_suitable"},{"ref":"T2","title":"Wire helpers into the parser","depends_on":["T1"]},{"ref":"T3","title":"Sign off on the public API","depends_on":["T2"],"execution":"human_required"}]}`
+// statusJSON is statusReportJSON with the default three-task plan.
+func statusJSON(kind, name string, status DocumentStatus) string {
+	return statusReportJSON(kind, name, status, statusTasks)
+}
+
+// notFoundJSON is the envelope `status` prints for a name that is no epic,
+// spec or plan (recorded in testdata/status-0.35.0/not-found.json).
+const notFoundJSON = `ERR:{"error":true,"code":"artifact_not_found","message":"no epic, spec or plan named \"x\" was found","resource":"x","next_action":"run ` + "`spektacular spec file list`" + ` to see what exists"}`
 
 // fakeRegistry is an in-memory lease registry with the same generation and
 // expiry rules the dashboard applies.
@@ -230,77 +246,76 @@ func TestStatus_ParsesContract(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Status: %v", err)
 	}
-	if st.Kind != KindPlan || st.Name != testRunKey || st.ArtifactID != testRunKey || st.JoinKey() != testRunKey || !st.Final() || st.CurrentStep != "authoring" ||
-		len(st.CompletedSteps) != 1 || st.CreatedAt.IsZero() || st.UpdatedAt.IsZero() || st.ClosedAt.IsZero() ||
-		st.Spec != "" || st.Plan != testRunKey {
+	if st.Kind != KindPlan || st.Name != testRunKey || st.JoinKey() != testRunKey || !st.Final() || st.CurrentStep != "authoring" ||
+		len(st.CompletedSteps) != 1 || st.UpdatedAt.IsZero() || !st.CreatedAt.IsZero() || !st.ClosedAt.IsZero() {
 		t.Fatalf("parsed status = %+v", st)
 	}
-	// The CLI has no --json flag: the invocation is exactly `<kind> status <name>`.
-	want := []string{KindPlan, verbStatus, testRunKey}
+	// The per-kind status verb is gone upstream: the invocation is exactly
+	// the top-level `status <name> --format json`.
+	want := []string{verbStatus, testRunKey, flagFormat, formatJSON}
 	if got := ex.calls[0]; strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Fatalf("args = %v, want %v", got, want)
 	}
-	if st.CreatedAt.Hour() != 0 || st.CreatedAt.Location() != time.UTC {
-		t.Fatalf("created_at should be the midnight-UTC frontmatter date, got %s", st.CreatedAt)
+	// The spec of the same report is read from its own entry, not the plan's,
+	// and the workflow block belongs to the plan, so it adds no steps.
+	spec, err := (&Runner{Exec: (&scriptedExec{statuses: []string{statusJSON(KindPlan, testRunKey, DocumentDraft)}}).exec}).Status(context.Background(), KindSpec, testRunKey)
+	if err != nil || !spec.Final() || spec.CurrentStep != "finished" || len(spec.CompletedSteps) != 0 {
+		t.Fatalf("spec from a plan report = %+v err=%v", spec, err)
 	}
 }
 
-func TestStatus_ArtifactIDIsJoinKeyWithNameFallback(t *testing.T) {
-	withID := `{"error":false,"kind":"plan","name":"000057_old","artifact_id":"20260922132517-a1b2c3d4-new","document_status":"final","current_step":"finished","completed_steps":[],"created_at":"","closed_at":"","spec":"","plan":""}`
-	st, err := (&Runner{Exec: (&scriptedExec{statuses: []string{withID}}).exec}).Status(context.Background(), KindPlan, "000057_old")
-	if err != nil {
-		t.Fatalf("Status with artifact_id: %v", err)
+func TestStatus_JoinKeyPrefersArtifactID(t *testing.T) {
+	if got := (ArtifactStatus{Name: "000057_old", ArtifactID: " 20260922132517-a1b2c3d4-new "}).JoinKey(); got != "20260922132517-a1b2c3d4-new" {
+		t.Fatalf("JoinKey with artifact_id = %q", got)
 	}
-	if st.JoinKey() != "20260922132517-a1b2c3d4-new" {
-		t.Fatalf("JoinKey = %q", st.JoinKey())
-	}
-	legacy := `{"error":false,"kind":"plan","name":"000057_old","document_status":"final","current_step":"finished","completed_steps":[],"created_at":"","closed_at":"","spec":"","plan":""}`
-	st, err = (&Runner{Exec: (&scriptedExec{statuses: []string{legacy}}).exec}).Status(context.Background(), KindPlan, "000057_old")
-	if err != nil {
-		t.Fatalf("legacy status: %v", err)
-	}
-	if st.JoinKey() != "000057_old" {
-		t.Fatalf("legacy JoinKey = %q", st.JoinKey())
+	if got := (ArtifactStatus{Name: "000057_old"}).JoinKey(); got != "000057_old" {
+		t.Fatalf("JoinKey without artifact_id = %q", got)
 	}
 }
 
-func TestStatus_ToleratesAbsentUpdatedAt(t *testing.T) {
-	// Spektacular may drop updated_at when no workflow state matches the
-	// artifact, emit it as "" or null, and emits closed_at "" while open.
-	// None of those may fail the parse or change the progress decision.
-	base := `{"error":false,"kind":"spec","name":%q,"document_status":"final","current_step":"finished","completed_steps":["interview","authoring"],"created_at":"2026-09-21T00:00:00Z","closed_at":"2026-09-22T00:00:00Z","spec":"","plan":""%s}`
-	for name, tail := range map[string]string{
-		"absent": ``,
-		"null":   `,"updated_at":null`,
-		"empty":  `,"updated_at":""`,
-	} {
+func TestStatus_WorkflowBlockIsOptional(t *testing.T) {
+	// The workflow block is null when no workflow is in progress, may carry
+	// updated_at as "" or null, and belongs to one kind and name. None of
+	// that may fail the parse or change the progress decision.
+	report := func(workflow string) string {
+		return `{"epic":null,"error":false,"requested":"` + testRunKey + `","specs":[{"name":"` + testRunKey + `","document_status":"final","current_step":"finished","plan":null}],"workflow":` + workflow + `}`
+	}
+	cases := map[string]struct {
+		workflow  string
+		wantSteps int
+	}{
+		"null":             {`null`, 0},
+		"null updated_at":  {`{"kind":"spec","name":"` + testRunKey + `","current_step":"review","completed_steps":["interview"],"updated_at":null}`, 1},
+		"empty updated_at": {`{"kind":"spec","name":"` + testRunKey + `","current_step":"review","completed_steps":["interview"],"updated_at":""}`, 1},
+		"other name":       {`{"kind":"spec","name":"other","current_step":"review","completed_steps":["interview"],"updated_at":"2026-09-22T13:30:00Z"}`, 0},
+		"other kind":       {`{"kind":"plan","name":"` + testRunKey + `","current_step":"review","completed_steps":["interview"],"updated_at":"2026-09-22T13:30:00Z"}`, 0},
+	}
+	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			ex := &scriptedExec{statuses: []string{fmt.Sprintf(base, testRunKey, tail)}}
-			st, err := (&Runner{Exec: ex.exec}).Status(context.Background(), KindSpec, testRunKey)
+			st, err := (&Runner{Exec: (&scriptedExec{statuses: []string{report(tc.workflow)}}).exec}).Status(context.Background(), KindSpec, testRunKey)
 			if err != nil {
 				t.Fatalf("Status: %v", err)
 			}
-			if !st.UpdatedAt.IsZero() || !st.Final() || st.CurrentStep != "finished" || len(st.CompletedSteps) != 2 {
-				t.Fatalf("status = %+v", st)
+			if !st.UpdatedAt.IsZero() || !st.Final() || st.CurrentStep != "finished" || len(st.CompletedSteps) != tc.wantSteps {
+				t.Fatalf("status = %+v, want %d completed steps", st, tc.wantSteps)
 			}
 		})
 	}
-	// An open document reports closed_at "" and created_at may be "" when the
-	// frontmatter carries no date; both decode to the zero time.
-	open := fmt.Sprintf(`{"error":false,"kind":"spec","name":%q,"document_status":"draft","current_step":"authoring","completed_steps":[],"created_at":"","updated_at":"2026-09-22T13:30:00Z","closed_at":"","spec":"","plan":""}`, testRunKey)
-	st, err := (&Runner{Exec: (&scriptedExec{statuses: []string{open}}).exec}).Status(context.Background(), KindSpec, testRunKey)
-	if err != nil || !st.CreatedAt.IsZero() || !st.ClosedAt.IsZero() || st.Final() {
-		t.Fatalf("open status = %+v err=%v", st, err)
-	}
 	// A timestamp that is present but malformed is still a contract error.
-	bad := fmt.Sprintf(`{"error":false,"kind":"spec","name":%q,"document_status":"draft","current_step":"authoring","completed_steps":[],"created_at":"yesterday","closed_at":""}`, testRunKey)
 	var ce *ContractError
+	bad := report(`{"kind":"spec","name":"` + testRunKey + `","updated_at":"yesterday"}`)
 	if _, err := (&Runner{Exec: (&scriptedExec{statuses: []string{bad}}).exec}).Status(context.Background(), KindSpec, testRunKey); !errors.As(err, &ce) {
 		t.Fatalf("malformed timestamp err = %v (%T)", err, err)
 	}
 	var ft flexTime
 	if err := ft.UnmarshalJSON([]byte(`42`)); err == nil {
 		t.Fatal("numeric timestamp accepted")
+	}
+	// A document with no frontmatter reports no document_status: still draft.
+	blank := `{"specs":[{"name":"` + testRunKey + `","document_status":"","current_step":""}]}`
+	st, err := (&Runner{Exec: (&scriptedExec{statuses: []string{blank}}).exec}).Status(context.Background(), KindSpec, testRunKey)
+	if err != nil || st.DocumentStatus != DocumentDraft {
+		t.Fatalf("blank document_status = %+v err=%v, want draft", st, err)
 	}
 }
 
@@ -331,7 +346,7 @@ func TestStatus_JoinsByBareNameAcrossSpellings(t *testing.T) {
 	// request made with the extension.
 	const bare = "000057_git-commit"
 	for _, spelling := range []string{bare + ".md", bare + "/plan.md", bare} {
-		ex := &scriptedExec{statuses: []string{statusJSON(KindPlan, bare, DocumentFinal)}, exportJSON: strings.ReplaceAll(exportJSON, testRunKey, bare)}
+		ex := &scriptedExec{statuses: []string{statusJSON(KindPlan, bare, DocumentFinal)}}
 		r := &Runner{Exec: ex.exec}
 		st, err := r.Status(context.Background(), KindPlan, spelling)
 		if err != nil || st.Name != bare {
@@ -342,7 +357,7 @@ func TestStatus_JoinsByBareNameAcrossSpellings(t *testing.T) {
 			t.Fatalf("ExportPlan(%q): %+v %v", spelling, plan, err)
 		}
 		for _, call := range ex.calls {
-			if call[2] != bare {
+			if call[1] != bare {
 				t.Fatalf("CLI asked for %q, want bare %q (call %v)", call[2], bare, call)
 			}
 		}
@@ -383,7 +398,7 @@ func TestStatus_OtherErrorsAreTyped(t *testing.T) {
 		"non-json exit":   {`ERR:panic: boom`, new(*ContractError)},
 		"empty exit":      {`ERR:`, new(*ContractError)},
 		"bad json":        {`{not json`, new(*ContractError)},
-		"kind mismatch":   {statusJSON(KindPlan, testRunKey, DocumentDraft), new(*ContractError)},
+		"no specs":        {`{"workflow":null}`, new(*ContractError)},
 		"name mismatch":   {statusJSON(KindSpec, "other-name", DocumentDraft), new(*ContractError)},
 		"unknown status":  {statusJSON(KindSpec, testRunKey, DocumentStatus("archived")), new(*ContractError)},
 		"exec plain fail": {`ERR:{"nope":true}`, new(*ContractError)},
@@ -424,22 +439,48 @@ func TestStatus_OtherErrorsAreTyped(t *testing.T) {
 	}
 }
 
+func TestStatus_PlanEntry(t *testing.T) {
+	// A spec with no plan yet: the plan is missing, typed as not found.
+	_, err := (&Runner{Exec: (&scriptedExec{statuses: []string{statusJSON(KindSpec, testRunKey, DocumentFinal)}}).exec}).Status(context.Background(), KindPlan, testRunKey)
+	var nf *NotFoundError
+	if !errors.As(err, &nf) || nf.Kind != KindPlan {
+		t.Fatalf("plan of a spec with no plan: err = %v (%T)", err, err)
+	}
+	// A plan entry under a different name never rebinds the lease.
+	other := `{"specs":[{"name":"` + testRunKey + `","document_status":"final","plan":{"name":"other","document_status":"final"}}]}`
+	var ce *ContractError
+	if _, err := (&Runner{Exec: (&scriptedExec{statuses: []string{other}}).exec}).Status(context.Background(), KindPlan, testRunKey); !errors.As(err, &ce) {
+		t.Fatalf("plan name mismatch: err = %v (%T)", err, err)
+	}
+	// The stale plan of a final spec is reported stale.
+	st, err := (&Runner{Exec: (&scriptedExec{statuses: []string{statusJSON(KindPlan, testRunKey, DocumentStale)}}).exec}).Status(context.Background(), KindPlan, testRunKey)
+	if err != nil || st.DocumentStatus != DocumentStale {
+		t.Fatalf("stale plan = %+v err=%v", st, err)
+	}
+}
+
 func TestExportPlanAndRenderTaskList(t *testing.T) {
-	ex := &scriptedExec{exportJSON: exportJSON}
+	ex := &scriptedExec{statuses: []string{statusJSON(KindPlan, testRunKey, DocumentFinal)}}
 	r := &Runner{Exec: ex.exec}
 	plan, err := r.ExportPlan(context.Background(), testRunKey)
 	if err != nil {
 		t.Fatalf("ExportPlan: %v", err)
 	}
-	if len(plan.Tasks) != 3 || plan.Name != testRunKey {
+	if len(plan.Tasks) != 3 || plan.Name != testRunKey || plan.Kind != KindPlan {
 		t.Fatalf("plan = %+v", plan)
+	}
+	if plan.Tasks[0].Ref != "T1" || plan.Tasks[0].ID != "T1" || plan.Tasks[0].Repo != "hivecommons/hive" || plan.Tasks[0].Execution != executionAgentSuitable {
+		t.Fatalf("T1 = %+v", plan.Tasks[0])
+	}
+	if strings.Join(ex.calls[0], " ") != "status "+testRunKey+" --format json" {
+		t.Fatalf("export asked %v, want the status report", ex.calls[0])
 	}
 	tasks := agentparse.ParseTaskList(agentparse.SplitLines(RenderTaskList(plan)))
 	if len(tasks) != 3 {
 		t.Fatalf("rendered task list parsed into %d tasks: %q", len(tasks), RenderTaskList(plan))
 	}
 	if tasks[1].Ref != "T2" || len(tasks[1].DependsOn) != 1 || tasks[1].DependsOn[0] != "T1" || tasks[1].Execution != agentparse.ExecutionAgentSuitable {
-		t.Fatalf("T2 = %+v, want depends on T1 and agent_suitable default", tasks[1])
+		t.Fatalf("T2 = %+v, want depends on T1 and agent_suitable", tasks[1])
 	}
 	if tasks[2].Execution != agentparse.ExecutionHumanRequired {
 		t.Fatalf("T3 execution = %q", tasks[2].Execution)
@@ -450,36 +491,41 @@ func TestExportPlanAndRenderTaskList(t *testing.T) {
 		t.Fatalf("rendered = %q", rendered)
 	}
 
-	for name, ex := range map[string]*scriptedExec{
-		"bad json":   {exportJSON: `{`},
-		"wrong name": {exportJSON: `{"kind":"plan","name":"other","tasks":[{"title":"x"}]}`},
-		"no tasks":   {exportJSON: `{"kind":"plan","name":"` + testRunKey + `","tasks":[]}`},
-		"exec error": {exportErr: errors.New("exit status 2")},
+	isContract := func(err error) bool { var ce *ContractError; return errors.As(err, &ce) }
+	isNotFound := func(err error) bool { var nf *NotFoundError; return errors.As(err, &nf) }
+	unknownExec := []map[string]any{{"id": "T1", "title": "x", "repo": map[string]string{"name": ""}, "depends_on": []string{}, "execution": map[string]string{"type": "robot"}}}
+	for name, tc := range map[string]struct {
+		body string
+		want func(error) bool
+	}{
+		"bad json":       {`{`, isContract},
+		"no plan":        {statusJSON(KindSpec, testRunKey, DocumentFinal), isNotFound},
+		"draft plan":     {statusJSON(KindPlan, testRunKey, DocumentDraft), func(err error) bool { return isContract(err) && !errors.Is(err, errPlanWithoutTasks) }},
+		"no tasks":       {statusReportJSON(KindPlan, testRunKey, DocumentFinal, nil), func(err error) bool { return errors.Is(err, errPlanWithoutTasks) }},
+		"unknown exec":   {statusReportJSON(KindPlan, testRunKey, DocumentFinal, unknownExec), func(err error) bool { return isContract(err) && !errors.Is(err, errPlanWithoutTasks) }},
+		"verb error":     {`ERR:{"error":true,"code":"backend","message":"store unreachable"}`, func(err error) bool { var ve *VerbError; return errors.As(err, &ve) }},
+		"other spec":     {statusJSON(KindPlan, "other", DocumentFinal), isContract},
+		"error envelope": {`{"error":true,"code":"artifact_not_found","message":"gone"}`, isNotFound},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := (&Runner{Exec: ex.exec}).ExportPlan(context.Background(), testRunKey); err == nil {
-				t.Fatal("expected an error")
+			_, err := (&Runner{Exec: (&scriptedExec{statuses: []string{tc.body}}).exec}).ExportPlan(context.Background(), testRunKey)
+			if err == nil || !tc.want(err) {
+				t.Fatalf("err = %v (%T)", err, err)
 			}
 		})
 	}
 	if _, err := r.ExportPlan(context.Background(), ""); err == nil {
 		t.Fatal("empty name accepted")
 	}
+	if _, err := r.ExportPlanFallback(context.Background(), " "); err == nil {
+		t.Fatal("empty fallback name accepted")
+	}
+	if _, err := taskExecution("robot"); err == nil {
+		t.Fatal("unknown execution type accepted")
+	}
 }
 
 func TestPlanFallbackParsers(t *testing.T) {
-	jsonPlan, err := parsePlanJSON(testRunKey, []byte(`{"tasks":[{"id":"T1","title":"Add API","repo":"hivecommons/hive"},{"id":"T2","title":"Wire runner","depends_on":["T1"]}]}`), "tasks.json")
-	if err != nil {
-		t.Fatalf("parsePlanJSON: %v", err)
-	}
-	if jsonPlan.Name != testRunKey || jsonPlan.Tasks[0].Ref != "" || jsonPlan.Tasks[0].ID != "T1" || jsonPlan.Tasks[0].Repo != "hivecommons/hive" {
-		t.Fatalf("json plan = %+v", jsonPlan)
-	}
-	rendered := RenderTaskList(jsonPlan)
-	if !strings.Contains(rendered, "[T1] Add API") || !strings.Contains(rendered, "[T2] Wire runner (depends: T1)") {
-		t.Fatalf("rendered json-id plan = %q", rendered)
-	}
-
 	md := []byte(`---
 document_status: final
 ---
@@ -561,8 +607,8 @@ func TestTick_DraftThenFinalAdvancesOnceAndWritesOneReceipt(t *testing.T) {
 		t.Fatalf("plan-stage tick = %+v advances=%d", res, len(reg.advances))
 	}
 	last := ex.calls[len(ex.calls)-1]
-	if last[0] != KindPlan {
-		t.Fatalf("next poll asked for %q, want plan", last[0])
+	if strings.Join(last, " ") != "status "+testRunKey+" --format json" {
+		t.Fatalf("next poll asked %v, want the status report", last)
 	}
 }
 
@@ -607,7 +653,7 @@ func TestTick_NeverFinalRetriesOnceThenEscalatesWithNoThirdGeneration(t *testing
 
 func TestTick_PlanFinalImportsStructuredPlanAsDraft(t *testing.T) {
 	reg := newFakeRegistry(StagePlan)
-	ex := &scriptedExec{statuses: []string{statusJSON(KindPlan, testRunKey, DocumentFinal)}, exportJSON: exportJSON}
+	ex := &scriptedExec{statuses: []string{statusJSON(KindPlan, testRunKey, DocumentFinal)}}
 	esc := &escalations{}
 	r := newRunner(reg, ex, esc)
 
@@ -663,74 +709,61 @@ func TestTick_PlanFinalImportsStructuredPlanAsDraft(t *testing.T) {
 	}
 }
 
-func TestTick_PlanFinalFallsBackWhenExportVerbIsMissing(t *testing.T) {
+func TestTick_PlanFinalWithoutTasksFallsBackToPlanDocument(t *testing.T) {
 	reg := newFakeRegistry(StagePlan)
 	ex := &scriptedExec{
-		statuses:   []string{statusJSON(KindPlan, testRunKey, DocumentFinal)},
-		exportJSON: `{"error":true,"code":"unknown_subcommand","message":"unknown subcommand \"export\" for \"spektacular plan\""}`,
-		exportErr:  errors.New("exit status 1"),
+		statuses: []string{statusReportJSON(KindPlan, testRunKey, DocumentFinal, nil)},
 		files: map[string]string{
-			testRunKey + "/tasks.json": `{"name":"` + testRunKey + `","tasks":[{"id":"T1","title":"Read task JSON","repo":"hivecommons/hive"},{"id":"T2","title":"Advance plan","depends_on":["T1"]}]}`,
+			testRunKey: "- [T1] Add markdown fallback [agent_suitable]\n- [T2] Advance implement (depends: T1)\n",
 		},
 	}
 	r := newRunner(reg, ex, &escalations{})
 	if res := r.Tick(context.Background(), t0); res.Advanced != 1 || res.Errors != 0 {
-		t.Fatalf("plan final fallback tick = %+v", res)
+		t.Fatalf("plan document fallback tick = %+v", res)
 	}
 	if reg.stage.Stage != StageImplement {
 		t.Fatalf("stage after fallback = %q, want implement", reg.stage.Stage)
 	}
-	if len(reg.plans) != 1 || len(reg.plans[0].Tasks) != 2 || reg.plans[0].Tasks[0].ID != "T1" || reg.plans[0].Tasks[0].Repo != "hivecommons/hive" {
-		t.Fatalf("fallback plan = %+v", reg.plans)
-	}
-	var sawExport, sawTasks bool
-	for _, call := range ex.calls {
-		if strings.Join(call, " ") == "plan export "+testRunKey+" --format json" {
-			sawExport = true
-		}
-		if strings.Join(call, " ") == "plan file read "+testRunKey+"/tasks.json" {
-			sawTasks = true
-		}
-	}
-	if !sawExport || !sawTasks {
-		t.Fatalf("calls = %+v, want export then tasks.json fallback", ex.calls)
-	}
-}
-
-func TestTick_PlanFinalFallsBackToPlanMarkdown(t *testing.T) {
-	reg := newFakeRegistry(StagePlan)
-	ex := &scriptedExec{
-		statuses:   []string{statusJSON(KindPlan, testRunKey, DocumentFinal)},
-		exportJSON: `{"error":true,"code":"unknown_subcommand","message":"unknown subcommand \"export\" for \"spektacular plan\""}`,
-		exportErr:  errors.New("exit status 1"),
-		files: map[string]string{
-			testRunKey + "/plan.md": "- [T1] Add markdown fallback [agent_suitable]\n- [T2] Advance implement (depends: T1)\n",
-		},
-	}
-	r := newRunner(reg, ex, &escalations{})
-	if res := r.Tick(context.Background(), t0); res.Advanced != 1 || res.Errors != 0 {
-		t.Fatalf("plan.md fallback tick = %+v", res)
-	}
 	if len(reg.plans) != 1 || len(reg.plans[0].Tasks) != 2 || reg.plans[0].Tasks[1].DependsOn[0] != "T1" {
 		t.Fatalf("markdown fallback plan = %+v", reg.plans)
+	}
+	var sawRead bool
+	for _, call := range ex.calls {
+		if strings.Join(call, " ") == "plan file read "+testRunKey+" plan" {
+			sawRead = true
+		}
+	}
+	if !sawRead {
+		t.Fatalf("calls = %+v, want the two-argument plan document read", ex.calls)
 	}
 }
 
 func TestTick_PlanFinalWithFailedExportDoesNotAdvance(t *testing.T) {
 	reg := newFakeRegistry(StagePlan)
-	ex := &scriptedExec{statuses: []string{statusJSON(KindPlan, testRunKey, DocumentFinal)}, exportErr: errors.New("exit status 2")}
+	// No task structure and no plan document to fall back to.
+	ex := &scriptedExec{statuses: []string{statusReportJSON(KindPlan, testRunKey, DocumentFinal, nil)}}
 	r := newRunner(reg, ex, &escalations{})
 	if res := r.Tick(context.Background(), t0); res.Advanced != 0 || res.Errors != 1 {
 		t.Fatalf("tick = %+v", res)
 	}
 	if len(reg.advances) != 0 {
-		t.Fatal("advanced without a plan export")
+		t.Fatal("advanced without a task list")
+	}
+	// A plan document that is no task list does not advance either.
+	ex.files = map[string]string{testRunKey: "# prose only\n"}
+	if res := r.Tick(context.Background(), t0.Add(testPoll)); res.Advanced != 0 || res.Errors != 1 {
+		t.Fatalf("prose fallback tick = %+v", res)
+	}
+	// A zero-exit error envelope from the document read is an error too.
+	ex.files = map[string]string{testRunKey: `{"error":true,"code":"backend","message":"store unreachable"}`}
+	if _, err := r.ExportPlanFallback(context.Background(), testRunKey); err == nil {
+		t.Fatal("zero-exit envelope from plan file read accepted")
 	}
 }
 
 func TestTick_StalePlanStatusRefusesImplementAdvance(t *testing.T) {
 	reg := newFakeRegistry(StagePlan)
-	ex := &scriptedExec{statuses: []string{statusJSON(KindPlan, testRunKey, DocumentStale)}, exportJSON: exportJSON}
+	ex := &scriptedExec{statuses: []string{statusJSON(KindPlan, testRunKey, DocumentStale)}}
 	r := newRunner(reg, ex, &escalations{})
 
 	if res := r.Tick(context.Background(), t0); res.Refused != 1 || res.Advanced != 0 || res.Errors != 0 {
@@ -750,10 +783,11 @@ func TestTick_FinalThenDraftRefusesStalePlan(t *testing.T) {
 	ex := &scriptedExec{statuses: []string{
 		statusJSON(KindPlan, testRunKey, DocumentFinal),
 		statusJSON(KindPlan, testRunKey, DocumentDraft),
-	}, exportJSON: exportJSON}
+	}}
 	r := newRunner(reg, ex, &escalations{})
 
-	// final observed, but the registry could not persist the advance.
+	// final observed, but the task-list read takes the second, draft, entry
+	// and refuses a plan that is no longer final, so nothing advances.
 	if res := r.Tick(context.Background(), t0); res.Errors != 1 || res.Advanced != 0 {
 		t.Fatalf("final tick = %+v", res)
 	}
@@ -930,7 +964,7 @@ func TestBuildReceipt_FallsBackWhenStatusLacksTimes(t *testing.T) {
 	if withID.Artifacts[0].Path != "spec/20260922132517-a1b2c3d4-new" || withID.InputRevision == a.InputRevision {
 		t.Fatalf("artifact_id was not used as receipt join key: %+v", withID)
 	}
-	if !strings.Contains(a.Provenance.Query, "spektacular spec status "+testRunKey) || strings.Contains(a.Provenance.Query, "--json") {
+	if a.Provenance.Query != "spektacular status "+testRunKey+" --format json" || a.Engine.Version != PinnedVersion || a.ContractRevision != "spektacular-status/v2" {
 		t.Fatalf("provenance query = %q", a.Provenance.Query)
 	}
 }
@@ -989,7 +1023,7 @@ func TestFixture_DraftFinalThroughBinaryExec(t *testing.T) {
 	if advanced != 1 || reg.stage.Stage != StagePlan {
 		t.Fatalf("fixture draft-final: advanced=%d stage=%q", advanced, reg.stage.Stage)
 	}
-	// The plan export assumption round-trips through the real CLI boundary too.
+	// The task list round-trips through the real CLI boundary too.
 	plan, err := r.ExportPlan(context.Background(), testRunKey)
 	if err != nil || len(plan.Tasks) != 3 {
 		t.Fatalf("fixture export: %v %+v", err, plan)
@@ -1000,21 +1034,22 @@ func TestFixture_MissingIsTypedNotFound(t *testing.T) {
 	r := &Runner{Exec: fixtureExec(t, "missing")}
 	_, err := r.Status(context.Background(), KindPlan, testRunKey)
 	var nf *NotFoundError
-	if !errors.As(err, &nf) || !strings.Contains(nf.Message, "was not found") {
+	if !errors.As(err, &nf) || !strings.Contains(nf.Message, "no epic, spec or plan") {
 		t.Fatalf("fixture missing: err = %v (%T)", err, err)
 	}
 }
 
 func TestFixture_FinalWithoutUpdatedAtAdvances(t *testing.T) {
-	// The fixture drops updated_at for a closed artifact with no matching
-	// workflow state; the advance is decided on document_status alone.
+	// The fixture reports no workflow block for a closed artifact; the
+	// advance is decided on document_status alone, and with no close date in
+	// the report the receipt ends at the advance instant.
 	reg := newFakeRegistry(StageSpec)
 	r := &Runner{Exec: fixtureExec(t, "final-no-updated-at"), Poll: testPoll, Registry: reg, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	if res := r.Tick(context.Background(), t0); res.Advanced != 1 || res.Errors != 0 {
 		t.Fatalf("fixture final-no-updated-at: %+v", res)
 	}
-	if len(reg.receipts) != 1 || reg.receipts[0].EndedAt != "2026-09-22T00:00:00Z" {
-		t.Fatalf("receipt ended at closed_at expected, got %+v", reg.receipts)
+	if len(reg.receipts) != 1 || reg.receipts[0].EndedAt != t0.Format(time.RFC3339Nano) {
+		t.Fatalf("receipt ended at the advance instant expected, got %+v", reg.receipts)
 	}
 }
 
