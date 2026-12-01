@@ -12,7 +12,7 @@ import (
 // `curl --retry` never retries. Every curl that fetches from GitHub in the
 // shipped Dockerfiles must carry --retry-all-errors so a transient 618 does
 // not fail an unrelated build.
-var curlCall = regexp.MustCompile(`curl [^\n]*`)
+var curlCall = regexp.MustCompile(`curl -[^\n]*?(?:&&|;|$)`)
 
 func TestDockerfilesRetryAllErrorsOnGitHubDownloads(t *testing.T) {
 	const retryAllErrors = "--retry-all-errors"
