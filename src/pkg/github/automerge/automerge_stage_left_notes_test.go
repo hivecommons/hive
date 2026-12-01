@@ -319,8 +319,16 @@ func TestReturnTo071OnSameHeadDoesNotMentionAgain(t *testing.T) {
 				t.Fatalf("the first 071 note does not mention the author:\n%s", body)
 			}
 
-			// 085 and back to 071 on the same head, for the same cause.
-			h.at085(stagelabels.NeedsAuthor.Label(), "aaa")
+			// 050 and back to 071 on the same head, for the same cause: the
+			// lane has no verdict on "aaa" (humanStageEngine answers only
+			// for "sha…" heads), so the head waits on its review.
+			h.clock.at = h.clock.at.Add(humanChecksTTL + time.Minute)
+			pr := stagePR(9, "role/untrusted", "author/human", stagelabels.NeedsAuthor.Label())
+			pr.Head.SHA = gh.Ptr("aaa")
+			h.sweep(pr, contributorLaneReasonAuthorAssociation, stagelabels.RoleUntrusted, true)
+			if rec := h.record(); rec.Stage != stagelabels.ReviewPending || !rec.Human071NoteRetired || rec.NudgeHead != "aaa" {
+				t.Fatalf("050 phase: stage=%v reason=%q retired=%v nudge head=%q, want 050, retired, aaa", rec.Stage, rec.Reason, rec.Human071NoteRetired, rec.NudgeHead)
+			}
 			h.at071()
 			body := note()
 			if !strings.Contains(body, held071) {
