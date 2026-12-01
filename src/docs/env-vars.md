@@ -700,7 +700,8 @@ section requires for lookups.
 | `HIVE_PROVISION_WORKERS` | No | saved scale setting, else built-in default | Provision queue worker count. The saved dashboard scale setting takes precedence over this variable. |
 | `HIVE_PROVISION_PER_CLUSTER` | No | saved scale setting, else built-in default | Maximum concurrent provisions per cluster. |
 | `HIVE_KUBECTL_MAX_PER_CLUSTER` | No | saved scale setting, else built-in default | Maximum concurrent `kubectl` executions per cluster. |
-| `HIVE_UPGRADE_WAVE_SIZE` | No | saved scale setting, else built-in default | Number of spokes upgraded per wave. |
+| `HIVE_UPGRADE_WAVE_SIZE` | No | saved scale setting, else built-in default | Maximum number of hives on one cluster that may be mid-upgrade at once (default `4`). Auto-upgrades over the cap wait for a later poll cycle; a daily/weekly hive keeps its window open while it waits. |
+| `HIVE_UPGRADE_SPREAD_MINUTES` | No | saved scale setting, else `120` | Width of the per-hive stagger for daily/weekly auto-upgrades ([#20919](https://github.com/hivecommons/hive/issues/20919)). Each hive starts at the 13:00 ET window plus a fixed offset derived from a hash of its hive id, so its start time is stable across hub restarts. Clamped so the start never leaves the window's calendar day. |
 | `HIVE_UPGRADE_DEBOUNCE_SECONDS` | No | built-in default | Debounce window before an upgrade wave starts. |
 | `HIVE_UPGRADE_MAX_HOLD_SECONDS` | No | built-in default | Maximum time an upgrade may be held before proceeding. |
 | `HIVE_UPGRADE_COOLDOWN_SECONDS` | No | `21600` (6h) | Minimum interval between automatic upgrades of the same instant-mode hive; a newer target inside the cooldown is deferred and the newest one is applied once it expires. Negative disables. |
