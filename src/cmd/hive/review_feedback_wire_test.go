@@ -3,12 +3,15 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/hivecommons/hive/crux/proxy"
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/reviewfeedback"
 )
@@ -340,5 +343,84 @@ func TestRelayOpenedFromOwners_OnlyRecordedPRs(t *testing.T) {
 	}
 	if newRelayOpenedPRLookup(func() string { return "o" }) == nil {
 		t.Fatal("newRelayOpenedPRLookup returned nil")
+	}
+}
+
+// A PR one agent opened and another agent's relay request was later answered
+// with (reused, or redirected as a duplicate) must be routed to the agent that
+// opened it: the proxy's review-thread gate lets only that agent reply. Routed
+// to the reusing agent, every drafted reply was refused and handed to a person
+// (Danathar/zfs-kinoite-complex#678, 2026-12-01: opened by scanner, reused by
+// sec-check, sec-check kicked, four replies refused "was opened by agent
+// scanner, not by sec-check").
+func TestReviewFeedbackOwners_RouteToTheAgentTheGateLetsReply(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	now := time.Now().UTC()
+	opened := now.Add(-2 * time.Hour).Format(time.RFC3339)
+	reused := now.Add(-time.Hour).Format(time.RFC3339)
+	lines := `{"ts":"` + opened + `","user":"system","action":"agent_pr_created","detail":"repo=o/r, number=678, author=hive[bot], reused=false, duplicate_tree=false, duplicate_reason=","agent":"scanner"}
+{"ts":"` + reused + `","user":"system","action":"agent_pr_created","detail":"repo=o/r, number=678, author=hive[bot], reused=true, duplicate_tree=false, duplicate_reason=overlapping-files","agent":"sec-check"}
+{"ts":"` + opened + `","user":"system","action":"agent_pr_created","detail":"repo=r, number=5, author=hive[bot], reused=false","agent":"architect"}
+{"ts":"` + reused + `","user":"system","action":"agent_pr_created","detail":"repo=o/r, number=2, author=andy, reused=true","agent":"quality"}
+`
+	if err := os.WriteFile(path, []byte(lines), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	since := now.Add(-auditPRAttributionWindow)
+	gate := &reviewThreadOwners{
+		org:  func() string { return "o" },
+		load: func(org string, since time.Time) map[string]string { return auditPRAgentsOpened(org, since, path) },
+		now:  func() time.Time { return now },
+	}
+
+	owners := reviewFeedbackOwners("o", since, path, gate.owner)
+
+	if gateAgent, _ := gate.owner("o/r", 678); owners["o/r#678"] != "scanner" || owners["o/r#678"] != gateAgent {
+		t.Errorf("o/r#678 routed to %q; the review-thread gate lets only %q reply", owners["o/r#678"], gateAgent)
+	}
+	if owners["o/r#5"] != "architect" {
+		t.Errorf("a PR opened and never reused keeps its opener, got %q", owners["o/r#5"])
+	}
+	// A PR the gate credits to no agent (only a reuse row: a person's PR) is
+	// still read by the sweep, as before.
+	if owners["o/r#2"] != "quality" {
+		t.Errorf("a reused PR the gate credits to no agent must keep its audit owner, got %q", owners["o/r#2"])
+	}
+	if len(owners) != 3 {
+		t.Errorf("the sweep's PR set must not change, got %v", owners)
+	}
+}
+
+// The sweep's own wiring (newReviewFeedbackSweep, what sweepReviewFeedback
+// runs) kicks the agent that opened a reused PR, not the agent whose request
+// reused it.
+func TestNewReviewFeedbackSweep_KicksTheOpenerOfAReusedPR(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	now := time.Now().UTC()
+	opened := now.Add(-2 * time.Hour).Format(time.RFC3339)
+	reused := now.Add(-time.Hour).Format(time.RFC3339)
+	lines := `{"ts":"` + opened + `","user":"system","action":"agent_pr_created","detail":"repo=o/r, number=678, author=hive[bot], reused=false","agent":"scanner"}
+{"ts":"` + reused + `","user":"system","action":"agent_pr_created","detail":"repo=o/r, number=678, author=hive[bot], reused=true, duplicate_reason=overlapping-files","agent":"sec-check"}
+`
+	if err := os.WriteFile(path, []byte(lines), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{}
+	cfg.Project.Org = "o"
+	store, _ := reviewfeedback.Open(t.TempDir())
+	src := &fakeFeedbackSource{byKey: map[string]github.PRFeedback{"o/r#678": openDraftFeedback()}}
+	kicker := &recordingKicker{}
+
+	s := newReviewFeedbackSweep(cfg, src, nil, store, nil, now, discardLogger(), reviewFeedbackAudit{path: path})
+	s.Kicker = kicker
+	s.Route = func(owner string) reviewFeedbackRoute { return reviewFeedbackRoute{Agent: owner} }
+	s.Limits = wireTestLimits
+	s.Cursor = 0
+
+	if res := s.run(context.Background(), parseReviewFeedbackKey); res.Kicked != 1 {
+		t.Fatalf("res = %+v, want one kick", res)
+	}
+	if len(kicker.kicks["scanner"]) != 1 || len(kicker.kicks["sec-check"]) != 0 {
+		t.Fatalf("kicks = %v, want the one kick to scanner, the agent the review-thread gate lets reply", kicker.kicks)
 	}
 }
