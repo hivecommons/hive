@@ -1,0 +1,8 @@
+# Own namespace for the read-only CephFS usage report (hivecommons/hive#20927).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: hive-ceph-report
+  labels:
+    owner: hive
+    app.kubernetes.io/name: ceph-usage-report
