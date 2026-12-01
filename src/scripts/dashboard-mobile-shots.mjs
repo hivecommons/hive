@@ -21,8 +21,13 @@
 //   clipped-by-strip: a topbar chip whose box pokes outside an overflow-clipping
 //   ancestor strip (how the ≡ drawer toggle lost its left edge on phones, #15476).
 //
-// General overflow findings remain reporting-only. Preparation/activity acceptance
-// violations exit 1; the existing workflow remains non-required/reporting-only.
+//   topbar-chips.json                top-bar chip overlap probe at desktop widths
+//     700-1600 with a long project name and every chip shown (#20787), plus
+//     topbar-<width>.png viewport shots.
+//
+// General overflow findings remain reporting-only. Top-bar chip overlaps
+// (#20787) and preparation/activity acceptance violations exit 1; the existing
+// workflow remains non-required/reporting-only.
 // Chrome missing is a local SKIP but a canonical CI failure.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -31,6 +36,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { preparationRailLayoutFixture } from './fixtures/dashboard-preparation-rail.mjs';
 import { activityDensityFixture } from './fixtures/dashboard-activity-density.mjs';
+import { topbarChipOverlapFixture } from './fixtures/dashboard-topbar-chips.mjs';
 import { waitForDashboardPaint, resetDashboardFixtureOverlays } from './fixtures/dashboard-browser-readiness.mjs';
 
 const CHROME_CANDIDATES = [
@@ -66,6 +72,9 @@ const VIEWPORTS = [
     dpr: 1, mobile: false, ua: DESKTOP_UA, activityOnly: true })),
 ];
 const THEMES = ['light', 'dark'];
+// Desktop widths for the top-bar chip overlap probe (#20787). The breaker chip
+// was clipped somewhere in this range; the operator's width was not recorded.
+const TOPBAR_WIDTHS = [700, 800, 900, 1024, 1110, 1280, 1366, 1440, 1600];
 
 function parseArgs(argv) {
   const opts = { out: path.join(process.cwd(), 'dashboard-mobile-shots-out'), viewport: '', theme: '' };
@@ -265,6 +274,8 @@ async function main() {
   const preparationRailReport = [];
   const activityReport = [];
   const activityFailures = [];
+  const topbarReport = [];
+  const topbarFailures = [];
   const fixtureRoot = path.join(process.cwd(), 'src/pkg/dashboard/webstatic/testdata');
   const density = JSON.parse(fs.readFileSync(path.join(fixtureRoot, 'tracker-activity-density.json'), 'utf8'));
   const probes = ['tracker-header-geometry', 'tracker-decision-interaction', 'tracker-phone-chrome', 'tracker-phone-pill', 'tracker-phone-ergonomics', 'tracker-phone-card', 'tracker-text-floor', 'tracker-phone-attention-first'].map(name => ({
@@ -450,6 +461,22 @@ async function main() {
       return true;
     })()`;
 
+    const loadDashboard = async () => {
+      await send('Page.navigate', { url: `file://${process.cwd()}/src/pkg/dashboard/static/index.html` });
+      await sleep(PAGE_SETTLE_MS);
+      // Absolute production URLs cannot load from file://. Use the same
+      // checked-in sidecars rather than silently testing without tokens.
+      await evaluate(`Promise.all(${JSON.stringify(['tokens.css', 'components.css'].map(name => ({
+        name, url: `file://${process.cwd()}/src/pkg/dashboard/static/${name}`,
+      })))}.map(({name, url}) => new Promise((resolve, reject) => {
+        const link = document.querySelector('link[href="/' + name + '"]');
+        if (!link) return reject(new Error('Missing production stylesheet ' + name));
+        link.onload = () => resolve(true);
+        link.onerror = () => reject(new Error('Cannot load production stylesheet ' + name));
+        link.href = url;
+      })))`);
+    };
+
     for (const vp of viewports) {
       const landscape = vp.width > vp.height;
       await send('Emulation.setDeviceMetricsOverride', {
@@ -459,19 +486,7 @@ async function main() {
       await send('Emulation.setUserAgentOverride', { userAgent: vp.ua });
       await send('Emulation.setTouchEmulationEnabled', { enabled: vp.mobile });
       for (const theme of themes) {
-        await send('Page.navigate', { url: `file://${process.cwd()}/src/pkg/dashboard/static/index.html` });
-        await sleep(PAGE_SETTLE_MS);
-        // Absolute production URLs cannot load from file://. Use the same
-        // checked-in sidecars rather than silently testing without tokens.
-        await evaluate(`Promise.all(${JSON.stringify(['tokens.css', 'components.css'].map(name => ({
-          name, url: `file://${process.cwd()}/src/pkg/dashboard/static/${name}`,
-        })))}.map(({name, url}) => new Promise((resolve, reject) => {
-          const link = document.querySelector('link[href="/' + name + '"]');
-          if (!link) return reject(new Error('Missing production stylesheet ' + name));
-          link.onload = () => resolve(true);
-          link.onerror = () => reject(new Error('Cannot load production stylesheet ' + name));
-          link.href = url;
-        })))`);
+        await loadDashboard();
         await evaluate(setThemeJS(theme));
         const pageReadiness = await renderReady();
         let fixtureCleanup;
@@ -575,15 +590,44 @@ async function main() {
         await evaluate(resetJS);
       }
     }
+
+    // Top-bar chip overlap (#20787): no chip may cover another, and the
+    // center group's chips must never be cut short, at any desktop width.
+    if (!opts.viewport) {
+      for (const width of TOPBAR_WIDTHS) {
+        await send('Emulation.setDeviceMetricsOverride', {
+          width, height: 900, deviceScaleFactor: 1, mobile: false,
+          screenOrientation: { type: 'landscapePrimary', angle: 0 },
+        });
+        await send('Emulation.setUserAgentOverride', { userAgent: DESKTOP_UA });
+        await send('Emulation.setTouchEmulationEnabled', { enabled: false });
+        await loadDashboard();
+        await evaluate(setThemeJS(themes[0]));
+        let result;
+        try {
+          await renderReady();
+          result = await evaluate('(' + topbarChipOverlapFixture.toString() + ')({ dedicatedPreview: true })');
+        } catch (error) {
+          result = { failures: [String(error.stack || error)] };
+        }
+        topbarReport.push({ width, theme: themes[0], provenance, ...result });
+        if (result.failures.length) topbarFailures.push(width + 'px: ' + result.failures.join('; '));
+        await screenshot(`topbar-${width}.png`, true);
+        console.log(`topbar ${width}px: ${result.failures.length} failure(s)`);
+      }
+    }
   } finally {
     if (socket) socket.close();
     fs.writeFileSync(path.join(opts.out, 'overflow-report.json'), JSON.stringify(report, null, 2) + '\n');
     fs.writeFileSync(path.join(opts.out, 'preparation-rail-layout.json'), JSON.stringify(preparationRailReport, null, 2) + '\n');
     fs.writeFileSync(path.join(opts.out, 'activity-layout.json'), JSON.stringify({ provenance, runs: activityReport }, null, 2) + '\n');
+    fs.writeFileSync(path.join(opts.out, 'topbar-chips.json'), JSON.stringify(topbarReport, null, 2) + '\n');
     await cleanup();
   }
   console.log(`wrote ${report.length} finding(s) to ${path.join(opts.out, 'overflow-report.json')}`);
+  if (topbarFailures.length) console.error('Top-bar chip overlap failed: ' + topbarFailures.join(' | '));
   if (activityFailures.length) throw new Error('Activity browser acceptance failed: ' + activityFailures.join('; '));
+  if (topbarFailures.length) throw new Error('Top-bar chip overlap failed: ' + topbarFailures.join(' | '));
 }
 
 main().catch((err) => {
