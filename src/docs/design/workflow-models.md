@@ -728,6 +728,10 @@ workflow:
         prompt_template: ""  # default: the built-in prompt
       techdocs-verifier:
         disabled: true       # never dispatch automatically
+    handoff_retry:           # see Hand-off retries below
+      max_attempts: 3        # hand-offs of one item and state in all, the first included
+      cooldown_s: 1800       # wait before handing it back to the same agent; doubles per attempt
+      max_cooldown_s: 14400  # the doubling stops here
 ```
 
 An unset `agent` resolves to an enabled agent named after the profile, else the first enabled
@@ -810,14 +814,11 @@ The hand-off is recorded `not_started`, with the reason, when:
   (`WorkflowHandoffCeiling`).
 
 A hand-off that was not started releases the issue claim its agent took, logs
-`workflow dispatch: hand-off not started` with the reason and what comes next, and is no
-longer "done" (`WorkflowDispatchLog.Done`), so the next pass plans it again for a **different**
-agent that qualifies (`WorkflowDispatchNeed.Exclude`): one automatic retry
-(`WorkflowDispatchMaxAttempts` = 2 hand-offs in all, the owner's manual sends included). If no
-other agent qualifies, or the retry is not started either, the item waits for the owner's
-**Send to *profile***. The retry's prompt names the earlier agent and the reason. A hand-off
-to an agent that could never have done the work counts as no attempt and does not exclude the
-agent, so it is picked once its mode allows.
+`workflow dispatch: hand-off not started` with the reason, what the agent last showed
+(`last_output`) and what comes next, and is no longer "done" (`WorkflowDispatchLog.DoneUnder`),
+so the next pass plans it again (see **Hand-off retries** below). The retry's prompt names the
+earlier agent and the reason. A hand-off to an agent that could never have done the work
+counts as no attempt and does not exclude the agent, so it is picked once its mode allows.
 
 **Recovery of records from before this was tracked.** A record with no `status` is a hand-off
 whose kick landed and of which nothing more is known. It blocks re-planning as before until
@@ -827,7 +828,8 @@ what the profile needs (an Accepted request "dispatched" to an advisory scanner)
 qualifies, with no owner action.
 
 `GET /api/workflows` lists the not-started hand-offs whose item still waits under each
-profile (`dispatch[].not_started`), and the tracker payload carries them per repository as
+profile (`dispatch[].not_started`, each with `max_attempts`, `last_output`, `same_agent_retry_at` while
+an automatic attempt is left, and `parked_at` once parked), and the tracker payload carries them per repository as
 `workflows.repos[repo].handoffs` keyed by item number, so the workflow row on Settings → Repos
 and the item's Activity Monitor row (`not started: <profile>` badge) both show them
 (`Dependencies.WorkflowDispatchHandoffs`).
@@ -890,6 +892,58 @@ N` and `Refs #N`; for a reviewing profile one comment on the item. Gate labels (
 are never to be applied. `prompt_template` replaces it; placeholders: `${REF}`, `${REPO}`,
 `${NUMBER}`, `${TITLE}`, `${URL}`, `${KIND}`, `${MODEL}`, `${STATE}`, `${STATE_LABEL}`,
 `${PROFILE}`, `${AGENT}`, `${AGENT_MODE}`, `${TRIGGER}`, `${INSTRUCTIONS}`, `${DELIVERABLE}`.
+
+### Hand-off retries
+
+`workflow.dispatch.handoff_retry` (hivecommons/hive#20877,
+`config.WorkflowHandoffRetryConfig`, `scheduler.WorkflowHandoffRetryPolicy`) bounds how often a
+hand-off that was not started is made again. Every field is optional; zero takes the default.
+
+| Key | Default | Bound | Meaning |
+|-----|---------|-------|---------|
+| `max_attempts` | 3 | 10 | Hand-offs of one item and state in all, the first included |
+| `cooldown_s` | 1800 (30 minutes) | 7 days | Wait before handing the item back to the same agent, counted from when the hand-off was found not started. It doubles with every attempt already made |
+| `max_cooldown_s` | 14400 (4 hours) | 7 days | The doubled wait stops here |
+
+The owner edits them on Settings → Repos, in the **Hand-off retries** row under the workflow
+dispatch profiles (shown once, under the first bound repository whose model hands items to a
+profile), saved through `PUT /api/workflows/dispatch/retry`; `GET /api/workflows` carries the
+configured, effective, default and largest values as `handoff_retry`. The next pass reads the
+live config.
+
+The pass plans a not-started hand-off again as follows:
+
+1. A **different** agent that qualifies (`WorkflowDispatchNeed.Exclude` names the agents that
+   already tried) gets it at once.
+2. When no other agent qualifies (a hive where only `quality` may open pull requests in the
+   repository, as on cncf/techdocs#335), it goes back to the agent the profile resolves to,
+   once the cooldown has passed (`WorkflowHandoffRetryPolicy.SameAgentRetryAt`). It does not
+   while that agent is paused or gated (`Eligible`), nor while the item carries a hold label or
+   `needs-human`. Until then the `item not handed off` line carries `same_agent_retry` with the
+   time it is due. The prompt tells the agent it was handed the item before and what the last
+   turn ended on.
+3. When `max_attempts` hand-offs were not started (`WorkflowDispatchEntry.Exhausted`), the item
+   is **parked** for a person: the pass labels it `needs-human` (the hive's existing park label,
+   which every lane already leaves alone) and posts **one** comment
+   (`scheduler.WorkflowHandoffParkComment`) with the number of hand-offs, the agents, the last
+   reason, what the agent last showed, and how to resend. The record keeps `parked_at`, so the
+   comment is posted once per run of attempts; a park that failed (a GitHub error) is tried
+   again on the next pass, and at most five items are parked per pass. No comment is posted
+   per attempt.
+
+**Send to *profile*** starts the count over: the owner's send is recorded as attempt 1 under the
+same key the governor's pass uses (hivecommons/hive#18902), and when the item was parked the
+`needs-human` label is removed once the kick lands. Removing the label by hand does not resend
+the item.
+
+**Why the agent did not start it.** When a kicked turn ends, the agent manager keeps the last
+eight lines the agent showed, without CLI chrome or the kick's own echo, masked by
+`logscrub.RedactPaneTokens` and cut to 600 characters (`crux.KickOutcome.Tail`). A hand-off
+found not started stores that excerpt, or the stand-down line when there is no excerpt, as
+`last_output` on its record in `workflow-dispatch.json` (scrubbed again and bounded to 600
+characters, `WorkflowHandoffLastOutputMaxRunes`). It appears on the `hand-off not started` and
+`item parked` log lines, in `dispatch[].not_started[].last_output` on `GET /api/workflows`, on the
+Settings → Repos line, and in the park comment.
 
 ## Ingest from cluster and from written specs (RFC phase 6)
 

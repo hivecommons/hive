@@ -555,6 +555,7 @@ without a class. Review submissions and review requests are always counted as
 | `main.maintainHeldPRMergeability` | `attention` |  |
 | `main.rfcCoverageForge.CreateComment` | `attention` |  |
 | `main.runEscalationSweep` | `attention` |  |
+| `main.workflowHandoffParker` | `attention` | one comment, with the `needs-human` label, when a workflow hand-off was not started `workflow.dispatch.handoff_retry.max_attempts` times ([#20877](https://github.com/hivecommons/hive/issues/20877)) |
 | `main.reviewFeedbackSweep.checkRuleReply` | `attention` |  |
 | `main.reviewFeedbackSweep.postNeedsHuman` | `attention` |  |
 | `main.reviewFeedbackSweep.proposeRuleHome` | `attention` |  |

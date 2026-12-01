@@ -22,11 +22,19 @@ import (
 //	        prompt_template: ""       # default: the built-in dispatch prompt
 //	      techdocs-verifier:
 //	        disabled: true            # never dispatch this profile automatically
+//	    handoff_retry:                # WorkflowHandoffRetryConfig
+//	      max_attempts: 3
+//	      cooldown_s: 1800
+//	      max_cooldown_s: 14400
 type WorkflowDispatchConfig struct {
 	// Enabled turns automatic dispatch on. Nil means true: a model that
 	// declares a dispatch target and a fleet with an agent to fill it
 	// dispatches out of the box. Dispatch also needs workflow.enabled.
 	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	// HandoffRetry bounds how often a hand-off that was not started is made
+	// again (WorkflowHandoffRetryConfig); nil takes every default. Read it
+	// through Config.WorkflowHandoffRetry.
+	HandoffRetry *WorkflowHandoffRetryConfig `yaml:"handoff_retry,omitempty" json:"handoff_retry,omitempty"`
 	// Profiles maps a model profile name to its hive-side settings.
 	Profiles map[string]WorkflowDispatchProfile `yaml:"profiles,omitempty" json:"profiles,omitempty"`
 }
