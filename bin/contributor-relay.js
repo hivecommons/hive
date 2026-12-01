@@ -1836,10 +1836,12 @@ function repoScopesFromEnv(env, count) {
   });
 }
 
+// The forge segment must match the hub's repoScopeID spelling exactly: the hub
+// names Forgejo repositories forgejo/<host>/<owner>/<repo> (ForgeForgejo).
 function canonicalRepositoryID(id) {
   if (typeof id !== 'string') return null;
   const parts = id.toLowerCase().split('/');
-  if (parts.length !== 4 || !['github', 'gitlab', 'gitea'].includes(parts[0])) return null;
+  if (parts.length !== 4 || !['github', 'gitlab', 'gitea', 'forgejo'].includes(parts[0])) return null;
   if (!/^[a-z0-9.-]+(?::[0-9]+)?$/.test(parts[1]) || parts.slice(1).some(p => p === '.' || p === '..')) return null;
   if (parts.slice(2).some(p => !/^[a-z0-9_.-]+$/.test(p))) return null;
   return parts.join('/');
