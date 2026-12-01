@@ -1,1 +1,0 @@
-- A PR that moves on from `stage/071-needs-author` or `stage/085-needs-decision`, for example to `stage/090-ready-for-human-merge`, no longer keeps notes saying it is still there: the status card drops its "held at 071" section, and the 085 needs-decision comment is edited to say it is superseded and where the PR is now (projectbluefin/server#653).
