@@ -39,6 +39,14 @@ const (
 	classifierCategoryBenign           = "benign"
 )
 
+// DefaultClassifierTimeoutSeconds is the endpoint request timeout used when
+// ioscan.classifier.timeout_s is unset; MaxClassifierTimeoutSeconds bounds
+// that key (hivecommons/hive#20784).
+const (
+	DefaultClassifierTimeoutSeconds = int(classifierTimeout / time.Second)
+	MaxClassifierTimeoutSeconds     = 300
+)
+
 // InjectionScore is a semantic prompt-injection classifier verdict.
 type InjectionScore struct {
 	Score     float64 `json:"score"`
@@ -184,6 +192,8 @@ type LLMClassifierConfig struct {
 	APIKey   string
 	Model    string
 	Client   ChatClient
+	// Timeout bounds each endpoint request; zero uses the 20s default.
+	Timeout time.Duration
 }
 
 type LLMClassifier struct {
@@ -204,11 +214,16 @@ func NewLLMClassifier(c LLMClassifierConfig) (*LLMClassifier, error) {
 		if endpoint == "" {
 			return nil, fmt.Errorf("ioscan classifier: no model endpoint resolved")
 		}
+		timeout := c.Timeout
+		if timeout <= 0 {
+			timeout = classifierTimeout
+		}
 		client = &openAIChatClient{
 			endpoint:   endpoint,
 			apiKey:     c.APIKey,
 			model:      model,
-			http:       &http.Client{Timeout: classifierTimeout},
+			http:       &http.Client{Timeout: timeout},
+			timeout:    timeout,
 			retryDelay: classifierRetryDelay,
 		}
 	}
@@ -291,6 +306,8 @@ type openAIChatClient struct {
 	apiKey   string
 	model    string
 	http     *http.Client
+	// timeout bounds each request; zero uses classifierTimeout.
+	timeout time.Duration
 	// retryDelay is the pause before the single retry of a transient
 	// failure (see transientClassifierErr).
 	retryDelay time.Duration
@@ -299,7 +316,7 @@ type openAIChatClient struct {
 // transientClassifierErr marks a failure the endpoint is likely to recover
 // from on the next request: a rate limit, a gateway/upstream 5xx, or a
 // connection dropped before a reply. Timeouts are deliberately not transient
-// so a hung backend costs one classifierTimeout per string, not two.
+// so a hung backend costs one request timeout per string, not two.
 type transientClassifierErr struct{ err error }
 
 func (e *transientClassifierErr) Error() string { return e.err.Error() }
@@ -394,7 +411,11 @@ func isTimeoutErr(err error) bool {
 }
 
 func (c *openAIChatClient) completeOnce(ctx context.Context, body []byte) (string, error) {
-	reqCtx, cancel := context.WithTimeout(ctx, classifierTimeout)
+	timeout := c.timeout
+	if timeout <= 0 {
+		timeout = classifierTimeout
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, config.LiteLLMChatCompletionsURL(c.endpoint), bytes.NewReader(body))
 	if err != nil {
