@@ -18,6 +18,7 @@ import (
 	"github.com/hivecommons/hive/pkg/issueshape"
 	"github.com/hivecommons/hive/pkg/prosefilter"
 	"github.com/hivecommons/hive/pkg/reviewgate"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // The forge request relay (hivecommons/hive#19670, #19494 item 5).
@@ -38,6 +39,8 @@ import (
 //     the agent's scope.
 //   - A pull request must be allowed by the repo's open-PRs mode
 //     (repo_policies[].open_prs, repo_open_prs.go), as on GitHub.
+//   - A non-default PR base is checked against change requests in all states;
+//     a person's branch is refused unless its PR requires a merge commit.
 //   - Every pull request opened here carries the ready-for-review gate label,
 //     so a human releases it. The GitHub relay's self-authorization,
 //     reporter-trust and duplicate-claim checks read GitHub data and are not
@@ -305,6 +308,21 @@ func (r *forgeRequestRelay) settle(path, suffix string, transient bool) {
 	}
 }
 
+// forgeRepoChangeRequestsForSource must include every state, or fail closed.
+var forgeRepoChangeRequestsForSource = func(ctx context.Context, cfg *config.Config, repo, branch string) ([]forge.ChangeRequest, error) {
+	l, err := forgeListerForRepo(cfg, repo)
+	if err != nil {
+		return nil, err
+	}
+	reader, ok := l.(interface {
+		ListChangeRequestsForSource(context.Context, string, string) ([]forge.ChangeRequest, error)
+	})
+	if !ok {
+		return nil, fmt.Errorf("forge cannot list change requests in all states")
+	}
+	return reader.ListChangeRequestsForSource(ctx, repo, branch)
+}
+
 func (r *forgeRequestRelay) handlePR(ctx context.Context, path string) {
 	var req github.PRRequest
 	fail := func(msg string) { writeRelayResult(path, github.PRResponse{OK: false, Error: msg, At: r.stamp()}) }
@@ -346,6 +364,39 @@ func (r *forgeRequestRelay) handlePR(ctx context.Context, path string) {
 		fail("PR body rejected: a pull request needs a title and a body")
 		r.settle(path, ".rejected", false)
 		return
+	}
+	// A person's closed PR may be reopened after the stacked PR merges.
+	base := strings.TrimPrefix(strings.TrimSpace(req.Base), "refs/heads/")
+	if base != "" {
+		def, err := forgeRepoDefaultBranch(ctx, cfg, req.Repo)
+		if err != nil {
+			fail("PR " + github.GatePersonPRBase + " check: could not resolve the default branch: " + err.Error())
+			r.settle(path, "", true)
+			return
+		}
+		if base != def {
+			crs, err := forgeRepoChangeRequestsForSource(ctx, cfg, req.Repo, base)
+			if err != nil {
+				fail("PR " + github.GatePersonPRBase + " check: could not list change requests: " + err.Error())
+				r.settle(path, "", true)
+				return
+			}
+			for _, cr := range crs {
+				if cr.Number <= 0 || strings.TrimSpace(cr.Author) == "" {
+					fail("PR " + github.GatePersonPRBase + " check: change request has no number or author")
+					r.settle(path, "", true)
+					return
+				}
+				// Configured forge account names can be personal PAT users, so
+				// they are not proof that the hive opened this change request.
+				if stagelabels.HasMergeCommitLabel(cr.Labels) {
+					continue
+				}
+				fail(fmt.Sprintf("PR %s rejected: base %q is the source branch of #%d opened by %s; hive lanes may not stack work on a person's PR branch. Use the default branch or ask a maintainer to add %s", github.GatePersonPRBase, base, cr.Number, cr.Author, stagelabels.MergeCommitLabel))
+				r.settle(path, ".rejected", false)
+				return
+			}
+		}
 	}
 	w, err := forgeRelayWriterForRepo(cfg, req.Repo)
 	if err != nil {

@@ -99,18 +99,20 @@ type glIssue struct {
 // glMergeRequest is the subset of a GitLab merge request we map onto
 // ChangeRequest.
 type glMergeRequest struct {
-	IID          int       `json:"iid"`
-	Title        string    `json:"title"`
-	State        string    `json:"state"`
-	Labels       []string  `json:"labels"`
-	WebURL       string    `json:"web_url"`
-	CreatedAt    time.Time `json:"created_at"`
-	Draft        bool      `json:"draft"`
-	WorkInProg   bool      `json:"work_in_progress"`
-	SourceBranch string    `json:"source_branch"`
-	TargetBranch string    `json:"target_branch"`
-	SHA          string    `json:"sha"`
-	Author       glUser    `json:"author"`
+	IID             int       `json:"iid"`
+	Title           string    `json:"title"`
+	State           string    `json:"state"`
+	Labels          []string  `json:"labels"`
+	WebURL          string    `json:"web_url"`
+	CreatedAt       time.Time `json:"created_at"`
+	Draft           bool      `json:"draft"`
+	WorkInProg      bool      `json:"work_in_progress"`
+	SourceBranch    string    `json:"source_branch"`
+	TargetBranch    string    `json:"target_branch"`
+	SourceProjectID int       `json:"source_project_id"`
+	TargetProjectID int       `json:"target_project_id"`
+	SHA             string    `json:"sha"`
+	Author          glUser    `json:"author"`
 }
 
 // projectSlug resolves a repo argument into a GitLab project path. GitLab
@@ -225,6 +227,60 @@ func (f *gitLabForge) ListOpenChangeRequests(ctx context.Context, repo string) (
 		return nil, fmt.Errorf("gitlab: list merge requests for %q: %w", slug, err)
 	}
 	return out, nil
+}
+
+// ListChangeRequestsForSource includes MRs in every state and fails if the
+// bounded listing is incomplete.
+func (f *gitLabForge) ListChangeRequestsForSource(ctx context.Context, repo, branch string) ([]ChangeRequest, error) {
+	slug := f.projectSlug(repo)
+	endpoint := fmt.Sprintf("/projects/%s/merge_requests", url.PathEscape(slug))
+	q := url.Values{"state": {"all"}, "scope": {"all"}, "source_branch": {branch}, "per_page": {strconv.Itoa(gitLabPerPage)}}
+	var out []ChangeRequest
+	page := 1
+	for range gitLabMaxPages {
+		q.Set("page", strconv.Itoa(page))
+		body, nextHeader, err := f.getRaw(ctx, endpoint, q)
+		if err != nil {
+			return nil, err
+		}
+		next, err := parseGitLabNextPage(nextHeader)
+		if err != nil {
+			return nil, err
+		}
+		var mrs []glMergeRequest
+		if err := json.Unmarshal(body, &mrs); err != nil {
+			return nil, fmt.Errorf("gitlab: decoding merge requests: %w", err)
+		}
+		if mrs == nil {
+			return nil, fmt.Errorf("gitlab: merge request listing is not an array")
+		}
+		for _, mr := range mrs {
+			if mr.SourceBranch == "" {
+				return nil, fmt.Errorf("gitlab: merge request !%d has no source branch", mr.IID)
+			}
+			if mr.SourceBranch == branch {
+				if mr.SourceProjectID == 0 || mr.TargetProjectID == 0 {
+					return nil, fmt.Errorf("gitlab: merge request !%d has no source or target project", mr.IID)
+				}
+				if mr.SourceProjectID == mr.TargetProjectID {
+					out = append(out, ChangeRequest{Number: mr.IID, Author: mr.Author.Username, Labels: normalizeLabels(mr.Labels), SourceBranch: mr.SourceBranch})
+				}
+			}
+		}
+		if next == 0 {
+			if len(mrs) < gitLabPerPage {
+				return out, nil
+			}
+			// Some deployments omit pagination headers. A full page is not
+			// evidence that the listing ended, so probe the next page.
+			next = page + 1
+		}
+		if next <= page {
+			return nil, fmt.Errorf("gitlab: merge request pagination did not advance from page %d to %d", page, next)
+		}
+		page = next
+	}
+	return nil, fmt.Errorf("gitlab: merge request listing exceeded %d pages", gitLabMaxPages)
 }
 
 // --- Write path ---
@@ -499,11 +555,15 @@ func (f *gitLabForge) paginate(ctx context.Context, endpoint string, q url.Value
 	page := 1
 	for i := 0; i < gitLabMaxPages; i++ {
 		q.Set("page", strconv.Itoa(page))
-		body, nextPage, err := f.getRaw(ctx, endpoint, q)
+		body, nextHeader, err := f.getRaw(ctx, endpoint, q)
 		if err != nil {
 			return err
 		}
 		if err := fn(body); err != nil {
+			return err
+		}
+		nextPage, err := parseGitLabNextPage(nextHeader)
+		if err != nil {
 			return err
 		}
 		if nextPage == 0 {
@@ -526,16 +586,15 @@ func (f *gitLabForge) getJSON(ctx context.Context, endpoint string, q url.Values
 	return nil
 }
 
-// getRaw issues a GET against the API and returns the body plus the parsed
-// X-Next-Page header (0 when absent/last page).
-func (f *gitLabForge) getRaw(ctx context.Context, endpoint string, q url.Values) (body []byte, nextPage int, err error) {
+// getRaw issues a GET against the API and returns the body and X-Next-Page header.
+func (f *gitLabForge) getRaw(ctx context.Context, endpoint string, q url.Values) (body []byte, nextHeader string, err error) {
 	u := f.baseURL + gitLabAPIPath + endpoint
 	if enc := q.Encode(); enc != "" {
 		u += "?" + enc
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return nil, 0, fmt.Errorf("building request: %w", err)
+		return nil, "", fmt.Errorf("building request: %w", err)
 	}
 	if f.token != "" {
 		req.Header.Set(gitLabTokenHeader, f.token)
@@ -544,24 +603,30 @@ func (f *gitLabForge) getRaw(ctx context.Context, endpoint string, q url.Values)
 
 	resp, err := f.http.Do(req)
 	if err != nil {
-		return nil, 0, fmt.Errorf("request to %s: %w", endpoint, err)
+		return nil, "", fmt.Errorf("request to %s: %w", endpoint, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	data, readErr := io.ReadAll(resp.Body)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, 0, fmt.Errorf("gitlab API %s returned status %d: %s", endpoint, resp.StatusCode, truncate(string(data), 200))
+		return nil, "", fmt.Errorf("gitlab API %s returned status %d: %s", endpoint, resp.StatusCode, truncate(string(data), 200))
 	}
 	if readErr != nil {
-		return nil, 0, fmt.Errorf("reading body from %s: %w", endpoint, readErr)
+		return nil, "", fmt.Errorf("reading body from %s: %w", endpoint, readErr)
 	}
 
-	if np := resp.Header.Get("X-Next-Page"); np != "" {
-		if parsed, convErr := strconv.Atoi(np); convErr == nil {
-			nextPage = parsed
-		}
+	return data, resp.Header.Get("X-Next-Page"), nil
+}
+
+func parseGitLabNextPage(header string) (int, error) {
+	if header == "" {
+		return 0, nil
 	}
-	return data, nextPage, nil
+	page, err := strconv.Atoi(header)
+	if err != nil || page <= 0 {
+		return 0, fmt.Errorf("gitlab: invalid X-Next-Page %q", header)
+	}
+	return page, nil
 }
 
 // normalizeLabels guards against a nil labels slice so downstream range/join

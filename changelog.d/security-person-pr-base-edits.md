@@ -1,0 +1,1 @@
+- Prevent agent pull requests from being retargeted or opened onto a person's pull request branch without the required merge-commit exemption; GitLab listings now reject invalid pagination headers rather than silently returning incomplete results.

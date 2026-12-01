@@ -148,8 +148,9 @@ type gtPull struct {
 
 // gtBranch is the head/base branch shape on a Gitea pull request.
 type gtBranch struct {
-	Ref string `json:"ref"`
-	SHA string `json:"sha"`
+	Ref  string  `json:"ref"`
+	SHA  string  `json:"sha"`
+	Repo *gtRepo `json:"repo"`
 }
 
 // ownerRepo resolves a repo argument into Gitea owner + repo path segments. A
@@ -268,6 +269,46 @@ func (f *giteaForge) ListOpenChangeRequests(ctx context.Context, repo string) ([
 		return nil, fmt.Errorf("%s: list pull requests for %q: %w", f.label, slug, err)
 	}
 	return out, nil
+}
+
+// ListChangeRequestsForSource includes closed and merged PRs: they may be
+// reopened after a stacked PR merges. It fails if the listing exceeds 100
+// pages of 50 PRs or either repository cannot be established.
+func (f *giteaForge) ListChangeRequestsForSource(ctx context.Context, repo, branch string) ([]ChangeRequest, error) {
+	owner, name := f.ownerRepo(repo)
+	endpoint := fmt.Sprintf("/repos/%s/%s/pulls", url.PathEscape(owner), url.PathEscape(name))
+	q := url.Values{"state": {"all"}, "limit": {strconv.Itoa(giteaPerPage)}}
+	var out []ChangeRequest
+	for page := 1; page <= giteaMaxPages; page++ {
+		q.Set("page", strconv.Itoa(page))
+		var pulls []gtPull
+		if err := f.getJSON(ctx, endpoint, q, &pulls); err != nil {
+			return nil, err
+		}
+		if pulls == nil {
+			return nil, fmt.Errorf("%s: pull request listing is not an array", f.label)
+		}
+		for _, pr := range pulls {
+			if pr.Head.Ref == "" {
+				return nil, fmt.Errorf("%s: pull request #%d has no source branch", f.label, pr.Number)
+			}
+			if pr.Head.Ref == branch {
+				if pr.Head.Repo == nil || pr.Head.Repo.FullName == "" {
+					return nil, fmt.Errorf("%s: pull request #%d has no source repository", f.label, pr.Number)
+				}
+				if pr.Base.Repo == nil || pr.Base.Repo.FullName == "" {
+					return nil, fmt.Errorf("%s: pull request #%d has no target repository", f.label, pr.Number)
+				}
+				if strings.EqualFold(pr.Head.Repo.FullName, pr.Base.Repo.FullName) {
+					out = append(out, ChangeRequest{Number: pr.Number, Author: pr.User.Login, Labels: labelNames(pr.Labels), SourceBranch: pr.Head.Ref})
+				}
+			}
+		}
+		if len(pulls) < giteaPerPage {
+			return out, nil
+		}
+	}
+	return nil, fmt.Errorf("%s: pull request listing exceeded %d pages", f.label, giteaMaxPages)
 }
 
 // --- Write path ---
