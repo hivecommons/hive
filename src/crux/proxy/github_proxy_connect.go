@@ -226,7 +226,11 @@ func (p *GitHubProxy) handleTransparentTLS(conn net.Conn, peeked []byte) {
 	}
 	defer func() { _ = tlsClientConn.Close() }()
 
-	upstreamConn, err := p.dialUpstreamTLS(host+":443", host, upstreamDialTimeout)
+	dialTLS := p.dialUpstreamTLS
+	if p.interceptDial != nil {
+		dialTLS = p.interceptDial
+	}
+	upstreamConn, err := dialTLS(host+":443", host, upstreamDialTimeout)
 	if err != nil {
 		p.logger.Error("transparent proxy upstream dial failed", "host", host, "error_class", classifyDialError(err), "error", err)
 		return

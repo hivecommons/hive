@@ -1,9 +1,12 @@
 package proxy
 
 import (
+	"bufio"
 	"crypto/tls"
+	"crypto/x509"
 	"io"
 	"net"
+	"net/http"
 	"testing"
 	"time"
 
@@ -65,6 +68,11 @@ func TestConnectSessionPushUnderInjection(t *testing.T) {
 		if req.URL.Path != pushPath {
 			t.Errorf("forwarded path = %q, want %q", req.URL.Path, pushPath)
 		}
+		// Unchanged by #20983: injection forwards an unidentified caller,
+		// session or not, without credentials (rewriteGitHubAuth).
+		if got := req.Header.Get("Authorization"); got != "" {
+			t.Errorf("Authorization = %q, want it stripped for an unidentified caller under injection", got)
+		}
 	})
 
 	t.Run("unknown uid refused", func(t *testing.T) {
@@ -87,14 +95,95 @@ func TestConnectSessionPushUnderInjection(t *testing.T) {
 		h.wantIntercepted(t, "github.com:443")
 		go func() { _, _ = io.WriteString(conn, rawPush(pushPath, laneCommitPush(t))) }()
 		assertPersonPRRefused(t, conn)
+		if req := h.forwarded(sniQuietWait); req != nil {
+			t.Fatalf("refused push reached GitHub: %s %s", req.Method, req.URL.Path)
+		}
+	})
+
+	t.Run("socket lookup miss stays guarded", func(t *testing.T) {
+		p, client, server := sessionGuardProxy(t, sessionUIDFixture, true)
+		// The socket table holds no row for this connection's port.
+		writeProcNetTable(t, procNetRow{peerPort(t, server) + 1, sessionUIDFixture})
+		h := newSNIConnectHarnessOn(t, p, "github.com:443", "", client, server)
+		conn := h.handshake(t, p, "github.com")
+		h.wantIntercepted(t, "github.com:443")
+		go func() { _, _ = io.WriteString(conn, rawPush(pushPath, laneCommitPush(t))) }()
+		assertPersonPRRefused(t, conn)
+		if req := h.forwarded(sniQuietWait); req != nil {
+			t.Fatalf("refused push reached GitHub: %s %s", req.Method, req.URL.Path)
+		}
 	})
 }
 
+// The transparent (iptables-redirected) path with injection on: a session
+// UID's push onto a person's PR branch is forwarded, and an unknown UID's is
+// refused, exactly as on the CONNECT path.
+func TestTransparentSessionPushUnderInjection(t *testing.T) {
+	t.Setenv("HIVE_GIT_BOT_EMAIL_DOMAIN", "")
+	setAutonomyRepoLevelForTest(t, sessionPushRepo, sessionPushRepoLevel)
+	const pushPath = "/" + sessionPushRepo + ".git/git-receive-pack"
+
+	for _, tc := range []struct {
+		name          string
+		uid           int
+		wantForwarded bool
+	}{
+		{"session uid forwarded", sessionUIDFixture, true},
+		{"unknown uid refused", unknownUIDFixture, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, client, server := sessionGuardProxy(t, tc.uid, true)
+			githubNear, githubFar := net.Pipe()
+			t.Cleanup(func() { _ = githubNear.Close(); _ = githubFar.Close() })
+			p.interceptDial = func(string, string, time.Duration) (net.Conn, error) { return githubNear, nil }
+			p.tunnelDial = func(host string) (net.Conn, error) {
+				t.Errorf("tunnel dialed %q: github.com must be intercepted under injection", host)
+				return nil, io.ErrClosedPipe
+			}
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				peeked := make([]byte, 1)
+				if _, err := server.Read(peeked); err != nil {
+					return
+				}
+				p.handleTransparentTLS(server, peeked)
+			}()
+			t.Cleanup(func() { _ = client.Close(); _ = server.Close(); <-done })
+
+			roots := x509.NewCertPool()
+			roots.AddCert(p.caX509)
+			conn := tls.Client(client, &tls.Config{ServerName: "github.com", RootCAs: roots, MinVersion: tls.VersionTLS12})
+			_ = client.SetDeadline(time.Now().Add(laneRelayTestTimeout))
+			if err := conn.Handshake(); err != nil {
+				t.Fatalf("handshake against the proxy CA failed, so github.com was not intercepted: %v", err)
+			}
+			go func() { _, _ = io.WriteString(conn, rawPush(pushPath, laneCommitPush(t))) }()
+
+			_ = githubFar.SetReadDeadline(time.Now().Add(laneRelayTestTimeout))
+			if !tc.wantForwarded {
+				assertPersonPRRefused(t, conn)
+				_ = githubFar.SetReadDeadline(time.Now().Add(sniQuietWait))
+			}
+			req, err := http.ReadRequest(bufio.NewReader(githubFar))
+			switch {
+			case tc.wantForwarded && err != nil:
+				t.Fatalf("a person's session push was not forwarded: %v", err)
+			case tc.wantForwarded && req.URL.Path != pushPath:
+				t.Errorf("forwarded path = %q, want %q", req.URL.Path, pushPath)
+			case !tc.wantForwarded && err == nil:
+				t.Fatalf("refused push reached GitHub: %s %s", req.Method, req.URL.Path)
+			}
+		})
+	}
+}
+
 // With injection off, a session UID that CONNECTs to an IP literal and then
-// speaks TLS for github.com gets a plain tunnel, as before #20837: its
-// ClientHello reaches the CONNECT target byte for byte and nothing is
-// intercepted. Any other unidentified caller is intercepted
-// (TestConnectIPLiteralGitHubSNIGoesThroughGuard).
+// speaks TLS for github.com is tunneled, as before #20837: its ClientHello
+// reaches the CONNECT target byte for byte and nothing is intercepted. Any
+// other unidentified caller is intercepted
+// (TestConnectIPLiteralGitHubSNIGoesThroughGuard). This pins #20875's
+// session carve-out on the CONNECT path alongside the injected-path tests.
 func TestConnectSessionIPLiteralTunneled(t *testing.T) {
 	p, client, server := sessionGuardProxy(t, sessionUIDFixture, false)
 	h := newSNIConnectHarnessOn(t, p, githubIPLiteral, "", client, server)

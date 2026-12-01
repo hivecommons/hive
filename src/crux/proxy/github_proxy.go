@@ -278,7 +278,8 @@ type GitHubProxy struct {
 
 	// connectTunnelDial and interceptDial, when set, override the raw leg of a
 	// CONNECT tunnel (openTunnelUpstream) and the TLS leg of an intercepted
-	// CONNECT (interceptConnect). Test seams only; production leaves them nil.
+	// CONNECT (interceptConnect) or transparent MITM (handleTransparentTLS).
+	// Test seams only; production leaves them nil.
 	connectTunnelDial func(hostport string) (net.Conn, error)
 	interceptDial     func(hostport, serverName string, timeout time.Duration) (net.Conn, error)
 
