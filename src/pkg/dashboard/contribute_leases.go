@@ -44,6 +44,7 @@ type taskLease struct {
 	identity string
 	taskID   string
 	repo     string
+	forge    string
 	number   int
 	// key is the canonical, source-aware work-item identity (worksource.Ref.Key —
 	// the same spelling WSTaskAssign.identityKey produces). It is carried so the
@@ -248,7 +249,7 @@ func (h *ContributeWSHub) recordLeaseForKey(identity, taskID, repo string, numbe
 	return h.recordLeaseForKeyStage(identity, taskID, repo, number, key, tier, "", gen, now)
 }
 
-func (h *ContributeWSHub) recordLeaseForKeyStage(identity, taskID, repo string, number int, key, tier, stage string, gen uint64, now time.Time) error {
+func (h *ContributeWSHub) recordLeaseForKeyStage(identity, taskID, repo string, number int, key, tier, stage string, gen uint64, now time.Time, forge ...string) error {
 	if identity == "" || taskID == "" {
 		return nil
 	}
@@ -289,10 +290,15 @@ func (h *ContributeWSHub) recordLeaseForKeyStage(identity, taskID, repo string, 
 			}
 		}
 	}
+	forgeName := ""
+	if len(forge) > 0 {
+		forgeName = forge[0]
+	}
 	h.leases[k] = &taskLease{
 		identity:        identity,
 		taskID:          taskID,
 		repo:            repo,
+		forge:           forgeName,
 		number:          number,
 		key:             key,
 		tier:            tier,
@@ -1090,6 +1096,7 @@ type persistedLease struct {
 	Identity        string                     `json:"identity"`
 	TaskID          string                     `json:"task_id"`
 	Repo            string                     `json:"repo"`
+	Forge           string                     `json:"forge,omitempty"`
 	Number          int                        `json:"number"`
 	Key             string                     `json:"key,omitempty"`
 	Title           string                     `json:"title,omitempty"`
@@ -1214,6 +1221,7 @@ func (h *ContributeWSHub) saveLeasesLocked() error {
 			Identity:        l.identity,
 			TaskID:          l.taskID,
 			Repo:            l.repo,
+			Forge:           l.forge,
 			Number:          l.number,
 			Key:             l.key,
 			Title:           l.title,
@@ -1386,6 +1394,7 @@ func (h *ContributeWSHub) loadLeases() {
 			identity:        rec.Identity,
 			taskID:          rec.TaskID,
 			repo:            rec.Repo,
+			forge:           rec.Forge,
 			number:          rec.Number,
 			key:             key,
 			title:           rec.Title,

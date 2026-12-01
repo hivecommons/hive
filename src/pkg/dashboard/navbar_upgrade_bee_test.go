@@ -96,7 +96,7 @@ func TestUpgradeBeeHostsDoNotClipOrbit(t *testing.T) {
 func TestNavbarUpgradePillCannotCoverCenterAgents(t *testing.T) {
 	html := indexHTML(t)
 	for _, want := range []string{
-		`--topbar-grid-columns: auto minmax(0, 1fr) auto;`,
+		`--topbar-grid-columns: auto minmax(var(--topbar-center-min, 0px), 1fr) auto;`,
 		`.oc-topbar-center { container: navbar-center / inline-size; position: relative; z-index: 1; justify-self: stretch;`,
 		`.oc-topbar-right { position: relative; z-index: 2;`,
 		`flex-wrap: nowrap;`,

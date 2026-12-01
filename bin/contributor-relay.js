@@ -175,6 +175,8 @@ const CONTRIBUTOR_LOGIN = (process.env.HIVE_CONTRIBUTOR_USERNAME || '').trim();
 const GH_TOKEN_CACHE = process.env.HIVE_GH_TOKEN_CACHE || (fs.existsSync('/var/run/hive-metrics')
   ? '/var/run/hive-metrics/contributor-gh-token.cache'
   : '/tmp/hive-gh-token.cache');
+// Forgejo credentials must never be made available to GitHub tooling.
+const FORGEJO_TOKEN_CACHE = GH_TOKEN_CACHE + '.forgejo';
 const TASK_FILE = process.env.HIVE_TASK_FILE || '/tmp/contributor-task.json';
 const CONTRIBUTOR_CONFIG_DIR = process.env.HIVE_CONTRIBUTOR_CONFIG_DIR || path.join(process.env.HOME || process.cwd(), '.config', 'hive');
 const CONTRIBUTOR_ENV_FILE = process.env.HIVE_CONTRIBUTOR_ENV || path.join(CONTRIBUTOR_CONFIG_DIR, 'contributor.env');
@@ -1654,7 +1656,7 @@ const RELAY_PROTOCOL_VERSION = '1.4';
 // contributorProtocolVersion), so RELAY_PROTOCOL_VERSION is deliberately NOT
 // bumped here and stays in step with the hub, keeping
 // TestRelayProtocolVersionMatchesHub honest.
-const RELAY_CAPABILITIES = ['quota_preflight_v1', 'standby_v1', 'run-stage', 'fix_pr_interrupt_v1'];
+const RELAY_CAPABILITIES = ['quota_preflight_v1', 'standby_v1', 'run-stage', 'fix_pr_interrupt_v1', 'forgejo_contributor_v1'];
 
 // ── Stage-072 `fix-pr` interrupts (hivecommons/hive#12436) ──────────────────
 // When one of this contributor's earlier PRs goes red the hub pushes a
@@ -4085,6 +4087,64 @@ function installTaskMCPConfig(mcp) {
   }
 }
 
+function forgejoBase(task) {
+  if (!task || task.forge !== 'forgejo' || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(task.repo || '') ||
+      task.repo.split('/').some(part => part === '.' || part === '..')) return '';
+  try {
+    const u = new URL(task.forge_url);
+    if (u.protocol !== 'https:' || u.username || u.password ||
+        u.search || u.hash || (u.pathname !== '/' && u.pathname !== '') ||
+        u.host.toLowerCase() !== String(task.host || '').toLowerCase()) return '';
+    return u.origin;
+  } catch (_) { return ''; }
+}
+
+function injectForgejoToken(token) {
+  const temporary = `${FORGEJO_TOKEN_CACHE}.${randomUUID()}`;
+  try {
+    fs.mkdirSync(path.dirname(FORGEJO_TOKEN_CACHE), { recursive: true });
+    fs.writeFileSync(temporary, token, { mode: 0o600, flag: 'wx' });
+    fs.renameSync(temporary, FORGEJO_TOKEN_CACHE);
+    return true;
+  } catch (_) {
+    try { fs.unlinkSync(temporary); } catch (_) {}
+    return false;
+  }
+}
+
+// forgejoTaskBranch is the one branch a Forgejo task's PR may come from. Every
+// contributor task on a repo shares one Forgejo user (contributor_login), so the
+// PR author alone cannot tell this task's PR from another contributor's.
+function forgejoTaskBranch(task) {
+  const id = String((task && task.task_id) || '').replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[-.]+|[-.]+$/g, '');
+  return id ? `hive-task/${id}` : '';
+}
+
+// forgejoAPIAllowed keeps the relay's own Forgejo calls on the task's
+// repository (plus GET /user): the credential is meant for that repository
+// alone, so the relay never sends it anywhere else.
+function forgejoAPIAllowed(task, method, endpoint) {
+  if (endpoint === '/user') return method === 'GET';
+  const prefix = `/repos/${task.repo}/`;
+  return endpoint.startsWith(prefix) && !endpoint.slice(prefix.length).split('/').some(part => part === '..' || part === '.' || part === '');
+}
+
+function forgejoAPI(task, method, endpoint, body) {
+  const base = forgejoBase(task);
+  if (!base || !/^\/[A-Za-z0-9_./%-]+$/.test(endpoint) || !forgejoAPIAllowed(task, method, endpoint)) throw new Error('invalid Forgejo target');
+  const token = fs.readFileSync(FORGEJO_TOKEN_CACHE, 'utf8').trim();
+  if (!token || /[\r\n]/.test(token)) throw new Error('missing Forgejo credential');
+  // curl reads the header from stdin, not argv or a URL. No redirect following.
+  const quote = s => `"${String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+  let config = `url = ${quote(base + '/api/v1' + endpoint)}\nheader = ${quote('Authorization: token ' + token)}\n`;
+  config += `request = ${quote(method)}\nheader = "Content-Type: application/json"\n`;
+  if (body !== undefined) config += `data = ${quote(JSON.stringify(body))}\n`;
+  try {
+    const raw = execFileSync('curl', ['-q', '--config', '-', '--silent', '--show-error', '--fail', '--max-time', '20'], { input: config, encoding: 'utf8', timeout: 21000, stdio: ['pipe', 'pipe', 'pipe'] });
+    return raw ? JSON.parse(raw) : null;
+  } catch (_) { throw new Error('Forgejo API request failed'); }
+}
+
 const CLI_READY_POLL_MS = 2000;
 const CLI_READY_TIMEOUT_MS = 600000;
 const CONTAINER_NAME = process.env.HIVE_CONTAINER_NAME || 'hive-contributor';
@@ -5530,6 +5590,11 @@ const WORKSPACE_DIR_VARIABLE = /\$\{?HIVE_WORKSPACE_DIR\}?/g;
 function resolveTaskPrompt(task) {
   const prompt = task.prompt || `Work on ${task.kind} ${taskDisplay(task)}: ${task.title || ''}`;
   const resolved = prompt.replace(WORKSPACE_DIR_VARIABLE, TASK_WORKSPACE_DIR);
+  if (task.forge === 'forgejo') {
+    const withCache = resolved.replace(/\$\{HIVE_FORGEJO_TOKEN_CACHE\}/g, shellQuote(FORGEJO_TOKEN_CACHE));
+    const branch = forgejoTaskBranch(task);
+    return branch ? `${withCache}\n\nName your branch exactly ${branch} and open the pull request from it; a PR from any other branch is not credited to this task.` : withCache;
+  }
   if (task.kind !== FIX_PR_KIND) return resolved;
   return `${resolved}\n\n${FIX_PR_SIGNOFF_REQUIREMENT}`;
 }
@@ -5926,6 +5991,7 @@ function runHeadlessTask(task) {
     }
     finish(() => {
       const prFinding = resolveTaskPR(outScan, {
+        task,
         repo: task.repo,
         taskId: task.task_id,
         taskStartedAt: taskAssignedAt,
@@ -7173,10 +7239,13 @@ function captureTmuxLines(n) {
 // not refuted, so the order only decides which candidate wins when several
 // survive (gh offline: every one is UNKNOWN) and how many gh lookups a pane
 // full of researched PRs costs before the real one is reached.
-function detectPRURLs(lines, repo) {
+function detectPRURLs(lines, repo, task) {
   if (!Array.isArray(lines) || lines.length === 0) return [];
-  // Matches https://github.com/<owner>/<repo>/pull/<number>, capturing owner/repo.
-  const PR_URL_RE = /https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/\d+/g;
+  const base = task && task.forge === 'forgejo' ? forgejoBase(task) : 'https://github.com';
+  if (!base) return [];
+  const escaped = base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const prPath = task && task.forge === 'forgejo' ? 'pulls' : 'pull';
+  const PR_URL_RE = new RegExp(`${escaped}/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/${prPath}/\\d+`, 'g');
   // #7862: agents cite their own PR by number on the verdict line ("complete
   // — PR #198 delivers …") at least as often as by URL. With the task repo
   // known, that IS a candidate — synthesized as the repo's URL and put
@@ -7206,7 +7275,7 @@ function detectPRURLs(lines, repo) {
     if (verdictLine && repo) {
       PR_REF_RE.lastIndex = 0;
       while ((m = PR_REF_RE.exec(line)) !== null) {
-        bucket.push(`https://github.com/${repo}/pull/${m[1]}`);
+        bucket.push(`${base}/${repo}/${task && task.forge === 'forgejo' ? 'pulls' : 'pull'}/${m[1]}`);
       }
     }
   }
@@ -7442,6 +7511,36 @@ function prLookupErrorDetail(e) {
 // rather than that the agent researched it.
 function verifyTaskPR(url, opts) {
   if (!url) return { status: PR_ATTRIBUTION_UNKNOWN, reason: 'no candidate URL' };
+  if (opts && opts.task && opts.task.forge === 'forgejo') {
+    try {
+      const task = opts.task;
+      const base = forgejoBase(task);
+      const prefix = `${base}/${task.repo}/pulls/`;
+      if (!base || !url.startsWith(prefix) || !/^\d+$/.test(url.slice(prefix.length))) throw new Error('invalid PR');
+      const pr = forgejoAPI(task, 'GET', `/repos/${task.repo}/pulls/${url.slice(prefix.length)}`);
+      // The hub names the Forgejo user the credential acts as; GET /user is
+      // only the fallback, since a repository-limited credential may not read it.
+      let login = typeof task.forge_login === 'string' ? task.forge_login.trim() : '';
+      if (!login) {
+        const user = forgejoAPI(task, 'GET', '/user');
+        login = user && typeof user.login === 'string' ? user.login.trim() : '';
+      }
+      if (!login || !pr || !pr.user || !pr.user.login) throw new Error('missing author');
+      const branch = forgejoTaskBranch(task);
+      const head = pr.head && typeof pr.head.ref === 'string' ? pr.head.ref : '';
+      if (!branch || head !== branch) {
+        return { status: PR_ATTRIBUTION_REFUTED, reason: `opened from ${head || 'an unknown branch'}, not this task's branch ${branch}` };
+      }
+      const evidence = prAttributionEvidence({ author: pr.user, createdAt: pr.created_at, mergedAt: pr.merged_at }, { ...opts, contributorLogin: login });
+      // The integration user is shared across tasks, and so is push access to
+      // the task branch; author, timestamp and branch can refute a PR but
+      // cannot prove which task opened it.
+      return evidence.status === PR_ATTRIBUTION_REFUTED ? evidence :
+        { status: PR_ATTRIBUTION_UNKNOWN, reason: 'shared Forgejo integration user cannot identify this task' };
+    } catch (_) {
+      return { status: PR_ATTRIBUTION_UNKNOWN, reason: 'could not query Forgejo' };
+    }
+  }
   let meta = null;
   try {
     // stderr is piped, not inherited and not sent to /dev/null: it is how the
@@ -7502,7 +7601,7 @@ const PR_ATTRIBUTION_MAX_LOOKUPS = 8;
 
 function resolveTaskPR(lines, opts) {
   const o = opts || {};
-  const candidates = detectPRURLs(lines, o.repo);
+  const candidates = detectPRURLs(lines, o.repo, o.task);
   if (candidates.length === 0) return { url: '', evidence: null, suppressesVerdict: false };
   let evidence = null;
   const budget = Math.min(candidates.length, PR_ATTRIBUTION_MAX_LOOKUPS);
@@ -8362,6 +8461,7 @@ function relaunchCLI() {
 // visible at its single call site rather than buried in a compound helper.
 function dropTaskCredential() {
   try { fs.unlinkSync(GH_TOKEN_CACHE); } catch (_) {}
+  try { fs.unlinkSync(FORGEJO_TOKEN_CACHE); } catch (_) {}
   tokenExpiresAt = null;
   // The credential this failure was ABOUT is gone, so the condition dies with
   // it — otherwise a stale "refresh failed" would colour the next task's
@@ -9365,6 +9465,12 @@ function postUnaddressedNotesComment(prURL, notes) {
     'The contributor\'s advisor posted these after the final verdict; the agent had no further turn to address them. Recorded here for the reviewer.\n\n' +
     notes.map(n => `- ${n}`).join('\n') +
     '\n\n<sub>-- hive contributor relay (#7879)</sub>';
+  if (currentTask && currentTask.forge === 'forgejo') {
+    // A Forgejo task credential carries no write:issue scope, and a PR
+    // comment is an issue comment on Forgejo, so the notes stay in the log.
+    console.log(`Not posting ${notes.length} unaddressed advisor note(s) to ${prURL}: a Forgejo task credential carries no write:issue scope`);
+    return;
+  }
   try {
     execSync(`gh pr comment ${shellQuote(prURL)} --body ${shellQuote(body)} 2>/dev/null`, {
       encoding: 'utf8',
@@ -9423,6 +9529,10 @@ function markIssueLabel(task, reason, label, description, issueTag, beforeLabel)
   const hub = task._hub || hubs[activeHubIndex];
   if (!hubGrantsIssuesWrite(hub)) {
     console.log(`Task ${task.task_id}: ${issueTag} verdict on ${task.repo}#${task.number}, but the task credential does not carry issues:write — leaving the '${label}' label to a human; the hub's cooldown holds the issue`);
+    return;
+  }
+  if (task.forge === 'forgejo') {
+    console.log(`Task ${task.task_id}: ${issueTag} verdict on ${task.repo}#${task.number}, but a Forgejo task credential carries no write:issue scope, so the relay leaves the '${label}' label to a human; the hub's cooldown holds the issue`);
     return;
   }
   let token = null;
@@ -9551,6 +9661,10 @@ function markIssueAlreadyDone(task, reason) {
     console.log(`Task ${task.task_id}: already-done verdict on ${task.repo}#${task.number}, but the task credential does not carry issues:write — leaving the '${ALREADY_DONE_WORKFLOW_LABEL}' label to the hub or a human; the hub's already-done hold suppresses re-offer (#8477)`);
     return;
   }
+  if (task.forge === 'forgejo') {
+    console.log(`Task ${task.task_id}: already-done verdict on ${task.repo}#${task.number}, but a Forgejo task credential carries no write:issue scope, so the relay leaves the '${ALREADY_DONE_WORKFLOW_LABEL}' label to the hub or a human; the hub's already-done hold suppresses re-offer (#8477)`);
+    return;
+  }
   let token = null;
   try { token = fs.readFileSync(GH_TOKEN_CACHE, 'utf8').trim() || null; } catch (_) {}
   const env = token ? { ...process.env, GH_TOKEN: token } : process.env;
@@ -9642,7 +9756,7 @@ function finishCurrentTask({ completionSignal, summary, tmuxLines, prURL, noWork
       console.error('Failed to relaunch bob:', e.message);
     }
   }
-  const completedRepo = currentTask.repo;
+  const completedRepo = currentTask.forge === 'forgejo' ? '' : currentTask.repo;
   // #6664: a review cycle's own completion must not count as having shipped.
   // A review pushes fixes to PRs that already exist, so any PR URL on its
   // pane is one it was READING, and counting it would let each cycle re-arm
@@ -9665,7 +9779,7 @@ function finishCurrentTask({ completionSignal, summary, tmuxLines, prURL, noWork
   // the review cycle exists to follow up on. A completion is not a PR: the
   // counter used to conflate the two, so five consecutive no_work_needed
   // verdicts scheduled a review of a repo with nothing in it.
-  if (prURL && !completedWasReviewCycle) {
+  if (prURL && completedRepo && !completedWasReviewCycle) {
     prsShippedSinceReview++;
     if (completedRepo && !reposShippedSinceReview.includes(completedRepo)) {
       reposShippedSinceReview.push(completedRepo);
@@ -9892,6 +10006,7 @@ function onTaskProgressLeaseExpired() {
   const paneVerdict = leaseApiErrorState ? null : detectCompletionVerdict(paneScanLines);
   const completionVerdict = paneVerdict && paneVerdict.line !== deliveredVerdictBaseline ? paneVerdict : null;
   const prFinding = resolveTaskPR(paneScanLines, {
+    task: currentTask,
     repo: currentTask.repo,
     taskId: currentTask.task_id,
     taskStartedAt: taskAssignedAt,
@@ -10217,7 +10332,9 @@ function maybeRequestPRForClaimedComplete(tmuxLines, verdict, prFinding) {
   console.warn(`Task ${currentTask.task_id}: HIVE_VERDICT: complete is on the pane${verdict.reason ? ` (${JSON.stringify(verdict.reason)})` : ''} but no PR for this task exists — ` +
     `asking the agent once to open it or downgrade to no_work_needed (#7862)`);
   try {
-    tmuxSendNudge(PR_CLAIM_FOLLOWUP_MESSAGE);
+    tmuxSendNudge(currentTask.forge === 'forgejo'
+      ? 'Your verdict says complete, but no PR for this task exists. Open it now using the Forgejo API, then print HIVE_VERDICT: complete; or print HIVE_VERDICT: no_work_needed if nothing is shippable.'
+      : PR_CLAIM_FOLLOWUP_MESSAGE);
   } catch (e) {
     console.error('Failed to send the missing-PR follow-up; finalizing on the verdict as-is:', e.message);
     return false;
@@ -10601,6 +10718,7 @@ function progressTick() {
   const finalizing = verdictCompletes || (paneState === PANE_STATE_IDLE_COMPLETE && chromeIdleGraceElapsed);
   const prFinding = finalizing
     ? resolveTaskPR(paneScanLines, {
+      task: currentTask,
       repo: currentTask.repo,
       taskId: currentTask.task_id,
       taskStartedAt: taskAssignedAt,
@@ -11071,6 +11189,12 @@ function handleMessage(data, hub) {
       // Runs before interrupts, credentials, authorized-repo recording and
       // quota/continue-once accounting, using THIS hub's latest saved scope.
       if (refuseOutOfScopeAssignment(hub, msg)) break;
+      if ((msg.forge && msg.forge !== 'github' && msg.forge !== 'forgejo') ||
+          (msg.forge === 'forgejo' && (!forgejoBase(msg) || !/^[1-9]\d*$/.test(String(msg.number || '')))) ||
+          (currentTask && msg.kind === FIX_PR_KIND && (msg.forge === 'forgejo' || currentTask.forge === 'forgejo'))) {
+        sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: msg.task_id, reason: 'Invalid or unsupported Forgejo assignment', failure_kind: 'environment' });
+        break;
+      }
       if (hub.disabled) {
         sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: msg.task_id, reason: 'Hive disabled by contributor', failure_kind: 'environment' });
         break;
@@ -11178,13 +11302,21 @@ function handleMessage(data, hub) {
         break;
       }
       invalidateAllReadyRetries('task assigned');
+      // Every assignment drops the previous task's Forgejo credential, so a
+      // later GitHub task's agent cannot read a still-valid Forgejo token,
+      // and a Forgejo assignment drops the previous GitHub token for the
+      // same reason (a GitHub assignment rewrites it on accept).
+      try { fs.unlinkSync(FORGEJO_TOKEN_CACHE); } catch (_) {}
+      if (msg.forge === 'forgejo') {
+        try { fs.unlinkSync(GH_TOKEN_CACHE); } catch (_) {}
+      }
       currentTask = msg;
       currentTaskStartedAt = new Date().toISOString();
       // #6908: assignment is where a hub grants authority over a repo, so this
       // is where the review cycle's scope is earned. Recorded before anything
       // below can fail, and never cleared, so a PR opened during this task
       // stays reviewable for the rest of the session.
-      recordAuthorizedRepo(msg.repo);
+      if (msg.forge !== 'forgejo') recordAuthorizedRepo(msg.repo);
       // A continue-once override authorized exactly this one admission; consume
       // it now so it can never become a standing authorization to keep spending
       // (kubestellar/hive#6953). And claim this relay's share of the shared pool
@@ -11205,7 +11337,14 @@ function handleMessage(data, hub) {
       console.log(`Task assigned: ${sanitizeHubText(msg.kind)} ${sanitizeHubText(taskDisplay(msg))} — ${sanitizeHubText(msg.title)} (from ${hub.url})`);
       if (msg.kind === FIX_PR_KIND) console.log(`fix-pr ${fixPRLabel(msg)}: running as the primary task (no task was running)`);
       if (msg.github_token) {
-        injectGhToken(msg.github_token);
+        if (msg.forge === 'forgejo') {
+          if (!injectForgejoToken(msg.github_token)) {
+            failCurrentTask('Cannot store Forgejo task credential', { kind: 'environment' });
+            break;
+          }
+        } else {
+          injectGhToken(msg.github_token);
+        }
         tokenExpiresAt = msg.token_expires_at ? new Date(msg.token_expires_at).getTime() : null;
         // Fresh task, fresh credential: no inherited refresh failure (#5447).
         tokenRefreshFailedAt = null;
@@ -11263,13 +11402,20 @@ function handleMessage(data, hub) {
         break;
       }
       if (msg.github_token) {
-        injectGhToken(msg.github_token);
+        if (currentTask.forge === 'forgejo') {
+          if (!injectForgejoToken(msg.github_token)) {
+            failCurrentTask('Cannot store Forgejo task credential', { kind: 'environment' });
+            break;
+          }
+        } else {
+          injectGhToken(msg.github_token);
+        }
         tokenExpiresAt = msg.token_expires_at ? new Date(msg.token_expires_at).getTime() : null;
         // A delivered credential resolves any earlier renewal failure, and
         // re-arms the expiry warning for the new token's own window (#5447).
         tokenRefreshFailedAt = null;
         lastTokenExpiryWarnAt = 0;
-        console.log('GitHub token refreshed');
+        console.log('Task credential refreshed');
         noteAuditTokenEvent(auditFactsForTask(currentTask), 'token_renewed');
       }
       break;
@@ -11665,6 +11811,7 @@ process.on('SIGUSR1', handleProfileSwitchSignal);
 // cleanup() already dropped the credential (or none was ever written).
 process.on('exit', () => {
   try { fs.unlinkSync(GH_TOKEN_CACHE); } catch (_) {}
+  try { fs.unlinkSync(FORGEJO_TOKEN_CACHE); } catch (_) {}
 });
 
 // Test hook: when HIVE_RELAY_TEST_MODE=1 the relay exposes its internals and
@@ -11683,6 +11830,10 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     MCP_CONFIG_FILE,
     GH_TOKEN_CACHE,
     TASK_FILE,
+    forgejoBase,
+    forgejoAPI,
+    forgejoTaskBranch,
+    FORGEJO_TOKEN_CACHE,
     tokenLifetimeStatus,
     warnOnTokenExpiry,
     parseOAuthScopes,

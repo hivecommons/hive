@@ -147,6 +147,7 @@ var outboundSites = map[string]outboundSite{
 	"fixture.(*Server).attemptEffect":                    machine(reasonTestFixture),
 	"flue.(*Adapter).do":                                 machine(reasonModelPrompt),
 	"forge.(*gitLabForge).doRebase":                      machine(reasonStateOnly),
+	"forge.forgejoContributorRequest":                    machine("Forgejo contributor credential check: GET /user and an empty-body scope probe; no text"),
 	"github.PollDeviceFlowWithScope":                     machine(reasonAuth),
 	"msteams.(*Backend).getToken":                        machine(reasonAuth),
 	"llmrouter.(*Router).try":                            machine(reasonModelPrompt),

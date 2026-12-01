@@ -81,8 +81,14 @@ type Sweeper struct {
 	// BlockingLabels keep a pull request from merging (hold, the sentinel
 	// label, the exempt labels).
 	BlockingLabels []string
-	MergeMethod    string
-	MaxMerges      int
+	// ContributorLogins are Forgejo users shared by remote contributors
+	// (forgejo.integration.contributor_login, #20413). Any contributor's
+	// agent acts as them, so their automerge label is never a release and
+	// their PRs are never trusted for close-on-merge, whatever their
+	// repository permission.
+	ContributorLogins []string
+	MergeMethod       string
+	MaxMerges         int
 	// Mutation is the boundary merges and comments go through.
 	Mutation effects.Boundary
 	// Gate is the unsolicited write-back gate the close-on-merge sweep asks
@@ -234,6 +240,9 @@ func (s *Sweeper) tryMerge(ctx context.Context, api forge.SweepAPI, repo string,
 	labeler := add.Login
 	if strings.EqualFold(labeler, pr.Author) {
 		return skip("self-approved")
+	}
+	if s.isContributorLogin(labeler) {
+		return skip("labeler-is-contributor-identity")
 	}
 	// The label approves the head its adder saw. A push after it, by the
 	// author or anyone else, leaves the new commits unreviewed: a writer
@@ -413,8 +422,25 @@ func (s *Sweeper) trustedAuthor(ctx context.Context, api forge.SweepAPI, repo, s
 	if strings.EqualFold(author, self) {
 		return true
 	}
+	if s.isContributorLogin(author) {
+		return false
+	}
 	perm, err := api.Permission(ctx, repo, author)
 	return err == nil && writeAccess[perm]
+}
+
+// isContributorLogin reports whether login is a shared contributor identity.
+func (s *Sweeper) isContributorLogin(login string) bool {
+	login = strings.TrimSpace(login)
+	if login == "" {
+		return false
+	}
+	for _, c := range s.ContributorLogins {
+		if strings.EqualFold(strings.TrimSpace(c), login) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Sweeper) closeOne(ctx context.Context, api forge.SweepAPI, repo, self string, pr, issue int) CloseOutcome {

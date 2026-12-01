@@ -86,7 +86,7 @@ func (k Kind) Permission() string {
 func (k Kind) Short() string {
 	switch k {
 	case CapabilityWorkflowsPermission:
-		return "App lacks workflows permission"
+		return "Workflow push permission blocked"
 	case CapabilityRepoWrite:
 		return "App cannot push to this repository"
 	case CapabilityBranchProtection:
@@ -106,7 +106,7 @@ func (k Kind) Short() string {
 func (k Kind) CantDo() string {
 	switch k {
 	case CapabilityWorkflowsPermission:
-		return "Hive can't do this one: the GitHub App has no `workflows` permission, so it cannot push changes to .github/workflows/*."
+		return "Hive couldn't push changes to .github/workflows/* with the reporting token. Check the App grant and the agent's token tier; the trusted tier carries `workflows: write` when the App grants it."
 	case CapabilityRepoWrite:
 		return "Hive can't do this one: the GitHub App cannot push to this repository (no `contents: write`, or the repository is not in the installation)."
 	case CapabilityBranchProtection:
