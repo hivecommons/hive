@@ -221,7 +221,7 @@ type SandboxExecutor struct {
 	InferenceRelay SandboxInferenceRelay
 }
 
-func (e *SandboxExecutor) Run(ctx context.Context, spec SandboxKickSpec) (SandboxKickResult, error) {
+func (e *SandboxExecutor) runKick(ctx context.Context, spec SandboxKickSpec, brokerState *substrateBrokerState) (SandboxKickResult, error) {
 	var res SandboxKickResult
 	if spec.Timeout <= 0 {
 		spec.Timeout = DefaultSandboxKickTimeout
@@ -292,7 +292,7 @@ func (e *SandboxExecutor) Run(ctx context.Context, spec SandboxKickSpec) (Sandbo
 	inferenceEnv, releaseInference := e.enrollInferenceRelay(spec, workspace)
 	defer releaseInference()
 	inferenceEnv = mergeSandboxEnv(inferenceEnv, spec.ClaudeContextEnv)
-	brokerLaunch, brokerState := e.brokerLaunch(spec, workspace, baseSHA)
+	brokerLaunch := e.brokerLaunch(spec, workspace, baseSHA, brokerState)
 	runCtx, cancel := context.WithTimeout(ctx, spec.Timeout)
 	defer cancel()
 	sres, runErr := e.launcher().Run(runCtx, sandbox.LaunchSpec{

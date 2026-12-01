@@ -148,7 +148,7 @@ func (b *boot) wireSubstrateBroker() {
 		Audience:    s.audience,
 		Atespaces:   []string{s.atespace},
 		RootCAs:     issuerCAs,
-		MaxLifetime: s.lifetime + substrateBrokerLifetimeSlack,
+		MaxLifetime: min(s.lifetime+substrateBrokerLifetimeSlack, substratebroker.MaxLifetimeCeiling),
 	})
 	if err != nil {
 		fail(err)
@@ -192,11 +192,8 @@ func (b *boot) wireSubstrateBroker() {
 		IdleTimeout: substrateBrokerIdleTimeout,
 	}
 	tlsLn := tls.NewListener(ln, substratebroker.GatewayTLSConfig(cert, clientCAs))
-	go func() {
-		// Serve only returns when the listener fails, always with an error.
-		b.logger.Error("substrate broker stopped", "error", srv.Serve(tlsLn).Error())
-		substratebroker.SetInstall(nil)
-	}()
+	// Published before Serve starts, so a Serve that fails at once always
+	// withdraws it afterwards.
 	substratebroker.SetInstall(&substratebroker.Install{
 		Registry:      registry,
 		Host:          s.host,
@@ -205,6 +202,11 @@ func (b *boot) wireSubstrateBroker() {
 		TokenLifetime: s.lifetime,
 		Atespaces:     []string{s.atespace},
 	})
+	go func() {
+		// Serve only returns when the listener fails, always with an error.
+		b.logger.Error("substrate broker stopped", "error", srv.Serve(tlsLn).Error())
+		substratebroker.SetInstall(nil)
+	}()
 	b.logger.Info("substrate broker enabled (TLS): opted-in Substrate actors may push and open PRs through hive during the run",
 		"listen", s.listen, "host", s.host, "issuer", s.issuer, "audience", s.audience, "gateway_svid_required", s.requireGateway)
 }

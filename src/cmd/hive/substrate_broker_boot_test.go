@@ -124,6 +124,9 @@ func TestWireSubstrateBrokerStarts(t *testing.T) {
 		Host: "broker.example.test", TLSCertFile: certPath, TLSKeyFile: keyPath, IssuerCAFile: certPath, Listen: "127.0.0.1:0",
 	})
 	cfg.HiveID = "hive-a"
+	// Substrate's longest lifetime must still start the broker: the
+	// verifier's slack is capped at its ceiling.
+	cfg.AgentSandbox.Substrate.Broker.TokenLifetimeS = substrateBrokerMaxLifetime
 	b := &boot{cfg: cfg, logger: quietLogger()}
 	b.wireSubstrateBroker()
 	in := substratebroker.CurrentInstall()

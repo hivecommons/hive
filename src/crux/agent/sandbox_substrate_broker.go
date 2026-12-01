@@ -134,12 +134,17 @@ func (w *substrateBrokerWriter) Push(ctx context.Context, bundle io.Reader) (sub
 	if err := f.Close(); err != nil {
 		return substratebroker.PushResult{}, err
 	}
+	// Only a git bundle: any other file would make git fall back to its
+	// local transport and read whatever repository the body points at.
+	if err := checkBundleHeader(bundlePath); err != nil {
+		return substratebroker.PushResult{}, err
+	}
 
 	gitCtx, cancel := context.WithTimeout(ctx, brokerGitTimeout)
 	defer cancel()
 	ws := filepath.Join(dir, brokerCheckoutName)
 	git := func(cwd string, args ...string) error {
-		full := append([]string{"-c", "core.hooksPath=" + os.DevNull, "-c", "transfer.fsckObjects=true", "-c", "fetch.fsckObjects=true"}, args...)
+		full := append([]string{"-c", "core.hooksPath=" + os.DevNull, "-c", "core.fsmonitor=false", "-c", "transfer.fsckObjects=true", "-c", "fetch.fsckObjects=true"}, args...)
 		out, err := w.e.runner().Run(gitCtx, cwd, pushbroker.PushEnv(os.Environ()), "git", full...)
 		if err != nil {
 			return fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(string(out)))
@@ -176,7 +181,10 @@ func (w *substrateBrokerWriter) Push(ctx context.Context, bundle io.Reader) (sub
 
 	// The lease: a target PR's head as hive checked it out, or what the
 	// last broker push left there; for a new branch, the last broker push.
-	_, pushed, _, _ := w.state.snapshot()
+	prevTip, pushed, _, _ := w.state.snapshot()
+	if pushed != "" && prevTip != pushed {
+		return substratebroker.PushResult{}, brokerRefusal("the last broker push rewrote its commits (%s became %s), so later commits cannot follow it; hive publishes the rest after the kick if they build on %s", shortCommit(prevTip), shortCommit(pushed), shortCommit(pushed))
+	}
 	lease := pushed
 	if spec.TargetPR > 0 {
 		if lease == "" {
@@ -268,19 +276,68 @@ func (w *substrateBrokerWriter) OpenPR(ctx context.Context, req substratebroker.
 	return substratebroker.PRResult{Number: res.Number, URL: res.URL, AlreadyExisted: res.AlreadyExisted}, nil
 }
 
+// Run runs one sandboxed kick (runKick). Whatever the broker published
+// during the run is reported on every outcome, so a branch or PR that exists
+// is never lost from the run record, even when a later gate fails.
+func (e *SandboxExecutor) Run(ctx context.Context, spec SandboxKickSpec) (SandboxKickResult, error) {
+	state := &substrateBrokerState{}
+	res, err := e.runKick(ctx, spec, state)
+	_, pushed, pr, attributed := state.snapshot()
+	if pushed != "" && res.Broker == nil {
+		res.Broker = &pushbroker.Result{Repo: spec.Org + "/" + spec.Repo, Branch: res.Branch, Remote: pushbroker.DefaultRemote, Commit: pushed, Pushed: true}
+	}
+	if pr != nil && res.PR == nil {
+		res.PR, res.PRAttributed = pr, attributed
+	}
+	if err != nil && (pushed != "" || pr != nil) && e.Logger != nil {
+		e.Logger.Warn("substrate broker published during a kick that then failed", "agent", spec.Agent, "branch", res.Branch, "sha", pushed, "error", err)
+	}
+	return res, err
+}
+
 // brokerLaunch builds the kick's broker registration, or nil for phase 2.
-func (e *SandboxExecutor) brokerLaunch(spec SandboxKickSpec, workspace, baseSHA string) (*sandbox.BrokerLaunch, *substrateBrokerState) {
+// A kick whose publish.verify gate is configured gets none: that gate runs
+// only after the kick, and the broker would publish before it.
+func (e *SandboxExecutor) brokerLaunch(spec SandboxKickSpec, workspace, baseSHA string, state *substrateBrokerState) *sandbox.BrokerLaunch {
 	in := spec.SubstrateBroker
 	if in == nil || spec.Runtime != config.SandboxRuntimeSubstrate || spec.reviewOnly() || !e.PushEnabled {
-		return nil, nil
+		return nil
 	}
-	state := &substrateBrokerState{}
+	if len(spec.PublishVerify) > 0 {
+		if e.Logger != nil {
+			e.Logger.Warn("substrate broker not used: this agent's publish.verify gate runs after the kick, so it publishes then (phase 2)", "agent", spec.Agent)
+		}
+		return nil
+	}
 	return &sandbox.BrokerLaunch{
 		Registry: in.Registry,
 		Repo:     spec.Org + "/" + spec.Repo,
 		Branch:   spec.Branch,
 		Writer:   &substrateBrokerWriter{e: e, spec: spec, workspace: workspace, baseSHA: baseSHA, state: state},
-	}, state
+	}
+}
+
+// bundleHeaders are the first lines git writes for a v2 or v3 bundle.
+var bundleHeaders = []string{"# v2 git bundle\n", "# v3 git bundle\n"}
+
+const bundleHeaderMax = 16
+
+// checkBundleHeader refuses a file that does not start with a git bundle
+// header.
+func checkBundleHeader(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	head := make([]byte, bundleHeaderMax)
+	n, _ := io.ReadFull(f, head)
+	for _, h := range bundleHeaders {
+		if strings.HasPrefix(string(head[:n]), h) {
+			return nil
+		}
+	}
+	return brokerRefusal("the body is not a git bundle (git bundle create)")
 }
 
 // errBrokerRewrote is returned when the actor kept committing after a broker

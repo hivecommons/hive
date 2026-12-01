@@ -39,6 +39,9 @@ func (r *brokerRunner) Run(ctx context.Context, dir string, env []string, name s
 	return r.sandboxFakeRunner.Run(ctx, dir, env, name, args...)
 }
 
+// testBundle starts like a real v2 bundle; the fake git ignores the rest.
+const testBundle = "# v2 git bundle\nabc refs/heads/hive/coder/1\n\nPACK"
+
 func brokerTestWriter(e *SandboxExecutor, mut func(*SandboxKickSpec)) *substrateBrokerWriter {
 	spec := SandboxKickSpec{Agent: "coder", Org: "o", Repo: "r", Branch: "hive/coder/1", BaseRef: "main", Runtime: config.SandboxRuntimeSubstrate}
 	if mut != nil {
@@ -59,7 +62,7 @@ func TestBrokerWriterRefusesKicksThatMayNotPush(t *testing.T) {
 		runner := &brokerRunner{}
 		tc.e.Runner = runner
 		w := brokerTestWriter(tc.e, tc.mut)
-		_, err := w.Push(context.Background(), strings.NewReader("bundle"))
+		_, err := w.Push(context.Background(), strings.NewReader(testBundle))
 		if !errors.Is(err, substratebroker.ErrWriteRefused) {
 			t.Errorf("%s: push err = %v", name, err)
 		}
@@ -78,7 +81,7 @@ func TestBrokerWriterTakesOnlyTheKickBranch(t *testing.T) {
 	runner := &brokerRunner{fetchErr: errors.New("exit 128")}
 	runner.revParse = 1
 	e := &SandboxExecutor{Runner: runner, PushEnabled: true, Minter: sandboxFakeMinter{}}
-	_, err := brokerTestWriter(e, nil).Push(context.Background(), strings.NewReader("bundle"))
+	_, err := brokerTestWriter(e, nil).Push(context.Background(), strings.NewReader(testBundle))
 	if !errors.Is(err, substratebroker.ErrWriteRefused) || runner.pushed {
 		t.Fatalf("bundle without the branch: err = %v, pushed %v", err, runner.pushed)
 	}
@@ -103,7 +106,7 @@ func TestBrokerWriterPushThenPR(t *testing.T) {
 	if _, err := w.OpenPR(context.Background(), substratebroker.PRRequest{Title: "t"}); !errors.Is(err, substratebroker.ErrWriteRefused) || pr.called {
 		t.Fatalf("PR before any push: err = %v, called %v", err, pr.called)
 	}
-	res, err := w.Push(context.Background(), strings.NewReader("bundle"))
+	res, err := w.Push(context.Background(), strings.NewReader(testBundle))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,17 +147,17 @@ func TestBrokerWriterTargetPRRules(t *testing.T) {
 	if _, err := w.OpenPR(context.Background(), substratebroker.PRRequest{Title: "t"}); !errors.Is(err, substratebroker.ErrWriteRefused) {
 		t.Errorf("open PR on a target-PR kick: %v", err)
 	}
-	if _, err := w.Push(context.Background(), strings.NewReader("bundle")); !errors.Is(err, substratebroker.ErrWriteRefused) || runner.pushed {
+	if _, err := w.Push(context.Background(), strings.NewReader(testBundle)); !errors.Is(err, substratebroker.ErrWriteRefused) || runner.pushed {
 		t.Fatalf("a person's PR: err = %v, pushed %v", err, runner.pushed)
 	}
 	moved := own
 	moved.HeadSHA = targetMovedSHA
 	reader.answers, reader.reads = []crux.PRPushTarget{moved}, 0
-	if _, err := w.Push(context.Background(), strings.NewReader("bundle")); !errors.Is(err, substratebroker.ErrWriteRefused) || runner.pushed {
+	if _, err := w.Push(context.Background(), strings.NewReader(testBundle)); !errors.Is(err, substratebroker.ErrWriteRefused) || runner.pushed {
 		t.Fatalf("a PR that moved: err = %v, pushed %v", err, runner.pushed)
 	}
 	reader.answers, reader.reads = []crux.PRPushTarget{own}, 0
-	if _, err := w.Push(context.Background(), strings.NewReader("bundle")); err != nil || !runner.pushed {
+	if _, err := w.Push(context.Background(), strings.NewReader(testBundle)); err != nil || !runner.pushed {
 		t.Fatalf("own PR at the expected head: err = %v, pushed %v", err, runner.pushed)
 	}
 }
@@ -180,7 +183,7 @@ func TestSubstrateBrokerForIsOptInAndFallsBack(t *testing.T) {
 	}
 	e := &SandboxExecutor{PushEnabled: true}
 	spec := SandboxKickSpec{Org: "o", Repo: "r", Branch: "b", Runtime: config.SandboxRuntimeSubstrate, SubstrateBroker: substratebroker.CurrentInstall()}
-	if l, _ := e.brokerLaunch(spec, "/ws", "base"); l == nil || l.Repo != "o/r" || l.Branch != "b" {
+	if l := e.brokerLaunch(spec, "/ws", "base", &substrateBrokerState{}); l == nil || l.Repo != "o/r" || l.Branch != "b" {
 		t.Errorf("broker launch = %+v", l)
 	}
 	for name, mut := range map[string]func(*SandboxKickSpec, *SandboxExecutor){
@@ -188,11 +191,49 @@ func TestSubstrateBrokerForIsOptInAndFallsBack(t *testing.T) {
 		"review kick": func(s *SandboxKickSpec, _ *SandboxExecutor) { s.ReviewPRs = []int{1} },
 		"no push":     func(_ *SandboxKickSpec, x *SandboxExecutor) { x.PushEnabled = false },
 		"no install":  func(s *SandboxKickSpec, _ *SandboxExecutor) { s.SubstrateBroker = nil },
+		// publish.verify runs after the kick; the broker would publish
+		// before it, so such an agent stays on phase 2.
+		"publish.verify": func(s *SandboxKickSpec, _ *SandboxExecutor) { s.PublishVerify = []string{"make test"} },
 	} {
 		s, x := spec, *e
 		mut(&s, &x)
-		if l, _ := x.brokerLaunch(s, "/ws", "base"); l != nil {
+		if l := x.brokerLaunch(s, "/ws", "base", &substrateBrokerState{}); l != nil {
 			t.Errorf("%s: got a broker launch", name)
 		}
+	}
+}
+
+// Only a git bundle is fetched: any other body (for example a gitfile
+// pointing at another repository on hive's disk) is refused before git runs.
+func TestBrokerWriterRefusesNonBundles(t *testing.T) {
+	for name, body := range map[string]string{
+		"gitfile":  "gitdir: /data/agents/other/.git\n",
+		"empty":    "",
+		"v1-ish":   "# v1 git bundle\n",
+		"no break": "# v2 git bundl",
+	} {
+		runner := &brokerRunner{}
+		e := &SandboxExecutor{Runner: runner, PushEnabled: true, Minter: sandboxFakeMinter{}}
+		_, err := brokerTestWriter(e, nil).Push(context.Background(), strings.NewReader(body))
+		if !errors.Is(err, substratebroker.ErrWriteRefused) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+		if len(runner.envs) != 0 || len(runner.fetches) != 0 {
+			t.Errorf("%s: git ran on a body that is not a bundle", name)
+		}
+	}
+}
+
+// After a broker push whose commits the push broker rewrote, a later broker
+// push cannot follow it and is refused with that reason, before any write.
+func TestBrokerWriterRefusesAfterRewrittenPush(t *testing.T) {
+	runner := &brokerRunner{}
+	runner.commits, runner.revParse = 1, 1
+	e := &SandboxExecutor{Runner: runner, PushEnabled: true, Minter: sandboxFakeMinter{}}
+	w := brokerTestWriter(e, nil)
+	w.state.tip, w.state.pushed = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	_, err := w.Push(context.Background(), strings.NewReader(testBundle))
+	if !errors.Is(err, substratebroker.ErrWriteRefused) || !strings.Contains(substratebroker.PublicReason(err), "rewrote") || runner.pushed {
+		t.Fatalf("err = %v, pushed %v", err, runner.pushed)
 	}
 }
