@@ -499,6 +499,8 @@ func (r *forgeRequestRelay) handleIssue(ctx context.Context, path string) {
 	case "comment":
 		if strings.TrimSpace(req.Repo) == "" || req.Number <= 0 || strings.TrimSpace(req.Body) == "" {
 			shape = "comment request requires repo, number, and body"
+		} else if reason := github.CommentFileReferenceError(req.Body); reason != "" {
+			shape = reason
 		}
 	case "label":
 		if strings.TrimSpace(req.Repo) == "" || req.Number <= 0 || len(req.Labels)+len(req.RemoveLabels) == 0 {

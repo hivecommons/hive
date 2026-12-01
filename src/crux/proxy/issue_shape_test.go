@@ -87,6 +87,54 @@ func TestEnforceIssueShapeRejectsMalformedAndPreservesBody(t *testing.T) {
 			errorSubstr: "unsubstituted template placeholder",
 		},
 		{
+			// hivecommons/hive#20789: `gh api -f body=@reply.md` posts the
+			// filename; this route never passes through the gh wrapper.
+			name:        "comment body that is only a file reference is rejected",
+			method:      http.MethodPost,
+			path:        "https://api.github.com/repos/org/repo/issues/12/comments",
+			body:        `{"body":"@reply-6119971561.md"}`,
+			wantDeny:    true,
+			errorSubstr: "body looks like a file reference",
+		},
+		{
+			name:     "comment body that is only a mention is accepted",
+			method:   http.MethodPost,
+			path:     "https://api.github.com/repos/org/repo/issues/12/comments",
+			body:     `{"body":"@octocat"}`,
+			wantDeny: false,
+		},
+		{
+			name:        "PR review comment body that is only a file reference is rejected",
+			method:      http.MethodPost,
+			path:        "https://api.github.com/repos/org/repo/pulls/12/comments",
+			body:        `{"body":"@reply-6119971561.md","commit_id":"abc","path":"a.go","line":1}`,
+			wantDeny:    true,
+			errorSubstr: "body looks like a file reference",
+		},
+		{
+			name:        "PR review comment reply that is only a file reference is rejected",
+			method:      http.MethodPost,
+			path:        "https://api.github.com/repos/org/repo/pulls/12/comments/34/replies",
+			body:        `{"body":"@/tmp/reply.md"}`,
+			wantDeny:    true,
+			errorSubstr: "body looks like a file reference",
+		},
+		{
+			name:        "PR review comment edit that is only a file reference is rejected",
+			method:      http.MethodPatch,
+			path:        "https://api.github.com/repos/org/repo/pulls/comments/34",
+			body:        `{"body":"@reply.md"}`,
+			wantDeny:    true,
+			errorSubstr: "body looks like a file reference",
+		},
+		{
+			name:     "PR review comment with a placeholder keeps its current behavior",
+			method:   http.MethodPost,
+			path:     "https://api.github.com/repos/org/repo/pulls/12/comments",
+			body:     `{"body":"@octocat <specific description of the documentation gap>"}`,
+			wantDeny: false,
+		},
+		{
 			name:     "label sub-route is not shape-checked",
 			method:   http.MethodPost,
 			path:     "https://api.github.com/repos/org/repo/issues/12/labels",
@@ -144,6 +192,27 @@ func TestEnforceIssueShapeIgnoresUnrelatedRequests(t *testing.T) {
 	}
 }
 
+func TestIsPullCommentRESTWrite(t *testing.T) {
+	cases := []struct {
+		method, path string
+		want         bool
+	}{
+		{http.MethodPost, "/repos/o/r/pulls/42/comments", true},
+		{http.MethodPost, "/repos/o/r/pulls/42/comments?x=1", true},
+		{http.MethodPost, "/repos/o/r/pulls/42/comments/7/replies", true},
+		{http.MethodPatch, "/repos/o/r/pulls/comments/7", true},
+		{http.MethodPost, "/repos/o/r/pulls", false},
+		{http.MethodPost, "/repos/o/r/pulls/42/reviews", false},
+		{http.MethodGet, "/repos/o/r/pulls/42/comments", false},
+		{http.MethodDelete, "/repos/o/r/pulls/comments/7", false},
+	}
+	for _, c := range cases {
+		if got := isPullCommentRESTWrite(c.method, c.path); got != c.want {
+			t.Errorf("isPullCommentRESTWrite(%s,%s)=%v want %v", c.method, c.path, got, c.want)
+		}
+	}
+}
+
 func TestIsIssueShapeRESTWrite(t *testing.T) {
 	cases := []struct {
 		method, path string
@@ -156,6 +225,7 @@ func TestIsIssueShapeRESTWrite(t *testing.T) {
 		{http.MethodPatch, "/repos/o/r/issues/comments/99", true},
 		{http.MethodPost, "/repos/o/r/issues/42/labels", false},
 		{http.MethodPost, "/repos/o/r/pulls", false},
+		{http.MethodPost, "/repos/o/r/pulls/42/comments", false},
 		{http.MethodGet, "/repos/o/r/issues", false},
 		{http.MethodDelete, "/repos/o/r/issues/42", false},
 	}
