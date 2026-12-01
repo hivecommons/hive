@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/pkg/config"
 )
 
@@ -45,12 +46,18 @@ func writeIdentityFile(t *testing.T, path string, v any) {
 func identityFixture(t *testing.T) *Server {
 	t.Helper()
 	home := t.TempDir()
-	origCred, origCodex, origHome, origEnv, origLookup, origAgentHome := claudeCredPath, codexAuthPath, accountIdentityHome, accountIdentityGetenv, lookupGitHubTokenIdentity, claudeAgentHome
+	origCred, origCodex, origHome, origEnv, origLookup, origAgentHome := claudeCredPath, codexAuthPath, accountIdentityHome, accountIdentityGetenv, lookupGitHubTokenIdentity, claudeAgentHomes
 	t.Cleanup(func() {
-		claudeCredPath, codexAuthPath, accountIdentityHome, accountIdentityGetenv, lookupGitHubTokenIdentity, claudeAgentHome = origCred, origCodex, origHome, origEnv, origLookup, origAgentHome
+		claudeCredPath, codexAuthPath, accountIdentityHome, accountIdentityGetenv, lookupGitHubTokenIdentity, claudeAgentHomes = origCred, origCodex, origHome, origEnv, origLookup, origAgentHome
 	})
 	agentHomes := t.TempDir()
-	claudeAgentHome = func(name string) string { return filepath.Join(agentHomes, name) }
+	claudeAgentHomes = func(s *Server) map[string]string {
+		homes := map[string]string{}
+		for _, name := range s.identityAgentNamesForBackend("claude") {
+			homes[name] = filepath.Join(agentHomes, name)
+		}
+		return homes
+	}
 	claudeCredPath = filepath.Join(home, ".claude", ".credentials.json")
 	writeIdentityFile(t, claudeCredPath, map[string]any{"claudeAiOauth": map[string]any{"accessToken": "sk-ant-oat-SECRET", "refreshToken": "refresh-SECRET"}})
 	writeIdentityFile(t, filepath.Join(home, ".claude.json"), map[string]any{"oauthAccount": map[string]any{
@@ -257,7 +264,7 @@ func TestViewerHasWriteAccessIsTheKickDetailCheck(t *testing.T) {
 // home, so an agent signed in to a different Claude account shows its own.
 func TestClaudeIdentityPerAgentHome(t *testing.T) {
 	s := identityFixture(t)
-	writeIdentityFile(t, filepath.Join(claudeAgentHome("fixer"), ".claude.json"), map[string]any{"oauthAccount": map[string]any{
+	writeIdentityFile(t, filepath.Join(claudeAgentHomes(s)["fixer"], ".claude.json"), map[string]any{"oauthAccount": map[string]any{
 		"emailAddress": "fixer@example.com", "accountUuid": "uuid-fixer"}})
 	s.deps.Config.Agents["second"] = config.AgentConfig{Enabled: true, Backend: "claude"}
 	got := s.accountIdentities(context.Background())
@@ -297,5 +304,32 @@ func TestAgentsIdentityNotCached(t *testing.T) {
 	rec := identityRequest(s, "/api/agents/identity", identityViewers[0].headers)
 	if rec.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("Cache-Control = %q", rec.Header().Get("Cache-Control"))
+	}
+}
+
+type claudePathsRuntime struct {
+	crux.Runtime
+	paths []string
+}
+
+func (r claudePathsRuntime) ClaudeCredentialCandidatePaths() []string { return r.paths }
+
+// The per-agent homes come from the runtime's own Claude credential
+// candidates, keyed by the agent the home is named after; the shared home and
+// non-Claude agents are not per-agent homes.
+func TestClaudeAgentHomesFromRuntime(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Agents = map[string]config.AgentConfig{"fixer": {Backend: "claude"}, "scanner": {Backend: "copilot"}}
+	s := &Server{deps: &Dependencies{Config: cfg, AgentMgr: claudePathsRuntime{paths: []string{
+		"/data/agents/fixer/.claude/.credentials.json",
+		"/data/agents/scanner/.claude/.credentials.json",
+		"/data/home/.claude/.credentials.json",
+	}}}}
+	got := claudeAgentHomesFromRuntime(s)
+	if len(got) != 1 || got["fixer"] != "/data/agents/fixer" {
+		t.Fatalf("homes = %v", got)
+	}
+	if len(claudeAgentHomesFromRuntime(&Server{})) != 0 {
+		t.Fatal("no runtime, no homes")
 	}
 }
