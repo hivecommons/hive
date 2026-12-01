@@ -43,7 +43,9 @@ func TestUsageMiniGaugesWiring(t *testing.T) {
 		}
 	}
 	css := read("css/usage-mini.css")
-	if m := regexp.MustCompile(`#[0-9a-fA-F]{3,8}\b|\brgba?\(`).FindString(css); m != "" {
+	// Comments are not styles (and cite issue numbers such as #20894).
+	rules := regexp.MustCompile(`(?s)/\*.*?\*/`).ReplaceAllString(css, "")
+	if m := regexp.MustCompile(`#[0-9a-fA-F]{3,8}\b|\brgba?\(`).FindString(rules); m != "" {
 		t.Errorf("usage-mini.css uses a raw colour %q; use the theme tokens", m)
 	}
 	if !strings.Contains(css, "prefers-reduced-motion: reduce") {
