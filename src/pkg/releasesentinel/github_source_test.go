@@ -121,6 +121,34 @@ func TestGitHubSource_RunsKeepsLatestPerWorkflow(t *testing.T) {
 	}
 }
 
+// A PR opened from the tagged commit gets a pull_request_target run on that
+// SHA; once GitHub blocks the event by default it is a zero-job
+// startup_failure. It is neutral and never reaches the sentinel, while a
+// startup_failure of any other event, or a real pull_request_target failure,
+// still does.
+func TestGitHubSource_RunsSkipsBlockedPullRequestTarget(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/repos/acme/widgets/actions/runs", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, `{"total_count":5,"workflow_runs":[
+			{"id":10,"name":"CI","workflow_id":1,"event":"push","head_sha":"`+shaA+`","status":"completed","conclusion":"success"},
+			{"id":11,"name":"PR Verifier","workflow_id":2,"event":"pull_request_target","head_sha":"`+shaA+`","status":"completed","conclusion":"startup_failure"},
+			{"id":12,"name":"Greetings","workflow_id":3,"event":"pull_request_target","head_sha":"`+shaA+`","status":"completed","conclusion":"failure"},
+			{"id":13,"name":"Release","workflow_id":4,"event":"push","head_sha":"`+shaA+`","status":"completed","conclusion":"startup_failure"},
+			{"id":9,"name":"PR Verifier","workflow_id":2,"event":"pull_request_target","head_sha":"`+shaA+`","status":"completed","conclusion":"failure"}]}`)
+	})
+	runs, err := newTestSource(t, mux).Runs(context.Background(), shaA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[int64]bool{}
+	for _, r := range runs {
+		got[r.ID] = true
+	}
+	if len(runs) != 3 || got[11] || got[9] || !got[10] || !got[12] || !got[13] {
+		t.Fatalf("runs = %+v, want 10, 12 and 13 (11 is a blocked pull_request_target run and supersedes the older failure 9)", runs)
+	}
+}
+
 func TestGitHubSource_RunsError(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/repos/acme/widgets/actions/runs", func(w http.ResponseWriter, _ *http.Request) {

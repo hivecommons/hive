@@ -29,3 +29,25 @@ func TestReasonIsPending(t *testing.T) {
 		}
 	}
 }
+
+func TestBlockedPullRequestTargetRun(t *testing.T) {
+	cases := []struct {
+		event, conclusion string
+		want              bool
+	}{
+		{"pull_request_target", "startup_failure", true},
+		{"PULL_REQUEST_TARGET", " startup_failure ", true},
+		{"pull_request_target", "failure", false},
+		{"pull_request_target", "success", false},
+		{"pull_request_target", "action_required", false},
+		{"pull_request", "startup_failure", false},
+		{"push", "startup_failure", false},
+		{"", "startup_failure", false},
+		{"pull_request_target", "", false},
+	}
+	for _, tc := range cases {
+		if got := BlockedPullRequestTargetRun(tc.event, tc.conclusion); got != tc.want {
+			t.Errorf("BlockedPullRequestTargetRun(%q, %q) = %v, want %v", tc.event, tc.conclusion, got, tc.want)
+		}
+	}
+}

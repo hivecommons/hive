@@ -300,6 +300,7 @@ func (e *Engine) Cancel(name, id, by string) error {
 		return ErrRunEnded
 	}
 	now := e.now()
+	var cancelled []string
 	for i := range r.Steps {
 		s := &r.Steps[i]
 		if s.Status.Terminal() {
@@ -309,11 +310,15 @@ func (e *Engine) Cancel(name, id, by string) error {
 			a.Status, a.Reason, a.FinishedAt = AttemptCancelled, ReasonCancelled, timePtr(now)
 		}
 		s.Status, s.Reason = StepCancelled, "run cancelled"
+		cancelled = append(cancelled, s.ID)
 	}
 	r.Reason = "cancelled by " + by
 	finished := e.finishLocked(r, RunCancelled, now)
 	e.auditf(AuditRunCancelled, by, "", "workflow=%s run=%s", name, id)
 	e.mu.Unlock()
+	for _, id := range cancelled {
+		e.notifyStep(finished, *finished.Step(id))
+	}
 	e.notifyRun(finished)
 	return nil
 }
@@ -393,14 +398,13 @@ func (e *Engine) ApplyReport(rep Report) error {
 	}
 	e.auditf(AuditStepAttemptFinished, "", rep.Agent, "workflow=%s run=%s step=%s attempt=%d status=%s", r.Workflow, r.ID, s.ID, a.N, a.Status)
 	err := e.store.SaveRun(r)
-	var cpRun Run
-	var cpStep StepRun
+	var event stepEvent
 	if stepDone != nil {
-		cpRun, cpStep = cloneRun(r), *stepDone
+		event = newStepEvent(r, stepDone)
 	}
 	e.mu.Unlock()
 	if stepDone != nil {
-		e.notifyStep(cpRun, cpStep)
+		e.notifyStep(event.run, event.step)
 	}
 	return err
 }
@@ -451,11 +455,11 @@ func (e *Engine) Tick() {
 		r := e.runs[id]
 		before := runFingerprint(r)
 		if t := r.Spec.Spec.RunTimeout(); t > 0 && r.StartedAt != nil && now.Sub(*r.StartedAt) > t {
-			e.endUnfinishedLocked(r, ReasonRunTimeout, now)
+			finishedSteps = append(finishedSteps, e.endUnfinishedLocked(r, ReasonRunTimeout, now)...)
 			r.Reason = "run timeout"
 		}
 		finishedSteps = append(finishedSteps, e.observeLocked(r, view, cfg, now)...)
-		e.advanceLocked(r, now)
+		finishedSteps = append(finishedSteps, e.advanceLocked(r, now)...)
 		if done, status := runOutcome(r); done {
 			finishedRuns = append(finishedRuns, e.finishLocked(r, status, now))
 			continue
@@ -466,7 +470,7 @@ func (e *Engine) Tick() {
 	}
 
 	// 5: kick queued steps, oldest ready first, under both caps.
-	e.dispatchLocked(view, cfg, now)
+	finishedSteps = append(finishedSteps, e.dispatchLocked(view, cfg, now)...)
 	e.mu.Unlock()
 
 	for _, ev := range finishedSteps {
@@ -481,6 +485,11 @@ func (e *Engine) Tick() {
 type stepEvent struct {
 	run  Run
 	step StepRun
+}
+
+func newStepEvent(r *Run, s *StepRun) stepEvent {
+	copy := cloneRun(r)
+	return stepEvent{run: copy, step: *copy.Step(s.ID)}
 }
 
 // observeLocked checks every active attempt of r against its agent.
@@ -543,7 +552,7 @@ func (e *Engine) observeLocked(r *Run, view func(string) AgentView, cfg Settings
 		if reason != "" {
 			e.auditf(AuditStepAttemptFinished, "", a.Agent, "workflow=%s run=%s step=%s attempt=%d status=failed reason=%s", r.Workflow, r.ID, s.ID, a.N, reason)
 			if done := e.failAttemptLocked(r, s, a, reason, now); done != nil {
-				out = append(out, stepEvent{run: cloneRun(r), step: *done})
+				out = append(out, newStepEvent(r, done))
 			}
 		}
 	}
@@ -552,11 +561,12 @@ func (e *Engine) observeLocked(r *Run, view func(string) AgentView, cfg Settings
 
 // advanceLocked moves steps between waiting states: retry backoff elapsed,
 // dependencies met or broken, stop policy.
-func (e *Engine) advanceLocked(r *Run, now time.Time) {
+func (e *Engine) advanceLocked(r *Run, now time.Time) []stepEvent {
 	order, ok := r.Spec.TopoOrder()
 	if !ok {
-		return
+		return nil
 	}
+	var out []stepEvent
 	for _, id := range order {
 		s := r.Step(id)
 		st := r.Spec.Step(id)
@@ -567,6 +577,7 @@ func (e *Engine) advanceLocked(r *Run, now time.Time) {
 		case StepRetryWait:
 			if r.Stopping {
 				s.Status = StepFailed
+				out = append(out, newStepEvent(r, s))
 				continue
 			}
 			if s.NextAttemptAt != nil && !now.Before(*s.NextAttemptAt) {
@@ -575,10 +586,12 @@ func (e *Engine) advanceLocked(r *Run, now time.Time) {
 		case StepQueued, StepAwaitingApproval:
 			if r.Stopping {
 				s.Status, s.Reason = StepSkipped, "run stopping after a failed step"
+				out = append(out, newStepEvent(r, s))
 			}
 		case StepPending:
 			if r.Stopping {
 				s.Status, s.Reason = StepSkipped, "run stopping after a failed step"
+				out = append(out, newStepEvent(r, s))
 				continue
 			}
 			ready := true
@@ -591,6 +604,7 @@ func (e *Engine) advanceLocked(r *Run, now time.Time) {
 				case StepSucceeded:
 				case StepFailed, StepSkipped, StepCancelled:
 					s.Status, s.Reason = StepSkipped, fmt.Sprintf("dependency %s %s", d, ds.Status)
+					out = append(out, newStepEvent(r, s))
 					ready = false
 				default:
 					ready = false
@@ -609,11 +623,13 @@ func (e *Engine) advanceLocked(r *Run, now time.Time) {
 			}
 		}
 	}
+	return out
 }
 
 // endUnfinishedLocked fails every unfinished step of r with reason (run
 // timeout).
-func (e *Engine) endUnfinishedLocked(r *Run, reason string, now time.Time) {
+func (e *Engine) endUnfinishedLocked(r *Run, reason string, now time.Time) []stepEvent {
+	var out []stepEvent
 	for i := range r.Steps {
 		s := &r.Steps[i]
 		if s.Status.Terminal() {
@@ -622,11 +638,13 @@ func (e *Engine) endUnfinishedLocked(r *Run, reason string, now time.Time) {
 		if a := s.current(); a != nil && a.Status.Active() {
 			a.Status, a.Reason, a.FinishedAt = AttemptFailed, reason, timePtr(now)
 			s.Status, s.Reason = StepFailed, reason
-			continue
+		} else {
+			s.Status, s.Reason = StepSkipped, reason
 		}
-		s.Status, s.Reason = StepSkipped, reason
+		out = append(out, newStepEvent(r, s))
 	}
 	r.Stopping = true
+	return out
 }
 
 // runOutcome reports whether r has ended and how.
@@ -672,7 +690,8 @@ type queuedStep struct {
 // dispatchLocked kicks queued steps on idle agents, oldest ready first,
 // under the per-run and hive-wide caps, pausing runs whose budget is
 // exhausted.
-func (e *Engine) dispatchLocked(view func(string) AgentView, cfg Settings, now time.Time) {
+func (e *Engine) dispatchLocked(view func(string) AgentView, cfg Settings, now time.Time) []stepEvent {
+	var out []stepEvent
 	held := map[string]bool{}
 	total := 0
 	perRun := map[string]int{}
@@ -702,7 +721,7 @@ func (e *Engine) dispatchLocked(view func(string) AgentView, cfg Settings, now t
 	})
 	budgetBlocked := map[string]bool{}
 	for _, q := range queue {
-		if q.spec == nil || q.run.Status.Terminal() {
+		if q.spec == nil || q.run.Status.Terminal() || q.run.Stopping {
 			continue
 		}
 		if total >= cfg.MaxConcurrentSteps || perRun[q.run.ID] >= q.run.Spec.Spec.EffectiveConcurrency() {
@@ -724,6 +743,8 @@ func (e *Engine) dispatchLocked(view func(string) AgentView, cfg Settings, now t
 			held[agent] = true
 			total++
 			perRun[q.run.ID]++
+		} else if q.step.Status.Terminal() {
+			out = append(out, newStepEvent(q.run, q.step))
 		}
 	}
 	for _, r := range e.runs {
@@ -737,6 +758,7 @@ func (e *Engine) dispatchLocked(view func(string) AgentView, cfg Settings, now t
 			e.saveLocked(r)
 		}
 	}
+	return out
 }
 
 // pickAgent chooses an idle candidate not held by another attempt,
