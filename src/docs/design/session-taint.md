@@ -405,9 +405,12 @@ What the observe-only recorder does today, and what it deliberately does not.
 - **Restart.** The store is memory only. A restart starts every session clean
   and invents no `unknown` label; that failure mode belongs to enforcement
   (see [Failure and fail-closed semantics](#failure-and-fail-closed-semantics)).
+- **Read-only view.** The owner-only `GET /api/session-taint` and
+  `hivectl observe session-taint` list sessions, their labels, recent would-act
+  decisions and per-rule counts. Neither offers a clear or release action.
 - **Not built.** S1 and S2 sources, the proxy and push-broker sinks, the
-  sandbox PR step, the read-only API and `hivectl` view, operator release and
-  clear, persistence, and any `hold` or `deny` behaviour.
+  sandbox PR step, operator release and clear, persistence, and any `hold` or
+  `deny` behaviour.
 
 ## Test strategy
 
