@@ -11,6 +11,14 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-01 (v6.71.4)
+
+### Fixed
+
+- The one re-review of another bot's head after a required check recovers now ends, and is logged with its outcome, whatever the re-review concludes; an approving re-review no longer leaves an open record that a later `changes_requested` on the same head could pick up again. Such a head is also never re-asked when its review routed it to a person (security or a decision question).
+- `just contribute-hive omp` can now reach a model server on the contributor's own host, as an opt-in (`HIVE_OMP_HOST_NETWORK=1`). The container ran on bridge networking, where `localhost` is the container itself, so an omp whose `modelRoles.default` (or `AGENT_MODEL`) was on a host-local Ollama printed `Default model <x> not found. Using <y>` and worked every task on a hosted model, while the relay told the hive it was running `<x>`. When omp's primary model is served on this host (a local model provider such as `ollama`, `llama.cpp`, `lm-studio`, `vllm` or `lemonade`, or a `models.yml` provider whose `baseUrl` is loopback, `localhost`, `127.0.0.0/8` or `::1`, or `0.0.0.0`) and `HIVE_OMP_HOST_NETWORK=1` is set, the container gets the same host-networking exception `pi` has and the launch prints one line saying so. That shares the host's network namespace: host loopback services (the model server's own unauthenticated API included) and abstract UNIX sockets (X11, ICE) become reachable, the container can listen on any host interface and squat loopback ports, and its traffic leaves from the host's address past bridge-level firewall rules. Without the flag a local primary stays on bridge networking and the launch prints how to opt in; a hosted primary keeps bridge networking even with a local advisor or the flag set, and krun mode refuses only the opted-in local-primary case. Separately, when omp's pane shows that fallback warning, the relay now reports `<y>` as the running model (and logs that omp fell back from `<x>`) instead of the configured default it could not use; the fallback alone does not withhold `ready`.
+- A `/hive decision` on a pull request read for its 085/070 label now binds to the head only when it was posted after the hive first saw that head, read from the hive's own persisted head sightings instead of the head commit's date. A pusher can set a commit's date, so a backdated push could inherit an approval given for an earlier head. A decision posted before the sighting gets one reply asking for it again.
+
 ## 2026-11-30 (v6.71.3)
 
 ### Fixed
