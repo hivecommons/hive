@@ -13040,6 +13040,184 @@
         }
       }
     },
+    "/api/config/agents/bulk-models": {
+      "post": {
+        "tags": [
+          "Agents"
+        ],
+        "summary": "Switch the backend and/or model of many agents",
+        "description": "Owner-only. Applies one backend and/or model to every listed agent (empty means unchanged, as for PUT /api/config/agent/{name}/models), or with undo=true restores each agent from the previous assignment of the last bulk switch. Each agent goes through the same validation as the single-agent endpoint (including the backends allow/deny list) plus a check that the model is offered by the resulting backend; a rejected agent is reported in its result row and never blocks the others. With dry_run=true nothing is written. Otherwise the config is persisted once for all valid agents, each changed agent is applied to its live launch configuration and restarted (as the single endpoint does), an agent_models_bulk audit entry with before/after is written per changed agent, and the previous assignment is snapshotted so the switch (including an undo) can itself be undone.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "agents": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Agent names (at most 500). Ignored when undo is true."
+                  },
+                  "backend": {
+                    "type": "string"
+                  },
+                  "model": {
+                    "type": "string"
+                  },
+                  "dry_run": {
+                    "type": "boolean"
+                  },
+                  "undo": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Per-agent results; HTTP 200 even when some rows failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "description": "True when no row failed."
+                    },
+                    "dry_run": {
+                      "type": "boolean"
+                    },
+                    "undo": {
+                      "type": "boolean"
+                    },
+                    "applied": {
+                      "type": "integer",
+                      "description": "Agents whose backend or model changed."
+                    },
+                    "failed": {
+                      "type": "integer"
+                    },
+                    "snapshot_error": {
+                      "type": "string"
+                    },
+                    "minStatusSeq": {
+                      "type": "integer"
+                    },
+                    "results": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "ok": {
+                            "type": "boolean"
+                          },
+                          "changed": {
+                            "type": "boolean"
+                          },
+                          "error": {
+                            "type": "string"
+                          },
+                          "warning": {
+                            "type": "string"
+                          },
+                          "restart_error": {
+                            "type": "string"
+                          },
+                          "from": {
+                            "type": "object",
+                            "properties": {
+                              "backend": {
+                                "type": "string"
+                              },
+                              "model": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "to": {
+                            "type": "object",
+                            "properties": {
+                              "backend": {
+                                "type": "string"
+                              },
+                              "model": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body, nothing to change, no agents, or too many agents"
+          },
+          "403": {
+            "description": "Owner access required"
+          },
+          "404": {
+            "description": "undo requested but there is no previous bulk switch"
+          }
+        }
+      }
+    },
+    "/api/config/agents/bulk-models/last": {
+      "get": {
+        "tags": [
+          "Agents"
+        ],
+        "summary": "Previous assignment of the last bulk switch",
+        "description": "What \"Undo last switch\" would restore: agent to backend/model before the last bulk switch.",
+        "responses": {
+          "200": {
+            "description": "Snapshot, if any",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "available": {
+                      "type": "boolean"
+                    },
+                    "at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "agents": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "object",
+                        "properties": {
+                          "backend": {
+                            "type": "string"
+                          },
+                          "model": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/config/agent/{name}/pipeline": {
       "put": {
         "tags": [
