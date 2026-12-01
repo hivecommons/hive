@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/crux"
+	cruxagent "github.com/hivecommons/hive/crux/agent"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/rotation"
 )
@@ -84,10 +85,22 @@ func viewerHasWriteAccess(r *http.Request) bool {
 type accountIdentityCache struct {
 	mu        sync.Mutex
 	at        time.Time
+	resolving bool
+	snap      *accountIdentitySnapshot
+	// tokenKey/tokenID remember the GitHub account behind the current
+	// Copilot token so a refresh only calls GET /user when the token changed.
+	tokenKey string
+	tokenID  accountIdentity
+}
+
+// accountIdentitySnapshot is one resolution of every identity.
+type accountIdentitySnapshot struct {
 	providers map[string]accountIdentity
-	github    accountIdentity
-	tokenKey  string
-	tokenID   accountIdentity
+	// agents holds an agent's own provider account where its CLI keeps its
+	// own sign-in record (Claude's per-agent .claude.json, agy versus the
+	// Gemini CLI); other agents use their provider's account.
+	agents map[string]accountIdentity
+	github accountIdentity
 }
 
 // Seams so tests never read the host's credentials or reach GitHub.
@@ -95,14 +108,20 @@ var (
 	lookupGitHubTokenIdentity = crux.GitHubTokenIdentity
 	accountIdentityNow        = time.Now
 	accountIdentityGetenv     = os.Getenv
-	// accountIdentityHome is the shared CLI home whose credential files the
-	// agents' CLIs share (the per-agent homes bridge to it).
+	// accountIdentityHome is the shared CLI home whose sign-ins the agents'
+	// CLIs share (the per-agent homes bridge to it).
 	accountIdentityHome = func() string { return rotation.SharedCLIHomeDir() }
 	// codexAuthPath is the auth.json the Codex usage probe reads.
 	codexAuthPath = func() string { return rotation.CodexAuthFilePath() }
+	// claudeAgentHome is the HOME a per-UID Claude agent runs with, where
+	// Claude Code keeps that agent's own .claude.json (deliberately not
+	// shared between agents). Any positive UID selects the per-agent layout.
+	claudeAgentHome = func(name string) string { return cruxagent.AgentHome(name, 1, "claude") }
 )
 
 func (s *Server) handleAgentsIdentity(w http.ResponseWriter, r *http.Request) {
+	// The answer depends on who is asking: never let an intermediary reuse it.
+	w.Header().Set("Cache-Control", "no-store")
 	if !viewerHasWriteAccess(r) {
 		// No placeholder: the identity is simply absent.
 		jsonResponse(w, struct{}{})
@@ -112,28 +131,30 @@ func (s *Server) handleAgentsIdentity(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) accountIdentities(ctx context.Context) accountIdentityResponse {
-	providers, gh := s.cachedAccountIdentities(ctx)
-	resp := accountIdentityResponse{Providers: providers, Agents: map[string]agentAccountIdentity{}}
-	if !gh.empty() {
-		g := gh
+	snap := s.cachedAccountIdentities(ctx, true)
+	resp := accountIdentityResponse{Providers: map[string]accountIdentity{}, Agents: map[string]agentAccountIdentity{}}
+	if snap == nil {
+		return resp
+	}
+	resp.Providers = copyAccountIdentities(snap.providers)
+	if !snap.github.empty() {
+		g := snap.github
 		resp.GitHub = &g
 	}
 	if s.deps == nil || s.deps.Config == nil {
 		return resp
 	}
 	configured := s.deps.Config.Governor.Rotation.Providers
-	names := make([]string, 0, len(s.deps.Config.Agents))
-	for name := range s.deps.Config.Agents {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
+	for _, name := range s.identityAgentNames() {
 		agent := s.deps.Config.Agents[name]
 		a := agentAccountIdentity{GitHub: resp.GitHub}
 		if provider := rotation.UsageProviderForBackend(agent.Backend, configured); provider != "" {
 			a.Provider = provider
-			if acct, ok := providers[provider]; ok {
-				acct := acct
+			acct, ok := snap.agents[name]
+			if !ok {
+				acct, ok = snap.providers[provider]
+			}
+			if ok {
 				a.Account = &acct
 			}
 		}
@@ -142,27 +163,103 @@ func (s *Server) accountIdentities(ctx context.Context) accountIdentityResponse 
 	return resp
 }
 
-// cachedAccountIdentities returns every provider account the hive is signed
-// in with plus the GitHub author identity, re-resolved at most once per
-// accountIdentityTTL.
-func (s *Server) cachedAccountIdentities(ctx context.Context) (map[string]accountIdentity, accountIdentity) {
+func (s *Server) identityAgentNames() []string {
+	if s.deps == nil || s.deps.Config == nil {
+		return nil
+	}
+	names := make([]string, 0, len(s.deps.Config.Agents))
+	for name := range s.deps.Config.Agents {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// cachedAccountIdentities returns the last resolution. With refresh it
+// re-resolves once accountIdentityTTL has passed: one caller at a time, with
+// the file reads and GitHub lookups OUTSIDE the lock and on a detached,
+// time-bounded context, so a slow GitHub never queues other requests and a
+// cancelled request never caches an empty answer. Without refresh it never
+// does I/O (the headroom response only attaches what is already known).
+func (s *Server) cachedAccountIdentities(ctx context.Context, refresh bool) *accountIdentitySnapshot {
 	c := &s.accountIDs
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	now := accountIdentityNow()
-	if c.providers != nil && now.Sub(c.at) < accountIdentityTTL {
-		return copyAccountIdentities(c.providers), c.github
+	if !refresh || c.resolving || (c.snap != nil && now.Sub(c.at) < accountIdentityTTL) {
+		snap := c.snap
+		c.mu.Unlock()
+		return snap
 	}
-	providers := map[string]accountIdentity{}
-	for provider, resolve := range providerAccountResolvers {
-		if acct := resolve(s, c); !acct.empty() {
-			providers[provider] = acct
+	c.resolving = true
+	tokenKey, tokenID := c.tokenKey, c.tokenID
+	c.mu.Unlock()
+
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), accountIdentityLookupTimeout)
+	defer cancel()
+	snap, tokenKey, tokenID := s.resolveAccountIdentities(rctx, tokenKey, tokenID)
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.snap, c.at, c.resolving = snap, now, false
+	c.tokenKey, c.tokenID = tokenKey, tokenID
+	return snap
+}
+
+func (s *Server) resolveAccountIdentities(ctx context.Context, tokenKey string, tokenID accountIdentity) (*accountIdentitySnapshot, string, accountIdentity) {
+	snap := &accountIdentitySnapshot{providers: map[string]accountIdentity{}, agents: map[string]accountIdentity{}}
+	put := func(provider string, acct accountIdentity) {
+		if !acct.empty() {
+			snap.providers[provider] = acct
 		}
 	}
-	c.providers = providers
-	c.github = s.githubAuthorIdentity(ctx)
-	c.at = now
-	return copyAccountIdentities(providers), c.github
+	// Claude: each Claude agent's own record first, then the shared one.
+	var claudeLead accountIdentity
+	for _, name := range s.identityAgentNamesForBackend("claude") {
+		if acct := claudeAccountIdentityIn(claudeAgentHome(name)); !acct.empty() {
+			snap.agents[name] = acct
+			if claudeLead.empty() {
+				claudeLead = acct
+			}
+		}
+	}
+	if claudeLead.empty() {
+		claudeLead = claudeAccountIdentity()
+	}
+	put("anthropic", claudeLead)
+	// Google: agy and the Gemini CLI keep separate sign-ins.
+	agy, gemini := agyAccountIdentity(), geminiAccountIdentity()
+	for _, name := range s.identityAgentNamesForBackend("agy") {
+		if !agy.empty() {
+			snap.agents[name] = agy
+		}
+	}
+	for _, name := range s.identityAgentNamesForBackend("gemini") {
+		if !gemini.empty() {
+			snap.agents[name] = gemini
+		}
+	}
+	if !agy.empty() {
+		put("google", agy)
+	} else {
+		put("google", gemini)
+	}
+	tokenKey, tokenID = s.copilotAccountIdentity(tokenKey, tokenID)
+	put("github", tokenID)
+	put("openai", codexAccountIdentity())
+	put("aws-kiro", apiKeyIdentity("KIRO_API_KEY"))
+	put("deepseek", apiKeyIdentity("DEEPSEEK_API_KEY"))
+	snap.github = s.githubAuthorIdentity(ctx)
+	return snap, tokenKey, tokenID
+}
+
+func (s *Server) identityAgentNamesForBackend(backend string) []string {
+	var out []string
+	for _, name := range s.identityAgentNames() {
+		if strings.EqualFold(strings.TrimSpace(s.deps.Config.Agents[name].Backend), backend) {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 func copyAccountIdentities(in map[string]accountIdentity) map[string]accountIdentity {
@@ -195,59 +292,50 @@ func githubIdentity(login string, id int64) accountIdentity {
 	return out
 }
 
-// providerAccountResolvers maps each usage provider (rotation's provider ids,
-// the same ones the usage gauge rows use) to how its signed-in account is
-// read. Every provider hive measures is listed; one signed in with an API key
-// reports method "api-key" and no login.
-var providerAccountResolvers = map[string]func(*Server, *accountIdentityCache) accountIdentity{
-	"anthropic": func(*Server, *accountIdentityCache) accountIdentity { return claudeAccountIdentity() },
-	"github":    copilotAccountIdentity,
-	"openai":    func(*Server, *accountIdentityCache) accountIdentity { return codexAccountIdentity() },
-	"google":    func(*Server, *accountIdentityCache) accountIdentity { return geminiAccountIdentity() },
-	"aws-kiro":  func(*Server, *accountIdentityCache) accountIdentity { return apiKeyIdentity("KIRO_API_KEY") },
-	"deepseek":  func(*Server, *accountIdentityCache) accountIdentity { return apiKeyIdentity("DEEPSEEK_API_KEY") },
+// claudeAccountIdentity reads the shared Claude sign-in record: the
+// .claude.json in the home above the shared credentials (claudeCredPath).
+func claudeAccountIdentity() accountIdentity {
+	return claudeAccountIdentityIn(filepath.Dir(filepath.Dir(claudeCredPath)))
 }
 
-// claudeAccountIdentity reads the account Claude Code records next to its
-// credentials (.claude.json's oauthAccount): the email Claude shows as the
-// account's login, and the account UUID. With CLAUDE_CONFIG_DIR the file sits
-// in that directory; otherwise in the home directory above .claude/.
-func claudeAccountIdentity() accountIdentity {
-	dir := filepath.Dir(claudeCredPath)
-	for _, p := range []string{filepath.Join(dir, ".claude.json"), filepath.Join(filepath.Dir(dir), ".claude.json")} {
-		var data struct {
-			OAuthAccount *struct {
-				EmailAddress string `json:"emailAddress"`
-				DisplayName  string `json:"displayName"`
-				AccountUUID  string `json:"accountUuid"`
-			} `json:"oauthAccount"`
-		}
-		if !readJSONFile(p, &data) || data.OAuthAccount == nil {
-			continue
-		}
-		a := data.OAuthAccount
-		login := firstNonEmpty(a.EmailAddress, a.DisplayName)
-		if login == "" && a.AccountUUID == "" {
-			continue
-		}
-		return accountIdentity{Login: login, ID: strings.TrimSpace(a.AccountUUID)}
+// claudeAccountIdentityIn reads the account Claude Code records in a home's
+// .claude.json (oauthAccount): the email Claude shows as the account's
+// login, and the account UUID. Nothing else in the file is read.
+func claudeAccountIdentityIn(home string) accountIdentity {
+	if home == "" {
+		return accountIdentity{}
 	}
-	return accountIdentity{}
+	var data struct {
+		OAuthAccount *struct {
+			EmailAddress string `json:"emailAddress"`
+			DisplayName  string `json:"displayName"`
+			AccountUUID  string `json:"accountUuid"`
+		} `json:"oauthAccount"`
+	}
+	if !readJSONFile(filepath.Join(home, ".claude.json"), &data) || data.OAuthAccount == nil {
+		return accountIdentity{}
+	}
+	a := data.OAuthAccount
+	login := firstNonEmpty(a.EmailAddress, a.DisplayName)
+	if login == "" && strings.TrimSpace(a.AccountUUID) == "" {
+		return accountIdentity{}
+	}
+	return accountIdentity{Login: login, ID: strings.TrimSpace(a.AccountUUID)}
 }
 
 // copilotAccountIdentity resolves the GitHub account behind the Copilot
-// token the agents use (the same token copilotToken picks), cached per token.
-func copilotAccountIdentity(s *Server, c *accountIdentityCache) accountIdentity {
+// token the agents use (the same token copilotToken picks). The previous
+// answer is reused while the token is unchanged.
+func (s *Server) copilotAccountIdentity(prevKey string, prev accountIdentity) (string, accountIdentity) {
 	token, _ := s.copilotToken()
 	if token == "" {
-		return accountIdentity{}
+		return "", accountIdentity{}
 	}
-	if c.tokenKey == token && !c.tokenID.empty() {
-		return c.tokenID
+	if prevKey == token && !prev.empty() {
+		return prevKey, prev
 	}
 	login, id := lookupGitHubTokenIdentity(token)
-	c.tokenKey, c.tokenID = token, githubIdentity(login, id)
-	return c.tokenID
+	return token, githubIdentity(login, id)
 }
 
 // codexAccountIdentity reads Codex's auth.json: a ChatGPT sign-in carries an
@@ -285,8 +373,8 @@ func codexAccountIdentity() accountIdentity {
 	return accountIdentity{}
 }
 
-// geminiAccountIdentity reads the Google sign-in the Gemini and Antigravity
-// CLIs share under .gemini: google_accounts.json names the active account,
+// geminiAccountIdentity reads the Gemini CLI's Google sign-in under .gemini:
+// google_accounts.json names the active account,
 // and oauth_creds.json's id_token carries its stable Google id (sub).
 func geminiAccountIdentity() accountIdentity {
 	home := accountIdentityHome()
@@ -313,6 +401,39 @@ func geminiAccountIdentity() accountIdentity {
 		return accountIdentity{Method: accountMethodAPIKey}
 	}
 	return accountIdentity{}
+}
+
+// agyAccountIdentity reads Antigravity's own sign-in
+// (.gemini/antigravity-cli/antigravity-oauth-token). Only an OpenID id_token
+// in it is used, for its email and stable Google id (sub); a token file that
+// carries none yields nothing rather than a guess.
+func agyAccountIdentity() accountIdentity {
+	home := accountIdentityHome()
+	if home == "" {
+		return accountIdentity{}
+	}
+	var data map[string]any
+	if !readJSONFile(filepath.Join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token"), &data) {
+		return accountIdentity{}
+	}
+	idToken, _ := data["id_token"].(string)
+	if idToken == "" {
+		for _, v := range data {
+			if nested, ok := v.(map[string]any); ok {
+				if t, ok := nested["id_token"].(string); ok && t != "" {
+					idToken = t
+					break
+				}
+			}
+		}
+	}
+	claims := jwtClaims(idToken)
+	email, _ := claims["email"].(string)
+	sub, _ := claims["sub"].(string)
+	if strings.TrimSpace(email) == "" && strings.TrimSpace(sub) == "" {
+		return accountIdentity{}
+	}
+	return accountIdentity{Login: strings.TrimSpace(email), ID: strings.TrimSpace(sub)}
 }
 
 // apiKeyIdentity reports an API-key sign-in for providers that have no
