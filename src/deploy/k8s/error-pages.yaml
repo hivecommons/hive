@@ -12,7 +12,7 @@ data:
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width, initial-scale=1">
       <meta http-equiv="refresh" content="5">
-      <title>Hive — Restarting</title>
+      <title>Hive — Starting</title>
       <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body {
@@ -47,8 +47,8 @@ data:
     <body>
       <div class="container">
         <div class="bee">🐝</div>
-        <h1>Hive is restarting</h1>
-        <p>This hive instance is upgrading or restarting. It will be back in a few seconds.</p>
+        <h1>Hive is starting</h1>
+        <p>This hive is upgrading or restarting. This page reloads on its own and takes you in as soon as the hive is back.</p>
         <div class="spinner"></div>
         <div class="hint">This page refreshes automatically.</div>
       </div>
@@ -160,9 +160,10 @@ data:
     # Custom error backend for ingress-nginx.
     #
     # ingress-nginx sends a request here when a hive Ingress intercepts one of
-    # the upstream statuses named in its custom-http-errors annotation ("502,503"
-    # on the hive Ingress, "401,502,503" on the hive-api-xhr Ingress -- see
-    # src/pkg/hub/saas_provision.go), or in the controller's GLOBAL
+    # the upstream statuses named in its custom-http-errors annotation
+    # ("502,503,504" on the hive page Ingress, "401,502,503" on hive-api-xhr,
+    # "502,503" on hive-contribute -- see src/pkg/hub/saas_provision.go and
+    # src/docs/hosted-hive-upgrade-gate.md), or in the controller's GLOBAL
     # `custom-http-errors` ConfigMap key for an Ingress with no annotation of
     # its own (the hub's). Keep that global list to "502,503,504": with 403 and
     # 404 in it, every missing page on hive.hivecommons.dev was intercepted and
