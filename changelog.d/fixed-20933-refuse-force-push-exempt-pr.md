@@ -1,1 +1,0 @@
-- A force push (including `--force-with-lease`) that does not fast-forward the head of an exempt person's PR is now refused, with a clear reason, by the egress proxy, the GitHub push relay and the forge push relay; fast-forward pushes of lane-authored commits still work, and an unreadable history fails closed (#20933).
