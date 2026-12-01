@@ -294,6 +294,12 @@ type GitHubProxy struct {
 	// gheRoots contains only host-specific bundles that passed boot validation.
 	gheMu    sync.RWMutex
 	gheRoots map[string]*x509.CertPool
+	// gheTrust tracks every registered GHE host that has a CA bundle; a host
+	// not validated here is denied to guarded callers (gheRefusal).
+	gheTrust map[string]*gheHostTrust
+	gheWG    sync.WaitGroup
+	// gheAfter is the retry timer; tests replace it. nil means time.After.
+	gheAfter func(time.Duration) <-chan time.Time
 
 	canariesEnabled  bool
 	canaryFailClosed bool
