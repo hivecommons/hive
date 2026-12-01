@@ -185,6 +185,7 @@ url="$1"; out="$2"
 case "$url" in
   *"/@anthropic-ai/claude-code/latest") printf '{"version":"%s"}' "${STUB_CLAUDE_VERSION:-2.1.280}" > "$out" ;;
   *"/@openai/codex/latest") printf '{"version":"0.153.4"}' > "$out" ;;
+  *"/@github/copilot/latest") printf '{"version":"1.0.117"}' > "$out" ;;
   "https://api.github.com/repos/aaif-goose/goose/releases/latest") printf '{"tag_name":"v1.53.0"}' > "$out" ;;
   "https://github.com/aaif-goose/goose/releases/download/v1.53.0/goose-x86_64-unknown-linux-gnu.tar.gz") printf 'goose-amd64' > "$out" ;;
   "https://github.com/aaif-goose/goose/releases/download/v1.53.0/goose-aarch64-unknown-linux-gnu.tar.gz") printf 'goose-arm64' > "$out" ;;
@@ -243,6 +244,18 @@ HIVE_PIN_INCLUDE_PATCH=1 STUB_CLAUDE_VERSION=2.1.280 run bump claude
 [ $RC -eq 0 ] && [ "$OUT" = "$(printf 'OLD=2.1.226\nNEW=2.1.280\nMAJOR=false\nCHANGED=true')" ] \
   && [ "$(arg Dockerfile CLAUDE_CODE_VERSION)" = "2.1.280" ] \
   && pass "HIVE_PIN_INCLUDE_PATCH=1 applies a patch-only bump" || fail "patch override" "$OUT $ERR"
+make_fixtures
+run bump copilot
+[ $RC -eq 0 ] && [ "$OUT" = "$(printf 'OLD=1.0.78\nNEW=1.0.117\nMAJOR=false\nCHANGED=true')" ] \
+  && [ "$(arg Dockerfile COPILOT_VERSION)" = "1.0.117" ] \
+  && [ "$(arg Dockerfile.contributor COPILOT_VERSION)" = "1.0.117" ] \
+  && pass "Copilot feature-bearing patch bump applies in both Dockerfiles by default" || fail "copilot patch-eligible" "$OUT $ERR"
+make_fixtures
+HIVE_PIN_PATCH_ELIGIBLE= run bump copilot
+[ $RC -eq 0 ] && [ "$OUT" = "$(printf 'OLD=1.0.78\nNEW=1.0.117\nMAJOR=false\nCHANGED=false\nSKIPPED=patch')" ] \
+  && [ "$(arg Dockerfile COPILOT_VERSION)" = "1.0.78" ] \
+  && [ "$(arg Dockerfile.contributor COPILOT_VERSION)" = "1.0.59" ] \
+  && pass "Copilot patch bump can still be disabled explicitly" || fail "copilot patch opt-out" "$OUT $ERR"
 make_fixtures
 run bump agy
 [ $RC -eq 0 ] && [ "$OUT" = "$(printf 'OLD=1.1.19,4894004681244672\nNEW=1.1.20,5905287731871744\nMAJOR=false\nCHANGED=false\nSKIPPED=patch')" ] \
