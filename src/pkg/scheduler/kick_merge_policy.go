@@ -81,8 +81,8 @@ func (s *Scheduler) SetMergePolicyHistoryLookup(fn MergePolicyHistoryLookup) {
 	s.mergePolicyHistory = fn
 }
 
-// addMergePolicy appends the effective merge policy for the kick's repos —
-// human_merge_paths, human_merge_pin_only and required_checks — with who
+// addMergePolicy appends the effective merge policy for the kick's repos:
+// human_merge_paths, human_merge_pin_only and required_checks, with who
 // last changed each and when, so an agent does not recommend undoing an
 // owner's deliberate change on inference (Danathar/goodreads-mcp#488). It
 // carries only those settings and change metadata: no tokens, no other
@@ -118,7 +118,7 @@ func (s *Scheduler) addMergePolicy(message, repo string, issues []github.Issue, 
 		if p := am.HumanMergePathsFor(r); len(p) > 0 {
 			paths = joinCapped(p, mergePolicyMaxPatterns)
 		}
-		b.WriteString("  " + MergePolicyHumanMergePaths + ": " + paths + " — " + mergePolicyChangeText(history, MergePolicyHumanMergePaths, r) + "\n")
+		b.WriteString("  " + MergePolicyHumanMergePaths + ": " + paths + "; " + mergePolicyChangeText(history, MergePolicyHumanMergePaths, r) + "\n")
 
 		pin := "off"
 		if p, ok := am.HumanMergePinOnlyFor(r); ok {
@@ -126,7 +126,7 @@ func (s *Scheduler) addMergePolicy(message, repo string, issues []github.Issue, 
 				"; kinds " + joinCapped(p.Kinds, mergePolicyMaxPatterns) +
 				"; trusted authors " + joinCapped(p.TrustedAuthors, mergePolicyMaxPatterns) + ")"
 		}
-		b.WriteString("  " + MergePolicyHumanMergePinOnly + ": " + pin + " — " + mergePolicyChangeText(history, MergePolicyHumanMergePinOnly, r) + "\n")
+		b.WriteString("  " + MergePolicyHumanMergePinOnly + ": " + pin + "; " + mergePolicyChangeText(history, MergePolicyHumanMergePinOnly, r) + "\n")
 
 		var checks string
 		if override, ok := am.RequiredChecksOverrideFor(r); ok {
@@ -134,7 +134,7 @@ func (s *Scheduler) addMergePolicy(message, repo string, issues []github.Issue, 
 				" (per-repo auto_merge.repos override in hive.yaml; its history is not recorded)"
 		} else {
 			checks = mergePolicyChecks(am.RequiredChecks, "not declared (branch protection decides)") +
-				" (hive-wide) — " + mergePolicyChangeText(history, MergePolicyRequiredChecks, MergePolicyHiveWide)
+				" (hive-wide); " + mergePolicyChangeText(history, MergePolicyRequiredChecks, MergePolicyHiveWide)
 		}
 		b.WriteString("  " + MergePolicyRequiredChecks + ": " + checks + "\n")
 	}
@@ -229,7 +229,7 @@ func joinCapped(values []string, limit int) string {
 		}
 	}
 	if len(out) > limit {
-		return strings.Join(out[:limit], ", ") + fmt.Sprintf(", … (+%d more)", len(out)-limit)
+		return strings.Join(out[:limit], ", ") + fmt.Sprintf(", ... (+%d more)", len(out)-limit)
 	}
 	return strings.Join(out, ", ")
 }
