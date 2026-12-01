@@ -270,7 +270,7 @@ Decision by the hive owner on #17695, option A:
   mTLS channel, so hive can delegate scoped GitHub writes to the actor without
   a credential entering it. It is gated on hosted clusters serving the podcert
   APIs (`PodCertificateRequest` / `ClusterTrustBundle`; `certificates.k8s.io/v1`
-  on Kubernetes ≥ 1.37, `v1beta1` behind feature gates on 1.34 to 1.36) and is
+  on Kubernetes ≥ 1.37, `v1beta1` behind feature gates on 1.35 to 1.36) and is
   tracked in #17933, a child of #17695.
 
 This supersedes the earlier statement that hive's credential brokering is
@@ -287,16 +287,19 @@ DaemonSet, `atenet-router`, podcert controller, PostgreSQL, snapshot object
 storage) and Kubernetes serving the `PodCertificateRequest` and
 `ClusterTrustBundle` APIs, because the identities of hive, the router and the
 workers are pod certificates. They are GA under `certificates.k8s.io/v1` and
-on by default from Kubernetes 1.37; on 1.34 to 1.36 they are beta and need the
+on by default from Kubernetes 1.37; on 1.35 to 1.36 they are beta and need the
 `ClusterTrustBundle`, `ClusterTrustBundleProjection` and
 `PodCertificateRequest` feature gates plus `certificates.k8s.io/v1beta1`, which
-managed control planes do not expose. The preflight accepts either version.
+managed control planes typically enable only through a provider support
+request. On 1.34 `PodCertificateRequest` is alpha (`v1alpha1`) only, which is
+not enough. The pinned Substrate release must support the served API version
+and the Kubernetes minor version. The preflight accepts either version.
 Survey on 2026-11-11 (since then one hosted cluster has moved to 1.37 and
 serves the `v1` APIs; #17933):
 
 | cluster | kernel / Kubernetes | `gvisor` class | `microvm` class |
 |---|---|---|---|
-| hive-oke | OL9, UEK8 6.12, k8s 1.34.10 | yes once the feature gates are on (OKE control plane: needs a support request or a self-managed control plane) | needs KVM-capable (bare-metal or nested-virt) shapes |
+| hive-oke | OL9, UEK8 6.12, k8s 1.34.10 | yes once on Kubernetes ≥ 1.37, or ≥ 1.35 with the feature gates on (OKE control plane: needs a support request or a self-managed control plane) | needs KVM-capable (bare-metal or nested-virt) shapes |
 | lke648397, hive-ci | Debian 13, 6.12 | yes; LKE exposes no control-plane flags, so the podcert gates are the blocker — check with `kubectl get --raw /metrics \| grep kubernetes_feature_enabled` | KVM to confirm per plan |
 | vllm-d, a-ks-wec2 | RHCOS 9.x, 5.14 | possible: the kernel is fine, but the worker's `SYS_ADMIN`/`NET_ADMIN` needs an SCC and the gates a `FeatureGate` CR (TechPreviewNoUpgrade) | only on KVM-capable nodes |
 

@@ -67,12 +67,14 @@ var substrateOperatorDeployments = []string{"ate-api-server", "ate-controller", 
 
 // substrateCertsVersions are the certificates.k8s.io versions that may serve
 // PodCertificateRequest and ClusterTrustBundle: v1 (GA, served by default
-// from Kubernetes 1.37) and v1beta1 (1.34 to 1.36, only with the feature
+// from Kubernetes 1.37) and v1beta1 (1.35 to 1.36, only with the feature
 // gates and the beta API turned on). A resource served by either counts.
+// v1alpha1 (PodCertificateRequest on 1.34) is deliberately not accepted:
+// Substrate's podcert controller does not use it.
 var substrateCertsVersions = []string{"v1", "v1beta1"}
 
 // substrateCertsHint tells the operator how to get the podcert APIs served.
-const substrateCertsHint = "upgrade to Kubernetes ≥ 1.37, where certificates.k8s.io/v1 serves it by default; on 1.34 to 1.36 enable the PodCertificateRequest, ClusterTrustBundle and ClusterTrustBundleProjection feature gates and certificates.k8s.io/v1beta1 on the API server and kubelets"
+const substrateCertsHint = "upgrade to Kubernetes ≥ 1.37, where certificates.k8s.io/v1 serves it by default; on 1.35 to 1.36 enable the PodCertificateRequest, ClusterTrustBundle and ClusterTrustBundleProjection feature gates and certificates.k8s.io/v1beta1 on the API server and kubelets; 1.34 serves PodCertificateRequest only as alpha v1alpha1, which is not enough"
 
 // substrateKubeTokenPath is the projected Kubernetes ServiceAccount token
 // the kube client authenticates with. A variable so tests pin the
@@ -403,7 +405,7 @@ func (c *substrateClusterProbe) sandboxClasses(ctx context.Context) error {
 
 // featureGates checks the certificates.k8s.io PodCertificateRequest and
 // ClusterTrustBundle APIs are served, under v1 (Kubernetes ≥ 1.37) or v1beta1
-// (1.34 to 1.36 with the feature gates on); without them atelet, atenet-router and hive's own router client get no SPIFFE
+// (1.35 to 1.36 with the feature gates on); without them atelet, atenet-router and hive's own router client get no SPIFFE
 // certificates and every CONNECT to an actor fails.
 func (c *substrateClusterProbe) featureGates(ctx context.Context) error {
 	served := map[string]bool{}

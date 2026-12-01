@@ -313,7 +313,7 @@ func TestSubstratePreflightClusterFeatureGatesAndKernels(t *testing.T) {
 
 // TestSubstratePreflightClusterPodcertVersions pins how the podcert APIs are
 // counted across certificates.k8s.io/v1 (GA, Kubernetes ≥ 1.37) and v1beta1
-// (1.34 to 1.36 behind feature gates): either version serves a resource, a
+// (1.35 to 1.36 behind feature gates): either version serves a resource, a
 // resource served by neither is always reported, and the warning names the
 // 1.37 upgrade as well as the pre-1.37 gates.
 func TestSubstratePreflightClusterPodcertVersions(t *testing.T) {
