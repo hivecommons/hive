@@ -164,6 +164,12 @@ func newReviewThreadGuard(org func() string, botLogin func() string, logger *slo
 	}
 }
 
+// reviewFeedbackOwners maps each PR the sweep reads ("owner/repo#n") to the
+// agent its feedback is routed to.
+func reviewFeedbackOwners(org string, since time.Time, auditPath string, opener func(repo string, number int) (string, bool)) map[string]string {
+	return auditPRAgents(org, since, auditPath)
+}
+
 // reviewFeedbackSource is the GitHub surface the sweep needs.
 type reviewFeedbackSource interface {
 	FetchPRFeedback(ctx context.Context, repo string, number int) (github.PRFeedback, error)
@@ -749,7 +755,7 @@ func sweepReviewFeedback(ctx context.Context, cfg *config.Config, client *github
 	sweep := reviewFeedbackSweep{
 		Source:       client,
 		Store:        store,
-		Owners:       auditPRAgents(cfg.Project.Org, now.Add(-auditPRAttributionWindow), ""),
+		Owners:       reviewFeedbackOwners(cfg.Project.Org, now.Add(-auditPRAttributionWindow), "", nil),
 		Kicker:       agentKicker{mgr: agentMgr},
 		WritingGuide: cfg.Project.WritingGuideSection(),
 		Limits:       reviewfeedback.LimitsFromEnv(),
