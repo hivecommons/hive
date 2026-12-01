@@ -36,13 +36,22 @@ type fakeWriter struct {
 	pushes, prs atomic.Int32
 	body        atomic.Value // string
 	block       chan struct{}
+	unwound     atomic.Bool
 	err         error
 }
 
-func (f *fakeWriter) Push(_ context.Context, bundle io.Reader) (PushResult, error) {
+func (f *fakeWriter) Push(ctx context.Context, bundle io.Reader) (PushResult, error) {
 	f.pushes.Add(1)
 	if f.block != nil {
-		<-f.block
+		select {
+		case <-f.block:
+		case <-ctx.Done():
+			// Model a write that takes a moment to unwind after it is
+			// cancelled, so a release that did not wait would be seen.
+			time.Sleep(20 * time.Millisecond)
+			f.unwound.Store(true)
+			return PushResult{}, ctx.Err()
+		}
 	}
 	data, err := io.ReadAll(bundle)
 	if err != nil {
@@ -231,9 +240,16 @@ func TestHandlerWriterOutcomes(t *testing.T) {
 	release, _ := reg.Register(testKick(w))
 	defer release()
 	h := newTestHandler(t, &reg, nil)
-	if code, resp := serve(h, brokerRequest(http.MethodPost, PushPath, testRepo, testBranch, goodToken, "x")); code != http.StatusUnprocessableEntity || resp.OK || resp.Error == "" {
+	// A Writer's raw error never reaches the actor: it may carry git or API
+	// output produced with hive's credentials.
+	if code, resp := serve(h, brokerRequest(http.MethodPost, PushPath, testRepo, testBranch, goodToken, "x")); code != http.StatusUnprocessableEntity || resp.OK || resp.Error != GenericRefusal || strings.Contains(resp.Error, "secret-shaped") {
 		t.Errorf("refused write: %d %+v", code, resp)
 	}
+	w.err = Refusal("the outgoing diff touches a protected path", errors.New("https://x-access-token:ghs_abc@github.com/o/r.git rejected"))
+	if code, resp := serve(h, brokerRequest(http.MethodPost, PushPath, testRepo, testBranch, goodToken, "x")); code != http.StatusUnprocessableEntity || resp.Error != "the outgoing diff touches a protected path" {
+		t.Errorf("public refusal: %d %+v", code, resp)
+	}
+	w.err = errors.Join(ErrWriteRefused, errors.New("secret-shaped content"))
 	if code, _ := serve(h, brokerRequest(http.MethodPost, PullsPath, testRepo, testBranch, goodToken, `{"title":"t"}`)); code != http.StatusUnprocessableEntity {
 		t.Errorf("refused PR: %d", code)
 	}
@@ -246,9 +262,10 @@ func TestHandlerWriterOutcomes(t *testing.T) {
 	}
 }
 
-// release waits for a write in flight, so the kick never ends (and hive
-// never pulls the workspace back) under it.
-func TestRegistryReleaseWaitsForWritesInFlight(t *testing.T) {
+// release cancels a write in flight and waits for it to return, so an actor
+// cannot hold its kick open by stalling, and the kick never ends (and hive
+// never pulls the workspace back) under a write.
+func TestRegistryReleaseCancelsAndWaitsForWritesInFlight(t *testing.T) {
 	var reg Registry
 	w := &fakeWriter{block: make(chan struct{})}
 	release, _ := reg.Register(testKick(w))
@@ -261,23 +278,27 @@ func TestRegistryReleaseWaitsForWritesInFlight(t *testing.T) {
 	for w.pushes.Load() == 0 {
 		time.Sleep(time.Millisecond)
 	}
-	released := make(chan struct{})
-	go func() {
-		release()
-		close(released)
-	}()
-	select {
-	case <-released:
-		t.Fatal("release returned while a write was in flight")
-	case <-time.After(50 * time.Millisecond):
+	release()
+	if !w.unwound.Load() {
+		t.Fatal("release returned before the cancelled write unwound")
 	}
-	close(w.block)
-	if code := <-done; code != http.StatusOK {
-		t.Errorf("in-flight write: %d", code)
+	if code := <-done; code == http.StatusOK {
+		t.Errorf("a write cancelled by release answered %d", code)
 	}
-	<-released
 	if reg.Live() != 0 {
 		t.Errorf("Live() = %d after release", reg.Live())
+	}
+}
+
+// The write timeout bounds a stalled write even while the kick is live.
+func TestHandlerWriteTimeout(t *testing.T) {
+	var reg Registry
+	w := &fakeWriter{block: make(chan struct{})}
+	release, _ := reg.Register(testKick(w))
+	defer release()
+	h := newTestHandler(t, &reg, func(o *HandlerOptions) { o.WriteTimeout = 10 * time.Millisecond })
+	if code, _ := serve(h, brokerRequest(http.MethodPost, PushPath, testRepo, testBranch, goodToken, "x")); code == http.StatusOK || !w.unwound.Load() {
+		t.Errorf("stalled write: %d, unwound %v", code, w.unwound.Load())
 	}
 }
 
@@ -292,6 +313,7 @@ func TestRegistryRegisterValidates(t *testing.T) {
 		"bare repo":   func(k *Kick) { k.Repo = "widgets" },
 		"no branch":   func(k *Kick) { k.Branch = "" },
 		"no writer":   func(k *Kick) { k.Writer = nil },
+		"slash name":  func(k *Kick) { k.Name = "a/b" },
 	} {
 		k := testKick(w)
 		mut(&k)

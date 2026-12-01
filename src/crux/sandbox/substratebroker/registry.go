@@ -18,6 +18,43 @@ var ErrNotLive = errors.New("substrate broker: no live kick for this actor")
 // review-only kick, a gate that failed).
 var ErrWriteRefused = errors.New("substrate broker: write refused")
 
+// GenericRefusal is what the actor is told when a Writer error carries no
+// public reason. The cause goes to hive's log only: a Writer runs git and
+// GitHub calls with hive's credentials, and their output is not the actor's
+// to read.
+const GenericRefusal = "the write was refused; the reason is in hive's log"
+
+// PublicError is a Writer error whose Reason, written by hive, may be shown
+// to the actor. Err is logged only.
+type PublicError struct {
+	Reason string
+	Err    error
+}
+
+func (e *PublicError) Error() string {
+	if e.Err == nil {
+		return e.Reason
+	}
+	return e.Reason + ": " + e.Err.Error()
+}
+
+func (e *PublicError) Unwrap() error { return e.Err }
+
+// Refusal returns a PublicError wrapping ErrWriteRefused and cause.
+func Refusal(reason string, cause error) error {
+	return &PublicError{Reason: reason, Err: errors.Join(ErrWriteRefused, cause)}
+}
+
+// PublicReason returns the reason err may show the actor: a PublicError's
+// Reason, or GenericRefusal.
+func PublicReason(err error) string {
+	var pe *PublicError
+	if errors.As(err, &pe) && strings.TrimSpace(pe.Reason) != "" {
+		return pe.Reason
+	}
+	return GenericRefusal
+}
+
 // PushResult is what a relayed push reports back to the actor.
 type PushResult struct {
 	Branch string `json:"branch"`
@@ -69,6 +106,9 @@ func (k Kick) validate() error {
 			return fmt.Errorf("substrate broker: kick %s is required", field)
 		}
 	}
+	if strings.Contains(k.Atespace, "/") || strings.Contains(k.Name, "/") {
+		return errors.New("substrate broker: kick atespace and name must not contain /")
+	}
 	if !strings.Contains(k.Repo, "/") {
 		return fmt.Errorf("substrate broker: kick repo %q is not owner/name", k.Repo)
 	}
@@ -81,24 +121,44 @@ func (k Kick) validate() error {
 // Registry holds the live kicks. The zero value is ready to use.
 type Registry struct {
 	mu    sync.Mutex
-	kicks map[string]*liveKick
+	kicks map[actorKey]*liveKick
 }
+
+type actorKey struct{ atespace, name string }
 
 type liveKick struct {
 	Kick
+	// ctx ends when the kick is released; every write runs under it, so an
+	// actor cannot hold the kick open by stalling a request.
+	ctx    context.Context
+	cancel context.CancelFunc
 	// ops is read-held by every request in flight; release takes it for
 	// writing, so the kick does not end (and hive does not pull the
 	// workspace back) under a write.
 	ops   sync.RWMutex
 	ended bool
-	// write serialises the kick's writes: one push or PR at a time.
-	write sync.Mutex
+	// write is a one-slot semaphore: one push or PR at a time, and a queued
+	// request gives up when its context ends.
+	write chan struct{}
 }
 
-func registryKey(atespace, name string) string { return atespace + "/" + name }
+func registryKey(atespace, name string) actorKey { return actorKey{atespace, name} }
 
-// Register makes k live until the returned release is called. release waits
-// for requests in flight, then refuses every later one; it is safe to call
+// lockWrite takes the kick's write slot or fails when ctx ends.
+func (lk *liveKick) lockWrite(ctx context.Context) error {
+	select {
+	case lk.write <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (lk *liveKick) unlockWrite() { <-lk.write }
+
+// Register makes k live until the returned release is called. release
+// cancels writes in flight and waits for them to return, then refuses every
+// later request; it is safe to call
 // more than once. Registering a second kick for the same actor is refused.
 func (r *Registry) Register(k Kick) (release func(), err error) {
 	if err := k.validate(); err != nil {
@@ -107,13 +167,14 @@ func (r *Registry) Register(k Kick) (release func(), err error) {
 	key := registryKey(k.Atespace, k.Name)
 	r.mu.Lock()
 	if r.kicks == nil {
-		r.kicks = map[string]*liveKick{}
+		r.kicks = map[actorKey]*liveKick{}
 	}
 	if _, dup := r.kicks[key]; dup {
 		r.mu.Unlock()
-		return nil, fmt.Errorf("substrate broker: actor %s already has a live kick", key)
+		return nil, fmt.Errorf("substrate broker: actor %s/%s already has a live kick", k.Atespace, k.Name)
 	}
-	lk := &liveKick{Kick: k}
+	ctx, cancel := context.WithCancel(context.Background())
+	lk := &liveKick{Kick: k, ctx: ctx, cancel: cancel, write: make(chan struct{}, 1)}
 	r.kicks[key] = lk
 	r.mu.Unlock()
 	var once sync.Once
@@ -124,6 +185,8 @@ func (r *Registry) Register(k Kick) (release func(), err error) {
 				delete(r.kicks, key)
 			}
 			r.mu.Unlock()
+			// Cancel writes in flight first, then wait for them to return.
+			lk.cancel()
 			lk.ops.Lock()
 			lk.ended = true
 			lk.ops.Unlock()

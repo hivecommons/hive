@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strings"
+	"time"
 )
 
 const (
@@ -18,7 +20,10 @@ const (
 
 	// DefaultMaxBundleBytes caps a pushed bundle.
 	DefaultMaxBundleBytes int64 = 64 << 20
-	maxPRRequestBytes           = 256 << 10
+	// DefaultWriteTimeout bounds one request from acquiring the kick to the
+	// Writer's answer, including the time to read the bundle.
+	DefaultWriteTimeout = 10 * time.Minute
+	maxPRRequestBytes   = 256 << 10
 
 	// RepoParam and BranchParam name the write target on a push; they must
 	// equal the kick's own, so an actor cannot aim a write anywhere else.
@@ -41,7 +46,9 @@ type HandlerOptions struct {
 	GatewaySPIFFEID    string
 	// MaxBundleBytes caps a push body; zero is DefaultMaxBundleBytes.
 	MaxBundleBytes int64
-	Logger         *slog.Logger
+	// WriteTimeout bounds one write; zero is DefaultWriteTimeout.
+	WriteTimeout time.Duration
+	Logger       *slog.Logger
 }
 
 // Response is the JSON body of every broker answer.
@@ -68,6 +75,9 @@ func NewHandler(opts HandlerOptions) (http.Handler, error) {
 	}
 	if opts.MaxBundleBytes <= 0 {
 		opts.MaxBundleBytes = DefaultMaxBundleBytes
+	}
+	if opts.WriteTimeout <= 0 {
+		opts.WriteTimeout = DefaultWriteTimeout
 	}
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
@@ -117,8 +127,18 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.refuse(w, r, http.StatusForbidden, fmt.Sprintf("this kick may only write to branch %s", kick.Branch), fmt.Errorf("branch %q out of scope for %s/%s", branch, id.Atespace, id.Name))
 		return
 	}
-	kick.write.Lock()
-	defer kick.write.Unlock()
+	// The write runs until the first of: the request ends, the write
+	// timeout, or the kick is released.
+	ctx, cancel := context.WithTimeout(r.Context(), h.opts.WriteTimeout)
+	defer cancel()
+	stop := context.AfterFunc(kick.ctx, cancel)
+	defer stop()
+	if err := kick.lockWrite(ctx); err != nil {
+		h.refuse(w, r, http.StatusServiceUnavailable, "the kick ended or another write took too long", err)
+		return
+	}
+	defer kick.unlockWrite()
+	r = r.WithContext(ctx)
 	switch r.URL.Path {
 	case PushPath:
 		h.push(w, r, kick)
@@ -136,7 +156,7 @@ func (h *handler) push(w http.ResponseWriter, r *http.Request, kick *liveKick) {
 			h.refuse(w, r, http.StatusRequestEntityTooLarge, fmt.Sprintf("the bundle is larger than %d bytes", h.opts.MaxBundleBytes), err)
 			return
 		}
-		h.refuse(w, r, http.StatusUnprocessableEntity, err.Error(), err)
+		h.refuse(w, r, http.StatusUnprocessableEntity, PublicReason(err), err)
 		return
 	}
 	h.opts.Logger.Info("substrate broker: branch pushed for actor", "actor", kick.Atespace+"/"+kick.Name, "repo", kick.Repo, "branch", res.Branch, "sha", res.SHA)
@@ -153,23 +173,27 @@ func (h *handler) pulls(w http.ResponseWriter, r *http.Request, kick *liveKick) 
 	}
 	res, err := kick.Writer.OpenPR(r.Context(), req)
 	if err != nil {
-		h.refuse(w, r, http.StatusUnprocessableEntity, err.Error(), err)
+		h.refuse(w, r, http.StatusUnprocessableEntity, PublicReason(err), err)
 		return
 	}
 	h.opts.Logger.Info("substrate broker: pull request opened for actor", "actor", kick.Atespace+"/"+kick.Name, "repo", kick.Repo, "number", res.Number)
 	writeJSON(w, http.StatusOK, Response{OK: true, PR: &res, Branch: kick.Branch})
 }
 
-// refuse answers status with a short reason and logs the cause. The token is
-// never logged.
+// refuse answers status with a short, hive-written reason and logs the
+// cause with URL userinfo removed. The token is never logged.
 func (h *handler) refuse(w http.ResponseWriter, r *http.Request, status int, reason string, cause error) {
 	attrs := []any{"path", r.URL.Path, "status", status, "reason", reason}
 	if cause != nil {
-		attrs = append(attrs, "cause", cause.Error())
+		attrs = append(attrs, "cause", urlUserinfo.ReplaceAllString(cause.Error(), "${1}[REDACTED]@"))
 	}
 	h.opts.Logger.Warn("substrate broker: request refused", attrs...)
 	writeJSON(w, status, Response{OK: false, Error: reason})
 }
+
+// urlUserinfo matches the userinfo of a URL (scheme://user:pass@host), which
+// git and HTTP errors can carry.
+var urlUserinfo = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)[^/@\s]+@`)
 
 func writeJSON(w http.ResponseWriter, status int, v Response) {
 	w.Header().Set("Content-Type", "application/json")
