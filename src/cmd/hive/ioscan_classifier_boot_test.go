@@ -272,6 +272,49 @@ func TestInstallIoscanClassifier_EndpointCallsPerEval(t *testing.T) {
 	}
 }
 
+// ioscan.classifier.timeout_s bounds each endpoint request: unset keeps the
+// 20s default, and a set value is what the installed classifier waits for
+// (hivecommons/hive#20784).
+func TestInstallIoscanClassifier_EndpointTimeout(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer srv.Close()
+	defer close(release)
+
+	cfg := ioscanBootConfig(6, "", "")
+	cfg.Governor.LiteLLM.Endpoint = srv.URL
+	sink := &fakeClassifierSink{}
+	logger, logs := ioscanBootLogger()
+	installIoscanClassifier(sink, nil, cfg, logger, ioscanBootNow)
+	if want := fmt.Sprintf("timeout_s=%d", ioscan.DefaultClassifierTimeoutSeconds); !strings.Contains(logs.String(), want) {
+		t.Fatalf("default timeout not logged as %s:\n%s", want, logs.String())
+	}
+
+	cfg.Ioscan.Classifier.TimeoutS = 1
+	sink = &fakeClassifierSink{}
+	logger, logs = ioscanBootLogger()
+	installIoscanClassifier(sink, nil, cfg, logger, ioscanBootNow)
+	if !strings.Contains(logs.String(), "timeout_s=1") {
+		t.Fatalf("configured timeout not logged:\n%s", logs.String())
+	}
+	if sink.classifier == nil {
+		t.Fatalf("no classifier installed:\n%s", logs.String())
+	}
+	start := time.Now()
+	_, err := sink.classifier.Score(context.Background(), "text the hung endpoint never scores")
+	if got := ioscan.ClassifierErrorReason(err); got != "timeout" {
+		t.Fatalf("Score error = %v (reason %q), want a timeout", err, got)
+	}
+	if elapsed := time.Since(start); elapsed > 10*time.Second {
+		t.Fatalf("Score took %v, want about the configured 1s, not the 20s default", elapsed)
+	}
+}
+
 // ioscanBootConfigWithAgentModels is ioscanBootConfigWithAgents with one
 // agent per backend:model pair.
 func ioscanBootConfigWithAgentModels(t *testing.T, level int, agents map[string]string) *config.Config {

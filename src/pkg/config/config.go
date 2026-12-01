@@ -787,9 +787,14 @@ type IoscanClassifierConfig struct {
 	// EndpointCallsPerEval is the classifier call limit per scheduler pass
 	// when the classifier uses a model endpoint; zero uses
 	// ioscan.DefaultEndpointClassifierCallsPerEval.
-	EndpointCallsPerEval int     `yaml:"endpoint_calls_per_eval,omitempty" json:"endpoint_calls_per_eval,omitempty"`
-	WarnThreshold        float64 `yaml:"warn_threshold,omitempty" json:"warn_threshold,omitempty"`
-	BlockThreshold       float64 `yaml:"block_threshold,omitempty" json:"block_threshold,omitempty"`
+	EndpointCallsPerEval int `yaml:"endpoint_calls_per_eval,omitempty" json:"endpoint_calls_per_eval,omitempty"`
+	// TimeoutS is the model endpoint request timeout in seconds (1 to
+	// ioscan.MaxClassifierTimeoutSeconds); zero uses
+	// ioscan.DefaultClassifierTimeoutSeconds. Read it via TimeoutOrDefault
+	// (hivecommons/hive#20784).
+	TimeoutS       int     `yaml:"timeout_s,omitempty" json:"timeout_s,omitempty"`
+	WarnThreshold  float64 `yaml:"warn_threshold,omitempty" json:"warn_threshold,omitempty"`
+	BlockThreshold float64 `yaml:"block_threshold,omitempty" json:"block_threshold,omitempty"`
 }
 
 // EnabledAtLevel reports whether the classifier runs for a hive at the given
@@ -825,6 +830,20 @@ func (c IoscanClassifierConfig) EndpointCallsPerEvalOrDefault() int {
 	return ioscan.DefaultEndpointClassifierCallsPerEval
 }
 
+// TimeoutSecondsOrDefault returns the model endpoint request timeout in
+// seconds.
+func (c IoscanClassifierConfig) TimeoutSecondsOrDefault() int {
+	if c.TimeoutS > 0 {
+		return c.TimeoutS
+	}
+	return ioscan.DefaultClassifierTimeoutSeconds
+}
+
+// TimeoutOrDefault returns the model endpoint request timeout.
+func (c IoscanClassifierConfig) TimeoutOrDefault() time.Duration {
+	return time.Duration(c.TimeoutSecondsOrDefault()) * time.Second
+}
+
 // CLIDailyQuotaOrDefault returns the per-UTC-day call quota used with a CLI
 // backend.
 func (c IoscanClassifierConfig) CLIDailyQuotaOrDefault() int {
@@ -835,7 +854,7 @@ func (c IoscanClassifierConfig) CLIDailyQuotaOrDefault() int {
 }
 
 // ValidateCLI rejects CLI budget and quota values, and an endpoint call
-// limit, that cannot be honoured.
+// limit or request timeout, that cannot be honoured.
 // The backend name itself is checked at boot, which refuses it with a log
 // line rather than failing config load.
 func (c IoscanClassifierConfig) ValidateCLI() error {
@@ -847,6 +866,10 @@ func (c IoscanClassifierConfig) ValidateCLI() error {
 	}
 	if c.EndpointCallsPerEval < 0 || c.EndpointCallsPerEval > ioscan.MaxEndpointClassifierCallsPerEval {
 		return fmt.Errorf("ioscan.classifier.endpoint_calls_per_eval: %d is not between 0 and %d", c.EndpointCallsPerEval, ioscan.MaxEndpointClassifierCallsPerEval)
+	}
+	// Zero means unset (the default); otherwise 1 to the maximum.
+	if c.TimeoutS < 0 || c.TimeoutS > ioscan.MaxClassifierTimeoutSeconds {
+		return fmt.Errorf("ioscan.classifier.timeout_s: %d is not between 1 and %d (0 uses the default, %d)", c.TimeoutS, ioscan.MaxClassifierTimeoutSeconds, ioscan.DefaultClassifierTimeoutSeconds)
 	}
 	return nil
 }

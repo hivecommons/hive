@@ -95,6 +95,7 @@ ioscan:
     cli_budget_per_eval: 8   # CLI backend only: calls per scheduler pass (max 64)
     cli_daily_quota: 500     # CLI backend only: calls per UTC day
     endpoint_calls_per_eval: 256  # model endpoint only: calls per scheduler pass (max 4096)
+    timeout_s: 20                 # model endpoint only: seconds per request (1 to 300)
     warn_threshold: 0.55
     block_threshold: 0.85
   source_memory_days: 30 # default 30; 0 turns the source memory off
@@ -221,6 +222,16 @@ cause is one of `timeout`, `http_<status>` (the endpoint's HTTP status),
 else, such as a refused connection). The scheduler logs one WARN per cause
 per hour with the full error in `error` and the cause in `error_reason`;
 repeats inside the hour go to DEBUG.
+
+**Request timeout.** Each model endpoint request may take at most
+`classifier.timeout_s` seconds (default 20, 1 to 300; 0 or unset keeps
+the default). A reply slower than that fails with the cause `timeout`, so
+with `fail_mode: closed` its text is withheld. Raise it for a local model
+behind a gateway that is busy with agent work or slow on long strings.
+Settings → Security → Input Defense shows and saves it as "Endpoint
+timeout (seconds)" and the card shows the timeout in effect; the boot log
+line `ioscan semantic classifier enabled` names it in `timeout_s`. A CLI
+backend keeps its own timeout.
 
 **Stopped calls.** A `no_endpoint` error, or two `timeout` errors in a row,
 stops classifier calls for the rest of the scheduler pass, so a hung

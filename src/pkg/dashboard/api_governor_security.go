@@ -34,6 +34,9 @@ func (s *Server) handleGovernorSecurity(w http.ResponseWriter, r *http.Request) 
 		// ioscan.classifier.endpoint_calls_per_eval: the per-pass call limit
 		// when the classifier uses a model endpoint (0 = default, #20765).
 		IoscanClassifierEndpointCallsPerEval *int `json:"ioscanClassifierEndpointCallsPerEval"`
+		// ioscan.classifier.timeout_s: the model endpoint request timeout in
+		// seconds (0 = default 20, otherwise 1 to 300, #20784).
+		IoscanClassifierTimeoutS *int `json:"ioscanClassifierTimeoutS"`
 		// The classifier's own fail mode ("open", "closed", or "" to follow
 		// ioscan.fail_mode). It leaves the rule scan's fail mode alone (#20526).
 		IoscanClassifierFailMode *string `json:"ioscanClassifierFailMode"`
@@ -161,6 +164,9 @@ func (s *Server) handleGovernorSecurity(w http.ResponseWriter, r *http.Request) 
 	if body.IoscanClassifierEndpointCallsPerEval != nil {
 		nextClassifier.EndpointCallsPerEval = *body.IoscanClassifierEndpointCallsPerEval
 	}
+	if body.IoscanClassifierTimeoutS != nil {
+		nextClassifier.TimeoutS = *body.IoscanClassifierTimeoutS
+	}
 	if err := nextClassifier.ValidateCLI(); err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
@@ -209,6 +215,7 @@ func (s *Server) handleGovernorSecurity(w http.ResponseWriter, r *http.Request) 
 	cfg.Ioscan.Classifier.CLIBudgetPerEval = nextClassifier.CLIBudgetPerEval
 	cfg.Ioscan.Classifier.CLIDailyQuota = nextClassifier.CLIDailyQuota
 	cfg.Ioscan.Classifier.EndpointCallsPerEval = nextClassifier.EndpointCallsPerEval
+	cfg.Ioscan.Classifier.TimeoutS = nextClassifier.TimeoutS
 	if body.IoscanCanaries != nil {
 		cfg.Ioscan.Canaries = body.IoscanCanaries
 	}
@@ -343,7 +350,7 @@ func (s *Server) handleGovernorSecurity(w http.ResponseWriter, r *http.Request) 
 	}
 	ioscanChanged := body.IoscanEnabled != nil || body.IoscanFailMode != nil || body.IoscanClassifierBackend != nil ||
 		body.IoscanClassifierFailMode != nil || body.IoscanClassifierCLIBudgetPerEval != nil || body.IoscanClassifierCLIDailyQuota != nil ||
-		body.IoscanClassifierEndpointCallsPerEval != nil
+		body.IoscanClassifierEndpointCallsPerEval != nil || body.IoscanClassifierTimeoutS != nil
 	if ioscanChanged && s.deps.IoscanConfigApplied != nil {
 		s.deps.IoscanConfigApplied()
 	}
@@ -443,6 +450,10 @@ func securitySectionResponse(cfg *config.Config) map[string]interface{} {
 	}
 	// ioscan.classifier.endpoint_calls_per_eval (0 = default, #20765).
 	out["ioscanClassifierEndpointCallsPerEval"] = cfg.Ioscan.Classifier.EndpointCallsPerEval
+	// ioscan.classifier.timeout_s as stored (0 = default) and the effective
+	// value the classifier uses, for the Input Defense card (#20784).
+	out["ioscanClassifierTimeoutS"] = cfg.Ioscan.Classifier.TimeoutS
+	out["ioscanClassifierEffectiveTimeoutS"] = cfg.Ioscan.Classifier.TimeoutSecondsOrDefault()
 	for k, v := range sandboxJobDefaultsResponse(cfg) {
 		out[k] = v
 	}
