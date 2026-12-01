@@ -38,7 +38,8 @@ runner. The design record is [Task workflows design](../design/task-workflows.md
 - **Task workflows turned on.** They are off by default: set `workflow.tasks.enabled: true`
   (env `HIVE_WORKFLOW_TASKS_ENABLED`), or use **Enable task workflows** under Settings →
   Workflows → **Task workflows**. Turning it on or off takes a restart. While it is off, every
-  `/api/task-workflows` route answers `404` and no runner starts.
+  `/api/task-workflows` route except `/api/task-workflows/settings` answers `404`, and no runner
+  starts.
 - **Owner role** to save, enable, delete, approve steps and manage run-trigger tokens. A merger
   can start a run on the workflow's defaults, cancel and re-run; every authenticated user can
   read workflows and runs.
@@ -209,7 +210,7 @@ they appear, and never put secrets in params, prompts or results.
 
 Validation runs in the editor, on `POST /api/task-workflows/validate`, on save, and again when
 a run starts, against the hive's current agents. Diagnostics have the same shape as a lifecycle
-model's compiler diagnostics. Errors block enabling and starting; warnings do not.
+model's compiler diagnostics. Errors block enabling and starting.
 
 | Code | Severity | Cause |
 |---|---|---|
@@ -403,7 +404,9 @@ with `409`, and past `workflow.tasks.max_active_runs` with `429`.
   and can do nothing else. See
   [Trigger runs from an external scheduler](../task-workflows.md#trigger-runs-from-an-external-scheduler).
 - **Notifications.** With `spec.notify`, the hive switch `workflow.tasks.notify.enabled` and a
-  signing secret, hive sends a signed JSON `POST` when a run or step finishes. See
+  signing secret, hive sends a signed JSON `POST` when a run finishes, and when a step finishes
+  on an agent's report or an attempt failure. Steps that end any other way (cancelled, skipped,
+  failed by the run timeout or before a kick) appear only in the run event's step list. See
   [Notify another system](../task-workflows.md#notify-another-system) and
   [Task workflow notifications](task-workflow-notifications.md).
 
