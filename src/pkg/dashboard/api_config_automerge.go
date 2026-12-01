@@ -565,10 +565,14 @@ func (s *Server) handleAutoMergePut(w http.ResponseWriter, r *http.Request) {
 	}
 
 	auditKV := []string{"section", "auto_merge"}
+	// Which merge-policy fields changed, per repo: the history agents see in
+	// the kick's MERGE POLICY section (merge_policy_history.go).
+	auditKV = append(auditKV, mergePolicyAuditKV(previousAutoMerge, cfg.AutoMerge)...)
 	if len(fenceScopeChanges) > 0 {
 		auditKV = append(auditKV, "workflow_fence_scope_repos", strings.Join(fenceScopeChanges, "; "))
 	}
-	s.auditFromRequest(r, "config_auto_merge", auditDetail(auditKV...), "")
+	s.auditFromRequest(r, configAutoMergeAction, auditDetail(auditKV...), "")
+	s.invalidateMergePolicyHistory()
 	s.refreshAndPersist()
 	jsonResponse(w, s.autoMergeSectionResponseWithBots(cfg))
 }

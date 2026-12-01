@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -1427,6 +1428,45 @@ auto_merge:
 	assertRequiredCheckSet(t, func() (map[string]bool, bool) {
 		return cfg.AutoMerge.RequiredCheckSetForRepo("kubestellar/homebrew-tap")
 	}, map[string]bool{"brew-ci gate": true, "unit tests + drift check": true}, true)
+}
+
+func TestAutoMergeConfigRequiredChecksOverrideFor(t *testing.T) {
+	cfg := AutoMergeConfig{
+		RequiredChecks: []string{"global-gate"},
+		Repos: map[string]AutoMergeRepoConfig{
+			"console":            {RequiredChecks: []string{"build-gate"}},
+			"kubestellar/docs":   {RequiredChecks: []string{}},
+			"fallback-to-global": {},
+		},
+	}
+	cases := []struct {
+		name   string
+		repo   string
+		want   []string
+		wantOK bool
+	}{
+		{"override by bare key", "kubestellar/console", []string{"build-gate"}, true},
+		{"explicit empty override", "kubestellar/docs", []string{}, true},
+		{"entry without required_checks", "fallback-to-global", nil, false},
+		{"unlisted repo", "kubestellar/homebrew-tap", nil, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := cfg.RequiredChecksOverrideFor(tc.repo)
+			if ok != tc.wantOK {
+				t.Fatalf("RequiredChecksOverrideFor(%q) ok = %v, want %v", tc.repo, ok, tc.wantOK)
+			}
+			if (got == nil) != (tc.want == nil) || !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("RequiredChecksOverrideFor(%q) = %#v, want %#v", tc.repo, got, tc.want)
+			}
+		})
+	}
+
+	got, _ := cfg.RequiredChecksOverrideFor("console")
+	got[0] = "mutated"
+	if cfg.Repos["console"].RequiredChecks[0] != "build-gate" {
+		t.Fatalf("RequiredChecksOverrideFor returned the config's own slice; mutating it changed the config")
+	}
 }
 
 func assertRequiredCheckSet(t *testing.T, fn func() (map[string]bool, bool), wantSet map[string]bool, wantKnow bool) {
