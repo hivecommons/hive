@@ -37,40 +37,15 @@ func (p *GitHubProxy) hostNeedsMITM(host string) bool {
 	return p.injectGHAuth && IsGitHubHost(host)
 }
 
-// hostNeedsMITMFor is hostNeedsMITM for a known caller.
-//
-// An identified lane has every GitHub-family host intercepted, not only
-// api.github.com, whether or not HIVE_PROXY_INJECT_GH_AUTH is on (#20637).
-// git push travels over github.com's smart HTTP, and an opaque tunnel would
-// carry it past every write guard the proxy applies to a decrypted request:
-// the person's-PR rule (#19545), push sign-off (#19297) and the mode and repo
-// gates. Interception is not injection: with injection off, rewriteGitHubAuth
-// leaves the lane's own credential untouched, so the request reaches GitHub
-// exactly as the lane sent it, only now it is read first. Agents already trust
-// the proxy CA for git (GIT_SSL_CAINFO in crux/agent/manager_env.go).
-//
-// Unidentified callers ("") and the hive's own control plane keep the
-// historical opaque tunnel for github.com. laneGitHubTunnel
-// (HIVE_PROXY_LANE_GITHUB_TUNNEL=true) restores the tunnel for identified lanes
-// as an operator rollback, except for lanes under write_surface.enforce, which
-// are always intercepted.
+// hostNeedsMITMFor is hostNeedsMITM for a known caller. A lane under
+// write_surface.enforce has every GitHub-family host intercepted, not only
+// api.github.com, because git push travels over github.com's smart HTTP and
+// an opaque tunnel could not refuse it. Other lanes are unaffected.
 func (p *GitHubProxy) hostNeedsMITMFor(host, agentName string) bool {
 	if p.hostNeedsMITM(host) {
 		return true
 	}
-	if !IsGitHubHost(host) {
-		return false
-	}
-	if p.laneWriteSurfaceEnforced(agentName) {
-		return true
-	}
-	return laneIdentified(agentName) && !p.laneGitHubTunnel
-}
-
-// laneIdentified reports whether agentName names an attributed agent lane:
-// not an unidentified caller and not the hive's own control plane.
-func laneIdentified(agentName string) bool {
-	return agentName != "" && agentName != internalCallerName
+	return IsGitHubHost(host) && p.laneWriteSurfaceEnforced(agentName)
 }
 
 // Start begins listening. Blocks until the listener is closed.
@@ -187,7 +162,7 @@ func (p *GitHubProxy) handleTransparentTLS(conn net.Conn, peeked []byte) {
 		return
 	}
 
-	if !NeedsInspection(host) && !p.hostNeedsMITMFor(host, agentName) {
+	if !NeedsInspection(host) && !p.hostNeedsMITMFor(host, agentName) && !p.lanePushGuardOnly(host, agentName) {
 		// Host we neither inspect nor (under #1861 injection) intercept:
 		// tunnel directly. SO_MARK the socket
 		// so the forced-egress redirect exempts this proxy-originated dial.
@@ -245,6 +220,10 @@ func (p *GitHubProxy) handleTransparentTLS(conn net.Conn, peeked []byte) {
 	}
 	defer func() { _ = upstreamConn.Close() }()
 
+	if p.lanePushGuardOnly(host, agentName) {
+		p.relayLanePushGuarded(tlsClientConn, upstreamConn, host, agentName)
+		return
+	}
 	p.proxyHTTPHost(tlsClientConn, upstreamConn, host, agentName, mode, caps)
 }
 
@@ -505,13 +484,16 @@ func (p *GitHubProxy) handleConnectDirect(conn net.Conn, r *http.Request) {
 		return
 	}
 
-	// Hosts we do not inspect: tunnel without interception. api.github.com and
-	// api.linear.app are never in this set: both need request-level inspection
-	// for ACMM enforcement. github.com and registered GHE hosts are intercepted
-	// for every identified lane (#20637) and, under #1861 injection, for every
-	// caller (see hostNeedsMITMFor); only an unidentified caller or the hive's
-	// own control plane still tunnels them.
-	if !NeedsInspection(host) && !p.hostNeedsMITMFor(host, agentName) {
+	// Hosts we do not inspect: tunnel without interception. github.com is in
+	// this set — its OAuth device flow and git smart HTTP are handled by CLI
+	// --deny-tool flags. api.github.com and api.linear.app are not: both need
+	// request-level inspection for ACMM enforcement. Under #1861 injection,
+	// however, every GitHub-family host is intercepted (see hostNeedsMITM),
+	// because the agent's credential helper now serves an inert placeholder
+	// that only the proxy can replace with the real scoped token. Without
+	// injection, an identified lane's GitHub-family traffic is still
+	// terminated so its pushes can be checked (#20637, lanePushGuardOnly).
+	if !NeedsInspection(host) && !p.hostNeedsMITMFor(host, agentName) && !p.lanePushGuardOnly(host, agentName) {
 		p.tunnelDirect(conn, r)
 		return
 	}
@@ -565,6 +547,10 @@ func (p *GitHubProxy) handleConnectDirect(conn net.Conn, r *http.Request) {
 	}
 	defer func() { _ = upstreamConn.Close() }()
 
+	if p.lanePushGuardOnly(host, agentName) {
+		p.relayLanePushGuarded(tlsClientConn, upstreamConn, host, agentName)
+		return
+	}
 	// Proxy HTTP requests, inspecting each one.
 	p.proxyHTTPHost(tlsClientConn, upstreamConn, host, agentName, mode, caps)
 }

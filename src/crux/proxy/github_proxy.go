@@ -192,11 +192,10 @@ type GitHubProxy struct {
 	injectGHAuth bool
 
 	// laneGitHubTunnel snapshots HIVE_PROXY_LANE_GITHUB_TUNNEL at
-	// construction. Off (the default), github.com and registered GHE hosts
-	// are intercepted for every identified lane so the push guards can read
-	// the push (#20637). On, identified lanes not under write_surface.enforce
-	// get the historical opaque tunnel back and those guards are blind to
-	// their pushes; the proxy warns at boot.
+	// construction. Off (the default), an identified lane's GitHub-family
+	// traffic that would be tunneled goes through relayLanePushGuarded so the
+	// person's-PR rule reads its pushes (#20637). On, it is tunneled unread
+	// again; the proxy warns at boot.
 	laneGitHubTunnel bool
 
 	// agentTokenSource resolves an identified agent name to that agent's
@@ -361,7 +360,7 @@ func newGitHubProxyWithCA(caCert tls.Certificate, caX509 *x509.Certificate, logg
 
 	laneGitHubTunnel := laneGitHubTunnelEnabled()
 	if laneGitHubTunnel {
-		logger.Warn("proxy: github.com is TUNNELED for identified lanes, so the person's-PR, push sign-off and mode gates cannot see their pushes (#20637); unset the variable to restore interception",
+		logger.Warn("proxy: github.com is TUNNELED for identified lanes, so the person's-PR rule cannot see their pushes on pods without credential injection (#20637); unset the variable to restore the push guard",
 			"env", laneGitHubTunnelEnv)
 	}
 

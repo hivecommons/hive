@@ -174,7 +174,7 @@ var rules = []ProxyRule{
 	{PathPattern: regexp.MustCompile(`^(?:/api/v4)?/projects/.+?/merge_requests/\d+/discussions`), Method: "POST", MinMode: agent.ModeIssuesAndPRs, Capability: agent.AgentCapabilities.CanConverse},
 
 	// ── Git fetch — all modes (read-only, despite using POST) ──
-	{PathPattern: gitUploadPackPath, Method: "POST", MinMode: agent.ModeAdvisory},
+	{PathPattern: regexp.MustCompile(`\.git/git-upload-pack$`), Method: "POST", MinMode: agent.ModeAdvisory},
 
 	// ── Git push operations — ISSUES_AND_PRS and above ──
 	{PathPattern: regexp.MustCompile(`\.git/git-receive-pack$`), Method: "POST", MinMode: agent.ModeIssuesAndPRs},
@@ -355,9 +355,8 @@ var gitLabNumericProjectID = regexp.MustCompile(`^\d+$`)
 // write-only gates below, pause (#6203) and agent repo scope (#6204), must not
 // catch it. Without this carve-out `git clone` and `git fetch` against a paused
 // or out-of-scope repo fail, and "reads still work" stops being true in the one
-// place agents notice first. A remote without ".git" (/owner/repo/git-upload-pack)
-// matches too: lanes reach these gates on github.com since #20637.
-var gitUploadPackPath = regexp.MustCompile(`(?:\.git/git-upload-pack|^/[^/]+/[^/]+/git-upload-pack)$`)
+// place agents notice first.
+var gitUploadPackPath = regexp.MustCompile(`\.git/git-upload-pack$`)
 
 var writeMethods = map[string]bool{
 	"POST":   true,
@@ -552,8 +551,7 @@ func AgentRepoScopeRefusal(serves func(agent, repo string) bool, agent, method, 
 }
 
 func RepoFilterAllowed(allowedRepos map[string]bool, method, path string) bool {
-	// git fetch is a read, as for pause and agent scope above (#20637).
-	if !writeMethods[method] || gitUploadPackPath.MatchString(path) {
+	if !writeMethods[method] {
 		return true
 	}
 	if len(allowedRepos) == 0 {
