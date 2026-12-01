@@ -182,3 +182,54 @@ func TestKeepPRSignatureLast(t *testing.T) {
 		t.Fatalf("a body with no signature changed: %q", got)
 	}
 }
+
+// ReconcilePRAttribution decides "already signed" by the rule
+// EnsurePRSignature removes by: a prose line that merely starts with the
+// prefix is not a signature, so the PR is still signed.
+func TestReconcilePRAttribution_ProsePrefixLineIsNotASignature(t *testing.T) {
+	const prose = "-- hive: lines are what the audit reads"
+	var edited string
+	var editCount int
+	srv := reconcilePRMock(t, "Fixes #10\n\n"+prose+"\n", &edited, &editCount)
+	defer srv.Close()
+	c := testClient(t, srv.URL)
+	c.SetAttributionHooks(AttributionHooks{TrailerEnabled: func() bool { return true }})
+	meta := prSignatureMeta("quality")
+	if err := c.ReconcilePRAttribution(context.Background(), "https://github.com/o/r/pull/12", meta); err != nil {
+		t.Fatalf("ReconcilePRAttribution: %v", err)
+	}
+	if editCount != 1 {
+		t.Fatalf("edit calls = %d, want 1: a body with only a prose prefix line is unsigned", editCount)
+	}
+	lines := strings.Split(strings.TrimRight(edited, "\n"), "\n")
+	if last := lines[len(lines)-1]; last != meta.Trailer() {
+		t.Fatalf("last line = %q, want %q\n%s", last, meta.Trailer(), edited)
+	}
+	if !strings.Contains(edited, "Fixes #10\n\n"+prose+"\n") {
+		t.Fatalf("prose line not kept above the signature:\n%s", edited)
+	}
+}
+
+// A contributor's own signature is kept even when it is indented: it is a
+// signature by the rule EnsurePRSignature removes by.
+func TestReconcilePRAttribution_KeepsIndentedContributorSignature(t *testing.T) {
+	const own = "-- hive: agent=contrib backend=claude model=claude-opus-5-5"
+	var edited string
+	var editCount int
+	initial := "Fixes #10\n\n  " + own + "\n"
+	srv := reconcilePRMock(t, initial, &edited, &editCount)
+	defer srv.Close()
+	c := testClient(t, srv.URL)
+	c.SetAttributionHooks(AttributionHooks{TrailerEnabled: func() bool { return true }})
+	if err := c.ReconcilePRAttribution(context.Background(), "https://github.com/o/r/pull/12", prSignatureMeta("quality")); err != nil {
+		t.Fatalf("ReconcilePRAttribution: %v", err)
+	}
+	final := initial
+	if editCount > 0 {
+		final = edited
+	}
+	if strings.Contains(final, "agent=quality") {
+		t.Fatalf("contributor's signature replaced by the hub's:\n%s", final)
+	}
+	assertPRSignatureLast(t, final, own)
+}

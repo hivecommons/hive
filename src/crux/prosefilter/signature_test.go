@@ -148,3 +148,22 @@ func TestIsPRSignatureLine(t *testing.T) {
 		}
 	}
 }
+
+func TestHasPRSignatureLine(t *testing.T) {
+	cases := map[string]bool{
+		"":                            false,
+		"Work.\n\nFixes #7":           false,
+		"Work.\n\n" + testSig:         true,
+		"Work.\n\n  " + testSig:       true,
+		"Work.\r\n\r\n" + testSig:     true,
+		"\u2014 hive: agent=x":        true,
+		"-- hive: lines are prose":    false,
+		"```\n" + testSig + "\n```":   false,
+		"```\nnot closed\n" + testSig: true,
+	}
+	for body, want := range cases {
+		if got := HasPRSignatureLine(body); got != want {
+			t.Errorf("HasPRSignatureLine(%q) = %v, want %v", body, got, want)
+		}
+	}
+}
