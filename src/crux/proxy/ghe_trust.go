@@ -1,11 +1,15 @@
 package proxy
 
 import (
+	"context"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net"
 	"os"
 	"strings"
+	"time"
 )
 
 const (
@@ -16,6 +20,8 @@ const (
 // checkGHEHosts registers explicitly configured hosts and enables the guard
 // only where the configured CA verifies a live TLS connection. Bundle keys do
 // not register hosts. It runs after upstream selection and before listening.
+// A registered host with a bundle that has not validated is tracked and denied
+// to guarded callers until the background retry (watchGHETrust) succeeds.
 func (p *GitHubProxy) checkGHEHosts() {
 	if raw := os.Getenv(gheHostsEnv); raw != "" {
 		var hosts []string
@@ -52,35 +58,52 @@ func (p *GitHubProxy) checkGHEHosts() {
 			p.logger.Warn("proxy: no GHE CA bundle; retaining tunnel", "host", host)
 		}
 	}
-	next := make(map[string]*x509.CertPool)
+	trust := make(map[string]*gheHostTrust)
+	roots := make(map[string]*x509.CertPool)
 	for host, path := range bundles {
 		// Only canonical keys are accepted: each CA belongs to one exact host.
 		if host != canonicalHost(host) || !validGHEHost(host) || !IsGitHubHost(host) {
 			p.logger.Warn("proxy: ignoring CA bundle for unregistered or invalid GHE host", "host", host)
 			continue
 		}
-		pem, err := os.ReadFile(path)
+		entry := &gheHostTrust{State: GHETrustPending, bundlePath: path}
+		trust[host] = entry
+		pool, err := p.validateGHEHost(context.Background(), host, path)
+		entry.Attempts++
+		entry.UpdatedAt = time.Now()
 		if err != nil {
-			p.logger.Warn("proxy: cannot read GHE CA bundle; retaining tunnel", "host", host, "error", err)
+			entry.State, entry.LastError = GHETrustFailed, err.Error()
+			p.logger.Warn("proxy: GHE host not validated; denying guarded callers until validation succeeds", "host", host, "error", err)
 			continue
 		}
-		roots := x509.NewCertPool()
-		if !roots.AppendCertsFromPEM(pem) {
-			p.logger.Warn("proxy: invalid GHE CA bundle; retaining tunnel", "host", host)
-			continue
-		}
-		conn, err := p.dialUpstreamTLSWithRoots(net.JoinHostPort(host, tlsPort), host, upstreamDialTimeout, roots)
-		if err != nil {
-			p.logger.Warn("proxy: GHE TLS validation failed; retaining tunnel", "host", host, "error", err)
-			continue
-		}
-		_ = conn.Close()
-		next[host] = roots
+		entry.State = GHETrustValidated
+		roots[host] = pool
 		p.logger.Info("proxy: GHE TLS validation succeeded", "host", host, "guard_enabled", !p.laneGitHubTunnel)
 	}
 	p.gheMu.Lock()
-	p.gheRoots = next
+	p.gheRoots = roots
+	p.gheTrust = trust
 	p.gheMu.Unlock()
+}
+
+// validateGHEHost reads the host's CA bundle and proves a live TLS handshake
+// to the host verifies against it. The bundle is re-read on every attempt so a
+// corrected file is picked up without a restart.
+func (p *GitHubProxy) validateGHEHost(ctx context.Context, host, path string) (*x509.CertPool, error) {
+	pem, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("cannot read CA bundle: %w", err)
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(pem) {
+		return nil, errors.New("CA bundle contains no valid PEM certificates")
+	}
+	conn, err := p.dialUpstreamTLSContext(ctx, net.JoinHostPort(host, tlsPort), host, upstreamDialTimeout, roots)
+	if err != nil {
+		return nil, fmt.Errorf("TLS validation failed: %w", err)
+	}
+	_ = conn.Close()
+	return roots, nil
 }
 
 func validGHEHost(host string) bool {

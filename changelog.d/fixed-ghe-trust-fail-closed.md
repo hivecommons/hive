@@ -1,0 +1,1 @@
+- Make GHE host validation retry in the background and deny guarded callers until it succeeds, instead of leaving a host that was unreachable at startup on an unguarded tunnel until restart.

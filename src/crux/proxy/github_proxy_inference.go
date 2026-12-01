@@ -274,12 +274,17 @@ func (p *GitHubProxy) recordInferenceSuccess() {
 	}
 }
 
-// GatewayHealth reports currently failing inference gateways.
+// GatewayHealth reports currently failing inference gateways and any GHE host
+// whose CA validation has not succeeded.
 func (p *GitHubProxy) GatewayHealth() []inferencehealth.GatewayStatus {
-	if p == nil || p.gatewayHealth == nil {
+	if p == nil {
 		return nil
 	}
-	return p.gatewayHealth.Snapshot()
+	var out []inferencehealth.GatewayStatus
+	if p.gatewayHealth != nil {
+		out = p.gatewayHealth.Snapshot()
+	}
+	return append(out, p.gheHealth()...)
 }
 
 // InferenceAuthError reports the current inference-backend auth-failure signal:
