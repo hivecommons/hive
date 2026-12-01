@@ -3,6 +3,7 @@ package proxy
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -24,6 +25,103 @@ func prGuardProxy(pull, prs string, nodes func([]string) string) *labelGuardProx
 	lp := newLabelGuardProxy(pull, prs, nodes)
 	lp.SetReviewThreadGuard(ReviewThreadGuard{HiveLogins: func() []string { return []string{hiveAppLogin} }})
 	return lp
+}
+
+func TestLaneRESTRetargetBase(t *testing.T) {
+	for _, tc := range []struct {
+		name, path, body, pull, prs string
+		refused                     bool
+	}{
+		{"person", "/repos/o/r/pulls/7", `{"base":"feature"}`, pullHiveJSON, personPRJSON, true},
+		{"qualified", "/api/v3/repos/o/r/pulls/7", `{"base":"refs/heads/feature"}`, pullHiveJSON, personPRJSON, true},
+		{"ambiguous", "/api/v1/repos/o/r/pulls/7", `{"base":"heads/feature"}`, pullHiveJSON, personPRJSON, true},
+		{"exempt", "/repos/o/r/pulls/7", `{"base":"feature"}`, pullHiveJSON, exemptPRJSON, false},
+		{"hive", "/repos/o/r/pulls/7", `{"base":"feature"}`, pullHiveJSON, hivePRListJSON, false},
+		{"unoccupied", "/repos/o/r/pulls/7", `{"base":"feature"}`, pullHiveJSON, `[]`, false},
+		{"default", "/repos/o/r/pulls/7", `{"base":"refs/heads/main"}`, pullHiveJSON, personPRJSON, false},
+		{"title only", "/repos/o/r/pulls/7", `{"title":"new"}`, `{}`, personPRJSON, false},
+		{"duplicate", "/repos/o/r/pulls/7", `{"base":"feature","base":"main"}`, pullHiveJSON, `[]`, true},
+		{"invalid base", "/repos/o/r/pulls/7", `{"base":null}`, pullHiveJSON, `[]`, true},
+		{"missing repository", "/repos/o/r/pulls/7", `{"base":"feature"}`, `{"number":7,"user":{"login":"h"}}`, `[]`, true},
+		{"invalid body", "/repos/o/r/pulls/7", `{`, pullHiveJSON, `[]`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lp := prGuardProxy(tc.pull, tc.prs, nil)
+			req := restReq("PATCH", tc.path, tc.body)
+			reason, refused, _ := lp.laneRESTWriteRefusal(req, "scanner")
+			if refused != tc.refused {
+				t.Fatalf("refused = %v (%q), want %v", refused, reason, tc.refused)
+			}
+			body, err := io.ReadAll(req.Body)
+			if err != nil || string(body) != tc.body {
+				t.Fatalf("forwarded body = %q, err = %v", body, err)
+			}
+			if tc.name == "default" && atomic.LoadInt32(&lp.restCalls) != 1 {
+				t.Fatalf("default base made %d lookups", lp.restCalls)
+			}
+		})
+	}
+	t.Run("lookup failure", func(t *testing.T) {
+		p := newTestProxy()
+		p.referenceLookup = func(string, string) ([]byte, error) { return nil, errors.New("offline") }
+		if reason, refused, _ := p.laneRESTWriteRefusal(restReq("PATCH", "/repos/o/r/pulls/7", `{"base":"feature"}`), "scanner"); !refused || !strings.Contains(reason, "offline") {
+			t.Fatalf("got %v %q", refused, reason)
+		}
+	})
+}
+
+func TestLaneGraphQLRetargetBase(t *testing.T) {
+	for _, tc := range []struct {
+		name, query, prs string
+		vars             map[string]any
+		refused          bool
+	}{
+		{"person", `mutation{updatePullRequest(input:{pullRequestId:"PR_hive",baseRefName:"feature"}){clientMutationId}}`, personPRJSON, nil, true},
+		{"variable and alias", `mutation($in:UpdatePullRequestInput!){u:updatePullRequest(input:$in){clientMutationId}}`, personPRJSON, map[string]any{"in": map[string]any{"pullRequestId": "PR_hive", "baseRefName": "refs/heads/feature"}}, true},
+		{"ambiguous", `mutation{updatePullRequest(input:{pullRequestId:"PR_hive",baseRefName:"heads/feature"}){clientMutationId}}`, personPRJSON, nil, true},
+		{"exempt", `mutation{updatePullRequest(input:{pullRequestId:"PR_hive",baseRefName:"feature"}){clientMutationId}}`, exemptPRJSON, nil, false},
+		{"hive", `mutation{updatePullRequest(input:{pullRequestId:"PR_hive",baseRefName:"feature"}){clientMutationId}}`, hivePRListJSON, nil, false},
+		{"default", `mutation{updatePullRequest(input:{pullRequestId:"PR_hive",baseRefName:"main"}){clientMutationId}}`, personPRJSON, nil, false},
+		{"title", `mutation{updatePullRequest(input:{pullRequestId:"PR_hive",title:"t"}){clientMutationId}}`, personPRJSON, nil, false},
+		{"unresolved", `mutation{updatePullRequest(input:{pullRequestId:"PR_gone",baseRefName:"feature"}){clientMutationId}}`, `[]`, nil, true},
+		{"wrong type", `mutation{updatePullRequest(input:{pullRequestId:"LA_bug",baseRefName:"feature"}){clientMutationId}}`, `[]`, nil, true},
+		{"invalid base", `mutation{updatePullRequest(input:{pullRequestId:"PR_hive",baseRefName:null}){clientMutationId}}`, `[]`, nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lp := prGuardProxy(pullHiveJSON, tc.prs, nodeAnswer(prGuardNodes))
+			reason := lp.laneGraphQLRefusal(restReq("POST", "/graphql", ""), "scanner", guardGraphQLBody(tc.query, tc.vars))
+			if (reason != "") != tc.refused {
+				t.Fatalf("reason = %q, want refused %v", reason, tc.refused)
+			}
+			if tc.name == "default" && atomic.LoadInt32(&lp.restCalls) != 0 {
+				t.Fatalf("default base made %d REST lookups", lp.restCalls)
+			}
+		})
+	}
+	t.Run("node lookup failure", func(t *testing.T) {
+		p := newTestProxy()
+		p.graphQLLookup = func(string, string, []byte) ([]byte, error) { return nil, errors.New("offline") }
+		body := guardGraphQLBody(`mutation{updatePullRequest(input:{pullRequestId:"PR_hive",baseRefName:"feature"}){clientMutationId}}`, nil)
+		if reason := p.laneGraphQLRefusal(restReq("POST", "/graphql", ""), "scanner", body); !strings.Contains(reason, "offline") {
+			t.Fatalf("reason = %q", reason)
+		}
+	})
+	t.Run("missing default branch", func(t *testing.T) {
+		nodes := map[string]string{"PR_no_default": `{"__typename":"PullRequest","id":"PR_no_default","baseRepository":{"nameWithOwner":"o/r"}}`}
+		lp := prGuardProxy(pullHiveJSON, `[]`, nodeAnswer(nodes))
+		body := guardGraphQLBody(`mutation{updatePullRequest(input:{pullRequestId:"PR_no_default",baseRefName:"feature"}){clientMutationId}}`, nil)
+		if reason := lp.laneGraphQLRefusal(restReq("POST", "/graphql", ""), "scanner", body); !strings.Contains(reason, "default branch") {
+			t.Fatalf("reason = %q", reason)
+		}
+	})
+	t.Run("branch lookup failure", func(t *testing.T) {
+		lp := prGuardProxy(pullHiveJSON, `[]`, nodeAnswer(prGuardNodes))
+		lp.referenceLookup = func(string, string) ([]byte, error) { return nil, errors.New("offline") }
+		body := guardGraphQLBody(`mutation{updatePullRequest(input:{pullRequestId:"PR_hive",baseRefName:"feature"}){clientMutationId}}`, nil)
+		if reason := lp.laneGraphQLRefusal(restReq("POST", "/graphql", ""), "scanner", body); !strings.Contains(reason, "offline") {
+			t.Fatalf("reason = %q", reason)
+		}
+	})
 }
 
 // A lane update-branch on a PR a person opened is refused; on the hive's

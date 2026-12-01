@@ -337,6 +337,41 @@ func TestGiteaListOpenChangeRequests(t *testing.T) {
 	}
 }
 
+func TestGiteaChangeRequestsForSourceIncludesClosedAcrossPages(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("state") != "all" {
+			t.Errorf("state = %q, want all", r.URL.Query().Get("state"))
+		}
+		switch r.URL.Query().Get("page") {
+		case "1":
+			_, _ = w.Write([]byte("[" + strings.Repeat(`{"number":1,"head":{"ref":"other"}},`, giteaPerPage-1) + `{"number":1,"head":{"ref":"other"}}]`))
+		case "2":
+			_, _ = w.Write([]byte(`[{"number":7,"state":"closed","user":{"login":"person"},"head":{"ref":"topic"},"labels":[{"name":"merge-method/merge"}]}]`))
+		default:
+			t.Errorf("unexpected page %q", r.URL.Query().Get("page"))
+		}
+	}))
+	defer srv.Close()
+	crs, err := newTestGitea(t, srv.URL, "acme").ListChangeRequestsForSource(context.Background(), "acme/widgets", "topic")
+	if err != nil || len(crs) != 1 || crs[0].Number != 7 || crs[0].Author != "person" || len(crs[0].Labels) != 1 || crs[0].Labels[0] != "merge-method/merge" {
+		t.Fatalf("change requests = %+v, error = %v", crs, err)
+	}
+}
+
+func TestGiteaChangeRequestsForSourceRejectsUnreadableListing(t *testing.T) {
+	for _, body := range []string{`null`, `[{"number":7,"user":{"login":"person"}}]`} {
+		t.Run(body, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(body))
+			}))
+			defer srv.Close()
+			if _, err := newTestGitea(t, srv.URL, "acme").ListChangeRequestsForSource(context.Background(), "acme/widgets", "topic"); err == nil {
+				t.Fatal("unreadable listing must not establish that the branch is safe")
+			}
+		})
+	}
+}
+
 // TestGiteaPagination verifies the loop pages until a short page arrives.
 func TestGiteaPagination(t *testing.T) {
 	// Build a full first page (giteaPerPage items) then a short second page.

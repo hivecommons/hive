@@ -99,6 +99,7 @@ var (
 	// Gitea/Forgejo /api/v1 pulls/N/update).
 	restPullUpdateBranchRE = regexp.MustCompile(`(?i)^(?:/api/v3|/api/v1)?/repos/([^/]+/[^/]+)/pulls/(\d+)/update(?:-branch)?/?$`)
 	restPullMergeRE        = regexp.MustCompile(`(?i)^(?:/api/v3|/api/v1)?/repos/([^/]+/[^/]+)/pulls/(\d+)/merge/?$`)
+	restPullRE             = regexp.MustCompile(`(?i)^(?:/api/v3|/api/v1)?/repos/([^/]+/[^/]+)/pulls/(\d+)/?$`)
 	// restIssueLabelsPrefixRE matches every labels path the mode table lets
 	// through (it matches issues/N/labels as a prefix), so a spelling the
 	// guard does not model is refused rather than skipped.
@@ -173,6 +174,9 @@ func (p *GitHubProxy) laneRESTWriteRefusal(req *http.Request, agentName string) 
 		}
 		return "", false, false
 	case http.MethodPatch:
+		if m := restPullRE.FindStringSubmatch(path); m != nil {
+			return p.lanePullRetargetRefusal(req, agentName, unescapeSlug(m[1]), m[2])
+		}
 		if m := restIssueRE.FindStringSubmatch(path); m != nil {
 			return laneIssueLabelsFieldRefusal(req, func() (string, bool, bool) {
 				return p.laneLabelRemovalRefusal(req, agentName, unescapeSlug(m[1]), m[2])
@@ -336,7 +340,7 @@ func graphQLBodyAmbiguity(req *http.Request, body []byte) string {
 // spelling "label". A document that matches nothing is not parsed. Field
 // names cannot be escaped in GraphQL, and an alias still spells the real
 // field, so a guarded mutation always matches.
-var laneGraphQLGuardedRe = regexp.MustCompile(`(?i)(label|\b(createCommitOnBranch|updateRef|updateRefs|deleteRef|mergeBranch|updatePullRequestBranch|mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest)\b)`)
+var laneGraphQLGuardedRe = regexp.MustCompile(`(?i)(label|\b(createCommitOnBranch|updateRef|updateRefs|deleteRef|mergeBranch|updatePullRequest|updatePullRequestBranch|mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest)\b)`)
 
 // laneGraphQLGuarded reports whether the guard must parse gq. A label input
 // passed as a variable (updatePullRequest(input:$in) with labelIds inside
@@ -352,15 +356,16 @@ func laneGraphQLGuarded(gq graphQLRequest) bool {
 
 // laneGraphQLTargets is what a mutation document asks the guard to check.
 type laneGraphQLTargets struct {
-	labelNames []string    // label names set directly (createLabel, updateLabel)
-	labelIDs   []string    // label node ids added, removed or set
-	labelables []string    // items whose current label set is replaced or cleared
-	refIDs     []string    // ref node ids written
-	branches   [][2]string // {repo, branch} written by name
-	repoRefs   []repoRefTarget
-	prHeads    []string        // PR node ids whose own head is written (update-branch)
-	deleteOnly map[string]bool // refIDs only deleteRef names (a delete adds no commit)
-	prBases    []string        // PR node ids merged, or set to auto-merge, into their base
+	labelNames  []string    // label names set directly (createLabel, updateLabel)
+	labelIDs    []string    // label node ids added, removed or set
+	labelables  []string    // items whose current label set is replaced or cleared
+	refIDs      []string    // ref node ids written
+	branches    [][2]string // {repo, branch} written by name
+	repoRefs    []repoRefTarget
+	prHeads     []string        // PR node ids whose own head is written (update-branch)
+	deleteOnly  map[string]bool // refIDs only deleteRef names (a delete adds no commit)
+	prBases     []string        // PR node ids merged, or set to auto-merge, into their base
+	prRetargets []repoRefTarget // PR node id and requested base branch
 }
 
 // repoRefTarget is a ref named under a repository node id (updateRefs,
@@ -399,6 +404,7 @@ func (p *GitHubProxy) laneGraphQLRefusal(req *http.Request, agentName string, bo
 	}
 	ids := append(append(append(append([]string(nil), t.labelIDs...), t.labelables...), t.refIDs...), repoIDs(t.repoRefs)...)
 	ids = append(append(ids, t.prHeads...), t.prBases...)
+	ids = append(ids, repoIDs(t.prRetargets)...)
 	nodes := map[string]graphQLNode{}
 	if len(ids) > 0 {
 		nodes, err = p.resolveGraphQLNodes(req, agentName, ids)
@@ -477,6 +483,20 @@ func (p *GitHubProxy) laneGraphQLRefusal(req *http.Request, agentName string, bo
 			continue // the default branch is never a PR head the rule protects
 		}
 		moves = append(moves, [2]string{n.BaseRepository.NameWithOwner, n.BaseRefName})
+	}
+	for _, target := range t.prRetargets {
+		n := nodes[target.repoID]
+		if n.Typename != "PullRequest" || n.BaseRepository == nil || !validRepoSlug(n.BaseRepository.NameWithOwner) || n.BaseRepository.DefaultBranchRef == nil || strings.TrimSpace(n.BaseRepository.DefaultBranchRef.Name) == "" {
+			return personPRLookupFailedText("write", target.ref, "the pull request's base repository or default branch could not be resolved")
+		}
+		for _, base := range branchNameCandidates(target.ref) {
+			if strings.TrimSpace(base) == "" {
+				return personPRLookupFailedText("write", target.ref, "empty base branch")
+			}
+			if base != n.BaseRepository.DefaultBranchRef.Name {
+				branches = append(branches, [2]string{n.BaseRepository.NameWithOwner, base})
+			}
+		}
 	}
 	for _, b := range branches {
 		if reason := p.personPRBranchRefusal(req, agentName, "write", b[0], b[1]); reason != "" {
@@ -558,6 +578,18 @@ func collectLaneGraphQLTargets(g *scopedGraphQL) (laneGraphQLTargets, error) {
 			id, err = str("labelableId")
 			t.labelables = append(t.labelables, id)
 		case "updatePullRequest", "updateIssue":
+			if f.Name == "updatePullRequest" {
+				if _, set := input["baseRefName"]; set {
+					var id, base string
+					if id, err = str("pullRequestId"); err == nil {
+						base, err = str("baseRefName")
+					}
+					if err != nil {
+						return t, err
+					}
+					t.prRetargets = append(t.prRetargets, repoRefTarget{id, base})
+				}
+			}
 			if _, set := input["labelIds"]; !set {
 				break
 			}

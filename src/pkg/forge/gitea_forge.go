@@ -270,6 +270,37 @@ func (f *giteaForge) ListOpenChangeRequests(ctx context.Context, repo string) ([
 	return out, nil
 }
 
+// ListChangeRequestsForSource includes closed and merged PRs: they may be
+// reopened after a stacked PR merges. It fails if the bounded listing is incomplete.
+func (f *giteaForge) ListChangeRequestsForSource(ctx context.Context, repo, branch string) ([]ChangeRequest, error) {
+	owner, name := f.ownerRepo(repo)
+	endpoint := fmt.Sprintf("/repos/%s/%s/pulls", url.PathEscape(owner), url.PathEscape(name))
+	q := url.Values{"state": {"all"}, "limit": {strconv.Itoa(giteaPerPage)}}
+	var out []ChangeRequest
+	for page := 1; page <= giteaMaxPages; page++ {
+		q.Set("page", strconv.Itoa(page))
+		var pulls []gtPull
+		if err := f.getJSON(ctx, endpoint, q, &pulls); err != nil {
+			return nil, err
+		}
+		if pulls == nil {
+			return nil, fmt.Errorf("%s: pull request listing is not an array", f.label)
+		}
+		for _, pr := range pulls {
+			if pr.Head.Ref == "" {
+				return nil, fmt.Errorf("%s: pull request #%d has no source branch", f.label, pr.Number)
+			}
+			if pr.Head.Ref == branch {
+				out = append(out, ChangeRequest{Number: pr.Number, Author: pr.User.Login, Labels: labelNames(pr.Labels), SourceBranch: pr.Head.Ref})
+			}
+		}
+		if len(pulls) < giteaPerPage {
+			return out, nil
+		}
+	}
+	return nil, fmt.Errorf("%s: pull request listing exceeded %d pages", f.label, giteaMaxPages)
+}
+
 // --- Write path ---
 
 // CreateIssueComment posts a comment via

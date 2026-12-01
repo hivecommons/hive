@@ -230,6 +230,75 @@ func TestGitLabListOpenChangeRequests(t *testing.T) {
 	}
 }
 
+func TestGitLabChangeRequestsForSourceIncludesClosedAcrossPages(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("state") != "all" || r.URL.Query().Get("scope") != "all" || r.URL.Query().Get("source_branch") != "topic" {
+			t.Errorf("query = %s", r.URL.RawQuery)
+		}
+		switch r.URL.Query().Get("page") {
+		case "1":
+			w.Header().Set("X-Next-Page", "2")
+			_, _ = w.Write([]byte(`[]`))
+		case "2":
+			_, _ = w.Write([]byte(`[{"iid":7,"state":"closed","author":{"username":"person"},"source_branch":"topic","labels":["merge-method/merge"]}]`))
+		default:
+			t.Errorf("unexpected page %q", r.URL.Query().Get("page"))
+		}
+	}))
+	defer srv.Close()
+	crs, err := newTestGitLab(t, srv.URL, "acme").ListChangeRequestsForSource(context.Background(), "acme/widgets", "topic")
+	if err != nil || len(crs) != 1 || crs[0].Number != 7 || crs[0].Author != "person" || len(crs[0].Labels) != 1 || crs[0].Labels[0] != "merge-method/merge" {
+		t.Fatalf("change requests = %+v, error = %v", crs, err)
+	}
+}
+
+func TestGitLabChangeRequestsForSourceProbesFullPageWithoutHeader(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("page") {
+		case "1":
+			_, _ = w.Write([]byte("[" + strings.Repeat(`{"iid":1,"source_branch":"other"},`, gitLabPerPage-1) + `{"iid":1,"source_branch":"other"}]`))
+		case "2":
+			_, _ = w.Write([]byte(`[{"iid":7,"author":{"username":"person"},"source_branch":"topic"}]`))
+		default:
+			t.Errorf("unexpected page %q", r.URL.Query().Get("page"))
+		}
+	}))
+	defer srv.Close()
+	crs, err := newTestGitLab(t, srv.URL, "acme").ListChangeRequestsForSource(context.Background(), "acme/widgets", "topic")
+	if err != nil || len(crs) != 1 || crs[0].Number != 7 {
+		t.Fatalf("change requests = %+v, error = %v", crs, err)
+	}
+}
+
+func TestGitLabChangeRequestsForSourceRejectsUnreadableListing(t *testing.T) {
+	for _, body := range []string{`null`, `[{"iid":7,"author":{"username":"person"}}]`} {
+		t.Run(body, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(body))
+			}))
+			defer srv.Close()
+			if _, err := newTestGitLab(t, srv.URL, "acme").ListChangeRequestsForSource(context.Background(), "acme/widgets", "topic"); err == nil {
+				t.Fatal("unreadable listing must not establish that the branch is safe")
+			}
+		})
+	}
+}
+
+func TestGitLabChangeRequestsForSourceRejectsInvalidPagination(t *testing.T) {
+	for _, next := range []string{"not-a-page", "0", "-1", "1"} {
+		t.Run(next, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("X-Next-Page", next)
+				_, _ = w.Write([]byte(`[]`))
+			}))
+			defer srv.Close()
+			if _, err := newTestGitLab(t, srv.URL, "acme").ListChangeRequestsForSource(context.Background(), "acme/widgets", "topic"); err == nil {
+				t.Fatal("invalid pagination must not establish that the branch is safe")
+			}
+		})
+	}
+}
+
 func TestGitLabPagination(t *testing.T) {
 	// Two pages: first returns one issue with X-Next-Page: 2; second returns
 	// one issue with no next page.

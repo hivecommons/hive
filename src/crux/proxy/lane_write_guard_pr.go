@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -40,6 +41,67 @@ func (p *GitHubProxy) lanePull(req *http.Request, agentName, repo, number string
 		return pr, fmt.Errorf("the PR answer has no number or author")
 	}
 	return pr, nil
+}
+
+// lanePullRetargetRefusal checks the proposed base, not the current PR base.
+func (p *GitHubProxy) lanePullRetargetRefusal(req *http.Request, agentName, repo, number string) (string, bool, bool) {
+	body, reason, refused, closeConn := bufferLaneWriteBody(req)
+	if refused {
+		return personPRLookupFailedText("write", "the proposed base", reason), true, closeConn
+	}
+	fail := func(why string) (string, bool, bool) {
+		return personPRLookupFailedText("write", "the proposed base", why), true, false
+	}
+	if !json.Valid(body) {
+		return fail("unreadable PR update")
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	tok, err := dec.Token()
+	if err != nil || tok != json.Delim('{') {
+		return fail("unreadable PR update")
+	}
+	var base string
+	found := false
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return fail("unreadable PR update")
+		}
+		var value json.RawMessage
+		if err := dec.Decode(&value); err != nil {
+			return fail("unreadable PR update")
+		}
+		if key == "base" {
+			if found || json.Unmarshal(value, &base) != nil || strings.TrimSpace(base) == "" {
+				return fail("unreadable or duplicate base")
+			}
+			found = true
+		}
+	}
+	if _, err := dec.Token(); err != nil {
+		return fail("unreadable PR update")
+	}
+	if !found {
+		return "", false, false
+	}
+	pr, err := p.lanePull(req, agentName, repo, number)
+	if err != nil {
+		return fail(err.Error())
+	}
+	if !validRepoSlug(pr.Base.Repo.FullName) || strings.TrimSpace(pr.Base.Repo.DefaultBranch) == "" {
+		return fail("the pull request's base repository or default branch could not be resolved")
+	}
+	for _, candidate := range branchNameCandidates(base) {
+		if strings.TrimSpace(candidate) == "" {
+			return fail("empty base branch")
+		}
+		if candidate != pr.Base.Repo.DefaultBranch {
+			if reason := p.personPRBranchRefusal(req, agentName, "write", pr.Base.Repo.FullName, candidate); reason != "" {
+				return reason, true, false
+			}
+		}
+	}
+	return "", false, false
 }
 
 // laneUpdateBranchRefusal refuses a lane update-branch on repo#number when
