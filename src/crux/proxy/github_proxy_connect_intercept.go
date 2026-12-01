@@ -38,7 +38,7 @@ func (p *GitHubProxy) interceptConnect(conn, clientStream net.Conn, hostport, ho
 
 	// Connect to the real GitHub server. SO_MARK the socket so the forced-egress
 	// redirect exempts this proxy-originated dial (see proxyEgressMark).
-	// A dialer Timeout bounds both the TCP connect and the TLS handshake —
+	// A dialer Timeout bounds both the TCP connect and the TLS handshake:
 	// without it a stalled upstream wedges this CONNECT forever (the agent's
 	// curl sits in poll() waiting for "200 Connection established" that never
 	// comes). The deadline is lifted once established so the relay is not
