@@ -254,6 +254,9 @@ func (l *SubstrateLauncher) Run(ctx context.Context, spec LaunchSpec) (Result, e
 	if strings.TrimSpace(spec.Workspace) == "" {
 		return res, errors.New("substrate: workspace is required")
 	}
+	if err := spec.Broker.validate(); err != nil {
+		return res, err
+	}
 	if len(spec.Command) == 0 {
 		return res, errors.New("substrate: command is required")
 	}
@@ -295,7 +298,9 @@ func (l *SubstrateLauncher) Run(ctx context.Context, spec LaunchSpec) (Result, e
 		return fresh
 	}
 
-	if _, err := control.CreateActorTemplate(ctx, l.actorTemplate(ref, image)); err != nil {
+	tpl := l.actorTemplate(ref, image)
+	brokerTemplate(tpl, spec.Broker)
+	if _, err := control.CreateActorTemplate(ctx, tpl); err != nil {
 		return res, fmt.Errorf("substrate: creating actor template %s: %w", name, err)
 	}
 	cleanupTemplate := func() { _ = control.DeleteActorTemplate(live(), ref) }
@@ -360,6 +365,10 @@ func (l *SubstrateLauncher) Run(ctx context.Context, spec LaunchSpec) (Result, e
 
 	if spec.NetworkNone {
 		policy.Rules = nil
+	} else {
+		// Phase 3: the one rule that reaches hive's broker, with the actor
+		// JWT injected by atenet-egress. The actor never sees the token.
+		addBrokerRule(policy, spec.Broker)
 	}
 	// The Control API requires the singleton policy's atespace to match the
 	// actor's (egress_policy.metadata.atespace is a required field).

@@ -3,8 +3,12 @@ package sandbox
 import (
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
+	"time"
 
+	"github.com/hivecommons/hive/crux/sandbox/substrateapi"
 	"github.com/hivecommons/hive/crux/sandbox/substratebroker"
 )
 
@@ -20,6 +24,137 @@ type BrokerLaunch struct {
 	Repo   string
 	Branch string
 	Writer substratebroker.Writer
+	// Host and Port are the broker the actor dials; Audience and
+	// TokenLifetime are what the actor's EgressPolicy asks atenet-egress to
+	// mint into the Authorization header of requests to it.
+	Host          string
+	Port          int
+	Audience      string
+	TokenLifetime time.Duration
+}
+
+const (
+	// SubstrateBrokerTrustBundleDir is where a broker-enabled actor finds
+	// the gateway's interception CA plus the public roots; the broker rule
+	// is an https (intercepting) rule, so the actor must trust the gateway.
+	SubstrateBrokerTrustBundleDir  = "/run/ate/egress-trust-bundle"
+	substrateBrokerTrustBundleFile = "trust-bundle.pem"
+	substrateBrokerTrustVolume     = "ate-egress-trust"
+	// The Substrate-defined trust bundle names (guides/egress-trust-bundle.md).
+	substrateTrustBundleMITM  = "egress-mitm.ate.dev"
+	substrateTrustBundleRoots = "system-roots.ate.dev"
+	// The header atenet-egress replaces with the actor JWT. The actor sends
+	// any placeholder value; a request without the header gets no token.
+	substrateBrokerAuthHeader = "Authorization"
+	substrateBrokerAuthPrefix = "Bearer "
+	// Substrate's actor JWT lifetime range.
+	substrateBrokerMinLifetime = 300 * time.Second
+	substrateBrokerMaxLifetime = 3600 * time.Second
+
+	// Environment the broker-enabled actor gets. None of it is a
+	// credential: the token exists only between atenet-egress and hive.
+	EnvSubstrateBrokerURL    = "HIVE_SUBSTRATE_BROKER_URL"
+	EnvSubstrateBrokerCA     = "HIVE_SUBSTRATE_BROKER_CA"
+	EnvSubstrateBrokerRepo   = "HIVE_SUBSTRATE_BROKER_REPO"
+	EnvSubstrateBrokerBranch = "HIVE_SUBSTRATE_BROKER_BRANCH"
+)
+
+// validate checks the launch before anything is created.
+func (b *BrokerLaunch) validate() error {
+	if b == nil {
+		return nil
+	}
+	host := strings.ToLower(strings.TrimSpace(b.Host))
+	if host == "" || strings.HasPrefix(host, "*.") || !substrateHostName.MatchString(host) {
+		return fmt.Errorf("substrate: broker host %q must be a literal DNS name", b.Host)
+	}
+	for _, h := range SubstrateAlwaysAllowedHosts {
+		if host == h {
+			return fmt.Errorf("substrate: broker host %q is a GitHub host; the actor JWT must only ever go to hive", b.Host)
+		}
+	}
+	if b.Port < 1 || b.Port > 65535 {
+		return fmt.Errorf("substrate: broker port %d is out of range", b.Port)
+	}
+	if strings.TrimSpace(b.Audience) == "" {
+		return errors.New("substrate: broker audience is required")
+	}
+	if b.TokenLifetime < substrateBrokerMinLifetime || b.TokenLifetime > substrateBrokerMaxLifetime {
+		return fmt.Errorf("substrate: broker token lifetime %s must be %s to %s", b.TokenLifetime, substrateBrokerMinLifetime, substrateBrokerMaxLifetime)
+	}
+	return nil
+}
+
+func (b *BrokerLaunch) host() string { return strings.ToLower(strings.TrimSpace(b.Host)) }
+
+// URL is the broker URL the actor calls.
+func (b *BrokerLaunch) URL() string {
+	if b.Port == substrateHTTPSPort {
+		return "https://" + b.host()
+	}
+	return "https://" + b.host() + ":" + strconv.Itoa(b.Port)
+}
+
+// addBrokerRule adds the one rule that reaches hive's broker: an https
+// (intercepting) rule for exactly the broker's host and port whose effect is
+// to put an actor JWT for the configured audience into the Authorization
+// header. A passthrough entry for the same host and port is dropped, since
+// two rules on one name and port are rejected and passthrough would carry no
+// token. A nil launch changes nothing.
+func addBrokerRule(policy *substrateapi.EgressPolicy, b *BrokerLaunch) {
+	if b == nil {
+		return
+	}
+	host, port := b.host(), int32(b.Port)
+	rules := policy.Rules[:0]
+	for _, r := range policy.Rules {
+		if tp := r.GetTlsPassthrough(); tp != nil && slices.Contains(tp.GetPorts().GetNumbers(), port) {
+			kept := slices.DeleteFunc(slices.Clone(tp.Hostnames), func(h string) bool { return h == host })
+			if len(kept) == 0 {
+				continue
+			}
+			tp.Hostnames = kept
+		}
+		rules = append(rules, r)
+	}
+	policy.Rules = append(rules, &substrateapi.EgressRule{Https: &substrateapi.HttpsRule{
+		Hostnames: []string{host},
+		Ports:     &substrateapi.Ports{Numbers: []int32{port}},
+		Effects: &substrateapi.HttpRuleEffects{ReplaceHeaders: []*substrateapi.CredentialHeader{{
+			Header: substrateBrokerAuthHeader,
+			Prefix: substrateBrokerAuthPrefix,
+			ActorJwt: &substrateapi.ActorJwtSource{
+				Audiences:         []string{b.Audience},
+				ExpirationSeconds: int64(b.TokenLifetime / time.Second),
+			},
+		}}},
+	}})
+}
+
+// brokerTemplate adds the gateway trust bundle volume and the broker
+// environment to a broker-enabled actor's template. A nil launch changes
+// nothing.
+func brokerTemplate(tpl *substrateapi.ActorTemplate, b *BrokerLaunch) {
+	if b == nil || len(tpl.Containers) == 0 {
+		return
+	}
+	tpl.Volumes = append(tpl.Volumes, &substrateapi.Volume{
+		Name: substrateBrokerTrustVolume,
+		SystemInfo: &substrateapi.SystemInfoVolumeSource{DataSources: []*substrateapi.SystemInfoDataSource{{
+			TrustBundle: &substrateapi.TrustBundleDataSource{
+				Names: []string{substrateTrustBundleMITM, substrateTrustBundleRoots},
+				Path:  substrateBrokerTrustBundleFile,
+			},
+		}}},
+	})
+	c := tpl.Containers[0]
+	c.VolumeMounts = append(c.VolumeMounts, &substrateapi.VolumeMount{Name: substrateBrokerTrustVolume, MountPath: SubstrateBrokerTrustBundleDir})
+	c.Env = append(c.Env,
+		&substrateapi.EnvVar{Name: EnvSubstrateBrokerURL, Value: b.URL()},
+		&substrateapi.EnvVar{Name: EnvSubstrateBrokerCA, Value: SubstrateBrokerTrustBundleDir + "/" + substrateBrokerTrustBundleFile},
+		&substrateapi.EnvVar{Name: EnvSubstrateBrokerRepo, Value: b.Repo},
+		&substrateapi.EnvVar{Name: EnvSubstrateBrokerBranch, Value: b.Branch},
+	)
 }
 
 // ErrBrokerActorUID is returned when the Control API created an actor without
