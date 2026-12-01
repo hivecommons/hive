@@ -42,7 +42,7 @@ const stages = [{ number: 70, branch_from: 50 }, { number: 71, branch_from: 50 }
 test('header has visibly separate aligned CI and Review columns without serial stages', () => {
   const html = header([]);
   assert.equal((html.match(/<li /g) || []).length, 8);
-  assert.match(html, /ham-track-head"><span class="ham-seg-t">CI<\/span><\/li><li class="ham-seg ham-track-head"><span class="ham-seg-t">Review/);
+  assert.match(html, /ham-track-head" data-ham-sort-col="ci"><span class="ham-seg-t">CI<\/span><\/li><li class="ham-seg ham-track-head" data-ham-sort-col="review"><span class="ham-seg-t">Review/);
 });
 
 test('both tracks can be active on one PR and preserve their actual actors and sources', () => {

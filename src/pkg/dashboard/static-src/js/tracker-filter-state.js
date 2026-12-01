@@ -4,7 +4,7 @@
     // `?filter=waiting-on-you`; it is never an `am.*` key.
     // tracker url view helpers begin
     const STAGE_TRACKER_URL_PREFIX = 'am.';
-    const STAGE_TRACKER_URL_KEYS = ['kind', 'repo', 'q', 'age', 'author', 'acted', 'sort', 'dir', 'labels', 'needsHuman', 'onHold', 'attention'];
+    const STAGE_TRACKER_URL_KEYS = ['kind', 'repo', 'q', 'age', 'author', 'acted', 'sort', 'col', 'dir', 'labels', 'needsHuman', 'onHold', 'attention'];
     const STAGE_TRACKER_URL_BOOLS = ['needsHuman', 'onHold', 'attention'];
     const STAGE_TRACKER_URL_CREDENTIAL_PARAMS = ['token', 'access_token'];
     // Pure: the { filter, group } an `am.*` URL describes, or null when it
@@ -228,7 +228,21 @@
         case 'author': f.author = value || 'any'; break;
         case 'attention': f.attention = value === 'toggle' ? !f.attention : !!value; break;
         case 'acted': f.acted = value || 'any'; break;
-        case 'sort': f.sort = value || 'furthest'; break;
+        case 'sort': {
+          const v = String(value || '');
+          if (v.indexOf('column:') === 0) { f.sort = 'column'; f.col = v.slice(7); } else { f.sort = v || 'furthest'; f.col = ''; }
+          break;
+        }
+        // A column header click (stageTrackerHeaderSortSync): the first
+        // click sorts by that column descending, the next flips it. The
+        // since header is the Longest waiting sort.
+        case 'column': {
+          const col = String(value || '');
+          const on = col === 'since' ? f.sort === 'waiting' : f.sort === 'column' && f.col === col;
+          if (on) f.dir = f.dir === 'asc' ? 'desc' : 'asc';
+          else { f.sort = col === 'since' ? 'waiting' : 'column'; f.col = col === 'since' ? '' : col; f.dir = 'desc'; }
+          break;
+        }
         case 'dir': f.dir = value === 'toggle' ? (f.dir === 'asc' ? 'desc' : 'asc') : value; break;
         case 'size': f.size = Number(value) || STAGE_TRACKER_DEFAULT_PAGE_SIZE; break;
         case 'label': { const l = String(value || '').toLowerCase(); const i = f.labels.indexOf(l); if (i >= 0) f.labels.splice(i, 1); else if (l) f.labels.push(l); break; }
@@ -237,7 +251,7 @@
         case 'waitingOnYou': f.waitingOnYou = value === 'toggle' ? !f.waitingOnYou : !!value; break;
         case 'labelsClear': f.labels = []; f.needsHuman = false; f.onHold = false; break;
         case 'page': f.page = value === 'prev' ? f.page - 1 : value === 'next' ? f.page + 1 : Number(value) || 1; break;
-        case 'reset': { const keep = { sort: f.sort, dir: f.dir, size: f.size }; _stageTrackerFilter = Object.assign(stageTrackerDefaultFilter(), keep); break; }
+        case 'reset': { const keep = { sort: f.sort, col: f.col, dir: f.dir, size: f.size }; _stageTrackerFilter = Object.assign(stageTrackerDefaultFilter(), keep); break; }
       }
       if (key !== 'page') _stageTrackerFilter.page = 1;
       _stageTrackerFilter = stageTrackerNormalizeFilter(_stageTrackerFilter);
@@ -254,7 +268,7 @@
       setVal('activity-monitor-age', f.age);
       setVal('activity-monitor-author', f.author);
       setVal('activity-monitor-acted', f.acted);
-      setVal('activity-monitor-sort', f.sort);
+      setVal('activity-monitor-sort', f.sort === 'column' ? 'column:' + f.col : f.sort);
       setVal('activity-monitor-group', _stageTrackerGroup);
       setVal('activity-monitor-size', f.size);
       const att = document.getElementById('activity-monitor-attention');
@@ -266,6 +280,45 @@
       const reset = document.getElementById('activity-monitor-reset');
       if (reset) reset.hidden = !stageTrackerFilterActive(f);
       stageTrackerSyncCompact(f);
+    }
+    // Column headers sort the list (hamFilter 'column'): each header cell
+    // carrying data-ham-sort-col, and the since cell, becomes a button
+    // whose arrow shows the active column and direction. Applied to the
+    // live nodes after each render, so the header HTML stays one pure
+    // function and a kept header node keeps its focus.
+    function stageTrackerHeaderSortSync(root, f) {
+      if (!root || typeof root.querySelectorAll !== 'function') return;
+      for (const cols of root.querySelectorAll('.ham-cols')) {
+        cols.removeAttribute('aria-hidden');
+        const cells = Array.from(cols.querySelectorAll('[data-ham-sort-col]'));
+        const since = cols.querySelector('.ham-since');
+        if (since) { since.setAttribute('data-ham-sort-col', 'since'); cells.push(since); }
+        for (const cell of cells) {
+          const col = cell.getAttribute('data-ham-sort-col');
+          const on = col === 'since' ? f.sort === 'waiting' : f.sort === 'column' && f.col === col;
+          const t = cell.querySelector('.ham-seg-t');
+          const name = col === 'since' ? 'since' : (t ? Array.from(t.childNodes).filter(n => n.nodeType === 3).map(n => n.textContent).join('').trim() : '') || col;
+          if (!cell.hasAttribute('data-ham-col-hint')) cell.setAttribute('data-ham-col-hint', cell.getAttribute('title') || '');
+          const hint = cell.getAttribute('data-ham-col-hint');
+          cell.classList.add('ham-sortable');
+          cell.classList.toggle('ham-sorted', on);
+          cell.setAttribute('role', 'button');
+          cell.setAttribute('tabindex', '0');
+          cell.setAttribute('data-action', 'hamFilter');
+          cell.setAttribute('data-keydown-action', 'hamFilter');
+          cell.setAttribute('data-keys', 'Enter, ');
+          cell.setAttribute('data-prevent', '1');
+          cell.setAttribute('data-arg0', 'column');
+          cell.setAttribute('data-arg1', col);
+          cell.setAttribute('aria-pressed', on ? 'true' : 'false');
+          if (on) cell.setAttribute('data-ham-sort-dir', f.dir); else cell.removeAttribute('data-ham-sort-dir');
+          const label = col === 'since'
+            ? (!on ? 'Sort by time on step, longest waiting first' : f.dir === 'asc' ? 'Shortest waiting first — click for longest first' : 'Longest waiting first — click for shortest first')
+            : (!on ? `Sort by ${name}: its rows first, longest on step first` : f.dir === 'asc' ? `${name} rows first, shortest on step first — click for longest first` : `${name} rows first, longest on step first — click for shortest first`);
+          cell.setAttribute('title', hint && hint !== name ? hint + ' · ' + label : label);
+          cell.setAttribute('aria-label', label);
+        }
+      }
     }
     // The phone compact bar (#17159) mirrors the kind / attention /
     // waiting chips and counts the filters the sheet holds on ⋯ Filters.
