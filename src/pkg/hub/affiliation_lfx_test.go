@@ -389,6 +389,8 @@ func TestLFXEnrichAgainstFakeAPI(t *testing.T) {
 	t.Setenv(lfxEnabledEnv, "true")
 	t.Setenv(lfxProjectsEnv, "hive")
 	t.Setenv(lfxTokenEnv, lfxTestToken)
+	// Pins only: the derived set is covered in affiliation_lfx_projects_test.go.
+	t.Setenv(lfxAutoProjectsEnv, "false")
 	var logs bytes.Buffer
 	s := &HubServer{
 		logger: slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})),

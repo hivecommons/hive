@@ -55,17 +55,21 @@ const (
 	// come first, then derived ones by the number of matching repos.
 	lfxMaxProjectsEnv = "HIVE_HUB_LFX_INSIGHTS_MAX_PROJECTS"
 
-	lfxAutoProjectsDefault    = true
-	lfxProjectMapTTLDefault   = 24 * time.Hour
-	lfxProjectMapTTLMin       = time.Hour
-	lfxProjectMapTTLMax       = 7 * 24 * time.Hour
-	lfxListMaxPagesDefault    = 100
-	lfxListMaxPagesMax        = 500
-	lfxMaxProjectsDefault     = 40
-	lfxMaxProjectsCeiling     = 200
-	lfxMaxExcludedProjects    = 200
-	lfxProjectMapRetry        = 30 * time.Minute
-	lfxProjectsRefreshEvery   = 10 * time.Minute
+	lfxAutoProjectsDefault  = true
+	lfxProjectMapTTLDefault = 24 * time.Hour
+	lfxProjectMapTTLMin     = time.Hour
+	lfxProjectMapTTLMax     = 7 * 24 * time.Hour
+	lfxListMaxPagesDefault  = 100
+	lfxListMaxPagesMax      = 500
+	lfxMaxProjectsDefault   = 40
+	lfxMaxProjectsCeiling   = 200
+	lfxMaxExcludedProjects  = 200
+	lfxProjectMapRetry      = 30 * time.Minute
+	lfxProjectsRefreshEvery = 10 * time.Minute
+	// lfxListBudgetShare: the listing may spend at most 1/lfxListBudgetShare
+	// of the hourly request limit, so it always fits in one hour's budget
+	// and leaves the rest to the leaderboards.
+	lfxListBudgetShare        = 2
 	lfxProjectsRefreshTimeout = 10 * time.Minute
 	// lfxMaxSlugLen bounds a project slug read from the listing.
 	lfxMaxSlugLen = 200
@@ -185,7 +189,7 @@ func (a *lfxAffiliator) refreshProjects(ctx context.Context, client lfxClient, c
 
 	var fetchErr error
 	if due {
-		list, truncated, err := client.ListProjects(ctx, cfg.ListMaxPages)
+		list, truncated, err := client.ListProjects(ctx, lfxListPages(cfg))
 		if err == nil && len(list) == 0 {
 			// An empty listing is an upstream fault, not a world with no
 			// projects: keep the last good map.
@@ -212,6 +216,7 @@ func (a *lfxAffiliator) refreshProjects(ctx context.Context, client lfxClient, c
 			}
 			st.pmap = m
 			st.lastErr = ""
+			st.lastErrAt = time.Time{}
 			st.nextFetch = now.Add(cfg.ProjectMapTTL)
 		}
 		st.mu.Unlock()
@@ -220,6 +225,22 @@ func (a *lfxAffiliator) refreshProjects(ctx context.Context, client lfxClient, c
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	st.repoCount = len(repos)
+	// A derived entry not matched this pass keeps only the repos the fleet
+	// still reports as public, so a repo that went private or left the fleet
+	// is not shown while the project ages out.
+	current := make(map[string]bool, len(repos))
+	for _, r := range repos {
+		current[strings.ToLower(r)] = true
+	}
+	for _, d := range st.derived {
+		kept := d.Repos[:0:0]
+		for _, r := range d.Repos {
+			if current[strings.ToLower(r)] {
+				kept = append(kept, r)
+			}
+		}
+		d.Repos = kept
+	}
 	if st.pmap != nil {
 		matched := make(map[string][]string)
 		for _, repo := range repos {
@@ -239,6 +260,30 @@ func (a *lfxAffiliator) refreshProjects(ctx context.Context, client lfxClient, c
 		}
 	}
 	return fetchErr
+}
+
+// lfxListPages is the listing's page bound: the configured one, clamped to
+// a share of the hourly request limit so one listing can always complete.
+func lfxListPages(cfg lfxInsightsConfig) int {
+	pages := cfg.ListMaxPages
+	if limit := cfg.HourlyLimit / lfxListBudgetShare; limit >= 1 && pages > limit {
+		pages = limit
+	}
+	return pages
+}
+
+// derivationPending reports whether the derived set is not known yet: the
+// derivation is on but no listing has been read since the hub started. A
+// user's refresh then keeps their stored people facts rather than rewriting
+// them from the pins alone.
+func (a *lfxAffiliator) derivationPending(cfg lfxInsightsConfig) bool {
+	if a == nil || !cfg.AutoProjects {
+		return false
+	}
+	st := a.projectState()
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.pmap == nil
 }
 
 // redactToken keeps the token out of a stored error, should one ever echo it.

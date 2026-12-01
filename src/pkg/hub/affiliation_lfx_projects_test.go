@@ -427,6 +427,7 @@ func TestLFXEnrichUsesEffectiveSet(t *testing.T) {
 	st := aff.projectState()
 	st.derived["derived"] = &lfxDerivedProject{Repos: []string{"acme/widgets"}, LastSeen: clk.now()}
 	st.derived["skipped"] = &lfxDerivedProject{Repos: []string{"acme/other"}, LastSeen: clk.now()}
+	st.pmap = &lfxProjectMap{byRepo: map[string][]string{}}
 	s := &HubServer{logger: slog.Default(), lfxInsights: aff}
 	assoc := s.lfxInsightsEnrich(&SaaSUser{GitHubUsername: "octo-dev"},
 		topRepoProfile{Login: "octo-dev", APIBase: githubActivityDefaultAPIURL}, topRepoAssociation{})
@@ -464,5 +465,59 @@ func TestLFXEmptyListingKeepsLastGoodMap(t *testing.T) {
 	}
 	if got, _ := a.effectiveProjects(cfg); !reflect.DeepEqual(got, []string{"kept"}) {
 		t.Fatalf("empty listing dropped the set: %v", got)
+	}
+}
+
+// TestLFXDerivationPendingKeepsPeopleFacts: after a restart, before the first
+// listing is read, a refresh keeps the stored contribution total and role
+// rather than rewriting them from the pins alone. Once the map is known the
+// refreshed values apply.
+func TestLFXDerivationPendingKeepsPeopleFacts(t *testing.T) {
+	clearLFXEnv(t)
+	t.Setenv(lfxEnabledEnv, "true")
+	t.Setenv(lfxTokenEnv, lfxTestToken)
+	t.Setenv(lfxProjectsEnv, "pinned")
+	f := &fakeLFXClient{loginErr: lfxinsights.ErrNoLoginRoute}
+	aff := fakeLFXAffiliator(f)
+	s := &HubServer{logger: slog.Default(), lfxInsights: aff}
+	u := &SaaSUser{GitHubUsername: "octo-dev", LFXContributions: 7, LFXRole: lfxRoleMaintainer}
+	profile := topRepoProfile{Login: "octo-dev", APIBase: githubActivityDefaultAPIURL}
+	if got := s.lfxInsightsEnrich(u, profile, topRepoAssociation{}); got.LFXContributions != 7 || got.LFXRole != lfxRoleMaintainer {
+		t.Fatalf("pending derivation rewrote people facts: %+v", got)
+	}
+	aff.projectState().pmap = &lfxProjectMap{byRepo: map[string][]string{}}
+	if got := s.lfxInsightsEnrich(u, profile, topRepoAssociation{}); got.LFXContributions != 0 || got.LFXRole != "" {
+		t.Fatalf("known derivation kept stale facts: %+v", got)
+	}
+}
+
+// TestLFXListPagesFitHourlyBudget: the listing never asks for more pages
+// than half the hourly limit.
+func TestLFXListPagesFitHourlyBudget(t *testing.T) {
+	if got := lfxListPages(lfxInsightsConfig{ListMaxPages: 500, HourlyLimit: 200}); got != 100 {
+		t.Fatalf("pages = %d, want 100", got)
+	}
+	if got := lfxListPages(lfxInsightsConfig{ListMaxPages: 30, HourlyLimit: 200}); got != 30 {
+		t.Fatalf("pages = %d, want 30", got)
+	}
+	if got := lfxListPages(lfxInsightsConfig{ListMaxPages: 30, HourlyLimit: 1}); got != 30 {
+		t.Fatalf("pages = %d, want the configured 30 when the share rounds to 0", got)
+	}
+}
+
+// TestLFXDerivedReposRefilteredEachPass: a repo that left the public fleet
+// is no longer named on a derived entry, even while the project ages out.
+func TestLFXDerivedReposRefilteredEachPass(t *testing.T) {
+	clearLFXEnv(t)
+	clk := newLFXTestClock()
+	f := &fakeLFXClient{listing: lfxListing("proj", "https://github.com/acme/gone")}
+	a := &lfxAffiliator{now: clk.now}
+	cfg := lfxInsightsConfig{AutoProjects: true, ProjectMapTTL: lfxProjectMapTTLDefault, MaxProjects: lfxMaxProjectsDefault}
+	_ = a.refreshProjects(t.Context(), f, cfg, []string{"acme/gone"})
+	clk.advance(time.Hour)
+	_ = a.refreshProjects(t.Context(), f, cfg, nil)
+	_, entries := a.effectiveProjects(cfg)
+	if len(entries) != 1 || entries[0].Slug != "proj" || len(entries[0].Repos) != 0 {
+		t.Fatalf("entries = %+v, want proj kept with no repos named", entries)
 	}
 }
