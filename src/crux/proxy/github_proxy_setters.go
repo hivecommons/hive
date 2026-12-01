@@ -27,6 +27,14 @@ func (p *GitHubProxy) SetAgentTokenSource(source func(agentName string) (string,
 	p.agentTokenSource = source
 }
 
+// SetPRSignatureFunc installs the signature line an agent's PR bodies end
+// with (pr_signature.go), "" when the hive writes none (the attribution
+// trailer is off). Wired once at boot, before Start(), so no lock is needed
+// on the read path.
+func (p *GitHubProxy) SetPRSignatureFunc(fn func(agentName string) string) {
+	p.prSignature = fn
+}
+
 func (p *GitHubProxy) SetAgentGitHubBudgetConfig(capForAgent func(agentName string) int, reserveFloor func() int) {
 	if capForAgent != nil {
 		p.githubBudgetCap = capForAgent

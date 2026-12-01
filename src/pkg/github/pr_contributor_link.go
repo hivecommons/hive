@@ -106,6 +106,7 @@ func (c *Client) LinkContributorPRToIssue(ctx context.Context, repo string, prNu
 			body += "\n\n"
 		}
 		body += fmt.Sprintf("Fixes #%d", issueNumber)
+		body = KeepPRSignatureLast(body)
 		if _, _, err := c.client.PullRequests.Edit(WithRESTCaller(ctx, "hive:contributor_pr_link"), owner, name, prNumber, &gh.PullRequest{Body: gh.Ptr(body)}); err != nil {
 			return res, fmt.Errorf("LinkContributorPRToIssue %s#%d->#%d edit body: %w", repo, issueNumber, prNumber, err)
 		}

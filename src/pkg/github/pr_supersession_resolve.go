@@ -319,6 +319,7 @@ func (c *Client) resolveOwnSupersededPR(ctx context.Context, prRepo, owner, repo
 	event.Action = SupersessionActionResolved
 	note := fmt.Sprintf("Keeping this hive-authored PR open: with head %s current with `%s`, it still adds %d file(s) #%d did not touch: %s. Its body now reads `Refs #%d (closed by #%d; …)` instead of `Closes #%d`, and it continues in the lane.",
 		stagelabels.ShortSHA(head), baseRef, len(extra), closer.Number, supersessionFilesSummary(extra), event.Issue, closer.Number, event.Issue)
+	body = KeepPRSignatureLast(body)
 	if _, _, err := c.client.PullRequests.Edit(WithRESTCaller(ctx, "hive:supersession_resolve"), owner, repo, number, &gh.PullRequest{Body: gh.Ptr(body)}); err != nil {
 		return event, "", fmt.Errorf("rewriting body of superseded PR %s#%d: %w", prRepo, number, err)
 	}

@@ -48,7 +48,7 @@ func (c *Client) createAgentPR(ctx context.Context, agent, repo, head, base, tit
 	}
 	meta := c.attributionMeta(agent)
 	if c.attributionTrailerOn() {
-		body = AppendTrailer(body, meta)
+		body = EnsurePRSignature(body, meta)
 	}
 	res, err := create(ctx, repo, head, base, title, body)
 	if err != nil {

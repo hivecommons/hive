@@ -97,6 +97,9 @@ type GitHubProxy struct {
 	// HIVE_AGENT_AI_ATTRIBUTION_FILTER=false, which push_signoff.go reads
 	// for pushed lane commits too.
 	aiAttributionFilterOff bool
+	// prSignature returns the `-- hive:` signature line an agent's PR
+	// bodies end with, "" for none (pr_signature.go). Set once at boot.
+	prSignature func(agentName string) string
 	// uidMap is read through loadedUIDMap and swapped only by refreshUIDMap
 	// under uidMapMu (#18184): agents added at runtime land in uid-map.json
 	// after construction. uidMapPath/uidMapInfo are what the refresh compares

@@ -372,6 +372,7 @@ func (c *Client) EnsureIssueStagePRLink(ctx context.Context, repo string, issueN
 		body += "\n\n"
 	}
 	body += fmt.Sprintf("Fixes #%d", issueNumber)
+	body = KeepPRSignatureLast(body)
 	if _, _, err := c.client.PullRequests.Edit(WithRESTCaller(ctx, "hive:issue_stage_pr_link"), owner, name, claim.PRNumber, &gh.PullRequest{Body: gh.Ptr(body)}); err != nil {
 		return res, fmt.Errorf("EnsureIssueStagePRLink %s#%d->#%d edit body: %w", repo, issueNumber, claim.PRNumber, err)
 	}

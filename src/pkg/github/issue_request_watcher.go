@@ -965,8 +965,7 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 			edited = append(edited, "title")
 		}
 		if strings.TrimSpace(req.Body) != "" {
-			// body is the relay-filtered text plus the attribution trailer
-			// (AppendTrailer is a no-op when the agent kept the PR's own).
+			// body is the relay-filtered text plus the attribution trailer.
 			// A carried-fence marker the current body holds is re-added
 			// when the rewrite dropped it: it is the only thing keeping an
 			// adopted contributor PR out of unattended merge. A rewrite that
@@ -978,6 +977,12 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 				return
 			}
 			body = preserveCarriedFenceMarkers(currentBody, body)
+			// The editing agent's signature ends the body, below any
+			// re-added marker, replacing a stale or legacy one the rewrite
+			// carried (Danathar/appbox#121, Danathar/exult#492).
+			if c.attributionTrailerOn() {
+				body = EnsurePRSignature(body, meta)
+			}
 			bodyPtr = &body
 			edited = append(edited, "body")
 		}

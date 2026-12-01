@@ -457,6 +457,16 @@ func (p *GitHubProxy) proxyHTTPHost(client net.Conn, upstream net.Conn, host str
 			p.logTimeout("proxy prose-filter body read timed out", err, "agent", agentName, "path", req.URL.Path)
 			return
 		}
+		// An agent's own PR create or body edit ends with its current
+		// `-- hive:` signature, the way the hive's PR relays end theirs
+		// (pr_signature.go).
+		if !isLinear {
+			if err := p.ensureAgentPRSignature(req, agentName); err != nil {
+				_ = client.SetReadDeadline(time.Time{})
+				p.logTimeout("proxy PR-signature body read timed out", err, "agent", agentName, "path", req.URL.Path)
+				return
+			}
+		}
 		// Git smart HTTP uses chunked streaming that http.ReadResponse
 		// can't handle reliably. After the ACMM check passes, forward
 		// the request and switch to raw bidirectional streaming.

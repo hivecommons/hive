@@ -4500,6 +4500,12 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 		// unconditionally: with HIVE_PROXY_INJECT_GH_AUTH unset (the default)
 		// the proxy never consults the source and the registry stays empty.
 		b.githubProxy.SetAgentTokenSource(github.AgentProxyToken)
+		// An agent's own PR body edits (gh pr edit, gh api PATCH) end with its
+		// current signature line, the one the PR relays write. Read per call:
+		// the client is replaced on key rotation and the trailer toggle is live.
+		b.githubProxy.SetPRSignatureFunc(func(agentName string) string {
+			return b.currentGitHubClient().PRSignature(agentName)
+		})
 		// Review-thread replies on the hive's own PRs (#19096): the proxy lets
 		// the agent that opened a PR (audit trail agent_pr_created) reply in
 		// its review threads, lets the hive retract its own comment for a

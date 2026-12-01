@@ -12,6 +12,7 @@ import (
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
+	cruxprose "github.com/hivecommons/hive/crux/prosefilter"
 	"github.com/hivecommons/hive/pkg/runtrailer"
 )
 
@@ -19,12 +20,12 @@ import (
 // stable and greppable, also the marker AppendTrailer uses to avoid stacking
 // a second trailer onto a retried request. It is a plain-ASCII "-- " because
 // em-dashes are never allowed in text hive writes.
-const AttributionTrailerPrefix = "-- hive:"
+const AttributionTrailerPrefix = cruxprose.SignaturePrefix
 
 // LegacyAttributionTrailerPrefix is the em-dash spelling of the trailer that
 // hive wrote before the plain-ASCII rule. Readers must keep recognising it:
 // thousands of PRs and issues already carry it. Writers never emit it.
-const LegacyAttributionTrailerPrefix = "\u2014 hive:"
+const LegacyAttributionTrailerPrefix = cruxprose.LegacySignaturePrefix
 
 // trailerPrefixes lists every spelling a reader must accept, current first.
 var trailerPrefixes = []string{AttributionTrailerPrefix, LegacyAttributionTrailerPrefix}
@@ -362,6 +363,26 @@ func AppendTrailer(body string, m InvocationMeta) string {
 	return body + "\n\n" + t
 }
 
+// EnsurePRSignature returns a PR body ending with m's trailer as its only
+// signature line and its last non-blank line (cruxprose.EnsurePRSignature):
+// a missing line is added, stale and duplicate lines and a legacy "Filed by
+// … agent" footer are removed, and backend attribution footers, closing
+// lines and hidden markers stay above it. Unlike AppendTrailer, a body that
+// already has a signature line is not left as it is: the agent's own line
+// may be stale or sit above a backend footer (Danathar/zfs-kinoite-complex#556),
+// and a body rewrite may have dropped it (Danathar/appbox#121). Every PR body
+// the hive writes for an agent goes through it. Empty metadata leaves body
+// unchanged.
+func EnsurePRSignature(body string, m InvocationMeta) string {
+	return cruxprose.EnsurePRSignature(body, m.Trailer())
+}
+
+// KeepPRSignatureLast moves body's own signature line back to the end after
+// a hive edit appended a line below it (`Fixes #N`, a marker). A body with
+// no signature line is returned unchanged.
+func KeepPRSignatureLast(body string) string {
+	return cruxprose.KeepPRSignatureLast(body)
+}
 // HasAttributionTrailer reports whether body carries the visible `-- hive:`
 // trailer, i.e. whether the artifact was hive-mediated: opened through the
 // PR-request watcher, stamped by ReconcilePRAttribution, or opened by a
@@ -687,6 +708,16 @@ func (c *Client) attributionTrailerOn() bool {
 	return enabled()
 }
 
+// PRSignature is the signature line agent's PR bodies end with, "" when the
+// attribution trailer is off: the egress proxy signs the PR bodies an agent
+// writes itself (gh pr edit) with it, as the PR relays sign theirs.
+func (c *Client) PRSignature(agent string) string {
+	if c == nil || !c.attributionTrailerOn() {
+		return ""
+	}
+	return c.attributionMeta(agent).Trailer()
+}
+
 // recordCreationAudit writes the unconditional audit entry for a mediated
 // creation. With no sink wired yet (pre-dashboard startup window) it falls
 // back to the hive log so the event is still recorded somewhere durable.
@@ -764,9 +795,15 @@ func (c *Client) ReconcilePRAttribution(ctx context.Context, prURL string, meta 
 	}
 
 	body := pr.GetBody()
-	newBody := AppendTrailer(body, meta)
+	// A contributor's own line is kept (the hub's metadata may know less
+	// than the contributor's launch did) but moved last; a body without one
+	// gets meta's.
+	newBody := KeepPRSignatureLast(body)
+	if !HasAttributionLine(body) {
+		newBody = EnsurePRSignature(body, meta)
+	}
 	if newBody == body {
-		// Already has trailer, or meta is empty: nothing to do.
+		// Already has trailer last, or meta is empty: nothing to do.
 		return nil
 	}
 

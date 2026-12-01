@@ -164,8 +164,8 @@ look for the PR.
 
 Because the PR is authored by the App bot, the bot identity alone cannot answer
 "which agent/backend/model produced this?". So when the watcher opens the PR,
-it appends a visible one-line trailer to the body you wrote
-(`pkg/github.AppendTrailer`): the `-- hive:` prefix followed by
+it ends the body you wrote with a visible one-line trailer
+(`pkg/github.EnsurePRSignature`): the `-- hive:` prefix followed by
 space-separated `key=value` pairs, e.g. `agent=quality backend=bob model=auto
 bobshell=1.0.6 requested_by=@octocat`. (A verbatim trailer line is not
 reproduced here on purpose: the watcher's content check rejects a request whose
@@ -177,11 +177,32 @@ possible fields are `agent`, `backend`, `model`, `effort`, `<tool>=<version>`,
 `session`, and `requested_by`. The trailer is gated by
 `governor.attribution_trailer` (default ON), but the matching audit entry
 (`agent_pr_created` in `audit.jsonl`, same key=value pairs — see
-[audit-log.md](audit-log.md)) is written regardless of the toggle. The `-- hive:`
-prefix doubles as the stacking guard: a request the watcher retries after a
-partial failure will not gain a second trailer. Do not write a `-- hive:` line
-into your own body — the watcher will treat it as an existing trailer and skip
-its own.
+[audit-log.md](audit-log.md)) is written regardless of the toggle.
+
+The hive, not your prompt, owns the trailer: the body ends with exactly one
+current trailer as its last non-blank line. Before appending it, the hive drops
+every line that starts with `-- hive:` (or the older `— hive:`) followed by a
+`key=value` field, so a trailer you wrote yourself, or a stale one naming
+another agent or model, is replaced rather than kept, and a request the watcher
+retries does not gain a second one. A legacy `*Filed by <role> agent …*`
+footer, and the `---` rule right above it, is replaced the same way. Everything
+else stays where you put it and ends up above the trailer: `Closes #N` lines,
+hidden `<!-- … -->` markers, the `🐝 **Hive Agent**` footer, and a backend
+attribution footer such as `🤖 Generated with …`. Lines inside a closed code
+fence are never touched. Mentioning the prefix inside a sentence is fine: only
+a line that begins with it counts, which is also how the repositories' monthly
+agent audit reads it.
+
+A later body edit keeps the trailer last too. The `edit_pr` relay ends the new
+body with the editing agent's current trailer, and the hive's own body rewrites
+(the closing-keyword and contributor links, supersession) move the PR's trailer
+back below anything they add. An edit the agent makes itself, `gh pr edit <n>
+--body …` / `--body-file` or `gh api` against the pulls endpoint (REST `PATCH
+/repos/{o}/{r}/pulls/{n}` or the GraphQL `updatePullRequest` mutation), goes
+through the hive's GitHub egress proxy, which signs the new body the same way
+on a PR the hive's App authored. An edit that sends no body, such as a title or
+state change, is passed through without one. A PR another account opened is
+edited exactly as written.
 
 ### `requested_by` credits the human who asked
 

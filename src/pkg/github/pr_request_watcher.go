@@ -563,15 +563,16 @@ func (c *Client) handleOnePRRequest(ctx context.Context, path string, nowFn func
 	title = NormalizePRTitleEmoji(NormalizePRTitle(title))
 
 	// Invocation-attribution trail (attribution.go): resolve what the hive
-	// invoked for this agent, append the visible trailer to the PR body when
-	// the toggle is on, and — below, on success — record the audit entry
-	// unconditionally. This choke point covers every agent regardless of CLI,
-	// because the proxy hard-denies direct POST /pulls.
+	// invoked for this agent, end the PR body with its signature line when
+	// the toggle is on (EnsurePRSignature: the only signature, last, replacing
+	// a stale or legacy one the agent wrote), and — below, on success —
+	// record the audit entry unconditionally. This choke point covers every
+	// agent regardless of CLI, because the proxy hard-denies direct POST /pulls.
 	meta := c.attributionMeta(req.Agent)
 	meta.RequestedBy = c.resolveRequestedBy(ctx, req.Repo, title, body, req.IssueN)
 	body = c.relayBody(req.Agent, body)
 	if c.attributionTrailerOn() {
-		body = AppendTrailer(body, meta)
+		body = EnsurePRSignature(body, meta)
 	}
 
 	// Signed commits (github.app_signed_commits): re-author the head branch

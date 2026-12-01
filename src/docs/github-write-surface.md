@@ -196,8 +196,10 @@ replaces the whole description. Its own gates, before any write:
   An `ISSUES_ONLY` lane is refused by the authorizer, as its direct edit is at
   the proxy.
 
-The body gets the outbound prose filter, the lane's mention sanitizing and,
-when the agent dropped it, the attribution trailer, like every relay body.
+The body gets the outbound prose filter, the lane's mention sanitizing and
+the editing agent's current attribution trailer as its last non-blank line,
+replacing any stale or duplicate trailer and a legacy `Filed by … agent`
+footer ([hive-open-pr.md](hive-open-pr.md#the-opened-pr-carries-an-attribution-trailer)).
 A body rewrite never drops a `<!-- hive:carried-fence … -->` marker: that
 marker is what keeps an adopted contributor PR out of unattended merge, so
 the relay re-appends every marker the current body carries and the new body
