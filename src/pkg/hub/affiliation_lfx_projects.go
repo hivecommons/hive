@@ -67,7 +67,7 @@ const (
 	lfxListMaxPagesEnv = "HIVE_HUB_LFX_INSIGHTS_LIST_MAX_PAGES"
 	// lfxVerifyPerPassEnv bounds the GitHub visibility checks one pass makes
 	// for fleet repos with no verdict yet.
-	lfxVerifyPerPassEnv = "HIVE_HUB_LFX_INSIGHTS_VERIFY_PER_PASS"
+	lfxVerifyPerPassEnv = "HIVE_HUB_LFX_INSIGHTS_VERIFY_PER_PASS" // #nosec G101 -- the name of an environment variable, not a credential
 	// lfxMaxProjectsEnv caps the effective project list. Pinned projects
 	// come first, then derived ones by the number of matching repos.
 	lfxMaxProjectsEnv = "HIVE_HUB_LFX_INSIGHTS_MAX_PROJECTS"
