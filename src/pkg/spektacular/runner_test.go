@@ -500,6 +500,7 @@ func TestExportPlanAndRenderTaskList(t *testing.T) {
 	}{
 		"bad json":       {`{`, isContract},
 		"no plan":        {statusJSON(KindSpec, testRunKey, DocumentFinal), isNotFound},
+		"draft plan":     {statusJSON(KindPlan, testRunKey, DocumentDraft), func(err error) bool { return isContract(err) && !errors.Is(err, errPlanWithoutTasks) }},
 		"no tasks":       {statusReportJSON(KindPlan, testRunKey, DocumentFinal, nil), func(err error) bool { return errors.Is(err, errPlanWithoutTasks) }},
 		"unknown exec":   {statusReportJSON(KindPlan, testRunKey, DocumentFinal, unknownExec), func(err error) bool { return isContract(err) && !errors.Is(err, errPlanWithoutTasks) }},
 		"verb error":     {`ERR:{"error":true,"code":"backend","message":"store unreachable"}`, func(err error) bool { var ve *VerbError; return errors.As(err, &ve) }},
@@ -785,9 +786,8 @@ func TestTick_FinalThenDraftRefusesStalePlan(t *testing.T) {
 	}}
 	r := newRunner(reg, ex, &escalations{})
 
-	// final observed (the task-list read takes the second, draft, entry,
-	// whose plan still carries its tasks), but the registry could not persist
-	// the advance.
+	// final observed, but the task-list read takes the second, draft, entry
+	// and refuses a plan that is no longer final, so nothing advances.
 	if res := r.Tick(context.Background(), t0); res.Errors != 1 || res.Advanced != 0 {
 		t.Fatalf("final tick = %+v", res)
 	}
@@ -1034,7 +1034,7 @@ func TestFixture_MissingIsTypedNotFound(t *testing.T) {
 	r := &Runner{Exec: fixtureExec(t, "missing")}
 	_, err := r.Status(context.Background(), KindPlan, testRunKey)
 	var nf *NotFoundError
-	if !errors.As(err, &nf) || !strings.Contains(nf.Message, "was not found") {
+	if !errors.As(err, &nf) || !strings.Contains(nf.Message, "no epic, spec or plan") {
 		t.Fatalf("fixture missing: err = %v (%T)", err, err)
 	}
 }

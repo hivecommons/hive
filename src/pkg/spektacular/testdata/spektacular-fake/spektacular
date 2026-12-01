@@ -113,7 +113,7 @@ tasks='[{"id":"0b9f6d2e-5a41-4c7b-9e08-3d1f7a6c2b95","title":"Add encoding helpe
 
 wf='null'
 if [ "$workflow" -eq 1 ]; then
-  wf=$(printf '{"kind":"spec","name":"%s","current_step":"%s","completed_steps":["interview"],"updated_at":"2026-09-22T13:3%s:00Z"}' "$name" "$step" "$count")
+  wf=$(printf '{"kind":"spec","name":"%s","current_step":"%s","completed_steps":["interview"],"updated_at":"2026-09-22T13:30:00Z"}' "$name" "$step")
 fi
 
 printf '{"epic":null,"error":false,"requested":"%s","specs":[{"name":"%s","state":"specified","document_status":"%s","current_step":"%s","depends_on":[],"ready":true,"blocked_by":[],"sources":[],"published":[],"plan":{"name":"%s","document_status":"%s","current_step":"%s","progress":{"tasks_completed":0,"tasks_total":3},"tasks":%s}}],"workflow":%s}\n' \

@@ -489,8 +489,9 @@ RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" && \
 # Pinned hivecommons/spektacular release, SHA-256-verified before extraction,
 # installed to /usr/local/bin/spektacular so inbox.spek.binary /
 # runs.spektacular.binary resolve on PATH with no config. This is the ONLY
-# spektacular install in the image (hivecommons/hive#20838: a second layer at
-# another version used to overwrite it). The one pin serves both callers:
+# spektacular install in the image (hivecommons/hive#20838: installing a second
+# version to the same path lets the later layer decide which callers work).
+# The one pin serves both callers:
 # Inbox -> RFC drives `init`, `spec new|goto|file` and the agent's spek-new
 # skill, then files with `publish` (added in 0.30.0); runs read
 # `status <name> --format json` and `plan file read <name> plan`

@@ -508,6 +508,11 @@ func (r *Runner) ExportPlan(ctx context.Context, name string) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
+	if DocumentStatus(p.DocumentStatus) != DocumentFinal {
+		// The task list is read after the poll saw final; a plan that moved
+		// back to draft or stale in between is not imported.
+		return Plan{}, &ContractError{Kind: KindPlan, Name: name, Reason: fmt.Sprintf("plan is %q, not final, when its task list was read", p.DocumentStatus)}
+	}
 	if len(p.Tasks) == 0 {
 		return Plan{}, &ContractError{Kind: KindPlan, Name: name, Reason: "status report carries no plan tasks", Err: errPlanWithoutTasks}
 	}
