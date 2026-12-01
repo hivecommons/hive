@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-01 (v6.78.0)
+
+### Added
+
+- **Hub Colony enrichment from LFX Insights.** The hub's daily affiliation refresh can now use the LFX Insights API as a third Colony source, off by default (`HIVE_HUB_LFX_INSIGHTS_ENABLED`) and inert without a token (`HIVE_HUB_LFX_INSIGHTS_TOKEN`, or a mounted file at `HIVE_HUB_LFX_INSIGHTS_TOKEN_FILE`). It reads the contributor leaderboards of the LFX projects listed in `HIVE_HUB_LFX_INSIGHTS_PROJECTS` and matches each user's proven github.com login against their verified `githubHandles` on the hub, so no login is sent (a future per-login route needs its own opt-in, `HIVE_HUB_LFX_INSIGHTS_PER_LOGIN`), and reads the organization profile of an Affiliation derived from public data for its Linux Foundation membership level. The facts appear in the admin Users tooltip, are stored local_only in colony, and never reach a hive. The new `pkg/lfxinsights` client sends the token as a bearer header and never logs it, follows no redirects, caps requests per hour, backs off on 429 (honouring `Retry-After`) and on 401/403, caches answers with a TTL and shares one fetch among concurrent refreshes, and has a seam for the per-login route requested in linuxfoundation/insights#2573. See [LFX Insights on the hub](src/docs/telemetry.md#lfx-insights-on-the-hub) ([#20878](https://github.com/hivecommons/hive/issues/20878)).
+- The hub's LFX Insights source now derives its project list from the repos the joined hives manage, instead of only the hand-kept `HIVE_HUB_LFX_INSIGHTS_PROJECTS`. Only public github.com repos count: a private repo, or one whose visibility is not verified yet, is skipped. LFX Insights has no repo-to-project route, so the hub reads the project listing in the background (every `HIVE_HUB_LFX_INSIGHTS_PROJECT_MAP_TTL`, default `24h`, inside the hourly request limit) and matches repos locally, so no fleet repo name is sent. A failed read keeps the last good set. `HIVE_HUB_LFX_INSIGHTS_PROJECTS` is now an always-include pin list, the new `HIVE_HUB_LFX_INSIGHTS_EXCLUDE` drops projects, `HIVE_HUB_LFX_INSIGHTS_AUTO_PROJECTS` (default on) switches the derivation, and `HIVE_HUB_LFX_INSIGHTS_MAX_PROJECTS` caps the set. Hub admins see the effective set and where each project came from at `GET /api/saas/admin/lfx-insights-projects`. `src/deploy/hub/lfx-insights-patch.yaml` checks in the LFX env vars and the `lfx-insights-token` Secret mount for the hub Deployment ([#20968](https://github.com/hivecommons/hive/issues/20968)).
+
 ## 2026-12-01 (v6.77.0)
 
 ### Added
