@@ -1088,6 +1088,38 @@ func TestLastGoodEnumerationServedLogsWithoutFleetReport(t *testing.T) {
 	}
 }
 
+// #20874: the merge-eligibility sweep leaving a conflict to a person because no
+// agent can push the base repair is a handled outcome, logged once per PR head,
+// so several distinct PRs logging it must not be reported as unclassified.
+func TestNoPusherBaseRepairLogsWithoutFleetReport(t *testing.T) {
+	logger, seen, out := newFeed(t)
+	const msg = "no push-capable agent for base repair; leaving the conflict to a person"
+	for i := 0; i < 9; i++ {
+		logger.Warn(msg, "repo", fmt.Sprintf("o/repo-%d", i), "number", 100+i,
+			"head", fmt.Sprintf("%040x", i), "owner", "")
+	}
+	if len(*seen) != 0 {
+		t.Errorf("no-pusher base-repair WARN produced observations: %+v", *seen)
+	}
+	if n := strings.Count(out.String(), "\n"); n != 9 {
+		t.Errorf("wrapped handler saw %d records, want 9", n)
+	}
+
+	// The match is exact, not a substring: a different line that merely
+	// contains the message stays reportable.
+	logger, seen, _ = newFeed(t)
+	logger.Warn(msg+": unexpected routing state", "repo", "o/r", "number", 1)
+	if len(*seen) != 1 {
+		t.Fatalf("a non-exact variant must remain reportable: %+v", *seen)
+	}
+	// The sibling rebase hand-off keeps its own (#16510) handling.
+	logger, seen, _ = newFeed(t)
+	logger.Warn("rebase attempts exhausted; leaving the conflict to a person", "repo", "o/r", "number", 1)
+	if len(*seen) != 0 {
+		t.Fatalf("rebase hand-off handling changed: %+v", *seen)
+	}
+}
+
 // #20818: the connection dropping mid-read of the check runs is retried on the
 // poller's next tick, so it is not reported as unclassified.
 func TestCheckRunsTransportDropLogsWithoutFleetReport(t *testing.T) {

@@ -115,7 +115,7 @@ func Key(msg string) string {
 }
 
 func (h *Handler) feed(r slog.Record) {
-	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || checkRunsTransportDrop(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || lastGoodEnumerationServed(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) {
+	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || checkRunsTransportDrop(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || lastGoodEnumerationServed(r) || noPusherBaseRepair(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) {
 		return
 	}
 	if kind := diskPressureError(r, h.attrs); kind != "" {
@@ -529,6 +529,23 @@ const lastGoodEnumerationMessage = "GitHub refused repo enumeration transiently;
 // path with no snapshot stays reportable.
 func lastGoodEnumerationServed(r slog.Record) bool {
 	return strings.TrimSpace(r.Message) == lastGoodEnumerationMessage
+}
+
+// noPusherBaseRepairMessage is the merge-eligibility sweep's WARN when no
+// agent of this hive can push a conflicted PR's base repair
+// (src/cmd/hive/merge_eligibility.go, hivecommons/hive#20677).
+const noPusherBaseRepairMessage = "no push-capable agent for base repair; leaving the conflict to a person"
+
+// noPusherBaseRepair reports whether r is the merge-eligibility sweep leaving
+// a conflicted PR to a person because no agent of this hive can push its base
+// repair. It is a deliberate, handled outcome: the row is listed for nobody,
+// the escalation sweep labels it for a person, and the WARN is already logged
+// once per PR head. Several distinct PRs each logging it once used to trip the
+// generic catch-all, though it is not a hive defect
+// (hivecommons/hive#20874). The WARN stays in local logs; the match is exact,
+// so other conflict hand-off lines keep their own handling.
+func noPusherBaseRepair(r slog.Record) bool {
+	return strings.TrimSpace(r.Message) == noPusherBaseRepairMessage
 }
 
 // stageDampenerSuppression reports whether r is a stage guard refusing a
