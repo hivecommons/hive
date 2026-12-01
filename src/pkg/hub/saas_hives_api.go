@@ -1762,8 +1762,54 @@ func (s *HubServer) handleOpenHive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Resolve the spoke's base URL: prefer the heartbeat-reported dashboard URL
-	// (correct for firewalled spokes), fall back to the hub-reachable-cluster host pattern.
+	base := s.openHiveBaseURL(id)
+	if base == "" {
+		http.Error(w, `{"error":"hive has no reachable dashboard URL yet"}`, http.StatusConflict)
+		return
+	}
+
+	// Access gate: only the owner, an authorized user, or the hub admin may open
+	// the spoke. The role we pass is advisory — the spoke re-checks its own
+	// allowlist and uses that role authoritatively.
+	role, ok := openHiveRole(username, id)
+	if !ok {
+		http.Error(w, `{"error":"access denied"}`, http.StatusForbidden)
+		return
+	}
+
+	// Upgrade/startup gate (#20912): only AFTER the access check, so a caller
+	// with no access to this hive never learns whether it is up, upgrading or
+	// on which version. When the spoke is not serving, the hub answers with its
+	// own branded page instead of handing the browser to a router error page.
+	if r.URL.Query().Get(openGateBypassParam) == "" {
+		if st := s.openGateStatus(r.Context(), id, base); !st.Ready {
+			s.writeOpenGatePage(w, r, id, st)
+			return
+		}
+	}
+
+	// Mint the handoff token. Without a hub secret we can't sign one, so fall
+	// back to a plain dashboard redirect (spoke will prompt for login).
+	//
+	// Ed25519-only: every v4 spoke verifies SSO handoff tokens with an Ed25519
+	// PUBLIC key (see MintSSOToken/VerifySSOToken in sso.go). There is no
+	// per-hive branching or legacy symmetric fallback here — the hub always
+	// mints with its Ed25519 signing seed, and a spoke that cannot verify
+	// Ed25519 tokens simply falls through to the plain dashboard redirect below.
+	if s.hubSecret != "" {
+		if tok := spoke.MintSSOTokenWithGitHubLink(s.ssoSigningSeedForHive(id, time.Now()), username, role, id, s.ssoGitHubLinkForRequest(r, username), time.Now()); tok != "" {
+			http.Redirect(w, r, base+"/sso?token="+url.QueryEscape(tok), http.StatusSeeOther)
+			return
+		}
+	}
+	http.Redirect(w, r, base+"/", http.StatusSeeOther)
+}
+
+// openHiveBaseURL resolves the spoke base URL /open hands the browser to, with
+// no trailing slash, or "" when the hive has none yet. It prefers the
+// heartbeat-reported dashboard URL (correct for firewalled spokes) and falls
+// back to the hub-reachable-cluster host pattern.
+func (s *HubServer) openHiveBaseURL(id string) string {
 	base := ""
 	s.mu.RLock()
 	for i := range s.registry.Hives {
@@ -1784,51 +1830,27 @@ func (s *HubServer) handleOpenHive(w http.ResponseWriter, r *http.Request) {
 	if base == "" && (strings.HasPrefix(id, "hosted-") || strings.HasPrefix(id, "saas-")) {
 		base = s.placeholderHostURL(id)
 	}
-	if base == "" {
-		http.Error(w, `{"error":"hive has no reachable dashboard URL yet"}`, http.StatusConflict)
-		return
-	}
-	base = strings.TrimRight(base, "/")
+	return strings.TrimRight(base, "/")
+}
 
-	// Access gate: only the owner, an authorized user, or the hub admin may open
-	// the spoke. The role we pass is advisory — the spoke re-checks its own
-	// allowlist and uses that role authoritatively.
-	// Every branch below either assigns role or rejects the request, so no
-	// initializer is needed (and ineffassign flags one as dead).
-	var role string
+// openHiveRole is the /open access gate: the owner, an authorized user, or the
+// hub admin may open the spoke. It returns the advisory role to put in the SSO
+// token and whether access is allowed at all.
+func openHiveRole(username, id string) (string, bool) {
 	if isHubAdmin(username) {
-		role = saasRoleOwner
-	} else {
-		user := loadSaaSUser(username)
-		if user == nil {
-			http.Error(w, `{"error":"access denied"}`, http.StatusForbidden)
-			return
-		}
-		if h := loadSaaSHive(id); h != nil && canonicalEqual(h.Owner, username) {
-			role = saasRoleOwner
-		} else if r, ok := user.Hives[id]; ok {
-			role = r
-		} else {
-			http.Error(w, `{"error":"access denied"}`, http.StatusForbidden)
-			return
-		}
+		return saasRoleOwner, true
 	}
-
-	// Mint the handoff token. Without a hub secret we can't sign one, so fall
-	// back to a plain dashboard redirect (spoke will prompt for login).
-	//
-	// Ed25519-only: every v4 spoke verifies SSO handoff tokens with an Ed25519
-	// PUBLIC key (see MintSSOToken/VerifySSOToken in sso.go). There is no
-	// per-hive branching or legacy symmetric fallback here — the hub always
-	// mints with its Ed25519 signing seed, and a spoke that cannot verify
-	// Ed25519 tokens simply falls through to the plain dashboard redirect below.
-	if s.hubSecret != "" {
-		if tok := spoke.MintSSOTokenWithGitHubLink(s.ssoSigningSeedForHive(id, time.Now()), username, role, id, s.ssoGitHubLinkForRequest(r, username), time.Now()); tok != "" {
-			http.Redirect(w, r, base+"/sso?token="+url.QueryEscape(tok), http.StatusSeeOther)
-			return
-		}
+	user := loadSaaSUser(username)
+	if user == nil {
+		return "", false
 	}
-	http.Redirect(w, r, base+"/", http.StatusSeeOther)
+	if h := loadSaaSHive(id); h != nil && canonicalEqual(h.Owner, username) {
+		return saasRoleOwner, true
+	}
+	if role, ok := user.Hives[id]; ok {
+		return role, true
+	}
+	return "", false
 }
 
 func (s *HubServer) handleDeleteHive(w http.ResponseWriter, r *http.Request) {
