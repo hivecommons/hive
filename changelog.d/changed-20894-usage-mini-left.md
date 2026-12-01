@@ -1,0 +1,1 @@
+- The mini usage gauges under the navbar now show the percentage LEFT, matching the Overview "Usage left" dials and their colours (amber at 25% left or less, red at 10% or less), and their tooltip reads "N% left · resets …" ([#20894](https://github.com/hivecommons/hive/issues/20894)).

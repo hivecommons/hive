@@ -1,6 +1,6 @@
 // Mini usage gauges pinned under the navbar (#20894): the arc and number are
-// the share USED (100 minus the Overview's % left), coloured green / amber /
-// red at 60 and 85 used, one gauge per provider with model-specific limits
+// the share LEFT, the same value the Overview "Usage left" dials show, coloured
+// with the Overview's thresholds, one gauge per provider with model-specific limits
 // left out, and the block is hidden while the Overview usage panel is on
 // screen (flying in when it leaves, fading out with no fly-back on return).
 const test = require('node:test');
@@ -21,7 +21,7 @@ function gaugeModel() {
   return ctx.model;
 }
 
-const EXPORTS = ['usageMiniUsedPct', 'usageMiniStatus', 'usageMiniPickDial', 'usageMiniItems', 'usageMiniVisibility',
+const EXPORTS = ['usageMiniLeftPct', 'usageMiniStatus', 'usageMiniPickDial', 'usageMiniItems', 'usageMiniVisibility',
   'usageMiniInView', 'usageMiniArc', 'usageMiniApply', 'usageMiniObserve', 'USAGE_MINI_VISIBLE_RATIO'];
 
 function loadMini(globals) {
@@ -51,30 +51,39 @@ const HEADROOM = {
   ],
 };
 
-test('used percentage is 100 minus the Overview percentage left', () => {
-  assert.equal(M.usageMiniUsedPct(12), 88);
-  assert.equal(M.usageMiniUsedPct(78), 22);
-  assert.equal(M.usageMiniUsedPct(100), 0);
-  assert.equal(M.usageMiniUsedPct(0), 100);
-  assert.equal(M.usageMiniUsedPct(-5), 100, 'clamped');
-  assert.equal(M.usageMiniUsedPct(140), 0, 'clamped');
-  assert.equal(M.usageMiniUsedPct(undefined), 0, 'no number never reads as fully used');
+test('the mini gauge reads the Overview percentage left directly, no inversion', () => {
+  assert.equal(M.usageMiniLeftPct(12), 12);
+  assert.equal(M.usageMiniLeftPct(78), 78);
+  assert.equal(M.usageMiniLeftPct(100), 100);
+  assert.equal(M.usageMiniLeftPct(0), 0);
+  assert.equal(M.usageMiniLeftPct(-5), 0, 'clamped');
+  assert.equal(M.usageMiniLeftPct(140), 100, 'clamped');
+  assert.equal(M.usageMiniLeftPct(undefined), 0);
 });
 
-test('colour thresholds: green below 60 used, amber 60 to 85, red above 85', () => {
-  assert.equal(M.usageMiniStatus(0), 'ok');
-  assert.equal(M.usageMiniStatus(59), 'ok');
-  assert.equal(M.usageMiniStatus(60), 'warn');
-  assert.equal(M.usageMiniStatus(85), 'warn');
-  assert.equal(M.usageMiniStatus(86), 'error');
-  assert.equal(M.usageMiniStatus(100), 'error');
+test('colour thresholds: red at 10 left or less, amber at 25 or less, else green', () => {
+  assert.equal(M.usageMiniStatus(0), 'error');
+  assert.equal(M.usageMiniStatus(10), 'error');
+  assert.equal(M.usageMiniStatus(11), 'warn');
+  assert.equal(M.usageMiniStatus(25), 'warn');
+  assert.equal(M.usageMiniStatus(26), 'ok');
+  assert.equal(M.usageMiniStatus(100), 'ok');
+});
+
+test('colour matches the Overview dial at every percentage left', () => {
+  for (let left = 0; left <= 100; left++) {
+    const m = model({ used_by: { anthropic: ['a'] }, providers: [{ provider: 'anthropic', limits: [
+      { id: 'weekly_all', kind: 'weekly', pct_remaining: left, duration_mins: 10080 }] }] }, NOW);
+    assert.equal(M.usageMiniStatus(left), m.rows[0].dials[0].status, left + '% left');
+    assert.equal(M.usageMiniItems(m)[0].status, m.rows[0].dials[0].status);
+  }
 });
 
 test('one gauge per provider: the provider total, never a model-specific limit', () => {
   const items = M.usageMiniItems(model(HEADROOM, NOW));
-  assert.deepEqual(plain(items.map(i => [i.provider, i.name, i.label, i.used, i.status])), [
-    ['anthropic', 'Claude', 'Weekly', 88, 'error'],
-    ['github', 'Copilot', 'Premium requests', 22, 'ok'],
+  assert.deepEqual(plain(items.map(i => [i.provider, i.name, i.label, i.left, i.status])), [
+    ['anthropic', 'Claude', 'Weekly', 12, 'warn'],
+    ['github', 'Copilot', 'Premium requests', 78, 'ok'],
   ]);
   assert.ok(!items.some(i => /Fable|model-specific/.test(i.label)), 'Weekly (Fable) is left out even though it has the least left');
   assert.equal(items[0].resetsAt, '2026-12-04T22:59:00.000Z');
@@ -88,7 +97,7 @@ test('providers are deduplicated and rows without a reading get no gauge', () =>
     { provider: 'github', name: 'Copilot', state: 'no-reading', reason: 'not signed in' },
     { provider: 'openai', name: 'Codex', state: 'reading', dials: [{ id: 'seven_day_x', shortName: 'model', label: 'Weekly (X)', pctLeft: 3 }] },
   ] });
-  assert.deepEqual(plain(items.map(i => [i.provider, i.used])), [['anthropic', 60]]);
+  assert.deepEqual(plain(items.map(i => [i.provider, i.left])), [['anthropic', 40]]);
   assert.deepEqual(plain(M.usageMiniItems(null)), []);
   assert.deepEqual(plain(M.usageMiniItems({ shown: false, rows: [] })), []);
 });
@@ -259,19 +268,19 @@ test('renderUsageMini: one gauge per provider, number without a % sign, details 
   assert.equal(host.kids.length, 2, 'Claude and Copilot only; no Fable gauge');
   const [claude, copilot] = host.kids;
   assert.equal(claude.dataset.provider, 'anthropic');
-  assert.equal(claude.dataset.status, 'error');
+  assert.equal(claude.dataset.status, 'warn');
   assert.equal(claude.dataset.action, 'openSubscriptionGaugeOverview', 'click goes to the Overview usage panel');
   assert.equal(copilot.dataset.status, 'ok');
   const centre = walk(claude).find(n => n.tag === 'text');
-  assert.equal(centre.textContent, '88', 'used percentage with no % sign');
+  assert.equal(centre.textContent, '12', 'percentage left with no % sign');
   const svg = claude.children[0];
   assert.equal(svg.attrs['aria-hidden'], 'true');
   const tip = claude.children[1];
   assert.equal(tip.className, 'usage-mini__tip');
-  assert.equal(textOf(tip), 'Claude · 88% used' + 'resets at 2026-12-04');
-  assert.match(claude.attrs['aria-label'], /^Claude plan: 88% used of the Weekly limit, resets at 2026-12-04\./);
+  assert.equal(textOf(tip), 'Claude · 12% left · resets at 2026-12-04');
+  assert.match(claude.attrs['aria-label'], /^Claude plan: 12% left of the Weekly limit, resets at 2026-12-04\./);
   const visible = walk(claude).filter(n => n !== tip && !walk(tip).includes(n)).map(n => n.textContent || '').join('');
-  assert.ok(!/Claude|used|%/.test(visible), 'no provider name or caption outside the tooltip');
+  assert.ok(!/Claude|left|%/.test(visible), 'no provider name or caption outside the tooltip');
 });
 
 test('renderUsageMini hides the block when there is nothing to show', () => {
