@@ -855,6 +855,23 @@ func (c *Client) failPRRequest(path string, req PRRequest, err error, nowFn func
 			c.logger.Info("pr-request watcher: head branch still not on the remote, retrying", attrs...)
 		}
 	}
+	var compareNotFound *errCompareNotFound
+	ambiguousCompare := errors.As(err, &compareNotFound)
+	if ambiguousCompare {
+		// Classified failure: first sighting is ERROR (one fleet observation
+		// per request), retries stay at INFO, below the fleet feed floor.
+		attempt := c.prRetries.attempts(path) + 1
+		attrs := []any{
+			slog.String("repo", req.Repo), slog.String("head", req.Head),
+			slog.Int("attempt", attempt), slog.String("agent", req.Agent),
+			slog.String("error", err.Error()),
+		}
+		if attempt == 1 {
+			c.logger.Error("pr-request watcher: compare returned 404 although head and base exist", attrs...)
+		} else {
+			c.logger.Info("pr-request watcher: compare still returns 404, retrying", attrs...)
+		}
+	}
 	if c.prRetries.noteFailure(path, nowFn()) {
 		_ = os.Rename(path, path+".failed")
 		c.prRetries.clear(path)
@@ -865,7 +882,7 @@ func (c *Client) failPRRequest(path string, req PRRequest, err error, nowFn func
 	}
 	// The specific error above already reports this failure to the fleet.
 	// Avoid a second, unclassified report for the same retry.
-	if missingHead {
+	if missingHead || ambiguousCompare {
 		return
 	}
 	c.logger.Warn("pr-request watcher: request failed, will retry with backoff",
