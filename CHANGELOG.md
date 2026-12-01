@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-01 (v6.75.0)
+
+### Added
+
+- The dashboard pins a compact block of mini usage gauges under the navbar, one per signed-in provider showing the share of its plan total used, whenever the Overview "Usage left" panel is off screen; it flies in from the big gauges, hides while they are visible, and reuses their readings ([#20894](https://github.com/hivecommons/hive/issues/20894)).
+
+### Fixed
+
+- **A rate limit no longer makes the proxy tell an agent to give up on a review-thread reply.** The proxy's review-thread gate looks up which PR a reply's comment (or a deleted comment) belongs to. When GitHub refused that lookup for a primary or secondary rate limit, or failed it with a 5xx, timeout or network error, the gate refused the reply as if the PR were not the agent's: the agent was told not to retry, and the sweep could hand its drafted reply to a person (seen on hive-wild-mole beside a GraphQL rate-limit 403). Such a failure now answers `503` with `Retry-After` (GitHub's own reset or `Retry-After`, else 60 seconds) and the `review_thread_retry` reason, tells the agent to retry the same request then, and counts no violation. The draft is still kept for the needs-human note in case the retry never lands, marked as one the agent may have posted itself, and once however often the agent retries. A real ownership mismatch, a 404, a plain 403 or a lookup that panicked is still refused as before ([#20844](https://github.com/hivecommons/hive/pull/20844) for context; [GitHub write surface](src/docs/github-write-surface.md#review-thread-replies-on-the-hives-own-prs)).
+- Upstream watch: an upstream PR or release the fork's default branch already carries is no longer filed as an `upstream:` issue. Before filing, the watch looks for the upstream commit on the fork, matching the same commit, or a fork commit with the same subject or author date whose patch-id (added and removed lines, line numbers and whitespace ignored) is identical, so a fork that carries upstream history with rewritten hashes stops getting issues for changes it has. A subject match with a different diff is still filed. Such items are recorded as `skipped` with the fork commit named ([#20911](https://github.com/hivecommons/hive/issues/20911)).
+
 ## 2026-12-01 (v6.74.0)
 
 ### Added
