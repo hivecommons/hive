@@ -14,6 +14,8 @@
 # buildcontains: GET /api/version/contains answers "does the running build contain PR #N" through the same dependency-free ancestry resolver the hub uses (yes/no/unknown, never a guess); a leaf package importing only the standard library (hivecommons/hive#18915).
 # forgejwt: the opt-in served forgejo.integration key list (/.well-known/openid-configuration, /jwks.json) renders the public keys with the same KeyList the hive forge key-list command uses, so the served and hosted documents cannot drift (hivecommons/hive#19996).
 github.com/hivecommons/hive/crux
+# agentmode: the GitHub App pack preflight uses the scheduler's shared mode capabilities and role-to-token-tier mapping to report required permissions and workflow limitations without duplicating policy.
+github.com/hivecommons/hive/crux/agentmode
 github.com/hivecommons/hive/crux/agentsmd
 github.com/hivecommons/hive/crux/claude
 github.com/hivecommons/hive/crux/egressmark

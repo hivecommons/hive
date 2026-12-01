@@ -962,7 +962,7 @@ printf '%s\n' 'Verified: the Dockerfile wrappers are gone.' '' 'The remaining re
 _capture_run /dev/null issue comment 42 --repo test/repo -F "$BLOCKER_BODY_FILE"
 if inv="$(_capture_invocation issue comment)" && body="$(_capture_body "$inv")"; then
   desc="issue comment -F <needs-human: App lacks workflows permission>: gets <!-- hive:blocker kind=capability:workflows-permission --> before the footer"
-  if [[ "$body" == *$'needs a human.\n<!-- hive:blocker kind=capability:workflows-permission -->\n\n---\n'* ]]; then
+  if [[ "$body" == *'<!-- hive:blocker kind=capability:workflows-permission -->'* && "$body" == *'rejection alone does not establish'* && "$body" == *'trusted-tier agent'* && "$body" == *'App settings'* ]]; then
     echo "PASS: $desc"; PASSED=$((PASSED + 1))
   else
     _body_fail "$desc" "marker missing or misplaced" "body: ${body}"

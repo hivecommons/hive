@@ -115,15 +115,15 @@ func TestCapabilityGapsText(t *testing.T) {
 	}, "\n")+`
 assert.strictEqual(capabilityGapsText(null), '');
 assert.strictEqual(capabilityGapsText({ missing: [], blocked_items: 0 }), '');
-assert.strictEqual(capabilityGapsText({ missing: ['workflows'], blocked_items: 1 }), 'GitHub App permissions: missing `+"`workflows`"+` · 1 item blocked');
+assert.strictEqual(capabilityGapsText({ missing: ['workflows'], blocked_items: 1 }), 'Reported token permission blockers: `+"`workflows`"+` · 1 item blocked');
 assert.strictEqual(capabilityGapsText({ missing: ['workflows', 'secrets'], blocked_items: 3, by_permission: { workflows: 2, secrets: 1 } }),
-  'GitHub App permissions: missing `+"`workflows` (2), `secrets` (1)"+` · 3 items blocked');
+  'Reported token permission blockers: `+"`workflows` (2), `secrets` (1)"+` · 3 items blocked');
 const ok = securityCapabilitiesHtml({}, '');
-assert.ok(ok.indexOf('no item is blocked') >= 0, ok);
+assert.ok(ok.indexOf('No reported token permission blockers') >= 0, ok);
 const gap = securityCapabilitiesHtml({ missing: ['workflows'], blocked_items: 1 }, 'https://github.com/settings/installations/1');
 assert.ok(gap.indexOf('ham-capability-gap') >= 0 && gap.indexOf('role="status"') >= 0, gap);
 assert.ok(gap.indexOf('href="https://github.com/settings/installations/1"') >= 0, gap);
-assert.ok(gap.indexOf('missing `+"`workflows`"+`') >= 0, gap);
+assert.ok(gap.indexOf('trusted tier') >= 0 && gap.indexOf('missing') < 0, gap);
 `)
 }
 

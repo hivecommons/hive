@@ -101,6 +101,8 @@ async function clickAndRun(preflight, selector, level) {
 
 module.exports = {
   ready: () => clickAndRun({ level: 5, name: 'Semi-Autonomous', requires: ['ioscan-classifier'], ready: true, unmet: [] }, '.primary'),
+  readyWithNotes: () => clickAndRun({ level: 5, ready: true, unmet: [], notes: ['scanner tier lacks workflows'] }, '.primary'),
+  unmetWithNotes: () => clickAndRun({ level: 5, ready: false, unmet: [REVIEWER], notes: ['scanner tier lacks workflows'] }, '.acmm-pf-apply'),
   preflightFails: () => clickAndRun(null, '.primary'),
   unmetFailOpen: () => clickAndRun({ level: 5, name: 'Semi-Autonomous', ready: false, unmet: [CLASSIFIER, REVIEWER] }, '.acmm-pf-failopen'),
   unmetApplyAnyway: () => clickAndRun({ level: 5, name: 'Semi-Autonomous', ready: false, unmet: [CLASSIFIER] }, '.acmm-pf-apply'),
