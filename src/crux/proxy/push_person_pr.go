@@ -64,7 +64,8 @@ import (
 // relayLanePushGuarded (lane_github_intercept.go), which applies this rule
 // using the lane's own credential for the lookup (reviewLookupToken) and
 // closes the connection after each request. Still not covered: a caller the
-// proxy cannot identify, and the operator rollback
+// proxy cannot identify, registered GHE hosts, a lane reaching GitHub by IP
+// literal or unregistered alias, and the operator rollback
 // HIVE_PROXY_LANE_GITHUB_TUNNEL=true.
 
 // mergeMethodMergeLabel exempts a PR: it merges with a merge commit, so a

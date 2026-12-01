@@ -35,8 +35,11 @@ import (
 //     and HTTP clients open a new connection for the next request, and each
 //     is read again.
 //
-// Unidentified callers and the hive's own control plane keep the tunnel. The
-// operator rollback HIVE_PROXY_LANE_GITHUB_TUNNEL=true restores the tunnel for
+// Unidentified callers and the hive's own control plane keep the tunnel, and
+// so do registered GHE hosts (lanePushGuardHost). Not covered: a lane that
+// deliberately reaches GitHub by IP literal or an unregistered alias with its
+// own TLS client, since the proxy only sees the CONNECT target or SNI it is
+// given. The operator rollback HIVE_PROXY_LANE_GITHUB_TUNNEL=true restores the tunnel for
 // identified lanes too, with a boot warning.
 
 // laneGitHubTunnelEnv is the operator rollback for #20637. Only the exact
@@ -46,11 +49,12 @@ const laneGitHubTunnelEnv = "HIVE_PROXY_LANE_GITHUB_TUNNEL"
 // laneGitHubTunnelOnValue is the only value that turns the rollback on.
 const laneGitHubTunnelOnValue = "true"
 
-// lanePushGuardResponseIdle bounds how long the relayed response may go
-// without a byte. It is longer than the API relays' stall bound because
+// lanePushGuardIdle bounds how long the relayed request body or response may
+// go without a byte (a rolling bound, re-armed on every read and write, never
+// a cap on total time). It is longer than the API relays' stall bound because
 // GitHub can be silent while it applies a large push, but still finite so a
-// dead upstream releases the handler and its sockets (#3875).
-const lanePushGuardResponseIdle = 5 * time.Minute
+// dead peer releases the handler and its sockets (#3875).
+const lanePushGuardIdle = 5 * time.Minute
 
 func laneGitHubTunnelEnabled() bool {
 	return strings.TrimSpace(os.Getenv(laneGitHubTunnelEnv)) == laneGitHubTunnelOnValue
@@ -62,13 +66,19 @@ func laneIdentified(agentName string) bool {
 	return agentName != "" && agentName != internalCallerName
 }
 
+// lanePushGuardHost is the one host the guard relay covers. Registered GHE
+// hosts keep the tunnel: terminating TLS for them would make the proxy, not
+// the lane, verify a GHE certificate that may come from a private authority
+// the proxy does not trust.
+const lanePushGuardHost = "github.com"
+
 // lanePushGuardOnly reports whether host would be tunneled for agentName but
 // must instead go through relayLanePushGuarded: an identified lane, a
 // GitHub-family host the full gate chain does not already intercept, and no
 // operator rollback.
 func (p *GitHubProxy) lanePushGuardOnly(host, agentName string) bool {
 	return laneIdentified(agentName) && !p.laneGitHubTunnel &&
-		IsGitHubHost(host) && !NeedsInspection(host) && !p.hostNeedsMITMFor(host, agentName)
+		canonicalHost(host) == lanePushGuardHost && !p.hostNeedsMITMFor(host, agentName)
 }
 
 // looksLikeReceivePack is a deliberately loose match: any path that names
@@ -89,6 +99,13 @@ func (p *GitHubProxy) relayLanePushGuarded(client, upstream net.Conn, host, agen
 		p.logClientRead("proxy client request read timed out", err, "agent", agentName)
 		return
 	}
+	// The header deadline is lifted for the body: like the tunnel this
+	// replaces, a large push may take as long as it needs while bytes keep
+	// flowing, and a client that goes silent is cut after lanePushGuardIdle.
+	_ = client.SetReadDeadline(time.Time{})
+	if req.Body != nil {
+		req.Body = &stallBoundedBody{body: req.Body, conn: client, idle: lanePushGuardIdle}
+	}
 	if reason, refused := relayRequestTargetRefusal(req, host); refused {
 		_ = client.SetReadDeadline(time.Time{})
 		p.recordViolation(agentName, req.Method, reason)
@@ -106,8 +123,7 @@ func (p *GitHubProxy) relayLanePushGuarded(client, upstream net.Conn, host, agen
 	// read by GitHub, and the client reconnects (through this relay) for the
 	// next one.
 	req.Close = true
-	_ = upstream.SetWriteDeadline(time.Now().Add(httpWriteTimeout))
-	err = req.Write(upstream)
+	err = req.Write(&stallBoundedWriter{conn: upstream, idle: lanePushGuardIdle})
 	_ = upstream.SetWriteDeadline(time.Time{})
 	_ = client.SetReadDeadline(time.Time{})
 	if err != nil {
@@ -117,7 +133,7 @@ func (p *GitHubProxy) relayLanePushGuarded(client, upstream net.Conn, host, agen
 	// Relay only the response. Nothing the client sends after this request is
 	// read or forwarded, so a second request (a push behind a GET) can never
 	// reach GitHub on this connection; the caller's deferred Closes end it.
-	_, _ = io.Copy(client, &stallBoundedBody{body: io.NopCloser(upstream), conn: upstream, idle: lanePushGuardResponseIdle})
+	_, _ = io.Copy(client, &stallBoundedBody{body: io.NopCloser(upstream), conn: upstream, idle: lanePushGuardIdle})
 }
 
 // lanePushGuardRefusal returns the agent-facing reason to refuse req, or "".
@@ -125,8 +141,8 @@ func (p *GitHubProxy) lanePushGuardRefusal(req *http.Request, agentName string) 
 	if !looksLikeReceivePack(req.URL.Path) {
 		return ""
 	}
-	if req.Method == http.MethodPost && !isGitReceivePack(req.URL.Path) {
-		return "push refused: the receive-pack path " + req.URL.Path + " is not one the hive can check for a person's PR branch"
+	if req.Method != http.MethodPost || !isGitReceivePack(req.URL.Path) {
+		return "push refused: " + req.Method + " " + req.URL.Path + " is not a receive-pack request the hive can check for a person's PR branch"
 	}
 	return p.personPRPushRefusal(req, agentName)
 }

@@ -38,7 +38,8 @@ func TestLanePushGuardOnly(t *testing.T) {
 		want        bool
 	}{
 		{"github.com", "scanner", true},
-		{gheHost, "reviewer", true},
+		{"GitHub.com.", "reviewer", true},
+		{gheHost, "reviewer", false},         // GHE keeps the tunnel
 		{"api.github.com", "scanner", false}, // full gate chain
 		{"github.com", "", false},
 		{"github.com", internalCallerName, false},
@@ -151,7 +152,6 @@ func TestConnectGitHubIdentifiedLaneIsDecryptedWithoutInjection(t *testing.T) {
 	if err := tlsConn.Handshake(); err != nil {
 		t.Fatalf("TLS handshake against the proxy CA failed, so github.com was tunneled unread: %v", err)
 	}
-	_ = tlsConn.Close()
 }
 
 // laneRelayHarness runs relayLanePushGuarded for the scanner lane over pipes.
@@ -326,12 +326,21 @@ func TestRelayLanePushGuardedRefusesUncheckableReceivePack(t *testing.T) {
 	p := newTestProxy()
 	h := newLaneRelayHarness(t, p)
 	h.send(rawPush("/o/r.git/GIT-RECEIVE-PACK", []byte("0000")))
+	assertLaneRelayRefused(t, h)
+
+	get := newLaneRelayHarness(t, newTestProxy())
+	get.send("GET /o/r.git/git-receive-pack HTTP/1.1\r\nHost: github.com\r\n\r\n")
+	assertLaneRelayRefused(t, get)
+}
+
+func assertLaneRelayRefused(t *testing.T, h *laneRelayHarness) {
+	t.Helper()
 	resp := h.clientResponse(t)
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("status = %d, want 403", resp.StatusCode)
 	}
 	body, _ := io.ReadAll(resp.Body)
-	if !strings.Contains(string(body), "receive-pack path") {
+	if !strings.Contains(string(body), "not a receive-pack request") {
 		t.Errorf("body %q should say why", body)
 	}
 	if req := h.forwarded(200 * time.Millisecond); req != nil {
