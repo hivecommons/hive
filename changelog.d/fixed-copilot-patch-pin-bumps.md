@@ -1,0 +1,1 @@
+- Copilot CLI patch releases now flow through the existing pinned-image smoke and PR process, so feature-bearing patches are not skipped.

@@ -11,9 +11,10 @@ name: CLI pin bump
 # a user hit a wall (#8417: Claude Code 2.1.226 refusing claude-opus-5-5 for
 # six weeks).
 #
-# Once a day (and on demand) this workflow, per CLI, only opens bump PRs for
-# major/minor version changes. Patch-only releases are skipped by default; run
-# the workflow manually with `include_patch=true` to force one.
+# Once a day (and on demand) this workflow, per CLI, opens bump PRs for
+# major/minor version changes and patch releases of CLIs marked patch-eligible
+# in src/scripts/cli-pin-bump.sh. Other patch-only releases are skipped by
+# default; run the workflow manually with `include_patch=true` to force one.
 #
 # Per CLI:
 #   1. resolves the latest release from its source of truth (npm registry,
@@ -54,7 +55,7 @@ on:
         type: string
         default: v5
       include_patch:
-        description: 'Also bump patch-only releases (daily automation skips them)'
+        description: 'Also bump patch-only releases excluded by the default eligibility policy'
         type: boolean
         default: false
   # The self-test runs on PRs that touch the bump machinery itself; the bump
