@@ -17,19 +17,24 @@ hive-branded page ([#20912](https://github.com/hivecommons/hive/issues/20912)).
 uses. After its access check passes, and before it mints the SSO token, the hub
 decides whether the spoke can take the browser:
 
-- **Upgrade in flight.** The registry entry has `upgrading` set and an
-  `upgradeStartedAt` younger than the stuck-upgrade window (10 minutes). The
-  hive is treated as not ready without probing, because the old pod may answer
-  for a moment and then go away under the user.
-- **Otherwise the hub probes the spoke**: an unauthenticated `GET
+- **The hub probes the spoke**: an unauthenticated `GET
   <dashboard URL>/robots.txt` with a 3 second timeout and no redirect following.
   The spoke answers that path before authentication and the hub's ingress
   auth-check lets it through, so the answer comes from the pod (or, if there is
-  no pod, from the router or ingress), never from the auth layer.
-- **Only 502, 503 or 504 mean "not serving".** Every other status, including a
-  probe that could not complete at all, lets the navigation through. The hub
-  cannot reach every spoke (some clusters are firewalled from it), and the gate
-  must never hold a working hive behind a waiting page.
+  no pod, from the router or ingress), never from the auth layer. The probe uses
+  the hub's SSRF-guarded transport, so a dashboard URL on a private address is
+  never fetched. Answers are reused for 3 seconds; a probe that could not
+  complete is remembered for 5 minutes so hub-unreachable spokes do not pay the
+  timeout on every click.
+- **Only 502, 503, 504 (or a CDN's 520-524) mean "not serving".** Every other
+  status, including a probe that could not complete at all, lets the navigation
+  through. The hub cannot reach every spoke (some clusters are firewalled from
+  it), and the gate must never hold a working hive behind a waiting page.
+- **The upgrade flag only changes the wording.** When the registry entry has
+  `upgrading` set with an `upgradeStartedAt` younger than the stuck-upgrade
+  window (10 minutes), a not-serving hive is described as upgrading to the
+  target version. It does not gate on its own: an armed upgrade waits for the
+  next heartbeat and a drain while the old pod keeps serving.
 
 When the hive is not ready the hub answers `200` with its own page instead of
 the redirect. `200` is deliberate: the hub's own Ingress would replace a 5xx
@@ -41,7 +46,7 @@ with the generic error backend page. The page:
   seconds;
 - once ready, continues through `/open` again with the original query string
   and URL fragment, so the normal SSO handoff runs with a fresh token;
-- after 10 minutes shows "still not up" with a **Contact the operator** link
+- after 10 minutes (counted across reloads of the page in the same tab) shows "still not up" with a **Contact the operator** link
   (`HIVE_SUPPORT_URL`, default the project issue tracker) and keeps polling once
   a minute;
 - always offers **Open anyway** (`/open?open_anyway=1`), which skips the gate

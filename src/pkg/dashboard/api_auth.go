@@ -324,8 +324,8 @@ func (s *Server) handleSSO(w http.ResponseWriter, r *http.Request) {
 		// login, the hub sees a valid session and hands off to /sso again.
 		//
 		// 401, not 503: the hive is up and the user simply has to sign in
-		// another way. A hosted spoke's Ingress (custom-http-errors "502,503")
-		// replaces any upstream 503 with the "Hive is restarting" error page,
+		// another way. A hosted spoke's page Ingress (custom-http-errors
+		// "502,503,504") replaces any upstream 503 with the "Hive is starting" error page,
 		// so a 503 here hid this explanation and the sign-in link behind what
 		// looked like a crashed application (#16652).
 		writeSSOError(w, r, http.StatusUnauthorized, ssoErrNoSecret,
