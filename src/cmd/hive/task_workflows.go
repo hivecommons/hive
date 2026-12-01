@@ -272,6 +272,15 @@ func processStepRequestsOnce(logger *slog.Logger, dir string, eng *taskworkflow.
 }
 
 func handleStepRequest(logger *slog.Logger, path string, eng *taskworkflow.Engine, statuses func() map[string]*crux.Process, now func() time.Time) {
+	handleStepRequestAs(logger, path, eng, statuses, now, "")
+}
+
+// handleSandboxStepRequest uses only the authenticated spool manifest's agent.
+func (b *boot) handleSandboxStepRequest(path, agent string) {
+	handleStepRequestAs(b.logger, path, b.taskEngine.Load(), nil, time.Now, agent)
+}
+
+func handleStepRequestAs(logger *slog.Logger, path string, eng *taskworkflow.Engine, statuses func() map[string]*crux.Process, now func() time.Time, spoolAgent string) {
 	stamp := now().UTC().Format(time.RFC3339)
 	data, fileUID, err := github.ReadRequestFileOwner(path)
 	if err != nil {
@@ -297,13 +306,23 @@ func handleStepRequest(logger *slog.Logger, path string, eng *taskworkflow.Engin
 		_ = os.Rename(path, path+".bad")
 		return
 	}
-	agent, err := stepRequestAgent(req.Agent, fileUID, statuses())
+	agent := spoolAgent
+	if agent == "" && statuses != nil {
+		agent, err = stepRequestAgent(req.Agent, fileUID, statuses())
+	} else if agent == "" {
+		err = fmt.Errorf("sandbox manifest has no agent")
+	}
 	if err != nil {
 		writeRelayResult(path, stepDoneResponse{SchemaVersion: stepResponseSchemaVersion, Error: "authorization denied: " + err.Error(), At: stamp})
 		_ = os.Rename(path, path+".denied")
 		if logger != nil {
 			logger.Warn("step-done relay: DENIED", "agent", req.Agent, "uid", fileUID, "reason", err.Error())
 		}
+		return
+	}
+	if eng == nil {
+		writeRelayResult(path, stepDoneResponse{SchemaVersion: stepResponseSchemaVersion, Error: "task workflows are unavailable", At: stamp})
+		_ = os.Rename(path, path+".denied")
 		return
 	}
 	err = eng.ApplyReport(taskworkflow.Report{

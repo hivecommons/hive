@@ -88,6 +88,7 @@ type requestRelays struct {
 	// topic applies a sandboxed kick's spooled topic request to its agent's
 	// bead store (hivecommons/hive#18572). nil refuses topic requests.
 	topic  github.SandboxTopicHandler
+	step   func(path, agent string)
 	logger *slog.Logger
 }
 
@@ -115,6 +116,7 @@ func defaultBootAgentsDeps() bootAgentsDeps {
 			// the same issue gate the issue relay uses, installed before
 			// any watcher reads it.
 			c.SetSandboxSpoolRelays(r.issueOpen, r.topic)
+			c.SetSandboxStepHandler(r.step)
 			return joinDone(
 				startRequestWatchers(ctx, requestwatch.New(c, r.prOpen, r.issueOpen, r.holdLabel, nil), r.logger),
 				c.StartReviewRequestWatcher(ctx, r.review, nil),

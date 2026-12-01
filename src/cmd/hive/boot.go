@@ -164,9 +164,8 @@ type boot struct {
 	approvalInbox           *toolapprove.Inbox
 	issueClaims             *claims.Ledger
 	dashSrv                 *dashboard.Server
-	// taskEngine runs task workflows (hivecommons/hive#20642); nil unless
-	// workflow.tasks.enabled is on.
-	taskEngine                    *taskworkflow.Engine
+	// taskEngine is nil unless workflow.tasks.enabled; it is published to the sandbox relay after the runner starts.
+	taskEngine                    atomic.Pointer[taskworkflow.Engine]
 	writeback                     *writeback.Gate
 	writebackOnce                 sync.Once
 	sessionTaintOnce              sync.Once
