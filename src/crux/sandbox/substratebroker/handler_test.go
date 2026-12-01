@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -36,19 +37,31 @@ type fakeWriter struct {
 	pushes, prs atomic.Int32
 	body        atomic.Value // string
 	block       chan struct{}
+	started     chan struct{}
+	startOnce   sync.Once
+	sawCancel   chan struct{}
+	proceed     chan struct{}
 	unwound     atomic.Bool
 	err         error
 }
 
 func (f *fakeWriter) Push(ctx context.Context, bundle io.Reader) (PushResult, error) {
 	f.pushes.Add(1)
+	if f.started != nil {
+		f.startOnce.Do(func() { close(f.started) })
+	}
 	if f.block != nil {
 		select {
 		case <-f.block:
 		case <-ctx.Done():
-			// Model a write that takes a moment to unwind after it is
-			// cancelled, so a release that did not wait would be seen.
-			time.Sleep(20 * time.Millisecond)
+			// A cancelled write unwinds only when the test lets it, so a
+			// release that did not wait for it would be seen.
+			if f.sawCancel != nil {
+				close(f.sawCancel)
+			}
+			if f.proceed != nil {
+				<-f.proceed
+			}
 			f.unwound.Store(true)
 			return PushResult{}, ctx.Err()
 		}
@@ -267,7 +280,7 @@ func TestHandlerWriterOutcomes(t *testing.T) {
 // never pulls the workspace back) under a write.
 func TestRegistryReleaseCancelsAndWaitsForWritesInFlight(t *testing.T) {
 	var reg Registry
-	w := &fakeWriter{block: make(chan struct{})}
+	w := &fakeWriter{block: make(chan struct{}), started: make(chan struct{}), sawCancel: make(chan struct{}), proceed: make(chan struct{})}
 	release, _ := reg.Register(testKick(w))
 	h := newTestHandler(t, &reg, nil)
 	done := make(chan int)
@@ -275,10 +288,22 @@ func TestRegistryReleaseCancelsAndWaitsForWritesInFlight(t *testing.T) {
 		code, _ := serve(h, brokerRequest(http.MethodPost, PushPath, testRepo, testBranch, goodToken, "x"))
 		done <- code
 	}()
-	for w.pushes.Load() == 0 {
-		time.Sleep(time.Millisecond)
+	<-w.started
+	released := make(chan struct{})
+	go func() {
+		release()
+		close(released)
+	}()
+	// release cancels the write; the write is still unwinding, so release
+	// cannot have returned.
+	<-w.sawCancel
+	select {
+	case <-released:
+		t.Fatal("release returned before the cancelled write unwound")
+	default:
 	}
-	release()
+	close(w.proceed)
+	<-released
 	if !w.unwound.Load() {
 		t.Fatal("release returned before the cancelled write unwound")
 	}
