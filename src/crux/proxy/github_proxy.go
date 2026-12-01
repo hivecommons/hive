@@ -192,10 +192,11 @@ type GitHubProxy struct {
 	injectGHAuth bool
 
 	// laneGitHubTunnel snapshots HIVE_PROXY_LANE_GITHUB_TUNNEL at
-	// construction. Off (the default), an identified lane's GitHub-family
-	// traffic that would be tunneled goes through relayLanePushGuarded so the
-	// person's-PR rule reads its pushes (#20637). On, it is tunneled unread
-	// again; the proxy warns at boot.
+	// construction. Off (the default), github.com traffic from any caller but
+	// the hive itself that would be tunneled goes through relayLanePushGuarded
+	// so the person's-PR rule reads its pushes (#20637), and a tunneled
+	// CONNECT to :443 has its ClientHello read first (#20837). On, both are
+	// tunneled unread again; the proxy warns at boot.
 	laneGitHubTunnel bool
 
 	// agentTokenSource resolves an identified agent name to that agent's
@@ -274,6 +275,12 @@ type GitHubProxy struct {
 	// verbatim). Tests substitute a pipe so the tunnel path is exercised
 	// without network access.
 	tunnelDial func(host string) (net.Conn, error)
+
+	// connectTunnelDial and interceptDial, when set, override the raw leg of a
+	// CONNECT tunnel (openTunnelUpstream) and the TLS leg of an intercepted
+	// CONNECT (interceptConnect). Test seams only; production leaves them nil.
+	connectTunnelDial func(hostport string) (net.Conn, error)
+	interceptDial     func(hostport, serverName string, timeout time.Duration) (net.Conn, error)
 
 	// upstream, when set, names the hosts whose upstream leg is chained
 	// through a corporate HTTP forward proxy (SetUpstreamProxy). nil keeps
@@ -360,7 +367,7 @@ func newGitHubProxyWithCA(caCert tls.Certificate, caX509 *x509.Certificate, logg
 
 	laneGitHubTunnel := laneGitHubTunnelEnabled()
 	if laneGitHubTunnel {
-		logger.Warn("proxy: github.com is TUNNELED for identified lanes, so the person's-PR rule cannot see their pushes on pods without credential injection (#20637); unset the variable to restore the push guard",
+		logger.Warn("proxy: github.com is TUNNELED for lanes and unidentified callers, and CONNECTs by IP literal or alias are tunneled without reading their ClientHello, so the person's-PR rule cannot see those pushes on pods without credential injection (#20637, #20837); unset the variable to restore the push guard",
 			"env", laneGitHubTunnelEnv)
 	}
 
