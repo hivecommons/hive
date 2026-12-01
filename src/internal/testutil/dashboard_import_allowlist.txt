@@ -45,6 +45,8 @@ github.com/hivecommons/hive/pkg/compliance
 github.com/hivecommons/hive/pkg/config
 github.com/hivecommons/hive/pkg/convergence
 github.com/hivecommons/hive/pkg/dashboard
+# datajanitor: /api/status carries the /data janitor block and the size-guard banner reads its Status (hivecommons/hive#20927).
+github.com/hivecommons/hive/pkg/datajanitor
 github.com/hivecommons/hive/pkg/decisionpolicy
 github.com/hivecommons/hive/pkg/defsrc
 github.com/hivecommons/hive/pkg/delegatedecision
