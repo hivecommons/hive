@@ -1,0 +1,47 @@
+# LFX Insights source for the hub (Colony affiliation refresh, #20878, #20968).
+#
+# A strategic merge patch for the hive-hub Deployment. The hub Deployment
+# itself is not kept in this repo, so these settings used to live only as a
+# hand-applied patch on the live object; this file is that patch, checked in,
+# so a redeploy can re-apply it:
+#
+#   kubectl -n hive-hub patch deployment hive-hub --patch-file src/deploy/hub/lfx-insights-patch.yaml
+#
+# or list it under `patches:` in a kustomization that renders the Deployment.
+#
+# The token comes only from the Secret `lfx-insights-token` (key `token`),
+# mounted read-only and named here by name. Create that Secret out of band;
+# never put the token in this file or in an env `value:`.
+#
+# HIVE_HUB_LFX_INSIGHTS_PROJECTS is the always-include pin list; the hub adds
+# the projects it derives from the joined hives' public repos
+# (HIVE_HUB_LFX_INSIGHTS_AUTO_PROJECTS, on by default). Checked by
+# src/deploy/test_check_hub_manifest.sh.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hive-hub
+spec:
+  template:
+    spec:
+      containers:
+        - name: hub
+          env:
+            - name: HIVE_HUB_LFX_INSIGHTS_ENABLED
+              value: "true"
+            - name: HIVE_HUB_LFX_INSIGHTS_TOKEN_FILE
+              value: /etc/hive/lfx-insights/token
+            - name: HIVE_HUB_LFX_INSIGHTS_PROJECTS
+              value: hive-commons,kubestellar,llm-d
+          volumeMounts:
+            - name: lfx-insights-token
+              mountPath: /etc/hive/lfx-insights
+              readOnly: true
+      volumes:
+        - name: lfx-insights-token
+          secret:
+            secretName: lfx-insights-token
+            items:
+              - key: token
+                path: token
+            defaultMode: 0444

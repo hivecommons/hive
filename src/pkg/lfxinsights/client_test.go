@@ -494,3 +494,79 @@ func TestConcurrentCallersShareOneFetch(t *testing.T) {
 		t.Fatalf("requests = %d, want 1 shared fetch", api.count())
 	}
 }
+
+// TestListProjectsPagesAndMatchesNothingRemotely reads the project listing
+// page by page with the bearer token, at ListPageSize, and sends no
+// repository name: the request carries only pageSize and the cursor.
+func TestListProjectsPagesAndMatchesNothingRemotely(t *testing.T) {
+	c, api, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1-alpha/projects" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if r.URL.Query().Get("cursor") == "" {
+			_, _ = w.Write([]byte(`{"data":[{"slug":"kubestellar","name":"KubeStellar","repositories":[{"url":"https://github.com/kubestellar/console","archived":false}]}],"nextCursor":"MTAw"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":[{"slug":"llm-d","name":"llm-d","repositories":[{"url":"https://github.com/llm-d/llm-d"}]}],"nextCursor":null}`))
+	}, nil)
+	got, truncated, err := c.ListProjects(context.Background(), 0)
+	if err != nil || truncated {
+		t.Fatalf("ListProjects = %v, truncated %v", err, truncated)
+	}
+	if len(got) != 2 || got[0].Slug != "kubestellar" || got[1].Repositories[0].URL != "https://github.com/llm-d/llm-d" {
+		t.Fatalf("projects = %+v", got)
+	}
+	if api.count() != 2 {
+		t.Fatalf("requests = %d, want 2", api.count())
+	}
+	for i := 0; i < api.count(); i++ {
+		r, auth := api.request(i)
+		if auth != "Bearer "+testToken {
+			t.Fatalf("request %d auth = %q", i, auth)
+		}
+		q := r.URL.Query()
+		if q.Get("pageSize") != fmt.Sprint(ListPageSize) {
+			t.Fatalf("pageSize = %q", q.Get("pageSize"))
+		}
+		for k := range q {
+			if k != "pageSize" && k != "cursor" {
+				t.Fatalf("unexpected query parameter %q", k)
+			}
+		}
+	}
+}
+
+// TestListProjectsBoundedAndFailsWhole stops at maxPages and reports the
+// listing truncated, and a failed page fails the whole listing with the
+// token kept out of the error.
+func TestListProjectsBoundedAndFailsWhole(t *testing.T) {
+	c, api, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[{"slug":"p","name":"P","repositories":[]}],"nextCursor":"more"}`))
+	}, nil)
+	got, truncated, err := c.ListProjects(context.Background(), 3)
+	if err != nil || !truncated || len(got) != 3 || api.count() != 3 {
+		t.Fatalf("got %d projects, truncated %v, err %v, requests %d", len(got), truncated, err, api.count())
+	}
+
+	calls := 0
+	failing, _, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls == 1 {
+			_, _ = w.Write([]byte(`{"data":[{"slug":"p","name":"P"}],"nextCursor":"more"}`))
+			return
+		}
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte(r.Header.Get("Authorization")))
+	}, nil)
+	got, _, err = failing.ListProjects(context.Background(), 5)
+	if err == nil || got != nil {
+		t.Fatalf("a failed page returned %d projects, err %v", len(got), err)
+	}
+	if strings.Contains(err.Error(), testToken) {
+		t.Fatalf("token in error: %v", err)
+	}
+	if _, _, err := New(Options{}).ListProjects(context.Background(), 1); !errors.Is(err, ErrNoToken) {
+		t.Fatalf("no token = %v", err)
+	}
+}

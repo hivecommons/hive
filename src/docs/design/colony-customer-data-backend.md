@@ -605,7 +605,7 @@ The trust domain narrows "spokes" to the project's own hives.
 | Spoke to hub match request | Salted hashes of confirmed logins | Spoke to hub | No values sent | Existing. Unchanged. |
 | Spoke gitdm match | Confirmed login and confirmed emails, matched on the spoke | Local | Private-domain email stays on the spoke | Existing |
 | Spoke devstats, crowd.dev | Confirmed public GitHub login | Spoke to CNCF / LFX | Public forge identity | Existing, off. crowd.dev blocked. |
-| Hub LFX Insights (#20878) | Project slugs, and an organization slug from a publicly derived Affiliation; the login is matched on the hub | Hub to LFX Insights | No person identifier leaves the hub. Results are `local_only` and not in the customer match | New, off by default |
+| Hub LFX Insights (#20878, #20968) | The project listing request, project slugs (derived on the hub from public fleet repos, no repo name sent), and an organization slug from a publicly derived Affiliation; the login is matched on the hub | Hub to LFX Insights | No person identifier leaves the hub. Results are `local_only` and not in the customer match | New, off by default |
 | Spoke to hub: any customer fact | Nothing | n/a | customers.md section 12: any such proposal is its own RFC | **Not proposed here** |
 | colony.db on disk | Everything the deployment already holds | Local | No new egress. Locality is stored per fact. | P2 to P4 |
 

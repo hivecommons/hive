@@ -100,5 +100,48 @@ spec: {template: {spec: {containers: [{name: whatever}]}}}
 YAML
 expect "other deployments ignored" 0 "$TMP/other.yaml"
 
+mk "$TMP/lfxlit.yaml" "" "        - {name: HIVE_HUB_LFX_INSIGHTS_TOKEN, value: x}"
+expect "literal LFX Insights token fails" 1 "$TMP/lfxlit.yaml" "HIVE_HUB_LFX_INSIGHTS_TOKEN"
+
+# The checked-in LFX Insights patch (#20968): merged onto the good Deployment
+# it still passes, it names the Secret only by name, mounts it read-only where
+# HIVE_HUB_LFX_INSIGHTS_TOKEN_FILE points, keeps the pin list, and carries no
+# token value.
+PATCH="$DIR/hub/lfx-insights-patch.yaml"
+if python3 - "$PATCH" "$TMP/good.yaml" "$TMP/lfxmerged.yaml" <<'PY'
+import os, sys, yaml
+patch_path, base_path, out_path = sys.argv[1:4]
+patch = yaml.safe_load(open(patch_path))
+base = yaml.safe_load(open(base_path))
+assert patch["kind"] == "Deployment" and patch["metadata"]["name"] == "hive-hub", "patch targets hive-hub"
+pspec = patch["spec"]["template"]["spec"]
+(pc,) = pspec["containers"]
+assert pc["name"] == "hub", "patch targets the hub container"
+env = {e["name"]: e for e in pc["env"]}
+assert env["HIVE_HUB_LFX_INSIGHTS_ENABLED"]["value"] == "true"
+assert env["HIVE_HUB_LFX_INSIGHTS_PROJECTS"]["value"] == "hive-commons,kubestellar,llm-d"
+assert "HIVE_HUB_LFX_INSIGHTS_TOKEN" not in env, "token passed as a file, never an env value"
+token_file = env["HIVE_HUB_LFX_INSIGHTS_TOKEN_FILE"]["value"]
+(vol,) = pspec["volumes"]
+assert vol["secret"]["secretName"] == "lfx-insights-token", "Secret named by name"
+assert set(vol["secret"]) <= {"secretName", "items", "defaultMode"}, "no inline secret data"
+(mount,) = [m for m in pc["volumeMounts"] if m["name"] == vol["name"]]
+assert mount.get("readOnly") is True, "mount is read-only"
+paths = [os.path.join(mount["mountPath"], i["path"]) for i in vol["secret"].get("items", [])]
+assert token_file in paths, "TOKEN_FILE %s is not a mounted key (%s)" % (token_file, paths)
+bspec = base["spec"]["template"]["spec"]
+hub = [c for c in bspec["containers"] if c["name"] == "hub"][0]
+hub.setdefault("env", []).extend(pc["env"])
+hub.setdefault("volumeMounts", []).extend(pc["volumeMounts"])
+bspec.setdefault("volumes", []).extend(pspec["volumes"])
+yaml.safe_dump(base, open(out_path, "w"))
+PY
+then
+  echo "  PASS: LFX Insights patch shape"; PASS=$((PASS+1))
+else
+  echo "  FAIL: LFX Insights patch shape"; FAIL=$((FAIL+1))
+fi
+expect "hub Deployment with the LFX Insights patch passes" 0 "$TMP/lfxmerged.yaml"
+
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" = 0 ]
