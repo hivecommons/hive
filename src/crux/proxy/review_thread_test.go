@@ -595,6 +595,8 @@ func TestProxyHTTP_ReviewThreadLookupTransientFailure(t *testing.T) {
 			var lookups atomic.Int32
 			var refused []ReviewWriteRefusal
 			p := newTestProxy()
+			var logs lockedBuffer
+			p.logger = slog.New(slog.NewTextHandler(&logs, nil))
 			p.referenceLookup = func(url, token string) ([]byte, error) {
 				if lookups.Add(1) == 1 {
 					switch tc.fault {
@@ -642,6 +644,12 @@ func TestProxyHTTP_ReviewThreadLookupTransientFailure(t *testing.T) {
 				}
 				if strings.Contains(raw, "Do NOT retry") {
 					t.Fatalf("a transient lookup failure must not tell the agent to stop:\n%s", raw)
+				}
+				// A handled retry logs at INFO, below the fleet-report feed's
+				// WARN floor (slogfeed minLevel), so an agent retrying through a
+				// rate limit does not file unclassified_error_repeated.
+				if out := logs.String(); !strings.Contains(out, `level=INFO msg="review-thread lookup failed transiently`) || strings.Contains(out, `level=WARN msg="review-thread lookup failed transiently`) {
+					t.Fatalf("the transient retry must log at INFO, not WARN:\n%s", out)
 				}
 			} else {
 				code := DenyReasonReviewThread
