@@ -164,6 +164,12 @@ func (p *GitHubProxy) handleTransparentTLS(conn net.Conn, peeked []byte) {
 
 	guardName := p.guardIdentity(conn, agentName)
 	if reason := p.transparentSNIRefusal(host, guardName); reason != "" {
+		// Loopback is a client that ignored NO_PROXY, as in refuseTunnel:
+		// refused without counting a violation.
+		if isLoopbackHost(host) {
+			p.logger.Debug("proxy: transparent TLS to loopback refused", "agent", agentName, "sni", host, "reason", reason)
+			return
+		}
 		p.logger.Warn("proxy: transparent TLS refused", "agent", agentName, "sni", host, "reason", reason)
 		p.countViolation(agentName)
 		return
