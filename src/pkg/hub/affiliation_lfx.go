@@ -121,6 +121,7 @@ type lfxInsightsConfig struct {
 	ProjectMapTTL time.Duration
 	ListMaxPages  int
 	MaxProjects   int
+	VerifyPerPass int
 }
 
 // lfxInsightsConfigFromEnv reads the settings. An error means the source
@@ -141,6 +142,7 @@ func lfxInsightsConfigFromEnv() (lfxInsightsConfig, error) {
 		ProjectMapTTL: envDuration(lfxProjectMapTTLEnv, lfxProjectMapTTLDefault, lfxProjectMapTTLMin, lfxProjectMapTTLMax),
 		ListMaxPages:  envIntBounded(lfxListMaxPagesEnv, lfxListMaxPagesDefault, 1, lfxListMaxPagesMax),
 		MaxProjects:   envIntBounded(lfxMaxProjectsEnv, lfxMaxProjectsDefault, 1, lfxMaxProjectsCeiling),
+		VerifyPerPass: envIntBounded(lfxVerifyPerPassEnv, lfxVerifyPerPassDefault, 1, lfxVerifyPerPassMax),
 	}
 	if !cfg.Enabled {
 		return cfg, nil
@@ -226,7 +228,7 @@ type lfxClient interface {
 	ContributorByGitHubLogin(ctx context.Context, login string) (lfxinsights.Contributor, error)
 	ProjectContributors(ctx context.Context, projectSlug string) ([]lfxinsights.Contributor, error)
 	Organization(ctx context.Context, orgSlug string) (lfxinsights.Organization, error)
-	ListProjects(ctx context.Context, maxPages int) ([]lfxinsights.ProjectRepositories, bool, error)
+	ListProjectsFrom(ctx context.Context, cursor string, maxPages int) (lfxinsights.ProjectListChunk, error)
 }
 
 // lfxAffiliator owns the LFX Insights client for the life of the hub, so its

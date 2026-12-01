@@ -62,7 +62,7 @@ func TestLFXProjectConfigDefaults(t *testing.T) {
 	clearLFXEnv(t)
 	cfg := lfxDerivationConfig(t)
 	if !cfg.AutoProjects || cfg.ProjectMapTTL != lfxProjectMapTTLDefault || cfg.ListMaxPages != lfxListMaxPagesDefault ||
-		cfg.MaxProjects != lfxMaxProjectsDefault || len(cfg.Exclude) != 0 {
+		cfg.MaxProjects != lfxMaxProjectsDefault || len(cfg.Exclude) != 0 || cfg.VerifyPerPass != lfxVerifyPerPassDefault {
 		t.Fatalf("derivation defaults = %+v", cfg)
 	}
 	t.Setenv(lfxAutoProjectsEnv, "off")
@@ -70,9 +70,11 @@ func TestLFXProjectConfigDefaults(t *testing.T) {
 	t.Setenv(lfxProjectMapTTLEnv, "1s") // below the minimum: default
 	t.Setenv(lfxListMaxPagesEnv, "100000")
 	t.Setenv(lfxMaxProjectsEnv, "0")
+	t.Setenv(lfxVerifyPerPassEnv, "7")
 	cfg = lfxDerivationConfig(t)
 	if cfg.AutoProjects || cfg.ProjectMapTTL != lfxProjectMapTTLDefault || cfg.ListMaxPages != lfxListMaxPagesMax ||
-		cfg.MaxProjects != lfxMaxProjectsDefault || !reflect.DeepEqual(cfg.Exclude, []string{"big-umbrella", "other"}) {
+		cfg.MaxProjects != lfxMaxProjectsDefault || !reflect.DeepEqual(cfg.Exclude, []string{"big-umbrella", "other"}) ||
+		cfg.VerifyPerPass != 7 {
 		t.Fatalf("derivation overrides = %+v", cfg)
 	}
 }
@@ -491,17 +493,18 @@ func TestLFXDerivationPendingKeepsPeopleFacts(t *testing.T) {
 	}
 }
 
-// TestLFXListPagesFitHourlyBudget: the listing never asks for more pages
-// than half the hourly limit.
-func TestLFXListPagesFitHourlyBudget(t *testing.T) {
-	if got := lfxListPages(lfxInsightsConfig{ListMaxPages: 500, HourlyLimit: 200}); got != 100 {
-		t.Fatalf("pages = %d, want 100", got)
+// TestLFXListHourlyPagesShare: the listing's hourly page share is half the
+// hourly limit, at least one page, and the default limit when unset.
+func TestLFXListHourlyPagesShare(t *testing.T) {
+	cases := []struct{ limit, want int }{
+		{200, 100},
+		{1, 1},
+		{0, lfxHourlyLimitDefault / lfxListBudgetShare},
 	}
-	if got := lfxListPages(lfxInsightsConfig{ListMaxPages: 30, HourlyLimit: 200}); got != 30 {
-		t.Fatalf("pages = %d, want 30", got)
-	}
-	if got := lfxListPages(lfxInsightsConfig{ListMaxPages: 30, HourlyLimit: 1}); got != 30 {
-		t.Fatalf("pages = %d, want the configured 30 when the share rounds to 0", got)
+	for _, c := range cases {
+		if got := lfxListHourlyPages(lfxInsightsConfig{HourlyLimit: c.limit}); got != c.want {
+			t.Errorf("hourly limit %d: pages = %d, want %d", c.limit, got, c.want)
+		}
 	}
 }
 
