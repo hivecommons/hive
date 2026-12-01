@@ -42,7 +42,30 @@ var (
 	issueEditRESTPathRE        = regexp.MustCompile(`^/repos/[^/]+/[^/]+/issues/\d+$`)
 	issueCommentCreateRESTPath = regexp.MustCompile(`^/repos/[^/]+/[^/]+/issues/\d+/comments$`)
 	issueCommentEditRESTPath   = regexp.MustCompile(`^/repos/[^/]+/[^/]+/issues/comments/\d+$`)
+
+	// Pull request review comment routes: create, reply, and edit.
+	pullCommentCreateRESTPath = regexp.MustCompile(`^/repos/[^/]+/[^/]+/pulls/\d+/comments(/\d+/replies)?$`)
+	pullCommentEditRESTPath   = regexp.MustCompile(`^/repos/[^/]+/[^/]+/pulls/comments/\d+$`)
 )
+
+// isPullCommentRESTWrite reports whether a (method, path) is a REST pull
+// request review comment create, reply, or edit. Only the file-reference
+// check applies to these routes (hivecommons/hive#20789): `gh api -f
+// body=@reply.md` against /pulls/N/comments posts the filename just as it
+// does against /issues/N/comments.
+func isPullCommentRESTWrite(method, path string) bool {
+	if i := strings.IndexByte(path, '?'); i >= 0 {
+		path = path[:i]
+	}
+	switch method {
+	case http.MethodPost:
+		return pullCommentCreateRESTPath.MatchString(path)
+	case http.MethodPatch:
+		return pullCommentEditRESTPath.MatchString(path)
+	default:
+		return false
+	}
+}
 
 // isIssueShapeRESTWrite reports whether a (method, path) is a REST issue or
 // issue-comment create/edit whose JSON body carries agent-authored title/body
@@ -70,6 +93,15 @@ func isIssueShapeRESTWrite(method, path string) bool {
 // placeholder or literal newline escape sequences. A body that is not the JSON
 // we expect is left to the upstream to reject — auth was already enforced.
 func githubIssueShapeViolation(method, path string, body []byte) string {
+	if isPullCommentRESTWrite(method, path) {
+		var payload struct {
+			Body *string `json:"body"`
+		}
+		if err := json.Unmarshal(body, &payload); err == nil && payload.Body != nil && issueshape.FileReferenceBody(*payload.Body) {
+			return issueshape.FileReferenceMessage
+		}
+		return ""
+	}
 	if !isIssueShapeRESTWrite(method, path) {
 		return ""
 	}
@@ -121,7 +153,7 @@ func (p *GitHubProxy) enforceIssueShape(req *http.Request) (reason string, deny 
 // (fail closed). A well-formed issue create from an identified agent also
 // gets its agent/<lane> provenance label injected (see injectOriginLabel).
 func (p *GitHubProxy) enforceIssueShapeFor(req *http.Request, agentName string) (reason string, deny bool, readErr error) {
-	if req.Body == nil || !isIssueShapeRESTWrite(req.Method, req.URL.Path) {
+	if req.Body == nil || !(isIssueShapeRESTWrite(req.Method, req.URL.Path) || isPullCommentRESTWrite(req.Method, req.URL.Path)) {
 		return "", false, nil
 	}
 	body, err := io.ReadAll(io.LimitReader(req.Body, issueShapeBodyLimit+1))
