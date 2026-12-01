@@ -3,6 +3,7 @@ package reviewfeedback
 import (
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
@@ -102,10 +103,22 @@ type StrandedHandoff struct {
 	Kicks    int       `json:"kicks"`
 	// Ready sticks once a known head and the backoff allow the first POST.
 	Ready bool `json:"ready,omitempty"`
+	// Reason is the needs-human reason the note gives; empty on notes queued
+	// before it was recorded, which gave StrandedReason.
+	Reason string `json:"reason,omitempty"`
+}
+
+// ReasonText is the note's needs-human reason.
+func (h StrandedHandoff) ReasonText() string {
+	if h.Reason != "" {
+		return h.Reason
+	}
+	return StrandedReason(h.Kicks)
 }
 
 // CheckStranded judges the last kick on a PR. head is the PR head SHA now,
-// lastReply when the hive's identity last posted on it, and unanswered the
+// headAt when it was committed (zero when unknown), lastReply when the
+// hive's identity last posted on it, and unanswered the
 // comments the PR still shows unanswered. When the head moved or the hive
 // replied after the kick, the agent acted and the kick is closed. When none of
 // the routed comments is still unanswered, likewise. Otherwise, once the
@@ -115,7 +128,12 @@ type StrandedHandoff struct {
 // A kick recorded before this check existed has no head; the current head is
 // taken as its baseline and the backoff restarts, so feedback stranded before
 // an upgrade is still recovered.
-func (s *Store) CheckStranded(key, head string, lastReply time.Time, unanswered []github.FeedbackItem, now time.Time, p RetryPolicy) (StrandedCheck, error) {
+//
+// The note never claims "no push and no reply" when the PR has a commit or a
+// hive comment newer than the stranded feedback, even one made before the
+// kick (Danathar/zfs-aurora-complex#404): it names what is there and asks a
+// person to check whether the feedback is already addressed.
+func (s *Store) CheckStranded(key, head string, headAt, lastReply time.Time, unanswered []github.FeedbackItem, now time.Time, p RetryPolicy) (StrandedCheck, error) {
 	p = p.Normalized()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -166,9 +184,11 @@ func (s *Store) CheckStranded(key, head string, lastReply time.Time, unanswered 
 	if st.LastKickHead != "" && st.Retries >= p.MaxRetries && (due || st.RetryPending) {
 		if !st.NeedsHumanNoted {
 			kicks := st.Retries + 1
+			items := ItemsByID(unanswered, still)
+			reason := strandedReasonSince(kicks, items, headAt, lastReply)
 			st.PendingHandoffs = append(st.PendingHandoffs, StrandedHandoff{
-				Body: NeedsHumanNote(StrandedReason(kicks), ItemsByID(unanswered, still), nil),
-				IDs:  still, KickedAt: st.LastKick, Kicks: kicks, Ready: due,
+				Body: NeedsHumanNote(reason, items, nil),
+				IDs:  still, KickedAt: st.LastKick, Kicks: kicks, Ready: due, Reason: reason,
 			})
 		}
 		st.HandoffCheckedAt = now
@@ -259,6 +279,33 @@ func (st *PRState) handoffComplete(note StrandedHandoff, fb github.PRFeedback) b
 // after every retry.
 func StrandedReason(kicks int) string {
 	return "it was routed to its agent " + strconv.Itoa(kicks) + " time(s) and each run ended with no push and no reply on this PR"
+}
+
+// strandedReasonSince is StrandedReason unless the PR has a commit (headAt)
+// or a hive comment (lastReply) newer than the newest stranded item. Then
+// "no push and no reply" would be false, so it names what is there instead.
+func strandedReasonSince(kicks int, items []github.FeedbackItem, headAt, lastReply time.Time) string {
+	var newest time.Time
+	for _, it := range items {
+		if it.CreatedAt.After(newest) {
+			newest = it.CreatedAt
+		}
+	}
+	if newest.IsZero() {
+		return StrandedReason(kicks)
+	}
+	var since []string
+	if headAt.After(newest) {
+		since = append(since, "a newer commit")
+	}
+	if lastReply.After(newest) {
+		since = append(since, "a hive comment")
+	}
+	if len(since) == 0 {
+		return StrandedReason(kicks)
+	}
+	return "it was routed to its agent " + strconv.Itoa(kicks) + " time(s) and no run marked it answered, although the PR has " +
+		strings.Join(since, " and ") + " since it was left; check whether it is already addressed"
 }
 
 // ItemsByID keeps the items whose id is in ids, in their order.

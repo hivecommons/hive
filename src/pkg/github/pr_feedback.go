@@ -97,6 +97,10 @@ type PRFeedback struct {
 	// The sweep compares it across passes to tell whether a kicked agent
 	// pushed (#19320).
 	HeadSHA string
+	// HeadCommittedAt is when the head commit was committed, zero when the
+	// read did not report it (the REST fallback). The stranded hand-off reads
+	// it to tell a person a newer commit exists (Danathar/zfs-aurora-complex#404).
+	HeadCommittedAt time.Time
 	// LastHiveReplyAt is when the hive's identity last commented, reviewed or
 	// replied in a thread on the PR, ignoring the sweep's own notes (needs
 	// human, review-rule notices). Zero when it never has.
@@ -131,13 +135,29 @@ type rawPRFeedback struct {
 	Merged      bool   `json:"merged"`
 	HeadRefName string `json:"headRefName"`
 	HeadRefOid  string `json:"headRefOid"`
+	Commits     struct {
+		Nodes []struct {
+			Commit struct {
+				CommittedDate time.Time `json:"committedDate"`
+			} `json:"commit"`
+		} `json:"nodes"`
+	} `json:"commits"`
 	rawPRConversation
+}
+
+// headCommittedAt is the head commit's date, zero when the read has none.
+func (r *rawPRFeedback) headCommittedAt() time.Time {
+	if n := len(r.Commits.Nodes); n > 0 {
+		return r.Commits.Nodes[n-1].Commit.CommittedDate
+	}
+	return time.Time{}
 }
 
 var prFeedbackQuery = fmt.Sprintf(`query($owner: String!, $repo: String!, $number: Int!) {
   repository(owner: $owner, name: $repo) {
     pullRequest(number: $number) {
       state isDraft merged headRefName headRefOid
+      commits(last: 1) { nodes { commit { committedDate } } }
       comments(last: %d) { nodes { databaseId url body createdAt authorAssociation author { __typename login } } }
       reviews(last: %d) { nodes { databaseId url body createdAt authorAssociation state author { __typename login } } }
       reviewThreads(last: %d) {
@@ -194,6 +214,7 @@ func (c *Client) FetchPRFeedback(ctx context.Context, repo string, number int) (
 		Draft:                   raw.IsDraft,
 		HeadRef:                 raw.HeadRefName,
 		HeadSHA:                 raw.HeadRefOid,
+		HeadCommittedAt:         raw.headCommittedAt(),
 		LastHiveReplyAt:         LastHiveReplyAt(raw.rawPRConversation, c.isHiveAuthor),
 		Items:                   UnansweredFeedback(raw.rawPRConversation, c.isHumanFeedbackAuthor, c.isAgentCommentAuthor, c.isHiveIdentityComment, c.addressesHive),
 		Source:                  source,
