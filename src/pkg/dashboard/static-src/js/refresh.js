@@ -609,6 +609,7 @@
       renderNavbarHealthBadge(document.getElementById('oc-health'), data);
       renderProviderStrip(document.getElementById('oc-providers'), data.providers);
       if (typeof subscriptionGaugeRefresh === 'function') subscriptionGaugeRefresh();
+      if (typeof accountIdentityRefresh === 'function') accountIdentityRefresh();
       renderGhRateLimits(data.ghRateLimits || {});
       renderGitHubAppBanner(data);
       renderRepoTargetBanner(data);
