@@ -141,8 +141,9 @@ type ReviewWriteRefusal struct {
 
 // ReviewThreadGuard is what the hive supplies for the gate.
 type ReviewThreadGuard struct {
-	// OwnPR returns the agent that opened repo#number, from the audit trail,
-	// and whether the hive's own agent opened it at all.
+	// OwnPR returns the agent that opened repo#number, from the audit trail
+	// (and, for a PR older than its window, the hive's durable record of
+	// relay-opened PRs), and whether the hive's own agent opened it at all.
 	OwnPR func(repo string, number int) (agent string, ok bool)
 	// HiveLogins returns the GitHub logins that are the hive's own identity
 	// (the App bot). A reference repo's write Login is added by the proxy.

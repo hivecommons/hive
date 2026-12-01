@@ -74,17 +74,26 @@ type reviewThreadOwners struct {
 	org    func() string
 	load   func(org string, since time.Time) map[string]string
 	now    func() time.Time
+	// record, when set, keeps every PR the window held so a relay-opened PR
+	// stays the hive's after it ages out of the audit window (#20638).
+	record *relayOpenedRecord
 }
 
 // owner returns the agent that opened repo#number, from the same audit-trail
-// source the sweep uses (agent_pr_created within auditPRAttributionWindow).
+// source the sweep uses (agent_pr_created within auditPRAttributionWindow),
+// then from the durable record for a PR older than the window.
 func (o *reviewThreadOwners) owner(repo string, number int) (string, bool) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	now := o.now()
+	if o.owners == nil && o.record != nil {
+		org := o.org()
+		o.record.backfill(func(since time.Time) map[string]string { return o.load(org, since) })
+	}
 	if o.owners == nil || now.Sub(o.at) >= reviewThreadOwnersTTL {
 		o.owners = o.load(o.org(), now.Add(-auditPRAttributionWindow))
 		o.at = now
+		o.record.remember(o.owners)
 	}
 	key := reviewfeedback.Key(repo, number)
 	if agent, ok := o.owners[key]; ok && agent != "" {
@@ -95,20 +104,21 @@ func (o *reviewThreadOwners) owner(repo string, number int) (string, bool) {
 			return agent, true
 		}
 	}
-	return "", false
+	return o.record.owner(key)
 }
 
 // newRelayOpenedPRLookup is the relay's record of the PRs it opened for a
-// lane (audit trail agent_pr_created, reused and duplicate rows excluded),
-// cached like the proxy's OwnPR seam. The person's-PR base gate (#20634)
-// reads it.
+// lane (audit trail agent_pr_created, reused and duplicate rows excluded,
+// kept past the audit window by the durable record), cached like the proxy's
+// OwnPR seam. The person's-PR base gate (#20634) reads it.
 func newRelayOpenedPRLookup(org func() string) github.RelayOpenedPRLookup {
 	owners := &reviewThreadOwners{
 		org: org,
 		load: func(org string, since time.Time) map[string]string {
 			return auditPRAgentsOpened(org, since, "")
 		},
-		now: time.Now,
+		now:    time.Now,
+		record: sharedRelayOpenedRecord(),
 	}
 	return relayOpenedFromOwners(owners)
 }
@@ -131,7 +141,8 @@ func newReviewThreadGuard(org func() string, botLogin func() string, logger *slo
 		load: func(org string, since time.Time) map[string]string {
 			return auditPRAgentsOpened(org, since, "")
 		},
-		now: time.Now,
+		now:    time.Now,
+		record: sharedRelayOpenedRecord(),
 	}
 	return proxy.ReviewThreadGuard{
 		OwnPR: owners.owner,
