@@ -59,8 +59,14 @@ import (
 // lane_write_guard.go (#20632, #20635). The hive's push and merge relays
 // apply it in the control plane (pkg/github person_pr_head.go, #20631).
 //
-// Not covered here (tracked in #20598): any pod whose github.com traffic is
-// not decrypted, which is every pod without HIVE_PROXY_INJECT_GH_AUTH=true.
+// Coverage (#20637): on a pod without HIVE_PROXY_INJECT_GH_AUTH, an
+// identified lane's github.com push is not tunneled but relayed by
+// relayLanePushGuarded (lane_github_intercept.go), which applies this rule
+// using the lane's own credential for the lookup (reviewLookupToken) and
+// closes the connection after each request. Still not covered: a caller the
+// proxy cannot identify, registered GHE hosts, a lane reaching GitHub by IP
+// literal or unregistered alias, and the operator rollback
+// HIVE_PROXY_LANE_GITHUB_TUNNEL=true.
 
 // mergeMethodMergeLabel exempts a PR: it merges with a merge commit, so a
 // lane's commits keep their own author.
