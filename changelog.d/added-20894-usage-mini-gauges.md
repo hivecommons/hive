@@ -1,0 +1,1 @@
+- The dashboard pins a compact block of mini usage gauges under the navbar, one per signed-in provider showing the share of its plan total used, whenever the Overview "Usage left" panel is off screen; it flies in from the big gauges, hides while they are visible, and reuses their readings ([#20894](https://github.com/hivecommons/hive/issues/20894)).

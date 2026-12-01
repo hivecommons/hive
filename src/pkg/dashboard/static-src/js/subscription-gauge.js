@@ -249,6 +249,7 @@
     function renderSubscriptionGaugeSurfaces() {
       renderSubscriptionGaugeOverview();
       if (typeof renderSubscriptionGaugeChip === 'function') renderSubscriptionGaugeChip();
+      if (typeof renderUsageMini === 'function') renderUsageMini();
     }
 
     // An E-to-F fuel dial drawn with DOM calls: numbers only, colours from
