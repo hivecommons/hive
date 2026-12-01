@@ -1377,7 +1377,11 @@
       var pill = '<span class="journey-badge ' + tone + '" title="' + escAttr(tip) + '">' + esc(label) + '</span>';
       var fw = '<div class="fs-2xs text-muted">' + esc(c.frameworks.join(', ')) + '</div>';
       if (h.dashboardUrl && !h.dashboardUrl.includes('localhost')) {
-        return '<a href="' + escAttr(h.dashboardUrl) + '#config/governor/Compliance" target="_blank" title="Open this hive&#39;s Settings → Compliance tab" class="compliance-link">' + pill + '</a>' + fw;
+        /* Through the /open handoff when the row has one, so a hive that is
+           down or upgrading gets the hub's waiting page rather than the
+           router's error page (#20912); the fragment survives the redirects. */
+        var complianceBase = hiveOpenURL(h) || h.dashboardUrl;
+        return '<a href="' + escAttr(complianceBase) + '#config/governor/Compliance" target="_blank" title="Open this hive&#39;s Settings → Compliance tab" class="compliance-link">' + pill + '</a>' + fw;
       }
       return pill + fw;
     }

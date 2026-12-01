@@ -8,8 +8,9 @@ import (
 	"strings"
 )
 
-// The hosted Ingress in front of a hub-proxied hive intercepts 502 and 503
-// (custom-http-errors "502,503", pkg/hub/saas_provision.go) and replaces the
+// The hosted Ingresses in front of a hub-proxied hive intercept 502 and 503
+// (custom-http-errors "502,503" on the JSON Ingresses, "502,503,504" on the
+// page Ingress, pkg/hub/saas_provision.go) and replace the
 // body with the generic "hive unavailable" page, so the owner is told the
 // hive is restarting. That page is right when the spoke is unreachable (the
 // Ingress itself produced the status), and wrong when the spoke answered a
