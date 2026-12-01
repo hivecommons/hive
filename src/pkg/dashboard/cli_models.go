@@ -300,8 +300,19 @@ var claudeStaticModels = []string{
 // copilotStaticModels is the fallback offered when the Copilot models probe
 // cannot run (no token) or fails. Copilot's real list is entitlement-filtered
 // per plan and changes often, so live discovery is strongly preferred; this
-// is only a floor so the dropdown is never empty.
+// is only a floor so the dropdown is never empty. Refreshed 2026-11-30
+// (#20535): the GPT-6 family, claude-fable-5.2, claude-fable-5.1 and
+// claude-haiku-5.5 are spelled exactly as the `model` setting of
+// `copilot help config` lists them in @github/copilot 1.0.117;
+// gemini-flash-3.5 was dropped because neither 1.0.117 nor the pinned 1.0.88
+// lists it (their Gemini Flash ids are gemini-3.8-flash / gemini-3.5-flash).
+// Every id here must also be in copilotPinnedCLIModels, which bounds it.
 var copilotStaticModels = []string{
+	"gpt-6.2-sol",
+	"gpt-6.1-sol",
+	"gpt-6.1-terra",
+	"gpt-6-sol",
+	"gpt-6-luna",
 	"gpt-5.6-sol",
 	"gpt-5.6-terra",
 	"gpt-5.6-luna",
@@ -318,12 +329,14 @@ var copilotStaticModels = []string{
 	"claude-fable-5",
 	"claude-opus-5.5",
 	"claude-sonnet-5.5",
+	"claude-fable-5.2",
+	"claude-fable-5.1",
+	"claude-haiku-5.5",
 	"claude-opus-4.6",
 	"claude-sonnet-4.6",
 	"claude-sonnet-4.5",
 	"claude-haiku-4.5",
 	"gemini-2.5-pro",
-	"gemini-flash-3.5",
 	"o3",
 	"o4-mini",
 }
@@ -338,8 +351,15 @@ var copilotStaticModels = []string{
 // Sonnet 5. The DOTTED claude-opus-5.5 / claude-sonnet-5.5 below are the
 // CLI's actual accepted ids for that model (every other X.Y id in this list
 // — the 4.x family, GPT's 5.x, Gemini's — is dotted too); keep this list and
-// the crux root's copilotCLIAcceptedModels in sync.
+// the crux root's copilotCLIAcceptedModels in sync. The GPT-6 family,
+// claude-fable-5.2, claude-fable-5.1 and claude-haiku-5.5 were added from the
+// `copilot help config` model list of @github/copilot 1.0.117 (#20535).
 var copilotPinnedCLIModels = []string{
+	"gpt-6.2-sol",
+	"gpt-6.1-sol",
+	"gpt-6.1-terra",
+	"gpt-6-sol",
+	"gpt-6-luna",
 	"gpt-5.6-sol",
 	"gpt-5.6-terra",
 	"gpt-5.6-luna",
@@ -358,6 +378,9 @@ var copilotPinnedCLIModels = []string{
 	"claude-fable-5",
 	"claude-opus-5.5",
 	"claude-sonnet-5.5",
+	"claude-fable-5.2",
+	"claude-fable-5.1",
+	"claude-haiku-5.5",
 	"claude-opus-4.8",
 	"claude-opus-4.7",
 	"claude-opus-4.6",
