@@ -2,6 +2,7 @@ package ioscan
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -204,5 +205,34 @@ func TestNewLLMClassifierSetsRetryDelay(t *testing.T) {
 	}
 	if client.retryDelay != classifierRetryDelay {
 		t.Fatalf("retryDelay = %v, want %v", client.retryDelay, classifierRetryDelay)
+	}
+}
+
+// ClassifierErrorReason names the cause of a failed call so the scheduler's
+// log and audit entry say why it failed (hivecommons/hive#20763).
+func TestClassifierErrorReason(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	client := &openAIChatClient{endpoint: srv.URL, model: "judge-1", http: srv.Client()}
+	_, statusErr := client.Complete(context.Background(), nil, 10)
+
+	cases := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"nil", nil, ""},
+		{"status after retry", statusErr, "http_503"},
+		{"timeout", fmt.Errorf("post: %w", context.DeadlineExceeded), "timeout"},
+		{"invalid verdict", fmt.Errorf("classifier verdict invalid after retries: %w", errors.New("rationale is required")), "invalid_reply"},
+		{"no endpoint", errors.New("ioscan classifier: no model endpoint resolved"), "no_endpoint"},
+		{"other", errors.New("connection refused"), "error"},
+	}
+	for _, tc := range cases {
+		if got := ClassifierErrorReason(tc.err); got != tc.want {
+			t.Errorf("%s: ClassifierErrorReason(%v) = %q, want %q", tc.name, tc.err, got, tc.want)
+		}
 	}
 }

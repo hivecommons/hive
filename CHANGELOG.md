@@ -11,6 +11,32 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-01 (v5.404.0)
+
+### Added
+
+- Settings, Security, Input Defense now shows how the input classifier's work came out over the last 24 hours: scored, skipped for the per-pass call limit (`budget_exhausted`), skipped for the daily quota, and failed by cause, with the share of text left unscored called out. The counts are served by `GET /api/ioscan/classifier-outcomes`.
+
+### Fixed
+
+- Busy-no-activity recovery now restarts an agent whose pane is parked in a TUI menu (such as a Codex /hooks screen) instead of treating the menu caret as a ready prompt, so kicks that keep failing after the first restart are retried rather than left undeliverable.
+
+## 2026-12-01 (v5.403.3)
+
+### Fixed
+
+- An input classifier that uses a model endpoint now has its own per-pass call limit, `ioscan.classifier.endpoint_calls_per_eval` (default 256, at most 4096), instead of a fixed 64 with no setting, shown and saved as "Endpoint calls per pass" in Settings > Security > Input Defense; the docs say the `budget_exhausted` skip is a call count, not money; and each failed classifier call names its cause (`timeout`, `http_<status>`, `invalid_reply`, `no_endpoint` or `error`) in the audit entry and in a WARN logged once per cause per hour; a `no_endpoint` error or two timeouts in a row stop classifier calls for the rest of the pass, and each later string in that pass is withheld (`fail_mode: closed`) or passes on unscored (`fail_mode: open`) with the audit cause `pass_stopped` (#20763).
+
+## 2026-12-01 (v5.403.2)
+
+### Changed
+
+- Copilot model fallback: when live model discovery is unavailable, the copilot dropdown now also offers GPT-6.2 Sol, GPT-6.1 Sol, GPT-6.1 Terra, GPT-6 Sol, GPT-6 Luna, Fable 5.2, Fable 5.1 and Haiku 5.5, spelled the way the Copilot CLI's own model list writes them (`gpt-6.1-sol`, `claude-fable-5.2`, `claude-haiku-5.5`), and those ids are no longer dropped from a live Copilot list by the pinned-CLI filter. `gemini-flash-3.5` is no longer offered in the copilot fallback or first-paint list, since the Copilot CLI does not list it and an id it does not accept makes it launch a different model ([#20535](https://github.com/hivecommons/hive/issues/20535)).
+
+### Fixed
+
+- On PAT-authenticated hives, the person's-PR guard and the person's-PR base gate no longer treat the hive's own relay-opened PRs as a person's once they are older than the 14-day audit window: every relay-opened PR (reused and duplicate PRs excluded) is kept in a durable record at `/data/relay-opened-prs.jsonl` (override with `HIVE_RELAY_OPENED_PRS_PATH`) that answers after the audit trail no longer does; when the record is first created it is seeded from the whole audit trail, so PRs already past the window at rollout are kept too (#20638).
+
 ## 2026-12-01 (v5.403.1)
 
 ### Security

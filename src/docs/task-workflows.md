@@ -1,10 +1,14 @@
 # Task workflows: regression pipeline
 
-A `TaskWorkflow` describes agent kicks as a dependency graph. Unlike an
+A `TaskWorkflow` is a DAG workflow: it describes agent kicks as a directed
+acyclic graph (DAG) of steps, ordered by `depends_on`, that hive executes.
+Unlike an
 [imported CI pipeline](workflows/overview.md#imported-ci-pipelines-github-actions-and-tekton),
-whose jobs hive observes but does not execute, a task workflow is intended to
-be executed by hive. This guide follows the regression pipeline in the
-[design](design/task-workflows.md#the-use-case-worked).
+whose jobs hive observes but does not execute, a task workflow is run by hive
+on its own agents. This guide follows the regression pipeline in the
+[design](design/task-workflows.md#the-use-case-worked). The reference for the
+spec, validation, execution and failure handling, with a fan-out and fan-in
+example, is [DAG workflows](workflows/dag-workflows.md).
 
 Task workflows are off by default (`workflow.tasks.enabled`). The spec, the
 runner, the API, cron schedules and run-trigger tokens are in `v5`
@@ -172,7 +176,7 @@ curl --fail-with-body --request PUT https://hive.example.com/api/task-workflows/
 
 A workflow with validation errors can be saved only with `"enabled": false`; a
 disabled workflow cannot run. `metadata.name` must match the path, and
-`hooks`, `settings` and `validate` are reserved names. On a hosted hive these owner routes
+`hooks`, `import`, `settings` and `validate` are reserved names. On a hosted hive these owner routes
 sit behind the hub's sign-in, so call them from a signed-in session.
 
 ## Start, watch and cancel runs

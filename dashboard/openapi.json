@@ -39495,6 +39495,96 @@
         }
       }
     },
+    "/api/ioscan/classifier-outcomes": {
+      "get": {
+        "tags": [
+          "Audit"
+        ],
+        "summary": "Input classifier outcome counts",
+        "description": "Counts the input classifier's ioscan_classifier audit entries over a trailing window, for the Input Defense card: how many strings were scored (split by action), how many were passed on unscored because the per-pass call limit or the CLI daily quota was used up, and how many calls failed (split by cause). Reads the on-disk audit log, or the in-memory audit ring when there is no log file. Requires read-write or higher access.",
+        "parameters": [
+          {
+            "name": "hours",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 24
+            },
+            "description": "Trailing window in hours; clamped to the audit log retention."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Classifier outcome counts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "hours": {
+                      "type": "integer",
+                      "description": "Window actually applied, after clamping."
+                    },
+                    "since": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "scored": {
+                      "type": "integer"
+                    },
+                    "scoredByAction": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "integer"
+                      },
+                      "description": "Scored strings by action taken (allow, warn, redact, block)."
+                    },
+                    "skippedCallLimit": {
+                      "type": "integer",
+                      "description": "Passed on unscored because the per-pass call limit was used up."
+                    },
+                    "skippedDailyQuota": {
+                      "type": "integer",
+                      "description": "Passed on unscored because the CLI daily quota was reached."
+                    },
+                    "failed": {
+                      "type": "integer"
+                    },
+                    "failedClosed": {
+                      "type": "integer",
+                      "description": "Failed calls whose text was withheld."
+                    },
+                    "failedByCause": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "integer"
+                      },
+                      "description": "Failed calls by cause (timeout, http_<status>, invalid_reply, no_endpoint, pass_stopped, error, unrecorded)."
+                    },
+                    "other": {
+                      "type": "integer",
+                      "description": "Entries with a skip reason this readout does not know."
+                    }
+                  },
+                  "description": "dashboard.IoscanClassifierOutcomes (src/pkg/dashboard/api_ioscan_classifier_outcomes.go)."
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "hours is not a positive integer"
+          },
+          "403": {
+            "description": "Insufficient access"
+          }
+        }
+      }
+    },
     "/api/kick-outcomes": {
       "get": {
         "tags": [

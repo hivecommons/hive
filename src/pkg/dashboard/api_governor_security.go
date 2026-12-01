@@ -31,6 +31,9 @@ func (s *Server) handleGovernorSecurity(w http.ResponseWriter, r *http.Request) 
 		IoscanClassifierBackend          *string `json:"ioscanClassifierBackend"`
 		IoscanClassifierCLIBudgetPerEval *int    `json:"ioscanClassifierCliBudgetPerEval"`
 		IoscanClassifierCLIDailyQuota    *int    `json:"ioscanClassifierCliDailyQuota"`
+		// ioscan.classifier.endpoint_calls_per_eval: the per-pass call limit
+		// when the classifier uses a model endpoint (0 = default, #20765).
+		IoscanClassifierEndpointCallsPerEval *int `json:"ioscanClassifierEndpointCallsPerEval"`
 		// The classifier's own fail mode ("open", "closed", or "" to follow
 		// ioscan.fail_mode). It leaves the rule scan's fail mode alone (#20526).
 		IoscanClassifierFailMode *string `json:"ioscanClassifierFailMode"`
@@ -155,6 +158,9 @@ func (s *Server) handleGovernorSecurity(w http.ResponseWriter, r *http.Request) 
 	if body.IoscanClassifierCLIDailyQuota != nil {
 		nextClassifier.CLIDailyQuota = *body.IoscanClassifierCLIDailyQuota
 	}
+	if body.IoscanClassifierEndpointCallsPerEval != nil {
+		nextClassifier.EndpointCallsPerEval = *body.IoscanClassifierEndpointCallsPerEval
+	}
 	if err := nextClassifier.ValidateCLI(); err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
@@ -202,6 +208,7 @@ func (s *Server) handleGovernorSecurity(w http.ResponseWriter, r *http.Request) 
 	}
 	cfg.Ioscan.Classifier.CLIBudgetPerEval = nextClassifier.CLIBudgetPerEval
 	cfg.Ioscan.Classifier.CLIDailyQuota = nextClassifier.CLIDailyQuota
+	cfg.Ioscan.Classifier.EndpointCallsPerEval = nextClassifier.EndpointCallsPerEval
 	if body.IoscanCanaries != nil {
 		cfg.Ioscan.Canaries = body.IoscanCanaries
 	}
@@ -335,7 +342,8 @@ func (s *Server) handleGovernorSecurity(w http.ResponseWriter, r *http.Request) 
 		s.logger.Error("failed to persist config after security update", "error", err)
 	}
 	ioscanChanged := body.IoscanEnabled != nil || body.IoscanFailMode != nil || body.IoscanClassifierBackend != nil ||
-		body.IoscanClassifierFailMode != nil || body.IoscanClassifierCLIBudgetPerEval != nil || body.IoscanClassifierCLIDailyQuota != nil
+		body.IoscanClassifierFailMode != nil || body.IoscanClassifierCLIBudgetPerEval != nil || body.IoscanClassifierCLIDailyQuota != nil ||
+		body.IoscanClassifierEndpointCallsPerEval != nil
 	if ioscanChanged && s.deps.IoscanConfigApplied != nil {
 		s.deps.IoscanConfigApplied()
 	}
@@ -433,6 +441,8 @@ func securitySectionResponse(cfg *config.Config) map[string]interface{} {
 		"sandboxWarnings":                    sandboxWarnings,
 		"sentinel":                           sentinelSectionResponse(cfg.Sentinel),
 	}
+	// ioscan.classifier.endpoint_calls_per_eval (0 = default, #20765).
+	out["ioscanClassifierEndpointCallsPerEval"] = cfg.Ioscan.Classifier.EndpointCallsPerEval
 	for k, v := range sandboxJobDefaultsResponse(cfg) {
 		out[k] = v
 	}
