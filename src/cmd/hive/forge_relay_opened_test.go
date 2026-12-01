@@ -142,3 +142,34 @@ func TestReadForgeOpenedRefusesNonRegular(t *testing.T) {
 		}
 	})
 }
+
+// The record never grows past the read cap: the oldest entries are dropped,
+// so long branch names cannot wedge every later read and write.
+func TestRecordForgeOpenedStaysUnderReadCap(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "opened.json")
+	cfg := forgejoOnlyConfig(testForgeInstance)
+	longHead := strings.Repeat("h", forgeRelayOpenedMaxBytes/8)
+	const entries = 16
+	for i := 1; i <= entries; i++ {
+		if err := recordForgeOpened(path, forgeOpenedKey(cfg, "widgets", i, longHead)); err != nil {
+			t.Fatalf("record %d: %v", i, err)
+		}
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Size() > forgeRelayOpenedMaxBytes {
+		t.Fatalf("record is %d bytes, over the %d byte read cap", fi.Size(), forgeRelayOpenedMaxBytes)
+	}
+	if ok, err := forgeOpenedByHive(path, forgeOpenedKey(cfg, "widgets", entries, longHead)); err != nil || !ok {
+		t.Fatalf("the newest entry was lost: %v, %v", ok, err)
+	}
+	if ok, err := forgeOpenedByHive(path, forgeOpenedKey(cfg, "widgets", 1, longHead)); err != nil || ok {
+		t.Fatalf("the oldest entry survived trimming: %v, %v", ok, err)
+	}
+	huge := forgeOpenedKey(cfg, "widgets", entries+1, strings.Repeat("h", forgeRelayOpenedMaxBytes+1))
+	if err := recordForgeOpened(path, huge); err == nil {
+		t.Fatal("an entry larger than the read cap was recorded")
+	}
+}

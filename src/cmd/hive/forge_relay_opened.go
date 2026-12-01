@@ -145,6 +145,17 @@ func recordForgeOpened(path string, rec forgeOpenedChangeRequest) error {
 	if err != nil {
 		return err
 	}
+	// Keep the file under the read cap, or every later read and write would
+	// fail: drop the oldest entries until it fits.
+	for len(b) > forgeRelayOpenedMaxBytes && len(recs) > 1 {
+		recs = recs[len(recs)/2:]
+		if b, err = json.Marshal(recs); err != nil {
+			return err
+		}
+	}
+	if len(b) > forgeRelayOpenedMaxBytes {
+		return fmt.Errorf("change request record entry is larger than %d bytes", forgeRelayOpenedMaxBytes)
+	}
 	return atomicfile.WriteFile(path, b, 0o600)
 }
 
