@@ -85,8 +85,14 @@ type scriptedEngine struct {
 }
 
 func (e *scriptedEngine) Name() string             { return "spektacular" }
-func (e *scriptedEngine) ContractRevision() string { return "spektacular-status/v1" }
-func (e *scriptedEngine) EngineVersion() string    { return "spektacular-pr-45" }
+func (e *scriptedEngine) ContractRevision() string { return "spektacular-status/v2" }
+func (e *scriptedEngine) EngineVersion() string    { return "0.35.0" }
+
+// ProvenanceQuery mirrors pkg/spektacular's: the pinned release's one status
+// verb (hivecommons/hive#20858).
+func (e *scriptedEngine) ProvenanceQuery(_, artifact string) string {
+	return "spektacular status " + artifact + " --format json"
+}
 
 func (e *scriptedEngine) Probe(context.Context) (ProbeResult, error) {
 	return ProbeResult{Present: true, Version: "0.23.1", Binary: "spektacular"}, nil

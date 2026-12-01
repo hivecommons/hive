@@ -80,8 +80,12 @@ type SpekHubExecutor struct {
 	CloneAuth SpekHubCloneAuth
 	Logger    *slog.Logger
 	Exec      func(ctx context.Context, dir string, env []string, name string, args ...string) ([]byte, error)
-	CloneURL  func(repo string) string
-	Artifact  func(runKey string) string
+	// LookPath resolves the spektacular binary before a stage launches. Nil
+	// means exec.LookPath when Exec is nil (real processes) and no check
+	// when Exec is an injected double.
+	LookPath func(file string) (string, error)
+	CloneURL func(repo string) string
+	Artifact func(runKey string) string
 
 	tickMu   sync.Mutex
 	mu       sync.Mutex
@@ -636,6 +640,13 @@ func (e *SpekHubExecutor) executeStage(parent context.Context, st spekHubStage) 
 	env, err := e.executorEnv()
 	if err != nil {
 		return &spekHubInfraError{err: err}
+	}
+	if err := e.checkBinary(); err != nil {
+		// An image whose spektacular download was skipped (the layer only
+		// warns) would otherwise run the agent, which cannot drive the
+		// stage, and fail later on an opaque exec error. Fail the
+		// generation here, with the reason on the run (hivecommons/hive#20858).
+		return err
 	}
 	if status, final := e.finalArtifact(ctx, worktree, env, st.stage, artifact); final {
 		// The document is already final (e.g. the plan is held for human
@@ -1413,8 +1424,11 @@ func (e *SpekHubExecutor) spekStatus(ctx context.Context, worktree string, env [
 	if err := json.Unmarshal(bytes.TrimSpace(out), &report); err != nil {
 		return spekHubArtifactStatus{}, err
 	}
-	raw, entry, ok := spekReportEntry(report.Specs, artifact)
-	if !ok {
+	raw, entry, found, err := spekReportEntry(report.Specs, artifact)
+	if err != nil {
+		return spekHubArtifactStatus{}, fmt.Errorf("spektacular status %s: %w", artifact, err)
+	}
+	if !found {
 		return spekHubArtifactStatus{}, fmt.Errorf("spektacular status %s: artifact_not_found: the report lists no spec named %q", artifact, artifact)
 	}
 	if kind == StagePlan {
@@ -1427,6 +1441,11 @@ func (e *SpekHubExecutor) spekStatus(ctx context.Context, worktree string, env [
 		if err := json.Unmarshal(plan, &entry); err != nil {
 			return spekHubArtifactStatus{}, err
 		}
+		// The plan must be the requested artifact's own, as the runner's
+		// statusReport.plan requires; never another document's status.
+		if bareArtifactName(entry.Name) != bareArtifactName(artifact) {
+			return spekHubArtifactStatus{}, fmt.Errorf("spektacular status %s: plan %q does not match requested %q", artifact, entry.Name, artifact)
+		}
 	}
 	st := spekHubArtifactStatus{Name: entry.Name, DocumentStatus: entry.DocumentStatus, CurrentStep: entry.CurrentStep}
 	if w := report.Workflow; w != nil && w.Kind == kind && w.Name == entry.Name {
@@ -1436,24 +1455,29 @@ func (e *SpekHubExecutor) spekStatus(ctx context.Context, worktree string, env [
 	return st, nil
 }
 
-// spekReportEntry picks the spec named artifact from the report's specs. A
-// standalone spec's report lists exactly that spec, so a single entry is
-// taken as it even when the CLI spelled the name differently (a plan name
-// resolves to its spec).
-func spekReportEntry(specs []json.RawMessage, artifact string) (json.RawMessage, spekStatusEntry, bool) {
-	entries := make([]spekStatusEntry, len(specs))
-	for i, raw := range specs {
-		if err := json.Unmarshal(raw, &entries[i]); err != nil {
-			return nil, spekStatusEntry{}, false
+// spekReportEntry picks the spec named artifact from the report's specs,
+// matching on bareArtifactName (pkg/spektacular ArtifactKey's twin) as the
+// runner's statusReport.spec does.
+// There is deliberately no single-entry fallback: upstream resolves a plan
+// name through its `spec:` frontmatter and an epic name to its members, so a
+// report for X can list one spec S != X, and taking it would report S's status
+// as X's (#8227 no-rebind, hivecommons/hive#20858). found is false when no
+// listed spec has the name; err is set only for a malformed entry.
+func spekReportEntry(specs []json.RawMessage, artifact string) (raw json.RawMessage, entry spekStatusEntry, found bool, err error) {
+	want := bareArtifactName(artifact)
+	if want == "" {
+		return nil, spekStatusEntry{}, false, nil
+	}
+	for _, r := range specs {
+		var e spekStatusEntry
+		if err := json.Unmarshal(r, &e); err != nil {
+			return nil, spekStatusEntry{}, false, fmt.Errorf("decoding status report spec: %w", err)
 		}
-		if strings.TrimSpace(entries[i].Name) == strings.TrimSpace(artifact) {
-			return raw, entries[i], true
+		if bareArtifactName(e.Name) == want {
+			return r, e, true, nil
 		}
 	}
-	if len(specs) == 1 {
-		return specs[0], entries[0], true
-	}
-	return nil, spekStatusEntry{}, false
+	return nil, spekStatusEntry{}, false, nil
 }
 
 // finalArtifact reports whether the stage's artifact already exists in the
@@ -2131,6 +2155,23 @@ func spekHubLastErrorSummary(msg string) string {
 
 func (e *SpekHubExecutor) binary() string {
 	return e.Config.Spektacular.BinaryOrDefault()
+}
+
+// checkBinary reports an error when the spektacular binary the stage drives
+// does not resolve. See LookPath for when the check runs.
+func (e *SpekHubExecutor) checkBinary() error {
+	look := e.LookPath
+	if look == nil {
+		if e.Exec != nil {
+			return nil
+		}
+		look = exec.LookPath
+	}
+	binary := e.binary()
+	if _, err := look(binary); err != nil {
+		return fmt.Errorf("spektacular binary %q is not installed, so the stage was not launched (the image's spektacular download may have been skipped, or runs.spektacular.binary is wrong): %w", binary, err)
+	}
+	return nil
 }
 
 func (e *SpekHubExecutor) stagePrompt(st spekHubStage, worktree, artifact string) string {

@@ -538,6 +538,9 @@ func TestExportPlanAndRenderTaskList(t *testing.T) {
 	}{
 		"bad json":       {`{`, isContract},
 		"no plan":        {statusJSON(KindSpec, testRunKey, DocumentFinal), isNotFoundErr},
+		"draft plan":     {statusJSON(KindPlan, testRunKey, DocumentDraft), func(err error) bool { return isContract(err) && !errors.Is(err, errPlanWithoutTasks) }},
+		"stale plan":     {statusJSON(KindPlan, testRunKey, DocumentStale), func(err error) bool { return isContract(err) && !errors.Is(err, errPlanWithoutTasks) }},
+		"draft no tasks": {statusReportJSON(KindPlan, testRunKey, DocumentDraft, nil), func(err error) bool { return isContract(err) && !errors.Is(err, errPlanWithoutTasks) }},
 		"no tasks":       {statusReportJSON(KindPlan, testRunKey, DocumentFinal, nil), func(err error) bool { return errors.Is(err, errPlanWithoutTasks) }},
 		"unknown exec":   {statusReportJSON(KindPlan, testRunKey, DocumentFinal, unknownExec), func(err error) bool { return isContract(err) && !errors.Is(err, errPlanWithoutTasks) }},
 		"verb error":     {`ERR:{"error":true,"code":"backend","message":"store unreachable"}`, func(err error) bool { var ve *VerbError; return errors.As(err, &ve) }},

@@ -47,6 +47,11 @@ func TestDockerfilesInstallSpektacularOnceAtThePin(t *testing.T) {
 		if n := strings.Count(body, "tar xz -C /usr/local/bin -f /tmp/spek-dl/spektacular.tar.gz spektacular"); n != 1 {
 			t.Fatalf("%s extracts spektacular %d times, want exactly once", name, n)
 		}
+		// The install must prove the binary runs, as the removed 0.22.0 layer
+		// did (hivecommons/hive#20858).
+		if n := strings.Count(body, "/usr/local/bin/spektacular --version"); n != 1 {
+			t.Fatalf("%s runs `spektacular --version` after install %d times, want exactly once", name, n)
+		}
 		if spekInstallPath.FindStringIndex(body) == nil {
 			t.Fatalf("%s no longer installs to /usr/local/bin/spektacular, where inbox.spek.binary and runs.spektacular.binary resolve", name)
 		}

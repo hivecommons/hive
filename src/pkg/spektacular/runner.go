@@ -594,8 +594,9 @@ var errPlanWithoutTasks = errors.New("plan has no task structure")
 
 // ExportPlan returns the structured task list of a plan from
 // `spektacular status <name> --format json` (specs[].plan.tasks, the same
-// tasks the removed `plan export` printed). A plan without task structure is
-// a ContractError wrapping errPlanWithoutTasks.
+// tasks the removed `plan export` printed). A plan that is no longer final
+// when the list is read is a ContractError; a final plan without task
+// structure is a ContractError wrapping errPlanWithoutTasks.
 func (r *Runner) ExportPlan(ctx context.Context, name string) (Plan, error) {
 	return r.exportPlanInDir(ctx, "", name)
 }
@@ -612,6 +613,13 @@ func (r *Runner) exportPlanInDir(ctx context.Context, dir, name string) (Plan, e
 	p, err := report.plan(name)
 	if err != nil {
 		return Plan{}, err
+	}
+	if DocumentStatus(p.DocumentStatus) != DocumentFinal {
+		// The task list is read after the poll saw final; a plan that moved
+		// back to draft or stale in between is not imported, and is not
+		// errPlanWithoutTasks, so the plan-document fallback never runs for
+		// it either (hivecommons/hive#20858, as v5 #20845).
+		return Plan{}, &ContractError{Kind: KindPlan, Name: name, Reason: fmt.Sprintf("plan is %q, not final, when its task list was read", p.DocumentStatus)}
 	}
 	if len(p.Tasks) == 0 {
 		return Plan{}, &ContractError{Kind: KindPlan, Name: name, Reason: "status report carries no plan tasks", Err: errPlanWithoutTasks}

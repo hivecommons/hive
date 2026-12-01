@@ -33,7 +33,7 @@ func TestRegister_SpektacularIsTheRegisteredEngine(t *testing.T) {
 			if !ok {
 				t.Fatalf("builder returned %T, want *spektacular.Engine", eng)
 			}
-			if e.Name() != "spektacular" || e.ContractRevision() != "spektacular-status/v1" {
+			if e.Name() != "spektacular" || e.ContractRevision() != "spektacular-status/v2" {
 				t.Fatalf("engine identity = %q %q", e.Name(), e.ContractRevision())
 			}
 			if e.binary != tc.wantBinary {
