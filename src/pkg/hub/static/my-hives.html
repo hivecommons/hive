@@ -269,7 +269,7 @@
 <header class="fleet-header">
   <h1>Fleet health</h1>
   <a href="/profile-share" id="profile-share-link" class="profile-share-link" hidden>Profile sharing</a>
-  <span class="sub">a hive is a <b>problem</b> when it has no recent output for its ACMM level (L2 advisory · L3–L5 authored writes: issues/PRs created, comments, reviews · L6 merged) with work still queued, or a precondition is broken (agents cannot work / GitHub App auth / budget exhausted / repo Issues tab disabled). Absence of output a level does not produce is never a fault. The <b>⎘ attach</b> chip copies the kubectl+tmux command to jump into the hive's spoke pod for root-causing.</span>
+  <span class="sub">a hive is a <b>problem</b> when its hosted pod has not been ready past the threshold, it has no recent output for its ACMM level (L2 advisory · L3–L5 authored writes: issues/PRs created, comments, reviews · L6 merged) with work still queued, or a precondition is broken (agents cannot work / GitHub App auth / budget exhausted / repo Issues tab disabled). Absence of output a level does not produce is never a fault. The <b>⎘ attach</b> chip copies the kubectl+tmux command to jump into the hive's spoke pod for root-causing.</span>
   <span id="summary" class="summary"></span>
   <span class="controls">
     <label><input type="checkbox" id="problemsOnly"> problems only</label>
@@ -808,6 +808,7 @@ function hiveHealth(h) {
   // healthVerdict therefore never trips red on its own, because there is no
   // activity left to judge. Check this FIRST so a silently-dead hive can
   // never hide behind a stale "ok"/"unknown" verdict.
+  if (h.hostedPodIncident) return "problem";
   if (h.authHealth === "down") return "problem";
   if (((h.githubAppHealth || {}).bucket || "") === "broken") return "problem";
   if (!h.online) return "offline";

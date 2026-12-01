@@ -19,7 +19,8 @@ import (
 
 type MyHiveEntry struct {
 	RegistryEntry
-	Role string `json:"role"`
+	Role              string                 `json:"role"`
+	HostedPodIncident *hostedPodIncidentView `json:"hostedPodIncident,omitempty"`
 	// AccessRole is the role the hub's Manage Access endpoints honor for the
 	// viewer on this hive (hubAccessRole). It differs from Role on a
 	// self-registered spoke, whose heartbeat-reported owner shows as "owner"
@@ -1046,6 +1047,7 @@ func (s *HubServer) buildMyHivesResponse(username string, queryValues url.Values
 	// Attach the user-journey stage to every row so the table can show who is
 	// stalled where. Derived on read; never persisted on the registry entry.
 	journeyNow := time.Now()
+	podIncidents := s.hostedPodIncidentSnapshot()
 	stableLine := activeReleaseLine(channelTargets, displaySHAs)
 	if stableLine == "" {
 		stableLine = fallbackReleaseLine
@@ -1209,6 +1211,10 @@ func (s *HubServer) buildMyHivesResponse(username string, queryValues url.Values
 				}
 			}
 			result[i].HealthVerdict = &verdict
+		}
+		if incident, ok := podIncidents[result[i].ID]; ok {
+			result[i].HostedPodIncident = hostedPodView(incident)
+			result[i].HealthVerdict = hostedPodVerdict(incident, queuedWork, result[i].ACMMLevel)
 		}
 
 		// Sparkline history dominated this payload: at 42 hives the two series
