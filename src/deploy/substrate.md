@@ -16,7 +16,7 @@ alongside the hive config.
 
 | Requirement | Why | How to check |
 |---|---|---|
-| Kubernetes with `ClusterTrustBundle`, `ClusterTrustBundleProjection` and `PodCertificateRequest` feature gates and `certificates.k8s.io/v1beta1` enabled | actor and client identities are pod certificates (SPIFFE); the podcert controller does not start without them. Still off by default as of Kubernetes 1.36 | `kubectl get --raw /metrics \| grep 'kubernetes_feature_enabled{name="PodCertificateRequest"'` and `kubectl api-resources --api-group=certificates.k8s.io`. Managed control planes (OKE, LKE) need the provider to enable them; OpenShift needs a `FeatureGate` CR |
+| Kubernetes serving `PodCertificateRequest` and `ClusterTrustBundle` in `certificates.k8s.io`, and kubelets projecting `clusterTrustBundle` volumes | hive's, the router's and the workers' identities are pod certificates (SPIFFE); the podcert controller does not start without them. **Kubernetes ≥ 1.37:** GA under `certificates.k8s.io/v1` and on by default. **1.35 to 1.36:** beta, only with the `PodCertificateRequest`, `ClusterTrustBundle` and `ClusterTrustBundleProjection` feature gates and `certificates.k8s.io/v1beta1` turned on; managed control planes (OKE, LKE) typically need a provider support request for that. **1.34:** `PodCertificateRequest` is alpha (`v1alpha1`) only, which is not enough | `kubectl api-resources --api-group=certificates.k8s.io` lists `podcertificaterequests` and `clustertrustbundles`; `kubectl api-versions \| grep certificates.k8s.io` shows which of `v1` / `v1beta1` serves them. Check that the Substrate release you pin supports both the API version your cluster serves and its Kubernetes minor version: a 1.37 cluster may serve only `v1`, an older podcert controller that asks for `v1beta1` will not start, and the beta request fields changed between minor versions. OpenShift before the GA rebase needs a `FeatureGate` CR |
 | Standard Linux nodes with **cgroup v2** for the `gvisor` class | `ateworker-gvisor` runs `runsc` inside the worker pod; there is no kernel floor beyond ≥ 5.8 | `kubectl get nodes -o jsonpath='{.items[*].status.nodeInfo.kernelVersion}'`; `stat -fc %T /sys/fs/cgroup` on a node → `cgroup2fs` |
 | `/dev/kvm` on nodes for the `microvm` class | Kata on Cloud Hypervisor guests; `atelet` advertises the `ate.dev/kvm` device only where it exists | `kubectl get nodes -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.allocatable.ate\.dev/kvm}{"\n"}{end}'` after install |
 | Nodes trusted to run worker pods with `SYS_ADMIN` and `NET_ADMIN` | workers are `privileged: false` but keep those two for mounts and networking | on OpenShift, an SCC granting them to the `ate-system` worker ServiceAccount |
@@ -26,9 +26,14 @@ alongside the hive config.
 
 ### Which hive clusters qualify (survey 2026-11-11)
 
+Since that survey one hosted cluster has moved to Kubernetes 1.37, which
+serves the podcert APIs under `certificates.k8s.io/v1` by default; the others
+remain on 1.36 without them (#17933). The hive-side preflight reports which
+case a cluster is in at boot.
+
 | cluster | kernel / Kubernetes | `gvisor` | `microvm` |
 |---|---|---|---|
-| hive-oke | OL9, UEK8 6.12, k8s 1.34.10 | yes, once the podcert feature gates are enabled on the OKE control plane | needs KVM-capable shapes (bare metal or nested virtualisation) |
+| hive-oke | OL9, UEK8 6.12, k8s 1.34.10 | yes, once on Kubernetes ≥ 1.37, or ≥ 1.35 with the podcert feature gates enabled on the control plane (typically a provider support request) | needs KVM-capable shapes (bare metal or nested virtualisation) |
 | lke648397, hive-ci | Debian 13, 6.12 | yes; confirm the feature gates — LKE exposes no control-plane flags | KVM to confirm per plan |
 | vllm-d, a-ks-wec2 | RHCOS 9.x, 5.14 | possible: SCC for the worker capabilities + `FeatureGate` CR (TechPreviewNoUpgrade) | only on KVM-capable nodes |
 
