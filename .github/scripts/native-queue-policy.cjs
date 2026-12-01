@@ -7,11 +7,14 @@ const DCO_APP_ID = 1861;
 // `pull_request_target` is blocked by default on public repositories from
 // 2026-12-02, so the plain `pull_request` event is accepted beside it.
 const PR_EVENTS = ['pull_request', 'pull_request_target'];
-// The PR verifier also runs from `workflow_dispatch` (the github.token autofix
-// path, where no PR event fires); that run is a legitimate source of evidence.
+// Events of the retired pr-verifier.yml (#19040). Its check runs are still
+// accepted on heads that carry one from before the retirement; a new head
+// gets `verify PR contents` only as the hive's commit status.
 const LEGACY_VERIFIER_EVENTS = ['pull_request', 'pull_request_target', 'workflow_dispatch'];
-// Contexts the hive may post as a commit status instead of an Actions check
-// run. During migration either provider satisfies the context.
+// Contexts the hive posts as a commit status instead of an Actions check run.
+// Either provider satisfies the context, and with pr-verifier.yml retired the
+// hive status is the only one a new head gets: HIVE_PR_GATE_CREATOR_LOGIN must
+// be set, or `verify PR contents` stays missing.
 const HIVE_STATUS_CHECKS = new Set(['verify PR contents']);
 // Repository variable naming the App bot login whose statuses count as hive
 // evidence. Installations use differently named Apps, so it is configuration.

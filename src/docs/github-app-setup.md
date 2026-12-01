@@ -253,6 +253,14 @@ Do this before 2026-12-02 for every repository whose required `verify PR content
 5. **Pin the context to the App (recommended).** In the branch rule or ruleset, set the source of the required `verify PR contents` check to the Hive App instead of "any source". Only the Hive App's status then satisfies it. Do this only after step 4 shows the hive's status on new heads: from that moment the workflow's own check run no longer counts, and a repository whose hive is in `shadow` or `off` would block every merge.
 6. **Roll back** by setting `mode: shadow` (or `off`) and, if step 5 was done, setting the check's source back to any source.
 
+### Retire the verifier workflow
+
+Once `enforce` is verified on real PRs, the `pull_request_target` verifier workflow is a second source of the same required names, and from the cutoff its runs are never created. Retire it in the repository:
+
+1. Delete the workflow (Hive's own `.github/workflows/pr-verifier.yml` was deleted in [#19040](https://github.com/hivecommons/hive/issues/19040)). Do not move it to `pull_request` under the same job name: it would post a second `verify PR contents` that can disagree with the hive's, and on a fork PR its read-only token cannot write the check runs at all. If you want an informational copy, give its job and check runs names no branch rule requires.
+2. Remove anything that only existed to re-run the verifier after a `github.token` push (a `workflow_dispatch` of the verifier, or a step that records the verifier's context itself). The backstop sweep posts the gate on such heads.
+3. Keep the hive in `enforce` from then on. In `shadow` or `off` no source posts `verify PR contents`, and every PR waits on it.
+
 ## Install and configure Hive
 
 1. After creating the app, note the **App ID**, **Client ID**, and app slug from the app page/URL.
