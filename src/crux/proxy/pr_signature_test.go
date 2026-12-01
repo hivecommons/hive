@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -110,6 +111,47 @@ func TestEnsureAgentPRSignatureREST(t *testing.T) {
 			// Idempotent: a signed body is forwarded as it is.
 			if again := sentBody(t, lp.GitHubProxy, restReq(tc.method, tc.path, got), "quality"); again != got {
 				t.Fatalf("second pass changed the body:\n%s\n%s", got, again)
+			}
+		})
+	}
+}
+
+// A body edit that is already signed needs no ownership lookup: the cheap
+// check runs first on REST, as it does on GraphQL. An unsigned one still
+// looks the PR up, once, before it is signed.
+func TestEnsureAgentPRSignatureRESTLooksUpOnlyWhenSigning(t *testing.T) {
+	signed := jsonBody(t, map[string]any{"body": proxyWantBody})
+	unsigned := jsonBody(t, map[string]any{"body": proxyAgentBody})
+	for _, tc := range []struct {
+		name, body string
+		lookups    int32
+		forwarded  string // "" = signed
+	}{
+		{"already signed", signed, 0, signed},
+		{"unsigned", unsigned, 1, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lp := signatureProxy(pullHiveJSON, prNodeHiveJSON)
+			var ownership int32
+			lp.SetReviewThreadGuard(ReviewThreadGuard{HiveLogins: func() []string {
+				atomic.AddInt32(&ownership, 1)
+				return []string{hiveAppLogin}
+			}})
+			got := sentBody(t, lp.GitHubProxy, restReq("PATCH", "/repos/o/r/pulls/7", tc.body), "quality")
+			if n := atomic.LoadInt32(&lp.restCalls); n != tc.lookups {
+				t.Fatalf("PR lookups = %d, want %d", n, tc.lookups)
+			}
+			if n := atomic.LoadInt32(&ownership); n != tc.lookups {
+				t.Fatalf("ownership checks = %d, want %d", n, tc.lookups)
+			}
+			if tc.forwarded != "" {
+				if got != tc.forwarded {
+					t.Fatalf("forwarded %q, want it unchanged", got)
+				}
+				return
+			}
+			if body, _ := restBodyField(t, got); body != proxyWantBody {
+				t.Fatalf("forwarded body = %q, want %q", body, proxyWantBody)
 			}
 		})
 	}
