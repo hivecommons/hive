@@ -141,6 +141,7 @@ func applyStageDriverOptions(opts *automerge.Options, cfg, live *config.Config, 
 	opts.HumanMergeOwnerApproval = func(repo string) bool { return cfg.AutoMerge.HumanMergeOwnerApprovalFor(repo) }
 	opts.HumanMergeRule = func() prstage.HumanMergeRule { return humanMergeRuleFor(cfg) }
 	opts.RequireCurrentBase = func(repo string) bool { return cfg.AutoMerge.RequireCurrentBaseFor(repo) }
+	opts.ReviewRequestChanges = func(repo string) bool { return cfg.RepoRequestsChanges(repo) }
 }
 
 // repoAutoMergeEnabledFunc is the per-repository auto-merge switch

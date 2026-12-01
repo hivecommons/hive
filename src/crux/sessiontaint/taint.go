@@ -47,6 +47,9 @@ const (
 type Source string
 
 const (
+	// SourceKickTarget is S0: a sandboxed kick started against a private
+	// target repository (or one whose visibility could not be established).
+	SourceKickTarget Source = "kick-target"
 	// SourceCanaryHit is S3: the existing canary leak handler saw a planted
 	// token.
 	SourceCanaryHit Source = "canary-hit"

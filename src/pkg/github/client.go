@@ -388,6 +388,10 @@ type Client struct {
 	// Features-tab edit gates the next relay request without a rebuild. nil
 	// or empty means the gate is off.
 	reviewRequireLabelsFn func() []string
+	// reviewRequestChangesFn reports whether a repo set
+	// project.repo_policies[].review_event: request_changes
+	// (hivecommons/hive#20137), read live. nil reads as comment everywhere.
+	reviewRequestChangesFn func(repo string) bool
 	// prAuthz gates PR-open requests from the request-file watcher against the
 	// per-agent ACMM write-policy + forge-resistance. nil fails closed. Set by
 	// StartPRRequestWatcher.
@@ -453,6 +457,10 @@ type Client struct {
 	// prOpenedDetailHook is the richer sibling of prOpenedHook (body and
 	// handoff summary included), used by PR follow-up resume (#9583).
 	prOpenedDetailHook atomic.Pointer[PROpenedDetailHook]
+	// relayOpenedPR, when set, reports whether the relay itself opened
+	// repo#number for a lane (audit trail, reused PRs excluded). The
+	// person's-PR base gate counts such a PR as the hive's (#20634).
+	relayOpenedPR atomic.Pointer[RelayOpenedPRLookup]
 	// agentActionHook is told of each push and comment the relay made for an
 	// agent (agent_action_hook.go).
 	agentActionHook        atomic.Pointer[AgentActionHook]
@@ -495,12 +503,12 @@ type Client struct {
 	// the per-agent push-capability policy + forge-resistance. nil fails closed.
 	// Set by StartReviewRequestWatcher.
 	reviewAuthz ReviewRequestAuthorizer
-	// sandboxSpoolIssueAuthz and sandboxSpoolTopic serve the issue and topic
-	// kinds of the sandbox request spool (hivecommons/hive#18572, #18573).
-	// Set by SetSandboxSpoolRelays; nil refuses the kind.
+	// Sandbox spool handlers and authorizer are guarded for concurrent setup
+	// and dispatch. A nil handler refuses its request kind.
 	sandboxSpoolMu         sync.Mutex
 	sandboxSpoolIssueAuthz IssueRequestAuthorizer
 	sandboxSpoolTopic      SandboxTopicHandler
+	sandboxSpoolStep       func(path, agent string)
 	// reviewBots is classification.review_bots (hivecommons/hive#7360): the
 	// external review-bot logins whose threads the hive may reply in and
 	// resolve. Zero value = feature off: the monitor reports nothing and the

@@ -373,11 +373,50 @@ func ownerReEngageCooldown(cfg *config.Config, name string) time.Duration {
 // agentAvailability only when that list is configured.
 // It returns "" when no candidate is reachable, which tells the caller to leave
 // the PR alone rather than spend budget nobody can answer.
+//
+// A candidate whose mode cannot push to a PR branch (config.AgentPushBlocked,
+// e.g. an ISSUES_ONLY scanner) is never chosen: its token is minted without
+// contents: write, so the rework could never land (hivecommons/hive#20677).
+// Only when a candidate was skipped for that reason are the enabled builder
+// lanes in review.PushCapableFixerFallbacks tried last, so a hive where nobody
+// is push-blocked routes exactly as before.
 func resolveRedPRFixer(cfg *config.Config, owner string, available func(string) bool) string {
+	return resolveRedPRFixerWith(cfg, owner, available, false)
+}
+
+// resolvePushCapableRedPRFixer asks about capability, not liveness: the
+// first candidate that could take the PR's rework once it is free. Unlike
+// resolveRedPRFixer with a nil availability, a candidate must also be a
+// configured, enabled, unpaused, kickable agent, so a disabled fallback never
+// counts as a pusher.
+func resolvePushCapableRedPRFixer(cfg *config.Config, owner string) string {
+	return resolveRedPRFixerWith(cfg, owner, nil, true)
+}
+
+func resolveRedPRFixerWith(cfg *config.Config, owner string, available func(string) bool, requireConfigured bool) string {
 	candidates := []string{redPRFixOwner(owner), strings.TrimSpace(cfg.Review.FixerAgent), review.DefaultFixerAgent}
 	candidates = append(candidates, cfg.Review.EffectiveFixerFallbackAgents()...)
+	blocked := false
 	for _, c := range candidates {
 		if c == "" {
+			continue
+		}
+		if cfg.AgentPushBlocked(c) {
+			blocked = true
+			continue
+		}
+		if requireConfigured && !configuredFixerAgent(cfg, c) {
+			continue
+		}
+		if available == nil || available(c) {
+			return c
+		}
+	}
+	if !blocked {
+		return ""
+	}
+	for _, c := range review.PushCapableFixerFallbacks {
+		if !pushCapableBuilderLane(cfg, c) {
 			continue
 		}
 		if available == nil || available(c) {
@@ -385,6 +424,43 @@ func resolveRedPRFixer(cfg *config.Config, owner string, available func(string) 
 		}
 	}
 	return ""
+}
+
+// configuredFixerAgent reports whether name is an agent of this hive that a
+// fix kick could reach once it is free: configured, enabled, not paused, not
+// on-demand, and taking governor kicks.
+func configuredFixerAgent(cfg *config.Config, name string) bool {
+	if cfg == nil {
+		return false
+	}
+	ac, ok := cfg.Agents[name]
+	return ok && ac.Enabled && !ac.Paused && !ac.OnDemand && ac.UsesGovernorKick()
+}
+
+// noPushCapableReworkReason is the hand-to-a-person reason PR rework records
+// when the agent that opened the PR cannot push in its mode and no
+// push-capable agent can take the rework (hivecommons/hive#20677).
+const noPushCapableReworkReason = "the agent that opened it cannot push to the PR branch in its mode and no push-capable agent is available"
+
+// pushCapableBuilderLane reports whether a built-in fallback lane may take
+// PR-branch rework: it must be a configured, enabled, unpaused agent whose
+// mode can push. Unlike the configured candidates, a built-in name the hive
+// never configured is not an agent at all.
+func pushCapableBuilderLane(cfg *config.Config, name string) bool {
+	return configuredFixerAgent(cfg, name) && cfg.AgentInteractionMode(name).CanPush()
+}
+
+// noPushCapableRedPRFixer reports whether a red PR has NO agent that could push
+// its repair, whatever their runtime liveness: every candidate's mode is
+// push-blocked. The escalation sweep hands such a PR to a human at once rather
+// than spending its re-dispatch budget on agents that cannot push
+// (hivecommons/hive#20677). Busy or paused agents do not count here: that is
+// backpressure, retried on a later pass.
+func noPushCapableRedPRFixer(cfg *config.Config, owner string) bool {
+	if cfg == nil || !cfg.AgentPushBlocked(redPRFixOwner(owner)) {
+		return false
+	}
+	return resolvePushCapableRedPRFixer(cfg, owner) == ""
 }
 
 // redPRFixOwnSignoffExec is the `git rebase --exec` step the no-dco repair
@@ -401,9 +477,20 @@ const redPRFixOwnSignoffExec = stagelabels.OwnSignoffRebaseExec
 // (shouldHoldAgentPR): then green CI does not merge it, and the kick must not
 // promise that it will (hivecommons/hive#20044).
 func redPRFixKick(o escalation.Observation, rerouted, held bool) string {
+	return redPRFixKickFor(o, rerouted, false, held)
+}
+
+// redPRFixKickFor is redPRFixKick with the reason a rerouted repair left its
+// owner: ownerCannotPush says the owner's mode cannot push to the branch
+// (hivecommons/hive#20677), so the owner's findings on the PR are input to
+// this repair rather than the repair itself.
+func redPRFixKickFor(o escalation.Observation, rerouted, ownerCannotPush, held bool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "🔴 FIX-BEFORE-NEW — %s#%d is red and has not moved\n\n", o.Repo, o.Number)
-	if rerouted {
+	switch {
+	case rerouted && ownerCannotPush:
+		fmt.Fprintf(&b, "Its owning agent (%s) cannot push to this branch in its current mode, so this repair is routed to you. Treat any findings it left on the PR as advisory input.\n\n", redPRFixOwner(o.Agent))
+	case rerouted:
 		fmt.Fprintf(&b, "Its owning agent (%s) is not reachable right now, so this repair is routed to you.\n\n", redPRFixOwner(o.Agent))
 	}
 	b.WriteString("Repair it BEFORE claiming new issues or opening any new PR:\n")
@@ -545,7 +632,8 @@ func deliverReEngagement(
 		return false
 	}
 	held := shouldHoldAgentPR(redPRFixOwner(o.Agent), o.Repo, cfg.ACMMLevelOrZero(), cfg.AgentOwnsRepo, cfg.IsRedTeamAgent)
-	if err := kicker.Kick(fixer, redPRFixKick(o, fixer != redPRFixOwner(o.Agent), held)); err != nil {
+	kick := redPRFixKickFor(o, fixer != redPRFixOwner(o.Agent), cfg.AgentPushBlocked(redPRFixOwner(o.Agent)), held)
+	if err := kicker.Kick(fixer, kick); err != nil {
 		if logger != nil {
 			level := slog.LevelWarn
 			// Pool contention is expected backpressure: retry on a later sweep.
@@ -667,6 +755,11 @@ func runEscalationSweep(
 		if (i >= itemCount || !isHiveAgentAuthor(cfg, pr.Author)) && pr.ReporterTrustReason == "" {
 			continue
 		}
+		// No agent can push this PR's repair: escalate now instead of
+		// re-dispatching rework that would be refused (#20677).
+		// Resolve the owner the way the ci-failing row does (prFixAgent), so
+		// the sweep and the FIX-BEFORE-NEW row agree on who can push.
+		o.NoPushCapableFixer = o.Red && noPushCapableRedPRFixer(cfg, prFixAgent(*pr, o.Agent))
 		obs = append(obs, o)
 		meta[escalation.Key(o.Repo, o.Number)] = prMeta{checks: o.FailingChecks}
 	}
@@ -724,6 +817,7 @@ func runEscalationSweep(
 			Excerpt:       excerpt,
 			Exhausted:     r.Exhausted,
 			ReEngagements: r.ReEngagements,
+			NoPusher:      r.NoPusher,
 		}
 		body := escalation.CommentBody(ev)
 		afterReviewerPass := false
@@ -753,10 +847,14 @@ func runEscalationSweep(
 		recordBlocked(ctx, rec, cfg.Project.Org, o.Repo, o.Number, r.Attempts, meta[key].checks)
 		logger.Info("fix loop escalated to human",
 			"repo", o.Repo, "pr", o.Number, "attempts", r.Attempts,
-			"failing_checks", strings.Join(meta[key].checks, ","))
+			"failing_checks", strings.Join(meta[key].checks, ","),
+			"no_push_capable_fixer", r.NoPusher)
 		if notifier != nil {
 			title := "Fix loop escalated"
 			detail := fmt.Sprintf("%s#%d red on %d fix attempts — needs a human (see PR comment for the raw error)", o.Repo, o.Number, r.Attempts)
+			if r.NoPusher {
+				detail = fmt.Sprintf("%s#%d is red and no agent of this hive can push its fix — needs a human (see PR comment)", o.Repo, o.Number)
+			}
 			if afterReviewerPass {
 				// Materially more urgent than a first escalation: a reviewer
 				// has already had its one pass, so nothing automated remains
@@ -2295,6 +2393,10 @@ func installReviewRelaySettings(client *github.Client, cfg *config.Config, logge
 	// review.require_labels (PR approval allow-list): the relay's half of the
 	// gate, read live so a Features-tab edit applies to the next request.
 	client.SetReviewRequireLabels(func() []string { return cfg.Review.RequireLabels })
+	// project.repo_policies[].review_event (hivecommons/hive#20137): post a
+	// blocking verdict as REQUEST_CHANGES on the repos that opted in. Read
+	// live so a config reload applies to the next request.
+	client.SetReviewRequestChanges(func(repo string) bool { return cfg.RepoRequestsChanges(repo) })
 }
 
 // installReviewVerdictSettings installs what the verdict writer judges a
@@ -3048,6 +3150,8 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 		FixerPushesWorkflows: reviewFixerPushesWorkflows(cfg),
 		PRChangedFiles:       reviewFixChangedFiles(ctx, ghr),
 		WorkflowsLanes:       cfg.WorkflowsCapableLanes,
+		FixerPushBlocked:     cfg.AgentPushBlocked,
+		FixerLanePushCapable: func(name string) bool { return pushCapableBuilderLane(cfg, name) },
 		PostComments:         cfg.Review.PostComments,
 		WritingGuideSection:  cfg.Project.WritingGuideSection(),
 		FixHumanPRs:          cfg.Review.FixHumanPRsEnabled(),

@@ -1,0 +1,107 @@
+# A Tekton docker-build pipeline in the shape Konflux and Pipelines-as-Code
+# repositories use: a bundle-resolved init task, a clone with retries, a
+# when-expression and workspaces, an inline build task that reads a Secret,
+# a matrix scan, results and a finally task. A Secret document follows.
+# Used by importer_test.go.
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: docker-build
+spec:
+  params:
+    - name: git-url
+      type: string
+      description: Source Repository URL
+    - name: revision
+      type: string
+      default: ""
+    - name: output-image
+      type: string
+      description: Fully qualified image name
+    - name: build-args
+      type: array
+      default: []
+    - name: registry-token
+      type: string
+      default: "s3cr3t-value"
+  results:
+    - name: IMAGE_URL
+      value: $(tasks.build-container.results.IMAGE_URL)
+  workspaces:
+    - name: workspace
+    - name: git-auth
+      optional: true
+  tasks:
+    - name: init
+      taskRef:
+        resolver: bundles
+        params:
+          - name: name
+            value: init
+          - name: bundle
+            value: quay.io/konflux-ci/tekton-catalog/task-init:0.2
+          - name: kind
+            value: task
+      params:
+        - name: image-url
+          value: $(params.output-image)
+    - name: clone-repository
+      runAfter: [init]
+      retries: 2
+      timeout: 30m
+      when:
+        - input: $(tasks.init.results.build)
+          operator: in
+          values: ["true"]
+      taskRef:
+        name: git-clone
+      params:
+        - name: url
+          value: $(params.git-url)
+        - name: revision
+          value: $(params.revision)
+      workspaces:
+        - name: output
+          workspace: workspace
+        - name: basic-auth
+          workspace: git-auth
+    - name: build-container
+      runAfter: [clone-repository]
+      timeout: 48h
+      params:
+        - name: COMMIT
+          value: $(tasks.clone-repository.results.commit)
+      taskSpec:
+        params:
+          - name: COMMIT
+        steps:
+          - name: build
+            image: quay.io/buildah/stable:v1
+            script: |
+              buildah bud -t $(params.output-image) . && rm -rf /var/lib/containers
+            env:
+              - name: REGISTRY_AUTH
+                valueFrom:
+                  secretKeyRef:
+                    name: registry-credentials
+                    key: auth
+    - name: scan
+      runAfter: [build-container]
+      onError: continue
+      matrix:
+        params:
+          - name: arch
+            value: [amd64, arm64]
+      taskRef:
+        name: clair-scan
+  finally:
+    - name: show-summary
+      taskRef:
+        name: summary
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: registry-credentials
+stringData:
+  auth: hunter2-super-secret

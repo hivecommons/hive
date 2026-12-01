@@ -40,6 +40,7 @@ const (
 type topRepoAssociation struct {
 	TopRepo           string
 	TopRepoURL        string
+	TopRepoUpdatedAt  string
 	Affiliation       string
 	AffiliationSource string
 	// AffiliationConfidence is colony's confidence for a colony:<provider>
@@ -61,9 +62,11 @@ func userTopRepoAssociation(u *SaaSUser, _ []RegistryEntry) topRepoAssociation {
 	if u == nil {
 		return topRepoAssociation{}
 	}
+	cache := userTopRepoCache(u)
 	assoc := topRepoAssociation{
-		TopRepo:               strings.TrimSpace(u.TopRepo),
-		TopRepoURL:            strings.TrimSpace(u.TopRepoURL),
+		TopRepo:               strings.TrimSpace(cache.TopRepo),
+		TopRepoURL:            strings.TrimSpace(cache.TopRepoURL),
+		TopRepoUpdatedAt:      strings.TrimSpace(cache.UpdatedAt),
 		Affiliation:           strings.TrimSpace(u.Affiliation),
 		AffiliationSource:     strings.TrimSpace(u.AffiliationSource),
 		AffiliationConfidence: strings.TrimSpace(u.AffiliationConfidence),
@@ -124,10 +127,11 @@ func topRepoRefreshDue(u *SaaSUser, now time.Time) bool {
 	if u == nil {
 		return false
 	}
-	if strings.TrimSpace(u.TopRepo) != "" && (strings.TrimSpace(u.Affiliation) == "" || strings.TrimSpace(u.AffiliationSource) == "") {
+	cache := userTopRepoCache(u)
+	if strings.TrimSpace(cache.TopRepo) != "" && (strings.TrimSpace(u.Affiliation) == "" || strings.TrimSpace(u.AffiliationSource) == "") {
 		return true
 	}
-	stamp := strings.TrimSpace(u.TopRepoUpdatedAt)
+	stamp := strings.TrimSpace(cache.UpdatedAt)
 	if stamp == "" {
 		return true
 	}
@@ -155,34 +159,6 @@ func (s *HubServer) refreshUserTopRepo(ctx context.Context, u *SaaSUser, now tim
 		return err
 	}
 	return saveUserTopRepoCache(u, assoc, now)
-}
-
-func saveUserTopRepoCache(u *SaaSUser, assoc topRepoAssociation, now time.Time) error {
-	if u == nil {
-		return fmt.Errorf("nil user")
-	}
-	// Serialized with profile edits and user deletion, so a refresh neither
-	// loses a concurrent edit nor writes a deleted user back.
-	customerProfileMu.Lock()
-	defer customerProfileMu.Unlock()
-	latest := loadSaaSUser(userCanonicalID(u))
-	if latest == nil && userCanonicalID(u) != u.GitHubUsername {
-		latest = loadSaaSUser(u.GitHubUsername)
-	}
-	if latest == nil {
-		return nil // deleted while the refresh ran
-	}
-	latest.TopRepo = assoc.TopRepo
-	latest.TopRepoURL = assoc.TopRepoURL
-	latest.Affiliation = assoc.Affiliation
-	latest.AffiliationSource = assoc.AffiliationSource
-	latest.AffiliationConfidence = assoc.AffiliationConfidence
-	latest.CNCFContributions = assoc.CNCFContributions
-	latest.ProfileBio = assoc.ProfileBio
-	latest.ProfileLocation = assoc.ProfileLocation
-	latest.PublicActivity = assoc.PublicActivity
-	latest.TopRepoUpdatedAt = now.UTC().Format(time.RFC3339)
-	return saveSaaSUser(latest)
 }
 
 type topRepoProfile struct {

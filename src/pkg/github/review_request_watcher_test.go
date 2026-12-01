@@ -640,6 +640,19 @@ func TestReviewRequestWatcher_MalformedVerdictRefusesWholeRequest(t *testing.T) 
 	}
 }
 
+// A verdict rejected for a malformed beads_filed element must be told the
+// element shape, not only that the array exists: the example's empty array left
+// the reviewer guessing and it resubmitted the same bad bead six times
+// (hivecommons/hive#20823).
+func TestMalformedVerdictRefusalShowsListItemShapes(t *testing.T) {
+	got := malformedVerdictRefusal(fmt.Errorf("beads_filed[0].type: is required; beads_filed[0].title: is required"))
+	for _, want := range []string{review.VerdictSchemaExample, review.VerdictBeadFiledItemExample, review.VerdictPROpenedItemExample, "task, bug, advisory, feature"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("refusal %q must contain %q", got, want)
+		}
+	}
+}
+
 // The per-head backstop: once a head carries its quota of hive reviews, a
 // further top-level review from an agent is denied without touching the API,
 // whatever the agent's prompt said. A new head lifts the denial.

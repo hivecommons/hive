@@ -93,6 +93,46 @@ func (c *Client) sandboxSpoolRelays() (IssueRequestAuthorizer, SandboxTopicHandl
 	return c.sandboxSpoolIssueAuthz, c.sandboxSpoolTopic
 }
 
+// SetSandboxStepHandler installs the handler for staged sandbox step requests.
+// The agent is taken from the trusted manifest, not the request. The handler
+// writes a result next to path and settles the staged request.
+func (c *Client) SetSandboxStepHandler(handler func(path, agent string)) {
+	if c == nil {
+		return
+	}
+	c.sandboxSpoolMu.Lock()
+	defer c.sandboxSpoolMu.Unlock()
+	c.sandboxSpoolStep = handler
+}
+
+func (c *Client) processSandboxStepDir(ctx context.Context, dir, agent string, nowFn func() time.Time) {
+	c.sandboxSpoolMu.Lock()
+	handler := c.sandboxSpoolStep
+	c.sandboxSpoolMu.Unlock()
+	for _, path := range spoolRequestPaths(dir) {
+		if ctx.Err() != nil {
+			return
+		}
+		if handler != nil {
+			handler(path, agent)
+			continue
+		}
+		resp := struct {
+			OK    bool   `json:"ok"`
+			Error string `json:"error"`
+			At    string `json:"at"`
+		}{Error: "no sandbox step handler configured", At: nowFn().UTC().Format(time.RFC3339)}
+		b, err := json.Marshal(resp)
+		if err != nil {
+			continue
+		}
+		if err := writeRequestFile(strings.TrimSuffix(path, ".json")+".result.json", b); err != nil {
+			continue
+		}
+		_ = os.Rename(path, path+".rejected")
+	}
+}
+
 // spoolRequestPaths lists the requests waiting in a staging dir.
 func spoolRequestPaths(dir string) []string {
 	entries, err := os.ReadDir(dir)

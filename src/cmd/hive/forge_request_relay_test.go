@@ -253,7 +253,7 @@ func TestForgeRelayMalformedAndUnsafeFiles(t *testing.T) {
 func TestForgeRelayIssueKinds(t *testing.T) {
 	h := newRelayHarness(t)
 	dir := h.relay.issueDir
-	create := writeRelayRequest(t, dir, "1.json", github.IssueRequest{Repo: "widgets", Title: "New", Body: "b", Labels: []string{"kind/bug"}, Agent: "worker"})
+	create := writeRelayRequest(t, dir, "1.json", github.IssueRequest{Repo: "widgets", Title: "Broken widget rendering", Body: "Widgets disappear after the page reloads.", Labels: []string{"kind/bug"}, Agent: "worker"})
 	comment := writeRelayRequest(t, dir, "2.json", github.IssueRequest{Kind: "comment", Repo: "widgets", Number: 5, Body: "hi", Agent: "worker"})
 	label := writeRelayRequest(t, dir, "3.json", github.IssueRequest{Kind: "label", Repo: "widgets", Number: 5, Labels: []string{"kind/bug"}, RemoveLabels: []string{"triage"}, Agent: "worker"})
 	h.relay.scanOnce(context.Background())
@@ -263,7 +263,7 @@ func TestForgeRelayIssueKinds(t *testing.T) {
 	if !resp.OK || resp.Number != 77 {
 		t.Errorf("create resp = %+v", resp)
 	}
-	if len(h.writer.issues) != 1 || h.writer.issues[0] != "New" {
+	if len(h.writer.issues) != 1 || h.writer.issues[0] != "Broken widget rendering" {
 		t.Errorf("issues = %v", h.writer.issues)
 	}
 	if got := h.writer.labels[0]; len(got) != 2 || got[0] != "kind/bug" || got[1] != config.OriginLabelForAgent("worker") {
@@ -283,7 +283,7 @@ func TestForgeRelayIssueKinds(t *testing.T) {
 func TestForgeRelayIssueCreateLabelFailureKeepsNumber(t *testing.T) {
 	h := newRelayHarness(t)
 	h.writer.issueErr = fmt.Errorf("%w: boom", forge.ErrLabelsNotApplied)
-	path := writeRelayRequest(t, h.relay.issueDir, "1.json", github.IssueRequest{Repo: "widgets", Title: "New", Agent: "worker"})
+	path := writeRelayRequest(t, h.relay.issueDir, "1.json", github.IssueRequest{Repo: "widgets", Title: "Broken widget rendering", Body: "Widgets disappear after the page reloads.", Agent: "worker"})
 	h.relay.scanOnce(context.Background())
 
 	var resp github.IssueResponse
@@ -292,6 +292,50 @@ func TestForgeRelayIssueCreateLabelFailureKeepsNumber(t *testing.T) {
 		t.Errorf("resp = %+v, want OK with the created number and the label error", resp)
 	}
 	assertExists(t, path, false)
+}
+
+func TestForgeRelayRejectsIssueProbesBeforeAuthorization(t *testing.T) {
+	t.Setenv("HIVE_ISSUE_MIN_TITLE_LENGTH", "8")
+	t.Setenv("HIVE_ISSUE_MIN_BODY_LENGTH", "20")
+	cases := []struct {
+		name, title, body, field string
+		lowMinimums              bool
+	}{
+		{"short title", "broken", "Widgets disappear after the page reloads.", "title", false},
+		{"short body", "Broken widget rendering", "broken", "body", false},
+		{"x title", "x", "Widgets disappear after the page reloads.", "title", true},
+		{"test title", "test", "Widgets disappear after the page reloads.", "title", true},
+		{"foo title", "foo", "Widgets disappear after the page reloads.", "title", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.lowMinimums {
+				t.Setenv("HIVE_ISSUE_MIN_TITLE_LENGTH", "1")
+				t.Setenv("HIVE_ISSUE_MIN_BODY_LENGTH", "1")
+			}
+			h := newRelayHarness(t)
+			authorized := false
+			h.relay.issueAuthz = func(string, int, string) error {
+				authorized = true
+				return nil
+			}
+			path := writeRelayRequest(t, h.relay.issueDir, "1.json", github.IssueRequest{
+				Repo: "widgets", Title: tc.title, Body: tc.body, Agent: "worker",
+			})
+			h.relay.scanOnce(context.Background())
+
+			var resp github.IssueResponse
+			readRelayResult(t, path, &resp)
+			if resp.OK || !strings.Contains(strings.ToLower(resp.Error), tc.field) {
+				t.Errorf("resp = %+v, want actionable %s error", resp, tc.field)
+			}
+			if authorized || len(h.writer.issues) != 0 {
+				t.Errorf("rejected request reached authorization or forge: authorized=%v issues=%v", authorized, h.writer.issues)
+			}
+			assertExists(t, path, false)
+			assertExists(t, path+".bad", true)
+		})
+	}
 }
 
 func TestForgeRelayIssueRefusals(t *testing.T) {
@@ -306,15 +350,15 @@ func TestForgeRelayIssueRefusals(t *testing.T) {
 		"lgtm":            {github.IssueRequest{Kind: "label", Repo: "widgets", Number: 5, Labels: []string{"lgtm"}, Agent: "worker"}, false, ".bad", "hive-controlled"},
 		"approved":        {github.IssueRequest{Kind: "label", Repo: "widgets", Number: 5, Labels: []string{"approved-direction"}, Agent: "worker"}, false, ".bad", "hive-controlled"},
 		"needs-human off": {github.IssueRequest{Kind: "label", Repo: "widgets", Number: 5, RemoveLabels: []string{"needs-human"}, Agent: "worker"}, false, ".bad", "hive-controlled"},
-		"stage on create": {github.IssueRequest{Repo: "widgets", Title: "t", Labels: []string{"stage/010-actionable"}, Agent: "worker"}, false, ".bad", "hive-controlled"},
+		"stage on create": {github.IssueRequest{Repo: "widgets", Title: "Broken widget rendering", Body: "Widgets disappear after the page reloads.", Labels: []string{"stage/010-actionable"}, Agent: "worker"}, false, ".bad", "hive-controlled"},
 		"no title":        {github.IssueRequest{Repo: "widgets", Agent: "worker"}, false, ".bad", "requires repo and title"},
 		"no body":         {github.IssueRequest{Kind: "comment", Repo: "widgets", Number: 5, Agent: "worker"}, false, ".bad", "requires repo, number, and body"},
 		"no labels":       {github.IssueRequest{Kind: "label", Repo: "widgets", Number: 5, Agent: "worker"}, false, ".bad", "at least one label"},
 		"unsupported":     {github.IssueRequest{Kind: "close", Repo: "widgets", Number: 5, Agent: "worker"}, false, ".rejected", "not supported"},
-		"wrong agent":     {github.IssueRequest{Repo: "widgets", Title: "t", Agent: "intruder"}, false, ".denied", "authorization denied"},
-		"nil authz":       {github.IssueRequest{Repo: "widgets", Title: "t", Agent: "worker"}, true, ".denied", "fail closed"},
-		"unmanaged":       {github.IssueRequest{Repo: "other", Title: "t", Agent: "worker"}, false, ".rejected", "not managed"},
-		"out of scope":    {github.IssueRequest{Repo: "widgets", Title: "t", Agent: "worker"}, false, ".rejected", "repo rejected"},
+		"wrong agent":     {github.IssueRequest{Repo: "widgets", Title: "Broken widget rendering", Body: "Widgets disappear after the page reloads.", Agent: "intruder"}, false, ".denied", "authorization denied"},
+		"nil authz":       {github.IssueRequest{Repo: "widgets", Title: "Broken widget rendering", Body: "Widgets disappear after the page reloads.", Agent: "worker"}, true, ".denied", "fail closed"},
+		"unmanaged":       {github.IssueRequest{Repo: "other", Title: "Broken widget rendering", Body: "Widgets disappear after the page reloads.", Agent: "worker"}, false, ".rejected", "not managed"},
+		"out of scope":    {github.IssueRequest{Repo: "widgets", Title: "Broken widget rendering", Body: "Widgets disappear after the page reloads.", Agent: "worker"}, false, ".rejected", "repo rejected"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

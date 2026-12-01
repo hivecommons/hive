@@ -346,6 +346,12 @@ type Observation struct {
 	// fires for it. Sweep reads RequiredGreen to lift a needs-human the hive
 	// raised itself (Entry.RaisedHere) from it.
 	RequiredGreen bool
+	// NoPushCapableFixer marks a red PR that no agent of this hive can push a
+	// repair to: its owner's mode cannot push contents and no push-capable
+	// fixer is configured (hivecommons/hive#20677). Sweep escalates it as soon
+	// as CI has settled on the head, instead of spending the re-dispatch
+	// budget on agents whose pushes are refused.
+	NoPushCapableFixer bool
 }
 
 // MarkSharedFailures classifies each red observation's failing checks as
@@ -474,6 +480,10 @@ type Result struct {
 	// UnparkReason is the human-readable sentence explaining an Unparked
 	// result. Empty unless Unparked is set.
 	UnparkReason string
+	// NoPusher is set when no agent of this hive can push a repair to the PR
+	// (Observation.NoPushCapableFixer) on a settled red head. A NewlyEscala
+	// result with NoPusher is escalated for that reason, not for spent budget.
+	NoPusher bool
 	// BaseRedHold is set on the first pass that sees a head red only on
 	// checks that are also red on the base branch (Observation.BaseRedChecks
 	// covering every failing check). The caller posts BaseRedHoldCommentBody
@@ -792,7 +802,8 @@ func (s *Store) Sweep(obs []Observation, threshold int) map[string]Result {
 		// exhaustion on an unchanged red SHA is therefore escalation-worthy in
 		// its own right.
 		exhausted := e.ReEngagements >= MaxReEngagements
-		newly := !e.Escalated && (len(e.RedSHAs) >= threshold || exhausted)
+		noPusher := o.NoPushCapableFixer && !o.CIRunning
+		newly := !e.Escalated && (len(e.RedSHAs) >= threshold || exhausted || noPusher)
 		if newly {
 			// Remember which checks were shared at escalation time so a later
 			// pass can un-park the PR by itself once the shared incident
@@ -807,6 +818,7 @@ func (s *Store) Sweep(obs []Observation, threshold int) map[string]Result {
 			NeedsLabel:    e.Escalated && !e.LabelApplied,
 			ReEngagements: e.ReEngagements,
 			SharedChecks:  o.SharedChecks,
+			NoPusher:      noPusher,
 		}
 	}
 	// Prune PRs that left the open set (merged or closed) — but only once
@@ -1490,6 +1502,9 @@ type Evidence struct {
 	// hunting for a bug in the PR instead of in the delivery path
 	// (hivecommons/hive#9472).
 	ReEngagements int
+	// NoPusher selects the wording for an escalation raised because no agent
+	// of this hive can push a repair to the PR (hivecommons/hive#20677).
+	NoPusher bool
 }
 
 // CommentBody renders the escalation comment posted on the PR. It leads with
@@ -1560,7 +1575,10 @@ func commentBody(ev Evidence, h *ReviewerHandoff) string {
 	attempts := ev.Attempts
 	var b strings.Builder
 	b.WriteString("## 🛑 Fix loop escalated — human attention needed\n\n")
-	if ev.Exhausted {
+	if ev.NoPusher {
+		b.WriteString("This PR is red and no agent of this hive can push a fix to its branch: the agent that owns it runs in a mode whose credential cannot push contents, and no push-capable fixer agent is configured and enabled. ")
+		b.WriteString("Rather than re-dispatch rework that would be refused, the hive escalated it right away. Fix it by hand, or give the hive a push-capable fixer (`review.fixer_agent` / `review.fixer_fallback_agents`).\n\n")
+	} else if ev.Exhausted {
 		fmt.Fprintf(&b, "This PR has stayed red on the same commit through **%d delivered fix re-dispatch%s** with no new commit pushed (%d distinct red head%s seen). ", ev.ReEngagements, plural2(ev.ReEngagements), attempts, plural(attempts))
 	} else {
 		fmt.Fprintf(&b, "This PR has failed CI on **%d distinct fix attempts** (new commits, still red). ", attempts)

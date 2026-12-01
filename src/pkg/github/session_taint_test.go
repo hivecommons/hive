@@ -2,6 +2,9 @@ package github
 
 import (
 	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -93,5 +96,40 @@ func TestTaintDestinationAudienceUnresolvedIsPublicAndUncached(t *testing.T) {
 	}
 	if n := len(c.taintAudience.entries); n != 0 {
 		t.Errorf("failed lookup was cached (%d entries)", n)
+	}
+}
+
+// A source lookup (S0) reports a private repository as private and a public
+// one as public; a failed lookup, or no client at all, counts as private and
+// is not cached.
+func TestTaintSourceRepoPrivate(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/o/private":
+			_, _ = io.WriteString(w, `{"name":"private","private":true}`)
+		case "/repos/o/public":
+			_, _ = io.WriteString(w, `{"name":"public","private":false}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	c := newTestClient(t, srv, "o", []string{"private", "public"})
+	ctx := context.Background()
+	if !c.TaintSourceRepoPrivate(ctx, "o/private") {
+		t.Error("private repo reported public")
+	}
+	if c.TaintSourceRepoPrivate(ctx, "o/public") {
+		t.Error("public repo reported private")
+	}
+	if !c.TaintSourceRepoPrivate(ctx, "o/missing") {
+		t.Error("failed lookup must count as private")
+	}
+	if _, ok := c.taintAudience.get("o/missing", time.Now()); ok {
+		t.Error("failed lookup was cached")
+	}
+	var nilClient *Client
+	if !nilClient.TaintSourceRepoPrivate(ctx, "o/public") {
+		t.Error("nil client must count as private")
 	}
 }

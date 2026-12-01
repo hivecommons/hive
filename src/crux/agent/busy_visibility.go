@@ -676,6 +676,12 @@ func busyNoActivityStall(agent *AgentProcess, pane string, now time.Time) string
 				return ""
 			}
 			paneState = "pane shows a consent or blocking prompt"
+		case paneTUIMenuFooter(effectiveBackend(agent), pane) != "":
+			// A TUI menu keeps a selection caret that passes
+			// paneShowsInputPrompt (#13765), but the kick wait never accepts
+			// it: once its Escapes are spent every kick fails, and treating it
+			// as a ready prompt left the pane with no further restart (#20777).
+			paneState = "pane shows a TUI menu"
 		case paneShowsInputPrompt(pane):
 			return ""
 		default:

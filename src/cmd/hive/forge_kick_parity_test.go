@@ -83,7 +83,7 @@ func forgeReadKindRow(kind, tool string, number int) forgeKickParityRow {
 
 func forgeKickParityRows() []forgeKickParityRow {
 	return []forgeKickParityRow{
-		forgeIssueKindRow("issue", "`hive-open-issue ", github.IssueRequest{Repo: "widgets", Title: "New", Body: "b", Agent: "worker"}),
+		forgeIssueKindRow("issue", "`hive-open-issue ", github.IssueRequest{Repo: "widgets", Title: "Broken widget rendering", Body: "Widgets disappear after the page reloads.", Agent: "worker"}),
 		forgeIssueKindRow("comment", "`hive-open-issue comment <N> --repo <owner/repo>", github.IssueRequest{Kind: "comment", Repo: "widgets", Number: 5, Body: "hi", Agent: "worker"}),
 		forgeIssueKindRow("label", "`hive-open-issue ", github.IssueRequest{Kind: "label", Repo: "widgets", Number: 5, Labels: []string{"kind/bug"}, Agent: "worker"}),
 		{kind: "pr", served: true, kick: "`hive-open-pr",

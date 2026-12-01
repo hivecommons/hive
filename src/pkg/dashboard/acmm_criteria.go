@@ -103,8 +103,12 @@ var universalCriteria = []ACMMCriterion{
 		Patterns: []string{".claude/settings.json", ".claude/settings.local.json"}},
 	{ID: "acmm:mechanical-enforcement", Source: "acmm", Level: 3, Unscored: true, Category: "governance", Name: "Mechanical enforcement",
 		Patterns: []string{".claude/settings.json"}},
+	// .claude/sessions/ is the per-PR layout (one file per PR): a single
+	// shared session-summary.md that every PR appends to conflicts across
+	// every concurrent PR (hivecommons/hive#20678), so a repo that keeps
+	// per-PR notes passes too.
 	{ID: "acmm:session-summary", Source: "acmm", Level: 3, Unscored: true, Category: "learning", Name: "Session summary artifact",
-		Patterns: []string{".claude/session-summary.md", ".claude/checkpoint.md"}},
+		Patterns: []string{".claude/session-summary.md", ".claude/checkpoint.md", ".claude/sessions/"}},
 	{ID: "acmm:structural-gates", Source: "acmm", Level: 3, Unscored: true, Category: "traceability", Name: "Structural gates",
 		Patterns: []string{".claude/settings.json"}},
 
@@ -124,7 +128,7 @@ var universalCriteria = []ACMMCriterion{
 	{ID: "acmm:security-ai-md", Source: "acmm", Level: 4, Category: "governance", Name: "AI security policy",
 		Patterns: []string{"docs/security/SECURITY-AI.md", "SECURITY-AI.md", "docs/SECURITY-AI.md"}},
 	{ID: "acmm:session-continuity", Source: "acmm", Level: 4, Category: "learning", Name: "Session continuity",
-		Patterns: []string{".claude/checkpoint.md", ".claude/session-summary.md"}},
+		Patterns: []string{".claude/checkpoint.md", ".claude/session-summary.md", ".claude/sessions/"}},
 	{ID: "acmm:cross-session-knowledge", Source: "acmm", Level: 4, Category: "learning", Name: "Cross-session knowledge",
 		Patterns: []string{"docs/knowledge/", "src/docs/knowledge/", ".knowledge/", "docs/reflections/", "knowledge.jsonl"}},
 

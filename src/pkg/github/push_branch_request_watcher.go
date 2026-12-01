@@ -441,6 +441,19 @@ func (c *Client) handleOnePushBranchRequest(ctx context.Context, path string, no
 		return
 	}
 
+	// Never a person's PR branch (#20631): a squash merge of that PR would
+	// ship this push under the person's name. The relay pushes with a
+	// hive-minted token from the control plane, so the egress proxy's
+	// person's-PR rule never sees it; the same rule is applied here, before
+	// any git command runs. A failed lookup is retried, never read as "no PR".
+	if reason, err := c.PersonPRHeadRefusal(ctx, owner, repoName, branch, ""); err != nil {
+		c.recordPushBranchFailure(path, req, attempts, err.Error(), nowFn)
+		return
+	} else if reason != "" {
+		c.denyPushBranchRequest(path, req, reason, nowFn)
+		return
+	}
+
 	remote := pushBranchRemoteURL(owner, repoName)
 	// Commands that read the agent's checkout run without the auth header:
 	// only the push, from a hive-owned GIT_DIR, carries it (#19959).

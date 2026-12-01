@@ -726,22 +726,28 @@ echo "--- dry-run and unknown flags (#7400) ---"
 # The incident shape: an access probe with --dry-run must create NOTHING.
 rm -rf "$REQ_DIR"; mkdir -p "$REQ_DIR"
 DRY_EXIT=0
-DRY_OUT="$(env HIVE_AGENT=probebot bash "$MODIFIED_SCRIPT" --repo "hivecommons/hive" --title "probe" --body "placeholder" --dry-run 2>&1)" || DRY_EXIT=$?
+DRY_OUT="$(env HIVE_AGENT=probebot bash "$MODIFIED_SCRIPT" --repo "hivecommons/hive" --title "Broken widget rendering" --body "Widgets disappear after the page reloads." --dry-run 2>&1)" || DRY_EXIT=$?
 check "dry-run create exits 0" "0" "$DRY_EXIT"
 check "dry-run create writes no request" "" "$(find_req probebot)"
 case "$DRY_OUT" in *"DRY RUN"*"nothing will be created"*) check "dry-run says nothing will be created" "yes" "yes";; *) check "dry-run says nothing will be created" "yes" "no: $DRY_OUT";; esac
-case "$DRY_OUT" in *'"title": "probe"'*) check "dry-run prints the request it would have written" "yes" "yes";; *) check "dry-run prints the request it would have written" "yes" "no: $DRY_OUT";; esac
-case "$DRY_OUT" in *'"body": "placeholder"'*) check "dry-run shows the body" "yes" "yes";; *) check "dry-run shows the body" "yes" "no";; esac
+case "$DRY_OUT" in *'"title": "Broken widget rendering"'*) check "dry-run prints the request it would have written" "yes" "yes";; *) check "dry-run prints the request it would have written" "yes" "no: $DRY_OUT";; esac
+case "$DRY_OUT" in *'"body": "Widgets disappear after the page reloads."'*) check "dry-run shows the body" "yes" "yes";; *) check "dry-run shows the body" "yes" "no";; esac
 
 # Short form, and the flag may come first (gh puts it anywhere).
 rm -rf "$REQ_DIR"; mkdir -p "$REQ_DIR"
 check_exit "-n short form exits 0" 0 \
-  env HIVE_AGENT=probebot bash "$MODIFIED_SCRIPT" -n --repo hiveorg/widgets --title t --body b
+  env HIVE_AGENT=probebot bash "$MODIFIED_SCRIPT" -n --repo hiveorg/widgets --title "Broken widget rendering" --body "Widgets disappear after the page reloads."
 check "-n writes no request" "" "$(find_req probebot)"
 
 # Dry run still validates: a malformed request is reported, not previewed.
 check_exit "dry-run without --body still exits 2" 2 \
   env HIVE_AGENT=probebot bash "$MODIFIED_SCRIPT" --dry-run --repo hiveorg/widgets --title t
+check_exit "dry-run rejects placeholder title" 1 \
+  env HIVE_AGENT=probebot bash "$MODIFIED_SCRIPT" --dry-run --repo hiveorg/widgets --title "[scanner] foo" --body "A detailed report of the observed defect."
+check_exit "dry-run rejects short body" 1 \
+  env HIVE_AGENT=probebot bash "$MODIFIED_SCRIPT" --dry-run --repo hiveorg/widgets --title "Broken widget rendering" --body "short"
+check_exit "dry-run uses configured minimums" 0 \
+  env HIVE_AGENT=probebot HIVE_ISSUE_MIN_TITLE_LENGTH=3 HIVE_ISSUE_MIN_BODY_LENGTH=4 bash "$MODIFIED_SCRIPT" --dry-run --repo hiveorg/widgets --title bug --body oops
 
 # Every shape honours it.
 rm -rf "$REQ_DIR"; mkdir -p "$REQ_DIR"

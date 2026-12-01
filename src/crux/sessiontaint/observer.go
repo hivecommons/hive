@@ -74,7 +74,7 @@ type Decision struct {
 }
 
 // Stats is a point-in-time copy of the observer's counters and recent
-// decisions, for tests and for the read-only API a later phase adds.
+// decisions, for tests and for the read-only API.
 type Stats struct {
 	Mode            string
 	Sessions        int
@@ -292,6 +292,16 @@ func (o *Observer) Labels(agent string) []LabelRecord {
 	return o.store.labelsOf(cleanField(agent))
 }
 
+// Sessions returns a copy of every session the store holds with its labels,
+// most recently touched first, for the read-only API and `hivectl` view. It
+// creates and touches nothing. Safe on a nil Observer, which reports none.
+func (o *Observer) Sessions() []SessionLabels {
+	if o == nil {
+		return nil
+	}
+	return o.store.list()
+}
+
 // recoverQuiet absorbs a panic so an observation can never break the relay or
 // handler it is called from.
 func (o *Observer) recoverQuiet() {
@@ -390,7 +400,7 @@ func onlyIdentRunes(s, extra string) bool {
 
 func knownSource(s Source) bool {
 	switch s {
-	case SourceCanaryHit:
+	case SourceKickTarget, SourceCanaryHit:
 		return true
 	}
 	return false

@@ -13,6 +13,15 @@ const (
 	// far slower than an HTTP request, so the pass is bounded well below
 	// DefaultClassifierBudgetPerEval.
 	DefaultCLIClassifierBudgetPerEval = 8
+	// DefaultEndpointClassifierCallsPerEval is the per-pass classifier call
+	// limit when the classifier uses a model endpoint
+	// (ioscan.classifier.endpoint_calls_per_eval). An HTTP call starts no
+	// process, so the pass allows more calls than
+	// DefaultClassifierBudgetPerEval (hivecommons/hive#20763).
+	DefaultEndpointClassifierCallsPerEval = 256
+	// MaxEndpointClassifierCallsPerEval bounds endpoint_calls_per_eval so a
+	// typo cannot stall a scheduler pass on thousands of sequential calls.
+	MaxEndpointClassifierCallsPerEval = 4096
 	// DefaultCLIClassifierDailyQuota caps CLI classifier calls per UTC day.
 	DefaultCLIClassifierDailyQuota = 500
 )

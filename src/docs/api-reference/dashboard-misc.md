@@ -62,6 +62,8 @@ review are settled.
 |---|---|---|---|---|
 | `GET` | `/api/audit` | Read-write role | Audit Log — `{"entries": [...]}` envelope, newest first, capped at 200; response shape and the serve-time `user_name` field in [audit-log.md](../audit-log.md#get-apiaudit) | `pkg/dashboard/api.go:67` |
 | `GET` | `/api/watchdog/activity` | Read-write role | Watchdog activity readout for the Health tab (#7254): `watchdog-*` audit actions over `?days=` (default 30, clamped to 90) — total / taken / observed / `byAction`, a zero-filled per-day `daily` histogram, per-agent `agents` liveness, and the Observe → Heal `promotion` hint; see [agent-watchdog.md](../agent-watchdog.md#watchdog-activity-strip) | `pkg/dashboard/api.go:541` |
+| `GET` | `/api/ioscan/classifier-outcomes` | Read-write role | Input classifier outcome counts for the Input Defense card (#20765): `ioscan_classifier` audit entries over `?hours=` (default 24, clamped to the audit log's 90 day retention; `400` for a non-positive value) as `total`, `scored` with `scoredByAction`, `skippedCallLimit` (`budget_exhausted`), `skippedDailyQuota`, `failed` with `failedClosed` and `failedByCause` (`timeout`, `http_<status>`, `invalid_reply`, `no_endpoint`, `pass_stopped`, `error`, or `unrecorded` for entries older than the `error=` field), and `other`; see [ioscan.md](../ioscan.md) | `pkg/dashboard/api_ioscan_classifier_outcomes.go:65` |
+| `GET` | `/api/session-taint` | Owner only | Read-only view of the observe-only [session taint](../design/session-taint.md) store (#20799): `sessions` (agent and labels, each with `kind`, `origin` id, `source` and `first_seen`, most recently touched first), `recent` would-act decisions (oldest first), `would_act` counts per rule and the observer counters. No clear or release action. With `session_taint.enabled` off it answers `{"enabled":false,"status":"disabled",...}` with empty lists. Never carries credential, body or file content. Also `hivectl observe session-taint` | `pkg/dashboard/api_session_taint.go:76` |
 | `GET` | `/api/ask/status` | Dashboard auth/session | Ask AI help status for the signed-in person (`enabled`, `text_version`, `disclosure`, `consented`, `docs_url`, `ai_label`); `404` unless `ask.enabled` is on and configured. See [Ask AI help](../ask-ai-help.md) | `pkg/dashboard/api.go:93` |
 | `PUT` | `/api/ask/consent` | Dashboard auth/session | Confirm the Ask disclosure (`{text_version}`); `409` on an older text; `204` | `pkg/dashboard/api.go:94` |
 | `DELETE` | `/api/ask/consent` | Dashboard auth/session | Withdraw Ask consent; `204` | `pkg/dashboard/api.go:95` |
@@ -128,7 +130,7 @@ review are settled.
 | `POST` | `/api/hives/{id}/heartbeat` | Dashboard auth/session | Hives Heartbeat | `pkg/dashboard/api_contribute.go:390` |
 | `DELETE` | `/api/hives/{id}` | Owner only | Hives Delete | `pkg/dashboard/api_contribute.go:391` |
 | `POST` | `/api/hives/onboard` | Dashboard auth/session | Hives Onboard | `pkg/dashboard/api_contribute.go:392` |
-| `GET` | `/sso` | Public | SSO | `pkg/dashboard/server.go:2055` |
+| `GET` | `/sso` | Public | SSO | `pkg/dashboard/server.go:2059` |
 
 ### Activity observation provenance
 

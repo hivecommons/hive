@@ -14,7 +14,7 @@ const maxTrendHours = 720
 func newObserveCommand(env *commandEnv) *cobra.Command {
 	observe := &cobra.Command{
 		Use:     "observe",
-		Short:   "Inspect Hive token, cost, audit, and history data",
+		Short:   "Inspect Hive token, cost, audit, history, and session taint data",
 		Example: "  hivectl observe tokens --output json\n  hivectl observe audit\n  hivectl observe trends --range week",
 	}
 
@@ -27,6 +27,7 @@ func newObserveCommand(env *commandEnv) *cobra.Command {
 		{name: "audit", path: "/api/audit", help: "Show the recent audit log"},
 		{name: "history", path: "/api/history", help: "Show governor evaluation history"},
 		{name: "timeline", path: "/api/timeline", help: "Show the kick and mode timeline"},
+		{name: "session-taint", path: "/api/session-taint", help: "Show session taint labels and recent would-act decisions (owner only, read-only)"},
 	} {
 		item := item
 		observe.AddCommand(&cobra.Command{

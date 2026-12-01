@@ -189,13 +189,13 @@ func TestIssueRequestWatcher_RepoPause(t *testing.T) {
 	}{
 		{
 			name:     "default issue",
-			req:      IssueRequest{Title: "[scanner] finding", Body: "detail", Labels: []string{"agent/security"}},
+			req:      IssueRequest{Title: "[scanner] finding details", Body: "A detailed report of the observed defect.", Labels: []string{"agent/security"}},
 			endpoint: "/repos/o/r/issues",
 			response: `{"number":99,"html_url":"https://github.example/o/r/issues/99"}`,
 		},
 		{
 			name:     "explicit issue",
-			req:      IssueRequest{Kind: "issue", Title: "[scanner] finding", Body: "detail", Labels: []string{"agent/security"}},
+			req:      IssueRequest{Kind: "issue", Title: "[scanner] finding details", Body: "A detailed report of the observed defect.", Labels: []string{"agent/security"}},
 			endpoint: "/repos/o/r/issues",
 			response: `{"number":99,"html_url":"https://github.example/o/r/issues/99"}`,
 		},

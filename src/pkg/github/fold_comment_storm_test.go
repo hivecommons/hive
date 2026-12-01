@@ -110,9 +110,9 @@ func TestIssueRequestWatcher_FoldAppendFailureRetries(t *testing.T) {
 	c.appBotLogin = testBot
 	dir := withIssueDir(t)
 
-	fileRequest(t, c, dir, IssueRequest{Repo: "o/r", Agent: "sec-check", Title: "[sec-check] d", Body: "scripts/lib/gate.mjs:1 test/d.svg"})
+	fileRequest(t, c, dir, IssueRequest{Repo: "o/r", Agent: "sec-check", Title: "[sec-check] finding d", Body: "scripts/lib/gate.mjs:1 test/d.svg"})
 	m.editStatus = http.StatusBadGateway
-	reqPath, res := fileRequest(t, c, dir, IssueRequest{Repo: "o/r", Agent: "sec-check", Title: "[sec-check] e", Body: "scripts/lib/gate.mjs:2 test/e.svg"})
+	reqPath, res := fileRequest(t, c, dir, IssueRequest{Repo: "o/r", Agent: "sec-check", Title: "[sec-check] finding e", Body: "scripts/lib/gate.mjs:2 test/e.svg"})
 	if res.OK || m.created != 0 || len(m.commentedOn) != 1 {
 		t.Fatalf("result=%+v created=%d comments=%v, want a retryable failure with no new post", res, m.created, m.commentedOn)
 	}

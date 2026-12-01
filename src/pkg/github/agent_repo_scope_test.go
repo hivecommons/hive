@@ -73,7 +73,7 @@ func TestPRRequestWatcher_RefusesOutOfScopeRepo(t *testing.T) {
 	prRequestDirForTest = dir
 	defer func() { prRequestDirForTest = old }()
 
-	reqPath, err := WritePRRequest(dir, PRRequest{Repo: "o/r", Head: "schema/fix-1", Title: "[schema] fix: thing", Body: "Fixes #1", Agent: "schema"})
+	reqPath, err := WritePRRequest(dir, PRRequest{Repo: "o/r", Head: "schema/fix-1", Title: "[schema] fix: thing", Body: "Fixes #1 — additional report details", Agent: "schema"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func TestPRRequestWatcher_InScopeRepoStillOpens(t *testing.T) {
 	prRequestDirForTest = dir
 	defer func() { prRequestDirForTest = old }()
 
-	if _, err := WritePRRequest(dir, PRRequest{Repo: "o/r", Head: "schema/fix-2", Title: "[schema] fix: thing", Body: "Fixes #1", Agent: "schema"}); err != nil {
+	if _, err := WritePRRequest(dir, PRRequest{Repo: "o/r", Head: "schema/fix-2", Title: "[schema] fix: thing", Body: "Fixes #1 — additional report details", Agent: "schema"}); err != nil {
 		t.Fatal(err)
 	}
 	c.ProcessPRRequestsOnce(context.Background())
@@ -165,7 +165,7 @@ func TestIssueRequestWatcher_RefusesOutOfScopeRepo(t *testing.T) {
 
 	dir := withIssueDir(t)
 
-	reqPath, err := WriteIssueRequest(dir, IssueRequest{Repo: "o/r", Title: "[schema] found a thing", Body: "detail", Agent: "schema"})
+	reqPath, err := WriteIssueRequest(dir, IssueRequest{Repo: "o/r", Title: "[schema] found a thing", Body: "detail — additional report details", Agent: "schema"})
 	if err != nil {
 		t.Fatal(err)
 	}

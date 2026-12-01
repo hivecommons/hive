@@ -249,3 +249,96 @@ func TestGovernorSecurityClassifierFailModeLeavesRuleScanAlone(t *testing.T) {
 		}
 	}
 }
+
+// ioscan.classifier.endpoint_calls_per_eval is shown and saved by Settings >
+// Security > Input Defense, applies without a restart, and a value outside
+// 0..4096 is refused without changing anything (#20765).
+func TestGovernorSecurityClassifierEndpointCallsPerEvalRoundTrip(t *testing.T) {
+	s, deps := apiServer(t)
+	applied := 0
+	deps.IoscanConfigApplied = func() { applied++ }
+
+	sec := decodeJSON(t, doGet(s, "/api/config/governor"))["security"].(map[string]any)
+	if sec["ioscanClassifierEndpointCallsPerEval"] != float64(0) {
+		t.Fatalf("endpoint calls per pass default = %v, want 0", sec["ioscanClassifierEndpointCallsPerEval"])
+	}
+
+	rec := doPut(s, "/api/config/governor/security", map[string]any{"ioscanClassifierEndpointCallsPerEval": 1024})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT security = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	if got := deps.Config.Ioscan.Classifier.EndpointCallsPerEval; got != 1024 {
+		t.Fatalf("stored endpoint calls per pass = %d, want 1024", got)
+	}
+	if applied != 1 {
+		t.Fatalf("IoscanConfigApplied calls = %d, want 1", applied)
+	}
+	sec = decodeJSON(t, doGet(s, "/api/config/governor"))["security"].(map[string]any)
+	if sec["ioscanClassifierEndpointCallsPerEval"] != float64(1024) {
+		t.Fatalf("endpoint calls per pass reported back as %v, want 1024", sec["ioscanClassifierEndpointCallsPerEval"])
+	}
+
+	// A save that does not touch the key leaves it alone.
+	if rec := doPut(s, "/api/config/governor/security", map[string]any{"ioscanClassifierFailMode": "open"}); rec.Code != http.StatusOK || deps.Config.Ioscan.Classifier.EndpointCallsPerEval != 1024 {
+		t.Fatalf("unrelated save changed endpoint calls per pass: code=%d value=%d", rec.Code, deps.Config.Ioscan.Classifier.EndpointCallsPerEval)
+	}
+
+	for _, bad := range []int{-1, 4097} {
+		rec := doPut(s, "/api/config/governor/security", map[string]any{"ioscanClassifierEndpointCallsPerEval": bad})
+		if rec.Code != http.StatusBadRequest || deps.Config.Ioscan.Classifier.EndpointCallsPerEval != 1024 {
+			t.Fatalf("%d: code=%d value=%d, want 400 and unchanged", bad, rec.Code, deps.Config.Ioscan.Classifier.EndpointCallsPerEval)
+		}
+	}
+
+	// 0 restores the default.
+	if rec := doPut(s, "/api/config/governor/security", map[string]any{"ioscanClassifierEndpointCallsPerEval": 0}); rec.Code != http.StatusOK || deps.Config.Ioscan.Classifier.EndpointCallsPerEval != 0 {
+		t.Fatalf("0 did not clear endpoint calls per pass: code=%d value=%d", rec.Code, deps.Config.Ioscan.Classifier.EndpointCallsPerEval)
+	}
+}
+
+// ioscan.classifier.timeout_s is shown and saved by Settings > Security >
+// Input Defense next to endpoint_calls_per_eval, the response carries the
+// effective timeout for the card, and a value outside 0..300 is refused
+// without changing anything (#20784).
+func TestGovernorSecurityClassifierTimeoutRoundTrip(t *testing.T) {
+	s, deps := apiServer(t)
+	applied := 0
+	deps.IoscanConfigApplied = func() { applied++ }
+
+	sec := decodeJSON(t, doGet(s, "/api/config/governor"))["security"].(map[string]any)
+	if sec["ioscanClassifierTimeoutS"] != float64(0) || sec["ioscanClassifierEffectiveTimeoutS"] != float64(20) {
+		t.Fatalf("timeout default = %v (effective %v), want 0 (effective 20)", sec["ioscanClassifierTimeoutS"], sec["ioscanClassifierEffectiveTimeoutS"])
+	}
+
+	rec := doPut(s, "/api/config/governor/security", map[string]any{"ioscanClassifierTimeoutS": 90})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT security = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	if got := deps.Config.Ioscan.Classifier.TimeoutS; got != 90 {
+		t.Fatalf("stored timeout = %d, want 90", got)
+	}
+	if applied != 1 {
+		t.Fatalf("IoscanConfigApplied calls = %d, want 1", applied)
+	}
+	sec = decodeJSON(t, doGet(s, "/api/config/governor"))["security"].(map[string]any)
+	if sec["ioscanClassifierTimeoutS"] != float64(90) || sec["ioscanClassifierEffectiveTimeoutS"] != float64(90) {
+		t.Fatalf("timeout reported back as %v (effective %v), want 90", sec["ioscanClassifierTimeoutS"], sec["ioscanClassifierEffectiveTimeoutS"])
+	}
+
+	// A save that does not touch the key leaves it alone.
+	if rec := doPut(s, "/api/config/governor/security", map[string]any{"ioscanClassifierEndpointCallsPerEval": 512}); rec.Code != http.StatusOK || deps.Config.Ioscan.Classifier.TimeoutS != 90 {
+		t.Fatalf("unrelated save changed the timeout: code=%d value=%d", rec.Code, deps.Config.Ioscan.Classifier.TimeoutS)
+	}
+
+	for _, bad := range []int{-1, 301} {
+		rec := doPut(s, "/api/config/governor/security", map[string]any{"ioscanClassifierTimeoutS": bad})
+		if rec.Code != http.StatusBadRequest || deps.Config.Ioscan.Classifier.TimeoutS != 90 {
+			t.Fatalf("%d: code=%d value=%d, want 400 and unchanged", bad, rec.Code, deps.Config.Ioscan.Classifier.TimeoutS)
+		}
+	}
+
+	// 0 restores the default.
+	if rec := doPut(s, "/api/config/governor/security", map[string]any{"ioscanClassifierTimeoutS": 0}); rec.Code != http.StatusOK || deps.Config.Ioscan.Classifier.TimeoutS != 0 {
+		t.Fatalf("0 did not clear the timeout: code=%d value=%d", rec.Code, deps.Config.Ioscan.Classifier.TimeoutS)
+	}
+}
