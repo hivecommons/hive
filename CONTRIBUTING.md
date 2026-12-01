@@ -14,6 +14,7 @@ Thank you for helping improve Hive. This guide is for contributing code and docu
 - A proposal or design question goes in an issue labelled `proposal` (or `kind/design`), titled `📝 RFC: ...` for larger changes; see the [RFC and proposal process](src/docs/rfc-process.md) for when one is needed, who decides, and how accepted RFCs are tracked. Until someone claims it, the hive shows it as **Open for discussion** (`stage/018-open-for-discussion`), not as agent work waiting to be picked up; `/claim` it when you want to take it on, and it moves through the pipeline like any other issue. See [stage labels](src/docs/labels-and-control-signals/stage-labels.md).
 - Follow the [CNCF Code of Conduct](https://github.com/cncf/foundation/blob/main/code-of-conduct.md), adopted in [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), and [Hive governance](GOVERNANCE.md).
 - Report vulnerabilities privately; see [SECURITY.md](SECURITY.md).
+- Using AI tools is welcome. Follow the Hive Commons [AI Contribution Policy](https://github.com/hivecommons/.github/blob/main/AI_POLICY.md): disclose AI help in the PR description, review the output yourself, and sign off only your own commits. To write a policy for your own project, start from the [AI contribution policy template](src/docs/ai-contribution-policy.md).
 - Extending Hive? Start with the [Integration guide](src/docs/integration-guide.md) for the current work source, ClankeR/Flue-style external execution, and Spektacular Project Inception seams.
 
 ## Repository layout
