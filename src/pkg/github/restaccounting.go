@@ -128,7 +128,7 @@ func (t *restAccountingTransport) RoundTrip(req *http.Request) (*http.Response, 
 	if resp != nil {
 		caller := restCallerFromContext(req.Context())
 		recordRESTRequest(caller, req.Method, req.URL.Path, resp.StatusCode, resp.Header,
-			!t.appJWT && !strings.HasPrefix(caller, agentRESTCallerPrefix))
+			!t.appJWT && ownCoreBucketCaller(caller))
 	}
 	return resp, err
 }
