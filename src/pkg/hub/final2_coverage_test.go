@@ -91,7 +91,7 @@ func TestHandleOpenHiveNoSecret(t *testing.T) {
 
 	// No hub secret -> cannot mint SSO token, falls back to a plain dashboard
 	// redirect at the resolved base URL.
-	s := &HubServer{logger: slog.Default(), hubSecret: ""}
+	s := &HubServer{logger: slog.Default(), hubSecret: "", openGateProbe: openGateProbeServing}
 	rec := httptest.NewRecorder()
 	req := setPathValue(reqWithUser(http.MethodGet, "/open", "", hubAdminUsername), "id", "hosted-x")
 	s.handleOpenHive(rec, req)
