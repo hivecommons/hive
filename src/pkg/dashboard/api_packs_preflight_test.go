@@ -43,6 +43,8 @@ func TestPackPreflightMatchesDeclaredRequirementsPerLevel(t *testing.T) {
 	for _, pack := range config.ACMMPacks() {
 		t.Run("L"+strconv.Itoa(pack.Level), func(t *testing.T) {
 			srv := newFullServer(t)
+			// This test exercises config-only requirements, not GitHub grants.
+			srv.deps.Config.Project.Forge = config.ForgeForgejo
 			if _, err := srv.ApplyPackForce(pack.Level); err != nil {
 				t.Fatalf("ApplyPackForce(%d): %v", pack.Level, err)
 			}
@@ -54,7 +56,12 @@ func TestPackPreflightMatchesDeclaredRequirementsPerLevel(t *testing.T) {
 			for _, r := range resp.Unmet {
 				got = append(got, r.ID)
 			}
-			want := append([]string{}, pack.Requires...)
+			want := []string{}
+			for _, id := range pack.Requires {
+				if id != config.PackRequirementGitHubAppPermissions {
+					want = append(want, id)
+				}
+			}
 			if !reflect.DeepEqual(got, want) {
 				t.Errorf("L%d unmet = %v, want the declared %v", pack.Level, got, want)
 			}
@@ -70,6 +77,7 @@ func TestPackPreflightMatchesDeclaredRequirementsPerLevel(t *testing.T) {
 func TestPackPreflightL5WithoutEndpointNamesClassifierAndReviewer(t *testing.T) {
 	t.Setenv(config.LiteLLMEndpointEnv, "")
 	srv := newFullServer(t)
+	srv.deps.Config.Project.Forge = config.ForgeForgejo
 
 	code, resp := getPackPreflight(t, srv, "5")
 	if code != http.StatusOK {

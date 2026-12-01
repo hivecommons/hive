@@ -1488,6 +1488,11 @@ _inject_identity() {
       body_val="${body_val}
 <!-- hive:blocker kind=${blocker_kind} -->"
     fi
+    if [[ "$blocker_kind" == "capability:workflows-permission" || "$body_val" == *"hive:blocker kind=capability:workflows-permission"* ]]; then
+      body_val="${body_val}
+
+The rejection alone does not establish whether the App lacks \`workflows: write\`. Check the App installation's permissions in App settings. If the reporting agent's token tier does not carry \`workflows\`, a trusted-tier agent can do this work when the App grants it."
+    fi
     new_args+=("--body" "${body_val}
 
 ${footer}")

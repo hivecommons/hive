@@ -1,4 +1,6 @@
 level: 1
+requires:
+  - github-app-permissions
 name: Inception
 description: >
   Project inception. Inception (spek) sessions turn raw ideas into specs,

@@ -74,10 +74,10 @@ func stageTrackerBlockerFromEntry(e blocker.Entry) *StageTrackerBlocker {
 // Blocker popover words (plain, no jargon).
 const (
 	decisionAskedByBlocker          = "the hive (it cannot do this itself)"
-	decisionWhyBlockerCapability    = "No decision grants the App the permission; grant it and re-check instead"
+	decisionWhyBlockerCapability    = "A decision alone cannot resolve the reported permission problem; check the App grant and token tier"
 	decisionWhyBlockerHumanOnly     = "Only a person can do this step"
 	decisionWhyBlockerReasked       = "Hive already decided once and the item was parked again for the same reason; deciding again would repeat the loop"
-	decisionWhyPatchNoIdentity      = "Hive has no human-authorised identity that may push workflow files; grant the App the permission or apply the change by hand"
+	decisionWhyPatchNoIdentity      = "Hive has no human-authorised identity that may push workflow files; check the App grant and token tier or apply the change by hand"
 	decisionWhyPatchNotCapability   = "Nothing to prepare: this step is a person's to take"
 	decisionWhyRecheckNotCapability = "No App permission is involved"
 	decisionWhyNoAppSettings        = "The App settings page is not known for this installation"
@@ -88,7 +88,7 @@ const (
 func blockerActionLabel(action string, perm string) string {
 	switch action {
 	case blocker.ActionAppSettings:
-		return "Grant the App `" + perm + ": write`"
+		return "Check `" + perm + ": write` in App settings"
 	case blocker.ActionRecheck:
 		return "Re-check permissions"
 	case blocker.ActionPatch:
@@ -118,9 +118,9 @@ func blockerDecisionOptions(b StageTrackerBlocker, held bool, ctx blockerOptions
 	if b.Capability {
 		settings := decisionOption(blocker.ActionAppSettings, blockerActionLabel(blocker.ActionAppSettings, b.Permission), ctx.AppSettingsURL != "", decisionWhyNoAppSettings)
 		settings.URL = ctx.AppSettingsURL
-		settings.Consequence = "opens the App settings page in a new tab; the hive re-tries on its own once it sees `" + b.Permission + ": write`"
+		settings.Consequence = "opens the App settings page in a new tab; check whether `" + b.Permission + ": write` is granted"
 		recheck := decisionOption(blocker.ActionRecheck, blockerActionLabel(blocker.ActionRecheck, b.Permission), true, "")
-		recheck.Consequence = "probes the installation now and releases every item blocked on `" + b.Permission + "` if it is granted"
+		recheck.Consequence = "probes the installation's grant now; the reporting token's tier may still be restricted"
 		patch := decisionOption(blocker.ActionPatch, blockerActionLabel(blocker.ActionPatch, b.Permission), ctx.PatchFeasible, nonEmpty(ctx.PatchWhy, decisionWhyPatchNoIdentity))
 		patch.Consequence = "the hive prepares the change for a person to push under their own identity"
 		opts = append(opts, settings, recheck, patch)
@@ -167,7 +167,7 @@ func decisionForBlocker(it StageTrackerItem, held bool, ctx blockerOptionsContex
 // blockerQuestionTail is the "Options: …" sentence after CantDo.
 func blockerQuestionTail(b *StageTrackerBlocker) string {
 	if b.Capability {
-		return "Options: (a) grant the App `" + b.Permission + ": write` — hive re-tries on its own once it sees the permission, or press Re-check permissions · (b) hive prepares the patch for a person to push, where it can · (c) mark partially-addressed and close · (d) keep waiting."
+		return "Options: (a) check the App's `" + b.Permission + ": write` grant in App settings and re-check permissions; for workflows, use a trusted-tier agent if the reporting tier lacks it · (b) hive prepares the patch for a person to push, where it can · (c) mark partially-addressed and close · (d) keep waiting."
 	}
 	return "Options: (a) a person takes the step on GitHub and removes `needs-human` · (b) mark partially-addressed and close · (c) keep waiting."
 }
@@ -271,9 +271,9 @@ var installationPermissionProbe = func(ctx context.Context, auth *ghpkg.AppAuth)
 	return auth.VerifyInstallation(ctx)
 }
 
-// handleRepoItemBlockerRecheck probes the installation's permissions and,
-// when the blocker's permission is granted, lifts every blocker of that
-// kind so the items return to the agent queue on the next pass.
+// handleRepoItemBlockerRecheck probes the installation's permissions.
+// A workflow grant alone does not establish that the reporting tier has it,
+// so that blocker remains until the underlying work is resolved.
 func (s *Server) handleRepoItemBlockerRecheck(w http.ResponseWriter, r *http.Request) {
 	owner, repoName, number, ok := s.parseRepoItemPath(w, r)
 	if !ok {
@@ -316,6 +316,13 @@ func (s *Server) handleRepoItemBlockerRecheck(w http.ResponseWriter, r *http.Req
 	resp := blockerRecheckResponse{OK: true, Repo: repoFull, Number: number, Permission: b.Permission}
 	if info.Granted(b.Permission, "write") {
 		resp.Granted = true
+		if blocker.Kind(b.Kind) == blocker.CapabilityWorkflowsPermission {
+			resp.Result = blockerNoEffectResult(target, *b, false, s.blockerOptionsContext())
+			resp.Result.Outcome = "The App has `workflows: write`. Check the reporting agent's token tier: a tier without `workflows` cannot push workflow changes; the trusted tier carries it."
+			s.audit.LogRecord(user, auditRepoItemBlockerRecheck, auditDetail("repo", repoFull, "number", strconv.Itoa(number), "permission", b.Permission, "granted", "true", "released", "0"), "", repoFull, number)
+			jsonResponse(w, resp)
+			return
+		}
 		resp.Released = blockerLedger().ClearKind(blocker.Kind(b.Kind))
 		resp.Result = RowActionResult{Action: rowActionReleased, Target: target,
 			Outcome: fmt.Sprintf("The App now has `%s: write`; released %d item(s) blocked on it.", b.Permission, resp.Released),
@@ -326,7 +333,7 @@ func (s *Server) handleRepoItemBlockerRecheck(w http.ResponseWriter, r *http.Req
 		return
 	}
 	resp.Result = blockerNoEffectResult(target, *b, false, s.blockerOptionsContext())
-	resp.Result.Outcome = fmt.Sprintf("Still missing: the App installation has no `%s: write` (granted: %s).", b.Permission, nonEmpty(info.Permissions[b.Permission], "none"))
+	resp.Result.Outcome = fmt.Sprintf("The App lacks `%s: write` (granted: %s); grant it in the GitHub App permissions and approve the installation update.", b.Permission, nonEmpty(info.Permissions[b.Permission], "none"))
 	s.audit.LogRecord(user, auditRepoItemBlockerRecheck, auditDetail("repo", repoFull, "number", strconv.Itoa(number), "permission", b.Permission, "granted", "false"), "", repoFull, number)
 	jsonResponse(w, resp)
 }

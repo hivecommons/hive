@@ -1474,6 +1474,12 @@ func (s *Server) handlePackPreflight(w http.ResponseWriter, r *http.Request) {
 	}
 
 	unmet := config.UnmetPackRequirements(s.deps.Config, pack)
+	for _, id := range pack.Requires {
+		if id == config.PackRequirementGitHubAppPermissions {
+			unmet = append(unmet, s.githubAppPackRequirements(r.Context(), pack)...)
+			break
+		}
+	}
 	jsonResponse(w, map[string]interface{}{
 		"level":    level,
 		"name":     pack.Name,

@@ -87,10 +87,10 @@ func TestKindWords(t *testing.T) {
 	if CapabilityWorkflowsPermission.Permission() != "workflows" || HumanOnlyCLA.Permission() != "" {
 		t.Fatal("Permission")
 	}
-	if CapabilityWorkflowsPermission.Short() != "App lacks workflows permission" {
+	if CapabilityWorkflowsPermission.Short() != "Workflow push permission blocked" {
 		t.Fatalf("Short = %q", CapabilityWorkflowsPermission.Short())
 	}
-	if !contains(CapabilityWorkflowsPermission.CantDo(), "no `workflows` permission") {
+	if !contains(CapabilityWorkflowsPermission.CantDo(), "trusted tier carries `workflows: write`") {
 		t.Fatalf("CantDo = %q", CapabilityWorkflowsPermission.CantDo())
 	}
 	opts := OptionsFor(CapabilityWorkflowsPermission)
