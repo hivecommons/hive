@@ -259,16 +259,17 @@ func (s *GitHubSource) mergedPRs(ctx context.Context, up repoRef, since time.Tim
 			return nil, err
 		}
 		out = append(out, Item{
-			Kind:      KindPR,
-			Ref:       formatPRRef(pr.GetNumber()),
-			Title:     pr.GetTitle(),
-			Body:      pr.GetBody(),
-			HTMLURL:   pr.GetHTMLURL(),
-			Timestamp: pr.GetMergedAt().Time,
-			Labels:    labelNames(pr.Labels),
-			Files:     files,
-			Additions: adds,
-			Deletions: dels,
+			Kind:           KindPR,
+			Ref:            formatPRRef(pr.GetNumber()),
+			Title:          pr.GetTitle(),
+			Body:           pr.GetBody(),
+			HTMLURL:        pr.GetHTMLURL(),
+			Timestamp:      pr.GetMergedAt().Time,
+			Labels:         labelNames(pr.Labels),
+			Files:          files,
+			Additions:      adds,
+			Deletions:      dels,
+			MergeCommitSHA: pr.GetMergeCommitSHA(),
 		})
 	}
 	return out, nil

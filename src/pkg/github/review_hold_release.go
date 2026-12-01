@@ -14,6 +14,7 @@ import (
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
+	"github.com/hivecommons/hive/pkg/patchid"
 	"github.com/hivecommons/hive/pkg/review"
 )
 
@@ -241,36 +242,10 @@ type cleanMergeFunc func(merge, prParent, baseParent string) bool
 // comparePatchID returns a patch-id-like digest of a compare's files: per
 // file, its name and status and the added and removed lines with whitespace
 // and line numbers dropped, so a clean merge of base-branch changes elsewhere
-// keeps it. ok is false when the patch is missing or may be truncated.
+// keeps it. ok is false when the patch is missing or may be truncated. The
+// digest itself lives in pkg/patchid, shared with the upstream watch.
 func comparePatchID(files []*gh.CommitFile) (string, bool) {
-	// GitHub's compare lists at most 300 files.
-	if len(files) >= 300 {
-		return "", false
-	}
-	entries := make([]string, 0, len(files))
-	for _, f := range files {
-		var b strings.Builder
-		fmt.Fprintf(&b, "%s\x00%s\x00%s\x00", f.GetFilename(), f.GetPreviousFilename(), f.GetStatus())
-		patch := f.GetPatch()
-		if patch == "" {
-			// Binary, too large, or a rename without changes: compare the blob.
-			if f.GetSHA() == "" && f.GetChanges() > 0 {
-				return "", false
-			}
-			b.WriteString("blob:" + f.GetSHA())
-		}
-		for _, line := range strings.Split(patch, "\n") {
-			if line == "" || (line[0] != '+' && line[0] != '-') {
-				continue
-			}
-			b.WriteByte(line[0])
-			b.WriteString(strings.Join(strings.Fields(line[1:]), ""))
-			b.WriteByte('\n')
-		}
-		entries = append(entries, b.String())
-	}
-	sort.Strings(entries)
-	return strings.Join(entries, "\x01"), true
+	return patchid.FromFiles(files)
 }
 
 // reviewHoldSinceForCommits is ReviewHoldSince over the PR's commits; clean
