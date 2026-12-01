@@ -59393,14 +59393,16 @@ function burnAreaChart() {
     }
     // Mini usage gauges (#20894): a compact block pinned top right, just under
     // the navbar, with one horseshoe per provider the hive is signed in with.
-    // The coloured arc and the number are the share USED (the Overview dials
-    // show what is left). It reuses the Overview gauge's readings
+    // The coloured arc and the number are the share LEFT, exactly as the
+    // Overview "Usage left" dials read, coloured with the same thresholds. It reuses the Overview gauge's readings
     // (subscriptionGaugeCurrentModel) and renders from
     // renderSubscriptionGaugeSurfaces, so it adds no polling of its own.
     // It hides while the Overview "Usage left" panel is on screen and flies
     // out of that panel into the corner when the panel scrolls away.
-    const USAGE_MINI_WARN_USED = 60;
-    const USAGE_MINI_ERROR_USED = 85;
+    // The Overview dials' thresholds (subscriptionGaugeModel's statusFor):
+    // red at 10% left or less, amber at 25% or less.
+    const USAGE_MINI_ERROR_LEFT = 10;
+    const USAGE_MINI_WARN_LEFT = 25;
     const USAGE_MINI_PCT_MAX = 100;
     // Horseshoe geometry in the 44x36 viewBox: a 270 degree arc opening at the bottom.
     const USAGE_MINI_VIEW_W = 44;
@@ -59422,17 +59424,17 @@ function burnAreaChart() {
     const USAGE_MINI_FLY_CLAMP_TOP_PX = -80;
     const USAGE_MINI_FLY_CLAMP_BOTTOM_PX = 40;
 
-    // usageMiniUsedPct turns the Overview's "% left" into "% used".
-    function usageMiniUsedPct(pctLeft) {
+    // usageMiniLeftPct is the Overview's "% left", clamped to 0-100.
+    function usageMiniLeftPct(pctLeft) {
       const left = Number(pctLeft);
       if (!Number.isFinite(left)) return 0;
-      return Math.max(0, Math.min(USAGE_MINI_PCT_MAX, Math.round(USAGE_MINI_PCT_MAX - left)));
+      return Math.max(0, Math.min(USAGE_MINI_PCT_MAX, Math.round(left)));
     }
 
-    // usageMiniStatus: green below 60 used, amber from 60 to 85, red above 85.
-    function usageMiniStatus(used) {
-      if (used > USAGE_MINI_ERROR_USED) return 'error';
-      if (used >= USAGE_MINI_WARN_USED) return 'warn';
+    // usageMiniStatus colours by what is left, as the Overview dials do.
+    function usageMiniStatus(left) {
+      if (left <= USAGE_MINI_ERROR_LEFT) return 'error';
+      if (left <= USAGE_MINI_WARN_LEFT) return 'warn';
       return 'ok';
     }
 
@@ -59459,13 +59461,13 @@ function burnAreaChart() {
         const dial = usageMiniPickDial(row.dials);
         if (!dial) return;
         seen.add(row.provider);
-        const used = usageMiniUsedPct(dial.pctLeft);
+        const left = usageMiniLeftPct(dial.pctLeft);
         items.push({
           provider: row.provider,
           name: row.name || row.provider,
           label: dial.label || '',
-          used: used,
-          status: usageMiniStatus(used),
+          left: left,
+          status: usageMiniStatus(left),
           resetsAt: dial.resetsAt || '',
           outOfDate: !!row.outOfDate,
         });
@@ -59499,7 +59501,7 @@ function burnAreaChart() {
     }
 
     function usageMiniAriaLabel(item, resetText) {
-      return item.name + ' plan: ' + item.used + '% used' + (item.label ? ' of the ' + item.label + ' limit' : '') +
+      return item.name + ' plan: ' + item.left + '% left' + (item.label ? ' of the ' + item.label + ' limit' : '') +
         (resetText ? ', resets ' + resetText : '') + (item.outOfDate ? ' (reading out of date)' : '') +
         '. Open the usage gauges on the Overview.';
     }
@@ -59535,28 +59537,24 @@ function burnAreaChart() {
       const svg = node('svg', { viewBox: '0 0 ' + USAGE_MINI_VIEW_W + ' ' + USAGE_MINI_VIEW_H, class: 'usage-mini__dial', 'aria-hidden': 'true', focusable: 'false' });
       const start = USAGE_MINI_START_DEG;
       svg.appendChild(node('path', { class: 'usage-mini__track', d: usageMiniArc(start, start + USAGE_MINI_SWEEP_DEG) }));
-      if (item.used > 0) {
-        svg.appendChild(node('path', { class: 'usage-mini__fill', d: usageMiniArc(start, start + USAGE_MINI_SWEEP_DEG * item.used / USAGE_MINI_PCT_MAX) }));
+      if (item.left > 0) {
+        svg.appendChild(node('path', { class: 'usage-mini__fill', d: usageMiniArc(start, start + USAGE_MINI_SWEEP_DEG * item.left / USAGE_MINI_PCT_MAX) }));
       }
       const text = node('text', { class: 'usage-mini__pct', x: USAGE_MINI_CX, y: USAGE_MINI_CY + USAGE_MINI_TEXT_DY, 'text-anchor': 'middle' });
-      text.textContent = String(item.used);
+      text.textContent = String(item.left);
       svg.appendChild(text);
       btn.appendChild(svg);
       const tip = document.createElement('span');
       tip.className = 'usage-mini__tip';
       tip.setAttribute('aria-hidden', 'true');
+      // One line: "Claude · N% left · resets <time>", as the Overview reads.
       const line = document.createElement('span');
+      line.className = 'usage-mini__line';
       const name = document.createElement('b');
       name.textContent = item.name;
       line.appendChild(name);
-      line.appendChild(document.createTextNode(' · ' + item.used + '% used' + (item.outOfDate ? ' (out of date)' : '')));
+      line.appendChild(document.createTextNode(' · ' + item.left + '% left' + (resetText ? ' · resets ' + resetText : '') + (item.outOfDate ? ' (out of date)' : '')));
       tip.appendChild(line);
-      if (resetText) {
-        const reset = document.createElement('span');
-        reset.className = 'usage-mini__reset';
-        reset.textContent = 'resets ' + resetText;
-        tip.appendChild(reset);
-      }
       btn.appendChild(tip);
       return btn;
     }
