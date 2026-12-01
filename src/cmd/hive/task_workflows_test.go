@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/pkg/config"
+	githubrelay "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/taskworkflow"
 )
 
@@ -212,10 +215,10 @@ spec:
 		t.Fatalf("disabled workflow runner must refuse: %+v", r)
 	}
 
-	ok := write("bob-1-2.json", stepDoneRequest{Agent: "other", Run: run.ID, Step: "s", Attempt: 1, Status: "succeeded", Result: "done"})
-	handleStepRequestAs(nil, ok, eng, nil, now, "bob-1")
+	ok := write("bob-1-2.json", stepDoneRequest{Agent: "bob-1", Run: run.ID, Step: "s", Attempt: 1, Status: "succeeded", Result: "done"})
+	processStepRequestsOnce(nil, dir, eng, statuses, now)
 	if r := read(ok); !r.OK || r.SchemaVersion != stepResponseSchemaVersion {
-		t.Fatalf("own report refused: %+v", r)
+		t.Fatalf("in-pod report refused: %+v", r)
 	}
 	if _, err := os.Stat(ok); !os.IsNotExist(err) {
 		t.Fatalf("accepted request must be removed: %v", err)
@@ -240,5 +243,61 @@ spec:
 	got, err := eng.Snapshot("one", run.ID)
 	if err != nil || got.Status != taskworkflow.RunSucceeded || got.Step("s").Result != "done" {
 		t.Fatalf("run %+v, %v", got, err)
+	}
+
+	// Drive a second run through the real spool relay and sandbox handler.
+	run, err = eng.Start("one", nil, taskworkflow.Trigger{Kind: taskworkflow.TriggerManual})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock = clock.Add(time.Second)
+	eng.Tick()
+	kick = clock
+	procs["bob-1"].LastKick = &kick
+	clock = clock.Add(time.Second)
+	eng.Tick()
+
+	workDir := t.TempDir()
+	t.Setenv("HIVE_WORK_DIR", workDir)
+	manifests := crux.SandboxReviewSpoolsDir(workDir)
+	if err := os.MkdirAll(manifests, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	spool := filepath.Join(t.TempDir(), filepath.FromSlash(crux.SandboxReviewSpoolRelPath))
+	if err := os.MkdirAll(spool, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	key := "0123456789abcdef0123456789abcdef"
+	manifest, err := json.Marshal(crux.SandboxReviewSpool{Agent: "bob-1", Spool: spool, Key: key, StartedAt: clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(manifests, "kick.json"), manifest, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	request, err := json.Marshal(stepDoneRequest{Agent: "other", Run: run.ID, Step: "s", Attempt: 1, Status: "succeeded", Result: "sandbox done"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	envelope, err := json.Marshal(crux.SandboxReviewEnvelope{Kind: crux.SandboxSpoolKindStep, Request: string(request), MAC: crux.SandboxSpoolMAC(key, crux.SandboxSpoolKindStep, request)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spooled := filepath.Join(spool, "step.json")
+	if err := os.WriteFile(spooled, envelope, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b := &boot{logger: slog.Default()}
+	b.taskEngine.Store(eng)
+	client := githubrelay.NewReviewVerdictClient(nil, slog.Default())
+	client.SetSandboxStepHandler(b.handleSandboxStepRequest)
+	client.ServeSandboxSpools(context.Background(), now, func(context.Context, string, string) {})
+	if r := read(spooled); !r.OK || r.SchemaVersion != stepResponseSchemaVersion {
+		t.Fatalf("sandbox report refused: %+v", r)
+	}
+	eng.Tick()
+	got, err = eng.Snapshot("one", run.ID)
+	if err != nil || got.Status != taskworkflow.RunSucceeded || got.Step("s").Result != "sandbox done" {
+		t.Fatalf("sandbox run %+v, %v", got, err)
 	}
 }

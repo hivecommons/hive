@@ -56,12 +56,13 @@ import (
 // That is what stands in for the file-owner forge check the pod-local path
 // relies on.
 //
-// The spool is typed. An envelope's kind selects review, issue, topic, or
-// step. Each kind is staged separately and delivered to its relay handler.
-// The manifest's agent supplies attribution for every kind. The kind is
-// bound into the MAC
-// (crux.SandboxSpoolMAC), so a request signed as one kind is refused as any
-// other, and the seen-MAC replay guard is shared across kinds.
+// The spool is typed (hivecommons/hive#18572, #18573). An envelope's kind
+// selects review, issue, topic, or step, staged separately and delivered to
+// handleOneReviewRequest, handleOneIssueRequest, the topic relay, or the step
+// handler respectively. The manifest's agent supplies attribution for every
+// kind. The kind is bound into the MAC (crux.SandboxSpoolMAC), so a request
+// signed as one kind is refused as any other, and the seen-MAC replay guard
+// is shared across kinds.
 
 // sandboxReviewSpoolsDirForTest lets tests point the relay at a temp dir.
 var sandboxReviewSpoolsDirForTest string

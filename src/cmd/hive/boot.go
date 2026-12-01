@@ -164,7 +164,7 @@ type boot struct {
 	approvalInbox           *toolapprove.Inbox
 	issueClaims             *claims.Ledger
 	dashSrv                 *dashboard.Server
-	// taskEngine is published to the sandbox relay after the runner starts.
+	// taskEngine is nil unless workflow.tasks.enabled; it is published to the sandbox relay after the runner starts.
 	taskEngine                    atomic.Pointer[taskworkflow.Engine]
 	writeback                     *writeback.Gate
 	writebackOnce                 sync.Once

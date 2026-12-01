@@ -6,6 +6,7 @@
 # to report with this command when the step is finished. In the hive pod the
 # request is attributed to the file's UID; in a sandbox it is signed into the
 # kick's spool and attributed to the agent in the trusted kick manifest.
+# No token is needed, and nothing listens on the network.
 #
 # Usage:
 #   hive-step-done --run <run_id> --step <step_id> --attempt <n> \
@@ -141,28 +142,27 @@ if [ "$SANDBOX" -eq 1 ]; then
     waited=$((waited + POLL_SECONDS))
   done
 else
-
-# Trust a result only when it is a regular file owned by the owner of the
-# queue directory, which is the hive.
-HIVE_UID="$(stat -c %u "$REQ_DIR")"
-waited=0
-while :; do
-  if [ -f "$RESULT_JSON" ] && [ ! -L "$RESULT_JSON" ]; then
-    if [ "$(stat -c %u "$RESULT_JSON")" != "$HIVE_UID" ]; then
-      echo "hive-step-done: $RESULT_JSON is not the hive's (not owned by uid $HIVE_UID); refusing it" >&2
+  # Trust a result only when it is a regular file owned by the owner of the
+  # queue directory, which is the hive.
+  HIVE_UID="$(stat -c %u "$REQ_DIR")"
+  waited=0
+  while :; do
+    if [ -f "$RESULT_JSON" ] && [ ! -L "$RESULT_JSON" ]; then
+      if [ "$(stat -c %u "$RESULT_JSON")" != "$HIVE_UID" ]; then
+        echo "hive-step-done: $RESULT_JSON is not the hive's (not owned by uid $HIVE_UID); refusing it" >&2
+        rm -f "$REQ_FILE"
+        exit 1
+      fi
+      [ -f "$REQ_FILE" ] || break
+    fi
+    if [ "$waited" -ge "$TIMEOUT" ]; then
       rm -f "$REQ_FILE"
+      echo "hive-step-done: no answer from the hive within ${TIMEOUT}s" >&2
       exit 1
     fi
-    [ -f "$REQ_FILE" ] || break
-  fi
-  if [ "$waited" -ge "$TIMEOUT" ]; then
-    rm -f "$REQ_FILE"
-    echo "hive-step-done: no answer from the hive within ${TIMEOUT}s" >&2
-    exit 1
-  fi
-  sleep "$POLL_SECONDS"
-  waited=$((waited + POLL_SECONDS))
-done
+    sleep "$POLL_SECONDS"
+    waited=$((waited + POLL_SECONDS))
+  done
 fi
 
 python3 - "$RESULT_JSON" <<'PY'

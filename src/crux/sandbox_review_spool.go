@@ -51,7 +51,7 @@ const (
 	// SandboxSpoolKindTopic is a hive-topic request against the agent's own
 	// topic claims (bd topic).
 	SandboxSpoolKindTopic = "topic"
-	// SandboxSpoolKindStep is a generic sandbox step request.
+	// SandboxSpoolKindStep is a task workflow step-done report.
 	SandboxSpoolKindStep = "step"
 )
 
