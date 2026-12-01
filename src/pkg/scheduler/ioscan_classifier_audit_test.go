@@ -485,3 +485,104 @@ func TestClassifierUnavailableCallback_Recovery(t *testing.T) {
 		t.Fatalf("callback errors = %v, want failure then recovery", calls)
 	}
 }
+
+// A failed call names its cause in the audit entry and the WARN line, and
+// the same cause is logged at WARN once per interval, not once per process
+// (hivecommons/hive#20763).
+func TestClassifierError_AuditAndLogNameTheCause(t *testing.T) {
+	s := newSchedulerWithIoscanFailMode(true, "closed")
+	var logs bytes.Buffer
+	s.logger = slog.New(slog.NewTextHandler(&logs, nil))
+	s.SetClassifier(&fakeInjectionClassifier{err: context.DeadlineExceeded}, ioscan.Thresholds{Warn: 0.5, Block: 0.8})
+	calls := collectClassifierAudit(s)
+
+	s.enforceIssueTextVerdict("first string the timed-out classifier never scores")
+	s.enforceIssueTextVerdict("second string the timed-out classifier never scores")
+
+	skips := classifierEntries(*calls)
+	if len(skips) != 2 || !strings.Contains(skips[0].detail, "reason=error_fail_closed, error=timeout") {
+		t.Fatalf("classifier audit entries = %+v, want error_fail_closed skips naming error=timeout", skips)
+	}
+	if n := strings.Count(logs.String(), "level=WARN msg=\"ioscan classifier failed closed; text withheld\""); n != 1 {
+		t.Fatalf("WARN lines = %d, want 1 inside the interval:\n%s", n, logs.String())
+	}
+	if !strings.Contains(logs.String(), "error_reason=timeout") {
+		t.Fatalf("WARN line does not name the cause:\n%s", logs.String())
+	}
+
+	// Once the interval has passed, the same cause is logged at WARN again.
+	// A new pass, so the call is made rather than skipped as pass_stopped.
+	s.resetClassifierBudget()
+	s.ioscanWarned.Store("classifier-error:timeout", time.Now().Add(-2*classifierErrorWarnInterval))
+	s.enforceIssueTextVerdict("third string the timed-out classifier never scores")
+	if n := strings.Count(logs.String(), "level=WARN msg=\"ioscan classifier failed closed; text withheld\""); n != 2 {
+		t.Fatalf("WARN lines = %d, want 2 after the interval:\n%s", n, logs.String())
+	}
+}
+
+// Two timeouts in a row stop classifier calls for the rest of the pass, so a
+// hung endpoint costs two timeouts per pass instead of one per string. Later
+// strings take the same error path (fail_mode still decides), audited as
+// pass_stopped since no call was made, and the next pass tries the endpoint
+// again.
+func TestClassifierTimeout_StopsCallsForRestOfPass(t *testing.T) {
+	for _, mode := range []string{"closed", "open"} {
+		t.Run(mode, func(t *testing.T) {
+			s := newSchedulerWithIoscanFailMode(true, mode)
+			fake := &fakeInjectionClassifier{err: context.DeadlineExceeded}
+			s.SetClassifier(fake, ioscan.Thresholds{Warn: 0.5, Block: 0.8})
+			s.SetClassifierBudgetPerEval(ioscan.DefaultEndpointClassifierCallsPerEval)
+			calls := collectClassifierAudit(s)
+
+			const n = 5
+			for i := 0; i < n; i++ {
+				got, _ := s.enforceIssueTextVerdict(fmt.Sprintf("string %d behind a hung endpoint", i))
+				if withheld := got != fmt.Sprintf("string %d behind a hung endpoint", i); withheld != (mode == "closed") {
+					t.Fatalf("string %d withheld = %v in fail_mode %s", i, withheld, mode)
+				}
+			}
+			if fake.calls != classifierPassStopTimeouts {
+				t.Fatalf("classifier calls = %d, want %d after timeouts in a row", fake.calls, classifierPassStopTimeouts)
+			}
+			entries := classifierEntries(*calls)
+			if len(entries) != n {
+				t.Fatalf("audit entries = %d, want %d", len(entries), n)
+			}
+			for i, e := range entries {
+				want := "error=timeout"
+				if i >= classifierPassStopTimeouts {
+					want = "error=pass_stopped"
+				}
+				if !strings.Contains(e.detail, want) {
+					t.Fatalf("entry %d %q does not name %s", i, e.detail, want)
+				}
+			}
+
+			s.resetClassifierBudget()
+			s.enforceIssueTextVerdict("next pass")
+			if fake.calls != classifierPassStopTimeouts+1 {
+				t.Fatalf("classifier calls after a new pass = %d, want %d", fake.calls, classifierPassStopTimeouts+1)
+			}
+		})
+	}
+}
+
+// A single timeout between successful calls does not stop the pass: one slow
+// reply costs only the string it was scoring.
+func TestClassifierTimeout_SingleTimeoutKeepsCalling(t *testing.T) {
+	s := newSchedulerWithIoscanFailMode(true, "open")
+	fake := &fakeInjectionClassifier{err: context.DeadlineExceeded}
+	s.SetClassifier(fake, ioscan.Thresholds{Warn: 0.5, Block: 0.8})
+	s.SetClassifierBudgetPerEval(ioscan.DefaultEndpointClassifierCallsPerEval)
+
+	s.enforceIssueTextVerdict("string scored while the endpoint is slow")
+	fake.err = nil
+	s.enforceIssueTextVerdict("string scored once the endpoint answers")
+	fake.err = context.DeadlineExceeded
+	s.enforceIssueTextVerdict("string scored during a second slow reply")
+	fake.err = nil
+	s.enforceIssueTextVerdict("string scored after the second slow reply")
+	if fake.calls != 4 {
+		t.Fatalf("classifier calls = %d, want 4: non-consecutive timeouts must not stop the pass", fake.calls)
+	}
+}

@@ -244,8 +244,31 @@ func TestInstallIoscanClassifier_FallbackYieldsToExplicitConfig(t *testing.T) {
 	sink = &fakeClassifierSink{}
 	logger, logs = ioscanBootLogger()
 	installIoscanClassifier(sink, nil, cfg, logger, ioscanBootNow)
-	if sink.budget != 0 || strings.Contains(logs.String(), "backend=") {
+	if sink.budget != ioscan.DefaultEndpointClassifierCallsPerEval || strings.Contains(logs.String(), "backend=") {
 		t.Fatalf("resolved endpoint should keep the HTTP path: budget=%d\n%s", sink.budget, logs.String())
+	}
+}
+
+// An endpoint classifier gets its own per-pass call limit, and
+// ioscan.classifier.endpoint_calls_per_eval changes it; the CLI key does
+// not (hivecommons/hive#20763).
+func TestInstallIoscanClassifier_EndpointCallsPerEval(t *testing.T) {
+	cfg := ioscanBootConfig(6, "", "")
+	cfg.Governor.LiteLLM.Endpoint = "http://litellm.example:4000"
+	cfg.Ioscan.Classifier.CLIBudgetPerEval = 3
+	sink := &fakeClassifierSink{}
+	logger, logs := ioscanBootLogger()
+	installIoscanClassifier(sink, nil, cfg, logger, ioscanBootNow)
+	if sink.budget != ioscan.DefaultEndpointClassifierCallsPerEval {
+		t.Fatalf("endpoint budget = %d, want %d\n%s", sink.budget, ioscan.DefaultEndpointClassifierCallsPerEval, logs.String())
+	}
+
+	cfg.Ioscan.Classifier.EndpointCallsPerEval = 500
+	sink = &fakeClassifierSink{}
+	logger, logs = ioscanBootLogger()
+	installIoscanClassifier(sink, nil, cfg, logger, ioscanBootNow)
+	if sink.budget != 500 || !strings.Contains(logs.String(), "calls_per_eval=500") {
+		t.Fatalf("explicit endpoint_calls_per_eval not used: budget=%d\n%s", sink.budget, logs.String())
 	}
 }
 
@@ -622,7 +645,7 @@ func TestInstallIoscanClassifier_UsesModelGatewayAtL5(t *testing.T) {
 	if _, ok := sink.classifier.(*ioscan.CachedClassifier); !ok || sink.sets != 1 {
 		t.Fatalf("installed %T (%d sets), want *ioscan.CachedClassifier once", sink.classifier, sink.sets)
 	}
-	if sink.budget != 0 || strings.Contains(logs.String(), "backend=copilot") {
+	if sink.budget != ioscan.DefaultEndpointClassifierCallsPerEval || strings.Contains(logs.String(), "backend=copilot") {
 		t.Fatalf("fell back to the agents' CLI despite a model gateway: budget=%d\n%s", sink.budget, logs.String())
 	}
 	if _, ok := alerts.blocked(); ok {
