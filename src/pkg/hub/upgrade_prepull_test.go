@@ -2,6 +2,10 @@ package hub
 
 import (
 	"encoding/json"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -158,11 +162,13 @@ func TestPlanUpgradePrepullCleanup(t *testing.T) {
 	nodes := []upgradePrepullNode{
 		{Name: "has", Schedulable: true, Images: map[string]bool{img: true}},
 		{Name: "done", Schedulable: true, Images: map[string]bool{}},
+		{Name: "failed", Schedulable: true, Images: map[string]bool{}},
 		{Name: "slow", Schedulable: true, Images: map[string]bool{}},
 	}
 	pods := []upgradePrepullPod{
 		{Name: "p-has", Node: "has", Image: img, Phase: "Running", Created: now},
 		{Name: "p-done", Node: "done", Image: img, Phase: "Succeeded", Created: now},
+		{Name: "p-failed", Node: "failed", Image: img, Phase: "Failed", Created: now},
 		{Name: "p-slow", Node: "slow", Image: img, Phase: "Pending", Created: now.Add(-3 * time.Hour)},
 		{Name: "p-stale-image", Node: "slow", Image: old, Phase: "Running", Created: now},
 		{Name: "p-gone-node", Node: "gone", Image: img, Phase: "Running", Created: now},
@@ -177,7 +183,8 @@ func TestPlanUpgradePrepullCleanup(t *testing.T) {
 			t.Fatalf("delete = %v, want %v", plan.Delete, want)
 		}
 	}
-	// Finished and timed-out pods are not recreated in the same pass.
+	// Succeeded and timed-out pods are not recreated in the same pass, and a
+	// Failed pod is kept (not churned) until it times out.
 	if len(plan.Create) != 0 {
 		t.Fatalf("create = %+v, want none", plan.Create)
 	}
@@ -260,5 +267,87 @@ func TestUpgradePrepullPodManifest(t *testing.T) {
 	if len(pod.Spec.Containers) != 1 || pod.Spec.Containers[0].Image != p.Image ||
 		pod.Spec.Containers[0].ImagePullPolicy != "IfNotPresent" {
 		t.Fatalf("containers = %+v", pod.Spec.Containers)
+	}
+}
+
+func installPrepullKubectl(t *testing.T, script string) string {
+	t.Helper()
+	dir := t.TempDir()
+	log := filepath.Join(dir, "calls.log")
+	body := "#!/bin/sh\necho \"$*\" >> " + log + "\n" + script
+	if err := os.WriteFile(filepath.Join(dir, "kubectl"), []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return log
+}
+
+func prepullTestServer() *HubServer {
+	return &HubServer{logger: slog.Default()}
+}
+
+func TestReconcileUpgradePrepullCluster(t *testing.T) {
+	img := templateHiveImageRepo + ":bbbbbbb"
+	log := installPrepullKubectl(t, `
+case "$*" in
+  *"get nodes"*)
+    echo '{"items":[{"metadata":{"name":"n1"},"spec":{},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}' ;;
+  *"get pods"*)
+    echo '{"items":[{"metadata":{"name":"old-pod","creationTimestamp":"2026-01-01T00:00:00Z"},"spec":{"nodeName":"gone"},"status":{"phase":"Running"}}]}' ;;
+  *"create"*)
+    cat >/dev/null
+    echo 'Error from server (AlreadyExists): pods already exists' >&2
+    exit 1 ;;
+esac
+exit 0
+`)
+	cluster := &ClusterConfig{ID: "c1", InCluster: true}
+	done := prepullTestServer().reconcileUpgradePrepullCluster(cluster,
+		upgradePrepullClusterTarget{Namespace: "ns1", Images: []string{img}}, time.Now())
+	if done {
+		t.Fatal("cluster with wanted images must stay tracked")
+	}
+	raw, _ := os.ReadFile(log)
+	calls := string(raw)
+	for _, want := range []string{"delete pod -n ns1", "old-pod", "create -f -"} {
+		if !strings.Contains(calls, want) {
+			t.Errorf("kubectl calls missing %q:\n%s", want, calls)
+		}
+	}
+
+	// Off-switch: nothing wanted, pods removed, tracking stops.
+	if !prepullTestServer().reconcileUpgradePrepullCluster(cluster,
+		upgradePrepullClusterTarget{Namespace: "ns1"}, time.Now()) {
+		t.Fatal("cleanup with nothing wanted should untrack")
+	}
+}
+
+func TestReconcileUpgradePrepullClusterDeleteFailureRetries(t *testing.T) {
+	installPrepullKubectl(t, `
+case "$*" in
+  *"get pods"*)
+    echo '{"items":[{"metadata":{"name":"p1"},"spec":{"nodeName":"n1"},"status":{"phase":"Running"}}]}' ;;
+  *"delete"*)
+    echo 'forbidden' >&2
+    exit 1 ;;
+esac
+exit 0
+`)
+	cluster := &ClusterConfig{ID: "c2", InCluster: true}
+	if prepullTestServer().reconcileUpgradePrepullCluster(cluster,
+		upgradePrepullClusterTarget{Namespace: "ns1"}, time.Now()) {
+		t.Fatal("failed delete must keep the cluster tracked for retry")
+	}
+}
+
+func TestReconcileUpgradePrepullClusterNamespaceGone(t *testing.T) {
+	installPrepullKubectl(t, `
+echo 'Error from server (NotFound): namespaces "ns1" not found' >&2
+exit 1
+`)
+	cluster := &ClusterConfig{ID: "c3", InCluster: true}
+	if !prepullTestServer().reconcileUpgradePrepullCluster(cluster,
+		upgradePrepullClusterTarget{Namespace: "ns1"}, time.Now()) {
+		t.Fatal("cleanup of a deleted namespace should finish")
 	}
 }

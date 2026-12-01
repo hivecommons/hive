@@ -1,11 +1,13 @@
 package hub
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"strconv"
@@ -52,7 +54,8 @@ const (
 	// upgradePrepullKubectlTimeout bounds each kubectl call in the sweep.
 	upgradePrepullKubectlTimeout = 30 * time.Second
 
-	// upgradePrepullLabel selects the pull pods this lane owns.
+	// upgradePrepullLabelKey/Value select the pull pods this lane owns, and
+	// upgradePrepullPodPrefix names them.
 	upgradePrepullLabelKey   = "app.kubernetes.io/name"
 	upgradePrepullLabelValue = "hive-image-prepull"
 	upgradePrepullPodPrefix  = "hive-prepull-"
@@ -117,6 +120,7 @@ type upgradePrepullCandidate struct {
 type upgradePrepullClusterTarget struct {
 	// Namespace is the hosted namespace the pull pods are created in: the
 	// lexicographically first eligible hive's, which is known to exist.
+	// Re-derived every sweep; the tracked namespace is only used for cleanup.
 	Namespace string
 	// Images is the sorted, de-duplicated set of target images.
 	Images []string
@@ -219,7 +223,7 @@ func upgradePrepullPodName(node, image string) string {
 }
 
 // planUpgradePrepull is the PURE reconcile decision for one cluster. A pod is
-// deleted when its image is no longer wanted, it has finished, it is older than
+// deleted when its image is no longer wanted, it succeeded, it is older than
 // maxAge, or its node is gone or already has the image. A pod is created for
 // every schedulable node that lacks a wanted image and has no live pull pod.
 func planUpgradePrepull(nodes []upgradePrepullNode, pods []upgradePrepullPod, images []string, now time.Time, maxAge time.Duration) upgradePrepullPlan {
@@ -239,9 +243,9 @@ func planUpgradePrepull(nodes []upgradePrepullNode, pods []upgradePrepullPod, im
 		switch {
 		case !want[p.Image], !nodeKnown:
 			plan.Delete = append(plan.Delete, p.Name)
-		case p.Phase == "Succeeded" || p.Phase == "Failed":
-			// Finished: the pull happened (or was attempted). Do not recreate
-			// on this pass; the next pass re-checks the node's image list.
+		case p.Phase == "Succeeded":
+			// Finished: the pull happened. Do not recreate on this pass; the
+			// next pass re-checks the node's image list.
 			plan.Delete = append(plan.Delete, p.Name)
 			covered[key] = true
 		case node.Images[p.Image]:
@@ -250,6 +254,9 @@ func planUpgradePrepull(nodes []upgradePrepullNode, pods []upgradePrepullPod, im
 			plan.Delete = append(plan.Delete, p.Name)
 			covered[key] = true
 		default:
+			// Includes Failed pods: they stay (covering the pair) until maxAge,
+			// so a permanently failing pull is retried once per maxAge rather
+			// than every sweep.
 			covered[key] = true
 		}
 	}
@@ -508,15 +515,35 @@ func (s *HubServer) prepullUpgradeImages(now time.Time) {
 	for id, ns := range upgradePrepullState.tracked {
 		work[id] = upgradePrepullClusterTarget{Namespace: ns}
 	}
+	var moved []string
 	for id, t := range targets {
-		if prev, ok := upgradePrepullState.tracked[id]; ok {
-			t.Namespace = prev
-		} else {
-			upgradePrepullState.tracked[id] = t.Namespace
+		if prev, ok := upgradePrepullState.tracked[id]; ok && prev != t.Namespace {
+			moved = append(moved, id)
+			work[id] = upgradePrepullClusterTarget{Namespace: prev}
+			continue
 		}
+		upgradePrepullState.tracked[id] = t.Namespace
 		work[id] = t
 	}
 	upgradePrepullState.mu.Unlock()
+
+	// The previously tracked namespace may belong to a deleted or no-longer
+	// eligible hive: clean it up first, then adopt the freshly derived one.
+	for _, id := range moved {
+		t := targets[id]
+		cluster := clusters[id]
+		if cluster == nil || !cluster.KubectlReachable() || s.clusterRecentlyUnreachable(id) {
+			continue
+		}
+		if s.reconcileUpgradePrepullCluster(cluster, work[id], now) {
+			upgradePrepullState.mu.Lock()
+			upgradePrepullState.tracked[id] = t.Namespace
+			upgradePrepullState.mu.Unlock()
+			work[id] = t
+		} else {
+			delete(work, id)
+		}
+	}
 
 	for id, t := range work {
 		cluster := clusters[id]
@@ -538,6 +565,23 @@ func (s *HubServer) prepullUpgradeImages(now time.Time) {
 	}
 }
 
+// upgradePrepullKubectl runs one bounded kubectl call. On success it returns
+// stdout alone (so JSON stays parseable); on failure stdout and stderr.
+func upgradePrepullKubectl(cluster *ClusterConfig, stdin io.Reader, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), upgradePrepullKubectlTimeout)
+	defer cancel()
+	cmd := kubectlForClusterContext(ctx, cluster, args...)
+	if stdin != nil {
+		cmd.Stdin = stdin
+	}
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		return append(stdout.Bytes(), stderr.Bytes()...), err
+	}
+	return stdout.Bytes(), nil
+}
+
 func (s *HubServer) untrackUpgradePrepull(clusterID string) {
 	upgradePrepullState.mu.Lock()
 	delete(upgradePrepullState.tracked, clusterID)
@@ -550,9 +594,7 @@ func (s *HubServer) untrackUpgradePrepull(clusterID string) {
 func (s *HubServer) reconcileUpgradePrepullCluster(cluster *ClusterConfig, t upgradePrepullClusterTarget, now time.Time) bool {
 	var nodes []upgradePrepullNode
 	if len(t.Images) > 0 {
-		ctx, cancel := context.WithTimeout(context.Background(), upgradePrepullKubectlTimeout)
-		out, err := kubectlForClusterContext(ctx, cluster, "get", "nodes", "-o", "json").Output()
-		cancel()
+		out, err := upgradePrepullKubectl(cluster, nil, "get", "nodes", "-o", "json")
 		if err != nil {
 			s.logger.Debug("image pre-pull: could not list nodes", "cluster", cluster.ID, "error", err)
 			return false
@@ -562,11 +604,14 @@ func (s *HubServer) reconcileUpgradePrepullCluster(cluster *ClusterConfig, t upg
 			return false
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), upgradePrepullKubectlTimeout)
-	out, err := kubectlForClusterContext(ctx, cluster, "get", "pods", "-n", t.Namespace,
-		"-l", upgradePrepullLabelKey+"="+upgradePrepullLabelValue, "-o", "json").Output()
-	cancel()
+	out, err := upgradePrepullKubectl(cluster, nil, "get", "pods", "-n", t.Namespace,
+		"-l", upgradePrepullLabelKey+"="+upgradePrepullLabelValue, "-o", "json")
 	if err != nil {
+		if len(t.Images) == 0 && strings.Contains(string(out), "NotFound") {
+			// The namespace is gone, and its pull pods with it.
+			s.markClusterReachable(cluster.ID)
+			return true
+		}
 		s.logger.Debug("image pre-pull: could not list pull pods", "cluster", cluster.ID, "namespace", t.Namespace, "error", err)
 		return false
 	}
@@ -581,9 +626,7 @@ func (s *HubServer) reconcileUpgradePrepullCluster(cluster *ClusterConfig, t upg
 	cleanedUp := true
 	if len(plan.Delete) > 0 {
 		args := append([]string{"delete", "pod", "-n", t.Namespace, "--ignore-not-found", "--wait=false"}, plan.Delete...)
-		dctx, dcancel := context.WithTimeout(context.Background(), upgradePrepullKubectlTimeout)
-		dout, derr := kubectlForClusterContext(dctx, cluster, args...).CombinedOutput()
-		dcancel()
+		dout, derr := upgradePrepullKubectl(cluster, nil, args...)
 		if derr != nil {
 			cleanedUp = false
 			s.logger.Warn("image pre-pull: cleanup failed, will retry next sweep", "cluster", cluster.ID,
@@ -596,11 +639,7 @@ func (s *HubServer) reconcileUpgradePrepullCluster(cluster *ClusterConfig, t upg
 		if merr != nil {
 			continue
 		}
-		cctx, ccancel := context.WithTimeout(context.Background(), upgradePrepullKubectlTimeout)
-		cmd := kubectlForClusterContext(cctx, cluster, "create", "-f", "-")
-		cmd.Stdin = strings.NewReader(string(manifest))
-		cout, cerr := cmd.CombinedOutput()
-		ccancel()
+		cout, cerr := upgradePrepullKubectl(cluster, bytes.NewReader(manifest), "create", "-f", "-")
 		if cerr != nil {
 			if !strings.Contains(string(cout), "AlreadyExists") {
 				s.logger.Warn("image pre-pull: could not create pull pod", "cluster", cluster.ID,
