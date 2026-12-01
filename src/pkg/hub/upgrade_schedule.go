@@ -290,13 +290,13 @@ func upgradeSpread() time.Duration {
 // depends only on the id and the spread, so a hive keeps the same start time
 // across hub restarts and no per-hive state has to be persisted.
 func autoUpgradeStaggerOffset(hiveID string, spread time.Duration) time.Duration {
-	secs := uint64(spread / time.Second)
-	if secs == 0 {
+	secs := int64(spread / time.Second)
+	if secs <= 0 {
 		return 0
 	}
-	h := fnv.New64a()
+	h := fnv.New32a()
 	_, _ = h.Write([]byte(hiveID))
-	return time.Duration(h.Sum64()%secs) * time.Second
+	return time.Duration(int64(h.Sum32())%secs) * time.Second
 }
 
 // autoUpgradeStaggerRemaining reports how long a daily/weekly hive whose
