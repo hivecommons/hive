@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-01 (v5.405.0)
+
+### Added
+
+- Sandboxed task workflow agents can report step completion with `hive-step-done`.
+
+### Fixed
+
+- Issue request relays refuse placeholder or too-short reports before consuming an agent's issue quota, with configurable minimum lengths and actionable feedback.
+
 ## 2026-12-01 (v5.404.0)
 
 ### Added
