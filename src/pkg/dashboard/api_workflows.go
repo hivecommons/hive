@@ -38,6 +38,7 @@ func (s *Server) registerWorkflowRoutes() {
 	s.registerWorkflowIngestSourceRoutes()
 	s.registerWorkflowMarketplaceRoutes()
 	s.mux.HandleFunc("PUT /api/workflows/dispatch/retry", s.handleWorkflowHandoffRetryPut)
+	s.mux.HandleFunc("PUT /api/workflows/sticky-label-removal", s.handleWorkflowStickyLabelRemovalPut)
 }
 
 func (s *Server) workflowStore(w http.ResponseWriter) *wfstore.Store {
@@ -90,6 +91,8 @@ func (s *Server) handleWorkflowList(w http.ResponseWriter, r *http.Request) {
 		"dispatch":      s.workflowDispatchStatuses(),
 		"agents":        workflowDispatchAgentChoices(s.deps.Config),
 		"handoff_retry": workflowHandoffRetryStatusFor(s.deps.Config),
+		// workflow.sticky_label_removal (hivecommons/hive#20979).
+		"sticky_label_removal": s.deps.Config == nil || s.deps.Config.Workflow.StickyLabelRemovalEnabled(),
 	})
 }
 
