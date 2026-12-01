@@ -78,6 +78,8 @@ var clientSetterAllowlist = map[string]string{
 		"startRequestRelays installs the sandbox spool's issue authorizer and topic handler on whichever " +
 		"client the review relay (which drains the spool) runs on, and every rebuilt client re-arms the " +
 		"relays (armRequestRelays), so they are reinstalled with the relays (#18572, #18573)",
+	"SetSandboxStepHandler": "owned by the request-relay supervisor and reinstalled on each relay client; " +
+		"the forge relay installs it on its own verdict client",
 	"SetStageFactSink": "test seam: production uses the client's own default stage FactSink " +
 		"(enforce-mode reconciler over stagelabels.Shared()), which every rebuilt client " +
 		"constructs lazily on first use (ADR-0025, #13009)",

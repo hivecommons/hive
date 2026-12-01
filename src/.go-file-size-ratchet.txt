@@ -111,7 +111,7 @@
 908 pkg/hub/selfreport_relay.go
 5595 pkg/hub/server.go
 3182 pkg/hub/spoke/heartbeat.go
-843 pkg/hub/top_repo.go
+823 pkg/hub/top_repo.go
 819 pkg/inbox/recordings.go
 861 pkg/ioscan/ioscan.go
 1958 pkg/knowledge/api.go

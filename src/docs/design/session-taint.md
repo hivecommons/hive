@@ -342,7 +342,7 @@ byte-for-byte today's behaviour.
 | Phase | Change | Behaviour change | Exit | Status |
 |---|---|---|---|---|
 | 0 | This record merges; RFC decides labels, scope, sink list, budget | none | RFC acceptance criteria met | Record merged; decisions proposed in the recorder PR, RFC open |
-| 1 | Taint store, audit entry type, read-only API and `hivectl` view, no sources | none | Store passes its tests | Store and audit entries built (in memory, bounded); read-only API and `hivectl` view not yet |
+| 1 | Taint store, audit entry type, read-only API and `hivectl` view, no sources | none | Store passes its tests | Built: store and audit entries (in memory, bounded), owner-only read-only `GET /api/session-taint` and `hivectl observe session-taint` |
 | 2a | S0 and S3 sources, observe | audit only | Labels appear for real kicks | S3 (canary hit) built; S0 (kick target) not yet |
 | 2b | S1 source, observe, off the request path | audit only | Latency and miss rate measured | Not started |
 | 2c | S2 source with visibility cache and response status hook, observe | audit only | Visibility lookup rate and failure rate known | Not started |
@@ -366,15 +366,20 @@ What the observe-only recorder does today, and what it deliberately does not.
 - **Package.** `crux/sessiontaint`, stdlib only, so the Crux ring can take the
   same observer later. The evaluator (`Evaluate`) is a pure function of
   `(labels, sink)`; the observer wraps it with a bounded store.
-- **What it records.** Labels (`secret` today; the others exist in the type and
-  the rule table but have no source yet) and would-be verdicts. A label is a
-  kind, an origin that is a category name or an owner/repo id, a source name and
-  a timestamp. No credential, token, body, title or file content is stored,
+- **What it records.** Labels (`secret` and `private-repo` today; the others
+  exist in the type and the rule table but have no source yet) and would-be
+  verdicts. A label is a kind, an origin that is a category name or an
+  owner/repo id, a source name and a timestamp. No credential, token, body, title or file content is stored,
   logged or audited, and free text given as an origin is replaced by the
   placeholder `invalid`.
-- **Where labels come from.** S3 only: the existing canary leak handler sets a
+- **Where labels come from.** S3: the existing canary leak handler sets a
   `secret` label, origin `hive-canary`, on the session of the agent whose token
-  was seen. An unattributed caller is not recorded.
+  was seen. S0: when a sandboxed kick starts (the runtime's `sandbox-kick`
+  prompt record), a private target repository sets `private-repo`, origin the
+  target's `owner/repo`, on the kicked agent's session. The lookup uses the
+  hive's own credential, off the kick's path; a repo off GitHub, a missing
+  client or a failed lookup counts as private. An unattributed caller is not
+  recorded.
 - **Where it looks.** The issue, comment, PR and review relays, once per relay
   write that completed: after every existing gate, retry and dedupe step, so the
   data never describes an action the hive refused or retried, and a reused issue,
@@ -400,9 +405,12 @@ What the observe-only recorder does today, and what it deliberately does not.
 - **Restart.** The store is memory only. A restart starts every session clean
   and invents no `unknown` label; that failure mode belongs to enforcement
   (see [Failure and fail-closed semantics](#failure-and-fail-closed-semantics)).
-- **Not built.** S0, S1 and S2 sources, the proxy and push-broker sinks, the
-  sandbox PR step, the read-only API and `hivectl` view, operator release and
-  clear, persistence, and any `hold` or `deny` behaviour.
+- **Read-only view.** The owner-only `GET /api/session-taint` and
+  `hivectl observe session-taint` list sessions, their labels, recent would-act
+  decisions and per-rule counts. Neither offers a clear or release action.
+- **Not built.** S1 and S2 sources, the proxy and push-broker sinks, the
+  sandbox PR step, operator release and clear, persistence, and any `hold` or
+  `deny` behaviour.
 
 ## Test strategy
 

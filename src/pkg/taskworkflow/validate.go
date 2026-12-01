@@ -63,7 +63,7 @@ var idRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 // reservedNames are route segments under /api/task-workflows. A workflow
 // named "hooks" would put its owner routes under the token-only public
 // prefix, so these names are refused.
-var reservedNames = map[string]bool{"hooks": true, "validate": true, "settings": true}
+var reservedNames = map[string]bool{"hooks": true, "validate": true, "settings": true, "import": true}
 
 // ReservedName reports whether name cannot be a workflow name.
 func ReservedName(name string) bool { return reservedNames[name] }
@@ -492,9 +492,11 @@ func (v *validator) checkNotify() {
 	}
 	u, err := url.Parse(strings.TrimSpace(n.URL))
 	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
-		v.errorf(CodeBadNotify, "spec.notify", "notify url %q must be an absolute http or https URL", n.URL)
+		v.errorf(CodeBadNotify, "spec.notify", "notify url %q must be an absolute https URL", n.URL)
 	} else if u.User != nil {
 		v.errorf(CodeBadNotify, "spec.notify", "notify url must not carry credentials; hive signs the payload instead")
+	} else if err := notifyURLScheme(u); err != nil {
+		v.errorf(CodeBadNotify, "spec.notify", "notify url refused: %v", err)
 	}
 	for _, e := range n.Events {
 		if e != NotifyEventRun && e != NotifyEventStep {

@@ -834,6 +834,8 @@
         wfEdGuardLeave().then(ok => { if (ok) { _wfEd.model = null; _wfEd.saved = null; wfLibShow(view); } });
         return;
       }
+      // Leaving Task workflows drops a shown-once run-trigger token secret.
+      if (_wfLib.view === 'tasks' && view !== 'tasks' && typeof _twf !== 'undefined') _twf.newToken = '';
       _wfLib.view = WF_LIB_VIEWS.indexOf(view) >= 0 ? view : 'library';
       if (_wfLib.view !== 'detail') { _wfLib.detail = null; _wfLib.detailError = ''; }
       wfLibRerender();

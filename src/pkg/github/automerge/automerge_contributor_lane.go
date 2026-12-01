@@ -1901,7 +1901,7 @@ func (c *Engine) trySweepContributorLanePR(ctx context.Context, displayRepo, own
 		return effects.Result{Provenance: mergeResult.GetSHA()}, nil
 	})
 	if err != nil {
-		if reason, ok := changesRequestedSkipReason(err); ok {
+		if reason, ok := mergeGateSkipReason(err); ok {
 			return AutoMergeSweepEvent{}, reason, nil
 		}
 		if c.requiredChecksExpected(attempt, err) {

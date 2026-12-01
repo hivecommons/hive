@@ -244,8 +244,74 @@ func TestInstallIoscanClassifier_FallbackYieldsToExplicitConfig(t *testing.T) {
 	sink = &fakeClassifierSink{}
 	logger, logs = ioscanBootLogger()
 	installIoscanClassifier(sink, nil, cfg, logger, ioscanBootNow)
-	if sink.budget != 0 || strings.Contains(logs.String(), "backend=") {
+	if sink.budget != ioscan.DefaultEndpointClassifierCallsPerEval || strings.Contains(logs.String(), "backend=") {
 		t.Fatalf("resolved endpoint should keep the HTTP path: budget=%d\n%s", sink.budget, logs.String())
+	}
+}
+
+// An endpoint classifier gets its own per-pass call limit, and
+// ioscan.classifier.endpoint_calls_per_eval changes it; the CLI key does
+// not (hivecommons/hive#20763).
+func TestInstallIoscanClassifier_EndpointCallsPerEval(t *testing.T) {
+	cfg := ioscanBootConfig(6, "", "")
+	cfg.Governor.LiteLLM.Endpoint = "http://litellm.example:4000"
+	cfg.Ioscan.Classifier.CLIBudgetPerEval = 3
+	sink := &fakeClassifierSink{}
+	logger, logs := ioscanBootLogger()
+	installIoscanClassifier(sink, nil, cfg, logger, ioscanBootNow)
+	if sink.budget != ioscan.DefaultEndpointClassifierCallsPerEval {
+		t.Fatalf("endpoint budget = %d, want %d\n%s", sink.budget, ioscan.DefaultEndpointClassifierCallsPerEval, logs.String())
+	}
+
+	cfg.Ioscan.Classifier.EndpointCallsPerEval = 500
+	sink = &fakeClassifierSink{}
+	logger, logs = ioscanBootLogger()
+	installIoscanClassifier(sink, nil, cfg, logger, ioscanBootNow)
+	if sink.budget != 500 || !strings.Contains(logs.String(), "calls_per_eval=500") {
+		t.Fatalf("explicit endpoint_calls_per_eval not used: budget=%d\n%s", sink.budget, logs.String())
+	}
+}
+
+// ioscan.classifier.timeout_s bounds each endpoint request: unset keeps the
+// 20s default, and a set value is what the installed classifier waits for
+// (hivecommons/hive#20784).
+func TestInstallIoscanClassifier_EndpointTimeout(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer srv.Close()
+	defer close(release)
+
+	cfg := ioscanBootConfig(6, "", "")
+	cfg.Governor.LiteLLM.Endpoint = srv.URL
+	sink := &fakeClassifierSink{}
+	logger, logs := ioscanBootLogger()
+	installIoscanClassifier(sink, nil, cfg, logger, ioscanBootNow)
+	if want := fmt.Sprintf("timeout_s=%d", ioscan.DefaultClassifierTimeoutSeconds); !strings.Contains(logs.String(), want) {
+		t.Fatalf("default timeout not logged as %s:\n%s", want, logs.String())
+	}
+
+	cfg.Ioscan.Classifier.TimeoutS = 1
+	sink = &fakeClassifierSink{}
+	logger, logs = ioscanBootLogger()
+	installIoscanClassifier(sink, nil, cfg, logger, ioscanBootNow)
+	if !strings.Contains(logs.String(), "timeout_s=1") {
+		t.Fatalf("configured timeout not logged:\n%s", logs.String())
+	}
+	if sink.classifier == nil {
+		t.Fatalf("no classifier installed:\n%s", logs.String())
+	}
+	start := time.Now()
+	_, err := sink.classifier.Score(context.Background(), "text the hung endpoint never scores")
+	if got := ioscan.ClassifierErrorReason(err); got != "timeout" {
+		t.Fatalf("Score error = %v (reason %q), want a timeout", err, got)
+	}
+	if elapsed := time.Since(start); elapsed > 10*time.Second {
+		t.Fatalf("Score took %v, want about the configured 1s, not the 20s default", elapsed)
 	}
 }
 
@@ -622,7 +688,7 @@ func TestInstallIoscanClassifier_UsesModelGatewayAtL5(t *testing.T) {
 	if _, ok := sink.classifier.(*ioscan.CachedClassifier); !ok || sink.sets != 1 {
 		t.Fatalf("installed %T (%d sets), want *ioscan.CachedClassifier once", sink.classifier, sink.sets)
 	}
-	if sink.budget != 0 || strings.Contains(logs.String(), "backend=copilot") {
+	if sink.budget != ioscan.DefaultEndpointClassifierCallsPerEval || strings.Contains(logs.String(), "backend=copilot") {
 		t.Fatalf("fell back to the agents' CLI despite a model gateway: budget=%d\n%s", sink.budget, logs.String())
 	}
 	if _, ok := alerts.blocked(); ok {

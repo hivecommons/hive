@@ -369,6 +369,36 @@ func TestClassifierBudgetExhaustionFailsOpen(t *testing.T) {
 	}
 }
 
+// The per-pass call limit set at boot (the endpoint limit included) decides
+// how many strings are scored; every string past it is one budget_exhausted
+// skip, and a new pass refills it (hivecommons/hive#20763).
+func TestClassifierCallLimitPerEvalSetsSkipCount(t *testing.T) {
+	for _, limit := range []int{ioscan.DefaultClassifierBudgetPerEval, ioscan.DefaultEndpointClassifierCallsPerEval} {
+		s := newSchedulerWithIoscanFailMode(true, "open")
+		fake := &fakeInjectionClassifier{score: ioscan.InjectionScore{Score: 0.01, Category: "benign", Rationale: "ok"}}
+		s.SetClassifier(fake, ioscan.Thresholds{Warn: 0.5, Block: 0.8})
+		s.SetClassifierBudgetPerEval(limit)
+		var skips int
+		s.SetAuditFunc(func(action, detail, agent string) {
+			if action == auditActionIoscanClassifier && strings.Contains(detail, "reason=budget_exhausted") {
+				skips++
+			}
+		})
+		const extra = 10
+		for i := 0; i < limit+extra; i++ {
+			s.enforceIssueTextVerdict(fmt.Sprintf("untrusted string %d", i))
+		}
+		if fake.calls != limit || skips != extra {
+			t.Fatalf("limit %d: calls = %d, skips = %d, want %d and %d", limit, fake.calls, skips, limit, extra)
+		}
+		s.resetClassifierBudget()
+		s.enforceIssueTextVerdict("next pass")
+		if fake.calls != limit+1 {
+			t.Fatalf("limit %d: a new pass did not refill the limit: calls = %d", limit, fake.calls)
+		}
+	}
+}
+
 func TestManualKickResetsClassifierBudget(t *testing.T) {
 	s := newSchedulerWithIoscanFailMode(true, "open")
 	fake := &fakeInjectionClassifier{score: ioscan.InjectionScore{

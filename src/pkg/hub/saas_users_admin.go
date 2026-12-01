@@ -203,7 +203,9 @@ func saveSaaSUser(u *SaaSUser) error {
 func writeSaaSUserFile(u *SaaSUser) error {
 	// Best-effort: a failed mkdir surfaces via the WriteFile error below.
 	_ = os.MkdirAll(saasUsersDir, 0o755)
-	data, err := json.MarshalIndent(u, "", "  ")
+	// With the top-repo cache under its old keys while colony does not hold
+	// it (top_repo_colony.go).
+	data, err := marshalSaaSUserFile(u)
 	if err != nil {
 		return err
 	}
@@ -380,8 +382,11 @@ func (s *HubServer) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
 		ProfileBio            string `json:"profile_bio,omitempty"`
 		ProfileLocation       string `json:"profile_location,omitempty"`
 		PublicActivity        string `json:"public_activity,omitempty"`
-		TopRepo               string `json:"top_repo"`
-		TopRepoURL            string `json:"top_repo_url,omitempty"`
+		// The top-repo cache, read from colony (#20118), under the keys the
+		// SaaSUser record carried before.
+		TopRepo          string `json:"top_repo"`
+		TopRepoURL       string `json:"top_repo_url,omitempty"`
+		TopRepoUpdatedAt string `json:"top_repo_updated_at,omitempty"`
 		// Provider is always populated (derived via userProvider) so the Users
 		// table's auth-method badge never has to parse — a legacy github-only
 		// record resolves to "github". This shadows SaaSUser.Provider's
@@ -406,6 +411,7 @@ func (s *HubServer) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
 			PublicActivity:        topRepo.PublicActivity,
 			TopRepo:               topRepo.TopRepo,
 			TopRepoURL:            topRepo.TopRepoURL,
+			TopRepoUpdatedAt:      topRepo.TopRepoUpdatedAt,
 			Provider:              userProvider(&users[i]),
 		})
 	}

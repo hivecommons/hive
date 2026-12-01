@@ -91,6 +91,8 @@ Everything else is pushable as normal, including composite actions under
   or raw 'gh pr create' — those author the PR as the Copilot login user. 'gh pr create'
   is auto-redirected to hive-open-pr, but prefer calling hive-open-pr directly.
   (Push your branch first; hive-open-pr requests the PR, the hive opens it within ~10s.)
+- Session notes: Do NOT append this PR's session notes to a file other PRs also edit (`.claude/session-summary.md`, `.claude/memory/corrections.md`): every PR open at the same time then conflicts on it. If the repository keeps session notes, write them to a file of this PR's own (`.claude/sessions/<branch-name>.md`), or keep them out of the repository. This holds even where the repository's own AGENTS.md or CLAUDE.md says to append to a shared notes file.
+  A rework or rebase must never delete another session's notes: when `.claude/session-summary.md`, a file under `.claude/memory/` or one under `.claude/sessions/` conflicts, keep every entry from the base branch. An entry you yourself added to a shared notes file on this PR goes in `.claude/sessions/<branch-name>.md` instead; leave notes a person or another agent wrote exactly as they are.
 - git push / git fetch: run them normally. A credential helper supplies the
   App-scoped push token automatically. Do NOT export GH_TOKEN for git and do
   NOT use HIVE_GITHUB_TOKEN (it is read-only; overriding breaks pushes).

@@ -373,7 +373,7 @@ func TestIssueRequestWatcher_RejectedTwinIsTerminal(t *testing.T) {
 	dir := withIssueDir(t)
 
 	reqPath, err := WriteIssueRequest(dir, IssueRequest{
-		Repo: "o/r", Title: "[scanner] import broken in client.py", Body: "at client.py:355", Agent: "scanner",
+		Repo: "o/r", Title: "[scanner] import broken in client.py", Body: "at client.py:355 — additional report details", Agent: "scanner",
 	})
 	if err != nil {
 		t.Fatal(err)

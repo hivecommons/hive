@@ -425,17 +425,54 @@ func TestReportWithinGraceAfterTurnEndIsAccepted(t *testing.T) {
 	}
 }
 
+// saveCopy saves doc again under another name, enabled.
+func (h *harness) saveCopy(doc, name string) {
+	h.t.Helper()
+	w, err := Parse([]byte(strings.Replace(doc, "name: one", "name: "+name, 1)))
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	if err := h.store.SaveDefinition(&Definition{Name: name, Enabled: true, Workflow: *w, SavedAt: h.clock.now()}); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
 func TestBusyAgentQueuesAcrossRuns(t *testing.T) {
 	h := newHarness(t, singleYAML, "a1")
+	h.saveCopy(singleYAML, "two")
 	r1 := h.start("one", nil)
 	h.clock.advance(time.Second)
-	r2 := h.start("one", nil)
+	r2 := h.start("two", nil)
 	h.tickN(2)
 	h.wantStep(r1, "s", StepRunning)
 	h.wantStep(r2, "s", StepQueued)
 	_ = h.report(r1, "s", true, "ok")
 	h.tickN(2)
 	h.wantStep(r2, "s", StepRunning)
+}
+
+// A workflow never has two active runs, whatever starts them, and the
+// hive-wide cap on active runs holds across workflows.
+func TestStartRefusesOverlapAndHiveCap(t *testing.T) {
+	h := newHarness(t, singleYAML, "a1")
+	h.saveCopy(singleYAML, "two")
+	h.saveCopy(singleYAML, "three")
+	r1 := h.start("one", nil)
+	if _, err := h.eng.Start("one", nil, Trigger{Kind: TriggerToken}); !errors.Is(err, ErrRunActive) {
+		t.Fatalf("second active run of one workflow: err = %v", err)
+	}
+	h.eng.settings = func() Settings { return Settings{MaxActiveRuns: 2} }
+	h.start("two", nil)
+	if _, err := h.eng.Start("three", nil, Trigger{Kind: TriggerManual}); !errors.Is(err, ErrTooManyRuns) {
+		t.Fatalf("start past the hive cap: err = %v", err)
+	}
+	if err := h.eng.Cancel("one", r1.ID, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	h.start("three", nil)
+	if _, err := h.eng.Start("one", nil, Trigger{Kind: TriggerManual}); !errors.Is(err, ErrTooManyRuns) {
+		t.Fatalf("two of two slots in use: err = %v", err)
+	}
 }
 
 func TestUndeliveredKickDoesNotUseAnAttempt(t *testing.T) {

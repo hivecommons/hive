@@ -47,6 +47,14 @@ const (
 	HoldReasonDispatchExhausted = "review-dispatch-exhausted"
 )
 
+// PushCapableFixerFallbacks are the builder lanes PR-branch rework falls back
+// to, after the configured fixer candidates, when none of those can push to a
+// PR branch (hivecommons/hive#20677). At ACMM L4 the default fixer (scanner)
+// is ISSUES_ONLY while quality and ci-maintainer are ISSUES_AND_PRS. A
+// fallback is only used when it is a configured, enabled agent whose mode can
+// push.
+var PushCapableFixerFallbacks = []string{"quality", "ci-maintainer"}
+
 // ReviewDispatchStatePath is where the review swarm records which
 // (repo, number, headSHA, perspective) tuples it has already dispatched. It is
 // NOT a cache: it is the reviewer's only memory of what it has already looked
@@ -180,6 +188,17 @@ type DispatchOptions struct {
 	// FixerAvailable optionally filters repair candidates by runtime liveness.
 	// Nil preserves the existing capability-only selection.
 	FixerAvailable func(string) bool
+	// FixerPushBlocked reports a candidate whose mode cannot push to a PR
+	// branch (config.AgentPushBlocked). Such an agent never receives fix
+	// rework: its token cannot push, so the rework could never land
+	// (hivecommons/hive#20677). A PR with no push-capable candidate is held
+	// for a human at once. Nil keeps the old selection.
+	FixerPushBlocked func(string) bool
+	// FixerLanePushCapable admits a PushCapableFixerFallbacks lane. The lanes
+	// are tried only after a configured candidate was skipped as
+	// push-blocked, so a hive where nobody is blocked routes exactly as
+	// before. Nil never tries them.
+	FixerLanePushCapable func(string) bool
 	// FixerPushesWorkflows reports whether agent may push .github/workflows/**
 	// to repo (owner/repo): its scoped token asks for the Workflows
 	// permission (config.AgentPushesWorkflows) and it serves repo
@@ -708,9 +727,16 @@ type FixDispatchExclusion struct {
 }
 
 const (
-	FixDispatchExcludedPending              = "pending-fix-already-dispatched"
-	FixDispatchExcludedAttemptsExhausted    = "fix-attempts-exhausted"
-	FixDispatchExcludedNoEnabledFixer       = "no-enabled-fixer"
+	FixDispatchExcludedPending           = "pending-fix-already-dispatched"
+	FixDispatchExcludedAttemptsExhausted = "fix-attempts-exhausted"
+	FixDispatchExcludedNoEnabledFixer    = "no-enabled-fixer"
+	// FixDispatchExcludedNoPushCapableFixer: fixer agents exist, but none of
+	// them has a mode that can push to the PR branch (hivecommons/hive#20677).
+	FixDispatchExcludedNoPushCapableFixer = "no-push-capable-fixer"
+	// NoPushCapableFixerHumanDecisionReason is the hold reason recorded for
+	// that case. It keeps the "no enabled kick-capable fixer" phrase the fix
+	// dispatch status keys on.
+	NoPushCapableFixerHumanDecisionReason   = "no enabled kick-capable fixer agent can push to the PR branch"
 	FixDispatchExcludedNotHiveAuthored      = "not-hive-authored"
 	FixDispatchExcludedNotHiveAuthoredDCO   = "not-hive-authored-squash-signoff"
 	FixAttemptsExhaustedHumanDecisionReason = "fix-attempts-exhausted"
@@ -1953,14 +1979,30 @@ func (p *DispatchPlan) dispatchFix(pr PullRequest, agg Aggregate, opts DispatchO
 	touchesWorkflows := workflowFilesCheck(pr, opts)
 	agent, from, routed := planFixer(pr, opts, touchesWorkflows)
 	if agent == "" {
-		p.recordFixExclusion(pr, FixDispatchExcludedNoEnabledFixer, attempts)
 		// Temporary runtime backpressure must remain retryable rather than
 		// becoming a maintainer decision. Preserve the configuration hold only
 		// when no candidate is capable even without the liveness filter.
 		capabilityOnly := opts
 		capabilityOnly.FixerAvailable = nil
+		exclusion := FixDispatchExcludedNoEnabledFixer
+		hold := ""
 		if capable, _, _ := planFixer(pr, capabilityOnly, touchesWorkflows); capable == "" {
-			p.addHuman(pr, "no enabled kick-capable fixer agent is available", now)
+			hold = "no enabled kick-capable fixer agent is available"
+			if opts.FixerPushBlocked != nil {
+				noPushFilter := capabilityOnly
+				noPushFilter.FixerPushBlocked = nil
+				if selectFixerAgent(pr, noPushFilter) != "" {
+					// Agents exist, but none of them can push to the PR
+					// branch: hold for a human now instead of spending the
+					// fix budget on rework that cannot land (#20677).
+					hold = NoPushCapableFixerHumanDecisionReason
+					exclusion = FixDispatchExcludedNoPushCapableFixer
+				}
+			}
+		}
+		p.recordFixExclusion(pr, exclusion, attempts)
+		if hold != "" {
+			p.addHuman(pr, hold, now)
 		}
 		return
 	}
@@ -2070,10 +2112,11 @@ func fixerCandidates(pr PullRequest, opts DispatchOptions) []string {
 }
 
 // fixerUsable reports whether candidate may take a fix kick: enabled,
-// unpaused, kick-driven and not on demand, and available when
-// FixerAvailable is set.
+// unpaused, kick-driven and not on demand, available when FixerAvailable is
+// set, and able to push to a PR branch when FixerPushBlocked is set
+// (hivecommons/hive#20677).
 func fixerUsable(candidate string, opts DispatchOptions) bool {
-	if candidate == "" || (opts.FixerAvailable != nil && !opts.FixerAvailable(candidate)) {
+	if candidate == "" || fixerPushBlocked(candidate, opts) || (opts.FixerAvailable != nil && !opts.FixerAvailable(candidate)) {
 		return false
 	}
 	for _, a := range opts.Agents {
@@ -2084,10 +2127,32 @@ func fixerUsable(candidate string, opts DispatchOptions) bool {
 	return false
 }
 
+// fixerPushBlocked reports a candidate whose mode cannot push to a PR branch.
+func fixerPushBlocked(candidate string, opts DispatchOptions) bool {
+	return opts.FixerPushBlocked != nil && opts.FixerPushBlocked(candidate)
+}
+
 func selectFixerAgent(pr PullRequest, opts DispatchOptions) string {
+	blocked := false
 	for _, candidate := range fixerCandidates(pr, opts) {
+		if candidate == "" {
+			continue
+		}
+		if fixerPushBlocked(candidate, opts) {
+			blocked = true
+			continue
+		}
 		if fixerUsable(candidate, opts) {
 			return candidate
+		}
+	}
+	// Only a hive whose configured fixer cannot push falls back to the
+	// built-in builder lanes (#20677).
+	if blocked && opts.FixerLanePushCapable != nil {
+		for _, lane := range PushCapableFixerFallbacks {
+			if opts.FixerLanePushCapable(lane) && fixerUsable(lane, opts) {
+				return lane
+			}
 		}
 	}
 	return ""
@@ -2272,6 +2337,10 @@ func BuildFixPrompt(pr PullRequest, agg Aggregate, attempt, maxAttempts int) str
 	// re-signs every commit in the range, a contributor's too
 	// (hivecommons/hive#19267 and its follow-up audit).
 	b.WriteString("REQUIRED: every follow-up commit MUST carry a Signed-off-by trailer: create it with `git commit -s`, and if a commit you authored lacks one, sign off ONLY your own commits before pushing: `git rebase <base> --exec " + stagelabels.OwnSignoffRebaseExec + "`. Never add your Signed-off-by to a commit someone else wrote. An unsigned fix commit bounces the PR to no-dco.\n\n")
+	// Session notes (hivecommons/hive#20678): per-PR notes in a shared file
+	// conflict with every concurrent PR, and a rework must not delete
+	// another session's notes.
+	b.WriteString(stagelabels.SessionNotesRule + " " + stagelabels.SessionNotesRebaseRule + "\n\n")
 	if req := pr.HumanChangeRequest; req != nil && strings.TrimSpace(req.Body) != "" {
 		b.WriteString(humanChangeRequestPromptSection(*req))
 	}

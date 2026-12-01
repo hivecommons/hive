@@ -74,10 +74,12 @@ metadata: {name: big}
 spec:
   params: [{name: p}]
   steps:
-    - {id: s, agent: a1, prompt: "{{params.p}}", retry: {max_attempts: 3}}
+    - {id: s, agent: a1, prompt: "{{params.p}}{{params.p}}{{params.p}}", retry: {max_attempts: 3}}
 `
 	h := newHarness(t, doc, "a1")
-	r := h.start("big", map[string]string{"p": strings.Repeat("z", MaxKickPromptLen)})
+	// One param value is capped (MaxParamValueLen); three uses of it still
+	// overflow the kick limit once rendered.
+	r := h.start("big", map[string]string{"p": strings.Repeat("z", MaxParamValueLen)})
 	h.tickN(2)
 	s := h.step(r, "s")
 	if s.Status != StepFailed || len(s.Attempts) != 1 || s.Attempts[0].Reason != ReasonPromptTooLong || h.rt.kicks("a1") != 0 {

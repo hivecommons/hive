@@ -122,7 +122,13 @@ func taskWorkflowSettings(c config.WorkflowTasksConfig) taskworkflow.Settings {
 		ReportGrace:        c.EffectiveReportGrace(),
 		RetentionRuns:      c.EffectiveRetentionRuns(),
 		RetentionDays:      c.EffectiveRetentionDays(),
+		MaxActiveRuns:      c.EffectiveMaxActiveRuns(),
 	}
+}
+
+// taskWorkflowNotifyConfig snapshots workflow.tasks.notify.
+func taskWorkflowNotifyConfig(c config.WorkflowTasksConfig) taskworkflow.NotifyConfig {
+	return taskworkflow.NotifyConfig{Enabled: c.NotifyOn(), AllowedPrivateHosts: c.NotifyAllowedPrivateHosts()}
 }
 
 // startTaskWorkflows starts the runner when the feature is on. It returns
@@ -137,6 +143,9 @@ func (b *boot) startTaskWorkflows() *taskworkflow.Engine {
 	settings.Store(&initial)
 	schedulesOn.Store(b.cfg.Workflow.Tasks.SchedulesOn())
 	tokensOn.Store(b.cfg.Workflow.Tasks.TriggerTokensOn())
+	var notifyCfg atomic.Pointer[taskworkflow.NotifyConfig]
+	initialNotify := taskWorkflowNotifyConfig(b.cfg.Workflow.Tasks)
+	notifyCfg.Store(&initialNotify)
 	// The loop re-reads the knobs under the config lock each tick, so a
 	// Settings change applies without a restart.
 	snap := func() {
@@ -147,6 +156,8 @@ func (b *boot) startTaskWorkflows() *taskworkflow.Engine {
 		settings.Store(&s)
 		schedulesOn.Store(tc.SchedulesOn())
 		tokensOn.Store(tc.TriggerTokensOn())
+		nc := taskWorkflowNotifyConfig(tc)
+		notifyCfg.Store(&nc)
 	}
 	var budget taskworkflow.Budget
 	if b.gov != nil {
@@ -182,10 +193,30 @@ func (b *boot) startTaskWorkflows() *taskworkflow.Engine {
 		}
 		return nil
 	}
+	// Outbound notifications (#20647): wired always, sending only while
+	// workflow.tasks.notify.enabled is on and a workflow names a URL.
+	notifySecrets := taskworkflow.NewNotifySecretStore(eng.Store().Dir(), nil)
+	notifier := taskworkflow.NewNotifier(taskworkflow.NotifierOptions{
+		Secrets: notifySecrets,
+		Config:  func() taskworkflow.NotifyConfig { return *notifyCfg.Load() },
+		Record:  eng.RecordNotification,
+		Logger:  b.logger,
+	})
+	notifier.Start(b.ctx)
+	eng.OnRunFinished = notifier.RunFinished
+	eng.OnStepFinished = notifier.StepFinished
 	sched := taskworkflow.NewScheduler(eng)
+	schedWasOn := schedulesOn.Load()
 	tick := func(now time.Time) {
 		snap()
-		if schedulesOn.Load() {
+		on := schedulesOn.Load()
+		if on && !schedWasOn {
+			// Back on after a pause: look forward only, no replay of
+			// fires that fell while schedules were off.
+			sched.Reset()
+		}
+		schedWasOn = on
+		if on {
 			sched.Tick(now)
 		}
 	}
@@ -194,6 +225,8 @@ func (b *boot) startTaskWorkflows() *taskworkflow.Engine {
 			Engine:        eng,
 			Tokens:        taskworkflow.NewTokenStore(eng.Store().Dir(), nil),
 			TokensEnabled: tokensOn.Load,
+			NotifySecrets: notifySecrets,
+			NotifyConfig:  func() taskworkflow.NotifyConfig { return *notifyCfg.Load() },
 		})
 	}
 	startTaskWorkflowLoop(b.ctx, b.logger, eng, stepRequestDir, mgr.AllStatuses, tick)
@@ -239,6 +272,15 @@ func processStepRequestsOnce(logger *slog.Logger, dir string, eng *taskworkflow.
 }
 
 func handleStepRequest(logger *slog.Logger, path string, eng *taskworkflow.Engine, statuses func() map[string]*crux.Process, now func() time.Time) {
+	handleStepRequestAs(logger, path, eng, statuses, now, "")
+}
+
+// handleSandboxStepRequest uses only the authenticated spool manifest's agent.
+func (b *boot) handleSandboxStepRequest(path, agent string) {
+	handleStepRequestAs(b.logger, path, b.taskEngine.Load(), nil, time.Now, agent)
+}
+
+func handleStepRequestAs(logger *slog.Logger, path string, eng *taskworkflow.Engine, statuses func() map[string]*crux.Process, now func() time.Time, spoolAgent string) {
 	stamp := now().UTC().Format(time.RFC3339)
 	data, fileUID, err := github.ReadRequestFileOwner(path)
 	if err != nil {
@@ -264,13 +306,23 @@ func handleStepRequest(logger *slog.Logger, path string, eng *taskworkflow.Engin
 		_ = os.Rename(path, path+".bad")
 		return
 	}
-	agent, err := stepRequestAgent(req.Agent, fileUID, statuses())
+	agent := spoolAgent
+	if agent == "" && statuses != nil {
+		agent, err = stepRequestAgent(req.Agent, fileUID, statuses())
+	} else if agent == "" {
+		err = fmt.Errorf("sandbox manifest has no agent")
+	}
 	if err != nil {
 		writeRelayResult(path, stepDoneResponse{SchemaVersion: stepResponseSchemaVersion, Error: "authorization denied: " + err.Error(), At: stamp})
 		_ = os.Rename(path, path+".denied")
 		if logger != nil {
 			logger.Warn("step-done relay: DENIED", "agent", req.Agent, "uid", fileUID, "reason", err.Error())
 		}
+		return
+	}
+	if eng == nil {
+		writeRelayResult(path, stepDoneResponse{SchemaVersion: stepResponseSchemaVersion, Error: "task workflows are unavailable", At: stamp})
+		_ = os.Rename(path, path+".denied")
 		return
 	}
 	err = eng.ApplyReport(taskworkflow.Report{

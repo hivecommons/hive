@@ -34,7 +34,7 @@ func newPRMockServerLabels(t *testing.T, existingHead string, created *int, adde
 			// (which expect base "main") unchanged; the non-"main" regression
 			// coverage for kubestellar/hive#4928 lives in pullrequest_base_test.go.
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = io.WriteString(w, `{"name":"r","default_branch":"main"}`)
+			_, _ = io.WriteString(w, `{"name":"r","full_name":"o/r","default_branch":"main"}`)
 		case r.Method == "GET" && strings.Contains(r.URL.Path, "/compare/"):
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{"files":[]}`)

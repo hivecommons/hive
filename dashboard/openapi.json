@@ -175,6 +175,35 @@
         }
       }
     },
+    "/api/task-workflows/import": {
+      "post": {
+        "tags": [
+          "Task workflows"
+        ],
+        "summary": "Import GitHub Actions or Tekton files as task workflow drafts",
+        "description": "Parses {files: {path: text}, system?, name?, pipeline?, save?} and returns one draft TaskWorkflow per pipeline, with findings for every construct that does not map. Parse only: nothing is executed or fetched. Drafts have no agent or prompt; with save they are stored disabled and never over an existing workflow. Owner only; a save is audited as task_workflow_imported.",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "No files, invalid JSON or an unknown system"
+          },
+          "403": {
+            "description": "Owner access required"
+          },
+          "404": {
+            "description": "Task workflows are off (workflow.tasks.enabled), or the workflow or run does not exist"
+          },
+          "409": {
+            "description": "save was set and a task workflow with a draft's name already exists"
+          },
+          "413": {
+            "description": "More than 16 files, a file over 512 KiB, or more than 2 MiB in total"
+          }
+        }
+      }
+    },
     "/api/task-workflows/{name}": {
       "get": {
         "tags": [
@@ -249,7 +278,7 @@
           "Task workflows"
         ],
         "summary": "Start a run",
-        "description": "Starts a run with {params}; answers 202 with run_id. Owner only; audited.",
+        "description": "Starts a run with {params}; answers 202 with run_id, 409 while the workflow already has an active run, 429 past workflow.tasks.max_active_runs. Owner; a merger may start a run with no params (the workflow's defaults). Audited.",
         "responses": {
           "200": {
             "description": "OK"
@@ -289,7 +318,7 @@
           "Task workflows"
         ],
         "summary": "Cancel a run",
-        "description": "Starts no new step and marks unfinished steps cancelled; agents already working are not interrupted. Owner only; audited.",
+        "description": "Starts no new step and marks unfinished steps cancelled; agents already working are not interrupted. Merger or owner; audited.",
         "responses": {
           "200": {
             "description": "OK"
@@ -309,7 +338,7 @@
           "Task workflows"
         ],
         "summary": "Re-run",
-        "description": "Starts a new run with the same params on the current spec. Owner only; audited.",
+        "description": "Starts a new run with the same params on the current spec. Merger or owner; audited.",
         "responses": {
           "200": {
             "description": "OK"
@@ -397,6 +426,64 @@
           },
           "403": {
             "description": "Owner access required"
+          }
+        }
+      }
+    },
+    "/api/task-workflows/{name}/notify": {
+      "get": {
+        "tags": [
+          "Task workflows"
+        ],
+        "summary": "Outbound notification status",
+        "description": "Whether workflow.tasks.notify.enabled is on, whether a signing secret exists (with created_at and created_by, never the secret), the target host and events from spec.notify, and why a target would be refused. Owner only.",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "403": {
+            "description": "Owner access required"
+          },
+          "404": {
+            "description": "Task workflows are off (workflow.tasks.enabled), or the workflow or run does not exist"
+          }
+        }
+      }
+    },
+    "/api/task-workflows/{name}/notify/secret": {
+      "post": {
+        "tags": [
+          "Task workflows"
+        ],
+        "summary": "Create the notification signing secret",
+        "description": "Generates the per-workflow HMAC-SHA256 secret, replacing any previous one, and returns it once (Cache-Control: no-store). Owner only; audited as task_workflow_notify_secret_created.",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "403": {
+            "description": "Owner access required"
+          },
+          "404": {
+            "description": "Task workflows are off (workflow.tasks.enabled), or the workflow or run does not exist"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Task workflows"
+        ],
+        "summary": "Delete the notification signing secret",
+        "description": "Removes the secret; notifications are skipped until a new one is created. Owner only; audited.",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "403": {
+            "description": "Owner access required"
+          },
+          "404": {
+            "description": "Task workflows are off (workflow.tasks.enabled), or the workflow or run does not exist"
           }
         }
       }
@@ -40084,6 +40171,219 @@
           },
           "503": {
             "description": "Agent manager unavailable"
+          }
+        }
+      }
+    },
+    "/api/ioscan/classifier-outcomes": {
+      "get": {
+        "tags": [
+          "Audit"
+        ],
+        "summary": "Input classifier outcome counts",
+        "description": "Counts the input classifier's ioscan_classifier audit entries over a trailing window, for the Input Defense card: how many strings were scored (split by action), how many were passed on unscored because the per-pass call limit or the CLI daily quota was used up, and how many calls failed (split by cause). Reads the on-disk audit log, or the in-memory audit ring when there is no log file. Requires read-write or higher access.",
+        "parameters": [
+          {
+            "name": "hours",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 24
+            },
+            "description": "Trailing window in hours; clamped to the audit log retention."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Classifier outcome counts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "hours": {
+                      "type": "integer",
+                      "description": "Window actually applied, after clamping."
+                    },
+                    "since": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "scored": {
+                      "type": "integer"
+                    },
+                    "scoredByAction": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "integer"
+                      },
+                      "description": "Scored strings by action taken (allow, warn, redact, block)."
+                    },
+                    "skippedCallLimit": {
+                      "type": "integer",
+                      "description": "Passed on unscored because the per-pass call limit was used up."
+                    },
+                    "skippedDailyQuota": {
+                      "type": "integer",
+                      "description": "Passed on unscored because the CLI daily quota was reached."
+                    },
+                    "failed": {
+                      "type": "integer"
+                    },
+                    "failedClosed": {
+                      "type": "integer",
+                      "description": "Failed calls whose text was withheld."
+                    },
+                    "failedByCause": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "integer"
+                      },
+                      "description": "Failed calls by cause (timeout, http_<status>, invalid_reply, no_endpoint, pass_stopped, error, unrecorded)."
+                    },
+                    "other": {
+                      "type": "integer",
+                      "description": "Entries with a skip reason this readout does not know."
+                    }
+                  },
+                  "description": "dashboard.IoscanClassifierOutcomes (src/pkg/dashboard/api_ioscan_classifier_outcomes.go)."
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "hours is not a positive integer"
+          },
+          "403": {
+            "description": "Insufficient access"
+          }
+        }
+      }
+    },
+    "/api/session-taint": {
+      "get": {
+        "tags": [
+          "Audit"
+        ],
+        "summary": "Session taint view (read-only)",
+        "description": "Observe-only session taint store (#18987 phase 1): every session the store holds with its labels (kind, origin id, source, first-seen time), most recently touched first, the bounded ring of recent would-act decisions (oldest first) and per-rule would-act counters. Read-only: there is no clear or release action. When session_taint.enabled is off it answers enabled false, status disabled and empty lists. Never carries a credential, body or file content. Owner only.",
+        "responses": {
+          "200": {
+            "description": "Session taint view",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "disabled",
+                        "observe"
+                      ]
+                    },
+                    "sessions": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "agent": {
+                            "type": "string"
+                          },
+                          "labels": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "description": "Label kind: secret, private-repo, credentialed-response or unknown."
+                                },
+                                "origin": {
+                                  "type": "string",
+                                  "description": "Origin id: a category name, an owner/repo or a host; never a value."
+                                },
+                                "source": {
+                                  "type": "string",
+                                  "description": "Source that set the label, for example canary-hit."
+                                },
+                                "first_seen": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "recent": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "agent": {
+                            "type": "string"
+                          },
+                          "rule": {
+                            "type": "string"
+                          },
+                          "verdict": {
+                            "type": "string",
+                            "description": "Would-be verdict; only recorded, never applied."
+                          },
+                          "sink": {
+                            "type": "string"
+                          },
+                          "dest_repo": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "origin": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "would_act": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "integer"
+                      }
+                    },
+                    "sinks_observed": {
+                      "type": "integer"
+                    },
+                    "sinks_clean": {
+                      "type": "integer"
+                    },
+                    "sessions_evicted": {
+                      "type": "integer"
+                    },
+                    "labels_dropped": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner access required"
           }
         }
       }

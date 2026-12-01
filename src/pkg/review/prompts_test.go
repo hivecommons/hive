@@ -17,6 +17,25 @@ func TestVerdictSchemaExampleValidates(t *testing.T) {
 	}
 }
 
+// The element shapes quoted in the relay's refusal must pass the validator
+// when spliced into the example, or an agent that filed a bead is told to copy
+// a shape that will be refused again (hivecommons/hive#20823).
+func TestVerdictListItemExamplesValidate(t *testing.T) {
+	filled := strings.Replace(VerdictSchemaExample, `"prs_opened":[],"beads_filed":[]`,
+		`"prs_opened":[`+VerdictPROpenedItemExample+`],"beads_filed":[`+VerdictBeadFiledItemExample+`]`, 1)
+	if filled == VerdictSchemaExample {
+		t.Fatal("VerdictSchemaExample no longer ends with empty prs_opened and beads_filed arrays")
+	}
+	if _, err := ValidateReportsFor([]byte(filled), PerspectiveSet{}); err != nil {
+		t.Fatalf("list item examples must validate: %v", err)
+	}
+	for _, want := range []string{VerdictPROpenedItemExample, VerdictBeadFiledItemExample} {
+		if !strings.Contains(VerdictListItemShapes, want) {
+			t.Fatalf("VerdictListItemShapes does not quote %s", want)
+		}
+	}
+}
+
 func TestPromptRoutesHiveAuthoredIncompleteFixesToChangesRequested(t *testing.T) {
 	pr := PullRequest{Repo: "hivecommons/hive", Number: 12875, AuthorAgent: "scanner"}
 	got := BuildPerspectivePrompt(PerspectiveCorrectness, pr)

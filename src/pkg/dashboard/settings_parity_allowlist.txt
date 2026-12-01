@@ -571,6 +571,7 @@ project.repo_policies[].release_version_source # TODO #12635
 project.repo_policies[].label_driven_supersede_park_actors[] # TODO #11854
 project.repo_policies[].repo # TODO #11854
 project.repo_policies[].reporter_trust_hold # TODO #11854
+project.repo_policies[].review_event # TODO #20137 (request-changes reviews; Settings control pending)
 project.repo_policies[].self_authorization_hold # TODO #11854
 project.repos[] # TODO #11854
 providers.status.enabled # TODO #11854
@@ -711,7 +712,6 @@ self_experiments.scheduler.interval_s # TODO #11854
 self_experiments.scheduler.mode # TODO #11854
 shared_ci_issues.enabled # shared-CI tracking issue sweep; yaml-only
 shared_ci_issues.min_prs # shared-CI tracking issue sweep; yaml-only
-session_taint.enabled # observe-only recorder, yaml-only until its read-only view lands (#18987)
 session_taint.max_decisions # bound on the in-memory decision ring; yaml-only (#18987)
 session_taint.max_labels_per_session # bound on labels per session; yaml-only (#18987)
 session_taint.max_sessions # bound on tracked sessions; yaml-only (#18987)

@@ -138,6 +138,10 @@ type Run struct {
 	StartedAt  *time.Time `json:"started_at,omitempty"`
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
 	Steps      []StepRun  `json:"steps"`
+	// Notifications are the outbound notification outcomes for this run
+	// (notify.go), newest last, at most maxNotifyRecords. A failed
+	// delivery never changes the run's status.
+	Notifications []NotifyRecord `json:"notifications,omitempty"`
 }
 
 // StepRun is one step's state in a run.
