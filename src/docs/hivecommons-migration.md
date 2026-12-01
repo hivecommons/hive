@@ -83,7 +83,11 @@ closing them.
    `.github/workflows/pr-verifier.yml` no longer pulls this image: it records
    `PR Type` and `PR Issue` from the in-repo port of the same v0.4.3 rules
    (`.github/scripts/pr-verifier.cjs`), so the ARM64 constraint above no
-   longer applies to Hive's verifier.
+   longer applies to Hive's verifier. Since
+   [#19040](https://github.com/hivecommons/hive/issues/19040) the workflow
+   and that script are gone: the hive posts `verify PR contents`, `PR Type`
+   and `PR Issue` itself as commit statuses, so Hive's own repository no
+   longer uses the image at all.
 6. **Hosted hub web domain** — In progress under
    [#5951](https://github.com/hivecommons/hive/issues/5951); the canonical hub
    is `https://hive.hivecommons.dev`, while `https://hive.kubestellar.io`

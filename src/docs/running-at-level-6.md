@@ -242,6 +242,9 @@ workflow. Default is `off`.
 **Verify:** the status appears on a new PR head and the log shows
 `pr-gate: comparison with the workflow result agrees`. See
 [the setup note](github-app-setup.md#pr-contents-gate-posted-by-the-hive).
+Once `enforce` is verified, retire the verifier workflow
+([how](github-app-setup.md#retire-the-verifier-workflow)); Hive's own
+repository did so in [#19040](https://github.com/hivecommons/hive/issues/19040).
 
 **Limit:** needs the Hive App's Commit statuses read and write grant. A missing
 grant forces the gate off and raises a dashboard banner and a hub health cause
