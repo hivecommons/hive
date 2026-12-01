@@ -731,7 +731,8 @@ func TestForgeRelayExemptPersonPRIdentity(t *testing.T) {
 		{name: "too many commits", history: strings.Repeat(record("worker", laneEmail, "worker", laneEmail), 10001), retried: true},
 		{name: "shallow history", shallow: true, retried: true},
 		{name: "non fast forward", ancestorErr: errors.New("not ancestor"), retried: true},
-		{name: "forced non fast forward", ancestorErr: errors.New("not ancestor"), force: true, pushed: true},
+		{name: "forced non fast forward", ancestorErr: errors.New("not ancestor"), force: true},
+		{name: "forced fast forward", force: true, pushed: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
