@@ -949,6 +949,18 @@ Names compare case-insensitively; an empty `backend:` (the hive default) is alwa
   When reconciliation changes a gateway-routed agent's model, the log identifies the previous value as `old_model` and the replacement as `gateway_model`.
 - **`PUT /api/config/agent/{name}/models`** rejects a placement onto a disallowed backend with `400` and a message naming it.
 
+### Switching many agents at once (Governor bulk switch)
+
+To move several agents to another provider or model — for example claude ↔ copilot and back — open **Settings → Governor → Agents**, tick the agents (the header checkbox selects every agent matching the filter box), and use the action bar: **Switch backend…**, **Switch model…** or **Undo last switch**. The dialog lists each agent's current backend/model → new backend/model with a per-agent verdict before anything is written; **Apply** changes only the valid rows, and rejected rows (disallowed or unauthenticated backend, a model the target backend does not offer) are listed with the reason rather than skipped silently. When the target backend has an equivalent of the agent's current model (Claude ids are rewritten between the claude and copilot spellings), it is kept; otherwise pick a model, or leave it empty to keep the model where valid.
+
+```
+POST /api/config/agents/bulk-models      {"agents": ["scanner","architect"], "backend": "copilot", "model": "", "dry_run": true}
+POST /api/config/agents/bulk-models      {"undo": true}
+GET  /api/config/agents/bulk-models/last
+```
+
+The endpoint is owner-only and runs every agent through the same validation as `PUT /api/config/agent/{name}/models`, including the `backends.allow`/`deny` list, so results match a single edit. The config is saved once and each changed agent is applied live without a restart of the hive; as with the single endpoint, an agent whose backend or model changed is restarted, so a kick in flight is interrupted rather than finished on the old backend. Each changed agent gets an `agent_models_bulk` audit entry with before and after. The previous assignment of the last switch is stored in `/data/bulk-models-last.json`; **Undo last switch** restores exactly those agents and is itself recorded, so pressing it again switches forward again.
+
 ### Changing backend and model together: use the atomic endpoint
 
 Three API routes can change an agent's method or model. If you are changing **both**, use the single atomic one:
