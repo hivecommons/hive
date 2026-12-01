@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-01 (v5.407.4)
+
+### Fixed
+
+- Avoid notifying approvers when clearing review requests and show every perspective's verdict in relay dismissal messages.
+
 ## 2026-12-01 (v5.407.3)
 
 ### Fixed
