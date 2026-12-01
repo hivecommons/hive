@@ -33,14 +33,13 @@ const (
 	// reviewLookupRetryMax caps the Retry-After; GitHub's primary limit
 	// resets within the hour.
 	reviewLookupRetryMax = time.Hour
-	// lookupErrorMessageLimit bounds the GitHub message kept on the error.
-	lookupErrorMessageLimit = 512
 )
 
 // githubLookupStatusError is a non-2xx answer to the proxy's own GitHub GET
 // (defaultReferenceLookup). It keeps the status, headers and GitHub's message
 // so a caller can tell a rate limit or an outage from a refusal; its text is
-// the one the lookup always returned.
+// the one the lookup always returned. The body is already bounded by
+// referenceLookupLimit.
 type githubLookupStatusError struct {
 	Status  int
 	Header  http.Header
@@ -54,9 +53,6 @@ func newGitHubLookupStatusError(resp *http.Response, body []byte) *githubLookupS
 	}
 	if json.Unmarshal(body, &payload) == nil {
 		e.Message = payload.Message
-	}
-	if len(e.Message) > lookupErrorMessageLimit {
-		e.Message = e.Message[:lookupErrorMessageLimit]
 	}
 	return e
 }
@@ -106,10 +102,10 @@ func transientLookupRetry(err error, now time.Time) (time.Duration, bool) {
 	}
 	var se *githubLookupStatusError
 	if errors.As(err, &se) {
-		if !se.rateLimited() && se.Status < http.StatusInternalServerError {
-			return 0, false
+		if se.rateLimited() || (se.Status >= http.StatusInternalServerError && se.Status <= 599) {
+			return clampReviewLookupRetry(se.retryAfter(now)), true
 		}
-		return clampReviewLookupRetry(se.retryAfter(now)), true
+		return 0, false
 	}
 	if errors.Is(err, errReferenceLookupFailed) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 		return reviewLookupRetryDefault, true
@@ -121,14 +117,13 @@ func transientLookupRetry(err error, now time.Time) (time.Duration, bool) {
 	return 0, false
 }
 
+// clampReviewLookupRetry is d capped at reviewLookupRetryMax, or
+// reviewLookupRetryDefault when GitHub named no wait.
 func clampReviewLookupRetry(d time.Duration) time.Duration {
-	switch {
-	case d <= 0:
+	if d <= 0 {
 		return reviewLookupRetryDefault
-	case d > reviewLookupRetryMax:
-		return reviewLookupRetryMax
 	}
-	return d
+	return min(d, reviewLookupRetryMax)
 }
 
 // reviewThreadRetryText is the agent-facing body when the gate's own lookup
