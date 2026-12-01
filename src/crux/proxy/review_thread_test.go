@@ -535,13 +535,13 @@ func TestProxyHTTP_ReviewThreadLookupTransientFailure(t *testing.T) {
 		{name: "primary rate limit 403", agentName: rtOwner, status: http.StatusForbidden,
 			header:   map[string]string{"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "+847"},
 			body:     `{"message":"API rate limit of 5000 still exceeded for installation ID 1."}`,
-			failOnce: true, wantRetryMin: 840, wantRetryMax: 848},
+			failOnce: true, wantRetryMin: 840, wantRetryMax: 848, wantKept: true},
 		{name: "secondary rate limit 403 with Retry-After", agentName: rtOwner, status: http.StatusForbidden,
 			header:   map[string]string{"Retry-After": "120"},
 			body:     `{"message":"You have exceeded a secondary rate limit. Please wait a few minutes before you try again."}`,
-			failOnce: true, wantRetryMin: 120, wantRetryMax: 120},
+			failOnce: true, wantRetryMin: 120, wantRetryMax: 120, wantKept: true},
 		{name: "bad gateway", agentName: rtOwner, status: http.StatusBadGateway, body: `<html>502</html>`,
-			failOnce: true, wantRetryMin: 1, wantRetryMax: 3600},
+			failOnce: true, wantRetryMin: 1, wantRetryMax: 3600, wantKept: true},
 		{name: "plain 403 is permanent", agentName: rtOwner, status: http.StatusForbidden,
 			body: `{"message":"Resource not accessible by integration"}`},
 		{name: "missing comment is permanent", agentName: rtOwner, status: http.StatusNotFound,
@@ -554,7 +554,7 @@ func TestProxyHTTP_ReviewThreadLookupTransientFailure(t *testing.T) {
 		// A panic in the lookup is a hive bug, not an outage: a person gets
 		// the draft. A lookup past its deadline is an outage.
 		{name: "lookup panic is permanent and kept", agentName: rtOwner, fault: "panic", wantKept: true},
-		{name: "lookup timeout is transient", agentName: rtOwner, fault: "hang", wantRetryMin: 60, wantRetryMax: 60},
+		{name: "lookup timeout is transient", agentName: rtOwner, fault: "hang", wantRetryMin: 60, wantRetryMax: 60, wantKept: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -660,6 +660,20 @@ func TestProxyHTTP_ReviewThreadLookupTransientFailure(t *testing.T) {
 			}
 			if !tc.ignoreKept && (len(refused) == 1) != tc.wantKept {
 				t.Fatalf("kept drafts = %d, want kept=%v", len(refused), tc.wantKept)
+			}
+			// A transient refusal still hands the draft on (fail-safe), marked
+			// transient and without the PR the failed lookup could not name.
+			if len(refused) == 1 {
+				r, transient := refused[0], tc.wantRetryMax > 0
+				if r.Transient != transient || r.InReplyTo != rtReplyID || r.Body == "" {
+					t.Fatalf("kept draft = %+v, want transient=%v", r, transient)
+				}
+				if transient && (r.Number != 0 || !strings.Contains(r.Reason, "failed transiently") || !strings.Contains(r.Reason, "retry")) {
+					t.Fatalf("transient draft = %+v, want no PR and a transient reason", r)
+				}
+				if !transient && r.Number != rtPR {
+					t.Fatalf("permanent draft = %+v, want PR %d", r, rtPR)
+				}
 			}
 		})
 	}
