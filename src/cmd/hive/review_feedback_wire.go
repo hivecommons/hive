@@ -165,9 +165,28 @@ func newReviewThreadGuard(org func() string, botLogin func() string, logger *slo
 }
 
 // reviewFeedbackOwners maps each PR the sweep reads ("owner/repo#n") to the
-// agent its feedback is routed to.
+// agent its feedback is routed to. The PR set is every agent_pr_created row
+// in the window, reuses included, but where opener (the review-thread gate's
+// own ownership lookup) credits an agent with opening the PR, that agent is
+// the owner. The gate lets only the opener reply in a review thread, so
+// routing to an agent whose relay request merely reused the PR got every
+// drafted reply refused and handed to a person
+// (Danathar/zfs-kinoite-complex#678).
 func reviewFeedbackOwners(org string, since time.Time, auditPath string, opener func(repo string, number int) (string, bool)) map[string]string {
-	return auditPRAgents(org, since, auditPath)
+	owners := auditPRAgents(org, since, auditPath)
+	if opener == nil {
+		return owners
+	}
+	for key := range owners {
+		repo, number, ok := parseReviewFeedbackKey(key)
+		if !ok {
+			continue
+		}
+		if agent, ok := opener(repo, number); ok && agent != "" {
+			owners[key] = agent
+		}
+	}
+	return owners
 }
 
 // reviewFeedbackSource is the GitHub surface the sweep needs.
@@ -752,10 +771,20 @@ func sweepReviewFeedback(ctx context.Context, cfg *config.Config, client *github
 		}
 	}
 	available := agentAvailability(cfg, agentMgr)
+	// The same ownership the proxy's review-thread gate reads
+	// (newReviewThreadGuard), so the kicked agent is the one allowed to reply.
+	opener := &reviewThreadOwners{
+		org: func() string { return cfg.Project.Org },
+		load: func(org string, since time.Time) map[string]string {
+			return auditPRAgentsOpened(org, since, "")
+		},
+		now:    func() time.Time { return now },
+		record: sharedRelayOpenedRecord(),
+	}
 	sweep := reviewFeedbackSweep{
 		Source:       client,
 		Store:        store,
-		Owners:       reviewFeedbackOwners(cfg.Project.Org, now.Add(-auditPRAttributionWindow), "", nil),
+		Owners:       reviewFeedbackOwners(cfg.Project.Org, now.Add(-auditPRAttributionWindow), "", opener.owner),
 		Kicker:       agentKicker{mgr: agentMgr},
 		WritingGuide: cfg.Project.WritingGuideSection(),
 		Limits:       reviewfeedback.LimitsFromEnv(),
