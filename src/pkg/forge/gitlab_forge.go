@@ -239,7 +239,11 @@ func (f *gitLabForge) ListChangeRequestsForSource(ctx context.Context, repo, bra
 	page := 1
 	for range gitLabMaxPages {
 		q.Set("page", strconv.Itoa(page))
-		body, next, err := f.getRaw(ctx, endpoint, q)
+		body, nextHeader, err := f.getRaw(ctx, endpoint, q)
+		if err != nil {
+			return nil, err
+		}
+		next, err := parseGitLabNextPage(nextHeader)
 		if err != nil {
 			return nil, err
 		}
@@ -551,11 +555,15 @@ func (f *gitLabForge) paginate(ctx context.Context, endpoint string, q url.Value
 	page := 1
 	for i := 0; i < gitLabMaxPages; i++ {
 		q.Set("page", strconv.Itoa(page))
-		body, nextPage, err := f.getRaw(ctx, endpoint, q)
+		body, nextHeader, err := f.getRaw(ctx, endpoint, q)
 		if err != nil {
 			return err
 		}
 		if err := fn(body); err != nil {
+			return err
+		}
+		nextPage, err := parseGitLabNextPage(nextHeader)
+		if err != nil {
 			return err
 		}
 		if nextPage == 0 {
@@ -578,16 +586,15 @@ func (f *gitLabForge) getJSON(ctx context.Context, endpoint string, q url.Values
 	return nil
 }
 
-// getRaw issues a GET against the API and returns the body plus the parsed
-// X-Next-Page header (0 when absent/last page).
-func (f *gitLabForge) getRaw(ctx context.Context, endpoint string, q url.Values) (body []byte, nextPage int, err error) {
+// getRaw issues a GET against the API and returns the body and X-Next-Page header.
+func (f *gitLabForge) getRaw(ctx context.Context, endpoint string, q url.Values) (body []byte, nextHeader string, err error) {
 	u := f.baseURL + gitLabAPIPath + endpoint
 	if enc := q.Encode(); enc != "" {
 		u += "?" + enc
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return nil, 0, fmt.Errorf("building request: %w", err)
+		return nil, "", fmt.Errorf("building request: %w", err)
 	}
 	if f.token != "" {
 		req.Header.Set(gitLabTokenHeader, f.token)
@@ -596,26 +603,30 @@ func (f *gitLabForge) getRaw(ctx context.Context, endpoint string, q url.Values)
 
 	resp, err := f.http.Do(req)
 	if err != nil {
-		return nil, 0, fmt.Errorf("request to %s: %w", endpoint, err)
+		return nil, "", fmt.Errorf("request to %s: %w", endpoint, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	data, readErr := io.ReadAll(resp.Body)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, 0, fmt.Errorf("gitlab API %s returned status %d: %s", endpoint, resp.StatusCode, truncate(string(data), 200))
+		return nil, "", fmt.Errorf("gitlab API %s returned status %d: %s", endpoint, resp.StatusCode, truncate(string(data), 200))
 	}
 	if readErr != nil {
-		return nil, 0, fmt.Errorf("reading body from %s: %w", endpoint, readErr)
+		return nil, "", fmt.Errorf("reading body from %s: %w", endpoint, readErr)
 	}
 
-	if np := resp.Header.Get("X-Next-Page"); np != "" {
-		parsed, convErr := strconv.Atoi(np)
-		if convErr != nil || parsed <= 0 {
-			return nil, 0, fmt.Errorf("gitlab: invalid X-Next-Page %q", np)
-		}
-		nextPage = parsed
+	return data, resp.Header.Get("X-Next-Page"), nil
+}
+
+func parseGitLabNextPage(header string) (int, error) {
+	if header == "" {
+		return 0, nil
 	}
-	return data, nextPage, nil
+	page, err := strconv.Atoi(header)
+	if err != nil || page <= 0 {
+		return 0, fmt.Errorf("gitlab: invalid X-Next-Page %q", header)
+	}
+	return page, nil
 }
 
 // normalizeLabels guards against a nil labels slice so downstream range/join

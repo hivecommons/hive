@@ -273,7 +273,7 @@ func (f *giteaForge) ListOpenChangeRequests(ctx context.Context, repo string) ([
 
 // ListChangeRequestsForSource includes closed and merged PRs: they may be
 // reopened after a stacked PR merges. It fails if the listing exceeds 100
-// pages of 50 PRs or the source repository cannot be established.
+// pages of 50 PRs or either repository cannot be established.
 func (f *giteaForge) ListChangeRequestsForSource(ctx context.Context, repo, branch string) ([]ChangeRequest, error) {
 	owner, name := f.ownerRepo(repo)
 	endpoint := fmt.Sprintf("/repos/%s/%s/pulls", url.PathEscape(owner), url.PathEscape(name))
@@ -296,7 +296,10 @@ func (f *giteaForge) ListChangeRequestsForSource(ctx context.Context, repo, bran
 				if pr.Head.Repo == nil || pr.Head.Repo.FullName == "" {
 					return nil, fmt.Errorf("%s: pull request #%d has no source repository", f.label, pr.Number)
 				}
-				if strings.EqualFold(pr.Head.Repo.FullName, owner+"/"+name) {
+				if pr.Base.Repo == nil || pr.Base.Repo.FullName == "" {
+					return nil, fmt.Errorf("%s: pull request #%d has no target repository", f.label, pr.Number)
+				}
+				if strings.EqualFold(pr.Head.Repo.FullName, pr.Base.Repo.FullName) {
 					out = append(out, ChangeRequest{Number: pr.Number, Author: pr.User.Login, Labels: labelNames(pr.Labels), SourceBranch: pr.Head.Ref})
 				}
 			}

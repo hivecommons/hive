@@ -95,6 +95,7 @@ func TestGitLabGetRepo(t *testing.T) {
 		// already decoded by net/http and would hide the %2F.
 		gotPath = r.RequestURI
 		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Next-Page", "not-a-number")
 		_, _ = w.Write([]byte(cankedProjectJSON))
 	}))
 	defer srv.Close()
