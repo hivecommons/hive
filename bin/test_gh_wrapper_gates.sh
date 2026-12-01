@@ -437,6 +437,16 @@ assert_not_file_reference "gh pr comment --body @octocat (a mention) is not refu
   "$(run_wrapper "ISSUES_PRS_MERGE" 5 -- pr comment 1 --repo owner/repo --body @octocat)"
 assert_not_file_reference "gh pr comment with a mention and prose is not refused" \
   "$(run_wrapper "ISSUES_PRS_MERGE" 5 -- pr comment 1 --repo owner/repo --body '@octocat see reply.md')"
+# The filesystem arm: a dot-free token that names a regular file in the
+# working directory is a file reference, but a directory of the same shape
+# (clones live at /tmp/<repo>) must not turn a real mention into a refusal.
+FSPROBE="${WORK}/fsprobe"
+mkdir -p "${FSPROBE}/octodir"
+: >"${FSPROBE}/replyfile"
+assert_blocked "gh pr comment --body @replyfile (a regular file in cwd) is refused" \
+  "$(cd "$FSPROBE" && run_wrapper "ISSUES_PRS_MERGE" 5 -- pr comment 1 --repo owner/repo --body @replyfile)" file-reference
+assert_not_file_reference "gh pr comment --body @octodir (a directory, not a file) is not refused" \
+  "$(cd "$FSPROBE" && run_wrapper "ISSUES_PRS_MERGE" 5 -- pr comment 1 --repo owner/repo --body @octodir)"
 
 # The allowlist admits `pr merge` as a VERB; the merge-eligibility allowlist is
 # what actually decides it. Asserting gate=eligibility here proves the surface

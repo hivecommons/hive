@@ -85,8 +85,10 @@ _deny() {
 # reads the file. An agent that wrote its reply to a file and passed the name
 # with `-f` (or to `--body`) posted the filename as the whole comment, and the
 # reviewer saw a filename instead of an answer. A lone `@username` is a real
-# mention and stays allowed; a token with `.` or `/`, or one that names a file
-# in the working directory or /tmp, is a file reference. Mirrors
+# mention and stays allowed; a token with `.` or `/`, or one that names a
+# regular file in the working directory or /tmp, is a file reference. Only
+# regular files count: clones live at /tmp/<repo>, so a directory named like a
+# login must not turn a real `@login` mention into a refusal. Mirrors
 # crux/issueshape.FileReferenceBody, which adds the same check where a comment
 # is posted without this wrapper (the issue-request relay and the proxy).
 BODY_FILE_REFERENCE_MSG='body looks like a file reference; `-f` posts it literally, use `-F` or `--body-file`.'
@@ -98,7 +100,7 @@ _body_is_file_reference() {
   [[ "$b" =~ [[:space:]] ]] && return 1
   tok="${b#@}"
   [[ "$tok" == *[./]* ]] && return 0
-  [[ -e "$tok" || -e "/tmp/$tok" ]] && return 0
+  [[ -f "$tok" || -f "/tmp/$tok" ]] && return 0
   return 1
 }
 
