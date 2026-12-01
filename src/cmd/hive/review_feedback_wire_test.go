@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/crux/proxy"
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/reviewfeedback"
 )
@@ -387,5 +388,39 @@ func TestReviewFeedbackOwners_RouteToTheAgentTheGateLetsReply(t *testing.T) {
 	}
 	if len(owners) != 3 {
 		t.Errorf("the sweep's PR set must not change, got %v", owners)
+	}
+}
+
+// The sweep's own wiring (newReviewFeedbackSweep, what sweepReviewFeedback
+// runs) kicks the agent that opened a reused PR, not the agent whose request
+// reused it.
+func TestNewReviewFeedbackSweep_KicksTheOpenerOfAReusedPR(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	now := time.Now().UTC()
+	opened := now.Add(-2 * time.Hour).Format(time.RFC3339)
+	reused := now.Add(-time.Hour).Format(time.RFC3339)
+	lines := `{"ts":"` + opened + `","user":"system","action":"agent_pr_created","detail":"repo=o/r, number=678, author=hive[bot], reused=false","agent":"scanner"}
+{"ts":"` + reused + `","user":"system","action":"agent_pr_created","detail":"repo=o/r, number=678, author=hive[bot], reused=true, duplicate_reason=overlapping-files","agent":"sec-check"}
+`
+	if err := os.WriteFile(path, []byte(lines), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{}
+	cfg.Project.Org = "o"
+	store, _ := reviewfeedback.Open(t.TempDir())
+	src := &fakeFeedbackSource{byKey: map[string]github.PRFeedback{"o/r#678": openDraftFeedback()}}
+	kicker := &recordingKicker{}
+
+	s := newReviewFeedbackSweep(cfg, src, nil, store, nil, now, discardLogger(), reviewFeedbackAudit{path: path})
+	s.Kicker = kicker
+	s.Route = func(owner string) reviewFeedbackRoute { return reviewFeedbackRoute{Agent: owner} }
+	s.Limits = wireTestLimits
+	s.Cursor = 0
+
+	if res := s.run(context.Background(), parseReviewFeedbackKey); res.Kicked != 1 {
+		t.Fatalf("res = %+v, want one kick", res)
+	}
+	if len(kicker.kicks["scanner"]) != 1 || len(kicker.kicks["sec-check"]) != 0 {
+		t.Fatalf("kicks = %v, want the one kick to scanner, the agent the review-thread gate lets reply", kicker.kicks)
 	}
 }

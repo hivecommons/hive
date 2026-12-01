@@ -770,21 +770,42 @@ func sweepReviewFeedback(ctx context.Context, cfg *config.Config, client *github
 			logger.Info("review feedback: rule changed by an operator", "change", line)
 		}
 	}
+	sweep := newReviewFeedbackSweep(cfg, client, agentMgr, store, activeRuleStore(reviewRuleStore, rulesOn), now, logger,
+		reviewFeedbackAudit{record: sharedRelayOpenedRecord()})
+	res := sweep.run(ctx, parseReviewFeedbackKey)
+	reviewFeedbackCursor = res.NextCursor
+	if res.Kicked+res.NeedsHuman+res.Debounced+res.CapReached+res.Errors+res.Retried+res.Rerequested > 0 {
+		logger.Info("review feedback pass", "checked", res.Checked, "kicked", res.Kicked, "retried", res.Retried, "stranded", res.Stranded, "rerequested", res.Rerequested, "debounced", res.Debounced,
+			"cap_reached", res.CapReached, "needs_human", res.NeedsHuman, "errors", res.Errors,
+			"rules_captured", res.RulesCaptured, "rules_queued", res.RulesQueued, "rules_merged", res.RulesMerged)
+	}
+}
+
+// reviewFeedbackAudit is where the sweep reads PR ownership.
+type reviewFeedbackAudit struct {
+	// path is the audit log; "" is the hive's own.
+	path string
+	// record is the durable relay-opened record the proxy's gate also reads.
+	record *relayOpenedRecord
+}
+
+// newReviewFeedbackSweep builds one pass of the sweep from the hive's config.
+func newReviewFeedbackSweep(cfg *config.Config, source reviewFeedbackSource, agentMgr crux.Runtime, store *reviewfeedback.Store, rules *reviewrules.Store, now time.Time, logger *slog.Logger, audit reviewFeedbackAudit) reviewFeedbackSweep {
 	available := agentAvailability(cfg, agentMgr)
 	// The same ownership the proxy's review-thread gate reads
 	// (newReviewThreadGuard), so the kicked agent is the one allowed to reply.
 	opener := &reviewThreadOwners{
 		org: func() string { return cfg.Project.Org },
 		load: func(org string, since time.Time) map[string]string {
-			return auditPRAgentsOpened(org, since, "")
+			return auditPRAgentsOpened(org, since, audit.path)
 		},
 		now:    func() time.Time { return now },
-		record: sharedRelayOpenedRecord(),
+		record: audit.record,
 	}
-	sweep := reviewFeedbackSweep{
-		Source:       client,
+	return reviewFeedbackSweep{
+		Source:       source,
 		Store:        store,
-		Owners:       reviewFeedbackOwners(cfg.Project.Org, now.Add(-auditPRAttributionWindow), "", opener.owner),
+		Owners:       reviewFeedbackOwners(cfg.Project.Org, now.Add(-auditPRAttributionWindow), audit.path, opener.owner),
 		Kicker:       agentKicker{mgr: agentMgr},
 		WritingGuide: cfg.Project.WritingGuideSection(),
 		Limits:       reviewfeedback.LimitsFromEnv(),
@@ -793,7 +814,7 @@ func sweepReviewFeedback(ctx context.Context, cfg *config.Config, client *github
 		Cursor:       reviewFeedbackCursor,
 		Now:          now,
 		Logger:       logger,
-		Rules:        activeRuleStore(reviewRuleStore, rulesOn),
+		Rules:        rules,
 		Lane:         cfg.BaseAgentName,
 		Managed:      cfg.IsManagedRepo,
 		Rerequests:   reviewRerequests,
@@ -817,12 +838,5 @@ func sweepReviewFeedback(ctx context.Context, cfg *config.Config, client *github
 			}
 			return reviewFeedbackRoute{Reason: "the agent that opened it is not available and no fallback agent is configured"}
 		},
-	}
-	res := sweep.run(ctx, parseReviewFeedbackKey)
-	reviewFeedbackCursor = res.NextCursor
-	if res.Kicked+res.NeedsHuman+res.Debounced+res.CapReached+res.Errors+res.Retried+res.Rerequested > 0 {
-		logger.Info("review feedback pass", "checked", res.Checked, "kicked", res.Kicked, "retried", res.Retried, "stranded", res.Stranded, "rerequested", res.Rerequested, "debounced", res.Debounced,
-			"cap_reached", res.CapReached, "needs_human", res.NeedsHuman, "errors", res.Errors,
-			"rules_captured", res.RulesCaptured, "rules_queued", res.RulesQueued, "rules_merged", res.RulesMerged)
 	}
 }
