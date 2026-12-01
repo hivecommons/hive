@@ -450,7 +450,7 @@ func (c *Client) handleOnePushBranchRequest(ctx context.Context, path string, no
 	// any git command runs. A failed lookup is retried, never read as "no PR".
 	// The same listing reports a merge-commit-exempt person's PR, whose
 	// added commits are checked for lane identities below.
-	reason, exempt, err := pushPersonPRHeadCheck(c, ctx, owner, repoName, branch)
+	reason, exempt, err := c.PersonPRHeadVerdict(ctx, owner, repoName, branch, "")
 	if err != nil {
 		c.recordPushBranchFailure(path, req, attempts, err.Error(), nowFn)
 		return
@@ -546,8 +546,11 @@ func (c *Client) handleOnePushBranchRequest(ctx context.Context, path string, no
 			return
 		}
 		if !req.ForceWithLease {
+			// Retried, not denied: the remote head may move on (or the
+			// history become readable) before the next attempt, and only
+			// a non-lane identity is a final verdict (#20751).
 			if _, err := pushBranchExec(ctx, gitDir, ExemptPushHistoryEnv(pushEnv), "git", "merge-base", "--is-ancestor", exemptOld, sha); err != nil {
-				c.denyPushBranchRequest(path, req, "exempt person's PR: push is not a fast-forward or its history could not be read", nowFn)
+				c.recordPushBranchFailure(path, req, attempts, "exempt person's PR: push is not a fast-forward or its history could not be read", nowFn)
 				return
 			}
 		}

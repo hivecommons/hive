@@ -3,11 +3,13 @@ package github
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -20,18 +22,17 @@ import (
 // repository metadata it reads, so the package's tests run with checks that
 // see no person's PR; the tests below restore the real lookups.
 func init() {
-	personPRHeadCheck = func(*Client, context.Context, string, string, string, string) (string, error) { return "", nil }
-	pushPersonPRHeadCheck = func(*Client, context.Context, string, string, string) (string, bool, error) { return "", false, nil }
+	personPRHeadCheck = func(*Client, context.Context, string, string, string, string) (string, bool, error) {
+		return "", false, nil
+	}
 	stackedOnPersonPRCheck = func(*Client, context.Context, string, string, *gh.PullRequest, bool) (string, error) { return "", nil }
 }
 
 func realPersonPRChecks(t *testing.T) {
 	t.Helper()
-	prevHead, prevStacked, prevPush := personPRHeadCheck, stackedOnPersonPRCheck, pushPersonPRHeadCheck
-	personPRHeadCheck, stackedOnPersonPRCheck, pushPersonPRHeadCheck = (*Client).personPRHeadLookup, (*Client).stackedOnPersonPRLookup, (*Client).pushPersonPRHeadLookup
-	t.Cleanup(func() {
-		personPRHeadCheck, stackedOnPersonPRCheck, pushPersonPRHeadCheck = prevHead, prevStacked, prevPush
-	})
+	prevHead, prevStacked := personPRHeadCheck, stackedOnPersonPRCheck
+	personPRHeadCheck, stackedOnPersonPRCheck = (*Client).personPRHeadLookup, (*Client).stackedOnPersonPRLookup
+	t.Cleanup(func() { personPRHeadCheck, stackedOnPersonPRCheck = prevHead, prevStacked })
 }
 
 const testHiveApp = "hive-app[bot]"
@@ -195,6 +196,76 @@ func TestPersonPRHeadRefusalFullPageRefuses(t *testing.T) {
 	}
 }
 
+// PersonPRHeadVerdict reports the merge-commit exemption from the same
+// listing as the refusal, and only when nothing refuses (#20751).
+func TestPersonPRHeadVerdict(t *testing.T) {
+	realPersonPRChecks(t)
+	exemptPR := headPRJSON(9, "bob", "User", "merge-method/merge")
+	cases := map[string]struct {
+		prs        []map[string]any
+		upstream   []map[string]any
+		fork       bool
+		wantExempt bool
+		wantRefuse string
+	}{
+		"no PR":                      {},
+		"hive PR":                    {prs: []map[string]any{headPRJSON(8, testHiveApp, "Bot")}},
+		"exempt person's PR":         {prs: []map[string]any{exemptPR}, wantExempt: true},
+		"exempt beside hive PR":      {prs: []map[string]any{headPRJSON(8, testHiveApp, "Bot"), exemptPR}, wantExempt: true},
+		"exempt beside person's PR":  {prs: []map[string]any{exemptPR, headPRJSON(7, "bob", "User")}, wantRefuse: "#7"},
+		"exempt in the fork parent":  {fork: true, upstream: []map[string]any{exemptPR}, wantExempt: true},
+		"person's PR in fork parent": {fork: true, prs: []map[string]any{exemptPR}, upstream: []map[string]any{headPRJSON(11, "bob", "User")}, wantRefuse: "#11"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			f, c := newPersonPRFake(t)
+			f.heads["o:topic"], f.upstream, f.fork = tc.prs, tc.upstream, tc.fork
+			reason, exempt, err := c.PersonPRHeadVerdict(context.Background(), "o", "r", " refs/heads/topic ", "")
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if exempt != tc.wantExempt || (tc.wantRefuse == "") != (reason == "") || !strings.Contains(reason, tc.wantRefuse) {
+				t.Fatalf("reason=%q exempt=%v, want refusal %q exempt=%v", reason, exempt, tc.wantRefuse, tc.wantExempt)
+			}
+			if len(f.listed) != 1 || f.listed[0] != "o:topic" {
+				t.Fatalf("list calls = %v, want one for head o:topic", f.listed)
+			}
+		})
+	}
+	t.Run("full page is a refusal, never exempt", func(t *testing.T) {
+		f, c := newPersonPRFake(t)
+		for i := 0; i < personPRHeadLookupPage; i++ {
+			f.heads["o:topic"] = append(f.heads["o:topic"], headPRJSON(100+i, "bob", "User", "merge-method/merge"))
+		}
+		reason, exempt, err := c.PersonPRHeadVerdict(context.Background(), "o", "r", "topic", "")
+		if err != nil || exempt || !strings.Contains(reason, "more than one page") {
+			t.Fatalf("reason=%q exempt=%v err=%v, want a full-page refusal", reason, exempt, err)
+		}
+	})
+	t.Run("lookup failure is an error, never exempt", func(t *testing.T) {
+		f, c := newPersonPRFake(t)
+		f.heads["o:topic"], f.listStatus = []map[string]any{exemptPR}, http.StatusBadGateway
+		if reason, exempt, err := c.PersonPRHeadVerdict(context.Background(), "o", "r", "topic", ""); err == nil || exempt || reason != "" {
+			t.Fatalf("reason=%q exempt=%v err=%v, want an error", reason, exempt, err)
+		}
+	})
+	t.Run("empty branch is an error before any lookup", func(t *testing.T) {
+		f, c := newPersonPRFake(t)
+		if _, _, err := c.PersonPRHeadVerdict(context.Background(), "o", "r", " refs/heads/ ", ""); err == nil || !strings.Contains(err.Error(), "no branch") {
+			t.Fatalf("err = %v, want a no-branch error", err)
+		}
+		if len(f.listed) != 0 {
+			t.Fatalf("listed %v for an empty branch", f.listed)
+		}
+	})
+	t.Run("nil client is an error", func(t *testing.T) {
+		var c *Client
+		if _, _, err := c.PersonPRHeadVerdict(context.Background(), "o", "r", "topic", ""); !errors.Is(err, ErrNoGitHubClient) {
+			t.Fatalf("err = %v, want ErrNoGitHubClient", err)
+		}
+	})
+}
+
 func TestStackedOnPersonPRRefusal(t *testing.T) {
 	realPersonPRChecks(t)
 	pr := func(base, author string) *gh.PullRequest {
@@ -255,9 +326,13 @@ func TestPushBranchRequestWatcherPersonPRHead(t *testing.T) {
 		listStatus int
 		pushed     bool
 		denied     bool
+		// exempt serves the exempt identity walk (#20751): the remote
+		// head, a complete history and one lane-authored added commit.
+		exempt bool
 	}{
 		"person's PR head is denied": {prs: []map[string]any{headPRJSON(7, "bob", "User")}, denied: true},
 		"hive PR head is pushed":     {prs: []map[string]any{headPRJSON(8, testHiveApp, "Bot")}, pushed: true},
+		"exempt PR head is pushed":   {prs: []map[string]any{headPRJSON(9, "bob", "User", "merge-method/merge")}, pushed: true, exempt: true},
 		"lookup failure retries":     {listStatus: http.StatusBadGateway},
 	}
 	for name, tc := range cases {
@@ -269,7 +344,25 @@ func TestPushBranchRequestWatcherPersonPRHead(t *testing.T) {
 				t.Cleanup(srv.Close)
 				c := pushTestClient(t, srv.URL)
 				c.SetHiveIdentity(HiveIdentity{AppLogin: testHiveApp})
-				calls := withPushExec(t, "cafe1234", nil, "")
+				t.Setenv("HIVE_GIT_BOT_EMAIL_DOMAIN", "hive.kubestellar.io")
+				head, remoteHead := strings.Repeat("c", 40), strings.Repeat("a", 40)
+				calls := withPushExec(t, head, nil, "")
+				if tc.exempt {
+					recorded := pushBranchExec
+					pushBranchExec = func(ctx context.Context, dir string, env []string, name string, args ...string) (string, error) {
+						out, err := recorded(ctx, dir, env, name, args...)
+						switch {
+						case len(args) < 2:
+						case args[0] == "ls-remote":
+							return remoteHead + "\trefs/heads/scanner/fix-1\n", nil
+						case args[0] == "rev-parse" && args[1] == "--is-shallow-repository":
+							return "false\n", nil
+						case args[0] == "log" && args[1] == "-z":
+							return head + "\x00scanner\x00scanner@hive.kubestellar.io\x00scanner\x00scanner@hive.kubestellar.io\x00", nil
+						}
+						return out, err
+					}
+				}
 				dir := withPushDir(t)
 				reqPath, err := WritePushBranchRequest(dir, PushBranchRequest{Repo: "o/r", Branch: "scanner/fix-1", Dir: t.TempDir(), Agent: "scanner", ForceWithLease: force})
 				if err != nil {
@@ -278,10 +371,17 @@ func TestPushBranchRequestWatcherPersonPRHead(t *testing.T) {
 				c.ProcessPushBranchRequestsOnce(context.Background())
 
 				resp := readPushBranchResult(t, reqPath)
+				// The refusal and the exempt flag come from one listing.
+				if len(f.listed) != 1 {
+					t.Fatalf("PR list calls = %v, want exactly one per push", f.listed)
+				}
 				switch {
 				case tc.pushed:
 					if !resp.OK || len(*calls) == 0 || (*calls)[len(*calls)-1].args[1] != "push" {
 						t.Fatalf("resp=%+v calls=%d, want the branch pushed", resp, len(*calls))
+					}
+					if lease := "--force-with-lease=refs/heads/scanner/fix-1:" + remoteHead; tc.exempt && !slices.Contains((*calls)[len(*calls)-1].args, lease) {
+						t.Fatalf("push args = %v, want the exempt push bound by %s", (*calls)[len(*calls)-1].args, lease)
 					}
 				case tc.denied:
 					if len(*calls) != 0 {

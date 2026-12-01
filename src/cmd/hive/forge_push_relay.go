@@ -392,7 +392,8 @@ func (r *forgeRequestRelay) handlePushBranch(ctx context.Context, path string) {
 		if r.pushAppBotIdentity != nil {
 			id, login := r.pushAppBotIdentity()
 			if id < 0 {
-				deny("the hive's App bot identity is not resolved yet, so the lane's commit identity cannot be checked")
+				// Pending, not refused: the App identity resolves shortly.
+				retry("the hive's App bot identity is not resolved yet, so the lane's commit identity cannot be checked")
 				return
 			}
 			if id > 0 {
@@ -403,9 +404,10 @@ func (r *forgeRequestRelay) handlePushBranch(ctx context.Context, path string) {
 		}
 		exemptOldSHA, err = github.ExemptPushIdentityCheck(ctx, gitDir, pushEnv, remoteURL, branch, sha, lane, forgePushExec)
 		if err != nil {
-			// Only a commit identity that is not the lane's is final; a
-			// remote, shallow or history read failure may clear on retry,
-			// as in the GitHub relay.
+			// Only a commit identity that is not the lane's
+			// (ErrExemptPushIdentity) is final; a remote, shallow or
+			// history read failure may clear on retry, as in the GitHub
+			// relay.
 			msg := fmt.Sprintf("branch %q is the head of exempt person's change request #%d: %s", branch, exemptPR.Number, err)
 			if errors.Is(err, github.ErrExemptPushIdentity) {
 				deny(msg)
@@ -415,8 +417,10 @@ func (r *forgeRequestRelay) handlePushBranch(ctx context.Context, path string) {
 			return
 		}
 		if !req.ForceWithLease {
+			// Retried, as in the GitHub relay: the remote head may move on
+			// or the history become readable before the next attempt.
 			if _, err := forgePushExec(ctx, gitDir, github.ExemptPushHistoryEnv(pushEnv), "merge-base", "--is-ancestor", exemptOldSHA, sha); err != nil {
-				deny("exempt person's change request push is not a fast-forward or its history could not be read")
+				retry(fmt.Sprintf("branch %q is the head of exempt person's change request #%d: the push is not a fast-forward or its history could not be read", branch, exemptPR.Number))
 				return
 			}
 		}

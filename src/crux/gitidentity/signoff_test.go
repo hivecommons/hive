@@ -49,3 +49,33 @@ func TestExemptLaneIdentity(t *testing.T) {
 		})
 	}
 }
+
+// The egress proxy's cases (crux/proxy push_person_pr_exempt_test.go before
+// #20751), against the default bot email domain and the "scanner" lane the
+// proxy builds with AgentIdentity.
+func TestExemptLaneIdentityDefaultDomain(t *testing.T) {
+	t.Setenv("HIVE_GIT_BOT_EMAIL_DOMAIN", "")
+	name, email, ok := AgentIdentity("scanner")
+	if !ok {
+		t.Fatal("no lane identity for scanner")
+	}
+	lane := SignoffLane{Name: name, Emails: []string{email}}
+	for _, tc := range []struct {
+		name, ident, email string
+		want               bool
+	}{
+		{"pushing lane", "scanner", "scanner@hive.kubestellar.io", true},
+		{"other lane", "reviewer", "reviewer@hive.kubestellar.io", true},
+		{"person", "Andy", "andy@example.com", false},
+		{"lane name at a foreign domain", "reviewer", "reviewer@example.com", false},
+		{"name not the address's lane", "other", "reviewer@hive.kubestellar.io", false},
+		{"empty local part", "x", "@hive.kubestellar.io", false},
+		{"no at sign", "x", "no-at-sign", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ExemptLaneIdentity(lane, tc.ident, tc.email); got != tc.want {
+				t.Errorf("ExemptLaneIdentity(%q, %q) = %v, want %v", tc.ident, tc.email, got, tc.want)
+			}
+		})
+	}
+}

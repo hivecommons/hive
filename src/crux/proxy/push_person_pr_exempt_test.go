@@ -9,8 +9,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-
-	"github.com/hivecommons/hive/crux/gitidentity"
 )
 
 const (
@@ -245,26 +243,9 @@ func TestExemptPersonPRPushFailClosedAndScope(t *testing.T) {
 	})
 }
 
-func TestExemptLaneIdentity(t *testing.T) {
-	t.Setenv("HIVE_GIT_BOT_EMAIL_DOMAIN", "")
-	lane, ok, _ := lanePushIdentity("scanner", nil)
-	if !ok {
-		t.Fatal("no lane identity for scanner")
-	}
-	for ident, want := range map[string]bool{
-		personPRLane:                           true,
-		otherLane:                              true,
-		personPRPerson:                         false,
-		"reviewer <reviewer@example.com>":      false,
-		"other <reviewer@hive.kubestellar.io>": false,
-		"x <@hive.kubestellar.io>":             false,
-		"x <no-at-sign>":                       false,
-	} {
-		name, email := splitPushIdent(ident)
-		if got := gitidentity.ExemptLaneIdentity(lane, name, email); got != want {
-			t.Errorf("ExemptLaneIdentity(%q) = %v, want %v", ident, got, want)
-		}
-	}
+// ExemptLaneIdentity's table lives in crux/gitidentity (signoff_test.go),
+// with the function it tests (#20751).
+func TestExemptPushOIDHelpers(t *testing.T) {
 	if !isZeroOID(zeroOID) || isZeroOID(oldOID) || isZeroOID("") {
 		t.Error("isZeroOID")
 	}

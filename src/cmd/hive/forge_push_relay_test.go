@@ -730,7 +730,7 @@ func TestForgeRelayExemptPersonPRIdentity(t *testing.T) {
 		{name: "truncated history", history: forgePushTestSHA + "\x00worker", retried: true},
 		{name: "too many commits", history: strings.Repeat(record("worker", laneEmail, "worker", laneEmail), 10001), retried: true},
 		{name: "shallow history", shallow: true, retried: true},
-		{name: "non fast forward", ancestorErr: errors.New("not ancestor")},
+		{name: "non fast forward", ancestorErr: errors.New("not ancestor"), retried: true},
 		{name: "forced non fast forward", ancestorErr: errors.New("not ancestor"), force: true, pushed: true},
 	}
 	for _, tc := range cases {
@@ -788,15 +788,17 @@ func TestForgeRelayExemptPersonPRIdentity(t *testing.T) {
 func TestForgeRelayExemptPersonPRAppIdentity(t *testing.T) {
 	const appEmail = "123+hive[bot]@users.noreply.github.com"
 	cases := []struct {
-		name   string
-		author string
-		id     int64
-		login  string
-		pushed bool
+		name    string
+		author  string
+		id      int64
+		login   string
+		pushed  bool
+		retried bool
 	}{
 		{name: "own app identity", author: "worker", id: 123, login: "hive[bot]", pushed: true},
 		{name: "other lane app identity", author: "scanner", id: 123, login: "hive[bot]"},
-		{name: "unresolved app identity", author: "worker", id: proxy.AppBotIdentityPending, login: "hive[bot]"},
+		// A pending App identity resolves shortly: retried, never denied.
+		{name: "unresolved app identity", author: "worker", id: proxy.AppBotIdentityPending, login: "hive[bot]", retried: true},
 		{name: "wrong app identity", author: "worker", id: 456, login: "hive[bot]"},
 	}
 	for _, tc := range cases {
@@ -812,7 +814,14 @@ func TestForgeRelayExemptPersonPRAppIdentity(t *testing.T) {
 			if resp.OK != tc.pushed || (len(h.pushCalls()) == 1) != tc.pushed {
 				t.Fatalf("resp = %+v, calls = %+v, want pushed=%v", resp, h.calls, tc.pushed)
 			}
-			if !tc.pushed {
+			switch {
+			case tc.retried:
+				if resp.Attempts != 1 || strings.Contains(resp.Error, "authorization denied") {
+					t.Fatalf("resp = %+v, want a counted retry", resp)
+				}
+				assertExists(t, path, true)
+				assertExists(t, path+".denied", false)
+			case !tc.pushed:
 				assertExists(t, path+".denied", true)
 			}
 		})

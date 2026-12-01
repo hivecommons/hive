@@ -38,10 +38,11 @@ import (
 // full page refuses the write.
 const personPRHeadLookupPage = 30
 
-// personPRHeadCheck is the lookup behind PersonPRHeadRefusal. It is a
-// variable only so this package's older relay tests, whose GitHub fakes
-// predate the check and do not serve the PR listing, can run without it;
-// the check's own tests restore the real lookup.
+// personPRHeadCheck is the lookup behind PersonPRHeadVerdict (and so
+// PersonPRHeadRefusal). It is a variable only so this package's older relay
+// tests, whose GitHub fakes predate the check and do not serve the PR
+// listing, can run without it; the check's own tests restore the real
+// lookup.
 var personPRHeadCheck = (*Client).personPRHeadLookup
 
 // stackedOnPersonPRCheck is the lookup behind StackedOnPersonPRRefusal, a
@@ -49,34 +50,39 @@ var personPRHeadCheck = (*Client).personPRHeadLookup
 // default branch, which the older merge-relay fakes do not all serve.
 var stackedOnPersonPRCheck = (*Client).stackedOnPersonPRLookup
 
-// PersonPRHeadRefusal reports whether branch of owner/repo is the head of a
+// PersonPRHeadVerdict reports whether branch of owner/repo is the head of a
 // PR a person opened that does not carry merge-method/merge. It returns a
 // reason naming that PR (or a full-page refusal), "" when the branch is
 // free to write, or an error when the lookup failed and the caller must
 // retry. sameAuthor, when set, is the login of the PR being merged into
 // branch: a person's PR it also opened is that person stacking on their own
 // branch, which moves no work under another name, so it is not refused.
-func (c *Client) PersonPRHeadRefusal(ctx context.Context, owner, repo, branch, sameAuthor string) (string, error) {
+//
+// exempt reports, from the same listing, that branch is the head of a
+// person's PR that carries merge-method/merge; a writer that adds commits
+// there must then check that each one is the hive's (#20751). It is
+// meaningful only when reason and err are empty.
+func (c *Client) PersonPRHeadVerdict(ctx context.Context, owner, repo, branch, sameAuthor string) (reason string, exempt bool, err error) {
 	return personPRHeadCheck(c, ctx, owner, repo, branch, sameAuthor)
 }
 
-func (c *Client) personPRHeadLookup(ctx context.Context, owner, repo, branch, sameAuthor string) (string, error) {
-	branch = strings.TrimPrefix(strings.TrimSpace(branch), "refs/heads/")
-	if branch == "" {
-		return "", fmt.Errorf("person's-PR check: no branch to check in %s/%s", owner, repo)
-	}
-	if c == nil || c.client == nil {
-		return "", ErrNoGitHubClient
-	}
-	reason, _, err := c.personPRHeadScan(ctx, owner, repo, branch, sameAuthor)
+// PersonPRHeadRefusal is PersonPRHeadVerdict for callers that only need the
+// refusal: it drops the exempt flag.
+func (c *Client) PersonPRHeadRefusal(ctx context.Context, owner, repo, branch, sameAuthor string) (string, error) {
+	reason, _, err := c.PersonPRHeadVerdict(ctx, owner, repo, branch, sameAuthor)
 	return reason, err
 }
 
-// personPRHeadScan applies the rule to every repository a PR from
-// owner/repo may live in. exempt reports whether a person's PR carrying
-// merge-method/merge has branch as its head; it is meaningful only when
-// reason and err are empty.
-func (c *Client) personPRHeadScan(ctx context.Context, owner, repo, branch, sameAuthor string) (reason string, exempt bool, err error) {
+// personPRHeadLookup applies the rule to every repository a PR from
+// owner/repo may live in, listing each one's PRs once.
+func (c *Client) personPRHeadLookup(ctx context.Context, owner, repo, branch, sameAuthor string) (reason string, exempt bool, err error) {
+	branch = strings.TrimPrefix(strings.TrimSpace(branch), "refs/heads/")
+	if branch == "" {
+		return "", false, fmt.Errorf("person's-PR check: no branch to check in %s/%s", owner, repo)
+	}
+	if c == nil || c.client == nil {
+		return "", false, ErrNoGitHubClient
+	}
 	repos, err := c.personPRHeadRepos(ctx, owner, repo)
 	if err != nil {
 		return "", false, err
@@ -208,7 +214,7 @@ func (c *Client) stackedOnPersonPRLookup(ctx context.Context, owner, repo string
 	if sameAuthorOK {
 		sameAuthor = SafeGetLogin(pr.GetUser())
 	}
-	reason, err := c.personPRHeadLookup(ctx, baseOwner, baseRepo, base, sameAuthor)
+	reason, _, err := c.personPRHeadLookup(ctx, baseOwner, baseRepo, base, sameAuthor)
 	if err != nil || reason == "" {
 		return "", err
 	}
