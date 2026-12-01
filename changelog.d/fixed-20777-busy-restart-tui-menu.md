@@ -1,1 +1,0 @@
-- Busy-no-activity recovery now restarts an agent whose pane is parked in a TUI menu (such as a Codex /hooks screen) instead of treating the menu caret as a ready prompt, so kicks that keep failing after the first restart are retried rather than left undeliverable.

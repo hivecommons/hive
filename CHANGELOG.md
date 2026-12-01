@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-01 (v5.404.0)
+
+### Added
+
+- Settings, Security, Input Defense now shows how the input classifier's work came out over the last 24 hours: scored, skipped for the per-pass call limit (`budget_exhausted`), skipped for the daily quota, and failed by cause, with the share of text left unscored called out. The counts are served by `GET /api/ioscan/classifier-outcomes`.
+
+### Fixed
+
+- Busy-no-activity recovery now restarts an agent whose pane is parked in a TUI menu (such as a Codex /hooks screen) instead of treating the menu caret as a ready prompt, so kicks that keep failing after the first restart are retried rather than left undeliverable.
+
 ## 2026-12-01 (v5.403.3)
 
 ### Fixed
