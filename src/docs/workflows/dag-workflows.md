@@ -16,7 +16,7 @@ to lifecycle workflow models, see [Workflows in hive](overview.md).
 
 | | DAG workflow | GitHub Actions import | Tekton import |
 |---|---|---|---|
-| You start from | A YAML or JSON spec you write | `.github/workflows/*.yml` files | Tekton YAML files or a live cluster |
+| You start from | A YAML or JSON spec you write | `.github/workflows/*.yml` and `*.yaml` files | Tekton YAML files or a live cluster |
 | A node is | An agent step: a prompt to an agent or pool | A job | A task |
 | Edges come from | `depends_on` | `needs` | `runAfter` and result references |
 | Who runs the nodes | Hive, on its own agents | GitHub Actions | Tekton |
@@ -55,8 +55,8 @@ runner. The design record is [Task workflows design](../design/task-workflows.md
 2. Write or paste the spec in the YAML editor and choose **Validate**. Diagnostics list every
    problem with its code and the field it concerns.
 3. Save it. A workflow with errors can be saved only disabled; enable it once it validates.
-4. Choose **Run now**, fill in the params (a blank one takes its default) and follow the run on
-   its run page.
+4. Choose **Run now** and follow the run on its run page. An owner fills in the params (a blank
+   one takes its default); a merger starts the run on the defaults.
 
 ## Author with the API
 
@@ -198,7 +198,7 @@ could not exist yet) or to any other name is a validation error.
 
 Hive prepends a fixed header to the rendered prompt that names the workflow, run, step and
 attempt and gives the agent the exact `hive-step-done` commands to report success or failure.
-The header plus the rendered prompt must fit the kick limit of 10,000 characters; a prompt that
+The header plus the rendered prompt must fit the kick limit of 10,000 bytes; a prompt that
 does not fit fails the step with `prompt-too-long` instead of being truncated.
 
 Params, and results that earlier steps reported, are untrusted input to the prompts they land
@@ -226,13 +226,11 @@ model's compiler diagnostics. Errors block enabling and starting; warnings do no
 | `task-duplicate-param` | error | A param is declared twice |
 | `task-bad-template` | error | A prompt references an undeclared param, a step that is not an ancestor, or an unknown name |
 | `task-missing-param` | error | The schedule does not set a required param that has no default |
-| `task-bad-schedule` | error | The cron expression or `tz` does not parse, or the schedule sets an undeclared param |
+| `task-bad-schedule` | error | The `cron` expression or `tz` is missing or does not parse, or the schedule sets an undeclared param |
 | `task-bad-duration` | error | A timeout or backoff that is not a valid duration |
 | `task-bad-notify` | error | The notify URL is not an absolute http(s) URL, carries credentials or is refused, or an event is not `run` or `step` |
 | `task-bad-field` | error | A bad param name, `on_failure` or `approval` value, or a dependency listed twice |
 | `task-limit` | error | A limit below is exceeded |
-| `task-agent-has-cadence` | warning | A step's agent also runs on an active governor cadence, so ordinary work competes with steps |
-| `task-sandbox-agent` | warning | A step's agent runs sandboxed kicks |
 
 Limits:
 
@@ -263,7 +261,7 @@ writer of run state, which is saved after every change and reloaded on restart.
 
 On each tick, for each active run, the runner:
 
-1. applies `hive-step-done` reports that match a running attempt;
+1. ends the run's unfinished steps if the run's `spec.timeout` has passed;
 2. fails attempts that timed out, or whose agent's turn ended without a report;
 3. moves steps whose retry wait has elapsed back to the queue;
 4. marks a step ready once every step in its `depends_on` has succeeded, and skips it once any
@@ -272,6 +270,8 @@ On each tick, for each active run, the runner:
 5. kicks queued steps, oldest ready first (ties in declaration order), on free agents, under
    the concurrency caps;
 6. ends the run once every step has finished.
+
+`hive-step-done` reports are applied as they arrive, just before each tick.
 
 ### The agent chosen for each step
 
@@ -302,7 +302,7 @@ the hive.
 | Run status | Meaning |
 |---|---|
 | `running` | Started; steps are being scheduled |
-| `paused` | Every free agent a queued step could use is over the governor's budget. No new attempt starts, running attempts continue, and the run resumes by itself when the budget gate reopens |
+| `paused` | At least one queued step has only over-budget agents to run on. Steps with an agent under budget still start, running attempts continue, and the run returns to `running` once no queued step is blocked by budget |
 | `succeeded` | Every step succeeded |
 | `failed` | Every step has finished and at least one did not succeed, including a run timeout |
 | `cancelled` | Cancelled by a merger or owner |
@@ -315,8 +315,8 @@ the hive.
 | `running` | An attempt has been sent to an agent |
 | `retry-wait` | An attempt failed; waiting out the backoff before the next attempt |
 | `succeeded` | An attempt reported `succeeded`; its result is available to dependants |
-| `failed` | The last allowed attempt failed |
-| `skipped` | Can no longer run: a dependency did not succeed, or the run is stopping |
+| `failed` | The last allowed attempt failed; or the step could not be rendered (`render-failed`, `prompt-too-long`); or it was waiting for a retry when a `stop` policy ended the run; or its attempt was running when the run timed out |
+| `skipped` | Can no longer run: a dependency did not succeed, the run is stopping, or the run timed out before it finished |
 | `cancelled` | The run was cancelled before the step finished |
 
 Each attempt records its agent, when it was delivered, when the agent's turn ended, its status
@@ -332,10 +332,12 @@ hive-step-done --run <run-id> --step <step-id> --attempt <n> --status failed --r
 ```
 
 `--result-file <path>` can replace `--result` for a longer result. A report is accepted only
-when the run is active, the step's current attempt is running with that attempt number, and the
-reporting agent, identified by the UID that owns the request file and never by a name in it, is
-the agent the attempt was sent to. The first report wins; a late, duplicate or foreign report is
-refused and audited as `task_workflow_step_report_refused`. Reports reach hive through the
+when the run is active, the step's current attempt is still active (being delivered or running)
+with that attempt number, and the reporting agent, identified by the UID that owns the request
+file and never by a name in it, is the agent the attempt was sent to. The first report wins. A
+request file whose owner UID does not identify exactly one agent, or names another agent, is
+denied at the relay and logged; a late, duplicate or mismatched report from an identified agent
+is refused and audited as `task_workflow_step_report_refused`. Reports reach hive through the
 in-pod drop box, so steps should run on agents in the hive pod.
 
 ## Failure, retries and timeouts
@@ -422,8 +424,9 @@ still apply.
 ## How it shows in the dashboard
 
 - **Task workflows** (Settings → Workflows): every workflow with its enabled state, the YAML
-  editor with **Validate** and its diagnostics, **Run now** with the param form, run-trigger
-  tokens and the notification secret.
+  editor with **Validate** and its diagnostics, **Run now** with the param form (owners), and
+  run-trigger tokens. The notification signing secret is managed through the API
+  (`POST` and `DELETE /api/task-workflows/{name}/notify/secret`).
 - **Run page**: the steps laid out by stage (stage 1 has the steps with no dependencies, each
   later stage the steps whose dependencies are all in earlier ones), each coloured by state;
   every attempt with its agent (linked to that agent's kicks), status, duration, failure reason
@@ -539,9 +542,9 @@ What happens:
    skipped; it has none, so `notes` and `upgrade-guide` carry on. The run will end `failed`
    whatever else happens, and the scan's failure reason is on the run page.
 4. **A retry on another member.** Suppose `notes` fails on `docs-1`. It waits two minutes in
-   `retry-wait` and is queued again. The runner prefers a free member other than `docs-1`: if
-   `docs-2` has finished `upgrade-guide` by then, attempt 2 goes to `docs-2`; otherwise it goes
-   back to `docs-1`.
+   `retry-wait` and is queued again. Among free members the runner prefers one whose last turn
+   has fully ended, then one other than `docs-1`, so if `docs-2` has finished `upgrade-guide` by
+   then, attempt 2 usually goes to `docs-2`; if only `docs-1` is free, it goes back to `docs-1`.
 5. **Fan-in and approval.** When both `notes` and `upgrade-guide` have succeeded, `assemble` is
    ready, and because of `approval: required` it waits in `awaiting-approval`. An owner reads
    the two drafts and chooses **Approve** (or
