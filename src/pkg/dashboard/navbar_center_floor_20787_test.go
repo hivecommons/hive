@@ -22,6 +22,10 @@ func TestNavbarCenterChipsKeepTheirTrack(t *testing.T) {
 		"bar.style.setProperty('--topbar-center-min', topbarCenterMin(wrap))",
 		"new ResizeObserver(reserve).observe(wrap);",
 		"initTopbarCenterFloor();",
+		// The floor is the chip's width only; up-next's gap and padding can
+		// still overflow the group, so centering must be safe or the breaker
+		// loses its left edge.
+		".oc-topbar-center { justify-content: safe center; }",
 	} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("navbar #20787 center floor missing %q", want)

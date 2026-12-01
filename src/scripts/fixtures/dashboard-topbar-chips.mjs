@@ -32,6 +32,20 @@ export async function topbarChipOverlapFixture({ dedicatedPreview = false, toler
   show('oc-waiting-on-you', 'Waiting on you · 12');
   show('oc-health', 'Degraded');
   show('oc-gh-avatar-wrap');
+  // Up-next cards share the center group with the breaker (shown above
+  // 900px), adding a gap and their end padding past the published floor.
+  const upnext = show('agent-navbar-upnext');
+  if (upnext) {
+    upnext.textContent = '';
+    for (const name of ['scanner', 'reviewer', 'triager']) {
+      const tile = document.createElement('button');
+      tile.type = 'button';
+      tile.className = 'agent-navbar-tile';
+      tile.innerHTML = '<span class="agent-tile-name"></span><span class="agent-tile-dot"></span><span class="agent-tile-next">in 5m</span><span class="agent-up-next">next</span>';
+      tile.querySelector('.agent-tile-name').textContent = name;
+      upnext.appendChild(tile);
+    }
+  }
   // ResizeObserver callbacks run between layout and paint; give the center
   // floor and the grid a few frames to settle.
   for (let i = 0; i < 4; i++) await new Promise((resolve) => requestAnimationFrame(resolve));
