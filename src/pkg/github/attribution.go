@@ -347,19 +347,88 @@ func ParseRunTrailers(body string) (runKey, planRef string) {
 	return trailers[runtrailer.KeyRun], trailers[runtrailer.KeyPlan]
 }
 
-// AppendTrailer appends the visible trailer to body, blank-line separated.
-// No-op when the trailer is empty or the body already carries one — a request
-// the watcher retries after a partial failure must not stack trailers.
+// AppendTrailer makes the visible trailer the last non-blank line of body,
+// blank-line separated, and leaves exactly one trailer in it. A stale or
+// duplicated trailer (one the agent wrote itself, or one left above a later
+// footer) is removed first; every other line is kept. Applying it twice, or to
+// a body that already ends with the current trailer, changes nothing, so a
+// request the watcher retries after a partial failure does not stack trailers.
+// No-op when the trailer is empty.
 func AppendTrailer(body string, m InvocationMeta) string {
 	t := m.Trailer()
-	if t == "" || HasAttributionTrailer(body) {
+	if t == "" {
 		return body
 	}
-	body = strings.TrimRight(body, "\n")
+	if last, i := attributionLastNonBlank(body); i >= 0 && trailerSameContent(last, t) && countTrailerLines(body) == 1 {
+		return body
+	}
+	body = strings.TrimRight(stripTrailerLines(body), "\n")
 	if body == "" {
 		return t
 	}
 	return body + "\n\n" + t
+}
+
+// trailerSameContent reports whether line is the trailer t, in either prefix
+// spelling.
+func trailerSameContent(line, t string) bool {
+	line = strings.TrimSpace(line)
+	for _, p := range trailerPrefixes {
+		if strings.HasPrefix(line, p) {
+			return strings.TrimPrefix(line, p) == strings.TrimPrefix(t, AttributionTrailerPrefix)
+		}
+	}
+	return false
+}
+
+func attributionLastNonBlank(body string) (string, int) {
+	lines := strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if strings.TrimSpace(lines[i]) != "" {
+			return lines[i], i
+		}
+	}
+	return "", -1
+}
+
+// trailerLineIndexes lists the lines outside code fences that are a trailer.
+func trailerLineIndexes(lines []string) map[int]bool {
+	out := map[int]bool{}
+	fence := false
+	for i, l := range lines {
+		tl := strings.TrimSpace(l)
+		if strings.HasPrefix(tl, "```") || strings.HasPrefix(tl, "~~~") {
+			fence = !fence
+			continue
+		}
+		if fence {
+			continue
+		}
+		if _, ok := HasAttributionTrailerPrefix(tl); ok {
+			out[i] = true
+		}
+	}
+	return out
+}
+
+func countTrailerLines(body string) int {
+	return len(trailerLineIndexes(strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")))
+}
+
+// stripTrailerLines drops every trailer line outside code fences.
+func stripTrailerLines(body string) string {
+	lines := strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
+	drop := trailerLineIndexes(lines)
+	if len(drop) == 0 {
+		return body
+	}
+	kept := make([]string, 0, len(lines))
+	for i, l := range lines {
+		if !drop[i] {
+			kept = append(kept, l)
+		}
+	}
+	return strings.Join(kept, "\n")
 }
 
 // HasAttributionTrailer reports whether body carries the visible `-- hive:`
