@@ -37,11 +37,7 @@ on:
         default: ''
 
 permissions:
-  actions: read
-  checks: read
   contents: read
-  issues: write
-  packages: write
 
 # RELEASE LINE (#9154): `stable` is promoted from the candidate published by
 # the branch this run was started from — the default branch for `schedule`,
@@ -67,6 +63,9 @@ env:
 
 jobs:
   gate:
+    permissions:
+      actions: read
+      contents: read
     # Non-schedule backstop (#10877): repository-wide schedule: delivery is
     # starved (~one tick per 6-7h), so this workflow also runs when its
     # upstream workflow completes. Bounded de-dup: skip when another run of
@@ -116,6 +115,13 @@ jobs:
 
   promote:
     needs: gate
+    # Job-level so the write scopes are not granted workflow-wide (zizmor).
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      issues: write
+      packages: write
     if: needs.gate.outputs.run == 'true'
     # Stays hosted: src/scripts/promote-stable.sh drives `gh` (release lookups,
     # blocker-label checks, emergency follow-up comments) and the self-hosted
