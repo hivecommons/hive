@@ -22,8 +22,8 @@ closing them.
   [#5778](https://github.com/hivecommons/hive/issues/5778).
 - The transferred GHCR packages are `ghcr.io/hivecommons/hive`,
   `ghcr.io/hivecommons/hive-hub`, `ghcr.io/hivecommons/hive-contributor`, and
-  `ghcr.io/hivecommons/pr-verifier`; old `ghcr.io/kubestellar/*` image
-  references remain compatibility references while the migration is completed.
+  `ghcr.io/hivecommons/pr-verifier`; the old `ghcr.io/kubestellar/*` images are
+  no longer mirrored and stopped updating on 2026-12-01 (#20944).
 - Any future deprecation of `kubestellar` package names will be announced in the
   changelog, release-channel docs, upgrade guide, and dashboard/operator notices
   before enforcement.
