@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-01 (v5.407.0)
+
+### Added
+
+- Session taint phase 1 is complete: owners can now see the observe-only session taint store through the read-only `GET /api/session-taint` endpoint and `hivectl observe session-taint`, listing each session's labels (kind, origin id, source, first-seen time) and the recent would-act decisions; it reports `disabled` when `session_taint.enabled` is off and has no clear or release action (#20799).
+
 ## 2026-12-01 (v5.406.0)
 
 ### Added
