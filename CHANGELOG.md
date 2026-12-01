@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-01 (v5.407.7)
+
+### Security
+
+- Prevent agent pull requests from being retargeted or opened onto a person's pull request branch without the required merge-commit exemption; GitLab listings now reject invalid pagination headers rather than silently returning incomplete results.
+
 ## 2026-12-01 (v5.407.6)
 
 ### Fixed
