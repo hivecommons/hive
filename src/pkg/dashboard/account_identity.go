@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/crux"
-	cruxagent "github.com/hivecommons/hive/crux/agent"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/rotation"
 )
@@ -113,10 +112,10 @@ var (
 	accountIdentityHome = func() string { return rotation.SharedCLIHomeDir() }
 	// codexAuthPath is the auth.json the Codex usage probe reads.
 	codexAuthPath = func() string { return rotation.CodexAuthFilePath() }
-	// claudeAgentHome is the HOME a per-UID Claude agent runs with, where
-	// Claude Code keeps that agent's own .claude.json (deliberately not
-	// shared between agents). Any positive UID selects the per-agent layout.
-	claudeAgentHome = func(name string) string { return cruxagent.AgentHome(name, 1, "claude") }
+	// claudeAgentHomes maps each Claude agent to the HOME its CLI runs with,
+	// where Claude Code keeps that agent's own .claude.json (deliberately not
+	// shared between agents). See claudeAgentHomesFromRuntime.
+	claudeAgentHomes = claudeAgentHomesFromRuntime
 )
 
 func (s *Server) handleAgentsIdentity(w http.ResponseWriter, r *http.Request) {
@@ -214,8 +213,9 @@ func (s *Server) resolveAccountIdentities(ctx context.Context, tokenKey string, 
 	}
 	// Claude: each Claude agent's own record first, then the shared one.
 	var claudeLead accountIdentity
+	homes := claudeAgentHomes(s)
 	for _, name := range s.identityAgentNamesForBackend("claude") {
-		if acct := claudeAccountIdentityIn(claudeAgentHome(name)); !acct.empty() {
+		if acct := claudeAccountIdentityIn(homes[name]); !acct.empty() {
 			snap.agents[name] = acct
 			if claudeLead.empty() {
 				claudeLead = acct
@@ -250,6 +250,30 @@ func (s *Server) resolveAccountIdentities(ctx context.Context, tokenKey string, 
 	put("deepseek", apiKeyIdentity("DEEPSEEK_API_KEY"))
 	snap.github = s.githubAuthorIdentity(ctx)
 	return snap, tokenKey, tokenID
+}
+
+// claudeAgentHomesFromRuntime derives each Claude agent's HOME from the
+// runtime's own credential candidates (<home>/.claude/.credentials.json,
+// per-agent homes named after the agent), so the dashboard reads exactly the
+// homes the runtime checks, through the existing Credentials seam.
+func claudeAgentHomesFromRuntime(s *Server) map[string]string {
+	homes := map[string]string{}
+	if s.deps == nil || s.deps.AgentMgr == nil {
+		return homes
+	}
+	claude := map[string]bool{}
+	for _, name := range s.identityAgentNamesForBackend("claude") {
+		claude[name] = true
+	}
+	for _, p := range s.deps.AgentMgr.ClaudeCredentialCandidatePaths() {
+		home := filepath.Dir(filepath.Dir(p))
+		if name := filepath.Base(home); claude[name] {
+			if _, seen := homes[name]; !seen {
+				homes[name] = home
+			}
+		}
+	}
+	return homes
 }
 
 func (s *Server) identityAgentNamesForBackend(backend string) []string {
