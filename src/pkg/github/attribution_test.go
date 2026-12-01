@@ -392,17 +392,16 @@ func TestReconcilePRAttribution_AppendsTrailer(t *testing.T) {
 func TestReconcilePRAttribution_IdempotentAlreadyHasTrailer(t *testing.T) {
 	var edited string
 	var editCount int
-	initial := "Fixes #10\n\n-- hive: agent=quality backend=codex model=gpt-5.6-terra effort=high codex=0.5.2"
-	srv := reconcilePRMock(t, initial, &edited, &editCount)
-	defer srv.Close()
-	c := testClient(t, srv.URL)
-
 	meta := InvocationMeta{
 		Agent:   "quality",
 		Backend: "codex",
 		Model:   "gpt-5.6-terra",
 		Effort:  "high",
 	}
+	initial := "Fixes #10\n\n" + meta.Trailer()
+	srv := reconcilePRMock(t, initial, &edited, &editCount)
+	defer srv.Close()
+	c := testClient(t, srv.URL)
 
 	err := c.ReconcilePRAttribution(context.Background(), "https://github.com/o/r/pull/12", meta)
 	if err != nil {
@@ -517,5 +516,33 @@ func TestParseRunTrailers(t *testing.T) {
 	}
 	if run, plan := ParseRunTrailers(" Hive-Run : acme/hive#43 \n Hive-Plan : epic-8 "); run != "acme/hive#43" || plan != "epic-8" {
 		t.Fatalf("whitespace-padded trailers parsed as (%q, %q), want (acme/hive#43, epic-8)", run, plan)
+	}
+}
+
+func TestAppendTrailerReplacesStaleAndMovesToEnd(t *testing.T) {
+	m := InvocationMeta{Agent: "scanner", Backend: "claude", Model: "opus"}
+	cur := m.Trailer()
+	stale := AttributionTrailerPrefix + " agent=scanner backend=claude model=old"
+	cases := map[string]string{
+		"stale above footer": "Body\n\n" + stale + "\n\n🤖 Generated with [Claude Code](x)\n",
+		"duplicate":          "Body\n\n" + cur + "\n\n" + stale,
+		"current not last":   "Body\n\n" + cur + "\n\n*Filed by quality agent*\n",
+		"none":               "Body\n\n*Filed by quality agent*",
+	}
+	for name, in := range cases {
+		got := AppendTrailer(in, m)
+		if !strings.HasSuffix(got, "\n\n"+cur) || strings.Count(got, AttributionTrailerPrefix) != 1 {
+			t.Errorf("%s: got %q", name, got)
+		}
+		if !strings.HasPrefix(got, "Body\n\n") {
+			t.Errorf("%s: body lost: %q", name, got)
+		}
+		if AppendTrailer(got, m) != got {
+			t.Errorf("%s: not idempotent", name)
+		}
+	}
+	fenced := "```\n" + stale + "\n```"
+	if got := AppendTrailer(fenced, m); !strings.HasPrefix(got, fenced) {
+		t.Errorf("fenced example altered: %q", got)
 	}
 }
