@@ -8,9 +8,13 @@ import (
 	"strings"
 	"testing"
 
+	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
 // useTestMetrics points the handler at a manual reader for one test.
@@ -229,5 +233,38 @@ func TestWriteErrorWithoutRecorder(t *testing.T) {
 	})(rr, req)
 	if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), CodeBadRequest) {
 		t.Errorf("uninstrumented writeError: status %d body %q", rr.Code, rr.Body.String())
+	}
+}
+
+// A 502 upstream failure marks the callback's server span as an error; a 401
+// refusal is the caller's fault and leaves the status unset (OTel HTTP
+// semconv).
+func TestServerErrorStatusMarksSpanError(t *testing.T) {
+	exp := tracetest.NewInMemoryExporter()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exp))
+	prev := otel.GetTracerProvider()
+	otel.SetTracerProvider(tp)
+	t.Cleanup(func() {
+		otel.SetTracerProvider(prev)
+		_ = tp.Shutdown(context.Background())
+	})
+	h := NewServer(&fakeCaps{fail: errors.New("github said no")}, testBearer).Handler()
+
+	if rr := serve(h, http.MethodPost, PathTokens, testBearer); rr.Code != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502", rr.Code)
+	}
+	if rr := serve(h, http.MethodPost, PathTokens, "wrong"); rr.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", rr.Code)
+	}
+
+	spans := exp.GetSpans()
+	if len(spans) != 2 {
+		t.Fatalf("spans = %d, want 2", len(spans))
+	}
+	if spans[0].Status.Code != codes.Error || spans[0].Status.Description != CodeUpstream {
+		t.Errorf("502 span status = %+v, want error %q", spans[0].Status, CodeUpstream)
+	}
+	if spans[1].Status.Code != codes.Unset {
+		t.Errorf("401 span status = %v, want unset", spans[1].Status.Code)
 	}
 }

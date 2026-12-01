@@ -375,3 +375,34 @@ func TestAuthRejectionsCountedByReason(t *testing.T) {
 		}
 	}
 }
+
+// A handler that answers 5xx marks its server span as an error, so trace
+// backends' error views and error-based sampling see it; a 4xx is the
+// client's fault and leaves the status unset (OTel HTTP semconv).
+func TestServerErrorStatusMarksSpanError(t *testing.T) {
+	exp := useTestTracer(t)
+	h := instrument(func() http.Handler {
+		mux := http.NewServeMux()
+		mux.HandleFunc("GET /fail", func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusBadGateway)
+		})
+		mux.HandleFunc("GET /missing", func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
+		})
+		return mux
+	}())
+
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/fail", nil))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/missing", nil))
+
+	want := map[string]codes.Code{"GET /fail": codes.Error, "GET /missing": codes.Unset}
+	spans := exp.GetSpans()
+	if len(spans) != len(want) {
+		t.Fatalf("spans = %d, want %d", len(spans), len(want))
+	}
+	for _, sp := range spans {
+		if sp.Status.Code != want[sp.Name] {
+			t.Errorf("span %q status = %v, want %v", sp.Name, sp.Status.Code, want[sp.Name])
+		}
+	}
+}
