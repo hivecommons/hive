@@ -1,31 +1,30 @@
 #!/bin/sh
 # Fake Spektacular CLI for hivecommons/hive#8303 tests.
 #
-# It emits the per-artifact status contract as shipped by
-# jumppad-labs/spektacular#45 (hivecommons/hive#8301) from a scripted sequence
-# so the Hive runner can be exercised end to end through BinaryExec without
-# the real Spektacular repository. Hive never reads this file's state: the
-# counter below is the fake's own bookkeeping, hidden behind the CLI boundary.
+# It emits the `spektacular status <name> --format json` report of the pinned
+# release (spektacular.PinnedVersion; recorded examples live in
+# ../status-0.35.0/) from a scripted sequence, so the Hive runner can be
+# exercised end to end through BinaryExec without the real Spektacular
+# repository. Hive never reads this file's state: the counter below is the
+# fake's own bookkeeping, hidden behind the CLI boundary.
 #
 # Contract encoded here (see src/docs/spektacular.md):
-#   spektacular <spec|plan> status <name>           (bare name, no extension;
-#                                                    the CLI has no --json flag)
-#     -> {"error":false,"kind","name","artifact_id","document_status":"draft"|"final"|"stale",
-#         "current_step","completed_steps":[],"created_at","updated_at",
-#         "closed_at","spec","plan"}
-#        created_at / closed_at are frontmatter dates emitted as RFC3339
-#        midnight UTC, "" when unset; updated_at is workflow activity only
-#        while the in-progress state matches the artifact, otherwise a file
-#        mtime, and may be absent altogether; spec / plan are the frontmatter
-#        cross-references and are almost never populated.
-#     missing artifact -> non-zero exit and the JSON error envelope
+#   spektacular status <name> --format json   (bare name, no extension)
+#     -> {"epic":null,"error":false,"requested":"<name>",
+#         "specs":[{"name","state","document_status","current_step",
+#                   "depends_on":[],"plan":{"name","document_status",
+#                   "current_step","progress","tasks":[...]}}],
+#         "workflow":{"kind","name","current_step","completed_steps",
+#                     "updated_at"} | null}
+#        The scripted document_status applies to the spec and its plan, so
+#        one scenario drives either stage. Tasks are plantask.ExportTask:
+#        {"id","title","milestone","repo":{"name","location"},"depends_on",
+#         "execution":{"type":"agent"|"human","reason"},"completed"}.
+#     missing artifact -> exit 1 and the JSON error envelope
 #        {"error":true,"code":"artifact_not_found","message":"...",
 #         "resource":"<name>","next_action":"..."} on stdout
-#   spektacular plan export <name> --format json
-#                                    (still an open ask on the Spektacular
-#                                     side; shape assumed)
-#     -> {"error":false,"kind":"plan","name",
-#         "tasks":[{"ref","title","depends_on","execution"}]}
+#   spektacular <spec|plan> status <name>
+#     -> unknown_subcommand: the per-kind verb was removed in 0.25.0
 #
 # Environment:
 #   SPEK_FAKE_SCENARIO  draft-final | never-final | final-then-draft |
@@ -33,34 +32,40 @@
 #   SPEK_FAKE_STATE     path of the per-scenario call counter file
 set -eu
 
-kind="${1:-}"; verb="${2:-}"; name="${3:-}"; extra="${4:-}"; format="${5:-}"
+verb="${1:-}"; name="${2:-}"; flag="${3:-}"; format="${4:-}"
 scenario="${SPEK_FAKE_SCENARIO:-draft-final}"
 state="${SPEK_FAKE_STATE:?SPEK_FAKE_STATE is required}"
 
-# Exit codes the fake uses. The real CLI exits non-zero on every envelope
-# error; the exact code is not part of the contract.
-EXIT_USAGE=64
-EXIT_NOT_FOUND=1
+# Exit codes the fake uses. The real CLI exits 1 on every envelope error.
+EXIT_ERROR=1
 
-usage_error() {
-  printf '{"error":true,"code":"usage","message":"%s","next_action":"see spektacular --help"}\n' "$1"
-  exit "$EXIT_USAGE"
+envelope() {
+  printf '{"error":true,"code":"%s","message":"%s","next_action":"%s"}\n' "$1" "$2" "$3"
+  exit "$EXIT_ERROR"
 }
 
-# The real CLI has no --json flag (its only global flag is --fields); an
-# unknown flag is a usage error, which is what a caller still passing it
-# would see.
-if [ -n "$extra" ] && { [ "$verb" != "export" ] || [ "$extra" != "--format" ] || [ "$format" != "json" ]; }; then
-  usage_error "unknown flag: $extra"
+case "$verb" in
+  spec|plan)
+    if [ "$name" = "status" ]; then
+      envelope unknown_subcommand "unknown subcommand \\\"status\\\" for \\\"spektacular $verb\\\"" "run one of: file, goto, new, steps"
+    fi
+    envelope unknown_subcommand "unexpected argv" "see spektacular --help"
+    ;;
+  status) ;;
+  *) envelope unknown_command "unknown command \\\"$verb\\\" for \\\"spektacular\\\"" "see spektacular --help" ;;
+esac
+
+# status prints a readable tree unless asked for JSON.
+if [ "$flag" != "--format" ] || [ "$format" != "json" ]; then
+  envelope usage "the fake only prints --format json" "re-run with --format json"
 fi
 
-# Status and export verbs take the bare artifact name. A file address
-# (`<name>.md`, `<name>/plan.md`) is not an artifact and is reported missing,
-# which is what the real store answers for it.
+# A file address (`<name>.md`, `<name>/plan.md`) is no epic, spec or plan
+# name, which is what the real resolver answers for it.
 case "$name" in
   *.md|*/*)
-    printf '{"error":true,"code":"artifact_not_found","message":"%s artifact \\"%s\\" was not found","resource":"%s","next_action":"run `spektacular %s file list` to see available %ss"}\n' "$kind" "$name" "$name" "$kind" "$kind"
-    exit "$EXIT_NOT_FOUND"
+    printf '{"error":true,"code":"artifact_not_found","message":"no epic, spec or plan named \\"%s\\" was found","resource":"%s","next_action":"run `spektacular spec file list` to see what exists"}\n' "$name" "$name"
+    exit "$EXIT_ERROR"
     ;;
 esac
 
@@ -68,27 +73,14 @@ count=0
 if [ -f "$state" ]; then
   count=$(cat "$state")
 fi
-
-if [ "$verb" = "export" ]; then
-  if [ "$kind" != "plan" ]; then
-    usage_error "only plans export"
-  fi
-  printf '{"error":false,"kind":"plan","name":"%s","tasks":[{"ref":"T1","title":"Add encoding helpers","execution":"agent_suitable"},{"ref":"T2","title":"Wire helpers into the parser","depends_on":["T1"],"execution":"agent_suitable"},{"ref":"T3","title":"Sign off on the public API","depends_on":["T2"],"execution":"human_required"}]}\n' "$name"
-  exit 0
-fi
-
-if [ "$verb" != "status" ]; then
-  usage_error "unknown verb: $verb"
-fi
-
 count=$((count + 1))
 printf '%s' "$count" > "$state"
 
-with_updated=1
+workflow=1
 case "$scenario" in
   missing)
-    printf '{"error":true,"code":"artifact_not_found","message":"%s artifact \\"%s\\" was not found","resource":"%s","next_action":"run `spektacular %s file list` to see available %ss"}\n' "$kind" "$name" "$name" "$kind" "$kind"
-    exit "$EXIT_NOT_FOUND"
+    printf '{"error":true,"code":"artifact_not_found","message":"no epic, spec or plan named \\"%s\\" was found","resource":"%s","next_action":"run `spektacular spec file list` to see what exists"}\n' "$name" "$name"
+    exit "$EXIT_ERROR"
     ;;
   never-final)
     status=draft
@@ -97,10 +89,10 @@ case "$scenario" in
     if [ "$count" -le 1 ]; then status=final; else status=draft; fi
     ;;
   final-no-updated-at)
-    # A closed artifact with no matching workflow state: Spektacular may drop
-    # updated_at entirely rather than report a file mtime.
+    # A closed artifact with no workflow in progress: the report's workflow
+    # block is null.
     status=final
-    with_updated=0
+    workflow=0
     ;;
   stale-plan)
     status=stale
@@ -110,28 +102,19 @@ case "$scenario" in
     ;;
 esac
 
-# Frontmatter dates: created_date / closed_date as RFC3339 midnight UTC,
-# closed_at "" while the document is open.
-closed='""'
-steps='["interview"]'
 step='authoring'
 if [ "$status" = "final" ]; then
-  closed='"2026-09-22T00:00:00Z"'
-  steps='["interview","authoring","review"]'
   step='finished'
 elif [ "$status" = "stale" ]; then
   step='stale'
 fi
-# The plan cross-reference is populated for a spec only in the rare case the
-# author filled it in; the fake mirrors the common case (empty) for specs and
-# the self-reference for plans, which is what the #45 example shows.
-plan=''
-if [ "$kind" = "plan" ]; then plan="$name"; fi
 
-if [ "$with_updated" -eq 1 ]; then
-  printf '{"error":false,"kind":"%s","name":"%s","artifact_id":"%s","document_status":"%s","current_step":"%s","completed_steps":%s,"created_at":"2026-09-21T00:00:00Z","updated_at":"2026-09-22T13:3%s:00Z","closed_at":%s,"spec":"","plan":"%s"}\n' \
-    "$kind" "$name" "$name" "$status" "$step" "$steps" "$count" "$closed" "$plan"
-else
-  printf '{"error":false,"kind":"%s","name":"%s","artifact_id":"%s","document_status":"%s","current_step":"%s","completed_steps":%s,"created_at":"2026-09-21T00:00:00Z","closed_at":%s,"spec":"","plan":"%s"}\n' \
-    "$kind" "$name" "$name" "$status" "$step" "$steps" "$closed" "$plan"
+tasks='[{"id":"0b9f6d2e-5a41-4c7b-9e08-3d1f7a6c2b95","title":"Add encoding helpers","milestone":1,"repo":{"name":"repo1","location":""},"depends_on":[],"execution":{"type":"agent","reason":""},"completed":false},{"id":"7c1e4b0a-9d3f-4e2a-8b61-0f5d2c9a7e34","title":"Wire helpers into the parser","milestone":1,"repo":{"name":"repo1","location":""},"depends_on":["0b9f6d2e-5a41-4c7b-9e08-3d1f7a6c2b95"],"execution":{"type":"agent","reason":""},"completed":false},{"id":"e4a8c3f1-2b6d-4f90-a7c5-91d0b3e6f428","title":"Sign off on the public API","milestone":2,"repo":{"name":"repo1","location":""},"depends_on":["7c1e4b0a-9d3f-4e2a-8b61-0f5d2c9a7e34"],"execution":{"type":"human","reason":"needs a maintainer"},"completed":false}]'
+
+wf='null'
+if [ "$workflow" -eq 1 ]; then
+  wf=$(printf '{"kind":"spec","name":"%s","current_step":"%s","completed_steps":["interview"],"updated_at":"2026-09-22T13:3%s:00Z"}' "$name" "$step" "$count")
 fi
+
+printf '{"epic":null,"error":false,"requested":"%s","specs":[{"name":"%s","state":"specified","document_status":"%s","current_step":"%s","depends_on":[],"ready":true,"blocked_by":[],"sources":[],"published":[],"plan":{"name":"%s","document_status":"%s","current_step":"%s","progress":{"tasks_completed":0,"tasks_total":3},"tasks":%s}}],"workflow":%s}\n' \
+  "$name" "$name" "$status" "$step" "$name" "$status" "$step" "$tasks" "$wf"

@@ -37,8 +37,10 @@ see the issue linked from the changelog entry.
     a kick prompt: `inbox.spek.agent` if set, otherwise the first enabled,
     unpaused agent by name. Spektacular never calls an LLM itself and has no
     command that turns a transcript into a spec (there is no `spektacular
-    voice`), so the agent drives the `spek-new` workflow (`spektacular skill
-    spek-new`, `spektacular spec new`, then each `spec goto` step), answers
+    voice`), so the agent drives the `spek-new` workflow (the `spek-new`
+    skill `spektacular init` installs in the clone, such as
+    `.claude/skills/spek-new/SKILL.md`; then `spektacular spec new` and each
+    `spec goto` step), answers
     the interview from the item, and files one RFC issue plus native child
     issues with `spektacular publish <name> --repo <owner/repo>
     --allow-draft --format json`. The hive's normal scanner then claims the

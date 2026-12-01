@@ -14,12 +14,14 @@ import (
 // Receipt constants.
 const (
 	// ContractRevision names the status contract the receipt was produced under.
-	ContractRevision = "spektacular-status/v1"
+	// v2 is the top-level `spektacular status <name> --format json` report
+	// (hivecommons/hive#20838); v1 was the removed per-kind status verb.
+	ContractRevision = "spektacular-status/v2"
 	// EngineName identifies Spektacular as the producing engine on the receipt.
 	EngineName = "spektacular"
-	// engineVersion is the CLI version the runner assumes; the status verb does
-	// not report one, so it names the Spektacular PR that shipped the contract.
-	engineVersion = "spektacular-pr-45"
+	// engineVersion is the CLI version the runner is built against; the status
+	// report does not carry one, so it is the pinned release.
+	engineVersion = PinnedVersion
 )
 
 // BuildReceipt produces the stage receipt Hive records when an artifact
@@ -83,7 +85,7 @@ func BuildReceipt(st Stage, status ArtifactStatus, now time.Time) outputschema.S
 		ResultClass:      outputschema.ReceiptResultCompleted,
 		StartedAt:        started.UTC().Format(time.RFC3339Nano),
 		EndedAt:          ended.UTC().Format(time.RFC3339Nano),
-		Provenance:       &proof.Provenance{Query: "spektacular " + status.Kind + " status " + status.Name},
+		Provenance:       &proof.Provenance{Query: strings.Join([]string{"spektacular", verbStatus, status.Name, flagFormat, formatJSON}, " ")},
 		Artifacts:        artifacts,
 	}
 }

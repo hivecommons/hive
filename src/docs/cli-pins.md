@@ -10,7 +10,7 @@ Every agent CLI hive drives is baked into the images at a fixed version:
 | pi | `PI_VERSION` (hub), `PI_CODING_AGENT_VERSION` (contributor) | npm `@earendil-works/pi-coding-agent` | npm |
 | Goose | `GOOSE_VERSION`, `GOOSE_SHA256_{AMD64,ARM64}` | GitHub releases `aaif-goose/goose` | SHA-256 per arch |
 | Antigravity (agy) | `AGY_VERSION` + `AGY_BUILD`, `AGY_SHA512_*` (hub); `AGY_VERSION=<ver>-<build>`, `AGY_SHA256_*` (contributor) | Google's updater artifact, as tracked by the Homebrew `antigravity-cli` cask | SHA-512 (hub) / SHA-256 (contributor) per arch |
-| spektacular | `SPEKTACULAR_VERSION`, `SPEKTACULAR_SHA256_{AMD64,ARM64}` | GitHub releases `hivecommons/spektacular` | SHA-256 per arch, from the release `checksums.txt` (manual bump for now; not yet in `cli-pin-bump.sh`) |
+| spektacular | `SPEKTACULAR_VERSION` = `0.35.0`, `SPEKTACULAR_SHA256_{AMD64,ARM64}`; must equal `spektacular.PinnedVersion` | GitHub releases `hivecommons/spektacular` | SHA-256 per arch, from the release `checksums.txt` (manual bump for now; not yet in `cli-pin-bump.sh`). See [the spektacular pin](#the-spektacular-pin) |
 | quorum (meetings bundle, not a CLI backend) | `QUORUM_VERSION`, `QUORUM_SHA256`, `QUORUM_DAVEY_VERSION` | GitHub releases `hivecommons/quorum` (`quorum.mjs` asset); `@snazzah/davey` at the version quorum's `package-lock.json` pins | SHA-256 of the single arch-independent bundle from the release `quorum.mjs.sha256`; davey through npm (manual bump) |
 | Oh My Pi (omp) | `OMP_VERSION`, `OMP_SHA256_*` | GitHub releases `can1357/oh-my-pi` | SHA-256 per arch, cross-checked with `SHA256SUMS.txt` |
 | Muse Code | `MUSE_VERSION`, `MUSE_SHA256_*` | `api.meta.ai/muse-code/channels/muse-stable` and its release manifest | SHA-256 per arch, cross-checked with the manifest |
@@ -23,6 +23,31 @@ agree: `bin/test_backend_smoke.sh` section A2/A3 fails when the claude or
 codex pins differ. Pinning is deliberate ([#2903](https://github.com/hivecommons/hive/issues/2903)):
 a floating `@latest` makes builds non-reproducible, and the per-arch digest
 makes a tampered download fail the build instead of running.
+
+## The spektacular pin
+
+Each image installs spektacular exactly once, at one version that serves both
+of Hive's callers ([#20838](https://github.com/hivecommons/hive/issues/20838);
+the images used to install two versions to the same path, so neither image
+served both):
+
+- **Runs** (`src/pkg/spektacular`) read `spektacular status <name> --format json`
+  and, for a plan without task structure, `spektacular plan file read <name> plan`.
+  The per-kind `spec status` / `plan status`, `plan export` and the joined
+  `<name>/plan.md` address were removed upstream in 0.25.0.
+- **Inbox -> RFC** (`src/pkg/inbox/spek.go`) drives `init`, `spec new`,
+  `spec goto` and the agent's `spek-new` skill, then `publish`, which arrived
+  in 0.30.0.
+
+`0.35.0` is the newest release and serves both. To bump it, change
+`SPEKTACULAR_VERSION` and both digests in `src/Dockerfile` and
+`src/Dockerfile.contributor`, `PinnedVersion` in
+`src/pkg/spektacular/runner.go` and the table row above in one PR, re-record
+`src/pkg/spektacular/testdata/status-0.35.0` if the status report changed,
+and read the release notes for changes to the commands listed here.
+`pkg/spektacular/pin_test.go` fails when a Dockerfile declares the version
+more than once, downloads the release more than once, or disagrees with
+`PinnedVersion` or this page.
 
 ## Why a bump workflow
 
