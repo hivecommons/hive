@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/hivecommons/hive/crux/gitidentity"
@@ -17,7 +18,10 @@ var ErrExemptPushIdentity = errors.New("not authored and committed by a hive lan
 // an explicit lease, and separately preserve its non-force push policy.
 // exec runs git with the isolated git directory and its authenticated env.
 func ExemptPushIdentityCheck(ctx context.Context, dir string, env []string, remote, branch, head string, lane gitidentity.SignoffLane, exec func(context.Context, string, []string, ...string) (string, error)) (string, error) {
-	env = append(append([]string(nil), env...), "GIT_NO_REPLACE_OBJECTS=1")
+	// The object store is agent-writable: ignore replace refs and any
+	// commit-graph file, so parents come from the commit objects themselves
+	// and a crafted graph cannot narrow the old..head walk.
+	env = withGitConfig(append(append([]string(nil), env...), "GIT_NO_REPLACE_OBJECTS=1"), "core.commitGraph", "false")
 	ref := "refs/heads/" + branch
 	remoteHead, err := exec(ctx, dir, env, "ls-remote", "--refs", remote, ref)
 	if err != nil {
@@ -58,4 +62,22 @@ func ExemptPushIdentityCheck(ctx context.Context, dir string, env []string, remo
 		}
 	}
 	return old, nil
+}
+
+// withGitConfig adds one command-scope git config pair after any pairs env
+// already carries through GIT_CONFIG_COUNT, so it takes precedence.
+func withGitConfig(env []string, key, value string) []string {
+	out := make([]string, 0, len(env)+3)
+	count := 0
+	for _, e := range env {
+		if n, ok := strings.CutPrefix(e, "GIT_CONFIG_COUNT="); ok {
+			count, _ = strconv.Atoi(n)
+			continue
+		}
+		out = append(out, e)
+	}
+	return append(out,
+		fmt.Sprintf("GIT_CONFIG_KEY_%d=%s", count, key),
+		fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", count, value),
+		"GIT_CONFIG_COUNT="+strconv.Itoa(count+1))
 }

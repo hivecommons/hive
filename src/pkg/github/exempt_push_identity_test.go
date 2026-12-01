@@ -31,7 +31,10 @@ func TestExemptPushIdentityCheck(t *testing.T) {
 		{"excessive history", old + "\trefs/heads/topic\n", "false\n", strings.Repeat(valid, 10001), "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			exec := func(_ context.Context, _ string, _ []string, args ...string) (string, error) {
+			exec := func(_ context.Context, _ string, env []string, args ...string) (string, error) {
+				if args[0] == "log" && !envHas(env, "GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_1=core.commitGraph", "GIT_CONFIG_VALUE_1=false", "GIT_NO_REPLACE_OBJECTS=1") {
+					t.Fatalf("history walk env %v must disable commit-graph and replace objects", env)
+				}
 				if args[0] == tc.fail {
 					return "", errors.New("unreadable")
 				}
@@ -47,7 +50,8 @@ func TestExemptPushIdentityCheck(t *testing.T) {
 					return "", nil
 				}
 			}
-			got, err := ExemptPushIdentityCheck(context.Background(), "dir", nil, "remote", "topic", head, lane, exec)
+			env := []string{"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http.extraHeader", "GIT_CONFIG_VALUE_0=x"}
+			got, err := ExemptPushIdentityCheck(context.Background(), "dir", env, "remote", "topic", head, lane, exec)
 			if (err == nil) != tc.wantOK || (tc.wantOK && got != old) {
 				t.Fatalf("got %q, %v; want OK=%v", got, err, tc.wantOK)
 			}
@@ -57,4 +61,17 @@ func TestExemptPushIdentityCheck(t *testing.T) {
 			}
 		})
 	}
+}
+
+func envHas(env []string, want ...string) bool {
+	for _, w := range want {
+		found := false
+		for _, e := range env {
+			found = found || e == w
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
 }
