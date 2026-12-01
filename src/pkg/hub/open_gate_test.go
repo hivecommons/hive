@@ -133,11 +133,11 @@ func TestOpenGateUnavailableSpokeGetsBrandedPage(t *testing.T) {
 	}
 }
 
-// Mid-upgrade the page says so and names the target version, without probing:
-// the old pod may still answer for a moment before it goes away.
+// Mid-upgrade, a spoke that is not serving gets the page naming the target
+// version.
 func TestOpenGateMidUpgradeShowsTargetVersion(t *testing.T) {
 	defer helperSetupTempDirs(t)()
-	probe, calls := countingProbe(http.StatusOK)
+	probe, calls := countingProbe(http.StatusServiceUnavailable)
 	s := gateHub(t, probe, RegistryEntry{Upgrading: true, UpgradeTarget: gateTestTarget, UpgradeStartedAt: time.Now().Add(-time.Minute)})
 	rec := openAs(s, gateTestViewer, "/open")
 	if rec.Code != http.StatusOK {
@@ -150,8 +150,8 @@ func TestOpenGateMidUpgradeShowsTargetVersion(t *testing.T) {
 	if !strings.Contains(body, "<code>"+gateTestTarget+"</code>") {
 		t.Errorf("mid-upgrade page does not name the target version %q", gateTestTarget)
 	}
-	if atomic.LoadInt32(calls) != 0 {
-		t.Errorf("probe ran %d times during a known upgrade, want 0", *calls)
+	if atomic.LoadInt32(calls) != 1 {
+		t.Errorf("probe calls = %d, want 1", *calls)
 	}
 
 	// The status endpoint reports the same state to an authorized poller.
@@ -162,6 +162,33 @@ func TestOpenGateMidUpgradeShowsTargetVersion(t *testing.T) {
 	}
 	if got.Ready || !got.Upgrading || got.TargetVersion != gateTestTarget {
 		t.Errorf("status = %+v, want not ready, upgrading to %s", got, gateTestTarget)
+	}
+}
+
+// The upgrade flag never gates on its own: an armed upgrade waits for the next
+// heartbeat and a drain while the old pod keeps serving. A stale flag, or one
+// with no start time, does not even change the wording.
+func TestOpenGateUpgradeFlagOnlyChangesWording(t *testing.T) {
+	t.Run("serving while upgrading", func(t *testing.T) {
+		defer helperSetupTempDirs(t)()
+		s := gateHub(t, openGateProbeServing, RegistryEntry{Upgrading: true, UpgradeTarget: gateTestTarget, UpgradeStartedAt: time.Now()})
+		rec := openAs(s, gateTestViewer, "/open")
+		if rec.Code != http.StatusSeeOther || !strings.HasPrefix(rec.Header().Get("Location"), gateTestBase+"/sso?token=") {
+			t.Errorf("status = %d, Location = %q; a serving hive must be opened even mid-upgrade", rec.Code, rec.Header().Get("Location"))
+		}
+	})
+	for name, entry := range map[string]RegistryEntry{
+		"stale flag":         {Upgrading: true, UpgradeTarget: gateTestTarget, UpgradeStartedAt: time.Now().Add(-2 * staleUpgradeTimeout)},
+		"flag without start": {Upgrading: true, UpgradeTarget: gateTestTarget},
+	} {
+		t.Run(name, func(t *testing.T) {
+			defer helperSetupTempDirs(t)()
+			s := gateHub(t, func(context.Context, string) int { return http.StatusServiceUnavailable }, entry)
+			body := openAs(s, gateTestViewer, "/open").Body.String()
+			if !strings.Contains(body, "Your hive is starting") || strings.Contains(body, gateTestTarget) {
+				t.Error("a stale or start-less upgrade flag must not be reported as an upgrade in flight")
+			}
+		})
 	}
 }
 
@@ -217,14 +244,6 @@ func TestOpenGateFailsOpen(t *testing.T) {
 		// Anything other than 502/503/504 is something answering.
 		{name: "spoke answered 404", status: http.StatusNotFound, target: "/open"},
 		{name: "spoke answered 500", status: http.StatusInternalServerError, target: "/open"},
-		// A flag a failed upgrade left behind stops counting after the
-		// stuck-upgrade window.
-		{
-			name: "stale upgrade flag", status: http.StatusOK, target: "/open",
-			entry: RegistryEntry{Upgrading: true, UpgradeTarget: gateTestTarget, UpgradeStartedAt: time.Now().Add(-2 * staleUpgradeTimeout)},
-		},
-		// An upgrade flag with no start time is not an upgrade in flight.
-		{name: "upgrade flag without start", status: http.StatusOK, target: "/open", entry: RegistryEntry{Upgrading: true}},
 		// The page's escape hatch.
 		{name: "open anyway", status: http.StatusServiceUnavailable, target: "/open?" + openGateBypassParam + "=1"},
 	}
@@ -293,6 +312,12 @@ func TestOpenGateSupportURLFromEnv(t *testing.T) {
 // probeSpokeServing asks the unauthenticated, pre-auth path and reports the
 // status as answered, without following a redirect away from the spoke.
 func TestProbeSpokeServing(t *testing.T) {
+	// httptest listens on loopback, which the SSRF guard refuses; this test
+	// is about the probe's request and answer handling, so use a plain one.
+	saved := openGateTransport
+	openGateTransport = &http.Transport{}
+	t.Cleanup(func() { openGateTransport = saved })
+
 	var gotPath atomic.Value
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotPath.Store(r.URL.Path)
@@ -403,5 +428,79 @@ func TestHostedIngressErrorInterception(t *testing.T) {
 	// OpenShift renders Routes, not Ingresses; the router is left alone.
 	if strings.Contains(renderManifestForTest(t, false), "custom-http-errors") {
 		t.Error("the OpenShift manifest carries nginx error interception")
+	}
+}
+
+// The probe goes through the SSRF guard: a spoke-reported URL on a private
+// address is never fetched, and that reads as "could not ask" (fail open).
+func TestProbeSpokeServingRefusesPrivateAddress(t *testing.T) {
+	if _, replaced := replacedDefaultTransport(); replaced {
+		t.Skip("http.DefaultTransport replaced; the pinned transport is not in use")
+	}
+	var hits int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	if got := probeSpokeServing(context.Background(), srv.URL); got != 0 {
+		t.Errorf("probe of a loopback URL = %d, want 0 (refused)", got)
+	}
+	if n := atomic.LoadInt32(&hits); n != 0 {
+		t.Errorf("loopback server was reached %d times", n)
+	}
+}
+
+// Probe answers are reused briefly, and an unreachable spoke is remembered
+// longer, so polling tabs and repeated clicks do not each cost a probe.
+func TestOpenGateProbeCache(t *testing.T) {
+	var c openGateProbeCache
+	probe, calls := countingProbe(http.StatusServiceUnavailable)
+	for i := 0; i < 3; i++ {
+		if got := c.probe(context.Background(), "https://a.example", probe); got != http.StatusServiceUnavailable {
+			t.Fatalf("cached probe = %d, want 503", got)
+		}
+	}
+	if n := atomic.LoadInt32(calls); n != 1 {
+		t.Errorf("probe ran %d times within the TTL, want 1", n)
+	}
+	// Another base is its own entry.
+	c.probe(context.Background(), "https://b.example", probe)
+	if n := atomic.LoadInt32(calls); n != 2 {
+		t.Errorf("probe ran %d times for two bases, want 2", n)
+	}
+	// An unreachable answer is kept for the longer window, a normal one is not.
+	unreachable, _ := countingProbe(0)
+	c.probe(context.Background(), "https://c.example", unreachable)
+	c.mu.Lock()
+	unreachableLeft := time.Until(c.entries["https://c.example"].expires)
+	normalLeft := time.Until(c.entries["https://a.example"].expires)
+	c.mu.Unlock()
+	if unreachableLeft <= openGateResultTTL || unreachableLeft > openGateUnreachableTTL {
+		t.Errorf("unreachable entry expires in %v, want within (%v, %v]", unreachableLeft, openGateResultTTL, openGateUnreachableTTL)
+	}
+	if normalLeft > openGateResultTTL {
+		t.Errorf("normal entry expires in %v, want <= %v", normalLeft, openGateResultTTL)
+	}
+	// An expired entry is probed again.
+	c.mu.Lock()
+	c.entries["https://a.example"] = openGateProbeEntry{status: http.StatusOK, expires: time.Now().Add(-time.Second)}
+	c.mu.Unlock()
+	if got := c.probe(context.Background(), "https://a.example", probe); got != http.StatusServiceUnavailable {
+		t.Errorf("expired entry served %d, want a fresh probe (503)", got)
+	}
+}
+
+// Only "nothing is serving" answers gate; real answers from a hive never do.
+func TestSpokeUnavailableStatus(t *testing.T) {
+	for _, status := range []int{502, 503, 504, 520, 521, 522, 523, 524} {
+		if !spokeUnavailableStatus(status) {
+			t.Errorf("%d must read as not serving", status)
+		}
+	}
+	for _, status := range []int{0, 200, 302, 401, 403, 404, 429, 500, 501, 505, 519, 525} {
+		if spokeUnavailableStatus(status) {
+			t.Errorf("%d must read as serving (or unknown)", status)
+		}
 	}
 }

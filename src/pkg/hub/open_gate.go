@@ -2,13 +2,14 @@ package hub
 
 import (
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"html/template"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -77,7 +78,9 @@ type openGateState struct {
 
 // spokeUnavailableStatus reports whether a probe status means "nothing is
 // serving this hive right now": 502/503/504 are what a router or ingress
-// answers for a host whose backend is missing, not ready or not answering.
+// answers for a host whose backend is missing, not ready or not answering, and
+// 520-524 are the same answers from a CDN in front of a vanity host whose
+// origin is down.
 //
 // Everything else counts as serving, deliberately including 4xx and redirects
 // (an OAuth proxy in front of a spoke answers those) and 0, the probe never
@@ -89,24 +92,33 @@ func spokeUnavailableStatus(status int) bool {
 	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
 		return true
 	default:
-		return false
+		return status >= cdnOriginErrorMin && status <= cdnOriginErrorMax
 	}
 }
 
-// openGateClient does not follow redirects: a 30x is an answer from something
-// that is serving, and following it could leave the spoke's host entirely.
-var openGateClient = &http.Client{
-	Timeout: openGateProbeTimeout,
-	CheckRedirect: func(*http.Request, []*http.Request) error {
-		return http.ErrUseLastResponse
-	},
-	Transport: &http.Transport{
-		TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12},
-	},
-}
+// cdnOriginErrorMin..cdnOriginErrorMax is the range CDNs (Cloudflare's
+// 520-524) answer with when the origin behind them is down or not answering.
+const (
+	cdnOriginErrorMin = 520
+	cdnOriginErrorMax = 524
+)
+
+// openGateTransport is the probe's transport. The probed URL is usually the
+// spoke's self-reported DashboardURL, so it goes through the same SSRF guard as
+// every other hub fetch of a spoke-chosen URL (#18991/#18992): each dial
+// resolves once and refuses private addresses. A refused dial is a probe that
+// did not complete, which fails open, and fails instantly rather than after
+// the timeout. Tests swap it to reach httptest servers on loopback.
+var openGateTransport http.RoundTripper = pinnedFetchTransport(isPrivateURL)
+
+// openGateProbeBodyLimit bounds how much of a probe answer is read before the
+// connection is returned for reuse.
+const openGateProbeBodyLimit = 4 << 10
 
 // probeSpokeServing fetches base+openGateProbePath with no credentials and
-// returns the HTTP status, or 0 when the request never completed.
+// returns the HTTP status, or 0 when the request never completed. It does not
+// follow redirects: a 30x is an answer from something that is serving, and
+// following it could leave the spoke's host entirely.
 func probeSpokeServing(ctx context.Context, base string) int {
 	reqCtx, cancel := context.WithTimeout(ctx, openGateProbeTimeout)
 	defer cancel()
@@ -114,25 +126,86 @@ func probeSpokeServing(ctx context.Context, base string) int {
 	if err != nil {
 		return 0
 	}
-	resp, err := openGateClient.Do(req)
+	client := &http.Client{
+		Timeout:   openGateProbeTimeout,
+		Transport: pinnedOrReplacedDefault(openGateTransport),
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return 0
 	}
 	defer func() { _ = resp.Body.Close() }()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, openGateProbeBodyLimit))
 	return resp.StatusCode
 }
 
+const (
+	// openGateResultTTL is how long a probe answer is reused, so every open tab
+	// polling the status endpoint (and every click on /open) does not each
+	// cost the spoke a request.
+	openGateResultTTL = 3 * time.Second
+	// openGateUnreachableTTL is how long a probe that could not complete is
+	// remembered. Such a spoke fails open anyway; remembering it spares each
+	// click on a hub-unreachable spoke the probe timeout.
+	openGateUnreachableTTL = 5 * time.Minute
+)
+
+// openGateProbeCache memoizes probe answers per base URL.
+type openGateProbeCache struct {
+	mu      sync.Mutex
+	entries map[string]openGateProbeEntry
+}
+
+type openGateProbeEntry struct {
+	status  int
+	expires time.Time
+}
+
+// probe returns the cached status for base, or runs fn and caches its answer.
+func (c *openGateProbeCache) probe(ctx context.Context, base string, fn func(context.Context, string) int) int {
+	now := time.Now()
+	c.mu.Lock()
+	if e, ok := c.entries[base]; ok && now.Before(e.expires) {
+		c.mu.Unlock()
+		return e.status
+	}
+	c.mu.Unlock()
+	status := fn(ctx, base)
+	ttl := openGateResultTTL
+	if status == 0 {
+		ttl = openGateUnreachableTTL
+	}
+	c.mu.Lock()
+	if c.entries == nil {
+		c.entries = map[string]openGateProbeEntry{}
+	}
+	// Drop expired entries so recycled hosts cannot grow the map unbounded.
+	for k, e := range c.entries {
+		if !now.Before(e.expires) {
+			delete(c.entries, k)
+		}
+	}
+	c.entries[base] = openGateProbeEntry{status: status, expires: time.Now().Add(ttl)}
+	c.mu.Unlock()
+	return status
+}
+
+// defaultOpenGateCache backs the real probe; a test stub bypasses it.
+var defaultOpenGateCache = &openGateProbeCache{}
+
 // openGateStatus decides whether /open may hand the browser to the spoke at
-// base. A hive with an upgrade in flight is not ready whatever the probe says:
-// the old pod may still answer for a moment, then disappear under the user.
-// The upgrade flag only counts while younger than staleUpgradeTimeout, the
-// same bound the stuck-upgrade alert uses, so a flag a failed upgrade left
-// behind cannot hold the gate shut.
+// base. Only the probe decides: an armed upgrade is delivered on the next
+// heartbeat and drained first, and the old pod serves normally all that time,
+// so gating on the flag alone would hold users out of a working hive for
+// minutes. The flag only chooses the wording ("upgrading to vX" rather than
+// "starting"), and only while younger than staleUpgradeTimeout, the same bound
+// the stuck-upgrade alert uses. If the old pod goes away after the handoff,
+// the ingress fallback page takes over on nginx clusters.
 func (s *HubServer) openGateStatus(ctx context.Context, id, base string) openGateState {
-	var (
-		upgrading bool
-		target    string
-	)
+	var st openGateState
 	s.mu.RLock()
 	for i := range s.registry.Hives {
 		h := &s.registry.Hives[i]
@@ -140,21 +213,21 @@ func (s *HubServer) openGateStatus(ctx context.Context, id, base string) openGat
 			continue
 		}
 		if h.Upgrading && !h.UpgradeStartedAt.IsZero() && time.Since(h.UpgradeStartedAt) < staleUpgradeTimeout {
-			upgrading = true
-			target = h.UpgradeTarget
+			st.Upgrading = true
+			st.TargetVersion = h.UpgradeTarget
 		}
 		break
 	}
 	s.mu.RUnlock()
 
-	if upgrading {
-		return openGateState{Upgrading: true, TargetVersion: target}
+	var status int
+	if s.openGateProbe != nil {
+		status = s.openGateProbe(ctx, base)
+	} else {
+		status = defaultOpenGateCache.probe(ctx, base, probeSpokeServing)
 	}
-	probe := s.openGateProbe
-	if probe == nil {
-		probe = probeSpokeServing
-	}
-	return openGateState{Ready: !spokeUnavailableStatus(probe(ctx, base))}
+	st.Ready = !spokeUnavailableStatus(status)
+	return st
 }
 
 // handleOpenGateStatus is what the gate page polls. It answers the same
@@ -295,7 +368,15 @@ a{color:#58a6ff}
   var statusURL = {{.StatusURL}}, openURL = {{.OpenURL}};
   var delay = {{.InitialDelayMs}}, maxDelay = {{.MaxDelayMs}}, slowDelay = {{.SlowDelayMs}};
   var giveUpAfter = {{.GiveUpAfterMs}}, factor = {{.BackoffFactor}};
-  var started = Date.now();
+  // The start time survives the page being served again (a spoke that flaps
+  // between ready and not), so the "still not up" message still appears. A
+  // remembered start older than three give-up windows is a past outage.
+  var started = Date.now(), key = 'hiveOpenGateStart:' + {{.HiveID}};
+  try {
+    var kept = parseInt(window.sessionStorage.getItem(key), 10);
+    if (kept && started - kept < 3 * giveUpAfter) started = kept;
+    window.sessionStorage.setItem(key, String(started));
+  } catch (e) {}
   var next = document.getElementById('gate-next');
   function go(){ window.location.replace(openURL + (window.location.hash || '')); }
   function schedule(){

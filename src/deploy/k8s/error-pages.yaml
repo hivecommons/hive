@@ -48,7 +48,7 @@ data:
       <div class="container">
         <div class="bee">🐝</div>
         <h1>Hive is starting</h1>
-        <p>This hive is upgrading or restarting. This page reloads on its own and takes you in as soon as the hive is back.</p>
+        <p>This hive is upgrading or restarting. It should be back shortly.</p>
         <div class="spinner"></div>
         <div class="hint">This page refreshes automatically.</div>
       </div>
