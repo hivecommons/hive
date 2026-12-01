@@ -404,6 +404,15 @@ type Record struct {
 	// PR is the 085 decision, hivecommons/hive#20750); the field stays so
 	// records stored with it still read.
 	Human071TrustedMerges bool `json:"human_071_trusted_merges,omitempty"`
+	// Human071NoteRetired records that the trusted human's 071 note was
+	// taken down after the PR left 071: the status card's human-071-note
+	// section removed and any comment of its own marked superseded. A new
+	// 071 note clears it.
+	Human071NoteRetired bool `json:"human_071_note_retired,omitempty"`
+	// DecisionCommentRetired records that the 085 entry comment was edited
+	// to say it is superseded after the PR left 085. A new 085 entry
+	// rewrites the comment and clears it.
+	DecisionCommentRetired bool `json:"decision_comment_retired,omitempty"`
 	// AdoptForcedBy / AdoptForcedAt record an operator's "Adopt now": the
 	// login that forced adoption and when. The next sweep adopts by
 	// supersession at once, regardless of the author's presence and of
@@ -3532,6 +3541,49 @@ func (s *Store) MarkHuman071TrustedMerges(key string, on bool) {
 	r.Human071TrustedMerges = on
 	s.items[key] = r
 	s.dirty = true
+}
+
+// MarkHuman071NoteRetired records whether the trusted human's 071 note has
+// been taken down since it was last written (Record.Human071NoteRetired).
+func (s *Store) MarkHuman071NoteRetired(key string, on bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.items[key]
+	if !ok || r.Human071NoteRetired == on {
+		return
+	}
+	r.Human071NoteRetired = on
+	s.items[key] = r
+	s.dirty = true
+}
+
+// MarkDecisionCommentRetired records whether the 085 entry comment has been
+// marked superseded since it was last written (Record.DecisionCommentRetired).
+func (s *Store) MarkDecisionCommentRetired(key string, on bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.items[key]
+	if !ok || r.DecisionCommentRetired == on {
+		return
+	}
+	r.DecisionCommentRetired = on
+	s.items[key] = r
+	s.dirty = true
+}
+
+// VisitedNeedsDecision reports whether the record shows an 085 visit: the last
+// entry comment was the 085 one, or the stage history holds an 085 hop.
+// Records from before DecisionCommentRetired only have the history.
+func (r Record) VisitedNeedsDecision() bool {
+	if r.EntryCommentedStage == NeedsDecision {
+		return true
+	}
+	for _, h := range r.History {
+		if h.Stage == NeedsDecision {
+			return true
+		}
+	}
+	return false
 }
 
 // NoteSoak records the soak the lane holds an existing record's head for:

@@ -821,6 +821,26 @@ func (c *Engine) resolveNudge(ctx context.Context, rec stagelabels.Record, had b
 // it idempotent per push.
 const TrustedHuman071MarkerPrefix = "<!-- hive:human-071-note"
 
+// human071SupersededMarker follows the marker line of a trusted human's 071
+// comment rewritten by SupersededHuman071Comment, so it is edited once.
+const human071SupersededMarker = "<!-- hive:human-071-note-superseded -->"
+
+// SupersededHuman071Comment is what a normal-mode 071 note comment is
+// rewritten to once the PR has left 071 for next. It keeps the original
+// marker line and drops the @-mention and the "held at" text: an edit
+// notifies nobody, and the correction is for whoever reads the thread.
+func SupersededHuman071Comment(previous string, next stagelabels.Stage) string {
+	marker, _, _ := strings.Cut(previous, "\n")
+	var b strings.Builder
+	b.WriteString(marker + "\n" + human071SupersededMarker + "\n")
+	b.WriteString("**Superseded:** this PR is no longer at `" + stagelabels.NeedsAuthor.Label() + "`")
+	if label := next.Label(); label != "" {
+		b.WriteString("; it is now at `" + label + "`")
+	}
+	b.WriteString(". The hold this note described no longer applies.\n")
+	return b.String()
+}
+
 // TrustedHuman071Comment renders the entry note: why the PR is held at 071
 // (conflict / sign-off / failing checks / requested changes) and what the
 // hive does next.
@@ -863,7 +883,8 @@ func TrustedHuman071Note(n ContributorNudge, stage stagelabels.Stage, mention bo
 }
 
 // noteTrustedHuman071 posts TrustedHuman071Comment once per head for a
-// trusted human PR in 071. A requires_human verdict no longer parks a
+// trusted human PR in 071, and once more when the PR comes back to 071
+// after leaving retired the note (hivecommons/hive#20866). A requires_human verdict no longer parks a
 // person's PR at 071 (it is the maintainer's decision at 085,
 // hivecommons/hive#20750), so the trusted-author lane's "will still merge"
 // note rides the 085 comment instead. It returns the number of comments
@@ -873,7 +894,7 @@ func (c *Engine) noteTrustedHuman071(ctx context.Context, store *stagelabels.Sto
 	if !ok || obs.Author == "" || obs.HeadSHA == "" {
 		return 0, nil
 	}
-	if rec.NudgeHead == obs.HeadSHA {
+	if rec.NudgeHead == obs.HeadSHA && !rec.Human071NoteRetired {
 		return 0, nil
 	}
 	checks, asks, human := nudgeDiagnosisRouted(obs.Reason, obs.Detail, obs.Route)
@@ -885,11 +906,13 @@ func (c *Engine) noteTrustedHuman071(ctx context.Context, store *stagelabels.Sto
 		HeadSHA: obs.HeadSHA, Title: obs.Title, URL: obs.URL, Author: obs.Author, OpenedAt: obs.OpenedAt,
 		Reason: obs.Reason, FailingChecks: checks, ReviewAsks: asks, HumanChangesRequested: human, Nudge: 1,
 	}
-	// Normal mode: every head is a fresh comment with a mention. Quiet
-	// mode: one section of the status comment, rewritten per head, and the
-	// author is @-mentioned only when the cause changed since the last
-	// mention — a new head failing the same way is the same ask.
-	mention := !policy.QuietNotifications || rec.MentionDue(obs.Reason)
+	// Normal mode: every head is a fresh comment with a mention; the note
+	// posted again on a return to 071 with the same head mentions only for
+	// a new cause, as the author was already asked. Quiet mode: one section
+	// of the status comment, rewritten per head, and the author is
+	// @-mentioned only when the cause changed since the last mention — a
+	// new head failing the same way is the same ask.
+	mention := (!policy.QuietNotifications && rec.NudgeHead != obs.HeadSHA) || rec.MentionDue(obs.Reason)
 	body := TrustedHuman071Note(n, stagelabels.NeedsAuthor, mention)
 	posted, err := c.postStageNoteMentioning(ctx, policy, obs, prstatus.KeyHuman071Note, body)
 	if err != nil {
@@ -897,6 +920,7 @@ func (c *Engine) noteTrustedHuman071(ctx context.Context, store *stagelabels.Sto
 		return 0, err
 	}
 	store.MarkNudged(key, obs.HeadSHA, 1, false, now)
+	store.MarkHuman071NoteRetired(key, false)
 	if mention {
 		store.MarkMentioned(key, obs.Reason)
 	}
