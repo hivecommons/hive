@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-01 (v5.403.2)
+
+### Changed
+
+- Copilot model fallback: when live model discovery is unavailable, the copilot dropdown now also offers GPT-6.2 Sol, GPT-6.1 Sol, GPT-6.1 Terra, GPT-6 Sol, GPT-6 Luna, Fable 5.2, Fable 5.1 and Haiku 5.5, spelled the way the Copilot CLI's own model list writes them (`gpt-6.1-sol`, `claude-fable-5.2`, `claude-haiku-5.5`), and those ids are no longer dropped from a live Copilot list by the pinned-CLI filter. `gemini-flash-3.5` is no longer offered in the copilot fallback or first-paint list, since the Copilot CLI does not list it and an id it does not accept makes it launch a different model ([#20535](https://github.com/hivecommons/hive/issues/20535)).
+
+### Fixed
+
+- On PAT-authenticated hives, the person's-PR guard and the person's-PR base gate no longer treat the hive's own relay-opened PRs as a person's once they are older than the 14-day audit window: every relay-opened PR (reused and duplicate PRs excluded) is kept in a durable record at `/data/relay-opened-prs.jsonl` (override with `HIVE_RELAY_OPENED_PRS_PATH`) that answers after the audit trail no longer does; when the record is first created it is seeded from the whole audit trail, so PRs already past the window at rollout are kept too (#20638).
+
 ## 2026-12-01 (v5.403.1)
 
 ### Security
