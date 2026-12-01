@@ -351,8 +351,10 @@ func (p *GitHubProxy) proxyHTTPHost(client net.Conn, upstream net.Conn, host str
 				detail = blockReason
 			}
 			if blockRetryAfter > 0 {
-				// Not a violation and not a refused draft: the agent retries.
+				// Not a violation: the agent retries. The draft is still
+				// handed on, marked transient, in case the retry never lands.
 				p.logger.Warn("review-thread lookup failed transiently; agent told to retry", "agent", agentName, "method", req.Method, "path", req.URL.Path, "retry_after", blockRetryAfter)
+				p.noteReviewDraft(req, agentName, reviewThreadTransientReason(blockRetryAfter, time.Now()), true)
 			} else {
 				p.recordViolation(agentName, req.Method, detail)
 				if agentName != internalCallerName && !isLinear {

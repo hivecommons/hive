@@ -32,8 +32,9 @@ import (
 //   - referenceLookup, the GitHub GET behind the reference-repo own-item and
 //     default-branch checks and the review-thread comment lookup: it already
 //     refused on an error; a panic or a call past referenceLookupTimeout is
-//     now reported as that error. The review-thread gate answers that error,
-//     like a rate limit or 5xx, with a retryable 503 (still blocked).
+//     now reported as that error. The review-thread gate answers a call past
+//     the deadline, like a rate limit or 5xx, with a retryable 503 (still
+//     blocked), and a panic with its refusal.
 //   - CanaryScanner.Scan: a scan that panics or does not finish within
 //     canaryScanTimeout refuses the write, the same answer as a body the scan
 //     could not read.

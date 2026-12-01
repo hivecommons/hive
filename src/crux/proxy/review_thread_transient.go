@@ -19,9 +19,10 @@ import (
 // nothing about the reply. Refusing it as a policy decision told the agent
 // "do NOT retry" and handed its draft to a person over a rate limit
 // (hive-wild-mole, alongside #20844). Such a failure is answered with a 503
-// and Retry-After instead, and the draft is not kept: the agent retries.
-// A real ownership mismatch, a 404, a plain 403 and an unreadable answer stay
-// permanent refusals.
+// and Retry-After instead and recorded as no violation; the draft is still
+// handed on, marked transient (fail-safe), in case the retry never lands.
+// A real ownership mismatch, a 404, a plain 403, an unreadable answer and a
+// lookup that panicked stay permanent refusals.
 
 // DenyReasonReviewThreadRetry is the reason code on the retryable 503 the
 // review-thread gate answers when its own GitHub lookup failed transiently.
@@ -135,6 +136,13 @@ func reviewThreadRetryText(why string, retryAfter time.Duration, now time.Time) 
 	until := now.Add(time.Duration(secs) * time.Second).UTC().Format(time.RFC3339)
 	return "review-thread write not checked yet: " + why + ". GitHub refused or failed the hive's own lookup (a rate limit or an outage); this is not a refusal of the write. " +
 		"Wait until " + until + " (Retry-After " + strconv.Itoa(secs) + "s), then retry the same request unchanged. Do NOT post the reply as an issue comment instead, and NEVER post a test or probe comment."
+}
+
+// reviewThreadTransientReason is the reason a transiently answered draft is
+// handed on with, for the person who reads the needs-human note.
+func reviewThreadTransientReason(retryAfter time.Duration, now time.Time) string {
+	return "the hive's GitHub lookup failed transiently (a rate limit or an outage) and the agent was told to retry after " +
+		strconv.Itoa(retryAfterSeconds(now, now.Add(retryAfter))) + "s, so it may still post this reply itself"
 }
 
 // reviewLookupFailure answers a failed gate lookup: a transient failure sets

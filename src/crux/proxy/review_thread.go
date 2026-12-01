@@ -129,8 +129,11 @@ func classifyReviewThreadWrite(method, path string) (reviewThreadWrite, bool) {
 // ReviewWriteRefusal describes a refused reply on a PR the hive's own agent
 // opened, so the review-feedback sweep can hand the drafted text to a person.
 type ReviewWriteRefusal struct {
-	Agent  string
-	Repo   string
+	Agent string
+	Repo  string
+	// Number is 0 when Transient: the gate's own lookup of the comment the
+	// reply answers failed, so neither the PR nor its owner is known and the
+	// hive must place the draft by InReplyTo and check the owner itself.
 	Number int
 	// InReplyTo is the review comment the reply answered, "" for a PR comment.
 	InReplyTo string
@@ -138,6 +141,9 @@ type ReviewWriteRefusal struct {
 	Body   string
 	Reason string
 	At     time.Time
+	// Transient marks a reply answered with a retryable 503 rather than
+	// refused: the agent was told to retry and may still post it.
+	Transient bool
 }
 
 // ReviewThreadGuard is what the hive supplies for the gate.
@@ -149,7 +155,8 @@ type ReviewThreadGuard struct {
 	// HiveLogins returns the GitHub logins that are the hive's own identity
 	// (the App bot). A reference repo's write Login is added by the proxy.
 	HiveLogins func() []string
-	// OnRefused, when set, receives each refused reply on a hive-owned PR.
+	// OnRefused, when set, receives each refused reply on a hive-owned PR,
+	// and each reply answered with a transient 503 (Transient, Number 0).
 	OnRefused func(ReviewWriteRefusal)
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
@@ -234,8 +241,9 @@ type reviewThreadVerdict struct {
 	reason  string
 	refused bool
 	// retryAfter, when > 0, marks a block caused by a transient failure of
-	// the gate's own GitHub lookup: the agent may retry after it, and the
-	// draft is not kept for a person.
+	// the gate's own GitHub lookup: the agent may retry after it. The draft
+	// is still kept for a person, marked transient, but no violation is
+	// recorded.
 	retryAfter time.Duration
 }
 
@@ -306,6 +314,13 @@ func ownPRCallerRefusal(g ReviewThreadGuard, repo string, number int, agentName 
 // sweep so it can post its needs-human note with the reply a person should
 // place. The request body is left readable for the caller's drain.
 func (p *GitHubProxy) noteRefusedReviewReply(req *http.Request, agentName, reason string) {
+	p.noteReviewDraft(req, agentName, reason, false)
+}
+
+// noteReviewDraft is noteRefusedReviewReply; transient is a reply the gate
+// answered with a retryable 503 because its own lookup failed, handed on
+// anyway (fail-safe) with no PR, since repeating the lookup would fail too.
+func (p *GitHubProxy) noteReviewDraft(req *http.Request, agentName, reason string, transient bool) {
 	w, ok := classifyReviewThreadWrite(req.Method, req.URL.Path)
 	if !ok || w.kind == reviewWriteDelete {
 		return
@@ -316,21 +331,25 @@ func (p *GitHubProxy) noteRefusedReviewReply(req *http.Request, agentName, reaso
 		return
 	}
 	number := w.number
-	if w.kind == reviewWriteReply {
-		n, err := p.reviewCommentPR(req, agentName, w)
-		if err != nil {
+	if transient {
+		number = 0
+	} else {
+		if w.kind == reviewWriteReply {
+			n, err := p.reviewCommentPR(req, agentName, w)
+			if err != nil {
+				return
+			}
+			number = n
+		}
+		if _, owned := g.OwnPR(w.repo, number); !owned || failed {
 			return
 		}
-		number = n
-	}
-	if _, owned := g.OwnPR(w.repo, number); !owned || failed {
-		return
 	}
 	body, inReplyTo := peekReviewDraft(req)
 	if w.kind == reviewWriteReply {
 		inReplyTo = w.commentID
 	}
-	g.OnRefused(ReviewWriteRefusal{Agent: agentName, Repo: w.repo, Number: number, InReplyTo: inReplyTo, Body: body, Reason: reason, At: g.now()})
+	g.OnRefused(ReviewWriteRefusal{Agent: agentName, Repo: w.repo, Number: number, InReplyTo: inReplyTo, Body: body, Reason: reason, At: g.now(), Transient: transient})
 }
 
 // peekReviewDraft reads the JSON body of a reply ({"body": ..., "in_reply_to":
