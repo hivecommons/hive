@@ -266,16 +266,90 @@ Decision by the hive owner on #17695, option A:
   egress is governed only by Substrate's `EgressPolicy`.
 - Hive brokers pushes **post-kick**: it performs git pushes and GitHub writes
   itself, from the workspace the bridge returns.
-- **Phase 3 (future)**: SVID-authenticated broker delegation over the atenet
-  mTLS channel, so hive can delegate scoped GitHub writes to the actor without
-  a credential entering it. It is gated on hosted clusters serving the podcert
-  APIs (`PodCertificateRequest` / `ClusterTrustBundle`; `certificates.k8s.io/v1`
-  on Kubernetes ≥ 1.37, `v1beta1` behind feature gates on 1.35 to 1.36) and is
-  tracked in #17933, a child of #17695.
+- **Phase 3**: broker delegation, so hive can do scoped GitHub writes for the
+  actor during the kick without a credential entering it. It is gated on the
+  cluster serving the podcert APIs (`PodCertificateRequest` /
+  `ClusterTrustBundle`; `certificates.k8s.io/v1` on Kubernetes ≥ 1.37,
+  `v1beta1` behind feature gates on 1.35 to 1.36). It was planned as SVID
+  authentication and was built with gateway-injected actor JWTs instead; see
+  the 2026-12-01 amendment below (#17933, a child of #17695).
 
 This supersedes the earlier statement that hive's credential brokering is
 unchanged for Substrate. The podman, `job` and `openshell` runtimes keep
 their proxy model (ADR-0002).
+
+### Amendment (2026-12-01, #17933): phase 3, actor-JWT broker delegation
+
+Decision by the hive owner on #17933. Substrate never gives an actor its own
+X.509 SVID: the actor's client certificate is generated and held by `atunnel`
+outside the workload and is accepted only by the egress gateway, and
+`PodCertificateRequest` issues per pod, not per actor. Phase 3 therefore uses
+Substrate's documented way for an actor to prove who it is to an outside
+service, an actor JWT that `atenet-egress` injects, instead of an actor SVID.
+It is **opt-in per agent and off by default**; phase 2 stays the fallback.
+
+- **Egress.** A broker-enabled actor's `EgressPolicy` gets one `https`
+  (intercepting) rule for exactly hive's broker host and port. Its effect
+  replaces the `Authorization` header with `Bearer <actor JWT>` for this
+  hive's audience and a lifetime of 300 to 3600 seconds (default 600). The
+  broker host must be dedicated to the broker, because the token goes to
+  every request to that host and port. `network_mode: none` drops this rule
+  along with every other. The actor sends a placeholder value and never sees the token. The template
+  mounts the `egress-mitm.ate.dev` and `system-roots.ate.dev` trust bundles so
+  the actor trusts the gateway's interception certificate. The GitHub hosts
+  stay TLS passthrough. The broker host may not be a GitHub host or a wildcard.
+- **Verification** (`crux/sandbox/substratebroker`). The issuer is pinned
+  (default `https://idp.ate-system.svc`). Its discovery document and key set
+  are fetched only over TLS that chains to the servicedns ClusterTrustBundle
+  projection, with no system roots, no proxy, no redirects, and `jwks_uri` on
+  the issuer's host. The audience must be this hive's
+  (`https://<host>/substrate-broker/<hive_id>` by default; without a
+  `hive_id` an explicit audience is required). The subject must
+  be `actor/<atespace>/<name>`; a `worker-for-actor` token is refused. The
+  atespace must be the one hive creates actors in, and the atespace, name and
+  UID must equal a kick hive is running now. The token's lifetime is capped
+  and clock skew is bounded (30s). A cached key set expires after 5 minutes,
+  so removing a key from Substrate's pool (its only revocation) takes effect.
+- **The write.** Hive performs it with its own minter. The actor sends a git
+  bundle. Hive takes only the kick's branch from it, as a fast-forward of the
+  kick's start point, in a scratch clone with hooks off and object checks on.
+  It then runs the same pushbroker gates the post-kick push uses (hostile
+  config, sign-off, protected paths, secret scan, fast-forward and lease). A
+  kick on an existing PR re-checks before every push that the PR is still the
+  agent's own open PR at the expected head (the person's-PR rule). A PR is
+  opened through the same PR client and gates, and only from a branch the
+  broker published. Writes are accepted only while the kick's command runs:
+  the actor is registered under the UID Substrate gave it after it is
+  created, and released, with writes in flight cancelled and awaited, before
+  the workspace is pulled back. No token leaves hive. Writer errors reach the
+  actor only as hive-written reasons. The pushed body must be a git bundle.
+  Broker writes happen before the post-kick report-status and exit-code
+  gates, which the actor's own request stands in for. An agent with
+  `publish.verify` never gets the broker, because that gate can only run
+  after the kick.
+- **Post-kick.** The post-kick push and PR reuse what the broker published.
+  If the workspace has nothing new, nothing is pushed again. Otherwise the
+  push is leased on what the broker pushed. If the push broker rewrote the
+  commits it published and the actor kept committing on the originals, the
+  push is withheld with that reason.
+- **Fail closed.** Every one of these refuses: no token, a bad signature, the
+  wrong issuer, the wrong audience, a `worker-for-actor` subject, another
+  atespace, actor or UID, an expired or too-long token, a kick that is not
+  live, another repository or branch, and a cluster without the
+  ClusterTrustBundle projection (the broker does not start). If the broker
+  is not running or the agent's atespace is not the broker's, the kick runs
+  phase 2.
+- **Gateway hop (optional, flagged).** `require_gateway_svid` makes the broker
+  require that the TLS client certificate is atenet-egress's pod SVID
+  (`spiffe://cluster.local/ns/ate-system/sa/atenet-egress`, verified against
+  the podidentity ClusterTrustBundle). Substrate v1.0's gateway re-originates
+  the upstream leg with no client certificate and trusts only the public
+  WebPKI roots. So the flag is off by default, and turning it on refuses
+  every request until a Substrate release originates with the SVID. For the
+  same reason the broker host needs a publicly trusted certificate.
+
+Configuration and the operator runbook are in
+[deploy/substrate.md](../../deploy/substrate.md#phase-3-the-broker-opt-in-per-agent).
 
 ### Cluster prerequisites and which hive clusters qualify
 

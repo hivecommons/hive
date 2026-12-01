@@ -1887,6 +1887,9 @@ func NewHubServer(port int, logger *slog.Logger, gitHash, gitBranch string) *Hub
 	s.registerMarketplaceRoutes()
 	go s.saveLoop()
 	go s.refreshActiveMyHivesSnapshotsLoop()
+	// Derives the LFX Insights project list from the joined hives' repos
+	// (#20968); each pass is a no-op unless that source is on.
+	go s.lfxProjectsLoop()
 
 	return s
 }
