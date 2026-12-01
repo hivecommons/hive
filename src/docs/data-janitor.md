@@ -162,7 +162,7 @@ The hub handles the volumes of pool slots and deleted hives
   only if it is still `resetting` removes its record and deprovisions it,
   which deletes its PVC. A claim that raced the mark wins, and the reset backs
   off. The pool replenisher then seeds a
-  fresh slot with a clean volume. At most `HIVE_HUB_SLOT_RESETS_PER_PASS` (1)
+  fresh slot with a clean volume. At most `HIVE_HUB_SLOT_RESETS_PER_RUN` (1)
   slots are reset per cluster per pass. Set
   `HIVE_HUB_SLOT_STORAGE_RESET_ENABLED=false` to report without resetting.
 

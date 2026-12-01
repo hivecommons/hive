@@ -62,12 +62,12 @@ const (
 	defaultSlotStorageInterval = time.Hour
 	minSlotStorageInterval     = time.Minute
 
-	// slotResetsPerPassEnv / defaultSlotResetsPerPass caps resets per cluster
+	// slotResetsPerRunEnv / defaultSlotResetsPerRun caps resets per cluster
 	// per pass, so the replenisher refills gradually instead of a burst of
 	// provisions landing on one cluster.
-	slotResetsPerPassEnv     = "HIVE_HUB_SLOT_RESETS_PER_PASS"
-	defaultSlotResetsPerPass = 1
-	maxSlotResetsPerPass     = 10
+	slotResetsPerRunEnv     = "HIVE_HUB_SLOT_RESETS_PER_RUN"
+	defaultSlotResetsPerRun = 1
+	maxSlotResetsPerRun     = 10
 
 	// hostedDataPVCName is the PVC every hosted hive mounts at /data (see
 	// k8sManifestTemplate).
@@ -264,7 +264,7 @@ func (s *HubServer) reconcileSlotStorage(now time.Time) {
 	threshold := slotDataStaleBytes()
 	minIdle := envDuration(slotResetMinIdleEnv, defaultSlotResetMinIdle, 0, 0)
 	maxAge := envDuration(slotDataMaxAgeEnv, defaultSlotDataMaxAge, time.Minute, 0)
-	perPass := envIntBounded(slotResetsPerPassEnv, defaultSlotResetsPerPass, 0, maxSlotResetsPerPass)
+	perPass := envIntBounded(slotResetsPerRunEnv, defaultSlotResetsPerRun, 0, maxSlotResetsPerRun)
 	resetOn := slotStorageResetEnabled()
 	resets := map[string]int{}
 	for _, h := range listSaaSHives() {

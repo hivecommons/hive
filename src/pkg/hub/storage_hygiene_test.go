@@ -227,7 +227,7 @@ func TestReconcileSlotStorageResetsOnlyIdleStaleSlots(t *testing.T) {
 		srv.clusters = map[string]ClusterConfig{}
 	}
 	srv.clusters["c1"] = ClusterConfig{ID: "c1", InCluster: true, StorageType: storageTypeDynamic}
-	t.Setenv(slotResetsPerPassEnv, "5")
+	t.Setenv(slotResetsPerRunEnv, "5")
 
 	now := time.Now().UTC()
 	old := now.Add(-72 * time.Hour)
