@@ -256,15 +256,24 @@ func TestAdoptionMarkerWithClosedCopyReadopts(t *testing.T) {
 		t.Fatalf("record = %+v", rec)
 	}
 	// Next pass: the adoption is live again, so the PR is the hive's (074)
-	// and the comments are not read twice at this head.
+	// and the marker scan does not read the comments twice at this head.
+	// The one extra read retires the 085 entry comment now that the PR
+	// left 085 (projectbluefin/server#653).
 	h.api.reset()
 	h.clock.advance(time.Minute)
 	observe()
 	if added := h.addedLabels(); len(added) != 1 || added[0] != "stage/074-adopted-by-hive" {
 		t.Fatalf("074 after marker recovery: added=%v removed=%v", h.api.added, h.api.removed)
 	}
-	if h.adopt.commentReads != 2 {
+	if h.adopt.commentReads != 3 {
 		t.Fatalf("comments re-read: %d", h.adopt.commentReads)
+	}
+	// The 085 comment is retired once: a further pass reads nothing.
+	h.api.reset()
+	h.clock.advance(time.Minute)
+	observe()
+	if h.adopt.commentReads != 3 {
+		t.Fatalf("comments re-read after retiring the 085 comment: %d", h.adopt.commentReads)
 	}
 }
 
