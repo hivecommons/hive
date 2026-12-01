@@ -212,8 +212,22 @@ func (c *Client) IssueCommentPosted(ctx context.Context, repo string, number int
 	return state.Applied, err
 }
 
+// isHiveAuthor reports whether a comment's author is the hive's own
+// identity. GraphQL names a GitHub App bot without the "[bot]" suffix REST
+// uses ("danathar-atomic-hive", not "danathar-atomic-hive[bot]"), so a Bot
+// author is also tried with the suffix; a User spelled like the App's slug
+// is not the App. Matching only the REST spelling made every GraphQL read
+// miss the hive's replies and handled markers (Danathar/zfs-aurora-complex#404).
 func (c *Client) isHiveAuthor(a *rawPRCommentAuthor) bool {
-	return a != nil && c.isHiveLogin(strings.TrimSpace(a.Login))
+	if a == nil {
+		return false
+	}
+	login := strings.TrimSpace(a.Login)
+	if c.isHiveLogin(login) {
+		return true
+	}
+	return login != "" && strings.EqualFold(a.Typename, "Bot") &&
+		!strings.HasSuffix(strings.ToLower(login), botLoginSuffix) && c.isHiveLogin(login+botLoginSuffix)
 }
 
 // addressesHive reports whether a conversation comment is aimed at the hive:
