@@ -72,14 +72,14 @@ working-state text). The contributor path already writes
 ## What `.github/workflows/cli-pin-bump.yml` does
 
 Once a day (`23 5 * * *`) and on `workflow_dispatch`, one job per CLI checks
-for a new release. The daily automation opens PRs only for **major or minor**
-version changes. Patch-only releases (`X.Y.Z` -> `X.Y.W`, including suffixes
-such as prereleases or agy's build id) are treated as current and skipped so
-routine patch churn does not create PRs. To force a patch bump, dispatch the
-workflow with `include_patch=true` (or run the script with
-`HIVE_PIN_INCLUDE_PATCH=1`).
+for a new release. The daily automation opens PRs for **major or minor**
+version changes and for patch releases of CLIs marked patch-eligible below.
+Other patch-only releases (`X.Y.Z` -> `X.Y.W`, including suffixes such as
+prereleases or agy's build id) are treated as current and skipped so routine
+patch churn does not create PRs. To force a patch bump, dispatch the workflow
+with `include_patch=true` (or run the script with `HIVE_PIN_INCLUDE_PATCH=1`).
 
-For eligible major/minor changes, the job:
+For eligible version changes, the job:
 
 1. **Resolve.** `src/scripts/cli-pin-bump.sh bump <cli>` asks the CLI's
    source of truth for the latest release and, for download-verified CLIs,
@@ -116,12 +116,16 @@ Labels on a bump PR:
 ### Patch policy
 
 Most CLIs ship features on major/minor releases, so patch-only bumps are
-skipped. **Claude Code is patch-eligible**: it ships new models as 2.1.x
-patches (for example Sonnet 5.5 needs 2.1.284), so skipping patches left the
-image unable to launch models Hive lists. `cli-pin-bump.sh` bumps patch
-releases of the CLIs in `HIVE_PIN_PATCH_ELIGIBLE` (default `claude gh`; set it to
-empty to restore the strict rule). Add a CLI there when it starts shipping
-models in patches.
+skipped. **Claude Code and Copilot are patch-eligible**. Claude Code ships new
+models as 2.1.x patches (for example Sonnet 5.5 needs 2.1.284), so skipping
+patches left the image unable to launch models Hive lists. Copilot CLI 1.0.104
+made managed Fusion launches start on Auto and apply `fusionTier` settings;
+the 1.0.88 pin predates that behavior. Since Hive launches Copilot with
+`--no-auto-update`, its image pin must move to get those CLI features.
+`cli-pin-bump.sh` bumps patch releases of CLIs in
+`HIVE_PIN_PATCH_ELIGIBLE` (default `claude copilot gh`; set it to empty to
+restore the strict rule). Add a CLI there when it starts shipping Hive-relevant
+features in patches.
 
 ### Model lists
 
@@ -225,8 +229,9 @@ src/scripts/cli-pin-bump.sh current codex
 # resolve the latest release and its digests without editing anything
 src/scripts/cli-pin-bump.sh resolve goose
 
-# resolve + edit both Dockerfiles for major/minor changes; patch-only changes
-# print CHANGED=false/SKIPPED=patch unless HIVE_PIN_INCLUDE_PATCH=1 is set
+# resolve + edit both Dockerfiles for major/minor changes and patch-eligible
+# CLIs; other patch-only changes print CHANGED=false/SKIPPED=patch unless
+# HIVE_PIN_INCLUDE_PATCH=1 is set
 src/scripts/cli-pin-bump.sh bump claude
 ```
 
