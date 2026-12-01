@@ -4212,6 +4212,8 @@
     .sg-dial[data-status="error"] .sg-dial__hub { fill: var(--status-error); }
     .sg-dial[data-stale="true"] .sg-dial__needle, .sg-dial[data-stale="true"] .sg-dial__fill { stroke: var(--text-muted); }
     .sg-dial[data-stale="true"] .sg-dial__hub { fill: var(--text-muted); }
+    /* ACMM level setup checklist on the overview (v5 #20520 preflight). */
+    .overview-card.acmm-setup-checklist { margin-bottom: var(--sp-4); padding: var(--sp-4); }
     /* Sparklines */
     .sparkline { display: inline-block; vertical-align: middle; margin-left: var(--sp-3); flex-shrink: 0; }
     .sparkline svg { display: block; overflow: visible; }
@@ -62280,7 +62282,7 @@ function burnAreaChart() {
         if (sequence !== acmmChecklistSequence || level !== acmmChecklistLevel) return;
         const items = Array.isArray(data.unmet) ? data.unmet : [];
         if (data.ready !== true && items.length) {
-          el.innerHTML = `<div class="overview-card" style="margin-bottom:var(--sp-4);padding:var(--sp-4)"><strong>ACMM L${level} setup checklist</strong><ul>${items.map(item => {
+          el.innerHTML = `<div class="overview-card acmm-setup-checklist"><strong>ACMM L${level} setup checklist</strong><ul>${items.map(item => {
             const anchor = typeof item.anchor === 'string' && (item.anchor.startsWith('#config/governor/') || item.anchor.startsWith('#settings/')) ? item.anchor : '';
             const link = anchor ? `<a href="${esc(anchor)}">${esc(item.settings || 'Open Settings')}</a>` : esc(item.settings || '');
             return `<li>${esc(item.reason || '')} ${link}</li>`;
@@ -85592,7 +85594,7 @@ function burnAreaChart() {
         <div class="config-field">
           <label>Sensitive files ${yamlHint('sentinel.sensitive_paths[]')} ${settingHelpMark('operator-reference/sweeps-and-operations', 'suspicious-activity-alerts-sentinel', 'Sensitive files', `One glob per line (** matches directories). Any PR touching a match is flagged with sensitive_path. Clear the box and save to restore the shipped defaults.`)}${sn.sensitivePathsDefault ? ' <span class="muted-xs">(shipped defaults)</span>' : ' <button type="button" class="hv-btn btn-secondary btn-sm" data-action="resetSentinelPaths">Reset to defaults</button>'}</label>
           <textarea rows="8" class="mono" data-change-action="gh83" ${sn.enabled ? '' : 'disabled'}>${esc(snPaths.join('\n'))}</textarea>
-          <p class="muted-xs">Per-repository lists ${yamlHint('project.repo_policies[].sentinel_sensitive_paths[]')}: ${snRepoPathsText}. A listed repository uses its own list instead of this one.</p>
+          <p class="muted-xs">Per-repository lists (YAML <code>project.repo_policies[].sentinel_sensitive_paths[]</code>, set below): ${snRepoPathsText}. A listed repository uses its own list instead of this one.</p>
         </div>
         <div class="config-field" id="sn-repo-sensitive-paths">
           <label>Sensitive files per repository ${yamlHint('project.repo_policies[].sentinel_sensitive_paths[]')} ${settingHelpMark('operator-reference/sweeps-and-operations', 'suspicious-activity-alerts-sentinel', 'Sensitive files per repository', `Gives one repository its own sensitive-file list, so you can stop flagging files such as lockfiles only where that repository's maintainer agrees. hive-wide list (the default) uses Sensitive files above; own list replaces it for that repository alone, one glob per line, and a later change to the hive-wide list does not reach it; flag no paths stops the sensitive_path rule there (other rules still run). Choose hive-wide list again to clear the override. Saving changes only the repositories you changed here, and it is recorded in the audit log.`)}</label>

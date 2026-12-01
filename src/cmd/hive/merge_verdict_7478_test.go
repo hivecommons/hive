@@ -307,8 +307,9 @@ func TestWriteMergeEligible_ForgejoPRWithUnreadCIIsUnknown(t *testing.T) {
 		t.Errorf("Forgejo hive: verdict = %+v, want unknown", v)
 	}
 
-	ghCfg := &config.Config{}
-	got = writeMergeEligible(actionable, github.HoldResult{}, "org", nil, false, nil, false, nil, nil, ghCfg, logger)
+	// A nil config is a GitHub hive whose repo auto-merge policy is not
+	// consulted; an empty Config would read v6's below-L6 hand-merge rule.
+	got = writeMergeEligible(actionable, github.HoldResult{}, "org", nil, false, nil, false, nil, nil, nil, logger)
 	if v := got[github.MergeVerdictKey(pr)]; v.State != github.MergeVerdictEligible {
 		t.Errorf("GitHub hive: verdict = %+v, want eligible as before", v)
 	}

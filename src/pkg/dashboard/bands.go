@@ -587,7 +587,7 @@ func prBandSpec(key string, cfg config.DashboardIssueBandsConfig) BandSpec {
 		labels := uniqueLowerLabels(append(append([]string{}, prHumanGateLabels...), norm.WaitingLabels...))
 		return BandSpec{Key: key, Label: "Gated", Rule: "held, or labelled " + strings.Join(labels, ", ") + " — gated: automation does not continue until the hold is released or the label is removed"}
 	case "eligible":
-		return BandSpec{Key: key, Label: "Merge-eligible", Rule: "sweep verdict eligible, or queued for Hive auto-merge with nothing blocking before the sweep has a verdict — nothing needed; it merges on its own"}
+		return BandSpec{Key: key, Label: "Merge-eligible", Rule: "sweep verdict eligible, or queued for Hive auto-merge with nothing blocking (CI not failing) before the sweep has a verdict; nothing needed, it merges once CI is green"}
 	case "blocked":
 		return BandSpec{Key: key, Label: "Blocked", Rule: "blocked sweep verdict, merge conflicts, or failing CI"}
 	case "in-review":
