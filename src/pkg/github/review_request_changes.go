@@ -401,11 +401,14 @@ func (c *Client) dismissOwnStaleChangeRequests(ctx context.Context, req ReviewRe
 	if current == "" || !sameCommit(head, current) {
 		return
 	}
-	verdict := string(reports[0].Verdict)
+	verdicts := make([]string, 0, len(reports))
+	for _, report := range reports {
+		verdicts = append(verdicts, fmt.Sprintf("%s: %s", report.Perspective, report.Verdict))
+	}
 	for _, s := range stale {
 		r := s.review
-		msg := fmt.Sprintf("Cleared by the hive: the review swarm's verdict for head %s is %s, so this change request on %s no longer applies.",
-			shortSHA(current), verdict, shortSHA(r.GetCommitID()))
+		msg := fmt.Sprintf("Cleared by the hive: the review swarm's verdicts for head %s are %s, so this change request on %s no longer applies.",
+			shortSHA(current), strings.Join(verdicts, ", "), shortSHA(r.GetCommitID()))
 		if _, _, err := s.client.PullRequests.DismissReview(rctx, owner, repoName, req.Number, r.GetID(),
 			&gh.PullRequestReviewDismissalRequest{Message: gh.Ptr(msg)}); err != nil {
 			c.logger.Warn("review-request watcher: could not dismiss the hive's stale change request",

@@ -185,8 +185,8 @@ func TestTrustedApprovalDismissesAppChangeRequest(t *testing.T) {
 	if clearThenCheck(t, engine, clearHeadNow) {
 		t.Fatal("blocked, want the trusted approval to clear the App's change request")
 	}
-	if len(api.dismissals) != 1 || !strings.HasPrefix(api.dismissals[0], "21|") || !strings.Contains(api.dismissals[0], "@maintainer") {
-		t.Fatalf("dismissals = %v, want one of review 21 naming the approver", api.dismissals)
+	if len(api.dismissals) != 1 || !strings.HasPrefix(api.dismissals[0], "21|") || !strings.Contains(api.dismissals[0], "`maintainer`") || strings.Contains(api.dismissals[0], "@") {
+		t.Fatalf("dismissals = %v, want one of review 21 naming the approver without a mention", api.dismissals)
 	}
 	want := "acme/widget#7|21|" + clearHeadNow + "|maintainer"
 	if len(transport.audited) != 1 || transport.audited[0] != want {
