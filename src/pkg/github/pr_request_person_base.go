@@ -20,9 +20,11 @@ import (
 // push_person_pr.go, #20590) never sees this: the relay opens the PR, not
 // the lane, and the eventual write is a merge, not a push. So the relay
 // applies the same rule to the base: PRs in any state whose head is
-// {base-repo-owner}:{base} are looked up, and the request is refused when one
-// was opened by a person and does not carry merge-method/merge (a merge
-// commit keeps each commit's own author).
+// {base-repo-owner}:{base} are looked up, in the base repository under its
+// current name and, for a fork, in its parent and source (findPersonPRHead,
+// the repositories the proxy's branchHeadPRs searches; #20746), and the
+// request is refused when one was opened by a person and does not carry
+// merge-method/merge (a merge commit keeps each commit's own author).
 //
 // A PR counts as the hive's only when its author is the App bot login or one
 // of the configured hive bot logins (hiveBotLogins), or when the relay's own
@@ -55,9 +57,10 @@ import (
 // person's PR head carries in its result and log line.
 const GatePersonPRBase = "person-pr-base"
 
-// personPRBaseLookupPage bounds the PRs (any state) read for one base. A
-// full page refuses the request.
-const personPRBaseLookupPage = 30
+// personPRBaseLookupPage bounds the PRs (any state) read for one base, in
+// each repository searched. A full page refuses the request. It is the
+// shared lookup's page (findPersonPRHead).
+const personPRBaseLookupPage = personPRHeadLookupPage
 
 // RelayOpenedPRLookup reports whether the relay itself opened repo#number
 // ("owner/name") for a lane. Reused PRs must not count.
@@ -117,34 +120,34 @@ func (c *Client) personPRBaseRefusal(ctx context.Context, req PRRequest) (string
 	if base == def {
 		return "", nil
 	}
-	prs, _, err := c.client.PullRequests.List(ctx, owner, repo, &gh.PullRequestListOptions{
-		State:       "all",
-		Head:        owner + ":" + base,
-		ListOptions: gh.ListOptions{PerPage: personPRBaseLookupPage},
-	})
+	// The same repositories the egress proxy searches (#20656, #20746): the
+	// request's repository under its current name, and a fork's parent and
+	// source, where a person's PR from {fork-owner}:{base} would live.
+	requestedSlug := owner + "/" + repo
+	owned := func(full string, requested bool, pr *gh.PullRequest) bool {
+		login := pr.GetUser().GetLogin()
+		if c.personPRBaseOwnedByHive(full, pr.GetNumber(), login) {
+			return true
+		}
+		// The relay records the PRs it opened under the request's slug,
+		// which a renamed repository no longer answers to.
+		return requested && !strings.EqualFold(full, requestedSlug) && c.personPRBaseOwnedByHive(requestedSlug, pr.GetNumber(), login)
+	}
+	m, err := c.findPersonPRHead(ctx, owner, repo, base, owned)
 	if err != nil {
-		return "", fmt.Errorf("person's-PR base check: PR lookup for head %s:%s in %s/%s failed: %w", owner, base, owner, repo, err)
+		return "", fmt.Errorf("person's-PR base check for %s in %s: %w", base, requestedSlug, err)
 	}
-	if len(prs) >= personPRBaseLookupPage {
-		return fmt.Sprintf("could not confirm that base %q is not a person's PR branch: %d or more PRs in %s/%s have it as head, more than one page. Base the PR on the default branch or on a hive branch", base, personPRBaseLookupPage, owner, repo), nil
+	if m == nil {
+		return "", nil
 	}
-	for _, pr := range prs {
-		user := pr.GetUser()
-		if user.GetLogin() == "" || pr.GetNumber() <= 0 {
-			return "", fmt.Errorf("person's-PR base check: PR list entry for head %s:%s without a number or author", owner, base)
-		}
-		if c.personPRBaseOwnedByHive(owner+"/"+repo, pr.GetNumber(), user.GetLogin()) {
-			continue
-		}
-		var labels []string
-		for _, l := range pr.Labels {
-			labels = append(labels, l.GetName())
-		}
-		if stagelabels.HasMergeCommitLabel(labels) {
-			continue
-		}
-		login := user.GetLogin()
-		return fmt.Sprintf("base %q is the head branch of #%d, opened by %s, and hive lanes may not stack work on a person's PR branch: once merged into it, a squash merge of #%d would land your work under %s's name. Base the PR on the default branch, or ask a maintainer to add the %s label to #%d so it merges with a merge commit", base, pr.GetNumber(), login, pr.GetNumber(), login, stagelabels.MergeCommitLabel, pr.GetNumber()), nil
+	if m.FullPage {
+		return fmt.Sprintf("could not confirm that base %q is not a person's PR branch: %d or more PRs in %s have it as head, more than one page. Base the PR on the default branch or on a hive branch", base, personPRBaseLookupPage, m.Repo), nil
 	}
-	return "", nil
+	pr := m.PR
+	login := strings.TrimSpace(pr.GetUser().GetLogin())
+	where := ""
+	if !strings.EqualFold(m.Repo, requestedSlug) {
+		where = " in " + m.Repo
+	}
+	return fmt.Sprintf("base %q is the head branch of #%d%s, opened by %s, and hive lanes may not stack work on a person's PR branch: once merged into it, a squash merge of #%d would land your work under %s's name. Base the PR on the default branch, or ask a maintainer to add the %s label to #%d so it merges with a merge commit", base, pr.GetNumber(), where, login, pr.GetNumber(), login, stagelabels.MergeCommitLabel, pr.GetNumber()), nil
 }

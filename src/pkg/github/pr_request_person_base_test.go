@@ -232,3 +232,152 @@ func TestSetRelayOpenedPRLookup_NilClearsAndNilClientSafe(t *testing.T) {
 		t.Fatal("cleared lookup must no longer count the PR as the hive's")
 	}
 }
+
+// TestPRRequestWatcher_PersonPRBaseCanonicalAndFork pins that the gate
+// searches the repositories the egress proxy does (branchHeadPRs, #20656;
+// #20746): a renamed repository under its current name, and a fork's
+// parent, where a person's PR from {fork-owner}:{base} lives. The request's
+// own repository listing answers no PR in every case, so a gate that only
+// looks there opens the PR.
+func TestPRRequestWatcher_PersonPRBaseCanonicalAndFork(t *testing.T) {
+	const base = "alice/feature"
+	const personPR = `[{"number":7,"state":"open","user":{"login":"alice","type":"User"},"labels":[]}]`
+	const hivePR = `[{"number":7,"state":"open","user":{"login":"owner-person","type":"User"},"labels":[]}]`
+	cases := []struct {
+		name        string
+		repoInfo    string // GET /repos/o/r
+		listPath    string // where the PR lives
+		listHead    string // the head= it must be asked under
+		listPRs     string
+		relayOpened map[string]bool
+		wantCreate  int
+		wantGate    bool
+		wantReason  string
+	}{
+		{
+			name:     "renamed repository: person's PR under the current name is refused",
+			repoInfo: `{"name":"r","full_name":"new/r","default_branch":"main"}`,
+			listPath: "/repos/new/r/pulls", listHead: "new:" + base, listPRs: personPR,
+			wantGate: true, wantReason: "#7 in new/r",
+		},
+		{
+			name:     "renamed repository: relay-opened PR recorded under the old name opens",
+			repoInfo: `{"name":"r","full_name":"new/r","default_branch":"main"}`,
+			listPath: "/repos/new/r/pulls", listHead: "new:" + base, listPRs: hivePR,
+			relayOpened: map[string]bool{"o/r#7": true}, wantCreate: 1,
+		},
+		{
+			name:     "fork: person's PR in the parent is refused",
+			repoInfo: `{"name":"r","full_name":"o/r","default_branch":"main","fork":true,"parent":{"full_name":"up/r"},"source":{"full_name":"up/r"}}`,
+			listPath: "/repos/up/r/pulls", listHead: "o:" + base, listPRs: personPR,
+			wantGate: true, wantReason: "#7 in up/r",
+		},
+		{
+			name:     "fork: person's PR in the source is refused",
+			repoInfo: `{"name":"r","full_name":"o/r","default_branch":"main","fork":true,"parent":{"full_name":"mid/r"},"source":{"full_name":"up/r"}}`,
+			listPath: "/repos/up/r/pulls", listHead: "o:" + base, listPRs: personPR,
+			wantGate: true, wantReason: "#7 in up/r",
+		},
+		{
+			name:     "fork: relay record for the fork does not cover the parent's PR",
+			repoInfo: `{"name":"r","full_name":"o/r","default_branch":"main","fork":true,"parent":{"full_name":"up/r"}}`,
+			listPath: "/repos/up/r/pulls", listHead: "o:" + base, listPRs: hivePR,
+			relayOpened: map[string]bool{"o/r#7": true}, wantGate: true,
+		},
+		{
+			name:     "fork: no PR anywhere opens",
+			repoInfo: `{"name":"r","full_name":"o/r","default_branch":"main","fork":true,"parent":{"full_name":"up/r"}}`,
+			listPath: "/repos/up/r/pulls", listHead: "o:" + base, listPRs: `[]`,
+			wantCreate: 1,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			created, listed := 0, 0
+			inner := newPRMockServer(t, "", &created)
+			defer inner.Close()
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method == http.MethodGet && r.URL.Path == "/repos/o/r":
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = io.WriteString(w, tc.repoInfo)
+				case r.Method == http.MethodGet && r.URL.Path == tc.listPath:
+					if got := r.URL.Query().Get("head"); got != tc.listHead {
+						t.Errorf("%s head = %q, want %q", tc.listPath, got, tc.listHead)
+					}
+					if r.URL.Query().Get("state") != "all" {
+						t.Errorf("%s state = %q, want all", tc.listPath, r.URL.Query().Get("state"))
+					}
+					listed++
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = io.WriteString(w, tc.listPRs)
+				case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/pulls"):
+					// Every other listing, the request's own repository
+					// included, has no PR with this head.
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = io.WriteString(w, `[]`)
+				default:
+					inner.Config.Handler.ServeHTTP(w, r)
+				}
+			}))
+			defer srv.Close()
+			c := testClient(t, srv.URL)
+			c.appBotLogin = "hive-app[bot]"
+			if tc.relayOpened != nil {
+				c.SetRelayOpenedPRLookup(func(repo string, number int) bool {
+					return tc.relayOpened[fmt.Sprintf("%s#%d", repo, number)]
+				})
+			}
+
+			reqPath := runPersonBaseRequest(t, c, base)
+
+			if listed == 0 {
+				t.Fatalf("%s was not searched", tc.listPath)
+			}
+			if created != tc.wantCreate {
+				t.Fatalf("PRs created = %d, want %d", created, tc.wantCreate)
+			}
+			res := readPRResult(t, reqPath)
+			gated := strings.Contains(res.Error, "PR "+GatePersonPRBase+" rejected")
+			if gated != tc.wantGate {
+				t.Fatalf("gate refusal = %v, want %v (result %+v)", gated, tc.wantGate, res)
+			}
+			if tc.wantReason != "" && !strings.Contains(res.Error, tc.wantReason) {
+				t.Fatalf("refusal %q does not name %q", res.Error, tc.wantReason)
+			}
+			if tc.wantCreate == 1 && !res.OK {
+				t.Fatalf("expected the PR to open, got %+v", res)
+			}
+		})
+	}
+}
+
+// A repository answer without a full_name cannot be canonicalized: the gate
+// fails closed and the request stays queued for a retry.
+func TestPRRequestWatcher_PersonPRBaseRepoLookupFailsClosed(t *testing.T) {
+	created := 0
+	inner := newPRMockServer(t, "", &created)
+	defer inner.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/repos/o/r" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"name":"r","default_branch":"main"}`)
+			return
+		}
+		inner.Config.Handler.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	c := testClient(t, srv.URL)
+
+	reqPath := runPersonBaseRequest(t, c, "alice/feature")
+
+	if created != 0 {
+		t.Fatalf("PRs created = %d, want 0", created)
+	}
+	if res := readPRResult(t, reqPath); res.OK {
+		t.Fatalf("an unresolved repository reported OK: %+v", res)
+	}
+	if _, err := os.Stat(reqPath); err != nil {
+		t.Errorf("request should stay queued for retry: %v", err)
+	}
+}

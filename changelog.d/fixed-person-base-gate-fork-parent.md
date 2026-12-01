@@ -1,0 +1,1 @@
+- The person's-PR base gate for `hive-open-pr` requests now searches the same repositories as the egress proxy: the base repository under its current name (after a rename or transfer) and, for a fork, its parent and source. Before, a request based on a person's PR head in a renamed repository or in a fork's upstream was opened. (#20746)
