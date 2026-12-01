@@ -1064,6 +1064,31 @@ func TestGitHubUpstreamUnavailableLogsWithoutFleetReport(t *testing.T) {
 	}
 }
 
+// #20818: the connection dropping mid-read of the check runs is retried on the
+// poller's next tick, so it is not reported as unclassified.
+func TestCheckRunsTransportDropLogsWithoutFleetReport(t *testing.T) {
+	const url = "Get \"https://api.github.com/repos/o/r/commits/abc/check-runs?per_page=100\""
+	for _, tail := range []string{": unexpected EOF", ": EOF", ": read tcp 10.0.0.1:4242->140.82.112.6:443: read: connection reset by peer"} {
+		logger, seen, out := newFeed(t)
+		for i := 0; i < 10; i++ {
+			logger.Warn("failed to fetch check runs", "repo", "r", "pr", 455, "error", url+tail)
+		}
+		if len(*seen) != 0 {
+			t.Errorf("%q: transport drop produced observations: %+v", tail, *seen)
+		}
+		if n := strings.Count(out.String(), "\n"); n != 10 {
+			t.Errorf("%q: wrapped handler saw %d records, want 10", tail, n)
+		}
+	}
+
+	logger, seen, _ := newFeed(t)
+	logger.Warn("failed to fetch check runs", "error", "GET https://api.github.com/repos/o/r/commits/abc/check-runs: 404 Not Found []")
+	logger.Warn("failed to fetch pull request", "error", url+": unexpected EOF")
+	if len(*seen) != 2 {
+		t.Fatalf("other failures must remain reportable: %+v", *seen)
+	}
+}
+
 // #15785, #15786, #16778: fail-closed gates hitting a GitHub 500 on the status read
 // are expected and retried, so they are not reported as unclassified.
 func TestFailClosedStatus500LogsWithoutFleetReport(t *testing.T) {
