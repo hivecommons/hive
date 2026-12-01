@@ -14675,11 +14675,16 @@
       var bio = String((u && u.profile_bio) || '').trim();
       var location = String((u && u.profile_location) || '').trim();
       var cncf = Number((u && u.cncf_contributions) || 0);
-      if (!affiliation && !repo && !activity && !bio && !location && !(cncf > 0)) return '<span class="text-muted">—</span>';
+      var lfx = Number((u && u.lfx_contributions) || 0);
+      var lfxRole = String((u && u.lfx_role) || '').trim();
+      var lfxMembership = String((u && u.lfx_org_membership) || '').trim();
+      if (!affiliation && !repo && !activity && !bio && !location && !(cncf > 0) && !(lfx > 0) && !lfxRole && !lfxMembership) return '<span class="text-muted">—</span>';
       var source = String((u && u.affiliation_source) || '').trim();
       var confidence = String((u && u.affiliation_confidence) || '').trim();
       var tips = [source ? 'Affiliation source: ' + source + (confidence ? ' (' + confidence + ' confidence)' : '') : 'Likely affiliation from GitHub/GHE profile'];
       if (cncf > 0) tips.push('CNCF contributions (devstats): ' + cncf);
+      if (lfx > 0 || lfxRole) tips.push('LFX Insights: ' + (lfxRole || 'contributor') + (lfx > 0 ? ', ' + lfx + ' contributions' : ''));
+      if (lfxMembership) tips.push('LF membership (LFX Insights): ' + lfxMembership);
       if (activity) tips.push('Public GitHub activity: ' + activity);
       if (bio) tips.push('Bio: ' + bio);
       if (location) tips.push('Location: ' + location);

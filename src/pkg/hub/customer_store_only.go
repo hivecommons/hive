@@ -101,6 +101,9 @@ type crmFields struct {
 	AffiliationSource     string `json:"affiliation_source,omitempty"`
 	AffiliationConfidence string `json:"affiliation_confidence,omitempty"`
 	CNCFContributions     int    `json:"cncf_contributions,omitempty"`
+	LFXContributions      int    `json:"lfx_contributions,omitempty"`
+	LFXRole               string `json:"lfx_role,omitempty"`
+	LFXOrgMembership      string `json:"lfx_org_membership,omitempty"`
 	ProfileBio            string `json:"profile_bio,omitempty"`
 	ProfileLocation       string `json:"profile_location,omitempty"`
 	PublicActivity        string `json:"public_activity,omitempty"`
@@ -113,6 +116,7 @@ func crmFieldsOf(u *SaaSUser) crmFields {
 		CountrySource: u.CountrySource, Affiliation: u.Affiliation, AffiliationSource: u.AffiliationSource,
 		AffiliationConfidence: u.AffiliationConfidence, CNCFContributions: u.CNCFContributions, ProfileBio: u.ProfileBio,
 		ProfileLocation: u.ProfileLocation, PublicActivity: u.PublicActivity,
+		LFXContributions: u.LFXContributions, LFXRole: u.LFXRole, LFXOrgMembership: u.LFXOrgMembership,
 	}
 }
 
@@ -122,6 +126,7 @@ func (f crmFields) applyTo(u *SaaSUser) {
 	u.CountrySource, u.Affiliation, u.AffiliationSource = f.CountrySource, f.Affiliation, f.AffiliationSource
 	u.AffiliationConfidence, u.CNCFContributions, u.ProfileBio = f.AffiliationConfidence, f.CNCFContributions, f.ProfileBio
 	u.ProfileLocation, u.PublicActivity = f.ProfileLocation, f.PublicActivity
+	u.LFXContributions, u.LFXRole, u.LFXOrgMembership = f.LFXContributions, f.LFXRole, f.LFXOrgMembership
 }
 
 // hubCRMRecord is the hub.crm attachment: the person's CRM fields and
@@ -167,6 +172,11 @@ func (f crmFields) fillFrom(held crmFields) crmFields {
 	if f.CNCFContributions == 0 {
 		f.CNCFContributions = held.CNCFContributions
 	}
+	if f.LFXContributions == 0 {
+		f.LFXContributions = held.LFXContributions
+	}
+	str(&f.LFXRole, held.LFXRole)
+	str(&f.LFXOrgMembership, held.LFXOrgMembership)
 	str(&f.ProfileBio, held.ProfileBio)
 	str(&f.ProfileLocation, held.ProfileLocation)
 	str(&f.PublicActivity, held.PublicActivity)

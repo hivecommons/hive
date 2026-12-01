@@ -30,6 +30,9 @@ const (
 	crmFieldTopRepoURL        = "top_repo_url"
 	crmFieldPublicActivity    = "public_activity"
 	crmFieldCNCFContributions = "cncf_contributions"
+	crmFieldLFXContributions  = "lfx_contributions"
+	crmFieldLFXRole           = "lfx_role"
+	crmFieldLFXOrgMembership  = "lfx_org_membership"
 )
 
 // Fact and identity sources the hub records. Each fact source maps back to
@@ -54,6 +57,8 @@ const (
 	crmSourceTopRepo = store.HubSourcePrefix + "top_repo"
 	// crmSourceDevstats: the colony devstats contribution count.
 	crmSourceDevstats = store.ColonySourcePrefix + "devstats"
+	// crmSourceLFXInsights: the LFX Insights facts (affiliation_lfx.go).
+	crmSourceLFXInsights = store.ColonySourcePrefix + "lfx_insights"
 
 	crmIdentitySourceLogin  = store.HubSourcePrefix + "login"
 	crmIdentitySourceLinked = store.HubSourcePrefix + "linked_github"
@@ -227,6 +232,12 @@ func crmFactsFromUser(u *SaaSUser) []store.Fact {
 	if u.CNCFContributions > 0 {
 		enrich(crmFieldCNCFContributions, strconv.Itoa(u.CNCFContributions), crmSourceDevstats)
 	}
+	// LFX Insights facts are hub-only, like every fact enrich writes.
+	if u.LFXContributions > 0 {
+		enrich(crmFieldLFXContributions, strconv.Itoa(u.LFXContributions), crmSourceLFXInsights)
+	}
+	enrich(crmFieldLFXRole, u.LFXRole, crmSourceLFXInsights)
+	enrich(crmFieldLFXOrgMembership, u.LFXOrgMembership, crmSourceLFXInsights)
 	return out
 }
 
@@ -385,4 +396,11 @@ func crmOverlay(u *SaaSUser, p store.Person) {
 			u.CNCFContributions = n
 		}
 	}
+	if f, ok := differs(crmFieldLFXContributions); ok {
+		if n, err := strconv.Atoi(f.Value); err == nil && n >= 0 {
+			u.LFXContributions = n
+		}
+	}
+	str(crmFieldLFXRole, &u.LFXRole)
+	str(crmFieldLFXOrgMembership, &u.LFXOrgMembership)
 }

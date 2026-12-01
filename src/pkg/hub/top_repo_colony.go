@@ -234,6 +234,9 @@ func saveUserTopRepoCache(u *SaaSUser, assoc topRepoAssociation, now time.Time) 
 	latest.AffiliationSource = assoc.AffiliationSource
 	latest.AffiliationConfidence = assoc.AffiliationConfidence
 	latest.CNCFContributions = assoc.CNCFContributions
+	latest.LFXContributions = assoc.LFXContributions
+	latest.LFXRole = assoc.LFXRole
+	latest.LFXOrgMembership = assoc.LFXOrgMembership
 	latest.ProfileBio = assoc.ProfileBio
 	latest.ProfileLocation = assoc.ProfileLocation
 	latest.PublicActivity = assoc.PublicActivity
