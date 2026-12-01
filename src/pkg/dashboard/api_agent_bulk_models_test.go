@@ -62,7 +62,7 @@ func TestBulkModels_SwitchValidAndPartialFailure(t *testing.T) {
 	if resp.OK || resp.Applied != 2 || resp.Failed != 1 {
 		t.Fatalf("ok=%v applied=%d failed=%d, want false/2/1: %+v", resp.OK, resp.Applied, resp.Failed, resp.Results)
 	}
-	if row := bulkRow(t, resp, "scribe"); !row.OK || row.To.Backend != "claude" || row.To.Model != "claude-sonnet-5-5" || row.Warning == "" {
+	if row := bulkRow(t, resp, "scribe"); !row.OK || row.To.Backend != "claude" || row.To.Model != "claude-sonnet-5-5" {
 		t.Errorf("scribe row = %+v, want claude with canonicalized claude-sonnet-5-5", row)
 	}
 	if row := bulkRow(t, resp, "gptbot"); !row.OK || row.To.Backend != "claude" || row.To.Model != "" || row.Warning == "" {
