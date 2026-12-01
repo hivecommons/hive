@@ -144,7 +144,7 @@ func TestReviewFeedbackSweep_RefusalReasonIsOneLineWithoutCredentials(t *testing
 			reasonLine = l
 		}
 	}
-	if !strings.Contains(reasonLine, "could not resolve which PR review comment 9") || !strings.Contains(reasonLine, "i/o timeout), so it was not posted") {
+	if !strings.Contains(reasonLine, "could not resolve which PR review comment 9") || !strings.Contains(reasonLine, "dial tcp: i/o timeout)), so it was not posted") {
 		t.Errorf("reason must be on one line:\n%s", note)
 	}
 }
