@@ -42,9 +42,7 @@ func TestEngine_IdentityAndArtifactNames(t *testing.T) {
 
 func TestEngine_StatusExportAndReadThroughTheCLI(t *testing.T) {
 	ex := &scriptedExec{
-		statuses:   []string{statusJSON(KindPlan, testRunKey, DocumentFinal)},
-		exportJSON: exportJSON,
-		files:      map[string]string{testRunKey + "/tasks.json": `{"tasks":[{"id":"T1","title":"x"}]}`},
+		statuses: []string{statusJSON(KindPlan, testRunKey, DocumentFinal)},
 	}
 	e := NewEngine("spektacular", ex.exec)
 	st, err := e.Status(context.Background(), ".", KindPlan, testRunKey)

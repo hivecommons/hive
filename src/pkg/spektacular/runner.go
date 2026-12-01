@@ -1,8 +1,9 @@
 // Package spektacular is the Hive side of the Spektacular stage runner
 // (hivecommons/hive#8303). It shells out to the `spektacular` CLI, parses the
-// per-artifact status verb (hivecommons/hive#8301, shipped by
-// jumppad-labs/spektacular#45), and advances a run's lease stage when the
-// artifact reaches `document_status: final`.
+// top-level `spektacular status <name> --format json` report (the per-kind
+// `spec status` / `plan status` verbs were removed upstream in 0.25.0,
+// hivecommons/hive#20838), and advances a run's lease stage when the artifact
+// reaches `document_status: final`.
 //
 // Contract boundary: Hive never opens a Spektacular file. Every fact about an
 // artifact arrives through Exec, which is the only seam to the outside world,
@@ -29,50 +30,67 @@ import (
 	"github.com/hivecommons/hive/pkg/worksource"
 )
 
-// Artifact kinds accepted by the status verb. They are the neutral kinds the
-// stage observer asks about (ADR-0021).
+// PinnedVersion is the one spektacular release Hive is built against and the
+// images install (ARG SPEKTACULAR_VERSION in src/Dockerfile and
+// src/Dockerfile.contributor, documented in src/docs/cli-pins.md). It is the
+// newest release that serves both runs (this package) and Inbox -> RFC
+// (`publish`, added in 0.30.0). pin_test.go fails when a Dockerfile or the
+// docs disagree with it, so a bump has to touch all of them together.
+const PinnedVersion = "0.35.0"
+
+// Artifact kinds the runner observes. They are the neutral kinds the stage
+// observer asks about (ADR-0021).
 const (
 	KindSpec = planengine.KindSpec
 	KindPlan = planengine.KindPlan
 )
 
-// Verb names of the Spektacular CLI the runner invokes. The status verb is
-// the #8301 contract as confirmed on jumppad-labs/spektacular#45; the export
-// verb shipped in Spektacular 0.23 and is absent from 0.22 and earlier.
+// CLI words the runner invokes (spektacular PinnedVersion):
 //
-// The CLI has no `--json` flag anywhere (its only global flag is `--fields`):
-// every verb already prints JSON, and an unknown flag is a usage error. The
-// runner therefore never passes one.
+//	spektacular status <name> --format json   one report for a spec and its plan
+//	spektacular plan file read <name> plan    the plan document, raw markdown
+//	spektacular spec file read <name>         the spec document, raw markdown
+//	spektacular <spec|plan> file list         artifact ids, for slug resolution
+//
+// `status` defaults to a human-readable tree, so `--format json` is always
+// passed. The `file` verbs address a plan document as two arguments, the
+// feature name and the document name; a joined `<name>/plan.md` is refused
+// with unexpected_extension since 0.25.0.
 const (
-	verbStatus = "status"
-	verbExport = "export"
-	verbFile   = "file"
-	verbRead   = "read"
+	verbStatus   = "status"
+	verbFile     = "file"
+	verbRead     = "read"
+	flagFormat   = "--format"
+	formatJSON   = "json"
+	planDocument = "plan"
 )
 
 // Error codes the runner recognises in the JSON error envelope printed with
-// a non-zero exit. `artifact_not_found` is what the status verb emits
-// (spektacular#45); `not_found` is what the `file` verbs emit for the same
-// condition and is kept so a future list-based poll classifies the same way.
-// Anything else is surfaced as a VerbError.
+// a non-zero exit. `artifact_not_found` is what `status` emits for a name
+// that is no epic, spec or plan; `not_found` is what the `file` verbs emit
+// for the same condition. Anything else is surfaced as a VerbError.
 const (
 	errorCodeArtifactNotFound = "artifact_not_found"
 	errorCodeNotFound         = "not_found"
-	// Spektacular 0.23+ addresses `file read` paths without the document
-	// extension and rejects `<name>.md` / `<name>/plan.md` with this code.
+	// The `file` verbs address documents without the extension and reject
+	// `<name>.md` / `<name>/plan.md` with this code.
 	errorCodeUnexpectedExtension = "unexpected_extension"
-	// Spektacular 0.23+ `plan export` rejects a plan.md without
-	// `#### - [ ] Task:` headings; Hive's plan.md fallback may still parse it.
-	errorCodePlanStructureInvalid = "plan_structure_invalid"
 )
 
-// Artifact name normalisation. Spektacular addresses a spec as
-// `<name>.md` and a plan as `<name>/plan.md` on the `file` verbs, while the
-// status verbs (and the workflow's `data.name`) use the bare name. The bare
-// name was the historical join key across spec, plan and implement
-// (spektacular#45, #46). Newer status payloads also expose artifact_id; Hive
-// consumes that field as the durable join key and keeps the bare name as the
-// CLI address/display alias.
+// Task execution types in the status report (spektacular
+// internal/plantask.Execution) and the Hive task-list values they map to.
+const (
+	statusExecutionAgent   = "agent"
+	statusExecutionHuman   = "human"
+	executionAgentSuitable = "agent_suitable"
+	executionHumanRequired = "human_required"
+)
+
+// Artifact name normalisation. Every Spektacular verb addresses a spec and
+// its plan by the feature's bare name, the name the workflow records in
+// `data.name`; a lease minted from an older file address (`<name>.md`,
+// `<name>/plan.md`) is reduced to it before it reaches the CLI. The bare name
+// is the join key across spec, plan and implement.
 const (
 	artifactPathSeparator   = "/"
 	artifactExtMarkdown     = ".md"
@@ -80,7 +98,7 @@ const (
 )
 
 // ArtifactKey reduces any spelling of an artifact address to the bare name
-// Spektacular's status verbs accept and the workflow state records:
+// Spektacular's verbs accept and the workflow state records:
 // `000057_git-commit.md`, `000057_git-commit/plan.md` and `000057_git-commit`
 // all resolve to `000057_git-commit`. Only the markdown document extensions
 // are stripped, so a name that legitimately carries a dot is left alone.
@@ -122,23 +140,53 @@ func markdownExt(name string) string {
 
 func hasMarkdownExt(name string) bool { return markdownExt(name) != "" }
 
-// artifactStatusWire is the on-the-wire shape. Timestamps are RFC3339
-// strings that Spektacular emits as "" when unknown (the frontmatter dates
-// are optional) and may omit or null altogether, so they are decoded through
-// flexTime rather than time.Time, whose decoder rejects "".
-type artifactStatusWire struct {
-	Error          json.RawMessage `json:"error"`
-	Kind           string          `json:"kind"`
-	Name           string          `json:"name"`
-	ArtifactID     string          `json:"artifact_id"`
-	DocumentStatus DocumentStatus  `json:"document_status"`
-	CurrentStep    string          `json:"current_step"`
-	CompletedSteps []string        `json:"completed_steps"`
-	CreatedAt      flexTime        `json:"created_at"`
-	UpdatedAt      flexTime        `json:"updated_at"`
-	ClosedAt       flexTime        `json:"closed_at"`
-	Spec           string          `json:"spec"`
-	Plan           string          `json:"plan"`
+// statusReport is the subset of the `spektacular status --format json`
+// report (spektacular internal/status.Report) the runner reads. Whatever
+// name is asked for, the report carries a specs list (one entry for a
+// standalone spec, every member for a spec in an epic), each with its plan
+// (null until one is written) and, for a task-format plan, its tasks.
+type statusReport struct {
+	Workflow  *statusWorkflow `json:"workflow"`
+	Requested string          `json:"requested"`
+	Specs     []statusSpec    `json:"specs"`
+}
+
+// statusWorkflow is the workflow in progress, when it works on one of the
+// reported specs or plans.
+type statusWorkflow struct {
+	Kind           string   `json:"kind"`
+	Name           string   `json:"name"`
+	CurrentStep    string   `json:"current_step"`
+	CompletedSteps []string `json:"completed_steps"`
+	UpdatedAt      flexTime `json:"updated_at"`
+}
+
+type statusSpec struct {
+	Name           string      `json:"name"`
+	DocumentStatus string      `json:"document_status"`
+	CurrentStep    string      `json:"current_step"`
+	Plan           *statusPlan `json:"plan"`
+}
+
+type statusPlan struct {
+	Name           string       `json:"name"`
+	DocumentStatus string       `json:"document_status"`
+	CurrentStep    string       `json:"current_step"`
+	Tasks          []statusTask `json:"tasks"`
+}
+
+// statusTask is spektacular internal/plantask.ExportTask.
+type statusTask struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	Repo  struct {
+		Name     string `json:"name"`
+		Location string `json:"location"`
+	} `json:"repo"`
+	DependsOn []string `json:"depends_on"`
+	Execution struct {
+		Type string `json:"type"`
+	} `json:"execution"`
 }
 
 // flexTime decodes an RFC3339 timestamp that may also be absent, null or the
@@ -168,93 +216,7 @@ func (t *flexTime) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// status converts the wire shape into the neutral ArtifactStatus.
-func (w artifactStatusWire) status() ArtifactStatus {
-	return ArtifactStatus{
-		Kind:           w.Kind,
-		Name:           w.Name,
-		ArtifactID:     strings.TrimSpace(w.ArtifactID),
-		DocumentStatus: w.DocumentStatus,
-		CurrentStep:    w.CurrentStep,
-		CompletedSteps: w.CompletedSteps,
-		CreatedAt:      w.CreatedAt.Time,
-		UpdatedAt:      w.UpdatedAt.Time,
-		ClosedAt:       w.ClosedAt.Time,
-		Spec:           w.Spec,
-		Plan:           w.Plan,
-	}
-}
-
-// planWire is the on-the-wire `plan export` / tasks.json shape. Its tasks
-// decode through planTaskWire so both export shapes reach the neutral Plan.
-type planWire struct {
-	Kind  string         `json:"kind"`
-	Name  string         `json:"name"`
-	Tasks []planTaskWire `json:"tasks"`
-}
-
-func (w planWire) plan() Plan {
-	plan := Plan{Kind: w.Kind, Name: w.Name}
-	if w.Tasks != nil {
-		plan.Tasks = make([]PlanTask, len(w.Tasks))
-		for i, task := range w.Tasks {
-			plan.Tasks[i] = PlanTask(task)
-		}
-	}
-	return plan
-}
-
-// planTaskWire decodes one exported plan task into the neutral PlanTask.
-type planTaskWire PlanTask
-
-// UnmarshalJSON accepts both export shapes: the pre-0.23 string fields and
-// Spektacular 0.23+'s objects, `repo: {"name","location"}` and
-// `execution: {"type","reason"}`.
-func (t *planTaskWire) UnmarshalJSON(data []byte) error {
-	type planTaskAlias PlanTask
-	var raw struct {
-		planTaskAlias
-		Repo      json.RawMessage `json:"repo,omitempty"`
-		Execution json.RawMessage `json:"execution,omitempty"`
-	}
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return err
-	}
-	*t = planTaskWire(raw.planTaskAlias)
-	var repo struct {
-		Name     string `json:"name"`
-		Location string `json:"location"`
-	}
-	if err := unmarshalStringOrObject(raw.Repo, &t.Repo, &repo); err != nil {
-		return fmt.Errorf("repo: %w", err)
-	}
-	if t.Repo == "" {
-		t.Repo = planTaskRepo(repo.Name, repo.Location)
-	}
-	var execution struct {
-		Type string `json:"type"`
-	}
-	if err := unmarshalStringOrObject(raw.Execution, &t.Execution, &execution); err != nil {
-		return fmt.Errorf("execution: %w", err)
-	}
-	if t.Execution == "" {
-		t.Execution = strings.TrimSpace(execution.Type)
-	}
-	return nil
-}
-
-func unmarshalStringOrObject(data json.RawMessage, str *string, obj any) error {
-	data = bytes.TrimSpace(data)
-	if len(data) == 0 || bytes.Equal(data, []byte("null")) {
-		return nil
-	}
-	if data[0] == '"' {
-		return json.Unmarshal(data, str)
-	}
-	return json.Unmarshal(data, obj)
-}
-
-// planTaskRepo picks the owner/repo spelling from a 0.23+ repo object: name
+// planTaskRepo picks the owner/repo spelling from a task's repo object: name
 // when it already is owner/repo, otherwise a GitHub location, otherwise name.
 func planTaskRepo(name, location string) string {
 	name = strings.TrimSpace(name)
@@ -378,9 +340,10 @@ func parseErrorEnvelope(data []byte) (env errorEnvelope, message string, ok bool
 	return env, "", false
 }
 
-// Status invokes `spektacular <kind> status <name>` and parses the result.
-// kind must be KindSpec or KindPlan; name is reduced to its bare artifact
-// name with ArtifactKey before it reaches the CLI.
+// Status invokes `spektacular status <name> --format json` and returns the
+// spec, or its plan, named name. kind must be KindSpec or KindPlan; name is
+// reduced to its bare artifact name with ArtifactKey before it reaches the
+// CLI.
 func (r *Runner) Status(ctx context.Context, kind, name string) (ArtifactStatus, error) {
 	return r.statusInDir(ctx, "", kind, name)
 }
@@ -393,39 +356,92 @@ func (r *Runner) statusInDir(ctx context.Context, dir, kind, name string) (Artif
 	if name == "" {
 		return ArtifactStatus{}, &ContractError{Kind: kind, Reason: "empty artifact name"}
 	}
-	out, execErr := r.execInDir(ctx, dir, []string{kind, verbStatus, name})
+	report, err := r.statusReportInDir(ctx, dir, kind, name)
+	if err != nil {
+		return ArtifactStatus{}, err
+	}
+	return report.artifact(kind, name)
+}
+
+// statusReportInDir runs `spektacular status <name> --format json` in dir
+// and decodes it.
+func (r *Runner) statusReportInDir(ctx context.Context, dir, kind, name string) (statusReport, error) {
+	out, execErr := r.execInDir(ctx, dir, []string{verbStatus, name, flagFormat, formatJSON})
 	if execErr != nil {
-		return ArtifactStatus{}, classifyExecError(kind, name, out, execErr)
+		return statusReport{}, classifyExecError(kind, name, out, execErr)
 	}
 	trimmed := bytes.TrimSpace(out)
 	if env, message, isErr := parseErrorEnvelope(trimmed); isErr {
 		// A zero exit that still carries error:true is an envelope, not a
-		// status; classify it the same way a non-zero exit would be.
-		return ArtifactStatus{}, classifyEnvelope(kind, name, env, message)
+		// report; classify it the same way a non-zero exit would be.
+		return statusReport{}, classifyEnvelope(kind, name, env, message)
 	}
-	var wire artifactStatusWire
-	if err := json.Unmarshal(trimmed, &wire); err != nil {
-		return ArtifactStatus{}, &ContractError{Kind: kind, Name: name, Reason: "status is not valid JSON", Err: err}
+	var report statusReport
+	if err := json.Unmarshal(trimmed, &report); err != nil {
+		return statusReport{}, &ContractError{Kind: kind, Name: name, Reason: "status is not valid JSON", Err: err}
 	}
-	st := wire.status()
-	if st.Kind != kind {
-		return ArtifactStatus{}, &ContractError{Kind: kind, Name: name, Reason: fmt.Sprintf("kind %q does not match requested %q", st.Kind, kind)}
+	return report, nil
+}
+
+// spec returns the report's entry for the spec named name. A report that
+// does not list it (the name resolved to an epic, or a plan whose frontmatter
+// names another spec) is a contract error: the lease is bound to the name it
+// was minted with and must never silently rebind (#8227).
+func (rep statusReport) spec(kind, name string) (statusSpec, error) {
+	for _, s := range rep.Specs {
+		if ArtifactKey(s.Name) == name {
+			return s, nil
+		}
 	}
-	if ArtifactKey(st.Name) != name {
-		// A status answered under a different name is exactly the "new
-		// document replaced the old one" case #8227 left open; the lease is
-		// bound to the name it was minted with and must never silently rebind.
-		return ArtifactStatus{}, &ContractError{Kind: kind, Name: name, Reason: fmt.Sprintf("name %q does not match requested %q", st.Name, name)}
+	return statusSpec{}, &ContractError{Kind: kind, Name: name, Reason: fmt.Sprintf("status report lists no spec named %q", name)}
+}
+
+// plan returns the plan of the spec named name. A spec with no plan yet is
+// NotFoundError, as a missing artifact is.
+func (rep statusReport) plan(name string) (statusPlan, error) {
+	s, err := rep.spec(KindPlan, name)
+	if err != nil {
+		return statusPlan{}, err
 	}
-	st.Name = name
-	switch st.DocumentStatus {
+	if s.Plan == nil {
+		return statusPlan{}, &NotFoundError{Kind: KindPlan, Name: name, Message: fmt.Sprintf("spec %q has no plan yet", name)}
+	}
+	if ArtifactKey(s.Plan.Name) != name {
+		return statusPlan{}, &ContractError{Kind: KindPlan, Name: name, Reason: fmt.Sprintf("plan %q does not match requested %q", s.Plan.Name, name)}
+	}
+	return *s.Plan, nil
+}
+
+// artifact reduces the report to the one document the lease is bound to.
+func (rep statusReport) artifact(kind, name string) (ArtifactStatus, error) {
+	var docStatus, step string
+	if kind == KindPlan {
+		p, err := rep.plan(name)
+		if err != nil {
+			return ArtifactStatus{}, err
+		}
+		docStatus, step = p.DocumentStatus, p.CurrentStep
+	} else {
+		s, err := rep.spec(kind, name)
+		if err != nil {
+			return ArtifactStatus{}, err
+		}
+		docStatus, step = s.DocumentStatus, s.CurrentStep
+	}
+	st := ArtifactStatus{Kind: kind, Name: name, CurrentStep: step}
+	switch DocumentStatus(docStatus) {
 	case "":
-		// An artifact without a document_status frontmatter key is open;
-		// the CLI prints it as "".
+		// A document with no frontmatter yet reports no document_status; it
+		// is still being written and can never be final.
 		st.DocumentStatus = DocumentDraft
 	case DocumentDraft, DocumentFinal, DocumentStale, DocumentSuperseded, DocumentArchived:
+		st.DocumentStatus = DocumentStatus(docStatus)
 	default:
-		return ArtifactStatus{}, &ContractError{Kind: kind, Name: name, Reason: fmt.Sprintf("unknown document_status %q", st.DocumentStatus)}
+		return ArtifactStatus{}, &ContractError{Kind: kind, Name: name, Reason: fmt.Sprintf("unknown document_status %q", docStatus)}
+	}
+	if w := rep.Workflow; w != nil && w.Kind == kind && ArtifactKey(w.Name) == name {
+		st.CompletedSteps = append([]string(nil), w.CompletedSteps...)
+		st.UpdatedAt = w.UpdatedAt.Time
 	}
 	return st, nil
 }
@@ -572,10 +588,14 @@ func artifactIDFromPath(path string) string {
 	return ArtifactKey(base)
 }
 
-// ExportPlan invokes `spektacular plan export <name> --format json` and returns the
-// structured task list of a final plan. It is the one verb beyond #8301 the
-// runner needs; Spektacular 0.23+ ships it (with object-valued task repo and
-// execution, which PlanTask accepts alongside the older string shape).
+// errPlanWithoutTasks marks a plan the status report gives no task list for:
+// one written before Spektacular's task format, whose work is phases.
+var errPlanWithoutTasks = errors.New("plan has no task structure")
+
+// ExportPlan returns the structured task list of a plan from
+// `spektacular status <name> --format json` (specs[].plan.tasks, the same
+// tasks the removed `plan export` printed). A plan without task structure is
+// a ContractError wrapping errPlanWithoutTasks.
 func (r *Runner) ExportPlan(ctx context.Context, name string) (Plan, error) {
 	return r.exportPlanInDir(ctx, "", name)
 }
@@ -585,34 +605,59 @@ func (r *Runner) exportPlanInDir(ctx context.Context, dir, name string) (Plan, e
 	if name == "" {
 		return Plan{}, &ContractError{Kind: KindPlan, Reason: "empty artifact name"}
 	}
-	out, execErr := r.execInDir(ctx, dir, []string{KindPlan, verbExport, name, "--format", "json"})
-	if execErr != nil {
-		return Plan{}, classifyExecError(KindPlan, name, out, execErr)
-	}
-	trimmed := bytes.TrimSpace(out)
-	if env, message, isErr := parseErrorEnvelope(trimmed); isErr {
-		return Plan{}, classifyEnvelope(KindPlan, name, env, message)
-	}
-	plan, err := parsePlanJSON(name, trimmed, "plan export")
+	report, err := r.statusReportInDir(ctx, dir, KindPlan, name)
 	if err != nil {
 		return Plan{}, err
+	}
+	p, err := report.plan(name)
+	if err != nil {
+		return Plan{}, err
+	}
+	if len(p.Tasks) == 0 {
+		return Plan{}, &ContractError{Kind: KindPlan, Name: name, Reason: "status report carries no plan tasks", Err: errPlanWithoutTasks}
+	}
+	plan := Plan{Kind: KindPlan, Name: name, Tasks: make([]PlanTask, 0, len(p.Tasks))}
+	for _, t := range p.Tasks {
+		execution, err := taskExecution(t.Execution.Type)
+		if err != nil {
+			return Plan{}, &ContractError{Kind: KindPlan, Name: name, Reason: fmt.Sprintf("task %q", t.ID), Err: err}
+		}
+		plan.Tasks = append(plan.Tasks, PlanTask{
+			ID:        t.ID,
+			Ref:       t.ID,
+			Repo:      planTaskRepo(t.Repo.Name, t.Repo.Location),
+			Title:     t.Title,
+			DependsOn: append([]string(nil), t.DependsOn...),
+			Execution: execution,
+		})
 	}
 	return plan, nil
 }
 
-// ExportPlanWithFallback preserves `spektacular plan export <name> --format json` as the
-// primary task-list source. When the CLI lacks that verb (0.22 and earlier)
-// or rejects the plan structure, it falls back to Hive's documented on-disk
-// plan artifact convention: `<name>/tasks.json` first, then `<name>/plan.md`, both
-// read through `spektacular plan file read` so the CLI still owns store
-// access.
+// taskExecution maps a status task's execution type to Hive's task-list
+// value. An unknown type is refused rather than defaulted, so a task meant
+// for a person is never handed to an agent.
+func taskExecution(kind string) (string, error) {
+	switch strings.TrimSpace(kind) {
+	case statusExecutionAgent:
+		return executionAgentSuitable, nil
+	case statusExecutionHuman:
+		return executionHumanRequired, nil
+	}
+	return "", fmt.Errorf("unknown execution type %q", kind)
+}
+
+// ExportPlanWithFallback takes the task list from the status report and,
+// for a plan without task structure, falls back to the plan document read
+// through `spektacular plan file read <name> plan`, so the CLI still owns
+// store access.
 func (r *Runner) ExportPlanWithFallback(ctx context.Context, name string) (Plan, error) {
 	return r.exportPlanWithFallbackInDir(ctx, "", name)
 }
 
 func (r *Runner) exportPlanWithFallbackInDir(ctx context.Context, dir, name string) (Plan, error) {
 	plan, err := r.exportPlanInDir(ctx, dir, name)
-	if err == nil || !planExportUnavailable(err) {
+	if err == nil || !errors.Is(err, errPlanWithoutTasks) {
 		return plan, err
 	}
 	fallback, fallbackErr := r.exportPlanFallbackInDir(ctx, dir, name)
@@ -622,14 +667,14 @@ func (r *Runner) exportPlanWithFallbackInDir(ctx context.Context, dir, name stri
 	return Plan{}, fmt.Errorf("%w; fallback failed: %v", err, fallbackErr)
 }
 
-// ExportPlanFallback reads the Hive-side task-list convention from a
-// Spektacular plan artifact. `<name>/tasks.json` uses the same task graph JSON
-// as the requested export verb. `<name>/plan.md` may carry lines like
+// ExportPlanFallback reads the plan document and parses its phases (a
+// Spektacular-native plan) or Hive's task-list convention, lines like
 // `- [T1] Title (repo: owner/repo) (depends: T0) [agent_suitable]`.
 func (r *Runner) ExportPlanFallback(ctx context.Context, name string) (Plan, error) {
 	return r.exportPlanFallbackInDir(ctx, "", name)
 }
 
+// ReadSpec reads the body of a spec through `spektacular spec file read`.
 func (r *Runner) ReadSpec(ctx context.Context, name string) (string, error) {
 	return r.readSpecInDir(ctx, "", name)
 }
@@ -651,33 +696,20 @@ func (r *Runner) exportPlanFallbackInDir(ctx context.Context, dir, name string) 
 	if name == "" {
 		return Plan{}, &ContractError{Kind: KindPlan, Reason: "empty artifact name"}
 	}
-	tasksPath := name + "/tasks.json"
-	out, err := r.readPlanFileInDir(ctx, dir, name, tasksPath)
-	if err == nil {
-		return parsePlanJSON(name, bytes.TrimSpace(out), "tasks.json")
-	}
-	if !isNotFound(err) && !isUnexpectedExtension(err) {
-		return Plan{}, err
-	}
-	planPath := name + "/plan.md"
-	out, err = r.readPlanFileInDir(ctx, dir, name, planPath)
+	out, err := r.execRead(ctx, dir, KindPlan, name, []string{KindPlan, verbFile, verbRead, name, planDocument})
 	if err != nil {
 		return Plan{}, err
 	}
 	return ParsePlanMarkdown(name, out)
 }
 
-func (r *Runner) readPlanFileInDir(ctx context.Context, dir, name, path string) ([]byte, error) {
-	return r.readFileInDir(ctx, dir, KindPlan, name, path)
-}
-
 func (r *Runner) readSpecFileInDir(ctx context.Context, dir, name, path string) ([]byte, error) {
 	return r.readFileInDir(ctx, dir, KindSpec, name, path)
 }
 
-// readFileInDir reads path through `<kind> file read`. Pre-0.23 CLIs want the
-// extension (`<name>.md`, `<name>/plan.md`); 0.23+ rejects it with
-// unexpected_extension, so the read is retried once without it.
+// readFileInDir reads path through `<kind> file read`. The pinned CLI
+// addresses documents without the extension and rejects `<name>.md` with
+// unexpected_extension, so a read spelled with one is retried once without it.
 func (r *Runner) readFileInDir(ctx context.Context, dir, kind, name, path string) ([]byte, error) {
 	out, err := r.readFileOnceInDir(ctx, dir, kind, name, path)
 	if err == nil || !isUnexpectedExtension(err) {
@@ -691,7 +723,13 @@ func (r *Runner) readFileInDir(ctx context.Context, dir, kind, name, path string
 }
 
 func (r *Runner) readFileOnceInDir(ctx context.Context, dir, kind, name, path string) ([]byte, error) {
-	out, execErr := r.execInDir(ctx, dir, []string{kind, verbFile, verbRead, path})
+	return r.execRead(ctx, dir, kind, name, []string{kind, verbFile, verbRead, path})
+}
+
+// execRead runs a `file read` argv, which prints the document's raw bytes on
+// success and a JSON error envelope on failure.
+func (r *Runner) execRead(ctx context.Context, dir, kind, name string, args []string) ([]byte, error) {
+	out, execErr := r.execInDir(ctx, dir, args)
 	if execErr != nil {
 		return nil, classifyExecError(kind, name, out, execErr)
 	}
@@ -707,29 +745,10 @@ func isUnexpectedExtension(err error) bool {
 	return errors.As(err, &ve) && strings.EqualFold(ve.Code, errorCodeUnexpectedExtension)
 }
 
-func parsePlanJSON(name string, data []byte, source string) (Plan, error) {
-	var wire planWire
-	if err := json.Unmarshal(data, &wire); err != nil {
-		return Plan{}, &ContractError{Kind: KindPlan, Name: name, Reason: source + " is not valid JSON", Err: err}
-	}
-	plan := wire.plan()
-	if ArtifactKey(plan.Name) != name {
-		if strings.TrimSpace(plan.Name) != "" {
-			return Plan{}, &ContractError{Kind: KindPlan, Name: name, Reason: fmt.Sprintf("%s name %q does not match requested %q", source, plan.Name, name)}
-		}
-		plan.Name = name
-	}
-	plan.Name = name
-	if len(plan.Tasks) == 0 {
-		return Plan{}, &ContractError{Kind: KindPlan, Name: name, Reason: source + " carries no tasks"}
-	}
-	return plan, nil
-}
-
 var markdownTaskLine = regexp.MustCompile(`^\s*(?:[-*]|\d+\.)\s+(?:\[[ xX]\]\s+)?(?:\[([^\]]+)\]\s+)?(.+?)\s*$`)
 
 // ParsePlanMarkdown parses Hive's plan.md fallback convention into the same
-// structured plan shape as `plan export`. It intentionally accepts only a
+// structured plan shape as ExportPlan. It intentionally accepts only a
 // small task-list subset so accidental prose does not become implement work.
 func ParsePlanMarkdown(name string, data []byte) (Plan, error) {
 	name = ArtifactKey(name)
@@ -835,7 +854,7 @@ func trailingBracketValue(title *string) string {
 	}
 	value := strings.TrimSpace(s[start+1 : len(s)-1])
 	switch value {
-	case "agent_suitable", "human_required":
+	case executionAgentSuitable, executionHumanRequired:
 		*title = strings.TrimSpace(s[:start])
 		return value
 	default:
@@ -915,31 +934,4 @@ func classifyEnvelope(kind, name string, env errorEnvelope, message string) erro
 func isNotFound(err error) bool {
 	var nf *NotFoundError
 	return errors.As(err, &nf)
-}
-
-func planExportUnavailable(err error) bool {
-	var ve *VerbError
-	if errors.As(err, &ve) {
-		code := strings.ToLower(ve.Code)
-		msg := strings.ToLower(ve.Message)
-		return code == "unknown_subcommand" || code == "unknown_command" ||
-			code == errorCodePlanStructureInvalid ||
-			(strings.Contains(msg, "unknown") && strings.Contains(msg, "export")) ||
-			exportFlagRejected(msg)
-	}
-	var ce *ContractError
-	if errors.As(err, &ce) && ce.Err != nil {
-		msg := strings.ToLower(ce.Err.Error())
-		return (strings.Contains(msg, "unknown") && strings.Contains(msg, "export")) ||
-			exportFlagRejected(msg)
-	}
-	return false
-}
-
-// exportFlagRejected recognises the shape a cobra CLI without an `export`
-// verb actually produces: `export` is swallowed as a positional argument of
-// `plan`, so the first thing rejected is the `--format` flag
-// (Spektacular 0.22: `{"code":"internal_error","message":"unknown flag: --format"}`).
-func exportFlagRejected(msg string) bool {
-	return strings.Contains(msg, "unknown flag") && strings.Contains(msg, "--format")
 }

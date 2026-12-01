@@ -585,11 +585,11 @@ func TestSpekHubExecutorPostExitStatusOutlivesStageDeadline(t *testing.T) {
 		case "git":
 			return nil, nil
 		case "spektacular":
-			if len(args) >= 3 && args[1] == "status" {
+			if len(args) >= 2 && args[0] == "status" {
 				if err := ctx.Err(); err != nil {
 					return nil, err
 				}
-				return []byte(`{"error":false,"kind":"spec","name":"` + args[2] + `","document_status":"final"}`), nil
+				return spekStatusReportJSON(StageSpec, args[1], "final", ""), nil
 			}
 			return nil, nil
 		}

@@ -486,22 +486,26 @@ RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" && \
       echo "WARN: Goose CLI download failed — skipping (backend: goose will be unavailable)"; \
     fi
 
-# --- Layer 8.1: spektacular CLI (Inbox -> RFC destination) ---
+# --- Layer 8.1: spektacular CLI (runs stage runner and Inbox -> RFC) ---
 # Pinned hivecommons/spektacular release, SHA-256-verified before extraction,
 # installed to /usr/local/bin/spektacular so inbox.spek.binary /
-# runs.spektacular.binary resolve on PATH with no config. 0.31.0 provides the
-# agent-driven workflow commands (`init`, `skill`, `spec new|goto|file`) and
-# `publish`; it has no `voice` command (hivecommons/spektacular#123 was closed
-# unmerged) and never calls an LLM itself. So Inbox -> RFC always hands the
-# item to an agent (inbox.spek.agent), which drafts the spec with these
-# commands and files it with `spektacular publish`. Download failures are
-# tolerated (the agent prompt then says to install it); checksum mismatches
-# hard-fail the build.
-# Bump note: see src/docs/cli-pins.md (spektacular row); update the version and
-# both digests together from the release's checksums.txt.
-ARG SPEKTACULAR_VERSION=0.31.0
-ARG SPEKTACULAR_SHA256_AMD64=21bd077b6723de41185fa657c0e54ea5726c1c2928794548ada4a8776a7b4746
-ARG SPEKTACULAR_SHA256_ARM64=81d3b92c907bd6d66e4e1db79df24be8b64803dd26e0de1d7147f1ff5fc9b8d0
+# runs.spektacular.binary resolve on PATH with no config. This is the ONLY
+# spektacular install in the image (hivecommons/hive#20838: a second layer at
+# another version used to overwrite it). The one pin serves both callers:
+# Inbox -> RFC drives `init`, `spec new|goto|file` and the agent's spek-new
+# skill, then files with `publish` (added in 0.30.0); runs read
+# `status <name> --format json` and `plan file read <name> plan`
+# (src/pkg/spektacular, whose PinnedVersion must match). spektacular never
+# calls an LLM itself, so Inbox -> RFC always hands the item to an agent
+# (inbox.spek.agent). Download failures are tolerated (the agent prompt then
+# says to install it); checksum mismatches hard-fail the build.
+# Bump note: see src/docs/cli-pins.md (spektacular row); update the version,
+# both digests (from the release's checksums.txt) and
+# spektacular.PinnedVersion together. pkg/spektacular/pin_test.go fails when
+# they disagree or when this file installs spektacular more than once.
+ARG SPEKTACULAR_VERSION=0.35.0
+ARG SPEKTACULAR_SHA256_AMD64=bfe94a2562bb1486d732292b31c74d6cfb89906dc496a458e227fa9c03bd2e04
+ARG SPEKTACULAR_SHA256_ARM64=3ce8481d71d1d12cc9c4fe8ce2ad6f664563167352ad88f0d98f460cf28bc0e3
 RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" && \
     case "$ARCH" in \
       amd64) SPEK_ARCH=x86_64; SPEK_SHA256="$SPEKTACULAR_SHA256_AMD64" ;; \
@@ -955,29 +959,6 @@ RUN pip3 install --no-cache-dir --break-system-packages "pyyaml==${PYYAML_VERSIO
 RUN pip3 install --no-cache-dir --break-system-packages "specify-cli==${SPECIFY_CLI_VERSION}" 2>/dev/null || \
     pip3 install --no-cache-dir "specify-cli==${SPECIFY_CLI_VERSION}" 2>/dev/null || \
     echo "WARN: spec-kit (specify-cli) install failed — inception will generate facts without it"
-# Spektacular drives long-running spec/plan/implement runs. Pinned to 0.22.0
-# (verified 2026-09-24); Hive also accepts the 0.23+/0.24 `plan export` and
-# extension-less `file read` shapes, so the pin may move. Release
-# checksums.txt publishes both linux tarball hashes and is checked before
-# installing.
-ARG SPEKTACULAR_VERSION=0.22.0
-RUN (ARCH="${TARGETARCH:-$(uname -m)}" && \
-    case "$ARCH" in \
-      amd64|x86_64) SPEKTACULAR_ARCH=x86_64 ;; \
-      arm64|aarch64) SPEKTACULAR_ARCH=arm64 ;; \
-      *) echo "unsupported arch for spektacular: $ARCH" >&2; exit 1 ;; \
-    esac && \
-    SPEKTACULAR_ASSET="spektacular_${SPEKTACULAR_VERSION}_linux_${SPEKTACULAR_ARCH}.tar.gz" && \
-    SPEKTACULAR_URL="https://github.com/hivecommons/spektacular/releases/download/${SPEKTACULAR_VERSION}/${SPEKTACULAR_ASSET}" && \
-    curl -fsSL --retry 30 --retry-delay 10 --retry-max-time 300 --retry-connrefused --retry-all-errors -o "/tmp/${SPEKTACULAR_ASSET}" "$SPEKTACULAR_URL" && \
-    curl -fsSL --retry 30 --retry-delay 10 --retry-max-time 300 --retry-connrefused --retry-all-errors -o /tmp/spektacular-checksums.txt \
-      "https://github.com/hivecommons/spektacular/releases/download/${SPEKTACULAR_VERSION}/checksums.txt" && \
-    grep "  ${SPEKTACULAR_ASSET}$" /tmp/spektacular-checksums.txt > /tmp/spektacular.sha256 && \
-    (cd /tmp && sha256sum -c spektacular.sha256) && \
-    tar -xzf "/tmp/${SPEKTACULAR_ASSET}" -C /tmp spektacular && \
-    install -m 0755 /tmp/spektacular /usr/local/bin/spektacular && \
-    rm -f "/tmp/${SPEKTACULAR_ASSET}" /tmp/spektacular-checksums.txt /tmp/spektacular.sha256 /tmp/spektacular && \
-    spektacular --version) || exit 1
 # pluk (TypeScript): structured event streaming for AI agent tmux sessions
 ARG PLUK_VERSION=0.8.0
 RUN (npm install -g --ignore-scripts --no-fund --no-audit "@hivecommons/pluk@${PLUK_VERSION}" || \

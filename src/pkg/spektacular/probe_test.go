@@ -90,12 +90,11 @@ func TestWorkDirError_MessageIncludesAvailableFields(t *testing.T) {
 	}
 }
 
-func TestExportPlanWithFallback_PublicWrapperFallsBackToTasksJSON(t *testing.T) {
+func TestExportPlanWithFallback_PublicWrapperFallsBackToPlanDocument(t *testing.T) {
 	ex := &scriptedExec{
-		exportErr:  errors.New("exit status 1"),
-		exportJSON: `{"error":true,"code":"unknown_subcommand","message":"unknown subcommand \"export\" for \"spektacular plan\""}`,
+		statuses: []string{statusReportJSON(KindPlan, "feature-x", DocumentFinal, nil)},
 		files: map[string]string{
-			"feature-x/tasks.json": `{"tasks":[{"id":"T1","title":"Do it","repo":"myorg/repo1"}]}`,
+			"feature-x": "# plan\n- [T1] Do it (repo: myorg/repo1)\n",
 		},
 	}
 	r := &Runner{Exec: ex.exec}
@@ -116,7 +115,7 @@ func TestExportPlanWithFallback_PublicWrapperFallsBackToTasksJSON(t *testing.T) 
 func TestExportPlanFallback_PublicWrapperReadsPlanMarkdown(t *testing.T) {
 	ex := &scriptedExec{
 		files: map[string]string{
-			"feature-y/plan.md": "# plan\n- [T1] Title (repo: myorg/repo1)\n",
+			"feature-y": "# plan\n- [T1] Title (repo: myorg/repo1)\n",
 		},
 	}
 	r := &Runner{Exec: ex.exec}
@@ -141,7 +140,7 @@ func TestProbe_InTreeFixtureReportsVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	res, err := Probe(context.Background(), script)
-	if err != nil || !res.Present || !strings.HasPrefix(res.Version, "spektacular version 0.22.0 (") {
+	if err != nil || !res.Present || !strings.HasPrefix(res.Version, "spektacular version "+PinnedVersion+" (") {
 		t.Fatalf("fixture probe: %v %+v", err, res)
 	}
 }

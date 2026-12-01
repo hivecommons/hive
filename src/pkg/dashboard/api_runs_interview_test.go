@@ -359,8 +359,8 @@ func TestSpekInterviewExecutorClearsConsumedRound(t *testing.T) {
 	e := NewSpekHubExecutor(s, config.RunsConfig{Spektacular: config.SpektacularConfig{Enabled: true}}, "copilot", "", nil, nil)
 	launched := false
 	e.Exec = func(_ context.Context, dir string, _ []string, name string, args ...string) ([]byte, error) {
-		if name == "spektacular" && len(args) >= 3 && args[1] == "status" {
-			return []byte(`{"error":false,"kind":"spec","name":"` + args[2] + `","document_status":"draft"}`), nil
+		if name == "spektacular" && len(args) >= 2 && args[0] == "status" {
+			return spekStatusReportJSON(StageSpec, args[1], "draft", ""), nil
 		}
 		if name == "sh" {
 			launched = true
@@ -430,8 +430,8 @@ func spekInterviewExecutor(t *testing.T, s *Server, documentStatus string, agent
 	t.Helper()
 	e := NewSpekHubExecutor(s, config.RunsConfig{Spektacular: config.SpektacularConfig{Enabled: true}}, "copilot", "", nil, nil)
 	e.Exec = func(_ context.Context, dir string, _ []string, name string, args ...string) ([]byte, error) {
-		if name == "spektacular" && len(args) >= 3 && args[1] == "status" {
-			return []byte(`{"error":false,"kind":"spec","name":"` + args[2] + `","document_status":"` + documentStatus + `"}`), nil
+		if name == "spektacular" && len(args) >= 2 && args[0] == "status" {
+			return spekStatusReportJSON(StageSpec, args[1], documentStatus, ""), nil
 		}
 		if name == "sh" {
 			agent(dir)

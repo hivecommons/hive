@@ -347,3 +347,51 @@ func TestReviewFeedbackSweep_StrandedZeroRetriesHandsToPerson(t *testing.T) {
 		t.Fatalf("res = %+v kicks = %d comments = %d", res, len(kicker.kicks["quality"]), len(src.comments))
 	}
 }
+
+// Danathar/zfs-aurora-complex#404: feedback still unanswered after every
+// retry goes to a person, but a note must not say each run ended "with no
+// push and no reply" when the PR has a newer commit or a hive comment since
+// the feedback was left (here both came before the kick, so the per-kick
+// check saw neither). It names what is there and asks a person to check
+// whether the feedback is already addressed.
+func TestReviewFeedbackSweep_StrandedNoteNamesPushAndReplySinceFeedback(t *testing.T) {
+	left := time.Date(2026, 11, 30, 12, 0, 24, 0, time.UTC)
+	kick := time.Date(2026, 11, 30, 14, 6, 36, 0, time.UTC)
+	for _, tc := range []struct {
+		name            string
+		headAt, replyAt time.Time
+		want, wantNot   string
+	}{
+		{"push and reply", left.Add(9 * time.Minute), left.Add(30 * time.Minute), "a newer commit and a hive comment since", "no push and no reply"},
+		{"push only", left.Add(9 * time.Minute), time.Time{}, "a newer commit since", "no push and no reply"},
+		{"reply only", left.Add(-time.Hour), left.Add(30 * time.Minute), "a hive comment since", "no push and no reply"},
+		{"neither", left.Add(-time.Hour), left.Add(-time.Minute), "no push and no reply", "already addressed"},
+		{"push time unknown", time.Time{}, time.Time{}, "no push and no reply", "already addressed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fb := github.PRFeedback{State: "open", HeadSHA: "c9cf807", Source: "graphql", HeadCommittedAt: tc.headAt, LastHiveReplyAt: tc.replyAt,
+				Items: []github.FeedbackItem{{ID: "review:900", Kind: github.PRCommentReview, Author: "Danathar", Body: "drop the privileged flag",
+					URL: "https://example.invalid/review/900", CreatedAt: left}}}
+			src := &fakeFeedbackSource{byKey: map[string]github.PRFeedback{feedbackTestKey: fb}}
+			kicker := &recordingKicker{}
+			s := feedbackSweepFor(t, src, kicker, routeTo("scanner"), kick.Add(2*time.Hour))
+			s.Retry = reviewfeedback.RetryPolicy{MaxRetries: 0, Backoff: time.Hour}
+			if err := s.Store.RecordKickHead(feedbackTestKey, fb.Items, fb.HeadSHA, kick); err != nil {
+				t.Fatal(err)
+			}
+			res := s.run(context.Background(), parseReviewFeedbackKey)
+			if res.Stranded != 1 || res.NeedsHuman != 1 || len(src.comments) != 1 || len(kicker.kicks) != 0 {
+				t.Fatalf("res=%+v comments=%d kicks=%v, want one hand-off and no kick", res, len(src.comments), kicker.kicks)
+			}
+			note := src.comments[0]
+			for _, want := range []string{github.FeedbackNeedsHumanMarker, "1 time(s)", tc.want, fb.Items[0].URL} {
+				if !strings.Contains(note, want) {
+					t.Errorf("note missing %q:\n%s", want, note)
+				}
+			}
+			if strings.Contains(note, tc.wantNot) {
+				t.Errorf("note must not say %q:\n%s", tc.wantNot, note)
+			}
+		})
+	}
+}
