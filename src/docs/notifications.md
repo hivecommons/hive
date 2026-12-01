@@ -628,6 +628,7 @@ without a class. Review submissions and review requests are always counted as
 | `main.postReviewAcknowledgements` | `status` |  |
 | `main.releaseGreenHold` | `status` | one note on the pass that removes a hold whose PR carries the opt-in release-when-green label (`escalation.release_when_green_label`) |
 | `main.reviewFeedbackSweep.acknowledgeRules` | `status` |  |
+| `main.reviewFeedbackSweep.answerCommandRequests` | `status` | one reply naming the exact workflow command when a plain-words `/hive` request for it is not run by the hive (#20978) |
 | `main.rfcNotifySource.Comment` | `status` |  |
 | `main.unparkEscalatedPR` | `status` |  |
 | `mention.(*StageCommenter).Post` | `status` | deduplicated stage transition note |
