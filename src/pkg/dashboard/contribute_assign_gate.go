@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stageengine"
 	"github.com/hivecommons/hive/pkg/worksource"
@@ -53,20 +54,20 @@ const filterLiveGate = "live_gate"
 
 // Revocation reasons the relay shows the contributor on task_revoke.
 const (
-	revokeReasonIssueHeld      = "the maintainer put this issue on hold"
-	revokeReasonIssueUntriaged = "the issue is waiting for maintainer triage again (its triage label was removed)"
-	revokeDetailIssueHeld      = "revoked: issue put on hold"
-	revokeDetailIssueUntriaged = "revoked: issue lost its triage label"
-	revokeActivityIssueBlocked = "reassigned after the issue was held"
+	revokeReasonIssueHeld       = "the maintainer put this issue on hold"
+	revokeReasonIssueUntriaged  = "the issue is waiting for maintainer triage again (its triage label was removed)"
+	revokeDetailIssueHeld       = "revoked: issue put on hold"
+	revokeDetailIssueUntriaged  = "revoked: issue lost its triage label"
+	revokeReasonIssueIneligible = "the issue is no longer eligible for contributor work"
+	revokeDetailIssueIneligible = "revoked: issue no longer eligible"
+	revokeActivityIssueBlocked  = "reassigned after the issue was held"
 )
 
 // errAssignGateBudget is the fail-closed verdict for a candidate the pass
 // had no budget left to read.
 var errAssignGateBudget = errors.New("live issue check budget spent for this selection")
 
-// assignGateFunc returns the live issue read: the injected seam (tests), the
-// wired GitHub client, or nil when neither exists (a hive with no forge
-// client mints no token either, so there is nothing to protect).
+// assignGateFunc returns the per-forge live read, or the GitHub fallback.
 func (h *ContributeWSHub) assignGateFunc() func(ctx context.Context, repo string, number int) (ghpkg.IssueAssignGate, error) {
 	if h == nil {
 		return nil
@@ -74,8 +75,25 @@ func (h *ContributeWSHub) assignGateFunc() func(ctx context.Context, repo string
 	if h.assignGate != nil {
 		return h.assignGate
 	}
-	if h.server != nil && h.server.deps != nil && h.server.deps.GHClient != nil {
-		return h.server.deps.GHClient.IssueAssignBlockReason
+	if h.server != nil && h.server.deps != nil {
+		deps := h.server.deps
+		if deps.ContributeIssueGate != nil {
+			return deps.ContributeIssueGate
+		}
+		if deps.Config != nil {
+			return func(ctx context.Context, repo string, number int) (ghpkg.IssueAssignGate, error) {
+				if !deps.Config.RepoOnGitHub(repo) {
+					return ghpkg.IssueAssignGate{}, errors.New("live issue gate unavailable for non-GitHub forge")
+				}
+				if deps.GHClient == nil {
+					return ghpkg.IssueAssignGate{}, nil
+				}
+				return deps.GHClient.IssueAssignBlockReason(ctx, repo, number)
+			}
+		}
+		if deps.GHClient != nil {
+			return deps.GHClient.IssueAssignBlockReason
+		}
 	}
 	return nil
 }
@@ -258,6 +276,7 @@ func (h *ContributeWSHub) reconcileHeldTasks(ctx context.Context) int {
 	type item struct {
 		repo   string
 		number int
+		forge  string
 	}
 	seen := map[string]bool{}
 	var items []item
@@ -268,7 +287,7 @@ func (h *ContributeWSHub) reconcileHeldTasks(ctx context.Context) int {
 			key := worksource.Ref{Repo: t.Repo, Number: t.Number}.Key()
 			if !seen[key] {
 				seen[key] = true
-				items = append(items, item{repo: t.Repo, number: t.Number})
+				items = append(items, item{repo: t.Repo, number: t.Number, forge: t.Forge})
 			}
 		}
 		c.mu.Unlock()
@@ -289,6 +308,16 @@ func (h *ContributeWSHub) reconcileHeldTasks(ctx context.Context) int {
 			released += h.PreemptIssueHeld(it.repo, it.number)
 		case res.AwaitingTriage:
 			released += h.PreemptIssueUntriaged(it.repo, it.number)
+		// The wider revocations below apply to Forgejo tasks only (#20413).
+		// A running GitHub task is revoked only for a hold or missing
+		// triage, as before; extending that is a separate change.
+		case !strings.EqualFold(it.forge, config.ForgeForgejo):
+		case res.Reason != "" || res.Closed:
+			released += h.preemptIssueBlocked(it.repo, it.number, revokeReasonIssueIneligible, revokeDetailIssueIneligible)
+		default:
+			if _, skip := h.contributeSkipLabel(res.Labels); skip {
+				released += h.preemptIssueBlocked(it.repo, it.number, revokeReasonIssueIneligible, revokeDetailIssueIneligible)
+			}
 		}
 	}
 	return released

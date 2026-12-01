@@ -184,6 +184,9 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	if err := c.Forgejo.Integration.Validate(); err != nil {
 		return err
 	}
+	if err := c.Forgejo.ValidateContributorLogin(); err != nil {
+		return err
+	}
 	advisorWarnings, err := c.validateKnowledgeAdvisorLLM()
 	if err != nil {
 		return err

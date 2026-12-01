@@ -34,7 +34,7 @@ const RELAY_PATH = path.join(__dirname, 'contributor-relay.js');
 // bash and no WebSocket are ever touched.
 // ---------------------------------------------------------------------------
 
-function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '--allow-all', backendPermShell = null, model = '', reasoningEffort = '', cliStates = ['ready'], procAlive = true, mode = 'interactive', execFileResult = null, statusFile = null, paneText = null, env = null, cliVersion = null, attachedClients = false, attachedIdleMs = 0, clientActivityRaw = null, listClientsThrows = false, prMeta = null, sessionMissing = false, newSessionFails = false, gitStatus = '', ghIssueEditFailures = 0, mlxPreflightError = null } = {}) {
+function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '--allow-all', backendPermShell = null, model = '', reasoningEffort = '', cliStates = ['ready'], procAlive = true, mode = 'interactive', execFileResult = null, statusFile = null, paneText = null, env = null, cliVersion = null, attachedClients = false, attachedIdleMs = 0, clientActivityRaw = null, listClientsThrows = false, prMeta = null, sessionMissing = false, newSessionFails = false, gitStatus = '', ghIssueEditFailures = 0, mlxPreflightError = null, forgejoResponse = null } = {}) {
   const commands = [];
   // #7924: how many `gh issue edit` calls fail before one succeeds — models a
   // label the repository does not define (the first add fails, the relay
@@ -228,6 +228,7 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
   const execFileSyncCalls = [];
   const fakeExecFileSync = (bin, args, opts) => {
     execFileSyncCalls.push({ bin, args, opts });
+    if (bin === 'curl' && forgejoResponse) return JSON.stringify(forgejoResponse(opts.input));
     // #7790: the task-exit checkout sweep asks git for the tree's status and
     // stashes what it finds. Recorded into `commands` alongside the tmux
     // sends, so a test can assert the sweep runs AFTER the agent is stopped.
@@ -14352,6 +14353,162 @@ test('#12436 headless primary: a preempt fix is deferred and runs before the nex
     assert.strictEqual(relay.getCurrentTask() && relay.getCurrentTask().task_id, 'fix-d', 'deferred fix becomes the current task');
     assert.deepStrictEqual(relay.fixPRState().deferred, []);
   } finally { console.log = log; teardown(relay); }
+});
+
+test('Forgejo task credentials reach both relay delivery modes without entering GitHub cache', () => {
+  for (const mode of ['interactive', 'headless']) {
+    const relay = loadRelay({ mode, backend: 'claude', execFileResult: { defer: true }, env: { HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
+    try {
+      const hub = relay.getHubs()[0];
+      relay.setCliReady(true);
+      const task = { type: 'task_assign', task_id: 'fj-1', task_gen: 1, kind: 'issue', repo: 'acme/widgets', number: 7, title: 'Fix', forge: 'forgejo', host: 'forge.example:3000', forge_url: 'https://forge.example:3000', prompt: 'Read ${HIVE_FORGEJO_TOKEN_CACHE}' };
+      relay.handleMessage(JSON.stringify(task), hub);
+      assert.ok(relay.getCurrentTask());
+      assert.ok(relay.detectCapabilities().relay_capabilities.includes('forgejo_contributor_v1'));
+      relay.handleMessage(JSON.stringify({ type: 'token_refresh', github_token: 'first-secret' }), hub);
+      assert.strictEqual(fs.readFileSync(relay.FORGEJO_TOKEN_CACHE, 'utf8'), 'first-secret');
+      assert.strictEqual(fs.statSync(relay.FORGEJO_TOKEN_CACHE).mode & 0o777, 0o600);
+      assert.ok(!fs.existsSync(relay.GH_TOKEN_CACHE));
+      assert.ok(relay.resolveTaskPrompt(task).includes(relay.FORGEJO_TOKEN_CACHE));
+      if (mode === 'headless') {
+        const invocation = relay.__execFileCalls.find(call => call.bin === 'claude');
+        assert.ok(invocation && invocation.args.join(' ').includes(relay.FORGEJO_TOKEN_CACHE), 'headless agent receives the credential path');
+      } else {
+        assert.ok(relay.__tmuxSends().some(command => command.includes(relay.FORGEJO_TOKEN_CACHE)), 'interactive agent receives the credential path');
+      }
+      relay.handleMessage(JSON.stringify({ type: 'token_refresh', github_token: 'second-secret' }), hub);
+      assert.strictEqual(fs.readFileSync(relay.FORGEJO_TOKEN_CACHE, 'utf8'), 'second-secret');
+      relay.handleMessage(JSON.stringify({ type: 'task_revoke', task_id: 'fj-1', reason: 'test' }), hub);
+      assert.ok(!fs.existsSync(relay.FORGEJO_TOKEN_CACHE));
+    } finally { teardown(relay); }
+  }
+});
+
+test('Forgejo rejects a mismatched host before accepting or storing credentials', () => {
+  const relay = loadRelay({ env: { HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
+  try {
+    const hub = relay.getHubs()[0];
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'bad', kind: 'issue', repo: 'acme/widgets', number: 7, forge: 'forgejo', host: 'forge.example', forge_url: 'https://evil.example', github_token: 'secret' }), hub);
+    assert.strictEqual(relay.getCurrentTask(), null);
+    assert.ok(!fs.existsSync(relay.GH_TOKEN_CACHE));
+    assert.ok(!fs.existsSync(relay.FORGEJO_TOKEN_CACHE));
+  } finally { teardown(relay); }
+});
+
+test('Forgejo rejects HTTP before accepting or storing credentials', () => {
+  const relay = loadRelay({ env: { HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
+  try {
+    const hub = relay.getHubs()[0];
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'bad', kind: 'issue', repo: 'acme/widgets', number: 7, forge: 'forgejo', host: 'forge.example', forge_url: 'http://forge.example', github_token: 'secret' }), hub);
+    assert.strictEqual(relay.getCurrentTask(), null);
+    assert.ok(!fs.existsSync(relay.FORGEJO_TOKEN_CACHE));
+    assert.strictEqual(relay.__execFileSyncCalls.filter(c => c.bin === 'curl').length, 0);
+  } finally { teardown(relay); }
+});
+
+test('Forgejo refuses non-numeric issue numbers before accepting credentials', () => {
+  const relay = loadRelay({ env: { HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
+  try {
+    const hub = relay.getHubs()[0];
+    for (const number of ['7/comments', '../7', 0, -1]) {
+      relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'bad-number', kind: 'issue', repo: 'acme/widgets', number, forge: 'forgejo', host: 'forge.example', forge_url: 'https://forge.example', github_token: 'secret' }), hub);
+      assert.ok(!fs.existsSync(relay.FORGEJO_TOKEN_CACHE));
+      assert.strictEqual(relay.getCurrentTask(), null);
+    }
+  } finally { teardown(relay); }
+});
+
+test('Forgejo PR attribution uses scoped API with header only on stdin, and verdicts write no issue state', () => {
+  const relay = loadRelay({ forgejoResponse: input => {
+    if (input.includes('/api/v1/user')) return { login: 'forge-user' };
+    if (input.includes('/pulls/12')) return { user: { login: 'forge-user' }, head: { ref: 'hive-task/fj-2' }, created_at: new Date().toISOString() };
+    return {};
+  } });
+  try {
+    const task = { task_id: 'fj-2', kind: 'issue', repo: 'acme/widgets', number: 7, forge: 'forgejo', host: 'forge.example:3000', forge_url: 'https://forge.example:3000' };
+    fs.writeFileSync(relay.FORGEJO_TOKEN_CACHE, 'secret-jwt');
+    const finding = relay.resolveTaskPR(['HIVE_VERDICT: complete — PR #12'], { task, repo: task.repo, taskStartedAt: Date.now(), contributorLogin: 'different-github-user' });
+    assert.strictEqual(finding.url, 'https://forge.example:3000/acme/widgets/pulls/12');
+    assert.strictEqual(finding.evidence.status, relay.PR_ATTRIBUTION_UNKNOWN);
+    assert.strictEqual(finding.suppressesVerdict, false);
+    // A Forgejo task credential carries no write:issue scope, so even a hub
+    // that grants issues:write for GitHub tasks gets no Forgejo issue writes.
+    relay.getHubs()[0].permissions = ['issues:write'];
+    relay.markIssueBlocked(task, 'waiting on a release');
+    relay.markIssueAlreadyDone(task, 'fixed by PR #11');
+    const calls = relay.__execFileSyncCalls.filter(c => c.bin === 'curl');
+    assert.ok(calls.length > 0);
+    assert.ok(!calls.some(c => /\/issues\/|\/labels/.test(c.opts.input)), 'no Forgejo issue comment or label call');
+    for (const call of calls) {
+      assert.strictEqual(call.args[0], '-q');
+      assert.ok(!call.args.includes('-L') && !call.args.includes('--location'));
+      assert.ok(!JSON.stringify(call.args).includes('secret-jwt'));
+      assert.ok(call.opts.input.includes('Authorization: token secret-jwt'));
+      assert.ok(call.opts.input.includes('https://forge.example:3000/api/v1/'));
+    }
+    assert.ok(!relay.__commands.some(c => /gh (pr|issue|label)/.test(c)));
+  } finally { teardown(relay); }
+});
+
+test('Forgejo attribution still refutes PRs by another author', () => {
+  const relay = loadRelay({ forgejoResponse: input => input.includes('/api/v1/user')
+    ? { login: 'relay-user' }
+    : { user: { login: 'another-user' }, created_at: new Date().toISOString() } });
+  try {
+    const task = { repo: 'acme/widgets', forge: 'forgejo', host: 'forge.example', forge_url: 'https://forge.example' };
+    fs.writeFileSync(relay.FORGEJO_TOKEN_CACHE, 'secret-jwt');
+    const finding = relay.resolveTaskPR(['HIVE_VERDICT: complete — PR #12'], { task, repo: task.repo });
+    assert.strictEqual(finding.url, '');
+  } finally { teardown(relay); }
+});
+
+test('Forgejo attribution fails closed when user identity is unavailable', () => {
+  const relay = loadRelay({ forgejoResponse: input => input.includes('/pulls/12')
+    ? { user: { login: 'someone' }, created_at: new Date().toISOString() } : {} });
+  try {
+    const task = { repo: 'acme/widgets', forge: 'forgejo', host: 'forge.example', forge_url: 'https://forge.example' };
+    fs.writeFileSync(relay.FORGEJO_TOKEN_CACHE, 'secret-jwt');
+    const finding = relay.resolveTaskPR(['HIVE_VERDICT: complete — PR #12'], { task, repo: task.repo, contributorLogin: 'someone' });
+    assert.strictEqual(finding.evidence.status, relay.PR_ATTRIBUTION_UNKNOWN);
+    assert.strictEqual(finding.suppressesVerdict, false);
+    assert.deepStrictEqual(relay.detectPRURLs(['https://other.example/acme/widgets/pulls/12'], task.repo, task), []);
+    assert.strictEqual(relay.forgejoBase({ ...task, repo: '../widgets' }), '');
+  } finally { teardown(relay); }
+});
+
+test('Forgejo attribution refutes a PR by the shared contributor user from another branch or by the hive user', () => {
+  const relay = loadRelay({ forgejoResponse: input => {
+    if (input.includes('/api/v1/user')) return { login: 'wrong-user' };
+    if (input.includes('/pulls/12')) return { user: { login: 'relay-bot' }, head: { ref: 'someone-else' }, created_at: new Date().toISOString() };
+    if (input.includes('/pulls/13')) return { user: { login: 'relay-bot' }, head: { ref: 'hive-task/ct-acme-widgets-7-1' }, created_at: new Date().toISOString() };
+    if (input.includes('/pulls/14')) return { user: { login: 'hive-user' }, head: { ref: 'hive-task/ct-acme-widgets-7-1' }, created_at: new Date().toISOString() };
+    return {};
+  } });
+  try {
+    const task = { task_id: 'ct-acme/widgets-7-1', kind: 'issue', repo: 'acme/widgets', number: 7, forge: 'forgejo', host: 'forge.example', forge_url: 'https://forge.example', forge_login: 'relay-bot' };
+    assert.strictEqual(relay.forgejoTaskBranch(task), 'hive-task/ct-acme-widgets-7-1');
+    assert.ok(relay.resolveTaskPrompt(task).includes('hive-task/ct-acme-widgets-7-1'));
+    fs.writeFileSync(relay.FORGEJO_TOKEN_CACHE, 'secret-jwt');
+    const opts = { task, repo: task.repo, taskStartedAt: Date.now() - 1000 };
+    assert.strictEqual(relay.verifyTaskPR('https://forge.example/acme/widgets/pulls/12', opts).status, relay.PR_ATTRIBUTION_REFUTED, 'another branch of the shared user is not this task');
+    assert.strictEqual(relay.verifyTaskPR('https://forge.example/acme/widgets/pulls/13', opts).status, relay.PR_ATTRIBUTION_UNKNOWN, 'hub-named login on the task branch is never more than unknown: the user is shared');
+    assert.strictEqual(relay.verifyTaskPR('https://forge.example/acme/widgets/pulls/14', opts).status, relay.PR_ATTRIBUTION_REFUTED, 'the hive user is not the contributor user');
+    assert.ok(!relay.__execFileSyncCalls.some(c => c.bin === 'curl' && c.opts.input.includes('/api/v1/user"')), 'forge_login from the hub replaces GET /user');
+  } finally { teardown(relay); }
+});
+
+test('Forgejo API calls stay on the task repository', () => {
+  const relay = loadRelay({ forgejoResponse: () => ({}) });
+  try {
+    const task = { task_id: 'fj-3', repo: 'acme/widgets', number: 7, forge: 'forgejo', host: 'forge.example', forge_url: 'https://forge.example' };
+    fs.writeFileSync(relay.FORGEJO_TOKEN_CACHE, 'secret-jwt');
+    for (const [method, endpoint] of [['POST', '/repos/acme/other/pulls'], ['GET', '/repos/acme/widgets-two/issues/1'], ['POST', '/repos/acme/widgets/../other/pulls'], ['POST', '/user'], ['GET', '/admin/users']]) {
+      assert.throws(() => relay.forgejoAPI(task, method, endpoint), /invalid Forgejo target/, `${method} ${endpoint}`);
+    }
+    assert.strictEqual(relay.__execFileSyncCalls.filter(c => c.bin === 'curl').length, 0);
+    relay.forgejoAPI(task, 'GET', '/repos/acme/widgets/issues/7');
+    assert.strictEqual(relay.__execFileSyncCalls.filter(c => c.bin === 'curl').length, 1);
+  } finally { teardown(relay); }
 });
 
 (async () => {

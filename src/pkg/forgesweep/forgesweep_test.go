@@ -205,6 +205,14 @@ func TestAutoMergeGates(t *testing.T) {
 		{"timeline error", func(a *fakeAPI, _ *Sweeper) { a.labelErr = errBoom }, "timeline-read-failed"},
 		{"labeler unknown", func(a *fakeAPI, _ *Sweeper) { a.labeler = nil }, "label-adder-unknown"},
 		{"self approved", func(a *fakeAPI, _ *Sweeper) { a.labeler[7] = "HIVE-BOT" }, "self-approved"},
+		// The shared contributor user has write (its credential must push),
+		// but any contributor's agent acts as it: its label is no release.
+		{"contributor identity labelled", func(a *fakeAPI, s *Sweeper) {
+			a.labeler[7] = "Relay-Bot"
+			a.perms["Relay-Bot"] = "write"
+			a.perms["relay-bot"] = "write"
+			s.ContributorLogins = []string{"relay-bot"}
+		}, "labeler-is-contributor-identity"},
 		{"pushed after label", func(a *fakeAPI, _ *Sweeper) { a.pushed = map[int]bool{7: true} }, "pushed-after-label"},
 		{"permission error", func(a *fakeAPI, _ *Sweeper) { a.permErr = errBoom }, "permission-read-failed"},
 		{"labeler read only", func(a *fakeAPI, _ *Sweeper) { a.perms["maintainer"] = "read" }, "labeler-lacks-write"},
@@ -473,6 +481,24 @@ func TestCloseOnMergeTrustsWriters(t *testing.T) {
 	api.perms["maintainer"] = "admin"
 	if got := closeSweeper(api).CloseOnMerge(context.Background()); len(got) != 1 || !got[0].Closed {
 		t.Errorf("CloseOnMerge = %+v", got)
+	}
+}
+
+// TestCloseOnMergeDistrustsTheContributorIdentity (#20413): a PR by the
+// shared contributor user does not close issues, though it can write.
+func TestCloseOnMergeDistrustsTheContributorIdentity(t *testing.T) {
+	api := closeAPI()
+	api.merged[0].Author = "Relay-Bot"
+	api.perms["Relay-Bot"] = "admin"
+	s := closeSweeper(api)
+	s.ContributorLogins = []string{"relay-bot"}
+	for _, o := range s.CloseOnMerge(context.Background()) {
+		if o.Closed {
+			t.Errorf("closed an issue on the contributor identity's PR: %+v", o)
+		}
+	}
+	if len(api.closed) != 0 {
+		t.Errorf("issues closed = %v, want none", api.closed)
 	}
 }
 
