@@ -1,1 +1,1 @@
-- On Forgejo and GitLab, a lane may now base a pull request on a change request the hive relay opened itself, proven by a hive-written record of the change requests it opened; a person's or unverifiable change request branch is still refused (#20826).
+- On Forgejo, a lane may now base a pull request on a change request the hive relay opened itself, proven by a hive-written record of the change requests it opened; a person's or unverifiable change request branch is still refused (#20826).
