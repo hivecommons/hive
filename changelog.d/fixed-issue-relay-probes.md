@@ -1,1 +1,0 @@
-- Issue request relays refuse placeholder or too-short reports before consuming an agent's issue quota, with configurable minimum lengths and actionable feedback.
