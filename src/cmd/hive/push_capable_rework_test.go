@@ -195,7 +195,7 @@ func TestPlanReviewDispatchFixSkipsIssuesOnlyScanner(t *testing.T) {
 	level := pushTestACMMLevel
 	cfg.ACMMLevel = &level
 	cfg.Agents["quality"] = config.AgentConfig{Enabled: true, Role: "quality"}
-	plan := planReviewDispatch(cfg, actionableWithPR("hive-bot"), nil, nil, discardLogger())
+	plan := planReviewDispatch(cfg, actionableWithPR("hive-bot[bot]"), nil, nil, discardLogger())
 	if len(plan.FixKicks) != 1 || plan.FixKicks[0].Agent != "quality" {
 		t.Fatalf("fix kicks = %+v, want one for quality", plan.FixKicks)
 	}
@@ -203,7 +203,7 @@ func TestPlanReviewDispatchFixSkipsIssuesOnlyScanner(t *testing.T) {
 	// The plan is not persisted, so planning again starts from the same
 	// state, now with no push-capable agent.
 	delete(cfg.Agents, "quality")
-	plan = planReviewDispatch(cfg, actionableWithPR("hive-bot"), nil, nil, discardLogger())
+	plan = planReviewDispatch(cfg, actionableWithPR("hive-bot[bot]"), nil, nil, discardLogger())
 	if len(plan.FixKicks) != 0 {
 		t.Fatalf("fix kicks = %+v, want none with no push-capable agent", plan.FixKicks)
 	}

@@ -158,11 +158,11 @@ func clearThenCheck(t *testing.T, engine *Engine, head string) bool {
 	if _, err := engine.clearPRChangeRequestsApprovedByTrustedHuman(ctx, "acme", "widget", 7, head); err != nil {
 		t.Fatalf("clear: %v", err)
 	}
-	blocked, err := engine.hasOutstandingChangesRequested(ctx, "acme", "widget", 7)
+	standing, err := engine.hasOutstandingChangesRequested(ctx, "acme", "widget", 7, "")
 	if err != nil {
 		t.Fatalf("review state: %v", err)
 	}
-	return blocked
+	return standing.reason("changes requested") != ""
 }
 
 func appChangeRequest() map[string]any {
