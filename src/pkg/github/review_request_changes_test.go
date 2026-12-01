@@ -265,6 +265,23 @@ func TestReviewRequestChanges_LaterCleanVerdictDismissesOwnChangeRequest(t *test
 	}
 }
 
+func TestReviewRequestChanges_DismissalSummarizesEveryPerspective(t *testing.T) {
+	g := &requestChangesGitHub{author: "outside-contributor", head: requestChangesH2,
+		reviewList: `[` + appChangeRequestJSON("11", "correctness,security") + `]`}
+	c, _ := requestChangesRelay(t, g, true)
+	c.dismissOwnStaleChangeRequests(context.Background(), ReviewRequest{Repo: "o/r", Number: 5}, []review.PerspectiveReport{
+		{Perspective: review.PerspectiveCorrectness, Verdict: review.VerdictApprove, HeadSHA: requestChangesH2},
+		{Perspective: review.PerspectiveSecurity, Verdict: review.VerdictRequiresHuman, HeadSHA: requestChangesH2},
+	})
+	if len(g.dismissals) != 1 {
+		t.Fatalf("dismissals = %v, want one", g.dismissals)
+	}
+	msg := g.dismissals[0]
+	if !strings.Contains(msg, "correctness: approve") || !strings.Contains(msg, "security: requires_human") {
+		t.Errorf("dismissal = %q, want both perspective verdicts", msg)
+	}
+}
+
 // One perspective's approve never clears another perspective's change
 // request: a security block on H1 stands after a correctness approve on H2,
 // as does a block raised by both until both re-judge, and a change request
