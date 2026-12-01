@@ -199,16 +199,17 @@ The effective project set is derived from the hives that joined the hub
 - **Derived.** The union of the repos the registered hives manage, kept to
   public github.com repos. The hives are the hosted hive records plus hives
   known only from their heartbeats (self-hosted spokes) that report
-  github.com explicitly; a spoke that reports no host is left out, as it may
-  be on GitHub Enterprise. A hive must be on public github.com with a real
+  github.com and the `github` forge kind explicitly; a spoke that reports no
+  host or no kind is left out, as it may be on GitHub Enterprise or another
+  forge. A hive must be on public github.com with a real
   org (the same hive rules as the DIBS repo feed), and each repo must be
   verifiably public (the hub's cached GitHub repo visibility check, shared
   with the DIBS feed). A
   private repo, or one whose visibility is not known yet, is skipped, even on
   a hive marked public. Each pass, before matching, the hub checks repos
   with no visibility verdict yet itself, at most
-  `HIVE_HUB_LFX_INSIGHTS_VERIFY_PER_PASS` (default `50`), stopping at the
-  first rate limit or outage, so after a hub start the fleet is verified
+  `HIVE_HUB_LFX_INSIGHTS_VERIFY_PER_PASS` (default `50`), never-checked repos
+  first, stopping after 3 failures in a row (a rate limit or outage), so after a hub start the fleet is verified
   within a pass or a few rather than waiting on lazy checks
   ([#20989](https://github.com/hivecommons/hive/issues/20989)). LFX Insights has no route that maps a repo to its
   project, and its listing filters only by project name, so the hub reads
