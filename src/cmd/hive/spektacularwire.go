@@ -74,8 +74,13 @@ func wirePlanningEngine(cfg *config.Config, srv *dashboard.Server, logger *slog.
 	probe, err := engine.Probe(context.Background())
 	srv.SetSpektacularStatus(dashboard.FrontendSpektacular{Engine: engine.Name(), Present: probe.Present, Version: probe.Version, Binary: probe.Binary})
 	if logger != nil {
-		if err != nil {
-			logger.Warn("[spektacular] binary not available", "binary", binary, "error", err)
+		if err != nil || !probe.Present {
+			// The observer is still installed (ADR-0021 AC-4(b)) so stages
+			// are picked up once the binary appears; until then the hub
+			// executor fails each stage it would launch with this reason
+			// rather than running an agent that cannot drive it.
+			logger.Error("[spektacular] binary not available; run stages will fail until it is installed",
+				"binary", binary, "error", err)
 		} else {
 			logger.Info("[spektacular] binary detected", "binary", probe.Binary, "version", probe.Version)
 		}

@@ -18,7 +18,7 @@ const (
 type Engine interface {
 	// Name is the registry name and the receipt Engine.Name ("spektacular").
 	Name() string
-	// ContractRevision is stamped on every receipt ("spektacular-status/v1").
+	// ContractRevision is stamped on every receipt ("spektacular-status/v2").
 	ContractRevision() string
 	// Probe reports presence/version for the dashboard status card.
 	Probe(ctx context.Context) (ProbeResult, error)
@@ -55,6 +55,13 @@ type VersionedEngine interface {
 	EngineVersion() string
 }
 
+// ProvenanceEngine is implemented by an engine that names the exact command
+// reproducing the status a receipt was built from. Without it the receipt's
+// Provenance.Query is "<engine> <kind> status <artifact>".
+type ProvenanceEngine interface {
+	ProvenanceQuery(kind, artifact string) string
+}
+
 // artifactName is the name the observer polls runKey under.
 func artifactName(engine Engine, runKey string) string {
 	if namer, ok := engine.(ArtifactNamer); ok && namer != nil {
@@ -71,4 +78,14 @@ func engineVersion(engine Engine) string {
 		}
 	}
 	return engine.Name()
+}
+
+// provenanceQuery is the receipt's Provenance.Query for artifact of kind.
+func provenanceQuery(engine Engine, kind, artifact string) string {
+	if p, ok := engine.(ProvenanceEngine); ok && p != nil {
+		if q := p.ProvenanceQuery(kind, artifact); q != "" {
+			return q
+		}
+	}
+	return engine.Name() + " " + kind + " status " + artifact
 }

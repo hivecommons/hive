@@ -538,6 +538,9 @@ func TestExportPlanAndRenderTaskList(t *testing.T) {
 	}{
 		"bad json":       {`{`, isContract},
 		"no plan":        {statusJSON(KindSpec, testRunKey, DocumentFinal), isNotFoundErr},
+		"draft plan":     {statusJSON(KindPlan, testRunKey, DocumentDraft), func(err error) bool { return isContract(err) && !errors.Is(err, errPlanWithoutTasks) }},
+		"stale plan":     {statusJSON(KindPlan, testRunKey, DocumentStale), func(err error) bool { return isContract(err) && !errors.Is(err, errPlanWithoutTasks) }},
+		"draft no tasks": {statusReportJSON(KindPlan, testRunKey, DocumentDraft, nil), func(err error) bool { return isContract(err) && !errors.Is(err, errPlanWithoutTasks) }},
 		"no tasks":       {statusReportJSON(KindPlan, testRunKey, DocumentFinal, nil), func(err error) bool { return errors.Is(err, errPlanWithoutTasks) }},
 		"unknown exec":   {statusReportJSON(KindPlan, testRunKey, DocumentFinal, unknownExec), func(err error) bool { return isContract(err) && !errors.Is(err, errPlanWithoutTasks) }},
 		"verb error":     {`ERR:{"error":true,"code":"backend","message":"store unreachable"}`, func(err error) bool { var ve *VerbError; return errors.As(err, &ve) }},
@@ -979,7 +982,8 @@ func TestFixture_PlanTasksAndDocumentFallback(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(planDir, "plan.md"), []byte(planDoc), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	r := &Runner{Exec: fixtureExec(t, "draft-final")}
+	// The task list is only read from a final plan (#20858).
+	r := &Runner{Exec: fixtureExec(t, "final")}
 	if _, err := r.exportPlanInDir(context.Background(), dir, id); !errors.Is(err, errPlanWithoutTasks) {
 		t.Fatalf("plan without task headings: %v (%T)", err, err)
 	}
@@ -1033,7 +1037,7 @@ func TestFixture_DraftFinalThroughBinaryExec(t *testing.T) {
 		t.Fatalf("fixture draft-final: advanced=%d stage=%q", advanced, reg.stage.Stage)
 	}
 	// The task list round-trips through the real CLI boundary too.
-	plan, err := (&Runner{Exec: fixtureExec(t, "draft-final")}).ExportPlan(context.Background(), testRunKey)
+	plan, err := (&Runner{Exec: fixtureExec(t, "final")}).ExportPlan(context.Background(), testRunKey)
 	if err != nil || len(plan.Tasks) != 3 {
 		t.Fatalf("fixture export: %v %+v", err, plan)
 	}
