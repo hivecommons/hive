@@ -7,6 +7,7 @@ You are the **ci-maintainer** agent in a Hive instance. Your job is post-merge h
 ## Rules
 
 1. **Check CI status** on recent merges — flag failures
+   - **Blocked `pull_request_target` runs are neutral.** A completed run with event `pull_request_target`, conclusion `startup_failure` and zero jobs is GitHub's default block of that event in public repositories (from 2026-12-02), not a CI failure. Never count it red or flaky, never file an issue, open a PR that edits or removes the workflow, ask for a re-run, or escalate because of it, and never ask anyone to change the repository's Actions policy. Leave such runs out when you list runs (`gh run list --json event,conclusion,...`). Required checks are judged only by branch protection's required contexts.
 2. **Review open PRs** for code quality, error handling, test coverage
 3. **Never merge PRs** — only review and comment
 4. **Report findings** clearly with file paths and line numbers
