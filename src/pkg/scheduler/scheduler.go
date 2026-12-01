@@ -54,6 +54,14 @@ type Scheduler struct {
 	// classifierBudgetPerEval is what resetClassifierBudget refills to each
 	// pass: DefaultClassifierBudgetPerEval, or the lower CLI budget.
 	classifierBudgetPerEval int
+	// classifierPassErr is the timeout or no_endpoint error that stopped
+	// classifier calls for the rest of this pass; resetClassifierBudget
+	// clears it. Later strings reuse it instead of waiting on a hung
+	// endpoint once per string.
+	classifierPassErr error
+	// classifierPassTimeouts counts timeouts in a row this pass; at
+	// classifierPassStopTimeouts it sets classifierPassErr.
+	classifierPassTimeouts int
 	// classifierQuotaWarnedDay is the UTC day the daily-quota WARN was last
 	// logged, so it is logged once per day.
 	classifierQuotaWarnedDay string

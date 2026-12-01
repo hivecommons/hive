@@ -351,6 +351,39 @@ func retryableStatus(code int) bool {
 	return false
 }
 
+// classifierStatusErr is a non-200 reply from the classifier model endpoint.
+type classifierStatusErr struct{ code int }
+
+func (e *classifierStatusErr) Error() string {
+	return fmt.Sprintf("classifier model returned %d", e.code)
+}
+
+// ClassifierErrorReason names why a classifier call failed, as a short
+// token for logs and the audit trail: "timeout", "http_<status>",
+// "invalid_reply" (no usable verdict), "no_endpoint", or "error" for
+// anything else (connection refused, CLI failure). Empty for nil
+// (hivecommons/hive#20763).
+func ClassifierErrorReason(err error) string {
+	if err == nil {
+		return ""
+	}
+	var status *classifierStatusErr
+	var syntax *json.SyntaxError
+	msg := err.Error()
+	switch {
+	case strings.Contains(msg, "no model endpoint resolved"):
+		return "no_endpoint"
+	case isTimeoutErr(err):
+		return "timeout"
+	case errors.As(err, &status):
+		return fmt.Sprintf("http_%d", status.code)
+	case errors.As(err, &syntax), strings.Contains(msg, "classifier verdict invalid"),
+		strings.Contains(msg, "returned no choices"):
+		return "invalid_reply"
+	}
+	return "error"
+}
+
 // isTimeoutErr reports whether err is a request or dial timeout.
 func isTimeoutErr(err error) bool {
 	if errors.Is(err, context.DeadlineExceeded) {
@@ -380,7 +413,7 @@ func (c *openAIChatClient) completeOnce(ctx context.Context, body []byte) (strin
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		statusErr := fmt.Errorf("classifier model returned %d", resp.StatusCode)
+		statusErr := error(&classifierStatusErr{code: resp.StatusCode})
 		if retryableStatus(resp.StatusCode) {
 			return "", &transientClassifierErr{err: statusErr}
 		}

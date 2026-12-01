@@ -162,8 +162,12 @@ func installIoscanClassifier(sched ioscanClassifierSink, alerts ioscanClassifier
 		logger.Warn("ioscan classifier enabled but not running", "reason", cerr.Error(), "signed_out_cli", signedOut)
 	default:
 		sched.SetClassifier(ioscan.NewCachedClassifier(classifier, ioscan.DefaultClassifierCacheEntries), thresholds)
+		// An endpoint call starts no process, so it gets its own, larger
+		// per-pass call limit (#20763).
+		sched.SetClassifierBudgetPerEval(cl.EndpointCallsPerEvalOrDefault())
 		alert.clear()
-		logger.Info("ioscan semantic classifier enabled", "model", model, "endpoint_from", endpointSource, "fail_closed", classifierFailClosed)
+		logger.Info("ioscan semantic classifier enabled", "model", model, "endpoint_from", endpointSource,
+			"calls_per_eval", cl.EndpointCallsPerEvalOrDefault(), "fail_closed", classifierFailClosed)
 	}
 }
 
