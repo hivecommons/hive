@@ -512,6 +512,7 @@ func answerDrained(upstream net.Conn, status int) {
 func TestProxyHTTP_ReviewThreadLookupTransientFailure(t *testing.T) {
 	commentPath := "/repos/cncf/techdocs/pulls/comments/" + rtReplyID
 	commentJSON := fmt.Sprintf(`{"user":{"login":"nate"},"created_at":%q,"pull_request_url":"https://api.github.com/repos/cncf/techdocs/pulls/%d"}`, time.Now().Add(-time.Hour).UTC().Format(time.RFC3339), rtPR)
+	leakyReply := `{"body":"token gh` + `p_abcdefghijklmnopqrstuvwxyz"}`
 	cases := []struct {
 		name      string
 		agentName string
@@ -524,6 +525,9 @@ func TestProxyHTTP_ReviewThreadLookupTransientFailure(t *testing.T) {
 		// wantRetryMax wants a permanent 403.
 		wantRetryMin, wantRetryMax int
 		wantKept                   bool
+		// reply overrides the reply body; wantCode the permanent reason.
+		reply, wantCode string
+		ignoreKept      bool
 	}{
 		{name: "primary rate limit 403", agentName: rtOwner, status: http.StatusForbidden,
 			header:   map[string]string{"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "+847"},
@@ -540,6 +544,10 @@ func TestProxyHTTP_ReviewThreadLookupTransientFailure(t *testing.T) {
 		{name: "missing comment is permanent", agentName: rtOwner, status: http.StatusNotFound,
 			body: `{"message":"Not Found"}`},
 		{name: "ownership mismatch still refused and kept", agentName: "scanner", wantKept: true},
+		{name: "egress deny overrides a transient lookup failure", agentName: rtOwner, status: http.StatusBadGateway,
+			reply: leakyReply, wantCode: DenyReasonCredentialShape},
+		{name: "egress deny keeps an earlier permanent refusal", agentName: "scanner",
+			reply: leakyReply, wantCode: DenyReasonReviewThread, ignoreKept: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -585,6 +593,9 @@ func TestProxyHTTP_ReviewThreadLookupTransientFailure(t *testing.T) {
 			defer upstreamConn.Close()
 			go p.proxyHTTP(proxyClient, proxyUpstream, tc.agentName, agent.ModeIssuesAndPRs, agent.AgentCapabilities{})
 			body := `{"body":"Verified; fixed in abc123."}`
+			if tc.reply != "" {
+				body = tc.reply
+			}
 			go func() {
 				fmt.Fprintf(clientConn, "POST %s/replies HTTP/1.1\r\nHost: api.github.com\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", commentPath, len(body), body)
 			}()
@@ -610,11 +621,15 @@ func TestProxyHTTP_ReviewThreadLookupTransientFailure(t *testing.T) {
 					t.Fatalf("a transient lookup failure must not tell the agent to stop:\n%s", raw)
 				}
 			} else {
-				if resp.StatusCode != http.StatusForbidden || !strings.Contains(raw, "reason="+DenyReasonReviewThread+"\n") || resp.Header.Get("Retry-After") != "" {
-					t.Fatalf("want a permanent review_thread 403 with no Retry-After, got:\n%s", raw)
+				code := DenyReasonReviewThread
+				if tc.wantCode != "" {
+					code = tc.wantCode
+				}
+				if resp.StatusCode != http.StatusForbidden || !strings.Contains(raw, "reason="+code+"\n") || resp.Header.Get("Retry-After") != "" {
+					t.Fatalf("want a permanent %s 403 with no Retry-After, got:\n%s", code, raw)
 				}
 			}
-			if (len(refused) == 1) != tc.wantKept {
+			if !tc.ignoreKept && (len(refused) == 1) != tc.wantKept {
 				t.Fatalf("kept drafts = %d, want kept=%v", len(refused), tc.wantKept)
 			}
 		})
