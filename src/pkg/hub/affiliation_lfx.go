@@ -433,7 +433,10 @@ func (s *HubServer) lfxInsightsEnrich(u *SaaSUser, p topRepoProfile, assoc topRe
 	if err != nil && s.logger != nil {
 		s.logger.Debug("lfx insights lookup failed", "error", err)
 	}
-	if facts.KeepPeople {
+	// Until the derived project set is known (just after a restart, or while
+	// the listing has never been read), the pins alone would undercount, so
+	// the stored people facts are kept.
+	if facts.KeepPeople || s.lfxInsights.derivationPending(cfg) {
 		assoc.LFXContributions, assoc.LFXRole = u.LFXContributions, u.LFXRole
 	} else {
 		assoc.LFXContributions, assoc.LFXRole = facts.Contributions, facts.Role

@@ -199,15 +199,19 @@ The effective project set is derived from the hives that joined the hub
 - **Derived.** The union of the repos the registered hives manage, kept to
   public github.com repos. A hive must be on public github.com with a real
   org (the same hive rules as the DIBS repo feed), and each repo must be
-  verifiably public (the hub's cached, unauthenticated GitHub check). A
+  verifiably public (the hub's cached GitHub repo visibility check, shared
+  with the DIBS feed). A
   private repo, or one whose visibility is not known yet, is skipped, even on
   a hive marked public. LFX Insights has no route that maps a repo to its
   project, so the hub reads the project listing (`GET /v1-alpha/projects`,
   each project with its repository URLs) and matches repos on the hub. No
   fleet repo name is sent to LFX. The listing is read in the background,
   every `HIVE_HUB_LFX_INSIGHTS_PROJECT_MAP_TTL` (default `24h`), one page of
-  100 after another, for at most `HIVE_HUB_LFX_INSIGHTS_LIST_MAX_PAGES` pages,
-  and every page spends a request from the hourly limit. A repo that matches
+  100 after another, for at most `HIVE_HUB_LFX_INSIGHTS_LIST_MAX_PAGES` pages
+  and never more than half of `HIVE_HUB_LFX_INSIGHTS_HOURLY_LIMIT`, so one
+  listing always fits in an hour's budget. Every page spends a request from
+  that limit. Until the first listing after a start is read, a user's
+  refresh keeps their stored contribution total and role. A repo that matches
   no project stays unmatched until the next read (a cached negative answer).
   A failed read keeps the last good map and derived set and is retried after
   30 minutes. The hub re-matches the fleet against the kept map every 10
