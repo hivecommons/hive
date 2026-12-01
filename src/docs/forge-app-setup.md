@@ -360,7 +360,9 @@ for example an unreadable key file, builds no REST client and names
 - The Forgejo automerge sweep reads the collaborator permission endpoint,
   the sweeps read the issue timeline, and the close-on-merge sweep reads
   `GET /user` ([#19914](https://github.com/hivecommons/hive/issues/19914)).
-  The nightly Forgejo JWT lane (`.github/workflows/forgejo-jwt.yml`) calls
+  The Forgejo JWT live lane (its script is `forgejwt/testdata/forgejo-live.sh`
+  in [hivecommons/crux](https://github.com/hivecommons/crux); it ran nightly
+  here as `forgejo-jwt.yml` until #17004 and is to be re-homed there) calls
   each of them on Forgejo 17 with a JWT for a `sub=hive:rest` integration
   created as above, logs the status, and fails on an answer the hive does
   not handle ([#19920](https://github.com/hivecommons/hive/issues/19920)):
