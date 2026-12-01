@@ -197,23 +197,39 @@ The effective project set is derived from the hives that joined the hub
     effective = derived + HIVE_HUB_LFX_INSIGHTS_PROJECTS - HIVE_HUB_LFX_INSIGHTS_EXCLUDE
 
 - **Derived.** The union of the repos the registered hives manage, kept to
-  public github.com repos. A hive must be on public github.com with a real
+  public github.com repos. The hives are the hosted hive records plus hives
+  known only from their heartbeats (self-hosted spokes) that report
+  github.com explicitly; a spoke that reports no host is left out, as it may
+  be on GitHub Enterprise. A hive must be on public github.com with a real
   org (the same hive rules as the DIBS repo feed), and each repo must be
   verifiably public (the hub's cached GitHub repo visibility check, shared
   with the DIBS feed). A
   private repo, or one whose visibility is not known yet, is skipped, even on
-  a hive marked public. LFX Insights has no route that maps a repo to its
-  project, so the hub reads the project listing (`GET /v1-alpha/projects`,
-  each project with its repository URLs) and matches repos on the hub. No
-  fleet repo name is sent to LFX. The listing is read in the background,
-  every `HIVE_HUB_LFX_INSIGHTS_PROJECT_MAP_TTL` (default `24h`), one page of
-  100 after another, for at most `HIVE_HUB_LFX_INSIGHTS_LIST_MAX_PAGES` pages
-  and never more than half of `HIVE_HUB_LFX_INSIGHTS_HOURLY_LIMIT`, so one
-  listing always fits in an hour's budget. Every page spends a request from
-  that limit. Until the first listing after a start is read, a user's
-  refresh keeps their stored contribution total and role. A repo that matches
-  no project stays unmatched until the next read (a cached negative answer).
-  A failed read keeps the last good map and derived set and is retried after
+  a hive marked public. Each pass, before matching, the hub checks repos
+  with no visibility verdict yet itself, at most
+  `HIVE_HUB_LFX_INSIGHTS_VERIFY_PER_PASS` (default `50`), stopping at the
+  first rate limit or outage, so after a hub start the fleet is verified
+  within a pass or a few rather than waiting on lazy checks
+  ([#20989](https://github.com/hivecommons/hive/issues/20989)). LFX Insights has no route that maps a repo to its
+  project, and its listing filters only by project name, so the hub reads
+  the project listing (`GET /v1-alpha/projects`, each project with its
+  repository URLs) and matches repos on the hub. No fleet repo name is sent
+  to LFX. The listing is larger than one hour's request budget, so it is
+  walked in the background across refresh passes, one page of 100 after
+  another: the cursor and the partial map carry from pass to pass, and the
+  listing never spends more than half of
+  `HIVE_HUB_LFX_INSIGHTS_HOURLY_LIMIT` in any rolling hour (100 pages, so
+  10,000 projects, an hour at the default limit). A walk is bounded by
+  `HIVE_HUB_LFX_INSIGHTS_LIST_MAX_PAGES` (default `1000` pages); one that
+  hits the bound is marked `truncated`, logged as a warning and shown as a
+  warning on the admin report. The new map replaces the last good one when
+  the walk ends, and a new walk starts every
+  `HIVE_HUB_LFX_INSIGHTS_PROJECT_MAP_TTL` (default `24h`). Matches found
+  part way through a walk count at once. Until the first walk after a start
+  ends, a user's refresh keeps their stored contribution total and role. A
+  repo that matches no project stays unmatched until the next walk (a cached
+  negative answer). A failed page keeps the walk's progress and the last
+  good map and derived set, and the walk resumes from the failed page after
   30 minutes. The hub re-matches the fleet against the kept map every 10
   minutes, so a new hive's repo is picked up without a new read. A derived
   project drops off once no joined hive has managed a matching repo for one
@@ -232,7 +248,12 @@ Hub admins see the set at `GET /api/saas/admin/lfx-insights-projects`: the
 `effective` slugs, and for each project its `sources` (`pinned`, `derived`),
 the public fleet `repos` it was derived from, when it was last matched, and
 why it was `dropped` (`excluded`, `over_cap`), plus when the listing was read,
-when it is read next and the last error.
+when it is read next, the walk in progress, the last error, and
+`fleet_skipped`: how many hives and repos the fleet scan left out, by reason
+(`private_repos`, `unverified_repos`, `ghe_hives`, `unknown_host_hives`,
+`other_forge_hives`, `placeholder_hives`, `no_repo_hives`), as counts only,
+never names. `warnings` lists a truncated listing, a first walk still in
+progress and repos still awaiting a visibility verdict.
 
 When LFX ships a per-login route (linuxfoundation/insights#2573),
 `lfxinsights.Client.ContributorByGitHubLogin` is the one place that changes.
@@ -249,7 +270,8 @@ then the login is not sent.
 | `HIVE_HUB_LFX_INSIGHTS_EXCLUDE` | empty | LFX project slugs never read, even when pinned or derived, comma-separated (at most 200) |
 | `HIVE_HUB_LFX_INSIGHTS_AUTO_PROJECTS` | `true` | Derive projects from the joined hives' public repos while the source is on |
 | `HIVE_HUB_LFX_INSIGHTS_PROJECT_MAP_TTL` | `24h` | How long the repo-to-project map, and a derived project no hive matches any more, is kept (Go duration, `1h` to `168h`) |
-| `HIVE_HUB_LFX_INSIGHTS_LIST_MAX_PAGES` | `100` | Project listing pages (100 projects each) read per map refresh (at most `500`) |
+| `HIVE_HUB_LFX_INSIGHTS_LIST_MAX_PAGES` | `1000` | Bound on the pages (100 projects each) of one walk of the project listing (at most `5000`). Hitting it is a warning |
+| `HIVE_HUB_LFX_INSIGHTS_VERIFY_PER_PASS` | `50` | GitHub visibility checks a pass makes for fleet repos with no verdict yet (at most `500`) |
 | `HIVE_HUB_LFX_INSIGHTS_MAX_PROJECTS` | `40` | Cap on the effective project set (at most `200`) |
 | `HIVE_HUB_LFX_INSIGHTS_API_URL` | `https://api.insights.linuxfoundation.org` | API base URL; must be https |
 | `HIVE_HUB_LFX_INSIGHTS_HOURLY_LIMIT` | `200` | API requests in one hour (at most `3600`) |
