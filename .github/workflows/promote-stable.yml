@@ -144,43 +144,6 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Select cross-registry mirror target
-        id: registries
-        env:
-          OWNER: ${{ github.repository_owner }}
-        run: |
-          set -euo pipefail
-          if [ "$OWNER" = "kubestellar" ]; then
-            cross_org=hivecommons
-            cross_secret=GHCR_HIVECOMMONS_PAT
-          else
-            cross_org=kubestellar
-            cross_secret=GHCR_KUBESTELLAR_PAT
-          fi
-          echo "cross_org=${cross_org}" >> "$GITHUB_OUTPUT"
-          echo "cross_secret=${cross_secret}" >> "$GITHUB_OUTPUT"
-
-      - name: Check cross-registry credential before publishing
-        id: crosspat
-        if: env.DRY_RUN != 'true'
-        env:
-          CROSS_PAT: ${{ secrets[steps.registries.outputs.cross_secret] }}
-          CROSS_ORG: ${{ steps.registries.outputs.cross_org }}
-          CROSS_SECRET_NAME: ${{ steps.registries.outputs.cross_secret }}
-          OWNER: ${{ github.repository_owner }}
-        run: |
-          set -euo pipefail
-          if [ -n "$CROSS_PAT" ]; then
-            echo "available=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "available=false" >> "$GITHUB_OUTPUT"
-          if [ "$OWNER" = "hivecommons" ]; then
-            echo "::error::secret ${CROSS_SECRET_NAME} is not set, so this run cannot mirror stable to ghcr.io/${CROSS_ORG}; refusing a one-sided native promotion."
-            exit 1
-          fi
-          echo "::warning::secret ${CROSS_SECRET_NAME} is not set — a native stable promotion will skip the ghcr.io/${CROSS_ORG} mirror."
-
       - name: Evaluate and promote native stable tags
         id: native
         env:
@@ -189,26 +152,6 @@ jobs:
           OWNER: ${{ github.repository_owner }}
           IMAGE_PREFIX: ghcr.io/${{ github.repository_owner }}
         run: src/scripts/promote-stable.sh promote
-
-      - name: Log in to GHCR as the cross-org publisher
-        if: steps.crosspat.outputs.available == 'true'
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets[steps.registries.outputs.cross_secret] }}
-
-      - name: Mirror promoted stable tags into the cross-org registry
-        if: steps.crosspat.outputs.available == 'true'
-        env:
-          NATIVE_PREFIX: ghcr.io/${{ github.repository_owner }}
-          CROSS_PREFIX: ghcr.io/${{ steps.registries.outputs.cross_org }}
-        run: |
-          set -euo pipefail
-          for image in $IMAGE_NAMES; do
-            digest=$(docker buildx imagetools inspect "${NATIVE_PREFIX}/${image}:stable" --format '{{.Manifest.Digest}}')
-            src/scripts/promote-stable.sh mirror-stable "${CROSS_PREFIX}/${image}" "${NATIVE_PREFIX}/${image}@${digest}" "$DRY_RUN"
-          done
 
       - name: Record emergency exception on follow-up issue
         if: steps.native.outputs.promoted == 'true' && env.EMERGENCY_EXCEPTION_REASON != ''

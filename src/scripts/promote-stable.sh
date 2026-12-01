@@ -24,7 +24,6 @@ Subcommands:
   decide          Evaluate env-provided gate facts and print decision=<promote|hold>.
   promote         Resolve GHCR/GitHub evidence, evaluate, and optionally move stable.
   publish-stable  Move one IMAGE:stable to DIGEST after the monotonic guard passes.
-  mirror-stable   Move TARGET_IMAGE:stable from SOURCE_REF after the same guard passes.
 USAGE
 }
 
@@ -726,6 +725,5 @@ case ${1:-} in
   decide) normalized_decision ;;
   promote) promote ;;
   publish-stable) shift; [[ $# -eq 3 ]] || { usage; exit 2; }; publish_stable "$@" ;;
-  mirror-stable) shift; [[ $# -eq 3 ]] || { usage; exit 2; }; publish_stable_from_source "$@" ;;
   *) usage; exit 2 ;;
 esac
