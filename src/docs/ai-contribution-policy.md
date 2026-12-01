@@ -78,8 +78,12 @@ description. A hive's agents open PRs through the hive's GitHub App (see
 PR. The PR description ends with a footer naming the agent, backend and
 model, for example `-- hive: agent=quality backend=claude model=MODEL`.
 The `governor.attribution_trailer` setting controls the footer, and it is on
-by default. PRs sent through the contributor relay carry the same footer. Each
-agent signs off only the commits it authored, and credits issue authors with
+by default. PRs sent through the contributor relay carry the same footer.
+Comments and review replies an agent posts (`gh pr comment`, a reply in a
+review thread, a review body) end with the same trailer, applied by the GitHub
+proxy from the calling agent's identity. A trailer the agent wrote itself is
+replaced, and the trailer sits above the identity footer when there is one.
+Each agent signs off only the commits it authored, and credits issue authors with
 `Co-authored-by`, never with a sign-off.
 
 A project may also choose a commit trailer. The template's disclosure

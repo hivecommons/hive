@@ -43849,6 +43849,65 @@
           }
         }
       },
+      "/api/workflows/sticky-label-removal": {
+        "put": {
+          "tags": [
+            "Workflows"
+          ],
+          "summary": "Keep a whose-turn label a person removed off until the state changes or a new commit lands",
+          "description": "Owner only. Sets workflow.sticky_label_removal (hivecommons/hive#20979), default on, shown on Settings -> Repos next to the workflow row. Body {enabled}. Persists hive.yaml; the stage engine reads the live flag, so it takes effect on the next pass without a restart. Turning it off makes the hive re-add a removed label again and forgets what it recorded. Audited as workflow_sticky_label_removal; a no-op is not audited.",
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "enabled"
+                  ],
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "responses": {
+            "200": {
+              "description": "Saved (or already as requested)",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "properties": {
+                      "changed": {
+                        "type": "boolean"
+                      },
+                      "sticky_label_removal": {
+                        "type": "boolean"
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "400": {
+              "description": "Body is not {enabled: boolean}"
+            },
+            "403": {
+              "description": "Not an owner"
+            },
+            "500": {
+              "description": "The config could not be saved"
+            },
+            "503": {
+              "description": "Config unavailable"
+            }
+          }
+        }
+      },
       "/api/workflows/enabled": {
         "put": {
           "tags": [

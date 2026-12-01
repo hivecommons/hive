@@ -1,0 +1,108 @@
+package proxy
+
+import (
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+)
+
+const stampTestTrailer = "-- hive: agent=quality backend=claude model=opus"
+
+func testStamper(agent, body string) string {
+	if strings.Contains(body, "\n-- hive: agent=") {
+		return body
+	}
+	return body + "\n\n-- hive: agent=" + agent + " backend=claude model=opus"
+}
+
+func stampRequest(t *testing.T, p *GitHubProxy, method, path, body string) (string, *http.Request) {
+	t.Helper()
+	req, err := http.NewRequest(method, "https://api.github.com"+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.sanitizeAgentWriteProse(req, "quality", false); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := io.ReadAll(req.Body)
+	return string(got), req
+}
+
+func TestAgentCommentGetsAttributionTrailer(t *testing.T) {
+	reply := "Fixed in abc.\n<!-- hive:feedback-handled ids=1 -->"
+	want := reply + "\n\n" + stampTestTrailer
+	gql := func(q string, vars map[string]any) string {
+		return mustJSON(t, map[string]any{"query": q, "variables": vars})
+	}
+	cases := []struct {
+		name, method, path, body string
+		field                    []string
+	}{
+		{"thread reply", "POST", "/repos/o/r/pulls/5/comments/9/replies", mustJSON(t, map[string]any{"body": reply}), []string{"body"}},
+		{"thread reply without PR number", "POST", "/repos/o/r/pulls/comments/9/replies", mustJSON(t, map[string]any{"body": reply}), []string{"body"}},
+		{"PR conversation comment", "POST", "/repos/o/r/issues/5/comments", mustJSON(t, map[string]any{"body": reply}), []string{"body"}},
+		{"inline review comment", "POST", "/repos/o/r/pulls/5/comments", mustJSON(t, map[string]any{"body": reply, "path": "a.go", "line": 3}), []string{"body"}},
+		{"review body", "POST", "/repos/o/r/pulls/5/reviews", mustJSON(t, map[string]any{"body": reply, "event": "COMMENT"}), []string{"body"}},
+		{"comment edit", "PATCH", "/repos/o/r/issues/comments/7", mustJSON(t, map[string]any{"body": reply}), []string{"body"}},
+		{"GraphQL thread reply", "POST", "/graphql", gql("mutation($input: AddPullRequestReviewThreadReplyInput!){ addPullRequestReviewThreadReply(input:$input){ comment{id} } }",
+			map[string]any{"input": map[string]any{"pullRequestReviewThreadId": "T", "body": reply}}), []string{"variables", "input", "body"}},
+		{"GraphQL flat body variable", "POST", "/graphql", gql("mutation($id: ID!, $body: String!) { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: $id, body: $body}) { comment { id } } }",
+			map[string]any{"id": "T", "body": reply}), []string{"variables", "body"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newTestProxy()
+			p.SetAgentCommentStamper(testStamper)
+			got, req := stampRequest(t, p, tc.method, tc.path, tc.body)
+			if v := decodeField(t, []byte(got), tc.field...); v != want {
+				t.Errorf("%v = %q, want %q", tc.field, v, want)
+			}
+			if req.ContentLength != int64(len(got)) {
+				t.Errorf("ContentLength = %d, body is %d bytes", req.ContentLength, len(got))
+			}
+			// Sending the stamped body again changes nothing.
+			again, _ := stampRequest(t, p, tc.method, tc.path, got)
+			if again != got {
+				t.Errorf("second pass changed the body:\n%s\n%s", got, again)
+			}
+		})
+	}
+}
+
+func TestAgentCommentTrailerLeavesOtherWritesAlone(t *testing.T) {
+	cases := []struct{ name, method, path, body string }{
+		{"PR create", "POST", "/repos/o/r/pulls", `{"title":"t","body":"b"}`},
+		{"issue create", "POST", "/repos/o/r/issues", `{"title":"t","body":"b"}`},
+		{"empty review body", "POST", "/repos/o/r/pulls/5/reviews", `{"event":"APPROVE"}`},
+		{"non-comment GraphQL", "POST", "/graphql", `{"query":"mutation { createIssue(input:{}) { issue { id } } }","variables":{"body":"b"}}`},
+		{"not JSON", "POST", "/repos/o/r/issues/5/comments", `not json`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newTestProxy()
+			p.SetAgentCommentStamper(testStamper)
+			if got, _ := stampRequest(t, p, tc.method, tc.path, tc.body); strings.Contains(got, "\\n-- hive: agent=") {
+				t.Errorf("body was stamped: %s", got)
+			}
+		})
+	}
+	t.Run("no stamper installed", func(t *testing.T) {
+		p := newTestProxy()
+		body := `{"body":"hi"}`
+		if got, _ := stampRequest(t, p, "POST", "/repos/o/r/issues/5/comments", body); got != body {
+			t.Errorf("got %s", got)
+		}
+	})
+	t.Run("hive's own control-plane caller is not stamped", func(t *testing.T) {
+		p := newTestProxy()
+		p.SetAgentCommentStamper(testStamper)
+		req, _ := http.NewRequest("POST", "https://api.github.com/repos/o/r/issues/5/comments", strings.NewReader(`{"body":"hi"}`))
+		if err := p.sanitizeAgentWriteProse(req, internalCallerName, false); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := io.ReadAll(req.Body); string(got) != `{"body":"hi"}` {
+			t.Errorf("got %s", got)
+		}
+	})
+}

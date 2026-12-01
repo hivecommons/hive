@@ -396,6 +396,14 @@ new pass, posting its report as a PR comment, and the report never applies `veri
 verifier, which is how a reviewer records a deliberate skip (or applies the label by hand,
 with the reason in a comment). See [Label contract](#label-contract).
 
+A request in plain words, such as `/hive would like you to run the verification again`, is read
+as the command it asks for when the item's current state offers exactly one command that the
+words name. From a commenter with write access, the profile reply (`/verify`) hands off exactly
+as the literal command does. Anything else (a commenter without write access, a model reply
+verb, or words that name more than one command) is answered once with the exact command to type,
+and is not sent to the drafter as review feedback. Negated or long comments, and comments that name
+no command, are ordinary feedback and still reach the drafter.
+
 ### Which agent fills a profile
 
 The model's grant describes the profile's work (its tools and outputs). It does not give a
