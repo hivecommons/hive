@@ -3228,21 +3228,6 @@ function forgejoAPI(task, method, endpoint, body) {
   } catch (_) { throw new Error('Forgejo API request failed'); }
 }
 
-function forgejoIssueLabel(task, label, description, marker) {
-  const repo = `/repos/${task.repo}`;
-  try {
-    if (!Number.isInteger(task.number) || task.number <= 0) throw new Error('invalid issue number');
-    if (marker) forgejoAPI(task, 'POST', `${repo}/issues/${task.number}/comments`, { body: marker });
-    const labels = forgejoAPI(task, 'GET', `${repo}/labels`);
-    let found = Array.isArray(labels) && labels.find(item => item.name === label);
-    if (!found) found = forgejoAPI(task, 'POST', `${repo}/labels`, { name: label, color: 'd93f0b', description });
-    if (!found || !Number.isInteger(found.id)) throw new Error('label missing');
-    forgejoAPI(task, 'POST', `${repo}/issues/${task.number}/labels`, { labels: [found.id] });
-  } catch (_) {
-    console.error(`Could not apply '${label}' to ${task.repo}#${task.number} on Forgejo`);
-  }
-}
-
 const CLI_READY_POLL_MS = 2000;
 const CLI_READY_TIMEOUT_MS = 600000;
 const CONTAINER_NAME = process.env.HIVE_CONTAINER_NAME || 'hive-contributor';
@@ -8134,11 +8119,9 @@ function postUnaddressedNotesComment(prURL, notes) {
     notes.map(n => `- ${n}`).join('\n') +
     '\n\n<sub>-- hive contributor relay (#7879)</sub>';
   if (currentTask && currentTask.forge === 'forgejo') {
-    try {
-      const prefix = `${forgejoBase(currentTask)}/${currentTask.repo}/pulls/`;
-      if (!prURL.startsWith(prefix) || !/^\d+$/.test(prURL.slice(prefix.length))) throw new Error('invalid PR');
-      forgejoAPI(currentTask, 'POST', `/repos/${currentTask.repo}/issues/${prURL.slice(prefix.length)}/comments`, { body });
-    } catch (_) { console.error('Could not post advisor notes to Forgejo'); }
+    // A Forgejo task credential carries no write:issue scope, and a PR
+    // comment is an issue comment on Forgejo, so the notes stay in the log.
+    console.log(`Not posting ${notes.length} unaddressed advisor note(s) to ${prURL}: a Forgejo task credential carries no write:issue scope`);
     return;
   }
   try {
@@ -8197,8 +8180,7 @@ function markIssueLabel(task, reason, label, description, issueTag, beforeLabel)
     return;
   }
   if (task.forge === 'forgejo') {
-    const marker = issueTag === 'blocked' && !BLOCKED_REASON_NAMES_TARGET.test(reason || '') ? ownerActionMarker(reason) : '';
-    forgejoIssueLabel(task, label, description, marker);
+    console.log(`Task ${task.task_id}: ${issueTag} verdict on ${task.repo}#${task.number}, but a Forgejo task credential carries no write:issue scope, so the relay leaves the '${label}' label to a human; the hub's cooldown holds the issue`);
     return;
   }
   let token = null;
@@ -8290,7 +8272,7 @@ function markIssueAlreadyDone(task, reason) {
     return;
   }
   if (task.forge === 'forgejo') {
-    forgejoIssueLabel(task, ALREADY_DONE_WORKFLOW_LABEL, 'Hive contributor found this issue already resolved; remove if work remains');
+    console.log(`Task ${task.task_id}: already-done verdict on ${task.repo}#${task.number}, but a Forgejo task credential carries no write:issue scope, so the relay leaves the '${ALREADY_DONE_WORKFLOW_LABEL}' label to the hub or a human; the hub's already-done hold suppresses re-offer (#8477)`);
     return;
   }
   let token = null;

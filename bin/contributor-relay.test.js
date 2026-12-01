@@ -14418,11 +14418,10 @@ test('Forgejo refuses non-numeric issue numbers before accepting credentials', (
   } finally { teardown(relay); }
 });
 
-test('Forgejo PR attribution and labels use scoped API with header only on stdin', () => {
+test('Forgejo PR attribution uses scoped API with header only on stdin, and verdicts write no issue state', () => {
   const relay = loadRelay({ forgejoResponse: input => {
     if (input.includes('/api/v1/user')) return { login: 'forge-user' };
     if (input.includes('/pulls/12')) return { user: { login: 'forge-user' }, head: { ref: 'hive-task/fj-2' }, created_at: new Date().toISOString() };
-    if (input.includes('/labels') && !input.includes('/issues/')) return [{ id: 3, name: 'blocked' }];
     return {};
   } });
   try {
@@ -14432,10 +14431,14 @@ test('Forgejo PR attribution and labels use scoped API with header only on stdin
     assert.strictEqual(finding.url, 'https://forge.example:3000/acme/widgets/pulls/12');
     assert.strictEqual(finding.evidence.status, relay.PR_ATTRIBUTION_UNKNOWN);
     assert.strictEqual(finding.suppressesVerdict, false);
+    // A Forgejo task credential carries no write:issue scope, so even a hub
+    // that grants issues:write for GitHub tasks gets no Forgejo issue writes.
     relay.getHubs()[0].permissions = ['issues:write'];
     relay.markIssueBlocked(task, 'waiting on a release');
+    relay.markIssueAlreadyDone(task, 'fixed by PR #11');
     const calls = relay.__execFileSyncCalls.filter(c => c.bin === 'curl');
-    assert.ok(calls.some(c => c.opts.input.includes('/issues/7/labels')));
+    assert.ok(calls.length > 0);
+    assert.ok(!calls.some(c => /\/issues\/|\/labels/.test(c.opts.input)), 'no Forgejo issue comment or label call');
     for (const call of calls) {
       assert.strictEqual(call.args[0], '-q');
       assert.ok(!call.args.includes('-L') && !call.args.includes('--location'));

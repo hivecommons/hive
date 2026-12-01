@@ -395,10 +395,16 @@ integration for **each** repository.
    audience from every other integration and grant only the permissions
    needed for contributor work. The claim rule is
    `sub=hive:relay-contributor`, which no hive tier token carries.
+   A contributor task clones, pushes a branch and opens a pull request, so
+   it needs `write:repository`, plus `read:user` for the identity check
+   below. Do not grant `write:issue`: the task never comments on or labels
+   issues, so a `blocked` or already-done verdict leaves its label to the
+   hive or a person, and the relay keeps unaddressed advisor notes in its
+   log instead of posting them on the PR.
 
    ```sh
    forgejo admin user create-authorized-integration --username relay-bot --name hive-contributor-repo \
-     --issuer https://keys.example.com --scope write:repository,write:issue,read:user,read:organization \
+     --issuer https://keys.example.com --scope write:repository,read:user,read:organization \
      --repo <owner/repo> --claim-eq sub=hive:relay-contributor
    ```
 

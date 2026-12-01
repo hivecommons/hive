@@ -65,6 +65,12 @@ func TestForgejoContributorCatalogQueueAndSelection(t *testing.T) {
 	if len(repos) != 1 || repos[0].ID != "forgejo/code.example.com/myorg/review" {
 		t.Fatalf("catalog = %+v", repos)
 	}
+	// A Forgejo repository with its audience is offered, never also refused.
+	// The one without an audience is refused for the missing credential.
+	refused := s.contributeRefusedRepositories()
+	if len(refused) != 1 || refused[0].FullName != "myorg/testsuite" || refused[0].Reason != filterMissingForgejoCredential {
+		t.Fatalf("refused = %+v, want only myorg/testsuite as missing_forgejo_credential", refused)
+	}
 	if queue := hub.ReadyQueue(readyQueueDefaultLimit); len(queue) != 1 || queue[0].Repo != "myorg/review" {
 		t.Fatalf("queue = %+v", queue)
 	}

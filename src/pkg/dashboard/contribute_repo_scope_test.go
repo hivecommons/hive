@@ -403,8 +403,8 @@ func TestContributeRepositories_RefusedStatesReason(t *testing.T) {
 	if len(refused) != 1 {
 		t.Fatalf("mixed hive must refuse only the Forgejo repository: %+v", refused)
 	}
-	if r := refused[0]; r.FullName != "myorg/review" || r.Forge != config.ForgeForgejo || r.Host != "code.example.com" || r.Reason != filterUnsupportedForge {
-		t.Fatalf("refused Forgejo repository = %+v, want myorg/review on forgejo code.example.com, unsupported_forge", r)
+	if r := refused[0]; r.FullName != "myorg/review" || r.Forge != config.ForgeForgejo || r.Host != "code.example.com" || r.Reason != filterMissingForgejoCredential {
+		t.Fatalf("refused Forgejo repository = %+v, want myorg/review on forgejo code.example.com, missing_forgejo_credential", r)
 	}
 
 	s.deps.Config.Project.RepoPolicies = nil

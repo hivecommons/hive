@@ -853,10 +853,11 @@ func (s *Server) contributeRefusedRepositories() []contributeRefusedRepository {
 		if u, err := url.Parse(cfg.ForgeURLForRepo(full)); err == nil {
 			host = strings.ToLower(u.Host)
 		}
+		_, _, _, eligible := contributorRepoIdentity(cfg, full)
 		reason := ""
 		switch {
-		case !cfg.RepoOnGitHub(full):
-			reason = filterUnsupportedForge
+		case !eligible:
+			reason = contributorRepoRefusal(cfg, full)
 		case config.MatchesAny(r.full, disabled) || config.MatchesAny(r.name, disabled):
 			reason = filterDisabledRepo
 		default:
