@@ -12,8 +12,10 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/hive/crux/cruxtest"
 	"github.com/hivecommons/hive/pkg/config"
 	githubrelay "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/governor"
 	"github.com/hivecommons/hive/pkg/taskworkflow"
 )
 
@@ -132,6 +134,72 @@ func TestTaskWorkflowSettingsDefaults(t *testing.T) {
 		s.RetentionRuns != config.DefaultWorkflowTasksRetentionRuns ||
 		s.RetentionDays != config.DefaultWorkflowTasksRetentionDays {
 		t.Fatalf("defaults %+v", s)
+	}
+}
+
+func TestTaskWorkflowValidationAgentWarnings(t *testing.T) {
+	yes := true
+	cfg := &config.Config{}
+	cfg.AgentSandbox.Enabled = true
+	cfg.Agents = map[string]config.AgentConfig{
+		"scheduled": {Sandbox: &config.AgentSandboxOverride{Enabled: &yes}},
+		"paused":    {},
+		"no-opt-in": {},
+	}
+	cfg.Governor.Modes = map[string]config.ModeConfig{
+		"idle": {Cadences: map[string]config.Cadence{
+			"scheduled": "15m", "paused": "paused",
+		}},
+	}
+	b, _ := newDepsTestBoot(t, cfg)
+	b.agentMgr = cruxtest.NewRuntime(cfg.Agents, b.logger, crux.ProjectContext{})
+	b.gov = governor.New(cfg.Governor, cfg.Agents, b.logger)
+	b.gov.UpdateAgents(cfg.Agents)
+	eng, err := taskworkflow.NewEngine(taskworkflow.EngineOptions{
+		Store: taskworkflow.OpenStore(t.TempDir()),
+		Env:   b.taskWorkflowEnv,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	validate := func(agent string) map[string]bool {
+		t.Helper()
+		w, err := taskworkflow.Parse([]byte("apiVersion: workflow.hivecommons.dev/v1alpha1\nkind: TaskWorkflow\nmetadata: {name: test}\nspec:\n  steps:\n    - {id: run, agent: " + agent + ", prompt: work}\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		codes := map[string]bool{}
+		for _, d := range taskworkflow.Validate(w, eng.Env()) {
+			codes[d.Code] = true
+		}
+		return codes
+	}
+	for _, tc := range []struct {
+		name             string
+		cadence, sandbox bool
+		unknown          bool
+	}{
+		{"scheduled", true, true, false},
+		{"paused", false, false, false},
+		{"no-opt-in", false, false, false},
+		{"missing", false, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := validate(tc.name)
+			if got[taskworkflow.CodeAgentHasCadence] != tc.cadence ||
+				got[taskworkflow.CodeSandboxAgent] != tc.sandbox ||
+				got[taskworkflow.CodeUnknownAgent] != tc.unknown {
+				t.Fatalf("diagnostics = %v", got)
+			}
+		})
+	}
+
+	// Validation must reflect changes after the engine was constructed.
+	cfg.AgentSandbox.Enabled = false
+	cfg.Governor.Modes["idle"] = config.ModeConfig{Cadences: map[string]config.Cadence{"scheduled": "paused"}}
+	b.gov.UpdateConfig(cfg.Governor)
+	if got := validate("scheduled"); got[taskworkflow.CodeAgentHasCadence] || got[taskworkflow.CodeSandboxAgent] {
+		t.Fatalf("diagnostics after disabling cadence and sandbox = %v", got)
 	}
 }
 

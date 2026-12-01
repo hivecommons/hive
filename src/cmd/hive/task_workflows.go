@@ -131,6 +131,36 @@ func taskWorkflowNotifyConfig(c config.WorkflowTasksConfig) taskworkflow.NotifyC
 	return taskworkflow.NotifyConfig{Enabled: c.NotifyOn(), AllowedPrivateHosts: c.NotifyAllowedPrivateHosts()}
 }
 
+// taskWorkflowEnv snapshots the governor's current per-target schedules and
+// the global sandbox gate for one validation.
+func (b *boot) taskWorkflowEnv() taskworkflow.Env {
+	var cadences map[string]governor.AgentCadence
+	if b.gov != nil {
+		cadences = b.gov.GetState().Cadences
+	}
+	b.lockCfg()
+	sandbox := b.cfg.AgentSandbox
+	b.unlockCfg()
+	return taskworkflow.Env{
+		AgentExists: func(name string) bool {
+			p, err := b.agentMgr.GetStatusFast(name)
+			return err == nil && p != nil
+		},
+		AgentHasCadence: func(name string) bool {
+			for _, cadence := range cadences {
+				if cadence.Agent == name && !cadence.Paused {
+					return true
+				}
+			}
+			return false
+		},
+		AgentSandboxed: func(name string) bool {
+			p, err := b.agentMgr.GetStatusFast(name)
+			return err == nil && p != nil && p.Config.SandboxEnabled(sandbox)
+		},
+	}
+}
+
 // startTaskWorkflows starts the runner when the feature is on. It returns
 // the engine (nil when off) so the dashboard can be handed it.
 func (b *boot) startTaskWorkflows() *taskworkflow.Engine {
@@ -180,12 +210,7 @@ func (b *boot) startTaskWorkflows() *taskworkflow.Engine {
 		Audit:    audit,
 		Logger:   b.logger,
 		Settings: func() taskworkflow.Settings { return *settings.Load() },
-		Env: func() taskworkflow.Env {
-			return taskworkflow.Env{AgentExists: func(n string) bool {
-				p, err := mgr.GetStatusFast(n)
-				return err == nil && p != nil
-			}}
-		},
+		Env:      b.taskWorkflowEnv,
 	})
 	if err != nil {
 		if b.logger != nil {
