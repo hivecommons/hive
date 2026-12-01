@@ -728,6 +728,10 @@ workflow:
         prompt_template: ""  # default: the built-in prompt
       techdocs-verifier:
         disabled: true       # never dispatch automatically
+    handoff_retry:           # a hand-off the agent did not start (below)
+      max_attempts: 2        # default; automatic hand-offs of one item and state, the first included
+      cooldown: 30m          # default; wait before the retry goes back to the same agent, doubled per attempt
+      max_cooldown: 6h       # default; ceiling of the doubled wait
 ```
 
 An unset `agent` resolves to an enabled agent named after the profile, else the first enabled
@@ -812,12 +816,29 @@ The hand-off is recorded `not_started`, with the reason, when:
 A hand-off that was not started releases the issue claim its agent took, logs
 `workflow dispatch: hand-off not started` with the reason and what comes next, and is no
 longer "done" (`WorkflowDispatchLog.Done`), so the next pass plans it again for a **different**
-agent that qualifies (`WorkflowDispatchNeed.Exclude`): one automatic retry
-(`WorkflowDispatchMaxAttempts` = 2 hand-offs in all, the owner's manual sends included). If no
-other agent qualifies, or the retry is not started either, the item waits for the owner's
-**Send to *profile***. The retry's prompt names the earlier agent and the reason. A hand-off
-to an agent that could never have done the work counts as no attempt and does not exclude the
-agent, so it is picked once its mode allows.
+agent that qualifies (`WorkflowDispatchNeed.Exclude`). The retry's prompt names the earlier agent
+and the reason. A hand-off to an agent that could never have done the work counts as no attempt
+and does not exclude the agent, so it is picked once its mode allows.
+
+**When only one agent qualifies** (hivecommons/hive#20877), the retry goes back to the agent that
+already tried, after a cooldown (`workflow.dispatch.handoff_retry.cooldown`, default 30m) measured
+from when the hand-off was found not started and doubled with each attempt up to `max_cooldown`
+(default 6h) (`scheduler.WorkflowHandoffRetryPolicy`). The retry's prompt tells the agent the item
+comes back to it and why. It is never made while the agent is paused or the governor holds it back
+(the pass's eligibility gate), or while the item carries `hold`, `do-not-merge/hold` or
+`needs-human` (`WorkflowHandoffHoldLabels`). Until then the pass logs
+`workflow dispatch: item not handed off` with the reason and when the retry is due. Before this,
+such an item was skipped on every pass with no retry and no person told.
+
+**When the attempts run out** (`handoff_retry.max_attempts`, default 2 =
+`WorkflowDispatchMaxAttempts` hand-offs in all, to any agent), the pass parks the item once
+(`parkExhaustedWorkflowHandoffs`): it adds the `needs-human` label and posts one comment saying how
+many hand-offs were not started, the last reason, and that **Send to *profile*** sends it again.
+The park is stored on the record (`parked_at`) only once the comment is posted, so a failed write
+is tried again on the next pass and a parked item is never commented on twice. The owner's
+**Send to *profile*** writes its record under the same key the pass plans with (the qualified
+`owner/repo#N|profile|state`, #18902) as a first attempt, so the attempt count and the park start
+over.
 
 **Recovery of records from before this was tracked.** A record with no `status` is a hand-off
 whose kick landed and of which nothing more is known. It blocks re-planning as before until

@@ -1418,6 +1418,14 @@ data:
 #         prompt_template: ""  # default: the built-in dispatch prompt
 #       techdocs-verifier:
 #         disabled: false    # true: never dispatch automatically (Send to … still works)
+#     handoff_retry:         # a hand-off the agent did not start (docs/design/workflow-models.md)
+#       max_attempts: 2      # automatic hand-offs of one item and state, the first included;
+#                            # then the item is parked with needs-human and one comment.
+#                            # Send to <profile> starts the count over.
+#       cooldown: 30m        # wait before the retry goes back to the same agent (only one qualifies);
+#                            # doubles per attempt. Never while the agent is paused or the item
+#                            # carries hold or needs-human.
+#       max_cooldown: 6h     # ceiling of the doubled wait
 
 # Customers (docs/design/customers.md): one profile per person, built from
 # what the hive already holds. Dashboard users and people added by hand are

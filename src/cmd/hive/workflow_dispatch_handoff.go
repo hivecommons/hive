@@ -194,7 +194,7 @@ func reviewWorkflowHandoffs(cfg *config.Config, dlog *scheduler.WorkflowDispatch
 		releaseWorkflowDispatchClaim(cfg, ledger, d, e.Agent)
 		if logger != nil {
 			logger.Warn("workflow dispatch: hand-off not started", "item", ref, "profile", next.Profile, "state", next.State,
-				"agent", next.Agent, "reason", next.Reason, "attempts", next.Attempts, "next", scheduler.WorkflowHandoffNext(next))
+				"agent", next.Agent, "reason", next.Reason, "attempts", next.Attempts, "next", workflowHandoffRetryPolicy(cfg).Next(next))
 		}
 	}
 	return seen
@@ -229,6 +229,7 @@ func (rt *workflowDispatchRuntime) notStarted(cfg *config.Config, logger *slog.L
 	seen := rt.seen
 	rt.mu.Unlock()
 	dlog := rt.dispatchLog(cfg, logger)
+	pol := workflowHandoffRetryPolicy(cfg)
 	now := time.Now()
 	for _, e := range entries {
 		if !seen[workflowHandoffSeenKey(e.Ref, e.Profile, e.State)] {
@@ -237,7 +238,7 @@ func (rt *workflowDispatchRuntime) notStarted(cfg *config.Config, logger *slog.L
 		repo, number := splitWorkflowRef(e.Ref)
 		h := dashboard.WorkflowDispatchHandoff{
 			Ref: e.Ref, Repo: qualifyClaimRepo(cfg.Project.Org, repo), Number: number, Profile: e.Profile, State: e.State,
-			Agent: e.Agent, Reason: e.Reason, At: e.At, Attempts: e.Attempts, Retrying: e.Retryable(), Next: scheduler.WorkflowHandoffNext(e),
+			Agent: e.Agent, Reason: e.Reason, At: e.At, Attempts: e.Attempts, Retrying: pol.Retryable(e), Next: pol.Next(e),
 		}
 		workflowHandoffReasonOrigin(&h, e, dlog, now)
 		out = append(out, h)

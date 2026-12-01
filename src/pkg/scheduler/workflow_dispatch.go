@@ -140,6 +140,13 @@ const (
 	// WorkflowSkipNotStarted prefixes the reason of an item whose earlier
 	// hand-off was not started and that no other agent can take.
 	WorkflowSkipNotStarted = "earlier hand-off not started and no other agent qualifies"
+	// WorkflowSkipCooldown prefixes the reason of an item whose earlier
+	// hand-off was not started, that only the agent that tried can take,
+	// and whose retry cooldown has not passed (hivecommons/hive#20877).
+	WorkflowSkipCooldown = "earlier hand-off not started; retrying the same agent after the cooldown"
+	// WorkflowSkipHeld prefixes the reason of an item that would go back to
+	// the same agent but carries a hold or needs-human label.
+	WorkflowSkipHeld = "earlier hand-off not started; item held for a person"
 )
 
 // WorkflowDispatchPlanDeps are the decisions PlanWorkflowDispatch defers.
@@ -164,6 +171,14 @@ type WorkflowDispatchPlanDeps struct {
 	// RetryAgent resolves the agent for the retry of a hand-off the agents
 	// in tried did not start: never one of them.
 	RetryAgent func(d github.WorkflowDispatch, tried []string) (string, bool)
+	// SameAgentRetry, when set, lets the retry go back to the agent that
+	// already tried when RetryAgent finds no other one, once the policy's
+	// cooldown passed since the hand-off was found not started, and never
+	// while the item carries a hold or needs-human label
+	// (hivecommons/hive#20877). Nil keeps the item for the owner.
+	SameAgentRetry *WorkflowHandoffRetryPolicy
+	// Now is the time the cooldown is measured against (zero: time.Now).
+	Now time.Time
 }
 
 // PlanWorkflowDispatch decides which owned items to hand off now. Items
@@ -222,10 +237,28 @@ func PlanWorkflowDispatch(items []github.WorkflowDispatch, deps WorkflowDispatch
 			}
 		}
 		if prior != nil && len(prior.Tried) > 0 {
-			// The retry goes to a different agent, or to nobody.
+			// The retry goes to a different agent, else back to the agent
+			// that tried when it is the only one and the policy allows it,
+			// else to nobody.
+			first := agent
 			agent, ok = "", false
 			if deps.RetryAgent != nil {
 				agent, ok = deps.RetryAgent(d, prior.Tried)
+			}
+			if !ok && deps.SameAgentRetry != nil && containsString(prior.Tried, first) {
+				if held := workflowHandoffHeld(d.Labels); held != "" {
+					skips = append(skips, WorkflowDispatchSkip{Ref: ref, Profile: d.Target.Profile, Reason: WorkflowSkipHeld + " (" + held + "): " + prior.Reason, Replayed: prior})
+					continue
+				}
+				now := deps.Now
+				if now.IsZero() {
+					now = time.Now()
+				}
+				if at := deps.SameAgentRetry.SameAgentRetryAt(*prior); now.Before(at) {
+					skips = append(skips, WorkflowDispatchSkip{Ref: ref, Profile: d.Target.Profile, Reason: WorkflowSkipCooldown + " (" + first + " at " + at.UTC().Format(time.RFC3339) + "): " + prior.Reason, Replayed: prior})
+					continue
+				}
+				agent, ok = first, true
 			}
 			if !ok {
 				skips = append(skips, WorkflowDispatchSkip{Ref: ref, Profile: d.Target.Profile, Reason: WorkflowSkipNotStarted + ": " + prior.Reason, Replayed: prior})
@@ -316,6 +349,8 @@ func defaultWorkflowDispatchTemplate(c WorkflowDispatchCandidate) string {
 	b.WriteString("\n\nStarted by: ${TRIGGER}.\n")
 	if c.Prior != nil && c.Prior.Agent != "" && c.Prior.Agent != c.Agent {
 		fmt.Fprintf(&b, "An earlier hand-off of this item to %s was not started (%s), so it comes to you.\n", c.Prior.Agent, c.Prior.Reason)
+	} else if c.Prior != nil && c.Prior.Agent == c.Agent && c.Prior.Reason != "" {
+		fmt.Fprintf(&b, "An earlier hand-off of this item to you was not started (%s), and no other agent qualifies, so it comes back to you. Do the deliverable this time, or stand down with the reason as described below.\n", c.Prior.Reason)
 	}
 	b.WriteString("\n")
 	if len(d.Target.Instructions) > 0 {
@@ -551,6 +586,10 @@ type WorkflowDispatchEntry struct {
 	Tried    []string `json:"tried,omitempty"`
 	// CheckedAt is when Status was last decided.
 	CheckedAt *time.Time `json:"checked_at,omitempty"`
+	// ParkedAt is when the item was parked for a person because the
+	// automatic hand-offs ran out (needs-human and one comment,
+	// hivecommons/hive#20877); nil until then, so it is parked once.
+	ParkedAt *time.Time `json:"parked_at,omitempty"`
 }
 
 // workflowDispatchLogMax bounds the durable log; past it the oldest
@@ -707,6 +746,9 @@ func mergeMigratedEntries(a, b WorkflowDispatchEntry) WorkflowDispatchEntry {
 		tried = appendUnique(tried, t)
 	}
 	win.Tried = tried
+	if win.ParkedAt == nil {
+		win.ParkedAt = lose.ParkedAt
+	}
 	return win
 }
 

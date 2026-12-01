@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 )
 
 // WorkflowDispatchConfig is the `workflow.dispatch:` block: which hive agent
@@ -22,6 +23,10 @@ import (
 //	        prompt_template: ""       # default: the built-in dispatch prompt
 //	      techdocs-verifier:
 //	        disabled: true            # never dispatch this profile automatically
+//	    handoff_retry:
+//	      max_attempts: 2             # hand-offs of one item and state, the first included
+//	      cooldown: 30m               # wait before a retry to the same agent; doubles per attempt
+//	      max_cooldown: 6h            # ceiling of the doubled wait
 type WorkflowDispatchConfig struct {
 	// Enabled turns automatic dispatch on. Nil means true: a model that
 	// declares a dispatch target and a fleet with an agent to fill it
@@ -29,6 +34,58 @@ type WorkflowDispatchConfig struct {
 	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
 	// Profiles maps a model profile name to its hive-side settings.
 	Profiles map[string]WorkflowDispatchProfile `yaml:"profiles,omitempty" json:"profiles,omitempty"`
+	// HandoffRetry bounds the automatic retries of a hand-off the agent
+	// did not start (hivecommons/hive#20877).
+	HandoffRetry WorkflowHandoffRetryConfig `yaml:"handoff_retry,omitempty" json:"handoff_retry,omitzero"`
+}
+
+// WorkflowHandoffRetryConfig is `workflow.dispatch.handoff_retry`. A hand-off
+// that was not started goes to a different agent that qualifies at once;
+// when the only agent that qualifies is the one that already tried, it goes
+// back to that agent after a cooldown that doubles with each attempt
+// (never while the agent is paused or the item carries a hold or
+// needs-human label). Once MaxAttempts hand-offs were not started the item
+// is parked for a person with the needs-human label and one comment.
+type WorkflowHandoffRetryConfig struct {
+	// MaxAttempts is how many hand-offs of one item and state the hive
+	// makes on its own, the first included (default 2). The owner's
+	// "Send to <profile>" starts the count over.
+	MaxAttempts int `yaml:"max_attempts,omitempty" json:"max_attempts,omitempty"`
+	// Cooldown is the wait before the first retry to the same agent
+	// (default 30m); each later retry waits twice as long as the one before.
+	Cooldown string `yaml:"cooldown,omitempty" json:"cooldown,omitempty"`
+	// MaxCooldown caps the doubled wait (default 6h).
+	MaxCooldown string `yaml:"max_cooldown,omitempty" json:"max_cooldown,omitempty"`
+}
+
+// Defaults for workflow.dispatch.handoff_retry.
+const (
+	DefaultWorkflowHandoffMaxAttempts = 2
+	DefaultWorkflowHandoffCooldown    = 30 * time.Minute
+	DefaultWorkflowHandoffMaxCooldown = 6 * time.Hour
+)
+
+// EffectiveMaxAttempts is MaxAttempts, or the default when unset or below 1.
+func (c WorkflowHandoffRetryConfig) EffectiveMaxAttempts() int {
+	if c.MaxAttempts < 1 {
+		return DefaultWorkflowHandoffMaxAttempts
+	}
+	return c.MaxAttempts
+}
+
+// EffectiveCooldown parses Cooldown (default 30m).
+func (c WorkflowHandoffRetryConfig) EffectiveCooldown() time.Duration {
+	return parseDurationOr(c.Cooldown, DefaultWorkflowHandoffCooldown)
+}
+
+// EffectiveMaxCooldown parses MaxCooldown (default 6h), never below the
+// cooldown itself.
+func (c WorkflowHandoffRetryConfig) EffectiveMaxCooldown() time.Duration {
+	m := parseDurationOr(c.MaxCooldown, DefaultWorkflowHandoffMaxCooldown)
+	if base := c.EffectiveCooldown(); m < base {
+		return base
+	}
+	return m
 }
 
 // WorkflowDispatchProfile is one profile's hive-side dispatch settings.

@@ -536,10 +536,24 @@ hand-off is marked **not started**, with the reason, when:
   covering the issue (for the verifier: no new comment on the draft);
 - nothing is known about the turn (the hive restarted) and 2 hours have passed.
 
-The hive then releases the claim that agent held and hands the item, once, to a different
-agent that has the rights. If no other agent has them, or the second agent does not start
-either, the item waits for an owner: use **Send to techdocs-drafter**. There is no further
-automatic retry, so an agent that keeps declining cannot loop.
+The hive then releases the claim that agent held and hands the item to a different agent
+that has the rights. If no other agent has them, it hands the item back to the same agent
+after a cooldown (30 minutes by default, doubled for each later attempt), but never while the
+agent is paused or the item carries `hold` or `needs-human`. The number of automatic
+hand-offs is bounded (2 by default, the first included). When they run out, the hive labels
+the item `needs-human` and posts one comment with how many hand-offs were not started, the
+last reason and how to resend it: use **Send to techdocs-drafter**, which starts the count
+over. An agent that keeps declining cannot loop. The bounds are
+`workflow.dispatch.handoff_retry` in `hive.yaml`:
+
+```yaml
+workflow:
+  dispatch:
+    handoff_retry:
+      max_attempts: 2   # automatic hand-offs of one item and state, the first included
+      cooldown: 30m     # wait before the retry goes back to the same agent; doubles per attempt
+      max_cooldown: 6h  # ceiling of the doubled wait
+```
 
 A hand-off that was not started is visible while the item waits:
 

@@ -32,8 +32,11 @@ import (
 // declined, when its turn ended and the deliverable has not shown up within
 // WorkflowHandoffGrace, or, with no word on the turn at all, within
 // WorkflowHandoffCeiling. A hand-off that was not started is planned again
-// for a different agent, WorkflowDispatchMaxAttempts hand-offs in all, and
-// is then left for the owner's "Send to <profile>".
+// for a different agent, or, when the agent that tried is the only one that
+// qualifies, for that agent after a cooldown that doubles per attempt
+// (WorkflowHandoffRetryPolicy, hivecommons/hive#20877). Once the attempts
+// run out the item is parked for a person (needs-human and one comment) and
+// left for the owner's "Send to <profile>".
 
 // Hand-off statuses (WorkflowDispatchEntry.Status).
 const (
@@ -46,9 +49,106 @@ const (
 )
 
 // WorkflowDispatchMaxAttempts bounds the hand-offs of one item and state to
-// agents that could do the work: the first, and one automatic retry with a
-// different agent. Past it the item waits for the owner.
+// agents that could do the work: the first, and one automatic retry. Past it
+// the item waits for the owner. It is the default of
+// workflow.dispatch.handoff_retry.max_attempts (WorkflowHandoffRetryPolicy).
 const WorkflowDispatchMaxAttempts = 2
+
+// Defaults of the same-agent retry cooldown (WorkflowHandoffRetryPolicy).
+const (
+	WorkflowHandoffRetryCooldown    = 30 * time.Minute
+	WorkflowHandoffRetryMaxCooldown = 6 * time.Hour
+)
+
+// WorkflowHandoffRetryPolicy bounds the automatic retries of a hand-off that
+// was not started (workflow.dispatch.handoff_retry, hivecommons/hive#20877).
+// The zero value is the defaults.
+type WorkflowHandoffRetryPolicy struct {
+	// MaxAttempts is how many hand-offs of one key the hive makes on its
+	// own, the first included.
+	MaxAttempts int
+	// Cooldown is the wait, after the hand-off was found not started,
+	// before it goes back to the same agent; it doubles with each attempt
+	// up to MaxCooldown.
+	Cooldown    time.Duration
+	MaxCooldown time.Duration
+}
+
+func (p WorkflowHandoffRetryPolicy) maxAttempts() int {
+	if p.MaxAttempts < 1 {
+		return WorkflowDispatchMaxAttempts
+	}
+	return p.MaxAttempts
+}
+
+// Retryable reports whether e was not started and may be made again
+// automatically under p.
+func (p WorkflowHandoffRetryPolicy) Retryable(e WorkflowDispatchEntry) bool {
+	return e.Status == WorkflowHandoffNotStarted && e.Attempts < p.maxAttempts()
+}
+
+// Exhausted reports whether e was not started and the automatic attempts
+// ran out: the item waits for a person.
+func (p WorkflowHandoffRetryPolicy) Exhausted(e WorkflowDispatchEntry) bool {
+	return e.Status == WorkflowHandoffNotStarted && e.Attempts >= p.maxAttempts()
+}
+
+// SameAgentDelay is the wait before the retry of e goes back to the agent
+// that already tried: Cooldown after the first attempt, doubled for each
+// later one, capped at MaxCooldown.
+func (p WorkflowHandoffRetryPolicy) SameAgentDelay(e WorkflowDispatchEntry) time.Duration {
+	base, ceiling := p.Cooldown, p.MaxCooldown
+	if base <= 0 {
+		base = WorkflowHandoffRetryCooldown
+	}
+	if ceiling <= 0 {
+		ceiling = WorkflowHandoffRetryMaxCooldown
+	}
+	if ceiling < base {
+		ceiling = base
+	}
+	d := base
+	for i := 1; i < e.Attempts; i++ {
+		if d >= ceiling/2 {
+			return ceiling
+		}
+		d *= 2
+	}
+	if d > ceiling {
+		return ceiling
+	}
+	return d
+}
+
+// SameAgentRetryAt is when the retry of e may go back to the agent that
+// already tried: SameAgentDelay after the hand-off was found not started.
+func (p WorkflowHandoffRetryPolicy) SameAgentRetryAt(e WorkflowDispatchEntry) time.Time {
+	from := e.At
+	switch {
+	case e.CheckedAt != nil:
+		from = *e.CheckedAt
+	case e.ReasonAt != nil:
+		from = *e.ReasonAt
+	}
+	return from.Add(p.SameAgentDelay(e))
+}
+
+// WorkflowHandoffHoldLabels are the labels that keep a not-started hand-off
+// from going back to the same agent: a person holds the item, or it already
+// waits for one.
+var WorkflowHandoffHoldLabels = []string{"hold", "do-not-merge/hold", "needs-human"}
+
+// workflowHandoffHeld returns the first hold label the item carries.
+func workflowHandoffHeld(labels []string) string {
+	for _, l := range labels {
+		for _, h := range WorkflowHandoffHoldLabels {
+			if strings.EqualFold(strings.TrimSpace(l), h) {
+				return l
+			}
+		}
+	}
+	return ""
+}
 
 // WorkflowHandoffGrace is how long after the agent's turn ended the
 // deliverable may still show up (the pull-request relay opens the pull
@@ -62,7 +162,7 @@ const WorkflowHandoffCeiling = 2 * time.Hour
 // Retryable reports whether the hand-off was not started and may be made
 // again automatically.
 func (e WorkflowDispatchEntry) Retryable() bool {
-	return e.Status == WorkflowHandoffNotStarted && e.Attempts < WorkflowDispatchMaxAttempts
+	return WorkflowHandoffRetryPolicy{}.Retryable(e)
 }
 
 // Settled reports whether nothing more will be learned about the hand-off
@@ -190,13 +290,41 @@ func (l *WorkflowDispatchLog) NotStarted() []WorkflowDispatchEntry {
 	return out
 }
 
-// WorkflowHandoffNext says what happens to a hand-off that was not started.
+// WorkflowHandoffNext says what happens to a hand-off that was not started,
+// under the default retry policy.
 func WorkflowHandoffNext(e WorkflowDispatchEntry) string {
-	if e.Retryable() {
-		return "the hive hands it to another agent that qualifies, if there is one"
+	return WorkflowHandoffRetryPolicy{}.Next(e)
+}
+
+// Next says what happens to a hand-off that was not started under p.
+func (p WorkflowHandoffRetryPolicy) Next(e WorkflowDispatchEntry) string {
+	if p.Retryable(e) {
+		next := "the hive hands it to another agent that qualifies, if there is one"
+		if e.Agent != "" {
+			next += ", else back to " + e.Agent + " after " + p.SameAgentDelay(e).String()
+		}
+		return next
 	}
 	return "left for the owner: Send to " + strings.TrimSpace(e.Profile) + " on the item's row"
 }
+
+// WorkflowHandoffParkComment is the one comment that parks an item whose
+// automatic hand-offs ran out (hivecommons/hive#20877): how many failed,
+// the last reason, and how to send it again.
+func WorkflowHandoffParkComment(e WorkflowDispatchEntry, label string) string {
+	profile := strings.TrimSpace(e.Profile)
+	var b strings.Builder
+	b.WriteString(WorkflowHandoffParkMarker + "\n")
+	fmt.Fprintf(&b, "The hive handed this item to the `%s` profile %d times (state `%s`) and none of the hand-offs was started, so it stops retrying and labels it `%s` for a person.\n\n", profile, e.Attempts, e.State, label)
+	if reason := strings.TrimSpace(e.Reason); reason != "" {
+		fmt.Fprintf(&b, "Last reason: %s\n\n", reason)
+	}
+	fmt.Fprintf(&b, "To try again, a hive owner can use **Send to %s** in the item's row menu on the dashboard (Activity Monitor); a manual send starts the attempt count over.\n", profile)
+	return b.String()
+}
+
+// WorkflowHandoffParkMarker identifies the park comment.
+const WorkflowHandoffParkMarker = "<!-- hive:workflow-handoff-parked -->"
 
 // declineMarkerRe matches the stand-down marker a declining agent's line
 // opens with (WorkflowDeclineMarker, after any bullet).
@@ -233,4 +361,16 @@ func without(list []string, s string) []string {
 		}
 	}
 	return out
+}
+
+func containsString(list []string, s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
 }
