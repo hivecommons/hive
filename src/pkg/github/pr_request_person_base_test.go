@@ -125,7 +125,7 @@ func TestPRRequestWatcher_PersonPRBase(t *testing.T) {
 
 func fullPRPage() string {
 	var parts []string
-	for i := 1; i <= personPRBaseLookupPage; i++ {
+	for i := 1; i <= 30; i++ {
 		parts = append(parts, fmt.Sprintf(`{"number":%d,"state":"closed","user":{"login":"hive-app[bot]","type":"Bot"}}`, i))
 	}
 	return "[" + strings.Join(parts, ",") + "]"
@@ -230,5 +230,49 @@ func TestSetRelayOpenedPRLookup_NilClearsAndNilClientSafe(t *testing.T) {
 	c.SetRelayOpenedPRLookup(nil)
 	if c.personPRBaseOwnedByHive("o/r", 1, "owner-person") {
 		t.Fatal("cleared lookup must no longer count the PR as the hive's")
+	}
+}
+
+func TestPersonPRBaseRenamedAndForkRepos(t *testing.T) {
+	tests := []struct {
+		name, metadata, head, prRepo string
+		owned                        bool
+	}{
+		{"renamed repository", `{"full_name":"new/r","default_branch":"main"}`, "new:feature", "new/r", false},
+		{"fork parent", `{"full_name":"fork/r","default_branch":"main","fork":true,"parent":{"full_name":"parent/r"},"source":{"full_name":"source/r"}}`, "fork:feature", "parent/r", false},
+		{"fork source", `{"full_name":"fork/r","default_branch":"main","fork":true,"parent":{"full_name":"parent/r"},"source":{"full_name":"source/r"}}`, "fork:feature", "source/r", false},
+		{"relay ownership uses parent", `{"full_name":"fork/r","default_branch":"main","fork":true,"parent":{"full_name":"parent/r"}}`, "fork:feature", "parent/r", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case r.URL.Path == "/repos/o/r":
+					_, _ = io.WriteString(w, tt.metadata)
+				case r.URL.Path == "/repos/"+tt.prRepo+"/pulls" && r.URL.Query().Get("head") == tt.head:
+					_, _ = io.WriteString(w, `[{"number":7,"user":{"login":"alice"},"labels":[]}]`)
+				case strings.HasSuffix(r.URL.Path, "/pulls") && r.URL.Query().Get("head") == tt.head:
+					_, _ = io.WriteString(w, `[]`)
+				default:
+					t.Errorf("unexpected lookup %s", r.URL.String())
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+			c := testClient(t, srv.URL)
+			if tt.owned {
+				c.SetRelayOpenedPRLookup(func(repo string, number int) bool {
+					return repo == tt.prRepo && number == 7
+				})
+			}
+			reason, err := c.personPRBaseRefusal(context.Background(), PRRequest{Repo: "o/r", Base: "feature"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.owned && reason != "" || !tt.owned && !strings.Contains(reason, tt.prRepo+"#7") {
+				t.Fatalf("refusal = %q, owned = %v", reason, tt.owned)
+			}
+		})
 	}
 }
