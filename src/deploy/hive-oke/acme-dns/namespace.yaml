@@ -2,3 +2,8 @@ apiVersion: v1
 kind: Namespace
 metadata:
   name: acme-dns
+  labels:
+    # The Knot pod meets the restricted level (non-root, no capabilities,
+    # RuntimeDefault seccomp; its one sysctl is on the safe list).
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted

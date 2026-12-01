@@ -1,6 +1,8 @@
 # Authoritative-only Knot DNS for the delegated zone acme.hive.hivecommons.dev.
-# Dynamic updates: TSIG key `acme-dns-tsig` only, TXT only, and only on the
-# three challenge names the CNAMEs in README.md point at.
+# Knot never recurses (it has no resolver), refuses names outside the zone and
+# refuses zone transfers (no transfer ACL). Dynamic updates: TSIG key
+# `acme-dns-tsig` only, TXT only, and only on the three challenge names that the
+# `_acme-challenge` CNAMEs in README.md point at.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -9,8 +11,21 @@ metadata:
 data:
   knot.conf: |
     server:
-        listen: [ 0.0.0.0@53, "::@53" ]
+        # IPv4 only: the NLB in front of this pod forwards IPv4.
+        listen: 0.0.0.0@53
         rundir: /rundir
+        # The pod already runs as knot (53:53). Naming it keeps knotd from
+        # trying to switch to its root:root default, which a non-root process
+        # cannot do.
+        user: knot:knot
+        # Bound the worker pools so memory stays inside the container limit
+        # on many-core ARM (A1.Flex) nodes, where the default is one per CPU.
+        udp-workers: 2
+        tcp-workers: 2
+        background-workers: 1
+    database:
+        # Timer database. On the writable emptyDir, not the read-only root.
+        storage: /storage
     # Defines key `acme-dns-tsig` from the Secret; the secret never sits in git.
     include: /secret/tsig-key.conf
     log:
@@ -23,6 +38,8 @@ data:
         update-type: [ TXT ]
         update-owner: name
         update-owner-match: equal
+        # Relative names: Knot appends the zone name, so these are exactly
+        # hive., lke-hive. and dibs.acme.hive.hivecommons.dev.
         update-owner-name: [ hive, lke-hive, dibs ]
     # Response rate limiting. This server is internet-facing and authoritative,
     # so it must not be usable as a reflector/amplifier for spoofed-source UDP
@@ -37,7 +54,7 @@ data:
     template:
       - id: default
         global-module: mod-rrl/default
-        storage: /zones
+        storage: /storage
         zonefile-sync: -1
         # The zone file is re-seeded on every start and there is no journal, so
         # load it whole (differential loading needs a journal to diff against).
@@ -50,6 +67,9 @@ data:
       - domain: acme.hive.hivecommons.dev
         file: acme.hive.hivecommons.dev.zone
         acl: acme-update
+  # SOA fields: serial refresh retry expire minimum. The last field is the
+  # negative-caching TTL (RFC 2308): 30s, so a resolver that asked before
+  # cert-manager wrote the TXT record sees it again within half a minute.
   acme.hive.hivecommons.dev.zone: |
     $ORIGIN acme.hive.hivecommons.dev.
     $TTL 60

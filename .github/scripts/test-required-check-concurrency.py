@@ -22,7 +22,6 @@ parentheses, contains/fromJSON/format/startsWith/endsWith). An unsupported
 construct fails loudly rather than passing.
 """
 import json
-import os
 import pathlib
 import re
 import unittest
@@ -351,13 +350,11 @@ def audit(path):
     return [n for n, _ in jobs], problems
 
 
-# Migration flag. GitHub blocks `pull_request_target` workflows by default on
-# public repositories from 2026-12-02, so once the hive posts `verify PR
-# contents` as a commit status no workflow may provide a required context from
-# that event. Until then pr-verifier.yml legitimately does, so the check below
-# is only enforced when this is set to "1" (flip it in the same change that
-# retires the legacy verifier trigger).
-PR_TARGET_MIGRATION_DONE = os.environ.get("HIVE_PR_GATE_MIGRATION_DONE") == "1"
+# GitHub blocks `pull_request_target` workflows by default on public
+# repositories from 2026-12-02: a run of one is never created, so a required
+# context it provides would stay "expected" for ever. The hive posts `verify
+# PR contents` as a commit status since #19040 retired pr-verifier.yml, so no
+# workflow may provide a required context from that event.
 
 
 def pull_request_target_providers(data, events):
@@ -379,20 +376,19 @@ class PullRequestTargetMigration(unittest.TestCase):
                                           {"pull_request_target": None}), [])
 
     def test_no_required_context_comes_from_pull_request_target(self):
-        offenders, audited = {}, set()
+        offenders, scanned = {}, 0
         for path in sorted(WORKFLOWS.glob("*.yml")):
             data, events = load(path)
-            if "pull_request_target" in events:
-                audited.add(path.name)
+            scanned += 1
             found = pull_request_target_providers(data, events)
             if found:
                 offenders[path.name] = found
-        # Positive control: the scan really sees pull_request_target workflows
-        # and the legacy verifier, so an empty result is not a vacuous pass.
-        self.assertIn("pr-verifier.yml", audited)
-        self.assertIn("verify PR contents", offenders.get("pr-verifier.yml", []))
-        if PR_TARGET_MIGRATION_DONE:
-            self.assertEqual(offenders, {})
+        # Positive control: the scan really walked the workflow tree (the
+        # detector itself is pinned by the test above), so an empty result is
+        # not a vacuous pass.
+        self.assertGreater(scanned, 50)
+        self.assertFalse((WORKFLOWS / "pr-verifier.yml").exists())
+        self.assertEqual(offenders, {})
 
 
 class RequiredCheckConcurrency(unittest.TestCase):
@@ -407,7 +403,6 @@ class RequiredCheckConcurrency(unittest.TestCase):
         # Positive control: the label-triggered required checks this guard
         # exists for must actually have been found and evaluated.
         for file, context in (
-            ("pr-verifier.yml", "verify PR contents"),
             ("dco-squash-attribution.yml", "Sign-off survives the squash"),
             ("changelog-fragment-guard.yml", "changelog-fragment-guard"),
         ):
@@ -444,13 +439,14 @@ class RequiredCheckConcurrency(unittest.TestCase):
     def test_head_moving_events_still_share_the_per_sha_group(self):
         # The run_id suffix is for re-checks only: the push-triggered run keeps
         # the plain per-PR, per-SHA group.
-        data, _ = load(WORKFLOWS / "pr-verifier.yml")
-        ctx = context_for("PR Verifier", "pull_request_target", "synchronize", 1)
+        data, _ = load(WORKFLOWS / "dco-squash-attribution.yml")
+        name = data["name"]
+        ctx = context_for(name, "pull_request", "synchronize", 1)
         self.assertEqual(evaluate(data["concurrency"]["group"], ctx),
-                         f"PR Verifier-{PR_NUMBER}-{HEAD_SHA}")
-        ctx = context_for("PR Verifier", "pull_request_target", "labeled", 7)
+                         f"{name}-{PR_NUMBER}-{HEAD_SHA}")
+        ctx = context_for(name, "pull_request", "labeled", 7)
         self.assertEqual(evaluate(data["concurrency"]["group"], ctx),
-                         f"PR Verifier-{PR_NUMBER}-{HEAD_SHA}-labeled-7")
+                         f"{name}-{PR_NUMBER}-{HEAD_SHA}-labeled-7")
         self.assertIs(data["concurrency"]["cancel-in-progress"], False)
 
     def test_evaluator_rejects_what_it_cannot_model(self):

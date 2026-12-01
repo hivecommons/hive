@@ -266,6 +266,8 @@ Go users can call `evidence.Verify(&b, pub)` from `pkg/evidence`. The Python ske
 
 ## How to read the Evidence card
 
+The card's own header (🔬 Evidence · window) carries the same **?** help mark as every dashboard section header: hover or focus it for a one-line summary, click it to open this section.
+
 Every panel on the Throughput section's Evidence card shares one layout ([#13204](https://github.com/hivecommons/hive/issues/13204)): a header row — title · ⓘ · `n=…` · **letter grade** — then one plain-English sentence, then the chart and a compact legend. The letter grade and the sentence are computed on the server (`pkg/evidence/grade.go`) from the same `/api/evidence/summary` numbers the chart draws, and shipped as `cards[<panel>] = {grade: {letter, band, reason, enough_data, rubric}, plain_summary}`. Nothing inside a panel renders larger than the header row, and nothing in it is read by anything that decides a merge.
 
 The ⓘ button opens a popover over the chart (never inline) with the plain-language explainer — **What is measured**, **Why it matters**, **How it is measured**, **What good looks like**, **What ours shows**, **Details** (the denominators, policy and coverage text that used to sit under the chart), **What this does not show** — followed by the grade line: the letter, the one-line reason, and the rubric it was computed by. The "ours" and "details" sections are computed from the summary for the selected window, so they change with the 24h / 7d / 30d / custom pills. The button is keyboard reachable (`aria-expanded`, `aria-controls`); Esc closes an open explainer.

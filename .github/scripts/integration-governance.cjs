@@ -47,9 +47,10 @@ async function snapshot(github, subject) {
 // Readonly adaptation of verify/type.go, verify/issue.go and notes/common/prefix.go
 // at SOURCE (SPDX-License-Identifier: Apache-2.0, Copyright 2020 The Kubernetes Authors).
 // https://www.apache.org/licenses/LICENSE-2.0 . The same two verdicts back
-// the required `PR Type` / `PR Issue` checks that pr-verifier.yml posts
-// (.github/scripts/pr-verifier.cjs, #18764) and the integration `contents`
-// policy below, where unavailable validation never becomes success.
+// the integration `contents` policy below, where unavailable validation never
+// becomes success, and they are the reference the hive's Go port of the
+// required `PR Type` / `PR Issue` statuses replays (src/pkg/prgate, shared
+// golden corpus; pr-verifier.yml was retired in #19040).
 // [type, String(), shortcodes and emoji in the order PRTypeFromTitle tries them]
 const PR_TYPES = [
   ['feature', ':sparkles:', '✨'], ['bugfix', ':bug:', '🐛'], ['docs', ':book:', '📖'],

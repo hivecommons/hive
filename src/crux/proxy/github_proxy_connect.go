@@ -162,7 +162,20 @@ func (p *GitHubProxy) handleTransparentTLS(conn net.Conn, peeked []byte) {
 		return
 	}
 
-	if !NeedsInspection(host) && !p.hostNeedsMITMFor(host, agentName) && !p.lanePushGuardOnly(host, agentName) {
+	guardName := p.guardIdentity(conn, agentName)
+	if reason := p.transparentSNIRefusal(host, guardName); reason != "" {
+		// Loopback is a client that ignored NO_PROXY, as in refuseTunnel:
+		// refused without counting a violation.
+		if isLoopbackHost(host) {
+			p.logger.Debug("proxy: transparent TLS to loopback refused", "agent", agentName, "sni", host, "reason", reason)
+			return
+		}
+		p.logger.Warn("proxy: transparent TLS refused", "agent", agentName, "sni", host, "reason", reason)
+		p.countViolation(agentName)
+		return
+	}
+
+	if !NeedsInspection(host) && !p.hostNeedsMITMFor(host, agentName) && !p.lanePushGuardOnly(host, guardName) {
 		// Host we neither inspect nor (under #1861 injection) intercept:
 		// tunnel directly. SO_MARK the socket
 		// so the forced-egress redirect exempts this proxy-originated dial.
@@ -220,7 +233,7 @@ func (p *GitHubProxy) handleTransparentTLS(conn net.Conn, peeked []byte) {
 	}
 	defer func() { _ = upstreamConn.Close() }()
 
-	if p.lanePushGuardOnly(host, agentName) {
+	if p.lanePushGuardOnly(host, guardName) {
 		p.relayLanePushGuarded(tlsClientConn, upstreamConn, host, agentName)
 		return
 	}
@@ -491,68 +504,27 @@ func (p *GitHubProxy) handleConnectDirect(conn net.Conn, r *http.Request) {
 	// however, every GitHub-family host is intercepted (see hostNeedsMITM),
 	// because the agent's credential helper now serves an inert placeholder
 	// that only the proxy can replace with the real scoped token. Without
-	// injection, an identified lane's GitHub-family traffic is still
-	// terminated so its pushes can be checked (#20637, lanePushGuardOnly).
-	if !NeedsInspection(host) && !p.hostNeedsMITMFor(host, agentName) && !p.lanePushGuardOnly(host, agentName) {
+	// injection, github.com traffic from any caller but the hive itself is
+	// still terminated so its pushes can be checked (#20637, #20837,
+	// lanePushGuardOnly).
+	guardName := p.guardIdentity(conn, agentName)
+	if !NeedsInspection(host) && !p.hostNeedsMITMFor(host, agentName) && !p.lanePushGuardOnly(host, guardName) {
+		if p.innerSNIPeekApplies(r.Host, guardName) {
+			// IP literal or unregistered alias: read the inner ClientHello
+			// before anything reaches the far end (#20837).
+			p.tunnelByInnerSNI(conn, r, agentName)
+			return
+		}
 		p.tunnelDirect(conn, r)
 		return
 	}
-
-	mode := readAgentMode(agentName)
-	caps := readAgentCaps(agentName)
 
 	// Tell client the tunnel is established.
 	if _, err := fmt.Fprintf(conn, "HTTP/1.1 200 Connection established\r\n\r\n"); err != nil {
 		p.logger.Error("proxy CONNECT response write failed", "error", err)
 		return
 	}
-
-	// Generate a cert for the target host signed by our CA.
-	tlsCert, err := p.forgeCert(host)
-	if err != nil {
-		p.logger.Error("proxy forge cert failed", "host", host, "error", err)
-		return
-	}
-
-	// TLS handshake with client (presenting our forged cert).
-	tlsClientConn := tls.Server(conn, &tls.Config{
-		Certificates: []tls.Certificate{tlsCert},
-	})
-	// Bound the client TLS handshake (see handleTransparentTLS): a client that
-	// stops mid-handshake must not wedge this connection forever.
-	_ = conn.SetDeadline(time.Now().Add(clientTLSHandshakeTimeout))
-	handshakeErr := tlsClientConn.Handshake()
-	_ = conn.SetDeadline(time.Time{})
-	if handshakeErr != nil {
-		if isClientHangup(handshakeErr) {
-			p.logger.Debug("proxy client hung up before TLS handshake", "error", handshakeErr)
-		} else {
-			p.logger.Warn("proxy client TLS handshake failed", "error", handshakeErr)
-		}
-		return
-	}
-	defer func() { _ = tlsClientConn.Close() }()
-
-	// Connect to the real GitHub server. SO_MARK the socket so the forced-egress
-	// redirect exempts this proxy-originated dial (see proxyEgressMark).
-	// A dialer Timeout bounds both the TCP connect and the TLS handshake —
-	// without it a stalled upstream wedges this CONNECT forever (the agent's
-	// curl sits in poll() waiting for "200 Connection established" that never
-	// comes). The deadline is lifted once established so the relay is not
-	// time-boxed.
-	upstreamConn, err := p.dialUpstreamTLS(r.Host, host, upstreamDialTimeout)
-	if err != nil {
-		p.logger.Error("proxy upstream dial failed", "host", r.Host, "error_class", classifyDialError(err), "error", err)
-		return
-	}
-	defer func() { _ = upstreamConn.Close() }()
-
-	if p.lanePushGuardOnly(host, agentName) {
-		p.relayLanePushGuarded(tlsClientConn, upstreamConn, host, agentName)
-		return
-	}
-	// Proxy HTTP requests, inspecting each one.
-	p.proxyHTTPHost(tlsClientConn, upstreamConn, host, agentName, mode, caps)
+	p.interceptConnect(conn, conn, r.Host, host, agentName)
 }
 
 // proxyHTTP reads HTTP requests from the client, checks them against
@@ -613,21 +585,8 @@ func (p *GitHubProxy) logClientRead(msg string, err error, attrs ...any) {
 
 // tunnelDirect creates a raw TCP tunnel for non-GitHub CONNECT requests.
 func (p *GitHubProxy) tunnelDirect(conn net.Conn, r *http.Request) {
-	const tunnelDialTimeout = 10 * time.Second
-	// SO_MARK the socket so the forced-egress redirect exempts this
-	// proxy-originated tunnel dial (CONNECT targets include :443). The dialer
-	// is destination-guarded like the plain forward path: a CONNECT names an
-	// arbitrary host:port, and without the guard it was a raw TCP tunnel from
-	// the proxy's uid to the cloud metadata service or the cluster estate.
-	upstream, err := p.dialUpstreamRaw(r.Host, tunnelDialTimeout)
-	if err != nil {
-		var denied *plainForwardDenied
-		if errors.As(err, &denied) {
-			p.refuseTunnel(conn, r, p.identifyAgentFromConn(conn, r), denied)
-			return
-		}
-		p.logConnectDialFailed(r.Host, err)
-		_, _ = fmt.Fprintf(conn, "HTTP/1.1 502 Bad Gateway\r\n\r\nconnection failed\n")
+	upstream, ok := p.openTunnelUpstream(conn, r)
+	if !ok {
 		return
 	}
 	defer func() { _ = upstream.Close() }()
@@ -635,6 +594,33 @@ func (p *GitHubProxy) tunnelDirect(conn net.Conn, r *http.Request) {
 	_, _ = fmt.Fprintf(conn, "HTTP/1.1 200 Connection established\r\n\r\n")
 
 	relayTunnel(conn, upstream)
+}
+
+// openTunnelUpstream dials the raw leg of a CONNECT tunnel to r.Host, or
+// answers the client with the refusal or failure and reports false.
+func (p *GitHubProxy) openTunnelUpstream(conn net.Conn, r *http.Request) (net.Conn, bool) {
+	const tunnelDialTimeout = 10 * time.Second
+	// SO_MARK the socket so the forced-egress redirect exempts this
+	// proxy-originated tunnel dial (CONNECT targets include :443). The dialer
+	// is destination-guarded like the plain forward path: a CONNECT names an
+	// arbitrary host:port, and without the guard it was a raw TCP tunnel from
+	// the proxy's uid to the cloud metadata service or the cluster estate.
+	dial := func(hostport string) (net.Conn, error) { return p.dialUpstreamRaw(hostport, tunnelDialTimeout) }
+	if p.connectTunnelDial != nil {
+		dial = p.connectTunnelDial
+	}
+	upstream, err := dial(r.Host)
+	if err != nil {
+		var denied *plainForwardDenied
+		if errors.As(err, &denied) {
+			p.refuseTunnel(conn, r, p.identifyAgentFromConn(conn, r), denied)
+			return nil, false
+		}
+		p.logConnectDialFailed(r.Host, err)
+		_, _ = fmt.Fprintf(conn, "HTTP/1.1 502 Bad Gateway\r\n\r\nconnection failed\n")
+		return nil, false
+	}
+	return upstream, true
 }
 
 // logConnectDialFailed logs a failed CONNECT dial. A name that does not

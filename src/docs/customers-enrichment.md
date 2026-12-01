@@ -27,8 +27,11 @@ is stored or shown.
 | crowd.dev (LFX Insights) | Affiliation and activity from crowd.dev | The person's GitHub login, never an email, sent to the crowd.dev API with your token | `customers.enrichment.crowddev.enabled` |
 
 Rollout status: the gitdm and devstats sources are live. crowd.dev is not:
-LFX Insights has no public API it can use today (hivecommons/colony#5), so its
-switch and token field are accepted but make no request.
+LFX Insights has no per-person API it can use today (hivecommons/colony#5,
+linuxfoundation/insights#2573), so its switch and token field are accepted but
+make no request. The hub has a separate, hub-only LFX Insights source that uses
+the project and organization routes LFX Insights does offer; see
+[LFX Insights on the hub](telemetry.md#lfx-insights-on-the-hub).
 
 ## How gitdm works
 
