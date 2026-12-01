@@ -49,7 +49,7 @@ func (s *Server) ConvergenceKickProjectionDetailed(issues []ghpkg.Issue) (admitt
 	coverage = hub.admissionCoverageFromSweep(sweep)
 	for _, issue := range issues {
 		candidate := kickAdmissionCandidate(issue)
-		if label, ok := s.contributeSkipLabel(candidate.labels, candidate.authorTrusted); ok {
+		if label, ok := s.contributeSkipLabel(candidate.skipSubject()); ok {
 			decision := labelSkippedAdmissionDecision(label)
 			if strings.EqualFold(strings.TrimSpace(label), blockedWorkflowLabel) {
 				decision = blockedWorkflowAdmissionDecision(label)
