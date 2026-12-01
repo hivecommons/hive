@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-01 (v5.407.2)
+
+### Changed
+
+- images: bump omp 19.3.0 -> 19.4.0 (#20806)
+
+### Fixed
+
+- Crux's serve, callback and inference-translator server spans now carry span status Error when the handler answers 5xx, and stay Unset on 4xx, per OTel HTTP semantic conventions ([#20808](https://github.com/hivecommons/hive/issues/20808)). Previously only a handler panic set Error, so a 502 token mint or upstream translator failure was missing from trace backends' error views and error-keeping tail sampling once an OTLP endpoint was configured.
+
 ## 2026-12-01 (v5.407.1)
 
 ### Fixed
