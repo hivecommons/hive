@@ -1,1 +1,0 @@
-- The person's-PR base gate now finds PRs on renamed repositories and in a fork's parent or source before allowing a stacked PR.

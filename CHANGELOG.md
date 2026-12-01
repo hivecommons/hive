@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-01 (v5.407.3)
+
+### Fixed
+
+- The person's-PR base gate now finds PRs on renamed repositories and in a fork's parent or source before allowing a stacked PR.
+
 ## 2026-12-01 (v5.407.2)
 
 ### Changed
