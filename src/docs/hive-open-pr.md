@@ -176,6 +176,11 @@ reproduced here on purpose: the watcher's content check rejects a request whose
 *committed files* contain one — run metadata belongs in the PR body or commit
 trailer, not in the tree. A line that merely edits an existing marker line, so the same marker also appears on a removed line of that file's diff, is tolerated.)
 
+Comments and review replies an agent posts (`gh pr comment`, a reply in a
+review thread, a review body) carry the same trailer. The GitHub proxy appends it
+from the calling agent's identity after a blank line, above the identity footer
+when there is one, and a comment that already has a `-- hive:` line is left as is.
+
 Fields the hive does not know at launch are omitted rather than guessed; the
 possible fields are `agent`, `backend`, `model`, `effort`, `<tool>=<version>`,
 `session`, and `requested_by`. The trailer is gated by

@@ -185,8 +185,9 @@ func TestResolveOwnReviewThreadsForHumanMerge_RulesetRequired(t *testing.T) {
 		t.Fatalf("resolved %v, want %v", got, want)
 	}
 	for _, id := range []string{"T-low", "T-legacy"} {
-		if r := m.replies[id]; len(r) != 1 || r[0] != ownThreadsReadyReply {
-			t.Fatalf("replies in %s = %q, want one reply %q", id, r, ownThreadsReadyReply)
+		r := m.replies[id]
+		if len(r) != 1 || !strings.HasPrefix(r[0], ownThreadsReadyReply+"\n\n"+AttributionTrailerPrefix+" agent="+ownThreadsAuditAgent) {
+			t.Fatalf("replies in %s = %q, want one reply %q with the trailer", id, r, ownThreadsReadyReply)
 		}
 	}
 	if strings.ContainsAny(ownThreadsReadyReply, "@–—") {

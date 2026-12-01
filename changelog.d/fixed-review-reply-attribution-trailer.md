@@ -1,0 +1,1 @@
+- fix: review-feedback replies and other agent-posted comments now end with the `-- hive: agent=... backend=... model=...` attribution trailer, stamped at the GitHub proxy from the calling agent's identity (#20980)

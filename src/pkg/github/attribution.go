@@ -424,6 +424,39 @@ func AppendTrailer(body string, m InvocationMeta) string {
 	return body + "\n\n" + t
 }
 
+// StampAgentComment returns body, an agent-authored comment or review reply
+// that reached the forge through the proxy, with the `-- hive:` trailer for
+// agent. The trailer goes above the gh-wrapper identity footer when there is
+// one (the footer must stay the terminal block), otherwise at the end. A
+// trailer the agent wrote itself is replaced by the real one, applying it
+// twice changes nothing, and an empty body or a disabled trailer passes
+// through untouched.
+func (c *Client) StampAgentComment(agent, body string) string {
+	if strings.TrimSpace(body) == "" || strings.TrimSpace(agent) == "" || !c.attributionTrailerOn() {
+		return body
+	}
+	meta := c.attributionMeta(agent)
+	normalized := strings.ReplaceAll(body, "\r\n", "\n")
+	loc := attributionIdentityFooter.FindStringIndex(normalized)
+	if loc == nil {
+		return AppendTrailer(body, meta)
+	}
+	head, footer := strings.TrimRight(normalized[:loc[0]], "\n"), normalized[loc[0]:]
+	if strings.TrimSpace(head) == "" {
+		return body
+	}
+	return AppendTrailer(head, meta) + "\n" + footer
+}
+
+// stampedReply is a hive-authored reply with the trailer of agent, honoring
+// the dashboard toggle.
+func (c *Client) stampedReply(body, agent string) string {
+	if !c.attributionTrailerOn() {
+		return body
+	}
+	return AppendTrailer(body, c.attributionMeta(agent))
+}
+
 // HasAttributionLine reports whether body has a line that starts with the
 // `-- hive:` prefix (or its legacy em-dash spelling): the signature line
 // itself, read the way the repos' monthly agent audit reads it (a line whose
