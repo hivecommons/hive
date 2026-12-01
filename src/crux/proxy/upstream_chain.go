@@ -3,6 +3,7 @@ package proxy
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"net"
 	"net/netip"
 	"strings"
@@ -40,17 +41,29 @@ func redactedProxyURL(sel *upstreamproxy.Selector) string {
 // connect (+ CONNECT exchange) + TLS handshake together, as
 // tls.DialWithDialer did.
 func (p *GitHubProxy) dialUpstreamTLS(hostport, serverName string, timeout time.Duration) (net.Conn, error) {
-	proxyURL := p.upstream.ProxyFor(hostport)
-	if proxyURL == nil {
-		return tls.DialWithDialer(markDialer(timeout), "tcp", hostport, &tls.Config{ServerName: serverName})
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	return p.dialUpstreamTLSWithRoots(hostport, serverName, timeout, p.gheRootForHost(serverName))
+}
+
+func (p *GitHubProxy) dialUpstreamTLSWithRoots(hostport, serverName string, timeout time.Duration, roots *x509.CertPool) (net.Conn, error) {
+	return p.dialUpstreamTLSContext(context.Background(), hostport, serverName, timeout, roots)
+}
+
+func (p *GitHubProxy) dialUpstreamTLSContext(parent context.Context, hostport, serverName string, timeout time.Duration, roots *x509.CertPool) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
-	raw, err := upstreamproxy.Dial(ctx, markDialer(timeout).DialContext, proxyURL, hostport)
+	proxyURL := p.upstream.ProxyFor(hostport)
+	dial := markDialer(timeout).DialContext
+	var raw net.Conn
+	var err error
+	if proxyURL == nil {
+		raw, err = dial(ctx, "tcp", hostport)
+	} else {
+		raw, err = upstreamproxy.Dial(ctx, dial, proxyURL, hostport)
+	}
 	if err != nil {
 		return nil, err
 	}
-	tlsConn := tls.Client(raw, &tls.Config{ServerName: serverName})
+	tlsConn := tls.Client(raw, &tls.Config{ServerName: serverName, RootCAs: roots})
 	if err := tlsConn.HandshakeContext(ctx); err != nil {
 		_ = raw.Close()
 		return nil, err

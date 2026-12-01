@@ -545,14 +545,19 @@ func (c *Client) handleOnePushBranchRequest(ctx context.Context, path string, no
 			c.recordPushBranchFailure(path, req, attempts, "exempt person's PR: "+err.Error(), nowFn)
 			return
 		}
-		if !req.ForceWithLease {
-			// Retried, not denied: the remote head may move on (or the
-			// history become readable) before the next attempt, and only
-			// a non-lane identity is a final verdict (#20751).
-			if _, err := pushBranchExec(ctx, gitDir, ExemptPushHistoryEnv(pushEnv), "git", "merge-base", "--is-ancestor", exemptOld, sha); err != nil {
-				c.recordPushBranchFailure(path, req, attempts, "exempt person's PR: push is not a fast-forward or its history could not be read", nowFn)
+		// A fast-forward is required with or without --force-with-lease: a
+		// forced rewrite of a person's PR head can drop the person's own
+		// commits even when every commit it adds is the lane's (#20933).
+		if _, err := pushBranchExec(ctx, gitDir, ExemptPushHistoryEnv(pushEnv), "git", "merge-base", "--is-ancestor", exemptOld, sha); err != nil {
+			if req.ForceWithLease {
+				c.denyPushBranchRequest(path, req, ExemptForcePushRefusal, nowFn)
 				return
 			}
+			// Retried, not denied: the remote head may move on (or the
+			// history become readable) before the next attempt, and only
+			// a non-lane identity or a force is a final verdict (#20751).
+			c.recordPushBranchFailure(path, req, attempts, "exempt person's PR: push is not a fast-forward or its history could not be read", nowFn)
+			return
 		}
 	}
 

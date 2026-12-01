@@ -3,12 +3,15 @@ package proxy
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -313,13 +316,22 @@ func referenceWriteCredential(pol ReferenceRepoPolicy, method, path, rawQuery st
 	return d != referenceNotReference && d != referenceDeny
 }
 
+// referenceRequestHost returns the hostname used to select the REST API.
+func referenceRequestHost(req *http.Request) string {
+	host := req.Host
+	if host == "" && req.URL != nil {
+		host = req.URL.Host
+	}
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	return canonicalHost(host)
+}
+
 // referenceAPIBase derives the REST base for the forge host a request is bound
 // for: api.github.com for github.com, <host>/api/v3 for GHE.
 func referenceAPIBase(req *http.Request) string {
-	host := canonicalHost(req.Host)
-	if host == "" {
-		host = canonicalHost(req.URL.Host)
-	}
+	host := referenceRequestHost(req)
 	switch host {
 	case "", "github.com", "api.github.com":
 		return "https://api.github.com"
@@ -333,6 +345,10 @@ type referenceLookupFunc func(url, token string) ([]byte, error)
 
 func defaultReferenceLookup(url, token string) ([]byte, error) {
 	client := &http.Client{Timeout: 10 * time.Second, CheckRedirect: egressCheckRedirect()}
+	return referenceLookupWithClient(client, url, token)
+}
+
+func referenceLookupWithClient(client *http.Client, url, token string) ([]byte, error) {
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
@@ -362,7 +378,7 @@ func defaultReferenceLookup(url, token string) ([]byte, error) {
 func (p *GitHubProxy) referenceLookupOrDefault() referenceLookupFunc {
 	lookup := p.referenceLookup
 	if lookup == nil {
-		lookup = defaultReferenceLookup
+		lookup = p.defaultReferenceLookup
 	}
 	return func(url, token string) ([]byte, error) {
 		type answer struct {
@@ -378,6 +394,33 @@ func (p *GitHubProxy) referenceLookupOrDefault() referenceLookupFunc {
 		}
 		return a.body, a.err
 	}
+}
+
+// defaultReferenceLookup uses the validated host's CA and the same upstream
+// selector as intercepted traffic, without changing trust for other hosts.
+func (p *GitHubProxy) defaultReferenceLookup(rawURL, token string) ([]byte, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil || p.gheRootForHost(u.Hostname()) == nil {
+		return defaultReferenceLookup(rawURL, token)
+	}
+	transport := &http.Transport{
+		DialTLSContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
+			host, _, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, err
+			}
+			return p.dialUpstreamTLSContext(ctx, addr, host, upstreamDialTimeout, p.gheRootForHost(host))
+		},
+	}
+	defer transport.CloseIdleConnections()
+	redirect := egressCheckRedirect()
+	client := &http.Client{Transport: transport, Timeout: 10 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if len(via) > 0 && (!strings.EqualFold(req.URL.Scheme, "https") || !strings.EqualFold(req.URL.Host, via[0].URL.Host)) {
+			return fmt.Errorf("GHE API redirect outside original HTTPS host")
+		}
+		return redirect(req, via)
+	}}
+	return referenceLookupWithClient(client, rawURL, token)
 }
 
 // errReferenceLookupFailed is the error a guarded lookup answers when the

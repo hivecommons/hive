@@ -11,6 +11,29 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-01 (v5.415.0)
+
+### Added
+
+- The hub's LFX Insights source now derives its project list from the repos the joined hives manage, instead of only the hand-kept `HIVE_HUB_LFX_INSIGHTS_PROJECTS`. Only public github.com repos count: a private repo, or one whose visibility is not verified yet, is skipped. LFX Insights has no repo-to-project route, so the hub reads the project listing in the background (every `HIVE_HUB_LFX_INSIGHTS_PROJECT_MAP_TTL`, default `24h`, inside the hourly request limit) and matches repos locally, so no fleet repo name is sent. A failed read keeps the last good set. `HIVE_HUB_LFX_INSIGHTS_PROJECTS` is now an always-include pin list, the new `HIVE_HUB_LFX_INSIGHTS_EXCLUDE` drops projects, `HIVE_HUB_LFX_INSIGHTS_AUTO_PROJECTS` (default on) switches the derivation, and `HIVE_HUB_LFX_INSIGHTS_MAX_PROJECTS` caps the set. Hub admins see the effective set and where each project came from at `GET /api/saas/admin/lfx-insights-projects`. `src/deploy/hub/lfx-insights-patch.yaml` checks in the LFX env vars and the `lfx-insights-token` Secret mount for the hub Deployment ([#20968](https://github.com/hivecommons/hive/issues/20968)).
+
+### Fixed
+
+- A force push (including `--force-with-lease`) that does not fast-forward the head of an exempt person's PR is now refused, with a clear reason, by the egress proxy, the GitHub push relay and the forge push relay; fast-forward pushes of lane-authored commits still work, and an unreadable history fails closed (#20933).
+- fix(github): classify ambiguous compare 404 in pr-request watcher (#20963)
+
+## 2026-12-01 (v5.414.0)
+
+### Added
+
+- Substrate phase 3 egress ([#17933](https://github.com/hivecommons/hive/issues/17933)). A broker-enabled actor's EgressPolicy gets one intercepting `https` rule for exactly the broker host and port. It has `atenet-egress` put an actor JWT for this hive's audience into the `Authorization` header, so the token never enters the actor. The actor template mounts the gateway's trust bundle and names the broker in its environment, but carries no credential. `network_mode: none` now drops every Substrate egress rule, including this one. The broker host is validated like a Substrate rule name and may never be a GitHub host. The broker's serving certificate is reloaded when renewed, and the default audience needs a `hive_id`.
+- Substrate phase 3 is available, opt in per agent ([#17933](https://github.com/hivecommons/hive/issues/17933)). An agent with `sandbox.substrate.broker.enabled: true` can publish its branch and open its PR during the kick, through hive's broker. Its actor's EgressPolicy has `atenet-egress` inject an actor JWT into requests to the broker host. Hive verifies the token (pinned issuer, keys over the ClusterTrustBundle, this hive's audience, an `actor/` subject, the live kick's atespace, name and UID, and a short lifetime) and writes with its own credentials through the existing push and PR gates. No credential enters the actor, everything fails closed, and phase 2 stays the default and the fallback. `deploy/substrate.md` has the runbook, and ADR-0026 has the design.
+
+### Fixed
+
+- The pr-request watcher's `REJECTED (policy)` warning no longer files an `unclassified_error_repeated` fleet report; it stays in local logs (#20959).
+- fix: keep one current hive signature as last line of PR bodies (#20962)
+
 ## 2026-12-01 (v5.413.0)
 
 ### Added

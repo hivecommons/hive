@@ -416,13 +416,15 @@ func (r *forgeRequestRelay) handlePushBranch(ctx context.Context, path string) {
 			}
 			return
 		}
-		if !req.ForceWithLease {
-			// Retried, as in the GitHub relay: the remote head may move on
-			// or the history become readable before the next attempt.
-			if _, err := forgePushExec(ctx, gitDir, github.ExemptPushHistoryEnv(pushEnv), "merge-base", "--is-ancestor", exemptOldSHA, sha); err != nil {
-				retry(fmt.Sprintf("branch %q is the head of exempt person's change request #%d: the push is not a fast-forward or its history could not be read", branch, exemptPR.Number))
+		// A fast-forward is required with or without --force-with-lease, as
+		// in the GitHub relay (#20933).
+		if _, err := forgePushExec(ctx, gitDir, github.ExemptPushHistoryEnv(pushEnv), "merge-base", "--is-ancestor", exemptOldSHA, sha); err != nil {
+			if req.ForceWithLease {
+				deny(fmt.Sprintf("branch %q is the head of exempt person's change request #%d: %s", branch, exemptPR.Number, github.ExemptForcePushRefusal))
 				return
 			}
+			retry(fmt.Sprintf("branch %q is the head of exempt person's change request #%d: the push is not a fast-forward or its history could not be read", branch, exemptPR.Number))
+			return
 		}
 	}
 	args := []string{"push"}
