@@ -1520,6 +1520,27 @@ func (a AutoMergeConfig) RequiredCheckSet() (map[string]bool, bool) {
 // exact owner/repo or by bare repo name. An explicit per-repo empty list is a
 // known empty set.
 func (a AutoMergeConfig) RequiredCheckSetForRepo(repo string) (map[string]bool, bool) {
+	if cfg, ok := a.repoConfigFor(repo); ok {
+		return requiredCheckSetFromRepoConfig(a, cfg)
+	}
+	return a.RequiredCheckSet()
+}
+
+// RequiredChecksOverrideFor returns repo's own auto_merge.repos required_checks
+// list and true when one is configured (an explicit empty list included), using
+// the same key matching as RequiredCheckSetForRepo. A repo that falls back to
+// the hive-wide list returns (nil, false).
+func (a AutoMergeConfig) RequiredChecksOverrideFor(repo string) ([]string, bool) {
+	cfg, ok := a.repoConfigFor(repo)
+	if !ok || cfg.RequiredChecks == nil {
+		return nil, false
+	}
+	return append([]string{}, cfg.RequiredChecks...), true
+}
+
+// repoConfigFor finds repo's auto_merge.repos entry: an exact owner/repo key
+// first, then a bare-name match, both case-insensitive.
+func (a AutoMergeConfig) repoConfigFor(repo string) (AutoMergeRepoConfig, bool) {
 	repo = strings.TrimSpace(repo)
 	bare := repo
 	if i := strings.LastIndex(bare, "/"); i >= 0 {
@@ -1527,7 +1548,7 @@ func (a AutoMergeConfig) RequiredCheckSetForRepo(repo string) (map[string]bool, 
 	}
 	for key, cfg := range a.Repos {
 		if strings.EqualFold(strings.TrimSpace(key), repo) {
-			return requiredCheckSetFromRepoConfig(a, cfg)
+			return cfg, true
 		}
 	}
 	for key, cfg := range a.Repos {
@@ -1536,10 +1557,10 @@ func (a AutoMergeConfig) RequiredCheckSetForRepo(repo string) (map[string]bool, 
 			kBare = kBare[i+1:]
 		}
 		if bare != "" && strings.EqualFold(kBare, bare) {
-			return requiredCheckSetFromRepoConfig(a, cfg)
+			return cfg, true
 		}
 	}
-	return a.RequiredCheckSet()
+	return AutoMergeRepoConfig{}, false
 }
 
 func requiredCheckSetFromRepoConfig(a AutoMergeConfig, cfg AutoMergeRepoConfig) (map[string]bool, bool) {

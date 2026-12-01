@@ -141,7 +141,7 @@ The guidance leaves out everything that belongs to the resident agent's session:
 - the work lists: actionable issues and PRs, merge-eligible PRs and CI-failing PRs;
 - the template sections that run the resident agent's session: *Priority Order*, *Workflow*, *Merge Sweep*, *Dispatching Fixes*, *CI Repair*, *File-Overlap Detection*, *Escalated PRs* and *Multi-Repo Coverage*;
 - the GitHub App authentication block (`${GH_AUTH}`), the authorized-repos list, the workflow-push note and the task-MCP pointer, because all of them describe the resident agent's own token and CLI;
-- the red-main notice, the fix-before-new and follow-up blocks, the in-flight and maintainer notes, the claim rule, and the closing "Begin now" line.
+- the red-main notice, the fix-before-new and follow-up blocks, the in-flight and maintainer notes, the `MERGE POLICY` section, the claim rule, and the closing "Begin now" line.
 
 Policy prose outside those sections that mentions the resident workflow stays in. For example, the shipped scanner template still opens with "fix bugs … using parallel sub-agents", and that is what the scope rule is there for. Donated standby work gets the same guidance, after the task, as its lane policy.
 
