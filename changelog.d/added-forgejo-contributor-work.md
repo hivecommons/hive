@@ -1,1 +1,0 @@
-- Allow contributors to receive Forgejo repository tasks using short-lived, repository-scoped integration credentials.
