@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hivecommons/hive/crux/sandbox"
@@ -61,8 +62,8 @@ func substrateBrokerConfig(cfg *config.Config) (s substrateBrokerSettings, ok bo
 		gatewayCAFile: b.GatewayClientCAFile, gatewayID: b.GatewaySPIFFEID, port: b.Port,
 		lifetime: time.Duration(b.TokenLifetimeS) * time.Second, requireGateway: b.RequireGatewaySVID, maxBundle: b.MaxBundleBytes,
 	}
-	if strings.ContainsAny(s.host, "/:*@ ") {
-		return s, true, fmt.Errorf("broker.host %q must be a DNS name", b.Host)
+	if err := sandbox.ValidateBrokerHost(s.host); err != nil {
+		return s, true, fmt.Errorf("broker.host: %w", err)
 	}
 	if s.listen == "" {
 		s.listen = substrateBrokerDefaultListen
@@ -86,10 +87,13 @@ func substrateBrokerConfig(cfg *config.Config) (s substrateBrokerSettings, ok bo
 		s.atespace = sandbox.SubstrateDefaultAtespace
 	}
 	if s.audience == "" {
-		s.audience = "https://" + s.host + substrateBrokerAudiencePath
-		if id := strings.TrimSpace(cfg.HiveID); id != "" {
-			s.audience += "/" + id
+		// The default must be unique to this hive: without a hive_id two
+		// hives sharing a broker host would accept each other's tokens.
+		id := strings.TrimSpace(cfg.HiveID)
+		if id == "" {
+			return s, true, errors.New("set broker.audience, or hive_id, so the broker's audience is unique to this hive")
 		}
+		s.audience = "https://" + s.host + substrateBrokerAudiencePath + "/" + id
 	}
 	if s.lifetime == 0 {
 		s.lifetime = substrateBrokerDefaultLifetime * time.Second
@@ -154,7 +158,8 @@ func (b *boot) wireSubstrateBroker() {
 		fail(err)
 		return
 	}
-	cert, err := tls.LoadX509KeyPair(s.certFile, s.keyFile)
+	certs := &brokerCertReloader{certFile: s.certFile, keyFile: s.keyFile}
+	cert, err := certs.load()
 	if err != nil {
 		fail(fmt.Errorf("serving certificate: %w", err))
 		return
@@ -191,7 +196,12 @@ func (b *boot) wireSubstrateBroker() {
 		// timeout; a header that never finishes is cut here.
 		IdleTimeout: substrateBrokerIdleTimeout,
 	}
-	tlsLn := tls.NewListener(ln, substratebroker.GatewayTLSConfig(cert, clientCAs))
+	tlsCfg := substratebroker.GatewayTLSConfig(cert, clientCAs)
+	// A renewed certificate (cert-manager rewrites the mounted Secret) is
+	// picked up on the next handshake, without a restart.
+	tlsCfg.Certificates = nil
+	tlsCfg.GetCertificate = certs.get
+	tlsLn := tls.NewListener(ln, tlsCfg)
 	// Published before Serve starts, so a Serve that fails at once always
 	// withdraws it afterwards.
 	substratebroker.SetInstall(&substratebroker.Install{
@@ -209,4 +219,50 @@ func (b *boot) wireSubstrateBroker() {
 	}()
 	b.logger.Info("substrate broker enabled (TLS): opted-in Substrate actors may push and open PRs through hive during the run",
 		"listen", s.listen, "host", s.host, "issuer", s.issuer, "audience", s.audience, "gateway_svid_required", s.requireGateway)
+}
+
+// brokerCertReloader serves the broker's certificate, reloading it when the
+// files change. A reload that fails keeps the last good certificate.
+type brokerCertReloader struct {
+	certFile, keyFile string
+
+	mu      sync.Mutex
+	cert    *tls.Certificate
+	modTime time.Time
+}
+
+func (r *brokerCertReloader) stamp() time.Time {
+	var latest time.Time
+	for _, p := range []string{r.certFile, r.keyFile} {
+		if fi, err := os.Stat(p); err == nil && fi.ModTime().After(latest) {
+			latest = fi.ModTime()
+		}
+	}
+	return latest
+}
+
+func (r *brokerCertReloader) load() (tls.Certificate, error) {
+	cert, err := tls.LoadX509KeyPair(r.certFile, r.keyFile)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	r.mu.Lock()
+	r.cert, r.modTime = &cert, r.stamp()
+	r.mu.Unlock()
+	return cert, nil
+}
+
+func (r *brokerCertReloader) get(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+	r.mu.Lock()
+	cur, mod := r.cert, r.modTime
+	r.mu.Unlock()
+	if r.stamp().After(mod) {
+		if c, err := r.load(); err == nil {
+			return &c, nil
+		}
+	}
+	if cur == nil {
+		return nil, errors.New("substrate broker: no serving certificate")
+	}
+	return cur, nil
 }

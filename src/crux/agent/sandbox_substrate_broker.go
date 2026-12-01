@@ -314,6 +314,11 @@ func (e *SandboxExecutor) brokerLaunch(spec SandboxKickSpec, workspace, baseSHA 
 		Repo:     spec.Org + "/" + spec.Repo,
 		Branch:   spec.Branch,
 		Writer:   &substrateBrokerWriter{e: e, spec: spec, workspace: workspace, baseSHA: baseSHA, state: state},
+		// What the actor's EgressPolicy rule and environment point at.
+		Host:          in.Host,
+		Port:          in.Port,
+		Audience:      in.Audience,
+		TokenLifetime: in.TokenLifetime,
 	}
 }
 
