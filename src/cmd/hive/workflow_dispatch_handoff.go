@@ -1,15 +1,19 @@
 package main
 
 import (
+	"context"
+	"fmt"
 	"log/slog"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/hive/crux/logscrub"
 	"github.com/hivecommons/hive/pkg/claims"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard"
+	"github.com/hivecommons/hive/pkg/escalation"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/scheduler"
 	"github.com/hivecommons/hive/pkg/workflowmodel"
@@ -43,7 +47,8 @@ type workflowAgentTurn struct {
 	// raises when the model declines (the dashboard's agent_declined).
 	Refused       bool
 	RefusalReason string
-	// Outcome is how the kicked turn ended, once it has.
+	// Outcome is how the kicked turn ended, once it has; Outcome.Tail is
+	// what the agent last showed.
 	Outcome crux.KickOutcome
 }
 
@@ -91,17 +96,20 @@ func workflowHandoffEvidence(cfg *config.Config, d github.WorkflowDispatch, e sc
 	default:
 		// The agent's last kick is the hand-off.
 		if t.Refused && !strings.Contains(t.RefusalReason, workflowStartupDeferral) {
-			ev.Declined = strings.TrimSpace(t.RefusalReason)
+			ev.Declined = scrubHandoffText(t.RefusalReason)
 			if ev.Declined == "" {
 				ev.Declined = "the agent refused the kick"
 			}
 		}
 		if t.Outcome.Settled(&t.LastKick) {
 			ev.TurnEndedAt = t.Outcome.At
+			// What the agent last showed, so a turn that ended without a
+			// stand-down line still says why (hivecommons/hive#20877).
+			ev.LastOutput = scrubHandoffText(t.Outcome.Tail)
 			switch t.Outcome.Kind {
 			case crux.KickOutcomeStandDown, crux.KickOutcomeQuestion, crux.KickOutcomeNoOp:
 				if ev.Declined == "" {
-					ev.Declined = strings.TrimSpace(t.Outcome.Reason)
+					ev.Declined = scrubHandoffText(t.Outcome.Reason)
 				}
 				if ev.Declined == "" {
 					ev.Declined = "the turn ended as " + t.Outcome.Kind
@@ -193,8 +201,10 @@ func reviewWorkflowHandoffs(cfg *config.Config, dlog *scheduler.WorkflowDispatch
 		}
 		releaseWorkflowDispatchClaim(cfg, ledger, d, e.Agent)
 		if logger != nil {
+			policy := workflowHandoffPolicy(cfg)
 			logger.Warn("workflow dispatch: hand-off not started", "item", ref, "profile", next.Profile, "state", next.State,
-				"agent", next.Agent, "reason", next.Reason, "attempts", next.Attempts, "next", scheduler.WorkflowHandoffNext(next))
+				"agent", next.Agent, "reason", next.Reason, "last_output", next.LastOutput, "attempts", next.Attempts,
+				"max_attempts", policy.MaxAttempts, "next", scheduler.WorkflowHandoffNextUnder(next, policy))
 		}
 	}
 	return seen
@@ -230,6 +240,7 @@ func (rt *workflowDispatchRuntime) notStarted(cfg *config.Config, logger *slog.L
 	rt.mu.Unlock()
 	dlog := rt.dispatchLog(cfg, logger)
 	now := time.Now()
+	policy := workflowHandoffPolicy(cfg)
 	for _, e := range entries {
 		if !seen[workflowHandoffSeenKey(e.Ref, e.Profile, e.State)] {
 			continue
@@ -237,7 +248,12 @@ func (rt *workflowDispatchRuntime) notStarted(cfg *config.Config, logger *slog.L
 		repo, number := splitWorkflowRef(e.Ref)
 		h := dashboard.WorkflowDispatchHandoff{
 			Ref: e.Ref, Repo: qualifyClaimRepo(cfg.Project.Org, repo), Number: number, Profile: e.Profile, State: e.State,
-			Agent: e.Agent, Reason: e.Reason, At: e.At, Attempts: e.Attempts, Retrying: e.Retryable(), Next: scheduler.WorkflowHandoffNext(e),
+			Agent: e.Agent, Reason: e.Reason, At: e.At, Attempts: e.Attempts, Retrying: e.RetryableUnder(policy), Next: scheduler.WorkflowHandoffNextUnder(e, policy),
+			MaxAttempts: policy.MaxAttempts, LastOutput: e.LastOutput, ParkedAt: e.ParkedAt,
+		}
+		if h.Retrying {
+			at := policy.SameAgentRetryAt(e)
+			h.SameAgentRetryAt = &at
 		}
 		workflowHandoffReasonOrigin(&h, e, dlog, now)
 		out = append(out, h)
@@ -261,4 +277,128 @@ func splitWorkflowRef(ref string) (string, int) {
 		return ref[:i], 0
 	}
 	return ref[:i], n
+}
+
+// workflowHandoffPolicy is workflow.dispatch.handoff_retry in effect
+// (hivecommons/hive#20877).
+func workflowHandoffPolicy(cfg *config.Config) scheduler.WorkflowHandoffRetryPolicy {
+	return scheduler.WorkflowHandoffRetryPolicyFrom(cfg.WorkflowHandoffRetry())
+}
+
+// workflowSameAgentRetry decides whether a hand-off that was not started,
+// and that no other agent may take, goes back to the same agent now. It does
+// not while the item carries a hold or needs-human label, nor before the
+// cooldown after the hand-off was found not started (doubling per attempt,
+// scheduler.WorkflowHandoffRetryPolicy.Backoff). A paused agent never gets
+// here: the planner checks it is eligible first. wait says why not yet.
+func workflowSameAgentRetry(policy scheduler.WorkflowHandoffRetryPolicy, d github.WorkflowDispatch, prior scheduler.WorkflowDispatchEntry, now time.Time) (string, bool) {
+	if escalation.HasNeedsHumanLabel(d.Labels) {
+		return "not while the item carries " + escalation.NeedsHumanLabel, false
+	}
+	if github.HasHoldLabel(d.Labels) {
+		return "not while the item carries a hold label", false
+	}
+	if at := policy.SameAgentRetryAt(prior); now.Before(at) {
+		return fmt.Sprintf("back to the same agent after %s (attempt %d of %d)", at.UTC().Format(time.RFC3339), prior.Attempts+1, policy.MaxAttempts), false
+	}
+	return "", true
+}
+
+// workflowHandoffParksPerPass bounds the items one pass parks, so an upgrade
+// that finds many exhausted hand-offs does not post a burst of comments; the
+// rest are parked on the next passes.
+const workflowHandoffParksPerPass = 5
+
+// parkExhaustedWorkflowHandoffs hands to a person every item whose
+// hand-offs all were not started (scheduler.WorkflowDispatchEntry.Exhausted)
+// and that still waits in that state (seen): park labels it needs-human and
+// posts one comment (scheduler.WorkflowHandoffParkComment). The record keeps
+// parked_at, so the comment is posted once per run of attempts; a park that
+// failed is tried again on the next pass. park nil parks nothing.
+func parkExhaustedWorkflowHandoffs(cfg *config.Config, dlog *scheduler.WorkflowDispatchLog, seen map[string]bool, park func(e scheduler.WorkflowDispatchEntry) error, now time.Time, logger *slog.Logger) {
+	if park == nil || dlog == nil {
+		return
+	}
+	policy := workflowHandoffPolicy(cfg)
+	parked := 0
+	for _, e := range dlog.NotStarted() {
+		if parked >= workflowHandoffParksPerPass {
+			return
+		}
+		if e.ParkedAt != nil || !e.Exhausted(policy) || !seen[workflowHandoffSeenKey(e.Ref, e.Profile, e.State)] {
+			continue
+		}
+		if err := park(e); err != nil {
+			if logger != nil {
+				logger.Warn("workflow dispatch: parking an item whose hand-offs ran out failed; retrying next pass", "item", e.Ref, "profile", e.Profile, "error", err)
+			}
+			continue
+		}
+		parked++
+		at := now
+		e.ParkedAt = &at
+		if err := dlog.Record(e); err != nil && logger != nil {
+			logger.Warn("workflow dispatch: recording the park failed", "item", e.Ref, "error", err)
+		}
+		if logger != nil {
+			logger.Warn("workflow dispatch: hand-offs ran out; item parked for a person", "item", e.Ref, "profile", e.Profile, "state", e.State,
+				"attempts", e.Attempts, "tried", strings.Join(e.Tried, ","), "reason", e.Reason, "last_output", e.LastOutput,
+				"label", escalation.NeedsHumanLabel, "resend", "Send to "+e.Profile)
+		}
+	}
+}
+
+// workflowHandoffParker parks one item on GitHub: the needs-human label,
+// then the one comment. The label goes first so a failed comment is retried
+// with the label already in place (adding it again changes nothing).
+func workflowHandoffParker(ctx context.Context, cfg *config.Config, ghClient *github.Client) func(e scheduler.WorkflowDispatchEntry) error {
+	return func(e scheduler.WorkflowDispatchEntry) error {
+		repo, number := splitWorkflowRef(e.Ref)
+		if number <= 0 {
+			return fmt.Errorf("unparseable item reference %q", e.Ref)
+		}
+		gh := githubClientForRepo(cfg, ghClient, repo)
+		if gh == nil {
+			return errRepoNotOnGitHub
+		}
+		cctx, cancel := context.WithTimeout(ctx, claimsGitHubTimeout)
+		defer cancel()
+		if err := gh.AddLabels(cctx, repo, number, []string{escalation.NeedsHumanLabel}); err != nil {
+			return fmt.Errorf("adding %s: %w", escalation.NeedsHumanLabel, err)
+		}
+		if err := gh.CreateIssueComment(cctx, repo, number, scheduler.WorkflowHandoffParkComment(e)); err != nil {
+			return fmt.Errorf("posting the park comment: %w", err)
+		}
+		return nil
+	}
+}
+
+// unparkWorkflowHandoff removes the needs-human label the hive put on an
+// item whose hand-offs ran out, once the owner's "Send to <profile>" landed:
+// the send is the person's answer. Best effort; a failure is logged.
+func unparkWorkflowHandoff(ctx context.Context, cfg *config.Config, ghClient *github.Client, d github.WorkflowDispatch, logger *slog.Logger) {
+	gh := githubClientForRepo(cfg, ghClient, d.Repo)
+	if gh == nil {
+		return
+	}
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), claimsGitHubTimeout)
+	defer cancel()
+	if err := gh.RemoveLabel(cctx, d.Repo, d.Number, escalation.NeedsHumanLabel); err != nil && logger != nil {
+		logger.Warn("workflow dispatch: removing the park label after a manual send failed", "item", d.Ref(), "error", err)
+	}
+}
+
+// workflowHandoffTextMaxRunes bounds agent text the evidence carries before
+// the record bounds it again.
+const workflowHandoffTextMaxRunes = 2 * scheduler.WorkflowHandoffLastOutputMaxRunes
+
+// scrubHandoffText masks credentials in agent text before it reaches the
+// ledger, the log or a public comment (logscrub.RedactPaneTokens), and bounds
+// it, keeping the end.
+func scrubHandoffText(s string) string {
+	s = strings.TrimSpace(logscrub.RedactPaneTokens(s))
+	if r := []rune(s); len(r) > workflowHandoffTextMaxRunes {
+		s = string(r[len(r)-workflowHandoffTextMaxRunes:])
+	}
+	return s
 }
