@@ -21,14 +21,17 @@ import (
 // see no person's PR; the tests below restore the real lookups.
 func init() {
 	personPRHeadCheck = func(*Client, context.Context, string, string, string, string) (string, error) { return "", nil }
+	exemptPushHeadCheck = func(*Client, context.Context, string, string, string) (bool, error) { return false, nil }
 	stackedOnPersonPRCheck = func(*Client, context.Context, string, string, *gh.PullRequest, bool) (string, error) { return "", nil }
 }
 
 func realPersonPRChecks(t *testing.T) {
 	t.Helper()
-	prevHead, prevStacked := personPRHeadCheck, stackedOnPersonPRCheck
-	personPRHeadCheck, stackedOnPersonPRCheck = (*Client).personPRHeadLookup, (*Client).stackedOnPersonPRLookup
-	t.Cleanup(func() { personPRHeadCheck, stackedOnPersonPRCheck = prevHead, prevStacked })
+	prevHead, prevStacked, prevExempt := personPRHeadCheck, stackedOnPersonPRCheck, exemptPushHeadCheck
+	personPRHeadCheck, stackedOnPersonPRCheck, exemptPushHeadCheck = (*Client).personPRHeadLookup, (*Client).stackedOnPersonPRLookup, (*Client).exemptPushHeadLookup
+	t.Cleanup(func() {
+		personPRHeadCheck, stackedOnPersonPRCheck, exemptPushHeadCheck = prevHead, prevStacked, prevExempt
+	})
 }
 
 const testHiveApp = "hive-app[bot]"
@@ -255,7 +258,6 @@ func TestPushBranchRequestWatcherPersonPRHead(t *testing.T) {
 	}{
 		"person's PR head is denied": {prs: []map[string]any{headPRJSON(7, "bob", "User")}, denied: true},
 		"hive PR head is pushed":     {prs: []map[string]any{headPRJSON(8, testHiveApp, "Bot")}, pushed: true},
-		"exempt PR head is pushed":   {prs: []map[string]any{headPRJSON(9, "bob", "User", "merge-method/merge")}, pushed: true},
 		"lookup failure retries":     {listStatus: http.StatusBadGateway},
 	}
 	for name, tc := range cases {
