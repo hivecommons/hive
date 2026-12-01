@@ -1009,21 +1009,22 @@ func (c *Client) FetchClaims(ctx context.Context, identity HiveIdentity) ([]Issu
 	return scan.Claims, err
 }
 
-// logMergedClaimScanFailure logs a merged-PR scan failure. A deadline or
-// cancellation is a transient API/rate condition that recurs every tick until
-// the API recovers, so it is logged at Info once per repo until a scan
-// succeeds again; any other error stays a Warn.
-func (c *Client) logMergedClaimScanFailure(repo string, err error) {
+// logClaimScanFailure logs a failed listing of the open-PR ("pr-claim") or
+// merged-PR ("merged-pr-claim") claim scan. A deadline or cancellation is a
+// transient API/rate condition that recurs every tick until the API recovers,
+// so it is logged at Info once per scan and repo until that scan succeeds
+// again (hivecommons/hive#16244, #20976); any other error stays a Warn.
+func (c *Client) logClaimScanFailure(scan, repo string, err error) {
 	if c.logger == nil {
 		return
 	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-		if _, seen := c.mergedClaimScanTransient.LoadOrStore(repo, true); !seen {
-			c.logger.Info("merged-pr-claim scan timed out (transient); retrying next tick", "repo", repo, "error", err)
+		if _, seen := c.claimScanTransient.LoadOrStore(scan+"/"+repo, true); !seen {
+			c.logger.Info(scan+" scan timed out (transient); retrying next tick", "repo", repo, "error", err)
 		}
 		return
 	}
-	c.logger.Warn("merged-pr-claim scan failed for repo", "repo", repo, "error", err)
+	c.logger.Warn(scan+" scan failed for repo", "repo", repo, "error", err)
 }
 
 // FetchClaimScan is FetchClaims plus the churn history the same two listings
@@ -1067,11 +1068,10 @@ func (c *Client) FetchClaimScanFor(ctx context.Context, identity HiveIdentity, s
 				if firstErr == nil {
 					firstErr = fmt.Errorf("listing open PRs for %s/%s: %w", owner, repoName, err)
 				}
-				if c.logger != nil {
-					c.logger.Warn("pr-claim scan failed for repo", "repo", repo, "error", err)
-				}
+				c.logClaimScanFailure("pr-claim", repo, err)
 				break
 			}
+			c.claimScanTransient.Delete("pr-claim/" + repo)
 			for _, pr := range prs {
 				if pr == nil {
 					continue
@@ -1109,10 +1109,10 @@ func (c *Client) FetchClaimScanFor(ctx context.Context, identity HiveIdentity, s
 				if firstErr == nil {
 					firstErr = fmt.Errorf("listing merged PRs for %s/%s: %w", owner, repoName, err)
 				}
-				c.logMergedClaimScanFailure(repo, err)
+				c.logClaimScanFailure("merged-pr-claim", repo, err)
 				break
 			}
-			c.mergedClaimScanTransient.Delete(repo)
+			c.claimScanTransient.Delete("merged-pr-claim/" + repo)
 			pastWindow := false
 			for _, pr := range prs {
 				if pr == nil {

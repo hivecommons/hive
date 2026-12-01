@@ -195,7 +195,7 @@ type Client struct {
 	mergeAlertLastRevalidate  time.Time
 	logger                    *slog.Logger
 	workflowApprovals         workflowApprovalLedger
-	mergedClaimScanTransient  sync.Map        // repo -> true while its merged-PR scan is timing out
+	claimScanTransient        sync.Map        // "<scan>/<repo>" -> true while that claim scan is timing out
 	stageFacts                stageFactsState // out-of-cycle stage writes; see StageFacts
 	apiBudget                 apiBudgetState
 	appAuth                   *AppAuth // nil for token-authenticated clients
