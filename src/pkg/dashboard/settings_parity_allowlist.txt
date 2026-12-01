@@ -240,6 +240,23 @@ code_scanning.repos.<key>.include_tools[] # per-repository override: set through
 code_scanning.repos.<key>.max_new_issues_per_run # per-repository override: set through PUT /api/config/code-scanning, the admin MCP or hive.yaml; the Features tab shows it and keeps it on save
 code_scanning.repos.<key>.min_severity # per-repository override: set through PUT /api/config/code-scanning, the admin MCP or hive.yaml; the Features tab shows it and keeps it on save
 compliance.frameworks[] # TODO #11854
+data.janitor.cache_retention_days # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
+data.janitor.capacity_bytes # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
+data.janitor.dry_run # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
+data.janitor.enabled # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
+data.janitor.extra_cache_dirs[] # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
+data.janitor.extra_protected_paths[] # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
+data.janitor.extra_tmp_dirs[] # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
+data.janitor.interval_minutes # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
+data.janitor.log_retention_days # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
+data.janitor.orphan_agent_retention_days # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
+data.janitor.orphan_max_fraction_percent # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
+data.janitor.size_guard_check_minutes # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
+data.janitor.size_guard_cooldown_minutes # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
+data.janitor.size_guard_percent # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
+data.janitor.tmp_retention_days # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
+data.janitor.transcript_retention_days # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
+data.janitor.worktree_retention_days # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
 data.nous_dir # TODO #11854
 contribute.token_idle_max # TODO #11854
 contribute.token_max_age # TODO #11854
