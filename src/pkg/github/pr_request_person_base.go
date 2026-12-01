@@ -2,11 +2,13 @@ package github
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 
-	gh "github.com/google/go-github/v72/github"
-
+	"github.com/hivecommons/hive/crux/proxy"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -29,8 +31,7 @@ import (
 // record says it opened that PR for a lane (SetRelayOpenedPRLookup: the
 // audit trail's agent_pr_created rows, reused and duplicate PRs excluded).
 // That is the ownership rule the proxy guard uses (src/crux/proxy,
-// push_person_pr.go, after #20656); its helper lives in the crux module
-// behind an *http.Request seam, so it is not called from here.
+// push_person_pr.go, after #20656).
 //
 // isHiveAccount is deliberately NOT used: it also matches the token's own
 // GET /user login and the configured ai_author. On a PAT-backed hive, or a
@@ -54,10 +55,6 @@ import (
 // GatePersonPRBase is the gate name a pr-request refused for basing on a
 // person's PR head carries in its result and log line.
 const GatePersonPRBase = "person-pr-base"
-
-// personPRBaseLookupPage bounds the PRs (any state) read for one base. A
-// full page refuses the request.
-const personPRBaseLookupPage = 30
 
 // RelayOpenedPRLookup reports whether the relay itself opened repo#number
 // ("owner/name") for a lane. Reused PRs must not count.
@@ -117,34 +114,30 @@ func (c *Client) personPRBaseRefusal(ctx context.Context, req PRRequest) (string
 	if base == def {
 		return "", nil
 	}
-	prs, _, err := c.client.PullRequests.List(ctx, owner, repo, &gh.PullRequestListOptions{
-		State:       "all",
-		Head:        owner + ":" + base,
-		ListOptions: gh.ListOptions{PerPage: personPRBaseLookupPage},
-	})
-	if err != nil {
-		return "", fmt.Errorf("person's-PR base check: PR lookup for head %s:%s in %s/%s failed: %w", owner, base, owner, repo, err)
+	lookup := func(u string) ([]byte, error) {
+		request, err := c.client.NewRequest(http.MethodGet, u, nil)
+		if err != nil {
+			return nil, err
+		}
+		var body json.RawMessage
+		_, err = c.client.Do(ctx, request, &body)
+		return body, err
 	}
-	if len(prs) >= personPRBaseLookupPage {
-		return fmt.Sprintf("could not confirm that base %q is not a person's PR branch: %d or more PRs in %s/%s have it as head, more than one page. Base the PR on the default branch or on a hive branch", base, personPRBaseLookupPage, owner, repo), nil
+	prs, err := proxy.BranchHeadPRs(lookup, strings.TrimRight(c.client.BaseURL.String(), "/"), owner+"/"+repo, base)
+	if errors.Is(err, proxy.ErrBranchHeadPRPageFull) {
+		return fmt.Sprintf("could not confirm that base %q is not a person's PR branch: %v. Base the PR on the default branch or on a hive branch", base, err), nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("person's-PR base check: lookup for head %s in %s/%s failed: %w", base, owner, repo, err)
 	}
 	for _, pr := range prs {
-		user := pr.GetUser()
-		if user.GetLogin() == "" || pr.GetNumber() <= 0 {
-			return "", fmt.Errorf("person's-PR base check: PR list entry for head %s:%s without a number or author", owner, base)
-		}
-		if c.personPRBaseOwnedByHive(owner+"/"+repo, pr.GetNumber(), user.GetLogin()) {
+		if c.personPRBaseOwnedByHive(pr.Repo, pr.Number, pr.Login) {
 			continue
 		}
-		var labels []string
-		for _, l := range pr.Labels {
-			labels = append(labels, l.GetName())
-		}
-		if stagelabels.HasMergeCommitLabel(labels) {
+		if stagelabels.HasMergeCommitLabel(pr.Labels) {
 			continue
 		}
-		login := user.GetLogin()
-		return fmt.Sprintf("base %q is the head branch of #%d, opened by %s, and hive lanes may not stack work on a person's PR branch: once merged into it, a squash merge of #%d would land your work under %s's name. Base the PR on the default branch, or ask a maintainer to add the %s label to #%d so it merges with a merge commit", base, pr.GetNumber(), login, pr.GetNumber(), login, stagelabels.MergeCommitLabel, pr.GetNumber()), nil
+		return fmt.Sprintf("base %q is the head branch of %s#%d, opened by %s, and hive lanes may not stack work on a person's PR branch: once merged into it, a squash merge of #%d would land your work under %s's name. Base the PR on the default branch, or ask a maintainer to add the %s label to #%d so it merges with a merge commit", base, pr.Repo, pr.Number, pr.Login, pr.Number, pr.Login, stagelabels.MergeCommitLabel, pr.Number), nil
 	}
 	return "", nil
 }

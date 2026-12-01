@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -285,6 +286,35 @@ func sourceFullName(info pushRepoInfo) string {
 	return info.Source.FullName
 }
 
+// ErrBranchHeadPRPageFull means the lookup cannot exclude additional PRs.
+var ErrBranchHeadPRPageFull = errors.New("one page or more PRs share this head")
+
+// BranchHeadPR identifies a PR and the repository in which it lives.
+type BranchHeadPR struct {
+	Repo   string
+	Number int
+	Login  string
+	Labels []string
+}
+
+// BranchHeadPRs resolves renamed repositories and searches a fork's parent and
+// source for PRs in any state whose head is branch. Lookup performs a GET.
+func BranchHeadPRs(lookup func(string) ([]byte, error), apiBase, repo, branch string) ([]BranchHeadPR, error) {
+	prs, err := branchHeadPRs(lookup, apiBase, repo, branch)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]BranchHeadPR, 0, len(prs))
+	for _, h := range prs {
+		pr := BranchHeadPR{Repo: h.repo, Number: h.pr.Number, Login: h.pr.User.Login}
+		for _, label := range h.pr.Labels {
+			pr.Labels = append(pr.Labels, label.Name)
+		}
+		out = append(out, pr)
+	}
+	return out, nil
+}
+
 // branchHeadPRs lists the PRs, in any state, whose head is branch of repo:
 // in the repository itself under its canonical slug, and, when it is a
 // fork, in its parent and source from {canonical-fork-owner}:{branch}.
@@ -321,7 +351,7 @@ func pushHeadPRs(lookup headLookupFunc, apiBase, repo, head string) ([]pushHeadP
 		return nil, fmt.Errorf("unreadable PR list: %w", err)
 	}
 	if len(prs) >= pushPRLookupPage {
-		return nil, fmt.Errorf("%d or more PRs share this head, more than one page", pushPRLookupPage)
+		return nil, fmt.Errorf("%w: %d or more", ErrBranchHeadPRPageFull, pushPRLookupPage)
 	}
 	for _, pr := range prs {
 		if pr.Number <= 0 || pr.User.Login == "" {
