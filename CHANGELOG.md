@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-01 (v5.403.3)
+
+### Fixed
+
+- An input classifier that uses a model endpoint now has its own per-pass call limit, `ioscan.classifier.endpoint_calls_per_eval` (default 256, at most 4096), instead of a fixed 64 with no setting, shown and saved as "Endpoint calls per pass" in Settings > Security > Input Defense; the docs say the `budget_exhausted` skip is a call count, not money; and each failed classifier call names its cause (`timeout`, `http_<status>`, `invalid_reply`, `no_endpoint` or `error`) in the audit entry and in a WARN logged once per cause per hour; a `no_endpoint` error or two timeouts in a row stop classifier calls for the rest of the pass, and each later string in that pass is withheld (`fail_mode: closed`) or passes on unscored (`fail_mode: open`) with the audit cause `pass_stopped` (#20763).
+
 ## 2026-12-01 (v5.403.2)
 
 ### Changed
