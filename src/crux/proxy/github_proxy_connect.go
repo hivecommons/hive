@@ -237,7 +237,7 @@ func (p *GitHubProxy) handleTransparentTLS(conn net.Conn, peeked []byte) {
 		p.relayLanePushGuarded(tlsClientConn, upstreamConn, host, agentName)
 		return
 	}
-	p.proxyHTTPHost(tlsClientConn, upstreamConn, host, agentName, mode, caps)
+	p.proxyHTTPHostFor(tlsClientConn, upstreamConn, host, agentName, guardName, mode, caps)
 }
 
 // attributeTransparentConn names the agent behind an iptables-redirected
@@ -524,7 +524,7 @@ func (p *GitHubProxy) handleConnectDirect(conn net.Conn, r *http.Request) {
 		p.logger.Error("proxy CONNECT response write failed", "error", err)
 		return
 	}
-	p.interceptConnect(conn, conn, r.Host, host, agentName)
+	p.interceptConnect(conn, conn, r.Host, host, agentName, guardName)
 }
 
 // proxyHTTP reads HTTP requests from the client, checks them against

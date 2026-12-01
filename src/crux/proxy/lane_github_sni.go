@@ -86,6 +86,13 @@ func guardedCaller(agentName string) bool {
 // but whose socket belongs to a person's dashboard terminal session is
 // treated like the hive itself: those sessions are people, not lanes, and
 // keep the tunnel they had before #20837.
+//
+// It fails closed: with no UID map, or when the socket's owner cannot be
+// read, the caller stays "" and so stays guarded. Only a positive match on
+// the session UID range exempts a caller; an unknown UID is guarded. The
+// result is for the person's-PR guard and the ClientHello read only. Lane
+// gates such as write_surface.enforce are keyed on lane names and never see
+// it.
 func (p *GitHubProxy) guardIdentity(conn net.Conn, agentName string) string {
 	if agentName != "" || conn == nil || p.loadedUIDMap() == nil {
 		return agentName
@@ -228,7 +235,9 @@ func (p *GitHubProxy) tunnelByInnerSNI(conn net.Conn, r *http.Request, agentName
 	case innerSNIIntercept:
 		_ = upstream.Close()
 		host := canonicalHost(sni)
-		p.interceptConnect(conn, &prefixConn{Conn: conn, prefix: consumed}, net.JoinHostPort(host, tlsPort), host, agentName)
+		// Only a guarded caller reaches here (innerSNIPeekApplies), and a
+		// guarded caller's guard identity is its own name.
+		p.interceptConnect(conn, &prefixConn{Conn: conn, prefix: consumed}, net.JoinHostPort(host, tlsPort), host, agentName, agentName)
 	default:
 		// The CONNECT 200 is already sent, so the refusal is the closed
 		// connection; the log says why.
