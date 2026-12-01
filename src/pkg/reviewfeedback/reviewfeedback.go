@@ -176,6 +176,10 @@ type ReplyDraft struct {
 	// Reason is why the proxy refused the reply (RefusalReason), "" when it
 	// gave none or the draft was recorded before reasons were kept.
 	Reason string `json:"reason,omitempty"`
+	// Transient marks a reply the proxy did not refuse but answered with a
+	// retryable 503 because its own GitHub lookup failed: the agent was told
+	// to retry and may have posted it since.
+	Transient bool `json:"transient,omitempty"`
 }
 
 // PendingReply is the rules a kick promised to be named in the agent's reply.
@@ -482,6 +486,27 @@ func (s *Store) RecordBlockedReply(key string, d ReplyDraft) error {
 	return s.saveLocked(d.At)
 }
 
+// PRForComment returns the number of the PR on repo whose kick routed the
+// feedback item itemID ("inline:<id>"), so a refused reply that names only
+// the comment it answers can be filed under its PR.
+func (s *Store) PRForComment(repo, itemID string) (int, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	prefix := repo + "#"
+	for key, st := range s.PRs {
+		if len(key) <= len(prefix) || !strings.EqualFold(key[:len(prefix)], prefix) {
+			continue
+		}
+		if _, routed := st.Handled[itemID]; !routed {
+			continue
+		}
+		if n, err := strconv.Atoi(key[len(prefix):]); err == nil {
+			return n, true
+		}
+	}
+	return 0, false
+}
+
 // BlockedDraftsDue returns the refused replies waiting for a person, or nil
 // while the last hand-off is younger than window (so a retrying agent cannot
 // turn into one note per pass).
@@ -718,6 +743,9 @@ func NeedsHumanNote(reason string, items []github.FeedbackItem, drafts []ReplyDr
 				fmt.Fprintf(&b, "\nReply to review comment %s:\n", d.InReplyTo)
 			} else {
 				b.WriteString("\nPR comment:\n")
+			}
+			if d.Transient {
+				b.WriteString("(Not refused: the hive's own GitHub lookup failed transiently, so the agent was told to retry and may have posted this itself; check the thread first.)\n")
 			}
 			writeFenced(&b, d.Body, draftRunes)
 		}

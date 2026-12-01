@@ -153,15 +153,38 @@ func newReviewThreadGuard(org func() string, botLogin func() string, logger *slo
 			return nil
 		},
 		OnRefused: func(r proxy.ReviewWriteRefusal) {
-			key := reviewfeedback.Key(r.Repo, r.Number)
-			err := openReviewFeedbackStore(logger).RecordBlockedReply(key, reviewfeedback.ReplyDraft{InReplyTo: r.InReplyTo, Body: r.Body, Agent: r.Agent, At: r.At, Reason: r.Reason})
-			if err != nil {
-				logger.Warn("review feedback: refused reply not kept for the needs-human note", "repo", r.Repo, "pr", r.Number, "agent", r.Agent, "error", err)
-				return
-			}
-			logger.Info("review feedback: reply refused by the proxy, kept for a person", "repo", r.Repo, "pr", r.Number, "agent", r.Agent, "in_reply_to", r.InReplyTo, "refusal_reason", reviewfeedback.RefusalReason(r.Reason))
+			recordRefusedReviewReply(openReviewFeedbackStore(logger), owners.owner, r, logger)
 		},
 	}
+}
+
+// recordRefusedReviewReply keeps a reply the proxy refused, or answered with
+// a retryable 503 (Transient), for the sweep's needs-human note. A transient
+// one names no PR: it is filed under the PR whose kick routed the comment it
+// answers, when the replying agent opened that PR, and dropped otherwise.
+func recordRefusedReviewReply(store *reviewfeedback.Store, owner func(repo string, number int) (string, bool), r proxy.ReviewWriteRefusal, logger *slog.Logger) {
+	if r.Number == 0 {
+		n, ok := 0, false
+		if r.InReplyTo != "" {
+			n, ok = store.PRForComment(r.Repo, string(github.PRCommentInline)+":"+r.InReplyTo)
+		}
+		if ok {
+			agent, owned := owner(r.Repo, n)
+			ok = owned && strings.EqualFold(agent, r.Agent)
+		}
+		if !ok {
+			logger.Warn("review feedback: reply not kept: no routed PR of the agent's holds the comment it answers", "repo", r.Repo, "agent", r.Agent, "in_reply_to", r.InReplyTo, "transient", r.Transient)
+			return
+		}
+		r.Number = n
+	}
+	key := reviewfeedback.Key(r.Repo, r.Number)
+	err := store.RecordBlockedReply(key, reviewfeedback.ReplyDraft{InReplyTo: r.InReplyTo, Body: r.Body, Agent: r.Agent, At: r.At, Reason: r.Reason, Transient: r.Transient})
+	if err != nil {
+		logger.Warn("review feedback: refused reply not kept for the needs-human note", "repo", r.Repo, "pr", r.Number, "agent", r.Agent, "error", err)
+		return
+	}
+	logger.Info("review feedback: reply refused by the proxy, kept for a person", "repo", r.Repo, "pr", r.Number, "agent", r.Agent, "in_reply_to", r.InReplyTo, "refusal_reason", reviewfeedback.RefusalReason(r.Reason), "transient", r.Transient)
 }
 
 // reviewFeedbackOwners maps each PR the sweep reads ("owner/repo#n") to the

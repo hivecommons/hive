@@ -448,7 +448,22 @@ Danathar/zfs-kinoite-complex#678 the agent that reused the PR was kicked and
 all four of its replies were handed to a person).
 Any other PR, any other agent, anyone else's comment, an older comment, and
 any lookup that fails are refused with the `review_thread` reason, and the
-agent is told to stop rather than probe another route. The mode tier still
+agent is told to stop rather than probe another route. The exception is a
+lookup GitHub refused for quota or failed with an outage: a 429; a 403 with
+`Retry-After`, `X-RateLimit-Remaining: 0` or a rate-limit message (primary or
+secondary limit); a 5xx; or a timeout or network error (a lookup that panics is
+a hive bug and is refused). The gate then decided
+nothing about the write, so the agent gets a `503` with `Retry-After` (GitHub's
+own `Retry-After` or rate-limit reset, else 60 seconds, at most an hour) and the
+`review_thread_retry` reason, and is told to retry the same request then. No
+violation is counted, but the draft is still kept, fail-safe (maintainer
+decision on [#20855](https://github.com/hivecommons/hive/pull/20855)): since the
+lookup could not name the PR, the hive files it under the PR whose kick routed
+the replied-to comment, if that PR is the replying agent's, once however often
+the agent retries, and the needs-human note marks it as possibly posted by the
+agent itself (`src/crux/proxy/review_thread_transient.go`,
+`src/cmd/hive/review_feedback_wire.go`). A plain 403, a 404 or an unreadable
+answer is still refused. The mode tier still
 applies on top (replies and PR review comments at `ISSUES_AND_PRS` or with
 `converse`, deletes at `ISSUES_ONLY`). On a reference repo the same gate runs
 after the reference-repo rules. When a reply on a hive-opened PR is refused by
