@@ -186,6 +186,9 @@ type verifyCloseFacts struct {
 	NoVerdict        bool
 	LatestVerdict    string
 	VerdictsDisagree bool
+	// VerdictsUpdatedAt includes edits even when the marker is unchanged,
+	// so edited verification evidence gets a fresh settle interval.
+	VerdictsUpdatedAt time.Time
 	// PRs are the cited and linked PRs, sorted.
 	PRs []verifyClosePR
 	// TooManyPRs: more than verifyCloseMaxPRs; nothing was read.
@@ -261,13 +264,22 @@ func verifyCloseCandidate(in IssueStageInput) bool {
 func (c *Client) verifyCloseTimelineFacts(events []IssueEvent, repoFull string, f *verifyCloseFacts) (linked []ChildRef) {
 	var verdicts []string
 	var verdictTimes []time.Time
+	var latestAt time.Time
 	seen := map[ChildRef]bool{}
 	for _, ev := range events {
 		switch {
 		case ev.Event == "commented" && ev.Body != "" && c.IsHiveAuthorLogin(ev.Actor):
+			changedAt := ev.At
+			if ev.UpdatedAt.After(changedAt) {
+				changedAt = ev.UpdatedAt
+			}
 			for _, v := range parseVerificationMarkers(ev.Body) {
 				verdicts = append(verdicts, v.Verdict)
-				verdictTimes = append(verdictTimes, ev.At)
+				verdictTimes = append(verdictTimes, changedAt)
+				latestAt = ev.At
+				if changedAt.After(f.VerdictsUpdatedAt) {
+					f.VerdictsUpdatedAt = changedAt
+				}
 				for _, ref := range v.PRs {
 					if strings.EqualFold(ref.Repo, repoFull) {
 						ref.Repo = ""
@@ -291,10 +303,9 @@ func (c *Client) verifyCloseTimelineFacts(events []IssueEvent, repoFull string, 
 		return linked
 	}
 	f.LatestVerdict = verdicts[len(verdicts)-1]
-	latestAt := verdictTimes[len(verdictTimes)-1]
 	for i, v := range verdicts {
-		// A strictly later note supersedes an earlier verdict as work
-		// progresses. Conflicting same-time or undated verdicts still park.
+		// Supersession requires a new note after the conflicting note's
+		// last edit. Overlapping edit histories do not prove verdict order.
 		if v != f.LatestVerdict && (latestAt.IsZero() || verdictTimes[i].IsZero() || !verdictTimes[i].Before(latestAt)) {
 			f.VerdictsDisagree = true
 		}
@@ -302,11 +313,12 @@ func (c *Client) verifyCloseTimelineFacts(events []IssueEvent, repoFull string, 
 	return linked
 }
 
-// verifyCloseEvidenceHash fingerprints the decision and the PR states so
-// two reads can be compared.
-func verifyCloseEvidenceHash(action verifyCloseAction, reason string, prs []verifyClosePR) string {
-	items := make([]trackerItem, 0, len(prs)+1)
+// verifyCloseEvidenceHash fingerprints the decision, note updates and PR
+// states so two reads can be compared.
+func verifyCloseEvidenceHash(action verifyCloseAction, reason string, prs []verifyClosePR, verdictsUpdatedAt time.Time) string {
+	items := make([]trackerItem, 0, len(prs)+2)
 	items = append(items, trackerItem{Text: strconv.Itoa(int(action)) + " " + reason, State: "decision"})
+	items = append(items, trackerItem{Text: verdictsUpdatedAt.UTC().Format(time.RFC3339Nano), State: "verification timestamp"})
 	for _, p := range prs {
 		items = append(items, trackerItem{Ref: p.Ref, PR: true, State: p.state() + " cited=" + strconv.FormatBool(p.Cited)})
 	}
@@ -404,7 +416,7 @@ func (c *Client) closeVerifiedComplete(ctx context.Context, in IssueStageInput, 
 		return a.Number < b.Number
 	})
 	action, reason := decideVerifyClose(f)
-	hash := verifyCloseEvidenceHash(action, reason, f.PRs)
+	hash := verifyCloseEvidenceHash(action, reason, f.PRs, f.VerdictsUpdatedAt)
 	if action == verifyCloseSkip || !trackerSettled(settleKey, now, hash, true) {
 		if action == verifyCloseSkip {
 			trackerSettled(settleKey, now, "", false)

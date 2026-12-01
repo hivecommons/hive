@@ -792,6 +792,8 @@ The verify-close lane. The scanner's verify-once note ends with a machine-readab
 
 A strictly later Hive note supersedes an earlier verdict: partial followed by complete can close or reporter-park, and complete followed by partial records the remaining work instead. Conflicting verdicts in the latest note, at the same timestamp, or with an unknown timestamp still park for a person. PRs cited by earlier notes remain part of the evidence and must also be merged before a complete verdict can close the issue.
 
+Supersession requires the newer note to have been created strictly after the conflicting note's last known edit. An older partial note edited after a newer complete note cannot be ignored: overlapping edit histories park for a person rather than guessing the intended verdict order. Comment update timestamps are part of the settled evidence, so an observed edit starts a fresh settle interval even when the marker and cited PRs are unchanged.
+
 **Who applies it:** Hive.
 
 **Checked by:** Issue stage sweep (`closeVerifiedComplete`). **When:** Every stage sweep, at most one read of a candidate per settle interval.

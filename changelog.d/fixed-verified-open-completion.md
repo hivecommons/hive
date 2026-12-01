@@ -1,1 +1,1 @@
-- Give verified-open agents the completion-verdict marker handoff and let strictly later Hive verdicts supersede earlier partial results while preserving verified-close safety guards.
+- Give verified-open agents the completion-verdict marker handoff and let unambiguously later Hive verdicts supersede earlier partial results while preserving verified-close safety guards and restarting settlement after note edits.

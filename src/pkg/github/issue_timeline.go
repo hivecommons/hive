@@ -2,6 +2,8 @@ package github
 
 import (
 	"context"
+	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
@@ -17,6 +19,9 @@ type IssueEvent struct {
 	Event string
 	// At is when the event happened.
 	At time.Time
+	// UpdatedAt is the comment's last modification time, when supplied.
+	// At and the since filter still use the event's creation time.
+	UpdatedAt time.Time
 	// Label is the label name on labeled / unlabeled events.
 	Label string
 	// SourcePR is the referencing pull request's number on a cross-referenced
@@ -46,22 +51,37 @@ func (c *Client) IssueTimelineSince(ctx context.Context, repo string, number int
 		return nil, ErrNoGitHubClient
 	}
 	owner, repoName := c.splitRepo(repo)
-	opts := &gh.ListOptions{PerPage: 100}
+	pageNumber := 1
 	var out []IssueEvent
 	for {
-		page, resp, err := c.client.Issues.ListIssueTimeline(ctx, owner, repoName, number, opts)
+		path := fmt.Sprintf("repos/%s/%s/issues/%d/timeline?per_page=100&page=%d", owner, repoName, number, pageNumber)
+		req, err := c.client.NewRequest(http.MethodGet, path, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Accept", "application/vnd.github.mockingbird-preview+json, application/vnd.github.starfox-preview+json")
+		// go-github v72's Timeline omits updated_at. Retain it from the
+		// same response so edited verdicts cannot masquerade as old notes.
+		var page []struct {
+			gh.Timeline
+			UpdatedAt *gh.Timestamp `json:"updated_at"`
+		}
+		resp, err := c.client.Do(ctx, req, &page)
 		if err != nil {
 			return nil, err
 		}
 		for _, t := range page {
-			if ev, ok := issueEventFrom(t, since); ok {
+			if ev, ok := issueEventFrom(&t.Timeline, since); ok {
+				if ev.Event == "commented" && t.UpdatedAt != nil {
+					ev.UpdatedAt = t.UpdatedAt.Time
+				}
 				out = append(out, ev)
 			}
 		}
 		if resp == nil || resp.NextPage == 0 {
 			return out, nil
 		}
-		opts.Page = resp.NextPage
+		pageNumber = resp.NextPage
 	}
 }
 
