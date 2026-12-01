@@ -683,7 +683,7 @@ section requires for lookups.
 | `HIVE_NTFY_TOPIC` | No | none | ntfy topic for hub auth-audit and hosted-pod-not-ready alerts. |
 | `HIVE_HUB_SLOT_DATA_STALE_BYTES` | No | `2147483648` (2 GiB) | An unclaimed pool slot whose reported `/data` holds more than this many bytes raises a `slot-data-stale` alert and is reset once idle (`src/pkg/hub/storage_hygiene.go`, [#20927](https://github.com/hivecommons/hive/issues/20927)). |
 | `HIVE_HUB_SLOT_STORAGE_RESET_ENABLED` | No | `true` | Set `false` to report stale unclaimed slots without resetting them. Claimed (customer) hives are never reset either way. |
-| `HIVE_HUB_SLOT_RESET_MIN_IDLE` | No | `24h` | Go duration a stale slot must sit unclaimed (since it was created, last reset, or last assigned) before it is reset. |
+| `HIVE_HUB_SLOT_RESET_MIN_IDLE` | No | `24h` | Go duration a stale slot must sit unclaimed (since it was created or last assigned) before it is reset. |
 | `HIVE_HUB_SLOT_STORAGE_INTERVAL` | No | `1h` | How often the hub's slot-storage lane runs (Go duration, minimum `1m`). |
 | `HIVE_HUB_SLOT_RESETS_PER_PASS` | No | `1` | Maximum stale slots reset per cluster per pass (0 to 10), so the pool refills gradually. |
 | `HIVE_BACKUP_KEY` | Yes for hub DR backups; optional for spoke backups | none | 64-character hex AES-256 key. For spoke backups it is now a **fallback**: owners set the key from Governor Config → Security → Backup (`governor.backup.key_file`), which takes precedence and needs no deployment access. With no key from any source, backup creation fails rather than writing plaintext. |
