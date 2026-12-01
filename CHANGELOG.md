@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-01 (v5.412.0)
+
+### Added
+
+- Substrate phase 3 ([#17933](https://github.com/hivecommons/hive/issues/17933)): `crux/sandbox/substratebroker` gains the broker's HTTP handler and live-kick registry. A request reaches a kick's writer only when four checks pass: the optional gateway SVID check, the injected actor JWT verifies, the token's atespace, name and UID equal a running kick, and the request names that kick's repository and branch. Releasing a kick cancels and waits for writes in flight. Writer errors reach the actor only as hive-written reasons. Nothing serves it yet.
+- Substrate phase 3 groundwork ([#17933](https://github.com/hivecommons/hive/issues/17933)): a new `crux/sandbox/substratebroker` package verifies the actor JWT that Substrate's egress gateway injects. It pins the issuer, fetches the issuer's keys only over TLS that chains to the configured ClusterTrustBundle, and requires this hive's audience and an `actor/<atespace>/<name>` subject (`worker-for-actor` tokens are refused). It also requires a short lifetime and bounds clock skew. A flagged check can additionally require the gateway's own SPIFFE certificate. Nothing uses it yet, and every failure refuses.
+- `src/deploy/vllm-d/ceph-usage-report/` adds a daily, read-only CronJob that reports CephFS usage per namespace (subvolume `bytes_used` mapped to the PV `claimRef`), orphan subvolumes with no PV, and OSD and pool fill. It writes the report to a ConfigMap and the job log, and posts it to ntfy when configured. It runs with least-privilege RBAC and a dedicated read-only CephX user. Removing empty orphans older than 7 days sits behind a flag that is off by default ([#20927](https://github.com/hivecommons/hive/issues/20927)).
+
+### Changed
+
+- The mini usage gauges under the navbar now show the percentage remaining, matching the Overview "Usage left" dials and their colours (amber at 25% remaining or less, red at 10% or less), and their tooltip reads "Claude · N% remaining · resets …" ([#20894](https://github.com/hivecommons/hive/issues/20894)).
+
 ## 2026-12-01 (v5.411.0)
 
 ### Added
