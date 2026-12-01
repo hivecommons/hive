@@ -3,8 +3,8 @@
 #
 # Copy of hivecommons/crux .github/scripts/check-file-size-ratchet.sh for the
 # hive Go module (hivecommons/hive#20019). The only behavioural change is that
-# the find also prunes ./crux, which keeps its own ratchet
-# (.github/workflows/crux-file-size-ratchet.yml).
+# the find also prunes ./crux: the Crux module lived there until
+# hivecommons/hive#17004 and keeps its own ratchet in hivecommons/crux.
 #
 # Blocks new growth in oversized ("god") files while grandfathering the ones
 # that already exist (crux#20):

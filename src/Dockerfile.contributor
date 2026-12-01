@@ -39,8 +39,7 @@ FROM --platform=$BUILDPLATFORM ${BASE_REGISTRY}/golang:1.27-alpine@sha256:f2c872
 ARG TARGETOS
 ARG TARGETARCH
 WORKDIR /src
-COPY src/go.mod src/go.sum src/go.work src/go.work.sum ./
-COPY src/crux/go.mod src/crux/go.sum ./crux/
+COPY src/go.mod src/go.sum ./
 RUN --mount=type=cache,id=hive-go-mod,target=/go/pkg/mod \
     for i in 1 2 3; do go mod download && break; [ "$i" = 3 ] && exit 1; sleep $((i * 2)); done
 COPY src/ .
@@ -48,7 +47,7 @@ RUN --mount=type=cache,id=hive-go-build,target=/tmp/gobuild \
     --mount=type=cache,id=hive-go-mod,target=/go/pkg/mod \
     GOCACHE=/tmp/gobuild CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
     go build -o /hive-quota-publisher ./cmd/hive-quota-publisher && \
-    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -o /crux ./crux/cmd/crux
+    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -o /crux github.com/hivecommons/crux/cmd/crux
 
 FROM ${BASE_REGISTRY}/debian:bookworm-slim@sha256:7c7b2c966bc9ee8cedfeef67e0e279108992c77681fa595db4a9d65c06ccc587
 

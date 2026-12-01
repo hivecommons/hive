@@ -15,8 +15,8 @@ import (
 
 // This file is the architecture ratchet for the Crux boundary
 // (hivecommons/hive#13536, src/docs/design/crux.md). Crux is crux/agent and
-// its ring, the nested Go module at src/crux (before the module cut,
-// pkg/agent and pkg/crux); everything else in Hive is a consumer and should
+// its ring, the Go module github.com/hivecommons/crux (in-tree at src/crux
+// until #17004; before the module cut, pkg/agent and pkg/crux); everything else in Hive is a consumer and should
 // reach it only through the exported runtime surface. Two numbers measure how far the code
 // is from that today, and neither may grow:
 //
@@ -59,8 +59,8 @@ import (
 // NewManager, ProjectContext), agent-mode and capability parsing, UID maps,
 // and pane classification — implementation, not observation.
 //
-// Since the module cut (Stage 2 step 4) the ring lives in the nested module
-// at src/crux and this walk covers the root module only (src/pkg, src/cmd,
+// Since the module cut (Stage 2 step 4) the ring lives in its own module
+// (a dependency since #17004) and this walk covers the root module only (src/pkg, src/cmd,
 // src/internal): the consumers. pkg/proxy's 14 references moved with it to
 // crux/proxy, an intra-module import the module boundary now owns, so its
 // row left the table without any consumer's count changing.
@@ -124,9 +124,9 @@ const (
 
 // cruxBoundaryRoots are the trees the ratchet walks, relative to this
 // package's directory (src/internal/testutil): the root module's packages,
-// which are Crux's consumers. src/crux is the nested Crux module and is not
-// walked (an import of crux/agent from inside the runtime is not coupling to
-// measure). src/test is the integration suite and is excluded for the same
+// which are Crux's consumers. The Crux module itself is a dependency and is
+// not walked (an import of crux/agent from inside the runtime is not
+// coupling to measure). src/test is the integration suite and is excluded for the same
 // reason sleep_ratchet_test.go excludes it.
 var cruxBoundaryRoots = []string{
 	filepath.Join("..", "..", "pkg"),
@@ -135,10 +135,9 @@ var cruxBoundaryRoots = []string{
 }
 
 // cruxInsidePrefixes are the Crux tree itself, relative to src/. Files under
-// them are the thing being protected, not consumers, and are skipped. Since
-// the module cut this is the nested module's directory; it is outside
-// cruxBoundaryRoots anyway, and the prefix stays so a root that gains the
-// tree (or a stray copy) is still skipped rather than counted.
+// them are the thing being protected, not consumers, and are skipped. The
+// module is no longer in this tree (#17004); the prefix stays so a root that
+// gains a stray copy is still skipped rather than counted.
 var cruxInsidePrefixes = []string{"crux"}
 
 // cruxInside reports whether rel (a src/-relative directory) is one of

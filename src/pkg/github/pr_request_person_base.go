@@ -18,7 +18,7 @@ import (
 // A lane can ask the relay to open a PR whose base is the head branch of a
 // person's PR. If that stacked PR merges, the lane's commits land on the
 // person's branch and ship under the person's name when the person's PR is
-// squash-merged. The egress proxy's person's-PR rule (src/crux/proxy,
+// squash-merged. The egress proxy's person's-PR rule (crux proxy,
 // push_person_pr.go, #20590) never sees this: the relay opens the PR, not
 // the lane, and the eventual write is a merge, not a push. So the relay
 // applies the same rule to the base: PRs in any state whose head is
@@ -30,7 +30,7 @@ import (
 // of the configured hive bot logins (hiveBotLogins), or when the relay's own
 // record says it opened that PR for a lane (SetRelayOpenedPRLookup: the
 // audit trail's agent_pr_created rows, reused and duplicate PRs excluded).
-// That is the ownership rule the proxy guard uses (src/crux/proxy,
+// That is the ownership rule the proxy guard uses (crux proxy,
 // push_person_pr.go, after #20656).
 //
 // isHiveAccount is deliberately NOT used: it also matches the token's own

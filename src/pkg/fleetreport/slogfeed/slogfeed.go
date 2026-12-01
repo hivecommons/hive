@@ -29,7 +29,7 @@ const (
 	// observation; the tracker scrubs and bounds again on storage.
 	//
 	// Sized to outlive agent.manager's "pane content at timeout" WARN
-	// (src/crux/agent/manager.go), whose head_500/tail_500 attrs are each up
+	// (crux agent/manager.go), whose head_500/tail_500 attrs are each up
 	// to 500 runes and can run ~1500 bytes apiece when the pane is full of
 	// multi-byte box-drawing characters (❯, ╰─, ...). diagnostics below
 	// writes attrs in record order and stops at the first one that would
@@ -224,7 +224,7 @@ func signedCommitOwnershipSkip(r slog.Record) bool {
 
 // claudeCredentialRebridgedMessage is the WARN crux/agent logs after it has
 // SUCCESSFULLY restored a per-agent Claude credential symlink that a token
-// refresh replaced (src/crux/agent/claude_credential_bridge.go). Keep the two
+// refresh replaced (crux agent/claude_credential_bridge.go). Keep the two
 // strings in sync.
 const claudeCredentialRebridgedMessage = "claude credential bridge: a private credential file had replaced the shared-login symlink; re-bridged"
 
@@ -268,8 +268,8 @@ func selfUpgradeBoundedRetry(r slog.Record) bool {
 
 // unidentifiedWriterMessagePrefix is the start of the WARN crux/proxy logs
 // when it blocks a write from a caller it could not attribute to an agent
-// (src/crux/proxy/github_proxy_mitm.go); its "reason" attribute carries one
-// of the unidentified* constants in src/crux/proxy/github_proxy_identity.go.
+// (crux proxy/github_proxy_mitm.go); its "reason" attribute carries one
+// of the unidentified* constants in crux proxy/github_proxy_identity.go.
 // Keep the strings in sync.
 const unidentifiedWriterMessagePrefix = "proxy: agent could not be identified"
 
@@ -386,7 +386,7 @@ func appTokenRefreshTimeoutFallback(r slog.Record) bool {
 }
 
 // trajectoryReviewErrorMessage is the WARN crux/trajectory's lane logs when a
-// trajectory review call fails (src/crux/trajectory/lane.go). Keep the two
+// trajectory review call fails (crux trajectory/lane.go). Keep the two
 // strings in sync.
 const trajectoryReviewErrorMessage = "trajectory review error"
 

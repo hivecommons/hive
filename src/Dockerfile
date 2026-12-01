@@ -33,11 +33,9 @@ WORKDIR /src
 # populated. Mount contents never become image layers, so nothing here can
 # ship a stale artifact — the mount is an input cache for `go`, which
 # verifies modules against go.sum regardless of where they come from.
-# src/go.work makes this a two-module workspace (root + the nested Crux
-# module at src/crux, #13536): the root go.mod replaces the Crux module with
-# ./crux, so its go.mod/go.sum must be present before `go mod download`.
-COPY src/go.mod src/go.sum src/go.work src/go.work.sum ./
-COPY src/crux/go.mod src/crux/go.sum ./crux/
+# The Crux agent runtime is the ordinary dependency github.com/hivecommons/crux
+# (#17004), so go.mod and go.sum are all `go mod download` needs.
+COPY src/go.mod src/go.sum ./
 RUN --mount=type=cache,id=hive-go-mod,target=/go/pkg/mod \
     for i in 1 2 3; do go mod download && break; [ "$i" = 3 ] && exit 1; sleep $((i * 2)); done
 
@@ -933,7 +931,7 @@ RUN printf '\n# hive #4045: scrub backend-exported GitHub credentials from agent
 # while silently leaving CapAmb=0x0. When the bounding set LACKS it (self-hosted/rootless), the entrypoint
 # does NOT attempt the raise (setpriv would error) and falls back to plain
 # `gosu dev`: the binary execs fine (no file cap to block it) and the proxy's
-# SO_MARK path degrades gracefully (src/crux/proxy/github_proxy.go logs once and
+# SO_MARK path degrades gracefully (crux proxy/github_proxy.go logs once and
 # dials unmarked). setpriv comes from util-linux, installed in Layer 1.
 
 # --- Nous framework (strategist experiment engine) ---

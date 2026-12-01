@@ -6,8 +6,8 @@
 # from pkg/dashboard must route through an existing seam or be added here with
 # PR justification; removed imports must be deleted so the ratchet tightens.
 # v6-only seams (admin MCP, log scrub, mentions, output schema, standby, task MCP) added on forward-merge; see hivecommons/hive#9643.
-# (and github.com/hivecommons/crux, crux/<x>: the nested Crux module,
-# hivecommons/hive#13536) from pkg/dashboard must route through an existing
+# (and github.com/hivecommons/crux, crux/<x>: the Crux agent runtime module,
+# hivecommons/hive#13536, a dependency since hivecommons/hive#17004) from pkg/dashboard must route through an existing
 # seam or be added here with PR justification; removed imports must be
 # deleted so the ratchet tightens. Entries are sorted.
 # escalation: your-turn ownership rules read the escalation ledger (needs-human

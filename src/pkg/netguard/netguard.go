@@ -11,7 +11,7 @@
 // or the C resolver accepts (2130706433, 0x7f.1, 0177.0.0.1, 127.1). Here
 // every address is parsed with net/netip and classified by what it is, not by
 // how it is written. The classification follows the dial-time guard in
-// src/crux/proxy/plain_forward_guard.go (a separate module), extended with the
+// crux proxy/plain_forward_guard.go (github.com/hivecommons/crux), extended with the
 // embedded-IPv4 checks of src/pkg/inbox/link_fetch.go.
 package netguard
 

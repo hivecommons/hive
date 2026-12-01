@@ -18,10 +18,9 @@ import (
 // and pkg/defsrc. It lives in the process boundary rather than pkg/crux/cli
 // because both of those packages sit outside the Crux boundary
 // (src/docs/design/crux.md, "Configuration leaf"), which is also why
-// cmd/crux itself is a host package outside the Crux module set: it is to
-// the crux binary what cmd/hive is to the hive binary, and the outbound
-// ratchet (internal/testutil/crux_outbound_ratchet_test.go) measures the
-// ring without it.
+// cmd/crux itself is a host package outside the Crux module: it is to the
+// crux binary what cmd/hive is to the hive binary, and stays in hive while
+// the module lives in hivecommons/crux (#17004).
 type hiveLoader struct{}
 
 // The name rule and the defaults a portable AgentDefinition is merged over

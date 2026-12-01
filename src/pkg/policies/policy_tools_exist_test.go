@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -195,7 +196,17 @@ func TestPolicyCommandAllowlistEntriesHaveReasons(t *testing.T) {
 // any way to edit an existing comment.
 func commentEditAvailable(t *testing.T) bool {
 	t.Helper()
-	rules, err := os.ReadFile(filepath.Join("..", "..", "crux", "proxy", "rules.go"))
+	// The proxy rules live in the Crux module, a dependency since #17004:
+	// read them from the module directory the build resolved.
+	out, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", "github.com/hivecommons/crux").Output()
+	if err != nil {
+		t.Fatalf("locate the crux module: %v", err)
+	}
+	cruxDir := strings.TrimSpace(string(out))
+	if cruxDir == "" {
+		t.Fatal("locate the crux module: go list -m printed no directory")
+	}
+	rules, err := os.ReadFile(filepath.Join(cruxDir, "proxy", "rules.go"))
 	if err != nil {
 		t.Fatalf("read proxy rules: %v", err)
 	}

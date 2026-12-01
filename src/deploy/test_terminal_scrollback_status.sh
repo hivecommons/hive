@@ -43,7 +43,21 @@ fi
 
 # The format under test is read from the shipped sources, never restated here:
 # a copy would keep passing after the real one regressed.
-MANAGER="${ROOT}/src/crux/agent/manager.go"
+CRUX_GOMOD="${ROOT}/src/go.mod"
+# crux_source <path> prints one file of the Crux agent runtime at the version
+# src/go.mod requires. The runtime is the dependency github.com/hivecommons/crux
+# since #17004, not a directory in this tree, and this job has no Go toolchain,
+# so the file is read from the tagged release on GitHub.
+crux_source() {
+  local version
+  version="$(awk '$1 == "github.com/hivecommons/crux" && $2 ~ /^v/ { print $2; exit }
+                 $1 == "require" && $2 == "github.com/hivecommons/crux" { print $3; exit }' "${CRUX_GOMOD}")"
+  [ -n "$version" ] || return 1
+  curl -fsSL --retry 3 --max-time 30 "https://raw.githubusercontent.com/hivecommons/crux/${version}/$1"
+}
+MANAGER="$(mktemp)"
+trap 'rm -f "$MANAGER"' EXIT
+crux_source agent/manager.go >"$MANAGER" || : >"$MANAGER"
 ATTACH="${ROOT}/src/deploy/ttyd-tmux.sh"
 STATUS_FMT="$(sed -n 's/^\ttmuxStatusRight = "\(.*\)"$/\1/p' "$MANAGER" | head -1)"
 if [ -z "$STATUS_FMT" ]; then
@@ -52,7 +66,7 @@ if [ -z "$STATUS_FMT" ]; then
   echo "=== Results: $PASS passed, $FAIL failed ==="
   exit 1
 fi
-pass "status format extracted from src/crux/agent/manager.go (not restated here)"
+pass "status format extracted from crux agent/manager.go (not restated here)"
 
 # The attach path must carry the SAME format, or a session created before the
 # manager change gets a different terminal than one created after.
@@ -80,7 +94,7 @@ fi
 
 WORK="$(mktemp -d)"
 SOCK="${WORK}/sock"
-cleanup() { tmux -S "$SOCK" kill-server 2>/dev/null; tmux -S "${WORK}/viewer-sock" kill-server 2>/dev/null; rm -rf "$WORK"; }
+cleanup() { tmux -S "$SOCK" kill-server 2>/dev/null; tmux -S "${WORK}/viewer-sock" kill-server 2>/dev/null; rm -rf "$WORK" "$MANAGER"; }
 trap cleanup EXIT
 
 # -f /dev/null: ignore the developer's own ~/.tmux.conf so this measures the
@@ -300,7 +314,7 @@ if tmux -S "$SOCK" list-commands copy-mode 2>/dev/null | grep -qE '\[-[a-zA-Z]*H
   # The rebind itself must be carried by BOTH the session-creation path and
   # the attach path, or a session created one way scrolls differently.
   grep -q 'copy-mode -eH' "$MANAGER" \
-    && pass "src/crux/agent/manager.go rebinds the wheel to copy-mode -eH" \
+    && pass "crux agent/manager.go rebinds the wheel to copy-mode -eH" \
     || fail "manager.go carries the wheel rebind"
   grep -q "copy-mode -eH" "$ATTACH" \
     && pass "src/deploy/ttyd-tmux.sh applies the identical rebind on attach" \

@@ -6,10 +6,17 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
 )
+
+// cruxModule is the Crux agent runtime's module path. Since #17004 it is a
+// dependency rather than a directory under src/; its stdlib-only config leaf
+// is keyed "crux/config" like the in-tree packages, so selectors into it
+// resolve the same way.
+const cruxModule = "github.com/hivecommons/crux"
 
 // Leaf is one operator-facing hive.yaml setting reachable from config.Config.
 type Leaf struct {
@@ -36,7 +43,8 @@ type collected struct {
 }
 
 // ConfigLeaves parses pkg/config (and the stdlib-only crux/config leaf it
-// aliases) and returns dotted YAML leaf paths rooted at Config.
+// aliases, read from the Crux module the build resolved) and returns dotted
+// YAML leaf paths rooted at Config.
 func ConfigLeaves(repoRoot string) ([]Leaf, error) {
 	fset := token.NewFileSet()
 	c := &collected{
@@ -47,13 +55,17 @@ func ConfigLeaves(repoRoot string) ([]Leaf, error) {
 	}
 	for _, rel := range []string{
 		filepath.Join("pkg", "config"),
-		filepath.Join("crux", "config"),
 		filepath.Join("pkg", "dashboard", "theme"),
 		filepath.Join("pkg", "writeback"),
 		filepath.Join("pkg", "attention"),
 		filepath.Join("pkg", "attentionbudget"),
 	} {
 		if err := c.collect(fset, repoRoot, rel); err != nil {
+			return nil, err
+		}
+	}
+	if dir := cruxModuleDir(repoRoot); dir != "" {
+		if err := c.collectDir(fset, filepath.Join(dir, "config"), "crux/config"); err != nil {
 			return nil, err
 		}
 	}
@@ -207,6 +219,10 @@ func (c *collected) resolve(expr ast.Expr, imports map[string]string) (*structDe
 					return decl, name, ok
 				}
 			}
+			if rest, ok := strings.CutPrefix(path, cruxModule+"/"); ok {
+				decl, ok := c.byDir["crux/"+rest+"."+t.Sel.Name]
+				return decl, name, ok
+			}
 			return nil, "", false
 		}
 		decl, ok := c.byPkg[name]
@@ -217,8 +233,27 @@ func (c *collected) resolve(expr ast.Expr, imports map[string]string) (*structDe
 
 // collect indexes the structs under src/<rel>. Only pkg/config must exist;
 // the packages it reaches into are skipped when absent (test fixtures).
+// cruxModuleDir returns the directory of the Crux module as `go list -m`
+// resolves it from the repository's src/ module, or "" when it cannot (a
+// fixture tree with no go.mod, or no go toolchain), in which case the
+// crux/config leaf is skipped like any other missing directory.
+func cruxModuleDir(repoRoot string) string {
+	cmd := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", cruxModule)
+	cmd.Dir = filepath.Join(repoRoot, "src")
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
 func (c *collected) collect(fset *token.FileSet, repoRoot, rel string) error {
-	dir := filepath.Join(repoRoot, "src", rel)
+	return c.collectDir(fset, filepath.Join(repoRoot, "src", rel), rel)
+}
+
+// collectDir parses the non-test Go files in dir, keying their structs by
+// rel (the src/-relative directory, or "crux/<pkg>" for the Crux module).
+func (c *collected) collectDir(fset *token.FileSet, dir, rel string) error {
 	if _, err := os.Stat(dir); err != nil && rel != filepath.Join("pkg", "config") {
 		return nil
 	}

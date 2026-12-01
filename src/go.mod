@@ -114,3 +114,7 @@ require (
 // The Crux agent runtime (hivecommons/hive#17004): developed in
 // hivecommons/crux and consumed here as an ordinary dependency.
 require github.com/hivecommons/crux v0.4.0
+
+// The crux CLI the contributor image ships (src/Dockerfile.contributor) is
+// built from the module; the tool directive keeps its packages in go.sum.
+tool github.com/hivecommons/crux/cmd/crux

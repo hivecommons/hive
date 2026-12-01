@@ -409,7 +409,7 @@ func TestHandlerWithAttrsCarriesBoundAttrsIntoDiagnostics(t *testing.T) {
 
 // TestDiagnosticsKeepsBothPaneTimeoutExcerpts regression-tests
 // hivecommons/hive#14586 and #15311: the "pane content at timeout" WARN
-// (src/crux/agent/manager.go) logs head_500 before tail_500, each up to 500
+// (crux agent/manager.go) logs head_500 before tail_500, each up to 500
 // runes. At the old 512-byte cap, head_500 alone (worse with multi-byte
 // box-drawing characters) filled the budget and diagnostics() dropped
 // tail_500 — the pane's current state and the only field useful for

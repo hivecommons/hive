@@ -130,8 +130,10 @@ render_report() {
     # the Go module is src/, so go-licenses' upward search stops at src/ and
     # reports Hive packages as unlicensed. Hive's own code does not belong in
     # a THIRD-PARTY notice regardless, so excluding it is the correct scope.
+    # github.com/hivecommons/crux is the project's own agent runtime, consumed
+    # as a dependency since #17004, and is excluded for the same reason.
     "${GO_LICENSES_BIN}" report --template="${REPORT_TEMPLATE}" \
-      --ignore github.com/hivecommons/hive ./... ./crux/...
+      --ignore github.com/hivecommons/hive --ignore github.com/hivecommons/crux ./...
   # Preserve the complete text while normalizing insignificant end-of-line
   # whitespace from upstream license files, so the committed output passes
   # repository whitespace checks and stays stable across tooling/editors.
