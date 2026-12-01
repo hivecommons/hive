@@ -209,7 +209,10 @@ count of calls, not money: it has nothing to do with spend or a budget in
 the model gateway. Text beyond the limit is passed on with a
 `budget_exhausted` skip in the audit log, in either fail mode; the reason
 string is kept as is so existing audit readers keep working. With a CLI
-backend, text beyond the daily quota passes on the same way.
+backend, text beyond the daily quota passes on the same way. Text from a
+flagged source (see **Source memory** below) is the exception: it is always
+classified. Review-bot threads are not sent to the classifier; the rules
+alone cover them.
 
 **Failed calls.** When a call fails, the audit entry names the cause after
 the skip reason, for example `reason=error_fail_closed, error=timeout`. The
@@ -217,9 +220,18 @@ cause is one of `timeout`, `http_<status>` (the endpoint's HTTP status),
 `invalid_reply` (no usable verdict), `no_endpoint` or `error` (anything
 else, such as a refused connection). The scheduler logs one WARN per cause
 per hour with the full error in `error` and the cause in `error_reason`;
-repeats inside the hour go to DEBUG. Text from a flagged source (see **Source memory** below) is
-the exception: it is always classified. Review-bot threads are not sent to
-the classifier; the rules alone cover them.
+repeats inside the hour go to DEBUG.
+
+**Stopped calls.** A `no_endpoint` error, or two `timeout` errors in a row,
+stops classifier calls for the rest of the scheduler pass, so a hung
+endpoint does not hold the pass for the whole call limit times the timeout.
+A single timeout between answered calls does not. Every later string in
+that pass makes no call and takes the error path: with `fail_mode: closed`
+each one is withheld, and with `fail_mode: open` each one passes on
+unscored. Each such string gets its own audit entry with the cause
+`pass_stopped`, for example `reason=error, error=pass_stopped`, since no
+call was made for it. Text from a flagged source is still withheld in
+either fail mode. The next pass tries the endpoint again.
 
 **CLI backend.** A hive with no model endpoint, for example one whose agents
 all run on subscription CLIs, can run the classifier through a CLI instead
@@ -278,7 +290,8 @@ and `omp`.
   agents' model for `omp`, which has none of its own in its isolated
   profile.
 * **Per-pass budget.** Each call starts a CLI process, so the per-pass
-  budget drops from 64 to `cli_budget_per_eval` (default 8, at most 64).
+  call limit is `cli_budget_per_eval` (default 8, at most 64) instead of
+  the endpoint's `endpoint_calls_per_eval` (default 256).
   This is the bound for a pass with many uncached texts: a pass with 64
   uncached texts makes at most 8 CLI calls, and the other 56 pass on with a
   `budget_exhausted` skip, in either fail mode. They are classified on later

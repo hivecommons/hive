@@ -79,31 +79,68 @@ func (s *Scheduler) resetClassifierBudget() {
 		s.classifierBudget = s.classifierBudgetPerEval
 	}
 	s.classifierPassErr = nil
+	s.classifierPassTimeouts = 0
+}
+
+// classifierPassStopTimeouts is how many timeouts in a row stop classifier
+// calls for the rest of a pass. One slow reply alone does not: it costs one
+// string, not the rest of the pass.
+const classifierPassStopTimeouts = 2
+
+// classifierPassStoppedError is the error a string gets when classifier calls
+// were already stopped for this pass and no call was made for it. Its cause
+// is audited as pass_stopped, not as the error that stopped the pass.
+type classifierPassStoppedError struct{ err error }
+
+func (e *classifierPassStoppedError) Error() string {
+	return "classifier calls stopped for this pass: " + e.err.Error()
+}
+
+func (e *classifierPassStoppedError) Unwrap() error { return e.err }
+
+// classifierErrorCause is ioscan.ClassifierErrorReason, plus pass_stopped for
+// a string that was never sent because calls were stopped for the pass.
+func classifierErrorCause(err error) string {
+	var stopped *classifierPassStoppedError
+	if errors.As(err, &stopped) {
+		return "pass_stopped"
+	}
+	return ioscan.ClassifierErrorReason(err)
 }
 
 // classifierPassStopped returns the error that stopped classifier calls for
-// the rest of this pass, or nil.
+// the rest of this pass, wrapped as a classifierPassStoppedError, or nil.
 func (s *Scheduler) classifierPassStopped() error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.classifierPassErr
+	if s.classifierPassErr == nil {
+		return nil
+	}
+	return &classifierPassStoppedError{err: s.classifierPassErr}
 }
 
 // stopClassifierPassOn stops classifier calls for the rest of the pass when
-// err shows the endpoint is hung or missing (timeout, no_endpoint). Calls are
-// sequential with a per-call timeout, so without this a hung endpoint stalls
-// the pass for the whole per-pass call limit times the timeout. Later
-// strings in the pass take the same error path without a call, so fail_mode
-// still decides whether they are withheld or pass on.
+// err shows the endpoint is hung or missing: no_endpoint at once, timeout
+// after classifierPassStopTimeouts in a row. Calls are sequential with a
+// per-call timeout, so without this a hung endpoint stalls the pass for the
+// whole per-pass call limit times the timeout. Any other result resets the
+// timeout count. Later strings in the pass take the same error path without
+// a call, audited as pass_stopped, so fail_mode still decides whether they
+// are withheld or pass on.
 func (s *Scheduler) stopClassifierPassOn(err error) {
-	switch ioscan.ClassifierErrorReason(err) {
-	case "timeout", "no_endpoint":
-	default:
-		return
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.classifierPassErr = err
+	switch ioscan.ClassifierErrorReason(err) {
+	case "no_endpoint":
+		s.classifierPassErr = err
+	case "timeout":
+		s.classifierPassTimeouts++
+		if s.classifierPassTimeouts >= classifierPassStopTimeouts {
+			s.classifierPassErr = err
+		}
+	default:
+		s.classifierPassTimeouts = 0
+	}
 }
 
 // markClassifierQuotaWarned reports whether day's daily-quota WARN has not
@@ -471,7 +508,7 @@ func (s *Scheduler) warnBlockedKick(agentName string, heldPR bool) {
 // branches log at most once per distinct error so a dead backend does not
 // emit one WARN per string per eval.
 func (s *Scheduler) classifierErrored(sanitized string, v ioscan.Verdict, err error) (string, ioscan.Verdict) {
-	cause := ioscan.ClassifierErrorReason(err)
+	cause := classifierErrorCause(err)
 	if s.classifierFailClosed() {
 		s.recordClassifierError("error_fail_closed", cause)
 		s.classifierUnavailable(err)

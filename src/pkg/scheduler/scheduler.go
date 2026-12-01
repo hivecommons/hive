@@ -59,6 +59,9 @@ type Scheduler struct {
 	// clears it. Later strings reuse it instead of waiting on a hung
 	// endpoint once per string.
 	classifierPassErr error
+	// classifierPassTimeouts counts timeouts in a row this pass; at
+	// classifierPassStopTimeouts it sets classifierPassErr.
+	classifierPassTimeouts int
 	// classifierQuotaWarnedDay is the UTC day the daily-quota WARN was last
 	// logged, so it is logged once per day.
 	classifierQuotaWarnedDay string
