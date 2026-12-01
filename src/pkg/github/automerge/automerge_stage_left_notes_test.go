@@ -128,13 +128,16 @@ func (h *leftNotesHarness) at071() {
 	}
 }
 
-// at085 parks a new head on the reviewer's requires_human question, with
-// no trusted approval on it (past the cache of any earlier read).
-func (h *leftNotesHarness) at085(label string) {
+// at085 parks head on the reviewer's requires_human question, with no
+// trusted approval on it (past the cache of any earlier read). An approval
+// is bound to its head, so a return to 085 from 090 takes a new one.
+func (h *leftNotesHarness) at085(label, head string) {
 	h.t.Helper()
 	h.clock.at = h.clock.at.Add(humanChecksTTL + time.Minute)
 	h.reviews = nil
-	h.sweep(stagePR(9, "role/untrusted", "author/human", label), contributorLaneReasonAuthorAssociation, stagelabels.RoleUntrusted, true)
+	pr := stagePR(9, "role/untrusted", "author/human", label)
+	pr.Head.SHA = gh.Ptr(head)
+	h.sweep(pr, contributorLaneReasonAuthorAssociation, stagelabels.RoleUntrusted, true)
 	if rec := h.record(); rec.Stage != stagelabels.NeedsDecision {
 		h.t.Fatalf("085 phase: stage=%v reason=%q, want 085", rec.Stage, rec.Reason)
 	}
@@ -174,7 +177,7 @@ func TestLeavingStagesRetiresTheirNotesAtReady(t *testing.T) {
 	}
 
 	// 085: leaving 071 retires its note once.
-	h.at085(stagelabels.NeedsAuthor.Label())
+	h.at085(stagelabels.NeedsAuthor.Label(), "sha")
 	if body := h.withPrefix(stagelabels.DecisionCommentMarker); !asksForDecision(body) {
 		t.Fatalf("085 phase: entry comment does not ask for the decision:\n%s", body)
 	}
@@ -216,17 +219,30 @@ func TestLeavingStagesRetiresTheirNotesAtReady(t *testing.T) {
 	}
 	h.api.issueComments = nil
 
-	// Back to 085 (the approval is gone): the superseded comment is
-	// rewritten with the question, and a further pass leaves it alone.
-	h.at085(stagelabels.ReadyForHumanMerge.Label())
+	// Back to 085 (a new head the approval does not cover): the
+	// superseded comment is rewritten with the question, and a further
+	// pass leaves it alone.
+	h.at085(stagelabels.ReadyForHumanMerge.Label(), "sha2")
 	body = h.withPrefix(stagelabels.DecisionCommentMarker)
 	if !asksForDecision(body) || strings.Contains(body, stagelabels.DecisionSupersededMarker) {
 		t.Fatalf("back at 085 the comment still reads superseded:\n%s", body)
 	}
 	asked := h.decisionEdits(false)
-	h.at085(stagelabels.NeedsDecision.Label())
+	h.at085(stagelabels.NeedsDecision.Label(), "sha2")
 	if n := h.decisionEdits(false); n != asked {
 		t.Fatalf("a steady 085 rewrote its comment again: %d edits, want %d", n, asked)
+	}
+
+	// A return on the same head and cause (an approval taken back) is
+	// otherwise a quiet pass: the retired mark alone brings the question
+	// back, once.
+	h.store.MarkDecisionCommentRetired(stageKey("acme", "widget", 9), true)
+	h.at085(stagelabels.NeedsDecision.Label(), "sha2")
+	if n := h.decisionEdits(false); n != asked+1 {
+		t.Fatalf("a retired 085 comment on the same head was not rewritten: %d edits, want %d", n, asked+1)
+	}
+	if h.record().DecisionCommentRetired {
+		t.Fatalf("the rewritten 085 comment is still marked retired: %+v", h.record())
 	}
 }
 
@@ -241,7 +257,7 @@ func TestLeavingNeedsAuthorSupersedesTheNoteComment(t *testing.T) {
 		t.Fatalf("071 phase: the note does not say the PR is held:\n%s", note)
 	}
 
-	h.at085(stagelabels.NeedsAuthor.Label())
+	h.at085(stagelabels.NeedsAuthor.Label(), "sha")
 	note := h.withPrefix(TrustedHuman071MarkerPrefix)
 	for _, want := range []string{human071SupersededMarker, "no longer at `" + stagelabels.NeedsAuthor.Label() + "`", "now at `" + stagelabels.NeedsDecision.Label() + "`"} {
 		if !strings.Contains(note, want) {
