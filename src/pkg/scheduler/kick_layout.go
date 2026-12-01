@@ -37,6 +37,8 @@ import (
 //	15. guide flow line                      dynamic (guide only)
 //	16. in-flight note                       dynamic (session claims)
 //	16a. maintainer notes                    dynamic (dashboard notes on listed items)
+//	16b. merge policy                        dynamic (effective auto_merge policy + audit-log change history for
+//	                                         the kick's repos; only when a history lookup is installed)
 //	17. question answer contract             dynamic (scanner only)
 //	18. in-progress claim rule               static, present whenever the kick lists issues
 //	19. closing instruction                  static, always last
@@ -127,6 +129,7 @@ func (s *Scheduler) assembleKick(a kickAssembly, message string) string {
 	message = s.addInflightNote(message, a.issues)
 	message = s.addMaintainerNotes(message, a.issues)
 	message = s.addCustomerContext(message, a.issues)
+	message = s.addMergePolicy(message, a.repo, a.issues, a.actionable)
 	message = s.addQuestionAnswerContract(a.agent, message, a.issues)
 	message = addInProgressClaimRuleText(message, a.issues, s.inProgressClaimRuleFor(a.agent))
 	if a.idleReason == "" {

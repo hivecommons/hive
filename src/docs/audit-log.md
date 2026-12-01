@@ -181,6 +181,29 @@ Consequences worth knowing before you build on it:
   ambiguously. In practice values are repo names, numbers, and enum-like
   strings, but a parser should be defensive.
 
+### Merge-settings saves (`config_auto_merge`)
+
+Every save of the merge settings (`PATCH`/`PUT /api/config/auto-merge`, which
+the admin MCP's merge-settings writes also go through) writes one
+`config_auto_merge` entry with `section=auto_merge`. When the save changed a
+merge-policy field, the detail also names it:
+
+```
+section=auto_merge, human_merge_paths=acme/api; acme/docs, required_checks=*
+```
+
+- `human_merge_paths=` and `human_merge_pin_only=` list the `owner/repo` keys
+  whose entry was added, changed or removed, separated by `; `.
+- `required_checks=*` means the hive-wide `auto_merge.required_checks` list
+  changed.
+
+The values themselves are not logged, only which ones changed. A save that
+leaves every policy field as it was keeps the plain `section=auto_merge`
+detail. The scheduler reads these keys to show agents who last changed each
+repo's merge policy and when (the kick's `MERGE POLICY` section; see
+[hive-merge.md](hive-merge.md)). Saves written before these keys existed, and
+hand edits to `hive.yaml`, have no per-field record.
+
 ## Pseudo-users
 
 `user` is not always a person. The values `""`, `system`, `local`, and `unknown`

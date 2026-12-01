@@ -173,7 +173,7 @@ func TestGatewayModelPriceFromLiteLLMModelInfo(t *testing.T) {
 
 func TestGatewaySpendNilWithoutTokens(t *testing.T) {
 	s := gatewayPriceServer(t, []config.GatewayConfig{{Name: "openrouter", Kind: "openrouter"}}, nil)
-	if rows := s.gatewaySpend(); rows != nil {
+	if rows := s.gatewaySpend(s.enabledAgentEffectiveBackends()); rows != nil {
 		t.Fatalf("rows = %+v, want nil without a token collector", rows)
 	}
 }

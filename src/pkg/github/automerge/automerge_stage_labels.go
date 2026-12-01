@@ -2346,6 +2346,11 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 				firstErr = err
 			}
 		}
+		if err == nil && !out.Suppressed {
+			// The 071 note and the 085 comment must not outlive their
+			// stage (projectbluefin/server#653), whatever moved the PR on.
+			c.retireLeftStageNotes(ctx, store, key, obs, now)
+		}
 		if obs.Route != nil && err == nil && !out.Suppressed && want.Stage == stagelabels.ReadyForHumanMerge && out.Stage == stagelabels.ReadyForHumanMerge {
 			// The hive's own non-blocking threads must not block the
 			// person's merge on a base that requires conversation
