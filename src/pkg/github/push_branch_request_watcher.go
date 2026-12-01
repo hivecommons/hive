@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/hivecommons/hive/crux/gitidentity"
 )
 
 // PushBranchRequestDir is where agents drop push-branch requests. An agent that
@@ -454,6 +456,12 @@ func (c *Client) handleOnePushBranchRequest(ctx context.Context, path string, no
 		return
 	}
 
+	exempt, err := exemptPushHeadCheck(c, ctx, owner, repoName, branch)
+	if err != nil {
+		c.recordPushBranchFailure(path, req, attempts, err.Error(), nowFn)
+		return
+	}
+
 	remote := pushBranchRemoteURL(owner, repoName)
 	// Commands that read the agent's checkout run without the auth header:
 	// only the push, from a hive-owned GIT_DIR, carries it (#19959).
@@ -510,8 +518,44 @@ func (c *Client) handleOnePushBranchRequest(ctx context.Context, path string, no
 	header, _ := c.gitAuthHeader(ctx)
 	pushEnv := append(pushBranchGitEnv(gitDir, remote, header), isolation...)
 
+	var exemptOld string
+	if exempt {
+		name, email, ok := gitidentity.AgentIdentity(req.Agent)
+		if !ok {
+			c.denyPushBranchRequest(path, req, "exempt person's PR: the lane's commit identity could not be resolved", nowFn)
+			return
+		}
+		lane := gitidentity.SignoffLane{Name: name, Emails: []string{email}}
+		if c.appBotLogin != "" {
+			id := c.AppBotUserID(ctx)
+			if id == 0 {
+				c.recordPushBranchFailure(path, req, attempts, "exempt person's PR: the App bot identity could not be resolved", nowFn)
+				return
+			}
+			if _, appEmail, ok := gitidentity.AppLinkedAgentIdentity(req.Agent, id, c.appBotLogin); ok {
+				lane.Emails = append(lane.Emails, appEmail)
+			}
+		}
+		exemptOld, err = ExemptPushIdentityCheck(ctx, gitDir, pushEnv, remote, branch, sha, lane,
+			func(ctx context.Context, dir string, env []string, args ...string) (string, error) {
+				return pushBranchExec(ctx, dir, env, "git", args...)
+			})
+		if err != nil {
+			c.recordPushBranchFailure(path, req, attempts, "exempt person's PR: "+err.Error(), nowFn)
+			return
+		}
+		if !req.ForceWithLease {
+			if _, err := pushBranchExec(ctx, gitDir, pushEnv, "git", "merge-base", "--is-ancestor", exemptOld, sha); err != nil {
+				c.recordPushBranchFailure(path, req, attempts, "exempt person's PR: push is not a fast-forward or its history could not be read", nowFn)
+				return
+			}
+		}
+	}
+
 	args := []string{"push"}
-	if req.ForceWithLease {
+	if exempt {
+		args = append(args, "--force-with-lease=refs/heads/"+branch+":"+exemptOld)
+	} else if req.ForceWithLease {
 		args = append(args, "--force-with-lease")
 	}
 	args = append(args, remote, "refs/heads/"+branch+":refs/heads/"+branch)

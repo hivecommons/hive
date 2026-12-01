@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/hivecommons/hive/crux/gitidentity"
 )
 
 const (
@@ -259,8 +261,8 @@ func TestExemptLaneIdentity(t *testing.T) {
 		"x <no-at-sign>":                       false,
 	} {
 		name, email := splitPushIdent(ident)
-		if got := exemptLaneIdentity(lane, name, email); got != want {
-			t.Errorf("exemptLaneIdentity(%q) = %v, want %v", ident, got, want)
+		if got := gitidentity.ExemptLaneIdentity(lane, name, email); got != want {
+			t.Errorf("ExemptLaneIdentity(%q) = %v, want %v", ident, got, want)
 		}
 	}
 	if !isZeroOID(zeroOID) || isZeroOID(oldOID) || isZeroOID("") {
