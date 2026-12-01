@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-01 (v5.407.6)
+
+### Fixed
+
+- The review relay's malformed-verdict refusal now shows a valid `prs_opened` and `beads_filed` element (with the required `type` and `title`), so a reviewer that filed a bead can fix its verdict instead of resubmitting the same rejected shape (#20823).
+
 ## 2026-12-01 (v5.407.5)
 
 ### Fixed
