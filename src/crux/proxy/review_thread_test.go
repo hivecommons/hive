@@ -9,7 +9,10 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -496,4 +499,124 @@ func answerDrained(upstream net.Conn, status int) {
 	}
 	_ = resp.Write(upstream)
 	_ = upstream.Close()
+}
+
+// A gate lookup GitHub refuses for quota or answers with an outage says
+// nothing about the reply (hive-wild-mole: a rate-limit 403 at the moment a
+// reply was refused). The agent gets a retryable 503 with Retry-After and the
+// draft is not handed to a person. The fake GitHub fails a transient case
+// only on the gate's own first GET, as when the limit lifts or the blip passes
+// a moment later, so a second lookup for the draft would resolve. A real
+// ownership mismatch, a missing comment and a plain 403 stay permanent
+// refusals.
+func TestProxyHTTP_ReviewThreadLookupTransientFailure(t *testing.T) {
+	commentPath := "/repos/cncf/techdocs/pulls/comments/" + rtReplyID
+	commentJSON := fmt.Sprintf(`{"user":{"login":"nate"},"created_at":%q,"pull_request_url":"https://api.github.com/repos/cncf/techdocs/pulls/%d"}`, time.Now().Add(-time.Hour).UTC().Format(time.RFC3339), rtPR)
+	cases := []struct {
+		name      string
+		agentName string
+		status    int // the failed lookup's answer; 0 = the comment
+		header    map[string]string
+		body      string
+		// failOnce fails only the first lookup; otherwise every lookup fails.
+		failOnce bool
+		// wantRetryMin..wantRetryMax bound the Retry-After seconds; a zero
+		// wantRetryMax wants a permanent 403.
+		wantRetryMin, wantRetryMax int
+		wantKept                   bool
+	}{
+		{name: "primary rate limit 403", agentName: rtOwner, status: http.StatusForbidden,
+			header:   map[string]string{"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "+847"},
+			body:     `{"message":"API rate limit of 5000 still exceeded for installation ID 1."}`,
+			failOnce: true, wantRetryMin: 840, wantRetryMax: 848},
+		{name: "secondary rate limit 403 with Retry-After", agentName: rtOwner, status: http.StatusForbidden,
+			header:   map[string]string{"Retry-After": "120"},
+			body:     `{"message":"You have exceeded a secondary rate limit. Please wait a few minutes before you try again."}`,
+			failOnce: true, wantRetryMin: 120, wantRetryMax: 120},
+		{name: "bad gateway", agentName: rtOwner, status: http.StatusBadGateway, body: `<html>502</html>`,
+			failOnce: true, wantRetryMin: 1, wantRetryMax: 3600},
+		{name: "plain 403 is permanent", agentName: rtOwner, status: http.StatusForbidden,
+			body: `{"message":"Resource not accessible by integration"}`},
+		{name: "missing comment is permanent", agentName: rtOwner, status: http.StatusNotFound,
+			body: `{"message":"Not Found"}`},
+		{name: "ownership mismatch still refused and kept", agentName: "scanner", wantKept: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			calls := 0
+			gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				calls++
+				first := calls == 1
+				mu.Unlock()
+				if r.URL.Path != commentPath {
+					http.NotFound(w, r)
+					return
+				}
+				if tc.status != 0 && (first || !tc.failOnce) {
+					for k, v := range tc.header {
+						if strings.HasPrefix(v, "+") {
+							secs, _ := strconv.Atoi(v[1:])
+							v = strconv.FormatInt(time.Now().Add(time.Duration(secs)*time.Second).Unix(), 10)
+						}
+						w.Header().Set(k, v)
+					}
+					w.WriteHeader(tc.status)
+					_, _ = io.WriteString(w, tc.body)
+					return
+				}
+				_, _ = io.WriteString(w, commentJSON)
+			}))
+			defer gh.Close()
+
+			var refused []ReviewWriteRefusal
+			p := newTestProxy()
+			p.referenceLookup = func(url, token string) ([]byte, error) {
+				return defaultReferenceLookup(gh.URL+strings.TrimPrefix(url, "https://api.github.com"), token)
+			}
+			p.SetReviewThreadGuard(ReviewThreadGuard{
+				OwnPR:     rtOwnPR,
+				OnRefused: func(r ReviewWriteRefusal) { refused = append(refused, r) },
+			})
+			clientConn, proxyClient := net.Pipe()
+			upstreamConn, proxyUpstream := net.Pipe()
+			defer clientConn.Close()
+			defer upstreamConn.Close()
+			go p.proxyHTTP(proxyClient, proxyUpstream, tc.agentName, agent.ModeIssuesAndPRs, agent.AgentCapabilities{})
+			body := `{"body":"Verified; fixed in abc123."}`
+			go func() {
+				fmt.Fprintf(clientConn, "POST %s/replies HTTP/1.1\r\nHost: api.github.com\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", commentPath, len(body), body)
+			}()
+			raw := readRefusal(t, clientConn)
+			resp, err := http.ReadResponse(bufio.NewReader(strings.NewReader(raw)), nil)
+			if err != nil {
+				t.Fatalf("read response: %v\n%s", err, raw)
+			}
+			if tc.wantRetryMax > 0 {
+				if resp.StatusCode != http.StatusServiceUnavailable {
+					t.Fatalf("status = %d, want 503:\n%s", resp.StatusCode, raw)
+				}
+				secs, err := strconv.Atoi(resp.Header.Get("Retry-After"))
+				if err != nil || secs < tc.wantRetryMin || secs > tc.wantRetryMax {
+					t.Fatalf("Retry-After = %q, want %d..%d", resp.Header.Get("Retry-After"), tc.wantRetryMin, tc.wantRetryMax)
+				}
+				for _, want := range []string{"retry", "Retry-After"} {
+					if !strings.Contains(raw, want) {
+						t.Fatalf("body missing %q:\n%s", want, raw)
+					}
+				}
+				if strings.Contains(raw, "Do NOT retry") {
+					t.Fatalf("a transient lookup failure must not tell the agent to stop:\n%s", raw)
+				}
+			} else {
+				if resp.StatusCode != http.StatusForbidden || !strings.Contains(raw, "reason="+DenyReasonReviewThread+"\n") || resp.Header.Get("Retry-After") != "" {
+					t.Fatalf("want a permanent review_thread 403 with no Retry-After, got:\n%s", raw)
+				}
+			}
+			if (len(refused) == 1) != tc.wantKept {
+				t.Fatalf("kept drafts = %d, want kept=%v", len(refused), tc.wantKept)
+			}
+		})
+	}
 }
