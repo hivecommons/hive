@@ -653,12 +653,15 @@ func ecPKIX(point []byte) []byte {
 }
 
 func (v *Verifier) getJSON(ctx context.Context, target string, out any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	// target is the pinned issuer's discovery URL, or a jwks_uri fetchKeys
+	// has checked is https on the issuer's own host; the client trusts only
+	// the configured bundle and follows no redirect.
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil) // #nosec G704 -- pinned issuer host only, see above
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrKeyFetch, err)
 	}
 	req.Header.Set("Accept", "application/json")
-	resp, err := v.client.Do(req)
+	resp, err := v.client.Do(req) // #nosec G704 -- pinned issuer host only, see above
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrKeyFetch, err)
 	}
