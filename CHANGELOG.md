@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-01 (v6.71.6)
+
+### Changed
+
+- v6 carries v5's changes up to v5.385.0 (stage 4 of the v5 to v6 top-up, [#20727](https://github.com/hivecommons/hive/pull/20727)): the open change-request gate on approve, label, merge and queue paths, chat config assist, colony customer store defaults, `headless_turns` and the Claude auto-compaction window, OIDC to GitHub login linking, GitHub PAT rotation, Forgejo integration tokens and clone relay, and the unresolved review conversation notice.
+
 ## 2026-12-01 (v6.71.5)
 
 ### Fixed
