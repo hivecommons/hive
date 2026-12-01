@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -528,6 +529,8 @@ func TestProxyHTTP_ReviewThreadLookupTransientFailure(t *testing.T) {
 		// reply overrides the reply body; wantCode the permanent reason.
 		reply, wantCode string
 		ignoreKept      bool
+		// fault, "panic" or "hang", is raised by the first lookup instead.
+		fault string
 	}{
 		{name: "primary rate limit 403", agentName: rtOwner, status: http.StatusForbidden,
 			header:   map[string]string{"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "+847"},
@@ -548,6 +551,10 @@ func TestProxyHTTP_ReviewThreadLookupTransientFailure(t *testing.T) {
 			reply: leakyReply, wantCode: DenyReasonCredentialShape},
 		{name: "egress deny keeps an earlier permanent refusal", agentName: "scanner",
 			reply: leakyReply, wantCode: DenyReasonReviewThread, ignoreKept: true},
+		// A panic in the lookup is a hive bug, not an outage: a person gets
+		// the draft. A lookup past its deadline is an outage.
+		{name: "lookup panic is permanent and kept", agentName: rtOwner, fault: "panic", wantKept: true},
+		{name: "lookup timeout is transient", agentName: rtOwner, fault: "hang", wantRetryMin: 60, wantRetryMax: 60},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -578,9 +585,25 @@ func TestProxyHTTP_ReviewThreadLookupTransientFailure(t *testing.T) {
 			}))
 			defer gh.Close()
 
+			if tc.fault == "hang" {
+				prev := referenceLookupTimeout
+				referenceLookupTimeout = 50 * time.Millisecond
+				t.Cleanup(func() { referenceLookupTimeout = prev })
+			}
+			release := make(chan struct{})
+			defer close(release)
+			var lookups atomic.Int32
 			var refused []ReviewWriteRefusal
 			p := newTestProxy()
 			p.referenceLookup = func(url, token string) ([]byte, error) {
+				if lookups.Add(1) == 1 {
+					switch tc.fault {
+					case "panic":
+						panic("lookup bug")
+					case "hang":
+						<-release
+					}
+				}
 				return defaultReferenceLookup(gh.URL+strings.TrimPrefix(url, "https://api.github.com"), token)
 			}
 			p.SetReviewThreadGuard(ReviewThreadGuard{
@@ -628,6 +651,12 @@ func TestProxyHTTP_ReviewThreadLookupTransientFailure(t *testing.T) {
 				if resp.StatusCode != http.StatusForbidden || !strings.Contains(raw, "reason="+code+"\n") || resp.Header.Get("Retry-After") != "" {
 					t.Fatalf("want a permanent %s 403 with no Retry-After, got:\n%s", code, raw)
 				}
+				if code == DenyReasonReviewThread && !strings.Contains(raw, "Do NOT retry") {
+					t.Fatalf("a permanent refusal must tell the agent to stop:\n%s", raw)
+				}
+			}
+			if wantViolations := map[bool]int{true: 0, false: 1}[tc.wantRetryMax > 0]; p.AgentViolations(tc.agentName) != wantViolations {
+				t.Fatalf("violations = %d, want %d", p.AgentViolations(tc.agentName), wantViolations)
 			}
 			if !tc.ignoreKept && (len(refused) == 1) != tc.wantKept {
 				t.Fatalf("kept drafts = %d, want kept=%v", len(refused), tc.wantKept)
