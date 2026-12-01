@@ -396,15 +396,16 @@ integration for **each** repository.
    needed for contributor work. The claim rule is
    `sub=hive:relay-contributor`, which no hive tier token carries.
    A contributor task clones, pushes a branch and opens a pull request, so
-   it needs `write:repository`, plus `read:user` for the identity check
-   below. Do not grant `write:issue`: the task never comments on or labels
-   issues, so a `blocked` or already-done verdict leaves its label to the
-   hive or a person, and the relay keeps unaddressed advisor notes in its
-   log instead of posting them on the PR.
+   it needs `write:repository`, `read:issue` to read the issue it works on,
+   and `read:user` for the identity check below. Do not grant `write:issue`:
+   the task never comments on or labels issues, so a `blocked` or
+   already-done verdict leaves its label to the hive or a person, and the
+   relay keeps unaddressed advisor notes in its log instead of posting them
+   on the PR.
 
    ```sh
    forgejo admin user create-authorized-integration --username relay-bot --name hive-contributor-repo \
-     --issuer https://keys.example.com --scope write:repository,read:user,read:organization \
+     --issuer https://keys.example.com --scope write:repository,read:issue,read:user \
      --repo <owner/repo> --claim-eq sub=hive:relay-contributor
    ```
 
@@ -459,13 +460,28 @@ handed out and the task is not assigned.
 - A hive with a single Forgejo repository has nothing to probe, so it needs
   at least one `contributor_scope_probe_repos` entry: a repository on the same
   Forgejo that the contributor user can write to but no contributor
-  integration lists. Without one, no credential is handed out.
+  integration lists. Without one, no credential is handed out. A probe
+  repository the contributor user cannot reach answers 404 whatever the
+  credential's scope, so it proves nothing. Configure a private canary that
+  `contributor_login` can write to even when the hive has other Forgejo
+  repositories.
 
 **Protect the repository.** Inside its repository the contributor user can do
 whatever its Forgejo permissions allow, and every contributor on that
 repository shares it. Protect the default branch and every branch the hive
 pushes, so `contributor_login` can push only to `hive-task/*` branches and
-cannot merge. Contributor work is credited only through review: a Forgejo
+cannot merge. Contributor branches are pushed into the repository itself,
+not a fork, so also:
+
+- protect tags, so a contributor cannot push a release tag;
+- keep Actions secrets away from unprotected branches, or require a
+  maintainer to approve workflow runs from `contributor_login`, since a
+  pushed branch can change `.forgejo/workflows/`;
+- set an approvals whitelist on protected branches that leaves out
+  `contributor_login`, since that user can submit an approving review on
+  any pull request, including the hive's own.
+
+Contributor work is credited only through review: a Forgejo
 task's reported PR is never verified against GitHub, so it earns no
 PR-gated trust credit. An assignment or `/claim` comment by
 `contributor_login` is ignored by the claim gate, since any contributor

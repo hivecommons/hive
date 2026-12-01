@@ -1995,8 +1995,8 @@ to a single `0600` file (`GH_TOKEN_CACHE`, overridable with
 A Forgejo task credential is kept apart from GitHub tooling, in
 `<GH_TOKEN_CACHE>.forgejo` (also `0600`, replaced on refresh); the task
 prompt refers to it as `${HIVE_FORGEJO_TOKEN_CACHE}`. It carries
-`write:repository` and `read:user` only, so the relay writes no issue
-comment or label on a Forgejo task.
+`write:repository`, `read:issue` and `read:user` only, so the relay writes
+no issue comment or label on a Forgejo task.
 
 **Refresh.** On every heartbeat the hub checks whether the active task's token
 was minted at least **50 minutes** ago (`wsTokenRefreshPeriod`) and, if so,
