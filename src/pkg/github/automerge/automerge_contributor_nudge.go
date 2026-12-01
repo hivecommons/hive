@@ -883,7 +883,8 @@ func TrustedHuman071Note(n ContributorNudge, stage stagelabels.Stage, mention bo
 }
 
 // noteTrustedHuman071 posts TrustedHuman071Comment once per head for a
-// trusted human PR in 071. A requires_human verdict no longer parks a
+// trusted human PR in 071, and once more when the PR comes back to 071
+// after leaving retired the note (hivecommons/hive#20866). A requires_human verdict no longer parks a
 // person's PR at 071 (it is the maintainer's decision at 085,
 // hivecommons/hive#20750), so the trusted-author lane's "will still merge"
 // note rides the 085 comment instead. It returns the number of comments
@@ -905,11 +906,13 @@ func (c *Engine) noteTrustedHuman071(ctx context.Context, store *stagelabels.Sto
 		HeadSHA: obs.HeadSHA, Title: obs.Title, URL: obs.URL, Author: obs.Author, OpenedAt: obs.OpenedAt,
 		Reason: obs.Reason, FailingChecks: checks, ReviewAsks: asks, HumanChangesRequested: human, Nudge: 1,
 	}
-	// Normal mode: every head is a fresh comment with a mention. Quiet
-	// mode: one section of the status comment, rewritten per head, and the
-	// author is @-mentioned only when the cause changed since the last
-	// mention — a new head failing the same way is the same ask.
-	mention := !policy.QuietNotifications || rec.MentionDue(obs.Reason)
+	// Normal mode: every head is a fresh comment with a mention; the note
+	// posted again on a return to 071 with the same head mentions only for
+	// a new cause, as the author was already asked. Quiet mode: one section
+	// of the status comment, rewritten per head, and the author is
+	// @-mentioned only when the cause changed since the last mention — a
+	// new head failing the same way is the same ask.
+	mention := (!policy.QuietNotifications && rec.NudgeHead != obs.HeadSHA) || rec.MentionDue(obs.Reason)
 	body := TrustedHuman071Note(n, stagelabels.NeedsAuthor, mention)
 	posted, err := c.postStageNoteMentioning(ctx, policy, obs, prstatus.KeyHuman071Note, body)
 	if err != nil {
