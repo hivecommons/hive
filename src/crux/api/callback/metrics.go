@@ -8,6 +8,7 @@ import (
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -123,6 +124,11 @@ func (s *Server) instrument(next http.Handler) http.Handler {
 			attrCapability.String(rec.capability),
 			attrStatusClass.String(statusClass(status)),
 			attrCode.String(rec.code),
+		}
+		if status >= http.StatusInternalServerError {
+			// OTel HTTP semconv: a server span is an error on 5xx only; a 4xx
+			// refusal is the caller's fault and stays unset.
+			span.SetStatus(codes.Error, rec.code)
 		}
 		span.SetName(rec.capability)
 		span.SetAttributes(attrs...)
