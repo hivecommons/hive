@@ -18,3 +18,26 @@ func ReasonIsPending(reason string) bool {
 		strings.HasPrefix(reason, "pending: ") ||
 		strings.HasPrefix(reason, "required-check-missing:")
 }
+
+const (
+	// EventPullRequestTarget is the workflow event GitHub blocks by default in
+	// public repositories from 2026-12-02.
+	EventPullRequestTarget = "pull_request_target"
+	// ConclusionStartupFailure is the conclusion of a workflow run that never
+	// started a job.
+	ConclusionStartupFailure = "startup_failure"
+)
+
+// BlockedPullRequestTargetRun reports whether a workflow run with this event
+// and conclusion is the shape GitHub's default `pull_request_target` block
+// leaves behind: a completed run of event pull_request_target, conclusion
+// startup_failure, and zero jobs (a startup_failure never starts a job). Such
+// a run says nothing about the commit: it is neutral, never red, and never a
+// reason to refuse a merge, file a "CI broken" issue, page an operator or
+// dispatch a repair. Required checks are judged only by branch protection's
+// required contexts, which report missing on their own if the blocked
+// workflow was one of them.
+func BlockedPullRequestTargetRun(event, conclusion string) bool {
+	return strings.EqualFold(strings.TrimSpace(event), EventPullRequestTarget) &&
+		strings.EqualFold(strings.TrimSpace(conclusion), ConclusionStartupFailure)
+}

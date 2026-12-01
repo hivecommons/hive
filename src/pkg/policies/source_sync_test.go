@@ -215,6 +215,30 @@ func TestPolicyGuardrailsPresent(t *testing.T) {
 			why:      "PRs must be opened by the App via hive-open-pr, not raw gh or the GitHub MCP create_pull_request",
 		},
 		{
+			name:     "ci-maintainer treats blocked pull_request_target runs as neutral",
+			file:     "ci-maintainer.md",
+			fragment: "Blocked `pull_request_target` runs are neutral",
+			why:      "GitHub blocks the event by default from 2026-12-02; without this the agent files CI-broken issues and workflow-edit PRs for every blocked run",
+		},
+		{
+			name:     "ci-maintainer-full treats blocked pull_request_target runs as neutral",
+			file:     "ci-maintainer-full.md",
+			fragment: "Blocked `pull_request_target` runs are neutral",
+			why:      "GitHub blocks the event by default from 2026-12-02; without this the agent files CI-broken issues and workflow-edit PRs for every blocked run",
+		},
+		{
+			name:     "ci-maintainer-holdgated treats blocked pull_request_target runs as neutral",
+			file:     "ci-maintainer-holdgated.md",
+			fragment: "Blocked `pull_request_target` runs are neutral",
+			why:      "GitHub blocks the event by default from 2026-12-02; without this the agent files CI-broken issues and workflow-edit PRs for every blocked run",
+		},
+		{
+			name:     "ci-maintainer-advisory treats blocked pull_request_target runs as neutral",
+			file:     "ci-maintainer-advisory.md",
+			fragment: "Blocked `pull_request_target` runs are neutral",
+			why:      "GitHub blocks the event by default from 2026-12-02; without this the agent files CI-broken issues and workflow-edit PRs for every blocked run",
+		},
+		{
 			name:     "brainstorm-advisory forbids setup",
 			file:     "brainstorm-advisory.md",
 			fragment: "DO NOT clone repos",

@@ -11,6 +11,8 @@ import (
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
+
+	"github.com/hivecommons/hive/pkg/cistatus"
 )
 
 const (
@@ -146,6 +148,14 @@ func (s *GitHubSource) Runs(ctx context.Context, sha string) ([]Run, error) {
 		if runs != nil {
 			for _, r := range runs.WorkflowRuns {
 				if r == nil {
+					continue
+				}
+				if cistatus.BlockedPullRequestTargetRun(r.GetEvent(), r.GetConclusion()) {
+					// GitHub's default block of pull_request_target (public
+					// repositories, from 2026-12-02) leaves a zero-job
+					// startup_failure run on a PR head. A PR opened from the
+					// tagged commit carries one; it says nothing about the
+					// release and must not block it or page a human.
 					continue
 				}
 				k := runKey{workflowID: r.GetWorkflowID(), event: r.GetEvent()}
