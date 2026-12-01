@@ -254,6 +254,11 @@ func (l *SubstrateLauncher) Run(ctx context.Context, spec LaunchSpec) (Result, e
 	if strings.TrimSpace(spec.Workspace) == "" {
 		return res, errors.New("substrate: workspace is required")
 	}
+	// network_mode none: no egress rule at all, and so no broker either.
+	networkNone := spec.NetworkNone || strings.EqualFold(strings.TrimSpace(spec.NetworkMode), NetworkModeNone)
+	if networkNone {
+		spec.Broker = nil
+	}
 	if err := spec.Broker.validate(); err != nil {
 		return res, err
 	}
@@ -363,7 +368,7 @@ func (l *SubstrateLauncher) Run(ctx context.Context, spec LaunchSpec) (Result, e
 	}
 	defer releaseBroker()
 
-	if spec.NetworkNone {
+	if networkNone {
 		policy.Rules = nil
 	} else {
 		// Phase 3: the one rule that reaches hive's broker, with the actor

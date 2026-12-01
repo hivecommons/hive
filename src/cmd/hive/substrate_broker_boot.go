@@ -61,8 +61,8 @@ func substrateBrokerConfig(cfg *config.Config) (s substrateBrokerSettings, ok bo
 		gatewayCAFile: b.GatewayClientCAFile, gatewayID: b.GatewaySPIFFEID, port: b.Port,
 		lifetime: time.Duration(b.TokenLifetimeS) * time.Second, requireGateway: b.RequireGatewaySVID, maxBundle: b.MaxBundleBytes,
 	}
-	if strings.ContainsAny(s.host, "/:*@ ") {
-		return s, true, fmt.Errorf("broker.host %q must be a DNS name", b.Host)
+	if err := sandbox.ValidateBrokerHost(s.host); err != nil {
+		return s, true, fmt.Errorf("broker.host: %w", err)
 	}
 	if s.listen == "" {
 		s.listen = substrateBrokerDefaultListen

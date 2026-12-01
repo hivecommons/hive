@@ -84,6 +84,9 @@ func TestSubstrateBrokerConfigDefaultsAndRefusals(t *testing.T) {
 		"port out of range":       {Host: "b.test", TLSCertFile: "c", TLSKeyFile: "k", Port: 70000},
 		"wildcard host":           {Host: "*.b.test", TLSCertFile: "c", TLSKeyFile: "k"},
 		"userinfo-shaped host":    {Host: "u@b.test", TLSCertFile: "c", TLSKeyFile: "k"},
+		"trailing dot":            {Host: "b.test.", TLSCertFile: "c", TLSKeyFile: "k"},
+		"IP host":                 {Host: "10.0.0.5", TLSCertFile: "c", TLSKeyFile: "k"},
+		"GitHub host":             {Host: "github.com", TLSCertFile: "c", TLSKeyFile: "k"},
 		"negative token lifetime": {Host: "b.test", TLSCertFile: "c", TLSKeyFile: "k", TokenLifetimeS: -1},
 	} {
 		if _, ok, err := substrateBrokerConfig(brokerBootConfig(b)); !ok || err == nil {

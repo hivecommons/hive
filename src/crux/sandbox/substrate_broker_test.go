@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/crux/sandbox/substrateapi"
 	"github.com/hivecommons/hive/crux/sandbox/substratebridge"
 	"github.com/hivecommons/hive/crux/sandbox/substratebroker"
 )
@@ -176,12 +177,21 @@ func TestSubstrateBrokerEgressRule(t *testing.T) {
 	if trust == nil || !slicesContainsStr(trust.GetNames(), "egress-mitm.ate.dev") || !slicesContainsStr(trust.GetNames(), "system-roots.ate.dev") {
 		t.Errorf("trust bundle volume = %v", trust)
 	}
+	mounted := false
+	for _, m := range tpl.GetContainers()[0].GetVolumeMounts() {
+		if m.GetMountPath() == SubstrateBrokerTrustBundleDir {
+			mounted = true
+		}
+	}
+	if !mounted {
+		t.Error("the trust bundle volume is not mounted in the container")
+	}
 	env := map[string]string{}
 	for _, e := range tpl.GetContainers()[0].GetEnv() {
 		env[e.GetName()] = e.GetValue()
 	}
 	if env[EnvSubstrateBrokerURL] != "https://"+brokerTestHost || env[EnvSubstrateBrokerRepo] != "hivecommons/widgets" ||
-		env[EnvSubstrateBrokerBranch] != "hive/deps/1" || !strings.HasPrefix(env[EnvSubstrateBrokerCA], SubstrateBrokerTrustBundleDir) {
+		env[EnvSubstrateBrokerBranch] != "hive/deps/1" || env[EnvSubstrateBrokerCA] != SubstrateBrokerTrustBundleDir+"/trust-bundle.pem" {
 		t.Errorf("broker env = %v", env)
 	}
 	for k, v := range env {
@@ -191,7 +201,7 @@ func TestSubstrateBrokerEgressRule(t *testing.T) {
 	}
 }
 
-func TestSubstrateBrokerPortInURLAndRule(t *testing.T) {
+func TestSubstrateBrokerURL(t *testing.T) {
 	b := &BrokerLaunch{Host: "Hive.Example.Test", Port: 8443}
 	if got := b.URL(); got != "https://hive.example.test:8443" {
 		t.Errorf("URL = %q", got)
@@ -226,6 +236,8 @@ func TestSubstrateBrokerLaunchValidates(t *testing.T) {
 		"empty host":     func(b *BrokerLaunch) { b.Host = "" },
 		"host with path": func(b *BrokerLaunch) { b.Host = "hive.example.test/x" },
 		"no audience":    func(b *BrokerLaunch) { b.Audience = " " },
+		"long audience":  func(b *BrokerLaunch) { b.Audience = strings.Repeat("a", 513) },
+		"IP host":        func(b *BrokerLaunch) { b.Host = "10.0.0.5" },
 		"short lifetime": func(b *BrokerLaunch) { b.TokenLifetime = time.Minute },
 		"long lifetime":  func(b *BrokerLaunch) { b.TokenLifetime = 2 * time.Hour },
 		"port zero":      func(b *BrokerLaunch) { b.Port = 0 },
@@ -244,17 +256,61 @@ func TestSubstrateBrokerLaunchValidates(t *testing.T) {
 	}
 }
 
-// network_mode none keeps every rule out, the broker's included.
+// network_mode none (as the executor passes it, a string) keeps every rule
+// out, the broker's included, and the actor is neither registered nor told
+// about a broker.
 func TestSubstrateBrokerNetworkNone(t *testing.T) {
-	var reg substratebroker.Registry
-	fake := &fakeSubstrate{actorUID: brokerTestUID, runResp: substratebridge.RunResponse{ExitCode: 0}}
-	spec := brokerSpec(&reg)
-	spec.NetworkNone = true
-	if _, err := newTestSubstrate(fake).Run(context.Background(), spec); err != nil {
+	for name, set := range map[string]func(*LaunchSpec){
+		"network_mode none": func(s *LaunchSpec) { s.NetworkMode = " None " },
+		"NetworkNone":       func(s *LaunchSpec) { s.NetworkNone = true },
+	} {
+		var reg substratebroker.Registry
+		fake := &fakeSubstrate{actorUID: brokerTestUID, runResp: substratebridge.RunResponse{ExitCode: 0}}
+		liveDuringRun := -1
+		fake.onRun = func() { liveDuringRun = reg.Live() }
+		spec := brokerSpec(&reg)
+		set(&spec)
+		if _, err := newTestSubstrate(fake).Run(context.Background(), spec); err != nil {
+			t.Fatal(err)
+		}
+		if n := len(fake.policies[0].GetRules()); n != 0 {
+			t.Errorf("%s: rules = %d", name, n)
+		}
+		if liveDuringRun != 0 {
+			t.Errorf("%s: the actor was registered with the broker", name)
+		}
+		for _, e := range fake.templates[0].GetContainers()[0].GetEnv() {
+			if strings.HasPrefix(e.GetName(), "HIVE_SUBSTRATE_BROKER_") {
+				t.Errorf("%s: the actor was told about the broker (%s)", name, e.GetName())
+			}
+		}
+	}
+}
+
+// The rule uses the lowercased host and the configured port.
+func TestSubstrateBrokerRuleHostAndPort(t *testing.T) {
+	policy, err := SubstrateEgressPolicy(nil)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if n := len(fake.policies[0].GetRules()); n != 0 {
-		t.Errorf("rules = %d with network none", n)
+	addBrokerRule(policy, &BrokerLaunch{Host: "Hive.Example.Test", Port: 8443, Audience: brokerTestAudience, TokenLifetime: brokerTestLifetime})
+	h := policy.GetRules()[len(policy.GetRules())-1].GetHttps()
+	if h == nil || h.GetHostnames()[0] != "hive.example.test" || h.GetPorts().GetNumbers()[0] != 8443 {
+		t.Errorf("rule = %v", h)
+	}
+}
+
+func TestValidateBrokerHost(t *testing.T) {
+	for _, ok := range []string{"hive.example.test", "Hive-Broker.Example.Test", "a.b"} {
+		if err := ValidateBrokerHost(ok); err != nil {
+			t.Errorf("%q refused: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"", "localhost", "10.0.0.5", "::1", "a..b", "-a.b", "a-.b", "hive.example.", "*.example.test",
+		"hive.example.test:443", "hive_x.example.test", "github.com", "API.GitHub.com", strings.Repeat("a", 64) + ".test"} {
+		if err := ValidateBrokerHost(bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
 	}
 }
 

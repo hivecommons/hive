@@ -3,6 +3,7 @@ package sandbox
 import (
 	"errors"
 	"fmt"
+	"net"
 	"slices"
 	"strconv"
 	"strings"
@@ -50,6 +51,10 @@ const (
 	// Substrate's actor JWT lifetime range.
 	substrateBrokerMinLifetime = 300 * time.Second
 	substrateBrokerMaxLifetime = 3600 * time.Second
+	// Substrate's limits on an audience and on a DNS name and its labels.
+	substrateBrokerMaxAudience = 512
+	substrateBrokerMaxHost     = 253
+	substrateBrokerMaxLabel    = 63
 
 	// Environment the broker-enabled actor gets. None of it is a
 	// credential: the token exists only between atenet-egress and hive.
@@ -64,23 +69,51 @@ func (b *BrokerLaunch) validate() error {
 	if b == nil {
 		return nil
 	}
-	host := strings.ToLower(strings.TrimSpace(b.Host))
-	if host == "" || strings.HasPrefix(host, "*.") || !substrateHostName.MatchString(host) {
-		return fmt.Errorf("substrate: broker host %q must be a literal DNS name", b.Host)
-	}
-	for _, h := range SubstrateAlwaysAllowedHosts {
-		if host == h {
-			return fmt.Errorf("substrate: broker host %q is a GitHub host; the actor JWT must only ever go to hive", b.Host)
-		}
+	if err := ValidateBrokerHost(b.Host); err != nil {
+		return err
 	}
 	if b.Port < 1 || b.Port > 65535 {
 		return fmt.Errorf("substrate: broker port %d is out of range", b.Port)
 	}
-	if strings.TrimSpace(b.Audience) == "" {
-		return errors.New("substrate: broker audience is required")
+	if a := strings.TrimSpace(b.Audience); a == "" || len(a) > substrateBrokerMaxAudience {
+		return fmt.Errorf("substrate: broker audience must be 1 to %d characters", substrateBrokerMaxAudience)
 	}
 	if b.TokenLifetime < substrateBrokerMinLifetime || b.TokenLifetime > substrateBrokerMaxLifetime {
 		return fmt.Errorf("substrate: broker token lifetime %s must be %s to %s", b.TokenLifetime, substrateBrokerMinLifetime, substrateBrokerMaxLifetime)
+	}
+	return nil
+}
+
+// ValidateBrokerHost checks a broker host the way Substrate's https rule
+// hostnames are checked: a literal, lowercase-able DNS name of at least two
+// labels, each 1 to 63 characters of letters, digits and inner hyphens. IP
+// literals, wildcards, ports and GitHub's hosts are refused, the last so the
+// actor JWT can never be pointed at GitHub. Boot uses it too, so a bad host
+// stops the broker from starting instead of failing every kick.
+func ValidateBrokerHost(raw string) error {
+	host := strings.ToLower(strings.TrimSpace(raw))
+	bad := func() error { return fmt.Errorf("substrate: broker host %q must be a literal DNS name", raw) }
+	if host == "" || len(host) > substrateBrokerMaxHost || net.ParseIP(host) != nil {
+		return bad()
+	}
+	labels := strings.Split(host, ".")
+	if len(labels) < 2 {
+		return bad()
+	}
+	for _, l := range labels {
+		if l == "" || len(l) > substrateBrokerMaxLabel || l[0] == '-' || l[len(l)-1] == '-' {
+			return bad()
+		}
+		for _, c := range l {
+			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+				return bad()
+			}
+		}
+	}
+	for _, h := range SubstrateAlwaysAllowedHosts {
+		if host == h {
+			return fmt.Errorf("substrate: broker host %q is a GitHub host; the actor JWT must only ever go to hive", raw)
+		}
 	}
 	return nil
 }
