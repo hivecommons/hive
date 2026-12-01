@@ -92,6 +92,13 @@ func userSessionUIDInRange(uid int) bool {
 	return uid >= base && uid < base+userSessionUIDSlots()
 }
 
+// IsUserSessionUID reports whether uid belongs to the reserved dashboard
+// user-session range: a person's own terminal, not an agent lane. The egress
+// proxy uses it to keep the lane push guard off people's sessions (#20837).
+func IsUserSessionUID(uid int) bool {
+	return userSessionUIDInRange(uid)
+}
+
 // userSessionUID maps a 1-based slot to its uid and refuses any configuration
 // in which that uid could be an agent's, the proxy's, the hive's or root's.
 func userSessionUID(slot int) (int, error) {

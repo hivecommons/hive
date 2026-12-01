@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/hivecommons/hive/crux/agent"
 )
 
 // GitHub reached by IP literal or an unregistered alias (#20837).
@@ -25,13 +27,15 @@ import (
 // client's ClientHello before anything reaches the far end
 // (tunnelByInnerSNI). When its SNI names the CONNECT target, or a host that
 // is not GitHub, the bytes are replayed and the tunnel proceeds as before.
-// When it names a GitHub host the target did not, the connection is handled
-// as a CONNECT to that host: github.com goes through the guard relay,
-// api.github.com through the full gate chain, and a GitHub host neither
-// covers (a registered GHE host, codeload and other *.github.com names) is
-// refused. A ClientHello that cannot be read within innerClientHelloTimeout,
-// that does not parse, that carries no SNI or an IP-literal SNI, is refused:
-// it is never tunneled unread.
+// When it names a host the proxy terminates by name (github.com,
+// api.github.com, Linear, forge hosts) that the target did not, the
+// connection is handled as a CONNECT to that host: github.com goes through
+// the guard relay, the others through the full gate chain. Any other GitHub
+// host (a registered GHE host, codeload and other *.github.com names) reached
+// that way is refused. A ClientHello that cannot be read within
+// innerClientHelloTimeout, that does not parse, or that carries an IP-literal
+// SNI is refused: it is never tunneled unread. One with no SNI (what every
+// client sends for https://<address>/) is tunneled as before.
 //
 // A transparent ClientHello's SNI is already the host the proxy acts on;
 // an IP literal there (which RFC 6066 forbids) is refused
@@ -40,9 +44,11 @@ import (
 // The hive's own control plane and the operator rollback
 // HIVE_PROXY_LANE_GITHUB_TUNNEL=true keep the old behaviour. Registered GHE
 // hosts reached by name keep the tunnel until the proxy can trust their CA
-// (#20859). Not covered: a client that uses an alias as its SNI as well and
-// then speaks to GitHub under that name; by hostname that is
-// indistinguishable from any other TLS site.
+// (#20859). People's dashboard terminal sessions (agent.IsUserSessionUID)
+// are not lanes and keep the old behaviour (guardIdentity). Not covered: a
+// client that sends no SNI or a non-GitHub SNI to a GitHub address and then
+// speaks to GitHub under that name; by hostname that is indistinguishable
+// from any other TLS site.
 
 // innerClientHelloTimeout bounds how long a tunneled CONNECT may take to send
 // its ClientHello. A TLS client sends it immediately after the CONNECT 200.
@@ -51,9 +57,14 @@ const innerClientHelloTimeout = 5 * time.Second
 // tlsPort is the only CONNECT port whose inner ClientHello is read.
 const tlsPort = "443"
 
-// sshOverHTTPSHost is GitHub's SSH endpoint on :443. SSH has the server speak
-// first, so there is no ClientHello to read; it stays a plain tunnel by name.
-const sshOverHTTPSHost = "ssh.github.com"
+// sshOverHTTPSHosts are the well-known SSH endpoints on :443 (GitHub,
+// GitLab, Bitbucket). SSH has the server speak first, so there is no
+// ClientHello to read; they stay plain tunnels by name.
+var sshOverHTTPSHosts = map[string]bool{
+	"ssh.github.com":       true,
+	"altssh.gitlab.com":    true,
+	"altssh.bitbucket.org": true,
+}
 
 // gitHubDomainSuffix marks the GitHub-owned names (codeload, www, uploads, and
 // so on) that are not in the registry but are GitHub all the same.
@@ -68,6 +79,22 @@ var errClientHelloRead = errors.New("client hello read")
 // caller's own credential and needs no lane identity for it (#20837).
 func guardedCaller(agentName string) bool {
 	return agentName != internalCallerName
+}
+
+// guardIdentity is the caller name the push guard and the ClientHello read
+// decide on. It is agentName, except that a caller the proxy could not name
+// but whose socket belongs to a person's dashboard terminal session is
+// treated like the hive itself: those sessions are people, not lanes, and
+// keep the tunnel they had before #20837.
+func (p *GitHubProxy) guardIdentity(conn net.Conn, agentName string) string {
+	if agentName != "" || conn == nil || p.loadedUIDMap() == nil {
+		return agentName
+	}
+	uid, err := uidForRemoteAddr(conn.RemoteAddr().String())
+	if err == nil && agent.IsUserSessionUID(uid) {
+		return internalCallerName
+	}
+	return agentName
 }
 
 // isGitHubFamilySNI reports whether host is a GitHub host: anything the
@@ -101,7 +128,7 @@ func (p *GitHubProxy) innerSNIPeekApplies(hostport, agentName string) bool {
 	h := canonicalHost(host)
 	// A registered GitHub host reached by name keeps its existing decision
 	// (GHE: #20859); SSH on :443 has no ClientHello.
-	return !IsGitHubHost(h) && h != sshOverHTTPSHost
+	return !IsGitHubHost(h) && !sshOverHTTPSHosts[h]
 }
 
 // innerSNIVerdict is what a tunneled CONNECT to target does once its
@@ -120,15 +147,23 @@ func (p *GitHubProxy) innerSNIRoute(target, sni, agentName string) (innerSNIVerd
 	t, s := canonicalHost(target), canonicalHost(sni)
 	switch {
 	case s == "":
-		return innerSNIRefuse, "the ClientHello names no server, so the proxy cannot tell it is not GitHub"
+		// Every TLS client omits SNI for a URL whose host is an IP address,
+		// so this is ordinary HTTPS by address and stays a tunnel. It is no
+		// weaker than a non-GitHub SNI, which is tunneled too (see the file
+		// comment for that residual).
+		return innerSNITunnel, ""
 	case isIPLiteral(s):
 		return innerSNIRefuse, "the ClientHello names an IP address, which TLS does not allow"
-	case s == t || !isGitHubFamilySNI(s):
+	case s == t:
 		return innerSNITunnel, ""
 	case p.connectIntercepts(s, agentName):
+		// Any host the proxy terminates by name (github.com, api.github.com,
+		// Linear, forge hosts) is terminated when reached through an alias.
 		return innerSNIIntercept, ""
-	default:
+	case isGitHubFamilySNI(s):
 		return innerSNIRefuse, "the ClientHello names GitHub host " + s + " through " + t + "; connect to " + s + " by name"
+	default:
+		return innerSNITunnel, ""
 	}
 }
 

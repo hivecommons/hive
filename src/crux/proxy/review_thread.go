@@ -448,8 +448,9 @@ func (p *GitHubProxy) reviewLookupToken(req *http.Request, agentName, repo strin
 			return tok
 		}
 	}
-	// An unidentified caller ("") never borrows a hub-held lane token; its
-	// own credential below is used instead (#20837).
+	// An unidentified caller ("") never borrows a hub-held lane token for
+	// the lookup (#20837); outside reference repos its own credential below
+	// is used.
 	if p.agentTokenSource != nil && agentName != "" {
 		if tok, ok := p.agentTokenSource(agentName); ok && tok != "" {
 			return tok

@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/crux/agent"
 )
 
 // Tests for #20837: GitHub reached by IP literal or alias, and unidentified
@@ -45,7 +47,8 @@ func TestInnerSNIRoute(t *testing.T) {
 		{"alias.example.net", "github.com", "scanner", innerSNIIntercept},
 		{"140.82.112.3", "codeload.github.com", "scanner", innerSNIRefuse},
 		{"140.82.112.3", gheHost, "scanner", innerSNIRefuse},
-		{"140.82.112.3", "", "scanner", innerSNIRefuse},
+		{"140.82.112.3", "", "scanner", innerSNITunnel}, // https://<address>/ sends no SNI
+		{"140.82.112.3", linearHost, "scanner", innerSNIIntercept},
 		{"140.82.112.3", "140.82.112.3", "scanner", innerSNIRefuse},
 		{"93.184.216.34", "example.com", "scanner", innerSNITunnel},
 		{"93.184.216.34", "example.com", "", innerSNITunnel},
@@ -81,6 +84,8 @@ func TestInnerSNIPeekApplies(t *testing.T) {
 		{"140.82.112.3:80", "scanner", false},
 		{gheHost + ":443", "scanner", false}, // GHE by name keeps the tunnel (#20859)
 		{"ssh.github.com:443", "scanner", false},
+		{"altssh.gitlab.com:443", "scanner", false},
+		{"altssh.bitbucket.org:443", "", false},
 		{"no-port.example.net", "scanner", false},
 	}
 	for _, tc := range cases {
@@ -226,9 +231,9 @@ func newSNIConnectHarness(t *testing.T, p *GitHubProxy, target, agentName string
 	return h
 }
 
-// tls completes the client's TLS handshake, trusting only the proxy CA, so a
+// handshake completes the client's TLS handshake, trusting only the proxy CA, so a
 // success proves the proxy terminated TLS for serverName.
-func (h *sniConnectHarness) tls(t *testing.T, p *GitHubProxy, serverName string) *tls.Conn {
+func (h *sniConnectHarness) handshake(t *testing.T, p *GitHubProxy, serverName string) *tls.Conn {
 	t.Helper()
 	roots := x509.NewCertPool()
 	roots.AddCert(p.caX509)
@@ -294,7 +299,7 @@ func TestConnectIPLiteralGitHubSNIGoesThroughGuard(t *testing.T) {
 			t.Setenv("HIVE_GIT_BOT_EMAIL_DOMAIN", "")
 			p, _, _ := personPRProxy(personPRJSON, nil)
 			h := newSNIConnectHarness(t, p, githubIPLiteral, agentName)
-			conn := h.tls(t, p, "github.com")
+			conn := h.handshake(t, p, "github.com")
 			h.wantIntercepted(t, "github.com:443")
 			go func() { _, _ = io.WriteString(conn, rawPush("/o/r.git/git-receive-pack", laneCommitPush(t))) }()
 			assertPersonPRRefused(t, conn)
@@ -354,6 +359,66 @@ func TestConnectIPLiteralNonGitHubUnaffected(t *testing.T) {
 	}
 }
 
+// HTTPS by IP address (no SNI, as every client sends for https://<address>/)
+// is tunneled as before, ClientHello byte for byte.
+func TestConnectIPLiteralWithoutSNITunneled(t *testing.T) {
+	p := newTestProxy()
+	h := newSNIConnectHarness(t, p, otherIPLiteral, "")
+	go func() {
+		_ = tls.Client(h.client, &tls.Config{InsecureSkipVerify: true}).Handshake() //nolint:gosec // the far end is a pipe; only the ClientHello matters
+	}()
+	_ = h.tunnelFar.SetReadDeadline(time.Now().Add(laneRelayTestTimeout))
+	hdr := make([]byte, tlsRecordHeaderLen)
+	if _, err := io.ReadFull(h.tunnelFar, hdr); err != nil {
+		t.Fatalf("an SNI-less ClientHello never reached the target: %v", err)
+	}
+	if hdr[0] != 0x16 {
+		t.Fatalf("target got record type %#x, want a handshake", hdr[0])
+	}
+	select {
+	case hp := <-h.intercepted:
+		t.Fatalf("HTTPS by address was intercepted for %q", hp)
+	default:
+	}
+}
+
+// A person's dashboard terminal session is not a lane: a caller the proxy
+// cannot name whose socket is owned by a session UID keeps the old
+// behaviour, while any other unnamed caller is guarded.
+func TestGuardIdentityUserSession(t *testing.T) {
+	const (
+		sessionUID = 20001 // first slot of the default session range
+		unknownUID = 5555
+	)
+	if !agent.IsUserSessionUID(sessionUID) || agent.IsUserSessionUID(unknownUID) {
+		t.Fatal("precondition: UID fixtures must straddle the session range")
+	}
+	uidMap := &agent.UIDMap{Agents: map[string]int{"scanner": agentUIDFixture}, ProxyUID: 1001, BaseUID: 2001}
+
+	_, server := loopbackPair(t)
+	p := newTestProxy()
+	p.uidMap = uidMap
+
+	writeProcNetTable(t, procNetRow{peerPort(t, server), sessionUID})
+	if got := p.guardIdentity(server, ""); got != internalCallerName {
+		t.Errorf("session caller guard identity = %q, want the unguarded %q", got, internalCallerName)
+	}
+	if p.lanePushGuardOnly("github.com", p.guardIdentity(server, "")) {
+		t.Error("a person's session must keep the github.com tunnel")
+	}
+
+	writeProcNetTable(t, procNetRow{peerPort(t, server), unknownUID})
+	if got := p.guardIdentity(server, ""); got != "" {
+		t.Errorf("unknown caller guard identity = %q, want unidentified", got)
+	}
+	if got := p.guardIdentity(server, "scanner"); got != "scanner" {
+		t.Errorf("a named lane's guard identity = %q, want scanner", got)
+	}
+	if got := newTestProxy().guardIdentity(server, ""); got != "" {
+		t.Errorf("without a UID map guard identity = %q, want unidentified", got)
+	}
+}
+
 // An unidentified caller's github.com traffic goes through the guard: a push
 // onto a person's PR branch is refused, while a fetch and other requests are
 // forwarded untouched with the caller's own credential.
@@ -363,7 +428,7 @@ func TestConnectUnidentifiedCallerGuarded(t *testing.T) {
 	t.Run("push refused", func(t *testing.T) {
 		p, _, _ := personPRProxy(personPRJSON, nil)
 		h := newSNIConnectHarness(t, p, "github.com:443", "")
-		conn := h.tls(t, p, "github.com")
+		conn := h.handshake(t, p, "github.com")
 		go func() { _, _ = io.WriteString(conn, rawPush("/o/r.git/git-receive-pack", laneCommitPush(t))) }()
 		assertPersonPRRefused(t, conn)
 		if req := h.forwarded(sniQuietWait); req != nil {
@@ -380,7 +445,7 @@ func TestConnectUnidentifiedCallerGuarded(t *testing.T) {
 		t.Run(tc.name+" forwarded", func(t *testing.T) {
 			p, _, _ := personPRProxy(personPRJSON, nil)
 			h := newSNIConnectHarness(t, p, "github.com:443", "")
-			conn := h.tls(t, p, "github.com")
+			conn := h.handshake(t, p, "github.com")
 			go func() { _, _ = io.WriteString(conn, tc.raw) }()
 			req := h.forwarded(laneRelayTestTimeout)
 			if req == nil {

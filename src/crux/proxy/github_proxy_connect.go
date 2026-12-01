@@ -162,13 +162,14 @@ func (p *GitHubProxy) handleTransparentTLS(conn net.Conn, peeked []byte) {
 		return
 	}
 
-	if reason := p.transparentSNIRefusal(host, agentName); reason != "" {
+	guardName := p.guardIdentity(conn, agentName)
+	if reason := p.transparentSNIRefusal(host, guardName); reason != "" {
 		p.logger.Warn("proxy: transparent TLS refused", "agent", agentName, "sni", host, "reason", reason)
 		p.countViolation(agentName)
 		return
 	}
 
-	if !NeedsInspection(host) && !p.hostNeedsMITMFor(host, agentName) && !p.lanePushGuardOnly(host, agentName) {
+	if !NeedsInspection(host) && !p.hostNeedsMITMFor(host, agentName) && !p.lanePushGuardOnly(host, guardName) {
 		// Host we neither inspect nor (under #1861 injection) intercept:
 		// tunnel directly. SO_MARK the socket
 		// so the forced-egress redirect exempts this proxy-originated dial.
@@ -226,7 +227,7 @@ func (p *GitHubProxy) handleTransparentTLS(conn net.Conn, peeked []byte) {
 	}
 	defer func() { _ = upstreamConn.Close() }()
 
-	if p.lanePushGuardOnly(host, agentName) {
+	if p.lanePushGuardOnly(host, guardName) {
 		p.relayLanePushGuarded(tlsClientConn, upstreamConn, host, agentName)
 		return
 	}
@@ -500,8 +501,9 @@ func (p *GitHubProxy) handleConnectDirect(conn net.Conn, r *http.Request) {
 	// injection, github.com traffic from any caller but the hive itself is
 	// still terminated so its pushes can be checked (#20637, #20837,
 	// lanePushGuardOnly).
-	if !NeedsInspection(host) && !p.hostNeedsMITMFor(host, agentName) && !p.lanePushGuardOnly(host, agentName) {
-		if p.innerSNIPeekApplies(r.Host, agentName) {
+	guardName := p.guardIdentity(conn, agentName)
+	if !NeedsInspection(host) && !p.hostNeedsMITMFor(host, agentName) && !p.lanePushGuardOnly(host, guardName) {
+		if p.innerSNIPeekApplies(r.Host, guardName) {
 			// IP literal or unregistered alias: read the inner ClientHello
 			// before anything reaches the far end (#20837).
 			p.tunnelByInnerSNI(conn, r, agentName)
