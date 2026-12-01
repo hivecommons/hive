@@ -794,6 +794,8 @@ A strictly later Hive note supersedes an earlier verdict: partial followed by co
 
 Supersession requires the newer note to have been created strictly after the conflicting note's last known edit. An older partial note edited after a newer complete note cannot be ignored: overlapping edit histories park for a person rather than guessing the intended verdict order. Comment update timestamps are part of the settled evidence, so an observed edit starts a fresh settle interval even when the marker and cited PRs are unchanged.
 
+A later settled partial verdict adds `hive/verified-open` and releases an existing `hive/verify-close` park only when its latest label-application event attributes the park to Hive. Human-applied or unknown-provenance parks stay in place, and the human lane-removal guard still skips the transition entirely. A failed verified-open label write never releases the park. Other holds and unrelated labels remain untouched; normal stage derivation resumes from a fresh enumeration.
+
 **Who applies it:** Hive.
 
 **Checked by:** Issue stage sweep (`closeVerifiedComplete`). **When:** Every stage sweep, at most one read of a candidate per settle interval.

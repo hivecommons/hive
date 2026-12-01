@@ -186,6 +186,9 @@ type verifyCloseFacts struct {
 	NoVerdict        bool
 	LatestVerdict    string
 	VerdictsDisagree bool
+	// LaneAppliedByHive requires positive timeline provenance before a
+	// partial verdict may remove the existing verify-close park.
+	LaneAppliedByHive bool
 	// VerdictsUpdatedAt includes edits even when the marker is unchanged,
 	// so edited verification evidence gets a fresh settle interval.
 	VerdictsUpdatedAt time.Time
@@ -292,8 +295,13 @@ func (c *Client) verifyCloseTimelineFacts(events []IssueEvent, repoFull string, 
 			}
 		case ev.Event == "reopened" && !ev.ActorIsBot && ev.Actor != "":
 			f.ReopenedBy = ev.Actor
-		case ev.Event == "unlabeled" && strings.EqualFold(ev.Label, VerifyCloseLabel) && !ev.ActorIsBot && ev.Actor != "":
-			f.LaneRemovedBy = ev.Actor
+		case ev.Event == "labeled" && strings.EqualFold(ev.Label, VerifyCloseLabel):
+			f.LaneAppliedByHive = c.isOwnBotLogin(ev.Actor) || c.IsHiveAuthorLogin(ev.Actor)
+		case ev.Event == "unlabeled" && strings.EqualFold(ev.Label, VerifyCloseLabel):
+			f.LaneAppliedByHive = false
+			if !ev.ActorIsBot && ev.Actor != "" {
+				f.LaneRemovedBy = ev.Actor
+			}
 		case ev.Event == "cross-referenced" && ev.SourcePR > 0 && (ev.SourceRepo == "" || strings.EqualFold(ev.SourceRepo, repoFull)):
 			linked = append(linked, ChildRef{Number: ev.SourcePR})
 		}
@@ -425,9 +433,18 @@ func (c *Client) closeVerifiedComplete(ctx context.Context, in IssueStageInput, 
 	}
 	switch action {
 	case verifyClosePartial:
+		observed := observedState(issue.GetUpdatedAt().Time)
 		if !issueHasLabel(labels, VerifiedOpenLabel) {
-			if err := c.AddLabels(ctx, in.Repo, in.Number, []string{VerifiedOpenLabel}); err != nil && logger != nil {
-				logger.Warn("issue stage labels: labelling verified-open failed", "repo", in.Repo, "issue", in.Number, "error", err)
+			if err := c.addLabelsObserved(ctx, in.Repo, in.Number, []string{VerifiedOpenLabel}, observed); err != nil {
+				if logger != nil {
+					logger.Warn("issue stage labels: labelling verified-open failed", "repo", in.Repo, "issue", in.Number, "error", err)
+				}
+				return false
+			}
+		}
+		if issueHasLabel(labels, VerifyCloseLabel) && f.LaneAppliedByHive {
+			if err := c.removeLabelObserved(ctx, in.Repo, in.Number, VerifyCloseLabel, observed); err != nil && logger != nil {
+				logger.Warn("issue stage labels: removing superseded verify-close park failed", "repo", in.Repo, "issue", in.Number, "error", err)
 			}
 		}
 		return false
