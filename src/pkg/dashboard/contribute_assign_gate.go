@@ -318,7 +318,9 @@ func (h *ContributeWSHub) reconcileHeldTasks(ctx context.Context) int {
 		case res.Reason != "" || res.Closed:
 			released += h.preemptIssueBlocked(it.repo, it.number, revokeReasonIssueIneligible, revokeDetailIssueIneligible)
 		default:
-			if _, skip := h.contributeSkipLabel(res.Labels); skip {
+			// The live read carries no author trust, as in the assign gate
+			// above, so the reporter-trust awaiting label still counts.
+			if _, skip := h.contributeSkipLabel(res.Labels, false); skip {
 				released += h.preemptIssueBlocked(it.repo, it.number, revokeReasonIssueIneligible, revokeDetailIssueIneligible)
 			}
 		}
