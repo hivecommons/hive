@@ -1,0 +1,1 @@
+- ACMM level preflight checks GitHub App installation grants and agent token-tier limits for GitHub repositories, and workflow blocker guidance distinguishes unverified reports from confirmed missing grants.

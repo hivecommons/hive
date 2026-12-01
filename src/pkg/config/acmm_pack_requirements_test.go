@@ -28,7 +28,7 @@ func TestACMMPackRequiresAreKnown(t *testing.T) {
 // L5 and L6 make the classifier fail closed, so both must declare it, and
 // both declare the Trajectory Review reviewer (hivecommons/hive#20520).
 func TestACMMPackRequiresAtL5AndL6(t *testing.T) {
-	want := []string{PackRequirementIoscanClassifier, PackRequirementTrajectoryReviewer}
+	want := []string{PackRequirementIoscanClassifier, PackRequirementTrajectoryReviewer, PackRequirementGitHubAppPermissions}
 	for _, level := range []int{5, 6} {
 		p, err := ACMMPackByLevel(level)
 		if err != nil {

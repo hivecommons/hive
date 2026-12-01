@@ -18,6 +18,9 @@ const (
 	// needs a reviewer endpoint and model (GovernorConfig.ReviewerReady), or
 	// it shows as enabled while reviewing nothing.
 	PackRequirementTrajectoryReviewer = "trajectory-reviewer"
+	// PackRequirementGitHubAppPermissions is checked against the live
+	// installation by the dashboard, rather than against config alone.
+	PackRequirementGitHubAppPermissions = "github-app-permissions"
 )
 
 // PackRequirement is one setting a pack level needs and the hive does not
@@ -50,6 +53,7 @@ var packRequirementChecks = map[string]packRequirementCheck{
 		anchor:   "#settings/governor.trajectory.endpoint",
 		unmet:    trajectoryReviewerRequirementUnmet,
 	},
+	PackRequirementGitHubAppPermissions: {},
 }
 
 // KnownPackRequirement reports whether id has a check, so a pack cannot
@@ -65,7 +69,9 @@ func KnownPackRequirement(id string) bool {
 func PackRequirementAnchors() map[string]string {
 	out := make(map[string]string, len(packRequirementChecks))
 	for id, check := range packRequirementChecks {
-		out[id] = check.anchor
+		if check.anchor != "" {
+			out[id] = check.anchor
+		}
 	}
 	return out
 }
@@ -82,7 +88,7 @@ func UnmetPackRequirements(cfg *Config, pack ACMMPack) []PackRequirement {
 	}
 	for _, id := range pack.Requires {
 		check, ok := packRequirementChecks[id]
-		if !ok {
+		if !ok || check.unmet == nil {
 			continue
 		}
 		if reason := check.unmet(cfg, pack.Level); reason != "" {

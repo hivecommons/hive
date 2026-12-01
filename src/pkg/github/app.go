@@ -348,7 +348,84 @@ func (a *AppAuth) ScopedTokenForRepos(ctx context.Context, tier agentmode.TokenT
 	if err != nil {
 		return "", fmt.Errorf("generating JWT: %w", err)
 	}
+	perms := permissionsForTier(tier)
 
+	opts := &gh.InstallationTokenOptions{Permissions: perms}
+	// C4: when the caller named repositories, restrict the token to them so it
+	// cannot reach any other repo the installation covers. Repositories is keyed on
+	// the bare repo name within the installation's org.
+	if len(repos) > 0 {
+		opts.Repositories = repos
+	}
+	jwtClient := newJWTClient(jwtToken, a.apiURL)
+	mint := func() (*gh.InstallationToken, error) {
+		mintCtx, cancel := mintContext(ctx)
+		defer cancel()
+		tok, _, err := jwtClient.Apps.CreateInstallationToken(mintCtx, installationID, opts)
+		return tok, err
+	}
+	warnAlertsDropped := func(err error) {
+		a.logger.Warn("scoped token mint with vulnerability_alerts:read failed; retrying without it — "+
+			"the sec-check Dependabot alerts call will 403 until the App grants Dependabot alerts read-only and the installation re-accepts it; see docs/github-app-setup.md",
+			"tier", tier, "error", err)
+	}
+	installToken, err := mint()
+	if isPermissionNotGrantedMintError(err) && perms.VulnerabilityAlerts != nil {
+		// GitHub does not say which requested permission the installation
+		// has not accepted. Drop the alerts grant first (the newest one,
+		// #17426) and retry.
+		perms.VulnerabilityAlerts = nil
+		if perms.Workflows == nil {
+			warnAlertsDropped(err)
+		}
+		refusedErr := err
+		installToken, err = mint()
+		switch {
+		case err == nil && perms.Workflows != nil:
+			warnAlertsDropped(refusedErr)
+		case isPermissionNotGrantedMintError(err) && perms.Workflows != nil:
+			// Still refused without alerts, so Workflows is (at least) what
+			// the installation lacks. Restore the alerts grant so the
+			// Workflows retry below keeps Dependabot alerts read on an
+			// installation that accepted it but not Workflows (#17496);
+			// if that retry is refused too, both are dropped.
+			perms.VulnerabilityAlerts = gh.Ptr("read")
+		}
+	}
+	if err != nil && perms.Workflows != nil {
+		// The installation has likely not accepted the Workflows permission
+		// on the App yet — GitHub refuses to mint a token requesting a
+		// permission the installation does not grant. Degrade honestly
+		// rather than failing every trusted-tier mint: retry without
+		// workflows and surface exactly what the operator must flip (#4677).
+		a.logger.Warn("scoped token mint with workflows:write failed; retrying without it — "+
+			"pushes touching .github/workflows will be rejected until the App grants Workflows read & write "+
+			"(App settings → Permissions → Workflows → Read and write, then re-accept on the installation; see docs/github-app-setup.md)",
+			"tier", tier, "error", err)
+		perms.Workflows = nil
+		installToken, err = mint()
+		if isPermissionNotGrantedMintError(err) && perms.VulnerabilityAlerts != nil {
+			// Neither optional grant is accepted: mint the bare trusted set.
+			warnAlertsDropped(err)
+			perms.VulnerabilityAlerts = nil
+			installToken, err = mint()
+		}
+	}
+	if err != nil {
+		return "", fmt.Errorf("creating scoped token for tier %s: %w", tier, err)
+	}
+
+	a.logger.Info("scoped token minted", "tier", tier, "repos", len(repos), "expires_at", installToken.GetExpiresAt().Format(time.RFC3339))
+	return installToken.GetToken(), nil
+}
+
+// TierPermissions returns the permissions requested when minting a token for
+// tier. It shares the mint's source of truth, including optional grants.
+func TierPermissions(tier agentmode.TokenTier) map[string]string {
+	return installationPermissionMap(permissionsForTier(tier))
+}
+
+func permissionsForTier(tier agentmode.TokenTier) *gh.InstallationPermissions {
 	var perms *gh.InstallationPermissions
 	switch tier {
 	case agentmode.TokenTierSharedUIDRead:
@@ -479,74 +556,7 @@ func (a *AppAuth) ScopedTokenForRepos(ctx context.Context, tier agentmode.TokenT
 			Metadata: gh.Ptr("read"),
 		}
 	}
-
-	opts := &gh.InstallationTokenOptions{Permissions: perms}
-	// C4: when the caller named repositories, restrict the token to them so it
-	// cannot reach any other repo the installation covers. Repositories is keyed on
-	// the bare repo name within the installation's org.
-	if len(repos) > 0 {
-		opts.Repositories = repos
-	}
-	jwtClient := newJWTClient(jwtToken, a.apiURL)
-	mint := func() (*gh.InstallationToken, error) {
-		mintCtx, cancel := mintContext(ctx)
-		defer cancel()
-		tok, _, err := jwtClient.Apps.CreateInstallationToken(mintCtx, installationID, opts)
-		return tok, err
-	}
-	warnAlertsDropped := func(err error) {
-		a.logger.Warn("scoped token mint with vulnerability_alerts:read failed; retrying without it — "+
-			"the sec-check Dependabot alerts call will 403 until the App grants Dependabot alerts read-only and the installation re-accepts it; see docs/github-app-setup.md",
-			"tier", tier, "error", err)
-	}
-	installToken, err := mint()
-	if isPermissionNotGrantedMintError(err) && perms.VulnerabilityAlerts != nil {
-		// GitHub does not say which requested permission the installation
-		// has not accepted. Drop the alerts grant first (the newest one,
-		// #17426) and retry.
-		perms.VulnerabilityAlerts = nil
-		if perms.Workflows == nil {
-			warnAlertsDropped(err)
-		}
-		refusedErr := err
-		installToken, err = mint()
-		switch {
-		case err == nil && perms.Workflows != nil:
-			warnAlertsDropped(refusedErr)
-		case isPermissionNotGrantedMintError(err) && perms.Workflows != nil:
-			// Still refused without alerts, so Workflows is (at least) what
-			// the installation lacks. Restore the alerts grant so the
-			// Workflows retry below keeps Dependabot alerts read on an
-			// installation that accepted it but not Workflows (#17496);
-			// if that retry is refused too, both are dropped.
-			perms.VulnerabilityAlerts = gh.Ptr("read")
-		}
-	}
-	if err != nil && perms.Workflows != nil {
-		// The installation has likely not accepted the Workflows permission
-		// on the App yet — GitHub refuses to mint a token requesting a
-		// permission the installation does not grant. Degrade honestly
-		// rather than failing every trusted-tier mint: retry without
-		// workflows and surface exactly what the operator must flip (#4677).
-		a.logger.Warn("scoped token mint with workflows:write failed; retrying without it — "+
-			"pushes touching .github/workflows will be rejected until the App grants Workflows read & write "+
-			"(App settings → Permissions → Workflows → Read and write, then re-accept on the installation; see docs/github-app-setup.md)",
-			"tier", tier, "error", err)
-		perms.Workflows = nil
-		installToken, err = mint()
-		if isPermissionNotGrantedMintError(err) && perms.VulnerabilityAlerts != nil {
-			// Neither optional grant is accepted: mint the bare trusted set.
-			warnAlertsDropped(err)
-			perms.VulnerabilityAlerts = nil
-			installToken, err = mint()
-		}
-	}
-	if err != nil {
-		return "", fmt.Errorf("creating scoped token for tier %s: %w", tier, err)
-	}
-
-	a.logger.Info("scoped token minted", "tier", tier, "repos", len(repos), "expires_at", installToken.GetExpiresAt().Format(time.RFC3339))
-	return installToken.GetToken(), nil
+	return perms
 }
 
 // isPermissionNotGrantedMintError reports whether an installation-token mint
