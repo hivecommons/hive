@@ -479,6 +479,9 @@ jobs:
           PY=python3
         fi
         "$PY" src/deploy/test_isolated_contributor_compose.py
+    - name: Ceph usage report logic (#20927)
+      working-directory: .
+      run: python3 -m unittest discover -s src/deploy/vllm-d/ceph-usage-report -p 'test_*.py' -v
     - name: Contributor containers enforce resource limits (#6485)
       working-directory: .
       env:

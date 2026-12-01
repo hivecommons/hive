@@ -22,6 +22,7 @@ Documentation for the current Hive line (branch `v5`; the code and docs live und
 - [Docker Compose quick start](quickstart-docker-compose.md) — default standalone installation, prerequisites, and verification.
 - [Podman quick start](quickstart-podman.md) — standalone Quadlet/systemd installation, with rootless/rootful prerequisites.
 - [Kubernetes deployment](kubernetes-deployment.md) — standalone cluster installation, storage, authentication, and dashboard access. Related: [health checks](health-checks.md).
+- [Opening a hive that is down or upgrading](hosted-hive-upgrade-gate.md) - the hub's waiting page on `/open` and the nginx-ingress error fallback for hosted hives, with the cluster apply steps.
 - [Manual provisioning](manual-provisioning.md) — **Operator:** choose standalone Kubernetes, hub-reachable provisioning, or heartbeat-only provisioning.
 
 ### Configuration and day-to-day control

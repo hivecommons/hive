@@ -431,6 +431,9 @@ func (s *HubServer) registerSaaSRoutes() {
 	// to the hub login (and back) instead of dumping a raw {"error":...} JSON.
 	// handleOpenHive does its own auth check + login redirect.
 	s.mux.HandleFunc("GET /api/saas/hives/{id}/open", s.handleOpenHive)
+	// The /open gate page polls this (#20912). It does its own auth and access
+	// check, the same one /open applies, so it is registered the same way.
+	s.mux.HandleFunc("GET /api/saas/hives/{id}/open-status", s.handleOpenGateStatus)
 	s.mux.HandleFunc("DELETE /api/saas/hives/{id}", s.requireAuth(s.handleDeleteHive))
 	s.mux.HandleFunc("POST /api/saas/hives/{id}/upgrade", s.requireAuthOrSpokeSelfService(s.handleUpgradeHive))
 	s.mux.HandleFunc("POST /api/saas/hives/{id}/switch-branch", s.requireAuthOrSpokeSelfService(s.handleSwitchBranch))

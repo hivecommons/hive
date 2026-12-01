@@ -1212,6 +1212,12 @@ jobs:
           fi
           "$PY" src/deploy/test_isolated_contributor_compose.py
 
+      # #20927: the CephFS usage report maps subvolumes to PV claimRefs and
+      # gates orphan deletion; its pure logic is unit-tested here.
+      - name: Ceph usage report logic (#20927)
+        working-directory: .
+        run: python3 -m unittest discover -s src/deploy/vllm-d/ceph-usage-report -p 'test_*.py' -v
+
       # #6485: the default contributor container had no resource ceiling, so a
       # healthy coding task could consume enough RAM and zram for systemd-oomd
       # to kill it (or another process in the contributor's desktop session).
