@@ -173,6 +173,9 @@ type ReplyDraft struct {
 	Body      string    `json:"body"`
 	Agent     string    `json:"agent,omitempty"`
 	At        time.Time `json:"at"`
+	// Reason is why the proxy refused the reply (RefusalReason), "" when it
+	// gave none or the draft was recorded before reasons were kept.
+	Reason string `json:"reason,omitempty"`
 }
 
 // PendingReply is the rules a kick promised to be named in the agent's reply.
@@ -460,6 +463,7 @@ func (s *Store) RecordBlockedReply(key string, d ReplyDraft) error {
 	if d.Body == "" {
 		return nil
 	}
+	d.Reason = RefusalReason(d.Reason)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := s.get(key)

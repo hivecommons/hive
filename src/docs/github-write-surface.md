@@ -448,7 +448,12 @@ applies on top (replies and PR review comments at `ISSUES_AND_PRS` or with
 after the reference-repo rules. When a reply on a hive-opened PR is refused by
 any gate, the proxy keeps the drafted text and the sweep posts it in its
 needs-human note, at most once per `HIVE_REVIEW_FEEDBACK_WINDOW`, so a person
-can place it. The GraphQL `addPullRequestReviewThreadReply` mutation carries
+can place it. The note and its `cannot route to an agent, asking a person` log
+line (field `refusal_reason`) say why the proxy refused it, for example "the
+hive's proxy refused the reply (o/r#678 was opened by agent scanner, not by
+sec-check), so it was not posted"; distinct reasons are listed once each, as
+one line with credentials masked (`src/pkg/reviewfeedback/refusal.go`). A
+draft kept without a reason gets the note without the parenthesis. The GraphQL `addPullRequestReviewThreadReply` mutation carries
 only node ids and stays on the mode ladder (conversation bucket); this gate is
 REST-only.
 
