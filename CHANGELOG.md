@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-01 (v6.72.2)
+
+### Changed
+
+- v6 carries v5's changes up to 98b15be9b (stage 7 of the v5 to v6 top-up, [#20828](https://github.com/hivecommons/hive/pull/20828)): PR-branch rework only goes to agents that can push, with builder-lane fallback and an immediate human hold otherwise; per-repo `review_event: request_changes`; classifier endpoint call limit and request timeout settings; a read-only session taint view; placeholder issue reports rejected; and new Copilot model ids.
+
 ## 2026-12-01 (v6.72.1)
 
 ### Fixed
