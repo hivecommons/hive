@@ -2,11 +2,15 @@ package github
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/hivecommons/hive/crux/gitidentity"
 )
+
+// ErrExemptPushIdentity indicates that a commit's author or committer is not a hive lane.
+var ErrExemptPushIdentity = errors.New("not authored and committed by a hive lane")
 
 // ExemptPushIdentityCheck checks all commits added to an exempt person's PR.
 // The caller must bind the subsequent push to the returned remote head with
@@ -46,8 +50,11 @@ func ExemptPushIdentityCheck(ctx context.Context, dir string, env []string, remo
 		return "", fmt.Errorf("truncated or excessive commit history")
 	}
 	for i := 0; i < len(parts); i += 5 {
-		if !pushBranchSHAPattern.MatchString(parts[i]) || !gitidentity.ExemptLaneIdentity(lane, parts[i+1], parts[i+2]) || !gitidentity.ExemptLaneIdentity(lane, parts[i+3], parts[i+4]) {
-			return "", fmt.Errorf("commit %s is not authored and committed by a hive lane", parts[i])
+		if !pushBranchSHAPattern.MatchString(parts[i]) {
+			return "", fmt.Errorf("invalid commit ID in history")
+		}
+		if !gitidentity.ExemptLaneIdentity(lane, parts[i+1], parts[i+2]) || !gitidentity.ExemptLaneIdentity(lane, parts[i+3], parts[i+4]) {
+			return "", fmt.Errorf("commit %s is %w", parts[i], ErrExemptPushIdentity)
 		}
 	}
 	return old, nil
