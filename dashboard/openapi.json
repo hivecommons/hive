@@ -13883,6 +13883,14 @@
                           }
                         }
                       }
+                    },
+                    "notes": {
+                      "type": "array",
+                      "nullable": true,
+                      "description": "Informational token-tier limits; these do not affect readiness.",
+                      "items": {
+                        "type": "string"
+                      }
                     }
                   }
                 }

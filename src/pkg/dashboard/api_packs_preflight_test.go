@@ -17,6 +17,7 @@ type packPreflightResponse struct {
 	Requires []string                 `json:"requires"`
 	Ready    bool                     `json:"ready"`
 	Unmet    []config.PackRequirement `json:"unmet"`
+	Notes    []string                 `json:"notes"`
 }
 
 func getPackPreflight(t *testing.T, srv *Server, level string) (int, packPreflightResponse) {

@@ -273,7 +273,7 @@ func TestRepoItemBlockerRecheck(t *testing.T) {
 		t.Fatalf("capabilities = %+v", caps)
 	}
 
-	// A grant alone cannot prove the reporting token's tier carries it.
+	// A grant releases the blockers, with advice for tier-limited agents.
 	fakeInstallationProbe(t, map[string]string{"contents": "write", "workflows": "write"}, nil)
 	w = postBlockerAction(t, srv, "recheck", "writer")
 	if w.Code != http.StatusOK {
@@ -282,11 +282,11 @@ func TestRepoItemBlockerRecheck(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
 		t.Fatal(err)
 	}
-	if !resp.Granted || resp.Released != 0 || resp.Result.Action != rowActionNoEffect || !strings.Contains(resp.Result.Outcome, "trusted tier") {
+	if !resp.Granted || resp.Released != 2 || resp.Result.Action != rowActionReleased || !strings.Contains(resp.Result.Next, "trusted-tier agent") {
 		t.Fatalf("resp = %+v", resp)
 	}
-	if stageTrackerBlockerFor("testorg/testrepo", 7) == nil || stageTrackerBlockerFor("testorg/testrepo", 9) == nil {
-		t.Fatal("grant alone cleared blockers without checking the reporting tier")
+	if stageTrackerBlockerFor("testorg/testrepo", 7) != nil || stageTrackerBlockerFor("testorg/testrepo", 9) != nil {
+		t.Fatal("blockers survived the grant")
 	}
 	var audited int
 	for _, entry := range srv.GetAudit().Recent(20) {

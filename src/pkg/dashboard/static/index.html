@@ -67050,13 +67050,14 @@ function burnAreaChart() {
     }
 
     // Resolves 'apply', 'failopen', { anchor } (Set it now) or false (Cancel).
-    function acmmPreflightChoice(level, pack, unmet) {
+    function acmmPreflightChoice(level, pack, unmet, notes) {
       const classifier = unmet.some(u => u && u.id === 'ioscan-classifier');
       const items = unmet.map(u => `<li class="mt-2">${hiveDialogEscape(u.reason || u.id)}${u.settings ? ' <span class="text-muted">(' + hiveDialogEscape(u.settings) + ')</span>' : ''}${u.anchor ? ' <button type="button" class="hv-btn btn-secondary btn-sm acmm-pf-set" data-anchor="' + hiveDialogEscape(u.anchor) + '">Set it now</button>' : ''}</li>`).join('');
       // The body is white-space: pre-wrap, so it is built without layout whitespace.
       const body = [
         `<div>L${hiveDialogEscape(level)} needs settings this hive has not configured yet:</div>`,
         `<ul class="acmm-preflight-unmet">${items}</ul>`,
+        notes.length ? `<div class="mt-2">Token tier notes:</div><ul>${notes.map(n => `<li>${hiveDialogEscape(n)}</li>`).join('')}</ul>` : '',
         '<div class="mt-2"><strong>Set it now</strong> opens the setting and does not apply the level yet.</div>',
         '<div class="mt-2"><strong>Apply anyway</strong> applies the level now.' + (classifier ? ' The input classifier fails closed, so kicks that carry untrusted text are withheld until it is configured.' : ' The settings above stay unset until you configure them.') + '</div>',
         classifier ? '<div class="mt-2"><strong>Apply with classifier fail-open</strong> applies the level and sets only the input classifier fail mode (ioscan.classifier.fail_mode) to open, so text passes on rule-cleaned when the classifier cannot answer. The hive-wide ioscan fail mode for the rule scan is unchanged.</div>' : '',
@@ -67107,13 +67108,14 @@ function burnAreaChart() {
 
       const preflight = await fetchACMMPreflight(level);
       const unmet = preflight && preflight.ready === false && Array.isArray(preflight.unmet) ? preflight.unmet : [];
+      const notes = preflight && Array.isArray(preflight.notes) ? preflight.notes : [];
       let failOpen = false;
       if (unmet.length) {
-        const choice = await acmmPreflightChoice(level, pack, unmet);
+        const choice = await acmmPreflightChoice(level, pack, unmet, notes);
         if (!choice) return;
         if (typeof choice === 'object' && choice.anchor) { openACMMPreflightAnchor(choice.anchor); return; }
         failOpen = choice === 'failopen';
-      } else if (!(await hiveConfirm(`Apply ACMM Level ${level} (${pack.name})?\n\n${acmmApplySummary(level, pack)}`))) return;
+      } else if (!(await hiveConfirm(`Apply ACMM Level ${level} (${pack.name})?\n\n${acmmApplySummary(level, pack)}${notes.length ? '\n\nToken tier notes:\n• ' + notes.join('\n• ') : ''}`))) return;
 
       showACMMLoading('Applying Level ' + level + '…');
       try {

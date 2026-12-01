@@ -1474,9 +1474,12 @@ func (s *Server) handlePackPreflight(w http.ResponseWriter, r *http.Request) {
 	}
 
 	unmet := config.UnmetPackRequirements(s.deps.Config, pack)
+	var notes []string
 	for _, id := range pack.Requires {
 		if id == config.PackRequirementGitHubAppPermissions {
-			unmet = append(unmet, s.githubAppPackRequirements(r.Context(), pack)...)
+			var appUnmet []config.PackRequirement
+			appUnmet, notes = s.githubAppPackRequirements(r.Context(), pack)
+			unmet = append(unmet, appUnmet...)
 			break
 		}
 	}
@@ -1486,5 +1489,6 @@ func (s *Server) handlePackPreflight(w http.ResponseWriter, r *http.Request) {
 		"requires": pack.Requires,
 		"ready":    len(unmet) == 0,
 		"unmet":    unmet,
+		"notes":    notes,
 	})
 }

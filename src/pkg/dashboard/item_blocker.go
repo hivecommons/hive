@@ -271,9 +271,8 @@ var installationPermissionProbe = func(ctx context.Context, auth *ghpkg.AppAuth)
 	return auth.VerifyInstallation(ctx)
 }
 
-// handleRepoItemBlockerRecheck probes the installation's permissions.
-// A workflow grant alone does not establish that the reporting tier has it,
-// so that blocker remains until the underlying work is resolved.
+// handleRepoItemBlockerRecheck probes the installation's permissions and
+// releases blockers when the grant is present.
 func (s *Server) handleRepoItemBlockerRecheck(w http.ResponseWriter, r *http.Request) {
 	owner, repoName, number, ok := s.parseRepoItemPath(w, r)
 	if !ok {
@@ -316,17 +315,13 @@ func (s *Server) handleRepoItemBlockerRecheck(w http.ResponseWriter, r *http.Req
 	resp := blockerRecheckResponse{OK: true, Repo: repoFull, Number: number, Permission: b.Permission}
 	if info.Granted(b.Permission, "write") {
 		resp.Granted = true
-		if blocker.Kind(b.Kind) == blocker.CapabilityWorkflowsPermission {
-			resp.Result = blockerNoEffectResult(target, *b, false, s.blockerOptionsContext())
-			resp.Result.Outcome = "The App has `workflows: write`. Check the reporting agent's token tier: a tier without `workflows` cannot push workflow changes; the trusted tier carries it."
-			s.audit.LogRecord(user, auditRepoItemBlockerRecheck, auditDetail("repo", repoFull, "number", strconv.Itoa(number), "permission", b.Permission, "granted", "true", "released", "0"), "", repoFull, number)
-			jsonResponse(w, resp)
-			return
-		}
 		resp.Released = blockerLedger().ClearKind(blocker.Kind(b.Kind))
 		resp.Result = RowActionResult{Action: rowActionReleased, Target: target,
 			Outcome: fmt.Sprintf("The App now has `%s: write`; released %d item(s) blocked on it.", b.Permission, resp.Released),
 			Next:    "The hive re-tries on its next pass. `needs-human` stays until an agent or a person lifts it; the stage pass no longer reads it as a blocker."}
+		if blocker.Kind(b.Kind) == blocker.CapabilityWorkflowsPermission {
+			resp.Result.Next += " If the reporting agent's token tier lacks `workflows`, it may park again; hand workflow changes to a trusted-tier agent."
+		}
 		s.audit.LogRecord(user, auditRepoItemBlockerRecheck, auditDetail("repo", repoFull, "number", strconv.Itoa(number), "permission", b.Permission, "granted", "true", "released", strconv.Itoa(resp.Released)), "", repoFull, number)
 		s.invalidateStageTrackerCache()
 		jsonResponse(w, resp)

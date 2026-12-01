@@ -73,32 +73,29 @@ func TestPackPreflightGitHubAppPermissions(t *testing.T) {
 
 	grants["workflows"] = "write"
 	_, resp = getPackPreflight(t, srv, "4")
+	if !resp.Ready || len(resp.Unmet) != 0 {
+		t.Fatalf("tier limits must not block readiness: ready=%v unmet=%+v", resp.Ready, resp.Unmet)
+	}
 	found = false
 	scannerFound := false
-	for _, item := range resp.Unmet {
-		if item.ID != config.PackRequirementGitHubAppPermissions {
-			continue
-		}
-		if strings.Contains(item.Reason, "App lacks `workflows") {
-			t.Errorf("tier limit mislabeled as missing grant: %s", item.Reason)
-		}
-		if strings.Contains(item.Reason, "ci-maintainer") && strings.Contains(item.Reason, "contributor tier") && strings.Contains(item.Reason, "trusted tier") {
+	for _, note := range resp.Notes {
+		if strings.Contains(note, "ci-maintainer") && strings.Contains(note, "contributor tier") && strings.Contains(note, "trusted tier") {
 			found = true
 		}
-		if strings.Contains(item.Reason, "scanner agent's newcomer tier") && strings.Contains(item.Reason, "trusted tier") {
+		if strings.Contains(note, "scanner agent's newcomer tier") && strings.Contains(note, "trusted tier") {
 			scannerFound = true
 		}
 	}
 	if !found {
-		t.Fatalf("workflow tier limit not reported: %+v", resp.Unmet)
+		t.Fatalf("workflow tier limit not reported: %+v", resp.Notes)
 	}
 	if !scannerFound {
-		t.Fatalf("scanner workflow tier limit not reported: %+v", resp.Unmet)
+		t.Fatalf("scanner workflow tier limit not reported: %+v", resp.Notes)
 	}
 	// Advisory scanners do not attempt fixes and should not produce a limit.
 	_, resp = getPackPreflight(t, srv, "2")
-	if !resp.Ready || len(resp.Unmet) != 0 {
-		t.Fatalf("advisory scanner should not report a tier limit: %+v", resp.Unmet)
+	if !resp.Ready || len(resp.Unmet) != 0 || len(resp.Notes) != 0 {
+		t.Fatalf("advisory scanner should not report a tier limit: %+v", resp)
 	}
 }
 
@@ -164,9 +161,7 @@ func TestPackPreflightWithoutGitHubApp(t *testing.T) {
 		t.Fatalf("no App configured: ready=%v unmet=%+v", resp.Ready, resp.Unmet)
 	}
 	_, resp = getPackPreflight(t, srv, "4")
-	for _, item := range resp.Unmet {
-		if item.ID == config.PackRequirementGitHubAppPermissions && !strings.Contains(item.Reason, "tier does not carry") {
-			t.Errorf("no App configured should only report tier limits: %s", item.Reason)
-		}
+	if !resp.Ready || len(resp.Unmet) != 0 || len(resp.Notes) == 0 {
+		t.Fatalf("no App configured should only report tier notes: %+v", resp)
 	}
 }

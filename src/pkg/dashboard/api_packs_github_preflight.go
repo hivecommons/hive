@@ -14,10 +14,10 @@ import (
 // githubAppPackRequirements compares the actual installation grant with the
 // permissions the target pack's token tiers request. Non-GitHub repos never
 // need an App installation.
-func (s *Server) githubAppPackRequirements(ctx context.Context, pack config.ACMMPack) []config.PackRequirement {
+func (s *Server) githubAppPackRequirements(ctx context.Context, pack config.ACMMPack) ([]config.PackRequirement, []string) {
 	cfg := s.deps.Config
 	if cfg == nil {
-		return nil
+		return nil, nil
 	}
 	var repos []string
 	for _, repo := range cfg.Project.Repos {
@@ -26,7 +26,7 @@ func (s *Server) githubAppPackRequirements(ctx context.Context, pack config.ACMM
 		}
 	}
 	if len(repos) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	required := map[string]string{}
@@ -48,7 +48,7 @@ func (s *Server) githubAppPackRequirements(ctx context.Context, pack config.ACMM
 		}
 	}
 	if len(required) == 0 {
-		return nil
+		return nil, nil
 	}
 	var info *ghpkg.InstallationInfo
 	var err error
@@ -65,9 +65,6 @@ func (s *Server) githubAppPackRequirements(ctx context.Context, pack config.ACMM
 		unmet = append(unmet, config.PackRequirement{ID: config.PackRequirementGitHubAppPermissions, Reason: reason, Settings: "GitHub → Settings → GitHub Apps → installation permissions"})
 	}
 	for _, repo := range repos {
-		for _, limit := range tierLimits {
-			add(fmt.Sprintf("%s: %s.", repo, limit))
-		}
 		if s.deps.GHAppAuth == nil {
 			continue
 		}
@@ -93,5 +90,5 @@ func (s *Server) githubAppPackRequirements(ctx context.Context, pack config.ACMM
 			}
 		}
 	}
-	return unmet
+	return unmet, tierLimits
 }
