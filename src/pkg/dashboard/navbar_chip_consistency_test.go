@@ -74,7 +74,7 @@ func TestNavbarStickyThreeZoneLayout(t *testing.T) {
 	for _, want := range []string{
 		`.oc-topbar {`,
 		`position: fixed; top: var(--sp-0); left: var(--sidebar-w); right: auto;`,
-		`--topbar-grid-columns: auto minmax(0, 1fr) auto;`,
+		`--topbar-grid-columns: auto minmax(var(--topbar-center-min, 0px), 1fr) auto;`,
 		`display: grid; grid-template-columns: var(--topbar-grid-columns); align-items: center;`,
 		`width: 100%;`,
 		`z-index: var(--navbar-sticky-z);`,

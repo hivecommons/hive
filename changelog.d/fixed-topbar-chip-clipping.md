@@ -1,0 +1,1 @@
+- The dashboard top bar no longer clips the fleet breaker chip (it read "ning") when a long project name squeezes the middle group; the project name ellipsizes instead.

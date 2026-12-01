@@ -1,6 +1,11 @@
     /* Topbar — fixed blurred header (hub .site-header recipe). */
+    /* The center track's floor is the fleet breaker chip's own width
+       (--topbar-center-min, kept by topbar-strip.js). .oc-topbar-center is a
+       size container, so its chips never count toward the track minimum on
+       their own; without the floor a long project name took the whole middle
+       track and the chip was clipped to "ning" (#20787). */
     .oc-topbar {
-      --topbar-grid-columns: auto minmax(0, 1fr) auto;
+      --topbar-grid-columns: auto minmax(var(--topbar-center-min, 0px), 1fr) auto;
       position: fixed; top: var(--sp-0); left: var(--sidebar-w); right: auto; min-height: var(--navbar-sticky-height);
       width: 100%;
       max-width: calc(100% - var(--sidebar-w));
@@ -201,7 +206,9 @@
     .avatar-menu-signout { color: var(--red); }
     /* Guide button remains the topbar CTA through the shared primary chip
        recipe; its size/shape intentionally match every other nav chip. */
-    #fleet-breaker-wrap { display: inline-flex; align-items: center; gap: var(--nav-chip-gap, 8px); }
+    #fleet-breaker-wrap { display: inline-flex; flex: 0 0 auto; align-items: center; gap: var(--nav-chip-gap, 8px); }
+    /* Center chips keep their full label; the upcoming-agent cards beside them shrink instead (#20787). */
+    .oc-topbar-center .nav-chip { flex-shrink: 0; white-space: nowrap; }
     #fleet-breaker-hub-link[hidden] { display: none; }
     #fleet-breaker-btn2[data-status="ok"] { --nav-chip-color: var(--status-ok); }
     #fleet-breaker-btn2[data-status="error"] { --nav-chip-color: var(--status-error); }
@@ -224,8 +231,8 @@
       .oc-topbar-right .widget-dl { margin-left: var(--sp-0); margin-right: var(--sp-0); }
     }
 
-    /* Right chip cluster keeps its full width so it cannot shrink and spill over the left ACMM badge or project title (#13135); the left/center tracks absorb the squeeze. Starts at 769px because the ≤768px block clips the cluster instead. */
-    @media (min-width: 769px) and (max-width: 1400px) {
+    /* Right chip cluster keeps its full width so it cannot shrink and spill over the left ACMM badge, project title or center chips (#13135); the left track absorbs the squeeze. Starts at 769px because the ≤768px block clips the cluster instead, and has no upper bound because a long project name can squeeze the cluster at any desktop width (#20787). */
+    @media (min-width: 769px) {
       .oc-topbar-right { min-width: max-content; }
     }
 
