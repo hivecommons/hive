@@ -392,6 +392,7 @@ func HasPRSignatureLine(body string) bool {
 func KeepPRSignatureLast(body string) string {
 	return cruxprose.KeepPRSignatureLast(body)
 }
+
 // HasAttributionTrailer reports whether body carries the visible `-- hive:`
 // trailer, i.e. whether the artifact was hive-mediated: opened through the
 // PR-request watcher, stamped by ReconcilePRAttribution, or opened by a
