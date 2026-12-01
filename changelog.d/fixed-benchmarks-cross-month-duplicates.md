@@ -1,0 +1,1 @@
+- The hub now drops a benchmark record from its old month file when the PR merges in a later month than it was opened, so hivecommons/benchmarks no longer receives the same record id in two month files (which broke its Pages deploy at the 2026-12 rollover).
