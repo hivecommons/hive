@@ -214,7 +214,10 @@ to 10). For each repo it shows the `human_merge_paths` patterns, whether
 that apply: the repo's own `auto_merge.repos` override or the hive-wide list.
 Each line says when that setting was last changed and by whom, read from the
 `config_auto_merge` audit entries (see
-[audit-log.md](audit-log.md#merge-settings-saves-config_auto_merge)). "Whom"
+[audit-log.md](audit-log.md#merge-settings-saves-config_auto_merge)). Hand
+edits to `hive.yaml` and saves made before this recording existed show as "no
+recorded change". A per-repo `auto_merge.repos` `required_checks` override is
+set only in `hive.yaml`, so its line says its history is not recorded. "Whom"
 is the saver's `dashboard.authorized_user_names` display name, else their
 login. A login that looks like an email (an OAuth proxy's `X-Hive-User`) shows
 as `unknown`, because agents quote this line on public GitHub. Agents
