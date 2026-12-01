@@ -744,7 +744,21 @@ func (c *Engine) StartSelfAuthoredAutoMergeSweep(ctx context.Context, maxMerges 
 		}
 		c.info("self-authored auto-merge sweep disabled: acmm_level below minimum (or auto_merge.self_authored is off)",
 			"acmm_level", level, "min_acmm_level", selfMergeMinACMMLevel)
-		close(done)
+		if c.reviewRequestChanges == nil {
+			close(done)
+			return done
+		}
+		// No lane runs, but review_event: request_changes is wired: a
+		// trusted approval must still lift the hive's change request on an
+		// opted-in repo (hivecommons/hive#20137). The setting is read per
+		// repo on every pass, so a repo that opts in later is covered
+		// without a restart; with none opted in a pass makes no API call.
+		interval := selfAuthoredSweepInterval(len(c.transport.Repositories()))
+		go func() {
+			defer close(done)
+			c.runChangeRequestClearLoop(lowPriority(ctx), interval)
+		}()
+		c.info("request-changes clear loop started without the automerge lanes (idle until a repo sets review_event: request_changes)", "interval", interval)
 		return done
 	}
 	// While this sweep runs with the self-authored lane, the promotion lane
@@ -837,6 +851,10 @@ func (c *Engine) sweepPass(ctx context.Context, maxMerges int, acmmAllowed bool,
 	c.sweepClock.begin(cause, targets, c.now())
 	defer func() { c.sweepClock.end(c.now()) }()
 	result := &AutoMergeSweepResult{}
+	// Before any lane reads review state, and whether or not any lane may
+	// merge here: a trusted approval lifts the App's own change request on
+	// repos that set review_event: request_changes (hivecommons/hive#20137).
+	c.clearTrustedApprovedChangeRequests(ctx, targets)
 	if acmmAllowed {
 		var err error
 		result, err = c.SweepSelfAuthoredAutoMerges(ctx, AutoMergeSweepOptions{MaxMerges: maxMerges, Targets: targets})

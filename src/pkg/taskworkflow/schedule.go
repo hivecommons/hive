@@ -1,6 +1,7 @@
 package taskworkflow
 
 import (
+	"errors"
 	"strings"
 	"time"
 )
@@ -58,11 +59,11 @@ func (s *Scheduler) Tick(now time.Time) []string {
 		if !ok || !due {
 			continue
 		}
-		if s.eng.ActiveRun(d.Name) {
-			s.eng.auditf(AuditScheduleSkipped, "schedule", "", "workflow=%s reason=a run is still active", d.Name)
+		r, err := s.eng.Start(d.Name, sch.Params, Trigger{Kind: TriggerSchedule, By: "schedule"})
+		if errors.Is(err, ErrRunActive) || errors.Is(err, ErrTooManyRuns) {
+			s.eng.auditf(AuditScheduleSkipped, "schedule", "", "workflow=%s reason=%s", d.Name, err)
 			continue
 		}
-		r, err := s.eng.Start(d.Name, sch.Params, Trigger{Kind: TriggerSchedule, By: "schedule"})
 		if err != nil {
 			s.eng.auditf(AuditScheduleFailed, "schedule", "", "workflow=%s error=%s", d.Name, err)
 			continue
@@ -76,6 +77,14 @@ func (s *Scheduler) Tick(now time.Time) []string {
 		}
 	}
 	return started
+}
+
+// Reset forgets every workflow's last check, so the next Tick only looks
+// forward. Call it when schedules are turned back on: fire times that fell
+// while they were off are not replayed.
+func (s *Scheduler) Reset() {
+	s.last = map[string]time.Time{}
+	s.specs = map[string]string{}
 }
 
 // scheduleDue reports whether sch has a fire time in (prev, now]. ok is

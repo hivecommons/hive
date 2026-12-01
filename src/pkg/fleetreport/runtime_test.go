@@ -538,6 +538,8 @@ func TestEveryRuntimeClassTriggerAndNonTriggerThresholds(t *testing.T) {
 		{class: ClassProxyConnectDialFailed, message: "proxy: CONNECT dial failed"},
 		{class: ClassProxyPlainForwardFailed, message: "proxy: plain HTTP forward failed"},
 		{class: ClassProxyPlainForwardRefused, message: "proxy: plain HTTP forward refused — destination is not globally routable"},
+		{class: ClassProxyTunnelRefused, message: "proxy: CONNECT refused — destination is not globally routable"},
+		{class: ClassProxyTunnelRefused, message: "proxy: transparent tunnel refused — destination is not globally routable"},
 		{class: ClassInferenceCallerUnknown, message: "inference request from unidentified caller refused"},
 		{class: ClassInferenceNoRoute, message: "inference no route"},
 		{class: ClassProxyUpstreamDegraded, message: "proxy upstream dial failed"},
@@ -1050,6 +1052,25 @@ func TestIsBenignMessageSentinelAlert(t *testing.T) {
 	}
 }
 
+// TestIsBenignMessageModelIDRewrite pins hivecommons/hive#20716: the
+// config loader's model id normalization notice is the intended repair,
+// warned once per agent per process, so a burst across agents in one boot
+// must not self-report as unclassified_error_repeated.
+func TestIsBenignMessageModelIDRewrite(t *testing.T) {
+	const msg = "config: rewrote a Claude model id to the naming convention of the agent's backend"
+	if !IsBenignMessage(msg) {
+		t.Errorf("model id rewrite notice %q not benign", msg)
+	}
+	for _, m := range []string{
+		"config: dropped launch_cmd that contradicts the agent's backend",
+		"config: failed to load agent overlay",
+	} {
+		if IsBenignMessage(m) {
+			t.Errorf("%q wrongly treated as benign", m)
+		}
+	}
+}
+
 func TestIsBenignMessagePolicySeedDivergence(t *testing.T) {
 	const msg = "policies: seeded policy differs from the embedded default with no seed record; leaving it in place — resave it from the dashboard to take a new edit, or delete it to pick up the embedded default"
 	if !IsBenignMessage(msg) {
@@ -1378,6 +1399,8 @@ func TestRecurringRuntimeMessagesAreClassified(t *testing.T) {
 		"copilot sniff: client TLS handshake failed":                                                     ClassProxyTLSHandshakeFailed,
 		"github app recheck: installation does not cover every configured repo":                          ClassGitHubAppRepoNotCovered,
 		"proxy: plain HTTP forward refused — destination is not globally routable":                       ClassProxyPlainForwardRefused,
+		"proxy: CONNECT refused — destination is not globally routable":                                  ClassProxyTunnelRefused,
+		"proxy: transparent tunnel refused — destination is not globally routable":                       ClassProxyTunnelRefused,
 		"proxy: CONNECT dial failed":                                                                     ClassProxyConnectDialFailed,
 		"copilot sniff: upstream dial failed":                                                            ClassProxyConnectDialFailed,
 		"proxy upstream dial failed":                                                                     ClassProxyUpstreamDegraded,

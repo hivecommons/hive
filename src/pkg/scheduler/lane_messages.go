@@ -9,6 +9,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 func (s *Scheduler) buildScannerMessage(issues []github.Issue, actionable *github.ActionableResult, elideOpt ...bool) string {
@@ -224,6 +225,9 @@ func (s *Scheduler) buildCIFailingList() string {
 // The agent name is no longer a parameter: nothing in this block is per-agent
 // any more, which is the point — there is no per-agent path for the agent to
 // read, because the hive applies the per-agent token on its behalf.
+// The "Session notes" bullet (#20678) sits between the PR-opening bullet and
+// the gh CLI bullet on purpose: ghAuthInstructionsFor cuts that span for an
+// agent that cannot push, and commit guidance means nothing to it.
 func (s *Scheduler) ghAuthInstructions() string {
 	return `## Project Authentication
 
@@ -267,6 +271,8 @@ func (s *Scheduler) ghAuthInstructions() string {
   or raw 'gh pr create' — those author the PR as the Copilot login user. 'gh pr create'
   is auto-redirected to hive-open-pr, but prefer calling hive-open-pr directly.
   (Push your branch first; hive-open-pr requests the PR, the hive opens it within ~10s.)
+- Session notes: ` + stagelabels.SessionNotesRule + `
+  ` + stagelabels.SessionNotesRebaseRule + `
 - git push / git fetch: run them normally. A credential helper supplies the
   App-scoped push token automatically. Do NOT export GH_TOKEN for git and do
   NOT use HIVE_GITHUB_TOKEN (it is read-only; overriding breaks pushes).

@@ -563,6 +563,18 @@ func (c *Client) handleOnePRRequest(ctx context.Context, path string, nowFn func
 		return
 	}
 
+	// A base that is the head of a person's PR (#20634): a stacked PR merged
+	// into it would ship the lane's work under the person's name when their
+	// PR is squash-merged. Before the signed-commit rewrite and CreatePR, so
+	// a refused request writes nothing. A failed lookup is retried.
+	if reason, err := c.personPRBaseRefusal(ctx, req); err != nil {
+		c.failPRRequest(path, req, err, nowFn)
+		return
+	} else if reason != "" {
+		c.rejectPRRequest(path, req, GatePersonPRBase, reason, nowFn)
+		return
+	}
+
 	// Enforce the PR-title convention in code instead of relying on prompt prose:
 	// hivecommons/hive#7159 told agents that [<lane>] is not used for PRs, but
 	// custom prompt overrides and model behavior still produced prefixed titles.

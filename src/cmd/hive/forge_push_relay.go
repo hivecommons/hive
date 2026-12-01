@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/forge"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // The forge relay's push-branch, review and merge queues
@@ -110,6 +112,47 @@ var forgeRepoDefaultBranch = func(ctx context.Context, cfg *config.Config, repo 
 		return "", fmt.Errorf("the forge reported no default branch for %s", repo)
 	}
 	return r.DefaultBranch, nil
+}
+
+// forgeRepoOpenChangeRequests lists repo's open change requests on its
+// forge, for the person's-PR check (#20631). It is a variable so tests can
+// substitute a fake.
+var forgeRepoOpenChangeRequests = func(ctx context.Context, cfg *config.Config, repo string) ([]forge.ChangeRequest, error) {
+	l, err := forgeListerForRepo(cfg, repo)
+	if err != nil {
+		return nil, err
+	}
+	return l.ListOpenChangeRequests(ctx, repo)
+}
+
+// forgePersonPRBranchRefusal applies the person's-PR rule to a relayed push
+// onto branch (#20631): a squash merge lands every commit on a PR under its
+// author, so a branch that is the source of an open change request a person
+// opened is refused unless it carries merge-method/merge. The forge adapters
+// list open change requests only, with their author; a closed one cannot be
+// checked here. A change request counts as the hive's when its author is
+// one of the hive's own forge or GitHub logins (forgeHiveCommitIdentities).
+// The source repository of a change request is not exposed, so any open
+// change request from a branch of that name counts (fail closed).
+func forgePersonPRBranchRefusal(crs []forge.ChangeRequest, branch string, hive github.HiveCommitIdentities) string {
+	for _, cr := range crs {
+		if !strings.EqualFold(strings.TrimSpace(cr.SourceBranch), branch) {
+			continue
+		}
+		author := strings.TrimSpace(cr.Author)
+		if author != "" && slices.ContainsFunc(hive.Logins, func(l string) bool { return strings.EqualFold(l, author) }) {
+			continue
+		}
+		if stagelabels.HasMergeCommitLabel(cr.Labels) {
+			continue
+		}
+		who := author
+		if who == "" {
+			who = "an unknown author"
+		}
+		return fmt.Sprintf("branch %q is the source branch of #%d, opened by %s, and the hive may not write to a person's PR branch: a squash merge of #%d would land the work under %s's name. Push to a new branch and open your own PR, or ask a maintainer to add the %s label to #%d so it merges with a merge commit", branch, cr.Number, who, cr.Number, who, stagelabels.MergeCommitLabel, cr.Number)
+	}
+	return ""
 }
 
 // forgeHiveCommitIdentities is the hive's own commit identity on a forge,
@@ -252,6 +295,17 @@ func (r *forgeRequestRelay) handlePushBranch(ctx context.Context, path string) {
 	}
 	if strings.EqualFold(branch, def) {
 		reject(fmt.Sprintf("branch %q is the default branch of %s; the push relay only publishes topic branches", branch, repo))
+		return
+	}
+	// Never a person's PR branch (#20631). A failed listing is retried,
+	// never read as "no change request".
+	crs, err := forgeRepoOpenChangeRequests(ctx, cfg, req.Repo)
+	if err != nil {
+		retry("listing the open change requests: " + err.Error())
+		return
+	}
+	if reason := forgePersonPRBranchRefusal(crs, branch, forgeHiveCommitIdentities(cfg)); reason != "" {
+		deny(reason)
 		return
 	}
 

@@ -471,6 +471,56 @@ func TestBusyNoActivityStallRetriesOffPromptPaneAfterRestart(t *testing.T) {
 	}
 }
 
+// A TUI menu's selection caret passes paneShowsInputPrompt, but the kick wait
+// never accepts it (#13765): once its Escapes are spent every kick fails. Such
+// a pane must stay recoverable by the busy-no-activity restart, including a
+// repeat restart after the first one did not help (#20777), instead of being
+// exempted as a ready prompt.
+func TestBusyNoActivityStallRestartsPaneParkedInTUIMenu(t *testing.T) {
+	now := time.Date(2026, 11, 30, 23, 56, 0, 0, time.UTC)
+	restarted := func() *AgentProcess {
+		return &AgentProcess{
+			Name:                    "sec-check",
+			Config:                  config.AgentConfig{Backend: codexBackend},
+			KicksUndeliverable:      busyUndeliverableThreshold,
+			BusySince:               now.Add(-75 * time.Minute),
+			LastTranscriptActivity:  now.Add(-3 * time.Hour),
+			busyNoActivityRestartAt: now.Add(-2 * time.Hour),
+			busyNoActivityRestarts:  1,
+			lastSessionStallRestart: now.Add(-2 * time.Hour),
+		}
+	}
+
+	got := busyNoActivityStall(restarted(), codexHooksMenuPane, now)
+	for _, want := range []string{"pane shows a TUI menu", "after the previous busy-no-activity restart", "3 kicks undeliverable"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("post-restart TUI-menu reason = %q, want it to contain %q", got, want)
+		}
+	}
+
+	first := restarted()
+	first.busyNoActivityRestartAt = time.Time{}
+	first.busyNoActivityRestarts = 0
+	first.KicksUndeliverable = busyNoActivityRecoveryKicks
+	if got := busyNoActivityStall(first, codexHooksMenuPane, now); !strings.Contains(got, "pane shows a TUI menu") {
+		t.Fatalf("first-restart TUI-menu reason = %q, want a TUI-menu restart reason", got)
+	}
+
+	// A backend with no known menu footers keeps treating the caret as a
+	// ready prompt.
+	other := restarted()
+	other.Config.Backend = "copilot"
+	if got := busyNoActivityStall(other, codexHooksMenuPane, now); got != "" {
+		t.Fatalf("non-codex pane escalated: %q", got)
+	}
+	// The stall cooldown still spaces restarts.
+	cooling := restarted()
+	cooling.lastSessionStallRestart = now.Add(-10 * time.Minute)
+	if got := busyNoActivityStall(cooling, codexHooksMenuPane, now); got != "" {
+		t.Fatalf("TUI-menu pane escalated inside the stall cooldown: %q", got)
+	}
+}
+
 // transcriptRefreshTestManager returns a Manager with one Copilot agent whose
 // session-state tree lives under HOME (UID 0 agents run out of the process
 // HOME), and that HOME.

@@ -2609,6 +2609,7 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 			// Sandbox spool topic requests (#18572) land in the agent's
 			// own bead store, read at call time.
 			topic:  sandboxTopicHandler(func() map[string]*beads.Store { return b.beadStores }),
+			step:   b.handleSandboxStepRequest,
 			logger: b.logger,
 		})
 		// The ACMM verdict is re-read on every (re)start; the dashboard's
@@ -2634,6 +2635,7 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 		relay := newForgeRequestRelay(func() *config.Config { return b.cfg },
 			b.agentMgr.AuthorizePROpen, b.agentMgr.AuthorizeIssueOpen, b.logger).withPushRelay(b.agentMgr.AuthorizePushBranch).withPushAudit(b.recordWriteAudit).
 			withReviewRelay(b.agentMgr.AuthorizeReviewRequest, b.wakeForReviewVerdict)
+		relay.verdicts.SetSandboxStepHandler(b.handleSandboxStepRequest)
 		if a, ok := b.agentMgr.(forgeCloneAuthorizerSource); ok {
 			relay.withCloneRelay(a.AuthorizeForgeClone)
 		}
@@ -2839,6 +2841,7 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 		}
 		return b.mutationStats.Snapshot()
 	})
+	b.dashSrv.SetSessionTaintView(b.sessionTaintView)
 	// SIGTERM (pod roll, hive self-upgrade) kills the process and every
 	// contributor WebSocket with it, and until #5390 it did so without a word:
 	// the peer saw a bare 1006, indistinguishable from a network fault, which is
@@ -2931,6 +2934,9 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 	// Reap sandbox Jobs the previous process lost track of, now that the
 	// audit log can record each one (hivecommons/hive#18525).
 	startSandboxJobBootSweep(b.ctx, b.cfg, b.agentMgr, b.dashSrv.AuditLog, b.logger)
+	// Refuse the copy transport loudly at boot when nothing enforces its
+	// admission policy (hivecommons/hive#19971).
+	startSandboxCopyAdmissionCheck(b.ctx, b.cfg, b.logger)
 
 	// Persist per-user dashboard sessions on the PVC (/data) so direct-route
 	// users aren't logged out by pod restarts. NOTE: use /data explicitly, NOT
@@ -3562,7 +3568,7 @@ func (b *boot) bootKnowledgeWith(deps bootKnowledgeDeps) {
 	// hive-status: read-only agent health for the supervisor (#20372).
 	b.startAgentStatusRequests()
 	// Task workflows (#20642): off unless workflow.tasks.enabled.
-	b.taskEngine = b.startTaskWorkflows()
+	b.taskEngine.Store(b.startTaskWorkflows())
 
 	// Generated repository code maps (#11106); opt-in, connects its vault
 	// before stores are registered with the primer below.
@@ -4502,7 +4508,8 @@ func (b *boot) bootWatchersWith(deps bootWatchersDeps) {
 	// what their agents were actually told, over a day/week window, in the
 	// per-agent "Prompts" tab. Redaction and truncation happen inside the
 	// store, before anything is written to the PVC.
-	b.agentMgr.SetRecordPromptCallback(b.dashSrv.RecordPrompt)
+	// With session taint on, a sandboxed kick start also runs source S0.
+	b.agentMgr.SetRecordPromptCallback(b.recordPromptCallback())
 	// Mid-task knowledge advisor (#17052): the runtime asks this when an
 	// agent's pane first shows a scope its kick did not cover. Policy is read
 	// off the live config per call, so knowledge.advisor flips without a

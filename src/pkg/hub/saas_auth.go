@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -1006,7 +1007,12 @@ const (
 // knowledgeExportPath.
 const taskWorkflowHooksPath = "/api/task-workflows/hooks"
 
-var publicTreePaths = []string{"/api/contribute", "/api/leaderboard", "/contribute", "/leaderboard", "/snapshot", spokeCompanionMeetingsPath, taskWorkflowHooksPath}
+// taskWorkflowHookPathRe matches only the two hook routes under
+// taskWorkflowHooksPath (start a run, read a run), not the whole tree, so
+// no other route can be reached without a hub session through it.
+var taskWorkflowHookPathRe = regexp.MustCompile("^" + regexp.QuoteMeta(taskWorkflowHooksPath) + `/[a-z0-9][a-z0-9-]{0,62}/runs(/[A-Za-z0-9-]{1,64})?$`)
+
+var publicTreePaths = []string{"/api/contribute", "/api/leaderboard", "/contribute", "/leaderboard", "/snapshot", spokeCompanionMeetingsPath}
 
 var publicStaticAssetPrefixes = []string{"/static/infra/", "/static/integrations/"}
 
@@ -1037,6 +1043,11 @@ func isSaaSPublicPath(originalURI string) bool {
 		if path == p || strings.HasPrefix(path, p+"/") {
 			return true
 		}
+	}
+	// The hook routes match only as written: an escaped form (%2F) would
+	// decode to a hook path but route elsewhere on the spoke.
+	if u, err := url.Parse(originalURI); err == nil && u.RawPath == "" && taskWorkflowHookPathRe.MatchString(u.Path) {
+		return true
 	}
 	for _, p := range publicStaticAssetPrefixes {
 		if strings.HasPrefix(path, p) {

@@ -162,7 +162,7 @@ func TestIssueRequestWatcher_CrossRepoChildUnmanagedParentRefused(t *testing.T) 
 	dir := withIssueDir(t)
 
 	if _, err := WriteIssueRequest(dir, IssueRequest{
-		Repo: "o/r", Title: "[scanner] child", Agent: "scanner", Body: "work",
+		Repo: "o/r", Title: "[scanner] child", Agent: "scanner", Body: "work — additional report details",
 		Parent: 5, ParentRepo: "elsewhere/unmanaged",
 	}); err != nil {
 		t.Fatal(err)

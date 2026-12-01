@@ -149,6 +149,13 @@ type Options struct {
 	// hive-wide default plus per-repo overrides via
 	// config.AutoMergeConfig.RequireCurrentBaseFor). nil means off.
 	RequireCurrentBase func(repo string) bool
+	// ReviewRequestChanges reports whether owner/repo set
+	// project.repo_policies[].review_event: request_changes
+	// (hivecommons/hive#20137). On such a repo a trusted person's approval
+	// of the current head dismisses the App's standing change request at
+	// the start of every sweep pass, before the lanes read review state and
+	// whether or not auto-merge is on for the repo. nil means off everywhere.
+	ReviewRequestChanges func(repo string) bool
 	// RequireCurrentBaseStrict reports whether owner/repo is explicitly
 	// listed in auto_merge.require_current_base. A strict repo parks a head
 	// the App cannot update; a repo gated only by the default merges the
@@ -454,8 +461,15 @@ type Engine struct {
 	humanMergeRule   func() prstage.HumanMergeRule
 
 	requireCurrentBase       func(repo string) bool
+	reviewRequestChanges     func(repo string) bool
 	requireCurrentBaseStrict func(repo string) bool
 	mergeForwardTrustedHuman func(repo string) bool
+
+	// changeRequestClearSeen remembers, per "owner/repo#number", the PR's
+	// updated_at when the request-changes clear last read its reviews and
+	// left nothing to retry (automerge_request_changes_clear.go).
+	changeRequestClearMu   sync.Mutex
+	changeRequestClearSeen map[string]changeRequestClearMark
 
 	currentBaseFallbackWarnedMu sync.Mutex
 	currentBaseFallbackWarned   map[string]struct{}
@@ -610,6 +624,7 @@ func New(transport Transport, opts Options) *Engine {
 		decisionGatePolicy:                opts.DecisionGate,
 		humanMergeRule:                    opts.HumanMergeRule,
 		requireCurrentBase:                opts.RequireCurrentBase,
+		reviewRequestChanges:              opts.ReviewRequestChanges,
 		requireCurrentBaseStrict:          opts.RequireCurrentBaseStrict,
 		mergeForwardTrustedHuman:          opts.MergeForwardTrustedHuman,
 		selfAuthorizationHoldEnabled:      opts.SelfAuthorizationHoldEnabled,

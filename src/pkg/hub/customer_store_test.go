@@ -66,7 +66,11 @@ func fixtureUsers(t *testing.T) []*SaaSUser {
 			Affiliation: "example-org", AffiliationSource: affiliationSourceCompany,
 			SlackID: "U000EXAMPLE", Notes: "met at a synthetic conference",
 			Email: "ada@corp.example", ProfileLocation: "Example City", ProfileBio: "synthetic bio",
-			TopRepo: "example-org/widget", TopRepoURL: "https://github.com/example-org/widget", PublicActivity: publicActivityActive,
+			PublicActivity: publicActivityActive,
+			// A top-repo cache under the keys a record written before #20118
+			// holds: the boot moves it to colony.
+			topRepo: topRepoCache{TopRepo: "example-org/widget", TopRepoURL: "https://github.com/example-org/widget",
+				UpdatedAt: "2026-01-02T03:04:05Z"},
 		},
 		{
 			// Legacy record: values with no recorded source, inferred country.
@@ -122,13 +126,17 @@ func TestCRMFactsFromUserProvenance(t *testing.T) {
 		{store.FieldNotes, store.RankAdmin, crmSourceAdmin, store.LocalityLocalOnly},
 		{store.FieldLocation, store.RankEnrichment, crmSourceGitHubProfile, store.LocalityLocalOnly},
 		{crmFieldBio, store.RankEnrichment, crmSourceGitHubProfile, store.LocalityLocalOnly},
-		{crmFieldTopRepo, store.RankEnrichment, crmSourceTopRepo, store.LocalityLocalOnly},
 	}
 	for _, c := range cases {
 		f, ok := ada[c.field]
 		if !ok || f.Rank != c.rank || f.Source != c.source || f.Locality != c.locality {
 			t.Errorf("%s = %+v, want rank %s source %s locality %s", c.field, f, c.rank, c.source, c.locality)
 		}
+	}
+
+	// The top-repo facts follow its colony answer (topRepoPut), not the record.
+	if f, ok := ada[crmFieldTopRepo]; ok {
+		t.Errorf("crmFactsFromUser wrote the top-repo fact %+v", f)
 	}
 
 	bob := byField(users[1])

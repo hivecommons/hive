@@ -100,6 +100,160 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 - Fleet reports: a hive with a real org whose GitHub App is not installed, or whose github.installation_id is unset, no longer files github_app_not_installed upstream. The dashboard onboarding banner already tells the operator, matching v5. A tracker an earlier release opened closes through the normal recovery path.
 
 ## 2026-11-30 (v6.70.1)
+## 2026-12-01 (v5.407.6)
+
+### Fixed
+
+- The review relay's malformed-verdict refusal now shows a valid `prs_opened` and `beads_filed` element (with the required `type` and `title`), so a reviewer that filed a bead can fix its verdict instead of resubmitting the same rejected shape (#20823).
+
+## 2026-12-01 (v5.407.5)
+
+### Fixed
+
+- A dropped GitHub connection while reading a PR's check runs (unexpected EOF, connection reset) no longer files an unclassified repeated error self-report; the poller retries on its next tick.
+
+## 2026-12-01 (v5.407.4)
+
+### Fixed
+
+- Avoid notifying approvers when clearing review requests and show every perspective's verdict in relay dismissal messages.
+
+## 2026-12-01 (v5.407.3)
+
+### Fixed
+
+- The person's-PR base gate now finds PRs on renamed repositories and in a fork's parent or source before allowing a stacked PR.
+
+## 2026-12-01 (v5.407.2)
+
+### Changed
+
+- images: bump omp 19.3.0 -> 19.4.0 (#20806)
+
+### Fixed
+
+- Crux's serve, callback and inference-translator server spans now carry span status Error when the handler answers 5xx, and stay Unset on 4xx, per OTel HTTP semantic conventions ([#20808](https://github.com/hivecommons/hive/issues/20808)). Previously only a handler panic set Error, so a 502 token mint or upstream translator failure was missing from trace backends' error views and error-keeping tail sampling once an OTLP endpoint was configured.
+
+## 2026-12-01 (v5.407.1)
+
+### Fixed
+
+- The hub now drops a benchmark record from its old month file when the PR merges in a later month than it was opened, so hivecommons/benchmarks no longer receives the same record id in two month files (which broke its Pages deploy at the 2026-12 rollover).
+
+## 2026-12-01 (v5.407.0)
+
+### Added
+
+- Session taint phase 1 is complete: owners can now see the observe-only session taint store through the read-only `GET /api/session-taint` endpoint and `hivectl observe session-taint`, listing each session's labels (kind, origin id, source, first-seen time) and the recent would-act decisions; it reports `disabled` when `session_taint.enabled` is off and has no clear or release action (#20799).
+
+## 2026-12-01 (v5.406.0)
+
+### Added
+
+- The input classifier's model endpoint request timeout is now a setting, `ioscan.classifier.timeout_s` (default 20 seconds, 1 to 300), shown and saved as "Endpoint timeout (seconds)" in Settings > Security > Input Defense, which also shows the timeout in effect, so a busy or slow local model no longer fails every call as `timeout` and, at `fail_mode: closed`, withholds the text (#20784).
+- Session taint (observe only, `session_taint.enabled`): a sandboxed kick whose target repository is private, or whose visibility cannot be looked up, now records a `private-repo` label naming only that `owner/repo` on the agent's session (source S0, #20798).
+
+### Fixed
+
+- Proxy CONNECT and transparent tunnel refusals to non-globally-routable destinations are now classified as `proxy_tunnel_refused` in fleet self-reports instead of falling into `unclassified_error_repeated`. The refusal is an intended guard; set `HIVE_PROXY_ALLOW_PRIVATE_FORWARD=true` to allow private destinations. (#20790)
+
+## 2026-12-01 (v5.405.0)
+
+### Added
+
+- Sandboxed task workflow agents can report step completion with `hive-step-done`.
+
+### Fixed
+
+- Issue request relays refuse placeholder or too-short reports before consuming an agent's issue quota, with configurable minimum lengths and actionable feedback.
+
+## 2026-12-01 (v5.404.0)
+
+### Added
+
+- Settings, Security, Input Defense now shows how the input classifier's work came out over the last 24 hours: scored, skipped for the per-pass call limit (`budget_exhausted`), skipped for the daily quota, and failed by cause, with the share of text left unscored called out. The counts are served by `GET /api/ioscan/classifier-outcomes`.
+
+### Fixed
+
+- Busy-no-activity recovery now restarts an agent whose pane is parked in a TUI menu (such as a Codex /hooks screen) instead of treating the menu caret as a ready prompt, so kicks that keep failing after the first restart are retried rather than left undeliverable.
+
+## 2026-12-01 (v5.403.3)
+
+### Fixed
+
+- An input classifier that uses a model endpoint now has its own per-pass call limit, `ioscan.classifier.endpoint_calls_per_eval` (default 256, at most 4096), instead of a fixed 64 with no setting, shown and saved as "Endpoint calls per pass" in Settings > Security > Input Defense; the docs say the `budget_exhausted` skip is a call count, not money; and each failed classifier call names its cause (`timeout`, `http_<status>`, `invalid_reply`, `no_endpoint` or `error`) in the audit entry and in a WARN logged once per cause per hour; a `no_endpoint` error or two timeouts in a row stop classifier calls for the rest of the pass, and each later string in that pass is withheld (`fail_mode: closed`) or passes on unscored (`fail_mode: open`) with the audit cause `pass_stopped` (#20763).
+
+## 2026-12-01 (v5.403.2)
+
+### Changed
+
+- Copilot model fallback: when live model discovery is unavailable, the copilot dropdown now also offers GPT-6.2 Sol, GPT-6.1 Sol, GPT-6.1 Terra, GPT-6 Sol, GPT-6 Luna, Fable 5.2, Fable 5.1 and Haiku 5.5, spelled the way the Copilot CLI's own model list writes them (`gpt-6.1-sol`, `claude-fable-5.2`, `claude-haiku-5.5`), and those ids are no longer dropped from a live Copilot list by the pinned-CLI filter. `gemini-flash-3.5` is no longer offered in the copilot fallback or first-paint list, since the Copilot CLI does not list it and an id it does not accept makes it launch a different model ([#20535](https://github.com/hivecommons/hive/issues/20535)).
+
+### Fixed
+
+- On PAT-authenticated hives, the person's-PR guard and the person's-PR base gate no longer treat the hive's own relay-opened PRs as a person's once they are older than the 14-day audit window: every relay-opened PR (reused and duplicate PRs excluded) is kept in a durable record at `/data/relay-opened-prs.jsonl` (override with `HIVE_RELAY_OPENED_PRS_PATH`) that answers after the audit trail no longer does; when the record is first created it is seeded from the whole audit trail, so PRs already past the window at rollout are kept too (#20638).
+
+## 2026-12-01 (v5.403.1)
+
+### Security
+
+- Egress proxy: an agent that posts with its own `gh` (issue, PR, review and comment bodies, over REST or GraphQL) now has every line shaped like a bot slash command (`/lgtm`, `/approve`, `/hold`, `/retest`, `/hive decision`, ...) escaped with a backslash before it reaches GitHub, the same rule the relays apply since #20580. Without it, such a line posted under the hive's account could be obeyed by Prow, or trusted by the dashboard-approval parser, as a command from the hive. GraphQL variables are escaped whatever they are named, and so are string literals inlined in the mutation text. On issue, PR and GraphQL writes the escape ignores the declared Content-Type, and a content-encoded or oversized body there is dropped instead of being forwarded unchecked ([#20584](https://github.com/hivecommons/hive/issues/20584)).
+
+## 2026-11-30 (v5.403.0)
+
+### Added
+
+- **Per-repo opt-in to post blocking swarm verdicts as GitHub "Request changes" reviews** ([#20137](https://github.com/hivecommons/hive/issues/20137)). New `project.repo_policies[].review_event` (default `comment`, today's behaviour). With `request_changes`, the review relay posts a recorded (dispatched, or from a reviewer-role agent) `changes_requested` or `reject` verdict on the PR's current head as a `REQUEST_CHANGES` review pinned to that commit, on any author's PR, so the PR header and merge box show it and a ruleset or branch protection rule that requires reviews holds the merge. The relay picks the event from the validated verdict report (reviewers still call `hive-review --comment`), never posts `APPROVE` because of the setting, and keeps the COMMENT-only guard for approvals on PRs by people. With the reviewer App identity installed the change request is posted, and later dismissed, as the reviewer App. The relay dismisses its own standing change request when a later verdict on a newer head from the same perspectives does not block (one perspective's approve never clears another's), and the automerge sweep dismisses it when a trusted merger (`merger` or `owner` in `dashboard.authorized_users`) approves the current head on every opted-in repo, whether or not `auto_merge` or any automerge lane is on (with every lane off the clear runs on its own loop), so neither Hive's lanes nor required-review branch protection hold forever. Each dismissal is audited as `pr_review_dismissed`. The App's own PRs keep the existing fallback to `COMMENT` (GitHub refuses a change request there). Where a protected branch restricts who may dismiss reviews, add the App (and the reviewer App, when installed) to that list. Any other value fails config load.
+- Task workflows, phase (e): optional outbound run and step notifications, off by default. With `workflow.tasks.notify.enabled` on, a workflow that sets `spec.notify.url` and has a signing secret gets one JSON POST per finished run or step, carrying state only (ids, statuses, attempt numbers, fixed failure codes, timestamps; never params, prompts, results, output or credentials) and signed as `X-Hive-Signature-256: sha256=<HMAC-SHA256 of the body>`. The per-workflow secret is generated by hive, keystore sealed, shown once on `POST /api/task-workflows/{name}/notify/secret` and never logged or returned again. Delivery is https only (plain http only to loopback), follows no redirects, times out each try after 10s and retries a few times with backoff, and refuses private and internal addresses (unless the host is in `workflow.tasks.notify.allowed_private_hosts`) and link-local and cloud metadata addresses always, checked again at connect time. Outcomes are recorded on the run. The receiver guide explains signature verification (#20647, #20642).
+
+### Fixed
+
+- The person's-PR lane write rule now covers more write paths: the GitHub and forge push relays refuse a push onto a person's PR branch; the merge relay, the automerge sweep and the native merge queue refuse a PR stacked on a person's PR head; the egress proxy refuses lane update-branch (REST and GraphQL) on a person's PR and lane merges or auto-merges of a PR based on a person's PR head; and a lane push to a `merge-method/merge` person's PR must add only commits authored and committed by a hive lane (#20631, #20632, #20635, #20636).
+
+## 2026-11-30 (v5.402.1)
+
+### Changed
+
+- Hub: the top-repo affiliation cache now lives in colony, as a `hub:top_repo` answer with `local_only` `top_repo` and `top_repo_url` facts, and the `SaaSUser` `TopRepo`, `TopRepoURL` and `TopRepoUpdatedAt` fields are gone. The daily refresh, `GET /api/saas/admin/users` (same JSON keys, now with `top_repo_updated_at` filled from colony) and the colony-only export read it from colony. Nothing is dropped: every boot that opens `colony.db` moves a cache still held in a user JSON or an older colony-only record, a write leaves the old keys out only once colony holds the value, a value colony refuses stays where it was, and in json mode the cache stays in the user JSON. The answer and facts never leave the hub. Roll the hub to pick it up (#20118).
+
+### Fixed
+
+- Task workflows dashboard follow-up (#20646). Mergers now get Run now (on the workflow's defaults), Cancel run and Re-run. A run page with an active run refreshes itself, and each attempt can load the redacted record of its kick. Step results and reasons are redacted before they are shown. The view fits a phone screen: the Workflows tabs scroll, tables scroll inside their card, and the stages stack vertically. Settings-search hits land on the `workflow.tasks` knobs, and `max_active_runs` has a control. The settings save refuses durations it would otherwise clamp, and a shown-once run-trigger token can be dismissed and is dropped when you leave the view.
+- PR-branch rework (the red-PR fix loop, CHANGES_REQUESTED rework, review-feedback and fact-check corrections, base repair) now only goes to an agent whose mode can push contents. An ISSUES_ONLY or ADVISORY owner (for example the scanner at ACMM L4) is skipped in favour of the configured fixer, the fallback list, then an enabled `quality` or `ci-maintainer` lane, and the rerouted kick tells that agent to treat the owner's findings on the PR as advisory input. When no push-capable agent exists, the PR is labelled `needs-human` (or held for a human decision) on its first settled red pass instead of spending the re-dispatch budget on pushes GitHub refuses. The scanner's token scope is unchanged. (#20677)
+- Concurrent hive PRs no longer have to conflict on shared agent session notes. Agents are told to keep a PR's notes in `.claude/sessions/<branch-name>.md` (or out of the repository) instead of appending to `.claude/session-summary.md` or `.claude/memory/corrections.md`, and never to delete another session's notes when a rework or rebase touches them. The rule rides the `${GH_AUTH}` block for agents that can push, the operations and telemetry policies, the rebase-resolve and review-fix rework prompts, and the contributor-relay task prompt. It is prompt guidance, not a mechanical check. The ACMM `acmm:session-summary` and `acmm:session-continuity` criteria accept the per-PR `.claude/sessions/` layout, and their gap issues ask for it. The merge-queue docs list the options a target repository has for test-floor files that every PR bumps. (#20678)
+- fix: person's-PR base gate strips refs/heads/ from the base (#20741)
+- hive-open-pr now refuses a request whose base is the head branch of a person's PR (unless it carries `merge-method/merge`), so a lane's stacked work cannot ship under the person's name when their PR is squash-merged (#20634).
+
+### Security
+
+- The copy workspace transport now fails closed when its admission policy is not enforced: at boot, and before a copy kick whenever the check has not passed in the last 5 minutes, hive sends a server-side dry run of a probe Secret that the `hive-sandbox-copy-objects` ValidatingAdmissionPolicy must deny, and refuses copy mode with an ERROR log if the probe is admitted (policy, binding or `hivecommons.dev/service-account` namespace label missing) or cannot be confirmed. The claim transport with `network: none` now creates its Job suspended and gives its deny-all NetworkPolicy an ownerReference to the Job, so the policy goes with the Job through garbage collection and hive needs no `delete` on NetworkPolicies; it needs `patch` on Jobs instead, from the new claim-only Role `hive-sandbox-jobs-claim-netnone` (`src/deploy/k8s/sandbox-job-claim-netnone-rbac.yaml`: `patch` on Jobs and `create` on NetworkPolicies, nothing on Secrets), not the copy Role; the kustomize base and the hub provisioner both apply and bind it, so upgrading needs no manual step. A spoke whose RBAC predates it keeps working: before such a kick hive asks the API server (a SelfSubjectAccessReview) whether it may patch Jobs, and when it may not it falls back to the earlier unowned policy deleted by name and logs one WARN naming the Role; the same holds for `crux serve` contained runs with `backend: job` and `job_network` `none` or unset (#19971).
+
+## 2026-11-30 (v5.402.0)
+
+### Added
+
+- Task workflows, phase (c): the API and triggers. With `workflow.tasks.enabled` on, `/api/task-workflows` lists, validates, saves (owner, audited; a workflow with errors saves only disabled), deletes, starts runs with params, cancels, re-runs and approves held steps; every route answers 404 while the feature is off. A `schedule: {cron, tz, params}` in a spec starts runs on time (`workflow.tasks.schedules_enabled`; no replay of fires missed while schedules were off). A workflow never has two active runs, whatever starts them, and `workflow.tasks.max_active_runs` (default 8) caps active runs hive-wide; param values are capped at 4 KiB with no control characters. For external schedulers, an owner can mint a run-trigger token scoped to one workflow: shown once, stored only as a hash in a keystore-sealed file, revocable, optionally expiring, accepted only on `/api/task-workflows/hooks/{name}/runs` to start a run or read its status, with every use and refusal audited and refusals rate limited (a valid token is never locked out by others' refusals); deleting a workflow revokes its tokens first; hosted hives let exactly the two hook routes past the hub ingress and the spoke authenticates it (`workflow.tasks.trigger_tokens_enabled`) (#20645, #20642).
+- Task workflows, phase (d): Settings → Workflows → Task workflows. Every `workflow.tasks` knob has a home there (enable, hive-wide step cap, default step timeout, report grace, schedules, run-trigger tokens, retention), with env overrides shown and a restart note when the runner's on/off state differs from the saved switch; the settings search finds them. While the runner is on, the view lists task workflows, edits them as YAML with live validation, starts runs with params, lists runs, and shows a run's DAG by stage with each step's state, attempts, agents (linked to their past kicks), durations, failure reasons and results, with Cancel, Re-run and Approve, and manages run-trigger tokens (#20646, #20642).
+- Task workflows, phase (f): `POST /api/task-workflows/import` converts pasted GitHub Actions workflows and Tekton pipelines into TaskWorkflow drafts. Jobs and tasks become steps and `needs`/`runAfter` become `depends_on`; `timeout-minutes`, Tekton `retries` and `timeout`, and dispatch inputs or Tekton params carry over. It only parses: nothing is executed or fetched, and job commands are never copied into prompts. Drafts have no agents or prompts, carry no schedule, and are saved only disabled, never over an existing workflow. Every construct that does not map (matrix, `if`/`when`, services, results, workspaces, environments, triggers, `finally` guarantees) is reported with a stable code, secret references become `<secret:NAME>` placeholders, credential-looking param defaults are dropped, and input is capped at 16 files, 512 KiB each, 2 MiB in all (#20648, #20642).
+- The public contribute page's Rankings table (`/contribute/leaderboard`) now shows each clanker's MTTR (30-day median time to merge) and Rework (30-day mean reworks per merged PR) after Abandoned, from the aggregates `GET /api/leaderboard` already publishes. The tooltip carries the all-time value, the CI and review split, and the sample size; under 5 PRs the value gets a "low sample" hint, no data shows a dash, and untracked rework says since when it is counted. On narrow screens the row reflows instead of scrolling sideways. No per-PR detail is shown ([#20697](https://github.com/hivecommons/hive/issues/20697), [#20604](https://github.com/hivecommons/hive/issues/20604)).
+
+### Changed
+
+- **Default change: Customers enrichment is now on by default, and devstats lookups are on by default for CNCF-project hives** ([#20704](https://github.com/hivecommons/hive/issues/20704)). Affected: every hive with the Customers section on (its default) that has not set `customers.enrichment.enabled`. After upgrading, enrichment and its gitdm source turn on (gitdm downloads the public cncf/gitdm files and sends nothing about any person), and on a hive whose managed repos include a repo of a CNCF project (found from the public devstats project and repo list) devstats also turns on, which sends each confirmed customer's GitHub login, never an email, to `devstats.cncf.io` within the hourly limit. Every other hive keeps devstats off, and detection fails closed. An explicit `enabled: true` or `enabled: false` in hive.yaml, Settings or the `HIVE_CUSTOMERS_ENRICHMENT_*` variables still wins, so a hive that saved `false` stays off. To opt out, set `customers.enrichment.devstats.enabled: false` (no logins sent) or `customers.enrichment.enabled: false` (no enrichment at all), or the matching `HIVE_CUSTOMERS_ENRICHMENT_DEVSTATS_ENABLED=false` / `HIVE_CUSTOMERS_ENRICHMENT_ENABLED=false`. Settings, Features, Customers now shows each switch's effective state and why, for example "On (default: CNCF project detected: Argo)" or "Off (set in config)". crowd.dev and auto-accept stay off by default.
+- Docs follow-ups from the CNCF TechDocs analysis of Hive Commons (cncf/techdocs#424): the Docker Compose quickstart is now numbered steps that end with an install check and a link back to the getting-started first-session route; a new CLI reference page lists `hive`, `hivectl`, `crux`, `bd` and `hive-gh` with links to each full reference; `.clomonitor.yml` points CLOMonitor's agent-readiness checks at docs.hivecommons.dev instead of the hosted hub; and GOVERNANCE.md now says Hive Commons is the CNCF Sandbox project, with Hive as its flagship (#20715).
+
+### Fixed
+
+- The person's-PR lane write guard now canonicalizes renamed or transferred repositories and finds fork PRs opened into the parent or source repository, treats only the hive's own App bot or configured hive logins (not every Bot) as the hive, and accepts legacy-format GraphQL node ids that GitHub answers in the next format.
+- Customers: opening a person from another profile's graph brings that person's row into view again, with the profile opening under it. Since the in-place expand fix, the row could stay off-screen. When an opened profile starts below the screen, the page now scrolls only if the clicked row is still on screen, and by no more than the row's height plus a small margin. A background refresh no longer reuses a stale scroll position from an expand that did not finish drawing ([#20679](https://github.com/hivecommons/hive/issues/20679)).
+- The contribute page's Rankings reflow below 1100px no longer catches the Team leagues rows on tablets, shrinks the header labels across the whole 600-1100px range so "Findings" stays inside its track, and lets the MTTR "low sample" hint wrap on narrow phones ([#20697](https://github.com/hivecommons/hive/issues/20697)).
+- The config loader's notice that it rewrote a Claude model id to the agent backend's naming convention no longer self-reports as `unclassified_error_repeated` when several agents are normalized in the same boot.
+- fix: Let hive decide on the phone layout opens its Needs human popover on a tap, shows the preview as the full-screen sheet with its spinner and then the recommendation, and shows an error with Retry instead of a stuck panel (#20719)
+- The Getting Started guide's bee-to-hive progress strip no longer clips the bee or the hive; the animation now draws in front of the checklist (#20722).
+- `hive-baseline-check` measures a PR against the branch it targets instead of the default branch, and only counts sibling PRs on that same base ([#20654](https://github.com/hivecommons/hive/issues/20654)).
+- Mixed GitHub and forge hives no longer read workflow-dispatch replies or draft PRs for a forge repo from a same-named GitHub repo; a reply-gated forge item now fails closed instead (#19709).
+- On a mixed hive, the duplicate-PR guard no longer lists a forge repo's pull requests on GitHub or writes claim, in-progress, stage or blocked labels for a forge issue onto a same-named GitHub repo.
+
 ## 2026-11-30 (v5.401.0)
 
 ### Added

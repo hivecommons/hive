@@ -1,5 +1,5 @@
     /* Settings → Workflows (#17620 phase 3): library, detail, diagram, ingest */
-    .wf-nav { display: flex; gap: var(--sp-2); margin-bottom: var(--sp-5); border-bottom: var(--line-width) solid var(--border); }
+    .wf-nav { display: flex; gap: var(--sp-2); overflow-x: auto; scrollbar-width: thin; margin-bottom: var(--sp-5); border-bottom: var(--line-width) solid var(--border); }
     .wf-nav-item { background: none; border: none; border-bottom: 2px solid transparent; color: var(--muted); font: inherit; font-size: var(--fs-sm); font-weight: 700; padding: var(--sp-2) var(--sp-4); cursor: pointer; }
     .wf-nav-item.active { color: var(--text); border-bottom-color: var(--brand); }
     .wf-table td.wf-num { font-family: var(--font-mono); white-space: nowrap; }
@@ -107,7 +107,7 @@
     .wf-sim-fill { margin-top: var(--sp-3); color: var(--text); }
     .wf-dg-state.simulated .wf-dg-chip { stroke: var(--status-ok); stroke-width: 3; }
     /* Settings → Workflows → Task workflows (#20642): settings, editor, runs, run DAG */
-    .twf-settings { display: grid; grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); gap: var(--sp-3) var(--sp-5); margin: var(--sp-3) var(--sp-0); }
+    .twf-settings { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(18rem, 100%), 1fr)); gap: var(--sp-3) var(--sp-5); margin: var(--sp-3) var(--sp-0); }
     .twf-check { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
     .twf-warn { color: var(--status-warn); font-weight: 700; }
     .twf-ok { color: var(--status-ok); }
@@ -126,6 +126,11 @@
     .twf-state-retry-wait, .twf-state-awaiting-approval, .twf-state-paused { color: var(--status-warn); border-color: var(--status-warn); }
     .twf-dag { display: flex; gap: var(--sp-4); overflow-x: auto; padding: var(--sp-3) var(--sp-0); align-items: flex-start; }
     .twf-col { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 15rem; max-width: 20rem; }
+    .twf-kick-log { margin-top: var(--sp-2); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+    @media (max-width: 640px) {
+      .twf-dag { flex-direction: column; overflow-x: visible; }
+      .twf-col { min-width: 0; max-width: none; }
+    }
     .twf-col-head { color: var(--muted); font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; }
     .twf-node { background: var(--panel-strong); border: var(--line-width) solid var(--line-strong); border-radius: var(--r-sm); padding: var(--sp-3); font-size: var(--fs-sm); }
     .twf-node-running { border-color: var(--status-info); }

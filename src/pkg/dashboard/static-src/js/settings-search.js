@@ -357,6 +357,12 @@
       if (c.count) c.count.textContent = 'Search settings';
       _settingsSearch.active = false;
       _settingsSearch.query = '';
+      // workflow.tasks.* knobs live on the Workflows tab's Task workflows view.
+      if (target === 'Workflows' && String(key || '').startsWith('workflow.tasks.') && typeof _wfLib !== 'undefined') {
+        _wfLib.view = 'tasks';
+        // The knobs render under the list.
+        if (typeof _twf !== 'undefined') _twf.view = 'list';
+      }
       switchConfigTab(target);
       if (key && (!location.hash || location.hash.startsWith('#config/') || location.hash.startsWith('#settings/')) && typeof history !== 'undefined' && typeof history.replaceState === 'function') {
         history.replaceState(history.state, '', '#settings/' + encodeURIComponent(key));

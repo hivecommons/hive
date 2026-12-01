@@ -110,3 +110,35 @@ func (c *Client) taintDestinationAudience(ctx context.Context, repo string) sess
 	c.taintAudience.put(repo, aud, now)
 	return aud
 }
+
+// TaintSourceRepoPrivate reports whether repo ("owner/name") is private, for a
+// session taint SOURCE (design: Sources, S0). It uses the hive's own
+// credential and the same cache as the destination lookups, but a failed or
+// incomplete lookup, or a nil client, counts as private (taint more), the
+// answer sentinelRepoPrivate gives, and is not cached.
+func (c *Client) TaintSourceRepoPrivate(ctx context.Context, repo string) bool {
+	if c == nil {
+		return true
+	}
+	repo = strings.TrimSpace(repo)
+	now := time.Now()
+	if a, ok := c.taintAudience.get(repo, now); ok {
+		return a == sessiontaint.AudiencePrivate
+	}
+	owner, name, ok := strings.Cut(repo, "/")
+	if !ok || owner == "" || name == "" || c.client == nil {
+		return true
+	}
+	lctx, cancel := context.WithTimeout(ctx, taintAudienceLookupTimeout)
+	defer cancel()
+	r, _, err := c.client.Repositories.Get(lctx, owner, name)
+	if err != nil || r == nil || r.Private == nil {
+		return true
+	}
+	aud := sessiontaint.AudiencePublic
+	if r.GetPrivate() {
+		aud = sessiontaint.AudiencePrivate
+	}
+	c.taintAudience.put(repo, aud, now)
+	return aud == sessiontaint.AudiencePrivate
+}

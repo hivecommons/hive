@@ -2,16 +2,13 @@ package proxy
 
 import (
 	"bytes"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"regexp"
-	"strconv"
 	"strings"
-	"time"
 
 	"github.com/vektah/gqlparser/v2/ast"
 )
@@ -30,6 +27,15 @@ import (
 // mergeBranch) and REST DELETE git/refs/heads/<branch> are held to the same
 // person's-PR rule as a push. GraphQL inputs carry node ids, so the guard
 // resolves them with one GraphQL nodes query and fails closed when it cannot.
+//
+// So are the writes that land on a PR's branch without naming it:
+// update-branch (REST PUT pulls/N/update-branch, GraphQL
+// updatePullRequestBranch) merges the base into PR N's own head, so it is
+// refused when a person opened PR N (#20632); merging PR N or enabling its
+// auto-merge (GraphQL mergePullRequest, enablePullRequestAutoMerge, and REST
+// PUT pulls/N/merge, which rules_deny.go also refuses outright) writes onto
+// N's base, so it is refused when that base is a person's PR head (#20635).
+// A base that is the repository's default branch is not looked up.
 
 // mergeMethodLabelPrefix is the hive-owned label namespace lanes may not write.
 const mergeMethodLabelPrefix = "merge-method/"
@@ -88,6 +94,11 @@ var (
 	restIssueRE       = regexp.MustCompile(`(?i)^(?:/api/v3)?/repos/([^/]+/[^/]+)/issues/(\d+)/?$`)
 	restIssuesRE      = regexp.MustCompile(`(?i)^(?:/api/v3)?/repos/([^/]+/[^/]+)/issues/?$`)
 	restHeadRefRE     = regexp.MustCompile(`(?i)^(?:/api/v3)?/repos/([^/]+/[^/]+)/git/refs/heads/(.+)$`)
+	// restPullUpdateBranchRE and restPullMergeRE match the update-branch and
+	// merge paths in every form the mode table lists (GitHub, GHE, and the
+	// Gitea/Forgejo /api/v1 pulls/N/update).
+	restPullUpdateBranchRE = regexp.MustCompile(`(?i)^(?:/api/v3|/api/v1)?/repos/([^/]+/[^/]+)/pulls/(\d+)/update(?:-branch)?/?$`)
+	restPullMergeRE        = regexp.MustCompile(`(?i)^(?:/api/v3|/api/v1)?/repos/([^/]+/[^/]+)/pulls/(\d+)/merge/?$`)
 	// restIssueLabelsPrefixRE matches every labels path the mode table lets
 	// through (it matches issues/N/labels as a prefix), so a spelling the
 	// guard does not model is refused rather than skipped.
@@ -128,6 +139,18 @@ func (p *GitHubProxy) laneRESTWriteRefusal(req *http.Request, agentName string) 
 		}
 		return "", false, false
 	case http.MethodPost, http.MethodPut:
+		if m := restPullUpdateBranchRE.FindStringSubmatch(path); m != nil {
+			if reason := p.laneUpdateBranchRefusal(req, agentName, unescapeSlug(m[1]), m[2]); reason != "" {
+				return reason, true, false
+			}
+			return "", false, false
+		}
+		if m := restPullMergeRE.FindStringSubmatch(path); m != nil {
+			if reason := p.laneStackedMergeRefusal(req, agentName, unescapeSlug(m[1]), m[2]); reason != "" {
+				return reason, true, false
+			}
+			return "", false, false
+		}
 		if m := restIssueLabelsRE.FindStringSubmatch(path); m != nil {
 			body, reason, refused, closeConn := bufferLaneWriteBody(req)
 			if refused {
@@ -313,7 +336,7 @@ func graphQLBodyAmbiguity(req *http.Request, body []byte) string {
 // spelling "label". A document that matches nothing is not parsed. Field
 // names cannot be escaped in GraphQL, and an alias still spells the real
 // field, so a guarded mutation always matches.
-var laneGraphQLGuardedRe = regexp.MustCompile(`(?i)(label|\b(createCommitOnBranch|updateRef|updateRefs|deleteRef|mergeBranch)\b)`)
+var laneGraphQLGuardedRe = regexp.MustCompile(`(?i)(label|\b(createCommitOnBranch|updateRef|updateRefs|deleteRef|mergeBranch|updatePullRequestBranch|mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest)\b)`)
 
 // laneGraphQLGuarded reports whether the guard must parse gq. A label input
 // passed as a variable (updatePullRequest(input:$in) with labelIds inside
@@ -335,6 +358,9 @@ type laneGraphQLTargets struct {
 	refIDs     []string    // ref node ids written
 	branches   [][2]string // {repo, branch} written by name
 	repoRefs   []repoRefTarget
+	prHeads    []string        // PR node ids whose own head is written (update-branch)
+	deleteOnly map[string]bool // refIDs only deleteRef names (a delete adds no commit)
+	prBases    []string        // PR node ids merged, or set to auto-merge, into their base
 }
 
 // repoRefTarget is a ref named under a repository node id (updateRefs,
@@ -372,6 +398,7 @@ func (p *GitHubProxy) laneGraphQLRefusal(req *http.Request, agentName string, bo
 		return laneLabelRefusalText(label)
 	}
 	ids := append(append(append(append([]string(nil), t.labelIDs...), t.labelables...), t.refIDs...), repoIDs(t.repoRefs)...)
+	ids = append(append(ids, t.prHeads...), t.prBases...)
 	nodes := map[string]graphQLNode{}
 	if len(ids) > 0 {
 		nodes, err = p.resolveGraphQLNodes(req, agentName, ids)
@@ -398,14 +425,25 @@ func (p *GitHubProxy) laneGraphQLRefusal(req *http.Request, agentName string, bo
 			}
 		}
 	}
+	// moves are writes that point a branch at commits the lane chose
+	// (updateRef, updateRefs, mergeBranch, merging a PR into it): on an
+	// exempt person's PR they could carry commits authored as the person,
+	// which the merge commit keeps, so they are refused there too (#20636).
+	// createCommitOnBranch is attributed to the App and a delete adds no
+	// commit, so those stay on the plain rule.
 	branches := append([][2]string(nil), t.branches...)
+	var moves [][2]string
 	for _, id := range t.refIDs {
 		n := nodes[id]
 		if n.Repository == nil || n.Repository.NameWithOwner == "" || n.Name == "" {
 			return personPRLookupFailedText("write", id, "the ref could not be resolved")
 		}
 		if n.Prefix == "refs/heads/" {
-			branches = append(branches, [2]string{n.Repository.NameWithOwner, n.Name})
+			if t.deleteOnly[id] {
+				branches = append(branches, [2]string{n.Repository.NameWithOwner, n.Name})
+			} else {
+				moves = append(moves, [2]string{n.Repository.NameWithOwner, n.Name})
+			}
 		}
 	}
 	for _, rr := range t.repoRefs {
@@ -417,12 +455,41 @@ func (p *GitHubProxy) laneGraphQLRefusal(req *http.Request, agentName string, bo
 			continue // a tag or another namespace is never a PR head
 		}
 		for _, b := range branchNameCandidates(rr.ref) {
-			branches = append(branches, [2]string{repo, b})
+			moves = append(moves, [2]string{repo, b})
 		}
+	}
+	for _, id := range t.prHeads {
+		n := nodes[id]
+		pr, ok := n.pullRequest()
+		if !ok || n.HeadRefName == "" || n.Repository == nil || n.Repository.NameWithOwner == "" {
+			return personPRLookupFailedText("write", id, "the pull request could not be resolved")
+		}
+		if reason := p.personPRTargetRefusal("write", "refs/heads/"+n.HeadRefName, n.Repository.NameWithOwner, pr); reason != "" {
+			return reason
+		}
+	}
+	for _, id := range t.prBases {
+		n := nodes[id]
+		if n.Typename != "PullRequest" || n.BaseRefName == "" || n.BaseRepository == nil || n.BaseRepository.NameWithOwner == "" {
+			return personPRLookupFailedText("write", id, "the pull request's base could not be resolved")
+		}
+		if d := n.BaseRepository.DefaultBranchRef; d != nil && d.Name == n.BaseRefName {
+			continue // the default branch is never a PR head the rule protects
+		}
+		moves = append(moves, [2]string{n.BaseRepository.NameWithOwner, n.BaseRefName})
 	}
 	for _, b := range branches {
 		if reason := p.personPRBranchRefusal(req, agentName, "write", b[0], b[1]); reason != "" {
 			return reason
+		}
+	}
+	for _, b := range moves {
+		reason, exempt := p.personPRBranchVerdict(req, agentName, "write", b[0], b[1])
+		if reason != "" {
+			return reason
+		}
+		if exempt != nil {
+			return exemptRefMoveRefusalText("refs/heads/"+b[1], *exempt)
 		}
 	}
 	return ""
@@ -549,6 +616,14 @@ func collectLaneGraphQLTargets(g *scopedGraphQL) (laneGraphQLTargets, error) {
 			var id string
 			id, err = str("refId")
 			t.refIDs = append(t.refIDs, id)
+			if t.deleteOnly == nil {
+				t.deleteOnly = map[string]bool{}
+			}
+			// A ref only ever deleted adds no commit; one also updated in
+			// the same document is a move.
+			if seen, ok := t.deleteOnly[id]; !ok || seen {
+				t.deleteOnly[id] = f.Name == "deleteRef"
+			}
 		case "updateRefs":
 			var repoID string
 			if repoID, err = str("repositoryId"); err == nil {
@@ -566,6 +641,14 @@ func collectLaneGraphQLTargets(g *scopedGraphQL) (laneGraphQLTargets, error) {
 					t.repoRefs = append(t.repoRefs, repoRefTarget{repoID, name})
 				}
 			}
+		case "updatePullRequestBranch":
+			var id string
+			id, err = str("pullRequestId")
+			t.prHeads = append(t.prHeads, id)
+		case "mergePullRequest", "enablePullRequestAutoMerge", "enqueuePullRequest":
+			var id string
+			id, err = str("pullRequestId")
+			t.prBases = append(t.prBases, id)
 		case "mergeBranch":
 			var repoID, base string
 			if repoID, err = str("repositoryId"); err == nil {
@@ -604,174 +687,4 @@ func labelKeyedStrings(v any) []string {
 	}
 	walk(v, false)
 	return out
-}
-
-// graphQLNode is the slice of a resolved node the guard reads.
-type graphQLNode struct {
-	Typename      string `json:"__typename"`
-	ID            string `json:"id"`
-	Name          string `json:"name"`
-	Prefix        string `json:"prefix"`
-	NameWithOwner string `json:"nameWithOwner"`
-	Repository    *struct {
-		NameWithOwner string `json:"nameWithOwner"`
-	} `json:"repository"`
-	Labels *struct {
-		TotalCount int `json:"totalCount"`
-		Nodes      []struct {
-			Name string `json:"name"`
-		} `json:"nodes"`
-	} `json:"labels"`
-}
-
-// graphQLNodesQuery resolves label, ref, repository, issue and PR node ids.
-const graphQLNodesQuery = `query($ids:[ID!]!){nodes(ids:$ids){__typename ... on Label{id name} ... on Ref{id name prefix repository{nameWithOwner}} ... on Repository{id nameWithOwner} ... on Issue{id labels(first:100){totalCount nodes{name}}} ... on PullRequest{id labels(first:100){totalCount nodes{name}}}}}`
-
-// resolveGraphQLNodes looks ids up in one nodes query. Any id GitHub does not
-// resolve is an error: the guard cannot vouch for it.
-func (p *GitHubProxy) resolveGraphQLNodes(req *http.Request, agentName string, ids []string) (map[string]graphQLNode, error) {
-	uniq := make([]string, 0, len(ids))
-	seen := map[string]bool{}
-	for _, id := range ids {
-		if !seen[id] {
-			seen[id] = true
-			uniq = append(uniq, id)
-		}
-	}
-	if len(uniq) > graphQLNodesLimit {
-		return nil, fmt.Errorf("more than %d node ids", graphQLNodesLimit)
-	}
-	q, err := json.Marshal(map[string]any{"query": graphQLNodesQuery, "variables": map[string]any{"ids": uniq}})
-	if err != nil {
-		return nil, err
-	}
-	body, err := p.graphQLLookupOrDefault()(graphQLEndpoint(req), p.reviewLookupToken(req, agentName, ""), q)
-	if err != nil {
-		return nil, err
-	}
-	var resp struct {
-		Data struct {
-			Nodes []*graphQLNode `json:"nodes"`
-		} `json:"data"`
-		Errors []json.RawMessage `json:"errors"`
-	}
-	if err := json.Unmarshal(body, &resp); err != nil {
-		return nil, fmt.Errorf("unreadable nodes answer")
-	}
-	if len(resp.Errors) > 0 || len(resp.Data.Nodes) != len(uniq) {
-		return nil, fmt.Errorf("GitHub did not resolve every node id")
-	}
-	out := make(map[string]graphQLNode, len(uniq))
-	for i, n := range resp.Data.Nodes {
-		if n == nil || !sameGraphQLNode(uniq[i], *n) {
-			return nil, fmt.Errorf("GitHub did not resolve node %s", uniq[i])
-		}
-		out[uniq[i]] = *n
-	}
-	return out, nil
-}
-
-// sameGraphQLNode reports whether n, the answer at sent's position, is the
-// node sent names. GitHub answers nodes(ids:) positionally, and answers a
-// legacy-format id (base64 of "<len>:<Type><key>") with the object's
-// next-format id, so the ids differ only by format; that answer is accepted
-// when its __typename is the type the legacy id encodes. Any other
-// mismatch is not.
-func sameGraphQLNode(sent string, n graphQLNode) bool {
-	if n.ID == sent {
-		return true
-	}
-	typ, ok := legacyNodeType(sent)
-	return ok && n.ID != "" && n.Typename == typ
-}
-
-// legacyNodeType decodes a legacy-format GraphQL node id, base64 of
-// "<len>:<Type><key>" where <len> is the length of <Type> (for example
-// "010:Repository1296269"), and returns <Type>.
-func legacyNodeType(id string) (string, bool) {
-	raw, err := base64.StdEncoding.DecodeString(id)
-	if err != nil {
-		if raw, err = base64.RawStdEncoding.DecodeString(id); err != nil {
-			return "", false
-		}
-	}
-	lenText, rest, ok := strings.Cut(string(raw), ":")
-	if !ok || lenText == "" {
-		return "", false
-	}
-	n, err := strconv.Atoi(lenText)
-	if err != nil || n <= 0 || n >= len(rest) {
-		return "", false
-	}
-	typ := rest[:n]
-	for _, r := range typ {
-		if !(r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z') {
-			return "", false
-		}
-	}
-	return typ, true
-}
-
-// graphQLEndpoint is the GraphQL URL for the forge host a request is bound
-// for: api.github.com/graphql, or <host>/api/graphql on GHE.
-func graphQLEndpoint(req *http.Request) string {
-	base := referenceAPIBase(req)
-	if b, ok := strings.CutSuffix(base, "/api/v3"); ok {
-		return b + "/api/graphql"
-	}
-	return base + "/graphql"
-}
-
-// graphQLLookupFunc is the POST the guard's node lookup uses. Tests swap it.
-type graphQLLookupFunc func(url, token string, body []byte) ([]byte, error)
-
-// graphQLLookupTimeout is the client timeout of the default GraphQL lookup.
-const graphQLLookupTimeout = 10 * time.Second
-
-func defaultGraphQLLookup(url, token string, payload []byte) ([]byte, error) {
-	client := &http.Client{Timeout: graphQLLookupTimeout, CheckRedirect: egressCheckRedirect()}
-	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(payload))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if token != "" {
-		req.Header.Set("Authorization", "bearer "+token)
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, referenceLookupLimit))
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode/100 != 2 {
-		return nil, fmt.Errorf("GitHub answered %d", resp.StatusCode)
-	}
-	return body, nil
-}
-
-// graphQLLookupOrDefault is the GraphQL lookup behind the policy-seam guard:
-// a panic or a lookup that outlives referenceLookupTimeout is an error.
-func (p *GitHubProxy) graphQLLookupOrDefault() graphQLLookupFunc {
-	lookup := p.graphQLLookup
-	if lookup == nil {
-		lookup = defaultGraphQLLookup
-	}
-	return func(url, token string, payload []byte) ([]byte, error) {
-		type answer struct {
-			body []byte
-			err  error
-		}
-		a, ok := callPolicySeam(p, "GraphQL node lookup", referenceLookupTimeout, func() answer {
-			body, err := lookup(url, token, payload)
-			return answer{body, err}
-		})
-		if !ok {
-			return nil, errReferenceLookupFailed
-		}
-		return a.body, a.err
-	}
 }

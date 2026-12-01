@@ -168,9 +168,12 @@ Documentation for the current Hive line (branch `v5`; the code and docs live und
 
 ## Workflows
 
-- [Workflows in hive](workflows/overview.md) - the three kinds of workflow (lifecycle models, imported CI pipelines, DAG task workflows), when to use each, and which ones hive executes.
+- [Workflows in hive](workflows/overview.md) - the three equal ways to bring a DAG into hive (DAG workflows, GitHub Actions import, Tekton import), how they relate to lifecycle models, when to use each, and which ones hive executes.
+- [DAG workflows](workflows/dag-workflows.md) - author a DAG of agent steps that hive runs itself: the `TaskWorkflow` spec, `depends_on` fan-out and fan-in, params and prompt templates, validation rules and limits, how a run executes, retries, timeouts and `on_failure`, and a worked example. A peer of the two import guides below.
 - [Importing GitHub Actions workflows](workflows/import-github-actions.md) - turn a repository's workflow files into a draft lifecycle model: dashboard and API, how jobs and `needs` map into the model, and a worked example.
 - [Importing Tekton pipelines](workflows/import-tekton.md) - the same for Tekton files and for a live cluster through `kubectl`: context, RBAC, `runAfter` mapping, Pipelines-as-Code triggers and a worked example.
+- [Task workflows](task-workflows.md) - configure and run a regression pipeline: agent pools, the spec, saving and enabling, runs, cron schedules, run-trigger tokens and settings.
+- [Task workflow notifications](workflows/task-workflow-notifications.md) - optional, off-by-default signed run and step notifications: configuration, payload, how a receiver verifies the HMAC signature, delivery and target rules.
 - [Workflow models](design/workflow-models.md) - **developer/design:** the `workflow.hivecommons.dev/v1alpha1` format, compiler, editor, Simulate, agent dispatch and marketplace.
 - [CNCF TechDocs AI-assisted assessment](workflows/techdocs-assessment.md) - the first curated workflow model: intake, drafter and verifier dispatch, and human gates.
 

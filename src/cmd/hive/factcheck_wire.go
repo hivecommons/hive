@@ -435,11 +435,16 @@ func sweepAnalysisFactCheck(ctx context.Context, cfg *config.Config, client *git
 			if agentMgr == nil {
 				return "", "no agent manager is running"
 			}
-			if ac, ok := cfg.Agents[owner]; ok && ac.Enabled && available(owner) {
+			// The correction is pushed to the PR branch: an owner whose mode
+			// cannot push is never handed it (#20677).
+			if ac, ok := cfg.Agents[owner]; ok && ac.Enabled && available(owner) && !cfg.AgentPushBlocked(owner) {
 				return owner, ""
 			}
 			if fixer := resolveRedPRFixer(cfg, owner, available); fixer != "" {
 				return fixer, ""
+			}
+			if cfg.AgentPushBlocked(owner) {
+				return "", noPushCapableReworkReason
 			}
 			return "", "the agent that opened it is not available and no fallback agent is configured"
 		},

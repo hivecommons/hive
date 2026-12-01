@@ -90,7 +90,6 @@
       { value: 'claude-sonnet-4.6', label: 'Sonnet 4.6' },
       { value: 'claude-sonnet-4.5', label: 'Sonnet 4.5' },
       { value: 'claude-haiku-4.5', label: 'Haiku 4.5' },
-      { value: 'gemini-flash-3.5', label: 'Gemini Flash 3.5' },
       { value: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro' },
       { value: 'gpt-5.6-sol', label: 'GPT-5.6 Sol' },
       { value: 'gpt-5.6-terra', label: 'GPT-5.6 Terra' },

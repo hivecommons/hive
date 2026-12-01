@@ -128,6 +128,15 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// scanner.skip_issues_with_open_pr, default on).
 	client.SetSkipIssuesWithOpenPR(b.cfg.Scanner.IsSkipIssuesWithOpenPR())
 	client.SetAdditionalBotLogins(b.cfg.GitHub.AdditionalBotLogins)
+	// The person's-PR base gate (#20634) counts a PR as the hive's when the
+	// relay opened it, from the same audit-trail record the proxy's
+	// person's-PR guard reads (reused PRs excluded).
+	client.SetRelayOpenedPRLookup(newRelayOpenedPRLookup(func() string {
+		if b.cfg == nil {
+			return ""
+		}
+		return b.cfg.Project.Org
+	}))
 	// The opt-in reviewer App identity (github.identities.reviewer, #20153)
 	// loaded at boot by startReviewerIdentity; a rebuilt client must carry it
 	// or reviews silently revert to the author App.

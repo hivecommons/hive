@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -50,11 +51,16 @@ import (
 // PRs in every state are looked up, so a lane cannot close a person's PR,
 // push, and reopen it.
 //
-// Not covered here (tracked in #20598): pulls/N/update-branch
-// and GraphQL updatePullRequestBranch (they merge the base and add no lane
-// content); the hive's push relay (it runs in the control plane, not through
-// this proxy); and any pod whose github.com traffic is not decrypted, which
-// is every pod without HIVE_PROXY_INJECT_GH_AUTH=true.
+// On an exempt PR, every commit a push adds must be authored and committed
+// by a hive lane (push_person_pr_exempt.go, #20636), since the merge commit
+// keeps whatever author a commit names. pulls/N/update-branch, GraphQL
+// updatePullRequestBranch, and merging or enabling auto-merge on a PR whose
+// base is a person's PR head are held to the same rule in
+// lane_write_guard.go (#20632, #20635). The hive's push and merge relays
+// apply it in the control plane (pkg/github person_pr_head.go, #20631).
+//
+// Not covered here (tracked in #20598): any pod whose github.com traffic is
+// not decrypted, which is every pod without HIVE_PROXY_INJECT_GH_AUTH=true.
 
 // mergeMethodMergeLabel exempts a PR: it merges with a merge commit, so a
 // lane's commits keep their own author.
@@ -128,20 +134,27 @@ func (p *GitHubProxy) personPRPushRefusal(req *http.Request, agentName string) s
 	if repo == "" {
 		return personPRLookupFailedText("push", "the pushed branch", "the repository could not be read from "+req.URL.Path)
 	}
-	refs, err := peekReceivePackRefs(req)
+	cmds, err := peekReceivePackCommands(req)
 	if err != nil {
 		return personPRLookupFailedText("push", "the pushed branch", "push command list unreadable: "+err.Error())
 	}
-	if len(refs) > maxPushRefsChecked {
+	if len(cmds) > maxPushRefsChecked {
 		return personPRLookupFailedText("push", "the pushed branches", fmt.Sprintf("more than %d ref updates in one push; split it", maxPushRefsChecked))
 	}
-	for _, ref := range refs {
-		branch, ok := strings.CutPrefix(ref, "refs/heads/")
+	var pack exemptPushPack
+	for _, cmd := range cmds {
+		branch, ok := strings.CutPrefix(cmd.ref, "refs/heads/")
 		if !ok || branch == "" {
 			continue // tags and other refs are never a PR head
 		}
-		if reason := p.personPRBranchRefusal(req, agentName, "push", repo, branch); reason != "" {
+		reason, exempt := p.personPRBranchVerdict(req, agentName, "push", repo, branch)
+		if reason != "" {
 			return reason
+		}
+		if exempt != nil {
+			if reason := p.exemptPushIdentityRefusal(req, agentName, repo, cmd, *exempt, &pack); reason != "" {
+				return reason
+			}
 		}
 	}
 	return ""
@@ -151,25 +164,55 @@ func (p *GitHubProxy) personPRPushRefusal(req *http.Request, agentName string) s
 // person opened has it as head and does not carry the exemption label.
 // verb names the write in the reason ("push" or "write").
 func (p *GitHubProxy) personPRBranchRefusal(req *http.Request, agentName, verb, repo, branch string) string {
+	reason, _ := p.personPRBranchVerdict(req, agentName, verb, repo, branch)
+	return reason
+}
+
+// personPRBranchVerdict is personPRBranchRefusal that also returns, when the
+// write is allowed only because a person's PR on branch carries the
+// exemption label, that PR: a push to it is then held to the exempt-PR
+// identity rule (#20636).
+func (p *GitHubProxy) personPRBranchVerdict(req *http.Request, agentName, verb, repo, branch string) (string, *pushHeadPR) {
 	ref := "refs/heads/" + branch
 	token := p.reviewLookupToken(req, agentName, repo)
 	get := p.referenceLookupOrDefault()
 	lookup := func(u string) ([]byte, error) { return get(u, token) }
 	prs, err := branchHeadPRs(lookup, referenceAPIBase(req), repo, branch)
 	if err != nil {
-		return personPRLookupFailedText(verb, ref, err.Error())
+		return personPRLookupFailedText(verb, ref, err.Error()), nil
 	}
-	for _, h := range prs {
+	var exempt *pushHeadPR
+	for i, h := range prs {
 		hive, err := p.hiveAuthoredPR(h.repo, h.pr)
 		if err != nil {
-			return personPRLookupFailedText(verb, ref, err.Error())
+			return personPRLookupFailedText(verb, ref, err.Error()), nil
 		}
-		if hive || h.pr.hasLabel(mergeMethodMergeLabel) {
+		if hive {
 			continue
 		}
-		return personPRRefusalText(verb, ref, h.pr)
+		if h.pr.hasLabel(mergeMethodMergeLabel) {
+			if exempt == nil {
+				exempt = &prs[i].pr
+			}
+			continue
+		}
+		return personPRRefusalText(verb, ref, h.pr), nil
 	}
-	return ""
+	return "", exempt
+}
+
+// personPRTargetRefusal applies the rule to a write whose target is pr
+// itself (update-branch, #20632): refused when a person opened pr and it
+// does not carry the exemption label. ref names its head branch.
+func (p *GitHubProxy) personPRTargetRefusal(verb, ref, repo string, pr pushHeadPR) string {
+	hive, err := p.hiveAuthoredPR(repo, pr)
+	if err != nil {
+		return personPRLookupFailedText(verb, ref, err.Error())
+	}
+	if hive || pr.hasLabel(mergeMethodMergeLabel) {
+		return ""
+	}
+	return personPRRefusalText(verb, ref, pr)
 }
 
 // headLookupFunc is the GitHub GET behind the person's-PR lookup: a REST URL
@@ -243,6 +286,35 @@ func sourceFullName(info pushRepoInfo) string {
 	return info.Source.FullName
 }
 
+// ErrBranchHeadPRPageFull means the lookup cannot exclude additional PRs.
+var ErrBranchHeadPRPageFull = errors.New("one page or more PRs share this head")
+
+// BranchHeadPR identifies a PR and the repository in which it lives.
+type BranchHeadPR struct {
+	Repo   string
+	Number int
+	Login  string
+	Labels []string
+}
+
+// BranchHeadPRs resolves renamed repositories and searches a fork's parent and
+// source for PRs in any state whose head is branch. Lookup performs a GET.
+func BranchHeadPRs(lookup func(string) ([]byte, error), apiBase, repo, branch string) ([]BranchHeadPR, error) {
+	prs, err := branchHeadPRs(lookup, apiBase, repo, branch)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]BranchHeadPR, 0, len(prs))
+	for _, h := range prs {
+		pr := BranchHeadPR{Repo: h.repo, Number: h.pr.Number, Login: h.pr.User.Login}
+		for _, label := range h.pr.Labels {
+			pr.Labels = append(pr.Labels, label.Name)
+		}
+		out = append(out, pr)
+	}
+	return out, nil
+}
+
 // branchHeadPRs lists the PRs, in any state, whose head is branch of repo:
 // in the repository itself under its canonical slug, and, when it is a
 // fork, in its parent and source from {canonical-fork-owner}:{branch}.
@@ -279,7 +351,7 @@ func pushHeadPRs(lookup headLookupFunc, apiBase, repo, head string) ([]pushHeadP
 		return nil, fmt.Errorf("unreadable PR list: %w", err)
 	}
 	if len(prs) >= pushPRLookupPage {
-		return nil, fmt.Errorf("%d or more PRs share this head, more than one page", pushPRLookupPage)
+		return nil, fmt.Errorf("%w: %d or more", ErrBranchHeadPRPageFull, pushPRLookupPage)
 	}
 	for _, pr := range prs {
 		if pr.Number <= 0 || pr.User.Login == "" {

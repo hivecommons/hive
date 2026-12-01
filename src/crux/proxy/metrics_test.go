@@ -10,9 +10,13 @@ import (
 
 	"github.com/hivecommons/hive/crux/agent"
 
+	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
 func TestTranslatorMetricsBoundedAttributes(t *testing.T) {
@@ -87,3 +91,34 @@ func TestTranslatorMetricsBoundedAttributes(t *testing.T) {
 }
 
 func attrKey(k string) attribute.Key { return attribute.Key(k) }
+
+// A translator answer of 5xx marks the server span as an error; a 4xx leaves
+// the status unset (OTel HTTP semconv).
+func TestTranslatorServerErrorMarksSpanError(t *testing.T) {
+	exp := tracetest.NewInMemoryExporter()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exp))
+	prev := otel.GetTracerProvider()
+	otel.SetTracerProvider(tp)
+	t.Cleanup(func() {
+		otel.SetTracerProvider(prev)
+		_ = tp.Shutdown(context.Background())
+	})
+
+	for _, status := range []int{http.StatusBadGateway, http.StatusBadRequest} {
+		h := instrumentTranslator(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(status)
+		}))
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/", nil))
+	}
+
+	spans := exp.GetSpans()
+	if len(spans) != 2 {
+		t.Fatalf("spans = %d, want 2", len(spans))
+	}
+	if spans[0].Status.Code != codes.Error {
+		t.Errorf("502 span status = %v, want error", spans[0].Status.Code)
+	}
+	if spans[1].Status.Code != codes.Unset {
+		t.Errorf("400 span status = %v, want unset", spans[1].Status.Code)
+	}
+}

@@ -28,6 +28,9 @@ type Stats struct {
 	// Attributions counts the AI attribution lines StripAIAttributionJSON
 	// removed (hivecommons/hive#20620).
 	Attributions int
+	// SlashCommands counts the command-shaped lines
+	// NeutralizeSlashCommandsJSON escaped (hivecommons/hive#20584).
+	SlashCommands int
 }
 
 // AgentWritesEnv is the operator switch for rewriting text that an agent

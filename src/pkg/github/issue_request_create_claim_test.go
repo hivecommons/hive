@@ -100,7 +100,7 @@ func TestIssueRequestWatcher_CreateWithClaimClaimsInSameRequest(t *testing.T) {
 	})
 
 	reqPath, err := WriteIssueRequest(dir, IssueRequest{
-		Repo: "o/r", Title: "[scanner] stage 2 of my epic", Body: "next step", Agent: "scanner", Claim: true,
+		Repo: "o/r", Title: "[scanner] stage 2 of my epic", Body: "next step — additional report details", Agent: "scanner", Claim: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -144,7 +144,7 @@ func TestIssueRequestWatcher_CreateWithClaimReportsClaimFailure(t *testing.T) {
 	dir := withIssueDir(t)
 
 	reqPath, err := WriteIssueRequest(dir, IssueRequest{
-		Repo: "o/r", Title: "[scanner] claim fails", Body: "next step", Agent: "scanner", Claim: true,
+		Repo: "o/r", Title: "[scanner] claim fails", Body: "next step — additional report details", Agent: "scanner", Claim: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -179,7 +179,7 @@ func TestIssueRequestWatcher_CreateWithoutClaimMarksFiledForHelp(t *testing.T) {
 	dir := withIssueDir(t)
 
 	reqPath, err := WriteIssueRequest(dir, IssueRequest{
-		Repo: "o/r", Title: "[scanner] outside help", Body: "someone take this", Agent: "scanner",
+		Repo: "o/r", Title: "[scanner] outside help", Body: "someone take this — additional report details", Agent: "scanner",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -207,7 +207,7 @@ func TestIssueRequestWatcher_CreateWithParentIsNotMarkedFiledForHelp(t *testing.
 	dir := withIssueDir(t)
 
 	if _, err := WriteIssueRequest(dir, IssueRequest{
-		Repo: "o/r", Title: "[scanner] child step", Body: "Part of #5", Agent: "scanner", Parent: 5,
+		Repo: "o/r", Title: "[scanner] child step", Body: "Part of #5 — additional report details", Agent: "scanner", Parent: 5,
 	}); err != nil {
 		t.Fatal(err)
 	}

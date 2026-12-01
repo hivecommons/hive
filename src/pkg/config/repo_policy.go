@@ -77,6 +77,11 @@ type RepoPolicy struct {
 	// or "human_merge_paths". Empty inherits the hive-wide value. Read it
 	// through Config.RepoWorkflowFenceScope.
 	WorkflowFenceScope string `yaml:"workflow_fence_scope,omitempty" json:"workflow_fence_scope,omitempty"`
+	// ReviewEvent is how the review relay posts a blocking swarm verdict on
+	// this repo: "comment" (the default; also what empty means) or
+	// "request_changes" (hivecommons/hive#20137). Read it through
+	// Config.RepoReviewEventFor; see repo_review_event.go.
+	ReviewEvent string `yaml:"review_event,omitempty" json:"review_event,omitempty"`
 }
 
 // Per-repo merge strategies (hivecommons/hive#10886). The strategy decides how
@@ -431,7 +436,7 @@ func (c *Config) SetSelfAuthorizationHoldForRepoAndSave(repo string, enabled *bo
 
 func repoPolicyHasNoOverrides(rp RepoPolicy) bool {
 	return rp.SelfAuthorizationHold == nil && rp.ReporterTrustHold == nil && rp.AutoMerge == nil && strings.TrimSpace(rp.OpenPRs) == "" && rp.ACMMLevel == nil && !rp.ACMMPinned && rp.ACMMLastAutomatic == nil && !rp.LabelDriven && !rp.ReleaseOnApprove && rp.ReleaseVersionSource == "" && rp.MergeStrategy == "" && rp.MergeFrontTimeout == "" && rp.RedMainThreshold == "" && rp.MaxOpenHeldPRs == nil && len(rp.LabelDrivenApprovalLabels) == 0 && len(rp.LabelDrivenSupersedeParkActors) == 0 && len(rp.CompanionRepos) == 0 && rp.SentinelSensitivePaths == nil && strings.TrimSpace(rp.WorkflowFenceScope) == "" &&
-		strings.TrimSpace(rp.Forge) == "" && strings.TrimSpace(rp.ForgeURL) == ""
+		strings.TrimSpace(rp.Forge) == "" && strings.TrimSpace(rp.ForgeURL) == "" && strings.TrimSpace(rp.ReviewEvent) == ""
 }
 
 // ValidateRepoMergeStrategy accepts "" (unset, meaning direct), "direct" and

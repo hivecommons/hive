@@ -134,6 +134,23 @@ const permissionsTighteningGuidance = "Narrowing GitHub Actions permissions is n
 // TestVerdictSchemaExampleValidates keeps this literal honest.
 const VerdictSchemaExample = `{"lane":"review-swarm","kind":"review","perspective":"correctness","verdict":"requires_human","confidence":0.75,"repo":"owner/repo","number":123,"head_sha":"<Head SHA, copied verbatim>","body_digest":"<Review body digest, copied verbatim>","summary":"one paragraph: the judgement and why","findings":[{"title":"short finding title","severity":"high","summary":"mechanism and consequence","file":"path/to/file.go","line":41,"review_scope":"in-scope"}],"prs_opened":[],"beads_filed":[]}`
 
+// VerdictPROpenedItemExample and VerdictBeadFiledItemExample are one valid
+// element of each bookkeeping array that VerdictSchemaExample leaves empty.
+// An agent that did file a bead had to guess the element shape and kept
+// omitting type and title, so the relay refused the same verdict over and over
+// (hivecommons/hive#20823). TestVerdictListItemExamplesValidate keeps these
+// literals honest.
+const (
+	VerdictPROpenedItemExample  = `{"repo":"owner/repo","number":456,"title":"PR title"}`
+	VerdictBeadFiledItemExample = `{"id":"bead-id","type":"task","title":"bead title"}`
+)
+
+// VerdictListItemShapes is quoted next to VerdictSchemaExample in the relay's
+// refusal so the element shapes are never left to be guessed.
+const VerdictListItemShapes = "prs_opened items look like " + VerdictPROpenedItemExample +
+	"; beads_filed items look like " + VerdictBeadFiledItemExample +
+	" with type one of task, bug, advisory, feature; leave either array as [] when nothing was opened or filed"
+
 const reportedConfidenceInstruction = "Each perspective MUST include confidence, chosen independently of its verdict from these fixed bins:\n" +
 	"0.95 = claim verified directly in the diff and tests.\n" +
 	"0.85 = verified in the diff, tests not checked or absent.\n" +

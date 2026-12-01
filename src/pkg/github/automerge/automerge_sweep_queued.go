@@ -240,7 +240,7 @@ func (c *Engine) trySweepQueuedPR(ctx context.Context, displayRepo, owner, repo 
 		return effects.Result{Provenance: mergeResult.GetSHA()}, nil
 	})
 	if err != nil {
-		if reason, ok := changesRequestedSkipReason(err); ok {
+		if reason, ok := mergeGateSkipReason(err); ok {
 			return AutoMergeSweepEvent{}, reason, nil
 		}
 		if c.requiredChecksExpected(attempt, err) {
@@ -648,6 +648,11 @@ func (c *Engine) executeMergeEffect(ctx context.Context, claim effects.Claim, ow
 	// writer refuses it, read now rather than from the sweep's snapshot
 	// (hivecommons/hive#20067). Callers map the refusal onto a skip reason.
 	if err := c.gateChangesRequested(ctx, owner, repo, number, hgithub.ChangesRequestedGateActionMerge); err != nil {
+		return effects.Result{}, err
+	}
+	// Never onto a person's PR branch (hivecommons/hive#20635): a PR stacked
+	// on a person's PR head is refused, read now for the same reason.
+	if err := c.gatePersonPRBase(ctx, owner, repo, number); err != nil {
 		return effects.Result{}, err
 	}
 	original := merge

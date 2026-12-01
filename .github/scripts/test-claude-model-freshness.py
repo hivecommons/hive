@@ -236,6 +236,15 @@ class Report(unittest.TestCase):
         self.assertNotIn("- `fable`", output.getvalue())
         self.assertIn("- `claude-unknown-1`", output.getvalue())
 
+    def test_compare_list_skips_verified_cli_only_ids(self):
+        by_vendor = freshness.index_catalog([{"id": "openai/gpt-5.5"}, {"id": "google/gemini-2.5-pro"}])
+        not_found, _ = freshness.compare_list(
+            ["gpt-5.5", "gpt-daybreak-blue-latest", "codex-auto-review", "gpt-unknown-1"], "openai", by_vendor)
+        self.assertEqual(not_found, ["gpt-unknown-1"])
+        not_found, _ = freshness.compare_list(
+            ["gemini-2.5-pro", "gemini-3-pro-preview", "gemini-unknown-1"], "google", by_vendor)
+        self.assertEqual(not_found, ["gemini-unknown-1"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
