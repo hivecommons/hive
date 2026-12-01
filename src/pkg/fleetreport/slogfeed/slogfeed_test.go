@@ -1064,6 +1064,30 @@ func TestGitHubUpstreamUnavailableLogsWithoutFleetReport(t *testing.T) {
 	}
 }
 
+// #20853: the GitHub client serving a repo's last-good snapshot after a
+// transient enumeration failure (here a refused connection) has already
+// handled the failure, so it is not reported as unclassified.
+func TestLastGoodEnumerationServedLogsWithoutFleetReport(t *testing.T) {
+	logger, seen, out := newFeed(t)
+	for i := 0; i < 9; i++ {
+		logger.Warn("GitHub refused repo enumeration transiently; serving last-good snapshot for this repo (marked stale)",
+			"repo", "runner-images", "side", "issues", "last_good_at", "2026-12-01T14:47:57Z",
+			"error", `listing issues for o/runner-images: Get "https://api.github.com/repos/o/runner-images/issues?page=1&per_page=100&state=open": dial tcp 140.82.121.5:443: connect: connection refused`)
+	}
+	if len(*seen) != 0 {
+		t.Errorf("last-good snapshot WARN produced observations: %+v", *seen)
+	}
+	if n := strings.Count(out.String(), "\n"); n != 9 {
+		t.Errorf("wrapped handler saw %d records, want 9", n)
+	}
+
+	logger, seen, _ = newFeed(t)
+	logger.Warn("forgestate: repo cache not ready; skipping repo this pass", "repo", "runner-images", "error", "dial tcp 140.82.121.5:443: connect: connection refused")
+	if len(*seen) != 1 {
+		t.Fatalf("a repo skipped without a snapshot must remain reportable: %+v", *seen)
+	}
+}
+
 // #20818: the connection dropping mid-read of the check runs is retried on the
 // poller's next tick, so it is not reported as unclassified.
 func TestCheckRunsTransportDropLogsWithoutFleetReport(t *testing.T) {

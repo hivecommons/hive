@@ -115,7 +115,7 @@ func Key(msg string) string {
 }
 
 func (h *Handler) feed(r slog.Record) {
-	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || checkRunsTransportDrop(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) {
+	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || checkRunsTransportDrop(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || lastGoodEnumerationServed(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) {
 		return
 	}
 	if kind := diskPressureError(r, h.attrs); kind != "" {
@@ -512,6 +512,23 @@ func inferenceBlockedStall(r slog.Record) bool {
 		return true
 	})
 	return blocked
+}
+
+// lastGoodEnumerationMessage is the GitHub client's WARN when a repo's
+// enumeration fails transiently and the previous successful snapshot is
+// served in its place (src/pkg/github/client.go serveLastGood).
+const lastGoodEnumerationMessage = "GitHub refused repo enumeration transiently; serving last-good snapshot for this repo (marked stale)"
+
+// lastGoodEnumerationServed reports whether r is the GitHub client serving a
+// repo's last-good enumeration snapshot after a transient failure (connection
+// refused, 5xx, rate limit, a state cache not ready). The client only logs it
+// after isTransientEnumerationError accepted the error and a snapshot was
+// available; the repo is marked stale and re-enumerated next pass, so the
+// condition is already handled and not a hive defect
+// (hivecommons/hive#20853). The WARN stays in local logs; the "skipping repo"
+// path with no snapshot stays reportable.
+func lastGoodEnumerationServed(r slog.Record) bool {
+	return strings.TrimSpace(r.Message) == lastGoodEnumerationMessage
 }
 
 // stageDampenerSuppression reports whether r is a stage guard refusing a
