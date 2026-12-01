@@ -88,8 +88,10 @@ func (p *GitHubProxy) ensureAgentPRSignature(req *http.Request, agentName string
 	case create:
 		out = signRESTPRBody(body, sig)
 	default:
-		if hasRESTBodyField(body) && p.agentEditsHivePR(req, agentName, unescapeSlug(edit[1]), edit[2]) {
-			out = signRESTPRBody(body, sig)
+		// The cheap check first, as on GraphQL: an edit already signed, or
+		// without a body, costs no PR lookup.
+		if out = signRESTPRBody(body, sig); out != nil && !p.agentEditsHivePR(req, agentName, unescapeSlug(edit[1]), edit[2]) {
+			out = nil
 		}
 	}
 	if out == nil || bytes.Equal(out, body) {
@@ -137,12 +139,6 @@ func encodeJSON(v any) []byte {
 		return nil
 	}
 	return bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
-}
-
-func hasRESTBodyField(body []byte) bool {
-	m := decodeJSONObject(body)
-	_, ok := m["body"].(string)
-	return ok
 }
 
 // signRESTPRBody signs the "body" string of a REST pulls request, nil when
