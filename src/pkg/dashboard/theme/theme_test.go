@@ -202,6 +202,9 @@ func TestThemeCSSAppendsStructuralLayoutGuardAfterCustomCSS(t *testing.T) {
 		`--topbar-grid-columns:auto minmax(var(--topbar-center-min,0px),1fr) auto!important`,
 		`grid-template-columns:var(--topbar-grid-columns)!important`,
 		`>.oc-topbar-center{justify-self:stretch!important;`,
+		// #20787: an overflowing center group must pack to the start so the
+		// breaker chip (its first child) keeps its left edge on themed spokes.
+		`>.oc-topbar-center{justify-self:stretch!important;justify-content:safe center!important;`,
 		`>.oc-topbar-right{justify-self:end!important;`,
 		`body #oc-topbar.oc-topbar #oc-project-name.oc-project-title{text-align:left!important;`,
 		`body #repos.repo-grid .repo-card .repo-name{display:flex!important;`,
