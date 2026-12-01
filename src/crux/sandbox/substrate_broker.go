@@ -138,7 +138,8 @@ func addBrokerRule(policy *substrateapi.EgressPolicy, b *BrokerLaunch) {
 	if b == nil {
 		return
 	}
-	host, port := b.host(), int32(b.Port)
+	// validate (run by Run before this) bounds Port to 1..65535.
+	host, port := b.host(), int32(b.Port) // #nosec G115 -- validated to 1..65535 before use
 	rules := policy.Rules[:0]
 	for _, r := range policy.Rules {
 		if tp := r.GetTlsPassthrough(); tp != nil && slices.Contains(tp.GetPorts().GetNumbers(), port) {
