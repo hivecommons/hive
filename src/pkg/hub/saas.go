@@ -324,10 +324,18 @@ type SaaSUser struct {
 	AffiliationConfidence string `json:"affiliation_confidence,omitempty"`
 	// CNCFContributions is the CNCF-wide all-time contribution count from
 	// colony devstats, cached only while that provider is switched on.
-	CNCFContributions int    `json:"cncf_contributions,omitempty"`
-	ProfileBio        string `json:"profile_bio,omitempty"`
-	ProfileLocation   string `json:"profile_location,omitempty"`
-	PublicActivity    string `json:"public_activity,omitempty"`
+	CNCFContributions int `json:"cncf_contributions,omitempty"`
+	// LFXContributions and LFXRole are the user's contribution total and
+	// strongest role (maintainer or contributor) across the LFX Insights
+	// projects the hub lists; LFXOrgMembership is the Linux Foundation
+	// membership level of their Affiliation's organization. Hub-only,
+	// cached only while that source is on (affiliation_lfx.go, #20878).
+	LFXContributions int    `json:"lfx_contributions,omitempty"`
+	LFXRole          string `json:"lfx_role,omitempty"`
+	LFXOrgMembership string `json:"lfx_org_membership,omitempty"`
+	ProfileBio       string `json:"profile_bio,omitempty"`
+	ProfileLocation  string `json:"profile_location,omitempty"`
+	PublicActivity   string `json:"public_activity,omitempty"`
 	// CRMInColony marks a record written in HIVE_HUB_CUSTOMER_STORE
 	// colony-only mode: the CRM fields above were left out of this JSON and
 	// are kept in the colony store (customer_store_only.go, #19972).

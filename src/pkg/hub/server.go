@@ -1203,6 +1203,9 @@ type HubServer struct {
 	// colonyAffiliation holds the hivecommons/colony providers the refresh
 	// asks for Affiliation (affiliation_colony.go). Nil skips colony.
 	colonyAffiliation *colonyAffiliator
+	// lfxInsights holds the LFX Insights client the refresh uses
+	// (affiliation_lfx.go). Off unless HIVE_HUB_LFX_INSIGHTS_ENABLED.
+	lfxInsights *lfxAffiliator
 
 	// usageHistory is the sampled fleet-total token trend, appended on
 	// heartbeat at usageSnapshotInterval and bounded to
@@ -1660,6 +1663,7 @@ func NewHubServer(port int, logger *slog.Logger, gitHash, gitBranch string) *Hub
 		spokeProxyAuthCache:          make(map[string]spokeProxyAuthEntry),
 		topRepoRefreshEnabled:        true,
 		colonyAffiliation:            newColonyAffiliator(),
+		lfxInsights:                  newLFXAffiliator(),
 		authRolloutSeen:              make(map[string]authRolloutEntry),
 		timeline:                     newTimelineStore(),
 		upgradeHistory:               newUpgradeHistoryStore(),
