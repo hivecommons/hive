@@ -890,16 +890,17 @@ func TestRouteHumanForkGuard(t *testing.T) {
 	}
 }
 
-// hivecommons/hive#15202: a requires_human verdict on a PR a person pushed
-// themselves routes to 071 Needs author with the reviewer's question (the
-// human the reviewer wants IS the author), never to 085 and never to
-// adoption. A conflicting head names the rebase. A hive or clanker PR, a
-// trusted approval, a hold, a sentinel or a lane rule keep the 085 route.
-func TestRouteHumanAuthorOwesAnswer(t *testing.T) {
+// hivecommons/hive#20750: a requires_human verdict on a PR a person pushed
+// themselves is the maintainer's decision (085), the same as on a hive or
+// clanker PR. It used to route to 071 Needs author (hivecommons/hive#15202),
+// leaving the question with an author who cannot settle it. A conflicting
+// head is still the author's to rebase (071); a hold or sentinel rides the
+// 085 route as a gate; no route emits the retired 071 reason.
+func TestRouteHumanPersonRequiresHumanIsDecision(t *testing.T) {
 	human := func(e *Evidence) {
 		e.AuthorKind = authorkind.Human
 		e.Verdict = VerdictRequiresHuman
-		e.Cause, e.CauseReason = CauseDecision, "contributor-lane:decision-requested"
+		e.Cause, e.CauseReason = CauseDecision, ""
 		e.DecisionQuestion = "@clubanderson should this land before the freeze?"
 	}
 	cases := []struct {
@@ -909,19 +910,19 @@ func TestRouteHumanAuthorOwesAnswer(t *testing.T) {
 		wantLane   string
 		wantReason string
 	}{
-		{"human author question → 071", func(e *Evidence) {}, NeedsAuthor, LaneReasonReviewerQuestion, "reviewer question: @clubanderson should this land before the freeze?"},
-		{"human author summary → 071", func(e *Evidence) {
+		{"human author question → 085", func(e *Evidence) {}, NeedsDecision, "", "reviewer question: @clubanderson should this land before the freeze?"},
+		{"human author summary → 085", func(e *Evidence) {
 			e.DecisionQuestion = ""
 			e.HumanSummaries = []string{"security requires human: confirm the token scope"}
-		}, NeedsAuthor, LaneReasonReviewerQuestion, "reviewer summary: security requires human: confirm the token scope"},
+		}, NeedsDecision, "", "reviewer summary: security requires human: confirm the token scope"},
 		{"human author conflicting → 071 needs rebase", func(e *Evidence) { e.Conflict = true }, NeedsAuthor, LaneReasonConflicting, "merge conflict with the base branch"},
-		{"human author no cause reason → 071", func(e *Evidence) { e.Cause, e.CauseReason = CauseTrust, "" }, NeedsAuthor, LaneReasonReviewerQuestion, "the reviewer asked the author a question @abc1234"},
-		{"clanker author keeps 085", func(e *Evidence) { e.AuthorKind = authorkind.Clanker }, NeedsDecision, "", "the reviewer swarm returned `requires_human` @abc1234"},
-		{"hive author keeps 085", func(e *Evidence) { e.AuthorKind = authorkind.Hive }, NeedsDecision, "", "the reviewer swarm returned `requires_human` @abc1234"},
-		{"self-authored keeps 085", func(e *Evidence) { e.SelfAuthored = true }, NeedsDecision, "", "the reviewer swarm returned `requires_human` @abc1234"},
-		{"hold rides the author route as a gate", func(e *Evidence) { e.Holds = Holds([]string{"hold"}) }, NeedsAuthor, LaneReasonReviewerQuestion, "reviewer question: @clubanderson should this land before the freeze?"},
-		{"sentinel rides the author route as a gate", func(e *Evidence) { e.Sentinel = true }, NeedsAuthor, LaneReasonReviewerQuestion, "reviewer question: @clubanderson should this land before the freeze?"},
-		{"lane rule keeps 085", func(e *Evidence) { e.CauseReason = "the lane excludes `workflow-paths` edits" }, NeedsDecision, "", "the lane excludes `workflow-paths` edits"},
+		{"human author no cause reason → 085", func(e *Evidence) { e.Cause, e.CauseReason = CauseTrust, "" }, NeedsDecision, "", "the reviewer swarm returned `requires_human` @abc1234"},
+		{"clanker author → 085", func(e *Evidence) { e.AuthorKind = authorkind.Clanker }, NeedsDecision, "", "the reviewer swarm returned `requires_human` @abc1234"},
+		{"hive author → 085", func(e *Evidence) { e.AuthorKind = authorkind.Hive }, NeedsDecision, "", "the reviewer swarm returned `requires_human` @abc1234"},
+		{"self-authored → 085", func(e *Evidence) { e.SelfAuthored = true }, NeedsDecision, "", "the reviewer swarm returned `requires_human` @abc1234"},
+		{"hold rides the decision as a gate", func(e *Evidence) { e.Holds = Holds([]string{"hold"}) }, NeedsDecision, "", "reviewer question: @clubanderson should this land before the freeze?"},
+		{"sentinel rides the decision as a gate", func(e *Evidence) { e.Sentinel = true }, NeedsDecision, "", "reviewer question: @clubanderson should this land before the freeze?"},
+		{"lane rule → 085", func(e *Evidence) { e.CauseReason = "the lane excludes `workflow-paths` edits" }, NeedsDecision, "", "the lane excludes `workflow-paths` edits"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -935,10 +936,13 @@ func TestRouteHumanAuthorOwesAnswer(t *testing.T) {
 			if tc.wantLane != "" && r.LaneReason != tc.wantLane {
 				t.Fatalf("lane reason = %q want %q (%+v)", r.LaneReason, tc.wantLane, r)
 			}
+			if r.LaneReason == LaneReasonReviewerQuestion {
+				t.Fatalf("route emitted the retired 071 reason: %+v", r)
+			}
 		})
 	}
-	// A trusted merger's approval on the head still settles the verdict
-	// ahead of the author route.
+	// A trusted merger's approval on the head still settles the verdict:
+	// neither 071 nor 085.
 	e := readyEvidence()
 	human(&e)
 	e.HumanApprover = "clubanderson"

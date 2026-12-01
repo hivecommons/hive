@@ -117,6 +117,8 @@ type unparkWireTimelineEvent struct {
 	Actor     wireUser  `json:"actor"`
 	Label     wireLabel `json:"label"`
 	CreatedAt string    `json:"created_at"`
+	// CommitID is the commit a head_ref_force_pushed event produced.
+	CommitID string `json:"commit_id,omitempty"`
 }
 
 func labeledAt(id int64, actor, label string, at time.Time) unparkWireTimelineEvent {
