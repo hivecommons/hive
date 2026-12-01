@@ -212,6 +212,14 @@ func (c Config) consider(path string, cutoff time.Time, res *Result, logger *slo
 	if c.Referenced != nil && c.Referenced(path) {
 		return
 	}
+	// A dry run removes nothing, so a nested path (.cache/go-build) would be
+	// counted again beneath its already-counted parent (.cache). A real run
+	// never sees it because the parent is gone by then.
+	for _, done := range res.Removals {
+		if strings.HasPrefix(path, done+string(filepath.Separator)) {
+			return
+		}
+	}
 	nw, err := newest(path)
 	if err != nil || !nw.Before(cutoff) {
 		return // unreadable or recent: keep

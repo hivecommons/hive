@@ -494,7 +494,18 @@
     "BobSessionsDir": "/data/home/.bob",
     "AgentsDir": "/data/agent-configs",
     "WorkflowsDir": "",
-    "SessionRetentionDays": null
+    "SessionRetentionDays": null,
+    "Janitor": {
+      "Enabled": null,
+      "DryRun": false,
+      "WorktreeMaxAgeDays": 0,
+      "CacheMaxAgeDays": 0,
+      "LogMaxAgeDays": 0,
+      "OrphanMaxAgeDays": 0,
+      "IntervalHours": 0,
+      "PVCSizeGiB": 0,
+      "GuardPercent": 0
+    }
   },
   "deployment": {},
   "Knowledge": {
