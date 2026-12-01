@@ -191,6 +191,13 @@ type GitHubProxy struct {
 	// exfiltrating.
 	injectGHAuth bool
 
+	// laneGitHubTunnel snapshots HIVE_PROXY_LANE_GITHUB_TUNNEL at
+	// construction. Off (the default), an identified lane's GitHub-family
+	// traffic that would be tunneled goes through relayLanePushGuarded so the
+	// person's-PR rule reads its pushes (#20637). On, it is tunneled unread
+	// again; the proxy warns at boot.
+	laneGitHubTunnel bool
+
 	// agentTokenSource resolves an identified agent name to that agent's
 	// hub-held tier-scoped token (github.AgentProxyToken, wired in main). It is
 	// a func, not an import, to keep pkg/proxy decoupled from pkg/github's
@@ -351,6 +358,12 @@ func newGitHubProxyWithCA(caCert tls.Certificate, caX509 *x509.Certificate, logg
 			"env", config.ProxyInjectGHAuthEnv)
 	}
 
+	laneGitHubTunnel := laneGitHubTunnelEnabled()
+	if laneGitHubTunnel {
+		logger.Warn("proxy: github.com is TUNNELED for identified lanes, so the person's-PR rule cannot see their pushes on pods without credential injection (#20637); unset the variable to restore the push guard",
+			"env", laneGitHubTunnelEnv)
+	}
+
 	// Plain-HTTP forward guard: on by default, lifted only by an explicit
 	// operator opt-in, and announced when lifted so the log says the proxy may
 	// dial the private estate on an agent's behalf.
@@ -371,6 +384,7 @@ func newGitHubProxyWithCA(caCert tls.Certificate, caX509 *x509.Certificate, logg
 		proxyAdvisoryOK:        advisoryOK,
 		allowPrivateForward:    allowPrivateForward,
 		injectGHAuth:           injectGHAuth,
+		laneGitHubTunnel:       laneGitHubTunnel,
 		proseFilterOff:         !prosefilter.AgentWritesEnabled(),
 		aiAttributionFilterOff: !prosefilter.AIAttributionEnabled(),
 		allowedRepos:           allowed,

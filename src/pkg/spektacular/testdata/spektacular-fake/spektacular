@@ -45,7 +45,7 @@
 #     -> unknown_subcommand: the per-kind verb was removed in 0.25.0
 #
 # Environment:
-#   SPEK_FAKE_SCENARIO  draft-final | never-final | final-then-draft |
+#   SPEK_FAKE_SCENARIO  draft-final | final | never-final | final-then-draft |
 #                       final-no-updated-at | stale-plan | superseded |
 #                       archived | missing
 #   SPEK_FAKE_VERSION   version printed by --version (default 0.35.0)
@@ -219,6 +219,11 @@ case "$scenario" in
     ;;
   never-final)
     status=draft
+    ;;
+  final)
+    # Final from the first call: a plan whose task list is read on a fresh
+    # counter (ExportPlan refuses a plan that is not final, #20858).
+    status=final
     ;;
   final-then-draft)
     if [ "$count" -le 1 ]; then status=final; else status=draft; fi

@@ -206,6 +206,86 @@ func TestForgeRelayPRRefusals(t *testing.T) {
 	}
 }
 
+func TestForgeRelayPRBaseFailsClosed(t *testing.T) {
+	tests := []struct {
+		name       string
+		base       string
+		lookupErr  error
+		listErr    error
+		crs        []forge.ChangeRequest
+		wantOpen   bool
+		wantLookup bool
+		wantSuffix string
+	}{
+		{name: "implicit default", wantOpen: true},
+		{name: "default", base: "main", wantOpen: true, wantLookup: true},
+		{name: "qualified default", base: "refs/heads/main", wantOpen: true, wantLookup: true},
+		{name: "unrelated branch", base: "topic", wantOpen: true, wantLookup: true},
+		{name: "person branch", base: "person-fix", crs: []forge.ChangeRequest{{Number: 7, Author: "person"}}, wantLookup: true, wantSuffix: ".rejected"},
+		{name: "qualified person branch", base: "refs/heads/person-fix", crs: []forge.ChangeRequest{{Number: 7, Author: "person"}}, wantLookup: true, wantSuffix: ".rejected"},
+		{name: "merge commit exemption", base: "topic", crs: []forge.ChangeRequest{{Number: 7, Author: "person", Labels: []string{"merge-method/merge"}}}, wantOpen: true, wantLookup: true},
+		{name: "unknown author", base: "topic", crs: []forge.ChangeRequest{{Number: 7}}, wantLookup: true},
+		{name: "listing failure", base: "topic", listErr: errors.New("forge unavailable"), wantLookup: true},
+		{name: "default lookup failure", base: "main", lookupErr: errors.New("forge unavailable"), wantLookup: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newRelayHarness(t)
+			prev := forgeRepoDefaultBranch
+			t.Cleanup(func() { forgeRepoDefaultBranch = prev })
+			lookups := 0
+			forgeRepoDefaultBranch = func(_ context.Context, _ *config.Config, _ string) (string, error) {
+				lookups++
+				return "main", tt.lookupErr
+			}
+			prevList := forgeRepoChangeRequestsForSource
+			t.Cleanup(func() { forgeRepoChangeRequestsForSource = prevList })
+			forgeRepoChangeRequestsForSource = func(_ context.Context, _ *config.Config, _, branch string) ([]forge.ChangeRequest, error) {
+				if branch != strings.TrimPrefix(tt.base, "refs/heads/") {
+					t.Errorf("looked up branch %q", branch)
+				}
+				return tt.crs, tt.listErr
+			}
+			req := goodPR()
+			req.Base = tt.base
+			path := writeRelayRequest(t, h.relay.prDir, "a.json", req)
+			h.relay.scanOnce(context.Background())
+
+			var resp github.PRResponse
+			readRelayResult(t, path, &resp)
+			if (lookups > 0) != tt.wantLookup {
+				t.Fatalf("default branch lookups = %d, want lookup %v", lookups, tt.wantLookup)
+			}
+			if tt.wantOpen {
+				if !resp.OK || len(h.writer.specs) != 1 {
+					t.Fatalf("resp = %+v, writes = %+v, want an opened PR", resp, h.writer.specs)
+				}
+				assertExists(t, path, false)
+				return
+			}
+			if resp.OK || len(h.writer.specs) != 0 || !strings.Contains(resp.Error, github.GatePersonPRBase) {
+				t.Fatalf("resp = %+v, writes = %+v, want a person's-PR base refusal", resp, h.writer.specs)
+			}
+			if tt.wantSuffix != "" {
+				assertExists(t, path+tt.wantSuffix, true)
+				assertExists(t, path, false)
+			} else {
+				assertExists(t, path, true)
+				if (tt.lookupErr != nil || tt.listErr != nil) && !strings.Contains(resp.Error, "forge unavailable") {
+					t.Fatalf("resp = %+v, want retryable lookup failure", resp)
+				}
+				for i := 1; i < forgeRelayMaxAttempts; i++ {
+					h.relay.scanOnce(context.Background())
+				}
+				assertExists(t, path+".failed", true)
+				if len(h.writer.specs) != 0 {
+					t.Fatalf("opened PR after lookup failures: %+v", h.writer.specs)
+				}
+			}
+		})
+	}
+}
+
 func TestForgeRelayPRTransientFailureRetriesThenQuarantines(t *testing.T) {
 	h := newRelayHarness(t)
 	h.writer.crErr = errors.New("forgejo API returned status 502")

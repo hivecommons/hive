@@ -477,10 +477,7 @@
       return '<div style="border:1px solid color-mix(in srgb, var(--amber) 45%, transparent);background:color-mix(in srgb, var(--amber) 10%, transparent);border-radius:8px;padding:10px 12px;margin:0 0 14px;color:var(--amber);font-size:0.76rem;line-height:1.5"><strong>Coherence warnings (non-blocking)</strong><ul style="margin:6px 0 0 18px;padding:var(--sp-0)">' + warnings.map(w => '<li>' + esc(w) + '</li>').join('') + '</ul></div>';
     }
 
-    // Pure: the capability gaps line(s) for ⚙ → Security
-    // (hivecommons/hive#15099): /api/status.capabilities lists the GitHub
-    // App permissions items are blocked on and how many rows wait on them.
-    // '' when the App has every permission the parked work needs.
+    // The ledger records reported permission blockers, not verified App grants.
     function capabilityGapsText(caps) {
       caps = caps || {};
       const missing = Array.isArray(caps.missing) ? caps.missing.filter(Boolean) : [];
@@ -488,13 +485,13 @@
       const n = Number(caps.blocked_items) || 0;
       const by = caps.by_permission || {};
       const perms = missing.map(p => '`' + p + '`' + (by[p] ? ' (' + by[p] + ')' : '')).join(', ');
-      return 'GitHub App permissions: missing ' + perms + ' · ' + n + ' item' + (n === 1 ? '' : 's') + ' blocked';
+      return 'Reported token permission blockers: ' + perms + ' · ' + n + ' item' + (n === 1 ? '' : 's') + ' blocked';
     }
     function securityCapabilitiesHtml(caps, appSettingsUrl) {
       const text = capabilityGapsText(caps);
-      if (!text) return '<p class="config-help">GitHub App permissions: no item is blocked on a missing permission.</p>';
-      const link = appSettingsUrl ? ' <a href="' + esc(appSettingsUrl) + '" target="_blank" rel="noopener">Grant it in the App settings ↗</a>' : '';
-      return '<p class="config-help ham-capability-gap" role="status">' + esc(text) + '.' + link + ' Hive re-tries blocked items on its own once it sees the permission (Re-check permissions on a row probes it now).</p>';
+      if (!text) return '<p class="config-help">No reported token permission blockers.</p>';
+      const link = appSettingsUrl ? ' <a href="' + esc(appSettingsUrl) + '" target="_blank" rel="noopener">Check App settings ↗</a>' : '';
+      return '<p class="config-help ham-capability-gap" role="status">' + esc(text) + '. Check the App grant and reporting agent’s token tier; the trusted tier carries `workflows: write` when the App grants it.' + link + ' Re-check permissions on a row probes the installation.</p>';
     }
 
     function securityModelDatalistHtml() {

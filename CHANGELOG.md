@@ -106,6 +106,28 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 - Fleet reports: a hive with a real org whose GitHub App is not installed, or whose github.installation_id is unset, no longer files github_app_not_installed upstream. The dashboard onboarding banner already tells the operator, matching v5. A tracker an earlier release opened closes through the normal recovery path.
 
 ## 2026-11-30 (v6.70.1)
+
+## 2026-12-01 (v5.408.0)
+
+### Added
+
+- Allow contributors to receive Forgejo repository tasks using short-lived, repository-scoped integration credentials.
+
+### Fixed
+
+- Agent comments whose whole body is a file reference such as `@reply-123.md` are now refused by the gh wrapper, the proxy and the comment relays, with a hint to use `-F` or `--body-file`; `gh api -f body=@file` used to post the filename instead of the file (#20789).
+- The dashboard top bar no longer clips the fleet breaker chip (it read "ning") when a long project name squeezes the middle group; the project name ellipsizes instead.
+
+### Security
+
+- Forgejo contributor credentials now act as a dedicated `forgejo.integration.contributor_login` user with the `hive:relay-contributor` subject. Before handing one out, the hub refuses a credential that acts as the hive's own Forgejo user, and one that Forgejo reports push or admin permission for, or that can read a private or internal repository, among the hive's other Forgejo repositories and `contributor_scope_probe_repos` (checked with read-only `GET /repos/<repo>` calls). It also refuses one with admin on its own repository. The documented integration scope is `write:repository,read:issue,read:user`, without `write:issue`, so the relay writes no Forgejo issue comment or label. The Forgejo automerge and close-on-merge sweeps never trust a label or PR from `contributor_login`. A Forgejo PR is credited to a task only from that task's `hive-task/<task id>` branch.
+
+## 2026-12-01 (v5.407.7)
+
+### Security
+
+- Prevent agent pull requests from being retargeted or opened onto a person's pull request branch without the required merge-commit exemption; GitLab listings now reject invalid pagination headers rather than silently returning incomplete results.
+
 ## 2026-12-01 (v5.407.6)
 
 ### Fixed

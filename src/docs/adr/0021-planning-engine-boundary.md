@@ -39,8 +39,9 @@ properties the current runner guarantees:
 - **Stage receipts.** `spektacular.BuildReceipt`
   (`src/pkg/spektacular/receipt.go`) builds an
   `outputschema.StageReceipt` only from the status document and the lease.
-  The receipt has `ContractRevision = "spektacular-status/v1"`,
-  `Engine{Name: "spektacular", Version: "spektacular-pr-45"}`, an
+  The receipt has `ContractRevision = "spektacular-status/v2"`,
+  `Engine{Name: "spektacular", Version: <PinnedVersion>}` (v1 and
+  `spektacular-pr-45` until hivecommons/hive#20858), an
   `InputRevision` that hashes kind, name, `document_status`, `current_step`,
   `completed_steps`, and `closed_at` (but not `updated_at`), and an
   `ExecutionKey` derived from run key, stage, and generation.
@@ -66,7 +67,8 @@ and the `Attr*` keys are asserted equal in tests.
 ## Baseline engine: the current CLI contract
 
 This is the `spektacular` engine. Its contract revision is
-`spektacular-status/v1`. All verbs run with `cwd` set to the stage's resolved
+`spektacular-status/v2` (the top-level `status <name> --format json` report;
+v1 was the per-kind status verb removed upstream in 0.25.0). All verbs run with `cwd` set to the stage's resolved
 `WorkDir`, print JSON on stdout, and exit non-zero with a JSON error envelope
 on failure. Hive never passes `--json`.
 
@@ -107,7 +109,7 @@ package planengine
 type Engine interface {
 	// Name is the registry name and the receipt Engine.Name ("spektacular").
 	Name() string
-	// ContractRevision is stamped on every receipt ("spektacular-status/v1").
+	// ContractRevision is stamped on every receipt ("spektacular-status/v2").
 	ContractRevision() string
 	// Probe reports presence/version for the dashboard status card.
 	Probe(ctx context.Context) (ProbeResult, error)
@@ -151,7 +153,9 @@ The stage observer is the current `Runner` poll loop, `leaseAdapter`, and
   `ContractRevision`, `Engine.Name`, and `Engine.Version` from it. For
   `spektacular` the receipt stays byte-identical: `"spektacular-status/v1"`,
   `"spektacular"`, `"spektacular-pr-45"`. The `Provenance.Query` text is
-  supplied by the engine.
+  supplied by the engine (`ProvenanceEngine`). hivecommons/hive#20858 later
+  moved the receipt to `"spektacular-status/v2"`, the pinned CLI version and
+  the query `spektacular status <name> --format json`.
 - The `LeaseRegistry`, `Registry`, `Stage`, `Attr*` keys, `Refuse*`
   constants, and `TickResult` do not change.
 
@@ -276,4 +280,5 @@ runs:
   it?
 - Should the baseline engine report its real CLI version in
   `Engine.Version` instead of `spektacular-pr-45`? That would change receipt
-  bytes, so it needs its own contract revision.
+  bytes, so it needs its own contract revision. Resolved by
+  hivecommons/hive#20858: `spektacular-status/v2` stamps the pinned release.

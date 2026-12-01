@@ -1,4 +1,6 @@
 level: 3
+requires:
+  - github-app-permissions
 name: Quality-Gated
 description: 'Quality-gated feedback. Quality is the only write-enabled lane: it opens GitHub issues and hold-gated PRs about testing, coverage, and CI infrastructure. Supervisor, scanner, ci-maintainer, guide, and brainstorm remain advisory, and no agent merges.
 

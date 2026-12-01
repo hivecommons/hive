@@ -865,10 +865,11 @@ func (s *Server) contributeRefusedRepositories() []contributeRefusedRepository {
 		if u, err := url.Parse(cfg.ForgeURLForRepo(full)); err == nil {
 			host = strings.ToLower(u.Host)
 		}
+		_, _, _, eligible := contributorRepoIdentity(cfg, full)
 		reason := ""
 		switch {
-		case !cfg.RepoOnGitHub(full):
-			reason = filterUnsupportedForge
+		case !eligible:
+			reason = contributorRepoRefusal(cfg, full)
 		case config.RepoMatchesAny(r.full, r.name, disabled):
 			reason = filterDisabledRepo
 		default:
@@ -888,10 +889,8 @@ func (s *Server) contributeRefusedRepositories() []contributeRefusedRepository {
 func (s *Server) contributeEligibleRepositories() []contributeRepository {
 	repos, cfg := s.contributeMonitoredRepos()
 
-	host := repoScopeDefaultHost
 	var disabled []string
 	if cfg != nil {
-		host = cfg.GitHub.Forge()
 		disabled = cfg.Hub.DisabledRepos
 	}
 	out := make([]contributeRepository, 0, len(repos))
@@ -901,26 +900,60 @@ func (s *Server) contributeEligibleRepositories() []contributeRepository {
 		if full == "" || !strings.Contains(full, "/") {
 			continue
 		}
-		// Contributor credentials are minted by the GitHub App.
-		if !cfg.RepoOnGitHub(full) {
+		forge, host, _, eligible := contributorRepoIdentity(cfg, full)
+		if !eligible {
 			continue
 		}
 		if config.RepoMatchesAny(r.full, r.name, disabled) {
 			continue
 		}
-		id := repoScopeID(repoScopeDefaultForge, host, full)
+		id := repoScopeID(forge, host, full)
 		if seen[id] {
 			continue
 		}
 		seen[id] = true
 		out = append(out, contributeRepository{
 			ID:       id,
-			Forge:    repoScopeDefaultForge,
+			Forge:    forge,
 			Host:     strings.ToLower(host),
 			FullName: full,
 		})
 	}
 	return out
+}
+
+// contributorRepoIdentity is shared by the catalog, queue and selector. A
+// Forgejo integration must be scoped to this exact repository; a general forge
+// credential or an integration for another repository is never sufficient.
+func contributorRepoIdentity(cfg *config.Config, repo string) (forge, host, forgeURL string, eligible bool) {
+	if cfg == nil || cfg.RepoOnGitHub(repo) {
+		host = repoScopeDefaultHost
+		if cfg != nil {
+			host = cfg.GitHub.Forge()
+		}
+		return repoScopeDefaultForge, host, "", true
+	}
+	if cfg.ForgeKindForRepo(repo) != config.ForgeForgejo {
+		return "", "", "", false
+	}
+	if _, err := forgejoTaskAudience(cfg, repo); err != nil {
+		return "", "", "", false
+	}
+	forgeURL = cfg.ForgeURLForRepo(repo)
+	u, err := url.Parse(forgeURL)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || cfg.CheckForgeTokenHost(repo) != nil {
+		return "", "", "", false
+	}
+	return config.ForgeForgejo, strings.ToLower(u.Host), forgeURL, true
+}
+
+// contributorRepoRefusal distinguishes unsupported forges from a Forgejo
+// repository that cannot be scoped to a configured integration credential.
+func contributorRepoRefusal(cfg *config.Config, repo string) string {
+	if cfg != nil && cfg.ForgeKindForRepo(repo) == config.ForgeForgejo {
+		return filterMissingForgejoCredential
+	}
+	return filterUnsupportedForge
 }
 
 // handleContributeRepositories serves GET /api/contribute/repositories

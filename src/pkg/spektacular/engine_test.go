@@ -17,8 +17,15 @@ import (
 
 func TestEngine_IdentityAndArtifactNames(t *testing.T) {
 	e := NewEngine("spektacular", (&scriptedExec{}).exec)
-	if e.Name() != "spektacular" || e.ContractRevision() != "spektacular-status/v1" || e.EngineVersion() != "spektacular-pr-45" {
+	if e.Name() != "spektacular" || e.ContractRevision() != "spektacular-status/v2" || e.EngineVersion() != PinnedVersion {
 		t.Fatalf("engine identity = %q %q %q", e.Name(), e.ContractRevision(), e.EngineVersion())
+	}
+	// The receipt names the one status verb the pinned release has, for a
+	// spec and a plan alike (hivecommons/hive#20858).
+	for _, kind := range []string{KindSpec, KindPlan} {
+		if got, want := e.ProvenanceQuery(kind, testRunKey), "spektacular status "+testRunKey+" --format json"; got != want {
+			t.Fatalf("%s provenance query = %q, want %q", kind, got, want)
+		}
 	}
 	// A worksource run key becomes the CLI-safe slug; every other spelling
 	// reduces to the bare artifact name.

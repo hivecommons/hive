@@ -402,8 +402,11 @@ RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
 # `status <name> --format json` and `plan file read <name> plan`
 # (src/pkg/spektacular, whose PinnedVersion must match). spektacular never
 # calls an LLM itself, so Inbox -> RFC always hands the item to an agent
-# (inbox.spek.agent). Download failures are tolerated (the agent prompt then
-# says to install it); checksum mismatches hard-fail the build.
+# (inbox.spek.agent). Download failures are tolerated, as on v5 (the Inbox
+# agent prompt then says to install it; the startup probe reports the binary
+# absent and the runs hub executor fails each stage naming it rather than
+# launching an agent, hivecommons/hive#20858). Checksum mismatches, and a
+# downloaded binary that cannot run `--version`, hard-fail the build.
 # Bump note: see src/docs/cli-pins.md (spektacular row); update the version,
 # both digests (from the release's checksums.txt) and
 # spektacular.PinnedVersion together. pkg/spektacular/pin_test.go fails when
@@ -422,6 +425,7 @@ RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" && \
       echo "${SPEK_SHA256}  /tmp/spek-dl/spektacular.tar.gz" | sha256sum -c - && \
       tar xz -C /usr/local/bin -f /tmp/spek-dl/spektacular.tar.gz spektacular && \
       chmod +x /usr/local/bin/spektacular && \
+      /usr/local/bin/spektacular --version && \
       rm -rf /tmp/spek-dl; \
     else \
       echo "WARN: spektacular download failed - skipping (Inbox falls back to inbox.spek.agent)"; \

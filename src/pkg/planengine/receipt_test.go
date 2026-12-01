@@ -63,7 +63,7 @@ func TestBuildReceipt_FallsBackWhenStatusLacksTimes(t *testing.T) {
 	if withID.Artifacts[0].Path != "spec/20260922132517-a1b2c3d4-new" || withID.InputRevision == a.InputRevision {
 		t.Fatalf("artifact_id was not used as receipt join key: %+v", withID)
 	}
-	if !strings.Contains(a.Provenance.Query, "spektacular spec status "+testRunKey) || strings.Contains(a.Provenance.Query, "--json") {
+	if a.Provenance.Query != "spektacular status "+testRunKey+" --format json" {
 		t.Fatalf("provenance query = %q", a.Provenance.Query)
 	}
 }
@@ -92,7 +92,7 @@ func TestBuildReceipt_SpektacularGolden(t *testing.T) {
 	if string(got) != strings.TrimRight(string(want), "\n") {
 		t.Fatalf("receipt JSON moved.\n got: %s\nwant: %s", got, want)
 	}
-	if receipt.ContractRevision != "spektacular-status/v1" || receipt.Engine.Name != "spektacular" || receipt.Engine.Version != "spektacular-pr-45" {
+	if receipt.ContractRevision != "spektacular-status/v2" || receipt.Engine.Name != "spektacular" || receipt.Engine.Version != "0.35.0" {
 		t.Fatalf("engine identity = %+v %q", receipt.Engine, receipt.ContractRevision)
 	}
 }
@@ -110,6 +110,18 @@ func TestBuildReceipt_UnversionedEngine(t *testing.T) {
 		t.Fatalf("artifact description = %q", receipt.Artifacts[0].Description)
 	}
 }
+
+// An engine whose ProvenanceQuery is empty gets the neutral query.
+func TestBuildReceipt_EmptyProvenanceQueryFallsBack(t *testing.T) {
+	receipt := BuildReceipt(emptyProvenanceEngine{bareEngine{name: "otherplanner"}}, Stage{RunKey: testRunKey, Stage: StagePlan}, doc(KindPlan, testRunKey, DocumentFinal), t0)
+	if receipt.Provenance.Query != "otherplanner plan status "+testRunKey {
+		t.Fatalf("provenance query = %q", receipt.Provenance.Query)
+	}
+}
+
+type emptyProvenanceEngine struct{ bareEngine }
+
+func (emptyProvenanceEngine) ProvenanceQuery(string, string) string { return "" }
 
 // bareEngine implements the Engine interface and nothing else: no artifact
 // naming and no version, so it pins the neutral defaults.

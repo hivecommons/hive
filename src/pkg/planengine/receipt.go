@@ -74,7 +74,7 @@ func BuildReceipt(engine Engine, st Stage, status ArtifactStatus, now time.Time)
 		ResultClass:      outputschema.ReceiptResultCompleted,
 		StartedAt:        started.UTC().Format(time.RFC3339Nano),
 		EndedAt:          ended.UTC().Format(time.RFC3339Nano),
-		Provenance:       &proof.Provenance{Query: engine.Name() + " " + status.Kind + " status " + status.Name},
+		Provenance:       &proof.Provenance{Query: provenanceQuery(engine, status.Kind, status.Name)},
 		Artifacts:        artifacts,
 	}
 }

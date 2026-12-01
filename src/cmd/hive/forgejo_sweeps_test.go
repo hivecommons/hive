@@ -135,6 +135,13 @@ func TestForgejoSweeperFor(t *testing.T) {
 	if s.Gate != nil {
 		t.Error("no write-back gate given: want a nil Gate")
 	}
+	if len(s.ContributorLogins) != 0 {
+		t.Errorf("no integration: ContributorLogins = %v, want none", s.ContributorLogins)
+	}
+	cfg.Forgejo.Integration = &config.ForgejoIntegrationConfig{ContributorLogin: "relay-bot"}
+	if got := forgejoSweeperFor(cfg, forgejoSweepDeps{}).ContributorLogins; len(got) != 1 || got[0] != "relay-bot" {
+		t.Errorf("ContributorLogins = %v, want [relay-bot]", got)
+	}
 	t.Setenv(testForgejoTokenEnv, "fj-secret")
 	stubForgejoSweepAPI(t, &sweepAPIStub{}, nil)
 	if _, err := s.API("widgets"); err != nil {
