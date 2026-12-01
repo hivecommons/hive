@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/upstreamwatch"
@@ -102,5 +105,43 @@ func TestUpstreamWatchTruncatedAdvice(t *testing.T) {
 	later := upstreamWatchTruncatedAdvice("widgets", false)
 	if !strings.Contains(later, "upstream_watch.repos.widgets.start_from") || !strings.Contains(later, upstreamWatchStatePath) {
 		t.Errorf("advice with history = %q", later)
+	}
+}
+
+// The upstream-port kick reads the presence verdict the watch recorded in its
+// state file for the issue's own repo, upstream ref and issue number
+// (hivecommons/hive#20911); a short or full repo name both resolve, and
+// anything it cannot read is unknown.
+func TestUpstreamPresenceLookup(t *testing.T) {
+	v := &upstreamwatch.PresenceVerdict{Present: true, ForkSHA: "f1b2c3d4e5f60718", How: "same patch, matched by subject",
+		CheckedAt: time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)}
+	store := upstreamwatch.NewFileStore(filepath.Join(t.TempDir(), "upstream-watch.json"))
+	if err := store.Save(upstreamwatch.State{"widgets": {Upstream: "up/widgets", Refs: map[string]*upstreamwatch.RefRecord{
+		"upstream#41": {Ref: "upstream#41", Status: upstreamwatch.StatusFiled, IssueNumber: 7, Presence: v},
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	lookup := upstreamPresenceLookup("acme", store.Load)
+	for _, repo := range []string{"acme/widgets", "widgets", "ACME/Widgets"} {
+		if got, ok := lookup(repo, 7, "up/widgets#41"); !ok || got.ForkSHA != v.ForkSHA || !got.Present || !got.CheckedAt.Equal(v.CheckedAt) {
+			t.Errorf("lookup(%q) = %+v %v, want the recorded verdict", repo, got, ok)
+		}
+	}
+	for _, tc := range []struct {
+		repo   string
+		number int
+		marker string
+	}{
+		{"other/widgets", 7, "up/widgets#41"},
+		{"acme/widgets", 8, "up/widgets#41"},
+		{"acme/widgets", 7, "up/widgets#42"},
+	} {
+		if got, ok := lookup(tc.repo, tc.number, tc.marker); ok {
+			t.Errorf("lookup(%+v) = %+v, want unknown", tc, got)
+		}
+	}
+	broken := upstreamPresenceLookup("acme", func() (upstreamwatch.State, error) { return nil, errors.New("corrupt") })
+	if _, ok := broken("acme/widgets", 7, "up/widgets#41"); ok {
+		t.Error("an unreadable state file produced a verdict")
 	}
 }
