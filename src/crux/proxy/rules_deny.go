@@ -37,6 +37,11 @@ type denyRule struct {
 //     deny (GraphQLAllowed treats it as a mutation), so neither REST nor GraphQL
 //     is an agent-reachable merge bypass.
 //
+// An opted-in reference repo (reference_repos.go) is the exception: its PR
+// write carries the policy's own credential, not the hive's, and the MITM
+// skips these rules for it (github_proxy_mitm.go, referenceWrite). These are
+// REST rules: a GraphQL createPullRequest is classified by GraphQLAllowedCaps.
+//
 // In BOTH cases the hive's OWN call (CreatePR / MergePR) does NOT traverse this
 // agent proxy — it originates from the hive process (owner UID), which the
 // forced-egress iptables redirect exempts — so the relay is unaffected.

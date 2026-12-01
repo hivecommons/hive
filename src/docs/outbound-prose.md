@@ -79,11 +79,14 @@ debug line records the agent, method, path and the number of fields and dashes
 changed, never the text.
 
 After the prose filter, the proxy also signs an agent's own PR body writes
-(`src/crux/proxy/pr_signature.go`): a REST `POST /repos/{o}/{r}/pulls`, a
-`PATCH /repos/{o}/{r}/pulls/{n}` that sends a `body`, and a GraphQL
-`createPullRequest` or `updatePullRequest` whose input carries a `body`. The
-body ends with exactly one current attribution trailer as its last non-blank
-line, as on the PRs the hive's relays write
+(`src/crux/proxy/pr_signature.go`): a GraphQL `createPullRequest` or
+`updatePullRequest` whose input carries a `body`, a REST
+`PATCH /repos/{o}/{r}/pulls/{n}` that sends a `body`, and a REST
+`POST /repos/{o}/{r}/pulls`. That REST create reaches the proxy's signing step
+only on an opted-in reference repo; on a managed repo it is hard-denied and the
+agent opens PRs through `hive-open-pr`. The body ends with exactly one current
+attribution trailer as its last non-blank line, by the same rule as the PRs the
+hive's relays write
 ([hive-open-pr.md](hive-open-pr.md#the-opened-pr-carries-an-attribution-trailer)).
 An edit is signed only on a PR the hive's App authored; a person's PR, a
 title-only or state-only edit, and the hive's own control-plane requests pass

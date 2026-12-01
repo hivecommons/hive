@@ -6,7 +6,10 @@ import "strconv"
 //
 // An agent opens a PR on GitHub only through this client: the pr-request
 // relay (hive-open-pr) and the sandbox path (CreateAgentPR). The proxy
-// hard-denies a direct POST /pulls. Both paths ask the gate first and refuse,
+// hard-denies a direct REST POST /pulls on a managed repo (an opted-in
+// reference repo skips it); a direct GraphQL createPullRequest is gated by
+// mode and write_surface.enforce instead and does not reach this gate. Both
+// paths ask the gate first and refuse,
 // with an agent_write_refused audit entry, when the repo's mode forbids the
 // PR. The gate is the hive's: it reads the live config and, for
 // workflow_only, the hive's own record of workflow hand-offs.

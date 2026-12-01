@@ -416,23 +416,27 @@ func (c *Client) handleOnePRRequest(ctx context.Context, path string, nowFn func
 	}
 
 	// Per-repo pause (#6203). Checked here, immediately after authorization and
-	// before any GitHub call, because this relay is the ONLY way an agent can
-	// open a PR: the proxy hard-denies direct POST /pulls for every mode, and
-	// the hive's own fulfilment does not traverse the proxy. Without this gate
-	// a paused repo still received agent PRs. It runs ahead of the claim and
-	// content gates below so a request against a quiet repo is told the repo is
-	// paused rather than being sent away to fix a request the hive would refuse
-	// anyway — and so a paused repo spends no API quota on validation.
+	// before any GitHub call, because this relay is the sanctioned way an
+	// agent opens a PR: the proxy hard-denies a direct REST POST /pulls on a
+	// managed repo for every mode (crux/proxy/rules_deny.go), and the hive's
+	// own fulfilment does not traverse the proxy. Not every direct create is
+	// closed: an opted-in reference repo skips that deny, and a GraphQL
+	// createPullRequest is gated by mode and write_surface.enforce, not by
+	// it. Without this gate a paused repo still received agent PRs. It runs
+	// ahead of the claim and content gates below so a request against a quiet
+	// repo is told the repo is paused rather than being sent away to fix a
+	// request the hive would refuse anyway — and so a paused repo spends no
+	// API quota on validation.
 	if c.RepoIsPaused(req.Repo) {
 		c.rejectPRRequest(path, req, "repo-pause", RepoPausedReason(req.Repo), nowFn)
 		return
 	}
 
 	// Per-repo agent scope (#6204). Checked here before any GitHub call, because
-	// this relay is the ONLY way an agent can open a PR: the proxy hard-denies
-	// direct POST /pulls for every mode, and the hive's own fulfilment does not
-	// traverse the proxy. Without this gate a specialist could open PRs on
-	// repositories it was never defined for.
+	// this relay is the sanctioned way an agent opens a PR (see the repo-pause
+	// gate above for the direct creates the proxy does not deny). Without
+	// this gate a specialist could open PRs on repositories it was never
+	// defined for.
 	if !c.AgentServesRepo(req.Agent, req.Repo) {
 		c.rejectPRRequest(path, req, "repo-scope", AgentRepoScopeReason(req.Agent, req.Repo), nowFn)
 		return
@@ -566,8 +570,10 @@ func (c *Client) handleOnePRRequest(ctx context.Context, path string, nowFn func
 	// invoked for this agent, end the PR body with its signature line when
 	// the toggle is on (EnsurePRSignature: the only signature, last, replacing
 	// a stale or legacy one the agent wrote), and — below, on success —
-	// record the audit entry unconditionally. This choke point covers every
-	// agent regardless of CLI, because the proxy hard-denies direct POST /pulls.
+	// record the audit entry unconditionally. A PR an agent creates directly
+	// (a GraphQL createPullRequest, or a REST create on an opted-in reference
+	// repo; a managed repo's REST create is hard-denied) is signed by the
+	// proxy instead (crux/proxy/pr_signature.go).
 	meta := c.attributionMeta(req.Agent)
 	meta.RequestedBy = c.resolveRequestedBy(ctx, req.Repo, title, body, req.IssueN)
 	body = c.relayBody(req.Agent, body)

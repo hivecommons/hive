@@ -22,6 +22,14 @@ import (
 // and the agent is known, so it ends every such body with the agent's
 // current signature (prosefilter.EnsurePRSignature) the way the relays do.
 //
+// Direct creates reach here two ways: a GraphQL createPullRequest (gated by
+// mode and write_surface.enforce, not by the REST hard deny) and a REST POST
+// /pulls on an opted-in reference repo, which skips that deny
+// (reference_repos.go). A managed repo's REST create is refused before this
+// runs (rules_deny.go), so its PRs come from hive-open-pr, already signed.
+// On a reference repo the signature is also how the remote own-item
+// follow-up finds the agent to route the PR's comments to.
+//
 // Only a body the request actually sets is touched: a PATCH or mutation
 // that changes the title or state alone is forwarded as sent, never given a
 // body. An edit is signed only on a PR the hive opened (hiveAuthoredPR): a

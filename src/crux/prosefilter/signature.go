@@ -119,16 +119,33 @@ func EnsurePRSignature(body, signature string) string {
 	return out + "\n\n" + sig
 }
 
-// KeepPRSignatureLast re-places body's own signature (its last signature
-// line outside fenced code) at the end, for a hive edit that appended a line
-// below it. A body with no signature line is returned byte-identical.
-func KeepPRSignatureLast(body string) string {
-	lines := strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
+// lastPRSignatureLine is the index of body's last signature line outside
+// closed fenced code, the lines EnsurePRSignature removes, or -1.
+func lastPRSignatureLine(lines []string) int {
 	fenced := fencedLines(lines)
 	for i := len(lines) - 1; i >= 0; i-- {
 		if !fenced[i] && IsPRSignatureLine(lines[i]) {
-			return EnsurePRSignature(body, lines[i])
+			return i
 		}
+	}
+	return -1
+}
+
+// HasPRSignatureLine reports whether body carries a signature line by the
+// rule EnsurePRSignature removes by: outside closed fenced code, the
+// trimmed line opens with either prefix followed by a key=value field.
+func HasPRSignatureLine(body string) bool {
+	return lastPRSignatureLine(strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")) >= 0
+}
+
+// KeepPRSignatureLast re-places body's own signature (its last signature
+// line, as HasPRSignatureLine reads it) at the end, for a hive edit that
+// appended a line below it. A body with no signature line is returned
+// byte-identical.
+func KeepPRSignatureLast(body string) string {
+	lines := strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
+	if i := lastPRSignatureLine(lines); i >= 0 {
+		return EnsurePRSignature(body, lines[i])
 	}
 	return body
 }

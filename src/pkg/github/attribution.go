@@ -377,6 +377,15 @@ func EnsurePRSignature(body string, m InvocationMeta) string {
 	return cruxprose.EnsurePRSignature(body, m.Trailer())
 }
 
+// HasPRSignatureLine reports whether body carries a PR signature line by the
+// rule EnsurePRSignature removes by (cruxprose.HasPRSignatureLine): outside
+// closed fenced code, a trimmed line opening with the prefix and a key=value
+// field. Use it, not HasAttributionLine, to decide whether a PR body is
+// already signed.
+func HasPRSignatureLine(body string) bool {
+	return cruxprose.HasPRSignatureLine(body)
+}
+
 // KeepPRSignatureLast moves body's own signature line back to the end after
 // a hive edit appended a line below it (`Fixes #N`, a marker). A body with
 // no signature line is returned unchanged.
@@ -798,8 +807,11 @@ func (c *Client) ReconcilePRAttribution(ctx context.Context, prURL string, meta 
 	// A contributor's own line is kept (the hub's metadata may know less
 	// than the contributor's launch did) but moved last; a body without one
 	// gets meta's.
+	// One rule decides "already signed" and what EnsurePRSignature
+	// removes (HasPRSignatureLine): a prose line merely starting with the
+	// prefix does not count, an indented signature does.
 	newBody := KeepPRSignatureLast(body)
-	if !HasAttributionLine(body) {
+	if !HasPRSignatureLine(body) {
 		newBody = EnsurePRSignature(body, meta)
 	}
 	if newBody == body {
