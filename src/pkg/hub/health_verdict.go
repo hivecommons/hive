@@ -61,6 +61,46 @@ type HealthVerdict struct {
 	staleOutput bool
 }
 
+type hostedPodIncidentView struct {
+	Reason        string    `json:"reason"`
+	Node          string    `json:"node,omitempty"`
+	Since         time.Time `json:"since"`
+	CSICorrelated bool      `json:"csiCorrelated,omitempty"`
+}
+
+func hostedPodView(incident hostedPodIncident) *hostedPodIncidentView {
+	return &hostedPodIncidentView{
+		Reason:        incident.Reason,
+		Node:          incident.Node,
+		Since:         incident.Since,
+		CSICorrelated: incident.CSICorrelated,
+	}
+}
+
+func hostedPodIncidentReason(incident hostedPodIncident) string {
+	reason := "No ready hosted pods"
+	if incident.Reason != "" {
+		reason += ": " + incident.Reason
+	}
+	if incident.Node != "" {
+		reason += " (node " + incident.Node + ")"
+	}
+	if incident.CSICorrelated {
+		reason += " — FailedMount also affects other hives on this node"
+	}
+	return reason
+}
+
+func hostedPodVerdict(incident hostedPodIncident, queuedWork, level int) *HealthVerdict {
+	return &HealthVerdict{
+		State:       HealthStateRed,
+		Reason:      hostedPodIncidentReason(incident),
+		OutputKind:  outputKindForLevel(level),
+		QueuedWork:  queuedWork,
+		Remediation: &Remediation{Action: "Inspect the hosted pod and node events", Surface: "Kubernetes"},
+	}
+}
+
 // hiveHealthFor computes the verdict for one registry entry. rollup is the
 // already-computed agent fleet rollup (Known/Running/Expected/Problems);
 // queuedWork is ActionableIssues+ActionablePRs; app is the GitHub App health.

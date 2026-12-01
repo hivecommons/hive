@@ -1,0 +1,1 @@
+- Fleet health alerts operators when a hosted hive has no ready pod beyond the configured threshold, including pod failure reasons and suspected shared node or CSI failures.
