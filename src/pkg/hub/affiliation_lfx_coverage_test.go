@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -79,6 +80,9 @@ func TestLFXFleetFromHeartbeatShapedRecords(t *testing.T) {
 		{ID: "hosted-hivecommons-hive-ab12", Org: "hivecommons", Repos: []string{"hive"}, PrimaryRepo: "hive", GitHubHost: "github.com"},
 		{ID: "selfhosted-1", Org: "selfhost", Repos: []string{"tool"}, PrimaryRepo: "tool", GitHubHost: "github.com", ForgeKind: "github"},
 		{ID: "selfhosted-old", Org: "oldspoke", Repos: []string{"maybe-ghe"}, PrimaryRepo: "maybe-ghe"},
+		// A Forgejo spoke older than forge_kind: the github.com default
+		// host and no kind. It must not count as GitHub.
+		{ID: "selfhosted-forgejo", Org: "fjorg", Repos: []string{"fjrepo"}, PrimaryRepo: "fjrepo", GitHubHost: "github.com"},
 	}
 	f := &fakeLFXClient{listing: lfxListing(
 		"hive-commons", "https://github.com/hivecommons/hive",
@@ -96,10 +100,10 @@ func TestLFXFleetFromHeartbeatShapedRecords(t *testing.T) {
 		t.Fatalf("fleet_public_repos = %d, want 5 (hive, docs, dibs, console, selfhost/tool)", rep.FleetRepos)
 	}
 	want := lfxFleetSkips{
-		Hives:            9,
+		Hives:            10,
 		PrivateRepos:     1,
 		GHEHives:         1,
-		UnknownHostHives: 1,
+		UnknownHostHives: 2,
 		OtherForgeHives:  1,
 		PlaceholderHives: 1,
 		NoRepoHives:      1,
@@ -114,7 +118,7 @@ func TestLFXFleetFromHeartbeatShapedRecords(t *testing.T) {
 	}
 
 	// GitHub was asked only about repos of hives on github.com.
-	for _, never := range []string{"corp/internal-tool", "oldspoke/maybe-ghe", "glgroup/glrepo", "available-slot-ij90/placeholder"} {
+	for _, never := range []string{"corp/internal-tool", "oldspoke/maybe-ghe", "fjorg/fjrepo", "glgroup/glrepo", "available-slot-ij90/placeholder"} {
 		if _, known := checker.verdict(never); known {
 			t.Errorf("checked %s with GitHub", never)
 		}
@@ -123,12 +127,12 @@ func TestLFXFleetFromHeartbeatShapedRecords(t *testing.T) {
 	rec := httptest.NewRecorder()
 	s.handleAdminLFXProjects(rec, httptest.NewRequest(http.MethodGet, "/api/saas/admin/lfx-insights-projects", nil))
 	body := rec.Body.String()
-	for _, leaked := range []string{"secret-sauce", "internal-tool", "maybe-ghe", "glrepo", "available-slot", lfxTestToken} {
+	for _, leaked := range []string{"secret-sauce", "internal-tool", "maybe-ghe", "fjrepo", "glrepo", "available-slot", lfxTestToken} {
 		if strings.Contains(body, leaked) {
 			t.Errorf("admin report names %q:\n%s", leaked, body)
 		}
 	}
-	if !strings.Contains(body, `"fleet_skipped":{"hives":9,"private_repos":1,"unverified_repos":0,"ghe_hives":1`) {
+	if !strings.Contains(body, `"fleet_skipped":{"hives":10,"private_repos":1,"unverified_repos":0,"ghe_hives":1`) {
 		t.Errorf("admin report lacks the skip counts:\n%s", body)
 	}
 }
@@ -182,9 +186,10 @@ func TestLFXColdVisibilityCacheVerifiedOverPasses(t *testing.T) {
 }
 
 // TestDibsVerifyUnknownBoundedAndRateLimited: verifyUnknown checks at most
-// its bound, skips repos with a verdict, and stops at the first transient
-// failure. A failed check is not a known verdict, is not retried inside its
-// retry-after, and is retried after it.
+// its bound, skips repos with a verdict, and stops after
+// verifyUnknownMaxFailures transient failures in a row. A failed check is
+// not a known verdict, is not retried inside its retry-after, and is retried
+// after it, behind never-checked repos.
 func TestDibsVerifyUnknownBoundedAndRateLimited(t *testing.T) {
 	gh := newFakeGitHubAPI(t, map[string]string{"o/a": "public", "o/b": "private", "o/c": "public"})
 	c := newTestDibsChecker(gh.srv.URL)
@@ -204,8 +209,9 @@ func TestDibsVerifyUnknownBoundedAndRateLimited(t *testing.T) {
 
 	gh.failAll.Store(true)
 	before := gh.requests.Load()
-	if n := c.verifyUnknown(t.Context(), []string{"o/c", "o/d", "o/e"}, 10); n != 1 || gh.requests.Load() != before+1 {
-		t.Fatalf("a failing GitHub got %d checks, want 1 then stop", gh.requests.Load()-before)
+	if n := c.verifyUnknown(t.Context(), []string{"o/c", "o/d", "o/e", "o/f", "o/g"}, 10); n != verifyUnknownMaxFailures ||
+		gh.requests.Load() != before+verifyUnknownMaxFailures {
+		t.Fatalf("a failing GitHub got %d checks, want %d then stop", gh.requests.Load()-before, verifyUnknownMaxFailures)
 	}
 	if _, known := c.verdict("o/c"); known {
 		t.Fatal("a failed check reads as a known verdict")
@@ -329,7 +335,8 @@ func TestLFXListingWalkKeepsProgressOnError(t *testing.T) {
 	f.mu.Lock()
 	f.listErr = nil
 	f.mu.Unlock()
-	clk.advance(lfxProjectMapRetry)
+	// Past the retry window, and past the hour the failed request counts in.
+	clk.advance(time.Hour)
 	if err := a.refreshProjects(t.Context(), f, cfg, []string{"o/r5"}); err != nil {
 		t.Fatal(err)
 	}
@@ -404,5 +411,65 @@ func TestLFXFirstWalkWarnsWhileReading(t *testing.T) {
 	}
 	if lfxProjectsWarnings(lfxInsightsConfig{}, st) != nil {
 		t.Fatal("warnings with the derivation off")
+	}
+}
+
+// TestDibsVerifyUnknownFailingRepoDoesNotStarve: a repo GitHub always fails
+// on is retried behind never-checked repos, so it cannot stop the others
+// from being verified on every pass.
+func TestDibsVerifyUnknownFailingRepoDoesNotStarve(t *testing.T) {
+	var mu sync.Mutex
+	asked := []string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		repo := strings.TrimPrefix(r.URL.Path, "/repos/")
+		mu.Lock()
+		asked = append(asked, repo)
+		mu.Unlock()
+		if repo == "o/broken" {
+			w.WriteHeader(http.StatusUnavailableForLegalReasons)
+			return
+		}
+		fmt.Fprint(w, `{"private":false}`)
+	}))
+	defer srv.Close()
+	c := newTestDibsChecker(srv.URL)
+	clk := newLFXTestClock()
+	c.now = clk.now
+
+	_ = c.verifyUnknown(t.Context(), []string{"o/broken", "o/a"}, 1)
+	clk.advance(dibsPublicCheckErrTTL)
+	// o/broken is due a retry, o/b and o/c were never checked: they go first.
+	if n := c.verifyUnknown(t.Context(), []string{"o/broken", "o/b", "o/c"}, 2); n != 2 {
+		t.Fatalf("checked %d, want 2", n)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{"o/broken", "o/b", "o/c"}; !reflect.DeepEqual(asked, want) {
+		t.Fatalf("asked %v, want %v", asked, want)
+	}
+}
+
+// TestLFXListingWalkEndsWhenBoundLowered: lowering the page bound below a
+// walk in progress ends the walk as truncated instead of stalling it.
+func TestLFXListingWalkEndsWhenBoundLowered(t *testing.T) {
+	clearLFXEnv(t)
+	clk := newLFXTestClock()
+	var listing []lfxinsights.ProjectRepositories
+	for i := range 6 {
+		listing = append(listing, lfxListing(fmt.Sprintf("p%d", i), fmt.Sprintf("https://github.com/o/r%d", i))...)
+	}
+	f := &fakeLFXClient{listing: listing, listPageSize: 1}
+	a := &lfxAffiliator{now: clk.now}
+	cfg := lfxInsightsConfig{AutoProjects: true, ProjectMapTTL: lfxProjectMapTTLDefault, MaxProjects: lfxMaxProjectsDefault,
+		HourlyLimit: 6, ListMaxPages: lfxListMaxPagesDefault}
+	_ = a.refreshProjects(t.Context(), f, cfg, nil)
+	cfg.ListMaxPages = 2
+	clk.advance(time.Hour)
+	step, err := a.advanceListing(t.Context(), f, cfg)
+	if err != nil || !step.completed || !step.truncated {
+		t.Fatalf("step = %+v, err %v; want a truncated finish", step, err)
+	}
+	if f.pagesServed() != 3 {
+		t.Fatalf("pages served = %d, want no read past the bound", f.pagesServed())
 	}
 }
