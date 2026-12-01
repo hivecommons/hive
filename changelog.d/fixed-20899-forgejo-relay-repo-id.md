@@ -1,0 +1,1 @@
+- Contributor relay: `HIVE_REPO_SCOPE` now accepts Forgejo repository ids spelled `forgejo/<host>/<owner>/<repo>`, the same spelling the hub uses, so a Forgejo repository scope matches the hub instead of failing with "Invalid HIVE_REPO_SCOPE repository" ([#20899](https://github.com/hivecommons/hive/issues/20899)).
