@@ -13,8 +13,8 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/hivecommons/hive/crux/api"
-	"github.com/hivecommons/hive/crux/lanes"
+	"github.com/hivecommons/crux/api"
+	"github.com/hivecommons/crux/lanes"
 	"github.com/hivecommons/hive/pkg/governor"
 )
 

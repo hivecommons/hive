@@ -4,7 +4,7 @@ import (
 	"crypto/tls"
 	"net"
 
-	"github.com/hivecommons/hive/crux/proxy"
+	"github.com/hivecommons/crux/proxy"
 )
 
 // wireSandboxInferenceRelay starts the sandbox inference listener when

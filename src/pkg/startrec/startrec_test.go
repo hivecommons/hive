@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hivecommons/hive/crux/logread"
+	"github.com/hivecommons/crux/logread"
 	"github.com/hivecommons/hive/internal/testutil"
 )
 

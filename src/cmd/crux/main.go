@@ -17,8 +17,8 @@ import (
 	"io"
 	"os"
 
-	"github.com/hivecommons/hive/crux/cli"
-	"github.com/hivecommons/hive/crux/telemetry"
+	"github.com/hivecommons/crux/cli"
+	"github.com/hivecommons/crux/telemetry"
 )
 
 // version is what --version reports; set with -ldflags "-X main.version=…".

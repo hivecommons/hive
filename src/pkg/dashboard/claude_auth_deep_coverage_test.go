@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hivecommons/hive/crux/claude"
+	"github.com/hivecommons/crux/claude"
 )
 
 // stubClaudeSeams overrides the package-level seams in claude_auth.go with

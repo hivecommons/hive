@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	cruxconfig "github.com/hivecommons/hive/crux/config"
+	cruxconfig "github.com/hivecommons/crux/config"
 )
 
 // This file carries the advisor-lane configuration (hivecommons/hive#9722,

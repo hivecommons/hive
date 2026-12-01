@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/crux"
 )
 
 // copilotDeviceMock serves fake /login/device/code and /login/oauth/access_token

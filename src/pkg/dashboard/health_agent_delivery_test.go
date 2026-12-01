@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hivecommons/hive/crux"
-	"github.com/hivecommons/hive/crux/watchdog"
+	"github.com/hivecommons/crux"
+	"github.com/hivecommons/crux/watchdog"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
 )

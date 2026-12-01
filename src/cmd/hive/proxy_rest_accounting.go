@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/hivecommons/hive/crux/proxy"
+	"github.com/hivecommons/crux/proxy"
 	"github.com/hivecommons/hive/pkg/github"
 )
 

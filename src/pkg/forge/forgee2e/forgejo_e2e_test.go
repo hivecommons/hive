@@ -29,8 +29,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hivecommons/hive/crux/gitidentity"
-	"github.com/hivecommons/hive/crux/pushbroker"
+	"github.com/hivecommons/crux/gitidentity"
+	"github.com/hivecommons/crux/pushbroker"
 	"github.com/hivecommons/hive/pkg/forge"
 )
 

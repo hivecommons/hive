@@ -8,8 +8,8 @@ import (
 	"os"
 	"time"
 
-	"github.com/hivecommons/hive/crux/agentmode"
-	"github.com/hivecommons/hive/crux/proxy"
+	"github.com/hivecommons/crux/agentmode"
+	"github.com/hivecommons/crux/proxy"
 )
 
 // sandboxReadTokenTimeout bounds one read-token mint for the sandbox read

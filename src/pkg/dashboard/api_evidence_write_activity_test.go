@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hivecommons/hive/crux/proxy"
+	"github.com/hivecommons/crux/proxy"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 )
 

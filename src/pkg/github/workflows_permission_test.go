@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hivecommons/hive/crux/agentmode"
+	"github.com/hivecommons/crux/agentmode"
 )
 
 // These are the regression tests for #4677: agents could not open PRs

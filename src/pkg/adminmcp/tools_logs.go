@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/hivecommons/hive/crux/logread"
+	"github.com/hivecommons/crux/logread"
 )
 
 // ToolLogRead and ToolLogSources read this hive's logs (hivecommons/hive#11942)

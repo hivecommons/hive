@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hivecommons/hive/crux/openrouter"
+	"github.com/hivecommons/crux/openrouter"
 )
 
 // ============================================================

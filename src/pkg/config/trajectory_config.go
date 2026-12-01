@@ -7,7 +7,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/hivecommons/hive/crux/keystore"
+	"github.com/hivecommons/crux/keystore"
 )
 
 // ReplanConfig governs the Phase 3 stall-replan lane: a periodic check that

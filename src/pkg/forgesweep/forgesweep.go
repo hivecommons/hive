@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hivecommons/hive/crux/effects"
+	"github.com/hivecommons/crux/effects"
 	"github.com/hivecommons/hive/pkg/forge"
 	"github.com/hivecommons/hive/pkg/reviewgate"
 	"github.com/hivecommons/hive/pkg/writeback"

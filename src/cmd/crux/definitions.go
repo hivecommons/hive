@@ -8,8 +8,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/hivecommons/hive/crux"
-	"github.com/hivecommons/hive/crux/defs"
+	"github.com/hivecommons/crux"
+	"github.com/hivecommons/crux/defs"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/defsrc"
 )

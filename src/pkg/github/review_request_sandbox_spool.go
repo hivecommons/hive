@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/crux"
 )
 
 // Sandbox review spools (hivecommons/hive#14986). A reviewer whose kicks run

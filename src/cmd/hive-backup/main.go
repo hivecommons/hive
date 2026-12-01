@@ -34,7 +34,7 @@ import (
 	"log/slog"
 	"os"
 
-	"github.com/hivecommons/hive/crux/logscrub"
+	"github.com/hivecommons/crux/logscrub"
 	"github.com/hivecommons/hive/pkg/hub"
 	"github.com/hivecommons/hive/pkg/hubbackup"
 	"github.com/hivecommons/hive/pkg/spokebackup"

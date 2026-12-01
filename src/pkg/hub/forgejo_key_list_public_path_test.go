@@ -3,7 +3,7 @@ package hub
 import (
 	"testing"
 
-	"github.com/hivecommons/hive/crux/forgejwt"
+	"github.com/hivecommons/crux/forgejwt"
 )
 
 // A hosted spoke's forgejo.integration key list must reach the spoke with no

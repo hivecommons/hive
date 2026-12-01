@@ -12,8 +12,8 @@ import (
 	"sync"
 
 	gh "github.com/google/go-github/v72/github"
-	"github.com/hivecommons/hive/crux"
-	"github.com/hivecommons/hive/crux/logscrub"
+	"github.com/hivecommons/crux"
+	"github.com/hivecommons/crux/logscrub"
 	"github.com/hivecommons/hive/pkg/effects"
 	"github.com/hivecommons/hive/pkg/forgestate"
 	"github.com/hivecommons/hive/pkg/prosefilter"

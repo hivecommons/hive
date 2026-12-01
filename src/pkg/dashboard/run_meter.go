@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/crux"
 	"github.com/hivecommons/hive/pkg/tokens"
 )
 

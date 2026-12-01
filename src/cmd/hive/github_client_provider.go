@@ -3,8 +3,8 @@ package main
 import (
 	"context"
 
-	"github.com/hivecommons/hive/crux/agentmode"
-	"github.com/hivecommons/hive/crux/pushbroker"
+	"github.com/hivecommons/crux/agentmode"
+	"github.com/hivecommons/crux/pushbroker"
 	"github.com/hivecommons/hive/pkg/github"
 )
 

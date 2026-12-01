@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hivecommons/hive/crux/agentmode"
+	"github.com/hivecommons/crux/agentmode"
 )
 
 func TestSharedUIDReadTokenPermissionsAndDelivery(t *testing.T) {

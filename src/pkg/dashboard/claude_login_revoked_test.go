@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/crux"
 )
 
 func TestReconcileClaudeLoginRevokedAlertRaisesAndClears(t *testing.T) {

@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/hivecommons/hive/crux/toolapprove"
+	"github.com/hivecommons/crux/toolapprove"
 )
 
 // maxBulkApprovalsPerRequest caps how many approvals one bulk call may resolve.

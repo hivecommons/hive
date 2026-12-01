@@ -6,10 +6,10 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/hivecommons/hive/crux"
-	"github.com/hivecommons/hive/crux/api"
-	cruxconfig "github.com/hivecommons/hive/crux/config"
-	cruxruntime "github.com/hivecommons/hive/crux/runtime"
+	"github.com/hivecommons/crux"
+	"github.com/hivecommons/crux/api"
+	cruxconfig "github.com/hivecommons/crux/config"
+	cruxruntime "github.com/hivecommons/crux/runtime"
 	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/fleetreport"
 )

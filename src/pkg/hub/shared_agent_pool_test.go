@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	cruxruntime "github.com/hivecommons/hive/crux/runtime"
+	cruxruntime "github.com/hivecommons/crux/runtime"
 )
 
 func serveSharedPoolRequest(t *testing.T, pool *sharedAgentPool, s *HubServer, method, bearerHive string, body map[string]string) *httptest.ResponseRecorder {

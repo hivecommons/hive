@@ -118,7 +118,7 @@ var cruxTmuxBaseline = map[string]int{
 }
 
 const (
-	cruxAgentImportPath = "github.com/hivecommons/hive/crux/agent"
+	cruxAgentImportPath = "github.com/hivecommons/crux/agent"
 	cruxTmuxLiteral     = "tmux"
 )
 
@@ -409,7 +409,7 @@ func TestCruxBoundaryDetectors(t *testing.T) {
 	}
 
 	aliased := parse(`package x
-import ag "github.com/hivecommons/hive/crux/agent"
+import ag "github.com/hivecommons/crux/agent"
 var _ = ag.Manager{}
 func f(a *ag.AgentProcess) { _ = a; _ = ag.StateRunning; _ = ag.Manager{} }
 `)
@@ -421,7 +421,7 @@ func f(a *ag.AgentProcess) { _ = a; _ = ag.StateRunning; _ = ag.Manager{} }
 	}
 
 	plain := parse(`package x
-import "github.com/hivecommons/hive/crux/agent"
+import "github.com/hivecommons/crux/agent"
 var _ = agent.Manager{}
 `)
 	if got := cruxAgentAlias(plain); got != "agent" {

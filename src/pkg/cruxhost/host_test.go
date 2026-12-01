@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hivecommons/hive/crux/api/callback"
-	"github.com/hivecommons/hive/crux/effects"
-	"github.com/hivecommons/hive/crux/hivecap"
+	"github.com/hivecommons/crux/api/callback"
+	"github.com/hivecommons/crux/effects"
+	"github.com/hivecommons/crux/hivecap"
 	"github.com/hivecommons/hive/internal/testutil"
 )
 

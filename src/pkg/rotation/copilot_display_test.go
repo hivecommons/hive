@@ -10,8 +10,8 @@ import (
 
 	ccleft "github.com/tuna-os/ccleft"
 
-	"github.com/hivecommons/hive/crux/agent/copilottoken"
-	"github.com/hivecommons/hive/crux/keystore"
+	"github.com/hivecommons/crux/agent/copilottoken"
+	"github.com/hivecommons/crux/keystore"
 )
 
 type recordingCCLeftClient struct {

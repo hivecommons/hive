@@ -5,7 +5,7 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/hivecommons/hive/crux/upstreamproxy"
+	"github.com/hivecommons/crux/upstreamproxy"
 )
 
 // Egress client timeouts.

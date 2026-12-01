@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hivecommons/hive/crux/claude"
+	"github.com/hivecommons/crux/claude"
 )
 
 // withoutClaudeCredentials makes the claude discovery credential resolution

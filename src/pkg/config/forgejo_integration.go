@@ -8,7 +8,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/hivecommons/hive/crux/agentmode"
+	"github.com/hivecommons/crux/agentmode"
 )
 
 // ForgejoIntegrationConfig is the forgejo.integration block: git clone and

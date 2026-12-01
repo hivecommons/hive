@@ -1,6 +1,6 @@
 package config
 
-import cruxconfig "github.com/hivecommons/hive/crux/config"
+import cruxconfig "github.com/hivecommons/crux/config"
 
 type (
 	AgentBobConfig             = cruxconfig.AgentBobConfig

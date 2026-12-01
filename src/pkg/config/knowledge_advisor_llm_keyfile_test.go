@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hivecommons/hive/crux/keystore"
+	"github.com/hivecommons/crux/keystore"
 )
 
 const advisorKeyfileTestKey = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"

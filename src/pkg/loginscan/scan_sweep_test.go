@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/crux"
 )
 
 // TestScanPrunesVanishedAgentsFromTheSightingMap pins the Retain sweep at the

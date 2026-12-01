@@ -36,7 +36,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hivecommons/hive/crux/logread"
+	"github.com/hivecommons/crux/logread"
 )
 
 const (

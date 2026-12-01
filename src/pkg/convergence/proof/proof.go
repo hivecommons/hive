@@ -36,7 +36,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/crux"
 )
 
 // PredicateExactHeadGreen is the ONE predicate this vertical implements, as

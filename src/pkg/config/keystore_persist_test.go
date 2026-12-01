@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hivecommons/hive/crux/keystore"
+	"github.com/hivecommons/crux/keystore"
 )
 
 const persistTestKey = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"

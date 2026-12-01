@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hivecommons/hive/crux/claude"
+	"github.com/hivecommons/crux/claude"
 )
 
 // CommandForBackend is the operator-facing instruction attached to the pause

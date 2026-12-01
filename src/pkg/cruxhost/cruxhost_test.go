@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hivecommons/hive/crux"
-	"github.com/hivecommons/hive/crux/agentmode"
-	"github.com/hivecommons/hive/crux/api/callback"
-	"github.com/hivecommons/hive/crux/toolapprove"
+	"github.com/hivecommons/crux"
+	"github.com/hivecommons/crux/agentmode"
+	"github.com/hivecommons/crux/api/callback"
+	"github.com/hivecommons/crux/toolapprove"
 )
 
 const secret = "ghs_private_token_value"

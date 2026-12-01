@@ -1,8 +1,8 @@
 package dashboard
 
 import (
-	"github.com/hivecommons/hive/crux"
-	"github.com/hivecommons/hive/crux/cruxtest"
+	"github.com/hivecommons/crux"
+	"github.com/hivecommons/crux/cruxtest"
 )
 
 // agentManager accesses the fixture controls behind a Dependencies.AgentMgr

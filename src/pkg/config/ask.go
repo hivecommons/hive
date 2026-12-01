@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/hivecommons/hive/crux/keystore"
+	"github.com/hivecommons/crux/keystore"
 )
 
 // Ask AI help (src/docs/design/dashboard-ask-ai-help.md, #19177): an optional

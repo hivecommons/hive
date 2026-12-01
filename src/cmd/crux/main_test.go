@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hivecommons/hive/crux/cli"
+	"github.com/hivecommons/crux/cli"
 )
 
 func TestRunPrintsUsageWithoutACommand(t *testing.T) {

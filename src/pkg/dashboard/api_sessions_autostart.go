@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/crux"
 )
 
 // Session startup auto-answer. A new (or resumed) session used to open on the

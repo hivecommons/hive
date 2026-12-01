@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	cruxconfig "github.com/hivecommons/hive/crux/config"
+	cruxconfig "github.com/hivecommons/crux/config"
 	dashboardtheme "github.com/hivecommons/hive/pkg/dashboard/theme"
 )
 

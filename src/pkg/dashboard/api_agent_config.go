@@ -17,8 +17,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/hivecommons/hive/crux"
-	"github.com/hivecommons/hive/crux/taskmcp"
+	"github.com/hivecommons/crux"
+	"github.com/hivecommons/crux/taskmcp"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/policies"
 	"github.com/hivecommons/hive/pkg/resolve"

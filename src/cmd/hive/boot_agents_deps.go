@@ -5,11 +5,11 @@ import (
 	"log/slog"
 	"os"
 
-	"github.com/hivecommons/hive/crux/api/callback"
+	"github.com/hivecommons/crux/api/callback"
 
-	"github.com/hivecommons/hive/crux"
-	cruxconfig "github.com/hivecommons/hive/crux/config"
-	cruxruntime "github.com/hivecommons/hive/crux/runtime"
+	"github.com/hivecommons/crux"
+	cruxconfig "github.com/hivecommons/crux/config"
+	cruxruntime "github.com/hivecommons/crux/runtime"
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"

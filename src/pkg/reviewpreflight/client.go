@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hivecommons/hive/crux/upstreamproxy"
+	"github.com/hivecommons/crux/upstreamproxy"
 )
 
 // Client limits and identity.

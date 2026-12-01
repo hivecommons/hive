@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"sort"
 
-	cruxconfig "github.com/hivecommons/hive/crux/config"
+	cruxconfig "github.com/hivecommons/crux/config"
 )
 
 // validateSandboxPreflights checks sandbox.preflight, sandbox.setup

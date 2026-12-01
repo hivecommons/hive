@@ -15,7 +15,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hivecommons/hive/crux/pushbroker"
+	"github.com/hivecommons/crux/pushbroker"
 )
 
 const (

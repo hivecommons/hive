@@ -6,7 +6,7 @@
 # from pkg/dashboard must route through an existing seam or be added here with
 # PR justification; removed imports must be deleted so the ratchet tightens.
 # v6-only seams (admin MCP, log scrub, mentions, output schema, standby, task MCP) added on forward-merge; see hivecommons/hive#9643.
-# (and github.com/hivecommons/hive/crux, crux/<x>: the nested Crux module,
+# (and github.com/hivecommons/crux, crux/<x>: the nested Crux module,
 # hivecommons/hive#13536) from pkg/dashboard must route through an existing
 # seam or be added here with PR justification; removed imports must be
 # deleted so the ratchet tightens. Entries are sorted.
@@ -28,21 +28,21 @@
 # askai: the Ask AI help routes (/api/ask*) and the shared panel assets run the same consent, limits, credential-shape refusal, source filtering and hub-relay client the hub uses, so the hub and hive cannot drift (hivecommons/hive#19183).
 # buildcontains: GET /api/version/contains answers "does the running build contain PR #N" through the same dependency-free ancestry resolver the hub uses (yes/no/unknown, never a guess); a leaf package importing only the standard library (hivecommons/hive#18915).
 # forgejwt: the opt-in served forgejo.integration key list (/.well-known/openid-configuration, /jwks.json) renders the public keys with the same KeyList the hive forge key-list command uses, so the served and hosted documents cannot drift (hivecommons/hive#19996).
-github.com/hivecommons/hive/crux
-github.com/hivecommons/hive/crux/agent
-github.com/hivecommons/hive/crux/agentsmd
-github.com/hivecommons/hive/crux/claude
-github.com/hivecommons/hive/crux/egressmark
-github.com/hivecommons/hive/crux/forgejwt
-github.com/hivecommons/hive/crux/kubejob
-github.com/hivecommons/hive/crux/logread
-github.com/hivecommons/hive/crux/logscrub
-github.com/hivecommons/hive/crux/paneclass
-github.com/hivecommons/hive/crux/sandbox
-github.com/hivecommons/hive/crux/skillreg
-github.com/hivecommons/hive/crux/taskmcp
-github.com/hivecommons/hive/crux/toolapprove
-github.com/hivecommons/hive/crux/watchdog
+github.com/hivecommons/crux
+github.com/hivecommons/crux/agent
+github.com/hivecommons/crux/agentsmd
+github.com/hivecommons/crux/claude
+github.com/hivecommons/crux/egressmark
+github.com/hivecommons/crux/forgejwt
+github.com/hivecommons/crux/kubejob
+github.com/hivecommons/crux/logread
+github.com/hivecommons/crux/logscrub
+github.com/hivecommons/crux/paneclass
+github.com/hivecommons/crux/sandbox
+github.com/hivecommons/crux/skillreg
+github.com/hivecommons/crux/taskmcp
+github.com/hivecommons/crux/toolapprove
+github.com/hivecommons/crux/watchdog
 github.com/hivecommons/hive/pkg/acmmadvisor
 github.com/hivecommons/hive/pkg/adminmcp
 github.com/hivecommons/hive/pkg/advisor

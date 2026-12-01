@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/hivecommons/hive/crux/forgejwt"
+	"github.com/hivecommons/crux/forgejwt"
 )
 
 // forgeSubcommand holds operator commands for a self-hosted forge:

@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	cruxconfig "github.com/hivecommons/hive/crux/config"
+	cruxconfig "github.com/hivecommons/crux/config"
 	"github.com/hivecommons/hive/pkg/config"
 )
 

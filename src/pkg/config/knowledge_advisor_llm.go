@@ -5,7 +5,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/hivecommons/hive/crux/keystore"
+	"github.com/hivecommons/crux/keystore"
 )
 
 // Defaults and hard ceilings for knowledge.advisor_llm (hivecommons/hive#17054).

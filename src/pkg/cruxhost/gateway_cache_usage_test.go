@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/hivecommons/hive/crux/api/callback"
+	"github.com/hivecommons/crux/api/callback"
 )
 
 // splitSink records the cached split the way *tokens.InferenceSink does.

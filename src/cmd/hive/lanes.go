@@ -6,7 +6,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/hivecommons/hive/crux/api"
+	"github.com/hivecommons/crux/api"
 	"github.com/hivecommons/hive/pkg/governor"
 	"github.com/hivecommons/hive/pkg/laneparticipant"
 )

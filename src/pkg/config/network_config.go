@@ -1,6 +1,6 @@
 package config
 
-import "github.com/hivecommons/hive/crux/upstreamproxy"
+import "github.com/hivecommons/crux/upstreamproxy"
 
 // NetworkConfig groups outbound-connectivity settings.
 type NetworkConfig struct {

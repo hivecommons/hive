@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	cruxeffects "github.com/hivecommons/hive/crux/effects"
+	cruxeffects "github.com/hivecommons/crux/effects"
 )
 
 // TestAliasesAreTheCruxTypes pins the alias direction: a Boundary written

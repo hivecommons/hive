@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hivecommons/hive/crux"
-	"github.com/hivecommons/hive/crux/agentmode"
-	cruxconfig "github.com/hivecommons/hive/crux/config"
-	cruxruntime "github.com/hivecommons/hive/crux/runtime"
+	"github.com/hivecommons/crux"
+	"github.com/hivecommons/crux/agentmode"
+	cruxconfig "github.com/hivecommons/crux/config"
+	cruxruntime "github.com/hivecommons/crux/runtime"
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"

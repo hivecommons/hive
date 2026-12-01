@@ -10,9 +10,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hivecommons/hive/crux"
-	"github.com/hivecommons/hive/crux/taskmcp"
-	"github.com/hivecommons/hive/crux/toolapprove"
+	"github.com/hivecommons/crux"
+	"github.com/hivecommons/crux/taskmcp"
+	"github.com/hivecommons/crux/toolapprove"
 	"github.com/hivecommons/hive/pkg/beads"
 	"github.com/hivecommons/hive/pkg/celtrigger"
 	"github.com/hivecommons/hive/pkg/claims"

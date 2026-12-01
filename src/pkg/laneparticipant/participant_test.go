@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hivecommons/hive/crux/api"
-	"github.com/hivecommons/hive/crux/lanes"
-	"github.com/hivecommons/hive/crux/serve"
+	"github.com/hivecommons/crux/api"
+	"github.com/hivecommons/crux/lanes"
+	"github.com/hivecommons/crux/serve"
 	"github.com/hivecommons/hive/pkg/governor"
 	"github.com/nats-io/nats-server/v2/server"
 )

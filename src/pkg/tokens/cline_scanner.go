@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"github.com/hivecommons/hive/crux/cline"
+	"github.com/hivecommons/crux/cline"
 )
 
 // SetClineHomesRoot adds normalized Cline usage in shared and per-agent homes.

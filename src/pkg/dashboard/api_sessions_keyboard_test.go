@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/crux"
 )
 
 // fastSessionQueue shortens this server's worker pacing. It is set before any

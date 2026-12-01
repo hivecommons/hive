@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	cruxconfig "github.com/hivecommons/hive/crux/config"
+	cruxconfig "github.com/hivecommons/crux/config"
 )
 
 // Nous gate protocol tunables (RFC #11585 part 3, #11696).

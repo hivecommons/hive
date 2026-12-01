@@ -29,8 +29,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hivecommons/hive/crux/agentmode"
-	"github.com/hivecommons/hive/crux/toolapprove"
+	"github.com/hivecommons/crux/agentmode"
+	"github.com/hivecommons/crux/toolapprove"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/hivetool"
 	"github.com/hivecommons/hive/pkg/ioscan"

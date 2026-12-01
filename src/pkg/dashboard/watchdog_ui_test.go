@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hivecommons/hive/crux/watchdog"
+	"github.com/hivecommons/crux/watchdog"
 	"github.com/hivecommons/hive/pkg/config"
 )
 

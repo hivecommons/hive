@@ -3,7 +3,7 @@ package config
 import (
 	"sort"
 
-	"github.com/hivecommons/hive/crux/agentmode"
+	"github.com/hivecommons/crux/agentmode"
 )
 
 // AgentEffectiveMode returns the agent's configured mode, preferring the

@@ -7,8 +7,8 @@ import (
 	"sync"
 	"time"
 
-	cruxconfig "github.com/hivecommons/hive/crux/config"
-	"github.com/hivecommons/hive/crux/forgejwt"
+	cruxconfig "github.com/hivecommons/crux/config"
+	"github.com/hivecommons/crux/forgejwt"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/forge"
 )

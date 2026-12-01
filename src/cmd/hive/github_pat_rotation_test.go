@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/crux"
 )
 
 // hivecommons/hive#19633: the boot-side halves of PUT /api/github-token.
