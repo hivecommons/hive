@@ -43,7 +43,8 @@ import (
 // checked against OwnPR exactly as the reply path does. Anyone else's
 // comment, any older one, one on a PR another agent opened, and one whose PR
 // cannot be resolved stays refused. A lookup that fails refuses (fail
-// closed) and says so.
+// closed) and says so; one GitHub refused for a rate limit or failed with an
+// outage is answered with a retryable 503 instead (review_thread_transient.go).
 
 // DenyReasonReviewThread is the 403 reason code for a refused review-thread
 // reply, PR review comment or comment delete (see denial_message.go).
@@ -228,20 +229,37 @@ func reviewThreadRefusalText(why string) string {
 	return "review-thread write refused: " + why + ". Replies inside review threads and PR review comments are allowed only on a PR the hive's own agent opened, and only for the agent that opened it; deleting a comment is allowed only for the hive's own comment within " + OwnCommentDeleteWindow.String() + " of posting, and only on a PR the calling agent opened. Do NOT retry, do NOT post the reply as an issue comment instead, and NEVER post a test or probe comment. Stop here: the hive's review-feedback sweep hands your drafted reply to a person."
 }
 
-// reviewThreadRefusal is the per-request gate the MITM loop calls for
-// non-internal callers. It returns the refusal reason and true when the
-// request must be blocked; a request that is not a guarded route returns
-// false and is left to the rest of the chain (mode table, repo filter).
-func (p *GitHubProxy) reviewThreadRefusal(req *http.Request, agentName string) (string, bool) {
-	var failed bool
-	reason, refused := p.reviewThreadDecision(req, agentName, &failed)
-	if failed {
-		return policyCallbackFailedReason(reviewOwnershipGate), true
-	}
-	return reason, refused
+// reviewThreadVerdict is the gate's answer for one request.
+type reviewThreadVerdict struct {
+	reason  string
+	refused bool
+	// retryAfter, when > 0, marks a block caused by a transient failure of
+	// the gate's own GitHub lookup: the agent may retry after it, and the
+	// draft is not kept for a person.
+	retryAfter time.Duration
 }
 
-func (p *GitHubProxy) reviewThreadDecision(req *http.Request, agentName string, failed *bool) (string, bool) {
+// reviewThreadRefusal is reviewThreadGate's reason and block flag.
+func (p *GitHubProxy) reviewThreadRefusal(req *http.Request, agentName string) (string, bool) {
+	v := p.reviewThreadGate(req, agentName)
+	return v.reason, v.refused
+}
+
+// reviewThreadGate is the per-request gate the MITM loop calls for
+// non-internal callers. refused is true when the request must be blocked; a
+// request that is not a guarded route is not refused and is left to the rest
+// of the chain (mode table, repo filter).
+func (p *GitHubProxy) reviewThreadGate(req *http.Request, agentName string) reviewThreadVerdict {
+	var failed bool
+	var retry time.Duration
+	reason, refused := p.reviewThreadDecision(req, agentName, &failed, &retry)
+	if failed {
+		return reviewThreadVerdict{reason: policyCallbackFailedReason(reviewOwnershipGate), refused: true}
+	}
+	return reviewThreadVerdict{reason: reason, refused: refused, retryAfter: retry}
+}
+
+func (p *GitHubProxy) reviewThreadDecision(req *http.Request, agentName string, failed *bool, retry *time.Duration) (string, bool) {
 	w, ok := classifyReviewThreadWrite(req.Method, req.URL.Path)
 	if !ok {
 		return "", false
@@ -254,13 +272,13 @@ func (p *GitHubProxy) reviewThreadDecision(req *http.Request, agentName string, 
 		return reviewThreadRefusalText("this hive has no record of which PRs its agents opened"), true
 	}
 	if w.kind == reviewWriteDelete {
-		return p.ownCommentDeleteRefusal(req, agentName, w, g)
+		return p.ownCommentDeleteRefusal(req, agentName, w, g, retry)
 	}
 	number := w.number
 	if w.kind == reviewWriteReply {
 		n, err := p.reviewCommentPR(req, agentName, w)
 		if err != nil {
-			return reviewThreadRefusalText(fmt.Sprintf("could not resolve which PR review comment %s belongs to (%v)", w.commentID, err)), true
+			return reviewLookupFailure(g, retry, fmt.Sprintf("could not resolve which PR review comment %s belongs to (%v)", w.commentID, err), err)
 		}
 		number = n
 	}
@@ -338,10 +356,10 @@ func peekReviewDraft(req *http.Request) (body, inReplyTo string) {
 
 // ownCommentDeleteRefusal allows DELETE only of the hive's own recent comment
 // on a PR the calling agent opened.
-func (p *GitHubProxy) ownCommentDeleteRefusal(req *http.Request, agentName string, w reviewThreadWrite, g ReviewThreadGuard) (string, bool) {
+func (p *GitHubProxy) ownCommentDeleteRefusal(req *http.Request, agentName string, w reviewThreadWrite, g ReviewThreadGuard, retry *time.Duration) (string, bool) {
 	meta, err := p.reviewCommentMeta(req, agentName, w.repo, w.commentSurface, w.commentID)
 	if err != nil {
-		return reviewThreadRefusalText(fmt.Sprintf("could not confirm comment %s is the hive's own (%v)", w.commentID, err)), true
+		return reviewLookupFailure(g, retry, fmt.Sprintf("could not confirm comment %s is the hive's own (%v)", w.commentID, err), err)
 	}
 	logins := p.hiveLoginsFor(w.repo, g)
 	own := false

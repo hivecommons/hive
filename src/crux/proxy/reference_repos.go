@@ -351,7 +351,7 @@ func defaultReferenceLookup(url, token string) ([]byte, error) {
 		return nil, err
 	}
 	if resp.StatusCode/100 != 2 {
-		return nil, fmt.Errorf("GitHub answered %d", resp.StatusCode)
+		return nil, newGitHubLookupStatusError(resp, body)
 	}
 	return body, nil
 }

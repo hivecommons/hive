@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -66,6 +67,10 @@ func (p *GitHubProxy) proxyHTTPHost(client net.Conn, upstream net.Conn, host str
 		// sets blockReason sets it; a gate that sets neither falls back to a
 		// generic code in ProxyDenialBody.
 		blockCode := ""
+		// blockRetryAfter > 0 turns the block into a retryable 503: the
+		// review-thread gate's own GitHub lookup failed transiently, so
+		// nothing was decided about the write.
+		var blockRetryAfter time.Duration
 
 		// Per-repo pause (#6203) and per-repo agent scope (#6204) are both
 		// checked BEFORE the mode chain, and outside it, for the same two
@@ -127,13 +132,17 @@ func (p *GitHubProxy) proxyHTTPHost(client net.Conn, upstream net.Conn, host str
 				blockReason = reason
 				blockCode = DenyReasonRepoAutoMergeOff
 				blockJSON = true
-			} else if reason, refused := p.reviewThreadRefusal(req, agentName); !isLinear && refused {
+			} else if v := p.reviewThreadGate(req, agentName); !isLinear && v.refused {
 				// Review-thread replies, PR review comments and comment deletes
 				// (#19096): allowed only on the hive's own PR for the agent that
 				// opened it, or for the hive's own recent comment.
 				blocked = true
-				blockReason = reason
+				blockReason = v.reason
 				blockCode = DenyReasonReviewThread
+				if v.retryAfter > 0 {
+					blockCode = DenyReasonReviewThreadRetry
+					blockRetryAfter = v.retryAfter
+				}
 			} else if !isLinear {
 				if reason, kind, refused := p.writeSurfaceEnforceRefusal(agentName, req.Method, req.URL.Path, req.URL.RawQuery); refused {
 					blocked = true
@@ -310,9 +319,10 @@ func (p *GitHubProxy) proxyHTTPHost(client net.Conn, upstream net.Conn, host str
 		if reason, code, deny, ok := p.inspectGitHubWriteEgress(agentName, req); ok {
 			if deny {
 				blocked = true
-				if blockReason == "" {
+				if blockReason == "" || blockRetryAfter > 0 {
 					blockReason = reason
 					blockCode = code
+					blockRetryAfter = 0
 				}
 			}
 		}
@@ -340,9 +350,14 @@ func (p *GitHubProxy) proxyHTTPHost(client net.Conn, upstream net.Conn, host str
 			if blockReason != "" {
 				detail = blockReason
 			}
-			p.recordViolation(agentName, req.Method, detail)
-			if agentName != internalCallerName && !isLinear {
-				p.noteRefusedReviewReply(req, agentName, detail)
+			if blockRetryAfter > 0 {
+				// Not a violation and not a refused draft: the agent retries.
+				p.logger.Warn("review-thread lookup failed transiently; agent told to retry", "agent", agentName, "method", req.Method, "path", req.URL.Path, "retry_after", blockRetryAfter)
+			} else {
+				p.recordViolation(agentName, req.Method, detail)
+				if agentName != internalCallerName && !isLinear {
+					p.noteRefusedReviewReply(req, agentName, detail)
+				}
 			}
 			if writeSurfaceKind != "" {
 				p.auditWriteRefused(agentName, writeSurfaceKind, req.Method, repoScopePath(req))
@@ -372,6 +387,11 @@ func (p *GitHubProxy) proxyHTTPHost(client net.Conn, upstream net.Conn, host str
 			resp.Header.Set("Content-Type", contentType)
 			resp.Header.Set("X-Hive-Proxy-Blocked", "true")
 			resp.Header.Set(ProxyDenialHeader, blockCode)
+			if blockRetryAfter > 0 {
+				resp.StatusCode = http.StatusServiceUnavailable
+				now := time.Now()
+				resp.Header.Set("Retry-After", strconv.Itoa(retryAfterSeconds(now, now.Add(blockRetryAfter))))
+			}
 			resp.Close = closeAfterBlock
 			_ = client.SetWriteDeadline(time.Now().Add(httpWriteTimeout))
 			writeErr := resp.Write(client)

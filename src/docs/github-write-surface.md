@@ -442,7 +442,16 @@ what limits a delete to the caller's own PR (maintainer decision on
 [#19102](https://github.com/hivecommons/hive/pull/19102)).
 Any other PR, any other agent, anyone else's comment, an older comment, and
 any lookup that fails are refused with the `review_thread` reason, and the
-agent is told to stop rather than probe another route. The mode tier still
+agent is told to stop rather than probe another route. The exception is a
+lookup GitHub refused for quota or failed with an outage: a 429; a 403 with
+`Retry-After`, `X-RateLimit-Remaining: 0` or a rate-limit message (primary or
+secondary limit); a 5xx; or a timeout or network error. The gate then decided
+nothing about the write, so the agent gets a `503` with `Retry-After` (GitHub's
+own `Retry-After` or rate-limit reset, else 60 seconds, at most an hour) and the
+`review_thread_retry` reason, and is told to retry the same request then. No
+draft is kept and no violation is counted
+(`src/crux/proxy/review_thread_transient.go`). A plain 403, a 404 or an
+unreadable answer is still refused. The mode tier still
 applies on top (replies and PR review comments at `ISSUES_AND_PRS` or with
 `converse`, deletes at `ISSUES_ONLY`). On a reference repo the same gate runs
 after the reference-repo rules. When a reply on a hive-opened PR is refused by
