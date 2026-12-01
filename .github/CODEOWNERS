@@ -26,9 +26,6 @@ src/scripts/check-suid-contract.sh   @clubanderson @hanthor @Danathar
 # Kubernetes deployment, RBAC, and secret manifests
 src/deploy/**                        @clubanderson @hanthor @Danathar
 
-# Egress proxy policy and GitHub API mediation
-src/crux/proxy/**                    @clubanderson @hanthor @Danathar
-
 # Hub key, cookie, impersonation, OAuth, SSO, and session machinery
 src/pkg/hub/*key*.go                 @clubanderson @hanthor @Danathar
 src/pkg/hub/*keys*.go                @clubanderson @hanthor @Danathar

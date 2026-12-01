@@ -31,7 +31,7 @@ See the [backend support tiers and acceptance bar](../src/docs/backend-support-t
 <details>
 <summary>Changing forge behavior? (delete if not applicable)</summary>
 
-Forge adapters, forge relays (`src/cmd/hive/forge_*`), the push broker, or the dashboard / contributor / scheduler paths on a Forgejo hive. The real-Forgejo lanes are the `.github/workflows/forgejo-*.yml` workflows (tests in `src/pkg/forge/forgejo_smoke_test.go`, `src/pkg/forge/forgee2e/` and `src/crux/forgejwt/`); see #20414 for the scenario list.
+Forge adapters, forge relays (`src/cmd/hive/forge_*`), the push broker, or the dashboard / contributor / scheduler paths on a Forgejo hive. The real-Forgejo lanes are the `.github/workflows/forgejo-*.yml` workflows (tests in `src/pkg/forge/forgejo_smoke_test.go`, `src/pkg/forge/forgee2e/`; the minted-JWT live lane and `forgejwt` live in hivecommons/crux); see #20414 for the scenario list.
 
 - [ ] Forgejo e2e scenario that covers this change (for example `kick-tools-live`): 
 - [ ] Or: no scenario covers it, because: 

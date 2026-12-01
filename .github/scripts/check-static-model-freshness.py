@@ -7,8 +7,9 @@ workflow opens or updates ONE tracking issue with it.
 
 Sources (all public, no auth):
   * OpenRouter GET https://openrouter.ai/api/v1/models. Used for:
-      - the curated OpenRouter suggestions (crux/openrouter SuggestedModels and
-        DefaultModel), which ARE OpenRouter ids: a missing id is drift;
+      - the curated OpenRouter suggestions (openrouter SuggestedModels and
+        DefaultModel of the github.com/hivecommons/crux module hive requires),
+        which ARE OpenRouter ids: a missing id is drift;
       - the Claude, Gemini and OpenAI/Codex/Copilot static fallbacks, mapped
         onto their OpenRouter equivalents (anthropic/, google/, openai/). These
         are NOT the CLIs' own catalogs, so a miss is a hint to look, and a
@@ -48,7 +49,13 @@ NPM_PACKAGES = {
 }
 
 CLI_MODELS_GO = "src/pkg/dashboard/cli_models.go"
-OPENROUTER_GO = "src/crux/openrouter/openrouter.go"
+
+# The curated OpenRouter list lives in the external Crux module (#17004), not
+# in this tree. It is read from the module cache at the version src/go.mod
+# requires, resolved by the go tool run in the root module's directory.
+GO_MODULE_DIR = "src"
+CRUX_MODULE = "github.com/hivecommons/crux"
+OPENROUTER_GO_REL = os.path.join("openrouter", "openrouter.go")
 
 # Static Go lists checked against OpenRouter, with the OpenRouter provider
 # prefix their ids map onto.
@@ -78,6 +85,36 @@ CLI_ONLY_IDS = {
     "codex-auto-review",
     "gemini-3-pro-preview",
 }
+
+
+def openrouter_go_path(module_dir=GO_MODULE_DIR):
+    """Path of crux's openrouter.go in the module cache.
+
+    Downloads the module version src/go.mod requires (a no-op when it is
+    already cached), then asks `go list -m` for its directory. Raises
+    RuntimeError naming the failing command when the go tool is missing or
+    the module cannot be resolved.
+    """
+    cmds = [
+        ["go", "mod", "download", CRUX_MODULE],
+        ["go", "list", "-m", "-f", "{{.Dir}}", CRUX_MODULE],
+    ]
+    out = ""
+    for cmd in cmds:
+        try:
+            res = subprocess.run(cmd, cwd=module_dir, capture_output=True, text=True, check=False)
+        except OSError as exc:
+            raise RuntimeError(f"cannot resolve {CRUX_MODULE}: `{' '.join(cmd)}` in {module_dir}/ failed: {exc}") from exc
+        if res.returncode != 0:
+            raise RuntimeError(f"cannot resolve {CRUX_MODULE}: `{' '.join(cmd)}` in {module_dir}/ exited "
+                               f"{res.returncode}: {res.stderr.strip()}")
+        out = res.stdout.strip()
+    if not out:
+        raise RuntimeError(f"cannot resolve {CRUX_MODULE}: `go list -m` in {module_dir}/ printed no module directory")
+    path = os.path.join(out, OPENROUTER_GO_REL)
+    if not os.path.isfile(path):
+        raise RuntimeError(f"{CRUX_MODULE} resolved to {out}, but {OPENROUTER_GO_REL} is not there")
+    return path
 
 
 def fetch_json(url):
@@ -439,7 +476,12 @@ def parse_args(argv):
 def main():
     with open(CLI_MODELS_GO, encoding="utf-8") as f:
         cli_src = f.read()
-    with open(OPENROUTER_GO, encoding="utf-8") as f:
+    try:
+        openrouter_go = openrouter_go_path()
+    except RuntimeError as exc:
+        print(f"::error::{exc}", file=sys.stderr)
+        raise SystemExit(1) from exc
+    with open(openrouter_go, encoding="utf-8") as f:
         or_src = f.read()
 
     sections = []
@@ -458,7 +500,7 @@ def main():
         if missing:
             drift = True
             sections.append("### OpenRouter suggestions no longer in the catalog\n\n"
-                            "`crux/openrouter` SuggestedModels / DefaultModel (the dashboard already hides these at runtime; refresh the list and `testdata/models.json`):\n\n"
+                            "`openrouter` SuggestedModels / DefaultModel in hivecommons/crux (the dashboard already hides these at runtime; refresh the list and `testdata/models.json` there, then bump crux in src/go.mod):\n\n"
                             + "\n".join(f"- `{i}`" for i in sorted(set(missing))))
 
         for name, prefix in GO_LISTS.items():

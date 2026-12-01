@@ -28,18 +28,16 @@ on:
     branches:
       - v5
     paths:
-      - 'src/crux/pushbroker/**'
+      - 'src/go.mod'
       - 'src/pkg/forge/**'
-      - 'src/crux/proxy/forge_hosts*.go'
       - 'src/cmd/hive/forge_remote*.go'
       - '.github/workflows/forgejo-e2e.yml'
   pull_request:
     branches:
       - v5
     paths:
-      - 'src/crux/pushbroker/**'
+      - 'src/go.mod'
       - 'src/pkg/forge/**'
-      - 'src/crux/proxy/forge_hosts*.go'
       - 'src/cmd/hive/forge_remote*.go'
       - '.github/workflows/forgejo-e2e.yml'
   workflow_dispatch:

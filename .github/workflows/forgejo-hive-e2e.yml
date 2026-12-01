@@ -1,10 +1,11 @@
 # Forgejo-only hive e2e: the spoke's forge relays against a real Forgejo
 # (hivecommons/hive#20414, #20415, #20416, #20417, #20418).
 #
-# forgejo-smoke.yml, forgejo-e2e.yml and forgejo-jwt.yml test the forge
-# adapter, the push broker and the minted JWTs. None of them runs the forge
-# request relay a Forgejo-only spoke serves its agents with, so a relay change
-# had unit tests against fakes only. This lane runs
+# forgejo-smoke.yml and forgejo-e2e.yml test the forge adapter and the push
+# broker; the minted-JWT live lane runs in hivecommons/crux, which owns the
+# forgejwt package. None of them runs the forge request relay a Forgejo-only
+# spoke serves its agents with, so a relay change had unit tests against fakes
+# only. This lane runs
 # .github/scripts/forgejo-hive-e2e.sh, which:
 #   - starts a throwaway Forgejo 17 behind an https edge (nginx with a
 #     private CA) that also publishes the key list `hive forge key-list`
@@ -53,7 +54,7 @@
 # and sudo (to create /var/run/hive-metrics). No secrets: the CA, signing key,
 # admin and tokens are created per run inside the throwaway containers.
 # Images are pinned by digest; keep the Forgejo tag and digest in step with
-# forgejo-jwt.yml.
+# the Forgejo JWT lane in hivecommons/crux.
 name: Forgejo hive e2e
 
 on:
@@ -85,10 +86,8 @@ on:
       - 'bin/hive-open-issue.sh'
       - 'bin/hive-push-branch.sh'
       - 'bin/hive-review.sh'
-      - 'src/crux/pushbroker/**'
-      - 'src/crux/forgejwt/**'
+      - 'src/go.mod'
       - 'src/pkg/forge/**'
-      - 'src/crux/proxy/forge_hosts*.go'
       - '.github/scripts/forgejo-hive-e2e.sh'
       - '.github/workflows/forgejo-hive-e2e.yml'
   workflow_dispatch:

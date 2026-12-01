@@ -7,7 +7,7 @@
 # clone relay sends its token over https only. The same edge publishes the
 # key list made by `hive forge key-list` under its own name, which is the
 # forgejo.integration issuer Forgejo checks the minted JWTs against (the
-# pattern of src/crux/forgejwt/testdata/forgejo-live.sh).
+# pattern of forgejwt/testdata/forgejo-live.sh in hivecommons/crux).
 #
 #   FORGEJO_IMAGE  Forgejo 17 image (authorized integrations need 17)
 #   NGINX_IMAGE    nginx image for the https edge

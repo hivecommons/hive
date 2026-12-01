@@ -117,17 +117,10 @@ jobs:
           hive-go-build-${{ runner.os }}-${{ runner.arch }}-
     - name: Build
       run: go build ./cmd/hive/
-    - name: Build crux (root host and standalone module)
-      run: |
-        go build -o /dev/null ./cmd/crux
-        (cd crux && GOWORK=off go build -o /dev/null ./cmd/crux)
-    - name: Durable Crux lane and Hive participant integration
-      run: |
-        (cd crux && GOWORK=off go test -race -timeout 3m ./lanes ./api ./serve)
-        GOWORK=off go test -race -timeout 3m ./pkg/laneparticipant
-    - name: Crux module smoke (crux serve over a unix socket)
-      working-directory: src/crux
-      run: GOWORK=off bash scripts/smoke.sh
+    - name: Build crux host
+      run: go build -o /dev/null ./cmd/crux
+    - name: Hive lane participant integration
+      run: go test -race -timeout 3m ./pkg/laneparticipant
     - name: CI install tool apt cache tests
       working-directory: .
       run: bash .github/scripts/test-ci-install-tool-apt-cache.sh
@@ -150,7 +143,7 @@ jobs:
       working-directory: .
       run: python3 .github/scripts/test-docker-base-registry-retry.py
     - name: Vet
-      run: go vet ./... ./crux/...
+      run: go vet ./...
     - name: Price table staleness guard
       run: go run ./internal/tools/pricetable --check-age 60
   contract-tests:

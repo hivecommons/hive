@@ -45,6 +45,5 @@ jobs:
         with:
           version: v2.13.1
           working-directory: src
-          # The workspace's ./... excludes the nested Crux module.
-          args: --config=.golangci-dupl.yml --new-from-merge-base=${{ github.event.pull_request.base.sha }} ./... ./crux/...
+          args: --config=.golangci-dupl.yml --new-from-merge-base=${{ github.event.pull_request.base.sha }} ./...
           skip-cache: true

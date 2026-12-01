@@ -150,9 +150,7 @@ jobs:
             disable-default-queries: true
       - name: Build src under the CodeQL tracer
         working-directory: src
-        # src/go.work: ./... is the root module; the nested Crux module is
-        # ./crux/... from here (same addressing as golangci-lint).
-        run: go build ./... ./crux/...
+        run: go build ./...
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           upload: never

@@ -228,6 +228,7 @@ class Report(unittest.TestCase):
             return io.StringIO(cli_src if path == freshness.CLI_MODELS_GO else "")
 
         with mock.patch("builtins.open", side_effect=open_source), \
+             mock.patch.object(freshness, "openrouter_go_path", return_value="openrouter.go"), \
              mock.patch.object(freshness, "fetch_json", return_value=catalog), \
              mock.patch.object(freshness, "GO_LISTS", {"claudeStaticModels": "anthropic"}), \
              contextlib.redirect_stdout(output):

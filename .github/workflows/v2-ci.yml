@@ -187,32 +187,17 @@ jobs:
       - name: Build
         run: go build ./cmd/hive/
 
-      # The crux binary builds twice (#14138): the root-module host
-      # (./cmd/crux, Hive's hive.yaml loader) and the nested module's own
-      # ./crux/cmd/crux, which must build with GOWORK=off so a checkout of
-      # src/crux alone (or a downstream repo consuming the module) can
-      # `go build ./cmd/crux` without the workspace or the root module.
-      - name: Build crux (root host and standalone module)
-        run: |
-          go build -o /dev/null ./cmd/crux
-          (cd crux && GOWORK=off go build -o /dev/null ./cmd/crux)
+      # Hive's crux host binary (./cmd/crux, Hive's hive.yaml loader). The
+      # Crux runtime itself is the external module github.com/hivecommons/crux
+      # (#17004); its own build, tests and smoke run in that repository.
+      - name: Build crux host
+        run: go build -o /dev/null ./cmd/crux
 
       # Real embedded JetStream only: no live broker, cluster or deployment.
-      # Keep the standalone module boundary honest as well as the Hive adapter.
-      # Normal v2-tests shards also collect coverage for these packages.
-      - name: Durable Crux lane and Hive participant integration
-        run: |
-          (cd crux && GOWORK=off go test -race -timeout 3m ./lanes ./api ./serve)
-          GOWORK=off go test -race -timeout 3m ./pkg/laneparticipant
-
-      # crux/scripts/smoke.sh (`make -C crux smoke` locally; the self-hosted
-      # runners have no make) starts `crux serve` on a private unix socket
-      # with an empty runtime, drives it with `crux --server … ps` and GET
-      # /v1/health, then stops it. No agents or tmux involved; it fails the
-      # PR if the server stops starting, listening or shutting down cleanly.
-      - name: Crux module smoke (crux serve over a unix socket)
-        working-directory: src/crux
-        run: GOWORK=off bash scripts/smoke.sh
+      # Keeps the Hive lane participant honest against the Crux lanes API.
+      # Normal v2-tests shards also collect coverage for this package.
+      - name: Hive lane participant integration
+        run: go test -race -timeout 3m ./pkg/laneparticipant
 
       - name: CI install tool apt cache tests
         working-directory: .
@@ -247,7 +232,7 @@ jobs:
         run: python3 .github/scripts/test-docker-base-registry-retry.py
 
       - name: Vet
-        run: go vet ./... ./crux/...
+        run: go vet ./...
 
       # The model list-price table behind /api/cost is refreshed weekly by
       # price-table-refresh.yml (which also re-dates it after 30 quiet days).
