@@ -184,6 +184,14 @@ const dispatchReplyCandidateLimit = 3
 // `/hive <verb>` command is not a match: the model-reply path answers that
 // one and moves the item itself.
 func (c *Client) LatestDispatchReply(ctx context.Context, repo string, number int, reply string) (DispatchReply, bool, error) {
+	return c.LatestDispatchReplyFor(ctx, repo, number, reply, nil)
+}
+
+// LatestDispatchReplyFor is LatestDispatchReply that also accepts a
+// `/hive <words>` request that plainly asks for reply ("verify again") when
+// it names no other command in cmds (hivecommons/hive#20978). The author
+// passes the same write-access check as for the literal command.
+func (c *Client) LatestDispatchReplyFor(ctx context.Context, repo string, number int, reply string, cmds []WorkflowCommand) (DispatchReply, bool, error) {
 	reply = strings.TrimSpace(reply)
 	if c == nil || c.client == nil || reply == "" || number <= 0 {
 		return DispatchReply{}, false, nil
@@ -196,7 +204,7 @@ func (c *Client) LatestDispatchReply(ctx context.Context, repo string, number in
 	checked := 0
 	for i := len(comments) - 1; i >= 0 && checked < dispatchReplyCandidateLimit; i-- {
 		cm := comments[i]
-		if cm == nil || !IsDispatchReply(cm.GetBody(), reply) {
+		if cm == nil || !(IsDispatchReply(cm.GetBody(), reply) || requestsDispatchReply(cm.GetBody(), reply, cmds)) {
 			continue
 		}
 		created := cm.GetCreatedAt().Time
@@ -218,6 +226,13 @@ func (c *Client) LatestDispatchReply(ctx context.Context, repo string, number in
 		return DispatchReply{CommentID: cm.GetID(), Author: login, At: created, URL: cm.GetHTMLURL()}, true, nil
 	}
 	return DispatchReply{}, false, nil
+}
+
+// requestsDispatchReply reports whether body is a plain-words `/hive`
+// request that resolves to the profile reply reply among cmds.
+func requestsDispatchReply(body, reply string, cmds []WorkflowCommand) bool {
+	verdict, hits := ClassifyWorkflowRequest(body, cmds)
+	return verdict == WorkflowRequestMatch && hits[0].Kind == WorkflowCommandDispatch && strings.EqualFold(hits[0].Text, reply)
 }
 
 // IsDispatchReply reports whether body's first non-empty line opens with
