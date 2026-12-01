@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
@@ -44,10 +45,12 @@ func writeIdentityFile(t *testing.T, path string, v any) {
 func identityFixture(t *testing.T) *Server {
 	t.Helper()
 	home := t.TempDir()
-	origCred, origCodex, origHome, origEnv, origLookup := claudeCredPath, codexAuthPath, accountIdentityHome, accountIdentityGetenv, lookupGitHubTokenIdentity
+	origCred, origCodex, origHome, origEnv, origLookup, origAgentHome := claudeCredPath, codexAuthPath, accountIdentityHome, accountIdentityGetenv, lookupGitHubTokenIdentity, claudeAgentHome
 	t.Cleanup(func() {
-		claudeCredPath, codexAuthPath, accountIdentityHome, accountIdentityGetenv, lookupGitHubTokenIdentity = origCred, origCodex, origHome, origEnv, origLookup
+		claudeCredPath, codexAuthPath, accountIdentityHome, accountIdentityGetenv, lookupGitHubTokenIdentity, claudeAgentHome = origCred, origCodex, origHome, origEnv, origLookup, origAgentHome
 	})
+	agentHomes := t.TempDir()
+	claudeAgentHome = func(name string) string { return filepath.Join(agentHomes, name) }
 	claudeCredPath = filepath.Join(home, ".claude", ".credentials.json")
 	writeIdentityFile(t, claudeCredPath, map[string]any{"claudeAiOauth": map[string]any{"accessToken": "sk-ant-oat-SECRET", "refreshToken": "refresh-SECRET"}})
 	writeIdentityFile(t, filepath.Join(home, ".claude.json"), map[string]any{"oauthAccount": map[string]any{
@@ -177,6 +180,9 @@ func TestProvidersHeadroomAccountsOwnerOnly(t *testing.T) {
 	for _, v := range identityViewers {
 		t.Run(v.name, func(t *testing.T) {
 			s := identityFixture(t)
+			// The identities are resolved by the identity endpoint; the
+			// headroom response only attaches what is already known.
+			identityRequest(s, "/api/agents/identity", identityViewers[0].headers)
 			rec := identityRequest(s, "/api/providers/headroom", v.headers)
 			body := rec.Body.String()
 			assertNoSecrets(t, body)
@@ -221,9 +227,9 @@ func TestAccountIdentityMissingSignInsAreAbsent(t *testing.T) {
 	accountIdentityHome = func() string { return empty }
 	accountIdentityGetenv = func(string) string { return "" }
 	t.Setenv("COPILOT_GITHUB_TOKEN", "")
-	providers, _ := s.cachedAccountIdentities(t.Context())
-	if len(providers) != 0 {
-		t.Fatalf("no sign-ins must yield no identities, got %+v", providers)
+	snap := s.cachedAccountIdentities(context.Background(), true)
+	if snap == nil || len(snap.providers) != 0 {
+		t.Fatalf("no sign-ins must yield no identities, got %+v", snap)
 	}
 }
 
@@ -244,5 +250,52 @@ func TestViewerHasWriteAccessIsTheKickDetailCheck(t *testing.T) {
 		if viewerHasWriteAccess(req) != v.allowed || canSeeKickOutcomeDetail(req) != v.allowed {
 			t.Fatalf("%s: viewerHasWriteAccess=%v canSeeKickOutcomeDetail=%v, want %v", v.name, viewerHasWriteAccess(req), canSeeKickOutcomeDetail(req), v.allowed)
 		}
+	}
+}
+
+// Claude Code keeps each per-UID agent's .claude.json in that agent's own
+// home, so an agent signed in to a different Claude account shows its own.
+func TestClaudeIdentityPerAgentHome(t *testing.T) {
+	s := identityFixture(t)
+	writeIdentityFile(t, filepath.Join(claudeAgentHome("fixer"), ".claude.json"), map[string]any{"oauthAccount": map[string]any{
+		"emailAddress": "fixer@example.com", "accountUuid": "uuid-fixer"}})
+	s.deps.Config.Agents["second"] = config.AgentConfig{Enabled: true, Backend: "claude"}
+	got := s.accountIdentities(context.Background())
+	if a := got.Agents["fixer"].Account; a == nil || a.Login != "fixer@example.com" || a.ID != "uuid-fixer" {
+		t.Fatalf("fixer = %+v", a)
+	}
+	if a := got.Agents["second"].Account; a == nil || a.Login != "fixer@example.com" {
+		t.Fatalf("an agent without its own record falls back to the provider account: %+v", a)
+	}
+}
+
+// Antigravity's own token is preferred for the Google provider and for agy
+// agents; Gemini CLI agents keep the Gemini CLI account.
+func TestGoogleIdentityAgyAndGemini(t *testing.T) {
+	s := identityFixture(t)
+	home := accountIdentityHome()
+	writeIdentityFile(t, filepath.Join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token"), map[string]any{
+		"token": map[string]any{"access_token": "ya29.GOOGLESECRET", "id_token": fakeJWT(t, map[string]any{"email": "agy@example.com", "sub": "777"})}})
+	s.deps.Config.Agents["agy-one"] = config.AgentConfig{Enabled: true, Backend: "agy"}
+	s.deps.Config.Agents["gem-one"] = config.AgentConfig{Enabled: true, Backend: "gemini"}
+	got := s.accountIdentities(context.Background())
+	if got.Providers["google"] != (accountIdentity{Login: "agy@example.com", ID: "777"}) {
+		t.Fatalf("google = %+v", got.Providers["google"])
+	}
+	if a := got.Agents["agy-one"].Account; a == nil || a.Login != "agy@example.com" {
+		t.Fatalf("agy agent = %+v", a)
+	}
+	if a := got.Agents["gem-one"].Account; a == nil || a.Login != "g@example.com" || a.ID != "1098765" {
+		t.Fatalf("gemini agent = %+v", a)
+	}
+	b, _ := json.Marshal(got)
+	assertNoSecrets(t, string(b))
+}
+
+func TestAgentsIdentityNotCached(t *testing.T) {
+	s := identityFixture(t)
+	rec := identityRequest(s, "/api/agents/identity", identityViewers[0].headers)
+	if rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("Cache-Control = %q", rec.Header().Get("Cache-Control"))
 	}
 }
