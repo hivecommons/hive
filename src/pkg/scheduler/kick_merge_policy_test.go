@@ -97,6 +97,29 @@ func TestKickMergePolicy_NoLookupNoSection(t *testing.T) {
 	}
 }
 
+// An email-like identity is never printed, even if a lookup hands one over:
+// agents cite who changed a setting on public GitHub.
+func TestKickMergePolicy_EmailIdentityRendersUnknown(t *testing.T) {
+	s := kickLayoutScheduler(t)
+	at := time.Date(2026, 11, 23, 14, 5, 0, 0, time.UTC)
+	s.SetMergePolicyHistoryLookup(func() MergePolicyHistory {
+		var h MergePolicyHistory
+		h.Record(MergePolicyHumanMergePaths, "test-org/console", at, "ops@example.com")
+		h.Record(MergePolicyHumanMergePinOnly, "test-org/console", at, "carol")
+		h.LastSave = &MergePolicyChange{At: at, By: "ops@example.com"}
+		return h
+	})
+	section := mergePolicySectionOf(t, kickLayoutMessage(t, s, makeIssue("test-org/console", 7, "x", "fast", 5, nil, false)))
+	if strings.Contains(section, "@example.com") {
+		t.Fatalf("merge policy section exposes an email:\n%s", section)
+	}
+	for _, want := range []string{"last changed 2026-11-23T14:05:00Z by unknown", "last changed 2026-11-23T14:05:00Z by carol"} {
+		if !strings.Contains(section, want) {
+			t.Errorf("merge policy section missing %q:\n%s", want, section)
+		}
+	}
+}
+
 func mergePolicySectionOf(t *testing.T, msg string) string {
 	t.Helper()
 	start := strings.Index(msg, mergePolicyKickHeader)

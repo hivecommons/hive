@@ -87,3 +87,29 @@ func TestMergePolicyHistory_RecordsChangedFieldsPerRepo(t *testing.T) {
 		t.Fatalf("removing the paths was not recorded as bob's change: %+v, %v", c, ok)
 	}
 }
+
+// The saver's raw login can be an OAuth email (X-Hive-User). It rides every
+// kick and agents cite it in public Recommended: lines, so an email-like
+// identity with no authorized display name is shown as unknown. A plain login
+// still shows, and a display name still wins.
+func TestMergePolicyHistory_NeverExposesEmailIdentity(t *testing.T) {
+	s := repoPolicyServer(t)
+	s.deps.Config.Dashboard.AuthorizedUserNames = map[string]string{"alice@example.com": "Alice Owner"}
+	s.audit.Log("ops@example.com", configAutoMergeAction, "section=auto_merge, human_merge_paths=acme/api", "")
+	s.audit.Log("carol", configAutoMergeAction, "section=auto_merge, human_merge_pin_only=acme/api", "")
+	s.audit.Log("alice@example.com", configAutoMergeAction, "section=auto_merge, required_checks=*", "")
+
+	h := s.MergePolicyHistory()
+	if c, ok := h.LastChange(scheduler.MergePolicyHumanMergePaths, "acme/api"); !ok || c.By != "" {
+		t.Fatalf("email-like saver = %+v, %v; want a dated change with no name", c, ok)
+	}
+	if c, ok := h.LastChange(scheduler.MergePolicyHumanMergePinOnly, "acme/api"); !ok || c.By != "carol" {
+		t.Fatalf("plain login = %+v, %v; want carol", c, ok)
+	}
+	if c, ok := h.LastChange(scheduler.MergePolicyRequiredChecks, scheduler.MergePolicyHiveWide); !ok || c.By != "Alice Owner" {
+		t.Fatalf("display name = %+v, %v; want Alice Owner", c, ok)
+	}
+	if h.LastSave == nil || strings.Contains(h.LastSave.By, "@") {
+		t.Fatalf("last save exposes an email: %+v", h.LastSave)
+	}
+}
