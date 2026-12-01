@@ -351,6 +351,12 @@ func parkExhaustedWorkflowHandoffs(cfg *config.Config, dlog *scheduler.WorkflowD
 // workflowHandoffParker parks one item on GitHub: the needs-human label,
 // then the one comment. The label goes first so a failed comment is retried
 // with the label already in place (adding it again changes nothing).
+//
+// Both writes are solicited, not write-back sweeps: the item is in a state
+// its repository's bound workflow model hands to the hive, so the hive was
+// asked to do this item's work, and the park reports on that work, once,
+// the way a hand-off's own pull request does (pkg/writeback: work on items
+// already given to the hive does not consult the gate).
 func workflowHandoffParker(ctx context.Context, cfg *config.Config, ghClient *github.Client) func(e scheduler.WorkflowDispatchEntry) error {
 	return func(e scheduler.WorkflowDispatchEntry) error {
 		repo, number := splitWorkflowRef(e.Ref)
@@ -363,10 +369,10 @@ func workflowHandoffParker(ctx context.Context, cfg *config.Config, ghClient *gi
 		}
 		cctx, cancel := context.WithTimeout(ctx, claimsGitHubTimeout)
 		defer cancel()
-		if err := gh.AddLabels(cctx, repo, number, []string{escalation.NeedsHumanLabel}); err != nil {
+		if err := gh.AddLabels(cctx, repo, number, []string{escalation.NeedsHumanLabel}); err != nil { // writeback:solicited the bound workflow model handed this item to the hive
 			return fmt.Errorf("adding %s: %w", escalation.NeedsHumanLabel, err)
 		}
-		if err := gh.CreateIssueComment(cctx, repo, number, scheduler.WorkflowHandoffParkComment(e)); err != nil {
+		if err := gh.CreateIssueComment(cctx, repo, number, scheduler.WorkflowHandoffParkComment(e)); err != nil { // writeback:solicited the bound workflow model handed this item to the hive
 			return fmt.Errorf("posting the park comment: %w", err)
 		}
 		return nil
@@ -383,7 +389,7 @@ func unparkWorkflowHandoff(ctx context.Context, cfg *config.Config, ghClient *gi
 	}
 	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), claimsGitHubTimeout)
 	defer cancel()
-	if err := gh.RemoveLabel(cctx, d.Repo, d.Number, escalation.NeedsHumanLabel); err != nil && logger != nil {
+	if err := gh.RemoveLabel(cctx, d.Repo, d.Number, escalation.NeedsHumanLabel); err != nil && logger != nil { // writeback:solicited the owner's Send to <profile>
 		logger.Warn("workflow dispatch: removing the park label after a manual send failed", "item", d.Ref(), "error", err)
 	}
 }
