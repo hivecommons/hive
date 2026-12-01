@@ -39,8 +39,8 @@ const (
 	slotStorageResetEnabledEnv = "HIVE_HUB_SLOT_STORAGE_RESET_ENABLED"
 
 	// slotResetMinIdleEnv / defaultSlotResetMinIdle: a slot is reset only
-	// after it has sat unclaimed this long since it was created, last reset,
-	// or last assigned.
+	// after it has sat unclaimed this long since it was created or last
+	// assigned.
 	slotResetMinIdleEnv     = "HIVE_HUB_SLOT_RESET_MIN_IDLE"
 	defaultSlotResetMinIdle = 24 * time.Hour
 
@@ -164,12 +164,12 @@ const (
 	slotReset                           // stale and idle: reset it
 )
 
-// slotIdleSince is the latest of the slot's creation, last reset and last
-// assignment. Unparseable timestamps are ignored; a slot with none is treated
+// slotIdleSince is the later of the slot's creation and its last assignment
+// (a recycled slot keeps AssignedAt). Unparseable timestamps are ignored; a slot with none is treated
 // as just created, so it is never reset on missing data.
 func slotIdleSince(h *SaaSHive, now time.Time) time.Time {
 	latest := time.Time{}
-	for _, ts := range []string{h.CreatedAt, h.ResetAt, h.AssignedAt} {
+	for _, ts := range []string{h.CreatedAt, h.AssignedAt} {
 		if t, err := time.Parse(time.RFC3339, ts); err == nil && t.After(latest) {
 			latest = t
 		}

@@ -107,11 +107,12 @@ func TestClassifySlotStorage(t *testing.T) {
 		t.Fatalf("slot with a vanity URL: verdict %d, want keep", v)
 	}
 
-	// A recent reset or assignment restarts the idle clock.
+	// A recent assignment (a slot recycled back to the pool) restarts the
+	// idle clock.
 	reset := staleSlot("s5", old)
-	reset.ResetAt = now.Add(-time.Hour).Format(time.RFC3339)
+	reset.AssignedAt = now.Add(-time.Hour).Format(time.RFC3339)
 	if v := classifySlotStorage(reset, big, now, threshold, minIdle); v != slotStale {
-		t.Fatalf("recently reset slot: verdict %d, want stale", v)
+		t.Fatalf("recently recycled slot: verdict %d, want stale", v)
 	}
 	// No parseable timestamps: never reset on missing data.
 	noTime := staleSlot("s6", old)
