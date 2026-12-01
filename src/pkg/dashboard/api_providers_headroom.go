@@ -26,21 +26,31 @@ func (s *Server) handleProvidersHeadroom(w http.ResponseWriter, r *http.Request)
 	backends := s.enabledAgentEffectiveBackends()
 	usedBy := s.usageProvidersUsedBy(backends)
 	spend := s.gatewaySpend(backends)
+	// Owner-only route, so the viewer already has write access; the check
+	// is repeated so the identity can never ride along if this gate changes.
+	// Only identities already resolved are attached: serving readings never
+	// reads credentials or calls GitHub (GET /api/agents/identity does).
+	var accounts map[string]accountIdentity
+	if viewerHasWriteAccess(r) {
+		if snap := s.cachedAccountIdentities(r.Context(), false); snap != nil {
+			accounts = copyAccountIdentities(snap.providers)
+		}
+	}
 	if !headroomReporterDisabled(s.deps.RotationMgr) {
 		resp := s.deps.RotationMgr.HeadroomResponse()
 		resp.Enabled = true
 		resp.Readings = true
-		jsonResponse(w, headroomWithUsers{resp, usedBy, spend})
+		jsonResponse(w, headroomWithUsers{resp, usedBy, spend, accounts})
 		return
 	}
 	if !headroomReporterDisabled(s.deps.HeadroomPublisher) {
 		resp := s.deps.HeadroomPublisher.HeadroomResponse()
 		resp.Enabled = false
 		resp.Readings = len(resp.Providers) > 0
-		jsonResponse(w, headroomWithUsers{resp, usedBy, spend})
+		jsonResponse(w, headroomWithUsers{resp, usedBy, spend, accounts})
 		return
 	}
-	jsonResponse(w, headroomWithUsers{rotation.HeadroomResponse{Providers: []rotation.Headroom{}, Enabled: false, Readings: false}, usedBy, spend})
+	jsonResponse(w, headroomWithUsers{rotation.HeadroomResponse{Providers: []rotation.Headroom{}, Enabled: false, Readings: false}, usedBy, spend, accounts})
 }
 
 // headroomWithUsers adds used_by to the headroom response: for each provider,
@@ -54,6 +64,10 @@ type headroomWithUsers struct {
 	// unknown listed instead of counted. Gateways have no plan to measure, so
 	// the gauge shows dollars for them, not a dial.
 	GatewaySpend []gatewaySpendRow `json:"gateway_spend,omitempty"`
+	// Accounts is, per provider, the account the hive is signed in with
+	// (login and stable id, never a credential; #20897). Present only for
+	// write-access viewers.
+	Accounts map[string]accountIdentity `json:"accounts,omitempty"`
 }
 
 // usageProvidersUsedBy groups the enabled agents, given as name to effective

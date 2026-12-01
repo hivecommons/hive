@@ -138,12 +138,17 @@ func (p *GitHubProxy) exemptPushIdentityRefusal(req *http.Request, agentName, re
 		return exemptPushRefusalText(ref, pr, fmt.Sprintf("commit %s is authored by %s <%s> and committed by %s <%s>", shortOID(sha), an, ae, cn, ce))
 	}
 	seen := map[string]bool{}
+	descends := false // the walk reached the old head: the push fast-forwards it
 	queue := []string{cmd.new}
 	var existing []string
 	for len(queue) > 0 {
 		id := queue[0]
 		queue = queue[1:]
-		if seen[id] || id == cmd.old {
+		if id == cmd.old {
+			descends = true
+			continue
+		}
+		if seen[id] {
 			continue
 		}
 		seen[id] = true
@@ -161,9 +166,12 @@ func (p *GitHubProxy) exemptPushIdentityRefusal(req *http.Request, agentName, re
 		return exemptPushRefusalText(ref, pr, fmt.Sprintf("the pushed commits build on more than %d existing commits; push fewer at a time", maxExemptPushBoundaries))
 	}
 	for _, id := range existing {
-		added, err := p.compareAddedCommits(req, agentName, repo, cmd.old, id)
+		added, status, err := p.compareAddedCommits(req, agentName, repo, cmd.old, id)
 		if err != nil {
 			return exemptPushRefusalText(ref, pr, fmt.Sprintf("the commits up to %s could not be read (%s), so this push fails closed", shortOID(id), err.Error()))
+		}
+		if status == "ahead" || status == "identical" {
+			descends = true
 		}
 		for _, c := range added {
 			if reason := judge(c.SHA, c.Commit.Author.Name, c.Commit.Author.Email, c.Commit.Committer.Name, c.Commit.Committer.Email); reason != "" {
@@ -171,7 +179,18 @@ func (p *GitHubProxy) exemptPushIdentityRefusal(req *http.Request, agentName, re
 			}
 		}
 	}
+	if !descends {
+		return exemptPushNonFastForwardText(ref, pr)
+	}
 	return ""
+}
+
+// exemptPushNonFastForwardText refuses a push that does not descend from the
+// exempt PR's current head. Even a force-with-lease whose new commits all
+// carry the lane identity can rewind the branch and drop the person's own
+// commits, so a non-fast-forward is refused outright (#20933).
+func exemptPushNonFastForwardText(ref string, pr pushHeadPR) string {
+	return fmt.Sprintf("push refused: %s is the head branch of #%d, opened by %s. It carries the %s label, and this push is not a fast-forward of its current head, so it could rewind the branch and drop the person's commits. Force pushes (including --force-with-lease) onto it are refused: fetch the branch and push new commits on top of its head", ref, pr.Number, pr.User.Login, mergeMethodMergeLabel)
 }
 
 // compareCommit is the slice of a compare entry the rule reads.
@@ -189,33 +208,39 @@ type compareCommit struct {
 	} `json:"commit"`
 }
 
-// compareAddedCommits reads the commits head adds over base in repo. A
-// truncated answer (more commits than one page) is an error.
-func (p *GitHubProxy) compareAddedCommits(req *http.Request, agentName, repo, base, head string) ([]compareCommit, error) {
+// compareAddedCommits reads the commits head adds over base in repo, and
+// the compare status ("ahead" or "identical" when base is an ancestor of
+// head). A truncated answer (more commits than one page) or one without a
+// status is an error.
+func (p *GitHubProxy) compareAddedCommits(req *http.Request, agentName, repo, base, head string) ([]compareCommit, string, error) {
 	u := fmt.Sprintf("%s/repos/%s/compare/%s...%s?per_page=%d", referenceAPIBase(req), repo, base, head, exemptComparePage)
 	body, err := p.referenceLookupOrDefault()(u, p.reviewLookupToken(req, agentName, repo))
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	var resp struct {
+		Status       string          `json:"status"`
 		TotalCommits *int            `json:"total_commits"`
 		Commits      []compareCommit `json:"commits"`
 	}
 	if err := json.Unmarshal(body, &resp); err != nil {
-		return nil, fmt.Errorf("unreadable compare answer")
+		return nil, "", fmt.Errorf("unreadable compare answer")
 	}
 	if resp.TotalCommits == nil {
-		return nil, fmt.Errorf("compare answer without total_commits")
+		return nil, "", fmt.Errorf("compare answer without total_commits")
 	}
 	if *resp.TotalCommits > len(resp.Commits) {
-		return nil, fmt.Errorf("%d commits, more than one page", *resp.TotalCommits)
+		return nil, "", fmt.Errorf("%d commits, more than one page", *resp.TotalCommits)
 	}
 	for _, c := range resp.Commits {
 		if c.SHA == "" {
-			return nil, fmt.Errorf("compare entry without a sha")
+			return nil, "", fmt.Errorf("compare entry without a sha")
 		}
 	}
-	return resp.Commits, nil
+	if resp.Status == "" {
+		return nil, "", fmt.Errorf("compare answer without a status")
+	}
+	return resp.Commits, resp.Status, nil
 }
 
 // shortOID is the abbreviated form of a commit id for a refusal.

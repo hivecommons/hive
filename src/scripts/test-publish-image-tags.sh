@@ -151,8 +151,7 @@ workflow="$script_dir/../../.github/workflows/docker.yml"
 # the same metadata, so the label appears twice per image.
 [[ $(grep -c 'io.kubestellar.hive.github-actions-run-number=' "$workflow") -eq 8 ]]
 [[ $(grep -c 'src/scripts/publish-image-tags.sh' "$workflow") -eq 4 ]]
-# #7721 Phase 1: v5 is the stable line. Every image row (and its cross-org
-# mirror step) publishes candidate + :latest; stable is moved only by
+# #7721 Phase 1: v5 is the stable line. Every image row publishes candidate + :latest; stable is moved only by
 # promote-stable.yml after soak, and edge belongs to the v6 lane.
 [[ $(grep -c 'v5 true candidate' "$workflow") -eq 4 ]]
 if grep -q 'v5 true stable\|v5 true candidate,stable\|CHANNELS: "stable\|CHANNELS: "candidate,stable' "$workflow"; then
@@ -163,9 +162,14 @@ if grep -q 'v5 true edge\|v5 false edge\|CHANNELS: "edge' "$workflow"; then
   echo "docker workflow publishes v6-owned edge from the v5 lane" >&2
   exit 1
 fi
-[[ $(grep -c 'INCLUDE_LATEST: "true"' "$workflow") -eq 4 ]]
-if grep -q 'INCLUDE_LATEST: "false"' "$workflow"; then
-  echo "cross-org mirror step fails to publish :latest from the stable (v5) lane" >&2
+if grep -q 'v5 false' "$workflow"; then
+  echo "docker workflow fails to publish :latest from the stable (v5) lane" >&2
+  exit 1
+fi
+# The cross-org mirror to ghcr.io/kubestellar was removed (#20944): no
+# workflow may log in to, or push to, another org's registry again.
+if grep -rqE 'GHCR_KUBESTELLAR_PAT|cross_secret|ghcr\.io/kubestellar' "$script_dir/../../.github/workflows"; then
+  echo "a workflow references the removed kubestellar GHCR mirror" >&2
   exit 1
 fi
 if grep -q 'head-check\|Verify build commit is still HEAD' "$workflow"; then

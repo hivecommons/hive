@@ -177,13 +177,10 @@ elif [[ -e $capture ]]; then
 else
   pass "publish-stable fails closed on stable inspection errors"
 fi
-if PATH="$tmp/bin:$PATH" MOCK_CAPTURE="$capture" MOCK_CANDIDATE_GENERATION=0 MOCK_STABLE_GENERATION=0 \
-    "$promoter" mirror-stable ghcr.io/kubestellar/hive ghcr.io/hivecommons/hive@sha256:candidate false >/dev/null 2>&1; then
-  bad "mirror-stable accepted a source digest without generation metadata"
-elif [[ -e $capture ]]; then
-  bad "mirror-stable created a tag from an unverified source digest"
+if PATH="$tmp/bin:$PATH" MOCK_CAPTURE="$capture" "$promoter" mirror-stable ghcr.io/example/hive ghcr.io/hivecommons/hive@sha256:candidate false >/dev/null 2>&1; then
+  bad "the removed mirror-stable subcommand is still accepted"
 else
-  pass "mirror-stable fails closed when source digest metadata is missing"
+  pass "mirror-stable subcommand is gone (no cross-org mirroring)"
 fi
 
 workflow="$script_dir/../../.github/workflows/docker.yml"

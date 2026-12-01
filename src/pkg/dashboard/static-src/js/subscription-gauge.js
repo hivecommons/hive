@@ -83,9 +83,21 @@
       // listed: the provider is in used_by, so agents spend it and a missing
       // or failed reading is worth saying. Unlisted (a server without
       // used_by) keeps the Claude-only rule: hidden when Claude is not used.
+      // The signed-in account per provider (#20897): only login, id and the
+      // api-key marker are kept. The server sends accounts to write-access
+      // viewers only; absent means nothing is shown.
+      const accounts = resp && resp.accounts && typeof resp.accounts === 'object' && !Array.isArray(resp.accounts) ? resp.accounts : {};
+      const accountFor = (provider) => {
+        const a = accounts[provider];
+        if (!a || typeof a !== 'object' || Array.isArray(a)) return null;
+        const login = typeof a.login === 'string' ? a.login.trim() : '';
+        const id = typeof a.id === 'string' ? a.id.trim() : '';
+        const method = a.method === 'api-key' ? 'api-key' : '';
+        return login || id || method ? { login: login, id: id, method: method } : null;
+      };
       const providerRow = (provider, reading, usedBy, listed) => {
         const name = NAMES[provider] || provider;
-        const base = { provider: provider, name: name, usedBy: usedBy || [] };
+        const base = { provider: provider, name: name, usedBy: usedBy || [], account: accountFor(provider) };
         if (!reading) {
           return Object.assign(base, {
             state: 'no-reading', shown: listed, cause: 'absent',
@@ -330,6 +342,8 @@
       const single = rows.length === 1 && !spend.length;
       const metaFor = (row) => {
         const meta = [];
+        const who = row.account && typeof accountIdentityText === 'function' ? accountIdentityText(row.account) : '';
+        if (who) meta.push('Signed in as ' + who);
         if (row.state === 'reading') {
           if (row.capturedAt) meta.push('Measured ' + relativeTimeShort(row.capturedAt));
           if (row.planName) meta.push('Plan: ' + row.planName);

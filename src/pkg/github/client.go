@@ -211,6 +211,7 @@ type Client struct {
 	appBotUserID              int64 // cached GitHub user id of appBotLogin; see AppBotUserID
 	selfLoginMu               sync.Mutex
 	selfLogin                 string        // cached login of the authenticated account; see resolveSelfLogin
+	selfID                    int64         // GitHub user id of selfLogin when known; see AuthorIdentity
 	selfLoginFailedAt         time.Time     // last failed GET /user; retried after selfLoginRetryAfter
 	selfLoginPending          chan struct{} // closed when the in-flight GET /user completes
 	additionalBotLogins       []string

@@ -103,7 +103,8 @@ func TestPushBranchExemptPersonIdentity(t *testing.T) {
 		{name: "truncated history", author: "scanner", committer: "scanner", truncated: true},
 		{name: "missing remote head", author: "scanner", committer: "scanner", missingRemote: true},
 		{name: "non fast forward", author: "scanner", committer: "scanner", nonFastForward: true},
-		{name: "forced non fast forward", author: "scanner", committer: "scanner", nonFastForward: true, force: true, wantPush: true},
+		{name: "forced non fast forward", author: "scanner", committer: "scanner", nonFastForward: true, force: true, wantDenied: true},
+		{name: "forced fast forward", author: "scanner", committer: "scanner", force: true, wantPush: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

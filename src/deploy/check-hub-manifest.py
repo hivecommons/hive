@@ -30,6 +30,9 @@ EXPECTED_CONTAINERS = {"hub"}
 SECRET_ENV_NAMES = {
     "HIVE_HUB_OAUTH_CLIENT_SECRET",
     "HIVE_NPS_RELAY_PULL_SECRET",
+    # The LFX Insights token (#20878); the checked-in patch mounts it as a
+    # file instead (src/deploy/hub/lfx-insights-patch.yaml, #20968).
+    "HIVE_HUB_LFX_INSIGHTS_TOKEN",
 }
 
 

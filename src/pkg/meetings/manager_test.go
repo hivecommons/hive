@@ -451,7 +451,11 @@ func TestResume(t *testing.T) {
 		return got.ConsentPostedAt != nil
 	})
 
-	// A store that cannot be listed resumes nothing.
+	// A store that cannot be listed resumes nothing. Stop the watchers first:
+	// the live meeting's watcher may still be writing (transcript, cursor) when
+	// the consent notice lands, and a write after RemoveAll recreates the
+	// directory, so List succeeds and Resume reports a meeting (the flake).
+	m.Close()
 	_ = os.RemoveAll(dir)
 	if n := m.Resume(); n != 0 {
 		t.Fatalf("resumed %d from a missing store", n)

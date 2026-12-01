@@ -79,10 +79,9 @@ fails on the other. `hive` and `hive-hub` are multi-arch. The
 [Podman page](podman-quadlet-update-rollback.md#digest-not-tag-and-specifically-the-manifest-list-digest)
 measured this.
 
-Record the three digests alongside the SHA before you continue. The
-`ghcr.io/kubestellar/*` mirrors carry the same manifest digest as the
-`hivecommons` packages during the org transfer, so a digest resolved against
-either registry verifies against either.
+Record the three digests alongside the SHA before you continue. Resolve
+it against `ghcr.io/hivecommons/*`; the old `ghcr.io/kubestellar/*` packages
+stopped updating on 2026-12-01 and are not a source of truth.
 
 A `404 manifest unknown` on any of the three means the tag was never
 published for that image, or has aged past the retention window. Choose a

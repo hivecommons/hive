@@ -109,8 +109,8 @@ the new line's branch unless noted:
 7. **Channels — `docker.yml` on both branches, landed together.** Each
    branch's copy names its own channels in the three `publish-image-tags.sh`
    calls (`<branch> <include-latest> <channels>`) and the matching
-   `INCLUDE_LATEST` / `RELEASE_BRANCH` / `CHANNELS` env on the three
-   cross-org mirror steps. The stable line takes `true candidate` (candidate
+   `SIGN_LATEST_TAG` / `RELEASE_BRANCH` / `CHANNELS` env on the cosign
+   signing steps. The stable line takes `true candidate` (candidate
    plus `:latest`); flipping one branch without the other leaves two lines
    retagging `candidate` and `:latest` on every merge. `stable` is promoted
    from the default branch only, and `candidate` is one repository-wide tag,
