@@ -202,6 +202,8 @@ func (s *Scheduler) formatIssueListWithPolicyForAgent(issues []github.Issue, ref
 			}
 			if hasIssueLabel(issue.Labels, github.VerifiedOpenLabel) {
 				b.WriteString(fmt.Sprintf("; already verified (%s): remaining work is confirmed — do NOT re-verify, implement the rest", github.VerifiedOpenLabel))
+				b.WriteString(fmt.Sprintf("; once ALL remaining acceptance criteria are satisfied, end the completion note with `%s`; include the PRs that delivered the remainder in prs (hive closes it after they merge, or parks it for a person to close)",
+					github.VerificationMarker(github.VerificationVerdictComplete, issue.ClaimContext.PRNumber)))
 			} else {
 				b.WriteString(fmt.Sprintf("; verify once: close the issue if resolved, otherwise add only the label `%s` (hive removes %s itself; do not remove any `hive/` label), report the verification only after the label request's result says ok, and implement the remainder (hive then stops asking); end the verification note with `%s` when nothing is left (hive closes it, or parks it for a person to close) or `%s` when work remains; context: %s",
 					github.VerifiedOpenLabel, github.LikelyDoneLabel, github.VerificationMarker(github.VerificationVerdictComplete, issue.ClaimContext.PRNumber), github.VerificationMarker(github.VerificationVerdictPartial, issue.ClaimContext.PRNumber), reason))

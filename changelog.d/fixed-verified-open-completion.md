@@ -1,0 +1,1 @@
+- Give verified-open agents the completion-verdict marker handoff and let strictly later Hive verdicts supersede earlier partial results while preserving verified-close safety guards.

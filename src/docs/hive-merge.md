@@ -2413,9 +2413,11 @@ PR body says this is partial/non-closing work … Hive will not add a closing
 keyword"): no closing keyword for the issue, and a `Refs #N` / `Part of #N`
 reference or wording such as "#N stays open". Such a PR labels the issue
 `hive/partially-addressed` and leaves it open. An issue that carries
-`hive/verified-open` or `hive/partially-addressed` is closed only by a PR
-whose own text closes it, never by a branch name, claim or comment link
-alone.
+`hive/verified-open` or `hive/partially-addressed` is closed by this
+close-on-merge path only when the PR's own text closes it, never by a branch
+name, claim or comment link alone. Separately, a later complete verification
+marker can close or park the issue through the guarded
+[verified-close sweep](labels-and-control-signals/reference.md#hiveverify-close).
 
 A dependency bot's branch (a `renovate/` head ref, or a Renovate, Dependabot
 or mergeraptor author) is never a branch-name claim: its trailing number is

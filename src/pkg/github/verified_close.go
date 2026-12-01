@@ -260,12 +260,14 @@ func verifyCloseCandidate(in IssueStageInput) bool {
 // guards and the linked PRs from the issue timeline (oldest first).
 func (c *Client) verifyCloseTimelineFacts(events []IssueEvent, repoFull string, f *verifyCloseFacts) (linked []ChildRef) {
 	var verdicts []string
+	var verdictTimes []time.Time
 	seen := map[ChildRef]bool{}
 	for _, ev := range events {
 		switch {
 		case ev.Event == "commented" && ev.Body != "" && c.IsHiveAuthorLogin(ev.Actor):
 			for _, v := range parseVerificationMarkers(ev.Body) {
 				verdicts = append(verdicts, v.Verdict)
+				verdictTimes = append(verdictTimes, ev.At)
 				for _, ref := range v.PRs {
 					if strings.EqualFold(ref.Repo, repoFull) {
 						ref.Repo = ""
@@ -289,8 +291,11 @@ func (c *Client) verifyCloseTimelineFacts(events []IssueEvent, repoFull string, 
 		return linked
 	}
 	f.LatestVerdict = verdicts[len(verdicts)-1]
-	for _, v := range verdicts {
-		if v != f.LatestVerdict {
+	latestAt := verdictTimes[len(verdictTimes)-1]
+	for i, v := range verdicts {
+		// A strictly later note supersedes an earlier verdict as work
+		// progresses. Conflicting same-time or undated verdicts still park.
+		if v != f.LatestVerdict && (latestAt.IsZero() || verdictTimes[i].IsZero() || !verdictTimes[i].Before(latestAt)) {
 			f.VerdictsDisagree = true
 		}
 	}
