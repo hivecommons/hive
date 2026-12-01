@@ -131,6 +131,49 @@ func taskWorkflowNotifyConfig(c config.WorkflowTasksConfig) taskworkflow.NotifyC
 	return taskworkflow.NotifyConfig{Enabled: c.NotifyOn(), AllowedPrivateHosts: c.NotifyAllowedPrivateHosts()}
 }
 
+// taskAgentFacts are the per-agent config facts behind the validator's
+// task-agent-has-cadence and task-sandbox-agent warnings.
+type taskAgentFacts struct {
+	cadence   map[string]bool
+	sandboxed map[string]bool
+}
+
+// taskWorkflowAgentFacts reads them from cfg: an agent has a cadence when
+// some governor mode schedules it on a kicking (not paused) cadence and it
+// is not on-demand, and is sandboxed when its kicks run in the agent
+// sandbox.
+func taskWorkflowAgentFacts(cfg *config.Config) *taskAgentFacts {
+	f := &taskAgentFacts{cadence: map[string]bool{}, sandboxed: map[string]bool{}}
+	if cfg == nil {
+		return f
+	}
+	for name, a := range cfg.Agents {
+		if a.SandboxEnabled(cfg.AgentSandbox) {
+			f.sandboxed[name] = true
+		}
+		if a.OnDemand {
+			continue
+		}
+		for mode := range cfg.Governor.Modes {
+			if cad := cfg.CadenceValueForMode(name, mode); cad != "" && !cad.IsPaused() {
+				f.cadence[name] = true
+				break
+			}
+		}
+	}
+	return f
+}
+
+// taskWorkflowEnv is the validation environment: agents the runtime
+// manages, plus the config facts from the latest snapshot.
+func taskWorkflowEnv(exists func(string) bool, facts func() *taskAgentFacts) taskworkflow.Env {
+	return taskworkflow.Env{
+		AgentExists:     exists,
+		AgentHasCadence: func(n string) bool { return facts().cadence[n] },
+		AgentSandboxed:  func(n string) bool { return facts().sandboxed[n] },
+	}
+}
+
 // startTaskWorkflows starts the runner when the feature is on. It returns
 // the engine (nil when off) so the dashboard can be handed it.
 func (b *boot) startTaskWorkflows() *taskworkflow.Engine {
@@ -146,12 +189,16 @@ func (b *boot) startTaskWorkflows() *taskworkflow.Engine {
 	var notifyCfg atomic.Pointer[taskworkflow.NotifyConfig]
 	initialNotify := taskWorkflowNotifyConfig(b.cfg.Workflow.Tasks)
 	notifyCfg.Store(&initialNotify)
+	var agentFacts atomic.Pointer[taskAgentFacts]
+	agentFacts.Store(taskWorkflowAgentFacts(b.cfg))
 	// The loop re-reads the knobs under the config lock each tick, so a
 	// Settings change applies without a restart.
 	snap := func() {
 		b.lockCfg()
 		tc := b.cfg.Workflow.Tasks
+		facts := taskWorkflowAgentFacts(b.cfg)
 		b.unlockCfg()
+		agentFacts.Store(facts)
 		s := taskWorkflowSettings(tc)
 		settings.Store(&s)
 		schedulesOn.Store(tc.SchedulesOn())
@@ -181,10 +228,10 @@ func (b *boot) startTaskWorkflows() *taskworkflow.Engine {
 		Logger:   b.logger,
 		Settings: func() taskworkflow.Settings { return *settings.Load() },
 		Env: func() taskworkflow.Env {
-			return taskworkflow.Env{AgentExists: func(n string) bool {
+			return taskWorkflowEnv(func(n string) bool {
 				p, err := mgr.GetStatusFast(n)
 				return err == nil && p != nil
-			}}
+			}, agentFacts.Load)
 		},
 	})
 	if err != nil {

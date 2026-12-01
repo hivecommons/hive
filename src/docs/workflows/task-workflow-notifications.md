@@ -82,6 +82,10 @@ It never carries params, prompts, step results, agent output, logs or credential
 }
 ```
 
+Every step sends exactly one `step.finished` when it reaches a final state (`succeeded`,
+`failed`, `skipped` or `cancelled`), before the run's `run.finished`. A step that never had an
+attempt has `attempt` 0 and no `reason`.
+
 A `run.finished` body has `run_status` `succeeded`, `failed` or `cancelled`, `finished_at`, and
 `steps[]` with every step in the same shape as `step` above. `reason` is one of
 `reported-failed`, `timeout`, `no-report`, `preempted`, `agent-unavailable`, `delivery-failed`,

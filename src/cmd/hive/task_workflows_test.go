@@ -301,3 +301,56 @@ spec:
 		t.Fatalf("sandbox run %+v, %v", got, err)
 	}
 }
+
+// TestTaskWorkflowEnvWiresAgentWarnings checks that the runner's validation
+// environment carries the cadence and sandbox lookups, so the
+// task-agent-has-cadence and task-sandbox-agent warnings can fire.
+func TestTaskWorkflowEnvWiresAgentWarnings(t *testing.T) {
+	on := true
+	cfg := &config.Config{
+		AgentRuntimeConfig: config.AgentRuntimeConfig{
+			AgentSandbox: config.AgentSandboxConfig{Enabled: true, Image: "img"},
+			Agents: map[string]config.AgentConfig{
+				"scanner":  {Backend: "claude"},
+				"boxed":    {Backend: "claude", Sandbox: &config.AgentSandboxOverride{Enabled: &on}},
+				"paused":   {Backend: "claude"},
+				"ondemand": {Backend: "claude", OnDemand: true},
+			},
+		},
+		Governor: config.GovernorConfig{
+			Modes: map[string]config.ModeConfig{
+				"busy": {Cadences: map[string]config.Cadence{"scanner": "1h", "paused": "pause", "ondemand": "1h"}},
+			},
+		},
+	}
+	facts := taskWorkflowAgentFacts(cfg)
+	env := taskWorkflowEnv(func(string) bool { return true }, func() *taskAgentFacts { return facts })
+	warned := func(agent, code string) bool {
+		w, err := taskworkflow.Parse([]byte("apiVersion: workflow.hivecommons.dev/v1alpha1\nkind: TaskWorkflow\nmetadata: {name: w}\nspec:\n  steps:\n    - {id: s, agent: " + agent + ", prompt: x}\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range taskworkflow.Validate(w, env) {
+			if d.Code == code {
+				return true
+			}
+		}
+		return false
+	}
+	cases := []struct {
+		agent, code string
+		want        bool
+	}{
+		{"scanner", taskworkflow.CodeAgentHasCadence, true},
+		{"paused", taskworkflow.CodeAgentHasCadence, false},
+		{"ondemand", taskworkflow.CodeAgentHasCadence, false},
+		{"boxed", taskworkflow.CodeAgentHasCadence, false},
+		{"boxed", taskworkflow.CodeSandboxAgent, true},
+		{"scanner", taskworkflow.CodeSandboxAgent, false},
+	}
+	for _, tc := range cases {
+		if got := warned(tc.agent, tc.code); got != tc.want {
+			t.Errorf("%s %s = %v, want %v", tc.agent, tc.code, got, tc.want)
+		}
+	}
+}

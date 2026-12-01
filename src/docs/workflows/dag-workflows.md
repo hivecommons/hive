@@ -232,6 +232,8 @@ model's compiler diagnostics. Errors block enabling and starting.
 | `task-bad-notify` | error | The notify URL is not an absolute http(s) URL, carries credentials or is refused, or an event is not `run` or `step` |
 | `task-bad-field` | error | A bad param name, `on_failure` or `approval` value, or a dependency listed twice |
 | `task-limit` | error | A limit below is exceeded |
+| `task-agent-has-cadence` | warning | A step's agent also runs on a kicking governor cadence and is not on-demand, so its ordinary work competes with steps |
+| `task-sandbox-agent` | warning | A step's agent runs sandboxed kicks, so its steps report through the sandbox request spool |
 
 Limits:
 
@@ -365,7 +367,8 @@ attempt is refused.
 
 When a step has used all its attempts, `on_failure` decides what happens to the rest of the run:
 
-- **`stop`** (default): no new step starts in this run. Attempts already running finish and
+- **`stop`** (default): no new step starts in this run, not even one queued in the same tick
+  as a step that failed to render. Attempts already running finish and
   their outcomes are recorded, steps waiting for a retry fail, and every step that never started
   is `skipped`. The run ends `failed`.
 - **`continue`**: the step's dependants, direct and transitive, are `skipped`, and every branch
@@ -404,9 +407,10 @@ with `409`, and past `workflow.tasks.max_active_runs` with `429`.
   and can do nothing else. See
   [Trigger runs from an external scheduler](../task-workflows.md#trigger-runs-from-an-external-scheduler).
 - **Notifications.** With `spec.notify`, the hive switch `workflow.tasks.notify.enabled` and a
-  signing secret, hive sends a signed JSON `POST` when a run finishes, and when a step finishes
-  on an agent's report or an attempt failure. Steps that end any other way (cancelled, skipped,
-  failed by the run timeout or before a kick) appear only in the run event's step list. See
+  signing secret, hive sends a signed JSON `POST` when a run finishes, and exactly one when each
+  step reaches a final state, however it got there: an agent's report, a failed last attempt,
+  a failure before the kick (`render-failed`, `prompt-too-long`), a retry cut short by a `stop`
+  policy, the run timeout, a skip or a cancel. Step events come before the run's own. See
   [Notify another system](../task-workflows.md#notify-another-system) and
   [Task workflow notifications](task-workflow-notifications.md).
 

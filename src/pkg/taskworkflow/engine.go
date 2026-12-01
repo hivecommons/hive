@@ -300,6 +300,7 @@ func (e *Engine) Cancel(name, id, by string) error {
 		return ErrRunEnded
 	}
 	now := e.now()
+	before := terminalSteps(r)
 	for i := range r.Steps {
 		s := &r.Steps[i]
 		if s.Status.Terminal() {
@@ -312,8 +313,10 @@ func (e *Engine) Cancel(name, id, by string) error {
 	}
 	r.Reason = "cancelled by " + by
 	finished := e.finishLocked(r, RunCancelled, now)
+	steps := stepEventsSince(r, before)
 	e.auditf(AuditRunCancelled, by, "", "workflow=%s run=%s", name, id)
 	e.mu.Unlock()
+	e.notifySteps(steps)
 	e.notifyRun(finished)
 	return nil
 }
@@ -377,49 +380,41 @@ func (e *Engine) ApplyReport(rep Report) error {
 		return refuse(fmt.Sprintf("attempt was kicked on %s, not %s", a.Agent, rep.Agent))
 	}
 	now := e.now()
+	before := terminalSteps(r)
 	if a.KickedAt == nil {
 		// The report proves delivery even if the runner has not seen it yet.
 		a.KickedAt = timePtr(now)
 	}
 	res, trunc := truncateResult(rep.Result)
 	a.Result, a.ResultTruncated = res, trunc
-	var stepDone *StepRun
 	if rep.Succeeded {
 		a.Status, a.FinishedAt = AttemptSucceeded, timePtr(now)
 		s.Status, s.Result, s.ResultTruncated, s.Reason = StepSucceeded, res, trunc, ""
-		stepDone = s
 	} else {
-		stepDone = e.failAttemptLocked(r, s, a, ReasonReportedFailed, now)
+		e.failAttemptLocked(r, s, a, ReasonReportedFailed, now)
 	}
 	e.auditf(AuditStepAttemptFinished, "", rep.Agent, "workflow=%s run=%s step=%s attempt=%d status=%s", r.Workflow, r.ID, s.ID, a.N, a.Status)
 	err := e.store.SaveRun(r)
-	var cpRun Run
-	var cpStep StepRun
-	if stepDone != nil {
-		cpRun, cpStep = cloneRun(r), *stepDone
-	}
+	steps := stepEventsSince(r, before)
 	e.mu.Unlock()
-	if stepDone != nil {
-		e.notifyStep(cpRun, cpStep)
-	}
+	e.notifySteps(steps)
 	return err
 }
 
 // failAttemptLocked ends an attempt as failed and moves its step to
-// retry-wait or failed. It returns the step when the step itself finished.
-func (e *Engine) failAttemptLocked(r *Run, s *StepRun, a *Attempt, reason string, now time.Time) *StepRun {
+// retry-wait or failed.
+func (e *Engine) failAttemptLocked(r *Run, s *StepRun, a *Attempt, reason string, now time.Time) {
 	a.Status, a.Reason, a.FinishedAt = AttemptFailed, reason, timePtr(now)
 	st := r.Spec.Step(s.ID)
 	if st != nil && a.N < st.MaxAttempts() && !r.Stopping {
 		s.Status, s.Reason = StepRetryWait, reason
 		s.NextAttemptAt = timePtr(now.Add(st.BackoffBefore(a.N + 1)))
-		return nil
+		return
 	}
 	s.Status, s.Reason = StepFailed, reason
 	if st == nil || st.EffectiveOnFailure() == OnFailureStop {
 		r.Stopping = true
 	}
-	return s
 }
 
 // Tick advances every active run once.
@@ -450,12 +445,14 @@ func (e *Engine) Tick() {
 	for _, id := range ids {
 		r := e.runs[id]
 		before := runFingerprint(r)
+		ended := terminalSteps(r)
 		if t := r.Spec.Spec.RunTimeout(); t > 0 && r.StartedAt != nil && now.Sub(*r.StartedAt) > t {
 			e.endUnfinishedLocked(r, ReasonRunTimeout, now)
 			r.Reason = "run timeout"
 		}
-		finishedSteps = append(finishedSteps, e.observeLocked(r, view, cfg, now)...)
+		e.observeLocked(r, view, cfg, now)
 		e.advanceLocked(r, now)
+		finishedSteps = append(finishedSteps, stepEventsSince(r, ended)...)
 		if done, status := runOutcome(r); done {
 			finishedRuns = append(finishedRuns, e.finishLocked(r, status, now))
 			continue
@@ -466,12 +463,21 @@ func (e *Engine) Tick() {
 	}
 
 	// 5: kick queued steps, oldest ready first, under both caps.
+	// A step can also end at dispatch (render-failed, prompt-too-long, a
+	// refused kick).
+	pending := map[string]map[string]bool{}
+	for id, r := range e.runs {
+		pending[id] = terminalSteps(r)
+	}
 	e.dispatchLocked(view, cfg, now)
+	for _, id := range ids {
+		if r, ok := e.runs[id]; ok {
+			finishedSteps = append(finishedSteps, stepEventsSince(r, pending[id])...)
+		}
+	}
 	e.mu.Unlock()
 
-	for _, ev := range finishedSteps {
-		e.notifyStep(ev.run, ev.step)
-	}
+	e.notifySteps(finishedSteps)
 	for _, r := range finishedRuns {
 		e.notifyRun(r)
 		e.prune(r.Workflow, cfg, now)
@@ -483,9 +489,40 @@ type stepEvent struct {
 	step StepRun
 }
 
-// observeLocked checks every active attempt of r against its agent.
-func (e *Engine) observeLocked(r *Run, view func(string) AgentView, cfg Settings, now time.Time) []stepEvent {
+// terminalSteps is the set of r's steps that have already finished.
+func terminalSteps(r *Run) map[string]bool {
+	out := map[string]bool{}
+	for _, s := range r.Steps {
+		if s.Status.Terminal() {
+			out[s.ID] = true
+		}
+	}
+	return out
+}
+
+// stepEventsSince returns one step.finished event for each step of r that
+// is terminal now but was not in before. Every path that ends a step
+// (report, attempt failure, render failure, retry-wait under a stop
+// policy, skip, run timeout, cancel) goes through it, and a terminal step
+// never changes again, so each step is notified exactly once.
+func stepEventsSince(r *Run, before map[string]bool) []stepEvent {
 	var out []stepEvent
+	var cp *Run
+	for _, s := range r.Steps {
+		if !s.Status.Terminal() || before[s.ID] {
+			continue
+		}
+		if cp == nil {
+			c := cloneRun(r)
+			cp = &c
+		}
+		out = append(out, stepEvent{run: *cp, step: *cp.Step(s.ID)})
+	}
+	return out
+}
+
+// observeLocked checks every active attempt of r against its agent.
+func (e *Engine) observeLocked(r *Run, view func(string) AgentView, cfg Settings, now time.Time) {
 	for i := range r.Steps {
 		s := &r.Steps[i]
 		a := s.current()
@@ -542,12 +579,9 @@ func (e *Engine) observeLocked(r *Run, view func(string) AgentView, cfg Settings
 		}
 		if reason != "" {
 			e.auditf(AuditStepAttemptFinished, "", a.Agent, "workflow=%s run=%s step=%s attempt=%d status=failed reason=%s", r.Workflow, r.ID, s.ID, a.N, reason)
-			if done := e.failAttemptLocked(r, s, a, reason, now); done != nil {
-				out = append(out, stepEvent{run: cloneRun(r), step: *done})
-			}
+			e.failAttemptLocked(r, s, a, reason, now)
 		}
 	}
-	return out
 }
 
 // advanceLocked moves steps between waiting states: retry backoff elapsed,
@@ -702,7 +736,9 @@ func (e *Engine) dispatchLocked(view func(string) AgentView, cfg Settings, now t
 	})
 	budgetBlocked := map[string]bool{}
 	for _, q := range queue {
-		if q.spec == nil || q.run.Status.Terminal() {
+		// A stopping run starts nothing new, even a step queued before a
+		// render failure earlier in this loop set Stopping.
+		if q.spec == nil || q.run.Status.Terminal() || q.run.Stopping {
 			continue
 		}
 		if total >= cfg.MaxConcurrentSteps || perRun[q.run.ID] >= q.run.Spec.Spec.EffectiveConcurrency() {
@@ -837,9 +873,12 @@ func (e *Engine) notifyRun(r Run) {
 	}
 }
 
-func (e *Engine) notifyStep(r Run, s StepRun) {
-	if e.OnStepFinished != nil {
-		e.OnStepFinished(r, s)
+func (e *Engine) notifySteps(evs []stepEvent) {
+	if e.OnStepFinished == nil {
+		return
+	}
+	for _, ev := range evs {
+		e.OnStepFinished(ev.run, ev.step)
 	}
 }
 

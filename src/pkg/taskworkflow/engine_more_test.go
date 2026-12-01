@@ -145,3 +145,103 @@ func TestEngineDefaults(t *testing.T) {
 		t.Fatal("truncate short")
 	}
 }
+
+const stopRenderYAML = `
+apiVersion: workflow.hivecommons.dev/v1alpha1
+kind: TaskWorkflow
+metadata: {name: stoprender}
+spec:
+  params: [{name: p}]
+  steps:
+    - {id: s, agent: a1, prompt: "{{params.p}}{{params.p}}{{params.p}}"}
+    - {id: t, agent: a2, prompt: "t"}
+`
+
+func TestStoppingRunDispatchesNothing(t *testing.T) {
+	h := newHarness(t, stopRenderYAML, "a1", "a2")
+	r := h.start("stoprender", map[string]string{"p": strings.Repeat("z", MaxParamValueLen)})
+	// Both steps queue on the same tick; s fails to render first and its
+	// stop policy must keep t from starting on that tick.
+	h.tickN(1)
+	h.wantStep(r, "s", StepFailed)
+	if n := h.rt.kicks("a2"); n != 0 {
+		t.Fatalf("a stopping run kicked t %d time(s)", n)
+	}
+	h.tickN(2)
+	h.wantStep(r, "t", StepSkipped)
+	if got := h.run("stoprender", r.ID).Status; got != RunFailed {
+		t.Fatalf("run = %s", got)
+	}
+}
+
+// stepNotes counts step.finished notifications per step.
+func stepNotes(h *harness) map[string][]StepStatus {
+	got := map[string][]StepStatus{}
+	h.eng.OnStepFinished = func(_ Run, s StepRun) { got[s.ID] = append(got[s.ID], s.Status) }
+	return got
+}
+
+func wantNotes(t *testing.T, got map[string][]StepStatus, want map[string]StepStatus) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("notified steps = %v, want %v", got, want)
+	}
+	for id, st := range want {
+		if len(got[id]) != 1 || got[id][0] != st {
+			t.Fatalf("step %s notifications = %v, want exactly one %s", id, got[id], st)
+		}
+	}
+}
+
+func TestEveryTerminalStepNotifiesOnce(t *testing.T) {
+	t.Run("cancelled", func(t *testing.T) {
+		h := newHarness(t, parallelYAML, "a1", "a2", "a3")
+		got := stepNotes(h)
+		r := h.start("par", nil)
+		h.tickN(2)
+		if err := h.eng.Cancel("par", r.ID, "owner"); err != nil {
+			t.Fatal(err)
+		}
+		h.tickN(2)
+		wantNotes(t, got, map[string]StepStatus{"a": StepCancelled, "b": StepCancelled, "c": StepCancelled, "d": StepCancelled})
+	})
+	t.Run("run timeout", func(t *testing.T) {
+		doc := strings.Replace(parallelYAML, "spec:\n", "spec:\n  timeout: 1h\n", 1)
+		h := newHarness(t, doc, "a1", "a2", "a3")
+		got := stepNotes(h)
+		r := h.start("par", nil)
+		h.tickN(2)
+		h.clock.advance(2 * time.Hour)
+		h.tickN(3)
+		if st := h.run("par", r.ID).Status; st != RunFailed {
+			t.Fatalf("run = %s", st)
+		}
+		wantNotes(t, got, map[string]StepStatus{"a": StepFailed, "b": StepFailed, "c": StepSkipped, "d": StepSkipped})
+	})
+	t.Run("failed before the kick", func(t *testing.T) {
+		h := newHarness(t, stopRenderYAML, "a1", "a2")
+		got := stepNotes(h)
+		h.start("stoprender", map[string]string{"p": strings.Repeat("z", MaxParamValueLen)})
+		h.tickN(4)
+		wantNotes(t, got, map[string]StepStatus{"s": StepFailed, "t": StepSkipped})
+	})
+	t.Run("retry-wait under stop", func(t *testing.T) {
+		doc := strings.Replace(parallelYAML, `prompt: "b"}`, `prompt: "b", retry: {max_attempts: 3, backoff: 1h}}`, 1)
+		h := newHarness(t, doc, "a1", "a2", "a3")
+		got := stepNotes(h)
+		r := h.start("par", nil)
+		h.tickN(2)
+		if err := h.report(r, "b", false, "flaky"); err != nil {
+			t.Fatal(err)
+		}
+		h.wantStep(r, "b", StepRetryWait)
+		if err := h.report(r, "a", false, "no"); err != nil {
+			t.Fatal(err)
+		}
+		h.tickN(3)
+		if st := h.run("par", r.ID).Status; st != RunFailed {
+			t.Fatalf("run = %s", st)
+		}
+		wantNotes(t, got, map[string]StepStatus{"a": StepFailed, "b": StepFailed, "c": StepSkipped, "d": StepSkipped})
+	})
+}
