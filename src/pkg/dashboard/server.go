@@ -656,6 +656,9 @@ type Server struct {
 	// resolves to, so a rejected probe can name it without a /user round trip
 	// per 30 s re-probe. Zero value ready. See copilotTokenLogin.
 	copilotLogin copilotLoginCache
+	// accountIDs caches the signed-in account identities (#20897) shown to
+	// write-access viewers. Zero value ready. See account_identity.go.
+	accountIDs accountIdentityCache
 	// copilotSeat remembers the most recent seat-verification verdict for the
 	// current Copilot credential, so the polled auth-status endpoint can report
 	// it without a network call per poll. Zero value ready. See

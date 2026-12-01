@@ -72,6 +72,7 @@
       if (username) window._hiveUser = username;
       if (role) window._hiveRole = role;
       if (typeof subscriptionGaugeRefresh === 'function') subscriptionGaugeRefresh();
+      if (typeof accountIdentityRefresh === 'function') accountIdentityRefresh();
       // The breaker chip first renders at DOMContentLoaded, before the role is
       // known, so an owner saw a disabled "paused" chip with no way to resume
       // until the next status poll (#19778). Repaint it for the real role.
