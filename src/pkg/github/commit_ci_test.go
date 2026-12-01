@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 
@@ -291,84 +290,6 @@ func TestExpectedCommitChecksFromRefExcludesPullRequestClosedOnlyWorkflow(t *tes
 	}
 	if len(got) != 1 || !got["verify"] || got["close-linked-issue"] {
 		t.Fatalf("ExpectedCommitChecksFromRef = %v, want only \"verify\" (close-linked-issue is pull_request:closed-only)", got)
-	}
-}
-
-// A check the reference commit got only from a pull_request_target run will
-// never start on a new head once GitHub blocks that event by default
-// (2026-12-02), so it must not enter the inferred expected set; a check also
-// produced under another event, or outside any workflow run, stays.
-func TestExpectedCommitChecksFromRefDropsPullRequestTargetOnlyChecks(t *testing.T) {
-	const verifyWorkflow = "on:\n  pull_request: {}\njobs:\n  verify:\n    runs-on: ubuntu-latest\n    steps: []\n"
-	pr := []map[string]any{{"number": 7}}
-	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/commits/refsha/check-runs":
-			json.NewEncoder(w).Encode(map[string]any{"total_count": 5, "check_runs": []map[string]any{
-				{"id": 1, "name": "verify", "status": "completed", "conclusion": "success", "pull_requests": pr, "check_suite": map[string]any{"id": 501}},
-				{"id": 2, "name": "label", "status": "completed", "conclusion": "success", "pull_requests": pr, "check_suite": map[string]any{"id": 502}},
-				{"id": 3, "name": "both", "status": "completed", "conclusion": "success", "pull_requests": pr, "check_suite": map[string]any{"id": 502}},
-				{"id": 4, "name": "both", "status": "completed", "conclusion": "success", "pull_requests": pr, "check_suite": map[string]any{"id": 501}},
-				{"id": 5, "name": "external", "status": "completed", "conclusion": "success", "pull_requests": pr},
-			}})
-		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/actions/runs":
-			json.NewEncoder(w).Encode(map[string]any{"total_count": 2, "workflow_runs": []map[string]any{
-				{"id": 101, "check_suite_id": 501, "event": "pull_request", "path": ".github/workflows/verify.yml"},
-				{"id": 102, "check_suite_id": 502, "event": "pull_request_target", "path": ".github/workflows/label.yml"},
-			}})
-		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/acme/widget/actions/runs/"):
-			json.NewEncoder(w).Encode(map[string]any{"total_count": 1, "jobs": []map[string]any{{"name": "verify"}}})
-		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/acme/widget/contents/"):
-			json.NewEncoder(w).Encode(map[string]any{
-				"type": "file", "encoding": "base64", "content": base64.StdEncoding.EncodeToString([]byte(verifyWorkflow)),
-			})
-		default:
-			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
-		}
-	}))
-	defer api.Close()
-	client := gh.NewClient(nil)
-	base, err := url.Parse(api.URL + "/")
-	if err != nil {
-		t.Fatalf("url.Parse: %v", err)
-	}
-	client.BaseURL = base
-
-	got, err := ExpectedCommitChecksFromRef(context.Background(), client, "acme", "widget", "refsha")
-	if err != nil {
-		t.Fatalf("ExpectedCommitChecksFromRef returned error: %v", err)
-	}
-	want := map[string]bool{"verify": true, "both": true, "external": true}
-	if len(got) != len(want) || got["label"] {
-		t.Fatalf("ExpectedCommitChecksFromRef = %v, want %v (label comes only from pull_request_target)", got, want)
-	}
-	for name := range want {
-		if !got[name] {
-			t.Fatalf("ExpectedCommitChecksFromRef = %v, missing %q", got, name)
-		}
-	}
-}
-
-// When the workflow runs cannot be listed the inferred set is left untouched:
-// keep waiting, never stop waiting.
-func TestDropPullRequestTargetOnlyChecksKeepsSetWhenRunsUnavailable(t *testing.T) {
-	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
-	}))
-	defer api.Close()
-	client := gh.NewClient(nil)
-	base, err := url.Parse(api.URL + "/")
-	if err != nil {
-		t.Fatalf("url.Parse: %v", err)
-	}
-	client.BaseURL = base
-	in := map[string]bool{"label": true}
-	got := dropPullRequestTargetOnlyChecks(context.Background(), client, "acme", "widget", "refsha", nil, in)
-	if len(got) != 1 || !got["label"] {
-		t.Fatalf("dropPullRequestTargetOnlyChecks = %v, want the set unchanged on a listing error", got)
-	}
-	if got := dropPullRequestTargetOnlyChecks(context.Background(), nil, "acme", "widget", "refsha", nil, in); !got["label"] {
-		t.Fatalf("nil client must leave the set unchanged, got %v", got)
 	}
 }
 

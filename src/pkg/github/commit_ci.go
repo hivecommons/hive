@@ -825,7 +825,7 @@ func ExpectedCommitChecksFromRef(ctx context.Context, client *gh.Client, owner, 
 		}
 		expected[name] = true
 	}
-	return filterPostMergeOnlyWorkflowChecks(ctx, client, owner, repo, ref, dropPullRequestTargetOnlyChecks(ctx, client, owner, repo, ref, allCheckRuns, expected)), nil
+	return filterPostMergeOnlyWorkflowChecks(ctx, client, owner, repo, ref, expected), nil
 }
 
 // postMergeOnlyPullRequestTypes are pull_request activity types that can only

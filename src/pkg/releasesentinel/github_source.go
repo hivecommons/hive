@@ -150,14 +150,6 @@ func (s *GitHubSource) Runs(ctx context.Context, sha string) ([]Run, error) {
 				if r == nil {
 					continue
 				}
-				if cistatus.BlockedPullRequestTargetRun(r.GetEvent(), r.GetConclusion()) {
-					// GitHub's default block of pull_request_target (public
-					// repositories, from 2026-12-02) leaves a zero-job
-					// startup_failure run on a PR head. A PR opened from the
-					// tagged commit carries one; it says nothing about the
-					// release and must not block it or page a human.
-					continue
-				}
 				k := runKey{workflowID: r.GetWorkflowID(), event: r.GetEvent()}
 				prev, seen := latest[k]
 				if !seen {
@@ -176,6 +168,15 @@ func (s *GitHubSource) Runs(ctx context.Context, sha string) ([]Run, error) {
 	out := make([]Run, 0, len(order))
 	for _, k := range order {
 		r := latest[k]
+		if cistatus.BlockedPullRequestTargetRun(r.GetEvent(), r.GetConclusion()) {
+			// GitHub's default block of pull_request_target (public
+			// repositories, from 2026-12-02) leaves a zero-job startup_failure
+			// run on a PR head. A PR opened from the tagged commit carries one;
+			// it says nothing about the release and must not block it or page
+			// a human. Filtered after the newest-run pick so an older run of
+			// the same workflow and event cannot speak for it instead.
+			continue
+		}
 		out = append(out, Run{
 			ID:         r.GetID(),
 			Name:       r.GetName(),
