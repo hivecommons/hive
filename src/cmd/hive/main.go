@@ -3845,6 +3845,10 @@ func (b *boot) bootSupervision() {
 	// Dashboard maintainer notes on a listed item ride its kick as private
 	// context (pkg/scheduler/kick_maintainer_notes.go).
 	b.sched.SetMaintainerNotesLookup(maintainernotes.Default().List)
+	// The repo's effective merge policy and who last changed it ride the
+	// kick, so agents do not recommend undoing an owner's deliberate change
+	// (pkg/scheduler/kick_merge_policy.go).
+	b.sched.SetMergePolicyHistoryLookup(b.dashSrv.MergePolicyHistory)
 	// #18493: agents' durable topic claims (bd topic) ride their kicks and tag
 	// the PR rows of the FIX-BEFORE-NEW and held-PR blocks. Read b.beadStores
 	// at call time, not at wire time.

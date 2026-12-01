@@ -206,6 +206,22 @@ completely, the merge is withheld (fail closed). Owners can edit the map from
 comma-separated pattern list per repo in `project.repos`. See
 [operator-reference.md](operator-reference.md).
 
+**Agents see the merge policy and who changed it.** When the dashboard is
+running, every agent kick that names a repo carries a read-only `MERGE POLICY`
+section for the repo it is scoped to and the repos of the items it lists (up
+to 10). For each repo it shows the `human_merge_paths` patterns, whether
+`human_merge_pin_only` is on (with its paths, kinds and trusted authors), and the `required_checks`
+that apply: the repo's own `auto_merge.repos` override or the hive-wide list.
+Each line says when that setting was last changed and by whom, read from the
+`config_auto_merge` audit entries (see
+[audit-log.md](audit-log.md#merge-settings-saves-config_auto_merge)). Agents
+cannot change these settings. Every lane's `stage/045-needs-decision` rule
+tells the agent to check this section before it recommends a merge-policy
+change. If an owner changed the setting recently, the agent treats it as
+deliberate and recommends bringing the repo's docs, CI or audit in line
+instead. This rule came from Danathar/goodreads-mcp#488, where the scanner
+recommended re-adding paths the owner had removed on purpose.
+
 **The label is not a hold.** The rule applied `hold` until it was found to
 freeze the PR's fixer: a held PR leaves the actionable list, so it got no CI
 repair, no fix kick for a reviewer's or owner's change request, and no base

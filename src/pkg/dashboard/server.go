@@ -549,6 +549,9 @@ type Server struct {
 	mailAllow atomic.Pointer[mailallow.Store]
 
 	audit *AuditLog
+	// mergePolicyHistory caches the config_auto_merge change history the
+	// scheduler's merge-policy kick seam reads (merge_policy_history.go).
+	mergePolicyHistory mergePolicyHistoryCache
 
 	// advisorRecords holds the advisor lane's review records (#9722); nil
 	// until the composition root wires a store. advisorStatus reports whether

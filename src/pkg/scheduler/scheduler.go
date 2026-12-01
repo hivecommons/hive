@@ -79,6 +79,7 @@ type Scheduler struct {
 	inflight                 InflightLookup
 	prLease                  PRLeaseLookup
 	maintainerNotes          MaintainerNotesLookup
+	mergePolicyHistory       MergePolicyHistoryLookup
 	customerContext          CustomerContextLookup
 	topicClaims              TopicClaimLookup
 	// reviewDispatch is the review planner's pending rows from the latest
