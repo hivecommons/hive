@@ -18,5 +18,6 @@ var (
 	HasAgentPrefix                   = cruxissueshape.HasAgentPrefix
 	AgentPrefix                      = cruxissueshape.AgentPrefix
 	StripAgentPrefix                 = cruxissueshape.StripAgentPrefix
+	ReportError                      = cruxissueshape.ReportError
 	SameTitle                        = cruxissueshape.SameTitle
 )

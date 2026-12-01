@@ -540,6 +540,27 @@ if kind == "comment" and not_agent_work:
     # needs-human itself (hivecommons/hive#18675).
     req["not_agent_work"] = not_agent_work
 if dry_run == "1":
+    if kind == "issue":
+        # Mirror the relay's report check using this process's settings; the
+        # relay remains authoritative if its environment differs.
+        subject = title.strip()
+        tag = re.match(r"^\[([^\]\n]+)\]\s*", subject)
+        if tag and re.fullmatch(r"[a-z0-9][a-z0-9_.-]*", tag.group(1).strip()):
+            subject = subject[tag.end():].strip()
+        def minimum(name, default):
+            value = os.environ.get(name, "")
+            if not re.fullmatch(r"[+-]?[0-9]+", value):
+                return default
+            n = int(value)
+            return n if 0 < n <= sys.maxsize else default
+        title_min = minimum("HIVE_ISSUE_MIN_TITLE_LENGTH", 8)
+        body_min = minimum("HIVE_ISSUE_MIN_BODY_LENGTH", 20)
+        if subject.lower() in ("x", "test", "foo"):
+            sys.exit("hive-open-issue: issue title is a placeholder; say what is wrong in a sentence")
+        if len(subject) < title_min:
+            sys.exit("hive-open-issue: issue title must contain at least %d characters; say what is wrong in a sentence" % title_min)
+        if len(body.strip()) < body_min:
+            sys.exit("hive-open-issue: issue body must contain at least %d characters; describe the problem and its evidence" % body_min)
     # Honour --dry-run: show exactly what would be queued, write nothing.
     print("hive-open-issue: DRY RUN — no request written, nothing will be created. Would write %s:" % path)
     print(json.dumps(req, indent=2))

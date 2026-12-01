@@ -2473,6 +2473,7 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 			// Sandbox spool topic requests (#18572) land in the agent's
 			// own bead store, read at call time.
 			topic:  sandboxTopicHandler(func() map[string]*beads.Store { return b.beadStores }),
+			step:   b.handleSandboxStepRequest,
 			logger: b.logger,
 		})
 		// The ACMM verdict is re-read on every (re)start; the dashboard's
@@ -2498,6 +2499,7 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 		relay := newForgeRequestRelay(func() *config.Config { return b.cfg },
 			b.agentMgr.AuthorizePROpen, b.agentMgr.AuthorizeIssueOpen, b.logger).withPushRelay(b.agentMgr.AuthorizePushBranch).withPushAudit(b.recordWriteAudit).
 			withReviewRelay(b.agentMgr.AuthorizeReviewRequest, b.wakeForReviewVerdict)
+		relay.verdicts.SetSandboxStepHandler(b.handleSandboxStepRequest)
 		if a, ok := b.agentMgr.(forgeCloneAuthorizerSource); ok {
 			relay.withCloneRelay(a.AuthorizeForgeClone)
 		}
@@ -3402,7 +3404,7 @@ func (b *boot) bootKnowledgeWith(deps bootKnowledgeDeps) {
 	// hive-status: read-only agent health for the supervisor (#20372).
 	b.startAgentStatusRequests()
 	// Task workflows (#20642): off unless workflow.tasks.enabled.
-	b.taskEngine = b.startTaskWorkflows()
+	b.taskEngine.Store(b.startTaskWorkflows())
 
 	// Generated repository code maps (#11106); opt-in, connects its vault
 	// before stores are registered with the primer below.

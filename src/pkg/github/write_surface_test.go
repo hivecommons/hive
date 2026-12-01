@@ -302,7 +302,7 @@ func TestIssueRequestWatcher_AllowlistIsPerKind(t *testing.T) {
 	recs := captureAudit(c)
 	dir := withIssueDir(t)
 
-	issuePath, err := WriteIssueRequest(dir, IssueRequest{Repo: "o/r", Title: "found a thing", Body: "detail", Agent: "quality"})
+	issuePath, err := WriteIssueRequest(dir, IssueRequest{Repo: "o/r", Title: "found a thing", Body: "A detailed report of the observed defect.", Agent: "quality"})
 	if err != nil {
 		t.Fatal(err)
 	}

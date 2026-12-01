@@ -15,6 +15,7 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/forge"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/issueshape"
 	"github.com/hivecommons/hive/pkg/prosefilter"
 	"github.com/hivecommons/hive/pkg/reviewgate"
 	"github.com/hivecommons/hive/pkg/stagelabels"
@@ -490,6 +491,8 @@ func (r *forgeRequestRelay) handleIssue(ctx context.Context, path string) {
 	case "issue":
 		if strings.TrimSpace(req.Repo) == "" || strings.TrimSpace(req.Title) == "" {
 			shape = "issue request requires repo and title"
+		} else if reason := issueshape.ReportError(req.Title, req.Body); reason != "" {
+			shape = reason
 		} else if bad := reservedLabels(cfg, req.Labels); len(bad) > 0 {
 			shape = "issue request names hive-controlled label(s) " + strings.Join(bad, ", ") + "; an agent may not set them"
 		}
@@ -511,6 +514,7 @@ func (r *forgeRequestRelay) handleIssue(ctx context.Context, path string) {
 	if shape != "" {
 		fail(shape)
 		r.settle(path, ".bad", false)
+		r.logger.Warn("forge request relay: malformed issue request quarantined", "agent", req.Agent, "repo", req.Repo, "kind", kind, "reason", shape)
 		return
 	}
 	if r.issueAuthz == nil {

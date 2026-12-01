@@ -51,10 +51,12 @@ const (
 	// SandboxSpoolKindTopic is a hive-topic request against the agent's own
 	// topic claims (bd topic).
 	SandboxSpoolKindTopic = "topic"
+	// SandboxSpoolKindStep is a task workflow step-done report.
+	SandboxSpoolKindStep = "step"
 )
 
 // SandboxSpoolKinds lists every kind the relay accepts, review first.
-var SandboxSpoolKinds = []string{SandboxSpoolKindReview, SandboxSpoolKindIssue, SandboxSpoolKindTopic}
+var SandboxSpoolKinds = []string{SandboxSpoolKindReview, SandboxSpoolKindIssue, SandboxSpoolKindTopic, SandboxSpoolKindStep}
 
 // NormalizeSandboxSpoolKind maps an envelope's kind to a known kind: empty
 // is a review. ok is false for a kind the relay does not serve.
