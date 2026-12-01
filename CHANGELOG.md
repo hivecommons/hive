@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-01 (v5.403.1)
+
+### Security
+
+- Egress proxy: an agent that posts with its own `gh` (issue, PR, review and comment bodies, over REST or GraphQL) now has every line shaped like a bot slash command (`/lgtm`, `/approve`, `/hold`, `/retest`, `/hive decision`, ...) escaped with a backslash before it reaches GitHub, the same rule the relays apply since #20580. Without it, such a line posted under the hive's account could be obeyed by Prow, or trusted by the dashboard-approval parser, as a command from the hive. GraphQL variables are escaped whatever they are named, and so are string literals inlined in the mutation text. On issue, PR and GraphQL writes the escape ignores the declared Content-Type, and a content-encoded or oversized body there is dropped instead of being forwarded unchecked ([#20584](https://github.com/hivecommons/hive/issues/20584)).
+
 ## 2026-11-30 (v5.403.0)
 
 ### Added
