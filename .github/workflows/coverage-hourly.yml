@@ -89,12 +89,9 @@ jobs:
     needs: gate
     if: needs.gate.outputs.run == 'true'
     runs-on: ${{ fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') }}
-    # Hard cap so a hung runner / stuck -race build auto-fails instead of
-    # blocking PR merges indefinitely (the go test -timeout only bounds the test
-    # step, not checkout/setup/build/post-processing or a wedged runner). #3615.
-    # Two sequential full go test passes now run ~18–20 min on shared runners, so
-    # 20 minutes was cancelling the second pass on green runs; 30 still auto-fails
-    # hung runners. #15266.
+    # Bound setup, the race-enabled test pass and report generation together.
+    # The dashboard suite can exceed Go's former ten-minute package timeout
+    # under runner contention; leave time for it to finish and report a verdict.
     timeout-minutes: 30
     # Surfaced so create-issue-on-coverage-drop can report WHAT failed and on
     # WHICH commit (#3903). Without these the filed issue could only say
@@ -194,12 +191,14 @@ jobs:
         id: cover
         continue-on-error: true
         run: |
-          go test ./pkg/... ./cmd/... ./internal/... ./crux/... -short -race -coverprofile=coverage.out -count=1 -timeout 600s \
+          go test ./pkg/... ./cmd/... ./internal/... ./crux/... -short -race -coverprofile=coverage.out -count=1 -timeout 1200s \
             2>&1 | tee race-run.log
           exit "${PIPESTATUS[0]}"
 
       - name: Check per-package coverage
         id: coverage
+        env:
+          TEST_OUTCOME: ${{ steps.cover.outcome }}
         run: |
           THRESHOLD=90
           FAILED=""
@@ -336,17 +335,13 @@ jobs:
           # untested cmd main; it simply has nothing to exempt today.
           UNTESTED_CMD_MAINS=''
 
-          # Capture the full `go test -cover` output ONCE, then classify every
-          # line. The previous version piped through `grep '^ok'`, which silently
-          # dropped two categories that matter most:
-          #
-          #   FAIL  <pkg>                    -> a broken package scored nothing
-          #   ?     <pkg> [no test files]    -> an untested package scored nothing
-          #
-          # Both were therefore incapable of failing the gate, so adding a
-          # package with zero tests was the one guaranteed way to stay green.
-          # They are now hard failures in their own right.
-          go test -cover ./pkg/... ./cmd/... ./internal/... ./crux/... -short -count=1 -timeout 600s 2>&1 | tee cover-run.log || true
+          # Score the same race-enabled pass that produced coverage.out. Running
+          # the entire suite a second time could exhaust the job timeout before
+          # any verdict, and could score a different execution from the profile.
+          # Keep failures and untested packages in the input, not just "ok" lines.
+          if [ "$TEST_OUTCOME" != "success" ]; then
+            BROKEN="${BROKEN}coverage test command: TESTS FAILING\n"
+          fi
 
           # Floor-map key for a package import path: cmd packages are keyed
           # with a "cmd/" prefix so cmd/hivectl can never resolve to
@@ -431,7 +426,11 @@ jobs:
                 esac
                 ;;
             esac
-          done < cover-run.log
+          done < race-run.log
+
+          if [ -z "$REPORT" ]; then
+            BROKEN="${BROKEN}coverage test command: NO PACKAGES SCORED\n"
+          fi
 
           TOTAL=$(go tool cover -func=coverage.out 2>/dev/null | grep '^total:' | awk '{print $3}')
           echo "Total coverage: ${TOTAL:-unavailable}"
@@ -458,7 +457,7 @@ jobs:
           # Written once the verdict is known and before either outcome (the
           # `exit 1` shortfall below or success), so it means "measurement
           # reached a verdict", not "gate passed". The profile artifact cannot
-          # serve as this signal: a hung run leaves a partial cover-run.log
+          # serve as this signal: a hung run leaves a partial race-run.log
           # that the always() upload still ships during cancellation cleanup
           # (#12951).
           echo "$GITHUB_SHA" > coverage-measured.marker
@@ -493,7 +492,6 @@ jobs:
           name: coverage-profile-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             src/coverage.out
-            src/cover-run.log
             src/race-run.log
           if-no-files-found: ignore
           retention-days: 14
@@ -572,7 +570,7 @@ jobs:
             // how #2191 collected 41 comments about coverage when the cause was
             // a broken test, and how #3903 was titled "below 90%" when nothing
             // was below its floor. State the cause up front.
-            const cannotScore = /TESTS FAILING|NO TEST FILES/.test(failing);
+            const cannotScore = /TESTS FAILING|NO TEST FILES|NO PACKAGES SCORED/.test(failing);
             // No measured ref means the coverage step never wrote its outputs:
             // the job died earlier (checkout, setup, a workflow step, runner).
             // Calling that "below their coverage floor" sent #9632 to agents
