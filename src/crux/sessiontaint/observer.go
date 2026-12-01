@@ -390,7 +390,7 @@ func onlyIdentRunes(s, extra string) bool {
 
 func knownSource(s Source) bool {
 	switch s {
-	case SourceCanaryHit:
+	case SourceKickTarget, SourceCanaryHit:
 		return true
 	}
 	return false
