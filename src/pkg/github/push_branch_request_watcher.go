@@ -541,6 +541,10 @@ func (c *Client) handleOnePushBranchRequest(ctx context.Context, path string, no
 				return pushBranchExec(ctx, dir, env, "git", args...)
 			})
 		if err != nil {
+			if errors.Is(err, ErrExemptPushIdentity) {
+				c.denyPushBranchRequest(path, req, "exempt person's PR: "+err.Error(), nowFn)
+				return
+			}
 			c.recordPushBranchFailure(path, req, attempts, "exempt person's PR: "+err.Error(), nowFn)
 			return
 		}

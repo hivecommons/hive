@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 )
@@ -13,16 +14,17 @@ func TestPushBranchExemptPersonIdentity(t *testing.T) {
 	const old = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	const head = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	cases := []struct {
-		name, author, committer                                            string
-		shallow, logError, truncated, missingRemote, nonFastForward, force bool
-		wantPush                                                           bool
+		name, author, committer                                                        string
+		shallow, logError, remoteError, truncated, missingRemote, nonFastForward, force bool
+		wantPush, wantDenied                                                           bool
 	}{
 		{name: "lane identities", author: "scanner", committer: "scanner", wantPush: true},
 		{name: "another lane", author: "other", committer: "scanner", force: true, wantPush: true},
-		{name: "forged author", author: "person", committer: "scanner"},
-		{name: "forged committer", author: "scanner", committer: "person"},
+		{name: "forged author", author: "person", committer: "scanner", wantDenied: true},
+		{name: "forged committer", author: "scanner", committer: "person", wantDenied: true},
 		{name: "shallow history", author: "scanner", committer: "scanner", shallow: true},
 		{name: "unreadable history", author: "scanner", committer: "scanner", logError: true},
+		{name: "remote failure", author: "scanner", committer: "scanner", remoteError: true},
 		{name: "truncated history", author: "scanner", committer: "scanner", truncated: true},
 		{name: "missing remote head", author: "scanner", committer: "scanner", missingRemote: true},
 		{name: "non fast forward", author: "scanner", committer: "scanner", nonFastForward: true},
@@ -41,6 +43,9 @@ func TestPushBranchExemptPersonIdentity(t *testing.T) {
 				if len(args) > 0 {
 					switch args[0] {
 					case "ls-remote":
+						if tc.remoteError {
+							return "", errors.New("connection failed")
+						}
 						if tc.missingRemote {
 							return "", nil
 						}
@@ -86,6 +91,18 @@ func TestPushBranchExemptPersonIdentity(t *testing.T) {
 			resp := readPushBranchResult(t, path)
 			if resp.OK != tc.wantPush {
 				t.Fatalf("response = %+v, want push=%v", resp, tc.wantPush)
+			}
+			if tc.wantDenied {
+				if _, err := os.Stat(path + ".denied"); err != nil {
+					t.Fatalf("request not denied: %v", err)
+				}
+				if !strings.Contains(resp.Error, "authorization denied:") {
+					t.Fatalf("response is not an authorization denial: %+v", resp)
+				}
+			} else if !tc.wantPush {
+				if _, err := os.Stat(path); err != nil {
+					t.Fatalf("failed request was not retained for retry: %v", err)
+				}
 			}
 			for _, call := range *calls {
 				if len(call.args) > 1 && call.args[1] == "push" {
