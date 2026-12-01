@@ -36,6 +36,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -48,11 +49,11 @@ const (
 	// lfxEnabledEnv switches the LFX Insights source. Off by default.
 	lfxEnabledEnv = "HIVE_HUB_LFX_INSIGHTS_ENABLED"
 	// lfxTokenEnv supplies the API token directly. It wins over the file.
-	lfxTokenEnv = "HIVE_HUB_LFX_INSIGHTS_TOKEN"
+	lfxTokenEnv = "HIVE_HUB_LFX_INSIGHTS_TOKEN" // #nosec G101 -- the name of an environment variable, not a credential
 	// lfxTokenFileEnv names a file holding the token, such as a mounted
 	// Secret key. Read on each refresh, so a rotated Secret needs no
 	// restart.
-	lfxTokenFileEnv = "HIVE_HUB_LFX_INSIGHTS_TOKEN_FILE"
+	lfxTokenFileEnv = "HIVE_HUB_LFX_INSIGHTS_TOKEN_FILE" // #nosec G101 -- the name of an environment variable, not a credential
 	// lfxAPIURLEnv overrides the API base URL. It must be https.
 	lfxAPIURLEnv = "HIVE_HUB_LFX_INSIGHTS_API_URL"
 	// lfxProjectsEnv lists the LFX project slugs whose contributor
@@ -67,8 +68,13 @@ const (
 	lfxTimeoutEnv = "HIVE_HUB_LFX_INSIGHTS_TIMEOUT"
 	// lfxMaxPagesEnv bounds the leaderboard pages read per project.
 	lfxMaxPagesEnv = "HIVE_HUB_LFX_INSIGHTS_MAX_PAGES"
+	// lfxPerLoginEnv allows the per-GitHub-login route once LFX Insights
+	// ships one (linuxfoundation/insights#2573). That route would send each
+	// user's login to LFX, so it needs its own opt-in. Off by default.
+	lfxPerLoginEnv = "HIVE_HUB_LFX_INSIGHTS_PER_LOGIN"
 
 	lfxEnabledDefault     = false
+	lfxPerLoginDefault    = false
 	lfxHourlyLimitDefault = lfxinsights.DefaultHourlyLimit
 	lfxHourlyLimitMax     = 3600
 	lfxCacheTTLDefault    = lfxinsights.DefaultCacheTTL
@@ -90,10 +96,15 @@ const (
 	lfxRoleContributor = "contributor"
 )
 
+// lfxRoleOrder lists the known roles weakest first; a role's index is its
+// rank, and an unknown role ranks below all of them.
+var lfxRoleOrder = []string{lfxRoleContributor, lfxRoleMaintainer}
+
 // lfxInsightsConfig is the hub's LFX Insights settings, read per refresh so
 // a change needs no restart.
 type lfxInsightsConfig struct {
 	Enabled     bool
+	PerLogin    bool
 	Token       string
 	BaseURL     string
 	Projects    []string
@@ -109,6 +120,7 @@ type lfxInsightsConfig struct {
 func lfxInsightsConfigFromEnv() (lfxInsightsConfig, error) {
 	cfg := lfxInsightsConfig{
 		Enabled:     envOnOff(lfxEnabledEnv, lfxEnabledDefault),
+		PerLogin:    envOnOff(lfxPerLoginEnv, lfxPerLoginDefault),
 		Projects:    parseLFXProjects(os.Getenv(lfxProjectsEnv)),
 		HourlyLimit: envIntBounded(lfxHourlyLimitEnv, lfxHourlyLimitDefault, 1, lfxHourlyLimitMax),
 		CacheTTL:    envDuration(lfxCacheTTLEnv, lfxCacheTTLDefault, lfxCacheTTLMin, lfxCacheTTLMax),
@@ -138,10 +150,10 @@ func lfxAPIBase(raw string) (string, error) {
 		return lfxinsights.DefaultBaseURL, nil
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" {
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.ForceQuery {
 		return "", errors.New(lfxAPIURLEnv + " is not an https URL")
 	}
-	return strings.TrimRight(raw, "/"), nil
+	return u.Scheme + "://" + u.Host + strings.TrimRight(u.EscapedPath(), "/"), nil
 }
 
 // lfxToken is the token from the environment, else from the token file.
@@ -154,7 +166,7 @@ func lfxToken() (string, error) {
 	if path == "" {
 		return "", nil
 	}
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 G703 -- the operator-set token file path from the hub environment, read size-bounded and never echoed
 	if err != nil {
 		return "", errors.New(lfxTokenFileEnv + " is unreadable")
 	}
@@ -207,6 +219,19 @@ type lfxAffiliator struct {
 	// lastConfigErr is the configuration error last logged, so a broken
 	// setting is logged once rather than on every user's refresh.
 	lastConfigErr string
+	// authWarned is set once a refused token has been logged, until a
+	// lookup succeeds again.
+	authWarned bool
+}
+
+// authFailureIsNew reports whether a refused token should be logged now:
+// the first refusal after a success. Every other call only records state.
+func (a *lfxAffiliator) authFailureIsNew(refused bool) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	isNew := refused && !a.authWarned
+	a.authWarned = refused
+	return isNew
 }
 
 // configErrorIsNew reports whether err differs from the configuration error
@@ -279,11 +304,18 @@ func (a *lfxAffiliator) lookup(ctx context.Context, login, org string, cfg lfxIn
 	}
 	client := a.clientFor(cfg)
 	var errs []error
-	if ct, err := client.ContributorByGitHubLogin(ctx, login); err == nil {
-		out.Contributions, out.Role = ct.Contributions, lfxStrongestRole(ct.Roles)
-	} else if !errors.Is(err, lfxinsights.ErrNoLoginRoute) {
+	// The per-login route sends the login, so it is asked only with its own
+	// opt-in; otherwise the login is matched locally against leaderboards.
+	loginErr := lfxinsights.ErrNoLoginRoute
+	var byLogin lfxinsights.Contributor
+	if cfg.PerLogin {
+		byLogin, loginErr = client.ContributorByGitHubLogin(ctx, login)
+	}
+	if loginErr == nil {
+		out.Contributions, out.Role = byLogin.Contributions, lfxStrongestRole(byLogin.Roles)
+	} else if !errors.Is(loginErr, lfxinsights.ErrNoLoginRoute) {
 		out.KeepPeople = true
-		errs = append(errs, err)
+		errs = append(errs, loginErr)
 	} else {
 		for _, project := range cfg.Projects {
 			list, err := client.ProjectContributors(ctx, project)
@@ -322,16 +354,7 @@ func lfxStrongestRole(roles []string) string {
 }
 
 func lfxStrongerRole(a, b string) string {
-	rank := func(r string) int {
-		switch r {
-		case lfxRoleMaintainer:
-			return 2
-		case lfxRoleContributor:
-			return 1
-		}
-		return 0
-	}
-	if rank(b) > rank(a) {
+	if slices.Index(lfxRoleOrder, b) > slices.Index(lfxRoleOrder, a) {
 		return b
 	}
 	return a
@@ -352,6 +375,10 @@ func (s *HubServer) lfxInsightsEnrich(u *SaaSUser, p topRepoProfile, assoc topRe
 		s.logger.Warn("lfx insights enrichment not configured", "error", err)
 	}
 	if err != nil {
+		// A setting that is on but cannot be used (an unreadable token file
+		// during a remount, a bad URL) keeps the stored facts; only an
+		// explicit off or an absent token clears them.
+		assoc.LFXContributions, assoc.LFXRole, assoc.LFXOrgMembership = u.LFXContributions, u.LFXRole, u.LFXOrgMembership
 		return assoc
 	}
 	if !cfg.Enabled || cfg.Token == "" {
@@ -368,6 +395,10 @@ func (s *HubServer) lfxInsightsEnrich(u *SaaSUser, p topRepoProfile, assoc topRe
 	ctx, cancel := context.WithTimeout(context.Background(), lfxLookupTimeout)
 	defer cancel()
 	facts, err := s.lfxInsights.lookup(ctx, login, org, cfg)
+	refused := errors.Is(err, lfxinsights.ErrUnauthorized)
+	if s.lfxInsights.authFailureIsNew(refused) && s.logger != nil {
+		s.logger.Warn("lfx insights refused the API token; check " + lfxTokenEnv + " or " + lfxTokenFileEnv)
+	}
 	if err != nil && s.logger != nil {
 		s.logger.Debug("lfx insights lookup failed", "error", err)
 	}
@@ -376,7 +407,9 @@ func (s *HubServer) lfxInsightsEnrich(u *SaaSUser, p topRepoProfile, assoc topRe
 	} else {
 		assoc.LFXContributions, assoc.LFXRole = facts.Contributions, facts.Role
 	}
-	if facts.KeepOrg {
+	// The stored level is kept only for the same organization: after the
+	// Affiliation changed it would describe a different one.
+	if facts.KeepOrg && strings.EqualFold(strings.TrimSpace(u.Affiliation), strings.TrimSpace(assoc.Affiliation)) {
 		assoc.LFXOrgMembership = u.LFXOrgMembership
 	} else {
 		assoc.LFXOrgMembership = facts.OrgMembership

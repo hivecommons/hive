@@ -14689,7 +14689,7 @@
       if (bio) tips.push('Bio: ' + bio);
       if (location) tips.push('Location: ' + location);
       var title = tips.join('\n');
-      var primary = affiliation ? '<strong title="' + escAttr(title) + '">' + esc(affiliation) + '</strong>' : '<span class="text-muted">independent</span>';
+      var primary = affiliation ? '<strong title="' + escAttr(title) + '">' + esc(affiliation) + '</strong>' : '<span class="text-muted" title="' + escAttr(title) + '">independent</span>';
       if (!repo && !activity) return primary;
       var href = String((u && u.top_repo_url) || '').trim();
       var repoHTML = href ? '<a href="' + escAttr(href) + '" target="_blank" class="dash-link" title="Top contributing repo">' + esc(repo) + '</a>' : esc(repo);

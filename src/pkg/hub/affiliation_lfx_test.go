@@ -25,7 +25,7 @@ const lfxTestToken = "lfi_hub-test-secret-token"
 func clearLFXEnv(t *testing.T) {
 	t.Helper()
 	for _, name := range []string{lfxEnabledEnv, lfxTokenEnv, lfxTokenFileEnv, lfxAPIURLEnv, lfxProjectsEnv,
-		lfxHourlyLimitEnv, lfxCacheTTLEnv, lfxTimeoutEnv, lfxMaxPagesEnv} {
+		lfxHourlyLimitEnv, lfxCacheTTLEnv, lfxTimeoutEnv, lfxMaxPagesEnv, lfxPerLoginEnv} {
 		t.Setenv(name, "")
 	}
 }
@@ -87,6 +87,9 @@ func TestLFXConfigDefaultsOff(t *testing.T) {
 	cfg, err := lfxInsightsConfigFromEnv()
 	if err != nil || cfg.Enabled || cfg.Token != "" || len(cfg.Projects) != 0 {
 		t.Fatalf("defaults = %+v, %v", cfg, err)
+	}
+	if cfg.PerLogin {
+		t.Fatal("the per-login route must be off by default")
 	}
 	if cfg.HourlyLimit != lfxHourlyLimitDefault || cfg.CacheTTL != lfxCacheTTLDefault ||
 		cfg.Timeout != lfxTimeoutDefault || cfg.MaxPages != lfxMaxPagesDefault {
@@ -159,7 +162,10 @@ func TestLFXAPIBaseMustBeHTTPS(t *testing.T) {
 	if got, err := lfxAPIBase(" https://lfx.example.test/ "); err != nil || got != "https://lfx.example.test" {
 		t.Fatalf("https = %q, %v", got, err)
 	}
-	for _, bad := range []string{"http://lfx.example.test", "https://", "https://u:p@lfx.example.test", "https://lfx.example.test/?x=1", "::"} {
+	if got, err := lfxAPIBase("https://lfx.example.test/api/"); err != nil || got != "https://lfx.example.test/api" {
+		t.Fatalf("path = %q, %v", got, err)
+	}
+	for _, bad := range []string{"http://lfx.example.test", "https://", "https://u:p@lfx.example.test", "https://lfx.example.test/?x=1", "https://lfx.example.test/#frag", "https://lfx.example.test/?", "::"} {
 		if _, err := lfxAPIBase(bad); err == nil {
 			t.Errorf("%q accepted", bad)
 		}
@@ -201,8 +207,11 @@ func TestLFXLookupMatchesLoginLocally(t *testing.T) {
 	if got.Contributions != 10 || got.Role != lfxRoleMaintainer || got.OrgMembership != "Gold" || got.KeepPeople || got.KeepOrg {
 		t.Fatalf("facts = %+v", got)
 	}
-	// Only project and organization slugs are asked; the login goes only to
-	// the per-login seam, which the real client answers without a request.
+	// Only project and organization slugs are asked. Without its opt-in the
+	// per-login route is never asked.
+	if len(f.logins) != 0 {
+		t.Fatalf("per-login route asked without opt-in: %v", f.logins)
+	}
 	if strings.Join(f.projAsked, ",") != "hive,colony,empty" || strings.Join(f.orgAsked, ",") != "example-corp" {
 		t.Fatalf("asked projects %v orgs %v", f.projAsked, f.orgAsked)
 	}
@@ -233,7 +242,7 @@ func TestLFXLookupMatchesLoginLocally(t *testing.T) {
 func TestLFXLookupUsesPerLoginRouteWhenItExists(t *testing.T) {
 	f := &fakeLFXClient{byLogin: lfxinsights.Contributor{Contributions: 4, Roles: []string{"contributor"}}}
 	a := fakeLFXAffiliator(f)
-	got, err := a.lookup(context.Background(), "octo-dev", "", lfxInsightsConfig{Projects: []string{"hive"}})
+	got, err := a.lookup(context.Background(), "octo-dev", "", lfxInsightsConfig{PerLogin: true, Projects: []string{"hive"}})
 	if err != nil || got.Contributions != 4 || got.Role != lfxRoleContributor {
 		t.Fatalf("facts = %+v, %v", got, err)
 	}
@@ -241,7 +250,7 @@ func TestLFXLookupUsesPerLoginRouteWhenItExists(t *testing.T) {
 		t.Fatal("leaderboards scanned although the per-login route answered")
 	}
 	f.loginErr = errors.New("boom")
-	if got, err := a.lookup(context.Background(), "octo-dev", "", lfxInsightsConfig{}); err == nil || !got.KeepPeople {
+	if got, err := a.lookup(context.Background(), "octo-dev", "", lfxInsightsConfig{PerLogin: true}); err == nil || !got.KeepPeople {
 		t.Fatalf("per-login failure = %+v, %v", got, err)
 	}
 }
@@ -283,6 +292,16 @@ func TestLFXClientRebuiltOnSettingsChange(t *testing.T) {
 	}
 	if opts[1].Token != "lfi_b" || opts[1].HourlyLimit != 1 {
 		t.Fatalf("options = %+v", opts[1])
+	}
+}
+
+func TestLFXAuthFailureWarnedOnce(t *testing.T) {
+	a := &lfxAffiliator{}
+	if !a.authFailureIsNew(true) || a.authFailureIsNew(true) {
+		t.Fatal("refusal not reported exactly once")
+	}
+	if a.authFailureIsNew(false) || !a.authFailureIsNew(true) {
+		t.Fatal("a success did not re-arm the warning")
 	}
 }
 
@@ -376,6 +395,7 @@ func TestLFXEnrichAgainstFakeAPI(t *testing.T) {
 	mu.Unlock()
 
 	// Failures keep the stored facts and log neither token nor login.
+	u.Affiliation = "Example Corp"
 	u.LFXContributions, u.LFXRole, u.LFXOrgMembership = 2, lfxRoleContributor, "Silver"
 	for _, st := range []int{http.StatusTooManyRequests, http.StatusUnauthorized} {
 		mu.Lock()
@@ -391,6 +411,15 @@ func TestLFXEnrichAgainstFakeAPI(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "lfx insights lookup failed") {
 		t.Fatal("failure not logged")
+	}
+	if n := strings.Count(logs.String(), "lfx insights refused the API token"); n != 1 {
+		t.Fatalf("refused token warned %d times, want 1", n)
+	}
+	// A failed organization lookup does not carry a level over to a
+	// different organization.
+	moved := s.lfxInsightsEnrich(u, profile, topRepoAssociation{Affiliation: "Other Org", AffiliationSource: affiliationSourceColonyGitdm})
+	if moved.LFXOrgMembership != "" {
+		t.Fatalf("membership carried to another org: %+v", moved)
 	}
 	if strings.Contains(logs.String(), lfxTestToken) || strings.Contains(logs.String(), "octo-dev") {
 		t.Fatalf("token or login in the hub log:\n%s", logs.String())
@@ -428,7 +457,10 @@ func TestLFXEnrichOffOrIneligibleClearsFacts(t *testing.T) {
 	// A broken setting is logged once, naming the variable only.
 	t.Setenv(lfxAPIURLEnv, "http://plain.example.test")
 	for i := 0; i < 3; i++ {
-		s.lfxInsightsEnrich(u, public, stale)
+		// A setting that is on but unusable keeps the stored facts.
+		if got := s.lfxInsightsEnrich(u, public, stale); got.LFXContributions != 9 || got.LFXRole != lfxRoleMaintainer {
+			t.Fatalf("config error dropped stored facts: %+v", got)
+		}
 	}
 	if n := strings.Count(logs.String(), "lfx insights enrichment not configured"); n != 1 {
 		t.Fatalf("config warning logged %d times", n)

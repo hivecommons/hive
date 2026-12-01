@@ -96,7 +96,8 @@ var (
 )
 
 // StatusError is an unexpected HTTP status. It names the route, never the
-// token or a query string.
+// token or a query string. (A transport error wraps the request URL, which
+// holds only the route, pageSize and an opaque cursor, never the token.)
 type StatusError struct {
 	Status int
 	Route  string
@@ -167,6 +168,16 @@ type Client struct {
 	blockedUntil time.Time
 	blockedErr   error
 	cache        map[string]cacheEntry
+	// inflight shares one fetch of a key among concurrent callers, so many
+	// refreshes on a cold cache read a leaderboard once.
+	inflight map[string]*call
+}
+
+// call is one fetch in flight; done closes when val and err are set.
+type call struct {
+	done chan struct{}
+	val  any
+	err  error
 }
 
 // New builds a Client. A token is required for any request; without one
@@ -183,6 +194,7 @@ func New(o Options) *Client {
 		authBackoff: o.AuthBackoff,
 		now:         o.Now,
 		cache:       make(map[string]cacheEntry),
+		inflight:    make(map[string]*call),
 	}
 	if c.base == "" {
 		c.base = DefaultBaseURL
@@ -236,11 +248,15 @@ func (c *Client) ProjectContributors(ctx context.Context, projectSlug string) ([
 	if err != nil {
 		return nil, err
 	}
+	v, err := c.shared(ctx, "project-contributors:"+slug, func() (any, error) {
+		return c.fetchProjectContributors(ctx, slug)
+	})
+	out, _ := v.([]Contributor)
+	return out, err
+}
+
+func (c *Client) fetchProjectContributors(ctx context.Context, slug string) ([]Contributor, error) {
 	key := "project-contributors:" + slug
-	if e, ok := c.cached(key); ok {
-		out, _ := e.value.([]Contributor)
-		return out, e.err
-	}
 	route := "/" + APIVersion + "/projects/" + url.PathEscape(slug) + "/contributors/contributor-leaderboard"
 	var out []Contributor
 	cursor := ""
@@ -271,13 +287,17 @@ func (c *Client) Organization(ctx context.Context, orgSlug string) (Organization
 	if err != nil {
 		return Organization{}, err
 	}
+	v, err := c.shared(ctx, "organization:"+slug, func() (any, error) {
+		return c.fetchOrganization(ctx, slug)
+	})
+	out, _ := v.(Organization)
+	return out, err
+}
+
+func (c *Client) fetchOrganization(ctx context.Context, slug string) (Organization, error) {
 	key := "organization:" + slug
-	if e, ok := c.cached(key); ok {
-		out, _ := e.value.(Organization)
-		return out, e.err
-	}
 	var out Organization
-	err = c.get(ctx, "/"+APIVersion+"/organizations/"+url.PathEscape(slug), nil, &out)
+	err := c.get(ctx, "/"+APIVersion+"/organizations/"+url.PathEscape(slug), nil, &out)
 	switch {
 	case errors.Is(err, ErrNotFound):
 		c.store(key, Organization{}, ErrNotFound)
@@ -335,14 +355,33 @@ func checkSlug(s string) (string, error) {
 	return s, nil
 }
 
-func (c *Client) cached(key string) (cacheEntry, bool) {
+// shared answers key from the cache, or joins a fetch of it already in
+// flight, or runs fetch itself and shares its result with any caller that
+// arrives meanwhile. A waiting caller still honours its own ctx.
+func (c *Client) shared(ctx context.Context, key string, fetch func() (any, error)) (any, error) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	e, ok := c.cache[key]
-	if !ok || !c.now().Before(e.until) {
-		return cacheEntry{}, false
+	if e, ok := c.cache[key]; ok && c.now().Before(e.until) {
+		c.mu.Unlock()
+		return e.value, e.err
 	}
-	return e, true
+	if cl, ok := c.inflight[key]; ok {
+		c.mu.Unlock()
+		select {
+		case <-cl.done:
+			return cl.val, cl.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	cl := &call{done: make(chan struct{})}
+	c.inflight[key] = cl
+	c.mu.Unlock()
+	cl.val, cl.err = fetch()
+	c.mu.Lock()
+	delete(c.inflight, key)
+	c.mu.Unlock()
+	close(cl.done)
+	return cl.val, cl.err
 }
 
 func (c *Client) store(key string, v any, err error) {

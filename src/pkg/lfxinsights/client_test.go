@@ -444,3 +444,53 @@ func TestTokenNeverInErrorsOrLogs(t *testing.T) {
 		t.Fatal("scrub rewrote an error without the token")
 	}
 }
+
+// TestConcurrentCallersShareOneFetch: refreshes that start together on a
+// cold cache read a leaderboard once, and a waiter honours its own ctx.
+func TestConcurrentCallersShareOneFetch(t *testing.T) {
+	release := make(chan struct{})
+	started := make(chan struct{}, 1)
+	c, api, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		<-release
+		writeJSON(w, http.StatusOK, `{"data":[{"name":"a","contributions":1,"githubHandles":["a"]}],"nextCursor":null}`)
+	}, nil)
+	const callers = 8
+	var wg sync.WaitGroup
+	errs := make(chan error, callers)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		_, err := c.ProjectContributors(context.Background(), "hive")
+		errs <- err
+	}()
+	<-started
+	for i := 1; i < callers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := c.ProjectContributors(context.Background(), "hive")
+			errs <- err
+		}()
+	}
+	// A waiter whose ctx ends gives up without a request of its own.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := c.ProjectContributors(ctx, "hive"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled waiter err = %v", err)
+	}
+	close(release)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if api.count() != 1 {
+		t.Fatalf("requests = %d, want 1 shared fetch", api.count())
+	}
+}
