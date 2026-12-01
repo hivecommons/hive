@@ -30,7 +30,6 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard/collect"
 	"github.com/hivecommons/hive/pkg/dashboard/webstatic"
-	"github.com/hivecommons/hive/pkg/datajanitor"
 	"github.com/hivecommons/hive/pkg/fleetreport"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/github/automerge"
@@ -686,7 +685,7 @@ type Server struct {
 	pendingGitHubAppInstallAt time.Time
 
 	systemAlertsMu sync.RWMutex
-	dataJanitor    atomic.Pointer[datajanitor.Janitor] // see data_janitor.go
+	dataJanitor    atomic.Pointer[dataJanitorHolder] // see data_janitor.go
 	systemAlerts   []SystemAlert
 
 	hubBannerMu sync.RWMutex
@@ -4599,7 +4598,7 @@ type statusWithWebhooks struct {
 	// DataJanitor is the /data janitor's last run, the current /data size
 	// and file count, and the size guard (hivecommons/hive#20927). Absent
 	// when the janitor is not wired.
-	DataJanitor *datajanitor.Status `json:"data_janitor,omitempty"`
+	DataJanitor any `json:"data_janitor,omitempty"`
 }
 
 func (s *Server) handleStatusSummary(w http.ResponseWriter, r *http.Request) {

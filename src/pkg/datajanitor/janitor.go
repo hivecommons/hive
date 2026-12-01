@@ -158,6 +158,19 @@ func (j *Janitor) Status() Status {
 	return st
 }
 
+// StatusBlock is Status as the dashboard's /api/status data_janitor block.
+func (j *Janitor) StatusBlock() any {
+	st := j.Status()
+	return &st
+}
+
+// SizeGuardWarning reports whether the size guard is tripped, with the
+// operator-facing message.
+func (j *Janitor) SizeGuardWarning() (bool, string) {
+	st := j.Status()
+	return st.SizeGuard.Tripped, st.SizeGuard.Message
+}
+
 // Trigger asks the loop for a run as soon as possible. It never blocks; a
 // trigger while one is already pending is dropped.
 func (j *Janitor) Trigger(reason string) {
