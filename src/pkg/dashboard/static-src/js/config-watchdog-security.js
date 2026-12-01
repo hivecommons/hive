@@ -876,6 +876,48 @@
         html + '</section>';
     }
 
+    // renderIoscanClassifierOutcomes renders GET
+    // /api/ioscan/classifier-outcomes for the Input Defense card (#20765):
+    // how much untrusted text the input classifier actually scored, and why
+    // the rest was not. Every value is escaped; causes come from the audit log.
+    function renderIoscanClassifierOutcomes(data) {
+      data = data || {};
+      const n = v => Number(v || 0);
+      const total = n(data.total);
+      const hours = n(data.hours) || 24;
+      if (total === 0) return '<div class="qa-note">No classifier outcomes in the last ' + esc(String(hours)) + ' hours.</div>';
+      const byCause = data.failedByCause || {};
+      const causes = Object.keys(byCause).sort((a, b) => n(byCause[b]) - n(byCause[a]) || (a < b ? -1 : a > b ? 1 : 0));
+      const causeText = causes.map(c => esc(c) + ' ' + esc(String(n(byCause[c])))).join(', ');
+      const unscored = total - n(data.scored);
+      const pct = Math.round(unscored * 100 / total);
+      const rows = [
+        ['Scored', n(data.scored), ''],
+        ['Skipped: per-pass call limit (budget_exhausted)', n(data.skippedCallLimit), 'passed on unscored'],
+        ['Skipped: daily quota', n(data.skippedDailyQuota), 'passed on unscored'],
+        ['Failed', n(data.failed), (causeText ? causeText + '; ' : '') + esc(String(n(data.failedClosed))) + ' withheld (fail closed)'],
+      ];
+      if (n(data.other) > 0) rows.push(['Other', n(data.other), '']);
+      const body = rows.map(r => `<tr><td>${esc(r[0])}</td><td>${esc(String(r[1]))}</td><td>${r[2]}</td></tr>`).join('');
+      const summary = unscored > 0
+        ? '<div class="qa-note warn">' + esc(String(unscored)) + ' of ' + esc(String(total)) + ' classifier outcomes (' + esc(String(pct)) + '%) in the last ' + esc(String(hours)) + ' hours were not scored.</div>'
+        : '<div class="qa-note">All ' + esc(String(total)) + ' classifier outcomes in the last ' + esc(String(hours)) + ' hours were scored.</div>';
+      return summary + `<table class="qa-table"><thead><tr><th>Outcome</th><th>Count</th><th>Detail</th></tr></thead><tbody>${body}</tbody></table>`;
+    }
+
+    async function loadIoscanClassifierOutcomes() {
+      const host = document.getElementById('ioscan-classifier-outcomes-host');
+      if (!host) return;
+      try {
+        const resp = await fetch('/api/ioscan/classifier-outcomes?hours=24');
+        const data = await resp.json();
+        if (!resp.ok) throw new Error((data && data.error) || ('HTTP ' + resp.status));
+        host.innerHTML = renderIoscanClassifierOutcomes(data);
+      } catch (e) {
+        host.innerHTML = '<div class="qa-note warn">Classifier outcomes unavailable: ' + esc(e.message) + '</div>';
+      }
+    }
+
     function renderGovSecurity(sec) {
       sec = sec || {};
       const failMode = sec.ioscanFailMode || 'open';
@@ -926,7 +968,12 @@
           <span class="config-toggle-label">ioscan canaries ${settingHelpMark('ioscan', '', 'ioscan canaries', `Plant per-kick exfiltration markers and scan egress for leaks.`)}</span>
         </div>
         ${classifierControls}
+        <div class="qa-schedule" id="ioscan-classifier-outcomes">
+          <div class="qa-schedule-label">Classifier outcomes, last 24 hours ${settingHelpMark('ioscan', '', 'Classifier outcomes', `Counted from the ioscan_classifier audit entries. Scored text got a classifier verdict. Skipped text passed on unscored because the per-pass call limit (budget_exhausted) or the CLI daily quota was used up. Failed calls are split by cause; with the classifier failing closed their text was withheld.`)}</div>
+          <div id="ioscan-classifier-outcomes-host"><div class="qa-note">Loading…</div></div>
+        </div>
         <details style="margin:10px 0 0"><summary style="cursor:pointer;color:var(--muted);font-size:0.78rem;font-weight:600">Advanced ioscan classifier</summary>${classifierAdvanced}</details>`;
+      setTimeout(loadIoscanClassifierOutcomes, 0);
 
       const mergeGates = `
         <div class="config-toggle">

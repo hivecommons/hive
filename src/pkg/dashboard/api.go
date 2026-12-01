@@ -608,6 +608,9 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	s.registerKickOutcomeRoutes()
 	// What a pack level needs before applying it (#20520, api_packs.go).
 	s.mux.HandleFunc("GET /api/packs/{level}/preflight", s.handlePackPreflight)
+	// Input classifier outcome counts for the Input Defense card (#20765,
+	// api_ioscan_classifier_outcomes.go).
+	s.registerIoscanClassifierOutcomeRoutes()
 }
 
 var (
