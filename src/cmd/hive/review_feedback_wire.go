@@ -376,7 +376,7 @@ func (s reviewFeedbackSweep) run(ctx context.Context, parse func(key string) (re
 		}
 		// A kick whose agent neither pushed nor replied is re-routed, then
 		// handed to a person (#19320).
-		sc, err := s.Store.CheckStranded(key, fb.HeadSHA, fb.LastHiveReplyAt, fb.Items, s.Now, s.Retry)
+		sc, err := s.Store.CheckStranded(key, fb.HeadSHA, fb.HeadCommittedAt, fb.LastHiveReplyAt, fb.Items, s.Now, s.Retry)
 		if err != nil {
 			s.Logger.Warn("review feedback: could not persist the stranded-feedback check", "repo", repo, "pr", number, "error", err)
 		}
@@ -458,7 +458,7 @@ func (s reviewFeedbackSweep) retryStrandedHandoff(ctx context.Context, key, repo
 				if !countedStranded {
 					res.Stranded++
 				}
-				s.postNeedsHuman(ctx, key, repo, number, reviewfeedback.StrandedReason(note.Kicks), len(note.IDs), nil, note.Body, res)
+				s.postNeedsHuman(ctx, key, repo, number, note.ReasonText(), len(note.IDs), nil, note.Body, res)
 			}
 			return true, nil
 		}
