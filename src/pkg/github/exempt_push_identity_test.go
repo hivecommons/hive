@@ -23,6 +23,8 @@ func TestExemptPushIdentityCheck(t *testing.T) {
 		wantOK                     bool
 	}{
 		{"valid", old + "\trefs/heads/topic\n", "false\n", valid, "", true},
+		{"tail-matching remote branch ignored", strings.Repeat("c", 40) + "\trefs/heads/x/refs/heads/topic\n" + old + "\trefs/heads/topic\n", "false\n", valid, "", true},
+		{"tail match only", strings.Repeat("c", 40) + "\trefs/heads/x/refs/heads/topic\n", "false\n", valid, "", false},
 		{"forged author", old + "\trefs/heads/topic\n", "false\n", strings.Replace(valid, "scanner\x00scanner@", "person\x00scanner@", 1), "", false},
 		{"forged committer", old + "\trefs/heads/topic\n", "false\n", strings.TrimSuffix(valid, "scanner@hive.kubestellar.io\x00") + "person@example.com\x00", "", false},
 		{"invalid commit ID", old + "\trefs/heads/topic\n", "false\n", strings.Replace(valid, head, "invalid", 1), "", false},

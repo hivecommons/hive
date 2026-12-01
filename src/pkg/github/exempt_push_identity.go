@@ -26,8 +26,18 @@ func ExemptPushIdentityCheck(ctx context.Context, dir string, env []string, remo
 	if err != nil {
 		return "", fmt.Errorf("reading remote PR head: %w", err)
 	}
-	fields := strings.Fields(remoteHead)
-	if len(fields) != 2 || fields[1] != ref || (len(fields[0]) != 40 && len(fields[0]) != 64) || !pushBranchSHAPattern.MatchString(fields[0]) || !pushBranchSHAPattern.MatchString(head) || len(fields[0]) != len(head) {
+	// ls-remote matches ref by its name tail, so a remote branch such as
+	// x/refs/heads/<branch> is listed too; only an exact ref name counts.
+	var fields []string
+	for _, line := range strings.Split(remoteHead, "\n") {
+		if f := strings.Fields(line); len(f) == 2 && f[1] == ref {
+			if fields != nil {
+				return "", fmt.Errorf("remote PR head is listed more than once")
+			}
+			fields = f
+		}
+	}
+	if fields == nil || (len(fields[0]) != 40 && len(fields[0]) != 64) || !pushBranchSHAPattern.MatchString(fields[0]) || !pushBranchSHAPattern.MatchString(head) || len(fields[0]) != len(head) {
 		return "", fmt.Errorf("remote PR head is missing or unreadable")
 	}
 	old := fields[0]
