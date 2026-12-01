@@ -1,7 +1,7 @@
 name: Prune GHCR untagged images (hivecommons)
 
 # TWIN of prune-ghcr.yml for the hivecommons org, part of the kubestellar ->
-# hivecommons repo transfer. During the dual-publish window docker.yml mirrors
+# hivecommons repo transfer. docker.yml publishes
 # every image push into ghcr.io/hivecommons/{hive,hive-contributor,hive-hub},
 # so that namespace accumulates the same untagged per-arch garbage, orphaned
 # <branch>-latest tags, and aged pure-SHA tags the kubestellar one does, and
@@ -10,8 +10,8 @@ name: Prune GHCR untagged images (hivecommons)
 # history — they all still apply); only the target org, the auth, and the
 # safety posture differ, as follows.
 #
-# prune-ghcr.yml itself is deliberately left UNTOUCHED: it must keep pruning
-# the OLD kubestellar org for as long as the dual-publish window lasts (its
+# prune-ghcr.yml itself is deliberately left UNTOUCHED: it keeps pruning
+# the OLD kubestellar org's leftover packages (no longer mirrored to) (its
 # GHCR_PRUNE_TOKEN is a kubestellar-scoped PAT and travels with the repo
 # transfer, so it keeps working from either org). Retiring it is a separate,
 # later step once the kubestellar packages are frozen.
