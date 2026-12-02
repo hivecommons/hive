@@ -572,6 +572,16 @@ func (m *Manager) agentEnvPairs(agent *AgentProcess) []agentEnvPair {
 	}
 
 	for _, conn := range agent.Config.Connections {
+		// An mcp connection's token reaches the CLI only as ${VAR} in its
+		// --mcp-config header (connectionMCPFlags), so export it as a secret.
+		if conn.Type == "mcp" {
+			if conn.Auth != nil && conn.Auth.Type == "env" && conn.Auth.EnvVar != "" {
+				if tokenVal := os.Getenv(conn.Auth.EnvVar); tokenVal != "" {
+					vars = append(vars, agentEnvPair{conn.Auth.EnvVar, tokenVal, true})
+				}
+			}
+			continue
+		}
 		if conn.Type != "api" {
 			continue
 		}

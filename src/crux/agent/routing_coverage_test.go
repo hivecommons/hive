@@ -281,8 +281,8 @@ func TestConnectionMCPFlags_Claude(t *testing.T) {
 		{Type: "mcp", URI: ""},
 	}
 	flags := connectionMCPFlags(conns, "claude")
-	if !containsBoot(flags, "--mcp-server 'https://mcp.example.com'") {
-		t.Errorf("expected mcp-server flag, got %q", flags)
+	if want := ` --mcp-config '{"mcpServers":{"mcp-0":{"type":"http","url":"https://mcp.example.com"}}}'`; flags != want {
+		t.Errorf("flags = %q, want %q", flags, want)
 	}
 }
 
