@@ -11,11 +11,14 @@ import (
 
 // handleProvidersHeadroom serves GET /api/providers/headroom: the last known
 // per-provider headroom snapshot from the rotation manager (RFC #3958).
-// Owner-only — headroom exposes subscription usage for the operator's own
-// accounts. When rotation is disabled (nil manager) it reports enabled=false
-// with an empty provider list rather than erroring.
+// Write access or higher (owner, merger, read-write; #20969): headroom
+// exposes subscription usage and the signed-in accounts, so read-only and
+// anonymous viewers, and unverified owner claims, are refused. When rotation
+// is disabled (nil manager) it reports enabled=false with an empty provider
+// list rather than erroring.
 func (s *Server) handleProvidersHeadroom(w http.ResponseWriter, r *http.Request) {
-	if !requireOwnerRole(w, r) {
+	if !viewerHasWriteAccess(r) {
+		jsonError(w, "write access required", http.StatusForbidden)
 		return
 	}
 	if s.deps == nil {
@@ -30,15 +33,11 @@ func (s *Server) handleProvidersHeadroom(w http.ResponseWriter, r *http.Request)
 	}
 	usedBy := s.usageProvidersUsedBy(backends)
 	spend := s.gatewaySpend(backends)
-	// Owner-only route, so the viewer already has write access; the check
-	// is repeated so the identity can never ride along if this gate changes.
 	// Only identities already resolved are attached: serving readings never
 	// reads credentials or calls GitHub (GET /api/agents/identity does).
 	var accounts map[string]accountIdentity
-	if viewerHasWriteAccess(r) {
-		if snap := s.cachedAccountIdentities(r.Context(), false); snap != nil {
-			accounts = copyAccountIdentities(snap.providers)
-		}
+	if snap := s.cachedAccountIdentities(r.Context(), false); snap != nil {
+		accounts = copyAccountIdentities(snap.providers)
 	}
 	if !headroomReporterDisabled(s.deps.RotationMgr) {
 		resp := s.deps.RotationMgr.HeadroomResponse()
@@ -58,8 +57,8 @@ func (s *Server) handleProvidersHeadroom(w http.ResponseWriter, r *http.Request)
 }
 
 // headroomWithUsers adds used_by to the headroom response: for each provider,
-// the enabled agents whose backend spends its plan. The owner's usage gauge
-// shows one row per provider in it.
+// the enabled agents whose backend spends its plan. The usage gauge shows one
+// row per provider in it.
 type headroomWithUsers struct {
 	rotation.HeadroomResponse
 	UsedBy map[string][]string `json:"used_by"`
@@ -69,8 +68,8 @@ type headroomWithUsers struct {
 	// the gauge shows dollars for them, not a dial.
 	GatewaySpend []gatewaySpendRow `json:"gateway_spend,omitempty"`
 	// Accounts is, per provider, the account the hive is signed in with
-	// (login and stable id, never a credential; #20897). Present only for
-	// write-access viewers.
+	// (login and stable id, never a credential; #20897). The route serves
+	// write-access viewers only.
 	Accounts map[string]accountIdentity `json:"accounts,omitempty"`
 }
 

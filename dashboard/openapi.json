@@ -36403,7 +36403,7 @@
           "System"
         ],
         "summary": "Get per-provider rotation headroom",
-        "description": "Returns the last known per-provider headroom snapshot from the credential rotation manager. Requires owner role. Reports enabled=false with an empty provider list when rotation is disabled.",
+        "description": "Returns the last known per-provider headroom snapshot from the credential rotation manager. Requires write access or higher (owner, merger, read-write); read-only, anonymous and unverified owner callers get 403. Reports enabled=false with an empty provider list when rotation is disabled.",
         "responses": {
           "200": {
             "description": "Headroom",

@@ -258,7 +258,7 @@ test('renderUsageMini: one gauge per provider, number without a % sign, details 
       createTextNode: t => ({ textContent: t }),
     },
     window: { innerHeight: 900, addEventListener() {}, matchMedia: () => ({ matches: true }) },
-    subscriptionGaugeOwner: () => true,
+    subscriptionGaugeViewer: () => true,
     subscriptionGaugeOverviewEnabled: () => true,
     subscriptionGaugeCurrentModel: () => model(HEADROOM, NOW),
     formatDashboardDateTime: iso => 'at ' + iso.slice(0, 10),
@@ -288,7 +288,7 @@ test('renderUsageMini hides the block when there is nothing to show', () => {
   const ctx = loadMini({
     document: { getElementById: id => (id === 'usage-mini' ? host : null) },
     window: {},
-    subscriptionGaugeOwner: () => true,
+    subscriptionGaugeViewer: () => true,
     subscriptionGaugeOverviewEnabled: () => true,
     subscriptionGaugeCurrentModel: () => model({ providers: [] }, NOW),
   });

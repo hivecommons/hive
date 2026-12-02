@@ -182,10 +182,12 @@ func TestAgentsIdentityGatedToWriteAccess(t *testing.T) {
 	}
 }
 
-// The Overview usage rows read the identity from the headroom response, which
-// stays owner-only: write, read-only and anonymous viewers are refused the
-// whole response, so the identity never reaches them there either.
-func TestProvidersHeadroomAccountsOwnerOnly(t *testing.T) {
+// The usage gauges read the readings, used_by and the identity from the
+// headroom response (#20969): the owner, mergers and read-write viewers get
+// it; read-only and anonymous viewers and an unverified owner claim are
+// refused the whole response, so neither the readings nor the identity reach
+// them. No credential ever rides along.
+func TestProvidersHeadroomGatedToWriteAccess(t *testing.T) {
 	for _, v := range identityViewers {
 		t.Run(v.name, func(t *testing.T) {
 			s := identityFixture(t)
@@ -195,20 +197,33 @@ func TestProvidersHeadroomAccountsOwnerOnly(t *testing.T) {
 			rec := identityRequest(s, "/api/providers/headroom", v.headers)
 			body := rec.Body.String()
 			assertNoSecrets(t, body)
-			if v.name != "owner" {
-				if rec.Code != http.StatusForbidden || strings.Contains(body, "accounts") || strings.Contains(body, "@example.com") {
-					t.Fatalf("%s: status %d body %s; the headroom response is owner-only", v.name, rec.Code, body)
+			if !v.allowed {
+				for _, field := range []string{"accounts", "used_by", "providers", "@example.com"} {
+					if strings.Contains(body, field) {
+						t.Fatalf("%s: body carries %q: %s", v.name, field, body)
+					}
+				}
+				if rec.Code != http.StatusForbidden {
+					t.Fatalf("%s: status %d body %s; the headroom response needs write access", v.name, rec.Code, body)
 				}
 				return
 			}
+			if rec.Code != http.StatusOK {
+				t.Fatalf("%s: status %d body %s, want 200", v.name, rec.Code, body)
+			}
 			var got struct {
-				Accounts map[string]accountIdentity `json:"accounts"`
+				Providers []json.RawMessage          `json:"providers"`
+				UsedBy    map[string][]string        `json:"used_by"`
+				Accounts  map[string]accountIdentity `json:"accounts"`
 			}
 			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 				t.Fatal(err)
 			}
+			if got.Providers == nil || got.UsedBy == nil {
+				t.Fatalf("%s must get the readings and used_by: %s", v.name, body)
+			}
 			if got.Accounts["anthropic"].Login != "owner@example.com" || got.Accounts["github"].ID != "4242" {
-				t.Fatalf("owner accounts = %+v", got.Accounts)
+				t.Fatalf("%s accounts = %+v", v.name, got.Accounts)
 			}
 		})
 	}

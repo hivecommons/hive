@@ -271,3 +271,36 @@ test('amounts follow the stated exponent and currency', () => {
   const m = model(resp({ limits: [limit('weekly_all', 'weekly', 54, 10080)], extra_usage: { enabled: true, used_minor: 1234, limit_minor: 50000, exponent: 2, currency: 'EUR' } }), NOW);
   assert.equal(m.credits.text, 'Usage credits: on · 12.34 EUR of 500.00 EUR used this month');
 });
+
+// #20969: the gauge surfaces (Overview gauge, header chip, mini gauges) all
+// render from subscriptionGaugeWanted's loader. Write-tier viewers (owner,
+// merger, read-write) fetch the readings; read-only and anonymous viewers
+// never call the endpoint, whose 403 would drop their stored token.
+function loadLoader(role) {
+  const src = fs.readFileSync(path.join(__dirname, 'static-src/js/subscription-gauge.js'), 'utf8');
+  const roles = fs.readFileSync(path.join(__dirname, 'static-src/js/governor-view.js'), 'utf8');
+  const fn = (text, name) => {
+    const found = text.match(new RegExp('    (async )?function ' + name + '\\([^\\n]*\\) \\{[\\s\\S]*?\\n    \\}'));
+    assert.ok(found, name);
+    return found[0];
+  };
+  const calls = [];
+  const ctx = vm.createContext({
+    window: role === undefined ? {} : { _hiveRole: role },
+    fetch: async (url) => { calls.push(url); return { ok: true, json: async () => ({ providers: [] }) }; },
+    renderSubscriptionGaugeSurfaces: () => {},
+  });
+  vm.runInContext(['let _subscriptionGaugeData = null;', fn(roles, 'dashboardRoleAtLeast'),
+    ...['subscriptionGaugeViewer', 'subscriptionGaugeOverviewEnabled', 'subscriptionGaugeHeaderEnabled', 'subscriptionGaugeWanted', 'subscriptionGaugeFetch'].map(n => fn(src, n)),
+    'this.fetchGauge = subscriptionGaugeFetch; this.viewer = subscriptionGaugeViewer;'].join('\n'), ctx);
+  return { ctx, calls };
+}
+
+for (const [role, allowed] of [['owner', true], ['merger', true], ['read-write', true], ['read', false], [undefined, false], ['', false]]) {
+  test(`gauge readings for ${role === undefined ? 'an anonymous viewer' : JSON.stringify(role)}: ${allowed ? 'fetched' : 'never fetched'}`, async () => {
+    const { ctx, calls } = loadLoader(role);
+    assert.equal(ctx.viewer(), allowed);
+    await ctx.fetchGauge();
+    assert.deepEqual(plain(calls), allowed ? ['/api/providers/headroom'] : []);
+  });
+}

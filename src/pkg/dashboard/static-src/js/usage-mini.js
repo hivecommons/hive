@@ -189,7 +189,7 @@
     function renderUsageMini() {
       const host = document.getElementById('usage-mini');
       if (!host) return;
-      const wanted = typeof subscriptionGaugeOwner === 'function' && subscriptionGaugeOwner() &&
+      const wanted = typeof subscriptionGaugeViewer === 'function' && subscriptionGaugeViewer() &&
         typeof subscriptionGaugeOverviewEnabled === 'function' && subscriptionGaugeOverviewEnabled();
       const items = wanted && typeof subscriptionGaugeCurrentModel === 'function' ? usageMiniItems(subscriptionGaugeCurrentModel()) : [];
       if (!items.length) {

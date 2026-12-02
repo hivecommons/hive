@@ -217,14 +217,15 @@
       return usd + ' at gateway prices (estimate from token counts).';
     }
 
-    // Shared loader. The headroom endpoint is owner-only and the fetch
-    // wrapper drops a stored token on any 401/403 from /api/, so nothing is
-    // fetched until the viewer is known to be the owner. The endpoint serves
-    // stored readings: polling it never triggers a measurement.
+    // Shared loader. The headroom endpoint needs write access (owner,
+    // merger, read-write; #20969) and the fetch wrapper drops a stored token
+    // on any 401/403 from /api/, so nothing is fetched until the viewer is
+    // known to have write access. The endpoint serves stored readings:
+    // polling it never triggers a measurement.
     let _subscriptionGaugeData = null;
     const SUBSCRIPTION_GAUGE_POLL_MS = 60000;
-    function subscriptionGaugeOwner() {
-      return typeof dashboardRoleAtLeast === 'function' && dashboardRoleAtLeast(window._hiveRole || 'read', 'owner');
+    function subscriptionGaugeViewer() {
+      return typeof dashboardRoleAtLeast === 'function' && dashboardRoleAtLeast(window._hiveRole || 'read', 'read-write');
     }
     function subscriptionGaugeOverviewEnabled() {
       try { return typeof overviewChartsState !== 'function' || overviewChartsState().showUsageGauge !== false; } catch (e) { return true; }
@@ -233,7 +234,7 @@
       return typeof dashboardFeatureEnabled === 'function' && dashboardFeatureEnabled('subscription_gauge_header');
     }
     function subscriptionGaugeWanted() {
-      return subscriptionGaugeOwner() && (subscriptionGaugeOverviewEnabled() || subscriptionGaugeHeaderEnabled());
+      return subscriptionGaugeViewer() && (subscriptionGaugeOverviewEnabled() || subscriptionGaugeHeaderEnabled());
     }
     function subscriptionGaugeCurrentModel() {
       return _subscriptionGaugeData ? subscriptionGaugeModel(_subscriptionGaugeData, Date.now()) : null;
@@ -318,7 +319,7 @@
       return list.slice(0, SHOWN).join(', ') + ' and ' + (list.length - SHOWN) + ' more';
     }
 
-    // Overview block: on by default for the owner of a hive whose agents
+    // Overview block: on by default for write-access viewers of a hive whose agents
     // spend a measured plan; hidden per browser from the Overview settings.
     // One row per provider; a one-provider hive gets the single block it
     // always had.
@@ -327,7 +328,7 @@
       if (!host) return;
       const m = subscriptionGaugeCurrentModel();
       const spend = (m && m.spend) || [];
-      if (!subscriptionGaugeOwner() || !subscriptionGaugeOverviewEnabled() || !m || (!m.shown && !spend.length)) {
+      if (!subscriptionGaugeViewer() || !subscriptionGaugeOverviewEnabled() || !m || (!m.shown && !spend.length)) {
         host.hidden = true;
         host.replaceChildren();
         return;
@@ -422,7 +423,7 @@
       const dialHost = el.querySelector('.subscription-gauge-chip__dial');
       const labelEl = el.querySelector('.nav-chip__label');
       const m = subscriptionGaugeCurrentModel();
-      if (!subscriptionGaugeOwner() || !subscriptionGaugeHeaderEnabled() || !m || (m.rows && !m.shown && m.cause === 'absent')) {
+      if (!subscriptionGaugeViewer() || !subscriptionGaugeHeaderEnabled() || !m || (m.rows && !m.shown && m.cause === 'absent')) {
         el.hidden = true;
         if (dialHost) dialHost.replaceChildren();
         return;

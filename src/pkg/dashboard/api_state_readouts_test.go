@@ -195,16 +195,18 @@ func TestHandleGovernorWatchdogPartialUpdateLeavesOtherFieldsAlone(t *testing.T)
 
 // --- handleProvidersHeadroom ---
 
-func TestHandleProvidersHeadroomRejectsNonOwner(t *testing.T) {
+// Read-only viewers are refused the usage readings; write access is enough
+// since #20969 (TestProvidersHeadroomGatedToWriteAccess covers every tier).
+func TestHandleProvidersHeadroomRejectsReadOnly(t *testing.T) {
 	s := newFullServer(t)
 	req := httptest.NewRequest(http.MethodGet, "/api/providers/headroom", nil)
-	req.Header.Set("X-Hive-Role", "read-write")
+	req.Header.Set("X-Hive-Role", "read")
 	rec := httptest.NewRecorder()
 
 	s.mux.ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusForbidden {
-		t.Fatalf("non-owner headroom status = %d, want 403", rec.Code)
+		t.Fatalf("read-only headroom status = %d, want 403", rec.Code)
 	}
 }
 
