@@ -272,6 +272,13 @@ func UpgradeSelfToSHA(logger *slog.Logger, targetSHA string) (needsRestart bool,
 		}
 		return upgradeSelfMutableToSHA(logger, current, targetSHA)
 	}
+	// Digest-pinned ("repo@sha256:..."): the operator chose an immutable
+	// manifest, and rewriting after the last colon would splice the target SHA
+	// into the digest slot (hive@sha256:<7 chars>, #20923). Leave it alone.
+	if strings.Contains(current, "@") {
+		logger.Info("deployment is pinned by digest; not rewriting its image", "image", current)
+		return false, nil
+	}
 	// Pinned. Rewrite the tag in place so the registry/repo (which may be a
 	// mirror or a private registry) is preserved — only the tag changes.
 	idx := strings.LastIndex(current, ":")
