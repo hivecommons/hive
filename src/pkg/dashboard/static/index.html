@@ -59769,17 +59769,23 @@ function burnAreaChart() {
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
       const login = typeof raw.login === 'string' ? raw.login.trim() : '';
       const id = typeof raw.id === 'string' ? raw.id.trim() : '';
-      const method = raw.method === 'api-key' ? 'api-key' : '';
+      const method = raw.method === 'api-key' || raw.method === 'auth-broker' ? raw.method : '';
+      const broker = method === 'auth-broker' && typeof raw.broker === 'string' ? raw.broker.trim() : '';
       if (!login && !id && !method) return null;
-      return { login: login, id: id, method: method };
+      return { login: login, id: id, method: method, broker: broker };
     }
 
-    // accountIdentityText: "owner@example.com (ID 8f3c...)", or "API key (no
-    // account login)" for a key sign-in. '' when there is nothing to show.
+    // accountIdentityText: "owner@example.com (ID 8f3c...)", "API key (no
+    // account login)" for a key sign-in, or "account held by the auth broker
+    // at broker.example:8765" when a credential broker holds the sign-in. ''
+    // when there is nothing to show.
     function accountIdentityText(raw) {
       const a = accountIdentityClean(raw);
       if (!a) return '';
-      if (!a.login && !a.id) return 'API key (no account login)';
+      if (!a.login && !a.id) {
+        if (a.method === 'auth-broker') return 'account held by the auth broker' + (a.broker ? ' at ' + a.broker : '');
+        return 'API key (no account login)';
+      }
       if (!a.login) return 'ID ' + a.id;
       return a.login + (a.id ? ' (ID ' + a.id + ')' : '');
     }
@@ -59844,6 +59850,7 @@ function burnAreaChart() {
         const NAMES = {
           anthropic: 'Claude', github: 'Copilot', openai: 'Codex', google: 'Gemini', 'aws-kiro': 'Kiro', deepseek: 'DeepSeek',
           goose: 'Goose', bob: 'Bob', opencode: 'OpenCode', aider: 'Aider', pi: 'Pi', kilo: 'Kilo', openhands: 'OpenHands', cline: 'Cline',
+          muse: 'Muse', omp: 'OMP',
         };
         parts.push((NAMES[a.provider] || a.provider || 'Provider') + ': ' + acct);
       }

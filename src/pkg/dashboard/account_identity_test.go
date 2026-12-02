@@ -19,7 +19,9 @@ import (
 // appear in an API response.
 var identitySecrets = []string{"sk-ant-oat-SECRET", "refresh-SECRET", "ghu_COPILOTSECRET", "codex-access-SECRET", "ya29.GOOGLESECRET", "kiro-SECRET", "deepseek-SECRET", "sk-openai-SECRET",
 	// CLI backends and gateways (#20967).
-	"goose-SECRET", "bob-SECRET", "aider-SECRET", "opencode-access-SECRET", "sk-or-SECRET", "kilo-access-SECRET", "pi-key-SECRET", "openhands-SECRET", "cline-SECRET", "pw-SECRET", "query-SECRET"}
+	"goose-SECRET", "bob-SECRET", "aider-SECRET", "opencode-access-SECRET", "sk-or-SECRET", "kilo-access-SECRET", "pi-key-SECRET", "openhands-SECRET", "cline-SECRET", "pw-SECRET", "query-SECRET",
+	// omp, Omnigent and Gemini auth types (#21065).
+	"omp-broker-SECRET", "omnigent-SECRET", "gemini-SECRET", "google-key-SECRET"}
 
 func fakeJWT(t *testing.T, claims map[string]any) string {
 	t.Helper()
