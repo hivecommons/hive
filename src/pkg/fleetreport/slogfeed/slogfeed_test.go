@@ -1437,9 +1437,10 @@ func TestReviewThreadMonitorFetchFailureFeedClass(t *testing.T) {
 		class string
 	}{
 		{"graphql not found", "graphql: NOT_FOUND: Could not resolve to a PullRequest with the number of 91.", fleetreport.ClassGitHubFetchTransient},
-		{"gateway 502", "POST https://api.github.com/graphql: 502 Bad Gateway []", fleetreport.ClassGitHubFetchTransient},
+		{"graphql internal", "graphql: INTERNAL: Something went wrong while executing your query.", fleetreport.ClassGitHubFetchTransient},
 		{"credentials", "POST https://api.github.com/graphql: 401 Bad credentials []", fleetreport.ClassGitHubCredentialsRejected},
 		{"rate limited", "POST https://api.github.com/graphql: 403 API rate limit exceeded for installation ID 1. []", ""},
+		{"gateway 502", "POST https://api.github.com/graphql: 502 Bad Gateway []", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
