@@ -44,7 +44,13 @@ func cliIdentityFixture(t *testing.T) (*Server, map[string]string) {
 	writeIdentityFile(t, filepath.Join(home, ".cline", "data", "settings", "providers.json"), map[string]any{"version": 1, "providers": map[string]any{
 		"openrouter": map[string]any{"tokenSource": "manual", "settings": map[string]any{"apiKey": "cline-SECRET"}},
 	}})
-	env := map[string]string{"KIRO_API_KEY": "kiro-SECRET", "DEEPSEEK_API_KEY": "deepseek-SECRET", "BOBSHELL_API_KEY": "bob-SECRET", "OPENROUTER_API_KEY": "aider-SECRET"}
+	// A saved remote Omnigent login: not the account of the local harness
+	// hive runs Omnigent with, so never shown.
+	writeIdentityFile(t, filepath.Join(home, ".omnigent", "auth_tokens.json"), map[string]any{
+		"https://omnigent.example": map[string]any{"token": "omnigent-SECRET", "user_id": "remote-omnigent@example.com", "expires_at": 1750000000.0},
+	})
+	env := map[string]string{"KIRO_API_KEY": "kiro-SECRET", "DEEPSEEK_API_KEY": "deepseek-SECRET", "BOBSHELL_API_KEY": "bob-SECRET", "OPENROUTER_API_KEY": "aider-SECRET",
+		"OMP_AUTH_BROKER_URL": "https://user:pw-SECRET@broker.tailnet:8765/v1?token=query-SECRET", "OMP_AUTH_BROKER_TOKEN": "omp-broker-SECRET"}
 	accountIdentityGetenv = func(k string) string { return env[k] }
 	origBobFiles := bobKeyFiles
 	t.Cleanup(func() { bobKeyFiles = origBobFiles })
@@ -61,6 +67,8 @@ func cliIdentityFixture(t *testing.T) (*Server, map[string]string) {
 		"openhands1": {Enabled: true, Backend: "openhands"},
 		"cline-1":    {Enabled: true, Backend: "cline", Model: "openrouter/anthropic/claude-sonnet-4"},
 		"muse-1":     {Enabled: true, Backend: "muse"},
+		"omp-1":      {Enabled: true, Backend: "omp", Model: "anthropic/claude-sonnet-4"},
+		"omnigent-1": {Enabled: true, Backend: "omnigent"},
 	} {
 		s.deps.Config.Agents[name] = a
 	}
@@ -93,10 +101,12 @@ func TestCLIBackendIdentities(t *testing.T) {
 		"pi-1":       &apiKey,
 		"openhands1": &apiKey,
 		"cline-1":    &apiKey,
+		"omp-1":      {Method: accountMethodAuthBroker, Broker: "broker.tailnet:8765"},
 		// An OAuth sign-in that records no account shows nothing rather than
 		// a guess, and a backend with no known local record shows nothing.
-		"oc-claude": nil,
-		"muse-1":    nil,
+		"oc-claude":  nil,
+		"muse-1":     nil,
+		"omnigent-1": nil,
 	}
 	for name, acct := range want {
 		a, ok := got.Agents[name]
@@ -121,10 +131,18 @@ func TestCLIBackendIdentities(t *testing.T) {
 		}
 	}
 	// The new readers add no usage providers: those stay the measured ones.
-	for _, backend := range []string{"goose", "bob", "aider", "opencode", "kilo", "pi", "openhands", "cline"} {
+	for _, backend := range []string{"goose", "bob", "aider", "opencode", "kilo", "pi", "openhands", "cline", "omp", "omnigent"} {
 		if _, ok := got.Providers[backend]; ok {
 			t.Errorf("providers gained %q", backend)
 		}
+	}
+}
+
+func TestCLIBackendIdentitiesNeverShowRemoteOmnigentLogin(t *testing.T) {
+	s, _ := cliIdentityFixture(t)
+	_, body := cliIdentityResponse(t, s)
+	if strings.Contains(body, "remote-omnigent@example.com") {
+		t.Fatalf("a saved remote Omnigent login is not the local harness's account: %s", body)
 	}
 }
 
@@ -151,7 +169,7 @@ func TestCLIBackendIdentitiesAbsentWithoutSignIn(t *testing.T) {
 	accountIdentityHome = func() string { return empty }
 	accountIdentityGetenv = func(string) string { return "" }
 	got, _ := cliIdentityResponse(t, s)
-	for _, name := range []string{"goose-1", "bob-1", "aider-1", "oc-openai", "oc-router", "kilo-1", "pi-1", "openhands1", "cline-1"} {
+	for _, name := range []string{"goose-1", "bob-1", "aider-1", "oc-openai", "oc-router", "kilo-1", "pi-1", "openhands1", "cline-1", "omp-1"} {
 		if a := got.Agents[name].Account; a != nil {
 			t.Errorf("%s has no sign-in but shows %+v", name, a)
 		}
@@ -256,6 +274,75 @@ func TestCLIBackendIdentityReaders(t *testing.T) {
 	}
 	if got := clineAccountIdentity("", "anthropic/x"); !got.empty() {
 		t.Errorf("cline unconfigured provider = %+v, want none", got)
+	}
+
+	// omp: only a parseable broker URL names a broker, reduced to its host.
+	if got := ompAccountIdentity(); !got.empty() {
+		t.Errorf("omp without a broker = %+v, want none", got)
+	}
+	env["OMP_AUTH_BROKER_URL"] = "not a url"
+	if got := ompAccountIdentity(); !got.empty() {
+		t.Errorf("omp with an unparseable broker URL = %+v, want none", got)
+	}
+	env["OMP_AUTH_BROKER_URL"] = "http://10.0.0.5:8765"
+	if got := ompAccountIdentity(); got != (accountIdentity{Method: accountMethodAuthBroker, Broker: "10.0.0.5:8765"}) {
+		t.Errorf("omp with a broker = %+v", got)
+	}
+}
+
+// The Gemini CLI signs in with the auth type saved in settings.json, else
+// the one its environment implies; a Google account left in
+// google_accounts.json is shown only for a Google sign-in.
+func TestGeminiIdentityFollowsAuthType(t *testing.T) {
+	identityFixture(t)
+	settings := filepath.Join(accountIdentityHome(), ".gemini", "settings.json")
+	env := map[string]string{}
+	accountIdentityGetenv = func(k string) string { return env[k] }
+	google := accountIdentity{Login: "g@example.com", ID: "1098765"}
+	apiKey := accountIdentity{Method: accountMethodAPIKey}
+	for _, tc := range []struct {
+		name     string
+		selected string
+		env      map[string]string
+		want     accountIdentity
+	}{
+		{name: "no auth type: the saved Google account", want: google},
+		{name: "Google sign-in wins over a key in the environment", selected: "oauth-personal", env: map[string]string{"GEMINI_API_KEY": "gemini-SECRET"}, want: google},
+		{name: "saved API-key auth hides a stale Google account", selected: "gemini-api-key", want: apiKey},
+		{name: "API key from the environment", env: map[string]string{"GEMINI_API_KEY": "gemini-SECRET"}, want: apiKey},
+		{name: "Google sign-in forced by the environment", env: map[string]string{"GOOGLE_GENAI_USE_GCA": "true", "GEMINI_API_KEY": "gemini-SECRET"}, want: google},
+		{name: "Vertex AI express-mode key", selected: "vertex-ai", env: map[string]string{"GOOGLE_API_KEY": "google-key-SECRET"}, want: apiKey},
+		{name: "Vertex AI with application default credentials", selected: "vertex-ai", env: map[string]string{"GOOGLE_CLOUD_PROJECT": "p", "GOOGLE_CLOUD_LOCATION": "us-central1"}},
+		{name: "Vertex AI from the environment", env: map[string]string{"GOOGLE_GENAI_USE_VERTEXAI": "true", "GEMINI_API_KEY": "gemini-SECRET"}},
+		{name: "gateway", selected: "gateway", env: map[string]string{"GEMINI_API_KEY": "gemini-SECRET"}},
+		{name: "compute ADC", selected: "compute-default-credentials"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_ = os.Remove(settings)
+			if tc.selected != "" {
+				writeIdentityFile(t, settings, map[string]any{"security": map[string]any{"auth": map[string]any{"selectedType": tc.selected}}})
+			}
+			env = tc.env
+			if got := geminiAccountIdentity(); got != tc.want {
+				t.Errorf("gemini identity = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+// gemini-cli accepts comments in settings.json; a file this reader cannot
+// parse may name a key sign-in, so the Google account left in
+// google_accounts.json is not shown for it.
+func TestGeminiIdentityUnparsedSettings(t *testing.T) {
+	identityFixture(t)
+	accountIdentityGetenv = func(string) string { return "" }
+	settings := filepath.Join(accountIdentityHome(), ".gemini", "settings.json")
+	commented := "{\n  // switched to a key\n  \"security\": {\"auth\": {\"selectedType\": \"gemini-api-key\"}}\n}\n"
+	if err := os.WriteFile(settings, []byte(commented), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := geminiAccountIdentity(); !got.empty() {
+		t.Fatalf("gemini identity with an unparsed settings.json = %+v, want none", got)
 	}
 }
 

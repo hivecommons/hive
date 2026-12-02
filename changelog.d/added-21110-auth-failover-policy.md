@@ -1,0 +1,1 @@
+- Add an opt-in `governor.rotation.auth_failover` policy (disabled by default) for approving per-agent fallback backend/model routes for use when a provider needs a new login; it is validated at boot but does not switch any agent yet (#21110).

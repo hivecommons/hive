@@ -244,7 +244,16 @@ Every provider hive measures is covered:
 - **Codex:** the ChatGPT account email and account ID.
 - **Antigravity (`agy`):** the Google account and its Google ID from agy's own
   sign-in.
-- **Gemini CLI:** the active Google account and its Google ID.
+- **Gemini CLI:** the sign-in the CLI actually uses: the auth type saved in
+  `.gemini/settings.json` (`security.auth.selectedType`), else the one its
+  environment selects (`GOOGLE_GENAI_USE_GCA`, `GOOGLE_GENAI_USE_VERTEXAI`,
+  `GOOGLE_GEMINI_BASE_URL`, `GEMINI_API_KEY`). A Google sign-in shows the
+  active Google account and its Google ID; a Gemini API key, or a Vertex AI
+  express-mode key (`GOOGLE_API_KEY`), shows "API key (no account login)".
+  Vertex AI through application default credentials, a gateway base URL and
+  Cloud Shell credentials have no local account record and show nothing, and
+  a Google account left over from an earlier login is never shown for an
+  agent that now runs on a key.
 - **Kiro, DeepSeek and any API-key sign-in:** "API key (no account login)",
   because a key has no account login.
 
@@ -267,14 +276,19 @@ shared CLI home without a network call:
   such as Ollama), bob's key variable or managed key file, the key variable of
   aider's model provider, `LLM_API_KEY` or OpenHands' saved key, and the Cline
   worker's API-key provider in `providers.json`.
+- **OMP (`omp`):** with `OMP_AUTH_BROKER_URL` set, OMP resolves its sign-ins
+  through the fleet's auth broker, so the card says the account is held by
+  the auth broker and names the broker's host (no userinfo, path or query).
+  The dashboard never contacts the broker or decrypts its credential cache.
+  Without a broker, OMP keeps its sign-ins in each agent's `agent.db` SQLite
+  store, which the dashboard does not read, so the card shows only the GitHub
+  account.
 
-**Muse Code (`muse`)** is described above. Other CLI backends (OMP and Omnigent) show only their GitHub account.
-
-The dashboard does not contact the OMP auth broker or decrypt its credential
-cache. It also does not show a saved remote Omnigent login for an agent
-launched with `--server local`: the remote login is not the local harness's
-account. When the dashboard cannot identify an account, the card shows only
-the GitHub identity.
+**Omnigent (`omnigent`)** shows only its GitHub account. Hive launches it with
+`--server local`, where the account is that of the harness Omnigent picks at
+run time; a saved remote-server login (`~/.omnigent/auth_tokens.json`) is not
+that account and is never shown. When the dashboard cannot identify an
+account, the card shows only the GitHub identity.
 
 Agents on a gateway (a named gateway such as OpenRouter, or the built-in
 litellm, vLLM, llm-d and watsonx backends) show the route instead of an

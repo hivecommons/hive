@@ -358,6 +358,9 @@
       "headroom_source": "provider",
       "agents": {
         "supervisor": "premium"
+      },
+      "auth_failover": {
+        "enabled": false
       }
     },
     "provider_budget": {

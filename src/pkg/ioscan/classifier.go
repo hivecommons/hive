@@ -190,8 +190,13 @@ type chatResponse struct {
 type LLMClassifierConfig struct {
 	Endpoint string
 	APIKey   string
-	Model    string
-	Client   ChatClient
+	// APIKeyFunc, when set, resolves the key for each request instead of
+	// APIKey, so a key rotated after the classifier was built is sent on the
+	// next call rather than a stale one the endpoint refuses with 401
+	// (hivecommons/hive#21057).
+	APIKeyFunc func() string
+	Model      string
+	Client     ChatClient
 	// Timeout bounds each endpoint request; zero uses the 20s default.
 	Timeout time.Duration
 }
@@ -221,6 +226,7 @@ func NewLLMClassifier(c LLMClassifierConfig) (*LLMClassifier, error) {
 		client = &openAIChatClient{
 			endpoint:   endpoint,
 			apiKey:     c.APIKey,
+			apiKeyFunc: c.APIKeyFunc,
 			model:      model,
 			http:       &http.Client{Timeout: timeout},
 			timeout:    timeout,
@@ -304,8 +310,10 @@ func validClassifierCategory(category string) bool {
 type openAIChatClient struct {
 	endpoint string
 	apiKey   string
-	model    string
-	http     *http.Client
+	// apiKeyFunc, when set, replaces apiKey and is called for each request.
+	apiKeyFunc func() string
+	model      string
+	http       *http.Client
 	// timeout bounds each request; zero uses classifierTimeout.
 	timeout time.Duration
 	// retryDelay is the pause before the single retry of a transient
@@ -422,8 +430,8 @@ func (c *openAIChatClient) completeOnce(ctx context.Context, body []byte) (strin
 		return "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if c.apiKey != "" {
-		req.Header.Set("Authorization", "Bearer "+c.apiKey)
+	if key := c.requestAPIKey(); key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -452,6 +460,15 @@ func (c *openAIChatClient) completeOnce(ctx context.Context, body []byte) (strin
 		return "", fmt.Errorf("classifier model returned no choices")
 	}
 	return cr.Choices[0].Message.Content, nil
+}
+
+// requestAPIKey is the key one request sends: apiKeyFunc's answer when set,
+// else the key fixed at construction.
+func (c *openAIChatClient) requestAPIKey() string {
+	if c.apiKeyFunc != nil {
+		return c.apiKeyFunc()
+	}
+	return c.apiKey
 }
 
 type cachedEntry struct {

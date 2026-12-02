@@ -42,16 +42,24 @@ const accountIdentityLookupTimeout = 10 * time.Second
 // no account login to show. The key itself is never read into the identity.
 const accountMethodAPIKey = "api-key"
 
+// accountMethodAuthBroker marks a CLI whose sign-ins live with a credential
+// broker (omp's fleet auth broker) rather than on this host: Broker names the
+// broker's host, and the account itself is not known locally.
+const accountMethodAuthBroker = "auth-broker"
+
 // accountIdentity is one signed-in account: what the provider shows as the
 // login (or the display name when it has no login), and its stable id.
 type accountIdentity struct {
 	Login  string `json:"login,omitempty"`
 	ID     string `json:"id,omitempty"`
 	Method string `json:"method,omitempty"`
+	// Broker is the host[:port] of the credential broker holding the
+	// sign-in, for method auth-broker. Never a URL: no userinfo or path.
+	Broker string `json:"broker,omitempty"`
 }
 
 func (a accountIdentity) empty() bool {
-	return a.Login == "" && a.ID == "" && a.Method == ""
+	return a.Login == "" && a.ID == "" && a.Method == "" && a.Broker == ""
 }
 
 // agentAccountIdentity is one agent's identities.
@@ -155,7 +163,7 @@ func (s *Server) accountIdentities(ctx context.Context) accountIdentityResponse 
 			if !ok {
 				acct, ok = snap.providers[provider]
 			}
-			if ok {
+			if ok && !acct.empty() {
 				a.Account = &acct
 			}
 		} else if acct, ok := snap.agents[name]; ok {
@@ -249,9 +257,9 @@ func (s *Server) resolveAccountIdentities(ctx context.Context, tokenKey string, 
 		}
 	}
 	for _, name := range s.identityAgentNamesForBackend("gemini") {
-		if !gemini.empty() {
-			snap.agents[name] = gemini
-		}
+		// Recorded even when empty, so a Gemini agent that has no account
+		// never falls back to the google provider, which is agy's account.
+		snap.agents[name] = gemini
 	}
 	if !agy.empty() {
 		put("google", agy)
@@ -413,15 +421,77 @@ func codexAccountIdentity() accountIdentity {
 	return accountIdentity{}
 }
 
-// geminiAccountIdentity reads the Gemini CLI's Google sign-in under .gemini:
-// google_accounts.json names the active account,
-// and oauth_creds.json's id_token carries its stable Google id (sub).
+// Gemini CLI auth types (settings.json security.auth.selectedType), as
+// defined by gemini-cli 0.71's AuthType.
+const (
+	geminiAuthLoginWithGoogle = "oauth-personal"
+	geminiAuthAPIKey          = "gemini-api-key"
+	geminiAuthVertexAI        = "vertex-ai"
+	// geminiAuthUnparsed is not a CLI auth type: settings.json exists but is
+	// not plain JSON (gemini-cli accepts comments in it). It may name any
+	// auth type, so no account is shown rather than a guessed one.
+	geminiAuthUnparsed = "unparsed-settings"
+)
+
+// geminiAuthType is the sign-in method the Gemini CLI uses, as the CLI picks
+// it: the selectedType saved in the user settings.json, else the one its
+// environment implies (GOOGLE_GENAI_USE_GCA, GOOGLE_GENAI_USE_VERTEXAI,
+// GOOGLE_GEMINI_BASE_URL, GEMINI_API_KEY, in that order). Other auth types
+// (gateway, Cloud Shell, compute ADC) are returned as named. "" when neither
+// names one; geminiAuthUnparsed when settings.json exists but does not parse.
+func geminiAuthType(dir string) string {
+	var settings struct {
+		Security struct {
+			Auth struct {
+				SelectedType string `json:"selectedType"`
+			} `json:"auth"`
+		} `json:"security"`
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "settings.json")); err == nil {
+		if json.Unmarshal(b, &settings) != nil {
+			return geminiAuthUnparsed
+		}
+		if t := strings.TrimSpace(settings.Security.Auth.SelectedType); t != "" {
+			return t
+		}
+	}
+	switch {
+	case accountIdentityGetenv("GOOGLE_GENAI_USE_GCA") == "true":
+		return geminiAuthLoginWithGoogle
+	case accountIdentityGetenv("GOOGLE_GENAI_USE_VERTEXAI") == "true":
+		return geminiAuthVertexAI
+	case accountIdentityGetenv("GOOGLE_GEMINI_BASE_URL") != "":
+		return "gateway"
+	case accountIdentityGetenv("GEMINI_API_KEY") != "":
+		return geminiAuthAPIKey
+	}
+	return ""
+}
+
+// geminiAccountIdentity reads the Gemini CLI's sign-in under .gemini, for the
+// auth type the CLI actually uses (geminiAuthType), so a Google account left
+// in google_accounts.json is not shown for an agent that now runs on a key.
+// A Google sign-in: google_accounts.json names the active account, and an
+// oauth_creds.json id_token, when the CLI still keeps one there, carries its
+// stable Google id (sub). A Gemini API key (env or the CLI's stored key) and
+// a Vertex AI express-mode key (GOOGLE_API_KEY) have no account login.
+// Vertex AI through application default credentials and the other auth
+// types have no local account record and show nothing.
 func geminiAccountIdentity() accountIdentity {
 	home := accountIdentityHome()
 	if home == "" {
 		return accountIdentity{}
 	}
 	dir := filepath.Join(home, ".gemini")
+	switch geminiAuthType(dir) {
+	case geminiAuthAPIKey:
+		return accountIdentity{Method: accountMethodAPIKey}
+	case geminiAuthVertexAI:
+		return apiKeyIdentity("GOOGLE_API_KEY")
+	case geminiAuthLoginWithGoogle, "":
+	default:
+		return accountIdentity{}
+	}
 	var accounts struct {
 		Active string `json:"active"`
 	}
@@ -436,9 +506,6 @@ func geminiAccountIdentity() accountIdentity {
 	login := firstNonEmpty(accounts.Active, email)
 	if login != "" || strings.TrimSpace(sub) != "" {
 		return accountIdentity{Login: login, ID: strings.TrimSpace(sub)}
-	}
-	if accountIdentityGetenv("GEMINI_API_KEY") != "" {
-		return accountIdentity{Method: accountMethodAPIKey}
 	}
 	return accountIdentity{}
 }
