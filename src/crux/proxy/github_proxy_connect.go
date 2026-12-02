@@ -10,7 +10,9 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -612,21 +614,29 @@ func (p *GitHubProxy) logClientRead(msg string, err error, attrs ...any) {
 
 // tunnelDirect creates a raw TCP tunnel for non-GitHub CONNECT requests.
 func (p *GitHubProxy) tunnelDirect(conn net.Conn, r *http.Request) {
+	start := time.Now()
 	upstream, ok := p.openTunnelUpstream(conn, r)
 	if !ok {
 		return
 	}
 	defer func() { _ = upstream.Close() }()
 
+	agentName := p.identifyAgentFromConn(conn, r)
+	// Count as the bytes pass: the wrapper only observes Read/Write, so the
+	// relay's streaming, deadlines and half-close behaviour are unchanged.
+	counted := &countingConn{Conn: conn}
 	_, _ = fmt.Fprintf(conn, "HTTP/1.1 200 Connection established\r\n\r\n")
 
-	relayTunnel(conn, upstream)
+	relayTunnel(counted, upstream)
+	p.recordConnectEgress(agentName, r.Host, upstream.RemoteAddr().String(),
+		counted.up.Load(), counted.down.Load(), start, TunnelEgressOutcomeAllowed)
 }
 
 // openTunnelUpstream dials the raw leg of a CONNECT tunnel to r.Host, or
 // answers the client with the refusal or failure and reports false.
 func (p *GitHubProxy) openTunnelUpstream(conn net.Conn, r *http.Request) (net.Conn, bool) {
 	const tunnelDialTimeout = 10 * time.Second
+	start := time.Now()
 	// SO_MARK the socket so the forced-egress redirect exempts this
 	// proxy-originated tunnel dial (CONNECT targets include :443). The dialer
 	// is destination-guarded like the plain forward path: a CONNECT names an
@@ -640,7 +650,11 @@ func (p *GitHubProxy) openTunnelUpstream(conn net.Conn, r *http.Request) (net.Co
 	if err != nil {
 		var denied *plainForwardDenied
 		if errors.As(err, &denied) {
-			p.refuseTunnel(conn, r, p.identifyAgentFromConn(conn, r), denied)
+			agentName := p.identifyAgentFromConn(conn, r)
+			// The refusal is the guard's decision; record it as the only
+			// trace of the destination the agent asked for.
+			p.recordConnectEgress(agentName, r.Host, denied.target, 0, 0, start, TunnelEgressOutcomeRefused)
+			p.refuseTunnel(conn, r, agentName, denied)
 			return nil, false
 		}
 		p.logConnectDialFailed(r.Host, err)
@@ -692,6 +706,7 @@ func (p *GitHubProxy) refuseTunnel(conn net.Conn, r *http.Request, agentName str
 // the hive's loopback services, the cloud metadata endpoint and the
 // cluster-internal estate — and nothing in the log said who asked.
 func (p *GitHubProxy) forwardPlainDirect(conn net.Conn, r *http.Request) {
+	start := time.Now()
 	// Identify from the connection, NOT from r.RemoteAddr: this request came
 	// from http.ReadRequest, which leaves RemoteAddr empty (see
 	// identifyAgentFromConn). "" means the caller could not be attributed,
@@ -708,10 +723,26 @@ func (p *GitHubProxy) forwardPlainDirect(conn net.Conn, r *http.Request) {
 
 	stripRelayRequestHeaders(r)
 
-	resp, err := p.plainForwardTransport().RoundTrip(r)
+	// Egress audit (#21080): count body bytes as they stream and learn the
+	// address the transport actually reached. Both wrappers only observe, so
+	// redirects, streaming and cancellation behave exactly as before.
+	var bytesUp atomic.Int64
+	if r.Body != nil && r.Body != http.NoBody {
+		r.Body = &countingReadCloser{rc: r.Body, ctr: &bytesUp}
+	}
+	var resolved string
+	trace := &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) {
+		if info.Conn != nil {
+			resolved = remoteIP(info.Conn.RemoteAddr())
+		}
+	}}
+	req := r.WithContext(httptrace.WithClientTrace(r.Context(), trace))
+
+	resp, err := p.plainForwardTransport().RoundTrip(req)
 	if err != nil {
 		var denied *plainForwardDenied
 		if errors.As(err, &denied) {
+			p.recordPlainEgress(agentName, r.URL.Host, denied.target, 0, 0, start, TunnelEgressOutcomeRefused)
 			p.refusePlainForward(conn, r, agentName, denied)
 			return
 		}
@@ -724,8 +755,11 @@ func (p *GitHubProxy) forwardPlainDirect(conn net.Conn, r *http.Request) {
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()
+	var bytesDown atomic.Int64
+	resp.Body = &countingReadCloser{rc: resp.Body, ctr: &bytesDown}
 	stripRelayResponseHeaders(resp)
 	_ = resp.Write(conn)
+	p.recordPlainEgress(agentName, r.URL.Host, resolved, bytesUp.Load(), bytesDown.Load(), start, TunnelEgressOutcomeAllowed)
 }
 
 // refusePlainForward answers a destination the guard barred.

@@ -1,1 +1,0 @@
-- Dashboard: a section heading's icon and name no longer split onto separate lines on phones (#21013).
