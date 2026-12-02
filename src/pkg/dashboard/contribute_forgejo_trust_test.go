@@ -349,7 +349,7 @@ func TestForgejoScopeProbesStayOnTheCredentialsHost(t *testing.T) {
 		},
 		ContributorScopeProbeRepos: []string{"org/canary"},
 	}
-	got := forgejoScopeProbeRepos(cfg, "org/one")
+	got := cfg.ForgejoContributorProbeRepos("org/one")
 	joined := strings.Join(got, ",")
 	if strings.Contains(joined, "org/elsewhere") {
 		t.Errorf("probes = %v: a repository on another Forgejo host was probed", got)
