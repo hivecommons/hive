@@ -83,8 +83,10 @@
         display: none;
       }
       /* Fade the left edge only while the strip is scrolled, so a chip cut by
-         it doesn't read as an empty pill. Set by topbar-strip.js. */
-      .oc-topbar-right[data-overflow-start="true"] {
+         it doesn't read as an empty pill. Set by topbar-strip.js. A mask also
+         clips fixed descendants to the strip's box, so it is dropped while
+         the Help or account menu is open. */
+      .oc-topbar-right[data-overflow-start="true"]:not(:has(#oc-help-menu:not([hidden]), #oc-gh-user-menu:not([hidden]))) {
         -webkit-mask-image: linear-gradient(to right, transparent 0, #000 var(--sp-7));
         mask-image: linear-gradient(to right, transparent 0, #000 var(--sp-7));
       }
