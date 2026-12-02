@@ -1,0 +1,1 @@
+- A newer same-name check run from a different check suite (another event or branch, such as a `workflow_dispatch` canary) no longer hides a PR's red required check, so the PR is no longer promoted to stage 090 while GitHub reports the check failing (#21002).

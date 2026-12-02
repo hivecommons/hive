@@ -573,7 +573,7 @@ func EvaluateCommitCI(ctx context.Context, client *gh.Client, owner, repo, sha s
 		}
 	}
 
-	for _, cr := range latestCheckRunsByNameAndApp(allCheckRuns) {
+	for _, cr := range latestCheckRunsForPR(allCheckRuns, opts.PRNumber) {
 		name := cr.GetName()
 		st.Evidence++
 		seen[name] = true
@@ -1069,6 +1069,15 @@ type checkRunIdentity struct {
 }
 
 func latestCheckRunsByNameAndApp(checks []*gh.CheckRun) []*gh.CheckRun {
+	return latestCheckRunsForPR(checks, 0)
+}
+
+// latestCheckRunsForPR is latestCheckRunsByNameAndApp with GitHub's required-
+// check semantics for a known PR: a newer run of the same name and app from a
+// different check suite (another event or branch, e.g. a workflow_dispatch on a
+// canary branch) must not hide a red run unless GitHub links that run to the
+// PR. A re-run inside the same suite still supersedes (#21002).
+func latestCheckRunsForPR(checks []*gh.CheckRun, prNumber int) []*gh.CheckRun {
 	groups := groupedCheckRuns(checks)
 	var out []*gh.CheckRun
 	for _, group := range groups {
@@ -1086,13 +1095,36 @@ func latestCheckRunsByNameAndApp(checks []*gh.CheckRun) []*gh.CheckRun {
 				}
 				continue
 			}
-			if checkRunIsNewer(candidate, best) {
+			if checkRunIsNewer(candidate, best) && !foreignSuiteHidesRed(candidate, best, prNumber) {
 				best = candidate
 			}
 		}
 		out = append(out, best)
 	}
 	return sortedCheckRuns(out)
+}
+
+// foreignSuiteHidesRed reports whether candidate, a newer run, would replace a
+// red best run although it comes from a different check suite that GitHub does
+// not associate with prNumber. Unknown suites or PR number keep the old rule.
+func foreignSuiteHidesRed(candidate, best *gh.CheckRun, prNumber int) bool {
+	if prNumber <= 0 || !checkRunIsRed(best) {
+		return false
+	}
+	cs, bs := candidate.GetCheckSuite().GetID(), best.GetCheckSuite().GetID()
+	if cs == 0 || bs == 0 || cs == bs {
+		return false
+	}
+	for _, pr := range candidate.PullRequests {
+		if pr.GetNumber() == prNumber {
+			return false
+		}
+	}
+	return true
+}
+
+func checkRunIsRed(cr *gh.CheckRun) bool {
+	return cr.GetStatus() == "completed" && checkConclusionIsRed(cr.GetConclusion())
 }
 
 func groupedCheckRuns(checks []*gh.CheckRun) map[checkRunIdentity][]*gh.CheckRun {
