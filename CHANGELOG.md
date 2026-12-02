@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-02 (v5.415.4)
+
+### Fixed
+
+- A `hive/verified-open` issue can now report completion: its kick tells the agent to end the note with the `complete` verification marker when nothing remains, a later settled `complete` marker supersedes an earlier `partial` one, and a later `partial` lifts the scanner's own verify-close park so the remainder is picked up ([#20953](https://github.com/hivecommons/hive/issues/20953)).
+- fix(github): log open-PR claim scan timeouts once per repo at Info instead of a repeated WARN (#20976)
+
 ## 2026-12-02 (v5.415.3)
 
 ### Fixed
