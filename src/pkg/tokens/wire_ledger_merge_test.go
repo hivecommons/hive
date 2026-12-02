@@ -375,8 +375,12 @@ func TestWireLedger_EnableDisableTotals(t *testing.T) {
 	off := NewCollector(dir, discardLogger())
 	off.SetPersistPath("")
 	off.scan()
-	if off.Summary() == nil || off.Summary().TotalTokens != 100 {
-		t.Fatalf("ledger off TotalTokens = %v, want 100", off.Summary().TotalTokens)
+	offSummary := off.Summary()
+	if offSummary == nil {
+		t.Fatal("ledger off produced no summary")
+	}
+	if offSummary.TotalTokens != 100 {
+		t.Fatalf("ledger off TotalTokens = %d, want 100", offSummary.TotalTokens)
 	}
 
 	// With the ledger present the sink session is replaced by wire rows.
