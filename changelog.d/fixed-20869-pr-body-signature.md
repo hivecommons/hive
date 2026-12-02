@@ -1,1 +1,0 @@
-- The proxy now re-applies the agent's `-- hive:` signature line when an agent rewrites a **hive-authored** PR body (REST `PATCH /pulls/N`, GraphQL `updatePullRequest`), so the rewrite no longer drops the signature or leaves a stale one. PRs authored by a person or another bot are left untouched; title-only updates are untouched (#20869).

@@ -390,7 +390,8 @@ func (s reviewFeedbackSweep) run(ctx context.Context, parse func(key string) (re
 				}
 				continue
 			}
-			brief := reviewfeedback.BuildBriefWithRules(repo, number, fb.HeadRef, s.WritingGuide, d.Items, recorded, s.Rules != nil)
+			prov := reviewfeedback.Authorship(route.Agent, fb.AuthorLogin, fb.Body)
+			brief := reviewfeedback.BuildBriefWithRules(repo, number, fb.HeadRef, s.WritingGuide, prov, d.Items, recorded, s.Rules != nil)
 			if err := s.Kicker.Kick(route.Agent, brief); err != nil {
 				level := slog.LevelWarn
 				if isSharedPoolBusyErr(err) {

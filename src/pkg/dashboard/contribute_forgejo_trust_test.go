@@ -111,13 +111,13 @@ func TestForgejoTaskTokenRefusesHiveIdentityCredential(t *testing.T) {
 	srv := fake.server(t)
 	h, _, s := forgejoTrustHub(t, srv)
 
-	tok, err := h.mintTaskToken("forgejo", "contributor", "org/one")
+	tok, err := h.mintTaskToken("forgejo", "contributor", "org/one", "")
 	if !errors.Is(err, forgepkg.ErrForgejoContributorIsHive) || tok != "" {
 		t.Fatalf("hive-identity credential: tok=%q err=%v, want ErrForgejoContributorIsHive", tok, err)
 	}
 	// A refusal is not cached: the next mint checks again.
 	fake.take()
-	if _, err := h.mintTaskToken("forgejo", "contributor", "org/one"); err == nil {
+	if _, err := h.mintTaskToken("forgejo", "contributor", "org/one", ""); err == nil {
 		t.Fatal("second mint accepted the hive identity")
 	}
 	if len(fake.take()) == 0 {
@@ -127,7 +127,7 @@ func TestForgejoTaskTokenRefusesHiveIdentityCredential(t *testing.T) {
 	// No #20059 binding wired: the forgejo login setting stands in.
 	s.deps.ForgejoHiveLogin = nil
 	s.deps.Config.Forgejo.Login = "HIVE-BOT"
-	if _, err := h.mintTaskToken("forgejo", "contributor", "org/one"); !errors.Is(err, forgepkg.ErrForgejoContributorIsHive) {
+	if _, err := h.mintTaskToken("forgejo", "contributor", "org/one", ""); !errors.Is(err, forgepkg.ErrForgejoContributorIsHive) {
 		t.Fatalf("the forgejo login setting fallback: err = %v", err)
 	}
 	// Neither: the hive's identity is unknown, so nothing is handed out
@@ -136,19 +136,19 @@ func TestForgejoTaskTokenRefusesHiveIdentityCredential(t *testing.T) {
 	fake.mu.Lock()
 	fake.userLogin = "relay-bot"
 	fake.mu.Unlock()
-	if tok, err := h.mintTaskToken("forgejo", "contributor", "org/one"); err == nil || tok != "" {
+	if tok, err := h.mintTaskToken("forgejo", "contributor", "org/one", ""); err == nil || tok != "" {
 		t.Fatal("credential handed out with no known hive login")
 	}
 	// The binding failing is a refusal too, not a pass.
 	s.deps.ForgejoHiveLogin = func(context.Context, string) (string, error) { return "", errors.New("GET /user: 500") }
-	if tok, err := h.mintTaskToken("forgejo", "contributor", "org/one"); err == nil || tok != "" {
+	if tok, err := h.mintTaskToken("forgejo", "contributor", "org/one", ""); err == nil || tok != "" {
 		t.Fatal("credential handed out when the hive login binding failed")
 	}
 	// contributor_login naming the forgejo login setting is refused before any mint.
 	s.deps.ForgejoHiveLogin = nil
 	s.deps.Config.Forgejo.Login = "relay-bot"
 	fake.take()
-	if tok, err := h.mintTaskToken("forgejo", "contributor", "org/one"); err == nil || tok != "" {
+	if tok, err := h.mintTaskToken("forgejo", "contributor", "org/one", ""); err == nil || tok != "" {
 		t.Fatal("contributor_login equal to the forgejo login setting accepted")
 	}
 	if got := fake.take(); len(got) != 0 {
@@ -166,7 +166,7 @@ func TestForgejoTaskTokenRefusesUnrestrictedScope(t *testing.T) {
 	h, in, _ := forgejoTrustHub(t, srv)
 	in.ContributorScopeProbeRepos = []string{"org/canary"}
 
-	tok, err := h.mintTaskToken("forgejo", "contributor", "org/one")
+	tok, err := h.mintTaskToken("forgejo", "contributor", "org/one", "")
 	if !errors.Is(err, forgepkg.ErrForgejoContributorScope) || tok != "" {
 		t.Fatalf("unrestricted credential: tok=%q err=%v, want ErrForgejoContributorScope", tok, err)
 	}
@@ -175,7 +175,7 @@ func TestForgejoTaskTokenRefusesUnrestrictedScope(t *testing.T) {
 	fake.probeAnswer = map[string]string{"org/two": trustRepoForbid}
 	fake.mu.Unlock()
 	fake.take()
-	tok, err = h.mintTaskToken("forgejo", "trusted", "org/one")
+	tok, err = h.mintTaskToken("forgejo", "trusted", "org/one", "")
 	if err != nil || tok == "" {
 		t.Fatalf("restricted credential refused: %v", err)
 	}
@@ -189,7 +189,7 @@ func TestForgejoTaskTokenRefusesUnrestrictedScope(t *testing.T) {
 		t.Fatalf("no positive control read of the credential's own repository:\n%s", got)
 	}
 	// A verified credential is not re-probed on every mint.
-	if _, err := h.mintTaskToken("forgejo", "contributor", "org/one"); err != nil {
+	if _, err := h.mintTaskToken("forgejo", "contributor", "org/one", ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := fake.take(); len(got) != 0 {
@@ -199,7 +199,7 @@ func TestForgejoTaskTokenRefusesUnrestrictedScope(t *testing.T) {
 	// One Forgejo repository and no canary: nothing to prove the scope with.
 	delete(in.ContributorAudiences, "org/two")
 	in.ContributorScopeProbeRepos = nil
-	if tok, err := h.mintTaskToken("forgejo", "contributor", "org/one"); err == nil || tok != "" {
+	if tok, err := h.mintTaskToken("forgejo", "contributor", "org/one", ""); err == nil || tok != "" {
 		t.Fatal("credential handed out with no repository to verify its scope against")
 	}
 }
@@ -210,7 +210,7 @@ func TestForgejoTaskTokenRefusedWithoutCheck(t *testing.T) {
 	fake := &trustForgejo{userLogin: "relay-bot"}
 	h, _, s := forgejoTrustHub(t, fake.server(t))
 	s.deps.ForgejoContributorCheck = nil
-	if tok, err := h.mintTaskToken("forgejo", "contributor", "org/one"); err == nil || tok != "" {
+	if tok, err := h.mintTaskToken("forgejo", "contributor", "org/one", ""); err == nil || tok != "" {
 		t.Fatal("credential handed out with no check wired")
 	}
 }
@@ -221,7 +221,7 @@ func TestTaskTokenRefusesGitHubMintForForgejoRepo(t *testing.T) {
 	fake := &trustForgejo{userLogin: "relay-bot"}
 	h, _, _ := forgejoTrustHub(t, fake.server(t))
 	for _, forge := range []string{"", "github"} {
-		if tok, err := h.mintTaskToken(forge, "contributor", "org/one"); err == nil || tok != "" {
+		if tok, err := h.mintTaskToken(forge, "contributor", "org/one", ""); err == nil || tok != "" {
 			t.Fatalf("forge %q minted for a Forgejo repository", forge)
 		}
 	}

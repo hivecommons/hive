@@ -500,6 +500,63 @@ keeps its own Forgejo API calls on the task's repository, but the agent on
 the contributor's machine holds the credential for up to an hour, so the
 Forgejo-side restriction is the real boundary.
 
+#### Per-contributor Forgejo identities
+
+The shared `contributor_login` above is the default and keeps working. To let
+Forgejo attribute each contributor's push, pull request and comment to a
+distinct user, bind a contributor to their own Forgejo user and to one
+integration per repository created for that user
+([#20827](https://github.com/hivecommons/hive/issues/20827)):
+
+```yaml
+forgejo:
+  login: hive-bot
+  integration:
+    contributor_login: relay-bot          # shared fallback
+    contributor_audiences:
+      "my-org/my-repo": "<shared repository integration audience>"
+    contributor_identities:
+      alice:                              # the relay's hive login (GitHubUsername)
+        login: alice-forgejo              # a Forgejo user, never hive-bot or relay-bot
+        audiences:
+          "my-org/my-repo": "<integration audience created for alice-forgejo>"
+      bob:
+        login: bob-forgejo
+        audiences:
+          "my-org/my-repo": "<integration audience created for bob-forgejo>"
+```
+
+Create each user and each integration the same way as step 1 and step 2,
+always for that contributor's user and exactly one repository. The audience
+must differ from every tier, REST, shared and other per-contributor audience;
+`hive validate` enforces that, along with distinct logins that are neither
+`forgejo.login` nor `contributor_login`. Forgejo acts on an integration JWT as
+the integration's user, so the credential is per-contributor because the
+audience is.
+
+- **Resolution.** A contributor is matched by hive login, case-insensitively.
+  A mapped contributor's credential is minted for their audience, `GET /user`
+  must answer their `login`, and the same repository-scope checks run. The
+  `task_assign` `forge_login` is their login, so the relay credits a PR only
+  when that user opened it from `hive-task/<task id>`.
+- **No mapping.** A contributor with no entry keeps the shared
+  `contributor_login` and `contributor_audiences`, unchanged from before
+  #20827. A mapped contributor whose entry has no audience for the repository
+  is refused rather than silently demoted to the shared identity, because the
+  operator intended per-person attribution.
+- **Strict mode.** Set `require_contributor_identity: true` to refuse any
+  contributor without a per-contributor entry instead of using the shared
+  identity. Off by default, preserving today's behavior.
+- **Revocation.** Revoking one contributor is deleting or disabling that
+  contributor's integration (and Forgejo user); the others keep working.
+  Rotating an integration means replacing its audience in that
+  contributor's `audiences` entry.
+- **Sweeps and claim gate.** Per-contributor users are still relay accounts:
+  their automerge label is no release, their PRs are not trusted for
+  close-on-merge, and their assignment or `/claim` is ignored, exactly like
+  the shared user. Forgejo now records *who* acted, but trusting a per-person
+  signal for merge and claim decisions is tracked separately.
+
 #### Pod-run agents clone through the hive
 
 An agent that runs in the hive pod (`sandbox.runtime` off) gets no

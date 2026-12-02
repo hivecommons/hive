@@ -74,6 +74,24 @@ The collector keeps the latest aggregate in memory and writes `/data/token-summa
 
 `data.metrics_dir` is therefore both an input directory for Hive/inference JSONL and the durable location for per-agent inference usage files.
 
+### Subagent attribution
+
+The usage timeline is per message; it also separates the main agent from the subagents it spawned ([#21084](https://github.com/hivecommons/hive/issues/21084)). Attribution is **purely additive**: no token is moved, no session or aggregate total or cost bucket changes, and a session with no attributable subagents serialises exactly as before (the fields are omitted).
+
+Claude Code transcripts expose a reliable identity without inference. A subagent record carries `isSidechain: true`, `agentId` (the subagent id), `sessionId` (the **parent** session's id) and `attributionAgent` (the subagent type, for example `general-purpose`). Subagent usage reaches the scanner in two shapes, and both are attributed:
+
+- **A subagent transcript scanned as its own session** (a file under a `subagents/` directory, which the scanner already reads). Its `SessionSummary` gains a `subagent` object `{agent_id, label, parent_session_id}`, and the parent session gains one `subagents` row `{agent_id, label, session_id, parent_session_id, model, input_tokens, output_tokens, cache_read, cache_create, total_tokens, messages, first_active, last_active, estimated_usd, priced, price_source}`. The link is made by matching the subagent's `sessionId` to the parent's session id within the same tree scan; `estimated_usd` prices the row at its dominant model, the same per-session convention `/api/cost` uses.
+- **Subagent records inlined in the parent transcript** (`isSidechain` records in the parent file). Those tokens were already summed into the parent's totals, so the parent gains per-subagent `subagents` rows whose `session_id` is the parent session id, and no total changes.
+
+How to read the rows: they are attribution, **not a second total**. Each row's tokens are already counted either in the parent's summed fields (inlined case) or in the linked subagent session's summed fields (separate-file case). A consumer must never add `subagents` rows to `total_tokens`; summing a parent's rows and its own total would double-count.
+
+What is **not** attributable, and therefore stays unattributed rather than guessed:
+
+- **Codex rollouts** record no reliable subagent identity (their `token_count` events carry no spawn link), so Codex usage stays on the session level and no `subagent` fields are emitted. Copilot, Bob, inference-sink and sandbox sessions likewise have no subagent structure.
+- **Older or unknown transcripts** without `agentId`, a `sessionId` naming another session, or an `agent-<id>.jsonl` name keep their tokens but get no `subagent` object and no rows.
+- **Subagent transcripts outside the scanned layouts.** The Claude scanner reads `<project>/subagents/*.jsonl`; Claude Code versions that write subagent transcripts under `<project>/<session-id>/subagents/` are not read today, so that usage is neither counted nor attributed (unchanged from before this feature).
+- A subagent whose parent transcript was not scanned in the same tree (another tree, or aged out of the 30-day window) keeps its own `subagent` identity but produces no parent row.
+
 ## Dashboard and API
 
 - `/api/status` includes token/cost fields used by the dashboard.

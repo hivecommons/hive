@@ -29,6 +29,16 @@ type claudeRawEntry struct {
 	OutputTokens int64  `json:"output_tokens,omitempty"`
 	CacheRead    int64  `json:"cache_read,omitempty"`
 	CacheCreate  int64  `json:"cache_creation,omitempty"`
+
+	// Subagent identity (see subagent_attribution.go, hivecommons/hive#21084).
+	// Claude Code sets IsSidechain on every record of a subagent's transcript,
+	// AgentID to the subagent's id, SessionID to the PARENT session's id, and
+	// AttributionAgent to the subagent type. All four are optional: an older or
+	// unknown transcript leaves them zero and stays unattributed.
+	IsSidechain      bool   `json:"isSidechain,omitempty"`
+	AgentID          string `json:"agentId,omitempty"`
+	SessionID        string `json:"sessionId,omitempty"`
+	AttributionAgent string `json:"attributionAgent,omitempty"`
 }
 
 // claudeMessagePayload is the nested message structure in Claude Code's JSONL.
@@ -87,6 +97,50 @@ func parseClaudeSessionReader(r io.Reader, path string, agentDetector func(strin
 	// authoritative totals — and bounded by coalescing, not truncation.
 	var timeline usageTimeline
 
+	// Subagent attribution state (subagent_attribution.go). Subagent records
+	// are still summed into the same totals as before; this only retains the
+	// per-subagent split and the transcript's identity.
+	isSubagentFile := filepath.Base(filepath.Dir(path)) == subagentsDirName
+	var (
+		subagents       map[string]*subagentAccum
+		ownAgentID      string
+		ownLabel        string
+		parentSessionID string
+		hasMainUsage    bool
+	)
+	// noteSubagent folds one usage event into its subagent's row when the
+	// record is a sidechain record carrying an agentId. It reports whether the
+	// event was a sidechain event.
+	noteSubagent := func(raw claudeRawEntry, ev UsageEvent) bool {
+		if raw.AgentID != "" && ownAgentID == "" {
+			ownAgentID = raw.AgentID
+		}
+		if raw.AttributionAgent != "" && ownLabel == "" {
+			ownLabel = raw.AttributionAgent
+		}
+		// The record's sessionId is the parent's id; the transcript's own id is
+		// its filename, so only a differing value is a parent link.
+		if raw.SessionID != "" && raw.SessionID != sessionID && parentSessionID == "" {
+			parentSessionID = raw.SessionID
+		}
+		if !raw.IsSidechain || raw.AgentID == "" {
+			return false
+		}
+		if subagents == nil {
+			subagents = make(map[string]*subagentAccum)
+		}
+		a := subagents[raw.AgentID]
+		if a == nil {
+			a = newSubagentAccum(raw.AgentID, raw.AttributionAgent)
+			subagents[raw.AgentID] = a
+		}
+		if a.label == "" && raw.AttributionAgent != "" {
+			a.label = raw.AttributionAgent
+		}
+		a.add(ev)
+		return true
+	}
+
 	for scanner.Scan() {
 		var raw claudeRawEntry
 		if err := json.Unmarshal(scanner.Bytes(), &raw); err != nil {
@@ -110,14 +164,18 @@ func parseClaudeSessionReader(r io.Reader, path string, agentDetector func(strin
 					// Retain the same numbers at their own timestamp. This is
 					// the ONLY place the per-message time distribution exists;
 					// everything downstream is summed.
-					timeline.add(UsageEvent{
+					ev := UsageEvent{
 						TimestampMs: entryTS,
 						Model:       msg.Model,
 						Input:       msg.Usage.InputTokens,
 						Output:      msg.Usage.OutputTokens,
 						CacheRead:   msg.Usage.CacheReadInputTokens,
 						CacheCreate: msg.Usage.CacheCreationInputTokens,
-					})
+					}
+					timeline.add(ev)
+					if !noteSubagent(raw, ev) {
+						hasMainUsage = true
+					}
 				}
 			}
 			summary.Messages++
@@ -162,14 +220,18 @@ func parseClaudeSessionReader(r io.Reader, path string, agentDetector func(strin
 				// A zero stamp is retained deliberately (the tokens are real)
 				// but marks the event as unplaceable in time, so an interval
 				// join must send it to `unattributed` rather than guessing.
-				timeline.add(UsageEvent{
+				ev := UsageEvent{
 					TimestampMs: parseTimestampToUnixMilli(raw.Timestamp),
 					Model:       raw.Model,
 					Input:       raw.InputTokens,
 					Output:      raw.OutputTokens,
 					CacheRead:   raw.CacheRead,
 					CacheCreate: raw.CacheCreate,
-				})
+				}
+				timeline.add(ev)
+				if !noteSubagent(raw, ev) {
+					hasMainUsage = true
+				}
 			}
 			if raw.Role == "user" || raw.Role == "assistant" {
 				summary.Messages++
@@ -194,6 +256,7 @@ func parseClaudeSessionReader(r io.Reader, path string, agentDetector func(strin
 	summary.FirstActive = firstTimestamp
 	summary.LastActive = lastTimestamp
 	summary.Usage, summary.UsageCoalesced = timeline.finish()
+	attachSubagentAttribution(summary, isSubagentFile, ownAgentID, ownLabel, parentSessionID, hasMainUsage, subagents)
 
 	// Run the detector even without a first human message: current Claude
 	// Code transcripts record the prompt as type "user", which the switch
@@ -410,6 +473,7 @@ func ScanClaudeSessionTree(projectsDir, defaultAgent string) (*AggregateSummary,
 		addClaudeSession(agg, summary)
 	}
 
+	linkSubagentSessions(agg)
 	agg.SessionCount = len(agg.Sessions)
 	return agg, nil
 }

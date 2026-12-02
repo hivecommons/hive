@@ -11,6 +11,32 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-02 (v5.419.0)
+
+### Added
+
+- Forgejo contributor tasks can act as a per-contributor Forgejo user: `forgejo.integration.contributor_identities` maps a contributor's hive login to their Forgejo login and per-repository integration audience, so Forgejo attributes each contributor's push, pull request and comment to a distinct user. Unmapped contributors keep the existing shared `contributor_login`, and `require_contributor_identity` makes an unmapped contributor a clear refusal instead (#20827).
+- Attribute Claude Code token usage to its subagents: subagent transcripts carry a `subagent` identity with a parent link, and parent sessions gain additive per-subagent token and cost rows, with every existing total and cost bucket unchanged (#21084).
+
+### Security
+
+- The proxy now writes one metadata-only, hash-chained audit row per uninspected egress connection (a tunnelled CONNECT or a plain-HTTP forward), naming the agent, host, port, resolved IP, payload bytes up and down, start and end times, and whether the destination was allowed or refused ([#21080](https://github.com/hivecommons/hive/issues/21080)). It is always on and observation only: it never refuses, delays or changes a connection, a failed audit write is logged locally, and no URL, header, body or credential is recorded.
+
+## 2026-12-02 (v5.418.3)
+
+### Fixed
+
+- The proxy now re-applies the agent's `-- hive:` signature line when an agent rewrites a **hive-authored** PR body (REST `PATCH /pulls/N`, GraphQL `updatePullRequest`), so the rewrite no longer drops the signature or leaves a stale one. PRs authored by a person or another bot are left untouched; title-only updates are untouched (#20869).
+
+## 2026-12-02 (v5.418.2)
+
+### Fixed
+
+- Gateway spend now prices agents moved onto a gateway by a runtime backend override (restored at boot) from the gateway's price table instead of showing "price unknown" (#20934).
+- fix(workflow): record who removed a whose-turn label, with the workflow state and head SHA the removal was bound to. The stage engine reads the item's timeline for the newest `unlabeled` event: a person's login lands in `removed_by`, while a `[bot]` or GitHub App actor is marked `removed_by_bot`. An unreadable timeline or unresolved actor degrades to an unattributed record instead of failing the pass; existing `sticky-label-removals.json` files load unchanged. The `workflow.sticky_label_removal` boolean still clears on a state change or a new commit, whichever comes first (#20979).
+- Dashboard: a section heading's icon and name no longer split onto separate lines on phones (#21013).
+- The review-verdict relay now logs the underlying error when it cannot fetch the reviewed PR, and the fleet feed classifies a persistent failure as the low-severity `github_fetch_transient` class instead of `unclassified_error_repeated`; a throttled or credential refusal stays local ([#21060](https://github.com/hivecommons/hive/issues/21060)). The verdict is still recorded without the bound head and body digest.
+
 ## 2026-12-02 (v5.418.1)
 
 ### Fixed
