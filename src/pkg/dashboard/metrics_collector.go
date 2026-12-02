@@ -62,7 +62,7 @@ func (mc *MetricsCollector) pauseBetweenRepos(ctx context.Context) bool {
 	if d <= 0 {
 		return ctx.Err() == nil
 	}
-	d += time.Duration(rand.Int63n(int64(d)/collectRepoSpacingJitterDiv + 1))
+	d += time.Duration(rand.Int63n(int64(d)/collectRepoSpacingJitterDiv + 1)) // #nosec G404 -- request-spacing jitter, not security-sensitive
 	timer := time.NewTimer(d)
 	defer timer.Stop()
 	select {

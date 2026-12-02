@@ -181,7 +181,7 @@ func (st *slowStartState) admit(req *http.Request) (func(), error) {
 			st.mu.Unlock()
 			return nil, fmt.Errorf("github pacing: search slot would miss request deadline: %w", context.DeadlineExceeded)
 		}
-		st.nextSearch = slot.Add(st.searchGap + time.Duration(rand.Int63n(int64(searchGapJitter)+1)))
+		st.nextSearch = slot.Add(st.searchGap + time.Duration(rand.Int63n(int64(searchGapJitter)+1))) // #nosec G404 -- request-spacing jitter, not security-sensitive
 		st.mu.Unlock()
 		if wait := slot.Sub(now); wait > 0 {
 			timer := time.NewTimer(wait)
@@ -303,7 +303,7 @@ func (t *slowStartTransport) RoundTrip(req *http.Request) (*http.Response, error
 	st.mu.Lock()
 	now := time.Now()
 	if now.Before(st.cautiousUntil) {
-		gap := st.gap + time.Duration(rand.Int63n(int64(st.jitter)+1))
+		gap := st.gap + time.Duration(rand.Int63n(int64(st.jitter)+1)) // #nosec G404 -- request-spacing jitter, not security-sensitive
 		var fromAbandoned bool
 		slot, fromAbandoned = st.claimSlotLocked(now)
 		// Priority ladder (pacing_priority.go): a request whose class may
