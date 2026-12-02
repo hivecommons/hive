@@ -788,7 +788,7 @@ This is **read-side only**: it is derived per request from data the registry alr
 
 ## Verifying the hub Deployment
 
-The hub's own container is named `hub` and it is the only container in the Deployment. Always scope container-level kubectl commands with `-c hub` (for example `kubectl -n hive-hub logs deploy/hive-hub -c hub`); `kubectl set env` without `-c hub` writes to every container. `HIVE_HUB_OAUTH_CLIENT_SECRET` and `HIVE_NPS_RELAY_PULL_SECRET` must come from a Secret via `valueFrom.secretKeyRef`, never a literal `value:`. Check a live or rendered Deployment with:
+The hub's own container is named `hub` and it is the only container in the Deployment. Always scope container-level kubectl commands with `-c hub` (for example `kubectl -n hive-hub logs deploy/hive-hub -c hub`); `kubectl set env` without `-c hub` writes to every container. `HIVE_HUB_OAUTH_CLIENT_SECRET`, `HIVE_NPS_RELAY_PULL_SECRET` and `HIVE_HUB_LFX_INSIGHTS_TOKEN` must come from a Secret via `valueFrom.secretKeyRef`, never a literal `value:`. The LFX Insights settings and the read-only mount of the `lfx-insights-token` Secret are checked in as a patch for this Deployment, `src/deploy/hub/lfx-insights-patch.yaml` (apply it with `kubectl -n hive-hub patch deployment hive-hub --patch-file src/deploy/hub/lfx-insights-patch.yaml`); it passes the token as a file, `HIVE_HUB_LFX_INSIGHTS_TOKEN_FILE`. Check a live or rendered Deployment with:
 
 ```sh
 kubectl -n hive-hub get deploy hive-hub -o yaml | python3 src/deploy/check-hub-manifest.py -

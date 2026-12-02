@@ -13,6 +13,11 @@ import (
 // ErrExemptPushIdentity indicates that a commit's author or committer is not a hive lane.
 var ErrExemptPushIdentity = errors.New("not authored and committed by a hive lane")
 
+// ExemptForcePushRefusal is the refusal for a force push (--force-with-lease)
+// onto an exempt person's PR head that does not fast-forward it. It fails
+// closed: a history that cannot be read counts as not a fast-forward.
+const ExemptForcePushRefusal = "exempt person's PR: a force push that does not fast-forward the PR head is refused, because it could rewind the branch and drop the person's commits (or the ancestry could not be read, so it fails closed); push new commits on top of the current head instead"
+
 // ExemptPushIdentityCheck checks all commits added to an exempt person's PR.
 // The caller must bind the subsequent push to the returned remote head with
 // an explicit lease, and separately preserve its non-force push policy.

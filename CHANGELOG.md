@@ -11,6 +11,87 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-02 (v5.415.2)
+
+### Fixed
+
+- Make GHE host validation retry in the background and deny guarded callers until it succeeds, instead of leaving a host that was unreachable at startup on an unguarded tunnel until restart.
+
+## 2026-12-01 (v5.415.1)
+
+### Fixed
+
+- **Person's-PR guard: dashboard terminal sessions are exempt on the injected path too.** #20875 exempted a person's dashboard terminal session from the person's-PR push guard by its socket UID, but only on the tunnel and ClientHello decisions. With `HIVE_PROXY_INJECT_GH_AUTH` on, github.com is intercepted for every caller, and the intercepted request loop still guarded the session as an unidentified caller, refusing its push onto a person's PR branch with the person's-PR reason. The loop now decides that guard on the same identity, matching the behaviour before #20837. This does not make such pushes succeed: under injection an unidentified caller's push is still held to the mode gate and forwarded without credentials, as before. Unknown UIDs stay guarded, and a missing UID map or failed socket lookup still fails closed. (#20983, refs #20875, #20837)
+- fix: a `/hive` request in plain words for a workflow command (for example "verify again") now runs the command for people with write access, or is answered with the exact command, instead of being routed to the drafter as review feedback
+- fix: review-feedback replies and other agent-posted comments now end with the `-- hive: agent=... backend=... model=...` attribution trailer, stamped at the GitHub proxy from the calling agent's identity (#20980)
+- A whose-turn label a person removes from an item stays off ([#20979](https://github.com/hivecommons/hive/issues/20979)). The stage reconciler used to put a removed workflow-model label back within seconds. It now leaves it off until the item's workflow state changes or a new commit lands, and clears the memory when the PR merges. Stage labels and gates are unaffected. The new `workflow.sticky_label_removal` setting (default on) is on Settings → Repos next to the workflow row, applies without a restart, and turning it off restores the old behaviour. Removals are remembered in a file under the workflows data directory so they survive a restart.
+
+### Security
+
+- Protect registered GitHub Enterprise hosts from lane pushes to a person's PR branch when their configured CA bundle passes the proxy's startup TLS check.
+
+## 2026-12-01 (v5.415.0)
+
+### Added
+
+- The hub's LFX Insights source now derives its project list from the repos the joined hives manage, instead of only the hand-kept `HIVE_HUB_LFX_INSIGHTS_PROJECTS`. Only public github.com repos count: a private repo, or one whose visibility is not verified yet, is skipped. LFX Insights has no repo-to-project route, so the hub reads the project listing in the background (every `HIVE_HUB_LFX_INSIGHTS_PROJECT_MAP_TTL`, default `24h`, inside the hourly request limit) and matches repos locally, so no fleet repo name is sent. A failed read keeps the last good set. `HIVE_HUB_LFX_INSIGHTS_PROJECTS` is now an always-include pin list, the new `HIVE_HUB_LFX_INSIGHTS_EXCLUDE` drops projects, `HIVE_HUB_LFX_INSIGHTS_AUTO_PROJECTS` (default on) switches the derivation, and `HIVE_HUB_LFX_INSIGHTS_MAX_PROJECTS` caps the set. Hub admins see the effective set and where each project came from at `GET /api/saas/admin/lfx-insights-projects`. `src/deploy/hub/lfx-insights-patch.yaml` checks in the LFX env vars and the `lfx-insights-token` Secret mount for the hub Deployment ([#20968](https://github.com/hivecommons/hive/issues/20968)).
+
+### Fixed
+
+- A force push (including `--force-with-lease`) that does not fast-forward the head of an exempt person's PR is now refused, with a clear reason, by the egress proxy, the GitHub push relay and the forge push relay; fast-forward pushes of lane-authored commits still work, and an unreadable history fails closed (#20933).
+- fix(github): classify ambiguous compare 404 in pr-request watcher (#20963)
+
+## 2026-12-01 (v5.414.0)
+
+### Added
+
+- Substrate phase 3 egress ([#17933](https://github.com/hivecommons/hive/issues/17933)). A broker-enabled actor's EgressPolicy gets one intercepting `https` rule for exactly the broker host and port. It has `atenet-egress` put an actor JWT for this hive's audience into the `Authorization` header, so the token never enters the actor. The actor template mounts the gateway's trust bundle and names the broker in its environment, but carries no credential. `network_mode: none` now drops every Substrate egress rule, including this one. The broker host is validated like a Substrate rule name and may never be a GitHub host. The broker's serving certificate is reloaded when renewed, and the default audience needs a `hive_id`.
+- Substrate phase 3 is available, opt in per agent ([#17933](https://github.com/hivecommons/hive/issues/17933)). An agent with `sandbox.substrate.broker.enabled: true` can publish its branch and open its PR during the kick, through hive's broker. Its actor's EgressPolicy has `atenet-egress` inject an actor JWT into requests to the broker host. Hive verifies the token (pinned issuer, keys over the ClusterTrustBundle, this hive's audience, an `actor/` subject, the live kick's atespace, name and UID, and a short lifetime) and writes with its own credentials through the existing push and PR gates. No credential enters the actor, everything fails closed, and phase 2 stays the default and the fallback. `deploy/substrate.md` has the runbook, and ADR-0026 has the design.
+
+### Fixed
+
+- The pr-request watcher's `REJECTED (policy)` warning no longer files an `unclassified_error_repeated` fleet report; it stays in local logs (#20959).
+- fix: keep one current hive signature as last line of PR bodies (#20962)
+
+## 2026-12-01 (v5.413.0)
+
+### Added
+
+- Substrate phase 3 wiring ([#17933](https://github.com/hivecommons/hive/issues/17933)). A new `agent_sandbox.substrate.broker` block configures hive's broker listener, which is TLS only and needs the issuer's ClusterTrustBundle or it does not start. Agents opt in one by one with `sandbox.substrate.broker.enabled`; a global `enabled` opts nobody in. The Substrate launcher binds an opted-in kick's actor to the broker by the UID Substrate gives it, and only while the kick's command runs. The kick's writer takes only the kick's branch from the actor's git bundle and pushes it, and opens the PR, through the existing push broker, person's-PR re-check and PR client. The actor cannot reach the broker until its EgressPolicy rule lands.
+- Viewers with write access now see the GitHub account the agents act as and, per AI provider (Claude, Copilot, Codex, Antigravity, Gemini, Kiro, DeepSeek), the signed-in login and stable ID on agent cards. The owner also sees them on the Overview usage rows and in the mini usage gauge tooltip. Read-only and anonymous viewers never receive them ([#20897](https://github.com/hivecommons/hive/issues/20897)).
+- Governor bulk agent switch: Settings → Governor → Agents now lists each agent with its backend and model and a checkbox, so you can select agents and use **Switch backend…**, **Switch model…** or **Undo last switch**. A dialog previews every agent's change with a per-agent verdict (`dry_run`), then applies only the valid rows; the previous assignment is kept so a switch (including an undo) can be reversed, which makes claude ↔ copilot flips quick. Backed by `POST /api/config/agents/bulk-models` (owner-only, same validation and `backends.allow`/`deny` checks as `PUT /api/config/agent/{name}/models`, one `agent_models_bulk` audit entry per agent) and `GET /api/config/agents/bulk-models/last`.
+
+### Changed
+
+- CI no longer mirrors images into the old `ghcr.io/kubestellar` org. Hive publishes, signs and promotes only to `ghcr.io/hivecommons/hive`, `hive-contributor` and `hive-hub` (and `hive-mx`), so a denied cross-org push can no longer fail the image build, the release, or a `:stable` promotion. The `ghcr.io/kubestellar/hive`, `hive-hub` and `hive-contributor` packages stopped updating on 2026-12-01: switch any pin to `ghcr.io/hivecommons/...`. The `GHCR_KUBESTELLAR_PAT` and `GHCR_HIVECOMMONS_PAT` secrets are no longer read, and `promote-stable.sh` loses its `mirror-stable` subcommand (#20944).
+
+### Fixed
+
+- Hosted-hive daily and weekly auto-upgrades no longer all start in the same poll cycle: each hive starts at a fixed, hash-of-id offset inside the window (`HIVE_UPGRADE_SPREAD_MINUTES`, default 120), at most `HIVE_UPGRADE_WAVE_SIZE` hives per cluster (now default 4) are mid-upgrade at once, and available placeholder slots upgrade last ([#20919](https://github.com/hivecommons/hive/issues/20919)).
+- Fix flaky `TestCorrectTaskIDCompletionStillClears` by polling for the cleared assignment instead of a fixed 80ms sleep (#20938).
+
+## 2026-12-01 (v5.412.0)
+
+### Added
+
+- Substrate phase 3 ([#17933](https://github.com/hivecommons/hive/issues/17933)): `crux/sandbox/substratebroker` gains the broker's HTTP handler and live-kick registry. A request reaches a kick's writer only when four checks pass: the optional gateway SVID check, the injected actor JWT verifies, the token's atespace, name and UID equal a running kick, and the request names that kick's repository and branch. Releasing a kick cancels and waits for writes in flight. Writer errors reach the actor only as hive-written reasons. Nothing serves it yet.
+- Substrate phase 3 groundwork ([#17933](https://github.com/hivecommons/hive/issues/17933)): a new `crux/sandbox/substratebroker` package verifies the actor JWT that Substrate's egress gateway injects. It pins the issuer, fetches the issuer's keys only over TLS that chains to the configured ClusterTrustBundle, and requires this hive's audience and an `actor/<atespace>/<name>` subject (`worker-for-actor` tokens are refused). It also requires a short lifetime and bounds clock skew. A flagged check can additionally require the gateway's own SPIFFE certificate. Nothing uses it yet, and every failure refuses.
+- `src/deploy/vllm-d/ceph-usage-report/` adds a daily, read-only CronJob that reports CephFS usage per namespace (subvolume `bytes_used` mapped to the PV `claimRef`), orphan subvolumes with no PV, and OSD and pool fill. It writes the report to a ConfigMap and the job log, and posts it to ntfy when configured. It runs with least-privilege RBAC and a dedicated read-only CephX user. Removing empty orphans older than 7 days sits behind a flag that is off by default ([#20927](https://github.com/hivecommons/hive/issues/20927)).
+
+### Changed
+
+- The mini usage gauges under the navbar now show the percentage remaining, matching the Overview "Usage left" dials and their colours (amber at 25% remaining or less, red at 10% or less), and their tooltip reads "Claude · N% remaining · resets …" ([#20894](https://github.com/hivecommons/hive/issues/20894)).
+
+## 2026-12-01 (v5.411.0)
+
+### Added
+
+- Opening a hosted hive from the hub while it is down, upgrading or restarting now shows a hive-branded waiting page instead of the router or ingress error page (on OpenShift, "Application is not available") ([#20912](https://github.com/hivecommons/hive/issues/20912)). Before `/api/saas/hives/{id}/open` hands the browser to the spoke it probes the spoke's `/robots.txt` (3 second timeout, SSRF-guarded, answers briefly cached); a 502/503/504 (or CDN 520-524) answer gets the hub's page, which names the target version when an upgrade is in flight, polls the new `/api/saas/hives/{id}/open-status` on a backoff, continues through `/open` once the hive is serving, and after 10 minutes says it is still not up with a link to the operator (`HIVE_SUPPORT_URL`). The gate runs after the existing access check, so a user without access to the hive learns nothing new, and it fails open: a probe the hub cannot complete, an upgrade flag on a hive that is still serving, or the page's **Open anyway** link always lets the user through. On nginx-ingress clusters the hosted hive page Ingress now also routes `504` to the shared `hive-error-pages` backend (JSON Ingresses keep their narrower lists so a spoke's own JSON 504 passes through). Operators re-apply `deploy/k8s/error-pages.yaml`, confirm the controller's `--default-backend-service=ingress-nginx/hive-error-pages`, and annotate existing `hive` Ingresses as described in `src/docs/hosted-hive-upgrade-gate.md`. OpenShift router settings are unchanged, so a direct visit there during an upgrade still shows the router page.
+
+### Fixed
+
+- A workflow hand-off that is not started is no longer stuck for good when only one agent qualifies: the hive hands it back to the same agent after a cooldown that doubles per attempt (never while the agent is paused or the item carries a hold or `needs-human` label), and after the last attempt labels the item `needs-human` with one comment saying how many hand-offs failed, the last reason and how to resend. The limits are `workflow.dispatch.handoff_retry` (`max_attempts` 3, `cooldown_s` 1800, `max_cooldown_s` 14400), editable under the workflow dispatch profiles on Settings → Repos; **Send to *profile*** starts the count over, and each not-started record now keeps what the agent last showed (`last_output`, scrubbed and bounded) (#20877).
+
 ## 2026-12-01 (v5.410.0)
 
 ### Added

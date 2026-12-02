@@ -110,6 +110,7 @@ func (c *Client) resolveSelfLogin(ctx context.Context) string {
 		return ""
 	}
 	c.selfLogin = login
+	c.selfID = user.GetID()
 	return login
 }
 
@@ -160,5 +161,31 @@ func (c *Client) learnSelfLogin(created *gh.IssueComment) {
 	defer c.selfLoginMu.Unlock()
 	if c.selfLogin == "" {
 		c.selfLogin = login
+		c.selfID = created.GetUser().GetID()
 	}
+}
+
+// AuthorIdentity returns the GitHub account the hive's agents act as and its
+// stable user id: the App bot ("<slug>[bot]") when the client authenticates
+// as a GitHub App, else the account the token belongs to. It resolves at most
+// one lookup through the existing cached paths (AppBotUserID,
+// resolveSelfLogin); id is 0 when GitHub has not told us yet. Display only
+// (#20897): never a token, never an email.
+func (c *Client) AuthorIdentity(ctx context.Context) (login string, id int64) {
+	if c == nil {
+		return "", 0
+	}
+	if bot := strings.TrimSpace(c.appBotLogin); bot != "" {
+		return bot, c.AppBotUserID(ctx)
+	}
+	login = c.resolveSelfLogin(ctx)
+	c.selfLoginMu.Lock()
+	defer c.selfLoginMu.Unlock()
+	if login == "" {
+		login = c.selfLogin
+	}
+	if login != c.selfLogin {
+		return login, 0
+	}
+	return login, c.selfID
 }

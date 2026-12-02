@@ -2,6 +2,7 @@ package main
 
 import (
 	"log/slog"
+	"path/filepath"
 	"sync"
 
 	"github.com/hivecommons/hive/pkg/config"
@@ -55,6 +56,8 @@ func stageEngineOptions(cfg *config.Config, logger *slog.Logger) *stageengine.Op
 		if cfg != nil {
 			stageEngine.opts.WorkflowProvisioned = wf
 			stageEngine.opts.WorkflowLabelGC = func() bool { return cfg.Workflow.LabelGCEnabled() }
+			stageEngine.opts.StickyLabels = stageengine.OpenStickyLabels(filepath.Join(wfstore.Root(cfg.Data.WorkflowsDir), stageengine.StickyLabelFile))
+			stageEngine.opts.StickyLabelRemoval = func() bool { return cfg.Workflow.StickyLabelRemovalEnabled() }
 		}
 	})
 	return stageEngine.opts

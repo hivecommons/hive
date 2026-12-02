@@ -9,7 +9,9 @@ import (
 // interceptConnect terminates the client's TLS for host (the CONNECT 200 has
 // already been sent) and relays it to hostport. clientStream is what the TLS
 // server reads: conn itself, or conn behind a ClientHello already read off it.
-func (p *GitHubProxy) interceptConnect(conn, clientStream net.Conn, hostport, host, agentName string) {
+// guardName is the caller's guardIdentity, which the person's-PR push guard
+// decides on; every other gate uses agentName.
+func (p *GitHubProxy) interceptConnect(conn, clientStream net.Conn, hostport, host, agentName, guardName string) {
 	// Generate a cert for the target host signed by our CA.
 	tlsCert, err := p.forgeCert(host)
 	if err != nil {
@@ -54,10 +56,10 @@ func (p *GitHubProxy) interceptConnect(conn, clientStream net.Conn, hostport, ho
 	}
 	defer func() { _ = upstreamConn.Close() }()
 
-	if p.lanePushGuardOnly(host, agentName) {
+	if p.lanePushGuardOnly(host, guardName) {
 		p.relayLanePushGuarded(tlsClientConn, upstreamConn, host, agentName)
 		return
 	}
 	// Proxy HTTP requests, inspecting each one.
-	p.proxyHTTPHost(tlsClientConn, upstreamConn, host, agentName, readAgentMode(agentName), readAgentCaps(agentName))
+	p.proxyHTTPHostFor(tlsClientConn, upstreamConn, host, agentName, guardName, readAgentMode(agentName), readAgentCaps(agentName))
 }

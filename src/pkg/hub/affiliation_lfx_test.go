@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -25,7 +26,8 @@ const lfxTestToken = "lfi_hub-test-secret-token"
 func clearLFXEnv(t *testing.T) {
 	t.Helper()
 	for _, name := range []string{lfxEnabledEnv, lfxTokenEnv, lfxTokenFileEnv, lfxAPIURLEnv, lfxProjectsEnv,
-		lfxHourlyLimitEnv, lfxCacheTTLEnv, lfxTimeoutEnv, lfxMaxPagesEnv, lfxPerLoginEnv} {
+		lfxHourlyLimitEnv, lfxCacheTTLEnv, lfxTimeoutEnv, lfxMaxPagesEnv, lfxPerLoginEnv,
+		lfxAutoProjectsEnv, lfxExcludeEnv, lfxProjectMapTTLEnv, lfxListMaxPagesEnv, lfxMaxProjectsEnv, lfxVerifyPerPassEnv} {
 		t.Setenv(name, "")
 	}
 }
@@ -42,6 +44,63 @@ type fakeLFXClient struct {
 	logins    []string
 	projAsked []string
 	orgAsked  []string
+	listing   []lfxinsights.ProjectRepositories
+	listErr   error
+	listCalls int
+	// listPageSize is the projects per listing page; 0 serves the whole
+	// listing as one page.
+	listPageSize int
+	// listPages counts listing pages served (each one API request).
+	listPages int
+}
+
+// ListProjectsFrom serves the listing in pages of listPageSize, the cursor
+// being the offset of the next page, as the real API's is.
+func (f *fakeLFXClient) ListProjectsFrom(_ context.Context, cursor string, maxPages int) (lfxinsights.ProjectListChunk, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.listCalls++
+	chunk := lfxinsights.ProjectListChunk{NextCursor: cursor}
+	if f.listErr != nil {
+		return chunk, f.listErr
+	}
+	size := f.listPageSize
+	if size <= 0 {
+		size = max(1, len(f.listing))
+	}
+	off := 0
+	if cursor != "" {
+		n, err := strconv.Atoi(cursor)
+		if err != nil {
+			return chunk, err
+		}
+		off = n
+	}
+	for chunk.Pages < maxPages {
+		end := min(off+size, len(f.listing))
+		chunk.Projects = append(chunk.Projects, f.listing[off:end]...)
+		chunk.Pages++
+		f.listPages++
+		if end >= len(f.listing) {
+			chunk.NextCursor = ""
+			return chunk, nil
+		}
+		off = end
+		chunk.NextCursor = strconv.Itoa(off)
+	}
+	return chunk, nil
+}
+
+func (f *fakeLFXClient) pagesServed() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.listPages
+}
+
+func (f *fakeLFXClient) listCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.listCalls
 }
 
 func (f *fakeLFXClient) ContributorByGitHubLogin(_ context.Context, login string) (lfxinsights.Contributor, error) {
@@ -369,6 +428,8 @@ func TestLFXEnrichAgainstFakeAPI(t *testing.T) {
 	t.Setenv(lfxEnabledEnv, "true")
 	t.Setenv(lfxProjectsEnv, "hive")
 	t.Setenv(lfxTokenEnv, lfxTestToken)
+	// Pins only: the derived set is covered in affiliation_lfx_projects_test.go.
+	t.Setenv(lfxAutoProjectsEnv, "false")
 	var logs bytes.Buffer
 	s := &HubServer{
 		logger: slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})),

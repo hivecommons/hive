@@ -23,6 +23,7 @@ css/cost.css
 css/alerts-toasts.css
 css/feedback-faq.css
 css/config-dialog.css
+css/governor-bulk.css
 css/config-webhooks.css
 css/workflows.css
 css/workflows-editor.css
@@ -162,6 +163,7 @@ js/scroll-stabilizer.js
 js/inception.js
 js/subscription-gauge.js
 js/usage-mini.js
+js/account-identity.js
 js/sessions.js
 js/debug-logs.js
 js/tooltips-dialogs.js
@@ -178,6 +180,7 @@ js/config-webhooks.js
 js/config-hub.js
 js/config-agent.js
 js/config-governor.js
+js/config-governor-bulk.js
 js/config-parent-autoclose.js
 js/config-review-rules.js
 js/config-review-retry.js

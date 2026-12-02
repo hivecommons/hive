@@ -37,6 +37,7 @@ var notificationWriteSites = map[string]NotificationWriteSite{
 
 	// status: bookkeeping readable on demand.
 	"main.reviewFeedbackSweep.acknowledgeRules":               {Class: NotificationClassStatus},
+	"main.reviewFeedbackSweep.answerCommandRequests":          {Class: NotificationClassStatus},
 	"dashboard.(*ContributeWSHub).markAlreadyDoneIssue":       {Class: NotificationClassStatus},
 	"dashboard.(*ContributeWSHub).releaseGateParkLabel":       {Class: NotificationClassStatus},
 	"dashboard.(*ContributeWSHub).releaseToolingBlockedLabel": {Class: NotificationClassStatus},

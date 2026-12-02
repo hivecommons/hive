@@ -26,6 +26,7 @@ syntax = "proto3";
 package substrate.ateapi.v1;
 
 import "common.proto";
+import "egress_effects.proto";
 
 option go_package = "github.com/hivecommons/hive/crux/sandbox/substrateapi;substrateapi";
 
@@ -48,6 +49,7 @@ message HttpRule {
 message HttpsRule {
   repeated string hostnames = 1;
   Ports ports = 2;
+  HttpRuleEffects effects = 3;
 }
 
 message TlsPassthroughRule {

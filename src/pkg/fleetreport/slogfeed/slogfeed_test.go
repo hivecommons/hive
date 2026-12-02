@@ -1679,3 +1679,21 @@ func TestUnresolvedConversationsSkipLogsWithoutFleetReport(t *testing.T) {
 		})
 	}
 }
+
+func TestPRRequestPolicyRejectedStaysInLogsWithoutFleetReport(t *testing.T) {
+	logger, seen, out := newFeed(t)
+	const msg = "pr-request watcher: REJECTED (policy)"
+	for range 6 {
+		logger.Warn(msg, "gate", "claim", "reason", "title claims test but diff contains no test file")
+	}
+	if len(*seen) != 0 {
+		t.Fatalf("policy rejections produced observations: %+v", *seen)
+	}
+	if n := strings.Count(out.String(), "REJECTED (policy)"); n != 6 {
+		t.Fatalf("local logs lost the rejection: got %d, want 6: %s", n, out.String())
+	}
+	logger.Error(msg, "gate", "claim")
+	if len(*seen) != 1 {
+		t.Fatalf("error-level records must remain reportable: %+v", *seen)
+	}
+}

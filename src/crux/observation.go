@@ -39,27 +39,41 @@ const CopilotUserTokenPath = "/data/copilot-user-token"
 // notice naming the account behind a rejected Copilot credential; crux/agent:
 // the Copilot CLI config seed path.
 func GitHubTokenLogin(token string) string {
+	login, _ := GitHubTokenIdentity(token)
+	return login
+}
+
+// GitHubTokenIdentity resolves the GitHub login and stable user id that own
+// token via GET /user, or ("", 0) on any failure. Only the login and id are
+// read from the response; the token itself is never returned or logged.
+// Dashboard: the account identity shown to write-access viewers (#20897).
+func GitHubTokenIdentity(token string) (string, int64) {
 	req, err := http.NewRequest("GET", gitHubUserURL, nil)
 	if err != nil {
-		return ""
+		return "", 0
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/vnd.github+json")
 	resp, err := gitHubUserClient.Do(req)
 	if err != nil {
-		return ""
+		return "", 0
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return ""
+		return "", 0
 	}
 	var body struct {
 		Login string `json:"login"`
+		ID    int64  `json:"id"`
 	}
 	if json.NewDecoder(resp.Body).Decode(&body) != nil {
-		return ""
+		return "", 0
 	}
-	return strings.TrimSpace(body.Login)
+	login := strings.TrimSpace(body.Login)
+	if login == "" {
+		return "", 0
+	}
+	return login, body.ID
 }
 
 // gitHubUserURL and gitHubUserClient are the endpoint and client

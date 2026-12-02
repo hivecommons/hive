@@ -8,7 +8,9 @@ package hub
 // sign-in proved:
 //
 //   - People facts. The contributor leaderboard of each LFX project the
-//     operator lists (HIVE_HUB_LFX_INSIGHTS_PROJECTS) is read, and the
+//     hub derives from the joined hives' public repos, plus the ones the
+//     operator pins (HIVE_HUB_LFX_INSIGHTS_PROJECTS) and minus the ones the
+//     operator excludes (affiliation_lfx_projects.go), is read, and the
 //     user's login is matched against each entry's verified githubHandles
 //     on the hub. The login is never sent: the requests carry the project
 //     slugs only, the same for every user, and the answers are cached. The
@@ -56,9 +58,9 @@ const (
 	lfxTokenFileEnv = "HIVE_HUB_LFX_INSIGHTS_TOKEN_FILE" // #nosec G101 -- the name of an environment variable, not a credential
 	// lfxAPIURLEnv overrides the API base URL. It must be https.
 	lfxAPIURLEnv = "HIVE_HUB_LFX_INSIGHTS_API_URL"
-	// lfxProjectsEnv lists the LFX project slugs whose contributor
-	// leaderboards are matched, comma-separated. Empty means no people
-	// facts; organization facts still work.
+	// lfxProjectsEnv pins LFX project slugs whose contributor leaderboards
+	// are always matched, comma-separated, on top of the projects derived
+	// from the joined hives' repos (affiliation_lfx_projects.go).
 	lfxProjectsEnv = "HIVE_HUB_LFX_INSIGHTS_PROJECTS"
 	// lfxHourlyLimitEnv caps API requests in one hour.
 	lfxHourlyLimitEnv = "HIVE_HUB_LFX_INSIGHTS_HOURLY_LIMIT"
@@ -112,6 +114,14 @@ type lfxInsightsConfig struct {
 	CacheTTL    time.Duration
 	Timeout     time.Duration
 	MaxPages    int
+	// Projects is the pin list until lfxInsightsEnrich swaps in the
+	// effective set (pins + derived - excluded).
+	Exclude       []string
+	AutoProjects  bool
+	ProjectMapTTL time.Duration
+	ListMaxPages  int
+	MaxProjects   int
+	VerifyPerPass int
 }
 
 // lfxInsightsConfigFromEnv reads the settings. An error means the source
@@ -126,6 +136,13 @@ func lfxInsightsConfigFromEnv() (lfxInsightsConfig, error) {
 		CacheTTL:    envDuration(lfxCacheTTLEnv, lfxCacheTTLDefault, lfxCacheTTLMin, lfxCacheTTLMax),
 		Timeout:     envDuration(lfxTimeoutEnv, lfxTimeoutDefault, time.Second, lfxTimeoutMax),
 		MaxPages:    envIntBounded(lfxMaxPagesEnv, lfxMaxPagesDefault, 1, lfxMaxPagesMax),
+
+		Exclude:       parseLFXSlugList(os.Getenv(lfxExcludeEnv), lfxMaxExcludedProjects),
+		AutoProjects:  envOnOff(lfxAutoProjectsEnv, lfxAutoProjectsDefault),
+		ProjectMapTTL: envDuration(lfxProjectMapTTLEnv, lfxProjectMapTTLDefault, lfxProjectMapTTLMin, lfxProjectMapTTLMax),
+		ListMaxPages:  envIntBounded(lfxListMaxPagesEnv, lfxListMaxPagesDefault, 1, lfxListMaxPagesMax),
+		MaxProjects:   envIntBounded(lfxMaxProjectsEnv, lfxMaxProjectsDefault, 1, lfxMaxProjectsCeiling),
+		VerifyPerPass: envIntBounded(lfxVerifyPerPassEnv, lfxVerifyPerPassDefault, 1, lfxVerifyPerPassMax),
 	}
 	if !cfg.Enabled {
 		return cfg, nil
@@ -181,9 +198,15 @@ func lfxToken() (string, error) {
 	return strings.TrimSpace(string(b)), nil
 }
 
-// parseLFXProjects reads the project list. Blank and duplicate entries are
-// dropped and the list is bounded.
+// parseLFXProjects reads the pinned project list. Blank and duplicate
+// entries are dropped and the list is bounded.
 func parseLFXProjects(raw string) []string {
+	return parseLFXSlugList(raw, lfxMaxProjects)
+}
+
+// parseLFXSlugList reads a comma-separated slug list, lower-cased, without
+// blank or duplicate entries, and at most limit long.
+func parseLFXSlugList(raw string, limit int) []string {
 	var out []string
 	seen := make(map[string]bool)
 	for _, item := range strings.Split(raw, ",") {
@@ -191,7 +214,7 @@ func parseLFXProjects(raw string) []string {
 		if slug == "" || seen[slug] {
 			continue
 		}
-		if len(out) >= lfxMaxProjects {
+		if len(out) >= limit {
 			break
 		}
 		seen[slug] = true
@@ -205,6 +228,7 @@ type lfxClient interface {
 	ContributorByGitHubLogin(ctx context.Context, login string) (lfxinsights.Contributor, error)
 	ProjectContributors(ctx context.Context, projectSlug string) ([]lfxinsights.Contributor, error)
 	Organization(ctx context.Context, orgSlug string) (lfxinsights.Organization, error)
+	ListProjectsFrom(ctx context.Context, cursor string, maxPages int) (lfxinsights.ProjectListChunk, error)
 }
 
 // lfxAffiliator owns the LFX Insights client for the life of the hub, so its
@@ -222,6 +246,11 @@ type lfxAffiliator struct {
 	// authWarned is set once a refused token has been logged, until a
 	// lookup succeeds again.
 	authWarned bool
+	// projects is the derived project list's state, created on first use
+	// (affiliation_lfx_projects.go).
+	projects *lfxProjectState
+	// now is the clock for the project derivation; tests replace it.
+	now func() time.Time
 }
 
 // authFailureIsNew reports whether a refused token should be logged now:
@@ -388,6 +417,10 @@ func (s *HubServer) lfxInsightsEnrich(u *SaaSUser, p topRepoProfile, assoc topRe
 	if login == "" {
 		return assoc
 	}
+	// The leaderboards read are the effective set: pins, plus the projects
+	// derived from the joined hives' public repos, minus exclusions. It is
+	// read from memory; the listing is fetched only in the background.
+	cfg.Projects, _ = s.lfxInsights.effectiveProjects(cfg)
 	org := ""
 	if lfxOrgSourceAllowed(assoc.AffiliationSource) {
 		org = assoc.Affiliation
@@ -402,7 +435,10 @@ func (s *HubServer) lfxInsightsEnrich(u *SaaSUser, p topRepoProfile, assoc topRe
 	if err != nil && s.logger != nil {
 		s.logger.Debug("lfx insights lookup failed", "error", err)
 	}
-	if facts.KeepPeople {
+	// Until the derived project set is known (just after a restart, or while
+	// the listing has never been read), the pins alone would undercount, so
+	// the stored people facts are kept.
+	if facts.KeepPeople || s.lfxInsights.derivationPending(cfg) {
 		assoc.LFXContributions, assoc.LFXRole = u.LFXContributions, u.LFXRole
 	} else {
 		assoc.LFXContributions, assoc.LFXRole = facts.Contributions, facts.Role

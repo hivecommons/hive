@@ -97,6 +97,9 @@ type GitHubProxy struct {
 	// HIVE_AGENT_AI_ATTRIBUTION_FILTER=false, which push_signoff.go reads
 	// for pushed lane commits too.
 	aiAttributionFilterOff bool
+	// commentStamper appends the hive attribution trailer to agent-written
+	// comments (outbound_trailer.go, hivecommons/hive#20980).
+	commentStamper agentCommentStamperHolder
 	// uidMap is read through loadedUIDMap and swapped only by refreshUIDMap
 	// under uidMapMu (#18184): agents added at runtime land in uid-map.json
 	// after construction. uidMapPath/uidMapInfo are what the refresh compares
@@ -278,7 +281,8 @@ type GitHubProxy struct {
 
 	// connectTunnelDial and interceptDial, when set, override the raw leg of a
 	// CONNECT tunnel (openTunnelUpstream) and the TLS leg of an intercepted
-	// CONNECT (interceptConnect). Test seams only; production leaves them nil.
+	// CONNECT (interceptConnect) or transparent MITM (handleTransparentTLS).
+	// Test seams only; production leaves them nil.
 	connectTunnelDial func(hostport string) (net.Conn, error)
 	interceptDial     func(hostport, serverName string, timeout time.Duration) (net.Conn, error)
 
@@ -286,6 +290,16 @@ type GitHubProxy struct {
 	// through a corporate HTTP forward proxy (SetUpstreamProxy). nil keeps
 	// every upstream dial direct.
 	upstream *upstreamproxy.Selector
+
+	// gheRoots contains only host-specific bundles that passed boot validation.
+	gheMu    sync.RWMutex
+	gheRoots map[string]*x509.CertPool
+	// gheTrust tracks every registered GHE host that has a CA bundle; a host
+	// not validated here is denied to guarded callers (gheRefusal).
+	gheTrust map[string]*gheHostTrust
+	gheWG    sync.WaitGroup
+	// gheAfter is the retry timer; tests replace it. nil means time.After.
+	gheAfter func(time.Duration) <-chan time.Time
 
 	canariesEnabled  bool
 	canaryFailClosed bool
@@ -408,13 +422,15 @@ func newGitHubProxyWithCA(caCert tls.Certificate, caX509 *x509.Certificate, logg
 		githubReserveFloor:     func() int { return config.DefaultGitHubAgentReserveFloor },
 	}
 
-	// Pre-warm cert cache for known GitHub hosts to avoid startup burst
+	// Pre-warm cert cache for known GitHub hosts to avoid startup burst.
+	githubHostsMu.RLock()
 	for host := range githubHosts {
 		if cert, err := p.forgeCert(host); err == nil {
 			_ = cert
 			logger.Info("pre-warmed cert cache", "host", host)
 		}
 	}
+	githubHostsMu.RUnlock()
 
 	return p
 }

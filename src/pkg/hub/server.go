@@ -1034,6 +1034,9 @@ type HubServer struct {
 	registry             Registry
 	mu                   sync.RWMutex
 	logger               *slog.Logger
+	hostedPodMu          sync.RWMutex
+	hostedPodIncidents   map[string]hostedPodIncident
+	hostedPodNotified    map[string]time.Time
 	activity             activityStore       // per-hive activity digests, memory only (#15951); leaf lock
 	publicActivity       publicActivityCache // short-TTL anonymous activity body (#16111)
 	saveCh               chan struct{}
@@ -1887,6 +1890,9 @@ func NewHubServer(port int, logger *slog.Logger, gitHash, gitBranch string) *Hub
 	s.registerMarketplaceRoutes()
 	go s.saveLoop()
 	go s.refreshActiveMyHivesSnapshotsLoop()
+	// Derives the LFX Insights project list from the joined hives' repos
+	// (#20968); each pass is a no-op unless that source is on.
+	go s.lfxProjectsLoop()
 
 	return s
 }
@@ -1912,6 +1918,7 @@ func (s *HubServer) Start(port int) error {
 	s.httpMu.Lock()
 	s.httpServer = srv
 	s.httpMu.Unlock()
+	go s.runHostedPodHealth()
 	return srv.ListenAndServe()
 }
 

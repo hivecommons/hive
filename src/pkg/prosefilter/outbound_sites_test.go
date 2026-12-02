@@ -89,7 +89,7 @@ var outboundSites = map[string]outboundSite{
 	"discord.(*Bot).setChannelTopic":           filtered(),
 	"github.(*Client).createCommitOnBranch":    filtered(),
 	"hub.(*GitHubActivityFeed).postDiscord":    filtered(),
-	"hub.(*HubServer).pushAuthAuditAlert":      filtered(),
+	"hub.(*HubServer).pushNtfy":                filtered(),
 	"hub.postDiscordRequestWebhook":            filtered(),
 	"hub.postHubGitHubIssue":                   filtered(),
 	"hub.sendSlackDM":                          filtered(),
@@ -206,7 +206,7 @@ var outboundSites = map[string]outboundSite{
 // requiredCalls pins the boundaries that are not raw HTTP sends: file
 // (relative to src/) -> the function in it that must call the named helper.
 var requiredCalls = []struct{ file, fn, call string }{
-	{"crux/proxy/github_proxy_mitm.go", "proxy.(*GitHubProxy).proxyHTTPHost", "sanitizeAgentWriteProse"},
+	{"crux/proxy/github_proxy_mitm.go", "proxy.(*GitHubProxy).proxyHTTPHostFor", "sanitizeAgentWriteProse"},
 	{"crux/pushbroker/pushbroker.go", "pushbroker.(*Broker).Run", "sanitizeHeadCommitMessage"},
 	{"pkg/github/write_surface.go", "github.(*Client).relayBody", "Sanitize"},
 	{"pkg/github/pullrequest.go", "github.(*Client).CreatePR", "Sanitize"},

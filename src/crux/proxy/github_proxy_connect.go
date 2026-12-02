@@ -52,11 +52,25 @@ func (p *GitHubProxy) hostNeedsMITMFor(host, agentName string) bool {
 // Handles both explicit HTTP CONNECT proxy requests and transparent
 // iptables-redirected TLS connections (detected by TLS ClientHello).
 func (p *GitHubProxy) Start() error {
+	return p.StartContext(context.Background())
+}
+
+// StartContext is Start with a lifetime: cancelling ctx closes the listener
+// and stops the background GHE validation retries.
+func (p *GitHubProxy) StartContext(ctx context.Context) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	p.checkGHEHosts()
 	ln, err := net.Listen("tcp", p.listenAddr)
 	if err != nil {
 		return fmt.Errorf("listen %s: %w", p.listenAddr, err)
 	}
 	defer func() { _ = ln.Close() }()
+	p.watchGHETrust(ctx)
+	go func() {
+		<-ctx.Done()
+		_ = ln.Close()
+	}()
 	p.logger.Info("proxy listening", "addr", p.listenAddr)
 
 	for {
@@ -163,6 +177,10 @@ func (p *GitHubProxy) handleTransparentTLS(conn net.Conn, peeked []byte) {
 	}
 
 	guardName := p.guardIdentity(conn, agentName)
+	if reason := p.gheRefusal(host, guardName); reason != "" {
+		p.logger.Debug("proxy: transparent TLS to unvalidated GHE host refused", "agent", agentName, "host", host)
+		return
+	}
 	if reason := p.transparentSNIRefusal(host, guardName); reason != "" {
 		// Loopback is a client that ignored NO_PROXY, as in refuseTunnel:
 		// refused without counting a violation.
@@ -226,7 +244,11 @@ func (p *GitHubProxy) handleTransparentTLS(conn net.Conn, peeked []byte) {
 	}
 	defer func() { _ = tlsClientConn.Close() }()
 
-	upstreamConn, err := p.dialUpstreamTLS(host+":443", host, upstreamDialTimeout)
+	dialTLS := p.dialUpstreamTLS
+	if p.interceptDial != nil {
+		dialTLS = p.interceptDial
+	}
+	upstreamConn, err := dialTLS(host+":443", host, upstreamDialTimeout)
 	if err != nil {
 		p.logger.Error("transparent proxy upstream dial failed", "host", host, "error_class", classifyDialError(err), "error", err)
 		return
@@ -237,7 +259,7 @@ func (p *GitHubProxy) handleTransparentTLS(conn net.Conn, peeked []byte) {
 		p.relayLanePushGuarded(tlsClientConn, upstreamConn, host, agentName)
 		return
 	}
-	p.proxyHTTPHost(tlsClientConn, upstreamConn, host, agentName, mode, caps)
+	p.proxyHTTPHostFor(tlsClientConn, upstreamConn, host, agentName, guardName, mode, caps)
 }
 
 // attributeTransparentConn names the agent behind an iptables-redirected
@@ -508,6 +530,11 @@ func (p *GitHubProxy) handleConnectDirect(conn net.Conn, r *http.Request) {
 	// still terminated so its pushes can be checked (#20637, #20837,
 	// lanePushGuardOnly).
 	guardName := p.guardIdentity(conn, agentName)
+	if reason := p.gheRefusal(host, guardName); reason != "" {
+		p.logger.Debug("proxy: CONNECT to unvalidated GHE host refused", "agent", agentName, "host", host)
+		_, _ = fmt.Fprintf(conn, "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n%s\n", reason)
+		return
+	}
 	if !NeedsInspection(host) && !p.hostNeedsMITMFor(host, agentName) && !p.lanePushGuardOnly(host, guardName) {
 		if p.innerSNIPeekApplies(r.Host, guardName) {
 			// IP literal or unregistered alias: read the inner ClientHello
@@ -524,7 +551,7 @@ func (p *GitHubProxy) handleConnectDirect(conn net.Conn, r *http.Request) {
 		p.logger.Error("proxy CONNECT response write failed", "error", err)
 		return
 	}
-	p.interceptConnect(conn, conn, r.Host, host, agentName)
+	p.interceptConnect(conn, conn, r.Host, host, agentName, guardName)
 }
 
 // proxyHTTP reads HTTP requests from the client, checks them against

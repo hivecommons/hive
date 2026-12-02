@@ -15,7 +15,9 @@
 // login yet (linuxfoundation/insights#2573). ContributorByGitHubLogin is the
 // seam for that route: it reports ErrNoLoginRoute until the route exists, and
 // callers fall back to matching a login against project leaderboards,
-// locally, so no login is ever sent.
+// locally, so no login is ever sent. Likewise there is no route that maps a
+// repository to its project: ListProjects reads the project listing, with
+// each project's repository URLs, for the caller to match locally.
 package lfxinsights
 
 import (
@@ -49,6 +51,12 @@ const (
 	DefaultMaxPages = 10
 	// MaxPageSize is the largest pageSize the API accepts.
 	MaxPageSize = 200
+	// ListPageSize is the pageSize of the project listing. Each project
+	// carries its repository URLs, so a page is kept well under the
+	// response size bound.
+	ListPageSize = 100
+	// DefaultListMaxPages bounds the pages read from the project listing.
+	DefaultListMaxPages = 100
 	// DefaultRateLimitBackoff is the pause after a 429 without a usable
 	// Retry-After.
 	DefaultRateLimitBackoff = 5 * time.Minute
@@ -307,6 +315,85 @@ func (c *Client) fetchOrganization(ctx context.Context, slug string) (Organizati
 	}
 	c.store(key, out, nil)
 	return out, nil
+}
+
+// ProjectRepositories is one project of the project listing with the URLs of
+// its repositories, the part the hub needs to map a repo to its project.
+type ProjectRepositories struct {
+	Slug         string              `json:"slug"`
+	Name         string              `json:"name"`
+	Repositories []ProjectRepository `json:"repositories"`
+}
+
+// ProjectRepository is one repository of a project.
+type ProjectRepository struct {
+	URL string `json:"url"`
+}
+
+// ListProjects reads the project listing (GET /v1-alpha/projects), each
+// project with its repository URLs, following nextCursor for up to maxPages
+// pages of ListPageSize. Pages are read one after another, each one spending
+// a request from the hourly budget. The API has no route that maps one
+// repository to its project, so callers match repository URLs against this
+// listing locally: nothing about the caller's repositories is sent.
+//
+// The answer is not cached here; the caller owns its refresh period.
+// truncated reports that maxPages ran out while the API had more pages. Any
+// failed page fails the whole listing, so a caller never mistakes half a
+// listing for the full one.
+func (c *Client) ListProjects(ctx context.Context, maxPages int) (projects []ProjectRepositories, truncated bool, err error) {
+	if maxPages <= 0 {
+		maxPages = DefaultListMaxPages
+	}
+	chunk, err := c.ListProjectsFrom(ctx, "", maxPages)
+	if err != nil {
+		return nil, false, err
+	}
+	return chunk.Projects, chunk.NextCursor != "", nil
+}
+
+// ProjectListChunk is a run of pages of the project listing.
+type ProjectListChunk struct {
+	// Projects are the projects of the pages read.
+	Projects []ProjectRepositories
+	// NextCursor is where the listing continues: the cursor of the first
+	// page not read. Empty when the listing is done.
+	NextCursor string
+	// Pages is the number of pages read, each one request.
+	Pages int
+}
+
+// ListProjectsFrom reads up to maxPages pages of the project listing,
+// starting at cursor ("" for the first page). It lets a caller walk a
+// listing larger than one hour's budget across several calls: pass the
+// returned NextCursor back to continue. The API's cursor is a row offset
+// that stays valid from one call to the next.
+//
+// On a failed page the chunk still holds the pages read before it, and
+// NextCursor is the failed page's cursor, so the caller can keep that
+// progress and retry from there.
+func (c *Client) ListProjectsFrom(ctx context.Context, cursor string, maxPages int) (ProjectListChunk, error) {
+	route := "/" + APIVersion + "/projects"
+	chunk := ProjectListChunk{NextCursor: cursor}
+	for chunk.Pages < maxPages {
+		q := url.Values{}
+		q.Set("pageSize", strconv.Itoa(ListPageSize))
+		if chunk.NextCursor != "" {
+			q.Set("cursor", chunk.NextCursor)
+		}
+		var p page[ProjectRepositories]
+		if err := c.get(ctx, route, q, &p); err != nil {
+			return chunk, err
+		}
+		chunk.Pages++
+		chunk.Projects = append(chunk.Projects, p.Data...)
+		if p.NextCursor == nil || *p.NextCursor == "" {
+			chunk.NextCursor = ""
+			return chunk, nil
+		}
+		chunk.NextCursor = *p.NextCursor
+	}
+	return chunk, nil
 }
 
 // FindContributor returns the entry whose verified GitHub handles include
