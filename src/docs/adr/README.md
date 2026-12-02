@@ -80,3 +80,4 @@ sequencing; ADR-0019/0025 give their current action/mode contract first.
 - [ADR-0024: Provider credential lifecycle](0024-provider-credential-lifecycle.md) — **Proposed**, not a credential-pool or refresh-service setup guide.
 - [ADR-0025: One stage engine derives and writes every `stage/*` label](0025-central-stage-engine.md)
 - [ADR-0026: Sandbox runtime selection](0026-sandbox-runtime-selection.md) (Accepted — phase 1 implemented, runtime opt-in)
+- [ADR-0027: Hybrid wire and transcript cost accounting](0027-hybrid-wire-and-transcript-cost-accounting.md) — **Proposed**, design only; no phase is started.
