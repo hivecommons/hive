@@ -11,6 +11,21 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-02 (v5.421.0)
+
+### Added
+
+- **Agent cards name where OMP and Gemini CLI agents are signed in.** An OMP agent on a fleet auth broker (`OMP_AUTH_BROKER_URL`) now says its account is held by the auth broker and names the broker's host, without contacting the broker. A Gemini CLI agent shows the sign-in the CLI actually uses (the auth type saved in `.gemini/settings.json`, else its environment), so an agent switched to a Gemini or Vertex AI express-mode key shows "API key (no account login)" instead of a Google account left over from an earlier login. Omnigent agents keep showing only their GitHub account: hive runs Omnigent with `--server local`, and a saved remote-server login is not the account its local harness uses. Still visible only to write access and above ([#21065](https://github.com/hivecommons/hive/issues/21065)).
+- **Opt-in wire usage ledger (ADR-0027 phase P1).** `tokens.wire_ledger.enabled` (env `HIVE_WIRE_USAGE_LEDGER`) makes the GitHub proxy append one metadata-only row per inference request it carries to `<metrics dir>/wire-usage/ledger.jsonl`: the ledger's own request id, agent, backend, provider, model, input/output/cache token counts, start and end time, outcome, attempt count and the upstream request id when one is present. Streaming requests emit one row at completion, retries fold into the same row, and a cancelled or failed request emits one row with `outcome: error` and the tokens observed so far. It records no prompt, completion, tool content, header, URL or credential; it changes no allow/deny decision and no usage total, and the token collector does not read it in this phase. A ledger write failure is logged locally and never delays or fails the proxied request. Off by default; nothing changes for operators who do not enable it ([#21093](https://github.com/hivecommons/hive/issues/21093), [ADR-0027](src/docs/adr/0027-hybrid-wire-and-transcript-cost-accounting.md)).
+- Add an opt-in `governor.rotation.auth_failover` policy (disabled by default) for approving per-agent fallback backend/model routes for use when a provider needs a new login; it is validated at boot but does not switch any agent yet (#21110).
+
+### Fixed
+
+- The ioscan injection classifier now reads its endpoint API key for each call instead of once at startup, so a key rotated in Settings → Model Gateways, `governor.litellm` or its key file takes effect on the next call; before, the endpoint answered 401 and fail-closed withheld untrusted text until a restart. A 401 or 403 from the classifier endpoint now logs a fix hint naming the API key instead of the model ([#21057](https://github.com/hivecommons/hive/issues/21057)).
+- The review-thread monitor no longer reports a PR it can no longer see as a repeated runtime error ([#21087](https://github.com/hivecommons/hive/issues/21087)). A PR that was closed or deleted between enumeration and the monitor's pass (or whose repository dropped out of the installation's visibility) is now skipped quietly instead of logging a per-PR WARN that filed as `unclassified_error_repeated`; other per-PR fetch failures are still reported, now under the low-severity `github_fetch_transient` class, and a 401 Bad credentials answer stops the pass after the first failure instead of stamping one WARN per open PR (the single WARN still lands under the local-only `github_credentials_rejected` class).
+- Upstream watch no longer files `upstream/port` issues for upstream PRs whose head repository is the watching fork itself (#21109).
+- Agent `connections:` entries with `type: mcp` now load on the `claude` backend and on inference backends that launch through it. Hive used to append `--mcp-server '<uri>'`, a flag the Claude CLI does not have, so no MCP connection ever loaded. Hive now passes one `--mcp-config` JSON argument: `http(s)://` URIs become HTTP servers and `stdio:///path args` URIs become stdio servers. `auth.type: env` adds an `Authorization: Bearer ${VAR}` header that the CLI expands at connect time, so the token stays out of the launch command. See [agent configuration](src/docs/agent-configuration.md#mcp-connections).
+
 ## 2026-12-02 (v5.420.0)
 
 ### Added
