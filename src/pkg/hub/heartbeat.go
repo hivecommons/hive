@@ -273,6 +273,7 @@ type HeartbeatPayload struct {
 	StartedAt                    string                          `json:"started_at,omitempty"`
 	OpenFDs                      int                             `json:"open_fds,omitempty"`
 	FDSoftLimit                  uint64                          `json:"fd_soft_limit,omitempty"`
+	DataVolume                   *spoke.DataVolumeReport         `json:"data_volume,omitempty"`
 	Reporter                     string                          `json:"reporter,omitempty"`
 	AdvisoryLastPostedAt         string                          `json:"advisory_last_posted_at,omitempty"`
 	AdvisoryError                string                          `json:"advisory_error,omitempty"`

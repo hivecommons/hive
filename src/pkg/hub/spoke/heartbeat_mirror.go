@@ -145,6 +145,7 @@ var heartbeatMirrorFieldPolicy = map[string]mirrorFieldPolicy{
 	"Leaderboard":            mirrorFieldMirrored,
 	"OpenFDs":                mirrorFieldMirrored,
 	"FDSoftLimit":            mirrorFieldMirrored,
+	"DataVolume":             mirrorFieldMirrored,
 	"Health":                 mirrorFieldMirrored,
 	"DashboardURL":           mirrorFieldMirrored,
 	"SnapshotURL":            mirrorFieldMirrored,
