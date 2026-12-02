@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-02 (v6.79.1)
+
+### Changed
+
+- images: bump copilot 1.0.88 -> 1.0.118 (#21045)
+
 ## 2026-12-02 (v6.79.0)
 
 ### Added

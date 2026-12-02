@@ -1,1 +1,0 @@
-- images: bump copilot 1.0.88 -> 1.0.118 (#21045)
