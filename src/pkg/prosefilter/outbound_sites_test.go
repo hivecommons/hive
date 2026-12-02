@@ -181,6 +181,7 @@ var outboundSites = map[string]outboundSite{
 	"proxy.(*GitHubProxy).handleInferenceRequest":        machine(reasonModelPrompt),
 	"proxy.(*GitHubProxy).inferenceTranslatorHandlerFor": machine(reasonModelPrompt),
 	"proxy.(*GitHubProxy).retryInferenceOnAuthFailure":   machine(reasonModelPrompt),
+	"proxy.(*GitHubProxy).getPRAuthorGraphQL":            machine(reasonStateOnly),
 	"proxy.defaultGraphQLLookup":                         machine(reasonStateOnly),
 	"proxy.forwardToInference":                           machine(reasonModelPrompt),
 	"proxy.retryInferenceOnOverload":                     machine(reasonModelPrompt),
