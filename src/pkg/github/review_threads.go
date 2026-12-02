@@ -3,7 +3,9 @@ package github
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
@@ -269,6 +271,23 @@ const reviewThreadsQuery = `query($owner: String!, $repo: String!, $number: Int!
   }
 }`
 
+// errReviewThreadsPRGone marks a PR the thread query can no longer see: it was
+// closed, merged and deleted, or its repository dropped out of what the
+// installation can read, between the enumeration that produced the actionable
+// list and this pass. Nothing is left to reconcile, so this is an expected
+// condition, not a fetch failure (hivecommons/hive#21087).
+var errReviewThreadsPRGone = errors.New("pull request no longer visible")
+
+// reviewThreadsPRGone reports whether err says the PR itself is gone rather
+// than the fetch failing. GraphQL answers a PR it cannot resolve with a
+// NOT_FOUND error (or a null pullRequest, which fetchReviewThreads wraps in
+// errReviewThreadsPRGone). A stale enumeration is the common cause; logging it
+// at WARN once per PR per pass made a single closed PR (or a repository the
+// installation lost) file as a repeated unclassified error.
+func reviewThreadsPRGone(err error) bool {
+	return errors.Is(err, errReviewThreadsPRGone) || isGraphQLNotFound(err)
+}
+
 // fetchReviewThreads returns every review thread on owner/repo#number plus
 // the PR's head ref, following reviewThreads pagination.
 func (c *Client) fetchReviewThreads(ctx context.Context, owner, repo string, number int) (headRef string, threads []rawReviewThread, err error) {
@@ -297,7 +316,7 @@ func (c *Client) fetchReviewThreads(ctx context.Context, owner, repo string, num
 		}
 		pr := data.Repository.PullRequest
 		if pr == nil {
-			return "", nil, fmt.Errorf("%s/%s#%d: pull request not found", owner, repo, number)
+			return "", nil, fmt.Errorf("%s/%s#%d: %w", owner, repo, number, errReviewThreadsPRGone)
 		}
 		headRef = pr.HeadRefName
 		threads = append(threads, pr.ReviewThreads.Nodes...)
@@ -364,7 +383,10 @@ func adoptedByHiveLabel(labels []string) bool {
 // this skips the GraphQL round trip entirely when review_bots is off. A PR
 // whose thread fetch fails is logged and omitted (omission means "no attempt
 // this pass", the safe direction); it is not an error for the report as a
-// whole.
+// whole. A PR that is simply gone (closed/deleted since enumeration, or its
+// repo no longer visible) is skipped without a WARN, and a 401 stops the pass
+// after the first WARN because every later PR would fail identically
+// (hivecommons/hive#21087).
 func (c *Client) CollectReviewThreads(ctx context.Context, prs []PullRequest, now time.Time) ReviewThreadsReport {
 	report := ReviewThreadsReport{GeneratedAt: now.UTC().Format(time.RFC3339), PRs: []ReviewThreadPR{}}
 	if c == nil {
@@ -391,11 +413,30 @@ func (c *Client) CollectReviewThreads(ctx context.Context, prs []PullRequest, no
 		owner, repoName := c.splitRepo(pr.Repo)
 		headRef, raw, err := c.fetchReviewThreads(ctx, owner, repoName, pr.Number)
 		if err != nil {
+			if reviewThreadsPRGone(err) {
+				// A PR that left the open list between enumeration and this
+				// pass (closed/deleted, or its repo no longer visible to the
+				// installation) has nothing to reconcile. Keep it out of the
+				// fleet feed instead of filing a closed PR as a defect.
+				if c.logger != nil {
+					c.logger.Debug("review-thread monitor: PR no longer visible, skipped",
+						"repo", pr.Repo, "number", pr.Number, "error", err)
+				}
+				continue
+			}
 			c.warn("review-thread monitor: thread fetch failed, PR skipped this pass",
 				"repo", pr.Repo, "number", pr.Number, "error", err)
 			if isRateLimitErr(err) {
 				c.refreshRateLimitCache(ctx)
 				break // the rest of the pass would only burn budget
+			}
+			if githubStatusError(err, http.StatusUnauthorized) {
+				// GitHub rejected the credential, so every remaining PR would
+				// get the same 401 and log the same WARN. One pass over a
+				// revoked token used to stamp one observation per open PR
+				// (hivecommons/hive#21087); the single WARN above still lands
+				// under github_credentials_rejected.
+				break
 			}
 			continue
 		}
