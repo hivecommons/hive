@@ -795,6 +795,16 @@ var benignSubstrings = []string{
 	// ModelIDNormalizations, not a repeated runtime defect
 	// (hivecommons/hive#20716).
 	"rewrote a claude model id to the naming convention of the agent's backend",
+	// The dashboard write paths (src/pkg/dashboard/api_model_id_conventions.go
+	// noteModelIDNormalization) apply the same rewrite when an operator saves
+	// or switches an agent onto a model id in the other CLI's spelling, and
+	// warn once per save alongside the per-agent banner and the response
+	// warning. Repeated saves from the dashboard crossed the repeat threshold
+	// (13 in 10m), but the id the CLI accepts is what was stored — the repair
+	// working as designed, not a runtime defect (hivecommons/hive#20940).
+	// "failed to apply normalized model" and "failed to persist normalized
+	// model to agent overlay" stay reportable.
+	"rewrote a claude model id to the backend's naming convention",
 	// The inference translator (src/crux/proxy/github_proxy_inference.go)
 	// refuses every request from an agent with neither an agent model nor a
 	// gateway default_model, and names the remedy on the agent's dashboard
