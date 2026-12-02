@@ -1,0 +1,1 @@
+- Dashboard GitHub auth, rate-limit and system alert banners can now be dismissed, and carry a remediation hint (#21113).
