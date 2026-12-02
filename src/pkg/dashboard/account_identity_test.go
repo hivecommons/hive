@@ -187,6 +187,9 @@ type identityStatusesRuntime struct {
 
 func (r identityStatusesRuntime) AllStatuses() map[string]*crux.Process { return r.procs }
 
+// No runtime token: use the fake environment token set by identityFixture.
+func (identityStatusesRuntime) CopilotToken() string { return "" }
+
 func TestAgentsIdentityUsesRuntimeBackendAndModel(t *testing.T) {
 	s := identityFixture(t)
 	s.deps.Config.Governor.Gateways = []config.GatewayConfig{{
