@@ -299,6 +299,54 @@ else
   printf '%s\n' "$output" | sed 's/^/      | /'
 fi
 
+# --- #21119: the lookup failing must not erase a provable mismatch --------
+#
+# The squash of #21104 landed author=clubanderson while its branch commit
+# 3aa361df was authored and signed off as Karibhou's GitHub noreply. The gate
+# above would have rejected it, but in CI the commits API answered nothing
+# (tokenless, rate-limited) and the degraded path passed it. A noreply author
+# address names its account structurally, so with the API unreachable the gate
+# must still see the different person.
+git checkout -q -b noreplyforeign "$base_sha"
+echo nf > nf.txt
+git add nf.txt
+GIT_AUTHOR_NAME='Karibhou' GIT_AUTHOR_EMAIL='157208370+Karibhou@users.noreply.github.com' \
+  git commit -q -m "contributor change on an owner-authored PR" \
+  -m "Signed-off-by: Karibhou <157208370+Karibhou@users.noreply.github.com>"
+noreplyforeign_sha=$(git rev-parse HEAD)
+
+set +e
+output=$(DCO_GITHUB_API_URL='http://127.0.0.1:1' bash "$CHECKER" "$base_sha" noreplyforeign clubanderson 2>&1)
+rc=$?
+set -e
+if [ "$rc" -eq 1 ] && printf '%s\n' "$output" | grep -q "^FAIL ${noreplyforeign_sha} foreign-signoff"; then
+  pass "a noreply author's foreign sign-off is caught even when the lookup API is down (the #21104 shape)"
+else
+  bad "an unreachable API silently passed a different person's noreply sign-off (rc=${rc})"
+  printf '%s\n' "$output" | sed 's/^/      | /'
+fi
+
+# The same fallback must not block the legitimate case: the author's own
+# noreply on their own PR, with the API down.
+git checkout -q -b noreplyown "$base_sha"
+echo no > no.txt
+git add no.txt
+GIT_AUTHOR_NAME='Alice' GIT_AUTHOR_EMAIL='12345+alice@users.noreply.github.com' \
+  git commit -q -m "contributor change on their own PR" \
+  -m "Signed-off-by: Alice <12345+alice@users.noreply.github.com>"
+noreplyown_sha=$(git rev-parse HEAD)
+
+set +e
+output=$(DCO_GITHUB_API_URL='http://127.0.0.1:1' bash "$CHECKER" "$base_sha" noreplyown alice 2>&1)
+rc=$?
+set -e
+if [ "$rc" -eq 0 ]; then
+  pass "the author's own noreply still passes when the lookup API is down"
+else
+  bad "the fallback wrongly blocked an author's own noreply (rc=${rc})"
+  printf '%s\n' "$output" | sed 's/^/      | /'
+fi
+
 # The same generalisation for a plain address, not just a noreply.
 git checkout -q -b foreignplain "$base_sha"
 echo fp > fp.txt

@@ -117,6 +117,12 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_AUTHOR_LOGIN: ${{ github.event.pull_request.user.login }}
           LANDED_REFS: origin/${{ github.event.repository.default_branch }}
+          # contents: read (workflow permissions) also covers the commit
+          # author-login lookup in lib-dco-identity.sh. Tokenless, that call
+          # is rate-limited from the runner's shared IP and returns nothing,
+          # which used to degrade the verdict to a pass on a different
+          # person's sign-off (#21119, the squash of #21104).
+          GITHUB_TOKEN: ${{ github.token }}
           # The hive labels a role/trusted PR whose head mixes the
           # contributor's commits with its own self-signed ones and merges it
           # with a merge commit; the script then accepts a bot-authored,
