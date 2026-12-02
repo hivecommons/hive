@@ -32,7 +32,7 @@ func (s *Server) handleProvidersHeadroom(w http.ResponseWriter, r *http.Request)
 	}
 	usedBy := s.usageProvidersUsedBy(backends)
 	spend := s.gatewaySpend(backends)
-	// Owner-only route, so the viewer already has write access; the check
+	// Write-tier route, so the viewer already has write access; the check
 	// is repeated so the identity can never ride along if this gate changes.
 	// Only identities already resolved are attached: serving readings never
 	// reads credentials or calls GitHub (GET /api/agents/identity does).
