@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-02 (v6.79.0)
+
+### Added
+
+- Hives now clean up their own `/data` automatically. A periodic janitor removes worktrees of merged or deleted branches, old tool-cache and tmp files, rotated logs, old CLI transcripts and the directories of removed agents, and never touches config, credentials, beads or the knowledge store. It supports dry-run and reports bytes and files freed, plus the current `/data` size and file count, on `/api/status`. A size guard runs it immediately and warns on the dashboard and in hub fleet alerts when `/data` passes 80% of its volume. On the hub, deprovisioning frees the hive's CephFS volume, and idle unclaimed slots that hold stale data are reset to a clean volume. The existing session-state prunes, which had only run at startup, now run every interval too ([#20927](https://github.com/hivecommons/hive/issues/20927)).
+
+### Fixed
+
+- fix: review-feedback replies and other agent-posted comments now end with the `-- hive: agent=... backend=... model=...` attribution trailer, stamped at the GitHub proxy from the calling agent's identity (#20980)
+
 ## 2026-12-02 (v6.78.2)
 
 ### Fixed
