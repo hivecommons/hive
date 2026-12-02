@@ -281,6 +281,26 @@ func matchesAgent(set map[string]bool, name string) bool {
 	return set[replicaSuffix.ReplaceAllString(name, "")]
 }
 
+// sortOldestFirst orders orphan candidates by directory mtime so a capped
+// run drains the oldest orphans first. A stat failure leaves the entry in
+// place; the cap still bounds the run.
+func sortOldestFirst(paths []string) {
+	mod := make(map[string]time.Time, len(paths))
+	for _, p := range paths {
+		if st, err := os.Stat(p); err == nil {
+			mod[p] = st.ModTime()
+		}
+	}
+	sort.SliceStable(paths, func(i, j int) bool {
+		ti, iok := mod[paths[i]]
+		tj, jok := mod[paths[j]]
+		if !iok || !jok {
+			return false
+		}
+		return ti.Before(tj)
+	})
+}
+
 // selectOrphans picks per-agent directories of agents the operator removed
 // (config removed_agents, the tombstones) that are not configured again and
 // have been idle past the retention. It needs that positive evidence: a
@@ -320,9 +340,20 @@ func (sel *selector) selectOrphans(ctx context.Context, emit func(candidate)) {
 		}
 		const percent = 100
 		if len(picked) > 0 && len(picked)*percent > dirs*sel.s.OrphanMaxFractionPercent {
-			sel.warn("data janitor: orphan rule would remove too many agent dirs, skipping root",
-				"root", root, "orphans", len(picked), "dirs", dirs, "max_percent", sel.s.OrphanMaxFractionPercent)
-			continue
+			// Drain instead of skip: the old all-or-nothing guard protected
+			// a root with its own backlog — a spoke whose agents dir had
+			// drifted to mostly orphans never reclaimed any of them, because
+			// the guard tripped on every run. Cap this run at the configured
+			// share of the root's agent dirs, oldest first; each subsequent
+			// run drains the rest, so the backlog always shrinks.
+			max := dirs * sel.s.OrphanMaxFractionPercent / percent
+			if max < 1 {
+				max = 1
+			}
+			sortOldestFirst(picked)
+			sel.warn("data janitor: orphan rule capping removals to drain root gradually",
+				"root", root, "orphans", len(picked), "removing", max, "dirs", dirs, "max_percent", sel.s.OrphanMaxFractionPercent)
+			picked = picked[:max]
 		}
 		for _, p := range picked {
 			emit(candidate{rule: RuleOrphans, path: p})
