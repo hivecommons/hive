@@ -1,0 +1,112 @@
+package hub
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestHostedPodObservation(t *testing.T) {
+	tests := []struct {
+		name, pods, events  string
+		ready               bool
+		reason, node, mount string
+	}{
+		{"zero pods", `{"items":[]}`, ``, false, "No hive pods", "", ""},
+		{"sidecar ready", `{"items":[{"metadata":{"name":"hive-a","uid":"u"},"spec":{"nodeName":"node-a"},"status":{"containerStatuses":[{"name":"sidecar","ready":true},{"name":"hive","ready":false,"state":{"waiting":{"reason":"CrashLoopBackOff"}}}]}}]}`, ``, false, "CrashLoopBackOff", "node-a", ""},
+		{"hive ready", `{"items":[{"metadata":{"name":"hive-a"},"status":{"containerStatuses":[{"name":"hive","ready":true},{"name":"sidecar","ready":false}]}}]}`, ``, true, "", "", ""},
+		{"failed mount", `{"items":[{"metadata":{"name":"hive-a","uid":"u"},"spec":{"nodeName":"node-a"},"status":{"phase":"Pending"}}]}`, `{"items":[{"reason":"FailedMount","message":"CSI unavailable","involvedObject":{"kind":"Pod","name":"hive-a","uid":"u"}}]}`, false, "FailedMount: CSI unavailable", "node-a", "FailedMount: CSI unavailable"},
+		{"old pod event ignored", `{"items":[{"metadata":{"name":"hive-a","uid":"new"},"spec":{"nodeName":"node-a"},"status":{"phase":"Pending"}}]}`, `{"items":[{"reason":"FailedMount","message":"old","involvedObject":{"kind":"Pod","name":"hive-a","uid":"old"}}]}`, false, "Pending", "node-a", ""},
+		{"terminating ready pod", `{"items":[{"metadata":{"name":"hive-a","deletionTimestamp":"2026-01-01T00:00:00Z"},"status":{"containerStatuses":[{"name":"hive","ready":true}]}}]}`, ``, false, "No ready hive pods", "", ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			obs, err := observeHostedPods([]byte(tc.pods), []byte(tc.events), "c", "ns")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if obs.ready != tc.ready || obs.reason != tc.reason || obs.node != tc.node || obs.mounts["node-a"] != tc.mount {
+				t.Fatalf("observation = %+v", obs)
+			}
+		})
+	}
+	if _, err := observeHostedPods([]byte(`{`), nil, "c", "ns"); err == nil {
+		t.Fatal("invalid pod JSON accepted")
+	}
+}
+
+func TestHostedPodHealthLifecycleAndCorrelation(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	tracker := newHostedPodHealthTracker(15 * time.Minute)
+	present := map[string]bool{"a": true, "b": true, "c": true}
+	mount := func(cluster, node string) hostedPodObservation {
+		return hostedPodObservation{cluster: cluster, namespace: "ns", node: node, reason: "FailedMount: disk", mounts: map[string]string{node: "FailedMount: disk"}}
+	}
+	observations := map[string]hostedPodObservation{"a": mount("one", "node"), "b": mount("one", "node"), "c": mount("two", "node")}
+	if got := tracker.update(now, present, observations); len(got) != 0 {
+		t.Fatalf("early incidents: %+v", got)
+	}
+	if got := tracker.update(now.Add(14*time.Minute), present, nil); len(got) != 0 {
+		t.Fatalf("premature incidents: %+v", got)
+	}
+	got := tracker.update(now.Add(15*time.Minute), present, nil)
+	if len(got) != 3 || !got["a"].CSICorrelated || !got["b"].CSICorrelated || got["c"].CSICorrelated || got["a"].Node != "node" || !got["a"].Since.Equal(now) {
+		t.Fatalf("incidents: %+v", got)
+	}
+	got = tracker.update(now.Add(16*time.Minute), present, map[string]hostedPodObservation{"a": {ready: true}})
+	if _, ok := got["a"]; ok || got["b"].CSICorrelated {
+		t.Fatalf("recovery did not clear incident/correlation: %+v", got)
+	}
+	got = tracker.update(now.Add(17*time.Minute), map[string]bool{"a": true, "c": true}, map[string]hostedPodObservation{"a": mount("one", "node")})
+	if _, ok := got["b"]; ok {
+		t.Fatalf("deleted hive retained: %+v", got)
+	}
+	if _, ok := got["a"]; ok {
+		t.Fatalf("new incident inherited timer: %+v", got)
+	}
+	got = tracker.update(now.Add(32*time.Minute), map[string]bool{"a": true, "c": true}, nil)
+	if !got["a"].Since.Equal(now.Add(17 * time.Minute)) {
+		t.Fatalf("new incident start = %v", got["a"].Since)
+	}
+}
+
+func TestHostedPodHealthThreshold(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		want  time.Duration
+	}{{"", 15 * time.Minute}, {"bad", 15 * time.Minute}, {"0s", 15 * time.Minute}, {"3m", 3 * time.Minute}} {
+		t.Setenv("HIVE_HOSTED_POD_NO_READY_THRESHOLD", tc.value)
+		if got := hostedPodHealthThreshold(); got != tc.want {
+			t.Errorf("%q: %v, want %v", tc.value, got, tc.want)
+		}
+	}
+	if !strings.Contains(hostedPodDetail("FailedMount", "unavailable"), "unavailable") {
+		t.Fatal("event detail omitted")
+	}
+}
+
+func TestHostedPodHealthPersistenceAndEventError(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	path := filepath.Join(t.TempDir(), "state.json")
+	tracker := newHostedPodHealthTracker(time.Minute)
+	obs := hostedPodObservation{cluster: "c", namespace: "ns", node: "node", reason: "FailedMount: volume", podIdentity: "pod-uid", mounts: map[string]string{"node": "FailedMount: volume"}}
+	tracker.update(now, map[string]bool{"a": true, "b": true}, map[string]hostedPodObservation{"a": obs, "b": obs})
+	if err := tracker.save(path); err != nil {
+		t.Fatal(err)
+	}
+	restored := newHostedPodHealthTracker(time.Minute)
+	if err := restored.load(path); err != nil {
+		t.Fatal(err)
+	}
+	unknown := hostedPodObservation{cluster: "c", namespace: "ns", podIdentity: "pod-uid", reason: "Pending", eventsUnknown: true}
+	got := restored.update(now.Add(time.Minute), nil, map[string]hostedPodObservation{"a": unknown})
+	if !got["a"].Since.Equal(now) || !got["a"].CSICorrelated || got["a"].Reason != "FailedMount: volume" {
+		t.Fatalf("restored incident: %+v", got)
+	}
+	unknown.podIdentity = "new-pod"
+	got = restored.update(now.Add(2*time.Minute), nil, map[string]hostedPodObservation{"a": unknown})
+	if got["a"].CSICorrelated || got["a"].Reason != "Pending" {
+		t.Fatalf("old pod event retained: %+v", got)
+	}
+}

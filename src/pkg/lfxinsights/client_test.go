@@ -570,3 +570,68 @@ func TestListProjectsBoundedAndFailsWhole(t *testing.T) {
 		t.Fatalf("no token = %v", err)
 	}
 }
+
+// TestListProjectsFromContinuesAcrossCalls walks a listing in chunks: each
+// call reads at most maxPages pages from the cursor it is given, and returns
+// the cursor to continue from, so a listing larger than one call's budget is
+// read in full over several calls. A failed page keeps the pages read before
+// it and returns the failed page's cursor.
+func TestListProjectsFromContinuesAcrossCalls(t *testing.T) {
+	const total = 5
+	var mu sync.Mutex
+	failAt := -1
+	c, api, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		off := 0
+		if cur := r.URL.Query().Get("cursor"); cur != "" {
+			_, _ = fmt.Sscanf(cur, "off-%d", &off)
+		}
+		mu.Lock()
+		fail := off == failAt
+		mu.Unlock()
+		if fail {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		next := "null"
+		if off+1 < total {
+			next = fmt.Sprintf(`"off-%d"`, off+1)
+		}
+		_, _ = fmt.Fprintf(w, `{"data":[{"slug":"p%d","name":"P","repositories":[]}],"nextCursor":%s}`, off, next)
+	}, nil)
+
+	var slugs []string
+	cursor := ""
+	for calls := 0; ; calls++ {
+		if calls > total {
+			t.Fatal("the walk never finished")
+		}
+		chunk, err := c.ListProjectsFrom(context.Background(), cursor, 2)
+		if err != nil {
+			t.Fatalf("chunk %d: %v", calls, err)
+		}
+		if chunk.Pages > 2 {
+			t.Fatalf("chunk %d read %d pages, want at most 2", calls, chunk.Pages)
+		}
+		for _, p := range chunk.Projects {
+			slugs = append(slugs, p.Slug)
+		}
+		if chunk.NextCursor == "" {
+			break
+		}
+		cursor = chunk.NextCursor
+	}
+	if want := []string{"p0", "p1", "p2", "p3", "p4"}; fmt.Sprint(slugs) != fmt.Sprint(want) {
+		t.Fatalf("walked %v, want %v", slugs, want)
+	}
+	if api.count() != total {
+		t.Fatalf("requests = %d, want %d (one per page)", api.count(), total)
+	}
+
+	mu.Lock()
+	failAt = 3
+	mu.Unlock()
+	chunk, err := c.ListProjectsFrom(context.Background(), "off-1", 5)
+	if err == nil || chunk.Pages != 2 || len(chunk.Projects) != 2 || chunk.NextCursor != "off-3" {
+		t.Fatalf("failed page: chunk %+v, err %v; want the 2 pages before it and its cursor", chunk, err)
+	}
+}

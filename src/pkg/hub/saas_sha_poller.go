@@ -858,6 +858,7 @@ func (s *HubServer) pollLatestSHAsTick(ctx context.Context, now time.Time) {
 	s.reconcileHostAliasesIfDue()
 	s.reconcileStartupProbeIfDue()
 	s.reapOrphanedPodsIfDue()
+	s.prepullUpgradeImagesIfDue()
 	s.retireExpiredGenerationsIfDue()
 	s.sweepExpiredAccessIfDue()
 	s.replenishPoolsIfDue()

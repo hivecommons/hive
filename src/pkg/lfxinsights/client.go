@@ -345,25 +345,55 @@ func (c *Client) ListProjects(ctx context.Context, maxPages int) (projects []Pro
 	if maxPages <= 0 {
 		maxPages = DefaultListMaxPages
 	}
+	chunk, err := c.ListProjectsFrom(ctx, "", maxPages)
+	if err != nil {
+		return nil, false, err
+	}
+	return chunk.Projects, chunk.NextCursor != "", nil
+}
+
+// ProjectListChunk is a run of pages of the project listing.
+type ProjectListChunk struct {
+	// Projects are the projects of the pages read.
+	Projects []ProjectRepositories
+	// NextCursor is where the listing continues: the cursor of the first
+	// page not read. Empty when the listing is done.
+	NextCursor string
+	// Pages is the number of pages read, each one request.
+	Pages int
+}
+
+// ListProjectsFrom reads up to maxPages pages of the project listing,
+// starting at cursor ("" for the first page). It lets a caller walk a
+// listing larger than one hour's budget across several calls: pass the
+// returned NextCursor back to continue. The API's cursor is a row offset
+// that stays valid from one call to the next.
+//
+// On a failed page the chunk still holds the pages read before it, and
+// NextCursor is the failed page's cursor, so the caller can keep that
+// progress and retry from there.
+func (c *Client) ListProjectsFrom(ctx context.Context, cursor string, maxPages int) (ProjectListChunk, error) {
 	route := "/" + APIVersion + "/projects"
-	cursor := ""
-	for i := 0; i < maxPages; i++ {
+	chunk := ProjectListChunk{NextCursor: cursor}
+	for chunk.Pages < maxPages {
 		q := url.Values{}
 		q.Set("pageSize", strconv.Itoa(ListPageSize))
-		if cursor != "" {
-			q.Set("cursor", cursor)
+		if chunk.NextCursor != "" {
+			q.Set("cursor", chunk.NextCursor)
 		}
 		var p page[ProjectRepositories]
 		if err := c.get(ctx, route, q, &p); err != nil {
-			return nil, false, err
+			return chunk, err
 		}
-		projects = append(projects, p.Data...)
+		chunk.Pages++
+		chunk.Projects = append(chunk.Projects, p.Data...)
 		if p.NextCursor == nil || *p.NextCursor == "" {
-			return projects, false, nil
+			chunk.NextCursor = ""
+			return chunk, nil
 		}
-		cursor = *p.NextCursor
+		chunk.NextCursor = *p.NextCursor
 	}
-	return projects, true, nil
+	return chunk, nil
 }
 
 // FindContributor returns the entry whose verified GitHub handles include
