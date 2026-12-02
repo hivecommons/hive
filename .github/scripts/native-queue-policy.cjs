@@ -1,5 +1,8 @@
 'use strict';
 
+const fs = require('node:fs');
+const path = require('node:path');
+
 // This is an owned evidence gate, not a publisher of another App's statuses.
 const ACTIONS_APP_ID = 15368;
 const DCO_APP_ID = 1861;
@@ -13,13 +16,28 @@ const PR_EVENTS = ['pull_request', 'pull_request_target'];
 const LEGACY_VERIFIER_EVENTS = ['pull_request', 'pull_request_target', 'workflow_dispatch'];
 // Contexts the hive posts as a commit status instead of an Actions check run.
 // Either provider satisfies the context, and with pr-verifier.yml retired the
-// hive status is the only one a new head gets: HIVE_PR_GATE_CREATOR_LOGIN must
-// be set, or `verify PR contents` stays missing.
+// hive status is the only one a new head gets: a creator login must be
+// configured, or `verify PR contents` stays missing.
 const HIVE_STATUS_CHECKS = new Set(['verify PR contents']);
 // Repository variable naming the App bot login whose statuses count as hive
 // evidence. Installations use differently named Apps, so it is configuration.
 // Unset or blank means the hive provider is not configured, never "any creator".
+// Fork `pull_request` runs never receive repository variables, so this is only
+// the first source; see HIVE_GATE_CONFIG_DEFAULT below.
 const HIVE_CREATOR_ENV = 'HIVE_PR_GATE_CREATOR_LOGIN';
+// Checked-in base-branch config read when the variable is blank or absent (the
+// fork-run case). The workflow checks out the trusted base ref, never PR code,
+// so this file is always ours. Format:
+//   {"creator_login": "<App bot login>"}
+// Unknown keys are ignored; `_comment` documents the file itself. The login is
+// matched exactly (case-insensitive), never as a wildcard.
+const HIVE_GATE_CONFIG_DEFAULT = '.github/hive-pr-gate.json';
+// Path override for installations that keep the config elsewhere.
+const HIVE_GATE_CONFIG_ENV = 'HIVE_PR_GATE_CONFIG';
+// This script's repository root (`.github/scripts/`). Resolving the config
+// against it keeps the lookup anchored to the trusted checkout: the path is
+// never derived from the PR payload or the working directory.
+const SCRIPT_REPO_ROOT = path.resolve(__dirname, '..', '..');
 const POLICY_CHECKS = {
   gate: ['docker.yml', ['push', 'pull_request']],
   DCO: null,
@@ -301,11 +319,56 @@ async function assertProwDCO(github, repo, head) {
   if (status.state !== 'success') throw new ProviderVerdict(`prow ${PROW.context}`, status.state, head);
 }
 
+// Absolute path of the checked-in config: the HIVE_PR_GATE_CONFIG override
+// when set, otherwise the default under this script's trusted checkout. An
+// absolute override wins as-is; a relative one is anchored to the checkout
+// root, never to the working directory or any PR-supplied value.
+function hiveGateConfigPath(env = process.env) {
+  const value = env?.[HIVE_GATE_CONFIG_ENV];
+  const configured = typeof value === 'string' && value.trim() ? value.trim() : HIVE_GATE_CONFIG_DEFAULT;
+  return path.resolve(SCRIPT_REPO_ROOT, configured);
+}
+
+// `creator_login` from the checked-in config, or '' when the file is absent or
+// names no login. A malformed file is a plain error, not a silent "unset": a
+// broken gate must fail loudly rather than quietly disable the hive provider.
+function hiveCreatorLoginFromConfig(configPath = hiveGateConfigPath()) {
+  let text;
+  try {
+    text = fs.readFileSync(configPath, 'utf8');
+  } catch (error) {
+    if (error.code === 'ENOENT') return '';
+    throw new Error(`Hive status provider config ${configPath} could not be read: ${error.message}`);
+  }
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch (error) {
+    throw new Error(`Hive status provider config ${configPath} is not valid JSON: ${error.message}`);
+  }
+  const login = data?.creator_login;
+  if (login === undefined || login === null) return '';
+  if (typeof login !== 'string') {
+    throw new Error(`Hive status provider config ${configPath}: creator_login must be a string`);
+  }
+  const trimmed = login.trim();
+  // The comparison is exact; a wildcard would only ever match nothing while
+  // looking like "accept any creator". Reject it outright.
+  if (trimmed.includes('*')) {
+    throw new Error(`Hive status provider config ${configPath}: creator_login must be an exact App bot login, not a wildcard`);
+  }
+  return trimmed;
+}
+
 // The configured hive App bot login, or '' when the hive provider is not
-// configured. Whitespace-only counts as unset.
+// configured. Whitespace-only counts as unset. Resolution order: the
+// repository variable, then the checked-in base-branch config (which is what
+// fork `pull_request` runs can see, since they get no repository variables).
 function hiveCreatorLogin(env = process.env) {
   const value = env?.[HIVE_CREATOR_ENV];
-  return typeof value === 'string' ? value.trim() : '';
+  const fromEnv = typeof value === 'string' ? value.trim() : '';
+  if (fromEnv) return fromEnv;
+  return hiveCreatorLoginFromConfig(hiveGateConfigPath(env));
 }
 
 // Hive-posted commit status as evidence for a context. Anyone with a workflow
@@ -314,7 +377,10 @@ function hiveCreatorLogin(env = process.env) {
 // error (never PendingEvidence: waiting cannot configure it), and callers
 // only reach this when a login is set.
 async function assertHiveStatus(github, repo, head, name, creatorLogin = hiveCreatorLogin()) {
-  if (!creatorLogin) throw new Error(`Hive status provider is not configured (${HIVE_CREATOR_ENV} is unset)`);
+  if (!creatorLogin) {
+    throw new Error(`Hive status provider is not configured (${HIVE_CREATOR_ENV} is unset and ` +
+      `${HIVE_GATE_CONFIG_DEFAULT} has no creator_login)`);
+  }
   const statuses = await github.paginate(github.rest.repos.listCommitStatusesForRef, {
     ...repo, ref: head, per_page: 100,
   });
@@ -354,8 +420,8 @@ async function assertEvidence(github, repo, number, head, checks, pr) {
   const dco = Object.hasOwn(checks, 'DCO') ? await forwardMergeDCOPath(github, repo, pr, head) : null;
   const required = { ...checks };
   if (dco?.prow) delete required.DCO;
-  // With the hive provider unconfigured this set is empty and the legacy
-  // path below is exactly what it was before.
+  // With the hive provider unconfigured (no variable and no checked-in login)
+  // this set is empty and the legacy path below is exactly what it was before.
   const creatorLogin = hiveCreatorLogin();
   const either = creatorLogin ? Object.keys(required).filter(n => HIVE_STATUS_CHECKS.has(n)) : [];
   const eitherSources = Object.fromEntries(either.map(n => [n, required[n]]));
@@ -574,6 +640,7 @@ module.exports = {
   isTransientAPIError, isCosmeticLabelFlip, replayLastVerdict, BLOCKED_LABEL,
   HOLD_LABEL, HELD_VERDICT_PREFIX, holdLabels, isHeldVerdict,
   PR_EVENTS, LEGACY_VERIFIER_EVENTS, HIVE_STATUS_CHECKS, HIVE_CREATOR_ENV, POLICY_CHECK_SOURCE,
+  HIVE_GATE_CONFIG_ENV, HIVE_GATE_CONFIG_DEFAULT, hiveGateConfigPath, hiveCreatorLoginFromConfig,
   hiveCreatorLogin, assertHiveStatus, assertEvidence,
   ProviderUnavailable, ProviderVerdict, PROVIDER_VERDICT_NOTE, FORWARD_MERGE, FORWARD_MERGE_HEAD, PROW,
   DCO_ENUMERATION_SUMMARY_PREFIX, DCO_ENUMERATION_SUMMARY_FALLBACK,

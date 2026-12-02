@@ -39,7 +39,12 @@ func TestForgeClaimGate(t *testing.T) {
 	defer server.Close()
 	t.Setenv(forgejoTestTokenEnv, forgejoTestToken)
 	cfg := forgejoOnlyConfig(server.URL)
-	cfg.Forgejo.Integration = &config.ForgejoIntegrationConfig{ContributorLogin: "relay-bot"}
+	cfg.Forgejo.Integration = &config.ForgejoIntegrationConfig{
+		ContributorLogin: "relay-bot",
+		ContributorIdentities: map[string]config.ForgejoContributorIdentityConfig{
+			"alice": {Login: "alice-forgejo", Audiences: map[string]string{"acme/widgets": "alice-aud"}},
+		},
+	}
 	gate := contributeForgeClaimGate(cfg)
 	check := func(fresh bool) (string, error) {
 		return gate(context.Background(), "acme/widgets", 42, "worker", fresh, true)
@@ -83,6 +88,13 @@ func TestForgeClaimGate(t *testing.T) {
 	comments = `[{"id":1,"user":{"login":"relay-bot"},"body":"/claim"}]`
 	if reason, err := check(false); err != nil || reason != "" {
 		t.Fatalf("shared contributor user's claim blocked the issue: %q, %v", reason, err)
+	}
+	// A per-contributor identity is a relay account too: its assignment or
+	// /claim is ignored, exactly like the shared user's (#20827).
+	issue = `{"number":42,"state":"open","labels":[],"assignees":[{"login":"alice-forgejo"}]}`
+	comments = `[{"id":1,"user":{"login":"alice-forgejo"},"body":"/claim"}]`
+	if reason, err := check(false); err != nil || reason != "" {
+		t.Fatalf("per-contributor identity's claim blocked the issue: %q, %v", reason, err)
 	}
 	issue = `{"number":42,"state":"open","labels":[],"assignees":[]}`
 	comments = `[{"id":1,"user":{"login":"alice"},"body":"/claim"}]`

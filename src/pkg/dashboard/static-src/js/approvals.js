@@ -187,6 +187,8 @@
 
     // GitHub auth health — sticky banner when 401
     const GH_AUTH_POLL_MS = 30000;
+    const GH_AUTH_ALERT_DISMISSED_KEY = 'hive-gh-auth-alert-dismissed';
+    const GH_RATE_ALERT_DISMISSED_KEY = 'hive-gh-rate-alert-dismissed';
     async function checkGhAuth() {
       try {
         const res = await fetch('/api/gh-auth');
@@ -194,10 +196,23 @@
         const el = document.getElementById('gh-auth-alert');
         if (data.ok) {
           el.className = 'gh-auth-alert';
+          sessionStorage.removeItem(GH_AUTH_ALERT_DISMISSED_KEY);
+        } else if (sessionStorage.getItem(GH_AUTH_ALERT_DISMISSED_KEY)) {
+          el.className = 'gh-auth-alert';
         } else {
           el.className = 'gh-auth-alert active';
         }
       } catch (_) { /* dashboard unreachable — different problem */ }
+    }
+    function dismissGhAuthAlert() {
+      sessionStorage.setItem(GH_AUTH_ALERT_DISMISSED_KEY, '1');
+      const el = document.getElementById('gh-auth-alert');
+      if (el) el.className = 'gh-auth-alert';
+    }
+    function dismissGhRateAlert() {
+      sessionStorage.setItem(GH_RATE_ALERT_DISMISSED_KEY, '1');
+      const el = document.getElementById('gh-rate-alert');
+      if (el) { el.className = 'gh-rate-alert'; setIfChanged(el, ''); }
     }
     dashboardScheduleWork('gh-auth-banner', checkGhAuth).catch(console.error);
     dashboardSetInterval('gh-auth-banner', checkGhAuth, GH_AUTH_POLL_MS);
@@ -236,6 +251,12 @@
       if (active.length === 0 && activePullbacks.length === 0) {
         el.className = 'gh-rate-alert';
         setIfChanged(el, '');
+        sessionStorage.removeItem(GH_RATE_ALERT_DISMISSED_KEY);
+        return;
+      }
+      if (sessionStorage.getItem(GH_RATE_ALERT_DISMISSED_KEY)) {
+        el.className = 'gh-rate-alert';
+        setIfChanged(el, '');
         return;
       }
       el.className = 'gh-rate-alert active';
@@ -267,7 +288,9 @@
           ⏸ Pullback (${esc(p.cli || '?')}): paused <strong>${esc(paused)}</strong> — resumes in ${remainMin}m${resetStr}
         </div>`;
       }).join('');
-      setIfChanged(el, `<div class="gh-rate-alert-title">GitHub API Rate Limit (${active.length} agent${active.length > 1 ? 's' : ''})</div>${items}${pullbackHtml}`);
+      const hint = '<div class="gh-rate-alert-hint">Agents resume on their own when the quota resets; no action is needed unless this persists.</div>';
+      const dismiss = '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="dismissGhRateAlert" title="Dismiss until the rate limit clears">Dismiss</button>';
+      setIfChanged(el, `<div class="gh-rate-alert-title">GitHub API Rate Limit (${active.length} agent${active.length > 1 ? 's' : ''}) ${dismiss}</div>${items}${hint}${pullbackHtml}`);
       stopSystemAlertLinkClicks(el);
     }
 
