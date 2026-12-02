@@ -41,8 +41,6 @@ var (
 		"tmp",
 		filepath.Join(".npm", "_cacache"),
 		filepath.Join("go", "pkg", "mod", "cache"),
-		filepath.Join(".cache", "go-build"),
-		filepath.Join(".cache", "pip"),
 		"build",
 	}
 	logRels = []string{"logs", "transcripts"}
@@ -206,19 +204,11 @@ func (c Config) consider(path string, cutoff time.Time, res *Result, logger *slo
 	if err != nil || !info.IsDir() { // missing, symlink, or file: skip
 		return
 	}
-	if protectedNames[filepath.Base(path)] {
+	if protectedNames[strings.ToLower(filepath.Base(path))] {
 		return
 	}
 	if c.Referenced != nil && c.Referenced(path) {
 		return
-	}
-	// A dry run removes nothing, so a nested path (.cache/go-build) would be
-	// counted again beneath its already-counted parent (.cache). A real run
-	// never sees it because the parent is gone by then.
-	for _, done := range res.Removals {
-		if strings.HasPrefix(path, done+string(filepath.Separator)) {
-			return
-		}
 	}
 	nw, err := newest(path)
 	if err != nil || !nw.Before(cutoff) {
@@ -279,7 +269,7 @@ func Guard(used, capacity int64, percent int) (pct float64, over bool) {
 	return pct, pct >= float64(percent)
 }
 
-// Status is the snapshot exposed to /api/status and fleet health.
+// Status is the snapshot returned by CurrentStatus.
 type Status struct {
 	LastRun      time.Time `json:"lastRun"`
 	DryRun       bool      `json:"dryRun"`

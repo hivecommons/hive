@@ -32,5 +32,5 @@ func (b *boot) wireDataJanitor() {
 		Referenced: datajanitor.HasUnsavedGitWork,
 	}
 	// No AgentExists hook is wired yet, so the orphan rule stays off.
-	go datajanitor.Loop(cfg, interval, 10*time.Minute, make(chan struct{}), b.logger)
+	go datajanitor.Loop(cfg, interval, 10*time.Minute, b.ctx.Done(), b.logger)
 }

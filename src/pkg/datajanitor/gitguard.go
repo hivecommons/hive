@@ -20,7 +20,12 @@ func HasUnsavedGitWork(path string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	git := func(args ...string) (string, error) {
-		out, err := exec.CommandContext(ctx, "git", append([]string{"-C", path}, args...)...).Output()
+		// The repo is agent-writable: ignore system config and neutralise
+		// core.fsmonitor so repo-local config cannot run a command.
+		full := append([]string{"-C", path, "-c", "core.fsmonitor=false"}, args...)
+		cmd := exec.CommandContext(ctx, "git", full...)
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1")
+		out, err := cmd.Output()
 		return strings.TrimSpace(string(out)), err
 	}
 	if out, err := git("status", "--porcelain", "--untracked-files=all"); err != nil || out != "" {
