@@ -114,7 +114,11 @@ func (p *GitHubProxy) sanitizeAgentWriteProse(req *http.Request, agentName strin
 	if !isLinear {
 		commands, strict = slashCommandEscapeApplies(req, jsonBody)
 	}
-	if !dashes && !attribution && !commands {
+	stamp := p.agentCommentStamper()
+	if stamp != nil && (!jsonBody || !commentWriteRequest(req)) {
+		stamp = nil
+	}
+	if !dashes && !attribution && !commands && stamp == nil {
 		return nil
 	}
 	if strict && contentEncoded(req) {
@@ -147,12 +151,16 @@ func (p *GitHubProxy) sanitizeAgentWriteProse(req *http.Request, agentName strin
 	if attribution {
 		out, attr = stripAttributionProseBody(req.URL.Path, out, isLinear)
 	}
+	var stamped bool
+	if stamp != nil {
+		out, stamped = stampCommentBody(req.URL.Path, out, agentName, stamp)
+	}
 	// Last, so no other rewrite can reintroduce a command-shaped line.
 	if commands {
 		out, cmd = neutralizeSlashCommandBody(req.URL.Path, out)
 	}
 	req.Body = io.NopCloser(bytes.NewReader(out))
-	if st.Fields == 0 && attr.Fields == 0 && cmd.Fields == 0 {
+	if st.Fields == 0 && attr.Fields == 0 && cmd.Fields == 0 && !stamped {
 		return nil
 	}
 	req.ContentLength = int64(len(out))

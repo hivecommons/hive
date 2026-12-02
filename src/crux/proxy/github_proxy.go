@@ -97,6 +97,9 @@ type GitHubProxy struct {
 	// HIVE_AGENT_AI_ATTRIBUTION_FILTER=false, which push_signoff.go reads
 	// for pushed lane commits too.
 	aiAttributionFilterOff bool
+	// commentStamper appends the hive attribution trailer to agent-written
+	// comments (outbound_trailer.go, hivecommons/hive#20980).
+	commentStamper agentCommentStamperHolder
 	// uidMap is read through loadedUIDMap and swapped only by refreshUIDMap
 	// under uidMapMu (#18184): agents added at runtime land in uid-map.json
 	// after construction. uidMapPath/uidMapInfo are what the refresh compares
@@ -291,6 +294,12 @@ type GitHubProxy struct {
 	// gheRoots contains only host-specific bundles that passed boot validation.
 	gheMu    sync.RWMutex
 	gheRoots map[string]*x509.CertPool
+	// gheTrust tracks every registered GHE host that has a CA bundle; a host
+	// not validated here is denied to guarded callers (gheRefusal).
+	gheTrust map[string]*gheHostTrust
+	gheWG    sync.WaitGroup
+	// gheAfter is the retry timer; tests replace it. nil means time.After.
+	gheAfter func(time.Duration) <-chan time.Time
 
 	canariesEnabled  bool
 	canaryFailClosed bool

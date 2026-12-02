@@ -13,8 +13,10 @@ import (
 // github.com default and, before these fields, the hub drew it as a GitHub
 // hive linked to a github.com repo that does not exist. The dashboard now
 // builds the Location pill, the repo link and the "as:" line from these
-// values whenever the kind is not GitHub. They are display-only: nothing on
-// the hub routes, authenticates or classifies a hive by them.
+// values whenever the kind is not GitHub. Nothing on the hub routes or
+// authenticates a hive by them. The one classification is the LFX Insights
+// derivation (affiliation_lfx_projects.go), which counts a heartbeat-only
+// hive as public GitHub only when the kind says github.
 
 // sanitizeHeartbeatForgeKind keeps a known forge kind, lower-cased, and drops
 // anything else. An unknown kind is dropped rather than recorded so the row
