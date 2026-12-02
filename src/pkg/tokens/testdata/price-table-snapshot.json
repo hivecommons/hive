@@ -1,0 +1,416 @@
+{
+  "claude-fable-5": {
+    "InputPerMTok": 10,
+    "OutputPerMTok": 50,
+    "CacheReadPerMTok": 1,
+    "CacheWritePerMTok": 12.5
+  },
+  "claude-fable-5-1": {
+    "InputPerMTok": 10,
+    "OutputPerMTok": 50,
+    "CacheReadPerMTok": 0.25,
+    "CacheWritePerMTok": 12.5
+  },
+  "claude-fable-5-2": {
+    "InputPerMTok": 8,
+    "OutputPerMTok": 40,
+    "CacheReadPerMTok": 0.2,
+    "CacheWritePerMTok": 10
+  },
+  "claude-haiku-4-5": {
+    "InputPerMTok": 1,
+    "OutputPerMTok": 5,
+    "CacheReadPerMTok": 0.1,
+    "CacheWritePerMTok": 1.25
+  },
+  "claude-haiku-5-5": {
+    "InputPerMTok": 0.1,
+    "OutputPerMTok": 0.5,
+    "CacheReadPerMTok": 0.01,
+    "CacheWritePerMTok": 0.125
+  },
+  "claude-opus-4-1": {
+    "InputPerMTok": 15,
+    "OutputPerMTok": 75,
+    "CacheReadPerMTok": 1.5,
+    "CacheWritePerMTok": 18.75
+  },
+  "claude-opus-4-5": {
+    "InputPerMTok": 5,
+    "OutputPerMTok": 25,
+    "CacheReadPerMTok": 0.5,
+    "CacheWritePerMTok": 6.25
+  },
+  "claude-opus-4-6": {
+    "InputPerMTok": 5,
+    "OutputPerMTok": 25,
+    "CacheReadPerMTok": 0.5,
+    "CacheWritePerMTok": 6.25
+  },
+  "claude-opus-4-6-thinking": {
+    "InputPerMTok": 5,
+    "OutputPerMTok": 25,
+    "CacheReadPerMTok": 0.5,
+    "CacheWritePerMTok": 6.25
+  },
+  "claude-opus-4-7": {
+    "InputPerMTok": 5,
+    "OutputPerMTok": 25,
+    "CacheReadPerMTok": 0.5,
+    "CacheWritePerMTok": 6.25
+  },
+  "claude-opus-4-8": {
+    "InputPerMTok": 5,
+    "OutputPerMTok": 25,
+    "CacheReadPerMTok": 0.5,
+    "CacheWritePerMTok": 6.25
+  },
+  "claude-opus-5": {
+    "InputPerMTok": 5,
+    "OutputPerMTok": 25,
+    "CacheReadPerMTok": 0.5,
+    "CacheWritePerMTok": 6.25
+  },
+  "claude-opus-5-5": {
+    "InputPerMTok": 4,
+    "OutputPerMTok": 20,
+    "CacheReadPerMTok": 0.2,
+    "CacheWritePerMTok": 5
+  },
+  "claude-sonnet-4-5": {
+    "InputPerMTok": 3,
+    "OutputPerMTok": 15,
+    "CacheReadPerMTok": 0.3,
+    "CacheWritePerMTok": 3.75
+  },
+  "claude-sonnet-4-6": {
+    "InputPerMTok": 3,
+    "OutputPerMTok": 15,
+    "CacheReadPerMTok": 0.3,
+    "CacheWritePerMTok": 3.75
+  },
+  "claude-sonnet-5": {
+    "InputPerMTok": 2,
+    "OutputPerMTok": 10,
+    "CacheReadPerMTok": 0.2,
+    "CacheWritePerMTok": 2.5
+  },
+  "claude-sonnet-5-5": {
+    "InputPerMTok": 2,
+    "OutputPerMTok": 10,
+    "CacheReadPerMTok": 0.1,
+    "CacheWritePerMTok": 2.5
+  },
+  "deepseek-chat": {
+    "InputPerMTok": 0.2574,
+    "OutputPerMTok": 1.0287,
+    "CacheReadPerMTok": 0.07,
+    "CacheWritePerMTok": 0.2574
+  },
+  "deepseek-r1": {
+    "InputPerMTok": 0.55,
+    "OutputPerMTok": 2.19,
+    "CacheReadPerMTok": 0.14,
+    "CacheWritePerMTok": 0.55
+  },
+  "deepseek-reasoner": {
+    "InputPerMTok": 0.55,
+    "OutputPerMTok": 2.19,
+    "CacheReadPerMTok": 0.14,
+    "CacheWritePerMTok": 0.55
+  },
+  "deepseek-v3": {
+    "InputPerMTok": 0.27,
+    "OutputPerMTok": 1.1,
+    "CacheReadPerMTok": 0.07,
+    "CacheWritePerMTok": 0.27
+  },
+  "gemini-2-0-flash": {
+    "InputPerMTok": 0.075,
+    "OutputPerMTok": 0.3,
+    "CacheReadPerMTok": 0.01875,
+    "CacheWritePerMTok": 0.075
+  },
+  "gemini-2-5-flash": {
+    "InputPerMTok": 0.3,
+    "OutputPerMTok": 2.5,
+    "CacheReadPerMTok": 0.03,
+    "CacheWritePerMTok": 0.3
+  },
+  "gemini-2-5-pro": {
+    "InputPerMTok": 1.25,
+    "OutputPerMTok": 10,
+    "CacheReadPerMTok": 0.125,
+    "CacheWritePerMTok": 1.25
+  },
+  "gemini-3-1-pro-high": {
+    "InputPerMTok": 2,
+    "OutputPerMTok": 12,
+    "CacheReadPerMTok": 0.2,
+    "CacheWritePerMTok": 2
+  },
+  "gemini-3-1-pro-low": {
+    "InputPerMTok": 2,
+    "OutputPerMTok": 12,
+    "CacheReadPerMTok": 0.2,
+    "CacheWritePerMTok": 2
+  },
+  "gemini-3-1-pro-preview": {
+    "InputPerMTok": 2,
+    "OutputPerMTok": 12,
+    "CacheReadPerMTok": 0.2,
+    "CacheWritePerMTok": 2
+  },
+  "gemini-3-5-flash": {
+    "InputPerMTok": 1.5,
+    "OutputPerMTok": 9,
+    "CacheReadPerMTok": 0.15,
+    "CacheWritePerMTok": 1.5
+  },
+  "gemini-3-6-flash": {
+    "InputPerMTok": 0.75,
+    "OutputPerMTok": 3.75,
+    "CacheReadPerMTok": 0.075,
+    "CacheWritePerMTok": 0.75
+  },
+  "gemini-3-6-flash-high": {
+    "InputPerMTok": 0.75,
+    "OutputPerMTok": 3.75,
+    "CacheReadPerMTok": 0.075,
+    "CacheWritePerMTok": 0.75
+  },
+  "gemini-3-6-flash-low": {
+    "InputPerMTok": 0.75,
+    "OutputPerMTok": 3.75,
+    "CacheReadPerMTok": 0.075,
+    "CacheWritePerMTok": 0.75
+  },
+  "gemini-3-6-flash-medium": {
+    "InputPerMTok": 0.75,
+    "OutputPerMTok": 3.75,
+    "CacheReadPerMTok": 0.075,
+    "CacheWritePerMTok": 0.75
+  },
+  "gemini-3-7-flash": {
+    "InputPerMTok": 0.75,
+    "OutputPerMTok": 3.75,
+    "CacheReadPerMTok": 0.075,
+    "CacheWritePerMTok": 0.75
+  },
+  "gemini-3-7-flash-high": {
+    "InputPerMTok": 0.75,
+    "OutputPerMTok": 3.75,
+    "CacheReadPerMTok": 0.075,
+    "CacheWritePerMTok": 0.75
+  },
+  "gemini-3-7-flash-low": {
+    "InputPerMTok": 0.75,
+    "OutputPerMTok": 3.75,
+    "CacheReadPerMTok": 0.075,
+    "CacheWritePerMTok": 0.75
+  },
+  "gemini-3-7-flash-medium": {
+    "InputPerMTok": 0.75,
+    "OutputPerMTok": 3.75,
+    "CacheReadPerMTok": 0.075,
+    "CacheWritePerMTok": 0.75
+  },
+  "gemini-3-8-flash": {
+    "InputPerMTok": 0.75,
+    "OutputPerMTok": 3.75,
+    "CacheReadPerMTok": 0.075,
+    "CacheWritePerMTok": 0.75
+  },
+  "gemini-3-flash-preview": {
+    "InputPerMTok": 0.5,
+    "OutputPerMTok": 3,
+    "CacheReadPerMTok": 0.05,
+    "CacheWritePerMTok": 0.5
+  },
+  "gemini-3-pro-preview": {
+    "InputPerMTok": 2,
+    "OutputPerMTok": 12,
+    "CacheReadPerMTok": 0.2,
+    "CacheWritePerMTok": 2
+  },
+  "gemini-flash-3-5": {
+    "InputPerMTok": 0.075,
+    "OutputPerMTok": 0.3,
+    "CacheReadPerMTok": 0.01875,
+    "CacheWritePerMTok": 0.075
+  },
+  "gpt-4-1": {
+    "InputPerMTok": 2,
+    "OutputPerMTok": 8,
+    "CacheReadPerMTok": 0.5,
+    "CacheWritePerMTok": 2
+  },
+  "gpt-4o": {
+    "InputPerMTok": 2.5,
+    "OutputPerMTok": 10,
+    "CacheReadPerMTok": 1.25,
+    "CacheWritePerMTok": 2.5
+  },
+  "gpt-5-2": {
+    "InputPerMTok": 1.75,
+    "OutputPerMTok": 14,
+    "CacheReadPerMTok": 0.175,
+    "CacheWritePerMTok": 1.75
+  },
+  "gpt-5-3": {
+    "InputPerMTok": 1.25,
+    "OutputPerMTok": 10,
+    "CacheReadPerMTok": 0.125,
+    "CacheWritePerMTok": 1.25
+  },
+  "gpt-5-3-codex": {
+    "InputPerMTok": 1.75,
+    "OutputPerMTok": 14,
+    "CacheReadPerMTok": 0.175,
+    "CacheWritePerMTok": 1.75
+  },
+  "gpt-5-3-codex-spark": {
+    "InputPerMTok": 1.25,
+    "OutputPerMTok": 10,
+    "CacheReadPerMTok": 0.125,
+    "CacheWritePerMTok": 1.25
+  },
+  "gpt-5-4": {
+    "InputPerMTok": 2.5,
+    "OutputPerMTok": 15,
+    "CacheReadPerMTok": 0.25,
+    "CacheWritePerMTok": 2.5
+  },
+  "gpt-5-4-mini": {
+    "InputPerMTok": 0.75,
+    "OutputPerMTok": 4.5,
+    "CacheReadPerMTok": 0.075,
+    "CacheWritePerMTok": 0.75
+  },
+  "gpt-5-5": {
+    "InputPerMTok": 5,
+    "OutputPerMTok": 30,
+    "CacheReadPerMTok": 0.5,
+    "CacheWritePerMTok": 5
+  },
+  "gpt-5-6": {
+    "InputPerMTok": 1.25,
+    "OutputPerMTok": 10,
+    "CacheReadPerMTok": 0.125,
+    "CacheWritePerMTok": 1.25
+  },
+  "gpt-5-6-luna": {
+    "InputPerMTok": 0.2,
+    "OutputPerMTok": 1.2,
+    "CacheReadPerMTok": 0.02,
+    "CacheWritePerMTok": 0.25
+  },
+  "gpt-5-6-sol": {
+    "InputPerMTok": 4,
+    "OutputPerMTok": 20,
+    "CacheReadPerMTok": 0.4,
+    "CacheWritePerMTok": 5
+  },
+  "gpt-5-6-terra": {
+    "InputPerMTok": 2,
+    "OutputPerMTok": 12,
+    "CacheReadPerMTok": 0.2,
+    "CacheWritePerMTok": 2.5
+  },
+  "gpt-5-mini": {
+    "InputPerMTok": 0.25,
+    "OutputPerMTok": 2,
+    "CacheReadPerMTok": 0.025,
+    "CacheWritePerMTok": 0.25
+  },
+  "gpt-6-astra": {
+    "InputPerMTok": 10,
+    "OutputPerMTok": 50,
+    "CacheReadPerMTok": 1,
+    "CacheWritePerMTok": 12.5
+  },
+  "gpt-6-luna": {
+    "InputPerMTok": 0.1,
+    "OutputPerMTok": 0.5,
+    "CacheReadPerMTok": 0.01,
+    "CacheWritePerMTok": 0.125
+  },
+  "gpt-6-sol": {
+    "InputPerMTok": 2,
+    "OutputPerMTok": 10,
+    "CacheReadPerMTok": 0.2,
+    "CacheWritePerMTok": 2.5
+  },
+  "gpt-daybreak-blue-latest": {
+    "InputPerMTok": 10,
+    "OutputPerMTok": 50,
+    "CacheReadPerMTok": 1,
+    "CacheWritePerMTok": 12.5
+  },
+  "gpt-daybreak-red-latest": {
+    "InputPerMTok": 10,
+    "OutputPerMTok": 50,
+    "CacheReadPerMTok": 1,
+    "CacheWritePerMTok": 12.5
+  },
+  "gpt-oss-120b-medium": {
+    "InputPerMTok": 0.15,
+    "OutputPerMTok": 0.6,
+    "CacheReadPerMTok": 0.075,
+    "CacheWritePerMTok": 0.15
+  },
+  "grok-4-5": {
+    "InputPerMTok": 2,
+    "OutputPerMTok": 6,
+    "CacheReadPerMTok": 0.3,
+    "CacheWritePerMTok": 2
+  },
+  "kimi-k2-7-code": {
+    "InputPerMTok": 0.95,
+    "OutputPerMTok": 4,
+    "CacheReadPerMTok": 0.19,
+    "CacheWritePerMTok": 0.95
+  },
+  "kimi-k3": {
+    "InputPerMTok": 3,
+    "OutputPerMTok": 15,
+    "CacheReadPerMTok": 0.3,
+    "CacheWritePerMTok": 3
+  },
+  "llama-3-3-70b": {
+    "InputPerMTok": 0.59,
+    "OutputPerMTok": 0.79,
+    "CacheReadPerMTok": 0.59,
+    "CacheWritePerMTok": 0.59
+  },
+  "llama-3-3-70b-instruct": {
+    "InputPerMTok": 0.59,
+    "OutputPerMTok": 0.79,
+    "CacheReadPerMTok": 0.295,
+    "CacheWritePerMTok": 0.59
+  },
+  "mai-code-1-flash-picker": {
+    "InputPerMTok": 0.25,
+    "OutputPerMTok": 2,
+    "CacheReadPerMTok": 0.025,
+    "CacheWritePerMTok": 0.25
+  },
+  "meta-llama-3-3-70b-instruct": {
+    "InputPerMTok": 0.59,
+    "OutputPerMTok": 0.79,
+    "CacheReadPerMTok": 0.59,
+    "CacheWritePerMTok": 0.59
+  },
+  "o3": {
+    "InputPerMTok": 2,
+    "OutputPerMTok": 8,
+    "CacheReadPerMTok": 0.5,
+    "CacheWritePerMTok": 2
+  },
+  "o4-mini": {
+    "InputPerMTok": 1.1,
+    "OutputPerMTok": 4.4,
+    "CacheReadPerMTok": 0.275,
+    "CacheWritePerMTok": 1.1
+  }
+}

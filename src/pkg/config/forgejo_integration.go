@@ -282,28 +282,36 @@ func (c *ForgejoIntegrationConfig) ContributorIdentityFor(repo, contributor stri
 		return "", "", false, nil
 	}
 	contributor = strings.TrimSpace(contributor)
-	var ident *ForgejoContributorIdentityConfig
-	if contributor != "" {
-		for key := range c.ContributorIdentities {
-			if strings.EqualFold(strings.TrimSpace(key), contributor) {
-				value := c.ContributorIdentities[key]
-				ident = &value
-				break
-			}
-		}
-	}
-	if ident == nil {
+	key, ok := c.ContributorIdentityKey(contributor)
+	if !ok {
 		if c.RequireContributorIdentity {
 			return "", "", false, fmt.Errorf("no Forgejo contributor identity for %q; add forgejo.integration.contributor_identities.%s or turn off require_contributor_identity", contributor, contributor)
 		}
 		return "", "", false, nil
 	}
+	ident := c.ContributorIdentities[key]
 	login = strings.TrimSpace(ident.Login)
 	audience = strings.TrimSpace(ident.Audiences[repo])
 	if audience == "" {
 		return "", "", true, fmt.Errorf("contributor %q is mapped to Forgejo user %q but has no audience for repository %q; add forgejo.integration.contributor_identities.%s.audiences.%s", contributor, login, repo, contributor, repo)
 	}
 	return login, audience, true, nil
+}
+
+// ContributorIdentityKey returns the contributor_identities key for a hive
+// contributor login, matched case-insensitively as ContributorIdentityFor
+// matches it; ok is false when the contributor has no entry.
+func (c *ForgejoIntegrationConfig) ContributorIdentityKey(contributor string) (string, bool) {
+	contributor = strings.TrimSpace(contributor)
+	if c == nil || contributor == "" {
+		return "", false
+	}
+	for key := range c.ContributorIdentities {
+		if strings.EqualFold(strings.TrimSpace(key), contributor) {
+			return key, true
+		}
+	}
+	return "", false
 }
 
 // ContributorIdentityLogins lists every per-contributor Forgejo login, for the

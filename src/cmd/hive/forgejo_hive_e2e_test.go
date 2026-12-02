@@ -51,15 +51,24 @@ package main
 //     offered by GET /api/contribute/repositories with forge: forgejo and the
 //     Forgejo host, or listed there as refused with a stated reason (#20249,
 //     #20250).
+//   - contributor-identities (#21072): two contributors on one repository,
+//     each with their own Forgejo user and per-repository integration
+//     (forgejo.integration.contributor_identities, #20827). Each task
+//     credential is minted and checked as the hub does, clones, pushes
+//     hive-task/<task id> and opens the task's PR, which Forgejo credits to
+//     that contributor's own user; neither can push the protected default
+//     branch, and a credential acting as another contributor, as the hive's
+//     own user or beyond the repository is refused.
 //
-// contributor-assign (#20417) is not here yet: contributor work on Forgejo
-// (task credential, assignment and relay) is #20413.
+// contributor-assign (#20417), the hub assigning a task over the relay
+// protocol, is not here yet.
 
 import (
 	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -82,6 +91,7 @@ import (
 	"github.com/hivecommons/hive/crux/pushbroker"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard"
+	"github.com/hivecommons/hive/pkg/forge"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/scheduler"
@@ -152,6 +162,8 @@ func TestForgejoHiveLane(t *testing.T) {
 	t.Run("ci-state", lane.ciState)
 	t.Run("dashboard-hold", lane.dashboardHold)
 	t.Run("catalog-contract", lane.catalogContract)
+	// Last: it protects the default branch while it runs.
+	t.Run("contributor-identities", lane.contributorIdentities)
 }
 
 // startForgejoHiveLane builds the spoke's forge relay on a Forgejo-only
@@ -1148,4 +1160,193 @@ func (l *fjHiveLane) catalogContract(t *testing.T) {
 			}
 		}
 	}
+}
+
+// contributorIdentities maps two contributors on the lane's repository to
+// their own Forgejo users and per-repository integrations, created by the
+// lane script as forge-app-setup.md documents, and runs each contributor's
+// task as far as the forge sees it: the credential the hub would hand out,
+// a clone, a push of hive-task/<task id> and the task's PR.
+func (l *fjHiveLane) contributorIdentities(t *testing.T) {
+	logins := map[string]string{"alice": fjHiveEnv(t, "FJHIVE_CONTRIB_A_LOGIN"), "bob": fjHiveEnv(t, "FJHIVE_CONTRIB_B_LOGIN")}
+	audiences := map[string]string{"alice": fjHiveEnv(t, "FJHIVE_CONTRIB_A_AUDIENCE"), "bob": fjHiveEnv(t, "FJHIVE_CONTRIB_B_AUDIENCE")}
+	cfg := &config.Config{}
+	cfg.HiveID = l.cfg.HiveID
+	cfg.Project.Org = l.owner
+	cfg.Project.Forge = config.ForgeForgejo
+	cfg.Project.Repos = []string{l.name}
+	cfg.Forgejo.URL = l.url
+	cfg.Forgejo.TokenEnv = config.DefaultForgejoTokenEnv
+	cfg.Forgejo.Login = l.owner
+	cfg.Forgejo.Integration = &config.ForgejoIntegrationConfig{
+		Issuer:                     l.cfg.Forgejo.Integration.Issuer,
+		KeyFile:                    l.cfg.Forgejo.Integration.KeyFile,
+		RequireContributorIdentity: true,
+		// The hive has one Forgejo repository, so the scope check needs a
+		// repository both contributor users can write to that no contributor
+		// integration lists.
+		ContributorScopeProbeRepos: []string{fjHiveEnv(t, "FJHIVE_PROBE_REPO")},
+		ContributorIdentities:      map[string]config.ForgejoContributorIdentityConfig{},
+	}
+	for who, login := range logins {
+		cfg.Forgejo.Integration.ContributorIdentities[who] = config.ForgejoContributorIdentityConfig{
+			Login: login, Audiences: map[string]string{l.repo: audiences[who]},
+		}
+	}
+	mint := func(t *testing.T, id contributorIdentity) (string, error) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), contributorIdentityCheckTimeout)
+		defer cancel()
+		return mintContributorIdentityCredential(ctx, cfg, id)
+	}
+
+	// The operator's check: every configured identity passes the checks the
+	// hub runs before it hands a credential out.
+	t.Run("check", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := checkContributorIdentities(cfg, "", "", "", "", &stdout, &stderr, mintContributorIdentityCredential)
+		t.Logf("hive forge contributor-identity check:\n%s%s", stdout.String(), stderr.String())
+		if code != 0 || !strings.Contains(stdout.String(), "2 checked, 0 refused") {
+			t.Fatalf("contributor-identity check = %d, want both identities accepted", code)
+		}
+	})
+
+	// forge-app-setup.md: protect the default branch so contributor users
+	// can push only task branches.
+	if code := l.apiSend(t, http.MethodPost, "/repos/"+l.repo+"/branch_protections", map[string]any{
+		"rule_name": "main", "enable_push": true, "enable_push_whitelist": true, "push_whitelist_usernames": []string{l.owner},
+	}); code != http.StatusCreated {
+		t.Fatalf("protecting main for the contributor users: HTTP %d", code)
+	}
+	t.Cleanup(func() { l.apiSend(t, http.MethodDelete, "/repos/"+l.repo+"/branch_protections/main", nil) })
+
+	stamp := time.Now().Unix()
+	authors := map[string]string{}
+	for _, who := range []string{"alice", "bob"} {
+		t.Run(who, func(t *testing.T) {
+			// The hub's resolution: the contributor's own audience, and
+			// the Forgejo user task_assign names as forge_login.
+			aud, login, err := cfg.ForgejoContributorCredentialFor(l.repo, who)
+			if err != nil || login != logins[who] || aud != audiences[who] {
+				t.Fatalf("%s resolves to %q with audience %q (%v), want %q with its own audience", who, login, aud, err, logins[who])
+			}
+			tok, err := mint(t, contributorIdentity{Contributor: who, Login: login, Repo: l.repo, Audience: aud})
+			if err != nil {
+				t.Fatalf("%s's task credential was refused: %v", who, err)
+			}
+
+			basic := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + tok))
+			env := []string{
+				"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http.extraHeader", "GIT_CONFIG_VALUE_0=Authorization: Basic " + basic,
+				"GIT_AUTHOR_NAME=" + who, "GIT_AUTHOR_EMAIL=" + who + "@example.invalid",
+				"GIT_COMMITTER_NAME=" + who, "GIT_COMMITTER_EMAIL=" + who + "@example.invalid",
+			}
+			dir := filepath.Join(t.TempDir(), l.name)
+			if out, err := anonGit(env, "clone", "-q", l.remoteURL(), dir); err != nil {
+				t.Fatalf("clone with %s's credential: %v\n%s", who, err, out)
+			}
+			name := "contributor-" + who + ".txt"
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(who+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			for _, args := range [][]string{{"add", name}, {"commit", "-q", "-s", "-m", "e2e: contributor task for " + who}} {
+				if out, err := anonGit(env, append([]string{"-C", dir}, args...)...); err != nil {
+					t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
+				}
+			}
+			taskID := fmt.Sprintf("ct-e2e-%s-%d", who, stamp)
+			branch := "hive-task/" + taskID
+			if out, err := anonGit(env, "-C", dir, "push", "-q", "origin", "HEAD:refs/heads/"+branch); err != nil {
+				t.Fatalf("%s pushing %s: %v\n%s", login, branch, err, out)
+			}
+			mainBefore, _ := l.forgeBranch(t, "main")
+			if out, err := anonGit(env, "-C", dir, "push", "-q", "origin", "HEAD:refs/heads/main"); err == nil {
+				t.Errorf("%s pushed the protected default branch:\n%s", login, out)
+			}
+			if mainAfter, _ := l.forgeBranch(t, "main"); mainAfter != mainBefore {
+				t.Errorf("main moved from %s to %s under %s's credential", mainBefore, mainAfter, login)
+			}
+
+			number, author, head := l.openPRAs(t, tok, branch, "Contributor task "+taskID)
+			t.Logf("%s opened PR #%d from %s as %s", who, number, head, author)
+			if !strings.EqualFold(author, login) || head != branch {
+				t.Errorf("%s's PR #%d is by %q from %q, want by %s (the task's forge_login) from %s", who, number, author, head, login, branch)
+			}
+			authors[who] = author
+		})
+	}
+	// The relay credits a Forgejo PR to a task only when its author is the
+	// task's forge_login (bin/contributor-relay.js verifyTaskPR), so with a
+	// user per contributor one contributor's PR is refuted for the other's
+	// task, and neither is the hive's own work.
+	for who, author := range authors {
+		for other, login := range logins {
+			if other != who && strings.EqualFold(author, login) {
+				t.Errorf("%s's PR is by %s, %s's forge_login", who, author, other)
+			}
+		}
+		if strings.EqualFold(author, l.owner) {
+			t.Errorf("%s's PR is by the hive's own user %s", who, author)
+		}
+	}
+
+	t.Run("refusals", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			id   contributorIdentity
+			want error // nil: any refusal
+		}{
+			{"another contributor's integration", contributorIdentity{Contributor: "bob", Login: logins["bob"], Repo: l.repo, Audience: audiences["alice"]}, nil},
+			{"an integration of the hive's own user", contributorIdentity{Contributor: "alice", Login: logins["alice"], Repo: l.repo, Audience: fjHiveEnv(t, "FJHIVE_CONTRIB_HIVE_AUDIENCE")}, forge.ErrForgejoContributorIsHive},
+			{"an integration not limited to the repository", contributorIdentity{Contributor: "alice", Login: logins["alice"], Repo: l.repo, Audience: fjHiveEnv(t, "FJHIVE_CONTRIB_WIDE_AUDIENCE")}, forge.ErrForgejoContributorScope},
+		} {
+			tok, err := mint(t, tc.id)
+			t.Logf("%s: %v", tc.name, err)
+			switch {
+			case err == nil || tok != "":
+				t.Errorf("%s: the credential was handed out", tc.name)
+			case tc.want != nil && !errors.Is(err, tc.want):
+				t.Errorf("%s: err = %v, want %v", tc.name, err, tc.want)
+			}
+		}
+	})
+}
+
+// openPRAs opens a PR from branch into main with token, as a contributor's
+// agent does with its task credential, and returns its number, its author and
+// its head branch as Forgejo records them.
+func (l *fjHiveLane) openPRAs(t *testing.T, token, branch, title string) (int, string, string) {
+	t.Helper()
+	raw, err := json.Marshal(map[string]string{"head": branch, "base": "main", "title": title, "body": "Opened by the Forgejo hive e2e lane with a contributor task credential."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodPost, l.url+"/api/v1/repos/"+l.repo+"/pulls", bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "token "+token)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("opening a PR from %s: %v", branch, err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("opening a PR from %s: HTTP %d: %s", branch, resp.StatusCode, body)
+	}
+	var pr struct {
+		Number int `json:"number"`
+		User   struct {
+			Login string `json:"login"`
+		} `json:"user"`
+		Head struct {
+			Ref string `json:"ref"`
+		} `json:"head"`
+	}
+	if err := json.Unmarshal(body, &pr); err != nil {
+		t.Fatalf("PR answer %s: %v", body, err)
+	}
+	return pr.Number, pr.User.Login, pr.Head.Ref
 }

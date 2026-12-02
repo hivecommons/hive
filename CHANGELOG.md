@@ -11,6 +11,14 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-02 (v5.419.1)
+
+### Fixed
+
+- Fix: persistent classifier 401/403 now stops the eval pass after the first call (like `no_endpoint`), preventing wasted call budget on doomed requests; transient errors (429, 5xx) still retry once and continue the pass; recovery works on next pass when error clears.
+- Fix: classifier 401/403 stops eval pass after first call (#21088)
+- fix: give review-feedback kicks verifiable authorship provenance (#21105)
+
 ## 2026-12-02 (v5.419.0)
 
 ### Added
