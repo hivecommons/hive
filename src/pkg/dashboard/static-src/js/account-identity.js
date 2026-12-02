@@ -1,10 +1,13 @@
     // Signed-in account identities (#20897): the GitHub account the agents act
-    // as and, per AI provider, the account the hive is signed in with (login
-    // and stable id, or "API key"). The server sends them only to viewers with
-    // write access or higher (GET /api/agents/identity answers everyone else
-    // with an empty object), so this file never fetches for a read-only
-    // viewer and renders nothing when no identity arrived.
+    // as, plus each agent's CLI account or gateway route. Only write-access
+    // viewers get these fields. The endpoint answers everyone else with an
+    // empty object; read-only viewers don't poll it.
     const ACCOUNT_IDENTITY_POLL_MS = 5 * 60 * 1000;
+    const ACCOUNT_IDENTITY_NAMES = {
+      anthropic: 'Claude', github: 'Copilot', openai: 'Codex', google: 'Gemini', 'aws-kiro': 'Kiro', deepseek: 'DeepSeek',
+      goose: 'Goose', bob: 'Bob', opencode: 'OpenCode', aider: 'Aider', pi: 'Pi', kilo: 'Kilo',
+      muse: 'Muse', omp: 'Oh My Pi', openhands: 'OpenHands', omnigent: 'Omnigent', cline: 'Cline',
+    };
     let _accountIdentityData = null;
 
     // accountIdentityClean keeps only the display fields of one identity.
@@ -12,7 +15,7 @@
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
       const login = typeof raw.login === 'string' ? raw.login.trim() : '';
       const id = typeof raw.id === 'string' ? raw.id.trim() : '';
-      const method = raw.method === 'api-key' ? 'api-key' : '';
+      const method = raw.method === 'api-key' || raw.method === 'account-unavailable' ? raw.method : '';
       if (!login && !id && !method) return null;
       return { login: login, id: id, method: method };
     }
@@ -22,7 +25,7 @@
     function accountIdentityText(raw) {
       const a = accountIdentityClean(raw);
       if (!a) return '';
-      if (!a.login && !a.id) return 'API key (no account login)';
+      if (!a.login && !a.id) return a.method === 'api-key' ? 'API key (no account login)' : 'Account not available locally';
       if (!a.login) return 'ID ' + a.id;
       return a.login + (a.id ? ' (ID ' + a.id + ')' : '');
     }
@@ -56,7 +59,7 @@
     }
 
     // agentIdentityLineHtml is the agent card's identity line: the GitHub
-    // account and the provider account this agent's backend spends.
+    // account and the CLI account or gateway route this agent uses.
     function agentIdentityLineHtml(name, data) {
       const d = data === undefined ? _accountIdentityData : data;
       if (!d || !d.agents || typeof d.agents !== 'object') return '';
@@ -67,8 +70,19 @@
       if (gh) parts.push('GitHub: ' + gh);
       const acct = accountIdentityText(a.account);
       if (acct) {
-        const NAMES = { anthropic: 'Claude', github: 'Copilot', openai: 'Codex', google: 'Gemini', 'aws-kiro': 'Kiro', deepseek: 'DeepSeek' };
-        parts.push((NAMES[a.provider] || a.provider || 'Provider') + ': ' + acct);
+        const label = Object.prototype.hasOwnProperty.call(ACCOUNT_IDENTITY_NAMES, a.provider)
+          ? ACCOUNT_IDENTITY_NAMES[a.provider] : a.provider || 'Provider';
+        parts.push(label + ': ' + acct);
+      }
+      const g = a.gateway;
+      if (g && typeof g.name === 'string' && g.name) {
+        const details = [];
+        if (g.model) details.push(g.model);
+        if (g.provider && (!g.model || !g.model.startsWith(g.provider + '/'))) details.push('Upstream: ' + g.provider);
+        if (g.project_id) details.push('Project: ' + g.project_id);
+        if (g.key_name) details.push('Key label: ' + g.key_name);
+        if (g.method === 'api-key') details.push('API key (no account login)');
+        parts.push('Gateway: ' + g.name + (details.length ? ' — ' + details.join(' · ') : ''));
       }
       if (!parts.length) return '';
       return '<div class="agent-identity" title="Signed-in accounts this agent uses (visible to write access and above)">' + parts.map((p) => '<span class="agent-identity__item">' + esc(p) + '</span>').join('') + '</div>';

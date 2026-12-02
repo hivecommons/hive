@@ -173,8 +173,61 @@ func TestAgentsIdentityGatedToWriteAccess(t *testing.T) {
 			if scanner.Provider != "github" || scanner.Account == nil || scanner.Account.Login != "copilot-user" {
 				t.Errorf("scanner identity = %+v", scanner)
 			}
-			if router, ok := got.Agents["router"]; !ok || router.Account != nil {
-				t.Errorf("a gateway agent has no plan account: %+v", router)
+			if router := got.Agents["router"]; router.Account != nil || router.Gateway == nil || router.Gateway.Name != "litellm" {
+				t.Errorf("a gateway agent has a route, not a plan account: %+v", router)
+			}
+		})
+	}
+}
+
+type identityStatusesRuntime struct {
+	crux.Runtime
+	procs map[string]*crux.Process
+}
+
+func (r identityStatusesRuntime) AllStatuses() map[string]*crux.Process { return r.procs }
+
+func TestAgentsIdentityUsesRuntimeBackendAndModel(t *testing.T) {
+	s := identityFixture(t)
+	s.deps.Config.Governor.Gateways = []config.GatewayConfig{{
+		Name: "team", Kind: "openrouter", DefaultModel: "anthropic/default",
+		KeyName: "Team inference", APIKeyEnv: "SURFACE_TEST_KEY",
+		Endpoint: "https://gateway-user:gateway-secret@gateway.invalid/",
+	}}
+	s.deps.AgentMgr = identityStatusesRuntime{procs: map[string]*crux.Process{
+		"fixer":   {Config: s.deps.Config.Agents["fixer"], BackendOverride: "team", ModelOverride: "openai/selected"},
+		"scanner": {Config: s.deps.Config.Agents["scanner"], BackendOverride: "goose"},
+	}}
+	t.Setenv("SURFACE_TEST_KEY", "gateway-env-secret")
+
+	for _, v := range identityViewers {
+		t.Run(v.name, func(t *testing.T) {
+			rec := identityRequest(s, "/api/agents/identity", v.headers)
+			body := rec.Body.String()
+			assertNoSecrets(t, body)
+			for _, secret := range []string{"gateway-secret", "gateway-env-secret", "gateway.invalid", "SURFACE_TEST_KEY"} {
+				if strings.Contains(body, secret) {
+					t.Fatalf("response leaked gateway auth or endpoint details: %s", body)
+				}
+			}
+			if !v.allowed {
+				if strings.TrimSpace(body) != "{}" {
+					t.Fatalf("identity escaped the write gate: %s", body)
+				}
+				return
+			}
+			var got accountIdentityResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			fixer := got.Agents["fixer"]
+			g := fixer.Gateway
+			if fixer.Account != nil || g == nil || g.Name != "team" || g.Model != "openai/selected" || g.Provider != "openai" || g.KeyName != "Team inference" {
+				t.Fatalf("switched gateway agent = %s", body)
+			}
+			scanner := got.Agents["scanner"]
+			if scanner.Provider != "goose" || scanner.Account == nil || scanner.Account.Login == "copilot-user" {
+				t.Fatalf("switched CLI agent = %s", body)
 			}
 		})
 	}

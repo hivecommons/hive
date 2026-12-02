@@ -54,6 +54,26 @@ test('agent card line: GitHub account and provider account, escaped', () => {
   assert.ok(!hostile.includes('<img'), 'logins are escaped');
 });
 
+test('agent card line: CLI auth mode and gateway route, escaped', () => {
+  const I = loadIdentity();
+  const data = { agents: {
+    editor: { provider: 'opencode', account: { method: 'account-unavailable' } },
+    keyed: { provider: 'aider', account: { method: 'api-key' } },
+    gateway: { gateway: {
+      name: '<team>', provider: 'anthropic', model: 'anthropic/claude',
+      project_id: '<project>', key_name: '<label>', method: 'api-key', api_key: 'secret',
+    } },
+    local: { gateway: { name: 'vllm', provider: 'custom', model: 'local-model' } },
+  } };
+  assert.match(I.line('editor', data), /OpenCode: Account not available locally/);
+  assert.match(I.line('keyed', data), /Aider: API key \(no account login\)/);
+  const gateway = I.line('gateway', data);
+  assert.match(gateway, /Gateway: &lt;team&gt; — anthropic\/claude · Project: &lt;project&gt; · Key label: &lt;label&gt; · API key \(no account login\)/);
+  assert.doesNotMatch(gateway, /<team>|secret/);
+  assert.match(I.line('local', data), /Gateway: vllm — local-model · Upstream: custom/);
+  assert.doesNotMatch(I.line('local', data), /API key/);
+});
+
 test('read-only and anonymous viewers: nothing fetched, nothing rendered', () => {
   for (const role of ['read', undefined]) {
     let fetched = 0;

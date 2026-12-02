@@ -25,9 +25,8 @@ import (
 // viewers with write access or higher (viewerHasWriteAccess). For anyone else
 // the field is absent from every response.
 //
-// Only a login (or display name) and a stable id ever leave this file: never
-// a token, key, refresh grant or any other credential material, and no email
-// beyond what the provider itself uses as the account's login.
+// Only display metadata leaves this file: never a token, key, refresh grant
+// or any other credential material.
 
 // accountIdentityTTL bounds how often credential files are re-read and the
 // GitHub /user lookup is repeated. Sign-ins change rarely; the GitHub lookups
@@ -41,6 +40,9 @@ const accountIdentityLookupTimeout = 10 * time.Second
 // accountMethodAPIKey marks a provider signed in with an API key, which has
 // no account login to show. The key itself is never read into the identity.
 const accountMethodAPIKey = "api-key"
+
+// accountMethodUnavailable marks a CLI with no safely discoverable account.
+const accountMethodUnavailable = "account-unavailable"
 
 // accountIdentity is one signed-in account: what the provider shows as the
 // login (or the display name when it has no login), and its stable id.
@@ -56,9 +58,10 @@ func (a accountIdentity) empty() bool {
 
 // agentAccountIdentity is one agent's identities.
 type agentAccountIdentity struct {
-	GitHub   *accountIdentity `json:"github,omitempty"`
-	Provider string           `json:"provider,omitempty"`
-	Account  *accountIdentity `json:"account,omitempty"`
+	GitHub   *accountIdentity        `json:"github,omitempty"`
+	Provider string                  `json:"provider,omitempty"`
+	Account  *accountIdentity        `json:"account,omitempty"`
+	Gateway  *gatewayAccountIdentity `json:"gateway,omitempty"`
 }
 
 // accountIdentityResponse is the GET /api/agents/identity payload for a
@@ -95,11 +98,8 @@ type accountIdentityCache struct {
 // accountIdentitySnapshot is one resolution of every identity.
 type accountIdentitySnapshot struct {
 	providers map[string]accountIdentity
-	// agents holds an agent's own provider account where its CLI keeps its
-	// own sign-in record (Claude's per-agent .claude.json, agy versus the
-	// Gemini CLI); other agents use their provider's account.
-	agents map[string]accountIdentity
-	github accountIdentity
+	agents    map[string]agentAccountIdentity
+	github    accountIdentity
 }
 
 // Seams so tests never read the host's credentials or reach GitHub.
@@ -131,33 +131,12 @@ func (s *Server) handleAgentsIdentity(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) accountIdentities(ctx context.Context) accountIdentityResponse {
 	snap := s.cachedAccountIdentities(ctx, true)
-	resp := accountIdentityResponse{Providers: map[string]accountIdentity{}, Agents: map[string]agentAccountIdentity{}}
 	if snap == nil {
-		return resp
+		return accountIdentityResponse{}
 	}
-	resp.Providers = copyAccountIdentities(snap.providers)
+	resp := accountIdentityResponse{Providers: snap.providers, Agents: snap.agents}
 	if !snap.github.empty() {
-		g := snap.github
-		resp.GitHub = &g
-	}
-	if s.deps == nil || s.deps.Config == nil {
-		return resp
-	}
-	configured := s.deps.Config.Governor.Rotation.Providers
-	for _, name := range s.identityAgentNames() {
-		agent := s.deps.Config.Agents[name]
-		a := agentAccountIdentity{GitHub: resp.GitHub}
-		if provider := rotation.UsageProviderForBackend(agent.Backend, configured); provider != "" {
-			a.Provider = provider
-			acct, ok := snap.agents[name]
-			if !ok {
-				acct, ok = snap.providers[provider]
-			}
-			if ok {
-				a.Account = &acct
-			}
-		}
-		resp.Agents[name] = a
+		resp.GitHub = &snap.github
 	}
 	return resp
 }
@@ -205,7 +184,8 @@ func (s *Server) cachedAccountIdentities(ctx context.Context, refresh bool) *acc
 }
 
 func (s *Server) resolveAccountIdentities(ctx context.Context, tokenKey string, tokenID accountIdentity) (*accountIdentitySnapshot, string, accountIdentity) {
-	snap := &accountIdentitySnapshot{providers: map[string]accountIdentity{}, agents: map[string]accountIdentity{}}
+	snap := &accountIdentitySnapshot{providers: map[string]accountIdentity{}}
+	cliAccounts := map[string]accountIdentity{}
 	put := func(provider string, acct accountIdentity) {
 		if !acct.empty() {
 			snap.providers[provider] = acct
@@ -216,7 +196,7 @@ func (s *Server) resolveAccountIdentities(ctx context.Context, tokenKey string, 
 	homes := claudeAgentHomes(s)
 	for _, name := range s.identityAgentNamesForBackend("claude") {
 		if acct := claudeAccountIdentityIn(homes[name]); !acct.empty() {
-			snap.agents[name] = acct
+			cliAccounts[name] = acct
 			if claudeLead.empty() {
 				claudeLead = acct
 			}
@@ -230,12 +210,12 @@ func (s *Server) resolveAccountIdentities(ctx context.Context, tokenKey string, 
 	agy, gemini := agyAccountIdentity(), geminiAccountIdentity()
 	for _, name := range s.identityAgentNamesForBackend("agy") {
 		if !agy.empty() {
-			snap.agents[name] = agy
+			cliAccounts[name] = agy
 		}
 	}
 	for _, name := range s.identityAgentNamesForBackend("gemini") {
 		if !gemini.empty() {
-			snap.agents[name] = gemini
+			cliAccounts[name] = gemini
 		}
 	}
 	if !agy.empty() {
@@ -249,7 +229,68 @@ func (s *Server) resolveAccountIdentities(ctx context.Context, tokenKey string, 
 	put("aws-kiro", apiKeyIdentity("KIRO_API_KEY"))
 	put("deepseek", apiKeyIdentity("DEEPSEEK_API_KEY"))
 	snap.github = s.githubAuthorIdentity(ctx)
+	snap.agents = s.resolveAgentAccountIdentities(snap, cliAccounts)
 	return snap, tokenKey, tokenID
+}
+
+// Keep backend identity and model route in the same snapshot. A dashboard
+// model/backend switch can leave persisted config behind the running agent.
+func (s *Server) resolveAgentAccountIdentities(snap *accountIdentitySnapshot, cliAccounts map[string]accountIdentity) map[string]agentAccountIdentity {
+	if s.deps == nil || s.deps.Config == nil {
+		return nil
+	}
+	cfg := s.deps.Config
+	var procs map[string]*crux.Process
+	if s.deps.AgentMgr != nil {
+		procs = s.deps.AgentMgr.AllStatuses()
+	}
+	var github *accountIdentity
+	if !snap.github.empty() {
+		github = &snap.github
+	}
+	type cliSelection struct{ backend, model string }
+	local := map[cliSelection]*accountIdentity{}
+	agents := make(map[string]agentAccountIdentity, len(cfg.Agents))
+	for name, agent := range cfg.Agents {
+		proc := procs[name]
+		backend := strings.ToLower(strings.TrimSpace(effectiveBackendFromSnapshot(proc, agent.Backend)))
+		model := agent.Model
+		if proc != nil {
+			model = proc.Config.Model
+			if proc.ModelOverride != "" {
+				model = proc.ModelOverride
+			}
+		}
+		a := agentAccountIdentity{GitHub: github}
+		if gateway := gatewayBackendAccountIdentity(backend, model, &cfg.Governor); gateway != nil {
+			a.Gateway = gateway
+			agents[name] = a
+			continue
+		}
+		selection := cliSelection{backend, model}
+		if local[selection] == nil {
+			if acct, ok := cliBackendAccountIdentity(backend, model, &cfg.Governor); ok {
+				local[selection] = &acct
+			}
+		}
+		if acct := local[selection]; acct != nil {
+			a.Provider, a.Account = backend, acct
+		} else if provider := rotation.UsageProviderForBackend(backend, cfg.Governor.Rotation.Providers); provider != "" {
+			a.Provider = provider
+			// A persisted backend can have an agent-specific sign-in, but it
+			// must not follow the agent across a runtime backend switch.
+			acct, ok := cliAccounts[name]
+			ok = ok && strings.EqualFold(strings.TrimSpace(agent.Backend), backend)
+			if !ok {
+				acct, ok = snap.providers[provider]
+			}
+			if ok {
+				a.Account = &acct
+			}
+		}
+		agents[name] = a
+	}
+	return agents
 }
 
 // claudeAgentHomesFromRuntime derives each Claude agent's HOME from the

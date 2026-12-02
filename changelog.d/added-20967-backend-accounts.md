@@ -1,0 +1,1 @@
+- Agent cards now show safely available sign-in details for more CLI backends and the configured model route and labels for model gateways, visible to viewers with write access or higher ([#20967](https://github.com/hivecommons/hive/issues/20967)).

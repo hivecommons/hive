@@ -36357,7 +36357,7 @@
           "Agents"
         ],
         "summary": "Signed-in account identities of the hive's agents",
-        "description": "For viewers with write access or higher (a verified owner, read-write or merger), returns the GitHub account the agents act as and, per AI provider whose plan the agents spend (anthropic, github, openai, google, aws-kiro, deepseek), the account the hive is signed in with: login, stable id, or method api-key when the provider is signed in with a key that has no account login. Only a login and an id are ever returned: never a token, key or other credential. Read-only and anonymous viewers receive an empty object, with no identity fields at all (#20897). Not reachable by agents.",
+        "description": "For viewers with write access or higher (verified owner, read-write or merger), returns the GitHub account the agents act as, accounts by measured usage provider, and each agent's CLI account or configured gateway route. No credentials or gateway URLs are returned. Read-only and anonymous viewers receive an empty object. Not reachable by agents.",
         "responses": {
           "200": {
             "description": "Account identities, or an empty object for viewers without write access",
@@ -36386,7 +36386,35 @@
                     "agents": {
                       "type": "object",
                       "additionalProperties": {
-                        "type": "object"
+                        "type": "object",
+                        "properties": {
+                          "github": {
+                            "type": "object"
+                          },
+                          "provider": {
+                            "type": "string"
+                          },
+                          "account": {
+                            "type": "object",
+                            "properties": {
+                              "login": { "type": "string" },
+                              "id": { "type": "string" },
+                              "method": { "type": "string", "enum": ["api-key", "account-unavailable"] }
+                            }
+                          },
+                          "gateway": {
+                            "type": "object",
+                            "required": ["name"],
+                            "properties": {
+                              "name": { "type": "string" },
+                              "provider": { "type": "string" },
+                              "model": { "type": "string" },
+                              "key_name": { "type": "string" },
+                              "project_id": { "type": "string" },
+                              "method": { "type": "string", "enum": ["api-key"] }
+                            }
+                          }
+                        }
                       }
                     }
                   }
@@ -36423,7 +36451,7 @@
                     },
                     "accounts": {
                       "type": "object",
-                      "description": "Per provider, the account the hive is signed in with: login (what the provider shows as the account login), id (stable account id) and method (api-key when signed in with a key that has no account login). Never a credential. Present only for viewers with write access or higher (#20897).",
+                      "description": "Cached account display metadata for measured usage providers only: login, stable id or method api-key. Present only for verified owners when already resolved. Never a credential.",
                       "additionalProperties": {
                         "type": "object"
                       }

@@ -227,8 +227,7 @@ which accounts the hive's agents use:
 
 - Each **agent card** shows the GitHub account the agents act as (the App bot,
   such as `hive-app[bot]`, or the account behind the hive's token) and the
-  account the agent is signed in with at the provider whose plan its backend
-  spends, each with its stable ID.
+  backend's local sign-in identity, API-key status, or configured gateway route.
 - For the owner, who is the only viewer of the usage gauges, each
   **Overview** usage row also says "Signed in as" that provider's account, and
   the **mini usage gauges** show it only in the hover tooltip, next to the
@@ -247,14 +246,22 @@ Every provider hive measures is covered:
 - **Kiro, DeepSeek and any API-key sign-in:** "API key (no account login)",
   because a key has no account login.
 
-Agents on a backend with no measured plan, such as a gateway (OpenRouter,
-LiteLLM, vLLM) or a CLI hive does not measure, show only their GitHub account.
+For **Goose, Bob, OpenCode, Aider, Pi, Kilo, Muse, Oh My Pi, OpenHands,
+Omnigent and Cline**, the card shows the local login or account ID where the
+backend makes one available, or indicates API-key auth when known. “Account
+not available locally” means Hive cannot determine the account from local
+metadata; it does not mean the CLI is signed out.
 
-Only a login and an ID are ever sent: never a token, key or other credential.
-The check is made on the server: `GET /api/agents/identity` answers read-only
-and anonymous viewers with an empty object, and the `accounts` field of the
-usage readings is sent only with the owner-only `GET /api/providers/headroom`.
-The identities are refreshed every five minutes.
+For **LiteLLM, vLLM, llm-d, OpenRouter, watsonx and named gateways**, the card
+shows the gateway name and configured model route, including the upstream
+provider where known. It also shows the configured key label or project ID
+when present. A gateway route is not an upstream provider sign-in.
+
+No token, key, credential or gateway URL is sent. The server answers read-only
+and anonymous viewers with an empty object on `GET /api/agents/identity`.
+Only previously resolved accounts for measured providers are included in the
+owner-only `GET /api/providers/headroom` response. Identities refresh every
+five minutes.
 
 ## Governor card
 
