@@ -962,6 +962,14 @@
          no hover, so without this the ⚙/✕ buttons are unreachable in the drawer. */
       .oc-nav-item .oc-nav-actions,
       .oc-sidebar-group-header .oc-group-actions { display: flex; }
+      /* Keep the always-shown row actions in the row's flex flow. Absolutely
+         positioned (the desktop hover layout) they paint over .oc-nav-mode,
+         and touch never fires the :hover that fades the mode icon out. */
+      .oc-nav-item .oc-nav-actions {
+        position: static; transform: none; margin-left: auto;
+        flex-shrink: 0; background: none;
+      }
+      .oc-nav-item .oc-nav-actions button { min-height: 32px; }
       #oc-drawer-toggle { display: inline-flex; }
       #oc-drawer-backdrop {
         display: block;
