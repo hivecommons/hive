@@ -163,7 +163,7 @@ func (s *Server) accountIdentities(ctx context.Context) accountIdentityResponse 
 			if !ok {
 				acct, ok = snap.providers[provider]
 			}
-			if ok {
+			if ok && !acct.empty() {
 				a.Account = &acct
 			}
 		} else if acct, ok := snap.agents[name]; ok {
@@ -257,9 +257,9 @@ func (s *Server) resolveAccountIdentities(ctx context.Context, tokenKey string, 
 		}
 	}
 	for _, name := range s.identityAgentNamesForBackend("gemini") {
-		if !gemini.empty() {
-			snap.agents[name] = gemini
-		}
+		// Recorded even when empty, so a Gemini agent that has no account
+		// never falls back to the google provider, which is agy's account.
+		snap.agents[name] = gemini
 	}
 	if !agy.empty() {
 		put("google", agy)
@@ -427,6 +427,10 @@ const (
 	geminiAuthLoginWithGoogle = "oauth-personal"
 	geminiAuthAPIKey          = "gemini-api-key"
 	geminiAuthVertexAI        = "vertex-ai"
+	// geminiAuthUnparsed is not a CLI auth type: settings.json exists but is
+	// not plain JSON (gemini-cli accepts comments in it). It may name any
+	// auth type, so no account is shown rather than a guessed one.
+	geminiAuthUnparsed = "unparsed-settings"
 )
 
 // geminiAuthType is the sign-in method the Gemini CLI uses, as the CLI picks
@@ -434,7 +438,7 @@ const (
 // environment implies (GOOGLE_GENAI_USE_GCA, GOOGLE_GENAI_USE_VERTEXAI,
 // GOOGLE_GEMINI_BASE_URL, GEMINI_API_KEY, in that order). Other auth types
 // (gateway, Cloud Shell, compute ADC) are returned as named. "" when neither
-// names one.
+// names one; geminiAuthUnparsed when settings.json exists but does not parse.
 func geminiAuthType(dir string) string {
 	var settings struct {
 		Security struct {
@@ -443,7 +447,10 @@ func geminiAuthType(dir string) string {
 			} `json:"auth"`
 		} `json:"security"`
 	}
-	if readJSONFile(filepath.Join(dir, "settings.json"), &settings) {
+	if b, err := os.ReadFile(filepath.Join(dir, "settings.json")); err == nil {
+		if json.Unmarshal(b, &settings) != nil {
+			return geminiAuthUnparsed
+		}
 		if t := strings.TrimSpace(settings.Security.Auth.SelectedType); t != "" {
 			return t
 		}

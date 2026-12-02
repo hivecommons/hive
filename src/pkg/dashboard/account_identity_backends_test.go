@@ -330,6 +330,22 @@ func TestGeminiIdentityFollowsAuthType(t *testing.T) {
 	}
 }
 
+// gemini-cli accepts comments in settings.json; a file this reader cannot
+// parse may name a key sign-in, so the Google account left in
+// google_accounts.json is not shown for it.
+func TestGeminiIdentityUnparsedSettings(t *testing.T) {
+	identityFixture(t)
+	accountIdentityGetenv = func(string) string { return "" }
+	settings := filepath.Join(accountIdentityHome(), ".gemini", "settings.json")
+	commented := "{\n  // switched to a key\n  \"security\": {\"auth\": {\"selectedType\": \"gemini-api-key\"}}\n}\n"
+	if err := os.WriteFile(settings, []byte(commented), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := geminiAccountIdentity(); !got.empty() {
+		t.Fatalf("gemini identity with an unparsed settings.json = %+v, want none", got)
+	}
+}
+
 func TestGatewayIdentities(t *testing.T) {
 	s := identityFixture(t)
 	t.Setenv(config.LiteLLMEndpointEnv, "")
