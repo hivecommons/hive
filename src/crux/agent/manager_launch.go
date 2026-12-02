@@ -445,7 +445,7 @@ func (m *Manager) installCavemanForAgent(agent *AgentProcess, backend string) {
 	npmCache := cavemanNpmCachePath(agentDir, agent.UID)
 	cmd.Env = append(os.Environ(), "HOME="+home, "npm_config_cache="+npmCache)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		m.logger.Warn("caveman install failed", "agent", agent.Name, "error", err, "output", string(out))
+		m.logger.Warn("caveman install failed", "agent", agent.Name, "backend", backend, "error", err, "output", string(out))
 	}
 }
 
@@ -455,14 +455,14 @@ func (m *Manager) installCavemanForAgent(agent *AgentProcess, backend string) {
 // caveman spawns — runs as the agent user (see installCavemanForAgent for
 // why that is load-bearing).
 func cavemanInstallArgv(backend, mode, userSpec string) []string {
-	// Pinned: unpinned HEAD broke every install on 2026-07-27 when upstream
-	// removed the --mode flag. Bump deliberately, after checking `--help`.
-	// v1.9.1 IS commit 0d95a81d35a9 — the SHA form is deliberately not used
-	// because the `skills` CLI clones with `git clone --branch <ref>`, and
-	// git cannot clone a bare SHA as a branch ("Could not find remote branch
-	// 0d95a81d35a9"), which broke every install on a live hive. Tags clone
-	// cleanly; bump the tag, never a raw SHA.
-	const cavemanRef = "github:JuliusBrussee/caveman#v1.9.1"
+	// Use a commit archive so npm does not need git ls-remote or its SSH
+	// fallback to fetch the installer on hosted agents. This is v1.9.1;
+	// bump deliberately after checking --help (upstream removed --mode).
+	// Keep the skills ref on the matching tag: `skills add` uses
+	// `git clone --branch <ref>`, which cannot clone a bare commit SHA.
+	// Bump both pins together so every backend installs the same release.
+
+	const cavemanRef = "https://codeload.github.com/JuliusBrussee/caveman/tar.gz/0d95a81d35a9f2d123a5e9430d1cfc43d55f1bb0"
 	const skillsRef = "JuliusBrussee/caveman#v1.9.1"
 	// Upstream replaced `--mode full|minimal` with `--all` / `--minimal`
 	// (--all = hooks + init).
