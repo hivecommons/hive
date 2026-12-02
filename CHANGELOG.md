@@ -11,6 +11,25 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-02 (v5.415.6)
+
+### Fixed
+
+- A spoke Deployment pinned by image digest is no longer rewritten into the invalid `hive@sha256:<short sha>` by self-upgrade, and image patches with a malformed digest are refused (#20923).
+
+## 2026-12-02 (v5.415.5)
+
+### Fixed
+
+- The dashboard's notice that it rewrote a Claude model id to the agent backend's naming convention when an operator saves or switches an agent's model no longer self-reports as `unclassified_error_repeated`; the per-agent banner and log line are unchanged.
+
+## 2026-12-02 (v5.415.4)
+
+### Fixed
+
+- A `hive/verified-open` issue can now report completion: its kick tells the agent to end the note with the `complete` verification marker when nothing remains, a later settled `complete` marker supersedes an earlier `partial` one, and a later `partial` lifts the scanner's own verify-close park so the remainder is picked up ([#20953](https://github.com/hivecommons/hive/issues/20953)).
+- fix(github): log open-PR claim scan timeouts once per repo at Info instead of a repeated WARN (#20976)
+
 ## 2026-12-02 (v5.415.3)
 
 ### Fixed
