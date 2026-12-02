@@ -97,6 +97,13 @@ type PRFeedback struct {
 	// The sweep compares it across passes to tell whether a kicked agent
 	// pushed (#19320).
 	HeadSHA string
+	// AuthorLogin is the PR author's forge login, "" when the read did not
+	// report it. It is evidence the review-feedback kick quotes so a careful
+	// agent can verify who opened the PR (hivecommons/hive#21102).
+	AuthorLogin string
+	// Body is the PR description. The kick reads the `-- hive: agent=` trailer
+	// from it as authorship evidence (hivecommons/hive#21102).
+	Body string
 	// LastHiveReplyAt is when the hive's identity last commented, reviewed or
 	// replied in a thread on the PR, ignoring the sweep's own notes (needs
 	// human, review-rule notices). Zero when it never has.
@@ -130,11 +137,13 @@ type PRFeedback struct {
 func (f PRFeedback) Open() bool { return f.State == feedbackStateOpen }
 
 type rawPRFeedback struct {
-	State       string `json:"state"`
-	IsDraft     bool   `json:"isDraft"`
-	Merged      bool   `json:"merged"`
-	HeadRefName string `json:"headRefName"`
-	HeadRefOid  string `json:"headRefOid"`
+	State       string              `json:"state"`
+	IsDraft     bool                `json:"isDraft"`
+	Merged      bool                `json:"merged"`
+	HeadRefName string              `json:"headRefName"`
+	HeadRefOid  string              `json:"headRefOid"`
+	Body        string              `json:"body"`
+	Author      *rawPRCommentAuthor `json:"author"`
 	Labels      struct {
 		Nodes []struct {
 			Name string `json:"name"`
@@ -146,7 +155,8 @@ type rawPRFeedback struct {
 var prFeedbackQuery = fmt.Sprintf(`query($owner: String!, $repo: String!, $number: Int!) {
   repository(owner: $owner, name: $repo) {
     pullRequest(number: $number) {
-      state isDraft merged headRefName headRefOid
+      state isDraft merged headRefName headRefOid body
+      author { __typename login }
       labels(first: 50) { nodes { name } }
       comments(last: %d) { nodes { databaseId url body createdAt authorAssociation author { __typename login } } }
       reviews(last: %d) { nodes { databaseId url body createdAt authorAssociation state author { __typename login } } }
@@ -214,6 +224,8 @@ func (c *Client) FetchPRFeedback(ctx context.Context, repo string, number int) (
 		Draft:                   raw.IsDraft,
 		HeadRef:                 raw.HeadRefName,
 		HeadSHA:                 raw.HeadRefOid,
+		AuthorLogin:             rawAuthorLogin(raw.Author),
+		Body:                    raw.Body,
 		LastHiveReplyAt:         LastHiveReplyAt(raw.rawPRConversation, c.isHiveAuthor),
 		Items:                   items,
 		Source:                  source,
@@ -506,6 +518,15 @@ func RuleCandidates(raw rawPRConversation, isHuman func(*rawPRCommentAuthor) boo
 	return out
 }
 
+// rawAuthorLogin is the author login the feedback read reported, "" when the
+// read carried no author.
+func rawAuthorLogin(a *rawPRCommentAuthor) string {
+	if a == nil {
+		return ""
+	}
+	return strings.TrimSpace(a.Login)
+}
+
 // fetchPRFeedbackREST assembles the same raw shape from the REST list
 // endpoints. Thread resolution is not exposed over REST, so every thread reads
 // as unresolved; the sweep's handled-id store keeps that from looping.
@@ -515,7 +536,9 @@ func (c *Client) fetchPRFeedbackREST(ctx context.Context, owner, repo string, nu
 	if err != nil {
 		return nil, err
 	}
-	raw := &rawPRFeedback{State: strings.ToUpper(pr.GetState()), IsDraft: pr.GetDraft(), Merged: pr.GetMerged() || !pr.GetMergedAt().IsZero(), HeadRefName: pr.GetHead().GetRef(), HeadRefOid: pr.GetHead().GetSHA()}
+	raw := &rawPRFeedback{State: strings.ToUpper(pr.GetState()), IsDraft: pr.GetDraft(), Merged: pr.GetMerged() || !pr.GetMergedAt().IsZero(),
+		HeadRefName: pr.GetHead().GetRef(), HeadRefOid: pr.GetHead().GetSHA(), Body: pr.GetBody(),
+		Author: &rawPRCommentAuthor{Typename: pr.GetUser().GetType(), Login: pr.GetUser().GetLogin()}}
 	for _, l := range pr.Labels {
 		raw.Labels.Nodes = append(raw.Labels.Nodes, struct {
 			Name string `json:"name"`
