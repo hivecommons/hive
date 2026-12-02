@@ -272,15 +272,24 @@ metadata, not a fabricated last-member PR event.
   and waits up to 22.5 minutes for the five existing policy checks on that
   exact PR head. No candidate code is executed; tokens are read-only.
   `verify PR contents` is accepted from either provider: a commit status of
-  that context created by the App bot named in the repository variable
-  `HIVE_PR_GATE_CREATOR_LOGIN`, or a check run of the retired `pr-verifier.yml`
-  (events `pull_request`, `pull_request_target` or `workflow_dispatch`) on a
-  head that already carries one. Since that workflow was retired
+  that context created by the configured App bot, or a check run of the
+  retired `pr-verifier.yml` (events `pull_request`, `pull_request_target` or
+  `workflow_dispatch`) on a head that already carries one. Since that
+  workflow was retired
   ([#19040](https://github.com/hivecommons/hive/issues/19040)) the hive's
-  status is the only evidence a new head gets, so the variable must be set:
-  with it unset the hive status provider is not configured and
-  `verify PR contents` stays missing. A status from any other creator is
-  always ignored.
+  status is the only evidence a new head gets, so a creator login must be
+  configured in one of two places. The gate resolves it in order: the
+  repository variable `HIVE_PR_GATE_CREATOR_LOGIN` when non-blank, then the
+  `creator_login` field of the checked-in `.github/hive-pr-gate.json` read
+  from the trusted base checkout (its path is overridable with
+  `HIVE_PR_GATE_CONFIG`). The file exists because fork-originated
+  `pull_request` runs never receive repository variables, so the variable is
+  empty for them
+  ([#21074](https://github.com/hivecommons/hive/issues/21074)) while the base
+  checkout is always available. With neither source naming a login the hive
+  status provider is not configured and `verify PR contents` stays missing.
+  The login is compared exactly (case-insensitive); there is no wildcard, and
+  a status from any other creator is always ignored.
   Label, edit, or unlabel events re-trigger this workflow and serialize behind
   any in-flight run (the concurrency group is per-PR and never cancels
   in-progress); the queued run re-reads mutable PR state after the prior run

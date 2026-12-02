@@ -1,0 +1,4 @@
+{
+  "_comment": "Trusted base-branch configuration for .github/scripts/native-queue-policy.cjs. `native-queue-policy.yml` checks out the base ref (never PR code) before it runs, so this file is the hive status creator source that fork-originated `pull_request` runs can see: those runs never receive repository variables, so HIVE_PR_GATE_CREATOR_LOGIN is empty for them. Format: {\"creator_login\": \"<App bot login>\"}. The login is matched exactly (case-insensitive) against the commit status creator; there is no wildcard, and an empty/missing creator_login means the hive status provider is not configured, never `accept any creator`. The repository variable HIVE_PR_GATE_CREATOR_LOGIN still wins when set, and HIVE_PR_GATE_CONFIG overrides this file's path.",
+  "creator_login": "hivecommons-hive[bot]"
+}
