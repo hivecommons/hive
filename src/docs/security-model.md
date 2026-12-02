@@ -421,7 +421,7 @@ up and down, start and end times, and whether the destination was allowed or
 refused. No URL path or query string, header, body or credential is recorded.
 The audit is always on; there is no flag to enable it. It is strictly
 observation: it never refuses, delays or changes a connection, and a failed or
-slow audit write is logged locally and otherwise ignored. It adds no policy —
+slow audit write is logged locally and otherwise ignored. It adds no policy:
 the destination guard above is the only thing on these paths that can refuse
 traffic, and an opt-in allowlist remains a separate proposal. See
 [audit-log.md](audit-log.md#tunnel-egress-rows).
