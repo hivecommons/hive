@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-02 (v5.418.1)
+
+### Fixed
+
+- fix(dashboard): keep sidebar row actions from covering the mode icon on phones (#21020)
+- fix(dashboard): keep Activity table Now column readable on phones (#21022)
+
 ## 2026-12-02 (v5.418.0)
 
 ### Added
