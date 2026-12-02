@@ -404,20 +404,38 @@ COPY bin/install-copilot-exec-shim.sh /usr/local/bin/install-copilot-exec-shim.s
 RUN chmod +x /usr/local/bin/install-copilot-exec-shim.sh && \
     /usr/local/bin/install-copilot-exec-shim.sh /usr/local/lib/node_modules
 
-# --- Layer 3b: GitHub Copilot SDK (pinned; powers SDK-based model discovery) ---
+# --- Layer 3b: GitHub Copilot SDKs (pinned; powers SDK-based model discovery) ---
 # The dashboard's copilot model discovery prefers a probe through the official
 # SDK (bin/copilot-models.mjs → /usr/local/bin/copilot-models.mjs) because it
 # rides the CLI's own auth and TLS handling. The helper pins the SDK's runtime
 # connection to the Layer 3 CLI entry above, so the newer @github/copilot the
 # SDK nests as its own dependency is never executed (its native binary would
 # reject the proxy CA). Tolerant of failure like the copilot layer: discovery
-# falls back to the raw HTTP probe when the SDK is absent.
-# Bound this optional install so a stalled registry download cannot consume
+# falls back to the raw HTTP probe when no SDK is present.
+#
+# BOTH SDK generations are installed on purpose (#21106). The CLI and the SDK
+# negotiate a JSON-RPC protocol version, and the two pins move independently:
+#   - @github/copilot-sdk (LEGACY, deprecated) speaks protocol 3-3;
+#   - @microsoft/copilot-sdk (successor) speaks protocol 4-4.
+# The CLI moved from protocol 3 (1.0.88, this layer's pin) to protocol 4
+# (1.0.118, the v6 pin) in between. An image carrying only the legacy SDK and
+# a protocol-4 CLI fails every probe with "SDK supports versions 3-3, but
+# server reports version 4", degrades to the HTTP catalog, and self-reports
+# model_discovery_degraded. bin/copilot-models.mjs loads whichever installed
+# SDK can negotiate with the CLI, so this layer does not have to stay in
+# lockstep with Layer 3's CLI pin — and a future CLI bump cannot silently
+# break discovery the way #21045 did.
+#
+# Bound each optional install so a stalled registry download cannot consume
 # the overlayfs exec guard's entire job timeout before it runs its assertion.
 ARG COPILOT_SDK_VERSION=1.0.8
+ARG COPILOT_SDK_V2_VERSION=2.0.6
 RUN timeout 120s npm install -g --ignore-scripts --no-fund --no-audit \
     "@github/copilot-sdk@${COPILOT_SDK_VERSION}" && npm cache clean --force || \
-    echo "WARN: GitHub Copilot SDK install failed — skipping"
+    echo "WARN: legacy GitHub Copilot SDK install failed — skipping"
+RUN timeout 180s npm install -g --ignore-scripts --no-fund --no-audit \
+    "@microsoft/copilot-sdk@${COPILOT_SDK_V2_VERSION}" && npm cache clean --force || \
+    echo "WARN: Microsoft Copilot SDK install failed — skipping"
 
 # --- Layer 4: OpenAI Codex CLI (pinned; backend: codex + live model discovery) ---
 # Pinned for reproducibility; version matches src/Dockerfile.contributor —
