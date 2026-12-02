@@ -1,0 +1,1 @@
+- The dashboard's signed-in accounts now cover goose, bob, opencode, aider, pi, kilo, openhands and cline agents (their own account or "API key (no account login)"), and gateway agents show their gateway, upstream model and host, and the key or project label from hive's config ([#20967](https://github.com/hivecommons/hive/issues/20967)).

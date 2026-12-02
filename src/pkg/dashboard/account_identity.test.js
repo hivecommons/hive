@@ -179,3 +179,30 @@ test('mini tooltip: read-only and anonymous viewers get no account line and no p
     assert.deepEqual(lines, ['Claude · 63% remaining · resets at 2026-12-04'], viewer);
   }
 });
+
+// #20967: CLI backends hive does not measure show their own sign-in, and
+// gateway agents show their route and the labels hive's config records.
+test('agent card line: CLI backend sign-ins and gateway routes', () => {
+  const I = loadIdentity();
+  const gh = { login: 'hive-app[bot]', id: '280983584' };
+  const data = {
+    agents: {
+      oc: { github: gh, provider: 'opencode', account: { login: 'oc@example.com', id: 'acct-oc-1' } },
+      gooser: { github: gh, provider: 'goose', account: { method: 'api-key' } },
+      corp: { github: gh, gateway: { name: 'corp', kind: 'openrouter', host: 'openrouter.ai', model: 'anthropic/claude-sonnet-4', label: 'Team key', token: 'sk-or-SECRET' } },
+      wx: { github: gh, gateway: { name: 'wx', kind: 'watsonx', model: 'ibm/granite-3', project: 'proj-1' } },
+      lite: { github: gh, gateway: { name: 'litellm', kind: 'litellm' } },
+      bad: { github: gh, gateway: { kind: 'vllm', host: '<img src=x onerror=alert(1)>' } },
+      hostile: { gateway: { name: '<img src=x onerror=alert(1)>' } },
+    },
+  };
+  assert.match(I.line('oc', data), /OpenCode: oc@example\.com \(ID acct-oc-1\)/);
+  assert.match(I.line('gooser', data), /Goose: API key \(no account login\)/);
+  const corp = I.line('corp', data);
+  assert.match(corp, /Gateway: corp \(openrouter\), model anthropic\/claude-sonnet-4 at openrouter\.ai, key Team key/);
+  assert.ok(!corp.includes('SECRET'), 'unknown gateway fields are never shown');
+  assert.match(I.line('wx', data), /Gateway: wx \(watsonx\), model ibm\/granite-3, project proj-1/);
+  assert.match(I.line('lite', data), /Gateway: litellm</, 'a kind equal to the name is not repeated');
+  assert.ok(!I.line('bad', data).includes('Gateway'), 'a gateway without a name shows nothing');
+  assert.ok(!I.line('hostile', data).includes('<img'), 'gateway fields are escaped');
+});

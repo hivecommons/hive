@@ -36357,7 +36357,7 @@
           "Agents"
         ],
         "summary": "Signed-in account identities of the hive's agents",
-        "description": "For viewers with write access or higher (a verified owner, read-write or merger), returns the GitHub account the agents act as, account identities per measured AI provider, and each agent's account when known (including local Muse Code sign-ins). Accounts carry a login, stable id, or method api-key when no account login applies. Never returns a token, key or other credential. Read-only and anonymous viewers receive an empty object, with no identity fields at all (#20897). Not reachable by agents.",
+        "description": "For viewers with write access or higher (a verified owner, read-write or merger), returns the GitHub account the agents act as and, per AI provider whose plan the agents spend (anthropic, github, openai, google, aws-kiro, deepseek), the account the hive is signed in with (including local Muse Code sign-ins): login, stable id, or method api-key when the provider is signed in with a key that has no account login. Each agent carries its own sign-in for CLI backends hive does not measure (provider is then the backend, e.g. opencode or goose), and a gateway agent carries gateway: name, kind, upstream host and model, and the key label and project hive's config records (#20967). Only a login and an id are ever returned: never a token, key or other credential. Read-only and anonymous viewers receive an empty object, with no identity fields at all (#20897). Not reachable by agents.",
         "responses": {
           "200": {
             "description": "Account identities, or an empty object for viewers without write access",

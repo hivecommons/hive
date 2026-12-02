@@ -17,7 +17,9 @@ import (
 
 // Secret material planted in the fake credential files. None of it may ever
 // appear in an API response.
-var identitySecrets = []string{"sk-ant-oat-SECRET", "refresh-SECRET", "ghu_COPILOTSECRET", "codex-access-SECRET", "ya29.GOOGLESECRET", "kiro-SECRET", "deepseek-SECRET", "sk-openai-SECRET"}
+var identitySecrets = []string{"sk-ant-oat-SECRET", "refresh-SECRET", "ghu_COPILOTSECRET", "codex-access-SECRET", "ya29.GOOGLESECRET", "kiro-SECRET", "deepseek-SECRET", "sk-openai-SECRET",
+	// CLI backends and gateways (#20967).
+	"goose-SECRET", "bob-SECRET", "aider-SECRET", "opencode-access-SECRET", "sk-or-SECRET", "kilo-access-SECRET", "pi-key-SECRET", "openhands-SECRET", "cline-SECRET", "pw-SECRET", "query-SECRET"}
 
 func fakeJWT(t *testing.T, claims map[string]any) string {
 	t.Helper()
