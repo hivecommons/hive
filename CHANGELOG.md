@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-02 (v5.416.3)
+
+### Fixed
+
+- `hive-open-pr` now rejects requests whose head and base are the same branch, tells the requester to push a separate branch, and avoids misleading commit-signing warnings ([#21032](https://github.com/hivecommons/hive/issues/21032)).
+
 ## 2026-12-02 (v5.416.2)
 
 ### Fixed
