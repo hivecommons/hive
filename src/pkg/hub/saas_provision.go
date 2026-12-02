@@ -2719,8 +2719,13 @@ func deprovisionHive(h *SaaSHive, cluster *ClusterConfig, logger *slog.Logger) {
 	hiveID := h.ID
 
 	// Step 1: Delete K8s namespace. Cascading delete removes deployment, service,
-	// ingress/route, configmap, secret, PVC, and (for OpenShift) routes.
+	// ingress/route, configmap, secret, PVC, and (for OpenShift) routes. A
+	// dynamic PVC is released first so a Retain PV does not keep its CephFS
+	// subvolume (storage_hygiene.go, #20927).
 	ns := "hive-hosted-" + hiveID
+	if cluster.StorageType == storageTypeDynamic {
+		releaseDynamicPVC(cluster, ns, logger)
+	}
 	logger.Info("deprovision: deleting namespace", "namespace", ns, "cluster", cluster.ID)
 	cmd := kubectlForCluster(cluster, "delete", "namespace", ns, "--ignore-not-found")
 	if out, err := cmd.CombinedOutput(); err != nil {

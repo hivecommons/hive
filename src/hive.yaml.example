@@ -1399,6 +1399,26 @@ data:
   claude_sessions_dir: /data/home/.claude/projects
   copilot_sessions_dir: /data/home/.copilot/session-state
   agents_dir: /data/agent-configs
+  # /data janitor (docs/data-janitor.md). Every key is optional; the values
+  # shown are the defaults. A retention of 0 turns that rule off.
+  # janitor:
+  #   enabled: true
+  #   dry_run: false                  # report what would be freed, delete nothing
+  #   interval_minutes: 360
+  #   worktree_retention_days: 7      # worktrees of merged or deleted branches
+  #   cache_retention_days: 14        # go-build, pip, npm and Go download caches
+  #   tmp_retention_days: 3           # /data/tmp, /data/home/tmp
+  #   log_retention_days: 14          # rotated logs only; the active file is kept
+  #   transcript_retention_days: 30   # CLI transcripts (*.jsonl)
+  #   orphan_agent_retention_days: 14 # dirs of agents no longer configured
+  #   orphan_max_fraction_percent: 50 # refuse to remove more agent dirs than this in one run
+  #   size_guard_percent: 80          # run now and warn when /data passes this; 0 disables
+  #   size_guard_check_minutes: 15
+  #   size_guard_cooldown_minutes: 60
+  #   capacity_bytes: 0               # 0 reads the CephFS quota, then statfs
+  #   extra_cache_dirs: []
+  #   extra_tmp_dirs: []
+  #   extra_protected_paths: []
 
 # Workflow models (hivecommons/hive#17620, docs/design/workflow-models.md).
 # Repositories are bound to a model on Settings → Repos (project.workflow_bindings).

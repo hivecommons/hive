@@ -5,6 +5,7 @@ import (
 	"os"
 
 	"github.com/hivecommons/hive/pkg/dashboard"
+	"github.com/hivecommons/hive/pkg/datajanitor"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/tokens"
 )
@@ -38,6 +39,9 @@ type bootCollectorsDeps struct {
 	startContributeMetrics func(ctx context.Context, srv *dashboard.Server)
 	startCompliancePosture func(ctx context.Context, srv *dashboard.Server)
 	readLastActionable     func() ([]byte, error)
+	// startDataJanitor runs the /data janitor loop. Nil (as in tests) wires
+	// the janitor for /api/status but never starts a loop over the real /data.
+	startDataJanitor func(ctx context.Context, j *datajanitor.Janitor)
 }
 
 func defaultBootCollectorsDeps() bootCollectorsDeps {
@@ -55,5 +59,6 @@ func defaultBootCollectorsDeps() bootCollectorsDeps {
 		startContributeMetrics: func(ctx context.Context, srv *dashboard.Server) { srv.StartContributeMetrics(ctx) },
 		startCompliancePosture: func(ctx context.Context, srv *dashboard.Server) { srv.StartCompliancePosture(ctx) },
 		readLastActionable:     func() ([]byte, error) { return os.ReadFile(lastActionablePath) },
+		startDataJanitor:       func(ctx context.Context, j *datajanitor.Janitor) { go j.Start(ctx) },
 	}
 }
