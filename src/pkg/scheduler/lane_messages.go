@@ -51,6 +51,7 @@ func (s *Scheduler) buildScannerMessage(issues []github.Issue, actionable *githu
 			strings.Join(issue.Labels, ","),
 			title, tracker))
 		b.WriteString(spekPublishedContext(issue))
+		b.WriteString(breakdownContext(issue))
 		shown++
 	}
 

@@ -225,11 +225,15 @@ func annotateIssueChildren(repo string, summaries map[int]IssueChildren, ledger 
 // subIssueRef is one child as GET .../issues/{parent}/sub_issues reports it.
 // RepositoryURL ("https://api.github.com/repos/owner/name") names the
 // child's repo, which differs from the parent's for a cross-repo sub-issue
-// (hivecommons/hive#18680); empty means the parent's repo.
+// (hivecommons/hive#18680); empty means the parent's repo. Body and
+// CreatedAt let the repeat-breakdown guard (breakdown_guard.go) tell a
+// relay-filed child from one a person linked, and when it was filed.
 type subIssueRef struct {
-	Number        int    `json:"number"`
-	State         string `json:"state"`
-	RepositoryURL string `json:"repository_url,omitempty"`
+	Number        int       `json:"number"`
+	State         string    `json:"state"`
+	RepositoryURL string    `json:"repository_url,omitempty"`
+	Body          string    `json:"body,omitempty"`
+	CreatedAt     time.Time `json:"created_at"`
 }
 
 // repo returns the child's lowercased "owner/name" from RepositoryURL, or
