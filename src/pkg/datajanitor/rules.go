@@ -119,8 +119,59 @@ func newestModTime(path string) (time.Time, error) {
 // idleSince reports whether nothing under path was written after cutoff. Any
 // error keeps the path: a transient read failure must never become a delete.
 func idleSince(path string, cutoff time.Time) bool {
-	newest, err := newestModTime(path)
-	return err == nil && newest.Before(cutoff)
+	idle := true
+	err := filepath.WalkDir(path, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if !info.ModTime().Before(cutoff) {
+			idle = false
+			return fs.SkipAll // one live file settles it; do not stat the rest
+		}
+		return nil
+	})
+	return err == nil && idle
+}
+
+// selectCacheUnits emits whole cache entries (see CacheUnit) that nothing
+// wrote to since cutoff, skipping the newest KeepNewest entries of each
+// parent directory.
+func (sel *selector) selectCacheUnits(ctx context.Context, cutoff time.Time, emit func(candidate)) {
+	type unit struct {
+		path   string
+		newest time.Time
+	}
+	for _, cu := range sel.s.CacheUnits {
+		byParent := map[string][]unit{}
+		for _, p := range sel.roots([]string{cu.Glob}) {
+			if ctx.Err() != nil {
+				return
+			}
+			if cu.KeepNewest <= 0 {
+				if idleSince(p, cutoff) {
+					emit(candidate{rule: RuleCaches, path: p})
+				}
+				continue
+			}
+			newest, err := newestModTime(p)
+			if err != nil {
+				continue // unreadable: keep
+			}
+			byParent[filepath.Dir(p)] = append(byParent[filepath.Dir(p)], unit{p, newest})
+		}
+		for _, units := range byParent {
+			sort.Slice(units, func(a, b int) bool { return units[a].newest.After(units[b].newest) })
+			for i, u := range units {
+				if i >= cu.KeepNewest && u.newest.Before(cutoff) {
+					emit(candidate{rule: RuleCaches, path: u.path})
+				}
+			}
+		}
+	}
 }
 
 // selectWorktrees picks linked worktrees whose branch was merged or deleted
@@ -283,7 +334,9 @@ func (sel *selector) selectOrphans(ctx context.Context, emit func(candidate)) {
 func (sel *selector) selectAll(ctx context.Context, emit func(candidate)) {
 	sel.selectWorktrees(ctx, emit)
 	if sel.s.CacheRetention > 0 {
-		sel.selectOldFiles(ctx, sel.s.CacheDirs, RuleCaches, sel.now.Add(-sel.s.CacheRetention), nil, emit)
+		cutoff := sel.now.Add(-sel.s.CacheRetention)
+		sel.selectOldFiles(ctx, sel.s.CacheDirs, RuleCaches, cutoff, nil, emit)
+		sel.selectCacheUnits(ctx, cutoff, emit)
 	}
 	if sel.s.TmpRetention > 0 {
 		sel.selectOldFiles(ctx, sel.s.TmpDirs, RuleTmp, sel.now.Add(-sel.s.TmpRetention), nil, emit)

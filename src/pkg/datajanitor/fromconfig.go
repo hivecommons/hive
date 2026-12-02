@@ -15,6 +15,13 @@ import (
 const (
 	EnvEnabled = "HIVE_DATA_JANITOR_ENABLED"
 	EnvDryRun  = "HIVE_DATA_JANITOR_DRY_RUN"
+	// EnvSizeGuardFiles overrides data.janitor.size_guard_files; 0 disables
+	// the file-count guard.
+	EnvSizeGuardFiles = "HIVE_DATA_JANITOR_SIZE_GUARD_FILES"
+	// EnvDeleteBatchFiles and EnvDeletePauseMillis override the deletion
+	// throttle; a pause of 0 turns it off.
+	EnvDeleteBatchFiles  = "HIVE_DATA_JANITOR_DELETE_BATCH_FILES"
+	EnvDeletePauseMillis = "HIVE_DATA_JANITOR_DELETE_PAUSE_MS"
 )
 
 // FromConfig resolves data.janitor (and the data: dirs it shares) into
@@ -52,6 +59,16 @@ func FromConfig(d config.DataConfig, dataRoot string, getenv func(string) string
 		if c.SizeGuardPercent != nil && *c.SizeGuardPercent <= maxPercent {
 			s.SizeGuardPercent = *c.SizeGuardPercent
 		}
+		if c.SizeGuardFiles != nil {
+			s.SizeGuardFiles = int64(*c.SizeGuardFiles)
+		}
+		setDays(&s.EmergencyCacheRetention, c.EmergencyCacheRetentionDays)
+		if c.DeleteBatchFiles != nil {
+			s.DeleteBatchFiles = *c.DeleteBatchFiles
+		}
+		if c.DeletePauseMillis != nil {
+			s.DeletePause = time.Duration(*c.DeletePauseMillis) * time.Millisecond
+		}
 		setMinutes(&s.SizeGuardCheckInterval, c.SizeGuardCheckMinutes)
 		setMinutes(&s.SizeGuardCooldown, c.SizeGuardCooldownMinutes)
 		if c.CapacityBytes > 0 {
@@ -68,6 +85,15 @@ func FromConfig(d config.DataConfig, dataRoot string, getenv func(string) string
 		}
 		if v, ok := parseBool(getenv(EnvDryRun)); ok {
 			s.DryRun = v
+		}
+		if v, err := strconv.ParseInt(strings.TrimSpace(getenv(EnvSizeGuardFiles)), 10, 64); err == nil {
+			s.SizeGuardFiles = v
+		}
+		if v, err := strconv.Atoi(strings.TrimSpace(getenv(EnvDeleteBatchFiles))); err == nil {
+			s.DeleteBatchFiles = v
+		}
+		if v, err := strconv.Atoi(strings.TrimSpace(getenv(EnvDeletePauseMillis))); err == nil {
+			s.DeletePause = time.Duration(v) * time.Millisecond
 		}
 	}
 	return s

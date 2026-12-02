@@ -1406,13 +1406,17 @@ data:
   #   dry_run: false                  # report what would be freed, delete nothing
   #   interval_minutes: 360
   #   worktree_retention_days: 7      # worktrees of merged or deleted branches
-  #   cache_retention_days: 14        # go-build, pip, npm and Go download caches
+  #   cache_retention_days: 14        # go-build, pip, npm, Go, uv and copilot CLI caches
   #   tmp_retention_days: 3           # /data/tmp, /data/home/tmp
   #   log_retention_days: 14          # rotated logs only; the active file is kept
   #   transcript_retention_days: 30   # CLI transcripts (*.jsonl)
   #   orphan_agent_retention_days: 14 # dirs of agents no longer configured
   #   orphan_max_fraction_percent: 50 # refuse to remove more agent dirs than this in one run
   #   size_guard_percent: 80          # run now and warn when /data passes this; 0 disables
+  #   size_guard_files: 150000        # file count that trips the guard (pod starts relabel every file); 0 disables
+  #   emergency_cache_retention_days: 1  # cache retention in a guard-triggered run
+  #   delete_batch_files: 100         # pause after this many removed files ...
+  #   delete_pause_ms: 200            # ... for this long (0 = no throttling)
   #   size_guard_check_minutes: 15
   #   size_guard_cooldown_minutes: 60
   #   capacity_bytes: 0               # 0 reads the CephFS quota, then statfs

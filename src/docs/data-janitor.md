@@ -22,8 +22,8 @@ item, so an item still being written to is never selected.
 | Rule | Selects | Default retention |
 |---|---|---|
 | `worktrees` | Linked git worktrees under `/data/home/*` and `/data/agents/*/*` clones. A worktree qualifies only when its branch is merged into `origin/HEAD` or its upstream branch was deleted (`[gone]`), it has no uncommitted work (no modified tracked files and no new untracked files; ignored build output does not count), and it is not locked or detached. Metadata for worktrees whose directory is already gone is cleared with `git worktree prune`. | 7 days |
-| `caches` | Individual files in `/data/home/.cache/go-build`, `/data/home/.cache/pip`, `/data/home/.npm/_cacache` and `/data/home/go/pkg/mod/cache/download`, plus `extra_cache_dirs`. | 14 days |
-| `tmp` | Files in `/data/tmp` and `/data/home/tmp`, plus `extra_tmp_dirs`, and the empty directories they leave. | 3 days |
+| `caches` | Individual files (by their own age) in `/data/home/.cache/go-build`, `/data/home/.cache/pip`, `/data/home/.npm/_cacache` and `/data/home/go/pkg/mod/cache/download`, plus `extra_cache_dirs`. Also whole entries, removed only when nothing inside was written within the retention: uv's unpacked wheels and build dirs (`/data/home/.cache/uv/archive-v0/*`, `builds-v0/*`, which uv fetches again when missing), and old versions of the copilot CLI package cache (`/data/home/.cache/copilot/pkg/*/*`; the newest version is always kept). | 14 days (1 day in a guard-triggered run) |
+| `tmp` | Files in `/data/tmp`, `/data/home/tmp` and `/data/home/.bob/tmp`, plus `extra_tmp_dirs`, and the empty directories they leave. | 3 days |
 | `logs` | Rotated logs only (`*.log.N`, `*.gz`, or a date in the name) in `data.logs_dir` and `/data/agents/*/.bob/.bob-errors`. The file a process is writing to is never selected. The retention is never shorter than `governor.logging.max_age_days`. | 14 days |
 | `transcripts` | CLI transcripts (`*.jsonl`) in `data.claude_sessions_dir`. The default matches the token scanners' 30-day window, so dashboard token history is not cut short. | 30 days |
 | `orphan_agents` | Workspace directories under `/data/agents` of agents the operator removed: names in `removed_agents` (replicas such as `guide-2` count as `guide`) that are not configured again. An unrecognised name alone is never treated as an orphan. Interactive homes under `/data/home/agents`, which hold CLI credentials and memory, are never swept. | 14 days |
@@ -70,6 +70,20 @@ The orphan rule has two extra safety checks:
 holds anything named like a credential (`auth.json`, `.credentials.json`,
 `*.pem`, `*.key`) is never removed by the orphan rule.
 
+Caches that are not listed stay. In particular `/data/home/.gemini` (settings and
+CLI credentials, protected) and the Hugging Face cache are never swept by default:
+model downloads are slow to redo and can be offline-only. Add a path to
+`extra_cache_dirs` to opt in.
+
+## Throttled deletion
+
+Deleting on CephFS is a burst of unlinks against the metadata server (MDS),
+which every tenant shares. After each `delete_batch_files` removed files (100)
+the janitor sleeps `delete_pause_ms` (200 ms), about 500 files per second, so
+even a run that prunes 100,000 files stays well below MDS saturation. A tree
+removed in one call is repaid afterwards, so the average rate holds. Set
+`delete_pause_ms: 0` to turn throttling off. Dry runs never pause.
+
 ## Size guard
 
 Every `size_guard_check_minutes`, the janitor measures `/data`. On CephFS this
@@ -80,13 +94,34 @@ reads. Elsewhere it uses statfs (used blocks and inodes of the volume holding
 Capacity comes from `capacity_bytes` if that is set. Otherwise it is the
 subvolume quota (`ceph.quota.max_bytes`), and failing that, statfs.
 
-When usage reaches `size_guard_percent` (80% by default), the guard:
+There are two limits. The guard trips when either is reached:
 
-1. runs the janitor immediately, unless any run finished within `size_guard_cooldown_minutes`;
+- **Bytes:** usage reaches `size_guard_percent` (80% by default) of capacity.
+- **File count:** `/data` holds `size_guard_files` files or more (150,000 by
+  default; `0` disables it; env `HIVE_DATA_JANITOR_SIZE_GUARD_FILES`). This is
+  the limit that protects pod starts: the relabel walks every file, so a
+  volume can be far from full by bytes and still be too big to start.
+
+When the guard trips, it:
+
+1. runs the janitor immediately in **emergency** mode, unless any run finished
+   within `size_guard_cooldown_minutes`. Emergency mode shortens the cache
+   retention to `emergency_cache_retention_days` (1 day). The other rules keep
+   their retention. A hive that starts already over a guard runs its startup
+   pass in emergency mode;
 2. raises a yellow dashboard banner (`data-janitor-size-guard`) until usage
-   falls back under the threshold;
-3. reports `guard_tripped` to the hub in the heartbeat, which raises a
+   falls back under both limits;
+3. reports `guard_tripped` (with `guard_files` and `guard_reason`: `bytes`,
+   `files` or `bytes+files`) to the hub in the heartbeat, which raises a
    `data-volume-full` warning in the hub's fleet alerts.
+
+`/api/status` shows `usage.files_percent` (the file count as a share of
+`size_guard_files`), `size_guard.threshold_files`, `size_guard.reason`, and
+`last_run.emergency`.
+
+If the file count stays high after an emergency run, the remainder is data the
+janitor does not own (agent workspaces, session state, `.gemini`). The banner
+message gives the count; look at the largest trees with `find /data -xdev -type f | cut -d/ -f1-5 | sort | uniq -c | sort -rn | head`.
 
 ## Where to see it
 
@@ -132,6 +167,10 @@ retention of `0` turns that rule off.
 | `orphan_agent_retention_days` | `14` | See `orphan_agents`. |
 | `orphan_max_fraction_percent` | `50` | Maximum share of one root's agent directories the orphan rule may remove in one run. |
 | `size_guard_percent` | `80` | Fill level that triggers an immediate run and the warnings. `0` disables the guard. |
+| `size_guard_files` | `150000` | File count that trips the guard. `0` disables it. Env `HIVE_DATA_JANITOR_SIZE_GUARD_FILES` overrides. |
+| `emergency_cache_retention_days` | `1` | Cache retention in a guard-triggered run (used when shorter than `cache_retention_days`). |
+| `delete_batch_files` | `100` | Removed files between pauses. Env `HIVE_DATA_JANITOR_DELETE_BATCH_FILES` overrides. |
+| `delete_pause_ms` | `200` | Pause between batches. `0` disables throttling. Env `HIVE_DATA_JANITOR_DELETE_PAUSE_MS` overrides. |
 | `size_guard_check_minutes` | `15` | How often the guard measures `/data`. |
 | `size_guard_cooldown_minutes` | `60` | Minimum time between guard-triggered runs. |
 | `capacity_bytes` | `0` | Capacity override. `0` reads the CephFS quota, then statfs. |

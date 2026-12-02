@@ -52,7 +52,20 @@ type DataJanitorConfig struct {
 
 	// SizeGuardPercent is the /data fill level that triggers an immediate
 	// run and a warning. 0 disables the guard.
-	SizeGuardPercent         *int `yaml:"size_guard_percent,omitempty" json:"size_guard_percent,omitempty"`
+	SizeGuardPercent *int `yaml:"size_guard_percent,omitempty" json:"size_guard_percent,omitempty"`
+	// SizeGuardFiles is the /data file count that triggers an immediate
+	// emergency run and a warning. 0 disables the file-count guard. Env
+	// HIVE_DATA_JANITOR_SIZE_GUARD_FILES overrides.
+	SizeGuardFiles *int `yaml:"size_guard_files,omitempty" json:"size_guard_files,omitempty"`
+	// EmergencyCacheRetentionDays replaces cache_retention_days in a run the
+	// guard triggered, when shorter.
+	EmergencyCacheRetentionDays *int `yaml:"emergency_cache_retention_days,omitempty" json:"emergency_cache_retention_days,omitempty"`
+	// DeleteBatchFiles and DeletePauseMillis throttle deletion: after every
+	// batch of files the janitor sleeps, so a mass prune does not saturate
+	// CephFS. A pause of 0 turns throttling off. Env
+	// HIVE_DATA_JANITOR_DELETE_BATCH_FILES / _DELETE_PAUSE_MS override.
+	DeleteBatchFiles         *int `yaml:"delete_batch_files,omitempty" json:"delete_batch_files,omitempty"`
+	DeletePauseMillis        *int `yaml:"delete_pause_ms,omitempty" json:"delete_pause_ms,omitempty"`
 	SizeGuardCheckMinutes    int  `yaml:"size_guard_check_minutes,omitempty" json:"size_guard_check_minutes,omitempty"`
 	SizeGuardCooldownMinutes int  `yaml:"size_guard_cooldown_minutes,omitempty" json:"size_guard_cooldown_minutes,omitempty"`
 	// CapacityBytes overrides the volume size the guard divides by. 0 reads

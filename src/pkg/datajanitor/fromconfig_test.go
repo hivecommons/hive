@@ -84,3 +84,21 @@ func TestFromConfigOverridesAndEnv(t *testing.T) {
 		t.Fatal("env disable ignored")
 	}
 }
+
+func TestFromConfigFileGuardAndThrottle(t *testing.T) {
+	d := config.DataConfig{Janitor: &config.DataJanitorConfig{
+		SizeGuardFiles: intp(1000), EmergencyCacheRetentionDays: intp(2), DeleteBatchFiles: intp(10), DeletePauseMillis: intp(5),
+	}}
+	s := FromConfig(d, "/data", nil)
+	if s.SizeGuardFiles != 1000 || s.EmergencyCacheRetention != Days(2) || s.DeleteBatchFiles != 10 || s.DeletePause != 5*time.Millisecond {
+		t.Fatalf("config not applied: %+v", s)
+	}
+	if def := FromConfig(config.DataConfig{}, "/data", nil); def.SizeGuardFiles != DefaultSizeGuardFiles || def.DeletePause != DefaultDeletePause {
+		t.Fatalf("defaults = %+v", def)
+	}
+	env := map[string]string{EnvSizeGuardFiles: "0", EnvDeletePauseMillis: "0", EnvDeleteBatchFiles: "7"}
+	s = FromConfig(d, "/data", func(k string) string { return env[k] })
+	if s.SizeGuardFiles != 0 || s.DeletePause != 0 || s.DeleteBatchFiles != 7 {
+		t.Fatalf("env overrides ignored: %+v", s)
+	}
+}
