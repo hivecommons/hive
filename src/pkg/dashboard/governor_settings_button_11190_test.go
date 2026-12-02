@@ -11,7 +11,7 @@ func TestGovernorSettingsButtonStaysNextToHeaderControls(t *testing.T) {
 		t.Fatal("Governor settings button still uses a one-off far-right action override")
 	}
 	header := jsFunctionBody(t, html, "function sectionCardHeader(opts)")
-	if !strings.Contains(header, "${title}${dashboardSectionHelpMark(id)}${settings}${subtitle}") {
+	if !strings.Contains(header, `${title}</span>${dashboardSectionHelpMark(id)}${settings}${subtitle}`) {
 		t.Fatal("section settings buttons must render next to help in the shared title cluster")
 	}
 	config := jsConstObject(t, html, "const DASHBOARD_SECTION_CARD_CONFIG")
