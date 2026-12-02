@@ -59798,6 +59798,23 @@ function burnAreaChart() {
       }
     }
 
+    // gatewayIdentityText (#20967): a gateway agent's route, "corp (openrouter),
+    // model anthropic/claude-sonnet-4 at openrouter.ai, key Team key, project
+    // p-1". Only the known display fields are used; '' when there is no name.
+    function gatewayIdentityText(raw) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return '';
+      const field = (k) => (typeof raw[k] === 'string' ? raw[k].trim() : '');
+      const name = field('name');
+      if (!name) return '';
+      const kind = field('kind');
+      let text = name + (kind && kind.toLowerCase() !== name.toLowerCase() ? ' (' + kind + ')' : '');
+      if (field('model')) text += ', model ' + field('model');
+      if (field('host')) text += ' at ' + field('host');
+      if (field('label')) text += ', key ' + field('label');
+      if (field('project')) text += ', project ' + field('project');
+      return text;
+    }
+
     // agentIdentityLineHtml is the agent card's identity line: the GitHub
     // account and the provider account this agent's backend spends.
     function agentIdentityLineHtml(name, data) {
@@ -59810,9 +59827,14 @@ function burnAreaChart() {
       if (gh) parts.push('GitHub: ' + gh);
       const acct = accountIdentityText(a.account);
       if (acct) {
-        const NAMES = { anthropic: 'Claude', github: 'Copilot', openai: 'Codex', google: 'Gemini', 'aws-kiro': 'Kiro', deepseek: 'DeepSeek' };
+        const NAMES = {
+          anthropic: 'Claude', github: 'Copilot', openai: 'Codex', google: 'Gemini', 'aws-kiro': 'Kiro', deepseek: 'DeepSeek',
+          goose: 'Goose', bob: 'Bob', opencode: 'OpenCode', aider: 'Aider', pi: 'Pi', kilo: 'Kilo', openhands: 'OpenHands', cline: 'Cline',
+        };
         parts.push((NAMES[a.provider] || a.provider || 'Provider') + ': ' + acct);
       }
+      const gw = gatewayIdentityText(a.gateway);
+      if (gw) parts.push('Gateway: ' + gw);
       if (!parts.length) return '';
       return '<div class="agent-identity" title="Signed-in accounts this agent uses (visible to write access and above)">' + parts.map((p) => '<span class="agent-identity__item">' + esc(p) + '</span>').join('') + '</div>';
     }

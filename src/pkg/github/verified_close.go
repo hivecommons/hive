@@ -457,7 +457,9 @@ func (c *Client) readVerifyClosePRs(ctx context.Context, owner, name string, prs
 // when a later settled partial verdict supersedes the complete one that
 // parked it, so the remainder can be picked up. Only a park this sweep made
 // (the label plus its own lane note) is lifted: a label without the note, a
-// hold, or any other park stays as it is.
+// hold, or any other park stays as it is. The removal goes through the stage
+// labeler (RemoveLabelsFresh), so it consults the write-back gate and is
+// journaled against a fresh read: a later re-park can be lifted again.
 func (c *Client) liftSupersededVerifyClosePark(ctx context.Context, in IssueStageInput, labels []string, logger *slog.Logger) {
 	if !issueHasLabel(labels, VerifyCloseLabel) {
 		return
@@ -466,7 +468,7 @@ func (c *Client) liftSupersededVerifyClosePark(ctx context.Context, in IssueStag
 	if err != nil || !ours {
 		return
 	}
-	if err := c.RemoveLabel(ctx, in.Repo, in.Number, VerifyCloseLabel); err != nil && logger != nil {
+	if err := c.RemoveLabelsFresh(ctx, in.Repo, in.Number, VerifyCloseLabel); err != nil && logger != nil { // writeback:gated: the stage labeler it writes through consults the gate
 		logger.Warn("issue stage labels: lifting superseded verify-close park failed", "repo", in.Repo, "issue", in.Number, "error", err)
 	}
 }

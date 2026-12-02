@@ -1,0 +1,334 @@
+package datajanitor
+
+import (
+	"context"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+)
+
+// Rule names, used as keys in Report.Rules and in log lines.
+const (
+	RuleWorktrees   = "worktrees"
+	RuleCaches      = "caches"
+	RuleTmp         = "tmp"
+	RuleLogs        = "logs"
+	RuleTranscripts = "transcripts"
+	RuleOrphans     = "orphan_agents"
+)
+
+// candidate is one path a rule selected for removal.
+type candidate struct {
+	rule string
+	path string
+	// repo is set for worktree candidates: after removal the janitor runs
+	// `git worktree prune` there so the clone forgets the checkout.
+	repo string
+}
+
+// selector is the context every rule shares.
+type selector struct {
+	s Settings
+	// rootResolved is DataRoot with symlinks resolved; see noLinksBelowRoot.
+	rootResolved string
+	git          Git
+	known        map[string]bool // configured agents
+	removed      map[string]bool // tombstoned agents (config removed_agents)
+	now          time.Time
+	warn         func(msg string, args ...any)
+	// prune collects repos with worktree metadata for missing directories.
+	prune map[string]bool
+}
+
+// noLinksBelowRoot reports whether no path component of path below the data
+// root is a symlink. A rule root such as /data/home/.cache that is a link
+// could otherwise point a removal outside /data or into a protected tree that
+// the textual guard does not recognise.
+func (sel *selector) noLinksBelowRoot(path string) bool {
+	rel, err := filepath.Rel(filepath.Clean(sel.s.DataRoot), path)
+	if err != nil || strings.HasPrefix(rel, "..") {
+		return false
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return false
+	}
+	return resolved == filepath.Join(sel.rootResolved, rel)
+}
+
+// roots expands patterns to real directories under the data root with no
+// symlinked component, sorted and de-duplicated.
+func (sel *selector) roots(patterns []string) []string {
+	var out []string
+	for _, m := range expandGlobs(patterns) {
+		if sel.noLinksBelowRoot(m) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// expandGlobs resolves each pattern to existing real directories (no
+// symlinks), sorted and de-duplicated.
+func expandGlobs(patterns []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, pat := range patterns {
+		matches, err := filepath.Glob(pat)
+		if err != nil {
+			continue
+		}
+		for _, m := range matches {
+			info, err := os.Lstat(m)
+			if err != nil || !info.IsDir() || seen[m] {
+				continue
+			}
+			seen[m] = true
+			out = append(out, m)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// newestModTime returns the latest mtime anywhere below path, including path
+// itself. A directory's own mtime does not change when a file inside it is
+// rewritten, so deciding on it alone would delete live trees.
+func newestModTime(path string) (time.Time, error) {
+	var newest time.Time
+	err := filepath.WalkDir(path, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if mt := info.ModTime(); mt.After(newest) {
+			newest = mt
+		}
+		return nil
+	})
+	return newest, err
+}
+
+// idleSince reports whether nothing under path was written after cutoff. Any
+// error keeps the path: a transient read failure must never become a delete.
+func idleSince(path string, cutoff time.Time) bool {
+	newest, err := newestModTime(path)
+	return err == nil && newest.Before(cutoff)
+}
+
+// selectWorktrees picks linked worktrees whose branch was merged or deleted
+// upstream and that nobody has written to within the retention. Detached,
+// locked and dirty worktrees are kept, as are those of a branch that still
+// exists upstream and is not merged: that is in-progress work.
+func (sel *selector) selectWorktrees(ctx context.Context, emit func(candidate)) {
+	if sel.s.WorktreeRetention <= 0 || sel.git == nil {
+		return
+	}
+	cutoff := sel.now.Add(-sel.s.WorktreeRetention)
+	for _, repo := range sel.roots(sel.s.RepoGlobs) {
+		if ctx.Err() != nil {
+			return
+		}
+		// Only a real clone (".git" directory) owns worktrees. A linked
+		// worktree has a ".git" file and is reached through its clone.
+		gitDir, err := os.Lstat(filepath.Join(repo, ".git"))
+		if err != nil || !gitDir.IsDir() {
+			continue
+		}
+		wts, err := sel.git.Worktrees(ctx, repo)
+		if err != nil {
+			sel.warn("data janitor: listing worktrees failed, skipping repo", "repo", repo, "err", err)
+			continue
+		}
+		for i, wt := range wts {
+			if i == 0 || wt.Bare {
+				continue // the main checkout is the clone itself
+			}
+			if wt.Prunable {
+				sel.prune[repo] = true
+				continue
+			}
+			if wt.Locked || wt.Detached || wt.Branch == "" {
+				continue
+			}
+			if !idleSince(wt.Path, cutoff) {
+				continue
+			}
+			state, err := sel.git.BranchState(ctx, repo, wt.Branch)
+			if err != nil || state == BranchActive {
+				continue
+			}
+			dirty, err := sel.git.Dirty(ctx, wt.Path)
+			if err != nil || dirty {
+				continue
+			}
+			emit(candidate{rule: RuleWorktrees, path: wt.Path, repo: repo})
+		}
+	}
+}
+
+// selectOldFiles emits every regular file or symlink below each root whose
+// mtime is before cutoff and for which match (if non-nil) is true. Sockets,
+// FIFOs and devices are never selected: a live lock or socket can be old.
+func (sel *selector) selectOldFiles(ctx context.Context, roots []string, rule string, cutoff time.Time, match func(name string) bool, emit func(candidate)) {
+	for _, root := range sel.roots(roots) {
+		_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if ctx.Err() != nil {
+				return fs.SkipAll
+			}
+			if err != nil {
+				if d != nil && d.IsDir() {
+					return fs.SkipDir
+				}
+				return nil
+			}
+			if d.IsDir() {
+				return nil
+			}
+			if t := d.Type(); !t.IsRegular() && t&fs.ModeSymlink == 0 {
+				return nil
+			}
+			if match != nil && !match(d.Name()) {
+				return nil
+			}
+			info, err := d.Info()
+			if err != nil || !info.ModTime().Before(cutoff) {
+				return nil
+			}
+			emit(candidate{rule: rule, path: path})
+			return nil
+		})
+	}
+}
+
+// rotatedLogPattern matches log files that are no longer written: numbered
+// rotations (app.log.1), compressed archives, and names carrying a date stamp
+// (lumberjack's app-2026-11-01T00-00-00.000.log, errors-2026-11-01.log, the
+// per-kick archives). The active file of each log never carries one.
+var rotatedLogPattern = regexp.MustCompile(`(\.log\.\d+$)|(\.gz$)|(\d{4}-\d{2}-\d{2})`)
+
+func isRotatedLog(name string) bool { return rotatedLogPattern.MatchString(name) }
+
+func isTranscript(name string) bool { return strings.HasSuffix(name, ".jsonl") }
+
+// replicaSuffix matches the "-<n>" a replica appends to its base agent name.
+var replicaSuffix = regexp.MustCompile(`-\d+$`)
+
+// matchesAgent reports whether name is one of set or a replica ("-<n>") of
+// one.
+func matchesAgent(set map[string]bool, name string) bool {
+	if set[name] {
+		return true
+	}
+	return set[replicaSuffix.ReplaceAllString(name, "")]
+}
+
+// selectOrphans picks per-agent directories of agents the operator removed
+// (config removed_agents, the tombstones) that are not configured again and
+// have been idle past the retention. It needs that positive evidence: a
+// directory that merely is not named after a configured agent may be shared
+// crux state (sandbox, runs, gates, ...) and is left alone. It also refuses a
+// directory holding anything that looks like a credential, and a root where it
+// would remove more than the configured share of directories at once.
+func (sel *selector) selectOrphans(ctx context.Context, emit func(candidate)) {
+	if sel.s.OrphanAgentRetention <= 0 || len(sel.removed) == 0 {
+		return
+	}
+	cutoff := sel.now.Add(-sel.s.OrphanAgentRetention)
+	for _, root := range sel.roots(sel.s.AgentRoots) {
+		if ctx.Err() != nil {
+			return
+		}
+		entries, err := os.ReadDir(root)
+		if err != nil {
+			continue
+		}
+		var dirs int
+		var picked []string
+		for _, e := range entries {
+			// Dot entries are shared caches and tool state, not agents.
+			if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+				continue
+			}
+			dirs++
+			if !matchesAgent(sel.removed, e.Name()) || matchesAgent(sel.known, e.Name()) {
+				continue
+			}
+			path := filepath.Join(root, e.Name())
+			if !idleSince(path, cutoff) || containsCredential(path) {
+				continue
+			}
+			picked = append(picked, path)
+		}
+		const percent = 100
+		if len(picked) > 0 && len(picked)*percent > dirs*sel.s.OrphanMaxFractionPercent {
+			sel.warn("data janitor: orphan rule would remove too many agent dirs, skipping root",
+				"root", root, "orphans", len(picked), "dirs", dirs, "max_percent", sel.s.OrphanMaxFractionPercent)
+			continue
+		}
+		for _, p := range picked {
+			emit(candidate{rule: RuleOrphans, path: p})
+		}
+	}
+}
+
+// selectAll runs every enabled rule in a fixed order.
+func (sel *selector) selectAll(ctx context.Context, emit func(candidate)) {
+	sel.selectWorktrees(ctx, emit)
+	if sel.s.CacheRetention > 0 {
+		sel.selectOldFiles(ctx, sel.s.CacheDirs, RuleCaches, sel.now.Add(-sel.s.CacheRetention), nil, emit)
+	}
+	if sel.s.TmpRetention > 0 {
+		sel.selectOldFiles(ctx, sel.s.TmpDirs, RuleTmp, sel.now.Add(-sel.s.TmpRetention), nil, emit)
+	}
+	if sel.s.LogRetention > 0 {
+		sel.selectOldFiles(ctx, sel.s.LogDirs, RuleLogs, sel.now.Add(-sel.s.LogRetention), isRotatedLog, emit)
+	}
+	if sel.s.TranscriptRetention > 0 {
+		sel.selectOldFiles(ctx, sel.s.TranscriptDirs, RuleTranscripts, sel.now.Add(-sel.s.TranscriptRetention), isTranscript, emit)
+	}
+	sel.selectOrphans(ctx, emit)
+}
+
+// emptyDirRules are the rules whose roots may lose now-empty subdirectories
+// after a run. Caches are excluded: Go's build cache creates its bucket
+// directories once and expects them to stay.
+var emptyDirRules = map[string]func(Settings) []string{
+	RuleTmp:         func(s Settings) []string { return s.TmpDirs },
+	RuleTranscripts: func(s Settings) []string { return s.TranscriptDirs },
+	RuleLogs:        func(s Settings) []string { return s.LogDirs },
+}
+
+// removeEmptyDirs deletes empty directories strictly below each root, deepest
+// first, and returns how many it removed. A directory written to after cutoff
+// is kept so a job that just created its scratch dir does not lose it.
+func (sel *selector) removeEmptyDirs(roots []string, cutoff time.Time, g guard) int {
+	removed := 0
+	for _, root := range sel.roots(roots) {
+		var dirs []string
+		_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if err == nil && d.IsDir() && path != root {
+				dirs = append(dirs, path)
+			}
+			return nil
+		})
+		for i := len(dirs) - 1; i >= 0; i-- {
+			info, err := os.Lstat(dirs[i])
+			if err != nil || !info.ModTime().Before(cutoff) || g.allow(dirs[i]) != "" {
+				continue
+			}
+			// Remove fails on a non-empty directory, which is the point.
+			if os.Remove(dirs[i]) == nil {
+				removed++
+			}
+		}
+	}
+	return removed
+}
