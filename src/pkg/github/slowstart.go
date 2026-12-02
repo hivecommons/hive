@@ -473,3 +473,19 @@ func secondaryLimitBackoff(resp *http.Response) (time.Duration, bool) {
 	}
 	return 0, false
 }
+
+// durationFromEnvAllowZero is durationFromEnv, except that an explicit zero
+// (for example HIVE_GITHUB_SEARCH_MIN_GAP=0) disables the setting instead of
+// falling back to the default. Operators use it to turn request pacing off in
+// tests and in environments where GitHub's search limits do not apply.
+func durationFromEnvAllowZero(name string, fallback time.Duration) time.Duration {
+	raw := strings.TrimSpace(os.Getenv(name))
+	if raw == "" {
+		return fallback
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d < 0 {
+		return fallback
+	}
+	return d
+}
