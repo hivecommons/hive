@@ -2,17 +2,11 @@ package tokens
 
 import (
 	"encoding/json"
-	"io"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
-
-func discardLogger() *slog.Logger {
-	return slog.New(slog.NewTextHandler(io.Discard, nil))
-}
 
 func writeWireLedgerFile(t *testing.T, metricsDir string, rows []wireLedgerRow) string {
 	t.Helper()
