@@ -196,7 +196,7 @@ behavior. [Maintenance limitations](#keeping-this-reference-current) still apply
 | `HIVE_GITHUB_SECONDARY_DEFAULT_RETRY_AFTER` | No | `1m` | Backoff assumed for a GitHub secondary-limit 403 that carries no `Retry-After`. |
 | `HIVE_GITHUB_SECONDARY_MAX_RETRY_AFTER` | No | `10m` | Upper bound on a secondary-limit `Retry-After` the pacer believes. |
 | `HIVE_GITHUB_SECONDARY_CAUTION_TAIL` | No | `2m` | Paced tail after a secondary limit's backoff before full concurrency resumes. |
-| `HIVE_GITHUB_SEARCH_MIN_GAP` | No | `2s` | Minimum spacing between GitHub `/search` requests (they run serially). |
+| `HIVE_GITHUB_SEARCH_MIN_GAP` | No | `2s` | Minimum spacing between GitHub `/search` requests (they run serially). `0` disables the spacing and its jitter. |
 | `HIVE_GITHUB_LIST_MAX_CONCURRENCY` | No | `4` | Cap on concurrent in-flight repo issue/PR list reads. |
 | `HIVE_GITHUB_MONITOR_LIST_MAX_QUEUE` | No | `30s` | How far ahead low-priority open PR / issue list reads may queue during a caution window before being shed. |
 | `HIVE_METRICS_REPO_SPACING` | No | `1s` | Pause (plus jitter) between per-repo GitHub calls in the dashboard metrics collector. |

@@ -134,7 +134,7 @@ func newSlowStartState() *slowStartState {
 
 		secondaryWindow:     durationFromEnv(secondaryWindowEnv, slowStartSecondaryWindowDefault),
 		maxRetryAfter:       durationFromEnv(secondaryMaxRetryAfterEnv, slowStartMaxRetryAfterDefault),
-		searchGap:           durationFromEnv(searchMinGapEnv, searchMinGapDefault),
+		searchGap:           durationFromEnvAllowZero(searchMinGapEnv, searchMinGapDefault),
 		monitorListMaxQueue: durationFromEnv(monitorListMaxQueueEnv, monitorListMaxQueueDefault),
 		listSem:             make(chan struct{}, intFromEnv(listMaxConcurrencyEnv, listMaxConcurrencyDefault)),
 	}
