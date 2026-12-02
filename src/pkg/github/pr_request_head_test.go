@@ -94,6 +94,60 @@ func TestPRRequestWatcher_DetachedHeadRejectedOnceWithoutGitHubCalls(t *testing.
 	}
 }
 
+func TestPRRequestWatcher_RejectsHeadMatchingBase(t *testing.T) {
+	for _, tt := range []struct {
+		name, head, base, branch string
+	}{
+		{"omitted base", "main", "", "main"},
+		{"explicit non-default base", "release/v5", "release/v5", "release/v5"},
+		{"qualified base", "main", "refs/heads/main", "main"},
+		{"qualified head", "refs/heads/main", " ", "main"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m := newSignedMock(t)
+			m.files, m.commits = nil, nil
+			srv := m.server()
+			defer srv.Close()
+			c := signedTestClient(t, srv.URL, true)
+			var logs bytes.Buffer
+			c.logger = slog.New(slog.NewTextHandler(&logs, nil))
+			dir := t.TempDir()
+			path, err := WritePRRequest(dir, PRRequest{
+				Repo: "o/r", Head: tt.head, Base: tt.base, Agent: "quality",
+				Title: "fix: example", Body: "Explain the proposed fix.",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.ProcessPRRequestDirOnce(context.Background(), dir, c.prAuthz, nil)
+
+			data, err := os.ReadFile(strings.TrimSuffix(path, ".json") + ".result.json")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var res PRResponse
+			if err := json.Unmarshal(data, &res); err != nil {
+				t.Fatal(err)
+			}
+			if res.OK || !strings.Contains(res.Error, fmt.Sprintf("head and base name the same branch %q", tt.branch)) ||
+				!strings.Contains(res.Error, "--head") {
+				t.Errorf("expected actionable same-branch rejection, got %+v", res)
+			}
+			if _, err := os.Stat(path + ".rejected"); err != nil {
+				t.Errorf("request must be quarantined instead of retried: %v", err)
+			}
+			if strings.Contains(logs.String(), "could not re-author the branch") {
+				t.Errorf("invalid request must not produce a signing warning:\n%s", &logs)
+			}
+			for _, prefix := range []string{"GET /repos/o/r/compare/", "POST ", "PATCH ", "DELETE "} {
+				if i := m.callIndex(prefix); i >= 0 {
+					t.Errorf("invalid request must not compare branches or write to GitHub: %s", m.calls[i])
+				}
+			}
+		})
+	}
+}
+
 func TestCreatePRRefusesDetachedHead(t *testing.T) {
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
