@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-02 (v5.416.1)
+
+### Fixed
+
+- Stop reporting a copilot cache janitor failure when a stale scratch directory is owned by another agent user and cannot be removed.
+
 ## 2026-12-02 (v5.416.0)
 
 ### Added

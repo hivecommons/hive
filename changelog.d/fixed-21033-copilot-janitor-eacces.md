@@ -1,1 +1,0 @@
-- Stop reporting a copilot cache janitor failure when a stale scratch directory is owned by another agent user and cannot be removed.

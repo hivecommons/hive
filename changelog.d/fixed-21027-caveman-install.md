@@ -1,0 +1,1 @@
+- Caveman setup for Claude, Copilot, and Gemini now fetches the pinned installer over HTTPS without requiring Git access to GitHub ([#21027](https://github.com/hivecommons/hive/issues/21027)).
