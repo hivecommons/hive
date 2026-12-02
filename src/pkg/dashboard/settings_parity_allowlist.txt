@@ -388,8 +388,6 @@ governor.modes.<key>.threshold # TODO #11854
 governor.review_gate.mode # TODO #11854
 governor.rotation.agents.<key> # TODO #11854
 governor.rotation.auth_failover.agents.<key> # TODO #21110
-governor.rotation.auth_failover.agents.<key>[].backend # TODO #21110
-governor.rotation.auth_failover.agents.<key>[].model # TODO #21110
 governor.rotation.auth_failover.enabled # TODO #21110
 governor.rotation.auth_failover.grace_s # TODO #21110
 governor.rotation.auth_failover.recovery_cooldown_s # TODO #21110
