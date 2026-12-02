@@ -2,8 +2,10 @@ package stageengine
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -16,15 +18,17 @@ import (
 const stickyTurnLabel = "ready-for-review"
 
 type stickyHarness struct {
-	t       *testing.T
-	w       *fakeWriter
-	store   *StickyLabels
-	on      bool
-	now     time.Time
-	r       Reconciler
-	ref     Ref
-	path    string
-	profile *workflowmodel.Profile
+	t        *testing.T
+	w        *fakeWriter
+	store    *StickyLabels
+	on       bool
+	now      time.Time
+	r        Reconciler
+	ref      Ref
+	path     string
+	profile  *workflowmodel.Profile
+	actor    func(label string) RemovalActor
+	actorErr error
 }
 
 func newStickyHarness(t *testing.T) *stickyHarness {
@@ -46,7 +50,7 @@ func newStickyHarness(t *testing.T) *stickyHarness {
 // build (re)creates the reconciler over the current store; the facts' Title
 // names the model state.
 func (h *stickyHarness) build() {
-	h.r = New(Options{
+	opts := Options{
 		Mode: ModeEnforce, Store: stagelabels.NewStore("", nil), Writer: h.w, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		PR: DeriverFunc(stagelabels.PRItem, func(f Facts) Decision {
 			return Decision{Stage: stagelabels.ReviewPending, Reason: "r", ModelProfile: h.profile, ModelState: f.Title}
@@ -54,7 +58,16 @@ func (h *stickyHarness) build() {
 		StickyLabels:       h.store,
 		StickyLabelRemoval: func() bool { return h.on },
 		Now:                func() time.Time { return h.now },
-	})
+	}
+	if h.actor != nil || h.actorErr != nil {
+		opts.StickyRemovalActor = func(_ context.Context, _ Ref, label string) (RemovalActor, error) {
+			if h.actorErr != nil {
+				return RemovalActor{}, h.actorErr
+			}
+			return h.actor(label), nil
+		}
+	}
+	h.r = New(opts)
 }
 
 func (h *stickyHarness) pass(state, head string) []string {
@@ -179,12 +192,76 @@ func TestStickyRemovalDuringDowntimeIsDetectedAfterRestart(t *testing.T) {
 	}
 }
 
+func TestStickyRemovalRecordsHumanActorAndState(t *testing.T) {
+	h := newStickyHarness(t)
+	h.actor = func(label string) RemovalActor {
+		if label != stickyTurnLabel {
+			t.Fatalf("actor resolved for unexpected label %q", label)
+		}
+		return RemovalActor{Login: "maintainer"}
+	}
+	h.build()
+	h.pass("review", "aaa")
+	h.personRemoves(stickyTurnLabel)
+	h.pass("review", "aaa")
+
+	got := h.store.Suppressed(h.ref.Key())[stickyTurnLabel]
+	if got.RemovedBy != "maintainer" || got.RemovedByBot {
+		t.Fatalf("human removal not attributed: %+v", got)
+	}
+	if got.State != "review" || got.HeadSHA != "aaa" || got.RemovedAt.IsZero() {
+		t.Fatalf("removal not bound to state/head/time: %+v", got)
+	}
+}
+
+func TestStickyRemovalBotActorIsMarkedAutomation(t *testing.T) {
+	h := newStickyHarness(t)
+	h.actor = func(string) RemovalActor { return RemovalActor{Login: "github-actions[bot]", Bot: true} }
+	h.build()
+	h.pass("review", "aaa")
+	h.personRemoves(stickyTurnLabel)
+	h.pass("review", "aaa")
+
+	got := h.store.Suppressed(h.ref.Key())[stickyTurnLabel]
+	if got.RemovedBy != "" || !got.RemovedByBot {
+		t.Fatalf("bot removal must be marked automation without a human login: %+v", got)
+	}
+}
+
+func TestStickyRemovalUnresolvedActorDegrades(t *testing.T) {
+	h := newStickyHarness(t)
+	h.actorErr = errors.New("timeline unavailable")
+	h.build()
+	h.pass("review", "aaa")
+	h.personRemoves(stickyTurnLabel)
+	// The pass must still record the suppression and leave the label off.
+	if got := h.pass("review", "aaa"); slices.Contains(got, stickyTurnLabel) {
+		t.Fatalf("label re-added despite recorded removal: %v", got)
+	}
+	got := h.store.Suppressed(h.ref.Key())[stickyTurnLabel]
+	if got.RemovedBy != "" || got.RemovedByBot || got.Fingerprint == "" {
+		t.Fatalf("unresolved actor must leave the record unknown but present: %+v", got)
+	}
+}
+
+func TestStickyRemovalLoadsLegacyRecord(t *testing.T) {
+	path := filepath.Join(t.TempDir(), StickyLabelFile)
+	legacy := `{"acme/widgets#7":{"suppressed":{"ready-for-review":{"fingerprint":"aaa|review|review-pending|true|false|false","removed_at":"2023-11-14T22:13:20Z"}}}}`
+	if err := os.WriteFile(path, []byte(legacy), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := OpenStickyLabels(path).Suppressed("acme/widgets#7")[stickyTurnLabel]
+	if got.Fingerprint == "" || got.RemovedBy != "" || got.RemovedByBot || got.State != "" || got.HeadSHA != "" {
+		t.Fatalf("legacy record not loaded with empty new fields: %+v", got)
+	}
+}
+
 func TestStickyLabelsPrune(t *testing.T) {
 	s := OpenStickyLabels("")
 	now := time.Unix(1_700_000_000, 0)
 	s.Wrote("old#1", "fp", []string{"a"}, nil, now.Add(-2*StickyLabelTTL))
-	s.Filter("new#2", false, []string{"a"}, []string{"a"}, "fp", now, now)
-	s.Filter("new#2", false, nil, []string{"a"}, "fp", now, now)
+	s.Filter("new#2", false, []string{"a"}, []string{"a"}, StickyPass{Fingerprint: "fp"}, now, now)
+	s.Filter("new#2", false, nil, []string{"a"}, StickyPass{Fingerprint: "fp"}, now, now)
 	if _, ok := s.items["old#1"]; ok {
 		t.Fatal("expired item not pruned")
 	}

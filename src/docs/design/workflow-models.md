@@ -639,15 +639,25 @@ leaves it off.
 - **Detection.** After each pass the reconciler remembers which of the state's model labels were on
   the item and under which *fingerprint* (head SHA, model state, stage, open/merged/draft). A label
   that was there and is missing from a later read, with no hive write in between, was removed by
-  someone else, so it is recorded as a suppression keyed by (item, label). The record keeps the
-  fingerprint and the time but not who removed it: the removal is found by comparing reads, not by
-  the webhook actor. Facts read before the hive's own last write are ignored, and labels the hive
-  removes itself are never remembered as expected, so they never suppress.
+  someone else, so it is recorded as a suppression keyed by (item, label). Facts read before the
+  hive's own last write are ignored, and labels the hive removes itself are never remembered as
+  expected, so they never suppress.
+- **Who, when, state, head.** Each record keeps the time (`removed_at`), the workflow state and
+  head SHA the removal was bound to (mirrored out of the fingerprint), and who took the label off.
+  The reconciler compares label reads, which cannot tell a maintainer's removal from a bot's, so
+  when it records a new removal it reads the item's timeline for the newest `unlabeled` event for
+  that label and stores its actor: `removed_by` is the login when a person removed the label, and
+  `removed_by_bot` marks an automation actor (a `[bot]` account, including the hive's own App)
+  with no `removed_by`. An unreadable timeline or an unresolved actor leaves the removal recorded
+  with neither field, never failing the pass. The read uses the sweeps' existing GitHub client and
+  permissions.
 - **Effect.** While the fingerprint is unchanged the label is left out of what the reconciler
   writes. Stage labels (`stage/*`), roles, gates and labels the model does not bind to a state are
   unaffected. A person putting the label back clears the suppression.
 - **Clears** when the head SHA or the model state changes, the item is merged, or the setting is
-  turned off (turning it off forgets every suppression).
+  turned off (turning it off forgets every suppression). `workflow.sticky_label_removal` is a
+  boolean with no mode: a state change and a new commit each clear the override, whichever happens
+  first.
 - **Persistence.** Suppressions live in `sticky-label-removals.json` under the workflows data root
   (`data.workflows_dir`, `HIVE_WORKFLOWS_DATA_DIR`), survive restarts, and an item untouched for 30
   days is dropped.

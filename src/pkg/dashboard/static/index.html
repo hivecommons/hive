@@ -76856,10 +76856,11 @@ function burnAreaChart() {
 
     // Sticky label removal (workflow.sticky_label_removal, hivecommons/hive#20979):
     // a whose-turn label a person removes stays off until the item's state
-    // changes or a new commit lands. Applies to every workflow repository.
+    // changes or a new commit lands, whichever happens first. Applies to every
+    // workflow repository.
     function renderWorkflowStickyLabelRow(on, locked) {
-      const tip = 'When someone removes a whose-turn label the workflow model put on an item, the hive leaves it off until the item\'s workflow state changes or a new commit is pushed, then works the label out again. Off: the hive puts a removed label back on its next pass. Stage labels (stage/*) and gates are not affected.';
-      return `<div class="config-list-item ld-sub wf-sticky-labels" data-wf-sticky-labels="${on ? 'on' : 'off'}"><label class="rt-check" title="${esc(tip)}"><input type="checkbox" ${on ? 'checked' : ''} ${locked ? 'disabled' : ''} data-change-action="setWorkflowStickyLabelRemoval" data-arg-types="c"> Keep a label a person removed off until the state changes or a new commit lands ${yamlHint('workflow.sticky_label_removal')}</label></div>`;
+      const tip = 'When someone removes a whose-turn label the workflow model put on an item, the hive leaves it off until the item\'s workflow state changes or a new commit is pushed, whichever happens first, then works the label out again. Off: the hive puts a removed label back on its next pass. Stage labels (stage/*) and gates are not affected.';
+      return `<div class="config-list-item ld-sub wf-sticky-labels" data-wf-sticky-labels="${on ? 'on' : 'off'}"><label class="rt-check" title="${esc(tip)}"><input type="checkbox" ${on ? 'checked' : ''} ${locked ? 'disabled' : ''} data-change-action="setWorkflowStickyLabelRemoval" data-arg-types="c"> Keep a label a person removed off until the state changes or a new commit lands, whichever comes first ${yamlHint('workflow.sticky_label_removal')}</label></div>`;
     }
 
     // Saves the switch through PUT /api/workflows/sticky-label-removal
@@ -76875,7 +76876,7 @@ function burnAreaChart() {
         if (!res.ok) throw new Error(await saveErrorMessage(res));
         const data = await res.json();
         _workflowState.stickyLabelRemoval = !!data.sticky_label_removal;
-        showToast(_workflowState.stickyLabelRemoval ? 'Removed labels now stay off until the state changes or a new commit lands' : 'The hive will put a removed label back');
+        showToast(_workflowState.stickyLabelRemoval ? 'Removed labels now stay off until the state changes or a new commit lands, whichever comes first' : 'The hive will put a removed label back');
       } catch (err) {
         showToast('Failed to save sticky label removal: ' + err.message, 'error');
       }
