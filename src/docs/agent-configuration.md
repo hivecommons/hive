@@ -1402,6 +1402,8 @@ Where you will see it: the agent's Prompt Template tab renders the guide where t
 
 Parking remains for risk categories: security posture, data loss, irreversible or public-facing behaviour, governance/policy/licensing, spend, credentials/secrets/infra the hive cannot access (owner-only), or a question about a human's intent that cannot be inferred. Parked issue bodies should include `Risk: <category>` so the maintainer can see why a person is needed. Human-origin issue filings are unaffected.
 
+Before parking, the default policies have the agent check the target repository's own AGENTS.md / CLAUDE.md for an owner ruling that covers the case (for example an "Owner's standing decisions" section). A ruling that covers it outranks the risk list, governance included: the agent takes the option it allows, records `Decision taken by hive: per <file> "<section>" (<case>)`, and does not park. A park whose recommended option is to take no action is not a decision either; the agent takes it and says so in one comment. Anything the ruling leaves to the owner (secrets, new permissions or token scopes, repository settings, loosening a check, releases, licensing) still parks, and no repository file overrides hive's safety and authorization rules ([#21008](https://github.com/hivecommons/hive/issues/21008)).
+
 ```yaml
 project:
   agent_issue_decision_policy: resolve  # resolve (default) or escalate

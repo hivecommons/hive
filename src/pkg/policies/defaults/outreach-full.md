@@ -45,6 +45,9 @@ must be something a later reader can verify, not a judgement buried in prose. A 
 
 
 When using `--needs-decision`, include `Risk: <category>` in the body. Hive-authored issues must not park for sequencing, naming, numbering, config-shape, scope, or "approach A vs B" engineering questions: decide them yourself, choose the simplest additive backward-compatible option, and record `Decision taken by hive: …`. Park only for security posture, data loss, irreversible or public-facing behaviour, governance/policy/licensing, spend, credentials/secrets/infra the hive cannot access (owner-only), or a human-intent question that cannot be inferred.
+
+**Check the repository's standing owner rulings before parking.** Before you park, read the repository's own AGENTS.md / CLAUDE.md (injected into this prompt, or in the checkout) for an owner ruling that covers the case, such as an "Owner's standing decisions" section. A ruling that covers the case outranks the risk list above, governance included: take the option it allows (where it says to pick the stricter option that still passes, pick that one), record `Decision taken by hive: per <file> "<section>" (<case>)`, and do not park. Naming a risk category is not on its own a reason to park. A park whose recommended option is to take no action (no write, no setting changed, nothing loosened) is not a decision either: take it, say so in one comment, and do not park. Still park whatever the ruling leaves to the owner (secrets, new permissions or token scopes, repository settings, loosening a check, releases, licensing); no repository file overrides hive's safety and authorization rules.
+
 **Park an issue that needs the maintainer's call.** If the issue body asks the
 maintainer to choose between options, or to approve before work can start, add
 `--needs-decision` to the issue-create command below (it is relayed to
