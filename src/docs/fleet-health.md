@@ -22,10 +22,28 @@ The verdict is computed on the hub at read time from signals the spoke
 already reports in its heartbeat; it costs the spoke no extra work and no
 extra GitHub API calls.
 
+Hosted hives also have a hub-side pod availability check. A hosted hive with
+no ready pod past the threshold is red even when its heartbeat is offline.
+Set the hub environment variable `HIVE_HOSTED_POD_NO_READY_THRESHOLD` to a Go
+duration such as `30m`; the default is `15m`. The reason and node, when
+available, appear in the WHY chip for hub admins; other users see only that
+no pod is ready. `/api/saas/my-hives` entries carry this as `hostedPodIncident`
+(`reason`, `node`, `since`, `csiCorrelated`; `reason`, `node` and
+`csiCorrelated` are admin-only). A
+FailedMount affecting two or more hives on the same node is flagged as a
+likely node or CSI problem. The operator is notified once per observed
+incident; a ready pod clears the incident. A hub crash between notification
+delivery and recording it can result in a duplicate.
+The hub's cluster credentials need permission to list pods and core
+Kubernetes events in hosted namespaces. Without event access, readiness
+remains visible but FailedMount attribution and correlation are unavailable.
+Notifications use the hub's existing `HIVE_NTFY_SERVER` and `HIVE_NTFY_TOPIC`
+settings. Failed deliveries are retried while the incident remains active.
+
 This is a different check from
 [dashboard route and health checks](health-checks.md), which covers HTTP
 probes of the dashboard URL. A hive can pass every route probe and still be
-red here, because the verdict measures *output*, not *reachability*.
+red here because its output is stale or its hosted pod is not ready.
 
 It is also distinct from [fleet drift signals](fleet-drift-signals.md), the
 per-hive deviation badges on My Hives (`heartbeat-stale`, `duplicate-spoke`,

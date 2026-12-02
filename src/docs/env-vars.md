@@ -675,8 +675,9 @@ section requires for lookups.
 | `HIVE_CONTRIBUTE_DISCONNECT_GRACE` | No | `5s` | Go duration the contribute hub waits after a contributor socket dies before booking the task as `abandoned_disconnect` (activity row + run-log row). A relay that reconnects and resumes the task — or finishes it — inside the window withdraws the booking; the short #2356 release cooldown is still booked immediately. `0` restores the pre-[#7838](https://github.com/hivecommons/hive/issues/7838) synchronous booking. |
 | `HIVE_HUB_OAUTH_CLIENT_SECRET` | Required when hub OAuth is enabled | none | OAuth client secret used during callback token exchange. |
 | `HIVE_HUB_SLACK_BOT_TOKEN` | No | none | Slack bot token for hub Slack notifications. |
-| `HIVE_NTFY_SERVER` | No | none | ntfy server for hub auth-audit alerts. |
-| `HIVE_NTFY_TOPIC` | No | none | ntfy topic for hub auth-audit alerts. |
+| `HIVE_HOSTED_POD_NO_READY_THRESHOLD` | No | `15m` | Go duration (e.g. `30m`) a hosted hive may have no ready pod before the hub reports it red and sends an alert. See `fleet-health.md`. |
+| `HIVE_NTFY_SERVER` | No | none | ntfy server for hub auth-audit and hosted-pod-not-ready alerts. |
+| `HIVE_NTFY_TOPIC` | No | none | ntfy topic for hub auth-audit and hosted-pod-not-ready alerts. |
 | `HIVE_BACKUP_KEY` | Yes for hub DR backups; optional for spoke backups | none | 64-character hex AES-256 key. For spoke backups it is now a **fallback**: owners set the key from Governor Config → Security → Backup (`governor.backup.key_file`), which takes precedence and needs no deployment access. With no key from any source, backup creation fails rather than writing plaintext. |
 | `HIVE_BACKUP_BUCKET` | Required for OCI upload mode | none | OCI Object Storage bucket for hub backup archives. |
 | `HIVE_BACKUP_DATA_DIR` | No | `/data` | Hub data directory used by `hive-backup`. |
