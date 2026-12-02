@@ -277,10 +277,11 @@ metadata, not a fabricated last-member PR event.
   (events `pull_request`, `pull_request_target` or `workflow_dispatch`) on a
   head that already carries one. Since that workflow was retired
   ([#19040](https://github.com/hivecommons/hive/issues/19040)) the hive's
-  status is the only evidence a new head gets, so the variable must be set:
-  with it unset the hive status provider is not configured and
-  `verify PR contents` stays missing. A status from any other creator is
-  always ignored.
+  status is the only evidence a new head gets. If the variable is blank or
+  unavailable (as observed on fork PR runs), the trusted base validator
+  uses `hivecommons-hive[bot]` only for `hivecommons/hive`. Other repositories
+  must set the variable to their own trusted App bot login; without it they
+  cannot use hive status evidence. A status from any other creator is ignored.
   Label, edit, or unlabel events re-trigger this workflow and serialize behind
   any in-flight run (the concurrency group is per-PR and never cancels
   in-progress); the queued run re-reads mutable PR state after the prior run

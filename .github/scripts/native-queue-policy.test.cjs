@@ -40,19 +40,20 @@ const eligible = n => ({
   base: { ref: 'v5' }, labels: [],
 });
 
-function checks(head, definitions = { ...POLICY_CHECKS, ...BUILD_CHECKS }) {
+function checks(head, definitions = { ...POLICY_CHECKS, ...BUILD_CHECKS }, fullName = 'acme/widget') {
   return Object.entries(definitions).map(([name, source], index) => ({
     id: 100 + index, name, head_sha: head, status: 'completed', conclusion: 'success',
     app: { id: source ? ACTIONS_APP_ID : DCO_APP_ID },
     check_suite: { id: 10000 + index },
-    details_url: `https://github.com/acme/widget/actions/runs/${1000 + index}/job/1`,
+    details_url: `https://github.com/${fullName}/actions/runs/${1000 + index}/job/1`,
   }));
 }
 
-function fixture(eventName = 'merge_group') {
+function fixture(eventName = 'merge_group', repo = { owner: 'acme', repo: 'widget' }) {
+  const fullName = `${repo.owner}/${repo.repo}`;
   const state = {
     queue: clone(entries), prs: [eligible(1), eligible(2)], seen: [], reviews: [],
-    runs: new Map([1, 2].map(n => [sha(10 + n), checks(sha(10 + n))])),
+    runs: new Map([1, 2].map(n => [sha(10 + n), checks(sha(10 + n), undefined, fullName)])),
     ancestry: 'ahead', ref: group.head_sha, queueReads: 0, prReads: 0, reviewReads: 0,
     statuses: [], statusReads: 0,
   };
@@ -91,7 +92,7 @@ function fixture(eventName = 'merge_group') {
         const [name] = [...Object.entries(POLICY_CHECKS), ...Object.entries(BUILD_CHECKS)][index];
         return [{
           id: 100000 + index, run_id: args.run_id, name, head_sha: state.workflowHead,
-          check_run_url: `https://api.github.com/repos/acme/widget/check-runs/${100 + index}`,
+          check_run_url: `https://api.github.com/repos/${fullName}/check-runs/${100 + index}`,
           status: 'completed', conclusion: 'success',
         }];
       }
@@ -121,7 +122,7 @@ function fixture(eventName = 'merge_group') {
     },
   };
   const context = {
-    repo: { owner: 'acme', repo: 'widget' }, eventName,
+    repo, eventName,
     payload: eventName === 'merge_group' ? { action: 'checks_requested', merge_group: clone(group) } :
       { pull_request: clone(state.prs[0]) },
   };
@@ -878,28 +879,52 @@ test('hive status: missing and pending are pending evidence, failure and error a
   }
 });
 
-test('hive status: an unset or blank variable means not configured, never any creator', async () => {
+test('hive status in another repository: an unset or blank variable never means any creator', async () => {
   for (const value of [undefined, '', '   ']) {
     await withCreator(value, async () => {
-      assert.equal(hiveCreatorLogin(), '');
+      assert.equal(hiveCreatorLogin(repo), '');
       const github = statusGithub([status(1, 'success'), status(2, 'success', { creator: { login: 'anyone' } })]);
       await assert.rejects(assertHiveStatus(github, repo, sha(11), VERIFY),
         error => !(error instanceof PendingEvidence) && !(error instanceof ProviderVerdict) && /not configured/.test(error.message));
     });
   }
   await withCreator(` ${HIVE_LOGIN} `, async () => {
-    assert.equal(hiveCreatorLogin(), HIVE_LOGIN);
+    assert.equal(hiveCreatorLogin(repo), HIVE_LOGIN);
     await assertHiveStatus(statusGithub([status(1, 'success')]), repo, sha(11), VERIFY);
   });
 });
 
-test('gate without the variable ignores hive statuses entirely and behaves as before', async () => {
+test('a fork PR on hivecommons/hive can verify the exact head without Actions variables', async () => {
+  const upstream = { owner: 'hivecommons', repo: 'hive' };
+  const hiveBot = { login: 'hivecommons-hive[bot]' };
+  const otherBot = { login: 'github-actions[bot]' };
+  for (const value of [undefined, '', '   ']) {
+    await withCreator(value, async () => {
+      const f = fixture('pull_request', upstream);
+      f.context.payload.pull_request.head.repo = { full_name: 'contributor/hive' };
+      removeRun(f, VERIFY);
+      f.github.paginate = (base => async (method, args) => {
+        if (method === 'statuses') assert.deepEqual(args, { ...upstream, ref: sha(11), per_page: 100 });
+        return base(method, args);
+      })(f.github.paginate);
+      f.state.statuses = [status(2, 'success', { creator: otherBot })];
+      await assert.rejects(evaluate(f), PendingEvidence);
+      f.state.statuses.push(status(1, 'failure', { creator: hiveBot }));
+      await assert.rejects(evaluate(f), ProviderVerdict);
+      f.state.statuses.push(status(3, 'success', { creator: hiveBot }));
+      assert.match(await evaluate(f), /hive status accepted for verify PR contents/);
+    });
+  }
+  await withCreator(` ${HIVE_LOGIN} `, () => assert.equal(hiveCreatorLogin(upstream), HIVE_LOGIN));
+});
+
+test('gate without the variable on another repository ignores hive statuses entirely', async () => {
   await withCreator(undefined, async () => {
     for (const prEvent of PR_EVENTS) {
       // A missing legacy verifier stays pending, even with a hive success on the head.
       const f = fixture(prEvent);
       removeRun(f, VERIFY);
-      f.state.statuses = [status(1, 'success')];
+      f.state.statuses = [status(1, 'success', { creator: { login: 'hivecommons-hive[bot]' } })];
       await assert.rejects(evaluate(f), error => error instanceof PendingEvidence && /Missing verify PR contents/.test(error.message));
       assert.equal(f.state.statusReads, 0);
       // A red legacy verifier stays a verdict.

@@ -33,8 +33,9 @@ jobs:
     env:
       # App bot login whose `verify PR contents` commit status counts as
       # evidence. Since pr-verifier.yml was retired (#19040) that status is
-      # the only evidence a new head gets. Unset means the hive status
-      # provider is not configured, never "accept any creator".
+      # the only evidence a new head gets. The trusted base validator pins
+      # hivecommons/hive's bot as a fallback when a fork run has no variable;
+      # other repositories must configure their own provider.
       HIVE_PR_GATE_CREATOR_LOGIN: ${{ vars.HIVE_PR_GATE_CREATOR_LOGIN }}
     # Read-only, GitHub-hosted: do not run candidate code with write credentials
     # or put fork/group policy scripts on a privileged self-hosted runner.

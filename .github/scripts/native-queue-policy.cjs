@@ -13,13 +13,14 @@ const PR_EVENTS = ['pull_request', 'pull_request_target'];
 const LEGACY_VERIFIER_EVENTS = ['pull_request', 'pull_request_target', 'workflow_dispatch'];
 // Contexts the hive posts as a commit status instead of an Actions check run.
 // Either provider satisfies the context, and with pr-verifier.yml retired the
-// hive status is the only one a new head gets: HIVE_PR_GATE_CREATOR_LOGIN must
-// be set, or `verify PR contents` stays missing.
+// hive status is the only one a new head gets.
 const HIVE_STATUS_CHECKS = new Set(['verify PR contents']);
-// Repository variable naming the App bot login whose statuses count as hive
-// evidence. Installations use differently named Apps, so it is configuration.
-// Unset or blank means the hive provider is not configured, never "any creator".
+// Installations use differently named Apps. Keep the configured login when
+// available, with a trusted base-code default only for this repository so
+// fork PR runs without Actions variables can still verify the provider (#21049).
 const HIVE_CREATOR_ENV = 'HIVE_PR_GATE_CREATOR_LOGIN';
+const HIVE_REPO = 'hivecommons/hive';
+const HIVE_DEFAULT_CREATOR = 'hivecommons-hive[bot]';
 const POLICY_CHECKS = {
   gate: ['docker.yml', ['push', 'pull_request']],
   DCO: null,
@@ -301,11 +302,13 @@ async function assertProwDCO(github, repo, head) {
   if (status.state !== 'success') throw new ProviderVerdict(`prow ${PROW.context}`, status.state, head);
 }
 
-// The configured hive App bot login, or '' when the hive provider is not
-// configured. Whitespace-only counts as unset.
-function hiveCreatorLogin(env = process.env) {
+// Resolve against the repository running the check, not the PR's head fork.
+// On other repositories, blank or absent configuration still disables the
+// hive provider; it never means "accept any creator".
+function hiveCreatorLogin(repo, env = process.env) {
   const value = env?.[HIVE_CREATOR_ENV];
-  return typeof value === 'string' ? value.trim() : '';
+  const configured = typeof value === 'string' ? value.trim() : '';
+  return configured || (`${repo?.owner}/${repo?.repo}`.toLowerCase() === HIVE_REPO ? HIVE_DEFAULT_CREATOR : '');
 }
 
 // Hive-posted commit status as evidence for a context. Anyone with a workflow
@@ -313,7 +316,7 @@ function hiveCreatorLogin(env = process.env) {
 // status counts; every other creator is ignored. Not configured is a plain
 // error (never PendingEvidence: waiting cannot configure it), and callers
 // only reach this when a login is set.
-async function assertHiveStatus(github, repo, head, name, creatorLogin = hiveCreatorLogin()) {
+async function assertHiveStatus(github, repo, head, name, creatorLogin = hiveCreatorLogin(repo)) {
   if (!creatorLogin) throw new Error(`Hive status provider is not configured (${HIVE_CREATOR_ENV} is unset)`);
   const statuses = await github.paginate(github.rest.repos.listCommitStatusesForRef, {
     ...repo, ref: head, per_page: 100,
@@ -356,7 +359,7 @@ async function assertEvidence(github, repo, number, head, checks, pr) {
   if (dco?.prow) delete required.DCO;
   // With the hive provider unconfigured this set is empty and the legacy
   // path below is exactly what it was before.
-  const creatorLogin = hiveCreatorLogin();
+  const creatorLogin = hiveCreatorLogin(repo);
   const either = creatorLogin ? Object.keys(required).filter(n => HIVE_STATUS_CHECKS.has(n)) : [];
   const eitherSources = Object.fromEntries(either.map(n => [n, required[n]]));
   for (const n of either) delete required[n];
