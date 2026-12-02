@@ -466,8 +466,16 @@ func (c *Client) liftSupersededVerifyClosePark(ctx context.Context, in IssueStag
 	if err != nil || !ours {
 		return
 	}
+	c.removeVerifyCloseLabel(ctx, in, logger, "lifting superseded verify-close park failed")
+}
+
+// removeVerifyCloseLabel is the one write that takes VerifyCloseLabel off
+// an issue: after the verified close, or when a later partial verdict
+// supersedes the sweep's own park. Both remove only the lane label this
+// sweep placed, so they share one call site.
+func (c *Client) removeVerifyCloseLabel(ctx context.Context, in IssueStageInput, logger *slog.Logger, failure string) {
 	if err := c.RemoveLabel(ctx, in.Repo, in.Number, VerifyCloseLabel); err != nil && logger != nil {
-		logger.Warn("issue stage labels: lifting superseded verify-close park failed", "repo", in.Repo, "issue", in.Number, "error", err)
+		logger.Warn("issue stage labels: "+failure, "repo", in.Repo, "issue", in.Number, "error", err)
 	}
 }
 
@@ -526,9 +534,7 @@ func (c *Client) closeVerified(ctx context.Context, in IssueStageInput, labels [
 		return false
 	}
 	if issueHasLabel(labels, VerifyCloseLabel) {
-		if err := c.RemoveLabel(ctx, in.Repo, in.Number, VerifyCloseLabel); err != nil && logger != nil {
-			logger.Warn("issue stage labels: removing verify-close label after close failed", "repo", in.Repo, "issue", in.Number, "error", err)
-		}
+		c.removeVerifyCloseLabel(ctx, in, logger, "removing verify-close label after close failed")
 	}
 	if store != nil {
 		store.Forget(key)
