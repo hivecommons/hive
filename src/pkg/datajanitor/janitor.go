@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -38,6 +39,7 @@ type RuleReport struct {
 // what the run would have freed.
 type Report struct {
 	Trigger     string                 `json:"trigger"`
+	Emergency   bool                   `json:"emergency,omitempty"`
 	DryRun      bool                   `json:"dry_run"`
 	StartedAt   time.Time              `json:"started_at"`
 	FinishedAt  time.Time              `json:"finished_at"`
@@ -51,10 +53,14 @@ type Report struct {
 
 // GuardStatus is the size guard's view of /data.
 type GuardStatus struct {
-	ThresholdPercent int        `json:"threshold_percent"`
-	Tripped          bool       `json:"tripped"`
-	Message          string     `json:"message,omitempty"`
-	LastTriggeredAt  *time.Time `json:"last_triggered_at,omitempty"`
+	ThresholdPercent int `json:"threshold_percent"`
+	// ThresholdFiles is the file-count guard; zero means disabled.
+	ThresholdFiles int64 `json:"threshold_files,omitempty"`
+	Tripped        bool  `json:"tripped"`
+	// Reason says which limit tripped: "bytes", "files" or "bytes+files".
+	Reason          string     `json:"reason,omitempty"`
+	Message         string     `json:"message,omitempty"`
+	LastTriggeredAt *time.Time `json:"last_triggered_at,omitempty"`
 }
 
 // Status is the janitor block of /api/status.
@@ -79,6 +85,7 @@ type Janitor struct {
 	s      Settings
 	git    Git
 	remove Remover
+	sleep  func(ctx context.Context, d time.Duration)
 	agents func() (known, removed []string)
 	extra  func(ctx context.Context)
 	logger *slog.Logger
@@ -114,6 +121,11 @@ func WithAgents(f func() (known, removed []string)) Option {
 // and are not part of its dry-run contract.
 func WithExtra(f func(ctx context.Context)) Option { return func(j *Janitor) { j.extra = f } }
 
+// WithSleep replaces the wait used to throttle deletion (tests).
+func WithSleep(f func(ctx context.Context, d time.Duration)) Option {
+	return func(j *Janitor) { j.sleep = f }
+}
+
 // WithClock overrides time.Now (tests).
 func WithClock(now func() time.Time) Option { return func(j *Janitor) { j.now = now } }
 
@@ -126,6 +138,7 @@ func New(s Settings, logger *slog.Logger, opts ...Option) *Janitor {
 		s:       s,
 		git:     ExecGit{},
 		remove:  os.RemoveAll,
+		sleep:   sleepCtx,
 		agents:  func() ([]string, []string) { return nil, nil },
 		logger:  logger,
 		now:     time.Now,
@@ -138,7 +151,7 @@ func New(s Settings, logger *slog.Logger, opts ...Option) *Janitor {
 		Enabled:         s.Enabled,
 		DryRun:          s.DryRun,
 		IntervalSeconds: int64(s.Interval / time.Second),
-		SizeGuard:       GuardStatus{ThresholdPercent: s.SizeGuardPercent},
+		SizeGuard:       GuardStatus{ThresholdPercent: s.SizeGuardPercent, ThresholdFiles: s.SizeGuardFiles},
 	}
 	return j
 }
@@ -189,10 +202,13 @@ func (j *Janitor) Start(ctx context.Context) {
 		return
 	}
 	j.logger.Info("data janitor enabled", "interval", j.s.Interval, "dry_run", j.s.DryRun,
-		"size_guard_percent", j.s.SizeGuardPercent)
+		"size_guard_percent", j.s.SizeGuardPercent, "size_guard_files", j.s.SizeGuardFiles)
+	// A volume that is already over a guard at startup gets the emergency
+	// run now: the cooldown would otherwise hold the guard back for an hour.
 	// RunOnce re-measures afterwards, so the guard state is current without
 	// a second, back-to-back guard run.
-	j.RunOnce(ctx, TriggerStartup)
+	u, ok := j.measure()
+	j.run(ctx, TriggerStartup, ok && j.guardReason(u) != "")
 
 	interval := j.s.Interval
 	if interval <= 0 {
@@ -201,7 +217,7 @@ func (j *Janitor) Start(ctx context.Context) {
 	run := time.NewTicker(interval)
 	defer run.Stop()
 	var guardC <-chan time.Time
-	if j.s.SizeGuardPercent > 0 && j.s.SizeGuardCheckInterval > 0 {
+	if j.guardEnabled() && j.s.SizeGuardCheckInterval > 0 {
 		g := time.NewTicker(j.s.SizeGuardCheckInterval)
 		defer g.Stop()
 		guardC = g.C
@@ -223,8 +239,14 @@ func (j *Janitor) Start(ctx context.Context) {
 // RunOnce selects and (unless dry-run) removes candidates, then re-measures
 // the volume. It returns the run's report.
 func (j *Janitor) RunOnce(ctx context.Context, trigger string) Report {
+	return j.run(ctx, trigger, false)
+}
+
+// run is RunOnce with the emergency switch: a run a guard triggered applies
+// the shorter emergency cache retention.
+func (j *Janitor) run(ctx context.Context, trigger string, emergency bool) Report {
 	start := j.now()
-	rep := Report{Trigger: trigger, DryRun: j.s.DryRun, StartedAt: start, Rules: map[string]*RuleReport{}}
+	rep := Report{Trigger: trigger, Emergency: emergency, DryRun: j.s.DryRun, StartedAt: start, Rules: map[string]*RuleReport{}}
 	if j.extra != nil {
 		j.extra(ctx)
 	}
@@ -241,7 +263,12 @@ func (j *Janitor) RunOnce(ctx context.Context, trigger string) Report {
 	if err != nil {
 		rootResolved = filepath.Clean(j.s.DataRoot)
 	}
-	sel := &selector{s: j.s, rootResolved: rootResolved, git: j.git, known: set(knownNames), removed: set(removedNames),
+	settings := j.s
+	if emergency && settings.CacheRetention > 0 && settings.EmergencyCacheRetention > 0 && settings.EmergencyCacheRetention < settings.CacheRetention {
+		settings.CacheRetention = settings.EmergencyCacheRetention
+	}
+	pace := newPacer(j.s, j.sleep)
+	sel := &selector{s: settings, rootResolved: rootResolved, git: j.git, known: set(knownNames), removed: set(removedNames),
 		now: start, prune: map[string]bool{},
 		warn: func(msg string, args ...any) { j.logger.Warn(msg, args...) }}
 
@@ -272,6 +299,9 @@ func (j *Janitor) RunOnce(ctx context.Context, trigger string) Report {
 			if c.repo != "" {
 				removedWorktree[c.repo] = true
 			}
+		}
+		if !j.s.DryRun {
+			pace.removed(ctx, f+d)
 		}
 		rr.Removed++
 		rr.FreedBytes += b
@@ -346,6 +376,31 @@ func (j *Janitor) retention(rule string) time.Duration {
 	return 0
 }
 
+// Guard reasons, reported in GuardStatus.Reason.
+const (
+	reasonBytes = "bytes"
+	reasonFiles = "files"
+	reasonBoth  = "bytes+files"
+)
+
+func (j *Janitor) guardEnabled() bool { return j.s.SizeGuardPercent > 0 || j.s.SizeGuardFiles > 0 }
+
+// guardReason names the limits u is over, or "" when it is under both. The
+// bytes guard needs a known capacity; the file guard does not.
+func (j *Janitor) guardReason(u Usage) string {
+	byBytes := j.s.SizeGuardPercent > 0 && u.CapacityBytes > 0 && u.Percent >= float64(j.s.SizeGuardPercent)
+	byFiles := j.s.SizeGuardFiles > 0 && u.Files >= j.s.SizeGuardFiles
+	switch {
+	case byBytes && byFiles:
+		return reasonBoth
+	case byBytes:
+		return reasonBytes
+	case byFiles:
+		return reasonFiles
+	}
+	return ""
+}
+
 // measure refreshes Status.Usage and the guard state, returning the usage.
 func (j *Janitor) measure() (Usage, bool) {
 	u, err := MeasureUsage(j.s.DataRoot, j.s.CapacityBytes, j.s.WalkMaxFiles, j.now())
@@ -353,28 +408,32 @@ func (j *Janitor) measure() (Usage, bool) {
 		j.logger.Debug("data janitor: measuring data volume failed", "root", j.s.DataRoot, "err", err)
 		return u, false
 	}
-	tripped := j.s.SizeGuardPercent > 0 && u.CapacityBytes > 0 && u.Percent >= float64(j.s.SizeGuardPercent)
+	if j.s.SizeGuardFiles > 0 {
+		u.FilesPercent = float64(u.Files) * percentScale / float64(j.s.SizeGuardFiles)
+	}
+	reason := j.guardReason(u)
 	j.mu.Lock()
 	j.status.Usage = &u
-	j.status.SizeGuard.Tripped = tripped
+	j.status.SizeGuard.Tripped = reason != ""
+	j.status.SizeGuard.Reason = reason
 	j.status.SizeGuard.Message = ""
-	if tripped {
-		j.status.SizeGuard.Message = GuardMessage(u, j.s.SizeGuardPercent)
+	if reason != "" {
+		j.status.SizeGuard.Message = GuardMessage(u, j.s.SizeGuardPercent, j.s.SizeGuardFiles)
 	}
 	j.mu.Unlock()
 	return u, true
 }
 
-// CheckSize measures /data and, when it is over the guard threshold, runs the
-// janitor immediately unless a guard-triggered run happened within the
-// cooldown. It returns whether a run was started.
+// CheckSize measures /data and, when it is over a guard threshold (bytes or
+// file count), runs the janitor immediately in emergency mode unless a run
+// finished within the cooldown. It returns whether a run was started.
 func (j *Janitor) CheckSize(ctx context.Context) bool {
-	if j.s.SizeGuardPercent <= 0 {
-		j.measure()
+	u, ok := j.measure()
+	if !ok || !j.guardEnabled() {
 		return false
 	}
-	u, ok := j.measure()
-	if !ok || u.CapacityBytes <= 0 || u.Percent < float64(j.s.SizeGuardPercent) {
+	reason := j.guardReason(u)
+	if reason == "" {
 		return false
 	}
 	now := j.now()
@@ -387,16 +446,28 @@ func (j *Janitor) CheckSize(ctx context.Context) bool {
 	j.status.SizeGuard.LastTriggeredAt = &now
 	j.mu.Unlock()
 	j.logger.Warn("data janitor: size guard tripped, running now",
-		"percent", fmt.Sprintf("%.1f", u.Percent), "threshold", j.s.SizeGuardPercent,
-		"bytes", u.Bytes, "files", u.Files, "capacity_bytes", u.CapacityBytes)
-	j.RunOnce(ctx, TriggerSizeGuard)
+		"reason", reason, "percent", fmt.Sprintf("%.1f", u.Percent), "threshold", j.s.SizeGuardPercent,
+		"files", u.Files, "threshold_files", j.s.SizeGuardFiles,
+		"bytes", u.Bytes, "capacity_bytes", u.CapacityBytes)
+	j.run(ctx, TriggerSizeGuard, true)
 	return true
 }
 
-// GuardMessage is the operator-facing warning for a tripped guard.
-func GuardMessage(u Usage, threshold int) string {
-	return fmt.Sprintf("/data is %.0f%% full (%s of %s, %d files), over the %d%% size guard. The data janitor ran; check /api/status data_janitor.last_run for what it freed.",
-		u.Percent, HumanBytes(u.Bytes), HumanBytes(u.CapacityBytes), u.Files, threshold)
+// GuardMessage is the operator-facing warning for a tripped guard. Either
+// threshold may be zero (that guard is off).
+func GuardMessage(u Usage, thresholdPercent int, thresholdFiles int64) string {
+	byBytes := thresholdPercent > 0 && u.CapacityBytes > 0 && u.Percent >= float64(thresholdPercent)
+	byFiles := thresholdFiles > 0 && u.Files >= thresholdFiles
+	var parts []string
+	if byBytes {
+		parts = append(parts, fmt.Sprintf("/data is %.0f%% full (%s of %s), over the %d%% size guard",
+			u.Percent, HumanBytes(u.Bytes), HumanBytes(u.CapacityBytes), thresholdPercent))
+	}
+	if byFiles {
+		parts = append(parts, fmt.Sprintf("/data holds %d files, over the %d-file guard; every pod start relabels each file, so a large count can keep the hive from restarting",
+			u.Files, thresholdFiles))
+	}
+	return strings.Join(parts, "; ") + ". The data janitor ran with a shorter cache retention; check /api/status data_janitor.last_run for what it freed."
 }
 
 // HumanBytes formats n with binary units.
