@@ -2964,6 +2964,13 @@ func (b *boot) bootCollectorsWith(deps bootCollectorsDeps) {
 	// #20003: per-agent CODEX_HOME rollouts (/data/home/.codex-<agent>).
 	b.tokenCollector.SetCodexHomesRoot("/data/home")
 	b.tokenCollector.SetSandboxRunHistoryPath(crux.SandboxRunHistoryPath(crux.WorkDir()))
+	// ADR-0027 P2 (#21094): with the wire ledger enabled, the collector reads
+	// wire usage from the ledger instead of the cumulative sink files. The read
+	// only becomes active once the ledger file exists, so enabling the knob
+	// before any proxied traffic leaves totals unchanged.
+	if b.cfg.Tokens.WireLedgerEnabled(os.Getenv) {
+		b.tokenCollector.SetWireLedgerPath(tokens.WireLedgerPath(b.cfg.Data.MetricsDir))
+	}
 	tokenStop := make(chan struct{})
 	deps.startTokenCollector(b.tokenCollector, tokenStop)
 	b.cleanup.push(func() { close(tokenStop) })

@@ -1,0 +1,1 @@
+- Merge the ADR-0027 wire usage ledger with transcript usage in the token collector, counting each request once under request-id/precedence dedupe and tagging rows and totals with `measure_source` and `billing_basis`; transcript-only totals stay byte-identical (#21094).
