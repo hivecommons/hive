@@ -23,7 +23,11 @@ func (s *Server) handleProvidersHeadroom(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	// One runtime snapshot per request feeds both groupings (#20890).
-	backends := s.enabledAgentEffectiveBackends()
+	routes := s.refreshAgentRoutes()
+	backends := make(map[string]string, len(routes))
+	for name, r := range routes {
+		backends[name] = r.Backend
+	}
 	usedBy := s.usageProvidersUsedBy(backends)
 	spend := s.gatewaySpend(backends)
 	// Owner-only route, so the viewer already has write access; the check
@@ -91,29 +95,63 @@ func (s *Server) usageProvidersUsedBy(backends map[string]string) map[string][]s
 	return usedBy
 }
 
-// enabledAgentEffectiveBackends maps each enabled agent to the backend it
+// agentRoute is where one enabled agent actually launches: the backend and
+// model after the runtime's per-agent overrides.
+type agentRoute struct {
+	Backend string
+	Model   string
+}
+
+// enabledAgentRoutes maps each enabled agent to the backend and model it
 // launches with: the runtime's per-agent override, else the runtime's copy of
-// its configured backend (the launcher's effectiveBackend rule, and the value
+// its configured value (the launcher's effectiveBackend rule, and the value
 // the "agent started" audit logs), falling back to the saved config for an
 // agent the runtime does not know. The saved config alone is wrong after a
 // restart: a dashboard backend switch is restored at boot as a runtime
-// override while the config keeps the old backend (#20890). It reads one
-// locked AllStatuses snapshot, so a concurrent switch never races the read
-// and a sidecar runtime costs one round-trip, and it is computed per request,
-// so overrides restored after the dashboard started are always reflected.
-func (s *Server) enabledAgentEffectiveBackends() map[string]string {
-	backends := map[string]string{}
+// override while the config keeps the old backend (#20890, #20934). It reads
+// one locked AllStatuses snapshot, so a concurrent switch never races the
+// read and a sidecar runtime costs one round-trip.
+func (s *Server) enabledAgentRoutes() map[string]agentRoute {
+	routes := map[string]agentRoute{}
 	if s.deps == nil || s.deps.Config == nil {
-		return backends
+		return routes
 	}
 	var procs map[string]*crux.Process
 	if s.deps.AgentMgr != nil {
 		procs = s.deps.AgentMgr.AllStatuses()
 	}
 	for name, agent := range s.deps.Config.EnabledAgents() {
-		backends[name] = effectiveBackendFromSnapshot(procs[name], agent.Backend)
+		routes[name] = agentRoute{
+			Backend: effectiveBackendFromSnapshot(procs[name], agent.Backend),
+			Model:   effectiveModelFromSnapshot(procs[name], agent.Model),
+		}
+	}
+	return routes
+}
+
+// enabledAgentEffectiveBackends maps each enabled agent to its effective
+// backend (see enabledAgentRoutes).
+func (s *Server) enabledAgentEffectiveBackends() map[string]string {
+	backends := map[string]string{}
+	for name, r := range s.enabledAgentRoutes() {
+		backends[name] = r.Backend
 	}
 	return backends
+}
+
+// effectiveModelFromSnapshot is effectiveBackendFromSnapshot for the model:
+// override, then the runtime's configured model, then the saved config.
+func effectiveModelFromSnapshot(proc *crux.Process, configured string) string {
+	if proc == nil {
+		return configured
+	}
+	if proc.ModelOverride != "" {
+		return proc.ModelOverride
+	}
+	if proc.Config.Model != "" {
+		return proc.Config.Model
+	}
+	return configured
 }
 
 // effectiveBackendFromSnapshot applies the launcher's rule to a runtime
