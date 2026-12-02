@@ -157,6 +157,12 @@ func (s *Server) accountIdentities(ctx context.Context) accountIdentityResponse 
 				a.Account = &acct
 			}
 		}
+		if a.Provider == "" {
+			if acct, ok := snap.agents[name]; ok {
+				a.Provider = strings.ToLower(strings.TrimSpace(agent.Backend))
+				a.Account = &acct
+			}
+		}
 		resp.Agents[name] = a
 	}
 	return resp
@@ -206,6 +212,14 @@ func (s *Server) cachedAccountIdentities(ctx context.Context, refresh bool) *acc
 
 func (s *Server) resolveAccountIdentities(ctx context.Context, tokenKey string, tokenID accountIdentity) (*accountIdentitySnapshot, string, accountIdentity) {
 	snap := &accountIdentitySnapshot{providers: map[string]accountIdentity{}, agents: map[string]accountIdentity{}}
+	// Muse has an agent-card identity, but no measured provider plan.
+	if names := s.identityAgentNamesForBackend("muse"); len(names) != 0 {
+		if acct := museAccountIdentity(); !acct.empty() {
+			for _, name := range names {
+				snap.agents[name] = acct
+			}
+		}
+	}
 	put := func(provider string, acct accountIdentity) {
 		if !acct.empty() {
 			snap.providers[provider] = acct
