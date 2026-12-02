@@ -42,7 +42,9 @@ func TestBuildHiveAdvisorQueueUsesOverviewClassifier9103(t *testing.T) {
 		byNum[pr.Number] = pr
 	}
 	blocked := byNum[12]
-	if blocked.Band != "blocked" || !blocked.CIFailing || !blocked.Conflict || blocked.VerdictBlocked || strings.Join(blocked.FailingChecks, ",") != "ci/test" || !blocked.Stale {
+	// PR 12 is MergeableNo with no recorded mergeable_state: not mergeable,
+	// but no evidence it conflicts, so the advisor must not claim one (#21122).
+	if blocked.Band != "blocked" || !blocked.CIFailing || blocked.Conflict || blocked.VerdictBlocked || strings.Join(blocked.FailingChecks, ",") != "ci/test" || !blocked.Stale {
 		t.Fatalf("PR 12 = %+v", blocked)
 	}
 	if blocked.URL != "https://github.com/octo/demo/pull/12" || blocked.Repo != "octo/demo" || blocked.AgeDays != 25 || blocked.IdleDays != 24 {
@@ -60,7 +62,7 @@ func TestBuildHiveAdvisorQueueUsesOverviewClassifier9103(t *testing.T) {
 	}
 	// The classifier ranks blocked above draft, and eligible above blocked:
 	// the advisor must take the band as classified, not re-derive it.
-	if byNum[15].Band != "blocked" || byNum[11].Band != "eligible" || !byNum[11].Conflict {
+	if byNum[15].Band != "blocked" || byNum[11].Band != "eligible" || byNum[11].Conflict {
 		t.Fatalf("draft-failing/eligible-conflict bands: %+v %+v", byNum[15], byNum[11])
 	}
 
@@ -134,6 +136,98 @@ func TestAttachHiveAdviceExplainsBlockedQueueInIdle9103(t *testing.T) {
 	for _, r := range strict.Recommendations {
 		if r.ID == "reduce-blocked-prs" {
 			t.Fatalf("75%% blocked fired against an 80%% threshold: %v", strict.Recommendations)
+		}
+	}
+}
+
+// TestAttachHiveAdviceDoesNotCallReviewBlockedPRsConflicts21122 pins the
+// report in hivecommons/hive#21122: three PRs blocked only by branch
+// protection's required approving review (mergeable_state "blocked", which
+// the band classifier folds into the not-mergeable verdict) were reported as
+// "3 of 3 have merge conflicts". None of them conflicted with its base. Only
+// mergeable_state "dirty" is a conflict; the advice must name the actual
+// barrier — the missing approving review — instead of inventing a rebase.
+func TestAttachHiveAdviceDoesNotCallReviewBlockedPRsConflicts21122(t *testing.T) {
+	s := newTestServer()
+	s.deps = &Dependencies{Config: &config.Config{}}
+	status := minimalPayload()
+	status.Governor.Mode = "idle"
+	status.Governor.Issues = 0
+	status.Governor.PRs = 0
+	status.Agents = []FrontendAgent{{Name: "guide", Enabled: true, NoCadence: true}}
+	now := time.Date(2026, 12, 2, 21, 39, 0, 0, time.UTC)
+	reviewGate := "an approving review is required by branch protection (0 given)"
+	blockedByReview := func(number int, ciFailing bool) FrontendPR {
+		pr := github.PullRequest{
+			Number: number, Labels: []string{},
+			// GitHub's "blocked": a required review is missing, not a conflict.
+			Mergeable: github.MergeableNo, MergeableState: "blocked",
+			CreatedAt: now.Add(-72 * time.Hour), UpdatedAt: now.Add(-2 * time.Hour),
+		}
+		if ciFailing {
+			pr.CIStatus = "failure"
+			pr.FailingChecks = []string{"unit-tests"}
+		}
+		return FrontendPR{PullRequest: pr, MergeVerdict: &github.MergeVerdict{State: github.MergeVerdictBlocked, Reason: reviewGate}}
+	}
+	status.Repos = []FrontendRepo{{Full: "octo/demo", OpenPrs: []any{
+		blockedByReview(38, false),
+		blockedByReview(850, true),
+		blockedByReview(854, false),
+		FrontendPR{PullRequest: github.PullRequest{
+			Number: 855, Labels: []string{}, Mergeable: github.MergeableYes, MergeableState: "clean",
+			CreatedAt: now.Add(-24 * time.Hour), UpdatedAt: now.Add(-time.Hour),
+		}},
+	}}}
+
+	res := s.AttachHiveAdvice(status, now)
+	if len(res.Recommendations) == 0 || res.Recommendations[0].ID != "reduce-blocked-prs" {
+		t.Fatalf("recommendations = %+v", res.Recommendations)
+	}
+	top := res.Recommendations[0]
+	if strings.Contains(strings.ToLower(top.Rationale), "merge conflict") {
+		t.Fatalf("blocked-on-review PRs reported as conflicts: %q", top.Rationale)
+	}
+	if !strings.Contains(top.Rationale, "3 of 3 carry a blocked sweep verdict") || !strings.Contains(top.Rationale, reviewGate) {
+		t.Fatalf("rationale does not name the review gate: %q", top.Rationale)
+	}
+	for _, item := range top.Items {
+		if strings.Contains(strings.ToLower(item.Note), "merge conflict") {
+			t.Fatalf("item %s note invents a conflict: %q", item.URL, item.Note)
+		}
+		if !strings.Contains(item.Note, "verdict blocked") {
+			t.Fatalf("item %s note = %q, want the verdict reason", item.URL, item.Note)
+		}
+	}
+}
+
+// TestBuildHiveAdvisorQueueConflictOnlyWhenDirty21122 pins the advisor's
+// conflict cause to GitHub's mergeable_state. A dirty head is a conflict; a
+// head blocked by required reviews (or merely behind) is mergeable-state
+// "no" but not a conflict, and must not be handed to the advice that says
+// rebase (hivecommons/hive#21122).
+func TestBuildHiveAdvisorQueueConflictOnlyWhenDirty21122(t *testing.T) {
+	s := newTestServer()
+	s.deps = &Dependencies{Config: &config.Config{}}
+	now := time.Date(2026, 12, 2, 21, 39, 0, 0, time.UTC)
+	status := minimalPayload()
+	status.Repos = []FrontendRepo{{Full: "octo/demo", OpenPrs: []any{
+		FrontendPR{PullRequest: github.PullRequest{Number: 1, Mergeable: github.MergeableNo, MergeableState: "dirty"}},
+		FrontendPR{PullRequest: github.PullRequest{Number: 2, Mergeable: github.MergeableNo, MergeableState: "blocked"}},
+		FrontendPR{PullRequest: github.PullRequest{Number: 3, Mergeable: github.MergeableNo, MergeableState: "behind"}},
+		FrontendPR{PullRequest: github.PullRequest{Number: 4, Mergeable: github.MergeableNo}},
+	}}}
+
+	byNum := map[int]hiveadvisor.PRItem{}
+	for _, pr := range s.buildHiveAdvisorQueue(status, now).PRs {
+		byNum[pr.Number] = pr
+	}
+	if !byNum[1].Conflict {
+		t.Fatalf("dirty PR must be a conflict: %+v", byNum[1])
+	}
+	for _, n := range []int{2, 3, 4} {
+		if byNum[n].Conflict {
+			t.Fatalf("PR %d is not dirty and must not be a conflict: %+v", n, byNum[n])
 		}
 	}
 }

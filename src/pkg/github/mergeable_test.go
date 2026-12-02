@@ -181,3 +181,34 @@ func TestMergeableJSONWireFormat(t *testing.T) {
 		t.Error("mergeable serialised as a bool: unknown and no are indistinguishable again")
 	}
 }
+
+// TestPullRequestConflictingOnlyForDirty pins that a merge conflict is
+// reported only for GitHub's "dirty" state. "blocked" (required review or
+// status missing), "behind" and "draft" are every bit as unmergeable, and a
+// consumer that reads MergeableNo as "conflict" tells an owner to rebase a PR
+// that does not conflict (hivecommons/hive#21122).
+func TestPullRequestConflictingOnlyForDirty(t *testing.T) {
+	tests := []struct {
+		state string
+		want  bool
+	}{
+		{"dirty", true},
+		{"DIRTY", true},
+		{" dirty ", true},
+		{"blocked", false},
+		{"behind", false},
+		{"draft", false},
+		{"clean", false},
+		{"unstable", false},
+		{"unknown", false},
+		{"", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.state, func(t *testing.T) {
+			pr := PullRequest{Mergeable: MergeableNo, MergeableState: tt.state}
+			if got := pr.Conflicting(); got != tt.want {
+				t.Errorf("Conflicting() with mergeable_state %q = %v, want %v", tt.state, got, tt.want)
+			}
+		})
+	}
+}
