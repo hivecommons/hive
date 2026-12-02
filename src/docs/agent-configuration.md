@@ -432,9 +432,28 @@ Three optional blocks replace hardcoded behavior with declarations:
       - name: github-mcp
         type: mcp                # mcp | api | knowledge
         uri: "stdio:///usr/local/bin/mcp-github"
+      - name: tasks
+        type: mcp
+        uri: "https://tasks.example.com/mcp"
+        auth:
+          type: env
+          env_var: TASKS_MCP_TOKEN  # sent as "Authorization: Bearer <value>"
 ```
 
 Presets map onto modes (`advisory` denies issue and PR creation, `issues-only` denies PRs, `issues-prs` and `full` deny nothing), and an explicit `allow` rule overrides a preset `deny`.
+
+#### MCP connections
+
+The `claude` backend, and the inference backends that launch through it, load every `type: mcp` connection. Hive passes them to the CLI as one `--mcp-config` argument, keyed by connection `name`:
+
+| `uri` | Server entry |
+|---|---|
+| `http://…` or `https://…` | `{"type": "http", "url": "<uri>"}` |
+| `stdio:///path/to/bin arg1 arg2` | `{"type": "stdio", "command": "/path/to/bin", "args": ["arg1", "arg2"]}` (split on whitespace) |
+
+Hive skips other schemes. For an HTTP server with `auth.type: env`, the entry gets `"headers": {"Authorization": "Bearer ${ENV_VAR}"}`. Hive exports the variable from its own environment into the agent's tmux session with `tmux set-environment`. The Claude CLI expands `${ENV_VAR}` when it connects. The token never appears in the launch command, the pane, or the logs. `auth.type: file` is not applied to MCP connections. A stdio server inherits the agent's environment, so it can read the exported variable itself.
+
+Other backends (copilot, codex, gemini, …) ignore `type: mcp` connections for now.
 
 ### Replicated agents
 
