@@ -119,6 +119,10 @@ type Server struct {
 
 	feedbackRefreshBackoff feedbackBackoff
 
+	// agentRoutes is the effective backend and model of each enabled agent,
+	// read once per request for gateway pricing (#20934).
+	agentRoutes atomic.Pointer[agentRoutesSnapshot]
+
 	// taskWF is the task workflow runner, tokens and hook rate limiter
 	// (api_task_workflows.go, hivecommons/hive#20642). Empty while
 	// workflow.tasks.enabled is off, and every task workflow route 404s.
