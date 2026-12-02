@@ -45,7 +45,7 @@ func (c *Client) stickyRemovalActor(ctx context.Context, ref stageengine.Ref, la
 				latest = event
 				continue
 			}
-			if at, prev := event.GetCreatedAt(), latest.GetCreatedAt(); at != nil && (prev == nil || at.After(prev.Time)) {
+			if at, prev := event.GetCreatedAt(), latest.GetCreatedAt(); at.After(prev.Time) {
 				latest = event
 			}
 		}
