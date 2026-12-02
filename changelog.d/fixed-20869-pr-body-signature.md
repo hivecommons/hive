@@ -1,0 +1,1 @@
+- The proxy now re-applies the agent's `-- hive:` signature line when an agent rewrites a PR body itself (`gh pr edit --body-file`, REST `PATCH /pulls/N`, GraphQL `updatePullRequest`), so the rewrite no longer drops the signature or leaves a stale one; title-only updates are untouched (#20869).

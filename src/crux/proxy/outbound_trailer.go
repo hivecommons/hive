@@ -45,7 +45,7 @@ func (p *GitHubProxy) agentCommentStamper() AgentCommentStamper {
 }
 
 // commentWriteRESTPaths are the REST routes whose top-level `body` is a
-// comment: issue and PR conversation comments, review comments and their
+// comment (or PR body): issue and PR conversation comments, review comments and their
 // thread replies, review bodies, and edits of those comments.
 var commentWriteRESTPaths = []*regexp.Regexp{
 	regexp.MustCompile(`^/repos/[^/]+/[^/]+/issues/\d+/comments$`),
@@ -55,11 +55,14 @@ var commentWriteRESTPaths = []*regexp.Regexp{
 	regexp.MustCompile(`^/repos/[^/]+/[^/]+/pulls/comments/\d+$`),
 	regexp.MustCompile(`^/repos/[^/]+/[^/]+/pulls/\d+/reviews$`),
 	regexp.MustCompile(`^/repos/[^/]+/[^/]+/pulls/\d+/reviews/\d+/events$`),
+	// A PR body rewrite drops the signature the hive stamped at creation
+	// (hivecommons/hive#20869). A title-only update has no body and is left alone.
+	regexp.MustCompile(`^/repos/[^/]+/[^/]+/pulls/\d+$`),
 }
 
 // commentGraphQLMutationRe matches the GraphQL mutations that post or edit a
 // comment, review or thread reply.
-var commentGraphQLMutationRe = regexp.MustCompile(`\b(addComment|updateIssueComment|addPullRequestReview|submitPullRequestReview|addPullRequestReviewComment|addPullRequestReviewThread|addPullRequestReviewThreadReply|updatePullRequestReviewComment)\b`)
+var commentGraphQLMutationRe = regexp.MustCompile(`\b(addComment|updateIssueComment|addPullRequestReview|submitPullRequestReview|addPullRequestReviewComment|addPullRequestReviewThread|addPullRequestReviewThreadReply|updatePullRequestReviewComment|updatePullRequest)\b`)
 
 // commentWriteRequest reports whether req writes comment text the trailer
 // applies to.

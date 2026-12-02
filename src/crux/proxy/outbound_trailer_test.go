@@ -44,6 +44,9 @@ func TestAgentCommentGetsAttributionTrailer(t *testing.T) {
 		{"PR conversation comment", "POST", "/repos/o/r/issues/5/comments", mustJSON(t, map[string]any{"body": reply}), []string{"body"}},
 		{"inline review comment", "POST", "/repos/o/r/pulls/5/comments", mustJSON(t, map[string]any{"body": reply, "path": "a.go", "line": 3}), []string{"body"}},
 		{"review body", "POST", "/repos/o/r/pulls/5/reviews", mustJSON(t, map[string]any{"body": reply, "event": "COMMENT"}), []string{"body"}},
+		{"PR body rewrite via REST", "PATCH", "/repos/o/r/pulls/5", mustJSON(t, map[string]any{"body": reply}), []string{"body"}},
+		{"PR body rewrite via GraphQL", "POST", "/graphql", gql("mutation($input: UpdatePullRequestInput!){ updatePullRequest(input:$input){ pullRequest{id} } }",
+			map[string]any{"input": map[string]any{"pullRequestId": "P", "body": reply}}), []string{"variables", "input", "body"}},
 		{"comment edit", "PATCH", "/repos/o/r/issues/comments/7", mustJSON(t, map[string]any{"body": reply}), []string{"body"}},
 		{"GraphQL thread reply", "POST", "/graphql", gql("mutation($input: AddPullRequestReviewThreadReplyInput!){ addPullRequestReviewThreadReply(input:$input){ comment{id} } }",
 			map[string]any{"input": map[string]any{"pullRequestReviewThreadId": "T", "body": reply}}), []string{"variables", "input", "body"}},
@@ -72,6 +75,7 @@ func TestAgentCommentGetsAttributionTrailer(t *testing.T) {
 
 func TestAgentCommentTrailerLeavesOtherWritesAlone(t *testing.T) {
 	cases := []struct{ name, method, path, body string }{
+		{"PR title-only update", "PATCH", "/repos/o/r/pulls/5", `{"title":"t"}`},
 		{"PR create", "POST", "/repos/o/r/pulls", `{"title":"t","body":"b"}`},
 		{"issue create", "POST", "/repos/o/r/issues", `{"title":"t","body":"b"}`},
 		{"empty review body", "POST", "/repos/o/r/pulls/5/reviews", `{"event":"APPROVE"}`},
