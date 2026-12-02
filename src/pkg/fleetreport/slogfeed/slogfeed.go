@@ -124,15 +124,20 @@ func (h *Handler) feed(r slog.Record) {
 	}
 	// A message an explicit class already owns (agent token refresh ->
 	// github_app_token_mint_failed) keeps that class; this only catches the
-	// per-call-site fetch warnings that would otherwise go unclassified.
-	if !fleetreport.MatchesExplicitClass(strings.TrimSpace(r.Message)) && githubBadCredentials(r, h.attrs) {
+	// per-call-site fetch warnings that would otherwise go unclassified. The
+	// transient-fetch class is the exception: it groups degraded-but-working
+	// reads, and a 401 on one of them is still the operator's credential
+	// problem, local-only, never a transient fetch (hivecommons/hive#21060).
+	msg := strings.TrimSpace(r.Message)
+	ownedByClass := fleetreport.MatchesExplicitClass(msg) &&
+		fleetreport.LogFedClass(msg) != fleetreport.ClassGitHubFetchTransient
+	if !ownedByClass && githubBadCredentials(r, h.attrs) {
 		h.observe(fleetreport.ClassGitHubCredentialsRejected, fleetreport.LogFedKeyPrefix+githubBadCredentialsKey, r.Message, diagnostics(r, h.attrs))
 		return
 	}
 	class := fleetreport.ClassUnclassifiedRepeated
 	key := Key(r.Message)
 	if key == "" {
-		msg := strings.TrimSpace(r.Message)
 		if fleetreport.IsBenignMessage(msg) {
 			return
 		}
