@@ -330,7 +330,7 @@ func inferenceRetryDelay(res config.InferenceResilience, attempt int, retryAfter
 // attempt carried (content type and the route's current auth) and leaves key
 // resolution and the 401 retry to retryInferenceOnAuthFailure, which runs
 // after it. With retry off (the default) it returns resp untouched.
-func retryInferenceOnOverload(ctx context.Context, logger *slog.Logger, client *http.Client, route *InferenceRoute, agentName, upstreamURL string, body []byte, resp *http.Response) *http.Response {
+func retryInferenceOnOverload(ctx context.Context, logger *slog.Logger, client *http.Client, route *InferenceRoute, agentName, upstreamURL string, body []byte, resp *http.Response, onRetry ...func()) *http.Response {
 	res := currentInferenceResilience()
 	if !res.RetryEnabled || route == nil || resp == nil {
 		return resp
@@ -361,6 +361,9 @@ func retryInferenceOnOverload(ctx context.Context, logger *slog.Logger, client *
 		}
 		req.Header.Set("Content-Type", "application/json")
 		applyInferenceAuth(req, route)
+		for _, fn := range onRetry {
+			fn()
+		}
 		next, err := client.Do(req)
 		if err != nil {
 			if logger != nil {

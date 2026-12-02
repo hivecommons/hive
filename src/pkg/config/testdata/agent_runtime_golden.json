@@ -496,6 +496,9 @@
     "WorkflowsDir": "",
     "SessionRetentionDays": null
   },
+  "tokens": {
+    "wire_ledger": {}
+  },
   "deployment": {},
   "Knowledge": {
     "Enabled": false,

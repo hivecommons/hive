@@ -1392,6 +1392,17 @@ knowledge:
 #     burst_window: 60s
 #     hourly_cap: 60          # comments per repo per kind per hour; merge-path kinds exempt; -1 disables
 
+# Token accounting (ADR-0027). Every block is off by default.
+# tokens:
+#   # Append one metadata-only row per inference request the proxy carries, to
+#   # <data.metrics_dir>/wire-usage/ledger.jsonl. No prompt, header, URL or
+#   # credential is recorded, no policy decision changes, and no usage total
+#   # changes: the token collector does not read this file in phase P1. A write
+#   # failure is logged and never affects the proxied request. Env override:
+#   # HIVE_WIRE_USAGE_LEDGER. See docs/operator-reference/runtime-and-quota.md.
+#   wire_ledger:
+#     enabled: false
+
 # Data directories — all persistent state
 data:
   metrics_dir: /data/metrics

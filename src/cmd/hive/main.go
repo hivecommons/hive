@@ -4522,6 +4522,13 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 		inferenceSink := tokens.NewInferenceSink(b.cfg.Data.MetricsDir, b.logger)
 		b.githubProxy.SetTokenSink(inferenceSink)
 		b.setInferenceSink(inferenceSink)
+		// ADR-0027 P1 (#21093): opt-in, metadata-only, append-only wire usage
+		// ledger. Off by default; nothing below runs unless the operator sets
+		// tokens.wire_ledger.enabled or HIVE_WIRE_USAGE_LEDGER. It is additive
+		// to the sink above and changes no total.
+		if b.cfg.Tokens.WireLedgerEnabled(os.Getenv) {
+			b.githubProxy.SetWireUsageLedger(proxy.NewFileWireUsageLedger(b.cfg.Data.MetricsDir, b.logger))
+		}
 		// Live Linear credential for agent requests — see
 		// spokeWire.linearCredentialResolver and proxy.injectLinearCredential.
 		b.githubProxy.SetLinearCredentialResolver(b.linearCredentialResolver)
