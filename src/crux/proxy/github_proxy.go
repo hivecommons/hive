@@ -13,6 +13,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/hivecommons/hive/crux"
@@ -167,6 +168,12 @@ type GitHubProxy struct {
 	// locally only. See tunnel_egress_audit.go.
 	tunnelAuditMu     sync.RWMutex
 	tunnelEgressAudit TunnelEgressAuditFunc
+
+	// tunnelPolicy is the OPT-IN operator allow/deny policy for uninspected
+	// egress (hivecommons/hive#21081). nil (the default, and what an unset
+	// network.tunnel_egress block installs) leaves every egress path exactly
+	// as it is without it. See tunnel_egress_policy.go.
+	tunnelPolicy atomic.Pointer[tunnelEgressPolicy]
 
 	// appBotIdentity returns the App bot's user id and login for the in-pod
 	// push sign-off check (#19297): lanes on App-authored hives commit as the

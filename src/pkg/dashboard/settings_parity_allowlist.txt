@@ -553,6 +553,8 @@ knowledge.vaults[].auto_index # TODO #11854
 knowledge.vaults[].git_sync # TODO #11854
 knowledge.vaults[].name # TODO #11854
 knowledge.vaults[].path # TODO #11854
+network.tunnel_egress.allow[] # opt-in operator egress allowlist for uninspected tunnels, a deployment-level security knob set in hive.yaml and read at boot, not a Settings control (#21081)
+network.tunnel_egress.deny[] # opt-in operator egress denylist for uninspected tunnels, a deployment-level security knob set in hive.yaml and read at boot, not a Settings control (#21081)
 network.upstream_proxy.hosts[] # deployment-level egress knob (corporate forward proxy), set via hive.yaml/env/hub clusters.json, not a Settings control (#17637)
 network.upstream_proxy.no_proxy[] # deployment-level egress knob (corporate forward proxy), set via hive.yaml/env/hub clusters.json, not a Settings control (#17637)
 network.upstream_proxy.url # deployment-level egress knob (corporate forward proxy), set via hive.yaml/env/hub clusters.json, not a Settings control (#17637)

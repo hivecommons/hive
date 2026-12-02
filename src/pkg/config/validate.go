@@ -49,6 +49,9 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	if err := ValidateRemoteWriteIdentity(c.Project.RemoteWriteIdentity); err != nil {
 		return err
 	}
+	if err := c.Network.TunnelEgress.Validate(); err != nil {
+		return err
+	}
 	if _, err := c.Ioscan.Policy(); err != nil {
 		return err
 	}

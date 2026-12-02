@@ -199,13 +199,21 @@ func (p *GitHubProxy) handleTransparentTLS(conn net.Conn, peeked []byte) {
 		// Host we neither inspect nor (under #1861 injection) intercept:
 		// tunnel directly. SO_MARK the socket
 		// so the forced-egress redirect exempts this proxy-originated dial.
+		dialStart := time.Now()
 		upstream, err := p.dialTunnelUpstream(host)
 		if err != nil {
 			var denied *plainForwardDenied
-			if errors.As(err, &denied) && denied.reason != plainForwardReasonLoopback {
+			var policyDenied *egressPolicyDenied
+			switch {
+			case errors.As(err, &denied) && denied.reason != plainForwardReasonLoopback:
 				p.logger.Warn("proxy: transparent tunnel refused — destination is not globally routable",
 					"agent", agentName, "host", host, "target", denied.target, "class", denied.reason)
 				p.countViolation(agentName)
+			case errors.As(err, &policyDenied):
+				// No HTTP exchange exists to answer on: the refusal is the
+				// closed connection, and the log and audit row say why.
+				p.logPolicyRefusal("proxy: transparent tunnel refused by the operator egress policy", agentName, policyDenied)
+				p.recordPolicyRefusal(TunnelEgressKindTransparentTLS, agentName, host, 443, policyDenied, dialStart)
 			}
 			return
 		}
@@ -657,6 +665,15 @@ func (p *GitHubProxy) openTunnelUpstream(conn net.Conn, r *http.Request) (net.Co
 			p.refuseTunnel(conn, r, agentName, denied)
 			return nil, false
 		}
+		var policyDenied *egressPolicyDenied
+		if errors.As(err, &policyDenied) {
+			agentName := p.identifyAgentFromConn(conn, r)
+			p.logPolicyRefusal("proxy: CONNECT refused by the operator egress policy", agentName, policyDenied)
+			p.recordPolicyRefusal(TunnelEgressKindConnect, agentName, r.Host, 0, policyDenied, start)
+			_, _ = fmt.Fprintf(conn, "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n"+
+				"the hive proxy refused this tunnel: %s\n", policyDenied)
+			return nil, false
+		}
 		p.logConnectDialFailed(r.Host, err)
 		_, _ = fmt.Fprintf(conn, "HTTP/1.1 502 Bad Gateway\r\n\r\nconnection failed\n")
 		return nil, false
@@ -744,6 +761,14 @@ func (p *GitHubProxy) forwardPlainDirect(conn net.Conn, r *http.Request) {
 		if errors.As(err, &denied) {
 			p.recordPlainEgress(agentName, r.URL.Host, denied.target, 0, 0, start, TunnelEgressOutcomeRefused)
 			p.refusePlainForward(conn, r, agentName, denied)
+			return
+		}
+		var policyDenied *egressPolicyDenied
+		if errors.As(err, &policyDenied) {
+			p.logPolicyRefusal("proxy: plain HTTP forward refused by the operator egress policy", agentName, policyDenied)
+			p.recordPolicyRefusal(TunnelEgressKindPlainHTTP, agentName, r.URL.Host, 80, policyDenied, start)
+			_, _ = fmt.Fprintf(conn, "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n"+
+				"the hive proxy refused this plain HTTP forward: %s\n", policyDenied)
 			return
 		}
 		if isLoopbackHost(r.URL.Host) {

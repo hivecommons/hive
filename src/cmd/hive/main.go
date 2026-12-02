@@ -4398,6 +4398,13 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 		b.logger.Error("failed to create github proxy", "error", err)
 	} else {
 		b.githubProxy.SetUpstreamProxy(upstreamproxy.Default())
+		// Opt-in operator destination policy for uninspected egress (#21081).
+		// An unset network.tunnel_egress block installs nothing, so the proxy
+		// behaves exactly as before; config load already rejects a malformed
+		// pattern, so an error here means the config bypassed validation.
+		if err := b.githubProxy.SetTunnelEgressPolicy(b.cfg.Network.TunnelEgress.Allow, b.cfg.Network.TunnelEgress.Deny); err != nil {
+			b.logger.Error("boot: tunnel egress policy not installed", "error", err)
+		}
 		b.inferenceSinkMu.Lock()
 		b.inferenceActivity = b.githubProxy.InferenceActivity
 		b.inferenceSinkMu.Unlock()
