@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-02 (v5.418.2)
+
+### Fixed
+
+- Gateway spend now prices agents moved onto a gateway by a runtime backend override (restored at boot) from the gateway's price table instead of showing "price unknown" (#20934).
+- fix(workflow): record who removed a whose-turn label, with the workflow state and head SHA the removal was bound to. The stage engine reads the item's timeline for the newest `unlabeled` event: a person's login lands in `removed_by`, while a `[bot]` or GitHub App actor is marked `removed_by_bot`. An unreadable timeline or unresolved actor degrades to an unattributed record instead of failing the pass; existing `sticky-label-removals.json` files load unchanged. The `workflow.sticky_label_removal` boolean still clears on a state change or a new commit, whichever comes first (#20979).
+
 ## 2026-12-02 (v5.418.1)
 
 ### Fixed
