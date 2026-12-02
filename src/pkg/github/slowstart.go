@@ -8,7 +8,9 @@ import (
 	"log/slog"
 	"math/rand"
 	"net/http"
+	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -44,9 +46,33 @@ const (
 	// slowStartJitter is added (0..jitter) per request so even multiple
 	// spokes behind one App key do not phase-lock.
 	slowStartJitter = time.Second
-	// slowStartDefaultRetryAfter is assumed when a secondary 403 carries an
-	// unparseable Retry-After: cover a full secondary window.
-	slowStartDefaultRetryAfter = time.Hour
+	// slowStartDefaultRetryAfterDefault is assumed when a secondary 403 carries
+	// no usable Retry-After; GitHub's guidance is to wait at least a minute.
+	slowStartDefaultRetryAfterDefault = time.Minute
+	// slowStartMaxRetryAfterDefault caps how long a secondary Retry-After is
+	// believed; GitHub documents waits of about a minute, so anything far
+	// beyond that is a bad header and would idle the hive.
+	slowStartMaxRetryAfterDefault = 10 * time.Minute
+	// slowStartSecondaryWindowDefault is the paced tail after a secondary
+	// limit's reset (the primary limit keeps slowStartWindow).
+	slowStartSecondaryWindowDefault = 2 * time.Minute
+	// searchMinGapDefault is the minimum spacing between /search requests:
+	// GitHub asks for search to stay serial with a couple of seconds between.
+	searchMinGapDefault = 2 * time.Second
+	// searchGapJitter is added (0..jitter) to each search gap.
+	searchGapJitter = 500 * time.Millisecond
+	// listMaxConcurrencyDefault caps in-flight issue/PR list reads.
+	listMaxConcurrencyDefault = 4
+	// monitorListMaxQueueDefault is how far ahead the activity monitor's list
+	// reads may queue during a caution window even at low priority.
+	monitorListMaxQueueDefault = 30 * time.Second
+
+	secondaryDefaultRetryAfterEnv = "HIVE_GITHUB_SECONDARY_DEFAULT_RETRY_AFTER"
+	secondaryMaxRetryAfterEnv     = "HIVE_GITHUB_SECONDARY_MAX_RETRY_AFTER"
+	secondaryWindowEnv            = "HIVE_GITHUB_SECONDARY_CAUTION_TAIL"
+	searchMinGapEnv               = "HIVE_GITHUB_SEARCH_MIN_GAP"
+	listMaxConcurrencyEnv         = "HIVE_GITHUB_LIST_MAX_CONCURRENCY"
+	monitorListMaxQueueEnv        = "HIVE_GITHUB_MONITOR_LIST_MAX_QUEUE"
 	// slowStartDeadlineMargin preserves time for the actual HTTP round trip once a
 	// paced request reaches its slot.
 	slowStartDeadlineMargin = 500 * time.Millisecond
@@ -77,12 +103,21 @@ type slowStartState struct {
 	jitter         time.Duration
 	window         time.Duration
 	deadlineMargin time.Duration
+	// secondaryWindow is the paced tail after a secondary limit; maxRetryAfter
+	// bounds the Retry-After honoured; searchGap spaces /search requests;
+	// monitorListMaxQueue is the queue budget of low-priority list reads.
+	secondaryWindow     time.Duration
+	maxRetryAfter       time.Duration
+	searchGap           time.Duration
+	monitorListMaxQueue time.Duration
+	listSem             chan struct{}
 
 	mu             sync.Mutex
 	cautiousUntil  time.Time
 	nextSlot       time.Time
 	abandonedSlots []time.Time
 	lastCautionLog time.Time
+	nextSearch     time.Time
 }
 
 type slowStartTransport struct {
@@ -96,7 +131,77 @@ func newSlowStartState() *slowStartState {
 		jitter:         slowStartJitter,
 		window:         slowStartWindow,
 		deadlineMargin: slowStartDeadlineMargin,
+
+		secondaryWindow:     durationFromEnv(secondaryWindowEnv, slowStartSecondaryWindowDefault),
+		maxRetryAfter:       durationFromEnv(secondaryMaxRetryAfterEnv, slowStartMaxRetryAfterDefault),
+		searchGap:           durationFromEnv(searchMinGapEnv, searchMinGapDefault),
+		monitorListMaxQueue: durationFromEnv(monitorListMaxQueueEnv, monitorListMaxQueueDefault),
+		listSem:             make(chan struct{}, intFromEnv(listMaxConcurrencyEnv, listMaxConcurrencyDefault)),
 	}
+}
+
+// slowStartDefaultRetryAfter is the backoff assumed for a secondary 403 with
+// no usable Retry-After.
+var slowStartDefaultRetryAfter = durationFromEnv(secondaryDefaultRetryAfterEnv, slowStartDefaultRetryAfterDefault)
+
+func intFromEnv(name string, fallback int) int {
+	if n, err := strconv.Atoi(strings.TrimSpace(os.Getenv(name))); err == nil && n > 0 {
+		return n
+	}
+	return fallback
+}
+
+func isSearchRequest(req *http.Request) bool {
+	return req.URL != nil && strings.HasPrefix(req.URL.Path, "/search/")
+}
+
+// isRepoListRead matches GET /repos/{owner}/{repo}/(issues|pulls): the open
+// PR / issue listings that feed the activity monitor.
+func isRepoListRead(req *http.Request) bool {
+	if req.Method != http.MethodGet || req.URL == nil {
+		return false
+	}
+	parts := strings.Split(strings.Trim(req.URL.Path, "/"), "/")
+	return len(parts) == 4 && parts[0] == "repos" && (parts[3] == "issues" || parts[3] == "pulls")
+}
+
+// admit enforces GitHub's documented search limits regardless of any caution
+// window: /search calls are serial with a minimum gap, and issue/PR list reads
+// run under a small concurrency cap. The returned func releases the cap.
+func (st *slowStartState) admit(req *http.Request) (func(), error) {
+	ctx := req.Context()
+	if isSearchRequest(req) && st.searchGap > 0 {
+		st.mu.Lock()
+		now := time.Now()
+		slot := st.nextSearch
+		if slot.Before(now) {
+			slot = now
+		}
+		if deadline, ok := ctx.Deadline(); ok && slot.Add(slowStartDeadlineMargin).After(deadline) {
+			st.mu.Unlock()
+			return nil, fmt.Errorf("github pacing: search slot would miss request deadline: %w", context.DeadlineExceeded)
+		}
+		st.nextSearch = slot.Add(st.searchGap + time.Duration(rand.Int63n(int64(searchGapJitter)+1)))
+		st.mu.Unlock()
+		if wait := slot.Sub(now); wait > 0 {
+			timer := time.NewTimer(wait)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return nil, ctx.Err()
+			case <-timer.C:
+			}
+		}
+	}
+	if isRepoListRead(req) && st.listSem != nil {
+		select {
+		case st.listSem <- struct{}{}:
+			return func() { <-st.listSem }, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return func() {}, nil
 }
 
 func newSlowStartTransport(inner http.RoundTripper) *slowStartTransport {
@@ -131,6 +236,7 @@ func ResetRateLimitPacingForTest() {
 		st.nextSlot = time.Time{}
 		st.abandonedSlots = nil
 		st.lastCautionLog = time.Time{}
+		st.nextSearch = time.Time{}
 		st.mu.Unlock()
 	}
 	resetPacingShedLogForTest()
@@ -205,7 +311,12 @@ func (t *slowStartTransport) RoundTrip(req *http.Request) (*http.Response, error
 		// housekeeping cannot push the governor's enumeration past its
 		// deadline.
 		class := PacingClassOf(req.Context())
-		if limit, bounded := class.maxQueue(); bounded {
+		limit, bounded := class.maxQueue()
+		if class == PacingLow && st.monitorListMaxQueue > limit && isRepoListRead(req) {
+			// The monitor's open PR / issue lists stay served, with spacing.
+			limit = st.monitorListMaxQueue
+		}
+		if bounded {
 			if eta := slot.Sub(now); eta > limit {
 				st.mu.Unlock()
 				logPacingShedOnce("transport:"+class.String(), now, "path", req.URL.Path, "queue_eta", eta.Round(time.Millisecond), "limit", limit)
@@ -245,6 +356,15 @@ func (t *slowStartTransport) RoundTrip(req *http.Request) (*http.Response, error
 		}
 	}
 
+	release, err := st.admit(req)
+	if err != nil {
+		if claimed {
+			st.reclaimSlot(slot)
+		}
+		return nil, err
+	}
+	defer release()
+
 	resp, err := t.inner.RoundTrip(req)
 
 	// Detect a secondary-limit 403 and enter (or extend) the caution window to
@@ -265,7 +385,14 @@ func (t *slowStartTransport) RoundTrip(req *http.Request) (*http.Response, error
 		var until time.Time
 		var kind string
 		if after, secondary := secondaryLimitBackoff(resp); secondary {
-			until = time.Now().Add(after + st.window)
+			if st.maxRetryAfter > 0 && after > st.maxRetryAfter {
+				after = st.maxRetryAfter
+			}
+			tail := st.secondaryWindow
+			if tail <= 0 || tail > st.window {
+				tail = st.window
+			}
+			until = time.Now().Add(after + tail)
 			kind = "secondary"
 		} else if reset, primary := primaryLimitReset(resp, time.Now()); primary {
 			until = reset.Add(st.window)

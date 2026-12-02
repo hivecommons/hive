@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math/rand"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -42,7 +43,35 @@ const (
 	// forgeCountErrorLogInterval bounds the WARN for a failing count refresh;
 	// repeats inside the window log at DEBUG.
 	forgeCountErrorLogInterval = 15 * time.Minute
+
+	// collectRepoSpacingEnv overrides collectRepoSpacingDefault (Go duration):
+	// the pause between per-repo GitHub calls inside one collect (issue
+	// activity listings, has_issues probes), so a pod start with many watched
+	// repos does not fire them back to back and trip GitHub's secondary limit.
+	collectRepoSpacingEnv     = "HIVE_METRICS_REPO_SPACING"
+	collectRepoSpacingDefault = time.Second
+	// collectRepoSpacingJitterDiv bounds the extra random pause to
+	// spacing/div so replicas do not phase-lock.
+	collectRepoSpacingJitterDiv = 2
 )
+
+// pauseBetweenRepos waits the configured spacing plus jitter before the next
+// per-repo call. It reports false when ctx ended first.
+func (mc *MetricsCollector) pauseBetweenRepos(ctx context.Context) bool {
+	d := mc.repoSpacing
+	if d <= 0 {
+		return ctx.Err() == nil
+	}
+	d += time.Duration(rand.Int63n(int64(d)/collectRepoSpacingJitterDiv + 1))
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
 
 // forgeCountCacheTTL is the configured reuse window for Search-API counts.
 func forgeCountCacheTTL() time.Duration {
@@ -117,6 +146,8 @@ type MetricsCollector struct {
 	// watched repo (#9972); the dashboard banner renders it.
 	issuesDisabledMu sync.RWMutex
 	issuesDisabled   []IssuesDisabledRepo
+	// repoSpacing is the pause between per-repo GitHub calls in one collect.
+	repoSpacing time.Duration
 }
 
 func NewMetricsCollector(ghClient *ghpkg.Client, org, primaryRepo, badgeURL, aiAuthor, projectName string, logger *slog.Logger) *MetricsCollector {
@@ -129,6 +160,7 @@ func NewMetricsCollector(ghClient *ghpkg.Client, org, primaryRepo, badgeURL, aiA
 		projectName: projectName,
 		logger:      logger,
 		metrics:     make(map[string]any),
+		repoSpacing: durationFromEnv(collectRepoSpacingEnv, collectRepoSpacingDefault),
 	}
 	if projectName == "" {
 		logger.Warn("project.name is empty — outreach PR counts will be zero (set project.name in config)")
