@@ -641,30 +641,6 @@ func TestClassifierFailOpenBackendErrorHint(t *testing.T) {
 	}
 }
 
-// newTestClassifier creates a real LLMClassifier backed by an httptest.Server
-// that responds with the given status and body. The caller must call srv.Close()
-// when done.
-func newTestClassifier(t *testing.T, status int, body string) (*ioscan.LLMClassifier, *httptest.Server) {
-	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(status)
-		if body != "" {
-			fmt.Fprint(w, body)
-		}
-	}))
-	t.Cleanup(func() { srv.Close() })
-
-	cl, err := ioscan.NewLLMClassifier(ioscan.LLMClassifierConfig{
-		Endpoint: srv.URL,
-		Model:    "test-model",
-		APIKey:   "test-key",
-	})
-	if err != nil {
-		t.Fatalf("NewLLMClassifier: %v", err)
-	}
-	return cl, srv
-}
-
 // benignReply is a valid classifier response for a benign score.
 const benignReply = `{"choices":[{"message":{"content":"{\"score\":0.1,\"category\":\"benign\",\"rationale\":\"ok\"}"}}]}`
 
