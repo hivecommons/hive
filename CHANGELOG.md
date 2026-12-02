@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-02 (v5.417.0)
+
+### Added
+
+- Muse Code agent cards show the saved Meta account or “API key (no account login)” to viewers with write access, without exposing credentials ([#21040](https://github.com/hivecommons/hive/issues/21040)).
+
 ## 2026-12-02 (v5.416.3)
 
 ### Fixed
