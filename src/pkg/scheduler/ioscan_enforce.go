@@ -121,7 +121,9 @@ func (s *Scheduler) classifierPassStopped() error {
 
 // stopClassifierPassOn stops classifier calls for the rest of the pass when
 // err shows the endpoint is hung or missing: no_endpoint at once, timeout
-// after classifierPassStopTimeouts in a row. Calls are sequential with a
+// after classifierPassStopTimeouts in a row. A persistent auth failure
+// (401/403) also stops the pass immediately, so an eval does not spend its
+// whole call budget on doomed requests. Calls are sequential with a
 // per-call timeout, so without this a hung endpoint stalls the pass for the
 // whole per-pass call limit times the timeout. Any other result resets the
 // timeout count. Later strings in the pass take the same error path without
@@ -131,7 +133,7 @@ func (s *Scheduler) stopClassifierPassOn(err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	switch ioscan.ClassifierErrorReason(err) {
-	case "no_endpoint":
+	case "no_endpoint", "http_401", "http_403":
 		s.classifierPassErr = err
 	case "timeout":
 		s.classifierPassTimeouts++

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Structural contracts for required native queue workflows (not a Go runner)."""
+import json
 import pathlib
 import re
 import unittest
@@ -61,7 +62,9 @@ class NativeQueueWorkflows(unittest.TestCase):
         self.assertTrue(all(value == "read" for value in data["permissions"].values()))
         self.assertIn("github.event_name == 'pull_request'", data["concurrency"]["group"])
         self.assertNotIn("pull_request_target", data["concurrency"]["group"])
-        # The hive status provider is configured only through this variable.
+        # The variable is the first source; fork `pull_request` runs get no
+        # repository variables, so the checked-in base-branch config (read by
+        # the script from the trusted checkout) is the fallback (#21074).
         self.assertEqual(data["jobs"]["policy"]["env"]["HIVE_PR_GATE_CREATOR_LOGIN"],
                          "${{ vars.HIVE_PR_GATE_CREATOR_LOGIN }}")
         checkout = data["jobs"]["policy"]["steps"][0]["with"]
@@ -197,7 +200,10 @@ class NativeQueueWorkflows(unittest.TestCase):
     def test_native_queue_gate_reads_the_hive_status_creator(self):
         # With the workflow gone, the hive App's `verify PR contents` status is
         # the only evidence for that context; the gate trusts it only from the
-        # App bot named in this repository variable.
+        # App bot named in the repository variable, or (fork runs, #21074) in
+        # the checked-in base-branch config of the trusted checkout.
+        config = json.loads((ROOT / ".github/hive-pr-gate.json").read_text())
+        self.assertEqual(config["creator_login"], "hivecommons-hive[bot]")
         policy = workflow("native-queue-policy.yml")["jobs"]["policy"]
         self.assertEqual(policy["env"]["HIVE_PR_GATE_CREATOR_LOGIN"],
                          "${{ vars.HIVE_PR_GATE_CREATOR_LOGIN }}")

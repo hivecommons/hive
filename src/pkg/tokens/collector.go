@@ -109,6 +109,21 @@ type SessionSummary struct {
 	// hidden because a silently-degraded timeline would make an interval join
 	// look more precise than it is.
 	UsageCoalesced int `json:"usage_coalesced,omitempty"`
+
+	// Subagent is set when this session IS a subagent transcript, naming the
+	// subagent and the session that spawned it. Nil for a normal session and
+	// for a transcript whose format carries no reliable subagent identity.
+	// Additive only: this session's token fields are unchanged.
+	Subagent *SubagentAttribution `json:"subagent,omitempty"`
+
+	// Subagents holds one token and cost row per subagent whose usage belongs
+	// to this session: linked subagent transcripts plus subagent records
+	// inlined in this transcript. It is ADDITIVE attribution, never a second
+	// total — the tokens are already in this session's summed fields or in the
+	// linked subagent session's fields. A consumer must never add these rows to
+	// TotalTokens. Empty for a session with no attributable subagents, so such
+	// a session serialises exactly as it did before this field existed.
+	Subagents []SubagentUsage `json:"subagents,omitempty"`
 }
 
 // stripUsageTimelines returns a shallow copy of agg whose sessions carry no
@@ -420,6 +435,11 @@ func (c *Collector) scan() {
 			MergeAggregates(agg, sandboxAgg)
 		}
 	}
+
+	// Link subagent sessions merged from different trees (a parent in the
+	// shared tree and its subagent in a per-agent tree). Rows already linked
+	// inside one tree are kept, never duplicated.
+	linkSubagentSessions(agg)
 
 	sessionDelta := agg.SessionCount - c.prevSessionCount
 	tokenDelta := agg.TotalTokens - c.prevTotalTokens
