@@ -708,6 +708,56 @@ func TestInstallIoscanClassifier_UsesModelGatewayAtL5(t *testing.T) {
 	}
 }
 
+// A gateway key rotated after boot (Settings → Model Gateways saves it without
+// reinstalling the classifier) is sent on the classifier's next call, so the
+// endpoint stops answering 401 without a restart (#21057). A route that now
+// resolves another endpoint never lends that endpoint's key to the installed one.
+func TestInstallIoscanClassifier_UsesRotatedGatewayKey(t *testing.T) {
+	var gotAuth []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = append(gotAuth, r.Header.Get("Authorization"))
+		if r.Header.Get("Authorization") != "Bearer sk-new" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		reply, _ := json.Marshal(map[string]any{"choices": []map[string]any{{"message": map[string]string{
+			"role": "assistant", "content": `{"score":0.05,"category":"benign","rationale":"ordinary bug report"}`,
+		}}}})
+		_, _ = w.Write(reply)
+	}))
+	defer srv.Close()
+	t.Setenv("IOSCAN_TEST_GATEWAY_KEY", "sk-old")
+	t.Setenv("IOSCAN_TEST_OTHER_KEY", "sk-other")
+
+	cfg := ioscanBootConfigWithAgents(t, 5)
+	cfg.Governor.Gateways = []config.GatewayConfig{{
+		Name: "litellm", Kind: config.GatewayKindLiteLLM, Endpoint: srv.URL,
+		APIKeyEnv: "IOSCAN_TEST_GATEWAY_KEY", DefaultModel: "gw-model",
+	}}
+	sink := &fakeClassifierSink{}
+	logger, logs := ioscanBootLogger()
+	installIoscanClassifier(sink, nil, cfg, logger, ioscanBootNow)
+	if sink.classifier == nil {
+		t.Fatalf("no classifier installed:\n%s", logs.String())
+	}
+
+	_, err := sink.classifier.Score(context.Background(), "the build fails on arm64")
+	if got := ioscan.ClassifierErrorReason(err); got != "http_401" {
+		t.Fatalf("stale key: Score error = %v (reason %q), want http_401", err, got)
+	}
+	t.Setenv("IOSCAN_TEST_GATEWAY_KEY", "sk-new")
+	if _, err := sink.classifier.Score(context.Background(), "the build fails on ppc64le"); err != nil {
+		t.Fatalf("rotated key not used without a reinstall: %v (auth sent %q)", err, gotAuth)
+	}
+
+	cfg.Governor.Gateways[0].Endpoint = "http://other-gateway.example:4000"
+	cfg.Governor.Gateways[0].APIKeyEnv = "IOSCAN_TEST_OTHER_KEY"
+	_, _ = sink.classifier.Score(context.Background(), "the build fails on s390x")
+	if last := gotAuth[len(gotAuth)-1]; last != "Bearer sk-old" {
+		t.Fatalf("installed endpoint sent %q after the route moved, want the install-time key", last)
+	}
+}
+
 // The gateway fallback is additive: governor.litellm still wins, a watsonx
 // default gateway is skipped for the first litellm gateway, and with no
 // usable gateway nothing is picked.
