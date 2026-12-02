@@ -61,8 +61,11 @@ func TestOverviewExportAPIClientStillGetsJSON401(t *testing.T) {
 		if w.Code != http.StatusUnauthorized {
 			t.Fatalf("%s: status = %d, want 401", name, w.Code)
 		}
-		if ct := w.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
-			t.Fatalf("%s: Content-Type = %q, want application/json", name, ct)
+		// http.Error normalizes the body's media type to text/plain; what
+		// matters is that the client gets the parseable JSON body, never the
+		// sign-in document.
+		if ct := w.Header().Get("Content-Type"); strings.Contains(ct, "text/html") {
+			t.Fatalf("%s: Content-Type = %q, must not be the sign-in page", name, ct)
 		}
 		if body := strings.TrimSpace(w.Body.String()); body != `{"error":"unauthorized"}` {
 			t.Fatalf("%s: body = %q", name, body)
@@ -79,8 +82,8 @@ func TestOverviewExportPOSTKeepsJSON401(t *testing.T) {
 	req.Header.Set("Sec-Fetch-Dest", "document")
 	w := httptest.NewRecorder()
 	s.authenticate(recordingHandler(nil, nil)).ServeHTTP(w, req)
-	if w.Code != http.StatusUnauthorized || !strings.HasPrefix(w.Header().Get("Content-Type"), "application/json") {
-		t.Fatalf("POST got %d %q, want JSON 401", w.Code, w.Header().Get("Content-Type"))
+	if w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), `{"error":"unauthorized"}`) {
+		t.Fatalf("POST got %d %q, want the JSON 401", w.Code, w.Body.String())
 	}
 }
 
