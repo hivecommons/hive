@@ -54,7 +54,7 @@ Cortex runs as one binary on macOS or Linux and needs no account or cluster. The
 
    `agentop exec --print` prints the export lines derived from the running proxy, so its proxy address and CA paths match the proxy that is actually serving. Do not copy those values by hand.
 
-   Alternatively, `agentop configure <backend> enable` (`claude-code`, `opencode`, `codex`, `bob`, `pi`) writes the proxy settings into that backend's own settings file, which the relay's launched CLI then reads. This routes every session of that backend on the machine through Cortex, not only relay tasks, so prefer `agentop exec` when you want the view scoped to the relay.
+   Alternatively, if the relay's backend is one Cortex connects directly, `agentop configure <name> enable` (`claude-code`, `opencode`, `codex`, `bob` or `pi`) writes the proxy settings into that backend's own settings file, which the relay's launched CLI then reads. This routes every session of that backend on the machine through Cortex, not only relay tasks, so prefer `agentop exec` when you want the view scoped to the relay.
 
 3. Watch it:
 
