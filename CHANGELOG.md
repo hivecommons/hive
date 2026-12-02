@@ -11,6 +11,25 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-02 (v5.415.2)
+
+### Fixed
+
+- Make GHE host validation retry in the background and deny guarded callers until it succeeds, instead of leaving a host that was unreachable at startup on an unguarded tunnel until restart.
+
+## 2026-12-01 (v5.415.1)
+
+### Fixed
+
+- **Person's-PR guard: dashboard terminal sessions are exempt on the injected path too.** #20875 exempted a person's dashboard terminal session from the person's-PR push guard by its socket UID, but only on the tunnel and ClientHello decisions. With `HIVE_PROXY_INJECT_GH_AUTH` on, github.com is intercepted for every caller, and the intercepted request loop still guarded the session as an unidentified caller, refusing its push onto a person's PR branch with the person's-PR reason. The loop now decides that guard on the same identity, matching the behaviour before #20837. This does not make such pushes succeed: under injection an unidentified caller's push is still held to the mode gate and forwarded without credentials, as before. Unknown UIDs stay guarded, and a missing UID map or failed socket lookup still fails closed. (#20983, refs #20875, #20837)
+- fix: a `/hive` request in plain words for a workflow command (for example "verify again") now runs the command for people with write access, or is answered with the exact command, instead of being routed to the drafter as review feedback
+- fix: review-feedback replies and other agent-posted comments now end with the `-- hive: agent=... backend=... model=...` attribution trailer, stamped at the GitHub proxy from the calling agent's identity (#20980)
+- A whose-turn label a person removes from an item stays off ([#20979](https://github.com/hivecommons/hive/issues/20979)). The stage reconciler used to put a removed workflow-model label back within seconds. It now leaves it off until the item's workflow state changes or a new commit lands, and clears the memory when the PR merges. Stage labels and gates are unaffected. The new `workflow.sticky_label_removal` setting (default on) is on Settings → Repos next to the workflow row, applies without a restart, and turning it off restores the old behaviour. Removals are remembered in a file under the workflows data directory so they survive a restart.
+
+### Security
+
+- Protect registered GitHub Enterprise hosts from lane pushes to a person's PR branch when their configured CA bundle passes the proxy's startup TLS check.
+
 ## 2026-12-01 (v5.415.0)
 
 ### Added
