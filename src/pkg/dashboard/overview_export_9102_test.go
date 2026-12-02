@@ -140,7 +140,7 @@ func parityStatus9102(t *testing.T) *StatusPayload {
 		OpenPrs: []any{
 			FrontendPR{PullRequest: github.PullRequest{Number: 10, Title: "needs human", Author: "alice", Labels: []string{"needs-human"}, UpdatedAt: mt("2026-09-01T00:00:00Z"), CreatedAt: mt("2026-08-31T00:00:00Z")}},
 			FrontendPR{PullRequest: github.PullRequest{Number: 11, Title: "eligible but no", Labels: []string{}, Mergeable: github.MergeableNo, UpdatedAt: mt("2026-09-02T00:00:00Z"), CreatedAt: mt("2026-09-01T00:00:00Z")}, MergeVerdict: &github.MergeVerdict{State: github.MergeVerdictEligible}},
-			FrontendPR{PullRequest: github.PullRequest{Number: 12, Title: "blocked", Labels: []string{}, Mergeable: github.MergeableNo, CIStatus: "failing", FailingChecks: []string{"ci/test"}, UpdatedAt: mt("2026-09-03T00:00:00Z"), CreatedAt: mt("2026-09-02T00:00:00Z")}},
+			FrontendPR{PullRequest: github.PullRequest{Number: 12, Title: "blocked", Labels: []string{}, Mergeable: github.MergeableNo, MergeableState: "dirty", CIStatus: "failing", FailingChecks: []string{"ci/test"}, UpdatedAt: mt("2026-09-03T00:00:00Z"), CreatedAt: mt("2026-09-02T00:00:00Z")}},
 			FrontendPR{PullRequest: github.PullRequest{Number: 13, Title: "review", Labels: []string{}, ReviewURL: "https://reviews/13", UpdatedAt: mt("2026-09-04T00:00:00Z"), CreatedAt: mt("2026-09-03T00:00:00Z")}},
 			FrontendPR{PullRequest: github.PullRequest{Number: 14, Title: "open", Labels: []string{}, UpdatedAt: mt("2026-09-05T00:00:00Z"), CreatedAt: mt("2026-09-04T00:00:00Z")}},
 			FrontendPR{PullRequest: github.PullRequest{Number: 15, Title: "draft failing", Labels: []string{}, Draft: true, CIStatus: "failing", FailingChecks: []string{"ci/lint"}, UpdatedAt: mt("2026-09-06T00:00:00Z"), CreatedAt: mt("2026-09-05T00:00:00Z")}},

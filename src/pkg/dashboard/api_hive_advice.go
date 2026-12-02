@@ -187,7 +187,7 @@ func (s *Server) buildHiveAdvisorQueue(status *StatusPayload, now time.Time) hiv
 			NeedsDecision:    labelsNeedDecision(labels),
 			CIFailing:        prCIFailing(pr),
 			FailingChecks:    append([]string(nil), pr.FailingChecks...),
-			Conflict:         pr.Mergeable == github.MergeableNo,
+			Conflict:         mergeStateIsConflict(pr.MergeableState),
 			VerdictBlocked:   item.verdict != nil && item.verdict.State == github.MergeVerdictBlocked,
 			VerdictReason:    verdictReason(item.verdict),
 			Lane:             item.info.Role,
@@ -317,4 +317,10 @@ func hiveAdviceDaysUntil(now, end time.Time) int {
 		return 0
 	}
 	return int((end.Sub(now) + 24*time.Hour - time.Nanosecond) / (24 * time.Hour))
+}
+
+// mergeStateIsConflict is true only for a real conflict. Mergeable "no" also
+// covers blocked, behind and draft states, which are not conflicts (#21122).
+func mergeStateIsConflict(state string) bool {
+	return state == "dirty" || state == "conflicting"
 }

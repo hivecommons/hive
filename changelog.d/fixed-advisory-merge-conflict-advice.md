@@ -1,0 +1,1 @@
+- **The Advisory Digest no longer says PRs have a merge conflict when they do not.** A PR that is blocked, behind its base, or has an unknown merge state is no longer counted as conflicting; only PRs GitHub reports as conflicting are ([#21122](https://github.com/hivecommons/hive/issues/21122)).

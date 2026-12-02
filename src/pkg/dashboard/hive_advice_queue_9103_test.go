@@ -137,3 +137,13 @@ func TestAttachHiveAdviceExplainsBlockedQueueInIdle9103(t *testing.T) {
 		}
 	}
 }
+
+// TestHiveAdvisorConflictOnlyForDirtyPRs21122: blocked, behind and unknown
+// mergeable states are not merge conflicts.
+func TestHiveAdvisorConflictOnlyForDirtyPRs21122(t *testing.T) {
+	for state, want := range map[string]bool{"dirty": true, "conflicting": true, "blocked": false, "behind": false, "unstable": false, "unknown": false, "": false} {
+		if got := mergeStateIsConflict(state); got != want {
+			t.Errorf("mergeable_state %q: conflict = %v, want %v", state, got, want)
+		}
+	}
+}
