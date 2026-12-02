@@ -2523,13 +2523,24 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 				writeProxyProofRejected(w, r, proxyProofRejectReason)
 				return
 			}
-			if strings.HasPrefix(r.URL.Path, "/api/") {
+			// A top-level browser navigation (the address bar, or a link posted
+			// in an advisory digest) cannot read a JSON error body, so it gets
+			// the sign-in page instead of a dead end — carrying the requested
+			// path so the device flow returns the person to the export rather
+			// than dropping them on the dashboard root (#21120). Programmatic
+			// clients (fetch, curl, SSE) keep the JSON 401 they can parse.
+			browserNavigation := (r.Method == http.MethodGet || r.Method == http.MethodHead) && wantsHTMLDocument(r)
+			if strings.HasPrefix(r.URL.Path, "/api/") && !browserNavigation {
 				w.Header().Set("Content-Type", "application/json")
 				http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
 			} else {
+				next := ""
+				if browserNavigation {
+					next = r.URL.RequestURI()
+				}
 				w.Header().Set("Content-Type", "text/html; charset=utf-8")
 				w.WriteHeader(http.StatusUnauthorized)
-				_, _ = w.Write([]byte(s.signInPage()))
+				_, _ = w.Write([]byte(s.signInPageFor(next)))
 			}
 			return
 		}
@@ -2889,13 +2900,16 @@ async function startFlow(){
 }
 async function poll(interval,flowId){
   var ms=interval*1000;
+  // Return path attached by the server when a signed-out browser opened a
+  // deep link (e.g. an advisory digest's CSV export). Empty on the plain page.
+  var next=document.body.getAttribute('data-next')||'';
   async function check(){
     try{
       // flow_id proves this poll belongs to the flow WE started — the server
       // refuses to mint the session for any poll that cannot present it.
       var r=await fetch('/api/gh-user-auth/poll',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({flow_id:flowId})});
       var d=await r.json();
-      if(d.status==='complete'){showStep('step-done');setTimeout(function(){location.href='/api/gh-user-auth/session'},1000);return}
+      if(d.status==='complete'){showStep('step-done');setTimeout(function(){location.href='/api/gh-user-auth/session'+(next?'?next='+encodeURIComponent(next):'')},1000);return}
       if(d.status==='error'){showError(d.error||'Authorization failed');return}
       if(d.status==='slow_down'){ms=Math.min(ms+5000,30000);setTimeout(check,ms);return}
       if(d.status==='pending'){setTimeout(check,ms);return}
@@ -2917,6 +2931,47 @@ func (s *Server) signInPage() string {
 		return loginPage
 	}
 	return hubSignInPage(s.deps.Config.HubSignInLink())
+}
+
+// signInPageFor is signInPage with a post-login return path. next must be a
+// same-origin path (see isSafeLocalNext); anything else, and the dashboard
+// root itself, serves the unchanged page. Only the device-flow page can carry
+// a return path — the hub sign-in page hands the browser to the hub's /open
+// route, which currently always lands on the dashboard root.
+func (s *Server) signInPageFor(next string) string {
+	if !s.githubSignInEnabled() || !isSafeLocalNext(next) {
+		return s.signInPage()
+	}
+	return strings.Replace(loginPage, loginPageBodyTag,
+		`<body data-next="`+html.EscapeString(next)+`">`, 1)
+}
+
+// loginPageBodyTag is the exact <body> open tag in loginPage; signInPageFor
+// replaces it to attach the return path.
+const loginPageBodyTag = "<body>"
+
+// wantsHTMLDocument reports whether an unauthenticated request is a top-level
+// browser navigation. Sec-Fetch-Dest is authoritative when the browser sends
+// it (fetch/XHR use "empty", EventSource "empty", images "image"); without it,
+// fall back to the Accept header's text/html preference.
+func wantsHTMLDocument(r *http.Request) bool {
+	if dest := strings.TrimSpace(r.Header.Get("Sec-Fetch-Dest")); dest != "" {
+		return strings.EqualFold(dest, "document")
+	}
+	return strings.Contains(strings.ToLower(r.Header.Get("Accept")), "text/html")
+}
+
+// isSafeLocalNext accepts only a same-origin absolute path, so a post-login
+// return can never become an open redirect. "//host" and "/\host" are
+// protocol-relative in browsers, and control characters are always refused.
+func isSafeLocalNext(next string) bool {
+	if next == "" || next == "/" || next[0] != '/' {
+		return false
+	}
+	if strings.HasPrefix(next, "//") || strings.HasPrefix(next, "/\\") {
+		return false
+	}
+	return !strings.ContainsAny(next, "\r\n\t")
 }
 
 // githubSignInEnabled reports whether the GitHub device flow is offered.
