@@ -11,6 +11,22 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-02 (v5.420.0)
+
+### Added
+
+- The Overview usage gauge, mini usage gauges under the navbar, and their hover tooltips (which include the signed-in account) are now visible to write-tier viewers (owner, merger, read-write) instead of owner-only (#20969). Read-only and anonymous viewers still see nothing, enforced both server-side and in the UI.
+- `hive forge contributor-identity` checks and maintains per-contributor Forgejo identities: `check` mints each configured contributor credential (or a candidate audience) and runs the identity and repository-scope checks the hub runs before handing one out, `set` adds or rotates a contributor's per-repository audience and writes it only when its credential passes those checks, and `remove` drops a mapping after its integration is revoked in Forgejo, so operators no longer hand-edit `forgejo.integration.contributor_identities` to provision or rotate. The nightly Forgejo hive e2e lane now runs two contributors on one repository, each with their own user and integration, and checks that each PR is credited to its own user from `hive-task/<task id>` ([#21072](https://github.com/hivecommons/hive/issues/21072)).
+- Meetings: hive can now speak a reply sentence by sentence as it generates it - `SayQueued` sends quorum's `say` with `confirm:false` (quorum 0.6.0+), returning at the line's first audio instead of waiting for it to be spoken, so Betty's first word reaches the room after one sentence's synthesis rather than after the whole reply; a quorum without the field degrades to today's spoken-to-the-end call.
+
+### Fixed
+
+- Agents no longer park governance, policy or licensing items that the repository's own AGENTS.md / CLAUDE.md has already ruled on ([#21008](https://github.com/hivecommons/hive/issues/21008)). Every default policy that lists risk categories to park for now tells the agent to check the repository's standing owner rulings first, take the option a covering ruling allows, and record `Decision taken by hive: per <file> "<section>" (<case>)` instead of asking the owner again; a park whose recommended option is to take no action is taken and noted in one comment rather than parked. Only the injected or default-branch copy of the file counts, never a contributor branch's or fork's checkout. Security-posture, data-loss, irreversible or public-facing, spend and credentials parks are never waived by a repository file, anything the ruling leaves to the owner still parks, and hive's safety and authorization rules stay non-overridable.
+- An agent can no longer break the same parent issue into sub-issues twice ([#21062](https://github.com/hivecommons/hive/issues/21062)). The issue-request relay refuses a `--parent` child when the parent already has open relay-filed children from an earlier breakdown (newest one filed more than 30 minutes before the request), names those children in the result, and audits the refusal as `agent_issue_repeat_breakdown_refused`. Sub-issues a person linked by hand never block. Kick issue lists mark such a parent `already broken down` so the agent works its children instead.
+- Forgejo contributor task credentials limited to their repository are no longer refused by the hub's identity check. Forgejo refuses `read:user` on an integration limited to repositories, so the documented contributor integration could not be created and a correctly scoped credential could never answer `GET /user`. When `GET /user` is refused for scope, the hub now proves the credential's user on its own repository instead: Forgejo answers `GET /repos/<repo>/collaborators/<user>/permission` only for the caller itself (or an administrator), so the hive's user must be refused there and the expected contributor login must answer. The setup guide drops `read:user` from the contributor integration scopes ([#21072](https://github.com/hivecommons/hive/issues/21072)).
+- Dashboard GitHub auth, rate-limit and system alert banners can now be dismissed, and carry a remediation hint (#21113).
+- pricing: pin LiteLLM catalog commit and add drift detection (Fixes #21082) (#21115)
+
 ## 2026-12-02 (v5.419.1)
 
 ### Fixed
