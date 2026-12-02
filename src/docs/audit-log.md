@@ -164,6 +164,36 @@ Consequences worth knowing before you build on it:
   ambiguously. In practice values are repo names, numbers, and enum-like
   strings, but a parser should be defensive.
 
+## Tunnel egress rows
+
+Every uninspected egress connection the proxy opens writes one row with action
+`proxy_tunnel_egress` (hivecommons/hive#21080): a CONNECT it tunnelled (rather
+than TLS-intercepted) and a plain-HTTP request it forwarded. Inspected GitHub
+traffic does not produce these rows; its requests are audited through the
+actions above.
+
+The row is **observation only**. It never refuses, delays or changes a
+connection, and a failed or slow audit write is logged locally and otherwise
+ignored. There is no configuration to enable or disable it.
+
+`detail` carries the metadata, in this key order:
+
+```
+outcome=allowed, bytes_down=54, bytes_up=21, end=2026-12-02T10:00:01.123Z, host=example.com, kind=connect, port=443, resolved_ip=93.184.216.34, start=2026-12-02T10:00:00.456Z
+```
+
+- `kind` is `connect` or `plain_http`.
+- `outcome` is `allowed` or `refused`; a refused row records the destination
+  the agent asked for even though nothing was sent.
+- `host` and `port` are what the agent named; `resolved_ip` is the address the
+  proxy actually dialled, which differs when a name resolved.
+- `bytes_up` and `bytes_down` are payload bytes counted as they streamed past,
+  never buffered: client-to-upstream and upstream-to-client respectively.
+- `start` and `end` are RFC 3339 UTC timestamps; the row's own `ts` is `start`.
+
+No URL path or query string, header, body or credential is recorded. `agent`
+is the identified caller, or empty when the caller could not be attributed.
+
 ## Pseudo-users
 
 `user` is not always a person. The values `""`, `system`, `local`, and `unknown`

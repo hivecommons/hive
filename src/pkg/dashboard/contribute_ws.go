@@ -834,6 +834,9 @@ type WSTaskAssign struct {
 	Forge      string `json:"forge,omitempty"`
 	Host       string `json:"host,omitempty"`
 	ForgeURL   string `json:"forge_url,omitempty"`
+	// ForgeLogin is the Forgejo user the task credential acts as, carried so a
+	// resumed task keeps the per-contributor attribution of its task_assign.
+	ForgeLogin string `json:"forge_login,omitempty"`
 	// Requirements is the task-side capability requirement set used for
 	// contributor routing. Nil means this task carried no explicit requirements.
 	Requirements *ContributorTaskRequirements `json:"requirements,omitempty"`
@@ -3856,9 +3859,12 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 				Forge:    lease.forge,
 				Host:     resumeHost,
 				ForgeURL: resumeForgeURL,
-				Number:   lease.number,
-				Key:      lease.key,
-				Title:    msg.Title,
+				// The relay credits a Forgejo PR to the task only when this user
+				// opened it; rebuild it per contributor, as task_assign does.
+				ForgeLogin: forgejoContributorLogin(h, lease.forge, lease.repo, s.contributor.profile.GitHubUsername),
+				Number:     lease.number,
+				Key:        lease.key,
+				Title:      msg.Title,
 			}
 			if lease.number == 0 {
 				if ref, ok := worksource.ParseKey(lease.key); ok {

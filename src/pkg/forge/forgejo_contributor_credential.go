@@ -39,8 +39,11 @@ type ForgejoContributorCheck struct {
 	// HiveLogin is the hive's own Forgejo login, resolved through the
 	// forgejo.login binding (GET /user with the hive's token). Required.
 	HiveLogin string
-	// ContributorLogin is forgejo.integration.contributor_login. GET /user
-	// with Token must answer this login.
+	// ContributorLogin is the login Token must act as: the shared
+	// forgejo.integration.contributor_login for a contributor with no
+	// per-contributor identity, or that contributor's own Forgejo login from
+	// forgejo.integration.contributor_identities (#20827). GET /user with
+	// Token must answer this login.
 	ContributorLogin string
 	// ProbeRepos are other repositories the credential must not reach.
 	ProbeRepos []string
