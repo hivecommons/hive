@@ -11,6 +11,15 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-02 (v5.418.1)
+
+### Fixed
+
+- fix(dashboard): fade the phone top-bar strip's left edge while scrolled (#21018)
+- fix(dashboard): keep sidebar row actions from covering the mode icon on phones (#21020)
+- fix(dashboard): keep Activity table Now column readable on phones (#21022)
+- fix(data-janitor): bound the `/data` file count, not just its bytes. A new file-count guard (`data.janitor.size_guard_files`, default 150000, env `HIVE_DATA_JANITOR_SIZE_GUARD_FILES`, `0` disables) triggers an immediate emergency janitor run with a 1-day cache retention, the dashboard banner and the hub `data-volume-full` alert. The caches rule now also covers uv's unpacked wheels and old copilot CLI package versions, and `/data/home/.bob/tmp` is swept as scratch. Deletion is throttled (100 files, then 200 ms) so a mass prune cannot saturate CephFS. Refs #20927.
+
 ## 2026-12-02 (v5.418.0)
 
 ### Added
