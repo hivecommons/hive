@@ -13,7 +13,7 @@ The janitor runs inside every hive (`pkg/datajanitor`). It is on by default, run
 | Rotated logs and transcripts | `logs/`, `transcripts/` | `log_max_age_days` |
 | Directories of agents that no longer exist | the whole agent dir | `orphan_max_age_days` |
 
-It never touches config, credentials (`.claude`, `.config`, `.codex`, `.gemini`, `.ssh`), beads, or the knowledge store; it skips symlinks; and it keeps any path whose age or readability it cannot establish.
+It never touches config, credentials (`.claude`, `.config`, `.codex`, `.gemini`, `.ssh`), beads, or the knowledge store; it skips symlinks; and it keeps any path whose age or readability it cannot establish. Worktrees and clones with uncommitted or untracked changes, stash entries, or commits not on any remote are always kept, regardless of age; if git cannot be queried they are kept too.
 
 ### Knobs (`data.janitor` in hive.yaml)
 

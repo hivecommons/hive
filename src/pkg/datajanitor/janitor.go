@@ -77,7 +77,7 @@ type Config struct {
 	// agent. nil means every agent exists (orphan rule off).
 	AgentExists func(name string) bool
 	// Referenced reports whether a path is still referenced (open PR, live
-	// branch, running session). nil means nothing is referenced.
+	// branch, running session). nil means nothing is referenced. The hive wiring uses HasUnsavedGitWork.
 	Referenced func(path string) bool
 }
 

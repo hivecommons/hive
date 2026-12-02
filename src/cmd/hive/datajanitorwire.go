@@ -28,8 +28,9 @@ func (b *boot) wireDataJanitor() {
 		LogMaxAgeDays:      j.LogMaxAgeDays,
 		OrphanMaxAgeDays:   j.OrphanMaxAgeDays,
 		DryRun:             j.DryRun,
+		// Worktrees and clones with uncommitted or unpushed work are never removed.
+		Referenced: datajanitor.HasUnsavedGitWork,
 	}
-	// No AgentExists/Referenced hooks are wired yet: the orphan rule stays off
-	// and every worktree is judged on age alone.
+	// No AgentExists hook is wired yet, so the orphan rule stays off.
 	go datajanitor.Loop(cfg, interval, 10*time.Minute, make(chan struct{}), b.logger)
 }
