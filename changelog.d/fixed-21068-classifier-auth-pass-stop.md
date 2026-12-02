@@ -1,0 +1,1 @@
+- Fix: persistent classifier 401/403 now stops the eval pass after the first call (like `no_endpoint`), preventing wasted call budget on doomed requests; transient errors (429, 5xx) still retry once and continue the pass; recovery works on next pass when error clears.
