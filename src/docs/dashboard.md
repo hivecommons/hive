@@ -247,8 +247,15 @@ Every provider hive measures is covered:
 - **Kiro, DeepSeek and any API-key sign-in:** "API key (no account login)",
   because a key has no account login.
 
-Agents on a backend with no measured plan, such as a gateway (OpenRouter,
-LiteLLM, vLLM) or a CLI hive does not measure, show only their GitHub account.
+**Muse Code (`muse`)** shows the Meta account email (or display name) from
+the saved login. `META_API_KEY` overrides the login; a key set that way or
+saved with `muse auth set` shows "API key (no account login)".
+
+The dashboard does not contact the OMP auth broker or decrypt its credential
+cache. It also does not show a saved remote Omnigent login for an agent
+launched with `--server local`: the remote login is not the local harness's
+account. When the dashboard cannot identify an account, the card shows only
+the GitHub identity.
 
 Only a login and an ID are ever sent: never a token, key or other credential.
 The check is made on the server: `GET /api/agents/identity` answers read-only
