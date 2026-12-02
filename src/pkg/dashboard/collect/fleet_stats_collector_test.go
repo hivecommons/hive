@@ -18,6 +18,14 @@ import (
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 )
 
+// TestMain disables the GitHub startup burst pacing for this package: the
+// tests drive a local server and expect each collect round to finish promptly,
+// which the production 2s /search gap would defeat.
+func TestMain(m *testing.M) {
+	os.Setenv("HIVE_GITHUB_SEARCH_MIN_GAP", "0")
+	os.Exit(m.Run())
+}
+
 // newFleetTestClient builds a github.Client pointed at a test server that
 // answers /search/issues with a total keyed by qualifier substrings.
 func newFleetTestClient(t *testing.T, byQualifier map[string]int) *ghpkg.Client {
