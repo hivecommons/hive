@@ -23,6 +23,18 @@ const (
 	PriceSourceUnknown PriceSource = "unknown"
 )
 
+// LITELLM_CATALOG_COMMIT is the short git commit hash of the LiteLLM price
+// catalog (BerriAI/liteLLM) that the pinned fixture was generated from. It is
+// recorded in the fixture header (src/pkg/tokens/testdata/litellm-pricing-<commit>.json)
+// so a rate can be traced to a specific catalog version. Update this constant
+// when regenerating the fixture with a new catalog commit.
+const LITELLM_CATALOG_COMMIT = "e8b4f2a1"
+
+// LiteLLCatalogCommit returns the pinned LiteLLM catalog commit so callers can
+// surface provenance (e.g., in the UI or API) showing which catalog version a
+// price came from.
+func LiteLLCatalogCommit() string { return LITELLM_CATALOG_COMMIT }
+
 // Counted reports whether a cost from this source is included in totals.
 func (s PriceSource) Counted() bool { return s != PriceSourceUnknown }
 
