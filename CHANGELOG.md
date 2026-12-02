@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-02 (v5.415.7)
+
+### Fixed
+
+- Lifting the scanner's own `hive/verify-close` park after a later `partial` verdict now writes through the stage labeler: it consults the write-back gate like every other stage-lane label write and is journaled against a fresh read, so an issue parked and superseded a second time is lifted again instead of keeping the label ([#21012](https://github.com/hivecommons/hive/issues/21012)).
+
 ## 2026-12-02 (v5.415.6)
 
 ### Fixed
