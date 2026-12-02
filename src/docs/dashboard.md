@@ -251,13 +251,39 @@ Every provider hive measures is covered:
 the saved login. `META_API_KEY` overrides the login; a key set that way or
 saved with `muse auth set` shows "API key (no account login)".
 
+CLI backends hive does not measure show their own sign-in, read from the
+shared CLI home without a network call:
+
+- **OpenCode, Kilo and Pi:** the `auth.json` entry for the provider the
+  agent's model names (`.local/share/opencode/auth.json`,
+  `.local/share/kilo/auth.json`, `.pi/agent/auth.json`). An OAuth sign-in
+  shows the account email and account ID the CLI records beside it, and
+  nothing when it records none; a key entry shows "API key (no account
+  login)".
+- **Goose, Bob, Aider, OpenHands and Cline:** these authenticate only with a
+  key, so they show "API key (no account login)" when one is present: goose's
+  `secrets.yaml` or its provider's key variable (nothing for a local provider
+  such as Ollama), bob's key variable or managed key file, the key variable of
+  aider's model provider, `LLM_API_KEY` or OpenHands' saved key, and the Cline
+  worker's API-key provider in `providers.json`.
+
+**Muse Code (`muse`)** is described above. Other CLI backends (OMP and Omnigent) show only their GitHub account.
+
 The dashboard does not contact the OMP auth broker or decrypt its credential
 cache. It also does not show a saved remote Omnigent login for an agent
 launched with `--server local`: the remote login is not the local harness's
 account. When the dashboard cannot identify an account, the card shows only
 the GitHub identity.
 
-Only a login and an ID are ever sent: never a token, key or other credential.
+Agents on a gateway (a named gateway such as OpenRouter, or the built-in
+litellm, vLLM, llm-d and watsonx backends) show the route instead of an
+account: the gateway name and kind, the upstream model and endpoint host, and
+the key label and watsonx project hive's config records for that gateway. The
+endpoint is reduced to its host, so credentials in a URL are never shown.
+
+Only a login and an ID (and, for gateways, the route above) are ever sent:
+never a token, key or other credential. A key is recognised by its presence,
+never by its value.
 The check is made on the server: `GET /api/agents/identity` answers read-only
 and anonymous viewers with an empty object, and the `accounts` field of the
 usage readings is sent only with the owner-only `GET /api/providers/headroom`.

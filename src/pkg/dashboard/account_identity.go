@@ -59,6 +59,8 @@ type agentAccountIdentity struct {
 	GitHub   *accountIdentity `json:"github,omitempty"`
 	Provider string           `json:"provider,omitempty"`
 	Account  *accountIdentity `json:"account,omitempty"`
+	// Gateway is set for an agent routed through a model gateway (#20967).
+	Gateway *gatewayIdentity `json:"gateway,omitempty"`
 }
 
 // accountIdentityResponse is the GET /api/agents/identity payload for a
@@ -156,13 +158,12 @@ func (s *Server) accountIdentities(ctx context.Context) accountIdentityResponse 
 			if ok {
 				a.Account = &acct
 			}
+		} else if acct, ok := snap.agents[name]; ok {
+			// A CLI backend hive does not measure: its own sign-in (#20967).
+			a.Provider = identityBackend(agent.Backend)
+			a.Account = &acct
 		}
-		if a.Provider == "" {
-			if acct, ok := snap.agents[name]; ok {
-				a.Provider = strings.ToLower(strings.TrimSpace(agent.Backend))
-				a.Account = &acct
-			}
-		}
+		a.Gateway = gatewayIdentityFor(s.deps.Config.Governor.AgentRuntimeGovernorConfig, agent.Backend, agent.Model)
 		resp.Agents[name] = a
 	}
 	return resp
@@ -262,6 +263,7 @@ func (s *Server) resolveAccountIdentities(ctx context.Context, tokenKey string, 
 	put("openai", codexAccountIdentity())
 	put("aws-kiro", apiKeyIdentity("KIRO_API_KEY"))
 	put("deepseek", apiKeyIdentity("DEEPSEEK_API_KEY"))
+	s.resolveCLIBackendIdentities(snap)
 	snap.github = s.githubAuthorIdentity(ctx)
 	return snap, tokenKey, tokenID
 }
