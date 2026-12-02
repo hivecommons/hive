@@ -97,6 +97,9 @@ type GitHubProxy struct {
 	// HIVE_AGENT_AI_ATTRIBUTION_FILTER=false, which push_signoff.go reads
 	// for pushed lane commits too.
 	aiAttributionFilterOff bool
+	// commentStamper appends the hive attribution trailer to agent-written
+	// comments (outbound_trailer.go, hivecommons/hive#20980).
+	commentStamper agentCommentStamperHolder
 	// uidMap is read through loadedUIDMap and swapped only by refreshUIDMap
 	// under uidMapMu (#18184): agents added at runtime land in uid-map.json
 	// after construction. uidMapPath/uidMapInfo are what the refresh compares
