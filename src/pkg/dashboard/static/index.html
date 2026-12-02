@@ -4520,6 +4520,7 @@
     .gh-rate-alert-title {
       font-size: 0.85rem; font-weight: 700; color: var(--text); margin-bottom: var(--sp-3);
     }
+    .gh-rate-alert-hint { font-size: var(--fs-sm); color: var(--muted); padding: 3px 0; }
     .gh-rate-alert-item {
       font-size: var(--fs-sm); color: var(--text); padding: 3px 0;
       display: flex; align-items: baseline; gap: var(--sp-4);
@@ -9413,7 +9414,7 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
   </div>
   <div id="hub-banner" style="display:none"></div>
   <div id="system-alerts-banner" style="display:none"></div>
-  <div class="gh-auth-alert" id="gh-auth-alert">GitHub API authentication failed. Check GitHub App key or token configuration.</div>
+  <div class="gh-auth-alert" id="gh-auth-alert"><span>GitHub API authentication failed. Check the GitHub App key or token in Settings &rarr; Forge App, then re-check.</span> <button type="button" class="hv-btn btn-secondary btn-sm" data-action="dismissGhAuthAlert" title="Dismiss until the next sign-in failure">Dismiss</button></div>
   <div class="gh-rate-alert" id="gh-rate-alert"></div>
   <div id="release-notes-banner" class="hidden"></div>
   </div>
@@ -34694,6 +34695,15 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         banner.innerHTML = '';
         return;
       }
+      var SYSTEM_ALERT_DISMISSED_KEY = 'hive-system-alerts-dismissed';
+      var locallyDismissed = [];
+      try { locallyDismissed = JSON.parse(sessionStorage.getItem(SYSTEM_ALERT_DISMISSED_KEY) || '[]'); } catch (_) { /* corrupt entry: show everything */ }
+      alerts = alerts.filter(function(a) { return locallyDismissed.indexOf(a.id || '') === -1; });
+      if (alerts.length === 0) {
+        banner.style.display = 'none';
+        banner.innerHTML = '';
+        return;
+      }
       banner.style.display = 'block';
       banner.innerHTML = alerts.map(function(a) {
         var bg = a.severity === 'error' ? 'color-mix(in srgb, var(--red) 14%, transparent)' : 'color-mix(in srgb, var(--yellow) 14%, transparent)';
@@ -34704,7 +34714,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         var dismissible = alertID.indexOf('plan-stall-') === 0 || alertID.indexOf('model-id-normalized-') === 0;
         var dismiss = dismissible
           ? '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="dismissSystemAlert" data-arg0="' + esc(alertID) + '" data-stop="1" title="Dismiss this alert">Dismiss</button>'
-          : '';
+          : '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="hideSystemAlertForSession" data-arg0="' + esc(alertID) + '" data-stop="1" title="Hide this alert for this browser session">Dismiss</button>';
         var guideTip = a.onboarding ? '<div class="onboarding-guide-tip">' + onboardingGuideTipHtml(a.guideStep || 'github-app') + '</div>' : '';
         return '<div style="background:' + bg + ';border:1px solid ' + border + ';border-radius:8px;padding:var(--sp-5) var(--sp-6);margin-bottom:var(--sp-4);display:flex;align-items:center;gap:10px;font-size:0.85rem">'
           + '<span style="font-size:1.3rem">⚠️</span>'
@@ -34713,6 +34723,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           + '</div>';
       }).join('');
       stopSystemAlertLinkClicks(banner);
+    }
+
+    function hideSystemAlertForSession(id) {
+      id = (id || '').trim();
+      var list = [];
+      try { list = JSON.parse(sessionStorage.getItem('hive-system-alerts-dismissed') || '[]'); } catch (_) { list = []; }
+      if (list.indexOf(id) === -1) list.push(id);
+      sessionStorage.setItem('hive-system-alerts-dismissed', JSON.stringify(list));
+      var last = window._lastStatus;
+      renderSystemAlerts((last && last.systemAlerts) || []);
     }
 
     async function dismissSystemAlert(id) {
@@ -45458,6 +45478,8 @@ function burnAreaChart() {
 
     // GitHub auth health — sticky banner when 401
     const GH_AUTH_POLL_MS = 30000;
+    const GH_AUTH_ALERT_DISMISSED_KEY = 'hive-gh-auth-alert-dismissed';
+    const GH_RATE_ALERT_DISMISSED_KEY = 'hive-gh-rate-alert-dismissed';
     async function checkGhAuth() {
       try {
         const res = await fetch('/api/gh-auth');
@@ -45465,10 +45487,23 @@ function burnAreaChart() {
         const el = document.getElementById('gh-auth-alert');
         if (data.ok) {
           el.className = 'gh-auth-alert';
+          sessionStorage.removeItem(GH_AUTH_ALERT_DISMISSED_KEY);
+        } else if (sessionStorage.getItem(GH_AUTH_ALERT_DISMISSED_KEY)) {
+          el.className = 'gh-auth-alert';
         } else {
           el.className = 'gh-auth-alert active';
         }
       } catch (_) { /* dashboard unreachable — different problem */ }
+    }
+    function dismissGhAuthAlert() {
+      sessionStorage.setItem(GH_AUTH_ALERT_DISMISSED_KEY, '1');
+      const el = document.getElementById('gh-auth-alert');
+      if (el) el.className = 'gh-auth-alert';
+    }
+    function dismissGhRateAlert() {
+      sessionStorage.setItem(GH_RATE_ALERT_DISMISSED_KEY, '1');
+      const el = document.getElementById('gh-rate-alert');
+      if (el) { el.className = 'gh-rate-alert'; setIfChanged(el, ''); }
     }
     dashboardScheduleWork('gh-auth-banner', checkGhAuth).catch(console.error);
     dashboardSetInterval('gh-auth-banner', checkGhAuth, GH_AUTH_POLL_MS);
@@ -45507,6 +45542,12 @@ function burnAreaChart() {
       if (active.length === 0 && activePullbacks.length === 0) {
         el.className = 'gh-rate-alert';
         setIfChanged(el, '');
+        sessionStorage.removeItem(GH_RATE_ALERT_DISMISSED_KEY);
+        return;
+      }
+      if (sessionStorage.getItem(GH_RATE_ALERT_DISMISSED_KEY)) {
+        el.className = 'gh-rate-alert';
+        setIfChanged(el, '');
         return;
       }
       el.className = 'gh-rate-alert active';
@@ -45538,7 +45579,9 @@ function burnAreaChart() {
           ⏸ Pullback (${esc(p.cli || '?')}): paused <strong>${esc(paused)}</strong> — resumes in ${remainMin}m${resetStr}
         </div>`;
       }).join('');
-      setIfChanged(el, `<div class="gh-rate-alert-title">GitHub API Rate Limit (${active.length} agent${active.length > 1 ? 's' : ''})</div>${items}${pullbackHtml}`);
+      const hint = '<div class="gh-rate-alert-hint">Agents resume on their own when the quota resets; no action is needed unless this persists.</div>';
+      const dismiss = '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="dismissGhRateAlert" title="Dismiss until the rate limit clears">Dismiss</button>';
+      setIfChanged(el, `<div class="gh-rate-alert-title">GitHub API Rate Limit (${active.length} agent${active.length > 1 ? 's' : ''}) ${dismiss}</div>${items}${hint}${pullbackHtml}`);
       stopSystemAlertLinkClicks(el);
     }
 
