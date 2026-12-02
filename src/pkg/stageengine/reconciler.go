@@ -70,6 +70,12 @@ type Options struct {
 	// the reconciler re-adds a removed label. hivecommons/hive#20979.
 	StickyLabels       *StickyLabels
 	StickyLabelRemoval func() bool
+	// StickyRemovalActor resolves who took a label off an item, from the
+	// item's label timeline, when the reconciler records a new manual
+	// removal. nil, an empty actor or an error leaves the removal recorded
+	// without an actor rather than failing the pass.
+	// hivecommons/hive#20979.
+	StickyRemovalActor func(ctx context.Context, ref Ref, label string) (RemovalActor, error)
 	Now                func() time.Time
 	Logger             *slog.Logger
 	Metrics            Metrics
@@ -210,19 +216,20 @@ func (r *reconciler) Reconcile(ctx context.Context, f Facts) (Transition, error)
 	noteCoveringPR(r.opts.Store, key, f, d.Stage)
 
 	want := d.Desired()
-	fp := stickyFingerprint(f, d)
+	pass := stickyPass(f, d)
 	sticky := r.stickyActive()
 	if sticky {
-		var dropped []string
-		want.ModelLabels, dropped = r.opts.StickyLabels.Filter(key, f.Merged, f.Labels, want.ModelLabels, fp, f.ObservedAt, r.opts.Now())
+		var dropped, recorded []string
+		want.ModelLabels, dropped, recorded = r.opts.StickyLabels.Filter(key, f.Merged, f.Labels, want.ModelLabels, pass, f.ObservedAt, r.opts.Now())
 		if len(dropped) > 0 {
 			r.opts.Logger.Info("stage engine: not re-adding labels a person removed", slog.String("ref", f.Ref.String()), slog.Any("labels", dropped))
 		}
+		r.recordStickyRemovers(ctx, key, f.Ref, pass, recorded)
 	}
 	out, err := r.opts.Writer.Apply(ctx, f.Ref, f.Labels, want)
 	tr.Outcome = out
 	if sticky && err == nil {
-		r.opts.StickyLabels.Wrote(key, fp, onlyLabels(out.Added, want.ModelLabels), out.Removed, r.opts.Now())
+		r.opts.StickyLabels.Wrote(key, pass.Fingerprint, onlyLabels(out.Added, want.ModelLabels), out.Removed, r.opts.Now())
 	}
 	if err == nil && !out.Suppressed {
 		// Use the writer's fresh-read removal, not Store: legacy callers
@@ -260,6 +267,24 @@ func (r *reconciler) stickyActive() bool {
 		return false
 	}
 	return true
+}
+
+// recordStickyRemovers attributes each newly recorded removal to the actor
+// the item's timeline names. Best effort: a resolve error, a cancelled
+// context or an unresolved actor leaves the record without one and never
+// fails the pass.
+func (r *reconciler) recordStickyRemovers(ctx context.Context, key string, ref Ref, pass StickyPass, labels []string) {
+	if r.opts.StickyRemovalActor == nil {
+		return
+	}
+	for _, label := range labels {
+		actor, err := r.opts.StickyRemovalActor(ctx, ref, label)
+		if err != nil {
+			r.opts.Logger.Debug("stage engine: could not resolve who removed a label", slog.String("ref", ref.String()), slog.String("label", label), slog.Any("error", err))
+			continue
+		}
+		r.opts.StickyLabels.RecordRemover(key, label, pass, actor)
+	}
 }
 
 // onlyLabels keeps the entries of labels that are in keep, case-insensitively.
