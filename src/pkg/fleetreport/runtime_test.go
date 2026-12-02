@@ -1028,18 +1028,25 @@ func TestIsBenignMessageSentinelAlert(t *testing.T) {
 	}
 }
 
-// TestIsBenignMessageModelIDRewrite pins hivecommons/hive#20716: the
-// config loader's model id normalization notice is the intended repair,
-// warned once per agent per process, so a burst across agents in one boot
-// must not self-report as unclassified_error_repeated.
+// TestIsBenignMessageModelIDRewrite pins hivecommons/hive#20716 and
+// hivecommons/hive#20940: the config loader's and the dashboard write paths'
+// model id normalization notices are the intended repair, so a burst of them
+// must not self-report as unclassified_error_repeated. Failures to apply or
+// persist the rewritten id stay reportable.
 func TestIsBenignMessageModelIDRewrite(t *testing.T) {
-	const msg = "config: rewrote a Claude model id to the naming convention of the agent's backend"
-	if !IsBenignMessage(msg) {
-		t.Errorf("model id rewrite notice %q not benign", msg)
+	for _, msg := range []string{
+		"config: rewrote a Claude model id to the naming convention of the agent's backend",
+		"rewrote a Claude model id to the backend's naming convention",
+	} {
+		if !IsBenignMessage(msg) {
+			t.Errorf("model id rewrite notice %q not benign", msg)
+		}
 	}
 	for _, m := range []string{
 		"config: dropped launch_cmd that contradicts the agent's backend",
 		"config: failed to load agent overlay",
+		"failed to apply normalized model",
+		"failed to persist normalized model to agent overlay",
 	} {
 		if IsBenignMessage(m) {
 			t.Errorf("%q wrongly treated as benign", m)
