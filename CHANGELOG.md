@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-02 (v6.78.2)
+
+### Fixed
+
+- The hub's LFX Insights project derivation now sees the fleet's public repos right after a hub start: it checks repos with no GitHub visibility verdict itself (at most `HIVE_HUB_LFX_INSIGHTS_VERIFY_PER_PASS`, default `50`, a pass, stopping after 3 failures in a row) and reads the fleet after the project listing step instead of before it, and hives known only from heartbeats that report github.com and the github forge kind count too. The project listing, larger than one hour's request budget, is now walked across refresh passes from a kept cursor, never spending more than half the hourly limit in an hour, so every project is eventually matched; `HIVE_HUB_LFX_INSIGHTS_LIST_MAX_PAGES` now bounds a whole walk (default `1000`, at most `5000`), and a walk that hits it is logged and shown as a warning. `GET /api/saas/admin/lfx-insights-projects` adds `fleet_skipped` counts per reason (never names), the walk in progress and `warnings` ([#20989](https://github.com/hivecommons/hive/issues/20989)).
+- A whose-turn label a person removes from an item stays off ([#20979](https://github.com/hivecommons/hive/issues/20979)). The stage reconciler used to put a removed workflow-model label back within seconds. It now leaves it off until the item's workflow state changes or a new commit lands, and clears the memory when the PR merges. Stage labels and gates are unaffected. The new `workflow.sticky_label_removal` setting (default on) is on Settings → Repos next to the workflow row, applies without a restart, and turning it off restores the old behaviour. Removals are remembered in a file under the workflows data directory so they survive a restart.
+
 ## 2026-12-01 (v6.78.1)
 
 ### Fixed
