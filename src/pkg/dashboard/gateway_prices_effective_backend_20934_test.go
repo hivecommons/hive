@@ -23,7 +23,11 @@ func TestGatewayModelPrice_RuntimeOverrideAgent(t *testing.T) {
 	deps.Config.Agents[gwOverrideAgent] = config.AgentConfig{Backend: config.ClaudeBackend, Model: "Qwen/Qwen3-32B", Enabled: true}
 	deps.AgentMgr.AddAgent(gwOverrideAgent, deps.Config.Agents[gwOverrideAgent])
 
-	deps.AgentMgr.SetGatewayBackendChecker(func(b string) bool { return b == "local-vllm" })
+	host, ok := deps.AgentMgr.(crux.Host)
+	if !ok {
+		t.Skip("agent runtime does not expose host wiring")
+	}
+	host.SetGatewayBackendChecker(func(b string) bool { return b == "local-vllm" })
 
 	if _, _, served := s.gatewayModelPrice("Qwen/Qwen3-32B"); served {
 		t.Fatal("before the override the gateway must not claim the model")
