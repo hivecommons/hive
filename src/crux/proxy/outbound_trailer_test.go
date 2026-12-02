@@ -73,6 +73,34 @@ func TestAgentCommentGetsAttributionTrailer(t *testing.T) {
 	}
 }
 
+// A PR body rewrite that still carries a trailer (another agent's, an older
+// one of the same agent, or a duplicate) ends with exactly one current trailer.
+func TestPRBodyRewriteReplacesStaleTrailer(t *testing.T) {
+	replacing := func(agent, body string) string {
+		var kept []string
+		for _, l := range strings.Split(body, "\n") {
+			if !strings.HasPrefix(l, "-- hive: agent=") {
+				kept = append(kept, l)
+			}
+		}
+		return strings.TrimRight(strings.Join(kept, "\n"), "\n") + "\n\n-- hive: agent=" + agent + " backend=claude model=opus"
+	}
+	for _, tc := range []struct{ name, body string }{
+		{"other agent", "Closes #1\n\n-- hive: agent=scanner backend=bob model=auto"},
+		{"stale own trailer", "Closes #1\n\n-- hive: agent=quality backend=claude model=old"},
+		{"duplicated", "Closes #1\n\n-- hive: agent=quality backend=claude model=opus\n\n-- hive: agent=scanner backend=bob model=auto"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newTestProxy()
+			p.SetAgentCommentStamper(replacing)
+			got, _ := stampRequest(t, p, "PATCH", "/repos/o/r/pulls/5", mustJSON(t, map[string]any{"body": tc.body}))
+			if v := decodeField(t, []byte(got), "body"); v != "Closes #1\n\n"+stampTestTrailer {
+				t.Errorf("body = %q", v)
+			}
+		})
+	}
+}
+
 func TestAgentCommentTrailerLeavesOtherWritesAlone(t *testing.T) {
 	cases := []struct{ name, method, path, body string }{
 		{"PR title-only update", "PATCH", "/repos/o/r/pulls/5", `{"title":"t"}`},
