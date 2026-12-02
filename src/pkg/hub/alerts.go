@@ -136,11 +136,11 @@ const (
 	// AlertTypeHostedPodNotReady: a hosted hive has had no ready pod past the
 	// HIVE_HOSTED_POD_NO_READY_THRESHOLD. Always critical.
 	AlertTypeHostedPodNotReady = "hosted-pod-not-ready"
-	// AlertTypeDataVolumeFull — the spoke's /data is over its size guard
+	// AlertTypeDataVolumeFull: the spoke's /data is over its size guard
 	// (hivecommons/hive#20927). Warning: the janitor already ran, but the
 	// volume is filling the shared pool and slowing pod starts.
 	AlertTypeDataVolumeFull = "data-volume-full"
-	// AlertTypeSlotDataStale — an unclaimed pool slot holds more /data than
+	// AlertTypeSlotDataStale: an unclaimed pool slot holds more /data than
 	// a fresh slot should; the storage-hygiene lane resets it (#20927).
 	AlertTypeSlotDataStale = "slot-data-stale"
 )
