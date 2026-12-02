@@ -212,6 +212,7 @@ func readClientHelloSNI(conn net.Conn, timeout time.Duration) (sni string, consu
 // the tunnel as tunnelDirect does, reads the ClientHello before relaying any
 // of it, and then tunnels, intercepts or refuses as innerSNIRoute decides.
 func (p *GitHubProxy) tunnelByInnerSNI(conn net.Conn, r *http.Request, agentName string) {
+	start := time.Now()
 	upstream, ok := p.openTunnelUpstream(conn, r)
 	if !ok {
 		return
@@ -221,8 +222,11 @@ func (p *GitHubProxy) tunnelByInnerSNI(conn net.Conn, r *http.Request, agentName
 		return
 	}
 
+	// Count the tunnelled bytes without changing them; an intercept verdict
+	// inspects the connection, so only a tunnel or a refusal gets a row.
+	counted := &countingConn{Conn: conn}
 	target, _, _ := net.SplitHostPort(r.Host)
-	sni, consumed, read := readClientHelloSNI(conn, innerClientHelloTimeout)
+	sni, consumed, read := readClientHelloSNI(counted, innerClientHelloTimeout)
 	verdict, reason := innerSNIRefuse, "no TLS ClientHello arrived within the deadline, or it could not be parsed"
 	if read {
 		verdict, reason = p.innerSNIRoute(target, sni, agentName)
@@ -232,18 +236,22 @@ func (p *GitHubProxy) tunnelByInnerSNI(conn net.Conn, r *http.Request, agentName
 		if _, err := upstream.Write(consumed); err != nil {
 			return
 		}
-		relayTunnel(conn, upstream)
+		relayTunnel(counted, upstream)
+		p.recordConnectEgress(agentName, r.Host, upstream.RemoteAddr().String(),
+			counted.up.Load(), counted.down.Load(), start, TunnelEgressOutcomeAllowed)
 	case innerSNIIntercept:
 		_ = upstream.Close()
 		host := canonicalHost(sni)
 		// Only a guarded caller reaches here (innerSNIPeekApplies), and a
 		// guarded caller's guard identity is its own name.
-		p.interceptConnect(conn, &prefixConn{Conn: conn, prefix: consumed}, net.JoinHostPort(host, tlsPort), host, agentName, agentName)
+		p.interceptConnect(counted, &prefixConn{Conn: counted, prefix: consumed}, net.JoinHostPort(host, tlsPort), host, agentName, agentName)
 	default:
 		// The CONNECT 200 is already sent, so the refusal is the closed
 		// connection; the log says why.
 		p.logger.Warn("proxy: CONNECT tunnel refused after reading its ClientHello", "agent", agentName, "target", r.Host, "sni", sni, "reason", reason)
 		p.countViolation(agentName)
+		p.recordConnectEgress(agentName, r.Host, upstream.RemoteAddr().String(),
+			counted.up.Load(), counted.down.Load(), start, TunnelEgressOutcomeRefused)
 	}
 }
 
