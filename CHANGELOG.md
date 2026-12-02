@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-02 (v5.415.2)
+
+### Fixed
+
+- Make GHE host validation retry in the background and deny guarded callers until it succeeds, instead of leaving a host that was unreachable at startup on an unguarded tunnel until restart.
+
 ## 2026-12-01 (v5.415.1)
 
 ### Fixed
