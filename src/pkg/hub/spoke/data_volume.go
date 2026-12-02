@@ -1,0 +1,25 @@
+package spoke
+
+// DataVolumeReport is the spoke's /data size as its data janitor last
+// measured it (hivecommons/hive#20927). The hub uses it to warn on hives
+// whose volume is filling and to find unclaimed slots holding stale data.
+// A nil report means "unknown" (an older spoke or no measurement yet).
+type DataVolumeReport struct {
+	Bytes         int64   `json:"bytes"`
+	Files         int64   `json:"files"`
+	CapacityBytes int64   `json:"capacity_bytes,omitempty"`
+	Percent       float64 `json:"percent,omitempty"`
+	// GuardPercent is the spoke's size-guard threshold; GuardTripped is true
+	// while Percent is at or over it.
+	GuardPercent int  `json:"guard_percent,omitempty"`
+	GuardTripped bool `json:"guard_tripped,omitempty"`
+	// LastRunFreedBytes and LastRunFreedFiles are what the most recent
+	// janitor run freed (or would free, in dry-run mode).
+	LastRunFreedBytes int64  `json:"last_run_freed_bytes,omitempty"`
+	LastRunFreedFiles int64  `json:"last_run_freed_files,omitempty"`
+	LastRunAt         string `json:"last_run_at,omitempty"`
+	DryRun            bool   `json:"dry_run,omitempty"`
+	// MeasuredAt (RFC3339) is when Bytes and Files were measured. The hub
+	// only acts on a recent measurement.
+	MeasuredAt string `json:"measured_at,omitempty"`
+}

@@ -11,6 +11,60 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-02 (v5.418.0)
+
+### Added
+
+- The dashboard's signed-in accounts now cover goose, bob, opencode, aider, pi, kilo, openhands and cline agents (their own account or "API key (no account login)"), and gateway agents show their gateway, upstream model and host, and the key or project label from hive's config ([#20967](https://github.com/hivecommons/hive/issues/20967)).
+
+## 2026-12-02 (v5.417.0)
+
+### Added
+
+- Muse Code agent cards show the saved Meta account or “API key (no account login)” to viewers with write access, without exposing credentials ([#21040](https://github.com/hivecommons/hive/issues/21040)).
+
+## 2026-12-02 (v5.416.3)
+
+### Fixed
+
+- `hive-open-pr` now rejects requests whose head and base are the same branch, tells the requester to push a separate branch, and avoids misleading commit-signing warnings ([#21032](https://github.com/hivecommons/hive/issues/21032)).
+
+## 2026-12-02 (v5.416.2)
+
+### Fixed
+
+- Caveman setup for Claude, Copilot, and Gemini now fetches the pinned installer over HTTPS without requiring Git access to GitHub ([#21027](https://github.com/hivecommons/hive/issues/21027)).
+
+## 2026-12-02 (v5.416.1)
+
+### Fixed
+
+- Stop reporting a copilot cache janitor failure when a stale scratch directory is owned by another agent user and cannot be removed.
+
+## 2026-12-02 (v5.416.0)
+
+### Added
+
+- Hives now clean up their own `/data` automatically. A periodic janitor removes worktrees of merged or deleted branches, old tool-cache and tmp files, rotated logs, old CLI transcripts and the directories of removed agents, and never touches config, credentials, beads or the knowledge store. It supports dry-run and reports bytes and files freed, plus the current `/data` size and file count, on `/api/status`. A size guard runs it immediately and warns on the dashboard and in hub fleet alerts when `/data` passes 80% of its volume. On the hub, deprovisioning frees the hive's CephFS volume, and idle unclaimed slots that hold stale data are reset to a clean volume. The existing session-state prunes, which had only run at startup, now run every interval too ([#20927](https://github.com/hivecommons/hive/issues/20927)).
+
+## 2026-12-02 (v5.415.7)
+
+### Fixed
+
+- Lifting the scanner's own `hive/verify-close` park after a later `partial` verdict now writes through the stage labeler: it consults the write-back gate like every other stage-lane label write and is journaled against a fresh read, so an issue parked and superseded a second time is lifted again instead of keeping the label ([#21012](https://github.com/hivecommons/hive/issues/21012)).
+
+## 2026-12-02 (v5.415.6)
+
+### Fixed
+
+- A spoke Deployment pinned by image digest is no longer rewritten into the invalid `hive@sha256:<short sha>` by self-upgrade, and image patches with a malformed digest are refused (#20923).
+
+## 2026-12-02 (v5.415.5)
+
+### Fixed
+
+- The dashboard's notice that it rewrote a Claude model id to the agent backend's naming convention when an operator saves or switches an agent's model no longer self-reports as `unclassified_error_repeated`; the per-agent banner and log line are unchanged.
+
 ## 2026-12-02 (v5.415.4)
 
 ### Fixed

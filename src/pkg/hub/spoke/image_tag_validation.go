@@ -119,6 +119,9 @@ func imageRefTag(image string) (string, bool) {
 	return image[idx+1:], true
 }
 
+// imageDigestPattern matches a full sha256 manifest digest.
+var imageDigestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
 // validateImageRef validates the tag embedded in a full image reference. A
 // reference with no parseable tag is refused too: an untagged image resolves to
 // :latest, which is never what an upgrade path means to write.
@@ -129,7 +132,12 @@ func validateImageRef(image string) error {
 	tag, ok := imageRefTag(image)
 	if !ok {
 		if strings.Contains(image, "@") {
-			return nil // digest pin is a valid, fully-resolved reference
+			// A digest pin is valid only with a full sha256 manifest digest;
+			// "repo@sha256:<short git sha>" is unresolvable (#20923).
+			if !imageDigestPattern.MatchString(image[strings.LastIndex(image, "@")+1:]) {
+				return fmt.Errorf("refusing to patch deployment image: image %q carries an invalid digest (want sha256:<64 hex>)", image)
+			}
+			return nil
 		}
 		return fmt.Errorf("refusing to patch deployment image: image %q has no tag", image)
 	}

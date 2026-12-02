@@ -39,7 +39,7 @@ Reverse proxies, Routes, and Ingresses must preserve HTTP upgrade headers and lo
 | Notification endpoints | Optional | `ntfy`, Slack webhooks, and Discord webhooks/bot API only when configured. |
 | `discord.com` / Discord webhook hosts | Optional | Required when `notifications.discord.webhook`, `notifications.discord.factory_webhook`, or the Discord bot integration is configured. |
 | Container/image registries | Deployment/auto-update | Pull hive images, watchtower updates, and any inference backend images. |
-| npm/GitHub for caveman mode | Optional | `npx github:JuliusBrussee/caveman#...` runs when `caveman_mode` is enabled for supported backends. |
+| `codeload.github.com`, GitHub, npm | Optional | Caveman mode uses a pinned HTTPS archive for the Claude, Copilot, and Gemini installer. Goose, Codex, and Aider use npm's `skills` CLI to fetch a GitHub tag. |
 | Kubernetes API | In-cluster spokes/hub | Used for health/provisioning/route discovery when those features are configured. |
 | Login provider issuers | Hub with multi-provider login | GitHub OAuth endpoints, plus the OIDC issuer/JWKS hosts for each configured provider (e.g. `accounts.google.com`, `login.microsoftonline.com`, `sso.redhat.com`, or your IBMid/custom issuer). |
 | OCI Object Storage (`objectstorage.<region>.oraclecloud.com`) | Hub running DR backups | Only when the opt-in backup CronJob is deployed; see [backup-restore.md](backup-restore.md). |
