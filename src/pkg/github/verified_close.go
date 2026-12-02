@@ -468,7 +468,7 @@ func (c *Client) liftSupersededVerifyClosePark(ctx context.Context, in IssueStag
 	if err != nil || !ours {
 		return
 	}
-	if err := c.RemoveLabelsFresh(ctx, in.Repo, in.Number, VerifyCloseLabel); err != nil && logger != nil { // writeback:gated — the stage labeler it writes through consults the gate
+	if err := c.RemoveLabelsFresh(ctx, in.Repo, in.Number, VerifyCloseLabel); err != nil && logger != nil { // writeback:gated: the stage labeler it writes through consults the gate
 		logger.Warn("issue stage labels: lifting superseded verify-close park failed", "repo", in.Repo, "issue", in.Number, "error", err)
 	}
 }
