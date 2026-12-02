@@ -87,7 +87,6 @@ import (
 	"github.com/hivecommons/hive/pkg/rfccoverage"
 	"github.com/hivecommons/hive/pkg/rotation"
 	"github.com/hivecommons/hive/pkg/scheduler"
-	"github.com/hivecommons/hive/pkg/sessionprune"
 	"github.com/hivecommons/hive/pkg/slack"
 	"github.com/hivecommons/hive/pkg/snapshot"
 	"github.com/hivecommons/hive/pkg/stageengine"
@@ -1506,57 +1505,6 @@ func (b *boot) wireBootClosures() {
 				return appKeys.Resolve(configured, os.Getenv("GH_APP_KEY_FILE"), appID)
 			},
 		}
-	}
-
-	// session start, since the directory is read on startup.
-	b.wireSessionPrune = func() {
-		retentionDays := sessionprune.DefaultRetentionDays
-		if b.cfg.Data.SessionRetentionDays != nil {
-			retentionDays = *b.cfg.Data.SessionRetentionDays
-		}
-
-		dir := b.cfg.Data.CopilotSessionsDir
-		if dir == "" {
-			return
-		}
-
-		// An explicit 0 (or negative) in config disables the janitor. Say so once at
-		// startup: an operator who has turned off the only thing bounding the PVC
-		// should be able to see that in the log.
-		if retentionDays <= 0 {
-			b.logger.Info("session prune disabled by config", "dir", dir)
-			return
-		}
-
-		maxAge := time.Duration(retentionDays) * 24 * time.Hour
-		homeMaxAge := time.Duration(sessionprune.DefaultHomeRetentionDays) * 24 * time.Hour
-		tmpMaxAge := time.Duration(sessionprune.DefaultTmpRetentionHours) * time.Hour
-		stop := make(chan struct{})
-
-		go func() {
-			// Run once at startup rather than waiting a full interval. A spoke that
-			// restarts more often than the interval would otherwise never prune.
-			runSessionPrune(b.logger, dir, maxAge)
-			runAgentSessionTreePrune(b.logger, agentSessionTreesRoot, maxAge)
-			runAgentHomePrune(b.logger, agentHomesRoot, homeMaxAge)
-			runClaudeTmpPrune(b.logger, claudeTmpRoot, tmpMaxAge)
-
-			ticker := time.NewTicker(sessionPruneInterval)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-stop:
-					return
-				case <-ticker.C:
-					runSessionPrune(b.logger, dir, maxAge)
-					runAgentSessionTreePrune(b.logger, agentSessionTreesRoot, maxAge)
-					runAgentHomePrune(b.logger, agentHomesRoot, homeMaxAge)
-					runClaudeTmpPrune(b.logger, claudeTmpRoot, tmpMaxAge)
-				}
-			}
-		}()
-
-		defer close(stop)
 	}
 }
 
@@ -3168,7 +3116,9 @@ func (b *boot) bootCollectorsWith(deps bootCollectorsDeps) {
 
 	// Bound the session-state directories the collectors above read. Nothing
 	// else deletes them, so without this the shared PVC grows forever.
-	b.wireSessionPrune()
+	// The /data janitor (datajanitorwire.go) also owns the schedule for the
+	// session-state and agent-home prunes (hivecommons/hive#20927).
+	b.wireDataJanitor(deps.startDataJanitor)
 
 	// The coverage figure on the ci-maintainer card must describe THIS hive's
 	// repo. The built-in gist is the flagship project's own badge, so it is
@@ -5513,6 +5463,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				// number on the hub, not a manual /proc excavation.
 				OpenFDs:     spoke.TimedSection("open_fds", spoke.OpenFDCount),
 				FDSoftLimit: spoke.FDSoftLimit(),
+				DataVolume:  b.dataVolumeForHeartbeat(),
 				// Reporter names THIS process (the pod) so the hub can tell two
 				// instances reporting as one hive apart — the pod name is the
 				// hostname inside the container.

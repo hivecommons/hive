@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/hub/spoke"
 )
 
 // alertProvStatusError is the SaaS provisioning status that means the provision
@@ -131,6 +133,13 @@ const (
 	// how such a repo would be allowlisted, is still open on #5691 — so this
 	// reports and does not refuse.
 	AlertTypeRepoOverlap = "repo-overlap"
+	// AlertTypeDataVolumeFull — the spoke's /data is over its size guard
+	// (hivecommons/hive#20927). Warning: the janitor already ran, but the
+	// volume is filling the shared pool and slowing pod starts.
+	AlertTypeDataVolumeFull = "data-volume-full"
+	// AlertTypeSlotDataStale — an unclaimed pool slot holds more /data than
+	// a fresh slot should; the storage-hygiene lane resets it (#20927).
+	AlertTypeSlotDataStale = "slot-data-stale"
 )
 
 const (
@@ -599,6 +608,7 @@ type alertHive struct {
 	UpgradeRestartFallback string
 	TotalTokens24h         int64
 	Health                 map[string]any
+	DataVolume             *spoke.DataVolumeReport
 	ProvStatus             string
 	ProvError              string
 	// AdvisoryStale / AdvisoryStaleReason are carried through verbatim from
@@ -684,6 +694,7 @@ func alertHiveFromEntry(h MyHiveEntry) alertHive {
 		UpgradeRestartFallback: h.UpgradeRestartFallback,
 		TotalTokens24h:         h.TotalTokens24h,
 		Health:                 h.Health,
+		DataVolume:             h.DataVolume,
 		ProvStatus:             h.ProvStatus,
 		ProvError:              h.ProvError,
 
@@ -1193,6 +1204,10 @@ func evaluateAlertsInFleet(state *alertState, hives, fleet []alertHive, driftAle
 			add(h.ID, h.Name, AlertTypeAdvisoryStale, AlertSeverityWarning, reason)
 		}
 
+		for _, a := range dataVolumeAlerts(h.IsPlaceholder, h.DataVolume) {
+			add(h.ID, h.Name, a.Type, a.Severity, a.Reason)
+		}
+
 		// --- Rule: the inference backend is failing auth. ---
 		// The condition is NOT re-derived here: the spoke reports
 		// InferenceAuthError only after several CONSECUTIVE 401s (a single blip
@@ -1682,6 +1697,8 @@ var knownAlertTypes = map[string]bool{
 	AlertTypeInferenceAuthFailed: true,
 	AlertTypeAppCredsUndelivered: true,
 	AlertTypeRepoOverlap:         true,
+	AlertTypeDataVolumeFull:      true,
+	AlertTypeSlotDataStale:       true,
 }
 
 func isKnownAlertType(t string) bool { return knownAlertTypes[t] }

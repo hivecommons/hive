@@ -685,6 +685,7 @@ type Server struct {
 	pendingGitHubAppInstallAt time.Time
 
 	systemAlertsMu sync.RWMutex
+	dataJanitor    atomic.Pointer[dataJanitorHolder] // see data_janitor.go
 	systemAlerts   []SystemAlert
 
 	hubBannerMu sync.RWMutex
@@ -3385,6 +3386,7 @@ func (s *Server) UpdateStatusIfFresh(status *StatusPayload, buildEpoch uint64) b
 	status.DeepHealth = s.healthSummaryFor(status, readyForDeep)
 
 	s.reconcileKnowledgeGitSyncAlerts()
+	s.reconcileDataJanitorAlert()
 	s.systemAlertsMu.RLock()
 	if len(s.systemAlerts) > 0 {
 		status.SystemAlerts = make([]SystemAlert, len(s.systemAlerts))
@@ -4523,6 +4525,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	payload.Hotspots = s.HotspotStatusBlock()
 	payload.Benchmarks = s.BenchmarksStatusBlock()
 	payload.Config = s.configHealthStatus()
+	payload.DataJanitor = s.dataJanitorStatus()
 	if s.deps != nil {
 		payload.WorkflowApprovals = s.deps.GHClient.WorkflowApprovalsStatus()
 		if cs := s.deps.GHClient.CodeScanningStatus(); cs.Enabled || len(cs.Repos) > 0 {
@@ -4592,6 +4595,10 @@ type statusWithWebhooks struct {
 	// decided itself in the last hour instead of parking the PR at 085
 	// (review_question_autodecide.go, governor.review.auto_decide_questions).
 	ReviewQuestionsAutodecided1h int `json:"review_questions_autodecided_1h"`
+	// DataJanitor is the /data janitor's last run, the current /data size
+	// and file count, and the size guard (hivecommons/hive#20927). Absent
+	// when the janitor is not wired.
+	DataJanitor any `json:"data_janitor,omitempty"`
 }
 
 func (s *Server) handleStatusSummary(w http.ResponseWriter, r *http.Request) {

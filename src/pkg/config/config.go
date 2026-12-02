@@ -458,6 +458,10 @@ type DataConfig struct {
 	// Pointer so an explicit 0 (disable pruning) is distinguishable from the
 	// key being absent (apply the default).
 	SessionRetentionDays *int `yaml:"session_retention_days,omitempty"`
+
+	// Janitor tunes the periodic /data janitor (pkg/datajanitor). Absent
+	// means every default applies; see docs/data-janitor.md.
+	Janitor *DataJanitorConfig `yaml:"janitor,omitempty" json:"janitor,omitempty"`
 }
 
 // BaseAgentName returns the declared/base agent name for name. For ordinary
