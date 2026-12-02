@@ -59193,14 +59193,14 @@ function burnAreaChart() {
       return usd + ' at gateway prices (estimate from token counts).';
     }
 
-    // Shared loader. The headroom endpoint is owner-only and the fetch
-    // wrapper drops a stored token on any 401/403 from /api/, so nothing is
-    // fetched until the viewer is known to be the owner. The endpoint serves
-    // stored readings: polling it never triggers a measurement.
+    // Shared loader. The headroom endpoint is write-tier (read-write and up)
+    // and the fetch wrapper drops a stored token on any 401/403 from /api/,
+    // so nothing is fetched until the viewer has write access. The endpoint
+    // serves stored readings: polling it never triggers a measurement.
     let _subscriptionGaugeData = null;
     const SUBSCRIPTION_GAUGE_POLL_MS = 60000;
     function subscriptionGaugeOwner() {
-      return typeof dashboardRoleAtLeast === 'function' && dashboardRoleAtLeast(window._hiveRole || 'read', 'owner');
+      return typeof dashboardRoleAtLeast === 'function' && dashboardRoleAtLeast(window._hiveRole || 'read', 'read-write');
     }
     function subscriptionGaugeOverviewEnabled() {
       try { return typeof overviewChartsState !== 'function' || overviewChartsState().showUsageGauge !== false; } catch (e) { return true; }
