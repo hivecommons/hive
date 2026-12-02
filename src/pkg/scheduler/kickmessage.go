@@ -131,6 +131,18 @@ func (s *Scheduler) issueFilterNotice() string {
 	return b.String()
 }
 
+// breakdownContext marks a parent whose earlier breakdown still has open
+// children (hivecommons/hive#21062), so an agent works those children
+// instead of splitting the parent a second time. The issue relay refuses a
+// repeat breakdown either way; this line saves the session the attempt.
+func breakdownContext(issue github.Issue) string {
+	c := issue.Children
+	if c == nil || c.Open() == 0 {
+		return ""
+	}
+	return fmt.Sprintf("    ↳ already broken down: %d of %d sub-issues still open; work those sub-issues, do not split this issue again\n", c.Open(), c.Total)
+}
+
 func (s *Scheduler) formatIssueListWithPolicy(issues []github.Issue) (string, bool) {
 	notice := s.issueFilterNotice()
 	if len(issues) == 0 {
@@ -172,6 +184,7 @@ func (s *Scheduler) formatIssueListWithPolicy(issues []github.Issue) (string, bo
 			b.WriteString(fmt.Sprintf("    ↳ upstream patch: %s — read it first, then port the change to this fork by hand; do not cherry-pick across repos\n", diff))
 		}
 		b.WriteString(spekPublishedContext(issue))
+		b.WriteString(breakdownContext(issue))
 		if hasIssueLabel(issue.Labels, stagelabels.LabelReauthored) {
 			// The hive closed its own earlier PR for this issue after its
 			// fixer gave up; the fresh PR is this kick's to open.

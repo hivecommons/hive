@@ -168,6 +168,19 @@ children too. A parent repo this hive does not manage is refused; a child
 repo it does not manage falls back to the parent's repo, and the result's
 `repo_fallback_from` names the repo that was asked for.
 
+A parent is broken down once. The watcher refuses a `--parent` child, before
+creating anything, when the parent already has open children the relay filed
+(the `<!-- hive:parent … -->` marker or the split-parent ledger names them) and
+the newest of them was filed more than 30 minutes before the request was
+written: that is a second breakdown, not the next child of the current one.
+The result's `error` names the open children; work or comment on those, or
+comment on the parent if the breakdown missed something. Sub-issues a person
+linked by hand never block, and a sub-issue list the watcher cannot read lets
+the child through. The refusal is audited as
+`agent_issue_repeat_breakdown_refused`
+([#21062](https://github.com/hivecommons/hive/issues/21062)). In the kick's
+issue list such a parent carries an `already broken down` line.
+
 `--blocked-by <n[,n]>` records that the new issue must wait for issue(s) `n`
 in the same repo, as GitHub "blocked by" dependencies
 (`POST /repos/{owner}/{repo}/issues/{new}/dependencies/blocked_by`), after the

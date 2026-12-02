@@ -43,6 +43,29 @@ import (
 //   - Meta Llama / Gemini: representative OpenRouter/provider list prices
 const priceTableDate = "2026-11-30"
 
+// LiteLLMCatalogCommit is the full 40-char SHA of the BerriAI/litellm
+// model_prices_and_context_window.json catalog that the checked-in fixture
+// (testdata/litellm-catalog-d9fb72a.json) was fetched from. Update this
+// constant and the fixture together when bumping the catalog baseline.
+//
+// Bump procedure:
+//  1. Pick a new commit SHA from BerriAI/litellm (e.g., latest main).
+//  2. Run: ./scripts/bump-litellm-catalog.sh <full-40-char-SHA>
+//     This verifies the SHA via GitHub API, fetches the catalog JSON,
+//     updates the fixture file, and rewrites this constant.
+//  3. Run the drift report test to see the new baseline:
+//     go test -run TestLiteLLMPriceDriftReport ./src/pkg/tokens -v
+//  4. Optionally update modelPrices entries to align with upstream where desired.
+//  5. Commit both pricing.go and the new fixture together.
+//
+// Fetched from: https://raw.githubusercontent.com/BerriAI/litellm/<SHA>/model_prices_and_context_window.json
+// Verified with:  gh api repos/BerriAI/litellm/commits/<SHA>
+const LiteLLMCatalogCommit = "d9fb72a48650c3688bcaffb7add12a2f057587cc"
+
+// LiteLLMCatalogCommitShort returns the short (7-char) form of the pinned
+// LiteLLM catalog commit, used in fixture filenames.
+func LiteLLMCatalogCommitShort() string { return LiteLLMCatalogCommit[:7] }
+
 // PriceTableDate returns the date the price table was last reconciled with
 // published list prices, so the UI can show "list prices as of <date>".
 func PriceTableDate() string { return priceTableDate }
