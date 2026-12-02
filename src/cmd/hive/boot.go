@@ -22,6 +22,7 @@ import (
 	"github.com/hivecommons/hive/pkg/convergence/publish"
 	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/dashboard/collect"
+	"github.com/hivecommons/hive/pkg/datajanitor"
 	"github.com/hivecommons/hive/pkg/defsrc"
 	"github.com/hivecommons/hive/pkg/effects"
 	"github.com/hivecommons/hive/pkg/forgestate"
@@ -164,6 +165,7 @@ type boot struct {
 	approvalInbox           *toolapprove.Inbox
 	issueClaims             *claims.Ledger
 	dashSrv                 *dashboard.Server
+	dataJanitor             *datajanitor.Janitor // set by wireDataJanitor; nil until bootCollectors
 	// taskEngine is nil unless workflow.tasks.enabled; it is published to the sandbox relay after the runner starts.
 	taskEngine                    atomic.Pointer[taskworkflow.Engine]
 	writeback                     *writeback.Gate
@@ -201,7 +203,6 @@ type boot struct {
 	ownerForHeartbeat             func() string
 	dashboardURLForHeartbeat      func() string
 	dashboardDependencies         func() *dashboard.Dependencies
-	wireSessionPrune              func()
 
 	// bootGitHub
 	appAuthFailure string
