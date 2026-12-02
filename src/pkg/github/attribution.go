@@ -69,6 +69,10 @@ const (
 	// issue-create whose body is a dedupe checklist with nothing actionable
 	// in it (hivecommons/hive#15381).
 	AuditActionAgentIssueEmptyAdvisoryRefused = "agent_issue_empty_advisory_refused"
+	// AuditActionAgentIssueRepeatBreakdownRefused: the relay refused a child
+	// issue for a parent whose earlier breakdown still has open children
+	// (hivecommons/hive#21062).
+	AuditActionAgentIssueRepeatBreakdownRefused = "agent_issue_repeat_breakdown_refused"
 	// AuditActionHiveIssueCreated is the audit action recorded when the hive
 	// itself creates an issue (advisory issue, ACMM-gap issue).
 	AuditActionHiveIssueCreated = "hive_issue_created"

@@ -458,7 +458,7 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 	if !c.issueBackoffAllows(path, nowFn) {
 		return
 	}
-	data, _, err := readUntrustedFile(path, requestMaxBytes)
+	data, fi, err := readUntrustedFile(path, requestMaxBytes)
 	if err != nil {
 		if errors.Is(err, errDropBoxFileRejected) {
 			// A FIFO, symlink, or oversize drop can never become a valid
@@ -705,6 +705,35 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 			_ = os.Remove(path)
 			c.issueClearRetry(path)
 			return
+		}
+		// Repeat-breakdown guard (hivecommons/hive#21062): a parent whose
+		// earlier breakdown still has open children is not split again.
+		// Terminal like a prior-art refusal; an unreadable sub-issue list
+		// lets the child through rather than stalling a breakdown.
+		if req.Parent > 0 {
+			requestedAt := nowFn()
+			if fi != nil {
+				requestedAt = fi.ModTime()
+			}
+			open, gErr := c.priorBreakdownChildren(ctx, req, requestedAt)
+			if gErr != nil {
+				c.logger.Warn("issue-request watcher: could not read the parent's sub-issues; repeat-breakdown guard skipped",
+					slog.String("repo", req.Repo), slog.Int("parent", req.Parent), slog.String("error", gErr.Error()))
+			} else if len(open) > 0 {
+				parentRepo := c.crossRepoParent(req)
+				if parentRepo == "" {
+					parentRepo = req.Repo
+				}
+				refusal := repeatBreakdownRefusal(parentRepo, req.Parent, open)
+				c.recordWriteAudit(AuditActionAgentIssueRepeatBreakdownRefused, meta,
+					WriteTarget{Repo: parentRepo, Number: req.Parent}, "open_children", strconv.Itoa(len(open)))
+				c.logger.Info("issue-request watcher: refused a repeat breakdown of a parent with open children",
+					slog.String("repo", req.Repo), slog.Int("parent", req.Parent), slog.Int("open_children", len(open)), slog.String("agent", req.Agent))
+				c.writeIssueResult(path, IssueResponse{OK: false, Error: refusal, At: nowFn().UTC().Format(time.RFC3339)})
+				_ = os.Remove(path)
+				c.issueClearRetry(path)
+				return
+			}
 		}
 	}
 	if kind == "issue" && !req.Claim && req.Parent == 0 {
