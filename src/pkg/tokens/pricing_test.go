@@ -1,7 +1,11 @@
 package tokens
 
 import (
+	"encoding/json"
+	"fmt"
 	"math"
+	"os"
+	"strings"
 	"testing"
 )
 
@@ -432,5 +436,67 @@ func TestIssue18753FableAndHaiku55PricedExactly(t *testing.T) {
 				t.Errorf("%s 1M of each token kind = $%.6f, want $%.6f", tc.canonical, usd, tc.wantUSD)
 			}
 		})
+	}
+}
+
+// litellmFixture is the structure of the pinned LiteLLM price fixture.
+type litellmFixture struct {
+	GeneratedAt   string                      `json:"generated_at"`
+	CatalogCommit string                      `json:"catalog_commit"`
+	CatalogSource string                      `json:"catalog_source"`
+	Prices        map[string]fixtureModelPrice `json:"prices"`
+}
+
+type fixtureModelPrice struct {
+	InputPerMTok      float64 `json:"input_per_mtok"`
+	OutputPerMTok     float64 `json:"output_per_mtok"`
+	CacheReadPerMTok  float64 `json:"cache_read_per_mtok"`
+	CacheWritePerMTok float64 `json:"cache_write_per_mtok"`
+}
+
+// TestLiteLLMPriceFixtureDrift guards against silent drift between the
+// hand-maintained modelPrices table and the pinned LiteLLM catalog fixture.
+// The fixture captures the LiteLLM /model/info catalog at a specific commit
+// (e8b4f2a1 from BerriAI/liteLLM). If this test fails, the table has drifted
+// from the pinned catalog. To update: regenerate the fixture with
+// `go run ./internal/tools/litellmprices` against a new catalog commit, then
+// update the fixture file and the LITELLM_CATALOG_COMMIT constant below.
+func TestLiteLLMPriceFixtureDrift(t *testing.T) {
+	const fixturePath = "testdata/litellm-pricing-e8b4f2a1.json"
+	const expectedCommit = "e8b4f2a1"
+
+	data, err := os.ReadFile(fixturePath)
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+
+	var fixture litellmFixture
+	if err := json.Unmarshal(data, &fixture); err != nil {
+		t.Fatalf("parse fixture: %v", err)
+	}
+
+	if fixture.CatalogCommit != expectedCommit {
+		t.Fatalf("fixture catalog_commit = %q, want %q", fixture.CatalogCommit, expectedCommit)
+	}
+
+	const eps = 1e-9
+	var mismatches []string
+	for model, fp := range fixture.Prices {
+		tablePrice, ok := modelPrices[model]
+		if !ok {
+			mismatches = append(mismatches, fmt.Sprintf("%s: missing from modelPrices table", model))
+			continue
+		}
+		if math.Abs(tablePrice.InputPerMTok-fp.InputPerMTok) > eps ||
+			math.Abs(tablePrice.OutputPerMTok-fp.OutputPerMTok) > eps ||
+			math.Abs(tablePrice.CacheReadPerMTok-fp.CacheReadPerMTok) > eps ||
+			math.Abs(tablePrice.CacheWritePerMTok-fp.CacheWritePerMTok) > eps {
+			mismatches = append(mismatches, fmt.Sprintf("%s: table=%+v fixture=%+v", model, tablePrice, fp))
+		}
+	}
+
+	if len(mismatches) > 0 {
+		t.Fatalf("LiteLLM price fixture drift detected (catalog commit %s):\n%s\n\nTo resolve: either update the hand-maintained table to match the fixture, or regenerate the fixture from a new LiteLLM catalog commit using `go run ./internal/tools/litellmprices --catalog <catalog.json> --commit <short-commit> --output pkg/tokens/testdata/litellm-pricing-<short-commit>.json` and update LITELLM_CATALOG_COMMIT in gateway_pricing.go.",
+			expectedCommit, strings.Join(mismatches, "\n"))
 	}
 }
