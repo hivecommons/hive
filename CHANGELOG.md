@@ -11,6 +11,21 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-02 (v5.418.3)
+
+### Fixed
+
+- The proxy now re-applies the agent's `-- hive:` signature line when an agent rewrites a **hive-authored** PR body (REST `PATCH /pulls/N`, GraphQL `updatePullRequest`), so the rewrite no longer drops the signature or leaves a stale one. PRs authored by a person or another bot are left untouched; title-only updates are untouched (#20869).
+
+## 2026-12-02 (v5.418.2)
+
+### Fixed
+
+- Gateway spend now prices agents moved onto a gateway by a runtime backend override (restored at boot) from the gateway's price table instead of showing "price unknown" (#20934).
+- fix(workflow): record who removed a whose-turn label, with the workflow state and head SHA the removal was bound to. The stage engine reads the item's timeline for the newest `unlabeled` event: a person's login lands in `removed_by`, while a `[bot]` or GitHub App actor is marked `removed_by_bot`. An unreadable timeline or unresolved actor degrades to an unattributed record instead of failing the pass; existing `sticky-label-removals.json` files load unchanged. The `workflow.sticky_label_removal` boolean still clears on a state change or a new commit, whichever comes first (#20979).
+- Dashboard: a section heading's icon and name no longer split onto separate lines on phones (#21013).
+- The review-verdict relay now logs the underlying error when it cannot fetch the reviewed PR, and the fleet feed classifies a persistent failure as the low-severity `github_fetch_transient` class instead of `unclassified_error_repeated`; a throttled or credential refusal stays local ([#21060](https://github.com/hivecommons/hive/issues/21060)). The verdict is still recorded without the bound head and body digest.
+
 ## 2026-12-02 (v5.418.1)
 
 ### Fixed

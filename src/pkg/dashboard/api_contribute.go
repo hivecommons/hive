@@ -924,7 +924,7 @@ func contributorRepoIdentity(cfg *config.Config, repo string) (forge, host, forg
 	if cfg.ForgeKindForRepo(repo) != config.ForgeForgejo {
 		return "", "", "", false
 	}
-	if _, err := forgejoTaskAudience(cfg, repo); err != nil {
+	if err := forgejoTaskRepoEligible(cfg, repo); err != nil {
 		return "", "", "", false
 	}
 	forgeURL = cfg.ForgeURLForRepo(repo)

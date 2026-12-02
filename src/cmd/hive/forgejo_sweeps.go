@@ -83,8 +83,14 @@ func forgejoSweeperFor(cfg *config.Config, deps forgejoSweepDeps) *forgesweep.Sw
 	blocking = append(blocking, github.DefaultReadyForReviewLabel, github.DefaultDecisionNeededLabel)
 	blocking = append(blocking, cfg.Governor.Labels.Exempt...)
 	var contributorLogins []string
-	if in := cfg.Forgejo.Integration; in != nil && strings.TrimSpace(in.ContributorLogin) != "" {
-		contributorLogins = []string{in.ContributorLogin}
+	if in := cfg.Forgejo.Integration; in != nil {
+		if shared := strings.TrimSpace(in.ContributorLogin); shared != "" {
+			contributorLogins = append(contributorLogins, shared)
+		}
+		// Per-contributor Forgejo users are still contributor relay accounts:
+		// their automerge label is no release and their PRs are not trusted,
+		// exactly like the shared user (#20827).
+		contributorLogins = append(contributorLogins, in.ContributorIdentityLogins()...)
 	}
 	s := &forgesweep.Sweeper{
 		ContributorLogins: contributorLogins,

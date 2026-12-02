@@ -153,7 +153,7 @@ func (p *GitHubProxy) sanitizeAgentWriteProse(req *http.Request, agentName strin
 	}
 	var stamped bool
 	if stamp != nil {
-		out, stamped = stampCommentBody(req.URL.Path, out, agentName, stamp)
+		out, stamped = stampCommentBody(p, req, out, agentName, stamp)
 	}
 	// Last, so no other rewrite can reintroduce a command-shaped line.
 	if commands {

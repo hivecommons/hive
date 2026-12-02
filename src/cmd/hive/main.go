@@ -4434,6 +4434,15 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 			rec := github.DirectWriteRefusedAuditRecord(agentName, kind, method, path, repo)
 			b.dashSrv.AuditLogRecord("system", rec.Action, rec.Detail, rec.Agent, rec.Repo, rec.Target)
 		})
+		// Uninspected-egress audit (#21080), observation only: one metadata
+		// row per tunnelled CONNECT and per plain-HTTP forward, written through
+		// the same hash-chained audit log. It never refuses or delays a
+		// connection; the proxy drops a failing write after logging it.
+		b.githubProxy.SetTunnelEgressAuditFunc(func(rec proxy.TunnelEgressRecord) error {
+			b.dashSrv.AuditLogRecordAt(rec.Start.UTC().Format(time.RFC3339), "system",
+				proxy.AuditActionProxyTunnelEgress, rec.Detail(), rec.Agent, "", 0)
+			return nil
+		})
 		// In-pod push sign-off check (#19297): on App-authored hives lanes
 		// commit as the App bot's noreply address (agentGitIdentity), so the
 		// proxy accepts it as the lane's identity alongside the

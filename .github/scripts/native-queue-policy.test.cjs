@@ -1,6 +1,9 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const {
   ACTIONS_APP_ID, DCO_APP_ID, POLICY_CHECKS, BUILD_CHECKS,
   PendingEvidence, membersForGroup, assertEligible, evidenceForHead, closedNoop, evaluate,
@@ -12,12 +15,18 @@ const {
   DCO_PROVIDER_UNAVAILABLE_TEXT,
   DCO_PROVIDER_RUNBOOK,
   PR_EVENTS, LEGACY_VERIFIER_EVENTS, HIVE_STATUS_CHECKS, HIVE_CREATOR_ENV, POLICY_CHECK_SOURCE,
-  hiveCreatorLogin, assertHiveStatus, assertEvidence,
+  HIVE_GATE_CONFIG_ENV, HIVE_GATE_CONFIG_DEFAULT,
+  hiveGateConfigPath, hiveCreatorLoginFromConfig, hiveCreatorLogin, assertHiveStatus, assertEvidence,
 } = require('./native-queue-policy.cjs');
 
-// Hermetic: the workflow sets this from a repository variable, and the cases
-// that need the hive provider configured set it themselves (withCreator).
+// Hermetic: the workflow sets the variable from a repository variable and, on
+// fork runs, it is empty. The checked-in config is always present in a
+// checkout, so point the config path at a file that never exists unless a
+// case supplies its own (withGateConfig); cases that mean "not configured"
+// then have no source at all.
+const MISSING_CONFIG = path.join(os.tmpdir(), `native-queue-policy-test-${process.pid}-missing.json`);
 delete process.env[HIVE_CREATOR_ENV];
+process.env[HIVE_GATE_CONFIG_ENV] = MISSING_CONFIG;
 
 const sha = n => n.toString(16).padStart(40, '0');
 // App 1861 check run 125732155592 on #16378, head 1989d20aa8d0d92cce761786ac05825aef1d9d3a.
@@ -786,13 +795,35 @@ const statusGithub = statuses => ({
   },
 });
 
-async function withCreator(login, fn) {
-  const saved = process.env[HIVE_CREATOR_ENV];
-  if (login === undefined) delete process.env[HIVE_CREATOR_ENV]; else process.env[HIVE_CREATOR_ENV] = login;
+async function withEnv(overrides, fn) {
+  const saved = new Map();
+  for (const [key, value] of Object.entries(overrides)) {
+    saved.set(key, process.env[key]);
+    if (value === undefined) delete process.env[key]; else process.env[key] = value;
+  }
   try {
     return await fn();
   } finally {
-    if (saved === undefined) delete process.env[HIVE_CREATOR_ENV]; else process.env[HIVE_CREATOR_ENV] = saved;
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  }
+}
+
+async function withCreator(login, fn) {
+  return withEnv({ [HIVE_CREATOR_ENV]: login }, fn);
+}
+
+// Run with a config file the case writes itself. `login === null` writes no
+// creator_login; a string writes it verbatim (including a malformed value).
+async function withGateConfig(login, fn, env = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'native-queue-policy-gate-'));
+  const file = path.join(dir, 'hive-pr-gate.json');
+  fs.writeFileSync(file, JSON.stringify(login === null ? { _comment: 'no login' } : { creator_login: login }));
+  try {
+    return await withEnv({ ...env, [HIVE_GATE_CONFIG_ENV]: file }, fn);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 }
 
@@ -878,7 +909,7 @@ test('hive status: missing and pending are pending evidence, failure and error a
   }
 });
 
-test('hive status: an unset or blank variable means not configured, never any creator', async () => {
+test('hive status: no variable and no config means not configured, never any creator', async () => {
   for (const value of [undefined, '', '   ']) {
     await withCreator(value, async () => {
       assert.equal(hiveCreatorLogin(), '');
@@ -887,10 +918,107 @@ test('hive status: an unset or blank variable means not configured, never any cr
         error => !(error instanceof PendingEvidence) && !(error instanceof ProviderVerdict) && /not configured/.test(error.message));
     });
   }
+  // A config file that names no login is the same as no config.
+  await withGateConfig(null, async () => {
+    assert.equal(hiveCreatorLogin(), '');
+    await assert.rejects(assertHiveStatus(statusGithub([status(1, 'success')]), repo, sha(11), VERIFY), /not configured/);
+  }, { [HIVE_CREATOR_ENV]: '' });
   await withCreator(` ${HIVE_LOGIN} `, async () => {
     assert.equal(hiveCreatorLogin(), HIVE_LOGIN);
     await assertHiveStatus(statusGithub([status(1, 'success')]), repo, sha(11), VERIFY);
   });
+});
+
+// #21074: fork-originated `pull_request` runs receive no repository variables,
+// so HIVE_PR_GATE_CREATOR_LOGIN is empty. The checked-in base-branch config,
+// from the trusted checkout the workflow already makes, must configure it.
+test('fork-shaped run: empty variable falls back to the checked-in base-branch config', async () => {
+  await withGateConfig(HIVE_LOGIN, async () => {
+    assert.equal(process.env[HIVE_CREATOR_ENV], '');
+    assert.equal(hiveCreatorLogin(), HIVE_LOGIN);
+    await assertHiveStatus(statusGithub([status(1, 'success')]), repo, sha(11), VERIFY);
+    // End to end: the hive status is the only evidence the head carries.
+    for (const prEvent of PR_EVENTS) {
+      const f = fixture(prEvent);
+      removeRun(f, VERIFY);
+      f.state.statuses = [status(1, 'success')];
+      assert.match(await evaluate(f), /five existing policy providers.*hive status accepted for verify PR contents/);
+    }
+  }, { [HIVE_CREATOR_ENV]: '' });
+});
+
+test('the checked-in config names this repository hive bot', () => {
+  // Guard the file the fork runs depend on, and prove the path is anchored to
+  // this script's checkout rather than the working directory.
+  assert.equal(path.basename(HIVE_GATE_CONFIG_DEFAULT), 'hive-pr-gate.json');
+  const configPath = hiveGateConfigPath({});
+  assert.ok(configPath.endsWith(path.join('.github', 'hive-pr-gate.json')), configPath);
+  assert.equal(hiveCreatorLoginFromConfig(configPath), 'hivecommons-hive[bot]');
+  assert.equal(hiveCreatorLogin({}), 'hivecommons-hive[bot]');
+});
+
+test('gate config: a different creator is still rejected with the config present', async () => {
+  await withGateConfig(HIVE_LOGIN, async () => {
+    // Spoofed successes and other-context statuses never satisfy the gate.
+    await assert.rejects(assertHiveStatus(statusGithub([
+      status(1, 'success', { creator: { login: 'github-actions[bot]', id: 41898282 } }),
+      status(2, 'success', { creator: { login: 'hive-gate[bot]x' } }),
+      status(3, 'success', { creator: { login: 'hive-gate' } }),
+    ]), repo, sha(11), VERIFY), PendingEvidence);
+    // A genuine failure still outranks a newer forged success.
+    await assert.rejects(assertHiveStatus(statusGithub([
+      status(1, 'failure'), status(9, 'success', { creator: { login: 'someone-else[bot]' } }),
+    ]), repo, sha(11), VERIFY), ProviderVerdict);
+    // And the whole gate fails on a forged-only success.
+    const f = fixture('pull_request');
+    removeRun(f, VERIFY);
+    f.state.statuses = [status(1, 'success', { creator: { login: 'someone-else[bot]' } })];
+    await assert.rejects(evaluate(f), error => error instanceof PendingEvidence && /Missing verify PR contents/.test(error.message));
+  }, { [HIVE_CREATOR_ENV]: '' });
+});
+
+test('gate config: a non-blank variable still wins over the file', async () => {
+  await withGateConfig('file-login[bot]', async () => {
+    assert.equal(hiveCreatorLogin(), HIVE_LOGIN);
+    await assertHiveStatus(statusGithub([status(1, 'success')]), repo, sha(11), VERIFY);
+    // The file's login is not evidence while the variable is set.
+    await assert.rejects(assertHiveStatus(statusGithub([
+      status(1, 'success', { creator: { login: 'file-login[bot]' } }),
+    ]), repo, sha(11), VERIFY), PendingEvidence);
+  }, { [HIVE_CREATOR_ENV]: ` ${HIVE_LOGIN} ` });
+});
+
+test('gate config: read only from the trusted checkout, never from PR data', async () => {
+  const configPath = hiveGateConfigPath({});
+  const saved = process.cwd();
+  try {
+    process.chdir(os.tmpdir());
+    // Resolution ignores the working directory: a decoy config beside it is
+    // never read, and the checkout's own file still supplies the login.
+    assert.equal(hiveGateConfigPath({}), configPath);
+    assert.equal(hiveCreatorLogin({}), 'hivecommons-hive[bot]');
+  } finally {
+    process.chdir(saved);
+  }
+  // The resolver takes only the environment; nothing in a PR-shaped payload
+  // can redirect it. An absolute override is the only other source.
+  assert.equal(hiveGateConfigPath({ [HIVE_GATE_CONFIG_ENV]: '  ' }), configPath);
+  const decoy = path.join(os.tmpdir(), 'decoy-hive-pr-gate.json');
+  assert.equal(hiveGateConfigPath({ [HIVE_GATE_CONFIG_ENV]: decoy }), decoy);
+});
+
+test('gate config: malformed config or a wildcard is a plain error, never unset', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'native-queue-policy-bad-'));
+  try {
+    const badJson = path.join(dir, 'bad.json');
+    fs.writeFileSync(badJson, '{not json');
+    assert.throws(() => hiveCreatorLoginFromConfig(badJson), /not valid JSON/);
+    const wildcard = path.join(dir, 'wildcard.json');
+    fs.writeFileSync(wildcard, JSON.stringify({ creator_login: '*' }));
+    assert.throws(() => hiveCreatorLoginFromConfig(wildcard), /not a wildcard/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('gate without the variable ignores hive statuses entirely and behaves as before', async () => {
