@@ -1350,6 +1350,7 @@ func TestRecurringRuntimeMessagesAreClassified(t *testing.T) {
 		"startup kick dropped: CLI never reached input prompt":                                           ClassAgentPaneTimeout,
 		"startup kick dropped: CLI never became ready":                                                   ClassAgentPaneTimeout,
 		"channel commit date: fetch failed — the row will render without a timestamp":                    ClassGitHubFetchTransient,
+		"review-request watcher: could not fetch PR to bind verdict head and body digest":                ClassGitHubFetchTransient,
 		"issue stage labels: provisioning failed":                                                        ClassLabelProvisioningFailed,
 		"agent CLI crashed or stuck on consent screen, restarting before kick":                           ClassAgentCLIRestartLoop,
 		"copilot hung with no CLI prompt, running diagnostic":                                            ClassCopilotCLIHung,
