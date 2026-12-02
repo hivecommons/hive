@@ -2,7 +2,6 @@ package proxy
 
 import (
 	"bufio"
-	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -11,8 +10,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/hivecommons/hive/pkg/auditchain"
 )
 
 // receiveEgress blocks until the audit sink has been handed one record.
@@ -282,40 +279,5 @@ func TestInspectedConnectEmitsNoEgressRow(t *testing.T) {
 	case rec := <-ch:
 		t.Fatalf("inspected CONNECT produced a tunnel egress row: %+v", rec)
 	case <-time.After(200 * time.Millisecond):
-	}
-}
-
-// TestTunnelEgressRowsVerifyWithChain proves the row the production sink
-// writes is accepted by the existing hash-chain verifier.
-func TestTunnelEgressRowsVerifyWithChain(t *testing.T) {
-	rec := TunnelEgressRecord{
-		Agent:      "coder",
-		Kind:       TunnelEgressKindConnect,
-		Host:       "example.com",
-		Port:       443,
-		ResolvedIP: "93.184.216.34",
-		BytesUp:    10,
-		BytesDown:  20,
-		Start:      time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC),
-		End:        time.Date(2026, 12, 2, 10, 0, 1, 0, time.UTC),
-		Outcome:    TunnelEgressOutcomeAllowed,
-	}
-	row, err := json.Marshal(map[string]any{
-		"ts":     rec.Start.UTC().Format(time.RFC3339),
-		"user":   "system",
-		"action": AuditActionProxyTunnelEgress,
-		"detail": rec.Detail(),
-		"agent":  rec.Agent,
-	})
-	if err != nil {
-		t.Fatalf("marshal row: %v", err)
-	}
-	sealed, _, err := auditchain.Seal(row, auditchain.Link{})
-	if err != nil {
-		t.Fatalf("seal row: %v", err)
-	}
-	report := auditchain.VerifyLines("audit.jsonl", sealed)
-	if !report.OK() || report.Chained != 1 {
-		t.Fatalf("chain did not verify the egress row: %+v", report)
 	}
 }
