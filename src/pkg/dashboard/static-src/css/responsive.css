@@ -85,6 +85,12 @@
       .oc-topbar-right::-webkit-scrollbar {
         display: none;
       }
+      /* Fade the left edge only while the strip is scrolled, so a chip cut by
+         it doesn't read as an empty pill. Set by topbar-strip.js. */
+      .oc-topbar-right[data-overflow-start="true"] {
+        -webkit-mask-image: linear-gradient(to right, transparent 0, #000 var(--sp-7));
+        mask-image: linear-gradient(to right, transparent 0, #000 var(--sp-7));
+      }
       .oc-topbar-right::before {
         content: "";
         flex: 1 0 0;
