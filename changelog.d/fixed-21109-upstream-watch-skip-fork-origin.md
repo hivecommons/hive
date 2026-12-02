@@ -1,0 +1,1 @@
+- Upstream watch no longer files `upstream/port` issues for upstream PRs whose head repository is the watching fork itself (#21109).
