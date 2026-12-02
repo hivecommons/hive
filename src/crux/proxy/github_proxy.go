@@ -160,6 +160,14 @@ type GitHubProxy struct {
 	writeSurfaceEnforced func(agent string) bool
 	writeRefusedAudit    func(agent, kind, method, path, repo string)
 
+	// tunnelEgressAudit is the OBSERVATION-ONLY sink for uninspected egress
+	// (hivecommons/hive#21080): one metadata row per tunnelled CONNECT and per
+	// plain-HTTP forward. It is always on where a sink is installed; it never
+	// refuses, delays or changes a connection, and a failing sink is logged
+	// locally only. See tunnel_egress_audit.go.
+	tunnelAuditMu     sync.RWMutex
+	tunnelEgressAudit TunnelEgressAuditFunc
+
 	// appBotIdentity returns the App bot's user id and login for the in-pod
 	// push sign-off check (#19297): lanes on App-authored hives commit as the
 	// bot's noreply address. Nil means lanes only commit as
