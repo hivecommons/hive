@@ -157,7 +157,7 @@ one-line deprecation at config load, and is folded into
 
 ### Usage gauge
 
-The owner sees a fuel gauge at the top of the **Overview** card with a row for
+Viewers with write access or higher (the owner, mergers and read-write users) see a fuel gauge at the top of the **Overview** card with a row for
 each provider whose plan the hive's agents spend: Claude, Copilot, Codex,
 Gemini, Kiro or DeepSeek. An agent counts against the provider of its
 **backend**, not its model: a Claude model run through the Copilot backend
@@ -198,7 +198,7 @@ Copilot CLI config), never with another GitHub token on the host. It is for
 display only: no relay or quota guard holds work on it. With provider rotation
 on, list `github` under `governor.rotation.providers` to measure Copilot.
 
-Only the owner sees it. To hide it, untick **Show usage gauge** in the
+Read-only and anonymous viewers do not see it. Controls that change plans, backends or budgets stay owner-only. To hide it, untick **Show usage gauge** in the
 Overview settings (remembered per browser). To also show it as a small chip in
 the header on every page, turn on **Also show the usage gauge in the header**
 (`dashboard.subscription_gauge_header`) under Settings → Dashboard. The chip's
@@ -229,7 +229,7 @@ which accounts the hive's agents use:
   such as `hive-app[bot]`, or the account behind the hive's token) and the
   account the agent is signed in with at the provider whose plan its backend
   spends, each with its stable ID.
-- For the owner, who is the only viewer of the usage gauges, each
+- For write-tier viewers, who are the only viewers of the usage gauges, each
   **Overview** usage row also says "Signed in as" that provider's account, and
   the **mini usage gauges** show it only in the hover tooltip, next to the
   provider name and reset time, never on the gauge itself.
@@ -286,7 +286,7 @@ never a token, key or other credential. A key is recognised by its presence,
 never by its value.
 The check is made on the server: `GET /api/agents/identity` answers read-only
 and anonymous viewers with an empty object, and the `accounts` field of the
-usage readings is sent only with the owner-only `GET /api/providers/headroom`.
+usage readings is sent only with the write-tier `GET /api/providers/headroom`.
 The identities are refreshed every five minutes.
 
 ## Governor card

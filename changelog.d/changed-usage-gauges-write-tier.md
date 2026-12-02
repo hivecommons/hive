@@ -1,0 +1,1 @@
+- The usage gauges (Overview gauge, mini gauges under the navbar, header chip) and their account tooltips are now shown to viewers with write access or higher, not only the owner; `GET /api/providers/headroom` is gated on the same write-tier check, read-only and anonymous viewers still see nothing, and plan, backend and budget controls stay owner-only.

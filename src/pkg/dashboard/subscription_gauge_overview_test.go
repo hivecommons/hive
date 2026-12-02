@@ -33,16 +33,16 @@ func TestSubscriptionGaugeOverviewWiring(t *testing.T) {
 		}
 	}
 	popover := jsFunc(t, html, "renderOverviewSettingsPopover")
-	if !strings.Contains(popover, `subscriptionGaugeOwner()`) || !strings.Contains(popover, `data-change-action="setOverviewUsageGauge"`) || !strings.Contains(popover, "Show usage gauge") {
+	if !strings.Contains(popover, `subscriptionGaugeViewer()`) || !strings.Contains(popover, `data-change-action="setOverviewUsageGauge"`) || !strings.Contains(popover, "Show usage gauge") {
 		t.Fatalf("Overview settings must offer an owner-only Show usage gauge checkbox:\n%s", popover)
 	}
 
 	wanted := jsFunc(t, html, "subscriptionGaugeWanted")
-	if !strings.Contains(wanted, "subscriptionGaugeOwner() &&") {
+	if !strings.Contains(wanted, "subscriptionGaugeViewer() &&") {
 		t.Fatalf("the gauge must be wanted only for the owner:\n%s", wanted)
 	}
-	owner := jsFunc(t, html, "subscriptionGaugeOwner")
-	if !strings.Contains(owner, "dashboardRoleAtLeast(window._hiveRole || 'read', 'owner')") {
+	owner := jsFunc(t, html, "subscriptionGaugeViewer")
+	if !strings.Contains(owner, "dashboardRoleAtLeast(window._hiveRole || 'read', 'read-write')") {
 		t.Fatalf("owner check changed:\n%s", owner)
 	}
 	fetchBody := jsFunctionBody(t, html, "async function subscriptionGaugeFetch(")
@@ -57,7 +57,7 @@ func TestSubscriptionGaugeOverviewWiring(t *testing.T) {
 	}
 
 	overview := jsFunc(t, html, "renderSubscriptionGaugeOverview")
-	for _, want := range []string{"subscriptionGaugeOwner()", "subscriptionGaugeOverviewEnabled()", "m.shown", "textContent", "host.hidden = true"} {
+	for _, want := range []string{"subscriptionGaugeViewer()", "subscriptionGaugeOverviewEnabled()", "m.shown", "textContent", "host.hidden = true"} {
 		if !strings.Contains(overview, want) {
 			t.Fatalf("renderSubscriptionGaugeOverview missing %q:\n%s", want, overview)
 		}

@@ -11,11 +11,13 @@ import (
 
 // handleProvidersHeadroom serves GET /api/providers/headroom: the last known
 // per-provider headroom snapshot from the rotation manager (RFC #3958).
-// Owner-only — headroom exposes subscription usage for the operator's own
-// accounts. When rotation is disabled (nil manager) it reports enabled=false
+// Write-tier only (viewerHasWriteAccess, #20969): headroom exposes
+// subscription usage and the signed-in accounts. Read-only, anonymous and
+// unverified owner claims are refused. When rotation is disabled (nil manager) it reports enabled=false
 // with an empty provider list rather than erroring.
 func (s *Server) handleProvidersHeadroom(w http.ResponseWriter, r *http.Request) {
-	if !requireOwnerRole(w, r) {
+	if !viewerHasWriteAccess(r) {
+		jsonError(w, "write access required", http.StatusForbidden)
 		return
 	}
 	if s.deps == nil {
@@ -30,8 +32,8 @@ func (s *Server) handleProvidersHeadroom(w http.ResponseWriter, r *http.Request)
 	}
 	usedBy := s.usageProvidersUsedBy(backends)
 	spend := s.gatewaySpend(backends)
-	// Owner-only route, so the viewer already has write access; the check
-	// is repeated so the identity can never ride along if this gate changes.
+	// The route is write-tier only; the check is repeated so the identity
+	// can never ride along if this gate changes.
 	// Only identities already resolved are attached: serving readings never
 	// reads credentials or calls GitHub (GET /api/agents/identity does).
 	var accounts map[string]accountIdentity

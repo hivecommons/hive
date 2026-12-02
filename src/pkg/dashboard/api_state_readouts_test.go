@@ -195,16 +195,31 @@ func TestHandleGovernorWatchdogPartialUpdateLeavesOtherFieldsAlone(t *testing.T)
 
 // --- handleProvidersHeadroom ---
 
-func TestHandleProvidersHeadroomRejectsNonOwner(t *testing.T) {
-	s := newFullServer(t)
-	req := httptest.NewRequest(http.MethodGet, "/api/providers/headroom", nil)
-	req.Header.Set("X-Hive-Role", "read-write")
-	rec := httptest.NewRecorder()
-
-	s.mux.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("non-owner headroom status = %d, want 403", rec.Code)
+func TestHandleProvidersHeadroomWriteTierOnly(t *testing.T) {
+	cases := []struct {
+		name    string
+		headers map[string]string
+		want    int
+	}{
+		{"read-write", map[string]string{"X-Hive-Role": "read-write"}, http.StatusOK},
+		{"merger", map[string]string{"X-Hive-Role": "merger"}, http.StatusOK},
+		{"read-only", map[string]string{"X-Hive-Role": "read"}, http.StatusForbidden},
+		{"anonymous", map[string]string{}, http.StatusForbidden},
+		{"unverified owner claim", map[string]string{"X-Hive-Role": "owner"}, http.StatusForbidden},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			s := newFullServer(t)
+			req := httptest.NewRequest(http.MethodGet, "/api/providers/headroom", nil)
+			for k, v := range c.headers {
+				req.Header.Set(k, v)
+			}
+			rec := httptest.NewRecorder()
+			s.mux.ServeHTTP(rec, req)
+			if rec.Code != c.want {
+				t.Fatalf("headroom status = %d, want %d; body %s", rec.Code, c.want, rec.Body.String())
+			}
+		})
 	}
 }
 

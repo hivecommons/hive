@@ -183,9 +183,9 @@ func TestAgentsIdentityGatedToWriteAccess(t *testing.T) {
 }
 
 // The Overview usage rows read the identity from the headroom response, which
-// stays owner-only: write, read-only and anonymous viewers are refused the
-// whole response, so the identity never reaches them there either.
-func TestProvidersHeadroomAccountsOwnerOnly(t *testing.T) {
+// is write-tier only: read-only, anonymous and unverified owner viewers are
+// refused the whole response, so the identity never reaches them there either.
+func TestProvidersHeadroomAccountsWriteTier(t *testing.T) {
 	for _, v := range identityViewers {
 		t.Run(v.name, func(t *testing.T) {
 			s := identityFixture(t)
@@ -195,9 +195,9 @@ func TestProvidersHeadroomAccountsOwnerOnly(t *testing.T) {
 			rec := identityRequest(s, "/api/providers/headroom", v.headers)
 			body := rec.Body.String()
 			assertNoSecrets(t, body)
-			if v.name != "owner" {
+			if !v.allowed {
 				if rec.Code != http.StatusForbidden || strings.Contains(body, "accounts") || strings.Contains(body, "@example.com") {
-					t.Fatalf("%s: status %d body %s; the headroom response is owner-only", v.name, rec.Code, body)
+					t.Fatalf("%s: status %d body %s; the headroom response is write-tier only", v.name, rec.Code, body)
 				}
 				return
 			}
@@ -208,7 +208,7 @@ func TestProvidersHeadroomAccountsOwnerOnly(t *testing.T) {
 				t.Fatal(err)
 			}
 			if got.Accounts["anthropic"].Login != "owner@example.com" || got.Accounts["github"].ID != "4242" {
-				t.Fatalf("owner accounts = %+v", got.Accounts)
+				t.Fatalf("%s accounts = %+v", v.name, got.Accounts)
 			}
 		})
 	}
