@@ -7311,6 +7311,12 @@
       .oc-topbar-right::-webkit-scrollbar {
         display: none;
       }
+      /* Fade the left edge only while the strip is scrolled, so a chip cut by
+         it doesn't read as an empty pill. Set by topbar-strip.js. */
+      .oc-topbar-right[data-overflow-start="true"] {
+        -webkit-mask-image: linear-gradient(to right, transparent 0, #000 var(--sp-7));
+        mask-image: linear-gradient(to right, transparent 0, #000 var(--sp-7));
+      }
       .oc-topbar-right::before {
         content: "";
         flex: 1 0 0;
@@ -89623,8 +89629,12 @@ function burnAreaChart() {
       if (!strip || !strip.dataset || strip.dataset.stripScrollWired) return;
       strip.dataset.stripScrollWired = '1';
       let pinned = true;
-      const pin = () => { if (pinned) strip.scrollLeft = strip.scrollWidth; };
-      strip.addEventListener('scroll', () => { pinned = topbarStripAtEnd(strip); }, { passive: true });
+      // Flag a strip scrolled away from its start so CSS can fade the left
+      // edge: a chip cut by that edge then reads as "more this way", not as
+      // an empty pill.
+      const markStart = () => { strip.dataset.overflowStart = (strip.scrollLeft || 0) > TOPBAR_STRIP_END_EPS ? 'true' : 'false'; };
+      const pin = () => { if (pinned) strip.scrollLeft = strip.scrollWidth; markStart(); };
+      strip.addEventListener('scroll', () => { pinned = topbarStripAtEnd(strip); markStart(); }, { passive: true });
       if (typeof ResizeObserver === 'function') new ResizeObserver(pin).observe(strip);
       if (typeof MutationObserver === 'function') new MutationObserver(pin).observe(strip, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['hidden', 'style', 'class'] });
       if (window.addEventListener) window.addEventListener('resize', pin, { passive: true });
