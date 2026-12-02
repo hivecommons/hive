@@ -11,6 +11,34 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-02 (v5.415.6)
+
+### Fixed
+
+- A spoke Deployment pinned by image digest is no longer rewritten into the invalid `hive@sha256:<short sha>` by self-upgrade, and image patches with a malformed digest are refused (#20923).
+
+## 2026-12-02 (v5.415.5)
+
+### Fixed
+
+- The dashboard's notice that it rewrote a Claude model id to the agent backend's naming convention when an operator saves or switches an agent's model no longer self-reports as `unclassified_error_repeated`; the per-agent banner and log line are unchanged.
+
+## 2026-12-02 (v5.415.4)
+
+### Fixed
+
+- A `hive/verified-open` issue can now report completion: its kick tells the agent to end the note with the `complete` verification marker when nothing remains, a later settled `complete` marker supersedes an earlier `partial` one, and a later `partial` lifts the scanner's own verify-close park so the remainder is picked up ([#20953](https://github.com/hivecommons/hive/issues/20953)).
+- fix(github): log open-PR claim scan timeouts once per repo at Info instead of a repeated WARN (#20976)
+
+## 2026-12-02 (v5.415.3)
+
+### Fixed
+
+- The hub can now pre-pull the target hive image onto a cluster's schedulable nodes before a daily or weekly upgrade window opens, so a rollout no longer pulls the multi-GB image on its critical path. It creates one short-lived pull pod per node that does not already report the image, and deletes each pod once the node has the image, the pod finishes, or two hours pass. Off by default: set `HIVE_UPGRADE_PREPULL=on` to enable it, and `HIVE_UPGRADE_PREPULL_LEAD_MINUTES` (default 120) to choose how early it starts. Push-reported clusters are never touched (#20920).
+- The hub's LFX Insights project derivation now sees the fleet's public repos right after a hub start: it checks repos with no GitHub visibility verdict itself (at most `HIVE_HUB_LFX_INSIGHTS_VERIFY_PER_PASS`, default `50`, a pass, stopping after 3 failures in a row) and reads the fleet after the project listing step instead of before it, and hives known only from heartbeats that report github.com and the github forge kind count too. The project listing, larger than one hour's request budget, is now walked across refresh passes from a kept cursor, never spending more than half the hourly limit in an hour, so every project is eventually matched; `HIVE_HUB_LFX_INSIGHTS_LIST_MAX_PAGES` now bounds a whole walk (default `1000`, at most `5000`), and a walk that hits it is logged and shown as a warning. `GET /api/saas/admin/lfx-insights-projects` adds `fleet_skipped` counts per reason (never names), the walk in progress and `warnings` ([#20989](https://github.com/hivecommons/hive/issues/20989)).
+- A newer same-name check run from a different check suite (another event or branch, such as a `workflow_dispatch` canary) no longer hides a PR's red required check, so the PR is no longer promoted to stage 090 while GitHub reports the check failing (#21002).
+- Fleet health alerts operators when a hosted hive has no ready pod beyond the configured threshold, including pod failure reasons and suspected shared node or CSI failures.
+
 ## 2026-12-02 (v5.415.2)
 
 ### Fixed
