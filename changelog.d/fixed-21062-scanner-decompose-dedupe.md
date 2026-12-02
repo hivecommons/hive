@@ -1,0 +1,1 @@
+- Fix scanner decomposing the same parent issue into duplicate sub-issues (#21062). The issue-request relay now checks a parent's existing sub-issues (open and closed) for title/topic similarity before filing a new child, and reuses the existing child instead of creating a duplicate.

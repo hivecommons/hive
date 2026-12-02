@@ -1010,7 +1010,28 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 		} else if len(req.BlockedBy) > 0 {
 			dagSkipReason = "blocked_by"
 		}
-		res, err = c.createIssue(ctx, CreateIssueRequest{Repo: req.Repo, Title: req.Title, Body: createBody, Labels: createLabels, Origin: req.Agent, ConsolidateOpen: req.NoConsolidateReason == "", SkipSharedPathFold: dagSkipReason != ""})
+
+		// De-dupe against existing children of the parent issue (#21062):
+		// if the parent already has a child with a similar title (by token
+		// overlap), reuse that existing child instead of creating a duplicate.
+		if req.Parent > 0 {
+			parentRepo := c.crossRepoParent(req)
+			linkRepo := req.Repo
+			if parentRepo != "" {
+				linkRepo = parentRepo
+			}
+			if existingChild, gerr := c.findSimilarChildIssue(ctx, linkRepo, req.Parent, req.Title); gerr == nil && existingChild > 0 {
+				c.logger.Info("issue-request watcher: similar child already exists under parent, reusing",
+					slog.String("repo", req.Repo), slog.Int("parent", req.Parent),
+					slog.Int("existing_child", existingChild), slog.String("agent", req.Agent))
+				res = CreateIssueResult{Number: existingChild, AlreadyExisted: true}
+				err = nil
+			} else {
+				res, err = c.createIssue(ctx, CreateIssueRequest{Repo: req.Repo, Title: req.Title, Body: createBody, Labels: createLabels, Origin: req.Agent, ConsolidateOpen: req.NoConsolidateReason == "", SkipSharedPathFold: dagSkipReason != ""})
+			}
+		} else {
+			res, err = c.createIssue(ctx, CreateIssueRequest{Repo: req.Repo, Title: req.Title, Body: createBody, Labels: createLabels, Origin: req.Agent, ConsolidateOpen: req.NoConsolidateReason == "", SkipSharedPathFold: dagSkipReason != ""})
+		}
 		if req.NoConsolidateReason != "" {
 			resp.ConsolidationSkippedReason = req.NoConsolidateReason
 			c.logger.Info("issue-request watcher: consolidation skipped at the caller's request",
@@ -2700,4 +2721,41 @@ func primaryFileRef(text string, set map[string]bool) string {
 		}
 	}
 	return ""
+}
+
+// findSimilarChildIssue checks if the parent issue already has a child issue
+// with a similar title (by token overlap). It returns the existing child's
+// number if found, or 0 if no similar child exists. This prevents the scanner
+// from decomposing the same parent issue into duplicate sub-issues (hivecommons/hive#21062).
+func (c *Client) findSimilarChildIssue(ctx context.Context, parentRepo string, parentNumber int, title string) (int, error) {
+	if parentNumber <= 0 {
+		return 0, nil
+	}
+	owner, repoName := c.splitRepo(parentRepo)
+	children, _, ok, err := c.decomposedChildren(ctx, owner, repoName, parentNumber)
+	if err != nil || !ok || len(children) == 0 {
+		return 0, nil
+	}
+	newTokens := issueSubjectTokens(title)
+	if len(newTokens) == 0 {
+		return 0, nil
+	}
+	for _, child := range children {
+		childOwner, childName := owner, repoName
+		if child.Repo != "" {
+			childOwner, childName = c.splitRepo(child.Repo)
+		}
+		childIssue, _, gerr := c.client.Issues.Get(ctx, childOwner, childName, child.Number)
+		if gerr != nil {
+			continue
+		}
+		childTokens := issueSubjectTokens(childIssue.GetTitle())
+		if len(childTokens) == 0 {
+			continue
+		}
+		if subjectTokensOverlap(newTokens, childTokens) {
+			return child.Number, nil
+		}
+	}
+	return 0, nil
 }
