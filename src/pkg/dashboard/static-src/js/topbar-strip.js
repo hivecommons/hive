@@ -13,8 +13,12 @@
       if (!strip || !strip.dataset || strip.dataset.stripScrollWired) return;
       strip.dataset.stripScrollWired = '1';
       let pinned = true;
-      const pin = () => { if (pinned) strip.scrollLeft = strip.scrollWidth; };
-      strip.addEventListener('scroll', () => { pinned = topbarStripAtEnd(strip); }, { passive: true });
+      // Flag a strip scrolled away from its start so CSS can fade the left
+      // edge: a chip cut by that edge then reads as "more this way", not as
+      // an empty pill.
+      const markStart = () => { strip.dataset.overflowStart = (strip.scrollLeft || 0) > TOPBAR_STRIP_END_EPS ? 'true' : 'false'; };
+      const pin = () => { if (pinned) strip.scrollLeft = strip.scrollWidth; markStart(); };
+      strip.addEventListener('scroll', () => { pinned = topbarStripAtEnd(strip); markStart(); }, { passive: true });
       if (typeof ResizeObserver === 'function') new ResizeObserver(pin).observe(strip);
       if (typeof MutationObserver === 'function') new MutationObserver(pin).observe(strip, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['hidden', 'style', 'class'] });
       if (window.addEventListener) window.addEventListener('resize', pin, { passive: true });
