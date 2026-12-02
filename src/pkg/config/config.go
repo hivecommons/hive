@@ -103,8 +103,11 @@ type Config struct {
 	Notifications      NotificationsConfig `yaml:"notifications"`
 	Dashboard          DashboardConfig     `yaml:"dashboard"`
 	Data               DataConfig          `yaml:"data"`
-	Deployment         DeploymentConfig    `yaml:"deployment,omitempty" json:"deployment,omitempty"`
-	Knowledge          KnowledgeConfig     `yaml:"knowledge"`
+	// Tokens groups token-accounting knobs (ADR-0027). Every block is off by
+	// default; see TokensConfig.
+	Tokens     TokensConfig     `yaml:"tokens,omitempty" json:"tokens,omitempty"`
+	Deployment DeploymentConfig `yaml:"deployment,omitempty" json:"deployment,omitempty"`
+	Knowledge  KnowledgeConfig  `yaml:"knowledge"`
 	// Inbox routes voice-recorder items (Plaud, Wispr Flow) to spek RFCs or
 	// dibs from the dashboard Inbox.
 	Inbox InboxConfig `yaml:"inbox,omitempty" json:"inbox,omitempty"`
