@@ -129,11 +129,7 @@ review are settled.
 | `POST` | `/api/hives/{id}/heartbeat` | Dashboard auth/session | Hives Heartbeat | `pkg/dashboard/api_contribute.go:378` |
 | `DELETE` | `/api/hives/{id}` | Owner only | Hives Delete | `pkg/dashboard/api_contribute.go:379` |
 | `POST` | `/api/hives/onboard` | Dashboard auth/session | Hives Onboard | `pkg/dashboard/api_contribute.go:380` |
-<<<<<<< HEAD
-| `GET` | `/sso` | Public | SSO | `pkg/dashboard/server.go:1873` |
-=======
-| `GET` | `/sso` | Public | SSO | `pkg/dashboard/server.go:1873` |
->>>>>>> 7c2a082ea (🐛 Use AssignedAt for slot idle time; refresh API reference citations)
+| `GET` | `/sso` | Public | SSO | `pkg/dashboard/server.go:1872` |
 ### Activity observation provenance
 
 The CI snapshot retains real check/node IDs, head, App ID and transition times.
