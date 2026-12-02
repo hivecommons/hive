@@ -59,6 +59,8 @@ type agentAccountIdentity struct {
 	GitHub   *accountIdentity `json:"github,omitempty"`
 	Provider string           `json:"provider,omitempty"`
 	Account  *accountIdentity `json:"account,omitempty"`
+	// Gateway is set for an agent routed through a model gateway (#20967).
+	Gateway *gatewayIdentity `json:"gateway,omitempty"`
 }
 
 // accountIdentityResponse is the GET /api/agents/identity payload for a
@@ -156,7 +158,12 @@ func (s *Server) accountIdentities(ctx context.Context) accountIdentityResponse 
 			if ok {
 				a.Account = &acct
 			}
+		} else if acct, ok := snap.agents[name]; ok {
+			// A CLI backend hive does not measure: its own sign-in (#20967).
+			a.Provider = identityBackend(agent.Backend)
+			a.Account = &acct
 		}
+		a.Gateway = gatewayIdentityFor(s.deps.Config.Governor.AgentRuntimeGovernorConfig, agent.Backend, agent.Model)
 		resp.Agents[name] = a
 	}
 	return resp
@@ -206,6 +213,14 @@ func (s *Server) cachedAccountIdentities(ctx context.Context, refresh bool) *acc
 
 func (s *Server) resolveAccountIdentities(ctx context.Context, tokenKey string, tokenID accountIdentity) (*accountIdentitySnapshot, string, accountIdentity) {
 	snap := &accountIdentitySnapshot{providers: map[string]accountIdentity{}, agents: map[string]accountIdentity{}}
+	// Muse has an agent-card identity, but no measured provider plan.
+	if names := s.identityAgentNamesForBackend("muse"); len(names) != 0 {
+		if acct := museAccountIdentity(); !acct.empty() {
+			for _, name := range names {
+				snap.agents[name] = acct
+			}
+		}
+	}
 	put := func(provider string, acct accountIdentity) {
 		if !acct.empty() {
 			snap.providers[provider] = acct
@@ -248,6 +263,7 @@ func (s *Server) resolveAccountIdentities(ctx context.Context, tokenKey string, 
 	put("openai", codexAccountIdentity())
 	put("aws-kiro", apiKeyIdentity("KIRO_API_KEY"))
 	put("deepseek", apiKeyIdentity("DEEPSEEK_API_KEY"))
+	s.resolveCLIBackendIdentities(snap)
 	snap.github = s.githubAuthorIdentity(ctx)
 	return snap, tokenKey, tokenID
 }

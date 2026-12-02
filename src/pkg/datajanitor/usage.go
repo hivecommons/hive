@@ -13,13 +13,16 @@ import (
 
 // Usage is the size of the data volume at one point in time.
 type Usage struct {
-	Bytes         int64     `json:"bytes"`
-	Files         int64     `json:"files"`
-	CapacityBytes int64     `json:"capacity_bytes,omitempty"`
-	Percent       float64   `json:"percent,omitempty"`
-	Source        string    `json:"source"`            // "cephfs", "statfs" or "walk"
-	Partial       bool      `json:"partial,omitempty"` // walk stopped at the file cap
-	MeasuredAt    time.Time `json:"measured_at"`
+	Bytes         int64   `json:"bytes"`
+	Files         int64   `json:"files"`
+	CapacityBytes int64   `json:"capacity_bytes,omitempty"`
+	Percent       float64 `json:"percent,omitempty"`
+	// FilesPercent is Files as a share of the file-count guard; zero when
+	// that guard is disabled.
+	FilesPercent float64   `json:"files_percent,omitempty"`
+	Source       string    `json:"source"`            // "cephfs", "statfs" or "walk"
+	Partial      bool      `json:"partial,omitempty"` // walk stopped at the file cap
+	MeasuredAt   time.Time `json:"measured_at"`
 }
 
 // Usage sources.

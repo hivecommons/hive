@@ -13,6 +13,11 @@ type DataVolumeReport struct {
 	// while Percent is at or over it.
 	GuardPercent int  `json:"guard_percent,omitempty"`
 	GuardTripped bool `json:"guard_tripped,omitempty"`
+	// GuardFiles is the spoke's file-count guard (0 = disabled) and
+	// GuardReason says which limit tripped: "bytes", "files" or
+	// "bytes+files". Older spokes send neither and trip on bytes only.
+	GuardFiles  int64  `json:"guard_files,omitempty"`
+	GuardReason string `json:"guard_reason,omitempty"`
 	// LastRunFreedBytes and LastRunFreedFiles are what the most recent
 	// janitor run freed (or would free, in dry-run mode).
 	LastRunFreedBytes int64  `json:"last_run_freed_bytes,omitempty"`

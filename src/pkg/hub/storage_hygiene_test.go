@@ -37,6 +37,12 @@ func TestDataVolumeAlerts(t *testing.T) {
 		t.Fatalf("reason lacks the fill level: %q", got[0].Reason)
 	}
 
+	byFiles := &spoke.DataVolumeReport{Files: 200000, GuardFiles: 150000, GuardPercent: 80, GuardTripped: true, GuardReason: "files"}
+	got = dataVolumeAlerts(false, byFiles)
+	if len(got) != 1 || !strings.Contains(got[0].Reason, "200000 files") || !strings.Contains(got[0].Reason, "150000-file guard") {
+		t.Fatalf("file guard reason: got %+v", got)
+	}
+
 	big := &spoke.DataVolumeReport{Bytes: 10 * gib}
 	if got := dataVolumeAlerts(false, big); len(got) != 0 {
 		t.Fatalf("a claimed hive is never reported as a stale slot: %+v", got)
