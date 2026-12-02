@@ -1,9 +1,11 @@
 package github
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -59,6 +61,9 @@ type gqlMock struct {
 	replies  map[string][]string // thread id → bodies
 	// failWith, when non-empty, is returned as a GraphQL error for every call.
 	failWith string
+	// failStatus, when non-zero, is the HTTP status every call is answered
+	// with (a revoked token's 401, a throttled 403, ...).
+	failStatus int
 }
 
 func newGQLMock() *gqlMock {
@@ -122,6 +127,11 @@ func (m *gqlMock) handler(t *testing.T) http.HandlerFunc {
 		defer m.mu.Unlock()
 		m.queries++
 		w.Header().Set("Content-Type", "application/json")
+		if m.failStatus != 0 {
+			w.WriteHeader(m.failStatus)
+			_ = json.NewEncoder(w).Encode(map[string]any{"message": http.StatusText(m.failStatus)})
+			return
+		}
 		if m.failWith != "" {
 			_ = json.NewEncoder(w).Encode(map[string]any{"data": nil, "errors": []map[string]any{{"message": m.failWith}}})
 			return
@@ -463,6 +473,105 @@ func TestCollectReviewThreads_FetchFailureSkipsPR(t *testing.T) {
 	report := c.CollectReviewThreads(context.Background(), []PullRequest{{Repo: "r", Number: 1, Author: "hive[bot]"}}, time.Now())
 	if !report.Enabled || len(report.PRs) != 0 {
 		t.Errorf("failed PR must be omitted, report still enabled: %+v", report)
+	}
+}
+
+// reviewThreadLogClient is reviewThreadTestClient with a captured Debug log,
+// for the tests that assert what the monitor does (and does not) warn about.
+func reviewThreadLogClient(t *testing.T, srvURL string, bots config.ReviewBotsConfig, buf *bytes.Buffer) *Client {
+	t.Helper()
+	c := NewClientForTest(srvURL, "o", []string{"r"}, slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	c.SetAppBotLogin("hive[bot]")
+	c.SetReviewBots(bots)
+	return c
+}
+
+// #21087: a PR that left the open list between enumeration and this pass
+// (closed/deleted, so GraphQL answers a null pullRequest) is not a fetch
+// failure. It is skipped quietly and the rest of the pass continues.
+func TestCollectReviewThreads_PRNoLongerVisibleIsBenign(t *testing.T) {
+	mock := newGQLMock()
+	mock.add(&gqlThread{ID: "PRRT_1", Path: "a.go", Line: 3, Comments: []gqlComment{{Author: "chatgpt-codex-connector", Body: "nil deref"}}, PRNumber: 1, RepoOwner: "o", RepoName: "r", HeadRef: "hive/fix-1", DatabaseID: 10})
+	// PR 2 is absent from the mock: pullRequest comes back null.
+	srv := httptest.NewServer(mock.handler(t))
+	defer srv.Close()
+	var log bytes.Buffer
+	c := reviewThreadLogClient(t, srv.URL, testBots, &log)
+
+	prs := []PullRequest{
+		{Repo: "r", Number: 1, Author: "hive[bot]"},
+		{Repo: "r", Number: 2, Author: "hive[bot]"},
+		{Repo: "r", Number: 3, Author: "hive[bot]"},
+	}
+	// PR 3 is also gone; both must be skipped without aborting PR 1.
+	report := c.CollectReviewThreads(context.Background(), prs, time.Now())
+	if len(report.PRs) != 1 || report.PRs[0].Number != 1 || report.TotalThreads != 1 {
+		t.Fatalf("gone PRs must be skipped, PR 1 still listed: %+v", report.PRs)
+	}
+	if got := mock.queryCount(); got != 3 {
+		t.Errorf("a gone PR must not abort the pass: %d queries, want 3", got)
+	}
+	if strings.Contains(log.String(), "thread fetch failed") {
+		t.Errorf("a gone PR is expected, not a fetch failure: %s", log.String())
+	}
+	if !strings.Contains(log.String(), "no longer visible") {
+		t.Errorf("the skip should still be visible at debug: %s", log.String())
+	}
+}
+
+// #21087: a GraphQL NOT_FOUND (the repository dropped out of the
+// installation's visibility) is the same benign "nothing to reconcile" case.
+func TestCollectReviewThreads_GraphQLNotFoundIsBenign(t *testing.T) {
+	mock := newGQLMock()
+	mock.failWith = "Could not resolve to a PullRequest with the number of 9."
+	srv := httptest.NewServer(mock.handler(t))
+	defer srv.Close()
+	var log bytes.Buffer
+	c := reviewThreadLogClient(t, srv.URL, testBots, &log)
+
+	report := c.CollectReviewThreads(context.Background(), []PullRequest{
+		{Repo: "r", Number: 9, Author: "hive[bot]"},
+		{Repo: "r", Number: 10, Author: "hive[bot]"},
+	}, time.Now())
+	if len(report.PRs) != 0 || !report.Enabled {
+		t.Fatalf("not-found PRs must be omitted, report still enabled: %+v", report)
+	}
+	if got := mock.queryCount(); got != 2 {
+		t.Errorf("not-found must not abort the pass: %d queries, want 2", got)
+	}
+	if strings.Contains(log.String(), "thread fetch failed") {
+		t.Errorf("not-found is expected, not a fetch failure: %s", log.String())
+	}
+}
+
+// #21087: a 401 rejects every PR identically, so the pass stops after the
+// first failure instead of stamping one WARN per open PR. The single WARN
+// still carries the error for the shared github_credentials_rejected filter.
+func TestCollectReviewThreads_CredentialsFailureStopsPass(t *testing.T) {
+	mock := newGQLMock()
+	mock.failStatus = http.StatusUnauthorized
+	srv := httptest.NewServer(mock.handler(t))
+	defer srv.Close()
+	var log bytes.Buffer
+	c := reviewThreadLogClient(t, srv.URL, testBots, &log)
+
+	prs := []PullRequest{
+		{Repo: "r", Number: 1, Author: "hive[bot]"},
+		{Repo: "r", Number: 2, Author: "hive[bot]"},
+		{Repo: "r", Number: 3, Author: "hive[bot]"},
+	}
+	report := c.CollectReviewThreads(context.Background(), prs, time.Now())
+	if len(report.PRs) != 0 || !report.Enabled {
+		t.Fatalf("failed PRs must be omitted, report still enabled: %+v", report)
+	}
+	if got := mock.queryCount(); got != 1 {
+		t.Errorf("a 401 must stop the pass after the first PR: %d queries, want 1", got)
+	}
+	if n := strings.Count(log.String(), "thread fetch failed"); n != 1 {
+		t.Errorf("one credential failure must log once, got %d WARNs: %s", n, log.String())
+	}
+	if !strings.Contains(log.String(), "401") {
+		t.Errorf("the WARN must keep the error for the credentials class: %s", log.String())
 	}
 }
 
