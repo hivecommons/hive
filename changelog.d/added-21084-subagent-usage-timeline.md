@@ -1,0 +1,1 @@
+- Attribute Claude Code token usage to its subagents: subagent transcripts carry a `subagent` identity with a parent link, and parent sessions gain additive per-subagent token and cost rows, with every existing total and cost bucket unchanged (#21084).

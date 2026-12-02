@@ -150,6 +150,127 @@ func TestForgejoContributorLoginValidate(t *testing.T) {
 	}
 }
 
+// TestForgejoContributorIdentitiesValidate covers the per-contributor binding
+// (#20827): distinct valid logins, per-repository audiences, and no audience
+// shared with another integration.
+func TestForgejoContributorIdentitiesValidate(t *testing.T) {
+	valid := func() *ForgejoIntegrationConfig {
+		c := validIntegration()
+		c.ContributorLogin = "relay-bot"
+		c.ContributorAudiences = map[string]string{"org/shared": "shared-aud"}
+		c.ContributorIdentities = map[string]ForgejoContributorIdentityConfig{
+			"alice": {Login: "alice-forgejo", Audiences: map[string]string{"org/repo": "alice-aud"}},
+			"bob":   {Login: "bob-forgejo", Audiences: map[string]string{"org/repo": "bob-aud"}},
+		}
+		return c
+	}
+	if err := valid().Validate(); err != nil {
+		t.Fatalf("valid per-contributor identities: %v", err)
+	}
+	identityOnly := valid()
+	identityOnly.Audiences = nil
+	identityOnly.ContributorAudiences = nil
+	identityOnly.ContributorLogin = ""
+	identityOnly.RequireContributorIdentity = true
+	if err := identityOnly.Validate(); err != nil {
+		t.Fatalf("identity-only integration: %v", err)
+	}
+	// A per-contributor identity whose login is the hive's own user is refused
+	// when the hive's login is known.
+	f := ForgejoConfig{Login: "alice-forgejo", Integration: valid()}
+	if err := f.ValidateContributorLogin(); err == nil || !strings.Contains(err.Error(), "forgejo.login") {
+		t.Fatalf("identity login equal to forgejo.login: err = %v", err)
+	}
+
+	for name, mutate := range map[string]func(*ForgejoIntegrationConfig){
+		"blank contributor": func(c *ForgejoIntegrationConfig) {
+			c.ContributorIdentities[""] = ForgejoContributorIdentityConfig{Login: "x", Audiences: map[string]string{"org/repo": "x-aud"}}
+		},
+		"contributor with a space": func(c *ForgejoIntegrationConfig) {
+			c.ContributorIdentities["al ice"] = ForgejoContributorIdentityConfig{Login: "x", Audiences: map[string]string{"org/repo": "x-aud"}}
+		},
+		"duplicate contributor": func(c *ForgejoIntegrationConfig) {
+			c.ContributorIdentities["ALICE"] = ForgejoContributorIdentityConfig{Login: "other", Audiences: map[string]string{"org/repo": "other-aud"}}
+		},
+		"missing login": func(c *ForgejoIntegrationConfig) {
+			c.ContributorIdentities["alice"] = ForgejoContributorIdentityConfig{Audiences: map[string]string{"org/repo": "x-aud"}}
+		},
+		"login with a space": func(c *ForgejoIntegrationConfig) {
+			c.ContributorIdentities["alice"] = ForgejoContributorIdentityConfig{Login: "alice forgejo", Audiences: map[string]string{"org/repo": "x-aud"}}
+		},
+		"login equals shared": func(c *ForgejoIntegrationConfig) {
+			c.ContributorIdentities["alice"] = ForgejoContributorIdentityConfig{Login: "RELAY-BOT", Audiences: map[string]string{"org/repo": "x-aud"}}
+		},
+		"duplicate login": func(c *ForgejoIntegrationConfig) {
+			c.ContributorIdentities["bob"] = ForgejoContributorIdentityConfig{Login: "Alice-Forgejo", Audiences: map[string]string{"org/repo": "bob-aud"}}
+		},
+		"invalid repo": func(c *ForgejoIntegrationConfig) {
+			c.ContributorIdentities["alice"] = ForgejoContributorIdentityConfig{Login: "alice-forgejo", Audiences: map[string]string{"repo": "x-aud"}}
+		},
+		"empty audience": func(c *ForgejoIntegrationConfig) {
+			c.ContributorIdentities["alice"] = ForgejoContributorIdentityConfig{Login: "alice-forgejo", Audiences: map[string]string{"org/repo": " "}}
+		},
+		"audience equals shared": func(c *ForgejoIntegrationConfig) {
+			c.ContributorIdentities["alice"] = ForgejoContributorIdentityConfig{Login: "alice-forgejo", Audiences: map[string]string{"org/repo": "shared-aud"}}
+		},
+		"audience equals another contributor": func(c *ForgejoIntegrationConfig) {
+			c.ContributorIdentities["alice"] = ForgejoContributorIdentityConfig{Login: "alice-forgejo", Audiences: map[string]string{"org/repo": "bob-aud"}}
+		},
+		"audience equals tier": func(c *ForgejoIntegrationConfig) {
+			c.ContributorIdentities["alice"] = ForgejoContributorIdentityConfig{Login: "alice-forgejo", Audiences: map[string]string{"org/repo": "aud-c"}}
+		},
+		"audience equals REST": func(c *ForgejoIntegrationConfig) {
+			c.RESTAudience = "alice-aud"
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := valid()
+			mutate(c)
+			if err := c.Validate(); err == nil {
+				t.Fatal("invalid per-contributor identity accepted")
+			}
+		})
+	}
+}
+
+// TestForgejoContributorIdentityFor covers resolution: a mapped contributor gets
+// its own login and audience, an unmapped one falls back to the shared identity
+// unless require_contributor_identity refuses it, and a mapped contributor
+// missing the repository audience is refused.
+func TestForgejoContributorIdentityFor(t *testing.T) {
+	c := &ForgejoIntegrationConfig{
+		ContributorLogin: "relay-bot",
+		ContributorIdentities: map[string]ForgejoContributorIdentityConfig{
+			"Alice": {Login: "alice-forgejo", Audiences: map[string]string{"org/repo": "alice-aud"}},
+		},
+	}
+	login, aud, mapped, err := c.ContributorIdentityFor("org/repo", "alice")
+	if err != nil || !mapped || login != "alice-forgejo" || aud != "alice-aud" {
+		t.Fatalf("mapped lookup = %q %q %v %v", login, aud, mapped, err)
+	}
+	login, aud, mapped, err = c.ContributorIdentityFor("org/other", "nobody")
+	if err != nil || mapped || login != "" || aud != "" {
+		t.Fatalf("unmapped lookup = %q %q %v %v", login, aud, mapped, err)
+	}
+	c.RequireContributorIdentity = true
+	if _, _, _, err := c.ContributorIdentityFor("org/repo", "nobody"); err == nil || !strings.Contains(err.Error(), "no Forgejo contributor identity") {
+		t.Fatalf("required identity for an unmapped contributor: err = %v", err)
+	}
+	if _, _, _, err := c.ContributorIdentityFor("org/other", "alice"); err == nil || !strings.Contains(err.Error(), "no audience for repository") {
+		t.Fatalf("mapped contributor without the repository audience: err = %v", err)
+	}
+	if got := c.ContributorIdentityLogins(); len(got) != 1 || got[0] != "alice-forgejo" {
+		t.Fatalf("ContributorIdentityLogins = %v", got)
+	}
+	if !c.HasContributorAudienceForRepo("org/repo") || c.HasContributorAudienceForRepo("org/other") {
+		t.Fatal("HasContributorAudienceForRepo wrong")
+	}
+	var none *ForgejoIntegrationConfig
+	if login, aud, mapped, err := none.ContributorIdentityFor("org/repo", "alice"); login != "" || aud != "" || mapped || err != nil {
+		t.Fatalf("nil config lookup = %q %q %v %v", login, aud, mapped, err)
+	}
+}
+
 func TestForgejoIntegrationPreviousKeyFiles(t *testing.T) {
 	served := validIntegration()
 	served.ServeKeyList = true
