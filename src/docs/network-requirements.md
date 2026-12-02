@@ -172,7 +172,9 @@ network:
 Unset is today's behaviour. Patterns match the host the agent named or the
 address it resolved to; `deny` wins, and a non-empty `allow` refuses every
 other tunnelled destination. Refusals are answered `403`, logged, counted and
-audited. See [security-model.md](security-model.md#5-network-and-credentials)
+audited. When `network.upstream_proxy` chains the tunnel, the corporate proxy
+resolves the name, so only the host the agent named is matched; an IP or CIDR
+`deny` cannot catch a hostname that resolves into it. See [security-model.md](security-model.md#5-network-and-credentials)
 ("Operator egress policy for uninspected tunnels") for the full semantics.
 
 ## Firewall recommendations
