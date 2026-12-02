@@ -177,14 +177,15 @@ func (p verifyClosePR) state() string {
 // rules are one pure function.
 type verifyCloseFacts struct {
 	// Hard exemptions: never closed, never parked.
-	Held             bool
-	Tracking         string
-	Umbrella         bool
-	OpenChildren     bool
-	ReopenedBy       string
-	LaneRemovedBy    string
-	NoVerdict        bool
-	LatestVerdict    string
+	Held          bool
+	Tracking      string
+	Umbrella      bool
+	OpenChildren  bool
+	ReopenedBy    string
+	LaneRemovedBy string
+	NoVerdict     bool
+	LatestVerdict string
+	// VerdictsDisagree: one note carries both verdicts (ambiguous).
 	VerdictsDisagree bool
 	// PRs are the cited and linked PRs, sorted.
 	PRs []verifyClosePR
@@ -215,7 +216,7 @@ func decideVerifyClose(f verifyCloseFacts) (verifyCloseAction, string) {
 		return verifyCloseSkip, "no verification marker"
 	}
 	if f.VerdictsDisagree {
-		return verifyClosePark, "the verification notes disagree (complete and partial)"
+		return verifyClosePark, "one verification note carries both a complete and a partial verdict"
 	}
 	if f.LatestVerdict == VerificationVerdictPartial {
 		return verifyClosePartial, "verified partial: remainder still open"
@@ -264,7 +265,12 @@ func (c *Client) verifyCloseTimelineFacts(events []IssueEvent, repoFull string, 
 	for _, ev := range events {
 		switch {
 		case ev.Event == "commented" && ev.Body != "" && c.IsHiveAuthorLogin(ev.Actor):
-			for _, v := range parseVerificationMarkers(ev.Body) {
+			noteVerdicts := parseVerificationMarkers(ev.Body)
+			for _, v := range noteVerdicts {
+				// One note carrying both verdicts is ambiguous: fail closed.
+				if v.Verdict != noteVerdicts[0].Verdict {
+					f.VerdictsDisagree = true
+				}
 				verdicts = append(verdicts, v.Verdict)
 				for _, ref := range v.PRs {
 					if strings.EqualFold(ref.Repo, repoFull) {
@@ -288,12 +294,12 @@ func (c *Client) verifyCloseTimelineFacts(events []IssueEvent, repoFull string, 
 		f.NoVerdict = true
 		return linked
 	}
+	// The latest settled note is authoritative: a later complete supersedes
+	// an earlier partial (the remainder shipped) and a later partial
+	// supersedes an earlier complete. Notes are read at their current
+	// (possibly edited) body, in timeline order. Conflict inside one note is
+	// flagged above and still parks.
 	f.LatestVerdict = verdicts[len(verdicts)-1]
-	for _, v := range verdicts {
-		if v != f.LatestVerdict {
-			f.VerdictsDisagree = true
-		}
-	}
 	return linked
 }
 
@@ -413,6 +419,7 @@ func (c *Client) closeVerifiedComplete(ctx context.Context, in IssueStageInput, 
 				logger.Warn("issue stage labels: labelling verified-open failed", "repo", in.Repo, "issue", in.Number, "error", err)
 			}
 		}
+		c.liftSupersededVerifyClosePark(ctx, in, labels, logger)
 		return false
 	case verifyClosePark:
 		c.parkVerifiedForClose(ctx, in, labels, reason, logger)
@@ -444,6 +451,26 @@ func (c *Client) readVerifyClosePRs(ctx context.Context, owner, name string, prs
 		prs[i].Merged = issue.IsPullRequest() && !issue.GetPullRequestLinks().GetMergedAt().IsZero()
 	}
 	return nil
+}
+
+// liftSupersededVerifyClosePark takes the issue out of the verify-close lane
+// when a later settled partial verdict supersedes the complete one that
+// parked it, so the remainder can be picked up. Only a park this sweep made
+// (the label plus its own lane note) is lifted: a label without the note, a
+// hold, or any other park stays as it is. The removal goes through the stage
+// labeler (RemoveLabelsFresh), so it consults the write-back gate and is
+// journaled against a fresh read: a later re-park can be lifted again.
+func (c *Client) liftSupersededVerifyClosePark(ctx context.Context, in IssueStageInput, labels []string, logger *slog.Logger) {
+	if !issueHasLabel(labels, VerifyCloseLabel) {
+		return
+	}
+	ours, err := c.IssueCommentsContain(ctx, in.Repo, in.Number, verifyCloseParkMarker)
+	if err != nil || !ours {
+		return
+	}
+	if err := c.RemoveLabelsFresh(ctx, in.Repo, in.Number, VerifyCloseLabel); err != nil && logger != nil { // writeback:gated: the stage labeler it writes through consults the gate
+		logger.Warn("issue stage labels: lifting superseded verify-close park failed", "repo", in.Repo, "issue", in.Number, "error", err)
+	}
 }
 
 // parkVerifiedForClose puts the issue in the verify-close lane: the label

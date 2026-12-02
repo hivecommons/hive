@@ -28,7 +28,7 @@ closing them.
   changelog, release-channel docs, upgrade guide, and dashboard/operator notices
   before enforcement.
 - Rollback guidance stays digest-based: operators can pin immutable short-SHA
-  tags while both namespaces are kept equivalent.
+  tags. New builds are published only under `ghcr.io/hivecommons/*`.
 
 ## Phase plan
 

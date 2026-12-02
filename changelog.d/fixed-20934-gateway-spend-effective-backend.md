@@ -1,0 +1,1 @@
+- Gateway spend now prices agents moved onto a gateway by a runtime backend override (restored at boot) from the gateway's price table instead of showing "price unknown" (#20934).

@@ -509,6 +509,11 @@ func (c *Client) handleOnePRRequest(ctx context.Context, path string, nowFn func
 	// the request can make safe. Both run because a request can be honest about
 	// a branch that is still unpublishable.
 	if err := c.validatePRRequestContent(ctx, req); err != nil {
+		var sameBranch *prSameBranchError
+		if errors.As(err, &sameBranch) {
+			c.rejectPRRequest(path, req, "head", sameBranch.Error(), nowFn)
+			return
+		}
 		if reason, policy := prContentMetadataReason(err); policy {
 			c.rejectPRRequest(path, req, "content", reason, nowFn)
 			return

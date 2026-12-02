@@ -6400,27 +6400,6 @@ func splitAuthorizedEntry(entry string) (name, role string) {
 	return entry, ""
 }
 
-type DataConfig struct {
-	MetricsDir         string `yaml:"metrics_dir"`
-	LogsDir            string `yaml:"logs_dir"`
-	ClaudeSessionsDir  string `yaml:"claude_sessions_dir"`
-	CopilotSessionsDir string `yaml:"copilot_sessions_dir"`
-	BobSessionsDir     string `yaml:"bob_sessions_dir"`
-	AgentsDir          string `yaml:"agents_dir"`
-	// WorkflowsDir is the durable root for stored workflow models
-	// (hivecommons/hive#17620); models live under <dir>/workflows. Empty
-	// means the hive data dir (/data); HIVE_WORKFLOWS_DATA_DIR overrides.
-	WorkflowsDir string `yaml:"workflows_dir,omitempty"`
-
-	// SessionRetentionDays is how many days of CLI session-state directories to
-	// keep. Session directories are created per CLI invocation and were never
-	// deleted, so they grow without bound on the shared /data PVC.
-	//
-	// Pointer so an explicit 0 (disable pruning) is distinguishable from the
-	// key being absent (apply the default).
-	SessionRetentionDays *int `yaml:"session_retention_days,omitempty"`
-}
-
 // Load reads hive.yaml, then applies config.env overrides if present.
 // Precedence: hive.yaml < config.env < explicit env vars (via ${} interpolation).
 func Load(path string) (*Config, error) {

@@ -754,6 +754,8 @@ type HeartbeatPayload struct {
 	// be treated as UNKNOWN, never as "no descriptors open".
 	OpenFDs     int    `json:"open_fds,omitempty"`
 	FDSoftLimit uint64 `json:"fd_soft_limit,omitempty"`
+	// DataVolume is /data's size and the janitor's last run (#20927).
+	DataVolume *DataVolumeReport `json:"data_volume,omitempty"`
 	// Reporter identifies the spoke PROCESS that sent this beat as
 	// "<pod-name>/<pid>" (hostname/PID; older spokes send the bare hostname).
 	// It exists because two spoke instances can report as the same hive_id —

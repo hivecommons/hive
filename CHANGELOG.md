@@ -11,6 +11,76 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-02 (v5.418.0)
+
+### Added
+
+- The dashboard's signed-in accounts now cover goose, bob, opencode, aider, pi, kilo, openhands and cline agents (their own account or "API key (no account login)"), and gateway agents show their gateway, upstream model and host, and the key or project label from hive's config ([#20967](https://github.com/hivecommons/hive/issues/20967)).
+
+## 2026-12-02 (v5.417.0)
+
+### Added
+
+- Muse Code agent cards show the saved Meta account or “API key (no account login)” to viewers with write access, without exposing credentials ([#21040](https://github.com/hivecommons/hive/issues/21040)).
+
+## 2026-12-02 (v5.416.3)
+
+### Fixed
+
+- `hive-open-pr` now rejects requests whose head and base are the same branch, tells the requester to push a separate branch, and avoids misleading commit-signing warnings ([#21032](https://github.com/hivecommons/hive/issues/21032)).
+
+## 2026-12-02 (v5.416.2)
+
+### Fixed
+
+- Caveman setup for Claude, Copilot, and Gemini now fetches the pinned installer over HTTPS without requiring Git access to GitHub ([#21027](https://github.com/hivecommons/hive/issues/21027)).
+
+## 2026-12-02 (v5.416.1)
+
+### Fixed
+
+- Stop reporting a copilot cache janitor failure when a stale scratch directory is owned by another agent user and cannot be removed.
+
+## 2026-12-02 (v5.416.0)
+
+### Added
+
+- Hives now clean up their own `/data` automatically. A periodic janitor removes worktrees of merged or deleted branches, old tool-cache and tmp files, rotated logs, old CLI transcripts and the directories of removed agents, and never touches config, credentials, beads or the knowledge store. It supports dry-run and reports bytes and files freed, plus the current `/data` size and file count, on `/api/status`. A size guard runs it immediately and warns on the dashboard and in hub fleet alerts when `/data` passes 80% of its volume. On the hub, deprovisioning frees the hive's CephFS volume, and idle unclaimed slots that hold stale data are reset to a clean volume. The existing session-state prunes, which had only run at startup, now run every interval too ([#20927](https://github.com/hivecommons/hive/issues/20927)).
+
+## 2026-12-02 (v5.415.7)
+
+### Fixed
+
+- Lifting the scanner's own `hive/verify-close` park after a later `partial` verdict now writes through the stage labeler: it consults the write-back gate like every other stage-lane label write and is journaled against a fresh read, so an issue parked and superseded a second time is lifted again instead of keeping the label ([#21012](https://github.com/hivecommons/hive/issues/21012)).
+
+## 2026-12-02 (v5.415.6)
+
+### Fixed
+
+- A spoke Deployment pinned by image digest is no longer rewritten into the invalid `hive@sha256:<short sha>` by self-upgrade, and image patches with a malformed digest are refused (#20923).
+
+## 2026-12-02 (v5.415.5)
+
+### Fixed
+
+- The dashboard's notice that it rewrote a Claude model id to the agent backend's naming convention when an operator saves or switches an agent's model no longer self-reports as `unclassified_error_repeated`; the per-agent banner and log line are unchanged.
+
+## 2026-12-02 (v5.415.4)
+
+### Fixed
+
+- A `hive/verified-open` issue can now report completion: its kick tells the agent to end the note with the `complete` verification marker when nothing remains, a later settled `complete` marker supersedes an earlier `partial` one, and a later `partial` lifts the scanner's own verify-close park so the remainder is picked up ([#20953](https://github.com/hivecommons/hive/issues/20953)).
+- fix(github): log open-PR claim scan timeouts once per repo at Info instead of a repeated WARN (#20976)
+
+## 2026-12-02 (v5.415.3)
+
+### Fixed
+
+- The hub can now pre-pull the target hive image onto a cluster's schedulable nodes before a daily or weekly upgrade window opens, so a rollout no longer pulls the multi-GB image on its critical path. It creates one short-lived pull pod per node that does not already report the image, and deletes each pod once the node has the image, the pod finishes, or two hours pass. Off by default: set `HIVE_UPGRADE_PREPULL=on` to enable it, and `HIVE_UPGRADE_PREPULL_LEAD_MINUTES` (default 120) to choose how early it starts. Push-reported clusters are never touched (#20920).
+- The hub's LFX Insights project derivation now sees the fleet's public repos right after a hub start: it checks repos with no GitHub visibility verdict itself (at most `HIVE_HUB_LFX_INSIGHTS_VERIFY_PER_PASS`, default `50`, a pass, stopping after 3 failures in a row) and reads the fleet after the project listing step instead of before it, and hives known only from heartbeats that report github.com and the github forge kind count too. The project listing, larger than one hour's request budget, is now walked across refresh passes from a kept cursor, never spending more than half the hourly limit in an hour, so every project is eventually matched; `HIVE_HUB_LFX_INSIGHTS_LIST_MAX_PAGES` now bounds a whole walk (default `1000`, at most `5000`), and a walk that hits it is logged and shown as a warning. `GET /api/saas/admin/lfx-insights-projects` adds `fleet_skipped` counts per reason (never names), the walk in progress and `warnings` ([#20989](https://github.com/hivecommons/hive/issues/20989)).
+- A newer same-name check run from a different check suite (another event or branch, such as a `workflow_dispatch` canary) no longer hides a PR's red required check, so the PR is no longer promoted to stage 090 while GitHub reports the check failing (#21002).
+- Fleet health alerts operators when a hosted hive has no ready pod beyond the configured threshold, including pod failure reasons and suspected shared node or CSI failures.
+
 ## 2026-12-02 (v5.415.2)
 
 ### Fixed

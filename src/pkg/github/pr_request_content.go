@@ -96,6 +96,11 @@ func (c *Client) validatePRRequestContent(ctx context.Context, req PRRequest) er
 		base = resolved
 	}
 	head := strings.TrimSpace(req.Head)
+	// Unlike two distinct branches with no current diff, a branch compared
+	// with itself cannot become a valid PR even if the ref moves.
+	if branch := strings.TrimPrefix(head, "refs/heads/"); branch == strings.TrimPrefix(base, "refs/heads/") {
+		return &prSameBranchError{branch: branch}
+	}
 	comparison, resp, err := c.client.Repositories.CompareCommits(ctx, owner, repo, base, head,
 		&gh.ListOptions{PerPage: githubCompareFileLimit})
 	if err != nil {

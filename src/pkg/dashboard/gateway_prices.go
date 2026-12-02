@@ -273,12 +273,39 @@ func (s *Server) gatewayServesModel(gw config.GatewayConfig, model string, remot
 			return true
 		}
 	}
-	for _, agent := range s.deps.Config.EnabledAgents() {
-		if strings.EqualFold(agent.Backend, gw.Name) && agent.Model == model {
+	for _, r := range s.currentAgentRoutes() {
+		if strings.EqualFold(r.Backend, gw.Name) && r.Model == model {
 			return true
 		}
 	}
 	return false
+}
+
+// agentRoutesTTL bounds how long the pricer reuses one runtime snapshot, so a
+// cost estimate (one price lookup per model) reads AllStatuses once, not once
+// per lookup.
+const agentRoutesTTL = time.Second
+
+type agentRoutesSnapshot struct {
+	at     time.Time
+	routes map[string]agentRoute
+}
+
+// refreshAgentRoutes takes a fresh runtime snapshot and makes it the one the
+// gateway pricer reads. Request handlers call it once up front.
+func (s *Server) refreshAgentRoutes() map[string]agentRoute {
+	routes := s.enabledAgentRoutes()
+	s.agentRoutes.Store(&agentRoutesSnapshot{at: gatewayPriceNow(), routes: routes})
+	return routes
+}
+
+// currentAgentRoutes is the snapshot refreshAgentRoutes stored, rebuilt when
+// older than agentRoutesTTL.
+func (s *Server) currentAgentRoutes() map[string]agentRoute {
+	if snap := s.agentRoutes.Load(); snap != nil && gatewayPriceNow().Sub(snap.at) < agentRoutesTTL {
+		return snap.routes
+	}
+	return s.refreshAgentRoutes()
 }
 
 // gatewayModelPrice is the tokens.GatewayPriceFunc the dashboard installs:
