@@ -1852,6 +1852,46 @@ const OMP_CONFIG_YML = [
   '',
 ].join('\n');
 
+test('omp stages bounded append instructions but never replacement system prompts', () => {
+  const tmpDir = fs.mkdtempSync(path.join(__dirname, '..', '.relay-test-tmp', 'omp-append-'));
+  try {
+    const host = path.join(tmpDir, 'host');
+    const agent = path.join(host, 'agent');
+    fs.mkdirSync(agent, { recursive: true });
+    const append = path.join(agent, 'APPEND_SYSTEM.md');
+    const instructions = Buffer.from('Use scout for reading.\n\u00e9\n');
+    fs.writeFileSync(append, instructions);
+    for (const name of ['SYSTEM.md', 'SYSTEM_TEMPLATE.md']) fs.writeFileSync(path.join(agent, name), 'replacement');
+    let stage = path.join(tmpDir, 'present');
+    ompBackend.stageOmp(host, stage, '');
+    assert.deepStrictEqual(fs.readFileSync(path.join(stage, 'agent', 'APPEND_SYSTEM.md')), instructions);
+    for (const name of ['SYSTEM.md', 'SYSTEM_TEMPLATE.md']) {
+      assert.ok(!fs.existsSync(path.join(stage, 'agent', name)), `${name} must not be staged`);
+    }
+    let output = require('child_process').execFileSync(process.execPath, [path.join(__dirname, 'omp-backend.js'), '--describe', host], { encoding: 'utf8' });
+    assert.match(output, /APPEND_SYSTEM\.md: present \(staged\)/);
+
+    fs.unlinkSync(append);
+    stage = path.join(tmpDir, 'absent');
+    ompBackend.stageOmp(host, stage, '');
+    assert.ok(!fs.existsSync(path.join(stage, 'agent', 'APPEND_SYSTEM.md')));
+
+    fs.writeFileSync(append, Buffer.alloc(16 * 1024));
+    stage = path.join(tmpDir, 'limit');
+    ompBackend.stageOmp(host, stage, '');
+    assert.strictEqual(fs.statSync(path.join(stage, 'agent', 'APPEND_SYSTEM.md')).size, 16 * 1024);
+
+    fs.writeFileSync(append, Buffer.alloc(16 * 1024 + 1));
+    stage = path.join(tmpDir, 'oversized');
+    ompBackend.stageOmp(host, stage, '');
+    assert.ok(!fs.existsSync(path.join(stage, 'agent', 'APPEND_SYSTEM.md')));
+    output = require('child_process').execFileSync(process.execPath, [path.join(__dirname, 'omp-backend.js'), '--describe', host], { encoding: 'utf8' });
+    assert.match(output, /APPEND_SYSTEM\.md is too large.*16384 bytes.*not be staged/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 test('omp container staging copies only the credential/config allowlist and keeps only the selected provider', () => {
   if (ompBackend.sqliteBackend() !== 'node:sqlite') { console.log('SKIP: node:sqlite unavailable on this Node; omp staging not exercised'); return; }
   const tmpDir = fs.mkdtempSync(path.join(__dirname, '..', '.relay-test-tmp', 'omp-stage-'));

@@ -58,8 +58,13 @@ const { spawnSync } = require('child_process');
 // in WAL mode may hold committed rows in its -wal sidecar that have not been
 // checkpointed into the main file yet, so the sidecar travels with it; the
 // -shm index is per-process scratch and is rebuilt on open.
+// APPEND_SYSTEM.md adds operator guidance; SYSTEM.md and SYSTEM_TEMPLATE.md
+// replace omp's system prompt and must not displace relay instructions.
+const OMP_APPEND_SYSTEM_MAX_BYTES = 16 * 1024;
+
 const OMP_STAGED_AGENT_ENTRIES = Object.freeze([
   'config.yml',
+  'APPEND_SYSTEM.md',
   'agent.db',
   'agent.db-wal',
   'models.db',
@@ -346,6 +351,14 @@ function describeOmpHost(ompDir, model) {
     disabledProviders: [],
     warnings: [],
   };
+  const appendSystem = path.join(agentDir, 'APPEND_SYSTEM.md');
+  if (fs.existsSync(appendSystem) && fs.statSync(appendSystem).isFile()) {
+    const size = fs.statSync(appendSystem).size;
+    report.appendSystem = size <= OMP_APPEND_SYSTEM_MAX_BYTES ? 'present' : 'too large';
+    if (report.appendSystem === 'too large') {
+      report.warnings.push(`APPEND_SYSTEM.md is too large (${size} bytes; limit ${OMP_APPEND_SYSTEM_MAX_BYTES} bytes) and will not be staged.`);
+    }
+  }
   if (!report.agentDirPresent) {
     report.warnings.push(`${agentDir} does not exist: omp has never been set up on this host, so container mode has nothing to stage and omp will open its setup wizard.`);
     return report;
@@ -397,6 +410,7 @@ function describeLines(report) {
   lines.push(`omp state: ${report.agentDir}${report.agentDirPresent ? '' : ' (absent)'}`);
   if (report.agentDirPresent) {
     lines.push(`  config.yml: ${report.configPresent ? 'present' : 'absent'}; agent.db (credential store): ${report.credentialStorePresent ? 'present' : 'absent'}`);
+    lines.push(`  APPEND_SYSTEM.md: ${report.appendSystem || 'absent'}${report.appendSystem === 'present' ? ' (staged)' : ''}`);
   }
   if (report.storedProviders.length) {
     lines.push(`  signed-in providers: ${report.storedProviders.join(', ')}`);
@@ -434,6 +448,7 @@ function stageOmp(ompDir, stageDir, model) {
   for (const entry of OMP_STAGED_AGENT_ENTRIES) {
     const src = path.join(srcAgent, entry);
     if (!fs.existsSync(src) || !fs.statSync(src).isFile()) continue;
+    if (entry === 'APPEND_SYSTEM.md' && fs.statSync(src).size > OMP_APPEND_SYSTEM_MAX_BYTES) continue;
     const dst = path.join(dstAgent, entry);
     fs.copyFileSync(src, dst);
     fs.chmodSync(dst, 0o600);

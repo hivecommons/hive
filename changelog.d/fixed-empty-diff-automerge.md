@@ -1,1 +1,0 @@
-- Prevent auto-merge from creating empty commits for pull requests with no changed files; leave them to the existing supersession rules.
