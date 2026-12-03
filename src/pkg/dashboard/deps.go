@@ -137,11 +137,15 @@ type Dependencies struct {
 	// (hivecommons/hive#14685) for /api/status.reviewerAutoscale. nil, or a
 	// Status with Enabled=false, leaves the block out.
 	ReviewerAutoscaleStatus func() autoscale.Status
-	Tokens                  *tokens.Collector
-	Knowledge               *knowledge.KnowledgeAPI
-	Nous                    *NousState
-	Scheduler               SchedulerControl
-	MetricsCollector        *MetricsCollector
+	// ScannerAutoscaleStatus reports the scanner-lane autoscaler
+	// (hivecommons/hive#21236) for /api/status.scannerAutoscale. nil, or a
+	// Status with Enabled=false, leaves the block out.
+	ScannerAutoscaleStatus func() autoscale.Status
+	Tokens                 *tokens.Collector
+	Knowledge              *knowledge.KnowledgeAPI
+	Nous                   *NousState
+	Scheduler              SchedulerControl
+	MetricsCollector       *MetricsCollector
 	// KnowledgePrimer builds, publishes and reports the scheduler's kick
 	// primer — the one thing knowledge.enabled actually gates (#9231). Nil
 	// (bare test deps) means the toggle can only persist the flag, so it

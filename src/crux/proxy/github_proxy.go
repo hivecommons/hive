@@ -284,6 +284,7 @@ type GitHubProxy struct {
 
 	githubBudget          *agentGitHubBudget
 	githubBudgetCap       func(agentName string) int
+	githubBudgetKey       func(agentName string) string
 	githubReserveFloor    func() int
 	githubReserveSnapshot func() (remaining int, reset time.Time, ok bool)
 	githubBudgetNudge     func(agentName, message string)

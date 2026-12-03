@@ -2964,6 +2964,15 @@ rules:
   resources: ["deployments"]
   resourceNames: ["hive"]
   verbs: ["get", "patch"]
+# The scale subresource is a SEPARATE resource in RBAC: a grant on
+# "deployments" does not cover /scale. Break-glass config surgery
+# ('hive config-surgery') and its watchdog patch deployments/scale to drain and
+# restore the hive (#21167); without this rule every restore on a
+# hub-provisioned spoke returns 403.
+- apiGroups: ["apps"]
+  resources: ["deployments/scale"]
+  resourceNames: ["hive"]
+  verbs: ["get", "patch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -3748,6 +3757,49 @@ spec:
     port: {{.DashboardPort}}
     targetPort: {{.DashboardPort}}
   type: ClusterIP
+---
+# Surgery watchdog (#21167). Break-glass config surgery drains the hive
+# Deployment to 0 replicas; the process that drained it (a temporary pod or the
+# hub itself) cannot be trusted to scale it back -- a defer dies with its pod,
+# and a hive at 0 replicas has no process to recover. This CronJob is NOT part
+# of the Deployment: it survives the hive being down, reads the restore target
+# from the Deployment annotations that 'hive config-surgery begin' writes before
+# the drain, and scales back only after the recorded surgery window. It needs
+# no data volume, so it runs alongside the hive on any storage class. The
+# hive-self-upgrade Role (same ServiceAccount) carries the deployments/scale
+# grant. A non-zero exit (a hive at 0 replicas with no restore target) fails the
+# Job, which is the alert.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: hive-surgery-watchdog
+  namespace: {{.Namespace}}
+spec:
+  schedule: "*/5 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 300
+      backoffLimit: 1
+      template:
+        spec:
+          restartPolicy: Never
+{{- if .RequiresSCC}}
+          serviceAccountName: hive-sa
+{{- end}}
+          containers:
+          - name: watchdog
+            image: ghcr.io/hivecommons/hive:{{.ImageTag}}
+            imagePullPolicy: {{.ImagePullPolicy}}
+            command: ["hive", "config-surgery", "watch", "-once"]
+            resources:
+              requests:
+                cpu: 10m
+                memory: 32Mi
+              limits:
+                memory: 256Mi
 {{- if .IsNginxIngress}}
 ---
 apiVersion: networking.k8s.io/v1
