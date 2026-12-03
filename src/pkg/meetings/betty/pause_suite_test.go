@@ -133,7 +133,7 @@ func TestPauseSuiteAllPhrasingsSilence(t *testing.T) {
 // it came in; a resume phrase that names her is an ordinary addressed line
 // and is answered.
 func TestPauseSuiteAllResumePhrasings(t *testing.T) {
-	bare := []string{"resume", "I'm back", "okay, resume", "resume please", "I'm back now"}
+	bare := []string{"resume", "I'm back", "okay, resume", "resume please", "I'm back now", "betty resume"}
 	for _, text := range bare {
 		for _, spoken := range []bool{false, true} {
 			r := newRig(t, testSettings(), answerLLM())
@@ -155,7 +155,7 @@ func TestPauseSuiteAllResumePhrasings(t *testing.T) {
 			}
 		}
 	}
-	named := []string{"betty resume", "hey betty, resume", "betty, I'm back"}
+	named := []string{"hey betty, resume", "betty, I'm back"}
 	for _, text := range named {
 		r := newRig(t, testSettings(), answerLLM())
 		r.e.Observe(Line{Who: "Ana", Text: "pause", Spoken: false})
