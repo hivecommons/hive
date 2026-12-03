@@ -1,0 +1,1 @@
+- A PR reported by a contributor task that closes an issue other than the task's own now records one `contributor_pr_outside_task` audit entry (task issue, PR, closed issue), so an operator can see a contributor went beyond its assignment; nothing is blocked and the PR still goes through the normal review gate (#21282).
