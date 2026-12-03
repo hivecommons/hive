@@ -33,6 +33,10 @@ type HiveStatusRetriever struct {
 	// Item describes one open issue or PR by number
 	// (dashboard.Server.HiveItemBrief); optional.
 	Item func(ctx context.Context, number int) (string, bool)
+	// Repos lists the repositories the hive manages with their open items
+	// (dashboard.Server.HiveReposBrief); optional, answered beside the brief
+	// for a question about the hive's repos.
+	Repos func(ctx context.Context) (string, error)
 }
 
 // Name implements Retriever.
@@ -50,6 +54,11 @@ func (h HiveStatusRetriever) Retrieve(ctx context.Context, query string, _ []str
 		} else {
 			out = append(out, Snippet{Source: HiveStatusSource, Title: "Open item " + strconv.Itoa(n),
 				Text: "No open issue or PR numbered " + strconv.Itoa(n) + " in the hive's repos right now (it may be closed or merged, or in a repo the hive does not track)."})
+		}
+	}
+	if h.Repos != nil && IsHiveReposQuestion(query) {
+		if text, err := h.Repos(ctx); err == nil && strings.TrimSpace(text) != "" {
+			out = append(out, Snippet{Source: HiveStatusSource, Title: "The hive's repositories", Text: clip(text, maxHiveStatusRunes)})
 		}
 	}
 	text, err := h.Brief(ctx)
@@ -112,10 +121,31 @@ var (
 		"issue", "issues", "pr", "prs", "pull request", "pull requests", "agent", "agents", "merge", "merges",
 		"merged", "status", "held", "on hold", "blocked", "in progress", "backlog", "working on", "queue",
 		"doing", "busy", "happening", "going on", "right now", "pressure", "board", "coverage", "health",
-		"stale", "metrics", "numbers", "dashboard",
+		"stale", "metrics", "numbers", "dashboard", "repos", "repositories", "manage", "manages", "managed",
 	}
 	hiveNames = []string{"hive", "the repo", "this repo", "our repo"}
 )
+
+// hiveRepoWords name the repositories; hiveManageWords ask which ones the
+// hive works. A repos question needs one of each (or a hive name beside a
+// repo word), so "how does a Git repository work" is not one.
+var (
+	hiveRepoWords   = []string{"repo", "repos", "repository", "repositories"}
+	hiveManageWords = []string{
+		"manage", "manages", "managed", "managing", "watch", "watches", "watching",
+		"track", "tracks", "tracking", "work on", "works on", "working on", "cover", "covers", "covering",
+	}
+)
+
+// IsHiveReposQuestion reports whether text asks which repositories the
+// hive manages.
+func IsHiveReposQuestion(text string) bool {
+	plain := plainText(NormalizeDomain(text))
+	if !hasPhrase(plain, hiveRepoWords) {
+		return false
+	}
+	return hasPhrase(plain, hiveManageWords) || hasPhrase(plain, hiveNames)
+}
 
 // attentionPhrases ask what is waiting on the speaker; attentionSubjects
 // say it is about work items. Both are needed, so "pay attention to the

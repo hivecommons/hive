@@ -291,7 +291,9 @@ func meetingPersonaFactory(cfg *config.Config, persona config.ResolvedMeetingsPe
 	}
 	var retrievers []betty.Retriever
 	if hiveStatus != nil {
-		retrievers = append(retrievers, betty.HiveStatusRetriever{Brief: hiveStatus.HiveStatusBrief, Item: hiveStatus.HiveItemBrief})
+		retrievers = append(retrievers, betty.HiveStatusRetriever{
+			Brief: hiveStatus.HiveStatusBrief, Item: hiveStatus.HiveItemBrief, Repos: hiveStatus.HiveReposBrief,
+		})
 	}
 	if kapi != nil {
 		// Vaults and ready git sources: the hive's own docs are a git
@@ -591,10 +593,12 @@ func meetingSpekEnv(getenv func(string) string, llm config.ResolvedMeetingsLLM, 
 }
 
 // hiveStatusSource is the dashboard's live hive state for the meeting
-// attendee (*dashboard.Server): the status brief and one-item lookups.
+// attendee (*dashboard.Server): the status brief, the repos it manages and
+// one-item lookups.
 type hiveStatusSource interface {
 	HiveStatusBrief(ctx context.Context) (string, error)
 	HiveItemBrief(ctx context.Context, number int) (string, bool)
+	HiveReposBrief(ctx context.Context) (string, error)
 }
 
 // meetingNotesReader reads one meeting's stored notes from the meetings

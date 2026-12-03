@@ -29,6 +29,9 @@ func TestIsHiveStatusQuestion(t *testing.T) {
 		"are we blocked on the design review?":                                              false,
 		"who owns the deploy pipeline?":                                                     false,
 		"Betty, what is the capital of France?":                                             false,
+		"Betty, what repos does this hive manage?":                                          true,
+		"which repositories is the hive working on?":                                        true,
+		"how does the hive repository work?":                                                false,
 	} {
 		if got := IsHiveStatusQuestion(text); got != want {
 			t.Errorf("IsHiveStatusQuestion(%q) = %v, want %v", text, got, want)
@@ -55,6 +58,43 @@ func TestHiveStatusRetriever(t *testing.T) {
 	}
 	if (HiveStatusRetriever{}).Retrieve(context.Background(), "open issues?", nil, retrieveLimit) != nil {
 		t.Fatal("no brief, nothing")
+	}
+}
+
+func TestHiveStatusRetrieverRepos(t *testing.T) {
+	brief := func(context.Context) (string, error) { return "Open now: 40 issues and 12 PRs.", nil }
+	repos := func(context.Context) (string, error) {
+		return "This hive manages 2 repositories. Largest open backlogs first: hivecommons/hive (40 open issues, 12 open PRs).", nil
+	}
+	r := HiveStatusRetriever{Brief: brief, Repos: repos}
+	got := r.Retrieve(context.Background(), "Betty, what repos does this hive manage?", nil, retrieveLimit)
+	if len(got) != 2 || got[0].Title != "The hive's repositories" || got[0].Source != HiveStatusSource ||
+		!strings.Contains(got[0].Text, "hivecommons/hive") || got[1].Text != "Open now: 40 issues and 12 PRs." {
+		t.Fatalf("hits %+v", got)
+	}
+	// A question that is not about the repos list gets the brief alone.
+	if got := r.Retrieve(context.Background(), "how many open issues are there?", nil, retrieveLimit); len(got) != 1 {
+		t.Fatalf("hits %+v", got)
+	}
+	// A repos question with a failing repos brief falls back to the brief.
+	failing := HiveStatusRetriever{Brief: brief, Repos: func(context.Context) (string, error) { return "", errors.New("initializing") }}
+	if got := failing.Retrieve(context.Background(), "what repos does the hive manage?", nil, retrieveLimit); len(got) != 1 {
+		t.Fatalf("hits %+v", got)
+	}
+}
+
+func TestIsHiveReposQuestion(t *testing.T) {
+	for text, want := range map[string]bool{
+		"Betty, what repos does this hive manage?": true,
+		"which repositories are you watching":      true,
+		"what repos does the hive work on":         true,
+		"how does a git repository work":           false,
+		"what's the status of the console repo":    false,
+		"how many open issues are there":           false,
+	} {
+		if got := IsHiveReposQuestion(text); got != want {
+			t.Errorf("IsHiveReposQuestion(%q) = %v, want %v", text, got, want)
+		}
 	}
 }
 
