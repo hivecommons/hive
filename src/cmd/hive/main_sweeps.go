@@ -2843,6 +2843,9 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 	for _, f := range plan.ForcedFixes {
 		logger.Warn("review fix forced: changes_requested head starved by the revisit path", "repo", f.Repo, "pr", f.Number, "head", f.HeadSHA, "reason", f.Reason, "cycles", f.Cycles, "limit", review.RevisitStarvationCycles)
 	}
+	for _, r := range plan.ReviewErrorEscalations {
+		logger.Warn("review keeps failing for a hive-side reason (credential, token or quota); operator attention needed, retrying after backoff", "repo", r.Repo, "pr", r.Number, "head", r.HeadSHA, "failures", r.Count, "perspectives", r.Perspectives, "last_failed_at", r.FailedAt, "next_backoff", review.ReviewErrorBackoff(r.Count).String())
+	}
 	promotedNow := map[string]struct{}{}
 	for _, w := range plan.Promoted {
 		key := prWarnKey(w.Repo, w.Number)
