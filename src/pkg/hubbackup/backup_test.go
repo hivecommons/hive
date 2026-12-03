@@ -642,6 +642,69 @@ func TestResolveKeyRejectsMalformedConfiguredKeyWithoutEcho(t *testing.T) {
 	}
 }
 
+// A key file whose hex is split across lines must resolve: the resolution
+// layer strips ALL whitespace, so a value an operator pasted through a
+// terminal wrap or heredoc seals backups instead of failing hex decode
+// (#21215).
+func TestResolveKeyJoinsWrappedKeyFile(t *testing.T) {
+	t.Setenv(EnvBackupKey, "")
+	path := filepath.Join(t.TempDir(), "backup_encryption_key")
+	wrapped := testKey[:32] + "\r\n" + testKey[32:] + "\n"
+	if err := os.WriteFile(path, []byte(wrapped), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	key, source, err := ResolveKeyWithSource(&config.BackupConfig{KeyFile: path})
+	if err != nil {
+		t.Fatalf("a wrapped key must resolve: %v", err)
+	}
+	if len(key) != aesKeySize {
+		t.Fatalf("key len = %d, want %d", len(key), aesKeySize)
+	}
+	if source != "file:"+path {
+		t.Fatalf("source = %q, want file:%s", source, path)
+	}
+}
+
+// The refusal for a bad key must say WHAT was found — the character count and
+// whether it is all hex — so a truncated copy is distinguishable from a
+// wrong-format paste, without echoing key material (#21215).
+func TestResolveKeyRejectionDescribesShapeWithoutEcho(t *testing.T) {
+	t.Setenv(EnvBackupKey, "")
+	path := filepath.Join(t.TempDir(), "backup_encryption_key")
+	// 63 hex characters: a truncated copy of a 64-character key.
+	truncated := testKey[:63]
+	if err := os.WriteFile(path, []byte(truncated), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := ResolveKeyWithSource(&config.BackupConfig{KeyFile: path})
+	if err == nil {
+		t.Fatal("a 63-character key must be rejected")
+	}
+	if !strings.Contains(err.Error(), "63 hex characters") || !strings.Contains(err.Error(), "truncated") {
+		t.Fatalf("error should describe the found shape: %v", err)
+	}
+	if strings.Contains(err.Error(), truncated) {
+		t.Fatal("error echoed key material")
+	}
+
+	// A base64-shaped value is called out as not hex, still without echoing it.
+	const b64ish = "qGlttttxttttxttttxttttxttttxttttxttttxttttxttttxttttxttttxtttt=="
+	if err := os.WriteFile(path, []byte(b64ish), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = ResolveKeyWithSource(&config.BackupConfig{KeyFile: path})
+	if err == nil {
+		t.Fatal("a non-hex key must be rejected")
+	}
+	if !strings.Contains(err.Error(), "not all hex digits") {
+		t.Fatalf("error should say the value is not hex: %v", err)
+	}
+	if strings.Contains(err.Error(), b64ish) {
+		t.Fatal("error echoed key material")
+	}
+}
+
 func TestBuildHeartbeatMasterSources(t *testing.T) {
 	const validRotation = `{"current":2,"generations":[{"id":2,"secret":"fixture-master"}]}`
 	const archivedMaster = `{"kind":"Secret","data":{"HIVE_HUB_SECRET":"Zml4dHVyZS1tYXN0ZXI="}}`
