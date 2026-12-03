@@ -11,6 +11,19 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-03 (v5.431.0)
+
+### Added
+
+- The scanner lane can now autoscale from its unclaimed `stage/010-actionable` backlog (`scanner.autoscale`, off by default) using the reviewer lane's controller, guard order and drain semantics; replicas share their base lane's GitHub API hourly budget, and `/api/status.scannerAutoscale` plus an `auto` badge report the lane's count and last decision.
+- Betty can now speak a spoken answer sentence by sentence while the meetings model is still generating it, so the first sentence goes out instead of waiting for the whole reply. A small incremental extractor reads the `answer` field of the model's JSON as it streams and yields completed sentences; each is said through the queued say call (`confirm:false`), while the final transcript still records the full answer. Only a request made by voice, when it is the only pending spoken answer, uses the streaming path; the ordinary voice policy, budget, pause and consent gates still apply, and a model or session that cannot stream (or a reply that is not valid JSON as it arrives) falls back to the existing full-result reply. Controlled by `meetings.stream_replies` (`HIVE_MEETINGS_STREAM_REPLIES`), on by default because the operator wants latency down and the fallback is the current behaviour.
+- The meetings model's warm CLI now runs with `--include-partial-messages` and forwards the assistant's text as it is generated (partial-message deltas, or a whole assistant message per turn on a CLI that sends no deltas) alongside the existing completion result, so callers can consume a reply while it is still being generated; `meetllm.CompleteStream` exposes this without changing the behaviour of callers that only want the result.
+
+### Fixed
+
+- Break-glass config surgery no longer depends on the drained process to restore the hive. `config-surgery begin` now mirrors the restore target onto the Deployment annotations, and an independent `config-surgery watch` CronJob (shipped in the self-hosted kustomization and the per-spoke manifest) scales a drained Deployment back once its surgery window ends, needs no data volume, and fails its Job as an alert when a Deployment sits at 0 replicas with no recorded target (#21167). The hub-provisioned `hive-self-upgrade` Role now also grants `deployments/scale`, without which every restore on a hosted spoke returned 403.
+- A pluk run directory that is owned by another uid but already has the shared `0770` setgid mode is no longer chmodded on every agent launch, so a hive running under a different uid stops logging "pluk run directory setup failed" and tripping the repeated-error self-report (#21240).
+
 ## 2026-12-03 (v5.430.2)
 
 ### Fixed

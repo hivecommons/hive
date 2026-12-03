@@ -46,6 +46,10 @@ type phrases struct {
 	oneOnOneEnter, oneOnOneLeave string
 	// pausedAck is the one line she says when asked to pause (pause.go).
 	pausedAck string
+	// rateLimited is said when the meetings model refuses the call because
+	// its account-wide rate limit is spent (no answer can be made up): the
+	// truthful line instead of the generic unsure one (fallback.go).
+	rateLimited string
 }
 
 // unsourcedText is the not-sure line for an unsourced research figure.
@@ -79,6 +83,7 @@ var localized = map[string]phrases{
 		oneOnOneEnter: "It's just us now - I'll respond directly.",
 		oneOnOneLeave: "Others have joined - say my name when you need me.",
 		pausedAck:     "Got it, I'm listening.",
+		rateLimited:   "My model access is rate-limited for a few minutes, let me use what I have.",
 	},
 	"es": {
 		acks:          []string{"Déjame revisarlo.", "Un segundo.", "Lo averiguo.", "A ver."},
@@ -89,6 +94,7 @@ var localized = map[string]phrases{
 		oneOnOneEnter: "Ya estamos solos; respondo directamente.",
 		oneOnOneLeave: "Se ha unido más gente; di mi nombre cuando me necesites.",
 		pausedAck:     "De acuerdo, estoy escuchando.",
+		rateLimited:   "Mi acceso al modelo está limitado por unos minutos; usaré lo que tengo.",
 	},
 	"fr": {
 		acks:          []string{"Je vérifie.", "Un instant.", "Je vais voir.", "Voyons voir."},
@@ -99,6 +105,7 @@ var localized = map[string]phrases{
 		oneOnOneEnter: "Nous sommes seuls maintenant ; je réponds directement.",
 		oneOnOneLeave: "D'autres personnes sont arrivées ; dites mon nom quand vous avez besoin de moi.",
 		pausedAck:     "C'est bon, j'écoute.",
+		rateLimited:   "Mon accès au modèle est limité pendant quelques minutes ; je vais utiliser ce que j'ai.",
 	},
 	"de": {
 		acks:          []string{"Ich schaue kurz nach.", "Einen Moment.", "Ich finde es heraus.", "Mal sehen."},
@@ -109,6 +116,7 @@ var localized = map[string]phrases{
 		oneOnOneEnter: "Wir sind jetzt unter uns; ich antworte direkt.",
 		oneOnOneLeave: "Weitere Personen sind dazugekommen; sag meinen Namen, wenn du mich brauchst.",
 		pausedAck:     "Alles klar, ich höre zu.",
+		rateLimited:   "Mein Modellzugang ist für ein paar Minuten limitiert; ich nutze, was ich habe.",
 	},
 	"pt": {
 		acks:          []string{"Deixa eu verificar.", "Só um instante.", "Vou descobrir.", "Vamos ver."},
@@ -119,6 +127,7 @@ var localized = map[string]phrases{
 		oneOnOneEnter: "Agora somos só nós; respondo diretamente.",
 		oneOnOneLeave: "Outras pessoas entraram; diga meu nome quando precisar de mim.",
 		pausedAck:     "Tudo bem, estou ouvindo.",
+		rateLimited:   "Meu acesso ao modelo está limitado por alguns minutos; vou usar o que tenho.",
 	},
 	"it": {
 		acks:          []string{"Controllo subito.", "Un attimo.", "Lo scopro.", "Vediamo."},
@@ -129,6 +138,7 @@ var localized = map[string]phrases{
 		oneOnOneEnter: "Ora siamo solo noi; rispondo direttamente.",
 		oneOnOneLeave: "Sono arrivate altre persone; chiamami per nome quando ti servo.",
 		pausedAck:     "Va bene, sto ascoltando.",
+		rateLimited:   "Il mio accesso al modello ha un limite per qualche minuto; userò quello che ho.",
 	},
 }
 

@@ -1,0 +1,1 @@
+- Added a comprehensive conversation test suite for the meeting persona (Betty): hundreds of table-driven cases for intent routing, conversational clarify and pushback behaviour, 1:1 mode, pause and resume, speech text normalisation, acknowledgement rotation, failure modes and multi-turn flows, plus a manual live smoke script for a real meetings model.

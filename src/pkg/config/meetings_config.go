@@ -322,6 +322,16 @@ type MeetingsLLMConfig struct {
 	// (hivecommons/hive#18517): one the hive's agents are configured with.
 	// Empty uses the backend most of the hive's agents run on.
 	Backend string `yaml:"backend,omitempty" json:"backend,omitempty"`
+	// BackendFallback is a second backend the persona answers with while
+	// Backend is rate-limited or its CLI fails (hivecommons/hive#21228):
+	// any supported meetings backend or configured model gateway. Empty
+	// means no fallback; a rate-limited call then gets the truthful
+	// rate-limited line instead of an answer.
+	BackendFallback string `yaml:"backend_fallback,omitempty" json:"backend_fallback,omitempty"`
+	// RateLimitCooldownS is how long Backend is passed over after a
+	// rate-limit failure that named no reset time. Zero means
+	// DefaultMeetingsLLMRateLimitCooldownS.
+	RateLimitCooldownS int `yaml:"rate_limit_cooldown_s,omitempty" json:"rate_limit_cooldown_s,omitempty"`
 	// Endpoint is an OpenAI-compatible base URL; empty uses governor.litellm.
 	Endpoint string `yaml:"endpoint,omitempty" json:"endpoint,omitempty"`
 	// Model is the model name; empty uses governor.litellm.default_model.
@@ -363,6 +373,9 @@ const (
 	// DefaultMeetingsLLMPerMeetingInFlight lets one meeting's persona work
 	// on a few requests at once.
 	DefaultMeetingsLLMPerMeetingInFlight = 3
+	// DefaultMeetingsLLMRateLimitCooldownS is how long the primary backend
+	// is passed over after a rate-limit failure that named no reset time.
+	DefaultMeetingsLLMRateLimitCooldownS = 300
 	// DefaultMeetingsLLMKeyFile and DefaultMeetingsAnthropicKeyFile are the
 	// keystore-sealed secret files.
 	DefaultMeetingsLLMKeyFile       = WritableSecretsDir + "/meetings_llm_api_key"
@@ -390,6 +403,10 @@ const (
 	// MeetingsLLMPerMeetingInFlightEnv overrides per_meeting_in_flight.
 	MeetingsLLMPerMeetingInFlightEnv = "HIVE_MEETINGS_LLM_PER_MEETING_IN_FLIGHT"
 	MeetingsLLMBackendEnv            = "HIVE_MEETINGS_LLM_BACKEND"
+	// MeetingsLLMBackendFallbackEnv overrides backend_fallback.
+	MeetingsLLMBackendFallbackEnv = "HIVE_MEETINGS_LLM_BACKEND_FALLBACK"
+	// MeetingsLLMRateLimitCooldownEnv overrides rate_limit_cooldown_s.
+	MeetingsLLMRateLimitCooldownEnv = "HIVE_MEETINGS_LLM_RATE_LIMIT_COOLDOWN_S"
 )
 
 // ResolvedMeetingsLLM is the effective meetings model. Keys are secrets;
@@ -423,6 +440,12 @@ type ResolvedMeetingsLLM struct {
 	// CLI is the completion-profile launch settings on the agent-backend
 	// backend.
 	CLI ResolvedMeetingsCLI
+	// BackendFallback names the backend the persona answers with while the
+	// primary is rate-limited or failing; empty means none.
+	BackendFallback string
+	// RateLimitCooldownS is how long the primary is passed over after a
+	// rate-limit failure that named no reset time.
+	RateLimitCooldownS int
 }
 
 // Label is the panel's one-line description of the model in use.
@@ -465,6 +488,10 @@ func (c *Config) ResolveMeetingsLLM(ctx context.Context) ResolvedMeetingsLLM {
 	}
 	r.PerMeetingInFlight = min(r.MaxInFlight,
 		meetingsEnvInt(MeetingsLLMPerMeetingInFlightEnv, l.PerMeetingInFlight, DefaultMeetingsLLMPerMeetingInFlight))
+	// The fallback is resolved separately (ResolveMeetingsFallback), but its
+	// name and the cooldown travel with the primary so callers see them.
+	r.BackendFallback = strings.ToLower(meetingsEnvString(MeetingsLLMBackendFallbackEnv, l.BackendFallback, ""))
+	r.RateLimitCooldownS = meetingsEnvInt(MeetingsLLMRateLimitCooldownEnv, l.RateLimitCooldownS, DefaultMeetingsLLMRateLimitCooldownS)
 	if mode == MeetingsLLMModeAgentBackend || mode == MeetingsLLMModeClaudeCLI {
 		return c.resolveMeetingsAgentBackend(ctx, mode, r)
 	}
@@ -896,6 +923,7 @@ func (m MeetingsConfig) Validate() error {
 		{"meetings.llm.timeout_ms", m.LLM.TimeoutMS},
 		{"meetings.llm.max_in_flight", m.LLM.MaxInFlight},
 		{"meetings.llm.per_meeting_in_flight", m.LLM.PerMeetingInFlight},
+		{"meetings.llm.rate_limit_cooldown_s", m.LLM.RateLimitCooldownS},
 	} {
 		if f.v < 0 {
 			return fmt.Errorf("%s must not be negative (got %d)", f.key, f.v)
