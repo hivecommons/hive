@@ -50,7 +50,8 @@ func TestAttachPlukPipesThePaneIntoTheSessionLog(t *testing.T) {
 	if c.socket != UserSessionTmuxName(testSessionID) {
 		t.Fatalf("pipe-pane ran against socket %s, want %s", c.socket, UserSessionTmuxName(testSessionID))
 	}
-	if len(c.args) < 6 || c.args[1] != "-t" || c.args[2] != UserSessionTmuxName(testSessionID) || c.args[3] != "-o" {
+	// pipe-pane -t <session> -o <command>, nothing else.
+	if len(c.args) != 5 || c.args[1] != "-t" || c.args[2] != UserSessionTmuxName(testSessionID) || c.args[3] != "-o" {
 		t.Fatalf("unexpected pipe-pane arguments: %v", c.args)
 	}
 	cmd := c.args[len(c.args)-1]
