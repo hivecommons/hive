@@ -1,1 +1,0 @@
-- crux: the GitHub proxy, push broker and upstream proxy now share one loopback-host check, so case, `*.localhost` and IPv4-mapped forms are treated the same in all three.
