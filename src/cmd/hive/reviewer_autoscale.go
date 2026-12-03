@@ -20,17 +20,33 @@ import (
 // draining reviewer withheld from the cadence kick.
 const reviewerAutoscaleSkipReason = "reviewer-autoscale draining"
 
+// scannerAutoscaleSkipReason is the agents_skipped annotation for a draining
+// scanner withheld from the cadence kick.
+const scannerAutoscaleSkipReason = "scanner-autoscale draining"
+
 // unknownProviderHeadroom tells the controller no headroom reading exists.
 const unknownProviderHeadroom = -1
 
-// reviewerAutoscaler is the process-wide reviewer-lane autoscaler
-// (hivecommons/hive#14685). It is package-level, like providerBudgetProbe,
-// so runEvalCycle's already-long signature does not grow; the eval loop is
+// reviewerLane and scannerLane name the two lanes the shared controller
+// sizes (hivecommons/hive#14685, #21236).
+var (
+	reviewerLane = autoscale.Lane{Name: "reviewer"}
+	scannerLane  = autoscale.Lane{Name: "scanner"}
+)
+
+// laneAutoscaler is one lane's process-wide autoscaler. Both lanes share the
+// same controller package and guard order; only the demand signal and the
+// config band differ. Package-level, like providerBudgetProbe, so
+// runEvalCycle's already-long signature does not grow; the eval loop is
 // single-threaded but the dashboard reads Status concurrently, hence the
 // mutex.
-var reviewerAutoscaler = &reviewerAutoscaleRuntime{prober: autoscale.NewProber()}
+var (
+	reviewerAutoscaler = &laneAutoscaleRuntime{lane: reviewerLane, prober: autoscale.NewProber()}
+	scannerAutoscaler  = &laneAutoscaleRuntime{lane: scannerLane, prober: autoscale.NewProber()}
+)
 
-type reviewerAutoscaleRuntime struct {
+type laneAutoscaleRuntime struct {
+	lane     autoscale.Lane
 	mu       sync.Mutex
 	ctrl     *autoscale.Controller
 	prober   *autoscale.Prober
@@ -39,15 +55,15 @@ type reviewerAutoscaleRuntime struct {
 }
 
 // SetHeadroomReporter wires the provider headroom probe when rotation is on.
-func (r *reviewerAutoscaleRuntime) SetHeadroomReporter(h rotation.HeadroomReporter) {
+func (r *laneAutoscaleRuntime) SetHeadroomReporter(h rotation.HeadroomReporter) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.headroom = h
 }
 
-// Draining reports whether name is a reviewer being retired; the planner
-// and the cadence kick both withhold work from it.
-func (r *reviewerAutoscaleRuntime) Draining(name string) bool {
+// Draining reports whether name is a replica being retired; the planner and
+// the cadence kick both withhold work from it.
+func (r *laneAutoscaleRuntime) Draining(name string) bool {
 	if r == nil {
 		return false
 	}
@@ -57,7 +73,7 @@ func (r *reviewerAutoscaleRuntime) Draining(name string) bool {
 }
 
 // Status is the dashboard snapshot; Enabled is false when autoscale is off.
-func (r *reviewerAutoscaleRuntime) Status() autoscale.Status {
+func (r *laneAutoscaleRuntime) Status() autoscale.Status {
 	if r == nil {
 		return autoscale.Status{}
 	}
@@ -66,16 +82,16 @@ func (r *reviewerAutoscaleRuntime) Status() autoscale.Status {
 	return r.status
 }
 
-// withholdDrainingReviewers removes draining reviewers from the cadence
-// kick list, reporting them in agentsSkipped like every other gate.
-func (r *reviewerAutoscaleRuntime) withholdDrainingReviewers(agentsDue, agentsSkipped []string) ([]string, []string) {
+// withholdDraining removes draining replicas from the cadence kick list,
+// reporting them in agentsSkipped like every other gate.
+func (r *laneAutoscaleRuntime) withholdDraining(agentsDue, agentsSkipped []string, reason string) ([]string, []string) {
 	if r == nil {
 		return agentsDue, agentsSkipped
 	}
 	kept := agentsDue[:0]
 	for _, name := range agentsDue {
 		if r.Draining(name) {
-			agentsSkipped = append(agentsSkipped, name+" ("+reviewerAutoscaleSkipReason+")")
+			agentsSkipped = append(agentsSkipped, name+" ("+reason+")")
 			continue
 		}
 		kept = append(kept, name)
@@ -83,41 +99,14 @@ func (r *reviewerAutoscaleRuntime) withholdDrainingReviewers(agentsDue, agentsSk
 	return kept, agentsSkipped
 }
 
-// Run folds this cycle's review plan into the controller and applies its
-// decision: a scale-up or retire re-expands the lane's replicas and
-// reconciles the agent manager and governor the same way a dashboard
-// replicas edit does; a drain only changes what Draining answers.
-func (r *reviewerAutoscaleRuntime) Run(ctx context.Context, cfg *config.Config, plan review.DispatchPlan, agentMgr crux.Runtime, gov *governor.Governor, logger *slog.Logger, now time.Time) {
-	if r == nil || cfg == nil {
+// Run folds this cycle's review plan into the reviewer lane.
+func (r *laneAutoscaleRuntime) Run(ctx context.Context, cfg *config.Config, plan review.DispatchPlan, agentMgr crux.Runtime, gov *governor.Governor, logger *slog.Logger, now time.Time) {
+	if cfg == nil {
 		return
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if !cfg.ReviewerAutoscaleEnabled() {
-		if r.ctrl != nil {
-			r.ctrl = nil
-			r.status = autoscale.Status{}
-			if cfg.ReviewerAutoscaleActive != 0 {
-				cfg.ReviewerAutoscaleActive = 0
-				r.reconcile(ctx, cfg, agentMgr, gov, logger)
-			}
-			logger.Info("reviewer autoscale: disabled; lane back on declared replicas")
-		}
-		return
-	}
-	agent := cfg.ReviewerAutoscaleAgent()
 	acfg := cfg.Review.Reviewers.Autoscale
-	if r.ctrl == nil {
-		r.ctrl = autoscale.New(acfg, agent)
-		logger.Info("reviewer autoscale: enabled", "agent", agent, "min", acfg.EffectiveMin(), "max", acfg.EffectiveMax(), "target_backlog_per_reviewer", acfg.EffectiveTargetBacklogPerReviewer(), "cooldown", acfg.EffectiveCooldown().String())
-	} else {
-		r.ctrl.Reconfigure(acfg, agent)
-	}
+	agent := cfg.ReviewerAutoscaleAgent()
 	names := cfg.ReviewerAutoscaleReplicas()
-	if cfg.ReviewerAutoscaleActive == 0 {
-		cfg.ReviewerAutoscaleActive = acfg.Clamp(len(names))
-	}
-
 	obs := autoscale.Observation{
 		Now:                 now,
 		DwellThreshold:      stagelabels.Dwell(stagelabels.ReviewPending, cfg.Governor.Labels.Stage.DwellOverrides()),
@@ -130,12 +119,12 @@ func (r *reviewerAutoscaleRuntime) Run(ctx context.Context, cfg *config.Config, 
 	if r.headroom != nil {
 		obs.ProviderHeadroomPct = lowestProviderHeadroom(r.headroom.HeadroomResponse())
 	}
-	lane := make(map[string]bool, len(names))
+	byName := make(map[string]*autoscale.Reviewer, len(names))
 	for _, name := range names {
-		lane[name] = true
+		byName[name] = nil
 	}
 	for _, p := range plan.State.Pending {
-		if lane[p.Agent] {
+		if _, ok := byName[p.Agent]; ok {
 			obs.InFlight++
 		}
 	}
@@ -156,6 +145,40 @@ func (r *reviewerAutoscaleRuntime) Run(ctx context.Context, cfg *config.Config, 
 	for _, w := range plan.Waiting {
 		obs.WaitingKeys = append(obs.WaitingKeys, w.Key())
 	}
+	r.apply(ctx, cfg, acfg, agent, cfg.ReviewerAutoscaleEnabled(), obs, &cfg.ReviewerAutoscaleActive, cfg.SetReviewerAutoscaleActive, agentMgr, gov, logger)
+}
+
+// apply is the shared decision-and-materialise path. active is the lane's
+// runtime target; setActive is the lane's single write path, which also
+// re-expands the config's agent set.
+func (r *laneAutoscaleRuntime) apply(ctx context.Context, cfg *config.Config, band autoscale.Band, agent string, enabled bool, obs autoscale.Observation, active *int, setActive func(int) error, agentMgr crux.Runtime, gov *governor.Governor, logger *slog.Logger) {
+	if r == nil || cfg == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	lane := r.lane.Label()
+	if !enabled {
+		if r.ctrl != nil {
+			r.ctrl = nil
+			r.status = autoscale.Status{}
+			if *active != 0 {
+				*active = 0
+				r.reconcile(ctx, cfg, agentMgr, gov, logger, active)
+			}
+			logger.Info(lane + " autoscale: disabled; lane back on declared replicas")
+		}
+		return
+	}
+	if r.ctrl == nil {
+		r.ctrl = autoscale.NewLane(band, r.lane, agent)
+		logger.Info(lane+" autoscale: enabled", "agent", agent, "min", band.EffectiveMin(), "max", band.EffectiveMax(), "target_backlog_per_"+lane, band.EffectiveTargetBacklog(), "cooldown", band.EffectiveCooldown().String())
+	} else {
+		r.ctrl.ReconfigureBand(band, agent)
+	}
+	if *active == 0 {
+		*active = band.Clamp(len(obs.Reviewers))
+	}
 
 	d := r.ctrl.Observe(obs)
 	switch d.Action {
@@ -167,11 +190,11 @@ func (r *reviewerAutoscaleRuntime) Run(ctx context.Context, cfg *config.Config, 
 		logger.Info(d.String(), "agent", agent)
 	case autoscale.ActionScaleUp, autoscale.ActionRetire:
 		logger.Info(d.String(), "agent", agent)
-		if err := cfg.SetReviewerAutoscaleActive(d.To); err != nil {
-			logger.Warn("reviewer autoscale: expanding replicas failed", "agent", agent, "target", d.To, "error", err)
+		if err := setActive(d.To); err != nil {
+			logger.Warn(lane+" autoscale: expanding replicas failed", "agent", agent, "target", d.To, "error", err)
 			break
 		}
-		r.reconcile(ctx, cfg, agentMgr, gov, logger)
+		r.reconcile(ctx, cfg, agentMgr, gov, logger, active)
 	}
 	r.status = r.ctrl.Status()
 }
@@ -180,13 +203,13 @@ func (r *reviewerAutoscaleRuntime) Run(ctx context.Context, cfg *config.Config, 
 // and governor. ReconcileAgents starts nothing itself and kills the tmux
 // session of any replica no longer configured, so a retire needs no
 // separate stop.
-func (r *reviewerAutoscaleRuntime) reconcile(ctx context.Context, cfg *config.Config, agentMgr crux.Runtime, gov *governor.Governor, logger *slog.Logger) {
+func (r *laneAutoscaleRuntime) reconcile(ctx context.Context, cfg *config.Config, agentMgr crux.Runtime, gov *governor.Governor, logger *slog.Logger, active *int) {
 	if agentMgr == nil {
 		return
 	}
-	if cfg.ReviewerAutoscaleActive == 0 {
+	if *active == 0 {
 		if err := cfg.ExpandAgentReplicas(); err != nil {
-			logger.Warn("reviewer autoscale: expanding replicas failed", "error", err)
+			logger.Warn(r.lane.Label()+" autoscale: expanding replicas failed", "error", err)
 			return
 		}
 	}
@@ -194,7 +217,7 @@ func (r *reviewerAutoscaleRuntime) reconcile(ctx context.Context, cfg *config.Co
 	for _, added := range agentMgr.ReconcileAgents(withResearchAgents(enabled)) {
 		if ac, ok := cfg.Agents[added]; ok && !ac.OnDemand {
 			if err := agentMgr.Start(ctx, added); err != nil {
-				logger.Warn("reviewer autoscale: failed to start reviewer", "agent", added, "error", err)
+				logger.Warn(r.lane.Label()+" autoscale: failed to start replica", "agent", added, "error", err)
 			}
 		}
 	}
@@ -217,4 +240,14 @@ func lowestProviderHeadroom(resp rotation.HeadroomResponse) float64 {
 		}
 	}
 	return lowest
+}
+
+// withholdDrainingReviewers keeps reviewer waiting/status behaviour on the
+// reviewer lane; the scanner lane has its own wrapper.
+func (r *laneAutoscaleRuntime) withholdDrainingReviewers(agentsDue, agentsSkipped []string) ([]string, []string) {
+	return r.withholdDraining(agentsDue, agentsSkipped, reviewerAutoscaleSkipReason)
+}
+
+func (r *laneAutoscaleRuntime) withholdDrainingScanners(agentsDue, agentsSkipped []string) ([]string, []string) {
+	return r.withholdDraining(agentsDue, agentsSkipped, scannerAutoscaleSkipReason)
 }

@@ -657,3 +657,47 @@ func TestHoldForPRKeepsClaimWithPREvidence(t *testing.T) {
 		t.Fatal("no claim on the key must report false")
 	}
 }
+
+// TestTwoReplicasRaceOneIssue pins hivecommons/hive#21236: two scanner
+// replicas (scanner and scanner-2) starting on the same issue in the same
+// instant must not both claim it. The ledger serialises the admission
+// decision and the insert under one mutex, so exactly one claim wins and the
+// other is refused as held.
+func TestTwoReplicasRaceOneIssue(t *testing.T) {
+	l, _ := newTestLedger(t, Hooks{})
+	const replicas = 2
+	start := make(chan struct{})
+	outcomes := make(chan Result, replicas)
+	for i := 0; i < replicas; i++ {
+		holder := "scanner"
+		if i > 0 {
+			holder = "scanner-2"
+		}
+		go func(holder string) {
+			<-start
+			res, err := l.Claim(Request{Repo: "o/r", Issue: 21236, Holder: holder, HolderID: holder, Kind: KindAgent})
+			if err != nil {
+				t.Errorf("%s: Claim: %v", holder, err)
+			}
+			outcomes <- res
+		}(holder)
+	}
+	close(start)
+	claimed, held := 0, 0
+	for i := 0; i < replicas; i++ {
+		switch res := <-outcomes; res.Outcome {
+		case OutcomeClaimed:
+			claimed++
+		case OutcomeHeld, OutcomeRefused:
+			held++
+		default:
+			t.Fatalf("unexpected outcome %s", res.Outcome)
+		}
+	}
+	if claimed != 1 || held != 1 {
+		t.Fatalf("claimed=%d held=%d, want exactly one claim and one refusal", claimed, held)
+	}
+	if c, ok := l.Lookup("o/r", 21236); !ok || c.Holder == "" {
+		t.Fatalf("winning claim not persisted: %+v (present=%v)", c, ok)
+	}
+}

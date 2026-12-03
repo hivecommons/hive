@@ -47,6 +47,11 @@ func (s *Server) statusWithOverviewBands(status *StatusPayload, now time.Time) *
 			out.ReviewerAutoscale = &st
 		}
 	}
+	if s.deps != nil && s.deps.ScannerAutoscaleStatus != nil {
+		if st := s.deps.ScannerAutoscaleStatus(); st.Enabled {
+			out.ScannerAutoscale = &st
+		}
+	}
 	out.Repos = append([]FrontendRepo(nil), status.Repos...)
 	issues := func(items []any, held bool, repoName string) []any {
 		if items == nil {
