@@ -149,6 +149,11 @@
     },
     "pr_follow_up": {}
   },
+  "skills": {
+    "default": [
+      "company-context"
+    ]
+  },
   "Governor": {
     "ci": {},
     "Modes": {
