@@ -46,6 +46,7 @@ func TestSaveActivity_ConcurrentSavesAllCommit(t *testing.T) {
 	h, logs, dir := activitySaveHub(t)
 
 	const entries = 64
+	var wg sync.WaitGroup
 	for i := range entries {
 		h.activityMu.Lock()
 		h.activity = append(h.activity, ActivityEntry{Username: fmt.Sprintf("u%d", i), Action: "joined"})
