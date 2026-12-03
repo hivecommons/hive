@@ -693,6 +693,10 @@ page, so a download reflects the latest server state even between page updates.
 Automation can use the corresponding `.json` endpoints and optional `band`,
 `repo`, `stale`, and `held` filters. Cookie sessions work directly; token-authenticated
 pages include their API token in the download link's query string.
+A link shared outside the dashboard (for example in an advisory digest on a
+GitHub issue) carries no session, so an unauthenticated browser that opens it
+gets the hive's sign-in page and is returned to the same export after signing
+in; non-browser API clients still receive the `{"error":"unauthorized"}` JSON 401 (#21120).
 
 The Overview header's ⚙️ popover stores browser-local chart preferences under
 `hive-overview-charts`: which chart types are in rotation, whether the carousel

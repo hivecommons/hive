@@ -1,1 +1,0 @@
-- The Overview usage gauge, mini usage gauges under the navbar, and their hover tooltips (which include the signed-in account) are now visible to write-tier viewers (owner, merger, read-write) instead of owner-only (#20969). Read-only and anonymous viewers still see nothing, enforced both server-side and in the UI.

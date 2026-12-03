@@ -1,0 +1,1 @@
+- The Advisory Digest no longer calls a PR "merge conflict" unless GitHub reports `mergeable_state: dirty`. PRs blocked only by branch protection's required approving review (or a behind/draft base) were reported as conflicting and told to rebase ([#21122](https://github.com/hivecommons/hive/issues/21122)); the advice now names the recorded verdict reason instead.

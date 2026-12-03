@@ -37,6 +37,11 @@ type SessionEntry struct {
 	// Coalesced carries UsageEvent coalescing metadata when the inference sink
 	// rewrites a bounded per-request timeline.
 	Coalesced int `json:"coalesced,omitempty"`
+	// RequestID is the upstream/request identity when the source format carries
+	// one. Transcript session files usually do not, so it is normally empty; a
+	// wire ledger row can join to a transcript event when it is present
+	// (ADR-0027 section 2).
+	RequestID string `json:"request_id,omitempty"`
 }
 
 // UsageEvent is one timestamped slice of token usage inside a session — the
@@ -61,6 +66,14 @@ type UsageEvent struct {
 	Output      int64 `json:"output"`
 	CacheRead   int64 `json:"cache_read"`
 	CacheCreate int64 `json:"cache_create"`
+	// RequestID is the request identity when the source carries one. It is
+	// empty for ordinary CLI transcripts, which is why the wire/transcript join
+	// in ADR-0027 is best effort.
+	RequestID string `json:"request_id,omitempty"`
+	// MeasureSource names who measured this event (wire/transcript/reconciled).
+	// Empty for pre-P2 inputs and omitted from JSON, so a transcript-only scan
+	// serialises exactly as before.
+	MeasureSource string `json:"measure_source,omitempty"`
 }
 
 // Total is the sum of the four token counts, matching how SessionSummary
@@ -79,6 +92,17 @@ type SessionSummary struct {
 	CacheCreate  int64  `json:"cache_create"`
 	TotalTokens  int64  `json:"total_tokens"`
 	Messages     int    `json:"messages"`
+	// MeasureSource names who measured this session (wire/transcript/
+	// reconciled). Empty on the pre-P2 path and omitted from JSON, which keeps a
+	// transcript-only aggregate byte-identical.
+	MeasureSource string `json:"measure_source,omitempty"`
+	// BillingBasis is what the money means (cash/avoided/unknown). P2 never
+	// claims better than unknown; it is omitted unless the session came from
+	// the wire.
+	BillingBasis string `json:"billing_basis,omitempty"`
+	// PriceCatalogPin is the catalog commit/table date the row was priced
+	// against (#21082), when the source recorded one.
+	PriceCatalogPin string `json:"price_catalog_pin,omitempty"`
 	// FirstActive / LastActive bracket the session in time: the earliest and
 	// latest event timestamps seen while parsing, as unix-milliseconds stamps
 	// (0 when the scanner could not determine them).
@@ -179,6 +203,10 @@ type AgentModelBucket struct {
 	CacheCreate int64 `json:"cache_create"`
 	Messages    int   `json:"messages"`
 	Sessions    int   `json:"sessions"`
+	// MeasureSource names who measured the rows in this bucket. It is empty on
+	// the pre-P2 path (omitted from JSON) and "mixed" when the bucket spans
+	// more than one source.
+	MeasureSource string `json:"measure_source,omitempty"`
 }
 
 type AggregateSummary struct {
@@ -194,6 +222,21 @@ type AggregateSummary struct {
 	ByModelDetail    map[string]*AgentModelBucket `json:"by_model_detail"`
 	Sessions         []SessionSummary             `json:"sessions"`
 	SessionCount     int                          `json:"session_count"`
+	// MeasureSource names the winning source of the total: wire, transcript,
+	// reconciled, or mixed when the total spans more than one source. All P2
+	// provenance fields are empty on the pre-P2 (transcript-only or ledger-off)
+	// path and omitted from JSON, so existing totals are byte-identical.
+	MeasureSource string `json:"measure_source,omitempty"`
+	// MeasureSources is the set of sources a mixed total spans, ascending.
+	MeasureSources []string `json:"measure_sources,omitempty"`
+	// Mixed marks a total that sums rows measured by more than one source, so
+	// the dashboard can show a mixed chip instead of a single-source claim.
+	Mixed bool `json:"measure_mixed,omitempty"`
+	// ByMeasureSource is the per-source token split behind a mixed total.
+	ByMeasureSource map[string]int64 `json:"by_measure_source,omitempty"`
+	// BillingBasis is unknown in P2: the proxy cannot observe whether a
+	// request was metered or subscription-covered.
+	BillingBasis string `json:"billing_basis,omitempty"`
 }
 
 // Diagnostics is the collector's non-secret explanation channel for consumers
@@ -227,12 +270,16 @@ type Collector struct {
 	codexHomesRoot            string
 	sandboxRunHistoryPath     string
 	copilotLiveCaptureSinceMs int64
-	persistPath               string
-	detector                  func(string) string
-	logger                    *slog.Logger
-	mu                        sync.RWMutex
-	latest                    *AggregateSummary
-	errorStreaks              map[string]int
+	// wireLedgerPath, when non-empty, is the ADR-0027 P2 wire ledger to read.
+	// Production sets it only when tokens.wire_ledger.enabled is on; empty
+	// leaves the cumulative sink scan byte-identical.
+	wireLedgerPath string
+	persistPath    string
+	detector       func(string) string
+	logger         *slog.Logger
+	mu             sync.RWMutex
+	latest         *AggregateSummary
+	errorStreaks   map[string]int
 	// claudeTreeErrs is the last error logged per Claude session tree, so a
 	// persistent failure (an unreadable per-UID tree, #19307) is logged once
 	// when it starts and once when it clears, not on every 30s scan.
@@ -301,6 +348,25 @@ func (c *Collector) SetSandboxRunHistoryPath(path string) {
 	c.sandboxRunHistoryPath = path
 }
 
+// SetWireLedgerPath tells the collector to source wire usage from the
+// append-only ledger at path instead of the cumulative inference/copilot sink
+// files (ADR-0027 phase P2, #21094). An empty path (the default) disables the
+// read and leaves the sink scan unchanged. The caller sets a path only when
+// tokens.wire_ledger.enabled is on; the file must also exist for the read to
+// become active, so enabling the knob before any traffic changes no total.
+func (c *Collector) SetWireLedgerPath(path string) {
+	c.mu.Lock()
+	c.wireLedgerPath = path
+	c.mu.Unlock()
+}
+
+// wireLedger returns the configured ledger path ("" when disabled).
+func (c *Collector) wireLedger() string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.wireLedgerPath
+}
+
 func (c *Collector) SetBobSessionsDir(dir string) {
 	c.bobSessionsDir = dir
 }
@@ -364,6 +430,15 @@ func (c *Collector) scan() {
 	c.mergeClineUsage(agg)
 	c.mergeCodexUsage(agg, &diag)
 
+	// ADR-0027 phase P2 (#21094): when the wire ledger is enabled AND the file
+	// exists, it is the wire source. Drop the cumulative inference/copilot sink
+	// sessions first so the same requests are not counted twice; the default
+	// path (knob off, or no ledger yet) leaves the sink scan untouched.
+	wireRows, wireActive := readWireLedger(c.wireLedger(), c.logger)
+	if wireActive {
+		stripWireSinkSessions(agg)
+	}
+
 	if c.claudeSessionsDir != "" {
 		// Shared tree plus every per-agent ~/.claude/projects: since
 		// hivecommons/hive#17031 each agent's transcripts live under its own
@@ -384,6 +459,13 @@ func (c *Collector) scan() {
 		// the deferral predicate knows exactly which (agent, model) pairs the
 		// proxy really captured; every other model keeps its shutdown totals.
 		captured := copilotLiveCapturedFromAggregate(agg)
+		if wireActive {
+			// The sink sessions were just removed, so derive the same predicate
+			// from the ledger. Skipping this would count a session observed from
+			// its start from BOTH the ledger and its shutdown totals (the
+			// $18k -> $394 regression).
+			captured = wireLiveCapturedFromRows(wireRows)
+		}
 		since := c.copilotLiveCaptureSince()
 		for _, tree := range CopilotSessionTrees(c.copilotSessionsDir) {
 			copilotAgg, err := ScanCopilotSessionTree(tree.Dir, CopilotScanOptions{
@@ -434,6 +516,12 @@ func (c *Collector) scan() {
 		} else if sandboxAgg != nil && sandboxAgg.SessionCount > 0 {
 			MergeAggregates(agg, sandboxAgg)
 		}
+	}
+
+	// Merge the wire ledger last: every transcript tree is in agg, so the
+	// per-agent precedence rule sees the complete transcript side.
+	if wireActive {
+		mergeWireLedger(agg, wireRows, c.logger)
 	}
 
 	// Link subagent sessions merged from different trees (a parent in the
@@ -697,6 +785,7 @@ func parseSessionFile(path string, agentDetector func(string) string) (*SessionS
 				TimestampMs: parseTimestampToUnixMilli(entry.Timestamp),
 				Model:       entry.Model,
 				Coalesced:   entry.Coalesced,
+				RequestID:   entry.RequestID,
 				Input:       entry.InputTokens,
 				Output:      entry.OutputTokens,
 				CacheRead:   entry.CacheRead,
