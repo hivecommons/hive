@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-03 (v5.435.0)
+
+### Added
+
+- Omp contributor containers now receive bounded `APPEND_SYSTEM.md` operator instructions from the host ([#21273](https://github.com/hivecommons/hive/issues/21273)).
+
 ## 2026-12-03 (v5.434.1)
 
 ### Fixed
