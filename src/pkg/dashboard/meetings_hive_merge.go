@@ -17,9 +17,9 @@ import (
 // nothing is written.
 
 const (
-	// hiveMergeMaxListed bounds the PRs named in each group.
-	hiveMergeMaxListed = 5
-	// hiveMergeMaxChars bounds the whole brief.
+	// hiveMergeMaxChars bounds the whole brief. The PRs named in each group
+	// are capped by hiveStatusList (hiveStatusMaxListed), like the status
+	// brief's lists.
 	hiveMergeMaxChars = 1400
 	// hiveMergeTextCap truncates one PR's title or blocking reason.
 	hiveMergeTextCap = 80
