@@ -422,6 +422,31 @@ window; `0` disables the floor. The governor log line
 `advisory digest comment written` marks the cycles that really reached GitHub
 (`posted advisory digest` is logged for every healthy cycle, skipped or not).
 
+### Build and instructions footer
+
+Every digest ends with a compact footer identifying what produced it, so a
+reader filing a problem about a report can say which Hive release and which
+instructions shaped it (#21202):
+
+```
+🐝 Hive `5.2.3` (commit `abc1234`) · role `governor` · instructions `scanner-automerge.md, reviewer-queue.md` (sha256 `1a2b3c4d5e6f`) · ACMM L2
+```
+
+- **Hive version and commit** come from the same build stamp that `hive
+  --version`, the hub heartbeat and the dashboard report — no separate
+  environment variable. An unstamped or dev build renders `unknown` or its
+  `0.0.0-dev` fallback explicitly rather than dropping the field.
+- **role** names the flow that rendered the comment. The advisory digest is
+  produced by `governor`, which aggregates findings from every agent.
+- **instructions** names the kick templates of the hive's enabled agents, with
+  a stable hash over the agent→template pairs, plus the ACMM level in effect.
+  Disabled agents do not contribute. Template names are public file names; the
+  footer never carries hostnames, cluster names, agent names or user names,
+  because the digest is posted on a public issue.
+
+The footer is part of the digest body, which is replaced wholesale on every
+write, so regeneration never accumulates duplicate footers.
+
 ## Where the digest is posted
 
 `governor.advisory.target` — default `github`. Chooses which tracker hosts the
