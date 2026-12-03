@@ -40,6 +40,11 @@ func TestStageTrackerLinkUnclaimedPRs(t *testing.T) {
 	}
 	items := []StageTrackerItem{issue(1), issue(2), issue(3)}
 
+	// The contributor queue fills the cache; the tracker only reads it.
+	resolver := s.contributePRLinkResolver()
+	for _, n := range []int{1, 2, 3} {
+		resolver.resolve(context.Background(), "o/r", n)
+	}
 	vouched := s.stageTrackerLinkUnclaimedPRs(items, func(r string) string { return "o/" + r })
 	stageTrackerResolveLinkedPRs(items, func(repo string, n int) bool { return vouched[repo+"#"+strconv.Itoa(n)] })
 
