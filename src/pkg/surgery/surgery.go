@@ -18,6 +18,11 @@
 //     lost defer still leaves a path back to the prior replica count.
 //   - A marker that is still present refuses a second surgery, so two drains
 //     cannot overlap and lose the first one's restore target.
+//   - Begin mirrors the target onto the Deployment's annotations, and Watchdog
+//     (run from its own CronJob) restores a drained hive once the recorded
+//     window has passed. This is the path that survives the drained process:
+//     a defer dies with its pod, and a hive at 0 replicas has no process to
+//     read the PVC marker.
 //
 // Restore is idempotent: if the Deployment is already at or above the recorded
 // count it only clears the marker, and it never scales a running hive down.
@@ -33,6 +38,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/atomicfile"
@@ -67,6 +73,17 @@ const (
 	// DefaultRestoreTimeout bounds the whole restore, measured from a fresh
 	// context so a cancelled edit context cannot also cancel the restore.
 	DefaultRestoreTimeout = 3 * time.Minute
+
+	// AnnotationPriorReplicas, AnnotationWindowEnd and AnnotationSurgeryID
+	// mirror the marker onto the Deployment object itself. The file marker alone
+	// is not enough: a hive that is drained has no process to read it, and a
+	// watchdog that must mount the data volume cannot run on a ReadWriteOnce
+	// PVC while the hive holds it. The Deployment annotation is visible to any
+	// process with get on deployments, needs no volume, and survives the pod
+	// that started the surgery (#21167).
+	AnnotationPriorReplicas = "hive.io/config-surgery-prior-replicas"
+	AnnotationWindowEnd     = "hive.io/config-surgery-window-end"
+	AnnotationSurgeryID     = "hive.io/config-surgery-id"
 
 	// markerFileMode is owner read/write; the marker names a deployment and a
 	// replica count, not a secret.
@@ -105,6 +122,21 @@ type Marker struct {
 type Scaler interface {
 	Replicas(ctx context.Context) (int32, error)
 	Scale(ctx context.Context, replicas int32) error
+}
+
+// DeploymentMeta reads and writes annotations on the Deployment object. It is
+// the side-channel the independent watchdog uses: the restore target lives on
+// the Deployment, not only on the data volume, so a hive at 0 replicas can be
+// restored without a surviving hive process and without mounting the PVC.
+// K8sScaler implements it; a Scaler that does not is still usable, only
+// without the watchdog mirror.
+type DeploymentMeta interface {
+	// Annotations returns the Deployment's annotations (empty when there are
+	// none).
+	Annotations(ctx context.Context) (map[string]string, error)
+	// PatchAnnotations sets each key in set and deletes each key in remove,
+	// leaving every other annotation untouched.
+	PatchAnnotations(ctx context.Context, set map[string]string, remove []string) error
 }
 
 // ErrSurgeryPending is returned by Begin while a marker exists. Callers can
@@ -286,6 +318,52 @@ func NewController(store *Store, scaler Scaler, opts Options) *Controller {
 // Status returns the pending marker, or nil when no surgery is pending.
 func (c *Controller) Status() (*Marker, error) { return c.store.Load() }
 
+// meta returns the Deployment annotation channel when the scaler provides one.
+func (c *Controller) meta() DeploymentMeta {
+	if m, ok := c.scaler.(DeploymentMeta); ok {
+		return m
+	}
+	return nil
+}
+
+// annotateTarget mirrors the restore target onto the Deployment. It must run
+// BEFORE the drain: once the Deployment is at 0 the only processes that could
+// read the PVC marker are gone, and the watchdog's whole job is to find the
+// target on the Deployment itself.
+func (c *Controller) annotateTarget(ctx context.Context, m *Marker) error {
+	meta := c.meta()
+	if meta == nil {
+		c.opts.Logger.Warn("config surgery: scaler cannot record the restore target on the Deployment; an independent watchdog will not see it",
+			"deployment", m.Deployment, "namespace", m.Namespace, "surgery_id", m.ID)
+		return nil
+	}
+	err := meta.PatchAnnotations(ctx, map[string]string{
+		AnnotationPriorReplicas: strconv.Itoa(int(m.PriorReplicas)),
+		AnnotationWindowEnd:     m.WindowEnd.UTC().Format(time.RFC3339),
+		AnnotationSurgeryID:     m.ID,
+	}, nil)
+	if err != nil {
+		return fmt.Errorf("recording the restore target on %s/%s: %w", m.Namespace, m.Deployment, err)
+	}
+	return nil
+}
+
+// clearTarget removes the mirror. It is idempotent and best-effort: a leftover
+// annotation on a running Deployment is harmless (the watchdog clears it), so a
+// failed cleanup must not turn a successful restore into an error.
+func (c *Controller) clearTarget(ctx context.Context) {
+	meta := c.meta()
+	if meta == nil {
+		return
+	}
+	if err := meta.PatchAnnotations(ctx, nil, []string{
+		AnnotationPriorReplicas, AnnotationWindowEnd, AnnotationSurgeryID,
+	}); err != nil {
+		c.opts.Logger.Warn("config surgery: could not clear the restore-target annotations; the watchdog will clear them on its next pass",
+			"deployment", c.opts.Deployment, "namespace", c.opts.Namespace, "error", err)
+	}
+}
+
 // Begin records the current replica count, writes the durable marker and then
 // scales the Deployment to 0. It refuses to start while another marker exists
 // (ErrSurgeryPending), and it never records 0 as the restore target: a
@@ -328,6 +406,13 @@ func (c *Controller) Begin(ctx context.Context) (*Marker, error) {
 		"deployment", m.Deployment, "namespace", m.Namespace,
 		"surgery_id", m.ID, "prior_replicas", m.PriorReplicas,
 		"window_end", m.WindowEnd.Format(time.RFC3339))
+	if err := c.annotateTarget(ctx, m); err != nil {
+		// Refuse to drain without the on-Deployment mirror: the independent
+		// watchdog would have no target to restore, which is exactly the hole
+		// #21167 left open. Drop the marker so no surgery is left pending.
+		_ = c.store.Remove()
+		return nil, err
+	}
 	if err := c.scale(ctx, 0); err != nil {
 		// The drain did not complete. Try to put the Deployment back and drop
 		// the marker; if that also fails, keep the marker so the next start
@@ -360,7 +445,13 @@ func (c *Controller) Restore(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	if m == nil {
-		return false, nil
+		// The marker file lives on the data volume; an operator running this
+		// from a pod without that volume still needs a working restore. Fall
+		// back to the Deployment annotation mirror.
+		m = c.markerFromAnnotations(ctx)
+		if m == nil {
+			return false, nil
+		}
 	}
 	if m.Deployment != "" && m.Deployment != c.opts.Deployment {
 		return false, fmt.Errorf("pending surgery is for deployment %s but this hive is %s; refusing to touch it",
@@ -370,7 +461,36 @@ func (c *Controller) Restore(ctx context.Context) (bool, error) {
 		return false, fmt.Errorf("pending surgery is for namespace %s but this hive is %s; refusing to touch it",
 			m.Namespace, c.opts.Namespace)
 	}
-	return c.restore(ctx)
+	return c.restoreMarker(ctx, m)
+}
+
+// markerFromAnnotations rebuilds the restore target from the Deployment when
+// the volume marker is unavailable. A missing or malformed annotation is nil,
+// not an error: there is simply nothing to restore.
+func (c *Controller) markerFromAnnotations(ctx context.Context) *Marker {
+	meta := c.meta()
+	if meta == nil {
+		return nil
+	}
+	anns, err := meta.Annotations(ctx)
+	if err != nil {
+		c.opts.Logger.Warn("config surgery: could not read the Deployment annotations for a restore",
+			"deployment", c.opts.Deployment, "namespace", c.opts.Namespace, "error", err)
+		return nil
+	}
+	prior, windowEnd, id := restoreTarget(anns, nil)
+	if prior < 1 {
+		return nil
+	}
+	return &Marker{
+		Version:       MarkerVersion,
+		ID:            id,
+		Deployment:    c.opts.Deployment,
+		Namespace:     c.opts.Namespace,
+		PriorReplicas: prior,
+		WindowEnd:     windowEnd,
+		Phase:         PhaseEditing,
+	}
 }
 
 func (c *Controller) restore(ctx context.Context) (bool, error) {
@@ -378,6 +498,10 @@ func (c *Controller) restore(ctx context.Context) (bool, error) {
 	if err != nil || m == nil {
 		return false, err
 	}
+	return c.restoreMarker(ctx, m)
+}
+
+func (c *Controller) restoreMarker(ctx context.Context, m *Marker) (bool, error) {
 	target := m.PriorReplicas
 	if target < 1 {
 		target = 1
@@ -394,6 +518,7 @@ func (c *Controller) restore(ctx context.Context) (bool, error) {
 		if err := c.store.Remove(); err != nil {
 			return false, err
 		}
+		c.clearTarget(ctx)
 		return false, nil
 	}
 	if err := c.scale(ctx, target); err != nil {
@@ -406,8 +531,10 @@ func (c *Controller) restore(ctx context.Context) (bool, error) {
 	if err := c.store.Remove(); err != nil {
 		// The scale landed; the marker is now stale but Restore is idempotent
 		// and will only clear it next time. Surface the error.
+		c.clearTarget(ctx)
 		return true, err
 	}
+	c.clearTarget(ctx)
 	return true, nil
 }
 
@@ -451,6 +578,7 @@ func (c *Controller) Recover(ctx context.Context) (Outcome, error) {
 		if err := c.store.Remove(); err != nil {
 			return OutcomeNone, err
 		}
+		c.clearTarget(ctx)
 		return OutcomeCleared, nil
 	}
 	scaled, err := c.restore(ctx)
@@ -490,10 +618,16 @@ func Run(ctx context.Context, c *Controller, edit func(context.Context) error) (
 // itself (the caller decides whether the result is acceptable). It stops early
 // when the context is done.
 func (c *Controller) scale(ctx context.Context, replicas int32) error {
+	return scaleWithRetry(ctx, c.scaler, c.opts, replicas)
+}
+
+// scaleWithRetry is the shared bounded retry used by the controller and the
+// watchdog. It stops early when the context is done.
+func scaleWithRetry(ctx context.Context, scaler Scaler, opts Options, replicas int32) error {
 	var err error
-	for attempt := 0; attempt < c.opts.Attempts; attempt++ {
+	for attempt := 0; attempt < opts.Attempts; attempt++ {
 		if attempt > 0 {
-			c.opts.Sleep(ctx, c.opts.Backoff)
+			opts.Sleep(ctx, opts.Backoff)
 		}
 		if cerr := ctx.Err(); cerr != nil {
 			if err != nil {
@@ -501,12 +635,12 @@ func (c *Controller) scale(ctx context.Context, replicas int32) error {
 			}
 			return cerr
 		}
-		if err = c.scaler.Scale(ctx, replicas); err == nil {
+		if err = scaler.Scale(ctx, replicas); err == nil {
 			return nil
 		}
-		c.opts.Logger.Warn("config surgery scale attempt failed",
-			"deployment", c.opts.Deployment, "namespace", c.opts.Namespace,
-			"replicas", replicas, "attempt", attempt+1, "attempts", c.opts.Attempts, "error", err)
+		opts.Logger.Warn("config surgery scale attempt failed",
+			"deployment", opts.Deployment, "namespace", opts.Namespace,
+			"replicas", replicas, "attempt", attempt+1, "attempts", opts.Attempts, "error", err)
 	}
 	return err
 }
