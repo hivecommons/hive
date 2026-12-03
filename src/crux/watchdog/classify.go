@@ -2,6 +2,7 @@ package watchdog
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -140,6 +141,12 @@ func paneMatchesAny(pane string, patterns []string) bool {
 	return false
 }
 
+// connectorsPermissionWarningRe matches Copilot CLI's optional Connectors
+// warning (#21144), which says "Run /login again" but concerns a plugin
+// permission, not inference auth. It mirrors the agent package's exemption and
+// must match the whole line so a real login prompt is never hidden.
+var connectorsPermissionWarningRe = regexp.MustCompile(`(?i)^\s*(?:[!⚠]\x{FE0F}?\s*)?run /login again to use connectors\.\s*your saved github authorization is missing the write:plugin_gateway_connections permission\.?\s*$`)
+
 // authScreenTailLines bounds where a real login prompt is looked for: it sits
 // at the bottom of the pane, while source/grep output scrolls through above.
 const authScreenTailLines = 15
@@ -152,6 +159,9 @@ func paneShowsAuthScreen(pane string) bool {
 		lines = lines[len(lines)-authScreenTailLines:]
 	}
 	for _, line := range lines {
+		if connectorsPermissionWarningRe.MatchString(line) {
+			continue
+		}
 		for _, p := range authScreenPatterns {
 			if strings.Contains(line, p) && !authHitIsSourceText(line, p) {
 				return true
