@@ -1027,6 +1027,14 @@ type ContributeWSHub struct {
 	handlers   sync.WaitGroup
 	activityMu sync.RWMutex
 	activity   []ActivityEntry
+	// activitySaveMu serializes saveActivity end to end (snapshot, temp write,
+	// rename). addActivity persists on a fresh goroutine per entry, so a burst of
+	// joins/leaves used to run several saves at once; without this lock they
+	// shared one temp file, the first rename consumed it and the rest failed with
+	// ENOENT (hivecommons/hive#21138), and a save holding an older snapshot could
+	// commit after a newer one. Taking the snapshot under this lock means the
+	// last save to commit always carries the newest feed.
+	activitySaveMu sync.Mutex
 	// absorbedReconnects counts flaps collapsed by absorbReconnectFlapLocked
 	// (kubestellar/hive#5151), so a contributor bouncing stays countable after its
 	// feed rows stop being written. Guarded by activityMu alongside activity itself.
@@ -1345,6 +1353,8 @@ func (h *ContributeWSHub) saveActivity() {
 	if h != nil && !h.persistActivity {
 		return
 	}
+	h.activitySaveMu.Lock()
+	defer h.activitySaveMu.Unlock()
 	h.activityMu.RLock()
 	entries := make([]ActivityEntry, len(h.activity))
 	copy(entries, h.activity)
@@ -1354,18 +1364,44 @@ func (h *ContributeWSHub) saveActivity() {
 		return
 	}
 	path := h.activityPath()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		h.logger.Warn("[contribute-ws] activity directory creation failed", "error", err)
 		return
 	}
-	tmpPath := path + ".tmp"
-	if err := os.WriteFile(tmpPath, data, 0o644); err != nil {
+	// A UNIQUE temp name (the #5625 idiom): activitySaveMu only serializes
+	// this hub, and a hub replaced by the admin reset can still have a save in
+	// flight against the same path, so a fixed "<path>.tmp" could again be
+	// renamed out from under a concurrent writer.
+	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".*.tmp")
+	if err != nil {
 		h.logger.Warn("[contribute-ws] activity write failed", "error", err)
+		return
+	}
+	tmpPath := tmp.Name()
+	committed := false
+	defer func() {
+		if !committed {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	_, writeErr := tmp.Write(data)
+	if writeErr == nil {
+		// CreateTemp makes 0600; keep the feed's historical 0644.
+		writeErr = tmp.Chmod(0o644)
+	}
+	if closeErr := tmp.Close(); writeErr == nil {
+		writeErr = closeErr
+	}
+	if writeErr != nil {
+		h.logger.Warn("[contribute-ws] activity write failed", "error", writeErr)
 		return
 	}
 	if err := os.Rename(tmpPath, path); err != nil {
 		h.logger.Warn("[contribute-ws] activity rename failed", "error", err)
+		return
 	}
+	committed = true
 }
 
 func (h *ContributeWSHub) activityPath() string {

@@ -87,9 +87,10 @@ func forgejoSweeperFor(cfg *config.Config, deps forgejoSweepDeps) *forgesweep.Sw
 		if shared := strings.TrimSpace(in.ContributorLogin); shared != "" {
 			contributorLogins = append(contributorLogins, shared)
 		}
-		// Per-contributor Forgejo users are still contributor relay accounts:
-		// their automerge label is no release and their PRs are not trusted,
-		// exactly like the shared user (#20827).
+		// A per-contributor Forgejo user identifies one person for claims and
+		// assignment (#21125), but it is still a relay account here: its
+		// automerge label, approval or authored PR is never a release or
+		// close-on-merge trust, exactly like the shared user (#20827).
 		contributorLogins = append(contributorLogins, in.ContributorIdentityLogins()...)
 	}
 	s := &forgesweep.Sweeper{

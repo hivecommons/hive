@@ -100,15 +100,17 @@ func TestLedgerSave_MkdirFailureWarnsAndReturns(t *testing.T) {
 // "<path>.tmp" slot with a DIRECTORY, so the ledgers using the
 // WriteFile-then-Rename idiom fail at the write. The final path must stay
 // absent — a write failure must never dirty the committed file.
-// (task-leases is excluded: its #5625 CreateTemp idiom has no fixed temp name
-// to occupy, and its temp/rename failures are pinned in
-// contribute_lease_persist_test.go.)
+// (task-leases and activity are excluded: their #5625 CreateTemp idiom has no
+// fixed temp name to occupy; the leases' temp/rename failures are pinned in
+// contribute_lease_persist_test.go, activity's in
+// contribute_ws_activity_save_test.go.)
 func TestLedgerSave_TempWriteFailureWarnsAndReturns(t *testing.T) {
 	dir := t.TempDir()
 	h := ledgerHub(dir)
 
 	saves := ledgerSaves(h)
 	delete(saves, "task-leases")
+	delete(saves, "activity")
 	for name, tc := range saves {
 		t.Run(name, func(t *testing.T) {
 			if err := os.MkdirAll(tc.path+".tmp", 0o755); err != nil {
