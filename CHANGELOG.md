@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-03 (v5.426.1)
+
+### Fixed
+
+- An agent runtime whose pluk logs directory (`/var/run/pluk/logs`) is not writable by the hive process no longer logs `pluk log file setup failed` on every agent launch ([#21173](https://github.com/hivecommons/hive/issues/21173)). That condition belongs to the deployment, not the session, so it is now reported once, at WARN, naming the directory, the hive uid and the fix, and at DEBUG afterwards; it had been tripping the repeated-error self-report (6 in ten minutes on hive-tall-frog). The pane shell that creates the log in that case now runs under umask `0007`, so the log it creates is `0660` and peer agents (`hive-panes`) can still read it, where the pane's own `0077` umask used to leave it `0600`. Other per-session log setup failures still WARN every time.
+
 ## 2026-12-03 (v5.426.0)
 
 ### Added
