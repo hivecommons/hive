@@ -11,6 +11,21 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-03 (v5.426.0)
+
+### Added
+
+- Sessions: the hive can now create a jam session server-side (`CreateJamSession` on the dashboard server) - a shared session every role may watch and every read-write user may type into, seeded with files under `.hive/inbox` plus the fixed instruction, captured by pluk once running, and fed lines through the same idle-gated queued-Send path as the dashboard's Send (`SendJamInput`). The meeting persona's Betty ↔ Spek design relay is built on it; the session is residual and stays after a meeting ends.
+- Sessions: the runtime can now attach pluk capture to a user session (`AttachPluk`), piping its pane through `pluk watch --include-raw` into `/var/run/pluk/logs/hive-sess-<id>.jsonl` the same way agent sessions are captured, so hive-side consumers can follow a session's CLI without attaching to its tmux socket; the log is created symlink-safe and handed to the session uid (append) and the hive's reader group (read), since the session uid cannot write the shared dev:node logs directory.
+
+### Changed
+
+- Betty's spoken acknowledgements while researching now rotate through ten phrases instead of four, so consecutive questions sound less repetitive in a live meeting.
+
+### Fixed
+
+- Config surgery: the break-glass drain that scales a hive Deployment to 0 now owns its restore. `hive config-surgery begin|restore|status|run` records the prior replica count in a durable `/data/.config-surgery.json` marker before draining, always restores in a bounded, retried `defer`, consumes a marker left by a killed process on the next start, refuses a second surgery while one is pending, and never records 0 as the restore target - so a temporary edit pod exiting can no longer leave a hive at 0 replicas serving 503 (#21167).
+
 ## 2026-12-03 (v5.425.2)
 
 ### Fixed
