@@ -51,6 +51,12 @@ type Reply struct {
 	// loud; Text is then posted in chat once (the intro: a short spoken
 	// greeting with the full introduction in chat), never both in full.
 	Spoken string `json:"spoken,omitempty"`
+	// Streamed marks a voice reply whose sentences were already spoken
+	// through the streaming path: the session records Text as delivered
+	// without speaking it again. StreamRest posts Text in chat as well
+	// (the answer went on past the spoken caps).
+	Streamed   bool `json:"streamed,omitempty"`
+	StreamRest bool `json:"stream_rest,omitempty"`
 	// Question is the line the reply answers, when there is one.
 	Question string `json:"question,omitempty"`
 	// VoiceWanted records that the request was spoken or asked for a
@@ -121,6 +127,12 @@ type Settings struct {
 	// addressed by voice and will answer (meetings.listening_tone). Off in
 	// the zero value; the live wiring sets it from the config, default on.
 	ListeningTone bool
+	// StreamReplies speaks a spoken answer sentence by sentence while the
+	// model is still generating it (meetings.stream_replies). Off in the
+	// zero value; the live wiring sets it from the config, default on.
+	// A model or session that cannot stream falls back to the ordinary
+	// reply path.
+	StreamReplies bool
 	// OneOnOne is the 1:1 mode (oneonone.go): auto, always or never. Empty
 	// is auto.
 	OneOnOne string
@@ -252,6 +264,10 @@ type Engine struct {
 	paused atomic.Bool
 	// onSkip observes a question dropped for budget; set before Start.
 	onSkip func(BudgetSkip)
+	// onSpeakStream speaks one sentence of a reply mid-generation through
+	// the session's queued say; set before Start by the live session. Nil
+	// disables streaming.
+	onSpeakStream func(context.Context, string) bool
 
 	startOnce sync.Once
 	closeOnce sync.Once
@@ -362,6 +378,14 @@ func (e *Engine) Close() {
 
 // Replies is where the engine's replies arrive.
 func (e *Engine) Replies() <-chan Reply { return e.out }
+
+// SetStreamSpeak gives the engine the session's streaming speech path: a
+// sentence of a spoken answer is passed to fn as soon as it is generated,
+// and fn reports whether it could be spoken. nil turns streaming off. Set
+// it before Start.
+func (e *Engine) SetStreamSpeak(fn func(context.Context, string) bool) {
+	e.onSpeakStream = fn
+}
 
 // Observe queues one transcript or chat line without blocking.
 func (e *Engine) Observe(l Line) {
