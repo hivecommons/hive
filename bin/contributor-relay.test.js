@@ -2202,6 +2202,25 @@ test('omp container staging ships models.yml narrowed to the selected custom pro
   }
 });
 
+test('omp container staging keeps a provider named only by the enabled prewalk target', () => {
+  if (ompBackend.sqliteBackend() !== 'node:sqlite') return;
+  const tmpDir = fs.mkdtempSync(path.join(__dirname, '..', '.relay-test-tmp', 'omp-stage-'));
+  try {
+    const hostOmp = path.join(tmpDir, 'host-omp');
+    const agentDir = makeFakeOmpHome(hostOmp, { providers: ['openai-codex', 'box', 'other'] });
+    fs.writeFileSync(path.join(agentDir, 'models.yml'), 'providers:\n  box:\n    baseUrl: http://127.0.0.1:8080/v1\n  other:\n    baseUrl: https://other.example/v1\n');
+    for (const enabled of [true, false]) {
+      fs.writeFileSync(path.join(agentDir, 'config.yml'), `${OMP_CONFIG_YML}prewalk:\n  enabled: ${enabled}\n  into: box/q\n`);
+      const stage = path.join(tmpDir, `stage-${enabled}`);
+      ompBackend.stageOmp(hostOmp, stage, 'openai-codex/gpt-5.6-luna');
+      const staged = fs.readFileSync(path.join(stage, 'agent', 'models.yml'), 'utf8');
+      assert.strictEqual(staged.includes('  box:'), enabled);
+      assert.ok(!staged.includes('  other:'));
+      assert.deepStrictEqual(providersIn(path.join(stage, 'agent', 'agent.db')), enabled ? ['box', 'openai-codex'] : ['openai-codex']);
+    }
+  } finally { fs.rmSync(tmpDir, { recursive: true, force: true }); }
+});
+
 test('omp container staging narrows the store through the sqlite3 CLI when node:sqlite is unavailable', () => {
   if (ompBackend.sqliteBackend() !== 'node:sqlite') { console.log('SKIP: node:sqlite unavailable on this Node; omp staging not exercised'); return; }
   const cli = require('child_process').spawnSync('sqlite3', ['-version'], { encoding: 'utf8' });
@@ -2809,7 +2828,7 @@ test('omp host networking: --needs-host-network exits 0 with the reason for a lo
     r = run(path.join(root, 'missing'));
     assert.strictEqual(r.status, 1, 'no config keeps bridge networking');
     assert.strictEqual(r.stdout, 'no omp model names a provider (provider/model), so none is known to be served on this host\n');
-    const hostedPrewalk = makeOmpNetworkHome('modelRoles:\n  default: openai-codex/gpt-6-luna:max\n  smol: openai-codex/gpt-6-luna:low\nprewalk:\n  enabled: true\n');
+    const hostedPrewalk = makeOmpNetworkHome('modelRoles:\n  default: openai-codex/gpt-6-luna:max\n  smol: ollama/qwen3:8b\nprewalk:\n  enabled: true\n  "into": openai-codex/gpt-6-luna:low\n');
     try {
       r = run(hostedPrewalk);
       assert.strictEqual(r.status, 1, 'a hosted primary and a hosted prewalk target keep bridge networking');

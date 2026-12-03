@@ -125,26 +125,35 @@ function configModelRoles(configFile) {
   return configMapping(configFile, 'modelRoles').map(({ key, value }) => ({ role: key, value }));
 }
 
-// configMapping returns the scalar entries of one top-level mapping in
-// config.yml (`modelRoles:`, `prewalk:`) as [{ key, value }], quotes
-// stripped; [] when the file or the mapping is missing. The same small YAML
-// subset as configModelRoleProviders: nested mappings are skipped.
-function configMapping(configFile, name) {
+// Read direct children of a block mapping. For prewalk, an unsupported
+// mapping must not look like a missing `into` and select the local default.
+function configMapping(configFile, name, { strict = false } = {}) {
   let text;
   try { text = fs.readFileSync(configFile, 'utf8'); } catch (_) { return []; }
   const entries = [];
-  const header = new RegExp(`^${name}:\\s*$`);
+  const field = /^([A-Za-z0-9_-]+|"[A-Za-z0-9_-]+"|'[A-Za-z0-9_-]+'):(?:\s+|$)(.*)$/;
   let inMapping = false;
+  let childIndent = -1;
   for (const rawLine of text.split('\n')) {
-    const line = rawLine.replace(/\s+#.*$/, '').replace(/\r$/, '');
-    if (line.trim() === '') continue;
-    if (header.test(line)) { inMapping = true; continue; }
-    if (inMapping) {
-      if (!/^\s/.test(line)) { inMapping = false; continue; }
-      const m = /^\s+([A-Za-z0-9_-]+):\s*(.+?)\s*$/.exec(line);
-      if (!m) continue;
-      entries.push({ key: m[1], value: m[2].replace(/^["']|["']$/g, '') });
+    const line = rawLine.trimEnd();
+    const body = line.trimStart().replace(/\s+#.*$/, '');
+    if (!body || body.startsWith('#')) continue;
+    const indent = line.length - line.trimStart().length;
+    if (indent === 0) {
+      const m = field.exec(body);
+      inMapping = !!m && unquoteYamlKey(m[1]) === name;
+      if (inMapping && strict && (m[2] || entries.length)) return [];
+      if (inMapping && m[2]) inMapping = false;
+      childIndent = -1;
+      continue;
     }
+    if (!inMapping) continue;
+    if (childIndent < 0) childIndent = indent;
+    if (indent > childIndent) continue;
+    const m = field.exec(body);
+    if (strict && (!m || indent < childIndent)) return [];
+    if (!m) continue;
+    entries.push({ key: unquoteYamlKey(m[1]), value: unquoteYamlKey(m[2]), raw: m[2] });
   }
   return entries;
 }
@@ -153,6 +162,19 @@ function configMapping(configFile, name) {
 function unquoteYamlKey(key) {
   const m = /^(["'])(.*)\1$/.exec(key);
   return m ? m[2] : key;
+}
+
+function configRoleValue(roles, name) {
+  // The last entry wins, matching the relay's parseOmpConfig.
+  return roles.findLast((r) => r.role === name)?.value ?? '';
+}
+
+function ompPrewalkTarget(configFile, roles) {
+  const settings = new Map(configMapping(configFile, 'prewalk', { strict: true }).map((entry) => [entry.key, entry]));
+  if (!['true', 'True', 'TRUE'].includes(settings.get('enabled')?.raw)) return null;
+  const into = settings.get('into')?.value ?? '@smol';
+  const target = into.startsWith('@') ? configRoleValue(roles ?? configModelRoles(configFile), into.slice(1)) : into;
+  return { into, target };
 }
 
 // splitModelsYml splits omp's models.yml into its `providers:` children with
@@ -430,20 +452,20 @@ function physicalResidueCount(dbFile, blobs) {
 
 // ompProviderSelection decides which providers' credentials a run needs.
 //   source 'model+config' — AGENT_MODEL named a provider and config.yml also
-//                           names providers (advisor, etc.); keep the union.
+//                           names providers (advisor, prewalk, etc.); keep the union.
 //   source 'model'        — AGENT_MODEL named the only provider.
-//   source 'config'       — no provider in AGENT_MODEL; keep modelRoles.
+//   source 'config'       — no provider in AGENT_MODEL; use config.yml.
 //   source 'none'         — nothing selects a provider; nothing is narrowed.
 function ompProviderSelection(model, configFile) {
   const fromModel = parseOmpProvider(model);
-  const fromConfig = configModelRoleProviders(configFile, { includeDefault: !fromModel });
-  const fuzzyModel = typeof model === 'string' && model.trim() !== '';
-  const extraConfig = fromModel ? fromConfig.filter((p) => p !== fromModel) : fromConfig;
-  const providers = Array.from(new Set([...(fromModel ? [fromModel] : []), ...extraConfig])).sort();
-  if (fromModel && extraConfig.length) return { source: 'model+config', providers, primaryProvider: fromModel, fuzzyModel: false };
-  if (fromModel) return { source: 'model', providers, primaryProvider: fromModel, fuzzyModel: false };
-  if (fromConfig.length) return { source: 'config', providers: fromConfig, primaryProvider: '', fuzzyModel };
-  return { source: 'none', providers: [], primaryProvider: '', fuzzyModel };
+  const selected = new Set(configModelRoleProviders(configFile, { includeDefault: !fromModel }));
+  const prewalkProvider = parseOmpProvider(ompPrewalkTarget(configFile)?.target);
+  if (prewalkProvider) selected.add(prewalkProvider);
+  if (fromModel) selected.add(fromModel);
+  const providers = [...selected].sort();
+  const source = fromModel ? (providers.length > 1 ? 'model+config' : 'model') : (providers.length ? 'config' : 'none');
+  const fuzzyModel = !fromModel && typeof model === 'string' && model.trim() !== '';
+  return { source, providers, primaryProvider: fromModel || '', fuzzyModel, ...(prewalkProvider && { prewalkProvider }) };
 }
 
 // ── Host networking (contribute-hive, container mode) ───────────────────────
@@ -517,40 +539,22 @@ function isLoopbackUrl(raw) {
   return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host);
 }
 
-// ompHostNetworkDecision returns { needed, model, provider, role, reason }.
-// `needed` is true when the primary or, with prewalk on, the prewalk target is
-// local (rules above). `model`/`provider`/`role` name the model that decided:
-// the local one when needed, else the primary ('' when nothing is selected).
-// `reason` is the human explanation printed at launch, '' when not needed.
+// Report the local model that decided, or name the primary and prewalk
+// models considered when neither one is known to be local.
 function ompHostNetworkDecision(ompDir, model) {
   const agentDir = ompAgentDir(ompDir);
   const configFile = path.join(agentDir, 'config.yml');
   const out = { needed: false, model: '', provider: '', role: '', reason: '' };
   const roles = configModelRoles(configFile);
-  // The LAST entry wins, as in a YAML loader and the relay's
-  // parseOmpConfig, so this decides on the model the relay reports.
-  const roleValue = (name) => {
-    const role = roles.filter((r) => r.role === name).pop();
-    return role ? role.value : '';
-  };
-  let primary = '';
-  if (typeof model === 'string' && model.trim() !== '') {
-    // An explicit AGENT_MODEL is the primary for this run, config.yml's
-    // default is not; a fuzzy one names no provider, so it decides nothing.
-    if (parseOmpProvider(model)) primary = model.trim();
-  } else {
-    primary = roleValue('default');
-  }
+  const primary = (typeof model === 'string' && model.trim()) || configRoleValue(roles, 'default');
   const primaryLocal = localModelDecision(agentDir, primary);
   if (primaryLocal.provider) {
     Object.assign(out, primaryLocal, { role: 'primary' });
     if (out.needed) return out;
   }
-  const prewalk = configMapping(configFile, 'prewalk');
-  const setting = (key) => { const e = prewalk.filter((p) => p.key === key).pop(); return e ? e.value : ''; };
-  if (!/^(true|yes|on)$/i.test(setting('enabled'))) return out;
-  const into = setting('into') || '@smol';
-  const target = into.startsWith('@') ? roleValue(into.slice(1)) : into;
+  const prewalk = ompPrewalkTarget(configFile, roles);
+  if (!prewalk) return out;
+  const { into, target } = prewalk;
   const targetLocal = localModelDecision(agentDir, target);
   if (targetLocal.needed) {
     Object.assign(out, targetLocal, {
@@ -685,9 +689,10 @@ function describeLines(report) {
   }
   if (report.storedProviders.length) {
     lines.push(`  signed-in providers: ${report.storedProviders.join(', ')}`);
+    const configSource = report.selection.prewalkProvider ? 'config.yml modelRoles or prewalk.into' : 'config.yml modelRoles';
     const how = report.selection.source === 'model' ? 'AGENT_MODEL'
-      : report.selection.source === 'model+config' ? 'AGENT_MODEL + config.yml modelRoles'
-      : report.selection.source === 'config' ? 'config.yml modelRoles' : 'no selection, all kept';
+      : report.selection.source === 'model+config' ? `AGENT_MODEL + ${configSource}`
+      : report.selection.source === 'config' ? configSource : 'no selection, all kept';
     lines.push(`  container mode stages: ${report.keptProviders.length ? report.keptProviders.join(', ') : '(none)'} (selected by ${how})`);
   }
   if (report.configuredProviders.length) {
