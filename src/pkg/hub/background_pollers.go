@@ -35,6 +35,9 @@ func (s *HubServer) StartBackgroundPollers(ctx context.Context) <-chan struct{} 
 			poller(ctx)
 		}()
 	}
+	// Recover any provisioning job lost with the previous process's in-memory
+	// queue BEFORE the watcher starts timing records out (#21226).
+	s.reconcileProvisioningQueue()
 	start(s.startProvisionWatcher)
 	start(s.StartLatestSHAPoller)
 	// Periodically probe every spoke's unauthenticated /api/status and alert

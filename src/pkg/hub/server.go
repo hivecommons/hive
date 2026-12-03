@@ -1028,20 +1028,28 @@ type HubServer struct {
 	openGateProbe func(ctx context.Context, base string) int
 
 	// webhookNoSecretOnce limits the missing-webhook-secret warning to once per process (#13666).
-	webhookNoSecretOnce  sync.Once
-	selfExperimentFlags  sync.Map // hive ID -> nous.SelfFlagAssignment; restart fails closed
-	mux                  *http.ServeMux
-	mailReply            *mailReplier // nil unless the reply DKIM key is configured (#18746)
-	ask                  *hubAsk      // nil unless Ask AI help is enabled and configured (#19180)
-	registry             Registry
-	mu                   sync.RWMutex
-	logger               *slog.Logger
-	hostedPodMu          sync.RWMutex
-	hostedPodIncidents   map[string]hostedPodIncident
-	hostedPodNotified    map[string]time.Time
-	activity             activityStore       // per-hive activity digests, memory only (#15951); leaf lock
-	publicActivity       publicActivityCache // short-TTL anonymous activity body (#16111)
-	saveCh               chan struct{}
+	webhookNoSecretOnce sync.Once
+	selfExperimentFlags sync.Map // hive ID -> nous.SelfFlagAssignment; restart fails closed
+	mux                 *http.ServeMux
+	mailReply           *mailReplier // nil unless the reply DKIM key is configured (#18746)
+	ask                 *hubAsk      // nil unless Ask AI help is enabled and configured (#19180)
+	registry            Registry
+	mu                  sync.RWMutex
+	logger              *slog.Logger
+	hostedPodMu         sync.RWMutex
+	hostedPodIncidents  map[string]hostedPodIncident
+	hostedPodNotified   map[string]time.Time
+	activity            activityStore       // per-hive activity digests, memory only (#15951); leaf lock
+	publicActivity      publicActivityCache // short-TTL anonymous activity body (#16111)
+	saveCh              chan struct{}
+	// provisionState* are the in-memory half of the provisioning recovery
+	// markers (provision_recovery.go). The hive record is the durable source of
+	// truth (provision_attempt_at / provision_requeues); these maps only stop
+	// this process from re-requeuing a job it has already queued or attempted
+	// while the record write or the worker pickup is still in flight.
+	provisionStateMu     sync.Mutex
+	provisionAttempts    map[string]time.Time
+	provisionRequeued    map[string]time.Time
 	githubActivityFeed   *GitHubActivityFeed
 	githubActivityMu     sync.Mutex
 	githubActivityCtx    context.Context

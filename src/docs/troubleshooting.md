@@ -205,6 +205,43 @@ Hosted hives that never complete setup or go inactive are **reaped on a timer**:
 
 On GitHub Enterprise, a 404 from the install link usually means the hive is pointed at github.com instead of your GHE host (or vice versa) — check which source control host is configured under Governor Config → Forge App.
 
+### A new hive is stuck in `provisioning` after a hub restart
+
+The hub's provisioning queue is in memory, so a hub restart can drop a job that
+was queued but had not started yet. The hive record under
+`/data/saas/hives/<id>/meta.json` is the source of truth for recovery, and the
+hub recovers automatically:
+
+- On startup, before the provision watcher starts timing anything out, the hub
+  scans records that are still `status: "provisioning"` with no
+  `dashboard_token_hash`. A record whose deployment is already serving one
+  replica is marked `running` and is **not** re-applied. Any other such record
+  is requeued once, using the same idempotent manifests.
+- A job records `provision_attempt_at` when it actually starts. The five-minute
+  timeout applies only to a record with an attempt marker; a record with no
+  attempt is requeued instead of being failed.
+- Recovery is bounded by `provision_requeues`. After three requeues a record is
+  marked `error` instead of being retried forever.
+
+The record's `error` text tells you which path ran:
+
+| `error` | Meaning |
+|---|---|
+| `provisioning queue lost; requeued` | The job never started (typically a hub restart) and is back on the queue. Transient. |
+| `requeue failed: provisioning retries exhausted` | The record was requeued the maximum number of times without ever starting. Escalate: inspect hub logs for repeated restarts or an unreachable cluster. |
+| `requeue failed: no cluster config for <id>` | The record names a cluster that is not in `/data/saas/clusters.json`. Fix the cluster registry, then delete and recreate the hive. |
+| `provisioning timed out` | A provision attempt actually ran and did not converge within five minutes. This is a real apply failure, not a lost queue entry. |
+
+Diagnose with:
+
+```bash
+kubectl -n <hub-namespace> exec <hub-pod> -- cat /data/saas/hives/<id>/meta.json
+```
+
+Look at `status`, `error`, `provision_attempt_at`, `provision_requeues`, and
+`dashboard_token_hash`. A queued-but-never-started record has an empty
+`provision_attempt_at` and no `dashboard_token_hash`.
+
 ## A hive Deployment is stuck at 0 replicas after config surgery
 
 A break-glass config edit drained the Deployment and the restore did not fire
