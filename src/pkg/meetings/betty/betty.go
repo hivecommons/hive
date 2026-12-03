@@ -496,6 +496,11 @@ func (e *Engine) FollowUpIn(query, summary string, voice bool) {
 				text = clipFn(out)
 			}
 		}
+		if e.paused.Load() {
+			// A pause holds the report too (pause.go); the research ran.
+			e.drop("paused")
+			return
+		}
 		select {
 		case e.out <- Reply{Kind: kind, Text: text, Trigger: TriggerFollowUp, Question: query, VoiceWanted: voice,
 			Timing: &Timing{HeardAt: e.d.Now(), Source: SourceResearch}}:
