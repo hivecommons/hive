@@ -1882,6 +1882,7 @@
     // Human-facing badge label + accent color per kind.
     const GATEWAY_KIND_META = {
       openrouter: { label: 'OpenRouter', color: 'var(--cyan)' },
+      groq:       { label: 'Groq',       color: 'var(--orange, #fb923c)' },
       litellm:    { label: 'LiteLLM',    color: 'var(--accent)' },
       vllm:       { label: 'vLLM',       color: 'var(--green)' },
       'llm-d':    { label: 'llm-d',      color: 'var(--purple, #a78bfa)' },

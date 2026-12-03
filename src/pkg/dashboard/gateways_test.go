@@ -96,6 +96,42 @@ func TestGatewaysUpsert_StoresKeyAsFileRef(t *testing.T) {
 	}
 }
 
+// TestGatewaysUpsert_AcceptsGroqPreset verifies the add-gateway form's Groq
+// preset survives the upsert. The preset (kind "groq", the OpenAI-compatible
+// api.groq.com endpoint) was offered by the form while validGatewayKinds
+// rejected it, so every Groq save died with "invalid gateway kind, groq".
+func TestGatewaysUpsert_AcceptsGroqPreset(t *testing.T) {
+	srv := newFullServer(t)
+	body := `{"name":"groq","kind":"groq","endpoint":"https://api.groq.com/openai/v1"}`
+	req := httptest.NewRequest("PUT", "/api/config/governor/gateways", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	markOwnerRequest(req)
+	srv.handleGovernorGatewaysUpsert(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("code = %d, want 200 (body %s)", w.Code, w.Body.String())
+	}
+	gws := srv.deps.Config.Governor.Gateways
+	if len(gws) != 1 || gws[0].Kind != config.GatewayKindGroq {
+		t.Fatalf("gateways = %+v, want one groq gateway", gws)
+	}
+
+	// An unknown kind is still refused, and the error names the valid set —
+	// derived from the same list the form offers, so it cannot drift again.
+	bad := httptest.NewRequest("PUT", "/api/config/governor/gateways", strings.NewReader(`{"name":"x","kind":"not-a-kind","endpoint":"https://x.example.com"}`))
+	bad.Header.Set("Content-Type", "application/json")
+	w2 := httptest.NewRecorder()
+	markOwnerRequest(bad)
+	srv.handleGovernorGatewaysUpsert(w2, bad)
+	if w2.Code != http.StatusBadRequest {
+		t.Fatalf("code = %d, want 400", w2.Code)
+	}
+	if !strings.Contains(w2.Body.String(), "invalid gateway kind") ||
+		!strings.Contains(w2.Body.String(), config.GatewayKindGroq) {
+		t.Fatalf("error should name the valid kinds including groq: %s", w2.Body.String())
+	}
+}
+
 // Audit F6 (CWE-200/CWE-918). The upsert handler deliberately PRESERVES a
 // previously-stored api_key_file when the caller omits a key (see
 // TestGatewaysUpsert_PreservesKeyOnEdit — that behaviour is wanted), while
