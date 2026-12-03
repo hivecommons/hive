@@ -26,6 +26,8 @@ type supersessionPRFixture struct {
 	Merged bool
 	SHA    string
 	Files  []string
+	// HeadRef is the head branch name ("" = "topic/supersession").
+	HeadRef string
 	// Fields below drive the contributor auto-close path (#11418).
 	Labels        []string
 	Additions     int
@@ -175,6 +177,10 @@ func supersessionSweepServer(t *testing.T, org, repo string, prs []supersessionP
 			if baseSHA == "" {
 				baseSHA = "basesha000000000"
 			}
+			headRef := pr.HeadRef
+			if headRef == "" {
+				headRef = "topic/supersession"
+			}
 			entry := map[string]any{
 				"number":   pr.Number,
 				"title":    pr.Title,
@@ -182,7 +188,7 @@ func supersessionSweepServer(t *testing.T, org, repo string, prs []supersessionP
 				"state":    "open",
 				"user":     map[string]any{"login": pr.Author, "type": "Bot"},
 				"html_url": fmt.Sprintf("https://github.com/%s/%s/pull/%d", org, repo, pr.Number),
-				"head":     map[string]any{"sha": headSHA, "ref": "topic/supersession"},
+				"head":     map[string]any{"sha": headSHA, "ref": headRef},
 				"base":     map[string]any{"sha": baseSHA, "ref": baseRef},
 			}
 			if len(pr.Labels) > 0 {

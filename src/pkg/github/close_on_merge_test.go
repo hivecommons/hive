@@ -296,6 +296,8 @@ func TestCloseOnMergeRefsOnlyCrossRepoAndMixed(t *testing.T) {
 		{name: "cross-repo refs to another repo is not this issue", head: "scanner/other", body: "Refs o/elsewhere#7", prRepo: "o/other", issue: 7},
 		{name: "mixed body: refs-only issue", head: "scanner/fix-7", body: "Fixes #8. Refs #7", prRepo: "o/r", issue: 7, wantRefsOnly: true},
 		{name: "mixed body: closed issue", head: "scanner/fix-7", body: "Fixes #8. Refs #7", prRepo: "o/r", issue: 8, wantClaims: true},
+		{name: "issue-named branch claims", head: "scanner/fix-7", body: "Validates the retry path.", prRepo: "o/r", issue: 7, wantClaims: true},
+		{name: "branch number named in another repo (#21211)", head: "consumer-validation/actions-7", body: "Consumer validation for `o/actions#7`.", prRepo: "o/r", issue: 7},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pr := mergedTestPR(42, "hive[bot]", tc.head, tc.body)

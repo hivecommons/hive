@@ -199,8 +199,29 @@ func (c *Client) trySweepSupersededPR(ctx context.Context, prRepo, prOwner, prRe
 		CloserPR:  closer.Number,
 	}
 
+	ownPR := identity.Matches(event.Author)
+	var openFiles map[string]bool
+	if !ownPR {
+		// A contributor PR that changes no files overlaps nothing the
+		// closer merged, so it does not duplicate it (hivecommons/hive#21211):
+		// an empty consumer-validation PR was told its "implementation files
+		// overlap the merged PR" and listed under "Yours to close". Read
+		// before the held and write-back audits so the dashboard does not
+		// list it as superseded either.
+		openFiles, err = c.prFileSet(ctx, prOwner, prRepoName, pr.GetNumber())
+		if err != nil {
+			return SupersessionSweepEvent{}, "", err
+		}
+		if len(openFiles) == 0 {
+			if held {
+				return SupersessionSweepEvent{}, "", nil
+			}
+			return c.releaseStaleSupersessionPark(ctx, prRepo, prOwner, prRepoName, pr)
+		}
+	}
+
 	if held {
-		if opts.Audit != nil && !identity.Matches(event.Author) {
+		if opts.Audit != nil && !ownPR {
 			event.Action = SupersessionActionDetectedContributor
 			event.Reason = "held; awaiting an operator decision"
 			opts.Audit(event)
@@ -208,7 +229,6 @@ func (c *Client) trySweepSupersededPR(ctx context.Context, prRepo, prOwner, prRe
 		return event, "", nil
 	}
 	reason := ""
-	ownPR := identity.Matches(event.Author)
 	if !ownPR {
 		// Write-back gate: every contributor path below (notice, park,
 		// auto-close, park release) writes on a PR the hive did not open.
@@ -226,7 +246,13 @@ func (c *Client) trySweepSupersededPR(ctx context.Context, prRepo, prOwner, prRe
 			return event, "", nil
 		}
 	}
-	openFiles, closerFiles, err := c.prFileSets(ctx, prOwner, prRepoName, pr.GetNumber(), closer)
+	if openFiles == nil {
+		openFiles, err = c.prFileSet(ctx, prOwner, prRepoName, pr.GetNumber())
+		if err != nil {
+			return SupersessionSweepEvent{}, "", err
+		}
+	}
+	closerFiles, err := c.closerFileSet(ctx, closer)
 	if err != nil {
 		return SupersessionSweepEvent{}, "", err
 	}
@@ -565,12 +591,17 @@ func (c *Client) prFileSets(ctx context.Context, owner, repo string, openPR int,
 	if err != nil {
 		return nil, nil, err
 	}
-	closerOwner, closerRepoName := c.splitRepo(closer.Repo)
-	closerFiles, err = c.prFileSet(ctx, closerOwner, closerRepoName, closer.Number)
+	closerFiles, err = c.closerFileSet(ctx, closer)
 	if err != nil {
 		return nil, nil, err
 	}
 	return openFiles, closerFiles, nil
+}
+
+// closerFileSet reads the merged closer's files from its own repository.
+func (c *Client) closerFileSet(ctx context.Context, closer supersessionCloser) (map[string]bool, error) {
+	closerOwner, closerRepoName := c.splitRepo(closer.Repo)
+	return c.prFileSet(ctx, closerOwner, closerRepoName, closer.Number)
 }
 
 func (c *Client) prFileSet(ctx context.Context, owner, repo string, number int) (map[string]bool, error) {
