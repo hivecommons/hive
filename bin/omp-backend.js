@@ -177,6 +177,64 @@ function ompPrewalkTarget(configFile, roles) {
   return { into, target };
 }
 
+// ompSubagentTargets reads task.agentModelOverrides (flow `{a: b}` or block
+// style) as [{ agent, selector, target }], resolving `@role` selectors through
+// modelRoles. A shape it cannot read yields no targets, never a guess.
+function ompSubagentTargets(configFile, roles) {
+  const task = configMapping(configFile, 'task');
+  const overrides = task.find((entry) => entry.key === 'agentModelOverrides');
+  if (!overrides) return [];
+  const pair = /^([A-Za-z0-9_.-]+|"[A-Za-z0-9_.-]+"|'[A-Za-z0-9_.-]+')\s*:\s+(\S.*)$/;
+  const pairs = [];
+  if (overrides.raw) {
+    const flow = /^\{(.*)\}$/.exec(overrides.raw.trim());
+    if (!flow) return [];
+    for (const part of flow[1].split(',')) {
+      if (!part.trim()) continue;
+      const m = pair.exec(part.trim());
+      if (!m) return [];
+      pairs.push([unquoteYamlKey(m[1]), unquoteYamlKey(m[2].trim())]);
+    }
+  } else {
+    let text;
+    try { text = fs.readFileSync(configFile, 'utf8'); } catch (_) { return []; }
+    let state = 'seek';
+    let taskIndent = -1;
+    let overrideIndent = -1;
+    let childIndent = -1;
+    for (const rawLine of text.split('\n')) {
+      const line = rawLine.trimEnd();
+      const body = line.trimStart().replace(/\s+#.*$/, '');
+      if (!body || body.startsWith('#')) continue;
+      const indent = line.length - line.trimStart().length;
+      if (state === 'seek') {
+        if (indent === 0 && /^(task|"task"|'task'):\s*$/.test(body)) state = 'task';
+        continue;
+      }
+      if (state === 'task') {
+        if (indent === 0) { state = 'seek'; continue; }
+        if (taskIndent < 0) taskIndent = indent;
+        if (indent === taskIndent && /^(agentModelOverrides|"agentModelOverrides"|'agentModelOverrides'):\s*(#.*)?$/.test(body)) {
+          state = 'overrides';
+          overrideIndent = indent;
+        }
+        continue;
+      }
+      if (indent <= overrideIndent) break;
+      if (childIndent < 0) childIndent = indent;
+      const m = indent === childIndent ? pair.exec(body) : null;
+      if (!m) return [];
+      pairs.push([unquoteYamlKey(m[1]), unquoteYamlKey(m[2].trim())]);
+    }
+  }
+  const resolved = roles ?? configModelRoles(configFile);
+  return pairs.map(([agent, selector]) => ({
+    agent,
+    selector,
+    target: selector.startsWith('@') ? configRoleValue(resolved, selector.slice(1)) : selector,
+  }));
+}
+
 // splitModelsYml splits omp's models.yml into its `providers:` children with
 // a deliberately small YAML subset: block style only, one top-level
 // `providers:` mapping (the only top-level key omp's schema defines), each
@@ -461,11 +519,13 @@ function ompProviderSelection(model, configFile) {
   const selected = new Set(configModelRoleProviders(configFile, { includeDefault: !fromModel }));
   const prewalkProvider = parseOmpProvider(ompPrewalkTarget(configFile)?.target);
   if (prewalkProvider) selected.add(prewalkProvider);
+  const subagentProviders = [...new Set(ompSubagentTargets(configFile).map((t) => parseOmpProvider(t.target)).filter(Boolean))].sort();
+  for (const p of subagentProviders) selected.add(p);
   if (fromModel) selected.add(fromModel);
   const providers = [...selected].sort();
   const source = fromModel ? (providers.length > 1 ? 'model+config' : 'model') : (providers.length ? 'config' : 'none');
   const fuzzyModel = !fromModel && typeof model === 'string' && model.trim() !== '';
-  return { source, providers, primaryProvider: fromModel || '', fuzzyModel, ...(prewalkProvider && { prewalkProvider }) };
+  return { source, providers, primaryProvider: fromModel || '', fuzzyModel, ...(prewalkProvider && { prewalkProvider }), ...(subagentProviders.length && { subagentProviders }) };
 }
 
 // ── Host networking (contribute-hive, container mode) ───────────────────────
@@ -553,16 +613,27 @@ function ompHostNetworkDecision(ompDir, model) {
     if (out.needed) return out;
   }
   const prewalk = ompPrewalkTarget(configFile, roles);
-  if (!prewalk) return out;
-  const { into, target } = prewalk;
-  const targetLocal = localModelDecision(agentDir, target);
-  if (targetLocal.needed) {
-    Object.assign(out, targetLocal, {
-      role: 'prewalk',
-      reason: `prewalk hands edits to it (prewalk.into ${printableCause(into)}); ${targetLocal.reason}`,
+  if (prewalk) {
+    const { into, target } = prewalk;
+    const targetLocal = localModelDecision(agentDir, target);
+    if (targetLocal.needed) {
+      Object.assign(out, targetLocal, {
+        role: 'prewalk',
+        reason: `prewalk hands edits to it (prewalk.into ${printableCause(into)}); ${targetLocal.reason}`,
+      });
+      return out;
+    } else if (targetLocal.model && targetLocal.model !== out.model) {
+      out.prewalkModel = targetLocal.model;
+    }
+  }
+  for (const { agent, selector, target } of ompSubagentTargets(configFile, roles)) {
+    const local = localModelDecision(agentDir, target);
+    if (!local.needed) continue;
+    Object.assign(out, local, {
+      role: 'subagent',
+      reason: `${printableCause(agent)} subagent runs on it (task.agentModelOverrides.${printableCause(agent)} ${printableCause(selector)}); ${local.reason}`,
     });
-  } else if (targetLocal.model && targetLocal.model !== out.model) {
-    out.prewalkModel = targetLocal.model;
+    return out;
   }
   return out;
 }
@@ -689,7 +760,7 @@ function describeLines(report) {
   }
   if (report.storedProviders.length) {
     lines.push(`  signed-in providers: ${report.storedProviders.join(', ')}`);
-    const configSource = report.selection.prewalkProvider ? 'config.yml modelRoles or prewalk.into' : 'config.yml modelRoles';
+    const configSource = (report.selection.prewalkProvider || report.selection.subagentProviders) ? 'config.yml modelRoles, prewalk.into or task.agentModelOverrides' : 'config.yml modelRoles';
     const how = report.selection.source === 'model' ? 'AGENT_MODEL'
       : report.selection.source === 'model+config' ? `AGENT_MODEL + ${configSource}`
       : report.selection.source === 'config' ? configSource : 'no selection, all kept';
@@ -912,6 +983,7 @@ module.exports = {
   configModelRoleProviders,
   narrowModelsYml,
   ompProviderSelection,
+  ompSubagentTargets,
   OMP_LOCAL_PROVIDERS,
   ompHostNetworkDecision,
   describeOmpHost,
@@ -964,7 +1036,8 @@ if (require.main === module) {
   if (command === '--needs-host-network') {
     // --needs-host-network <omp-dir> [AGENT_MODEL]
     // Exit 0 and print "<model> is served on this host (<why>)" when the
-    // primary model, or with prewalk on the prewalk target, is served by a
+    // primary model, the prewalk target (with prewalk on) or a model named in
+    // task.agentModelOverrides is served by a
     // local model provider; exit 1 otherwise, printing which model decided
     // so the launch can say why. Any failure is also non-zero, so the caller
     // keeps bridge networking unless this positively says otherwise.

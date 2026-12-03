@@ -1122,7 +1122,8 @@ contribute-hive backend="" mode="docker": check-version
       fi
       # omp gets pi's host-networking exception only when the operator opted
       # in (HIVE_OMP_HOST_NETWORK=1) AND a model that does its work (the
-      # primary, or with prewalk on the prewalk target) is served on this
+      # primary, with prewalk on the prewalk target, or a model named in
+      # task.agentModelOverrides) is served on this
       # host (see the omp case of the CLI staging below), so only that omp is
       # refused here. Without the opt-in, or on hosted models, omp runs in
       # krun on its own network as every other backend does.
@@ -1130,7 +1131,7 @@ contribute-hive backend="" mode="docker": check-version
         && KRUN_OMP_LOCAL="$(node bin/omp-backend.js --needs-host-network "${HOME}/.omp" "${AGENT_MODEL:-}" 2>/dev/null)"; then
         echo "ERROR: krun mode (HIVE_CONTAINER_OCI_RUNTIME=krun) does not support backend 'omp' with HIVE_OMP_HOST_NETWORK=1 and a model served on this host."
         echo "  ${KRUN_OMP_LOCAL}; omp needs host networking to reach it, which a microVM cannot share."
-        echo "  Pick hosted models (AGENT_MODEL=provider/model, or modelRoles.default in ~/.omp/agent/config.yml, and a hosted prewalk.into or prewalk off), unset HIVE_OMP_HOST_NETWORK, or drop krun mode."
+        echo "  Pick hosted models (AGENT_MODEL=provider/model, or modelRoles.default in ~/.omp/agent/config.yml, a hosted prewalk.into or prewalk off, and no local task.agentModelOverrides), unset HIVE_OMP_HOST_NETWORK, or drop krun mode."
         exit 1
       fi
       # Interactive krun mode (#12202) needs no headless entry: the session
@@ -2199,7 +2200,7 @@ contribute-hive backend="" mode="docker": check-version
           # (AGENT_MODEL as provider/model, else config.yml's
           # modelRoles.default) or, when config.yml turns prewalk on, the
           # prewalk target omp hands the edits to (prewalk.into, default the
-          # smol role). It is served on this host when it names a
+          # smol role) or a model a subagent runs on (task.agentModelOverrides). It is served on this host when it names a
           # local model provider (ollama, llama.cpp, lm-studio, vllm, ...) or
           # a models.yml provider whose baseUrl is loopback. A local model
           # without the opt-in stays on bridge networking and the launch says
