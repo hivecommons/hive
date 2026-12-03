@@ -1088,6 +1088,33 @@ func TestLastGoodEnumerationServedLogsWithoutFleetReport(t *testing.T) {
 	}
 }
 
+// #21200: a meetings stream whose dial to the loopback Quorum child is refused
+// is the child being down or restarting; the supervisor's own WARN reports
+// that, so the reconnect warnings must not be filed as unclassified.
+func TestQuorumStreamRefusedLogsWithoutFleetReport(t *testing.T) {
+	refused := errors.New(`quorum events: Get "http://127.0.0.1:8765/events": dial tcp 127.0.0.1:8765: connect: connection refused`)
+	logger, seen, out := newFeed(t)
+	for range 6 {
+		logger.Warn("[meetings] request stream dropped; reconnecting", "error", refused, "backoff", "30s")
+		logger.Warn("[meetings] event stream dropped; reconnecting", "meeting", "m-1", "error", refused, "backoff", "30s")
+	}
+	if len(*seen) != 0 {
+		t.Errorf("refused Quorum stream WARN produced observations: %+v", *seen)
+	}
+	if n := strings.Count(out.String(), "\n"); n != 12 {
+		t.Errorf("wrapped handler saw %d records, want 12", n)
+	}
+
+	// Other drop causes and the supervisor's own restart WARN stay reportable.
+	logger, seen, _ = newFeed(t)
+	logger.Warn("[meetings] request stream dropped; reconnecting", "error", errors.New("quorum events: HTTP 500"), "backoff", "1s")
+	logger.Warn("[meetings] event stream dropped; reconnecting", "meeting", "m-1", "error", errors.New("quorum events: unexpected EOF"), "backoff", "1s")
+	logger.Warn("[meetings] quorum child stopped; restarting", "error", errors.New("quorum exited: exit status 1"), "backoff", "1m0s")
+	if len(*seen) != 3 {
+		t.Fatalf("non-refused stream drops and the supervisor restart must remain reportable: %+v", *seen)
+	}
+}
+
 // #20874: the merge-eligibility sweep leaving a conflict to a person because no
 // agent can push the base repair is a handled outcome, logged once per PR head,
 // so several distinct PRs logging it must not be reported as unclassified.
