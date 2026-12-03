@@ -1,0 +1,1 @@
+- The stage tracker no longer shows an unclaimed issue as "waiting for the scanner" when an open, non-draft PR that closes it exists outside the snapshot; it reads "Covered by PR #N", matching the contributor queue.

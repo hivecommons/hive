@@ -473,6 +473,9 @@ func stageTrackerResolveActors(items []StageTrackerItem) {
 				break
 			}
 		}
+		if lead.StageActor == nil && it.Actor == "its PR" && it.Stage == stagelabels.Actionable.Number() && prs[it.Repo+"#"+strconv.Itoa(lead.Number)] == nil {
+			it.StageActor = &StageTrackerActor{Kind: StageActorNone, Since: it.StageSince, Why: "covered by PR #" + strconv.Itoa(lead.Number) + ", which is not in this snapshot"}
+		}
 		if lead.StageActor != nil {
 			cp := *lead.StageActor
 			// The issue's chevron names the PR the person is wanted on.
