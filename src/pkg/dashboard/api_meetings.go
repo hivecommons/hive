@@ -564,6 +564,7 @@ func (s *Server) meetingsSettings(ctx context.Context, m config.MeetingsConfig) 
 			"meetings.delivery":                          m.DeliveryOrDefault(),
 			"meetings.voice_on_address":                  boolString(m.VoiceOnAddressEnabled()),
 			"meetings.listening_tone":                    boolString(m.ListeningToneEnabled()),
+			"meetings.stream_replies":                    boolString(m.StreamRepliesEnabled()),
 			"meetings.bot_name":                          m.BotNameOrDefault(),
 			"meetings.invite_policy":                     m.InvitePolicyOrDefault(),
 			"meetings.research_pool_size":                strconv.Itoa(m.ResearchPoolSizeOrDefault()),

@@ -134,6 +134,7 @@ const (
 	MeetingsDeliveryEnv              = "HIVE_MEETINGS_DELIVERY"
 	MeetingsVoiceOnAddressEnv        = "HIVE_MEETINGS_VOICE_ON_ADDRESS"
 	MeetingsListeningToneEnv         = "HIVE_MEETINGS_LISTENING_TONE"
+	MeetingsStreamRepliesEnv         = "HIVE_MEETINGS_STREAM_REPLIES"
 	MeetingsBotNameEnv               = "HIVE_MEETINGS_BOT_NAME"
 	MeetingsInvitePolicyEnv          = "HIVE_MEETINGS_INVITE_POLICY"
 	MeetingsResearchPoolSizeEnv      = "HIVE_MEETINGS_RESEARCH_POOL_SIZE"
@@ -190,6 +191,10 @@ type MeetingsConfig struct {
 	// by voice and is about to answer. Nil defaults true; the only setting,
 	// there are no volume or sound options.
 	ListeningTone *bool `yaml:"listening_tone,omitempty" json:"listening_tone,omitempty"`
+	// StreamReplies speaks a spoken answer sentence by sentence while the
+	// model is still generating it. Nil defaults true; a model or session
+	// that cannot stream falls back to the ordinary reply.
+	StreamReplies *bool `yaml:"stream_replies,omitempty" json:"stream_replies,omitempty"`
 	// BotName is the display name the bot joins with.
 	BotName string `yaml:"bot_name,omitempty" json:"bot_name,omitempty"`
 	// InvitePolicy is who may send hive to a meeting. Only "owner".
@@ -657,6 +662,16 @@ func (m MeetingsConfig) ListeningToneEnabled() bool {
 		return v
 	}
 	return m.ListeningTone == nil || *m.ListeningTone
+}
+
+// StreamRepliesEnabled reports whether a spoken answer is said sentence by
+// sentence while the model generates it. Default true; the streaming path
+// falls back to the ordinary reply when the model or session cannot stream.
+func (m MeetingsConfig) StreamRepliesEnabled() bool {
+	if v, ok := parseBoolEnv(MeetingsStreamRepliesEnv); ok {
+		return v
+	}
+	return m.StreamReplies == nil || *m.StreamReplies
 }
 
 // BotNameOrDefault returns the bot display name: meetings.bot_name (env

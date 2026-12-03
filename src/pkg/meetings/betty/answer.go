@@ -31,6 +31,16 @@ type LLM interface {
 	Complete(ctx context.Context, system, prompt string) (string, error)
 }
 
+// StreamingLLM is an LLM that can report the reply's text while the model is
+// still generating it. CompleteStream returns the whole reply (the same text
+// Complete would) and calls onText with each piece as it arrives; onText
+// must not block for long. The engine uses it to speak sentences of a
+// spoken answer as they become available, and falls back to Complete when a
+// model does not implement it.
+type StreamingLLM interface {
+	CompleteStream(ctx context.Context, system, prompt string, onText func(string)) (string, error)
+}
+
 // MeetLLM calls the meetings model through meetllm, charging the meeting's
 // usage file and honouring its token budget.
 type MeetLLM struct {
@@ -53,6 +63,25 @@ func (m MeetLLM) Complete(ctx context.Context, system, prompt string) (string, e
 		hc = http.DefaultClient
 	}
 	return meetllm.Complete(ctx, c, hc, prompt)
+}
+
+// CompleteStream implements StreamingLLM: a warm agent-backend CLI reports
+// its partial text; every other backend and provider reports the finished
+// reply once.
+func (m MeetLLM) CompleteStream(ctx context.Context, system, prompt string, onText func(string)) (string, error) {
+	c := m.Config
+	c.System = system
+	if c.Timeout <= 0 {
+		c.Timeout = DefaultAddressedTimeout
+	}
+	if c.MaxInFlight <= 0 {
+		c.MaxInFlight = 1
+	}
+	hc := m.Client
+	if hc == nil {
+		hc = http.DefaultClient
+	}
+	return meetllm.CompleteStream(ctx, c, hc, prompt, onText)
 }
 
 // Close stops the meeting's warm CLIs, if it has any.
