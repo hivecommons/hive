@@ -169,7 +169,9 @@ type Decision struct {
 	Reason string
 	At     time.Time
 	// Lane is the lane noun ("reviewer", "scanner"); empty reads "reviewer".
-	Lane string
+	// Runtime-only: the status block name already tells the lanes apart, so
+	// the wire shape of a reviewer decision stays byte-identical.
+	Lane string `json:"-"`
 }
 
 // String renders the one-line audit form, e.g.
