@@ -117,43 +117,44 @@ const (
 
 // Environment overrides for the meetings block. Each one wins over hive.yaml.
 const (
-	MeetingsEnabledEnv             = "HIVE_MEETINGS_ENABLED"
-	MeetingsQuorumBinaryEnv        = "HIVE_MEETINGS_QUORUM_BINARY"
-	MeetingsQuorumListenEnv        = "HIVE_MEETINGS_QUORUM_LISTEN"
-	MeetingsVexaURLEnv             = "HIVE_MEETINGS_VEXA_URL"
-	MeetingsVexaAPIKeyEnv          = "HIVE_MEETINGS_VEXA_API_KEY"
-	MeetingsVexaAPIKeyFileEnv      = "HIVE_MEETINGS_VEXA_API_KEY_FILE"
-	MeetingsDiscordTokenEnv        = "HIVE_MEETINGS_DISCORD_TOKEN"
-	MeetingsDiscordTokenFileEnv    = "HIVE_MEETINGS_DISCORD_TOKEN_FILE"
-	MeetingsTranscribeURLEnv       = "HIVE_MEETINGS_TRANSCRIBE_URL"
-	MeetingsTranscribeTokenEnv     = "HIVE_MEETINGS_TRANSCRIBE_TOKEN"
-	MeetingsTranscribeTokenFileEnv = "HIVE_MEETINGS_TRANSCRIBE_TOKEN_FILE"
-	MeetingsTTSURLEnv              = "HIVE_MEETINGS_TTS_URL"
-	MeetingsTTSTokenEnv            = "HIVE_MEETINGS_TTS_TOKEN"
-	MeetingsTTSTokenFileEnv        = "HIVE_MEETINGS_TTS_TOKEN_FILE"
-	MeetingsDeliveryEnv            = "HIVE_MEETINGS_DELIVERY"
-	MeetingsVoiceOnAddressEnv      = "HIVE_MEETINGS_VOICE_ON_ADDRESS"
-	MeetingsListeningToneEnv       = "HIVE_MEETINGS_LISTENING_TONE"
-	MeetingsBotNameEnv             = "HIVE_MEETINGS_BOT_NAME"
-	MeetingsInvitePolicyEnv        = "HIVE_MEETINGS_INVITE_POLICY"
-	MeetingsResearchPoolSizeEnv    = "HIVE_MEETINGS_RESEARCH_POOL_SIZE"
-	MeetingsResearchPerMeetingEnv  = "HIVE_MEETINGS_RESEARCH_PER_MEETING"
-	MeetingsChatPostsPerMinuteEnv  = "HIVE_MEETINGS_CHAT_POSTS_PER_MINUTE"
-	MeetingsChatAnswerBurstEnv     = "HIVE_MEETINGS_CHAT_ANSWER_BURST"
-	MeetingsLobbyTimeoutEnv        = "HIVE_MEETINGS_LOBBY_TIMEOUT_S"
-	MeetingsRetentionDaysEnv       = "HIVE_MEETINGS_RETENTION_DAYS"
-	MeetingsConsentTextEnv         = "HIVE_MEETINGS_CONSENT_TEXT"
-	MeetingsDataDirEnv             = "HIVE_MEETINGS_DATA_DIR"
-	MeetingsTokensPerMeetingEnv    = "HIVE_MEETINGS_MAX_TOKENS_PER_MEETING"
-	MeetingsTokensPerHourEnv       = "HIVE_MEETINGS_MAX_TOKENS_PER_HOUR"
-	MeetingsTokensPerDayEnv        = "HIVE_MEETINGS_MAX_TOKENS_PER_DAY"
-	MeetingsIntentsPerMeetingEnv   = "HIVE_MEETINGS_MAX_INTENTS_PER_MEETING"
-	MeetingsEmailInvitesEnv        = "HIVE_MEETINGS_EMAIL_INVITES_ENABLED"
-	MeetingsEmailFilesEnv          = "HIVE_MEETINGS_EMAIL_FILES_ENABLED"
-	MeetingsDocsKapaSiteIDEnv      = "HIVE_MEETINGS_DOCS_KAPA_SITE_ID"
-	MeetingsDocsKapaURLEnv         = "HIVE_MEETINGS_DOCS_KAPA_URL"
-	MeetingsDocsKapaAPIKeyEnv      = "HIVE_MEETINGS_DOCS_KAPA_API_KEY"
-	MeetingsDocsKapaAPIKeyFileEnv  = "HIVE_MEETINGS_DOCS_KAPA_API_KEY_FILE"
+	MeetingsEnabledEnv               = "HIVE_MEETINGS_ENABLED"
+	MeetingsQuorumBinaryEnv          = "HIVE_MEETINGS_QUORUM_BINARY"
+	MeetingsQuorumListenEnv          = "HIVE_MEETINGS_QUORUM_LISTEN"
+	MeetingsVexaURLEnv               = "HIVE_MEETINGS_VEXA_URL"
+	MeetingsVexaAPIKeyEnv            = "HIVE_MEETINGS_VEXA_API_KEY"
+	MeetingsVexaAPIKeyFileEnv        = "HIVE_MEETINGS_VEXA_API_KEY_FILE"
+	MeetingsDiscordTokenEnv          = "HIVE_MEETINGS_DISCORD_TOKEN"
+	MeetingsDiscordTokenFileEnv      = "HIVE_MEETINGS_DISCORD_TOKEN_FILE"
+	MeetingsTranscribeURLEnv         = "HIVE_MEETINGS_TRANSCRIBE_URL"
+	MeetingsTranscribeTokenEnv       = "HIVE_MEETINGS_TRANSCRIBE_TOKEN"
+	MeetingsTranscribeTokenFileEnv   = "HIVE_MEETINGS_TRANSCRIBE_TOKEN_FILE"
+	MeetingsTTSURLEnv                = "HIVE_MEETINGS_TTS_URL"
+	MeetingsTTSTokenEnv              = "HIVE_MEETINGS_TTS_TOKEN"
+	MeetingsTTSTokenFileEnv          = "HIVE_MEETINGS_TTS_TOKEN_FILE"
+	MeetingsDeliveryEnv              = "HIVE_MEETINGS_DELIVERY"
+	MeetingsVoiceOnAddressEnv        = "HIVE_MEETINGS_VOICE_ON_ADDRESS"
+	MeetingsListeningToneEnv         = "HIVE_MEETINGS_LISTENING_TONE"
+	MeetingsBotNameEnv               = "HIVE_MEETINGS_BOT_NAME"
+	MeetingsInvitePolicyEnv          = "HIVE_MEETINGS_INVITE_POLICY"
+	MeetingsResearchPoolSizeEnv      = "HIVE_MEETINGS_RESEARCH_POOL_SIZE"
+	MeetingsResearchPerMeetingEnv    = "HIVE_MEETINGS_RESEARCH_PER_MEETING"
+	MeetingsChatPostsPerMinuteEnv    = "HIVE_MEETINGS_CHAT_POSTS_PER_MINUTE"
+	MeetingsChatAnswerBurstEnv       = "HIVE_MEETINGS_CHAT_ANSWER_BURST"
+	MeetingsLobbyTimeoutEnv          = "HIVE_MEETINGS_LOBBY_TIMEOUT_S"
+	MeetingsRetentionDaysEnv         = "HIVE_MEETINGS_RETENTION_DAYS"
+	MeetingsConsentTextEnv           = "HIVE_MEETINGS_CONSENT_TEXT"
+	MeetingsDataDirEnv               = "HIVE_MEETINGS_DATA_DIR"
+	MeetingsTokensPerMeetingEnv      = "HIVE_MEETINGS_MAX_TOKENS_PER_MEETING"
+	MeetingsTokensPerHourEnv         = "HIVE_MEETINGS_MAX_TOKENS_PER_HOUR"
+	MeetingsTokensPerDayEnv          = "HIVE_MEETINGS_MAX_TOKENS_PER_DAY"
+	MeetingsIntentsPerMeetingEnv     = "HIVE_MEETINGS_MAX_INTENTS_PER_MEETING"
+	MeetingsEmailInvitesEnv          = "HIVE_MEETINGS_EMAIL_INVITES_ENABLED"
+	MeetingsEmailFilesEnv            = "HIVE_MEETINGS_EMAIL_FILES_ENABLED"
+	MeetingsDocsKapaSiteIDEnv        = "HIVE_MEETINGS_DOCS_KAPA_SITE_ID"
+	MeetingsDocsKapaIntegrationIDEnv = "HIVE_MEETINGS_DOCS_KAPA_INTEGRATION_ID"
+	MeetingsDocsKapaURLEnv           = "HIVE_MEETINGS_DOCS_KAPA_URL"
+	MeetingsDocsKapaAPIKeyEnv        = "HIVE_MEETINGS_DOCS_KAPA_API_KEY"
+	MeetingsDocsKapaAPIKeyFileEnv    = "HIVE_MEETINGS_DOCS_KAPA_API_KEY_FILE"
 )
 
 // MeetingsConfig is the `meetings:` block. The zero value is the feature off.
@@ -295,6 +296,9 @@ type MeetingsDiscordConfig struct {
 type MeetingsDocsKapaConfig struct {
 	// SiteID is the kapa.ai workspace (project) id.
 	SiteID string `yaml:"site_id,omitempty" json:"site_id,omitempty"`
+	// IntegrationID, when set, attributes the persona's questions to the
+	// workspace's HTTP API integration (kapa.ai's dashboard and analytics).
+	IntegrationID string `yaml:"integration_id,omitempty" json:"integration_id,omitempty"`
 	// URL is the docs API base URL; empty means kapa.ai itself, and any
 	// endpoint speaking the same chat request and answer works.
 	URL string `yaml:"url,omitempty" json:"url,omitempty"`
@@ -590,6 +594,12 @@ func (m MeetingsConfig) TTSTokenFileOrDefault() string {
 // the docs source is off.
 func (m MeetingsConfig) DocsKapaSiteID() string {
 	return meetingsEnvString(MeetingsDocsKapaSiteIDEnv, m.DocsKapa.SiteID, "")
+}
+
+// DocsKapaIntegrationID returns the kapa.ai HTTP API integration id the
+// persona's questions are attributed to; empty sends none.
+func (m MeetingsConfig) DocsKapaIntegrationID() string {
+	return meetingsEnvString(MeetingsDocsKapaIntegrationIDEnv, m.DocsKapa.IntegrationID, "")
 }
 
 // DocsKapaURL returns the docs API base URL without a trailing slash.

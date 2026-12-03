@@ -24,19 +24,19 @@ func TestMeetingsSettingsDocsKapa(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != http.StatusOK {
 		t.Fatalf("get = %d %s", rec.Code, rec.Body.String())
 	}
-	if got.DocsKapaSiteID != "" || got.DocsKapaKeySet || got.DocsKapaURL != "https://api.kapa.ai" ||
+	if got.DocsKapaSiteID != "" || got.DocsKapaIntegrationID != "" || got.DocsKapaKeySet || got.DocsKapaURL != "https://api.kapa.ai" ||
 		got.Effective["meetings.docs_kapa.api_key_file"] != keyFile {
 		t.Fatalf("defaults %+v", got)
 	}
-	rec = meetingsOwnerPost(s, "/api/meetings/settings", `{"docs_kapa_site_id":"ws-1","docs_kapa_url":"https://docs.example/","docs_kapa_api_key":"kapa-secret"}`)
+	rec = meetingsOwnerPost(s, "/api/meetings/settings", `{"docs_kapa_site_id":"ws-1","docs_kapa_integration_id":"integ-1","docs_kapa_url":"https://docs.example/","docs_kapa_api_key":"kapa-secret"}`)
 	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "kapa-secret") {
 		t.Fatalf("post = %d %s", rec.Code, rec.Body.String())
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &got)
-	if got.DocsKapaSiteID != "ws-1" || got.DocsKapaURL != "https://docs.example" || !got.DocsKapaKeySet || !got.RestartRequired {
+	if got.DocsKapaSiteID != "ws-1" || got.DocsKapaIntegrationID != "integ-1" || got.DocsKapaURL != "https://docs.example" || !got.DocsKapaKeySet || !got.RestartRequired {
 		t.Fatalf("after post %+v", got)
 	}
-	if deps.Config.Meetings.DocsKapa.SiteID != "ws-1" || deps.Config.Meetings.DocsKapa.URL != "https://docs.example" {
+	if deps.Config.Meetings.DocsKapa.SiteID != "ws-1" || deps.Config.Meetings.DocsKapa.IntegrationID != "integ-1" || deps.Config.Meetings.DocsKapa.URL != "https://docs.example" {
 		t.Fatalf("config not updated: %+v", deps.Config.Meetings.DocsKapa)
 	}
 	if fi, err := os.Stat(keyFile); err != nil || fi.Mode().Perm() != 0o600 {

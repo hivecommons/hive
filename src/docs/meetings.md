@@ -564,6 +564,7 @@ Every key has an environment override that wins over `hive.yaml`. The full list 
 | `meetings.tts_url` | none | Text-to-speech service for Discord speech (`QUORUM_TTS_URL`). |
 | `meetings.tts_token_file` | `/data/secrets/meetings_tts_token` | Keystore-sealed TTS service token file. |
 | `meetings.docs_kapa.site_id` | none | kapa.ai workspace (project) id whose docs answer the persona's documentation questions about the project (`HIVE_MEETINGS_DOCS_KAPA_SITE_ID`). Per hive, so every hive in a fleet can be configured with its own; with no site id the docs source is off and nothing changes. |
+| `meetings.docs_kapa.integration_id` | none | kapa.ai HTTP API integration id the persona's questions are attributed to (`HIVE_MEETINGS_DOCS_KAPA_INTEGRATION_ID`); empty sends none. |
 | `meetings.docs_kapa.url` | `https://api.kapa.ai` | Docs API base URL; any endpoint speaking the same chat request and answer works (`HIVE_MEETINGS_DOCS_KAPA_URL`). |
 | `meetings.docs_kapa.api_key_file` | `/data/secrets/meetings_docs_kapa_api_key` | Keystore-sealed kapa.ai API key (`HIVE_MEETINGS_DOCS_KAPA_API_KEY`). |
 | `meetings.delivery` | `chat` | Where meeting output goes. |

@@ -94,17 +94,21 @@ func docsQuestion(q string) bool {
 // DocsRetriever answers documentation questions about the project from its
 // docs through kapa.ai's chat API: POST <base>/query/v1/projects/<site
 // id>/chat/ with the X-API-KEY header, one question, one answer with the
-// pages it cites. The question is the cleaned query, never the utterance;
-// the answer and its pages are untrusted data like any web result. It is a
-// public retriever: the question leaves the hive to the configured docs
-// service, so an overheard room question never reaches it, exactly like the
-// web search — only one addressed to the persona does.
+// pages it cites (the vendor contract pkg/askai/kapa.go pins). The question
+// is the cleaned query, never the utterance; the answer and its pages are
+// untrusted data like any web result. It is a public retriever: the question
+// leaves the hive to the configured docs service, so an overheard room
+// question never reaches it, exactly like the web search — only one
+// addressed to the persona does.
 type DocsRetriever struct {
 	// SiteID is the kapa.ai workspace (project) id; empty turns the source
 	// off.
 	SiteID string
 	// APIKey authenticates to the docs service. A secret; never logged.
 	APIKey string
+	// IntegrationID, when set, attributes the questions to the workspace's
+	// HTTP API integration (kapa.ai's dashboard and analytics).
+	IntegrationID string
 	// BaseURL overrides kapa.ai's API root (tests, or a compatible
 	// endpoint).
 	BaseURL string
@@ -159,12 +163,22 @@ func (d DocsRetriever) Retrieve(ctx context.Context, query string, _ []string, l
 	return out
 }
 
-// docsKapaAnswer is one docs reply. The answer and the pages it cites;
-// kapa.ai names the pages references, a compatible endpoint may say sources,
-// and each page carries its URL under whichever key it uses.
+// docsKapaRequest is the body sent: the question, and the integration id
+// when one is configured (attribution only).
+type docsKapaRequest struct {
+	IntegrationID string `json:"integration_id,omitempty"`
+	Query         string `json:"query"`
+}
+
+// docsKapaAnswer mirrors the vendor's QueryResponse (pkg/askai/kapa.go pins
+// it): the answer, whether the docs assistant was unsure of it, and the
+// pages it cites as relevant_sources. References and Sources accept a
+// compatible endpoint's names for the pages, and Status its outcome.
 type docsKapaAnswer struct {
-	Answer string `json:"answer"`
-	Status string `json:"status"`
+	Answer          string         `json:"answer"`
+	Status          string         `json:"status"`
+	IsUncertain     bool           `json:"is_uncertain"`
+	RelevantSources []docsKapaPage `json:"relevant_sources"`
 	// References and Sources are the pages behind the answer.
 	References []docsKapaPage `json:"references"`
 	Sources    []docsKapaPage `json:"sources"`
@@ -181,10 +195,10 @@ type docsKapaPage struct {
 
 // ask posts one question and returns the answer with its cited pages, or
 // nil. One bounded POST, one bounded read; a non-200, a body that is not
-// the answer, an explicit no-answer status and an empty answer all count as
-// no answer.
+// the answer, an explicit no-answer status, an unsure answer and an empty
+// answer all count as no answer.
 func (d DocsRetriever) ask(ctx context.Context, q string, limit int) []Snippet {
-	body, err := json.Marshal(map[string]string{"query": q})
+	body, err := json.Marshal(docsKapaRequest{IntegrationID: d.IntegrationID, Query: q})
 	if err != nil {
 		return nil
 	}
@@ -217,7 +231,7 @@ func (d DocsRetriever) ask(ctx context.Context, q string, limit int) []Snippet {
 	if json.NewDecoder(io.LimitReader(resp.Body, maxDirectResponseBytes)).Decode(&a) != nil {
 		return nil
 	}
-	if docsKapaFailStatuses[strings.ToLower(strings.TrimSpace(a.Status))] {
+	if docsKapaFailStatuses[strings.ToLower(strings.TrimSpace(a.Status))] || a.IsUncertain {
 		return nil
 	}
 	answer := stripHTML(a.Answer)
@@ -227,7 +241,7 @@ func (d DocsRetriever) ask(ctx context.Context, q string, limit int) []Snippet {
 	out := []Snippet{{Source: SourceDocsKapa, Title: clip("Docs answer: "+q, maxSnippetRunes),
 		Text: clip(answer, maxDocsAnswerRunes) + " According to the project's documentation."}}
 	seen := map[string]bool{}
-	for _, p := range append(a.References, a.Sources...) {
+	for _, p := range append(append(a.RelevantSources, a.References...), a.Sources...) {
 		if len(out) >= docsKapaMaxPages+1 || len(out) >= limit {
 			break
 		}

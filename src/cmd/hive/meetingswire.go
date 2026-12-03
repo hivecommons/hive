@@ -331,7 +331,8 @@ func meetingPersonaFactory(cfg *config.Config, persona config.ResolvedMeetingsPe
 		}
 		if key != "" {
 			retrievers = append(retrievers, betty.DocsRetriever{SiteID: site, APIKey: key, BaseURL: cfg.Meetings.DocsKapaURL(),
-				Match: betty.NewMatcher(persona.Name, persona.Aliases), Client: client, Logger: logger})
+				IntegrationID: cfg.Meetings.DocsKapaIntegrationID(),
+				Match:         betty.NewMatcher(persona.Name, persona.Aliases), Client: client, Logger: logger})
 		}
 	}
 	// Product questions are answered from the docs brief (betty/product.go).

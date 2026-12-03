@@ -18,31 +18,32 @@ func TestMeetingsDocsKapaConfig(t *testing.T) {
 	if err := m.Validate(); err != nil {
 		t.Fatalf("unset docs_kapa must validate: %v", err)
 	}
-	m = MeetingsConfig{Enabled: true, DocsKapa: MeetingsDocsKapaConfig{SiteID: "ws-1", URL: "https://docs.example/"}}
-	if m.DocsKapaSiteID() != "ws-1" || m.DocsKapaURL() != "https://docs.example" {
-		t.Fatalf("yaml values: site %q url %q", m.DocsKapaSiteID(), m.DocsKapaURL())
+	m = MeetingsConfig{Enabled: true, DocsKapa: MeetingsDocsKapaConfig{SiteID: "ws-1", IntegrationID: "integ-1", URL: "https://docs.example/"}}
+	if m.DocsKapaSiteID() != "ws-1" || m.DocsKapaIntegrationID() != "integ-1" || m.DocsKapaURL() != "https://docs.example" {
+		t.Fatalf("yaml values: site %q integration %q url %q", m.DocsKapaSiteID(), m.DocsKapaIntegrationID(), m.DocsKapaURL())
 	}
 	if err := m.Validate(); err != nil {
 		t.Fatalf("Validate: %v", err)
 	}
 	t.Setenv(MeetingsDocsKapaSiteIDEnv, "ws-env")
+	t.Setenv(MeetingsDocsKapaIntegrationIDEnv, "integ-env")
 	t.Setenv(MeetingsDocsKapaURLEnv, "https://env.docs/")
 	t.Setenv(MeetingsDocsKapaAPIKeyFileEnv, "/env/dk")
-	if m.DocsKapaSiteID() != "ws-env" || m.DocsKapaURL() != "https://env.docs" || m.DocsKapaAPIKeyFile() != "/env/dk" {
-		t.Fatalf("env overrides: site %q url %q file %q", m.DocsKapaSiteID(), m.DocsKapaURL(), m.DocsKapaAPIKeyFile())
+	if m.DocsKapaSiteID() != "ws-env" || m.DocsKapaIntegrationID() != "integ-env" || m.DocsKapaURL() != "https://env.docs" || m.DocsKapaAPIKeyFile() != "/env/dk" {
+		t.Fatalf("env overrides: site %q integration %q url %q file %q", m.DocsKapaSiteID(), m.DocsKapaIntegrationID(), m.DocsKapaURL(), m.DocsKapaAPIKeyFile())
 	}
 }
 
 func TestMeetingsDocsKapaYAMLKeys(t *testing.T) {
 	src := `
 enabled: true
-docs_kapa: {site_id: ws-1, url: "https://docs.example", api_key_file: /data/secrets/dk}
+docs_kapa: {site_id: ws-1, integration_id: integ-1, url: "https://docs.example", api_key_file: /data/secrets/dk}
 `
 	var m MeetingsConfig
 	if err := yaml.Unmarshal([]byte(src), &m); err != nil {
 		t.Fatal(err)
 	}
-	if m.DocsKapa.SiteID != "ws-1" || m.DocsKapa.URL != "https://docs.example" || m.DocsKapa.APIKeyFile != "/data/secrets/dk" {
+	if m.DocsKapa.SiteID != "ws-1" || m.DocsKapa.IntegrationID != "integ-1" || m.DocsKapa.URL != "https://docs.example" || m.DocsKapa.APIKeyFile != "/data/secrets/dk" {
 		t.Fatalf("yaml keys not decoded: %+v", m.DocsKapa)
 	}
 }

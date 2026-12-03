@@ -532,6 +532,7 @@ Hive as a live meeting participant ([#18284](https://github.com/hivecommons/hive
 | `HIVE_MEETINGS_TTS_TOKEN` | No | none | TTS service token. Secret. Wins over the secret file. Hive passes it to Quorum as `QUORUM_TTS_TOKEN_FILE`, with `QUORUM_TTS_VOICE` set to the persona's voice; without it Discord replies stay in chat. On hive-oke, copied by the operator from Secret `vexa-tts` in namespace `meetings`. |
 | `HIVE_MEETINGS_TTS_TOKEN_FILE` | No | `/data/secrets/meetings_tts_token` | Keystore-sealed secret file holding the TTS service token. Overrides `meetings.tts_token_file`. |
 | `HIVE_MEETINGS_DOCS_KAPA_SITE_ID` | No | none | kapa.ai workspace (project) id whose docs answer the persona's documentation questions about the project. Overrides `meetings.docs_kapa.site_id`; with no site id the docs source is off. |
+| `HIVE_MEETINGS_DOCS_KAPA_INTEGRATION_ID` | No | none | kapa.ai HTTP API integration id the persona's questions are attributed to. Overrides `meetings.docs_kapa.integration_id`; empty sends none. |
 | `HIVE_MEETINGS_DOCS_KAPA_URL` | No | `https://api.kapa.ai` | Docs API base URL; any endpoint speaking the same chat request and answer works. Overrides `meetings.docs_kapa.url`. |
 | `HIVE_MEETINGS_DOCS_KAPA_API_KEY` | No | none | kapa.ai API key. Secret. Wins over the keystore-sealed secret file; prefer the file, which the dashboard writes. |
 | `HIVE_MEETINGS_DOCS_KAPA_API_KEY_FILE` | No | `/data/secrets/meetings_docs_kapa_api_key` | Keystore-sealed secret file holding the kapa.ai API key. Overrides `meetings.docs_kapa.api_key_file`. |

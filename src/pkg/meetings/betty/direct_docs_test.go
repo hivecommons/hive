@@ -11,20 +11,22 @@ import (
 	"time"
 )
 
-// docsKapa is a fake kapa.ai docs service: it records the questions, keys
-// and agents it was sent, and answers from a settable body. No test reaches
-// the network.
+// docsKapa is a fake kapa.ai docs service: it records the questions, keys,
+// agents and integration ids it was sent, and answers from a settable body.
+// No test reaches the network.
 type docsKapa struct {
 	srv *httptest.Server
 	mu  sync.Mutex
-	// queries, keys, agents, methods and paths record every request.
-	queries []string
-	keys    []string
-	agents  []string
-	methods []string
-	paths   []string
-	body    string
-	code    int
+	// queries, keys, agents, integrations, methods and paths record every
+	// request.
+	queries      []string
+	keys         []string
+	agents       []string
+	integrations []string
+	methods      []string
+	paths        []string
+	body         string
+	code         int
 }
 
 func newDocsKapa(t *testing.T, body string) *docsKapa {
@@ -32,13 +34,15 @@ func newDocsKapa(t *testing.T, body string) *docsKapa {
 	k := &docsKapa{body: body, code: http.StatusOK}
 	k.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var q struct {
-			Query string `json:"query"`
+			IntegrationID string `json:"integration_id"`
+			Query         string `json:"query"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&q)
 		k.mu.Lock()
 		k.queries = append(k.queries, q.Query)
 		k.keys = append(k.keys, r.Header.Get("X-API-KEY"))
 		k.agents = append(k.agents, r.Header.Get("User-Agent"))
+		k.integrations = append(k.integrations, q.IntegrationID)
 		k.methods = append(k.methods, r.Method)
 		k.paths = append(k.paths, r.URL.Path)
 		body, code := k.body, k.code
@@ -63,7 +67,7 @@ func (k *docsKapa) set(body string, code int) {
 }
 
 func (k *docsKapa) retriever() DocsRetriever {
-	return DocsRetriever{SiteID: "site-1", APIKey: "kapa-key", BaseURL: k.srv.URL, Client: k.srv.Client(),
+	return DocsRetriever{SiteID: "site-1", APIKey: "kapa-key", IntegrationID: "integ-1", BaseURL: k.srv.URL, Client: k.srv.Client(),
 		Match: NewMatcher("Betty", []string{"betty", "betty bee", "hive"})}
 }
 
@@ -99,16 +103,24 @@ func TestDocsRetrieverAnswers(t *testing.T) {
 		t.Fatal("a docs answer must settle the answer and stop research")
 	}
 	// One POST to the workspace's chat endpoint, with the key, the generic
-	// agent and the cleaned question: her name and the framing are not sent.
+	// agent, the integration id and the cleaned question: her name and the
+	// framing are not sent.
 	if k.requests() != 1 || k.methods[0] != http.MethodPost || k.paths[0] != "/query/v1/projects/site-1/chat/" ||
-		k.keys[0] != "kapa-key" || k.agents[0] != DefaultDocsKapaUserAgent || k.queries[0] != "what a spoke is" {
-		t.Fatalf("request: methods=%v paths=%v keys=%v agents=%v queries=%v", k.methods, k.paths, k.keys, k.agents, k.queries)
+		k.keys[0] != "kapa-key" || k.agents[0] != DefaultDocsKapaUserAgent || k.integrations[0] != "integ-1" || k.queries[0] != "what a spoke is" {
+		t.Fatalf("request: methods=%v paths=%v keys=%v agents=%v integrations=%v queries=%v", k.methods, k.paths, k.keys, k.agents, k.integrations, k.queries)
 	}
-	// A page without a usable URL is dropped, and the answer still stands.
-	k.set(`{"answer":"Agents are configured per hive.","references":[{"title":"No url","text":"x"},{"title":"Agents","source_url":"https://docs.example/agents"}]}`, http.StatusOK)
-	got = d.Retrieve(ctx, "how do agents work in hive", nil, retrieveLimit)
+	// A page without a usable URL is dropped, and the answer still stands;
+	// the vendor's relevant_sources naming counts too.
+	k.set(`{"answer":"Agents are configured per hive.","relevant_sources":[{"title":"No url","text":"x"},{"title":"Agents","source_url":"https://docs.example/agents"}]}`, http.StatusOK)
+	got = d.Retrieve(ctx, "how do spokes work", nil, retrieveLimit)
 	if len(got) != 2 || got[1].Title != "Agents" || got[1].URL != "https://docs.example/agents" {
 		t.Fatalf("source_url pages %+v", got)
+	}
+	// An unsure docs assistant is no answer: the persona's other sources
+	// answer as they would have.
+	k.set(`{"answer":"Maybe spokes are hive instances.","is_uncertain":true}`, http.StatusOK)
+	if got := d.Retrieve(ctx, "how do spokes work", nil, retrieveLimit); got != nil {
+		t.Fatalf("uncertain answer %+v", got)
 	}
 }
 
