@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -1971,6 +1972,38 @@ func describeEgressProxy(req *http.Request) string {
 		proxyURL.Host)
 }
 
+// unreachableGatewayHint returns actionable guidance for transport failures
+// where the gateway never answered at the network layer, or "" when the error
+// does not warrant one. A hostname that resolves from public DNS but never
+// answers is typically a serving-network-internal endpoint (reachable only
+// from select corporate networks, not from the hive's egress or the open
+// internet); a hostname that does not resolve at all is usually a typo or a
+// private DNS name. Both cases send an operator chasing VPN toggles that
+// cannot help — the hive's own egress is the path that must reach the gateway
+// — so the hint says what to actually check (a publicly reachable hostname
+// for the same gateway, or an egress proxy via HTTPS_PROXY).
+func unreachableGatewayHint(err error) string {
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return "hint: the hostname does not resolve from the hive — check it for typos; a name that only resolves inside a corporate network cannot be reached by the hive's egress"
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return "hint: the endpoint did not answer before the timeout — hosts that resolve publicly but never respond are often reachable only from specific internal networks; verify the endpoint from a public network, ask the gateway operator for a publicly reachable API hostname, or configure the hive's egress proxy (HTTPS_PROXY)"
+	}
+	return ""
+}
+
+// withUnreachableHint appends the unreachable-endpoint hint to an
+// already-built "cannot reach gateway" error when its underlying cause is a
+// timeout or DNS failure, and returns the error unchanged otherwise.
+func withUnreachableHint(wrapped, cause error) error {
+	if hint := unreachableGatewayHint(cause); hint != "" {
+		return fmt.Errorf("%w — %s", wrapped, hint)
+	}
+	return wrapped
+}
+
 // probeModelsWithHeaders is probeLiteLLMModels with an optional set of extra
 // request headers (e.g. watsonx's X-IBM-Project-ID). apiKey, when non-empty, is
 // still sent as the Bearer — for watsonx the caller passes the minted IAM token
@@ -1994,7 +2027,7 @@ func probeModelsWithHeaders(endpoint, apiKey string, extraHeaders map[string]str
 	client := &http.Client{Timeout: litellmProbeTimeout, CheckRedirect: noRedirectToPrivate}
 	resp, err := client.Do(req)
 	if err != nil {
-		return 0, fmt.Errorf("cannot reach gateway%s: %w", describeEgressProxy(req), err)
+		return 0, withUnreachableHint(fmt.Errorf("cannot reach gateway%s: %w", describeEgressProxy(req), err), err)
 	}
 	defer closeHTTPBody(resp.Body)
 
@@ -2164,7 +2197,7 @@ func probeLiteLLMInference(endpoint, apiKey, model string) error {
 	client := &http.Client{Timeout: litellmProbeTimeout, CheckRedirect: noRedirectToPrivate}
 	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("cannot reach gateway for POST %s%s: %w", chatURL, describeEgressProxy(req), err)
+		return withUnreachableHint(fmt.Errorf("cannot reach gateway for POST %s%s: %w", chatURL, describeEgressProxy(req), err), err)
 	}
 	defer closeHTTPBody(resp.Body)
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
