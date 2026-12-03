@@ -4014,7 +4014,7 @@ function meLoadFieldLog(username){
     var verbs={joined:'entered the hive',left:'left the hive','picked up':'picked up',completed:'shipped',failed:'failed'};
     var rows=acts.slice(-6).reverse().map(function(e){
       var what=(verbs[e.action]||esc(e.action))+(e.task?(' <b>'+esc(e.task)+'</b>'):'')
-        +(e.cli?(' <span>via '+esc(e.cli)+(e.model?(' · '+esc(e.model)):'')+(ccAdvisorLabel(e)?(' + '+ccAdvisorLabel(e)):'')+'</span>'):'');
+        +(e.cli?(' <span>via '+esc(e.cli)+(ccPrewalkLabel(e)?(' · '+ccPrewalkLabel(e)):(e.model?(' · '+esc(e.model)):''))+(ccAdvisorLabel(e)?(' + '+ccAdvisorLabel(e)):'')+'</span>'):'');
       return '<div class="dz-frow"><span class="f-when">'+esc(meTimeAgo(e.timestamp)||'')+'</span><span class="f-what">'+what+'</span></div>';
     });
     slot.innerHTML=rows.join('');
@@ -4436,6 +4436,17 @@ document.addEventListener('click',function(e){
 function ccAdvisorLabel(o){
   if(!o||!o.advisor_model)return '';
   return 'advisor '+esc(o.advisor_model)+(o.advisor_effort?(' ('+esc(o.advisor_effort)+')'):'');
+}
+// ccPrewalkLabel names omp prewalk's two models (hivecommons/hive#21253): the
+// one that reads and plans, then the one omp switches to at the first edit, as
+// "<planner> (<effort>) &rarr; prewalk &rarr; <executor> (<effort>)", or ''
+// when the record does not carry both. Views that show a contributor's model
+// show this in its place, so the army card and Live Activity tell the same
+// story. Escaped here, like ccAdvisorLabel.
+function ccPrewalkLabel(o){
+  if(!o||!o.prewalk_planner_model||!o.prewalk_executor_model)return '';
+  var one=function(m,e){return esc(m)+(e?(' ('+esc(e)+')'):'');};
+  return one(o.prewalk_planner_model,o.prewalk_planner_effort)+' &rarr; prewalk &rarr; '+one(o.prewalk_executor_model,o.prewalk_executor_effort);
 }
 
 // ── Sparklines (#persistent-history) ───────────────────────────────────────────
@@ -5509,7 +5520,7 @@ function renderClankers(list){
     var av=c.github_username?'<img class="clanker-av" src="https://github.com/'+esc(c.github_username)+'.png" alt="">':'<span class="clanker-av"></span>';
     // Trust tier is now surfaced as a compact medallion beside the identity (below),
     // so drop it from the middot sub-line to avoid duplicating the same string.
-    var sub=[c.cli_backend,c.model].filter(Boolean).map(esc).concat(ccAdvisorLabel(c)?[ccAdvisorLabel(c)]:[]).concat(c.role?[esc(c.role)]:[]).join(' &middot; ');
+    var sub=[c.cli_backend,ccPrewalkLabel(c)?'':c.model].filter(Boolean).map(esc).concat(ccPrewalkLabel(c)?[ccPrewalkLabel(c)]:[]).concat(ccAdvisorLabel(c)?[ccAdvisorLabel(c)]:[]).concat(c.role?[esc(c.role)]:[]).join(' &middot; ');
     // Small tier badge from this clanker's REAL trust_tier (defaults to newcomer).
     var tierPill=tierBadge(c.trust_tier,'tier-inline');
     var trustedBadge=c.eligible_for_trusted?'<span class="clanker-status reviewing" title="20+ PR tasks; use the tier dropdown to grant trusted">eligible for trusted</span>':'';
@@ -7168,8 +7179,13 @@ function ccFormatLoadout(e,cls){
   var m=e.model?esc(e.model):'';
   var ef=e.effort?esc(e.effort):'';
   var text='via '+esc(e.cli)+' CLI';
-  if(m)text+=' with '+m;
-  if(ef)text+=' ('+ef+')';
+  // #21253: omp prewalk names its planner and executor, each with its effort.
+  var pw=ccPrewalkLabel(e);
+  if(pw)text+=' with '+pw;
+  else{
+    if(m)text+=' with '+m;
+    if(ef)text+=' ('+ef+')';
+  }
   // #7760: the reviewing model, when the CLI ran one, after the primary.
   var adv=ccAdvisorLabel(e);
   if(adv)text+=' + '+adv;
@@ -7179,7 +7195,7 @@ window.ccFormatLoadout=ccFormatLoadout;
 window.esc=esc;
 
 function ccNarrate(e){
-  var icons={joined:'🟢',left:'⚪',"picked up":'🔧',completed:'✅',failed:'❌',promoted:'🎖️'};
+  var icons={joined:'🟢',left:'⚪',"picked up":'🔧',completed:'✅',failed:'❌',promoted:'🎖️','switched model':'🔀'};
   var ic=icons[e.action]||'⚡';
   var who='<span class="who">'+esc(e.username||'someone')+'</span>';
   var ref=e.task?' <span class="ref">'+esc(e.task)+'</span>':'';
@@ -7193,6 +7209,8 @@ function ccNarrate(e){
     case 'completed': body=who+' completed'+(e.task?' '+ccTaskRefLink(e.task):''); break;
     case 'failed': body=who+' hit a snag on'+(e.task?' '+ccTaskRefLink(e.task):'')+(e.reason?' <span class="ref">('+esc(e.reason)+')</span>':''); break;
     case 'promoted': body=who+' was promoted to <b>'+esc(e.task||e.role||'contributor')+'</b>'; break;
+    // #21253: a mid-session change of primary model names the new model.
+    case 'switched model': body=who+' switched to <span class="ref">'+esc(e.model||'another model')+(e.effort?(' ('+esc(e.effort)+')'):'')+'</span>'; loadout=''; break;
     default: body=who+' '+esc(e.action)+ref;
   }
   return {ic:ic,body:body+loadout,ts:e.timestamp};

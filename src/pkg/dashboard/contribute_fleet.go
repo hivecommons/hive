@@ -158,6 +158,14 @@ type FleetClanker struct {
 	LastActivity       string        `json:"last_activity,omitempty"`
 	Stale              bool          `json:"stale,omitempty"`
 	CurrentTask        *WSTaskAssign `json:"current_task,omitempty"`
+
+	// Prewalk*: omp prewalk's planner and executor (hivecommons/hive#21253);
+	// omitted unless the relay reported both.
+	PrewalkPlannerModel   string `json:"prewalk_planner_model,omitempty"`
+	PrewalkPlannerEffort  string `json:"prewalk_planner_effort,omitempty"`
+	PrewalkExecutorModel  string `json:"prewalk_executor_model,omitempty"`
+	PrewalkExecutorEffort string `json:"prewalk_executor_effort,omitempty"`
+
 	// IdleReason is the machine-readable reason this clanker currently has no work
 	// (#2546): one of the taskUnavailable* reasons last sent to it. Empty when the
 	// clanker is actively working (CurrentTask set) or has never been refused. It
@@ -294,6 +302,8 @@ func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 			LastActivity:    c.lastPong.UTC().Format(time.RFC3339),
 			Stale:           time.Since(c.lastPong) > wsHeartbeatTimeout,
 		}
+		fc.PrewalkPlannerModel, fc.PrewalkPlannerEffort = c.prewalk.PlannerModel, c.prewalk.PlannerEffort
+		fc.PrewalkExecutorModel, fc.PrewalkExecutorEffort = c.prewalk.ExecutorModel, c.prewalk.ExecutorEffort
 		if c.assignedRole != "" && normalizeAgentRole(c.clientRole) != "" && normalizeAgentRole(c.clientRole) != effectiveAssignedAgentRole(c.assignedRole) {
 			if c.assignedRole == "none" {
 				fc.RoleMismatch = fmt.Sprintf("client requested %s; owner assigned general work", c.clientRole)
