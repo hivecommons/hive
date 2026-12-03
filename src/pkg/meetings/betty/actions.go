@@ -80,12 +80,16 @@ type actionAsk struct {
 // SetActions turns action requests on with a sink; call it before Start.
 func (e *Engine) SetActions(s ActionSink) { e.act.sink = s }
 
-// actionVerbs ask for something to be made.
+// actionVerbs ask for something to be made. "design" and "build" are here
+// for the spoken no-comma form ("betty design a feature for search" reads
+// its verb through actionAddress); in DetectAction a design verb is handled
+// by designBuildRequest before the noun scan, so it never misroutes a
+// request like "design the issue tracker" to an issue draft.
 var actionVerbs = map[string]bool{
 	"open": true, "file": true, "create": true, "make": true, "start": true, "raise": true, "log": true,
 	"write": true, "draft": true, "save": true, "add": true, "record": true, "store": true, "turn": true,
 	"put": true, "kick": true, "begin": true, "launch": true, "capture": true, "keep": true, "spin": true,
-	"take": true, "jot": true, "submit": true, "note": true,
+	"take": true, "jot": true, "submit": true, "note": true, "design": true, "build": true,
 }
 
 // notActionStarts begin a question about an item, not a request for one.
@@ -123,6 +127,9 @@ func DetectAction(rest string) (actions.Type, string, bool) {
 	w := strings.Fields(strings.ToLower(rest))
 	if len(w) == 0 || notActionStarts[w[0]] {
 		return "", "", false
+	}
+	if subject, ok := designBuildRequest(w); ok {
+		return actions.TypeSpek, subject, true
 	}
 	for i := range w {
 		typ, skip, ok := actionNoun(w, i)
@@ -218,6 +225,80 @@ func plainSpekRequest(w []string, i int) bool {
 				}
 			}
 			return i-v-1 <= maxWordsBeforeSpekNoun
+		}
+	}
+	return false
+}
+
+// designVerbs are request verbs that ask for a design ("design the new
+// onboarding flow", "build a feature that exports notes"): the verb itself
+// is the request, where the noun scan above waits for a spec noun that
+// never comes and the request would fall through to a conversational
+// answer. The persona hands these to Spektacular as a Spek session draft
+// instead.
+var designVerbs = map[string]bool{"design": true, "build": true}
+
+// buildRequestNouns are what a "build" request designs: "build" routes to
+// Spektacular only for a feature ("build a feature that ...", "build
+// something to ..."), not for talk about building in general.
+var buildRequestNouns = map[string]bool{"feature": true, "something": true}
+
+// maxWordsBeforeBuildNoun bounds how far into a "build" request the feature
+// noun may sit ("build a new feature for search").
+const maxWordsBeforeBuildNoun = 3
+
+// designSubjectLead is dropped from the start of a design request's subject:
+// articles, the spec nouns themselves ("design a spec for X") and
+// "something".
+var designSubjectLead = map[string]bool{
+	"a": true, "an": true, "the": true,
+	"spec": true, "specs": true, "spek": true, "design": true, "designs": true,
+	"doc": true, "docs": true, "document": true, "session": true,
+	"feature": true, "something": true,
+}
+
+// designBuildRequest reads a verb-led design or build-feature request: the
+// words before the verb must be request leads (so "we should design the
+// flow" stays talk), a "build" request must name a feature, and the object
+// must not name a design-* thing ("design review"). It returns the subject
+// the request is about, empty when it points at the discussion ("design
+// that").
+func designBuildRequest(w []string) (string, bool) {
+	for v, x := range w {
+		if !designVerbs[x] {
+			continue
+		}
+		for _, lead := range w[:v] {
+			if !requestLeads[lead] {
+				return "", false
+			}
+		}
+		obj := w[v+1:]
+		if len(obj) == 0 {
+			return "", false
+		}
+		if x == "build" && !buildFeature(obj) {
+			return "", false
+		}
+		for len(obj) > 0 && designSubjectLead[obj[0]] {
+			obj = obj[1:]
+		}
+		if len(obj) > 0 && notSpekDesignFollows[obj[0]] {
+			return "", false
+		}
+		return subjectOf(obj), true
+	}
+	return "", false
+}
+
+// buildFeature reports whether a "build" request's object names a feature.
+func buildFeature(obj []string) bool {
+	for i, x := range obj {
+		if buildRequestNouns[x] {
+			return true
+		}
+		if i >= maxWordsBeforeBuildNoun {
+			return false
 		}
 	}
 	return false
