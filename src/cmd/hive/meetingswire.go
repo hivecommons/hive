@@ -324,13 +324,13 @@ func meetingPersonaFactory(cfg *config.Config, persona config.ResolvedMeetingsPe
 	// through kapa.ai, with the cited pages linked in chat. Unset, or with
 	// an unreadable key, she answers as she always has; the client carries
 	// no credential but the docs key.
-	if site := m.DocsKapaSiteID(); site != "" {
-		key, err := m.DocsKapaAPIKey(context.Background())
+	if site := cfg.Meetings.DocsKapaSiteID(); site != "" {
+		key, err := cfg.Meetings.DocsKapaAPIKey(context.Background())
 		if err != nil && logger != nil {
 			logger.Warn("[meetings] docs API key unreadable; documentation questions fall back to the persona's usual sources", "error", err)
 		}
 		if key != "" {
-			retrievers = append(retrievers, betty.DocsRetriever{SiteID: site, APIKey: key, BaseURL: m.DocsKapaURL(),
+			retrievers = append(retrievers, betty.DocsRetriever{SiteID: site, APIKey: key, BaseURL: cfg.Meetings.DocsKapaURL(),
 				Match: betty.NewMatcher(persona.Name, persona.Aliases), Client: client, Logger: logger})
 		}
 	}
