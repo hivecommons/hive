@@ -73,7 +73,7 @@ func waitForTmux(t *testing.T, c *ContributorConnection, marker string) {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		return len(c.tmuxOutput) == 1 && c.tmuxOutput[0] == marker
-	}, "progress report "+marker+" was not consumed")
+	}, "progress report %s was not consumed", marker)
 }
 
 func TestPrewalkPairReachesJoinedActivityAndFleet(t *testing.T) {
