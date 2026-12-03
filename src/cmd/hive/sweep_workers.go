@@ -102,6 +102,9 @@ func (b *boot) sweepJobs() []sweepJob {
 		{"duplicate_fix", fixed(duplicateFixSweepInterval), sweepUnstick, func(ctx context.Context, gh *github.Client, cfg *config.Config) {
 			runDuplicateFixSweepIfDue(ctx, gh, cfg, b.dashSrv, nil, b.logger)
 		}},
+		{"overlap_label", fixed(overlapLabelSweepInterval), sweepUnstick, func(ctx context.Context, gh *github.Client, cfg *config.Config) {
+			runOverlapLabelSweepIfDue(ctx, gh, b.dashSrv, nil, b.logger)
+		}},
 		{"shared_ci_rerun", fixed(sharedCIRerunInterval), sweepUnstick, func(ctx context.Context, gh *github.Client, cfg *config.Config) {
 			runSharedCIRerunSweepIfDue(ctx, gh, cfg, b.dashSrv, nil, b.logger)
 		}},
