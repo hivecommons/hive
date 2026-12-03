@@ -225,10 +225,10 @@ func TestCreateAgentPRSignedCommits_ReauthorsBranchBeforeOpening(t *testing.T) {
 	var opened bool
 	create := func(_ context.Context, _, _, _, _, _ string) (CreatePRResult, error) {
 		opened = true
-		return CreatePRResult{Number: 77, OK: true}, nil
+		return CreatePRResult{Number: 77}, nil
 	}
 	res, err := c.createAgentPR(context.Background(), "quality", "o/r", "quality/onb-2654-storage", "main", "[quality] t", "b", create)
-	if err != nil || !res.OK {
+	if err != nil {
 		t.Fatalf("PR should have opened: %+v, %v", res, err)
 	}
 	if !opened {
@@ -258,7 +258,7 @@ func TestCreateAgentPRSignedCommits_OffTouchesNothing(t *testing.T) {
 		return InvocationMeta{Agent: agent, Backend: "claude", Model: "sonnet"}
 	})
 	create := func(_ context.Context, _, _, _, _, _ string) (CreatePRResult, error) {
-		return CreatePRResult{Number: 77, OK: true}, nil
+		return CreatePRResult{Number: 77}, nil
 	}
 	if _, err := c.createAgentPR(context.Background(), "quality", "o/r", "quality/onb-2654-storage", "main", "[quality] t", "b", create); err != nil {
 		t.Fatal(err)
