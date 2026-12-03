@@ -83,7 +83,8 @@ func TestFallbackSuiteDocsSourceAbsent(t *testing.T) {
 
 // A failing docs service falls through to the persona path.
 func TestFallbackSuiteDocsServiceFails(t *testing.T) {
-	k := newDocsKapa(t, `{"error":"boom"}`, http.StatusInternalServerError)
+	k := newDocsKapa(t, `{"error":"boom"}`)
+	k.set(`{"error":"boom"}`, http.StatusInternalServerError)
 	d := k.retriever()
 	if got := d.Retrieve(context.Background(), "what is a spoke", nil, retrieveLimit); got != nil {
 		t.Fatalf("a 500 from docs is no answer: %+v", got)
