@@ -184,7 +184,8 @@ Rootless-only mode avoids CVE-2026-84042, which affects rootful krun with
 - the **`pi`** backend, which needs host networking to find a local model
   server; the **`omp`** backend for the same reason, but only when you opted
   in with `HIVE_OMP_HOST_NETWORK=1` and a working model (the primary model or,
-  when prewalk is enabled, its `prewalk.into` target) is served on this host
+  when prewalk is enabled, its `prewalk.into` target, or a subagent model in
+  `task.agentModelOverrides`) is served on this host
   (without the opt-in, or when both working models are hosted, omp runs in
   krun); and, with
   `CONTRIBUTOR_MODE=headless`, any backend with no headless entry in the relay

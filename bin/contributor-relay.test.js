@@ -2700,6 +2700,35 @@ test('omp host networking: a local primary (config.yml default or AGENT_MODEL) n
   }
 });
 
+// task.agentModelOverrides routes omp's helper subagents (scout, sonic, task)
+// to other models, so a local model named there must be reachable too.
+test('omp host networking: a local model used by a subagent override needs it; hosted, unreadable and advisor-only do not', () => {
+  const roles = 'modelRoles:\n  default: openai-codex/gpt-6-luna:max\n  smol: ollama/qwen3.6-35b-a3b-text:64k\n  advisor: openai-codex/gpt-6-luna:max\n';
+  const homes = [];
+  const home = (configYml, modelsYml) => { const r = makeOmpNetworkHome(configYml, modelsYml); homes.push(r); return r; };
+  try {
+    for (const task of ['task:\n  agentModelOverrides: {scout: "@smol"}\n', 'task:\n  agentModelOverrides:\n    scout: "@smol"\n', 'task:\n  agentModelOverrides:\n    reviewer: openai-codex/gpt-6-luna\n    scout: "@smol"\n']) {
+      const d = ompBackend.ompHostNetworkDecision(home(`${roles}${task}`), '');
+      assert.strictEqual(d.needed, true, `a local subagent model needs host networking: ${JSON.stringify(task)}`);
+      assert.strictEqual(d.role, 'subagent');
+      assert.strictEqual(d.model, 'ollama/qwen3.6-35b-a3b-text:64k');
+      assert.match(d.reason, /scout subagent runs on it \(task\.agentModelOverrides\.scout @smol\)/);
+    }
+    let d = ompBackend.ompHostNetworkDecision(home(`${roles}task:\n  agentModelOverrides: {scout: ollama/qwen3:8b}\n`), '');
+    assert.strictEqual(d.needed, true, 'a provider/model override is checked like a primary');
+    assert.strictEqual(ompBackend.ompHostNetworkDecision(home(`${roles}task:\n  agentModelOverrides: {scout: openai-codex/gpt-6-luna}\n`), '').needed, false, 'a hosted override stays bridged');
+    for (const task of ['task:\n  agentModelOverrides: {scout: "@smol"\n', 'task:\n  agentModelOverrides: [scout]\n', 'task:\n  agentModelOverrides:\n    scout: "@smol"\n    bad line\n']) {
+      assert.strictEqual(ompBackend.ompHostNetworkDecision(home(`${roles}${task}`), '').needed, false, `an unreadable map proves nothing: ${JSON.stringify(task)}`);
+    }
+    const advisorOnly = 'modelRoles:\n  default: openai-codex/gpt-6-luna:max\n  smol: openai-codex/gpt-6-luna:low\n  advisor: ollama/qwen3:8b\n';
+    assert.strictEqual(ompBackend.ompHostNetworkDecision(home(`${advisorOnly}task:\n  agentModelOverrides: {scout: openai-codex/gpt-6-luna}\n`), '').needed, false);
+    const sel = ompBackend.ompProviderSelection('openai-codex/gpt-6-luna', path.join(home(`${roles}task:\n  agentModelOverrides: {scout: "@smol"}\n`), 'agent', 'config.yml'));
+    assert.ok(sel.providers.includes('ollama'), 'the subagent provider is kept');
+  } finally {
+    for (const r of homes) fs.rmSync(r, { recursive: true, force: true });
+  }
+});
+
 // With prewalk on, omp plans on the primary and hands the edits to
 // prewalk.into (default '@smol'), so that model must be reachable too: a
 // hosted primary with a local smol role got bridge networking and lost
