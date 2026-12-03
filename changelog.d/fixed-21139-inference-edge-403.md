@@ -1,1 +1,0 @@
-- An inference request refused by a load balancer or WAF in front of the configured gateway (a 403 with a non-JSON page, such as an AWS ELB `403 Forbidden`) now logs `inference request refused in front of the gateway` at WARN and no longer files a fleet `inference_upstream_error` self-report; the agent still sees the 403 with the upstream URL and `Server` header (#21139).
