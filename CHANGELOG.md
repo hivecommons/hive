@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-03 (v5.436.0)
+
+### Added
+
+- Contributor announcements and operator messages now show the sender's GitHub login when available, in relay terminals and announcement banners.
+
 ## 2026-12-03 (v5.435.0)
 
 ### Added
