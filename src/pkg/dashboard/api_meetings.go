@@ -582,6 +582,7 @@ func (s *Server) meetingsSettings(ctx context.Context, m config.MeetingsConfig) 
 			"meetings.persona.accent":                    persona.Accent,
 			"meetings.persona.intro_template":            persona.IntroTemplate,
 			"meetings.persona.searxng_url":               persona.SearxngURL,
+			"meetings.persona.meeting_history":           boolString(persona.MeetingHistory),
 			"meetings.persona.unprompted.per_10m":        strconv.Itoa(persona.Unprompted.Per10m),
 			"meetings.persona.unprompted.min_gap_s":      strconv.Itoa(persona.Unprompted.MinGapS),
 			"meetings.persona.unprompted.per_meeting":    strconv.Itoa(persona.Unprompted.PerMeeting),

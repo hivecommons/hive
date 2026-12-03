@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -291,7 +292,10 @@ func meetingPersonaFactory(cfg *config.Config, persona config.ResolvedMeetingsPe
 	}
 	var retrievers []betty.Retriever
 	if hiveStatus != nil {
-		retrievers = append(retrievers, betty.HiveStatusRetriever{Brief: hiveStatus.HiveStatusBrief, Item: hiveStatus.HiveItemBrief})
+		retrievers = append(retrievers, betty.HiveStatusRetriever{
+			Brief: hiveStatus.HiveStatusBrief, Item: hiveStatus.HiveItemBrief, Repos: hiveStatus.HiveReposBrief,
+			Merge: hiveStatus.HiveMergeBrief, Issues: hiveStatus.HiveIssuesBrief,
+		})
 	}
 	if kapi != nil {
 		// Vaults and ready git sources: the hive's own docs are a git
@@ -308,6 +312,18 @@ func meetingPersonaFactory(cfg *config.Config, persona config.ResolvedMeetingsPe
 	// Customers the question names (#18742): read at call time, so it is
 	// empty while customers are off or not yet wired.
 	retrievers = append(retrievers, betty.PeopleRetriever{Directory: meetingsPeopleDirectory})
+	// Meeting history ("what happened in the last meeting?", "what did we
+	// decide"), opt-in through meetings.persona.meeting_history: the meeting
+	// store's records (title, day, outcome of each ended meeting) and the
+	// notes the attendee took. Off by default: nothing of one meeting is
+	// quoted to another meeting's participants (#18799); an operator whose
+	// meetings share one audience turns it on.
+	if store != nil && persona.MeetingHistory {
+		retrievers = append(retrievers, betty.MeetingsRetriever{
+			List:  func() []meetings.Meeting { ms, _ := store.List(); return ms },
+			Notes: meetingNotesReader(kapi),
+		})
+	}
 	client := &http.Client{}
 	// Web answers (opt-in through searxng_url): SearXNG and the keyless
 	// direct sources, behind a guard that keeps questions about this hive,
@@ -579,8 +595,45 @@ func meetingSpekEnv(getenv func(string) string, llm config.ResolvedMeetingsLLM, 
 }
 
 // hiveStatusSource is the dashboard's live hive state for the meeting
-// attendee (*dashboard.Server): the status brief and one-item lookups.
+// attendee (*dashboard.Server): the status brief, the repos it manages, the
+// merge pipeline, the open-issues list and one-item lookups.
 type hiveStatusSource interface {
 	HiveStatusBrief(ctx context.Context) (string, error)
 	HiveItemBrief(ctx context.Context, number int) (string, bool)
+	HiveReposBrief(ctx context.Context) (string, error)
+	HiveMergeBrief(ctx context.Context) (string, error)
+	HiveIssuesBrief(ctx context.Context) (string, error)
+}
+
+// meetingNotesReader reads one meeting's stored notes from the meetings
+// vault: the fact tagged with the meeting's id and the meeting-notes tag
+// (live.KnowledgeNotes files them there, one per meeting; research facts
+// carry the meeting's id too, so the tag is what tells them apart). It
+// returns nil when there is no knowledge API; the whole meeting-history
+// source it feeds is opt-in (meetings.persona.meeting_history), so by
+// default the vault is never read for answers and one meeting's notes are
+// not quoted to another meeting's participants (hivecommons/hive#18799).
+func meetingNotesReader(kapi *knowledge.KnowledgeAPI) func(string) (string, bool) {
+	if kapi == nil {
+		return nil
+	}
+	return func(id string) (string, bool) {
+		if id == "" {
+			return "", false
+		}
+		for _, s := range kapi.FileStores() {
+			if s == nil || s.Name() != betty.MeetingsVault {
+				continue
+			}
+			for _, f := range s.ListPages(id) {
+				if !slices.Contains(f.Tags, betty.MeetingNotesTag) {
+					continue
+				}
+				if full, err := s.ReadPage(f.Slug); err == nil && full != nil && strings.TrimSpace(full.Body) != "" {
+					return full.Body, true
+				}
+			}
+		}
+		return "", false
+	}
 }

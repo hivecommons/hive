@@ -300,13 +300,16 @@ const (
 	MeetingsPersonaLeavePhrasesEnv  = "HIVE_MEETINGS_PERSONA_LEAVE_PHRASES"
 	MeetingsPersonaHumorEnv         = "HIVE_MEETINGS_PERSONA_HUMOR"
 	MeetingsPersonaSearxngURLEnv    = "HIVE_MEETINGS_PERSONA_SEARXNG_URL"
-	MeetingsPersonaPer10mEnv        = "HIVE_MEETINGS_PERSONA_UNPROMPTED_PER_10M"
-	MeetingsPersonaMinGapEnv        = "HIVE_MEETINGS_PERSONA_UNPROMPTED_MIN_GAP_S"
-	MeetingsPersonaPerMeetingEnv    = "HIVE_MEETINGS_PERSONA_UNPROMPTED_PER_MEETING"
-	MeetingsPersonaAnswerWaitEnv    = "HIVE_MEETINGS_PERSONA_UNPROMPTED_ANSWER_WAIT_S"
-	MeetingsPersonaMinConfEnv       = "HIVE_MEETINGS_PERSONA_UNPROMPTED_MIN_CONFIDENCE"
-	MeetingsPersonaQueueDepthEnv    = "HIVE_MEETINGS_PERSONA_UNPROMPTED_QUEUE_DEPTH"
-	MeetingsPersonaStaleEnv         = "HIVE_MEETINGS_PERSONA_UNPROMPTED_STALE_S"
+	// MeetingsPersonaMeetingHistoryEnv turns the persona's meeting-history
+	// answers on (off by default).
+	MeetingsPersonaMeetingHistoryEnv = "HIVE_MEETINGS_PERSONA_MEETING_HISTORY"
+	MeetingsPersonaPer10mEnv         = "HIVE_MEETINGS_PERSONA_UNPROMPTED_PER_10M"
+	MeetingsPersonaMinGapEnv         = "HIVE_MEETINGS_PERSONA_UNPROMPTED_MIN_GAP_S"
+	MeetingsPersonaPerMeetingEnv     = "HIVE_MEETINGS_PERSONA_UNPROMPTED_PER_MEETING"
+	MeetingsPersonaAnswerWaitEnv     = "HIVE_MEETINGS_PERSONA_UNPROMPTED_ANSWER_WAIT_S"
+	MeetingsPersonaMinConfEnv        = "HIVE_MEETINGS_PERSONA_UNPROMPTED_MIN_CONFIDENCE"
+	MeetingsPersonaQueueDepthEnv     = "HIVE_MEETINGS_PERSONA_UNPROMPTED_QUEUE_DEPTH"
+	MeetingsPersonaStaleEnv          = "HIVE_MEETINGS_PERSONA_UNPROMPTED_STALE_S"
 )
 
 // MeetingsPersonaConfig is meetings.persona. Empty fields take the preset's
@@ -352,6 +355,13 @@ type MeetingsPersonaConfig struct {
 	// answers (JSON output), for example
 	// http://searxng.meetings.svc.cluster.local:8080. Empty means no web search.
 	SearxngURL string `yaml:"searxng_url,omitempty" json:"searxng_url,omitempty"`
+	// MeetingHistory lets the persona answer meeting-history questions
+	// ("what happened in the last meeting?", "what did we decide?") from
+	// the hive's meeting store: the ended meetings' records (title, day,
+	// outcome) and their notes. Nil or false keeps the default: nothing of
+	// one meeting is quoted to another meeting's participants
+	// (hivecommons/hive#18799).
+	MeetingHistory *bool `yaml:"meeting_history,omitempty" json:"meeting_history,omitempty"`
 }
 
 // MeetingsPersonaUnprompted is meetings.persona.unprompted. Zero means the
@@ -382,7 +392,11 @@ type ResolvedMeetingsPersona struct {
 	LeavePhrases  []string
 	Humor         string
 	SearxngURL    string
-	Unprompted    MeetingsPersonaUnprompted
+	// MeetingHistory reports whether meeting-history questions are
+	// answered from the hive's meeting store
+	// (meetings.persona.meeting_history).
+	MeetingHistory bool
+	Unprompted     MeetingsPersonaUnprompted
 }
 
 // meetingsEnvList returns the comma-separated env list when set, else the
@@ -468,6 +482,12 @@ func (p MeetingsPersonaConfig) Resolve() ResolvedMeetingsPersona {
 		LeavePhrases:  meetingsEnvList(MeetingsPersonaLeavePhrasesEnv, p.LeavePhrases, pre.LeavePhrases),
 		Humor:         humor,
 		SearxngURL:    strings.TrimRight(meetingsEnvString(MeetingsPersonaSearxngURLEnv, p.SearxngURL, ""), "/"),
+		MeetingHistory: func() bool {
+			if v, ok := parseBoolEnv(MeetingsPersonaMeetingHistoryEnv); ok {
+				return v
+			}
+			return p.MeetingHistory != nil && *p.MeetingHistory
+		}(),
 		Unprompted: MeetingsPersonaUnprompted{
 			Per10m:        meetingsEnvInt(MeetingsPersonaPer10mEnv, u.Per10m, DefaultMeetingsPersonaPer10m),
 			MinGapS:       meetingsEnvInt(MeetingsPersonaMinGapEnv, u.MinGapS, DefaultMeetingsPersonaMinGapS),
