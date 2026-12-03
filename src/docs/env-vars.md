@@ -193,6 +193,13 @@ behavior. [Maintenance limitations](#keeping-this-reference-current) still apply
 | `HIVE_REFERENCE_REPOS_DERIVE_INTERVAL` | No | `10m` | How often the hive re-lists accepted request issues to derive `project.reference_repos` entries between config reloads (`src/cmd/hive/reference_repos_derive.go`, #18159). A closed request issue or a removed `triage/accepted` label drops the derived entry on the next pass. Go duration; unset, unparseable or non-positive values fall back to the default. |
 | `HIVE_WORKSPACE_CLEANUP_INTERVAL` | No | `1h` | How often the workspace cleanup sweep runs (Go duration, e.g. `30m`). Unset, unparseable, or non-positive values fall back to the default. |
 | `HIVE_WORKSPACE_CLEANUP_MAX_AGE` | No | `2h` | How old an entry under `/data/agents/*/` must be before the cleanup sweep removes it (Go duration, e.g. `6h`). Unset, unparseable, or non-positive values fall back to the default. |
+| `HIVE_GITHUB_SECONDARY_DEFAULT_RETRY_AFTER` | No | `1m` | Backoff assumed for a GitHub secondary-limit 403 that carries no `Retry-After`. |
+| `HIVE_GITHUB_SECONDARY_MAX_RETRY_AFTER` | No | `10m` | Upper bound on a secondary-limit `Retry-After` the pacer believes. |
+| `HIVE_GITHUB_SECONDARY_CAUTION_TAIL` | No | `2m` | Paced tail after a secondary limit's backoff before full concurrency resumes. |
+| `HIVE_GITHUB_SEARCH_MIN_GAP` | No | `2s` | Minimum spacing between GitHub `/search` requests (they run serially). `0` disables the spacing and its jitter. |
+| `HIVE_GITHUB_LIST_MAX_CONCURRENCY` | No | `4` | Cap on concurrent in-flight repo issue/PR list reads. |
+| `HIVE_GITHUB_MONITOR_LIST_MAX_QUEUE` | No | `30s` | How far ahead low-priority open PR / issue list reads may queue during a caution window before being shed. |
+| `HIVE_METRICS_REPO_SPACING` | No | `1s` | Pause (plus jitter) between per-repo GitHub calls in the dashboard metrics collector. |
 | `HIVE_DATA_JANITOR_ENABLED` | No | `true` | Turns the `/data` janitor (`src/pkg/datajanitor`, [#20927](https://github.com/hivecommons/hive/issues/20927)) on or off, overriding `data.janitor.enabled`. The session-state prunes keep running either way. See [data-janitor.md](data-janitor.md). |
 | `HIVE_DATA_JANITOR_DRY_RUN` | No | `false` | When `true`, the janitor selects and reports what it would free on `/api/status` but deletes nothing. Overrides `data.janitor.dry_run`. |
 | `HIVE_DATA_JANITOR_SIZE_GUARD_FILES` | No | `150000` | File count on `/data` that trips the janitor's file-count guard (immediate run with the emergency cache retention, dashboard banner, hub `data-volume-full` alert). `0` disables it. Overrides `data.janitor.size_guard_files`. |
