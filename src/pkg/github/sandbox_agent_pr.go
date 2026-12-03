@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 	"time"
@@ -49,6 +50,28 @@ func (c *Client) createAgentPR(ctx context.Context, agent, repo, head, base, tit
 	meta := c.attributionMeta(agent)
 	if c.attributionTrailerOn() {
 		body = AppendTrailer(body, meta)
+	}
+	// Signed commits (github.app_signed_commits), the sandbox twin of the
+	// pr-request watcher's block: sandbox PRs are opened here, not through
+	// the watcher, so without this they are born on the sandbox's own
+	// commits and only the reconcile pass could sign them - which it
+	// refuses unless the commits carry a hive identity (#21145). Re-author
+	// the branch BEFORE the create, so the PR is born on the signed commit;
+	// the rewrite is diff-based, so it also flattens merge commits the
+	// linear-history reconcile rewrite cannot express. Never blocks the PR:
+	// a skip falls back to the sandbox's own commits with the reason logged.
+	if c.prSignedCommits != nil && c.prSignedCommits() {
+		signed := c.reauthorBranchSigned(ctx, PRRequest{Repo: repo, Head: head, Base: base, Title: title, Body: body, Agent: agent})
+		if signed.Skipped != "" {
+			c.logger.Warn("sandbox agent PR: could not re-author the branch as a GitHub-signed commit; opening the PR on the sandbox's own commits",
+				slog.String("repo", repo), slog.String("head", head),
+				slog.String("agent", agent), slog.String("reason", signed.Skipped))
+		} else {
+			c.logger.Info("sandbox agent PR: head branch re-authored as one GitHub-signed commit by the App bot",
+				slog.String("repo", repo), slog.String("head", head),
+				slog.String("commit", signed.OID), slog.Int("replaced_commits", signed.Replaced),
+				slog.String("agent", agent))
+		}
 	}
 	res, err := create(ctx, repo, head, base, title, body)
 	if err != nil {
