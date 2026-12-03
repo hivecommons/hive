@@ -219,6 +219,14 @@ func (s *session) voiceOff() (string, error) {
 	return "", nil
 }
 
+// queuedSayer is a Meetings whose say can return at the line's first audio
+// instead of waiting for it to be spoken to the end (Manager.SayQueued,
+// quorum 0.6.0+): a spoken line does not hold its worker behind the clip it
+// already queued. A Meetings without it keeps the spoken-to-the-end Say.
+type queuedSayer interface {
+	SayQueued(ctx context.Context, id, text string) (meetings.SayResult, error)
+}
+
 // trySpeak says text when the meeting can hear the bot. It returns the
 // empty reason when the line was spoken, with what the say call reported.
 func (s *session) trySpeak(ctx context.Context, text string) (string, meetings.SayResult, error) {
@@ -227,6 +235,11 @@ func (s *session) trySpeak(ctx context.Context, text string) (string, meetings.S
 	}
 	cctx, cancel := context.WithTimeout(ctx, s.r.opts.CallTimeout)
 	defer cancel()
+	if qs, ok := s.r.opts.Meetings.(queuedSayer); ok {
+		if res, err := qs.SayQueued(cctx, s.id, text); err == nil {
+			return "", res, nil
+		}
+	}
 	res, err := s.r.opts.Meetings.Say(cctx, s.id, text)
 	if err != nil {
 		return speakSayFailed, res, err
