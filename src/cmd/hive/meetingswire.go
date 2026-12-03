@@ -318,22 +318,6 @@ func meetingPersonaFactory(cfg *config.Config, persona config.ResolvedMeetingsPe
 		SearxngURL: persona.SearxngURL, Client: client, Logger: logger,
 		Guard: betty.NewWebGuard(persona.Name, persona.Aliases, private),
 	})...)
-	// Project documentation (opt-in through meetings.docs_kapa, a per-hive
-	// setting so every hive in a fleet can point at its own docs workspace):
-	// documentation questions about the project are answered from its docs
-	// through kapa.ai, with the cited pages linked in chat. Unset, or with
-	// an unreadable key, she answers as she always has; the client carries
-	// no credential but the docs key.
-	if site := m.DocsKapaSiteID(); site != "" {
-		key, err := m.DocsKapaAPIKey(context.Background())
-		if err != nil && logger != nil {
-			logger.Warn("[meetings] docs API key unreadable; documentation questions fall back to the persona's usual sources", "error", err)
-		}
-		if key != "" {
-			retrievers = append(retrievers, betty.DocsRetriever{SiteID: site, APIKey: key, BaseURL: m.DocsKapaURL(),
-				Match: betty.NewMatcher(persona.Name, persona.Aliases), Client: client, Logger: logger})
-		}
-	}
 	// Product questions are answered from the docs brief (betty/product.go).
 	retrievers = betty.WithProductBrief(retrievers)
 	// A model gateway with a private CA (its ca_bundle) gets its own client;
