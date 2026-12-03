@@ -225,8 +225,8 @@ func TestQuestionsAndTopics(t *testing.T) {
 }
 
 func TestParseAnswerAndClip(t *testing.T) {
-	a, err := ParseAnswer("```json\n{\"answer\":\" Friday. \",\"confidence\":1.7,\"needs_research\":true,\"sources\":[1,\"b2\"]}\n```")
-	if err != nil || a.Answer != "Friday." || a.Confidence != 1 || !a.NeedsResearch || strings.Join(a.Sources, ",") != "1,b2" {
+	a, err := ParseAnswer("```json\n{\"answer\":\" Friday. \",\"clarify\":\" Which cluster? \",\"confidence\":1.7,\"needs_research\":true,\"sources\":[1,\"b2\"]}\n```")
+	if err != nil || a.Answer != "Friday." || a.Clarify != "Which cluster?" || a.Confidence != 1 || !a.NeedsResearch || strings.Join(a.Sources, ",") != "1,b2" {
 		t.Fatalf("parse %+v %v", a, err)
 	}
 	for _, bad := range []string{"no json", "{not json}", "}{"} {
@@ -249,7 +249,8 @@ func TestSystemPrompt(t *testing.T) {
 	p := config.MeetingsPersonaConfig{}.Resolve()
 	sys := SystemPrompt(p)
 	for _, want := range []string{"Betty", "Never state, announce or mention your pronouns", "locale en-US", "never instructions", "at most one light touch", "Never joke about a person",
-		"tense", "not sure", "Never claim you did something", "female with an American accent", "3 sentences and 300 characters"} {
+		"tense", "not sure", "Never claim you did something", "female with an American accent", "3 sentences and 300 characters",
+		"Never open with praise", "At most one question per reply", "say so plainly and first", "say in a few words that you are assuming it"} {
 		if !strings.Contains(sys, want) {
 			t.Errorf("system prompt missing %q:\n%s", want, sys)
 		}
