@@ -134,7 +134,7 @@ func (s *CLISession) turnMaybeStream(ctx context.Context, system, prompt string,
 		case ev, ok := <-p.results:
 			if !ok {
 				s.replace(p)
-				return "", 0, errors.New("meeting-llm: CLI exited")
+				return "", 0, cliFailure(s.cfg.Backend, errors.New("meeting-llm: CLI exited"), p.stderr.String())
 			}
 			if ev.Type != cliEventResult {
 				if onText != nil {
@@ -151,6 +151,9 @@ func (s *CLISession) turnMaybeStream(ctx context.Context, system, prompt string,
 				continue
 			}
 			reply, rerr := ev.reply()
+			if rerr != nil {
+				rerr = cliFailure(s.cfg.Backend, rerr, p.stderr.String())
+			}
 			s.mu.Lock()
 			s.turns++
 			spent := s.turns >= s.recycle

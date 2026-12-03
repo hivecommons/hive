@@ -591,6 +591,8 @@ Hive as a live meeting participant ([#18284](https://github.com/hivecommons/hive
 | `HIVE_MEETINGS_ANTHROPIC_API_KEY` | No | none | Anthropic key; when set (mode `auto` or `anthropic`) Spek calls Anthropic directly and the persona answers through the Anthropic Messages API. Secret; passed only into the Spek child's environment and used in-process for the persona's calls. |
 | `HIVE_MEETINGS_ANTHROPIC_API_KEY_FILE` | No | `/data/secrets/meetings_anthropic_api_key` | Keystore-sealed Anthropic key file. |
 | `HIVE_MEETINGS_ANTHROPIC_MODEL` | No | Spektacular's default | Anthropic model override (`SPEK_MEETING_MODEL`). |
+| `HIVE_MEETINGS_LLM_BACKEND_FALLBACK` | No | none | Second backend the persona answers with while the primary is rate-limited or its CLI fails. Any supported meetings backend or configured model gateway. |
+| `HIVE_MEETINGS_LLM_RATE_LIMIT_COOLDOWN_S` | No | `300` | Seconds the primary backend is passed over after a rate-limit failure that named no reset time. |
 | `HIVE_MEETINGS_LLM_TIMEOUT_MS` | No | `2500` | Per-call model timeout. |
 | `HIVE_MEETINGS_LLM_MAX_IN_FLIGHT` | No | `4` | Concurrent model calls across all meetings. |
 

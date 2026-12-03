@@ -353,47 +353,84 @@ func meetingPersonaFactory(cfg *config.Config, persona config.ResolvedMeetingsPe
 	}
 	// Product questions are answered from the docs brief (betty/product.go).
 	retrievers = betty.WithProductBrief(retrievers)
-	// A model gateway with a private CA (its ca_bundle) gets its own client;
-	// one that cannot be built leaves the persona model-less, never
-	// unverified.
-	modelClient, clientErr := meetllm.HTTPClient(llm.CABundle)
-	if clientErr != nil && logger != nil && llm.Backend == config.MeetingsLLMModeOpenAI {
-		logger.Error("[meetings] persona model client not built; the persona answers without a model", "backend", llm.AgentBackend, "error", clientErr)
+	// The fallback backend (hivecommons/hive#21228) is resolved once, the
+	// same way for every meeting. It answers while the primary is
+	// rate-limited or its CLI fails; with none configured a rate-limited
+	// call gets the truthful rate-limited line.
+	fallback := cfg.ResolveMeetingsFallback(context.Background())
+	if fallback.Backend == config.MeetingsLLMModeNone && fallback.Reason != "" && logger != nil {
+		logger.Warn("[meetings] meetings.llm.backend_fallback is unusable; the persona has no fallback", "reason", fallback.Reason)
 	}
 	return func(mt meetings.Meeting) *betty.Engine {
-		var model betty.LLM
-		mc := meetllm.Config{
-			// The engine bounds each call itself (2.5 s unprompted, 4 s
-			// addressed, 800 ms restyle); this is the outer cap.
-			Timeout:   betty.DefaultAddressedTimeout,
-			UsageFile: meetingUsageFile(store, mt.ID), MaxTokens: maxTokens,
-			SlotsDir: slotsDir, MaxInFlight: llm.MaxInFlight,
-			// Several requests are answered at once, each call reserving
-			// budget against the others in flight (#18590).
-			Gate: meetllm.NewGate(llm.PerMeetingInFlight),
-		}
-		switch llm.Backend {
-		case config.MeetingsLLMModeOpenAI:
-			mc.Endpoint, mc.Model, mc.APIKey = llm.Endpoint, llm.Model, llm.APIKey
-			if clientErr == nil {
-				model = betty.MeetLLM{Client: modelClient, Config: mc}
+		// buildModel turns one resolved meetings backend into the persona's
+		// model for this meeting (its own gate, warm CLI pool and usage
+		// ledger). It returns nil when the backend cannot be built.
+		buildModel := func(rl config.ResolvedMeetingsLLM) betty.LLM {
+			mc := meetllm.Config{
+				// The engine bounds each call itself (2.5 s unprompted, 4 s
+				// addressed, 800 ms restyle); this is the outer cap.
+				Timeout:   betty.DefaultAddressedTimeout,
+				UsageFile: meetingUsageFile(store, mt.ID), MaxTokens: maxTokens,
+				SlotsDir: slotsDir, MaxInFlight: rl.MaxInFlight,
+				// Several requests are answered at once, each call reserving
+				// budget against the others in flight (#18590).
+				Gate: meetllm.NewGate(rl.PerMeetingInFlight),
 			}
-		case config.MeetingsLLMModeAnthropic:
-			mc.Provider, mc.Model, mc.APIKey = meetllm.ProviderAnthropic, llm.Model, llm.AnthropicKey
-			model = betty.MeetLLM{Client: client, Config: mc}
+			switch rl.Backend {
+			case config.MeetingsLLMModeOpenAI:
+				// A model gateway with a private CA (its ca_bundle) gets
+				// its own client; one that cannot be built leaves this
+				// backend unusable, never unverified.
+				rc, err := meetllm.HTTPClient(rl.CABundle)
+				if err != nil {
+					if logger != nil {
+						logger.Error("[meetings] persona model client not built; the persona answers without this model", "backend", rl.AgentBackend, "error", err)
+					}
+					return nil
+				}
+				mc.Endpoint, mc.Model, mc.APIKey = rl.Endpoint, rl.Model, rl.APIKey
+				return betty.MeetLLM{Client: rc, Config: mc}
+			case config.MeetingsLLMModeAnthropic:
+				mc.Provider, mc.Model, mc.APIKey = meetllm.ProviderAnthropic, rl.Model, rl.AnthropicKey
+				return betty.MeetLLM{Client: client, Config: mc}
+			case config.MeetingsLLMModeAgentBackend:
+				if m, ok := meetingCLIModel(rl, mc, mt.ID, logger); ok {
+					return m
+				}
+			}
+			return nil
 		}
+		model := buildModel(llm)
 		settings := betty.SettingsFrom(persona)
 		settings.ListeningTone = cfg.Meetings.ListeningToneEnabled()
 		settings.StreamReplies = cfg.Meetings.StreamRepliesEnabled()
 		// A companion meeting is the host's own mic: inherently single-person,
 		// so the persona treats it as a 1:1 (betty/oneonone.go).
 		settings.Companion = mt.Platform == meetings.PlatformCompanion
+		var clis []config.ResolvedMeetingsCLI
 		if llm.Backend == config.MeetingsLLMModeAgentBackend {
-			if m, ok := meetingCLIModel(llm, mc, mt.ID, logger); ok {
-				model = m
-				applyMeetingCLITimeouts(&settings, llm.CLI)
+			clis = append(clis, llm.CLI)
+		}
+		if fallback.Backend != config.MeetingsLLMModeNone && llm.Backend != config.MeetingsLLMModeNone {
+			if fallback.Backend == config.MeetingsLLMModeAgentBackend {
+				clis = append(clis, fallback.CLI)
+			}
+			if model == nil {
+				// The primary is unusable on this hive: the fallback is
+				// better than no model at all.
+				model = buildModel(fallback)
+			} else {
+				// Build the fallback on first use: a warm CLI fallback
+				// must not start for every meeting that never needs it.
+				model = &betty.FallbackLLM{
+					Primary:      model,
+					FallbackFunc: func() betty.LLM { return buildModel(fallback) },
+					Cooldown:     time.Duration(llm.RateLimitCooldownS) * time.Second,
+					Logger:       logger,
+				}
 			}
 		}
+		applyMeetingCLITimeouts(&settings, clis...)
 		return betty.New(settings, betty.Deps{LLM: model, Retrievers: retrievers, Logger: logger, CanResearch: canResearch})
 	}
 }
@@ -444,17 +481,20 @@ func meetingCLIPoolSize(llm config.ResolvedMeetingsLLM, mc meetllm.Config) int {
 }
 
 // applyMeetingCLITimeouts widens the persona's per-call timeouts to the CLI
-// mode's: a warm turn is slower than an API call.
-func applyMeetingCLITimeouts(s *betty.Settings, cli config.ResolvedMeetingsCLI) {
+// mode's: a warm turn is slower than an API call. With a fallback CLI the
+// wider of the two is used, so the fallback also has room to answer inside
+// the same meeting budget.
+func applyMeetingCLITimeouts(s *betty.Settings, clis ...config.ResolvedMeetingsCLI) {
 	ms := func(n int) time.Duration { return time.Duration(n) * time.Millisecond }
-	if cli.AddressedTimeoutMS > 0 {
-		s.AddressedTimeout = ms(cli.AddressedTimeoutMS)
+	widen := func(cur *time.Duration, n int) {
+		if n > 0 && ms(n) > *cur {
+			*cur = ms(n)
+		}
 	}
-	if cli.UnpromptedTimeoutMS > 0 {
-		s.UnpromptedTimeout = ms(cli.UnpromptedTimeoutMS)
-	}
-	if cli.RestyleTimeoutMS > 0 {
-		s.RestyleTimeout = ms(cli.RestyleTimeoutMS)
+	for _, cli := range clis {
+		widen(&s.AddressedTimeout, cli.AddressedTimeoutMS)
+		widen(&s.UnpromptedTimeout, cli.UnpromptedTimeoutMS)
+		widen(&s.RestyleTimeout, cli.RestyleTimeoutMS)
 	}
 }
 

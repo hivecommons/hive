@@ -1,0 +1,1 @@
+- Meetings: a rate-limited agent-backend CLI now reports the backend's 403 and reset time, answers through an optional `meetings.llm.backend_fallback` backend, and says it is rate-limited instead of "I'm not sure" (`HIVE_MEETINGS_LLM_BACKEND_FALLBACK`, `HIVE_MEETINGS_LLM_RATE_LIMIT_COOLDOWN_S`).
