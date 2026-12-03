@@ -384,7 +384,7 @@ func TestScannerLaneScaleUpOnBacklog(t *testing.T) {
 	if d.Action != ActionScaleUp || d.To != 2 || d.Lane != "scanner" {
 		t.Fatalf("decision = %+v", d)
 	}
-	if got := d.String(); got != "scanner autoscale: 1→2 reason=backlog=5" {
+	if got := d.String(); got != "scanner autoscale: 1→2 reason=backlog=5 oldest=1m0s" {
 		t.Fatalf("string = %q", got)
 	}
 }
@@ -457,7 +457,7 @@ func TestReviewerLaneUnchangedWithScannerLaneConfigured(t *testing.T) {
 	if d.Action != ActionScaleUp || d.Lane != "reviewer" {
 		t.Fatalf("reviewer decision = %+v", d)
 	}
-	if got := d.String(); got != "reviewer autoscale: 1→2 reason=backlog=5" {
+	if got := d.String(); got != "reviewer autoscale: 1→2 reason=backlog=5 oldest=1m0s" {
 		t.Fatalf("reviewer string = %q", got)
 	}
 	if st := reviewer.Status(); st.Agent != "reviewer" || st.Current != 1 {
