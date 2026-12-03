@@ -25,6 +25,8 @@ func TestPauseResumeParsing(t *testing.T) {
 		{"Betty be quiet for a bit thanks", true, false},
 		{"stop responding", true, false},
 		{"stop responding now", true, false},
+		{"just listen, betty", true, false},
+		{"pause betty", true, false},
 		{"resume", false, true},
 		{"Resume!", false, true},
 		{"I'm back", false, true},
@@ -136,8 +138,26 @@ func TestPauseHoldsInOneOnOne(t *testing.T) {
 	}
 	r.e.Observe(Line{Who: "Ana", Text: "so anyway, the deploy window is tight", Spoken: true})
 	r.none(testWait)
+	// A 1:1 mode switch while paused still happens, but its note is held
+	// with every other reply.
+	r.clk.add(oneOnOneDebounce + time.Second)
+	r.e.ObserveParticipants([]string{"Ana", "Bo"})
+	r.waitDrop("paused")
 	r.e.Observe(Line{Who: "Ana", Text: "resume", Spoken: true})
 	if rep := r.reply(); rep.Trigger != TriggerResume {
 		t.Fatalf("resume hello: %+v", rep)
 	}
+}
+
+// A deep dive's follow-up is held by a pause too: the research ran, the
+// report waits.
+func TestPauseHoldsFollowUp(t *testing.T) {
+	r := newRig(t, testSettings(), answerLLM())
+	r.e.Observe(Line{Who: "Ana", Text: "pause", Spoken: true})
+	if rep := r.reply(); rep.Trigger != TriggerPause {
+		t.Fatalf("pause acknowledgement: %+v", rep)
+	}
+	r.e.FollowUpIn("when does the release ship", "It ships Friday.", true)
+	r.waitDrop("paused")
+	r.none(testWait)
 }
