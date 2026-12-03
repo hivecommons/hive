@@ -381,4 +381,8 @@ func TestResolveMeetingsFallbackEnv(t *testing.T) {
 	if fb := cfg.ResolveMeetingsFallback(ctx); fb.Backend != MeetingsLLMModeAgentBackend || fb.AgentBackend != "omp" || fb.Model != "gpt-x" {
 		t.Fatalf("omp fallback with a model: %+v", fb)
 	}
+	t.Setenv(MeetingsLLMRateLimitCooldownEnv, "45")
+	if fb := cfg.ResolveMeetingsFallback(ctx); fb.RateLimitCooldownS != 45 {
+		t.Fatalf("cooldown env not honoured: %+v", fb)
+	}
 }
