@@ -490,3 +490,23 @@ func TestHostPatterns(t *testing.T) {
 		t.Error("empty HostPatterns must match nothing")
 	}
 }
+
+func TestProxyForTreatsLoopbackFormsAsDirect(t *testing.T) {
+	sel, err := New("proxy.example:8080", nil, nil, "config")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for host, want := range map[string]bool{
+		"localhost:8080":         false,
+		"LOCALHOST":              false,
+		"dev.localhost:3000":     false,
+		"[::1]:3000":             false,
+		"[::ffff:127.0.0.1]:80":  false,
+		"localhost.evil.example": true,
+		"example.com":            true,
+	} {
+		if got := sel.ProxyFor(host) != nil; got != want {
+			t.Errorf("ProxyFor(%q) via proxy = %v, want %v", host, got, want)
+		}
+	}
+}
