@@ -1,8 +1,11 @@
 package meetllm
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -61,6 +64,16 @@ func TestParseRateLimitReset(t *testing.T) {
 			want: time.Date(2026, 12, 4, 23, 0, 0, 0, time.UTC),
 		},
 		{
+			name: "in hours",
+			text: "API rate limit exceeded, try again in 2 hours",
+			want: now.Add(2 * time.Hour),
+		},
+		{
+			name: "in seconds",
+			text: "rate limit exceeded, try again in 30 seconds",
+			want: now.Add(30 * time.Second),
+		},
+		{
 			name: "none",
 			text: "API rate limit exceeded",
 			want: time.Time{},
@@ -97,6 +110,59 @@ func TestCLIFailureCarriesRateLimit(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "CLI failed") {
 		t.Errorf("rate-limit error lost the CLI failure text: %v", err)
+	}
+}
+
+func TestRateLimitErrorTextAndHelpers(t *testing.T) {
+	reset := time.Date(2026, 12, 3, 15, 0, 0, 0, time.UTC)
+	rl := &RateLimitError{Backend: "copilot", Detail: "API rate limit exceeded", ResetAt: reset, Err: errors.New("exit status 1")}
+	for _, want := range []string{"copilot", "rate-limited", "retry after 2026-12-03T15:00:00Z", "API rate limit exceeded", "exit status 1"} {
+		if !strings.Contains(rl.Error(), want) {
+			t.Errorf("Error() = %q, missing %q", rl.Error(), want)
+		}
+	}
+	if !errors.Is(rl, ErrRateLimited) || !IsRateLimited(rl) || IsRateLimited(nil) || IsRateLimited(errors.New("x")) {
+		t.Error("rate-limit sentinel helpers")
+	}
+	if got := RateLimitReset(fmt.Errorf("wrapped: %w", rl)); !got.Equal(reset) {
+		t.Errorf("RateLimitReset = %v, want %v", got, reset)
+	}
+	if !RateLimitReset(errors.New("x")).IsZero() {
+		t.Error("RateLimitReset on a plain error must be zero")
+	}
+}
+
+func TestRateLimitDetailAndStderrExcerpt(t *testing.T) {
+	long := "API rate limit exceeded " + strings.Repeat("x", maxRateLimitDetail+50)
+	if got := RateLimitDetail("noise\n" + long); !strings.HasSuffix(got, "...") || len(got) > maxRateLimitDetail+3 {
+		t.Errorf("RateLimitDetail not bounded: %d %q", len(got), got)
+	}
+	if got := RateLimitDetail("no rate limit here"); got != "" {
+		t.Errorf("RateLimitDetail = %q, want empty", got)
+	}
+	if got := stderrExcerpt("\nOAuth token revoked.\nmore"); got != "OAuth token revoked." {
+		t.Errorf("stderrExcerpt = %q", got)
+	}
+	if got := stderrExcerpt("   \n\n"); got != "" {
+		t.Errorf("stderrExcerpt on blank = %q", got)
+	}
+}
+
+func TestComplete429IsRateLimited(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "120")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"error":"rate limit exceeded"}`))
+	}))
+	defer srv.Close()
+	c := Config{Endpoint: srv.URL, Model: "m", Timeout: time.Second}
+	_, err := Complete(context.Background(), c, &http.Client{}, "p")
+	if !IsRateLimited(err) {
+		t.Fatalf("Complete 429 = %v, want a rate-limit error", err)
+	}
+	reset := RateLimitReset(err)
+	if reset.IsZero() || time.Until(reset) < 100*time.Second {
+		t.Errorf("reset = %v, want about now+120s", reset)
 	}
 }
 
