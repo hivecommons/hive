@@ -1,1 +1,0 @@
-- Forgejo per-contributor identities now count for claim and assignment, while approvals, `lgtm`, automerge release and close-on-merge trust still ignore every contributor login, including a mapped user's own PR; the shared login's claim behavior is unchanged (#21125).
