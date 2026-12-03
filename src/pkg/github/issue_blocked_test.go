@@ -301,7 +301,9 @@ func TestReviewBacklogFilesIntroducedAndTouchedItemsBlockedOnItsPR(t *testing.T)
 		case r.Method == "GET" && r.URL.Path == "/repos/o/r/pulls/5":
 			_, _ = io.WriteString(w, `{"number":5,"state":"open","base":{"ref":"v5"}}`)
 		case r.Method == "GET" && r.URL.Path == "/repos/o/r/pulls/5/files":
-			_, _ = io.WriteString(w, `[{"filename":"pkg/old.go","status":"modified"}]`)
+			// The PR adds pkg/new.go and changes pkg/old.go; both findings are
+			// about code this PR changes (hivecommons/hive#21224).
+			_, _ = io.WriteString(w, `[{"filename":"pkg/new.go","status":"added"},{"filename":"pkg/old.go","status":"modified"}]`)
 		case r.Method == "GET" && r.URL.Path == "/repos/o/r/contents/pkg/new.go":
 			if r.URL.Query().Get("ref") != "v5" {
 				t.Errorf("contents probe ref = %q, want v5", r.URL.Query().Get("ref"))

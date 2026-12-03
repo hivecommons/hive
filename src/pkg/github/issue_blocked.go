@@ -359,9 +359,10 @@ func (p *reviewBacklogBaseProbe) BaseRef(ctx context.Context) string {
 }
 
 // FileMissingOnBase reports true only when the probe can say for certain the
-// file does not exist on the base branch: the PR introduces it, so the finding
-// is blocked on the PR. Any uncertainty (no base ref, lookup error, empty
-// path) reports false.
+// file does not exist on the base branch. That alone does not prove the PR
+// introduces it: the caller must also see the path among the PR's changed
+// files before parking the finding on the PR (hivecommons/hive#21224). Any
+// uncertainty (no base ref, lookup error, empty path) reports false.
 func (p *reviewBacklogBaseProbe) FileMissingOnBase(ctx context.Context, file string) bool {
 	file = strings.TrimSpace(file)
 	if file == "" {
@@ -402,6 +403,15 @@ func blockedBacklogNote(repo string, pr int, file, baseRef string) string {
 	var b strings.Builder
 	b.WriteString(BlockedOnMarker(repo, pr))
 	fmt.Fprintf(&b, "\n**Blocked on PR #%d.** `%s` does not exist on `%s`; this finding tracks code the PR introduces, so there is nothing to ship until it lands. The hive lifts the `blocked` label when the PR merges or closes.\n\n", pr, strings.TrimSpace(file), baseRef)
+	return b.String()
+}
+
+// notInRepoBacklogNote is the body section that explains a finding whose cited
+// path is absent on the base branch and untouched by the reviewed PR: the path
+// is not part of this PR's change, so it cannot be code the PR introduces.
+func notInRepoBacklogNote(file, baseRef string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "\n**Cited path is not in this change.** `%s` does not exist on `%s`, and the PR does not change it, so this finding is not about code the PR adds. It may cite another repository's file or a mistyped path; confirm the evidence before working it. The item is not parked on the PR.\n\n", strings.TrimSpace(file), baseRef)
 	return b.String()
 }
 
