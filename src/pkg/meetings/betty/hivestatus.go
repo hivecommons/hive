@@ -37,6 +37,9 @@ type HiveStatusRetriever struct {
 	// (dashboard.Server.HiveReposBrief); optional, answered beside the brief
 	// for a question about the hive's repos.
 	Repos func(ctx context.Context) (string, error)
+	// Merge words the merge pipeline, which PRs are eligible and which are
+	// held back (dashboard.Server.HiveMergeBrief); optional.
+	Merge func(ctx context.Context) (string, error)
 }
 
 // Name implements Retriever.
@@ -59,6 +62,11 @@ func (h HiveStatusRetriever) Retrieve(ctx context.Context, query string, _ []str
 	if h.Repos != nil && IsHiveReposQuestion(query) {
 		if text, err := h.Repos(ctx); err == nil && strings.TrimSpace(text) != "" {
 			out = append(out, Snippet{Source: HiveStatusSource, Title: "The hive's repositories", Text: clip(text, maxHiveStatusRunes)})
+		}
+	}
+	if h.Merge != nil && IsMergePipelineQuestion(query) {
+		if text, err := h.Merge(ctx); err == nil && strings.TrimSpace(text) != "" {
+			out = append(out, Snippet{Source: HiveStatusSource, Title: "The merge pipeline", Text: clip(text, maxHiveStatusRunes)})
 		}
 	}
 	text, err := h.Brief(ctx)
@@ -116,6 +124,8 @@ var (
 		"open issues", "open prs", "open pull requests", "actionable", "recent merges", "recently merged",
 		"board pressure", "bp", "pull request", "pull requests", "prs", "how many issues", "total issues",
 		"which agents", "agents running", "agents are running", "agents working", "agents are working",
+		"merge pipeline", "merge queue", "ready to merge", "eligible to merge", "merge eligibility",
+		"can be merged", "can we merge", "can you merge", "what can merge",
 	}
 	hiveStateWords = []string{
 		"issue", "issues", "pr", "prs", "pull request", "pull requests", "agent", "agents", "merge", "merges",
@@ -135,6 +145,12 @@ var (
 		"manage", "manages", "managed", "managing", "watch", "watches", "watching",
 		"track", "tracks", "tracking", "work on", "works on", "working on", "cover", "covers", "covering",
 	}
+	// hiveMergePipelineWords ask about the merge pipeline; they are strong
+	// words too, so such a question is always the hive's own state.
+	hiveMergePipelineWords = []string{
+		"merge pipeline", "merge queue", "ready to merge", "eligible to merge", "merge eligibility",
+		"can be merged", "can we merge", "can you merge", "what can merge",
+	}
 )
 
 // IsHiveReposQuestion reports whether text asks which repositories the
@@ -145,6 +161,12 @@ func IsHiveReposQuestion(text string) bool {
 		return false
 	}
 	return hasPhrase(plain, hiveManageWords) || hasPhrase(plain, hiveNames)
+}
+
+// IsMergePipelineQuestion reports whether text asks about the merge
+// pipeline: what is eligible to merge or what is holding PRs back.
+func IsMergePipelineQuestion(text string) bool {
+	return hasPhrase(plainText(NormalizeDomain(text)), hiveMergePipelineWords)
 }
 
 // attentionPhrases ask what is waiting on the speaker; attentionSubjects
