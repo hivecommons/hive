@@ -531,6 +531,10 @@ Hive as a live meeting participant ([#18284](https://github.com/hivecommons/hive
 | `HIVE_MEETINGS_TTS_URL` | No | none | Text-to-speech service Quorum speaks Discord replies with (passed as `QUORUM_TTS_URL`). Overrides `meetings.tts_url`. In-cluster on hive-oke: `http://vexa-tts.meetings.svc.cluster.local:8880`. |
 | `HIVE_MEETINGS_TTS_TOKEN` | No | none | TTS service token. Secret. Wins over the secret file. Hive passes it to Quorum as `QUORUM_TTS_TOKEN_FILE`, with `QUORUM_TTS_VOICE` set to the persona's voice; without it Discord replies stay in chat. On hive-oke, copied by the operator from Secret `vexa-tts` in namespace `meetings`. |
 | `HIVE_MEETINGS_TTS_TOKEN_FILE` | No | `/data/secrets/meetings_tts_token` | Keystore-sealed secret file holding the TTS service token. Overrides `meetings.tts_token_file`. |
+| `HIVE_MEETINGS_DOCS_KAPA_SITE_ID` | No | none | kapa.ai workspace (project) id whose docs answer the persona's documentation questions about the project. Overrides `meetings.docs_kapa.site_id`; with no site id the docs source is off. |
+| `HIVE_MEETINGS_DOCS_KAPA_URL` | No | `https://api.kapa.ai` | Docs API base URL; any endpoint speaking the same chat request and answer works. Overrides `meetings.docs_kapa.url`. |
+| `HIVE_MEETINGS_DOCS_KAPA_API_KEY` | No | none | kapa.ai API key. Secret. Wins over the keystore-sealed secret file; prefer the file, which the dashboard writes. |
+| `HIVE_MEETINGS_DOCS_KAPA_API_KEY_FILE` | No | `/data/secrets/meetings_docs_kapa_api_key` | Keystore-sealed secret file holding the kapa.ai API key. Overrides `meetings.docs_kapa.api_key_file`. |
 | `HIVE_MEETINGS_DELIVERY` | No | `chat` | Default delivery for meeting output. Only `chat` is supported. |
 | `HIVE_MEETINGS_VOICE_ON_ADDRESS` | No | `true` | Lets hive speak when addressed by name in a meeting whose voice is enabled; otherwise it answers in chat. |
 | `HIVE_MEETINGS_LISTENING_TONE` | No | `true` | Betty plays a short, soft chime when she heard her name in a spoken request and is about to answer. Set `false` to turn it off. |
