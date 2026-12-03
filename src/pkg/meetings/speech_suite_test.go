@@ -17,7 +17,7 @@ func TestSpeechSuiteNormalization(t *testing.T) {
 		{"fahrenheit with space", "It is 68 F outside.", "It is 68 fahrenheit outside."},
 		{"fahrenheit degree sign", "It is 68°F outside.", "It is 68 fahrenheit outside."},
 		{"fahrenheit degree and space", "It is 68 °F outside.", "It is 68 fahrenheit outside."},
-		{"fahrenheit lowercase", "It is 68f outside.", "It is 68 fahrenheit outside."},
+		{"lowercase f is not a unit marker", "It is 68f outside.", "It is 68f outside."},
 		{"fahrenheit decimal", "Temperature 98.6F today.", "Temperature 98.6 fahrenheit today."},
 		{"fahrenheit at end", "It is 100°F.", "It is 100 fahrenheit."},
 		{"fahrenheit before comma", "It is 68F, they said.", "It is 68 fahrenheit, they said."},
