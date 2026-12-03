@@ -1,1 +1,0 @@
-- Omp contributor containers now receive bounded `APPEND_SYSTEM.md` operator instructions from the host ([#21273](https://github.com/hivecommons/hive/issues/21273)).
