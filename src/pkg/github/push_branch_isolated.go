@@ -49,32 +49,12 @@ var pushBranchSHAPattern = regexp.MustCompile(`^[0-9a-f]{4,64}$`)
 // ownerUID > 0 the checkout's object store must be owned by that UID, the
 // same rule validatePushBranchDir applies to the checkout itself.
 func pushBranchIsolatedGitDir(repoInfo, branch, sha string, ownerUID int) (string, []string, func(), error) {
-	lines := strings.Split(strings.TrimSpace(repoInfo), "\n")
-	if len(lines) != 2 {
-		return "", nil, nil, fmt.Errorf("unexpected rev-parse output for the checkout's git dir: %q", firstOutputLines(repoInfo, 3))
-	}
-	commonDir, format := strings.TrimSpace(lines[0]), strings.TrimSpace(lines[1])
-	if !filepath.IsAbs(commonDir) {
-		return "", nil, nil, fmt.Errorf("checkout git dir %q is not absolute", commonDir)
-	}
-	if format != "sha1" && format != "sha256" {
-		return "", nil, nil, fmt.Errorf("checkout object format %q is not supported", format)
+	commonDir, format, objects, err := pushBranchObjectStore(repoInfo, ownerUID)
+	if err != nil {
+		return "", nil, nil, err
 	}
 	if !pushBranchSHAPattern.MatchString(sha) {
 		return "", nil, nil, fmt.Errorf("resolved commit %q is not an object id", sha)
-	}
-	objects := filepath.Join(commonDir, "objects")
-	fi, err := os.Lstat(objects)
-	if err != nil {
-		return "", nil, nil, fmt.Errorf("checkout object store: %w", err)
-	}
-	if !fi.IsDir() {
-		return "", nil, nil, fmt.Errorf("checkout object store %q is not a directory", objects)
-	}
-	if ownerUID > 0 {
-		if owner := fileOwnerUID(fi); owner != ownerUID {
-			return "", nil, nil, fmt.Errorf("checkout object store %q is owned by uid %d, not by the requesting agent (uid %d)", objects, owner, ownerUID)
-		}
 	}
 	shallow, _, err := readUntrustedFile(filepath.Join(commonDir, "shallow"), pushBranchShallowMaxBytes)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -116,6 +96,81 @@ func pushBranchIsolatedGitDir(repoInfo, branch, sha string, ownerUID int) (strin
 	env := []string{
 		"GIT_DIR=" + dir,
 		"GIT_OBJECT_DIRECTORY=" + objects,
+	}
+	return dir, env, cleanup, nil
+}
+
+// pushBranchObjectStore splits pushBranchRepoInfoArgs output and validates the
+// checkout's common git dir and object store: absolute, a supported object
+// format, an object store that exists and (when ownerUID > 0) is owned by the
+// requesting agent. It is the shared gate for every hive-owned git dir the
+// push relay builds from the agent's checkout.
+func pushBranchObjectStore(repoInfo string, ownerUID int) (commonDir, format, objects string, err error) {
+	lines := strings.Split(strings.TrimSpace(repoInfo), "\n")
+	if len(lines) != 2 {
+		return "", "", "", fmt.Errorf("unexpected rev-parse output for the checkout's git dir: %q", firstOutputLines(repoInfo, 3))
+	}
+	commonDir, format = strings.TrimSpace(lines[0]), strings.TrimSpace(lines[1])
+	if !filepath.IsAbs(commonDir) {
+		return "", "", "", fmt.Errorf("checkout git dir %q is not absolute", commonDir)
+	}
+	if format != "sha1" && format != "sha256" {
+		return "", "", "", fmt.Errorf("checkout object format %q is not supported", format)
+	}
+	objects = filepath.Join(commonDir, "objects")
+	fi, err := os.Lstat(objects)
+	if err != nil {
+		return "", "", "", fmt.Errorf("checkout object store: %w", err)
+	}
+	if !fi.IsDir() {
+		return "", "", "", fmt.Errorf("checkout object store %q is not a directory", objects)
+	}
+	if ownerUID > 0 {
+		if owner := fileOwnerUID(fi); owner != ownerUID {
+			return "", "", "", fmt.Errorf("checkout object store %q is owned by uid %d, not by the requesting agent (uid %d)", objects, owner, ownerUID)
+		}
+	}
+	return commonDir, format, objects, nil
+}
+
+// pushBranchLeaseGitDir builds the hive-owned scratch GIT_DIR the push relay
+// fetches into when it recovers from a stale --force-with-lease (#21225). The
+// fetch writes its objects into hive-owned storage and reads the checkout's
+// objects through GIT_ALTERNATE_OBJECT_DIRECTORIES, so refreshing the remote
+// branch never writes into the agent-owned object store, and the fetched head
+// and the local commit can still be compared (merge-base, log) in one repo.
+func pushBranchLeaseGitDir(repoInfo string, ownerUID int) (string, []string, func(), error) {
+	_, format, objects, err := pushBranchObjectStore(repoInfo, ownerUID)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	// GIT_ALTERNATE_OBJECT_DIRECTORIES is a path-LIST variable: a ':' in the
+	// path would split it into two entries, so a crafted checkout path could
+	// name a second object store. Refuse rather than take that path apart.
+	if strings.ContainsRune(objects, os.PathListSeparator) {
+		return "", nil, nil, fmt.Errorf("checkout object store %q contains the path-list separator %q", objects, string(os.PathListSeparator))
+	}
+	dir, err := os.MkdirTemp("", "hive-push-lease-*")
+	if err != nil {
+		return "", nil, nil, err
+	}
+	cleanup := func() { _ = os.RemoveAll(dir) }
+	config := "[core]\n\trepositoryformatversion = 0\n\tbare = true\n"
+	if format == "sha256" {
+		config = "[core]\n\trepositoryformatversion = 1\n\tbare = true\n[extensions]\n\tobjectformat = sha256\n"
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config"), []byte(config), pushBranchIsolatedFileMode); err != nil {
+		cleanup()
+		return "", nil, nil, err
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "objects"), pushBranchIsolatedDirMode); err != nil {
+		cleanup()
+		return "", nil, nil, err
+	}
+	env := []string{
+		"GIT_DIR=" + dir,
+		"GIT_OBJECT_DIRECTORY=" + filepath.Join(dir, "objects"),
+		"GIT_ALTERNATE_OBJECT_DIRECTORIES=" + objects,
 	}
 	return dir, env, cleanup, nil
 }

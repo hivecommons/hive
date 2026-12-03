@@ -34,6 +34,25 @@ FailedMount affecting two or more hives on the same node is flagged as a
 likely node or CSI problem. The operator is notified once per observed
 incident; a ready pod clears the incident. A hub crash between notification
 delivery and recording it can result in a duplicate.
+The poller's fast path selects pods with `app=hive,hive-id=<id>`. A Deployment
+provisioned before the `hive-id` label existed keeps that older pod template —
+image upgrades patch the image only — so the filtered list can come back empty
+while a pod is running. Two things keep that from reading as an outage (#21227):
+
+- **Fallback.** When the filtered list is empty, the poller re-lists `app=hive`
+  in the hive's **own** namespace and reports what it actually found: no pods
+  (still "No hive pods"), pods present but missing `hive-id`, or pods that are
+  present but not Ready with the specific reason. A pod in any other namespace
+  is never counted as this hive's, and a Ready pod is never reported as missing,
+  whatever its labels say. The polling path only reads.
+- **Startup backfill.** At hub startup the hub checks each reachable hosted
+  hive's Deployment pod template; when `hive-id` is absent it labels the running
+  pods only. It deliberately does **not** patch the template, because that would
+  change the pod-template hash and roll a customer hive. The backfill records a
+  durable note in `/data/saas/hosted-pod-label-backfill.json` stating that the
+  template still needs a maintenance-window fix. The pod label is lost whenever
+  the pod is recreated, so the poller fallback stays in place regardless.
+
 The hub's cluster credentials need permission to list pods and core
 Kubernetes events in hosted namespaces. Without event access, readiness
 remains visible but FailedMount attribution and correlation are unavailable.

@@ -151,6 +151,12 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	if err := c.Review.Reviewers.Autoscale.Validate(); err != nil {
 		return err
 	}
+	if err := c.Scanner.Autoscale.Validate(); err != nil {
+		return err
+	}
+	if err := c.ValidateAutoscaleLanes(); err != nil {
+		return err
+	}
 	if err := c.Review.ValidateDeltaMaxAge(); err != nil {
 		return err
 	}

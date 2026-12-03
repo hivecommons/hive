@@ -13,6 +13,7 @@ resources:
   - sandbox-job-claim-netnone-rbac.yaml
   - deployment.yaml
   - service.yaml
+  - surgery-watchdog-cronjob.yaml
 
 labels:
   - pairs:

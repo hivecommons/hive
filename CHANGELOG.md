@@ -11,6 +11,61 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-03 (v5.430.2)
+
+### Fixed
+
+- `conflicts-with-open-pr` is recomputed when a referenced sibling closes, merges or turns unmergeable, and the sweep clears it instead of parking a green PR behind a sibling that cannot land
+- Review backlog no longer parks a finding on a PR that never touches the cited file when that file is missing on the base branch: only a path the PR actually changes (or an unreadable changed-files list) blocks (#21224).
+- The push relay no longer gives up on a `--force-with-lease` push that git refused with `(stale info)` (the agent had not fetched since the remote branch moved): it refreshes the remote branch in a hive-owned scratch repo and retries with a re-leased push when the new head is the lane's own work, refuses with a named `lease rejected` conflict when the remote holds a commit the lane did not author, and reports that refusal, or a refresh that exhausts its retries, under the new `push_branch_lease_rejected` class instead of `unclassified_error_repeated` ([#21225](https://github.com/hivecommons/hive/issues/21225)).
+
+## 2026-12-03 (v5.430.1)
+
+### Fixed
+
+- A PR with no closing keyword no longer claims an issue in its own repository from a branch-name number the PR itself places in another repository: on `consumer-validation/actions-812` whose title or body names `projectbluefin/actions#812` (or links to that repository's issue or PR 812), the claim ledger, the supersession sweep and close-on-merge no longer read 812 as the PR's own #812. The supersession sweep also stops calling a contributor PR that changes no files a duplicate whose "implementation files overlap the merged PR": it gets no notice, no park and no "Yours to close" entry (#21211).
+- The `/data` file-count guard no longer reads the whole NFS server's inode count on a network mount: it counts the hive's own tree there, so a hive whose PVC is exported from a filesystem shared with other hives reports its own count instead of the server's (#21229). statfs totals that overflow int64 (an 8 EiB export reports exactly 2^63 bytes) now saturate instead of producing a negative capacity, and the measurement source is reported to the hub.
+
+## 2026-12-03 (v5.430.0)
+
+### Added
+
+- Betty answers without her name when the meeting is just her and one person (auto-detected from the meeting's participants, always on for companion meetings, `meetings.persona.one_on_one`), and "pause", "just listen", "be quiet for a bit" or "stop responding" silence her - transcript and research continue - until her name, "resume" or "I'm back".
+
+### Changed
+
+- crux: the GitHub proxy, push broker and upstream proxy now share one loopback-host check, so case, `*.localhost` and IPv4-mapped forms are treated the same in all three.
+
+### Fixed
+
+- The ACMM pack preflight's GitHub App permission rows now link directly to the installation's settings page on the forge (github.com or the GHE host) instead of describing the navigation in prose, so accepting updated App permissions is one click rather than a hunt (#21216). A row that could not read the installation's permissions also names the underlying cause — a stale or removed installation id reads differently from a suspended installation — and still links to the configured installation's page, which is where such problems get fixed.
+- Recover provisioning jobs lost to a hub restart: startup reconciliation requeues records still provisioning with no attempt marker, and the watcher requeues never-attempted records instead of failing them with `provisioning timed out` (#21226).
+- Hosted pod health: the hub's poller no longer reports "No hive pods" while a Ready pod runs when an older Deployment pod template lacks the `hive-id` label. It falls back to `app=hive` in the hive's own namespace and reports "pods present but missing hive-id label" instead, and at startup the hub labels existing pods (never patching the template, so no rolling restart) while recording a durable note that the template still needs a maintenance-window fix (#21227).
+- The cadence reviewer no longer re-reads a whole pull request from scratch on every push and repeats the notes it already made. When a head moves, `${PR_LIST}` now marks the row `[hive-reviewed-earlier: <verdict>@<sha>]` (the verdict and head the hive last judged) instead of dropping the mark entirely, and the shipped `reviewer-queue` policy tells the reviewer to read the compare from that head and re-check its prior findings rather than restating unchanged ones. A prior `reject` gets no earlier mark, so a rewritten approach is still read in full. Motivated by torch-spyre/spyre-inference#1816, where one PR collected eleven full reviews that kept raising the same two non-blocking notes.
+
+## 2026-12-03 (v5.429.0)
+
+### Added
+
+- Advisory Digest comments now end with a compact build/instructions footer naming the Hive release (`version` + commit), the producing role (`governor`), the kick templates of the hive's enabled agents with a stable hash, and the ACMM level in effect. Readers reporting a problem can now say which Hive and which instructions shaped the comment; unstamped or dev builds render `unknown` / `0.0.0-dev` explicitly, the footer carries no hostnames or user names, and regeneration replaces the body wholesale so it never duplicates (#21202).
+- Hive-wide default skills: list registry skills under the new top-level `skills.default` key and every agent gets them on each kick, ahead of its own `skills:` (agent spec or `agents.<name>.skills`), with duplicates injected once. Before, a skill every agent needs had to be repeated on each agent, and an agent created later by an ACMM level raise got no skills at all, because pack agents carry no `skills:`. Defaults count toward the 8 KiB skills cap and come first, so the cap drops an agent's own skills before a default one. See `src/docs/skills.md`.
+
+### Fixed
+
+- The Model Gateways add form's Groq preset saves instead of failing with `invalid gateway kind, groq`: the form offered the preset while the gateway-kind validation rejected it (#3304, #21214). Groq is an ordinary OpenAI-compatible gateway (bearer key, the preset's `https://api.groq.com/openai/v1` endpoint), and its saved card now shows a Groq badge instead of the Custom fallback. The invalid-kind error also lists the valid kinds from the same list the form offers, so the two cannot drift apart again.
+- A backup encryption key whose 64 hex characters are split across lines now works instead of failing with "Key is unusable": `openssl rand -hex 32` output that passed through a terminal wrap, editor hard-wrap or heredoc kept an interior newline that hex decoding rejected (#21215). All whitespace is now stripped when the key is read from a file or env var. When a key is still refused, the error says what was found — the character count and whether it is all hex digits, never the key itself — so a truncated copy is distinguishable from a wrong-format paste.
+- Model Gateways "Test Connection" timeouts and DNS failures now append an actionable hint: a host that resolves publicly but never answers is often reachable only from specific internal networks (check from a public network, ask the gateway operator for a public API hostname, or set HTTPS_PROXY on the hive's egress), and a host that does not resolve may be a typo or a private DNS name. Previously the message only explained the hive-vs-laptop egress difference, leaving operators to toggle VPNs that could not help.
+
+### Security
+
+- Operators can now restrict where agents' uninspected egress may go: new opt-in `network.tunnel_egress.allow` and `network.tunnel_egress.deny` patterns in `hive.yaml` (the `upstream_proxy.hosts` grammar: exact host, `*.domain`, `.domain`, IP, CIDR or `*`) apply to CONNECT tunnels, transparent-TLS passthrough and plain-HTTP forwards, matching the host the agent named or the address it resolved to ([#21081](https://github.com/hivecommons/hive/issues/21081)). Deny wins; a non-empty allow list refuses everything it does not match. A refused tunnel or forward is answered `403` naming the destination and the matching rule, logged, counted as a violation and written as a `refused` tunnel egress audit row with a `policy` key. Nothing changes unless the block is set: an unset policy runs exactly today's code path, and a malformed pattern fails config validation instead of being dropped.
+
+## 2026-12-03 (v5.428.2)
+
+### Fixed
+
+- The meetings `request stream dropped; reconnecting` and `event stream dropped; reconnecting` warnings no longer file an `unclassified_error_repeated` fleet report when the dial to the loopback Quorum child is refused: that is the child down or restarting, which the supervisor's own `quorum child stopped; restarting` warning already reports. The warnings stay in local logs, and other stream drop causes stay reportable (#21200).
+
 ## 2026-12-03 (v5.428.1)
 
 ### Fixed

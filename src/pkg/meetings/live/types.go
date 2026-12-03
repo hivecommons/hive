@@ -69,6 +69,14 @@ type Meetings interface {
 	Subscribe(fn func(meetings.Update)) func()
 }
 
+// ParticipantLister is a Meetings that can list who is in a meeting right
+// now (Manager.Status over Quorum's meeting.status). The live loop polls it
+// so the persona can tell a 1:1 from a group; a Meetings without it leaves
+// the persona in the name-required mode.
+type ParticipantLister interface {
+	Status(ctx context.Context, id string) (meetings.StatusResult, error)
+}
+
 // ConfirmedPoster is a Meetings that can confirm a chat line landed in the
 // meeting (Manager.PostChatConfirmed over Quorum's chat.post confirm:true).
 // With it, a post the platform accepted but never showed counts as not

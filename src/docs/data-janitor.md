@@ -88,8 +88,17 @@ removed in one call is repaid afterwards, so the average rate holds. Set
 
 Every `size_guard_check_minutes`, the janitor measures `/data`. On CephFS this
 reads the `ceph.dir.rbytes` and `ceph.dir.rfiles` xattrs, which is two cheap
-reads. Elsewhere it uses statfs (used blocks and inodes of the volume holding
-`/data`). Only if statfs fails does it walk the tree, up to 2,000,000 entries.
+reads. On a local volume it uses statfs (used blocks and inodes). On a network
+mount (NFS or SMB) it takes the bytes from statfs but counts the file count by
+walking the hive's own tree, up to 2,000,000 entries: statfs inodes on a
+network mount describe the exported filesystem, and one server can export many
+PVCs from the same filesystem, so every hive on it would read the same count
+and trip the file guard together. Only if statfs fails does it walk for both.
+
+The measurement source is reported as `usage.source`: `cephfs`, `statfs`,
+`statfs+walk` or `walk`. statfs arithmetic saturates instead of wrapping, so an
+export that reports an 8 EiB total gives a capacity that is merely huge rather
+than a negative one.
 
 Capacity comes from `capacity_bytes` if that is set. Otherwise it is the
 subvolume quota (`ceph.quota.max_bytes`), and failing that, statfs.

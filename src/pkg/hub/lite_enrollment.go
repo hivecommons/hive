@@ -372,6 +372,7 @@ func (s *HubServer) requestHostedLiteSpoke(username, owner, repo, host string, i
 	// Queued, not spawned — bounded hub-wide and per cluster (provision_queue.go).
 	enqueueProvision(clusterID, func() {
 		provisionedHive := &provisionHiveRecord
+		s.markProvisionAttempt(provisionedHive)
 		if err := provisionHive(provisionedHive, req, &cluster, s.appKeysByAppID(), s.logger); err != nil {
 			provisionedHive.Status = "error"
 			provisionedHive.Error = err.Error()

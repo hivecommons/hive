@@ -861,6 +861,13 @@ const supersessionSweepInterval = 15 * time.Minute
 // runs per pair, so it runs on the supersession cadence.
 const duplicateFixSweepInterval = 15 * time.Minute
 
+// overlapLabelSweepInterval is the minimum spacing between sweeps that clear
+// a stale conflicts-with-open-pr label (hivecommons/hive#21222). It reads only
+// PRs already carrying the label, so it is cheap enough to run on the
+// supersession cadence and close the gap the workflow's events leave when a
+// sibling turns DIRTY.
+const overlapLabelSweepInterval = 15 * time.Minute
+
 // sharedCIRerunInterval is the minimum spacing between shared-CI rerun
 // sweeps. Each pass lists recently closed issues per repo and only walks open
 // PRs when a [shared-ci] incident closed inside the lookback window, so it
@@ -1300,6 +1307,41 @@ func runDuplicateFixSweepIfDue(ctx context.Context, ghClient *github.Client, cfg
 	}
 	if result.Pairs > 0 {
 		logger.Info("duplicate-fix sweep complete", "pairs", result.Pairs, "closed", len(result.Closed), "commented", len(result.Commented), "escalated", len(result.Escalated), "skipped", result.Skipped)
+	}
+}
+
+// runOverlapLabelSweepIfDue clears a stale conflicts-with-open-pr label when
+// every sibling the overlap comment names is closed, merged or unmergeable
+// (hivecommons/hive#21222): a green PR must not stay parked behind a sibling
+// that cannot land. The label itself is informational; removing it lets the
+// normal approval path proceed.
+func runOverlapLabelSweepIfDue(ctx context.Context, ghClient *github.Client, dashSrv *dashboard.Server, lastRun *time.Time, logger *slog.Logger) {
+	if ghClient == nil {
+		return
+	}
+	now := time.Now()
+	if lastRun != nil && !lastRun.IsZero() && now.Sub(*lastRun) < overlapLabelSweepInterval {
+		return
+	}
+	if lastRun != nil {
+		*lastRun = now
+	}
+	result, err := ghClient.SweepOverlapLabels(ctx, github.OverlapLabelSweepOptions{
+		MaxActions: github.DefaultOverlapLabelSweepMaxActions,
+		Audit: func(event github.OverlapLabelEvent) {
+			if dashSrv == nil {
+				return
+			}
+			detail := fmt.Sprintf("repo=%s, pr=%d, action=%s, reason=%s", event.Repo, event.Number, event.Action, event.Reason)
+			dashSrv.AuditLogRecord("system", github.OverlapLabelSweepAuditPrefix+event.Action, detail, "", event.Repo, event.Number)
+		},
+	})
+	if err != nil {
+		logger.Warn("overlap-label sweep failed", "error", err)
+		return
+	}
+	if result.Scanned > 0 {
+		logger.Info("overlap-label sweep complete", "scanned", result.Scanned, "cleared", len(result.Cleared), "kept", result.Kept)
 	}
 }
 

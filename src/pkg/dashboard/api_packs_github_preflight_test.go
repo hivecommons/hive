@@ -152,6 +152,56 @@ func TestPackPreflightGitHubAppProbeFailureIsNotMissingGrant(t *testing.T) {
 	}
 }
 
+// The GitHub App rows link to the installation's settings page — where an
+// operator accepts permission changes — instead of describing the navigation
+// in prose (#21216).
+func TestPackPreflightGitHubAppRowsLinkInstallationSettings(t *testing.T) {
+	oldProbe := installationPermissionProbe
+	t.Cleanup(func() { installationPermissionProbe = oldProbe })
+
+	// Missing permission: the probe resolved, so the link uses its id and the
+	// installation's account.
+	installationPermissionProbe = func(context.Context, *ghpkg.AppAuth) (*ghpkg.InstallationInfo, error) {
+		return &ghpkg.InstallationInfo{InstallationID: 55, Account: "testorg", Permissions: map[string]string{}}, nil
+	}
+	srv := newFullServer(t)
+	srv.deps.GHAppAuth = &ghpkg.AppAuth{}
+	srv.deps.Config.Project.Repos = []string{"testorg/one"}
+	_, resp := getPackPreflight(t, srv, "2")
+	const wantURL = "https://github.com/organizations/testorg/settings/installations/55"
+	var linked bool
+	for _, item := range resp.Unmet {
+		if item.ID != config.PackRequirementGitHubAppPermissions {
+			continue
+		}
+		if item.URL != wantURL {
+			t.Errorf("url = %q, want %q", item.URL, wantURL)
+		}
+		linked = true
+	}
+	if !linked {
+		t.Fatalf("no GitHub App requirement row: %+v", resp.Unmet)
+	}
+
+	// Probe failure: the link falls back to the CONFIGURED installation id
+	// and the repo owner — a stale or suspended installation is exactly when
+	// the operator needs that page, and the reason names the cause.
+	installationPermissionProbe = func(context.Context, *ghpkg.AppAuth) (*ghpkg.InstallationInfo, error) {
+		return nil, errors.New("resolving installation 55: 404 Not Found")
+	}
+	srv.deps.GHAppAuth.AdoptInstallationID(55)
+	_, resp = getPackPreflight(t, srv, "2")
+	if len(resp.Unmet) != 1 {
+		t.Fatalf("unmet = %+v, want one row", resp.Unmet)
+	}
+	if resp.Unmet[0].URL != wantURL {
+		t.Errorf("probe-failure url = %q, want %q", resp.Unmet[0].URL, wantURL)
+	}
+	if !strings.Contains(resp.Unmet[0].Reason, "404 Not Found") {
+		t.Errorf("probe-failure reason should name the cause: %s", resp.Unmet[0].Reason)
+	}
+}
+
 func TestPackPreflightWithoutGitHubApp(t *testing.T) {
 	srv := newFullServer(t)
 	srv.deps.GHAppAuth = nil
