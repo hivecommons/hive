@@ -36,6 +36,67 @@ func TestHostedPodObservation(t *testing.T) {
 	}
 }
 
+// TestHostedPodObservationFallback covers the #21227 path taken when the
+// hive-id-filtered list is empty: the same namespace is re-listed with
+// app=hive only, and the diagnosis must never collapse an unlabeled (or
+// healthy) hive into "No hive pods".
+func TestHostedPodObservationFallback(t *testing.T) {
+	const ns = "hive-hosted-demo"
+	tests := []struct {
+		name, pods string
+		ready      bool
+		reason     string
+	}{
+		{
+			name:  "labeled ready pod unchanged",
+			pods:  `{"items":[{"metadata":{"name":"hive-a","namespace":"` + ns + `","labels":{"app":"hive","hive-id":"demo"}},"status":{"containerStatuses":[{"name":"hive","ready":true}]}}]}`,
+			ready: true,
+		},
+		{
+			name:  "unlabeled ready pod is healthy, never no pods",
+			pods:  `{"items":[{"metadata":{"name":"hive-a","namespace":"` + ns + `"},"status":{"containerStatuses":[{"name":"hive","ready":true}]}}]}`,
+			ready: true,
+		},
+		{
+			name:   "unlabeled not-ready pod reports missing label",
+			pods:   `{"items":[{"metadata":{"name":"hive-a","namespace":"` + ns + `"},"spec":{"nodeName":"node-a"},"status":{"phase":"Pending"}}]}`,
+			reason: "pods present but missing hive-id label: Pending (1 pod(s) in namespace " + ns + ")",
+		},
+		{
+			name:   "unlabeled pod keeps a specific not-ready reason",
+			pods:   `{"items":[{"metadata":{"name":"hive-a","namespace":"` + ns + `"},"status":{"containerStatuses":[{"name":"hive","ready":false,"state":{"waiting":{"reason":"CrashLoopBackOff"}}}]}}]}`,
+			reason: "pods present but missing hive-id label: CrashLoopBackOff (1 pod(s) in namespace " + ns + ")",
+		},
+		{
+			name:   "no pods at all keeps the current message",
+			pods:   `{"items":[]}`,
+			reason: "No hive pods",
+		},
+		{
+			name:   "pod in another namespace is not counted",
+			pods:   `{"items":[{"metadata":{"name":"hive-a","namespace":"hive-hosted-other"},"status":{"containerStatuses":[{"name":"hive","ready":true}]}}]}`,
+			reason: "No hive pods",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			obs, err := observeHostedPodsFallback([]byte(tc.pods), nil, "c", ns)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if obs.ready != tc.ready || obs.reason != tc.reason {
+				t.Fatalf("observation = %+v, want ready=%v reason=%q", obs, tc.ready, tc.reason)
+			}
+		})
+	}
+	if _, err := observeHostedPodsFallback([]byte(`{`), nil, "c", ns); err == nil {
+		t.Fatal("invalid pod JSON accepted")
+	}
+	if _, err := observeHostedPodsFallback([]byte(`{}`), nil, "c", ns); err == nil {
+		t.Fatal("missing items array accepted")
+	}
+}
+
 func TestHostedPodHealthLifecycleAndCorrelation(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	tracker := newHostedPodHealthTracker(15 * time.Minute)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -130,6 +131,7 @@ type hostedPodList struct {
 	Items []struct {
 		Metadata struct {
 			Name              string     `json:"name"`
+			Namespace         string     `json:"namespace"`
 			UID               string     `json:"uid"`
 			DeletionTimestamp *time.Time `json:"deletionTimestamp"`
 		} `json:"metadata"`
@@ -189,6 +191,12 @@ func hostedPodDetail(reason, message string) string {
 	return reason + ": " + message
 }
 
+// hostedPodsMissingLabelReason is the diagnosis the fallback path reports when
+// pods exist in a hive's own namespace but none carry the hive-id label the
+// fast path selects on (#21227). Before this, such a hive read as "No hive
+// pods" while a Ready pod was serving.
+const hostedPodsMissingLabelReason = "pods present but missing hive-id label"
+
 // observeHostedPods parses a successful list. Events are optional; only events
 // belonging to a currently listed pod can diagnose or correlate a mount failure.
 func observeHostedPods(podJSON, eventJSON []byte, cluster, namespace string) (hostedPodObservation, error) {
@@ -199,10 +207,71 @@ func observeHostedPods(podJSON, eventJSON []byte, cluster, namespace string) (ho
 	if pods.Items == nil {
 		return hostedPodObservation{}, errors.New("pod list has no items array")
 	}
+	var events hostedPodEventList
+	_ = json.Unmarshal(eventJSON, &events)
+	return observePodItems(pods, events, cluster, namespace), nil
+}
+
+// hostedPodListEmpty reports whether a successful pod list contains no pods.
+func hostedPodListEmpty(podJSON []byte) (bool, error) {
+	var pods hostedPodList
+	if err := json.Unmarshal(podJSON, &pods); err != nil {
+		return false, err
+	}
+	if pods.Items == nil {
+		return false, errors.New("pod list has no items array")
+	}
+	return len(pods.Items) == 0, nil
+}
+
+// observeHostedPodsFallback re-diagnoses an `app=hive` list taken from the
+// hive's OWN namespace after the hive-id-filtered list came back empty. The
+// filter keeps the diagnosis honest: a pod in any other namespace is never
+// counted as this hive's. It distinguishes the two shapes that used to collapse
+// into "No hive pods" — genuinely no pods, and pods that exist but are
+// unlabeled — and never downgrades a Ready pod: that hive is healthy, whatever
+// its labels say.
+func observeHostedPodsFallback(podJSON, eventJSON []byte, cluster, namespace string) (hostedPodObservation, error) {
+	var pods hostedPodList
+	if err := json.Unmarshal(podJSON, &pods); err != nil {
+		return hostedPodObservation{}, err
+	}
+	if pods.Items == nil {
+		return hostedPodObservation{}, errors.New("pod list has no items array")
+	}
+	own := hostedPodList{}
+	for _, pod := range pods.Items {
+		// kubectl namespaces the list with -n, but a caller may hand us a
+		// wider list; an empty metadata.namespace (unit fixtures) is accepted.
+		if pod.Metadata.Namespace == "" || pod.Metadata.Namespace == namespace {
+			own.Items = append(own.Items, pod)
+		}
+	}
+	var events hostedPodEventList
+	_ = json.Unmarshal(eventJSON, &events)
+	obs := observePodItems(own, events, cluster, namespace)
+	if len(own.Items) == 0 || obs.ready {
+		return obs, nil
+	}
+	// Name the missing label in every not-ready shape, and keep the specific
+	// cause too when there is one: the operator needs both "this hive is not
+	// labeled" and "why the pod is not Ready".
+	detail := obs.reason
+	if detail == "" || detail == "No ready hive pods" {
+		detail = "none Ready"
+	}
+	obs.reason = fmt.Sprintf("%s: %s (%d pod(s) in namespace %s)", hostedPodsMissingLabelReason, detail, len(own.Items), namespace)
+	return obs, nil
+}
+
+// observePodItems is the shared diagnosis for a parsed pod list. It reports
+// the first Ready hive container, otherwise the most specific not-ready reason
+// it can prove.
+func observePodItems(pods hostedPodList, events hostedPodEventList, cluster, namespace string) hostedPodObservation {
 	obs := hostedPodObservation{cluster: cluster, namespace: namespace, mounts: make(map[string]string)}
 	if len(pods.Items) == 0 {
 		obs.reason = "No hive pods"
-		return obs, nil
+		return obs
 	}
 	sort.Slice(pods.Items, func(i, j int) bool { return pods.Items[i].Metadata.Name < pods.Items[j].Metadata.Name })
 	for _, pod := range pods.Items {
@@ -210,8 +279,6 @@ func observeHostedPods(podJSON, eventJSON []byte, cluster, namespace string) (ho
 			obs.podIdentity += pod.Metadata.Name + "\x00" + pod.Metadata.UID + "\x00" + pod.Spec.NodeName + "\x00"
 		}
 	}
-	var events hostedPodEventList
-	_ = json.Unmarshal(eventJSON, &events)
 	for _, pod := range pods.Items {
 		if pod.Metadata.DeletionTimestamp != nil {
 			continue
@@ -219,7 +286,7 @@ func observeHostedPods(podJSON, eventJSON []byte, cluster, namespace string) (ho
 		for _, c := range pod.Status.ContainerStatuses {
 			if c.Name == "hive" && c.Ready {
 				obs.ready = true
-				return obs, nil
+				return obs
 			}
 		}
 		if obs.node == "" {
@@ -277,7 +344,7 @@ func observeHostedPods(podJSON, eventJSON []byte, cluster, namespace string) (ho
 	if obs.reason == "" {
 		obs.reason = "No ready hive pods"
 	}
-	return obs, nil
+	return obs
 }
 
 // update consumes successful observations; missing observations are unknown,
@@ -395,7 +462,29 @@ func (t *hostedPodHealthTracker) poll(s *HubServer, now time.Time) map[string]ho
 					s.logger.Debug("hosted pod health: could not list pods", "hive_id", j.id, "cluster", j.cluster.ID, "error", err)
 					continue
 				}
-				obs, err := observeHostedPods(pods, nil, j.cluster.ID, j.namespace)
+				// #21227: a Deployment pod template that predates the hive-id
+				// label leaves the filtered list empty even though the hive is
+				// running. Fall back to app=hive WITHIN this hive's own
+				// namespace — a pod in any other namespace is never counted —
+				// so the diagnosis can say "unlabeled", not "no pods". This path
+				// is strictly read-only; the startup backfill is the only writer.
+				observe := func(podJSON, eventJSON []byte) (hostedPodObservation, error) {
+					return observeHostedPods(podJSON, eventJSON, j.cluster.ID, j.namespace)
+				}
+				if empty, listErr := hostedPodListEmpty(pods); listErr == nil && empty {
+					callCtx, callCancel = context.WithTimeout(ctx, hostedPodHealthTimeout)
+					fallback, fallbackErr := kubectlForClusterContext(callCtx, j.cluster, "get", "pods", "-n", j.namespace, "-l", "app=hive", "-o", "json").Output()
+					callCancel()
+					if fallbackErr != nil {
+						s.logger.Debug("hosted pod health: could not list app=hive pods", "hive_id", j.id, "cluster", j.cluster.ID, "error", fallbackErr)
+					} else {
+						pods = fallback
+						observe = func(podJSON, eventJSON []byte) (hostedPodObservation, error) {
+							return observeHostedPodsFallback(podJSON, eventJSON, j.cluster.ID, j.namespace)
+						}
+					}
+				}
+				obs, err := observe(pods, nil)
 				if err != nil {
 					s.logger.Warn("hosted pod health: invalid pod list", "hive_id", j.id, "error", err)
 					continue
@@ -412,7 +501,7 @@ func (t *hostedPodHealthTracker) poll(s *HubServer, now time.Time) map[string]ho
 						eventErr = errors.New("event list has no items array")
 					}
 					if eventErr == nil {
-						obs, err = observeHostedPods(pods, events, j.cluster.ID, j.namespace)
+						obs, err = observe(pods, events)
 						if err != nil {
 							continue
 						}
