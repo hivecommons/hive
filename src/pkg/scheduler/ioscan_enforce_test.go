@@ -920,3 +920,40 @@ func TestClassifierFailClosedAuthErrorHint(t *testing.T) {
 		t.Fatalf("401 must get the API key hint; log:\n%s", log)
 	}
 }
+
+// A kick withheld because the endpoint refuses the classifier's key must
+// point the operator at the key, not at the model or endpoint (#21056). The
+// same holds for a later string skipped because the 401 stopped the pass
+// (pass_stopped): its WARN reads the underlying cause.
+func TestBlockedKickAuthErrorHint(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+	classifier, err := ioscan.NewLLMClassifier(ioscan.LLMClassifierConfig{Endpoint: srv.URL, APIKey: "sk-revoked", Model: "judge-1"})
+	if err != nil {
+		t.Fatalf("NewLLMClassifier: %v", err)
+	}
+	var buf strings.Builder
+	s := newSchedulerWithIoscanFailMode(true, "closed")
+	s.logger = slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	s.SetClassifier(classifier, ioscan.Thresholds{Warn: 0.5, Block: 0.8})
+	s.SetClassifierBudgetPerEval(ioscan.DefaultEndpointClassifierCallsPerEval)
+
+	s.enforceIssueTextVerdict("the build fails on arm64")
+	s.enforceIssueTextVerdict("the build also fails on amd64")
+	s.warnBlockedKick("dedupe", false)
+	log := buf.String()
+	if !strings.Contains(log, "error_reason=pass_stopped") {
+		t.Fatalf("second string was not skipped as pass_stopped; log:\n%s", log)
+	}
+	if !strings.Contains(log, "ioscan fail-closed blocked kick") {
+		t.Fatalf("blocked kick not logged; log:\n%s", log)
+	}
+	if strings.Contains(log, "is served by the inference gateway") {
+		t.Fatalf("a refused key got the model/endpoint hint; log:\n%s", log)
+	}
+	if n := strings.Count(log, "rejected its API key"); n != 3 {
+		t.Fatalf("API key hint on %d lines, want 3 (http_401, pass_stopped, blocked kick); log:\n%s", n, log)
+	}
+}
