@@ -9,13 +9,13 @@ import (
 	"github.com/hivecommons/hive/pkg/meetings/meetllm"
 )
 
-type fakeLLM struct {
+type fbLLM struct {
 	reply string
 	err   error
 	calls int
 }
 
-func (f *fakeLLM) Complete(context.Context, string, string) (string, error) {
+func (f *fbLLM) Complete(context.Context, string, string) (string, error) {
 	f.calls++
 	return f.reply, f.err
 }
@@ -27,8 +27,8 @@ func rateLimited(reset time.Time) error {
 
 func TestFallbackLLMUsesFallbackWhenPrimaryRateLimited(t *testing.T) {
 	reset := time.Now().Add(time.Hour)
-	primary := &fakeLLM{err: rateLimited(reset)}
-	fallback := &fakeLLM{reply: "from the fallback"}
+	primary := &fbLLM{err: rateLimited(reset)}
+	fallback := &fbLLM{reply: "from the fallback"}
 	f := &FallbackLLM{Primary: primary, Fallback: fallback}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -47,8 +47,8 @@ func TestFallbackLLMUsesFallbackWhenPrimaryRateLimited(t *testing.T) {
 
 func TestFallbackLLMSkipsDemotedPrimary(t *testing.T) {
 	reset := time.Now().Add(time.Hour)
-	primary := &fakeLLM{err: rateLimited(reset)}
-	fallback := &fakeLLM{reply: "from the fallback"}
+	primary := &fbLLM{err: rateLimited(reset)}
+	fallback := &fbLLM{reply: "from the fallback"}
 	f := &FallbackLLM{Primary: primary, Fallback: fallback}
 
 	ctx := context.Background()
@@ -68,7 +68,7 @@ func TestFallbackLLMSkipsDemotedPrimary(t *testing.T) {
 
 func TestFallbackLLMWithoutFallbackKeepsRateLimitError(t *testing.T) {
 	reset := time.Now().Add(time.Hour) // past any short test deadline
-	f := &FallbackLLM{Primary: &fakeLLM{err: rateLimited(reset)}}
+	f := &FallbackLLM{Primary: &fbLLM{err: rateLimited(reset)}}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
@@ -85,8 +85,8 @@ func TestFallbackLLMWithoutFallbackKeepsRateLimitError(t *testing.T) {
 func TestFallbackLLMReturnsPrimaryErrorWhenFallbackAlsoFails(t *testing.T) {
 	reset := time.Now().Add(time.Hour)
 	f := &FallbackLLM{
-		Primary:  &fakeLLM{err: rateLimited(reset)},
-		Fallback: &fakeLLM{err: errors.New("fallback down")},
+		Primary:  &fbLLM{err: rateLimited(reset)},
+		Fallback: &fbLLM{err: errors.New("fallback down")},
 	}
 	_, err := f.Complete(context.Background(), "s", "p")
 	if !meetllm.IsRateLimited(err) {
@@ -96,9 +96,9 @@ func TestFallbackLLMReturnsPrimaryErrorWhenFallbackAlsoFails(t *testing.T) {
 
 func TestFallbackLLMBuildsFallbackOnFirstUse(t *testing.T) {
 	built := 0
-	fb := &fakeLLM{reply: "built"}
+	fb := &fbLLM{reply: "built"}
 	f := &FallbackLLM{
-		Primary: &fakeLLM{err: rateLimited(time.Now().Add(time.Hour))},
+		Primary: &fbLLM{err: rateLimited(time.Now().Add(time.Hour))},
 		FallbackFunc: func() LLM {
 			built++
 			return fb
@@ -117,8 +117,8 @@ func TestFallbackLLMBuildsFallbackOnFirstUse(t *testing.T) {
 
 func TestFallbackLLMNonRateLimitFailureUsesFallback(t *testing.T) {
 	f := &FallbackLLM{
-		Primary:  &fakeLLM{err: errors.New("meeting-llm: CLI failed: exit status 1")},
-		Fallback: &fakeLLM{reply: "ok"},
+		Primary:  &fbLLM{err: errors.New("meeting-llm: CLI failed: exit status 1")},
+		Fallback: &fbLLM{reply: "ok"},
 	}
 	out, err := f.Complete(context.Background(), "s", "p")
 	if err != nil || out != "ok" {
