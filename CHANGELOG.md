@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-03 (v5.434.0)
+
+### Added
+
+- Sandbox substrate broker, bridge and kick handlers now record request duration, request count and server spans with bounded attributes.
+
 ## 2026-12-03 (v5.433.0)
 
 ### Added
