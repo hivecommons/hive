@@ -353,3 +353,114 @@ func TestProberToleratesMalformedCgroupFiles(t *testing.T) {
 		t.Fatalf("zero wall time must not divide: %+v", r)
 	}
 }
+
+func scannerBand() config.ScannerAutoscaleConfig {
+	return config.ScannerAutoscaleConfig{
+		Enabled:                 true,
+		Min:                     1,
+		Max:                     3,
+		TargetBacklogPerScanner: 2,
+		ScaleUpCycles:           2,
+		ScaleDownCycles:         3,
+		Cooldown:                "5m",
+	}
+}
+
+func scanReplicas(n int) []Reviewer {
+	out := make([]Reviewer, 0, n)
+	for i := 1; i <= n; i++ {
+		name := "scanner"
+		if i > 1 {
+			name = "scanner-" + string(rune('0'+i))
+		}
+		out = append(out, Reviewer{Name: name, Index: i})
+	}
+	return out
+}
+
+func TestScannerLaneScaleUpOnBacklog(t *testing.T) {
+	c := NewLane(scannerBand(), Lane{Name: "scanner"}, "scanner")
+	d := drive(c, 0, 2, scanReplicas(1), 5, nil)
+	if d.Action != ActionScaleUp || d.To != 2 || d.Lane != "scanner" {
+		t.Fatalf("decision = %+v", d)
+	}
+	if got := d.String(); got != "scanner autoscale: 1→2 reason=backlog=5" {
+		t.Fatalf("string = %q", got)
+	}
+}
+
+func TestScannerLaneScaleDownDrainsOnIdle(t *testing.T) {
+	c := NewLane(scannerBand(), Lane{Name: "scanner"}, "scanner")
+	d := drive(c, 0, 3, scanReplicas(2), 0, nil)
+	if d.Action != ActionDrain || d.Agent != "scanner-2" || d.To != 1 {
+		t.Fatalf("drain = %+v", d)
+	}
+	st := c.Status()
+	if !st.Enabled || st.Agent != "scanner" || st.Current != 2 || st.Target != 1 {
+		t.Fatalf("status = %+v", st)
+	}
+}
+
+func TestScannerLaneGuards(t *testing.T) {
+	cases := []struct {
+		name   string
+		obs    Observation
+		cycles int
+		rs     []Reviewer
+		want   string
+	}{
+		{name: "at max", rs: scanReplicas(3), cycles: 2, want: GuardAtMax},
+		{name: "cpu", rs: scanReplicas(1), cycles: 2, want: GuardCPU,
+			obs: Observation{Resources: Resources{Known: true, CPULimit: 2, CPUUsed: 1.5}}},
+		{name: "memory", rs: scanReplicas(1), cycles: 2, want: GuardMemory,
+			obs: Observation{Resources: Resources{Known: true, CPULimit: 8, MemLimitSet: true, MemLimitMB: 2048, MemUsedMB: 1500}}},
+		{name: "saturated", rs: []Reviewer{{Name: "scanner", Index: 1, Saturated: true}}, cycles: 2, want: GuardSaturated},
+		{name: "provider budget", rs: scanReplicas(1), cycles: 2, want: GuardProviderBudget,
+			obs: Observation{ProviderBudgetExceeded: true}},
+		{name: "provider headroom", rs: scanReplicas(1), cycles: 2, want: GuardProviderHeadroom,
+			obs: Observation{ProviderHeadroomPct: 5}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := NewLane(scannerBand(), Lane{Name: "scanner"}, "scanner")
+			var d Decision
+			for i := 0; i < tc.cycles; i++ {
+				o := Observation{Now: t0.Add(time.Duration(i) * time.Minute), Reviewers: tc.rs, WaitingKeys: keys(5), ProviderHeadroomPct: -1}
+				if tc.obs.Resources != (Resources{}) {
+					o.Resources = tc.obs.Resources
+				}
+				o.ProviderBudgetExceeded = tc.obs.ProviderBudgetExceeded
+				if tc.obs.ProviderHeadroomPct != 0 {
+					o.ProviderHeadroomPct = tc.obs.ProviderHeadroomPct
+				}
+				d = c.Observe(o)
+			}
+			if d.Action != ActionBlocked || d.Reason != tc.want {
+				t.Fatalf("decision = %+v, want blocked by %s", d, tc.want)
+			}
+			if got := d.String(); got != "scanner autoscale: 1→2 blocked by "+tc.want {
+				t.Fatalf("string = %q", got)
+			}
+		})
+	}
+}
+
+// TestReviewerLaneUnchangedWithScannerLaneConfigured pins that generalising
+// the controller left the reviewer lane byte-identical: an independent
+// scanner controller in the same process changes neither the reviewer
+// decision nor its log text.
+func TestReviewerLaneUnchangedWithScannerLaneConfigured(t *testing.T) {
+	reviewer := New(testCfg(), "reviewer")
+	scanner := NewLane(scannerBand(), Lane{Name: "scanner"}, "scanner")
+	d := drive(reviewer, 0, 2, reviewers(1), 5, nil)
+	_ = scanner.Observe(Observation{Now: t0, Reviewers: scanReplicas(1), WaitingKeys: keys(5), ProviderHeadroomPct: -1})
+	if d.Action != ActionScaleUp || d.Lane != "reviewer" {
+		t.Fatalf("reviewer decision = %+v", d)
+	}
+	if got := d.String(); got != "reviewer autoscale: 1→2 reason=backlog=5" {
+		t.Fatalf("reviewer string = %q", got)
+	}
+	if st := reviewer.Status(); st.Agent != "reviewer" || st.Current != 1 {
+		t.Fatalf("reviewer status = %+v", st)
+	}
+}

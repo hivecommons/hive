@@ -165,6 +165,13 @@ loops, so the proxy enforces two safeguards:
   minting is not agent-attributed and is not counted. Set the value to `0` to
   disable the fleet default, or set `agents.<name>.github_api_hourly_cap` to
   override one agent (`0` disables that agent's cap).
+- **Replicas share their base lane's budget.** The budget bucket is the base
+  agent name, not the replica name: `scanner`, `scanner-2` and `scanner-3`
+  spend one `agents.scanner` allowance between them, and the same holds for
+  reviewer replicas. Autoscaling a lane therefore raises its concurrency
+  without multiplying the GitHub API allowance ([#21236](https://github.com/hivecommons/hive/issues/21236)).
+  A `429` names the replica that hit the cap and the budget key it was charged
+  to, so an operator can still see which pane spent it.
 - `github.agent_reserve_floor` (default `400`) protects the shared core bucket.
   When the latest rate-limit reading shows `core.remaining` below the floor,
   agent read requests receive the same proxy `429` even if the agent has not

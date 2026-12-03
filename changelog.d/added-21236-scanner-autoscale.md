@@ -1,0 +1,1 @@
+- The scanner lane can now autoscale from its unclaimed `stage/010-actionable` backlog (`scanner.autoscale`, off by default) using the reviewer lane's controller, guard order and drain semantics; replicas share their base lane's GitHub API hourly budget, and `/api/status.scannerAutoscale` plus an `auto` badge report the lane's count and last decision.

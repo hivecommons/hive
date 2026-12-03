@@ -709,6 +709,9 @@ type StatusPayload struct {
 	// ReviewerAutoscale is the reviewer-lane autoscaler's snapshot
 	// (hivecommons/hive#14685); absent when autoscale is off.
 	ReviewerAutoscale *autoscale.Status `json:"reviewerAutoscale,omitempty"`
+	// ScannerAutoscale is the scanner-lane autoscaler's snapshot
+	// (hivecommons/hive#21236); absent when autoscale is off.
+	ScannerAutoscale *autoscale.Status `json:"scannerAutoscale,omitempty"`
 	// SLA is the fleet-wide Delivery SLA roll-up (spans, 30-day history,
 	// stale in-progress issues, targets); per-repo blocks sit on each repo.
 	SLA *FrontendSLA `json:"sla,omitempty"`

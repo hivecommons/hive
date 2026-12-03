@@ -1,12 +1,17 @@
-// Package autoscale sizes the reviewer lane to its backlog
-// (hivecommons/hive#14685).
+// Package autoscale sizes a queue-bound agent lane to its backlog
+// (hivecommons/hive#14685, hivecommons/hive#21236).
 //
 // The Controller is a pure decision function over one Observation per
 // governor cycle. It never touches agents itself: the caller materialises a
 // scale-up by raising the lane's replica count, honours a drain by
-// withholding kicks from the named reviewer, and retires a drained reviewer
+// withholding kicks from the named replica, and retires a drained replica
 // only when the controller says its turn has ended. Time comes in on the
 // Observation, so tests drive it with a fake clock and no sleeps.
+//
+// One controller serves every lane. A Lane names the agent family (reviewer,
+// scanner) for log lines and status; the demand signal is the Observation's
+// WaitingKeys and the knobs are the Band interface, so the same guard order,
+// streak logic and drain semantics apply to both.
 package autoscale
 
 import (
@@ -64,7 +69,9 @@ const (
 	mibBytes = 1024 * 1024
 )
 
-// Reviewer is one active reviewer replica as the caller sees it this cycle.
+// Reviewer is one active replica of a queue-bound lane as the caller sees
+// it this cycle. The name is historical: the reviewer lane was the first
+// user, and the type is identical for the scanner lane.
 type Reviewer struct {
 	Name string
 	// Index is the replica index (base agent is 1). Drains pick the highest.
@@ -100,6 +107,36 @@ func (r Resources) FreeMemMB() int {
 	return r.MemLimitMB - r.MemUsedMB
 }
 
+// Band is the set of knobs one lane's autoscale config exposes. Both
+// review.reviewers.autoscale and scanner.autoscale implement it, so the
+// controller reads neither config type directly.
+type Band interface {
+	EffectiveMin() int
+	EffectiveMax() int
+	EffectiveTargetBacklog() int
+	EffectiveScaleUpCycles() int
+	EffectiveScaleDownCycles() int
+	EffectiveCooldown() time.Duration
+	EffectiveCPUPerReplica() float64
+	EffectiveMemPerReplicaMB() int
+	Clamp(n int) int
+}
+
+// Lane names one agent family under autoscale control.
+type Lane struct {
+	// Name is the lane's log and status noun: "reviewer" or "scanner".
+	// Empty defaults to "reviewer" so an older caller keeps its log shape.
+	Name string
+}
+
+// Label is the lane noun to render in logs, decisions and status.
+func (l Lane) Label() string {
+	if l.Name == "" {
+		return "reviewer"
+	}
+	return l.Name
+}
+
 // Observation is everything the controller looks at for one cycle.
 type Observation struct {
 	Now       time.Time
@@ -131,20 +168,23 @@ type Decision struct {
 	Agent  string
 	Reason string
 	At     time.Time
+	// Lane is the lane noun ("reviewer", "scanner"); empty reads "reviewer".
+	Lane string
 }
 
 // String renders the one-line audit form, e.g.
 // "reviewer autoscale: 2→3 reason=backlog=7 oldest=41m".
 func (d Decision) String() string {
+	lane := Lane{Name: d.Lane}.Label()
 	switch d.Action {
 	case ActionHold:
-		return fmt.Sprintf("reviewer autoscale: hold at %d reason=%s", d.From, d.Reason)
+		return fmt.Sprintf("%s autoscale: hold at %d reason=%s", lane, d.From, d.Reason)
 	case ActionDrain, ActionUndrain, ActionRetire:
-		return fmt.Sprintf("reviewer autoscale: %d→%d %s %s reason=%s", d.From, d.To, d.Action, d.Agent, d.Reason)
+		return fmt.Sprintf("%s autoscale: %d→%d %s %s reason=%s", lane, d.From, d.To, d.Action, d.Agent, d.Reason)
 	case ActionBlocked:
-		return fmt.Sprintf("reviewer autoscale: %d→%d blocked by %s", d.From, d.To, d.Reason)
+		return fmt.Sprintf("%s autoscale: %d→%d blocked by %s", lane, d.From, d.To, d.Reason)
 	default:
-		return fmt.Sprintf("reviewer autoscale: %d→%d reason=%s", d.From, d.To, d.Reason)
+		return fmt.Sprintf("%s autoscale: %d→%d reason=%s", lane, d.From, d.To, d.Reason)
 	}
 }
 
@@ -166,7 +206,8 @@ type Status struct {
 
 // Controller holds the sustained-signal state between cycles.
 type Controller struct {
-	cfg        config.ReviewerAutoscaleConfig
+	cfg        Band
+	lane       Lane
 	agent      string
 	firstSeen  map[string]time.Time
 	draining   map[string]bool
@@ -180,10 +221,17 @@ type Controller struct {
 	target     int
 }
 
-// New builds a controller for the named base agent.
+// New builds a controller for the named reviewer base agent. It is the
+// reviewer lane's constructor and keeps the historical reviewer log shape.
 func New(cfg config.ReviewerAutoscaleConfig, agent string) *Controller {
+	return NewLane(cfg, Lane{Name: "reviewer"}, agent)
+}
+
+// NewLane builds a controller for one lane.
+func NewLane(cfg Band, lane Lane, agent string) *Controller {
 	return &Controller{
 		cfg:       cfg,
+		lane:      lane,
 		agent:     agent,
 		firstSeen: map[string]time.Time{},
 		draining:  map[string]bool{},
@@ -192,6 +240,12 @@ func New(cfg config.ReviewerAutoscaleConfig, agent string) *Controller {
 
 // Reconfigure swaps the band and thresholds without losing streaks.
 func (c *Controller) Reconfigure(cfg config.ReviewerAutoscaleConfig, agent string) {
+	c.cfg = cfg
+	c.agent = agent
+}
+
+// ReconfigureBand swaps the band for any lane without losing streaks.
+func (c *Controller) ReconfigureBand(cfg Band, agent string) {
 	c.cfg = cfg
 	c.agent = agent
 }
@@ -245,6 +299,7 @@ func (c *Controller) Status() Status {
 func (c *Controller) Observe(obs Observation) Decision {
 	d := c.observe(obs)
 	d.At = obs.Now
+	d.Lane = c.lane.Label()
 	if d.Action != ActionHold {
 		c.last = &d
 	}
@@ -351,7 +406,7 @@ func (c *Controller) behind(serving int, dwell time.Duration) bool {
 	if serving == 0 {
 		return true
 	}
-	if c.backlog > c.cfg.EffectiveTargetBacklogPerReviewer()*serving {
+	if c.backlog > c.cfg.EffectiveTargetBacklog()*serving {
 		return true
 	}
 	return dwell > 0 && c.oldest > dwell
@@ -384,10 +439,10 @@ func (c *Controller) scaleUpGuard(obs Observation, active, serving, max int) str
 		return GuardMaxParallelReviews
 	}
 	if obs.Resources.Known {
-		if obs.Resources.CPULimit > 0 && obs.Resources.FreeCPU() < c.cfg.EffectiveCPUPerReviewer() {
+		if obs.Resources.CPULimit > 0 && obs.Resources.FreeCPU() < c.cfg.EffectiveCPUPerReplica() {
 			return GuardCPU
 		}
-		if obs.Resources.FreeMemMB() < c.cfg.EffectiveMemPerReviewerMB() {
+		if obs.Resources.FreeMemMB() < c.cfg.EffectiveMemPerReplicaMB() {
 			return GuardMemory
 		}
 	}

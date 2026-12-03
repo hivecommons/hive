@@ -503,6 +503,25 @@ def replica_names(name, spec, floor=0):
         return []
     return ['%s-%d' % (name, i) for i in range(2, n + 1)]
 
+def scanner_autoscale_lane(cfg, agent_specs):
+    # #21236: mirror config.ScannerAutoscaleAgent / ScannerAutoscaleConfig.
+    sc = cfg.get('scanner') if isinstance(cfg.get('scanner'), dict) else {}
+    auto = sc.get('autoscale') if isinstance(sc.get('autoscale'), dict) else {}
+    if not auto.get('enabled'):
+        return None, 0
+    try:
+        mx = int(auto.get('max') or 0) or AUTOSCALE_DEFAULT_MAX
+    except (TypeError, ValueError):
+        mx = AUTOSCALE_DEFAULT_MAX
+    mx = min(mx, MAX_REPLICAS)
+    if 'scanner' in agent_specs:
+        return 'scanner', mx
+    for name in sorted(agent_specs):
+        spec = agent_specs[name]
+        if isinstance(spec, dict) and spec.get('enabled', True) is not False and str(spec.get('role') or '').strip().lower() == 'scanner':
+            return name, mx
+    return None, 0
+
 def autoscale_lane(cfg, agent_specs):
     review = cfg.get('review') if isinstance(cfg.get('review'), dict) else {}
     reviewers = review.get('reviewers') if isinstance(review.get('reviewers'), dict) else {}
@@ -589,9 +608,15 @@ if isinstance(agents, dict):
 elif isinstance(agents, list):
     agent_specs = {a['name']: a for a in agents if isinstance(a, dict) and 'name' in a}
 lane, lane_max = autoscale_lane(cfg, agent_specs)
+autoscale_max = {}
+if lane:
+    autoscale_max[lane] = lane_max
+scanner_lane, scanner_max = scanner_autoscale_lane(cfg, agent_specs)
+if scanner_lane and scanner_lane not in autoscale_max:
+    autoscale_max[scanner_lane] = scanner_max
 for name, spec in agent_specs.items():
     names.add(name)
-    names.update(replica_names(name, spec, lane_max if name == lane else 0))
+    names.update(replica_names(name, spec, autoscale_max.get(name, 0)))
     names.update(head_names(name, spec))
 
 # Also check pack YAML when an ACMM level is in force
