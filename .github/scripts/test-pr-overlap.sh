@@ -245,6 +245,11 @@ run_pr 2
 if [[ $RC -ne 0 ]]; then pass 'failed fallback fetch fails the check'; else bad 'failed fallback fetch was ignored'; fi
 if [[ -z "$WRITES" ]]; then pass 'no report or labels written'; else bad "unexpected writes: $WRITES"; fi
 
+# The invalid-head cases above delete pull/3/head and leave FALLBACK_SHA set
+# to a bogus value; restore both before the sibling-state cases need PR 3.
+unset FALLBACK_SHA
+git -C "$SEED" push -q --force "$ORIGIN" pr3:refs/pull/3/head
+
 # #21222: a green PR sat parked behind a sibling that was itself DIRTY, and
 # the label was only recomputed on the parked PR's next push.
 echo 'PR 2: a DIRTY sibling cannot land, so it must not park this PR (#21222)'
@@ -265,7 +270,8 @@ COMMENT_BODY='<!-- hive-pr-overlap -->
 | PR | Title | Relation | Files | State |
 | --- | --- | --- | --- | --- |
 | #3 | PR 3 | CONFLICT | `b.txt` (conflict) | open |'
-LABELED_PRS=2 CLOSED_PRS=3 run_pr 2 pull_request closed
+export COMMENT_BODY
+LABELED_PRS=2 CLOSED_PRS=3 run_pr 3 pull_request closed
 assert_exit0
 # shellcheck disable=SC2059
 assert_contains "$WRITES" "$(printf -- "$LABEL_DEL" 2)" 'unparks the PR when its referenced sibling closes'
