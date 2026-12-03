@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-03 (v5.428.2)
+
+### Fixed
+
+- The meetings `request stream dropped; reconnecting` and `event stream dropped; reconnecting` warnings no longer file an `unclassified_error_repeated` fleet report when the dial to the loopback Quorum child is refused: that is the child down or restarting, which the supervisor's own `quorum child stopped; restarting` warning already reports. The warnings stay in local logs, and other stream drop causes stay reportable (#21200).
+
 ## 2026-12-03 (v5.428.1)
 
 ### Fixed
