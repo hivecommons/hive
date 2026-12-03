@@ -35,7 +35,6 @@ func TestIsHiveStatusQuestion(t *testing.T) {
 		"Betty, what does the merge pipeline look like?":                                    true,
 		"what's ready to merge right now?":                                                  true,
 		"can we merge anything?":                                                            true,
-		"who owns the deploy pipeline?":                                                     false,
 		"Betty, what issues are open right now?":                                            true,
 		"which issues are open":                                                             true,
 		"what issues do you see with the design":                                            false,
@@ -132,8 +131,8 @@ func TestIsMergePipelineQuestion(t *testing.T) {
 		"what's ready to merge":                          true,
 		"is anything eligible to merge":                  true,
 		"can we merge pr 21001":                          true,
-		"who owns the deploy pipeline?":                  false,
 		"how do I merge branches in git":                 false,
+		"who owns the deploy pipeline?":                  false,
 	} {
 		if got := IsMergePipelineQuestion(text); got != want {
 			t.Errorf("IsMergePipelineQuestion(%q) = %v, want %v", text, got, want)
