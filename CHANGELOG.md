@@ -11,6 +11,25 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-03 (v5.422.1)
+
+### Fixed
+
+- fix(data-janitor): cover per-agent home bulk and drain oversized orphan backlogs instead of skipping them. The cache and repo roots now include the dot-directories each agent home keeps (`agents/<a>/.cache`, `.gomodcache-*`, `.gopath*`, `.gocache-*`, `.npm-caveman-cache`, plus the shared home's `.gopath-*`/`.gocache-*`), which the default roots' wildcards skipped because `filepath.Glob` does not match leading-dot names; an agent home that is itself a clone is now a repo glob so its registered scratch worktrees are reclaimed. The orphan rule's max-fraction guard no longer refuses a root whose orphans exceed the configured share — that protected the backlog with itself — but removes at most that share per run, oldest first, so an accumulated backlog drains on every cycle.
+
+## 2026-12-03 (v5.422.0)
+
+### Added
+
+- Merge the ADR-0027 wire usage ledger with transcript usage in the token collector, counting each request once under request-id/precedence dedupe and tagging rows and totals with `measure_source` and `billing_basis`; transcript-only totals stay byte-identical (#21094).
+
+### Fixed
+
+- Copilot model discovery tolerates a Copilot CLI/SDK protocol-version skew: the helper now understands the current `@microsoft/copilot-sdk` API (protocol 4) as well as the legacy `@github/copilot-sdk` (protocol 3), tries each installed SDK, and uses the one that can negotiate with the installed CLI instead of degrading to the HTTP chat-completions catalog and self-reporting `model_discovery_degraded` (Fixes #21106).
+- The pre-merge "Sign-off survives the squash" gate now authenticates its GitHub commit-author lookup and, when the API cannot answer, derives the author's login from a GitHub noreply address instead of degrading to a pass. A PR whose squash would land one person's sign-off under another's author is now rejected at PR time even on a rate-limited runner; the squash of #21104 that landed that way is recorded as a per-commit DCO disposition ([#21119](https://github.com/hivecommons/hive/issues/21119)).
+- Dashboard: a signed-out browser that opens an Overview export link (for example an advisory digest's `/api/overview/prs.csv?band=blocked`) now gets the sign-in page and is returned to that export after signing in, instead of a dead-end `{"error":"unauthorized"}` JSON body; API clients still receive the JSON 401 (Fixes #21120).
+- The Advisory Digest no longer calls a PR "merge conflict" unless GitHub reports `mergeable_state: dirty`. PRs blocked only by branch protection's required approving review (or a behind/draft base) were reported as conflicting and told to rebase ([#21122](https://github.com/hivecommons/hive/issues/21122)); the advice now names the recorded verdict reason instead.
+
 ## 2026-12-02 (v5.421.0)
 
 ### Added

@@ -1,1 +1,0 @@
-- Dashboard: a signed-out browser that opens an Overview export link (for example an advisory digest's `/api/overview/prs.csv?band=blocked`) now gets the sign-in page and is returned to that export after signing in, instead of a dead-end `{"error":"unauthorized"}` JSON body; API clients still receive the JSON 401 (Fixes #21120).
