@@ -585,6 +585,20 @@ func MeetingsEnabledEnvSet() bool {
 	return ok
 }
 
+// MeetingsTranscribeURLEnvSet reports whether HIVE_MEETINGS_TRANSCRIBE_URL is
+// set. Env wins over meetings.transcribe_url (meetingsEnvString), so the
+// dashboard surfaces this rather than silently saving a value a deployment env
+// var will shadow.
+func MeetingsTranscribeURLEnvSet() bool {
+	return strings.TrimSpace(os.Getenv(MeetingsTranscribeURLEnv)) != ""
+}
+
+// MeetingsTTSURLEnvSet reports whether HIVE_MEETINGS_TTS_URL is set and would
+// therefore override meetings.tts_url.
+func MeetingsTTSURLEnvSet() bool {
+	return strings.TrimSpace(os.Getenv(MeetingsTTSURLEnv)) != ""
+}
+
 // QuorumBinary returns the Quorum bundle or executable path.
 func (m MeetingsConfig) QuorumBinary() string {
 	return meetingsEnvString(MeetingsQuorumBinaryEnv, m.Quorum.Binary, DefaultMeetingsQuorumBinary)

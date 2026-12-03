@@ -503,11 +503,9 @@ People in the meeting can ask Betty, spoken or typed in the meeting chat, to dra
 The operator who provisions hosted hives:
 
 1. Runs a shared Vexa install and mints one Vexa tenant API key per hive.
-2. Sets on the hive deployment:
-   - `HIVE_MEETINGS_ENABLED=true`
-   - `HIVE_MEETINGS_VEXA_URL=<Vexa gateway base URL>`
-   - the tenant key, either as `HIVE_MEETINGS_VEXA_API_KEY` from a Kubernetes Secret, or written once from **Settings, Meetings** (stored keystore-sealed at `/data/secrets/meetings_vexa_api_key`)
-   - for Discord, `HIVE_MEETINGS_TRANSCRIBE_URL` (the shared transcription service) and its token, either as `HIVE_MEETINGS_TRANSCRIBE_TOKEN` from a Kubernetes Secret, or written once from **Settings, Meetings** (stored keystore-sealed at `/data/secrets/meetings_transcribe_token`)
+2. Turns meetings on and enters the endpoints in **Settings, Meetings**: the Vexa gateway URL, the transcription service URL, the TTS service URL and the persona's SearXNG URL, plus the write-only keys/tokens. These URLs are saved to `hive.yaml` on the hive's `/data` PVC (as `meetings.vexa.url`, `meetings.transcribe_url`, `meetings.tts_url` and `meetings.persona.searxng_url`), which survives image upgrades and a re-provisioned Deployment. Keys are stored keystore-sealed (`/data/secrets/meetings_vexa_api_key`, `/data/secrets/meetings_transcribe_token`, and so on).
+
+   Do not set these four URLs only as Deployment env vars (`HIVE_MEETINGS_VEXA_URL`, `HIVE_MEETINGS_TRANSCRIBE_URL`, `HIVE_MEETINGS_TTS_URL`, `HIVE_MEETINGS_PERSONA_SEARXNG_URL`). They still work, and an env var overrides the saved `hive.yaml` value, but they are not part of the hub's provisioning template: an out-of-band `kubectl set env` has no durable record and is lost if the Deployment is regenerated or the hive is re-provisioned. The settings panel marks a field when an env var is shadowing it; remove the env var after saving so the PVC config is authoritative.
 3. Restarts the hive.
 
 The hive image carries the pinned Quorum bundle at `/usr/local/lib/quorum/quorum.mjs` and the `spektacular` binary, so nothing else is installed.
