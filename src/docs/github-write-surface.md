@@ -227,7 +227,25 @@ gates are its own:
   the merge relay's CI gate in one move.
 
 A rework push uses `--force-with-lease`; there is deliberately no plain
-`--force`.
+`--force`. Git reports `(stale info)` when the checkout's view of the remote
+branch is out of date, because the agent has not fetched since the branch moved, and
+the lease refuses before the push reaches GitHub. The relay treats that as
+recoverable rather than final ([#21225](https://github.com/hivecommons/hive/issues/21225)): it
+fetches the remote branch into a hive-owned scratch repo (the fetch never
+writes into the agent's object store), then
+
+- retries with a lease naming the fetched head when that head is the local
+  commit, an ancestor of it, or a commit every one of whose authors is this
+  same lane, the lane's own newer work, which a rework may replace;
+- refuses with a named `lease rejected: remote branch <b> moved to <sha>,
+  authored by <author> … fetch and rebase` result when the remote holds a
+  commit the lane did not author, or when its commits cannot be read. It never
+  retries blind and never falls back to a plain force.
+
+A recovered retry is logged at INFO and is not a fleet report. A refusal, or a
+refresh that keeps failing to its retry budget, is logged under the
+`push_branch_lease_rejected` fleet-report class instead of
+`unclassified_error_repeated`.
 
 ## Hive-internal writes (not agent requests)
 
