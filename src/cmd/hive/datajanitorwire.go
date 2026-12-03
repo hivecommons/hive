@@ -138,6 +138,7 @@ func dataVolumeReport(st datajanitor.Status) *spoke.DataVolumeReport {
 		GuardReason:   st.SizeGuard.Reason,
 		DryRun:        st.DryRun,
 		MeasuredAt:    st.Usage.MeasuredAt.UTC().Format(time.RFC3339),
+		Source:        st.Usage.Source,
 	}
 	if st.LastRun != nil {
 		r.LastRunFreedBytes = st.LastRun.FreedBytes

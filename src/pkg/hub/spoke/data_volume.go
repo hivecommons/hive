@@ -27,4 +27,8 @@ type DataVolumeReport struct {
 	// MeasuredAt (RFC3339) is when Bytes and Files were measured. The hub
 	// only acts on a recent measurement.
 	MeasuredAt string `json:"measured_at,omitempty"`
+	// Source says how the spoke measured the volume: "cephfs", "statfs",
+	// "statfs+walk" (bytes from statfs, files from the hive's own tree) or
+	// "walk". Older spokes send nothing.
+	Source string `json:"source,omitempty"`
 }
