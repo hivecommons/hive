@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-03 (v5.434.1)
+
+### Fixed
+
+- Prevent auto-merge from creating empty commits for pull requests with no changed files; leave them to the existing supersession rules.
+
 ## 2026-12-03 (v5.434.0)
 
 ### Added
