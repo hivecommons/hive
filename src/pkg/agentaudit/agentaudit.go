@@ -78,6 +78,11 @@ const (
 	// (hivecommons/hive#8303).
 	AuditLeaseStageRefused   = "lease_stage_refused"
 	AuditLeaseStageEscalated = "lease_stage_escalated"
+
+	// AuditContributorPROutsideTask records a PR a contributor task reported
+	// that closes an issue other than the task's own (hivecommons/hive#21282).
+	// Audit only: the PR still goes through the normal review gate.
+	AuditContributorPROutsideTask = "contributor_pr_outside_task"
 )
 
 // Audit action names recorded by the hub for the ClankeR contributor relay
