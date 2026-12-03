@@ -457,10 +457,11 @@ func (s *Server) handleMeetingsWS(w http.ResponseWriter, r *http.Request) {
 // returned, only whether they are set. Settings, Meetings controls
 // meetings.enabled, meetings.vexa.url, the Vexa tenant key
 // (meetings.vexa.api_key_file), the Discord bot token
-// (meetings.discord.token_file) and the transcription service token
-// (meetings.transcribe_token_file) and the TTS service token
-// (meetings.tts_token_file); the other meetings keys are shown
-// read-only.
+// (meetings.discord.token_file), the transcription service token
+// (meetings.transcribe_token_file), the TTS service token
+// (meetings.tts_token_file) and the project-docs workspace
+// (meetings.docs_kapa: site id, integration id, url and its API key); the
+// other meetings keys are shown read-only.
 type MeetingsSettings struct {
 	Enabled            bool   `json:"enabled"`
 	EnabledEnvOverride bool   `json:"enabled_env_override,omitempty"`
@@ -470,7 +471,14 @@ type MeetingsSettings struct {
 	DiscordTokenSet    bool   `json:"discord_token_set"`
 	TranscribeTokenSet bool   `json:"transcribe_token_set"`
 	TTSTokenSet        bool   `json:"tts_token_set"`
-	RestartRequired    bool   `json:"restart_required,omitempty"`
+	// DocsKapaSiteID, DocsKapaIntegrationID and DocsKapaURL are the
+	// project-docs workspace the persona asks documentation questions
+	// (meetings.docs_kapa); none of them is a secret.
+	DocsKapaSiteID        string `json:"docs_kapa_site_id"`
+	DocsKapaIntegrationID string `json:"docs_kapa_integration_id"`
+	DocsKapaURL           string `json:"docs_kapa_url"`
+	DocsKapaKeySet        bool   `json:"docs_kapa_key_set"`
+	RestartRequired       bool   `json:"restart_required,omitempty"`
 	// SpekModel is the model Spektacular live mode would use (never a key).
 	SpekModel string            `json:"spek_model"`
 	Effective map[string]string `json:"effective"`
@@ -487,6 +495,14 @@ type meetingsSettingsRequest struct {
 	// TTSToken is the TTS service token Quorum speaks Discord replies
 	// with (QUORUM_TTS_TOKEN_FILE).
 	TTSToken *string `json:"tts_token,omitempty"`
+	// DocsKapaSiteID, DocsKapaIntegrationID and DocsKapaURL set the
+	// project-docs workspace (meetings.docs_kapa).
+	DocsKapaSiteID        *string `json:"docs_kapa_site_id,omitempty"`
+	DocsKapaIntegrationID *string `json:"docs_kapa_integration_id,omitempty"`
+	DocsKapaURL           *string `json:"docs_kapa_url,omitempty"`
+	// DocsKapaAPIKey is the kapa.ai API key (write-only; an empty string
+	// clears it).
+	DocsKapaAPIKey *string `json:"docs_kapa_api_key,omitempty"`
 }
 
 // meetingsSecretSet reports whether a secret resolves to a value, without
@@ -503,15 +519,19 @@ func (s *Server) meetingsSettings(ctx context.Context, m config.MeetingsConfig) 
 	persona := m.Persona.Resolve()
 	actions := m.Persona.Actions.Resolve()
 	return MeetingsSettings{
-		Enabled:            m.IsEnabled(),
-		EnabledEnvOverride: config.MeetingsEnabledEnvSet(),
-		Running:            h != nil && h.svc != nil,
-		VexaURL:            m.VexaURL(),
-		VexaKeySet:         meetingsSecretSet(ctx, m.VexaAPIKey),
-		DiscordTokenSet:    meetingsSecretSet(ctx, m.DiscordToken),
-		TranscribeTokenSet: meetingsSecretSet(ctx, m.TranscribeToken),
-		TTSTokenSet:        meetingsSecretSet(ctx, m.TTSToken),
-		SpekModel:          s.meetingsSpekModel(ctx),
+		Enabled:               m.IsEnabled(),
+		EnabledEnvOverride:    config.MeetingsEnabledEnvSet(),
+		Running:               h != nil && h.svc != nil,
+		VexaURL:               m.VexaURL(),
+		VexaKeySet:            meetingsSecretSet(ctx, m.VexaAPIKey),
+		DiscordTokenSet:       meetingsSecretSet(ctx, m.DiscordToken),
+		TranscribeTokenSet:    meetingsSecretSet(ctx, m.TranscribeToken),
+		TTSTokenSet:           meetingsSecretSet(ctx, m.TTSToken),
+		DocsKapaSiteID:        m.DocsKapaSiteID(),
+		DocsKapaIntegrationID: m.DocsKapaIntegrationID(),
+		DocsKapaURL:           m.DocsKapaURL(),
+		DocsKapaKeySet:        meetingsSecretSet(ctx, m.DocsKapaAPIKey),
+		SpekModel:             s.meetingsSpekModel(ctx),
 		Effective: map[string]string{
 			"meetings.quorum.binary":                     m.QuorumBinary(),
 			"meetings.quorum.listen":                     m.QuorumListen(),
@@ -534,6 +554,10 @@ func (s *Server) meetingsSettings(ctx context.Context, m config.MeetingsConfig) 
 			"meetings.budget.max_tokens_per_hour":        strconv.Itoa(m.Budget.MaxTokensPerHourOrDefault()),
 			"meetings.budget.max_tokens_per_day":         strconv.Itoa(m.Budget.MaxTokensPerDayOrDefault()),
 			"meetings.budget.max_intents_per_meeting":    strconv.Itoa(m.Budget.MaxIntentsPerMeetingOrDefault()),
+			"meetings.docs_kapa.site_id":                 m.DocsKapaSiteID(),
+			"meetings.docs_kapa.integration_id":          m.DocsKapaIntegrationID(),
+			"meetings.docs_kapa.url":                     m.DocsKapaURL(),
+			"meetings.docs_kapa.api_key_file":            m.DocsKapaAPIKeyFile(),
 			"meetings.llm.mode":                          m.LLM.Mode,
 			"meetings.llm.endpoint":                      m.LLM.Endpoint,
 			"meetings.llm.model":                         m.LLM.Model,
@@ -595,12 +619,13 @@ func (s *Server) handleMeetingsSettingsGet(w http.ResponseWriter, r *http.Reques
 	jsonResponse(w, s.meetingsSettings(r.Context(), s.deps.Config.Meetings))
 }
 
-// handleMeetingsSettingsPost (owner) updates meetings.enabled and
-// meetings.vexa.url in hive.yaml and writes the Vexa tenant key, the
-// Discord bot token and the transcription service token to their
+// handleMeetingsSettingsPost (owner) updates meetings.enabled,
+// meetings.vexa.url and the project-docs workspace (meetings.docs_kapa) in
+// hive.yaml and writes the Vexa tenant key, the Discord bot token, the
+// transcription service token and the docs API key to their
 // keystore-sealed secret files (an empty string
-// clears one). The Quorum child reads them at boot, so a change reports
-// restart_required.
+// clears one). The Quorum child and the meeting persona read them at boot,
+// so a change reports restart_required.
 func (s *Server) handleMeetingsSettingsPost(w http.ResponseWriter, r *http.Request) {
 	if !requireOwnerRole(w, r) {
 		return
@@ -621,13 +646,22 @@ func (s *Server) handleMeetingsSettingsPost(w http.ResponseWriter, r *http.Reque
 	if req.VexaURL != nil {
 		next.Vexa.URL = strings.TrimRight(strings.TrimSpace(*req.VexaURL), "/")
 	}
+	if req.DocsKapaSiteID != nil {
+		next.DocsKapa.SiteID = strings.TrimSpace(*req.DocsKapaSiteID)
+	}
+	if req.DocsKapaIntegrationID != nil {
+		next.DocsKapa.IntegrationID = strings.TrimSpace(*req.DocsKapaIntegrationID)
+	}
+	if req.DocsKapaURL != nil {
+		next.DocsKapa.URL = strings.TrimRight(strings.TrimSpace(*req.DocsKapaURL), "/")
+	}
 	check := next
 	check.Enabled = true
 	if err := check.Validate(); err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	changed := req.Enabled != nil || req.VexaURL != nil
+	changed := req.Enabled != nil || req.VexaURL != nil || req.DocsKapaSiteID != nil || req.DocsKapaIntegrationID != nil || req.DocsKapaURL != nil
 	if req.VexaAPIKey != nil {
 		if err := config.WriteMeetingsSecret(r.Context(), next.VexaAPIKeyFile(), *req.VexaAPIKey); err != nil {
 			jsonError(w, "saving the Vexa key: "+err.Error(), http.StatusInternalServerError)
@@ -656,6 +690,13 @@ func (s *Server) handleMeetingsSettingsPost(w http.ResponseWriter, r *http.Reque
 		}
 		changed = true
 	}
+	if req.DocsKapaAPIKey != nil {
+		if err := config.WriteMeetingsSecret(r.Context(), next.DocsKapaAPIKeyFile(), *req.DocsKapaAPIKey); err != nil {
+			jsonError(w, "saving the docs API key: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		changed = true
+	}
 	s.deps.Config.Meetings = next
 	if err := s.saveConfig(); err != nil {
 		jsonError(w, "saving config: "+err.Error(), http.StatusInternalServerError)
@@ -663,7 +704,9 @@ func (s *Server) handleMeetingsSettingsPost(w http.ResponseWriter, r *http.Reque
 	}
 	s.auditFromRequest(r, "meetings_settings", auditDetail("enabled", boolString(next.Enabled), "vexa_url", next.Vexa.URL,
 		"vexa_key_changed", boolString(req.VexaAPIKey != nil), "discord_token_changed", boolString(req.DiscordToken != nil),
-		"transcribe_token_changed", boolString(req.TranscribeToken != nil), "tts_token_changed", boolString(req.TTSToken != nil)), "")
+		"transcribe_token_changed", boolString(req.TranscribeToken != nil), "tts_token_changed", boolString(req.TTSToken != nil),
+		"docs_kapa_site_id", next.DocsKapa.SiteID, "docs_kapa_integration_id", next.DocsKapa.IntegrationID,
+		"docs_kapa_key_changed", boolString(req.DocsKapaAPIKey != nil)), "")
 	out := s.meetingsSettings(r.Context(), next)
 	out.RestartRequired = changed
 	jsonResponse(w, out)
