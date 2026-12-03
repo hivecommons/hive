@@ -11,6 +11,14 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-03 (v5.430.2)
+
+### Fixed
+
+- `conflicts-with-open-pr` is recomputed when a referenced sibling closes, merges or turns unmergeable, and the sweep clears it instead of parking a green PR behind a sibling that cannot land
+- Review backlog no longer parks a finding on a PR that never touches the cited file when that file is missing on the base branch: only a path the PR actually changes (or an unreadable changed-files list) blocks (#21224).
+- The push relay no longer gives up on a `--force-with-lease` push that git refused with `(stale info)` (the agent had not fetched since the remote branch moved): it refreshes the remote branch in a hive-owned scratch repo and retries with a re-leased push when the new head is the lane's own work, refuses with a named `lease rejected` conflict when the remote holds a commit the lane did not author, and reports that refusal, or a refresh that exhausts its retries, under the new `push_branch_lease_rejected` class instead of `unclassified_error_repeated` ([#21225](https://github.com/hivecommons/hive/issues/21225)).
+
 ## 2026-12-03 (v5.430.1)
 
 ### Fixed

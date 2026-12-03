@@ -1,1 +1,0 @@
-- `conflicts-with-open-pr` is recomputed when a referenced sibling closes, merges or turns unmergeable, and the sweep clears it instead of parking a green PR behind a sibling that cannot land

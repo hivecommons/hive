@@ -1,1 +1,0 @@
-- Review backlog no longer parks a finding on a PR that never touches the cited file when that file is missing on the base branch: only a path the PR actually changes (or an unreadable changed-files list) blocks (#21224).
