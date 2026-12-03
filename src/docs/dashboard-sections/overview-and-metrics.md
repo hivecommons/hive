@@ -306,6 +306,8 @@ Beneath it, **of which $X is in the live token summary since the last reset on <
 
 The **usage by model** and **usage by sandbox** tables are built from the live token summary only (their window tag says so), so their totals match the "of which" line, not the headline.
 
+**Wire-only rows.** With the wire usage ledger on (`tokens.wire_ledger.enabled`), an agent the proxy measured on the wire but whose transcript Hive cannot read shows in **usage by sandbox** and **cost per session** with the label **agent-level, no PR attribution**. Its spend is in the totals, but there is no per-message timing to tie it to a repo or pull request, so **cost by repo** lists it on a separate **wire-only** row rather than on a repo row or under **unattributed**, and **cost by work item** never places it on an issue or PR. On `/api/cost` these rows carry `measure_source: "wire"` and `pr_attribution: "none"`; agents with a transcript carry `pr_attribution: "inferred"`. See [Token tracking](../token-tracking.md#dashboard-and-api) and [ADR-0027](../adr/0027-hybrid-wire-and-transcript-cost-accounting.md#5-coverage-limits-stated-plainly).
+
 When your AI gateway reports its own spending, that figure appears too.
 
 ### Chart ranges and controls
