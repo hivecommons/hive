@@ -113,6 +113,14 @@ type session struct {
 	spekQueue []queuedSpek
 	nextSeq   int
 	restyled  chan restyledAsk
+	// The jam relay (jam.go): jams carries a newly started shared design
+	// session, jamEvents its tail's turns and summaries; jamStop ends the
+	// current jam's tail; jamAnswerUntil is when plain speech stops
+	// counting as an answer to the session's last question.
+	jams           chan JamInfo
+	jamEvents      chan jamEvent
+	jamStop        chan struct{}
+	jamAnswerUntil time.Time
 	// warmedAt is when the research pool was last warmed.
 	warmedAt time.Time
 
@@ -127,17 +135,19 @@ type session struct {
 func (r *Runner) newSession(m meetings.Meeting, spek Spek) *session {
 	s := &session{
 		r: r, id: m.ID, spek: spek,
-		rate:     rateLimiter{n: r.opts.Policy.ChatPostsPerMinute, window: rateWindow},
-		burst:    answerBurst(r.opts.Policy),
-		updates:  make(chan meetings.Update, sessionInbox),
-		signals:  make(chan ResearchSignal, sessionInbox),
-		approves: make(chan approveReq),
-		snaps:    make(chan chan State),
-		restyled: make(chan restyledAsk, sessionInbox),
-		skipWake: make(chan struct{}, 1),
-		outDone:  make(chan outDone, sessionInbox),
-		ended:    make(chan struct{}),
-		done:     make(chan struct{}),
+		rate:      rateLimiter{n: r.opts.Policy.ChatPostsPerMinute, window: rateWindow},
+		burst:     answerBurst(r.opts.Policy),
+		updates:   make(chan meetings.Update, sessionInbox),
+		signals:   make(chan ResearchSignal, sessionInbox),
+		approves:  make(chan approveReq),
+		snaps:     make(chan chan State),
+		restyled:  make(chan restyledAsk, sessionInbox),
+		jams:      make(chan JamInfo, 4),
+		jamEvents: make(chan jamEvent, 16),
+		skipWake:  make(chan struct{}, 1),
+		outDone:   make(chan outDone, sessionInbox),
+		ended:     make(chan struct{}),
+		done:      make(chan struct{}),
 	}
 	if err := r.opts.Store.LoadDoc(m.ID, StateDoc, &s.state); err != nil && !errors.Is(err, meetings.ErrNotFound) {
 		r.log.Warn("[meetings] live state unreadable; starting fresh", "meeting", m.ID, "error", err)
@@ -216,6 +226,11 @@ func (s *session) run(ctx context.Context) {
 		defer s.persona.Close()
 		replies = s.persona.Replies()
 	}
+	// A jam session that outlived a restart resumes its tail.
+	if s.state.SpekJam != nil && !s.state.SpekJam.Ended && s.r.jamRelayOf() != nil {
+		s.jamStop = make(chan struct{})
+		s.startJamTail(ctx)
+	}
 	tick := time.NewTicker(s.r.opts.ResearchCheckEvery)
 	defer tick.Stop()
 	for {
@@ -232,6 +247,14 @@ func (s *session) run(ctx context.Context) {
 			s.onSkips(ctx)
 		case d := <-s.outDone:
 			d.job.after(ctx, d.res)
+		case info := <-s.jams:
+			if !ending {
+				s.onJamStart(ctx, info)
+			}
+		case ev := <-s.jamEvents:
+			if !ending {
+				s.onJamEvent(ctx, ev)
+			}
 		case rep := <-replies:
 			if !ending {
 				s.onPersonaReply(ctx, rep)
@@ -257,7 +280,7 @@ func (s *session) run(ctx context.Context) {
 				go s.spek.Close(map[string]string{"type": "end"})
 				continue
 			}
-			s.onUpdate(u)
+			s.onUpdate(ctx, u)
 		case line, ok := <-lines:
 			if !ok {
 				if ending {
@@ -327,7 +350,7 @@ func (s *session) emit(ev Event) {
 // onUpdate forwards people's final segments and chat lines to Spek and the
 // persona (without blocking) and matches replies to open asks. Hive's own
 // lines never reach here: the manager drops them before notifying.
-func (s *session) onUpdate(u meetings.Update) {
+func (s *session) onUpdate(ctx context.Context, u meetings.Update) {
 	ev := u.Event
 	if ev == nil {
 		return
@@ -358,6 +381,12 @@ func (s *session) onUpdate(u meetings.Update) {
 		}
 	}
 	s.noteHeard(ev.Text)
+	// The jam relay takes the line first when it is the design session's:
+	// addressed to the persona, or answering the session's last question.
+	if s.relayJamLine(ctx, ev) {
+		s.matchAnswer(ev)
+		return
+	}
 	if s.persona != nil {
 		s.persona.Observe(betty.Line{Who: ev.Who(), Text: ev.Text, Spoken: ev.Type == meetings.EventSegment})
 	}

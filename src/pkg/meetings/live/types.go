@@ -213,6 +213,9 @@ type State struct {
 	Unreachable      bool       `json:"unreachable,omitempty"`
 	// UndeliveredReason is why the last of them was not delivered.
 	UndeliveredReason string `json:"undelivered_reason,omitempty"`
+	// SpekJam is the meeting's shared design session (the Betty ↔ Spek
+	// relay, jam.go): residual, so it survives the meeting and a restart.
+	SpekJam *JamState `json:"spek_jam,omitempty"`
 }
 
 // StateDoc is the side document name the state is stored under.
