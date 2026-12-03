@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-03 (v6.79.2)
+
+### Fixed
+
+- Hive no longer mistakes Copilot CLI's optional Connectors warning ("Run /login again to use Connectors ... write:plugin_gateway_connections") for a lost inference login. The agent pane classifier and the watchdog now exempt that exact whole-line warning, so healthy Copilot agents are not token-restarted, do not burn the restart budget, and are not reported as auth-required, while genuine login failures, including ones sharing a pane with the warning, are still detected. ([#21144](https://github.com/hivecommons/hive/issues/21144))
+- Stop self-reporting the merge-eligible lane gate's context-deadline evidence reads, which are retried next tick.
+
 ## 2026-12-02 (v6.79.1)
 
 ### Changed
