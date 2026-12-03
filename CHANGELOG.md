@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-03 (v5.428.0)
+
+### Added
+
+- Meetings: approved Spek sessions can now run as shared jam sessions Betty relays into the meeting (`meetings.persona.actions.spek_jam`, off by default). Instead of handing the draft to a headless hive agent, the hive opens a shared session in the dashboard's Sessions section - named for the design topic, seeded with the enveloped draft - which every role can watch live; Betty follows its pluk capture, speaks a one-to-three-sentence summary of each finished turn while the full output goes to the meeting chat, and relays lines addressed to her (or answers within two minutes of a turn) back into the session through the idle-gated queued Send. Saying "stop" to her ends the relay; the session itself is residual and stays in the dashboard after the meeting. Needs Sessions enabled; the CLI it runs is `spek_jam_vendor` (default copilot).
+
 ## 2026-12-03 (v5.427.0)
 
 ### Added
