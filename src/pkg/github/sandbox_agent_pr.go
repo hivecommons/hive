@@ -54,7 +54,7 @@ func (c *Client) createAgentPR(ctx context.Context, agent, repo, head, base, tit
 	// Signed commits (github.app_signed_commits): the sandbox path skips the
 	// pr-request watcher, so sign here, gated and failing open exactly as the
 	// watcher does (#21145).
-	if c.prSignedCommits != nil && c.prSignedCommits() {
+	if c != nil && c.prSignedCommits != nil && c.prSignedCommits() {
 		signed := c.reauthorBranchSigned(ctx, PRRequest{Repo: repo, Head: head, Base: base, Agent: agent})
 		if signed.Skipped != "" {
 			c.logger.Warn("sandbox PR: could not re-author the branch as a GitHub-signed commit; opening the PR on the agent's own commits",
