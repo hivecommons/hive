@@ -163,6 +163,9 @@ func openPlukLogNoFollow(path string) (*os.File, error) {
 	return f, nil
 }
 
+// plukChmodDir is a test seam for chmoding a dir this process does not own.
+var plukChmodDir = os.Chmod
+
 func ensurePlukRunDirs(runDir string) error {
 	for _, name := range []string{"logs", "commands"} {
 		dir := filepath.Join(runDir, name)
@@ -174,7 +177,13 @@ func ensurePlukRunDirs(runDir string) error {
 				return fmt.Errorf("chowning %s to %d:%d: %w", dir, DevUID, NodeGID, err)
 			}
 		}
-		if err := os.Chmod(dir, plukSharedDirMode); err != nil {
+		// A dir owned by another uid (the image ships it dev:node 2770) cannot
+		// be chmodded by this process even when its mode is already right, so
+		// only chmod one that needs it.
+		if info, err := os.Stat(dir); err == nil && info.Mode()&(os.ModePerm|os.ModeSetgid) == plukSharedDirMode {
+			continue
+		}
+		if err := plukChmodDir(dir, plukSharedDirMode); err != nil {
 			return fmt.Errorf("chmoding %s to %s: %w", dir, plukSharedDirMode, err)
 		}
 	}
