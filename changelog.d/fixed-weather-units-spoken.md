@@ -1,1 +1,0 @@
-- Betty's spoken weather now spells out the temperature units ("8.4 celsius (47.1 fahrenheit)") instead of "C"/"F", which read as nothing (or as the word "see") aloud.

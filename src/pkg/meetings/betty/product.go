@@ -206,16 +206,20 @@ const (
 	productBriefNote = "Context marked \"" + ProductBriefSource + "\" is this project's own documentation: answer questions about Hive from it directly, in its framing, and set needs_research to false. " +
 		"For a broad question (\"what do you know about hive\") give its short overview and offer to go deeper. " +
 		"Name only the tools it names; if it does not answer the question, say in one sentence what you do know and offer to look it up.\n"
+	docsKapaNote    = "Context marked \"" + SourceDocsKapa + "\" is this project's documentation, answered by the project's docs assistant with the pages it cites: answer from it directly, in its framing, and set needs_research to false. It comes ahead of the product brief. If it does not answer the question, answer from the rest of the context as usual.\n"
 	unavailableNote = "Context marked \"" + WeatherUnavailableSource + "\" means live weather could not be read: say in one short sentence that you cannot get current conditions right now, state no temperature or conditions, and set needs_research to false.\n"
 	needsPlaceNote  = "Context marked \"" + WeatherNeedsPlaceSource + "\" means the question named no place and you cannot know where the speaker is: ask which city or town they mean, name no place yourself, and set needs_research to false.\n"
 )
 
 // LocalAnswerNotes are the answer prompt's lines for context that settles
-// how to answer without research: the product brief and a weather question
-// with no place. (A web search that was down or empty has its own note,
-// webSearchNote in promptnotes.go.)
+// how to answer without research: the project's docs answer, the product
+// brief and a weather question with no place. (A web search that was down
+// or empty has its own note, webSearchNote in promptnotes.go.)
 func LocalAnswerNotes(snips []Snippet) string {
 	var b strings.Builder
+	if hasSource(snips, SourceDocsKapa) {
+		b.WriteString(docsKapaNote)
+	}
 	if hasSource(snips, ProductBriefSource) {
 		b.WriteString(productBriefNote)
 	}
@@ -229,9 +233,9 @@ func LocalAnswerNotes(snips []Snippet) string {
 }
 
 // AnsweredLocally reports whether the context already settles the answer,
-// so a weak model reply must not become a deep dive: the product brief
-// answers product questions, and a weather question with no place needs a
-// place from the speaker, not research.
+// so a weak model reply must not become a deep dive: the project's docs
+// answer and the product brief answer product questions, and a weather
+// question with no place needs a place from the speaker, not research.
 func AnsweredLocally(snips []Snippet) bool {
-	return hasSource(snips, ProductBriefSource) || hasSource(snips, WeatherNeedsPlaceSource) || hasSource(snips, WeatherUnavailableSource)
+	return hasSource(snips, SourceDocsKapa) || hasSource(snips, ProductBriefSource) || hasSource(snips, WeatherNeedsPlaceSource) || hasSource(snips, WeatherUnavailableSource)
 }

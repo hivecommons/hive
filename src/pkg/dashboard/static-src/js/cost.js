@@ -457,7 +457,7 @@
           ? `<span title="unknown exact price — tier estimate for this sandbox's model">~${fmtUSD(a.usd)}</span>`
           : fmtUSD(a.usd);
         return `<tr>
-          <td class="cmodel">${esc(a.name || 'unknown')}</td>
+          <td class="cmodel">${esc(a.name || 'unknown')}${costPRAttributionBadge(a)}</td>
           <td class="cnum">${fmtTokens(a.input)}</td>
           <td class="cnum">${fmtTokens(a.output)}</td>
           <td class="cnum">${usdCell}</td>
@@ -503,7 +503,7 @@
           : '<td class="ctime">—</td>';
         return `<tr>
           <td class="csession" title="${esc(sn.session_id || '')}">${esc(shortId(sn.session_id))}</td>
-          <td class="cmodel">${esc(sn.agent || 'unknown')}</td>
+          <td class="cmodel">${esc(sn.agent || 'unknown')}${costPRAttributionBadge(sn)}</td>
           <td class="cmodel">${esc(sn.model || '—')}</td>
           ${timeCell}
           <td class="cnum">${fmtTokens(sn.input)}</td>
@@ -649,6 +649,15 @@
       } catch (e) { /* transient — keep the last good attribution */ }
     }
 
+    // ADR-0027 P3 (#21095): a row the collector measured only on the wire has
+    // no transcript timing, so its spend is agent-level and is never placed
+    // against a PR or repo. Label it so the row is not read as PR-attributed.
+    const COST_WIRE_ONLY_LABEL = 'agent-level, no PR attribution';
+    function costPRAttributionBadge(row) {
+      if (!row || row.pr_attribution !== 'none') return '';
+      return ` <span class="cost-badge wire" title="Measured on the wire by the proxy; no readable transcript. Counted in the total at agent level and never attributed to a PR or repo (see the wire-only row of cost by repo).">${COST_WIRE_ONLY_LABEL}</span>`;
+    }
+
     // Render a single row of the by-repo table. usd is a POINTER server-side:
     // null means "no attributable cost", which is NOT $0.00 — a repo can be
     // busy and still show — when its spend could not be placed in time. Render
@@ -686,8 +695,17 @@
       });
       const unsup = costRepoRowHtml(rc.backend_unsupported || { repo: 'backend_unsupported', usd: null }, {
         muted: true, label: 'backend unsupported',
-        title: 'Copilot and bob record no per-message timing, so their spend cannot be placed against a repo. This spend is REAL — it is not missing, it is not attributable.'
+        title: 'Historical Copilot session totals and bob sessions record no per-message timing, so their spend cannot be placed against a repo. This spend is REAL — it is not missing, it is not attributable. Usage measured only on the wire is shown in the wire-only row instead.'
       });
+      // wire_only (#21095) renders only when it holds usage: it exists only on
+      // hives with the wire ledger on, and is agent-level spend that is neither
+      // placed on a repo nor unattributed.
+      const wireOnly = (rc.wire_only && Number(rc.wire_only.tokens) > 0)
+        ? costRepoRowHtml(rc.wire_only, {
+          muted: true, label: `wire-only (${COST_WIRE_ONLY_LABEL})`,
+          title: 'Usage the proxy measured on the wire for agents with no readable transcript. It is in the total, owned by a known agent, and has no per-message timing to place against a repo or PR.'
+        })
+        : '';
       const total = Number(rc.total_tokens) || 0;
       const rate = total > 0 ? Math.round((Number(rc.attributed_tokens) || 0) / total * 100) : null;
       const windowTxt = rc.window_hours
@@ -703,7 +721,7 @@
         <div class="cost-disclaimer" style="margin:var(--sp-2) var(--sp-0) var(--sp-4)">Known bias — an agent that investigates repo A, finds nothing to file, then files on repo B bills <em>all</em> of A's investigation to B. That is this method's failure mode, not a rounding error: treat a repo's figure as an upper bound when a neighbouring repo shows activity but little cost. A row showing "—" means unobserved, not free. Not a bill.</div>
         <table class="cost-table table-compact">
           <thead><tr><th>repo</th><th style="text-align:center">sandboxes</th><th style="text-align:right">tokens</th><th style="text-align:right">est. $</th></tr></thead>
-          <tbody>${rows || '<tr><td class="text-muted" colspan="4">no attributable repo cost yet</td></tr>'}${unattr}${unsup}</tbody>
+          <tbody>${rows || '<tr><td class="text-muted" colspan="4">no attributable repo cost yet</td></tr>'}${unattr}${unsup}${wireOnly}</tbody>
         </table>
         </div>
       </div>`;
