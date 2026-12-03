@@ -119,3 +119,81 @@ per-agent overrides, and `config.env` can pin certain values. See
 5. Verify the effective value in a fresh JSON export (or the setting's
    runtime behavior) and check startup or reload logs. If the value did
    not change, check for an overriding layer before editing again.
+
+## Break-glass surgery: draining a hive with a guaranteed restore
+
+Some changes cannot be made while the hive process is running, and the edit
+needs the data volume without a live hive writing it. The supported way to do
+that on Kubernetes is `hive config-surgery`; do **not** scale the Deployment to
+0 with `kubectl scale` and start a pod that sleeps. That older ad-hoc flow has
+no owner for the restore, and it left two hives at `replicas=0` on
+2026-12-02/03 ([#21167](https://github.com/hivecommons/hive/issues/21167)).
+
+Run the surgery from a temporary pod that mounts the hive's `hive-data` PVC and
+uses the hive's service account (`hive-sa`). Its `hive-self-upgrade` Role
+already grants `get`/`patch` on `deployments/scale`, so no new RBAC is needed.
+Use the same image tag as the Deployment.
+
+Do **not** run `config-surgery begin`/`run` from inside the hive's own pod (for
+example through `kubectl exec`): draining the Deployment deletes the pod that
+owes the restore, and only the durable marker would remain. Use a separate
+temporary pod.
+
+```yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  generateName: hive-config-surgery-
+spec:
+  restartPolicy: Never
+  serviceAccountName: hive-sa
+  containers:
+    - name: surgery
+      image: ghcr.io/hivecommons/hive:<same tag as the Deployment>
+      command:
+        - hive
+        - config-surgery
+        - run
+        - --
+        - sh
+        - -c
+        - |
+          sed -i 's/old-key:.*/new-key: value/' /data/hive.yaml.runtime
+          hive validate -config /data/hive.yaml.runtime
+      volumeMounts:
+        - {name: data, mountPath: /data}
+  volumes:
+    - name: data
+      persistentVolumeClaim: {claimName: hive-data}
+```
+
+`config-surgery run` guarantees the restore:
+
+- **Before draining**, it writes `/data/.config-surgery.json` with the current
+  replica count. `begin` refuses if the hive is already at 0, so 0 can never
+  become the recorded restore target.
+- **It drains and runs the command**, then restores in a `defer`: a failed,
+  timed-out or interrupted command still scales the Deployment back. The
+  restore retries the scale (4 attempts, 2 seconds apart, bounded at 3
+  minutes) and uses a fresh context, so cancelling the edit does not cancel
+  the restore.
+- **It consumes the marker only after the scale succeeds.** If the process is
+  killed (SIGKILL, node loss, evicted pod), the marker survives on the PVC and
+  the next hive start restores and clears it; `hive config-surgery restore`
+  does the same explicitly and is idempotent.
+- **A second surgery is refused** while a marker exists, so two drains cannot
+  overlap and lose the first restore target.
+- **It never scales a running hive down**: if the Deployment is already at or
+  above the recorded count, the restore only clears the marker.
+
+Check state with `hive config-surgery status`. If the API is unreachable and
+the tool cannot restore, the manual fallback is:
+
+```bash
+kubectl -n <namespace> scale deployment/hive --replicas=<the prior count in /data/.config-surgery.json>
+```
+
+The next hive start sees the marker with a running Deployment and clears it.
+Delete `/data/.config-surgery.json` by hand only after confirming the
+Deployment is running, since that marker is the only record of the prior
+count.

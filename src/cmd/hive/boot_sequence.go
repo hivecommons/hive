@@ -35,6 +35,7 @@ func step(name string, f func(*boot)) namedPhase {
 func defaultBootPhases() []namedPhase {
 	return []namedPhase{
 		step("bootGitHub", (*boot).bootGitHub),
+		step("bootSurgeryRecover", (*boot).bootSurgeryRecover),
 		step("bootGovernor", (*boot).bootGovernor),
 		{name: "bootAdvisory", run: (*boot).bootAdvisory},
 		step("bootAgents", (*boot).bootAgents),

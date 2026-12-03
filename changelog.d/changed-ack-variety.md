@@ -1,0 +1,1 @@
+- Betty's spoken acknowledgements while researching now rotate through ten phrases instead of four, so consecutive questions sound less repetitive in a live meeting.
