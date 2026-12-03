@@ -449,3 +449,44 @@ func TestDialHTTPSProxyLegIsTLS(t *testing.T) {
 		t.Fatal("CONNECT must not reach the proxy handler when the TLS leg fails")
 	}
 }
+
+func TestHostPatterns(t *testing.T) {
+	if _, err := ParseHostPatterns([]string{"ok.example.com", "10.0.0.0/99"}); err == nil {
+		t.Fatal("expected error for invalid pattern")
+	}
+	hp, err := ParseHostPatterns([]string{"", "  ", "*.corp.example", "10.0.0.0/8", "exact.example.com"})
+	if err != nil {
+		t.Fatalf("ParseHostPatterns: %v", err)
+	}
+	if hp.Len() != 3 {
+		t.Fatalf("Len = %d, want 3", hp.Len())
+	}
+	cases := []struct {
+		host string
+		raw  string
+		ok   bool
+	}{
+		{"a.corp.example", "*.corp.example", true},
+		{"a.corp.example:443", "*.corp.example", true},
+		{"10.1.2.3:8080", "10.0.0.0/8", true},
+		{"EXACT.example.com", "exact.example.com", true},
+		{"other.example.com", "", false},
+		{"", "", false},
+	}
+	for _, c := range cases {
+		raw, ok := hp.Match(c.host)
+		if ok != c.ok || raw != c.raw {
+			t.Errorf("Match(%q) = %q, %v; want %q, %v", c.host, raw, ok, c.raw, c.ok)
+		}
+	}
+	star, err := ParseHostPatterns([]string{"*"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := star.Match(""); ok {
+		t.Error(`"*" must not match a blank host`)
+	}
+	if _, ok := (HostPatterns{}).Match("x.example"); ok {
+		t.Error("empty HostPatterns must match nothing")
+	}
+}

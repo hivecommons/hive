@@ -12,9 +12,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hivecommons/hive/crux/logscrub"
 	"github.com/hivecommons/hive/pkg/beads"
 	"github.com/hivecommons/hive/pkg/hiveadvisor"
-	"github.com/hivecommons/hive/crux/logscrub"
 )
 
 const advisoryDir = "/data/advisory"
@@ -619,6 +619,20 @@ type DigestOptions struct {
 	// with an origin they render as clickable links, without one as code.
 	DashboardURL string
 
+	// Build identifies the Hive binary that produced the digest (version,
+	// commit and the role that rendered it). The governor fills it from the
+	// same ldflag-stamped build info that --version and the dashboard report
+	// (#21202). Empty fields render as "unknown" rather than being omitted, so
+	// a dev or otherwise unstamped build is still identifiable.
+	Build BuildInfo
+
+	// Instructions identifies the agent instruction set in effect when the
+	// digest was produced: the kick templates for the hive's enabled agents
+	// and the ACMM maturity level. Hash is a stable digest of the same inputs,
+	// so a report can be traced to the exact instructions that shaped it
+	// (#21202). Empty fields render as "unknown".
+	Instructions InstructionsInfo
+
 	// ResolveRef reports whether a GitHub issue or pull request has closed.
 	//
 	// When set, BuildDigestFromBeads uses it to retire findings that were
@@ -629,6 +643,27 @@ type DigestOptions struct {
 	// themselves. nil disables the check, leaving the pre-#6080 behaviour
 	// exactly: stale findings are captioned and demoted, never retired.
 	ResolveRef ResolveRef
+}
+
+// BuildInfo names the Hive build that produced a digest. Version and Commit
+// come from the existing build stamp (main.version / main.gitShort), and Role
+// names the flow that rendered the comment (for the advisory digest,
+// "governor"). All three are cosmetic identifiers that appear on a PUBLIC
+// comment: they must never carry hostnames, cluster names or user names.
+type BuildInfo struct {
+	Version string
+	Commit  string
+	Role    string
+}
+
+// InstructionsInfo names the instructions/config a digest was produced under:
+// the kick templates of the hive's enabled agents (Name), a stable hash of
+// those templates plus the ACMM level (Hash), and the ACMM level itself
+// (ACMMLevel, 0 = unset).
+type InstructionsInfo struct {
+	Name      string
+	Hash      string
+	ACMMLevel int
 }
 
 // effectiveCap returns the number of findings to render, or 0 for "no cap".
@@ -1291,6 +1326,7 @@ func FormatDigestMarkdown(d *Digest, opts DigestOptions) string {
 		}
 		writeRecentlyResolved(&b, d, org, primaryRepo)
 		writeAnalyzedFooter(&b, d)
+		writeBuildFooter(&b, opts)
 		return NeutralizeMentions(b.String())
 	}
 
@@ -1431,6 +1467,7 @@ func FormatDigestMarkdown(d *Digest, opts DigestOptions) string {
 
 	writeRecentlyResolved(&b, d, org, primaryRepo)
 	writeAnalyzedFooter(&b, d)
+	writeBuildFooter(&b, opts)
 
 	// Findings quote agent output verbatim and routinely name humans
 	// ("PR #665, by @omerap12"). The digest comment is rewritten every cycle,
@@ -1618,6 +1655,49 @@ func writeAnalyzedFooter(b *strings.Builder, d *Digest) {
 	}
 	b.WriteString(" — the latest commit when this digest was generated. File references that no longer exist at this commit are flagged as outdated. " +
 		"Findings marked ⚠️ were computed at an older commit and have NOT been re-verified here.*\n")
+}
+
+// buildFooterHashLen bounds the instructions hash rendered on the public
+// comment; 12 hex chars (48 bits) is plenty to distinguish instruction sets
+// while keeping the footer compact.
+const buildFooterHashLen = 12
+
+// writeBuildFooter stamps the Hive build and instruction set that produced the
+// digest (#21202). It is a compact, static trailer: version and commit identify
+// the binary, "role" names the flow that rendered the comment, and
+// "instructions" names the kick templates plus a short hash and the ACMM level.
+// Empty values render as `unknown` — a dev build must still say so explicitly
+// rather than look like an older comment with no footer.
+//
+// The footer carries only public, non-identifying values (version, commit,
+// role, template file names, ACMM level). It must never include hostnames,
+// cluster names or user names: the digest is posted on a public issue.
+func writeBuildFooter(b *strings.Builder, opts DigestOptions) {
+	unknown := func(s string) string {
+		if s = strings.TrimSpace(s); s == "" {
+			return "unknown"
+		}
+		return s
+	}
+	version := unknown(opts.Build.Version)
+	commit := unknown(opts.Build.Commit)
+	role := unknown(opts.Build.Role)
+	name := unknown(opts.Instructions.Name)
+
+	// Prefix a blank line so the `---` rule cannot be read as a setext heading
+	// for whatever line precedes it (e.g. the analyzed-snapshot footer).
+	b.WriteString("\n---\n")
+	fmt.Fprintf(b, "_🐝 Hive `%s` (commit `%s`) · role `%s` · instructions `%s`", version, commit, role, name)
+	if h := strings.TrimSpace(opts.Instructions.Hash); h != "" {
+		if len(h) > buildFooterHashLen {
+			h = h[:buildFooterHashLen]
+		}
+		fmt.Fprintf(b, " (sha256 `%s`)", h)
+	}
+	if opts.Instructions.ACMMLevel > 0 {
+		fmt.Fprintf(b, " · ACMM L%d", opts.Instructions.ACMMLevel)
+	}
+	b.WriteString("_\n")
 }
 
 // SetLatestDigest stores the most recent digest for dashboard access.

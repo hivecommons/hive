@@ -182,9 +182,16 @@ ignored. There is no configuration to enable or disable it.
 outcome=allowed, bytes_down=54, bytes_up=21, end=2026-12-02T10:00:01.123Z, host=example.com, kind=connect, port=443, resolved_ip=93.184.216.34, start=2026-12-02T10:00:00.456Z
 ```
 
-- `kind` is `connect` or `plain_http`.
+- `kind` is `connect` or `plain_http`, or `transparent_tls` for a redirected
+  `:443` passthrough the opt-in operator egress policy refused.
 - `outcome` is `allowed` or `refused`; a refused row records the destination
   the agent asked for even though nothing was sent.
+- `policy` appears only on a row the opt-in operator egress policy
+  (`network.tunnel_egress`, hivecommons/hive#21081) refused: `denylist` when a
+  `deny` pattern matched, `not_allowlisted` when an `allow` list did not match.
+  It sorts between `kind` and `port`. A hive without that policy never writes
+  it, and the destination guard's own refusals do not carry it. See
+  [security-model.md](security-model.md).
 - `host` and `port` are what the agent named; `resolved_ip` is the address the
   proxy actually dialled, which differs when a name resolved.
 - `bytes_up` and `bytes_down` are payload bytes counted as they streamed past,

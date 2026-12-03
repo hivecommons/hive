@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strings"
 	"time"
 )
 
@@ -50,6 +51,40 @@ type AgentRuntimeConfig struct {
 	// Turn gates the re-entrant conversation-as-state rollout (#5799). Default
 	// off leaves every agent on the legacy tmux loop until an operator opts in.
 	Turn TurnConfig `yaml:"turn,omitempty" json:"turn,omitempty"`
+	// Skills holds hive-wide skill settings. Zero value: no default skills,
+	// so every agent gets exactly the skills it declares.
+	Skills SkillsConfig `yaml:"skills,omitempty" json:"skills,omitempty"`
+}
+
+// SkillsConfig is the top-level `skills:` block.
+type SkillsConfig struct {
+	// Default names registry skills that every agent gets in addition to its
+	// own skills (agent spec or agents.<name>.skills). It is hive-wide, so an
+	// agent added later, for example by a level pack, gets them too.
+	Default []string `yaml:"default,omitempty" json:"default,omitempty"`
+}
+
+// EffectiveSkills returns the default skills followed by the agent's own
+// skills, trimmed, without empty names and without duplicates (the first
+// occurrence wins). Defaults go first so the 8 KiB kick cap drops an agent's
+// own skills before a hive-wide one.
+func (s SkillsConfig) EffectiveSkills(agentSkills []string) []string {
+	if len(s.Default) == 0 {
+		return agentSkills
+	}
+	out := make([]string, 0, len(s.Default)+len(agentSkills))
+	seen := make(map[string]bool, cap(out))
+	for _, list := range [][]string{s.Default, agentSkills} {
+		for _, name := range list {
+			name = strings.TrimSpace(name)
+			if name == "" || seen[name] {
+				continue
+			}
+			seen[name] = true
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // AgentRuntimeGovernorConfig is the slice of `governor:` the agent runtime

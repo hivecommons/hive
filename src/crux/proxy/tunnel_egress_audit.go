@@ -26,6 +26,10 @@ const AuditActionProxyTunnelEgress = "proxy_tunnel_egress"
 const (
 	TunnelEgressKindConnect   = "connect"
 	TunnelEgressKindPlainHTTP = "plain_http"
+	// TunnelEgressKindTransparentTLS is a redirected :443 connection the
+	// proxy would have passed through untouched. Only an operator egress
+	// policy refusal (#21081) records this kind today.
+	TunnelEgressKindTransparentTLS = "transparent_tls"
 
 	TunnelEgressOutcomeAllowed = "allowed"
 	TunnelEgressOutcomeRefused = "refused"
@@ -45,23 +49,35 @@ type TunnelEgressRecord struct {
 	Start      time.Time
 	End        time.Time
 	Outcome    string
+	// Policy names the operator egress list that refused the destination
+	// (TunnelEgressPolicyDenylist or TunnelEgressPolicyNotAllowlisted,
+	// #21081); empty otherwise, and then absent from Detail.
+	Policy string
 }
 
 // Detail renders the record as the flat "k=v, k=v" string the audit log uses,
 // in the same key order agentaudit.FormatAuditDetail produces: outcome first,
-// then the remaining keys sorted.
+// then the remaining keys sorted. policy appears only on a row the operator
+// egress policy refused, so a hive without one writes the same rows as before.
 func (r TunnelEgressRecord) Detail() string {
-	return strings.Join([]string{
-		"outcome=" + sanitizeAuditToken(r.Outcome),
+	fields := make([]string, 0, 10)
+	fields = append(fields,
+		"outcome="+sanitizeAuditToken(r.Outcome),
 		fmt.Sprintf("bytes_down=%d", r.BytesDown),
 		fmt.Sprintf("bytes_up=%d", r.BytesUp),
-		"end=" + r.End.UTC().Format(time.RFC3339Nano),
-		"host=" + sanitizeAuditToken(r.Host),
-		"kind=" + sanitizeAuditToken(r.Kind),
+		"end="+r.End.UTC().Format(time.RFC3339Nano),
+		"host="+sanitizeAuditToken(r.Host),
+		"kind="+sanitizeAuditToken(r.Kind),
+	)
+	if r.Policy != "" {
+		fields = append(fields, "policy="+sanitizeAuditToken(r.Policy))
+	}
+	fields = append(fields,
 		fmt.Sprintf("port=%d", r.Port),
-		"resolved_ip=" + sanitizeAuditToken(r.ResolvedIP),
-		"start=" + r.Start.UTC().Format(time.RFC3339Nano),
-	}, ", ")
+		"resolved_ip="+sanitizeAuditToken(r.ResolvedIP),
+		"start="+r.Start.UTC().Format(time.RFC3339Nano),
+	)
+	return strings.Join(fields, ", ")
 }
 
 // sanitizeAuditToken keeps a value from breaking the ", "-joined detail
