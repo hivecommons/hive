@@ -21,6 +21,9 @@ func FixedSpokenLines(p config.ResolvedMeetingsPersona) []string {
 	lines := []string{p.SpokenIntro()}
 	lines = append(lines, ph.acks...)
 	lines = append(lines, meetings.LeavingText, ph.still, ph.digIn)
+	// The 1:1 transition notes and the pause acknowledgement (oneonone.go,
+	// pause.go).
+	lines = append(lines, ph.oneOnOneEnter, ph.oneOnOneLeave, ph.pausedAck)
 	rest, ok := restInChat[primaryTag(p.Language)]
 	if !ok {
 		rest = restInChat["en"]

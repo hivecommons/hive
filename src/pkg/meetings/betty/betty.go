@@ -121,6 +121,12 @@ type Settings struct {
 	// addressed by voice and will answer (meetings.listening_tone). Off in
 	// the zero value; the live wiring sets it from the config, default on.
 	ListeningTone bool
+	// OneOnOne is the 1:1 mode (oneonone.go): auto, always or never. Empty
+	// is auto.
+	OneOnOne string
+	// Companion marks a desktop companion meeting (the host's own mic): in
+	// auto mode it is always a 1:1.
+	Companion bool
 }
 
 // Engine timing defaults beyond the persona config.
@@ -159,6 +165,7 @@ func SettingsFrom(p config.ResolvedMeetingsPersona) Settings {
 		RestyleTimeout:    DefaultRestyleTimeout,
 		RecentWindow:      DefaultRecentWindow,
 		AckDelay:          DefaultAckDelay,
+		OneOnOne:          p.OneOnOne,
 	}
 }
 
@@ -213,9 +220,10 @@ type Deps struct {
 
 // input is one queued engine input.
 type input struct {
-	line    *Line
-	partial *Line
-	offer   string
+	line         *Line
+	partial      *Line
+	offer        string
+	participants []string
 }
 
 // Engine is one meeting's persona. Observe, Offer, Restyle and Skip are
@@ -239,6 +247,9 @@ type Engine struct {
 	// degraded is set at BudgetDegradePercent of the meeting budget:
 	// shorter answers, no deep dives (budget.go).
 	degraded atomic.Bool
+	// paused is set by a pause command and cleared by her name or a resume
+	// phrase (pause.go): no replies of any kind until then.
+	paused atomic.Bool
 	// onSkip observes a question dropped for budget; set before Start.
 	onSkip func(BudgetSkip)
 
@@ -269,6 +280,12 @@ type Engine struct {
 	lastAnswerAt time.Time
 	// lastToneAt is when the last listening tone was asked for (tone.go).
 	lastToneAt time.Time
+	// roster is the meeting's current non-bot participants by name
+	// (oneonone.go); oneOnOne is whether every line is addressed to her, and
+	// modeSwitchAt when the mode last switched (debounced).
+	roster       map[string]bool
+	oneOnOne     bool
+	modeSwitchAt time.Time
 }
 
 type timedLine struct {
@@ -308,6 +325,7 @@ func New(s Settings, d Deps) *Engine {
 		retrieved: make(chan retrieval, inboxDepth),
 		answers:   make(chan answered, inboxDepth),
 		pending:   map[int]*pending{},
+		roster:    map[string]bool{},
 		earlyAck:  map[string]time.Time{}, lastSpoken: map[string]spokenRequest{},
 		done: make(chan struct{}),
 	}
@@ -415,9 +433,13 @@ func (e *Engine) budgetSkip(l Line, addressed bool) {
 }
 
 // Skip reports whether a line is for the persona rather than an answer to
-// someone's question: addressed to her, or a leave command.
+// someone's question: addressed to her, a leave command, or a pause or
+// resume command (pause.go).
 func (e *Engine) Skip(text string) bool {
 	if _, ok := e.actionAddress(text); ok {
+		return true
+	}
+	if e.parsePause(text) || e.parseResume(text) {
 		return true
 	}
 	return e.leave.Match(text) || e.match.Match(text, false).Addressed
@@ -473,6 +495,11 @@ func (e *Engine) FollowUpIn(query, summary string, voice bool) {
 			if err == nil && out != "" && !strings.Contains(out, "{") {
 				text = clipFn(out)
 			}
+		}
+		if e.paused.Load() {
+			// A pause holds the report too (pause.go); the research ran.
+			e.drop("paused")
+			return
 		}
 		select {
 		case e.out <- Reply{Kind: kind, Text: text, Trigger: TriggerFollowUp, Question: query, VoiceWanted: voice,
@@ -534,6 +561,11 @@ func (e *Engine) drop(reason string) {
 }
 
 func (e *Engine) emit(r Reply) bool {
+	if e.paused.Load() && r.Trigger != TriggerPause {
+		// A pause holds every reply, in flight included (pause.go).
+		e.drop("paused")
+		return false
+	}
 	if r.Kind == "" {
 		r.Kind = KindChat
 	}
@@ -544,7 +576,7 @@ func (e *Engine) emit(r Reply) bool {
 	}
 	select {
 	case e.out <- r:
-		if r.Trigger != TriggerAck && r.Trigger != TriggerQueue && r.Trigger != TriggerTone {
+		if !stockTrigger(r.Trigger) {
 			e.lastAnswerAt = e.d.Now()
 		}
 		return true
@@ -552,6 +584,17 @@ func (e *Engine) emit(r Reply) bool {
 		e.drop("reply_backlog")
 		return false
 	}
+}
+
+// stockTrigger reports whether a trigger is one of the persona's stock
+// lines: not an answer, so it never counts as the last thing she answered
+// (attribution.go).
+func stockTrigger(t string) bool {
+	switch t {
+	case TriggerAck, TriggerQueue, TriggerTone, TriggerMode, TriggerPause, TriggerResume:
+		return true
+	}
+	return false
 }
 
 func (e *Engine) run() {
@@ -566,6 +609,8 @@ func (e *Engine) run() {
 				e.onLine(*in.line)
 			case in.partial != nil:
 				e.onPartial(*in.partial)
+			case in.participants != nil:
+				e.onParticipants(in.participants)
 			default:
 				e.onOffer(in.offer)
 			}

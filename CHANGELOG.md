@@ -11,6 +11,23 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-03 (v5.429.0)
+
+### Added
+
+- Advisory Digest comments now end with a compact build/instructions footer naming the Hive release (`version` + commit), the producing role (`governor`), the kick templates of the hive's enabled agents with a stable hash, and the ACMM level in effect. Readers reporting a problem can now say which Hive and which instructions shaped the comment; unstamped or dev builds render `unknown` / `0.0.0-dev` explicitly, the footer carries no hostnames or user names, and regeneration replaces the body wholesale so it never duplicates (#21202).
+- Hive-wide default skills: list registry skills under the new top-level `skills.default` key and every agent gets them on each kick, ahead of its own `skills:` (agent spec or `agents.<name>.skills`), with duplicates injected once. Before, a skill every agent needs had to be repeated on each agent, and an agent created later by an ACMM level raise got no skills at all, because pack agents carry no `skills:`. Defaults count toward the 8 KiB skills cap and come first, so the cap drops an agent's own skills before a default one. See `src/docs/skills.md`.
+
+### Fixed
+
+- The Model Gateways add form's Groq preset saves instead of failing with `invalid gateway kind, groq`: the form offered the preset while the gateway-kind validation rejected it (#3304, #21214). Groq is an ordinary OpenAI-compatible gateway (bearer key, the preset's `https://api.groq.com/openai/v1` endpoint), and its saved card now shows a Groq badge instead of the Custom fallback. The invalid-kind error also lists the valid kinds from the same list the form offers, so the two cannot drift apart again.
+- A backup encryption key whose 64 hex characters are split across lines now works instead of failing with "Key is unusable": `openssl rand -hex 32` output that passed through a terminal wrap, editor hard-wrap or heredoc kept an interior newline that hex decoding rejected (#21215). All whitespace is now stripped when the key is read from a file or env var. When a key is still refused, the error says what was found — the character count and whether it is all hex digits, never the key itself — so a truncated copy is distinguishable from a wrong-format paste.
+- Model Gateways "Test Connection" timeouts and DNS failures now append an actionable hint: a host that resolves publicly but never answers is often reachable only from specific internal networks (check from a public network, ask the gateway operator for a public API hostname, or set HTTPS_PROXY on the hive's egress), and a host that does not resolve may be a typo or a private DNS name. Previously the message only explained the hive-vs-laptop egress difference, leaving operators to toggle VPNs that could not help.
+
+### Security
+
+- Operators can now restrict where agents' uninspected egress may go: new opt-in `network.tunnel_egress.allow` and `network.tunnel_egress.deny` patterns in `hive.yaml` (the `upstream_proxy.hosts` grammar: exact host, `*.domain`, `.domain`, IP, CIDR or `*`) apply to CONNECT tunnels, transparent-TLS passthrough and plain-HTTP forwards, matching the host the agent named or the address it resolved to ([#21081](https://github.com/hivecommons/hive/issues/21081)). Deny wins; a non-empty allow list refuses everything it does not match. A refused tunnel or forward is answered `403` naming the destination and the matching rule, logged, counted as a violation and written as a `refused` tunnel egress audit row with a `policy` key. Nothing changes unless the block is set: an unset policy runs exactly today's code path, and a malformed pattern fails config validation instead of being dropped.
+
 ## 2026-12-03 (v5.428.2)
 
 ### Fixed

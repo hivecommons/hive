@@ -384,6 +384,9 @@ func meetingPersonaFactory(cfg *config.Config, persona config.ResolvedMeetingsPe
 		}
 		settings := betty.SettingsFrom(persona)
 		settings.ListeningTone = cfg.Meetings.ListeningToneEnabled()
+		// A companion meeting is the host's own mic: inherently single-person,
+		// so the persona treats it as a 1:1 (betty/oneonone.go).
+		settings.Companion = mt.Platform == meetings.PlatformCompanion
 		if llm.Backend == config.MeetingsLLMModeAgentBackend {
 			if m, ok := meetingCLIModel(llm, mc, mt.ID, logger); ok {
 				model = m
