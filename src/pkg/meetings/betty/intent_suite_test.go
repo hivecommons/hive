@@ -369,26 +369,21 @@ func TestIntentHiveStatusQuestions(t *testing.T) {
 // The status retriever answers each family from its own brief, and a
 // non-status question gets nothing.
 func TestIntentStatusSourceRouting(t *testing.T) {
-	var calls struct{ repos, merge, issues, item int }
 	r := HiveStatusRetriever{
 		Brief: func(context.Context) (string, error) { return "Open now: 40 issues and 12 PRs.", nil },
 		Item: func(_ context.Context, n int) (string, bool) {
 			if n != 42 {
 				return "", false
 			}
-			calls.item++
 			return "PR #42: add the pause command.", true
 		},
 		Repos: func(context.Context) (string, error) {
-			calls.repos++
 			return "hivecommons/hive: 40 open items", nil
 		},
 		Merge: func(context.Context) (string, error) {
-			calls.merge++
 			return "2 ready to merge, 3 held.", nil
 		},
 		Issues: func(context.Context) (string, error) {
-			calls.issues++
 			return "21223 betty one-on-one; 21200 stream refused.", nil
 		},
 	}
@@ -415,7 +410,6 @@ func TestIntentStatusSourceRouting(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.text, func(t *testing.T) {
-			calls.repos, calls.merge, calls.issues, calls.item = 0, 0, 0, 0
 			got := r.Retrieve(context.Background(), c.text, nil, retrieveLimit)
 			if c.empty {
 				if len(got) != 0 {
