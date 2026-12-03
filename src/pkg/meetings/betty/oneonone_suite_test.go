@@ -109,6 +109,9 @@ func TestOneOnOneSuiteConfigModes(t *testing.T) {
 	if rep := a.reply(); rep.Trigger != TriggerAck {
 		t.Fatalf("always acks an unnamed line: %+v", rep)
 	}
+	if rep := a.reply(); rep.Trigger != TriggerAddressed {
+		t.Fatalf("always answers the unnamed line: %+v", rep)
+	}
 	// Three humans do not leave an "always" meeting.
 	a.clk.add(oneOnOneDebounce)
 	a.e.ObserveParticipants([]string{"Ana", "Bo", "Cyr"})
