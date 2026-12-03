@@ -89,12 +89,17 @@ func TestForgeClaimGate(t *testing.T) {
 	if reason, err := check(false); err != nil || reason != "" {
 		t.Fatalf("shared contributor user's claim blocked the issue: %q, %v", reason, err)
 	}
-	// A per-contributor identity is a relay account too: its assignment or
-	// /claim is ignored, exactly like the shared user's (#20827).
+	// A per-contributor identity names one person, so their assignment or
+	// /claim counts (#21125).
 	issue = `{"number":42,"state":"open","labels":[],"assignees":[{"login":"alice-forgejo"}]}`
+	comments = `[]`
+	if reason, err := check(false); err != nil || !strings.Contains(reason, "alice-forgejo") {
+		t.Fatalf("mapped contributor's assignee = %q, %v; want it to count as a claim", reason, err)
+	}
+	issue = `{"number":42,"state":"open","labels":[],"assignees":[]}`
 	comments = `[{"id":1,"user":{"login":"alice-forgejo"},"body":"/claim"}]`
-	if reason, err := check(false); err != nil || reason != "" {
-		t.Fatalf("per-contributor identity's claim blocked the issue: %q, %v", reason, err)
+	if reason, err := check(false); err != nil || !strings.Contains(reason, "alice-forgejo") {
+		t.Fatalf("mapped contributor's /claim = %q, %v; want it to count as a claim", reason, err)
 	}
 	issue = `{"number":42,"state":"open","labels":[],"assignees":[]}`
 	comments = `[{"id":1,"user":{"login":"alice"},"body":"/claim"}]`

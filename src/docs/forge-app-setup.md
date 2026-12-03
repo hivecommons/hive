@@ -492,14 +492,18 @@ not a fork, so also:
 
 Contributor work is credited only through review: a Forgejo
 task's reported PR is never verified against GitHub, so it earns no
-PR-gated trust credit. An assignment or `/claim` comment by
+PR-gated trust credit. An assignment or `/claim` comment by the shared
 `contributor_login` is ignored by the claim gate, since any contributor
-could have made it. For the same reason the Forgejo automerge sweep never
-counts an automerge label added by `contributor_login` as a release, and
-the close-on-merge sweep does not trust a PR it authored, whatever its
-repository permission. The scope probes count only repositories on the
-credential's own Forgejo host (plus every `contributor_scope_probe_repos`
-entry), since a repository on another host answers 404 whatever the scope.
+could have made it. A *mapped* per-contributor login is different: it
+names one person, so its assignment or `/claim` counts as a claim
+([#21125](https://github.com/hivecommons/hive/issues/21125)). Neither
+login is trusted for merge: the Forgejo automerge sweep never counts an
+automerge label (or approving review) added by a contributor login as a
+release, and the close-on-merge sweep does not trust a PR one authored,
+whatever its repository permission. The scope probes count only
+repositories on the credential's own Forgejo host (plus every
+`contributor_scope_probe_repos` entry), since a repository on another host
+answers 404 whatever the scope.
 
 **What it cannot check.** The probe covers only the repositories the hive
 knows about. A repository the contributor user can write to that is not in
@@ -562,12 +566,17 @@ audience is.
   Rotating an integration means replacing its audience in that
   contributor's `audiences` entry. `hive forge contributor-identity` below
   makes both config changes and checks a new audience before writing it.
-- **Sweeps and claim gate.** Per-contributor users are still relay accounts:
-  their automerge label is no release, their PRs are not trusted for
-  close-on-merge, and their assignment or `/claim` is ignored, exactly like
-  the shared user. Forgejo now records *who* acted, but trusting a per-person
-  signal for merge and claim decisions is still open
-  ([#21072](https://github.com/hivecommons/hive/issues/21072)).
+- **Claims and assignment.** A mapped contributor's Forgejo user counts. An
+  assignment or `/claim` comment by their login blocks the issue for others
+  in the claim gate, because the login names that person
+  ([#21125](https://github.com/hivecommons/hive/issues/21125)). The shared
+  `contributor_login` stays ignored.
+- **Merge trust.** A contributor login, mapped or shared, is still a relay
+  account: its automerge label and approving review are never a release, and
+  its authored PR is not trusted for close-on-merge. That holds on the
+  contributor's own PR too, so a mapped user cannot approve itself into a
+  merge. Forgejo records *who* acted, but merge trust stays with a
+  maintainer.
 
 **Provisioning, checking and rotating with `hive forge contributor-identity`**
 ([#21072](https://github.com/hivecommons/hive/issues/21072)). Forgejo has no
