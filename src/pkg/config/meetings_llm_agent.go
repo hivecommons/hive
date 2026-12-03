@@ -365,6 +365,9 @@ func (c *Config) ResolveMeetingsFallback(ctx context.Context) ResolvedMeetingsLL
 	if c == nil {
 		return none
 	}
+	if mode := strings.ToLower(meetingsEnvString(MeetingsLLMModeEnv, c.Meetings.LLM.Mode, MeetingsLLMModeAuto)); mode == MeetingsLLMModeNone {
+		return none
+	}
 	b := strings.ToLower(meetingsEnvString(MeetingsLLMBackendFallbackEnv, c.Meetings.LLM.BackendFallback, ""))
 	if b == "" {
 		return none

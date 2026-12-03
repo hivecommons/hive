@@ -410,7 +410,7 @@ func meetingPersonaFactory(cfg *config.Config, persona config.ResolvedMeetingsPe
 		if llm.Backend == config.MeetingsLLMModeAgentBackend {
 			clis = append(clis, llm.CLI)
 		}
-		if fallback.Backend != config.MeetingsLLMModeNone {
+		if fallback.Backend != config.MeetingsLLMModeNone && llm.Backend != config.MeetingsLLMModeNone {
 			if fallback.Backend == config.MeetingsLLMModeAgentBackend {
 				clis = append(clis, fallback.CLI)
 			}
