@@ -569,11 +569,25 @@ func (c *Client) handleOnePushBranchRequest(ctx context.Context, path string, no
 	}
 	args = append(args, remote, "refs/heads/"+branch+":refs/heads/"+branch)
 	if out, err := pushBranchExec(ctx, gitDir, pushEnv, "git", args...); err != nil {
+		// A --force-with-lease refusal is not necessarily final: git says
+		// "(stale info)" when the checkout's view of the remote branch is
+		// out of date, not when the remote holds someone else's work. Refresh
+		// the remote and decide (#21225).
+		if req.ForceWithLease && !exempt && pushBranchLeaseStale(out) {
+			c.recoverPushBranchLease(ctx, path, req, branch, sha, remote, repoInfo, header, fileUID, gitDir, pushEnv, attempts, nowFn)
+			return
+		}
 		c.recordPushBranchFailure(path, req, attempts,
 			fmt.Sprintf("git push failed: %s", firstOutputLines(out, 3)), nowFn)
 		return
 	}
 
+	c.finishPushBranchSuccess(ctx, path, req, branch, sha, attempts, nowFn)
+}
+
+// finishPushBranchSuccess audits, records and reports a branch the relay
+// published, whether on the first attempt or after a refreshed lease.
+func (c *Client) finishPushBranchSuccess(ctx context.Context, path string, req PushBranchRequest, branch, sha string, attempts int, nowFn func() time.Time) {
 	c.deliverAuditRecord(AgentBranchPushedAuditRecord(req.Agent, req.Repo, branch, sha, req.ForceWithLease))
 	c.writePushBranchResult(path, PushBranchResponse{OK: true, Branch: branch, SHA: sha, Attempts: attempts, At: nowFn().UTC().Format(time.RFC3339)})
 	_ = os.Remove(path)
@@ -583,6 +597,171 @@ func (c *Client) handleOnePushBranchRequest(ctx context.Context, path string, no
 		slog.String("sha", sha), slog.String("agent", req.Agent))
 }
 
+// pushBranchLeaseStale reports whether a failed push was refused by git
+// because the --force-with-lease check could not confirm the remote: "(stale
+// info)" when the checkout has no up-to-date remote-tracking ref to check the
+// lease against, and "(fetch first)" when the lease's expected value no longer
+// matches the remote. Both say the remote branch moved after the agent last
+// fetched, which a fetch can turn into a fresh, correct lease.
+func pushBranchLeaseStale(output string) bool {
+	return strings.Contains(output, "(stale info)") || strings.Contains(output, "(fetch first)")
+}
+
+// pushBranchLeaseRejectedPrefix starts every failure message the lease
+// recovery records. It is also the fleet-report class's log keyword
+// (fleetreport.ClassPushBranchLeaseRejected), so an exhausted or refused
+// lease is reported as that class rather than unclassified_error_repeated.
+const pushBranchLeaseRejectedPrefix = "lease rejected: "
+
+// pushBranchLeaseLogFormat lists the commit id and author of the commits the
+// remote holds and the local branch does not; the lease recovery reads it to
+// decide whether the remote moved to this lane's own commit.
+const pushBranchLeaseLogFormat = "%H%x1f%an%x1f%ae%x1e"
+
+// pushBranchLeaseRef is the scratch ref the recovery fetches the remote branch
+// into, inside the hive-owned scratch git dir. It never touches the agent's
+// refs.
+func pushBranchLeaseRef(branch string) string {
+	return "refs/hive-push-lease/" + branch
+}
+
+// recoverPushBranchLease turns a stale --force-with-lease refusal into either
+// a refreshed, still-leased push or a named refusal (#21225).
+//
+// The lease exists so a force push never overwrites work the lane did not
+// author. "(stale info)" only says the local view of the remote is old, so the
+// watcher fetches the remote branch into a hive-owned scratch repo and asks:
+//
+//   - is the fetched head an ancestor of (or equal to) the local commit? Then
+//     the push is a fast-forward and cannot lose anything: retry with a lease
+//     naming the fetched head.
+//   - otherwise, are every commit the remote has and the local branch lacks
+//     authored by this same lane? Then the remote holds the lane's own newer
+//     work, which a rework push may replace: retry with the refreshed lease.
+//   - anything else (a foreign author, or commit history that cannot be read)
+//     is a real conflict: refuse and name it. Never retry blind, and never
+//     fall back to a plain force push.
+func (c *Client) recoverPushBranchLease(ctx context.Context, path string, req PushBranchRequest, branch, sha, remote, repoInfo, header string, fileUID int, gitDir string, pushEnv []string, attempts int, nowFn func() time.Time) {
+	leaseDir, leaseIsolation, cleanup, err := pushBranchLeaseGitDir(repoInfo, fileUID)
+	if err != nil {
+		c.recordPushBranchFailure(path, req, attempts,
+			pushBranchLeaseRejectedPrefix+"could not prepare a lease refresh: "+err.Error(), nowFn)
+		return
+	}
+	defer cleanup()
+	leaseEnv := append(pushBranchGitEnv(leaseDir, remote, header), leaseIsolation...)
+	leaseRef := pushBranchLeaseRef(branch)
+
+	if out, err := pushBranchExec(ctx, leaseDir, leaseEnv, "git", "fetch", "--no-tags", remote, "+refs/heads/"+branch+":"+leaseRef); err != nil {
+		c.recordPushBranchFailure(path, req, attempts,
+			pushBranchLeaseRejectedPrefix+"could not refresh the remote branch: "+firstOutputLines(out, 3), nowFn)
+		return
+	}
+	out, err := pushBranchExec(ctx, leaseDir, leaseEnv, "git", "rev-parse", "--verify", leaseRef)
+	remoteSHA := strings.TrimSpace(out)
+	if err != nil || !pushBranchSHAPattern.MatchString(remoteSHA) {
+		c.recordPushBranchFailure(path, req, attempts,
+			pushBranchLeaseRejectedPrefix+fmt.Sprintf("could not read the refreshed remote head of %s: %s", branch, firstOutputLines(out, 3)), nowFn)
+		return
+	}
+
+	// A remote head that is an ancestor of (or equal to) the local commit is
+	// a fast-forward: no commit the lane did not author can be lost.
+	if _, err := pushBranchExec(ctx, leaseDir, leaseEnv, "git", "merge-base", "--is-ancestor", remoteSHA, sha); err == nil {
+		c.pushBranchWithRefreshedLease(ctx, path, req, branch, sha, remote, remoteSHA, gitDir, pushEnv, attempts, nowFn)
+		return
+	}
+
+	// The remote holds commits the local branch does not. Read their authors:
+	// only the lane's own commits may be replaced by the rework push.
+	logOut, err := pushBranchExec(ctx, leaseDir, leaseEnv, "git", "log", "--no-merges",
+		"--format="+pushBranchLeaseLogFormat, sha+".."+remoteSHA)
+	if err != nil {
+		// Whose commits they are is unreadable, so overwriting could drop
+		// someone else's work. Refuse; do not retry blind.
+		c.denyPushBranchLease(path, req, branch, remoteSHA, "", nowFn,
+			"the commits the remote holds could not be read: "+firstOutputLines(logOut, 3))
+		return
+	}
+	// Only THIS lane's commits may be replaced. A commit by another lane, or
+	// by the App bot, is still work this agent did not author and must not
+	// overwrite; the branch push is the requesting agent's own publication.
+	if foreign := pushBranchForeignAuthor(logOut, []string{req.Agent}); foreign != "" {
+		c.denyPushBranchLease(path, req, branch, remoteSHA, foreign, nowFn, "")
+		return
+	}
+	c.pushBranchWithRefreshedLease(ctx, path, req, branch, sha, remote, remoteSHA, gitDir, pushEnv, attempts, nowFn)
+}
+
+// pushBranchWithRefreshedLease retries the push with the lease naming the
+// fetched remote head. It stays a --force-with-lease: a plain --force would
+// let the push land even if the remote moves again between the fetch and the
+// push.
+func (c *Client) pushBranchWithRefreshedLease(ctx context.Context, path string, req PushBranchRequest, branch, sha, remote, remoteSHA, gitDir string, pushEnv []string, attempts int, nowFn func() time.Time) {
+	args := []string{
+		"push",
+		"--force-with-lease=refs/heads/" + branch + ":" + remoteSHA,
+		remote,
+		"refs/heads/" + branch + ":refs/heads/" + branch,
+	}
+	if out, err := pushBranchExec(ctx, gitDir, pushEnv, "git", args...); err != nil {
+		c.recordPushBranchFailure(path, req, attempts,
+			pushBranchLeaseRejectedPrefix+"the refreshed lease push failed: "+firstOutputLines(out, 3), nowFn)
+		return
+	}
+	c.logger.Info("push-branch-request watcher: stale lease refreshed, push retried",
+		slog.String("repo", req.Repo), slog.String("branch", branch),
+		slog.String("remote_head", remoteSHA), slog.String("agent", req.Agent))
+	c.finishPushBranchSuccess(ctx, path, req, branch, sha, attempts, nowFn)
+}
+
+// pushBranchForeignAuthor returns the author of the first commit in log that
+// no identity in ids names, or "" when every commit is a hive/lane commit.
+func pushBranchForeignAuthor(log string, ids []string) string {
+	for _, rec := range strings.Split(log, "\x1e") {
+		rec = strings.TrimSpace(rec)
+		if rec == "" {
+			continue
+		}
+		f := strings.SplitN(rec, "\x1f", 3)
+		if len(f) < 3 {
+			return "(unreadable commit author)"
+		}
+		name, email := strings.TrimSpace(f[1]), strings.TrimSpace(f[2])
+		if hiveIdentityForCommitter(name, email, ids) == "" {
+			return strings.TrimSpace(name + " <" + email + ">")
+		}
+	}
+	return ""
+}
+
+// denyPushBranchLease refuses a stale-lease push the lane must not resolve
+// itself: the remote holds someone else's commit (author), or its commits
+// could not be read (why). The result names the conflict so the agent can
+// fetch and rebase, and the WARN message carries the lease_rejected keyword
+// the fleet report groups it under.
+func (c *Client) denyPushBranchLease(path string, req PushBranchRequest, branch, remoteSHA, author string, nowFn func() time.Time, why string) {
+	head := remoteSHA
+	if len(head) > 12 {
+		head = head[:12]
+	}
+	var reason string
+	switch {
+	case why != "":
+		reason = fmt.Sprintf("lease rejected: remote branch %s moved to %s and %s; refusing rather than overwrite commits whose authors could not be verified; fetch and rebase before pushing again", branch, head, why)
+	case author != "":
+		reason = fmt.Sprintf("lease rejected: remote branch %s moved to %s, authored by %s, which lane %q did not author; refusing rather than overwrite it; fetch and rebase before pushing again", branch, head, author, req.Agent)
+	default:
+		reason = fmt.Sprintf("lease rejected: remote branch %s moved to %s and this lane must not overwrite it; fetch and rebase before pushing again", branch, head)
+	}
+	c.writePushBranchResult(path, PushBranchResponse{OK: false, Branch: req.Branch, Error: reason, At: nowFn().UTC().Format(time.RFC3339)})
+	_ = os.Rename(path, path+".denied")
+	c.logger.Warn("push-branch-request watcher: lease rejected: remote branch moved to a commit this lane did not author",
+		slog.String("repo", req.Repo), slog.String("branch", branch),
+		slog.String("remote_head", remoteSHA), slog.String("agent", req.Agent),
+		slog.String("error", reason))
+}
+
 // recordPushBranchFailure writes the failed attempt's result and applies the
 // retry / exhaust policy, mirroring recordMergeFailure without the
 // re-engagement hook: a failed push has no PR for a fix loop to own yet.
@@ -590,7 +769,13 @@ func (c *Client) recordPushBranchFailure(path string, req PushBranchRequest, att
 	c.writePushBranchResult(path, PushBranchResponse{OK: false, Branch: req.Branch, Attempts: attempts, Error: errMsg, At: nowFn().UTC().Format(time.RFC3339)})
 	if attempts >= pushBranchMaxAttempts {
 		_ = os.Rename(path, path+".exhausted")
-		c.logger.Warn("push-branch-request watcher: push failed, giving up after max attempts",
+		// A lease rejection that outlived its retries is reported under its
+		// own class, not as an unclassified runtime error (#21225).
+		msg := "push-branch-request watcher: push failed, giving up after max attempts"
+		if strings.HasPrefix(errMsg, pushBranchLeaseRejectedPrefix) {
+			msg = "push-branch-request watcher: lease rejected: push failed, giving up after max attempts"
+		}
+		c.logger.Warn(msg,
 			slog.String("repo", req.Repo), slog.String("branch", req.Branch),
 			slog.Int("attempts", attempts), slog.String("error", errMsg))
 		return
