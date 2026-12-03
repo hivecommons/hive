@@ -183,9 +183,10 @@ Rootless-only mode avoids CVE-2026-84042, which affects rootful krun with
 - **local mode** — krun mode is container mode;
 - the **`pi`** backend, which needs host networking to find a local model
   server; the **`omp`** backend for the same reason, but only when you opted
-  in with `HIVE_OMP_HOST_NETWORK=1` and its primary model (`AGENT_MODEL`, else
-  `modelRoles.default` in `~/.omp/agent/config.yml`) is served on this host
-  (without the opt-in, or on a hosted model, omp runs in krun); and, with
+  in with `HIVE_OMP_HOST_NETWORK=1` and a working model (the primary model or,
+  when prewalk is enabled, its `prewalk.into` target) is served on this host
+  (without the opt-in, or when both working models are hosted, omp runs in
+  krun); and, with
   `CONTRIBUTOR_MODE=headless`, any backend with no headless entry in the relay
   (for example `omp`, which runs interactively instead);
 - **macOS**, where podman's containers already run inside a Linux VM. Other

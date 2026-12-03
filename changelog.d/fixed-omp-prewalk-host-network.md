@@ -1,0 +1,1 @@
+- With `HIVE_OMP_HOST_NETWORK=1`, omp container mode now grants host networking when the enabled prewalk target uses a local model, and reports which model determined the network choice (#21256).

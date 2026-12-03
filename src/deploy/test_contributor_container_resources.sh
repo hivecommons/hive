@@ -750,6 +750,18 @@ printf '%s\n' 'modelRoles:' '  default: openai-codex/gpt-5.6-luna' '  advisor: o
 OUT="$(run_recipe docker omp)"; RC=$?
 check "omp with a hosted default and a local advisor launches" "0" "$RC"
 check "omp with a hosted default and a local advisor keeps bridge networking" "" "$(arg_after --network)"
+contains "the bridged launch names the model that decided" "$OUT" "omp: openai-codex/gpt-5.6-luna (the primary model) is not served on this host, so host networking was not granted and the container keeps bridge networking."
+# prewalk: omp plans on the hosted primary and hands the edits to the smol
+# role (prewalk.into's default), which is on ollama, so that model decides.
+printf '%s\n' 'modelRoles:' '  default: openai-codex/gpt-6-luna:max' '  smol: ollama/qwen3.6-35b-a3b-text:64k' \
+  '  advisor: openai-codex/gpt-6-luna:max' 'prewalk:' '  enabled: true' > "$FAKE_HOME/.omp/agent/config.yml"
+OUT="$(run_recipe docker omp)"; RC=$?
+check "omp with a hosted default and prewalk into a local smol role launches" "0" "$RC"
+check "omp with prewalk into a local smol role gets host networking" "host" "$(arg_after --network)"
+contains "the launch names the prewalk target that decided" "$OUT" "omp: selected model ollama/qwen3.6-35b-a3b-text:64k is served on this host (prewalk hands edits to it (prewalk.into @smol)"
+OUT="$(run_krun "" omp CONTRIBUTOR_MODE=)"; RC=$?
+check "krun refuses opted-in omp whose prewalk target is local" "1" "$RC"
+contains "the krun refusal names the prewalk target" "$OUT" "ollama/qwen3.6-35b-a3b-text:64k is served on this host (prewalk hands edits to it"
 cp "$WORK/contributor.env.orig" "$FAKE_HOME/.config/hive/contributor.env"
 rm -rf "$FAKE_HOME/.omp"
 

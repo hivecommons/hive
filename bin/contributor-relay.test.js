@@ -2202,6 +2202,25 @@ test('omp container staging ships models.yml narrowed to the selected custom pro
   }
 });
 
+test('omp container staging keeps a provider named only by the enabled prewalk target', () => {
+  if (ompBackend.sqliteBackend() !== 'node:sqlite') return;
+  const tmpDir = fs.mkdtempSync(path.join(__dirname, '..', '.relay-test-tmp', 'omp-stage-'));
+  try {
+    const hostOmp = path.join(tmpDir, 'host-omp');
+    const agentDir = makeFakeOmpHome(hostOmp, { providers: ['openai-codex', 'box', 'other'] });
+    fs.writeFileSync(path.join(agentDir, 'models.yml'), 'providers:\n  box:\n    baseUrl: http://127.0.0.1:8080/v1\n  other:\n    baseUrl: https://other.example/v1\n');
+    for (const enabled of [true, false]) {
+      fs.writeFileSync(path.join(agentDir, 'config.yml'), `${OMP_CONFIG_YML}prewalk:\n  enabled: ${enabled}\n  into: box/q\n`);
+      const stage = path.join(tmpDir, `stage-${enabled}`);
+      ompBackend.stageOmp(hostOmp, stage, 'openai-codex/gpt-5.6-luna');
+      const staged = fs.readFileSync(path.join(stage, 'agent', 'models.yml'), 'utf8');
+      assert.strictEqual(staged.includes('  box:'), enabled);
+      assert.ok(!staged.includes('  other:'));
+      assert.deepStrictEqual(providersIn(path.join(stage, 'agent', 'agent.db')), enabled ? ['box', 'openai-codex'] : ['openai-codex']);
+    }
+  } finally { fs.rmSync(tmpDir, { recursive: true, force: true }); }
+});
+
 test('omp container staging narrows the store through the sqlite3 CLI when node:sqlite is unavailable', () => {
   if (ompBackend.sqliteBackend() !== 'node:sqlite') { console.log('SKIP: node:sqlite unavailable on this Node; omp staging not exercised'); return; }
   const cli = require('child_process').spawnSync('sqlite3', ['-version'], { encoding: 'utf8' });
@@ -2681,6 +2700,52 @@ test('omp host networking: a local primary (config.yml default or AGENT_MODEL) n
   }
 });
 
+// With prewalk on, omp plans on the primary and hands the edits to
+// prewalk.into (default '@smol'), so that model must be reachable too: a
+// hosted primary with a local smol role got bridge networking and lost
+// Ollama at the first edit.
+test('omp host networking: a local prewalk target needs it like a local primary; a local advisor alone still does not', () => {
+  const roles = 'modelRoles:\n  default: openai-codex/gpt-6-luna:max\n  smol: ollama/qwen3.6-35b-a3b-text:64k\n  advisor: openai-codex/gpt-6-luna:max\n';
+  const homes = [];
+  const home = (configYml, modelsYml) => { const r = makeOmpNetworkHome(configYml, modelsYml); homes.push(r); return r; };
+  try {
+    // The reported case: prewalk enabled with the default target (@smol).
+    let d = ompBackend.ompHostNetworkDecision(home(`${roles}prewalk:\n  enabled: true\n`), '');
+    assert.strictEqual(d.needed, true, 'hosted primary + prewalk into a local smol role needs host networking');
+    assert.strictEqual(d.model, 'ollama/qwen3.6-35b-a3b-text:64k');
+    assert.strictEqual(d.provider, 'ollama');
+    assert.strictEqual(d.role, 'prewalk');
+    assert.match(d.reason, /prewalk hands edits to it \(prewalk\.into @smol\)/);
+    assert.match(d.reason, /ollama is a local model provider/);
+    // An explicit prewalk.into role, quoted, with from set, as omp writes it.
+    d = ompBackend.ompHostNetworkDecision(home(`${roles}prewalk:\n  enabled: true\n  from: "@default"\n  into: "@smol"\n`), '');
+    assert.strictEqual(d.needed, true, 'prewalk.into: "@smol" resolves through modelRoles');
+    // prewalk.into spelled as provider/model, served through a loopback models.yml provider.
+    d = ompBackend.ompHostNetworkDecision(home(`${roles}prewalk:\n  enabled: true\n  into: box/qwen3\n`, 'providers:\n  box:\n    baseUrl: http://127.0.0.1:11434/v1\n'), '');
+    assert.strictEqual(d.needed, true, 'a provider/model prewalk.into is checked like a primary');
+    assert.strictEqual(d.model, 'box/qwen3');
+    // AGENT_MODEL replaces only the primary; prewalk still hands off to smol.
+    d = ompBackend.ompHostNetworkDecision(home(`${roles}prewalk:\n  enabled: true\n`), 'anthropic/claude-sonnet-5');
+    assert.strictEqual(d.needed, true, 'a hosted AGENT_MODEL does not stop prewalk handing edits to a local model');
+    // Unchanged: prewalk off (or absent) and a hosted default stays bridged.
+    for (const cfg of [`${roles}prewalk:\n  enabled: false\n`, roles]) {
+      d = ompBackend.ompHostNetworkDecision(home(cfg), '');
+      assert.strictEqual(d.needed, false, `prewalk off keeps bridge networking for ${JSON.stringify(cfg)}`);
+      assert.strictEqual(d.model, 'openai-codex/gpt-6-luna:max', 'the primary decided');
+      assert.strictEqual(d.role, 'primary');
+    }
+    // Unchanged: a local advisor alone never widens the network, prewalk on or off.
+    const advisorOnly = 'modelRoles:\n  default: openai-codex/gpt-6-luna:max\n  smol: openai-codex/gpt-6-luna:low\n  advisor: ollama/qwen3:8b\n';
+    for (const cfg of [advisorOnly, `${advisorOnly}prewalk:\n  enabled: true\n`, `${advisorOnly}prewalk:\n  enabled: true\n  into: "@advisor-missing"\n`]) {
+      assert.strictEqual(ompBackend.ompHostNetworkDecision(home(cfg), '').needed, false, `a local advisor alone keeps bridge networking: ${JSON.stringify(cfg)}`);
+    }
+    // A prewalk target that names no provider proves nothing.
+    assert.strictEqual(ompBackend.ompHostNetworkDecision(home(`${roles}prewalk:\n  enabled: true\n  into: qwen3\n`), '').needed, false);
+  } finally {
+    for (const r of homes) fs.rmSync(r, { recursive: true, force: true });
+  }
+});
+
 test('omp host networking: a models.yml provider counts as local exactly when its baseUrl is on this host', () => {
   const models = [
     'providers:',
@@ -2745,20 +2810,35 @@ test('omp host networking: a models.yml provider counts as local exactly when it
   } finally { fs.rmSync(odd, { recursive: true, force: true }); }
 });
 
-test('omp host networking: --needs-host-network exits 0 with the reason for a local primary and 1, silently, otherwise', () => {
+test('omp host networking: --needs-host-network exits 0 with the reason for a local model and 1, naming the model that decided, otherwise', () => {
   const { spawnSync } = require('child_process');
   const root = makeOmpNetworkHome('modelRoles:\n  default: ollama/qwen3.6-35b-a3b-text:64k\n  advisor: openai-codex/gpt-5.6-luna\n');
+  const prewalk = makeOmpNetworkHome('modelRoles:\n  default: openai-codex/gpt-6-luna:max\n  smol: ollama/qwen3.6-35b-a3b-text:64k\n  advisor: openai-codex/gpt-6-luna:max\nprewalk:\n  enabled: true\n');
   const run = (...args) => spawnSync(process.execPath, [path.join(__dirname, 'omp-backend.js'), '--needs-host-network', ...args], { encoding: 'utf8' });
   try {
     let r = run(root);
     assert.strictEqual(r.status, 0, r.stderr);
     assert.strictEqual(r.stdout, 'ollama/qwen3.6-35b-a3b-text:64k is served on this host (ollama is a local model provider)\n');
+    r = run(prewalk);
+    assert.strictEqual(r.status, 0, r.stderr);
+    assert.strictEqual(r.stdout, 'ollama/qwen3.6-35b-a3b-text:64k is served on this host (prewalk hands edits to it (prewalk.into @smol); ollama is a local model provider)\n');
     r = run(root, 'openai-codex/gpt-5.6-luna');
     assert.strictEqual(r.status, 1, 'a hosted AGENT_MODEL keeps bridge networking');
-    assert.strictEqual(r.stdout, '');
+    assert.strictEqual(r.stdout, 'openai-codex/gpt-5.6-luna (the primary model) is not served on this host\n');
+    r = run(path.join(root, 'missing'));
+    assert.strictEqual(r.status, 1, 'no config keeps bridge networking');
+    assert.strictEqual(r.stdout, 'no omp model names a provider (provider/model), so none is known to be served on this host\n');
+    const hostedPrewalk = makeOmpNetworkHome('modelRoles:\n  default: openai-codex/gpt-6-luna:max\n  smol: ollama/qwen3:8b\nprewalk:\n  enabled: true\n  "into": openai-codex/gpt-6-luna:low\n');
+    try {
+      r = run(hostedPrewalk);
+      assert.strictEqual(r.status, 1, 'a hosted primary and a hosted prewalk target keep bridge networking');
+      assert.strictEqual(r.stdout, 'openai-codex/gpt-6-luna:max (the primary model) and openai-codex/gpt-6-luna:low (the prewalk target) are not served on this host\n');
+    } finally { fs.rmSync(hostedPrewalk, { recursive: true, force: true }); }
     r = run();
     assert.strictEqual(r.status, 2, 'usage error');
-  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  } finally {
+    for (const d of [root, prewalk]) fs.rmSync(d, { recursive: true, force: true });
+  }
 });
 
 test('omp model spellings: only provider/model names a provider; config.yml roles are read as a minimal YAML subset', () => {

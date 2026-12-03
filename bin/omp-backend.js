@@ -122,28 +122,59 @@ function configModelRoleProviders(configFile, opts = {}) {
 // `modelRoles:` as [{ role, value }], quotes stripped; [] when the file is
 // missing. The YAML subset configModelRoleProviders describes.
 function configModelRoles(configFile) {
+  return configMapping(configFile, 'modelRoles').map(({ key, value }) => ({ role: key, value }));
+}
+
+// Read direct children of a block mapping. For prewalk, an unsupported
+// mapping must not look like a missing `into` and select the local default.
+function configMapping(configFile, name, { strict = false } = {}) {
   let text;
   try { text = fs.readFileSync(configFile, 'utf8'); } catch (_) { return []; }
-  const roles = [];
-  let inRoles = false;
+  const entries = [];
+  const field = /^([A-Za-z0-9_-]+|"[A-Za-z0-9_-]+"|'[A-Za-z0-9_-]+'):(?:\s+|$)(.*)$/;
+  let inMapping = false;
+  let childIndent = -1;
   for (const rawLine of text.split('\n')) {
-    const line = rawLine.replace(/\s+#.*$/, '').replace(/\r$/, '');
-    if (line.trim() === '') continue;
-    if (/^modelRoles:\s*$/.test(line)) { inRoles = true; continue; }
-    if (inRoles) {
-      if (!/^\s/.test(line)) { inRoles = false; continue; }
-      const m = /^\s+([A-Za-z0-9_-]+):\s*(.+?)\s*$/.exec(line);
-      if (!m) continue;
-      roles.push({ role: m[1], value: m[2].replace(/^["']|["']$/g, '') });
+    const line = rawLine.trimEnd();
+    const body = line.trimStart().replace(/\s+#.*$/, '');
+    if (!body || body.startsWith('#')) continue;
+    const indent = line.length - line.trimStart().length;
+    if (indent === 0) {
+      const m = field.exec(body);
+      inMapping = !!m && unquoteYamlKey(m[1]) === name;
+      if (inMapping && strict && (m[2] || entries.length)) return [];
+      if (inMapping && m[2]) inMapping = false;
+      childIndent = -1;
+      continue;
     }
+    if (!inMapping) continue;
+    if (childIndent < 0) childIndent = indent;
+    if (indent > childIndent) continue;
+    const m = field.exec(body);
+    if (strict && (!m || indent < childIndent)) return [];
+    if (!m) continue;
+    entries.push({ key: unquoteYamlKey(m[1]), value: unquoteYamlKey(m[2]), raw: m[2] });
   }
-  return roles;
+  return entries;
 }
 
 // unquoteYamlKey strips one level of matching quotes from a mapping key.
 function unquoteYamlKey(key) {
   const m = /^(["'])(.*)\1$/.exec(key);
   return m ? m[2] : key;
+}
+
+function configRoleValue(roles, name) {
+  // The last entry wins, matching the relay's parseOmpConfig.
+  return roles.findLast((r) => r.role === name)?.value ?? '';
+}
+
+function ompPrewalkTarget(configFile, roles) {
+  const settings = new Map(configMapping(configFile, 'prewalk', { strict: true }).map((entry) => [entry.key, entry]));
+  if (!['true', 'True', 'TRUE'].includes(settings.get('enabled')?.raw)) return null;
+  const into = settings.get('into')?.value ?? '@smol';
+  const target = into.startsWith('@') ? configRoleValue(roles ?? configModelRoles(configFile), into.slice(1)) : into;
+  return { into, target };
 }
 
 // splitModelsYml splits omp's models.yml into its `providers:` children with
@@ -421,20 +452,20 @@ function physicalResidueCount(dbFile, blobs) {
 
 // ompProviderSelection decides which providers' credentials a run needs.
 //   source 'model+config' — AGENT_MODEL named a provider and config.yml also
-//                           names providers (advisor, etc.); keep the union.
+//                           names providers (advisor, prewalk, etc.); keep the union.
 //   source 'model'        — AGENT_MODEL named the only provider.
-//   source 'config'       — no provider in AGENT_MODEL; keep modelRoles.
+//   source 'config'       — no provider in AGENT_MODEL; use config.yml.
 //   source 'none'         — nothing selects a provider; nothing is narrowed.
 function ompProviderSelection(model, configFile) {
   const fromModel = parseOmpProvider(model);
-  const fromConfig = configModelRoleProviders(configFile, { includeDefault: !fromModel });
-  const fuzzyModel = typeof model === 'string' && model.trim() !== '';
-  const extraConfig = fromModel ? fromConfig.filter((p) => p !== fromModel) : fromConfig;
-  const providers = Array.from(new Set([...(fromModel ? [fromModel] : []), ...extraConfig])).sort();
-  if (fromModel && extraConfig.length) return { source: 'model+config', providers, primaryProvider: fromModel, fuzzyModel: false };
-  if (fromModel) return { source: 'model', providers, primaryProvider: fromModel, fuzzyModel: false };
-  if (fromConfig.length) return { source: 'config', providers: fromConfig, primaryProvider: '', fuzzyModel };
-  return { source: 'none', providers: [], primaryProvider: '', fuzzyModel };
+  const selected = new Set(configModelRoleProviders(configFile, { includeDefault: !fromModel }));
+  const prewalkProvider = parseOmpProvider(ompPrewalkTarget(configFile)?.target);
+  if (prewalkProvider) selected.add(prewalkProvider);
+  if (fromModel) selected.add(fromModel);
+  const providers = [...selected].sort();
+  const source = fromModel ? (providers.length > 1 ? 'model+config' : 'model') : (providers.length ? 'config' : 'none');
+  const fuzzyModel = !fromModel && typeof model === 'string' && model.trim() !== '';
+  return { source, providers, primaryProvider: fromModel || '', fuzzyModel, ...(prewalkProvider && { prewalkProvider }) };
 }
 
 // ── Host networking (contribute-hive, container mode) ───────────────────────
@@ -448,13 +479,17 @@ function ompProviderSelection(model, configFile) {
 // Justfile's pi case); ompHostNetworkDecision says when omp needs the same
 // exception, and the Justfile grants it only then.
 //
-// The decision is deliberately conservative: only the PRIMARY model decides
-// (AGENT_MODEL when it is spelled provider/model, else config.yml's
-// modelRoles.default), because that is the model that does the work and the
-// one the relay reports. An advisor on a local server does not widen the
-// container's network, and a fuzzy AGENT_MODEL ("qwen3") that names no
-// provider never does either: nothing proves where it is served. The primary
-// provider is local when
+// The decision is deliberately conservative: only the models that do the
+// work decide. That is the PRIMARY model (AGENT_MODEL when it is spelled
+// provider/model, else config.yml's modelRoles.default), the one the relay
+// reports, and, when config.yml turns prewalk on (`prewalk: enabled: true`),
+// the PREWALK TARGET too: omp plans on the primary and switches to
+// prewalk.into (default '@smol', a modelRoles role, or a provider/model) at
+// the first edit, so a local target must be reachable even under a hosted
+// primary. An advisor on a local server does not widen the
+// container's network, and a fuzzy model ("qwen3") that names no
+// provider never does either: nothing proves where it is served. A
+// deciding model is local when
 //   - models.yml defines it with a baseUrl whose host is loopback
 //     (localhost, 127.0.0.0/8, ::1) or 0.0.0.0; a models.yml endpoint on any
 //     other host, or one this cannot read, is not local, whatever the
@@ -504,24 +539,39 @@ function isLoopbackUrl(raw) {
   return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host);
 }
 
-// ompHostNetworkDecision returns { needed, model, provider, reason }. `needed`
-// is true only when the primary provider is local (rules above); `reason` is
-// the human explanation printed at launch, '' when not needed.
+// Report the local model that decided, or name the primary and prewalk
+// models considered when neither one is known to be local.
 function ompHostNetworkDecision(ompDir, model) {
   const agentDir = ompAgentDir(ompDir);
-  const out = { needed: false, model: '', provider: '', reason: '' };
-  let spelling = '';
-  if (typeof model === 'string' && model.trim() !== '') {
-    // An explicit AGENT_MODEL is the primary for this run, config.yml's
-    // default is not; a fuzzy one names no provider, so nothing is decided.
-    if (!parseOmpProvider(model)) return out;
-    spelling = model.trim();
-  } else {
-    // The LAST `default:` wins, as in a YAML loader and the relay's
-    // parseOmpConfig, so this decides on the model the relay reports.
-    const role = configModelRoles(path.join(agentDir, 'config.yml')).filter((r) => r.role === 'default').pop();
-    spelling = role ? role.value : '';
+  const configFile = path.join(agentDir, 'config.yml');
+  const out = { needed: false, model: '', provider: '', role: '', reason: '' };
+  const roles = configModelRoles(configFile);
+  const primary = (typeof model === 'string' && model.trim()) || configRoleValue(roles, 'default');
+  const primaryLocal = localModelDecision(agentDir, primary);
+  if (primaryLocal.provider) {
+    Object.assign(out, primaryLocal, { role: 'primary' });
+    if (out.needed) return out;
   }
+  const prewalk = ompPrewalkTarget(configFile, roles);
+  if (!prewalk) return out;
+  const { into, target } = prewalk;
+  const targetLocal = localModelDecision(agentDir, target);
+  if (targetLocal.needed) {
+    Object.assign(out, targetLocal, {
+      role: 'prewalk',
+      reason: `prewalk hands edits to it (prewalk.into ${printableCause(into)}); ${targetLocal.reason}`,
+    });
+  } else if (targetLocal.model && targetLocal.model !== out.model) {
+    out.prewalkModel = targetLocal.model;
+  }
+  return out;
+}
+
+// localModelDecision says whether one provider/model spelling is served on
+// this host: { needed, model, provider, reason }, all empty when the spelling
+// names no provider.
+function localModelDecision(agentDir, spelling) {
+  const out = { needed: false, model: '', provider: '', reason: '' };
   const provider = parseOmpProvider(spelling);
   if (!provider) return out;
   out.model = printableCause(spelling);
@@ -639,9 +689,10 @@ function describeLines(report) {
   }
   if (report.storedProviders.length) {
     lines.push(`  signed-in providers: ${report.storedProviders.join(', ')}`);
+    const configSource = report.selection.prewalkProvider ? 'config.yml modelRoles or prewalk.into' : 'config.yml modelRoles';
     const how = report.selection.source === 'model' ? 'AGENT_MODEL'
-      : report.selection.source === 'model+config' ? 'AGENT_MODEL + config.yml modelRoles'
-      : report.selection.source === 'config' ? 'config.yml modelRoles' : 'no selection, all kept';
+      : report.selection.source === 'model+config' ? `AGENT_MODEL + ${configSource}`
+      : report.selection.source === 'config' ? configSource : 'no selection, all kept';
     lines.push(`  container mode stages: ${report.keptProviders.length ? report.keptProviders.join(', ') : '(none)'} (selected by ${how})`);
   }
   if (report.configuredProviders.length) {
@@ -913,16 +964,26 @@ if (require.main === module) {
   if (command === '--needs-host-network') {
     // --needs-host-network <omp-dir> [AGENT_MODEL]
     // Exit 0 and print "<model> is served on this host (<why>)" when the
-    // primary model is served by a local model provider; exit 1, printing
-    // nothing, otherwise. Any failure is also non-zero, so the caller keeps
-    // bridge networking unless this positively says otherwise.
+    // primary model, or with prewalk on the prewalk target, is served by a
+    // local model provider; exit 1 otherwise, printing which model decided
+    // so the launch can say why. Any failure is also non-zero, so the caller
+    // keeps bridge networking unless this positively says otherwise.
     const [ompDir, model] = rest;
     if (!ompDir) {
       process.stderr.write('usage: omp-backend.js --needs-host-network <omp-dir> [AGENT_MODEL]\n');
       process.exit(2);
     }
     const decision = ompHostNetworkDecision(ompDir, model || '');
-    if (!decision.needed) process.exit(1);
+    if (!decision.needed) {
+      const deciders = [
+        decision.model && `${decision.model} (the primary model)`,
+        decision.prewalkModel && `${decision.prewalkModel} (the prewalk target)`,
+      ].filter(Boolean);
+      process.stdout.write(deciders.length
+        ? `${deciders.join(' and ')} ${deciders.length > 1 ? 'are' : 'is'} not served on this host\n`
+        : 'no omp model names a provider (provider/model), so none is known to be served on this host\n');
+      process.exit(1);
+    }
     process.stdout.write(`${decision.model} is served on this host (${decision.reason})\n`);
     process.exit(0);
   }
