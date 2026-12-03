@@ -51,6 +51,11 @@ func TestParseRateLimitReset(t *testing.T) {
 			want: now.Add(42 * time.Minute),
 		},
 		{
+			name: "retry-after delta seconds",
+			text: "429 Too Many Requests\nRetry-After: 90\nX-RateLimit-Reset: ",
+			want: now.Add(90 * time.Second),
+		},
+		{
 			name: "resets date",
 			text: "You've hit your weekly limit · resets Dec 4, 11pm (UTC)",
 			want: time.Date(2026, 12, 4, 23, 0, 0, 0, time.UTC),

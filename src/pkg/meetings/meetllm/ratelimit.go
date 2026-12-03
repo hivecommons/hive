@@ -82,6 +82,9 @@ var (
 	unixResetRE = regexp.MustCompile(`(?i)(?:reset|retry)[^0-9]{0,24}(\d{10})`)
 	// inDurationRE finds "try again in 42 minutes" / "retry after 30 seconds".
 	inDurationRE = regexp.MustCompile(`(?i)(?:try again in|retry after|resets? in)\s+(\d+)\s*(second|minute|hour)s?`)
+	// retryAfterRE finds an HTTP Retry-After delta-seconds header, as the
+	// OpenAI-compatible 429 path forwards it.
+	retryAfterRE = regexp.MustCompile(`(?i)retry-after:\s*(\d+)`)
 	// clampRE finds "resets Dec 4, 11pm (UTC)".
 	clampRE = regexp.MustCompile(`(?i)resets?\s+([A-Z][a-z]{2})\s+(\d{1,2}),?\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)\s*(?:\(UTC\)|UTC)?`)
 )
@@ -129,6 +132,11 @@ func ParseRateLimitReset(text string, now time.Time) time.Time {
 	if m := inDurationRE.FindStringSubmatch(text); m != nil {
 		if n, err := strconv.Atoi(m[1]); err == nil && n > 0 {
 			return now.Add(durationForUnit(n, strings.ToLower(m[2])))
+		}
+	}
+	if m := retryAfterRE.FindStringSubmatch(text); m != nil {
+		if secs, err := strconv.Atoi(m[1]); err == nil && secs > 0 {
+			return now.Add(time.Duration(secs) * time.Second)
 		}
 	}
 	if m := clampRE.FindStringSubmatch(text); m != nil {
