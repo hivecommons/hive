@@ -471,6 +471,13 @@ func (p MeetingsPersonaConfig) presetOrDefault() (string, MeetingsPersonaPreset)
 
 // IsEnabled reports whether the persona is on: env, then
 // meetings.persona.enabled, default true.
+// MeetingsPersonaSearxngURLEnvSet reports whether
+// HIVE_MEETINGS_PERSONA_SEARXNG_URL is set and would therefore override
+// meetings.persona.searxng_url.
+func MeetingsPersonaSearxngURLEnvSet() bool {
+	return strings.TrimSpace(os.Getenv(MeetingsPersonaSearxngURLEnv)) != ""
+}
+
 func (p MeetingsPersonaConfig) IsEnabled() bool {
 	if v, ok := parseBoolEnv(MeetingsPersonaEnabledEnv); ok {
 		return v
