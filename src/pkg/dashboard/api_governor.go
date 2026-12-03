@@ -1809,7 +1809,7 @@ func (s *Server) handleGovernorHub(w http.ResponseWriter, r *http.Request) {
 	oldAnnouncement := s.activeContributeAnnouncement()
 	announcementTouched := body.ContributeAnnouncement != nil
 	if body.ContributeAnnouncement != nil {
-		ann, err := sanitizeContributeAnnouncement(*body.ContributeAnnouncement, cfg.Hub.ContributeAnnouncement, time.Now())
+		ann, err := sanitizeContributeAnnouncement(*body.ContributeAnnouncement, cfg.Hub.ContributeAnnouncement, requestUser(r), time.Now())
 		if err != nil {
 			jsonError(w, err.Error(), http.StatusBadRequest)
 			return

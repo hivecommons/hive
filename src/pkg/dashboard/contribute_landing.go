@@ -2807,8 +2807,9 @@ function ccPaintAnnouncement(el,dismissible){
   var ann=ccAnnouncement;
   if(!ann||!ann.text||(dismissible&&ccAnnouncementHidden())){el.style.display='none';return;}
   el.classList.toggle('warning',ann.level==='warning');
-  if(el.classList.contains('announcement-reverse')){el.textContent=ann.text;}
-  else{var lvl=el.querySelector('.ann-level'),txt=el.querySelector('.ann-text');if(lvl)lvl.textContent=ann.level==='warning'?'Warning':'Info';if(txt)txt.textContent=ann.text;}
+  var text=ann.text+(ann.set_by?' — @'+ann.set_by:'');
+  if(el.classList.contains('announcement-reverse')){el.textContent=text;}
+  else{var lvl=el.querySelector('.ann-level'),txt=el.querySelector('.ann-text');if(lvl)lvl.textContent=ann.level==='warning'?'Warning':'Info';if(txt)txt.textContent=text;}
   el.style.display='';
 }
 function ccRenderAnnouncement(){

@@ -3413,12 +3413,19 @@ function detectAgentCLIVersion() {
 function sanitizeRelayTerminalText(raw) {
   return String(raw || '').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\x1b]/g, '').trim();
 }
+function hubSenderLogin(raw) {
+  if (typeof raw !== 'string') return '';
+  const login = raw.trim();
+  return login.toLowerCase() !== 'local' && /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(login) ? login : '';
+}
+
 
 function formatOperatorMessageLine(hub, msg) {
   const text = sanitizeRelayTerminalText(msg && msg.text);
   if (!msg || !msg.id || !text) return '';
   const label = hub && (hub.sourceURL || hub.url) ? hubPublicURL(hub.sourceURL || hub.url) : 'hub';
-  return `${label}: Message from the hive operator: ${text}`;
+  const login = hubSenderLogin(msg.sender);
+  return login ? `${label}: Message from @${login} (hive operator): ${text}` : `${label}: Message from the hive operator: ${text}`;
 }
 
 function printOperatorMessageOnce(hub, msg) {
@@ -3473,7 +3480,8 @@ function formatHubAnnouncementLine(hub, ann) {
   const text = ann && typeof ann.text === 'string' ? sanitizeHubText(ann.text) : '';
   if (!ann || !ann.id || !text) return '';
   const label = hub && (hub.sourceURL || hub.url) ? hubPublicURL(hub.sourceURL || hub.url) : 'hub';
-  return `${label}: ${text}`;
+  const login = hubSenderLogin(ann.set_by);
+  return login ? `${label}: Announcement from @${login}: ${text}` : `${label}: ${text}`;
 }
 
 function printHubAnnouncementOnce(hub, ann) {

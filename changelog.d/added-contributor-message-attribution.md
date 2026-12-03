@@ -1,0 +1,1 @@
+- Contributor announcements and operator messages now show the sender's GitHub login when available, in relay terminals and announcement banners.
