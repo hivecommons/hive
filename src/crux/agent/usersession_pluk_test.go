@@ -28,7 +28,25 @@ func attachCall(t *testing.T, f *fakeTmux) fakeTmuxCall {
 	return fakeTmuxCall{}
 }
 
+// freshSessionPlukLog removes the test session's pluk log before and after
+// the test. plukRunDir is one package-wide dir (TestMain), so the log an
+// earlier attach test left would otherwise be found by the next one — and a
+// test that plants a symlink at the path fails with "file exists".
+func freshSessionPlukLog(t *testing.T) string {
+	t.Helper()
+	logFile := UserSessionPlukLogPath(testSessionID)
+	remove := func() {
+		if err := os.Remove(logFile); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("removing %s: %v", logFile, err)
+		}
+	}
+	remove()
+	t.Cleanup(remove)
+	return logFile
+}
+
 func TestAttachPlukPipesThePaneIntoTheSessionLog(t *testing.T) {
+	freshSessionPlukLog(t)
 	f := &fakeTmux{}
 	r := newTestSessionRuntime(t, f, nil)
 
@@ -67,6 +85,7 @@ func TestAttachPlukPipesThePaneIntoTheSessionLog(t *testing.T) {
 // owns. Without the root hand-over the redirect fails and the log stays empty
 // forever, with no error anywhere.
 func TestAttachPlukHandsTheLogToTheSessionUid(t *testing.T) {
+	freshSessionPlukLog(t)
 	f := &fakeTmux{}
 	r, p := newTestSessionRuntimeWithPriv(t, f, nil)
 
@@ -102,13 +121,13 @@ func TestAttachPlukHandsTheLogToTheSessionUid(t *testing.T) {
 // replaced — never followed, never chowned through — and the attach then
 // writes the fresh regular file.
 func TestAttachPlukReplacesASymlinkAtTheLog(t *testing.T) {
+	logFile := freshSessionPlukLog(t)
 	f := &fakeTmux{}
 	r, _ := newTestSessionRuntimeWithPriv(t, f, nil)
 	target := filepath.Join(t.TempDir(), "target")
 	if err := os.WriteFile(target, []byte("planted"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	logFile := UserSessionPlukLogPath(testSessionID)
 	if err := os.MkdirAll(filepath.Dir(logFile), 0o770); err != nil {
 		t.Fatal(err)
 	}
