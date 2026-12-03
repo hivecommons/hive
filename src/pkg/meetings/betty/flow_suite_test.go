@@ -55,7 +55,7 @@ func TestFlowVagueRequestThenClarifyAnswer(t *testing.T) {
 		"upgrade": `{"answer":"Assuming the staging cluster, it finishes Thursday.","confidence":0.5,"clarify":"Staging or production?"}`,
 		"staging": `{"answer":"Staging finishes Thursday at noon.","confidence":0.9}`,
 	})
-	r := newRig(t, testSettings(), llm, []Retriever{})
+	r := newRig(t, testSettings(), llm)
 	r.e.Observe(Line{Who: "Bo", Text: "Betty, when does the upgrade finish?"})
 	first := r.reply()
 	if !strings.HasSuffix(first.Text, "Staging or production?") || strings.Count(first.Text, "?") != 1 {
@@ -226,7 +226,7 @@ func TestFlowDeepDiveGating(t *testing.T) {
 // A low-confidence addressed answer is hedged rather than stated as fact.
 func TestFlowLowConfidenceIsHedged(t *testing.T) {
 	llm := suiteAnswerLLM(`{"answer":"It ships Friday.","confidence":0.2}`)
-	r := newRig(t, testSettings(), llm, []Retriever{})
+	r := newRig(t, testSettings(), llm)
 	r.e.Observe(Line{Who: "Bo", Text: "Betty, when does the release ship?"})
 	rep := r.reply()
 	if !strings.HasPrefix(rep.Text, "I'm not sure, but ") {
@@ -244,7 +244,7 @@ func TestFlowPauseHoldsAnswerInFlight(t *testing.T) {
 		}
 		return `{"answer":"It ships Friday.","confidence":0.9}`, nil
 	}}
-	r := newRig(t, testSettings(), llm, []Retriever{})
+	r := newRig(t, testSettings(), llm)
 	r.e.Observe(Line{Who: "Bo", Text: "Betty, when does the release ship?"})
 	// The model call is in flight; pause before it answers.
 	r.e.Observe(Line{Who: "Bo", Text: "pause", Spoken: false})

@@ -255,7 +255,7 @@ func TestConversationRoomQuestionNeverAsksBack(t *testing.T) {
 // assumption named and one question back; the reply claims no research.
 func TestConversationAddressedVagueRequestClarifies(t *testing.T) {
 	llm := suiteAnswerLLM(`{"answer":"Assuming you mean the staging cluster, it finishes Thursday.","confidence":0.4,"needs_research":true,"clarify":"Did you mean staging or production?"}`)
-	r := newRig(t, testSettings(), llm, []Retriever{})
+	r := newRig(t, testSettings(), llm)
 	r.e.Observe(Line{Who: "Bo", Text: "Betty, when does the upgrade finish?"})
 	rep := r.reply()
 	if rep.Trigger != TriggerAddressed || rep.NeedsResearch || rep.Research != "" {
@@ -275,7 +275,7 @@ func TestConversationAddressedVagueRequestClarifies(t *testing.T) {
 // A pushback answer passes through as said: the engine adds no cushion.
 func TestConversationPushbackPassesThrough(t *testing.T) {
 	llm := suiteAnswerLLM(`{"answer":"That breaks the deploy: the certificate expires before the rollout.","confidence":0.9}`)
-	r := newRig(t, testSettings(), llm, []Retriever{})
+	r := newRig(t, testSettings(), llm)
 	r.e.Observe(Line{Who: "Bo", Text: "Betty, we'll rotate the cert during the deploy."})
 	rep := r.reply()
 	if rep.Text != "That breaks the deploy: the certificate expires before the rollout." {
@@ -293,7 +293,7 @@ func TestConversationPushbackPassesThrough(t *testing.T) {
 // hello, never an invented answer.
 func TestConversationThoughtsVersusHello(t *testing.T) {
 	llm := suiteAnswerLLM(`{"answer":"","confidence":0.9,"clarify":"What would you like me to look at?"}`)
-	r := newRig(t, testSettings(), llm, []Retriever{})
+	r := newRig(t, testSettings(), llm)
 	r.e.Observe(Line{Who: "Ana", Text: "the deploy window is tight", Spoken: true})
 	r.none(testWait)
 	r.e.Observe(Line{Who: "Bo", Text: "Betty?", Spoken: true})
@@ -307,7 +307,7 @@ func TestConversationThoughtsVersusHello(t *testing.T) {
 		t.Fatalf("the thoughts prompt:\n%s", p)
 	}
 
-	h := newRig(t, testSettings(), suiteAnswerLLM(`{"answer":"should not be used","confidence":0.9}`), []Retriever{})
+	h := newRig(t, testSettings(), suiteAnswerLLM(`{"answer":"should not be used","confidence":0.9}`))
 	h.e.Observe(Line{Who: "Bo", Text: "Betty?", Spoken: true})
 	if rep := h.reply(); rep.Trigger != TriggerAddressed || rep.Text != fallbackHello {
 		t.Fatalf("a bare name with no discussion is a hello: %+v", rep)
@@ -370,7 +370,7 @@ func TestConversationBriefVoice(t *testing.T) {
 // The listening tone is not an answer: it carries no text and never counts
 // as something she said.
 func TestConversationToneIsNotAnAnswer(t *testing.T) {
-	r := newRig(t, toneSettings(true), answerLLM(), []Retriever{})
+	r := newRig(t, toneSettings(true), answerLLM())
 	r.e.Observe(Line{Who: "Bo", Text: "Betty, when does the release ship?", Spoken: true})
 	first := r.reply()
 	if first.Trigger != TriggerTone || first.Text != "" || first.Kind != KindVoice || !first.VoiceWanted {
@@ -384,7 +384,7 @@ func TestConversationToneIsNotAnAnswer(t *testing.T) {
 // Every utterance in a 1:1 is answered or acknowledged, never treated as a
 // soliloquy: the companion note is chat, and a statement gets a reply.
 func TestConversationOneOnOneStatementIsAnswered(t *testing.T) {
-	r := newRig(t, testSettings(), answerLLM(), []Retriever{})
+	r := newRig(t, testSettings(), answerLLM())
 	r.e.ObserveParticipants([]string{"Ana"})
 	if rep := r.reply(); rep.Trigger != TriggerMode {
 		t.Fatalf("mode note %+v", rep)
@@ -414,7 +414,7 @@ func TestConversationAttributionRules(t *testing.T) {
 func TestConversationNoFillerBeforeAFastAnswer(t *testing.T) {
 	s := testSettings()
 	s.AckDelay = DefaultAckDelay
-	r := newRig(t, s, answerLLM(), []Retriever{})
+	r := newRig(t, s, answerLLM())
 	r.e.Observe(Line{Who: "Ana", Text: "Betty, when does the release ship?", Spoken: true})
 	select {
 	case rep := <-r.e.Replies():

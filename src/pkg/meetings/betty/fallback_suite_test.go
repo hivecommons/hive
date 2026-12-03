@@ -29,7 +29,7 @@ func TestFallbackSuiteModelFailures(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			r := newRig(t, testSettings(), c.llm, []Retriever{})
+			r := newRig(t, testSettings(), c.llm)
 			r.e.Observe(Line{Who: "Bo", Text: "Betty, when does the release ship?"})
 			rep := r.reply()
 			if rep.Trigger != TriggerAddressed || rep.Text != fallbackUnsure {
@@ -203,7 +203,7 @@ func TestFallbackSuiteExhaustedAndBacklog(t *testing.T) {
 // sentence.
 func TestFallbackSuiteDegradedAnswer(t *testing.T) {
 	llm := suiteAnswerLLM(`{"answer":"One. Two. Three. Four.","confidence":0.9}`)
-	r := newRig(t, testSettings(), llm, []Retriever{})
+	r := newRig(t, testSettings(), llm)
 	r.e.SetDegraded()
 	r.e.Observe(Line{Who: "Bo", Text: "Betty, when does the release ship?"})
 	rep := r.reply()
