@@ -379,8 +379,12 @@ func (e *Engine) contextLines() []recentLine {
 }
 
 // send posts a reply from a draft goroutine; it gives up when the engine
-// stops.
+// stops. A pause holds the reply (pause.go).
 func (e *Engine) send(r Reply) {
+	if e.paused.Load() {
+		e.drop("paused")
+		return
+	}
 	if r.Kind == "" {
 		r.Kind = KindChat
 	}

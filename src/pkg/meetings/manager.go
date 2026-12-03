@@ -516,6 +516,19 @@ func (m *Manager) PostChat(ctx context.Context, id, text string) error {
 	return m.opts.Quorum.ChatPost(ctx, mt.NativeID, text)
 }
 
+// Status reports a live meeting's state and current participants
+// (meeting.status); the live loop reads it for the persona's 1:1 detection.
+func (m *Manager) Status(ctx context.Context, id string) (StatusResult, error) {
+	mt, err := m.opts.Store.Get(id)
+	if err != nil {
+		return StatusResult{}, err
+	}
+	if mt.State != StateLive {
+		return StatusResult{}, ErrNotLive
+	}
+	return m.opts.Quorum.Status(ctx, mt.NativeID)
+}
+
 // Resume re-attaches to every meeting that was not terminal when hive
 // stopped.
 func (m *Manager) Resume() int {
