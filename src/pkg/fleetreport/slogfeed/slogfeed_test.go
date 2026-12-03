@@ -1169,6 +1169,22 @@ func TestFailClosedStatus500LogsWithoutFleetReport(t *testing.T) {
 	}
 }
 
+// #21207: a lane gate evidence read that hits a context deadline is retried next tick.
+func TestLaneGateDeadlineLogsWithoutFleetReport(t *testing.T) {
+	const msg = "merge-eligible lane gate could not evaluate PR; leaving it listed"
+	logger, seen, _ := newFeed(t)
+	for i := 0; i < 8; i++ {
+		logger.Warn(msg, "repo", "o/r", "number", 1, "error", "o/r#1 lane evidence unavailable (contributor-lane:auto-promote-history; fail closed): context deadline exceeded")
+	}
+	if len(*seen) != 0 {
+		t.Fatalf("deadline produced observations: %+v", *seen)
+	}
+	logger.Warn(msg, "error", "boom")
+	if len(*seen) != 1 {
+		t.Fatalf("other failures must remain reportable: %+v", *seen)
+	}
+}
+
 // #16520, #17400: the base-refresh merge guard is a self-limiting skip, not a defect.
 func TestAutomergeMergeGuardSkipLogsWithoutFleetReport(t *testing.T) {
 	guard := []any{"repo", "hive", "pr", 16511, "reason", "base-refresh:merge-guard", "error", "destination merge already in progress"}
