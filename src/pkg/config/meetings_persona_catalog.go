@@ -161,6 +161,7 @@ func (p MeetingsPersonaConfig) Overrides() map[string]string {
 		}
 	}
 	set("enabled", MeetingsPersonaEnabledEnv, p.Enabled != nil)
+	set("meeting_history_notes", MeetingsPersonaMeetingHistoryNotesEnv, p.MeetingHistoryNotes != nil)
 	set("preset", MeetingsPersonaPresetEnv, strings.TrimSpace(p.Preset) != "")
 	for _, f := range []struct {
 		key, env, v string

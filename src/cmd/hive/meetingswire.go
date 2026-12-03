@@ -308,6 +308,18 @@ func meetingPersonaFactory(cfg *config.Config, persona config.ResolvedMeetingsPe
 	// Customers the question names (#18742): read at call time, so it is
 	// empty while customers are off or not yet wired.
 	retrievers = append(retrievers, betty.PeopleRetriever{Directory: meetingsPeopleDirectory})
+	// Meeting history ("what happened in the last meeting?", "what did we
+	// decide"): the meeting store's records, plus the notes when the
+	// operator allows them to be recalled. By default they are not: one
+	// meeting's notes are never quoted to another meeting's participants
+	// (#18799); meetings.persona.meeting_history_notes turns that on for
+	// hives whose meetings share one audience.
+	if store != nil {
+		retrievers = append(retrievers, betty.MeetingsRetriever{
+			List:  func() []meetings.Meeting { ms, _ := store.List(); return ms },
+			Notes: meetingNotesReader(kapi, persona.MeetingHistoryNotes),
+		})
+	}
 	client := &http.Client{}
 	// Web answers (opt-in through searxng_url): SearXNG and the keyless
 	// direct sources, behind a guard that keeps questions about this hive,
@@ -583,4 +595,32 @@ func meetingSpekEnv(getenv func(string) string, llm config.ResolvedMeetingsLLM, 
 type hiveStatusSource interface {
 	HiveStatusBrief(ctx context.Context) (string, error)
 	HiveItemBrief(ctx context.Context, number int) (string, bool)
+}
+
+// meetingNotesReader reads one meeting's stored notes from the meetings
+// vault: the fact tagged with the meeting's id (live.KnowledgeNotes files
+// them there, one per meeting). It returns nil unless the operator turned
+// meetings.persona.meeting_history_notes on or there is no knowledge API:
+// by default the vault is never read for answers, so one meeting's notes
+// are not quoted to another meeting's participants (hivecommons/hive#18799).
+func meetingNotesReader(kapi *knowledge.KnowledgeAPI, allowed bool) func(string) (string, bool) {
+	if !allowed || kapi == nil {
+		return nil
+	}
+	return func(id string) (string, bool) {
+		if id == "" {
+			return "", false
+		}
+		for _, s := range kapi.FileStores() {
+			if s == nil || s.Name() != betty.MeetingsVault {
+				continue
+			}
+			for _, f := range s.ListPages(id) {
+				if full, err := s.ReadPage(f.Slug); err == nil && full != nil && strings.TrimSpace(full.Body) != "" {
+					return full.Body, true
+				}
+			}
+		}
+		return "", false
+	}
 }

@@ -126,6 +126,24 @@ func TestMeetingsPersonaEnv(t *testing.T) {
 	}
 }
 
+func TestMeetingsPersonaMeetingHistoryNotes(t *testing.T) {
+	if (MeetingsPersonaConfig{}).Resolve().MeetingHistoryNotes {
+		t.Fatal("meeting history notes are off by default")
+	}
+	yes := true
+	if !(MeetingsPersonaConfig{MeetingHistoryNotes: &yes}).Resolve().MeetingHistoryNotes {
+		t.Fatal("config turns meeting history notes on")
+	}
+	t.Setenv(MeetingsPersonaMeetingHistoryNotesEnv, "1")
+	if !(MeetingsPersonaConfig{}).Resolve().MeetingHistoryNotes {
+		t.Fatal("env turns meeting history notes on")
+	}
+	t.Setenv(MeetingsPersonaMeetingHistoryNotesEnv, "off")
+	if (MeetingsPersonaConfig{MeetingHistoryNotes: &yes}).Resolve().MeetingHistoryNotes {
+		t.Fatal("env overrides config")
+	}
+}
+
 func TestMeetingsPersonaValidate(t *testing.T) {
 	long := strings.Repeat("x", meetingsMaxBotNameChars+1)
 	cases := []struct {
