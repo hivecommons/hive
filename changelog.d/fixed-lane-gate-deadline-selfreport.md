@@ -1,0 +1,1 @@
+- Stop self-reporting the merge-eligible lane gate's context-deadline evidence reads, which are retried next tick.
