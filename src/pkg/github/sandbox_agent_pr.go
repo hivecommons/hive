@@ -60,7 +60,7 @@ func (c *Client) createAgentPR(ctx context.Context, agent, repo, head, base, tit
 	// the rewrite is diff-based, so it also flattens merge commits the
 	// linear-history reconcile rewrite cannot express. Never blocks the PR:
 	// a skip falls back to the sandbox's own commits with the reason logged.
-	if c.prSignedCommits != nil && c.prSignedCommits() {
+	if c != nil && c.prSignedCommits != nil && c.prSignedCommits() {
 		signed := c.reauthorBranchSigned(ctx, PRRequest{Repo: repo, Head: head, Base: base, Title: title, Body: body, Agent: agent})
 		// Tests build bare Clients without a logger; the PR never depends on
 		// the logging, and neither may panic.

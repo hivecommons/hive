@@ -457,10 +457,11 @@ func (s *Server) handleMeetingsWS(w http.ResponseWriter, r *http.Request) {
 // returned, only whether they are set. Settings, Meetings controls
 // meetings.enabled, meetings.vexa.url, the Vexa tenant key
 // (meetings.vexa.api_key_file), the Discord bot token
-// (meetings.discord.token_file) and the transcription service token
-// (meetings.transcribe_token_file) and the TTS service token
-// (meetings.tts_token_file); the other meetings keys are shown
-// read-only.
+// (meetings.discord.token_file), the transcription service token
+// (meetings.transcribe_token_file), the TTS service token
+// (meetings.tts_token_file) and the project-docs workspace
+// (meetings.docs_kapa.site_id, .url and its API key); the other meetings
+// keys are shown read-only.
 type MeetingsSettings struct {
 	Enabled            bool   `json:"enabled"`
 	EnabledEnvOverride bool   `json:"enabled_env_override,omitempty"`
@@ -470,7 +471,13 @@ type MeetingsSettings struct {
 	DiscordTokenSet    bool   `json:"discord_token_set"`
 	TranscribeTokenSet bool   `json:"transcribe_token_set"`
 	TTSTokenSet        bool   `json:"tts_token_set"`
-	RestartRequired    bool   `json:"restart_required,omitempty"`
+	// DocsKapaSiteID and DocsKapaURL are the project-docs workspace the
+	// persona asks documentation questions (meetings.docs_kapa); the site
+	// id is never a secret.
+	DocsKapaSiteID string `json:"docs_kapa_site_id"`
+	DocsKapaURL    string `json:"docs_kapa_url"`
+	DocsKapaKeySet bool   `json:"docs_kapa_key_set"`
+	RestartRequired bool  `json:"restart_required,omitempty"`
 	// SpekModel is the model Spektacular live mode would use (never a key).
 	SpekModel string            `json:"spek_model"`
 	Effective map[string]string `json:"effective"`
@@ -487,6 +494,13 @@ type meetingsSettingsRequest struct {
 	// TTSToken is the TTS service token Quorum speaks Discord replies
 	// with (QUORUM_TTS_TOKEN_FILE).
 	TTSToken *string `json:"tts_token,omitempty"`
+	// DocsKapaSiteID and DocsKapaURL set the project-docs workspace
+	// (meetings.docs_kapa.site_id / url).
+	DocsKapaSiteID *string `json:"docs_kapa_site_id,omitempty"`
+	DocsKapaURL    *string `json:"docs_kapa_url,omitempty"`
+	// DocsKapaAPIKey is the kapa.ai API key (write-only; an empty string
+	// clears it).
+	DocsKapaAPIKey *string `json:"docs_kapa_api_key,omitempty"`
 }
 
 // meetingsSecretSet reports whether a secret resolves to a value, without
@@ -511,6 +525,9 @@ func (s *Server) meetingsSettings(ctx context.Context, m config.MeetingsConfig) 
 		DiscordTokenSet:    meetingsSecretSet(ctx, m.DiscordToken),
 		TranscribeTokenSet: meetingsSecretSet(ctx, m.TranscribeToken),
 		TTSTokenSet:        meetingsSecretSet(ctx, m.TTSToken),
+		DocsKapaSiteID:     m.DocsKapaSiteID(),
+		DocsKapaURL:        m.DocsKapaURL(),
+		DocsKapaKeySet:     meetingsSecretSet(ctx, m.DocsKapaAPIKey),
 		SpekModel:          s.meetingsSpekModel(ctx),
 		Effective: map[string]string{
 			"meetings.quorum.binary":                     m.QuorumBinary(),
@@ -534,6 +551,9 @@ func (s *Server) meetingsSettings(ctx context.Context, m config.MeetingsConfig) 
 			"meetings.budget.max_tokens_per_hour":        strconv.Itoa(m.Budget.MaxTokensPerHourOrDefault()),
 			"meetings.budget.max_tokens_per_day":         strconv.Itoa(m.Budget.MaxTokensPerDayOrDefault()),
 			"meetings.budget.max_intents_per_meeting":    strconv.Itoa(m.Budget.MaxIntentsPerMeetingOrDefault()),
+			"meetings.docs_kapa.site_id":                 m.DocsKapaSiteID(),
+			"meetings.docs_kapa.url":                     m.DocsKapaURL(),
+			"meetings.docs_kapa.api_key_file":            m.DocsKapaAPIKeyFile(),
 			"meetings.llm.mode":                          m.LLM.Mode,
 			"meetings.llm.endpoint":                      m.LLM.Endpoint,
 			"meetings.llm.model":                         m.LLM.Model,
