@@ -279,6 +279,26 @@ func (s *Server) handleCost(w http.ResponseWriter, r *http.Request) {
 	jsonResponse(w, resp)
 }
 
+// handleCostReconcile serves GET /api/cost/reconcile, the ADR-0027 phase P4
+// (#21096) read-only reconciliation report: wire versus transcript deltas per
+// agent and per model with reason buckets. It is diagnostic only (it changes no
+// total and gates nothing) and it does not exist unless the operator enabled
+// the wire ledger knob and the ledger file exists, in which case the collector
+// built the report on its last scan. With the knob off the route returns 404 so
+// nothing new appears for operators who have not opted in.
+func (s *Server) handleCostReconcile(w http.ResponseWriter, r *http.Request) {
+	if s.deps == nil || s.deps.Tokens == nil {
+		jsonError(w, "wire reconciliation report unavailable: no token collector", http.StatusNotFound)
+		return
+	}
+	report := s.deps.Tokens.WireReconcileReport()
+	if report == nil {
+		jsonError(w, "wire reconciliation report unavailable: the wire ledger knob is off or no wire ledger exists", http.StatusNotFound)
+		return
+	}
+	jsonResponse(w, report)
+}
+
 // costOutcomeCounts picks the divisor for the per-unit tiles: the collector's
 // hive-attributed count whenever one exists — fresh, stale or partial — and
 // the persisted merged-by-hive counter only when no attributed count has

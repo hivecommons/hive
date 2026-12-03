@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-03 (v5.423.1)
+
+### Fixed
+
+- A contributor hub no longer logs repeated `[contribute-ws] activity rename failed ... no such file or directory` warnings when several contributors join or leave at once: activity-feed saves are now serialized and each stages through its own temp file, so concurrent saves stop renaming a shared `activity.json.tmp` out from under each other and the newest feed is always the one committed ([#21138](https://github.com/hivecommons/hive/issues/21138)).
+
 ## 2026-12-03 (v5.423.0)
 
 ### Added
