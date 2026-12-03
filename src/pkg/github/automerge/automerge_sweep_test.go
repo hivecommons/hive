@@ -3128,6 +3128,12 @@ func serveUnprotectedSweepBase(w http.ResponseWriter, r *http.Request) bool {
 }
 
 func newAutoMergeSweepClient(apiURL string) *Engine {
+	// #21152: the REST 404 negative cache is process-wide and keyed by
+	// host:port. httptest hands out ephemeral ports that the kernel reuses for
+	// a later test, so a 404 cached against a previous test's server would be
+	// replayed against this one and fail a request the mock answers 200 to.
+	// Clear it as this test's server starts.
+	hgithub.ResetREST404NegativeCacheForTest()
 	client := hgithub.NewClient("token", "acme", []string{"widget"}, nil, apiURL)
 	client.SetAppBotLogin(testHiveAppBotLogin)
 	// Audit F3: the sweep fails CLOSED without an authorizer, so every test

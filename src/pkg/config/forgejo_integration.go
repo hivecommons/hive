@@ -315,9 +315,9 @@ func (c *ForgejoIntegrationConfig) ContributorIdentityKey(contributor string) (s
 }
 
 // ContributorIdentityLogins lists every per-contributor Forgejo login, for the
-// sweeps and claim gate that must treat contributor identities as relay
-// accounts rather than trusted people. The shared ContributorLogin is not
-// included; callers that need it add it separately.
+// sweeps that must not treat a contributor's automerge label, approval or
+// authored PR as a trusted person's (#20827, #21125). The shared
+// ContributorLogin is not included; callers that need it add it separately.
 func (c *ForgejoIntegrationConfig) ContributorIdentityLogins() []string {
 	if c == nil {
 		return nil
