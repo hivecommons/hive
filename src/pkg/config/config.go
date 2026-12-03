@@ -336,6 +336,11 @@ type Config struct {
 	// by the caller, and zero means "use the declared replicas". Written
 	// via SetReviewerAutoscaleActive.
 	ReviewerAutoscaleActive int `yaml:"-" json:"-"`
+	// ScannerAutoscaleActive is the scanner autoscaler's current target
+	// replica count for the scanner lane (hivecommons/hive#21236).
+	// Runtime-only, like ReviewerAutoscaleActive. Written via
+	// SetScannerAutoscaleActive.
+	ScannerAutoscaleActive int `yaml:"-" json:"-"`
 }
 
 // WorkflowConfig is the `workflow:` block (hivecommons/hive#17620).
@@ -8074,13 +8079,20 @@ func (c *Config) ExpandAgentReplicas() error {
 			delete(c.Agents, name)
 		}
 	}
-	autoscaled := ""
+	reviewerLane := ""
 	if c.Review.Reviewers.Autoscale.Enabled {
-		autoscaled = c.ReviewerAutoscaleAgent()
+		reviewerLane = c.ReviewerAutoscaleAgent()
+	}
+	scannerLane := ""
+	if c.Scanner.Autoscale.Enabled {
+		scannerLane = c.ScannerAutoscaleAgent()
 	}
 	effectiveReplicas := func(name string, agent AgentConfig) int {
-		if autoscaled != "" && name == autoscaled {
+		if reviewerLane != "" && name == reviewerLane {
 			return c.reviewerAutoscaleReplicaCount(agent.Replicas)
+		}
+		if scannerLane != "" && name == scannerLane {
+			return c.scannerAutoscaleReplicaCount(agent.Replicas)
 		}
 		return normalizeReplicaCount(agent.Replicas)
 	}
@@ -9576,6 +9588,10 @@ func (c SharedCIRerunConfig) IsEnabled() bool {
 
 // ScannerConfig tunes the pre-dispatch guards (hivecommons/hive#14799).
 type ScannerConfig struct {
+	// Autoscale lets the scanner lane grow and shrink with its unclaimed
+	// stage/010-actionable backlog instead of running a fixed replica count
+	// (hivecommons/hive#21236). Off by default.
+	Autoscale ScannerAutoscaleConfig `yaml:"autoscale,omitempty" json:"autoscale,omitzero"`
 	// SkipIssuesWithOpenPR refuses every automated claim on an issue that an
 	// OPEN pull request already links with a closing keyword (`Fixes #N`,
 	// `Closes #N`, `Resolves #N`), checked live against the forge rather

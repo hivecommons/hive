@@ -135,6 +135,8 @@ Aggregation rules are deterministic:
 6. Every delivered perspective approving while some the PR is owed have not reported yields `incomplete`: not merge-eligible, not a human hold, with a reason naming the missing perspectives (`review coverage incomplete: missing docs-currency`). An incomplete head stays in the dispatcher: only the missing perspectives are re-asked (under `pending_ttl` / `max_redispatch`), never the ones whose reports already exist. The exception is a head that already holds a settled non-approve verdict (`requires_human`, `changes_requested` or `reject`): an incomplete re-review of the same head does not replace it. The artifact keeps the prior decision, its findings or question and its `recorded_at`, so the dispatcher never sees `incomplete` for that head — a `requires_human` head keeps taking the human-hold path and stays at 085, and a `changes_requested` or `reject` head stays on the fix path (rather than dropping back to 050 to re-ask the missing perspectives) until a complete replacement review lands. When the stale entries expire under `pending_ttl`, the whole perspective set is asked again for that head, not just the missing ones (hivecommons/hive#12878). Before this state existed a reviewer kick that died after its peers had reported left the head on a `requires_human` hold that no re-dispatch could clear (hivecommons/hive#12045).
 7. Any other non-unanimous result requires human review.
 
+A `requires_human` report that asserts no findings and says the review could not run for a hive-side reason (a credential, token or quota failure, for example `reason=token_cache_unavailable` from a missing per-agent GitHub token) is a `review_error`, not a judgement (hivecommons/hive#21213). Its perspective counts as not reported, so rule 3 does not apply: when the other reports leave the head `incomplete`, the aggregate carries `review_error: true` and `review_error_perspectives`, stays off the Decide band, and drops any human hold an earlier reading recorded. The planner re-asks the failed perspectives after a backoff of 15 minutes, doubling per failure on the same head up to 4 hours (`review_errors` in the dispatch state). From the third failure on a head, each new failure is logged as a hive health warning for the operator; the head is retried, never handed to the repo maintainer.
+
 One exception to rules 2–3: on a **hive superseding PR** (the App's own PR declaring `Supersedes #N`, `PerspectiveReport.hive_superseding`) a `requires_human` — security-sensitive included — becomes `changes_requested` and enters the fix cycle, because the owner's rule is that such PRs auto-merge with no operator decision; only the fix cap, a `reject`, or the stage engine's hard stops (sentinel, hold, red CI, unresolvable conflict) hand it to a person. `auto_merge.hive_superseding.auto_merge: false` turns this off. See [hive-merge.md](hive-merge.md#hive-authored-superseding-prs-auto-merge).
 
 Out-of-scope findings alone are normalized to an approving perspective for aggregation and confidence. They remain in the structured record, but they never lower the verdict or the 0–5 confidence score for the PR.
@@ -596,6 +598,41 @@ review:
 **What a dynamic replica is.** Nothing new: the controller raises or lowers the lane's materialised replica count and the ordinary `ExpandAgentReplicas` path creates `reviewer-3`, `reviewer-4` … with the same role, prompt, beads directory, scoped token, tmux pane and cadence key as a configured `reviewer-2`. The planner, kick governor, dashboard agent list and token cache cannot tell them apart. The entrypoint pre-creates the per-agent user and token cache for every name up to `max`, so a replica added at 03:00 can read its token. The declared `replicas:` only seeds the initial count (clamped into `[min, max]`) and is what is persisted; the live count survives a config reload and is never written to `hive.yaml`.
 
 **Observability.** One log line per decision — `reviewer autoscale: 2→3 reason=backlog=7 oldest=41m0s`, `reviewer autoscale: 3→2 drain reviewer-3 reason=idle for 5 cycles`, `reviewer autoscale: 3→2 retire reviewer-3 reason=idle`, `reviewer autoscale: 2→3 blocked by cpu`. `/api/status.reviewerAutoscale` carries `enabled`, `agent`, `min`, `max`, `current`, `target`, `draining`, `backlog`, `oldestWait`, the streaks and `lastDecision`; the Agents section shows the lane's reviewer count with an *auto* badge (replicas show *auto* / *draining*) whose tooltip carries the last decision. The knobs live in Settings → Review Gate → Reviewers → *Scale reviewers with the backlog* (owner only; `PUT /api/config/review` sub-object `reviewer_autoscale`).
+
+### Scanner autoscale (`scanner.autoscale`)
+
+The scanner lane is the other queue-bound agent: one replica serialises every triage, fix dispatch and claim behind one long turn, so a watched repo can leave `stage/010-actionable` issues waiting 30–60 minutes with an idle queue behind them. `scanner.autoscale` ([#21236](https://github.com/hivecommons/hive/issues/21236)) grows and shrinks the lane with that backlog. It reuses the reviewer controller, guard order and drain semantics unchanged; it is off by default.
+
+```yaml
+scanner:
+  autoscale:
+    enabled: true
+    min: 1
+    max: 4                       # capped at the replicas limit (5)
+    target_backlog_per_scanner: 2
+    scale_up_cycles: 2
+    scale_down_cycles: 5
+    cooldown: 5m
+    cpu_per_scanner: 1.0
+    mem_per_scanner_mb: 2048
+```
+
+**Demand.** Each governor cycle the unclaimed `stage/010-actionable` issues are the backlog, aged across cycles by repo and number. The demand set excludes, by construction:
+
+- issues already claimed by **any** holder, including another scanner replica (`claimed_by` in the enumeration snapshot);
+- issues wearing a `hold`/`do-not-merge/hold` family label, or a hard-suppress park (`needs-human`, a `needs-*decision`, `needs-spec`, `stage/017`, close-verify);
+- trackers (`[Tracker]`, `kind/tracker`, a task-list body), which are decomposed rather than worked; and
+- issues assigned to a different lane.
+
+Oldest wait is therefore the age of the longest-waiting *unclaimed* issue, not the issue's own age.
+
+**Scale-up and scale-down.** The same controller and the same refusal names as the reviewer lane, in the same order: `at-max`, `cooldown`, `saturated`, `provider-budget`, `provider-headroom`, then `cpu` / `memory` (the reviewer lane additionally has `max-parallel-reviews`, which has no scanner analogue). The lane is behind when the backlog exceeds `target_backlog_per_scanner` × active scanners, or when the oldest wait is older than the `stage/010-actionable` dwell. Idle for `scale_down_cycles` drains the highest-numbered replica: the cadence kick skips it (`scanner-2 (scanner-autoscale draining)`), it is never interrupted mid-turn, and it is retired only once its turn ends. Demand returning undrains it instead of adding a fresh replica.
+
+**Claim safety and API budget.** Two scanners can be kicked the same snapshot of issues in one cycle, but the claim gate is atomic across replicas: the hub's single claims ledger evaluates admission and inserts the claim under one mutex (`pkg/claims.Ledger.Claim`), so exactly one replica records `OutcomeClaimed` and the other records `OutcomeHeld`. The per-issue dispatch gate (`IssueStartBlockReason` → `openPRLinkBlockReason`) additionally refuses a claim when an open PR already links the issue, so two replicas cannot open competing fixes for the same issue; separate issues that touch the same files are ordinary merge conflicts handled by CI and the rebase lane. The GitHub API budget is per base lane, shared by replicas, so scaling up does not multiply the hourly allowance (see [runtime-and-quota.md](operator-reference/runtime-and-quota.md#github-api-quota)).
+
+**What a dynamic replica is.** Identical to the reviewer lane: `ExpandAgentReplicas` materialises `scanner-2`, `scanner-3`, … with the same role, prompt, beads directory, scoped token, tmux pane and cadence key family as a configured replica, and the entrypoint pre-creates the per-agent user and token cache for every name up to `max`. The declared `replicas:` seeds the initial count (clamped into `[min, max]`) and is what persists; the live count survives a config reload and is never written to `hive.yaml`.
+
+**Observability.** One log line per decision — `scanner autoscale: 1→2 reason=backlog=7 oldest=41m0s`, `scanner autoscale: 2→1 drain scanner-2 reason=idle for 5 cycles`, `scanner autoscale: 1→2 blocked by cpu`. `/api/status.scannerAutoscale` carries `enabled`, `agent`, `min`, `max`, `current`, `target`, `draining`, `backlog`, `oldestWait`, the streaks and `lastDecision`; the Agents section shows the lane's scanner count with an *auto* badge (replicas show *auto* / *draining*) whose tooltip carries the last decision. Settings exposure for the scanner knobs is not yet in the Review Gate form; set them in `hive.yaml` (or the config API) for now.
 
 ### Pending-review expiry (`review.pending_ttl`, `review.max_redispatch`)
 

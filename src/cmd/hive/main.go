@@ -1170,6 +1170,7 @@ func (b *boot) wireBootClosures() {
 			},
 			StageEngineStatus:       func() stageengine.Status { return stageEngineStatus(b.cfg, b.ghClient, b.logger) },
 			ReviewerAutoscaleStatus: func() autoscale.Status { return reviewerAutoscaler.Status() },
+			ScannerAutoscaleStatus:  func() autoscale.Status { return scannerAutoscaler.Status() },
 			ReviewEvents:            b.reviewEvents,
 			WebhookWake:             b.webhookWakeFunc(),
 			SweepNudge:              b.sweepNudgeFunc(),
@@ -3493,6 +3494,7 @@ func (b *boot) bootSupervision() {
 	if b.cfg.Governor.Rotation.Enabled {
 		b.rotationMgr = rotation.NewManager(b.cfg.Governor.Rotation)
 		reviewerAutoscaler.SetHeadroomReporter(b.rotationMgr)
+		scannerAutoscaler.SetHeadroomReporter(b.rotationMgr)
 		// Publish normalized readings to where the contributor quota guard reads
 		// them (kubestellar/hive#6967), off the rotation manager's own probe
 		// loop and the operator's configured provider→backends map.
@@ -4504,6 +4506,9 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 		stopWriteCounters := b.githubProxy.StartWriteCounterPersistence(proxy.WriteCountersPath)
 		b.preShutdownHooks.add("flush-write-counters", stopWriteCounters)
 		b.githubProxy.SetAgentGitHubBudgetConfig(b.cfg.AgentGitHubAPIHourlyCap, b.cfg.GitHubAgentReserveFloor)
+		// A replica spends its base lane's hourly budget, so autoscaling a
+		// lane never multiplies the API allowance (hivecommons/hive#21236).
+		b.githubProxy.SetAgentGitHubBudgetIdentity(b.cfg.BaseAgentName)
 		if b.agentMgr != nil {
 			b.githubProxy.SetAgentGitHubBudgetNudgeFunc(b.agentMgr.SendGitHubAPIBudgetNudge)
 		}

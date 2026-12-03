@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -25,6 +26,9 @@ const (
 	fakeError     = "error"
 	// fakeSlow answers after half a second, so turns overlap.
 	fakeSlow = "slow"
+	// fakeAssistantOnly sends no partial deltas: a whole assistant message
+	// per turn, as a CLI without partial messages does.
+	fakeAssistantOnly = "assistantonly"
 )
 
 // fakeTokensPerTurn is what the fake charges per turn: 10+5+3 plus 20 cache
@@ -56,7 +60,15 @@ while IFS= read -r line; do
   esac
   instr=no
   case "$line" in *"<instructions>"*) instr=yes ;; esac
+  if [ "` + behaviour + `" = "` + fakeAssistantOnly + `" ]; then
+    echo '{"type":"assistant","message":{"content":[{"type":"text","text":"reply '$n' pid '$$'"}]}}'
+    echo '{"type":"result","subtype":"success","is_error":false,"result":"reply '$n' pid '$$' instr '$instr'","usage":{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":3,"cache_read_input_tokens":20}}'
+    continue
+  fi
   echo '{"type":"assistant","message":{"content":[]}}'
+  echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"reply '$n' "}}}'
+  echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"pid '$$'"}}}'
+  echo '{"type":"assistant","message":{"content":[{"type":"text","text":"reply '$n' pid '$$'"}]}}'
   echo '{"type":"result","subtype":"success","is_error":false,"result":"reply '$n' pid '$$' instr '$instr'","usage":{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":3,"cache_read_input_tokens":20}}'
 done
 `
@@ -152,7 +164,7 @@ func TestCLISessionStreamingTurns(t *testing.T) {
 	for _, want := range [][]string{
 		{"-p"}, {"--tools", ""}, {"--strict-mcp-config"}, {"--disable-slash-commands"}, {"--setting-sources", ""},
 		{"--settings", claudeNoHooksSettings}, {"--no-session-persistence"}, {"--system-prompt", cliSystemPrompt},
-		{"--input-format", "stream-json"}, {"--output-format", "stream-json"}, {"--verbose"},
+		{"--input-format", "stream-json"}, {"--output-format", "stream-json"}, {"--verbose"}, {"--include-partial-messages"},
 		{"--model", config.DefaultMeetingsClaudeCLIModel},
 	} {
 		if !containsSeq(argv, want) {
@@ -188,6 +200,59 @@ func containsSeq(list, seq []string) bool {
 		}
 	}
 	return false
+}
+
+// A streamed turn reports the assistant's text as it arrives (the partial
+// deltas, not repeated by the whole assistant message), and still returns the
+// result event's reply.
+func TestCLISessionStreamsPartialText(t *testing.T) {
+	dir := t.TempDir()
+	c := cliConfig(t, dir, fakeOK)
+	c.System = "be brief"
+	c.Session = newSession(t, c)
+	var mu sync.Mutex
+	var got strings.Builder
+	reply, err := completeSessionStream(context.Background(), c, "hello", func(s string) {
+		mu.Lock()
+		got.WriteString(s)
+		mu.Unlock()
+	})
+	if err != nil || !strings.HasSuffix(reply, "instr yes") {
+		t.Fatalf("CompleteStream = %q %v", reply, err)
+	}
+	mu.Lock()
+	streamed := got.String()
+	mu.Unlock()
+	if streamed != "reply 1 pid "+strconv.Itoa(replyPID(t, reply)) {
+		t.Fatalf("streamed %q, want the deltas once", streamed)
+	}
+}
+
+// Without partial messages the turn arrives as one assistant message; that
+// text is the streamed text, and the result is not repeated into it.
+func TestCLISessionStreamsWholeAssistantMessages(t *testing.T) {
+	dir := t.TempDir()
+	c := cliConfig(t, dir, fakeAssistantOnly)
+	c.Session = newSession(t, c)
+	var got strings.Builder
+	reply, err := completeSessionStream(context.Background(), c, "hello", func(s string) { got.WriteString(s) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.String() != "reply 1 pid "+strconv.Itoa(replyPID(t, reply)) {
+		t.Fatalf("streamed %q", got.String())
+	}
+}
+
+// A nil callback behaves exactly like Complete.
+func TestCompleteStreamWithoutCallback(t *testing.T) {
+	dir := t.TempDir()
+	c := cliConfig(t, dir, fakeOK)
+	c.Session = newSession(t, c)
+	reply, err := CompleteStream(context.Background(), c, http.DefaultClient, "hi", nil)
+	if err != nil || !strings.HasPrefix(reply, "reply 1 ") {
+		t.Fatalf("CompleteStream = %q %v", reply, err)
+	}
 }
 
 // After RecycleTurns turns the process is replaced.

@@ -317,6 +317,10 @@ type DispatchState struct {
 	// rest of the list; the record is dropped once it is dispatched or
 	// settled.
 	Waits []ReviewWaitRecord `json:"review_waits,omitempty"`
+	// ReviewErrors counts, per head, the reviews that failed for a hive-side
+	// reason, which sets the backoff before the next retry
+	// (hivecommons/hive#21213). Dropped once the head gets a real verdict.
+	ReviewErrors []ReviewErrorRetry `json:"review_errors,omitempty"`
 }
 
 // ReviewWaitRecord is the durable form of ReviewWait: the per-head count of
@@ -582,7 +586,12 @@ type DispatchPlan struct {
 	// list because they had waited ReviewWaitStarvationCycles or more
 	// consecutive cycles for a reviewer. The caller logs each one.
 	Promoted []ReviewWaitRecord
-	State    DispatchState
+	// ReviewErrorEscalations are heads whose reviews failed for a hive-side
+	// reason ReviewErrorEscalateAfter or more times, reported once per new
+	// failure. The caller logs them as a hive health problem for the
+	// operator; they are retried, never handed to the repo maintainer.
+	ReviewErrorEscalations []ReviewErrorRetry
+	State                  DispatchState
 }
 
 // ReviewWait is one PR left waiting for a reviewer this cycle.
@@ -797,12 +806,23 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 						plan.expireHeadPending(pr, opts, deliveredHeads, now)
 					}
 					plan.expirePending(pr, opts, now)
+					if agg.ReviewError {
+						// A hive-side failure is not a decision for a person:
+						// drop any hold an earlier requires_human reading left,
+						// and re-ask the failed perspectives once the backoff
+						// has elapsed (hivecommons/hive#21213).
+						plan.State.Human = removeHiveSideFailureHolds(plan.State.Human, pr)
+						if !plan.reviewErrorRetryDue(pr, agg, now) {
+							continue
+						}
+					}
 				} else {
 					// A forced fix leaves the in-flight revisit's pending
 					// entries alone: the relay binds its verdicts to them.
 					if !forcedFix {
 						plan.State.Pending = removePendingForHead(plan.State.Pending, pr)
 					}
+					plan.State.ReviewErrors = removeReviewErrorsForHead(plan.State.ReviewErrors, pr)
 					if headsMode {
 						plan.acknowledgeSkippedDecision(pr, agg, opts, now)
 					}
@@ -2071,7 +2091,11 @@ func PendingReviewCompleted(p PendingReview, artifact Artifact) bool {
 		return false
 	}
 	_, reported := agg.Perspectives[p.Perspective]
-	if p.Decision {
+	if !reported && agg.ReviewError && !p.Decision && containsPerspective(agg.ReviewErrorPerspectives, p.Perspective) {
+		// The assignment ended in a hive-side failure. It is answered; the
+		// retry is a new dispatch after the backoff.
+		reported = true
+	} else if p.Decision {
 		reported = reported && agg.Decided && agg.Verdict != VerdictIncomplete
 	} else if p.Head != "" {
 		reported = containsHead(agg.Heads[p.Perspective], p.Head)
@@ -2216,6 +2240,13 @@ func pruneState(state DispatchState, prs []PullRequest, org string) DispatchStat
 		}
 	}
 	state.Waits = waits
+	var reviewErrors []ReviewErrorRetry
+	for _, r := range state.ReviewErrors {
+		if openHeads[reviewKey(r.Repo, r.Number, r.HeadSHA, "")] {
+			reviewErrors = append(reviewErrors, r)
+		}
+	}
+	state.ReviewErrors = reviewErrors
 	state = pruneReviewHeadState(state, openHeads)
 	return state
 }

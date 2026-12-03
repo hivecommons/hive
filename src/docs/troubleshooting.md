@@ -247,7 +247,12 @@ Look at `status`, `error`, `provision_attempt_at`, `provision_requeues`, and
 A break-glass config edit drained the Deployment and the restore did not fire
 ([#21167](https://github.com/hivecommons/hive/issues/21167)). The surgery flow
 records its restore target on the data volume at
-`/data/.config-surgery.json`, so recovery is deterministic:
+`/data/.config-surgery.json` and on the Deployment annotations
+(`hive.io/config-surgery-prior-replicas` and friends), so recovery is
+deterministic. First check whether the independent watchdog already handled it:
+`kubectl -n <namespace> get cronjob hive-surgery-watchdog` and its recent Jobs.
+It restores the Deployment once the recorded window passes. If it is absent or
+has not run, continue:
 
 1. Read the marker: `kubectl -n <namespace> exec <pod> -- cat /data/.config-surgery.json`
    (or run `hive config-surgery status` in a pod that mounts the volume). It

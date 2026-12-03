@@ -326,6 +326,13 @@ type Aggregate struct {
 	// the diff between the two heads, or (Trivial) the earlier verdict
 	// re-stamped without a session. nil is a full review.
 	Delta *DeltaReviewInfo `json:"delta,omitempty"`
+	// ReviewError marks an incomplete head whose ReviewErrorPerspectives
+	// failed for a hive-side reason (credential, token or quota) rather than
+	// being judged (hivecommons/hive#21213). Those perspectives count as not
+	// reviewed: the planner re-asks them after a backoff and the head is not
+	// a decision for a person.
+	ReviewError             bool          `json:"review_error,omitempty"`
+	ReviewErrorPerspectives []Perspective `json:"review_error_perspectives,omitempty"`
 }
 
 type PerspectiveFinding struct {
@@ -409,6 +416,13 @@ func ValidateReportFor(raw []byte, set PerspectiveSet) (*PerspectiveReport, erro
 }
 
 func AggregateReports(reports []PerspectiveReport, opts AggregateOptions) Aggregate {
+	if judged, failed := splitHiveSideFailures(reports); len(failed) > 0 {
+		return reviewErrorAggregate(judged, failed, opts, aggregateJudgedReports)
+	}
+	return aggregateJudgedReports(reports, opts)
+}
+
+func aggregateJudgedReports(reports []PerspectiveReport, opts AggregateOptions) Aggregate {
 	if usesReviewHeads(reports) {
 		return aggregateWithHeads(reports, opts)
 	}
@@ -1519,7 +1533,9 @@ func retainsOverIncomplete(v Verdict) bool {
 // Merging keeps the union. Freshly collected verdicts win for a given
 // repo/number/head-SHA/body-digest, except that incomplete coverage cannot
 // replace a settled non-approve verdict (requires_human,
-// changes_requested, reject). Previously recorded verdicts survive,
+// changes_requested, reject), unless the fresh aggregate is a review_error:
+// its reports say the head was never judged, so a requires_human stored from
+// them must not outlive the reclassification. Previously recorded verdicts survive,
 // and anything not re-confirmed within VerdictRetention is dropped.
 func CollectAndMerge(dir, path string, opts AggregateOptions, now time.Time) (Artifact, error) {
 	fresh, err := Collect(dir, opts)
@@ -1579,7 +1595,7 @@ func mergeCollected(fresh Artifact, dir, path string, now time.Time) (Artifact, 
 			// A slow older collection must not roll back a newer result.
 			continue
 		}
-		if prior, ok := merged[key]; ok && retainsOverIncomplete(prior.Verdict) && item.Verdict == VerdictIncomplete {
+		if prior, ok := merged[key]; ok && retainsOverIncomplete(prior.Verdict) && item.Verdict == VerdictIncomplete && !item.ReviewError {
 			// A re-review can arrive one perspective at a time. Missing
 			// reports do not withdraw a settled non-approve verdict (human
 			// decision and its question, fix cycle, or reject): doing so sends

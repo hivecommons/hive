@@ -404,3 +404,54 @@ func TestMeetingsSettings(t *testing.T) {
 		t.Fatal("boolString")
 	}
 }
+
+// TestMeetingsSettingsDurableURLs is the regression guard for the operational
+// gap found on 2026-12-03: a hosted spoke's transcribe/TTS/SearXNG endpoints
+// existed only as out-of-band `kubectl set env` values, were absent from the
+// hub's Deployment generator, and could not be saved from the dashboard. They
+// now persist to hive.yaml (on the /data PVC) through the same settings POST as
+// the Vexa URL, so they survive an image upgrade and a re-provision.
+func TestMeetingsSettingsDurableURLs(t *testing.T) {
+	s, deps := apiServer(t)
+	rec := meetingsOwnerPost(s, "/api/meetings/settings",
+		`{"transcribe_url":"http://transcribe:8000/","tts_url":"http://tts:8880/","persona_searxng_url":"http://searxng:8080/"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("post = %d %s", rec.Code, rec.Body.String())
+	}
+	var got MeetingsSettings
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.TranscribeURL != "http://transcribe:8000" || got.TTSURL != "http://tts:8880" || got.PersonaSearxngURL != "http://searxng:8080" {
+		t.Fatalf("response %+v", got)
+	}
+	if !got.RestartRequired {
+		t.Fatal("saving a URL must report restart_required")
+	}
+	if deps.Config.Meetings.TranscribeURL != "http://transcribe:8000" ||
+		deps.Config.Meetings.TTSURL != "http://tts:8880" ||
+		deps.Config.Meetings.Persona.SearxngURL != "http://searxng:8080" {
+		t.Fatalf("config not persisted: %+v", deps.Config.Meetings)
+	}
+	// An empty string clears a saved endpoint.
+	if rec := meetingsOwnerPost(s, "/api/meetings/settings", `{"tts_url":""}`); rec.Code != http.StatusOK {
+		t.Fatalf("clear = %d %s", rec.Code, rec.Body.String())
+	}
+	if deps.Config.Meetings.TTSURL != "" {
+		t.Fatalf("tts url not cleared: %q", deps.Config.Meetings.TTSURL)
+	}
+	// A bad URL is rejected before it reaches hive.yaml.
+	if rec := meetingsOwnerPost(s, "/api/meetings/settings", `{"transcribe_url":"ftp://x"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad url = %d", rec.Code)
+	}
+	// Env wins over the saved value, and the response says so, so the operator
+	// knows a deployment env var is shadowing the durable config.
+	t.Setenv("HIVE_MEETINGS_TRANSCRIBE_URL", "http://env-transcribe:9000")
+	rec = doOwnerGet(s, "/api/meetings/settings")
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.TranscribeURL != "http://env-transcribe:9000" || !got.TranscribeURLEnvOverride {
+		t.Fatalf("env override %+v", got)
+	}
+}

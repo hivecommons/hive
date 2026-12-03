@@ -370,7 +370,15 @@ func complete(ctx context.Context, c Config, hc *http.Client, prompt string) (st
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("meeting-llm: model returned %d", resp.StatusCode)
+		base := fmt.Errorf("meeting-llm: model returned %d", resp.StatusCode)
+		if resp.StatusCode == http.StatusTooManyRequests {
+			// A 429 names the reset in Retry-After or X-RateLimit-Reset;
+			// the body sometimes repeats the provider's sentence.
+			body, _ := io.ReadAll(io.LimitReader(resp.Body, maxCLIStderrBytes))
+			detail := "Retry-After: " + resp.Header.Get("Retry-After") + "\nX-RateLimit-Reset: " + resp.Header.Get("X-RateLimit-Reset") + "\n" + string(body)
+			return "", rateLimitError(c.Model, base, detail, time.Now())
+		}
+		return "", base
 	}
 	var cr chatResponse
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseBytes)).Decode(&cr); err != nil {

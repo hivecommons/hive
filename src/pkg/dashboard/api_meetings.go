@@ -471,6 +471,18 @@ type MeetingsSettings struct {
 	DiscordTokenSet    bool   `json:"discord_token_set"`
 	TranscribeTokenSet bool   `json:"transcribe_token_set"`
 	TTSTokenSet        bool   `json:"tts_token_set"`
+	// TranscribeURL, TTSURL and PersonaSearxngURL are the service endpoints
+	// Quorum and the persona reach out to. They are editable here so they are
+	// written to hive.yaml on the PVC instead of only existing as Deployment
+	// env: the PVC survives image upgrades and re-provisioning, a pod env var
+	// does not. The *_env_override flags say an HIVE_MEETINGS_*_URL variable is
+	// set and will shadow the saved value (env wins in config resolution).
+	TranscribeURL                string `json:"transcribe_url"`
+	TTSURL                       string `json:"tts_url"`
+	PersonaSearxngURL            string `json:"persona_searxng_url"`
+	TranscribeURLEnvOverride     bool   `json:"transcribe_url_env_override,omitempty"`
+	TTSURLEnvOverride            bool   `json:"tts_url_env_override,omitempty"`
+	PersonaSearxngURLEnvOverride bool   `json:"persona_searxng_url_env_override,omitempty"`
 	// DocsKapaSiteID, DocsKapaIntegrationID and DocsKapaURL are the
 	// project-docs workspace the persona asks documentation questions
 	// (meetings.docs_kapa); none of them is a secret.
@@ -495,6 +507,12 @@ type meetingsSettingsRequest struct {
 	// TTSToken is the TTS service token Quorum speaks Discord replies
 	// with (QUORUM_TTS_TOKEN_FILE).
 	TTSToken *string `json:"tts_token,omitempty"`
+	// TranscribeURL, TTSURL and PersonaSearxngURL are the non-secret service
+	// endpoints. Persisted to hive.yaml (not a Deployment env var) so they
+	// survive image upgrades; an empty string clears one.
+	TranscribeURL     *string `json:"transcribe_url,omitempty"`
+	TTSURL            *string `json:"tts_url,omitempty"`
+	PersonaSearxngURL *string `json:"persona_searxng_url,omitempty"`
 	// DocsKapaSiteID, DocsKapaIntegrationID and DocsKapaURL set the
 	// project-docs workspace (meetings.docs_kapa).
 	DocsKapaSiteID        *string `json:"docs_kapa_site_id,omitempty"`
@@ -519,19 +537,25 @@ func (s *Server) meetingsSettings(ctx context.Context, m config.MeetingsConfig) 
 	persona := m.Persona.Resolve()
 	actions := m.Persona.Actions.Resolve()
 	return MeetingsSettings{
-		Enabled:               m.IsEnabled(),
-		EnabledEnvOverride:    config.MeetingsEnabledEnvSet(),
-		Running:               h != nil && h.svc != nil,
-		VexaURL:               m.VexaURL(),
-		VexaKeySet:            meetingsSecretSet(ctx, m.VexaAPIKey),
-		DiscordTokenSet:       meetingsSecretSet(ctx, m.DiscordToken),
-		TranscribeTokenSet:    meetingsSecretSet(ctx, m.TranscribeToken),
-		TTSTokenSet:           meetingsSecretSet(ctx, m.TTSToken),
-		DocsKapaSiteID:        m.DocsKapaSiteID(),
-		DocsKapaIntegrationID: m.DocsKapaIntegrationID(),
-		DocsKapaURL:           m.DocsKapaURL(),
-		DocsKapaKeySet:        meetingsSecretSet(ctx, m.DocsKapaAPIKey),
-		SpekModel:             s.meetingsSpekModel(ctx),
+		Enabled:                      m.IsEnabled(),
+		EnabledEnvOverride:           config.MeetingsEnabledEnvSet(),
+		Running:                      h != nil && h.svc != nil,
+		VexaURL:                      m.VexaURL(),
+		VexaKeySet:                   meetingsSecretSet(ctx, m.VexaAPIKey),
+		DiscordTokenSet:              meetingsSecretSet(ctx, m.DiscordToken),
+		TranscribeTokenSet:           meetingsSecretSet(ctx, m.TranscribeToken),
+		TTSTokenSet:                  meetingsSecretSet(ctx, m.TTSToken),
+		TranscribeURL:                m.TranscribeURLOrEmpty(),
+		TTSURL:                       m.TTSURLOrEmpty(),
+		PersonaSearxngURL:            persona.SearxngURL,
+		TranscribeURLEnvOverride:     config.MeetingsTranscribeURLEnvSet(),
+		TTSURLEnvOverride:            config.MeetingsTTSURLEnvSet(),
+		PersonaSearxngURLEnvOverride: config.MeetingsPersonaSearxngURLEnvSet(),
+		DocsKapaSiteID:               m.DocsKapaSiteID(),
+		DocsKapaIntegrationID:        m.DocsKapaIntegrationID(),
+		DocsKapaURL:                  m.DocsKapaURL(),
+		DocsKapaKeySet:               meetingsSecretSet(ctx, m.DocsKapaAPIKey),
+		SpekModel:                    s.meetingsSpekModel(ctx),
 		Effective: map[string]string{
 			"meetings.quorum.binary":                     m.QuorumBinary(),
 			"meetings.quorum.listen":                     m.QuorumListen(),
@@ -540,6 +564,7 @@ func (s *Server) meetingsSettings(ctx context.Context, m config.MeetingsConfig) 
 			"meetings.delivery":                          m.DeliveryOrDefault(),
 			"meetings.voice_on_address":                  boolString(m.VoiceOnAddressEnabled()),
 			"meetings.listening_tone":                    boolString(m.ListeningToneEnabled()),
+			"meetings.stream_replies":                    boolString(m.StreamRepliesEnabled()),
 			"meetings.bot_name":                          m.BotNameOrDefault(),
 			"meetings.invite_policy":                     m.InvitePolicyOrDefault(),
 			"meetings.research_pool_size":                strconv.Itoa(m.ResearchPoolSizeOrDefault()),
@@ -622,12 +647,18 @@ func (s *Server) handleMeetingsSettingsGet(w http.ResponseWriter, r *http.Reques
 }
 
 // handleMeetingsSettingsPost (owner) updates meetings.enabled,
-// meetings.vexa.url and the project-docs workspace (meetings.docs_kapa) in
-// hive.yaml and writes the Vexa tenant key, the Discord bot token, the
-// transcription service token and the docs API key to their
-// keystore-sealed secret files (an empty string
-// clears one). The Quorum child and the meeting persona read them at boot,
-// so a change reports restart_required.
+// meetings.vexa.url, meetings.transcribe_url, meetings.tts_url,
+// meetings.persona.searxng_url and the project-docs workspace
+// (meetings.docs_kapa) in hive.yaml, and writes the Vexa tenant key, the
+// Discord bot token, the transcription service token and the docs API key to
+// their keystore-sealed secret files (an empty string clears one).
+//
+// The three service URLs are saved to hive.yaml on the /data PVC rather than
+// left as Deployment env vars: the PVC survives image upgrades and spoke
+// re-provisioning, while an out-of-band `kubectl set env` does not, and a
+// regenerated Deployment would otherwise lose the only copy. The Quorum child
+// and the meeting persona read them at boot, so a change reports
+// restart_required.
 func (s *Server) handleMeetingsSettingsPost(w http.ResponseWriter, r *http.Request) {
 	if !requireOwnerRole(w, r) {
 		return
@@ -648,6 +679,15 @@ func (s *Server) handleMeetingsSettingsPost(w http.ResponseWriter, r *http.Reque
 	if req.VexaURL != nil {
 		next.Vexa.URL = strings.TrimRight(strings.TrimSpace(*req.VexaURL), "/")
 	}
+	if req.TranscribeURL != nil {
+		next.TranscribeURL = strings.TrimRight(strings.TrimSpace(*req.TranscribeURL), "/")
+	}
+	if req.TTSURL != nil {
+		next.TTSURL = strings.TrimRight(strings.TrimSpace(*req.TTSURL), "/")
+	}
+	if req.PersonaSearxngURL != nil {
+		next.Persona.SearxngURL = strings.TrimRight(strings.TrimSpace(*req.PersonaSearxngURL), "/")
+	}
 	if req.DocsKapaSiteID != nil {
 		next.DocsKapa.SiteID = strings.TrimSpace(*req.DocsKapaSiteID)
 	}
@@ -663,7 +703,8 @@ func (s *Server) handleMeetingsSettingsPost(w http.ResponseWriter, r *http.Reque
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	changed := req.Enabled != nil || req.VexaURL != nil || req.DocsKapaSiteID != nil || req.DocsKapaIntegrationID != nil || req.DocsKapaURL != nil
+	changed := req.Enabled != nil || req.VexaURL != nil || req.DocsKapaSiteID != nil || req.DocsKapaIntegrationID != nil || req.DocsKapaURL != nil ||
+		req.TranscribeURL != nil || req.TTSURL != nil || req.PersonaSearxngURL != nil
 	if req.VexaAPIKey != nil {
 		if err := config.WriteMeetingsSecret(r.Context(), next.VexaAPIKeyFile(), *req.VexaAPIKey); err != nil {
 			jsonError(w, "saving the Vexa key: "+err.Error(), http.StatusInternalServerError)
@@ -705,6 +746,7 @@ func (s *Server) handleMeetingsSettingsPost(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	s.auditFromRequest(r, "meetings_settings", auditDetail("enabled", boolString(next.Enabled), "vexa_url", next.Vexa.URL,
+		"transcribe_url", next.TranscribeURL, "tts_url", next.TTSURL, "persona_searxng_url", next.Persona.SearxngURL,
 		"vexa_key_changed", boolString(req.VexaAPIKey != nil), "discord_token_changed", boolString(req.DiscordToken != nil),
 		"transcribe_token_changed", boolString(req.TranscribeToken != nil), "tts_token_changed", boolString(req.TTSToken != nil),
 		"docs_kapa_site_id", next.DocsKapa.SiteID, "docs_kapa_integration_id", next.DocsKapa.IntegrationID,

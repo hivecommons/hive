@@ -727,6 +727,15 @@ forgestate.enabled # yaml-only until readers migrate (#13373)
 forgestate.freshness_bound_s # yaml-only until readers migrate (#13373)
 forgestate.reconcile_interval_s # yaml-only until readers migrate (#13373)
 forgestate.search_budget # yaml-only until readers migrate (#13373)
+scanner.autoscale.cooldown # TODO #21236 (scanner-lane autoscale; Settings control pending)
+scanner.autoscale.cpu_per_scanner # TODO #21236 (scanner-lane autoscale; Settings control pending)
+scanner.autoscale.enabled # TODO #21236 (scanner-lane autoscale; Settings control pending)
+scanner.autoscale.max # TODO #21236 (scanner-lane autoscale; Settings control pending)
+scanner.autoscale.mem_per_scanner_mb # TODO #21236 (scanner-lane autoscale; Settings control pending)
+scanner.autoscale.min # TODO #21236 (scanner-lane autoscale; Settings control pending)
+scanner.autoscale.scale_down_cycles # TODO #21236 (scanner-lane autoscale; Settings control pending)
+scanner.autoscale.scale_up_cycles # TODO #21236 (scanner-lane autoscale; Settings control pending)
+scanner.autoscale.target_backlog_per_scanner # TODO #21236 (scanner-lane autoscale; Settings control pending)
 scanner.skip_issues_with_open_pr # open-PR dispatch guard (#14799); yaml-only
 security.sensitive_paths[] # TODO #15640
 self_experiments.scheduler.enabled # TODO #11854
@@ -838,3 +847,5 @@ agents.<key>.sandbox.substrate.broker.tls_cert_file # TODO #17933 (phase-3 broke
 agents.<key>.sandbox.substrate.broker.tls_key_file # TODO #17933 (phase-3 broker: operator-only TLS/issuer settings, edited in hive.yaml)
 agents.<key>.sandbox.substrate.broker.token_lifetime_s # TODO #17933 (phase-3 broker: operator-only TLS/issuer settings, edited in hive.yaml)
 tokens.wire_ledger.enabled # TODO #21093 (ADR-0027 P1 observation ledger: operator-only, edited in hive.yaml or HIVE_WIRE_USAGE_LEDGER; no Settings control yet)
+meetings.llm.backend_fallback # config/env-only until a Settings control lands; rate-limit fallback hardening (hivecommons/hive#21249)
+meetings.llm.rate_limit_cooldown_s # see meetings.llm.backend_fallback

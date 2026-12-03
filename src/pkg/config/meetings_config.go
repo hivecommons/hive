@@ -134,6 +134,7 @@ const (
 	MeetingsDeliveryEnv              = "HIVE_MEETINGS_DELIVERY"
 	MeetingsVoiceOnAddressEnv        = "HIVE_MEETINGS_VOICE_ON_ADDRESS"
 	MeetingsListeningToneEnv         = "HIVE_MEETINGS_LISTENING_TONE"
+	MeetingsStreamRepliesEnv         = "HIVE_MEETINGS_STREAM_REPLIES"
 	MeetingsBotNameEnv               = "HIVE_MEETINGS_BOT_NAME"
 	MeetingsInvitePolicyEnv          = "HIVE_MEETINGS_INVITE_POLICY"
 	MeetingsResearchPoolSizeEnv      = "HIVE_MEETINGS_RESEARCH_POOL_SIZE"
@@ -190,6 +191,10 @@ type MeetingsConfig struct {
 	// by voice and is about to answer. Nil defaults true; the only setting,
 	// there are no volume or sound options.
 	ListeningTone *bool `yaml:"listening_tone,omitempty" json:"listening_tone,omitempty"`
+	// StreamReplies speaks a spoken answer sentence by sentence while the
+	// model is still generating it. Nil defaults true; a model or session
+	// that cannot stream falls back to the ordinary reply.
+	StreamReplies *bool `yaml:"stream_replies,omitempty" json:"stream_replies,omitempty"`
 	// BotName is the display name the bot joins with.
 	BotName string `yaml:"bot_name,omitempty" json:"bot_name,omitempty"`
 	// InvitePolicy is who may send hive to a meeting. Only "owner".
@@ -317,6 +322,16 @@ type MeetingsLLMConfig struct {
 	// (hivecommons/hive#18517): one the hive's agents are configured with.
 	// Empty uses the backend most of the hive's agents run on.
 	Backend string `yaml:"backend,omitempty" json:"backend,omitempty"`
+	// BackendFallback is a second backend the persona answers with while
+	// Backend is rate-limited or its CLI fails (hivecommons/hive#21228):
+	// any supported meetings backend or configured model gateway. Empty
+	// means no fallback; a rate-limited call then gets the truthful
+	// rate-limited line instead of an answer.
+	BackendFallback string `yaml:"backend_fallback,omitempty" json:"backend_fallback,omitempty"`
+	// RateLimitCooldownS is how long Backend is passed over after a
+	// rate-limit failure that named no reset time. Zero means
+	// DefaultMeetingsLLMRateLimitCooldownS.
+	RateLimitCooldownS int `yaml:"rate_limit_cooldown_s,omitempty" json:"rate_limit_cooldown_s,omitempty"`
 	// Endpoint is an OpenAI-compatible base URL; empty uses governor.litellm.
 	Endpoint string `yaml:"endpoint,omitempty" json:"endpoint,omitempty"`
 	// Model is the model name; empty uses governor.litellm.default_model.
@@ -358,6 +373,9 @@ const (
 	// DefaultMeetingsLLMPerMeetingInFlight lets one meeting's persona work
 	// on a few requests at once.
 	DefaultMeetingsLLMPerMeetingInFlight = 3
+	// DefaultMeetingsLLMRateLimitCooldownS is how long the primary backend
+	// is passed over after a rate-limit failure that named no reset time.
+	DefaultMeetingsLLMRateLimitCooldownS = 300
 	// DefaultMeetingsLLMKeyFile and DefaultMeetingsAnthropicKeyFile are the
 	// keystore-sealed secret files.
 	DefaultMeetingsLLMKeyFile       = WritableSecretsDir + "/meetings_llm_api_key"
@@ -385,6 +403,10 @@ const (
 	// MeetingsLLMPerMeetingInFlightEnv overrides per_meeting_in_flight.
 	MeetingsLLMPerMeetingInFlightEnv = "HIVE_MEETINGS_LLM_PER_MEETING_IN_FLIGHT"
 	MeetingsLLMBackendEnv            = "HIVE_MEETINGS_LLM_BACKEND"
+	// MeetingsLLMBackendFallbackEnv overrides backend_fallback.
+	MeetingsLLMBackendFallbackEnv = "HIVE_MEETINGS_LLM_BACKEND_FALLBACK"
+	// MeetingsLLMRateLimitCooldownEnv overrides rate_limit_cooldown_s.
+	MeetingsLLMRateLimitCooldownEnv = "HIVE_MEETINGS_LLM_RATE_LIMIT_COOLDOWN_S"
 )
 
 // ResolvedMeetingsLLM is the effective meetings model. Keys are secrets;
@@ -418,6 +440,12 @@ type ResolvedMeetingsLLM struct {
 	// CLI is the completion-profile launch settings on the agent-backend
 	// backend.
 	CLI ResolvedMeetingsCLI
+	// BackendFallback names the backend the persona answers with while the
+	// primary is rate-limited or failing; empty means none.
+	BackendFallback string
+	// RateLimitCooldownS is how long the primary is passed over after a
+	// rate-limit failure that named no reset time.
+	RateLimitCooldownS int
 }
 
 // Label is the panel's one-line description of the model in use.
@@ -460,6 +488,10 @@ func (c *Config) ResolveMeetingsLLM(ctx context.Context) ResolvedMeetingsLLM {
 	}
 	r.PerMeetingInFlight = min(r.MaxInFlight,
 		meetingsEnvInt(MeetingsLLMPerMeetingInFlightEnv, l.PerMeetingInFlight, DefaultMeetingsLLMPerMeetingInFlight))
+	// The fallback is resolved separately (ResolveMeetingsFallback), but its
+	// name and the cooldown travel with the primary so callers see them.
+	r.BackendFallback = strings.ToLower(meetingsEnvString(MeetingsLLMBackendFallbackEnv, l.BackendFallback, ""))
+	r.RateLimitCooldownS = meetingsEnvInt(MeetingsLLMRateLimitCooldownEnv, l.RateLimitCooldownS, DefaultMeetingsLLMRateLimitCooldownS)
 	if mode == MeetingsLLMModeAgentBackend || mode == MeetingsLLMModeClaudeCLI {
 		return c.resolveMeetingsAgentBackend(ctx, mode, r)
 	}
@@ -553,6 +585,20 @@ func MeetingsEnabledEnvSet() bool {
 	return ok
 }
 
+// MeetingsTranscribeURLEnvSet reports whether HIVE_MEETINGS_TRANSCRIBE_URL is
+// set. Env wins over meetings.transcribe_url (meetingsEnvString), so the
+// dashboard surfaces this rather than silently saving a value a deployment env
+// var will shadow.
+func MeetingsTranscribeURLEnvSet() bool {
+	return strings.TrimSpace(os.Getenv(MeetingsTranscribeURLEnv)) != ""
+}
+
+// MeetingsTTSURLEnvSet reports whether HIVE_MEETINGS_TTS_URL is set and would
+// therefore override meetings.tts_url.
+func MeetingsTTSURLEnvSet() bool {
+	return strings.TrimSpace(os.Getenv(MeetingsTTSURLEnv)) != ""
+}
+
 // QuorumBinary returns the Quorum bundle or executable path.
 func (m MeetingsConfig) QuorumBinary() string {
 	return meetingsEnvString(MeetingsQuorumBinaryEnv, m.Quorum.Binary, DefaultMeetingsQuorumBinary)
@@ -643,6 +689,16 @@ func (m MeetingsConfig) ListeningToneEnabled() bool {
 		return v
 	}
 	return m.ListeningTone == nil || *m.ListeningTone
+}
+
+// StreamRepliesEnabled reports whether a spoken answer is said sentence by
+// sentence while the model generates it. Default true; the streaming path
+// falls back to the ordinary reply when the model or session cannot stream.
+func (m MeetingsConfig) StreamRepliesEnabled() bool {
+	if v, ok := parseBoolEnv(MeetingsStreamRepliesEnv); ok {
+		return v
+	}
+	return m.StreamReplies == nil || *m.StreamReplies
 }
 
 // BotNameOrDefault returns the bot display name: meetings.bot_name (env
@@ -867,6 +923,7 @@ func (m MeetingsConfig) Validate() error {
 		{"meetings.llm.timeout_ms", m.LLM.TimeoutMS},
 		{"meetings.llm.max_in_flight", m.LLM.MaxInFlight},
 		{"meetings.llm.per_meeting_in_flight", m.LLM.PerMeetingInFlight},
+		{"meetings.llm.rate_limit_cooldown_s", m.LLM.RateLimitCooldownS},
 	} {
 		if f.v < 0 {
 			return fmt.Errorf("%s must not be negative (got %d)", f.key, f.v)
