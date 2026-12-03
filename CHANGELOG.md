@@ -11,6 +11,23 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-03 (v5.430.0)
+
+### Added
+
+- Betty answers without her name when the meeting is just her and one person (auto-detected from the meeting's participants, always on for companion meetings, `meetings.persona.one_on_one`), and "pause", "just listen", "be quiet for a bit" or "stop responding" silence her - transcript and research continue - until her name, "resume" or "I'm back".
+
+### Changed
+
+- crux: the GitHub proxy, push broker and upstream proxy now share one loopback-host check, so case, `*.localhost` and IPv4-mapped forms are treated the same in all three.
+
+### Fixed
+
+- The ACMM pack preflight's GitHub App permission rows now link directly to the installation's settings page on the forge (github.com or the GHE host) instead of describing the navigation in prose, so accepting updated App permissions is one click rather than a hunt (#21216). A row that could not read the installation's permissions also names the underlying cause — a stale or removed installation id reads differently from a suspended installation — and still links to the configured installation's page, which is where such problems get fixed.
+- Recover provisioning jobs lost to a hub restart: startup reconciliation requeues records still provisioning with no attempt marker, and the watcher requeues never-attempted records instead of failing them with `provisioning timed out` (#21226).
+- Hosted pod health: the hub's poller no longer reports "No hive pods" while a Ready pod runs when an older Deployment pod template lacks the `hive-id` label. It falls back to `app=hive` in the hive's own namespace and reports "pods present but missing hive-id label" instead, and at startup the hub labels existing pods (never patching the template, so no rolling restart) while recording a durable note that the template still needs a maintenance-window fix (#21227).
+- The cadence reviewer no longer re-reads a whole pull request from scratch on every push and repeats the notes it already made. When a head moves, `${PR_LIST}` now marks the row `[hive-reviewed-earlier: <verdict>@<sha>]` (the verdict and head the hive last judged) instead of dropping the mark entirely, and the shipped `reviewer-queue` policy tells the reviewer to read the compare from that head and re-check its prior findings rather than restating unchanged ones. A prior `reject` gets no earlier mark, so a rewritten approach is still read in full. Motivated by torch-spyre/spyre-inference#1816, where one PR collected eleven full reviews that kept raising the same two non-blocking notes.
+
 ## 2026-12-03 (v5.429.0)
 
 ### Added
