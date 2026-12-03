@@ -18,12 +18,16 @@ import (
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 )
 
-// TestMain disables the GitHub startup burst pacing for this package: the
-// tests drive a local server and expect each collect round to finish promptly,
-// which the production 2s /search gap would defeat.
+// TestMain disables the /search spacing of the shared GitHub pacer for this
+// package: the tests drive a local server and expect each collect round to
+// finish promptly, which the production 2s gap would defeat. Setting
+// HIVE_GITHUB_SEARCH_MIN_GAP here would come too late: the pacer reads it
+// during package initialization, before TestMain runs (#21154).
 func TestMain(m *testing.M) {
-	os.Setenv("HIVE_GITHUB_SEARCH_MIN_GAP", "0")
-	os.Exit(m.Run())
+	restore := ghpkg.SetSearchMinGapForTest(0)
+	code := m.Run()
+	restore()
+	os.Exit(code)
 }
 
 // newFleetTestClient builds a github.Client pointed at a test server that
@@ -103,13 +107,19 @@ func TestFleetStatsCollector_StartCancels(t *testing.T) {
 	// test's initial collect by up to minutes.
 	origJitter := fleetStatsStartupJitterMax
 	fleetStatsStartupJitterMax = 0
-	defer func() { fleetStatsStartupJitterMax = origJitter }()
+	// A Cleanup, not a defer, so it runs after the Cleanup below has stopped
+	// the collector.
+	t.Cleanup(func() { fleetStatsStartupJitterMax = origJitter })
 
 	c := newFleetTestClient(t, map[string]int{"is:merged merged:>=": 1})
 	fc := NewFleetStatsCollector(c, "bot", "org", slog.Default())
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { fc.Start(ctx); close(done) }()
+	// Stop the collector even when a wait below fails, before the timing
+	// restores above run: a leaked goroutine from this test races the next
+	// test's writes to package-level timings under -race (#21154).
+	t.Cleanup(func() { cancel(); <-done })
 
 	// Wait until the up-front collect has completed (ready flips true) before
 	// cancelling, so the assertion isn't racing the initial GitHub call.
@@ -140,12 +150,12 @@ func TestFleetStatsCollector_TickerReCollects(t *testing.T) {
 	// test's initial collect by up to minutes.
 	origJitter := fleetStatsStartupJitterMax
 	fleetStatsStartupJitterMax = 0
-	defer func() { fleetStatsStartupJitterMax = origJitter }()
+	t.Cleanup(func() { fleetStatsStartupJitterMax = origJitter })
 
 	// Shrink the interval so the ticker branch fires within the test.
 	orig := fleetStatsCollectInterval
 	fleetStatsCollectInterval = 20 * time.Millisecond
-	defer func() { fleetStatsCollectInterval = orig }()
+	t.Cleanup(func() { fleetStatsCollectInterval = orig })
 
 	var hits int32
 	mux := http.NewServeMux()
@@ -180,6 +190,22 @@ func TestFleetStatsCollector_TickerReCollects(t *testing.T) {
 	}
 	cancel()
 	<-done
+}
+
+// TestFleetStatsCollector_SearchPacingDisabled guards TestMain: with the shared
+// pacer's 2s /search gap still on, a collect round (three searches) takes ~5s
+// and the Start and ticker tests race their deadlines (#21154). The pacer
+// refuses a search whose slot would miss the request deadline, so with the
+// gap on this collect cannot complete before its 2s deadline.
+func TestFleetStatsCollector_SearchPacingDisabled(t *testing.T) {
+	c := newFleetTestClient(t, map[string]int{"is:merged merged:>=": 1})
+	fc := NewFleetStatsCollector(c, "bot", "org", slog.Default())
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	fc.collect(ctx)
+	if _, ready := fc.Snapshot(); !ready {
+		t.Fatal("collect under a 2s deadline did not complete: /search pacing is still on in this package")
+	}
 }
 
 func TestFleetStatsCollector_CollectError(t *testing.T) {
