@@ -505,13 +505,18 @@ var ompLoginScreenLineRe = regexp.MustCompile(`^\s*(?:Setup step \d+ of \d+|Sign
 // failure still reaches the normal login detector.
 var loginExpiryWarningRe = regexp.MustCompile(`(?i)^\s*(?:⚠\x{FE0F}?\s*)?your login (?:expires|will expire) (?:in [^·\r\n]+|soon)\s*·\s*run /login to renew\s*$`)
 
+// Copilot CLI's optional Connectors warning (#21144) says a saved GitHub
+// authorization lacks one plugin permission; inference still works. Match the
+// whole warning so other Connectors lines and real failures still count.
+var connectorsPermissionWarningRe = regexp.MustCompile(`(?i)^\s*(?:[!⚠]\x{FE0F}?\s*)?run /login again to use connectors\.\s*your saved github authorization is missing the write:plugin_gateway_connections permission\.?\s*$`)
+
 // lineHasLoginDirective reports whether a line both mentions "/login" AND
 // carries an imperative requiring authentication, rather than optional renewal.
 func lineHasLoginDirective(line string) bool {
 	if !strings.Contains(line, "/login") {
 		return false
 	}
-	if loginExpiryWarningRe.MatchString(line) {
+	if loginExpiryWarningRe.MatchString(line) || connectorsPermissionWarningRe.MatchString(line) {
 		return false
 	}
 	lower := strings.ToLower(line)
