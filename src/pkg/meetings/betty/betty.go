@@ -279,6 +279,18 @@ type timedLine struct {
 // New builds an engine; Start runs it.
 func New(s Settings, d Deps) *Engine {
 	s = s.withDefaults()
+	// A persona whose sources include the project docs answers within a
+	// wider retrieval window: the docs answer is generated on the service's
+	// side, slower than a fact API (direct_docs.go). Only a question the
+	// docs source asks about waits for it.
+	for _, r := range d.Retrievers {
+		if _, ok := r.(DocsRetriever); ok {
+			if s.RetrieveTimeout < DefaultDocsRetrieveTimeout {
+				s.RetrieveTimeout = DefaultDocsRetrieveTimeout
+			}
+			break
+		}
+	}
 	if d.Now == nil {
 		d.Now = time.Now
 	}

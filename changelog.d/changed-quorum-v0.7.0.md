@@ -1,0 +1,1 @@
+- The bundled quorum moves to v0.7.0: the Discord audio watchdog (a stalled voice connection is rejoined once and the meeting fails loudly instead of freezing silently) and say's confirm:false, which hive's streaming replies build on.

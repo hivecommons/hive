@@ -1198,6 +1198,18 @@ func TestIsBenignMessageInferenceModelNotConfigured(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#21139: a 403 page from a load balancer in front of the
+// inference gateway is an operator access-policy condition.
+func TestIsBenignMessageInferenceRefusedBeforeGateway(t *testing.T) {
+	const msg = "inference request refused in front of the gateway"
+	if !IsBenignMessage(msg) || LogFedClass(msg) != "" {
+		t.Errorf("edge refusal %q reportable", msg)
+	}
+	if IsBenignMessage("inference upstream error") || LogFedClass("inference upstream error") != ClassInferenceUpstreamError {
+		t.Error("gateway error no longer reported as inference_upstream_error")
+	}
+}
+
 func TestIsBenignMessageRebaseAttemptsExhausted(t *testing.T) {
 	for _, msg := range []string{
 		"rebase attempts exhausted; leaving the conflict to a person",
