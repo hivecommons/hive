@@ -680,6 +680,46 @@ func ParseReferencedIssues(text, defaultRepo string) []ClaimedRef {
 var branchIssuePattern = regexp.MustCompile(`(?i)(?:^|[/_-])(?:issue[/_-]?|fix[/_-]|gh[/_-])?(\d+)(?:[/_-]|$)`)
 var branchDatePattern = regexp.MustCompile(`(?:^|[/_-])(?:19|20)\d{2}(?:\d{4}|[/_-]\d{2}[/_-]\d{2})(?:[/_-]|$)`)
 
+// issueOrPRLinkPattern is a link to an issue or pull request on any forge
+// host: https://host/owner/repo/issues/N or https://host/owner/repo/pull/N.
+var issueOrPRLinkPattern = regexp.MustCompile(`(?i)https?://[^\s/]+/([\w.-]+)/([\w.-]+)/(?:issues|pull)/(\d+)\b`)
+
+// branchIssueClaim is the issue number the PR's head branch names, as a
+// claim on repo (hivecommons/hive#21211). text is the PR's title and body.
+// The guess is dropped when text names the same number in another
+// repository (`owner/other#N` or a link to other's issue or PR N): on
+// `consumer-validation/actions-812` whose body says it validates
+// `projectbluefin/actions#812`, 812 is that repository's number, and reading
+// it as repo#812 made the supersession sweep call the PR a duplicate of
+// whatever closed repo#812.
+func branchIssueClaim(pr *gh.PullRequest, repo, text string) (int, bool) {
+	n, ok := issueFromBranchName(headRef(pr))
+	if !ok || namesNumberInOtherRepo(text, repo, n) {
+		return 0, false
+	}
+	return n, true
+}
+
+// namesNumberInOtherRepo reports whether text carries an owner/repo#n
+// reference or an issue/PR link numbered n whose repository is not repo.
+// repo may be bare ("hive") or qualified ("hivecommons/hive").
+func namesNumberInOtherRepo(text, repo string, n int) bool {
+	if text == "" || n <= 0 {
+		return false
+	}
+	for _, m := range issueRefPattern.FindAllStringSubmatch(text, -1) {
+		if num, err := strconv.Atoi(m[2]); err == nil && num == n && m[1] != "" && !sameRepoRef(m[1], repo, "") {
+			return true
+		}
+	}
+	for _, m := range issueOrPRLinkPattern.FindAllStringSubmatch(text, -1) {
+		if num, err := strconv.Atoi(m[3]); err == nil && num == n && !sameRepoRef(m[1]+"/"+m[2], repo, "") {
+			return true
+		}
+	}
+	return false
+}
+
 // headRef returns the PR's head branch name, guarding the nested pointers.
 func headRef(pr *gh.PullRequest) string {
 	if pr == nil || pr.GetHead() == nil {
@@ -848,9 +888,11 @@ func claimsFromPR(pr *gh.PullRequest, repo string, identity HiveIdentity, now ti
 	// that into a strong claim — which is what let SyncIssuePRClaimLabels
 	// give #12025 a GitHub closing link onto #12005 and arm auto-close on
 	// merge. The issue falls through to the reference tier below instead.
+	// branchIssueClaim also drops the guess when the PR names the same
+	// number in another repository (hivecommons/hive#21211).
 	referencedRefs := ParseReferencedIssues(text, repo)
 	if len(refs) == 0 {
-		if n, ok := issueFromBranchName(headRef(pr)); ok && !referencesIssue(referencedRefs, repo, n) {
+		if n, ok := branchIssueClaim(pr, repo, text); ok && !referencesIssue(referencedRefs, repo, n) {
 			refs = []ClaimedRef{{Repo: repo, Issue: n}}
 			refsAreClosing = false
 		}

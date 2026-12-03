@@ -508,7 +508,7 @@ func closeOnMergePRClaimsIssue(pr *gh.PullRequest, prRepo, issueRepo string, iss
 	if closeOnMergePRRefsIssue(pr, prRepo, issueRepo, issue) {
 		return false
 	}
-	if n, ok := issueFromBranchName(headRef(pr)); ok && n == issue && strings.EqualFold(prRepo, issueRepo) {
+	if n, ok := branchIssueClaim(pr, prRepo, pr.GetTitle()+"\n"+pr.GetBody()); ok && n == issue && strings.EqualFold(prRepo, issueRepo) {
 		return true
 	}
 	return false
