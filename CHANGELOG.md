@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-03 (v5.432.0)
+
+### Added
+
+- The meetings transcription, TTS and persona web-search endpoints can now be saved from Settings, Meetings and are written to `hive.yaml` on the hive's `/data` PVC (`meetings.transcribe_url`, `meetings.tts_url`, `meetings.persona.searxng_url`), so they survive image upgrades and a re-provisioned Deployment. Previously only the Vexa URL was editable there; the other three lived only as out-of-band deployment env vars that the hub's provisioning template never emitted, so a regenerated Deployment could silently drop them and meetings would fall back to defaults. The panel now also marks a field when a `HIVE_MEETINGS_*_URL` env var is shadowing the saved value; remove the env var after saving so the PVC config is authoritative.
+
+### Fixed
+
+- A review that failed for a hive-side reason (a missing per-agent GitHub token such as `reason=token_cache_unavailable`, a refused credential, or a spent quota) is no longer stored as a final `requires_human` verdict that parks the PR on a maintainer's Decide band until its head moves. The failed perspectives now count as not reviewed (`review_error`), any hold from the earlier reading is dropped, and the planner re-asks them after a backoff of 15 minutes that doubles per failure up to 4 hours; from the third failure on one head the governor logs a hive health warning for the operator instead of handing the PR to the maintainer (#21213).
+
 ## 2026-12-03 (v5.431.0)
 
 ### Added
