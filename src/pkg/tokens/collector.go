@@ -279,7 +279,10 @@ type Collector struct {
 	logger         *slog.Logger
 	mu             sync.RWMutex
 	latest         *AggregateSummary
-	errorStreaks   map[string]int
+	// wireReport is the last scan's ADR-0027 P4 reconciliation report (read-only,
+	// diagnostic). nil unless the wire ledger was active for that scan.
+	wireReport   *WireReconcileReport
+	errorStreaks map[string]int
 	// claudeTreeErrs is the last error logged per Claude session tree, so a
 	// persistent failure (an unreadable per-UID tree, #19307) is logged once
 	// when it starts and once when it clears, not on every 30s scan.
@@ -521,7 +524,18 @@ func (c *Collector) scan() {
 	// Merge the wire ledger last: every transcript tree is in agg, so the
 	// per-agent precedence rule sees the complete transcript side.
 	if wireActive {
+		// ADR-0027 phase P4 (#21096): snapshot the transcript side and build the
+		// read-only reconciliation report BEFORE the merge mutates agg. The
+		// report changes no total and gates nothing; it is diagnostic only.
+		report := buildWireReconcileReport(agg, wireRows)
+		c.mu.Lock()
+		c.wireReport = report
+		c.mu.Unlock()
 		mergeWireLedger(agg, wireRows, c.logger)
+	} else {
+		c.mu.Lock()
+		c.wireReport = nil
+		c.mu.Unlock()
 	}
 
 	// Link subagent sessions merged from different trees (a parent in the
@@ -603,6 +617,16 @@ func (c *Collector) Summary() *AggregateSummary {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.latest
+}
+
+// WireReconcileReport returns the last scan's ADR-0027 phase P4 reconciliation
+// report, or nil when the wire ledger was not active (the knob is off, or no
+// ledger file exists yet). The report is read-only and diagnostic: it never
+// changes a total and gates nothing. Callers must not mutate the returned value.
+func (c *Collector) WireReconcileReport() *WireReconcileReport {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.wireReport
 }
 
 // AgentErrorStreaks returns the per-agent consecutive model-call failure
