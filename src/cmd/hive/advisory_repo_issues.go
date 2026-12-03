@@ -5,14 +5,64 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/advisory"
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/effects"
 	"github.com/hivecommons/hive/pkg/github"
 )
+
+// advisoryBuildFooter assembles the public build/instructions footer stamped on
+// an advisory digest (#21202). Version and commit come from the same
+// ldflag-stamped build info that --version and the dashboard report, so no new
+// environment variable is introduced. Role is the governor: it renders the
+// aggregate digest even though the findings originate from many agents.
+// Instructions are the kick templates of the hive's enabled agents plus the
+// ACMM level; Hash is a stable digest of the same agent→template pairs, so the
+// comment can be traced to the exact instruction set that shaped it.
+//
+// Everything here is public and non-identifying (version, commit, role, template
+// file names, ACMM level). The digest is posted on a public issue, so this must
+// never carry hostnames, cluster names or user names.
+func advisoryBuildFooter(cfg *config.Config) (advisory.BuildInfo, advisory.InstructionsInfo) {
+	build := advisory.BuildInfo{
+		Version: reportedVersion(),
+		Commit:  gitShort,
+		Role:    "governor",
+	}
+	info := advisory.InstructionsInfo{}
+	if cfg == nil {
+		return build, info
+	}
+	info.ACMMLevel = inferACMMLevel(cfg)
+	agents := cfg.EnabledAgents()
+	if len(agents) == 0 {
+		return build, info
+	}
+	pairs := make([]string, 0, len(agents))
+	templates := make(map[string]struct{}, len(agents))
+	for name, a := range agents {
+		tmpl := strings.TrimSpace(a.KickTemplate)
+		if tmpl == "" {
+			tmpl = "default"
+		}
+		pairs = append(pairs, name+"="+tmpl)
+		templates[tmpl] = struct{}{}
+	}
+	sort.Strings(pairs)
+	names := make([]string, 0, len(templates))
+	for t := range templates {
+		names = append(names, t)
+	}
+	sort.Strings(names)
+	info.Name = strings.Join(names, ", ")
+	info.Hash = effects.StableDigest(pairs...)
+	return build, info
+}
 
 // Opt-in per-repo advisory reports (#18448). By default a hive keeps exactly
 // one Hive Advisory Report, in the primary repo (#18568). When the owner turns

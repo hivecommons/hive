@@ -1576,6 +1576,7 @@ func runEvalCycle(
 					"repo", primaryRepo, "issue", issueNum)
 			}
 
+			buildInfo, instrInfo := advisoryBuildFooter(cfg)
 			md := advisory.FormatDigestMarkdown(digest, advisory.DigestOptions{
 				MaxFindings:  digestOpts.MaxFindings,
 				ShowAll:      digestOpts.ShowAll,
@@ -1584,6 +1585,8 @@ func runEvalCycle(
 				PrimaryRepo:  repoName,
 				Advice:       hiveAdvice,
 				DashboardURL: advisoryDashboardOrigin(cfg),
+				Build:        buildInfo,
+				Instructions: instrInfo,
 			})
 			// The routing/classification decisions live in
 			// publishAdvisoryDigest (#7232); only the effects are wired here.

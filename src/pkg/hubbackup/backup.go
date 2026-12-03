@@ -237,12 +237,12 @@ func ResolveKeyWithSource(cfg *config.BackupConfig) ([]byte, string, error) {
 	if err != nil {
 		// The decode error from hex reports the offending BYTE, so it is
 		// deliberately not wrapped in: it would echo part of the key.
-		return nil, "", fmt.Errorf("backup encryption key (%s) must be %d hex characters (%d-byte AES-256 key)",
-			source, aesKeySize*2, aesKeySize)
+		return nil, "", fmt.Errorf("backup encryption key (%s) must be %d hex characters (%d-byte AES-256 key); %s — regenerate with: openssl rand -hex 32",
+			source, aesKeySize*2, aesKeySize, backupKeyShape(raw))
 	}
 	if len(key) != aesKeySize {
-		return nil, "", fmt.Errorf("backup encryption key (%s) decoded to %d bytes, want %d (AES-256)",
-			source, len(key), aesKeySize)
+		return nil, "", fmt.Errorf("backup encryption key (%s) decoded to %d bytes, want %d (AES-256); %s — regenerate with: openssl rand -hex 32",
+			source, len(key), aesKeySize, backupKeyShape(raw))
 	}
 	return key, source, nil
 }

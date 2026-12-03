@@ -495,6 +495,75 @@ func TestMeasureUsageStatfs(t *testing.T) {
 	}
 }
 
+// A network mount's statfs inodes count the exported filesystem, which one
+// server can share between many hives. The file count must come from the
+// hive's own tree while the bytes stay the filesystem's (hivecommons/hive#21229).
+func TestMeasureUsageNetworkMountCountsOwnTree(t *testing.T) {
+	old := statfs
+	t.Cleanup(func() { statfs = old })
+	// Every export on the server reports the same 4.6M inodes.
+	statfs = func(string) (fsStat, error) {
+		return fsStat{TotalBytes: 210241585152, UsedBytes: 114539102208, UsedInodes: 4636034, Network: true}, nil
+	}
+	root := t.TempDir()
+	for i := 0; i < 3; i++ {
+		write(t, filepath.Join(root, "d", string(rune('a'+i))), "x")
+	}
+	u, err := MeasureUsage(root, 0, 0, testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// root + d + three files.
+	if u.Files != 5 || u.Source != SourceStatfsWalk {
+		t.Fatalf("file count did not come from the hive's tree: %+v", u)
+	}
+	if u.Bytes != 114539102208 || u.CapacityBytes != 210241585152 {
+		t.Fatalf("bytes should still be the filesystem's: %+v", u)
+	}
+	// The walk cap is reported as a lower bound.
+	u, err = MeasureUsage(root, 0, 2, testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !u.Partial || u.Files != 2 {
+		t.Fatalf("walk cap not applied: %+v", u)
+	}
+}
+
+// An unreadable root must not read as an empty volume.
+func TestMeasureUsageNetworkMountFallsBackWhenWalkFails(t *testing.T) {
+	old := statfs
+	t.Cleanup(func() { statfs = old })
+	statfs = func(string) (fsStat, error) {
+		return fsStat{TotalBytes: 1000, UsedBytes: 900, UsedInodes: 42, Network: true}, nil
+	}
+	u, err := MeasureUsage(filepath.Join(t.TempDir(), "missing"), 0, 0, testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.Files != 42 || u.Source != SourceStatfs || u.Partial {
+		t.Fatalf("failed walk should fall back to the shared count: %+v", u)
+	}
+}
+
+// statfs arithmetic saturates instead of wrapping: an 8 EiB export reports
+// f_blocks*bsize == 2^63, which used to become a negative capacity
+// (hivecommons/hive#21229).
+func TestStatfsSaturates(t *testing.T) {
+	if got := satMul(8796093022208, 1<<20); got != maxInt64 {
+		t.Fatalf("satMul overflow = %d, want %d", got, maxInt64)
+	}
+	if got := satMul(200502, 1<<20); got != 210241585152 {
+		t.Fatalf("satMul normal = %d", got)
+	}
+	if got := satSub(9223372036854775807, 9223372036853001657); got != 1774150 {
+		t.Fatalf("satSub = %d", got)
+	}
+	if got := satSub(10, 11); got != 0 {
+		t.Fatalf("satSub negative = %d", got)
+	}
+}
+
 func TestMeasureUsageWalkCap(t *testing.T) {
 	forceWalk(t)
 	root := t.TempDir()

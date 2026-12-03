@@ -1,0 +1,1 @@
+- Betty answers without her name when the meeting is just her and one person (auto-detected from the meeting's participants, always on for companion meetings, `meetings.persona.one_on_one`), and "pause", "just listen", "be quiet for a bit" or "stop responding" silence her - transcript and research continue - until her name, "resume" or "I'm back".

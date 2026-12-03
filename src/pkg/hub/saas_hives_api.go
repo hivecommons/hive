@@ -1664,30 +1664,7 @@ func (s *HubServer) handleCreateHive(w http.ResponseWriter, r *http.Request) {
 	// Queued, not spawned: execution is bounded hub-wide and per cluster so a
 	// provisioning burst cannot stampede kubectl/OCI (see provision_queue.go).
 	enqueueProvision(targetCluster, func() {
-		h := &provisionHiveRecord
-		cluster := s.clusterForHive(h)
-		if cluster == nil {
-			h.Status = "error"
-			h.Error = "no cluster config available"
-			if saveErr := saveSaaSHive(h); saveErr != nil {
-				s.logger.Warn("failed to persist hive error status", "hive_id", hiveID, "error", saveErr)
-			}
-			s.logger.Error("no cluster config for provisioning", "hive_id", hiveID, "cluster_id", h.ClusterID)
-			return
-		}
-		if err := provisionHive(h, &provisionReq, cluster, s.appKeysByAppID(), s.logger); err != nil {
-			h.Status = "error"
-			h.Error = err.Error()
-			if saveErr := saveSaaSHive(h); saveErr != nil {
-				s.logger.Warn("failed to persist hive error status", "hive_id", hiveID, "error", saveErr)
-			}
-			s.logger.Warn("hosted hive provision failed", "hive_id", hiveID, "error", err)
-			return
-		}
-		h.Status = "provisioning"
-		if saveErr := saveSaaSHive(h); saveErr != nil {
-			s.logger.Warn("failed to persist hive provisioning status", "hive_id", hiveID, "error", saveErr)
-		}
+		s.runProvisionJob(&provisionHiveRecord, &provisionReq)
 	})
 
 	w.Header().Set("Content-Type", "application/json")

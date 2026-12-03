@@ -31,6 +31,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/hivecommons/hive/crux/internal/netutil"
 )
 
 // Environment variable names. HIVE_UPSTREAM_PROXY_HOSTS and
@@ -239,7 +241,7 @@ func (s *Selector) ProxyFor(hostport string) *url.URL {
 			return nil
 		}
 	}
-	loopback := isLoopbackHost(host)
+	loopback := netutil.IsLoopbackHost(host)
 	if len(s.hosts) == 0 {
 		if loopback {
 			return nil
@@ -528,14 +530,6 @@ func normalizeHost(hostport string) string {
 	}
 	h = strings.Trim(h, "[]")
 	return strings.TrimSuffix(strings.ToLower(h), ".")
-}
-
-func isLoopbackHost(host string) bool {
-	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
-		return true
-	}
-	addr, err := netip.ParseAddr(host)
-	return err == nil && addr.Unmap().IsLoopback()
 }
 
 // ---- process-wide default --------------------------------------------------

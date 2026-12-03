@@ -11,10 +11,11 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptrace"
-	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"github.com/hivecommons/hive/crux/internal/netutil"
 )
 
 // hostNeedsMITM decides whether a GitHub-family host must be TLS-intercepted
@@ -186,7 +187,7 @@ func (p *GitHubProxy) handleTransparentTLS(conn net.Conn, peeked []byte) {
 	if reason := p.transparentSNIRefusal(host, guardName); reason != "" {
 		// Loopback is a client that ignored NO_PROXY, as in refuseTunnel:
 		// refused without counting a violation.
-		if isLoopbackHost(host) {
+		if netutil.IsLoopbackHost(host) {
 			p.logger.Debug("proxy: transparent TLS to loopback refused", "agent", agentName, "sni", host, "reason", reason)
 			return
 		}
@@ -603,7 +604,7 @@ func (p *GitHubProxy) forwardPlainDirect(conn net.Conn, r *http.Request) {
 				"the hive proxy refused this plain HTTP forward: %s\n", policyDenied)
 			return
 		}
-		if isLoopbackHost(r.URL.Host) {
+		if netutil.IsLoopbackHost(r.URL.Host) {
 			p.logger.Debug("proxy: plain HTTP forward to loopback failed", "agent", agentName, "url", r.URL.String(), "error", err, "hint", "client should bypass the proxy for loopback; NO_PROXY")
 		} else {
 			p.logger.Warn("proxy: plain HTTP forward failed", "agent", agentName, "url", r.URL.String(), "error", err)
@@ -640,18 +641,4 @@ func (p *GitHubProxy) refusePlainForward(conn net.Conn, r *http.Request, agentNa
 	_, _ = fmt.Fprintf(conn, "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n"+
 		"the hive proxy does not forward plain HTTP to %s addresses (%s); set %s=true to allow it\n",
 		denied.reason, denied.target, plainForwardAllowPrivateEnv)
-}
-
-// isLoopbackHost reports whether a host or host:port refers to the loopback interface.
-func isLoopbackHost(hostport string) bool {
-	host := hostport
-	if h, _, err := net.SplitHostPort(hostport); err == nil {
-		host = h
-	}
-	host = strings.Trim(host, "[]")
-	if strings.EqualFold(host, "localhost") {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
 }
