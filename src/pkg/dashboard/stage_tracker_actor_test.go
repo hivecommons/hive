@@ -198,3 +198,19 @@ func TestStageTrackerLinkedPRDrawnUnder(t *testing.T) {
 		}
 	}
 }
+
+// An unclaimed 010 issue covered by an open PR the snapshot does not list has
+// no PR row to take an actor from, so it must read as idle, not scanner-owned.
+func TestStageTrackerResolveActorsUnlistedCoveringPR(t *testing.T) {
+	since := time.Now()
+	items := []StageTrackerItem{{
+		Repo: "r", Kind: "issue", Number: 1, Stage: stagelabels.Actionable.Number(), Actor: "its PR", StageSince: since,
+		StageActor: &StageTrackerActor{Kind: StageActorClanker},
+		LinkedPRs:  []StageTrackerLinkedPR{{Number: 50}},
+	}}
+	stageTrackerResolveActors(items)
+	got := items[0].StageActor
+	if got == nil || got.Kind != StageActorNone || !strings.Contains(got.Why, "covered by PR #50, which is not in this snapshot") {
+		t.Fatalf("issue covered by an unlisted PR: actor = %+v", got)
+	}
+}
