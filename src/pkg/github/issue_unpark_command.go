@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -365,9 +366,7 @@ func (c *Client) SweepIssueUnparkCommands(ctx context.Context, opts IssueUnparkS
 					acted, err := c.replyPRApproveCommand(ctx, repo, owner, repoName, issue, cutoff, opts.PRApproveReply)
 					if err != nil {
 						// One PR's failure must not stop un-parking for the rest of the pass.
-						if c.logger != nil {
-							c.logger.Warn("unpark sweep skipped PR approve reply", "repo", repo, "pr", issue.GetNumber(), "error", err)
-						}
+						c.logUnparkSweepSkip("unpark sweep skipped PR approve reply", repo, "pr", issue.GetNumber(), err)
 						result.Skipped++
 						continue
 					}
@@ -431,6 +430,40 @@ func (c *Client) SweepIssueUnparkCommands(ctx context.Context, opts IssueUnparkS
 		}
 	}
 	return result, nil
+}
+
+// unparkSweepSkipTransient reports whether a sweep step's read failed for a
+// transient transport reason — a timeout, cancellation, rate-limit refusal or
+// 5xx — that the next sweep pass retries with nothing lost. The reply marker is
+// written only after the read succeeds, so a skipped pass drops no reply and
+// the step is not a hive defect (hivecommons/hive#21143). A permission (401,
+// 403), not-found (404) or malformed-response error is not transient and stays
+// reportable.
+func unparkSweepSkipTransient(err error) bool {
+	if err == nil {
+		return false
+	}
+	// A shutdown cancellation is not a defect; the sweep simply stops.
+	if errors.Is(err, context.Canceled) {
+		return true
+	}
+	return isRetryableGitHubError(err)
+}
+
+// logUnparkSweepSkip logs one sweep step skipped by a failed GitHub read. A
+// transient read is logged at Debug: the step is retried on the next pass, and
+// a slow GitHub API otherwise filed one unclassified_error_repeated report per
+// call site (hivecommons/hive#21143). Any other error stays a WARN that the
+// repeated-error feed still sees.
+func (c *Client) logUnparkSweepSkip(msg, repo, key string, number int, err error) {
+	if c == nil || c.logger == nil {
+		return
+	}
+	if unparkSweepSkipTransient(err) {
+		c.logger.Debug(msg+" (transient; retrying next sweep)", "repo", repo, key, number, "error", err)
+		return
+	}
+	c.logger.Warn(msg, "repo", repo, key, number, "error", err)
 }
 
 // resolveLabelApproval picks the label-approval resolver: the sweep option

@@ -37,6 +37,38 @@ revoked profiles. `/api/contributors` exposes the underlying per-profile
 `abandoned` and `abandoned_prs` data. These counters are independent of
 Completed/Failed task counts and do not change contributor trust tiers.
 
+## Forgejo contributor identities
+
+`hive forge contributor-identity` manages `forgejo.integration.contributor_identities`
+([#21072](https://github.com/hivecommons/hive/issues/21072)). Forgejo has no API
+that creates an authorized integration, so create the user and the
+one-repository integration with `forgejo admin user create` and
+`forgejo admin user create-authorized-integration` first, then run the command
+where the hive runs (it needs the config, the signing key and the Forgejo
+token):
+
+```sh
+hive forge contributor-identity set -contributor alice -login alice-forgejo \
+  -repo my-org/my-repo -audience <audience>   # validate, then write the config
+hive forge contributor-identity check          # re-run the hub's checks
+hive forge contributor-identity remove -contributor alice -repo my-org/my-repo
+```
+
+`set` mints a credential for the audience and runs the same `GET /user`
+identity, one-repository and no-other-repository-push checks the hub runs; it
+writes the config only when they pass. It never prints or stores the token,
+and it does not edit the config for `check` (read-only) or until `set` is
+given an audience. `remove` drops the mapping; revoke the integration in
+Forgejo separately. To rotate, create a new integration, `set` its audience,
+then delete the old integration. See
+[Per-contributor Forgejo identities](../forge-app-setup.md#per-contributor-forgejo-identities).
+
+A mapped per-contributor login now counts for claim and assignment, because it
+names one person ([#21125](https://github.com/hivecommons/hive/issues/21125)).
+It never counts for approvals, `lgtm`, automerge release or close-on-merge
+trust, including on its own authored PR. The shared `contributor_login` stays
+ignored for claims, exactly as before.
+
 ## Clanker MTTR and rework
 
 Two stats describe how ClankeR (Contributor Relay) clankers finish their work
