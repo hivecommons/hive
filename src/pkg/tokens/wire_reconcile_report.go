@@ -436,6 +436,9 @@ func sessionWindowOverlapped(sess SessionSummary, rows []wireLedgerRow, index ma
 // projectReconcilePairs renders the accumulated pairs into deterministic
 // per-agent and per-model rows and returns the models whose price is unknown.
 func projectReconcilePairs(pairs map[string]*reconcilePair) (byAgent, byModel []ReconcileRow, unknownPriceModels []string) {
+	byAgent = []ReconcileRow{}
+	byModel = []ReconcileRow{}
+	unknownPriceModels = []string{}
 	unknown := make(map[string]bool)
 
 	// Per-model rows: one model's splits summed across every pair, then priced

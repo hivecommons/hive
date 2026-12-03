@@ -125,7 +125,10 @@ func TestBuildWireReconcileReport_AllBuckets(t *testing.T) {
 	if alpha.DeltaTokens == nil || *alpha.DeltaTokens != 5 {
 		t.Errorf("alpha delta = %v, want 5", alpha.DeltaTokens)
 	}
-	if alpha.Winners[string(MeasureSourceReconciled)] != 1 || alpha.Winners[string(MeasureSourceTranscript)] != 2 || alpha.Winners[string(MeasureSourceWire)] != 0 {
+	// One reconciled winner (req-recon) and one transcript winner (req-overlap);
+	// session A2 is window-covered by that wire row, so it adds no separate
+	// winner, and neither does the reconciled session A1.
+	if alpha.Winners[string(MeasureSourceReconciled)] != 1 || alpha.Winners[string(MeasureSourceTranscript)] != 1 || alpha.Winners[string(MeasureSourceWire)] != 0 {
 		t.Errorf("alpha winners = %v", alpha.Winners)
 	}
 	if alpha.Buckets[ReconcileBucketReconciledRequestID] != 1 || alpha.Buckets[ReconcileBucketWindowOverlapTranscriptWins] != 1 {
