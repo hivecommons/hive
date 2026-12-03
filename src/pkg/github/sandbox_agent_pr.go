@@ -62,15 +62,19 @@ func (c *Client) createAgentPR(ctx context.Context, agent, repo, head, base, tit
 	// a skip falls back to the sandbox's own commits with the reason logged.
 	if c.prSignedCommits != nil && c.prSignedCommits() {
 		signed := c.reauthorBranchSigned(ctx, PRRequest{Repo: repo, Head: head, Base: base, Title: title, Body: body, Agent: agent})
-		if signed.Skipped != "" {
-			c.logger.Warn("sandbox agent PR: could not re-author the branch as a GitHub-signed commit; opening the PR on the sandbox's own commits",
-				slog.String("repo", repo), slog.String("head", head),
-				slog.String("agent", agent), slog.String("reason", signed.Skipped))
-		} else {
-			c.logger.Info("sandbox agent PR: head branch re-authored as one GitHub-signed commit by the App bot",
-				slog.String("repo", repo), slog.String("head", head),
-				slog.String("commit", signed.OID), slog.Int("replaced_commits", signed.Replaced),
-				slog.String("agent", agent))
+		// Tests build bare Clients without a logger; the PR never depends on
+		// the logging, and neither may panic.
+		if c.logger != nil {
+			if signed.Skipped != "" {
+				c.logger.Warn("sandbox agent PR: could not re-author the branch as a GitHub-signed commit; opening the PR on the sandbox's own commits",
+					slog.String("repo", repo), slog.String("head", head),
+					slog.String("agent", agent), slog.String("reason", signed.Skipped))
+			} else {
+				c.logger.Info("sandbox agent PR: head branch re-authored as one GitHub-signed commit by the App bot",
+					slog.String("repo", repo), slog.String("head", head),
+					slog.String("commit", signed.OID), slog.Int("replaced_commits", signed.Replaced),
+					slog.String("agent", agent))
+			}
 		}
 	}
 	res, err := create(ctx, repo, head, base, title, body)
