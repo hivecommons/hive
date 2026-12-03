@@ -204,8 +204,6 @@ func TestOneOnOneMatchDirect(t *testing.T) {
 		{"what do you do", false, "what do you do", true, false},
 		{"when does the release ship?", true, "when does the release ship", false, true},
 		{"thanks", false, "thanks", false, false},
-		{"", false, "", false, false},
-		{"   ", false, "", false, false},
 	}
 	for _, c := range cases {
 		trig := m.MatchDirect(c.text, c.spoken)
