@@ -62,6 +62,35 @@ const (
 	BillingBasisUnknown BillingBasis = "unknown"
 )
 
+// PRAttribution states whether a row's usage can be placed against pull
+// requests (ADR-0027 phase P3, hivecommons/hive#21095). It follows from the
+// measure source: only a transcript carries the per-message timing the repo
+// and work-item joins need, so wire-only usage is agent-level and is never
+// attributed to a PR.
+type PRAttribution string
+
+const (
+	// PRAttributionNone: wire-only usage. It counts in the agent's total but
+	// has no PR attribution and lands in the repo-cost wire_only bucket.
+	PRAttributionNone PRAttribution = "none"
+	// PRAttributionInferred: transcript (or reconciled) usage, eligible for
+	// the timing-inferred repo and work-item joins.
+	PRAttributionInferred PRAttribution = "inferred"
+)
+
+// PRAttributionFor maps a row's measure source onto its PR-attribution state.
+// An empty or total-level source returns "" so the field stays omitted on the
+// pre-P2 path (ledger off), keeping that payload byte-identical.
+func PRAttributionFor(source string) PRAttribution {
+	switch MeasureSource(source) {
+	case MeasureSourceWire:
+		return PRAttributionNone
+	case MeasureSourceTranscript, MeasureSourceReconciled:
+		return PRAttributionInferred
+	}
+	return ""
+}
+
 const (
 	wireLedgerDirName  = "wire-usage"
 	wireLedgerFileName = "ledger.jsonl"

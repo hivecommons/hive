@@ -64,6 +64,7 @@
     .cost-badge.est { background: rgba(255, 196, 0, 0.15); color: var(--yellow); border: 1px solid rgba(255, 196, 0, 0.4); }
     .cost-help { display: inline-flex; align-items: center; justify-content: center; width: 1.1em; height: 1.1em; margin-left: var(--sp-2); border-radius: var(--r-pill); border: var(--line-width) solid var(--muted); color: var(--muted); font-size: var(--fs-xs); font-weight: 700; vertical-align: middle; cursor: help; }
     .cost-badge.actual { background: rgba(0, 200, 120, 0.15); color: var(--green); border: 1px solid rgba(0, 200, 120, 0.4); }
+    .cost-badge.wire { background: var(--surface-2); color: var(--muted); border: var(--line-width) solid var(--line-subtle); text-transform: none; letter-spacing: 0; font-weight: 600; }
     .cost-gateways { display: flex; flex-direction: column; gap: var(--sp-4); margin-bottom: 14px; }
     .cost-gateway { border: 1px solid var(--border); border-radius: 8px; padding: var(--sp-4) var(--sp-5); }
     .cost-gateway .cgname { font-weight: 700; }

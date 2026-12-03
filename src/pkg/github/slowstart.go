@@ -225,12 +225,18 @@ func slowStartWrap(inner http.RoundTripper) http.RoundTripper {
 	return &slowStartTransport{inner: inner, state: sharedSlowStartState}
 }
 
+// processSlowStartStates lists the process-wide pacing ledgers. They are
+// package-level vars built during package initialization.
+func processSlowStartStates() []*slowStartState {
+	return []*slowStartState{sharedSlowStartState, externalSlowStartState, reviewerSlowStartState}
+}
+
 // ResetRateLimitPacingForTest clears the process-wide pacing ledger. A test
 // that deliberately answers a real client with a rate-limit 403 engages the
 // caution window for the whole test binary (every later request through the
 // shared chain is spaced ~2s apart); call this in that test's Cleanup.
 func ResetRateLimitPacingForTest() {
-	for _, st := range []*slowStartState{sharedSlowStartState, externalSlowStartState, reviewerSlowStartState} {
+	for _, st := range processSlowStartStates() {
 		st.mu.Lock()
 		st.cautiousUntil = time.Time{}
 		st.nextSlot = time.Time{}
@@ -240,6 +246,30 @@ func ResetRateLimitPacingForTest() {
 		st.mu.Unlock()
 	}
 	resetPacingShedLogForTest()
+}
+
+// SetSearchMinGapForTest sets the /search spacing of the process-wide pacing
+// ledgers (0 disables it) and returns a func that restores the previous
+// spacing. Those ledgers read HIVE_GITHUB_SEARCH_MIN_GAP during package
+// initialization, before any TestMain runs, so setting the env var from a
+// test binary has no effect. Call this from TestMain before m.Run, while no
+// request is in flight.
+func SetSearchMinGapForTest(gap time.Duration) func() {
+	states := processSlowStartStates()
+	prev := make([]time.Duration, len(states))
+	for i, st := range states {
+		st.mu.Lock()
+		prev[i] = st.searchGap
+		st.searchGap = gap
+		st.mu.Unlock()
+	}
+	return func() {
+		for i, st := range states {
+			st.mu.Lock()
+			st.searchGap = prev[i]
+			st.mu.Unlock()
+		}
+	}
 }
 
 func (st *slowStartState) claimSlotLocked(now time.Time) (time.Time, bool) {

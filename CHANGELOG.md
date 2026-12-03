@@ -11,6 +11,36 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-03 (v5.425.1)
+
+### Fixed
+
+- **CI:** the fleet-stats collector tests stop their ticker goroutine before returning and really disable the `/search` pacing gap, so the `rest 4/4` shard no longer flakes on `TestFleetStatsCollector_TickerReCollects` and `_StartCancels` ([#21153](https://github.com/hivecommons/hive/issues/21153), [#21154](https://github.com/hivecommons/hive/issues/21154)).
+
+## 2026-12-03 (v5.425.0)
+
+### Added
+
+- Show wire-only usage honestly: `/api/cost` per-agent and per-session rows carry `measure_source` and `pr_attribution` (`none` for agents with wire usage and no readable transcript), `/api/repo-cost` and `/api/launch-cost` report that usage in a separate `wire_only` bucket instead of repo/PR rows or `unattributed`, and the Cost panel labels those rows "agent-level, no PR attribution" (#21095).
+- Adds a read-only wire-versus-transcript reconciliation report at `GET /api/cost/reconcile` (ADR-0027 phase P4, #21096). When `tokens.wire_ledger.enabled` is on it shows, per agent and per model, wire and transcript tokens and list-price costs, the delta, the winning source counts, and a reason bucket for every observation (`wire_only_no_transcript`, `transcript_only_no_wire`, `reconciled_request_id`, `window_overlap_transcript_wins`, `duplicate_request_id_dropped`, `unattributed`). It is diagnostic only: it changes no total, gates nothing, mutates neither the ledger nor the aggregate, reports an absent measurement as null rather than zero, and returns 404 when the knob is off.
+
+## 2026-12-03 (v5.424.0)
+
+### Added
+
+- Meetings: Betty now hands design and build-feature requests to Spektacular instead of answering them conversationally - "Betty, design the new onboarding flow" or "can you build a feature that exports notes" drafts a Spek session (waiting for approval like every other meeting action), where before such requests fell through to a generic persona answer because they name no spec noun.
+- Betty answers documentation questions about the project ("how does hive work", "what is a spoke", "how do I configure X") from the project's own docs through a kapa.ai workspace, with the pages it cites linked in the meeting chat, instead of the model's stale memory. The workspace is a per-hive setting (`meetings.docs_kapa.site_id` plus its keystore-sealed API key, or `HIVE_MEETINGS_DOCS_KAPA_*`), configurable on every hive through the meetings settings API the hub proxies; default off, and a question the workspace does not answer, or a docs service that is down, slow or answer-less, falls through to the product brief and the knowledge base exactly as before.
+
+### Changed
+
+- The bundled quorum moves to v0.7.0: the Discord audio watchdog (a stalled voice connection is rejoined once and the meeting fails loudly instead of freezing silently) and say's confirm:false, which hive's streaming replies build on.
+
+### Fixed
+
+- An inference request refused by a load balancer or WAF in front of the configured gateway (a 403 with a non-JSON page, such as an AWS ELB `403 Forbidden`) now logs `inference request refused in front of the gateway` at WARN and no longer files a fleet `inference_upstream_error` self-report; the agent still sees the 403 with the upstream URL and `Server` header (#21139).
+- Sandboxed kicks now pin their commit identity to the lane (`GIT_AUTHOR_*`/`GIT_COMMITTER_*` from the same identity in-pane agents use) and their PRs are re-authored as one GitHub-signed commit at open, so `github.app_signed_commits` covers the sandbox path too; previously those PRs were born unsigned and the signed-commit reconciler refused to fix them because the sandbox's improvised author identities looked like a person's work (#21145, reported by @jrunde on torch-spyre/spyre-inference).
+- Every spoken line now expands temperature units - "68F", "68 F" and "68 °F" all read as "68 fahrenheit" (and celsius likewise), whatever source composed the text; the bare letters read as nothing, or as the word "see", aloud.
+
 ## 2026-12-03 (v5.423.1)
 
 ### Fixed

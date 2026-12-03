@@ -85,7 +85,7 @@ type Scheduler struct {
 	deferredKicks      map[string]func(string)
 	firstScanDeferred  map[string]bool
 	ioscanWarned       sync.Map
-	lastClassifierErr  atomic.Value // string: latest fail-closed classifier error
+	lastClassifierErr  atomic.Value // classifierErrState: latest fail-closed classifier error
 
 	// supervisorLastKicks is keyed by cadence target and guarded by mu.
 	supervisorLastKicks map[string]supervisorKick
