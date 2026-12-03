@@ -290,27 +290,49 @@ func TestProtectedPathsAreRefusedEvenWhenSelected(t *testing.T) {
 	}
 }
 
-func TestOrphanRuleRefusesMassRemovalAndNeedsTombstones(t *testing.T) {
+func TestOrphanRuleCapsMassRemovalAndNeedsTombstones(t *testing.T) {
 	f := newFixture(t)
 	s := f.settings()
 	s.OrphanMaxFractionPercent = 25
-	// Every agent tombstoned and none configured: a mass removal.
+	// Every agent tombstoned and none configured: a mass removal. The guard
+	// no longer skips the whole root — that protected the backlog with
+	// itself — but caps the run at the configured share of the root's
+	// agent dirs, oldest first, so the backlog drains every cycle.
 	j := New(s, nil, WithGit(f.git), WithClock(func() time.Time { return testNow }),
 		WithAgents(func() ([]string, []string) {
 			return nil, []string{"scanner", "fixer", "reviewer", "ghost"}
 		}))
 	j.RunOnce(context.Background(), TriggerManual)
+	remaining := 0
 	for _, a := range []string{"scanner", "scanner-2", "reviewer", "ghost"} {
-		if !exists(filepath.Join(f.root, "agents", a)) {
-			t.Fatalf("mass orphan removal was not refused: %s gone", a)
+		if exists(filepath.Join(f.root, "agents", a)) {
+			remaining++
 		}
 	}
+	// Eight dirs in the root (the four orphans, fixer with its live
+	// worktree, the credential holder, and the shared sandbox/runs state):
+	// 25% caps the run at two removals, oldest first.
+	if remaining != 2 {
+		t.Fatalf("mass orphan removal not capped at two dirs: %d of 4 remain", remaining)
+	}
+	// Shared crux state beside the workspaces is never an orphan.
+	for _, a := range []string{"sandbox", "runs"} {
+		if !exists(filepath.Join(f.root, "agents", a)) {
+			t.Fatalf("shared state %s was removed as an orphan", a)
+		}
+	}
+	// A credential holder is never a candidate, capped or not.
+	if !exists(filepath.Join(f.root, "agents", "ghost-keys")) {
+		t.Fatal("credential-holding orphan was removed")
+	}
 	// No tombstones: an unconfigured name is not evidence of an orphan, so
-	// nothing is selected, not even the stale "ghost".
-	j = New(f.settings(), nil, WithGit(f.git), WithClock(func() time.Time { return testNow }),
+	// nothing is selected, not even the stale "ghost". Fresh fixture, since
+	// the drain above may have reclaimed it.
+	f2 := newFixture(t)
+	j = New(f2.settings(), nil, WithGit(f2.git), WithClock(func() time.Time { return testNow }),
 		WithAgents(func() ([]string, []string) { return []string{"scanner"}, nil }))
 	rep := j.RunOnce(context.Background(), TriggerManual)
-	if rep.Rules[RuleOrphans] != nil || !exists(filepath.Join(f.root, "agents", "ghost")) {
+	if rep.Rules[RuleOrphans] != nil || !exists(filepath.Join(f2.root, "agents", "ghost")) {
 		t.Fatalf("orphan rule ran without tombstones: %+v", rep.Rules[RuleOrphans])
 	}
 }
