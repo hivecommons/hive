@@ -213,6 +213,13 @@ func (c *Config) validateMeetingsGatewayBackend() error {
 	if !c.Meetings.IsEnabled() {
 		return nil
 	}
+	// The fallback is used from every mode, so it is validated even when
+	// the primary is not an agent backend.
+	if fb := strings.ToLower(meetingsEnvString(MeetingsLLMBackendFallbackEnv, c.Meetings.LLM.BackendFallback, "")); fb != "" {
+		if why := c.MeetingsLLMBackendRefusalFor(fb); why != "" {
+			return fmt.Errorf("meetings.llm.backend_fallback: %s", why)
+		}
+	}
 	mode := strings.ToLower(meetingsEnvString(MeetingsLLMModeEnv, c.Meetings.LLM.Mode, MeetingsLLMModeAuto))
 	if mode != MeetingsLLMModeAgentBackend {
 		return nil
@@ -338,7 +345,6 @@ func (c *Config) MeetingsDefaultModelFor(backend string) string {
 // resolveMeetingsAgentBackend resolves the agent-backend and claude-cli
 // modes.
 func (c *Config) resolveMeetingsAgentBackend(ctx context.Context, mode string, r ResolvedMeetingsLLM) ResolvedMeetingsLLM {
-	none := ResolvedMeetingsLLM{Backend: MeetingsLLMModeNone}
 	l := c.Meetings.LLM
 	backend := MeetingsCLIBackendClaude
 	if mode == MeetingsLLMModeAgentBackend {
@@ -347,6 +353,44 @@ func (c *Config) resolveMeetingsAgentBackend(ctx context.Context, mode string, r
 			backend, _ = c.MeetingsAgentDefault()
 		}
 	}
+	return c.resolveMeetingsNamedBackend(ctx, backend, r)
+}
+
+// ResolveMeetingsFallback resolves meetings.llm.backend_fallback, the
+// second backend the persona answers with while the primary is rate-limited
+// or failing. It returns Backend none when unset, unknown or unusable on
+// this hive (Reason says why).
+func (c *Config) ResolveMeetingsFallback(ctx context.Context) ResolvedMeetingsLLM {
+	none := ResolvedMeetingsLLM{Backend: MeetingsLLMModeNone}
+	if c == nil {
+		return none
+	}
+	b := strings.ToLower(meetingsEnvString(MeetingsLLMBackendFallbackEnv, c.Meetings.LLM.BackendFallback, ""))
+	if b == "" {
+		return none
+	}
+	if why := c.MeetingsLLMBackendRefusalFor(b); why != "" {
+		none.Reason = why
+		return none
+	}
+	r := ResolvedMeetingsLLM{
+		TimeoutMS:          meetingsEnvInt(MeetingsLLMTimeoutEnv, c.Meetings.LLM.TimeoutMS, DefaultMeetingsLLMTimeoutMS),
+		MaxInFlight:        meetingsEnvInt(MeetingsLLMMaxInFlightEnv, c.Meetings.LLM.MaxInFlight, DefaultMeetingsLLMMaxInFlight),
+		AnthropicModel:     meetingsEnvString(MeetingsAnthropicModelEnv, c.Meetings.LLM.AnthropicModel, ""),
+		BackendFallback:    b,
+		RateLimitCooldownS: meetingsEnvInt(MeetingsLLMRateLimitCooldownEnv, c.Meetings.LLM.RateLimitCooldownS, DefaultMeetingsLLMRateLimitCooldownS),
+	}
+	r.PerMeetingInFlight = min(r.MaxInFlight,
+		meetingsEnvInt(MeetingsLLMPerMeetingInFlightEnv, c.Meetings.LLM.PerMeetingInFlight, DefaultMeetingsLLMPerMeetingInFlight))
+	return c.resolveMeetingsNamedBackend(ctx, b, r)
+}
+
+// resolveMeetingsNamedBackend resolves one backend name (a completion
+// backend, a built-in OpenAI backend or a configured model gateway) onto
+// the resolved meetings model. It does not consult
+// meetings.llm.mode: the caller has already picked the name.
+func (c *Config) resolveMeetingsNamedBackend(ctx context.Context, backend string, r ResolvedMeetingsLLM) ResolvedMeetingsLLM {
+	none := ResolvedMeetingsLLM{Backend: MeetingsLLMModeNone}
 	switch {
 	case backend == "":
 		none.Reason = "rules only, no agent backend configured (set meetings.llm.backend)"
@@ -363,7 +407,7 @@ func (c *Config) resolveMeetingsAgentBackend(ctx context.Context, mode string, r
 		return c.resolveMeetingsGateway(r, backend)
 	case meetingsContains(MeetingsCompletionBackends, backend):
 		r.Backend, r.AgentBackend = MeetingsLLMModeAgentBackend, backend
-		r.Model = meetingsEnvString(MeetingsLLMModelEnv, l.Model, c.MeetingsDefaultModelFor(backend))
+		r.Model = meetingsEnvString(MeetingsLLMModelEnv, c.Meetings.LLM.Model, c.MeetingsDefaultModelFor(backend))
 		if r.Model == "" && backend == MeetingsCLIBackendOMP {
 			// omp runs in an isolated profile with no default model.
 			none.Reason = "rules only, backend omp needs a model (set meetings.llm.model or give the omp agents one)"

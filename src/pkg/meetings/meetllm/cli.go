@@ -87,6 +87,10 @@ const (
 	// DefaultRecycleTurns is how many turns a warm CLI answers before it is
 	// replaced when Config.RecycleTurns is unset.
 	DefaultRecycleTurns = 8
+	// maxCLIStderrBytes bounds the stderr kept from a CLI: enough for the
+	// provider's error sentence (the GitHub 403 and its reset time), small
+	// enough that a chatty CLI cannot grow it without bound.
+	maxCLIStderrBytes = 8 << 10
 )
 
 // Sign-in variables the meetings CLIs accept. The caller's Getenv supplies
@@ -375,6 +379,39 @@ type cliProc struct {
 	cmd     *exec.Cmd
 	stdin   io.WriteCloser
 	results chan cliEvent
+	// stderr is the CLI's stderr, kept bounded so a failed turn's error
+	// carries the provider's own sentence (the 403 and its reset time).
+	stderr *safeBuffer
+}
+
+// safeBuffer is a bounded bytes.Buffer safe for a process to write while
+// another goroutine reads it.
+type safeBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+	n  int
+}
+
+func newSafeBuffer(n int) *safeBuffer { return &safeBuffer{n: n} }
+
+func (s *safeBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.n > 0 {
+		k := len(p)
+		if k > s.n {
+			k = s.n
+		}
+		_, _ = s.b.Write(p[:k])
+		s.n -= k
+	}
+	return len(p), nil
+}
+
+func (s *safeBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
 }
 
 func killGroup(cmd *exec.Cmd) {
@@ -395,7 +432,8 @@ func startCLI(c Config, p completionProfile) (*cliProc, error) {
 	cmd.Dir = dir
 	cmd.Env = p.environ(c.Getenv, c.CLIHome)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Stderr = io.Discard
+	proc := &cliProc{cmd: cmd, results: make(chan cliEvent, cliResultBuffer), stderr: newSafeBuffer(maxCLIStderrBytes)}
+	cmd.Stderr = proc.stderr
 	cmd.WaitDelay = cliWaitDelay
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -411,7 +449,7 @@ func startCLI(c Config, p completionProfile) (*cliProc, error) {
 		_ = os.RemoveAll(dir)
 		return nil, fmt.Errorf("meeting-llm: starting %s: %w", cliBinary(c), err)
 	}
-	proc := &cliProc{cmd: cmd, stdin: stdin, results: make(chan cliEvent, cliResultBuffer)}
+	proc.stdin = stdin
 	go func() {
 		sc := bufio.NewScanner(stdout)
 		sc.Buffer(make([]byte, cliScanBuffer), maxResponseBytes)
@@ -592,9 +630,12 @@ func (s *CLISession) turnLocked(ctx context.Context, system, prompt string) (str
 		case ev, ok := <-p.results:
 			if !ok {
 				s.replace(p)
-				return "", 0, errors.New("meeting-llm: CLI exited")
+				return "", 0, cliFailure(s.cfg.Backend, errors.New("meeting-llm: CLI exited"), p.stderr.String())
 			}
 			reply, rerr := ev.reply()
+			if rerr != nil {
+				rerr = cliFailure(s.cfg.Backend, rerr, p.stderr.String())
+			}
 			s.mu.Lock()
 			s.turns++
 			spent := s.turns >= s.recycle
@@ -670,9 +711,9 @@ func completeCLIOnce(ctx context.Context, c Config, prompt string) (string, erro
 	cmd.Cancel = func() error { killGroup(cmd); return nil }
 	cmd.WaitDelay = cliWaitDelay
 	cmd.Stdin = strings.NewReader(p.turnText(c.System, prompt))
-	var stdout bytes.Buffer
+	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &limitedWriter{w: &stdout, n: maxResponseBytes}
-	cmd.Stderr = io.Discard
+	cmd.Stderr = &limitedWriter{w: &stderr, n: maxCLIStderrBytes}
 	runErr := cmd.Run()
 	if ctx.Err() != nil {
 		return "", fmt.Errorf("meeting-llm: CLI call: %w", ctx.Err())
@@ -680,7 +721,9 @@ func completeCLIOnce(ctx context.Context, c Config, prompt string) (string, erro
 	out, perr := p.parse(stdout.Bytes(), state)
 	if perr != nil {
 		if runErr != nil {
-			return "", fmt.Errorf("meeting-llm: CLI failed: %w", runErr)
+			// Some CLIs print the refusal on stdout (a JSON error event
+			// with no result); look there too when parsing found nothing.
+			return "", cliFailure(c.Backend, fmt.Errorf("meeting-llm: CLI failed: %w", runErr), stderr.String()+"\n"+stdout.String())
 		}
 		return "", perr
 	}
@@ -688,12 +731,41 @@ func completeCLIOnce(ctx context.Context, c Config, prompt string) (string, erro
 		return "", fmt.Errorf("meeting-llm: recording usage: %w", err)
 	}
 	if out.err != nil {
-		return "", out.err
+		return "", cliFailure(c.Backend, out.err, stderr.String())
 	}
 	if strings.TrimSpace(out.reply) == "" {
 		return "", errors.New("meeting-llm: CLI returned no text")
 	}
 	return out.reply, nil
+}
+
+// cliFailure turns a CLI failure into the error a caller sees: base with a
+// one-line excerpt of the CLI's stderr attached, and a *RateLimitError when
+// that stderr names a rate limit (the GitHub 403 and its reset time).
+func cliFailure(backend string, base error, stderr string) error {
+	if s := stderrExcerpt(stderr); s != "" && !strings.Contains(base.Error(), s) {
+		base = fmt.Errorf("%w: %s", base, s)
+	}
+	return rateLimitError(backend, base, stderr, time.Now())
+}
+
+// stderrExcerpt is the line of stderr worth showing in an error: the
+// rate-limit sentence when there is one, else the first non-empty line.
+func stderrExcerpt(stderr string) string {
+	if d := RateLimitDetail(stderr); d != "" {
+		return d
+	}
+	for _, line := range strings.Split(stderr, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if len(line) > maxRateLimitDetail {
+			line = line[:maxRateLimitDetail] + "..."
+		}
+		return line
+	}
+	return ""
 }
 
 // parseClaudeOutput reads `claude -p --output-format json`.

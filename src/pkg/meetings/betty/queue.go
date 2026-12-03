@@ -2,10 +2,12 @@ package betty
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/meetings"
+	"github.com/hivecommons/hive/pkg/meetings/meetllm"
 )
 
 // Queue thresholds.
@@ -627,8 +629,21 @@ func (e *Engine) onAddressedAnswer(p *pending, a answered) {
 	// then questioned, not guessed at silently.
 	text := composeAnswer(a.ans, p.trig.VoiceWanted, e.degraded.Load())
 	if a.err != nil || text == "" {
-		e.log.Info("[meetings] persona answer unavailable; replying unsure", "error", a.err)
-		text = fallbackUnsure
+		var rl *meetllm.RateLimitError
+		if errors.As(a.err, &rl) {
+			// The model is rate-limited, not unsure: say so honestly
+			// instead of "I'm not sure", which blames her knowledge
+			// (hivecommons/hive#21228).
+			attrs := []any{"backend", rl.Backend, "error", a.err}
+			if !rl.ResetAt.IsZero() {
+				attrs = append(attrs, "retry_after", rl.ResetAt.UTC().Format(time.RFC3339))
+			}
+			e.log.Warn("[meetings] meetings LLM backend rate-limited; answering from what she has", attrs...)
+			text = phrasesFor(e.s.Persona.Language).rateLimited
+		} else {
+			e.log.Info("[meetings] persona answer unavailable; replying unsure", "error", a.err)
+			text = fallbackUnsure
+		}
 	}
 	rep := Reply{Kind: replyKind(p.trig), Text: text, Trigger: TriggerAddressed, Question: p.line.Text, VoiceWanted: p.trig.VoiceWanted,
 		NeedsResearch: a.ans.NeedsResearch, Sources: a.ans.Sources}
