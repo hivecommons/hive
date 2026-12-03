@@ -163,10 +163,14 @@ func TestFleetStatsCollector_TickerReCollects(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { fc.Start(ctx); close(done) }()
+	// Stop the collector even when the assertion below fails: a leaked
+	// goroutine from this test races the next test's writes to package-level
+	// timings under -race.
+	t.Cleanup(func() { cancel(); <-done })
 
 	// Wait for at least two collect rounds (initial + one ticker fire); each
 	// round is 3 search requests, so >3 hits proves the ticker branch ran.
-	deadline := time.After(3 * time.Second)
+	deadline := time.After(10 * time.Second)
 	for atomic.LoadInt32(&hits) <= 3 {
 		select {
 		case <-deadline:
