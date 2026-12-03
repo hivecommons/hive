@@ -425,7 +425,7 @@ func TestScannerLaneGuards(t *testing.T) {
 			c := NewLane(scannerBand(), Lane{Name: "scanner"}, "scanner")
 			var d Decision
 			for i := 0; i < tc.cycles; i++ {
-				o := Observation{Now: t0.Add(time.Duration(i) * time.Minute), Reviewers: tc.rs, WaitingKeys: keys(5), ProviderHeadroomPct: -1}
+				o := Observation{Now: t0.Add(time.Duration(i) * time.Minute), Reviewers: tc.rs, WaitingKeys: keys(9), ProviderHeadroomPct: -1}
 				if tc.obs.Resources != (Resources{}) {
 					o.Resources = tc.obs.Resources
 				}
