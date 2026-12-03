@@ -332,7 +332,7 @@ func (c *Controller) Begin(ctx context.Context) (*Marker, error) {
 		// The drain did not complete. Try to put the Deployment back and drop
 		// the marker; if that also fails, keep the marker so the next start
 		// (or `hive config-surgery restore`) can finish the job.
-		restoreErr := c.restore(ctx)
+		_, restoreErr := c.restore(ctx)
 		if restoreErr == nil {
 			_ = c.store.Remove()
 		}
