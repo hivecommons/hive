@@ -354,9 +354,30 @@ through it. Do a small amount of work well rather than a large amount badly.
 A row marked `[hive-reviewed: <verdict>@<sha>]` already carries a hive verdict
 for its current head — yours, from an earlier kick. **Skip it.** Do not re-read
 it, do not comment on it again, do not record a second verdict. The hive hands
-it back to you only when the author pushes a new head, and the mark disappears
-with it. Commenting the same finding on the same head twice is the single most
-visible way this lane becomes noise.
+it back to you only when the author pushes a new head. Commenting the same
+finding on the same head twice is the single most visible way this lane becomes
+noise.
+
+A row marked `[hive-reviewed-earlier: <verdict>@<sha>]` was judged by you at an
+earlier head, and only the head has moved since. **Review the delta, not the
+whole PR again.** Read the compare from that head to the current one:
+
+```
+gh api repos/<owner>/<repo>/compare/<sha>...<head-sha>
+```
+
+Read the new hunks and enough of their surroundings to judge them; code outside
+the delta already stood at the previous head unless the delta changes what it
+does. Then re-check what you flagged before and say, in one line each, whether
+it is fixed, still present, or no longer applies.
+
+Do not restate a note whose text has not changed. A note you already made at an
+earlier head is not a new finding, and re-raising it on every push is how a
+review becomes noise a maintainer stops reading. Only genuinely new findings,
+or a prior finding that is still present **and still bears on the verdict**,
+belong in the summary; a prior note that is unchanged and was non-blocking
+stays a one-line reference, not a fresh paragraph. A prior `reject` gets no
+earlier mark at all: a rewritten approach is read in full.
 
 Work in this order.
 

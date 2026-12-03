@@ -74,6 +74,13 @@ func (s *Scheduler) loadReviewVerdicts() review.Artifact {
 // always owner/name while the enumeration may carry the bare governor name;
 // qualify before comparing, as applyHumanDecisionLabels does (#8133).
 //
+// When the head moved but an EARLIER head was judged, the row gets
+// " [hive-reviewed-earlier: <verdict>@<sha7>]" instead of no mark at all, so
+// the reviewer learns the prior head and can review the delta since it rather
+// than the whole PR again (torch-spyre/spyre-inference#1816). The marker name
+// differs on purpose: templates skip "[hive-reviewed: …]" as "current head
+// already judged", and this row's current head is NOT judged.
+//
 // Two sources, either suffices. The verdict artifact gives the verdict word;
 // the review-links ledger (what the relay actually POSTED, with the head it
 // posted at) covers a review whose verdict was discarded — a PR the fan-out
@@ -101,7 +108,37 @@ func reviewedAnnotation(verdicts review.Artifact, links map[string]github.Review
 		}
 		return fmt.Sprintf(" [hive-reviewed: %s@%s]", state, short)
 	}
+	// The current head is unjudged, but the hive DID judge an earlier head.
+	// Say so, with that head's SHA, so the cadence reviewer can review only
+	// the delta since it instead of re-reading the whole PR from scratch and
+	// re-raising the notes it already made. Before this the mark simply
+	// vanished on every push, and the reviewer had no signal that it had
+	// ever seen the PR — the reviewer-queue policy works ${PR_LIST} and only
+	// knew "unreviewed" (torch-spyre/spyre-inference#1816: eleven full
+	// reviews, each repeating the same two non-blocking notes). A prior
+	// reject is excluded: that verdict judged the approach, not lines, and
+	// the next head deserves a full read.
+	if agg, ok := verdicts.PriorAggregateFor(full, pr.Number, head); ok && agg.Verdict != review.VerdictReject && strings.TrimSpace(agg.HeadSHA) != "" {
+		return fmt.Sprintf(" [hive-reviewed-earlier: %s@%s]", agg.Verdict, shortSHAOf(agg.HeadSHA))
+	}
+	if link, ok := links[github.ReviewLinkKey(full, pr.Number)]; ok && link.HeadSHA != "" && !strings.EqualFold(link.HeadSHA, head) {
+		state := strings.TrimSpace(link.State)
+		if state == "" {
+			state = "commented"
+		}
+		return fmt.Sprintf(" [hive-reviewed-earlier: %s@%s]", state, shortSHAOf(link.HeadSHA))
+	}
 	return ""
+}
+
+// shortSHAOf abbreviates a commit SHA to the 7 characters the ${PR_LIST}
+// annotations use, leaving a shorter (or empty) string untouched.
+func shortSHAOf(sha string) string {
+	const shortSHA = 7
+	if len(sha) > shortSHA {
+		return sha[:shortSHA]
+	}
+	return sha
 }
 
 // loadReviewLinks reads the relay's posted-review ledger for ${PR_LIST}
