@@ -979,6 +979,54 @@ per-agent/per-model buckets are byte-identical. `price_source` is unchanged:
 `unknown`-priced models stay excluded from USD and are shown as price unknown,
 never $0.
 
+#### Reconciliation report (phase P4, #21096)
+
+When the knob is on and the ledger file exists, the dashboard serves a
+read-only report at `GET /api/cost/reconcile`. It shows, per agent and per
+model, what the wire observed versus what the transcripts recorded, the
+delta, and the reason each observation took the source it did. With the knob
+off, or before any ledger file exists, the route returns 404: an operator who
+has not opted in sees nothing new.
+
+The report is **diagnostic only**. It changes no total, gates nothing, and
+mutates neither the ledger nor the token aggregate. A row is never a budget
+input; the P2 merge remains the only code that decides a total.
+
+Each row carries `wire_tokens`, `transcript_tokens`, `delta_tokens` (wire minus
+transcript), the same three as list-price costs, the count of wire requests and
+transcript sessions, and two count maps:
+
+- `winners` counts, per source (`wire`, `transcript`, `reconciled`), the
+  observations the P2 rule takes from that source.
+- `buckets` counts, per reason, why each observation took its source.
+
+| Bucket | Meaning |
+|---|---|
+| `wire_only_no_transcript` | The wire saw the request; no transcript session covers it and no request id matches. The wire row is the only observation. |
+| `transcript_only_no_wire` | A transcript session exists but the wire saw no request that covers or reconciles with it (transcript-only, or a suspected proxy bypass). |
+| `reconciled_request_id` | A wire row and a transcript row share a request id and describe one request. |
+| `window_overlap_transcript_wins` | The wire saw the request and a transcript session for the agent covers its time window, but the rows share no request id; the transcript wins. |
+| `duplicate_request_id_dropped` | A repeated ledger line for a request id already counted; the P2 dedupe drops it so a copied or rewritten ledger cannot double count. |
+| `unattributed` | A ledger row or transcript session that cannot be assigned to an agent or model. Counted as a stated coverage gap, never as zero. |
+
+The ADR-0027 §8 phase table names some of these differently. The report's
+names are the ones above, and they map as: `wire_only` →
+`wire_only_no_transcript`; `transcript_preferred` →
+`window_overlap_transcript_wins`; `reconciled` → `reconciled_request_id`;
+`transcript_extra` and `bypass_suspected` → `transcript_only_no_wire`. The
+buckets partition observations, so an alias is never a second count.
+
+An absent measurement is reported as absent (a JSON `null`), never as zero:
+"the wire saw nothing" and "the wire saw zero tokens" are different statements.
+`unattributed` rows appear in their own count with a note, not folded into an
+agent row.
+
+Costs are list-price estimates, not spend. `billing_basis` stays `unknown`
+because P4 cannot observe whether a request was metered or subscription
+covered, `cost_basis` is `list_price_estimate`, and a model with no price has
+no cost figure rather than `$0` (it is named in `unknown_price_models`). The
+`caveat` field says the same thing in the payload.
+
 ### Inference endpoint fallbacks
 
 | Name | Default | Purpose |
