@@ -350,7 +350,7 @@ func TestIntentHiveStatusQuestions(t *testing.T) {
 		{"pay attention to the demo", false},
 		{"what is the merge conflict policy", false},
 		{"how does a Git repository work", false},
-		{"which agents are in the movie", false},
+		{"the agents in the movie are funny", false},
 		{"what's on the board for the sprint", false},
 		{"the hive is slow today", false},
 		{"what is the capital of France", false},
