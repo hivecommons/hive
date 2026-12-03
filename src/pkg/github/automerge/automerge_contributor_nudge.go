@@ -412,6 +412,12 @@ func (c *Engine) nudgeContributor(ctx context.Context, store *stagelabels.Store,
 	if !ok || obs.Author == "" {
 		return 0, nil
 	}
+	// An archived repository is read-only: the nudge comment can never be
+	// posted or rewritten, nor the PR fixed, so it is not attempted
+	// (hivecommons/hive#21203).
+	if c.archivedWrite(obs.Display, nil) {
+		return 0, nil
+	}
 	checks, asks, human := nudgeDiagnosisRouted(obs.Reason, obs.Detail, obs.Route)
 	// A fork guard is a maintainer's to clear (hivecommons/hive#14273): the
 	// author is never asked to fix it, and a head red on nothing else is not
@@ -484,6 +490,10 @@ func (c *Engine) nudgeContributor(ctx context.Context, store *stagelabels.Store,
 		store.NoteNudgeWithheld(key, "")
 		if existing.GetBody() != body {
 			if _, _, err := c.gh.Issues.EditComment(ctx, obs.Owner, obs.Repo, existing.GetID(), &gh.IssueComment{Body: gh.Ptr(body)}); err != nil { // writeback:gated
+				if c.archivedWrite(obs.Display, err) {
+					c.info("stage labels: repository is archived and read-only, skipping contributor nudges until restart; remove it from the configured repos", "repo", obs.Display, "pr", obs.Number)
+					return 0, nil
+				}
 				c.warn("stage labels: contributor nudge edit failed", "repo", obs.Display, "pr", obs.Number, "error", err)
 				return 0, err
 			}
@@ -494,6 +504,10 @@ func (c *Engine) nudgeContributor(ctx context.Context, store *stagelabels.Store,
 	} else {
 		store.NoteNudgeWithheld(key, "")
 		if _, _, err := c.gh.Issues.CreateComment(ctx, obs.Owner, obs.Repo, obs.Number, &gh.IssueComment{Body: gh.Ptr(body)}); err != nil {
+			if c.archivedWrite(obs.Display, err) {
+				c.info("stage labels: repository is archived and read-only, skipping contributor nudges until restart; remove it from the configured repos", "repo", obs.Display, "pr", obs.Number)
+				return 0, nil
+			}
 			c.warn("stage labels: contributor nudge failed", "repo", obs.Display, "pr", obs.Number, "error", err)
 			return 0, err
 		}
