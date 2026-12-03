@@ -607,22 +607,34 @@ func (e *Engine) onOffer(text string) {
 // dispatches the research, and FollowUp reports back once.
 func (e *Engine) onAddressedAnswer(p *pending, a answered) {
 	clipFn := e.clipper(p.trig.VoiceWanted)
-	text := clipFn(a.ans.Answer)
+	// The reply is the answer plus, when the model asked one back, the
+	// clarifying question (answer.go): a request that could mean more than
+	// one thing is answered on its best reading with the assumption named,
+	// then questioned, not guessed at silently.
+	text := composeAnswer(a.ans, p.trig.VoiceWanted, e.degraded.Load())
 	if a.err != nil || text == "" {
 		e.log.Info("[meetings] persona answer unavailable; replying unsure", "error", a.err)
 		text = fallbackUnsure
 	}
 	rep := Reply{Kind: replyKind(p.trig), Text: text, Trigger: TriggerAddressed, Question: p.line.Text, VoiceWanted: p.trig.VoiceWanted,
 		NeedsResearch: a.ans.NeedsResearch, Sources: a.ans.Sources}
+	if a.ans.Clarify != "" {
+		// She asked back instead: the reading the person picks decides what,
+		// if anything, is worth researching, so the reply claims no research
+		// need even when the model set one.
+		rep.NeedsResearch = false
+	}
 	weak := a.ans.NeedsResearch || a.ans.Confidence < e.s.MinConfidence
 	// The hive's own state was in the context: the answer is the hive's
 	// live data, and the research agents (public web only) know less.
 	live := hasHiveStatus(p.snips)
 	// A question about the hive itself never goes to the research agents
 	// (public web only, and slow): it is answered from the live state, or
-	// she says she does not have the number.
+	// she says she does not have the number. A request the model asked back
+	// about (clarify) gets no deep dive either: the answer waits on the
+	// reading the person picks, not on more research.
 	if a.err == nil && weak && !live && e.d.CanResearch && !e.degraded.Load() && !p.thoughts && e.isQuestion(p) && !IsHiveStatusQuestion(p.trig.Rest) &&
-		!AnsweredLocally(p.snips) {
+		!AnsweredLocally(p.snips) && a.ans.Clarify == "" {
 		dig := phrasesFor(e.s.Persona.Language).digIn
 		rep.Text = dig
 		if answer := clipFn(a.ans.Answer); answer != "" && a.ans.Confidence >= e.s.MinConfidence {
@@ -654,10 +666,11 @@ func (e *Engine) onAddressedAnswer(p *pending, a answered) {
 // vouch is an addressed model answer as said (#18590 accuracy): a
 // low-confidence answer that is not from the hive's live state is marked
 // unsure rather than stated as fact, and a chat answer names the sources
-// it used.
+// it used. A reply that names its assumption and asks back needs no hedge:
+// the question is the honest form, and prefixing it would be filler.
 func (e *Engine) vouch(p *pending, ans Answer, text string, live bool) string {
 	lang := e.s.Persona.Language
-	if !live && ans.Confidence < e.s.MinConfidence {
+	if !live && ans.Confidence < e.s.MinConfidence && ans.Clarify == "" {
 		text = hedge(lang, text)
 	}
 	if !p.trig.VoiceWanted {
