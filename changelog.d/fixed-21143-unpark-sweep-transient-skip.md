@@ -1,1 +1,0 @@
-- The un-park sweep now logs a transient GitHub read failure while answering a PR `/hive approve` at Debug instead of a repeated WARN, so a slow API no longer files `unclassified_error_repeated`; permission, not-found and malformed-response failures still warn and report ([#21143](https://github.com/hivecommons/hive/issues/21143)).

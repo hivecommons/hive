@@ -11,6 +11,23 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-03 (v5.423.0)
+
+### Added
+
+- Betty converses instead of reading out. Her system prompt now opens every reply with its substance (never "great question"), names the assumption when a request could mean more than one thing, pushes back plainly and first when something said in the meeting is wrong, and asks back through a new `clarify` field in the model's answer: the reply keeps the best reading plus the one question that would tell the readings apart within the chat and voice caps, and never starts a deep dive on a guess, because the answer waits on the reading the speaker picks. The stock acknowledgement "Good question, let me look." became "Let me find out." in every persona language, and room questions she was not addressed with are answered on their best reading, never asked back.
+
+### Changed
+
+- Forgejo per-contributor identities now count for claim and assignment, while approvals, `lgtm`, automerge release and close-on-merge trust still ignore every contributor login, including a mapped user's own PR; the shared login's claim behavior is unchanged (#21125).
+
+### Fixed
+
+- The un-park sweep now logs a transient GitHub read failure while answering a PR `/hive approve` at Debug instead of a repeated WARN, so a slow API no longer files `unclassified_error_repeated`; permission, not-found and malformed-response failures still warn and report ([#21143](https://github.com/hivecommons/hive/issues/21143)).
+- automerge: stop the shared 404 cache leaking across test servers (#21152) (#21158)
+- After a pod start the dashboard collectors no longer burst GitHub calls and then go dark for 70 minutes: `/search` calls are serial and spaced, issue/PR list reads are concurrency-capped, per-repo collector calls are spread out, and a secondary-limit caution window now follows `Retry-After` (default 1m, capped) instead of assuming an hour. The activity monitor's open PR / issue list reads are no longer shed during the window. Tunable via `HIVE_GITHUB_SEARCH_MIN_GAP`, `HIVE_GITHUB_LIST_MAX_CONCURRENCY`, `HIVE_GITHUB_SECONDARY_*`, `HIVE_GITHUB_MONITOR_LIST_MAX_QUEUE`, `HIVE_METRICS_REPO_SPACING`.
+- Betty's spoken weather now spells out the temperature units ("8.4 celsius (47.1 fahrenheit)") instead of "C"/"F", which read as nothing (or as the word "see") aloud.
+
 ## 2026-12-03 (v5.422.1)
 
 ### Fixed
