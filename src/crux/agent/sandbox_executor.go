@@ -292,6 +292,7 @@ func (e *SandboxExecutor) runKick(ctx context.Context, spec SandboxKickSpec, bro
 	inferenceEnv, releaseInference := e.enrollInferenceRelay(spec, workspace)
 	defer releaseInference()
 	inferenceEnv = mergeSandboxEnv(inferenceEnv, spec.ClaudeContextEnv)
+	inferenceEnv = mergeSandboxEnv(inferenceEnv, sandboxGitIdentityEnv(spec))
 	brokerLaunch := e.brokerLaunch(spec, workspace, baseSHA, brokerState)
 	runCtx, cancel := context.WithTimeout(ctx, spec.Timeout)
 	defer cancel()

@@ -1,0 +1,1 @@
+- Sandboxed kicks now open PRs as GitHub-signed commits when `github.app_signed_commits` is on, and their Job pods pin the lane's `GIT_AUTHOR_*`/`GIT_COMMITTER_*` identity so the signed-commit reconciler recognizes the commits (#21145).

@@ -577,3 +577,43 @@ func TestSandboxExecutorPublishGate(t *testing.T) {
 		})
 	}
 }
+
+func TestSandboxExecutorPinsCommitIdentityInJobEnv(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		appBot    bool
+		wantEmail string
+	}{
+		{"app-linked", true, "280983584+hivecommons-hive[bot]@users.noreply.github.com"},
+		{"lane domain", false, "scanner@bots.example.org"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("HIVE_GIT_BOT_EMAIL_DOMAIN", "bots.example.org")
+			launcher := &recordingLauncher{}
+			exec := &SandboxExecutor{Runner: &sandboxFakeRunner{}, Launcher: launcher}
+			spec := SandboxKickSpec{
+				Agent: "scanner", AgentConfig: configSnapshot{Backend: "claude"}, Message: "fix",
+				Org: "kubestellar", Repo: "hive", WorkspaceDir: t.TempDir(), Image: "agent-image",
+			}
+			if tc.appBot {
+				spec.appBotUserID = func() int64 { return 280983584 }
+				spec.appBotLogin = "hivecommons-hive[bot]"
+			}
+			_, _ = exec.Run(context.Background(), spec)
+			if len(launcher.specs) == 0 {
+				t.Fatal("no launch")
+			}
+			env := launcher.specs[0].Env
+			for _, k := range []string{"GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"} {
+				if env[k] != tc.wantEmail {
+					t.Errorf("%s = %q, want %q", k, env[k], tc.wantEmail)
+				}
+			}
+			for _, k := range []string{"GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"} {
+				if env[k] != "scanner" {
+					t.Errorf("%s = %q, want scanner", k, env[k])
+				}
+			}
+		})
+	}
+}

@@ -202,6 +202,27 @@ func agentGitIdentity(agentName string, botUserID int64, appBotLogin string) (na
 	return gitidentity.AgentIdentity(agentName)
 }
 
+// sandboxGitIdentityEnv pins the sandbox's commit identity to the lane, as
+// the in-pane launch does (#21145). Without it the model improvises an author
+// the signed-commit reconciler cannot attribute to the hive. The App-linked
+// form applies when the spec carries the trusted App bot identity.
+func sandboxGitIdentityEnv(spec SandboxKickSpec) map[string]string {
+	var botUserID int64
+	if spec.appBotUserID != nil {
+		botUserID = spec.appBotUserID()
+	}
+	name, email, ok := agentGitIdentity(spec.Agent, botUserID, spec.appBotLogin)
+	if !ok {
+		return nil
+	}
+	return map[string]string{
+		"GIT_AUTHOR_NAME":     name,
+		"GIT_AUTHOR_EMAIL":    email,
+		"GIT_COMMITTER_NAME":  name,
+		"GIT_COMMITTER_EMAIL": email,
+	}
+}
+
 // bobSessionLabel is the bob reporting label (#11273): the per-agent
 // bob.session_label (or legacy bob_display_name), falling back to
 // governor.bob.session_prefix + agent name. It never alters the functional

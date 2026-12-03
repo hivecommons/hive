@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 	"time"
@@ -49,6 +50,17 @@ func (c *Client) createAgentPR(ctx context.Context, agent, repo, head, base, tit
 	meta := c.attributionMeta(agent)
 	if c.attributionTrailerOn() {
 		body = AppendTrailer(body, meta)
+	}
+	// Signed commits (github.app_signed_commits): the sandbox path skips the
+	// pr-request watcher, so sign here, gated and failing open exactly as the
+	// watcher does (#21145).
+	if c.prSignedCommits != nil && c.prSignedCommits() {
+		signed := c.reauthorBranchSigned(ctx, PRRequest{Repo: repo, Head: head, Base: base, Agent: agent})
+		if signed.Skipped != "" {
+			c.logger.Warn("sandbox PR: could not re-author the branch as a GitHub-signed commit; opening the PR on the agent's own commits",
+				slog.String("repo", repo), slog.String("head", head),
+				slog.String("agent", agent), slog.String("reason", signed.Skipped))
+		}
 	}
 	res, err := create(ctx, repo, head, base, title, body)
 	if err != nil {

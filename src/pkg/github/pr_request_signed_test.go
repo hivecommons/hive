@@ -573,3 +573,38 @@ func TestGraphQLEndpoint(t *testing.T) {
 		t.Errorf("nil base: got %s", got)
 	}
 }
+
+// The sandbox executor opens its PR through CreateAgentPR, not the watcher;
+// with signing on the branch is re-authored before the PR is created (#21145).
+func TestCreateAgentPR_SignedCommits_ReauthorsBeforeOpening(t *testing.T) {
+	m := newSignedMock(t)
+	srv := m.server()
+	defer srv.Close()
+	c := signedTestClient(t, srv.URL, true)
+
+	res, err := c.CreateAgentPR(context.Background(), "quality", "o/r", "quality/onb-2654-storage", "", "Cover routes/storage.py", "Refs ONB-2654")
+	if err != nil || res.Number != 77 {
+		t.Fatalf("CreateAgentPR = %+v, %v", res, err)
+	}
+	if m.graphql == nil {
+		t.Fatal("createCommitOnBranch was never called for the sandbox PR")
+	}
+	if sign, open := m.callIndex("POST /graphql"), m.callIndex("POST /repos/o/r/pulls"); sign < 0 || open < sign {
+		t.Fatalf("signing must precede PR creation (graphql=%d pulls=%d)", sign, open)
+	}
+}
+
+func TestCreateAgentPR_SignedCommitsOff_DoesNotReauthor(t *testing.T) {
+	m := newSignedMock(t)
+	srv := m.server()
+	defer srv.Close()
+	c := signedTestClient(t, srv.URL, false)
+
+	res, err := c.CreateAgentPR(context.Background(), "quality", "o/r", "quality/onb-2654-storage", "", "Cover routes/storage.py", "Refs ONB-2654")
+	if err != nil || res.Number != 77 {
+		t.Fatalf("CreateAgentPR = %+v, %v", res, err)
+	}
+	if m.graphql != nil {
+		t.Fatal("signing is off; the branch must not be re-authored")
+	}
+}
