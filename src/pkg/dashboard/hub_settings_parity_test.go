@@ -37,7 +37,7 @@ func TestGovernorHubAnnouncementAttribution(t *testing.T) {
 	put := func(user, body string) {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodPut, governorHubPath, strings.NewReader(body))
-		req.Header.Set("X-Hive-Role", "owner")
+		markOwnerRequest(req)
 		req.Header.Set("X-Hive-User", user)
 		rec := httptest.NewRecorder()
 		s.mux.ServeHTTP(rec, req)
