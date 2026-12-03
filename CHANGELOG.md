@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-03 (v6.80.0)
+
+### Added
+
+- `just contribute-hive omp` with `HIVE_OMP_HOST_NETWORK=1` now also grants host networking when a local model is used only by an omp subagent through `task.agentModelOverrides`, and keeps that provider's credentials staged.
+
 ## 2026-12-03 (v6.79.3)
 
 ### Fixed

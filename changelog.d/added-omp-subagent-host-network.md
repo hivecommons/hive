@@ -1,1 +1,0 @@
-- `just contribute-hive omp` with `HIVE_OMP_HOST_NETWORK=1` now also grants host networking when a local model is used only by an omp subagent through `task.agentModelOverrides`, and keeps that provider's credentials staged.
