@@ -812,6 +812,13 @@ var benignSubstrings = []string{
 	// an operator configuration condition, not an upstream inference defect
 	// (hivecommons/hive#16170).
 	"inference model not configured; request refused",
+	// The inference proxy (src/crux/proxy/github_proxy_inference_response.go)
+	// warns when a load balancer, WAF or ingress in front of the configured
+	// gateway answers 403 with its own non-JSON page: the request never
+	// reached the gateway. The agent's LastError names the upstream and its
+	// Server header; the access policy is the operator's to change, not an
+	// inference defect (hivecommons/hive#21139).
+	"inference request refused in front of the gateway",
 	// The scheduler (src/pkg/scheduler/kick_priming.go) warns when the primer
 	// render exceeds knowledge.primer.max_bytes (#12124). The render already
 	// carries its own truncation marker. A hive whose vault outgrows the cap
