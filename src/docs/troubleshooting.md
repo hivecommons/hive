@@ -205,6 +205,30 @@ Hosted hives that never complete setup or go inactive are **reaped on a timer**:
 
 On GitHub Enterprise, a 404 from the install link usually means the hive is pointed at github.com instead of your GHE host (or vice versa) — check which source control host is configured under Governor Config → Forge App.
 
+## A hive Deployment is stuck at 0 replicas after config surgery
+
+A break-glass config edit drained the Deployment and the restore did not fire
+([#21167](https://github.com/hivecommons/hive/issues/21167)). The surgery flow
+records its restore target on the data volume at
+`/data/.config-surgery.json`, so recovery is deterministic:
+
+1. Read the marker: `kubectl -n <namespace> exec <pod> -- cat /data/.config-surgery.json`
+   (or run `hive config-surgery status` in a pod that mounts the volume). It
+   names the Deployment and the `prior_replicas` to restore.
+2. Let the tool restore: `hive config-surgery restore` from a pod with the
+   hive image, `hive-sa`, and the `hive-data` volume. It is idempotent and
+   clears the marker after the scale succeeds.
+3. If the API is unreachable, scale manually:
+   `kubectl -n <namespace> scale deployment/hive --replicas=<prior_replicas>`.
+   The next hive start consumes the marker and clears it without touching the
+   running replica count.
+
+A hive that starts while a marker is pending will also consume it. If the
+marker is unreadable or from a newer schema, Hive logs
+`config surgery marker unreadable` and leaves it in place rather than guessing.
+The surgery itself is documented in
+[Editing `hive.yaml`](editing-hive-yaml.md#break-glass-surgery-draining-a-hive-with-a-guaranteed-restore).
+
 ## Agents are stuck, paused, or need CLI login
 
 ### Start on the agent card, not in tmux

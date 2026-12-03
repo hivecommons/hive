@@ -11,6 +11,19 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-03 (v5.425.1)
+
+### Fixed
+
+- **CI:** the fleet-stats collector tests stop their ticker goroutine before returning and really disable the `/search` pacing gap, so the `rest 4/4` shard no longer flakes on `TestFleetStatsCollector_TickerReCollects` and `_StartCancels` ([#21153](https://github.com/hivecommons/hive/issues/21153), [#21154](https://github.com/hivecommons/hive/issues/21154)).
+
+## 2026-12-03 (v5.425.0)
+
+### Added
+
+- Show wire-only usage honestly: `/api/cost` per-agent and per-session rows carry `measure_source` and `pr_attribution` (`none` for agents with wire usage and no readable transcript), `/api/repo-cost` and `/api/launch-cost` report that usage in a separate `wire_only` bucket instead of repo/PR rows or `unattributed`, and the Cost panel labels those rows "agent-level, no PR attribution" (#21095).
+- Adds a read-only wire-versus-transcript reconciliation report at `GET /api/cost/reconcile` (ADR-0027 phase P4, #21096). When `tokens.wire_ledger.enabled` is on it shows, per agent and per model, wire and transcript tokens and list-price costs, the delta, the winning source counts, and a reason bucket for every observation (`wire_only_no_transcript`, `transcript_only_no_wire`, `reconciled_request_id`, `window_overlap_transcript_wins`, `duplicate_request_id_dropped`, `unattributed`). It is diagnostic only: it changes no total, gates nothing, mutates neither the ledger nor the aggregate, reports an absent measurement as null rather than zero, and returns 404 when the knob is off.
+
 ## 2026-12-03 (v5.424.0)
 
 ### Added

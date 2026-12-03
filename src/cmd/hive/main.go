@@ -7694,6 +7694,10 @@ func dispatchSubcommand(args []string, stdout, stderr io.Writer) (bool, int) {
 	case colonySubcommand:
 		// Offline colony store tools (#19972); see colony_cmd.go.
 		return true, runColony(args[1:], stdout, stderr)
+	case configSurgerySubcommand:
+		// Break-glass config surgery with a durable restore (#21167); see
+		// config_surgery_cmd.go.
+		return true, runConfigSurgery(args[1:], stdout, stderr)
 	case memoryDrainSubcommand:
 		// Run as the agent by the Claude Code memory hooks Hive seeds; see
 		// memory_drain_cmd.go. Always exits 0.
