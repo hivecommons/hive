@@ -376,7 +376,7 @@ func TestConversationToneIsNotAnAnswer(t *testing.T) {
 	if first.Trigger != TriggerTone || first.Text != "" || first.Kind != KindVoice || !first.VoiceWanted {
 		t.Fatalf("tone %+v", first)
 	}
-	if stockTrigger(TriggerTone) != true || stockTrigger(TriggerAddressed) {
+	if !stockTrigger(TriggerTone) || stockTrigger(TriggerAddressed) {
 		t.Fatal("a tone is stock; an answer is not")
 	}
 }

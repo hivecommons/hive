@@ -28,34 +28,6 @@ func suiteQuery(text string) cleanedQuery {
 	return cleanQuery(text)
 }
 
-// suitePublicIntent is what the direct sources would answer, exactly as
-// DirectRetriever.answer decides it: at most one source, in order.
-type suitePublicIntent struct {
-	blocked string
-	weather bool
-	place   string
-	release bool
-	repo    string
-	wiki    bool
-	topic   string
-}
-
-func suiteClassify(text string) suitePublicIntent {
-	c, blocked := suiteGuard().check(text)
-	if blocked != "" {
-		return suitePublicIntent{blocked: blocked}
-	}
-	var out suitePublicIntent
-	if place, ok := weatherPlace(c.Query); ok {
-		out.weather, out.place = true, place
-	} else if repo, ok := releaseRepo(c.Query); ok {
-		out.release, out.repo = true, repo
-	} else if topic, ok := definitionTopic(c); ok {
-		out.wiki, out.topic = true, topic
-	}
-	return out
-}
-
 func TestIntentWeatherPhrasings(t *testing.T) {
 	cases := []struct {
 		text  string
