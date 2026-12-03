@@ -36,6 +36,9 @@ func TestIsHiveStatusQuestion(t *testing.T) {
 		"what's ready to merge right now?":                                                  true,
 		"can we merge anything?":                                                            true,
 		"who owns the deploy pipeline?":                                                     false,
+		"Betty, what issues are open right now?":                                            true,
+		"which issues are open":                                                             true,
+		"what issues do you see with the design":                                            false,
 	} {
 		if got := IsHiveStatusQuestion(text); got != want {
 			t.Errorf("IsHiveStatusQuestion(%q) = %v, want %v", text, got, want)
@@ -134,6 +137,45 @@ func TestIsMergePipelineQuestion(t *testing.T) {
 	} {
 		if got := IsMergePipelineQuestion(text); got != want {
 			t.Errorf("IsMergePipelineQuestion(%q) = %v, want %v", text, got, want)
+		}
+	}
+}
+
+func TestHiveStatusRetrieverIssues(t *testing.T) {
+	brief := func(context.Context) (string, error) { return "Open now: 40 issues and 12 PRs.", nil }
+	issues := func(context.Context) (string, error) {
+		return "Actionable open issues (the queue the hive works): 40. Highest priority first, then newest: hivecommons/hive#13991 high thing (priority high).", nil
+	}
+	r := HiveStatusRetriever{Brief: brief, Issues: issues}
+	got := r.Retrieve(context.Background(), "Betty, what issues are open right now?", nil, retrieveLimit)
+	if len(got) != 2 || got[0].Title != "Open issues" || got[0].Source != HiveStatusSource ||
+		!strings.Contains(got[0].Text, "hivecommons/hive#13991") || got[1].Text != "Open now: 40 issues and 12 PRs." {
+		t.Fatalf("hits %+v", got)
+	}
+	// A count question ("how many") gets the brief alone.
+	if got := r.Retrieve(context.Background(), "how many open issues are there?", nil, retrieveLimit); len(got) != 1 {
+		t.Fatalf("hits %+v", got)
+	}
+	failing := HiveStatusRetriever{Brief: brief, Issues: func(context.Context) (string, error) { return "", errors.New("initializing") }}
+	if got := failing.Retrieve(context.Background(), "which issues are open?", nil, retrieveLimit); len(got) != 1 {
+		t.Fatalf("hits %+v", got)
+	}
+}
+
+func TestIsHiveIssuesListQuestion(t *testing.T) {
+	for text, want := range map[string]bool{
+		"Betty, what issues are open right now?":      true,
+		"which issues are open":                       true,
+		"show me the open issues":                     true,
+		"what issues is the hive working on":          true,
+		"what issues are there":                       true,
+		"how many open issues are there":              false,
+		"what issues do you see with the design":      false,
+		"what issue is blocking pr 21150":             false,
+		"are there any issues that need my attention": false,
+	} {
+		if got := IsHiveIssuesListQuestion(text); got != want {
+			t.Errorf("IsHiveIssuesListQuestion(%q) = %v, want %v", text, got, want)
 		}
 	}
 }
