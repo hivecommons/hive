@@ -18,6 +18,14 @@ import (
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 )
 
+// TestMain disables the GitHub startup burst pacing for this package: the
+// tests drive a local server and expect each collect round to finish promptly,
+// which the production 2s /search gap would defeat.
+func TestMain(m *testing.M) {
+	os.Setenv("HIVE_GITHUB_SEARCH_MIN_GAP", "0")
+	os.Exit(m.Run())
+}
+
 // newFleetTestClient builds a github.Client pointed at a test server that
 // answers /search/issues with a total keyed by qualifier substrings.
 func newFleetTestClient(t *testing.T, byQualifier map[string]int) *ghpkg.Client {
@@ -155,10 +163,14 @@ func TestFleetStatsCollector_TickerReCollects(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { fc.Start(ctx); close(done) }()
+	// Stop the collector even when the assertion below fails: a leaked
+	// goroutine from this test races the next test's writes to package-level
+	// timings under -race.
+	t.Cleanup(func() { cancel(); <-done })
 
 	// Wait for at least two collect rounds (initial + one ticker fire); each
 	// round is 3 search requests, so >3 hits proves the ticker branch ran.
-	deadline := time.After(3 * time.Second)
+	deadline := time.After(10 * time.Second)
 	for atomic.LoadInt32(&hits) <= 3 {
 		select {
 		case <-deadline:

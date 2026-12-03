@@ -34,6 +34,28 @@ func FromConfig(d config.DataConfig, dataRoot string, getenv func(string) string
 	}
 	// Per-agent dated error logs (/data/agents/<a>/.bob/.bob-errors).
 	s.LogDirs = append(s.LogDirs, filepath.Join(s.DataRoot, "agents", "*", ".bob", ".bob-errors"))
+	// Per-agent home bulk the shared roots above never see: each agent's own
+	// tool caches and scratch worktrees live in dot-directories under
+	// /data/agents/<a>/, and filepath.Glob does not match leading-dot names
+	// through wildcards, so both the shared-home cache roots and the
+	// agents/*/* repo glob skip them. Long-lived spokes accumulate multiple
+	// GB per agent there (module caches, stale scratch worktrees) with no
+	// rule reclaiming any of it.
+	s.CacheDirs = append(s.CacheDirs,
+		filepath.Join(s.DataRoot, "agents", "*", ".cache"),
+		filepath.Join(s.DataRoot, "agents", "*", ".gomodcache-*"),
+		filepath.Join(s.DataRoot, "agents", "*", ".gopath"),
+		filepath.Join(s.DataRoot, "agents", "*", ".gopath-*"),
+		filepath.Join(s.DataRoot, "agents", "*", ".gocache-*"),
+		filepath.Join(s.DataRoot, "agents", "*", ".npm-caveman-cache"),
+		filepath.Join(s.DataRoot, "home", ".gopath-*"),
+		filepath.Join(s.DataRoot, "home", ".gocache-*"),
+	)
+	// An agent home can itself be the clone its scratch worktrees are
+	// registered against (agents/<a>/.git); the default agents/*/* glob is
+	// one level too deep to see it. selectWorktrees skips anything without
+	// a .git directory, so the extra glob is inert for non-clone homes.
+	s.RepoGlobs = append(s.RepoGlobs, filepath.Join(s.DataRoot, "agents", "*"))
 	if d.ClaudeSessionsDir != "" {
 		s.TranscriptDirs = []string{d.ClaudeSessionsDir}
 	}

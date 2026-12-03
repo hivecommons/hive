@@ -653,6 +653,16 @@ only the two list calls per repo move behind it.
 
 ##### Rate-limit pacing priority
 
+The caution window follows what GitHub asked for: a secondary-limit `Retry-After`
+(capped at `HIVE_GITHUB_SECONDARY_MAX_RETRY_AFTER`, default `10m`; `1m` assumed
+via `HIVE_GITHUB_SECONDARY_DEFAULT_RETRY_AFTER` when absent) plus a paced tail of
+`HIVE_GITHUB_SECONDARY_CAUTION_TAIL` (default `2m`). Independently of any window,
+`/search` calls are serial with at least `HIVE_GITHUB_SEARCH_MIN_GAP` (default
+`2s`) between them, in-flight issue/PR list reads are capped at
+`HIVE_GITHUB_LIST_MAX_CONCURRENCY` (default `4`), and the dashboard collector
+pauses `HIVE_METRICS_REPO_SPACING` (default `1s`, plus jitter) between per-repo
+calls so a pod start with many watched repos does not burst.
+
 After a GitHub rate-limit refusal (a secondary-limit 403 or a primary-limit
 reset) the shared transport enters a slow-start caution window and paces
 requests about 2s apart. Pacing is prioritised so periodic housekeeping cannot
@@ -668,6 +678,10 @@ starve the governor:
   taking a slot, and a tick whose first slot is already further out than the
   tick could wait is skipped outright (`low-priority work shed`, logged at
   most once a minute per caller) and retried on its next tick;
+- the dashboard's open PR / issue list reads (`GET /repos/{o}/{r}/pulls|issues`)
+  stay served at low priority with spacing, queueing up to
+  `HIVE_GITHUB_MONITOR_LIST_MAX_QUEUE` (default `30s`) instead of being shed, so
+  the Activity Monitor keeps its data through a caution window;
 - the self-authored automerge sweep backs its tick off to at least 60s while
   the window is engaged and resumes its adaptive interval when it ends;
 - GitHub App installation-token mints (and the other App-JWT endpoints) do
