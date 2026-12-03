@@ -213,9 +213,9 @@ func TestSelfAuthoredSweepHumanMergePathUnconfiguredOrNoMatchMerges(t *testing.T
 		paths func(string) []string
 		hits  int
 	}{
-		{name: "unconfigured engine", paths: nil, hits: 0},
-		{name: "other repo configured", paths: humanPathsFor("acme/other", testHumanMergePattern), hits: 0},
-		{name: "configured without match", paths: humanPathsFor("acme/widget", "docs/**"), hits: 1},
+		{name: "unconfigured engine", paths: nil, hits: 1},
+		{name: "other repo configured", paths: humanPathsFor("acme/other", testHumanMergePattern), hits: 1},
+		{name: "configured without match", paths: humanPathsFor("acme/widget", "docs/**"), hits: 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			merges := 0
