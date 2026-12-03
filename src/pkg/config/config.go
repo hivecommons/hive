@@ -5095,6 +5095,8 @@ type ContributeAnnouncement struct {
 	Text      string `yaml:"text,omitempty" json:"text,omitempty"`
 	Level     string `yaml:"level,omitempty" json:"level,omitempty"`
 	ExpiresAt string `yaml:"expires_at,omitempty" json:"expires_at,omitempty"`
+	// SetBy is the GitHub login of the person who last changed the text.
+	SetBy string `yaml:"set_by,omitempty" json:"set_by,omitempty"`
 }
 
 // ContributeConfig groups operator-facing settings for contributor surfaces that

@@ -15653,6 +15653,30 @@ test('#7924 the label is for GitHub issue tasks only', () => {
   } finally { teardown(relay); }
 });
 
+test('hub announcement and operator message attribute only valid sender logins', () => {
+  const relay = loadRelay();
+  try {
+    const hub = { url: 'wss://example.test/contribute' };
+    const label = 'wss://example.test/contribute';
+    const ann = { id: 'a1', text: 'hi' };
+    const msg = { id: 'm1', text: 'hi' };
+    for (const login of ['Danathar', ' alice-123 ', 'a'.repeat(39)]) {
+      const trimmed = login.trim();
+      assert.strictEqual(relay.formatHubAnnouncementLine(hub, { ...ann, set_by: login }),
+        `${label}: Announcement from @${trimmed}: hi`);
+      assert.strictEqual(relay.formatOperatorMessageLine(hub, { ...msg, sender: login }),
+        `${label}: Message from @${trimmed} (hive operator): hi`);
+    }
+    for (const login of [undefined, '', 'local', ' Local ', 'x\x1b[31m', '-alice', 'alice_', 'a'.repeat(40), 123]) {
+      assert.strictEqual(relay.formatHubAnnouncementLine(hub, { ...ann, set_by: login }), `${label}: hi`);
+      assert.strictEqual(relay.formatOperatorMessageLine(hub, { ...msg, sender: login }),
+        `${label}: Message from the hive operator: hi`);
+    }
+  } finally {
+    teardown(relay);
+  }
+});
+
 test('hub announcements print once per id and respect plain NO_COLOR output', () => {
   const relay = loadRelay({ backend: 'agy' });
   const hub = relay.getHubs()[0];
