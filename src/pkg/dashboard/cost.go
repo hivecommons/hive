@@ -130,6 +130,13 @@ type costModelEntry struct {
 	// PRs-by-model and run stats group by (#18718). Empty on by_agent rows.
 	// Spend is still one row per raw model: prices are per raw model.
 	CanonicalModel string `json:"canonical_model,omitempty"`
+	// MeasureSource and PRAttribution are set on by_agent rows when the token
+	// summary carries ADR-0027 provenance (the wire ledger is on and holds
+	// rows). A wire-only agent reads measure_source "wire" and pr_attribution
+	// "none": its spend is in the total at agent level and is never placed
+	// against a PR (#21095). Omitted on the pre-P2 path.
+	MeasureSource string `json:"measure_source,omitempty"`
+	PRAttribution string `json:"pr_attribution,omitempty"`
 }
 
 type costEstimated struct {
@@ -183,6 +190,10 @@ type costSessionEntry struct {
 	Messages   int   `json:"messages"`
 	Started    int64 `json:"started,omitempty"`
 	LastActive int64 `json:"last_active,omitempty"`
+	// MeasureSource / PRAttribution carry the session's ADR-0027 provenance
+	// when the collector tagged it (see costModelEntry).
+	MeasureSource string `json:"measure_source,omitempty"`
+	PRAttribution string `json:"pr_attribution,omitempty"`
 }
 
 // maxCostSessions caps how many per-session rows the /api/cost payload carries,
@@ -407,6 +418,7 @@ func (s *Server) estimatedCost() costEstimated {
 	if s.deps != nil && s.deps.Tokens != nil {
 		if summary := s.deps.Tokens.Summary(); summary != nil {
 			est = flattenEstimated(tokens.EstimateFromSummary(summary))
+			annotateAgentProvenance(est.ByAgent, summary)
 			est.BySession = estimatedSessions(summary)
 			est.WindowStart, est.WindowEnd = estimatedWindow(summary)
 			s.applyCoinEstimate(summary, &est)
@@ -521,17 +533,19 @@ func estimatedSessions(summary *tokens.AggregateSummary) []costSessionEntry {
 	for _, sess := range sessions {
 		usd, src := tokens.EstimateCostWithSource(sess.Model, sess.Backend == tokens.BackendInference, sess.InputTokens, sess.OutputTokens, sess.CacheRead, sess.CacheCreate)
 		out = append(out, costSessionEntry{
-			SessionID:  sess.SessionID,
-			Agent:      sess.Agent,
-			Model:      sess.Model,
-			USD:        usd,
-			Source:     sourceForPriceSource(src),
-			Input:      sess.InputTokens,
-			Output:     sess.OutputTokens,
-			CacheRead:  sess.CacheRead,
-			Messages:   sess.Messages,
-			Started:    sess.FirstActive,
-			LastActive: sess.LastActive,
+			SessionID:     sess.SessionID,
+			Agent:         sess.Agent,
+			Model:         sess.Model,
+			USD:           usd,
+			Source:        sourceForPriceSource(src),
+			Input:         sess.InputTokens,
+			Output:        sess.OutputTokens,
+			CacheRead:     sess.CacheRead,
+			Messages:      sess.Messages,
+			Started:       sess.FirstActive,
+			LastActive:    sess.LastActive,
+			MeasureSource: sess.MeasureSource,
+			PRAttribution: string(tokens.PRAttributionFor(sess.MeasureSource)),
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -547,6 +561,21 @@ func estimatedSessions(summary *tokens.AggregateSummary) []costSessionEntry {
 		out = out[:maxCostSessions]
 	}
 	return out
+}
+
+// annotateAgentProvenance copies each agent bucket's measure source onto its
+// by_agent row with the PR-attribution state it implies. Buckets without a
+// source (ledger off, or no wire rows) leave both fields empty, so that
+// payload is unchanged.
+func annotateAgentProvenance(rows []costModelEntry, summary *tokens.AggregateSummary) {
+	for i := range rows {
+		b := summary.ByAgentDetail[rows[i].Name]
+		if b == nil || b.MeasureSource == "" {
+			continue
+		}
+		rows[i].MeasureSource = b.MeasureSource
+		rows[i].PRAttribution = string(tokens.PRAttributionFor(b.MeasureSource))
+	}
 }
 
 // flattenEstimated converts the map-keyed EstimatedCost into sorted-agnostic
