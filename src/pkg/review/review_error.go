@@ -54,10 +54,14 @@ var hiveSideFaultMarkers = []string{
 	"github token",
 	"gh token",
 	"bad credentials",
-	"credential",
+	"credentials refused",
+	"credential refused",
+	"credential expired",
 	"authentication failed",
-	"rate limit",
-	"quota",
+	"api rate limit",
+	"quota exhausted",
+	"quota exceeded",
+	"quota spent",
 }
 
 var reviewInabilityMarkers = []string{
@@ -72,7 +76,6 @@ var reviewInabilityMarkers = []string{
 	"unable to access",
 	"could not fetch",
 	"unable to fetch",
-	"no findings asserted",
 }
 
 // HiveSideFailureText reports whether a reviewer's requires_human text says

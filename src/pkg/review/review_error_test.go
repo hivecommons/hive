@@ -43,6 +43,8 @@ func TestHiveSideFailureText(t *testing.T) {
 		{"gh refused with reason=token_cache_unavailable", true},
 		{"Unable to review: GitHub API rate limit exceeded for the reviewer token.", true},
 		{"Could not fetch the diff: Bad credentials (HTTP 401).", true},
+		{"No findings asserted. The deploy credential rotation needs a maintainer's confirmation.", false},
+		{"No findings asserted; the quota change needs an owner decision.", false},
 		{"This PR rotates the deploy credential; a maintainer must confirm the new secret is provisioned.", false},
 		{"The workflow raises the API quota for every run; needs an owner decision.", false},
 		{"Could not review the generated file, it is too large; please split the PR.", false},
