@@ -12,7 +12,7 @@ func TestMeetingsPersonaDefaults(t *testing.T) {
 	r := p.Resolve()
 	if !r.Enabled || r.Preset != "betty" || r.Name != "Betty" || r.DisplayName != "Betty Bee from the hive" ||
 		r.Pronouns != "she/her" || r.Language != "en-US" || r.Voice != "af_heart" || r.VoiceType != "female" ||
-		r.Accent != "American" || r.Humor != "light" {
+		r.Accent != "American" || r.Humor != "light" || r.OneOnOne != MeetingsPersonaOneOnOneAuto {
 		t.Fatalf("defaults %+v", r)
 	}
 	if strings.Join(r.Aliases, ",") != "betty,betty bee,hive" || strings.Join(r.LeavePhrases, ",") != "betty leave,hive leave" {
@@ -94,7 +94,8 @@ func TestMeetingsPersonaEnv(t *testing.T) {
 		MeetingsPersonaPronounsEnv: "they/them", MeetingsPersonaLanguageEnv: "fr-CA", MeetingsPersonaVoiceEnv: "ff_siwis",
 		MeetingsPersonaVoiceTypeEnv: "bot", MeetingsPersonaAccentEnv: "Quebec", MeetingsPersonaIntroTemplateEnv: "{name} here",
 		MeetingsPersonaLeavePhrasesEnv: "bee leave", MeetingsPersonaHumorEnv: "off", MeetingsPersonaSearxngURLEnv: "http://searx.local/",
-		MeetingsPersonaPer10mEnv: "4", MeetingsPersonaMinGapEnv: "10", MeetingsPersonaPerMeetingEnv: "5",
+		MeetingsPersonaOneOnOneEnv: "never",
+		MeetingsPersonaPer10mEnv:   "4", MeetingsPersonaMinGapEnv: "10", MeetingsPersonaPerMeetingEnv: "5",
 		MeetingsPersonaAnswerWaitEnv: "2", MeetingsPersonaMinConfEnv: "0.5", MeetingsPersonaQueueDepthEnv: "6",
 		MeetingsPersonaStaleEnv: "7",
 	}
@@ -105,7 +106,7 @@ func TestMeetingsPersonaEnv(t *testing.T) {
 	r := p.Resolve()
 	if r.Name != "Bee" || r.DisplayName != "Bee bot" || strings.Join(r.Aliases, ",") != "bee,bumble" || r.Pronouns != "they/them" ||
 		r.Language != "fr-CA" || r.Voice != "ff_siwis" || r.VoiceType != "bot" || r.Accent != "Quebec" || r.Intro() != "Bee here" ||
-		strings.Join(r.LeavePhrases, ",") != "bee leave" || r.Humor != "off" || r.SearxngURL != "http://searx.local" {
+		strings.Join(r.LeavePhrases, ",") != "bee leave" || r.Humor != "off" || r.SearxngURL != "http://searx.local" || r.OneOnOne != "never" {
 		t.Fatalf("env %+v", r)
 	}
 	u := r.Unprompted
@@ -123,6 +124,26 @@ func TestMeetingsPersonaEnv(t *testing.T) {
 	t.Setenv(MeetingsPersonaEnabledEnv, "off")
 	if (MeetingsPersonaConfig{}).IsEnabled() {
 		t.Fatal("env turns the persona off")
+	}
+}
+
+// The 1:1 mode knob: auto by default, set by meetings.persona.one_on_one,
+// overridden by env, and only auto, always or never.
+func TestMeetingsPersonaOneOnOne(t *testing.T) {
+	if (MeetingsPersonaConfig{}).Resolve().OneOnOne != MeetingsPersonaOneOnOneAuto {
+		t.Fatal("1:1 mode is auto by default")
+	}
+	if (MeetingsPersonaConfig{OneOnOne: MeetingsPersonaOneOnOneAlways}).Resolve().OneOnOne != MeetingsPersonaOneOnOneAlways {
+		t.Fatal("config sets the 1:1 mode")
+	}
+	t.Setenv(MeetingsPersonaOneOnOneEnv, MeetingsPersonaOneOnOneNever)
+	if (MeetingsPersonaConfig{OneOnOne: MeetingsPersonaOneOnOneAlways}).Resolve().OneOnOne != MeetingsPersonaOneOnOneNever {
+		t.Fatal("env overrides the 1:1 mode")
+	}
+	for _, mode := range []string{MeetingsPersonaOneOnOneAuto, MeetingsPersonaOneOnOneAlways, MeetingsPersonaOneOnOneNever} {
+		if err := (MeetingsPersonaConfig{OneOnOne: mode}).Validate(); err != nil {
+			t.Fatalf("valid mode %q: %v", mode, err)
+		}
 	}
 }
 
@@ -160,6 +181,7 @@ func TestMeetingsPersonaValidate(t *testing.T) {
 		{"confidence", MeetingsPersonaConfig{Unprompted: MeetingsPersonaUnprompted{MinConfidence: 1.5}}, "min_confidence"},
 		{"negative", MeetingsPersonaConfig{Unprompted: MeetingsPersonaUnprompted{StaleS: -1}}, "stale_s"},
 		{"searxng", MeetingsPersonaConfig{SearxngURL: "searx"}, "searxng_url"},
+		{"one on one", MeetingsPersonaConfig{OneOnOne: "sometimes"}, "one_on_one"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -190,6 +212,7 @@ intro_template: hi
 leave_phrases: [b leave]
 humor: off
 searxng_url: http://s
+one_on_one: always
 unprompted: {per_10m: 1, min_gap_s: 2, per_meeting: 3, answer_wait_s: 4, min_confidence: 0.5, queue_depth: 6, stale_s: 7}
 `
 	var p MeetingsPersonaConfig
@@ -197,7 +220,8 @@ unprompted: {per_10m: 1, min_gap_s: 2, per_meeting: 3, answer_wait_s: 4, min_con
 		t.Fatal(err)
 	}
 	if p.Enabled == nil || *p.Enabled || p.Name != "B" || p.DisplayName != "D" || len(p.Aliases) != 2 || p.VoiceType != "female" ||
-		p.Unprompted.MinConfidence != 0.5 || p.Unprompted.StaleS != 7 || p.SearxngURL != "http://s" || p.LeavePhrases[0] != "b leave" {
+		p.Unprompted.MinConfidence != 0.5 || p.Unprompted.StaleS != 7 || p.SearxngURL != "http://s" || p.LeavePhrases[0] != "b leave" ||
+		p.OneOnOne != MeetingsPersonaOneOnOneAlways {
 		t.Fatalf("yaml %+v", p)
 	}
 }

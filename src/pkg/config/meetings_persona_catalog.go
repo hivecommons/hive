@@ -176,6 +176,7 @@ func (p MeetingsPersonaConfig) Overrides() map[string]string {
 		{"intro_template", MeetingsPersonaIntroTemplateEnv, p.IntroTemplate},
 		{"humor", MeetingsPersonaHumorEnv, p.Humor},
 		{"searxng_url", MeetingsPersonaSearxngURLEnv, p.SearxngURL},
+		{"one_on_one", MeetingsPersonaOneOnOneEnv, p.OneOnOne},
 	} {
 		set(f.key, f.env, strings.TrimSpace(f.v) != "")
 	}

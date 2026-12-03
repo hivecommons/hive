@@ -130,14 +130,28 @@ func (e *Engine) onLine(l Line) {
 	if strings.TrimSpace(l.Text) == "" || meetings.IsBotName(l.Who, e.s.Persona.DisplayName) || e.leave.Match(l.Text) {
 		return
 	}
+	now := e.d.Now()
+	// The 1:1 mode is re-read when the participant list changes and once
+	// per line, so "always" and companion meetings enter it without a list
+	// (oneonone.go).
+	e.updateMode(now)
+	// Pause and resume are engine-parsed, before any other reading of the
+	// line (pause.go).
+	if e.pauseGate(l, now) {
+		return
+	}
 	// Known mishearings are corrected only in a line addressed to her:
 	// the trigger is matched on the corrected text, and anyone else's line
 	// stays as heard in the recent transcript the model sees. (This is the
 	// engine's own copy; the stored transcript and what Spek gets are the
 	// line as Quorum sent it.)
-	now := e.d.Now()
 	corrected := NormalizeDomain(l.Text)
 	trig := e.match.MatchWith(corrected, l.Spoken, e.participants())
+	if !trig.Addressed && !trig.Intro && e.oneOnOne {
+		// Just the two of them: the line needs no name to be for her
+		// (oneonone.go).
+		trig = e.match.MatchDirect(corrected, l.Spoken)
+	}
 	if trig.Addressed || trig.Intro {
 		l.Text = corrected
 	}
@@ -313,7 +327,7 @@ const (
 // already addresses her with a request, once per speaker until their
 // final line arrives.
 func (e *Engine) onPartial(l Line) {
-	if meetings.IsBotName(l.Who, e.s.Persona.DisplayName) || e.leave.Match(l.Text) {
+	if meetings.IsBotName(l.Who, e.s.Persona.DisplayName) || e.leave.Match(l.Text) || e.paused.Load() {
 		return
 	}
 	if e.d.LLM == nil || e.exhausted.Load() || e.s.AckDelay > 0 {
@@ -527,7 +541,7 @@ func (e *Engine) proceed(p *pending) {
 	if p.addressed {
 		mode, timeout, recent = modeAddressed, e.s.AddressedTimeout, e.recentLines()
 	}
-	system := SystemPrompt(e.s.Persona)
+	system := e.systemPrompt()
 	prompt := answerPrompt(mode, p.line.Who, p.line.Text, p.snips, recent, p.addressed && p.trig.VoiceWanted) + e.degradedNote()
 	id := p.id
 	p.stages.modelStart = now
