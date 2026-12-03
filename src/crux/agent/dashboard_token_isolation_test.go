@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"encoding/json"
 	"net/url"
 	"strings"
 	"testing"
@@ -90,11 +91,19 @@ func TestAgentMCPFlagsNeverCarryDashboardToken(t *testing.T) {
 
 	// Positive control: the flag is well formed and names exactly the
 	// operator-declared server, with no token query parameter appended.
-	const flagPrefix = " --mcp-server '"
+	const flagPrefix = " --mcp-config '"
 	if !strings.HasPrefix(flags, flagPrefix) || !strings.HasSuffix(flags, "'") {
 		t.Fatalf("MCP launch flags malformed: %q", flags)
 	}
-	raw := strings.TrimSuffix(strings.TrimPrefix(flags, flagPrefix), "'")
+	var cfg struct {
+		MCPServers map[string]struct {
+			URL string `json:"url"`
+		} `json:"mcpServers"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSuffix(strings.TrimPrefix(flags, flagPrefix), "'")), &cfg); err != nil {
+		t.Fatalf("MCP config does not parse: %q: %v", flags, err)
+	}
+	raw := cfg.MCPServers["tasks"].URL
 	u, err := url.Parse(raw)
 	if err != nil {
 		t.Fatalf("MCP server URL does not parse: %q: %v", raw, err)

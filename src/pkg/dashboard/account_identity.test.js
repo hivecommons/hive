@@ -54,6 +54,16 @@ test('agent card line: GitHub account and provider account, escaped', () => {
   assert.ok(!hostile.includes('<img'), 'logins are escaped');
 });
 
+test('agent card line: an auth-broker sign-in names the broker host only', () => {
+  const I = loadIdentity();
+  assert.equal(I.text({ method: 'auth-broker', broker: 'broker.example:8765' }), 'account held by the auth broker at broker.example:8765');
+  assert.equal(I.text({ method: 'auth-broker' }), 'account held by the auth broker');
+  assert.equal(I.text({ method: 'api-key', broker: 'broker.example' }), 'API key (no account login)', 'broker only with method auth-broker');
+  const html = I.line('omp-1', { agents: { 'omp-1': { provider: 'omp', account: { method: 'auth-broker', broker: '<b>evil' } } } });
+  assert.match(html, /OMP: account held by the auth broker at &lt;b&gt;evil/);
+  assert.ok(!html.includes('<b>'), 'broker host is escaped');
+});
+
 test('read-only and anonymous viewers: nothing fetched, nothing rendered', () => {
   for (const role of ['read', undefined]) {
     let fetched = 0;

@@ -190,6 +190,9 @@ func (s *GitHubSource) mergedPRs(ctx context.Context, up repoRef, since time.Tim
 			if !merged.After(since) {
 				continue
 			}
+			if s.fromFork(pr) {
+				continue
+			}
 			labels := labelNames(pr.Labels)
 			if labelFilter != nil && !anyLabel(labels, labelFilter) {
 				continue
@@ -220,6 +223,13 @@ func (s *GitHubSource) mergedPRs(ctx context.Context, up repoRef, since time.Tim
 		opts.Page = resp.NextPage
 	}
 	return out, nil
+}
+
+// fromFork reports whether pr was opened from the watching fork itself, so
+// the fork already has the change and must not be asked to port it back.
+func (s *GitHubSource) fromFork(pr *gh.PullRequest) bool {
+	head := pr.GetHead().GetRepo().GetFullName()
+	return strings.EqualFold(head, s.fork.owner+"/"+s.fork.repo)
 }
 
 // prFiles lists one PR's touched files and sums its line changes. The

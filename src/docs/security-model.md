@@ -649,6 +649,19 @@ starts every session clean. It is a measurement step toward the design in
 it adds no protection yet and must not be read as a control. Reads Hive cannot
 see (local files, shell output, direct provider traffic) produce no label.
 
+**Wire usage ledger (observe only, off by default, ADR-0027 phase P1).**
+An operator can set `tokens.wire_ledger.enabled` to turn on a usage ledger.
+The proxy then appends one row per inference request it carries. The file is
+`<metrics dir>/wire-usage/ledger.jsonl`. A **ledger** is an append-only list of
+rows. Wire usage rows are **metadata-only and observation-only**. A row holds
+the agent, backend, provider, model, token counts, start and end time, outcome,
+attempt count and a request id. It never holds a prompt, a completion, a
+header, a URL or a credential. The ledger only observes. It cannot allow or
+deny a request. A cancelled request still writes one row, marked error. A
+failed write never changes the response. The collector does not read this file
+yet, so usage totals do not change. Shell access to the data directory can
+therefore show per-request metadata, but not message content.
+
 **Audit trails.** The dashboard audit log records every dashboard and API
 mutation, merge decision, sentinel finding and watchdog action to
 `/data/audit.jsonl`, rotated at 5 MB with three backups and a 90-day

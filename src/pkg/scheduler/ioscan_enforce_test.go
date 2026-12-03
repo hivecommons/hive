@@ -893,3 +893,30 @@ func TestClassifierAuthErrorRecoveryOnNextPass(t *testing.T) {
 		t.Fatalf("second pass call 2: calls = %d, want 3", callCount)
 	}
 }
+
+// An endpoint that refuses the classifier's key (401) is served and
+// reachable: the fail-closed WARN must point at the key, not tell the
+// operator to check the model is served (#21057).
+func TestClassifierFailClosedAuthErrorHint(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+	classifier, err := ioscan.NewLLMClassifier(ioscan.LLMClassifierConfig{Endpoint: srv.URL, APIKey: "sk-revoked", Model: "judge-1"})
+	if err != nil {
+		t.Fatalf("NewLLMClassifier: %v", err)
+	}
+	var buf strings.Builder
+	s := newSchedulerWithIoscanFailMode(true, "closed")
+	s.logger = slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	s.SetClassifier(classifier, ioscan.Thresholds{Warn: 0.5, Block: 0.8})
+	s.SetClassifierBudgetPerEval(ioscan.DefaultEndpointClassifierCallsPerEval)
+	text := "the build fails on arm64"
+	if got, _ := s.enforceIssueTextVerdict(text); got == text {
+		t.Fatal("text the classifier could not score was not withheld in fail_mode closed")
+	}
+	log := buf.String()
+	if !strings.Contains(log, "error_reason=http_401") || !strings.Contains(log, "rejected its API key") || strings.Contains(log, "is served by the inference gateway") {
+		t.Fatalf("401 must get the API key hint; log:\n%s", log)
+	}
+}

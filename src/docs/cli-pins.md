@@ -241,8 +241,19 @@ patch-only bump PR.
 - No fast lane from a "this model needs version X" runtime error
   ([#8418](https://github.com/hivecommons/hive/issues/8418)) to a dispatch of
   this workflow. Dispatching by hand with `cli=<name>` is the interim path.
-- `KILO_CLI_VERSION` and `COPILOT_SDK_VERSION` are pinned but not bumped by
-  this workflow.
+- `KILO_CLI_VERSION`, `COPILOT_SDK_VERSION` and `COPILOT_SDK_V2_VERSION` are
+  pinned but not bumped by this workflow.
+- The Copilot CLI and the model-discovery SDKs are **protocol-coupled** and
+  the workflow bumps only the CLI. The CLI negotiates a JSON-RPC protocol
+  version: 1.0.88 speaks 3, 1.0.118 speaks 4. `@github/copilot-sdk` (legacy,
+  pinned as `COPILOT_SDK_VERSION`) speaks 3 only; `@microsoft/copilot-sdk`
+  (pinned as `COPILOT_SDK_V2_VERSION`) speaks 4 only. Both are installed so
+  `bin/copilot-models.mjs` can pair with whichever CLI the image carries, but
+  a Copilot CLI bump that lands in a new protocol no installed SDK speaks
+  still degrades model discovery to the HTTP catalog and self-reports
+  `model_discovery_degraded` (#21106, caused by #21045). When bumping the
+  Copilot CLI, check the protocol version the new CLI reports and bump the
+  matching SDK pin in the same PR.
 - The Plaud knowledge connector's default MCP command is pinned to
   `npx -y @plaud-ai/mcp@0.3.14` by the `plaudMCPVersion` constant in
   `src/pkg/knowledge/connector/plaud.go` (not a Dockerfile `ARG`: npx fetches

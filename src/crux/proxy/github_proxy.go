@@ -264,6 +264,12 @@ type GitHubProxy struct {
 	// otherwise. May be nil; the host installs it with SetTokenSink.
 	tokenSink UsageSink
 
+	// wireLedger receives one metadata-only usage row per inference request
+	// (ADR-0027 P1, hive#21093). It is additive to tokenSink and changes no
+	// total. May be nil (the default); the host installs it with
+	// SetWireUsageLedger when the operator enables the knob.
+	wireLedger WireUsageLedger
+
 	// restAccounting receives one record per relayed GitHub REST response
 	// and supplies the shared core-bucket snapshot; nil until the host
 	// installs it with SetGitHubRESTAccounting.

@@ -19,7 +19,9 @@ import (
 // appear in an API response.
 var identitySecrets = []string{"sk-ant-oat-SECRET", "refresh-SECRET", "ghu_COPILOTSECRET", "codex-access-SECRET", "ya29.GOOGLESECRET", "kiro-SECRET", "deepseek-SECRET", "sk-openai-SECRET",
 	// CLI backends and gateways (#20967).
-	"goose-SECRET", "bob-SECRET", "aider-SECRET", "opencode-access-SECRET", "sk-or-SECRET", "kilo-access-SECRET", "pi-key-SECRET", "openhands-SECRET", "cline-SECRET", "pw-SECRET", "query-SECRET"}
+	"goose-SECRET", "bob-SECRET", "aider-SECRET", "opencode-access-SECRET", "sk-or-SECRET", "kilo-access-SECRET", "pi-key-SECRET", "openhands-SECRET", "cline-SECRET", "pw-SECRET", "query-SECRET",
+	// omp, Omnigent and Gemini auth types (#21065).
+	"omp-broker-SECRET", "omnigent-SECRET", "gemini-SECRET", "google-key-SECRET"}
 
 func fakeJWT(t *testing.T, claims map[string]any) string {
 	t.Helper()
@@ -300,6 +302,26 @@ func TestGoogleIdentityAgyAndGemini(t *testing.T) {
 	}
 	b, _ := json.Marshal(got)
 	assertNoSecrets(t, string(b))
+}
+
+// A Gemini agent whose sign-in has no account (here a gateway) shows none,
+// even while agy is signed in: both map to the google provider, whose
+// account is agy's.
+func TestGeminiNoAccountDoesNotInheritAgy(t *testing.T) {
+	s := identityFixture(t)
+	home := accountIdentityHome()
+	writeIdentityFile(t, filepath.Join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token"), map[string]any{
+		"id_token": fakeJWT(t, map[string]any{"email": "agy@example.com", "sub": "777"})})
+	writeIdentityFile(t, filepath.Join(home, ".gemini", "settings.json"), map[string]any{"security": map[string]any{"auth": map[string]any{"selectedType": "gateway"}}})
+	s.deps.Config.Agents["agy-one"] = config.AgentConfig{Enabled: true, Backend: "agy"}
+	s.deps.Config.Agents["gem-one"] = config.AgentConfig{Enabled: true, Backend: "gemini"}
+	got := s.accountIdentities(context.Background())
+	if a := got.Agents["agy-one"].Account; a == nil || a.Login != "agy@example.com" {
+		t.Fatalf("agy agent = %+v", a)
+	}
+	if a := got.Agents["gem-one"].Account; a != nil {
+		t.Fatalf("gemini agent on a gateway shows %+v, want no account", a)
+	}
 }
 
 func TestAgentsIdentityNotCached(t *testing.T) {
