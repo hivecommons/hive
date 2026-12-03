@@ -40,3 +40,18 @@ func TestEnsurePlukRunDirsUsesGroupOnlySetgidMode(t *testing.T) {
 		}
 	}
 }
+
+func TestEnsurePlukRunDirsSkipsChmodWhenModeAlreadyCorrect(t *testing.T) {
+	runDir := filepath.Join(t.TempDir(), "pluk")
+	if err := ensurePlukRunDirs(runDir); err != nil {
+		t.Fatalf("ensure pluk dirs: %v", err)
+	}
+
+	old := plukChmodDir
+	plukChmodDir = func(string, os.FileMode) error { return syscall.EPERM }
+	defer func() { plukChmodDir = old }()
+
+	if err := ensurePlukRunDirs(runDir); err != nil {
+		t.Fatalf("dirs already 0770+setgid must not be chmodded again: %v", err)
+	}
+}
