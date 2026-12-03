@@ -122,6 +122,26 @@ func (c *rest404NegativeCache) put(key string, ttl time.Duration, caller string)
 	c.evictLocked()
 }
 
+// clear drops every cached 404 without replacing the shared store, so a
+// transport built before the reset keeps resolving against the same, now
+// empty cache.
+func (c *rest404NegativeCache) clear() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	clear(c.entries)
+}
+
+// ResetREST404NegativeCacheForTest empties the process-wide 404 negative
+// cache. Tests that point many clients at disposable httptest servers share
+// that cache and key it by host:port; the kernel reuses a closed server's
+// ephemeral port for a later test, so a 404 cached against the old server
+// would be replayed for the new one even though the new server answers 200
+// (hivecommons/hive#21152). It is race-safe: the store pointer is never
+// swapped, only its entries are cleared under the cache's lock.
+func ResetREST404NegativeCacheForTest() {
+	sharedREST404NegativeCache.clear()
+}
+
 func (c *rest404NegativeCache) pruneLocked(now time.Time) {
 	for key, ent := range c.entries {
 		if now.After(ent.until) {
