@@ -132,7 +132,12 @@ no owner for the restore, and it left two hives at `replicas=0` on
 Run the surgery from a temporary pod that mounts the hive's `hive-data` PVC and
 uses the hive's service account (`hive-sa`). Its `hive-self-upgrade` Role
 already grants `get`/`patch` on `deployments/scale`, so no new RBAC is needed.
-Use the same image tag as the Deployment:
+Use the same image tag as the Deployment.
+
+Do **not** run `config-surgery begin`/`run` from inside the hive's own pod (for
+example through `kubectl exec`): draining the Deployment deletes the pod that
+owes the restore, and only the durable marker would remain. Use a separate
+temporary pod.
 
 ```yaml
 apiVersion: v1
