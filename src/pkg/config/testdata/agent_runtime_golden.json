@@ -720,7 +720,8 @@
   "Tracing": {},
   "debug": {},
   "network": {
-    "upstream_proxy": {}
+    "upstream_proxy": {},
+    "tunnel_egress": {}
   },
   "Mint": {
     "Enabled": false,

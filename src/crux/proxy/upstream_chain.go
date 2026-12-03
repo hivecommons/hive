@@ -76,11 +76,19 @@ func (p *GitHubProxy) dialUpstreamTLSContext(parent context.Context, hostport, s
 // upstream proxy when the selector names the host, otherwise with the
 // destination-guarded direct dialer. On the chained path the proxy resolves
 // the name, so the guard can only classify a literal IP destination; it does
-// so before handing the target to the proxy.
+// so before handing the target to the proxy. The opt-in operator policy
+// (tunnel_egress_policy.go) is judged the same way: on the resolved address
+// and the named host when dialling directly, on the named host alone when
+// chained.
 func (p *GitHubProxy) dialUpstreamRaw(hostport string, timeout time.Duration) (net.Conn, error) {
+	pol := p.tunnelPolicy.Load()
 	proxyURL := p.upstream.ProxyFor(hostport)
 	if proxyURL == nil {
-		return p.tunnelDialer(timeout).Dial("tcp", hostport)
+		dialer := p.tunnelDialer(timeout)
+		if pol != nil {
+			dialer = pol.wrapDialer(dialer, hostport)
+		}
+		return dialer.Dial("tcp", hostport)
 	}
 	if !p.allowPrivateForward {
 		if host, _, err := net.SplitHostPort(hostport); err == nil {
@@ -89,6 +97,11 @@ func (p *GitHubProxy) dialUpstreamRaw(hostport string, timeout time.Duration) (n
 					return nil, &plainForwardDenied{target: hostport, reason: reason}
 				}
 			}
+		}
+	}
+	if pol != nil {
+		if denied := pol.check(hostport, ""); denied != nil {
+			return nil, denied
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)

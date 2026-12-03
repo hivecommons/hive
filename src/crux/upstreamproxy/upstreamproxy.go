@@ -424,6 +424,44 @@ func parseRules(patterns []string) ([]hostRule, error) {
 	return rules, nil
 }
 
+// HostPatterns is a parsed list of host patterns in the grammar Config.Hosts
+// documents (exact host, "*.domain", ".domain", IP literal, CIDR or "*"). It
+// lets another policy (the proxy's opt-in tunnel egress allow/deny lists,
+// hivecommons/hive#21081) share one grammar and one matcher with the
+// upstream-proxy rules instead of growing a second dialect.
+type HostPatterns struct {
+	rules []hostRule
+}
+
+// ParseHostPatterns parses patterns, skipping blank entries. It fails on the
+// first pattern that is not a host, wildcard, suffix, IP or CIDR.
+func ParseHostPatterns(patterns []string) (HostPatterns, error) {
+	rules, err := parseRules(patterns)
+	if err != nil {
+		return HostPatterns{}, err
+	}
+	return HostPatterns{rules: rules}, nil
+}
+
+// Len reports how many patterns were parsed.
+func (h HostPatterns) Len() int { return len(h.rules) }
+
+// Match reports the first pattern (as the operator wrote it) that matches
+// host, which may be a bare host, an IP literal, or either with a :port. A
+// blank host matches nothing, not even "*".
+func (h HostPatterns) Match(host string) (string, bool) {
+	host = normalizeHost(host)
+	if host == "" {
+		return "", false
+	}
+	for _, r := range h.rules {
+		if r.matches(host) {
+			return r.raw, true
+		}
+	}
+	return "", false
+}
+
 func parseRule(raw string) (hostRule, error) {
 	r := hostRule{raw: raw}
 	p := strings.ToLower(raw)
