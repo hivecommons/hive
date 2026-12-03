@@ -102,14 +102,32 @@ cat >"$BIN/gh" <<'GH'
 #!/usr/bin/env bash
 [[ "$1" == api ]] || exit 2
 shift
+in_list() { [[ " ${1:-} " == *" $2 "* ]]; }
 case "$*" in
   -X*) printf '%s\n' "$*" >>"$GH_WRITE_LOG"; exit 0 ;;
   *'/pulls?base=v6'*)
-    for n in 8 7 6 5 4 3 2 1; do printf '%s\tPR %s\t%s\t2026-01-01T00:00:00Z\n' "$n" "$n" "$REPO_SLUG"; done ;;
+    for n in 8 7 6 5 4 3 2 1; do
+      in_list "${CLOSED_PRS:-}" "$n" && continue
+      printf '%s\tPR %s\t%s\t2026-01-01T00:00:00Z\n' "$n" "$n" "$REPO_SLUG"
+    done ;;
+  # Order matters: the field lookups below all address a single PR.
   *'.head.repo.full_name'*) printf '%s\n' "$REPO_SLUG" ;;
   *'.head.sha'*) printf '%s\n' "${FALLBACK_SHA:-}" ;;
   *'.base.ref'*) printf 'v6\n' ;;
-  *'/comments?'*) if [[ -n "${EXISTING_COMMENT_ID:-}" ]]; then printf '%s\n' "$EXISTING_COMMENT_ID"; fi ;;
+  *'mergeable_state == "dirty"'*)
+    n=${*##*/pulls/}; n=${n%%[!0-9]*}
+    if in_list "${MERGED_PRS:-}" "$n"; then printf 'merged\n'
+    elif in_list "${CLOSED_PRS:-}" "$n"; then printf 'closed\n'
+    elif in_list "${DIRTY_PRS:-}" "$n"; then printf 'dirty\n'
+    else printf 'open\n'; fi ;;
+  *'/issues?state=open&labels='*)
+    for n in ${LABELED_PRS:-}; do printf '%s\n' "$n"; done ;;
+  *'/comments?'*)
+    case "$*" in
+      *'| .id'*) if [[ -n "${EXISTING_COMMENT_ID:-}" ]]; then printf '%s\n' "$EXISTING_COMMENT_ID"; fi ;;
+      *'| .body'*) if [[ -n "${COMMENT_BODY:-}" ]]; then printf '%s\n' "$COMMENT_BODY"; fi ;;
+      *) : ;;
+    esac ;;
   *) echo "unexpected gh api call: $*" >&2; exit 2 ;;
 esac
 GH
@@ -118,16 +136,20 @@ chmod +x "$BIN/gh"
 WORK="$TMP/work"
 git clone -q "$ORIGIN" "$WORK"
 
-run_pr() { # pr -> sets OUT and WRITES
-  local log="$TMP/writes-$1.log"
+run_pr() { # pr [event] [action] -> sets OUT and WRITES
+  local log="$TMP/writes-$1.log" event="${2:-pull_request}"
+  local -a args=()
+  # --pr forces the pull_request path; the schedule path must stay a schedule.
+  [[ "$event" == 'pull_request' ]] && args=(--pr "$1")
   : >"$log"
   # Unset the runner's own PR context (GITHUB_BASE_REF=v5 on hive CI) so the
   # script resolves the base from the gh double instead of the real workflow.
   OUT=$(cd "$WORK" && env -u GIT_AUTHOR_NAME -u GIT_AUTHOR_EMAIL -u GIT_COMMITTER_NAME -u GIT_COMMITTER_EMAIL \
     -u GITHUB_BASE_REF -u GITHUB_REF_NAME -u GITHUB_EVENT_PATH -u GITHUB_EVENT_PULL_REQUEST_NUMBER \
     PATH="$BIN:$PATH" GH_WRITE_LOG="$log" REPO_SLUG="$REPO_SLUG" \
-    GITHUB_REPOSITORY="$REPO_SLUG" GITHUB_EVENT_NAME=pull_request GITHUB_STEP_SUMMARY= \
-    bash "$SCRIPT" --pr "$1" 2>&1)
+    GITHUB_REPOSITORY="$REPO_SLUG" GITHUB_EVENT_NAME="$event" GITHUB_EVENT_ACTION="${3:-}" \
+    GITHUB_EVENT_PULL_REQUEST_NUMBER="$1" GITHUB_STEP_SUMMARY= \
+    bash "$SCRIPT" "${args[@]}" 2>&1)
   RC=$?
   WRITES=$(cat "$log")
 }
@@ -140,7 +162,7 @@ COMMENT_PATCH="-X PATCH repos/${REPO_SLUG}/issues/comments/%s -f body="
 echo 'PR 2: real sibling conflict with PR 3, stale PR 1 is not blamed'
 run_pr 2
 assert_exit0
-assert_contains "$OUT" '| #3 | PR 3 | CONFLICT | `b.txt` (conflict)<br>`c.txt` |' 'marks b.txt as the conflict with PR 3 and lists shared clean c.txt unmarked'
+assert_contains "$OUT" '| #3 | PR 3 | CONFLICT | `b.txt` (conflict)<br>`c.txt` | open |' 'marks b.txt as the conflict with PR 3 and lists shared clean c.txt unmarked'
 assert_not_contains "$OUT" '`c.txt` (conflict)' 'does not mark the cleanly auto-merged c.txt as conflicting'
 assert_not_contains "$OUT" '| #1 |' 'does not blame PR 1 for its conflict with the base'
 assert_not_contains "$OUT" '| #4 |' 'does not link the unrelated stale PR 4'
@@ -160,12 +182,12 @@ assert_not_contains "$WRITES" "$(printf -- "$COMMENT_POST" 2)" 'does not post a 
 echo 'PR 5: add/add of the same new path with different content'
 run_pr 5
 assert_exit0
-assert_contains "$OUT" '| #6 | PR 6 | CONFLICT | `new.txt` (conflict) |' 'reports the add/add conflict on new.txt'
+assert_contains "$OUT" '| #6 | PR 6 | CONFLICT | `new.txt` (conflict) | open |' 'reports the add/add conflict on new.txt'
 
 echo 'PR 7: add/add of the same new path with identical content'
 run_pr 7
 assert_exit0
-assert_contains "$OUT" '| #8 | PR 8 | same files | `same.txt` |' 'reports same.txt as shared, not conflicting'
+assert_contains "$OUT" '| #8 | PR 8 | same files | `same.txt` | — |' 'reports same.txt as shared, not conflicting'
 assert_not_contains "$OUT" 'CONFLICT |' 'does not call identical add/add a conflict'
 
 echo 'PR 1: conflicts with the base itself'
@@ -203,7 +225,7 @@ git -C "$WORK" update-ref refs/heads/pr-3 "$(git -C "$SEED" rev-parse pr4)"
 run_pr 2
 assert_exit0
 assert_contains "$OUT" 'PR #3 pull ref unavailable; fetching head' 'reports the fallback'
-assert_contains "$OUT" '| #3 | PR 3 | CONFLICT | `b.txt` (conflict)<br>`c.txt` |' 'still detects the sibling conflict using the current head'
+assert_contains "$OUT" '| #3 | PR 3 | CONFLICT | `b.txt` (conflict)<br>`c.txt` | open |' 'still detects the sibling conflict using the current head'
 
 echo 'PR 3: fallback also works when the target PR has no pull ref'
 run_pr 3
@@ -222,6 +244,46 @@ FALLBACK_SHA=0000000000000000000000000000000000000000
 run_pr 2
 if [[ $RC -ne 0 ]]; then pass 'failed fallback fetch fails the check'; else bad 'failed fallback fetch was ignored'; fi
 if [[ -z "$WRITES" ]]; then pass 'no report or labels written'; else bad "unexpected writes: $WRITES"; fi
+
+# #21222: a green PR sat parked behind a sibling that was itself DIRTY, and
+# the label was only recomputed on the parked PR's next push.
+echo 'PR 2: a DIRTY sibling cannot land, so it must not park this PR (#21222)'
+DIRTY_PRS=3 run_pr 2
+assert_exit0
+assert_contains "$OUT" '| #3 | PR 3 | CONFLICT | `b.txt` (conflict)<br>`c.txt` | dirty |' 'names the DIRTY sibling and its state'
+assert_contains "$OUT" 'Not blocking: #3 (dirty) cannot land' 'says the dirty sibling is not blocking'
+# shellcheck disable=SC2059
+assert_not_contains "$WRITES" "$(printf -- "$LABEL_ADD" 2)" 'does not label PR 2 behind a DIRTY sibling'
+# shellcheck disable=SC2059
+assert_contains "$WRITES" "$(printf -- "$LABEL_DEL" 2)" 'clears any stale label from PR 2'
+
+echo 'PR 2: closing the referenced sibling recomputes the parked PR (#21222)'
+COMMENT_BODY='<!-- hive-pr-overlap -->
+
+### Open PR overlap check
+
+| PR | Title | Relation | Files | State |
+| --- | --- | --- | --- | --- |
+| #3 | PR 3 | CONFLICT | `b.txt` (conflict) | open |'
+LABELED_PRS=2 CLOSED_PRS=3 run_pr 2 pull_request closed
+assert_exit0
+# shellcheck disable=SC2059
+assert_contains "$WRITES" "$(printf -- "$LABEL_DEL" 2)" 'unparks the PR when its referenced sibling closes'
+assert_not_contains "$OUT" '| #3 |' 'the closed sibling is no longer listed as an open conflict'
+
+echo 'schedule: re-reads only labeled PRs and clears a stale label (#21222)'
+DIRTY_PRS=3 LABELED_PRS='2' run_pr 0 schedule
+assert_exit0
+assert_contains "$OUT" 'Not blocking: #3 (dirty) cannot land' 'scheduled pass applies the sibling-state rule'
+# shellcheck disable=SC2059
+assert_contains "$WRITES" "$(printf -- "$LABEL_DEL" 2)" 'scheduled pass clears the stale label'
+assert_not_contains "$WRITES" 'issues/4/labels' 'does not touch unlabeled PRs'
+
+echo 'schedule: no labeled PRs is a no-op'
+LABELED_PRS='' run_pr 0 schedule
+assert_exit0
+assert_contains "$OUT" 'No open PRs carry the overlap label' 'reports the empty labeled set'
+if [[ -z "$WRITES" ]]; then pass 'writes nothing'; else bad "unexpected writes: $WRITES"; fi
 
 if ((failures)); then
   printf '%d assertion(s) failed\n' "$failures"
