@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-03 (v5.425.1)
+
+### Fixed
+
+- **CI:** the fleet-stats collector tests stop their ticker goroutine before returning and really disable the `/search` pacing gap, so the `rest 4/4` shard no longer flakes on `TestFleetStatsCollector_TickerReCollects` and `_StartCancels` ([#21153](https://github.com/hivecommons/hive/issues/21153), [#21154](https://github.com/hivecommons/hive/issues/21154)).
+
 ## 2026-12-03 (v5.425.0)
 
 ### Added
