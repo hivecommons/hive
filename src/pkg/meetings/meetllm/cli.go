@@ -155,7 +155,10 @@ var completionProfiles = map[string]completionProfile{
 		args: []string{"-p", "--tools", "", "--strict-mcp-config", "--disable-slash-commands",
 			"--setting-sources", "", "--settings", claudeNoHooksSettings, "--no-session-persistence",
 			"--system-prompt", cliSystemPrompt},
-		warm:    []string{"--input-format", "stream-json", "--output-format", "stream-json", "--verbose"},
+		// --include-partial-messages adds a stream_event text delta per piece
+		// of the reply, so a caller can speak it as it is generated instead
+		// of waiting for the result event.
+		warm:    []string{"--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages"},
 		oneShot: []string{"--output-format", "json"},
 		// CLAUDE_CODE_OAUTH_TOKEN carries the operator's long-lived token
 		// (HIVE_CLAUDE_OAUTH_TOKEN) on a hive with no credentials file.
@@ -355,14 +358,6 @@ func (u cliUsage) total() int {
 	return u.InputTokens + u.OutputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens/cacheReadWeightDivisor
 }
 
-type cliEvent struct {
-	Type    string   `json:"type"`
-	Subtype string   `json:"subtype"`
-	IsError bool     `json:"is_error"`
-	Result  string   `json:"result"`
-	Usage   cliUsage `json:"usage"`
-}
-
 // reply checks a result event; the tokens count either way.
 func (ev cliEvent) reply() (string, error) {
 	if ev.IsError || ev.Subtype != cliResultSuccess {
@@ -382,6 +377,10 @@ type cliProc struct {
 	// stderr is the CLI's stderr, kept bounded so a failed turn's error
 	// carries the provider's own sentence (the 403 and its reset time).
 	stderr *safeBuffer
+	// quit is closed when the process is stopped, so a reader blocked
+	// delivering an event it was streaming stops instead of hanging.
+	quit     chan struct{}
+	stopOnce sync.Once
 }
 
 // safeBuffer is a bounded bytes.Buffer safe for a process to write while
@@ -421,8 +420,10 @@ func killGroup(cmd *exec.Cmd) {
 }
 
 // startCLI launches the streaming CLI in a fresh empty directory. A reader
-// forwards each result event and, at EOF, reaps the process, removes the
-// directory and closes results.
+// forwards each result event, and the assistant text that streams before
+// it (partial-message deltas, or a whole assistant message per turn on a
+// CLI or backend that sends no deltas), and at EOF reaps the process,
+// removes the directory and closes results.
 func startCLI(c Config, p completionProfile) (*cliProc, error) {
 	dir, err := os.MkdirTemp("", cliTempPrefix)
 	if err != nil {
@@ -450,27 +451,34 @@ func startCLI(c Config, p completionProfile) (*cliProc, error) {
 		return nil, fmt.Errorf("meeting-llm: starting %s: %w", cliBinary(c), err)
 	}
 	proc.stdin = stdin
+	proc.quit = make(chan struct{})
 	go func() {
+		defer close(proc.results)
 		sc := bufio.NewScanner(stdout)
 		sc.Buffer(make([]byte, cliScanBuffer), maxResponseBytes)
+	scan:
 		for sc.Scan() {
 			var ev cliEvent
-			if json.Unmarshal(sc.Bytes(), &ev) == nil && ev.Type == cliEventResult {
-				select {
-				case proc.results <- ev:
-				default: // nobody waits for it: the turn already gave up
-				}
+			if json.Unmarshal(sc.Bytes(), &ev) != nil || !ev.forwardable() {
+				continue
+			}
+			// Deltas must not be dropped: a turn being streamed would lose
+			// text. A stopped process releases the reader through quit.
+			select {
+			case proc.results <- ev:
+			case <-proc.quit:
+				break scan
 			}
 		}
 		killGroup(cmd)
 		_ = cmd.Wait()
 		_ = os.RemoveAll(dir)
-		close(proc.results)
 	}()
 	return proc, nil
 }
 
 func (p *cliProc) stop() {
+	p.stopOnce.Do(func() { close(p.quit) })
 	_ = p.stdin.Close()
 	killGroup(p.cmd)
 }
@@ -600,57 +608,7 @@ func (s *CLISession) running() bool {
 }
 
 func (s *CLISession) turnLocked(ctx context.Context, system, prompt string) (string, int, error) {
-	s.mu.Lock()
-	p, err := s.ensureLocked()
-	s.mu.Unlock()
-	if err != nil {
-		return "", 0, err
-	}
-	// The turn goes out as written: no HTML escaping of its tags.
-	var line bytes.Buffer
-	enc := json.NewEncoder(&line)
-	enc.SetEscapeHTML(false)
-	_ = enc.Encode(map[string]any{
-		"type":    "user",
-		"message": map[string]string{"role": "user", "content": cliTurnText(system, prompt)},
-	})
-	wrote := make(chan error, 1)
-	go func() {
-		_, werr := p.stdin.Write(line.Bytes())
-		wrote <- werr
-	}()
-	for {
-		select {
-		case werr := <-wrote:
-			if werr != nil {
-				s.replace(p)
-				return "", 0, fmt.Errorf("meeting-llm: writing to CLI: %w", werr)
-			}
-			wrote = nil
-		case ev, ok := <-p.results:
-			if !ok {
-				s.replace(p)
-				return "", 0, cliFailure(s.cfg.Backend, errors.New("meeting-llm: CLI exited"), p.stderr.String())
-			}
-			reply, rerr := ev.reply()
-			if rerr != nil {
-				rerr = cliFailure(s.cfg.Backend, rerr, p.stderr.String())
-			}
-			s.mu.Lock()
-			s.turns++
-			spent := s.turns >= s.recycle
-			s.mu.Unlock()
-			if rerr != nil || spent {
-				s.replace(p)
-			}
-			return reply, ev.Usage.total(), rerr
-		case <-ctx.Done():
-			// The reply would arrive late and answer the next request:
-			// start over.
-			s.replace(p)
-			return "", 0, fmt.Errorf("meeting-llm: CLI turn: %w", ctx.Err())
-		}
-	}
+	return s.turnMaybeStream(ctx, system, prompt, nil)
 }
 
 // completeSession runs one call on the warm session under the in-flight

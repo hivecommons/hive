@@ -15,6 +15,12 @@ import (
 // after a rate-limit failure that named no reset time.
 const DefaultRateLimitCooldown = 5 * time.Minute
 
+var (
+	_ LLM          = (*FallbackLLM)(nil)
+	_ StreamingLLM = (*FallbackLLM)(nil)
+	_ io.Closer    = (*FallbackLLM)(nil)
+)
+
 // FallbackLLM answers from Primary, and while Primary is rate-limited (or
 // its CLI fails for another reason) from Fallback when one is configured.
 // The primary is retried after the cooldown, or at the reset time the
@@ -47,9 +53,21 @@ type FallbackLLM struct {
 
 // Complete implements LLM.
 func (f *FallbackLLM) Complete(ctx context.Context, system, prompt string) (string, error) {
+	return f.complete(ctx, system, prompt, nil)
+}
+
+// CompleteStream implements StreamingLLM: the chosen backend streams its
+// text when it can (a warm CLI), otherwise its finished reply is reported
+// once, so wrapping a model in a fallback does not lose streaming.
+func (f *FallbackLLM) CompleteStream(ctx context.Context, system, prompt string, onText func(string)) (string, error) {
+	return f.complete(ctx, system, prompt, onText)
+}
+
+// complete is Complete and CompleteStream: onText is nil for a plain call.
+func (f *FallbackLLM) complete(ctx context.Context, system, prompt string, onText func(string)) (string, error) {
 	if f.Primary == nil {
 		if fb := f.fallback(); fb != nil {
-			return fb.Complete(ctx, system, prompt)
+			return callLLM(ctx, fb, system, prompt, onText)
 		}
 		return "", errors.New("betty: no meetings model configured")
 	}
@@ -59,17 +77,31 @@ func (f *FallbackLLM) Complete(ctx context.Context, system, prompt string) (stri
 		// fallback directly instead of paying for another failing call.
 		if fb := f.fallback(); fb != nil {
 			f.logSwitch(until)
-			return fb.Complete(ctx, system, prompt)
+			return callLLM(ctx, fb, system, prompt, onText)
 		}
 		return "", &meetllm.RateLimitError{ResetAt: until, Detail: "primary backend is rate-limited"}
 	}
-	out, err := f.Primary.Complete(ctx, system, prompt)
+	// Track whether the primary already spoke: a turn that streamed text
+	// and then failed must not be answered again by the fallback, or the
+	// room hears two answers.
+	streamed := false
+	emit := onText
+	if onText != nil {
+		emit = func(d string) {
+			if d != "" {
+				streamed = true
+			}
+			onText(d)
+		}
+	}
+	out, err := callLLM(ctx, f.Primary, system, prompt, emit)
 	if err == nil {
 		return out, nil
 	}
-	// The caller's budget is spent, or the meeting's token budget is: a
-	// fallback could not answer within either.
-	if ctx.Err() != nil || errors.Is(err, meetllm.ErrBudget) {
+	// The caller's budget is spent, the meeting's token budget is, or the
+	// primary already streamed part of an answer: a fallback could not
+	// answer within the first two, and would repeat the third.
+	if ctx.Err() != nil || errors.Is(err, meetllm.ErrBudget) || streamed {
 		return "", err
 	}
 	var rl *meetllm.RateLimitError
@@ -83,7 +115,7 @@ func (f *FallbackLLM) Complete(ctx context.Context, system, prompt string) (stri
 		f.logRateLimited(rl, until)
 	}
 	if fb := f.fallback(); fb != nil {
-		if fout, ferr := fb.Complete(ctx, system, prompt); ferr == nil {
+		if fout, ferr := callLLM(ctx, fb, system, prompt, onText); ferr == nil {
 			return fout, nil
 		}
 		// Both failed: the primary's error is the truthful one to tell the
@@ -95,10 +127,25 @@ func (f *FallbackLLM) Complete(ctx context.Context, system, prompt string) (stri
 	// call's own budget. A reset past the deadline is never waited for.
 	if limited && rl.ResetAt.After(now) && fitsDeadline(ctx, rl.ResetAt) {
 		if werr := waitUntil(ctx, rl.ResetAt); werr == nil {
-			return f.Primary.Complete(ctx, system, prompt)
+			return callLLM(ctx, f.Primary, system, prompt, onText)
 		}
 	}
 	return "", err
+}
+
+// callLLM calls l, streaming through StreamingLLM when onText is set and l
+// supports it, else reporting l's finished reply once.
+func callLLM(ctx context.Context, l LLM, system, prompt string, onText func(string)) (string, error) {
+	if onText != nil {
+		if s, ok := l.(StreamingLLM); ok {
+			return s.CompleteStream(ctx, system, prompt, onText)
+		}
+	}
+	out, err := l.Complete(ctx, system, prompt)
+	if err == nil && onText != nil && out != "" {
+		onText(out)
+	}
+	return out, err
 }
 
 // fallback returns the fallback model, building it on first use.

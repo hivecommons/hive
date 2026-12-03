@@ -59,14 +59,6 @@ type retrieval struct {
 	snips []Snippet
 }
 
-type answered struct {
-	id  int
-	ans Answer
-	err error
-	// done is when the model call returned.
-	done time.Time
-}
-
 // rememberTopic records a topic as answered, for dedupe.
 func (e *Engine) rememberTopic(t []string) {
 	if len(t) == 0 {
@@ -547,16 +539,32 @@ func (e *Engine) proceed(p *pending) {
 	prompt := answerPrompt(mode, p.line.Who, p.line.Text, p.snips, recent, p.addressed && p.trig.VoiceWanted) + e.degradedNote()
 	id := p.id
 	p.stages.modelStart = now
+	stream := e.canStreamReplies(p)
 	go func() {
 		ctx, cancel := context.WithTimeout(e.ctx, timeout)
 		defer cancel()
-		raw, err := e.d.LLM.Complete(ctx, system, prompt)
+		var raw string
+		var err error
+		var speech string
+		var truncated bool
+		if stream {
+			raw, err, speech, truncated = e.completeStreaming(ctx, system, prompt)
+		} else {
+			raw, err = e.d.LLM.Complete(ctx, system, prompt)
+		}
 		var a Answer
 		if err == nil {
 			a, err = ParseAnswer(raw)
 		}
+		if speech != "" && err == nil {
+			// The model asked a question back: say it after the answer it
+			// already said (answer.go composes the same pair in text).
+			if q := clipSentences(speakable(a.Clarify), 1, clarifyMaxChars); q != "" && e.speakStream(e.ctx, q) {
+				speech += " " + q
+			}
+		}
 		select {
-		case e.answers <- answered{id: id, ans: a, err: err, done: e.d.Now()}:
+		case e.answers <- answered{id: id, ans: a, err: err, done: e.d.Now(), speech: speech, truncated: truncated}:
 		case <-e.ctx.Done():
 		}
 	}()
@@ -628,7 +636,14 @@ func (e *Engine) onAddressedAnswer(p *pending, a answered) {
 	// one thing is answered on its best reading with the assumption named,
 	// then questioned, not guessed at silently.
 	text := composeAnswer(a.ans, p.trig.VoiceWanted, e.degraded.Load())
-	if a.err != nil || text == "" {
+	if a.speech != "" {
+		// Sentences went out while the model was still generating: the
+		// record is the composed answer, or what was said when the JSON
+		// could not be read at the end.
+		if a.err != nil || text == "" {
+			text = a.speech
+		}
+	} else if a.err != nil || text == "" {
 		var rl *meetllm.RateLimitError
 		if errors.As(a.err, &rl) {
 			// The model is rate-limited, not unsure: say so honestly
@@ -652,6 +667,14 @@ func (e *Engine) onAddressedAnswer(p *pending, a answered) {
 		// if anything, is worth researching, so the reply claims no research
 		// need even when the model set one.
 		rep.NeedsResearch = false
+	}
+	if a.speech != "" {
+		// The answer is already being said aloud: record it as a spoken
+		// reply the session must not say again. No deep dive follows (the
+		// answer went out, not "I'll dig into that"), and no hedge can be
+		// prefixed to speech already generated.
+		e.onStreamedAnswer(p, a, rep, text)
+		return
 	}
 	weak := a.ans.NeedsResearch || a.ans.Confidence < e.s.MinConfidence
 	// The hive's own state was in the context: the answer is the hive's

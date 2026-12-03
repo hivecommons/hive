@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-03 (v5.430.1)
+
+### Fixed
+
+- A PR with no closing keyword no longer claims an issue in its own repository from a branch-name number the PR itself places in another repository: on `consumer-validation/actions-812` whose title or body names `projectbluefin/actions#812` (or links to that repository's issue or PR 812), the claim ledger, the supersession sweep and close-on-merge no longer read 812 as the PR's own #812. The supersession sweep also stops calling a contributor PR that changes no files a duplicate whose "implementation files overlap the merged PR": it gets no notice, no park and no "Yours to close" entry (#21211).
+- The `/data` file-count guard no longer reads the whole NFS server's inode count on a network mount: it counts the hive's own tree there, so a hive whose PVC is exported from a filesystem shared with other hives reports its own count instead of the server's (#21229). statfs totals that overflow int64 (an 8 EiB export reports exactly 2^63 bytes) now saturate instead of producing a negative capacity, and the measurement source is reported to the hub.
+
 ## 2026-12-03 (v5.430.0)
 
 ### Added

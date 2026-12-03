@@ -151,6 +151,42 @@ YAML
 expect "an empty config prints nothing" "" <<'YAML'
 YAML
 
+# #21236: scanner.autoscale grows the scanner lane to `max` at runtime, so
+# the entrypoint pre-creates those names (mirrors config.ScannerAutoscaleAgent
+# and DefaultScannerAutoscaleMax), independently of the reviewer lane.
+expect "scanner autoscale expands to max" "reviewer scanner scanner-2 scanner-3" <<'YAML'
+agents:
+  scanner: {backend: claude, replicas: 1}
+  reviewer: {backend: claude, role: reviewer}
+scanner:
+  autoscale: {enabled: true, max: 3}
+YAML
+
+expect "scanner and reviewer lanes expand independently" "reviewer reviewer-2 scanner scanner-2" <<'YAML'
+agents:
+  scanner: {backend: claude}
+  reviewer: {backend: claude, role: reviewer}
+scanner:
+  autoscale: {enabled: true, max: 2}
+review:
+  reviewers:
+    autoscale: {enabled: true, max: 2}
+YAML
+
+expect "scanner autoscale default max is 4 and honours the replica cap" "scanner scanner-2 scanner-3 scanner-4 scanner-5" <<'YAML'
+agents:
+  scanner: {backend: claude, replicas: 5}
+scanner:
+  autoscale: {enabled: true, max: 9}
+YAML
+
+expect "scanner autoscale off expands nothing extra" "scanner scanner-2" <<'YAML'
+agents:
+  scanner: {backend: claude, replicas: 2}
+scanner:
+  autoscale: {enabled: false, max: 4}
+YAML
+
 # #16803: the runtime applies the ACMM pack from the config's acmm_level or the
 # persisted level (planACMMBoot), not only HIVE_LEVEL, so pack agents need a
 # pre-created token cache in all three cases.

@@ -168,6 +168,7 @@ func (r *Runner) newSession(m meetings.Meeting, spek Spek) *session {
 	}
 	if s.persona != nil {
 		s.state.Persona = s.persona.Name()
+		s.wireStreamSpeak()
 		if s.state.BudgetExhausted {
 			s.persona.SetExhausted()
 		}
@@ -972,6 +973,11 @@ func (s *session) onPersonaReply(ctx context.Context, rep betty.Reply) {
 		}
 	}
 	switch {
+	case voice && rep.Streamed:
+		// The sentences already went out through the streaming path: record
+		// the answer, post its links, and put the full text in chat when it
+		// went on past the spoken caps. Never say it again.
+		s.completeStreamed(ctx, rep, text)
 	case voice:
 		// Spoken with the other answers ready now, shortest first
 		// (flushVoice), falling back to chat.

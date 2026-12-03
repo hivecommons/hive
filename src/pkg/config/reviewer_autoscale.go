@@ -111,6 +111,24 @@ func (a ReviewerAutoscaleConfig) EffectiveTargetBacklogPerReviewer() int {
 	return DefaultReviewerAutoscaleTargetBacklog
 }
 
+// EffectiveTargetBacklog is the lane-generic spelling of
+// EffectiveTargetBacklogPerReviewer (pkg/review/autoscale.Band).
+func (a ReviewerAutoscaleConfig) EffectiveTargetBacklog() int {
+	return a.EffectiveTargetBacklogPerReviewer()
+}
+
+// EffectiveCPUPerReplica is the lane-generic spelling of
+// EffectiveCPUPerReviewer.
+func (a ReviewerAutoscaleConfig) EffectiveCPUPerReplica() float64 {
+	return a.EffectiveCPUPerReviewer()
+}
+
+// EffectiveMemPerReplicaMB is the lane-generic spelling of
+// EffectiveMemPerReviewerMB.
+func (a ReviewerAutoscaleConfig) EffectiveMemPerReplicaMB() int {
+	return a.EffectiveMemPerReviewerMB()
+}
+
 // EffectiveScaleUpCycles returns the sustained scale-up length or its default.
 func (a ReviewerAutoscaleConfig) EffectiveScaleUpCycles() int {
 	if a.ScaleUpCycles > 0 {

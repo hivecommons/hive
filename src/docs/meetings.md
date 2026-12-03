@@ -575,6 +575,7 @@ Every key has an environment override that wins over `hive.yaml`. The full list 
 | `meetings.delivery` | `chat` | Where meeting output goes. |
 | `meetings.voice_on_address` | `true` | Allow speaking when addressed in a voice-enabled meeting. |
 | `meetings.listening_tone` | `true` | Betty plays a short, soft two-note chime when she heard her name in a spoken request and is about to answer, so the room knows she is listening (`HIVE_MEETINGS_LISTENING_TONE`). The only setting: no volume or sound options. It plays only when voice is on (a companion meeting plays it in the companion on the host's computer instead), never over speech, and is dropped silently if the audio path is busy. |
+| `meetings.stream_replies` | `true` | Speak a spoken answer sentence by sentence while the model is still generating it, so the first sentence goes out instead of waiting for the whole reply (`HIVE_MEETINGS_STREAM_REPLIES`). Only for a request made by voice, and only when that is the only pending spoken answer; the ordinary voice policy, budget, pause and consent gates still apply, and a model or session that cannot stream falls back to the ordinary reply. |
 | `meetings.bot_name` | the persona's display name | Bot display name; `hive (notes)` with the persona off. |
 | `meetings.invite_policy` | `owner` | Who may send hive to a meeting. |
 | `meetings.research_pool_size` | `2` | Research agents (`research-1..N`). |

@@ -42,6 +42,11 @@ const (
 	// deploymentScalePath is the apps/v1 scale subresource for a Deployment.
 	// The hive-self-upgrade Role grants get/patch on deployments/scale.
 	deploymentScalePath = "/apis/apps/v1/namespaces/%s/deployments/%s/scale"
+
+	// deploymentPath is the Deployment object itself, where the restore target
+	// annotations live (#21167). The hive-self-upgrade Role also grants
+	// get/patch on the named Deployment, so no new RBAC is needed.
+	deploymentPath = "/apis/apps/v1/namespaces/%s/deployments/%s"
 )
 
 // K8sScaler reads and writes a Deployment's replica count through the
@@ -94,6 +99,10 @@ func (s *K8sScaler) scalePath() string {
 	return fmt.Sprintf(deploymentScalePath, s.Namespace, s.Deployment)
 }
 
+func (s *K8sScaler) objectPath() string {
+	return fmt.Sprintf(deploymentPath, s.Namespace, s.Deployment)
+}
+
 func (s *K8sScaler) origin() string {
 	if s.BaseURL != "" {
 		return strings.TrimRight(s.BaseURL, "/")
@@ -137,7 +146,7 @@ func (s *K8sScaler) client() (*http.Client, error) {
 	}, nil
 }
 
-func (s *K8sScaler) do(ctx context.Context, method, body string, contentType string) ([]byte, error) {
+func (s *K8sScaler) do(ctx context.Context, method, apiPath, body string, contentType string) ([]byte, error) {
 	token, err := os.ReadFile(s.tokenPath())
 	if err != nil {
 		return nil, fmt.Errorf("reading service account token: %w", err)
@@ -146,7 +155,7 @@ func (s *K8sScaler) do(ctx context.Context, method, body string, contentType str
 	if err != nil {
 		return nil, err
 	}
-	url := s.origin() + s.scalePath()
+	url := s.origin() + apiPath
 	req, err := http.NewRequestWithContext(ctx, method, url, bytes.NewReader([]byte(body)))
 	if err != nil {
 		return nil, err
@@ -158,7 +167,7 @@ func (s *K8sScaler) do(ctx context.Context, method, body string, contentType str
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("k8s API %s %s: %w", method, path.Clean(s.scalePath()), err)
+		return nil, fmt.Errorf("k8s API %s %s: %w", method, path.Clean(apiPath), err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
@@ -170,14 +179,14 @@ func (s *K8sScaler) do(ctx context.Context, method, body string, contentType str
 		if len(msg) > maxErrorBody {
 			msg = msg[:maxErrorBody]
 		}
-		return nil, fmt.Errorf("k8s API %s %s: HTTP %d: %s", method, path.Clean(s.scalePath()), resp.StatusCode, strings.TrimSpace(msg))
+		return nil, fmt.Errorf("k8s API %s %s: HTTP %d: %s", method, path.Clean(apiPath), resp.StatusCode, strings.TrimSpace(msg))
 	}
 	return respBody, nil
 }
 
 // Replicas returns the Deployment's current desired replica count.
 func (s *K8sScaler) Replicas(ctx context.Context) (int32, error) {
-	body, err := s.do(ctx, http.MethodGet, "", "")
+	body, err := s.do(ctx, http.MethodGet, s.scalePath(), "", "")
 	if err != nil {
 		return 0, err
 	}
@@ -201,12 +210,64 @@ func (s *K8sScaler) Scale(ctx context.Context, replicas int32) error {
 		return fmt.Errorf("refusing a negative replica count %d", replicas)
 	}
 	body := fmt.Sprintf(`{"spec":{"replicas":%d}}`, replicas)
-	_, err := s.do(ctx, http.MethodPatch, body, mergePatchContentType)
+	_, err := s.do(ctx, http.MethodPatch, s.scalePath(), body, mergePatchContentType)
 	if err != nil {
 		return err
 	}
 	return nil
 }
 
-// compile-time check.
-var _ Scaler = (*K8sScaler)(nil)
+// Annotations returns the Deployment's annotations. A Deployment with none
+// yields an empty map, not nil, so callers can index it safely.
+func (s *K8sScaler) Annotations(ctx context.Context) (map[string]string, error) {
+	body, err := s.do(ctx, http.MethodGet, s.objectPath(), "", "")
+	if err != nil {
+		return nil, err
+	}
+	var obj struct {
+		Metadata struct {
+			Annotations map[string]string `json:"annotations"`
+		} `json:"metadata"`
+	}
+	if err := json.Unmarshal(body, &obj); err != nil {
+		return nil, fmt.Errorf("parsing Deployment annotations: %w", err)
+	}
+	anns := obj.Metadata.Annotations
+	if anns == nil {
+		anns = map[string]string{}
+	}
+	return anns, nil
+}
+
+// PatchAnnotations sets each key in set and deletes each key in remove with a
+// single merge patch; every other annotation is left untouched. A nil value in
+// a merge patch deletes that key.
+func (s *K8sScaler) PatchAnnotations(ctx context.Context, set map[string]string, remove []string) error {
+	values := make(map[string]any, len(set)+len(remove))
+	for k, v := range set {
+		values[k] = v
+	}
+	for _, k := range remove {
+		values[k] = nil
+	}
+	if len(values) == 0 {
+		return nil
+	}
+	body, err := json.Marshal(map[string]any{
+		"metadata": map[string]any{"annotations": values},
+	})
+	if err != nil {
+		return fmt.Errorf("encoding the annotation patch: %w", err)
+	}
+	_, err = s.do(ctx, http.MethodPatch, s.objectPath(), string(body), mergePatchContentType)
+	if err != nil {
+		return err
+	}
+	return nil
+}
+
+// compile-time checks.
+var (
+	_ Scaler         = (*K8sScaler)(nil)
+	_ DeploymentMeta = (*K8sScaler)(nil)
+)

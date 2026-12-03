@@ -727,6 +727,15 @@ forgestate.enabled # yaml-only until readers migrate (#13373)
 forgestate.freshness_bound_s # yaml-only until readers migrate (#13373)
 forgestate.reconcile_interval_s # yaml-only until readers migrate (#13373)
 forgestate.search_budget # yaml-only until readers migrate (#13373)
+scanner.autoscale.cooldown # TODO #21236 (scanner-lane autoscale; Settings control pending)
+scanner.autoscale.cpu_per_scanner # TODO #21236 (scanner-lane autoscale; Settings control pending)
+scanner.autoscale.enabled # TODO #21236 (scanner-lane autoscale; Settings control pending)
+scanner.autoscale.max # TODO #21236 (scanner-lane autoscale; Settings control pending)
+scanner.autoscale.mem_per_scanner_mb # TODO #21236 (scanner-lane autoscale; Settings control pending)
+scanner.autoscale.min # TODO #21236 (scanner-lane autoscale; Settings control pending)
+scanner.autoscale.scale_down_cycles # TODO #21236 (scanner-lane autoscale; Settings control pending)
+scanner.autoscale.scale_up_cycles # TODO #21236 (scanner-lane autoscale; Settings control pending)
+scanner.autoscale.target_backlog_per_scanner # TODO #21236 (scanner-lane autoscale; Settings control pending)
 scanner.skip_issues_with_open_pr # open-PR dispatch guard (#14799); yaml-only
 security.sensitive_paths[] # TODO #15640
 self_experiments.scheduler.enabled # TODO #11854

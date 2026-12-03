@@ -1025,13 +1025,22 @@
         }
         const indEl = agentIndicators(a.name);
         const compactCls = isAgentCompact(a.name) ? ' compact' : '';
-        const autoscale = (window._lastStatus || {}).reviewerAutoscale;
-        const autoLane = autoscale && autoscale.enabled && autoscale.agent === (a.replicaBase || a.name);
-        const autoTitle = autoLane ? ` — reviewer autoscale: ${autoscale.current} active, target ${autoscale.target}, band ${autoscale.min}–${autoscale.max}${autoscale.lastDecision ? '; last ' + reviewerAutoscaleDecisionText(autoscale.lastDecision) : ''}` : '';
+        // Either lane may size a queue-bound agent: the reviewer lane and the
+        // scanner lane share the autoscaler's status shape and its `auto`
+        // badge, distinguished only by the lane noun (hivecommons/hive#21236).
+        const statusNow = window._lastStatus || {};
+        const laneBase = a.replicaBase || a.name;
+        const reviewerAuto = statusNow.reviewerAutoscale;
+        const scannerAuto = statusNow.scannerAutoscale;
+        const autoscale = (reviewerAuto && reviewerAuto.enabled && reviewerAuto.agent === laneBase) ? reviewerAuto
+          : (scannerAuto && scannerAuto.enabled && scannerAuto.agent === laneBase ? scannerAuto : null);
+        const autoLaneName = autoscale && autoscale === scannerAuto ? 'scanner' : 'reviewer';
+        const autoLane = !!autoscale;
+        const autoTitle = autoLane ? ` — ${autoLaneName} autoscale: ${autoscale.current} active, target ${autoscale.target}, band ${autoscale.min}–${autoscale.max}${autoscale.lastDecision ? '; last ' + reviewerAutoscaleDecisionText(autoscale.lastDecision) : ''}` : '';
         const autoDraining = autoLane && Array.isArray(autoscale.draining) && autoscale.draining.includes(a.name);
         const replicaBadge = (a.replicaBase && a.replicaIndex > 1)
           ? ` <span class="status-badge" title="Replica ${a.replicaIndex} of ${a.replicaCount} for ${esc(a.replicaBase)}${esc(autoTitle)}">${esc(a.replicaBase)} · replica ${a.replicaIndex} of ${a.replicaCount}${autoLane ? ' · auto' : ''}${autoDraining ? ' · draining' : ''}</span>`
-          : (autoLane ? ` <span class="status-badge" title="Reviewer lane sized by backlog${esc(autoTitle)}">${autoscale.current} reviewer${autoscale.current === 1 ? '' : 's'} · auto</span>` : '');
+          : (autoLane ? ` <span class="status-badge" title="${esc(autoLaneName)} lane sized by backlog${esc(autoTitle)}">${autoscale.current} ${esc(autoLaneName)}${autoscale.current === 1 ? '' : 's'} · auto</span>` : '');
         const configTarget = a.replicaBase || a.name;
         /* Says why the card is grey. Without it the only visible difference
            between "switched off" and "crashed" is the absence of a session,
