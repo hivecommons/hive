@@ -1,0 +1,1 @@
+- Sandbox substrate broker, bridge and kick handlers now record request duration, request count and server spans with bounded attributes.

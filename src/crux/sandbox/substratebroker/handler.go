@@ -86,6 +86,10 @@ func NewHandler(opts HandlerOptions) (http.Handler, error) {
 }
 
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	serveInstrumented(w, r, h.serve)
+}
+
+func (h *handler) serve(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != PushPath && r.URL.Path != PullsPath {
 		h.refuse(w, r, http.StatusNotFound, "not found", nil)
 		return
