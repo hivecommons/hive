@@ -1,12 +1,19 @@
 package dashboard
 
 import (
+	"context"
+	"database/sql"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
+	// modernc.org/sqlite is a pure-Go, CGO-free SQLite driver, so the hive
+	// image's CGO_ENABLED=0 build is unchanged. It is imported for its driver
+	// only and reads omp's agent.db; no SQLite write is ever issued.
+	_ "modernc.org/sqlite"
 
 	"github.com/hivecommons/hive/pkg/config"
 )
@@ -56,9 +63,15 @@ func (s *Server) resolveCLIBackendIdentities(snap *accountIdentitySnapshot) {
 		agent := s.deps.Config.Agents[name]
 		backend := identityBackend(agent.Backend)
 		key := backend + "\x00" + modelProvider(agent.Model)
+		if backend == "omp" {
+			// omp without a broker keeps its sign-in in the agent's OWN
+			// agent.db, so two omp agents can be signed in differently and
+			// the read is never shared.
+			key += "\x00" + name
+		}
 		acct, ok := seen[key]
 		if !ok {
-			acct = s.cliBackendAccountIdentity(backend, agent.Model)
+			acct = s.cliBackendAccountIdentity(backend, agent.Model, name)
 			seen[key] = acct
 		}
 		if !acct.empty() {
@@ -73,7 +86,7 @@ func (s *Server) resolveCLIBackendIdentities(snap *accountIdentitySnapshot) {
 // of those: hive pins `--server local`, where the account is that of the
 // harness Omnigent picks at run time, and a saved remote-server login in
 // ~/.omnigent/auth_tokens.json is not that account.
-func (s *Server) cliBackendAccountIdentity(backend, model string) accountIdentity {
+func (s *Server) cliBackendAccountIdentity(backend, model, agentName string) accountIdentity {
 	home := accountIdentityHome()
 	switch backend {
 	case "goose":
@@ -98,7 +111,7 @@ func (s *Server) cliBackendAccountIdentity(backend, model string) accountIdentit
 	case "cline":
 		return clineAccountIdentity(home, model)
 	case "omp":
-		return ompAccountIdentity()
+		return ompAccountIdentity(agentName, model)
 	}
 	return accountIdentity{}
 }
@@ -331,14 +344,217 @@ func clineAccountIdentity(home, model string) accountIdentity {
 // auth.broker.url, and is how a hive fleet configures it), omp resolves its
 // sign-ins through the fleet's auth broker, whose local snapshot cache is
 // encrypted with the broker bearer. The broker's host is shown as where the
-// account lives; the broker is never contacted. Without a broker, omp keeps
-// its sign-ins in each agent's agent.db SQLite store, which this reader does
-// not open, so it shows nothing.
-func ompAccountIdentity() accountIdentity {
+// account lives; the broker is never contacted.
+//
+// Without a broker, omp keeps its sign-ins in the agent's own SQLite store,
+// <HOME>/.omp/agent/agent.db (or PI_CODING_AGENT_DIR). The account is read
+// from that store's auth_credentials rows. The schema was verified against
+// omp v19.4.1's published source (packages/ai/src/auth's
+// sqlite-credential-store): the row carries provider, credential_type, a
+// sealed data column and an identity_key, and identity_key is
+// `email:<address>` (with an optional
+// `|org:<id>` for org-scoped providers), `account:<id>` or `project:<id>`, and
+// NULL for an API key. Only provider, credential_type and identity_key are
+// selected; data and salt (the credential itself) are never read. A missing,
+// locked, unreadable or older-schema store yields no account, never an error.
+func ompAccountIdentity(agentName, model string) accountIdentity {
 	if host := endpointHost(accountIdentityGetenv("OMP_AUTH_BROKER_URL")); host != "" {
 		return accountIdentity{Method: accountMethodAuthBroker, Broker: host}
 	}
+	for _, path := range ompAgentDBPaths(agentName) {
+		// A store that exists is authoritative for this agent even when it
+		// holds no usable row: falling through to a broader home could show
+		// another agent's account.
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+			return ompAccountIdentityFromDB(path, model)
+		}
+	}
 	return accountIdentity{}
+}
+
+// ompAgentDBPaths lists the agent.db stores an omp agent may use, most
+// specific first: an explicit PI_CODING_AGENT_DIR, the agent's per-UID home
+// hive launches it with (/data/home/agents/<name>), then the shared CLI home
+// (the legacy shared layout and contributor mode). A seam so tests never
+// touch the host's stores.
+var ompAgentDBPaths = func(agentName string) []string {
+	var paths []string
+	seen := map[string]bool{}
+	add := func(dir string) {
+		if dir == "" {
+			return
+		}
+		p := filepath.Join(dir, "agent.db")
+		if !seen[p] {
+			seen[p] = true
+			paths = append(paths, p)
+		}
+	}
+	add(strings.TrimSpace(accountIdentityGetenv("PI_CODING_AGENT_DIR")))
+	if agentName != "" {
+		add(filepath.Join(ompPerAgentHomeRoot, agentName, ".omp", "agent"))
+	}
+	if home := accountIdentityHome(); home != "" {
+		add(filepath.Join(home, ".omp", "agent"))
+	}
+	return paths
+}
+
+// ompPerAgentHomeRoot is the parent of the per-agent homes hive runs
+// interactive agents in (crux's interactiveHomeRoot). The dashboard names the
+// same root in cli_models_omp.go's model probe.
+var ompPerAgentHomeRoot = "/data/home/agents"
+
+// ompAgentDBTimeout bounds one read of an agent.db. The read runs inside the
+// TTL-bounded identity resolution, so a locked or slow store degrades to "no
+// account" rather than holding the resolution open.
+const ompAgentDBTimeout = 2 * time.Second
+
+// ompCredentialRow is the part of one auth_credentials row that is ever
+// decoded. data and salt are deliberately absent.
+type ompCredentialRow struct {
+	provider       string
+	credentialType string
+	identityKey    string
+}
+
+// ompAccountIdentityFromDB reads the signed-in provider accounts from one
+// agent.db, read-only. Any failure (missing file, lock, corrupt or older
+// schema without identity_key/disabled_cause) yields no account.
+func ompAccountIdentityFromDB(path, model string) accountIdentity {
+	ctx, cancel := context.WithTimeout(context.Background(), ompAgentDBTimeout)
+	defer cancel()
+	dsn := "file:" + path + "?mode=ro&_pragma=busy_timeout(500)"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return accountIdentity{}
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	rows, err := db.QueryContext(ctx, "SELECT provider, credential_type, identity_key FROM auth_credentials WHERE disabled_cause IS NULL ORDER BY id ASC")
+	if err != nil {
+		return accountIdentity{}
+	}
+	defer rows.Close()
+	var stored []ompCredentialRow
+	for rows.Next() {
+		var r ompCredentialRow
+		var provider, kind sql.NullString
+		var key sql.NullString
+		if err := rows.Scan(&provider, &kind, &key); err != nil {
+			return accountIdentity{}
+		}
+		r.provider = strings.TrimSpace(provider.String)
+		r.credentialType = strings.ToLower(strings.TrimSpace(kind.String))
+		r.identityKey = strings.TrimSpace(key.String)
+		stored = append(stored, r)
+	}
+	if rows.Err() != nil {
+		return accountIdentity{}
+	}
+	return ompIdentityFromRows(stored, model)
+}
+
+// ompIdentityFromRows picks the account for the agent's model provider. An
+// exact provider match wins; with no provider in the model, only an
+// unambiguous store (one provider, or API keys only) shows anything. Several
+// distinct accounts for the same provider are ambiguous and show nothing.
+func ompIdentityFromRows(rows []ompCredentialRow, model string) accountIdentity {
+	provider := modelProvider(model)
+	if provider != "" {
+		matching := make([]ompCredentialRow, 0, len(rows))
+		for _, r := range rows {
+			if strings.EqualFold(r.provider, provider) {
+				matching = append(matching, r)
+			}
+		}
+		if len(matching) == 0 {
+			// The agent's model provider is not signed in.
+			return accountIdentity{}
+		}
+		return ompRowsAccountIdentity(matching)
+	}
+	if len(rows) == 1 {
+		return ompRowsAccountIdentity(rows)
+	}
+	for _, r := range rows {
+		if r.credentialType != "api_key" {
+			return accountIdentity{}
+		}
+	}
+	if len(rows) > 0 {
+		return accountIdentity{Method: accountMethodAPIKey}
+	}
+	return accountIdentity{}
+}
+
+// ompRowsAccountIdentity reduces one provider's rows to a single account. Org
+// scopes give one provider several rows for the same email, so the rows are
+// reduced by distinct login.
+func ompRowsAccountIdentity(rows []ompCredentialRow) accountIdentity {
+	var oauth []accountIdentity
+	apiKey := false
+	for _, r := range rows {
+		switch r.credentialType {
+		case "api_key":
+			apiKey = true
+		case "oauth":
+			if acct := ompIdentityKeyAccount(r.identityKey); !acct.empty() {
+				oauth = append(oauth, acct)
+			}
+		}
+	}
+	if len(oauth) == 0 {
+		if apiKey {
+			return accountIdentity{Method: accountMethodAPIKey}
+		}
+		return accountIdentity{}
+	}
+	first := oauth[0]
+	for _, acct := range oauth[1:] {
+		if acct.Login != first.Login || acct.ID != first.ID {
+			// Two different accounts signed in to one provider: no
+			// deterministic answer.
+			return accountIdentity{}
+		}
+	}
+	return first
+}
+
+// ompIdentityKeyAccount turns an omp identity_key into the account it names.
+// `email:<address>` is the login, an optional `|org:<id>` or an
+// `account:<id>` is the stable id. Keys with no account identity
+// (`org:<id>` alone, `project:<id>`) show nothing.
+func ompIdentityKeyAccount(key string) accountIdentity {
+	var acct accountIdentity
+	for _, part := range strings.Split(key, "|") {
+		kind, value, ok := strings.Cut(part, ":")
+		if !ok {
+			continue
+		}
+		value = strings.TrimSpace(value)
+		if value == "" {
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(kind)) {
+		case "email":
+			acct.Login = value
+		case "account":
+			acct.ID = value
+		}
+	}
+	if acct.ID == "" && acct.Login != "" {
+		// An org-scoped row carries no account id; its org is the stable id
+		// beside the login.
+		for _, part := range strings.Split(key, "|") {
+			kind, value, ok := strings.Cut(part, ":")
+			if ok && strings.EqualFold(strings.TrimSpace(kind), "org") {
+				acct.ID = strings.TrimSpace(value)
+				break
+			}
+		}
+	}
+	return acct
 }
 
 // gatewayIdentityFor describes the gateway route of an agent on a gateway

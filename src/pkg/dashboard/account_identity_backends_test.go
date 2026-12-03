@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -10,6 +11,146 @@ import (
 
 	"github.com/hivecommons/hive/pkg/config"
 )
+
+// ompAuthSchema is the auth_credentials DDL verified against omp v19.4.1's
+// published source (packages/ai/src/auth/sqlite-credential-store.ts). Tests
+// use it verbatim so a column rename upstream cannot pass silently.
+const ompAuthSchema = `CREATE TABLE auth_credentials (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	provider TEXT NOT NULL,
+	credential_type TEXT NOT NULL,
+	data TEXT NOT NULL,
+	salt TEXT DEFAULT NULL,
+	disabled_cause TEXT DEFAULT NULL,
+	identity_key TEXT DEFAULT NULL,
+	created_at INTEGER NOT NULL DEFAULT 0,
+	updated_at INTEGER NOT NULL DEFAULT 0
+)`
+
+// writeOMPAgentDB creates an agent.db at path from the given statements.
+func writeOMPAgentDB(t *testing.T, path string, stmts ...string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range stmts {
+		if _, err := db.Exec(stmt); err != nil {
+			db.Close()
+			t.Fatalf("exec %q: %v", stmt, err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func useOMPAgentDB(t *testing.T, path string) {
+	t.Helper()
+	orig := ompAgentDBPaths
+	t.Cleanup(func() { ompAgentDBPaths = orig })
+	ompAgentDBPaths = func(string) []string { return []string{path} }
+}
+
+// omp without a broker shows the account from the agent's agent.db, and the
+// sealed credential columns (data, salt) never leave the process.
+func TestOMPAgentDBIdentity(t *testing.T) {
+	s := identityFixture(t)
+	dbPath := filepath.Join(t.TempDir(), "agent", "agent.db")
+	writeOMPAgentDB(t, dbPath, ompAuthSchema,
+		`INSERT INTO auth_credentials (provider, credential_type, data, salt, identity_key)
+		 VALUES ('anthropic', 'oauth', '{"access":"omp-db-SECRET"}', 'omp-salt-SECRET', 'email:omp@example.com')`,
+		`INSERT INTO auth_credentials (provider, credential_type, data, salt, identity_key)
+		 VALUES ('openai-codex', 'api_key', '{"key":"omp-key-SECRET"}', 'salt-SECRET', NULL)`)
+	useOMPAgentDB(t, dbPath)
+	s.deps.Config.Agents["omp-1"] = config.AgentConfig{Enabled: true, Backend: "omp", Model: "anthropic/claude-sonnet-4"}
+
+	rec := identityRequest(s, "/api/agents/identity", identityViewers[0].headers)
+	body := rec.Body.String()
+	assertNoSecrets(t, body)
+	if strings.Contains(body, "omp-salt-SECRET") || strings.Contains(body, "omp-db-SECRET") || strings.Contains(body, "omp-key-SECRET") {
+		t.Fatalf("the omp credential store's data/salt leaked: %s", body)
+	}
+	var got accountIdentityResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if acct := got.Agents["omp-1"].Account; acct == nil || *acct != (accountIdentity{Login: "omp@example.com"}) {
+		t.Fatalf("omp account = %+v, want the email identity_key only", acct)
+	}
+
+	// An API-key row for the agent's provider is "API key (no account login)".
+	if acct := ompAccountIdentityFromDB(dbPath, "openai-codex/gpt-5"); acct != (accountIdentity{Method: accountMethodAPIKey}) {
+		t.Errorf("omp API-key provider = %+v", acct)
+	}
+	// A provider that is not signed in shows nothing.
+	if acct := ompAccountIdentityFromDB(dbPath, "google-antigravity/gemini-3"); !acct.empty() {
+		t.Errorf("omp unsigned provider = %+v", acct)
+	}
+}
+
+// An org-scoped identity_key carries the org beside the email; the org is the
+// stable id, and several orgs for one email still reduce to one account.
+func TestOMPAgentDBOrgScopedIdentity(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "agent.db")
+	writeOMPAgentDB(t, dbPath, ompAuthSchema,
+		`INSERT INTO auth_credentials (provider, credential_type, data, identity_key)
+		 VALUES ('anthropic', 'oauth', '{}', 'email:omp@example.com|org:team-1')`,
+		`INSERT INTO auth_credentials (provider, credential_type, data, identity_key)
+		 VALUES ('anthropic', 'oauth', '{}', 'email:omp@example.com|org:team-2')`)
+	if got := ompAccountIdentityFromDB(dbPath, "anthropic/claude-sonnet-4"); got != (accountIdentity{Login: "omp@example.com", ID: "team-1"}) {
+		t.Errorf("org-scoped account = %+v", got)
+	}
+	// Two different accounts for one provider are ambiguous: show nothing.
+	if err := os.Remove(dbPath); err != nil {
+		t.Fatal(err)
+	}
+	writeOMPAgentDB(t, dbPath, ompAuthSchema,
+		`INSERT INTO auth_credentials (provider, credential_type, data, identity_key) VALUES ('anthropic', 'oauth', '{}', 'email:a@example.com')`,
+		`INSERT INTO auth_credentials (provider, credential_type, data, identity_key) VALUES ('anthropic', 'oauth', '{}', 'email:b@example.com')`)
+	if got := ompAccountIdentityFromDB(dbPath, "anthropic/claude-sonnet-4"); !got.empty() {
+		t.Errorf("ambiguous accounts = %+v, want none", got)
+	}
+}
+
+// A missing, locked or older-schema store yields no account and no error.
+func TestOMPAgentDBDegrades(t *testing.T) {
+	useOMPAgentDB(t, filepath.Join(t.TempDir(), "missing", "agent.db"))
+	if got := ompAccountIdentity("omp-1", "anthropic/claude-sonnet-4"); !got.empty() {
+		t.Errorf("missing store = %+v, want none", got)
+	}
+
+	// An older schema (before identity_key existed) degrades cleanly.
+	oldPath := filepath.Join(t.TempDir(), "old", "agent.db")
+	writeOMPAgentDB(t, oldPath, `CREATE TABLE auth_credentials (
+		id INTEGER PRIMARY KEY AUTOINCREMENT, provider TEXT NOT NULL, credential_type TEXT NOT NULL,
+		data TEXT NOT NULL, disabled_cause TEXT DEFAULT NULL, created_at INTEGER, updated_at INTEGER)`,
+		`INSERT INTO auth_credentials (provider, credential_type, data) VALUES ('anthropic', 'oauth', '{}')`)
+	if got := ompAccountIdentityFromDB(oldPath, "anthropic/claude-sonnet-4"); !got.empty() {
+		t.Errorf("older schema = %+v, want none", got)
+	}
+
+	// A store another process holds locked is skipped, not an error.
+	lockedPath := filepath.Join(t.TempDir(), "locked", "agent.db")
+	writeOMPAgentDB(t, lockedPath, ompAuthSchema,
+		`INSERT INTO auth_credentials (provider, credential_type, data, identity_key) VALUES ('anthropic', 'oauth', '{}', 'email:omp@example.com')`)
+	locker, err := sql.Open("sqlite", "file:"+lockedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer locker.Close()
+	locker.SetMaxOpenConns(1)
+	if _, err := locker.Exec("BEGIN EXCLUSIVE"); err != nil {
+		t.Fatal(err)
+	}
+	if got := ompAccountIdentityFromDB(lockedPath, "anthropic/claude-sonnet-4"); !got.empty() {
+		t.Errorf("locked store = %+v, want none", got)
+	}
+	_, _ = locker.Exec("ROLLBACK")
+}
 
 // cliIdentityFixture extends identityFixture with an agent on every CLI
 // backend #20967 covers, each CLI signed in through its own local record or
@@ -168,6 +309,7 @@ func TestCLIBackendIdentitiesAbsentWithoutSignIn(t *testing.T) {
 	empty := t.TempDir()
 	accountIdentityHome = func() string { return empty }
 	accountIdentityGetenv = func(string) string { return "" }
+	useOMPAgentDB(t, filepath.Join(empty, "no-agent.db"))
 	got, _ := cliIdentityResponse(t, s)
 	for _, name := range []string{"goose-1", "bob-1", "aider-1", "oc-openai", "oc-router", "kilo-1", "pi-1", "openhands1", "cline-1", "omp-1"} {
 		if a := got.Agents[name].Account; a != nil {
@@ -277,15 +419,19 @@ func TestCLIBackendIdentityReaders(t *testing.T) {
 	}
 
 	// omp: only a parseable broker URL names a broker, reduced to its host.
-	if got := ompAccountIdentity(); !got.empty() {
-		t.Errorf("omp without a broker = %+v, want none", got)
+	// With no broker and no agent.db on these paths, there is no account.
+	origOMPPaths := ompAgentDBPaths
+	t.Cleanup(func() { ompAgentDBPaths = origOMPPaths })
+	ompAgentDBPaths = func(string) []string { return []string{filepath.Join(dir, "absent", "agent.db")} }
+	if got := ompAccountIdentity("omp-1", "anthropic/claude-sonnet-4"); !got.empty() {
+		t.Errorf("omp without a broker or store = %+v, want none", got)
 	}
 	env["OMP_AUTH_BROKER_URL"] = "not a url"
-	if got := ompAccountIdentity(); !got.empty() {
+	if got := ompAccountIdentity("omp-1", "anthropic/claude-sonnet-4"); !got.empty() {
 		t.Errorf("omp with an unparseable broker URL = %+v, want none", got)
 	}
 	env["OMP_AUTH_BROKER_URL"] = "http://10.0.0.5:8765"
-	if got := ompAccountIdentity(); got != (accountIdentity{Method: accountMethodAuthBroker, Broker: "10.0.0.5:8765"}) {
+	if got := ompAccountIdentity("omp-1", "anthropic/claude-sonnet-4"); got != (accountIdentity{Method: accountMethodAuthBroker, Broker: "10.0.0.5:8765"}) {
 		t.Errorf("omp with a broker = %+v", got)
 	}
 }

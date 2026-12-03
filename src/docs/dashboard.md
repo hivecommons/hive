@@ -280,9 +280,16 @@ shared CLI home without a network call:
   through the fleet's auth broker, so the card says the account is held by
   the auth broker and names the broker's host (no userinfo, path or query).
   The dashboard never contacts the broker or decrypts its credential cache.
-  Without a broker, OMP keeps its sign-ins in each agent's `agent.db` SQLite
-  store, which the dashboard does not read, so the card shows only the GitHub
-  account.
+  Without a broker, the dashboard reads the account from the agent's own
+  `.omp/agent/agent.db` SQLite store (or `PI_CODING_AGENT_DIR`), first under
+  the agent's per-agent home and then the shared CLI home. It reads only the
+  `auth_credentials` row for the provider the agent's model names: the
+  `identity_key` an OAuth sign-in carries (`email:<address>`, with the org as
+  the stable id for an org-scoped provider, or `account:<id>`) is the
+  account. A stored API key shows "API key (no account login)". The row's
+  `data` and `salt` columns hold the credential and are never selected; a
+  missing, locked or older-schema store shows no account rather than an
+  error.
 
 **Omnigent (`omnigent`)** shows only its GitHub account. Hive launches it with
 `--server local`, where the account is that of the harness Omnigent picks at
