@@ -1,6 +1,7 @@
 package autoscale
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -438,8 +439,8 @@ func TestScannerLaneGuards(t *testing.T) {
 			if d.Action != ActionBlocked || d.Reason != tc.want {
 				t.Fatalf("decision = %+v, want blocked by %s", d, tc.want)
 			}
-			if got := d.String(); got != "scanner autoscale: 1→2 blocked by "+tc.want {
-				t.Fatalf("string = %q", got)
+			if got, want := d.String(), fmt.Sprintf("scanner autoscale: %d→%d blocked by %s", len(tc.rs), len(tc.rs)+1, tc.want); got != want {
+				t.Fatalf("string = %q, want %q", got, want)
 			}
 		})
 	}
