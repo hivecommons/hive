@@ -669,13 +669,27 @@ type SaaSHive struct {
 	PendingBreaker   string `json:"pending_breaker,omitempty"`
 	PendingBreakerBy string `json:"pending_breaker_by,omitempty"`
 
-	Error           string                 `json:"error,omitempty"`
-	AutoUpgrade     bool                   `json:"auto_upgrade"`
-	IsPublic        bool                   `json:"is_public"`
-	PendingRequests []PendingAccessRequest `json:"pending_requests,omitempty"`
-	OCIFileSystemID string                 `json:"oci_file_system_id,omitempty"`
-	OCIExportID     string                 `json:"oci_export_id,omitempty"`
-	ClusterID       string                 `json:"cluster_id,omitempty"`
+	Error string `json:"error,omitempty"`
+	// ProvisionAttemptAt is when a queued provision job actually STARTED for
+	// this hive, recorded in RFC3339 form. It is the durable distinction the
+	// provision watcher needs between "queued but never ran" (an in-memory job
+	// lost to a hub restart) and "ran and is still converging" (the 5-minute
+	// timeout applies). Empty means no attempt has run; such a record is
+	// requeued rather than timed out. See provision_recovery.go.
+	ProvisionAttemptAt string `json:"provision_attempt_at,omitempty"`
+	// ProvisionRequeues counts how many times a provisioning record whose job
+	// never started has been requeued (at startup or by the watcher). Bounded
+	// by maxProvisionRequeues so a record that can never be applied — an
+	// unknown cluster, or an apply that keeps failing before the attempt marker
+	// is written — is not requeued forever. The last requeue attempt records a
+	// "requeue failed: ..." error instead.
+	ProvisionRequeues int                    `json:"provision_requeues,omitempty"`
+	AutoUpgrade       bool                   `json:"auto_upgrade"`
+	IsPublic          bool                   `json:"is_public"`
+	PendingRequests   []PendingAccessRequest `json:"pending_requests,omitempty"`
+	OCIFileSystemID   string                 `json:"oci_file_system_id,omitempty"`
+	OCIExportID       string                 `json:"oci_export_id,omitempty"`
+	ClusterID         string                 `json:"cluster_id,omitempty"`
 
 	// AutoUpgradeMode gates WHEN an enabled auto-upgrade may fire:
 	// AutoUpgradeModeInstant (or empty) upgrades as soon as the hive is seen
@@ -2850,8 +2864,35 @@ func (s *HubServer) startProvisionWatcher(ctx context.Context) {
 			if h.Status != "provisioning" {
 				continue
 			}
-			created, _ := time.Parse(time.RFC3339, h.CreatedAt)
-			if time.Since(created) > provisionTimeout {
+			h := h
+			cluster := s.clusterForHive(&h)
+			attempt, attempted := s.provisionAttemptFor(&h)
+			if !attempted && h.DashboardTokenHash != "" {
+				// Legacy record: the apply ran before attempt markers existed.
+				// Its creation time is the best available attempt baseline.
+				if created, err := time.Parse(time.RFC3339, h.CreatedAt); err == nil {
+					attempt, attempted = created, true
+				}
+			}
+			if !attempted {
+				// The job never started. The in-memory queue lost it (hub
+				// restart), so requeue it instead of stamping a timeout the
+				// hive never caused. A deployment that is already serving means
+				// the apply actually completed: mark it ready, never re-apply.
+				if provisionedHiveReady(cluster, h.ID) {
+					h.Status = "running"
+					h.Error = ""
+					if err := saveSaaSHive(&h); err != nil {
+						s.logger.Warn("failed to persist hive running status", "hive_id", h.ID, "error", err)
+						continue
+					}
+					s.logger.Info("audit: saas hive running", "hive_id", h.ID, "cluster", cluster.ID)
+					continue
+				}
+				s.requeueLostProvision(&h, cluster)
+				continue
+			}
+			if time.Since(attempt) > provisionTimeout {
 				h.Status = "error"
 				h.Error = "provisioning timed out"
 				if err := saveSaaSHive(&h); err != nil {
@@ -2861,18 +2902,11 @@ func (s *HubServer) startProvisionWatcher(ctx context.Context) {
 				continue
 			}
 
-			cluster := s.clusterForHive(&h)
 			if cluster == nil {
 				s.logger.Warn("no cluster config for hive", "hive_id", h.ID, "cluster_id", h.ClusterID)
 				continue
 			}
-			ns := "hive-hosted-" + h.ID
-			cmd := kubectlForCluster(cluster, "get", "deployment", "hive", "-n", ns, "-o", "jsonpath={.status.availableReplicas}")
-			out, err := cmd.Output()
-			if err != nil {
-				continue
-			}
-			if strings.TrimSpace(string(out)) == "1" {
+			if provisionedHiveReady(cluster, h.ID) {
 				h.Status = "running"
 				if err := saveSaaSHive(&h); err != nil {
 					s.logger.Warn("failed to persist hive running status", "hive_id", h.ID, "error", err)
