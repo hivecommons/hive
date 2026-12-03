@@ -11,6 +11,23 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-03 (v5.434.0)
+
+### Added
+
+- Sandbox substrate broker, bridge and kick handlers now record request duration, request count and server spans with bounded attributes.
+
+## 2026-12-03 (v5.433.0)
+
+### Added
+
+- Added a comprehensive conversation test suite for the meeting persona (Betty): hundreds of table-driven cases for intent routing, conversational clarify and pushback behaviour, 1:1 mode, pause and resume, speech text normalisation, acknowledgement rotation, failure modes and multi-turn flows, plus a manual live smoke script for a real meetings model.
+- Meetings: a rate-limited agent-backend CLI now reports the backend's 403 and reset time, answers through an optional `meetings.llm.backend_fallback` backend, and says it is rate-limited instead of "I'm not sure" (`HIVE_MEETINGS_LLM_BACKEND_FALLBACK`, `HIVE_MEETINGS_LLM_RATE_LIMIT_COOLDOWN_S`).
+
+### Fixed
+
+- An omp contributor with prewalk on now shows both models on the army card and in Live Activity: the planner and the executor, each with its thinking level (the executor's falls back to `defaultThinkingLevel`), for example `openai-codex/gpt-6-luna (max) → prewalk → ollama/qwen3.6-35b-a3b-text:64k (low)`. Live Activity now books one "switched to" line when a connected contributor's primary model changes, and a switch no longer leaves the previous model's effort next to the new one (#21253).
+
 ## 2026-12-03 (v5.432.0)
 
 ### Added
