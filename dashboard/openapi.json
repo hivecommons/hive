@@ -35879,6 +35879,85 @@
         }
       }
     },
+    "/api/cost/reconcile": {
+      "get": {
+        "tags": [
+          "Tokens"
+        ],
+        "summary": "Read-only wire versus transcript reconciliation report (ADR-0027 P4)",
+        "description": "Per agent and per model: wire and transcript tokens and list-price cost estimates, their delta, winning-source counts, and reason buckets. Diagnostic only: changes no total and gates nothing. Returns 404 unless tokens.wire_ledger.enabled is on and the wire ledger file exists. An absent measurement is null, never zero; billing_basis is unknown and cost_basis is list_price_estimate.",
+        "responses": {
+          "200": {
+            "description": "WireReconcileReport",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "billing_basis": {
+                      "type": "string",
+                      "enum": [
+                        "unknown"
+                      ]
+                    },
+                    "cost_basis": {
+                      "type": "string",
+                      "enum": [
+                        "list_price_estimate"
+                      ]
+                    },
+                    "caveat": {
+                      "type": "string"
+                    },
+                    "by_agent": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ReconcileRow"
+                      }
+                    },
+                    "by_model": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ReconcileRow"
+                      }
+                    },
+                    "buckets": {
+                      "type": "object",
+                      "description": "Per-bucket observation counts: wire_only_no_transcript, transcript_only_no_wire, reconciled_request_id, window_overlap_transcript_wins, duplicate_request_id_dropped, unattributed."
+                    },
+                    "unattributed": {
+                      "type": "object",
+                      "description": "ReconcileUnattributed: wire_rows, transcript_sessions, note."
+                    },
+                    "ledger_rows": {
+                      "type": "integer"
+                    },
+                    "wire_requests": {
+                      "type": "integer"
+                    },
+                    "transcript_sessions": {
+                      "type": "integer"
+                    },
+                    "unknown_price_models": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The wire ledger knob is off or no ledger file exists; the report does not exist."
+          }
+        }
+      }
+    },
     "/api/cost/history": {
       "get": {
         "tags": [
@@ -49289,6 +49368,59 @@
   },
   "components": {
     "schemas": {
+      "ReconcileRow": {
+        "type": "object",
+        "description": "One agent or model row of the ADR-0027 P4 reconciliation report. Null token and cost fields mean the report did not observe that side; they are never zero.",
+        "properties": {
+          "agent": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "wire_tokens": {
+            "type": "integer",
+            "nullable": true
+          },
+          "transcript_tokens": {
+            "type": "integer",
+            "nullable": true
+          },
+          "delta_tokens": {
+            "type": "integer",
+            "nullable": true,
+            "description": "wire_tokens minus transcript_tokens; present only when both sides were observed."
+          },
+          "wire_cost_usd": {
+            "type": "number",
+            "nullable": true,
+            "description": "List-price estimate, not spend."
+          },
+          "transcript_cost_usd": {
+            "type": "number",
+            "nullable": true,
+            "description": "List-price estimate, not spend."
+          },
+          "delta_cost_usd": {
+            "type": "number",
+            "nullable": true
+          },
+          "wire_requests": {
+            "type": "integer"
+          },
+          "transcript_sessions": {
+            "type": "integer"
+          },
+          "winners": {
+            "type": "object",
+            "description": "Counts per winning source: wire, transcript, reconciled."
+          },
+          "buckets": {
+            "type": "object",
+            "description": "Counts per reason bucket."
+          }
+        }
+      },
       "ReviewerAccuracyGroup": {
         "type": "object",
         "properties": {
