@@ -115,7 +115,7 @@ func Key(msg string) string {
 }
 
 func (h *Handler) feed(r slog.Record) {
-	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || checkRunsTransportDrop(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || lastGoodEnumerationServed(r) || noPusherBaseRepair(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || prRequestPolicyRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) {
+	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || checkRunsTransportDrop(r) || quorumStreamRefused(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || lastGoodEnumerationServed(r) || noPusherBaseRepair(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || prRequestPolicyRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) {
 		return
 	}
 	if kind := diskPressureError(r, h.attrs); kind != "" {
@@ -672,6 +672,34 @@ func checkRunsTransportDrop(r slog.Record) bool {
 		return true
 	})
 	return match
+}
+
+// quorumStreamRefused reports whether r is a meetings SSE reconnect warning
+// (the all-meetings request stream in src/pkg/meetings/requests.go or a
+// meeting's event stream in src/pkg/meetings/manager.go) whose dial to the
+// Quorum child was refused. Quorum listens on loopback as a child of the hive
+// process, so a refused dial means the child is down or restarting; the
+// quorumproc supervisor restarts it and logs its own "[meetings] quorum child
+// stopped; restarting" WARN with the child's exit error, which stays
+// reportable. The stream reconnects with backoff on its own, so filing the
+// symptom as well only split the evidence (hivecommons/hive#21200). The WARN
+// stays in local logs; other drop causes (an HTTP status, a stream cut
+// mid-response) stay reportable.
+func quorumStreamRefused(r slog.Record) bool {
+	switch strings.TrimSpace(r.Message) {
+	case "[meetings] request stream dropped; reconnecting", "[meetings] event stream dropped; reconnecting":
+	default:
+		return false
+	}
+	refused := false
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key != "error" {
+			return true
+		}
+		refused = strings.Contains(a.Value.String(), "connect: connection refused")
+		return false
+	})
+	return refused
 }
 
 // reviewRetryServerError reports whether r is the review-request watcher's
