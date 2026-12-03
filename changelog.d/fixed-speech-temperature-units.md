@@ -1,0 +1,1 @@
+- Every spoken line now expands temperature units - "68F", "68 F" and "68 °F" all read as "68 fahrenheit" (and celsius likewise), whatever source composed the text; the bare letters read as nothing, or as the word "see", aloud.
