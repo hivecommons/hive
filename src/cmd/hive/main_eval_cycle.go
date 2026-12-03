@@ -1593,6 +1593,7 @@ func runEvalCycle(
 			// digest_min_interval is read live like the other advisory knobs
 			// (#17435): a dashboard edit applies from the next cycle.
 			ghClient.SetAdvisoryDigestMinInterval(advCfg.EffectiveDigestMinInterval())
+			ghClient.SetAdvisoryBuildInfo(reportedVersion(), advisoryConfigID(cfg))
 			publishAdvisoryDigest(ctx, md, digest, advisoryPublishRoute{
 				target:         advisoryTarget,
 				linearIssue:    advisoryLinearIssue,

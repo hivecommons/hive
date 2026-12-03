@@ -604,7 +604,10 @@ type Client struct {
 	// gate holds even while the listed comment's updated_at lags the PATCH.
 	// Both guarded by advisoryMu.
 	advisoryDigestMinInterval time.Duration
-	advisoryDigestLastWrite   map[string]time.Time
+	// advisoryBuild is the version/config id stamped into digest footers.
+	// Guarded by advisoryMu.
+	advisoryBuild           advisoryBuildInfo
+	advisoryDigestLastWrite map[string]time.Time
 	// hiveIdentity records which accounts count as "this hive" for the
 	// self-authorization gate (pr_self_authorization.go, #5117). It is optional
 	// — the gate recognises the App bot without it — and exists so an issue
