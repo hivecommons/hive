@@ -245,7 +245,10 @@ blocked sweep that follows each stage-label sync lifts the label and posts
 one `<!-- hive:unblocked -->` note once the tracked PR is merged or closed,
 and strips `help wanted` again should the org workflow re-add it while the
 PR is open. The review backlog applies the same parking itself when it files
-a finding whose file does not exist on the reviewed PR's base branch.
+a finding whose file is absent on the reviewed PR's base branch **and the PR's
+changed files include that path**; an absent path the PR does not touch (a
+reusable workflow in another repository, a mistyped path) is filed as normal
+work with a note, never parked.
 
 A blocker that is an issue rather than a PR (another repository's build or
 release tracked as an issue) is named by the issue form of the marker,

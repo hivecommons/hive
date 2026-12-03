@@ -96,13 +96,30 @@ func (c *Client) createReviewBacklogGroup(ctx context.Context, in reviewBacklogG
 	}
 	first := group[0]
 	perspective := first.perspective
-	var missingFile string
+	var missingFile, notInRepo string
 	blocked, filesKnown := false, true
 	for _, p := range group {
 		if in.baseProbe.FileMissingOnBase(ctx, p.finding.File) {
-			blocked = true
-			if missingFile == "" {
-				missingFile = p.finding.File
+			// hivecommons/hive#21224: absent on base is not proof the PR
+			// introduces the file. Park the finding on the PR only when the
+			// PR's changed files include the path, or when they cannot be
+			// read (the safe default). A path the PR does not touch - another
+			// repository's reusable workflow, a shared action, a mistyped
+			// path - cannot be code this PR adds, so the finding is filed as
+			// normal work.
+			touched, known := in.changedFiles(ctx, p.finding.File)
+			if !known {
+				filesKnown = false
+			}
+			if touched || !known {
+				blocked = true
+				if touched && missingFile == "" {
+					missingFile = p.finding.File
+				}
+				continue
+			}
+			if notInRepo == "" {
+				notInRepo = p.finding.File
 			}
 			continue
 		}
@@ -135,6 +152,10 @@ func (c *Client) createReviewBacklogGroup(ctx context.Context, in reviewBacklogG
 			note = strings.Replace(note, "is about code that PR is changing", "could not be checked against the PR's changed files", 1)
 		}
 		body = note + body
+	case notInRepo != "":
+		// hivecommons/hive#21224: record why the cited path was not used as
+		// a blocker, so a contributor does not hunt for it in this repo.
+		body = notInRepoBacklogNote(notInRepo, in.baseProbe.BaseRef(ctx)) + body
 	}
 	ref, err := sink.CreateItem(ctx, ReviewBacklogItem{
 		Repo:        req.Repo,
