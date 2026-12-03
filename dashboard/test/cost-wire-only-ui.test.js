@@ -13,14 +13,25 @@ const dashboardDir = path.join(__dirname, '..', '..', 'src', 'pkg', 'dashboard')
 const indexHtml = fs.readFileSync(path.join(dashboardDir, 'static', 'index.html'), 'utf8');
 const costJs = fs.readFileSync(path.join(dashboardDir, 'static-src', 'js', 'cost.js'), 'utf8');
 
+// Slices the label constant and the badge function out of cost.js by matching
+// the function's braces, so reformatting or reindenting cost.js does not break
+// the extraction. Template-literal `${...}` braces are balanced, so a plain
+// depth count is enough for this function.
 function badgeHelper() {
   const start = costJs.indexOf('const COST_WIRE_ONLY_LABEL');
-  const fnStart = costJs.indexOf('function costPRAttributionBadge(row)', start);
-  const end = costJs.indexOf('\n    }\n', fnStart);
-  assert.ok(start >= 0 && fnStart > start && end > fnStart, 'cost.js wire-only badge helper not found');
+  const fnStart = costJs.indexOf('function costPRAttributionBadge(', start);
+  const bodyStart = costJs.indexOf('{', fnStart);
+  assert.ok(start >= 0 && fnStart > start && bodyStart > fnStart, 'cost.js wire-only badge helper not found');
+  let depth = 0;
+  let end = -1;
+  for (let i = bodyStart; i < costJs.length; i++) {
+    if (costJs[i] === '{') depth++;
+    else if (costJs[i] === '}' && --depth === 0) { end = i + 1; break; }
+  }
+  assert.ok(end > bodyStart, 'cost.js wire-only badge helper body not closed');
   const ctx = {};
   vm.createContext(ctx);
-  vm.runInContext(`${costJs.slice(start, end + 6)}\nthis.badge = costPRAttributionBadge; this.label = COST_WIRE_ONLY_LABEL;`, ctx);
+  vm.runInContext(`${costJs.slice(start, end)}\nthis.badge = costPRAttributionBadge; this.label = COST_WIRE_ONLY_LABEL;`, ctx);
   return ctx;
 }
 

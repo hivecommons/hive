@@ -42612,7 +42612,7 @@ function burnAreaChart() {
       });
       const unsup = costRepoRowHtml(rc.backend_unsupported || { repo: 'backend_unsupported', usd: null }, {
         muted: true, label: 'backend unsupported',
-        title: 'Copilot and bob record no per-message timing, so their spend cannot be placed against a repo. This spend is REAL — it is not missing, it is not attributable.'
+        title: 'Historical Copilot session totals and bob sessions record no per-message timing, so their spend cannot be placed against a repo. This spend is REAL — it is not missing, it is not attributable. Usage measured only on the wire is shown in the wire-only row instead.'
       });
       // wire_only (#21095) renders only when it holds usage: it exists only on
       // hives with the wire ledger on, and is agent-level spend that is neither

@@ -36,8 +36,10 @@ package collect
 //     inventing one is how a per-repo cost number becomes plausibly wrong.
 //   - `backend_unsupported` — every backend slice without a timestamped usage
 //     timeline. Historical Copilot session.shutdown lumps and bob sessions land
-//     here; Copilot usage captured live by the MITM proxy carries a timeline and
-//     can be joined the same way Claude usage is.
+//     here. Copilot usage captured live by the MITM proxy carries a timeline and
+//     is joined the same way Claude usage is, unless the session was measured
+//     only on the wire: that goes to `wire_only` instead (see below), ahead of
+//     the timeline check.
 //   - `wire_only` — sessions the token collector measured only on the wire
 //     (ADR-0027 phase P3, #21095): an agent with proxy-observed usage and no
 //     readable transcript. Their spend is real and agent-level; it is never
