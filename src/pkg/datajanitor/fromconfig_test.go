@@ -1,6 +1,8 @@
 package datajanitor
 
 import (
+	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -36,6 +38,26 @@ func TestFromConfigDefaults(t *testing.T) {
 	}
 	if s.LogDirs[0] != "/data/logs" || s.TranscriptDirs[0] != "/data/home/.claude/projects" {
 		t.Fatalf("dirs = %v %v", s.LogDirs, s.TranscriptDirs)
+	}
+	// Per-agent home bulk must be covered: the shared roots and the
+	// agents/*/* repo glob both skip dot-directories, so these need their
+	// own entries.
+	for _, want := range []string{
+		filepath.Join(s.DataRoot, "agents", "*", ".cache"),
+		filepath.Join(s.DataRoot, "agents", "*", ".gomodcache-*"),
+		filepath.Join(s.DataRoot, "agents", "*", ".gopath"),
+		filepath.Join(s.DataRoot, "agents", "*", ".gopath-*"),
+		filepath.Join(s.DataRoot, "agents", "*", ".gocache-*"),
+		filepath.Join(s.DataRoot, "agents", "*", ".npm-caveman-cache"),
+		filepath.Join(s.DataRoot, "home", ".gopath-*"),
+		filepath.Join(s.DataRoot, "home", ".gocache-*"),
+	} {
+		if !slices.Contains(s.CacheDirs, want) {
+			t.Errorf("CacheDirs missing per-agent home cache %s", want)
+		}
+	}
+	if !slices.Contains(s.RepoGlobs, filepath.Join(s.DataRoot, "agents", "*")) {
+		t.Errorf("RepoGlobs missing agent-home clone glob %s", filepath.Join(s.DataRoot, "agents", "*"))
 	}
 }
 
