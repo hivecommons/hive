@@ -41,7 +41,7 @@ func TestHiveMergeBrief(t *testing.T) {
 		"Merge pipeline: 4 open PRs.",
 		"Eligible to merge: hivecommons/hive#21001 feat: eligible thing.",
 		"Held back: hivecommons/hive#21002 fix: ci red (CI failing: go-test)",
-		"hivecommons/hive#21003 wip draft (waiting on the owner; still a draft)",
+		"hivecommons/hive#21003 wip draft (waiting on the owner; still a draft; no CI result recorded)",
 		"No merge verdict recorded yet: hivecommons/hive#21004 not swept.",
 	} {
 		if !strings.Contains(got, want) {
