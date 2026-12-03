@@ -511,12 +511,25 @@ func ompRowsAccountIdentity(rows []ompCredentialRow) accountIdentity {
 		return accountIdentity{}
 	}
 	first := oauth[0]
+	sameID := true
 	for _, acct := range oauth[1:] {
-		if acct.Login != first.Login || acct.ID != first.ID {
+		if acct.Login != first.Login {
 			// Two different accounts signed in to one provider: no
 			// deterministic answer.
 			return accountIdentity{}
 		}
+		if acct.ID != first.ID {
+			sameID = false
+		}
+	}
+	if !sameID {
+		// One account, several org-scoped rows. The login is the account;
+		// the org is a workspace, so it is not shown as the stable id when
+		// the rows disagree on it.
+		if first.Login == "" {
+			return accountIdentity{}
+		}
+		return accountIdentity{Login: first.Login}
 	}
 	return first
 }

@@ -101,6 +101,18 @@ func TestOMPAgentDBOrgScopedIdentity(t *testing.T) {
 		 VALUES ('anthropic', 'oauth', '{}', 'email:omp@example.com|org:team-1')`,
 		`INSERT INTO auth_credentials (provider, credential_type, data, identity_key)
 		 VALUES ('anthropic', 'oauth', '{}', 'email:omp@example.com|org:team-2')`)
+	// Two workspaces of one email are one account; the org is not shown as
+	// a stable id when the rows disagree on it.
+	if got := ompAccountIdentityFromDB(dbPath, "anthropic/claude-sonnet-4"); got != (accountIdentity{Login: "omp@example.com"}) {
+		t.Errorf("multi-org account = %+v", got)
+	}
+	// A single org-scoped row keeps its org as the stable id.
+	if err := os.Remove(dbPath); err != nil {
+		t.Fatal(err)
+	}
+	writeOMPAgentDB(t, dbPath, ompAuthSchema,
+		`INSERT INTO auth_credentials (provider, credential_type, data, identity_key)
+		 VALUES ('anthropic', 'oauth', '{}', 'email:omp@example.com|org:team-1')`)
 	if got := ompAccountIdentityFromDB(dbPath, "anthropic/claude-sonnet-4"); got != (accountIdentity{Login: "omp@example.com", ID: "team-1"}) {
 		t.Errorf("org-scoped account = %+v", got)
 	}
