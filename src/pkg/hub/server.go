@@ -1929,6 +1929,9 @@ func (s *HubServer) Start(port int) error {
 	s.httpServer = srv
 	s.httpMu.Unlock()
 	go s.runHostedPodHealth()
+	// #21227: label pods of hosted hives whose Deployment template predates
+	// hive-id, so the pod-health poller's filtered list stops coming back empty.
+	go s.runHostedPodLabelBackfill()
 	return srv.ListenAndServe()
 }
 
