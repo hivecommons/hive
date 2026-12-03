@@ -1,0 +1,1 @@
+- A mapped per-contributor Forgejo identity's assignment and `/claim` now count as that contributor's own claim; approvals, automerge and close-on-merge trust stay ignored for every relay account, and the shared contributor login is still ignored (#21125).

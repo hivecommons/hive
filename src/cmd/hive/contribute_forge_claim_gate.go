@@ -77,27 +77,21 @@ func contributeForgeClaimGate(cfg *config.Config) func(context.Context, string, 
 				return claims.HumanClaimReason("human claim label", ""), nil
 			}
 		}
-		// Contributor tasks act as Forgejo contributor users: the shared
-		// contributor_login or a per-contributor identity
-		// (forgejo.integration.contributor_identities). The relay never
-		// assigns or comments /claim as any of them, and an agent could do so
-		// on the contributor's behalf, so those users are ignored rather than
-		// allowed to block the issue for everyone.
-		var contributorLogins []string
+		// The shared contributor_login is every unmapped contributor's relay
+		// user, so its assignment or /claim is anyone's and is ignored rather
+		// than allowed to block the issue for everyone. A mapped
+		// per-contributor identity
+		// (forgejo.integration.contributor_identities) is verified per
+		// person, so its claim counts as that contributor's own. Only claims
+		// and assignment count: approvals and automerge stay ignored for
+		// every relay account (forgejo_sweeps.go).
+		shared := ""
 		if in := cfg.Forgejo.Integration; in != nil {
-			if shared := strings.TrimSpace(in.ContributorLogin); shared != "" {
-				contributorLogins = append(contributorLogins, shared)
-			}
-			contributorLogins = append(contributorLogins, in.ContributorIdentityLogins()...)
+			shared = strings.TrimSpace(in.ContributorLogin)
 		}
 		isShared := func(login string) bool {
 			login = strings.TrimSpace(login)
-			for _, c := range contributorLogins {
-				if login != "" && strings.EqualFold(login, c) {
-					return true
-				}
-			}
-			return false
+			return login != "" && shared != "" && strings.EqualFold(login, shared)
 		}
 		for _, assignee := range issue.Assignees {
 			if !isShared(assignee) {
