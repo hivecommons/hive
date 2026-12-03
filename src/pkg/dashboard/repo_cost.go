@@ -33,6 +33,7 @@ func (s *Server) handleRepoCost(w http.ResponseWriter, r *http.Request) {
 				Limitations:        collect.RepoCostLimitations(),
 				Unattributed:       collect.RepoCostEntry{Repo: collect.RepoCostBucketUnattributed, Source: "estimated"},
 				BackendUnsupported: collect.RepoCostEntry{Repo: collect.RepoCostBucketBackendUnsupported, Source: "estimated"},
+				WireOnly:           collect.RepoCostEntry{Repo: collect.RepoCostBucketWireOnly, Source: "estimated"},
 			})
 			return
 		}

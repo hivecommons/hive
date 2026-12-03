@@ -35863,7 +35863,7 @@
                     },
                     "estimated": {
                       "type": "object",
-                      "description": "costEstimated: ByModel/ByAgent/BySession/UnpricedModels/TotalUSD etc."
+                      "description": "costEstimated: ByModel/ByAgent/BySession/UnpricedModels/TotalUSD etc. With the wire usage ledger on, by_agent and by_session rows carry measure_source (wire/transcript/reconciled) and pr_attribution (none for wire-only rows: agent-level, no PR attribution; inferred for transcript rows)."
                     },
                     "merged_prs": {
                       "type": "integer"
@@ -36552,7 +36552,7 @@
           "System"
         ],
         "summary": "Get per-repo cost breakdown",
-        "description": "Returns the cached repo-cost collector snapshot (interval join of audit facts and usage events). Reports ready=false with an explicitly empty by_repo (never a fabricated $0.00) before the collector's first tick.",
+        "description": "Returns the cached repo-cost collector snapshot (interval join of audit facts and usage events). Mandatory `unattributed`, `backend_unsupported` and `wire_only` buckets keep the sum equal to total_tokens; `wire_only` is agent-level usage measured only on the wire, never placed on a repo or PR and not counted as unattributed. Reports ready=false with an explicitly empty by_repo (never a fabricated $0.00) before the collector's first tick.",
         "responses": {
           "200": {
             "description": "repoCostResponse",
@@ -36587,6 +36587,9 @@
                     },
                     "backend_unsupported": {
                       "type": "object"
+                    },
+                    "wire_only": {
+                      "type": "object"
                     }
                   }
                 }
@@ -36602,7 +36605,7 @@
           "System"
         ],
         "summary": "Get per-issue / PR / head-SHA launch cost attribution",
-        "description": "Returns the cached launch-cost collector snapshot: token spend joined against the issue, PR, and head SHA each governor or review-swarm kick was launched for (#12128). by_ref carries a repeat-spend `launches` counter, distinct `head_shas`, undivided `launch_*` totals and even-split `share_*` figures per work item; by_launch lists each delivered kick. Mandatory `unattributed` and `backend_unsupported` buckets keep the sum equal to total_tokens. Attribution only — never a budget gate. Reports ready=false with empty lists (never a fabricated $0.00) before the collector's first tick.",
+        "description": "Returns the cached launch-cost collector snapshot: token spend joined against the issue, PR, and head SHA each governor or review-swarm kick was launched for (#12128). by_ref carries a repeat-spend `launches` counter, distinct `head_shas`, undivided `launch_*` totals and even-split `share_*` figures per work item; by_launch lists each delivered kick. Mandatory `unattributed`, `backend_unsupported` and `wire_only` buckets keep the sum equal to total_tokens; `wire_only` usage is never owned by a launch or PR. Attribution only — never a budget gate. Reports ready=false with empty lists (never a fabricated $0.00) before the collector's first tick.",
         "parameters": [
           {
             "name": "ref",
@@ -36644,6 +36647,9 @@
                       "type": "object"
                     },
                     "backend_unsupported": {
+                      "type": "object"
+                    },
+                    "wire_only": {
                       "type": "object"
                     },
                     "total_usd": {

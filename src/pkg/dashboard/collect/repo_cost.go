@@ -27,7 +27,7 @@ package collect
 // documented in the API `limitations` array, not just here, because an operator
 // reading a per-repo dollar figure must be able to see it.
 //
-// TWO BUCKETS ARE MANDATORY AND ARE NEVER NORMALIZED AWAY:
+// THREE BUCKETS ARE MANDATORY AND ARE NEVER NORMALIZED AWAY:
 //
 //   - `unattributed` — tokens before an agent's first `repo=` event, tokens
 //     after its last one, tokens from agents with no repo events at all, and
@@ -38,10 +38,15 @@ package collect
 //     timeline. Historical Copilot session.shutdown lumps and bob sessions land
 //     here; Copilot usage captured live by the MITM proxy carries a timeline and
 //     can be joined the same way Claude usage is.
+//   - `wire_only` — sessions the token collector measured only on the wire
+//     (ADR-0027 phase P3, #21095): an agent with proxy-observed usage and no
+//     readable transcript. Their spend is real and agent-level; it is never
+//     placed against a repo or PR, and it is not "unattributed" either, since
+//     the agent that spent it is known.
 //
-// The invariant `Σ by_repo + unattributed + backend_unsupported == hive total`
-// holds by construction and is asserted by test. Any token the hive counted
-// lands in exactly one bucket.
+// The invariant `Σ by_repo + unattributed + backend_unsupported + wire_only ==
+// hive total` holds by construction and is asserted by test. Any token the
+// hive counted lands in exactly one bucket.
 //
 // DOUBLE-COUNTING: this reads the token collector's already-merged
 // AggregateSummary, which is the same figure /api/cost reports. It does NOT
@@ -77,6 +82,9 @@ const RepoCostWindow = activityWindow
 const (
 	RepoCostBucketUnattributed       = "unattributed"
 	RepoCostBucketBackendUnsupported = "backend_unsupported"
+	// RepoCostBucketWireOnly holds wire-only usage (ADR-0027 P3): counted in
+	// the total at agent level, never attributed to a repo or PR.
+	RepoCostBucketWireOnly = "wire_only"
 )
 
 // RepoCostEntry is one repo's attributed estimated cost. USD is a POINTER so a
@@ -119,6 +127,10 @@ type RepoCostResponse struct {
 	ByRepo             []RepoCostEntry `json:"by_repo"`
 	Unattributed       RepoCostEntry   `json:"unattributed"`
 	BackendUnsupported RepoCostEntry   `json:"backend_unsupported"`
+	// WireOnly is agent-level spend measured only on the wire. It is kept out
+	// of by_repo (no transcript timing to join) and out of Unattributed (the
+	// agent is known), so the dashboard can label it honestly.
+	WireOnly RepoCostEntry `json:"wire_only"`
 
 	// TotalUSD is the sum of every bucket below — the hive-wide estimated total
 	// this response partitions. Pricing is linear in token counts, so it tracks
@@ -169,6 +181,7 @@ func RepoCostLimitations() []string {
 		"A repo with no attributable cost reports null, not zero. Null means unobserved; it does not mean free.",
 		"Bounded by audit-log retention, which is size-triggered (5MB x 3 backups) rather than age-based. The effective lookback therefore varies per hive and is shortest on the busiest ones. Compare oldest_event_at against window_hours before comparing figures across hives.",
 		"Estimated from token counts x published list prices, never a billed figure. Models absent from the price table are priced from a coarse tier guess and marked source=estimated_tier.",
+		"Usage measured only on the wire (proxy-observed, no readable transcript) is reported under wire_only: it is in the total at agent level and has no repo or PR attribution. It is neither unattributed nor spread across repos.",
 	}
 }
 
@@ -179,6 +192,28 @@ type repoUsagePoint struct {
 	agent string
 	model string
 	usage tokens.UsageEvent
+}
+
+// sessionTotalPoint is a session's whole token total as one unplaced point,
+// for the buckets that take a session in full rather than per usage event.
+func sessionTotalPoint(sess *tokens.SessionSummary) repoUsagePoint {
+	return repoUsagePoint{
+		agent: sess.Agent,
+		model: sess.Model,
+		usage: tokens.UsageEvent{
+			Input:       sess.InputTokens,
+			Output:      sess.OutputTokens,
+			CacheRead:   sess.CacheRead,
+			CacheCreate: sess.CacheCreate,
+		},
+	}
+}
+
+// wireOnlySession reports whether the collector measured a session only on the
+// wire (ADR-0027 P3). Such a session has no transcript timing, so the repo and
+// work-item joins send it to wire_only in full instead of placing it.
+func wireOnlySession(sess *tokens.SessionSummary) bool {
+	return tokens.PRAttributionFor(sess.MeasureSource) == tokens.PRAttributionNone
 }
 
 // repoCostAccumulator sums tokens and dollars into one bucket.
@@ -276,6 +311,7 @@ func ComputeRepoCost(summary *tokens.AggregateSummary, entries []AuditEntry, now
 		Limitations:        RepoCostLimitations(),
 		Unattributed:       RepoCostEntry{Repo: RepoCostBucketUnattributed, Source: "estimated"},
 		BackendUnsupported: RepoCostEntry{Repo: RepoCostBucketBackendUnsupported, Source: "estimated"},
+		WireOnly:           RepoCostEntry{Repo: RepoCostBucketWireOnly, Source: "estimated"},
 		CollectedAt:        now,
 	}
 	if summary == nil {
@@ -313,9 +349,19 @@ func ComputeRepoCost(summary *tokens.AggregateSummary, entries []AuditEntry, now
 	byRepo := map[string]*repoCostAccumulator{}
 	unattributed := &repoCostAccumulator{}
 	backendUnsupported := &repoCostAccumulator{}
+	wireOnly := &repoCostAccumulator{}
 
 	for i := range summary.Sessions {
 		sess := &summary.Sessions[i]
+
+		// Wire-only usage is agent-level: the proxy saw it, no transcript
+		// recorded per-message timing, so it is never placed against a repo.
+		// It goes to wire_only in full, ahead of the timeline check, so a
+		// live-captured Copilot wire session is not joined either.
+		if wireOnlySession(sess) {
+			wireOnly.add(sessionTotalPoint(sess))
+			continue
+		}
 
 		// Any backend that cannot produce a per-request/per-message timeline contributes
 		// its FULL session total to backend_unsupported. This is the branch
@@ -324,16 +370,7 @@ func ComputeRepoCost(summary *tokens.AggregateSummary, entries []AuditEntry, now
 		// persisted snapshot from before phase 2, say) lands here too — the
 		// tokens are real and must not vanish.
 		if !repoCostBackendSupportsTimeline(sess.Backend) || len(sess.Usage) == 0 {
-			backendUnsupported.add(repoUsagePoint{
-				agent: sess.Agent,
-				model: sess.Model,
-				usage: tokens.UsageEvent{
-					Input:       sess.InputTokens,
-					Output:      sess.OutputTokens,
-					CacheRead:   sess.CacheRead,
-					CacheCreate: sess.CacheCreate,
-				},
-			})
+			backendUnsupported.add(sessionTotalPoint(sess))
 			continue
 		}
 
@@ -381,8 +418,9 @@ func ComputeRepoCost(summary *tokens.AggregateSummary, entries []AuditEntry, now
 
 	resp.Unattributed = unattributed.entry(RepoCostBucketUnattributed)
 	resp.BackendUnsupported = backendUnsupported.entry(RepoCostBucketBackendUnsupported)
-	resp.TotalUSD += unattributed.usd + backendUnsupported.usd
-	resp.TotalTokens = resp.AttributedTokens + resp.Unattributed.Tokens + resp.BackendUnsupported.Tokens
+	resp.WireOnly = wireOnly.entry(RepoCostBucketWireOnly)
+	resp.TotalUSD += unattributed.usd + backendUnsupported.usd + wireOnly.usd
+	resp.TotalTokens = resp.AttributedTokens + resp.Unattributed.Tokens + resp.BackendUnsupported.Tokens + resp.WireOnly.Tokens
 
 	return resp
 }
