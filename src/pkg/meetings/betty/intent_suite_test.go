@@ -678,8 +678,8 @@ func TestIntentSmallTalkDoesNotMisroute(t *testing.T) {
 // A question about the hive's live state is answered by the live source
 // alone, never by the product brief (the status retriever stops Gather).
 func TestIntentLiveStatusIsNotTheProductBrief(t *testing.T) {
-	if IsProductQuestion("how many open issues does the hive have") {
-		t.Fatal("a count of open issues is live state, not a product question")
+	if !IsHiveStatusQuestion("how many open issues does the hive have") {
+		t.Fatal("a count of open issues is the hive's live state")
 	}
 	if briefWanted("how many open issues does the hive have") {
 		t.Fatal("a plain status question wants no brief section")
