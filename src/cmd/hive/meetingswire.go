@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -311,15 +312,15 @@ func meetingPersonaFactory(cfg *config.Config, persona config.ResolvedMeetingsPe
 	// empty while customers are off or not yet wired.
 	retrievers = append(retrievers, betty.PeopleRetriever{Directory: meetingsPeopleDirectory})
 	// Meeting history ("what happened in the last meeting?", "what did we
-	// decide"): the meeting store's records, plus the notes when the
-	// operator allows them to be recalled. By default they are not: one
-	// meeting's notes are never quoted to another meeting's participants
-	// (#18799); meetings.persona.meeting_history_notes turns that on for
-	// hives whose meetings share one audience.
-	if store != nil {
+	// decide"), opt-in through meetings.persona.meeting_history: the meeting
+	// store's records (title, day, outcome of each ended meeting) and the
+	// notes the attendee took. Off by default: nothing of one meeting is
+	// quoted to another meeting's participants (#18799); an operator whose
+	// meetings share one audience turns it on.
+	if store != nil && persona.MeetingHistory {
 		retrievers = append(retrievers, betty.MeetingsRetriever{
 			List:  func() []meetings.Meeting { ms, _ := store.List(); return ms },
-			Notes: meetingNotesReader(kapi, persona.MeetingHistoryNotes),
+			Notes: meetingNotesReader(kapi),
 		})
 	}
 	client := &http.Client{}
@@ -602,13 +603,15 @@ type hiveStatusSource interface {
 }
 
 // meetingNotesReader reads one meeting's stored notes from the meetings
-// vault: the fact tagged with the meeting's id (live.KnowledgeNotes files
-// them there, one per meeting). It returns nil unless the operator turned
-// meetings.persona.meeting_history_notes on or there is no knowledge API:
-// by default the vault is never read for answers, so one meeting's notes
-// are not quoted to another meeting's participants (hivecommons/hive#18799).
-func meetingNotesReader(kapi *knowledge.KnowledgeAPI, allowed bool) func(string) (string, bool) {
-	if !allowed || kapi == nil {
+// vault: the fact tagged with the meeting's id and the meeting-notes tag
+// (live.KnowledgeNotes files them there, one per meeting; research facts
+// carry the meeting's id too, so the tag is what tells them apart). It
+// returns nil when there is no knowledge API; the whole meeting-history
+// source it feeds is opt-in (meetings.persona.meeting_history), so by
+// default the vault is never read for answers and one meeting's notes are
+// not quoted to another meeting's participants (hivecommons/hive#18799).
+func meetingNotesReader(kapi *knowledge.KnowledgeAPI) func(string) (string, bool) {
+	if kapi == nil {
 		return nil
 	}
 	return func(id string) (string, bool) {
@@ -620,6 +623,9 @@ func meetingNotesReader(kapi *knowledge.KnowledgeAPI, allowed bool) func(string)
 				continue
 			}
 			for _, f := range s.ListPages(id) {
+				if !slices.Contains(f.Tags, betty.MeetingNotesTag) {
+					continue
+				}
 				if full, err := s.ReadPage(f.Slug); err == nil && full != nil && strings.TrimSpace(full.Body) != "" {
 					return full.Body, true
 				}

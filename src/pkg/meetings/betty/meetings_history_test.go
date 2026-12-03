@@ -2,6 +2,7 @@ package betty
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -157,8 +158,8 @@ func TestMeetingsRetrieverNoNotesRecall(t *testing.T) {
 	if len(hits) != 1 {
 		t.Fatalf("hits %+v", hits)
 	}
-	if !strings.Contains(hits[0].Text, "not recalled into answers") {
-		t.Errorf("without the notes reader she says the notes are not recalled: %s", hits[0].Text)
+	if !strings.Contains(hits[0].Text, "not readable on this hive") {
+		t.Errorf("without the notes reader she says the notes are not readable: %s", hits[0].Text)
 	}
 	empty := MeetingsRetriever{List: func() []meetings.Meeting { return nil }, Now: now}
 	hits = empty.Retrieve(context.Background(), "what happened in the last meeting?", nil, retrieveLimit)
@@ -180,5 +181,77 @@ func TestMeetingNotesSection(t *testing.T) {
 	}
 	if got := meetingNotesSection(body, "Questions"); got != "" {
 		t.Fatalf("a missing section is empty, got %q", got)
+	}
+	if got := meetingNotesSection("## Actions\n\n- Only.", "Actions"); got != "- Only." {
+		t.Fatalf("a section that ends the body is read whole, got %q", got)
+	}
+}
+
+// TestMeetingsRetrieverBounds pins the list and notes-depth caps: at most
+// maxMeetingsListed meetings are named, and only the meetingNotesDepth most
+// recent meetings' notes are read, so notes older than that are not quoted
+// even when they are the only ones that exist.
+func TestMeetingsRetrieverBounds(t *testing.T) {
+	now := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+	var list []meetings.Meeting
+	for i := 0; i < maxMeetingsListed+1; i++ {
+		list = append(list, meetings.Meeting{
+			ID: "mtg-" + strconv.Itoa(i), Title: "Meeting " + strconv.Itoa(i),
+			State: meetings.StateEnded, CreatedAt: now.Add(time.Duration(-(i + 1)) * 24 * time.Hour),
+		})
+	}
+	r := MeetingsRetriever{
+		List: func() []meetings.Meeting { return list },
+		Notes: func(id string) (string, bool) {
+			return "## Summary\n\n- Old notes only the last meeting should not reach.", id == "mtg-"+strconv.Itoa(meetingNotesDepth)
+		},
+		Now: func() time.Time { return now },
+	}
+	hits := r.Retrieve(context.Background(), "the last meeting's notes please", nil, retrieveLimit)
+	if len(hits) != 1 {
+		t.Fatalf("hits %+v", hits)
+	}
+	if !strings.Contains(hits[0].Text, "and 1 more") {
+		t.Errorf("six ended meetings list five and say one more: %s", hits[0].Text)
+	}
+	for _, want := range []string{"Meeting 0,", "Meeting 4,"} {
+		if !strings.Contains(hits[0].Text, want) {
+			t.Errorf("the newest meetings are named, want %q: %s", want, hits[0].Text)
+		}
+	}
+	if strings.Contains(hits[0].Text, "Meeting 5,") {
+		t.Errorf("the sixth meeting is only counted, not named: %s", hits[0].Text)
+	}
+	// The only notes live on the fourth-newest meeting, beyond the depth
+	// cap, so they are not quoted.
+	if strings.Contains(hits[0].Text, "Old notes") {
+		t.Errorf("notes beyond the depth cap are not read: %s", hits[0].Text)
+	}
+	if !strings.Contains(hits[0].Text, "hold nothing usable") {
+		t.Errorf("no reachable notes says so: %s", hits[0].Text)
+	}
+
+	// Exactly maxMeetingsListed meetings: all named, no "and N more".
+	list = list[:maxMeetingsListed]
+	hits = r.Retrieve(context.Background(), "the last meeting's notes please", nil, retrieveLimit)
+	if len(hits) != 1 {
+		t.Fatalf("hits %+v", hits)
+	}
+	if strings.Contains(hits[0].Text, " more") || !strings.Contains(hits[0].Text, "Meeting "+strconv.Itoa(maxMeetingsListed-1)+",") {
+		t.Errorf("five ended meetings are all named: %s", hits[0].Text)
+	}
+}
+
+func TestMeetingHistoryAge(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		30 * time.Second:   "under a minute",
+		90 * time.Minute:   "1 hour",
+		2 * time.Hour:      "2 hours",
+		25 * time.Hour:     "1 day",
+		2 * 24 * time.Hour: "2 days",
+	} {
+		if got := meetingHistoryAge(d); got != want {
+			t.Errorf("meetingHistoryAge(%v) = %q, want %q", d, got, want)
+		}
 	}
 }

@@ -14,9 +14,11 @@ import (
 // Meeting history ("Betty, what happened in the last meeting?", "what did
 // we decide about the rollout?"). The hive's own meeting store answers: the
 // records it keeps of every meeting (when it ran, its platform, its state)
-// and, when the operator allows it, the notes the attendee took. Everything
-// is read in-process; nothing is fetched and nothing is written, and a
-// meeting still running is never "the last meeting".
+// and the notes the attendee took. The whole source is opt-in
+// (meetings.persona.meeting_history): by default nothing of one meeting is
+// quoted to another meeting's participants (hivecommons/hive#18799).
+// Everything is read in-process; nothing is fetched and nothing is written,
+// and a meeting still running is never "the last meeting".
 
 // MeetingsHistorySource is the Snippet.Source of the meeting history.
 const MeetingsHistorySource = "meeting history"
@@ -67,11 +69,9 @@ func meetingHistoryDecision(text string) bool {
 }
 
 // MeetingsRetriever answers questions about the hive's past meetings from
-// the meeting store. List is required; Notes is optional and nil unless the
-// operator turned meetings.persona.meeting_history_notes on: by default one
-// meeting's notes are never quoted to another meeting's participants
-// (hivecommons/hive#18799), so without it she answers from the records
-// alone and says the notes are not recalled.
+// the meeting store. List is required; Notes is optional and nil when the
+// hive has no knowledge API to read the notes vault from, in which case she
+// answers from the records alone and says so.
 type MeetingsRetriever struct {
 	// List returns the stored meetings, any order, any state.
 	List func() []meetings.Meeting
@@ -121,7 +121,7 @@ func (m MeetingsRetriever) Retrieve(ctx context.Context, query string, terms []s
 	} else if m.Notes != nil {
 		b.WriteString(" These meetings' notes are stored but hold nothing usable for this question.")
 	} else {
-		b.WriteString(" Each meeting's notes are stored in the hive, but they are not recalled into answers on this hive; the records carry only when each meeting ran, on which platform, and how it ended.")
+		b.WriteString(" The notes of these meetings are not readable on this hive, so only the records answer: when each meeting ran, on which platform, and how it ended.")
 	}
 	return []Snippet{{Source: MeetingsHistorySource, Title: "Past meetings", Text: clip(b.String(), maxMeetingHistoryRunes) + meetingHistoryGuide}}
 }

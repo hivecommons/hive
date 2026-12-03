@@ -126,20 +126,20 @@ func TestMeetingsPersonaEnv(t *testing.T) {
 	}
 }
 
-func TestMeetingsPersonaMeetingHistoryNotes(t *testing.T) {
-	if (MeetingsPersonaConfig{}).Resolve().MeetingHistoryNotes {
-		t.Fatal("meeting history notes are off by default")
+func TestMeetingsPersonaMeetingHistory(t *testing.T) {
+	if (MeetingsPersonaConfig{}).Resolve().MeetingHistory {
+		t.Fatal("meeting history answers are off by default")
 	}
 	yes := true
-	if !(MeetingsPersonaConfig{MeetingHistoryNotes: &yes}).Resolve().MeetingHistoryNotes {
-		t.Fatal("config turns meeting history notes on")
+	if !(MeetingsPersonaConfig{MeetingHistory: &yes}).Resolve().MeetingHistory {
+		t.Fatal("config turns meeting history answers on")
 	}
-	t.Setenv(MeetingsPersonaMeetingHistoryNotesEnv, "1")
-	if !(MeetingsPersonaConfig{}).Resolve().MeetingHistoryNotes {
-		t.Fatal("env turns meeting history notes on")
+	t.Setenv(MeetingsPersonaMeetingHistoryEnv, "1")
+	if !(MeetingsPersonaConfig{}).Resolve().MeetingHistory {
+		t.Fatal("env turns meeting history answers on")
 	}
-	t.Setenv(MeetingsPersonaMeetingHistoryNotesEnv, "off")
-	if (MeetingsPersonaConfig{MeetingHistoryNotes: &yes}).Resolve().MeetingHistoryNotes {
+	t.Setenv(MeetingsPersonaMeetingHistoryEnv, "off")
+	if (MeetingsPersonaConfig{MeetingHistory: &yes}).Resolve().MeetingHistory {
 		t.Fatal("env overrides config")
 	}
 }
