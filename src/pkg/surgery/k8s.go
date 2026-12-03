@@ -19,7 +19,7 @@ const (
 	// In-cluster API defaults. These are vars so tests can point the scaler at
 	// an httptest server without touching the real service-account files.
 	inClusterAPIBaseURL = "https://kubernetes.default.svc"
-	inClusterTokenPath  = "/var/run/secrets/kubernetes.io/serviceaccount/token"
+	inClusterTokenPath  = "/var/run/secrets/kubernetes.io/serviceaccount/token" // #nosec G101 -- a service-account file path, not a credential
 	inClusterCAPath     = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
 	inClusterNSFilePath = "/var/run/secrets/kubernetes.io/serviceaccount/namespace"
 
