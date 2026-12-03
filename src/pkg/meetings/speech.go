@@ -28,6 +28,12 @@ var (
 	speechWordSlash = regexp.MustCompile(`(\pL)\s*/\s*(\pL)`)
 	// speechNumberSlash is a slash between numbers ("40/12").
 	speechNumberSlash = regexp.MustCompile(`(\d)\s*/\s*(\d)`)
+	// speechTemperatureF and speechTemperatureC spell a temperature unit out:
+	// "68F", "68 F" and "68 °F" all read as "68 fahrenheit" - the bare letter
+	// reads as nothing, or as the word "see", aloud. The digit anchor keeps
+	// "Vitamin C" and a sentence-starting F untouched.
+	speechTemperatureF = regexp.MustCompile(`(\d(?:\.\d+)?)\s*°?\s*F\b`)
+	speechTemperatureC = regexp.MustCompile(`(\d(?:\.\d+)?)\s*°?\s*C\b`)
 	// speechSpaces collapses whitespace.
 	speechSpaces = regexp.MustCompile(`\s+`)
 )
@@ -47,6 +53,8 @@ func SpeechText(text string) string {
 	s = speechMDLine.ReplaceAllString(s, "")
 	s = speechEmphasis.ReplaceAllString(s, "")
 	s = speechNumberSlash.ReplaceAllString(s, "$1 and $2")
+	s = speechTemperatureF.ReplaceAllString(s, "$1 fahrenheit")
+	s = speechTemperatureC.ReplaceAllString(s, "$1 celsius")
 	s = speechWordSlash.ReplaceAllString(s, "$1 or $2")
 	s = strings.ReplaceAll(s, "/", " ")
 	s = strings.Map(func(r rune) rune {
