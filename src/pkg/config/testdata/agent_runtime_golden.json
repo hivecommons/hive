@@ -149,6 +149,11 @@
     },
     "pr_follow_up": {}
   },
+  "skills": {
+    "default": [
+      "company-context"
+    ]
+  },
   "Governor": {
     "ci": {},
     "Modes": {
@@ -715,7 +720,8 @@
   "Tracing": {},
   "debug": {},
   "network": {
-    "upstream_proxy": {}
+    "upstream_proxy": {},
+    "tunnel_egress": {}
   },
   "Mint": {
     "Enabled": false,

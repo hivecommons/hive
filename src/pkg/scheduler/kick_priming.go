@@ -227,10 +227,10 @@ var skillsRegistryDir = "/data/skills"
 // never receives half an instruction.
 const maxSkillsInjectionBytes = 8192
 
-// primeSkills resolves the skills agentName declares in config against the
-// host-local skill registry, falling back to repo-local AGENTS.md skills, and
-// renders them for injection into the kick. A registry skill wins when both
-// sources define the same name.
+// primeSkills resolves the hive-wide default skills (skills.default) plus the
+// skills agentName declares in config against the host-local skill registry,
+// falling back to repo-local AGENTS.md skills, and renders them for injection
+// into the kick. A registry skill wins when both sources define the same name.
 //
 // It is tolerant at every step: no declared skills, missing registry or repo
 // files, and names with no matching skill all yield "" rather than an error, so
@@ -265,6 +265,7 @@ func (s *Scheduler) primeSkillsForRepo(agentName, repo, repoRoot string) string 
 			requested = spec.Skills
 		}
 	}
+	requested = s.cfg.Skills.EffectiveSkills(requested)
 	if len(requested) == 0 {
 		return ""
 	}

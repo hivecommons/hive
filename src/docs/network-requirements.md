@@ -156,6 +156,27 @@ is never touched. A spoke that cannot patch itself (missing get/patch on
 patch a Deployment. Non-hub (standalone) deployments add the same
 `hostAliases` block to their own pod spec.
 
+## Restricting tunnelled agent egress (opt-in)
+
+Agent traffic to hosts the proxy does not inspect is tunnelled to any globally
+routable address by default. To narrow that, set allow and deny patterns (the
+`hosts` grammar above) under `network.tunnel_egress` in `hive.yaml`:
+
+```yaml
+network:
+  tunnel_egress:
+    allow: [".pypi.org", "files.pythonhosted.org"]
+    deny: ["203.0.113.0/24"]
+```
+
+Unset is today's behaviour. Patterns match the host the agent named or the
+address it resolved to; `deny` wins, and a non-empty `allow` refuses every
+other tunnelled destination. Refusals are answered `403`, logged, counted and
+audited. When `network.upstream_proxy` chains the tunnel, the corporate proxy
+resolves the name, so only the host the agent named is matched; an IP or CIDR
+`deny` cannot catch a hostname that resolves into it. See [security-model.md](security-model.md#5-network-and-credentials)
+("Operator egress policy for uninspected tunnels") for the full semantics.
+
 ## Firewall recommendations
 
 - Public edge: expose only the dashboard/hub front door (3001 for Docker/hub, or your HTTPS Ingress/Route for Kubernetes). Keep 3002 and 7681 cluster/private unless you have an explicit operator access path.

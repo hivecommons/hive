@@ -421,10 +421,50 @@ up and down, start and end times, and whether the destination was allowed or
 refused. No URL path or query string, header, body or credential is recorded.
 The audit is always on; there is no flag to enable it. It is strictly
 observation: it never refuses, delays or changes a connection, and a failed or
-slow audit write is logged locally and otherwise ignored. It adds no policy:
-the destination guard above is the only thing on these paths that can refuse
-traffic, and an opt-in allowlist remains a separate proposal. See
+slow audit write is logged locally and otherwise ignored. The audit itself adds
+no policy: without the opt-in operator policy below, the destination guard
+above is the only thing on these paths that can refuse traffic. See
 [audit-log.md](audit-log.md#tunnel-egress-rows).
+
+**Operator egress policy for uninspected tunnels (opt-in).** An operator can
+restrict where those uninspected legs may go with allow and deny patterns in
+`hive.yaml` ([#21081](https://github.com/hivecommons/hive/issues/21081)):
+
+```yaml
+network:
+  tunnel_egress:
+    allow: [".pypi.org", "files.pythonhosted.org", "registry.npmjs.org"]
+    deny: ["203.0.113.0/24"]
+```
+
+It is off by default: with no `tunnel_egress` block (or both lists empty) the
+proxy runs exactly the code it runs without the feature, so a default install
+refuses nothing it allows today. Patterns use the
+[`upstream_proxy.hosts` grammar](network-requirements.md#egress-through-a-corporate-forward-proxy):
+exact host, `*.domain` (subdomains only), `.domain` (domain and subdomains), IP
+literal, CIDR, or `*`. Each list matches when either the host the agent named
+or the address it resolved to matches a pattern. `deny` is checked first and
+always wins; a non-empty `allow` then refuses every destination it does not
+match. The check runs in the dialer after name resolution, so the address
+judged is the address the proxy is about to connect to, and a refused
+destination is never connected to. It applies to the CONNECT passthrough, the
+transparent-TLS passthrough (the path redirected `:443` traffic takes) and
+plain-HTTP forwards, for every caller, after the destination guard above; it
+does not apply to inspected hosts (the GitHub API, intercepted inference and
+Linear hosts). With an `allow` list, list every other host your agents need to
+reach through a tunnel, such as package registries and any model endpoint the
+proxy does not intercept. When the upstream leg is chained through
+`network.upstream_proxy`, the corporate proxy resolves the name, so only the
+host the agent named is matched there.
+
+A refused CONNECT or plain-HTTP request is answered `403` with a body naming
+the destination and the reason (the matching `deny` pattern, or "not on the
+allowlist"); a refused transparent passthrough is closed, since no HTTP
+exchange exists to answer on. Every refusal is logged at WARN, counted as a
+violation against the caller, and written as a `refused` tunnel egress audit
+row whose `policy` key names the list (`denylist` or `not_allowlisted`). A
+malformed pattern fails config validation, so a config carrying one is
+rejected rather than run with part of the policy. The policy is read at boot.
 
 **HTTP relay header boundary.** Plain HTTP, inspected agent HTTP, and the
 sandbox read relay remove `Proxy-Authorization`, `X-Forwarded-*`,

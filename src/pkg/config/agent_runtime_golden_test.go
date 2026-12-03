@@ -64,7 +64,7 @@ func TestAgentRuntimeConfigGolden(t *testing.T) {
 	if err := yaml.Unmarshal(out, &top); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"agents", "backends", "providers", "tool_approval", "agent_sandbox", "turn", "governor"} {
+	for _, key := range []string{"agents", "backends", "providers", "tool_approval", "agent_sandbox", "turn", "skills", "governor"} {
 		if _, ok := top[key]; !ok {
 			t.Errorf("re-marshaled YAML lost top-level key %q", key)
 		}
