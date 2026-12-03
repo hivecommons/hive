@@ -1,1 +1,0 @@
-- A pluk run directory that is owned by another uid but already has the shared `0770` setgid mode is no longer chmodded on every agent launch, so a hive running under a different uid stops logging "pluk run directory setup failed" and tripping the repeated-error self-report (#21240).
