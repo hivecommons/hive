@@ -6051,6 +6051,84 @@ test('#7760: the advisor is read from the sidecar when config.yml does not decla
   } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
 });
 
+// hivecommons/hive#21253: the config seen live. Luna plans, omp switches to
+// the local Qwen model at the first edit, and Qwen's level comes from
+// defaultThinkingLevel because its selection names none.
+const OMP_CONFIG_PREWALK = [
+  'modelRoles:',
+  '  default: openai-codex/gpt-6-luna:max',
+  '  smol: ollama/qwen3.6-35b-a3b-text:64k',
+  '  advisor: openai-codex/gpt-6-luna:max',
+  'advisor:',
+  '  enabled: true',
+  'prewalk:',
+  '  enabled: true',
+  'defaultThinkingLevel: low',
+  '',
+].join('\n');
+const OMP_PREWALK_SESSION = [
+  { type: 'model_change', model: 'openai-codex/gpt-6-luna', timestamp: '2026-12-03T14:35:00Z' },
+  { type: 'message', role: 'assistant', content: 'planning' },
+  { type: 'model_change', model: 'ollama/qwen3.6-35b-a3b-text:64k', timestamp: '2026-12-03T15:45:00Z' },
+];
+
+test('#21253: with prewalk on, omp reports the planner and the executor, each with its effort', () => {
+  const fx = makeOmpFixture({ config: OMP_CONFIG_PREWALK, session: OMP_PREWALK_SESSION });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    assert.deepStrictEqual(relay.detectOmpSelection(), {
+      model: 'ollama/qwen3.6-35b-a3b-text:64k', effort: 'low',
+      advisorModel: 'openai-codex/gpt-6-luna', advisorEffort: 'max',
+      source: 'transcript',
+      plannerModel: 'openai-codex/gpt-6-luna', plannerEffort: 'max',
+      executorModel: 'ollama/qwen3.6-35b-a3b-text:64k', executorEffort: 'low',
+    }, 'the :64k tag stays part of the model name; the executor runs at defaultThinkingLevel');
+    relay.handleMessage(JSON.stringify({ type: 'auth_challenge' }));
+    const auth = relay.__sent.find(m => m.type === 'auth_response');
+    assert.strictEqual(auth.model, 'ollama/qwen3.6-35b-a3b-text:64k', 'the running model is still what the transcript says');
+    assert.strictEqual(auth.reasoning_effort, 'low');
+    assert.strictEqual(auth.prewalk_planner_model, 'openai-codex/gpt-6-luna');
+    assert.strictEqual(auth.prewalk_planner_reasoning_effort, 'max');
+    assert.strictEqual(auth.prewalk_executor_model, 'ollama/qwen3.6-35b-a3b-text:64k');
+    assert.strictEqual(auth.prewalk_executor_reasoning_effort, 'low');
+    const progress = relay.progressModelFields();
+    assert.strictEqual(progress.prewalk_planner_model, 'openai-codex/gpt-6-luna');
+    assert.strictEqual(progress.prewalk_executor_model, 'ollama/qwen3.6-35b-a3b-text:64k');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#21253: prewalk resolves explicit from/into selections and @roles', () => {
+  const fx = makeOmpFixture({
+    config: 'modelRoles:\n  default: openai-codex/gpt-6-luna:max\n  slow: anthropic/claude-opus-5\nprewalk:\n  enabled: true\n  from: "@slow"\n  into: ollama/llama3:8b:medium\n',
+  });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    const sel = relay.detectOmpSelection();
+    assert.strictEqual(sel.plannerModel, 'anthropic/claude-opus-5');
+    assert.strictEqual(sel.plannerEffort, '', 'no :level and no defaultThinkingLevel: no effort is invented');
+    assert.strictEqual(sel.executorModel, 'ollama/llama3:8b');
+    assert.strictEqual(sel.executorEffort, 'medium');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#21253: with prewalk.enabled false, omp reports exactly what it reported before', () => {
+  const off = OMP_CONFIG_PREWALK.replace('prewalk:\n  enabled: true', 'prewalk:\n  enabled: false');
+  const fx = makeOmpFixture({ config: off, session: OMP_PREWALK_SESSION });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    assert.deepStrictEqual(relay.detectOmpSelection(), {
+      model: 'ollama/qwen3.6-35b-a3b-text:64k', effort: '',
+      advisorModel: 'openai-codex/gpt-6-luna', advisorEffort: 'max',
+      source: 'transcript',
+    });
+    relay.handleMessage(JSON.stringify({ type: 'auth_challenge' }));
+    const auth = relay.__sent.find(m => m.type === 'auth_response');
+    assert.deepStrictEqual(Object.keys(auth).filter(k => k.startsWith('prewalk_')), [], 'no prewalk field on the wire');
+    assert.deepStrictEqual(relay.prewalkFields(), {});
+    assert.deepStrictEqual(Object.keys(relay.progressModelFields()).filter(k => k.startsWith('prewalk_')), []);
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
 test('#7760: an advisor configured but disabled is not reported, and the sidecar never becomes the primary', () => {
   const fx = makeOmpFixture({
     config: OMP_CONFIG_WITH_ADVISOR.replace('enabled: true', 'enabled: false'),
