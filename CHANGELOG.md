@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-03 (v5.425.2)
+
+### Fixed
+
+- When the ioscan classifier endpoint rejects its API key (HTTP 401/403), the `ioscan fail-closed blocked kick` warning, and the `pass_stopped` warning for strings skipped after that rejection, now carry the "rejected its API key" fix hint instead of telling operators to check that the model is served by the inference gateway, so the fleet self-report for a revoked or unregistered gateway key names the key as the thing to fix ([#21056](https://github.com/hivecommons/hive/issues/21056)).
+
 ## 2026-12-03 (v5.425.1)
 
 ### Fixed
