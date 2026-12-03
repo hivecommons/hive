@@ -160,6 +160,14 @@ type GitHubProxy struct {
 	writeSurfaceEnforced func(agent string) bool
 	writeRefusedAudit    func(agent, kind, method, path, repo string)
 
+	// tunnelEgressAudit is the OBSERVATION-ONLY sink for uninspected egress
+	// (hivecommons/hive#21080): one metadata row per tunnelled CONNECT and per
+	// plain-HTTP forward. It is always on where a sink is installed; it never
+	// refuses, delays or changes a connection, and a failing sink is logged
+	// locally only. See tunnel_egress_audit.go.
+	tunnelAuditMu     sync.RWMutex
+	tunnelEgressAudit TunnelEgressAuditFunc
+
 	// appBotIdentity returns the App bot's user id and login for the in-pod
 	// push sign-off check (#19297): lanes on App-authored hives commit as the
 	// bot's noreply address. Nil means lanes only commit as
@@ -255,6 +263,12 @@ type GitHubProxy struct {
 	// agents, whose usage the file-scanning token collector cannot see
 	// otherwise. May be nil; the host installs it with SetTokenSink.
 	tokenSink UsageSink
+
+	// wireLedger receives one metadata-only usage row per inference request
+	// (ADR-0027 P1, hive#21093). It is additive to tokenSink and changes no
+	// total. May be nil (the default); the host installs it with
+	// SetWireUsageLedger when the operator enables the knob.
+	wireLedger WireUsageLedger
 
 	// restAccounting receives one record per relayed GitHub REST response
 	// and supplies the shared core-bucket snapshot; nil until the host

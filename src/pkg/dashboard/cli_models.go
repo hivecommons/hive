@@ -235,9 +235,11 @@ const (
 var copilotUserEndpointURL = "https://api.github.com/copilot_internal/user"
 
 // copilotSDKHelperPath is where the image installs the Node helper that
-// lists Copilot models through the official @github/copilot-sdk (source:
-// bin/copilot-models.mjs, COPYed by src/Dockerfile). The SDK spawns the
-// pinned copilot CLI as a JSON-RPC server, so the probe rides the CLI's
+// lists Copilot models through an official SDK (@microsoft/copilot-sdk, or the
+// legacy @github/copilot-sdk — whichever can negotiate the pinned CLI's
+// JSON-RPC protocol version; source: bin/copilot-models.mjs, COPYed by
+// src/Dockerfile). The SDK spawns the pinned copilot CLI as a JSON-RPC server,
+// so the probe rides the CLI's
 // own stored auth and TLS handling — auth configurations the raw-HTTP
 // probe below cannot reach (verified live against copilot CLI 1.0.59 in a
 // hive pod: 25 models via stored device-flow auth behind the egress

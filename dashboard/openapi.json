@@ -36357,7 +36357,7 @@
           "Agents"
         ],
         "summary": "Signed-in account identities of the hive's agents",
-        "description": "For viewers with write access or higher (a verified owner, read-write or merger), returns the GitHub account the agents act as and, per AI provider whose plan the agents spend (anthropic, github, openai, google, aws-kiro, deepseek), the account the hive is signed in with (including local Muse Code sign-ins): login, stable id, or method api-key when the provider is signed in with a key that has no account login. Each agent carries its own sign-in for CLI backends hive does not measure (provider is then the backend, e.g. opencode or goose), and a gateway agent carries gateway: name, kind, upstream host and model, and the key label and project hive's config records (#20967). Only a login and an id are ever returned: never a token, key or other credential. Read-only and anonymous viewers receive an empty object, with no identity fields at all (#20897). Not reachable by agents.",
+        "description": "For viewers with write access or higher (a verified owner, read-write or merger), returns the GitHub account the agents act as and, per AI provider whose plan the agents spend (anthropic, github, openai, google, aws-kiro, deepseek), the account the hive is signed in with (including local Muse Code sign-ins): login, stable id, or method api-key when the provider is signed in with a key that has no account login. Each agent carries its own sign-in for CLI backends hive does not measure (provider is then the backend, e.g. opencode or goose; an OMP agent whose sign-ins live with the fleet's auth broker carries method auth-broker and the broker's host in broker, #21065), and a gateway agent carries gateway: name, kind, upstream host and model, and the key label and project hive's config records (#20967). Only a login, an id or a broker host is ever returned: never a token, key or other credential. Read-only and anonymous viewers receive an empty object, with no identity fields at all (#20897). Not reachable by agents.",
         "responses": {
           "200": {
             "description": "Account identities, or an empty object for viewers without write access",
@@ -43855,7 +43855,7 @@
             "Workflows"
           ],
           "summary": "Keep a whose-turn label a person removed off until the state changes or a new commit lands",
-          "description": "Owner only. Sets workflow.sticky_label_removal (hivecommons/hive#20979), default on, shown on Settings -> Repos next to the workflow row. Body {enabled}. Persists hive.yaml; the stage engine reads the live flag, so it takes effect on the next pass without a restart. Turning it off makes the hive re-add a removed label again and forgets what it recorded. Audited as workflow_sticky_label_removal; a no-op is not audited.",
+          "description": "Owner only. Sets workflow.sticky_label_removal (hivecommons/hive#20979), default on, shown on Settings -> Repos next to the workflow row. The setting is a boolean with no mode: a state change and a new commit each clear the override, whichever happens first. Body {enabled}. Persists hive.yaml; the stage engine reads the live flag, so it takes effect on the next pass without a restart. Turning it off makes the hive re-add a removed label again and forgets what it recorded. Audited as workflow_sticky_label_removal; a no-op is not audited.",
           "requestBody": {
             "required": true,
             "content": {

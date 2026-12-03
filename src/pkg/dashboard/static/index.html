@@ -4520,6 +4520,7 @@
     .gh-rate-alert-title {
       font-size: 0.85rem; font-weight: 700; color: var(--text); margin-bottom: var(--sp-3);
     }
+    .gh-rate-alert-hint { font-size: var(--fs-sm); color: var(--muted); padding: 3px 0; }
     .gh-rate-alert-item {
       font-size: var(--fs-sm); color: var(--text); padding: 3px 0;
       display: flex; align-items: baseline; gap: var(--sp-4);
@@ -6821,6 +6822,7 @@
     .dash-card-header { font-size: var(--fs-sm); font-weight: 700; letter-spacing: 0.055em; text-transform: uppercase; margin-bottom: var(--dash-card-header-gap); min-height: 32px; display: flex; align-items: center; gap: var(--sp-3); cursor: pointer; user-select: none; width: 100%; }
     .dash-card-header:hover { opacity: 0.85; }
     .dash-card-title { display: inline-flex; align-items: center; gap: var(--sp-2); min-width: 0; font-size: var(--fs-sm); font-weight: 700; letter-spacing: 0.055em; line-height: 1; }
+    .dash-card-title-text { white-space: nowrap; flex: 0 0 auto; }
     .dash-card-header .dashboard-grip { width: 1.55rem; height: 1.55rem; padding: var(--sp-0); margin-right: 0; font-size: var(--fs-base); font-weight: 400; line-height: 1; }
     .dash-card-header .section-chevron, .dash-card-header .cost-chevron { width: 0.8rem; font-size: var(--fs-sm); font-weight: 700; color: var(--muted); line-height: 1; text-align: center; }
     .dash-card-badges, .dash-card-actions { display: inline-flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
@@ -9412,7 +9414,7 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
   </div>
   <div id="hub-banner" style="display:none"></div>
   <div id="system-alerts-banner" style="display:none"></div>
-  <div class="gh-auth-alert" id="gh-auth-alert">GitHub API authentication failed. Check GitHub App key or token configuration.</div>
+  <div class="gh-auth-alert" id="gh-auth-alert"><span>GitHub API authentication failed. Check the GitHub App key or token in Settings &rarr; Forge App, then re-check.</span> <button type="button" class="hv-btn btn-secondary btn-sm" data-action="dismissGhAuthAlert" title="Dismiss until the next sign-in failure">Dismiss</button></div>
   <div class="gh-rate-alert" id="gh-rate-alert"></div>
   <div id="release-notes-banner" class="hidden"></div>
   </div>
@@ -11729,7 +11731,7 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
       // so a re-render never inserts an expanded body that is collapsed a
       // moment later (#12512).
       const chevronCls = 'section-chevron ' + [opts.chevronClass || '', opts.collapsed ? 'collapsed' : ''].filter(Boolean).join(' ');
-      return `<div class="${cls}" data-section-card-header="1" role="button" tabindex="0" aria-expanded="${opts.collapsed ? 'false' : 'true'}" aria-controls="${esc(bodyId)}" ${actionAttrs} title="${esc(opts.toggleTitle || 'Collapse / expand this section')}">${grip}<span class="${chevronCls}" aria-hidden="true">▼</span><span class="dash-card-title">${title}${dashboardSectionHelpMark(id)}${settings}${subtitle}</span>${badges}${actions}${summary}</div>`;
+      return `<div class="${cls}" data-section-card-header="1" role="button" tabindex="0" aria-expanded="${opts.collapsed ? 'false' : 'true'}" aria-controls="${esc(bodyId)}" ${actionAttrs} title="${esc(opts.toggleTitle || 'Collapse / expand this section')}">${grip}<span class="${chevronCls}" aria-hidden="true">▼</span><span class="dash-card-title"><span class="dash-card-title-text">${title}</span>${dashboardSectionHelpMark(id)}${settings}${subtitle}</span>${badges}${actions}${summary}</div>`;
     }
     function sectionCardShell(opts, bodyHtml) {
       opts = opts || {};
@@ -34693,6 +34695,15 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         banner.innerHTML = '';
         return;
       }
+      var SYSTEM_ALERT_DISMISSED_KEY = 'hive-system-alerts-dismissed';
+      var locallyDismissed = [];
+      try { locallyDismissed = JSON.parse(sessionStorage.getItem(SYSTEM_ALERT_DISMISSED_KEY) || '[]'); } catch (_) { /* corrupt entry: show everything */ }
+      alerts = alerts.filter(function(a) { return locallyDismissed.indexOf(a.id || '') === -1; });
+      if (alerts.length === 0) {
+        banner.style.display = 'none';
+        banner.innerHTML = '';
+        return;
+      }
       banner.style.display = 'block';
       banner.innerHTML = alerts.map(function(a) {
         var bg = a.severity === 'error' ? 'color-mix(in srgb, var(--red) 14%, transparent)' : 'color-mix(in srgb, var(--yellow) 14%, transparent)';
@@ -34703,7 +34714,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         var dismissible = alertID.indexOf('plan-stall-') === 0 || alertID.indexOf('model-id-normalized-') === 0;
         var dismiss = dismissible
           ? '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="dismissSystemAlert" data-arg0="' + esc(alertID) + '" data-stop="1" title="Dismiss this alert">Dismiss</button>'
-          : '';
+          : '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="hideSystemAlertForSession" data-arg0="' + esc(alertID) + '" data-stop="1" title="Hide this alert for this browser session">Dismiss</button>';
         var guideTip = a.onboarding ? '<div class="onboarding-guide-tip">' + onboardingGuideTipHtml(a.guideStep || 'github-app') + '</div>' : '';
         return '<div style="background:' + bg + ';border:1px solid ' + border + ';border-radius:8px;padding:var(--sp-5) var(--sp-6);margin-bottom:var(--sp-4);display:flex;align-items:center;gap:10px;font-size:0.85rem">'
           + '<span style="font-size:1.3rem">⚠️</span>'
@@ -34712,6 +34723,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           + '</div>';
       }).join('');
       stopSystemAlertLinkClicks(banner);
+    }
+
+    function hideSystemAlertForSession(id) {
+      id = (id || '').trim();
+      var list = [];
+      try { list = JSON.parse(sessionStorage.getItem('hive-system-alerts-dismissed') || '[]'); } catch (_) { list = []; }
+      if (list.indexOf(id) === -1) list.push(id);
+      sessionStorage.setItem('hive-system-alerts-dismissed', JSON.stringify(list));
+      var last = window._lastStatus;
+      renderSystemAlerts((last && last.systemAlerts) || []);
     }
 
     async function dismissSystemAlert(id) {
@@ -45457,6 +45478,8 @@ function burnAreaChart() {
 
     // GitHub auth health — sticky banner when 401
     const GH_AUTH_POLL_MS = 30000;
+    const GH_AUTH_ALERT_DISMISSED_KEY = 'hive-gh-auth-alert-dismissed';
+    const GH_RATE_ALERT_DISMISSED_KEY = 'hive-gh-rate-alert-dismissed';
     async function checkGhAuth() {
       try {
         const res = await fetch('/api/gh-auth');
@@ -45464,10 +45487,23 @@ function burnAreaChart() {
         const el = document.getElementById('gh-auth-alert');
         if (data.ok) {
           el.className = 'gh-auth-alert';
+          sessionStorage.removeItem(GH_AUTH_ALERT_DISMISSED_KEY);
+        } else if (sessionStorage.getItem(GH_AUTH_ALERT_DISMISSED_KEY)) {
+          el.className = 'gh-auth-alert';
         } else {
           el.className = 'gh-auth-alert active';
         }
       } catch (_) { /* dashboard unreachable — different problem */ }
+    }
+    function dismissGhAuthAlert() {
+      sessionStorage.setItem(GH_AUTH_ALERT_DISMISSED_KEY, '1');
+      const el = document.getElementById('gh-auth-alert');
+      if (el) el.className = 'gh-auth-alert';
+    }
+    function dismissGhRateAlert() {
+      sessionStorage.setItem(GH_RATE_ALERT_DISMISSED_KEY, '1');
+      const el = document.getElementById('gh-rate-alert');
+      if (el) { el.className = 'gh-rate-alert'; setIfChanged(el, ''); }
     }
     dashboardScheduleWork('gh-auth-banner', checkGhAuth).catch(console.error);
     dashboardSetInterval('gh-auth-banner', checkGhAuth, GH_AUTH_POLL_MS);
@@ -45506,6 +45542,12 @@ function burnAreaChart() {
       if (active.length === 0 && activePullbacks.length === 0) {
         el.className = 'gh-rate-alert';
         setIfChanged(el, '');
+        sessionStorage.removeItem(GH_RATE_ALERT_DISMISSED_KEY);
+        return;
+      }
+      if (sessionStorage.getItem(GH_RATE_ALERT_DISMISSED_KEY)) {
+        el.className = 'gh-rate-alert';
+        setIfChanged(el, '');
         return;
       }
       el.className = 'gh-rate-alert active';
@@ -45537,7 +45579,9 @@ function burnAreaChart() {
           ⏸ Pullback (${esc(p.cli || '?')}): paused <strong>${esc(paused)}</strong> — resumes in ${remainMin}m${resetStr}
         </div>`;
       }).join('');
-      setIfChanged(el, `<div class="gh-rate-alert-title">GitHub API Rate Limit (${active.length} agent${active.length > 1 ? 's' : ''})</div>${items}${pullbackHtml}`);
+      const hint = '<div class="gh-rate-alert-hint">Agents resume on their own when the quota resets; no action is needed unless this persists.</div>';
+      const dismiss = '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="dismissGhRateAlert" title="Dismiss until the rate limit clears">Dismiss</button>';
+      setIfChanged(el, `<div class="gh-rate-alert-title">GitHub API Rate Limit (${active.length} agent${active.length > 1 ? 's' : ''}) ${dismiss}</div>${items}${hint}${pullbackHtml}`);
       stopSystemAlertLinkClicks(el);
     }
 
@@ -59193,14 +59237,14 @@ function burnAreaChart() {
       return usd + ' at gateway prices (estimate from token counts).';
     }
 
-    // Shared loader. The headroom endpoint is owner-only and the fetch
-    // wrapper drops a stored token on any 401/403 from /api/, so nothing is
-    // fetched until the viewer is known to be the owner. The endpoint serves
-    // stored readings: polling it never triggers a measurement.
+    // Shared loader. The headroom endpoint is write-tier (read-write and up)
+    // and the fetch wrapper drops a stored token on any 401/403 from /api/,
+    // so nothing is fetched until the viewer has write access. The endpoint
+    // serves stored readings: polling it never triggers a measurement.
     let _subscriptionGaugeData = null;
     const SUBSCRIPTION_GAUGE_POLL_MS = 60000;
     function subscriptionGaugeOwner() {
-      return typeof dashboardRoleAtLeast === 'function' && dashboardRoleAtLeast(window._hiveRole || 'read', 'owner');
+      return typeof dashboardRoleAtLeast === 'function' && dashboardRoleAtLeast(window._hiveRole || 'read', 'read-write');
     }
     function subscriptionGaugeOverviewEnabled() {
       try { return typeof overviewChartsState !== 'function' || overviewChartsState().showUsageGauge !== false; } catch (e) { return true; }
@@ -59769,17 +59813,23 @@ function burnAreaChart() {
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
       const login = typeof raw.login === 'string' ? raw.login.trim() : '';
       const id = typeof raw.id === 'string' ? raw.id.trim() : '';
-      const method = raw.method === 'api-key' ? 'api-key' : '';
+      const method = raw.method === 'api-key' || raw.method === 'auth-broker' ? raw.method : '';
+      const broker = method === 'auth-broker' && typeof raw.broker === 'string' ? raw.broker.trim() : '';
       if (!login && !id && !method) return null;
-      return { login: login, id: id, method: method };
+      return { login: login, id: id, method: method, broker: broker };
     }
 
-    // accountIdentityText: "owner@example.com (ID 8f3c...)", or "API key (no
-    // account login)" for a key sign-in. '' when there is nothing to show.
+    // accountIdentityText: "owner@example.com (ID 8f3c...)", "API key (no
+    // account login)" for a key sign-in, or "account held by the auth broker
+    // at broker.example:8765" when a credential broker holds the sign-in. ''
+    // when there is nothing to show.
     function accountIdentityText(raw) {
       const a = accountIdentityClean(raw);
       if (!a) return '';
-      if (!a.login && !a.id) return 'API key (no account login)';
+      if (!a.login && !a.id) {
+        if (a.method === 'auth-broker') return 'account held by the auth broker' + (a.broker ? ' at ' + a.broker : '');
+        return 'API key (no account login)';
+      }
       if (!a.login) return 'ID ' + a.id;
       return a.login + (a.id ? ' (ID ' + a.id + ')' : '');
     }
@@ -59844,6 +59894,7 @@ function burnAreaChart() {
         const NAMES = {
           anthropic: 'Claude', github: 'Copilot', openai: 'Codex', google: 'Gemini', 'aws-kiro': 'Kiro', deepseek: 'DeepSeek',
           goose: 'Goose', bob: 'Bob', opencode: 'OpenCode', aider: 'Aider', pi: 'Pi', kilo: 'Kilo', openhands: 'OpenHands', cline: 'Cline',
+          muse: 'Muse', omp: 'OMP',
         };
         parts.push((NAMES[a.provider] || a.provider || 'Provider') + ': ' + acct);
       }
@@ -76856,10 +76907,11 @@ function burnAreaChart() {
 
     // Sticky label removal (workflow.sticky_label_removal, hivecommons/hive#20979):
     // a whose-turn label a person removes stays off until the item's state
-    // changes or a new commit lands. Applies to every workflow repository.
+    // changes or a new commit lands, whichever happens first. Applies to every
+    // workflow repository.
     function renderWorkflowStickyLabelRow(on, locked) {
-      const tip = 'When someone removes a whose-turn label the workflow model put on an item, the hive leaves it off until the item\'s workflow state changes or a new commit is pushed, then works the label out again. Off: the hive puts a removed label back on its next pass. Stage labels (stage/*) and gates are not affected.';
-      return `<div class="config-list-item ld-sub wf-sticky-labels" data-wf-sticky-labels="${on ? 'on' : 'off'}"><label class="rt-check" title="${esc(tip)}"><input type="checkbox" ${on ? 'checked' : ''} ${locked ? 'disabled' : ''} data-change-action="setWorkflowStickyLabelRemoval" data-arg-types="c"> Keep a label a person removed off until the state changes or a new commit lands ${yamlHint('workflow.sticky_label_removal')}</label></div>`;
+      const tip = 'When someone removes a whose-turn label the workflow model put on an item, the hive leaves it off until the item\'s workflow state changes or a new commit is pushed, whichever happens first, then works the label out again. Off: the hive puts a removed label back on its next pass. Stage labels (stage/*) and gates are not affected.';
+      return `<div class="config-list-item ld-sub wf-sticky-labels" data-wf-sticky-labels="${on ? 'on' : 'off'}"><label class="rt-check" title="${esc(tip)}"><input type="checkbox" ${on ? 'checked' : ''} ${locked ? 'disabled' : ''} data-change-action="setWorkflowStickyLabelRemoval" data-arg-types="c"> Keep a label a person removed off until the state changes or a new commit lands, whichever comes first ${yamlHint('workflow.sticky_label_removal')}</label></div>`;
     }
 
     // Saves the switch through PUT /api/workflows/sticky-label-removal
@@ -76875,7 +76927,7 @@ function burnAreaChart() {
         if (!res.ok) throw new Error(await saveErrorMessage(res));
         const data = await res.json();
         _workflowState.stickyLabelRemoval = !!data.sticky_label_removal;
-        showToast(_workflowState.stickyLabelRemoval ? 'Removed labels now stay off until the state changes or a new commit lands' : 'The hive will put a removed label back');
+        showToast(_workflowState.stickyLabelRemoval ? 'Removed labels now stay off until the state changes or a new commit lands, whichever comes first' : 'The hive will put a removed label back');
       } catch (err) {
         showToast('Failed to save sticky label removal: ' + err.message, 'error');
       }

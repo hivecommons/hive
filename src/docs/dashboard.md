@@ -198,7 +198,8 @@ Copilot CLI config), never with another GitHub token on the host. It is for
 display only: no relay or quota guard holds work on it. With provider rotation
 on, list `github` under `governor.rotation.providers` to measure Copilot.
 
-Only the owner sees it. To hide it, untick **Show usage gauge** in the
+Viewers with write access or higher (the owner, merger and read-write) see it;
+read-only and anonymous viewers do not. To hide it, untick **Show usage gauge** in the
 Overview settings (remembered per browser). To also show it as a small chip in
 the header on every page, turn on **Also show the usage gauge in the header**
 (`dashboard.subscription_gauge_header`) under Settings → Dashboard. The chip's
@@ -229,7 +230,7 @@ which accounts the hive's agents use:
   such as `hive-app[bot]`, or the account behind the hive's token) and the
   account the agent is signed in with at the provider whose plan its backend
   spends, each with its stable ID.
-- For the owner, who is the only viewer of the usage gauges, each
+- For those viewers, each
   **Overview** usage row also says "Signed in as" that provider's account, and
   the **mini usage gauges** show it only in the hover tooltip, next to the
   provider name and reset time, never on the gauge itself.
@@ -243,7 +244,16 @@ Every provider hive measures is covered:
 - **Codex:** the ChatGPT account email and account ID.
 - **Antigravity (`agy`):** the Google account and its Google ID from agy's own
   sign-in.
-- **Gemini CLI:** the active Google account and its Google ID.
+- **Gemini CLI:** the sign-in the CLI actually uses: the auth type saved in
+  `.gemini/settings.json` (`security.auth.selectedType`), else the one its
+  environment selects (`GOOGLE_GENAI_USE_GCA`, `GOOGLE_GENAI_USE_VERTEXAI`,
+  `GOOGLE_GEMINI_BASE_URL`, `GEMINI_API_KEY`). A Google sign-in shows the
+  active Google account and its Google ID; a Gemini API key, or a Vertex AI
+  express-mode key (`GOOGLE_API_KEY`), shows "API key (no account login)".
+  Vertex AI through application default credentials, a gateway base URL and
+  Cloud Shell credentials have no local account record and show nothing, and
+  a Google account left over from an earlier login is never shown for an
+  agent that now runs on a key.
 - **Kiro, DeepSeek and any API-key sign-in:** "API key (no account login)",
   because a key has no account login.
 
@@ -266,14 +276,19 @@ shared CLI home without a network call:
   such as Ollama), bob's key variable or managed key file, the key variable of
   aider's model provider, `LLM_API_KEY` or OpenHands' saved key, and the Cline
   worker's API-key provider in `providers.json`.
+- **OMP (`omp`):** with `OMP_AUTH_BROKER_URL` set, OMP resolves its sign-ins
+  through the fleet's auth broker, so the card says the account is held by
+  the auth broker and names the broker's host (no userinfo, path or query).
+  The dashboard never contacts the broker or decrypts its credential cache.
+  Without a broker, OMP keeps its sign-ins in each agent's `agent.db` SQLite
+  store, which the dashboard does not read, so the card shows only the GitHub
+  account.
 
-**Muse Code (`muse`)** is described above. Other CLI backends (OMP and Omnigent) show only their GitHub account.
-
-The dashboard does not contact the OMP auth broker or decrypt its credential
-cache. It also does not show a saved remote Omnigent login for an agent
-launched with `--server local`: the remote login is not the local harness's
-account. When the dashboard cannot identify an account, the card shows only
-the GitHub identity.
+**Omnigent (`omnigent`)** shows only its GitHub account. Hive launches it with
+`--server local`, where the account is that of the harness Omnigent picks at
+run time; a saved remote-server login (`~/.omnigent/auth_tokens.json`) is not
+that account and is never shown. When the dashboard cannot identify an
+account, the card shows only the GitHub identity.
 
 Agents on a gateway (a named gateway such as OpenRouter, or the built-in
 litellm, vLLM, llm-d and watsonx backends) show the route instead of an
@@ -286,7 +301,7 @@ never a token, key or other credential. A key is recognised by its presence,
 never by its value.
 The check is made on the server: `GET /api/agents/identity` answers read-only
 and anonymous viewers with an empty object, and the `accounts` field of the
-usage readings is sent only with the owner-only `GET /api/providers/headroom`.
+usage readings is sent only with the write-tier `GET /api/providers/headroom`.
 The identities are refreshed every five minutes.
 
 ## Governor card
@@ -678,6 +693,10 @@ page, so a download reflects the latest server state even between page updates.
 Automation can use the corresponding `.json` endpoints and optional `band`,
 `repo`, `stale`, and `held` filters. Cookie sessions work directly; token-authenticated
 pages include their API token in the download link's query string.
+A link shared outside the dashboard (for example in an advisory digest on a
+GitHub issue) carries no session, so an unauthenticated browser that opens it
+gets the hive's sign-in page and is returned to the same export after signing
+in; non-browser API clients still receive the `{"error":"unauthorized"}` JSON 401 (#21120).
 
 The Overview header's ⚙️ popover stores browser-local chart preferences under
 `hive-overview-charts`: which chart types are in rotation, whether the carousel

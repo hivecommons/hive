@@ -432,9 +432,28 @@ Three optional blocks replace hardcoded behavior with declarations:
       - name: github-mcp
         type: mcp                # mcp | api | knowledge
         uri: "stdio:///usr/local/bin/mcp-github"
+      - name: tasks
+        type: mcp
+        uri: "https://tasks.example.com/mcp"
+        auth:
+          type: env
+          env_var: TASKS_MCP_TOKEN  # sent as "Authorization: Bearer <value>"
 ```
 
 Presets map onto modes (`advisory` denies issue and PR creation, `issues-only` denies PRs, `issues-prs` and `full` deny nothing), and an explicit `allow` rule overrides a preset `deny`.
+
+#### MCP connections
+
+The `claude` backend, and the inference backends that launch through it, load every `type: mcp` connection. Hive passes them to the CLI as one `--mcp-config` argument, keyed by connection `name`:
+
+| `uri` | Server entry |
+|---|---|
+| `http://…` or `https://…` | `{"type": "http", "url": "<uri>"}` |
+| `stdio:///path/to/bin arg1 arg2` | `{"type": "stdio", "command": "/path/to/bin", "args": ["arg1", "arg2"]}` (split on whitespace) |
+
+Hive skips other schemes. For an HTTP server with `auth.type: env`, the entry gets `"headers": {"Authorization": "Bearer ${ENV_VAR}"}`. Hive exports the variable from its own environment into the agent's tmux session with `tmux set-environment`. The Claude CLI expands `${ENV_VAR}` when it connects. The token never appears in the launch command, the pane, or the logs. `auth.type: file` is not applied to MCP connections. A stdio server inherits the agent's environment, so it can read the exported variable itself.
+
+Other backends (copilot, codex, gemini, …) ignore `type: mcp` connections for now.
 
 ### Replicated agents
 
@@ -1401,6 +1420,8 @@ Where you will see it: the agent's Prompt Template tab renders the guide where t
 `project.agent_issue_decision_policy` controls what happens when Hive's own agents try to park an issue with `hive-open-issue --needs-decision` or `label … stage/045-needs-decision`. The default is `resolve`: Hive-authored issues do **not** park for sequencing, naming, numbering, config-shape, scope, or "approach A vs B" engineering questions. The agent should pick the simplest additive, backward-compatible option and record the choice in the issue body as `Decision taken by hive: …`; the relay downgrades a park to `stage/010-actionable` and writes an audit entry only when the request positively classifies as an engineering question; text that matches neither a risk category nor an engineering term still parks (fail closed). Set `escalate` to preserve the older behavior where every Hive-authored decision request parks.
 
 Parking remains for risk categories: security posture, data loss, irreversible or public-facing behaviour, governance/policy/licensing, spend, credentials/secrets/infra the hive cannot access (owner-only), or a question about a human's intent that cannot be inferred. Parked issue bodies should include `Risk: <category>` so the maintainer can see why a person is needed. Human-origin issue filings are unaffected.
+
+Before parking, the default policies have the agent check the target repository's own AGENTS.md / CLAUDE.md for an owner ruling that covers the case (for example an "Owner's standing decisions" section). Only the copy injected into the prompt or read from the repository's default branch counts: a checked-out copy on a contributor branch or fork is not a source, and where it differs from the default branch the difference is not a ruling. A ruling can only settle a governance/policy/licensing park: where one covers the case, the agent takes the option it allows, records `Decision taken by hive: per <file> "<section>" (<case>)`, and does not park. A ruling cannot waive a security-posture, data-loss, irreversible or public-facing, spend, or credentials park; those park regardless of any repository file. A park whose recommended option is to take no action is not a decision either; the agent takes it and says so in one comment. Anything the ruling leaves to the owner (secrets, new permissions or token scopes, repository settings, loosening a check, releases, licensing) still parks, and no repository file overrides hive's safety and authorization rules ([#21008](https://github.com/hivecommons/hive/issues/21008)).
 
 ```yaml
 project:

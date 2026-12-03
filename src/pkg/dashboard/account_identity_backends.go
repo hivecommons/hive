@@ -69,7 +69,10 @@ func (s *Server) resolveCLIBackendIdentities(snap *accountIdentitySnapshot) {
 
 // cliBackendAccountIdentity reads one CLI backend's sign-in from the shared
 // CLI home. Backends whose sign-in is handled in account_identity.go, and
-// backends with no known local sign-in record, yield nothing.
+// backends with no known local sign-in record, yield nothing. Omnigent is one
+// of those: hive pins `--server local`, where the account is that of the
+// harness Omnigent picks at run time, and a saved remote-server login in
+// ~/.omnigent/auth_tokens.json is not that account.
 func (s *Server) cliBackendAccountIdentity(backend, model string) accountIdentity {
 	home := accountIdentityHome()
 	switch backend {
@@ -94,6 +97,8 @@ func (s *Server) cliBackendAccountIdentity(backend, model string) accountIdentit
 		return openhandsAccountIdentity(home)
 	case "cline":
 		return clineAccountIdentity(home, model)
+	case "omp":
+		return ompAccountIdentity()
 	}
 	return accountIdentity{}
 }
@@ -320,6 +325,20 @@ func clineAccountIdentity(home, model string) accountIdentity {
 		return accountIdentity{}
 	}
 	return accountIdentity{Method: accountMethodAPIKey}
+}
+
+// ompAccountIdentity: with OMP_AUTH_BROKER_URL set (it wins over config.yml's
+// auth.broker.url, and is how a hive fleet configures it), omp resolves its
+// sign-ins through the fleet's auth broker, whose local snapshot cache is
+// encrypted with the broker bearer. The broker's host is shown as where the
+// account lives; the broker is never contacted. Without a broker, omp keeps
+// its sign-ins in each agent's agent.db SQLite store, which this reader does
+// not open, so it shows nothing.
+func ompAccountIdentity() accountIdentity {
+	if host := endpointHost(accountIdentityGetenv("OMP_AUTH_BROKER_URL")); host != "" {
+		return accountIdentity{Method: accountMethodAuthBroker, Broker: host}
+	}
+	return accountIdentity{}
 }
 
 // gatewayIdentityFor describes the gateway route of an agent on a gateway

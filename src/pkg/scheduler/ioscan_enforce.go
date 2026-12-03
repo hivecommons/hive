@@ -121,7 +121,9 @@ func (s *Scheduler) classifierPassStopped() error {
 
 // stopClassifierPassOn stops classifier calls for the rest of the pass when
 // err shows the endpoint is hung or missing: no_endpoint at once, timeout
-// after classifierPassStopTimeouts in a row. Calls are sequential with a
+// after classifierPassStopTimeouts in a row. A persistent auth failure
+// (401/403) also stops the pass immediately, so an eval does not spend its
+// whole call budget on doomed requests. Calls are sequential with a
 // per-call timeout, so without this a hung endpoint stalls the pass for the
 // whole per-pass call limit times the timeout. Any other result resets the
 // timeout count. Later strings in the pass take the same error path without
@@ -131,7 +133,7 @@ func (s *Scheduler) stopClassifierPassOn(err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	switch ioscan.ClassifierErrorReason(err) {
-	case "no_endpoint":
+	case "no_endpoint", "http_401", "http_403":
 		s.classifierPassErr = err
 	case "timeout":
 		s.classifierPassTimeouts++
@@ -464,6 +466,22 @@ const classifierFixHintOpen = "configure governor.trajectory/litellm for the ios
 // the operator to configure an endpoint that is already set misleads them.
 const classifierFixHintOpenError = "check the ioscan classifier endpoint and model are reachable and healthy (governor.trajectory/litellm, ioscan.classifier.model), or set ioscan.classifier.enabled: false"
 
+// classifierFixHintAuth is the hint when the endpoint refused the
+// classifier's credentials (http_401, http_403): the model is served, so
+// pointing at the endpoint or model misleads; the key is what to fix. A key
+// saved there reaches the classifier on its next call (#21057).
+const classifierFixHintAuth = "the ioscan classifier endpoint rejected its API key: check the key of the endpoint it uses (governor.trajectory api_key_file/api_key_env, governor.litellm, or the gateway in Settings → Model Gateways)"
+
+// classifierErrorFixHint is the fix hint for a classifier error with cause:
+// the key hint for a refused credential, else fallback.
+func classifierErrorFixHint(cause, fallback string) string {
+	switch cause {
+	case "http_401", "http_403":
+		return classifierFixHintAuth
+	}
+	return fallback
+}
+
 // isNoEndpointErr reports whether err is the resolver's "unconfigured"
 // signal, which both fail modes special-case so the WARN is logged once per
 // process instead of once per distinct error string.
@@ -521,7 +539,7 @@ func (s *Scheduler) classifierErrored(sanitized string, v ioscan.Verdict, err er
 			} else {
 				s.warnPerInterval("classifier-error:"+cause, classifierErrorWarnInterval, "ioscan classifier failed closed; text withheld",
 					"error", err, "error_reason", cause,
-					"fix", classifierFixHint)
+					"fix", classifierErrorFixHint(cause, classifierFixHint))
 			}
 		}
 		cv := ioscan.UnavailableVerdict(err.Error())
@@ -538,7 +556,7 @@ func (s *Scheduler) classifierErrored(sanitized string, v ioscan.Verdict, err er
 	} else if s.logger != nil {
 		s.warnPerInterval("classifier-open-error:"+cause, classifierErrorWarnInterval, "ioscan classifier failed open; text passes on unclassified",
 			"error", err, "error_reason", cause,
-			"fix", classifierFixHintOpenError)
+			"fix", classifierErrorFixHint(cause, classifierFixHintOpenError))
 	}
 	return sanitized, v
 }

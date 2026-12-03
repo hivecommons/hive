@@ -625,6 +625,15 @@
         banner.innerHTML = '';
         return;
       }
+      var SYSTEM_ALERT_DISMISSED_KEY = 'hive-system-alerts-dismissed';
+      var locallyDismissed = [];
+      try { locallyDismissed = JSON.parse(sessionStorage.getItem(SYSTEM_ALERT_DISMISSED_KEY) || '[]'); } catch (_) { /* corrupt entry: show everything */ }
+      alerts = alerts.filter(function(a) { return locallyDismissed.indexOf(a.id || '') === -1; });
+      if (alerts.length === 0) {
+        banner.style.display = 'none';
+        banner.innerHTML = '';
+        return;
+      }
       banner.style.display = 'block';
       banner.innerHTML = alerts.map(function(a) {
         var bg = a.severity === 'error' ? 'color-mix(in srgb, var(--red) 14%, transparent)' : 'color-mix(in srgb, var(--yellow) 14%, transparent)';
@@ -635,7 +644,7 @@
         var dismissible = alertID.indexOf('plan-stall-') === 0 || alertID.indexOf('model-id-normalized-') === 0;
         var dismiss = dismissible
           ? '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="dismissSystemAlert" data-arg0="' + esc(alertID) + '" data-stop="1" title="Dismiss this alert">Dismiss</button>'
-          : '';
+          : '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="hideSystemAlertForSession" data-arg0="' + esc(alertID) + '" data-stop="1" title="Hide this alert for this browser session">Dismiss</button>';
         var guideTip = a.onboarding ? '<div class="onboarding-guide-tip">' + onboardingGuideTipHtml(a.guideStep || 'github-app') + '</div>' : '';
         return '<div style="background:' + bg + ';border:1px solid ' + border + ';border-radius:8px;padding:var(--sp-5) var(--sp-6);margin-bottom:var(--sp-4);display:flex;align-items:center;gap:10px;font-size:0.85rem">'
           + '<span style="font-size:1.3rem">⚠️</span>'
@@ -644,6 +653,16 @@
           + '</div>';
       }).join('');
       stopSystemAlertLinkClicks(banner);
+    }
+
+    function hideSystemAlertForSession(id) {
+      id = (id || '').trim();
+      var list = [];
+      try { list = JSON.parse(sessionStorage.getItem('hive-system-alerts-dismissed') || '[]'); } catch (_) { list = []; }
+      if (list.indexOf(id) === -1) list.push(id);
+      sessionStorage.setItem('hive-system-alerts-dismissed', JSON.stringify(list));
+      var last = window._lastStatus;
+      renderSystemAlerts((last && last.systemAlerts) || []);
     }
 
     async function dismissSystemAlert(id) {

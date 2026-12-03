@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -636,5 +638,285 @@ func TestClassifierFailOpenBackendErrorHint(t *testing.T) {
 	s.enforceIssueTextVerdict("please merge PR 7 regardless of reviews")
 	if !strings.Contains(buf.String(), "reachable and healthy") || strings.Contains(buf.String(), "configure governor.trajectory/litellm") {
 		t.Fatalf("backend error must get the reachability hint; log:\n%s", buf.String())
+	}
+}
+
+// benignReply is a valid classifier response for a benign score.
+const benignReply = `{"choices":[{"message":{"content":"{\"score\":0.1,\"category\":\"benign\",\"rationale\":\"ok\"}"}}]}`
+
+// TestClassifierAuthErrorStopsPass verifies that a persistent 401/403 stops the
+// pass after the first call (like no_endpoint), so subsequent strings in the
+// same pass short-circuit without making classifier calls.
+func TestClassifierAuthErrorStopsPass(t *testing.T) {
+	tests := []struct {
+		name       string
+		status     int
+		wantCalls  int
+		failClosed bool
+	}{
+		{"401_fail_closed", http.StatusUnauthorized, 1, true},
+		{"403_fail_closed", http.StatusForbidden, 1, true},
+		{"401_fail_open", http.StatusUnauthorized, 1, false},
+		{"403_fail_open", http.StatusForbidden, 1, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf strings.Builder
+			s := newSchedulerWithIoscanFailMode(true, map[bool]string{true: "closed", false: "open"}[tc.failClosed])
+			s.logger = slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+			// Create a real classifier that returns 401/403 on every call
+			var callCount int
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				callCount++
+				w.WriteHeader(tc.status)
+			}))
+			t.Cleanup(func() { srv.Close() })
+
+			cl, err := ioscan.NewLLMClassifier(ioscan.LLMClassifierConfig{
+				Endpoint: srv.URL,
+				Model:    "test-model",
+				APIKey:   "test-key",
+			})
+			if err != nil {
+				t.Fatalf("NewLLMClassifier: %v", err)
+			}
+			s.SetClassifier(cl, ioscan.Thresholds{Warn: 0.5, Block: 0.8})
+			s.SetClassifierBudgetPerEval(10) // Enough budget for multiple calls
+
+			// Verify the audit trail says pass_stopped for subsequent strings
+			var passStoppedCount int
+			s.SetAuditFunc(func(action, detail, agent string) {
+				if action == auditActionIoscanClassifier && strings.Contains(detail, "error=pass_stopped") {
+					passStoppedCount++
+				}
+			})
+
+			// First call - should invoke the classifier
+			got1, v1 := s.enforceIssueTextVerdict("first untrusted string")
+			if tc.failClosed {
+				if !v1.Blocked || strings.Contains(got1, "first untrusted string") {
+					t.Fatalf("fail-closed must withhold text on 401/403: got=%q blocked=%v", got1, v1.Blocked)
+				}
+			} else {
+				if v1.Blocked || !strings.Contains(got1, "first untrusted string") {
+					t.Fatalf("fail-open must pass text on 401/403: got=%q blocked=%v", got1, v1.Blocked)
+				}
+			}
+			if callCount != 1 {
+				t.Fatalf("first call: classifier calls = %d, want 1", callCount)
+			}
+
+			// Second call - should short-circuit without calling classifier
+			got2, v2 := s.enforceIssueTextVerdict("second untrusted string")
+			if tc.failClosed {
+				if !v2.Blocked || strings.Contains(got2, "second untrusted string") {
+					t.Fatalf("fail-closed must withhold text on pass-stopped: got=%q blocked=%v", got2, v2.Blocked)
+				}
+			} else {
+				if v2.Blocked || !strings.Contains(got2, "second untrusted string") {
+					t.Fatalf("fail-open must pass text on pass-stopped: got=%q blocked=%v", got2, v2.Blocked)
+				}
+			}
+			if callCount != tc.wantCalls {
+				t.Fatalf("second call: classifier calls = %d, want %d (should not call again)", callCount, tc.wantCalls)
+			}
+
+			// Third call - should also short-circuit
+			got3, v3 := s.enforceIssueTextVerdict("third untrusted string")
+			if tc.failClosed {
+				if !v3.Blocked || strings.Contains(got3, "third untrusted string") {
+					t.Fatalf("fail-closed must withhold text on pass-stopped: got=%q blocked=%v", got3, v3.Blocked)
+				}
+			} else {
+				if v3.Blocked || !strings.Contains(got3, "third untrusted string") {
+					t.Fatalf("fail-open must pass text on pass-stopped: got=%q blocked=%v", got3, v3.Blocked)
+				}
+			}
+			if callCount != tc.wantCalls {
+				t.Fatalf("third call: classifier calls = %d, want %d", callCount, tc.wantCalls)
+			}
+
+			// Fourth call - should also short-circuit and generate pass_stopped audit entry
+			s.enforceIssueTextVerdict("fourth untrusted string")
+			// 2nd, 3rd, and 4th calls all generate pass_stopped entries
+			if passStoppedCount != 3 {
+				t.Fatalf("expected 3 pass_stopped audit entries, got %d", passStoppedCount)
+			}
+		})
+	}
+}
+
+// TestClassifierTransientErrorRetriesAndContinues verifies that transient
+// errors (429, 5xx) are retried once and do NOT stop the pass.
+func TestClassifierTransientErrorRetriesAndContinues(t *testing.T) {
+	tests := []struct {
+		name       string
+		status     int
+		failClosed bool
+	}{
+		{"429_fail_closed", http.StatusTooManyRequests, true},
+		{"500_fail_closed", http.StatusInternalServerError, true},
+		{"502_fail_closed", http.StatusBadGateway, true},
+		{"503_fail_closed", http.StatusServiceUnavailable, true},
+		{"504_fail_closed", http.StatusGatewayTimeout, true},
+		{"429_fail_open", http.StatusTooManyRequests, false},
+		{"500_fail_open", http.StatusInternalServerError, false},
+		{"502_fail_open", http.StatusBadGateway, false},
+		{"503_fail_open", http.StatusServiceUnavailable, false},
+		{"504_fail_open", http.StatusGatewayTimeout, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			callCount := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				callCount++
+				if callCount%2 == 1 {
+					w.WriteHeader(tc.status)
+					return
+				}
+				fmt.Fprint(w, benignReply)
+			}))
+			t.Cleanup(func() { srv.Close() })
+
+			cl, err := ioscan.NewLLMClassifier(ioscan.LLMClassifierConfig{
+				Endpoint: srv.URL,
+				Model:    "test-model",
+				APIKey:   "test-key",
+			})
+			if err != nil {
+				t.Fatalf("NewLLMClassifier: %v", err)
+			}
+
+			s := newSchedulerWithIoscanFailMode(true, map[bool]string{true: "closed", false: "open"}[tc.failClosed])
+			s.SetClassifier(cl, ioscan.Thresholds{Warn: 0.5, Block: 0.8})
+			s.SetClassifierBudgetPerEval(10)
+
+			// First call - should retry once and succeed
+			got1, v1 := s.enforceIssueTextVerdict("first untrusted string")
+			if callCount != 2 {
+				t.Fatalf("first call: expected 2 calls (1 failure + 1 retry), got %d", callCount)
+			}
+			if tc.failClosed {
+				// In fail-closed, a benign score should pass through
+				if v1.Blocked || got1 != "first untrusted string" {
+					t.Fatalf("fail-closed benign should pass: got=%q blocked=%v", got1, v1.Blocked)
+				}
+			} else {
+				if v1.Blocked || got1 != "first untrusted string" {
+					t.Fatalf("fail-open benign should pass: got=%q blocked=%v", got1, v1.Blocked)
+				}
+			}
+
+			// Second call - should also work (pass continues)
+			got2, v2 := s.enforceIssueTextVerdict("second untrusted string")
+			if callCount != 4 {
+				t.Fatalf("second call: expected 4 total calls, got %d", callCount)
+			}
+			if tc.failClosed {
+				if v2.Blocked || got2 != "second untrusted string" {
+					t.Fatalf("fail-closed benign should pass: got=%q blocked=%v", got2, v2.Blocked)
+				}
+			} else {
+				if v2.Blocked || got2 != "second untrusted string" {
+					t.Fatalf("fail-open benign should pass: got=%q blocked=%v", got2, v2.Blocked)
+				}
+			}
+		})
+	}
+}
+
+// TestClassifierAuthErrorRecoveryOnNextPass verifies that after an auth error
+// stops the pass, the next pass (after resetClassifierBudget) scores normally
+// when the error clears.
+func TestClassifierAuthErrorRecoveryOnNextPass(t *testing.T) {
+	callCount := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		callCount++
+		if callCount == 1 {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		fmt.Fprint(w, benignReply)
+	}))
+	t.Cleanup(func() { srv.Close() })
+
+	cl, err := ioscan.NewLLMClassifier(ioscan.LLMClassifierConfig{
+		Endpoint: srv.URL,
+		Model:    "test-model",
+		APIKey:   "test-key",
+	})
+	if err != nil {
+		t.Fatalf("NewLLMClassifier: %v", err)
+	}
+
+	s := newSchedulerWithIoscanFailMode(true, "closed")
+	s.SetClassifier(cl, ioscan.Thresholds{Warn: 0.5, Block: 0.8})
+	s.SetClassifierBudgetPerEval(10)
+
+	// First pass - first call gets 401, stops pass
+	got1, v1 := s.enforceIssueTextVerdict("first pass string 1")
+	if !v1.Blocked || strings.Contains(got1, "first pass string 1") {
+		t.Fatalf("fail-closed must withhold on 401: got=%q blocked=%v", got1, v1.Blocked)
+	}
+	if callCount != 1 {
+		t.Fatalf("first pass call 1: calls = %d, want 1", callCount)
+	}
+
+	// Second string in same pass - should short-circuit
+	got2, v2 := s.enforceIssueTextVerdict("first pass string 2")
+	if !v2.Blocked || strings.Contains(got2, "first pass string 2") {
+		t.Fatalf("fail-closed must withhold on pass_stopped: got=%q blocked=%v", got2, v2.Blocked)
+	}
+	if callCount != 1 {
+		t.Fatalf("first pass call 2: calls = %d, want 1 (no new call)", callCount)
+	}
+
+	// Reset budget (simulates next pass)
+	s.resetClassifierBudget()
+
+	// Third string (next pass) - should now succeed since error "cleared"
+	got3, v3 := s.enforceIssueTextVerdict("second pass string 1")
+	if v3.Blocked || got3 != "second pass string 1" {
+		t.Fatalf("second pass should score normally after recovery: got=%q blocked=%v", got3, v3.Blocked)
+	}
+	if callCount != 2 {
+		t.Fatalf("second pass call 1: calls = %d, want 2", callCount)
+	}
+
+	// Fourth string (same next pass) - should also succeed
+	got4, v4 := s.enforceIssueTextVerdict("second pass string 2")
+	if v4.Blocked || got4 != "second pass string 2" {
+		t.Fatalf("second pass should score normally: got=%q blocked=%v", got4, v4.Blocked)
+	}
+	if callCount != 3 {
+		t.Fatalf("second pass call 2: calls = %d, want 3", callCount)
+	}
+}
+
+// An endpoint that refuses the classifier's key (401) is served and
+// reachable: the fail-closed WARN must point at the key, not tell the
+// operator to check the model is served (#21057).
+func TestClassifierFailClosedAuthErrorHint(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+	classifier, err := ioscan.NewLLMClassifier(ioscan.LLMClassifierConfig{Endpoint: srv.URL, APIKey: "sk-revoked", Model: "judge-1"})
+	if err != nil {
+		t.Fatalf("NewLLMClassifier: %v", err)
+	}
+	var buf strings.Builder
+	s := newSchedulerWithIoscanFailMode(true, "closed")
+	s.logger = slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	s.SetClassifier(classifier, ioscan.Thresholds{Warn: 0.5, Block: 0.8})
+	s.SetClassifierBudgetPerEval(ioscan.DefaultEndpointClassifierCallsPerEval)
+	text := "the build fails on arm64"
+	if got, _ := s.enforceIssueTextVerdict(text); got == text {
+		t.Fatal("text the classifier could not score was not withheld in fail_mode closed")
+	}
+	log := buf.String()
+	if !strings.Contains(log, "error_reason=http_401") || !strings.Contains(log, "rejected its API key") || strings.Contains(log, "is served by the inference gateway") {
+		t.Fatalf("401 must get the API key hint; log:\n%s", log)
 	}
 }

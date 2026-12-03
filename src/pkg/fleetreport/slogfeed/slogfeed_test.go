@@ -1388,6 +1388,77 @@ func TestReviewCommentCappedLogsWithoutFleetReport(t *testing.T) {
 	}
 }
 
+// #21060: the review-verdict relay's PR read failing repeatedly is a transient
+// GitHub fetch (low, log-fed), not unclassified_error_repeated. The WARN now
+// carries the error, so the shared filters still run first: a throttled 403/429
+// stays local and a 401 stays local under github_credentials_rejected.
+func TestReviewVerdictPRFetchFailureFeedClass(t *testing.T) {
+	const msg = "review-request watcher: could not fetch PR to bind verdict head and body digest"
+	cases := []struct {
+		name  string
+		err   string
+		class string
+	}{
+		{"404 not found", "GET https://api.github.com/repos/projectbluefin/ps-printer-app/pulls/272: 404 Not Found []", fleetreport.ClassGitHubFetchTransient},
+		{"credentials", "GET https://api.github.com/repos/o/r/pulls/1: 401 Bad credentials []", fleetreport.ClassGitHubCredentialsRejected},
+		{"rate limited", "GET https://api.github.com/repos/o/r/pulls/1: 403 API rate limit exceeded for installation ID 1. []", ""},
+		{"gateway 502", "GET https://api.github.com/repos/o/r/pulls/1: 502 Bad Gateway []", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			logger, seen, _ := newFeed(t)
+			logger.Warn(msg, "repo", "projectbluefin/ps-printer-app", "number", 272, "error", tc.err)
+			if tc.class == "" {
+				if len(*seen) != 0 {
+					t.Fatalf("produced observations: %+v", *seen)
+				}
+				return
+			}
+			if len(*seen) != 1 || (*seen)[0].class != tc.class {
+				t.Fatalf("observed = %+v, want one %s observation", *seen, tc.class)
+			}
+			if !strings.Contains((*seen)[0].diagnostics, "error=") {
+				t.Errorf("diagnostics %q drop the error detail", (*seen)[0].diagnostics)
+			}
+		})
+	}
+}
+
+// #21087: the review-thread monitor's per-PR fetch WARN is a transient GitHub
+// fetch (low, log-fed), not unclassified_error_repeated. The shared filters
+// still run first: a 401 stays local under github_credentials_rejected and a
+// throttled answer is dropped. (A PR that is simply gone no longer reaches the
+// feed at all: CollectReviewThreads skips it before logging.)
+func TestReviewThreadMonitorFetchFailureFeedClass(t *testing.T) {
+	const msg = "review-thread monitor: thread fetch failed, PR skipped this pass"
+	cases := []struct {
+		name  string
+		err   string
+		class string
+	}{
+		{"graphql not found", "graphql: NOT_FOUND: Could not resolve to a PullRequest with the number of 91.", fleetreport.ClassGitHubFetchTransient},
+		{"graphql internal", "graphql: INTERNAL: Something went wrong while executing your query.", fleetreport.ClassGitHubFetchTransient},
+		{"credentials", "POST https://api.github.com/graphql: 401 Bad credentials []", fleetreport.ClassGitHubCredentialsRejected},
+		{"rate limited", "POST https://api.github.com/graphql: 403 API rate limit exceeded for installation ID 1. []", ""},
+		{"gateway 502", "POST https://api.github.com/graphql: 502 Bad Gateway []", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			logger, seen, _ := newFeed(t)
+			logger.Warn(msg, "repo", "hivecommons/hive", "number", 91, "error", tc.err)
+			if tc.class == "" {
+				if len(*seen) != 0 {
+					t.Fatalf("produced observations: %+v", *seen)
+				}
+				return
+			}
+			if len(*seen) != 1 || (*seen)[0].class != tc.class {
+				t.Fatalf("observed = %+v, want one %s observation", *seen, tc.class)
+			}
+		})
+	}
+}
+
 // #15333: keep repeated translator identity refusals visible under their own
 // gateway class, without treating them as backend credential failures.
 func TestInferenceCallerUnidentifiedFeedThresholdAndClear(t *testing.T) {

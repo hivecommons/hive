@@ -4,9 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
-	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -69,7 +66,7 @@ func (h *ContributeWSHub) maybeRefreshToken(c *ContributorConnection) {
 		return
 	}
 
-	tok, err := h.mintTaskToken(fence.forge, tier, fence.repo)
+	tok, err := h.mintTaskToken(fence.forge, tier, fence.repo, c.profile.GitHubUsername)
 	if err != nil {
 		h.logger.Warn("[contribute-ws] token refresh: mint failed, will retry next heartbeat",
 			"username", c.profile.GitHubUsername, "tier", tier, "error", err)
@@ -107,7 +104,7 @@ func (h *ContributeWSHub) resumeTaskToken(c *ContributorConnection, lease *taskL
 		return
 	}
 	tier, repo, forge := lease.tier, lease.repo, lease.forge
-	tok, err := h.mintTaskToken(forge, tier, repo)
+	tok, err := h.mintTaskToken(forge, tier, repo, c.profile.GitHubUsername)
 	if err != nil {
 		h.logger.Warn("[contribute-ws] resume token refresh: mint failed, refresh will re-arm on next resume/heartbeat",
 			"username", c.profile.GitHubUsername, "tier", tier, "error", err)
@@ -402,7 +399,7 @@ func (h *ContributeWSHub) mintScopedToken(tier, repo string) (string, error) {
 
 // mintTaskToken never substitutes a forge's broad credential for a task token.
 // Each Forgejo audience must identify an integration restricted to exactly repo.
-func (h *ContributeWSHub) mintTaskToken(forge, tier, repo string) (string, error) {
+func (h *ContributeWSHub) mintTaskToken(forge, tier, repo, contributor string) (string, error) {
 	if forge == "" {
 		forge = config.ForgeGitHub
 	}
@@ -430,7 +427,7 @@ func (h *ContributeWSHub) mintTaskToken(forge, tier, repo string) (string, error
 			return "", fmt.Errorf("Forgejo contributor integration is not configured")
 		}
 		cfg := h.server.deps.Config
-		aud, err := forgejoTaskAudience(cfg, repo)
+		aud, expectedLogin, err := cfg.ForgejoContributorCredentialFor(repo, contributor)
 		if err != nil {
 			return "", err
 		}
@@ -440,7 +437,7 @@ func (h *ContributeWSHub) mintTaskToken(forge, tier, repo string) (string, error
 		if err != nil {
 			return "", err
 		}
-		if err := h.verifyForgejoContributorCredential(cfg, repo, aud, tok); err != nil {
+		if err := h.verifyForgejoContributorCredential(cfg, repo, aud, expectedLogin, tok); err != nil {
 			return "", err
 		}
 		return tok, nil
@@ -449,41 +446,19 @@ func (h *ContributeWSHub) mintTaskToken(forge, tier, repo string) (string, error
 	}
 }
 
-// forgejoTaskAudience validates operator-controlled scope and transport inputs.
-func forgejoTaskAudience(cfg *config.Config, repo string) (string, error) {
-	if cfg == nil || cfg.Forgejo.Integration == nil {
-		return "", fmt.Errorf("Forgejo contributor integration is not configured")
-	}
-	if cfg.ForgeKindForRepo(repo) != config.ForgeForgejo {
-		return "", fmt.Errorf("repository %q is not configured for Forgejo", repo)
-	}
-	for _, raw := range []string{cfg.Forgejo.URL, cfg.ForgeURLForRepo(repo)} {
-		u, err := url.Parse(raw)
-		port := 0
-		if err == nil && u.Port() != "" {
-			port, _ = strconv.Atoi(u.Port())
-		}
-		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil ||
-			u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.EscapedPath() != "" && u.EscapedPath() != "/") ||
-			port == 443 {
-			return "", fmt.Errorf("Forgejo task credentials require a root HTTPS forge URL without an explicit default port")
-		}
-	}
-	if err := cfg.CheckForgeTokenHost(repo); err != nil {
-		return "", fmt.Errorf("Forgejo task credential host: %w", err)
+// forgejoTaskRepoEligible reports whether repo can mint a contributor
+// credential for at least one identity: the shared contributor_audiences entry
+// or a per-contributor audience. The catalog is contributor-independent, so it
+// advertises the repository; a contributor with no mapping is refused at mint.
+func forgejoTaskRepoEligible(cfg *config.Config, repo string) error {
+	if err := cfg.ValidateForgejoContributorRepo(repo); err != nil {
+		return err
 	}
 	in := cfg.Forgejo.Integration
-	if err := in.Validate(); err != nil {
-		return "", fmt.Errorf("invalid Forgejo contributor integration: %w", err)
+	if strings.TrimSpace(in.ContributorAudiences[repo]) == "" && !in.HasContributorAudienceForRepo(repo) {
+		return fmt.Errorf("no Forgejo contributor audience for repository %q", repo)
 	}
-	if err := cfg.Forgejo.ValidateContributorLogin(); err != nil {
-		return "", err
-	}
-	aud := strings.TrimSpace(in.ContributorAudiences[repo])
-	if aud == "" {
-		return "", fmt.Errorf("no Forgejo contributor audience for repository %q", repo)
-	}
-	return aud, nil
+	return nil
 }
 
 // forgejoCredentialVerifyTTL is how long a verified Forgejo contributor
@@ -507,10 +482,9 @@ const forgejoCredentialVerifyTimeout = 45 * time.Second
 // other than repo (Dependencies.ForgejoContributorCheck). A success is
 // cached per repository, audience and login for forgejoCredentialVerifyTTL;
 // a failure is never cached, so every later mint checks again.
-func (h *ContributeWSHub) verifyForgejoContributorCredential(cfg *config.Config, repo, aud, tok string) error {
-	in := cfg.Forgejo.Integration
-	login := strings.TrimSpace(in.ContributorLogin)
-	probes := forgejoScopeProbeRepos(cfg, repo)
+func (h *ContributeWSHub) verifyForgejoContributorCredential(cfg *config.Config, repo, aud, login, tok string) error {
+	login = strings.TrimSpace(login)
+	probes := cfg.ForgejoContributorProbeRepos(repo)
 	// The key covers everything the check depends on, so a new repository or
 	// probe, or a changed login, is checked again at once.
 	key := strings.Join([]string{repo, aud, strings.ToLower(login), strings.Join(probes, ",")}, "\x00")
@@ -575,59 +549,19 @@ func (h *ContributeWSHub) forgejoHiveLogin(ctx context.Context, cfg *config.Conf
 }
 
 // forgejoContributorLogin is the Forgejo user a Forgejo task credential acts
-// as, for the relay's PR attribution; empty for any other forge.
-func forgejoContributorLogin(h *ContributeWSHub, forge string) string {
+// as, for the relay's PR attribution; empty for any other forge. A contributor
+// with a per-contributor identity for the task is credited to that user;
+// otherwise the shared contributor_login is returned, as before #20827.
+func forgejoContributorLogin(h *ContributeWSHub, forge, repo, contributor string) string {
 	if forge != config.ForgeForgejo || h == nil || h.server == nil || h.server.deps == nil ||
 		h.server.deps.Config == nil || h.server.deps.Config.Forgejo.Integration == nil {
 		return ""
 	}
-	return strings.TrimSpace(h.server.deps.Config.Forgejo.Integration.ContributorLogin)
-}
-
-// forgejoScopeProbeRepos lists the repositories a contributor credential for
-// repo must not reach: the hive's other Forgejo repositories, the other
-// contributor repositories and contributor_scope_probe_repos.
-func forgejoScopeProbeRepos(cfg *config.Config, repo string) []string {
-	seen := map[string]bool{strings.ToLower(repo): true}
-	// A repository on another Forgejo host answers 404 to this credential
-	// whatever its scope, so it proves nothing and is not probed. Only
-	// contributor_scope_probe_repos, which the operator names for this
-	// instance, are taken as given.
-	forgeRoot := func(r string) string {
-		return strings.TrimRight(strings.ToLower(strings.TrimSpace(cfg.ForgeURLForRepo(r))), "/")
+	in := h.server.deps.Config.Forgejo.Integration
+	if login, _, mapped, _ := in.ContributorIdentityFor(repo, contributor); mapped && login != "" {
+		return login
 	}
-	home := forgeRoot(repo)
-	var out []string
-	add := func(r string, sameHostOnly bool) {
-		r = strings.TrimSpace(r)
-		if r != "" && !strings.Contains(r, "/") && strings.TrimSpace(cfg.Project.Org) != "" {
-			r = strings.TrimSpace(cfg.Project.Org) + "/" + r
-		}
-		if r == "" || !strings.Contains(r, "/") || seen[strings.ToLower(r)] {
-			return
-		}
-		if sameHostOnly && forgeRoot(r) != home {
-			return
-		}
-		seen[strings.ToLower(r)] = true
-		out = append(out, r)
-	}
-	for _, r := range cfg.ForgejoSweepRepos() {
-		add(r, true)
-	}
-	in := cfg.Forgejo.Integration
-	others := make([]string, 0, len(in.ContributorAudiences))
-	for r := range in.ContributorAudiences {
-		others = append(others, r)
-	}
-	sort.Strings(others)
-	for _, r := range others {
-		add(r, true)
-	}
-	for _, r := range in.ContributorScopeProbeRepos {
-		add(r, false)
-	}
-	return out
+	return strings.TrimSpace(in.ContributorLogin)
 }
 
 // appOrgAndInstallURL returns the org this hive serves and the GitHub App

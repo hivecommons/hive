@@ -396,8 +396,10 @@ integration for **each** repository.
    needed for contributor work. The claim rule is
    `sub=hive:relay-contributor`, which no hive tier token carries.
    A contributor task clones, pushes a branch and opens a pull request, so
-   it needs `write:repository`, `read:issue` to read the issue it works on,
-   and `read:user` for the identity check below. Do not grant `write:issue`:
+   it needs `write:repository` and `read:issue` to read the issue it works
+   on. Do not add `read:user`: Forgejo accepts only repository and issue
+   scopes on an integration limited to repositories and refuses to create
+   one with any other. Do not grant `write:issue` either:
    the task never comments on or labels issues, so a `blocked` or
    already-done verdict leaves its label to the hive or a person, and the
    relay keeps unaddressed advisor notes in its log instead of posting them
@@ -405,7 +407,7 @@ integration for **each** repository.
 
    ```sh
    forgejo admin user create-authorized-integration --username relay-bot --name hive-contributor-repo \
-     --issuer https://keys.example.com --scope write:repository,read:issue,read:user \
+     --issuer https://keys.example.com --scope write:repository,read:issue \
      --repo <owner/repo> --claim-eq sub=hive:relay-contributor
    ```
 
@@ -433,11 +435,18 @@ Forgejo. Any failure, including a network error, means no credential is
 handed out and the task is not assigned.
 
 - **Identity.** The hub reads the hive's own user through the `forgejo.login`
-  binding (`GET /user` with the hive's token). It then calls `GET /user` with
-  the contributor credential. The answer must be `contributor_login` and must
-  not be the hive's user. The contributor integration therefore needs
-  `read:user`: a credential that cannot read `GET /user` is refused, because
-  it could be acting as the hive's user.
+  binding (`GET /user` with the hive's token), then proves which user the
+  contributor credential acts as. The answer must be `contributor_login` and
+  must not be the hive's user. When the credential can read `GET /user`, that
+  answer is used. A credential limited to its repository cannot (Forgejo
+  answers 403 for want of `read:user`), so the hub reads
+  `GET /repos/<repo>/collaborators/<user>/permission` on the credential's own
+  repository instead. Forgejo answers that only for the caller's own user,
+  unless the caller is a site or repository administrator. The read of the
+  hive's user must be refused (403), which rules out the hive's user and any
+  administrator, and the read of `contributor_login` must answer 200 and name
+  that user. Any other answer to either read, or to `GET /user`, refuses the
+  credential, because it could be acting as the hive's user.
 - **Repository scope.** Forgejo has no API that reports an integration's
   repositories. The hub therefore reads each of the hive's other Forgejo
   repositories, the other `contributor_audiences` repositories, and every
@@ -499,6 +508,118 @@ is why the contributor user should have access to nothing else. The relay
 keeps its own Forgejo API calls on the task's repository, but the agent on
 the contributor's machine holds the credential for up to an hour, so the
 Forgejo-side restriction is the real boundary.
+
+#### Per-contributor Forgejo identities
+
+The shared `contributor_login` above is the default and keeps working. To let
+Forgejo attribute each contributor's push, pull request and comment to a
+distinct user, bind a contributor to their own Forgejo user and to one
+integration per repository created for that user
+([#20827](https://github.com/hivecommons/hive/issues/20827)):
+
+```yaml
+forgejo:
+  login: hive-bot
+  integration:
+    contributor_login: relay-bot          # shared fallback
+    contributor_audiences:
+      "my-org/my-repo": "<shared repository integration audience>"
+    contributor_identities:
+      alice:                              # the relay's hive login (GitHubUsername)
+        login: alice-forgejo              # a Forgejo user, never hive-bot or relay-bot
+        audiences:
+          "my-org/my-repo": "<integration audience created for alice-forgejo>"
+      bob:
+        login: bob-forgejo
+        audiences:
+          "my-org/my-repo": "<integration audience created for bob-forgejo>"
+```
+
+Create each user and each integration the same way as step 1 and step 2,
+always for that contributor's user and exactly one repository. The audience
+must differ from every tier, REST, shared and other per-contributor audience;
+`hive validate` enforces that, along with distinct logins that are neither
+`forgejo.login` nor `contributor_login`. Forgejo acts on an integration JWT as
+the integration's user, so the credential is per-contributor because the
+audience is.
+
+- **Resolution.** A contributor is matched by hive login, case-insensitively.
+  A mapped contributor's credential is minted for their audience, the
+  identity check above must prove their `login`, and the same
+  repository-scope checks run. The
+  `task_assign` `forge_login` is their login, so the relay credits a PR only
+  when that user opened it from `hive-task/<task id>`.
+- **No mapping.** A contributor with no entry keeps the shared
+  `contributor_login` and `contributor_audiences`, unchanged from before
+  #20827. A mapped contributor whose entry has no audience for the repository
+  is refused rather than silently demoted to the shared identity, because the
+  operator intended per-person attribution.
+- **Strict mode.** Set `require_contributor_identity: true` to refuse any
+  contributor without a per-contributor entry instead of using the shared
+  identity. Off by default, preserving today's behavior.
+- **Revocation.** Revoking one contributor is deleting or disabling that
+  contributor's integration (and Forgejo user); the others keep working.
+  Rotating an integration means replacing its audience in that
+  contributor's `audiences` entry. `hive forge contributor-identity` below
+  makes both config changes and checks a new audience before writing it.
+- **Sweeps and claim gate.** Per-contributor users are still relay accounts:
+  their automerge label is no release, their PRs are not trusted for
+  close-on-merge, and their assignment or `/claim` is ignored, exactly like
+  the shared user. Forgejo now records *who* acted, but trusting a per-person
+  signal for merge and claim decisions is still open
+  ([#21072](https://github.com/hivecommons/hive/issues/21072)).
+
+**Provisioning, checking and rotating with `hive forge contributor-identity`**
+([#21072](https://github.com/hivecommons/hive/issues/21072)). Forgejo has no
+API that creates an authorized integration, so each user and integration is
+still created with `forgejo admin user create` and
+`forgejo admin user create-authorized-integration` (or in the Forgejo UI), one
+integration per contributor and repository:
+
+```sh
+forgejo admin user create-authorized-integration --username alice-forgejo --name hive-contributor-my-repo \
+  --issuer https://keys.example.com --scope write:repository,read:issue \
+  --repo my-org/my-repo --claim-eq sub=hive:relay-contributor
+```
+
+The command prints the integration's `audience`. Everything after that runs
+against the hive's config (`-config`, default `HIVE_CONFIG` or
+`/etc/hive/hive.yaml`), with the hive's signing key and Forgejo token, so run
+it where the hive runs (in Kubernetes, `kubectl exec` into the hive pod):
+
+```sh
+# Add or rotate: mint a credential for the new audience, run the hub's
+# identity and scope checks on it, and write it only if they pass.
+hive forge contributor-identity set -contributor alice -login alice-forgejo \
+  -repo my-org/my-repo -audience <audience>
+
+# Check every configured identity (and the shared contributor_login) the way
+# the hub checks a credential before handing it out; exit 1 on any refusal.
+hive forge contributor-identity check
+hive forge contributor-identity check -contributor alice   # what the hub resolves for alice, per repository
+hive forge contributor-identity check -contributor alice -repo my-org/my-repo -audience <audience>   # a candidate, nothing written
+
+# Revoke: after deleting the integration (or the user) in Forgejo.
+hive forge contributor-identity remove -contributor alice -repo my-org/my-repo
+hive forge contributor-identity remove -contributor alice
+```
+
+- `set` never writes an audience whose credential fails a check, never moves
+  a mapped contributor to another Forgejo user (their other audiences belong
+  to the old user's integrations; `remove` them first), and validates the
+  config as `hive validate` does. To rotate, create the new integration, `set`
+  its audience, then delete the old integration `set` names. A task
+  credential lives up to an hour and the hub re-mints it from the config, so
+  deleting the old integration at once cuts off tasks in flight.
+- `remove -repo` keeps the contributor mapped, so the hub refuses them on
+  that repository. `remove` without `-repo` drops the mapping; the
+  contributor then gets the shared `contributor_login` unless
+  `require_contributor_identity` is on. Either way, revoke the integration in
+  Forgejo, which is what stops a credential already handed out.
+- `set` and `remove` save the config the way a dashboard settings save does,
+  and the running hive reloads it. When the config is generated elsewhere
+  (GitOps, a read-only ConfigMap with no runtime copy), use `check -audience`
+  to vet the new audience and change the source instead.
 
 #### Pod-run agents clone through the hive
 

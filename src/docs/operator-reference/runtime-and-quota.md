@@ -892,6 +892,79 @@ fall back to the default. The kick primer's own byte cap is the yaml key
 `knowledge.primer.max_bytes` (default `4096`); see
 [knowledge-curator.md](../knowledge-curator.md#kick-primer-size-cap-knowledgeprimermax_bytes).
 
+### Wire usage ledger (ADR-0027 phase P1)
+
+`tokens.wire_ledger.enabled` (default `false`) makes the GitHub proxy append
+one metadata-only row per inference request it carries. It is the phase P1
+observation ledger from
+[ADR-0027](../adr/0027-hybrid-wire-and-transcript-cost-accounting.md); it
+changes no policy decision and no usage total. Phase P1 only writes the ledger;
+phase P2 (below) makes the token collector read it when the knob is on.
+
+```yaml
+tokens:
+  wire_ledger:
+    enabled: true
+```
+
+| Setting | Default | Purpose |
+|---|---|---|
+| `tokens.wire_ledger.enabled` | `false` | Build the append-only wire usage ledger. Off means nothing is minted or written and the cumulative inference sink path is byte-identical. |
+| `HIVE_WIRE_USAGE_LEDGER` | unset | Environment override; `1`/`true`/`yes`/`on` enables and `0`/`false`/`no`/`off` disables, winning over the YAML value. An unrecognized value is ignored. Read once at boot. |
+
+Rows are written to `<data.metrics_dir>/wire-usage/ledger.jsonl`, one JSON
+object per line, appended. The `wire-usage/` subdirectory is deliberate: the
+token collector globs only `*.jsonl` directly under the metrics dir, so it
+never scans this file as a session transcript. Each row carries the ledger's
+own `request_id`, `agent`, `backend`, `provider`, `model`, `input_tokens`,
+`output_tokens`, `cache_read_tokens`, `cache_creation_tokens`, `started_at`,
+`ended_at`, `outcome` (`ok`/`error`), `attempts`, `measure_source` (`wire`),
+`billing_basis` (`unknown` in P1) and, when the upstream supplied one,
+`provider_request_id`. It carries no prompt, completion, tool content, header,
+URL or credential.
+
+A streaming request emits one row at completion, never one per chunk. Retries
+fold into the same row and increment `attempts`. A cancelled or failed request
+emits one row with `outcome: error` and the tokens observed before it stopped.
+A ledger write failure (full queue, unreadable directory, disk error) is logged
+locally and never delays or fails the proxied request. Set the knob and restart
+the hive to take effect; deleting the file is safe because the next scan falls
+back to the cumulative sink read.
+
+#### Merge and precedence (phase P2, #21094)
+
+When the knob is on and the ledger file exists, the token collector uses the
+ledger as its wire source instead of the cumulative `inference-*.jsonl` and
+`copilot-live-*.jsonl` sink files, and skips those sink sessions for that scan
+so the same request is never counted twice. If the knob is off, the ledger file
+is absent, or the file cannot be read, the sink path is unchanged; a corrupt
+line is skipped and logged at debug and never fails collection.
+
+Two observations of one request are never summed. The collector applies this
+order:
+
+1. A wire row and a transcript row that share a request id become one
+   `reconciled` row: the transcript row keeps the tokens and is marked
+   reconciled, and the wire row adds nothing. Transcript rows usually carry no
+   request id, so this join is best effort.
+2. With no shared id, a transcript session for the same agent whose active time
+   window covers the request wins: the wire row adds nothing.
+3. Otherwise the wire row is the only observation and is counted as `wire`.
+
+Wire rows carry no session id, so step 2 matches on the session's time window.
+That is coarser than per request but preserves the Copilot live-capture rule: a
+session observed from its start is counted once from the wire, and a session
+that predates capture is counted once from its shutdown transcript.
+
+Every row and bucket a wire-aware scan produces carries `measure_source`
+(`wire`, `transcript` or `reconciled`) and `billing_basis` (`unknown` in P2); a
+total spanning both sources is marked `measure_source: mixed` with
+`measure_mixed: true` and a per-source `by_measure_source` split. A scan with no
+wire rows emits none of these fields, so transcript-only totals and
+per-agent/per-model buckets are byte-identical. `price_source` is unchanged:
+`unknown`-priced models stay excluded from USD and are shown as price unknown,
+never $0.
+
 ### Inference endpoint fallbacks
 
 | Name | Default | Purpose |

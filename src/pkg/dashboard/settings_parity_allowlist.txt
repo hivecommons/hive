@@ -285,11 +285,14 @@ evidence.complexity.enabled # TODO #11854
 evidence.complexity.static_analysis # TODO #11854
 forgejo.integration.audiences.<key> # Forgejo JWT signer setup is yaml-only for now; see docs/forge-app-setup.md (#19679)
 forgejo.integration.contributor_audiences.<key> # Forgejo contributor JWT signer setup is yaml-only
+forgejo.integration.contributor_identities.<key>.audiences.<key> # per-contributor, per-repository integration audience; yaml-only (#20827)
+forgejo.integration.contributor_identities.<key>.login # per-contributor Forgejo user; yaml-only, see docs/forge-app-setup.md (#20827)
 forgejo.integration.contributor_login # dedicated Forgejo user for contributor credentials; yaml-only, see docs/forge-app-setup.md (#20413)
 forgejo.integration.contributor_scope_probe_repos[] # repositories a contributor credential must not reach; yaml-only, see docs/forge-app-setup.md (#20413)
 forgejo.integration.issuer # Forgejo JWT signer setup is yaml-only for now; see docs/forge-app-setup.md (#19679)
 forgejo.integration.key_file # Forgejo JWT signer setup is yaml-only for now; see docs/forge-app-setup.md (#19679)
 forgejo.integration.previous_key_files[] # Forgejo JWT signer setup is yaml-only for now; see docs/forge-app-setup.md (#19996)
+forgejo.integration.require_contributor_identity # refuse a contributor with no per-contributor identity; yaml-only, off by default (#20827)
 forgejo.integration.rest_audience # Forgejo JWT signer setup is yaml-only for now; see docs/forge-app-setup.md (#19920)
 forgejo.login # hive's own Forgejo username for repo-limited tokens that cannot read GET /user; yaml-only for now, Settings control pending; see docs/integrations/forgejo.md (#19994)
 github.additional_bot_logins[] # TODO #11854
@@ -384,6 +387,10 @@ governor.modes.<key>.cadences.<key> # TODO #11854
 governor.modes.<key>.threshold # TODO #11854
 governor.review_gate.mode # TODO #11854
 governor.rotation.agents.<key> # TODO #11854
+governor.rotation.auth_failover.agents.<key> # TODO #21110
+governor.rotation.auth_failover.enabled # TODO #21110
+governor.rotation.auth_failover.grace_s # TODO #21110
+governor.rotation.auth_failover.recovery_cooldown_s # TODO #21110
 governor.rotation.providers.<key>.backends[] # TODO #11854
 governor.rotation.providers.<key>.class # TODO #11854
 governor.rotation.providers.<key>.monthly_allowance # TODO #11854
@@ -827,3 +834,4 @@ agents.<key>.sandbox.substrate.broker.require_gateway_svid # TODO #17933 (phase-
 agents.<key>.sandbox.substrate.broker.tls_cert_file # TODO #17933 (phase-3 broker: operator-only TLS/issuer settings, edited in hive.yaml)
 agents.<key>.sandbox.substrate.broker.tls_key_file # TODO #17933 (phase-3 broker: operator-only TLS/issuer settings, edited in hive.yaml)
 agents.<key>.sandbox.substrate.broker.token_lifetime_s # TODO #17933 (phase-3 broker: operator-only TLS/issuer settings, edited in hive.yaml)
+tokens.wire_ledger.enabled # TODO #21093 (ADR-0027 P1 observation ledger: operator-only, edited in hive.yaml or HIVE_WIRE_USAGE_LEDGER; no Settings control yet)

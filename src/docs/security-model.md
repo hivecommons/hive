@@ -412,6 +412,20 @@ on the same evidence as a literal IP. Set
 destination is intended; it lifts the guard for all three legs at once, and the
 proxy warns at boot when it is set.
 
+**Tunnel egress audit (observation only).** Every uninspected egress connection
+the proxy opens is recorded in the hash-chained audit log
+([#21080](https://github.com/hivecommons/hive/issues/21080)): one row per
+tunnelled CONNECT and per plain-HTTP forward, with the calling agent, the host
+and port the agent named, the address the proxy actually dialled, payload bytes
+up and down, start and end times, and whether the destination was allowed or
+refused. No URL path or query string, header, body or credential is recorded.
+The audit is always on; there is no flag to enable it. It is strictly
+observation: it never refuses, delays or changes a connection, and a failed or
+slow audit write is logged locally and otherwise ignored. It adds no policy:
+the destination guard above is the only thing on these paths that can refuse
+traffic, and an opt-in allowlist remains a separate proposal. See
+[audit-log.md](audit-log.md#tunnel-egress-rows).
+
 **HTTP relay header boundary.** Plain HTTP, inspected agent HTTP, and the
 sandbox read relay remove `Proxy-Authorization`, `X-Forwarded-*`,
 `X-Hive-*`, standard hop-by-hop fields, and fields nominated by `Connection`
@@ -634,6 +648,19 @@ starts every session clean. It is a measurement step toward the design in
 [design/session-taint.md](design/session-taint.md); no enforcement exists, so
 it adds no protection yet and must not be read as a control. Reads Hive cannot
 see (local files, shell output, direct provider traffic) produce no label.
+
+**Wire usage ledger (observe only, off by default, ADR-0027 phase P1).**
+An operator can set `tokens.wire_ledger.enabled` to turn on a usage ledger.
+The proxy then appends one row per inference request it carries. The file is
+`<metrics dir>/wire-usage/ledger.jsonl`. A **ledger** is an append-only list of
+rows. Wire usage rows are **metadata-only and observation-only**. A row holds
+the agent, backend, provider, model, token counts, start and end time, outcome,
+attempt count and a request id. It never holds a prompt, a completion, a
+header, a URL or a credential. The ledger only observes. It cannot allow or
+deny a request. A cancelled request still writes one row, marked error. A
+failed write never changes the response. The collector does not read this file
+yet, so usage totals do not change. Shell access to the data directory can
+therefore show per-request metadata, but not message content.
 
 **Audit trails.** The dashboard audit log records every dashboard and API
 mutation, merge decision, sentinel finding and watchdog action to

@@ -358,6 +358,9 @@
       "headroom_source": "provider",
       "agents": {
         "supervisor": "premium"
+      },
+      "auth_failover": {
+        "enabled": false
       }
     },
     "provider_budget": {
@@ -495,6 +498,9 @@
     "AgentsDir": "/data/agent-configs",
     "WorkflowsDir": "",
     "SessionRetentionDays": null
+  },
+  "tokens": {
+    "wire_ledger": {}
   },
   "deployment": {},
   "Knowledge": {

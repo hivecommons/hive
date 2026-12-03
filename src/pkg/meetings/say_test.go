@@ -3,6 +3,7 @@ package meetings
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -102,6 +103,59 @@ func liveMeeting(t *testing.T, m *Manager, q *fakeQuorum, voice bool) Meeting {
 	}
 	q.stream("q1") <- Event{Type: EventState, MeetingID: "q1", State: StateLive}
 	return waitConsent(t, m, mt.ID)
+}
+
+// queuedTimedQuorum is a timedQuorum that also takes the queued say
+// (confirm:false, quorum 0.6.0+), recording what was sent.
+type queuedTimedQuorum struct {
+	*timedQuorum
+	queued SayResult
+}
+
+func (q *queuedTimedQuorum) SayQueued(ctx context.Context, id, text string) (SayResult, error) {
+	q.tmu.Lock()
+	q.order = append(q.order, "queued:"+text)
+	q.tmu.Unlock()
+	return q.queued, q.Say(ctx, id, text)
+}
+
+func TestSayQueuedUsesTheQueuedCall(t *testing.T) {
+	q := &queuedTimedQuorum{timedQuorum: &timedQuorum{fakeQuorum: newFakeQuorum(), confirm: true}, queued: SayResult{FirstAudioMS: 240}}
+	m := newTestManager(t, q, time.Minute)
+	mt := liveMeeting(t, m, q.fakeQuorum, true)
+	r, err := m.SayQueued(context.Background(), mt.ID, "One moment.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.FirstAudioMS != 240 {
+		t.Fatalf("result %+v", r)
+	}
+	// The consent notice is recorded first; the answer must have gone out queued,
+	// never through the spoken-to-the-end say.
+	steps := q.steps()
+	if len(steps) < 2 || steps[len(steps)-1] != "queued:One moment." {
+		t.Fatalf("steps %v", steps)
+	}
+	for _, s := range steps {
+		if strings.HasPrefix(s, "say:") {
+			t.Fatalf("plain say used: %v", steps)
+		}
+	}
+}
+
+func TestSayQueuedFallsBackToSpokenSay(t *testing.T) {
+	// A Quorum without SayQueued (older than 0.6.0): the queued call degrades
+	// to the spoken-to-the-end say, not an error.
+	q := &timedQuorum{fakeQuorum: newFakeQuorum(), confirm: true}
+	m := newTestManager(t, q, time.Minute)
+	mt := liveMeeting(t, m, q.fakeQuorum, true)
+	if _, err := m.SayQueued(context.Background(), mt.ID, "One moment."); err != nil {
+		t.Fatal(err)
+	}
+	steps := q.steps()
+	if len(steps) < 2 || steps[len(steps)-1] != "say:One moment." {
+		t.Fatalf("steps %v", steps)
+	}
 }
 
 func TestSayReturnsQuorumsTimings(t *testing.T) {

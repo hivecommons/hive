@@ -41,12 +41,30 @@ type ForgejoIntegrationConfig struct {
 	// Its claim rule must require sub=ContributorRelaySubject, and it must be
 	// created for ContributorLogin, never for the hive's own user.
 	ContributorAudiences map[string]string `yaml:"contributor_audiences,omitempty"`
-	// ContributorLogin is the dedicated Forgejo user every contributor
-	// integration acts as. It must differ from forgejo.login and from the
+	// ContributorLogin is the dedicated Forgejo user the shared contributor
+	// integrations act as. It must differ from forgejo.login and from the
 	// user behind the hive's own token: contributor work done as the hive's
 	// user would be trusted as hive-authored (hivecommons/hive#20059).
-	// Required when ContributorAudiences is set.
+	// Required when ContributorAudiences is set, and used as the fallback
+	// identity for a contributor with no entry in ContributorIdentities
+	// (unless RequireContributorIdentity is set).
 	ContributorLogin string `yaml:"contributor_login,omitempty"`
+	// ContributorIdentities binds individual hive contributors to their own
+	// Forgejo users and per-repository integration audiences, so their push,
+	// pull request and comment are attributed by Forgejo to that user rather
+	// than to the shared ContributorLogin (hivecommons/hive#20827). The key is
+	// the contributor's hive login (the relay's GitHubUsername); the value
+	// names the Forgejo user and, per exact owner/repo, the audience of a
+	// Forgejo integration created for that user and scoped to that
+	// repository. A contributor with no entry keeps the shared identity, so
+	// existing deployments are unchanged.
+	ContributorIdentities map[string]ForgejoContributorIdentityConfig `yaml:"contributor_identities,omitempty"`
+	// RequireContributorIdentity refuses a contributor task when the
+	// contributor has no ContributorIdentities entry that covers the
+	// repository, instead of falling back to the shared ContributorLogin.
+	// Off by default, which preserves the shared identity for repositories
+	// and contributors without per-person mappings.
+	RequireContributorIdentity bool `yaml:"require_contributor_identity,omitempty"`
 	// ContributorScopeProbeRepos are extra owner/repo names a contributor
 	// credential must not be able to reach, beside the hive's other Forgejo
 	// repositories. Forgejo has no API that reports an integration's
@@ -78,6 +96,22 @@ type ForgejoIntegrationConfig struct {
 	PreviousKeyFiles []string `yaml:"previous_key_files,omitempty"`
 }
 
+// ForgejoContributorIdentityConfig is one contributor's own Forgejo identity:
+// the Forgejo user their tasks act as, and the audience of a Forgejo
+// integration created for that user and scoped to each repository. Forgejo
+// acts on an integration JWT as the integration's user, so a distinct audience
+// per (contributor, repository) is what makes the credential per-contributor
+// (hivecommons/hive#20827).
+type ForgejoContributorIdentityConfig struct {
+	// Login is the Forgejo user this contributor's tasks act as. It must
+	// differ from forgejo.login, from ContributorLogin and from every other
+	// contributor's Login, so Forgejo can tell the contributors apart.
+	Login string `yaml:"login"`
+	// Audiences maps each exact owner/repo to the audience of an integration
+	// created for Login and scoped to that repository.
+	Audiences map[string]string `yaml:"audiences,omitempty"`
+}
+
 // MaxPreviousKeyFiles caps previous_key_files. A rotation needs one; the cap
 // keeps the served key list far below the 16 KiB Forgejo reads of it.
 const MaxPreviousKeyFiles = 4
@@ -99,7 +133,7 @@ func (c *ForgejoIntegrationConfig) Validate() error {
 	if err := c.validatePreviousKeyFiles(field); err != nil {
 		return err
 	}
-	if len(c.Audiences) == 0 && len(c.ContributorAudiences) == 0 && !c.ServeKeyList {
+	if len(c.Audiences) == 0 && len(c.ContributorAudiences) == 0 && len(c.ContributorIdentities) == 0 && !c.ServeKeyList {
 		return fmt.Errorf("%s.audiences: at least one token tier needs the audience of its Forgejo integration", field)
 	}
 	if c.RESTAudience != "" && strings.TrimSpace(c.RESTAudience) == "" {
@@ -141,7 +175,10 @@ func (c *ForgejoIntegrationConfig) Validate() error {
 				return fmt.Errorf("%s.contributor_audiences.%s: audience is also used for tier %s", field, repo, tier)
 			}
 		}
-		seen[aud] = repo
+		seen[aud] = "contributor_audiences." + repo
+	}
+	if err := c.validateContributorIdentities(field, seen, rest); err != nil {
+		return err
 	}
 	return c.validateContributorIdentity(field)
 }
@@ -172,6 +209,143 @@ func (c *ForgejoIntegrationConfig) validateContributorIdentity(field string) err
 	return nil
 }
 
+// validateContributorIdentities checks contributor_identities: each map key is
+// a valid hive contributor login, each Forgejo login is valid and distinct from
+// the shared contributor_login and from every other identity, and no audience
+// is shared with a tier, REST or another contributor repository. seen carries
+// the audiences already claimed by contributor_audiences and is extended here.
+func (c *ForgejoIntegrationConfig) validateContributorIdentities(field string, seen map[string]string, rest string) error {
+	if len(c.ContributorIdentities) == 0 {
+		return nil
+	}
+	byKey := make(map[string]string, len(c.ContributorIdentities))
+	byLogin := make(map[string]string, len(c.ContributorIdentities))
+	for contributor, ident := range c.ContributorIdentities {
+		key := strings.TrimSpace(contributor)
+		if key == "" || key != contributor || strings.ContainsAny(key, " \t\r\n/\\?#%") {
+			return fmt.Errorf("%s.contributor_identities: invalid contributor login %q", field, contributor)
+		}
+		if other, ok := byKey[strings.ToLower(key)]; ok {
+			return fmt.Errorf("%s.contributor_identities: contributor %s is listed twice (%s and %s)", field, key, other, contributor)
+		}
+		byKey[strings.ToLower(key)] = key
+
+		login := strings.TrimSpace(ident.Login)
+		if login == "" || login != ident.Login || strings.ContainsAny(login, " \t\r\n/") {
+			return fmt.Errorf("%s.contributor_identities.%s.login: invalid Forgejo login %q", field, key, ident.Login)
+		}
+		if shared := strings.TrimSpace(c.ContributorLogin); shared != "" && strings.EqualFold(login, shared) {
+			return fmt.Errorf("%s.contributor_identities.%s.login: %q is contributor_login, the shared identity; a per-contributor identity needs its own Forgejo user", field, key, login)
+		}
+		if other, ok := byLogin[strings.ToLower(login)]; ok {
+			return fmt.Errorf("%s.contributor_identities: contributors %s and %s share Forgejo login %q", field, other, key, login)
+		}
+		byLogin[strings.ToLower(login)] = key
+
+		for repo, value := range ident.Audiences {
+			if !validForgejoOwnerRepo(repo) {
+				return fmt.Errorf("%s.contributor_identities.%s.audiences: invalid owner/repo %q", field, key, repo)
+			}
+			aud := strings.TrimSpace(value)
+			if aud == "" {
+				return fmt.Errorf("%s.contributor_identities.%s.audiences.%s: audience is empty", field, key, repo)
+			}
+			holder := "contributor_identities." + key + "." + repo
+			if other, ok := seen[aud]; ok {
+				return fmt.Errorf("%s.contributor_identities.%s.audiences.%s: audience is also used by %s", field, key, repo, other)
+			}
+			if aud == rest && rest != "" {
+				return fmt.Errorf("%s.contributor_identities.%s.audiences.%s: audience is also used for REST", field, key, repo)
+			}
+			for tier, tierAud := range c.Audiences {
+				if aud == strings.TrimSpace(tierAud) {
+					return fmt.Errorf("%s.contributor_identities.%s.audiences.%s: audience is also used for tier %s", field, key, repo, tier)
+				}
+			}
+			seen[aud] = holder
+		}
+	}
+	return nil
+}
+
+// ContributorIdentityFor resolves the Forgejo identity a contributor's task
+// credential for repo must act as.
+//
+// mapped is false when the contributor has no contributor_identities entry and
+// RequireContributorIdentity is off: the caller then uses the shared
+// ContributorLogin and contributor_audiences, which is the pre-#20827
+// behavior. err is non-nil when the task must be refused: the contributor is
+// mapped but the identity has no audience for repo, or the contributor has no
+// entry while RequireContributorIdentity is on.
+func (c *ForgejoIntegrationConfig) ContributorIdentityFor(repo, contributor string) (login, audience string, mapped bool, err error) {
+	if c == nil {
+		return "", "", false, nil
+	}
+	contributor = strings.TrimSpace(contributor)
+	key, ok := c.ContributorIdentityKey(contributor)
+	if !ok {
+		if c.RequireContributorIdentity {
+			return "", "", false, fmt.Errorf("no Forgejo contributor identity for %q; add forgejo.integration.contributor_identities.%s or turn off require_contributor_identity", contributor, contributor)
+		}
+		return "", "", false, nil
+	}
+	ident := c.ContributorIdentities[key]
+	login = strings.TrimSpace(ident.Login)
+	audience = strings.TrimSpace(ident.Audiences[repo])
+	if audience == "" {
+		return "", "", true, fmt.Errorf("contributor %q is mapped to Forgejo user %q but has no audience for repository %q; add forgejo.integration.contributor_identities.%s.audiences.%s", contributor, login, repo, contributor, repo)
+	}
+	return login, audience, true, nil
+}
+
+// ContributorIdentityKey returns the contributor_identities key for a hive
+// contributor login, matched case-insensitively as ContributorIdentityFor
+// matches it; ok is false when the contributor has no entry.
+func (c *ForgejoIntegrationConfig) ContributorIdentityKey(contributor string) (string, bool) {
+	contributor = strings.TrimSpace(contributor)
+	if c == nil || contributor == "" {
+		return "", false
+	}
+	for key := range c.ContributorIdentities {
+		if strings.EqualFold(strings.TrimSpace(key), contributor) {
+			return key, true
+		}
+	}
+	return "", false
+}
+
+// ContributorIdentityLogins lists every per-contributor Forgejo login, for the
+// sweeps and claim gate that must treat contributor identities as relay
+// accounts rather than trusted people. The shared ContributorLogin is not
+// included; callers that need it add it separately.
+func (c *ForgejoIntegrationConfig) ContributorIdentityLogins() []string {
+	if c == nil {
+		return nil
+	}
+	out := make([]string, 0, len(c.ContributorIdentities))
+	for _, ident := range c.ContributorIdentities {
+		if login := strings.TrimSpace(ident.Login); login != "" {
+			out = append(out, login)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// HasContributorAudienceForRepo reports whether repo has any per-contributor
+// audience, used by the catalog when no shared audience exists.
+func (c *ForgejoIntegrationConfig) HasContributorAudienceForRepo(repo string) bool {
+	if c == nil {
+		return false
+	}
+	for _, ident := range c.ContributorIdentities {
+		if strings.TrimSpace(ident.Audiences[repo]) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // validForgejoOwnerRepo reports whether repo is a plain owner/repo.
 func validForgejoOwnerRepo(repo string) bool {
 	parts := strings.Split(repo, "/")
@@ -185,15 +359,26 @@ func validForgejoOwnerRepo(repo string) bool {
 // contributor credential is resolved.
 func (f ForgejoConfig) ValidateContributorLogin() error {
 	in := f.Integration
-	if in == nil || len(in.ContributorAudiences) == 0 {
+	if in == nil || (len(in.ContributorAudiences) == 0 && len(in.ContributorIdentities) == 0) {
 		return nil
 	}
 	hive := strings.TrimSpace(f.Login)
 	if hive == "" {
-		return fmt.Errorf("forgejo.login: required with forgejo.integration.contributor_audiences, so a contributor credential can be told apart from the hive's own user")
+		if len(in.ContributorAudiences) > 0 {
+			return fmt.Errorf("forgejo.login: required with forgejo.integration.contributor_audiences, so a contributor credential can be told apart from the hive's own user")
+		}
+		// A per-contributor-only configuration has no shared credential to
+		// tell apart; the hive's own login is resolved and checked when a
+		// credential is issued.
+		return nil
 	}
 	if strings.EqualFold(strings.TrimSpace(in.ContributorLogin), hive) {
 		return fmt.Errorf("forgejo.integration.contributor_login: %q is forgejo.login, the hive's own user; contributor integrations need a separate Forgejo user", in.ContributorLogin)
+	}
+	for contributor, ident := range in.ContributorIdentities {
+		if strings.EqualFold(strings.TrimSpace(ident.Login), hive) {
+			return fmt.Errorf("forgejo.integration.contributor_identities.%s.login: %q is forgejo.login, the hive's own user; contributor integrations need a separate Forgejo user", contributor, ident.Login)
+		}
 	}
 	return nil
 }

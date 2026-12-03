@@ -1133,18 +1133,3 @@ func agyHeadlessTurnShellCommand(hiveBinary, agyBinary, model, effort, promptFil
 	return fmt.Sprintf("printf '\\n%s\\n'; %s; echo %s",
 		agyHeadlessRunningMarker, strings.Join(args, " "), agyHeadlessReadyMarker)
 }
-
-// connectionMCPFlags builds MCP-related launch flags from connection configs.
-func connectionMCPFlags(conns []config.ConnectionConfig, backend string) string {
-	var flags string
-	for _, conn := range conns {
-		if conn.Type != "mcp" || conn.URI == "" {
-			continue
-		}
-		switch backend {
-		case "claude":
-			flags += fmt.Sprintf(" --mcp-server '%s'", conn.URI)
-		}
-	}
-	return flags
-}

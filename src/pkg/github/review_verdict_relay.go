@@ -202,8 +202,18 @@ func (c *Client) reviewedPRSnapshotFunc(ctx context.Context, req ReviewRequest) 
 		}
 		pr, err := reader.ReviewedPR(ctx, repo, req.Number)
 		if err != nil {
+			// Carry the error: without it the fleet feed saw only the bare
+			// message and could not tell a throttled 403/429, a revoked
+			// credential (401), a repo the installation cannot see (404) or a
+			// transient forge failure apart, so a run of them filed as
+			// unclassified_error_repeated (hivecommons/hive#21060). With the
+			// error attached the shared feed filters apply (rate limit dropped,
+			// 401 -> github_credentials_rejected) and a persistent non-throttle
+			// failure lands in github_fetch_transient. The verdict is still
+			// recorded; only the bound head and body digest are lost.
 			c.logger.Warn("review-request watcher: could not fetch PR to bind verdict head and body digest",
-				slog.String("repo", req.Repo), slog.Int("number", req.Number))
+				slog.String("repo", req.Repo), slog.Int("number", req.Number),
+				slog.String("error", err.Error()))
 			return snap
 		}
 		snap = reviewedPRSnapshot{

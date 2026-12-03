@@ -187,7 +187,7 @@ func (s *Server) buildHiveAdvisorQueue(status *StatusPayload, now time.Time) hiv
 			NeedsDecision:    labelsNeedDecision(labels),
 			CIFailing:        prCIFailing(pr),
 			FailingChecks:    append([]string(nil), pr.FailingChecks...),
-			Conflict:         pr.Mergeable == github.MergeableNo,
+			Conflict:         pr.Conflicting(),
 			VerdictBlocked:   item.verdict != nil && item.verdict.State == github.MergeVerdictBlocked,
 			VerdictReason:    verdictReason(item.verdict),
 			Lane:             item.info.Role,

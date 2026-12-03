@@ -2964,6 +2964,13 @@ func (b *boot) bootCollectorsWith(deps bootCollectorsDeps) {
 	// #20003: per-agent CODEX_HOME rollouts (/data/home/.codex-<agent>).
 	b.tokenCollector.SetCodexHomesRoot("/data/home")
 	b.tokenCollector.SetSandboxRunHistoryPath(crux.SandboxRunHistoryPath(crux.WorkDir()))
+	// ADR-0027 P2 (#21094): with the wire ledger enabled, the collector reads
+	// wire usage from the ledger instead of the cumulative sink files. The read
+	// only becomes active once the ledger file exists, so enabling the knob
+	// before any proxied traffic leaves totals unchanged.
+	if b.cfg.Tokens.WireLedgerEnabled(os.Getenv) {
+		b.tokenCollector.SetWireLedgerPath(tokens.WireLedgerPath(b.cfg.Data.MetricsDir))
+	}
 	tokenStop := make(chan struct{})
 	deps.startTokenCollector(b.tokenCollector, tokenStop)
 	b.cleanup.push(func() { close(tokenStop) })
@@ -4434,6 +4441,15 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 			rec := github.DirectWriteRefusedAuditRecord(agentName, kind, method, path, repo)
 			b.dashSrv.AuditLogRecord("system", rec.Action, rec.Detail, rec.Agent, rec.Repo, rec.Target)
 		})
+		// Uninspected-egress audit (#21080), observation only: one metadata
+		// row per tunnelled CONNECT and per plain-HTTP forward, written through
+		// the same hash-chained audit log. It never refuses or delays a
+		// connection; the proxy drops a failing write after logging it.
+		b.githubProxy.SetTunnelEgressAuditFunc(func(rec proxy.TunnelEgressRecord) error {
+			b.dashSrv.AuditLogRecordAt(rec.Start.UTC().Format(time.RFC3339), "system",
+				proxy.AuditActionProxyTunnelEgress, rec.Detail(), rec.Agent, "", 0)
+			return nil
+		})
 		// In-pod push sign-off check (#19297): on App-authored hives lanes
 		// commit as the App bot's noreply address (agentGitIdentity), so the
 		// proxy accepts it as the lane's identity alongside the
@@ -4513,6 +4529,13 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 		inferenceSink := tokens.NewInferenceSink(b.cfg.Data.MetricsDir, b.logger)
 		b.githubProxy.SetTokenSink(inferenceSink)
 		b.setInferenceSink(inferenceSink)
+		// ADR-0027 P1 (#21093): opt-in, metadata-only, append-only wire usage
+		// ledger. Off by default; nothing below runs unless the operator sets
+		// tokens.wire_ledger.enabled or HIVE_WIRE_USAGE_LEDGER. It is additive
+		// to the sink above and changes no total.
+		if b.cfg.Tokens.WireLedgerEnabled(os.Getenv) {
+			b.githubProxy.SetWireUsageLedger(proxy.NewFileWireUsageLedger(b.cfg.Data.MetricsDir, b.logger))
+		}
 		// Live Linear credential for agent requests — see
 		// spokeWire.linearCredentialResolver and proxy.injectLinearCredential.
 		b.githubProxy.SetLinearCredentialResolver(b.linearCredentialResolver)

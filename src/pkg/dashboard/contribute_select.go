@@ -1533,7 +1533,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 	// advertise tokens minted the same way (#2393 item 2). tokenMintedAt below
 	// arms the refresh ticker for the token we hand out here. C4: the token is
 	// scoped to the chosen issue's REPOSITORY, not the whole installation.
-	ghToken, err := h.mintTaskToken(chosen.forge, c.profile.TrustTier, chosen.repoFull)
+	ghToken, err := h.mintTaskToken(chosen.forge, c.profile.TrustTier, chosen.repoFull, c.profile.GitHubUsername)
 	if err != nil {
 		// #7775: the claim was committed before the mint; hand it back in full so
 		// the item is offerable again at once and no slot, lease or cooldown
@@ -1681,7 +1681,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 		Forge:      chosen.forge,
 		Host:       chosen.host,
 		ForgeURL:   chosen.forgeURL,
-		ForgeLogin: forgejoContributorLogin(h, chosen.forge),
+		ForgeLogin: forgejoContributorLogin(h, chosen.forge, chosen.repoFull, ownUsername),
 		// Source-aware identity (kubestellar/hive#4245). Additive: a GitHub
 		// assignment carries exactly the fields it always did, and these tell a
 		// relay working a Linear or Jira item what the item actually IS instead

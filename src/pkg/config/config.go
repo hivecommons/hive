@@ -103,8 +103,11 @@ type Config struct {
 	Notifications      NotificationsConfig `yaml:"notifications"`
 	Dashboard          DashboardConfig     `yaml:"dashboard"`
 	Data               DataConfig          `yaml:"data"`
-	Deployment         DeploymentConfig    `yaml:"deployment,omitempty" json:"deployment,omitempty"`
-	Knowledge          KnowledgeConfig     `yaml:"knowledge"`
+	// Tokens groups token-accounting knobs (ADR-0027). Every block is off by
+	// default; see TokensConfig.
+	Tokens     TokensConfig     `yaml:"tokens,omitempty" json:"tokens,omitempty"`
+	Deployment DeploymentConfig `yaml:"deployment,omitempty" json:"deployment,omitempty"`
+	Knowledge  KnowledgeConfig  `yaml:"knowledge"`
 	// Inbox routes voice-recorder items (Plaud, Wispr Flow) to spek RFCs or
 	// dibs from the dashboard Inbox.
 	Inbox InboxConfig `yaml:"inbox,omitempty" json:"inbox,omitempty"`
@@ -348,8 +351,10 @@ type WorkflowConfig struct {
 	LabelGC *bool `yaml:"label_gc,omitempty" json:"label_gc,omitempty"`
 	// StickyLabelRemoval keeps a bound model's whose-turn label off an item
 	// once a person removes it, until the item's workflow state changes or a
-	// new commit lands (hivecommons/hive#20979). nil means true; false makes
-	// the stage engine re-add a removed label on its next pass. Applied live.
+	// new commit lands (hivecommons/hive#20979). The setting is a boolean
+	// with no mode: the override clears on whichever of those two happens
+	// first. nil means true; false makes the stage engine re-add a removed
+	// label on its next pass. Applied live.
 	StickyLabelRemoval *bool `yaml:"sticky_label_removal,omitempty" json:"sticky_label_removal,omitempty"`
 	// Marketplace configures the spoke's view of the hub workflow catalogue
 	// (hivecommons/hive#17620 phase 7).

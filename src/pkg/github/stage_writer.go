@@ -99,6 +99,12 @@ func (c *Client) StageReconciler(store *stagelabels.Store, opts *stageengine.Opt
 		// same bound model as the sweeps (hivecommons/hive#18434).
 		c.SetStageWorkflowFor(o.WorkflowFor)
 	}
+	if o.StickyRemovalActor == nil {
+		// Attribute a manual whose-turn label removal to its timeline actor
+		// (hivecommons/hive#20979) through this client's existing read
+		// permissions.
+		o.StickyRemovalActor = c.stickyRemovalActor
+	}
 	r := stageengine.New(o)
 	if c.stageEngines == nil {
 		c.stageEngines = map[*stagelabels.Store]stageengine.Reconciler{}
