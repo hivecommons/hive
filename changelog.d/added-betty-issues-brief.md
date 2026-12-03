@@ -1,1 +1,0 @@
-- Meetings: Betty now answers "what issues are open right now?" with the list, not just the count - the actionable issues (the queue the hive works), highest priority first then newest, each with its priority, age and assignees, up to six then "and N more". Read in-process from the same status snapshot the Overview uses; no new endpoint, no extra GitHub calls.

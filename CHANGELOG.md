@@ -11,6 +11,15 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-03 (v5.427.0)
+
+### Added
+
+- Meetings: Betty now answers "what issues are open right now?" with the list, not just the count - the actionable issues (the queue the hive works), highest priority first then newest, each with its priority, age and assignees, up to six then "and N more". Read in-process from the same status snapshot the Overview uses; no new endpoint, no extra GitHub calls.
+- Meetings: Betty can now answer meeting-history questions ("what happened in the last meeting?", "what did we decide?") from the hive's own meeting store - the ended meetings with their titles, days and outcomes, plus their notes. The whole source is opt-in through `meetings.persona.meeting_history` (off by default: nothing of one meeting, not even its title or outcome, is quoted to another meeting's participants).
+- Meetings: Betty now answers merge-pipeline questions ("what's ready to merge?", "what does the merge pipeline look like?") from the hive's live state - the PRs the merge sweep found eligible, the ones held back with the reason the hive holds (CI, review, conflicts, draft, the verdict's own words), and the PRs no verdict is recorded for yet counted apart. Read in-process from the same status snapshot the Overview uses; no new endpoint, no extra GitHub calls.
+- Meetings: Betty now answers "what repos does this hive manage?" from the hive's live state - the managed repositories, largest open backlog first, each with its open issues and PRs, still-syncing and last-good counts worded as such, and reference repositories counted separately. Read in-process from the same status snapshot the Overview uses; no new endpoint, no extra GitHub calls.
+
 ## 2026-12-03 (v5.426.2)
 
 ### Changed
