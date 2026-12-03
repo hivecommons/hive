@@ -437,3 +437,23 @@ func TestK8sScalerSurfacesAPIError(t *testing.T) {
 		t.Fatalf("Scale error = %v, want an HTTP 403 error", err)
 	}
 }
+
+// A long error body is quoted only up to maxErrorBody bytes.
+func TestK8sScalerTruncatesLongErrorBodies(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, strings.Repeat("x", maxErrorBody*2), http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+	tokenPath := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(tokenPath, []byte("tok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := &K8sScaler{Deployment: "hive", Namespace: "ns", BaseURL: srv.URL, TokenPath: tokenPath, Client: srv.Client()}
+	err := s.Scale(context.Background(), 1)
+	if err == nil {
+		t.Fatal("Scale succeeded against a 500")
+	}
+	if len(err.Error()) > maxErrorBody+200 {
+		t.Fatalf("error was not truncated: %d bytes", len(err.Error()))
+	}
+}

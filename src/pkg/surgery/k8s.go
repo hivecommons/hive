@@ -15,14 +15,17 @@ import (
 	"time"
 )
 
-const (
-	// In-cluster API defaults. These are vars so tests can point the scaler at
-	// an httptest server without touching the real service-account files.
+// In-cluster API defaults. These are vars (not consts) so tests can point the
+// scaler at an httptest server without touching the real service-account
+// files; production never reassigns them.
+var (
 	inClusterAPIBaseURL = "https://kubernetes.default.svc"
 	inClusterTokenPath  = "/var/run/secrets/kubernetes.io/serviceaccount/token" // #nosec G101 -- a service-account file path, not a credential
 	inClusterCAPath     = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
 	inClusterNSFilePath = "/var/run/secrets/kubernetes.io/serviceaccount/namespace"
+)
 
+const (
 	// k8sRequestTimeout bounds one Deployment GET or PATCH. It matches the
 	// self-upgrade path: admission webhooks can hold a PATCH for their own
 	// 10s default, and a shorter deadline hides the real error.
