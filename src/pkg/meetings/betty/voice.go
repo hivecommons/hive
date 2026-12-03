@@ -54,7 +54,18 @@ func (p phrases) unsourcedText() string {
 // localized phrases by primary language subtag; English is the fallback.
 var localized = map[string]phrases{
 	"en": {
-		acks:      []string{"Let me check on that.", "One moment.", "Let me find out.", "Let me see."},
+		acks: []string{
+			"Let me check on that.",
+			"One moment.",
+			"Let me find out.",
+			"Let me see.",
+			"Working on it.",
+			"Give me a second.",
+			"Checking that now.",
+			"On it.",
+			"Hmm, let me look.",
+			"Good one - looking it up.",
+		},
 		digIn:     "I'll dig into that and report back.",
 		digged:    "I dug into %q: %s",
 		failed:    "I couldn't look that up: %s.",
