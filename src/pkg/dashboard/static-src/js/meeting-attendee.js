@@ -320,6 +320,7 @@
         '<div class="meetings-settings-grid">' + types + '</div>' +
         '<label>Default repo<select class="kb-search-box mt-2" data-ma-actions="default_repo">' + repoOpts + '</select></label>' +
         '<label class="inbox-toggle"><input type="checkbox" data-ma-actions="auto_knowledge"' + ((a.auto_approve || {}).knowledge ? ' checked' : '') + '> Save knowledge notes without approval (issues, RFCs and Spek sessions always wait)</label>' +
+        '<label class="inbox-toggle"><input type="checkbox" data-ma-actions="spek_jam"' + (a.spek_jam ? ' checked' : '') + '> Run approved Spek sessions as shared jam sessions: the room watches the session live in Sessions, Betty relays its turns into the meeting and answers back into it (needs Sessions on)</label>' +
         env + '<div class="hive-dialog-error" role="alert" data-ma-actions-error></div>' +
         '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="maSaveActions">Save action requests</button></section>';
     }
@@ -331,7 +332,8 @@
         enabled: !!(q('[data-ma-actions="enabled"]') || {}).checked,
         types: types,
         default_repo: (q('[data-ma-actions="default_repo"]') || {}).value || '',
-        auto_approve: { knowledge: !!(q('[data-ma-actions="auto_knowledge"]') || {}).checked }
+        auto_approve: { knowledge: !!(q('[data-ma-actions="auto_knowledge"]') || {}).checked },
+        spek_jam: !!(q('[data-ma-actions="spek_jam"]') || {}).checked
       };
     }
 

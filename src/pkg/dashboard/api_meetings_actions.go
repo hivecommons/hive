@@ -161,6 +161,10 @@ type MeetingsActionsSettingsView struct {
 	AutoApprove          map[string]bool `json:"auto_approve"`
 	// AutoApprovable are the types auto_approve may turn on (knowledge).
 	AutoApprovable []string `json:"auto_approvable"`
+	// SpekJam runs approved Spek sessions as shared jam sessions (the
+	// Betty ↔ Spek relay); SpekJamVendor is the CLI they run.
+	SpekJam       bool   `json:"spek_jam"`
+	SpekJamVendor string `json:"spek_jam_vendor"`
 	// EnvOverrides names the HIVE_MEETINGS_PERSONA_ACTIONS_* variables
 	// that are set and win over a saved value.
 	EnvOverrides []string `json:"env_overrides"`
@@ -169,16 +173,19 @@ type MeetingsActionsSettingsView struct {
 // MeetingsActionsSettingsRequest is PUT /api/meetings/actions/settings:
 // omitted fields are kept.
 type MeetingsActionsSettingsRequest struct {
-	Enabled     *bool           `json:"enabled,omitempty"`
-	Types       *[]string       `json:"types,omitempty"`
-	DefaultRepo *string         `json:"default_repo,omitempty"`
-	AutoApprove map[string]bool `json:"auto_approve,omitempty"`
+	Enabled       *bool           `json:"enabled,omitempty"`
+	Types         *[]string       `json:"types,omitempty"`
+	DefaultRepo   *string         `json:"default_repo,omitempty"`
+	AutoApprove   map[string]bool `json:"auto_approve,omitempty"`
+	SpekJam       *bool           `json:"spek_jam,omitempty"`
+	SpekJamVendor *string         `json:"spek_jam_vendor,omitempty"`
 }
 
 // meetingsActionsEnv are the env overrides the settings view reports.
 var meetingsActionsEnv = []string{
 	config.MeetingsActionsEnabledEnv, config.MeetingsActionsTypesEnv,
 	config.MeetingsActionsDefaultRepoEnv, config.MeetingsActionsAutoApproveKnowledgeEnv,
+	config.MeetingsActionsSpekJamEnv, config.MeetingsActionsSpekJamVendorEnv,
 }
 
 func meetingsActionsSettingsView(cfg *config.Config, getenv func(string) string) MeetingsActionsSettingsView {
@@ -188,7 +195,9 @@ func meetingsActionsSettingsView(cfg *config.Config, getenv func(string) string)
 		Enabled: res.Enabled, Types: append([]string{}, res.Types...), AllTypes: append([]string{}, config.MeetingsActionTypes...),
 		DefaultRepo: a.DefaultRepo, EffectiveDefaultRepo: cfg.MeetingsActionDefaultRepo(),
 		Repos: append([]string{}, cfg.MeetingsActionRepos()...), AutoApprove: res.AutoApprove,
-		AutoApprovable: []string{config.MeetingsActionKnowledge}, EnvOverrides: []string{},
+		AutoApprovable: []string{config.MeetingsActionKnowledge},
+		SpekJam:        res.SpekJam, SpekJamVendor: a.SpekJamVendor,
+		EnvOverrides: []string{},
 	}
 	for _, k := range meetingsActionsEnv {
 		if strings.TrimSpace(getenv(k)) != "" {
@@ -257,6 +266,17 @@ func (s *Server) handleMeetingsActionsSettingsPut(w http.ResponseWriter, r *http
 		}
 		next.AutoApprove = auto
 	}
+	if req.SpekJam != nil {
+		v := *req.SpekJam
+		next.SpekJam = &v
+	}
+	if req.SpekJamVendor != nil {
+		v := strings.ToLower(strings.TrimSpace(*req.SpekJamVendor))
+		if v == "" {
+			v = config.DefaultMeetingsSpekJamVendor
+		}
+		next.SpekJamVendor = v
+	}
 	if err := next.Validate(); err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
@@ -269,7 +289,8 @@ func (s *Server) handleMeetingsActionsSettingsPut(w http.ResponseWriter, r *http
 	view := meetingsActionsSettingsView(s.deps.Config, os.Getenv)
 	auto := meetingsAutoApproved(view.AutoApprove)
 	s.auditFromRequest(r, "meetings_actions_settings", auditDetail("enabled", boolString(view.Enabled),
-		"types", strings.Join(view.Types, ","), "default_repo", view.EffectiveDefaultRepo, "auto_approve", strings.Join(auto, ",")), "")
+		"types", strings.Join(view.Types, ","), "default_repo", view.EffectiveDefaultRepo, "auto_approve", strings.Join(auto, ","),
+		"spek_jam", boolString(view.SpekJam)), "")
 	jsonResponse(w, view)
 }
 

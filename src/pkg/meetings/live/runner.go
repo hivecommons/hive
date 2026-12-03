@@ -57,6 +57,9 @@ type Options struct {
 	// PersonaName names the attendee in hive's notices when no persona
 	// engine runs; empty means "Hive".
 	PersonaName string
+	// Jam relays meeting speech into a shared design session (the
+	// dashboard's SendJamInput, jam.go); nil leaves the jam relay off.
+	Jam JamRelay
 	// IsLeave reports a leave command (the persona's leave phrases); nil
 	// means meetings.IsLeaveCommand.
 	IsLeave func(text string) bool
@@ -95,6 +98,9 @@ type Runner struct {
 
 	// actions builds each meeting's draft sink (actions.go, #18406).
 	actions actionsHook
+	// jamRelay is the shared-design-session relay (jam.go), set after the
+	// runner is built.
+	jamRelay jamRelayHolder
 }
 
 // NewRunner builds a runner. Start subscribes it to meeting updates.
