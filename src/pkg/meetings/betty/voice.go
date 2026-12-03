@@ -138,7 +138,7 @@ var localized = map[string]phrases{
 		oneOnOneEnter: "Ora siamo solo noi; rispondo direttamente.",
 		oneOnOneLeave: "Sono arrivate altre persone; chiamami per nome quando ti servo.",
 		pausedAck:     "Va bene, sto ascoltando.",
-		rateLimited:   "Il mio accesso al modello è limitato per qualche minuto; userò quello che ho.",
+		rateLimited:   "Il mio accesso al modello ha un limite per qualche minuto; userò quello che ho.",
 	},
 }
 

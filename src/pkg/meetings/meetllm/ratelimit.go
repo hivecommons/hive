@@ -57,7 +57,8 @@ func (e *RateLimitError) Is(target error) bool { return target == ErrRateLimited
 
 // IsRateLimited reports whether err is a rate-limit failure.
 func IsRateLimited(err error) bool {
-	return err != nil && errors.As(err, new(*RateLimitError))
+	var rl *RateLimitError
+	return errors.As(err, &rl)
 }
 
 // RateLimitReset returns the reset time a rate-limit error named, or the
