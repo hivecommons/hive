@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-03 (v5.426.2)
+
+### Changed
+
+- images: bump claude 2.1.334 -> 2.1.335 (#21192)
+
 ## 2026-12-03 (v5.426.1)
 
 ### Fixed
