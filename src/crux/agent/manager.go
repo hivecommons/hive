@@ -613,6 +613,7 @@ type Manager struct {
 	claudeAuthToken           string
 	claudeOperatorToken       string                   // HIVE_CLAUDE_OAUTH_TOKEN, read once at construction; a dashboard sign-in never replaces it
 	claudeOperatorModeLogOnce sync.Once                // one-time "re-bridge and watchdog suspended" log for operator-token mode (claude_operator_token_mode.go)
+	plukLogsDirDeniedWarned   atomic.Bool              // errPlukLogsDirDenied already reported at WARN (pluk_dirs.go, #21173)
 	claudeSharedRefresh       claudeSharedRefreshState // hive's own refresh of the shared Claude login (claude_shared_refresh.go)
 	sessionLogins             sessionLoginCache        // user-session login copies already judged (usersession_login.go)
 	uidMap                    *UIDMap
