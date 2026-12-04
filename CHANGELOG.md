@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-04 (v5.436.4)
+
+### Fixed
+
+- The auto-merge sweeps now skip a configured repository that GitHub reports as not found instead of failing the whole pass and raising a repeated self-report.
+
 ## 2026-12-04 (v5.436.3)
 
 ### Fixed
