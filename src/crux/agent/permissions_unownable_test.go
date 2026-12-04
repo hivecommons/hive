@@ -16,7 +16,7 @@ import (
 // kicks minted ~4096 such paths and the per-path deduper warned once for each
 // of them before saturating.
 
-const unownableSummaryMsg = "permissions watcher: entries owned by another uid need a chown this process cannot perform; skipped without retrying"
+const unownableSummaryMsg = "permissions watcher: entries need a chown this process cannot perform (owned by another uid, or regroup not permitted); skipped without retrying"
 
 // foreignOwnedEntry creates a regular file and returns a FileInfo that reports
 // it as owned by a uid this process is not, with a gid that is not NodeGID, so
@@ -159,7 +159,7 @@ func TestUnownableTallyOneSummaryPerTickAtMost(t *testing.T) {
 	if got := h.count(slog.LevelWarn, unownableSummaryMsg, ""); got != 3 {
 		t.Errorf("summary WARN logged %d times, want 3", got)
 	}
-	if got := h.count(slog.LevelDebug, "permissions watcher: entries owned by another uid skipped (unchanged)", ""); got != 4 {
+	if got := h.count(slog.LevelDebug, "permissions watcher: entries needing an unperformable chown skipped (unchanged)", ""); got != 4 {
 		t.Errorf("summary DEBUG logged %d times, want 4", got)
 	}
 	u.mu.Lock()

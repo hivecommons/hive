@@ -612,7 +612,7 @@ func fixEntry(path string, fi os.FileInfo, logger *slog.Logger) {
 	}
 	if needsChown {
 		if err := entryChown(f, newUID, NodeGID); err != nil {
-			if errors.Is(err, fs.ErrNotExist) || permChownGaveUp.spend(path, stat.Uid, stat.Gid) {
+			if !errors.Is(err, fs.ErrPermission) || permChownGaveUp.spend(path, stat.Uid, stat.Gid) {
 				warnDeduped(logger, "chown", "permissions watcher: chown failed", path, err)
 			} else {
 				permUnownable.skipped(path)

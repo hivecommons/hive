@@ -96,11 +96,11 @@ func (u *unownableTally) flush(logger *slog.Logger) bool {
 		"hint", unownableHint,
 	}
 	if warn {
-		logger.Warn("permissions watcher: entries owned by another uid need a chown this process cannot perform; skipped without retrying",
+		logger.Warn("permissions watcher: entries need a chown this process cannot perform (owned by another uid, or regroup not permitted); skipped without retrying",
 			append(attrs, "note", "one summary per tick; logged at debug until the count doubles or the condition clears")...)
 		return true
 	}
-	logger.Debug("permissions watcher: entries owned by another uid skipped (unchanged)", attrs...)
+	logger.Debug("permissions watcher: entries needing an unperformable chown skipped (unchanged)", attrs...)
 	return false
 }
 
