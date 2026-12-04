@@ -843,12 +843,4 @@ agents.<key>.sandbox.substrate.broker.token_lifetime_s # TODO #17933 (phase-3 br
 tokens.wire_ledger.enabled # TODO #21093 (ADR-0027 P1 observation ledger: operator-only, edited in hive.yaml or HIVE_WIRE_USAGE_LEDGER; no Settings control yet)
 meetings.llm.backend_fallback # config/env-only until a Settings control lands; rate-limit fallback hardening (hivecommons/hive#21249)
 meetings.llm.rate_limit_cooldown_s # see meetings.llm.backend_fallback
-meetings.persona.improve.enabled # config/env-only: Betty continual-improvement loop, edited in hive.yaml or HIVE_MEETINGS_PERSONA_IMPROVE_*
-meetings.persona.improve.interval_hours # see meetings.persona.improve.enabled
-meetings.persona.improve.window_days # see meetings.persona.improve.enabled
-meetings.persona.improve.backoff_days # see meetings.persona.improve.enabled
-meetings.persona.improve.max_per_pass # see meetings.persona.improve.enabled
-meetings.persona.improve.max_per_day # see meetings.persona.improve.enabled
-meetings.persona.improve.min_evidence # see meetings.persona.improve.enabled
-meetings.persona.improve.slow_ms # see meetings.persona.improve.enabled
-meetings.persona.improve.repo # see meetings.persona.improve.enabled
+meetings.persona.improve.enabled # config/env-only: turns Betty's continual-improvement loop on or off in hive.yaml or HIVE_MEETINGS_PERSONA_IMPROVE_ENABLED; its knobs are edited in Settings, Meeting attendee (#21359)
