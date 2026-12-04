@@ -135,6 +135,10 @@ type Signal struct {
 	// ResearchTruncated marks a follow-up whose summary was cut off or
 	// unusable (the voice meeting spoke a mid-word answer at 26 s).
 	ResearchTruncated bool `json:"research_truncated,omitempty"`
+	// ResearchTruncatedReason is the research agent's structured truncation
+	// reason ("no_summary", "length_ceiling") when it flagged the result;
+	// empty when truncation was inferred from the summary's text.
+	ResearchTruncatedReason string `json:"research_truncated_reason,omitempty"`
 	// Qualifiers are the location/entity words in a direct-source question
 	// ("carmel", "ny"), so a wrong resolution (Carmel, Indiana for Carmel,
 	// NY) is visible as evidence.

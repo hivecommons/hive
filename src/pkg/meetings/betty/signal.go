@@ -169,10 +169,11 @@ func (e *Engine) recordAction(text string, now time.Time) {
 
 // recordFollowUpTurn records a deep-dive follow-up: its real latency from
 // the question being heard, and whether the research pipeline returned no
-// usable answer (the gap classifier's researchGapReason, gaps.go). A
+// usable answer (the gap classifier's researchResultGapReason: the research
+// agent's truncation flag first, the summary's text as the fallback). A
 // truncated or "found nothing" research summary is a pipeline outcome, not
 // a knowledge gap, and clusters apart.
-func (e *Engine) recordFollowUpTurn(query, summary string, voice bool, latency time.Duration) {
+func (e *Engine) recordFollowUpTurn(query string, res ResearchResult, voice bool, latency time.Duration) {
 	if e.d.Turns == nil {
 		return
 	}
@@ -180,7 +181,7 @@ func (e *Engine) recordFollowUpTurn(query, summary string, voice bool, latency t
 	if voice {
 		mode = improve.ModeVoice
 	}
-	unusable := researchGapReason(summary) != ""
+	unusable := researchResultGapReason(res) != ""
 	outcome := improve.OutcomeAnswered
 	if unusable {
 		outcome = improve.OutcomeResearchTruncated
@@ -189,6 +190,7 @@ func (e *Engine) recordFollowUpTurn(query, summary string, voice bool, latency t
 		At: e.d.Now(), Intent: improve.IntentQuestion, Question: improve.NormalizeQuestion(query),
 		Source: improve.SourceResearch, Mode: mode, Outcome: outcome,
 		FollowUpLatencyMS: latency.Milliseconds(), ResearchTruncated: unusable,
+		ResearchTruncatedReason: res.TruncatedReason,
 	})
 }
 

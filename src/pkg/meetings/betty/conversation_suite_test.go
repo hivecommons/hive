@@ -521,11 +521,25 @@ func TestConversationSeededResearchTruncationIsItsOwnOutcome(t *testing.T) {
 	r.e.FollowUpInAt("What sources do you have access to?",
 		"The research summary came through cut off, so I don't have a usable answer to share yet.", false, 24*time.Second)
 	sig := rec.waitFor(t, func(s improve.Signal) bool { return s.ResearchTruncated })
-	if sig.Outcome != improve.OutcomeResearchTruncated || sig.FollowUpLatencyMS != 24000 {
+	if sig.Outcome != improve.OutcomeResearchTruncated || sig.FollowUpLatencyMS != 24000 || sig.ResearchTruncatedReason != "" {
 		t.Fatalf("truncated follow-up shape %+v", sig)
 	}
 	if sig.Mode != improve.ModeChat {
 		t.Fatalf("mode %q", sig.Mode)
+	}
+}
+
+func TestConversationFlaggedResearchTruncationNeedsNoText(t *testing.T) {
+	// hivecommons/hive#21358: the research agent's structured flag decides,
+	// not the summary's wording.
+	rec := &capturedTurns{}
+	r := newRigWith(t, testSettings(), answerLLM(), func(d *Deps) { d.Turns = rec })
+	r.e.FollowUpResult("What sources do you have access to?", ResearchResult{
+		Summary: "Betty can read the meeting notes and the docs.", Truncated: true, TruncatedReason: "length_ceiling", TruncatedLimit: 500,
+	}, true, 26*time.Second)
+	sig := rec.waitFor(t, func(s improve.Signal) bool { return s.ResearchTruncated })
+	if sig.Outcome != improve.OutcomeResearchTruncated || sig.ResearchTruncatedReason != "length_ceiling" || sig.Mode != improve.ModeVoice {
+		t.Fatalf("flagged follow-up shape %+v", sig)
 	}
 }
 
