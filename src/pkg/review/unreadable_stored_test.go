@@ -69,7 +69,7 @@ func seedPreUpgradeVerdict(t *testing.T, reportDir, artifactPath string, reports
 	}
 	for _, r := range reports {
 		agg.Perspectives[r.Perspective] = r.Verdict
-		if s := strings.TrimSpace(r.Summary); s != "" {
+		if s := humanSummaryReason(r); s != "" {
 			agg.HumanSummaries = append(agg.HumanSummaries, s)
 		}
 	}
