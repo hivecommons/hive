@@ -136,6 +136,8 @@ vendor quota shows "Busy, try again in N seconds" and the docs link.
 
 ## Using the panel
 
+A self-hosted hive with no hub link shows **Ask Hive** in the Help menus even with Ask off. It opens a note: register the hive with the Hive Commons hub (Settings, Hub) to use it; the key stays on the hub. Operators with their own Kapa.ai key set `ask.kapa.*` in `hive.yaml`.
+
 With Ask on, the hive dashboard shows **Ask Hive** in the Help menu, right
 after Getting started: in the top bar **? Help** menu and in the sidebar
 **Help** group. The hive dashboard header has no separate **Ask** button; the

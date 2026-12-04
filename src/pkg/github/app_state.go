@@ -300,6 +300,12 @@ type AppAuthDiagnosis struct {
 	Account string
 	// ExpectedAccount is the org/user this hive targets.
 	ExpectedAccount string
+	// AccountType is "User" or "Organization" for the installation account;
+	// it picks the personal or organization settings URL form. Empty keeps
+	// the organization form.
+	AccountType string
+	// AppSlug names the App for its Permissions & events page link.
+	AppSlug string
 	// InstallationID is the installation this hive is configured to use.
 	InstallationID int64
 	// IssuesPerm is the granted issues permission, when the installation

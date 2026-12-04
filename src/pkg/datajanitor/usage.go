@@ -3,9 +3,11 @@ package datajanitor
 import (
 	"errors"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -21,9 +23,34 @@ type Usage struct {
 	// that guard is disabled.
 	FilesPercent float64   `json:"files_percent,omitempty"`
 	Source       string    `json:"source"`            // "cephfs", "statfs" or "walk"
-	Partial      bool      `json:"partial,omitempty"` // walk stopped at the file cap
+	Partial      bool      `json:"partial,omitempty"` // walk stopped at the file cap or time budget
 	MeasuredAt   time.Time `json:"measured_at"`
+	// SharedFS is true when the data root is not its own mount: statfs then
+	// describes a filesystem that also holds the OS and other projects, so
+	// bytes are the host's and files are counted from the data tree only.
+	SharedFS bool `json:"shared_fs,omitempty"`
+	// RelabelApplies is true when the per-file SELinux relabel at pod start
+	// is relevant: a CephFS or network mount, or a dedicated volume under
+	// Kubernetes. Only then does the file guard talk about relabeling.
+	RelabelApplies bool `json:"relabel_applies,omitempty"`
+	// FileGuard is set when the file-count guard cannot be evaluated and is
+	// skipped; Files is then not meaningful.
+	FileGuard string `json:"file_guard,omitempty"`
 }
+
+// FileGuardNotApplicable is the FileGuard status when the filesystem is
+// shared with the host and the data tree could not be counted.
+const FileGuardNotApplicable = "filesystem shared; file guard not applicable"
+
+// WalkBudget bounds how long the data-tree file count may run, so a shared
+// host disk with millions of files cannot stall every guard check.
+const WalkBudget = 20 * time.Second
+
+// walkClockEvery is how many entries pass between time-budget checks.
+const walkClockEvery = 1024
+
+// inKubernetes is a seam for tests.
+var inKubernetes = func() bool { return os.Getenv("KUBERNETES_SERVICE_HOST") != "" }
 
 // Usage sources.
 const (
@@ -69,6 +96,10 @@ type fsStat struct {
 	// share between many exports, so UsedInodes is not this hive's file
 	// count.
 	Network bool
+	// Shared is true when root is not its own mount (same st_dev as its
+	// parent directory), so statfs describes a filesystem shared with
+	// everything else on the host.
+	Shared bool
 }
 
 // maxInt64 bounds the statfs arithmetic. Some network exports report totals or
@@ -118,11 +149,33 @@ var statfs = func(path string) (fsStat, error) {
 	bsize := uint64(st.Bsize) //nolint:gosec // block size is positive
 	used := satSub(st.Blocks, st.Bfree)
 	return fsStat{
+		Shared:     !isOwnMount(path),
 		TotalBytes: satMul(st.Blocks, bsize),
 		UsedBytes:  satMul(uint64(used), bsize), //nolint:gosec // satSub is non-negative
 		UsedInodes: satSub(st.Files, st.Ffree),
 		Network:    isNetworkFS(uint32(st.Type)), //nolint:gosec // fs magic is 32 bits
 	}, nil
+}
+
+// isOwnMount reports whether path is the root of its own filesystem, by
+// comparing its device with its parent's. When either cannot be read it
+// answers true, which keeps the whole-filesystem count.
+func isOwnMount(path string) bool {
+	abs, err := filepath.Abs(path)
+	if err != nil || abs == filepath.Dir(abs) {
+		return true
+	}
+	a, errA := os.Stat(abs)
+	b, errB := os.Stat(filepath.Dir(abs))
+	if errA != nil || errB != nil {
+		return true
+	}
+	sa, okA := a.Sys().(*syscall.Stat_t)
+	sb, okB := b.Sys().(*syscall.Stat_t)
+	if !okA || !okB {
+		return true
+	}
+	return sa.Dev != sb.Dev
 }
 
 // MeasureUsage sizes root. On CephFS it reads the recursive xattrs. On a
@@ -131,7 +184,12 @@ var statfs = func(path string) (fsStat, error) {
 // tree for the file count: statfs inodes on NFS/SMB describe the exported
 // filesystem, and one server can export many PVCs from the same filesystem, so
 // every hive on it would report the same count and trip the file guard
-// together. Only when statfs fails does it walk for both. Capacity comes from
+// together. The same applies when root is not its own mount (a plain
+// directory on a host disk): statfs inodes then include the OS and every other
+// project, and no janitor rule can lower them. The walk is bounded by maxFiles
+// and WalkBudget; if it cannot run, the file guard is skipped for that
+// measurement instead of using the host-wide count. Only when statfs fails
+// does it walk for both. Capacity comes from
 // capacityOverride, then the CephFS quota, then statfs.
 func MeasureUsage(root string, capacityOverride, maxFiles int64, now time.Time) (Usage, error) {
 	u := Usage{MeasuredAt: now}
@@ -141,12 +199,19 @@ func MeasureUsage(root string, capacityOverride, maxFiles int64, now time.Time) 
 		files, _ := xattrInt(root, xattrRFiles)
 		subdirs, _ := xattrInt(root, xattrRSubdirs)
 		u.Bytes, u.Files, u.Source = b, files+subdirs, SourceCephFS
-	case stErr == nil && !st.Network:
+	case stErr == nil && !st.Network && !st.Shared:
 		u.Bytes, u.Files, u.Source = st.UsedBytes, st.UsedInodes, SourceStatfs
 	case stErr == nil:
-		files, partial, ok := countTree(root, maxFiles)
+		files, partial, ok := countTree(root, maxFiles, WalkBudget)
 		u.Bytes, u.Files, u.Partial, u.Source = st.UsedBytes, files, partial, SourceStatfsWalk
-		if !ok {
+		u.SharedFS = st.Shared && !st.Network
+		switch {
+		case ok:
+		case st.Shared && !st.Network:
+			// The host-wide count would trip the guard for files the
+			// janitor can never remove; skip the guard instead.
+			u.Files, u.Partial, u.FileGuard = 0, false, FileGuardNotApplicable
+		default:
 			// A failed walk must not read as an empty volume: fall back to
 			// the shared count, which can only over-report.
 			u.Files, u.Partial, u.Source = st.UsedInodes, false, SourceStatfs
@@ -156,6 +221,7 @@ func MeasureUsage(root string, capacityOverride, maxFiles int64, now time.Time) 
 			return u, err
 		}
 	}
+	u.RelabelApplies = u.Source == SourceCephFS || (stErr == nil && (st.Network || (!st.Shared && inKubernetes())))
 	u.CapacityBytes = capacityOverride
 	if u.CapacityBytes <= 0 {
 		if q, ok := xattrInt(root, xattrQuota); ok && q > 0 {
@@ -173,11 +239,13 @@ func MeasureUsage(root string, capacityOverride, maxFiles int64, now time.Time) 
 var errWalkCap = errors.New("walk cap reached")
 
 // countTree counts the entries (files, links and directories) at or below
-// root, stopping after maxFiles. It is the file-count measurement for a
-// network mount, where the hive's own tree is the only thing CRI-O relabels.
-// ok is false when the root could not be read at all.
-func countTree(root string, maxFiles int64) (files int64, partial, ok bool) {
+// root, stopping after maxFiles entries or, when budget is positive, once it
+// has elapsed (partial is then true). It is the file-count measurement for a
+// network mount or a data directory on a shared filesystem. ok is false when
+// the root could not be read at all.
+func countTree(root string, maxFiles int64, budget time.Duration) (files int64, partial, ok bool) {
 	started := false
+	deadline := time.Now().Add(budget)
 	err := filepath.WalkDir(root, func(_ string, _ fs.DirEntry, err error) error {
 		if err != nil {
 			return nil // unreadable entries are skipped, not fatal
@@ -185,6 +253,10 @@ func countTree(root string, maxFiles int64) (files int64, partial, ok bool) {
 		started = true
 		files++
 		if maxFiles > 0 && files >= maxFiles {
+			partial = true
+			return errWalkCap
+		}
+		if budget > 0 && files%walkClockEvery == 0 && time.Now().After(deadline) {
 			partial = true
 			return errWalkCap
 		}

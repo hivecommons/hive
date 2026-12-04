@@ -48,6 +48,19 @@ const (
 	// look-back, so pruning never truncates dashboard token history.
 	DefaultTranscriptRetentionDays = 30
 
+	// DefaultNodeModulesRetentionDays is how long a project with a lockfile
+	// must be untouched before its node_modules is removed. `npm ci` restores
+	// it, so two weeks idle is cheap to undo.
+	DefaultNodeModulesRetentionDays = 14
+
+	// DefaultCodexSessionRetentionDays ages Codex session logs
+	// (.codex/sessions/**/*.jsonl). They are history, not credentials.
+	DefaultCodexSessionRetentionDays = 30
+
+	// DefaultIdleCloneRetentionDays is zero: removing whole per-agent clones
+	// is opt-in (data.janitor.idle_clone_retention_days).
+	DefaultIdleCloneRetentionDays = 0
+
 	// DefaultOrphanAgentRetentionDays is how long a directory for an agent
 	// that is no longer configured is kept after its last write.
 	DefaultOrphanAgentRetentionDays = 14
@@ -114,6 +127,11 @@ type Settings struct {
 	LogRetention         time.Duration
 	TranscriptRetention  time.Duration
 	OrphanAgentRetention time.Duration
+	// NodeModulesRetention, CodexSessionRetention and IdleCloneRetention
+	// disable their rule at zero or less. IdleCloneRetention is off by default.
+	NodeModulesRetention  time.Duration
+	CodexSessionRetention time.Duration
+	IdleCloneRetention    time.Duration
 
 	OrphanMaxFractionPercent int
 
@@ -142,6 +160,8 @@ type Settings struct {
 	TmpDirs          []string    // scratch trees, trimmed file by file
 	LogDirs          []string    // trees holding rotated logs
 	TranscriptDirs   []string    // CLI transcript trees (*.jsonl)
+	CodexSessionDirs []string    // Codex session trees; only *.jsonl, carved out of the .codex protection
+	CloneGlobs       []string    // per-agent clones the idle-clone rule may remove
 	AgentRoots       []string    // parents of per-agent directories
 	ProtectedPaths   []string    // never removed, never descended into for removal
 	ReferencedPrefix []string    // owned by another sweeper (e.g. live sessions); skipped
@@ -182,6 +202,9 @@ func DefaultSettings(dataRoot string) Settings {
 		LogRetention:             Days(DefaultLogRetentionDays),
 		TranscriptRetention:      Days(DefaultTranscriptRetentionDays),
 		OrphanAgentRetention:     Days(DefaultOrphanAgentRetentionDays),
+		NodeModulesRetention:     Days(DefaultNodeModulesRetentionDays),
+		CodexSessionRetention:    Days(DefaultCodexSessionRetentionDays),
+		IdleCloneRetention:       Days(DefaultIdleCloneRetentionDays),
 		OrphanMaxFractionPercent: DefaultOrphanMaxFractionPercent,
 		SizeGuardPercent:         DefaultSizeGuardPercent,
 		SizeGuardFiles:           DefaultSizeGuardFiles,
@@ -208,10 +231,23 @@ func DefaultSettings(dataRoot string) Settings {
 			{Glob: j("home", ".cache", "uv", "archive-v0", "*")},
 			{Glob: j("home", ".cache", "uv", "builds-v0", "*")},
 			{Glob: j("home", ".cache", "copilot", "pkg", "*", "*"), KeepNewest: 1},
+			// Tool downloads that are only valid whole. Browsers keep the
+			// two newest builds so the version in use survives.
+			{Glob: j("home", ".cache", "ms-playwright", "*"), KeepNewest: 2},
+			{Glob: j("home", ".cache", "puppeteer", "*", "*"), KeepNewest: 2},
+			{Glob: j("home", ".cache", "node-gyp", "*")},
+			{Glob: j("home", ".cache", "yarn", "*", "*")},
+			{Glob: j("home", ".npm", "_npx", "*")},
+			// Extracted Go modules, one directory per module@version; go
+			// extracts again from the download cache or the network.
+			{Glob: j("home", "go", "pkg", "mod", "*", "*@*")},
+			{Glob: j("home", "go", "pkg", "mod", "*", "*", "*@*")},
 		},
-		TmpDirs:        []string{j("tmp"), j("home", "tmp"), j("home", ".bob", "tmp")},
-		LogDirs:        []string{j("logs")},
-		TranscriptDirs: []string{j("home", ".claude", "projects")},
+		TmpDirs:          []string{j("tmp"), j("home", "tmp"), j("home", ".bob", "tmp")},
+		LogDirs:          []string{j("logs")},
+		TranscriptDirs:   []string{j("home", ".claude", "projects")},
+		CodexSessionDirs: []string{j("home", ".codex", "sessions"), j("agents", "*", ".codex", "sessions")},
+		CloneGlobs:       []string{j("agents", "*", "*")},
 		// Agent workspaces only. Interactive homes (/data/home/agents/<a>)
 		// hold CLI credentials and auto-memory and are never orphan-swept.
 		AgentRoots:     []string{j("agents")},

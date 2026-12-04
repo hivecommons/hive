@@ -318,7 +318,9 @@ func (b featuresAskBody) prepare() (func(*config.Config), error) {
 // ask.kapa.project_id, ask.kapa.integration_id and ask.kapa.api_key_file, and
 // the limits ask.limits.person_per_minute, ask.limits.person_per_hour,
 // ask.limits.hive_per_hour, ask.limits.global_per_minute,
-// ask.limits.in_flight and ask.limits.daily are set in hive.yaml or env.
+// ask.limits.in_flight and ask.limits.daily are set in hive.yaml or env. The
+// Kapa values (direct mode, bring your own key) stay in hive.yaml or env; the
+// dialog shows only a read-only note on them.
 func featuresAskResponse(cfg *config.Config) map[string]interface{} {
 	st, problem := askEffective(cfg)
 	saved := false
@@ -339,7 +341,7 @@ func featuresAskResponse(cfg *config.Config) map[string]interface{} {
 			label = *cfg.Ask.SendSectionLabel
 		}
 	}
-	return map[string]interface{}{
+	out := map[string]interface{}{
 		"askEnabled":          saved,
 		"askDefaulted":        defaulted,
 		"askEffective":        st.Enabled && problem == "",
@@ -349,6 +351,33 @@ func featuresAskResponse(cfg *config.Config) map[string]interface{} {
 		"askProblem":          problem,
 		"askServedBy":         askServedBy(st, problem),
 	}
+	hubProblem := askHubGate(cfg)
+	out["askHubLinked"] = cfg != nil && strings.TrimSpace(cfg.Hub.URL) != "" && strings.TrimSpace(cfg.HiveID) != ""
+	out["askHubAvailable"], out["askHubProblem"] = hubProblem == "", hubProblem
+	return out
+}
+
+// askHubGate is the hub-mode gate for the hive's current hub link, evaluated
+// with askEffective itself so it follows whichever hives the hub serves. It
+// returns "" when hub mode would work, else the problem text.
+func askHubGate(cfg *config.Config) string {
+	if cfg == nil {
+		return askNoHubProblem
+	}
+	on := true
+	probe := &config.Config{HiveID: cfg.HiveID, Hub: cfg.Hub, Ask: config.AskConfig{Enabled: &on, Mode: config.AskModeHub}}
+	_, problem := askEffective(probe)
+	return problem
+}
+
+// askNeedsHub reports a self-hosted hive with Ask off and no hub link: the
+// Help menus still show Ask Hive, in a "register with the hub" state, so
+// nobody has to hunt for how to get it. Hosted hives never need this.
+func askNeedsHub(cfg *config.Config) bool {
+	if cfg == nil || askOn(cfg) || config.IsHostedHiveType(cfg.Hub.HiveType) {
+		return false
+	}
+	return strings.TrimSpace(cfg.Hub.URL) == "" || strings.TrimSpace(cfg.HiveID) == ""
 }
 
 // askServedBy is the plain-language state for hub mode, so the settings view
