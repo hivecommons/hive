@@ -964,6 +964,12 @@ func runRotationCheck(ctx context.Context, cfg *config.Config, rotMgr *rotation.
 				}
 				if err := agentMgr.SetModelOverride(name, target.Model); err != nil {
 					logger.Warn("rotation: fallback model override failed", "agent", name, "model", target.Model, "error", err)
+					// Undo the backend move so the agent never runs the fallback
+					// model on the wrong backend; the next cycle retries.
+					if rerr := agentMgr.SetBackendOverride(name, proc.BackendOverride); rerr != nil {
+						logger.Warn("rotation: fallback backend rollback failed", "agent", name, "error", rerr)
+					}
+					continue
 				}
 				rotMgr.RecordFallback(name, idx, backend, proc.BackendOverride, proc.ModelOverride)
 				logger.Info("rotation: moved agent down fallback ladder", "agent", name, "from", backend, "to", target.Backend, "model", target.Model, "rung", idx)
@@ -999,7 +1005,9 @@ func restoreRotationFallback(agentMgr crux.Runtime, rotMgr *rotation.Manager, na
 		return
 	}
 	if err := agentMgr.SetModelOverride(name, a.OrigModelOverride); err != nil {
+		// Keep the assignment so the next cycle retries the restore.
 		logger.Warn("rotation: fallback model restore failed", "agent", name, "error", err)
+		return
 	}
 	rotMgr.ClearFallback(name)
 	logger.Info("rotation: restored agent from fallback ladder", "agent", name, "backend", a.OrigBackend)
