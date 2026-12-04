@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-04 (v5.440.2)
+
+### Fixed
+
+- Dashboard Approve now retries the `stage/085-needs-decision` label removal and the `/lgtm` + `/approve` comments, says so plainly when they still fail, and the tracker no longer shows "Queued for merge" for an approved PR that still wears the 085 park label (#21388).
+- Stopped or restarted agents no longer log the expected "startup kick dropped: agent restarted or stopped while waiting" drop at WARN, so it stops self-reporting as `startup_kick_interrupted` (#21323).
+
 ## 2026-12-04 (v5.440.1)
 
 ### Fixed
