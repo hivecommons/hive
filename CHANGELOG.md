@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-04 (v5.437.1)
+
+### Fixed
+
+- Hosted-pod-not-ready alerts for hives on pull-only clusters now clear when the registry shows the hive online with a fresh heartbeat.
+
 ## 2026-12-04 (v5.437.0)
 
 ### Added
