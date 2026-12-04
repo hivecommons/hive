@@ -234,36 +234,43 @@ func TestDetectActionDesignBuild(t *testing.T) {
 	}
 }
 
-// A design or build-feature request reaches Spektacular as a Spek session
-// draft rather than a conversational answer, including the spoken no-comma
-// form ("betty design a feature for search").
-func TestDesignRequestRoutesToSpek(t *testing.T) {
+// "Design a feature ..." is a design conversation, not a request to start
+// Spektacular: it answers conversationally and creates no Spek session or
+// draft (live 1:1 design battery, 2026-12-04). An explicit "start a spek
+// session" still drafts.
+func TestDesignRequestIsConversationNotDraft(t *testing.T) {
+	for _, text := range []string{
+		"betty design a feature for calendar sync",
+		"Betty, can you build a feature that exports the notes",
+	} {
+		a := newActionRig(t, nil, nil)
+		a.e.Observe(Line{Who: "Cy", Text: text, Spoken: true})
+		rep := a.reply()
+		if rep.Trigger != TriggerAddressed {
+			t.Fatalf("%q: want a conversational answer, got %+v", text, rep)
+		}
+		if n := len(a.svc.List()); n != 0 {
+			t.Fatalf("%q: a design conversation must create no draft, got %d", text, n)
+		}
+		if a.created() != 0 {
+			t.Fatalf("%q: nothing may be created", text)
+		}
+	}
+}
+
+func TestExplicitSpekRequestStillDrafts(t *testing.T) {
 	a := newActionRig(t, nil, nil)
-	a.e.Observe(Line{Who: "Cy", Text: "betty design a feature for calendar sync", Spoken: true})
+	a.e.Observe(Line{Who: "Cy", Text: "betty start a spek session on calendar sync", Spoken: true})
 	rep := a.reply()
 	want := "Drafted a Spek session: 'Calendar sync'. It's waiting for approval in the hive."
 	if rep.Text != want {
 		t.Fatalf("reply %q, want %q", rep.Text, want)
 	}
-	d := a.only()
-	if d.Type != actions.TypeSpek || d.Status != actions.StatusPending {
+	if d := a.only(); d.Type != actions.TypeSpek || d.Status != actions.StatusPending {
 		t.Fatalf("draft %+v", d)
 	}
 	if a.created() != 0 {
 		t.Fatal("nothing may be created before approval")
-	}
-}
-
-func TestBuildFeatureRequestRoutesToSpek(t *testing.T) {
-	a := newActionRig(t, nil, nil)
-	a.e.Observe(Line{Who: "Cy", Text: "Betty, can you build a feature that exports the notes"})
-	rep := a.reply()
-	want := "Drafted a Spek session: 'Exports the notes'. It's waiting for approval in the hive."
-	if rep.Text != want {
-		t.Fatalf("reply %q, want %q", rep.Text, want)
-	}
-	if d := a.only(); d.Type != actions.TypeSpek {
-		t.Fatalf("draft %+v", d)
 	}
 }
 

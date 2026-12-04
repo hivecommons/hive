@@ -59,6 +59,12 @@ var chitPhrases = map[string]chitChat{
 	"that's all i needed": chitThanks, "that's all": chitThanks, "that's it": chitThanks,
 	"that will be all": chitThanks, "i'm done": chitThanks, "we're done": chitThanks,
 	"nothing else": chitThanks,
+	// "Thanks Betty, that's enough for today. Goodbye." (live 1:1 design
+	// battery, 2026-12-04) mixed a closing remark the single-phrase
+	// classifier did not know with thanks and a farewell, so it was acked
+	// and answered; it is social and takes the fixed goodbye path.
+	"that's enough": chitThanks, "that's enough for today": chitThanks, "that's enough for now": chitThanks,
+	"enough for today": chitThanks, "enough for now": chitThanks, "that's all for today": chitThanks,
 }
 
 // chitFillers may sit at either end of a pleasantry without making it a
