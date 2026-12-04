@@ -666,6 +666,14 @@ A pause is not counted, so pausing the lane's agent does not move the lane. If n
 
 ### Scanner autoscale (`scanner.autoscale`)
 
+An owner can change these settings through the admin MCP operation
+`scanner.settings`, for example `{"autoscale": {"enabled": true}}`.
+Read them with `settings_read` section `scanner`. The preview shows the named
+fields before and after; confirm sends only changed fields, refuses a stale
+preview, and reads the settings back. Turning autoscale on or raising `max`
+is disclosed as widening because it can run more scanners and raise spend.
+See [admin MCP operations](admin-mcp.md#registered-operations).
+
 The scanner lane is the other queue-bound agent: one replica serialises every triage, fix dispatch and claim behind one long turn, so a watched repo can leave `stage/010-actionable` issues waiting 30–60 minutes with an idle queue behind them. `scanner.autoscale` ([#21236](https://github.com/hivecommons/hive/issues/21236)) grows and shrinks the lane with that backlog. It reuses the reviewer controller, guard order and drain semantics unchanged; it is off by default.
 
 ```yaml
