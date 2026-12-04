@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-04 (v6.81.0)
+
+### Added
+
+- Scanner autoscale now has Settings controls and a config API: Settings → Features → Review Gate → **Scanner lane → Scale scanners with the backlog** (owner only) edits `scanner.autoscale` and shows the lane's current, target, draining and last decision from `/api/status.scannerAutoscale`, mirroring the reviewer lane's control. The new owner-only `PUT /api/config/scanner` sub-object `autoscale` clamps `max` to the fleet replica cap and rejects `min > max`, negative thresholds and a bad cooldown with an explicit reason. Controller decisions, guards and drain semantics are unchanged ([#21296](https://github.com/hivecommons/hive/issues/21296), follow-up to [#21236](https://github.com/hivecommons/hive/issues/21236)).
+- Add owner-only `scanner.settings` admin MCP writes and a `scanner` settings read section, with partial updates, before/after previews, widening disclosures, stale-confirmation checks and read-back.
+
 ## 2026-12-04 (v6.80.2)
 
 ### Fixed
