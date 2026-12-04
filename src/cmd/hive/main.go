@@ -2733,6 +2733,13 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 			}
 		}
 	})
+	b.sched.SetClassifierAdvisoryFunc(func(a scheduler.ClassifierAdvisory) {
+		if store := b.beadStoreFor(a.Agent); store != nil {
+			if err := fileClassifierAdvisory(store, a, time.Now()); err != nil {
+				b.logger.Warn("classifier advisory bead not filed", "error", err)
+			}
+		}
+	})
 	installIoscanClassifier(b.sched, b.ioscanAlerts(), b.cfg, b.logger, time.Now)
 	// Open-PRs refusals on paths without a GitHub client audit sink (the
 	// forge relay, the sidecar callback) land in the same audit log.
