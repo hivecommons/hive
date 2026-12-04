@@ -33747,6 +33747,84 @@
         }
       }
     },
+    "/api/config/scanner": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Get scanner config",
+        "description": "Returns the top-level scanner config (Config.Scanner); today only scanner.autoscale. Not owner-gated for reads.",
+        "responses": {
+          "200": {
+            "description": "Scanner config",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "autoscale": {
+                      "type": "object",
+                      "properties": {
+                        "enabled": {"type": "boolean"},
+                        "min": {"type": "integer"},
+                        "max": {"type": "integer", "description": "Capped at the fleet replica limit (5)."},
+                        "target_backlog_per_scanner": {"type": "integer"},
+                        "scale_up_cycles": {"type": "integer"},
+                        "scale_down_cycles": {"type": "integer"},
+                        "cooldown": {"type": "string", "description": "Go duration, e.g. 5m."},
+                        "cpu_per_scanner": {"type": "number"},
+                        "mem_per_scanner_mb": {"type": "integer"}
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Update scanner autoscale config",
+        "description": "Updates scanner.autoscale from the Features tab. Every field is nilable so an absent key leaves that setting untouched; max is clamped to the fleet replica cap and min must not exceed max. Requires owner role.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "autoscale": {
+                    "type": "object",
+                    "properties": {
+                      "enabled": {"type": "boolean", "nullable": true},
+                      "min": {"type": "integer", "nullable": true, "minimum": 0},
+                      "max": {"type": "integer", "nullable": true, "minimum": 0},
+                      "target_backlog_per_scanner": {"type": "integer", "nullable": true, "minimum": 0},
+                      "scale_up_cycles": {"type": "integer", "nullable": true, "minimum": 0},
+                      "scale_down_cycles": {"type": "integer", "nullable": true, "minimum": 0},
+                      "cooldown": {"type": "string", "nullable": true},
+                      "cpu_per_scanner": {"type": "number", "nullable": true, "minimum": 0},
+                      "mem_per_scanner_mb": {"type": "integer", "nullable": true, "minimum": 0}
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated scanner config"
+          },
+          "400": {
+            "description": "Invalid band; the error names the offending field"
+          }
+        }
+      }
+    },
     "/api/review/queue": {
       "get": {
         "tags": [
