@@ -526,7 +526,7 @@ The sections:
   repos, budget, notifications, health, sensing, logging, security, features,
   hub, LiteLLM, watchdog, trajectory, classifier, release sentinel), `project`,
   `github_apps`, `authorized_users`, `dashboard`, `channels`, `escalation`,
-  `auto_merge`, `review`, `convergence`, `sla`, `triggers`, `advisor`,
+  `auto_merge`, `review`, `scanner`, `convergence`, `sla`, `triggers`, `advisor`,
   `advisory`, `replan`, `decisions_delegate`, `code_scanning`,
   `question_autoclose`, `question_autoclose_schedule`,
   `fleet_report`, `work_source`, `project_observability`, `general_advanced`,
@@ -1034,6 +1034,7 @@ The audit log cannot tell an assistant-mediated write from a dashboard action.
 | Let hive decide              | `decisions.delegate_settings`                                                                                                                                                                                                           |
 | Code scanning sweep          | `code_scanning.settings`                                                                                                                                                                                                                |
 | Review settings              | `review.settings`                                                                                                                                                                                                                       |
+| Scanner settings             | `scanner.settings` |
 | Advisor lane                 | `advisor.settings`, `advisor.agent`, `advisor.roles`                                                                                                                                                                                    |
 | Repositories                 | `repository.pause`, `repository.resume`, `repository.auto_merge`, `repository.item_hold`                                                                                                                                                |
 | Activity monitor row actions | see below                                                                                                                                                                                                                               |
@@ -1598,6 +1599,28 @@ dashboard's Review Gate controls. It is owner only.
   (`after`), because the endpoint answers only `{"status":"updated"}`.
 - The endpoint records a `config_review` audit entry naming you. The op
   merges, approves and closes nothing.
+
+`scanner.settings` changes `scanner.autoscale` through the same owner-only
+`PUT /api/config/scanner` endpoint as Settings → Review Gate → Scanner lane.
+
+- Pass only the fields to change inside `autoscale`, for example
+  `{"autoscale": {"enabled": true}}`. Accepted fields are `enabled`, `min`,
+  `max`, `target_backlog_per_scanner`, `scale_up_cycles`, `scale_down_cycles`,
+  `cooldown`, `cpu_per_scanner` and `mem_per_scanner_mb`.
+- The preview reads `settings_read` section `scanner` and shows each change
+  before and after. Fields already at the requested value are marked
+  **No change** and not sent. Unnamed settings are never sent.
+- Enabling autoscale or raising its `max` is disclosed as widening: the hive
+  can run more scanners and spend more. A `max` of `0` means the default
+  ceiling, `4`; the endpoint applies the fleet replica cap.
+- `write_confirm` refuses if any named field changed after the preview,
+  including a field that needed no change. After writing, it reads the
+  section back and reports the named fields as the hive now holds them.
+- Unknown fields are refused with the allowed names. The endpoint's owner
+  and validation refusals, such as a minimum above the maximum, an invalid
+  cooldown or both lanes scaling one agent, come back unchanged.
+- The endpoint records a `config_scanner` audit entry naming you.
+  This operation merges, approves and closes nothing itself.
 
 `governor.general_settings` changes the governor settings on Settings →
 General through `PUT /api/config/governor/general-advanced`, the endpoint that

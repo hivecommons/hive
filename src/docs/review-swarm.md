@@ -666,6 +666,14 @@ A pause is not counted, so pausing the lane's agent does not move the lane. If n
 
 ### Scanner autoscale (`scanner.autoscale`)
 
+An owner can change these settings through the admin MCP operation
+`scanner.settings`, for example `{"autoscale": {"enabled": true}}`.
+Read them with `settings_read` section `scanner`. The preview shows the named
+fields before and after; confirm sends only changed fields, refuses a stale
+preview, and reads the settings back. Turning autoscale on or raising `max`
+is disclosed as widening because it can run more scanners and raise spend.
+See [admin MCP operations](admin-mcp.md#registered-operations).
+
 The scanner lane is the other queue-bound agent: one replica serialises every triage, fix dispatch and claim behind one long turn, so a watched repo can leave `stage/010-actionable` issues waiting 30–60 minutes with an idle queue behind them. `scanner.autoscale` ([#21236](https://github.com/hivecommons/hive/issues/21236)) grows and shrinks the lane with that backlog. It reuses the reviewer controller, guard order and drain semantics unchanged; it is off by default.
 
 ```yaml
@@ -697,7 +705,7 @@ Oldest wait is therefore the age of the longest-waiting *unclaimed* issue, not t
 
 **What a dynamic replica is.** Identical to the reviewer lane: `ExpandAgentReplicas` materialises `scanner-2`, `scanner-3`, … with the same role, prompt, beads directory, scoped token, tmux pane and cadence key family as a configured replica, and the entrypoint pre-creates the per-agent user and token cache for every name up to `max`. The declared `replicas:` seeds the initial count (clamped into `[min, max]`) and is what persists; the live count survives a config reload and is never written to `hive.yaml`.
 
-**Observability.** One log line per decision — `scanner autoscale: 1→2 reason=backlog=7 oldest=41m0s`, `scanner autoscale: 2→1 drain scanner-2 reason=idle for 5 cycles`, `scanner autoscale: 1→2 blocked by cpu`. `/api/status.scannerAutoscale` carries `enabled`, `agent`, `min`, `max`, `current`, `target`, `draining`, `backlog`, `oldestWait`, the streaks and `lastDecision`; the Agents section shows the lane's scanner count with an *auto* badge (replicas show *auto* / *draining*) whose tooltip carries the last decision. Settings exposure for the scanner knobs is not yet in the Review Gate form; set them in `hive.yaml` (or the config API) for now.
+**Observability.** One log line per decision — `scanner autoscale: 1→2 reason=backlog=7 oldest=41m0s`, `scanner autoscale: 2→1 drain scanner-2 reason=idle for 5 cycles`, `scanner autoscale: 1→2 blocked by cpu`. `/api/status.scannerAutoscale` carries `enabled`, `agent`, `min`, `max`, `current`, `target`, `draining`, `backlog`, `oldestWait`, the streaks and `lastDecision`; the Agents section shows the lane's scanner count with an *auto* badge (replicas show *auto* / *draining*) whose tooltip carries the last decision. The knobs live on the Features tab, in the **Review Gate** section under **Scanner lane → Scale scanners with the backlog**, beside the reviewer autoscale control (owner only; `PUT /api/config/scanner` sub-object `autoscale`). The control shows the lane's current count, target, draining replicas, backlog and last decision from `/api/status.scannerAutoscale` so an operator can watch it move.
 
 ### Pending-review expiry (`review.pending_ttl`, `review.max_redispatch`)
 

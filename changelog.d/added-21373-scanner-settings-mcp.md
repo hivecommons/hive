@@ -1,0 +1,1 @@
+- Add owner-only `scanner.settings` admin MCP writes and a `scanner` settings read section, with partial updates, before/after previews, widening disclosures, stale-confirmation checks and read-back.

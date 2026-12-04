@@ -39,6 +39,7 @@ func DefaultWriteOps() []WriteOp {
 	ops = append(ops, codeScanningWriteOps()...)
 	ops = append(ops, cadenceWritebackWriteOps()...)
 	ops = append(ops, reviewSettingsWriteOps()...)
+	ops = append(ops, scannerSettingsWriteOps()...)
 	ops = append(ops, contributorQueueWriteOps()...)
 	ops = append(ops, advisorWriteOps()...)
 	ops = append(ops, agentSettingsWriteOps()...)
