@@ -35,6 +35,7 @@ css/knowledge.css
 css/inbox.css
 css/inbox-access.css
 css/meetings.css
+css/meeting-drafts.css
 css/calendar.css
 css/meeting-attendee.css
 css/customers.css
@@ -151,6 +152,7 @@ js/row-chevron.js
 js/meetings.js
 js/meetings-replies.js
 js/calendar.js
+js/meeting-drafts.js
 js/meeting-attendee.js
 js/meeting-attendee-model.js
 js/graphcanvas.js
