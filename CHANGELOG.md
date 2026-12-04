@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-04 (v5.438.2)
+
+### Changed
+
+- images: bump pi 1.7.0 -> 1.8.0 (#21312)
+
 ## 2026-12-04 (v5.438.1)
 
 ### Changed
