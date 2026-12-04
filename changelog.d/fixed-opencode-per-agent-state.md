@@ -1,0 +1,1 @@
+- OpenCode now works for every agent UID: only `opencode/auth.json` is shared across agents, while `opencode.db` and logs stay per agent, so the startup chmod no longer fails with EPERM for all but the first agent (#21372).
