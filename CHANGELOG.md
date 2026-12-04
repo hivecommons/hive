@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-04 (v5.438.6)
+
+### Fixed
+
+- Fixed the improvement dashboard's candidate window to use the same clock as the improvement pass, keeping displayed candidates consistent with the pass ([#21337](https://github.com/hivecommons/hive/issues/21337)).
+
 ## 2026-12-04 (v5.438.5)
 
 ### Fixed
