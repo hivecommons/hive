@@ -123,22 +123,37 @@ const maxPerPathChownEPERM = 32
 // budget was spent, keyed to the uid/gid seen then, so later ticks skip the
 // syscall until the entry's ownership actually changes.
 type chownGaveUp struct {
-	mu    sync.Mutex
-	paths map[string][2]uint32
+	mu     sync.Mutex
+	paths  map[string][2]uint32
+	warned map[string]struct{}
 }
 
-// add records the path and reports false when the memory is full.
-func (g *chownGaveUp) add(path string, uid, gid uint32) bool {
+// spend reports whether a failing path may still log individually. A path
+// already inside the budget keeps its slot (the deduper demotes repeats); a
+// new one past maxPerPathChownEPERM is recorded as given up and folds into
+// the summary. The budget is counted here, not off the deduper, so unrelated
+// deduper clears cannot hand the slots back.
+func (g *chownGaveUp) spend(path string, uid, gid uint32) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if _, ok := g.warned[path]; ok {
+		return true
+	}
+	if len(g.warned) < maxPerPathChownEPERM {
+		if g.warned == nil {
+			g.warned = make(map[string]struct{})
+		}
+		g.warned[path] = struct{}{}
+		return true
+	}
 	if g.paths == nil {
 		g.paths = make(map[string][2]uint32)
 	}
 	if _, ok := g.paths[path]; !ok && len(g.paths) >= maxDedupedWarnKeys {
-		return false
+		return true
 	}
 	g.paths[path] = [2]uint32{uid, gid}
-	return true
+	return false
 }
 
 // skip reports whether the chown for this path should not be retried.
@@ -157,6 +172,7 @@ func (g *chownGaveUp) forget(path string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	delete(g.paths, path)
+	delete(g.warned, path)
 }
 
 var permChownGaveUp = &chownGaveUp{}
