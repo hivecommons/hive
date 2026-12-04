@@ -11,6 +11,14 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-04 (v6.82.1)
+
+### Fixed
+
+- Betty no longer runs greetings, farewells, apologies and small acknowledgements through the research pipeline: "Bye-bye.", "Sorry." and "Hello." got a spoken "I have 2 questions" note, a research ack and a multi-second model answer, which read as aggressive to the room. They now get no ack and no lookup, and a farewell in a 1:1 meeting gets one short fixed goodbye. A line addressed to another person ("Hey James, how are you?") is no longer acknowledged or answered, and a weather question that asked "Which city or town do you mean?" answers the reply that names the city from the direct weather source instead of replying that it has no weather data. The city window is tunable with `meetings.persona.weather_slot_s` (`HIVE_MEETINGS_PERSONA_WEATHER_SLOT_S`, default 60 seconds).
+- Betty's gap detector no longer records or files a gap for a line nobody addressed to her or for small talk (a greeting, an apology, a farewell, an acknowledgement), so overheard chatter such as "Hey James, how are you?" no longer opens a knowledge-gap issue. Turn signals now classify intent with a shared classifier (question, action, chat), so a request phrased as "tell me about ..." is recorded as a question and small talk stays chat. See [#21407](https://github.com/hivecommons/hive/issues/21407).
+- A caller at the shared proxy UID that claims a UID-isolated agent's name is still refused by the inference gateway, but the refusal no longer files an inference_caller_unidentified issue on the fleet. See [#21335](https://github.com/hivecommons/hive/issues/21335).
+
 ## 2026-12-04 (v6.82.0)
 
 ### Added
