@@ -38,6 +38,7 @@ import (
 	"github.com/hivecommons/hive/pkg/knowledge/connector"
 	"github.com/hivecommons/hive/pkg/mailallow"
 	"github.com/hivecommons/hive/pkg/meetings"
+	"github.com/hivecommons/hive/pkg/meetings/betty"
 	"github.com/hivecommons/hive/pkg/meetings/live"
 	"github.com/hivecommons/hive/pkg/meetings/schedule"
 	"github.com/hivecommons/hive/pkg/mention"
@@ -398,6 +399,9 @@ type boot struct {
 	customersEnricher *customersEnricher
 	// meetingsLive is the Spektacular live loop (hivecommons/hive#18291).
 	meetingsLive *live.Runner
+	// meetingsGaps is the unanswered-question gap store, shared by the
+	// persona and the dashboard panel (meetings.persona.gaps).
+	meetingsGaps *betty.GapStore
 	// meetingsInboxSrc lists ended meetings in the inbox (#18293).
 	meetingsInboxSrc inbox.Source
 }

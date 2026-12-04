@@ -251,16 +251,16 @@ func TestJamStopPhraseEndsTheRelayAndKeepsTheSession(t *testing.T) {
 		st := h.state()
 		return st.SpekJam != nil && st.SpekJam.Ended
 	})
-	posts, _ := h.mt.got()
-	found := false
-	for _, p := range posts {
-		if strings.Contains(p, "stays in the dashboard") {
-			found = true
+	// The relay is marked ended before Betty speaks, so the post lags it.
+	h.eventually("the room to be told the session stays in the dashboard", func() bool {
+		posts, _ := h.mt.got()
+		for _, p := range posts {
+			if strings.Contains(p, "stays in the dashboard") {
+				return true
+			}
 		}
-	}
-	if !found {
-		t.Fatalf("the room was not told the session stays in the dashboard: %q", posts)
-	}
+		return false
+	})
 	// A later line is not routed anywhere: the relay is over. The line
 	// reaching the loop is observable (the spek child's stdin), and the
 	// relay decides before it, so the count is settled once it is there.

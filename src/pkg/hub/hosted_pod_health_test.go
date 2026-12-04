@@ -171,3 +171,29 @@ func TestHostedPodHealthPersistenceAndEventError(t *testing.T) {
 		t.Fatalf("old pod event retained: %+v", got)
 	}
 }
+
+func TestHeartbeatHealthyClearsPullOnlyIncident(t *testing.T) {
+	now := time.Now()
+	s := &HubServer{registry: Registry{Hives: []RegistryEntry{
+		{ID: "fresh", Online: true, LastHeartbeat: now.Add(-time.Minute).Format(time.RFC3339)},
+		{ID: "stale", Online: true, LastHeartbeat: now.Add(-time.Hour).Format(time.RFC3339)},
+		{ID: "offline", Online: false, LastHeartbeat: now.Format(time.RFC3339)},
+	}}}
+	if !s.heartbeatHealthy("fresh", now) {
+		t.Fatal("fresh online hive not healthy")
+	}
+	for _, id := range []string{"stale", "offline", "missing"} {
+		if s.heartbeatHealthy(id, now) {
+			t.Fatalf("%s reported healthy", id)
+		}
+	}
+	tracker := newHostedPodHealthTracker(time.Minute)
+	present := map[string]bool{"fresh": true}
+	tracker.update(now, present, map[string]hostedPodObservation{"fresh": {cluster: "old", reason: "No hive pods"}})
+	if got := tracker.update(now.Add(2*time.Minute), present, nil); len(got) != 1 {
+		t.Fatalf("incident not raised: %v", got)
+	}
+	if got := tracker.update(now.Add(3*time.Minute), present, map[string]hostedPodObservation{"fresh": {ready: true}}); len(got) != 0 {
+		t.Fatalf("incident not cleared: %v", got)
+	}
+}

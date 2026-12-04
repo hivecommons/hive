@@ -29,6 +29,11 @@ type GovernorConfig struct {
 	// for a sweep. Cooldown bounds kicks per PR head (default 600 seconds).
 	CIFailureWebhookKick   *bool `yaml:"ci_failure_webhook_kick,omitempty"`
 	CIFailureKickCooldownS int   `yaml:"ci_failure_kick_cooldown_s,omitempty"`
+	// MaxOpenHivePRs (hivecommons/hive#21371) withholds the governor kicks of
+	// non-reviewer agents while the open hive-authored PR count is at or above
+	// it, so filing converges on the review lane's merge rate. 0 or unset
+	// (the default) turns the gate off.
+	MaxOpenHivePRs int `yaml:"max_open_hive_prs,omitempty" json:"max_open_hive_prs,omitempty"`
 	// ReleaseFeeds is the release-feed watcher (hivecommons/hive#18494): per
 	// agent, the upstream feeds whose new versions kick that agent with a
 	// ${NEW_RELEASES} block. Nil (the default) means off. See

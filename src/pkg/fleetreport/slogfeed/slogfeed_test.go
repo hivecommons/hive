@@ -1511,6 +1511,40 @@ func TestReviewVerdictPRFetchFailureFeedClass(t *testing.T) {
 	}
 }
 
+func TestWatchedRepoIssuesProbeFailureFeedClass(t *testing.T) {
+	const msg = "could not check watched repo has_issues"
+	cases := []struct {
+		name  string
+		err   string
+		class string
+	}{
+		{"unexpected EOF", `Get "https://api.github.com/repos/o/r": unexpected EOF`, fleetreport.ClassGitHubFetchTransient},
+		{"credentials", "GET https://api.github.com/repos/o/r: 401 Bad credentials []", fleetreport.ClassGitHubCredentialsRejected},
+		{"rate limited", "GET https://api.github.com/repos/o/r: 403 API rate limit exceeded for installation ID 1. []", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			logger, seen, out := newFeed(t)
+			logger.Warn(msg, "repo", "o/r", "error", tc.err)
+			if !strings.Contains(out.String(), msg) {
+				t.Fatalf("local log lost warning: %s", out.String())
+			}
+			if tc.class == "" {
+				if len(*seen) != 0 {
+					t.Fatalf("produced observations: %+v", *seen)
+				}
+				return
+			}
+			if len(*seen) != 1 || (*seen)[0].class != tc.class {
+				t.Fatalf("observed = %+v, want one %s observation", *seen, tc.class)
+			}
+			if !strings.Contains((*seen)[0].diagnostics, "error=") {
+				t.Errorf("diagnostics %q drop the error detail", (*seen)[0].diagnostics)
+			}
+		})
+	}
+}
+
 // #21087: the review-thread monitor's per-PR fetch WARN is a transient GitHub
 // fetch (low, log-fed), not unclassified_error_repeated. The shared filters
 // still run first: a 401 stays local under github_credentials_rejected and a
@@ -1543,6 +1577,29 @@ func TestReviewThreadMonitorFetchFailureFeedClass(t *testing.T) {
 				t.Fatalf("observed = %+v, want one %s observation", *seen, tc.class)
 			}
 		})
+	}
+}
+
+// hivecommons/hive#21335: a proxy-UID caller claiming a UID-isolated agent is a
+// designed refusal and must not file a gateway issue, while other refusal
+// reasons keep reporting.
+func TestInferenceProxyUIDClaimRefusalNotReported(t *testing.T) {
+	now := time.Date(2026, 12, 4, 11, 10, 0, 0, time.UTC)
+	tr := fleetreport.NewRuntimeTracker(func() time.Time { return now })
+	logger := slog.New(NewWithObserver(slog.NewJSONHandler(&bytes.Buffer{}, nil), tr.Observe))
+	const msg = "inference request from unidentified caller refused"
+	for i := 0; i < 10; i++ {
+		logger.Warn(msg, "remote", "127.0.0.1:44102", "method", "POST", "path", "/v1/messages", "reason", "proxy_uid_claims_isolated_agent", "uid", 1001, "claimed", "reviewer", "has_api_key", true)
+		now = now.Add(time.Second)
+	}
+	if ev := tr.Evidence(); len(ev) != 0 {
+		t.Fatalf("designed proxy-uid claim refusal produced evidence: %+v", ev)
+	}
+	for i := 0; i < 5; i++ {
+		logger.Warn(msg, "remote", "127.0.0.1:44102", "method", "POST", "path", "/v1/messages", "reason", "uid_not_mapped", "uid", 1001, "has_api_key", true)
+	}
+	if ev := tr.Evidence(); len(ev) != 1 || ev[0].Class != fleetreport.ClassInferenceCallerUnknown {
+		t.Fatalf("uid_not_mapped refusals = %+v", ev)
 	}
 }
 

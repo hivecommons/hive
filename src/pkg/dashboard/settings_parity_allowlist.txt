@@ -261,6 +261,9 @@ data.janitor.extra_protected_paths[] # data janitor knob set in hive.yaml (docs/
 data.janitor.extra_tmp_dirs[] # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
 data.janitor.interval_minutes # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
 data.janitor.log_retention_days # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
+data.janitor.node_modules_retention_days # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
+data.janitor.codex_session_retention_days # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
+data.janitor.idle_clone_retention_days # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
 data.janitor.orphan_agent_retention_days # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
 data.janitor.orphan_max_fraction_percent # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
 data.janitor.size_guard_check_minutes # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
@@ -310,6 +313,7 @@ good_first_issue.exclude_labels[] # advanced scorer tuning; yaml-only (#12185)
 good_first_issue.repos[] # advanced scorer tuning; yaml-only (#12185)
 governor.first_timer_welcome.enabled # first-time contributor welcome; yaml-only
 governor.first_timer_welcome.template_path # first-time contributor welcome; yaml-only
+governor.max_open_hive_prs # open-PR backpressure limit; yaml-only
 governor.backup.key_env # TODO #11854
 governor.backup.key_file # TODO #11854
 governor.backup.key_name # TODO #11854
@@ -386,6 +390,9 @@ governor.rotation.auth_failover.agents.<key> # TODO #21110
 governor.rotation.auth_failover.enabled # TODO #21110
 governor.rotation.auth_failover.grace_s # TODO #21110
 governor.rotation.auth_failover.recovery_cooldown_s # TODO #21110
+governor.rotation.fallback_hold_s # TODO #21342
+governor.rotation.fallback_ladder[].backend # TODO #21342
+governor.rotation.fallback_ladder[].model # TODO #21342
 governor.rotation.providers.<key>.backends[] # TODO #11854
 governor.rotation.providers.<key>.class # TODO #11854
 governor.rotation.providers.<key>.monthly_allowance # TODO #11854
@@ -968,3 +975,5 @@ agents.<key>.sandbox.substrate.broker.token_lifetime_s # TODO #17933 (phase-3 br
 tokens.wire_ledger.enabled # TODO #21093 (ADR-0027 P1 observation ledger: operator-only, edited in hive.yaml or HIVE_WIRE_USAGE_LEDGER; no Settings control yet)
 meetings.llm.backend_fallback # config/env-only until a Settings control lands; rate-limit fallback hardening (hivecommons/hive#21249)
 meetings.llm.rate_limit_cooldown_s # see meetings.llm.backend_fallback
+meetings.persona.improve.enabled # config/env-only: turns Betty's continual-improvement loop on or off in hive.yaml or HIVE_MEETINGS_PERSONA_IMPROVE_ENABLED; its knobs are edited in Settings, Meeting attendee (#21359)
+meetings.persona.weather_slot_s # config/env-only: how long a weather question waits for its city (HIVE_MEETINGS_PERSONA_WEATHER_SLOT_S); a per-meeting timing detail, edited in hive.yaml, not a Settings control

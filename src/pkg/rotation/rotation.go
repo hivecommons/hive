@@ -1845,6 +1845,18 @@ type Manager struct {
 	// codexModel is the explicitly selected Codex model (AGENT_MODEL); see
 	// SetCodexModel. Empty reads every bucket.
 	codexModel string
+
+	// observed is the per-backend availability the hive derived from real
+	// agent failures (#21342); see SetObservedAvailability.
+	observed map[string]string
+	// lastObservedExhausted records when each backend was last observed
+	// exhausted, so a strand on observation alone is held for the fallback
+	// hold window before auto-resume.
+	lastObservedExhausted map[string]time.Time
+	// fallbacks tracks agents currently parked on a fallback ladder target.
+	fallbacks map[string]FallbackAssignment
+	// now is the clock; nil means time.Now (tests override it).
+	now func() time.Time
 }
 
 // SetCodexModel scopes the openai (Codex) reading and the banked-reset
@@ -1880,6 +1892,7 @@ func NewManager(cfg config.RotationConfig) *Manager {
 		nextProbeAt:      make(map[string]time.Time),
 		lastProbeErrLog:  make(map[string]string),
 	}
+	m.initObserved()
 	threshold := cfg.EffectiveThreshold()
 	useCCLeft := cfg.EffectiveHeadroomSource() == config.RotationHeadroomSourceCCLeft
 	for name, pc := range cfg.Providers {
@@ -2128,7 +2141,7 @@ func (m *Manager) ShouldRotate(agentName, currentBackend string, cadenceS int) b
 	if provider == "" {
 		return false
 	}
-	h := m.HeadroomFor(provider)
+	h := m.effectiveHeadroom(provider)
 	if h.ProbeErr != nil {
 		// Never rotate on a failed measurement.
 		return false
@@ -2145,9 +2158,12 @@ func (m *Manager) ShouldRotate(agentName, currentBackend string, cadenceS int) b
 func (m *Manager) Exhausted(backend string) bool {
 	provider := m.providerForBackend(backend)
 	if provider == "" {
-		return false
+		// A fallback ladder target has no probe: it is available until its
+		// own agents are observed failing (#21342). Any other unmapped
+		// backend stays outside rotation, as before.
+		return m.isFallbackBackend(backend) && m.observedExhausted(backend)
 	}
-	h := m.HeadroomFor(provider)
+	h := m.effectiveHeadroom(provider)
 	return h.ProbeErr == nil && !h.Available
 }
 
@@ -2178,7 +2194,7 @@ func (m *Manager) nextBackend(agentName, currentBackend string, cadenceS int) st
 	// Probe errors remain fail-open and never trigger a rotation.
 	allowSubscriptionFailover := false
 	if current, ok := m.cfg.Providers[currentProvider]; ok && current.Class == ClassMetered {
-		h := m.HeadroomFor(currentProvider)
+		h := m.effectiveHeadroom(currentProvider)
 		allowSubscriptionFailover = h.ProbeErr == nil && !h.Available
 	}
 
@@ -2206,7 +2222,7 @@ func (m *Manager) nextBackend(agentName, currentBackend string, cadenceS int) st
 			// metered provider leaves this high-volume agent without service.
 			continue
 		}
-		h := m.HeadroomFor(name)
+		h := m.effectiveHeadroom(name)
 		// Only rotate ONTO a provider whose headroom was positively
 		// measured: never place new load on a fail-open (probe error) target.
 		if h.ProbeErr != nil || !h.Available {
@@ -2234,7 +2250,12 @@ func (m *Manager) StrandRecovered(backend string) bool {
 		return false
 	}
 	h := m.HeadroomFor(provider)
-	return h.ProbeErr == nil && h.Available
+	if h.ProbeErr == nil {
+		return h.Available
+	}
+	// A fail-open probe cannot report recovery; an observed exhaustion that
+	// has stayed clear for the hold window can (#21342).
+	return m.observedRecovered(m.cfg.Providers[provider].Backends)
 }
 
 // HeadroomResponse is the GET /api/providers/headroom payload.

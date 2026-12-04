@@ -72,6 +72,8 @@ func (s *Server) registerMeetingsActionsRoutes() {
 	s.mux.HandleFunc("POST /api/meetings/actions/{aid}/edit", s.handleMeetingsActionEdit)
 	s.mux.HandleFunc("POST /api/meetings/actions/{aid}/approve", s.meetingsActionAct(MeetingActionApprove))
 	s.mux.HandleFunc("POST /api/meetings/actions/{aid}/reject", s.meetingsActionAct(MeetingActionReject))
+	// The persona's knowledge gaps share the Meetings panel's role check.
+	s.registerMeetingsGapsRoutes()
 }
 
 func (s *Server) meetingsActionsError(w http.ResponseWriter, r *http.Request, err error) {

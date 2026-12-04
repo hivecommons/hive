@@ -1625,6 +1625,75 @@
         }
       }
     },
+    "/api/meetings/gaps": {
+      "get": {
+        "tags": [
+          "Meetings"
+        ],
+        "summary": "Meeting knowledge gaps",
+        "description": "Owner or read-write role. The unanswered-question feedback loop's counts by status (open, filed, resolved, stale, observed) and the most recent gaps, newest first, at most limit. The per-hive store holds the question text; the GitHub issues it files are sanitized.",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            },
+            "description": "How many recent gaps to return (default 20, max 200)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Gap counts and recent gaps",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "open": {
+                      "type": "integer"
+                    },
+                    "filed": {
+                      "type": "integer"
+                    },
+                    "resolved": {
+                      "type": "integer"
+                    },
+                    "stale": {
+                      "type": "integer"
+                    },
+                    "observed": {
+                      "type": "integer"
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "gaps": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Role not allowed"
+          },
+          "503": {
+            "description": "Meeting knowledge gaps are not enabled"
+          }
+        }
+      }
+    },
     "/api/meetings/budget": {
       "get": {
         "tags": [
@@ -1666,6 +1735,69 @@
           },
           "503": {
             "description": "Meetings are not enabled on this hive"
+          }
+        }
+      }
+    },
+    "/api/meetings/improve": {
+      "get": {
+        "tags": [
+          "Meetings"
+        ],
+        "summary": "Betty improvement loop",
+        "description": "Owner or read-write. The continual-improvement loop's compact view: effective settings, ranked open improvement candidates, the items it filed with their status, the latest before/after measurements, and the retained signal count. The loop only files evidence and a recommended fix; it never edits the persona's prompts, configuration or knowledge.",
+        "responses": {
+          "200": {
+            "description": "Betty improvement view",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "config": {
+                      "type": "object",
+                      "description": "interval_hours, window_days, backoff_days, max_per_pass, max_per_day, min_evidence, slow_ms, repo"
+                    },
+                    "open_candidates": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "description": "theme, question, intent, mode, total, counts, score, first_seen, last_seen, samples, recommendation"
+                      }
+                    },
+                    "filed": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "description": "ref, theme, question, title, recommendation, status, filed_at, closed_at, measurement"
+                      }
+                    },
+                    "measurements": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "description": "before/after asks, negatives, rates and delta points"
+                      }
+                    },
+                    "signal_count": {
+                      "type": "integer"
+                    },
+                    "last_run": {
+                      "type": "string"
+                    },
+                    "generated_at": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Betty improvement is off on this hive"
           }
         }
       }

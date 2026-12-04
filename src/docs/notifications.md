@@ -625,8 +625,10 @@ without a class. Review submissions and review requests are always counted as
 | `github.githubIssueBacklogSink.LiftBlock` | `status` |  |
 | `github.handleMergedPRIssueStage` | `status` |  |
 | `github.runRecheckSoak` | `status` |  |
+| `main.(*gapIssueFiler).CommentGap` | `status` | a repeat of a filed meeting knowledge gap, noted on its issue (second sighting, then every tenth) |
 | `main.postReviewAcknowledgements` | `status` |  |
 | `main.releaseGreenHold` | `status` | one note on the pass that removes a hold whose PR carries the opt-in release-when-green label (`escalation.release_when_green_label`) |
+| `main.improveGitHubFiler.Annotate` | `status` | the before/after measurement on a closed `betty-improve` issue |
 | `main.reviewFeedbackSweep.acknowledgeRules` | `status` |  |
 | `main.reviewFeedbackSweep.answerCommandRequests` | `status` | one reply naming the exact workflow command when a plain-words `/hive` request for it is not run by the hive (#20978) |
 | `main.rfcNotifySource.Comment` | `status` |  |

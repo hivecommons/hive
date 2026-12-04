@@ -147,27 +147,32 @@ func TestOneOnOneCompanion(t *testing.T) {
 	}
 }
 
-// In a 1:1 every utterance is for her: questions, statements, greetings and
-// thanks all get an answer (or the intro), and a typed line is answered in
-// chat.
+// In a 1:1 every substantive utterance is for her: questions, statements and
+// opinion requests get an answer (or the intro). A line that is only social
+// (a greeting, thanks, small talk) is neither acknowledged nor researched;
+// only a farewell gets one light goodbye (chitchat.go).
 func TestOneOnOneEveryUtteranceAddressed(t *testing.T) {
 	cases := []struct {
-		name   string
-		text   string
-		spoken bool
-		want   string
-		kind   string
+		name    string
+		text    string
+		spoken  bool
+		want    string
+		kind    string
+		silent  bool
+		goodbye bool
 	}{
-		{"typed question", "when does the release ship?", false, TriggerAddressed, KindChat},
-		{"spoken question", "when does the release ship?", true, TriggerAddressed, KindVoice},
-		{"typed statement", "the deploy window is tight", false, TriggerAddressed, KindChat},
-		{"spoken statement", "the deploy window is tight", true, TriggerAddressed, KindVoice},
-		{"greeting", "good morning", false, TriggerAddressed, KindChat},
-		{"thanks", "thanks, that helps", false, TriggerAddressed, KindChat},
-		{"opinion request", "what do you think", false, TriggerAddressed, KindChat},
-		{"small talk", "how are you today", false, TriggerAddressed, KindChat},
-		{"intro question", "who are you?", false, TriggerIntro, KindChat},
-		{"bot question", "who's the bot?", false, TriggerIntro, KindChat},
+		{"typed question", "when does the release ship?", false, TriggerAddressed, KindChat, false, false},
+		{"spoken question", "when does the release ship?", true, TriggerAddressed, KindVoice, false, false},
+		{"typed statement", "the deploy window is tight", false, TriggerAddressed, KindChat, false, false},
+		{"spoken statement", "the deploy window is tight", true, TriggerAddressed, KindVoice, false, false},
+		{"greeting", "good morning", false, "", "", true, false},
+		{"thanks", "thanks, that helps", false, "", "", true, false},
+		{"opinion request", "what do you think", false, TriggerAddressed, KindChat, false, false},
+		{"small talk", "how are you today", false, "", "", true, false},
+		{"farewell", "bye-bye", false, TriggerAddressed, KindChat, false, true},
+		{"spoken farewell", "bye-bye", true, TriggerAddressed, KindVoice, false, true},
+		{"intro question", "who are you?", false, TriggerIntro, KindChat, false, false},
+		{"bot question", "who's the bot?", false, TriggerIntro, KindChat, false, false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -177,7 +182,14 @@ func TestOneOnOneEveryUtteranceAddressed(t *testing.T) {
 				t.Fatalf("mode note %+v", rep)
 			}
 			r.e.Observe(Line{Who: "Ana", Text: c.text, Spoken: c.spoken})
-			if c.spoken && c.want == TriggerAddressed {
+			if c.silent {
+				r.none(2 * testWait)
+				if r.llm.n() != 0 {
+					t.Fatalf("%q spent a model call", c.text)
+				}
+				return
+			}
+			if c.spoken && c.want == TriggerAddressed && !c.goodbye {
 				if rep := r.reply(); rep.Trigger != TriggerAck {
 					t.Fatalf("ack %+v", rep)
 				}
@@ -185,6 +197,9 @@ func TestOneOnOneEveryUtteranceAddressed(t *testing.T) {
 			rep := r.reply()
 			if rep.Trigger != c.want || rep.Kind != c.kind {
 				t.Fatalf("%q = %+v, want trigger %q kind %q", c.text, rep, c.want, c.kind)
+			}
+			if c.goodbye && (rep.Text != phrasesFor("en").goodbyeLine() || r.llm.n() != 0) {
+				t.Fatalf("goodbye must be the fixed line, no model: %+v, calls %d", rep, r.llm.n())
 			}
 		})
 	}

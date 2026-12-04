@@ -718,32 +718,16 @@ type RotationConfig struct {
 	// failover (#21110). It is independent of Enabled above: quota rotation
 	// and auth failover are separate reasons and each needs its own opt-in.
 	AuthFailover AuthFailoverConfig `yaml:"auth_failover,omitempty" json:"auth_failover,omitempty"`
-}
-
-// AuthFailoverConfig is the operator policy for temporarily running a role on
-// an approved alternate backend while its configured provider awaits a human
-// login (#21110). Disabled by default; configuring several providers never
-// enables it. Only routes listed per agent here are ever eligible.
-type AuthFailoverConfig struct {
-	// Enabled turns auth-triggered failover on. Default false, opt-in.
-	Enabled bool `yaml:"enabled" json:"enabled"`
-	// GraceS is how long (seconds) a confirmed login-required state must
-	// persist before a role may fail over. Default 600.
-	GraceS int `yaml:"grace_s,omitempty" json:"grace_s,omitempty"`
-	// RecoveryCooldownS is the minimum time (seconds) between a failover and
-	// the return to the configured backend, and between successive switches,
-	// to prevent flapping. Default 1800.
-	RecoveryCooldownS int `yaml:"recovery_cooldown_s,omitempty" json:"recovery_cooldown_s,omitempty"`
-	// Agents maps agent name to its operator-approved fallback routes, in
-	// preference order. An agent with no entry never fails over.
-	Agents map[string][]AuthFailoverRoute `yaml:"agents,omitempty" json:"agents,omitempty"`
-}
-
-// AuthFailoverRoute is one operator-approved fallback backend/model pair.
-type AuthFailoverRoute struct {
-	Backend string `yaml:"backend" json:"backend"`
-	// Model is the model to run on Backend; empty keeps the backend default.
-	Model string `yaml:"model,omitempty" json:"model,omitempty"`
+	// FallbackLadder lists operator-chosen backend/model targets, in
+	// preference order, that rotation steps an agent down when its provider
+	// is exhausted and no probed provider has headroom (#21342). A target
+	// needs no headroom probe: it counts as available until its own agents
+	// start failing. Empty keeps the previous strand-only behavior.
+	FallbackLadder []RotationFallbackTarget `yaml:"fallback_ladder,omitempty" json:"fallback_ladder,omitempty"`
+	// FallbackHoldS is how long (seconds) an agent stays on a fallback
+	// ladder target before its own backend and model are restored. Default
+	// 3600.
+	FallbackHoldS int `yaml:"fallback_hold_s,omitempty" json:"fallback_hold_s,omitempty"`
 }
 
 // ProviderRotationConfig describes one provider in the rotation set.

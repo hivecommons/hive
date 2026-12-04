@@ -172,6 +172,7 @@ js/acmm.js
 js/version.js
 js/sse-bootstrap.js
 js/ask.js
+js/ask-needs-hub.js
 js/config-state.js
 js/settings-search.js
 js/config-dialog.js

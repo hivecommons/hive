@@ -39,6 +39,8 @@ var notificationWriteSites = map[string]NotificationWriteSite{
 	"main.(*reviewForgeRouter).CreateIssueCommentBudgeted": {Class: NotificationClassStatus, Passthrough: true},
 
 	// status: bookkeeping readable on demand.
+	"main.(*gapIssueFiler).CommentGap":                        {Class: NotificationClassStatus},
+	"main.improveGitHubFiler.Annotate":                        {Class: NotificationClassStatus},
 	"main.reviewFeedbackSweep.acknowledgeRules":               {Class: NotificationClassStatus},
 	"main.reviewFeedbackSweep.answerCommandRequests":          {Class: NotificationClassStatus},
 	"dashboard.(*ContributeWSHub).markAlreadyDoneIssue":       {Class: NotificationClassStatus},

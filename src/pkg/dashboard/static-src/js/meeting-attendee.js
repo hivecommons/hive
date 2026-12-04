@@ -26,6 +26,18 @@
       ['queue_depth', 'Room questions waiting at once', '1'],
       ['stale_s', 'Drop a question after (seconds)', '1'],
     ];
+    // meetings.persona.improve knob labels (#21359); the server sends each
+    // knob's type, default and bounds as improve_fields.
+    const MA_IMPROVE_LABELS = {
+      interval_hours: 'Hours between improvement passes',
+      window_days: 'Days of meeting turns a pass looks at',
+      backoff_days: 'Days before a filed theme can be filed again',
+      max_per_pass: 'Issues filed per pass',
+      max_per_day: 'Issues filed per day',
+      min_evidence: 'Bad turns a theme needs before it is filed',
+      slow_ms: 'Answer time that counts as slow (ms)',
+      repo: 'Repository for improvement issues (owner/repo)',
+    };
 
     function maLanguageLabel(tag) { return MA_LANGUAGE_LABELS[tag] || tag || ''; }
 
@@ -73,6 +85,8 @@
     function maSetData(data) {
       const e = data.effective || {};
       const form = { enabled: !!e.enabled, preset: e.preset || '', voice_on_address: !!e.voice_on_address, unprompted: Object.assign({}, e.unprompted || {}) };
+      form.improve = Object.assign({}, e.improve || {});
+      form.improveChanged = {};
       MA_PERSONA_FIELDS.forEach(k => { form[k] = e[k] || ''; });
       MA_LIST_FIELDS.forEach(k => { form[k] = (e[k] || []).slice(); });
       const em = data.email || {};
@@ -281,6 +295,44 @@
         '<label class="inbox-toggle"><input type="checkbox" data-ma-field="voice_on_address" data-change-action="maInput" data-arg0="voice_on_address" data-arg-types="s,c"' + (f.voice_on_address ? ' checked' : '') + '> Speak aloud only when addressed by name (never unprompted; off sends every reply to chat)</label></section>';
     }
 
+    // ── Improvement loop (hivecommons/hive#21359): meetings.persona.improve,
+    // how often Betty's continual-improvement loop runs and how much it
+    // files. 0 (or an empty repo) restores the default.
+    function maImproveHtml(f) {
+      const fields = (_maState && _maState.data && _maState.data.improve_fields) || [];
+      if (!fields.length) return '';
+      const im = f.improve || {};
+      const rows = fields.map(d => {
+        const v = im[d.key];
+        const attrs = ' data-ma-improve="' + d.key + '" data-input-action="maImproveInput" data-arg0="' + d.key + '" data-arg-types="s,v"';
+        const input = d.type === 'int'
+          ? '<input class="kb-search-box mt-2" type="number" min="' + d.min + '" max="' + d.max + '" step="1"' + attrs +
+            ' value="' + escapeHtml(String(v != null ? v : '')) + '" title="' + escapeHtml(d.setting + ': ' + d.min + ' to ' + d.max + ', default ' + d.default) + '">'
+          : '<input class="kb-search-box mt-2" type="text"' + attrs + ' value="' + escapeHtml(String(v || '')) +
+            '" placeholder="default: the action default repo" autocomplete="off" title="' + escapeHtml(d.setting) + '">';
+        return maField(MA_IMPROVE_LABELS[d.key] || d.key, 'improve.' + d.key, input);
+      }).join('');
+      return '<section class="ma-section" aria-labelledby="ma-improve-h"><h4 id="ma-improve-h">Improvement loop</h4>' +
+        '<p class="muted-xs">Betty records how each meeting turn went and files evidence-bearing improvement issues for recurring problems. It never edits her prompts, configuration or knowledge. ' +
+        (im.enabled === false ? 'The loop is off on this hive. ' : '') +
+        'Clear a value (or set it to 0) to use the default.</p>' +
+        '<div class="meetings-settings-grid">' + rows + '</div></section>';
+    }
+
+    function maImproveInput(key, value) {
+      if (!_maState) return;
+      const f = _maState.form;
+      if (!f.improve) f.improve = {};
+      if (!f.improveChanged) f.improveChanged = {};
+      if (key === 'repo') f.improve[key] = String(value || '').trim();
+      else {
+        const n = Number(value);
+        f.improve[key] = value === '' || !isFinite(n) ? 0 : Math.trunc(n);
+      }
+      f.improveChanged[key] = true;
+      _maState.dirty = true;
+    }
+
     // ── Research agents (hivecommons/hive#18590): where Betty's deep dives
     // go, how many agents can take one now, and a plain warning when none can.
     function maResearchHtml() {
@@ -388,7 +440,7 @@
       host.innerHTML =
         (d.restart_required ? '<p class="cmp-banner" role="status">Saved. Restart the hive to apply the new persona.</p>' : '') +
         (d.running ? '' : '<p class="muted-xs">Meetings are not running on this hive; the persona applies once meetings are on (Settings, Meetings).</p>') +
-        maPersonaHtml(f) + maBehaviourHtml(f) + maResearchHtml() + (typeof maModelHtml === 'function' ? maModelHtml() : '') + (typeof maActionsHtml === 'function' ? maActionsHtml() : '') + maEmailHtml() +
+        maPersonaHtml(f) + maBehaviourHtml(f) + maImproveHtml(f) + maResearchHtml() + (typeof maModelHtml === 'function' ? maModelHtml() : '') + (typeof maActionsHtml === 'function' ? maActionsHtml() : '') + maEmailHtml() +
         '<div class="hive-dialog-error" role="alert" data-ma-error></div>' +
         '<div class="hive-dialog-buttons"><button type="button" class="hv-btn btn-primary hive-dialog-btn primary" data-action="maSave">Save</button></div>';
     }
@@ -459,6 +511,13 @@
       const body = { enabled: f.enabled, preset: f.preset, voice_on_address: f.voice_on_address, unprompted: Object.assign({}, f.unprompted) };
       MA_PERSONA_FIELDS.forEach(k => { body[k] = f[k]; });
       MA_LIST_FIELDS.forEach(k => { body[k] = f[k]; });
+      // Only edited improve knobs are sent, so the defaults and env values
+      // are not copied into hive.yaml.
+      const changed = Object.keys(f.improveChanged || {});
+      if (changed.length) {
+        body.improve = {};
+        changed.forEach(k => { body.improve[k] = f.improve[k]; });
+      }
       if (f.email && f.email.changed) body.email = { calendar_invites: f.email.calendar_invites, mail_in_files: f.email.mail_in_files };
       return body;
     }

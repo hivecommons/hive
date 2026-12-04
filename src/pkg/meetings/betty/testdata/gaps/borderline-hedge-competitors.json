@@ -1,0 +1,18 @@
+{
+  "name": "correct sourced answer prefixed with an unsure hedge (hedge misuse, observed only)",
+  "meeting_id": "mtg-bb5063c66020",
+  "platform": "discord",
+  "question": "Who are our competitors?",
+  "answer": "I'm not sure, but the main competitors named in the docs are the other agent platforms.",
+  "kind": "chat",
+  "answered": true,
+  "has_context": true,
+  "used_sources": ["1"],
+  "hedged": true,
+  "outcomes": [
+    {"source": "docs", "hits": 1, "outcome": "hit"}
+  ],
+  "expected_reason": "hedge_misuse",
+  "expected_record": true,
+  "expected_file": false
+}

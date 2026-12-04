@@ -788,6 +788,19 @@ func (r RotationConfig) EffectiveHighVolumeCadenceS() int {
 	return defaultHighVolumeCadenceS
 }
 
+// defaultRotationFallbackHoldS is the fallback ladder hold window when unset.
+const defaultRotationFallbackHoldS = 3600
+
+// EffectiveFallbackHold returns how long an agent stays on a fallback ladder
+// target before its own backend and model are restored, defaulting to one
+// hour.
+func (r RotationConfig) EffectiveFallbackHold() time.Duration {
+	if r.FallbackHoldS > 0 {
+		return time.Duration(r.FallbackHoldS) * time.Second
+	}
+	return defaultRotationFallbackHoldS * time.Second
+}
+
 // Threshold scaling curves (GovernorConfig.ThresholdScaling).
 const (
 	// CadenceScopeAggregate keeps the historical governor behavior: one hive

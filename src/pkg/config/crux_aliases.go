@@ -37,6 +37,7 @@ type (
 	ReviewModelPoolEntry         = cruxconfig.ReviewModelPoolEntry
 	ReviewModelsConfig           = cruxconfig.ReviewModelsConfig
 	RotationConfig               = cruxconfig.RotationConfig
+	RotationFallbackTarget       = cruxconfig.RotationFallbackTarget
 	SandboxJobConfig             = cruxconfig.SandboxJobConfig
 	SandboxGitHubReadProxy       = cruxconfig.SandboxGitHubReadProxy
 	SandboxInferenceProxy        = cruxconfig.SandboxInferenceProxy

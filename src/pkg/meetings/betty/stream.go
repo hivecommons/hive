@@ -7,6 +7,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/hivecommons/hive/pkg/meetings/improve"
 )
 
 // Streaming spoken answers (hivecommons/hive#21111 follow-up). The persona's
@@ -28,6 +30,11 @@ type answered struct {
 	// spoken caps, so the rest must go to chat.
 	speech    string
 	truncated bool
+	// firstToken is when the first model text arrived; firstAudio is when
+	// the first spoken word was handed to the meeting. Both feed the
+	// improvement loop's latency signals.
+	firstToken time.Time
+	firstAudio time.Time
 }
 
 // answerKey is the JSON key whose string value is the spoken answer.
@@ -255,11 +262,11 @@ func (x *answerExtractor) flush(out []string) []string {
 // text that was actually spoken ("" when nothing could be spoken, so the
 // caller uses the ordinary reply path) and whether the answer went on past
 // the spoken caps (the rest goes to chat).
-func (e *Engine) completeStreaming(ctx context.Context, system, prompt string) (raw string, err error, speech string, truncated bool) {
+func (e *Engine) completeStreaming(ctx context.Context, system, prompt string) (raw string, err error, speech string, truncated bool, firstToken, firstAudio time.Time) {
 	slm, ok := e.d.LLM.(StreamingLLM)
 	if !ok {
 		raw, err = e.d.LLM.Complete(ctx, system, prompt)
-		return raw, err, "", false
+		return raw, err, "", false, e.d.Now(), time.Time{}
 	}
 	ext := &answerExtractor{}
 	sentences := make(chan string, 8)
@@ -297,6 +304,9 @@ func (e *Engine) completeStreaming(ctx context.Context, system, prompt string) (
 				stopped = true
 				continue
 			}
+			if firstAudio.IsZero() {
+				firstAudio = e.d.Now()
+			}
 			if spoken.Len() > 0 {
 				spoken.WriteString(" ")
 			}
@@ -307,6 +317,9 @@ func (e *Engine) completeStreaming(ctx context.Context, system, prompt string) (
 		if truncated {
 			// The rest is in chat: say so once, after the spoken part.
 			if e.speakStream(e.ctx, e.RestInChatText()) {
+				if firstAudio.IsZero() {
+					firstAudio = e.d.Now()
+				}
 				if spoken.Len() > 0 {
 					spoken.WriteString(" ")
 				}
@@ -315,6 +328,9 @@ func (e *Engine) completeStreaming(ctx context.Context, system, prompt string) (
 		}
 	}()
 	raw, err = slm.CompleteStream(ctx, system, prompt, func(delta string) {
+		if firstToken.IsZero() && delta != "" {
+			firstToken = e.d.Now()
+		}
 		for _, s := range ext.Feed(delta) {
 			sentences <- s
 		}
@@ -324,7 +340,10 @@ func (e *Engine) completeStreaming(ctx context.Context, system, prompt string) (
 	}
 	close(sentences)
 	<-done
-	return raw, err, spoken.String(), truncated
+	if firstToken.IsZero() {
+		firstToken = e.d.Now()
+	}
+	return raw, err, spoken.String(), truncated, firstToken, firstAudio
 }
 
 // speakStream speaks one sentence of a reply still being generated through
@@ -379,7 +398,11 @@ func (e *Engine) onStreamedAnswer(p *pending, a answered, rep Reply, text string
 	}
 	e.attributeReply(p, &rep, a.ans.Topic, e.d.Now())
 	rep.Timing = e.timing(p, false, e.d.Now())
+	// The intent is read before emit: emit may remember this reply's own
+	// question back for the next turn.
+	intent := e.turnIntent(p, e.d.Now())
 	e.emit(rep)
+	e.recordTurn(intent, p.line.Text, rep, p, &a, improve.OutcomeAnswered, e.d.Now())
 	e.rememberTopic(p.topic)
 	e.rememberTopic(TopicKey(text))
 	e.finish(p, "")

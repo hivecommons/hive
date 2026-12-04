@@ -845,17 +845,30 @@ func (s *session) onSignal(ctx context.Context, sig ResearchSignal) {
 		s.update(it, ResearchRunning, text)
 	case SignalComplete:
 		it.Summary = text
+		it.Truncated, it.TruncatedReason = sig.Truncated, sig.TruncatedReason
 		s.update(it, ResearchDone, text)
 		if !it.Posted {
 			it.Posted = true
 			summary := text
+			res := betty.ResearchResult{Truncated: sig.Truncated, TruncatedReason: sig.TruncatedReason, TruncatedLimit: sig.TruncatedLimit}
 			if summary == "" && len(it.Findings) > 0 {
+				// A finding stands in for the missing summary; a "no
+				// summary" flag does not describe it.
 				summary = it.Findings[len(it.Findings)-1]
+				res = betty.ResearchResult{}
 			}
+			res.Summary = summary
 			if it.Betty && s.persona != nil {
 				// Exactly one follow-up, restyled by the persona off the
-				// session goroutine; it comes back as a persona reply.
-				s.persona.FollowUpIn(it.Query, summary, it.Voice)
+				// session goroutine; it comes back as a persona reply. Its
+				// latency (heard to summary) feeds the improvement loop's
+				// follow-up signal; a cut-off summary is recorded as a
+				// research-truncation outcome, not a knowledge gap.
+				latency := time.Duration(0)
+				if it.HeardAt != nil {
+					latency = s.now().Sub(*it.HeardAt)
+				}
+				s.persona.FollowUpResult(it.Query, res, it.Voice, latency)
 			} else {
 				text := fmt.Sprintf("Research on %q: %s", it.Query, summary)
 				s.send(ctx, &line{rep: own(TriggerResearch, betty.KindChat, text, betty.SourceResearch), text: text})
@@ -933,7 +946,14 @@ func (s *session) onPersonaReply(ctx context.Context, rep betty.Reply) {
 	case betty.TriggerPause, betty.TriggerResume, betty.TriggerMode:
 		// Stock lines: the pause acknowledgement, the resume hello, the
 		// 1:1 transition notes. No model call made them, so none is
-		// charged; spoken when the meeting can hear her, else chat.
+		// charged; spoken when the meeting can hear her, else chat. A
+		// spoken mode note in a chat-only channel is recorded as a mild
+		// channel-mismatch signal for the improvement loop.
+		if rep.Trigger == betty.TriggerMode && rep.Kind == betty.KindVoice && s.persona != nil {
+			if reason, _ := s.voiceOff(); reason == speakVoiceDisabled {
+				s.persona.RecordChannelMismatch()
+			}
+		}
 		if !s.state.BudgetExhausted {
 			s.send(ctx, &line{rep: rep, text: text, voice: voice})
 		}

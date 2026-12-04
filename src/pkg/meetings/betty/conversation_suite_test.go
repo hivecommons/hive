@@ -3,10 +3,13 @@ package betty
 import (
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/internal/testutil"
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/meetings/improve"
 )
 
 // Conversational behaviour: the rules the persona prompt states, the reply
@@ -426,5 +429,126 @@ func TestConversationNoFillerBeforeAFastAnswer(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("no answer")
+	}
+}
+
+// ── Seeded from real live meetings (hive's hive, 2026-12-03) ──
+//
+// These turns are copied from the transcripts on the spoke
+// (mtg-bb5063c66020 chat, mtg-725e5f6ab789 voice, mtg-ec17e317f0bf
+// provider failure). They pin the runtime signal shape the continual-
+// improvement loop depends on: chat vs voice mode, hedge misuse, a direct
+// source resolving the wrong place, and a truncated research follow-up.
+
+type capturedTurns struct {
+	mu   sync.Mutex
+	sigs []improve.Signal
+}
+
+func (c *capturedTurns) RecordTurn(s improve.Signal) {
+	c.mu.Lock()
+	c.sigs = append(c.sigs, s)
+	c.mu.Unlock()
+}
+
+func (c *capturedTurns) all() []improve.Signal {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([]improve.Signal, len(c.sigs))
+	copy(out, c.sigs)
+	return out
+}
+
+// waitFor waits until a captured signal matches, and returns it.
+func (c *capturedTurns) waitFor(t *testing.T, match func(improve.Signal) bool) improve.Signal {
+	t.Helper()
+	var found improve.Signal
+	testutil.Eventually(t, 5*time.Second, func() bool {
+		for _, s := range c.all() {
+			if match(s) {
+				found = s
+				return true
+			}
+		}
+		return false
+	}, "turn signal")
+	return found
+}
+
+func TestConversationSeededHedgeMisuseIsRecorded(t *testing.T) {
+	// "Who are our competitors?" -> "I'm not sure, but the docs frame
+	// these as comparisons..." (knowledge source, so the hedge is filler).
+	rec := &capturedTurns{}
+	llm := &fakeLLM{reply: func(string, string) (string, error) {
+		return `{"answer":"I'm not sure, but the docs frame these as comparisons.","confidence":0.9,"needs_research":false,"sources":[1]}`, nil
+	}}
+	r := newRigWith(t, testSettings(), llm, func(d *Deps) { d.Turns = rec })
+	r.e.Observe(Line{Who: "Andy", Text: "Betty, who are our competitors?"})
+	r.reply()
+	sig := rec.waitFor(t, func(s improve.Signal) bool { return s.Hedge })
+	if sig.Mode != improve.ModeChat || sig.Source != improve.SourceRetriever {
+		t.Fatalf("hedge signal shape %+v", sig)
+	}
+}
+
+func TestConversationSeededDirectSourceQualifierIsRecorded(t *testing.T) {
+	// "Betty, what is the weather in Carmel ny" was answered with Carmel,
+	// Indiana. The signal keeps the qualifier words so the pass can see it.
+	rec := &capturedTurns{}
+	weather := fakeRetriever{hits: []Snippet{{Source: SourceOpenMeteo, Title: "Weather in Carmel, Indiana", Text: "54F and overcast."}}}
+	r := newRigWith(t, testSettings(), answerLLM(), func(d *Deps) {
+		d.Turns = rec
+		d.Retrievers = []Retriever{weather}
+	})
+	r.e.Observe(Line{Who: "andy", Text: "Betty, what is the weather in Carmel ny"})
+	r.reply()
+	sig := rec.waitFor(t, func(s improve.Signal) bool { return s.DirectAmbiguous })
+	if sig.Source != improve.SourceWeather {
+		t.Fatalf("want a weather source, got %+v", sig)
+	}
+	joined := strings.Join(sig.Qualifiers, " ")
+	if !strings.Contains(joined, "carmel") || !strings.Contains(joined, "ny") {
+		t.Fatalf("qualifiers %v do not carry the place", sig.Qualifiers)
+	}
+}
+
+func TestConversationSeededResearchTruncationIsItsOwnOutcome(t *testing.T) {
+	// mtg-bb5063c66020: "The research summary came through cut off..." at
+	// 24 s, and mtg-725e5f6ab789 spoke a mid-word answer at 26 s. Both are
+	// research-pipeline failures, not knowledge gaps.
+	rec := &capturedTurns{}
+	r := newRigWith(t, testSettings(), answerLLM(), func(d *Deps) { d.Turns = rec })
+	r.e.FollowUpInAt("What sources do you have access to?",
+		"The research summary came through cut off, so I don't have a usable answer to share yet.", false, 24*time.Second)
+	sig := rec.waitFor(t, func(s improve.Signal) bool { return s.ResearchTruncated })
+	if sig.Outcome != improve.OutcomeResearchTruncated || sig.FollowUpLatencyMS != 24000 || sig.ResearchTruncatedReason != "" {
+		t.Fatalf("truncated follow-up shape %+v", sig)
+	}
+	if sig.Mode != improve.ModeChat {
+		t.Fatalf("mode %q", sig.Mode)
+	}
+}
+
+func TestConversationFlaggedResearchTruncationNeedsNoText(t *testing.T) {
+	// hivecommons/hive#21358: the research agent's structured flag decides,
+	// not the summary's wording.
+	rec := &capturedTurns{}
+	r := newRigWith(t, testSettings(), answerLLM(), func(d *Deps) { d.Turns = rec })
+	r.e.FollowUpResult("What sources do you have access to?", ResearchResult{
+		Summary: "Betty can read the meeting notes and the docs.", Truncated: true, TruncatedReason: "length_ceiling", TruncatedLimit: 500,
+	}, true, 26*time.Second)
+	sig := rec.waitFor(t, func(s improve.Signal) bool { return s.ResearchTruncated })
+	if sig.Outcome != improve.OutcomeResearchTruncated || sig.ResearchTruncatedReason != "length_ceiling" || sig.Mode != improve.ModeVoice {
+		t.Fatalf("flagged follow-up shape %+v", sig)
+	}
+}
+
+func TestConversationSeededChatOnlyModeAnnouncementIsRecorded(t *testing.T) {
+	rec := &capturedTurns{}
+	r := newRigWith(t, testSettings(), answerLLM(), func(d *Deps) { d.Turns = rec })
+	r.e.RecordChannelMismatch()
+	sig := rec.waitFor(t, func(s improve.Signal) bool { return s.ChannelMismatch })
+	if sig.Question != improve.QuestionChannelMismatch || sig.Mode != improve.ModeVoice {
+		t.Fatalf("channel mismatch shape %+v", sig)
 	}
 }

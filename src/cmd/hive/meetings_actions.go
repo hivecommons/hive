@@ -294,6 +294,9 @@ type meetingsActionsDeps struct {
 	jamRelay live.JamRelay
 	jams     jamSessions
 	logger   *slog.Logger
+	// gaps, when set, resolves a knowledge gap when its filed item is
+	// created (meetings.persona.gaps).
+	gaps *betty.GapStore
 }
 
 // newMeetingsActions opens the queue (<meetings.data_dir>/actions.json)
@@ -321,6 +324,14 @@ func newMeetingsActions(d meetingsActionsDeps) *actions.Service {
 		}
 		return nil
 	}
+	if d.gaps != nil {
+		// Creating the item that fills a gap resolves it.
+		svc.SetOnDone(func(dr actions.Draft) {
+			if err := d.gaps.ResolveByItem(dr.ID); err != nil && d.logger != nil {
+				d.logger.Warn("[meetings] knowledge gap not resolved", "draft", dr.ID, "error", err)
+			}
+		})
+	}
 	if d.runner != nil {
 		svc.SetAnnouncer(d.runner)
 		d.runner.SetPersonaActions(meetingDraftSinks(svc, cfg.Dashboard.PublicURL))
@@ -341,7 +352,7 @@ func (b *boot) wireMeetingsActions(store *meetings.Store) {
 		notes = live.KnowledgeNotes{API: b.knowledgeAPI}
 	}
 	svc := newMeetingsActions(meetingsActionsDeps{
-		cfg: b.cfg, store: store, runner: b.meetingsLive, logger: b.logger, notes: notes,
+		cfg: b.cfg, store: store, runner: b.meetingsLive, logger: b.logger, notes: notes, gaps: b.meetingsGaps,
 		gh: func() meetingIssueFiler {
 			if b.ghClient == nil {
 				return nil

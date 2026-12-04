@@ -1,0 +1,15 @@
+{
+  "name": "research summary came through cut off (pipeline defect, not a knowledge gap)",
+  "meeting_id": "mtg-bb5063c66020",
+  "platform": "discord",
+  "question": "What sources do you have access to?",
+  "answer": "The research summary came through cut off, so I don't have a usable answer.",
+  "kind": "chat",
+  "answered": false,
+  "has_context": false,
+  "research_truncated": true,
+  "research_summary": "The research summary came through cut off, so I don't have a usable answer",
+  "expected_reason": "research_truncated",
+  "expected_record": true,
+  "expected_file": true
+}

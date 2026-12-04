@@ -140,3 +140,27 @@ func TestETagCache_CompressesLargeBodies(t *testing.T) {
 		t.Fatal("corrupt entry was not replaced by the refetched body")
 	}
 }
+
+func TestETagCacheCapWarning(t *testing.T) {
+	full := ETagCacheInfo{Entries: 8192, MaxEntries: 8192, Evictions: 100}
+	w := ETagCacheCapWarning(full, 50)
+	if !strings.Contains(w, "github.etag_cache_max_entries") || !strings.Contains(w, "HIVE_GITHUB_ETAG_CACHE_MAX_ENTRIES") {
+		t.Fatalf("warning %q must name the config key and env var", w)
+	}
+	if w := ETagCacheCapWarning(full, 100); w != "" {
+		t.Fatalf("no new evictions: got %q", w)
+	}
+	if w := ETagCacheCapWarning(ETagCacheInfo{Entries: 10, MaxEntries: 8192, Evictions: 100}, 0); w != "" {
+		t.Fatalf("below the cap: got %q", w)
+	}
+}
+
+func TestETagCache_CountsEvictions(t *testing.T) {
+	c := newETagCache()
+	c.maxEntries = 1
+	c.put("a", &etagEntry{body: []byte("a")})
+	c.put("b", &etagEntry{body: []byte("b")})
+	if got := c.evictions.Load(); got != 1 {
+		t.Fatalf("evictions = %d, want 1", got)
+	}
+}

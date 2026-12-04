@@ -843,6 +843,11 @@ func renderRepoItemDecisionReauthorComment(user, comment string) string {
 	return body
 }
 
+// approvalIncompleteStatus is the response status of an approval whose
+// GitHub side effects (park label removal, relayed commands) failed after
+// retries.
+const approvalIncompleteStatus = "approval-recorded-incomplete"
+
 // handlePullRequestDecision answers approve / direction on a pull request.
 func (s *Server) handlePullRequestDecision(ctx context.Context, w http.ResponseWriter, repoFull string, number int, user string, noteActor dashboardActor, decision, comment string) {
 	gh := s.deps.GHClient
@@ -853,6 +858,7 @@ func (s *Server) handlePullRequestDecision(ctx context.Context, w http.ResponseW
 	)
 	var released []string
 	stage, commandsSkipped, reportingError := "", "", ""
+	var parkOpen []string
 	sentinelOpen, prow, prowRejected := false, false, false
 	toContributor := ""
 	hiveFixer := false
@@ -866,7 +872,7 @@ func (s *Server) handlePullRequestDecision(ctx context.Context, w http.ResponseW
 		head = event.HeadSHA
 		released, stage, sentinelOpen, prow = repoItemApprovalReleased(event), event.Stage, event.SentinelLabelOpen, event.ProwManaged
 		commandsSkipped, prowRejected = event.CommandsSkipped, event.ProwRejected
-		reportingError = event.ReportingError
+		reportingError, parkOpen = event.ReportingError, event.ParkLabelsOpen
 	} else {
 		var event ghpkg.PullRequestDecisionEvent
 		event, err = gh.RecordOperatorPullRequestDecision(ctx, repoFull, number, user, comment, repoItemDecisionChangeRequests())
@@ -914,6 +920,17 @@ func (s *Server) handlePullRequestDecision(ctx context.Context, w http.ResponseW
 	if reportingError != "" {
 		s.audit.LogRecord(user, auditRepoItemDecisionApprove+"_reporting_failed", auditDetail("repo", repoFull, "number", numStr, "head", head, "error", reportingError), "", repoFull, number)
 		result.Next = "Native approval is recorded; external reporting is incomplete: " + reportingError + ". Current merge gates still apply."
+		if decision == repoItemDecisionApprove {
+			// The approval did not reach GitHub in full: never word it as
+			// queued, and tell the person to click again to reconcile.
+			status = approvalIncompleteStatus
+			result.Outcome = "Approval of #" + numStr + " recorded in hive, but NOT applied on GitHub"
+			if len(parkOpen) > 0 {
+				result.Outcome += ": still wearing " + strings.Join(parkOpen, ", ")
+			}
+			result.Outcome += "."
+			result.Next = "Not queued for merge: " + reportingError + ". Approve again to retry the label removal and the `/lgtm` + `/approve` comments."
+		}
 	}
 	var rebase *StageTrackerRebase
 	if decision == repoItemDecisionApprove {

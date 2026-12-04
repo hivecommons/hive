@@ -166,15 +166,18 @@ const (
 	xdgStateHomeRel = ".local/state"
 )
 
-// xdgDataSharedBridges are the children of the per-agent $XDG_DATA_HOME that
-// are symlinked back to the shared /data/home/.local/share. This is the
-// credential allowlist the issue asks for — sharing stays deliberate and
-// named, never the default:
+// xdgDataSharedBridges are the files, relative to the per-agent
+// $XDG_DATA_HOME, that are symlinked back to the shared /data/home/.local/share.
+// This is the credential allowlist: sharing stays deliberate and named, never
+// the default, and only the login is shared, never the CLI's state:
 //
-//   - opencode — `opencode auth login` writes its credential to
-//     $XDG_DATA_HOME/opencode/auth.json; one login must reach every agent,
-//     the same contract as ~/.claude/.credentials.json.
-var xdgDataSharedBridges = []string{"opencode"}
+//   - opencode/auth.json — `opencode auth login` writes its credential here;
+//     one login must reach every agent, the same contract as
+//     ~/.claude/.credentials.json. The rest of opencode/ (opencode.db, which
+//     opencode chmods at every startup, log/, snapshot/) is per agent: a shared
+//     0600 database owned by the first UID makes the chmod fail with EPERM for
+//     every other agent UID (#21372).
+var xdgDataSharedBridges = []string{filepath.Join("opencode", "auth.json")}
 
 // gooseLogsStateRel is the rolling log directory goose creates under
 // $XDG_STATE_HOME on startup. Goose panics when it is missing (the permissions
@@ -374,11 +377,7 @@ func (m *Manager) setupAgentXDGDirs(agentName, home string, uid int) {
 		m.ownAgentDir(agentName, dir, uid)
 	}
 	for _, name := range xdgDataSharedBridges {
-		shared := filepath.Join(agentXDGDataHome(sharedAgentHome), name)
-		m.ensureSharedBridgeTarget(agentName, shared)
-		m.bridgeHomeEntry(agentName,
-			filepath.Join(agentXDGDataHome(home), name),
-			shared)
+		m.bridgeXDGDataFile(agentName, home, name, uid)
 	}
 }
 

@@ -91,6 +91,14 @@ func (e *Engine) updateMode(now time.Time) {
 	e.emit(Reply{Kind: KindVoice, Text: text, Trigger: TriggerMode, VoiceWanted: true})
 }
 
+// forHer reports whether p is still a request for her. A line that named her
+// always is; a line that was hers only because the meeting was a 1:1 stops
+// being one when others join, so its ack and its answer are both dropped
+// (chitchat.go, queue.go).
+func (e *Engine) forHer(p *pending) bool {
+	return p.trig.ByName || e.oneOnOne
+}
+
 // oneOnOnePromptNote is appended to the persona's system prompt while the
 // meeting is a 1:1: the same persona, conversing rather than reporting.
 const oneOnOnePromptNote = "\n\nThis meeting is just you and one person. You are their thinking partner: answer more directly, keep replies shorter than usual, and favour back-and-forth over complete reports."
