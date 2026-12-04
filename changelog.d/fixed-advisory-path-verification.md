@@ -1,1 +1,0 @@
-- Avoid repeated advisory path-check errors for references containing double dots while preserving unverified findings.
