@@ -1,1 +1,0 @@
-- Meeting research results now carry a structured truncation flag (summary at the output length ceiling, or no summary at all), which Betty gap detection and the improvement loop read before falling back to classifying the summary text (#21358).
