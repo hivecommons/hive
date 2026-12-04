@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-04 (v5.440.0)
+
+### Added
+
+- Settings, Meeting attendee now edits Betty's continual-improvement loop knobs (`meetings.persona.improve.interval_hours`, `window_days`, `backoff_days`, `max_per_pass`, `max_per_day`, `min_evidence`, `slow_ms`, `repo`); `GET /api/meetings/persona` reports their types, defaults and bounds, out-of-bounds values are rejected, and the `HIVE_MEETINGS_PERSONA_IMPROVE_*` variables still override them (#21359).
+
+### Fixed
+
+- OpenCode now works for every agent UID: only `opencode/auth.json` is shared across agents, while `opencode.db` and logs stay per agent, so the startup chmod no longer fails with EPERM for all but the first agent (#21372).
+
 ## 2026-12-04 (v5.439.2)
 
 ### Changed
