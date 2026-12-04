@@ -136,7 +136,7 @@ func (h *Handler) feed(r slog.Record) {
 		return
 	}
 	if contributorFetchTimeout(r) {
-		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+"contributor lane fetch timeout", r.Message, diagnostics(r, h.attrs))
+		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+contributorFetchTimeoutKey, r.Message, diagnostics(r, h.attrs))
 		return
 	}
 	class := fleetreport.ClassUnclassifiedRepeated
@@ -349,8 +349,7 @@ func ghcrTransientTimeout(r slog.Record) bool {
 			return true
 		}
 		text := a.Value.String()
-		if strings.Contains(text, "ghcr.io/token") &&
-			(strings.Contains(text, "context deadline exceeded") || strings.Contains(text, "Client.Timeout exceeded")) {
+		if strings.Contains(text, "ghcr.io/token") && isTimeoutText(text) {
 			timedOut = true
 			return false
 		}
@@ -381,7 +380,7 @@ func appTokenRefreshTimeoutFallback(r slog.Record) bool {
 			return true
 		}
 		text := a.Value.String()
-		timedOut = strings.Contains(text, "context deadline exceeded") || strings.Contains(text, "Client.Timeout exceeded")
+		timedOut = isTimeoutText(text)
 		return false
 	})
 	return timedOut
@@ -408,10 +407,14 @@ func trajectoryReviewTimeout(r slog.Record) bool {
 			return true
 		}
 		text := a.Value.String()
-		timedOut = strings.Contains(text, "context deadline exceeded") || strings.Contains(text, "Client.Timeout exceeded")
+		timedOut = isTimeoutText(text)
 		return false
 	})
 	return timedOut
+}
+
+func isTimeoutText(text string) bool {
+	return strings.Contains(text, "context deadline exceeded") || strings.Contains(text, "Client.Timeout exceeded")
 }
 
 // canceledError applies the existing cancellation exclusion to structured
@@ -580,6 +583,8 @@ func stageDampenerSuppression(r slog.Record) bool {
 	return false
 }
 
+const contributorFetchTimeoutKey = "contributor lane fetch timeout"
+
 // contributorFetchTimeout keeps repeated timed-out contributor lane reads
 // visible as transient fetch failures instead of unclassified runtime errors.
 func contributorFetchTimeout(r slog.Record) bool {
@@ -596,7 +601,7 @@ func contributorFetchTimeout(r slog.Record) bool {
 		}
 		return true
 	})
-	return reason == "fetch-pr" && (strings.Contains(err, "context deadline exceeded") || strings.Contains(err, "Client.Timeout exceeded"))
+	return reason == "fetch-pr" && isTimeoutText(err)
 }
 
 // automergeMergeGuardSkip reports whether r is an automerge sweep lane
