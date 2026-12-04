@@ -40,6 +40,10 @@ const (
 	OutputSignalError = "error"
 )
 
+// MaxOutputSignalTextLen bounds Text and Detail on an output-signal event, in
+// runes. A [COMPLETE] summary that reaches it was cut at the ceiling.
+const MaxOutputSignalTextLen = 500
+
 // KickEvent is one kick lifecycle event as fan-out observers receive it.
 type KickEvent struct {
 	// Agent is the agent the event concerns.

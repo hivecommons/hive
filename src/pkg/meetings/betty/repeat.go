@@ -30,7 +30,15 @@ func requestKey(t Trigger) string {
 	if t.Intro {
 		return introKey
 	}
-	return strings.Join(strings.Fields(strings.Trim(t.Rest, " .?!,")), " ")
+	return normalizeRequest(t.Rest)
+}
+
+// normalizeRequest is a request reduced to the words that ask it:
+// lowercased, whitespace collapsed, trailing punctuation dropped. The
+// knowledge-gap store reuses it so the same question asked twice is one
+// gap (gaps.go).
+func normalizeRequest(text string) string {
+	return strings.Join(strings.Fields(strings.TrimSpace(strings.Trim(strings.ToLower(text), " .?!,"))), " ")
 }
 
 // repeatedRequest reports whether who just asked key and records it. A
@@ -43,6 +51,21 @@ func (e *Engine) repeatedRequest(who, key string, now time.Time) bool {
 	}
 	e.lastSpoken[k] = spokenRequest{key: key, at: now}
 	return false
+}
+
+// correctedPending reports whether key is a restatement of the same
+// speaker's request within repeatWindow: the same topic in different words,
+// the strong signal that the first answer missed. It does not mutate state;
+// call repeatedRequest after it.
+func (e *Engine) correctedPending(who, key string, now time.Time) bool {
+	prev, ok := e.lastSpoken[strings.ToLower(strings.TrimSpace(who))]
+	if !ok || now.Sub(prev.at) >= repeatWindow {
+		return false
+	}
+	if prev.key == introKey || key == introKey || prev.key == key {
+		return false
+	}
+	return Jaccard(TopicKey(prev.key), TopicKey(key)) >= dedupeJaccard
 }
 
 // repeatPending reports whether a partial line from who is the start of

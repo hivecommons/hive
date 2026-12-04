@@ -99,9 +99,9 @@ func (e *Engine) pauseGate(l Line, now time.Time) bool {
 		if l.Spoken {
 			kind = KindVoice
 		}
+		e.paused.Store(true)
 		e.emit(Reply{Kind: kind, Text: phrasesFor(e.s.Persona.Language).pausedAck, Trigger: TriggerPause,
 			Question: l.Text, VoiceWanted: l.Spoken, Timing: timing})
-		e.paused.Store(true)
 		return true
 	}
 	trig := e.match.MatchWith(NormalizeDomain(l.Text), l.Spoken, e.participants())

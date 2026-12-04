@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/meetings"
+	"github.com/hivecommons/hive/pkg/meetings/improve"
 	"github.com/hivecommons/hive/pkg/meetings/meetllm"
 )
 
@@ -45,6 +46,9 @@ type pending struct {
 	answered bool
 	asking   bool
 	snips    []Snippet
+	// outcomes are each retriever's result, so a gap can tell a knowledge
+	// miss from a service outage (gaps.go).
+	outcomes []SourceOutcome
 	// thoughts: a spoken request with no question.
 	thoughts bool
 	// overlapped: another request was in flight at the same time, so its
@@ -55,8 +59,9 @@ type pending struct {
 }
 
 type retrieval struct {
-	id    int
-	snips []Snippet
+	id       int
+	snips    []Snippet
+	outcomes []SourceOutcome
 }
 
 // rememberTopic records a topic as answered, for dedupe.
@@ -149,6 +154,33 @@ func (e *Engine) onLine(l Line) {
 	if trig.Addressed || trig.Intro {
 		l.Text = corrected
 	}
+	if trig.Addressed && !trig.Intro && !trig.ByName && e.addressesOther(corrected) {
+		// The 1:1 reading made this line hers, but it greets or names
+		// someone else in the meeting ("Hey James, how are you?"): it is
+		// for them, so she neither acknowledges nor answers it (chitchat.go).
+		e.remember(l, now)
+		e.drop("addressed_elsewhere")
+		return
+	}
+	if !trig.Intro {
+		// A line that is only a farewell, apology, greeting or small
+		// acknowledgement is social, not a request: no ack, no research
+		// (chitchat.go). A farewell in a 1:1 gets one light goodbye.
+		subject := l.Text
+		if trig.Addressed {
+			subject = trig.Rest
+		}
+		if kind := chitChatKind(subject); kind != chitNone {
+			e.remember(l, now)
+			if kind == chitFarewell && trig.Addressed && e.oneOnOne {
+				e.emit(Reply{Kind: replyKind(trig), Text: phrasesFor(e.s.Persona.Language).goodbyeLine(),
+					Trigger: TriggerAddressed, Question: l.Text, VoiceWanted: trig.VoiceWanted})
+				return
+			}
+			e.drop("chit_chat")
+			return
+		}
+	}
 	if trig.Addressed && !trig.Intro {
 		if parts := splitQuestions(l.Text); len(parts) > 1 {
 			// Two questions in one line ("Betty, how many open issues are
@@ -166,11 +198,17 @@ func (e *Engine) onLine(l Line) {
 	if trig.Misheard {
 		e.log.Info("[meetings] addressed through a misheard name", "who", l.Who)
 	}
-	if l.Spoken && (trig.Addressed || trig.Intro) && e.repeatedRequest(l.Who, requestKey(trig), now) {
+	reqKey := requestKey(trig)
+	restated := l.Spoken && (trig.Addressed || trig.Intro) && e.correctedPending(l.Who, reqKey, now)
+	if l.Spoken && (trig.Addressed || trig.Intro) && e.repeatedRequest(l.Who, reqKey, now) {
 		// Said again because the first answer was slow (Meet test: a
 		// second intro and a research ack talked over the first intro).
+		e.recordRepeat(trig, l.Text, now)
 		e.drop("repeated_request")
 		return
+	}
+	if restated {
+		e.recordCorrected(l.Text, now)
 	}
 	if !trig.Addressed {
 		// Their final line did not address her after all: the next one
@@ -184,7 +222,17 @@ func (e *Engine) onLine(l Line) {
 	}
 	e.remember(l, now)
 	if e.onActionLine(l, trig, now) {
+		e.recordAction(l.Text, now)
 		return
+	}
+	if trig.Addressed && !trig.Intro {
+		if e.weatherFill(l, &trig, now) {
+			// This line filled the city slot of the weather question she
+			// just asked; answer it as that question (direct_weather.go).
+			l.Text = trig.Rest
+		} else if weatherNeedsPlace(trig.Rest) {
+			e.rememberWeatherSlot(l.Who, now)
+		}
 	}
 	switch {
 	case trig.Intro:
@@ -296,7 +344,7 @@ func (e *Engine) ackDelay(p *pending) time.Duration {
 
 // watchdogAck says the one ack for a request still being answered.
 func (e *Engine) watchdogAck(p *pending) {
-	if !p.stages.ackAt.IsZero() || e.exhausted.Load() {
+	if !p.stages.ackAt.IsZero() || e.exhausted.Load() || !e.forHer(p) {
 		return
 	}
 	if e.emit(Reply{Kind: KindVoice, Text: e.ackFor(p.line.Who), Trigger: TriggerAck, Question: p.line.Text, VoiceWanted: true}) {
@@ -338,6 +386,11 @@ func (e *Engine) onPartial(l Line) {
 		// "Betty, please introduce" is an intro still being said: an
 		// intro never gets a research ack ("Let me check on that."). A
 		// request repeated while the first is answered gets none either.
+		return
+	}
+	if chitChatKind(trig.Rest) != chitNone {
+		// A partial that is only a greeting or farewell gets no ack
+		// (chitchat.go).
 		return
 	}
 	if _, ok := e.actionAddress(l.Text); ok {
@@ -448,9 +501,9 @@ func (e *Engine) retrieve(p *pending, query string, allowPublic bool) {
 		return
 	}
 	go func() {
-		snips := Gather(e.ctx, rs, query, terms, e.s.RetrieveTimeout)
+		snips, outcomes := GatherWithOutcomes(e.ctx, rs, query, terms, e.s.RetrieveTimeout)
 		select {
-		case e.retrieved <- retrieval{id: id, snips: snips}:
+		case e.retrieved <- retrieval{id: id, snips: snips, outcomes: outcomes}:
 		case <-e.ctx.Done():
 		}
 	}()
@@ -502,6 +555,12 @@ func (e *Engine) proceed(p *pending) {
 	if !p.waited || !p.retrieved || p.asking {
 		return
 	}
+	if p.addressed && !e.forHer(p) {
+		// Others joined: a line that only the 1:1 reading made hers is no
+		// longer for her (oneonone.go).
+		e.finish(p, "not_addressed")
+		return
+	}
 	now := e.d.Now()
 	if !p.addressed {
 		if reason := e.unpromptedBlocked(p, now); reason != "" {
@@ -509,6 +568,9 @@ func (e *Engine) proceed(p *pending) {
 			return
 		}
 		if len(p.snips) == 0 {
+			// No source produced a usable answer: record the knowledge gap
+			// (a failing source is an outage, not a gap).
+			e.recordGapIfUnanswered(p, Turn{HasContext: false, Outcomes: p.outcomes})
 			e.finish(p, "no_hits")
 			return
 		}
@@ -523,6 +585,7 @@ func (e *Engine) proceed(p *pending) {
 			Timing: e.timing(p, true, now)}
 		e.attributeReply(p, &rep, "", now)
 		e.emit(rep)
+		e.recordTurn(improve.ClassifyIntent(p.line.Text), p.line.Text, rep, p, nil, improve.OutcomeGap, now)
 		e.finish(p, "")
 		return
 	}
@@ -547,10 +610,12 @@ func (e *Engine) proceed(p *pending) {
 		var err error
 		var speech string
 		var truncated bool
+		var firstToken, firstAudio time.Time
 		if stream {
-			raw, err, speech, truncated = e.completeStreaming(ctx, system, prompt)
+			raw, err, speech, truncated, firstToken, firstAudio = e.completeStreaming(ctx, system, prompt)
 		} else {
 			raw, err = e.d.LLM.Complete(ctx, system, prompt)
+			firstToken = e.d.Now()
 		}
 		var a Answer
 		if err == nil {
@@ -564,7 +629,8 @@ func (e *Engine) proceed(p *pending) {
 			}
 		}
 		select {
-		case e.answers <- answered{id: id, ans: a, err: err, done: e.d.Now(), speech: speech, truncated: truncated}:
+		case e.answers <- answered{id: id, ans: a, err: err, done: e.d.Now(), speech: speech, truncated: truncated,
+			firstToken: firstToken, firstAudio: firstAudio}:
 		case <-e.ctx.Done():
 		}
 	}()
@@ -579,9 +645,11 @@ func (e *Engine) onAnswer(p *pending, a answered) {
 	}
 	switch {
 	case a.err != nil:
+		e.recordTurn(improve.ClassifyIntent(p.line.Text), p.line.Text, Reply{}, p, &a, improve.OutcomeTransportFailure, now)
 		e.finish(p, "model_failed")
 		return
 	case text == "" || a.ans.Confidence < e.s.MinConfidence:
+		e.recordTurn(improve.ClassifyIntent(p.line.Text), p.line.Text, Reply{}, p, &a, improve.OutcomeGap, now)
 		e.finish(p, "low_confidence")
 		return
 	}
@@ -591,12 +659,22 @@ func (e *Engine) onAnswer(p *pending, a answered) {
 	}
 	rep := Reply{Text: citeSources(e.s.Persona.Language, text, a.ans.Sources, p.snips), Trigger: TriggerQuestion, Question: p.line.Text,
 		NeedsResearch: a.ans.NeedsResearch, Sources: a.ans.Sources, Timing: e.timing(p, false, now)}
+	e.recordGapIfUnanswered(p, Turn{
+		HasContext:         len(p.snips) > 0,
+		Outcomes:           p.outcomes,
+		Answered:           text != "",
+		UsedSources:        a.ans.Sources,
+		LocalAnswer:        hasHiveStatus(p.snips) || AnsweredLocally(p.snips),
+		Hedged:             hasUnsurePhrase(text),
+		DirectSourceDefect: weatherLocationMismatch(gapQuestion(p), p.snips),
+	})
 	e.attributeReply(p, &rep, a.ans.Topic, now)
 	if e.emit(rep) {
 		e.posts = append(e.posts, now)
 		e.lastPost = now
 		e.total++
 	}
+	e.recordTurn(improve.ClassifyIntent(p.line.Text), p.line.Text, rep, p, &a, improve.OutcomeAnswered, now)
 	e.rememberTopic(p.topic)
 	e.rememberTopic(TopicKey(text))
 	e.finish(p, "")
@@ -630,12 +708,20 @@ func (e *Engine) onOffer(text string) {
 // meeting has a research path: she says she will dig in, the session
 // dispatches the research, and FollowUp reports back once.
 func (e *Engine) onAddressedAnswer(p *pending, a answered) {
+	if a.speech == "" && !e.forHer(p) {
+		// Others joined while the model was working: the line was never
+		// addressed to her by name (oneonone.go).
+		e.finish(p, "not_addressed")
+		return
+	}
 	clipFn := e.clipper(p.trig.VoiceWanted)
 	// The reply is the answer plus, when the model asked one back, the
 	// clarifying question (answer.go): a request that could mean more than
 	// one thing is answered on its best reading with the assumption named,
 	// then questioned, not guessed at silently.
 	text := composeAnswer(a.ans, p.trig.VoiceWanted, e.degraded.Load())
+	unsure := false
+	outcome := improve.OutcomeAnswered
 	if a.speech != "" {
 		// Sentences went out while the model was still generating: the
 		// record is the composed answer, or what was said when the JSON
@@ -655,9 +741,19 @@ func (e *Engine) onAddressedAnswer(p *pending, a answered) {
 			}
 			e.log.Warn("[meetings] meetings LLM backend rate-limited; answering from what she has", attrs...)
 			text = phrasesFor(e.s.Persona.Language).rateLimited
+			// A rate limit is a transport failure, not a knowledge gap: the
+			// improvement loop excludes it from quality clustering.
+			outcome = improve.OutcomeTransportFailure
 		} else {
 			e.log.Info("[meetings] persona answer unavailable; replying unsure", "error", a.err)
 			text = fallbackUnsure
+			unsure = true
+			if a.err != nil {
+				// A model failure is a transport problem, not ignorance.
+				outcome = improve.OutcomeTransportFailure
+			} else {
+				outcome = improve.OutcomeGap
+			}
 		}
 	}
 	rep := Reply{Kind: replyKind(p.trig), Text: text, Trigger: TriggerAddressed, Question: p.line.Text, VoiceWanted: p.trig.VoiceWanted,
@@ -709,7 +805,24 @@ func (e *Engine) onAddressedAnswer(p *pending, a answered) {
 	}
 	e.attributeReply(p, &rep, a.ans.Topic, e.d.Now())
 	rep.Timing = e.timing(p, a.err != nil || a.ans.Answer == "", e.d.Now())
+	e.recordGapIfUnanswered(p, Turn{
+		HasContext:         len(p.snips) > 0,
+		Outcomes:           p.outcomes,
+		ModelErr:           a.err,
+		Answered:           text != "" && a.err == nil,
+		UsedSources:        a.ans.Sources,
+		LocalAnswer:        live || AnsweredLocally(p.snips),
+		FellBackUnsure:     unsure,
+		Hedged:             text != "" && hasUnsurePhrase(text),
+		DirectSourceDefect: weatherLocationMismatch(gapQuestion(p), p.snips),
+		Clarify:            a.ans.Clarify != "",
+		Researching:        rep.Research != "",
+	})
+	// The intent is read before emit: emit may remember this reply's own
+	// question back for the next turn.
+	intent := e.turnIntent(p, e.d.Now())
 	e.emit(rep)
+	e.recordTurn(intent, p.line.Text, rep, p, &a, outcome, e.d.Now())
 	e.rememberTopic(p.topic)
 	e.rememberTopic(TopicKey(text))
 	e.finish(p, "")

@@ -55,6 +55,9 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		// ask_enabled tells the page to load the Ask AI help panel (#19184).
 		// With Ask off the page loads nothing and asks nothing.
 		"ask_enabled": askOn(cfg),
+		// ask_needs_hub: a self-hosted hive with no hub link; the Help menus
+		// show Ask Hive in a "register with the hub" state.
+		"ask_needs_hub": askNeedsHub(cfg),
 	}
 	// The active project.issue_filter, read-only: which issues agents may
 	// initiate work on, by label. Omitted entirely when no filter is

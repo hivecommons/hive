@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"sync/atomic"
 	"time"
 )
 
@@ -82,15 +83,76 @@ func (DirectRetriever) Public() bool { return true }
 
 // Retrieve implements Retriever: at most one source answers a question.
 func (d DirectRetriever) Retrieve(ctx context.Context, query string, _ []string, limit int) []Snippet {
+	hits, _ := d.RetrieveOutcome(ctx, query, nil, limit)
+	return hits
+}
+
+// recordingTransport notes a failed HTTP call: a transport error or a
+// non-200 status. It lets a direct answer report a service outage without
+// threading an outcome through every fetch.
+type recordingTransport struct {
+	base   http.RoundTripper
+	failed atomic.Bool
+}
+
+func (t *recordingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.base.RoundTrip(req)
+	if err != nil || (resp != nil && resp.StatusCode != http.StatusOK) {
+		t.failed.Store(true)
+	}
+	return resp, err
+}
+
+// RetrieveOutcome implements OutcomeRetriever: it distinguishes a source
+// that had no knowledge (a miss) from a call that failed (unavailable), so
+// a down public API is never recorded as a gap in the hive's knowledge.
+func (d DirectRetriever) RetrieveOutcome(ctx context.Context, query string, _ []string, limit int) ([]Snippet, Outcome) {
 	if limit <= 0 {
-		return nil
+		return nil, OutcomeSkipped
 	}
 	c, blocked := d.Guard.check(query)
 	if blocked != "" {
 		logWebBlocked(d.Logger, directName, blocked)
-		return nil
+		return nil, OutcomeSkipped
 	}
-	return d.answer(ctx, c)
+	if !directApplies(c) {
+		return nil, OutcomeSkipped
+	}
+	var hc http.Client
+	if d.Client != nil {
+		hc = *d.Client
+	} else {
+		hc = *http.DefaultClient
+	}
+	base := hc.Transport
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	rec := &recordingTransport{base: base}
+	hc.Transport = rec
+	d.Client = &hc
+	hits := d.answer(ctx, c)
+	switch {
+	case len(hits) > 0:
+		return hits, OutcomeHit
+	case rec.failed.Load():
+		return nil, OutcomeUnavailable
+	default:
+		return nil, OutcomeMiss
+	}
+}
+
+// directApplies reports whether a cleaned query names one of the direct
+// sources; when none does, the source is skipped rather than missed.
+func directApplies(c cleanedQuery) bool {
+	if _, ok := weatherPlace(c.Query); ok {
+		return true
+	}
+	if _, ok := releaseRepo(c.Query); ok {
+		return true
+	}
+	_, ok := definitionTopic(c)
+	return ok
 }
 
 // answer asks the one source that fits a cleaned, allowed query, if any.

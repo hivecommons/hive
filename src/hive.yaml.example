@@ -1626,6 +1626,9 @@ data:
   #   log_retention_days: 14          # rotated logs only; the active file is kept
   #   transcript_retention_days: 30   # CLI transcripts (*.jsonl)
   #   orphan_agent_retention_days: 14 # dirs of agents no longer configured
+  #   node_modules_retention_days: 14 # node_modules of idle projects with a lockfile
+  #   codex_session_retention_days: 30 # Codex session *.jsonl (never auth.json)
+  #   idle_clone_retention_days: 0    # opt-in: remove idle, clean, pushed per-agent clones
   #   orphan_max_fraction_percent: 50 # refuse to remove more agent dirs than this in one run
   #   size_guard_percent: 80          # run now and warn when /data passes this; 0 disables
   #   size_guard_files: 150000        # file count that trips the guard (pod starts relabel every file); 0 disables

@@ -53,6 +53,18 @@ func TestDedupePolicyShips(t *testing.T) {
 		}
 	}
 
+	// A resolved candidate must not be a standing meta issue, and its cited
+	// evidence must postdate the item's last update (hivecommons/hive#21346).
+	for _, want := range []string{
+		"Never list a standing meta issue under \"Candidates to close as resolved\"",
+		"Dependency Dashboard",
+		"must also be newer than the item's last update",
+	} {
+		if !strings.Contains(strings.Join(strings.Fields(body), " "), want) {
+			t.Errorf("dedupe-issues.md is missing the resolved-candidate rule %q", want)
+		}
+	}
+
 	// Only an action-required checklist is parked as needs-decision; an
 	// advisory-only one carries a top-of-body verdict and the triage/advisory
 	// label instead (hivecommons/hive#11864).

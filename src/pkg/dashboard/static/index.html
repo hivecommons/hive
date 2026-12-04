@@ -10638,6 +10638,7 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
     <h2 class="section-label section-header-toggle mb-4" data-action="toggleSection" data-arg0="meetings-section"><button type="button" class="dashboard-grip" data-dashboard-grip data-stop="1" aria-label="Move Meetings section" aria-pressed="false">⠿</button><span class="section-chevron">▼</span> 🎙 Meetings</h2>
     <div class="section-body">
       <div id="meetings-panel" class="meetings-panel"><p class="muted-xs">Loading meetings…</p></div>
+      <div id="meetings-improve-panel" class="meetings-panel" aria-live="polite"></div>
     </div>
   </div>
   <div class="mt-6 mb-8" id="customers-section" data-dashboard-section="customers-section" hidden>
@@ -57608,6 +57609,7 @@ function burnAreaChart() {
       if (typeof refreshSectionCardShell === 'function') refreshSectionCardShell('meetings-section');
       if (typeof setSectionSummary === 'function') setSectionSummary('meetings-section', liveCount ? liveCount + ' live' : 'no live meetings');
       renderMeetingsLive();
+      if (typeof loadMeetingsImprove === 'function') loadMeetingsImprove();
       if (_meetingsFocusRow) {
         const want = _meetingsFocusRow;
         _meetingsFocusRow = '';
@@ -57879,6 +57881,90 @@ function burnAreaChart() {
       } catch (e) {
         if (errEl) errEl.textContent = e.message; else showToast('Save failed: ' + e.message, 'error');
       }
+    }
+
+    // ── Betty improvement: the continual-improvement loop's compact view ──
+    // GET /api/meetings/improve returns the loop's open candidates, the
+    // items it filed (with status) and the latest before/after
+    // measurements. The loop only files evidence and a recommended fix; it
+    // never edits Betty's prompts, config or knowledge.
+    let _meetingsImprove = null;
+    let _meetingsImproveError = '';
+
+    function meetingsImproveRec(rec) {
+      return (rec || '').replace(/-/g, ' ');
+    }
+
+    function meetingsImproveCountsHtml(counts) {
+      const order = ['repeated', 'corrected', 'gap', 'unsourced', 'slow'];
+      return order.filter(k => counts && counts[k]).map(k =>
+        '<span class="badge" title="' + escapeHtml(k) + '">' + escapeHtml(k + ' ' + counts[k]) + '</span>').join(' ');
+    }
+
+    function meetingsImproveCandidateHtml(c) {
+      return '<li class="meetings-improve-candidate">' +
+        '<div><strong>' + escapeHtml(c.question || c.theme) + '</strong> ' + meetingsImproveCountsHtml(c.counts) +
+        ' <span class="muted-xs">score ' + escapeHtml(String(Math.round(c.score))) + ' · ' + escapeHtml(c.intent || 'question') + '</span></div>' +
+        '<div class="muted-xs">Recommended: ' + escapeHtml(meetingsImproveRec(c.recommendation)) + '</div>' +
+        '</li>';
+    }
+
+    function meetingsImproveMeasuredHtml(m) {
+      if (!m) return '';
+      const pts = (m.delta_pts >= 0 ? '+' : '') + Math.round(m.delta_pts);
+      return '<div class="muted-xs">Before/after: ' + Math.round((m.rate_before || 0) * 100) + '% → ' +
+        Math.round((m.rate_after || 0) * 100) + '% (' + escapeHtml(pts) + ' pts; ' +
+        escapeHtml(String(m.after_asks || 0)) + ' asks after)</div>';
+    }
+
+    function meetingsImproveFiledHtml(f) {
+      const title = f.ref && f.ref.url
+        ? '<a href="' + escapeHtml(f.ref.url) + '" target="_blank" rel="noopener">' + escapeHtml(f.title || f.theme) + '</a>'
+        : escapeHtml(f.title || f.theme);
+      const pill = f.status === 'closed' ? 'ok' : 'syncing';
+      return '<li class="meetings-improve-filed"><div>' + title + ' <span class="kc-pill ' + pill + '">' + escapeHtml(f.status) + '</span></div>' +
+        (f.recommendation ? '<div class="muted-xs">' + escapeHtml(meetingsImproveRec(f.recommendation)) + '</div>' : '') +
+        meetingsImproveMeasuredHtml(f.measurement) + '</li>';
+    }
+
+    function renderMeetingsImprove() {
+      const host = document.getElementById('meetings-improve-panel');
+      if (!host) return;
+      if (!meetingsIsOwner()) { host.innerHTML = ''; return; }
+      if (_meetingsImproveError) {
+        host.innerHTML = '<p class="kc-error muted-xs">Betty improvement: ' + escapeHtml(_meetingsImproveError) + '</p>';
+        return;
+      }
+      const v = _meetingsImprove;
+      if (!v) { host.innerHTML = ''; return; }
+      const cands = (v.open_candidates || []).map(meetingsImproveCandidateHtml).join('');
+      const filed = (v.filed || []).map(meetingsImproveFiledHtml).join('');
+      const measured = (v.measurements || []).length;
+      const when = v.last_run ? ' last pass ' + escapeHtml(meetingsFormatTime(v.last_run)) : ' no pass yet';
+      host.innerHTML = '<div class="meetings-improve">' +
+        '<div class="meetings-improve-head"><strong>🐝 Betty improvement</strong> ' +
+        '<span class="muted-xs">' + escapeHtml(String(v.signal_count || 0)) + ' signals · ' +
+        escapeHtml(String((v.filed || []).length)) + ' filed · ' + measured + ' measured ·' + when + '</span></div>' +
+        '<div class="meetings-improve-cols">' +
+        '<section><h4 class="section-label meetings-section-label">Open candidates</h4><ul class="meetings-improve-list">' +
+        (cands || '<li class="muted-xs">No candidate above the evidence threshold.</li>') + '</ul></section>' +
+        '<section><h4 class="section-label meetings-section-label">Filed items</h4><ul class="meetings-improve-list">' +
+        (filed || '<li class="muted-xs">Nothing filed yet.</li>') + '</ul></section></div></div>';
+    }
+
+    async function loadMeetingsImprove() {
+      if (!meetingsIsOwner()) return;
+      try {
+        const r = await fetch('/api/meetings/improve');
+        if (r.status === 503) { _meetingsImprove = null; _meetingsImproveError = ''; renderMeetingsImprove(); return; }
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
+        _meetingsImprove = data;
+        _meetingsImproveError = '';
+      } catch (e) {
+        _meetingsImproveError = e.message;
+      }
+      renderMeetingsImprove();
     }
     // The attendee's own lines (hivecommons/hive Betty round 2): every line
     // she says or posts is in the meeting's transcript as a `reply` event
@@ -58500,6 +58586,18 @@ function burnAreaChart() {
       ['queue_depth', 'Room questions waiting at once', '1'],
       ['stale_s', 'Drop a question after (seconds)', '1'],
     ];
+    // meetings.persona.improve knob labels (#21359); the server sends each
+    // knob's type, default and bounds as improve_fields.
+    const MA_IMPROVE_LABELS = {
+      interval_hours: 'Hours between improvement passes',
+      window_days: 'Days of meeting turns a pass looks at',
+      backoff_days: 'Days before a filed theme can be filed again',
+      max_per_pass: 'Issues filed per pass',
+      max_per_day: 'Issues filed per day',
+      min_evidence: 'Bad turns a theme needs before it is filed',
+      slow_ms: 'Answer time that counts as slow (ms)',
+      repo: 'Repository for improvement issues (owner/repo)',
+    };
 
     function maLanguageLabel(tag) { return MA_LANGUAGE_LABELS[tag] || tag || ''; }
 
@@ -58547,6 +58645,8 @@ function burnAreaChart() {
     function maSetData(data) {
       const e = data.effective || {};
       const form = { enabled: !!e.enabled, preset: e.preset || '', voice_on_address: !!e.voice_on_address, unprompted: Object.assign({}, e.unprompted || {}) };
+      form.improve = Object.assign({}, e.improve || {});
+      form.improveChanged = {};
       MA_PERSONA_FIELDS.forEach(k => { form[k] = e[k] || ''; });
       MA_LIST_FIELDS.forEach(k => { form[k] = (e[k] || []).slice(); });
       const em = data.email || {};
@@ -58755,6 +58855,44 @@ function burnAreaChart() {
         '<label class="inbox-toggle"><input type="checkbox" data-ma-field="voice_on_address" data-change-action="maInput" data-arg0="voice_on_address" data-arg-types="s,c"' + (f.voice_on_address ? ' checked' : '') + '> Speak aloud only when addressed by name (never unprompted; off sends every reply to chat)</label></section>';
     }
 
+    // ── Improvement loop (hivecommons/hive#21359): meetings.persona.improve,
+    // how often Betty's continual-improvement loop runs and how much it
+    // files. 0 (or an empty repo) restores the default.
+    function maImproveHtml(f) {
+      const fields = (_maState && _maState.data && _maState.data.improve_fields) || [];
+      if (!fields.length) return '';
+      const im = f.improve || {};
+      const rows = fields.map(d => {
+        const v = im[d.key];
+        const attrs = ' data-ma-improve="' + d.key + '" data-input-action="maImproveInput" data-arg0="' + d.key + '" data-arg-types="s,v"';
+        const input = d.type === 'int'
+          ? '<input class="kb-search-box mt-2" type="number" min="' + d.min + '" max="' + d.max + '" step="1"' + attrs +
+            ' value="' + escapeHtml(String(v != null ? v : '')) + '" title="' + escapeHtml(d.setting + ': ' + d.min + ' to ' + d.max + ', default ' + d.default) + '">'
+          : '<input class="kb-search-box mt-2" type="text"' + attrs + ' value="' + escapeHtml(String(v || '')) +
+            '" placeholder="default: the action default repo" autocomplete="off" title="' + escapeHtml(d.setting) + '">';
+        return maField(MA_IMPROVE_LABELS[d.key] || d.key, 'improve.' + d.key, input);
+      }).join('');
+      return '<section class="ma-section" aria-labelledby="ma-improve-h"><h4 id="ma-improve-h">Improvement loop</h4>' +
+        '<p class="muted-xs">Betty records how each meeting turn went and files evidence-bearing improvement issues for recurring problems. It never edits her prompts, configuration or knowledge. ' +
+        (im.enabled === false ? 'The loop is off on this hive. ' : '') +
+        'Clear a value (or set it to 0) to use the default.</p>' +
+        '<div class="meetings-settings-grid">' + rows + '</div></section>';
+    }
+
+    function maImproveInput(key, value) {
+      if (!_maState) return;
+      const f = _maState.form;
+      if (!f.improve) f.improve = {};
+      if (!f.improveChanged) f.improveChanged = {};
+      if (key === 'repo') f.improve[key] = String(value || '').trim();
+      else {
+        const n = Number(value);
+        f.improve[key] = value === '' || !isFinite(n) ? 0 : Math.trunc(n);
+      }
+      f.improveChanged[key] = true;
+      _maState.dirty = true;
+    }
+
     // ── Research agents (hivecommons/hive#18590): where Betty's deep dives
     // go, how many agents can take one now, and a plain warning when none can.
     function maResearchHtml() {
@@ -58862,7 +59000,7 @@ function burnAreaChart() {
       host.innerHTML =
         (d.restart_required ? '<p class="cmp-banner" role="status">Saved. Restart the hive to apply the new persona.</p>' : '') +
         (d.running ? '' : '<p class="muted-xs">Meetings are not running on this hive; the persona applies once meetings are on (Settings, Meetings).</p>') +
-        maPersonaHtml(f) + maBehaviourHtml(f) + maResearchHtml() + (typeof maModelHtml === 'function' ? maModelHtml() : '') + (typeof maActionsHtml === 'function' ? maActionsHtml() : '') + maEmailHtml() +
+        maPersonaHtml(f) + maBehaviourHtml(f) + maImproveHtml(f) + maResearchHtml() + (typeof maModelHtml === 'function' ? maModelHtml() : '') + (typeof maActionsHtml === 'function' ? maActionsHtml() : '') + maEmailHtml() +
         '<div class="hive-dialog-error" role="alert" data-ma-error></div>' +
         '<div class="hive-dialog-buttons"><button type="button" class="hv-btn btn-primary hive-dialog-btn primary" data-action="maSave">Save</button></div>';
     }
@@ -58933,6 +59071,13 @@ function burnAreaChart() {
       const body = { enabled: f.enabled, preset: f.preset, voice_on_address: f.voice_on_address, unprompted: Object.assign({}, f.unprompted) };
       MA_PERSONA_FIELDS.forEach(k => { body[k] = f[k]; });
       MA_LIST_FIELDS.forEach(k => { body[k] = f[k]; });
+      // Only edited improve knobs are sent, so the defaults and env values
+      // are not copied into hive.yaml.
+      const changed = Object.keys(f.improveChanged || {});
+      if (changed.length) {
+        body.improve = {};
+        changed.forEach(k => { body.improve[k] = f.improve[k]; });
+      }
       if (f.email && f.email.changed) body.email = { calendar_invites: f.email.calendar_invites, mail_in_files: f.email.mail_in_files };
       return body;
     }
@@ -71167,6 +71312,9 @@ function burnAreaChart() {
     // the viewport height.
     const ASK_SECTION_VIEWPORT_FRACTION = 3;
     let askPanelRequested = false;
+    // True on a self-hosted hive with no hub link and Ask off: the Help items
+    // open a "register with the hub" explainer instead of the panel.
+    let askNeedsHub = false;
 
     // askCurrentSection names where the person is, from our own ids only:
     // the Settings tab when the dialog is open, else the dashboard section
@@ -71214,10 +71362,13 @@ function burnAreaChart() {
     function openAskFromHelp() {
       if (typeof closeHelpMenu === 'function') closeHelpMenu(false);
       if (typeof window.hiveCloseMobileDrawer === 'function') window.hiveCloseMobileDrawer();
+      if (askNeedsHub) { askOpenNeedsHubModal(); return; }
       if (window.HiveAsk && typeof window.HiveAsk.open === 'function') window.HiveAsk.open();
     }
 
     function loadAskPanel(cfg) {
+      askNeedsHub = !!cfg && cfg.ask_needs_hub === true && cfg.ask_enabled !== true;
+      if (askNeedsHub) { askShowHelpItems(true); return; }
       if (!cfg || cfg.ask_enabled !== true || askPanelRequested) return;
       askPanelRequested = true;
       const style = document.createElement('link');
@@ -71233,6 +71384,45 @@ function burnAreaChart() {
         }
       });
       document.head.appendChild(script);
+    }
+    // Ask Hive on a self-hosted hive with no hub link (ask_needs_hub): the Help
+    // items open this explainer instead of the panel. Kept out of ask.js, whose
+    // loader carries no innerHTML (api_ask_panel_test.go).
+    // askOpenHubSettings opens Settings at the Hub tab, where the hive is
+    // registered with the Hive Commons hub.
+    function askOpenHubSettings() {
+      const dlg = document.getElementById('ask-needs-hub-overlay');
+      if (dlg && dlg.hiveDialogClose) dlg.hiveDialogClose();
+      openConfigDialog('governor', null, 'Hub');
+    }
+
+    // askOpenOwnKeySettings opens Settings at Features, where the Ask Hive
+    // section explains the bring-your-own-key (direct mode) configuration.
+    function askOpenOwnKeySettings() {
+      const dlg = document.getElementById('ask-needs-hub-overlay');
+      if (dlg && dlg.hiveDialogClose) dlg.hiveDialogClose();
+      openConfigDialog('governor', null, 'Features', 'Ask Hive');
+    }
+
+    function askOpenNeedsHubModal() {
+      if (document.getElementById('ask-needs-hub-overlay')) return;
+      const overlay = document.createElement('div');
+      overlay.id = 'ask-needs-hub-overlay';
+      overlay.className = 'hive-dialog-overlay';
+      hiveRememberModalOpen(overlay);
+      const docs = dashboardDocsHref('hub-deployment', 'registering-spokes-to-your-hub');
+      overlay.innerHTML = `<div class="hive-dialog" role="dialog" aria-modal="true" aria-labelledby="ask-needs-hub-title">
+        <div id="ask-needs-hub-title" class="hive-dialog-title">Ask Hive needs the hub</div>
+        <div class="hive-dialog-body long modal-scroll">
+          <p>To use Ask Hive, register this hive with the Hive Commons hub. Questions go through the hub, which keeps the Kapa.ai key: no key is distributed to, or stored on, this hive.</p>
+          <p class="config-help">Bringing your own Kapa.ai project? <a href="#" data-action="askOpenOwnKeySettings" data-prevent="1">Use your own key</a> (set in hive.yaml; see the Ask Hive section in Settings, Features).</p>
+        </div>
+        <div class="hive-dialog-buttons">
+          <a class="hv-btn btn-secondary hive-dialog-btn" href="${docs}" target="_blank" rel="noopener noreferrer">Read the docs</a>
+          <button type="button" class="hv-btn btn-primary hive-dialog-btn primary" data-action="askOpenHubSettings" data-initial-focus>Register with the hub</button>
+        </div></div>`;
+      document.body.appendChild(overlay);
+      hiveWireDialog(overlay, () => {}, undefined, '.nonexistent', null, close => close(), false);
     }
     // ── Configuration Dialog ──────────────────────────────────────────
     let _configState = { type: null, agent: null, tab: null, data: {}, dirty: {} };
@@ -88592,7 +88782,11 @@ function burnAreaChart() {
           <div class="config-field" style="margin-top:10px">
             <label>Required CI checks ${settingHelpMark('operator-reference/README', 'app-self-merge-sweep-auto_merge', 'Required CI checks', `Comma-separated default status-check/check-run names the sweep must see green before merging, e.g. build-gate. For heterogeneous hives use auto_merge.repos.<repo>.required_checks per repository; keys may be bare repo names or owner/repo.`)}</label>
             <input type="text" value="${esc(amChecks.join(', '))}" placeholder="build-gate, lint" data-change-action="gh72">
-            <p class="config-help">Applies to repos without an override. Use <code>auto_merge.repos.&lt;repo&gt;.required_checks</code> for per-repo required checks.</p>
+            <p class="config-help">Applies to repos without an override. Set per-repo overrides below (YAML: <code>auto_merge.repos.&lt;repo&gt;.required_checks</code>).</p>
+          </div>
+          <div class="config-field" style="margin-top:10px">
+            <label>Per-repo required CI checks ${settingHelpMark('operator-reference/README', 'app-self-merge-sweep-auto_merge', 'Per-repo required CI checks', `Overrides the global required checks for one repository: that repo's merge lanes require exactly these check names green instead of the global list. Needed when a repo has no branch protection and no global default fits, e.g. a hive-serialized repo that otherwise refuses with 'required checks unknown'. Use "use global" to remove an override.`)}</label>
+            <div id="am-repo-checks">${amRepoChecksHtml()}</div>
           </div>
           <div class="config-field am-trusted-bots" id="am-trusted-bots">
             <label>Trusted bot authors ${settingHelpMark('hive-merge', 'trusted-bot-authors', 'Trusted bot authors', `PRs from these bots are merged by the self-authored sweep through exactly the same gates as Hive&apos;s own PRs: required CI green, mergeable, no hold label, intent tier, approval desk, head SHA re-verified at merge. Known bots are listed first; bots currently authoring open PRs in your repos are discovered automatically. Turn every bot off to keep the sweep App-only.`)}</label>
@@ -89330,7 +89524,9 @@ function burnAreaChart() {
           ${f.askEnabled && !f.askEffective ? `<p class="config-help">Ask stays off: ${esc(f.askProblem || 'HIVE_ASK_ENABLED overrides this setting')}.</p>` : ''}
           ${!f.askEnabled && f.askEffective ? `<p class="config-help">HIVE_ASK_ENABLED overrides this setting: Ask is currently <b>on</b>.</p>` : ''}
           ${f.askDefaulted && f.askEffective ? `<p class="config-help">On by default for this hosted hive. Turn it off to save ask.enabled: false.</p>` : ''}
-          <div class="config-field"><label>Ask mode ${yamlHint('ask.mode')} ${settingHelpMark('settings', 'features', 'Ask mode', `off does nothing. hub (hosted hives, and their default) asks through the hub relay with this hive's existing hub credential, so no Kapa key is kept here. direct calls Kapa.ai with this hive's own key file. HIVE_ASK_MODE overrides it.`)}</label><select data-change-action="markDirty" data-arg0="features" data-arg1="askMode" data-arg-types="s,s,v">${['off', 'hub', 'direct'].map(m => `<option value="${esc(m)}"${(f.askMode || 'off') === m ? ' selected' : ''}>${esc(m)}</option>`).join('')}</select></div>
+          <div class="config-field"><label>Ask mode ${yamlHint('ask.mode')} ${settingHelpMark('settings', 'features', 'Ask mode', `off does nothing. hub (hosted hives, and their default) asks through the hub relay with this hive's existing hub credential, so no Kapa key is kept here. direct calls Kapa.ai with this hive's own key file. HIVE_ASK_MODE overrides it.`)}</label><select data-change-action="markDirty" data-arg0="features" data-arg1="askMode" data-arg-types="s,s,v">${['off', 'hub', 'direct'].map(m => `<option value="${esc(m)}"${(f.askMode || 'off') === m ? ' selected' : ''}>${esc(m === 'hub' ? (f.askHubLinked ? 'hub (recommended: served by your hub; no key on this hive)' : 'hub (served by your hub; needs hub registration)') : m)}</option>`).join('')}</select></div>
+          <p class="config-help">Effective now: Ask is <b>${f.askEffective ? 'on' : 'off'}</b>${f.askEffective ? ' (' + esc(f.askModeEffective || '') + ' mode)' : ''}.${f.askHubLinked ? '' : ' This hive has no hub link: register it with the hub to use hub mode. <a href="#" data-action="askOpenHubSettings" data-prevent="1">Open Hub settings</a>.'}${f.askHubLinked && !f.askHubAvailable && f.askHubProblem ? ' Hub mode is not available yet: ' + esc(f.askHubProblem) + '.' : ''}</p>
+          <p class="config-help">Direct mode (your own Kapa.ai project and key) is configured only in hive.yaml (<code>ask.kapa.project_id</code>, <code>ask.kapa.integration_id</code>, <code>ask.kapa.api_key_file</code>) or <code>HIVE_ASK_KAPA_*</code> env. Hive does not distribute its own Kapa key to hives, and the dashboard never stores or shows a key.</p>
           <div class="config-toggle">
             <div class="config-toggle-switch ${f.askSendSectionLabel ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="features" data-key="askSendSectionLabel"></div>
             <span class="config-toggle-label">Send the section label with questions ${yamlHint('ask.send_section_label')} ${settingHelpMark('settings', 'features', 'Ask section label', `ON by default. Adds the name of the dashboard section the person is in, taken from a fixed list of section names, so "where is this button" finds the right page. Off sends the question alone. HIVE_ASK_SEND_SECTION_LABEL overrides it.`)}</span>
@@ -92906,6 +93102,98 @@ function burnAreaChart() {
         .map(r => r.dataset.botLogin)
         .filter(Boolean);
       markDirty('auto-merge', 'trusted_bot_authors', list);
+    }
+
+    // Per-repo required CI checks (auto_merge.repos.<repo>.required_checks).
+    // Staged edits travel as a repo -> list|null patch under
+    // dirty['auto-merge'].repo_required_checks; null means "use the global list".
+    function amRepoChecksStaged() {
+      return ((_configState.dirty || {})['auto-merge'] || {}).repo_required_checks || {};
+    }
+
+    function amRepoChecksEffective() {
+      const am = (_configState.data || {}).auto_merge || {};
+      const out = {};
+      Object.entries(am.repo_required_checks || {}).forEach(([repo, list]) => { out[repo] = list.slice(); });
+      Object.entries(amRepoChecksStaged()).forEach(([repo, list]) => {
+        Object.keys(out).filter(k => k.toLowerCase() === repo.toLowerCase()).forEach(k => { delete out[k]; });
+        if (Array.isArray(list)) out[repo] = list.slice();
+      });
+      return out;
+    }
+
+    function amRepoChecksStage(repo, list) {
+      const staged = Object.assign({}, amRepoChecksStaged());
+      Object.keys(staged).filter(k => k.toLowerCase() === repo.toLowerCase()).forEach(k => { delete staged[k]; });
+      staged[repo] = list;
+      markDirty('auto-merge', 'repo_required_checks', staged);
+      amRepoChecksRefresh();
+    }
+
+    function amRepoChecksParse(text) {
+      return Array.from(new Set(String(text || '').split(',').map(s => s.trim()).filter(Boolean)));
+    }
+
+    function amRepoChecksHtml() {
+      const data = _configState.data || {};
+      const am = data.auto_merge || {};
+      const staged = amRepoChecksStaged();
+      const stagedKeys = new Set(Object.keys(staged).map(k => k.toLowerCase()));
+      const effective = amRepoChecksEffective();
+      const globalChecks = Array.isArray((((_configState.dirty || {})['auto-merge'] || {}).required_checks))
+        ? _configState.dirty['auto-merge'].required_checks
+        : (Array.isArray(am.required_checks) ? am.required_checks : []);
+      const globalLabel = globalChecks.length ? globalChecks.map(c => `<code>${esc(c)}</code>`).join(', ') : '<em>none (merge lanes treat required checks as unknown)</em>';
+      const repos = Object.keys(effective).sort();
+      const rows = repos.map(repo => {
+        const pending = stagedKeys.has(repo.toLowerCase()) ? ' <span class="config-help">(unsaved)</span>' : '';
+        const chips = effective[repo].map(c => `<span class="am-rc-chip"><code>${esc(c)}</code> <button type="button" class="hv-btn btn-secondary btn-sm btn-small" data-action="amRepoChecksRemoveCheck" data-arg0="${esc(repo)}" data-arg1="${esc(c)}" data-arg-types="s,s" title="Remove ${esc(c)}">&times;</button></span>`).join(' ');
+        return `<div class="am-rc-row" style="margin-top:6px"><code>${esc(repo)}</code>${pending} override: ${chips}
+          <input type="text" placeholder="add check" size="18" data-change-action="amRepoChecksAddCheck" data-arg0="${esc(repo)}" data-arg-types="s">
+          <button type="button" class="hv-btn btn-secondary btn-sm btn-small" data-action="amRepoChecksClear" data-arg0="${esc(repo)}" data-arg-types="s">use global</button></div>`;
+      }).join('');
+      const watched = (Array.isArray(data.repos) ? data.repos : []).filter(r => !repos.some(k => k.toLowerCase() === String(r).toLowerCase()));
+      const options = watched.map(r => `<option value="${esc(r)}"></option>`).join('');
+      return `<p class="config-help">Effective checks: repos without an override use the global list (${globalLabel}). A repo with an override uses only its own list.</p>
+        ${rows || '<p class="config-help">No per-repo overrides.</p>'}
+        <div class="am-rc-add" style="margin-top:8px">
+          <input type="text" id="am-rc-repo" list="am-rc-repo-options" placeholder="owner/repo" spellcheck="false">
+          <datalist id="am-rc-repo-options">${options}</datalist>
+          <input type="text" id="am-rc-checks" placeholder="Validate wiki, build-gate" spellcheck="false">
+          <button type="button" class="hv-btn btn-secondary btn-sm btn-small" data-action="amRepoChecksSet">set override</button>
+        </div>`;
+    }
+
+    function amRepoChecksRefresh() {
+      const el = document.getElementById('am-repo-checks');
+      if (el) el.innerHTML = amRepoChecksHtml();
+    }
+
+    function amRepoChecksSet() {
+      const repoEl = document.getElementById('am-rc-repo');
+      const checksEl = document.getElementById('am-rc-checks');
+      const repo = repoEl ? repoEl.value.trim() : '';
+      const checks = amRepoChecksParse(checksEl ? checksEl.value : '');
+      if (!/^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9_.-]+$/.test(repo)) { if (repoEl) repoEl.focus(); return; }
+      if (!checks.length) { if (checksEl) checksEl.focus(); return; }
+      amRepoChecksStage(repo, checks);
+    }
+
+    function amRepoChecksAddCheck(repo) {
+      const extra = amRepoChecksParse(this.value);
+      if (!extra.length) return;
+      const current = amRepoChecksEffective()[repo] || [];
+      amRepoChecksStage(repo, Array.from(new Set(current.concat(extra))));
+    }
+
+    function amRepoChecksRemoveCheck(repo, check) {
+      const next = (amRepoChecksEffective()[repo] || []).filter(c => c !== check);
+      // An override cannot be empty; dropping the last check reverts to the global list.
+      amRepoChecksStage(repo, next.length ? next : null);
+    }
+
+    function amRepoChecksClear(repo) {
+      amRepoChecksStage(repo, null);
     }
 
     function markDirtyTrustedAuthors() {

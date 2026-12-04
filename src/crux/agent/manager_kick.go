@@ -572,7 +572,8 @@ func (m *Manager) recordDeliveredKickLocked(agent *AgentProcess, message, trigge
 // detector restarts the agent and the next launch builds a fresh bootstrap.
 // gen is the agent's launch generation at spawn time; a mismatch at delivery
 // time means the agent was relaunched while we waited (the new launch owns
-// its own startup kick, so this one is stale and dropped).
+// its own startup kick, so this one is stale and dropped). That restart or
+// stop drop is expected and logged at Info so it is not self-reported.
 func (m *Manager) deliverStartupKick(agent *AgentProcess, prompt string, gen int) {
 	if !m.waitForCLIReadyForAgent(agent) {
 		m.logger.Warn("startup kick dropped: CLI never became ready",
@@ -611,7 +612,7 @@ func (m *Manager) deliverStartupKick(agent *AgentProcess, prompt string, gen int
 	defer m.mu.Unlock()
 	current, ok := m.agents[agent.Name]
 	if !ok || current != agent || agent.launchGen != gen {
-		m.logger.Warn("startup kick dropped: agent restarted or stopped while waiting",
+		m.logger.Info("startup kick dropped: agent restarted or stopped while waiting",
 			"name", agent.Name, "trigger", "startup")
 		return
 	}
@@ -619,7 +620,7 @@ func (m *Manager) deliverStartupKick(agent *AgentProcess, prompt string, gen int
 		agent.startupKickInFlight = false
 	}()
 	if agent.State != StateRunning {
-		m.logger.Warn("startup kick dropped: agent restarted or stopped while waiting",
+		m.logger.Info("startup kick dropped: agent restarted or stopped while waiting",
 			"name", agent.Name, "trigger", "startup")
 		return
 	}

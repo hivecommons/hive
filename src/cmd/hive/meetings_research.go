@@ -142,7 +142,8 @@ type researchObserver interface {
 // dispatches it. running tells it the kick reached its agent, which ends
 // the wait of a request queued behind another question.
 func researchSignal(ev research.Event) (live.ResearchSignal, bool) {
-	sig := live.ResearchSignal{KickID: ev.KickID, Text: ev.Text}
+	sig := live.ResearchSignal{KickID: ev.KickID, Text: ev.Text,
+		Truncated: ev.Truncated, TruncatedReason: ev.TruncatedReason, TruncatedLimit: ev.TruncatedLimit}
 	switch ev.Kind {
 	case research.EventRunning:
 		sig.Kind = live.SignalRunning

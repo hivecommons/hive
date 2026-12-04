@@ -278,6 +278,39 @@ func TestFormatPRList_AnnotatesConflictWithoutYoursMarker(t *testing.T) {
 	}
 }
 
+func TestFormatPRList_AnnotatesOwnChangesRequestedPR(t *testing.T) {
+	s := newScheduler()
+	pr := github.PullRequest{
+		Repo:        "repo1",
+		Number:      102,
+		Title:       "fix review",
+		Author:      "app/kubestellar-hive",
+		AppAuthored: true,
+		Labels:      []string{"agent/scanner"},
+		Protection:  &github.ProtectionFacts{ReviewDecision: github.ReviewDecisionChangesRequested},
+	}
+	list := func(pr github.PullRequest, agent string) string {
+		result, _ := s.formatPRListWithPolicyForAgent(&github.ActionableResult{
+			PRs: github.PRResult{Count: 1, Items: []github.PullRequest{pr}},
+		}, agent)
+		return result
+	}
+	if result := list(pr, "scanner"); !strings.Contains(result, "[CHANGES REQUESTED, yours]") {
+		t.Fatalf("missing own changes-requested marker: %s", result)
+	}
+	if result := list(pr, "outreach"); strings.Contains(result, "[CHANGES REQUESTED, yours]") {
+		t.Fatalf("marker leaked to another lane: %s", result)
+	}
+	pr.Protection = &github.ProtectionFacts{ReviewDecision: github.ReviewDecisionChangesRequested, LatestHumanReviewAddressed: true}
+	if result := list(pr, "scanner"); strings.Contains(result, "[CHANGES REQUESTED, yours]") {
+		t.Fatalf("addressed review must not be marked: %s", result)
+	}
+	pr.Protection = nil
+	if result := list(pr, "scanner"); strings.Contains(result, "[CHANGES REQUESTED, yours]") {
+		t.Fatalf("no review state must not be marked: %s", result)
+	}
+}
+
 func TestFormatMergeEligibleDataShowsQueuedMarker(t *testing.T) {
 	result := formatMergeEligibleData([]byte(`{"merge_eligible":[{"number":7,"repo":"acme/widget","title":"fix it","queued":true}]}`), maxPRsPerKick)
 	if !strings.Contains(result, "#7 acme/widget [queued for auto-merge]") {

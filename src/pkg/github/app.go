@@ -779,6 +779,8 @@ func (a *AppAuth) WriteAgentToken(ctx context.Context, agentName string, tier ag
 type InstallationInfo struct {
 	InstallationID int64
 	Account        string // login of the org/user the installation belongs to
+	AccountType    string // "User" or "Organization"; empty when GitHub did not say
+	AppSlug        string // the App's URL slug, for its Permissions & events page
 	IssuesPerm     string // granted issues permission: "read", "write", or "" (none)
 	// Permissions is the full granted permission map (name → "read" /
 	// "write" / "admin"), for the capability probe that asks whether a
@@ -828,6 +830,8 @@ func (a *AppAuth) VerifyInstallation(ctx context.Context) (*InstallationInfo, er
 	return &InstallationInfo{
 		InstallationID: installationID,
 		Account:        inst.GetAccount().GetLogin(),
+		AccountType:    inst.GetAccount().GetType(),
+		AppSlug:        inst.GetAppSlug(),
 		IssuesPerm:     inst.GetPermissions().GetIssues(),
 		Permissions:    installationPermissionMap(inst.GetPermissions()),
 	}, nil
