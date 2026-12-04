@@ -619,6 +619,12 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	s.registerIoscanClassifierOutcomeRoutes()
 	// Read-only session taint view (#20799, api_session_taint.go).
 	s.registerSessionTaintRoutes()
+	// Scanner config is a top-level Config field (Config.Scanner); its Settings
+	// control sits beside the reviewer autoscale control on the Features tab.
+	// Registered last so the api-reference citations below this block stay put.
+	// See api_config_scanner.go (hivecommons/hive#21296).
+	s.mux.HandleFunc("GET /api/config/scanner", s.handleScannerConfigGet)
+	s.mux.HandleFunc("PUT /api/config/scanner", s.handleScannerConfigPut)
 }
 
 var (

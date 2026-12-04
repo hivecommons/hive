@@ -430,6 +430,10 @@ func (t *hostedPodHealthTracker) poll(s *HubServer, now time.Time) map[string]ho
 		cluster := s.clusterForHive(&h)
 		if cluster != nil && cluster.KubectlReachable() {
 			jobs = append(jobs, job{h.ID, hostedNamespaceForHive(&h), cluster})
+		} else if s.heartbeatHealthy(h.ID, now) {
+			// Pull-only clusters cannot be probed; a fresh heartbeat is the
+			// only liveness signal, so it clears a stale incident.
+			observations[h.ID] = hostedPodObservation{ready: true}
 		}
 	}
 	if len(jobs) == 0 {
@@ -518,4 +522,19 @@ func (t *hostedPodHealthTracker) poll(s *HubServer, now time.Time) map[string]ho
 	}
 	workers.Wait()
 	return t.finishPoll(s, now, present, observations)
+}
+
+// heartbeatHealthy reports whether the registry shows the hive online with a
+// heartbeat newer than the offline alert threshold.
+func (s *HubServer) heartbeatHealthy(hiveID string, now time.Time) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, e := range s.registry.Hives {
+		if e.ID != hiveID {
+			continue
+		}
+		age, ok := heartbeatAge(e.LastHeartbeat, now)
+		return e.Online && ok && age <= alertOfflineThreshold
+	}
+	return false
 }
