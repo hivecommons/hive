@@ -101,6 +101,10 @@ type PullRequestApprovalEvent struct {
 	// (hivecommons/hive#17863). No hive lane reads the relayed `/lgtm`;
 	// the `/approve` comment carries the attribution they use.
 	LGTMSkipped bool
+	// ParkLabelsOpen lists the park labels (`needs-human`, the 085
+	// needs-decision stage label) the approval could not remove after
+	// retrying: the PR is still parked on GitHub and not merge-eligible.
+	ParkLabelsOpen []string
 	// ReportingError preserves partial progress: the native approval stands,
 	// but comments, labels or stage reporting must be retried/reconciled.
 	ReportingError string
@@ -485,7 +489,9 @@ const defaultApprovalReportingTimeout = 15 * time.Second
 func (c *Client) reportOperatorPullRequestApproval(ctx context.Context, owner, name string, number int, actor, head string, selfAuthored bool, labels []string, opts PullRequestApprovalOptions, event *PullRequestApprovalEvent) error {
 	full := owner + "/" + name
 	if opts.LiftNeedsHuman {
-		event.NeedsHumanLifted = slices.Contains(c.liftPRDecisionParkLabels(ctx, full, number, head, labels), issueNeedsHumanLabel)
+		lifted, failed := c.liftPRDecisionParkLabels(ctx, full, number, head, labels)
+		event.NeedsHumanLifted = slices.Contains(lifted, issueNeedsHumanLabel)
+		event.ParkLabelsOpen = failed
 	}
 	if label := strings.TrimSpace(opts.SentinelLabel); label != "" {
 		if labelPresent(labels, label) {
@@ -526,7 +532,8 @@ func (c *Client) reportOperatorPullRequestApproval(ctx context.Context, owner, n
 		// the sentinel/workflow-approval readers key on; once posted for a
 		// head it is not posted again (CommandsSkipped above).
 		for _, command := range commands {
-			if err := c.CreateIssueComment(ctx, full, number, renderPRApprovalCommandComment(command, actor, head)); err != nil {
+			body := renderPRApprovalCommandComment(command, actor, head)
+			if err := retryApprovalWrite(ctx, func() error { return c.CreateIssueComment(ctx, full, number, body) }); err != nil {
 				return fmt.Errorf("posting %s on %s/%s#%d: %w", command, owner, name, number, err)
 			}
 		}
@@ -534,6 +541,9 @@ func (c *Client) reportOperatorPullRequestApproval(ctx context.Context, owner, n
 			c.logger.Info("pull request approval commands posted by dashboard decision", "repo", event.Repo, "pr", number, "actor", actor, "head", head, "lgtm_skipped_self_authored", event.LGTMSkipped)
 		}
 		event.ProwRejected = c.awaitProwRejection(ctx, owner, name, number, event.ProwManaged)
+	}
+	if len(event.ParkLabelsOpen) > 0 {
+		return errors.Join(ctx.Err(), fmt.Errorf("could not remove %s from %s/%s#%d", strings.Join(event.ParkLabelsOpen, ", "), owner, name, number))
 	}
 	return ctx.Err()
 }
@@ -640,7 +650,8 @@ func (c *Client) RecordOperatorPullRequestDecision(ctx context.Context, repo str
 	// The decision answers the park: the labels that asked for it come off
 	// in the same write, or the next label-derived pass re-parks the row
 	// the person just un-parked.
-	event.ParkLabelsLifted = len(c.liftPRDecisionParkLabels(ctx, event.Repo, number, head, labels))
+	lifted, _ := c.liftPRDecisionParkLabels(ctx, event.Repo, number, head, labels)
+	event.ParkLabelsLifted = len(lifted)
 	stage := c.applyPRDecisionStage(ctx, owner, name, number, head, actor, mode, selfAuthored)
 	reply := renderPRDecisionReply(actor, head, mode)
 	if !selfAuthored {
@@ -660,20 +671,51 @@ func (c *Client) RecordOperatorPullRequestDecision(ctx context.Context, repo str
 var prDecisionParkLabels = []string{issueNeedsHumanLabel, stagelabels.NeedsDecision.Label(), NeedsDecisionStageLabel}
 
 // liftPRDecisionParkLabels removes every prDecisionParkLabels entry present
-// in labels from repo#number and returns the ones it removed. A failed
-// removal is logged, not returned: the decision record stands and the
-// stage engine's park-lift derives the same answer.
-func (c *Client) liftPRDecisionParkLabels(ctx context.Context, repo string, number int, head string, labels []string) []string {
-	var lifted []string
+// in labels from repo#number, retrying each removal a bounded number of
+// times, and returns the ones it removed and the ones it could not. A failed
+// removal is logged; the decision record stands, and the caller surfaces the
+// still-worn labels instead of reporting the PR as released.
+func (c *Client) liftPRDecisionParkLabels(ctx context.Context, repo string, number int, head string, labels []string) (lifted, failed []string) {
 	for _, label := range prDecisionParkLabels {
 		if !labelPresent(labels, label) {
 			continue
 		}
-		if err := c.RemoveLabel(ctx, repo, number, label); err != nil {
+		if err := retryApprovalWrite(ctx, func() error { return c.RemoveLabel(ctx, repo, number, label) }); err != nil {
 			c.warnOperatorApproval(label+" not lifted", repo, number, head, err)
+			failed = append(failed, label)
 			continue
 		}
 		lifted = append(lifted, label)
 	}
-	return lifted
+	return lifted, failed
+}
+
+// approvalWriteAttempts bounds how often one GitHub write of an approval
+// (label removal, relayed command) is tried; approvalWriteRetryDelay is the
+// pause before the first retry and grows linearly. Both are variables so
+// tests do not sleep.
+var (
+	approvalWriteAttempts   = 3
+	approvalWriteRetryDelay = 750 * time.Millisecond
+)
+
+// retryApprovalWrite runs write until it succeeds, the attempts are used up
+// or ctx ends. Pacing sheds a write for a short window, so a brief retry
+// recovers the common failure without leaving the approval half-applied.
+func retryApprovalWrite(ctx context.Context, write func() error) error {
+	var err error
+	for attempt := 1; attempt <= approvalWriteAttempts; attempt++ {
+		if err = write(); err == nil {
+			return nil
+		}
+		if attempt == approvalWriteAttempts {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(time.Duration(attempt) * approvalWriteRetryDelay):
+		}
+	}
+	return err
 }

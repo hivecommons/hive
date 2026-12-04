@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/delegatedecision"
+	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/github/automerge"
 	"github.com/hivecommons/hive/pkg/review"
 	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
@@ -196,6 +197,14 @@ func stageTrackerDecided(it StageTrackerItem, sweep automerge.SweepState, now ti
 		d.Title = d.Text
 		return d
 	}
+	if parked := stageTrackerParkLabelOn(it); approval && parked != "" {
+		// The click is recorded, but the park label is still on GitHub, so
+		// the PR is not merge-eligible: do not call it queued.
+		d.Effect, d.Word, d.Acting = decidedEffectNone, "Approval recorded", ""
+		d.Text = "Approval recorded · " + parked + " not lifted yet, not queued for merge — approve again to retry"
+		d.Title = d.Text
+		return d
+	}
 	moved := a.StageAt != 0 && it.Stage != a.StageAt
 	switch {
 	case it.AdoptedBy > 0 && verdict == string(delegatedecision.VerdictAdoptSupersede):
@@ -234,6 +243,21 @@ func stageTrackerDecided(it StageTrackerItem, sweep automerge.SweepState, now ti
 	}
 	d.Title = stageTrackerDecidedTitle(d, verb.Plain, next, now)
 	return d
+}
+
+// stageTrackerParkLabelOn returns the needs-decision park label a PR row
+// still wears (the snapshot's labels), or "".
+func stageTrackerParkLabelOn(it StageTrackerItem) string {
+	if it.Kind != "pr" {
+		return ""
+	}
+	for _, l := range it.Labels {
+		name := strings.TrimSpace(l)
+		if strings.EqualFold(name, stagelabels.NeedsDecision.Label()) || strings.EqualFold(name, ghpkg.PRNeedsDecisionStageLabel) {
+			return name
+		}
+	}
+	return ""
 }
 
 func stageTrackerApprovalReviewBlocker(it StageTrackerItem) string {

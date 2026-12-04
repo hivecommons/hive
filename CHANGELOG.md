@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-04 (v5.440.1)
+
+### Fixed
+
+- A config-endpoint model/backend/effort change no longer files an `unclassified_error_repeated` self-report when the restart is only deferred by a busy shared CLI session pool; it logs below warn like other busy-pool paths (#21374).
+
 ## 2026-12-04 (v5.440.0)
 
 ### Added
