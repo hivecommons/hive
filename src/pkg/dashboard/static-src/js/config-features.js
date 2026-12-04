@@ -315,7 +315,11 @@
           <div class="config-field" style="margin-top:10px">
             <label>Required CI checks ${settingHelpMark('operator-reference/README', 'app-self-merge-sweep-auto_merge', 'Required CI checks', `Comma-separated default status-check/check-run names the sweep must see green before merging, e.g. build-gate. For heterogeneous hives use auto_merge.repos.<repo>.required_checks per repository; keys may be bare repo names or owner/repo.`)}</label>
             <input type="text" value="${esc(amChecks.join(', '))}" placeholder="build-gate, lint" data-change-action="gh72">
-            <p class="config-help">Applies to repos without an override. Use <code>auto_merge.repos.&lt;repo&gt;.required_checks</code> for per-repo required checks.</p>
+            <p class="config-help">Applies to repos without an override. Set per-repo overrides below (YAML: <code>auto_merge.repos.&lt;repo&gt;.required_checks</code>).</p>
+          </div>
+          <div class="config-field" style="margin-top:10px">
+            <label>Per-repo required CI checks ${settingHelpMark('operator-reference/README', 'app-self-merge-sweep-auto_merge', 'Per-repo required CI checks', `Overrides the global required checks for one repository: that repo's merge lanes require exactly these check names green instead of the global list. Needed when a repo has no branch protection and no global default fits, e.g. a hive-serialized repo that otherwise refuses with 'required checks unknown'. Use "use global" to remove an override.`)}</label>
+            <div id="am-repo-checks">${amRepoChecksHtml()}</div>
           </div>
           <div class="config-field am-trusted-bots" id="am-trusted-bots">
             <label>Trusted bot authors ${settingHelpMark('hive-merge', 'trusted-bot-authors', 'Trusted bot authors', `PRs from these bots are merged by the self-authored sweep through exactly the same gates as Hive&apos;s own PRs: required CI green, mergeable, no hold label, intent tier, approval desk, head SHA re-verified at merge. Known bots are listed first; bots currently authoring open PRs in your repos are discovered automatically. Turn every bot off to keep the sweep App-only.`)}</label>
