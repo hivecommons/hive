@@ -1,0 +1,1 @@
+- The inference reroute no longer logs a WARN (and trips a selfreport) for the Claude CLI GitHub MCP probe at `/github/mcp`; it is answered with a local 404 at debug level instead (#21339).
