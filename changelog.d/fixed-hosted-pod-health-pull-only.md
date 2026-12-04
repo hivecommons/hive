@@ -1,0 +1,1 @@
+- Hosted-pod-not-ready alerts for hives on pull-only clusters now clear when the registry shows the hive online with a fresh heartbeat.
