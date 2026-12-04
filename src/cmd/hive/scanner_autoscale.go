@@ -73,7 +73,7 @@ func scannerIssueKey(issue github.Issue) string {
 
 // RunScanner folds this cycle's unclaimed actionable backlog into the
 // scanner lane controller and applies its decision.
-func (r *laneAutoscaleRuntime) RunScanner(ctx context.Context, cfg *config.Config, actionable *github.ActionableResult, agentMgr crux.Runtime, gov *governor.Governor, logger *slog.Logger, now time.Time) {
+func (r *scannerAutoscaleRuntime) RunScanner(ctx context.Context, cfg *config.Config, actionable *github.ActionableResult, agentMgr crux.Runtime, gov *governor.Governor, logger *slog.Logger, now time.Time) {
 	if cfg == nil || actionable == nil {
 		return
 	}

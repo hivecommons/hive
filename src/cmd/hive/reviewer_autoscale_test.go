@@ -80,7 +80,7 @@ func TestReviewerAutoscaleFollowsAChangeOfLaneAgent(t *testing.T) {
 	rec := cruxtest.NewRecorder()
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, nil))
-	rt := &laneAutoscaleRuntime{lane: reviewerLane, prober: autoscale.NewProber()}
+	rt := &reviewerAutoscaleRuntime{prober: autoscale.NewProber()}
 	ctx := context.Background()
 	plan := review.DispatchPlan{}
 
@@ -167,7 +167,7 @@ func TestReviewerAutoscaleReenabledStartsLaneFromDeclaredCount(t *testing.T) {
 	rec := cruxtest.NewRecorder()
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, nil))
-	rt := &laneAutoscaleRuntime{lane: reviewerLane, prober: autoscale.NewProber()}
+	rt := &reviewerAutoscaleRuntime{prober: autoscale.NewProber()}
 	ctx := context.Background()
 	plan := review.DispatchPlan{}
 
@@ -217,7 +217,7 @@ func TestReviewerAutoscaleWarnsOnceWhenItsAgentTakesNoReviews(t *testing.T) {
 	rec := cruxtest.NewRecorder()
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, nil))
-	rt := &laneAutoscaleRuntime{lane: reviewerLane, prober: autoscale.NewProber()}
+	rt := &reviewerAutoscaleRuntime{prober: autoscale.NewProber()}
 	ctx := context.Background()
 	plan := review.DispatchPlan{}
 
