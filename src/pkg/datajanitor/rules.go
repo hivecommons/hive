@@ -19,6 +19,9 @@ const (
 	RuleLogs        = "logs"
 	RuleTranscripts = "transcripts"
 	RuleOrphans     = "orphan_agents"
+	RuleNodeModules = "node_modules"
+	RuleCodex       = "codex_sessions"
+	RuleIdleClones  = "idle_clones"
 )
 
 // candidate is one path a rule selected for removal.
@@ -42,6 +45,9 @@ type selector struct {
 	warn         func(msg string, args ...any)
 	// prune collects repos with worktree metadata for missing directories.
 	prune map[string]bool
+	// clones are the idle clones selected this run; their node_modules go
+	// with them and are not selected separately.
+	clones []string
 }
 
 // noLinksBelowRoot reports whether no path component of path below the data
@@ -361,6 +367,110 @@ func (sel *selector) selectOrphans(ctx context.Context, emit func(candidate)) {
 	}
 }
 
+// lockfiles mark a project whose node_modules can be restored by an install.
+var lockfiles = []string{"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "bun.lockb", "bun.lock", "npm-shrinkwrap.json"}
+
+func hasLockfile(dir string) bool {
+	for _, n := range lockfiles {
+		if _, err := os.Lstat(filepath.Join(dir, n)); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// projectIdle reports whether nothing in a project was written after cutoff,
+// ignoring node_modules (an install touches it) and .git/objects (large and
+// written only with other .git activity). Any error keeps the project.
+func projectIdle(dir string, cutoff time.Time) bool {
+	idle := true
+	objects := filepath.Join(dir, ".git", "objects")
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && (d.Name() == "node_modules" || path == objects) {
+			return fs.SkipDir
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if !info.ModTime().Before(cutoff) {
+			idle = false
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return err == nil && idle
+}
+
+// selectNodeModules picks the node_modules directory of a project that has a
+// package.json and a lockfile and has been idle for the retention.
+func (sel *selector) selectNodeModules(ctx context.Context, emit func(candidate)) {
+	if sel.s.NodeModulesRetention <= 0 {
+		return
+	}
+	cutoff := sel.now.Add(-sel.s.NodeModulesRetention)
+	for _, dir := range sel.roots(sel.s.RepoGlobs) {
+		if ctx.Err() != nil {
+			return
+		}
+		nm := filepath.Join(dir, "node_modules")
+		if info, err := os.Lstat(nm); err != nil || !info.IsDir() {
+			continue
+		}
+		if _, err := os.Lstat(filepath.Join(dir, "package.json")); err != nil || !hasLockfile(dir) {
+			continue
+		}
+		if sel.inSelectedClone(nm) || !projectIdle(dir, cutoff) {
+			continue
+		}
+		emit(candidate{rule: RuleNodeModules, path: nm})
+	}
+}
+
+func (sel *selector) inSelectedClone(path string) bool {
+	for _, c := range sel.clones {
+		if within(path, c) {
+			return true
+		}
+	}
+	return false
+}
+
+// selectIdleClones picks whole per-agent clones (opt-in) that are a real
+// clone, untouched for the retention, clean, with no unpushed commits or
+// stashes, no linked worktrees and nothing named like a credential.
+func (sel *selector) selectIdleClones(ctx context.Context, emit func(candidate)) {
+	uc, ok := sel.git.(UnpushedChecker)
+	if sel.s.IdleCloneRetention <= 0 || sel.git == nil || !ok {
+		return
+	}
+	cutoff := sel.now.Add(-sel.s.IdleCloneRetention)
+	for _, dir := range sel.roots(sel.s.CloneGlobs) {
+		if ctx.Err() != nil {
+			return
+		}
+		gitDir, err := os.Lstat(filepath.Join(dir, ".git"))
+		if err != nil || !gitDir.IsDir() || !idleSince(dir, cutoff) || containsCredential(dir) {
+			continue
+		}
+		wts, err := sel.git.Worktrees(ctx, dir)
+		if err != nil || len(wts) > 1 {
+			continue
+		}
+		if dirty, err := sel.git.Dirty(ctx, dir); err != nil || dirty {
+			continue
+		}
+		if unpushed, err := uc.Unpushed(ctx, dir); err != nil || unpushed {
+			continue
+		}
+		sel.clones = append(sel.clones, dir)
+		emit(candidate{rule: RuleIdleClones, path: dir})
+	}
+}
+
 // selectAll runs every enabled rule in a fixed order.
 func (sel *selector) selectAll(ctx context.Context, emit func(candidate)) {
 	sel.selectWorktrees(ctx, emit)
@@ -379,6 +489,11 @@ func (sel *selector) selectAll(ctx context.Context, emit func(candidate)) {
 		sel.selectOldFiles(ctx, sel.s.TranscriptDirs, RuleTranscripts, sel.now.Add(-sel.s.TranscriptRetention), isTranscript, emit)
 	}
 	sel.selectOrphans(ctx, emit)
+	if sel.s.CodexSessionRetention > 0 {
+		sel.selectOldFiles(ctx, sel.s.CodexSessionDirs, RuleCodex, sel.now.Add(-sel.s.CodexSessionRetention), isTranscript, emit)
+	}
+	sel.selectIdleClones(ctx, emit)
+	sel.selectNodeModules(ctx, emit)
 }
 
 // emptyDirRules are the rules whose roots may lose now-empty subdirectories
@@ -388,6 +503,7 @@ var emptyDirRules = map[string]func(Settings) []string{
 	RuleTmp:         func(s Settings) []string { return s.TmpDirs },
 	RuleTranscripts: func(s Settings) []string { return s.TranscriptDirs },
 	RuleLogs:        func(s Settings) []string { return s.LogDirs },
+	RuleCodex:       func(s Settings) []string { return s.CodexSessionDirs },
 }
 
 // removeEmptyDirs deletes empty directories strictly below each root, deepest
