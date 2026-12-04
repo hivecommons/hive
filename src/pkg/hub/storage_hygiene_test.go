@@ -343,7 +343,13 @@ func TestResetStaleSlotBacksOffWhenClaimedDuringSettle(t *testing.T) {
 	if got := loadSaaSHive(slot.ID); got == nil || got.Status != statusAssigned {
 		t.Fatalf("claimed hive was torn down: %+v", got)
 	}
+	// A rollout watcher leaked by an earlier self-upgrade test probes the hub
+	// deployment through whatever kubectl is on PATH; that is not a slot call.
 	if _, err := os.Stat(logPath); err == nil {
-		t.Fatalf("kubectl touched a claimed hive: %v", readCalls(t, logPath))
+		for _, c := range readCalls(t, logPath) {
+			if !strings.Contains(c, "deployment/"+hubDeploymentName) {
+				t.Fatalf("kubectl touched a claimed hive: %v", c)
+			}
+		}
 	}
 }
