@@ -86,7 +86,7 @@ func (g uncheckedGit) Unpushed(_ context.Context, repo string) (bool, error) {
 	return g.unpushed[repo], nil
 }
 
-func newRulesSettings(t *testing.T) (Settings, string, func(string) string) {
+func newRulesSettings(t *testing.T) (Settings, string, func(...string) string) {
 	root := t.TempDir()
 	j := func(p ...string) string { return filepath.Join(append([]string{root}, p...)...) }
 	return DefaultSettings(root), root, j
