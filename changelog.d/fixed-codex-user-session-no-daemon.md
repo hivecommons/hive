@@ -1,1 +1,0 @@
-- Codex user sessions, including Inception (spek) sessions, no longer exit within seconds on images without `ps`: they now launch with `-c features.daemon_auto_start=false`, on both fresh and resume launches, so Codex does not try to start a background app-server. See [#21418](https://github.com/hivecommons/hive/issues/21418).
