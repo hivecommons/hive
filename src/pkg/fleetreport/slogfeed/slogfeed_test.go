@@ -1543,6 +1543,29 @@ func TestReviewThreadMonitorFetchFailureFeedClass(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#21335: a proxy-UID caller claiming a UID-isolated agent is a
+// designed refusal and must not file a gateway issue, while other refusal
+// reasons keep reporting.
+func TestInferenceProxyUIDClaimRefusalNotReported(t *testing.T) {
+	now := time.Date(2026, 12, 4, 11, 10, 0, 0, time.UTC)
+	tr := fleetreport.NewRuntimeTracker(func() time.Time { return now })
+	logger := slog.New(NewWithObserver(slog.NewJSONHandler(&bytes.Buffer{}, nil), tr.Observe))
+	const msg = "inference request from unidentified caller refused"
+	for i := 0; i < 10; i++ {
+		logger.Warn(msg, "remote", "127.0.0.1:44102", "method", "POST", "path", "/v1/messages", "reason", "proxy_uid_claims_isolated_agent", "uid", 1001, "claimed", "reviewer", "has_api_key", true)
+		now = now.Add(time.Second)
+	}
+	if ev := tr.Evidence(); len(ev) != 0 {
+		t.Fatalf("designed proxy-uid claim refusal produced evidence: %+v", ev)
+	}
+	for i := 0; i < 5; i++ {
+		logger.Warn(msg, "remote", "127.0.0.1:44102", "method", "POST", "path", "/v1/messages", "reason", "uid_not_mapped", "uid", 1001, "has_api_key", true)
+	}
+	if ev := tr.Evidence(); len(ev) != 1 || ev[0].Class != fleetreport.ClassInferenceCallerUnknown {
+		t.Fatalf("uid_not_mapped refusals = %+v", ev)
+	}
+}
+
 // #15333: keep repeated translator identity refusals visible under their own
 // gateway class, without treating them as backend credential failures.
 func TestInferenceCallerUnidentifiedFeedThresholdAndClear(t *testing.T) {
