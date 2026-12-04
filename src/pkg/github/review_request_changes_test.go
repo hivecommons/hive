@@ -105,12 +105,15 @@ func requestChangesRelay(t *testing.T, g *requestChangesGitHub, optIn bool) (*Cl
 	t.Cleanup(srv.Close)
 	g.url = srv.URL
 	stateDir := t.TempDir()
-	oldBacklog, oldLinks, oldReportDir := ReviewBacklogPath, ReviewLinksPath, review.DefaultReportDir
+	oldBacklog, oldLinks, oldReportDir, oldAudit := ReviewBacklogPath, ReviewLinksPath, review.DefaultReportDir, reviewVerdictAuditPath
+	// The default audit path is shared across tests; an earlier entry naming
+	// the reviewer as o/r#5's author would turn the verdict into a COMMENT.
+	reviewVerdictAuditPath = filepath.Join(stateDir, "audit.jsonl")
 	ReviewBacklogPath = filepath.Join(stateDir, reviewBacklogFile)
 	ReviewLinksPath = filepath.Join(stateDir, ReviewLinksFile)
 	review.DefaultReportDir = filepath.Join(stateDir, "reports")
 	t.Cleanup(func() {
-		ReviewBacklogPath, ReviewLinksPath, review.DefaultReportDir = oldBacklog, oldLinks, oldReportDir
+		ReviewBacklogPath, ReviewLinksPath, review.DefaultReportDir, reviewVerdictAuditPath = oldBacklog, oldLinks, oldReportDir, oldAudit
 	})
 	withVerdictDispatchState(t, review.DispatchState{Pending: []review.PendingReview{
 		{Repo: "o/r", Number: 5, HeadSHA: g.head, Perspective: review.PerspectiveCorrectness, Agent: "reviewer"},
