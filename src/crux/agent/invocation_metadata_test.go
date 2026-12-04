@@ -144,6 +144,10 @@ func TestResolveReasoningEffort(t *testing.T) {
 		// the configured value is the launch-time truth.
 		{"omp", "anthropic/claude-fable-5", "max", "max"},
 		{"omp", "anthropic/claude-fable-5", "", ""},
+		// litellm sends a configured effort as reasoning_effort on every
+		// gateway request (hivecommons/hive#21416).
+		{"litellm", "gpt-6.2-sol", "high", "high"},
+		{"litellm", "gpt-6.2-sol", "", ""},
 		// Every other backend takes effort from its own config, which the hive
 		// does not resolve — "" is the honest answer, and an omitted field.
 		{"bob", "", "", ""},

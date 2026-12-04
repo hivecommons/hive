@@ -216,6 +216,13 @@ var (
 	WildcardMatch             = cruxconfig.WildcardMatch
 )
 
+// Model-scoped reasoning effort for litellm agents (hivecommons/hive#21416).
+var (
+	HasModelReasoningEffort        = cruxconfig.HasModelReasoningEffort
+	ValidateModelReasoningEffort   = cruxconfig.ValidateModelReasoningEffort
+	LiteLLMDefaultReasoningEfforts = cruxconfig.LiteLLMDefaultReasoningEfforts
+)
+
 // origin_labels.go (moved to the leaf with pkg/proxy's migration).
 const (
 	DefaultReviewBacklogLabel = cruxconfig.DefaultReviewBacklogLabel

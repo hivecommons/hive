@@ -56,6 +56,9 @@ func AgyLaunchEffort(model, effort string) string {
 //     value the CLI was not actually given (hivecommons/hive#8377).
 //   - omp is launched with `--thinking` only when an effort is configured;
 //     unset means omp's per-model default, so report the configured value.
+//   - litellm sends a configured effort as `reasoning_effort` on every
+//     gateway request (hivecommons/hive#21416); unset leaves the gateway's
+//     default, so report the configured value.
 //   - every other backend takes its effort from its own config, which the
 //     hive does not resolve here, so the honest answer is "".
 func ResolveReasoningEffort(backend, model, configured string) string {
@@ -65,7 +68,7 @@ func ResolveReasoningEffort(backend, model, configured string) string {
 			return AgyLaunchEffort(model, configured)
 		}
 		return ""
-	case "codex", "omp":
+	case "codex", "omp", GatewayKindLiteLLM:
 		return configured
 	case ClaudeBackend:
 		if ValidEffort(ClaudeBackend, configured) {

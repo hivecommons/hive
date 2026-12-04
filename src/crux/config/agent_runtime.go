@@ -293,6 +293,42 @@ func ValidateReasoningEffort(backend, effort string) error {
 		effort, backend, strings.Join(accepted, ", "))
 }
 
+// LiteLLMDefaultReasoningEfforts are the levels offered for a LiteLLM model
+// that advertises reasoning-effort support without listing its levels
+// (hivecommons/hive#21416). They are the OpenAI `reasoning_effort` values
+// every reasoning model accepts.
+var LiteLLMDefaultReasoningEfforts = []string{"low", "medium", "high"}
+
+// HasModelReasoningEffort reports whether backend's effort vocabulary comes
+// from the selected model rather than from ReasoningEffortsByBackend. A
+// litellm agent's effort is sent as `reasoning_effort` on each gateway
+// request, so which values exist depends on what the gateway advertises for
+// that model (hivecommons/hive#21416).
+func HasModelReasoningEffort(backend string) bool {
+	return backend == GatewayKindLiteLLM
+}
+
+// ValidateModelReasoningEffort is ValidateReasoningEffort for a backend whose
+// levels belong to the model (HasModelReasoningEffort): levels are the values
+// the gateway advertises for model. Empty effort is always valid (the
+// gateway's own default); a model that advertises no levels has no effort
+// control.
+func ValidateModelReasoningEffort(backend, model, effort string, levels []string) error {
+	if effort == "" {
+		return nil
+	}
+	if len(levels) == 0 {
+		return fmt.Errorf("model %q on backend %s does not advertise reasoning-effort support", model, backend)
+	}
+	for _, v := range levels {
+		if v == effort {
+			return nil
+		}
+	}
+	return fmt.Errorf("invalid reasoning effort %q for %s model %q (accepted: %s)",
+		effort, backend, model, strings.Join(levels, ", "))
+}
+
 const (
 	ReviewModelsFallbackPinned        = "pinned"
 	ReviewModelsFallbackSkip          = "skip"
