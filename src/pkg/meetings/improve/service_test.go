@@ -53,6 +53,14 @@ func TestServiceViewShowsOpenCandidate(t *testing.T) {
 	if len(v.OpenCandidates) != 1 || !v.LastRun.IsZero() {
 		t.Fatalf("open candidate view (no pass yet, so LastRun is zero): %+v", v)
 	}
+	if !v.GeneratedAt.Equal(now) {
+		t.Fatalf("generated at %v, want %v", v.GeneratedAt, now)
+	}
+	now = now.Add(24 * time.Hour)
+	v = svc.View()
+	if len(v.OpenCandidates) != 0 || !v.GeneratedAt.Equal(now) {
+		t.Fatalf("expired candidate view: %+v", v)
+	}
 }
 
 func TestServiceRecordsErrorsAndMeasurements(t *testing.T) {

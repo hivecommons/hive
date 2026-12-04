@@ -93,7 +93,7 @@ type View struct {
 
 // View builds the dashboard payload without filing anything.
 func (s *Service) View() View {
-	now := time.Now()
+	now := s.pass.opts.Now()
 	cands := s.pass.Candidates(now)
 	filed := s.store.Filed()
 	var open []Candidate
