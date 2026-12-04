@@ -30,7 +30,15 @@ func requestKey(t Trigger) string {
 	if t.Intro {
 		return introKey
 	}
-	return strings.Join(strings.Fields(strings.Trim(t.Rest, " .?!,")), " ")
+	return normalizeRequest(t.Rest)
+}
+
+// normalizeRequest is a request reduced to the words that ask it:
+// lowercased, whitespace collapsed, trailing punctuation dropped. The
+// knowledge-gap store reuses it so the same question asked twice is one
+// gap (gaps.go).
+func normalizeRequest(text string) string {
+	return strings.Join(strings.Fields(strings.TrimSpace(strings.Trim(strings.ToLower(text), " .?!,"))), " ")
 }
 
 // repeatedRequest reports whether who just asked key and records it. A

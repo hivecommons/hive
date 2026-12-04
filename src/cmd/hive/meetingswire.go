@@ -199,9 +199,13 @@ func meetingSpekArgs(m meetings.Meeting, contextDir string) []string {
 // retrieval and may be nil.
 func wireMeetingsLive(cfg *config.Config, mgr *meetings.Manager, store *meetings.Store, kapi *knowledge.KnowledgeAPI,
 	beadStores func() map[string]*beads.Store, research live.ResearchDispatcher, logger *slog.Logger,
-	hiveStatus hiveStatusSource) *live.Runner {
+	hiveStatus hiveStatusSource, extras ...meetingsPersonaExtras) *live.Runner {
 	if cfg == nil || mgr == nil || store == nil {
 		return nil
+	}
+	var extra meetingsPersonaExtras
+	if len(extras) > 0 {
+		extra = extras[0]
 	}
 	m := cfg.Meetings
 	binary := cfg.Runs.Spektacular.BinaryOrDefault()
@@ -255,7 +259,7 @@ func wireMeetingsLive(cfg *config.Config, mgr *meetings.Manager, store *meetings
 		},
 		Ledger:      live.NewLedger(m.Budget.MaxTokensPerHourOrDefault(), m.Budget.MaxTokensPerDayOrDefault()),
 		Logger:      logger,
-		Persona:     meetingPersonaFactory(cfg, persona, llm, store, kapi, beadStores, slotsDir, maxTokens, research != nil, logger, hiveStatus),
+		Persona:     meetingPersonaFactory(cfg, persona, llm, store, kapi, beadStores, slotsDir, maxTokens, research != nil, logger, hiveStatus, extra),
 		PersonaName: personaName,
 		IsLeave:     meetings.NewLeaveMatcher(persona.LeavePhrases).Match,
 	})
@@ -283,12 +287,27 @@ func wireMeetingsLive(cfg *config.Config, mgr *meetings.Manager, store *meetings
 // actionable, held and blocked counts, agents): questions about the hive
 // itself are answered from it in-process, never sent to research
 // (hivecommons/hive#18590 finding 9).
+// meetingsPersonaExtras are the optional collaborators the persona gets:
+// the per-hive gap store and the GitHub issue filer behind it.
+type meetingsPersonaExtras struct {
+	Gaps     *betty.GapStore
+	GapFiler betty.GapFiler
+}
+
 func meetingPersonaFactory(cfg *config.Config, persona config.ResolvedMeetingsPersona, llm config.ResolvedMeetingsLLM,
 	store *meetings.Store, kapi *knowledge.KnowledgeAPI, beadStores func() map[string]*beads.Store,
 	slotsDir string, maxTokens int, canResearch bool, logger *slog.Logger,
-	hiveStatus hiveStatusSource) func(meetings.Meeting) *betty.Engine {
+	hiveStatus hiveStatusSource, extras ...meetingsPersonaExtras) func(meetings.Meeting) *betty.Engine {
 	if !persona.Enabled {
 		return nil
+	}
+	var extra meetingsPersonaExtras
+	if len(extras) > 0 {
+		extra = extras[0]
+	}
+	var gapStore *betty.GapStore
+	if persona.Gaps.Enabled {
+		gapStore = extra.Gaps
 	}
 	var retrievers []betty.Retriever
 	if hiveStatus != nil {
@@ -431,7 +450,18 @@ func meetingPersonaFactory(cfg *config.Config, persona config.ResolvedMeetingsPe
 			}
 		}
 		applyMeetingCLITimeouts(&settings, clis...)
-		return betty.New(settings, betty.Deps{LLM: model, Retrievers: retrievers, Logger: logger, CanResearch: canResearch})
+		// A nil *GapStore must not become a non-nil interface: build the
+		// sink only when the store exists.
+		var gapSink betty.GapSink
+		if gapStore != nil {
+			gapSink = gapStore
+		}
+		var gapFiler betty.GapFiler
+		if gapStore != nil {
+			gapFiler = extra.GapFiler
+		}
+		return betty.New(settings, betty.Deps{LLM: model, Retrievers: retrievers, Logger: logger, CanResearch: canResearch,
+			Gaps: gapSink, GapFiler: gapFiler, MeetingID: mt.ID, Platform: mt.Platform, HiveID: cfg.HiveID})
 	}
 }
 

@@ -65,6 +65,7 @@ import (
 	_ "github.com/hivecommons/hive/pkg/keystore/openbao"
 	"github.com/hivecommons/hive/pkg/knowledge"
 	"github.com/hivecommons/hive/pkg/maintainernotes"
+	"github.com/hivecommons/hive/pkg/meetings/betty"
 	"github.com/hivecommons/hive/pkg/meetings/meetllm"
 	"github.com/hivecommons/hive/pkg/notify"
 	"github.com/hivecommons/hive/pkg/perspsrc"
@@ -3711,10 +3712,40 @@ func (b *boot) bootDashboardAPIWith(deps bootDashboardAPIDeps) {
 			if b.dashSrv != nil {
 				hiveStatus = b.dashSrv
 			}
-			if lr := wireMeetingsLive(b.cfg, mgr, store, b.knowledgeAPI, func() map[string]*beads.Store { return b.beadStores }, researchPool, b.logger, hiveStatus); lr != nil {
+			// The unanswered-question feedback loop shares one gap store
+			// between the persona and the dashboard panel
+			// (meetings.persona.gaps).
+			b.meetingsGaps = newMeetingsGapStore(b.cfg, store, b.logger)
+			// Gap issues are opened by the hive's own GitHub client; the
+			// dashboard draft queue is the mirror when no issue can be
+			// opened (no repo or no GitHub connection).
+			var gapFiler betty.GapFiler
+			if b.meetingsGaps != nil {
+				if repo := gapIssueRepo(b.cfg); repo != "" {
+					gapFiler = &gapIssueFiler{repo: repo, gh: func() gapIssueClient {
+						if b.ghClient == nil {
+							return nil
+						}
+						return b.ghClient
+					}}
+				}
+			}
+			if lr := wireMeetingsLive(b.cfg, mgr, store, b.knowledgeAPI, func() map[string]*beads.Store { return b.beadStores }, researchPool, b.logger, hiveStatus,
+				meetingsPersonaExtras{Gaps: b.meetingsGaps, GapFiler: gapFiler}); lr != nil {
 				b.meetingsLive = lr
 				b.cleanup.push(lr.Close)
 				b.cleanup.push(routeResearch(researchPool, lr))
+			}
+			// Resolve a gap when its filed issue closes.
+			if b.meetingsGaps != nil {
+				gctx, gcancel := context.WithCancel(context.Background())
+				b.cleanup.push(gcancel)
+				go reconcileGaps(gctx, b.meetingsGaps, func() gapIssueState {
+					if b.ghClient == nil {
+						return nil
+					}
+					return b.ghClient
+				}, b.logger)
 			}
 			// Drafts people ask Betty for, approved in the dashboard (#18406).
 			b.wireMeetingsActions(store)
@@ -3729,6 +3760,10 @@ func (b *boot) bootDashboardAPIWith(deps bootDashboardAPIDeps) {
 				b.meetingsSched = svc.sched
 			}
 			b.dashSrv.SetMeetingsService(md)
+			// The Meetings panel's knowledge-gap view (meetings.persona.gaps).
+			if b.meetingsGaps != nil {
+				b.dashSrv.SetMeetingsGapsService(&meetingsGaps{store: b.meetingsGaps})
+			}
 			// Ended meetings become inbox items; transcripts are purged
 			// after meetings.retention_days (#18293).
 			b.wireMeetingsInbox(mgr, store)

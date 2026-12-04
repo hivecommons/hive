@@ -521,6 +521,7 @@ without a class. Review submissions and review requests are always counted as
 | `github.githubIssueBacklogSink.LiftBlock` | `status` |  |
 | `github.handleMergedPRIssueStage` | `status` |  |
 | `github.runRecheckSoak` | `status` |  |
+| `main.(*gapIssueFiler).CommentGap` | `status` | a repeat of a filed meeting knowledge gap, noted on its issue (second sighting, then every tenth) |
 | `main.postReviewAcknowledgements` | `status` |  |
 | `main.releaseGreenHold` | `status` | one note on the pass that removes a hold whose PR carries the opt-in release-when-green label (`escalation.release_when_green_label`) |
 | `main.reviewFeedbackSweep.acknowledgeRules` | `status` |  |

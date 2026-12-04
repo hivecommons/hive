@@ -136,20 +136,29 @@ func (DocsRetriever) Public() bool { return true }
 // question, no workspace or key, no answer, a slow or failing service —
 // returns nothing.
 func (d DocsRetriever) Retrieve(ctx context.Context, query string, _ []string, limit int) []Snippet {
+	out, _ := d.RetrieveOutcome(ctx, query, nil, limit)
+	return out
+}
+
+// RetrieveOutcome implements OutcomeRetriever: no answer from a working
+// service is a miss; a non-200, a transport error or a timeout is
+// unavailable (a service outage, never a knowledge gap); a question that is
+// not about the docs is skipped.
+func (d DocsRetriever) RetrieveOutcome(ctx context.Context, query string, _ []string, limit int) ([]Snippet, Outcome) {
 	if limit <= 0 || d.SiteID == "" || d.APIKey == "" {
-		return nil
+		return nil, OutcomeSkipped
 	}
 	text := query
 	if d.Match != nil {
 		if t := d.Match.Match(text, false); t.Intro {
-			return nil
+			return nil, OutcomeSkipped
 		} else if t.Addressed {
 			text = t.Rest
 		}
 	}
 	q := cleanQuery(text).Query
 	if q == "" || !docsQuestion(q) {
-		return nil
+		return nil, OutcomeSkipped
 	}
 	timeout := d.Timeout
 	if timeout <= 0 {
@@ -158,9 +167,9 @@ func (d DocsRetriever) Retrieve(ctx context.Context, query string, _ []string, l
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	start := time.Now()
-	out := d.ask(ctx, q, limit)
+	out, outcome := d.ask(ctx, q, limit)
 	logWebRetrieval(d.Logger, SourceDocsKapa, q, len(out), time.Since(start))
-	return out
+	return out, outcome
 }
 
 // docsKapaRequest is the body sent: the question, and the integration id
@@ -194,18 +203,18 @@ type docsKapaPage struct {
 }
 
 // ask posts one question and returns the answer with its cited pages, or
-// nil. One bounded POST, one bounded read; a non-200, a body that is not
-// the answer, an explicit no-answer status, an unsure answer and an empty
-// answer all count as no answer.
-func (d DocsRetriever) ask(ctx context.Context, q string, limit int) []Snippet {
+// nil, and its outcome. One bounded POST, one bounded read; a non-200, a
+// transport error or a timeout is unavailable; an explicit no-answer
+// status, an unsure answer and an empty answer are a miss.
+func (d DocsRetriever) ask(ctx context.Context, q string, limit int) ([]Snippet, Outcome) {
 	body, err := json.Marshal(docsKapaRequest{IntegrationID: d.IntegrationID, Query: q})
 	if err != nil {
-		return nil
+		return nil, OutcomeSkipped
 	}
 	u := strings.TrimRight(base(d.BaseURL, defaultDocsKapaURL), "/") + docsKapaChatPath + url.PathEscape(d.SiteID) + "/chat/"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
 	if err != nil {
-		return nil
+		return nil, OutcomeSkipped
 	}
 	ua := d.UserAgent
 	if ua == "" {
@@ -221,22 +230,22 @@ func (d DocsRetriever) ask(ctx context.Context, q string, limit int) []Snippet {
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
-		return nil
+		return nil, OutcomeUnavailable
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil
+		return nil, OutcomeUnavailable
 	}
 	var a docsKapaAnswer
 	if json.NewDecoder(io.LimitReader(resp.Body, maxDirectResponseBytes)).Decode(&a) != nil {
-		return nil
+		return nil, OutcomeUnavailable
 	}
 	if docsKapaFailStatuses[strings.ToLower(strings.TrimSpace(a.Status))] || a.IsUncertain {
-		return nil
+		return nil, OutcomeMiss
 	}
 	answer := stripHTML(a.Answer)
 	if answer == "" {
-		return nil
+		return nil, OutcomeMiss
 	}
 	out := []Snippet{{Source: SourceDocsKapa, Title: clip("Docs answer: "+q, maxSnippetRunes),
 		Text: clip(answer, maxDocsAnswerRunes) + " According to the project's documentation."}}
@@ -273,5 +282,5 @@ func (d DocsRetriever) ask(ctx context.Context, q string, limit int) []Snippet {
 		out = append(out, Snippet{Source: SourceDocsKapaPage, Title: clip(title, maxSnippetRunes),
 			Text: clip(title, maxSnippetRunes) + " (" + clip(sanitize(link.String()), maxSnippetRunes) + ")", URL: link.String()})
 	}
-	return out
+	return out, OutcomeHit
 }
