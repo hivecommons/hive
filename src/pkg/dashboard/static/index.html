@@ -9420,6 +9420,14 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
     </div>
     <button type="button" class="hv-btn btn-primary gh-app-btn" data-action="gh1">Fix in Projects</button>
   </div>
+  <div id="gh-reach-banner" class="gh-app-install-banner" role="alert" hidden>
+    <span class="fs-2xl">&#128268;</span>
+    <div class="gh-app-body">
+      <div class="gh-app-title">GitHub unreachable &mdash; scans paused</div>
+      <div class="gh-app-desc" id="gh-reach-banner-desc"></div>
+      <div class="gh-app-desc" id="gh-reach-banner-detail"></div>
+    </div>
+  </div>
   <div id="pr-gate-banner" class="gh-app-install-banner perm-issue" hidden>
     <span class="fs-2xl">&#9888;&#65039;</span>
     <div class="gh-app-body">
@@ -25401,7 +25409,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         if (typeof stageTrackerNativeQueueSync === 'function') stageTrackerNativeQueueSync(null, [], nowMs, '');
         if (typeof stageTrackerExecutionSync === 'function') stageTrackerExecutionSync(null, nowMs);
         stageTrackerSidebarCountsUnknown();
-        setIfChanged(el, '<div class="ham-empty">Waiting for the first scan…</div>');
+        const waitReason = typeof githubReachabilityWaitReason === 'function' ? githubReachabilityWaitReason() : '';
+        setIfChanged(el, '<div class="ham-empty">' + (waitReason ? escapeHtml(waitReason) : 'Waiting for the first scan…') + '</div>');
         return;
       }
       const f = _stageTrackerFilter = stageTrackerNormalizeFilter(_stageTrackerFilter);
@@ -34856,6 +34865,50 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
     }
 
+    /* "GitHub unreachable, scans paused": the status payload's
+       githubReachability object is present only while the hive cannot reach
+       its GitHub host (or mint an installation token) for N consecutive
+       governor ticks. It is a network/egress problem, so the banner says
+       what will not help. Text is set with textContent only. */
+    var GH_REACH_STATE = 'github_unreachable';
+
+    function githubReachabilityOf(data) {
+      var r = data && data.githubReachability;
+      return r && r.state === GH_REACH_STATE ? r : null;
+    }
+
+    function githubReachabilitySince(r) {
+      var d = new Date(r.firstFailedAt);
+      return isNaN(d.getTime()) ? String(r.firstFailedAt || '') : d.toLocaleString();
+    }
+
+    /* Shown where the UI would otherwise say it is waiting for the first
+       governor scan; '' when GitHub is reachable. */
+    function githubReachabilityWaitReason(data) {
+      var r = githubReachabilityOf(data || window._lastStatus);
+      if (!r) return '';
+      return 'GitHub (' + r.host + ') is unreachable from this hive since '
+        + githubReachabilitySince(r) + ' \u2014 scans are paused (' + r.classification + ').';
+    }
+
+    function renderGitHubReachabilityBanner(data) {
+      var banner = document.getElementById('gh-reach-banner');
+      if (!banner) return;
+      var r = githubReachabilityOf(data);
+      if (!r) {
+        banner.setAttribute('hidden', '');
+        return;
+      }
+      var desc = document.getElementById('gh-reach-banner-desc');
+      if (desc) {
+        desc.textContent = 'GitHub (' + r.host + ') is unreachable from this hive since '
+          + githubReachabilitySince(r) + ' \u2014 scans are paused. Last error: ' + r.classification
+          + '. This is a network/egress problem, not a hive fault. Rescan and restart will not help.';
+      }
+      var detail = document.getElementById('gh-reach-banner-detail');
+      if (detail) detail.textContent = r.lastError || '';
+      banner.removeAttribute('hidden');
+    }
     function formatFixTime(minutes) {
       if (!minutes || minutes <= 0) return '—';
       if (minutes >= 1440) { const d = Math.floor(minutes / 1440); const h = Math.floor((minutes % 1440) / 60); return h > 0 ? `${d}d ${h}h` : `${d}d`; }
@@ -58962,6 +59015,7 @@ function burnAreaChart() {
       renderGitHubAppBanner(data);
       renderRepoTargetBanner(data);
       renderPRGateBanner(data);
+      renderGitHubReachabilityBanner(data);
       renderOnboardingGuideChip(data);
       renderIssuesDisabledBanner(data);
       refreshWelcomeAutoChecks(data);
@@ -63033,7 +63087,7 @@ function burnAreaChart() {
           return;
         }
         if (data.status === 'deferred') {
-          dismissToast(toast, 'Kick deferred — waiting for first governor scan', 'info');
+          dismissToast(toast, 'Kick deferred — ' + (data.reason || 'waiting for first governor scan'), 'info');
           return;
         }
         await reportKickOutcome(agent, toast, `Queued for ${agent}`);

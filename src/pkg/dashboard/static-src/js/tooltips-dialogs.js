@@ -1135,7 +1135,7 @@
           return;
         }
         if (data.status === 'deferred') {
-          dismissToast(toast, 'Kick deferred — waiting for first governor scan', 'info');
+          dismissToast(toast, 'Kick deferred — ' + (data.reason || 'waiting for first governor scan'), 'info');
           return;
         }
         await reportKickOutcome(agent, toast, `Queued for ${agent}`);

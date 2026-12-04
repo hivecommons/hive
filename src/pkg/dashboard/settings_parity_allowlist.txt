@@ -312,6 +312,7 @@ github.notifications.attention_pilot # opt-in attention-pilot issue status card;
 github.notifications.claim_ledger # one per-issue claim-ledger comment edited in place; yaml-only, see operator-reference (#16433)
 github.notifications.mode # quiet|normal PR notification mode; yaml-only, see operator-reference.md
 github.shared_uid_read_token # shared-UID App read-token opt-in; yaml-only, restart required (#14778)
+github.unreachable_threshold # consecutive failed ticks before the GitHub-unreachable banner; yaml/env only, see docs/env-vars.md (#21469)
 good_first_issue.exclude_labels[] # advanced scorer tuning; yaml-only (#12185)
 good_first_issue.repos[] # advanced scorer tuning; yaml-only (#12185)
 governor.first_timer_welcome.enabled # first-time contributor welcome; yaml-only
