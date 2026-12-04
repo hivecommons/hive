@@ -170,7 +170,7 @@ func (e *Engine) onLine(l Line) {
 		if trig.Addressed {
 			subject = trig.Rest
 		}
-		if kind := chitChatKind(subject); kind != chitNone {
+		if kind := e.chitChatKindOf(subject); kind != chitNone {
 			e.remember(l, now)
 			if kind == chitFarewell && trig.Addressed && e.oneOnOne {
 				e.emit(Reply{Kind: replyKind(trig), Text: phrasesFor(e.s.Persona.Language).goodbyeLine(),
@@ -388,7 +388,7 @@ func (e *Engine) onPartial(l Line) {
 		// request repeated while the first is answered gets none either.
 		return
 	}
-	if chitChatKind(trig.Rest) != chitNone {
+	if e.chitChatKindOf(trig.Rest) != chitNone {
 		// A partial that is only a greeting or farewell gets no ack
 		// (chitchat.go).
 		return

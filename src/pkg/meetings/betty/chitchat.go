@@ -60,6 +60,10 @@ var chitPhrases = map[string]chitChat{
 	"sounds good": chitThanks, "perfect": chitThanks, "okay": chitThanks, "ok": chitThanks,
 	"alright": chitThanks, "all right": chitThanks, "interesting": chitThanks,
 	"let's go": chitThanks, "lets go": chitThanks,
+	// Closing acknowledgements that end a turn ("That's all I needed.").
+	"that's all i needed": chitThanks, "that's all": chitThanks, "that's it": chitThanks,
+	"that will be all": chitThanks, "i'm done": chitThanks, "we're done": chitThanks,
+	"nothing else": chitThanks,
 }
 
 // chitFillers may sit at either end of a pleasantry without making it a
@@ -104,6 +108,123 @@ func chitChatKind(text string) chitChat {
 		}
 		return chitNone
 	}
+}
+
+// Whole-line social classification (hivecommons/hive live Discord test,
+// 2026-12-04): "That's all I needed. Thanks Betty, goodbye!" mixes a closing
+// acknowledgement, thanks and a farewell, which the single-phrase classifier
+// saw as content and answered with an ack and a model call. A line is social
+// when every word belongs to a pleasantry, the persona's name, a filler or a
+// light closing remark; a request word ends that reading.
+
+const (
+	// maxChitPhraseWords is the longest chitPhrases entry.
+	maxChitPhraseWords = 5
+	// maxChitRemarkWords is the longest chitRemarks entry.
+	maxChitRemarkWords = 4
+	// maxChitRemarkClauses bounds how many light remarks may accompany a
+	// pleasantry before the line reads as content ("Thanks, that was funny.").
+	maxChitRemarkClauses = 2
+)
+
+// chitRemarks are light evaluative closing remarks that may accompany a
+// pleasantry without turning the line into a request. They are never a
+// request on their own.
+var chitRemarks = map[string]bool{
+	"that was funny": true, "that's funny": true, "that is funny": true,
+	"that was great": true, "that's great": true, "that is great": true,
+	"that was good": true, "that's good": true, "that was nice": true, "that's nice": true,
+	"that was helpful": true, "that's helpful": true, "that was cool": true, "that's cool": true,
+	"that was fun": true, "that's fun": true, "good one": true, "nice one": true, "well done": true,
+}
+
+// chitChatKindOf is the whole-line social classifier: the single pleasantry
+// forms plus a multi-clause sequence whose every part is social. Both the
+// full line and a spoken partial use it, so the fixed goodbye path is taken
+// with no ack and no model call.
+func (e *Engine) chitChatKindOf(text string) chitChat {
+	if kind := chitChatKind(text); kind != chitNone {
+		return kind
+	}
+	return chitChatSequence(words(text), e.match.isName)
+}
+
+// chitChatSequence walks the words and consumes each as a pleasantry, the
+// persona's name, a filler or a light remark. Any unconsumed word (a request
+// or content) makes the whole line chitNone.
+func chitChatSequence(w []string, isName func(string) bool) chitChat {
+	kind, matched, remarks := chitNone, false, 0
+	for i := 0; i < len(w); {
+		if isName != nil && isName(w[i]) {
+			i++
+			continue
+		}
+		if k, n := chitPhraseAt(w[i:]); n > 0 {
+			kind = mergeChitChat(kind, k)
+			matched = true
+			i += n
+			continue
+		}
+		if n := chitRemarkAt(w[i:]); n > 0 {
+			remarks++
+			if remarks > maxChitRemarkClauses {
+				return chitNone
+			}
+			kind = mergeChitChat(kind, chitThanks)
+			matched = true
+			i += n
+			continue
+		}
+		if chitFillers[w[i]] {
+			i++
+			continue
+		}
+		return chitNone
+	}
+	if !matched {
+		return chitNone
+	}
+	return kind
+}
+
+// chitPhraseAt returns the longest pleasantry at the front of w.
+func chitPhraseAt(w []string) (chitChat, int) {
+	n := len(w)
+	if n > maxChitPhraseWords {
+		n = maxChitPhraseWords
+	}
+	for ; n > 0; n-- {
+		if k, ok := chitPhrases[strings.Join(w[:n], " ")]; ok {
+			return k, n
+		}
+	}
+	return chitNone, 0
+}
+
+// chitRemarkAt returns the length of the light remark at the front of w.
+func chitRemarkAt(w []string) int {
+	n := len(w)
+	if n > maxChitRemarkWords {
+		n = maxChitRemarkWords
+	}
+	for ; n > 0; n-- {
+		if chitRemarks[strings.Join(w[:n], " ")] {
+			return n
+		}
+	}
+	return 0
+}
+
+// mergeChitChat folds two social kinds: a farewell dominates, so a combined
+// "Thanks Betty, goodbye!" still takes the fixed goodbye path.
+func mergeChitChat(a, b chitChat) chitChat {
+	if a == chitFarewell || b == chitFarewell {
+		return chitFarewell
+	}
+	if a != chitNone {
+		return a
+	}
+	return b
 }
 
 // otherAddressFollow are the words that, right after another participant's
