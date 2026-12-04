@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-04 (v5.436.2)
+
+### Fixed
+
+- The stage tracker no longer shows an unclaimed issue as "waiting for the scanner" when an open, non-draft PR that closes it exists outside the snapshot; it reads "Covered by PR #N", matching the contributor queue.
+
 ## 2026-12-04 (v5.436.1)
 
 ### Fixed
