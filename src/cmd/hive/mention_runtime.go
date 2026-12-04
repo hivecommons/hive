@@ -73,18 +73,25 @@ func (b *boot) syncMentionRuntime() {
 	poller.SetEnabledFunc(func() bool {
 		return b.cfg.GitHub.Mentions.Enabled
 	})
+	// One receiver serves both the standalone mention webhook (when
+	// webhook_enabled) and verified deliveries to the main GitHub App webhook
+	// (hivecommons/hive#21459), so they share one per-repo min-gap.
+	var receiver *mention.WebhookReceiver
 	if b.cfg.GitHub.Mentions.WebhookEnabled {
-		receiver := mention.NewWebhookReceiver(func() string {
+		receiver = mention.NewWebhookReceiver(func() string {
 			return b.cfg.GitHub.Mentions.WebhookSecretEffective()
 		}, poller, b.cfg.GitHub.Mentions.WebhookMinGapEffective(), b.logger)
-		receiver.SetReposFunc(func() []string {
-			if b.ghClient == nil {
-				return nil
-			}
-			return b.ghClient.ActiveRepositories()
-		})
 		b.mentionWebhook = receiver
+	} else {
+		receiver = mention.NewVerifiedEventReceiver(poller, b.cfg.GitHub.Mentions.WebhookMinGapEffective(), b.logger)
 	}
+	receiver.SetReposFunc(func() []string {
+		if b.ghClient == nil {
+			return nil
+		}
+		return b.ghClient.ActiveRepositories()
+	})
+	b.mentionEvents.Store(receiver)
 	ctx, cancel := context.WithCancel(b.ctx)
 	b.mentionPollerCancel = cancel
 	go poller.Run(ctx)
@@ -95,6 +102,23 @@ func (b *boot) syncMentionRuntime() {
 	// Fan-out, beside the Linear agent's observer (hivecommons/hive#7483).
 	crux.AddLegacyKickObserver(b.agentMgr, responder.HandleAgentEvent)
 	b.logger.Info("GitHub mention trigger poller started", "interval", b.cfg.GitHub.Mentions.PollIntervalEffective())
+}
+
+// mentionEventFunc is the dashboard.Dependencies.MentionEvent hook: hand a
+// verified main-webhook delivery to the mention pipeline while
+// github.mentions.enabled is on. The receiver is resolved per delivery
+// because it is built after the dashboard dependencies are wired.
+func (b *boot) mentionEventFunc() func(event string, body []byte) bool {
+	return func(event string, body []byte) bool {
+		if b == nil || b.cfg == nil || !b.cfg.GitHub.Mentions.Enabled {
+			return false
+		}
+		receiver := b.mentionEvents.Load()
+		if receiver == nil {
+			return false
+		}
+		return receiver.HandleVerifiedEvent(event, body)
+	}
 }
 
 func (b *boot) stopMentionPoller() {

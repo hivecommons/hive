@@ -37,15 +37,31 @@ type WebhookReceiver struct {
 	lastPoll map[string]time.Time
 }
 
+// NewWebhookReceiver builds the receiver behind the standalone
+// /api/github/mentions/webhook endpoint, which verifies X-Hub-Signature-256
+// with the mention secret.
 func NewWebhookReceiver(secret func() string, poller WebhookPoller, minInterval time.Duration, logger *slog.Logger) *WebhookReceiver {
+	w := newWebhookReceiver(secret, poller, minInterval, logger)
+	if secret == nil || strings.TrimSpace(secret()) == "" {
+		w.logger.Warn("mention: webhook accelerator secret is not configured; deliveries will be ignored")
+	}
+	return w
+}
+
+// NewVerifiedEventReceiver builds a receiver that only takes deliveries the
+// caller already verified (HandleVerifiedEvent), such as the main GitHub App
+// webhook (hivecommons/hive#21459). It has no secret, so ServeHTTP drops
+// every delivery.
+func NewVerifiedEventReceiver(poller WebhookPoller, minInterval time.Duration, logger *slog.Logger) *WebhookReceiver {
+	return newWebhookReceiver(nil, poller, minInterval, logger)
+}
+
+func newWebhookReceiver(secret func() string, poller WebhookPoller, minInterval time.Duration, logger *slog.Logger) *WebhookReceiver {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	if minInterval <= 0 {
 		minInterval = webhookDefaultMinGap
-	}
-	if secret == nil || strings.TrimSpace(secret()) == "" {
-		logger.Warn("mention: webhook accelerator secret is not configured; deliveries will be ignored")
 	}
 	return &WebhookReceiver{
 		secret:      secret,
@@ -79,14 +95,29 @@ func (w *WebhookReceiver) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		rw.WriteHeader(http.StatusNoContent)
 		return
 	}
-	repo, ok := webhookRepo(r.Header.Get(githubEventHeader), body)
+	w.HandleVerifiedEvent(r.Header.Get(githubEventHeader), body)
+	rw.WriteHeader(http.StatusNoContent)
+}
+
+// HandleVerifiedEvent schedules a poll of the delivery's repository when it
+// is a mention-bearing event for a configured repo and the per-repo min-gap
+// allows it. The caller MUST have verified the delivery's signature: this
+// skips HMAC verification. The poll applies the usual authorization and
+// dedup, so a delivery only ever speeds up what polling would find. It
+// reports whether a poll was scheduled.
+func (w *WebhookReceiver) HandleVerifiedEvent(event string, body []byte) bool {
+	if w == nil || w.poller == nil {
+		return false
+	}
+	repo, ok := webhookRepo(event, body)
 	if ok {
 		repo, ok = w.configuredRepo(repo)
 	}
-	if ok && w.admit(repo) && w.poller != nil {
-		go w.poller.PollRepo(context.Background(), repo)
+	if !ok || !w.admit(repo) {
+		return false
 	}
-	rw.WriteHeader(http.StatusNoContent)
+	go w.poller.PollRepo(context.Background(), repo)
+	return true
 }
 
 func (w *WebhookReceiver) configuredRepo(repo string) (string, bool) {

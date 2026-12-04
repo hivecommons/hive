@@ -1160,6 +1160,7 @@ func (b *boot) wireBootClosures() {
 			NewLinearAgent:       newLinearAgentGateway(b.logger),
 			LinearStoredViewerID: linearStoredViewerID,
 			MentionWebhook:       b.mentionWebhook,
+			MentionEvent:         b.mentionEventFunc(),
 			MentionStore:         b.mentionStore,
 			DelegateDecider:      newDelegateDeciderRunner(func() *config.Config { return b.cfg }),
 			ChatGrounder:         newChatGroundingRunner(func() *config.Config { return b.cfg }),

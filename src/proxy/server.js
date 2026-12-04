@@ -1039,11 +1039,15 @@ const PUBLIC_POST_PATHS = ['/api/contribute/register', '/api/contribute/reissue-
 //   /api/webhook/github  GitHub webhook receiver. The Go handler verifies the
 //                        X-Hub-Signature-256 HMAC (or hub relay signature) over
 //                        the raw body and fails closed without a secret.
+//   /api/github/mentions/webhook  GitHub mention accelerator. pkg/mention
+//                        verifies X-Hub-Signature-256 over the raw body with
+//                        the mention secret and drops anything unsigned.
 // None of these credentials is the dashboard token and bearerTokenMatches never reads
 // the query string, so hiveTokenVerified stays false: no X-Hive-Internal.
 const PUBLIC_EXACT_POST_PATHS = [
   '/api/gh-user-auth/start', '/api/gh-user-auth/poll',
   '/api/contribute/mcp', '/mcp/knowledge', '/api/webhook/github',
+  '/api/github/mentions/webhook',
 ];
 app.use((req, res, next) => {
   // SECURITY (CWE-306): decide ONCE, for every method, whether this request

@@ -218,6 +218,7 @@ type boot struct {
 	wd                            *watchdog.Reconciler
 	onDemandFromPack              map[string]bool
 	mentionWebhook                http.Handler
+	mentionEvents                 atomic.Pointer[mention.WebhookReceiver]
 	mentionStore                  *mention.Store
 	mentionPollerCancel           context.CancelFunc
 	refreshDashboard              func()

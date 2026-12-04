@@ -43,7 +43,8 @@ func (s *Server) registerGitHubWebhookRoutes() {
 // duplicate-PR claim ledger on the event (hivecommons/hive#14814), so the
 // contribute lane stops offering them without waiting for the reconcile
 // pass; opened/synchronize/reopened also hands the PR to the sentinel
-// (#13379), and the
+// (#13379), mention-bearing events feed the mention pipeline when
+// github.mentions.enabled (#21459), and the
 // organization-scoped `projects_v2_item` delivery patches the GitHub
 // Projects work source cache. Deliveries for repositories this hive does not
 // manage are ignored.
@@ -168,6 +169,11 @@ func (s *Server) handleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 	if n, ok := sentinelPREventTarget(event, body); ok && s.deps.SentinelPREvent != nil {
 		s.deps.SentinelPREvent(res.ConfiguredRepo, n)
 		resp["sentinel"] = n
+	}
+	// The delivery passed the signature (or hub relay) check above; the
+	// mention pipeline gets nothing unverified (hivecommons/hive#21459).
+	if s.deps.MentionEvent != nil && s.deps.MentionEvent(event, body) {
+		resp["mention_poll"] = true
 	}
 	if s.deps.WebhookDelivery != nil {
 		s.deps.WebhookDelivery(event, r.Header.Get("X-GitHub-Delivery"), body, res)
