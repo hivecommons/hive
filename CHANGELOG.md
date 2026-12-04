@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-04 (v5.441.1)
+
+### Fixed
+
+- The governor can now withhold non-reviewer agent kicks while the open hive-authored PR count is at or above the new `governor.max_open_hive_prs` setting (off by default), so PR filing converges on the review lane merge rate (#21371).
+- Fixed the data janitor file guard counting every inode of the host filesystem when `/data` is not its own mount, which tripped it with a misleading "every pod start relabels each file" message; it now counts only the `/data` tree and mentions relabeling only on CephFS, network or Kubernetes volumes, and the janitor gains `node_modules`, `codex_sessions` and opt-in `idle_clones` rules plus more tool-cache cleanup (hivecommons/hive#21397).
+
 ## 2026-12-04 (v5.441.0)
 
 ### Added
