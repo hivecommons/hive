@@ -65,6 +65,13 @@ func (m *Manager) SetObservedAvailability(byBackend map[string]string) {
 	if m.lastObservedExhausted == nil {
 		m.lastObservedExhausted = make(map[string]time.Time)
 	}
+	// A backend that was exhausted and dropped out of the map was still
+	// exhausted until this refresh, so the clear window starts now.
+	for backend, state := range m.observed {
+		if observedExhaustedState(state) {
+			m.lastObservedExhausted[backend] = now
+		}
+	}
 	m.observed = make(map[string]string, len(byBackend))
 	for backend, state := range byBackend {
 		backend = strings.TrimSpace(backend)
