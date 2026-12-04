@@ -1,1 +1,0 @@
-- The dedupe policy no longer recommends closing standing meta issues such as dependency dashboards as resolved, and requires a cited comment to be newer than the item's last update ([#21346](https://github.com/hivecommons/hive/issues/21346)).
