@@ -1,0 +1,1 @@
+- The ACMM checklist's missing GitHub App permission row now names both steps (the App's Permissions & events page, then accepting the request on the installation) and links the personal-account installation page instead of an organization URL for user-owned installations (#21384).
