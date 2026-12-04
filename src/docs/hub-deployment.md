@@ -557,13 +557,15 @@ shown as "no cited answer" with a docs link.
 
 Hosted hives ask through the hub: with Ask on, the hub also serves
 `POST /api/hub/ask/relay`, authenticated with each hive's per-hive heartbeat
-bearer, so the key stays on the hub. It serves hosted hives only in this round
+bearer, so the key stays on the hub. It serves hosted hives by default
 (`HIVE_ASK_RELAY_HIVES`, default `hosted`; `none` turns the relay off;
-`registered` is accepted and treated as `hosted` until self-hosted hives are
-approved), refuses hives listed in `HIVE_ASK_RELAY_DISABLED_HIVES`, and charges
-each hive at most 60 relayed questions an hour (`HIVE_ASK_LIMIT_HIVE_PER_HOUR`)
-inside the hub-wide limits. See [Ask AI help](ask-ai-help.md) for the hive
-side.
+`registered` also serves self-hosted hives registered with this hub, which opt
+in on their side with `ask.enabled: true` and `ask.mode: hub`), refuses hives
+listed in `HIVE_ASK_RELAY_DISABLED_HIVES`, and charges each hive at most 60
+relayed questions an hour (`HIVE_ASK_LIMIT_HIVE_PER_HOUR`), or 20 for a
+registered self-hosted hive (`HIVE_ASK_LIMIT_REGISTERED_HIVE_PER_HOUR`), inside
+the hub-wide limits. Each relayed request is audit-logged by hive id. See
+[Ask AI help](ask-ai-help.md) for the hive side.
 
 Limits (env overrides in [Environment variables](env-vars.md)): per person 3 a
 minute, 20 an hour and one in flight; hub-wide 4 a minute (a fifth of the

@@ -38,15 +38,41 @@ already holds, and the notice says so.
 |---|---|---|---|
 | The hub | always `direct` | the hub | yes, from a Secret |
 | A hosted hive | `hub` | the hub, through `POST /api/hub/ask/relay` | no |
+| A self-hosted hive registered with a hub | `hub` (opt-in) | the hub, through the same relay | no |
 | A self-hosted hive | `direct` | the hive | yes, from a Secret |
 
-A hosted hive in hub mode authenticates to the relay with the per-hive
+A hive in hub mode authenticates to the relay with the per-hive
 heartbeat bearer it already has; no new secret is issued and the key never
 leaves the hub. The hub applies a per-hive hourly quota and its own hub-wide
 limits, and a hub operator can turn the relay off (`HIVE_ASK_RELAY_HIVES=none`)
-or refuse single hives (`HIVE_ASK_RELAY_DISABLED_HIVES`). In this round the
-relay serves hosted hives only; a self-hosted hive registered with a hub uses
-direct mode with its own key, or stays off.
+or refuse single hives (`HIVE_ASK_RELAY_DISABLED_HIVES`). By default the relay
+serves hosted hives only. A hub admin can opt in to serving self-hosted hives
+registered with the hub (`HIVE_ASK_RELAY_HIVES=registered`); see
+[A self-hosted hive on the hub relay](#a-self-hosted-hive-on-the-hub-relay).
+
+## A self-hosted hive on the hub relay
+
+A self-hosted hive registered with a hub can use Ask Hive without ever holding
+the Kapa key: the hub holds it and relays the question. Both sides opt in.
+
+- **Hub admin:** set `HIVE_ASK_RELAY_HIVES=registered` on the hub (Ask must be on
+  at the hub). Registered hives get a lower hourly cap than hosted ones
+  (`HIVE_ASK_LIMIT_REGISTERED_HIVE_PER_HOUR`, default 20, never above
+  `HIVE_ASK_LIMIT_HIVE_PER_HOUR`). `HIVE_ASK_RELAY_DISABLED_HIVES` still
+  refuses single hives, and every relayed request is audit-logged by hive id.
+- **Self-hosted operator:** the hive needs `hub.url` and `hive_id` (it is
+  registered with the hub), and an explicit opt-in. It is never on by default:
+
+  ```yaml
+  ask:
+    enabled: true
+    mode: hub
+  ```
+
+  Settings, Features then reads "served by your hub relay; no key on this
+  hive". Each person still confirms the consent notice, and the hive applies
+  its per-person limits before anything leaves it. If the hub does not serve
+  registered hives, the panel shows the docs link instead.
 
 ## A hosted hive: on by default
 
@@ -72,9 +98,10 @@ switched on there, Settings says why it stays off.
 
 ## Turning it on for a self-hosted hive
 
-A self-hosted hive is **off by default**: it has no vendor key, and the hub
-relay does not serve registered self-hosted hives in this round (#19177). A
-self-hosted hive (no hub, or registered with a hub) calls Kapa.ai itself with
+A self-hosted hive is **off by default**: it has no vendor key. If it is
+registered with a hub that serves registered hives, use
+[the hub relay](#a-self-hosted-hive-on-the-hub-relay) instead. Otherwise (no
+hub, or a hub that does not serve it) it calls Kapa.ai itself with
 its own key:
 
 1. In the Kapa project, create an HTTP API integration and an API key.

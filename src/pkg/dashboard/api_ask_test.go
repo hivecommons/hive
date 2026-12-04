@@ -246,8 +246,8 @@ func TestHiveAskDirectModeFlow(t *testing.T) {
 }
 
 // TestHiveAskHubModeUsesTheRelay: a hosted hive in hub mode holds no key and
-// posts to the hub relay with its heartbeat bearer; a self-hosted hive in hub
-// mode stays off.
+// posts to the hub relay with its heartbeat bearer; a self-hosted hive does the
+// same only when it opts in with an explicit hub mode and a hub link.
 func TestHiveAskHubModeUsesTheRelay(t *testing.T) {
 	hubSrv := newAskFakeRemote(t, askHubReply)
 	hubMode := config.AskConfig{Enabled: askTrue(), Mode: config.AskModeHub}
@@ -267,10 +267,27 @@ func TestHiveAskHubModeUsesTheRelay(t *testing.T) {
 	}
 
 	selfHosted, _ := askTestServer(t, hubMode, config.HubConfig{Enabled: true, URL: hubSrv.srv.URL}, "")
-	if rec := askCall(selfHosted, "GET", "/api/ask/status", "", "alice"); rec.Code != http.StatusNotFound {
-		t.Fatalf("self-hosted hive in hub mode: %d", rec.Code)
+	if _, problem := askEffective(selfHosted.deps.Config); problem != "" {
+		t.Fatalf("self-hosted hive with a hub link and an explicit hub mode: %q", problem)
 	}
-	if _, problem := askEffective(selfHosted.deps.Config); problem != askHostedOnlyProblem {
+	askCall(selfHosted, "PUT", "/api/ask/consent", `{"text_version":"`+askai.ConsentTextVersion+`"}`, "alice")
+	if r := askResult(t, askCall(selfHosted, "POST", "/api/ask", `{"question":"Where is pause?"}`, "alice")); r.Outcome != askai.OutcomeOK {
+		t.Fatalf("self-hosted relayed answer %+v", r)
+	}
+	_, headers, _ = hubSrv.seen()
+	if len(headers) != 2 || headers[1].Get("X-API-KEY") != "" || strings.Contains(headers[1].Get("Authorization"), askTestKey) {
+		t.Fatalf("a self-hosted hive in hub mode must never send a vendor key: %v", headers)
+	}
+	// Hub mode is never the default for a self-hosted hive.
+	implicit, _ := askTestServer(t, config.AskConfig{Mode: config.AskModeHub}, config.HubConfig{Enabled: true, URL: hubSrv.srv.URL}, "")
+	if askOn(implicit.deps.Config) {
+		t.Fatal("a self-hosted hive must not default to hub mode")
+	}
+	noLink, _ := askTestServer(t, hubMode, config.HubConfig{Enabled: true}, "")
+	if rec := askCall(noLink, "GET", "/api/ask/status", "", "alice"); rec.Code != http.StatusNotFound {
+		t.Fatalf("self-hosted hive in hub mode with no hub link: %d", rec.Code)
+	}
+	if _, problem := askEffective(noLink.deps.Config); problem != askNoHubProblem {
 		t.Fatalf("problem %q", problem)
 	}
 	noHub, _ := askTestServer(t, hubMode, config.HubConfig{HiveType: config.HiveTypeHosted}, "")

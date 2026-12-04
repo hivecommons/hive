@@ -60,7 +60,9 @@ Kapa documentation at the time of writing (see [References](#references)).
    key of its own (see [Default on for hosted hives](#default-on-for-hosted-hives-19739)).
 7. **Hosted hives use the hub as the relay.** The Kapa key never leaves the hub;
    a hive authenticates to the relay with the per-hive bearer it already has.
-   A self-hosted hive with no hub runs direct mode with its own key, or stays off.
+   A self-hosted hive with no hub runs direct mode with its own key, or stays off;
+   one registered with a hub may opt in to the relay when the hub admin serves
+   registered hives (#21395).
 8. **Answers are cited or they are not shown as answers.** Every answer carries
    at least one allowlisted source link and an "AI generated, may be wrong" label.
 9. **Audit lines carry outcomes and counts, never text.** Nothing the person
@@ -316,7 +318,7 @@ toggle with a help mark that names what is sent. Names are proposals.
 | `ask.kapa.api_key_file` | `HIVE_ASK_KAPA_API_KEY_FILE` | unset | Path to the key, under the allowed secret directory, mounted from a Secret. No inline key and no env var holding the key. |
 | `ask.send_section_label` | `HIVE_ASK_SEND_SECTION_LABEL` | `true` | Whether the closed-vocabulary section label is included. |
 | `ask.limits.*` | `HIVE_ASK_LIMIT_*` | see [Limits](#rate-and-cost-limits) | Named, tunable. |
-| `ask.relay.hives` | hub only | `hosted` | Which hives may use the hub relay: `none`, `hosted`, or `registered`. A hub admin can also disable one hive. |
+| `ask.relay.hives` | hub only | `hosted` | Which hives may use the hub relay: `none`, `hosted`, or `registered` (also self-hosted hives registered with the hub, each capped at `HIVE_ASK_LIMIT_REGISTERED_HIVE_PER_HOUR`, default 20). A hub admin can also disable one hive. |
 
 If `enabled` is true but a required value is missing or the key file is unreadable,
 the feature stays off, the Settings toggle shows why, and one warning line is
@@ -597,10 +599,11 @@ requested and on, in hub mode (`Config.AskHostedDefault`, `resolveAsk` in
   is saved. Switching it off saves an explicit `ask.enabled: false`. The visible
   label is **Ask Hive** everywhere; the yaml keys are unchanged.
 - **Non-hosted hives stay off by default.** A self-hosted or standalone hive
-  has no key, and the relay does not serve registered self-hosted hives in this
-  round (open question 2, still hosted-only). A hosted hive with no hub link or
+  has no key. It may opt in to the relay (open question 2, resolved as opt-in,
+  #21395): the hub admin sets `ask.relay.hives: registered` and the hive sets
+  `ask.enabled: true`, `ask.mode: hub`. Never defaulted on. A hosted hive with no hub link or
   no hive id gets no default either; switched on in hub mode it stays off with
-  "ask.mode hub needs a hub link (hub.url) and a hive id".
+  "ask.mode hub needs a hub link (hub.url) and a hive id; the hub relay holds the key, this hive holds none".
 
 ## Open questions
 
@@ -609,7 +612,10 @@ The recommended defaults are stated; the operator may overrule any.
 1. **Send the section label?** Recommended yes (closed vocabulary, no data).
    Dropping it costs navigation accuracy only.
 2. **Should the relay be on for self-hosted hives registered with a hub**, or
-   hosted only? Recommended hosted only at first (`ask.relay.hives: hosted`).
+   hosted only? **Decided (#21395): allow it, opt-in.** The default stays
+   `ask.relay.hives: hosted`; a hub admin sets `registered` and a self-hosted
+   hive opts in with `ask.enabled: true`, `ask.mode: hub`. Registered hives
+   get a lower hourly cap and the key still never leaves the hub.
 3. **Per-person consent versus a single hive-owner consent.** Recommended per
    person, as the issue suggests, with the owner switch as the per-hive gate.
 4. **Who funds the vendor quota** if usage grows past the program's limits.

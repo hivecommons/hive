@@ -37,7 +37,7 @@ func TestResolveAskIsOffByDefault(t *testing.T) {
 	if !s.SendSectionLabel || s.RelayHives != AskRelayHosted {
 		t.Fatalf("defaults: %+v", s)
 	}
-	want := AskLimits{DefaultAskPersonPerMinute, DefaultAskPersonPerHour, DefaultAskHivePerHour, DefaultAskGlobalPerMinute, DefaultAskInFlight, DefaultAskDaily}
+	want := AskLimits{DefaultAskPersonPerMinute, DefaultAskPersonPerHour, DefaultAskHivePerHour, DefaultAskGlobalPerMinute, DefaultAskInFlight, DefaultAskDaily, DefaultAskRegisteredHivePerHour}
 	if s.Limits != want {
 		t.Fatalf("limits %+v, want %+v", s.Limits, want)
 	}

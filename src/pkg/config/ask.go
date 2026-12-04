@@ -16,9 +16,11 @@ import (
 // docs-help panel whose backend calls the Kapa.ai Chat API server side. It is
 // ON by default, in hub mode, for a hosted hive with a hub link and a hive id:
 // such a hive asks through the hub relay and holds no vendor key. Every other
-// hive (self-hosted, standalone, or the hub itself) keeps it OFF by default:
-// direct mode needs the hive's own key file, and the hub relay does not serve
-// registered self-hosted hives yet (#19177). An explicit ask.enabled: false,
+// hive (self-hosted, standalone, or the hub itself) keeps it OFF by default.
+// A self-hosted hive with a hub link and a hive id may opt in to hub mode
+// (ask.enabled: true, ask.mode: hub) when the hub admin serves registered
+// hives (#21395); it never holds a key. Direct mode needs the hive's own key
+// file. An explicit ask.enabled: false,
 // HIVE_ASK_ENABLED=false or ask.mode: off always wins. The API key is only
 // ever read from a file under the allowed secret dirs; the project id and the
 // integration id come from configuration or env, never from the repo. None of
@@ -50,8 +52,11 @@ const (
 	EnvAskLimitPersonPerHour   = "HIVE_ASK_LIMIT_PERSON_PER_HOUR"
 	EnvAskLimitHivePerHour     = "HIVE_ASK_LIMIT_HIVE_PER_HOUR"
 	EnvAskLimitGlobalPerMinute = "HIVE_ASK_LIMIT_GLOBAL_PER_MINUTE"
-	EnvAskLimitInFlight        = "HIVE_ASK_LIMIT_IN_FLIGHT"
-	EnvAskLimitDaily           = "HIVE_ASK_LIMIT_DAILY"
+	// EnvAskLimitRegisteredHivePerHour is the hub's hourly cap for each
+	// registered self-hosted hive the relay serves.
+	EnvAskLimitRegisteredHivePerHour = "HIVE_ASK_LIMIT_REGISTERED_HIVE_PER_HOUR"
+	EnvAskLimitInFlight              = "HIVE_ASK_LIMIT_IN_FLIGHT"
+	EnvAskLimitDaily                 = "HIVE_ASK_LIMIT_DAILY"
 )
 
 // Ask modes.
@@ -65,11 +70,9 @@ const (
 const (
 	AskRelayNone   = "none"
 	AskRelayHosted = "hosted"
-	// AskRelayRegistered (self-hosted hives registered with a hub) is
-	// accepted in configuration but not served in this round: the operator
-	// chose hosted hives only. The hub treats it as hosted and says so once.
-	// TODO(#19177): serve registered self-hosted hives once the operator
-	// approves; the relay gate is relayAllowsHive in pkg/hub/ask_relay.go.
+	// AskRelayRegistered also serves self-hosted hives registered with this
+	// hub, authenticated by their heartbeat bearer (opt-in by the hub admin,
+	// #21395). The relay gate is relayAllowsHive in pkg/hub/ask_relay.go.
 	AskRelayRegistered = "registered"
 )
 
@@ -91,10 +94,14 @@ const (
 	DefaultAskPersonPerMinute = 3
 	DefaultAskPersonPerHour   = 20
 	DefaultAskHivePerHour     = 60
-	DefaultAskGlobalPerMinute = KapaTeamChatLimitPerMinute / askGlobalShareDivisor
-	MaxAskGlobalPerMinute     = KapaTeamChatLimitPerMinute / askGlobalCeilingDivisor
-	DefaultAskInFlight        = 2
-	DefaultAskDaily           = 500
+	// DefaultAskRegisteredHivePerHour is lower than the hosted-hive cap: a
+	// self-hosted hive is outside the hub's control, so it gets a smaller
+	// share of the key the hub holds.
+	DefaultAskRegisteredHivePerHour = 20
+	DefaultAskGlobalPerMinute       = KapaTeamChatLimitPerMinute / askGlobalShareDivisor
+	MaxAskGlobalPerMinute           = KapaTeamChatLimitPerMinute / askGlobalCeilingDivisor
+	DefaultAskInFlight              = 2
+	DefaultAskDaily                 = 500
 
 	// DefaultAskSendSectionLabel: the closed-vocabulary section label is sent
 	// unless an operator turns it off (operator decision on #19177).
@@ -166,6 +173,9 @@ type AskLimits struct {
 	GlobalPerMinute int `json:"global_per_minute"`
 	InFlight        int `json:"in_flight"`
 	Daily           int `json:"daily"`
+	// RegisteredHivePerHour is the hub's hourly cap per registered
+	// self-hosted hive, never above HivePerHour.
+	RegisteredHivePerHour int `json:"registered_hive_per_hour"`
 }
 
 // AskSettings is the resolved, effective Ask configuration. It never carries
@@ -204,9 +214,8 @@ func (c *Config) AskSettings() AskSettings {
 
 // AskHostedDefault reports whether this hive is one the hub relay serves, so
 // Ask defaults on in hub mode when ask.enabled is unset: hub.hive_type is
-// hosted and both hub.url and hive_id are set. Self-hosted hives registered
-// with a hub are not served by the relay yet (TODO #19177), so they keep the
-// off default.
+// hosted and both hub.url and hive_id are set. A self-hosted hive may use the
+// relay too, but only by opting in explicitly, so it keeps the off default.
 func (c *Config) AskHostedDefault() bool {
 	if c == nil {
 		return false
@@ -312,6 +321,11 @@ func resolveAsk(c AskConfig, getenv func(string) string, onHub, hostedDefault bo
 		GlobalPerMinute: askLimit(c.Limits.GlobalPerMinute, getenv(EnvAskLimitGlobalPerMinute), DefaultAskGlobalPerMinute),
 		InFlight:        askLimit(c.Limits.InFlight, getenv(EnvAskLimitInFlight), DefaultAskInFlight),
 		Daily:           askLimit(c.Limits.Daily, getenv(EnvAskLimitDaily), DefaultAskDaily),
+
+		RegisteredHivePerHour: askLimit(0, getenv(EnvAskLimitRegisteredHivePerHour), DefaultAskRegisteredHivePerHour),
+	}
+	if s.Limits.RegisteredHivePerHour > s.Limits.HivePerHour {
+		s.Limits.RegisteredHivePerHour = s.Limits.HivePerHour
 	}
 	if s.Limits.GlobalPerMinute > MaxAskGlobalPerMinute {
 		s.Limits.GlobalPerMinute = MaxAskGlobalPerMinute
