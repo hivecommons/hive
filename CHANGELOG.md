@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-04 (v5.438.4)
+
+### Fixed
+
+- An issue request whose title or body still carries an unfilled template placeholder is now quarantined on the first attempt instead of retrying and raising an issue-request-stuck self-report.
+
 ## 2026-12-04 (v5.438.3)
 
 ### Fixed
