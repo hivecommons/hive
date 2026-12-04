@@ -146,8 +146,9 @@ const (
 )
 
 // Overrides reports which persona fields do not come from the preset (or,
-// for the unprompted caps, the defaults), keyed by the meetings.persona key
-// ("name", "unprompted.per_10m") with the source: "env" when an
+// for the unprompted caps and improve knobs, the defaults), keyed by the
+// meetings.persona key ("name", "unprompted.per_10m",
+// "improve.slow_ms") with the source: "env" when an
 // HIVE_MEETINGS_PERSONA_* variable sets it, else "config" when hive.yaml
 // does. The preset itself is reported the same way.
 func (p MeetingsPersonaConfig) Overrides() map[string]string {
@@ -194,6 +195,22 @@ func (p MeetingsPersonaConfig) Overrides() map[string]string {
 		{"unprompted.min_confidence", MeetingsPersonaMinConfEnv, u.MinConfidence > 0},
 		{"unprompted.queue_depth", MeetingsPersonaQueueDepthEnv, u.QueueDepth > 0},
 		{"unprompted.stale_s", MeetingsPersonaStaleEnv, u.StaleS > 0},
+	} {
+		set(f.key, f.env, f.set)
+	}
+	im := p.Improve
+	for _, f := range []struct {
+		key, env string
+		set      bool
+	}{
+		{"improve.interval_hours", MeetingsPersonaImproveIntervalEnv, im.IntervalHours > 0},
+		{"improve.window_days", MeetingsPersonaImproveWindowEnv, im.WindowDays > 0},
+		{"improve.backoff_days", MeetingsPersonaImproveBackoffEnv, im.BackoffDays > 0},
+		{"improve.max_per_pass", MeetingsPersonaImproveMaxEachEnv, im.MaxPerPass > 0},
+		{"improve.max_per_day", MeetingsPersonaImproveMaxPerDayEnv, im.MaxPerDay > 0},
+		{"improve.min_evidence", MeetingsPersonaImproveMinEvidenceEnv, im.MinEvidence > 0},
+		{"improve.slow_ms", MeetingsPersonaImproveSlowMSEnv, im.SlowMS > 0},
+		{"improve.repo", MeetingsPersonaImproveRepoEnv, strings.TrimSpace(im.Repo) != ""},
 	} {
 		set(f.key, f.env, f.set)
 	}
