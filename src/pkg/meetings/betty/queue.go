@@ -154,6 +154,33 @@ func (e *Engine) onLine(l Line) {
 	if trig.Addressed || trig.Intro {
 		l.Text = corrected
 	}
+	if trig.Addressed && !trig.Intro && !trig.ByName && e.addressesOther(corrected) {
+		// The 1:1 reading made this line hers, but it greets or names
+		// someone else in the meeting ("Hey James, how are you?"): it is
+		// for them, so she neither acknowledges nor answers it (chitchat.go).
+		e.remember(l, now)
+		e.drop("addressed_elsewhere")
+		return
+	}
+	if !trig.Intro {
+		// A line that is only a farewell, apology, greeting or small
+		// acknowledgement is social, not a request: no ack, no research
+		// (chitchat.go). A farewell in a 1:1 gets one light goodbye.
+		subject := l.Text
+		if trig.Addressed {
+			subject = trig.Rest
+		}
+		if kind := chitChatKind(subject); kind != chitNone {
+			e.remember(l, now)
+			if kind == chitFarewell && trig.Addressed && e.oneOnOne {
+				e.emit(Reply{Kind: replyKind(trig), Text: phrasesFor(e.s.Persona.Language).goodbyeLine(),
+					Trigger: TriggerAddressed, Question: l.Text, VoiceWanted: trig.VoiceWanted})
+				return
+			}
+			e.drop("chit_chat")
+			return
+		}
+	}
 	if trig.Addressed && !trig.Intro {
 		if parts := splitQuestions(l.Text); len(parts) > 1 {
 			// Two questions in one line ("Betty, how many open issues are
@@ -197,6 +224,15 @@ func (e *Engine) onLine(l Line) {
 	if e.onActionLine(l, trig, now) {
 		e.recordAction(l.Text, now)
 		return
+	}
+	if trig.Addressed && !trig.Intro {
+		if e.weatherFill(l, &trig, now) {
+			// This line filled the city slot of the weather question she
+			// just asked; answer it as that question (direct_weather.go).
+			l.Text = trig.Rest
+		} else if weatherNeedsPlace(trig.Rest) {
+			e.rememberWeatherSlot(l.Who, now)
+		}
 	}
 	switch {
 	case trig.Intro:
@@ -308,7 +344,7 @@ func (e *Engine) ackDelay(p *pending) time.Duration {
 
 // watchdogAck says the one ack for a request still being answered.
 func (e *Engine) watchdogAck(p *pending) {
-	if !p.stages.ackAt.IsZero() || e.exhausted.Load() {
+	if !p.stages.ackAt.IsZero() || e.exhausted.Load() || !e.forHer(p) {
 		return
 	}
 	if e.emit(Reply{Kind: KindVoice, Text: e.ackFor(p.line.Who), Trigger: TriggerAck, Question: p.line.Text, VoiceWanted: true}) {
@@ -350,6 +386,11 @@ func (e *Engine) onPartial(l Line) {
 		// "Betty, please introduce" is an intro still being said: an
 		// intro never gets a research ack ("Let me check on that."). A
 		// request repeated while the first is answered gets none either.
+		return
+	}
+	if chitChatKind(trig.Rest) != chitNone {
+		// A partial that is only a greeting or farewell gets no ack
+		// (chitchat.go).
 		return
 	}
 	if _, ok := e.actionAddress(l.Text); ok {
@@ -514,6 +555,12 @@ func (e *Engine) proceed(p *pending) {
 	if !p.waited || !p.retrieved || p.asking {
 		return
 	}
+	if p.addressed && !e.forHer(p) {
+		// Others joined: a line that only the 1:1 reading made hers is no
+		// longer for her (oneonone.go).
+		e.finish(p, "not_addressed")
+		return
+	}
 	now := e.d.Now()
 	if !p.addressed {
 		if reason := e.unpromptedBlocked(p, now); reason != "" {
@@ -538,7 +585,7 @@ func (e *Engine) proceed(p *pending) {
 			Timing: e.timing(p, true, now)}
 		e.attributeReply(p, &rep, "", now)
 		e.emit(rep)
-		e.recordTurn(improve.IntentQuestion, p.line.Text, rep, p, nil, improve.OutcomeGap, now)
+		e.recordTurn(improve.ClassifyIntent(p.line.Text), p.line.Text, rep, p, nil, improve.OutcomeGap, now)
 		e.finish(p, "")
 		return
 	}
@@ -598,11 +645,11 @@ func (e *Engine) onAnswer(p *pending, a answered) {
 	}
 	switch {
 	case a.err != nil:
-		e.recordTurn(improve.IntentQuestion, p.line.Text, Reply{}, p, &a, improve.OutcomeTransportFailure, now)
+		e.recordTurn(improve.ClassifyIntent(p.line.Text), p.line.Text, Reply{}, p, &a, improve.OutcomeTransportFailure, now)
 		e.finish(p, "model_failed")
 		return
 	case text == "" || a.ans.Confidence < e.s.MinConfidence:
-		e.recordTurn(improve.IntentQuestion, p.line.Text, Reply{}, p, &a, improve.OutcomeGap, now)
+		e.recordTurn(improve.ClassifyIntent(p.line.Text), p.line.Text, Reply{}, p, &a, improve.OutcomeGap, now)
 		e.finish(p, "low_confidence")
 		return
 	}
@@ -627,7 +674,7 @@ func (e *Engine) onAnswer(p *pending, a answered) {
 		e.lastPost = now
 		e.total++
 	}
-	e.recordTurn(improve.IntentQuestion, p.line.Text, rep, p, &a, improve.OutcomeAnswered, now)
+	e.recordTurn(improve.ClassifyIntent(p.line.Text), p.line.Text, rep, p, &a, improve.OutcomeAnswered, now)
 	e.rememberTopic(p.topic)
 	e.rememberTopic(TopicKey(text))
 	e.finish(p, "")
@@ -661,6 +708,12 @@ func (e *Engine) onOffer(text string) {
 // meeting has a research path: she says she will dig in, the session
 // dispatches the research, and FollowUp reports back once.
 func (e *Engine) onAddressedAnswer(p *pending, a answered) {
+	if a.speech == "" && !e.forHer(p) {
+		// Others joined while the model was working: the line was never
+		// addressed to her by name (oneonone.go).
+		e.finish(p, "not_addressed")
+		return
+	}
 	clipFn := e.clipper(p.trig.VoiceWanted)
 	// The reply is the answer plus, when the model asked one back, the
 	// clarifying question (answer.go): a request that could mean more than
@@ -765,11 +818,10 @@ func (e *Engine) onAddressedAnswer(p *pending, a answered) {
 		Clarify:            a.ans.Clarify != "",
 		Researching:        rep.Research != "",
 	})
+	// The intent is read before emit: emit may remember this reply's own
+	// question back for the next turn.
+	intent := e.turnIntent(p, e.d.Now())
 	e.emit(rep)
-	intent := improve.IntentChat
-	if e.isQuestion(p) {
-		intent = improve.IntentQuestion
-	}
 	e.recordTurn(intent, p.line.Text, rep, p, &a, outcome, e.d.Now())
 	e.rememberTopic(p.topic)
 	e.rememberTopic(TopicKey(text))
