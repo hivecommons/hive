@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/meetings"
+	"github.com/hivecommons/hive/pkg/meetings/improve"
 	"github.com/hivecommons/hive/pkg/meetings/meetllm"
 )
 
@@ -170,11 +171,17 @@ func (e *Engine) onLine(l Line) {
 	if trig.Misheard {
 		e.log.Info("[meetings] addressed through a misheard name", "who", l.Who)
 	}
-	if l.Spoken && (trig.Addressed || trig.Intro) && e.repeatedRequest(l.Who, requestKey(trig), now) {
+	reqKey := requestKey(trig)
+	restated := l.Spoken && (trig.Addressed || trig.Intro) && e.correctedPending(l.Who, reqKey, now)
+	if l.Spoken && (trig.Addressed || trig.Intro) && e.repeatedRequest(l.Who, reqKey, now) {
 		// Said again because the first answer was slow (Meet test: a
 		// second intro and a research ack talked over the first intro).
+		e.recordRepeat(trig, l.Text, now)
 		e.drop("repeated_request")
 		return
+	}
+	if restated {
+		e.recordCorrected(l.Text, now)
 	}
 	if !trig.Addressed {
 		// Their final line did not address her after all: the next one
@@ -188,6 +195,7 @@ func (e *Engine) onLine(l Line) {
 	}
 	e.remember(l, now)
 	if e.onActionLine(l, trig, now) {
+		e.recordAction(l.Text, now)
 		return
 	}
 	switch {
@@ -530,6 +538,7 @@ func (e *Engine) proceed(p *pending) {
 			Timing: e.timing(p, true, now)}
 		e.attributeReply(p, &rep, "", now)
 		e.emit(rep)
+		e.recordTurn(improve.IntentQuestion, p.line.Text, rep, p, nil, improve.OutcomeGap, now)
 		e.finish(p, "")
 		return
 	}
@@ -554,10 +563,12 @@ func (e *Engine) proceed(p *pending) {
 		var err error
 		var speech string
 		var truncated bool
+		var firstToken, firstAudio time.Time
 		if stream {
-			raw, err, speech, truncated = e.completeStreaming(ctx, system, prompt)
+			raw, err, speech, truncated, firstToken, firstAudio = e.completeStreaming(ctx, system, prompt)
 		} else {
 			raw, err = e.d.LLM.Complete(ctx, system, prompt)
+			firstToken = e.d.Now()
 		}
 		var a Answer
 		if err == nil {
@@ -571,7 +582,8 @@ func (e *Engine) proceed(p *pending) {
 			}
 		}
 		select {
-		case e.answers <- answered{id: id, ans: a, err: err, done: e.d.Now(), speech: speech, truncated: truncated}:
+		case e.answers <- answered{id: id, ans: a, err: err, done: e.d.Now(), speech: speech, truncated: truncated,
+			firstToken: firstToken, firstAudio: firstAudio}:
 		case <-e.ctx.Done():
 		}
 	}()
@@ -586,9 +598,11 @@ func (e *Engine) onAnswer(p *pending, a answered) {
 	}
 	switch {
 	case a.err != nil:
+		e.recordTurn(improve.IntentQuestion, p.line.Text, Reply{}, p, &a, improve.OutcomeTransportFailure, now)
 		e.finish(p, "model_failed")
 		return
 	case text == "" || a.ans.Confidence < e.s.MinConfidence:
+		e.recordTurn(improve.IntentQuestion, p.line.Text, Reply{}, p, &a, improve.OutcomeGap, now)
 		e.finish(p, "low_confidence")
 		return
 	}
@@ -613,6 +627,7 @@ func (e *Engine) onAnswer(p *pending, a answered) {
 		e.lastPost = now
 		e.total++
 	}
+	e.recordTurn(improve.IntentQuestion, p.line.Text, rep, p, &a, improve.OutcomeAnswered, now)
 	e.rememberTopic(p.topic)
 	e.rememberTopic(TopicKey(text))
 	e.finish(p, "")
@@ -653,6 +668,7 @@ func (e *Engine) onAddressedAnswer(p *pending, a answered) {
 	// then questioned, not guessed at silently.
 	text := composeAnswer(a.ans, p.trig.VoiceWanted, e.degraded.Load())
 	unsure := false
+	outcome := improve.OutcomeAnswered
 	if a.speech != "" {
 		// Sentences went out while the model was still generating: the
 		// record is the composed answer, or what was said when the JSON
@@ -672,10 +688,19 @@ func (e *Engine) onAddressedAnswer(p *pending, a answered) {
 			}
 			e.log.Warn("[meetings] meetings LLM backend rate-limited; answering from what she has", attrs...)
 			text = phrasesFor(e.s.Persona.Language).rateLimited
+			// A rate limit is a transport failure, not a knowledge gap: the
+			// improvement loop excludes it from quality clustering.
+			outcome = improve.OutcomeTransportFailure
 		} else {
 			e.log.Info("[meetings] persona answer unavailable; replying unsure", "error", a.err)
 			text = fallbackUnsure
 			unsure = true
+			if a.err != nil {
+				// A model failure is a transport problem, not ignorance.
+				outcome = improve.OutcomeTransportFailure
+			} else {
+				outcome = improve.OutcomeGap
+			}
 		}
 	}
 	rep := Reply{Kind: replyKind(p.trig), Text: text, Trigger: TriggerAddressed, Question: p.line.Text, VoiceWanted: p.trig.VoiceWanted,
@@ -741,6 +766,11 @@ func (e *Engine) onAddressedAnswer(p *pending, a answered) {
 		Researching:        rep.Research != "",
 	})
 	e.emit(rep)
+	intent := improve.IntentChat
+	if e.isQuestion(p) {
+		intent = improve.IntentQuestion
+	}
+	e.recordTurn(intent, p.line.Text, rep, p, &a, outcome, e.d.Now())
 	e.rememberTopic(p.topic)
 	e.rememberTopic(TopicKey(text))
 	e.finish(p, "")

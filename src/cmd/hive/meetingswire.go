@@ -19,6 +19,7 @@ import (
 	"github.com/hivecommons/hive/pkg/knowledge"
 	"github.com/hivecommons/hive/pkg/meetings"
 	"github.com/hivecommons/hive/pkg/meetings/betty"
+	"github.com/hivecommons/hive/pkg/meetings/improve"
 	"github.com/hivecommons/hive/pkg/meetings/live"
 	"github.com/hivecommons/hive/pkg/meetings/meetllm"
 	"github.com/hivecommons/hive/pkg/meetings/quorumproc"
@@ -288,10 +289,12 @@ func wireMeetingsLive(cfg *config.Config, mgr *meetings.Manager, store *meetings
 // itself are answered from it in-process, never sent to research
 // (hivecommons/hive#18590 finding 9).
 // meetingsPersonaExtras are the optional collaborators the persona gets:
-// the per-hive gap store and the GitHub issue filer behind it.
+// the per-hive gap store and the GitHub issue filer behind it, and the
+// continual-improvement loop's turn recorder.
 type meetingsPersonaExtras struct {
 	Gaps     *betty.GapStore
 	GapFiler betty.GapFiler
+	Turns    improve.TurnRecorder
 }
 
 func meetingPersonaFactory(cfg *config.Config, persona config.ResolvedMeetingsPersona, llm config.ResolvedMeetingsLLM,
@@ -461,7 +464,8 @@ func meetingPersonaFactory(cfg *config.Config, persona config.ResolvedMeetingsPe
 			gapFiler = extra.GapFiler
 		}
 		return betty.New(settings, betty.Deps{LLM: model, Retrievers: retrievers, Logger: logger, CanResearch: canResearch,
-			Gaps: gapSink, GapFiler: gapFiler, MeetingID: mt.ID, Platform: mt.Platform, HiveID: cfg.HiveID})
+			Turns: extra.Turns,
+			Gaps:  gapSink, GapFiler: gapFiler, MeetingID: mt.ID, Platform: mt.Platform, HiveID: cfg.HiveID})
 	}
 }
 
