@@ -242,6 +242,8 @@ func TestIssueRequestWatcher_EditPRRefusesNewCarriedFenceMarker(t *testing.T) {
 			srv := newEditPRMockServerWithBody(t, editPRTestBot, "Bot", false, tc.current, &patches)
 			defer srv.Close()
 			c := editPRTestClient(t, srv.URL)
+			// Isolate this server from cached 404s if an earlier server's port is reused.
+			c.client = newTokenClient(t.TempDir(), srv.URL)
 			recs := captureAudit(c)
 			dir := withIssueDir(t)
 
