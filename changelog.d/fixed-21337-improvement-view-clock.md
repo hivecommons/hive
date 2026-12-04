@@ -1,0 +1,1 @@
+- Fixed the improvement dashboard's candidate window to use the same clock as the improvement pass, keeping displayed candidates consistent with the pass ([#21337](https://github.com/hivecommons/hive/issues/21337)).
