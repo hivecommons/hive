@@ -69,6 +69,9 @@ const (
 	// DefaultMeetingsPersonaOneOnOne is the default 1:1 mode: detect from
 	// the meeting's participants.
 	DefaultMeetingsPersonaOneOnOne = MeetingsPersonaOneOnOneAuto
+	// DefaultMeetingsPersonaWeatherSlotS is how long a weather question that
+	// named no place waits for the speaker's next line to name the city.
+	DefaultMeetingsPersonaWeatherSlotS = 60
 	// DefaultMeetingsPersonaGapsEnabled turns the unanswered-question
 	// feedback loop on by default.
 	DefaultMeetingsPersonaGapsEnabled = true
@@ -337,14 +340,17 @@ const (
 	// answers on (off by default).
 	MeetingsPersonaMeetingHistoryEnv = "HIVE_MEETINGS_PERSONA_MEETING_HISTORY"
 	// MeetingsPersonaOneOnOneEnv sets the 1:1 mode (auto, always, never).
-	MeetingsPersonaOneOnOneEnv   = "HIVE_MEETINGS_PERSONA_ONE_ON_ONE"
-	MeetingsPersonaPer10mEnv     = "HIVE_MEETINGS_PERSONA_UNPROMPTED_PER_10M"
-	MeetingsPersonaMinGapEnv     = "HIVE_MEETINGS_PERSONA_UNPROMPTED_MIN_GAP_S"
-	MeetingsPersonaPerMeetingEnv = "HIVE_MEETINGS_PERSONA_UNPROMPTED_PER_MEETING"
-	MeetingsPersonaAnswerWaitEnv = "HIVE_MEETINGS_PERSONA_UNPROMPTED_ANSWER_WAIT_S"
-	MeetingsPersonaMinConfEnv    = "HIVE_MEETINGS_PERSONA_UNPROMPTED_MIN_CONFIDENCE"
-	MeetingsPersonaQueueDepthEnv = "HIVE_MEETINGS_PERSONA_UNPROMPTED_QUEUE_DEPTH"
-	MeetingsPersonaStaleEnv      = "HIVE_MEETINGS_PERSONA_UNPROMPTED_STALE_S"
+	MeetingsPersonaOneOnOneEnv = "HIVE_MEETINGS_PERSONA_ONE_ON_ONE"
+	// MeetingsPersonaWeatherSlotEnv sets how long (seconds) a weather
+	// question waits for its city.
+	MeetingsPersonaWeatherSlotEnv = "HIVE_MEETINGS_PERSONA_WEATHER_SLOT_S"
+	MeetingsPersonaPer10mEnv      = "HIVE_MEETINGS_PERSONA_UNPROMPTED_PER_10M"
+	MeetingsPersonaMinGapEnv      = "HIVE_MEETINGS_PERSONA_UNPROMPTED_MIN_GAP_S"
+	MeetingsPersonaPerMeetingEnv  = "HIVE_MEETINGS_PERSONA_UNPROMPTED_PER_MEETING"
+	MeetingsPersonaAnswerWaitEnv  = "HIVE_MEETINGS_PERSONA_UNPROMPTED_ANSWER_WAIT_S"
+	MeetingsPersonaMinConfEnv     = "HIVE_MEETINGS_PERSONA_UNPROMPTED_MIN_CONFIDENCE"
+	MeetingsPersonaQueueDepthEnv  = "HIVE_MEETINGS_PERSONA_UNPROMPTED_QUEUE_DEPTH"
+	MeetingsPersonaStaleEnv       = "HIVE_MEETINGS_PERSONA_UNPROMPTED_STALE_S"
 	// MeetingsPersonaGapsEnabledEnv turns the unanswered-question feedback
 	// loop off or on (meetings.persona.gaps.enabled, default on).
 	MeetingsPersonaGapsEnabledEnv = "HIVE_MEETINGS_PERSONA_GAPS_ENABLED"
@@ -417,6 +423,9 @@ type MeetingsPersonaConfig struct {
 	// OneOnOne is the 1:1 mode: "auto" (default, one non-bot human in the
 	// meeting and every utterance is for the persona), "always" or "never".
 	OneOnOne string `yaml:"one_on_one,omitempty" json:"one_on_one,omitempty"`
+	// WeatherSlotS is how long a weather question that named no place waits
+	// for the speaker's next line to name the city (meetings.persona.weather_slot_s).
+	WeatherSlotS int `yaml:"weather_slot_s,omitempty" json:"weather_slot_s,omitempty"`
 	// Gaps is the unanswered-question feedback loop: a question the persona
 	// cannot answer is recorded as a knowledge gap and filed as work that
 	// fills it.
@@ -482,23 +491,72 @@ func (p MeetingsPersonaImprove) Resolve() ResolvedMeetingsImprove {
 	}
 }
 
-// Validate checks meetings.persona.improve.
+// MeetingsImproveIntBound is one integer meetings.persona.improve knob:
+// its key under meetings.persona.improve, default and inclusive bounds.
+// Zero in hive.yaml (or an unset key) means the default.
+type MeetingsImproveIntBound struct {
+	Key     string `json:"key"`
+	Default int    `json:"default"`
+	Min     int    `json:"min"`
+	Max     int    `json:"max"`
+}
+
+// MeetingsImproveIntBounds lists the integer meetings.persona.improve
+// knobs in the order the settings tab shows them.
+func MeetingsImproveIntBounds() []MeetingsImproveIntBound {
+	return []MeetingsImproveIntBound{
+		{Key: "interval_hours", Default: DefaultMeetingsImproveIntervalHour, Min: 1, Max: 168},
+		{Key: "window_days", Default: DefaultMeetingsImproveWindowDays, Min: 1, Max: 90},
+		{Key: "backoff_days", Default: DefaultMeetingsImproveBackoffDays, Min: 1, Max: 365},
+		{Key: "max_per_pass", Default: DefaultMeetingsImproveMaxPerPass, Min: 1, Max: 20},
+		{Key: "max_per_day", Default: DefaultMeetingsImproveMaxPerDay, Min: 1, Max: 50},
+		{Key: "min_evidence", Default: DefaultMeetingsImproveMinEvidence, Min: 1, Max: 100},
+		{Key: "slow_ms", Default: DefaultMeetingsImproveSlowMS, Min: 500, Max: 120000},
+	}
+}
+
+// IntValues returns the configured (not resolved) integer knobs keyed by
+// MeetingsImproveIntBound.Key.
+func (p MeetingsPersonaImprove) IntValues() map[string]int {
+	return map[string]int{
+		"interval_hours": p.IntervalHours,
+		"window_days":    p.WindowDays,
+		"backoff_days":   p.BackoffDays,
+		"max_per_pass":   p.MaxPerPass,
+		"max_per_day":    p.MaxPerDay,
+		"min_evidence":   p.MinEvidence,
+		"slow_ms":        p.SlowMS,
+	}
+}
+
+// IntValues returns the effective integer knobs keyed by
+// MeetingsImproveIntBound.Key, in the units hive.yaml uses.
+func (i ResolvedMeetingsImprove) IntValues() map[string]int {
+	return map[string]int{
+		"interval_hours": int(i.Interval / time.Hour),
+		"window_days":    int(i.Window / (24 * time.Hour)),
+		"backoff_days":   int(i.Backoff / (24 * time.Hour)),
+		"max_per_pass":   i.MaxPerPass,
+		"max_per_day":    i.MaxPerDay,
+		"min_evidence":   i.MinEvidence,
+		"slow_ms":        int(i.SlowMS),
+	}
+}
+
+// Validate checks meetings.persona.improve: every configured and effective
+// (env included) integer knob within MeetingsImproveIntBounds, and repo
+// as owner/repo.
 func (p MeetingsPersonaImprove) Validate() error {
 	i := p.Resolve()
-	for _, f := range []struct {
-		key string
-		v   int
-	}{
-		{"interval_hours", int(i.Interval / time.Hour)},
-		{"window_days", int(i.Window / (24 * time.Hour))},
-		{"backoff_days", int(i.Backoff / (24 * time.Hour))},
-		{"max_per_pass", i.MaxPerPass},
-		{"max_per_day", i.MaxPerDay},
-		{"min_evidence", i.MinEvidence},
-		{"slow_ms", int(i.SlowMS)},
-	} {
-		if f.v < 0 {
-			return fmt.Errorf("meetings.persona.improve.%s must not be negative (got %d)", f.key, f.v)
+	raw, eff := p.IntValues(), i.IntValues()
+	for _, b := range MeetingsImproveIntBounds() {
+		if v := raw[b.Key]; v < 0 {
+			return fmt.Errorf("meetings.persona.improve.%s must not be negative (got %d)", b.Key, v)
+		} else if v > 0 && (v < b.Min || v > b.Max) {
+			return fmt.Errorf("meetings.persona.improve.%s must be between %d and %d (got %d)", b.Key, b.Min, b.Max, v)
+		}
+		if v := eff[b.Key]; v < b.Min || v > b.Max {
+			return fmt.Errorf("meetings.persona.improve.%s must be between %d and %d (got %d)", b.Key, b.Min, b.Max, v)
 		}
 	}
 	if i.Repo != "" {
@@ -555,6 +613,9 @@ type ResolvedMeetingsPersona struct {
 	MeetingHistory bool
 	// OneOnOne is the effective 1:1 mode: auto, always or never.
 	OneOnOne string
+	// WeatherSlotS is how long a weather question waits for its city, in
+	// seconds.
+	WeatherSlotS int
 	// Gaps is the effective unanswered-question feedback loop.
 	Gaps ResolvedMeetingsPersonaGaps
 	// Improve is the effective continual-improvement loop settings.
@@ -665,7 +726,8 @@ func (p MeetingsPersonaConfig) Resolve() ResolvedMeetingsPersona {
 			}
 			return p.MeetingHistory != nil && *p.MeetingHistory
 		}(),
-		OneOnOne: meetingsEnvString(MeetingsPersonaOneOnOneEnv, p.OneOnOne, DefaultMeetingsPersonaOneOnOne),
+		OneOnOne:     meetingsEnvString(MeetingsPersonaOneOnOneEnv, p.OneOnOne, DefaultMeetingsPersonaOneOnOne),
+		WeatherSlotS: meetingsEnvInt(MeetingsPersonaWeatherSlotEnv, p.WeatherSlotS, DefaultMeetingsPersonaWeatherSlotS),
 		Gaps: ResolvedMeetingsPersonaGaps{
 			Enabled: func() bool {
 				if v, ok := parseBoolEnv(MeetingsPersonaGapsEnabledEnv); ok {

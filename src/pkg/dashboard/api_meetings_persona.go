@@ -190,6 +190,73 @@ type MeetingsPersonaUnpromptedView struct {
 	StaleS        int     `json:"stale_s"`
 }
 
+// MeetingsPersonaImproveView is the effective meetings.persona.improve
+// (Betty's continual-improvement loop), in the units hive.yaml uses.
+type MeetingsPersonaImproveView struct {
+	Enabled       bool   `json:"enabled"`
+	IntervalHours int    `json:"interval_hours"`
+	WindowDays    int    `json:"window_days"`
+	BackoffDays   int    `json:"backoff_days"`
+	MaxPerPass    int    `json:"max_per_pass"`
+	MaxPerDay     int    `json:"max_per_day"`
+	MinEvidence   int    `json:"min_evidence"`
+	SlowMS        int    `json:"slow_ms"`
+	Repo          string `json:"repo"`
+}
+
+// MeetingsImproveFieldView describes one editable meetings.persona.improve
+// knob: its type ("int" or "string"), default and inclusive bounds (ints
+// only), and the environment variable that overrides it.
+type MeetingsImproveFieldView struct {
+	Key     string `json:"key"`
+	Setting string `json:"setting"`
+	Type    string `json:"type"`
+	Default int    `json:"default,omitempty"`
+	Min     int    `json:"min,omitempty"`
+	Max     int    `json:"max,omitempty"`
+	Env     string `json:"env"`
+}
+
+// meetingsImproveSettings are the meetings.persona.improve knobs the
+// Meeting attendee tab edits (hivecommons/hive#21359).
+var meetingsImproveSettings = []struct{ key, setting, env string }{
+	{"interval_hours", "meetings.persona.improve.interval_hours", config.MeetingsPersonaImproveIntervalEnv},
+	{"window_days", "meetings.persona.improve.window_days", config.MeetingsPersonaImproveWindowEnv},
+	{"backoff_days", "meetings.persona.improve.backoff_days", config.MeetingsPersonaImproveBackoffEnv},
+	{"max_per_pass", "meetings.persona.improve.max_per_pass", config.MeetingsPersonaImproveMaxEachEnv},
+	{"max_per_day", "meetings.persona.improve.max_per_day", config.MeetingsPersonaImproveMaxPerDayEnv},
+	{"min_evidence", "meetings.persona.improve.min_evidence", config.MeetingsPersonaImproveMinEvidenceEnv},
+	{"slow_ms", "meetings.persona.improve.slow_ms", config.MeetingsPersonaImproveSlowMSEnv},
+	{"repo", "meetings.persona.improve.repo", config.MeetingsPersonaImproveRepoEnv},
+}
+
+// meetingsImproveFields returns the improve knobs with their types,
+// defaults and bounds.
+func meetingsImproveFields() []MeetingsImproveFieldView {
+	bounds := map[string]config.MeetingsImproveIntBound{}
+	for _, b := range config.MeetingsImproveIntBounds() {
+		bounds[b.Key] = b
+	}
+	out := make([]MeetingsImproveFieldView, 0, len(meetingsImproveSettings))
+	for _, f := range meetingsImproveSettings {
+		v := MeetingsImproveFieldView{Key: f.key, Setting: f.setting, Type: "string", Env: f.env}
+		if b, ok := bounds[f.key]; ok {
+			v.Type, v.Default, v.Min, v.Max = "int", b.Default, b.Min, b.Max
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
+func meetingsPersonaImproveView(i config.ResolvedMeetingsImprove) MeetingsPersonaImproveView {
+	n := i.IntValues()
+	return MeetingsPersonaImproveView{
+		Enabled: i.Enabled, IntervalHours: n["interval_hours"], WindowDays: n["window_days"],
+		BackoffDays: n["backoff_days"], MaxPerPass: n["max_per_pass"], MaxPerDay: n["max_per_day"],
+		MinEvidence: n["min_evidence"], SlowMS: n["slow_ms"], Repo: i.Repo,
+	}
+}
+
 // MeetingsPersonaView is the effective persona.
 type MeetingsPersonaView struct {
 	Enabled       bool                          `json:"enabled"`
@@ -207,6 +274,8 @@ type MeetingsPersonaView struct {
 	LeavePhrases  []string                      `json:"leave_phrases"`
 	Humor         string                        `json:"humor"`
 	Unprompted    MeetingsPersonaUnpromptedView `json:"unprompted"`
+	// Improve is the effective continual-improvement loop.
+	Improve MeetingsPersonaImproveView `json:"improve"`
 	// VoiceOnAddress is meetings.voice_on_address: hive may speak when
 	// addressed (otherwise replies go to chat).
 	VoiceOnAddress bool `json:"voice_on_address"`
@@ -255,6 +324,9 @@ type MeetingsPersonaSettings struct {
 	// Research is the research agent pool Betty's deep dives go to, with a
 	// warning when no agent can take one (hivecommons/hive#18590).
 	Research MeetingsResearchView `json:"research"`
+	// ImproveFields are the meetings.persona.improve knobs with their
+	// types, defaults and bounds; effective.improve holds their values.
+	ImproveFields []MeetingsImproveFieldView `json:"improve_fields"`
 }
 
 // resolvePersonaFields resolves the persona's fields as if it were on: a
@@ -278,6 +350,7 @@ func meetingsPersonaView(m config.MeetingsConfig) MeetingsPersonaView {
 			Per10m: u.Per10m, MinGapS: u.MinGapS, PerMeeting: u.PerMeeting, AnswerWaitS: u.AnswerWaitS,
 			MinConfidence: u.MinConfidence, QueueDepth: u.QueueDepth, StaleS: u.StaleS,
 		},
+		Improve:        meetingsPersonaImproveView(r.Improve),
 		VoiceOnAddress: m.VoiceOnAddressEnabled(),
 	}
 }
@@ -362,6 +435,7 @@ func (s *Server) meetingsPersonaSettings(r *http.Request) MeetingsPersonaSetting
 		Email:           s.meetingsAttendeeEmail(r, email),
 		Actions:         meetingsActionsSettingsView(s.deps.Config, os.Getenv),
 		Research:        s.meetingsResearchView(m),
+		ImproveFields:   meetingsImproveFields(),
 	}
 }
 
@@ -395,6 +469,19 @@ type meetingsPersonaUnpromptedRequest struct {
 	StaleS        *int     `json:"stale_s,omitempty"`
 }
 
+// meetingsPersonaImproveRequest sets meetings.persona.improve; 0 restores
+// a default and an empty repo clears it.
+type meetingsPersonaImproveRequest struct {
+	IntervalHours *int    `json:"interval_hours,omitempty"`
+	WindowDays    *int    `json:"window_days,omitempty"`
+	BackoffDays   *int    `json:"backoff_days,omitempty"`
+	MaxPerPass    *int    `json:"max_per_pass,omitempty"`
+	MaxPerDay     *int    `json:"max_per_day,omitempty"`
+	MinEvidence   *int    `json:"min_evidence,omitempty"`
+	SlowMS        *int    `json:"slow_ms,omitempty"`
+	Repo          *string `json:"repo,omitempty"`
+}
+
 // meetingsPersonaRequest is PUT /api/meetings/persona. An absent field is
 // unchanged; an empty string or list clears the override, so the field
 // follows the preset again. A value equal to the preset's is stored as no
@@ -416,6 +503,7 @@ type meetingsPersonaRequest struct {
 	LeavePhrases   *[]string                         `json:"leave_phrases,omitempty"`
 	Humor          *string                           `json:"humor,omitempty"`
 	Unprompted     *meetingsPersonaUnpromptedRequest `json:"unprompted,omitempty"`
+	Improve        *meetingsPersonaImproveRequest    `json:"improve,omitempty"`
 	// VoiceOnAddress sets meetings.voice_on_address.
 	VoiceOnAddress *bool `json:"voice_on_address,omitempty"`
 	// Email sets meetings.email.invites_enabled and files_enabled (owner
@@ -482,12 +570,12 @@ func applyMeetingsPersonaRequest(p config.MeetingsPersonaConfig, req meetingsPer
 	}
 	list(&p.Aliases, req.Aliases, pre.Aliases)
 	list(&p.LeavePhrases, req.LeavePhrases, pre.LeavePhrases)
-	if u := req.Unprompted; u != nil {
-		setInt := func(dst *int, v *int) {
-			if v != nil {
-				*dst = *v
-			}
+	setInt := func(dst *int, v *int) {
+		if v != nil {
+			*dst = *v
 		}
+	}
+	if u := req.Unprompted; u != nil {
 		setInt(&p.Unprompted.Per10m, u.Per10m)
 		setInt(&p.Unprompted.MinGapS, u.MinGapS)
 		setInt(&p.Unprompted.PerMeeting, u.PerMeeting)
@@ -496,6 +584,18 @@ func applyMeetingsPersonaRequest(p config.MeetingsPersonaConfig, req meetingsPer
 		setInt(&p.Unprompted.StaleS, u.StaleS)
 		if u.MinConfidence != nil {
 			p.Unprompted.MinConfidence = *u.MinConfidence
+		}
+	}
+	if im := req.Improve; im != nil {
+		setInt(&p.Improve.IntervalHours, im.IntervalHours)
+		setInt(&p.Improve.WindowDays, im.WindowDays)
+		setInt(&p.Improve.BackoffDays, im.BackoffDays)
+		setInt(&p.Improve.MaxPerPass, im.MaxPerPass)
+		setInt(&p.Improve.MaxPerDay, im.MaxPerDay)
+		setInt(&p.Improve.MinEvidence, im.MinEvidence)
+		setInt(&p.Improve.SlowMS, im.SlowMS)
+		if im.Repo != nil {
+			p.Improve.Repo = strings.Trim(strings.TrimSpace(*im.Repo), "/")
 		}
 	}
 	return p

@@ -429,5 +429,28 @@ func (d AppAuthDiagnosis) InstallationSettingsURL() string {
 	if base == "" {
 		return ""
 	}
+	if strings.EqualFold(strings.TrimSpace(d.AccountType), "User") {
+		return fmt.Sprintf("%s/settings/installations/%d", base, d.InstallationID)
+	}
 	return fmt.Sprintf("%s/organizations/%s/settings/installations/%d", base, org, d.InstallationID)
+}
+
+// AppPermissionsURL is the App's own Permissions & events page, where the App
+// owner adds a permission before any installation can accept it. The App is
+// assumed to be owned by the installation's account, the common case; empty
+// when the slug or account is unknown.
+func (d AppAuthDiagnosis) AppPermissionsURL() string {
+	org := strings.TrimSpace(d.ExpectedAccount)
+	slug := strings.TrimSpace(d.AppSlug)
+	if org == "" || slug == "" {
+		return ""
+	}
+	base := webBaseFromAPIURL(d.APIURL)
+	if base == "" {
+		return ""
+	}
+	if strings.EqualFold(strings.TrimSpace(d.AccountType), "User") {
+		return fmt.Sprintf("%s/settings/apps/%s/permissions", base, slug)
+	}
+	return fmt.Sprintf("%s/organizations/%s/settings/apps/%s/permissions", base, org, slug)
 }

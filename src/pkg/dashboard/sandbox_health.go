@@ -57,13 +57,19 @@ type FrontendSandboxRun struct {
 	LastRunAt      string `json:"lastRunAt,omitempty"`
 	LastRunEndedAt string `json:"lastRunEndedAt,omitempty"`
 	// DurationS is the last run's wall time in seconds.
-	DurationS   int    `json:"durationS,omitempty"`
-	Succeeded   bool   `json:"succeeded"`
-	TimedOut    bool   `json:"timedOut,omitempty"`
-	Error       string `json:"error,omitempty"`
-	CommitCount int    `json:"commitCount,omitempty"`
-	Branch      string `json:"branch,omitempty"`
-	PRURL       string `json:"prURL,omitempty"`
+	DurationS int  `json:"durationS,omitempty"`
+	Succeeded bool `json:"succeeded"`
+	TimedOut  bool `json:"timedOut,omitempty"`
+	// TimeoutPhase / LastAction / TimeoutHint describe a timed-out run: what
+	// stage the deadline caught, the transcript line it stopped on, and the
+	// actionable sentence (elapsed, phase, how to raise the limit).
+	TimeoutPhase string `json:"timeoutPhase,omitempty"`
+	LastAction   string `json:"lastAction,omitempty"`
+	TimeoutHint  string `json:"timeoutHint,omitempty"`
+	Error        string `json:"error,omitempty"`
+	CommitCount  int    `json:"commitCount,omitempty"`
+	Branch       string `json:"branch,omitempty"`
+	PRURL        string `json:"prURL,omitempty"`
 	// PRWithheld is why commits from the last run were not published (agent
 	// reported failure / non-zero exit); empty when nothing was withheld.
 	PRWithheld string `json:"prWithheld,omitempty"`
@@ -129,6 +135,9 @@ func sandboxRunHealth(proc *crux.Process, cadence config.Cadence, onDemand bool,
 		out.DurationS = int(run.Duration() / time.Second)
 		out.Succeeded = run.Succeeded
 		out.TimedOut = run.TimedOut
+		out.TimeoutPhase = redactTokens(run.TimeoutPhase)
+		out.LastAction = redactTokens(run.LastAction)
+		out.TimeoutHint = redactTokens(run.TimeoutHint)
 		out.Error = redactTokens(run.Error)
 		out.CommitCount = run.CommitCount
 		out.Branch = run.Branch

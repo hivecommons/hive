@@ -461,6 +461,98 @@
       markDirty('auto-merge', 'trusted_bot_authors', list);
     }
 
+    // Per-repo required CI checks (auto_merge.repos.<repo>.required_checks).
+    // Staged edits travel as a repo -> list|null patch under
+    // dirty['auto-merge'].repo_required_checks; null means "use the global list".
+    function amRepoChecksStaged() {
+      return ((_configState.dirty || {})['auto-merge'] || {}).repo_required_checks || {};
+    }
+
+    function amRepoChecksEffective() {
+      const am = (_configState.data || {}).auto_merge || {};
+      const out = {};
+      Object.entries(am.repo_required_checks || {}).forEach(([repo, list]) => { out[repo] = list.slice(); });
+      Object.entries(amRepoChecksStaged()).forEach(([repo, list]) => {
+        Object.keys(out).filter(k => k.toLowerCase() === repo.toLowerCase()).forEach(k => { delete out[k]; });
+        if (Array.isArray(list)) out[repo] = list.slice();
+      });
+      return out;
+    }
+
+    function amRepoChecksStage(repo, list) {
+      const staged = Object.assign({}, amRepoChecksStaged());
+      Object.keys(staged).filter(k => k.toLowerCase() === repo.toLowerCase()).forEach(k => { delete staged[k]; });
+      staged[repo] = list;
+      markDirty('auto-merge', 'repo_required_checks', staged);
+      amRepoChecksRefresh();
+    }
+
+    function amRepoChecksParse(text) {
+      return Array.from(new Set(String(text || '').split(',').map(s => s.trim()).filter(Boolean)));
+    }
+
+    function amRepoChecksHtml() {
+      const data = _configState.data || {};
+      const am = data.auto_merge || {};
+      const staged = amRepoChecksStaged();
+      const stagedKeys = new Set(Object.keys(staged).map(k => k.toLowerCase()));
+      const effective = amRepoChecksEffective();
+      const globalChecks = Array.isArray((((_configState.dirty || {})['auto-merge'] || {}).required_checks))
+        ? _configState.dirty['auto-merge'].required_checks
+        : (Array.isArray(am.required_checks) ? am.required_checks : []);
+      const globalLabel = globalChecks.length ? globalChecks.map(c => `<code>${esc(c)}</code>`).join(', ') : '<em>none (merge lanes treat required checks as unknown)</em>';
+      const repos = Object.keys(effective).sort();
+      const rows = repos.map(repo => {
+        const pending = stagedKeys.has(repo.toLowerCase()) ? ' <span class="config-help">(unsaved)</span>' : '';
+        const chips = effective[repo].map(c => `<span class="am-rc-chip"><code>${esc(c)}</code> <button type="button" class="hv-btn btn-secondary btn-sm btn-small" data-action="amRepoChecksRemoveCheck" data-arg0="${esc(repo)}" data-arg1="${esc(c)}" data-arg-types="s,s" title="Remove ${esc(c)}">&times;</button></span>`).join(' ');
+        return `<div class="am-rc-row" style="margin-top:6px"><code>${esc(repo)}</code>${pending} override: ${chips}
+          <input type="text" placeholder="add check" size="18" data-change-action="amRepoChecksAddCheck" data-arg0="${esc(repo)}" data-arg-types="s">
+          <button type="button" class="hv-btn btn-secondary btn-sm btn-small" data-action="amRepoChecksClear" data-arg0="${esc(repo)}" data-arg-types="s">use global</button></div>`;
+      }).join('');
+      const watched = (Array.isArray(data.repos) ? data.repos : []).filter(r => !repos.some(k => k.toLowerCase() === String(r).toLowerCase()));
+      const options = watched.map(r => `<option value="${esc(r)}"></option>`).join('');
+      return `<p class="config-help">Effective checks: repos without an override use the global list (${globalLabel}). A repo with an override uses only its own list.</p>
+        ${rows || '<p class="config-help">No per-repo overrides.</p>'}
+        <div class="am-rc-add" style="margin-top:8px">
+          <input type="text" id="am-rc-repo" list="am-rc-repo-options" placeholder="owner/repo" spellcheck="false">
+          <datalist id="am-rc-repo-options">${options}</datalist>
+          <input type="text" id="am-rc-checks" placeholder="Validate wiki, build-gate" spellcheck="false">
+          <button type="button" class="hv-btn btn-secondary btn-sm btn-small" data-action="amRepoChecksSet">set override</button>
+        </div>`;
+    }
+
+    function amRepoChecksRefresh() {
+      const el = document.getElementById('am-repo-checks');
+      if (el) el.innerHTML = amRepoChecksHtml();
+    }
+
+    function amRepoChecksSet() {
+      const repoEl = document.getElementById('am-rc-repo');
+      const checksEl = document.getElementById('am-rc-checks');
+      const repo = repoEl ? repoEl.value.trim() : '';
+      const checks = amRepoChecksParse(checksEl ? checksEl.value : '');
+      if (!/^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9_.-]+$/.test(repo)) { if (repoEl) repoEl.focus(); return; }
+      if (!checks.length) { if (checksEl) checksEl.focus(); return; }
+      amRepoChecksStage(repo, checks);
+    }
+
+    function amRepoChecksAddCheck(repo) {
+      const extra = amRepoChecksParse(this.value);
+      if (!extra.length) return;
+      const current = amRepoChecksEffective()[repo] || [];
+      amRepoChecksStage(repo, Array.from(new Set(current.concat(extra))));
+    }
+
+    function amRepoChecksRemoveCheck(repo, check) {
+      const next = (amRepoChecksEffective()[repo] || []).filter(c => c !== check);
+      // An override cannot be empty; dropping the last check reverts to the global list.
+      amRepoChecksStage(repo, next.length ? next : null);
+    }
+
+    function amRepoChecksClear(repo) {
+      amRepoChecksStage(repo, null);
+    }
+
     function markDirtyTrustedAuthors() {
       const enabled = document.getElementById('am-trusted-authors-enabled');
       const permission = document.getElementById('am-trusted-authors-require-github-permission');

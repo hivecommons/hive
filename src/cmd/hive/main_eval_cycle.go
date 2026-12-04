@@ -1058,6 +1058,14 @@ func runEvalCycle(
 		return supervisorFaultSet(agentMgr.AllStatuses())
 	})
 	agentsSkipped = append(agentsSkipped, messageSkips...)
+	if limit := cfg.Governor.MaxOpenHivePRs; limit > 0 {
+		kept, withheld := gateKickMessagesForOpenPRBackpressure(messages, countOpenHivePRs(actionable), limit, openPRBackpressureExempt(cfg))
+		if len(withheld) > 0 {
+			logger.Warn("open hive PR backpressure: withholding agent kicks",
+				"open_prs", countOpenHivePRs(actionable), "limit", limit, "withheld", withheld)
+		}
+		messages = kept
+	}
 	// Report only assembled targets as due. An idle reviewer lane or
 	// unchanged supervisor fault set dispatches nothing and records no
 	// LastKick, so a change can make the target eligible next evaluation.

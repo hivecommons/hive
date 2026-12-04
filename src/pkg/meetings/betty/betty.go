@@ -137,6 +137,10 @@ type Settings struct {
 	// OneOnOne is the 1:1 mode (oneonone.go): auto, always or never. Empty
 	// is auto.
 	OneOnOne string
+	// WeatherSlot is how long a weather question that named no place waits
+	// for the speaker's next line to fill in the city
+	// (meetings.persona.weather_slot_s).
+	WeatherSlot time.Duration
 	// Companion marks a desktop companion meeting (the host's own mic): in
 	// auto mode it is always a 1:1.
 	Companion bool
@@ -179,6 +183,7 @@ func SettingsFrom(p config.ResolvedMeetingsPersona) Settings {
 		RecentWindow:      DefaultRecentWindow,
 		AckDelay:          DefaultAckDelay,
 		OneOnOne:          p.OneOnOne,
+		WeatherSlot:       time.Duration(p.WeatherSlotS) * time.Second,
 	}
 }
 
@@ -212,6 +217,9 @@ func (s Settings) withDefaults() Settings {
 	}
 	if s.RecentWindow <= 0 {
 		s.RecentWindow = d.RecentWindow
+	}
+	if s.WeatherSlot <= 0 {
+		s.WeatherSlot = d.WeatherSlot
 	}
 	return s
 }
@@ -313,6 +321,10 @@ type Engine struct {
 	// lastAnswerAt is when she last answered anything (attribution.go).
 	queueNoteAt  time.Time
 	lastAnswerAt time.Time
+	// askedBackAt is when her last non-stock reply ended with a question, so
+	// the next short, non-small-talk line is read as its answer for intent
+	// classification (signal.go turnIntent).
+	askedBackAt time.Time
 	// lastToneAt is when the last listening tone was asked for (tone.go).
 	lastToneAt time.Time
 	// roster is the meeting's current non-bot participants by name
@@ -321,6 +333,9 @@ type Engine struct {
 	roster       map[string]bool
 	oneOnOne     bool
 	modeSwitchAt time.Time
+	// weather is the pending weather question waiting for its place
+	// (direct_weather.go).
+	weather weatherSlot
 }
 
 type timedLine struct {
@@ -520,11 +535,33 @@ func (e *Engine) FollowUpIn(query, summary string, voice bool) {
 // being heard to the summary arriving), recorded on the improvement loop's
 // follow-up signal.
 func (e *Engine) FollowUpInAt(query, summary string, voice bool, latency time.Duration) {
+	e.FollowUpResult(query, ResearchResult{Summary: summary}, voice, latency)
+}
+
+// ResearchResult is a finished deep dive as the research agent reported it.
+type ResearchResult struct {
+	Summary string
+	// Truncated is the research agent's structured flag that Summary is
+	// incomplete (hivecommons/hive#21358). Gap detection and the
+	// improvement signal read it first; the summary's wording is only the
+	// fallback for results that carry no flag.
+	Truncated bool
+	// TruncatedReason says why (research.Truncated*), and TruncatedLimit is
+	// the length ceiling hit, in runes, when there was one.
+	TruncatedReason string
+	TruncatedLimit  int
+}
+
+// FollowUpResult is FollowUpInAt with the research agent's structured
+// result, so a summary it flagged as truncated is classified as such without
+// relying on the summary's text.
+func (e *Engine) FollowUpResult(query string, res ResearchResult, voice bool, latency time.Duration) {
+	summary := res.Summary
 	// A research follow-up that carried no usable answer is a gap of its
 	// own: a truncated summary is a pipeline defect, a "found nothing"
 	// summary is a knowledge gap (gaps.go).
-	e.recordResearchGap(query, summary, voice)
-	e.recordFollowUpTurn(query, summary, voice, latency)
+	e.recordResearchGap(query, res, voice)
+	e.recordFollowUpTurn(query, res, voice, latency)
 	kind, clipFn := KindChat, ClipChat
 	if voice {
 		kind, clipFn = KindVoice, ClipVoice
@@ -633,6 +670,12 @@ func (e *Engine) emit(r Reply) bool {
 	case e.out <- r:
 		if !stockTrigger(r.Trigger) {
 			e.lastAnswerAt = e.d.Now()
+			if strings.HasSuffix(strings.TrimSpace(r.Text), "?") {
+				// She asked the person a question: the next short, non-small-talk
+				// line is its answer, part of the same question turn
+				// (signal.go turnIntent).
+				e.askedBackAt = e.d.Now()
+			}
 		}
 		return true
 	default:

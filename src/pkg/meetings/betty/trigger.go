@@ -10,6 +10,11 @@ import (
 type Trigger struct {
 	// Addressed: a configured name opens or closes the line.
 	Addressed bool
+	// ByName: the address came from her name (or a sound-alike of it), not
+	// only from the 1:1 reading where every line is hers. A line that needed
+	// no name stops being for her when others are in the room; one that
+	// named her stays hers (queue.go).
+	ByName bool
 	// Rest is the line without the name and greeting (lowercase words).
 	Rest string
 	// Intro: the line asks who the persona is.
@@ -300,5 +305,8 @@ func (m *Matcher) MatchWith(raw string, spoken bool, participants []string) Trig
 		}
 	}
 	normaliseTrigger(&t, raw)
+	if t.Addressed {
+		t.ByName = true
+	}
 	return t
 }

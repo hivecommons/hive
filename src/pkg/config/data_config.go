@@ -46,6 +46,13 @@ type DataJanitorConfig struct {
 	LogRetentionDays         *int `yaml:"log_retention_days,omitempty" json:"log_retention_days,omitempty"`
 	TranscriptRetentionDays  *int `yaml:"transcript_retention_days,omitempty" json:"transcript_retention_days,omitempty"`
 	OrphanAgentRetentionDays *int `yaml:"orphan_agent_retention_days,omitempty" json:"orphan_agent_retention_days,omitempty"`
+	// NodeModulesRetentionDays removes node_modules of idle projects that have
+	// a lockfile (default 14). CodexSessionRetentionDays ages Codex session
+	// .jsonl logs (default 30). IdleCloneRetentionDays is opt-in: it removes
+	// whole idle, clean, fully pushed per-agent clones (default 0, off).
+	NodeModulesRetentionDays  *int `yaml:"node_modules_retention_days,omitempty" json:"node_modules_retention_days,omitempty"`
+	CodexSessionRetentionDays *int `yaml:"codex_session_retention_days,omitempty" json:"codex_session_retention_days,omitempty"`
+	IdleCloneRetentionDays    *int `yaml:"idle_clone_retention_days,omitempty" json:"idle_clone_retention_days,omitempty"`
 	// OrphanMaxFractionPercent caps the share of one root's agent dirs the
 	// orphan rule may remove in a single run.
 	OrphanMaxFractionPercent int `yaml:"orphan_max_fraction_percent,omitempty" json:"orphan_max_fraction_percent,omitempty"`

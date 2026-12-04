@@ -17,6 +17,9 @@
     // the viewport height.
     const ASK_SECTION_VIEWPORT_FRACTION = 3;
     let askPanelRequested = false;
+    // True on a self-hosted hive with no hub link and Ask off: the Help items
+    // open a "register with the hub" explainer instead of the panel.
+    let askNeedsHub = false;
 
     // askCurrentSection names where the person is, from our own ids only:
     // the Settings tab when the dialog is open, else the dashboard section
@@ -64,10 +67,13 @@
     function openAskFromHelp() {
       if (typeof closeHelpMenu === 'function') closeHelpMenu(false);
       if (typeof window.hiveCloseMobileDrawer === 'function') window.hiveCloseMobileDrawer();
+      if (askNeedsHub) { askOpenNeedsHubModal(); return; }
       if (window.HiveAsk && typeof window.HiveAsk.open === 'function') window.HiveAsk.open();
     }
 
     function loadAskPanel(cfg) {
+      askNeedsHub = !!cfg && cfg.ask_needs_hub === true && cfg.ask_enabled !== true;
+      if (askNeedsHub) { askShowHelpItems(true); return; }
       if (!cfg || cfg.ask_enabled !== true || askPanelRequested) return;
       askPanelRequested = true;
       const style = document.createElement('link');

@@ -142,7 +142,7 @@ func TestEngineRecordsResearchTruncation(t *testing.T) {
 	}
 	filer := &countingGapFiler{ref: "https://github.com/o/r/issues/3"}
 	e := New(testSettings(), Deps{Gaps: store, GapFiler: filer})
-	e.recordResearchGap("what sources do you have?", "The research summary came through cut off", true)
+	e.recordResearchGap("what sources do you have?", ResearchResult{Summary: "The research summary came through cut off"}, true)
 	waitFor(t, "the pipeline gap", func() bool {
 		g := store.List()
 		return len(g) == 1 && g[0].Status == GapFiled
@@ -150,6 +150,45 @@ func TestEngineRecordsResearchTruncation(t *testing.T) {
 	g := store.List()[0]
 	if g.Reason != ReasonResearchTruncated || g.Kind != "voice" {
 		t.Fatalf("gap %+v", g)
+	}
+}
+
+// A result the research agent flagged as truncated is a pipeline defect even
+// when its summary reads as a complete answer (hivecommons/hive#21358).
+func TestEngineRecordsFlaggedResearchTruncation(t *testing.T) {
+	store, err := NewGapStore(GapStoreOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	filer := &countingGapFiler{ref: "https://github.com/o/r/issues/4"}
+	e := New(testSettings(), Deps{Gaps: store, GapFiler: filer})
+	e.recordResearchGap("what sources do you have?", ResearchResult{
+		Summary: "Betty can read the meeting notes and the docs.", Truncated: true, TruncatedReason: "length_ceiling", TruncatedLimit: 500,
+	}, false)
+	waitFor(t, "the pipeline gap", func() bool {
+		g := store.List()
+		return len(g) == 1 && g[0].Status == GapFiled
+	})
+	if g := store.List()[0]; g.Reason != ReasonResearchTruncated || g.Kind != "chat" {
+		t.Fatalf("gap %+v", g)
+	}
+}
+
+func TestResearchResultGapReasonFlagFirst(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		res  ResearchResult
+		want GapReason
+	}{
+		{"flagged, complete text", ResearchResult{Summary: "The docs list three sources.", Truncated: true, TruncatedReason: "length_ceiling"}, ReasonResearchTruncated},
+		{"flagged, no text", ResearchResult{Truncated: true, TruncatedReason: "no_summary"}, ReasonResearchTruncated},
+		{"unflagged, cut off mid-sentence", ResearchResult{Summary: "The research summary came through cut off at the point where the"}, ReasonResearchTruncated},
+		{"unflagged, found nothing", ResearchResult{Summary: "I couldn't find anything on that."}, ReasonNoSource},
+		{"unflagged, usable", ResearchResult{Summary: "The docs list three sources."}, ""},
+	} {
+		if got := researchResultGapReason(tc.res); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }
 
@@ -195,5 +234,90 @@ func TestEngineBorderlineNotFiled(t *testing.T) {
 	}
 	if filed, _ := filer.counts(); filed != 0 {
 		t.Fatalf("borderline filed %d times", filed)
+	}
+}
+
+// Meeting mtg-4ce67ce96257 (2026-12-04): "Hey James, how are you? I'm just-"
+// was andy talking to James. A line nobody addressed to her is overheard
+// conversation, not a question asked of her, so it is never a gap (#21407).
+func TestEngineDoesNotFileUnaddressedLine(t *testing.T) {
+	store, err := NewGapStore(GapStoreOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	filer := &countingGapFiler{ref: "https://github.com/o/r/issues/5"}
+	e := New(testSettings(), Deps{Gaps: store, GapFiler: filer})
+	p := &pending{
+		line:      Line{Text: "Hey James, how are you? I'm just-", Spoken: true},
+		addressed: false,
+	}
+	if e.gapWorthy(p) {
+		t.Fatal("an overheard line is not gap-worthy")
+	}
+	real := &pending{line: Line{Text: "what is the release policy?"}}
+	if e.gapWorthy(real) {
+		t.Fatal("a question nobody asked her is not gap-worthy")
+	}
+	// The gate runs before the record goroutine starts, so nothing can have
+	// been recorded or filed.
+	e.recordGapIfUnanswered(p, Turn{HasContext: true, Answered: true})
+	e.recordGapIfUnanswered(real, Turn{HasContext: true, Answered: true})
+	if got := store.List(); len(got) != 0 {
+		t.Fatalf("overheard lines recorded %+v", got)
+	}
+	if filed, _ := filer.counts(); filed != 0 {
+		t.Fatalf("overheard lines filed %d times", filed)
+	}
+}
+
+// The same line, misheard as addressed, is small talk (a greeting and a
+// how-are-you) and still must not become a filed gap.
+func TestEngineDoesNotFileAddressedSmallTalk(t *testing.T) {
+	store, err := NewGapStore(GapStoreOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	filer := &countingGapFiler{ref: "https://github.com/o/r/issues/6"}
+	e := New(testSettings(), Deps{Gaps: store, GapFiler: filer})
+	p := &pending{
+		line:      Line{Text: "Hey James, how are you? I'm just-", Spoken: true},
+		trig:      Trigger{Rest: "hey james how are you i'm just"},
+		addressed: true,
+	}
+	if e.gapWorthy(p) {
+		t.Fatal("addressed small talk is not gap-worthy")
+	}
+	// The gate runs before the record goroutine starts, so nothing can have
+	// been recorded or filed.
+	e.recordGapIfUnanswered(p, Turn{HasContext: true, Answered: true})
+	if got := store.List(); len(got) != 0 {
+		t.Fatalf("small talk recorded %+v", got)
+	}
+	if filed, _ := filer.counts(); filed != 0 {
+		t.Fatalf("small talk filed %d times", filed)
+	}
+}
+
+// An addressed knowledge question with no supporting source is still a gap:
+// the small-talk and unaddressed exclusions must not silence the loop.
+func TestEngineStillFilesAddressedKnowledgeQuestion(t *testing.T) {
+	store, err := NewGapStore(GapStoreOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	filer := &countingGapFiler{ref: "https://github.com/o/r/issues/7"}
+	e := New(testSettings(), Deps{Gaps: store, GapFiler: filer})
+	p := &pending{
+		line:      Line{Text: "Betty, tell me about the Plaud integration with hive."},
+		trig:      Trigger{Rest: "tell me about the plaud integration with hive"},
+		addressed: true,
+	}
+	e.recordGapIfUnanswered(p, Turn{HasContext: true, Answered: true})
+	waitFor(t, "the knowledge gap", func() bool {
+		g := store.List()
+		return len(g) == 1 && g[0].Status == GapFiled
+	})
+	if g := store.List()[0]; g.Reason != ReasonUnsourced {
+		t.Fatalf("gap %+v", g)
 	}
 }

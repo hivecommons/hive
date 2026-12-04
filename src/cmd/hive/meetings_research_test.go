@@ -114,6 +114,11 @@ func TestResearchSignalMapping(t *testing.T) {
 			t.Errorf("%s must not map", kind)
 		}
 	}
+	sig, _ := researchSignal(research.Event{Kind: research.EventDone, Text: "t", Truncated: true,
+		TruncatedReason: research.TruncatedLengthCeiling, TruncatedLimit: 500})
+	if !sig.Truncated || sig.TruncatedReason != research.TruncatedLengthCeiling || sig.TruncatedLimit != 500 {
+		t.Errorf("truncation flag not carried: %+v", sig)
+	}
 }
 
 // fakeSpekForResearch is a Spek that never writes intents.

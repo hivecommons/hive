@@ -431,10 +431,13 @@ type AgentBobConfig struct {
 // reach a different image, a node with accelerator hardware, and operator
 // secrets by reference; Job holds its settings.
 type AgentSandboxConfig struct {
-	Enabled      bool              `yaml:"enabled,omitempty" json:"enabled,omitempty"`
-	Image        string            `yaml:"image,omitempty" json:"image,omitempty"`
-	EnvAllowlist []string          `yaml:"env_allowlist,omitempty" json:"env_allowlist,omitempty"`
-	NetworkMode  string            `yaml:"network_mode,omitempty" json:"network_mode,omitempty"`
+	Enabled      bool     `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	Image        string   `yaml:"image,omitempty" json:"image,omitempty"`
+	EnvAllowlist []string `yaml:"env_allowlist,omitempty" json:"env_allowlist,omitempty"`
+	NetworkMode  string   `yaml:"network_mode,omitempty" json:"network_mode,omitempty"`
+	// TimeoutS bounds one whole sandbox kick (setup, agent turn, publish).
+	// Zero uses DefaultSandboxTimeoutS (45m) or AgentSandboxTimeoutEnv; it is
+	// NOT job.ttl_seconds, which only keeps a finished Job for inspection.
 	TimeoutS     int               `yaml:"timeout_s,omitempty" json:"timeout_s,omitempty"`
 	WorkspaceDir string            `yaml:"workspace_dir,omitempty" json:"workspace_dir,omitempty"`
 	Runtime      string            `yaml:"runtime,omitempty" json:"runtime,omitempty"`
@@ -698,6 +701,24 @@ type RotationConfig struct {
 	// failover (#21110). It is independent of Enabled above: quota rotation
 	// and auth failover are separate reasons and each needs its own opt-in.
 	AuthFailover AuthFailoverConfig `yaml:"auth_failover,omitempty" json:"auth_failover,omitempty"`
+	// FallbackLadder lists operator-chosen backend/model targets, in
+	// preference order, that rotation steps an agent down when its provider
+	// is exhausted and no probed provider has headroom (#21342). A target
+	// needs no headroom probe: it counts as available until its own agents
+	// start failing. Empty keeps the previous strand-only behavior.
+	FallbackLadder []RotationFallbackTarget `yaml:"fallback_ladder,omitempty" json:"fallback_ladder,omitempty"`
+	// FallbackHoldS is how long (seconds) an agent stays on a fallback
+	// ladder target before its own backend and model are restored. Default
+	// 3600.
+	FallbackHoldS int `yaml:"fallback_hold_s,omitempty" json:"fallback_hold_s,omitempty"`
+}
+
+// RotationFallbackTarget is one rung of governor.rotation.fallback_ladder.
+type RotationFallbackTarget struct {
+	Backend string `yaml:"backend" json:"backend"`
+	// Model is the model to run on Backend; empty clears the agent's model
+	// override so its configured model applies.
+	Model string `yaml:"model,omitempty" json:"model,omitempty"`
 }
 
 // AuthFailoverConfig is the operator policy for temporarily running a role on

@@ -74,6 +74,9 @@ func FromConfig(d config.DataConfig, dataRoot string, getenv func(string) string
 		setDays(&s.LogRetention, c.LogRetentionDays)
 		setDays(&s.TranscriptRetention, c.TranscriptRetentionDays)
 		setDays(&s.OrphanAgentRetention, c.OrphanAgentRetentionDays)
+		setDays(&s.NodeModulesRetention, c.NodeModulesRetentionDays)
+		setDays(&s.CodexSessionRetention, c.CodexSessionRetentionDays)
+		setDays(&s.IdleCloneRetention, c.IdleCloneRetentionDays)
 		const maxPercent = 100
 		if c.OrphanMaxFractionPercent > 0 && c.OrphanMaxFractionPercent <= maxPercent {
 			s.OrphanMaxFractionPercent = c.OrphanMaxFractionPercent

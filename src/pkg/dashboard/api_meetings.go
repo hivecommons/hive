@@ -616,6 +616,14 @@ func (s *Server) meetingsSettings(ctx context.Context, m config.MeetingsConfig) 
 			"meetings.persona.unprompted.min_confidence": strconv.FormatFloat(persona.Unprompted.MinConfidence, 'f', -1, 64),
 			"meetings.persona.unprompted.queue_depth":    strconv.Itoa(persona.Unprompted.QueueDepth),
 			"meetings.persona.unprompted.stale_s":        strconv.Itoa(persona.Unprompted.StaleS),
+			"meetings.persona.improve.interval_hours":    strconv.Itoa(int(persona.Improve.Interval / time.Hour)),
+			"meetings.persona.improve.window_days":       strconv.Itoa(int(persona.Improve.Window / (24 * time.Hour))),
+			"meetings.persona.improve.backoff_days":      strconv.Itoa(int(persona.Improve.Backoff / (24 * time.Hour))),
+			"meetings.persona.improve.max_per_pass":      strconv.Itoa(persona.Improve.MaxPerPass),
+			"meetings.persona.improve.max_per_day":       strconv.Itoa(persona.Improve.MaxPerDay),
+			"meetings.persona.improve.min_evidence":      strconv.Itoa(persona.Improve.MinEvidence),
+			"meetings.persona.improve.slow_ms":           strconv.FormatInt(persona.Improve.SlowMS, 10),
+			"meetings.persona.improve.repo":              persona.Improve.Repo,
 			// meetings.persona.actions.types[] is shown joined with ", " and
 			// meetings.persona.actions.auto_approve.<key> as the auto-approved
 			// types (#18406; edited at /api/meetings/actions/settings).

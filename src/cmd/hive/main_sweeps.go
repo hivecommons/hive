@@ -900,12 +900,20 @@ const rotationTrigger = "provider-rotation"
 // nothing has headroom, pause it loudly (strand). Stranded agents are
 // auto-resumed when their provider recovers headroom. Never runs mid-task:
 // only idle agents are candidates.
+//
+// Providers whose probe fails open, or that have none, use the availability
+// observed from their agents' own failures (#21342). When no probed provider
+// has headroom, governor.rotation.fallback_ladder targets are tried in order
+// before stranding, and each agent's own backend and model are restored after
+// the fallback hold window.
 func runRotationCheck(ctx context.Context, cfg *config.Config, rotMgr *rotation.Manager, gov *governor.Governor, agentMgr crux.Runtime, logger *slog.Logger) {
 	if rotMgr == nil || !cfg.Governor.Rotation.Enabled {
 		return
 	}
 	govState := gov.GetState()
-	for name, proc := range agentMgr.AllStatuses() {
+	statuses := agentMgr.AllStatuses()
+	rotMgr.SetObservedAvailability(rotation.ObservedAvailabilityFromProcesses(statuses))
+	for name, proc := range statuses {
 		backend := proc.Config.Backend
 		if proc.BackendOverride != "" {
 			backend = proc.BackendOverride
@@ -935,11 +943,43 @@ func runRotationCheck(ctx context.Context, cfg *config.Config, rotMgr *rotation.
 			cadenceS = int(interval / time.Second)
 		}
 
+		if a, due := rotMgr.FallbackRestoreDue(name); due {
+			restoreRotationFallback(agentMgr, rotMgr, name, a, logger)
+			continue
+		}
+
 		if !rotMgr.Exhausted(backend) {
 			continue
 		}
-		next := rotMgr.NextBackendForCadence(name, backend, cadenceS)
+		_, onLadder := rotMgr.FallbackFor(name)
+		next := ""
+		if !onLadder {
+			next = rotMgr.NextBackendForCadence(name, backend, cadenceS)
+		}
 		if next == "" {
+			if target, idx, ok := rotMgr.NextFallback(name, backend); ok {
+				if err := agentMgr.SetBackendOverride(name, target.Backend); err != nil {
+					logger.Warn("rotation: fallback backend override failed", "agent", name, "to", target.Backend, "error", err)
+					continue
+				}
+				if err := agentMgr.SetModelOverride(name, target.Model); err != nil {
+					logger.Warn("rotation: fallback model override failed", "agent", name, "model", target.Model, "error", err)
+					// Undo the backend move so the agent never runs the fallback
+					// model on the wrong backend; the next cycle retries.
+					if rerr := agentMgr.SetBackendOverride(name, proc.BackendOverride); rerr != nil {
+						logger.Warn("rotation: fallback backend rollback failed", "agent", name, "error", rerr)
+					}
+					continue
+				}
+				rotMgr.RecordFallback(name, idx, backend, proc.BackendOverride, proc.ModelOverride)
+				logger.Info("rotation: moved agent down fallback ladder", "agent", name, "from", backend, "to", target.Backend, "model", target.Model, "rung", idx)
+				continue
+			}
+			if a, ok := rotMgr.FallbackFor(name); ok {
+				// Ladder spent: put the agent back on its own backend so the
+				// strand below auto-resumes when that provider recovers.
+				restoreRotationFallback(agentMgr, rotMgr, name, a, logger)
+			}
 			// Strand loudly: pause so the agent burns nothing until a
 			// provider recovers; the loop above auto-resumes it.
 			if err := agentMgr.Pause(name, rotationTrigger, "no provider has headroom (RFC #3958)"); err != nil {
@@ -955,6 +995,22 @@ func runRotationCheck(ctx context.Context, cfg *config.Config, rotMgr *rotation.
 		}
 		logger.Info("rotation: moved agent to new backend", "agent", name, "from", backend, "to", next)
 	}
+}
+
+// restoreRotationFallback puts an agent parked on the rotation fallback ladder
+// back on its own backend and model overrides (#21342).
+func restoreRotationFallback(agentMgr crux.Runtime, rotMgr *rotation.Manager, name string, a rotation.FallbackAssignment, logger *slog.Logger) {
+	if err := agentMgr.SetBackendOverride(name, a.OrigBackendOverride); err != nil {
+		logger.Warn("rotation: fallback restore failed", "agent", name, "to", a.OrigBackend, "error", err)
+		return
+	}
+	if err := agentMgr.SetModelOverride(name, a.OrigModelOverride); err != nil {
+		// Keep the assignment so the next cycle retries the restore.
+		logger.Warn("rotation: fallback model restore failed", "agent", name, "error", err)
+		return
+	}
+	rotMgr.ClearFallback(name)
+	logger.Info("rotation: restored agent from fallback ladder", "agent", name, "backend", a.OrigBackend)
 }
 
 func runAutoMergeSweepIfDue(ctx context.Context, ghClient *github.Client, cfg *config.Config, dashSrv *dashboard.Server, lastRun *time.Time, logger *slog.Logger) {

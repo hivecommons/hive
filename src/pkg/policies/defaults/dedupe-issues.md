@@ -172,6 +172,13 @@ for maintainers.
 Every row must carry the evidence you verified, in one clause: the shared path,
 the quoted error, the comment you are citing. "Looks similar" is not a reason.
 
+Never list a standing meta issue under "Candidates to close as resolved": a
+Renovate, Dependabot or mergeraptor Dependency Dashboard, or the hive's own
+advisory report. They are reopened by their bot and are structurally not work.
+A candidate's cited comment must also be newer than the item's last update;
+if the item changed after the comment, re-verify it against the current body
+or drop the row.
+
 ## Classifying the checklist: decision required or advisory only
 
 Line two of every body is the verdict, `Decision required: yes` or

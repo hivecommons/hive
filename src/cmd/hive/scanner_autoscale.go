@@ -18,7 +18,11 @@ import (
 
 // scannerDemandKeys is the scanner lane's demand signal: the stable keys of
 // unclaimed stage/010-actionable issues that the scanner lane may pick up.
-// It excludes
+// Its second result is the number of candidates left out because an open PR
+// already covers them. It excludes
+//   - issues with PR evidence (#21427: the dispatcher suppresses these at
+//     claim time via the same predicate, so counting them scales the lane on
+//     phantom backlog),
 //   - issues already claimed by any holder (any replica included),
 //   - issues wearing a hold or a hard-suppress label (needs-human, a park),
 //   - trackers, which decompose rather than get worked, and
@@ -26,9 +30,9 @@ import (
 //
 // The controller ages the keys across cycles, so "oldest wait" is the age of
 // the longest-waiting unclaimed issue, not the issue's own age.
-func scannerDemandKeys(actionable *github.ActionableResult) []string {
+func scannerDemandKeys(actionable *github.ActionableResult) (keys []string, coveredByPR int) {
 	if actionable == nil {
-		return nil
+		return nil, 0
 	}
 	suppress := make(map[string]bool)
 	for _, l := range github.HardSuppressIssueLabels() {
@@ -36,6 +40,13 @@ func scannerDemandKeys(actionable *github.ActionableResult) []string {
 	}
 	out := make([]string, 0, len(actionable.Issues.Items))
 	for _, issue := range actionable.Issues.Items {
+		// The PR-claim guard covers the issue, so no replica can pick it up.
+		// Count it before the other exclusions so the log names every covered
+		// issue even when it is also claimed or held.
+		if github.IssueHasPREvidence(issue) {
+			coveredByPR++
+			continue
+		}
 		if issue.IsTracker || strings.TrimSpace(issue.ClaimedBy) != "" {
 			continue
 		}
@@ -47,7 +58,7 @@ func scannerDemandKeys(actionable *github.ActionableResult) []string {
 		}
 		out = append(out, scannerIssueKey(issue))
 	}
-	return out
+	return out, coveredByPR
 }
 
 func hasAnyLabel(labels []string, set map[string]bool) bool {
@@ -80,9 +91,11 @@ func (r *laneAutoscaleRuntime) RunScanner(ctx context.Context, cfg *config.Confi
 	acfg := cfg.Scanner.Autoscale
 	agent := cfg.ScannerAutoscaleAgent()
 	names := cfg.ScannerAutoscaleReplicas()
+	demandKeys, coveredByPR := scannerDemandKeys(actionable)
 	obs := autoscale.Observation{
 		Now:                 now,
-		WaitingKeys:         scannerDemandKeys(actionable),
+		WaitingKeys:         demandKeys,
+		ExcludedPREvidence:  coveredByPR,
 		DwellThreshold:      stagelabels.Dwell(stagelabels.Actionable, cfg.Governor.Labels.Stage.DwellOverrides()),
 		Resources:           r.prober.Probe(now),
 		ProviderHeadroomPct: unknownProviderHeadroom,

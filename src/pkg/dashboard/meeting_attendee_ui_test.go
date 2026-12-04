@@ -37,6 +37,8 @@ func TestSettingsMeetingAttendeeTabWiring(t *testing.T) {
 		`data-change-action="maLanguageChanged"`,
 		`aria-labelledby="ma-persona-h"`,
 		`aria-labelledby="ma-behaviour-h"`,
+		`aria-labelledby="ma-improve-h"`,
+		`data-input-action="maImproveInput"`,
 		`aria-labelledby="ma-email-h"`,
 		"Available once email-in is enabled.",
 		".ma-presets {",
@@ -74,13 +76,13 @@ func TestMeetingAttendeeTabBehaviour(t *testing.T) {
 		"class Audio { constructor(src) { this.src = src; this.paused = true; _audios.push(this); } addEventListener() {} play() { this.paused = false; return Promise.resolve(); } pause() { this.paused = true; } }",
 		"let _owner = true; const viewerIsOwner = () => _owner;",
 	}
-	for _, c := range []string{"MA_LANGUAGE_LABELS", "MA_FLAG_BASE", "MA_PERSONA_FIELDS", "MA_LIST_FIELDS", "MA_CAP_FIELDS",
+	for _, c := range []string{"MA_LANGUAGE_LABELS", "MA_FLAG_BASE", "MA_PERSONA_FIELDS", "MA_LIST_FIELDS", "MA_CAP_FIELDS", "MA_IMPROVE_LABELS",
 		"MA_INTRO_PLAY_ICON", "MA_INTRO_STOP_ICON", "MA_INTRO_UNAVAILABLE", "POWERED_BY_PROJECTS"} {
 		parts = append(parts, jsConstBlock(t, html, c))
 	}
 	for _, f := range []string{"poweredByBadgeHtml", "maLanguageLabel", "maFlag", "maRenderIntro", "renderGovMeetingAttendee", "maSetData", "maPreset",
 		"maOverrideNote", "maPresetCardHtml", "maField", "maTextInput", "maVoiceOptions", "maLanguageOptions", "maVoiceTypeOptions",
-		"maPersonaHtml", "maBehaviourHtml", "maEmailHtml", "maRender", "maRefreshPreview", "maInput", "maCapInput",
+		"maPersonaHtml", "maBehaviourHtml", "maImproveHtml", "maImproveInput", "maEmailHtml", "maRender", "maRefreshPreview", "maInput", "maCapInput",
 		"maLanguageChanged", "maPickPreset", "maRequestBody", "maSampleSrc", "maMyEmailsHtml", "maEmailToggle",
 		"maProofFailureHtml", "maProofAuthSummary", "maProofAttemptsHtml",
 		"maIntroSrc", "maIntroState", "maIntroLabel", "maIntroSet", "maIntroSync", "maStopIntro", "maPlayIntro", "maIntroFailed", "maTogglePresetIntro"} {
@@ -123,6 +125,17 @@ func TestMeetingAttendeeTabBehaviour(t *testing.T) {
 		`const body = maRequestBody();`,
 		`assert.strictEqual(body.name, 'Zed'); assert.strictEqual(body.unprompted.per_10m, 5); assert.strictEqual(body.unprompted.stale_s, 0);`,
 		`assert.strictEqual(body.preset, 'melie'); assert.strictEqual(body.enabled, false); assert.ok('voice_on_address' in body);`,
+		// The improvement loop (#21359): every knob rendered with the
+		// server's bounds; only edited knobs are sent.
+		`let improve = maImproveHtml(_maState.form);`,
+		`for (const d of data.improve_fields) assert.ok(improve.includes('data-ma-improve="' + d.key + '"'), d.key);`,
+		`assert.ok(improve.includes('min="1" max="168" step="1" data-ma-improve="interval_hours"') && improve.includes('value="24"'), improve);`,
+		`assert.ok(improve.includes('aria-labelledby="ma-improve-h"') && improve.includes('Hours between improvement passes'), improve);`,
+		`assert.ok(!('improve' in body), 'untouched improve knobs are not sent');`,
+		`maImproveInput('slow_ms', '9000'); maImproveInput('max_per_day', ''); maImproveInput('repo', ' octo/betty ');`,
+		`assert.deepStrictEqual(maRequestBody().improve, { slow_ms: 9000, max_per_day: 0, repo: 'octo/betty' });`,
+		`_maState.data.overridden = { 'improve.slow_ms': 'env' }; assert.ok(maImproveHtml(_maState.form).includes('ma-env'));`,
+		`assert.strictEqual(maImproveHtml(Object.assign({}, _maState.form)) !== '', true); _maState.data.improve_fields = []; assert.strictEqual(maImproveHtml(_maState.form), ''); _maState.data.improve_fields = data.improve_fields;`,
 		`let email = maEmailHtml();`,
 		`assert.ok(email.includes('Available once email-in is enabled'), 'pending note');`,
 		`assert.ok(email.includes('data-arg0="calendar_invites" data-arg-types="s,c" disabled>'), 'toggles disabled until email-in');`,
