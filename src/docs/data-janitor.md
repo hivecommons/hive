@@ -4,7 +4,7 @@ Every hive keeps its state on one persistent volume mounted at `/data`. On
 hosted hives that volume is a CephFS RWX PVC (50 GiB). Two costs grow with it:
 
 - **Bytes.** They fill the shared Ceph pool that other tenants also use.
-- **File count.** CRI-O relabels the whole volume for SELinux before every new
+- **File count.** On Kubernetes, CRI-O relabels the whole volume for SELinux before every new
   pod starts. With many files, the relabel times out under load
   (`context deadline exceeded ... stage container volume configuration`), and
   the pod does not start.
@@ -27,6 +27,15 @@ item, so an item still being written to is never selected.
 | `logs` | Rotated logs only (`*.log.N`, `*.gz`, or a date in the name) in `data.logs_dir` and `/data/agents/*/.bob/.bob-errors`. The file a process is writing to is never selected. The retention is never shorter than `governor.logging.max_age_days`. | 14 days |
 | `transcripts` | CLI transcripts (`*.jsonl`) in `data.claude_sessions_dir`. The default matches the token scanners' 30-day window, so dashboard token history is not cut short. | 30 days |
 | `orphan_agents` | Workspace directories under `/data/agents` of agents the operator removed: names in `removed_agents` (replicas such as `guide-2` count as `guide`) that are not configured again. An unrecognised name alone is never treated as an orphan. Interactive homes under `/data/home/agents`, which hold CLI credentials and memory, are never swept. | 14 days |
+| `node_modules` | The `node_modules` directory of a project (clone or worktree under `/data/home/*`, `/data/agents/*` or `/data/agents/*/*`) that has a `package.json` and a lockfile, when nothing in the project outside `node_modules` and `.git/objects` was written within the retention. An install restores it. | 14 days |
+| `codex_sessions` | Codex session logs (`*.jsonl`) under `/data/home/.codex/sessions` and `/data/agents/*/.codex/sessions`, plus the empty directories they leave. Only that subtree is carved out of the `.codex` protection: `auth.json`, `history.jsonl`, config and plugins are never selected. | 30 days |
+| `idle_clones` | **Opt-in (off by default).** Whole per-agent clones at `/data/agents/*/<repo>` that are untouched for the retention, clean, have no unpushed commits or stashes, no linked worktrees and nothing named like a credential. Needs `idle_clone_retention_days` > 0. Never touches `/data/checkouts` or the protected paths. | off |
+
+The `caches` rule also removes whole entries, once idle for the cache retention, from the
+tool caches `.cache/ms-playwright/*` and `.cache/puppeteer/*/*` (the two newest are kept),
+`.cache/node-gyp/*`, `.cache/yarn/*/*`, `.npm/_npx/*` and extracted Go modules
+(`go/pkg/mod/**/<module>@<version>`). Go and the browser tools fetch them again when needed.
+Module directories are read-only, so removal relies on the hive's privileged remover.
 
 The janitor also runs the older session-state and agent-home prunes
 (`src/pkg/sessionprune`) on the same schedule. Before this change those prunes
@@ -46,7 +55,7 @@ is refused when it is, is inside, or contains any of these:
 - `hive.yaml`, `config.env`, `/data/.hive`, `/data/agent-configs`
 - credentials: `/data/secrets`, `/data/vaults`, the GitHub App key and user
   tokens, `/data/home/.claude/.credentials.json`, `/data/home/.claude.json`,
-  `/data/home/.config`, `/data/home/.codex`, `/data/home/.gemini`,
+  `/data/home/.config`, `/data/home/.codex` (except the session `*.jsonl` logs in its `sessions` directory), `/data/home/.gemini`,
   `/data/home/.ssh`, `/data/home/.gitconfig`, `/data/home/.git-credentials`
 - beads (`/data/beads`), the knowledge store (`/data/knowledge`), policies,
   skills, snapshots, contributors and hub (`/data/saas`) state
@@ -88,12 +97,23 @@ removed in one call is repaid afterwards, so the average rate holds. Set
 
 Every `size_guard_check_minutes`, the janitor measures `/data`. On CephFS this
 reads the `ceph.dir.rbytes` and `ceph.dir.rfiles` xattrs, which is two cheap
-reads. On a local volume it uses statfs (used blocks and inodes). On a network
+reads. On a local volume that is its own mount it uses statfs (used blocks and inodes). If
+`/data` is not its own mount (its device equals its parent's, for example a plain directory
+on a host disk on a non-Kubernetes install), statfs inodes would count the whole host
+filesystem, which no janitor rule can lower. It then takes the bytes from statfs and counts
+only the `/data` tree by walking it, bounded by 2,000,000 entries and a 20-second budget
+(`usage.partial` marks a lower bound), and reports `usage.shared_fs: true`. If that walk
+cannot run, the file guard is skipped and `usage.file_guard` reads
+`filesystem shared; file guard not applicable`. On a network
 mount (NFS or SMB) it takes the bytes from statfs but counts the file count by
 walking the hive's own tree, up to 2,000,000 entries: statfs inodes on a
 network mount describe the exported filesystem, and one server can export many
 PVCs from the same filesystem, so every hive on it would read the same count
 and trip the file guard together. Only if statfs fails does it walk for both.
+
+`usage.relabel_applies` is true for CephFS, network mounts, and a dedicated volume under
+Kubernetes. Only then does the file-guard warning say that every pod start relabels each
+file; elsewhere it says only that a large tree slows backups and scans.
 
 The measurement source is reported as `usage.source`: `cephfs`, `statfs`,
 `statfs+walk` or `walk`. statfs arithmetic saturates instead of wrapping, so an
@@ -174,6 +194,9 @@ retention of `0` turns that rule off.
 | `log_retention_days` | `14` | See `logs`. |
 | `transcript_retention_days` | `30` | See `transcripts`. |
 | `orphan_agent_retention_days` | `14` | See `orphan_agents`. |
+| `node_modules_retention_days` | `14` | See `node_modules`. `0` disables. |
+| `codex_session_retention_days` | `30` | See `codex_sessions`. `0` disables. |
+| `idle_clone_retention_days` | `0` | See `idle_clones`. `0` (default) disables. |
 | `orphan_max_fraction_percent` | `50` | Maximum share of one root's agent directories the orphan rule may remove in one run. |
 | `size_guard_percent` | `80` | Fill level that triggers an immediate run and the warnings. `0` disables the guard. |
 | `size_guard_files` | `150000` | File count that trips the guard. `0` disables it. Env `HIVE_DATA_JANITOR_SIZE_GUARD_FILES` overrides. |
