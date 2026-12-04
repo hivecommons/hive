@@ -252,8 +252,6 @@ type Client struct {
 	// Client (SharedState), such as the automerge sweeps' once-per-head marks.
 	sharedStateMu sync.Mutex
 	sharedState   map[string]any
-	sessionTaint  *sessiontaint.Observer // nil unless session_taint.enabled; observe-only (#18987)
-	taintAudience taintAudienceCache
 	// approvalDesk is the RFC #4000 approval-desk consultation performed per PR
 	// by the self-authored auto-merge sweep. nil (the default) means the sweep
 	// behaves exactly as it did before the desk existed. Set by SetApprovalDesk
