@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -610,7 +611,7 @@ func fixEntry(path string, fi os.FileInfo, logger *slog.Logger) {
 	}
 	if needsChown {
 		if err := entryChown(f, newUID, NodeGID); err != nil {
-			if errors.Is(err, syscall.EPERM) && permWarnDedupe.size() >= maxPerPathChownEPERM &&
+			if !errors.Is(err, fs.ErrNotExist) && permWarnDedupe.size() >= maxPerPathChownEPERM &&
 				permChownGaveUp.add(path, stat.Uid, stat.Gid) {
 				permUnownable.skipped(path)
 			} else {
