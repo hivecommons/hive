@@ -98,7 +98,6 @@ var outboundSites = map[string]outboundSite{
 	"escalate.(*PagerDutySink).Deliver":            via("escalate.filterEventProse", "push alert"),
 	"github.(*Client).createCommitOnBranch":        filtered(),
 	"hub.(*GitHubActivityFeed).postDiscord":        filtered(),
-	"hub.(*HubServer).pushAuthAuditAlert":          filtered(),
 	"hub.(*HubServer).pushNtfy":                    filtered(),
 	"hub.postDiscordRequestWebhook":                filtered(),
 	"hub.postHubGitHubIssue":                       filtered(),

@@ -60,6 +60,7 @@ function ccRenderInterestRoster() {}
 function rel() { return '21m ago'; }
 function tierBadge() { return ''; }
 function ccAdvisorLabel() { return ''; }
+function ccPrewalkLabel() { return ''; }
 function capabilityLine() { return ''; }
 function protocolLine() { return ''; }
 function knowledgeLine() { return ''; }

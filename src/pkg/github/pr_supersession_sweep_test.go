@@ -38,9 +38,6 @@ type supersessionPRFixture struct {
 	HeadSHA string
 	BaseRef string
 	BaseSHA string
-	// HeadRef, when set, is the head branch in the listing (default
-	// "topic/supersession", which names no issue).
-	HeadRef string
 	// BehindBy is what compare base...head answers; 0 means the head
 	// contains the base tip.
 	BehindBy int

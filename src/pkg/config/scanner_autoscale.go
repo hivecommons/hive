@@ -187,7 +187,7 @@ func (c *Config) ValidateAutoscaleLanes() error {
 	if c == nil || !c.Review.Reviewers.Autoscale.Enabled || !c.Scanner.Autoscale.Enabled {
 		return nil
 	}
-	if rl, sl := c.ReviewerAutoscaleAgent(), c.ScannerAutoscaleAgent(); rl != "" && rl == sl {
+	if rl, sl := c.ReviewerAutoscaleAgent(), c.ScannerAutoscaleAgent(); sl != "" && (rl == sl || c.Review.Reviewers.Autoscale.Agent == sl) {
 		return fmt.Errorf("scanner.autoscale: lane agent %q is already the reviewer autoscale lane; the two lanes must scale different agents", sl)
 	}
 	return nil

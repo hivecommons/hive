@@ -201,7 +201,7 @@ scanner:
   autoscale: {enabled: true, max: 3}
 YAML
 
-expect "scanner and reviewer lanes expand independently" "reviewer reviewer-2 scanner scanner-2" <<'YAML'
+expect "scanner and reviewer lanes expand independently" "reviewer reviewer-2 reviewer-3 reviewer-4 reviewer-5 scanner scanner-2" <<'YAML'
 agents:
   scanner: {backend: claude}
   reviewer: {backend: claude, role: reviewer}

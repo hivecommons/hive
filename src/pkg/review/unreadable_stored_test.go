@@ -53,9 +53,25 @@ func seedPreUpgradeVerdict(t *testing.T, reportDir, artifactPath string, reports
 	for _, r := range reports {
 		writeStoredReport(t, reportDir, r)
 	}
-	agg := AggregateReports(reports, AggregateOptions{})
-	if agg.Verdict != VerdictRequiresHuman {
-		t.Fatalf("seed: pre-upgrade aggregate = %s, want requires_human (%v)", agg.Verdict, agg.Reasons)
+	// v5's review_error routing aggregates a head whose reports all failed
+	// for a hive-side reason as incomplete (to be re-asked after a backoff),
+	// so the legacy pre-upgrade shape is built directly here: a stored
+	// requires_human resting on those reports, which the merge then has to
+	// withdraw.
+	agg := Aggregate{
+		Repo:          reports[0].Repo,
+		Number:        reports[0].Number,
+		HeadSHA:       reports[0].HeadSHA,
+		Verdict:       VerdictRequiresHuman,
+		RequiresHuman: true,
+		Threshold:     DefaultHumanThreshold,
+		Perspectives:  map[Perspective]Verdict{},
+	}
+	for _, r := range reports {
+		agg.Perspectives[r.Perspective] = r.Verdict
+		if s := strings.TrimSpace(r.Summary); s != "" {
+			agg.HumanSummaries = append(agg.HumanSummaries, s)
+		}
 	}
 	agg.RecordedAt, agg.FirstRecordedAt = at, at
 	if err := WriteArtifact(artifactPath, Artifact{GeneratedAt: at, Items: []Aggregate{agg}}); err != nil {
