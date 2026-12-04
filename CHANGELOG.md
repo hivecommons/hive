@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-04 (v5.441.4)
+
+### Fixed
+
+- An agent run that hits its sandbox deadline now says why instead of reporting a bare timeout. The run record carries its repo, the phase the deadline caught (`running agent`, `setting up then running agent`, or `scheduling (waiting for a node: ...)`), the last meaningful transcript line and an actionable hint that names the config leaf to raise and its bound; the card, audit log (`sandbox_timeout`) and kick log show them. Hive files one deduped inbox item per agent+repo+phase series, and the agent's next kick receives its own timeouts from the last day (at most three) as a "recent timed-out runs to investigate" section so it can raise an issue instead of repeating the hang. The cap itself is now adjustable from the dashboard: Settings, Security, "Agent run timeout" and the agent General tab's job section edit `agent_sandbox.timeout_s` / `agents.<name>.sandbox.timeout_s` (default 2700 s, accepted 60-21600 s, `HIVE_SANDBOX_TIMEOUT_S` moves the default). The docs and field help spell out that Job TTL (`ttl_seconds`, default 3600) only keeps a finished Job for inspection and `continuous_turn_ceiling` only bounds continuous mode's wait for a turn-end signal, so neither is the 45-minute run cap.
+- Betty's weather place follow-up now drops the lead-in from the answer to "Which city or town do you mean?" ("I'm in Raleigh, North Carolina.", "Actually make that Carmel, New York."), so the query is "weather in raleigh north carolina" instead of "weather in i'm in raleigh north carolina" and the Open-Meteo geocoder finds it. A line that mixes a closing acknowledgement, thanks and a farewell ("That's all I needed. Thanks Betty, goodbye!") is now whole-line small talk: no acknowledgement and no model call, and the fixed goodbye in a 1:1 (hive meeting mtg-caf2e93745b8, 2026-12-04).
+
 ## 2026-12-04 (v5.441.3)
 
 ### Fixed
