@@ -33407,6 +33407,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const ago = agentNowAgo((hiveNowMs || Date.now()) - Date.parse(sr.lastRunAt));
       const dur = sr.durationS >= 60 ? Math.round(sr.durationS / 60) + ' min' : (sr.durationS || 0) + ' s';
       let text = (sr.succeeded ? 'last run succeeded' : (sr.failReason === 'node_unhealthy' ? 'node unhealthy' : (sr.failReason === 'waiting_for_node' ? 'no node available' : (sr.failReason === 'setup_failed' ? 'setup failed' : (sr.timedOut ? 'last run timed out' : 'last run failed'))))) + (sr.node ? ' on ' + sr.node : '') + ' \u00b7 ' + ago + ' \u00b7 ' + dur;
+      // A timeout says what it was doing and what it last touched, so an
+      // operator can act without opening the log (hivecommons/hive#21425).
+      if (sr.timedOut && sr.timeoutPhase) text += ' \u00b7 phase: ' + sr.timeoutPhase;
+      if (sr.timedOut && sr.lastAction) text += ' \u00b7 last activity: ' + sr.lastAction;
       if (sr.commitCount) text += ' \u00b7 ' + sr.commitCount + (sr.commitCount === 1 ? ' commit' : ' commits');
       return text;
     }
@@ -82296,7 +82300,6 @@ function burnAreaChart() {
         <div class="config-field"><label>Sandbox image ${yamlHint('agent_sandbox.image')} ${settingHelpMark('settings', 'security-and-access', 'Sandbox image', `Default container image for sandboxed kicks. Agents can override it.`)}</label><input type="text" value="${esc(sec.agentSandboxImage || '')}" placeholder="container image" data-change-action="markDirty" data-arg0="security" data-arg1="agentSandboxImage" data-arg-types="s,s,v"></div>
         <div class="config-field"><label>Sandbox runtime ${yamlHint('agent_sandbox.runtime')} ${settingHelpMark('settings', 'security-and-access', 'Sandbox runtime', `podman runs a rootless container on the hive node; job runs a Kubernetes Job.`)}</label><input type="text" value="${esc(sec.agentSandboxRuntime || '')}" placeholder="podman (default) or job" data-change-action="markDirty" data-arg0="security" data-arg1="agentSandboxRuntime" data-arg-types="s,s,v"></div>
         <div class="config-field"><label>Network mode ${yamlHint('agent_sandbox.network_mode')} ${settingHelpMark('settings', 'security-and-access', 'Network mode', `Network access for sandboxed kicks.`)}</label><input type="text" value="${esc(sec.agentSandboxNetworkMode || '')}" placeholder="none (default) or restricted" data-change-action="markDirty" data-arg0="security" data-arg1="agentSandboxNetworkMode" data-arg-types="s,s,v"></div>
-        <div class="config-field"><label>Timeout (seconds) ${yamlHint('agent_sandbox.timeout_s')} ${settingHelpMark('settings', 'security-and-access', 'Timeout (seconds)', `Per-kick sandbox timeout. 0 uses the default.`)}</label><input type="number" min="0" value="${Number(sec.agentSandboxTimeoutS || 0)}" data-change-action="markSecurityNumber" data-arg0="agentSandboxTimeoutS" data-arg-types="s,v"></div>
         <div class="config-field"><label>Workspace dir ${yamlHint('agent_sandbox.workspace_dir')} ${settingHelpMark('settings', 'security-and-access', 'Workspace dir', `Directory mounted as the sandbox workspace.`)}</label><input type="text" value="${esc(sec.agentSandboxWorkspaceDir || '')}" placeholder="default workspace dir" data-change-action="markDirty" data-arg0="security" data-arg1="agentSandboxWorkspaceDir" data-arg-types="s,s,v"></div>
         <div class="config-field"><label>Env allowlist ${yamlHint('agent_sandbox.env_allowlist[]')} ${settingHelpMark('settings', 'security-and-access', 'Sandbox env allowlist', `Environment variable names passed into the sandbox. One per line.`)}</label><textarea rows="3" class="mono" data-change-action="markSecurityLines" data-arg0="agentSandboxEnvAllowlist" data-arg-types="s,v">${esc((sec.agentSandboxEnvAllowlist || []).join('\n'))}</textarea></div>
         <div class="config-field"><label>Job service account ${yamlHint('agent_sandbox.job.service_account')} ${settingHelpMark('settings', 'security-and-access', 'Job service account', `Kubernetes service account for sandbox Jobs.`)}</label><input type="text" value="${esc(sec.agentSandboxJobServiceAccount || '')}" placeholder="service account name" data-change-action="markDirty" data-arg0="security" data-arg1="agentSandboxJobServiceAccount" data-arg-types="s,s,v"></div>
@@ -84386,7 +84389,7 @@ function burnAreaChart() {
         if (!res.ok) throw new Error(await saveErrorMessage(res));
         await loadConfigData('agent', agent);
         if (_configState.dirty.general) {
-          ['sandboxImage', 'sandboxRuntime', 'sandboxJob', 'sandboxCopyFrom', 'sandboxEnabled'].forEach(k => { delete _configState.dirty.general[k]; });
+          ['sandboxImage', 'sandboxRuntime', 'sandboxTimeoutS', 'sandboxJob', 'sandboxCopyFrom', 'sandboxEnabled'].forEach(k => { delete _configState.dirty.general[k]; });
         }
         showToast('Sandbox settings copied from ' + sel.value, 'success');
         renderConfigTab('General');
@@ -84428,6 +84431,10 @@ function burnAreaChart() {
        settings parity guard (settings_parity_test.go) finds every leaf. */
     const SANDBOX_SCHED_YAML = {
       hive: {
+        // The run/kick deadline, not a Job setting: kept beside the other
+        // timeouts so the operator finds it where they look for them
+        // (hivecommons/hive#21425).
+        runTimeoutS: 'agent_sandbox.timeout_s',
         nodeSelector: 'agent_sandbox.job.node_selector.<key>',
         podLabels: 'agent_sandbox.job.pod_labels.<key>',
         podAnnotations: 'agent_sandbox.job.pod_annotations.<key>',
@@ -84447,6 +84454,7 @@ function burnAreaChart() {
         setupTotalTimeoutS: 'agent_sandbox.setup.total_timeout_s',
       },
       agent: {
+        runTimeoutS: 'agents.<key>.sandbox.timeout_s',
         nodeSelector: 'agents.<key>.sandbox.job.node_selector.<key>',
         podLabels: 'agents.<key>.sandbox.job.pod_labels.<key>',
         podAnnotations: 'agents.<key>.sandbox.job.pod_annotations.<key>',
@@ -84592,6 +84600,21 @@ function burnAreaChart() {
       return { value: n, errors: [] };
     }
 
+    /* The agent run timeout shares the server's bounds (crux/config
+       MinSandboxTimeoutS/MaxSandboxTimeoutS): 0 means "use the default",
+       anything explicit is 60 s to 6 hours. */
+    const SANDBOX_RUN_TIMEOUT_MIN_S = 60;
+    const SANDBOX_RUN_TIMEOUT_MAX_S = 6 * 60 * 60;
+
+    function sandboxParseRunTimeout(text) {
+      const parsed = sandboxParseSeconds(text);
+      if (parsed.errors.length) return parsed;
+      if (parsed.value !== 0 && (parsed.value < SANDBOX_RUN_TIMEOUT_MIN_S || parsed.value > SANDBOX_RUN_TIMEOUT_MAX_S)) {
+        return { value: parsed.value, errors: ['0 (default) or between ' + SANDBOX_RUN_TIMEOUT_MIN_S + ' and ' + SANDBOX_RUN_TIMEOUT_MAX_S + ' seconds'] };
+      }
+      return parsed;
+    }
+
     function sandboxParseListenAddr(text) {
       const s = String(text || '').trim();
       if (s && !/^(\[[0-9A-Fa-f:.]+\]|[^:\s]*):[0-9]+$/.test(s)) return { value: s, errors: ['host:port, for example :8443'] };
@@ -84724,7 +84747,13 @@ function burnAreaChart() {
       const wholesaleNote = agent
         ? "An agent with any Job setting of its own uses its own node selector, resources, tolerations and service account instead of the hive-wide ones."
         : 'An agent with its own Job block uses its own node selector, resources, tolerations and service account instead of these.';
-      let html = `<div class="settings-subsection-title mt-4">Job scheduling and resources</div>
+      const runTimeoutS = agent ? (d.sandboxTimeoutS || '') : (d.agentSandboxTimeoutS || '');
+      const runTimeoutEffective = agent && d.sandboxTimeoutEffective ? 'in effect: ' + d.sandboxTimeoutEffective : '2700 (45 min)';
+      const runTimeoutHelp = 'Caps one whole agent run: workspace preparation, any setup step and the agent turn. Default 2700 s (45 min); 0 or empty uses the default; accepted range 60-21600 s. Raise it when a run needs longer to find and report its blocker. This is NOT Job TTL (how long a finished Job is kept for inspection) and not continuous_turn_ceiling (how long continuous mode waits for a turn-end signal).';
+      let html = `<div class="settings-subsection-title mt-4">Agent run timeout</div>
+          <p class="config-help">The deadline a kick's run is cut off at. A timeout records what phase it reached, its last activity and a kick log, and the agent's next kick gets those runs as a postmortem.</p>
+          ${sandboxSchedInput(scope, 'runTimeoutS', 'Agent run timeout (seconds)', y.runTimeoutS, runTimeoutS, runTimeoutEffective, runTimeoutHelp, 'number')}
+          <div class="settings-subsection-title mt-4">Job scheduling and resources</div>
           <p class="config-help">Where the sandbox Job may run and what it asks the cluster for (runtime <code>job</code> only). ${wholesaleNote}</p>
           ${agent ? sandboxEffectiveHtml(d) : ''}
           ${sandboxSchedTextarea(scope, 'nodeSelector', 'Node selector', y.nodeSelector, sandboxMapText(own.nodeSelector), inherited('nodeSelector', sandboxMapText(eff.nodeSelector)) || 'accelerator=spyre', 'One Kubernetes node label per line, <code>key=value</code>. The Job only runs on nodes carrying every label. Avoid <code>kubernetes.io/hostname</code>: it pins one node and defeats the preflight retry.', 3)}
@@ -84790,6 +84819,10 @@ function burnAreaChart() {
       if (read('tolerations') != null) take('tolerations', sandboxParseTolerationLines(read('tolerations')), v => { staged.tolerations = v; });
       if (read('imagePullSecrets') != null) take('imagePullSecrets', sandboxParseNameLines(read('imagePullSecrets')), v => { staged.imagePullSecrets = v; });
       if (read('scheduleTimeoutS') != null) take('scheduleTimeoutS', sandboxParseSeconds(read('scheduleTimeoutS')), v => { staged.scheduleTimeoutS = v; });
+      // The run timeout is not a Job field: hive-wide it is the security
+      // section's agentSandboxTimeoutS, per-agent it is sandboxTimeoutS.
+      let runTimeoutS;
+      if (read('runTimeoutS') != null && take('runTimeoutS', sandboxParseRunTimeout(read('runTimeoutS')), v => { runTimeoutS = v; }) === false) runTimeoutS = undefined;
 
       let preflight;
       let preflightOk = true;
@@ -84833,10 +84866,12 @@ function burnAreaChart() {
       if (agent) {
         const prev = (_configState.dirty.general || {}).sandboxJob || {};
         markDirty('general', 'sandboxJob', Object.assign({}, prev, staged));
+        if (runTimeoutS !== undefined) markDirty('general', 'sandboxTimeoutS', runTimeoutS);
         if (preflight !== undefined && preflightOk) markDirty('general', 'sandboxPreflight', preflight);
         if (setup !== undefined && setupOk) markDirty('general', 'sandboxSetup', setup);
         return;
       }
+      if (runTimeoutS !== undefined) markDirty('security', 'agentSandboxTimeoutS', runTimeoutS);
       const keys = { nodeSelector: 'agentSandboxJobNodeSelector', podLabels: 'agentSandboxJobPodLabels', podAnnotations: 'agentSandboxJobPodAnnotations', resources: 'agentSandboxJobResources', tolerations: 'agentSandboxJobTolerations', imagePullSecrets: 'agentSandboxJobImagePullSecrets', scheduleTimeoutS: 'agentSandboxJobScheduleTimeoutS' };
       Object.keys(staged).forEach(k => markDirty('security', keys[k], staged[k]));
       if (preflight !== undefined && preflightOk) markDirty('security', 'agentSandboxPreflight', preflight);
