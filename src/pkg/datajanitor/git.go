@@ -145,3 +145,28 @@ func (g ExecGit) Prune(ctx context.Context, repo string) error {
 	_, err := g.run(ctx, repo, "worktree", "prune")
 	return err
 }
+
+// UnpushedChecker is implemented by a Git that can tell whether a clone holds
+// work that exists nowhere else. The idle-clone rule needs it and is skipped
+// without it.
+type UnpushedChecker interface {
+	// Unpushed reports local commits on no remote branch, or stashes.
+	Unpushed(ctx context.Context, repo string) (bool, error)
+}
+
+// Unpushed reports commits reachable from a local branch but from no remote
+// ref, and any stash entry. Errors read as "has unpushed work".
+func (g ExecGit) Unpushed(ctx context.Context, repo string) (bool, error) {
+	out, err := g.run(ctx, repo, "log", "--branches", "--not", "--remotes", "--oneline", "-n", "1")
+	if err != nil {
+		return true, err
+	}
+	if len(bytes.TrimSpace(out)) > 0 {
+		return true, nil
+	}
+	out, err = g.run(ctx, repo, "stash", "list")
+	if err != nil {
+		return true, err
+	}
+	return len(bytes.TrimSpace(out)) > 0, nil
+}

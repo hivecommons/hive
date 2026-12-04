@@ -1,1 +1,0 @@
-- meetings: Discord speech plays again - bump the bundled Quorum to v0.7.1 so its Opus buffers stay inside their own heap allocations (a decoder per speaker could abort the module and silence Betty)
