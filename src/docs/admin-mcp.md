@@ -1026,6 +1026,7 @@ The audit log cannot tell an assistant-mediated write from a dashboard action.
 | Plans                        | `plan.propose`, `plan.approve`, `plan.reject`                                                                                                                                                                                           |
 | Governor                     | `governor.feature_settings`, `governor.general_settings`, `governor.thresholds`, `governor.threshold_scaling`                                                                                                                           |
 | Issue filter                 | `project.issue_filter`                                                                                                                                                                                                                  |
+| Project repositories and upstream watch | `project.repos`, `upstream_watch` |
 | Sentinel                     | `sentinel.settings`                                                                                                                                                                                                                     |
 | Label-driven approval        | `governor.label_driven`                                                                                                                                                                                                                 |
 | Stale contributor PRs        | `governor.stage_labels`                                                                                                                                                                                                                 |
@@ -1176,6 +1177,18 @@ repository scope that gains a repository or is cleared (every repository),
 more budget or a shorter cooldown, and joining the contributor-first lane.
 `write_confirm` refuses if any named field changed after the preview. The
 endpoint records a `config_agent_general` audit entry naming you.
+
+`project.repos` accepts `add` and `remove` lists. Its preview shows the
+resulting list; confirmation checks GitHub App access for each addition before
+saving. The primary repository cannot be removed without selecting another
+primary first. Removing a repository also removes its upstream watch entry.
+
+`upstream_watch` accepts `enabled`, `interval` (a duration such as `6h`), and
+`repos`, a map of repository names to partial entries or `null` to remove an
+entry. Entries accept `upstream`, `sources`, `pr_labels`, `max_issues_per_run`,
+`label`, and `start_from`. A repository must already belong to the project.
+Both operations require owner access, audit their saves, and refuse a
+confirmation if the settings read by the preview have changed.
 
 The issue filter and Sentinel operations change the same settings as
 Settings → Labels and Settings → Security, through the endpoints those tabs

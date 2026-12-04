@@ -549,6 +549,12 @@ type confirmResultOp interface {
 	ConfirmResult(ctx context.Context, args map[string]any, provider Provider) (any, error)
 }
 
+// confirmPreflightOp performs checks that must happen only after confirmation
+// and before the write, using the same authenticated transport.
+type confirmPreflightOp interface {
+	ConfirmPreflight(ctx context.Context, args map[string]any, client WriteClient) error
+}
+
 func (h *Handler) PreviewWrite(ctx context.Context, args map[string]any) (any, error) {
 	if !h.writesUsable() {
 		return nil, h.writesDisabledErr()
@@ -650,6 +656,11 @@ func (h *Handler) ConfirmWrite(ctx context.Context, args map[string]any) (any, e
 		}
 		if pending.Preview.StateFingerprint == "" || current != pending.Preview.StateFingerprint {
 			return nil, ErrConfirmationStale
+		}
+	}
+	if preflight, ok := op.(confirmPreflightOp); ok {
+		if err := preflight.ConfirmPreflight(ctx, pending.Args, h.WriteClient); err != nil {
+			return nil, err
 		}
 	}
 	result, err := h.WriteClient.ExecuteWrite(ctx, pending.Preview.Request)
