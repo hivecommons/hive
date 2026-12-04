@@ -409,7 +409,7 @@ func TestSelfServiceAPIOwnershipProof(t *testing.T) {
 			t.Fatalf("status = %d body %s", rec.Code, rec.Body.String())
 		}
 		body := decodeError(t, rec)
-		if body["repo"] != "alice/readonly" || !strings.Contains(body["error"], "alice/readonly") {
+		if body["reason"] != selfServiceReasonNotAdmin || body["repo"] != "alice/readonly" || !strings.Contains(body["error"], "alice/readonly") {
 			t.Fatalf("refusal does not name the repo: %v", body)
 		}
 		if !strings.Contains(env.logs.String(), "reason="+selfServiceRefusedNotAdmin) {
@@ -418,8 +418,16 @@ func TestSelfServiceAPIOwnershipProof(t *testing.T) {
 	})
 	t.Run("unknown repo refused", func(t *testing.T) {
 		rec := env.register(t, selfServiceTestUser, `{"name":"lab","repos":["alice/missing"]}`)
-		if rec.Code != http.StatusForbidden || decodeError(t, rec)["repo"] != "alice/missing" {
+		body := decodeError(t, rec)
+		if rec.Code != http.StatusForbidden || body["repo"] != "alice/missing" {
 			t.Fatalf("status = %d body %s", rec.Code, rec.Body.String())
+		}
+		// A 404 from a scopeless token is not proof of a missing admin role.
+		if body["reason"] != selfServiceReasonUnverifiable || strings.Contains(body["error"], "is not an admin") || !strings.Contains(body["error"], "could not verify") {
+			t.Fatalf("unverifiable repo reported as a verdict: %v", body)
+		}
+		if !strings.Contains(env.logs.String(), "reason="+selfServiceRefusedUnverifiable) {
+			t.Fatal("no unverifiable audit line")
 		}
 	})
 	t.Run("no stored token", func(t *testing.T) {
@@ -760,5 +768,26 @@ func TestSelfServiceRegistrationEnabledParsing(t *testing.T) {
 	t.Setenv(selfServiceExpiryEnv, "48h")
 	if selfServiceExpiry() != 2*selfServiceExpiryDefault {
 		t.Fatal("expiry env override ignored")
+	}
+}
+
+func TestSelfServiceStoredTokenRefusal(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		res        selfServiceRepoAdminResult
+		wantReason string
+		wantInMsg  string
+	}{
+		{"verdict", selfServiceRepoAdminResult{status: http.StatusOK, permissionsReported: true}, selfServiceReasonNotAdmin, "is not an admin of o/r"},
+		{"role hidden", selfServiceRepoAdminResult{status: http.StatusOK}, selfServiceReasonUnverifiable, "did not report your permissions"},
+		{"private repo 404", selfServiceRepoAdminResult{status: http.StatusNotFound}, selfServiceReasonUnverifiable, "HTTP 404"},
+		{"sso", selfServiceRepoAdminResult{status: http.StatusForbidden, ssoRequired: true}, selfServiceReasonUnverifiable, "single sign-on"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reason, msg := selfServiceStoredTokenRefusal("o/r", tc.res)
+			if reason != tc.wantReason || !strings.Contains(msg, tc.wantInMsg) {
+				t.Fatalf("reason=%q msg=%q", reason, msg)
+			}
+		})
 	}
 }

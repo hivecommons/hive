@@ -43,6 +43,8 @@ type Scheduler struct {
 	agentsMdWarned            sync.Map
 	auditFunc                 AuditFunc
 	advisoryFunc              AdvisoryFunc
+	classifierAdvisoryFunc    ClassifierAdvisoryFunc
+	classifierVerdicts        classifierVerdictCache
 	classifierUnavailableFunc func(error)
 	// classifierBlockedKickFunc is told the agent whose kick fail-closed
 	// withheld while the classifier was failing, so the dashboard alert can

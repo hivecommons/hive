@@ -1,0 +1,1 @@
+- Required-check activity (`ci_activity`) now ignores a newer same-name run from a foreign check suite, so a PR with a red required check is no longer promoted to stage 090 (#21002).
