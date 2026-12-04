@@ -2289,8 +2289,8 @@ func TestSweepSelfAuthoredAutoMergesInaccessibleRepo(t *testing.T) {
 			if result.Seen != 1 || result.Skipped != 1 || len(result.Merged) != 0 {
 				t.Fatalf("result = %+v, want only the held PR in the accessible repo processed", result)
 			}
-			if !strings.Contains(logs.String(), "missing") || !strings.Contains(logs.String(), "404") {
-				t.Fatalf("missing repository and 404 must be logged: %s", logs.String())
+			if !strings.Contains(logs.String(), "missing") || !strings.Contains(logs.String(), "repo-not-found") {
+				t.Fatalf("skipped missing repository must be logged: %s", logs.String())
 			}
 		})
 	}

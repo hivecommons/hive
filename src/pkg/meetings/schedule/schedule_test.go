@@ -752,16 +752,18 @@ func TestNormalizeRejects(t *testing.T) {
 
 func TestDetectPlatform(t *testing.T) {
 	cases := map[string]string{
-		"https://meet.google.com/abc-defg-hij":        PlatformGoogleMeet,
-		"https://teams.microsoft.com/l/meetup-join/x": PlatformTeams,
-		"https://teams.live.com/meet/123":             PlatformTeams,
-		"https://us02web.zoom.us/j/123?pwd=abc":       PlatformZoom,
-		"https://zoom.us/j/1":                         PlatformZoom,
-		"https://agency.zoomgov.com/j/1":              PlatformZoom,
-		"https://discord.com/channels/1/2":            PlatformDiscord,
-		"http://meet.google.com/x":                    "",
-		"https://evil.example/meet.google.com":        "",
-		"https://meet.google.com.evil.example/abc":    "",
+		"https://meet.google.com/abc-defg-hij":           PlatformGoogleMeet,
+		"https://teams.microsoft.com/l/meetup-join/x":    PlatformTeams,
+		"https://teams.live.com/meet/123":                PlatformTeams,
+		"https://gov.teams.microsoft.us/l/meetup-join/x": PlatformTeams,
+		"https://contoso.teams.microsoft.com/meet/123":   PlatformTeams,
+		"https://us02web.zoom.us/j/123?pwd=abc":          PlatformZoom,
+		"https://zoom.us/j/1":                            PlatformZoom,
+		"https://agency.zoomgov.com/j/1":                 PlatformZoom,
+		"https://discord.com/channels/1/2":               PlatformDiscord,
+		"http://meet.google.com/x":                       "",
+		"https://evil.example/meet.google.com":           "",
+		"https://meet.google.com.evil.example/abc":       "",
 		"::":                     "",
 		"https://notzoom.us/j/1": "",
 	}
@@ -775,6 +777,65 @@ func TestDetectPlatform(t *testing.T) {
 	}
 	if g, _ := discordChannel("::"); g != "" {
 		t.Fatal("bad url")
+	}
+}
+
+// A Teams launcher page from a calendar invite is stored as the join link it
+// carries, and one that points at nothing is refused with a message naming
+// the shape to paste.
+func TestNormalizeTeamsLauncher(t *testing.T) {
+	launcher := "https://teams.microsoft.com/dl/launcher/launcher.html?url=%2F_%23%2Fl%2Fmeetup-join%2F19%3Ameeting_AAAA%40thread.v2%2F0%3Fcontext%3D%7B%22Tid%22%3A%22t%22%7D&type=meetup-join&directDl=true"
+	ev, err := normalize(Event{UID: "launch", Start: t0, JoinURL: launcher})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ev.Platform != PlatformTeams || ev.JoinURL != `https://teams.microsoft.com/l/meetup-join/19:meeting_AAAA@thread.v2/0?context={"Tid":"t"}` {
+		t.Fatalf("normalized = %+v", ev)
+	}
+	if req := ev.joinRequest(); req.Platform != PlatformTeams || req.URL != ev.JoinURL {
+		t.Fatalf("join request = %+v", req)
+	}
+
+	_, err = normalize(Event{UID: "launch", Start: t0, JoinURL: "https://teams.microsoft.com/dl/launcher/launcher.html?type=meetup-join"})
+	if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "/l/meetup-join/") {
+		t.Fatalf("broken launcher err = %v", err)
+	}
+}
+
+// A recurring Teams series joins every occurrence with the same link and
+// platform, exactly like a one-off meeting.
+func TestRecurringTeamsJoinsEachOccurrence(t *testing.T) {
+	c := &clock{t: t0}
+	j := &fakeJoiner{}
+	s := newTestScheduler(t, t.TempDir(), c, j)
+	start := t0.Add(time.Hour)
+	link := "https://teams.microsoft.com/l/meetup-join/19%3ameeting_AAAA%40thread.v2/0?context=%7b%22Tid%22%3a%22t%22%7d"
+	ev := ownerAdd(t, s, ManualRequest{Title: "Weekly sync", URL: link, Start: start, End: start.Add(30 * time.Minute), RRule: "FREQ=WEEKLY;COUNT=2"})
+	if !ev.Recurring() || ev.Platform != PlatformTeams {
+		t.Fatalf("series = %+v", ev)
+	}
+	for week := 0; week < 2; week++ {
+		occ := start.AddDate(0, 0, 7*week)
+		c.Set(occ.Add(-30 * time.Second))
+		if n := s.Tick(context.Background()); n != 1 {
+			t.Fatalf("week %d: joins = %d", week, n)
+		}
+		got, _ := s.Get(ev.ID)
+		if got.Status != StatusLive || got.JoinedOccurrence == nil || !got.JoinedOccurrence.Equal(occ) {
+			t.Fatalf("week %d = %+v", week, got)
+		}
+		// The occurrence ends, so the series is scheduled again for the next.
+		s.OnMeeting(j.set(got.MeetingID, meetings.StateEnded))
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if len(j.joins) != 2 {
+		t.Fatalf("joins = %d", len(j.joins))
+	}
+	for i, req := range j.joins {
+		if req.URL != link || req.Platform != PlatformTeams {
+			t.Errorf("join %d = %+v", i, req)
+		}
 	}
 }
 

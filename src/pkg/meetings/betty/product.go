@@ -46,6 +46,7 @@ const (
 
 	briefMeetings = "The hive joins Google Meet, Microsoft Teams and Zoom links and Discord voice channels, takes notes and answers as the meeting attendee. " +
 		"The owner sends it from Meetings in the dashboard, or adds the hive's address to a calendar invite. " +
+		"A recurring meeting is joined at each occurrence. " +
 		"Zoom now refuses web-client bots; the desktop companion lets the attendee follow a call from a participant's computer."
 
 	briefPositioning = "The docs call these comparisons, not competitors. " +

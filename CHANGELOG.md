@@ -11,6 +11,19 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-04 (v5.436.3)
+
+### Fixed
+
+- A CONNECT tunnel that closes before sending any TLS ClientHello is now logged at info and no longer counted as a proxy violation, which stops the repeated `unclassified_error_repeated` self-report.
+- Calendar invites for Microsoft Teams meetings now join whether they are one-offs or recurring series. The invite parser accepts the Teams government-cloud hosts (`*.teams.microsoft.us`) that Quorum and Vexa already join, and rewrites Outlook's `/dl/launcher/launcher.html` page to the `/l/meetup-join/...` link it carries, so a launcher-style invite no longer reaches the join path as an unjoinable page that the meeting service refused as "unsupported". A launcher that carries no join link is refused when the meeting is added, with a message naming the link to paste instead. Betty's meeting brief also states that a recurring meeting is joined at each occurrence, so she no longer reports recurring Teams meetings as unsupported.
+
+## 2026-12-04 (v5.436.2)
+
+### Fixed
+
+- The stage tracker no longer shows an unclaimed issue as "waiting for the scanner" when an open, non-draft PR that closes it exists outside the snapshot; it reads "Covered by PR #N", matching the contributor queue.
+
 ## 2026-12-03 (v6.80.0)
 
 ### Added
