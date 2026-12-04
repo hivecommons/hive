@@ -1036,11 +1036,14 @@ const PUBLIC_POST_PATHS = ['/api/contribute/register', '/api/contribute/reissue-
 //                        (remote contributors) and refuses everything else.
 //   /mcp/knowledge       public knowledge MCP. Anonymous by design; the Go API
 //                        serves it only while the owner's switch is on.
-// Neither credential is the dashboard token and bearerTokenMatches never reads
+//   /api/webhook/github  GitHub webhook receiver. The Go handler verifies the
+//                        X-Hub-Signature-256 HMAC (or hub relay signature) over
+//                        the raw body and fails closed without a secret.
+// None of these credentials is the dashboard token and bearerTokenMatches never reads
 // the query string, so hiveTokenVerified stays false: no X-Hive-Internal.
 const PUBLIC_EXACT_POST_PATHS = [
   '/api/gh-user-auth/start', '/api/gh-user-auth/poll',
-  '/api/contribute/mcp', '/mcp/knowledge',
+  '/api/contribute/mcp', '/mcp/knowledge', '/api/webhook/github',
 ];
 app.use((req, res, next) => {
   // SECURITY (CWE-306): decide ONCE, for every method, whether this request
