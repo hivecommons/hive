@@ -1,0 +1,186 @@
+package betty
+
+import "strings"
+
+// Chit-chat (hivecommons/hive live Discord test, 2026-12-04): a farewell, an
+// apology, a greeting or a small acknowledgement is not a request. Treating
+// one as a question put a research acknowledgement in front of it and spent a
+// model call on "On farewell: Bye for now!", which read as aggressive to the
+// room ("She's still aggressive."). Such a line is now neither acknowledged
+// nor researched; only a farewell in a 1:1 meeting gets the one light goodbye,
+// and only a line that asks something else as well is answered.
+
+// chitChat is the social kind of a line that carries no request.
+type chitChat int
+
+const (
+	chitNone chitChat = iota
+	chitGreeting
+	chitFarewell
+	chitApology
+	chitThanks
+)
+
+// chitPhrases are the lines that are only social, keyed by their normalised
+// words. A line with any word outside them is a request and is answered.
+var chitPhrases = map[string]chitChat{
+	// Greetings.
+	"hi": chitGreeting, "hello": chitGreeting, "hey": chitGreeting, "yo": chitGreeting,
+	"hey there": chitGreeting, "hi there": chitGreeting, "hello there": chitGreeting,
+	"hey all": chitGreeting, "hi all": chitGreeting, "morning": chitGreeting, "greetings": chitGreeting,
+	"good morning": chitGreeting, "good afternoon": chitGreeting, "good evening": chitGreeting,
+	"how are you": chitGreeting, "how's it going": chitGreeting, "hows it going": chitGreeting,
+	"how is it going": chitGreeting, "how are things": chitGreeting, "how do you do": chitGreeting,
+	"how are you doing": chitGreeting, "how's everything": chitGreeting, "hows everything": chitGreeting,
+	"what's up": chitGreeting, "whats up": chitGreeting, "sup": chitGreeting,
+	"nice to meet you": chitGreeting, "pleased to meet you": chitGreeting, "long time no see": chitGreeting,
+	// Farewells.
+	"bye": chitFarewell, "bye bye": chitFarewell, "goodbye": chitFarewell, "good bye": chitFarewell,
+	"see you": chitFarewell, "see ya": chitFarewell, "see you later": chitFarewell, "see you soon": chitFarewell,
+	"later": chitFarewell, "talk later": chitFarewell, "talk to you later": chitFarewell,
+	"catch you later": chitFarewell, "take care": chitFarewell, "cheers": chitFarewell,
+	"good night": chitFarewell, "goodnight": chitFarewell, "have a good one": chitFarewell,
+	"have a nice day": chitFarewell, "have a good day": chitFarewell, "signing off": chitFarewell,
+	// Apologies.
+	"sorry": chitApology, "sorry about that": chitApology, "my bad": chitApology,
+	"my apologies": chitApology, "apologies": chitApology, "pardon me": chitApology,
+	"excuse me": chitApology, "oops": chitApology,
+	// Small acknowledgements.
+	"thanks": chitThanks, "thank you": chitThanks, "thanks a lot": chitThanks,
+	"thank you very much": chitThanks, "many thanks": chitThanks, "thanks so much": chitThanks,
+	"much appreciated": chitThanks, "appreciate it": chitThanks,
+	"got it": chitThanks, "got it thanks": chitThanks, "understood": chitThanks, "noted": chitThanks,
+	"that helps": chitThanks, "thanks that helps": chitThanks, "no worries": chitThanks,
+	"you're welcome": chitThanks, "youre welcome": chitThanks, "no problem": chitThanks,
+	"cool": chitThanks, "nice": chitThanks, "great": chitThanks, "awesome": chitThanks,
+	"sounds good": chitThanks, "perfect": chitThanks, "okay": chitThanks, "ok": chitThanks,
+	"alright": chitThanks, "all right": chitThanks,
+}
+
+// chitFillers may sit at either end of a pleasantry without making it a
+// request ("oh, hello everyone", "how are you today").
+var chitFillers = map[string]bool{
+	"oh": true, "and": true, "so": true, "well": true, "just": true, "again": true,
+	"then": true, "there": true, "everyone": true, "everybody": true, "all": true,
+	"guys": true, "folks": true, "today": true, "tonight": true, "now": true,
+	"really": true, "very": true, "much": true, "a": true, "the": true,
+	// A greeting in front of another pleasantry ("hey thanks").
+	"hey": true, "hi": true, "hello": true, "yo": true,
+	"okay": true, "ok": true, "alright": true, "right": true,
+}
+
+// maxChitFillers is how many soft words are peeled off each end.
+const maxChitFillers = 2
+
+// chitChatKind classifies a line that is only social: none of its words falls
+// outside a pleasantry. A line that carries any request word is chitNone, so
+// a greeting plus a question is answered as the question it is.
+func chitChatKind(text string) chitChat {
+	w := words(text)
+	// A repeated pleasantry ("bye bye bye", "hi hi") is one pleasantry.
+	var collapsed []string
+	for _, x := range w {
+		if len(collapsed) == 0 || collapsed[len(collapsed)-1] != x {
+			collapsed = append(collapsed, x)
+		}
+	}
+	w = collapsed
+	for lead, trail := 0, 0; ; {
+		if k, ok := chitPhrases[strings.Join(w, " ")]; ok {
+			return k
+		}
+		if lead < maxChitFillers && len(w) > 1 && chitFillers[w[0]] {
+			w, lead = w[1:], lead+1
+			continue
+		}
+		if trail < maxChitFillers && len(w) > 1 && chitFillers[w[len(w)-1]] {
+			w, trail = w[:len(w)-1], trail+1
+			continue
+		}
+		return chitNone
+	}
+}
+
+// otherAddressFollow are the words that, right after another participant's
+// name, show the line is spoken to them ("Hey James, how are you?").
+var otherAddressFollow = map[string]bool{
+	"how": true, "how's": true, "hows": true, "what": true, "what's": true, "whats": true,
+	"you": true, "are": true, "is": true, "did": true, "do": true, "can": true, "could": true,
+	"would": true, "thanks": true, "thank": true, "sorry": true, "good": true, "glad": true,
+	"hope": true, "welcome": true, "about": true, "again": true, "let's": true, "lets": true,
+}
+
+// addressesOther reports whether a line that needed no name to be hers (1:1
+// mode) opens by addressing someone else in the meeting instead: a greeting
+// and/or another participant's name before any request ("Hey James, how are
+// you? I'm just-" was answered with "That was addressed to James, not me"
+// only after a spoken ack and a model call).
+func (e *Engine) addressesOther(text string) bool {
+	w := normalize(words(text))
+	if len(w) < 2 {
+		return false
+	}
+	greeted := 0
+	if greetings[w[0]] {
+		greeted = 1
+	}
+	if greeted >= len(w) {
+		return false
+	}
+	for _, name := range e.otherNames() {
+		nw := words(name)
+		if len(nw) == 0 || !hasPrefix(w[greeted:], nw) {
+			continue
+		}
+		end := greeted + len(nw)
+		if end == len(w) {
+			// "Hey James": a greeting to them, nothing more.
+			return greeted == 1
+		}
+		if separatedAfter(text, end, looseMarks) {
+			// "James, ..." / "Hey James, ..."
+			return true
+		}
+		if greeted == 1 && otherAddressFollow[strings.Trim(w[end], "'")] {
+			// "Hey James how are you"
+			return true
+		}
+	}
+	return false
+}
+
+// otherNames is the first name of every other person heard in the meeting:
+// recent speakers and the participant list. Her own names are never one.
+func (e *Engine) otherNames() []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(who string) {
+		f := words(who)
+		if len(f) == 0 {
+			return
+		}
+		name := normalize(f[:1])[0]
+		if len(name) < minPrivateNameLen || seen[name] || e.match.isName(name) {
+			return
+		}
+		seen[name] = true
+		out = append(out, name)
+	}
+	for _, l := range e.recentLines() {
+		add(l.Who)
+	}
+	for who := range e.roster {
+		add(who)
+	}
+	return out
+}
+
+// isName reports whether word (lower case) opens one of the persona's names.
+func (m *Matcher) isName(word string) bool {
+	for _, n := range m.names {
+		if len(n) > 0 && n[0] == word {
+			return true
+		}
+	}
+	return false
+}

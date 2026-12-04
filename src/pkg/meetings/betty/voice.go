@@ -50,6 +50,17 @@ type phrases struct {
 	// its account-wide rate limit is spent (no answer can be made up): the
 	// truthful line instead of the generic unsure one (fallback.go).
 	rateLimited string
+	// goodbye is the one light line for a farewell in a 1:1 meeting
+	// (chitchat.go). Empty falls back to English.
+	goodbye string
+}
+
+// goodbyeLine is the light farewell, in the persona's language.
+func (p phrases) goodbyeLine() string {
+	if p.goodbye != "" {
+		return p.goodbye
+	}
+	return localized["en"].goodbye
 }
 
 // unsourcedText is the not-sure line for an unsourced research figure.
@@ -84,6 +95,7 @@ var localized = map[string]phrases{
 		oneOnOneLeave: "Others have joined - say my name when you need me.",
 		pausedAck:     "Got it, I'm listening.",
 		rateLimited:   "My model access is rate-limited for a few minutes, let me use what I have.",
+		goodbye:       "Bye for now!",
 	},
 	"es": {
 		acks:          []string{"Déjame revisarlo.", "Un segundo.", "Lo averiguo.", "A ver."},
@@ -95,6 +107,7 @@ var localized = map[string]phrases{
 		oneOnOneLeave: "Se ha unido más gente; di mi nombre cuando me necesites.",
 		pausedAck:     "De acuerdo, estoy escuchando.",
 		rateLimited:   "Mi acceso al modelo está limitado por unos minutos; usaré lo que tengo.",
+		goodbye:       "¡Hasta luego!",
 	},
 	"fr": {
 		acks:          []string{"Je vérifie.", "Un instant.", "Je vais voir.", "Voyons voir."},
@@ -106,6 +119,7 @@ var localized = map[string]phrases{
 		oneOnOneLeave: "D'autres personnes sont arrivées ; dites mon nom quand vous avez besoin de moi.",
 		pausedAck:     "C'est bon, j'écoute.",
 		rateLimited:   "Mon accès au modèle est limité pendant quelques minutes ; je vais utiliser ce que j'ai.",
+		goodbye:       "À bientôt !",
 	},
 	"de": {
 		acks:          []string{"Ich schaue kurz nach.", "Einen Moment.", "Ich finde es heraus.", "Mal sehen."},
@@ -117,6 +131,7 @@ var localized = map[string]phrases{
 		oneOnOneLeave: "Weitere Personen sind dazugekommen; sag meinen Namen, wenn du mich brauchst.",
 		pausedAck:     "Alles klar, ich höre zu.",
 		rateLimited:   "Mein Modellzugang ist für ein paar Minuten limitiert; ich nutze, was ich habe.",
+		goodbye:       "Bis bald!",
 	},
 	"pt": {
 		acks:          []string{"Deixa eu verificar.", "Só um instante.", "Vou descobrir.", "Vamos ver."},
@@ -128,6 +143,7 @@ var localized = map[string]phrases{
 		oneOnOneLeave: "Outras pessoas entraram; diga meu nome quando precisar de mim.",
 		pausedAck:     "Tudo bem, estou ouvindo.",
 		rateLimited:   "Meu acesso ao modelo está limitado por alguns minutos; vou usar o que tenho.",
+		goodbye:       "Até logo!",
 	},
 	"it": {
 		acks:          []string{"Controllo subito.", "Un attimo.", "Lo scopro.", "Vediamo."},
@@ -139,6 +155,7 @@ var localized = map[string]phrases{
 		oneOnOneLeave: "Sono arrivate altre persone; chiamami per nome quando ti servo.",
 		pausedAck:     "Va bene, sto ascoltando.",
 		rateLimited:   "Il mio accesso al modello ha un limite per qualche minuto; userò quello che ho.",
+		goodbye:       "A presto!",
 	},
 }
 

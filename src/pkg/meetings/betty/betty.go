@@ -137,6 +137,10 @@ type Settings struct {
 	// OneOnOne is the 1:1 mode (oneonone.go): auto, always or never. Empty
 	// is auto.
 	OneOnOne string
+	// WeatherSlot is how long a weather question that named no place waits
+	// for the speaker's next line to fill in the city
+	// (meetings.persona.weather_slot_s).
+	WeatherSlot time.Duration
 	// Companion marks a desktop companion meeting (the host's own mic): in
 	// auto mode it is always a 1:1.
 	Companion bool
@@ -179,6 +183,7 @@ func SettingsFrom(p config.ResolvedMeetingsPersona) Settings {
 		RecentWindow:      DefaultRecentWindow,
 		AckDelay:          DefaultAckDelay,
 		OneOnOne:          p.OneOnOne,
+		WeatherSlot:       time.Duration(p.WeatherSlotS) * time.Second,
 	}
 }
 
@@ -212,6 +217,9 @@ func (s Settings) withDefaults() Settings {
 	}
 	if s.RecentWindow <= 0 {
 		s.RecentWindow = d.RecentWindow
+	}
+	if s.WeatherSlot <= 0 {
+		s.WeatherSlot = d.WeatherSlot
 	}
 	return s
 }
@@ -321,6 +329,9 @@ type Engine struct {
 	roster       map[string]bool
 	oneOnOne     bool
 	modeSwitchAt time.Time
+	// weather is the pending weather question waiting for its place
+	// (direct_weather.go).
+	weather weatherSlot
 }
 
 type timedLine struct {
