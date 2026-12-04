@@ -11,6 +11,15 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-04 (v5.441.6)
+
+### Fixed
+
+- The semantic prompt-injection classifier no longer files a new advisory bead every time it blocks the same input ([#21456](https://github.com/hivecommons/hive/issues/21456), [#21457](https://github.com/hivecommons/hive/pull/21457)). Identical blocks (same rule, action, source thread and text hash) now update the open advisory's occurrence count and last-seen time; the advisory names its source thread and carries notes, detail and an `external_ref`, so a closed one is still usable knowledge instead of drowning the closed-bead pool; and an identical text that was already blocked is not re-scored for an hour. The block itself is unchanged.
+- Required-check activity (`ci_activity`) now ignores a newer same-name run from a foreign check suite, so a PR with a red required check is no longer promoted to stage 090 (#21002).
+- Permissions watcher: chown EPERM failures beyond a small per-path budget are folded into the per-tick summary and not retried, ending thousands of WARN lines under .gemini/antigravity-cli/log (#21429).
+- Self-hosted hive registration no longer tells an org owner they are not an admin when GitHub simply hid the repo from their sign-in token (private or org-restricted repos). The dashboard now says it could not verify the role and what to do, and keeps "not an admin" for a real GitHub verdict.
+
 ## 2026-12-04 (v5.441.5)
 
 ### Fixed
