@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-04 (v5.442.0)
+
+### Added
+
+- Betty now holds a real design conversation when asked to design a Hive Commons feature. Design requests ("design a feature ...", "help me think it through", "what are the risks", "what should we build first", "summarize the design we agreed") reason with the recent discussion instead of answering from retrieval with "I'm not sure": a design turn sees a bounded window of the last turns (`meetings.persona.design_context_turns`, default 12, `HIVE_MEETINGS_PERSONA_DESIGN_CONTEXT_TURNS`), proposes options with trade-offs and a recommendation, states assumptions, and keeps a running design notes block that updates each turn and answers "what did we agree". A design request no longer creates a Spektacular session or action draft unless the person explicitly asks for one ("start a spek session", "draft a design"). Spoken answers clip at a word boundary instead of mid-word ("so permissio…"), and a farewell that mixes thanks with "that's enough for today" is small talk, with no acknowledgement and no model call (live 1:1 design battery, 2026-12-04).
+
+### Changed
+
+- refactor: collapse betty small-talk classifiers into one (#21439)
+
 ## 2026-12-04 (v5.441.6)
 
 ### Fixed
