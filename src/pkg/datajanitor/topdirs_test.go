@@ -87,3 +87,67 @@ func TestTopDirsCephCountsAndDepth(t *testing.T) {
 		}
 	}
 }
+
+func TestDirectoryRuleAttribution(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "tree", "child")
+	pattern := filepath.Join(root, "tree")
+	tests := []struct {
+		name     string
+		settings Settings
+		want     string
+	}{
+		{"cache unit", Settings{CacheRetention: time.Hour, CacheUnits: []CacheUnit{{Glob: pattern}}}, RuleCaches},
+		{"temporary", Settings{TmpRetention: time.Hour, TmpDirs: []string{pattern}}, RuleTmp},
+		{"logs", Settings{LogRetention: time.Hour, LogDirs: []string{pattern}}, RuleLogs},
+		{"transcripts", Settings{TranscriptRetention: time.Hour, TranscriptDirs: []string{pattern}}, RuleTranscripts},
+		{"codex", Settings{CodexSessionRetention: time.Hour, CodexSessionDirs: []string{pattern}}, RuleCodex},
+		{"referenced", Settings{TmpRetention: time.Hour, TmpDirs: []string{pattern}, ReferencedPrefix: []string{path}}, ""},
+		{"disabled", Settings{TmpDirs: []string{pattern}}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.settings.DataRoot = root
+			if got := directoryRule(tt.settings, path); got != tt.want {
+				t.Fatalf("directoryRule() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestTopDirsLimitsAndOrdersResults(t *testing.T) {
+	root := t.TempDir()
+	for i := range 12 {
+		name := filepath.Join(root, string(rune('a'+i)))
+		if err := os.Mkdir(name, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := topDirs(Settings{DataRoot: root}, false)
+	if len(got) != 10 {
+		t.Fatalf("got %d directories, want 10", len(got))
+	}
+	for i, d := range got {
+		if want := string(rune('a' + i)); d.Path != want || d.Files != 0 || d.Partial {
+			t.Fatalf("entry %d = %+v, want complete empty %s", i, d, want)
+		}
+	}
+}
+
+func TestTopDirsCephCappedAndInvalidCounts(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"a", "b"} {
+		if err := os.Mkdir(filepath.Join(root, name), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := getxattr
+	t.Cleanup(func() { getxattr = old })
+	getxattr = func(path, name string, dest []byte) (int, error) {
+		return copy(dest, "-1"), nil
+	}
+	got := topDirs(Settings{DataRoot: root, WalkMaxFiles: 1}, true)
+	if len(got) != 1 || got[0].Path != "a" || got[0].Files != 0 || !got[0].Partial {
+		t.Fatalf("capped Ceph result = %+v", got)
+	}
+}
