@@ -337,3 +337,33 @@ func TestRunRotationCheck_UnknownBackendUntouched(t *testing.T) {
 		t.Errorf("agent on unmapped backend mutated: paused=%v override=%q", proc.Paused, proc.BackendOverride)
 	}
 }
+
+// #21342: with every probed provider exhausted, a configured fallback ladder
+// target that has no probe is used instead of stranding, with its model.
+func TestRunRotationCheck_FallbackLadderBeforeStrand(t *testing.T) {
+	h := newRotationHarness(t)
+	h.cfg.Governor.Rotation.FallbackLadder = []config.RotationFallbackTarget{
+		{Backend: "muse", Model: "muse-spark-1.3-contributor"},
+		{Backend: "opencode", Model: "opencode/hy4-flash-free"},
+	}
+	h.rotMgr = rotation.NewManager(h.cfg.Governor.Rotation)
+	h.exhaust("anthropic")
+	h.exhaust("openai")
+
+	h.run(t)
+
+	proc := h.status(t, "quality")
+	if proc.Paused {
+		t.Fatal("agent was stranded although the fallback ladder had a target")
+	}
+	if proc.BackendOverride != "muse" {
+		t.Errorf("BackendOverride = %q, want %q", proc.BackendOverride, "muse")
+	}
+	if proc.ModelOverride != "muse-spark-1.3-contributor" {
+		t.Errorf("ModelOverride = %q, want %q", proc.ModelOverride, "muse-spark-1.3-contributor")
+	}
+	a, ok := h.rotMgr.FallbackFor("quality")
+	if !ok || a.OrigBackend != "claude" || a.Index != 0 {
+		t.Errorf("FallbackFor = %+v, %v; want rung 0 from claude", a, ok)
+	}
+}
