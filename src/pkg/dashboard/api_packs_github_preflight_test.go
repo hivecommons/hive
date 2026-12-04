@@ -215,3 +215,49 @@ func TestPackPreflightWithoutGitHubApp(t *testing.T) {
 		t.Fatalf("no App configured should only report tier notes: %+v", resp)
 	}
 }
+
+func TestPackPreflightMissingPermissionUserAccountNamesBothSteps(t *testing.T) {
+	oldProbe := installationPermissionProbe
+	t.Cleanup(func() { installationPermissionProbe = oldProbe })
+	installationPermissionProbe = func(context.Context, *ghpkg.AppAuth) (*ghpkg.InstallationInfo, error) {
+		return &ghpkg.InstallationInfo{
+			InstallationID: 156191969, Account: "testorg", AccountType: "User", AppSlug: "my-hive",
+			Permissions: map[string]string{"metadata": "read"},
+		}, nil
+	}
+	srv := newFullServer(t)
+	srv.deps.GHAppAuth = &ghpkg.AppAuth{}
+	srv.deps.Config.Governor.LiteLLM.Endpoint = "http://litellm:4000"
+	srv.deps.Config.Governor.LiteLLM.DefaultModel = "m"
+	srv.deps.Config.Project.Forge = config.ForgeGitHub
+	srv.deps.Config.Project.Repos = []string{"git"}
+	_, resp := getPackPreflight(t, srv, "6")
+	var checked bool
+	for _, item := range resp.Unmet {
+		if item.ID != config.PackRequirementGitHubAppPermissions || !strings.Contains(item.Reason, "the App lacks `") {
+			continue
+		}
+		checked = true
+		if strings.HasPrefix(strings.TrimPrefix(item.URL, "https://github.com"), "/organizations/") {
+			t.Errorf("user-account URL uses the organization form: %s", item.URL)
+		}
+		if item.URL != "https://github.com/settings/installations/156191969" {
+			t.Errorf("URL = %q", item.URL)
+		}
+		for _, want := range []string{
+			"Permissions & events",
+			"https://github.com/settings/apps/my-hive/permissions",
+			"https://github.com/settings/installations/156191969",
+		} {
+			if !strings.Contains(item.Reason, want) {
+				t.Errorf("reason missing %q: %s", want, item.Reason)
+			}
+		}
+		if !strings.Contains(item.Settings, "Developer settings") {
+			t.Errorf("settings text does not name the App settings path: %s", item.Settings)
+		}
+	}
+	if !checked {
+		t.Fatalf("no missing-permission row: %+v", resp.Unmet)
+	}
+}
