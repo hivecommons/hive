@@ -423,6 +423,14 @@ func (e *Engine) onActionLine(l Line, trig Trigger, now time.Time) bool {
 		var t actions.Type
 		t, subject, isAction = DetectAction(trig.Rest)
 		typ = string(t)
+		if isAction && t == actions.TypeSpek && designConversationRequest(trig.Rest) {
+			// "Design a feature for X" is design collaboration, not a
+			// request to start Spektacular: it is answered conversationally
+			// and creates no Spek session or draft unless the person
+			// explicitly asks for one ("start a spek session", "draft a
+			// design") (design.go).
+			isAction = false
+		}
 	}
 	e.act.mu.Lock()
 	ask := e.act.ask
