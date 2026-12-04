@@ -845,13 +845,19 @@ func (s *session) onSignal(ctx context.Context, sig ResearchSignal) {
 		s.update(it, ResearchRunning, text)
 	case SignalComplete:
 		it.Summary = text
+		it.Truncated, it.TruncatedReason = sig.Truncated, sig.TruncatedReason
 		s.update(it, ResearchDone, text)
 		if !it.Posted {
 			it.Posted = true
 			summary := text
+			res := betty.ResearchResult{Truncated: sig.Truncated, TruncatedReason: sig.TruncatedReason, TruncatedLimit: sig.TruncatedLimit}
 			if summary == "" && len(it.Findings) > 0 {
+				// A finding stands in for the missing summary; a "no
+				// summary" flag does not describe it.
 				summary = it.Findings[len(it.Findings)-1]
+				res = betty.ResearchResult{}
 			}
+			res.Summary = summary
 			if it.Betty && s.persona != nil {
 				// Exactly one follow-up, restyled by the persona off the
 				// session goroutine; it comes back as a persona reply. Its
@@ -862,7 +868,7 @@ func (s *session) onSignal(ctx context.Context, sig ResearchSignal) {
 				if it.HeardAt != nil {
 					latency = s.now().Sub(*it.HeardAt)
 				}
-				s.persona.FollowUpInAt(it.Query, summary, it.Voice, latency)
+				s.persona.FollowUpResult(it.Query, res, it.Voice, latency)
 			} else {
 				text := fmt.Sprintf("Research on %q: %s", it.Query, summary)
 				s.send(ctx, &line{rep: own(TriggerResearch, betty.KindChat, text, betty.SourceResearch), text: text})

@@ -211,7 +211,18 @@ var (
 	}
 )
 
-// researchGapReason classifies a research follow-up: a truncated summary is
+// researchResultGapReason classifies a research result: the research
+// agent's structured truncation flag wins, and only an unflagged result falls
+// back to classifying its summary's text (researchGapReason).
+func researchResultGapReason(res ResearchResult) GapReason {
+	if res.Truncated {
+		return ReasonResearchTruncated
+	}
+	return researchGapReason(res.Summary)
+}
+
+// researchGapReason classifies a research follow-up's text, the fallback for
+// a result with no structured truncation flag: a truncated summary is
 // a pipeline defect, a "found nothing" summary is a knowledge gap, and a
 // usable summary is no gap at all.
 func researchGapReason(summary string) GapReason {

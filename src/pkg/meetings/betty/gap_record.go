@@ -115,15 +115,16 @@ func (e *Engine) recordProviderFailure(p *pending, err error) {
 }
 
 // recordResearchGap records a research follow-up that carried no usable
-// answer: a truncated or empty summary is a pipeline defect, an explicit
-// "could not find" is a knowledge gap. The text is the research summary, not
-// the meeting transcript.
-func (e *Engine) recordResearchGap(query, summary string, voice bool) {
+// answer: a result the research agent flagged as truncated, or a truncated or
+// empty summary, is a pipeline defect, an explicit "could not find" is a
+// knowledge gap. The text is the research summary, not the meeting
+// transcript.
+func (e *Engine) recordResearchGap(query string, res ResearchResult, voice bool) {
 	if e.d.Gaps == nil {
 		return
 	}
 	query = strings.TrimSpace(query)
-	reason := researchGapReason(summary)
+	reason := researchResultGapReason(res)
 	if query == "" || reason == "" {
 		return
 	}

@@ -142,7 +142,7 @@ func TestEngineRecordsResearchTruncation(t *testing.T) {
 	}
 	filer := &countingGapFiler{ref: "https://github.com/o/r/issues/3"}
 	e := New(testSettings(), Deps{Gaps: store, GapFiler: filer})
-	e.recordResearchGap("what sources do you have?", "The research summary came through cut off", true)
+	e.recordResearchGap("what sources do you have?", ResearchResult{Summary: "The research summary came through cut off"}, true)
 	waitFor(t, "the pipeline gap", func() bool {
 		g := store.List()
 		return len(g) == 1 && g[0].Status == GapFiled
@@ -150,6 +150,45 @@ func TestEngineRecordsResearchTruncation(t *testing.T) {
 	g := store.List()[0]
 	if g.Reason != ReasonResearchTruncated || g.Kind != "voice" {
 		t.Fatalf("gap %+v", g)
+	}
+}
+
+// A result the research agent flagged as truncated is a pipeline defect even
+// when its summary reads as a complete answer (hivecommons/hive#21358).
+func TestEngineRecordsFlaggedResearchTruncation(t *testing.T) {
+	store, err := NewGapStore(GapStoreOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	filer := &countingGapFiler{ref: "https://github.com/o/r/issues/4"}
+	e := New(testSettings(), Deps{Gaps: store, GapFiler: filer})
+	e.recordResearchGap("what sources do you have?", ResearchResult{
+		Summary: "Betty can read the meeting notes and the docs.", Truncated: true, TruncatedReason: "length_ceiling", TruncatedLimit: 500,
+	}, false)
+	waitFor(t, "the pipeline gap", func() bool {
+		g := store.List()
+		return len(g) == 1 && g[0].Status == GapFiled
+	})
+	if g := store.List()[0]; g.Reason != ReasonResearchTruncated || g.Kind != "chat" {
+		t.Fatalf("gap %+v", g)
+	}
+}
+
+func TestResearchResultGapReasonFlagFirst(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		res  ResearchResult
+		want GapReason
+	}{
+		{"flagged, complete text", ResearchResult{Summary: "The docs list three sources.", Truncated: true, TruncatedReason: "length_ceiling"}, ReasonResearchTruncated},
+		{"flagged, no text", ResearchResult{Truncated: true, TruncatedReason: "no_summary"}, ReasonResearchTruncated},
+		{"unflagged, cut off mid-sentence", ResearchResult{Summary: "The research summary came through cut off at the point where the"}, ReasonResearchTruncated},
+		{"unflagged, found nothing", ResearchResult{Summary: "I couldn't find anything on that."}, ReasonNoSource},
+		{"unflagged, usable", ResearchResult{Summary: "The docs list three sources."}, ""},
+	} {
+		if got := researchResultGapReason(tc.res); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }
 
