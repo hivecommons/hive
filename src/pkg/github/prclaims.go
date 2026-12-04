@@ -930,7 +930,7 @@ func claimsFromPR(pr *gh.PullRequest, repo string, identity HiveIdentity, now ti
 	// (issueFromPRBranch): its trailing number is the version it bumps.
 	referencedRefs := ParseReferencedIssues(text, repo)
 	if len(refs) == 0 {
-		if n, ok := issueFromPRBranch(pr); ok && !referencesIssueNumber(referencedRefs, n) {
+		if n, ok := issueFromPRBranch(pr); ok && !referencesIssueNumber(referencedRefs, n) && !namesNumberInOtherRepo(text, repo, n) {
 			refs = []ClaimedRef{{Repo: repo, Issue: n}}
 			refsAreClosing = false
 		}

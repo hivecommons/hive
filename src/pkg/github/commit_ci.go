@@ -637,7 +637,9 @@ func EvaluateCommitCI(ctx context.Context, client *gh.Client, owner, repo, sha s
 		}
 	}
 
-	for _, cr := range latestCheckRunsForPR(allCheckRuns, opts.PRNumber) {
+	// checkRunsForPR above already dropped the foreign runs that must not hide
+	// a required red; a non-required check keeps the newest run of any suite.
+	for _, cr := range latestCheckRunsByNameAndApp(allCheckRuns) {
 		name := cr.GetName()
 		st.Evidence++
 		seen[name] = true

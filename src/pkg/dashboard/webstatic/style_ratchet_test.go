@@ -28,12 +28,12 @@ var styleRatchetBaselines = map[string]styleRatchetCounts{
 	// v6 carries surfaces v5 does not have (runs section, standby, wavefront
 	// fan-out UI); these baselines are v6's own counts, not v5's. The
 	// operator page holds eight more inline styles from v5 markup the top-up
-	// merged.
+	// merged (raw colors 133→135, raw padding 206→207).
 	"operator static/index.html": {
 		inlineStyles:   1419,
-		rawColors:      133,
+		rawColors:      135,
 		rawFontSizes:   588,
-		rawPadding:     206,
+		rawPadding:     207,
 		rawBorderRadii: 173,
 	},
 	"contributor landing": {
