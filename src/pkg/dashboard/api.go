@@ -619,6 +619,8 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	s.registerIoscanClassifierOutcomeRoutes()
 	// Read-only session taint view (#20799, api_session_taint.go).
 	s.registerSessionTaintRoutes()
+	// scanner.autoscale Settings control (#21296, api_config_scanner.go).
+	s.registerScannerConfigRoutes()
 }
 
 var (

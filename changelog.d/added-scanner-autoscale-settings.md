@@ -1,0 +1,1 @@
+- Settings → Review Gate → Reviewers now has a *Scale scanners with the backlog* control for `scanner.autoscale` (owner only), backed by `GET`/`PUT /api/config/scanner`, which clamps `max` to the replica cap, rejects `min` above `max` with a clear 400 and shows the live `/api/status.scannerAutoscale` state (#21296).
