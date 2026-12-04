@@ -162,17 +162,6 @@ func (s *HubServer) ownershipChecker() *selfServiceOwnershipChecker {
 	return defaultSelfServiceOwnershipChecker()
 }
 
-// repoAdmin reports whether token's user has permissions.admin on owner/repo.
-// A 401, 403 or 404 means "no" (GitHub answers 404 for a private repo the
-// token cannot see); any other non-2xx is an error, reported by status only so
-// nothing GitHub echoes back can reach a log or a response. The RFC requires
-// admin specifically; maintain is not accepted (unlike the lite-enrollment
-// check, which has different stakes).
-func (c *selfServiceOwnershipChecker) repoAdmin(ctx context.Context, token, owner, repo string) (bool, error) {
-	res, err := c.repoAdminDetail(ctx, token, owner, repo)
-	return res.admin, err
-}
-
 // selfServiceRepoAdminResult is what one read-only ownership call learned.
 // repoAdmin uses only admin; the github-user-token proof
 // (selfservice_v1_proof.go) uses the rest to say why a proof failed.
