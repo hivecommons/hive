@@ -103,7 +103,32 @@ const (
 	// weatherSlotMaxWords bounds a line read as the place a pending weather
 	// question asked for: "Carmel, New York", not a new request.
 	weatherSlotMaxWords = 8
+	// weatherQueryPrefix opens the rewritten query the direct weather source
+	// matches: "weather in <place>".
+	weatherQueryPrefix = "weather in "
 )
+
+// weatherSlotLeadIn is what may introduce the place in an answer to "Which
+// city or town do you mean?": "I'm in Raleigh", "I live in Berlin", "it's
+// Carmel", "actually make that Carmel". Only the lead-in is dropped, so the
+// query is "weather in raleigh north carolina", never "weather in i'm in
+// raleigh north carolina" (which the Open-Meteo geocoder cannot find).
+var weatherSlotLeadIn = regexp.MustCompile(`(?i)^(?:(?:i'm|i am|i live|we're|we are|we live)\s+(?:in|at|from|near)\s+|(?:it's|it is|its)\s+|(?:actually\s+)?(?:make that)\s+|actually\s+|(?:in|at|near|from)\s+)+`)
+
+// placeFromSlot extracts the place from the answer to the weather place
+// question, dropping any lead-in. An answer that is only a lead-in keeps its
+// words, so a caller never rewrites the query to nothing.
+func placeFromSlot(text string) string {
+	place := strings.Join(words(text), " ")
+	if place == "" {
+		return ""
+	}
+	stripped := strings.TrimSpace(weatherSlotLeadIn.ReplaceAllString(place, ""))
+	if stripped == "" {
+		return place
+	}
+	return strings.Join(strings.Fields(stripped), " ")
+}
 
 // weatherSlot is the one pending weather question waiting for its place: who
 // asked and when.
@@ -135,7 +160,7 @@ func (e *Engine) weatherFill(l Line, trig *Trigger, now time.Time) bool {
 		return false
 	}
 	e.weather = weatherSlot{}
-	trig.Rest = "weather in " + strings.TrimSpace(trig.Rest)
+	trig.Rest = weatherQueryPrefix + placeFromSlot(trig.Rest)
 	return true
 }
 
