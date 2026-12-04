@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-04 (v6.80.1)
+
+### Changed
+
+- v6 carries v5's changes up to bc4f6c83a (the straight v5 to v6 top-up): scanner-lane autoscaling from its unclaimed backlog, the opt-in `network.tunnel_egress` allow/deny policy for egress the proxy does not inspect, token-accounting knobs under `tokens.wire_ledger`, the `data.janitor` size-guard file count plus delete throttling and an emergency retention override, contributor announcements that record their author, and the auth-failover rotation check. The v5 release sections themselves are carried into `CHANGELOG.md` below v6's.
+
+### Fixed
+
+- The auto-merge sweeps now skip a configured repository that GitHub reports as not found instead of failing the whole pass and raising a repeated self-report.
+- The Node proxy now lets signed GitHub webhook deliveries to /api/webhook/github through to the Go API instead of answering 401, so webhooks no longer fall back to polling.
+
 ## 2026-12-04 (v5.436.3)
 
 ### Fixed
