@@ -1762,7 +1762,7 @@ func (c *Client) createIssue(ctx context.Context, req CreateIssueRequest) (Creat
 	// (#7153). Checked before the dedupe lookup so a malformed title never
 	// becomes the thing future filings dedupe against.
 	if err := validateIssueTemplateFilled(title, body); err != nil {
-		return CreateIssueResult{}, fmt.Errorf("CreateIssue: %w", err)
+		return CreateIssueResult{}, fmt.Errorf("CreateIssue: %w", permanentIssueRequestErrorf("%v", err))
 	}
 	if leak, ok := c.scanCanaryText(title+"\n"+body, "hive-open-issue:"+repo); ok {
 		if c.canaryFailClosed {
