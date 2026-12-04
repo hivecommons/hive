@@ -144,6 +144,9 @@ type Settings struct {
 	// Companion marks a desktop companion meeting (the host's own mic): in
 	// auto mode it is always a 1:1.
 	Companion bool
+	// DesignTurns is how many recent substantive turns a design request
+	// sees (meetings.persona.design_context_turns).
+	DesignTurns int
 }
 
 // Engine timing defaults beyond the persona config.
@@ -184,6 +187,7 @@ func SettingsFrom(p config.ResolvedMeetingsPersona) Settings {
 		AckDelay:          DefaultAckDelay,
 		OneOnOne:          p.OneOnOne,
 		WeatherSlot:       time.Duration(p.WeatherSlotS) * time.Second,
+		DesignTurns:       p.DesignContextTurns,
 	}
 }
 
@@ -220,6 +224,12 @@ func (s Settings) withDefaults() Settings {
 	}
 	if s.WeatherSlot <= 0 {
 		s.WeatherSlot = d.WeatherSlot
+	}
+	if s.DesignTurns <= 0 {
+		s.DesignTurns = d.DesignTurns
+	}
+	if s.DesignTurns <= 0 {
+		s.DesignTurns = DefaultDesignContextTurns
 	}
 	return s
 }
@@ -336,6 +346,9 @@ type Engine struct {
 	// weather is the pending weather question waiting for its place
 	// (direct_weather.go).
 	weather weatherSlot
+	// design is the meeting's design conversation: its recent turns and
+	// running notes (design.go).
+	design designState
 }
 
 type timedLine struct {

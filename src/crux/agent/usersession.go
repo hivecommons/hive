@@ -338,8 +338,14 @@ func (r *UserSessionRuntime) launchArgv(spec crux.UserSessionSpec) ([]string, er
 	if err != nil {
 		return nil, fmt.Errorf("%s is not installed on this spoke", v.binary)
 	}
+	// Fixed, hive-chosen vendor flags go before any resume words and are never
+	// taken from the caller-supplied resume command.
+	base := []string{bin}
+	if v.id == "codex" {
+		base = append(base, "-c", codexNoDaemonConfig)
+	}
 	if spec.ResumeCommand == "" {
-		return []string{bin}, nil
+		return base, nil
 	}
 	if !userSessionResumeCmdPattern.MatchString(spec.ResumeCommand) {
 		return nil, fmt.Errorf("resume command rejected")
@@ -356,7 +362,7 @@ func (r *UserSessionRuntime) launchArgv(spec crux.UserSessionSpec) ([]string, er
 			return nil, fmt.Errorf("resume command rejected")
 		}
 	}
-	return append([]string{bin}, fields[1:]...), nil
+	return append(base, fields[1:]...), nil
 }
 
 // Probe reads the session's live tmux state in one call.

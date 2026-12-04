@@ -1,1 +1,0 @@
-- A caller at the shared proxy UID that claims a UID-isolated agent's name is still refused by the inference gateway, but the refusal no longer files an inference_caller_unidentified issue on the fleet. See [#21335](https://github.com/hivecommons/hive/issues/21335).

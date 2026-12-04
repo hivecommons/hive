@@ -57,7 +57,7 @@ func sandboxJobSweepMaxAge(cfg *config.Config) time.Duration {
 		if a.SandboxRuntime(cfg.AgentSandbox) != cruxconfig.SandboxRuntimeJob {
 			continue
 		}
-		if t := time.Duration(a.SandboxTimeoutS(cfg.AgentSandbox)) * time.Second; t > maxAge {
+		if t := time.Duration(a.EffectiveSandboxTimeoutS(cfg.AgentSandbox)) * time.Second; t > maxAge {
 			maxAge = t
 		}
 	}

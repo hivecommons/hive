@@ -3,6 +3,7 @@ package agent
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/hive/crux/config"
 )
 
 const (
@@ -46,19 +48,30 @@ func cloneSandboxRun(r *crux.SandboxRun) *crux.SandboxRun {
 }
 
 // buildSandboxRun turns an executor result into the run record the dashboard
-// and the token collector read.
-func buildSandboxRun(runtime string, started, ended time.Time, res SandboxKickResult, runErr error) crux.SandboxRun {
+// and the token collector read. agentName, repo and timeoutS are only used to
+// word the actionable hint on a timed-out run.
+func buildSandboxRun(runtime, agentName, repo string, timeoutS int, started, ended time.Time, res SandboxKickResult, runErr error) crux.SandboxRun {
+	phase := res.TimeoutPhase
+	if res.TimedOut && res.Sandbox.FailReason == "" && phase == "" {
+		phase = "running agent"
+	}
 	run := crux.SandboxRun{
-		Runtime:     runtime,
-		StartedAt:   started,
-		EndedAt:     ended,
-		Succeeded:   runErr == nil,
-		TimedOut:    res.TimedOut,
-		CommitCount: res.CommitCount,
-		Branch:      res.Branch,
-		Usage:       parseSandboxUsage(res.Sandbox.Stdout),
-		FailReason:  res.Sandbox.FailReason,
-		Node:        res.Sandbox.Node,
+		Runtime:      runtime,
+		StartedAt:    started,
+		EndedAt:      ended,
+		Succeeded:    runErr == nil,
+		TimedOut:     res.TimedOut,
+		Repo:         repo,
+		TimeoutPhase: phase,
+		LastAction:   res.LastAction,
+		CommitCount:  res.CommitCount,
+		Branch:       res.Branch,
+		Usage:        parseSandboxUsage(res.Sandbox.Stdout),
+		FailReason:   res.Sandbox.FailReason,
+		Node:         res.Sandbox.Node,
+	}
+	if run.TimedOut {
+		run.TimeoutHint = sandboxTimeoutHint(agentName, timeoutS, run.Duration(), phase, res.LastAction)
 	}
 	if runErr != nil {
 		run.Error = truncateRunes(runErr.Error(), sandboxRunSummaryMax)
@@ -276,4 +289,31 @@ func loadSandboxRun(workDir, agent string) (*crux.SandboxRun, error) {
 		return nil, nil
 	}
 	return &entry.Run, nil
+}
+
+// sandboxTimeoutHintMax bounds the actionable sentence kept on the run
+// record; it is shown on the agent card and copied into the audit log.
+const sandboxTimeoutHintMax = 700
+
+// SandboxTimeoutPhaseDetailMax bounds the scheduler message appended to a
+// "scheduling" timeout phase, so a long Unschedulable diagnostic cannot grow
+// the run record or the audit line without limit.
+const SandboxTimeoutPhaseDetailMax = 200
+
+// sandboxTimeoutHint turns a timed-out run into a sentence an operator can
+// act on: how long, what it was doing, the last thing it did, and the two
+// levers (raise the limit or fix the blocker).
+func sandboxTimeoutHint(agentName string, timeoutS int, elapsed time.Duration, phase, lastAction string) string {
+	phase = strings.TrimSpace(phase)
+	if phase == "" {
+		phase = "running agent"
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Timed out after %s in phase %q", elapsed.Round(time.Second), phase)
+	if lastAction != "" {
+		fmt.Fprintf(&b, "; last activity: %s", lastAction)
+	}
+	fmt.Fprintf(&b, ". Raise agents.%s.sandbox.timeout_s (currently %d s, max %d s) or agent_sandbox.timeout_s hive-wide if the work needs longer, or fix the blocker above; the next cadence retries either way.",
+		agentName, timeoutS, config.MaxSandboxTimeoutS)
+	return truncateRunes(b.String(), sandboxTimeoutHintMax)
 }

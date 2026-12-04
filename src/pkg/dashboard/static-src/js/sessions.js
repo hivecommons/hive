@@ -459,9 +459,11 @@
       dashboardSetInterval('sessions-poll', loadSessions, SESSIONS_POLL_MS);
     }
 
-    // ── Visibility: Inception (spek) shows only while sessions are enabled ──
+    // ── Visibility: Inception (spek) shows while sessions are enabled, and
+    // whenever meeting drafts wait for approval, so an approval request is
+    // reachable even with terminal sessions off (meeting-drafts.js). ──
     function sessionsApplyVisibility() {
-      const on = sessionsIsEnabled();
+      const on = sessionsIsEnabled() || (window._meetingDraftsPending || 0) > 0;
       const el = document.getElementById('sessions-section');
       if (el) el.hidden = !on;
       const nav = document.querySelector('.oc-nav-item[data-section="sessions-section"]');
@@ -471,7 +473,7 @@
       }
       if (on) {
         if (typeof refreshSectionCardShell === 'function') refreshSectionCardShell('sessions-section');
-        sessionsStartPolling();
+        if (sessionsIsEnabled()) sessionsStartPolling();
       }
     }
 

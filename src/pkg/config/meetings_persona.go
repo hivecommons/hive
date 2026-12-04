@@ -72,6 +72,10 @@ const (
 	// DefaultMeetingsPersonaWeatherSlotS is how long a weather question that
 	// named no place waits for the speaker's next line to name the city.
 	DefaultMeetingsPersonaWeatherSlotS = 60
+	// DefaultMeetingsPersonaDesignContextTurns is how many recent
+	// substantive turns a design request sees
+	// (meetings.persona.design_context_turns).
+	DefaultMeetingsPersonaDesignContextTurns = 12
 	// DefaultMeetingsPersonaGapsEnabled turns the unanswered-question
 	// feedback loop on by default.
 	DefaultMeetingsPersonaGapsEnabled = true
@@ -344,13 +348,16 @@ const (
 	// MeetingsPersonaWeatherSlotEnv sets how long (seconds) a weather
 	// question waits for its city.
 	MeetingsPersonaWeatherSlotEnv = "HIVE_MEETINGS_PERSONA_WEATHER_SLOT_S"
-	MeetingsPersonaPer10mEnv      = "HIVE_MEETINGS_PERSONA_UNPROMPTED_PER_10M"
-	MeetingsPersonaMinGapEnv      = "HIVE_MEETINGS_PERSONA_UNPROMPTED_MIN_GAP_S"
-	MeetingsPersonaPerMeetingEnv  = "HIVE_MEETINGS_PERSONA_UNPROMPTED_PER_MEETING"
-	MeetingsPersonaAnswerWaitEnv  = "HIVE_MEETINGS_PERSONA_UNPROMPTED_ANSWER_WAIT_S"
-	MeetingsPersonaMinConfEnv     = "HIVE_MEETINGS_PERSONA_UNPROMPTED_MIN_CONFIDENCE"
-	MeetingsPersonaQueueDepthEnv  = "HIVE_MEETINGS_PERSONA_UNPROMPTED_QUEUE_DEPTH"
-	MeetingsPersonaStaleEnv       = "HIVE_MEETINGS_PERSONA_UNPROMPTED_STALE_S"
+	// MeetingsPersonaDesignContextTurnsEnv sets how many recent substantive
+	// turns a design request sees (meetings.persona.design_context_turns).
+	MeetingsPersonaDesignContextTurnsEnv = "HIVE_MEETINGS_PERSONA_DESIGN_CONTEXT_TURNS"
+	MeetingsPersonaPer10mEnv             = "HIVE_MEETINGS_PERSONA_UNPROMPTED_PER_10M"
+	MeetingsPersonaMinGapEnv             = "HIVE_MEETINGS_PERSONA_UNPROMPTED_MIN_GAP_S"
+	MeetingsPersonaPerMeetingEnv         = "HIVE_MEETINGS_PERSONA_UNPROMPTED_PER_MEETING"
+	MeetingsPersonaAnswerWaitEnv         = "HIVE_MEETINGS_PERSONA_UNPROMPTED_ANSWER_WAIT_S"
+	MeetingsPersonaMinConfEnv            = "HIVE_MEETINGS_PERSONA_UNPROMPTED_MIN_CONFIDENCE"
+	MeetingsPersonaQueueDepthEnv         = "HIVE_MEETINGS_PERSONA_UNPROMPTED_QUEUE_DEPTH"
+	MeetingsPersonaStaleEnv              = "HIVE_MEETINGS_PERSONA_UNPROMPTED_STALE_S"
 	// MeetingsPersonaGapsEnabledEnv turns the unanswered-question feedback
 	// loop off or on (meetings.persona.gaps.enabled, default on).
 	MeetingsPersonaGapsEnabledEnv = "HIVE_MEETINGS_PERSONA_GAPS_ENABLED"
@@ -426,6 +433,9 @@ type MeetingsPersonaConfig struct {
 	// WeatherSlotS is how long a weather question that named no place waits
 	// for the speaker's next line to name the city (meetings.persona.weather_slot_s).
 	WeatherSlotS int `yaml:"weather_slot_s,omitempty" json:"weather_slot_s,omitempty"`
+	// DesignContextTurns is how many recent substantive turns a design
+	// request sees (meetings.persona.design_context_turns).
+	DesignContextTurns int `yaml:"design_context_turns,omitempty" json:"design_context_turns,omitempty"`
 	// Gaps is the unanswered-question feedback loop: a question the persona
 	// cannot answer is recorded as a knowledge gap and filed as work that
 	// fills it.
@@ -616,6 +626,9 @@ type ResolvedMeetingsPersona struct {
 	// WeatherSlotS is how long a weather question waits for its city, in
 	// seconds.
 	WeatherSlotS int
+	// DesignContextTurns is how many recent substantive turns a design
+	// request sees (meetings.persona.design_context_turns).
+	DesignContextTurns int
 	// Gaps is the effective unanswered-question feedback loop.
 	Gaps ResolvedMeetingsPersonaGaps
 	// Improve is the effective continual-improvement loop settings.
@@ -728,6 +741,8 @@ func (p MeetingsPersonaConfig) Resolve() ResolvedMeetingsPersona {
 		}(),
 		OneOnOne:     meetingsEnvString(MeetingsPersonaOneOnOneEnv, p.OneOnOne, DefaultMeetingsPersonaOneOnOne),
 		WeatherSlotS: meetingsEnvInt(MeetingsPersonaWeatherSlotEnv, p.WeatherSlotS, DefaultMeetingsPersonaWeatherSlotS),
+		DesignContextTurns: meetingsEnvInt(MeetingsPersonaDesignContextTurnsEnv, p.DesignContextTurns,
+			DefaultMeetingsPersonaDesignContextTurns),
 		Gaps: ResolvedMeetingsPersonaGaps{
 			Enabled: func() bool {
 				if v, ok := parseBoolEnv(MeetingsPersonaGapsEnabledEnv); ok {
@@ -869,6 +884,9 @@ func (p MeetingsPersonaConfig) Validate() error {
 	}
 	if p.Gaps.MaxRows < 0 {
 		return fmt.Errorf("meetings.persona.gaps.max_rows must not be negative (got %d)", p.Gaps.MaxRows)
+	}
+	if p.DesignContextTurns < 0 {
+		return fmt.Errorf("meetings.persona.design_context_turns must not be negative (got %d)", p.DesignContextTurns)
 	}
 	if repo := r.Gaps.IssueRepo; repo != "" && strings.Count(repo, "/") != 1 {
 		return fmt.Errorf("meetings.persona.gaps.issue_repo %q is not owner/repo", repo)

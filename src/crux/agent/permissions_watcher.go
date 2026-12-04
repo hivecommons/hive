@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -578,7 +579,7 @@ func fixEntry(path string, fi os.FileInfo, logger *slog.Logger) {
 
 	// Fix group ownership if not in the node group — all agents share this group.
 	// Also fix root-owned files (uid 0) to the dev user.
-	needsChown := false
+	needsChown, gaveUp := false, false
 	newUID := int(stat.Uid)
 	if stat.Uid == 0 {
 		newUID = DevUID
@@ -596,11 +597,21 @@ func fixEntry(path string, fi os.FileInfo, logger *slog.Logger) {
 		permWarnDedupe.clear(dedupeKey("chown", path))
 		needsChown = false
 		newUID = int(stat.Uid)
+	} else if needsChown && permChownGaveUp.skip(path, stat.Uid, stat.Gid) {
+		permUnownable.skipped(path)
+		needsChown = false
+		newUID = int(stat.Uid)
+		gaveUp = true
 	}
 	if needsChown {
 		if err := entryChown(f, newUID, NodeGID); err != nil {
-			warnDeduped(logger, "chown", "permissions watcher: chown failed", path, err)
+			if !errors.Is(err, fs.ErrPermission) || permChownGaveUp.spend(path, stat.Uid, stat.Gid) {
+				warnDeduped(logger, "chown", "permissions watcher: chown failed", path, err)
+			} else {
+				permUnownable.skipped(path)
+			}
 		} else {
+			permChownGaveUp.forget(path)
 			permWarnDedupe.clear(dedupeKey("chown", path))
 			logger.Warn("permissions watcher: fixed ownership",
 				"path", path,
@@ -610,9 +621,10 @@ func fixEntry(path string, fi os.FileInfo, logger *slog.Logger) {
 				"new_gid", NodeGID,
 			)
 		}
-	} else {
+	} else if !gaveUp {
 		// Ownership is correct (or was fixed externally): forget any recorded
 		// failure so a future regression on this path warns at WARN again.
+		permChownGaveUp.forget(path)
 		permWarnDedupe.clear(dedupeKey("chown", path))
 	}
 

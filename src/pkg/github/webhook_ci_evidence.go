@@ -698,7 +698,7 @@ func (c *Client) refetchHeadCI(ctx context.Context, t ciRefetchTarget) error {
 		options.Page = resp.NextPage
 	}
 	at := sharedWebhookTracker().now().UTC()
-	activity := prCIActivity(t.head, "github-check-runs", activityCheckRunsByNameAndApp(checkRunsOnHead(all, t.head)), &at)
+	activity := prCIActivity(t.head, "github-check-runs", activityCheckRunsForPR(checkRunsOnHead(all, t.head), t.number), &at)
 	if t.baseRef != "" {
 		pr := &PullRequest{Repo: owner + "/" + name, Number: t.number, HeadSHA: t.head, BaseRef: t.baseRef, CIActivity: activity}
 		newProtectionCollector(c).attachRequiredChecks(ctx, pr)

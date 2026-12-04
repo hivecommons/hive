@@ -12972,6 +12972,7 @@
       switch (status) {
         case 400: return server || 'The hub rejected the form; check the fields and try again.';
         case 403:
+          if (data && data.repo && data.reason === 'admin_unverifiable') return 'Not registered: ' + server;
           if (data && data.repo) return 'Not registered: ' + (server || ('your GitHub account is not an admin of ' + data.repo)) + '. Only a repository admin can register a hive for it.';
           return server || 'Not allowed: sign out and back in with GitHub, then retry.';
         case 404: return server || 'Self-service registration is turned off on this hub.';

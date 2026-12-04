@@ -106,6 +106,7 @@ const (
 	selfServiceRefusedCap            = "per_user_cap"
 	selfServiceRefusedNoToken        = "no_github_token"
 	selfServiceRefusedNotAdmin       = "not_repo_admin"
+	selfServiceRefusedUnverifiable   = "admin_unverifiable"
 	selfServiceRefusedNoGitHubLogin  = "no_github_login"
 	selfServiceRefusedOwnershipError = "ownership_check_error"
 )
@@ -159,17 +160,6 @@ func (s *HubServer) ownershipChecker() *selfServiceOwnershipChecker {
 		return s.selfServiceOwnership
 	}
 	return defaultSelfServiceOwnershipChecker()
-}
-
-// repoAdmin reports whether token's user has permissions.admin on owner/repo.
-// A 401, 403 or 404 means "no" (GitHub answers 404 for a private repo the
-// token cannot see); any other non-2xx is an error, reported by status only so
-// nothing GitHub echoes back can reach a log or a response. The RFC requires
-// admin specifically; maintain is not accepted (unlike the lite-enrollment
-// check, which has different stakes).
-func (c *selfServiceOwnershipChecker) repoAdmin(ctx context.Context, token, owner, repo string) (bool, error) {
-	res, err := c.repoAdminDetail(ctx, token, owner, repo)
-	return res.admin, err
 }
 
 // selfServiceRepoAdminResult is what one read-only ownership call learned.
@@ -644,25 +634,54 @@ func (s *HubServer) selfServiceProveOwnership(w http.ResponseWriter, r *http.Req
 	checker := s.ownershipChecker()
 	for _, repo := range repos {
 		owner, name, _ := strings.Cut(repo, "/")
-		admin, err := checker.repoAdmin(r.Context(), token, owner, name)
+		res, err := checker.repoAdminDetail(r.Context(), token, owner, name)
 		if err != nil {
 			s.auditSelfServiceRefused(login, id, selfServiceRefusedOwnershipError, "repo", repo)
 			s.logger.Warn("self-service registration: ownership check failed", "user", login, "hive", id, "repo", repo, "error", err)
 			writeJSONError(w, http.StatusBadGateway, fmt.Sprintf("could not verify your permission on %s; try again", repo))
 			return false
 		}
-		if !admin {
-			s.auditSelfServiceRefused(login, id, selfServiceRefusedNotAdmin, "repo", repo)
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusForbidden)
-			_ = json.NewEncoder(w).Encode(map[string]string{
-				"error": fmt.Sprintf("your GitHub account is not an admin of %s", repo),
-				"repo":  repo,
-			})
-			return false
+		if res.admin {
+			continue
 		}
+		reason, msg := selfServiceStoredTokenRefusal(repo, res)
+		auditReason := selfServiceRefusedNotAdmin
+		if reason == selfServiceReasonUnverifiable {
+			auditReason = selfServiceRefusedUnverifiable
+		}
+		s.auditSelfServiceRefused(login, id, auditReason, "repo", repo, "github_status", res.status)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": msg, "repo": repo, "reason": reason})
+		return false
 	}
 	return true
+}
+
+const (
+	selfServiceReasonNotAdmin     = "not_admin"
+	selfServiceReasonUnverifiable = "admin_unverifiable"
+)
+
+// selfServiceStoredTokenRefusal separates "GitHub says you are not an admin"
+// from "GitHub would not show us your role". The sign-in token carries no
+// scopes, so for a private or org-restricted repo GitHub answers 404 or omits
+// permissions; that proves nothing about the user's role and must not read as
+// a verdict.
+func selfServiceStoredTokenRefusal(repo string, res selfServiceRepoAdminResult) (reason, msg string) {
+	if res.status == http.StatusOK && res.permissionsReported {
+		return selfServiceReasonNotAdmin, fmt.Sprintf("your GitHub account is not an admin of %s", repo)
+	}
+	const fix = "This does not mean you are not an admin. Check the owner/name spelling; for a private repo or an org that restricts or requires SSO for OAuth apps, approve the Hive OAuth app for that org at github.com/settings/applications, then sign out and back in and retry"
+	switch {
+	case res.status == http.StatusForbidden && res.ssoRequired:
+		msg = fmt.Sprintf("could not verify your admin role on %s: the org requires SAML single sign-on for your sign-in token. Authorize it for the org, then retry", repo)
+	case res.status == http.StatusOK:
+		msg = fmt.Sprintf("could not verify your admin role on %s: GitHub did not report your permissions (the org restricts third-party app access). %s", repo, fix)
+	default:
+		msg = fmt.Sprintf("could not verify your admin role on %s: GitHub did not show this repo to your sign-in token (HTTP %d; a private repo looks missing without the repo scope). %s", repo, res.status, fix)
+	}
+	return selfServiceReasonUnverifiable, msg
 }
 
 // selfServiceOwnedHive loads the hive named in the path and checks login owns
