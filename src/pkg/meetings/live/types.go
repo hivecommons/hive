@@ -53,6 +53,12 @@ type ResearchSignal struct {
 	KickID string
 	Kind   string
 	Text   string
+	// Truncated is the research agent's structured flag that a
+	// SignalComplete summary is incomplete (research.Event.Truncated,
+	// hivecommons/hive#21358); TruncatedReason and TruncatedLimit say why.
+	Truncated       bool
+	TruncatedReason string
+	TruncatedLimit  int
 }
 
 // NotesSink stores a knowledge fact, replacing an earlier fact with the same
@@ -122,6 +128,10 @@ type ResearchItem struct {
 	KickID   string   `json:"kick_id,omitempty"`
 	Findings []string `json:"findings,omitempty"`
 	Summary  string   `json:"summary,omitempty"`
+	// Truncated marks a Summary the research agent flagged as incomplete;
+	// TruncatedReason says why (research.Truncated*).
+	Truncated       bool   `json:"truncated,omitempty"`
+	TruncatedReason string `json:"truncated_reason,omitempty"`
 	// Error is why a failed item failed: the dispatch error's reason, the
 	// research agent's own [ERROR] text, or "timed out".
 	Error  string `json:"error,omitempty"`

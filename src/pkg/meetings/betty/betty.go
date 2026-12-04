@@ -520,11 +520,33 @@ func (e *Engine) FollowUpIn(query, summary string, voice bool) {
 // being heard to the summary arriving), recorded on the improvement loop's
 // follow-up signal.
 func (e *Engine) FollowUpInAt(query, summary string, voice bool, latency time.Duration) {
+	e.FollowUpResult(query, ResearchResult{Summary: summary}, voice, latency)
+}
+
+// ResearchResult is a finished deep dive as the research agent reported it.
+type ResearchResult struct {
+	Summary string
+	// Truncated is the research agent's structured flag that Summary is
+	// incomplete (hivecommons/hive#21358). Gap detection and the
+	// improvement signal read it first; the summary's wording is only the
+	// fallback for results that carry no flag.
+	Truncated bool
+	// TruncatedReason says why (research.Truncated*), and TruncatedLimit is
+	// the length ceiling hit, in runes, when there was one.
+	TruncatedReason string
+	TruncatedLimit  int
+}
+
+// FollowUpResult is FollowUpInAt with the research agent's structured
+// result, so a summary it flagged as truncated is classified as such without
+// relying on the summary's text.
+func (e *Engine) FollowUpResult(query string, res ResearchResult, voice bool, latency time.Duration) {
+	summary := res.Summary
 	// A research follow-up that carried no usable answer is a gap of its
 	// own: a truncated summary is a pipeline defect, a "found nothing"
 	// summary is a knowledge gap (gaps.go).
-	e.recordResearchGap(query, summary, voice)
-	e.recordFollowUpTurn(query, summary, voice, latency)
+	e.recordResearchGap(query, res, voice)
+	e.recordFollowUpTurn(query, res, voice, latency)
 	kind, clipFn := KindChat, ClipChat
 	if voice {
 		kind, clipFn = KindVoice, ClipVoice
