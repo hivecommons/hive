@@ -1451,6 +1451,40 @@ func TestReviewVerdictPRFetchFailureFeedClass(t *testing.T) {
 	}
 }
 
+func TestWatchedRepoIssuesProbeFailureFeedClass(t *testing.T) {
+	const msg = "could not check watched repo has_issues"
+	cases := []struct {
+		name  string
+		err   string
+		class string
+	}{
+		{"unexpected EOF", `Get "https://api.github.com/repos/o/r": unexpected EOF`, fleetreport.ClassGitHubFetchTransient},
+		{"credentials", "GET https://api.github.com/repos/o/r: 401 Bad credentials []", fleetreport.ClassGitHubCredentialsRejected},
+		{"rate limited", "GET https://api.github.com/repos/o/r: 403 API rate limit exceeded for installation ID 1. []", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			logger, seen, out := newFeed(t)
+			logger.Warn(msg, "repo", "o/r", "error", tc.err)
+			if !strings.Contains(out.String(), msg) {
+				t.Fatalf("local log lost warning: %s", out.String())
+			}
+			if tc.class == "" {
+				if len(*seen) != 0 {
+					t.Fatalf("produced observations: %+v", *seen)
+				}
+				return
+			}
+			if len(*seen) != 1 || (*seen)[0].class != tc.class {
+				t.Fatalf("observed = %+v, want one %s observation", *seen, tc.class)
+			}
+			if !strings.Contains((*seen)[0].diagnostics, "error=") {
+				t.Errorf("diagnostics %q drop the error detail", (*seen)[0].diagnostics)
+			}
+		})
+	}
+}
+
 // #21087: the review-thread monitor's per-PR fetch WARN is a transient GitHub
 // fetch (low, log-fed), not unclassified_error_repeated. The shared filters
 // still run first: a 401 stays local under github_credentials_rejected and a

@@ -1,0 +1,1 @@
+- Classify repeated watched-repository Issues probe failures as GitHub fetch failures instead of unclassified runtime errors.
