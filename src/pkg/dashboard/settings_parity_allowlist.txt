@@ -274,6 +274,7 @@ data.janitor.size_guard_percent # data janitor knob set in hive.yaml (docs/data-
 data.janitor.tmp_retention_days # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
 data.janitor.transcript_retention_days # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
 data.janitor.worktree_retention_days # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
+decisions.owner_action_nudge_interval # yaml-only nudge cadence for one-shot owner writes (#21368)
 debug.pprof_addr # loopback-only pprof bind address, operator/debug knob, not a Settings control (#14681)
 dedupe.advisory_autoclose # advisory-checklist sweep; yaml-only (#15754)
 deployment.runtime # set via HIVE_DEPLOYMENT_RUNTIME env var or auto-detected, not a Settings control (#14072)
