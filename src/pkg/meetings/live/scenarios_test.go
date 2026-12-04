@@ -650,7 +650,7 @@ func simScenarios() []simRun {
 			name: "1 Person: farewell gets one light goodbye and no model call",
 			steps: []simStep{
 				{desc: "Ana alone", join: []string{"Ana"}, wantSays: []string{simModeEnter}},
-				{desc: "a farewell", say: &simSay{who: "Ana", text: "bye-bye"},
+				{desc: "a spoken farewell", say: &simSay{who: "Ana", text: "bye-bye", spoken: true},
 					wantSays:  []string{simGoodbye},
 					wantEvent: []simEventWant{{trigger: betty.TriggerAddressed, question: "bye-bye"}}},
 				{desc: "a later question still works", say: &simSay{who: "Ana", text: "Betty, when does the release ship?"},
