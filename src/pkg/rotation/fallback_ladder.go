@@ -230,7 +230,21 @@ func (m *Manager) FallbackRestoreDue(agentName string) (FallbackAssignment, bool
 	if m.Exhausted(a.OrigBackend) {
 		return a, false
 	}
+	// Once every agent is parked the original backend drops out of the
+	// observed map and reads clear; require the hold window to have passed
+	// since it was last seen exhausted so a restore cannot flap.
+	if m.observedExhaustedWithin(a.OrigBackend, m.cfg.EffectiveFallbackHold()) {
+		return a, false
+	}
 	return a, true
+}
+
+func (m *Manager) observedExhaustedWithin(backend string, window time.Duration) bool {
+	now := m.clock()
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	last, ok := m.lastObservedExhausted[backend]
+	return ok && now.Sub(last) < window
 }
 
 // rateLimitErrorClass is the pane classifier's provider error class for a

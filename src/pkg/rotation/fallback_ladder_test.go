@@ -133,6 +133,10 @@ func TestFallbackRestoreAfterHold(t *testing.T) {
 		t.Fatal("restore due while the agent's own provider is still observed exhausted")
 	}
 	m.SetObservedAvailability(map[string]string{"muse": crux.ProviderAvailable})
+	if _, due := m.FallbackRestoreDue("quality"); due {
+		t.Fatal("restore due right after the provider dropped out of the observed map")
+	}
+	now = now.Add(15 * time.Minute)
 	a, due := m.FallbackRestoreDue("quality")
 	if !due {
 		t.Fatal("restore not due after the hold window with the provider clear")
