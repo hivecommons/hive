@@ -91,10 +91,7 @@ type Scheduler struct {
 	prAuthors      PRAuthorLookup
 	// timeoutLookup feeds the recent-timed-out-runs postmortem
 	// (kick_timeouts.go). Nil disables the section.
-	timeoutLookup   TimeoutLookup
-	customerContext CustomerContextLookup
-	topicClaims     TopicClaimLookup
-	prAuthors       PRAuthorLookup
+	timeoutLookup TimeoutLookup
 	// newReleases feeds ${NEW_RELEASES} (new_releases.go); atomic because
 	// template substitution may run with s.mu held.
 	newReleases atomic.Pointer[newReleasesHolder]
