@@ -98,7 +98,7 @@ var outboundSites = map[string]outboundSite{
 	"escalate.(*PagerDutySink).Deliver":            via("escalate.filterEventProse", "push alert"),
 	"github.(*Client).createCommitOnBranch":        filtered(),
 	"hub.(*GitHubActivityFeed).postDiscord":        filtered(),
-	"hub.(*HubServer).pushAuthAuditAlert":          filtered(),
+	"hub.(*HubServer).pushNtfy":                    filtered(),
 	"hub.postDiscordRequestWebhook":                filtered(),
 	"hub.postHubGitHubIssue":                       filtered(),
 	"hub.sendSlackDM":                              filtered(),
@@ -129,6 +129,7 @@ var outboundSites = map[string]outboundSite{
 	"askai.(*KapaClient).Chat":                           machine(reasonModelPrompt),
 	"askai.(*RelayAsker).ask":                            machine(reasonSpokeToHub),
 	"auth.(*Provider).fetchIDToken":                      machine(reasonAuth),
+	"betty.DocsRetriever.ask":                            machine(reasonModelPrompt),
 	"callback.(*Client).do":                              machine(reasonInternalAPI),
 	"client.(*Client).doJSON":                            machine(reasonInternalAPI),
 	"connector.(*HTTPClient).once":                       machine(reasonInternalAPI),
@@ -195,6 +196,7 @@ var outboundSites = map[string]outboundSite{
 	"proxy.(*GitHubProxy).handleInferenceRequest":        machine(reasonModelPrompt),
 	"proxy.(*GitHubProxy).inferenceTranslatorHandlerFor": machine(reasonModelPrompt),
 	"proxy.(*GitHubProxy).retryInferenceOnAuthFailure":   machine(reasonModelPrompt),
+	"proxy.(*GitHubProxy).getPRAuthorGraphQL":            machine(reasonStateOnly),
 	"proxy.defaultGraphQLLookup":                         machine(reasonStateOnly),
 	"proxy.forwardToInference":                           machine(reasonModelPrompt),
 	"proxy.retryInferenceOnOverload":                     machine(reasonModelPrompt),
@@ -209,6 +211,7 @@ var outboundSites = map[string]outboundSite{
 	"spoke.postHeartbeatToHub":                           machine(reasonSpokeToHub),
 	"spoke.postHeartbeatToMirror":                        machine(reasonSpokeToHub),
 	"spoke.reportUpgradeOutcome":                         machine(reasonSpokeToHub),
+	"surgery.(*K8sScaler).do":                            machine(reasonPlatform),
 	"taskworkflow.(*Notifier).try":                       machine("task workflow run and step notification: ids, statuses and fixed reason codes only, HMAC signed (#20647)"),
 	"trajectory.(*Reviewer).Review":                      machine(reasonModelPrompt),
 	"transcribe.(*Deepgram).Transcribe":                  machine(reasonTranscribe),
@@ -220,7 +223,7 @@ var outboundSites = map[string]outboundSite{
 // requiredCalls pins the boundaries that are not raw HTTP sends: file
 // (relative to src/) -> the function in it that must call the named helper.
 var requiredCalls = []struct{ file, fn, call string }{
-	{"crux/proxy/github_proxy_mitm.go", "proxy.(*GitHubProxy).proxyHTTPHost", "sanitizeAgentWriteProse"},
+	{"crux/proxy/github_proxy_mitm.go", "proxy.(*GitHubProxy).proxyHTTPHostFor", "sanitizeAgentWriteProse"},
 	{"crux/pushbroker/pushbroker.go", "pushbroker.(*Broker).Run", "sanitizeHeadCommitMessage"},
 	{"pkg/github/write_surface.go", "github.(*Client).relayBody", "Sanitize"},
 	{"pkg/github/pullrequest.go", "github.(*Client).CreatePR", "Sanitize"},

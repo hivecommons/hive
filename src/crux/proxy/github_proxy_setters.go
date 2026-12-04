@@ -36,6 +36,14 @@ func (p *GitHubProxy) SetAgentGitHubBudgetConfig(capForAgent func(agentName stri
 	}
 }
 
+// SetAgentGitHubBudgetIdentity installs the resolver that maps a replica
+// caller (scanner-2) to the budget bucket it spends from (scanner). With the
+// default identity, every caller name has its own hourly budget
+// (hivecommons/hive#21236).
+func (p *GitHubProxy) SetAgentGitHubBudgetIdentity(fn func(agentName string) string) {
+	p.githubBudgetKey = fn
+}
+
 func (p *GitHubProxy) SetAgentGitHubBudgetNudgeFunc(fn func(agentName, message string)) {
 	p.githubBudgetNudge = fn
 }

@@ -19,6 +19,7 @@
     .gh-rate-alert-title {
       font-size: 0.85rem; font-weight: 700; color: var(--text); margin-bottom: var(--sp-3);
     }
+    .gh-rate-alert-hint { font-size: var(--fs-sm); color: var(--muted); padding: 3px 0; }
     .gh-rate-alert-item {
       font-size: var(--fs-sm); color: var(--text); padding: 3px 0;
       display: flex; align-items: baseline; gap: var(--sp-4);

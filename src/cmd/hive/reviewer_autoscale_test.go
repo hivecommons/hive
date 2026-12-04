@@ -12,6 +12,7 @@ import (
 	"github.com/hivecommons/hive/crux/cruxtest"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/review"
+	"github.com/hivecommons/hive/pkg/review/autoscale"
 )
 
 var radAutoscaleT0 = time.Date(2026, 11, 12, 17, 0, 0, 0, time.UTC)
@@ -79,7 +80,7 @@ func TestReviewerAutoscaleFollowsAChangeOfLaneAgent(t *testing.T) {
 	rec := cruxtest.NewRecorder()
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, nil))
-	rt := &reviewerAutoscaleRuntime{}
+	rt := &reviewerAutoscaleRuntime{prober: autoscale.NewProber()}
 	ctx := context.Background()
 	plan := review.DispatchPlan{}
 
@@ -166,7 +167,7 @@ func TestReviewerAutoscaleReenabledStartsLaneFromDeclaredCount(t *testing.T) {
 	rec := cruxtest.NewRecorder()
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, nil))
-	rt := &reviewerAutoscaleRuntime{}
+	rt := &reviewerAutoscaleRuntime{prober: autoscale.NewProber()}
 	ctx := context.Background()
 	plan := review.DispatchPlan{}
 
@@ -216,7 +217,7 @@ func TestReviewerAutoscaleWarnsOnceWhenItsAgentTakesNoReviews(t *testing.T) {
 	rec := cruxtest.NewRecorder()
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, nil))
-	rt := &reviewerAutoscaleRuntime{}
+	rt := &reviewerAutoscaleRuntime{prober: autoscale.NewProber()}
 	ctx := context.Background()
 	plan := review.DispatchPlan{}
 

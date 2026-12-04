@@ -19,6 +19,7 @@ func TestFailPRRequestReportsMissingHeadOnce(t *testing.T) {
 		wantGeneric  bool
 	}{
 		{"missing head", &errMissingHead{repo: "o/r", head: "branch", repoVisible: true}, true, false},
+		{"compare 404 with both branches present", &errCompareNotFound{repo: "o/r", base: "main", head: "branch", cause: errors.New("404")}, false, false},
 		{"other failure", errors.New("temporary failure"), false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

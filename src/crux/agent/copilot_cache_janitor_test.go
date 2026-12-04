@@ -90,3 +90,25 @@ func TestCopilotDiskFullConditionAndErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestPruneCopilotCacheSkipsPermissionDenied(t *testing.T) {
+	root := t.TempDir()
+	stale := filepath.Join(root, "tmp", "other-uid")
+	if err := os.MkdirAll(stale, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-2 * copilotCachePruneAge)
+	if err := os.Chtimes(stale, old, old); err != nil {
+		t.Fatal(err)
+	}
+	prev := removeAllForJanitor
+	removeAllForJanitor = func(string) error { return &os.PathError{Op: "unlinkat", Path: stale, Err: syscall.EACCES} }
+	t.Cleanup(func() { removeAllForJanitor = prev })
+	removed, err := pruneCopilotCache(root, time.Now().Add(-copilotCachePruneAge))
+	if err != nil {
+		t.Fatalf("pruneCopilotCache error = %v, want nil", err)
+	}
+	if removed != 0 {
+		t.Fatalf("removed = %d, want 0", removed)
+	}
+}

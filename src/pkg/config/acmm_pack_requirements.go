@@ -26,12 +26,15 @@ const (
 // PackRequirement is one setting a pack level needs and the hive does not
 // have yet. Settings names the dashboard place to fix it; Anchor is the
 // dashboard hash (#settings/<yaml.key>) that opens that Settings tab, scrolls
-// to the exact field and highlights it (#20519).
+// to the exact field and highlights it (#20519). URL is an external page that
+// fixes the requirement when no dashboard tab can (the GitHub App
+// installation's settings page, #21216); empty otherwise.
 type PackRequirement struct {
 	ID       string `json:"id"`
 	Reason   string `json:"reason"`
 	Settings string `json:"settings"`
 	Anchor   string `json:"anchor"`
+	URL      string `json:"url,omitempty"`
 }
 
 type packRequirementCheck struct {

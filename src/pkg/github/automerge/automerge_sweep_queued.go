@@ -198,6 +198,10 @@ func (c *Engine) trySweepQueuedPR(ctx context.Context, displayRepo, owner, repo 
 		return AutoMergeSweepEvent{}, deskReason, nil
 	}
 
+	if skip, reason := c.emptyDiffMergeSkip(ctx, owner, repo, pr); skip {
+		return AutoMergeSweepEvent{}, reason, nil
+	}
+
 	requiredNative, integrationReason, integrationErr := c.routeIntegrationMerge(ctx, pr, mergeClaim)
 	if integrationReason != "" || integrationErr != nil {
 		return AutoMergeSweepEvent{}, integrationReason, integrationErr

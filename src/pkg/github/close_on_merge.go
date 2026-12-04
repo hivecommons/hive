@@ -578,8 +578,11 @@ func closeOnMergePRClaimsIssue(pr *gh.PullRequest, prRepo, issueRepo string, iss
 		return true
 	}
 	// A dependency bot's branch number is a version, not an issue
-	// (issueFromPRBranch), so merging a bump never closes that issue.
-	if n, ok := issueFromPRBranch(pr); ok && n == issue && strings.EqualFold(prRepo, issueRepo) {
+	// (issueFromPRBranch), so merging a bump never closes that issue. A branch
+	// whose number the PR text names against another repo is that repo's issue,
+	// not this one (branchIssueClaim; hivecommons/hive#12144, #19956).
+	if n, ok := issueFromPRBranch(pr); ok && n == issue && strings.EqualFold(prRepo, issueRepo) &&
+		!namesNumberInOtherRepo(pr.GetTitle()+"\n"+pr.GetBody(), prRepo, n) {
 		return true
 	}
 	return false

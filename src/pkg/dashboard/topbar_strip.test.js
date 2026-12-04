@@ -117,3 +117,12 @@ test('the browser lane probes top-bar chip overlap from 700 to 1600 px', () => {
   assert.match(fixture, /overlaps/);
   assert.match(fixture, /in the center group is clipped/);
 });
+
+test('marks the strip as scrolled from its start while chips are hidden to the left', () => {
+  const { strip, userScroll } = load();
+  assert.strictEqual(strip.dataset.overflowStart, 'true');
+  userScroll(0);
+  assert.strictEqual(strip.dataset.overflowStart, 'false');
+  userScroll(200);
+  assert.strictEqual(strip.dataset.overflowStart, 'true');
+});

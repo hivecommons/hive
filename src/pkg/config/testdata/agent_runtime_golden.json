@@ -149,6 +149,11 @@
     },
     "pr_follow_up": {}
   },
+  "skills": {
+    "default": [
+      "company-context"
+    ]
+  },
   "Governor": {
     "ci": {},
     "Modes": {
@@ -365,6 +370,9 @@
       "headroom_source": "provider",
       "agents": {
         "supervisor": "premium"
+      },
+      "auth_failover": {
+        "enabled": false
       }
     },
     "provider_budget": {
@@ -513,6 +521,9 @@
     "NousDir": "/data/nous",
     "WorkflowsDir": "",
     "SessionRetentionDays": null
+  },
+  "tokens": {
+    "wire_ledger": {}
   },
   "deployment": {},
   "Knowledge": {
@@ -735,7 +746,8 @@
   "Tracing": {},
   "debug": {},
   "network": {
-    "upstream_proxy": {}
+    "upstream_proxy": {},
+    "tunnel_egress": {}
   },
   "Mint": {
     "Enabled": false,

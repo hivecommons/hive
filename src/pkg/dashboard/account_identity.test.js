@@ -54,6 +54,16 @@ test('agent card line: GitHub account and provider account, escaped', () => {
   assert.ok(!hostile.includes('<img'), 'logins are escaped');
 });
 
+test('agent card line: an auth-broker sign-in names the broker host only', () => {
+  const I = loadIdentity();
+  assert.equal(I.text({ method: 'auth-broker', broker: 'broker.example:8765' }), 'account held by the auth broker at broker.example:8765');
+  assert.equal(I.text({ method: 'auth-broker' }), 'account held by the auth broker');
+  assert.equal(I.text({ method: 'api-key', broker: 'broker.example' }), 'API key (no account login)', 'broker only with method auth-broker');
+  const html = I.line('omp-1', { agents: { 'omp-1': { provider: 'omp', account: { method: 'auth-broker', broker: '<b>evil' } } } });
+  assert.match(html, /OMP: account held by the auth broker at &lt;b&gt;evil/);
+  assert.ok(!html.includes('<b>'), 'broker host is escaped');
+});
+
 test('read-only and anonymous viewers: nothing fetched, nothing rendered', () => {
   for (const role of ['read', undefined]) {
     let fetched = 0;
@@ -133,7 +143,6 @@ test('mini gauge: the account appears only inside the tooltip, never on the face
   assert.ok(!face.includes('owner@example.com'), 'never on the gauge face');
   assert.ok(walk(tip).some(n => n.className === 'usage-mini__account' && n.textContent === 'owner@example.com (ID 8f3c)'), 'in the tooltip');
 });
-
 // The mini gauge tooltip (operator layout): "Claude · 63% remaining · resets
 // …" on one line, the account login and ID on the next. The account rides on
 // the same headroom response as the Overview rows: the server includes
@@ -179,4 +188,31 @@ test('mini tooltip: read-only and anonymous viewers get no account line and no p
     const lines = miniTooltip(MINI_HEADROOM);
     assert.deepEqual(lines, ['Claude · 63% remaining · resets at 2026-12-04'], viewer);
   }
+});
+
+// #20967: CLI backends hive does not measure show their own sign-in, and
+// gateway agents show their route and the labels hive's config records.
+test('agent card line: CLI backend sign-ins and gateway routes', () => {
+  const I = loadIdentity();
+  const gh = { login: 'hive-app[bot]', id: '280983584' };
+  const data = {
+    agents: {
+      oc: { github: gh, provider: 'opencode', account: { login: 'oc@example.com', id: 'acct-oc-1' } },
+      gooser: { github: gh, provider: 'goose', account: { method: 'api-key' } },
+      corp: { github: gh, gateway: { name: 'corp', kind: 'openrouter', host: 'openrouter.ai', model: 'anthropic/claude-sonnet-4', label: 'Team key', token: 'sk-or-SECRET' } },
+      wx: { github: gh, gateway: { name: 'wx', kind: 'watsonx', model: 'ibm/granite-3', project: 'proj-1' } },
+      lite: { github: gh, gateway: { name: 'litellm', kind: 'litellm' } },
+      bad: { github: gh, gateway: { kind: 'vllm', host: '<img src=x onerror=alert(1)>' } },
+      hostile: { gateway: { name: '<img src=x onerror=alert(1)>' } },
+    },
+  };
+  assert.match(I.line('oc', data), /OpenCode: oc@example\.com \(ID acct-oc-1\)/);
+  assert.match(I.line('gooser', data), /Goose: API key \(no account login\)/);
+  const corp = I.line('corp', data);
+  assert.match(corp, /Gateway: corp \(openrouter\), model anthropic\/claude-sonnet-4 at openrouter\.ai, key Team key/);
+  assert.ok(!corp.includes('SECRET'), 'unknown gateway fields are never shown');
+  assert.match(I.line('wx', data), /Gateway: wx \(watsonx\), model ibm\/granite-3, project proj-1/);
+  assert.match(I.line('lite', data), /Gateway: litellm</, 'a kind equal to the name is not repeated');
+  assert.ok(!I.line('bad', data).includes('Gateway'), 'a gateway without a name shows nothing');
+  assert.ok(!I.line('hostile', data).includes('<img'), 'gateway fields are escaped');
 });

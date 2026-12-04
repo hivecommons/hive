@@ -31,8 +31,10 @@ const (
 	// reads it: one meeting's notes and replies must not be quoted to the
 	// next meeting's participants.
 	MeetingsVault = "meetings"
-	// meetingNotesTag marks a meeting-notes fact wherever it was filed.
-	meetingNotesTag = "meeting-notes"
+	// MeetingNotesTag marks a meeting-notes fact wherever it was filed;
+	// meeting research facts carry the meeting's id too, so this tag is
+	// what tells notes from research.
+	MeetingNotesTag = "meeting-notes"
 )
 
 // KnowledgeSource is the slice of *knowledge.KnowledgeAPI the persona's
@@ -143,7 +145,7 @@ func knowledgeHits(s FactStore, query string, limit int) []Snippet {
 	}
 	var hits []hit
 	for _, f := range s.Search(knowledgeQuery(query), limit*knowledgeOverfetch) {
-		if hasTag(f.Tags, codeMapTag) || hasTag(f.Tags, meetingNotesTag) {
+		if hasTag(f.Tags, codeMapTag) || hasTag(f.Tags, MeetingNotesTag) {
 			continue
 		}
 		body := f.Body

@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -945,50 +944,6 @@ func ompLaunchCmd(binary, model, effort string) string {
 		}
 	}
 	return cmd
-}
-
-// connectionMCPFlags builds MCP-related launch flags from connection configs.
-//
-// Claude Code has no `--mcp-server` flag (2.1.x: `error: unknown option
-// '--mcp-server'`, which exited the CLI before it drew a prompt and left every
-// Claude agent in the bare-shell crash loop). It loads servers through
-// `--mcp-config`, which takes JSON files or inline JSON strings, so every mcp
-// connection becomes one inline `{"mcpServers": {...}}` document.
-func connectionMCPFlags(conns []config.ConnectionConfig, backend string) string {
-	if backend != "claude" {
-		return ""
-	}
-	var flags string
-	for i, conn := range conns {
-		if conn.Type != "mcp" || conn.URI == "" {
-			continue
-		}
-		flags += " --mcp-config " + shellQuote(claudeMCPConfigJSON(conn, i))
-	}
-	return flags
-}
-
-// claudeMCPConfigJSON renders one connection as a Claude Code --mcp-config
-// document. The task MCP endpoint and operator-declared servers are all HTTP
-// transports; the launch credential stays in the URL query (taskmcp.TokenQueryParam)
-// so the dashboard-side scope resolution is unchanged.
-func claudeMCPConfigJSON(conn config.ConnectionConfig, index int) string {
-	name := strings.TrimSpace(conn.Name)
-	if name == "" {
-		name = "mcp-" + strconv.Itoa(index)
-	}
-	doc := map[string]map[string]map[string]string{
-		"mcpServers": {name: {"type": "http", "url": conn.URI}},
-	}
-	// SetEscapeHTML(false): the task MCP URL carries `&`-joined query
-	// parameters; keep them literal so the launch line stays greppable.
-	var b strings.Builder
-	enc := json.NewEncoder(&b)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(doc); err != nil {
-		return ""
-	}
-	return strings.TrimRight(b.String(), "\n")
 }
 
 // taskMCPLaunchToken asks the boot-owned minter for this launch's scoped

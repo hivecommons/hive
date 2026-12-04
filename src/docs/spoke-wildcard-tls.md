@@ -152,4 +152,5 @@ leaked-namespace signals on that panel follow.
 Still not automated, and still worth doing by hand before enabling this
 fleet-wide: watching the DNS-01 solver itself. This check sees the certificate
 that is installed, so it reports a renewal that failed — it cannot see one that
-is *about* to fail for a Cloudflare credential reason.
+is *about* to fail for a DNS-01 reason (the TSIG key, the delegation records or
+the acme-dns server; see `src/deploy/hive-oke/acme-dns/README.md`).

@@ -7,8 +7,8 @@ import (
 
 // TestSubscriptionGaugeOverviewWiring pins the Overview fuel gauge: its host
 // sits outside the re-rendered overview card, it is on by default with a
-// per-browser hide checkbox for the owner, and it never fetches the
-// owner-only headroom endpoint for anyone else.
+// per-browser hide checkbox for write-tier viewers, and it never fetches the
+// write-tier headroom endpoint for anyone else.
 func TestSubscriptionGaugeOverviewWiring(t *testing.T) {
 	html := indexHTML(t)
 	host := `<div class="overview-usage-gauge" id="overview-usage-gauge" role="region" aria-label="Plan usage" hidden></div>`
@@ -34,22 +34,22 @@ func TestSubscriptionGaugeOverviewWiring(t *testing.T) {
 	}
 	popover := jsFunc(t, html, "renderOverviewSettingsPopover")
 	if !strings.Contains(popover, `subscriptionGaugeOwner()`) || !strings.Contains(popover, `data-change-action="setOverviewUsageGauge"`) || !strings.Contains(popover, "Show usage gauge") {
-		t.Fatalf("Overview settings must offer an owner-only Show usage gauge checkbox:\n%s", popover)
+		t.Fatalf("Overview settings must offer a write-tier Show usage gauge checkbox:\n%s", popover)
 	}
 
 	wanted := jsFunc(t, html, "subscriptionGaugeWanted")
 	if !strings.Contains(wanted, "subscriptionGaugeOwner() &&") {
-		t.Fatalf("the gauge must be wanted only for the owner:\n%s", wanted)
+		t.Fatalf("the gauge must be wanted only for write-tier viewers:\n%s", wanted)
 	}
 	owner := jsFunc(t, html, "subscriptionGaugeOwner")
-	if !strings.Contains(owner, "dashboardRoleAtLeast(window._hiveRole || 'read', 'owner')") {
-		t.Fatalf("owner check changed:\n%s", owner)
+	if !strings.Contains(owner, "dashboardRoleAtLeast(window._hiveRole || 'read', 'read-write')") {
+		t.Fatalf("write-tier check changed:\n%s", owner)
 	}
 	fetchBody := jsFunctionBody(t, html, "async function subscriptionGaugeFetch(")
 	gate := strings.Index(fetchBody, "if (!subscriptionGaugeWanted()) return;")
 	call := strings.Index(fetchBody, "fetch('/api/providers/headroom')")
 	if gate < 0 || call < 0 || gate > call {
-		t.Fatalf("the headroom fetch must come after the owner gate:\n%s", fetchBody)
+		t.Fatalf("the headroom fetch must come after the write-tier gate:\n%s", fetchBody)
 	}
 	if n := strings.Count(html, "fetch('/api/providers/headroom')"); n != 2 {
 		// One in the gauge loader, one in the existing rotation table loader.

@@ -20,10 +20,10 @@ import (
 // laneRelayTestTimeout bounds every wait in these tests.
 const laneRelayTestTimeout = 5 * time.Second
 
-// #20637: with injection OFF (the default), an identified lane's
-// GitHub-family traffic that would have been tunneled goes through the push
-// guard relay instead. Hosts the full gate chain already intercepts,
-// unidentified callers, the control plane and the operator rollback do not.
+// #20637: with injection OFF (the default), github.com traffic that would
+// have been tunneled goes through the push guard relay instead, for lanes and
+// (#20837) unidentified callers alike. Hosts the full gate chain already
+// intercepts, the control plane and the operator rollback do not.
 func TestLanePushGuardOnly(t *testing.T) {
 	const gheHost = "ghe.lane-guard-test.example.com"
 	RegisterGitHubHost(gheHost)
@@ -41,7 +41,7 @@ func TestLanePushGuardOnly(t *testing.T) {
 		{"GitHub.com.", "reviewer", true},
 		{gheHost, "reviewer", false},         // GHE keeps the tunnel
 		{"api.github.com", "scanner", false}, // full gate chain
-		{"github.com", "", false},
+		{"github.com", "", true},             // unidentified callers are guarded too (#20837)
 		{"github.com", internalCallerName, false},
 		{"example.com", "scanner", false},
 	}
@@ -69,6 +69,9 @@ func TestLanePushGuardOnly(t *testing.T) {
 	rollback.laneGitHubTunnel = true
 	if rollback.lanePushGuardOnly("github.com", "scanner") {
 		t.Error("the operator rollback must restore the tunnel")
+	}
+	if rollback.lanePushGuardOnly("github.com", "") {
+		t.Error("the operator rollback must restore the tunnel for unidentified callers too")
 	}
 }
 

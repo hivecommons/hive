@@ -119,3 +119,114 @@ per-agent overrides, and `config.env` can pin certain values. See
 5. Verify the effective value in a fresh JSON export (or the setting's
    runtime behavior) and check startup or reload logs. If the value did
    not change, check for an overriding layer before editing again.
+
+## Break-glass surgery: draining a hive with a guaranteed restore
+
+Some changes cannot be made while the hive process is running, and the edit
+needs the data volume without a live hive writing it. The supported way to do
+that on Kubernetes is `hive config-surgery`; do **not** scale the Deployment to
+0 with `kubectl scale` and start a pod that sleeps. That older ad-hoc flow has
+no owner for the restore, and it left two hives at `replicas=0` on
+2026-12-02/03 ([#21167](https://github.com/hivecommons/hive/issues/21167)).
+
+Run the surgery from a temporary pod that mounts the hive's `hive-data` PVC and
+uses the hive's service account (`hive-sa`, or `hive-surgery-watchdog` on a
+self-hosted install). Its `hive-self-upgrade` Role grants `get`/`patch` on both
+`deployments` and `deployments/scale`, which is what `begin` and the restore
+need. Use the same image tag as the Deployment.
+
+Do **not** run `config-surgery begin`/`run` from inside the hive's own pod (for
+example through `kubectl exec`): draining the Deployment deletes the pod that
+owes the restore, and only the durable marker would remain. Use a separate
+temporary pod.
+
+The restore has a second owner that does not die with the surgery pod. See
+[The surgery watchdog](#the-surgery-watchdog) below.
+
+```yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  generateName: hive-config-surgery-
+spec:
+  restartPolicy: Never
+  serviceAccountName: hive-sa
+  containers:
+    - name: surgery
+      image: ghcr.io/hivecommons/hive:<same tag as the Deployment>
+      command:
+        - hive
+        - config-surgery
+        - run
+        - --
+        - sh
+        - -c
+        - |
+          sed -i 's/old-key:.*/new-key: value/' /data/hive.yaml.runtime
+          hive validate -config /data/hive.yaml.runtime
+      volumeMounts:
+        - {name: data, mountPath: /data}
+  volumes:
+    - name: data
+      persistentVolumeClaim: {claimName: hive-data}
+```
+
+`config-surgery run` guarantees the restore:
+
+- **Before draining**, it writes `/data/.config-surgery.json` with the current
+  replica count, and mirrors the same target onto the Deployment annotations
+  (`hive.io/config-surgery-prior-replicas`, `-window-end`, `-id`). If the
+  annotation cannot be written, `begin` refuses to drain. `begin` also refuses
+  if the hive is already at 0, so 0 can never become the recorded restore
+  target.
+- **It drains and runs the command**, then restores in a `defer`: a failed,
+  timed-out or interrupted command still scales the Deployment back. The
+  restore retries the scale (4 attempts, 2 seconds apart, bounded at 3
+  minutes) and uses a fresh context, so cancelling the edit does not cancel
+  the restore.
+- **It consumes the marker only after the scale succeeds.** If the process is
+  killed (SIGKILL, node loss, evicted pod), the marker survives on the PVC and
+  the next hive start restores and clears it; `hive config-surgery restore`
+  does the same explicitly and is idempotent.
+- **A second surgery is refused** while a marker exists, so two drains cannot
+  overlap and lose the first restore target.
+- **It never scales a running hive down**: if the Deployment is already at or
+  above the recorded count, the restore only clears the marker.
+
+Check state with `hive config-surgery status`. If the API is unreachable and
+the tool cannot restore, the manual fallback is:
+
+```bash
+kubectl -n <namespace> scale deployment/hive --replicas=<the prior count in /data/.config-surgery.json>
+```
+
+The next hive start sees the marker with a running Deployment and clears it.
+Delete `/data/.config-surgery.json` by hand only after confirming the
+Deployment is running, since that marker is the only record of the prior
+count.
+
+### The surgery watchdog
+
+`config-surgery run` restores in a `defer`, but a `defer` dies with its pod, and
+a hive at 0 replicas has no process that could read the PVC marker. The restore
+therefore has an owner outside the Deployment: a `hive config-surgery watch`
+CronJob that runs every five minutes.
+
+- **Where it runs.** The self-hosted kustomization ships it in
+  `deploy/k8s/surgery-watchdog-cronjob.yaml`; the hub adds a
+  `hive-surgery-watchdog` CronJob to every spoke it provisions. The hub's own
+  namespace runs the same manifest.
+- **What it reads.** The restore target is on the Deployment annotations that
+  `begin` writes, so the watchdog needs no data volume and never contends for a
+  ReadWriteOnce PVC.
+- **When it acts.** Only once the recorded surgery window has passed, so it
+  cannot race a still-running `config-surgery run`. It never scales a running
+  hive down, and it clears stale annotations and markers on a hive that is
+  already up.
+- **When it alerts.** A Deployment at 0 replicas with no recorded restore
+  target (the old ad-hoc flow, or a deliberate pause) is reported and the Job
+  exits non-zero, so the standard CronJob-failure alerting fires. It never
+  guesses a replica count.
+
+Run a single pass by hand with `hive config-surgery watch -once`; the output
+names the action (`running`, `waiting`, `restored`, `cleared` or `alert`).

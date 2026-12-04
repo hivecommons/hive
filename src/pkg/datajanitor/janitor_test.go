@@ -290,27 +290,49 @@ func TestProtectedPathsAreRefusedEvenWhenSelected(t *testing.T) {
 	}
 }
 
-func TestOrphanRuleRefusesMassRemovalAndNeedsTombstones(t *testing.T) {
+func TestOrphanRuleCapsMassRemovalAndNeedsTombstones(t *testing.T) {
 	f := newFixture(t)
 	s := f.settings()
 	s.OrphanMaxFractionPercent = 25
-	// Every agent tombstoned and none configured: a mass removal.
+	// Every agent tombstoned and none configured: a mass removal. The guard
+	// no longer skips the whole root — that protected the backlog with
+	// itself — but caps the run at the configured share of the root's
+	// agent dirs, oldest first, so the backlog drains every cycle.
 	j := New(s, nil, WithGit(f.git), WithClock(func() time.Time { return testNow }),
 		WithAgents(func() ([]string, []string) {
 			return nil, []string{"scanner", "fixer", "reviewer", "ghost"}
 		}))
 	j.RunOnce(context.Background(), TriggerManual)
+	remaining := 0
 	for _, a := range []string{"scanner", "scanner-2", "reviewer", "ghost"} {
-		if !exists(filepath.Join(f.root, "agents", a)) {
-			t.Fatalf("mass orphan removal was not refused: %s gone", a)
+		if exists(filepath.Join(f.root, "agents", a)) {
+			remaining++
 		}
 	}
+	// Eight dirs in the root (the four orphans, fixer with its live
+	// worktree, the credential holder, and the shared sandbox/runs state):
+	// 25% caps the run at two removals, oldest first.
+	if remaining != 2 {
+		t.Fatalf("mass orphan removal not capped at two dirs: %d of 4 remain", remaining)
+	}
+	// Shared crux state beside the workspaces is never an orphan.
+	for _, a := range []string{"sandbox", "runs"} {
+		if !exists(filepath.Join(f.root, "agents", a)) {
+			t.Fatalf("shared state %s was removed as an orphan", a)
+		}
+	}
+	// A credential holder is never a candidate, capped or not.
+	if !exists(filepath.Join(f.root, "agents", "ghost-keys")) {
+		t.Fatal("credential-holding orphan was removed")
+	}
 	// No tombstones: an unconfigured name is not evidence of an orphan, so
-	// nothing is selected, not even the stale "ghost".
-	j = New(f.settings(), nil, WithGit(f.git), WithClock(func() time.Time { return testNow }),
+	// nothing is selected, not even the stale "ghost". Fresh fixture, since
+	// the drain above may have reclaimed it.
+	f2 := newFixture(t)
+	j = New(f2.settings(), nil, WithGit(f2.git), WithClock(func() time.Time { return testNow }),
 		WithAgents(func() ([]string, []string) { return []string{"scanner"}, nil }))
 	rep := j.RunOnce(context.Background(), TriggerManual)
-	if rep.Rules[RuleOrphans] != nil || !exists(filepath.Join(f.root, "agents", "ghost")) {
+	if rep.Rules[RuleOrphans] != nil || !exists(filepath.Join(f2.root, "agents", "ghost")) {
 		t.Fatalf("orphan rule ran without tombstones: %+v", rep.Rules[RuleOrphans])
 	}
 }
@@ -470,6 +492,75 @@ func TestMeasureUsageStatfs(t *testing.T) {
 	}
 	if u.Source != SourceStatfs || u.Bytes != 900 || u.Files != 42 || u.CapacityBytes != 1000 || u.Percent != 90 {
 		t.Fatalf("usage = %+v", u)
+	}
+}
+
+// A network mount's statfs inodes count the exported filesystem, which one
+// server can share between many hives. The file count must come from the
+// hive's own tree while the bytes stay the filesystem's (hivecommons/hive#21229).
+func TestMeasureUsageNetworkMountCountsOwnTree(t *testing.T) {
+	old := statfs
+	t.Cleanup(func() { statfs = old })
+	// Every export on the server reports the same 4.6M inodes.
+	statfs = func(string) (fsStat, error) {
+		return fsStat{TotalBytes: 210241585152, UsedBytes: 114539102208, UsedInodes: 4636034, Network: true}, nil
+	}
+	root := t.TempDir()
+	for i := 0; i < 3; i++ {
+		write(t, filepath.Join(root, "d", string(rune('a'+i))), "x")
+	}
+	u, err := MeasureUsage(root, 0, 0, testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// root + d + three files.
+	if u.Files != 5 || u.Source != SourceStatfsWalk {
+		t.Fatalf("file count did not come from the hive's tree: %+v", u)
+	}
+	if u.Bytes != 114539102208 || u.CapacityBytes != 210241585152 {
+		t.Fatalf("bytes should still be the filesystem's: %+v", u)
+	}
+	// The walk cap is reported as a lower bound.
+	u, err = MeasureUsage(root, 0, 2, testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !u.Partial || u.Files != 2 {
+		t.Fatalf("walk cap not applied: %+v", u)
+	}
+}
+
+// An unreadable root must not read as an empty volume.
+func TestMeasureUsageNetworkMountFallsBackWhenWalkFails(t *testing.T) {
+	old := statfs
+	t.Cleanup(func() { statfs = old })
+	statfs = func(string) (fsStat, error) {
+		return fsStat{TotalBytes: 1000, UsedBytes: 900, UsedInodes: 42, Network: true}, nil
+	}
+	u, err := MeasureUsage(filepath.Join(t.TempDir(), "missing"), 0, 0, testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.Files != 42 || u.Source != SourceStatfs || u.Partial {
+		t.Fatalf("failed walk should fall back to the shared count: %+v", u)
+	}
+}
+
+// statfs arithmetic saturates instead of wrapping: an 8 EiB export reports
+// f_blocks*bsize == 2^63, which used to become a negative capacity
+// (hivecommons/hive#21229).
+func TestStatfsSaturates(t *testing.T) {
+	if got := satMul(8796093022208, 1<<20); got != maxInt64 {
+		t.Fatalf("satMul overflow = %d, want %d", got, maxInt64)
+	}
+	if got := satMul(200502, 1<<20); got != 210241585152 {
+		t.Fatalf("satMul normal = %d", got)
+	}
+	if got := satSub(9223372036854775807, 9223372036853001657); got != 1774150 {
+		t.Fatalf("satSub = %d", got)
+	}
+	if got := satSub(10, 11); got != 0 {
+		t.Fatalf("satSub negative = %d", got)
 	}
 }
 

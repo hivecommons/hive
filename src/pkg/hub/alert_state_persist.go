@@ -39,9 +39,10 @@ const (
 
 // persistedAlertState is the JSON shape of alertStatePath.
 type persistedAlertState struct {
-	StartTimes    map[string][]alertStartObservation `json:"startTimes,omitempty"`
-	UpgradeStarts map[string][]time.Time             `json:"upgradeStarts,omitempty"`
-	FirstSeen     map[string]time.Time               `json:"firstSeen,omitempty"`
+	StartTimes        map[string][]alertStartObservation `json:"startTimes,omitempty"`
+	UpgradeStarts     map[string][]time.Time             `json:"upgradeStarts,omitempty"`
+	FirstSeen         map[string]time.Time               `json:"firstSeen,omitempty"`
+	HostedPodNotified map[string]time.Time               `json:"hostedPodNotified,omitempty"`
 }
 
 // markHubStart records when this hub process began serving, opening the
@@ -155,6 +156,14 @@ func (s *HubServer) saveAlertState() {
 	alertStateFileMu.Lock()
 	defer alertStateFileMu.Unlock()
 	snap := s.alerts.snapshotBookkeeping()
+	s.hostedPodMu.RLock()
+	if len(s.hostedPodNotified) > 0 {
+		snap.HostedPodNotified = make(map[string]time.Time, len(s.hostedPodNotified))
+		for id, since := range s.hostedPodNotified {
+			snap.HostedPodNotified[id] = since
+		}
+	}
+	s.hostedPodMu.RUnlock()
 	data, err := json.MarshalIndent(snap, "", "  ")
 	if err != nil {
 		s.logger.Error("failed to marshal alert state for persistence", "error", err)
@@ -164,7 +173,7 @@ func (s *HubServer) saveAlertState() {
 	if readErr == nil && bytes.Equal(prev, data) {
 		return
 	}
-	if os.IsNotExist(readErr) && len(snap.StartTimes) == 0 && len(snap.UpgradeStarts) == 0 && len(snap.FirstSeen) == 0 {
+	if os.IsNotExist(readErr) && len(snap.StartTimes) == 0 && len(snap.UpgradeStarts) == 0 && len(snap.FirstSeen) == 0 && len(snap.HostedPodNotified) == 0 {
 		// Nothing to remember and nothing stale on disk to overwrite.
 		return
 	}
@@ -209,6 +218,9 @@ func (s *HubServer) loadAlertState() {
 		return
 	}
 	s.alerts.loadBookkeeping(stored, time.Now())
+	s.hostedPodMu.Lock()
+	s.hostedPodNotified = stored.HostedPodNotified
+	s.hostedPodMu.Unlock()
 }
 
 // startAlertStatePersistence opens the hub-restart grace window and flushes

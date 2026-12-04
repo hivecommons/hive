@@ -486,17 +486,25 @@ func (s *Server) liveSessionCounts(st *sessionStore, user string) (total, mine i
 
 // checkSessionCapacity answers 429 when a new live session would exceed a cap.
 func (s *Server) checkSessionCapacity(w http.ResponseWriter, st *sessionStore, user string) bool {
+	if err := s.sessionCapacity(st, user); err != nil {
+		jsonError(w, err.Error(), http.StatusTooManyRequests)
+		return false
+	}
+	return true
+}
+
+// sessionCapacity is checkSessionCapacity's error form, for server-side
+// creation with no request to answer (the jam session, api_sessions_jam.go).
+func (s *Server) sessionCapacity(st *sessionStore, user string) error {
 	lim := s.sessionLimits()
 	total, mine := s.liveSessionCounts(st, user)
 	switch {
 	case total >= lim.MaxSessions:
-		jsonError(w, fmt.Sprintf("this hive already has the maximum of %d live sessions", lim.MaxSessions), http.StatusTooManyRequests)
-		return false
+		return fmt.Errorf("this hive already has the maximum of %d live sessions", lim.MaxSessions)
 	case mine >= lim.MaxPerUser:
-		jsonError(w, fmt.Sprintf("you already have the maximum of %d live sessions", lim.MaxPerUser), http.StatusTooManyRequests)
-		return false
+		return fmt.Errorf("%s already has the maximum of %d live sessions", user, lim.MaxPerUser)
 	}
-	return true
+	return nil
 }
 
 func (s *Server) handleSessionCreate(w http.ResponseWriter, r *http.Request) {

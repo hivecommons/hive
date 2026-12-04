@@ -28,6 +28,17 @@ func (p *GitHubProxy) proxyHTTP(client net.Conn, upstream net.Conn, agentName st
 // of which host the TLS session was forged for is the CONNECT that opened it.
 // An empty host means GitHub, preserving every existing call site verbatim.
 func (p *GitHubProxy) proxyHTTPHost(client net.Conn, upstream net.Conn, host string, agentName string, mode agent.AgentMode, caps agent.AgentCapabilities) {
+	p.proxyHTTPHostFor(client, upstream, host, agentName, agentName, mode, caps)
+}
+
+// proxyHTTPHostFor is proxyHTTPHost with the person's-PR push guard keyed on
+// guardName (see guardIdentity) rather than agentName. The two differ only
+// for a person's dashboard terminal session, which the proxy cannot name but
+// which is not a lane: guardIdentity maps it to internalCallerName so its
+// pushes keep the behaviour they had before #20837, also when injection
+// (#1861) routes its github.com traffic through this loop. Every other gate
+// stays keyed on agentName.
+func (p *GitHubProxy) proxyHTTPHostFor(client net.Conn, upstream net.Conn, host, agentName, guardName string, mode agent.AgentMode, caps agent.AgentCapabilities) {
 	isLinear := IsLinearHost(host)
 	clientBuf := newBufferedConn(client)
 
@@ -300,7 +311,7 @@ func (p *GitHubProxy) proxyHTTPHost(client net.Conn, upstream net.Conn, host str
 				blocked = true
 				blockReason = reason
 				blockCode = DenyReasonPushSignoff
-			} else if reason := p.personPRPushRefusal(req, agentName); reason != "" {
+			} else if reason := p.personPRPushRefusal(req, guardName); reason != "" {
 				// A lane push onto a person's PR branch would land the lane's
 				// work under that person on squash (#19545). Keyed on the
 				// pushing lane and every ref it updates, not on the pack.

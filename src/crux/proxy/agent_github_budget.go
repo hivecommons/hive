@@ -175,6 +175,20 @@ func (p *GitHubProxy) agentGitHubCap(agentName string) int {
 	return config.DefaultAgentsGitHubAPIHourlyCap
 }
 
+// agentGitHubBudgetKey maps a caller identity to the budget bucket it spends
+// from. Autoscaled replicas (scanner-2, reviewer-3) resolve to their base
+// lane agent by default, so a lane shares ONE hourly budget rather than
+// multiplying it by its replica count (hivecommons/hive#21236); without a
+// resolver every name keeps its own bucket.
+func (p *GitHubProxy) agentGitHubBudgetKey(agentName string) string {
+	if p != nil && p.githubBudgetKey != nil {
+		if key := strings.TrimSpace(p.githubBudgetKey(agentName)); key != "" {
+			return key
+		}
+	}
+	return agentName
+}
+
 func (p *GitHubProxy) agentGitHubReserveFloor() int {
 	if p != nil && p.githubReserveFloor != nil {
 		return p.githubReserveFloor()
@@ -226,9 +240,10 @@ func (p *GitHubProxy) githubBudgetRefusal(agentName, method, path string, isRead
 	}()
 	cap := p.agentGitHubCap(agentName)
 	if cap > 0 && p.githubBudget != nil {
-		count, retryAfter, over := p.githubBudget.check(agentName, cap)
+		key := p.agentGitHubBudgetKey(agentName)
+		count, retryAfter, over := p.githubBudget.check(key, cap)
 		if over {
-			return &agentGitHubBudgetStatus{Agent: agentName, Count: count, Cap: cap, RetryAfter: retryAfter, Reason: "cap"}
+			return &agentGitHubBudgetStatus{Agent: agentName, BudgetKey: key, Count: count, Cap: cap, RetryAfter: retryAfter, Reason: "cap"}
 		}
 	}
 	floor := p.agentGitHubReserveFloor()
@@ -253,15 +268,19 @@ func (p *GitHubProxy) recordAgentGitHubBudget(agentName, endpoint string, status
 	if p == nil || p.githubBudget == nil || agentName == "" || agentName == internalCallerName {
 		return
 	}
-	count, warn := p.githubBudget.record(agentName, status, cap)
+	key := p.agentGitHubBudgetKey(agentName)
+	count, warn := p.githubBudget.record(key, status, cap)
 	if warn && p.logger != nil {
 		p.logger.Warn("agent GitHub API hourly budget above soft threshold",
-			"agent", agentName, "count", count, "cap", cap, "endpoint", endpoint)
+			"agent", agentName, "budget_key", key, "count", count, "cap", cap, "endpoint", endpoint)
 	}
 }
 
 type agentGitHubBudgetStatus struct {
-	Agent      string
+	Agent string
+	// BudgetKey is the lane/base bucket the count was charged to; equal to
+	// Agent unless a replica resolver is installed.
+	BudgetKey  string
 	Count      int
 	Cap        int
 	RetryAfter int
@@ -286,7 +305,7 @@ func (p *GitHubProxy) writeAgentGitHubBudget429(client netWriterConn, st agentGi
 			level = slog.LevelWarn
 		}
 		p.logger.Log(context.Background(), level, "agent GitHub API hourly cap reached",
-			"agent", st.Agent, "count", st.Count, "cap", st.Cap, "retry_after", st.RetryAfter, "reason", st.Reason)
+			"agent", st.Agent, "budget_key", st.BudgetKey, "count", st.Count, "cap", st.Cap, "retry_after", st.RetryAfter, "reason", st.Reason)
 	}
 	payload, _ := json.Marshal(map[string]string{
 		"message":           message,

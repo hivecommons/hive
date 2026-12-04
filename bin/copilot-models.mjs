@@ -78,7 +78,27 @@ const GLOBAL_NODE_MODULES_CANDIDATES = [
 // not exist — createRequire only uses it to derive resolution paths.
 const REQUIRE_ANCHOR_BASENAME = "hive-require-anchor.js";
 
-const SDK_PACKAGE_NAME = "@github/copilot-sdk";
+// SDK packages that can drive the Copilot CLI, newest first.
+//
+// @github/copilot-sdk is the LEGACY package. It speaks CLI protocol versions
+// 3-3 and npm marks it deprecated in favour of @microsoft/copilot-sdk. The
+// successor speaks protocol 4-4. The Copilot CLI moved to protocol 4 at
+// 1.0.100-ish, so a hive image whose CLI pin advances while its SDK pin stays
+// on the legacy package gets
+//
+//   copilot-models: SDK protocol version mismatch: SDK supports versions 3-3,
+//   but server reports version 4.
+//
+// on EVERY discovery cycle: listModels never runs, discovery degrades to the
+// raw-HTTP chat-completions catalog, and the fleet self-report files
+// model_discovery_degraded (#21106; the v6 CLI bump #21045 moved the CLI
+// without moving the SDK). Both packages are therefore supported, and the
+// helper picks whichever installed one can talk to the installed CLI rather
+// than assuming the image's pins agree.
+const SDK_PACKAGES = [
+  { name: "@microsoft/copilot-sdk", api: "v2" },
+  { name: "@github/copilot-sdk", api: "legacy" },
+];
 
 // ---- Failure-mode plumbing ----
 
@@ -114,7 +134,7 @@ if (isDirectRun()) {
 
 // ---- SDK loading ----
 
-function loadSdk() {
+function loadPackage(name) {
   // Local resolution first (works when a node_modules ancestor has the SDK,
   // e.g. dev checkouts), then the global roots.
   const localRequire = createRequire(import.meta.url);
@@ -125,12 +145,44 @@ function loadSdk() {
       const req = root === null
         ? localRequire
         : createRequire(path.join(root, REQUIRE_ANCHOR_BASENAME));
-      return req(SDK_PACKAGE_NAME);
+      const mod = req(name);
+      if (!mod || typeof mod.CopilotClient !== "function" || !mod.RuntimeConnection) {
+        errors.push("module exports no CopilotClient/RuntimeConnection");
+        continue;
+      }
+      return mod;
     } catch (err) {
       errors.push(err?.code || err?.message || String(err));
     }
   }
-  throw new Error(`cannot load ${SDK_PACKAGE_NAME} (${errors.join("; ")})`);
+  throw new Error(`cannot load ${name} (${errors.join("; ")})`);
+}
+
+// loadSdkCandidates returns every installed SDK, in preference order. An
+// image has exactly one; a dev checkout or a partially-rebuilt image may have
+// both, and main() keeps the one that can negotiate with the installed CLI.
+export function loadSdkCandidates() {
+  const found = [];
+  const errors = [];
+  for (const pkg of SDK_PACKAGES) {
+    try {
+      found.push({ ...pkg, mod: loadPackage(pkg.name) });
+    } catch (err) {
+      errors.push(err?.message || String(err));
+    }
+  }
+  if (found.length === 0) {
+    throw new Error(`cannot load a Copilot SDK (${errors.join("; ")})`);
+  }
+  return found;
+}
+
+// isProtocolMismatchError reports the SDK's refusal to talk to a CLI whose
+// JSON-RPC protocol version it does not implement. It is the one failure worth
+// retrying with a different installed SDK — the CLI is fine, the client half
+// of the pair is not.
+export function isProtocolMismatchError(err) {
+  return /SDK protocol version mismatch/i.test(String(err?.message || err));
 }
 
 // ---- CLI entry resolution (hivecommons/hive#7365) ----
@@ -211,33 +263,54 @@ export function resolveCopilotCliEntry(deps = {}) {
 
 // ---- Main ----
 
-async function main() {
-  const { CopilotClient, RuntimeConnection } = loadSdk();
-
-  // Resolve the CLI entry the SDK should drive (#7365). Throws when the pinned
-  // package is present but unusable — main()'s catch reports it on stderr and
-  // exits nonzero, so the Go caller logs a precise cause instead of the SDK's
-  // misleading "platform package not found".
-  const cliPath = resolveCopilotCliEntry();
+// buildClientOptions maps one SDK package's API onto the options that spawn
+// the installed CLI and (optionally) hand it a token.
+//
+// The two packages differ in three names: the stdio connection factory
+// (forSpawnedStdio vs forStdio), the token option (github.token vs
+// gitHubToken) and the required client mode. This function is the only place
+// that difference lives.
+export function buildClientOptions(api, sdkModule, { cliPath, token } = {}) {
   const options = {};
+  const { RuntimeConnection } = sdkModule;
+  if (api === "v2") {
+    // "coding-agent" is the SDK's full-agent defaulting strategy; "empty"
+    // would demand a baseDirectory/sessionFs the model probe does not use.
+    options.mode = "coding-agent";
+    if (cliPath) {
+      options.runtime = RuntimeConnection.forSpawnedStdio({ path: cliPath });
+    }
+    if (token) {
+      options.github = { token };
+    }
+    return options;
+  }
   if (cliPath) {
     options.connection = RuntimeConnection.forStdio({ path: cliPath });
   }
+  if (token) {
+    options.gitHubToken = token;
+  }
+  return options;
+}
+
+async function listModelsWith(candidate, cliPath) {
+  const { CopilotClient } = candidate.mod;
   // When a token is present, hand it to the SDK explicitly (the documented
   // path for token auth, kubestellar/hive#2519); when absent, the CLI
   // resolves its stored logged-in auth ($HOME/.copilot) on its own.
-  if (process.env.COPILOT_GITHUB_TOKEN) {
-    options.gitHubToken = process.env.COPILOT_GITHUB_TOKEN;
-  }
-
-  const client = new CopilotClient(options);
-  let out;
+  const client = new CopilotClient(
+    buildClientOptions(candidate.api, candidate.mod, {
+      cliPath,
+      token: process.env.COPILOT_GITHUB_TOKEN,
+    }),
+  );
   try {
     phase = "starting Copilot CLI";
     await client.start();
     phase = "listing models";
     const models = await client.listModels();
-    out = {
+    return {
       models: (models || []).map((m) => ({
         id: m.id,
         name: m.name,
@@ -256,7 +329,37 @@ async function main() {
       // ignored — see comment above
     }
   }
-  process.stdout.write(JSON.stringify(out) + "\n");
+}
+
+async function main() {
+  const candidates = loadSdkCandidates();
+
+  // Resolve the CLI entry the SDK should drive (#7365). Throws when the pinned
+  // package is present but unusable — main()'s catch reports it on stderr and
+  // exits nonzero, so the Go caller logs a precise cause instead of the SDK's
+  // misleading "platform package not found".
+  const cliPath = resolveCopilotCliEntry();
+
+  // Try each installed SDK. A protocol-version mismatch means THIS SDK cannot
+  // talk to the installed CLI, not that model discovery is broken — another
+  // installed SDK may speak that version (#21106). Any other failure is real
+  // and is reported immediately.
+  let lastErr;
+  for (let i = 0; i < candidates.length; i++) {
+    const candidate = candidates[i];
+    try {
+      const out = await listModelsWith(candidate, cliPath);
+      process.stdout.write(JSON.stringify(out) + "\n");
+      return;
+    } catch (err) {
+      lastErr = err;
+      phase = "loading SDK";
+      if (!isProtocolMismatchError(err) || i === candidates.length - 1) {
+        throw err;
+      }
+    }
+  }
+  throw lastErr;
 }
 
 if (isDirectRun()) {

@@ -212,6 +212,7 @@ type HttpsRule struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Hostnames     []string               `protobuf:"bytes,1,rep,name=hostnames,proto3" json:"hostnames,omitempty"`
 	Ports         *Ports                 `protobuf:"bytes,2,opt,name=ports,proto3" json:"ports,omitempty"`
+	Effects       *HttpRuleEffects       `protobuf:"bytes,3,opt,name=effects,proto3" json:"effects,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -256,6 +257,13 @@ func (x *HttpsRule) GetHostnames() []string {
 func (x *HttpsRule) GetPorts() *Ports {
 	if x != nil {
 		return x.Ports
+	}
+	return nil
+}
+
+func (x *HttpsRule) GetEffects() *HttpRuleEffects {
+	if x != nil {
+		return x.Effects
 	}
 	return nil
 }
@@ -456,7 +464,7 @@ var File_egress_proto protoreflect.FileDescriptor
 
 const file_egress_proto_rawDesc = "" +
 	"\n" +
-	"\fegress.proto\x12\x13substrate.ateapi.v1\x1a\fcommon.proto\"\x88\x01\n" +
+	"\fegress.proto\x12\x13substrate.ateapi.v1\x1a\fcommon.proto\x1a\x14egress_effects.proto\"\x88\x01\n" +
 	"\fEgressPolicy\x12A\n" +
 	"\bmetadata\x18\x01 \x01(\v2%.substrate.ateapi.v1.ResourceMetadataR\bmetadata\x125\n" +
 	"\x05rules\x18\x02 \x03(\v2\x1f.substrate.ateapi.v1.EgressRuleR\x05rules\"\xc7\x01\n" +
@@ -467,10 +475,11 @@ const file_egress_proto_rawDesc = "" +
 	"\x0ftls_passthrough\x18\x03 \x01(\v2'.substrate.ateapi.v1.TlsPassthroughRuleR\x0etlsPassthrough\"Z\n" +
 	"\bHttpRule\x12\x1c\n" +
 	"\thostnames\x18\x01 \x03(\tR\thostnames\x120\n" +
-	"\x05ports\x18\x02 \x01(\v2\x1a.substrate.ateapi.v1.PortsR\x05ports\"[\n" +
+	"\x05ports\x18\x02 \x01(\v2\x1a.substrate.ateapi.v1.PortsR\x05ports\"\x9b\x01\n" +
 	"\tHttpsRule\x12\x1c\n" +
 	"\thostnames\x18\x01 \x03(\tR\thostnames\x120\n" +
-	"\x05ports\x18\x02 \x01(\v2\x1a.substrate.ateapi.v1.PortsR\x05ports\"d\n" +
+	"\x05ports\x18\x02 \x01(\v2\x1a.substrate.ateapi.v1.PortsR\x05ports\x12>\n" +
+	"\aeffects\x18\x03 \x01(\v2$.substrate.ateapi.v1.HttpRuleEffectsR\aeffects\"d\n" +
 	"\x12TlsPassthroughRule\x12\x1c\n" +
 	"\thostnames\x18\x01 \x03(\tR\thostnames\x120\n" +
 	"\x05ports\x18\x02 \x01(\v2\x1a.substrate.ateapi.v1.PortsR\x05ports\"R\n" +
@@ -506,7 +515,8 @@ var file_egress_proto_goTypes = []any{
 	(*AllPorts)(nil),                       // 6: substrate.ateapi.v1.AllPorts
 	(*CreateActorEgressPolicyRequest)(nil), // 7: substrate.ateapi.v1.CreateActorEgressPolicyRequest
 	(*ResourceMetadata)(nil),               // 8: substrate.ateapi.v1.ResourceMetadata
-	(*ObjectRef)(nil),                      // 9: substrate.ateapi.v1.ObjectRef
+	(*HttpRuleEffects)(nil),                // 9: substrate.ateapi.v1.HttpRuleEffects
+	(*ObjectRef)(nil),                      // 10: substrate.ateapi.v1.ObjectRef
 }
 var file_egress_proto_depIdxs = []int32{
 	8,  // 0: substrate.ateapi.v1.EgressPolicy.metadata:type_name -> substrate.ateapi.v1.ResourceMetadata
@@ -516,15 +526,16 @@ var file_egress_proto_depIdxs = []int32{
 	4,  // 4: substrate.ateapi.v1.EgressRule.tls_passthrough:type_name -> substrate.ateapi.v1.TlsPassthroughRule
 	5,  // 5: substrate.ateapi.v1.HttpRule.ports:type_name -> substrate.ateapi.v1.Ports
 	5,  // 6: substrate.ateapi.v1.HttpsRule.ports:type_name -> substrate.ateapi.v1.Ports
-	5,  // 7: substrate.ateapi.v1.TlsPassthroughRule.ports:type_name -> substrate.ateapi.v1.Ports
-	6,  // 8: substrate.ateapi.v1.Ports.all:type_name -> substrate.ateapi.v1.AllPorts
-	9,  // 9: substrate.ateapi.v1.CreateActorEgressPolicyRequest.actor:type_name -> substrate.ateapi.v1.ObjectRef
-	0,  // 10: substrate.ateapi.v1.CreateActorEgressPolicyRequest.egress_policy:type_name -> substrate.ateapi.v1.EgressPolicy
-	11, // [11:11] is the sub-list for method output_type
-	11, // [11:11] is the sub-list for method input_type
-	11, // [11:11] is the sub-list for extension type_name
-	11, // [11:11] is the sub-list for extension extendee
-	0,  // [0:11] is the sub-list for field type_name
+	9,  // 7: substrate.ateapi.v1.HttpsRule.effects:type_name -> substrate.ateapi.v1.HttpRuleEffects
+	5,  // 8: substrate.ateapi.v1.TlsPassthroughRule.ports:type_name -> substrate.ateapi.v1.Ports
+	6,  // 9: substrate.ateapi.v1.Ports.all:type_name -> substrate.ateapi.v1.AllPorts
+	10, // 10: substrate.ateapi.v1.CreateActorEgressPolicyRequest.actor:type_name -> substrate.ateapi.v1.ObjectRef
+	0,  // 11: substrate.ateapi.v1.CreateActorEgressPolicyRequest.egress_policy:type_name -> substrate.ateapi.v1.EgressPolicy
+	12, // [12:12] is the sub-list for method output_type
+	12, // [12:12] is the sub-list for method input_type
+	12, // [12:12] is the sub-list for extension type_name
+	12, // [12:12] is the sub-list for extension extendee
+	0,  // [0:12] is the sub-list for field type_name
 }
 
 func init() { file_egress_proto_init() }
@@ -533,6 +544,7 @@ func file_egress_proto_init() {
 		return
 	}
 	file_common_proto_init()
+	file_egress_effects_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

@@ -99,6 +99,14 @@ const (
 	ClassAgentLoginRequired          = "agent_login_required"
 	ClassPRRequestHeadUnpushed       = "pr_request_head_unpushed"
 	ClassPRRequestHeadInvalid        = "pr_request_head_invalid"
+	// ClassPushBranchLeaseRejected: the push relay's --force-with-lease could
+	// not be verified because the remote branch moved after the agent last
+	// fetched (hivecommons/hive#21225). The watcher recovers the recoverable
+	// case itself (fetch, then retry with a refreshed lease) and logs that at
+	// INFO; this class covers the named refusal (the remote holds a commit the
+	// lane did not author) and an exhausted refresh, so they are not filed as
+	// unclassified_error_repeated.
+	ClassPushBranchLeaseRejected     = "push_branch_lease_rejected"
 	ClassIOScanClassifierUnavail     = "ioscan_classifier_unavailable"
 	ClassGitHubFetchTransient        = "github_fetch_transient"
 	ClassLabelProvisioningFailed     = "label_provisioning_failed"
@@ -269,9 +277,10 @@ var Classes = map[string]ClassSpec{
 	ClassAgentLoginRequired:          {Component: "agent-runtime", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"login required detected", "watchdog: agent credential failure"}},
 	ClassPRRequestHeadUnpushed:       {Component: "github-relay", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"head branch is not on the remote"}},
 	ClassPRRequestHeadInvalid:        {Component: "github-relay", Severity: "medium", MinCount: 1, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"head is not a pushable branch"}},
+	ClassPushBranchLeaseRejected:     {Component: "github-relay", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"push-branch-request watcher: lease rejected"}},
 	ClassIOScanClassifierUnavail:     {Component: "inference-gateway", Severity: "medium", MinCount: 1, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"ioscan classifier failed closed", "ioscan classifier failed open", "ioscan fail-closed blocked kick", "ioscan fail-closed blocked held-pr coordination kick"}},
 	ClassAgentGitHubCapReached:       {Component: "agent-runtime", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"agent github api hourly cap reached"}},
-	ClassGitHubFetchTransient:        {Component: "github-client", Severity: "low", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"channel commit date: fetch failed"}},
+	ClassGitHubFetchTransient:        {Component: "github-client", Severity: "low", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"channel commit date: fetch failed", "review-request watcher: could not fetch pr to bind verdict head and body digest", "review-thread monitor: thread fetch failed, pr skipped this pass"}},
 	ClassGitHubCredentialsRejected:   {Component: "github-client", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"401 bad credentials"}},
 	ClassLabelProvisioningFailed:     {Component: "github-client", Severity: "low", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"issue stage labels: provisioning failed"}},
 	ClassAgentCLIRestartLoop:         {Component: "agent-runtime", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"agent cli crashed or stuck on consent screen"}},

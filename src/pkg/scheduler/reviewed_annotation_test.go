@@ -3,6 +3,7 @@ package scheduler
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
@@ -25,7 +26,7 @@ func TestReviewedAnnotation(t *testing.T) {
 	}{
 		{"bare repo, same head", github.PullRequest{Repo: "actions", Number: 548, HeadSHA: "fc92b3aa4c71a5b68f64f089c03a07f8af290981"}, " [hive-reviewed: approve@fc92b3a]"},
 		{"qualified repo, same head", github.PullRequest{Repo: "projectbluefin/actions", Number: 548, HeadSHA: "fc92b3aa4c71a5b68f64f089c03a07f8af290981"}, " [hive-reviewed: approve@fc92b3a]"},
-		{"new head clears the mark", github.PullRequest{Repo: "actions", Number: 548, HeadSHA: "0000000000000000000000000000000000000000"}, ""},
+		{"new head keeps the prior head as an earlier mark", github.PullRequest{Repo: "actions", Number: 548, HeadSHA: "0000000000000000000000000000000000000000"}, " [hive-reviewed-earlier: approve@fc92b3a]"},
 		{"other PR", github.PullRequest{Repo: "actions", Number: 549, HeadSHA: "fc92b3aa4c71a5b68f64f089c03a07f8af290981"}, ""},
 		{"no head known", github.PullRequest{Repo: "actions", Number: 548}, ""},
 	}
@@ -36,6 +37,31 @@ func TestReviewedAnnotation(t *testing.T) {
 	}
 	if got := reviewedAnnotation(review.Artifact{}, nil, cases[0].pr, "projectbluefin"); got != "" {
 		t.Errorf("empty artifact must annotate nothing, got %q", got)
+	}
+}
+
+// A prior reject judged the approach, not lines: a moved head gets no
+// "earlier" mark, so the reviewer reads the rewrite in full.
+func TestReviewedAnnotation_PriorRejectIsNotDeltaMarked(t *testing.T) {
+	verdicts := review.Artifact{Items: []review.Aggregate{
+		{Repo: "projectbluefin/actions", Number: 548, HeadSHA: "fc92b3aa4c71a5b68f64f089c03a07f8af290981", Verdict: review.VerdictReject},
+	}}
+	pr := github.PullRequest{Repo: "actions", Number: 548, HeadSHA: "0000000000000000000000000000000000000000"}
+	if got := reviewedAnnotation(verdicts, nil, pr, "projectbluefin"); got != "" {
+		t.Fatalf("prior reject must not become a delta mark, got %q", got)
+	}
+}
+
+// The prior head is the most recently recorded OTHER head, not an arbitrary
+// older one, so the delta compare is against the last thing the hive judged.
+func TestReviewedAnnotation_EarlierMarkUsesLatestPriorHead(t *testing.T) {
+	verdicts := review.Artifact{Items: []review.Aggregate{
+		{Repo: "projectbluefin/actions", Number: 548, HeadSHA: "aaaaaaa1111111111111111111111111111111111", Verdict: review.VerdictApprove, RecordedAt: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)},
+		{Repo: "projectbluefin/actions", Number: 548, HeadSHA: "bbbbbbb2222222222222222222222222222222222", Verdict: review.VerdictChangesRequested, RecordedAt: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)},
+	}}
+	pr := github.PullRequest{Repo: "actions", Number: 548, HeadSHA: "ccccccc3333333333333333333333333333333333"}
+	if got := reviewedAnnotation(verdicts, nil, pr, "projectbluefin"); got != " [hive-reviewed-earlier: changes_requested@bbbbbbb]" {
+		t.Fatalf("early mark must name the latest prior head/verdict, got %q", got)
 	}
 }
 
@@ -50,8 +76,8 @@ func TestReviewedAnnotation_FromLinksLedger(t *testing.T) {
 		t.Fatalf("links-ledger mark: got %q", got)
 	}
 	pr.HeadSHA = "2222222000000000000000000000000000000000"
-	if got := reviewedAnnotation(review.Artifact{}, links, pr, "projectbluefin"); got != "" {
-		t.Fatalf("new head must clear the links mark, got %q", got)
+	if got := reviewedAnnotation(review.Artifact{}, links, pr, "projectbluefin"); got != " [hive-reviewed-earlier: commented@1de66eb]" {
+		t.Fatalf("new head must downgrade the links mark to an earlier mark, got %q", got)
 	}
 	links["projectbluefin/server#234"] = github.ReviewLink{State: "commented", HeadCount: 3}
 	pr.HeadSHA = "1de66eb000000000000000000000000000000000"

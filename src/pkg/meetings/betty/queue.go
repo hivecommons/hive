@@ -2,10 +2,12 @@ package betty
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/meetings"
+	"github.com/hivecommons/hive/pkg/meetings/meetllm"
 )
 
 // Queue thresholds.
@@ -55,14 +57,6 @@ type pending struct {
 type retrieval struct {
 	id    int
 	snips []Snippet
-}
-
-type answered struct {
-	id  int
-	ans Answer
-	err error
-	// done is when the model call returned.
-	done time.Time
 }
 
 // rememberTopic records a topic as answered, for dedupe.
@@ -130,14 +124,28 @@ func (e *Engine) onLine(l Line) {
 	if strings.TrimSpace(l.Text) == "" || meetings.IsBotName(l.Who, e.s.Persona.DisplayName) || e.leave.Match(l.Text) {
 		return
 	}
+	now := e.d.Now()
+	// The 1:1 mode is re-read when the participant list changes and once
+	// per line, so "always" and companion meetings enter it without a list
+	// (oneonone.go).
+	e.updateMode(now)
+	// Pause and resume are engine-parsed, before any other reading of the
+	// line (pause.go).
+	if e.pauseGate(l, now) {
+		return
+	}
 	// Known mishearings are corrected only in a line addressed to her:
 	// the trigger is matched on the corrected text, and anyone else's line
 	// stays as heard in the recent transcript the model sees. (This is the
 	// engine's own copy; the stored transcript and what Spek gets are the
 	// line as Quorum sent it.)
-	now := e.d.Now()
 	corrected := NormalizeDomain(l.Text)
 	trig := e.match.MatchWith(corrected, l.Spoken, e.participants())
+	if !trig.Addressed && !trig.Intro && e.oneOnOne {
+		// Just the two of them: the line needs no name to be for her
+		// (oneonone.go).
+		trig = e.match.MatchDirect(corrected, l.Spoken)
+	}
 	if trig.Addressed || trig.Intro {
 		l.Text = corrected
 	}
@@ -313,7 +321,7 @@ const (
 // already addresses her with a request, once per speaker until their
 // final line arrives.
 func (e *Engine) onPartial(l Line) {
-	if meetings.IsBotName(l.Who, e.s.Persona.DisplayName) || e.leave.Match(l.Text) {
+	if meetings.IsBotName(l.Who, e.s.Persona.DisplayName) || e.leave.Match(l.Text) || e.paused.Load() {
 		return
 	}
 	if e.d.LLM == nil || e.exhausted.Load() || e.s.AckDelay > 0 {
@@ -527,20 +535,36 @@ func (e *Engine) proceed(p *pending) {
 	if p.addressed {
 		mode, timeout, recent = modeAddressed, e.s.AddressedTimeout, e.recentLines()
 	}
-	system := SystemPrompt(e.s.Persona)
+	system := e.systemPrompt()
 	prompt := answerPrompt(mode, p.line.Who, p.line.Text, p.snips, recent, p.addressed && p.trig.VoiceWanted) + e.degradedNote()
 	id := p.id
 	p.stages.modelStart = now
+	stream := e.canStreamReplies(p)
 	go func() {
 		ctx, cancel := context.WithTimeout(e.ctx, timeout)
 		defer cancel()
-		raw, err := e.d.LLM.Complete(ctx, system, prompt)
+		var raw string
+		var err error
+		var speech string
+		var truncated bool
+		if stream {
+			raw, err, speech, truncated = e.completeStreaming(ctx, system, prompt)
+		} else {
+			raw, err = e.d.LLM.Complete(ctx, system, prompt)
+		}
 		var a Answer
 		if err == nil {
 			a, err = ParseAnswer(raw)
 		}
+		if speech != "" && err == nil {
+			// The model asked a question back: say it after the answer it
+			// already said (answer.go composes the same pair in text).
+			if q := clipSentences(speakable(a.Clarify), 1, clarifyMaxChars); q != "" && e.speakStream(e.ctx, q) {
+				speech += " " + q
+			}
+		}
 		select {
-		case e.answers <- answered{id: id, ans: a, err: err, done: e.d.Now()}:
+		case e.answers <- answered{id: id, ans: a, err: err, done: e.d.Now(), speech: speech, truncated: truncated}:
 		case <-e.ctx.Done():
 		}
 	}()
@@ -607,22 +631,62 @@ func (e *Engine) onOffer(text string) {
 // dispatches the research, and FollowUp reports back once.
 func (e *Engine) onAddressedAnswer(p *pending, a answered) {
 	clipFn := e.clipper(p.trig.VoiceWanted)
-	text := clipFn(a.ans.Answer)
-	if a.err != nil || text == "" {
-		e.log.Info("[meetings] persona answer unavailable; replying unsure", "error", a.err)
-		text = fallbackUnsure
+	// The reply is the answer plus, when the model asked one back, the
+	// clarifying question (answer.go): a request that could mean more than
+	// one thing is answered on its best reading with the assumption named,
+	// then questioned, not guessed at silently.
+	text := composeAnswer(a.ans, p.trig.VoiceWanted, e.degraded.Load())
+	if a.speech != "" {
+		// Sentences went out while the model was still generating: the
+		// record is the composed answer, or what was said when the JSON
+		// could not be read at the end.
+		if a.err != nil || text == "" {
+			text = a.speech
+		}
+	} else if a.err != nil || text == "" {
+		var rl *meetllm.RateLimitError
+		if errors.As(a.err, &rl) {
+			// The model is rate-limited, not unsure: say so honestly
+			// instead of "I'm not sure", which blames her knowledge
+			// (hivecommons/hive#21228).
+			attrs := []any{"backend", rl.Backend, "error", a.err}
+			if !rl.ResetAt.IsZero() {
+				attrs = append(attrs, "retry_after", rl.ResetAt.UTC().Format(time.RFC3339))
+			}
+			e.log.Warn("[meetings] meetings LLM backend rate-limited; answering from what she has", attrs...)
+			text = phrasesFor(e.s.Persona.Language).rateLimited
+		} else {
+			e.log.Info("[meetings] persona answer unavailable; replying unsure", "error", a.err)
+			text = fallbackUnsure
+		}
 	}
 	rep := Reply{Kind: replyKind(p.trig), Text: text, Trigger: TriggerAddressed, Question: p.line.Text, VoiceWanted: p.trig.VoiceWanted,
 		NeedsResearch: a.ans.NeedsResearch, Sources: a.ans.Sources}
+	if a.ans.Clarify != "" {
+		// She asked back instead: the reading the person picks decides what,
+		// if anything, is worth researching, so the reply claims no research
+		// need even when the model set one.
+		rep.NeedsResearch = false
+	}
+	if a.speech != "" {
+		// The answer is already being said aloud: record it as a spoken
+		// reply the session must not say again. No deep dive follows (the
+		// answer went out, not "I'll dig into that"), and no hedge can be
+		// prefixed to speech already generated.
+		e.onStreamedAnswer(p, a, rep, text)
+		return
+	}
 	weak := a.ans.NeedsResearch || a.ans.Confidence < e.s.MinConfidence
 	// The hive's own state was in the context: the answer is the hive's
 	// live data, and the research agents (public web only) know less.
 	live := hasHiveStatus(p.snips)
 	// A question about the hive itself never goes to the research agents
 	// (public web only, and slow): it is answered from the live state, or
-	// she says she does not have the number.
+	// she says she does not have the number. A request the model asked back
+	// about (clarify) gets no deep dive either: the answer waits on the
+	// reading the person picks, not on more research.
 	if a.err == nil && weak && !live && e.d.CanResearch && !e.degraded.Load() && !p.thoughts && e.isQuestion(p) && !IsHiveStatusQuestion(p.trig.Rest) &&
-		!AnsweredLocally(p.snips) {
+		!AnsweredLocally(p.snips) && a.ans.Clarify == "" {
 		dig := phrasesFor(e.s.Persona.Language).digIn
 		rep.Text = dig
 		if answer := clipFn(a.ans.Answer); answer != "" && a.ans.Confidence >= e.s.MinConfidence {
@@ -654,10 +718,11 @@ func (e *Engine) onAddressedAnswer(p *pending, a answered) {
 // vouch is an addressed model answer as said (#18590 accuracy): a
 // low-confidence answer that is not from the hive's live state is marked
 // unsure rather than stated as fact, and a chat answer names the sources
-// it used.
+// it used. A reply that names its assumption and asks back needs no hedge:
+// the question is the honest form, and prefixing it would be filler.
 func (e *Engine) vouch(p *pending, ans Answer, text string, live bool) string {
 	lang := e.s.Persona.Language
-	if !live && ans.Confidence < e.s.MinConfidence {
+	if !live && ans.Confidence < e.s.MinConfidence && ans.Clarify == "" {
 		text = hedge(lang, text)
 	}
 	if !p.trig.VoiceWanted {

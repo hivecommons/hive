@@ -201,6 +201,72 @@ func TestPlainSpecStillNeedsApproval(t *testing.T) {
 	}
 }
 
+func TestDetectActionDesignBuild(t *testing.T) {
+	positive := []struct{ rest, subject string }{
+		{"design the new onboarding flow", "new onboarding flow"},
+		{"can you design a better search", "better search"},
+		{"please design the export flow for logs", "export flow for logs"},
+		{"design a spec for calendar sync", "calendar sync"},
+		{"design that", ""},
+		{"build a feature that mutes the lobby", "mutes the lobby"},
+		{"could you build something to export logs", "export logs"},
+		{"build a new feature for search", "new feature for search"},
+	}
+	for _, c := range positive {
+		typ, subject, ok := DetectAction(c.rest)
+		if typ != actions.TypeSpek || subject != c.subject || !ok {
+			t.Errorf("DetectAction(%q) = %q, %q, %v; want spek, %q, true", c.rest, typ, subject, ok, c.subject)
+		}
+	}
+	negative := []string{
+		"we should design the flow",
+		"build a dashboard for the console",
+		"how do i design the flow",
+		"don't design a feature for that",
+		"design review",
+		"the build is green",
+		"what does the build say",
+	}
+	for _, rest := range negative {
+		if typ, _, ok := DetectAction(rest); ok {
+			t.Errorf("DetectAction(%q) = %q, true; want no action", rest, typ)
+		}
+	}
+}
+
+// A design or build-feature request reaches Spektacular as a Spek session
+// draft rather than a conversational answer, including the spoken no-comma
+// form ("betty design a feature for search").
+func TestDesignRequestRoutesToSpek(t *testing.T) {
+	a := newActionRig(t, nil, nil)
+	a.e.Observe(Line{Who: "Cy", Text: "betty design a feature for calendar sync", Spoken: true})
+	rep := a.reply()
+	want := "Drafted a Spek session: 'Calendar sync'. It's waiting for approval in the hive."
+	if rep.Text != want {
+		t.Fatalf("reply %q, want %q", rep.Text, want)
+	}
+	d := a.only()
+	if d.Type != actions.TypeSpek || d.Status != actions.StatusPending {
+		t.Fatalf("draft %+v", d)
+	}
+	if a.created() != 0 {
+		t.Fatal("nothing may be created before approval")
+	}
+}
+
+func TestBuildFeatureRequestRoutesToSpek(t *testing.T) {
+	a := newActionRig(t, nil, nil)
+	a.e.Observe(Line{Who: "Cy", Text: "Betty, can you build a feature that exports the notes"})
+	rep := a.reply()
+	want := "Drafted a Spek session: 'Exports the notes'. It's waiting for approval in the hive."
+	if rep.Text != want {
+		t.Fatalf("reply %q, want %q", rep.Text, want)
+	}
+	if d := a.only(); d.Type != actions.TypeSpek {
+		t.Fatalf("draft %+v", d)
+	}
+}
+
 func TestRepoMention(t *testing.T) {
 	repos := []string{"hivecommons/hive", "hivecommons/spektacular"}
 	cases := map[string]string{

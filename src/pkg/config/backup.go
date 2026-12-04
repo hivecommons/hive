@@ -108,7 +108,7 @@ func (c *BackupConfig) ResolveKeyWithSourceFunc(getenv func(string) string, read
 		// escrowed env var. Probing the well-known spoke key files here would
 		// let a stray PVC file silently outrank the escrowed key and seal an
 		// archive nobody can decrypt at restore time.
-		if key := strings.TrimSpace(getenv(BackupKeyEnv)); key != "" {
+		if key := normalizeBackupKey(getenv(BackupKeyEnv)); key != "" {
 			return key, "env:" + BackupKeyEnv
 		}
 		return "", ""
@@ -122,18 +122,29 @@ func (c *BackupConfig) ResolveKeyWithSourceFunc(getenv func(string) string, read
 		}
 		seen[f] = true
 		if data, err := readFile(f); err == nil {
-			if key := strings.TrimSpace(string(data)); key != "" {
+			if key := normalizeBackupKey(string(data)); key != "" {
 				return key, "file:" + f
 			}
 		}
 	}
 	if envName != "" {
-		if key := strings.TrimSpace(getenv(envName)); key != "" {
+		if key := normalizeBackupKey(getenv(envName)); key != "" {
 			return key, "env:" + envName
 		}
 	}
-	if key := strings.TrimSpace(getenv(BackupKeyEnv)); key != "" {
+	if key := normalizeBackupKey(getenv(BackupKeyEnv)); key != "" {
 		return key, "env:" + BackupKeyEnv
 	}
 	return "", ""
+}
+
+// normalizeBackupKey strips ALL whitespace from a resolved backup key, not
+// just the ends. `openssl rand -hex 32` output that passed through a terminal
+// wrap, an editor hard-wrap or a multi-line heredoc carries interior
+// newlines, which TrimSpace leaves in place and hex decoding then rejects
+// (#21215). A hex key never legitimately contains whitespace, so removing it
+// recovers exactly the wrapped value and cannot turn a wrong key into a right
+// one: the 64-hex-character AES-256 shape is still enforced downstream.
+func normalizeBackupKey(raw string) string {
+	return strings.Join(strings.Fields(raw), "")
 }

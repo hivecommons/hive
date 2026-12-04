@@ -552,6 +552,7 @@ func TestEveryRuntimeClassTriggerAndNonTriggerThresholds(t *testing.T) {
 		{class: ClassAgentLoginRequired, message: "login required detected"},
 		{class: ClassPRRequestHeadUnpushed, message: "pr-request watcher: head branch is not on the remote"},
 		{class: ClassPRRequestHeadInvalid, message: "pr-request watcher: head is not a pushable branch, request rejected"},
+		{class: ClassPushBranchLeaseRejected, message: "push-branch-request watcher: lease rejected: remote branch moved to a commit this lane did not author"},
 		{class: ClassIOScanClassifierUnavail, message: "ioscan classifier failed closed; text withheld"},
 		{class: ClassIOScanClassifierUnavail, message: "ioscan classifier failed open; text passes on unclassified"},
 		{class: ClassIOScanClassifierUnavail, message: "ioscan fail-closed blocked kick"},
@@ -1052,18 +1053,25 @@ func TestIsBenignMessageSentinelAlert(t *testing.T) {
 	}
 }
 
-// TestIsBenignMessageModelIDRewrite pins hivecommons/hive#20716: the
-// config loader's model id normalization notice is the intended repair,
-// warned once per agent per process, so a burst across agents in one boot
-// must not self-report as unclassified_error_repeated.
+// TestIsBenignMessageModelIDRewrite pins hivecommons/hive#20716 and
+// hivecommons/hive#20940: the config loader's and the dashboard write paths'
+// model id normalization notices are the intended repair, so a burst of them
+// must not self-report as unclassified_error_repeated. Failures to apply or
+// persist the rewritten id stay reportable.
 func TestIsBenignMessageModelIDRewrite(t *testing.T) {
-	const msg = "config: rewrote a Claude model id to the naming convention of the agent's backend"
-	if !IsBenignMessage(msg) {
-		t.Errorf("model id rewrite notice %q not benign", msg)
+	for _, msg := range []string{
+		"config: rewrote a Claude model id to the naming convention of the agent's backend",
+		"rewrote a Claude model id to the backend's naming convention",
+	} {
+		if !IsBenignMessage(msg) {
+			t.Errorf("model id rewrite notice %q not benign", msg)
+		}
 	}
 	for _, m := range []string{
 		"config: dropped launch_cmd that contradicts the agent's backend",
 		"config: failed to load agent overlay",
+		"failed to apply normalized model",
+		"failed to persist normalized model to agent overlay",
 	} {
 		if IsBenignMessage(m) {
 			t.Errorf("%q wrongly treated as benign", m)
@@ -1215,6 +1223,18 @@ func TestIsBenignMessageInferenceModelNotConfigured(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#21139: a 403 page from a load balancer in front of the
+// inference gateway is an operator access-policy condition.
+func TestIsBenignMessageInferenceRefusedBeforeGateway(t *testing.T) {
+	const msg = "inference request refused in front of the gateway"
+	if !IsBenignMessage(msg) || LogFedClass(msg) != "" {
+		t.Errorf("edge refusal %q reportable", msg)
+	}
+	if IsBenignMessage("inference upstream error") || LogFedClass("inference upstream error") != ClassInferenceUpstreamError {
+		t.Error("gateway error no longer reported as inference_upstream_error")
+	}
+}
+
 func TestIsBenignMessageRebaseAttemptsExhausted(t *testing.T) {
 	for _, msg := range []string{
 		"rebase attempts exhausted; leaving the conflict to a person",
@@ -1362,6 +1382,8 @@ func TestRecurringRuntimeMessagesAreClassified(t *testing.T) {
 		"startup kick dropped: CLI never reached input prompt":                                           ClassAgentPaneTimeout,
 		"startup kick dropped: CLI never became ready":                                                   ClassAgentPaneTimeout,
 		"channel commit date: fetch failed — the row will render without a timestamp":                    ClassGitHubFetchTransient,
+		"review-request watcher: could not fetch PR to bind verdict head and body digest":                ClassGitHubFetchTransient,
+		"review-thread monitor: thread fetch failed, PR skipped this pass":                               ClassGitHubFetchTransient,
 		"issue stage labels: provisioning failed":                                                        ClassLabelProvisioningFailed,
 		"agent CLI crashed or stuck on consent screen, restarting before kick":                           ClassAgentCLIRestartLoop,
 		"copilot hung with no CLI prompt, running diagnostic":                                            ClassCopilotCLIHung,
@@ -1376,6 +1398,7 @@ func TestRecurringRuntimeMessagesAreClassified(t *testing.T) {
 		"login required detected":                                                                        ClassAgentLoginRequired,
 		"pr-request watcher: head branch is not on the remote":                                           ClassPRRequestHeadUnpushed,
 		"pr-request watcher: head is not a pushable branch, request rejected":                            ClassPRRequestHeadInvalid,
+		"push-branch-request watcher: lease rejected: remote branch moved":                               ClassPushBranchLeaseRejected,
 		"ioscan classifier failed closed; text withheld":                                                 ClassIOScanClassifierUnavail,
 		"watchdog: agent credential failure":                                                             ClassAgentLoginRequired,
 		"ioscan classifier failed open; text passes on unclassified":                                     ClassIOScanClassifierUnavail,

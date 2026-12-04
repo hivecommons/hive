@@ -336,10 +336,10 @@ func TestSlowStart_HeaderlessSecondaryBacksOffOneMinute(t *testing.T) {
 	tr.state.mu.Lock()
 	until := tr.state.cautiousUntil
 	tr.state.mu.Unlock()
-	lo := before.Add(slowStartSecondaryBackoff + slowStartWindow)
-	hi := after.Add(slowStartSecondaryBackoff + slowStartWindow)
+	lo := before.Add(slowStartSecondaryBackoff + slowStartSecondaryWindowDefault)
+	hi := after.Add(slowStartSecondaryBackoff + slowStartSecondaryWindowDefault)
 	if until.Before(lo) || until.After(hi) {
-		t.Fatalf("caution until %s after the trip, want %s (one minute + window)", until.Sub(before).Round(time.Second), slowStartSecondaryBackoff+slowStartWindow)
+		t.Fatalf("caution until %s after the trip, want %s (one minute + secondary tail)", until.Sub(before).Round(time.Second), slowStartSecondaryBackoff+slowStartSecondaryWindowDefault)
 	}
 	if got := resp.Header.Get(pacingLimitHeader); got != "secondary" {
 		t.Fatalf("%s = %q, want secondary", pacingLimitHeader, got)

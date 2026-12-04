@@ -26,9 +26,7 @@ func TestCavemanPinIsNotBareSHA(t *testing.T) {
 		t.Fatalf("reading manager_launch_caveman.go: %v", err)
 	}
 
-	// Match both pin forms: "github:JuliusBrussee/caveman#<ref>" (npx) and
-	// "JuliusBrussee/caveman#<ref>" (skills add).
-	refRe := regexp.MustCompile(`(?:github:)?JuliusBrussee/caveman#([^"\s]+)`)
+	refRe := regexp.MustCompile(`JuliusBrussee/caveman#([^"\s]+)`)
 	bareSHARe := regexp.MustCompile(`^[0-9a-f]{7,40}$`)
 
 	matches := refRe.FindAllStringSubmatch(string(src), -1)

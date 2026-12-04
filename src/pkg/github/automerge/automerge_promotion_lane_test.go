@@ -74,6 +74,11 @@ func newPromotionSweepAPI(t *testing.T, fx *promotionSweepFixture) *httptest.Ser
 	if fx.ref == "" {
 		fx.ref = "auto/promote-main-to-stable"
 	}
+	// A promotion PR that lists no changed files trips the empty-diff merge
+	// skip before the lane runs, so default to one ordinary file.
+	if len(fx.files) == 0 {
+		fx.files = []map[string]any{{"filename": "README.md", "status": "modified", "additions": 1, "deletions": 0, "changes": 1}}
+	}
 	prPath := "/repos/acme/widget/pulls/" + strconv.Itoa(fx.number)
 	issuePath := "/repos/acme/widget/issues/" + strconv.Itoa(fx.number)
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

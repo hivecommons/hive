@@ -161,6 +161,7 @@ func (p MeetingsPersonaConfig) Overrides() map[string]string {
 		}
 	}
 	set("enabled", MeetingsPersonaEnabledEnv, p.Enabled != nil)
+	set("meeting_history", MeetingsPersonaMeetingHistoryEnv, p.MeetingHistory != nil)
 	set("preset", MeetingsPersonaPresetEnv, strings.TrimSpace(p.Preset) != "")
 	for _, f := range []struct {
 		key, env, v string
@@ -175,6 +176,7 @@ func (p MeetingsPersonaConfig) Overrides() map[string]string {
 		{"intro_template", MeetingsPersonaIntroTemplateEnv, p.IntroTemplate},
 		{"humor", MeetingsPersonaHumorEnv, p.Humor},
 		{"searxng_url", MeetingsPersonaSearxngURLEnv, p.SearxngURL},
+		{"one_on_one", MeetingsPersonaOneOnOneEnv, p.OneOnOne},
 	} {
 		set(f.key, f.env, strings.TrimSpace(f.v) != "")
 	}

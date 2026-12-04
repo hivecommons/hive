@@ -212,7 +212,7 @@ func renderAgentPrompt(it Item, c Content, o AgentPromptOptions) string {
 	var buf bytes.Buffer
 	_ = agentPromptTmpl.Execute(&buf, map[string]any{
 		"Repo":       o.Repo,
-		"Name":       specName(o.Title),
+		"Name":       SpecName(o.Title),
 		"Binary":     firstNonEmpty(o.Binary, defaultSpekBinary),
 		"Installed":  o.Installed,
 		"Source":     it.Source,
@@ -225,8 +225,11 @@ func renderAgentPrompt(it Item, c Content, o AgentPromptOptions) string {
 	return buf.String()
 }
 
-// specName derives a kebab-case spec name from a title.
-func specName(title string) string {
+// SpecName derives a kebab-case spec name from a title. It is also the name
+// of the shared jam session a meeting's Spek draft opens (the Betty ↔ Spek
+// relay), so the session, the spec it drafts and the RFC it may publish all
+// carry the same name.
+func SpecName(title string) string {
 	var b strings.Builder
 	dash := false
 	for _, r := range strings.ToLower(title) {

@@ -86,8 +86,11 @@ contribution:
   `build-and-test`, `test`, `coverage`, `golangci-lint`,
   `gosec (insecure patterns)`, `govulncheck (known vulnerabilities)`, `DCO`,
   `Sign-off survives the squash`, `changelog-fragment-guard` and
-  `verify PR contents` (the PR Verifier). If one of them is red, read its
-  log; it is reporting on your change.
+  `verify PR contents`. If one of them is red, read its log; it is
+  reporting on your change. `verify PR contents`, `PR Type` and `PR Issue`
+  are commit statuses the hive posts from your PR title (a type emoji such as
+  `✨` or `🐛`, and no issue number in the title); edit the title to re-run
+  them.
 - User-visible code changes need a changelog fragment under
   [`changelog.d/`](../changelog.d/README.md). Docs outside `src/`, `src/docs/`
   and test files are exempt.

@@ -78,7 +78,7 @@ Documentation for the current Hive line (branch `v5`; the code and docs live und
 - [Environment variable reference](env-vars.md) — centralized list of runtime, deployment, hub, backup, and contributor environment variables.
 ### Recovery, moves, and fleet health
 
-- [Data janitor](data-janitor.md) — the automatic `/data` cleanup, its size guard, the knobs, and the hub's stale-slot reset.
+- [Data janitor](data-janitor.md): the automatic `/data` cleanup, its size guard, the knobs, and the hub's stale-slot reset.
 - [DiskPressure recovery runbook](diskpressure-recovery-runbook.md) — diagnose storage eviction, recover safely, and expand or migrate volumes.
 - [Agent backend-auth failure recovery runbook](backend-auth-recovery-runbook.md) — identify affected agents, re-authenticate the backend, and clear recovered fleet reports.
 - [Fork PR stalled on Prow presubmits recovery runbook](fork-pr-presubmit-stall-runbook.md) — start missing presubmits with `/ok-to-test` and apply `/lgtm` and `/approve` as a person when relayed ones are rejected.
@@ -157,6 +157,7 @@ Documentation for the current Hive line (branch `v5`; the code and docs live und
 ## Contributors and access
 
 - [Getting started as a first-time contributor](../../docs/getting-started-contributing.md) — the end-to-end path for a first code or documentation contribution, tying the reference docs together and answering the Hive-specific questions they don't.
+- [AI contribution policy template](ai-contribution-policy.md): a fill-in `AI_POLICY.md` for any project, with an ACMM-level section, and how Hive agents disclose AI use.
 - [RFC and proposal process](rfc-process.md) — when a change needs an RFC, how to file a `📝 RFC:` issue, who decides, what accepted means, how RFCs are tracked and closed, and where to see open ones.
 - [Local development](../../docs/development.md) — the local workflow for contributing to the Go codebase on `v4`: prerequisites, build, and test loop.
 - [ClankeR contributor relay](contributor-relay.md) — local contributor setup, multi-hub subscriptions, moving a relay to another machine, and role requests.

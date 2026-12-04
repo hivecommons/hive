@@ -14,5 +14,10 @@
       if (h && h.stale) {
         return 'Earlier hand-off of ' + ref + ' (stale): ' + reason + '. ' + origin + ' A newer hand-off of this item exists, so this is history, not its state now.';
       }
-      return 'Hand-off of ' + ref + ' not started: ' + reason + '. ' + origin + ' ' + (h && h.retrying ? 'The hive hands it to another agent that may do the work, if there is one.' : 'It waits for an owner: use Send to ' + String(profile) + ' on the item\'s row in the Activity Monitor.');
+      // What happens next comes from the server when it says (retries back to
+      // the same agent, the park, hivecommons/hive#20877); what the agent last
+      // showed is already scrubbed and bounded there.
+      const next = h && h.next ? 'Next: ' + String(h.next) + '.' : (h && h.retrying ? 'The hive hands it to another agent that may do the work, if there is one.' : 'It waits for an owner: use Send to ' + String(profile) + ' on the item\'s row in the Activity Monitor.');
+      const shown = h && h.last_output ? ' The agent last showed: ' + String(h.last_output).replace(/\s+/g, ' ') : '';
+      return 'Hand-off of ' + ref + ' not started: ' + reason + '. ' + origin + ' ' + next + shown;
     }

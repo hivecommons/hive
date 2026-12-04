@@ -3,8 +3,11 @@ package github
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/hivecommons/hive/pkg/review"
@@ -71,6 +74,54 @@ func TestRecordReviewVerdictAdvisoryReadsPRThroughForgeNeutralReader(t *testing.
 	}
 	if reader.reads != 1 {
 		t.Errorf("reader reads = %d, want 1 (memoized)", reader.reads)
+	}
+}
+
+// A PR fetch that fails must not lose the verdict, and the WARN must carry the
+// underlying error: without it the fleet feed saw only the bare message and
+// filed the run as unclassified_error_repeated (hivecommons/hive#21060).
+func TestRecordReviewVerdictFetchFailureLogsErrorAndStillRecords(t *testing.T) {
+	withVerdictDispatchState(t, review.DispatchState{})
+	reportDir := filepath.Join(t.TempDir(), "reports")
+	logs := &captureHandler{}
+	c := &Client{logger: slog.New(logs), reviewerAgent: func(agent string) bool { return agent == "reviewer" }}
+	const fetchErr = "GET https://api.github.com/repos/o/r/pulls/1: 404 Not Found []"
+	c.SetReviewedPRReader(&erroringReviewedPRReader{err: errors.New(fetchErr)})
+	raw := validVerdictJSONWithHead(t, "o/r", 1, "correctness", "approve", headMoveH2)
+
+	c.recordReviewVerdict(context.Background(), ReviewRequest{Repo: "o/r", Number: 1, Agent: "reviewer", Report: raw}, reportDir)
+
+	got := recordedReports(t, reportDir)
+	if len(got) != 1 {
+		t.Fatalf("recorded %d reports, want 1 (a failed PR fetch must not lose the verdict)", len(got))
+	}
+	if got[0].HeadSHA != headMoveH2 {
+		t.Errorf("HeadSHA = %q, want the verdict's own head %q", got[0].HeadSHA, headMoveH2)
+	}
+	if got[0].BodyDigest != "" {
+		t.Errorf("BodyDigest = %q, want empty (no PR to digest)", got[0].BodyDigest)
+	}
+
+	const msg = "review-request watcher: could not fetch PR to bind verdict head and body digest"
+	var logged *slog.Record
+	for i := range logs.records {
+		if logs.records[i].Message == msg {
+			logged = &logs.records[i]
+		}
+	}
+	if logged == nil {
+		t.Fatalf("no %q WARN recorded", msg)
+	}
+	var loggedErr string
+	logged.Attrs(func(a slog.Attr) bool {
+		if a.Key == "error" {
+			loggedErr = a.Value.String()
+			return false
+		}
+		return true
+	})
+	if !strings.Contains(loggedErr, "404 Not Found") {
+		t.Errorf("error attr = %q, want the underlying fetch error", loggedErr)
 	}
 }
 

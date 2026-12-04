@@ -141,14 +141,16 @@ func (s *Server) persistAgentModelsOverlay(name string, agentCfg config.AgentCon
 // flags, so the change is applied by restarting — once, for however many of
 // them moved. restarted is false when nothing launch-relevant changed.
 func (s *Server) applyAgentModelsToRuntime(r *http.Request, name string, agentCfg config.AgentConfig, u agentModelsUpdate) (restarted bool, err error) {
-	if u.ModelChanged {
-		if err := s.deps.AgentMgr.SetModelOverride(name, agentCfg.Model); err != nil {
-			s.logger.Warn("failed to apply model from config endpoint", "agent", name, "error", err)
-		}
-	}
+	// The backend goes first: SetModelOverride spells the model for the
+	// agent's effective backend, so it must already be the new one.
 	if u.BackendChanged {
 		if err := s.deps.AgentMgr.SetBackendOverride(name, agentCfg.Backend); err != nil {
 			s.logger.Warn("failed to apply backend from config endpoint", "agent", name, "error", err)
+		}
+	}
+	if u.ModelChanged {
+		if err := s.deps.AgentMgr.SetModelOverride(name, agentCfg.Model); err != nil {
+			s.logger.Warn("failed to apply model from config endpoint", "agent", name, "error", err)
 		}
 	}
 	if !u.ModelChanged && !u.BackendChanged && !u.EffortChanged {

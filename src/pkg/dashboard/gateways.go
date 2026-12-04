@@ -40,17 +40,6 @@ const (
 	gatewayKeyNameMaxLen = 128
 )
 
-// validGatewayKinds is the set of kinds the UI presets map to. An empty kind is
-// accepted and treated as custom (the endpoint is what actually routes).
-var validGatewayKinds = map[string]bool{
-	config.GatewayKindOpenRouter: true,
-	config.GatewayKindLiteLLM:    true,
-	config.GatewayKindVLLM:       true,
-	config.GatewayKindLLMD:       true,
-	config.GatewayKindWatsonx:    true,
-	config.GatewayKindCustom:     true,
-}
-
 // gatewaySectionResponse builds the safe JSON shape for one gateway. It NEVER
 // returns a key value — only the env-var NAME and file PATH already in the
 // struct (both are references, safe to expose), plus a hasKey flag and a masked
@@ -169,7 +158,7 @@ func (s *Server) handleGovernorGatewaysUpsert(w http.ResponseWriter, r *http.Req
 		kind = config.GatewayKindCustom
 	}
 	if !validGatewayKinds[kind] {
-		jsonError(w, fmt.Sprintf("invalid gateway kind %q (openrouter, litellm, vllm, llm-d, watsonx, custom)", kind), http.StatusBadRequest)
+		jsonError(w, fmt.Sprintf("invalid gateway kind %q (%s)", kind, gatewayKindNames()), http.StatusBadRequest)
 		return
 	}
 

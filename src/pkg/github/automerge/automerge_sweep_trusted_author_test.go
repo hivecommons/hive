@@ -106,6 +106,8 @@ func newTrustedSweepAPI(t *testing.T, fx *trustedSweepFixture) *httptest.Server 
 				sha = fx.recheckHeadSHA
 			}
 			json.NewEncoder(w).Encode(pull(sha))
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/pulls/7/files":
+			json.NewEncoder(w).Encode([]map[string]any{{"filename": "fix.go", "status": "modified"}})
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/pulls/7/reviews":
 			if fx.reviewsStatus != 0 {
 				http.Error(w, "reviews error", fx.reviewsStatus)

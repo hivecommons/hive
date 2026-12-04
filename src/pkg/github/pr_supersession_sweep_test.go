@@ -26,6 +26,8 @@ type supersessionPRFixture struct {
 	Merged bool
 	SHA    string
 	Files  []string
+	// HeadRef is the head branch name ("" = "topic/supersession").
+	HeadRef string
 	// Fields below drive the contributor auto-close path (#11418).
 	Labels        []string
 	Additions     int
@@ -36,9 +38,6 @@ type supersessionPRFixture struct {
 	HeadSHA string
 	BaseRef string
 	BaseSHA string
-	// HeadRef, when set, is the head branch in the listing (default
-	// "topic/supersession", which names no issue).
-	HeadRef string
 	// BehindBy is what compare base...head answers; 0 means the head
 	// contains the base tip.
 	BehindBy int

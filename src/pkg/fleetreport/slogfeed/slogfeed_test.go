@@ -1108,6 +1108,89 @@ func TestGitHubUpstreamUnavailableLogsWithoutFleetReport(t *testing.T) {
 	}
 }
 
+// #20853: the GitHub client serving a repo's last-good snapshot after a
+// transient enumeration failure (here a refused connection) has already
+// handled the failure, so it is not reported as unclassified.
+func TestLastGoodEnumerationServedLogsWithoutFleetReport(t *testing.T) {
+	logger, seen, out := newFeed(t)
+	for i := 0; i < 9; i++ {
+		logger.Warn("GitHub refused repo enumeration transiently; serving last-good snapshot for this repo (marked stale)",
+			"repo", "runner-images", "side", "issues", "last_good_at", "2026-12-01T14:47:57Z",
+			"error", `listing issues for o/runner-images: Get "https://api.github.com/repos/o/runner-images/issues?page=1&per_page=100&state=open": dial tcp 140.82.121.5:443: connect: connection refused`)
+	}
+	if len(*seen) != 0 {
+		t.Errorf("last-good snapshot WARN produced observations: %+v", *seen)
+	}
+	if n := strings.Count(out.String(), "\n"); n != 9 {
+		t.Errorf("wrapped handler saw %d records, want 9", n)
+	}
+
+	logger, seen, _ = newFeed(t)
+	logger.Warn("forgestate: repo cache not ready; skipping repo this pass", "repo", "runner-images", "error", "dial tcp 140.82.121.5:443: connect: connection refused")
+	if len(*seen) != 1 {
+		t.Fatalf("a repo skipped without a snapshot must remain reportable: %+v", *seen)
+	}
+}
+
+// #21200: a meetings stream whose dial to the loopback Quorum child is refused
+// is the child being down or restarting; the supervisor's own WARN reports
+// that, so the reconnect warnings must not be filed as unclassified.
+func TestQuorumStreamRefusedLogsWithoutFleetReport(t *testing.T) {
+	refused := errors.New(`quorum events: Get "http://127.0.0.1:8765/events": dial tcp 127.0.0.1:8765: connect: connection refused`)
+	logger, seen, out := newFeed(t)
+	for range 6 {
+		logger.Warn("[meetings] request stream dropped; reconnecting", "error", refused, "backoff", "30s")
+		logger.Warn("[meetings] event stream dropped; reconnecting", "meeting", "m-1", "error", refused, "backoff", "30s")
+	}
+	if len(*seen) != 0 {
+		t.Errorf("refused Quorum stream WARN produced observations: %+v", *seen)
+	}
+	if n := strings.Count(out.String(), "\n"); n != 12 {
+		t.Errorf("wrapped handler saw %d records, want 12", n)
+	}
+
+	// Other drop causes and the supervisor's own restart WARN stay reportable.
+	logger, seen, _ = newFeed(t)
+	logger.Warn("[meetings] request stream dropped; reconnecting", "error", errors.New("quorum events: HTTP 500"), "backoff", "1s")
+	logger.Warn("[meetings] event stream dropped; reconnecting", "meeting", "m-1", "error", errors.New("quorum events: unexpected EOF"), "backoff", "1s")
+	logger.Warn("[meetings] quorum child stopped; restarting", "error", errors.New("quorum exited: exit status 1"), "backoff", "1m0s")
+	if len(*seen) != 3 {
+		t.Fatalf("non-refused stream drops and the supervisor restart must remain reportable: %+v", *seen)
+	}
+}
+
+// #20874: the merge-eligibility sweep leaving a conflict to a person because no
+// agent can push the base repair is a handled outcome, logged once per PR head,
+// so several distinct PRs logging it must not be reported as unclassified.
+func TestNoPusherBaseRepairLogsWithoutFleetReport(t *testing.T) {
+	logger, seen, out := newFeed(t)
+	const msg = "no push-capable agent for base repair; leaving the conflict to a person"
+	for i := 0; i < 9; i++ {
+		logger.Warn(msg, "repo", fmt.Sprintf("o/repo-%d", i), "number", 100+i,
+			"head", fmt.Sprintf("%040x", i), "owner", "")
+	}
+	if len(*seen) != 0 {
+		t.Errorf("no-pusher base-repair WARN produced observations: %+v", *seen)
+	}
+	if n := strings.Count(out.String(), "\n"); n != 9 {
+		t.Errorf("wrapped handler saw %d records, want 9", n)
+	}
+
+	// The match is exact, not a substring: a different line that merely
+	// contains the message stays reportable.
+	logger, seen, _ = newFeed(t)
+	logger.Warn(msg+": unexpected routing state", "repo", "o/r", "number", 1)
+	if len(*seen) != 1 {
+		t.Fatalf("a non-exact variant must remain reportable: %+v", *seen)
+	}
+	// The sibling rebase hand-off keeps its own (#16510) handling.
+	logger, seen, _ = newFeed(t)
+	logger.Warn("rebase attempts exhausted; leaving the conflict to a person", "repo", "o/r", "number", 1)
+	if len(*seen) != 0 {
+		t.Fatalf("rebase hand-off handling changed: %+v", *seen)
+	}
+}
+
 // #20818: the connection dropping mid-read of the check runs is retried on the
 // poller's next tick, so it is not reported as unclassified.
 func TestCheckRunsTransportDropLogsWithoutFleetReport(t *testing.T) {
@@ -1389,6 +1472,77 @@ func TestReviewCommentCappedLogsWithoutFleetReport(t *testing.T) {
 	}
 	if n := strings.Count(out.String(), "\n"); n != 8 {
 		t.Errorf("wrapped handler saw %d records, want 8", n)
+	}
+}
+
+// #21060: the review-verdict relay's PR read failing repeatedly is a transient
+// GitHub fetch (low, log-fed), not unclassified_error_repeated. The WARN now
+// carries the error, so the shared filters still run first: a throttled 403/429
+// stays local and a 401 stays local under github_credentials_rejected.
+func TestReviewVerdictPRFetchFailureFeedClass(t *testing.T) {
+	const msg = "review-request watcher: could not fetch PR to bind verdict head and body digest"
+	cases := []struct {
+		name  string
+		err   string
+		class string
+	}{
+		{"404 not found", "GET https://api.github.com/repos/projectbluefin/ps-printer-app/pulls/272: 404 Not Found []", fleetreport.ClassGitHubFetchTransient},
+		{"credentials", "GET https://api.github.com/repos/o/r/pulls/1: 401 Bad credentials []", fleetreport.ClassGitHubCredentialsRejected},
+		{"rate limited", "GET https://api.github.com/repos/o/r/pulls/1: 403 API rate limit exceeded for installation ID 1. []", ""},
+		{"gateway 502", "GET https://api.github.com/repos/o/r/pulls/1: 502 Bad Gateway []", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			logger, seen, _ := newFeed(t)
+			logger.Warn(msg, "repo", "projectbluefin/ps-printer-app", "number", 272, "error", tc.err)
+			if tc.class == "" {
+				if len(*seen) != 0 {
+					t.Fatalf("produced observations: %+v", *seen)
+				}
+				return
+			}
+			if len(*seen) != 1 || (*seen)[0].class != tc.class {
+				t.Fatalf("observed = %+v, want one %s observation", *seen, tc.class)
+			}
+			if !strings.Contains((*seen)[0].diagnostics, "error=") {
+				t.Errorf("diagnostics %q drop the error detail", (*seen)[0].diagnostics)
+			}
+		})
+	}
+}
+
+// #21087: the review-thread monitor's per-PR fetch WARN is a transient GitHub
+// fetch (low, log-fed), not unclassified_error_repeated. The shared filters
+// still run first: a 401 stays local under github_credentials_rejected and a
+// throttled answer is dropped. (A PR that is simply gone no longer reaches the
+// feed at all: CollectReviewThreads skips it before logging.)
+func TestReviewThreadMonitorFetchFailureFeedClass(t *testing.T) {
+	const msg = "review-thread monitor: thread fetch failed, PR skipped this pass"
+	cases := []struct {
+		name  string
+		err   string
+		class string
+	}{
+		{"graphql not found", "graphql: NOT_FOUND: Could not resolve to a PullRequest with the number of 91.", fleetreport.ClassGitHubFetchTransient},
+		{"graphql internal", "graphql: INTERNAL: Something went wrong while executing your query.", fleetreport.ClassGitHubFetchTransient},
+		{"credentials", "POST https://api.github.com/graphql: 401 Bad credentials []", fleetreport.ClassGitHubCredentialsRejected},
+		{"rate limited", "POST https://api.github.com/graphql: 403 API rate limit exceeded for installation ID 1. []", ""},
+		{"gateway 502", "POST https://api.github.com/graphql: 502 Bad Gateway []", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			logger, seen, _ := newFeed(t)
+			logger.Warn(msg, "repo", "hivecommons/hive", "number", 91, "error", tc.err)
+			if tc.class == "" {
+				if len(*seen) != 0 {
+					t.Fatalf("produced observations: %+v", *seen)
+				}
+				return
+			}
+			if len(*seen) != 1 || (*seen)[0].class != tc.class {
+				t.Fatalf("observed = %+v, want one %s observation", *seen, tc.class)
+			}
+		})
 	}
 }
 
@@ -1681,5 +1835,23 @@ func TestUnresolvedConversationsSkipLogsWithoutFleetReport(t *testing.T) {
 				t.Fatalf("observations = %d, want %d: %+v", len(*seen), tc.want, *seen)
 			}
 		})
+	}
+}
+
+func TestPRRequestPolicyRejectedStaysInLogsWithoutFleetReport(t *testing.T) {
+	logger, seen, out := newFeed(t)
+	const msg = "pr-request watcher: REJECTED (policy)"
+	for range 6 {
+		logger.Warn(msg, "gate", "claim", "reason", "title claims test but diff contains no test file")
+	}
+	if len(*seen) != 0 {
+		t.Fatalf("policy rejections produced observations: %+v", *seen)
+	}
+	if n := strings.Count(out.String(), "REJECTED (policy)"); n != 6 {
+		t.Fatalf("local logs lost the rejection: got %d, want 6: %s", n, out.String())
+	}
+	logger.Error(msg, "gate", "claim")
+	if len(*seen) != 1 {
+		t.Fatalf("error-level records must remain reportable: %+v", *seen)
 	}
 }

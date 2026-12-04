@@ -803,6 +803,16 @@ var benignSubstrings = []string{
 	// ModelIDNormalizations, not a repeated runtime defect
 	// (hivecommons/hive#20716).
 	"rewrote a claude model id to the naming convention of the agent's backend",
+	// The dashboard write paths (src/pkg/dashboard/api_model_id_conventions.go
+	// noteModelIDNormalization) apply the same rewrite when an operator saves
+	// or switches an agent onto a model id in the other CLI's spelling, and
+	// warn once per save alongside the per-agent banner and the response
+	// warning. Repeated saves from the dashboard crossed the repeat threshold
+	// (13 in 10m), but the id the CLI accepts is what was stored — the repair
+	// working as designed, not a runtime defect (hivecommons/hive#20940).
+	// "failed to apply normalized model" and "failed to persist normalized
+	// model to agent overlay" stay reportable.
+	"rewrote a claude model id to the backend's naming convention",
 	// The inference translator (src/crux/proxy/github_proxy_inference.go)
 	// refuses every request from an agent with neither an agent model nor a
 	// gateway default_model, and names the remedy on the agent's dashboard
@@ -810,6 +820,13 @@ var benignSubstrings = []string{
 	// an operator configuration condition, not an upstream inference defect
 	// (hivecommons/hive#16170).
 	"inference model not configured; request refused",
+	// The inference proxy (src/crux/proxy/github_proxy_inference_response.go)
+	// warns when a load balancer, WAF or ingress in front of the configured
+	// gateway answers 403 with its own non-JSON page: the request never
+	// reached the gateway. The agent's LastError names the upstream and its
+	// Server header; the access policy is the operator's to change, not an
+	// inference defect (hivecommons/hive#21139).
+	"inference request refused in front of the gateway",
 	// The scheduler (src/pkg/scheduler/kick_priming.go) warns when the primer
 	// render exceeds knowledge.primer.max_bytes (#12124). The render already
 	// carries its own truncation marker. A hive whose vault outgrows the cap

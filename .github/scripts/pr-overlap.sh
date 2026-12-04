@@ -9,7 +9,15 @@ DRY_RUN=0
 TARGET_PR=''
 REPO="${GITHUB_REPOSITORY:-hivecommons/hive}"
 EVENT_NAME="${GITHUB_EVENT_NAME:-}"
+EVENT_ACTION="${GITHUB_EVENT_ACTION:-}"
 BASE_BRANCH="${GITHUB_BASE_REF:-${GITHUB_REF_NAME:-}}"
+
+# Sibling PR state, cached per run: one GET per conflicting sibling, reused
+# for the row and the blocking decision (#21222). The result is returned in
+# SIBLING_STATE_LAST so the cache write survives the call (a $(...) capture
+# would run the function in a subshell and discard it).
+declare -A SIBLING_STATE_CACHE=()
+SIBLING_STATE_LAST=''
 
 usage() {
   cat <<USAGE
@@ -64,6 +72,36 @@ fetch_pr_ref() {
 pr_field() {
   local number=$1 field=$2
   api "repos/${REPO}/pulls/${number}" --jq ".${field}"
+}
+
+# sibling_state <number> prints merged|closed|dirty|open. A sibling that is
+# merged, closed or unmergeable cannot land, so it must not keep a parked PR's
+# `conflicts-with-open-pr` label alive (#21222). Unknown reads fall back to
+# "open": a label is cleared only on positive evidence that no sibling can
+# land.
+sibling_state() {
+  local n=$1 st
+  st=${SIBLING_STATE_CACHE[$n]:-}
+  if [[ -z "$st" ]]; then
+    st=$(api "repos/${REPO}/pulls/${n}" --jq \
+      'if .merged == true then "merged" elif .state == "closed" then "closed" elif (.mergeable == false or .mergeable_state == "dirty") then "dirty" else "open" end' 2>/dev/null) || st='open'
+    [[ -n "$st" ]] || st='open'
+    SIBLING_STATE_CACHE[$n]=$st
+  fi
+  SIBLING_STATE_LAST=$st
+}
+
+# list_labeled_prs prints the numbers of open PRs carrying the overlap label.
+# Cheap on the scheduled pass: only the PRs already parked are re-read.
+list_labeled_prs() {
+  api "repos/${REPO}/issues?state=open&labels=${LABEL}&per_page=100" --paginate \
+    --jq '.[] | select(.pull_request != null) | .number'
+}
+
+overlap_comment_body() {
+  local n=$1
+  api "repos/${REPO}/issues/${n}/comments?per_page=100" --paginate \
+    --jq ".[] | select(.body | contains(\"${MARKER}\")) | .body"
 }
 
 list_open_prs() {
@@ -167,7 +205,7 @@ pr_on_base_ref() {
 }
 
 make_report_for_pr() {
-  local target=$1 base=$2 rows_var=$3 has_conflicts_var=$4 has_any_var=$5 base_conflict_var=$6
+  local target=$1 base=$2 rows_var=$3 has_conflicts_var=$4 has_any_var=$5 base_conflict_var=$6 nonblocking_var=${7:-}
   local target_ref="pr-${target}" target_on_base
   fetch_pr_ref "$target"
   # shellcheck disable=SC2034 # consumed by intersect_files via nameref
@@ -175,8 +213,9 @@ make_report_for_pr() {
   target_on_base=$(pr_on_base_ref "$target" "$base")
 
   local report_rows='' report_has_conflicts=0 report_has_any=0 report_base_conflict=0
+  local report_nonblocking=''
   [[ -n "$target_on_base" ]] || report_base_conflict=1
-  local number title other_ref other_on_base relation files_md
+  local number title other_ref other_on_base relation files_md state
   while IFS=$'\t' read -r number title _head_repo _updated; do
     [[ -n "${number:-}" ]] || continue
     [[ "$number" == "$target" ]] && continue
@@ -197,17 +236,30 @@ make_report_for_pr() {
     mapfile -t overlap_files < <(intersect_files target_files other_files)
     if ((${#conflict_files[@]})); then
       relation='CONFLICT'
-      report_has_conflicts=1
+      sibling_state "$number"
+      state=$SIBLING_STATE_LAST
+      # Only a sibling that can still land blocks this PR. A merged, closed
+      # or DIRTY sibling cannot, so it is named but must not set the label
+      # (hivecommons/hive#21222: a green PR sat parked behind a DIRTY one).
+      if [[ "$state" == 'open' ]]; then
+        report_has_conflicts=1
+      else
+        if [[ -z "$report_nonblocking" ]]; then
+          report_nonblocking="#${number} (${state})"
+        else
+          report_nonblocking+=", #${number} (${state})"
+        fi
+      fi
       report_has_any=1
       files_md=$(join_shared_files conflict_files overlap_files)
-      report_rows+="| #${number} | ${title//'|'/'\|'} | ${relation} | ${files_md} |"$'\n'
+      report_rows+="| #${number} | ${title//'|'/'\|'} | ${relation} | ${files_md} | ${state} |"$'\n'
       continue
     fi
     if ((${#overlap_files[@]})); then
       relation='same files'
       report_has_any=1
       files_md=$(join_files '<br>' "${overlap_files[@]}")
-      report_rows+="| #${number} | ${title//'|'/'\|'} | ${relation} | ${files_md} |"$'\n'
+      report_rows+="| #${number} | ${title//'|'/'\|'} | ${relation} | ${files_md} | — |"$'\n'
     fi
   done < <(list_open_prs "$base")
 
@@ -215,10 +267,12 @@ make_report_for_pr() {
   printf -v "$has_conflicts_var" '%s' "$report_has_conflicts"
   printf -v "$has_any_var" '%s' "$report_has_any"
   printf -v "$base_conflict_var" '%s' "$report_base_conflict"
+  if [[ -n "$nonblocking_var" ]]; then printf -v "$nonblocking_var" '%s' "$report_nonblocking"; fi
+  return 0
 }
 
 report_body() {
-  local pr=$1 base=$2 rows=$3 truncated=${4:-0} base_conflict=${5:-0}
+  local pr=$1 base=$2 rows=$3 truncated=${4:-0} base_conflict=${5:-0} nonblocking=${6:-}
   {
     printf '%s\n\n' "$MARKER"
     printf '### Open PR overlap check\n\n'
@@ -230,11 +284,15 @@ report_body() {
       printf '> This PR conflicts with %s%s%s itself. Rebase it first: until it merges cleanly into the base, conflicts with other open PRs cannot be told apart from base drift, so only same-file overlaps are listed.\n\n' '`' "$base" '`'
     fi
     printf 'Conflicts are checked with every PR merged onto the current tip of %s%s%s, so a PR that only needs a rebase is not reported as conflicting with its siblings.\n\n' '`' "$base" '`'
+    printf 'Recomputed when this PR is pushed, when a sibling is closed or merged, and by a scheduled sweep, so the label cannot outlive the condition it describes. Only a sibling that can still land blocks this PR; a merged, closed or unmergeable (`dirty`) sibling does not.\n\n'
+    if [[ -n "$nonblocking" ]]; then
+      printf '> Not blocking: %s cannot land (merged, closed or unmergeable), so it does not park this PR.\n\n' "$nonblocking"
+    fi
     if [[ -z "$rows" ]]; then
       printf 'No conflicting open PRs or same-file overlaps were found.\n'
     else
-      printf '| PR | Title | Relation | Files |\n'
-      printf '| --- | --- | --- | --- |\n'
+      printf '| PR | Title | Relation | Files | State |\n'
+      printf '| --- | --- | --- | --- | --- |\n'
       printf '%s' "$rows"
     fi
   }
@@ -291,13 +349,34 @@ write_summary() {
 
 run_for_one_pr() {
   local pr=$1 base=$2 writable=$3 truncated=${4:-0}
-  local rows has_conflicts has_any base_conflict body
-  make_report_for_pr "$pr" "$base" rows has_conflicts has_any base_conflict
-  body=$(report_body "$pr" "$base" "$rows" "$truncated" "$base_conflict")
+  local rows has_conflicts has_any base_conflict nonblocking body
+  make_report_for_pr "$pr" "$base" rows has_conflicts has_any base_conflict nonblocking
+  body=$(report_body "$pr" "$base" "$rows" "$truncated" "$base_conflict" "$nonblocking")
   write_summary "$body"
   if [[ "$writable" == '1' ]]; then
     upsert_comment_and_label "$pr" "$body" "$has_conflicts" "$has_any" "$base"
   fi
+}
+
+# Recompute a parked PR when the PR it references is closed or merged. A push
+# to the base already recomputes every open PR; this covers a sibling closed
+# without merging, which moves no base ref (#21222).
+recompute_prs_referencing() {
+  local closed=$1 number base body head_repo writable
+  while IFS= read -r number; do
+    [[ -n "$number" ]] || continue
+    [[ "$number" == "$closed" ]] && continue
+    body=$(overlap_comment_body "$number" 2>/dev/null) || continue
+    [[ -n "$body" ]] || { write_summary "PR #${number}: no overlap comment; nothing to recompute."; continue; }
+    grep -qE "^\|[[:space:]]*#${closed}[[:space:]]*\|" <<<"$body" || continue
+    base=$(pr_field "$number" 'base.ref') || continue
+    [[ -n "$base" ]] || continue
+    ensure_base "$base"
+    head_repo=$(pr_field "$number" 'head.repo.full_name') || continue
+    writable=0
+    if [[ "$head_repo" == "$REPO" && $DRY_RUN -eq 0 ]]; then writable=1; fi
+    run_for_one_pr "$number" "$base" "$writable"
+  done < <(list_labeled_prs)
 }
 
 if [[ "$EVENT_NAME" == 'pull_request' ]]; then
@@ -306,9 +385,18 @@ if [[ "$EVENT_NAME" == 'pull_request' ]]; then
     TARGET_PR=$(jq -r '.pull_request.number' "$GITHUB_EVENT_PATH")
     BASE_BRANCH=${BASE_BRANCH:-$(jq -r '.pull_request.base.ref' "$GITHUB_EVENT_PATH")}
   fi
+  if [[ -z "$EVENT_ACTION" && -n "${GITHUB_EVENT_PATH:-}" && -f "${GITHUB_EVENT_PATH}" ]]; then
+    EVENT_ACTION=$(jq -r '.action // empty' "$GITHUB_EVENT_PATH" 2>/dev/null || true)
+  fi
   if [[ -z "$TARGET_PR" ]]; then
     echo 'pull_request event requires a PR number' >&2
     exit 1
+  fi
+  if [[ "$EVENT_ACTION" == 'closed' ]]; then
+    # The PR itself is gone; recompute the open PRs parked behind it.
+    ensure_base "${BASE_BRANCH:-$(pr_field "$TARGET_PR" 'base.ref')}"
+    recompute_prs_referencing "$TARGET_PR"
+    exit 0
   fi
   BASE_BRANCH=${BASE_BRANCH:-$(pr_field "$TARGET_PR" 'base.ref')}
   ensure_base "$BASE_BRANCH"
@@ -344,6 +432,32 @@ if [[ "$EVENT_NAME" == 'push' ]]; then
   for line in "${all_prs[@]}"; do
     IFS=$'\t' read -r number _ <<<"$line"
     run_for_one_pr "$number" "$BASE_BRANCH" '1' "$truncated"
+  done
+  exit 0
+fi
+
+if [[ "$EVENT_NAME" == 'schedule' ]]; then
+  # Bounded: only PRs already carrying the overlap label are re-read, so a
+  # scheduled pass never walks the whole open queue (#21222).
+  mapfile -t labeled_prs < <(list_labeled_prs)
+  truncated=0
+  if ((${#labeled_prs[@]} > MAX_OPEN_PRS)); then
+    truncated=1
+    labeled_prs=("${labeled_prs[@]:0:MAX_OPEN_PRS}")
+    write_summary "Checked only the ${MAX_OPEN_PRS} labeled PRs for overlap."
+  fi
+  if ((${#labeled_prs[@]} == 0)); then
+    write_summary 'No open PRs carry the overlap label.'
+    exit 0
+  fi
+  for number in "${labeled_prs[@]}"; do
+    base=$(pr_field "$number" 'base.ref') || continue
+    [[ -n "$base" ]] || continue
+    ensure_base "$base"
+    head_repo=$(pr_field "$number" 'head.repo.full_name') || continue
+    writable=0
+    if [[ "$head_repo" == "$REPO" && $DRY_RUN -eq 0 ]]; then writable=1; fi
+    run_for_one_pr "$number" "$base" "$writable" "$truncated"
   done
   exit 0
 fi

@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/hive/crux/agent/panesignal"
+	"github.com/hivecommons/hive/crux/logscrub"
 )
 
 // Kick outcome kinds and KickOutcome are defined in pkg/crux as part of
@@ -30,6 +32,13 @@ const kickOutcomeGrace = 20 * time.Second
 
 // kickOutcomeReasonMaxRunes bounds the pane line kept as the reason.
 const kickOutcomeReasonMaxRunes = 200
+
+// kickOutcomeTailLines and kickOutcomeTailMaxRunes bound the final-screen
+// excerpt kept on the outcome (KickOutcome.Tail).
+const (
+	kickOutcomeTailLines    = 8
+	kickOutcomeTailMaxRunes = 600
+)
 
 // kickQuestionPatterns are the agent's OWN voice asking the operator what to
 // do — the shape observed live ("What should I focus on?", "Awaiting your kick
@@ -136,6 +145,49 @@ func classifyTurnTail(lines []string) (kind, reason string) {
 	return KickOutcomeEnded, ""
 }
 
+// turnTailExcerpt is the last kickOutcomeTailLines lines the agent showed at
+// the end of its turn: CLI chrome, box rules and the kick's own echo are
+// dropped, credentials are masked (logscrub.RedactPaneTokens) and the text is
+// cut to kickOutcomeTailMaxRunes, keeping the end. It says what an agent that
+// ended its turn without a stand-down line was last doing.
+func turnTailExcerpt(lines []string) string {
+	var kept []string
+	for _, l := range panesignal.FilterOutput(lines, 0) {
+		t := strings.TrimSpace(l)
+		if t == "" || isKickEchoLine(t) || panesignal.IsVisualNoise(t) || panesignal.IsCLIChrome(t) || isTurnTailChrome(t) {
+			continue
+		}
+		kept = append(kept, t)
+	}
+	if len(kept) > kickOutcomeTailLines {
+		kept = kept[len(kept)-kickOutcomeTailLines:]
+	}
+	out := logscrub.RedactPaneTokens(strings.Join(kept, "\n"))
+	if r := []rune(out); len(r) > kickOutcomeTailMaxRunes {
+		out = "…" + string(r[len(r)-kickOutcomeTailMaxRunes+1:])
+	}
+	return out
+}
+
+// turnTailChromeHints are input-box footers the shared chrome filter keeps
+// (it is tuned for status lines) but that say nothing about the turn.
+var turnTailChromeHints = []string{"? for shortcuts"}
+
+// isTurnTailChrome reports whether a line is the empty input box ("│ > │")
+// or one of turnTailChromeHints.
+func isTurnTailChrome(t string) bool {
+	inner := strings.TrimSpace(strings.Trim(t, "│┃|"))
+	if inner == "" || inner == ">" || inner == "❯" || inner == "›" {
+		return true
+	}
+	for _, h := range turnTailChromeHints {
+		if strings.HasPrefix(inner, h) {
+			return true
+		}
+	}
+	return false
+}
+
 // paneShowsTurnEnded reports whether a VISIBLE pane shows a CLI back at its
 // idle input prompt with no response in flight — the moment a kicked turn is
 // over. It is the same pair of predicates kick delivery waits on before it
@@ -197,7 +249,7 @@ func (m *Manager) settleKickOutcomeLocked(agent *AgentProcess, visible string, n
 		}
 	}
 	kind, reason := classifyTurnTail(lines)
-	outcome := KickOutcome{Kind: kind, Reason: reason, At: now, KickAt: *agent.LastKick}
+	outcome := KickOutcome{Kind: kind, Reason: reason, At: now, KickAt: *agent.LastKick, Tail: turnTailExcerpt(lines)}
 	agent.KickOutcome = outcome
 
 	attrs := []any{"agent", agent.Name, "outcome", kind, "seconds_since_kick", int(now.Sub(*agent.LastKick).Seconds())}

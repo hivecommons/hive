@@ -13,6 +13,11 @@ type DataVolumeReport struct {
 	// while Percent is at or over it.
 	GuardPercent int  `json:"guard_percent,omitempty"`
 	GuardTripped bool `json:"guard_tripped,omitempty"`
+	// GuardFiles is the spoke's file-count guard (0 = disabled) and
+	// GuardReason says which limit tripped: "bytes", "files" or
+	// "bytes+files". Older spokes send neither and trip on bytes only.
+	GuardFiles  int64  `json:"guard_files,omitempty"`
+	GuardReason string `json:"guard_reason,omitempty"`
 	// LastRunFreedBytes and LastRunFreedFiles are what the most recent
 	// janitor run freed (or would free, in dry-run mode).
 	LastRunFreedBytes int64  `json:"last_run_freed_bytes,omitempty"`
@@ -22,4 +27,8 @@ type DataVolumeReport struct {
 	// MeasuredAt (RFC3339) is when Bytes and Files were measured. The hub
 	// only acts on a recent measurement.
 	MeasuredAt string `json:"measured_at,omitempty"`
+	// Source says how the spoke measured the volume: "cephfs", "statfs",
+	// "statfs+walk" (bytes from statfs, files from the hive's own tree) or
+	// "walk". Older spokes send nothing.
+	Source string `json:"source,omitempty"`
 }

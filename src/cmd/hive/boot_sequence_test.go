@@ -25,7 +25,7 @@ func TestDefaultBootSequenceOrder(t *testing.T) {
 		t.Fatalf("loop = %s", got)
 	}
 	want := []string{
-		"bootGitHub", "bootGovernor", "bootAdvisory", "bootAgents", "bootState",
+		"bootGitHub", "bootSurgeryRecover", "bootGovernor", "bootAdvisory", "bootAgents", "bootState",
 		"bootDashboard", "bootStores", "bootCollectors", "bootKnowledge",
 		"bootSupervision", "bootDashboardAPI", "bootPolicies", "bootWatchers",
 		"bootProxy", "bootLaunch", "bootHeartbeat", "bootLanes",
@@ -37,8 +37,8 @@ func TestDefaultBootSequenceOrder(t *testing.T) {
 	// not recoverable through the func values; the veto-capable bootAdvisory
 	// is pinned through the phase table and defaultBootSequenceNames pins
 	// the order.
-	if got := funcName(defaultBootPhases()[2].run); got != "bootAdvisory" {
-		t.Fatalf("phases[2] = %s, want bootAdvisory (the veto-capable phase)", got)
+	if got := funcName(defaultBootPhases()[3].run); got != "bootAdvisory" {
+		t.Fatalf("phases[3] = %s, want bootAdvisory (the veto-capable phase)", got)
 	}
 	if got := defaultBootSequenceNames(); strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("phase order:\n got %v\nwant %v", got, want)

@@ -128,7 +128,7 @@ func TestFixedSpokenLines(t *testing.T) {
 		t.Fatalf("the spoken intro comes first: %q", lines)
 	}
 	for _, want := range []string{
-		"Let me check on that.", "One moment.", "Good question, let me look.", "Let me see.",
+		"Let me check on that.", "One moment.", "Let me find out.", "Let me see.",
 		"Leaving now.", "Still looking into that; I'll report back as soon as I have it.",
 		"I'll dig into that and report back.", "I've put the rest in chat.", "Did you mean the hive queue?",
 	} {

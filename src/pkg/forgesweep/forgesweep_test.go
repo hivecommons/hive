@@ -502,6 +502,25 @@ func TestCloseOnMergeDistrustsTheContributorIdentity(t *testing.T) {
 	}
 }
 
+// TestCloseOnMergeDistrustsAMappedContributorIdentity (#21125): a mapped
+// per-person login counts for claims and assignment, but its authored PR is
+// still not trusted for close-on-merge, though it can write.
+func TestCloseOnMergeDistrustsAMappedContributorIdentity(t *testing.T) {
+	api := closeAPI()
+	api.merged[0].Author = "alice-forgejo"
+	api.perms["alice-forgejo"] = "admin"
+	s := closeSweeper(api)
+	s.ContributorLogins = []string{"alice-forgejo"}
+	for _, o := range s.CloseOnMerge(context.Background()) {
+		if o.Closed {
+			t.Errorf("closed an issue on the mapped contributor identity's PR: %+v", o)
+		}
+	}
+	if len(api.closed) != 0 {
+		t.Errorf("issues closed = %v, want none", api.closed)
+	}
+}
+
 func TestCloseOnMergeRepoErrors(t *testing.T) {
 	ctx := context.Background()
 	if got := (&Sweeper{}).CloseOnMerge(ctx); got != nil {

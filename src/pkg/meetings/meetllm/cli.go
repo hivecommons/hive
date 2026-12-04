@@ -87,6 +87,10 @@ const (
 	// DefaultRecycleTurns is how many turns a warm CLI answers before it is
 	// replaced when Config.RecycleTurns is unset.
 	DefaultRecycleTurns = 8
+	// maxCLIStderrBytes bounds the stderr kept from a CLI: enough for the
+	// provider's error sentence (the GitHub 403 and its reset time), small
+	// enough that a chatty CLI cannot grow it without bound.
+	maxCLIStderrBytes = 8 << 10
 )
 
 // Sign-in variables the meetings CLIs accept. The caller's Getenv supplies
@@ -151,7 +155,10 @@ var completionProfiles = map[string]completionProfile{
 		args: []string{"-p", "--tools", "", "--strict-mcp-config", "--disable-slash-commands",
 			"--setting-sources", "", "--settings", claudeNoHooksSettings, "--no-session-persistence",
 			"--system-prompt", cliSystemPrompt},
-		warm:    []string{"--input-format", "stream-json", "--output-format", "stream-json", "--verbose"},
+		// --include-partial-messages adds a stream_event text delta per piece
+		// of the reply, so a caller can speak it as it is generated instead
+		// of waiting for the result event.
+		warm:    []string{"--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages"},
 		oneShot: []string{"--output-format", "json"},
 		// CLAUDE_CODE_OAUTH_TOKEN carries the operator's long-lived token
 		// (HIVE_CLAUDE_OAUTH_TOKEN) on a hive with no credentials file.
@@ -351,14 +358,6 @@ func (u cliUsage) total() int {
 	return u.InputTokens + u.OutputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens/cacheReadWeightDivisor
 }
 
-type cliEvent struct {
-	Type    string   `json:"type"`
-	Subtype string   `json:"subtype"`
-	IsError bool     `json:"is_error"`
-	Result  string   `json:"result"`
-	Usage   cliUsage `json:"usage"`
-}
-
 // reply checks a result event; the tokens count either way.
 func (ev cliEvent) reply() (string, error) {
 	if ev.IsError || ev.Subtype != cliResultSuccess {
@@ -375,6 +374,43 @@ type cliProc struct {
 	cmd     *exec.Cmd
 	stdin   io.WriteCloser
 	results chan cliEvent
+	// stderr is the CLI's stderr, kept bounded so a failed turn's error
+	// carries the provider's own sentence (the 403 and its reset time).
+	stderr *safeBuffer
+	// quit is closed when the process is stopped, so a reader blocked
+	// delivering an event it was streaming stops instead of hanging.
+	quit     chan struct{}
+	stopOnce sync.Once
+}
+
+// safeBuffer is a bounded bytes.Buffer safe for a process to write while
+// another goroutine reads it.
+type safeBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+	n  int
+}
+
+func newSafeBuffer(n int) *safeBuffer { return &safeBuffer{n: n} }
+
+func (s *safeBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.n > 0 {
+		k := len(p)
+		if k > s.n {
+			k = s.n
+		}
+		_, _ = s.b.Write(p[:k])
+		s.n -= k
+	}
+	return len(p), nil
+}
+
+func (s *safeBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
 }
 
 func killGroup(cmd *exec.Cmd) {
@@ -384,8 +420,10 @@ func killGroup(cmd *exec.Cmd) {
 }
 
 // startCLI launches the streaming CLI in a fresh empty directory. A reader
-// forwards each result event and, at EOF, reaps the process, removes the
-// directory and closes results.
+// forwards each result event, and the assistant text that streams before
+// it (partial-message deltas, or a whole assistant message per turn on a
+// CLI or backend that sends no deltas), and at EOF reaps the process,
+// removes the directory and closes results.
 func startCLI(c Config, p completionProfile) (*cliProc, error) {
 	dir, err := os.MkdirTemp("", cliTempPrefix)
 	if err != nil {
@@ -395,7 +433,8 @@ func startCLI(c Config, p completionProfile) (*cliProc, error) {
 	cmd.Dir = dir
 	cmd.Env = p.environ(c.Getenv, c.CLIHome)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Stderr = io.Discard
+	proc := &cliProc{cmd: cmd, results: make(chan cliEvent, cliResultBuffer), stderr: newSafeBuffer(maxCLIStderrBytes)}
+	cmd.Stderr = proc.stderr
 	cmd.WaitDelay = cliWaitDelay
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -411,28 +450,35 @@ func startCLI(c Config, p completionProfile) (*cliProc, error) {
 		_ = os.RemoveAll(dir)
 		return nil, fmt.Errorf("meeting-llm: starting %s: %w", cliBinary(c), err)
 	}
-	proc := &cliProc{cmd: cmd, stdin: stdin, results: make(chan cliEvent, cliResultBuffer)}
+	proc.stdin = stdin
+	proc.quit = make(chan struct{})
 	go func() {
+		defer close(proc.results)
 		sc := bufio.NewScanner(stdout)
 		sc.Buffer(make([]byte, cliScanBuffer), maxResponseBytes)
+	scan:
 		for sc.Scan() {
 			var ev cliEvent
-			if json.Unmarshal(sc.Bytes(), &ev) == nil && ev.Type == cliEventResult {
-				select {
-				case proc.results <- ev:
-				default: // nobody waits for it: the turn already gave up
-				}
+			if json.Unmarshal(sc.Bytes(), &ev) != nil || !ev.forwardable() {
+				continue
+			}
+			// Deltas must not be dropped: a turn being streamed would lose
+			// text. A stopped process releases the reader through quit.
+			select {
+			case proc.results <- ev:
+			case <-proc.quit:
+				break scan
 			}
 		}
 		killGroup(cmd)
 		_ = cmd.Wait()
 		_ = os.RemoveAll(dir)
-		close(proc.results)
 	}()
 	return proc, nil
 }
 
 func (p *cliProc) stop() {
+	p.stopOnce.Do(func() { close(p.quit) })
 	_ = p.stdin.Close()
 	killGroup(p.cmd)
 }
@@ -562,54 +608,7 @@ func (s *CLISession) running() bool {
 }
 
 func (s *CLISession) turnLocked(ctx context.Context, system, prompt string) (string, int, error) {
-	s.mu.Lock()
-	p, err := s.ensureLocked()
-	s.mu.Unlock()
-	if err != nil {
-		return "", 0, err
-	}
-	// The turn goes out as written: no HTML escaping of its tags.
-	var line bytes.Buffer
-	enc := json.NewEncoder(&line)
-	enc.SetEscapeHTML(false)
-	_ = enc.Encode(map[string]any{
-		"type":    "user",
-		"message": map[string]string{"role": "user", "content": cliTurnText(system, prompt)},
-	})
-	wrote := make(chan error, 1)
-	go func() {
-		_, werr := p.stdin.Write(line.Bytes())
-		wrote <- werr
-	}()
-	for {
-		select {
-		case werr := <-wrote:
-			if werr != nil {
-				s.replace(p)
-				return "", 0, fmt.Errorf("meeting-llm: writing to CLI: %w", werr)
-			}
-			wrote = nil
-		case ev, ok := <-p.results:
-			if !ok {
-				s.replace(p)
-				return "", 0, errors.New("meeting-llm: CLI exited")
-			}
-			reply, rerr := ev.reply()
-			s.mu.Lock()
-			s.turns++
-			spent := s.turns >= s.recycle
-			s.mu.Unlock()
-			if rerr != nil || spent {
-				s.replace(p)
-			}
-			return reply, ev.Usage.total(), rerr
-		case <-ctx.Done():
-			// The reply would arrive late and answer the next request:
-			// start over.
-			s.replace(p)
-			return "", 0, fmt.Errorf("meeting-llm: CLI turn: %w", ctx.Err())
-		}
-	}
+	return s.turnMaybeStream(ctx, system, prompt, nil)
 }
 
 // completeSession runs one call on the warm session under the in-flight
@@ -670,9 +669,9 @@ func completeCLIOnce(ctx context.Context, c Config, prompt string) (string, erro
 	cmd.Cancel = func() error { killGroup(cmd); return nil }
 	cmd.WaitDelay = cliWaitDelay
 	cmd.Stdin = strings.NewReader(p.turnText(c.System, prompt))
-	var stdout bytes.Buffer
+	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &limitedWriter{w: &stdout, n: maxResponseBytes}
-	cmd.Stderr = io.Discard
+	cmd.Stderr = &limitedWriter{w: &stderr, n: maxCLIStderrBytes}
 	runErr := cmd.Run()
 	if ctx.Err() != nil {
 		return "", fmt.Errorf("meeting-llm: CLI call: %w", ctx.Err())
@@ -680,7 +679,9 @@ func completeCLIOnce(ctx context.Context, c Config, prompt string) (string, erro
 	out, perr := p.parse(stdout.Bytes(), state)
 	if perr != nil {
 		if runErr != nil {
-			return "", fmt.Errorf("meeting-llm: CLI failed: %w", runErr)
+			// Some CLIs print the refusal on stdout (a JSON error event
+			// with no result); look there too when parsing found nothing.
+			return "", cliFailure(c.Backend, fmt.Errorf("meeting-llm: CLI failed: %w", runErr), stderr.String()+"\n"+stdout.String())
 		}
 		return "", perr
 	}
@@ -688,12 +689,41 @@ func completeCLIOnce(ctx context.Context, c Config, prompt string) (string, erro
 		return "", fmt.Errorf("meeting-llm: recording usage: %w", err)
 	}
 	if out.err != nil {
-		return "", out.err
+		return "", cliFailure(c.Backend, out.err, stderr.String())
 	}
 	if strings.TrimSpace(out.reply) == "" {
 		return "", errors.New("meeting-llm: CLI returned no text")
 	}
 	return out.reply, nil
+}
+
+// cliFailure turns a CLI failure into the error a caller sees: base with a
+// one-line excerpt of the CLI's stderr attached, and a *RateLimitError when
+// that stderr names a rate limit (the GitHub 403 and its reset time).
+func cliFailure(backend string, base error, stderr string) error {
+	if s := stderrExcerpt(stderr); s != "" && !strings.Contains(base.Error(), s) {
+		base = fmt.Errorf("%w: %s", base, s)
+	}
+	return rateLimitError(backend, base, stderr, time.Now())
+}
+
+// stderrExcerpt is the line of stderr worth showing in an error: the
+// rate-limit sentence when there is one, else the first non-empty line.
+func stderrExcerpt(stderr string) string {
+	if d := RateLimitDetail(stderr); d != "" {
+		return d
+	}
+	for _, line := range strings.Split(stderr, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if len(line) > maxRateLimitDetail {
+			line = line[:maxRateLimitDetail] + "..."
+		}
+		return line
+	}
+	return ""
 }
 
 // parseClaudeOutput reads `claude -p --output-format json`.

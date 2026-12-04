@@ -25,3 +25,10 @@ type UserSessions = agent.UserSessionRuntime
 func NewUserSessions(logger *slog.Logger) *UserSessions {
 	return agent.NewUserSessionRuntime(logger)
 }
+
+// UserSessionPlukLogPath is the pluk JSONL log of a user session id: the file
+// the runtime's pluk capture appends to. Exposed here for the same reason as
+// UserSessions.
+func UserSessionPlukLogPath(id string) string {
+	return agent.UserSessionPlukLogPath(id)
+}

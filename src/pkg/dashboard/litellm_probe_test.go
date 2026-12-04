@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 
@@ -443,5 +445,63 @@ func TestDescribeEdgeServer(t *testing.T) {
 		if got := describeEdgeServer(in); got != want {
 			t.Errorf("describeEdgeServer(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// A transport-level timeout must carry the unreachable-endpoint hint: hosts
+// that resolve from public DNS but never answer are typically
+// serving-network-internal endpoints no laptop VPN can fix, so the operator
+// needs to be told what to actually check (public hostname, or HTTPS_PROXY on
+// the hive's egress). Reported live as Enrico's FMA wide endpoint: DNS
+// resolved publicly, the hive's egress timed out, and the old message only
+// explained the egress path without saying the endpoint itself may be
+// internal-only.
+func TestProbeLiteLLMModels_TimeoutCarriesUnreachableHint(t *testing.T) {
+	// A TCP listener that accepts connections but never answers keeps the
+	// request open until the probe client's timeout fires.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			// Hold the connection open without ever answering it.
+			_ = conn
+		}
+	}()
+
+	_, probeErr := probeLiteLLMModels("http://"+ln.Addr().String(), "sk-livekeyvalue")
+	if probeErr == nil {
+		t.Fatal("expected an error for a never-answering endpoint")
+	}
+	msg := probeErr.Error()
+	for _, want := range []string{"cannot reach gateway", "context deadline exceeded", "internal networks", "HTTPS_PROXY"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("error %q missing %q", msg, want)
+		}
+	}
+}
+
+func TestUnreachableGatewayHint(t *testing.T) {
+	dnsErr := &net.DNSError{Err: "no such host", Name: "gateway.invalid"}
+	timeoutErr := &url.Error{Op: "Get", URL: "https://gateway.example/v1/models", Err: &net.OpError{Op: "dial", Err: os.ErrDeadlineExceeded}}
+	refusedErr := &url.Error{Op: "Get", URL: "https://gateway.example/v1/models", Err: &net.OpError{Op: "dial", Err: errors.New("connection refused")}}
+
+	if hint := unreachableGatewayHint(nil); hint != "" {
+		t.Errorf("nil error should carry no hint, got %q", hint)
+	}
+	if hint := unreachableGatewayHint(refusedErr); hint != "" {
+		t.Errorf("connection refused should carry no hint (something IS listening on the network path), got %q", hint)
+	}
+	if hint := unreachableGatewayHint(dnsErr); !strings.Contains(hint, "does not resolve") {
+		t.Errorf("DNS error hint should say the hostname does not resolve, got %q", hint)
+	}
+	if hint := unreachableGatewayHint(timeoutErr); !strings.Contains(hint, "internal networks") {
+		t.Errorf("timeout hint should name internal-only endpoints, got %q", hint)
 	}
 }

@@ -73,7 +73,8 @@ repo under `upstream_watch.repos`, in key order, one pass:
    already has history keeps it and continues from its watermark.
 2. Lists upstream PRs merged (`merged_at`) and non-draft releases published
    (`published_at`) strictly after the repo's watermark, filtered by
-   `sources` and `pr_labels`, oldest first.
+   `sources` and `pr_labels`, oldest first. PRs whose head repository is the
+   watching fork itself are skipped, since the fork already has the change.
 3. Classifies each item as `security`, `bugfix`, `feature` or `chore` from
    its labels and conventional-commit title prefix, and estimates the port
    difficulty (`easy`, `moderate`, `hard`) from files and lines changed.

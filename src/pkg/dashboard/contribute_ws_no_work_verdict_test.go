@@ -388,11 +388,21 @@ func TestNoWorkVerdict_NeverGrantsTrustCredit(t *testing.T) {
 	if assign.Type != "task_assign" {
 		t.Fatalf("expected task_assign, got %+v", assign)
 	}
-	conn.WriteJSON(WSMessage{
+	if err := conn.WriteJSON(WSMessage{
 		Type: "task_complete", TaskID: assign.TaskID, Result: "no_work",
 		Verdict: "no_work_needed", VerdictReason: "maintainer_gated",
-	})
-	time.Sleep(50 * time.Millisecond)
+	}); err != nil {
+		t.Fatalf("write task_complete: %v", err)
+	}
+	// The read loop handles frames serially, so the ready response arrives
+	// only after the completion handler has finished recording the verdict.
+	if err := conn.WriteJSON(WSMessage{Type: "ready", Seq: 3}); err != nil {
+		t.Fatalf("write ready: %v", err)
+	}
+	next := readMsg(t, conn)
+	if next.Type != "task_unavailable" || next.Reason != taskUnavailableNoMatchingWork {
+		t.Fatalf("completed issue must not be re-offered, got %+v", next)
+	}
 
 	p := findContributor(reg["contributor_id"])
 	if p == nil {
@@ -423,8 +433,8 @@ func TestNoWorkVerdict_NeverGrantsTrustCredit(t *testing.T) {
 	// the next ready contributor even though its short cooldown entry is aged
 	// out and swept.
 	sweepCompletion(t, hub, "myorg/repo1", 80)
-	conn.WriteJSON(WSMessage{Type: "ready", Seq: 3})
-	next := readMsg(t, conn)
+	conn.WriteJSON(WSMessage{Type: "ready", Seq: 4})
+	next = readMsg(t, conn)
 	if next.Type != "task_unavailable" || next.Reason != taskUnavailableNoMatchingWork {
 		t.Fatalf("verdict-parked issue must not be re-offered, got %+v", next)
 	}

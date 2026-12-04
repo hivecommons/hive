@@ -21,7 +21,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
-import { resolveCopilotCliEntry } from "../../bin/copilot-models.mjs";
+import { resolveCopilotCliEntry, buildClientOptions, isProtocolMismatchError } from "../../bin/copilot-models.mjs";
 
 // The exact file list shipped by @github/copilot@1.0.78, verified with
 // `npm pack @github/copilot@1.0.78 && tar tzf`. Note the absence of index.js.
@@ -221,4 +221,165 @@ test("#7365: every resolved entry ends in .js so the SDK spawns it under node", 
 
   const entry = resolveCopilotCliEntry({ env: {}, packageDir: dir, binSymlink: path.join(root, "absent") });
   assert.ok(entry.endsWith(".js"), `resolved ${entry}, which the SDK would exec directly rather than run under node`);
+});
+
+// ---- #21106: Copilot CLI/SDK protocol coupling ----
+//
+// The CLI and the model-discovery SDK negotiate a JSON-RPC protocol version.
+// The legacy @github/copilot-sdk speaks 3-3; @microsoft/copilot-sdk speaks
+// 4-4; the CLI moved from 3 (1.0.88) to 4 (1.0.118). A hive whose CLI pin
+// advanced while its SDK pin stayed on the legacy package failed every probe
+// with "SDK protocol version mismatch … server reports version 4", degraded
+// to the HTTP chat-completions catalog, and self-reported
+// model_discovery_degraded. The helper must pick whichever installed SDK can
+// negotiate with the installed CLI.
+
+
+const V2_MODULE = {
+  RuntimeConnection: { forSpawnedStdio: (opts) => ({ kind: "spawned-stdio", ...opts }) },
+  CopilotClient: function CopilotClient() {},
+};
+const LEGACY_MODULE = {
+  RuntimeConnection: { forStdio: (opts) => ({ kind: "stdio", ...opts }) },
+  CopilotClient: function CopilotClient() {},
+};
+
+test("#21106: v2 SDK options use forSpawnedStdio, github.token and the required mode", () => {
+  const opts = buildClientOptions("v2", V2_MODULE, { cliPath: "/pinned/copilot.js", token: "t0ken" });
+  assert.deepEqual(opts, {
+    mode: "coding-agent",
+    runtime: { kind: "spawned-stdio", path: "/pinned/copilot.js" },
+    github: { token: "t0ken" },
+  });
+  assert.equal(buildClientOptions("v2", V2_MODULE, {}).mode, "coding-agent", "mode is required by the SDK");
+});
+
+test("#21106: legacy SDK options keep forStdio and gitHubToken", () => {
+  const opts = buildClientOptions("legacy", LEGACY_MODULE, { cliPath: "/pinned/copilot.js", token: "t0ken" });
+  assert.deepEqual(opts, {
+    connection: { kind: "stdio", path: "/pinned/copilot.js" },
+    gitHubToken: "t0ken",
+  });
+  assert.equal(buildClientOptions("legacy", LEGACY_MODULE, {}).mode, undefined);
+});
+
+test("#21106: only a protocol mismatch is retried with the other SDK", () => {
+  assert.equal(
+    isProtocolMismatchError(new Error("SDK protocol version mismatch: SDK supports versions 3-3, but server reports version 4. Please update your SDK or server to ensure compatibility.")),
+    true,
+  );
+  for (const other of [
+    new Error("Not authenticated. Please authenticate first."),
+    new Error("sdk helper: exit status 1 (stderr: copilot-models: timed out after 15000ms while listing models)"),
+    new Error("unauthorized: not licensed to use Copilot"),
+    undefined,
+  ]) {
+    assert.equal(isProtocolMismatchError(other), false, `must not retry on: ${other?.message}`);
+  }
+});
+
+// Writes a temp helper + node_modules stub. `stubs` maps a package name to the
+// module source node will load for it.
+function makeHelperRoot(t, stubs) {
+  const root = makeTempRoot(t);
+  const helper = path.join(root, "copilot-models.mjs");
+  copyFileSync(fileURLToPath(new URL("../../bin/copilot-models.mjs", import.meta.url)), helper);
+  for (const [name, source] of Object.entries(stubs)) {
+    const [scope, pkg] = name.split("/");
+    const dir = path.join(root, "node_modules", scope, pkg);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, "index.js"), source);
+    writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name, main: "index.js" }));
+  }
+  return { root, helper };
+}
+
+const MISMATCH_STUB = `
+  exports.RuntimeConnection = { forSpawnedStdio: () => ({}) };
+  exports.CopilotClient = class {
+    async start() { throw new Error("SDK protocol version mismatch: SDK supports versions 4-4, but server reports version 3. Please update your SDK or server to ensure compatibility."); }
+    async listModels() { throw new Error("unreachable"); }
+    async stop() {}
+  };
+`;
+const WORKING_V2_STUB = `
+  exports.RuntimeConnection = { forSpawnedStdio: () => ({}) };
+  exports.CopilotClient = class {
+    async start() {}
+    async listModels() { return [{ id: "v2-model", name: "V2", policy: { state: "enabled" }, supportedReasoningEfforts: ["high"], defaultReasoningEffort: "high" }]; }
+    async stop() {}
+  };
+`;
+const WORKING_LEGACY_STUB = `
+  exports.RuntimeConnection = { forStdio: () => ({}) };
+  exports.CopilotClient = class {
+    async start() {}
+    async listModels() { return [{ id: "legacy-model", name: "Legacy" }]; }
+    async stop() {}
+  };
+`;
+const MISMATCH_LEGACY_STUB = `
+  exports.RuntimeConnection = { forStdio: () => ({}) };
+  exports.CopilotClient = class {
+    async start() { throw new Error("SDK protocol version mismatch: SDK supports versions 3-3, but server reports version 4. Please update your SDK or server to ensure compatibility."); }
+    async listModels() { throw new Error("unreachable"); }
+    async stop() {}
+  };
+`;
+
+function runHelper(t, helper, env = {}) {
+  return spawnSync(process.execPath, [helper], {
+    env: { ...process.env, NODE_OPTIONS: "", COPILOT_CLI_PATH: "/fake/copilot.js", ...env },
+    encoding: "utf8",
+    timeout: 5000,
+  });
+}
+
+test("#21106: a protocol-4 CLI with only the legacy SDK fails with the mismatch (the reported defect)", (t) => {
+  const { helper } = makeHelperRoot(t, { "@github/copilot-sdk": MISMATCH_LEGACY_STUB });
+  const result = runHelper(t, helper);
+  assert.equal(result.status, 1, "no compatible SDK → nonzero exit");
+  assert.equal(result.stdout, "", "failure must print nothing on stdout");
+  assert.match(result.stderr, /SDK protocol version mismatch/);
+});
+
+test("#21106: falls back to the other installed SDK when the preferred one cannot negotiate", (t) => {
+  // Preferred v2 speaks 4-4 but this CLI is protocol 3; legacy speaks 3-3.
+  const { helper } = makeHelperRoot(t, {
+    "@microsoft/copilot-sdk": MISMATCH_STUB,
+    "@github/copilot-sdk": WORKING_LEGACY_STUB,
+  });
+  const result = runHelper(t, helper);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout).models.map((m) => m.id), ["legacy-model"]);
+});
+
+test("#21106: prefers the current SDK when it can negotiate, without trying the legacy one", (t) => {
+  // The legacy stub would throw if called; a successful run proves v2 won.
+  const { helper } = makeHelperRoot(t, {
+    "@microsoft/copilot-sdk": WORKING_V2_STUB,
+    "@github/copilot-sdk": MISMATCH_LEGACY_STUB,
+  });
+  const result = runHelper(t, helper);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout).models, [{
+    id: "v2-model", name: "V2", policyState: "enabled", efforts: ["high"], defaultEffort: "high",
+  }]);
+});
+
+test("#21106: non-protocol failures are reported, not papered over by the other SDK", (t) => {
+  const { helper } = makeHelperRoot(t, {
+    "@microsoft/copilot-sdk": `
+      exports.RuntimeConnection = { forSpawnedStdio: () => ({}) };
+      exports.CopilotClient = class {
+        async start() { throw new Error("Not authenticated. Please authenticate first."); }
+        async listModels() { throw new Error("unreachable"); }
+        async stop() {}
+      };
+    `,
+    "@github/copilot-sdk": WORKING_LEGACY_STUB,
+  });
+  const result = runHelper(t, helper);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Not authenticated/);
 });

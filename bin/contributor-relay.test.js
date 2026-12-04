@@ -2040,6 +2040,46 @@ const OMP_CONFIG_YML = [
   '',
 ].join('\n');
 
+test('omp stages bounded append instructions but never replacement system prompts', () => {
+  const tmpDir = fs.mkdtempSync(path.join(__dirname, '..', '.relay-test-tmp', 'omp-append-'));
+  try {
+    const host = path.join(tmpDir, 'host');
+    const agent = path.join(host, 'agent');
+    fs.mkdirSync(agent, { recursive: true });
+    const append = path.join(agent, 'APPEND_SYSTEM.md');
+    const instructions = Buffer.from('Use scout for reading.\n\u00e9\n');
+    fs.writeFileSync(append, instructions);
+    for (const name of ['SYSTEM.md', 'SYSTEM_TEMPLATE.md']) fs.writeFileSync(path.join(agent, name), 'replacement');
+    let stage = path.join(tmpDir, 'present');
+    ompBackend.stageOmp(host, stage, '');
+    assert.deepStrictEqual(fs.readFileSync(path.join(stage, 'agent', 'APPEND_SYSTEM.md')), instructions);
+    for (const name of ['SYSTEM.md', 'SYSTEM_TEMPLATE.md']) {
+      assert.ok(!fs.existsSync(path.join(stage, 'agent', name)), `${name} must not be staged`);
+    }
+    let output = require('child_process').execFileSync(process.execPath, [path.join(__dirname, 'omp-backend.js'), '--describe', host], { encoding: 'utf8' });
+    assert.match(output, /APPEND_SYSTEM\.md: present \(staged\)/);
+
+    fs.unlinkSync(append);
+    stage = path.join(tmpDir, 'absent');
+    ompBackend.stageOmp(host, stage, '');
+    assert.ok(!fs.existsSync(path.join(stage, 'agent', 'APPEND_SYSTEM.md')));
+
+    fs.writeFileSync(append, Buffer.alloc(16 * 1024));
+    stage = path.join(tmpDir, 'limit');
+    ompBackend.stageOmp(host, stage, '');
+    assert.strictEqual(fs.statSync(path.join(stage, 'agent', 'APPEND_SYSTEM.md')).size, 16 * 1024);
+
+    fs.writeFileSync(append, Buffer.alloc(16 * 1024 + 1));
+    stage = path.join(tmpDir, 'oversized');
+    ompBackend.stageOmp(host, stage, '');
+    assert.ok(!fs.existsSync(path.join(stage, 'agent', 'APPEND_SYSTEM.md')));
+    output = require('child_process').execFileSync(process.execPath, [path.join(__dirname, 'omp-backend.js'), '--describe', host], { encoding: 'utf8' });
+    assert.match(output, /APPEND_SYSTEM\.md is too large.*16384 bytes.*not be staged/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 test('omp container staging copies only the credential/config allowlist and keeps only the selected provider', () => {
   if (ompBackend.sqliteBackend() !== 'node:sqlite') { console.log('SKIP: node:sqlite unavailable on this Node; omp staging not exercised'); return; }
   const tmpDir = fs.mkdtempSync(path.join(__dirname, '..', '.relay-test-tmp', 'omp-stage-'));
@@ -4326,6 +4366,22 @@ test('scope projection preserves legacy, empty and per-hub selections', () => {
       assert.throws(() => relay.hubListFromEnv({ ...SCOPE_ENV, HIVE_REPO_SCOPE: scope }), /HIVE_REPO_SCOPE/);
     }
     assert.throws(() => relay.hubListFromEnv({ ...SCOPE_ENV, HIVE_REPO_SCOPE_VERSION: '' }), /HIVE_REPO_SCOPE_VERSION/);
+  } finally { teardown(relay); }
+});
+
+// hivecommons/hive#20899: the hub's repoScopeID (contributorRepoIdentity in
+// src/pkg/dashboard/api_contribute.go) spells a Forgejo repository as
+// forgejo/<host>/<owner>/<repo>. The relay must accept that exact id so the
+// scope it sends matches the hub's eligible repository.
+test('canonicalRepositoryID accepts the hub-emitted Forgejo repository id unchanged', () => {
+  const relay = loadRelay();
+  try {
+    const hubID = 'forgejo/code.tswn.us/marinatedconcrete/sunshine-buffalo';
+    const id = relay.canonicalRepositoryID(hubID);
+    assert.notStrictEqual(id, null);
+    assert.strictEqual(id, hubID);
+    assert.strictEqual(relay.canonicalRepositoryID('Forgejo/Code.TSWN.us/MarinatedConcrete/Sunshine-Buffalo'), hubID);
+    assert.deepStrictEqual(relay.hubListFromEnv({ ...SCOPE_ENV, HIVE_REPO_SCOPE: `*,${hubID}` })[1].repoScope, [hubID]);
   } finally { teardown(relay); }
 });
 
@@ -7194,6 +7250,84 @@ test('#7760: the advisor is read from the sidecar when config.yml does not decla
     const sel = relay.detectOmpSelection();
     assert.strictEqual(sel.advisorModel, 'anthropic/claude-opus-5', 'the sidecar names provider and model separately; they are joined as provider/model');
     assert.strictEqual(sel.advisorEffort, '', 'the sidecar records no level, and none was configured');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+// hivecommons/hive#21253: the config seen live. Luna plans, omp switches to
+// the local Qwen model at the first edit, and Qwen's level comes from
+// defaultThinkingLevel because its selection names none.
+const OMP_CONFIG_PREWALK = [
+  'modelRoles:',
+  '  default: openai-codex/gpt-6-luna:max',
+  '  smol: ollama/qwen3.6-35b-a3b-text:64k',
+  '  advisor: openai-codex/gpt-6-luna:max',
+  'advisor:',
+  '  enabled: true',
+  'prewalk:',
+  '  enabled: true',
+  'defaultThinkingLevel: low',
+  '',
+].join('\n');
+const OMP_PREWALK_SESSION = [
+  { type: 'model_change', model: 'openai-codex/gpt-6-luna', timestamp: '2026-12-03T14:35:00Z' },
+  { type: 'message', role: 'assistant', content: 'planning' },
+  { type: 'model_change', model: 'ollama/qwen3.6-35b-a3b-text:64k', timestamp: '2026-12-03T15:45:00Z' },
+];
+
+test('#21253: with prewalk on, omp reports the planner and the executor, each with its effort', () => {
+  const fx = makeOmpFixture({ config: OMP_CONFIG_PREWALK, session: OMP_PREWALK_SESSION });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    assert.deepStrictEqual(relay.detectOmpSelection(), {
+      model: 'ollama/qwen3.6-35b-a3b-text:64k', effort: 'low',
+      advisorModel: 'openai-codex/gpt-6-luna', advisorEffort: 'max',
+      source: 'transcript',
+      plannerModel: 'openai-codex/gpt-6-luna', plannerEffort: 'max',
+      executorModel: 'ollama/qwen3.6-35b-a3b-text:64k', executorEffort: 'low',
+    }, 'the :64k tag stays part of the model name; the executor runs at defaultThinkingLevel');
+    relay.handleMessage(JSON.stringify({ type: 'auth_challenge' }));
+    const auth = relay.__sent.find(m => m.type === 'auth_response');
+    assert.strictEqual(auth.model, 'ollama/qwen3.6-35b-a3b-text:64k', 'the running model is still what the transcript says');
+    assert.strictEqual(auth.reasoning_effort, 'low');
+    assert.strictEqual(auth.prewalk_planner_model, 'openai-codex/gpt-6-luna');
+    assert.strictEqual(auth.prewalk_planner_reasoning_effort, 'max');
+    assert.strictEqual(auth.prewalk_executor_model, 'ollama/qwen3.6-35b-a3b-text:64k');
+    assert.strictEqual(auth.prewalk_executor_reasoning_effort, 'low');
+    const progress = relay.progressModelFields();
+    assert.strictEqual(progress.prewalk_planner_model, 'openai-codex/gpt-6-luna');
+    assert.strictEqual(progress.prewalk_executor_model, 'ollama/qwen3.6-35b-a3b-text:64k');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#21253: prewalk resolves explicit from/into selections and @roles', () => {
+  const fx = makeOmpFixture({
+    config: 'modelRoles:\n  default: openai-codex/gpt-6-luna:max\n  slow: anthropic/claude-opus-5\nprewalk:\n  enabled: true\n  from: "@slow"\n  into: ollama/llama3:8b:medium\n',
+  });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    const sel = relay.detectOmpSelection();
+    assert.strictEqual(sel.plannerModel, 'anthropic/claude-opus-5');
+    assert.strictEqual(sel.plannerEffort, '', 'no :level and no defaultThinkingLevel: no effort is invented');
+    assert.strictEqual(sel.executorModel, 'ollama/llama3:8b');
+    assert.strictEqual(sel.executorEffort, 'medium');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#21253: with prewalk.enabled false, omp reports exactly what it reported before', () => {
+  const off = OMP_CONFIG_PREWALK.replace('prewalk:\n  enabled: true', 'prewalk:\n  enabled: false');
+  const fx = makeOmpFixture({ config: off, session: OMP_PREWALK_SESSION });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    assert.deepStrictEqual(relay.detectOmpSelection(), {
+      model: 'ollama/qwen3.6-35b-a3b-text:64k', effort: '',
+      advisorModel: 'openai-codex/gpt-6-luna', advisorEffort: 'max',
+      source: 'transcript',
+    });
+    relay.handleMessage(JSON.stringify({ type: 'auth_challenge' }));
+    const auth = relay.__sent.find(m => m.type === 'auth_response');
+    assert.deepStrictEqual(Object.keys(auth).filter(k => k.startsWith('prewalk_')), [], 'no prewalk field on the wire');
+    assert.deepStrictEqual(relay.prewalkFields(), {});
+    assert.deepStrictEqual(Object.keys(relay.progressModelFields()).filter(k => k.startsWith('prewalk_')), []);
   } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
 });
 
@@ -17920,6 +18054,30 @@ test('#7924 the label is for GitHub issue tasks only', () => {
     relay.markIssueBlocked(null, 'r');
     assert.strictEqual(relay.__commands.slice(before).filter(c => /gh /.test(c)).length, 0);
   } finally { teardown(relay); }
+});
+
+test('hub announcement and operator message attribute only valid sender logins', () => {
+  const relay = loadRelay();
+  try {
+    const hub = { url: 'wss://example.test/contribute' };
+    const label = 'wss://example.test/contribute';
+    const ann = { id: 'a1', text: 'hi' };
+    const msg = { id: 'm1', text: 'hi' };
+    for (const login of ['Danathar', ' alice-123 ', 'a'.repeat(39)]) {
+      const trimmed = login.trim();
+      assert.strictEqual(relay.formatHubAnnouncementLine(hub, { ...ann, set_by: login }),
+        `${label}: Announcement from @${trimmed}: hi`);
+      assert.strictEqual(relay.formatOperatorMessageLine(hub, { ...msg, sender: login }),
+        `${label}: Message from @${trimmed} (hive operator): hi`);
+    }
+    for (const login of [undefined, '', 'local', ' Local ', 'x\x1b[31m', '-alice', 'alice_', 'a'.repeat(40), 123]) {
+      assert.strictEqual(relay.formatHubAnnouncementLine(hub, { ...ann, set_by: login }), `${label}: hi`);
+      assert.strictEqual(relay.formatOperatorMessageLine(hub, { ...msg, sender: login }),
+        `${label}: Message from the hive operator: hi`);
+    }
+  } finally {
+    teardown(relay);
+  }
 });
 
 test('hub announcements print once per id and respect plain NO_COLOR output', () => {

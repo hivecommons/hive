@@ -13,7 +13,7 @@ import (
 
 const contributeAnnouncementMaxChars = 500
 
-func sanitizeContributeAnnouncement(in config.ContributeAnnouncement, previous config.ContributeAnnouncement, now time.Time) (config.ContributeAnnouncement, error) {
+func sanitizeContributeAnnouncement(in config.ContributeAnnouncement, previous config.ContributeAnnouncement, actor string, now time.Time) (config.ContributeAnnouncement, error) {
 	text := sanitizeContributeAnnouncementText(in.Text)
 	if text == "" {
 		return config.ContributeAnnouncement{}, nil
@@ -32,10 +32,15 @@ func sanitizeContributeAnnouncement(in config.ContributeAnnouncement, previous c
 		expiresAt = when.UTC().Format(time.RFC3339)
 	}
 	id := strings.TrimSpace(previous.ID)
+	setBy := previous.SetBy
 	if previous.Text != text || id == "" {
 		id = fmt.Sprintf("ann-%d", now.UnixNano())
+		setBy = strings.TrimSpace(actor)
+		if strings.EqualFold(setBy, "local") {
+			setBy = ""
+		}
 	}
-	return config.ContributeAnnouncement{ID: id, Text: text, Level: level, ExpiresAt: expiresAt}, nil
+	return config.ContributeAnnouncement{ID: id, Text: text, Level: level, ExpiresAt: expiresAt, SetBy: setBy}, nil
 }
 
 func sanitizeContributeAnnouncementText(s string) string {
@@ -96,7 +101,7 @@ func sameContributeAnnouncement(a, b *config.ContributeAnnouncement) bool {
 	if a == nil || b == nil {
 		return a == nil && b == nil
 	}
-	return a.ID == b.ID && a.Text == b.Text && a.Level == b.Level && a.ExpiresAt == b.ExpiresAt
+	return a.ID == b.ID && a.Text == b.Text && a.Level == b.Level && a.ExpiresAt == b.ExpiresAt && a.SetBy == b.SetBy
 }
 
 func (s *Server) publishContributeAnnouncementChange(ann *config.ContributeAnnouncement) {
@@ -152,7 +157,7 @@ func (s *Server) handleContributeAnnouncement(w http.ResponseWriter, r *http.Req
 		return
 	}
 	oldAnnouncement := s.activeContributeAnnouncement()
-	ann, err := sanitizeContributeAnnouncement(body, s.deps.Config.Hub.ContributeAnnouncement, time.Now())
+	ann, err := sanitizeContributeAnnouncement(body, s.deps.Config.Hub.ContributeAnnouncement, requestUser(r), time.Now())
 	if err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return

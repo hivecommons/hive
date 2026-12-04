@@ -63,6 +63,25 @@ const (
 	// immediate janitor run and a dashboard and fleet-health warning.
 	DefaultSizeGuardPercent = 80
 
+	// DefaultSizeGuardFiles is the /data file count that trips the guard.
+	// CRI-O relabels every file before every container start, so the count
+	// (not the bytes) decides whether a pod can start under load. The
+	// incident that motivated the guard had hives wedged at roughly
+	// 200k files; 150k leaves headroom to clean up first.
+	DefaultSizeGuardFiles = 150_000
+
+	// DefaultEmergencyCacheRetentionDays is the cache retention a guard-tripped
+	// run applies instead of DefaultCacheRetentionDays: when the volume is
+	// over a guard, freeing space beats keeping a warm cache.
+	DefaultEmergencyCacheRetentionDays = 1
+
+	// DefaultDeleteBatchFiles and DefaultDeletePause throttle deletion: after
+	// each batch of removed files the janitor sleeps. A mass prune on CephFS
+	// is a burst of unlinks against the MDS that also serves every other
+	// tenant; at these values it stays near 500 files per second.
+	DefaultDeleteBatchFiles = 100
+	DefaultDeletePause      = 200 * time.Millisecond
+
 	// DefaultSizeGuardCheckInterval is how often the guard measures /data. On
 	// CephFS the measurement is two xattr reads, so this is cheap.
 	DefaultSizeGuardCheckInterval = 15 * time.Minute
@@ -98,8 +117,17 @@ type Settings struct {
 
 	OrphanMaxFractionPercent int
 
-	// SizeGuardPercent of zero or less disables the guard.
-	SizeGuardPercent       int
+	// SizeGuardPercent of zero or less disables the bytes guard.
+	SizeGuardPercent int
+	// SizeGuardFiles of zero or less disables the file-count guard.
+	SizeGuardFiles int64
+	// EmergencyCacheRetention replaces CacheRetention in a run the guard
+	// triggered, when shorter. Zero or less keeps CacheRetention.
+	EmergencyCacheRetention time.Duration
+	// DeleteBatchFiles and DeletePause throttle removal; either at zero or
+	// less turns throttling off.
+	DeleteBatchFiles       int
+	DeletePause            time.Duration
 	SizeGuardCheckInterval time.Duration
 	SizeGuardCooldown      time.Duration
 	// CapacityBytes overrides the volume size read from statfs. Zero means
@@ -108,14 +136,26 @@ type Settings struct {
 	WalkMaxFiles  int64
 
 	// Rule inputs. Paths are absolute.
-	RepoGlobs        []string // directories that may hold a git clone with worktrees
-	CacheDirs        []string // regenerable caches, trimmed file by file
-	TmpDirs          []string // scratch trees, trimmed file by file
-	LogDirs          []string // trees holding rotated logs
-	TranscriptDirs   []string // CLI transcript trees (*.jsonl)
-	AgentRoots       []string // parents of per-agent directories
-	ProtectedPaths   []string // never removed, never descended into for removal
-	ReferencedPrefix []string // owned by another sweeper (e.g. live sessions); skipped
+	RepoGlobs        []string    // directories that may hold a git clone with worktrees
+	CacheDirs        []string    // regenerable caches, trimmed file by file
+	CacheUnits       []CacheUnit // caches that are only valid whole, trimmed entry by entry
+	TmpDirs          []string    // scratch trees, trimmed file by file
+	LogDirs          []string    // trees holding rotated logs
+	TranscriptDirs   []string    // CLI transcript trees (*.jsonl)
+	AgentRoots       []string    // parents of per-agent directories
+	ProtectedPaths   []string    // never removed, never descended into for removal
+	ReferencedPrefix []string    // owned by another sweeper (e.g. live sessions); skipped
+}
+
+// CacheUnit is a cache whose entries must be removed whole. Deleting single
+// files from an unpacked wheel or a downloaded tool version would leave a
+// broken entry that the owning tool trusts. Each directory matching Glob is
+// one entry, removed when nothing inside it was written within the retention.
+type CacheUnit struct {
+	Glob string
+	// KeepNewest entries per parent directory are never removed, so the
+	// version currently in use survives however old it is.
+	KeepNewest int
 }
 
 // Days converts a retention in days to a duration; zero or negative stays
@@ -144,6 +184,10 @@ func DefaultSettings(dataRoot string) Settings {
 		OrphanAgentRetention:     Days(DefaultOrphanAgentRetentionDays),
 		OrphanMaxFractionPercent: DefaultOrphanMaxFractionPercent,
 		SizeGuardPercent:         DefaultSizeGuardPercent,
+		SizeGuardFiles:           DefaultSizeGuardFiles,
+		EmergencyCacheRetention:  Days(DefaultEmergencyCacheRetentionDays),
+		DeleteBatchFiles:         DefaultDeleteBatchFiles,
+		DeletePause:              DefaultDeletePause,
 		SizeGuardCheckInterval:   DefaultSizeGuardCheckInterval,
 		SizeGuardCooldown:        DefaultSizeGuardCooldown,
 		WalkMaxFiles:             DefaultWalkMaxFiles,
@@ -156,7 +200,16 @@ func DefaultSettings(dataRoot string) Settings {
 			j("home", ".npm", "_cacache"),
 			j("home", "go", "pkg", "mod", "cache", "download"),
 		},
-		TmpDirs:        []string{j("tmp"), j("home", "tmp")},
+		// uv unpacks each wheel once into archive-v0/<id> and links
+		// environments to it; uv re-fetches an entry that is gone. The
+		// copilot CLI keeps one directory per downloaded version and
+		// downloads again when it needs one; the newest is always kept.
+		CacheUnits: []CacheUnit{
+			{Glob: j("home", ".cache", "uv", "archive-v0", "*")},
+			{Glob: j("home", ".cache", "uv", "builds-v0", "*")},
+			{Glob: j("home", ".cache", "copilot", "pkg", "*", "*"), KeepNewest: 1},
+		},
+		TmpDirs:        []string{j("tmp"), j("home", "tmp"), j("home", ".bob", "tmp")},
 		LogDirs:        []string{j("logs")},
 		TranscriptDirs: []string{j("home", ".claude", "projects")},
 		// Agent workspaces only. Interactive homes (/data/home/agents/<a>)

@@ -451,7 +451,11 @@ func TestResume(t *testing.T) {
 		return got.ConsentPostedAt != nil
 	})
 
-	// A store that cannot be listed resumes nothing.
+	// A store that cannot be listed resumes nothing. Stop the watchers first:
+	// the live meeting's watcher may still be writing (transcript, cursor) when
+	// the consent notice lands, and a write after RemoveAll recreates the
+	// directory, so List succeeds and Resume reports a meeting (the flake).
+	m.Close()
 	_ = os.RemoveAll(dir)
 	if n := m.Resume(); n != 0 {
 		t.Fatalf("resumed %d from a missing store", n)
@@ -697,5 +701,49 @@ func TestPersonaLeavePhraseAndDecoratedEcho(t *testing.T) {
 	eventually(t, "betty leave", stateIs(m, mt.ID, StateEnded))
 	if got, _ := m.Get(mt.ID); got.StateReason != ReasonHiveLeave {
 		t.Fatalf("reason %q", got.StateReason)
+	}
+}
+
+// statusQuorum is a fakeQuorum that also answers meeting.status.
+type statusQuorum struct {
+	*fakeQuorum
+	participants []Person
+}
+
+func (q *statusQuorum) Status(context.Context, string) (StatusResult, error) {
+	return StatusResult{State: StateLive, Participants: q.participants}, nil
+}
+
+// Status reports a live meeting's participants for the persona's 1:1
+// detection; a meeting that is not live, an unknown meeting, or a Quorum
+// without the tool is an error.
+func TestManagerStatus(t *testing.T) {
+	st, _ := NewStore(t.TempDir())
+	now := time.Now()
+	_ = st.Save(Meeting{ID: "mtg-live", NativeID: "q-live", State: StateLive, CreatedAt: now})
+	_ = st.Save(Meeting{ID: "mtg-done", NativeID: "q-done", State: StateEnded, CreatedAt: now})
+	q := &statusQuorum{fakeQuorum: newFakeQuorum(), participants: []Person{{Name: "Ana"}, {Name: "Bo"}}}
+	m, err := NewManager(Options{Store: st, Quorum: q, ConsentText: testConsent, LobbyTimeout: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	got, err := m.Status(context.Background(), "mtg-live")
+	if err != nil || len(got.Participants) != 2 || got.Participants[0].Name != "Ana" {
+		t.Fatalf("live status %+v, %v", got, err)
+	}
+	if _, err := m.Status(context.Background(), "mtg-done"); !errors.Is(err, ErrNotLive) {
+		t.Fatalf("ended meeting: %v", err)
+	}
+	if _, err := m.Status(context.Background(), "mtg-missing"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown meeting: %v", err)
+	}
+	plain, err := NewManager(Options{Store: st, Quorum: newFakeQuorum(), ConsentText: testConsent, LobbyTimeout: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer plain.Close()
+	if _, err := plain.Status(context.Background(), "mtg-live"); !errors.Is(err, ErrStatusUnsupported) {
+		t.Fatalf("quorum without meeting.status: %v", err)
 	}
 }

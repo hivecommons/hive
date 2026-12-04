@@ -116,6 +116,18 @@ func (s *Scheduler) issueFilterNotice() string {
 	return b.String()
 }
 
+// breakdownContext marks a parent whose earlier breakdown still has open
+// children (hivecommons/hive#21062), so an agent works those children
+// instead of splitting the parent a second time. The issue relay refuses a
+// repeat breakdown either way; this line saves the session the attempt.
+func breakdownContext(issue github.Issue) string {
+	c := issue.Children
+	if c == nil || c.Open() == 0 {
+		return ""
+	}
+	return fmt.Sprintf("    ↳ already broken down: %d of %d sub-issues still open; work those sub-issues, do not split this issue again\n", c.Open(), c.Total)
+}
+
 func (s *Scheduler) formatIssueListWithPolicy(issues []github.Issue) (string, bool) {
 	return s.formatIssueListWithPolicyForAgent(issues, false)
 }
@@ -175,6 +187,7 @@ func (s *Scheduler) formatIssueListWithPolicyForAgent(issues []github.Issue, ref
 			b.WriteString(fmt.Sprintf("    ↳ if you merge the upstream branch into this fork instead, title the PR `chore: sync upstream <range>` and label it `%s` so hive lands it as a merge commit, not a squash\n", github.UpstreamSyncLabel))
 		}
 		b.WriteString(spekPublishedContext(issue))
+		b.WriteString(breakdownContext(issue))
 		if hasIssueLabel(issue.Labels, stagelabels.LabelReauthored) {
 			// The hive closed its own earlier PR for this issue after its
 			// fixer gave up; the fresh PR is this kick's to open.
@@ -201,7 +214,7 @@ func (s *Scheduler) formatIssueListWithPolicyForAgent(issues []github.Issue, ref
 				b.WriteString(fmt.Sprintf(" (%s)", issue.ClaimContext.PRURL))
 			}
 			if hasIssueLabel(issue.Labels, github.VerifiedOpenLabel) {
-				b.WriteString(fmt.Sprintf("; already verified (%s): remaining work is confirmed — do NOT re-verify, implement the rest", github.VerifiedOpenLabel))
+				b.WriteString(fmt.Sprintf("; already verified (%s): remaining work is confirmed — do NOT re-verify, implement the rest (no repeat of the initial verification); when nothing remains, end your note with `%s` (hive closes it, or parks it for a person to close)", github.VerifiedOpenLabel, github.VerificationMarker(github.VerificationVerdictComplete, issue.ClaimContext.PRNumber)))
 			} else {
 				b.WriteString(fmt.Sprintf("; verify once: close the issue if resolved, otherwise add only the label `%s` (hive removes %s itself; do not remove any `hive/` label), report the verification only after the label request's result says ok, and implement the remainder (hive then stops asking); end the verification note with `%s` when nothing is left (hive closes it, or parks it for a person to close) or `%s` when work remains; context: %s",
 					github.VerifiedOpenLabel, github.LikelyDoneLabel, github.VerificationMarker(github.VerificationVerdictComplete, issue.ClaimContext.PRNumber), github.VerificationMarker(github.VerificationVerdictPartial, issue.ClaimContext.PRNumber), reason))

@@ -137,9 +137,10 @@ type ContributorConnection struct {
 	// relay asks for no work. RoleCoverage skips such a connection. A relay
 	// that never sends quota_hold leaves it false, which is today's reading.
 	quotaHeld    bool
-	role         string // empty = task-driven mode, "scanner"/"reviewer"/etc. = role mode
-	clientRole   string // relay-requested HIVE_AGENT_ROLE; owner assignment may override it
-	assignedRole string // owner-selected role; "none" forces general work
+	prewalk      prewalkInfo // omp prewalk's planner and executor (#21253); display only
+	role         string      // empty = task-driven mode, "scanner"/"reviewer"/etc. = role mode
+	clientRole   string      // relay-requested HIVE_AGENT_ROLE; owner assignment may override it
+	assignedRole string      // owner-selected role; "none" forces general work
 	connectedAt  time.Time
 	currentTask  *WSTaskAssign
 	// fixTasks are the fix-pr tasks in flight on this connection, keyed by
@@ -638,6 +639,14 @@ type WSMessage struct {
 	// omits both and an older hub ignores them. Display metadata only.
 	AdvisorModel           string `json:"advisor_model,omitempty"`
 	AdvisorReasoningEffort string `json:"advisor_reasoning_effort,omitempty"`
+	// PrewalkPlannerModel / PrewalkExecutorModel and their efforts are the
+	// relay's report of omp prewalk (hivecommons/hive#21253): the model that
+	// plans and the one omp switches to at the first edit. Additive and
+	// optional on auth_response and task_progress. Display metadata only.
+	PrewalkPlannerModel            string `json:"prewalk_planner_model,omitempty"`
+	PrewalkPlannerReasoningEffort  string `json:"prewalk_planner_reasoning_effort,omitempty"`
+	PrewalkExecutorModel           string `json:"prewalk_executor_model,omitempty"`
+	PrewalkExecutorReasoningEffort string `json:"prewalk_executor_reasoning_effort,omitempty"`
 	// Team is optional contributor-supplied team metadata. It is only accepted
 	// from opt-in relays and is stored as display/leaderboard data, never as
 	// admission or routing authority.
@@ -928,6 +937,9 @@ type WSTaskAssign struct {
 	Forge      string `json:"forge,omitempty"`
 	Host       string `json:"host,omitempty"`
 	ForgeURL   string `json:"forge_url,omitempty"`
+	// ForgeLogin is the Forgejo user the task credential acts as, carried so a
+	// resumed task keeps the per-contributor attribution of its task_assign.
+	ForgeLogin string `json:"forge_login,omitempty"`
 	// Requirements is the task-side capability requirement set used for
 	// contributor routing. Nil means this task carried no explicit requirements.
 	Requirements *ContributorTaskRequirements `json:"requirements,omitempty"`
@@ -1005,6 +1017,12 @@ type ActivityEntry struct {
 	// Reason is the bounded, scrubbed failure reason carried ONLY by "failed"
 	// entries, so the feed says why a run failed instead of just that it did.
 	Reason string `json:"reason,omitempty"`
+	// Prewalk*: omp prewalk's planner and executor (hivecommons/hive#21253),
+	// when the connection reported them.
+	PrewalkPlannerModel   string `json:"prewalk_planner_model,omitempty"`
+	PrewalkPlannerEffort  string `json:"prewalk_planner_effort,omitempty"`
+	PrewalkExecutorModel  string `json:"prewalk_executor_model,omitempty"`
+	PrewalkExecutorEffort string `json:"prewalk_executor_effort,omitempty"`
 }
 
 // activityFailureReason scrubs (emails, links, tokens, repo refs) and bounds
@@ -1020,6 +1038,34 @@ func activityFailureReason(reason string) string {
 type advisorInfo struct {
 	Model  string
 	Effort string
+	// Prewalk rides along so every call site that passes c.advisor() also
+	// names omp prewalk's two models (hivecommons/hive#21253).
+	Prewalk prewalkInfo
+}
+
+// prewalkInfo is omp prewalk's planner and executor, each with its effort
+// (hivecommons/hive#21253). The zero value means "no prewalk".
+type prewalkInfo struct {
+	PlannerModel   string
+	PlannerEffort  string
+	ExecutorModel  string
+	ExecutorEffort string
+}
+
+// prewalkFromMessage sanitizes the relay's prewalk report exactly like the
+// advisor pair (client text that lands in fleet polls and the public feed),
+// and returns the zero value unless both models are present.
+func prewalkFromMessage(msg WSMessage) prewalkInfo {
+	p := prewalkInfo{
+		PlannerModel:   sanitizeCapabilityField(sanitizeString(msg.PrewalkPlannerModel)),
+		PlannerEffort:  sanitizeCapabilityField(sanitizeString(msg.PrewalkPlannerReasoningEffort)),
+		ExecutorModel:  sanitizeCapabilityField(sanitizeString(msg.PrewalkExecutorModel)),
+		ExecutorEffort: sanitizeCapabilityField(sanitizeString(msg.PrewalkExecutorReasoningEffort)),
+	}
+	if p.PlannerModel == "" || p.ExecutorModel == "" {
+		return prewalkInfo{}
+	}
+	return p
 }
 
 // advisor returns the connection's advisor pair for addActivity. Reads the two
@@ -1029,7 +1075,7 @@ func (c *ContributorConnection) advisor() advisorInfo {
 	if c == nil {
 		return advisorInfo{}
 	}
-	return advisorInfo{Model: c.advisorModel, Effort: c.advisorEffort}
+	return advisorInfo{Model: c.advisorModel, Effort: c.advisorEffort, Prewalk: c.prewalk}
 }
 
 type ContributeWSHub struct {
@@ -1137,6 +1183,14 @@ type ContributeWSHub struct {
 	handlers   sync.WaitGroup
 	activityMu sync.RWMutex
 	activity   []ActivityEntry
+	// activitySaveMu serializes saveActivity end to end (snapshot, temp write,
+	// rename). addActivity persists on a fresh goroutine per entry, so a burst of
+	// joins/leaves used to run several saves at once; without this lock they
+	// shared one temp file, the first rename consumed it and the rest failed with
+	// ENOENT (hivecommons/hive#21138), and a save holding an older snapshot could
+	// commit after a newer one. Taking the snapshot under this lock means the
+	// last save to commit always carries the newest feed.
+	activitySaveMu sync.Mutex
 	// absorbedReconnects counts flaps collapsed by absorbReconnectFlapLocked
 	// (kubestellar/hive#5151), so a contributor bouncing stays countable after its
 	// feed rows stop being written. Guarded by activityMu alongside activity itself.
@@ -1540,6 +1594,8 @@ func (h *ContributeWSHub) saveActivity() {
 	if h != nil && !h.persistActivity {
 		return
 	}
+	h.activitySaveMu.Lock()
+	defer h.activitySaveMu.Unlock()
 	h.activityMu.RLock()
 	entries := make([]ActivityEntry, len(h.activity))
 	copy(entries, h.activity)
@@ -1549,18 +1605,44 @@ func (h *ContributeWSHub) saveActivity() {
 		return
 	}
 	path := h.activityPath()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		h.logger.Warn("[contribute-ws] activity directory creation failed", "error", err)
 		return
 	}
-	tmpPath := path + ".tmp"
-	if err := os.WriteFile(tmpPath, data, 0o644); err != nil {
+	// A UNIQUE temp name (the #5625 idiom): activitySaveMu only serializes
+	// this hub, and a hub replaced by the admin reset can still have a save in
+	// flight against the same path, so a fixed "<path>.tmp" could again be
+	// renamed out from under a concurrent writer.
+	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".*.tmp")
+	if err != nil {
 		h.logger.Warn("[contribute-ws] activity write failed", "error", err)
+		return
+	}
+	tmpPath := tmp.Name()
+	committed := false
+	defer func() {
+		if !committed {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	_, writeErr := tmp.Write(data)
+	if writeErr == nil {
+		// CreateTemp makes 0600; keep the feed's historical 0644.
+		writeErr = tmp.Chmod(0o644)
+	}
+	if closeErr := tmp.Close(); writeErr == nil {
+		writeErr = closeErr
+	}
+	if writeErr != nil {
+		h.logger.Warn("[contribute-ws] activity write failed", "error", writeErr)
 		return
 	}
 	if err := os.Rename(tmpPath, path); err != nil {
 		h.logger.Warn("[contribute-ws] activity rename failed", "error", err)
+		return
 	}
+	committed = true
 }
 
 func (h *ContributeWSHub) activityPath() string {
@@ -1655,6 +1737,8 @@ func (h *ContributeWSHub) addActivityWithReason(reason, username, action, role, 
 		Task:          task,
 		Reason:        activityFailureReason(reason),
 	}
+	entry.PrewalkPlannerModel, entry.PrewalkPlannerEffort = adv.Prewalk.PlannerModel, adv.Prewalk.PlannerEffort
+	entry.PrewalkExecutorModel, entry.PrewalkExecutorEffort = adv.Prewalk.ExecutorModel, adv.Prewalk.ExecutorEffort
 	h.activity = append(h.activity, entry)
 	if len(h.activity) > maxActivityEntries {
 		h.activity = h.activity[len(h.activity)-maxActivityEntries:]
@@ -3192,6 +3276,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		profile.AdvisorModel = advisorModel
 		profile.AdvisorEffort = advisorEffort
 	}
+	prewalk := prewalkFromMessage(msg)
 	if msg.Team != nil && teamMetadataDeclared(*msg.Team) {
 		team := sanitizeContributorTeam(*msg.Team, profile.CLIBackend)
 		profile.Team = &team
@@ -3265,6 +3350,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		knowledgeError:        knowledgeError,
 		advisorModel:          advisorModel,
 		advisorEffort:         advisorEffort,
+		prewalk:               prewalk,
 		role:                  requestedRole,
 		clientRole:            clientRole,
 		assignedRole:          assignedRole,
@@ -3340,7 +3426,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		"cli", msg.CLIBackend,
 		"role", requestedRole,
 	)
-	h.addActivity(profile.GitHubUsername, "joined", requestedRole, msg.CLIBackend, msg.Model, msg.ReasoningEffort, "", advisorInfo{Model: advisorModel, Effort: advisorEffort})
+	h.addActivity(profile.GitHubUsername, "joined", requestedRole, msg.CLIBackend, msg.Model, msg.ReasoningEffort, "", advisorInfo{Model: advisorModel, Effort: advisorEffort, Prewalk: prewalk})
 
 	select {
 	case s.authDone <- s.contributor:
@@ -4476,9 +4562,12 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 				Forge:    lease.forge,
 				Host:     resumeHost,
 				ForgeURL: resumeForgeURL,
-				Number:   lease.number,
-				Key:      lease.key,
-				Title:    msg.Title,
+				// The relay credits a Forgejo PR to the task only when this user
+				// opened it; rebuild it per contributor, as task_assign does.
+				ForgeLogin: forgejoContributorLogin(h, lease.forge, lease.repo, s.contributor.profile.GitHubUsername),
+				Number:     lease.number,
+				Key:        lease.key,
+				Title:      msg.Title,
 			}
 			if lease.number == 0 {
 				if ref, ok := worksource.ParseKey(lease.key); ok {
@@ -4593,7 +4682,23 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 		// auth-time handler: only non-empty values overwrite — an older relay
 		// omits both fields and nothing changes. Advisory display metadata,
 		// exactly like the auth_response values it refreshes.
+		//
+		// hivecommons/hive#21253: a change of primary model is also booked as
+		// ONE Live Activity line (after the lock is released, below), so the
+		// feed records the switch (omp prewalk's handoff, a `/model`) instead
+		// of only the connect-time model. A repeated tick with the same model
+		// is not a change. On a change the effort is replaced even when the
+		// relay sent none: the previous model's effort says nothing about the
+		// new one, and keeping it would show it next to the wrong model.
+		modelSwitched := false
 		if msg.Model != "" {
+			if msg.Model != s.contributor.model {
+				modelSwitched = s.contributor.model != ""
+				s.contributor.reasoningEffort = msg.ReasoningEffort
+				if s.contributor.profile != nil {
+					s.contributor.profile.ReasoningEffort = msg.ReasoningEffort
+				}
+			}
 			s.contributor.model = msg.Model
 			if s.contributor.profile != nil {
 				s.contributor.profile.Model = msg.Model
@@ -4604,6 +4709,10 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 			if s.contributor.profile != nil {
 				s.contributor.profile.ReasoningEffort = msg.ReasoningEffort
 			}
+		}
+		// #21253: omp prewalk's pair refreshes on the same rule as the advisor.
+		if pw := prewalkFromMessage(msg); pw.PlannerModel != "" {
+			s.contributor.prewalk = pw
 		}
 		// #7760: the advisor pair refreshes on the same schedule and rule as
 		// the model above — the relay re-reads omp's own records every tick.
@@ -4643,7 +4752,16 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 		progressActor := s.contributor.profile.GitHubUsername
 		progressBackend := s.contributor.cliBackend
 		progressModel := s.contributor.model
+		var switchUser, switchRole, switchCLI, switchModel, switchEffort string
+		var switchAdv advisorInfo
+		if modelSwitched && s.contributor.profile != nil {
+			switchUser, switchRole, switchCLI = s.contributor.profile.GitHubUsername, s.contributor.role, s.contributor.cliBackend
+			switchModel, switchEffort, switchAdv = s.contributor.model, s.contributor.reasoningEffort, s.contributor.advisor()
+		}
 		s.contributor.mu.Unlock()
+		if switchUser != "" {
+			h.addActivity(switchUser, "switched model", switchRole, switchCLI, switchModel, switchEffort, "", switchAdv)
+		}
 		// #4260: keep the lease registry's expiry on the same clock as
 		// lastLeaseRenew above. Stamping it only at assignment meant a task
 		// still healthily reporting progress past leaseTTL was never reclaimed
@@ -4792,6 +4910,7 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				// just opened with its own token, so record the verified PR
 				// before the revoke below decides whether the claim is kept.
 				h.recordCompletionPRClaim(completedTask, msg.PRURL, s.contributor.profile.GitHubUsername, prDetail)
+				h.auditPROutsideTask(completedTask, msg.PRURL, s.contributor.profile.GitHubUsername, prDetail)
 			}
 			// C4: a completion is terminal — revoke the server-issued lease so a
 			// later task_progress for this task cannot resurrect ownership and be

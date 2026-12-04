@@ -46,7 +46,7 @@ func TestSlowStartPacing_PriorityLadderShedsByClass(t *testing.T) {
 
 	// Low priority: 10s ahead exceeds slowStartLowPriorityMaxQueue; shed
 	// without touching the queue.
-	req, _ := http.NewRequestWithContext(WithPacingClass(context.Background(), PacingLow), http.MethodGet, "http://x/repos/o/r/pulls", nil)
+	req, _ := http.NewRequestWithContext(WithPacingClass(context.Background(), PacingLow), http.MethodGet, "http://x/repos/o/r/commits", nil)
 	_, err := tr.RoundTrip(req)
 	if !errors.Is(err, ErrPacingShed) {
 		t.Fatalf("low-priority err = %v, want ErrPacingShed", err)

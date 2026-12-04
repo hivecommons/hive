@@ -83,8 +83,15 @@ func forgejoSweeperFor(cfg *config.Config, deps forgejoSweepDeps) *forgesweep.Sw
 	blocking = append(blocking, github.DefaultReadyForReviewLabel, github.DefaultDecisionNeededLabel)
 	blocking = append(blocking, cfg.Governor.Labels.Exempt...)
 	var contributorLogins []string
-	if in := cfg.Forgejo.Integration; in != nil && strings.TrimSpace(in.ContributorLogin) != "" {
-		contributorLogins = []string{in.ContributorLogin}
+	if in := cfg.Forgejo.Integration; in != nil {
+		if shared := strings.TrimSpace(in.ContributorLogin); shared != "" {
+			contributorLogins = append(contributorLogins, shared)
+		}
+		// A per-contributor Forgejo user identifies one person for claims and
+		// assignment (#21125), but it is still a relay account here: its
+		// automerge label, approval or authored PR is never a release or
+		// close-on-merge trust, exactly like the shared user (#20827).
+		contributorLogins = append(contributorLogins, in.ContributorIdentityLogins()...)
 	}
 	s := &forgesweep.Sweeper{
 		ContributorLogins: contributorLogins,

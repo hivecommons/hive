@@ -265,10 +265,18 @@ Do this before 2026-12-02 for every repository whose required `verify PR content
 
 1. **Grant.** In the organization settings, GitHub Apps, open the Hive App and confirm **Commit statuses: Read and write** is granted (accept a pending permission request if there is one). The hive log line `github app credential verdict ... grants="... statuses=write ..."` confirms it.
 2. **Shadow first.** Set `mode: shadow` with the repository listed, open or edit a few PRs (include a fork PR if the repository takes them), and check that `verify PR contents (hive)` appears on each head and the log shows `pr-gate: comparison with the workflow result agrees` with no `DISAGREES` line.
-3. **Native-queue gate.** If the repository runs `native-queue-policy.yml`, set the repository variable `HIVE_PR_GATE_CREATOR_LOGIN` to the Hive App's bot login (for example `your-app[bot]`, the creator shown on the hive's statuses), so the `gate` job accepts the hive's `verify PR contents` status (see [native merge queue](native-merge-queue.md)).
+3. **Native-queue gate.** If the repository runs `native-queue-policy.yml`, set the repository variable `HIVE_PR_GATE_CREATOR_LOGIN` to the Hive App's bot login (for example `your-app[bot]`, the creator shown on the hive's statuses), so the `gate` job accepts the hive's `verify PR contents` status (see [native merge queue](native-merge-queue.md)). Also commit the same login as `creator_login` in `.github/hive-pr-gate.json`: fork-originated `pull_request` runs are never given repository variables, so they read the login from that file in the trusted base checkout instead ([#21074](https://github.com/hivecommons/hive/issues/21074)). The variable wins when set; either way the login is matched exactly, never as a wildcard.
 4. **Enforce.** Set `mode: enforce`. On the next event for a PR, its head shows `PR Type`, `PR Issue` and `verify PR contents` as commit statuses created by the Hive App, next to the workflow's check runs of the same names while the workflow still runs. `/api/status` shows `prGate.effective: enforce`; `shadow` there means the grant is not confirmed yet, `off` means it is missing (the banner names the installation).
 5. **Pin the context to the App (recommended).** In the branch rule or ruleset, set the source of the required `verify PR contents` check to the Hive App instead of "any source". Only the Hive App's status then satisfies it. Do this only after step 4 shows the hive's status on new heads: from that moment the workflow's own check run no longer counts, and a repository whose hive is in `shadow` or `off` would block every merge.
 6. **Roll back** by setting `mode: shadow` (or `off`) and, if step 5 was done, setting the check's source back to any source.
+
+### Retire the verifier workflow
+
+Once `enforce` is verified on real PRs, the `pull_request_target` verifier workflow is a second source of the same required names, and from the cutoff its runs are never created. Retire it in the repository:
+
+1. Delete the workflow (Hive's own `.github/workflows/pr-verifier.yml` was deleted in [#19040](https://github.com/hivecommons/hive/issues/19040)). Do not move it to `pull_request` under the same job name: it would post a second `verify PR contents` that can disagree with the hive's, and on a fork PR its read-only token cannot write the check runs at all. If you want an informational copy, give its job and check runs names no branch rule requires.
+2. Remove anything that only existed to re-run the verifier after a `github.token` push (a `workflow_dispatch` of the verifier, or a step that records the verifier's context itself). The backstop sweep posts the gate on such heads.
+3. Keep the hive in `enforce` from then on. In `shadow` or `off` no source posts `verify PR contents`, and every PR waits on it.
 
 ## Install and configure Hive
 
