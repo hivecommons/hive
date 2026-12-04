@@ -4894,6 +4894,9 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 						APIKey:       apiKey,
 						CABundle:     caBundle,
 						KeyResolver:  litellmInferenceKeyResolver(b.cfg, backend),
+						// The agent's chosen effort is sent on each request;
+						// empty keeps the gateway default (#21416).
+						ReasoningEffort: agentReasoningEffort(b.cfg, agentName),
 					})
 					return
 				}
@@ -8150,6 +8153,16 @@ func runHub(logger *slog.Logger, configPath string) {
 
 func resolveLiteLLMInferenceRoute(cfg *config.Config, backend, requestedModel string) (endpoint, model string, ok bool) {
 	return inference.ResolveLiteLLMRoute(&cfg.Governor.AgentRuntimeGovernorConfig, backend, requestedModel)
+}
+
+// agentReasoningEffort is the reasoning effort configured for agentName
+// ("" when unset or the agent is unknown). A litellm route carries it so the
+// proxy sends it as reasoning_effort on every request (hivecommons/hive#21416).
+func agentReasoningEffort(cfg *config.Config, agentName string) string {
+	if cfg == nil {
+		return ""
+	}
+	return strings.TrimSpace(cfg.Agents[agentName].ReasoningEffort)
 }
 
 func resolveWatsonxGateway(cfg *config.Config) *config.GatewayConfig {

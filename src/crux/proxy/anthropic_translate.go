@@ -22,6 +22,20 @@ var errNoInferenceModel = errors.New("no inference model configured: select an a
 // leave the system prompt unchanged (used by tests and non-inference paths).
 // stream reports whether the CLI asked for a streamed response.
 func translateAnthropicToOpenAI(body []byte, targetModel string, maxContextLen int, preamble string) (out []byte, stream bool, err error) {
+	return translateAnthropicToOpenAIWithEffort(body, targetModel, maxContextLen, preamble, "")
+}
+
+// translateInferenceRequest translates body for route: the route's model,
+// context window, preamble and reasoning effort.
+func translateInferenceRequest(body []byte, route *InferenceRoute, agentName string) (out []byte, stream bool, err error) {
+	return translateAnthropicToOpenAIWithEffort(body, route.Model, route.MaxContextLen, resolveInferencePreamble(route, agentName), route.ReasoningEffort)
+}
+
+// translateAnthropicToOpenAIWithEffort is translateAnthropicToOpenAI that
+// also sets the OpenAI `reasoning_effort` field when effort is non-empty
+// (hivecommons/hive#21416). Empty effort omits the field, leaving the
+// gateway's default in charge.
+func translateAnthropicToOpenAIWithEffort(body []byte, targetModel string, maxContextLen int, preamble, effort string) (out []byte, stream bool, err error) {
 	// The CLI's model is a Claude alias, not necessarily a gateway model ID.
 	// Never use it as a fallback or send an empty model to the provider.
 	if strings.TrimSpace(targetModel) == "" {
@@ -33,8 +47,9 @@ func translateAnthropicToOpenAI(body []byte, targetModel string, maxContextLen i
 	}
 
 	openaiReq := openaiRequest{
-		Model:  targetModel,
-		Stream: req.Stream,
+		Model:           targetModel,
+		Stream:          req.Stream,
+		ReasoningEffort: strings.TrimSpace(effort),
 	}
 	if req.Stream {
 		// Request the terminal usage chunk so streamed inference responses
@@ -523,6 +538,9 @@ type openaiRequest struct {
 	StreamOptions *openaiStreamOptions `json:"stream_options,omitempty"`
 	Tools         []openaiTool         `json:"tools,omitempty"`
 	ToolChoice    json.RawMessage      `json:"tool_choice,omitempty"`
+	// ReasoningEffort is the agent's chosen effort; omitted when unset so
+	// the gateway keeps its own default (hivecommons/hive#21416).
+	ReasoningEffort string `json:"reasoning_effort,omitempty"`
 }
 
 // openaiStreamOptions asks the gateway to emit a terminal usage chunk on

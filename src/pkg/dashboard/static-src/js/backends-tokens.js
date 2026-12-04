@@ -250,11 +250,17 @@
       claude: ['low', 'medium', 'high', 'xhigh', 'max'],
     };
     const MODEL_REASONING_EFFORTS = {};
+    // Backends whose effort levels belong to the selected model, read from
+    // MODEL_REASONING_EFFORTS[backend] (filled from /api/config/backends):
+    // omp's per-model thinking levels, and the models a LiteLLM gateway
+    // advertises reasoning_effort for (hivecommons/hive#21416). A model with
+    // no entry gets no picker. Mirrors config.HasModelReasoningEffort.
+    const MODEL_SCOPED_EFFORT_BACKENDS = ['omp', 'litellm'];
 
     function reasoningEffortsForAgent(a) {
       if (!a) return [];
-      if (a.cli === 'omp') {
-        const perModel = MODEL_REASONING_EFFORTS.omp || {};
+      if (MODEL_SCOPED_EFFORT_BACKENDS.includes(a.cli)) {
+        const perModel = MODEL_REASONING_EFFORTS[a.cli] || {};
         const model = a.model || '';
         if (perModel[model]) return perModel[model];
         const tail = model.split('/').pop();
@@ -561,7 +567,13 @@
         if (document.getElementById('rotation-providers-table')) renderConfigTab('Features');
         let anyRefreshing = false;
         (list || []).forEach(b => {
-          if (!CLI_BACKENDS.includes(b.id)) return; // inference backends handled by fetchInferenceModels
+          if (!CLI_BACKENDS.includes(b.id)) {
+            // Inference backends' models are handled by fetchInferenceModels;
+            // only a LiteLLM gateway's per-model effort levels are read here
+            // (hivecommons/hive#21416).
+            if (b.reasoning_efforts) MODEL_REASONING_EFFORTS[b.id] = b.reasoning_efforts;
+            return;
+          }
           // b.notice: discovery did not merely fail, it was REJECTED — the
           // backend told hive this account cannot run inference (a Copilot
           // seat that is no longer licensed, #6500). Say that instead of

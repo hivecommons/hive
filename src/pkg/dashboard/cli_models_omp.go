@@ -172,6 +172,12 @@ func (s *Server) validateAgentReasoningEffort(backend, model, effort string) err
 	if effort == "" {
 		return nil
 	}
+	if config.HasModelReasoningEffort(backend) {
+		if strings.TrimSpace(model) == "" {
+			model = s.inferenceBackendDefaultModel(backend)
+		}
+		return config.ValidateModelReasoningEffort(backend, model, effort, s.liteLLMReasoningEffortsForModel(model))
+	}
 	if backend != ompBackendID {
 		return config.ValidateReasoningEffort(backend, effort)
 	}
