@@ -248,8 +248,15 @@ func (p *GitHubProxy) tunnelByInnerSNI(conn net.Conn, r *http.Request, agentName
 	default:
 		// The CONNECT 200 is already sent, so the refusal is the closed
 		// connection; the log says why.
-		p.logger.Warn("proxy: CONNECT tunnel refused after reading its ClientHello", "agent", agentName, "target", r.Host, "sni", sni, "reason", reason)
-		p.countViolation(agentName)
+		if !read && len(consumed) == 0 {
+			// Nothing arrived: a client that opened the tunnel and closed it
+			// or went quiet (a speculative connection) sent no bytes to
+			// judge, so it is no violation and not a warning.
+			p.logger.Info("proxy: CONNECT tunnel closed before any ClientHello arrived", "agent", agentName, "target", r.Host)
+		} else {
+			p.logger.Warn("proxy: CONNECT tunnel refused after reading its ClientHello", "agent", agentName, "target", r.Host, "sni", sni, "reason", reason)
+			p.countViolation(agentName)
+		}
 		p.recordConnectEgress(agentName, r.Host, upstream.RemoteAddr().String(),
 			counted.up.Load(), counted.down.Load(), start, TunnelEgressOutcomeRefused)
 	}
