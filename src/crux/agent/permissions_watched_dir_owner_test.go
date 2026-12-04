@@ -126,3 +126,27 @@ func TestEnsureWatchedDirOwnerNilInfoFallsThroughToChown(t *testing.T) {
 		t.Errorf("WARN count = %d, want 1 for a chown of a missing dir", got)
 	}
 }
+
+// TestEnsureWatchedDirOwnerOwnGroupEPERMStaysBelowWarn pins that a dir this
+// uid owns, whose group the watcher cannot hand to NodeGID, does not WARN: the
+// chown fails with EPERM and only root can repair it.
+func TestEnsureWatchedDirOwnerOwnGroupEPERMStaysBelowWarn(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("running as root: every chown is permitted")
+	}
+	withWatcherIdentity(t, os.Geteuid(), os.Getgid()+4242)
+
+	dir := t.TempDir()
+	fi, err := os.Stat(dir)
+	if err != nil {
+		t.Fatalf("stat %s: %v", dir, err)
+	}
+	h := &recordingHandler{}
+	logger := slog.New(h)
+	for range 10 {
+		ensureWatchedDirOwner(dir, fi, logger)
+	}
+	if got := h.count(slog.LevelWarn, watchedDirChownFailedMsg, ""); got != 0 {
+		t.Errorf("WARN %q count = %d, want 0 for an EPERM chown", watchedDirChownFailedMsg, got)
+	}
+}
