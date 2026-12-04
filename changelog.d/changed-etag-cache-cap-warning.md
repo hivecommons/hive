@@ -1,1 +1,0 @@
-- Deep health now warns when the GitHub ETag cache is full at its entry cap and still evicting, naming `github.etag_cache_max_entries` and `HIVE_GITHUB_ETAG_CACHE_MAX_ENTRIES`; `/api/gh-rate-limits` reports `etag_cache.evictions`.

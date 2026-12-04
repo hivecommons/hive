@@ -11,6 +11,14 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-04 (v5.438.1)
+
+### Changed
+
+- images: bump codex 0.173.0 -> 0.174.0 (#21313)
+- images: bump claude 2.1.335 -> 2.1.336 (#21314)
+- Deep health now warns when the GitHub ETag cache is full at its entry cap and still evicting, naming `github.etag_cache_max_entries` and `HIVE_GITHUB_ETAG_CACHE_MAX_ENTRIES`; `/api/gh-rate-limits` reports `etag_cache.evictions`.
+
 ## 2026-12-04 (v5.438.0)
 
 ### Added
