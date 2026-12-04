@@ -135,6 +135,10 @@ func (h *Handler) feed(r slog.Record) {
 		h.observe(fleetreport.ClassGitHubCredentialsRejected, fleetreport.LogFedKeyPrefix+githubBadCredentialsKey, r.Message, diagnostics(r, h.attrs))
 		return
 	}
+	if contributorFetchTimeout(r) {
+		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+contributorFetchTimeoutKey, r.Message, diagnostics(r, h.attrs))
+		return
+	}
 	class := fleetreport.ClassUnclassifiedRepeated
 	key := Key(r.Message)
 	if key == "" {
@@ -367,8 +371,7 @@ func ghcrTransientTimeout(r slog.Record) bool {
 			return true
 		}
 		text := a.Value.String()
-		if strings.Contains(text, "ghcr.io/token") &&
-			(strings.Contains(text, "context deadline exceeded") || strings.Contains(text, "Client.Timeout exceeded")) {
+		if strings.Contains(text, "ghcr.io/token") && isTimeoutText(text) {
 			timedOut = true
 			return false
 		}
@@ -399,7 +402,7 @@ func appTokenRefreshTimeoutFallback(r slog.Record) bool {
 			return true
 		}
 		text := a.Value.String()
-		timedOut = strings.Contains(text, "context deadline exceeded") || strings.Contains(text, "Client.Timeout exceeded")
+		timedOut = isTimeoutText(text)
 		return false
 	})
 	return timedOut
@@ -426,10 +429,14 @@ func trajectoryReviewTimeout(r slog.Record) bool {
 			return true
 		}
 		text := a.Value.String()
-		timedOut = strings.Contains(text, "context deadline exceeded") || strings.Contains(text, "Client.Timeout exceeded")
+		timedOut = isTimeoutText(text)
 		return false
 	})
 	return timedOut
+}
+
+func isTimeoutText(text string) bool {
+	return strings.Contains(text, "context deadline exceeded") || strings.Contains(text, "Client.Timeout exceeded")
 }
 
 // canceledError applies the existing cancellation exclusion to structured
@@ -596,6 +603,27 @@ func stageDampenerSuppression(r slog.Record) bool {
 		return true
 	}
 	return false
+}
+
+const contributorFetchTimeoutKey = "contributor lane fetch timeout"
+
+// contributorFetchTimeout keeps repeated timed-out contributor lane reads
+// visible as transient fetch failures instead of unclassified runtime errors.
+func contributorFetchTimeout(r slog.Record) bool {
+	if strings.TrimSpace(r.Message) != "contributor-lane automerge sweep skipped PR" {
+		return false
+	}
+	reason, err := "", ""
+	r.Attrs(func(a slog.Attr) bool {
+		switch a.Key {
+		case "reason":
+			reason = a.Value.String()
+		case "error":
+			err = a.Value.String()
+		}
+		return true
+	})
+	return reason == "fetch-pr" && isTimeoutText(err)
 }
 
 // automergeMergeGuardSkip reports whether r is an automerge sweep lane
