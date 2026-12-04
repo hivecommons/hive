@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-04 (v5.439.2)
+
+### Changed
+
+- Meeting research results now carry a structured truncation flag (summary at the output length ceiling, or no summary at all), which Betty gap detection and the improvement loop read before falling back to classifying the summary text (#21358).
+
 ## 2026-12-04 (v5.439.1)
 
 ### Fixed
