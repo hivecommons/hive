@@ -316,13 +316,6 @@ func (d *warnDeduper) shouldWarn(key, errText, class string) (warn, saturated bo
 	return true, true
 }
 
-// size reports how many distinct paths are currently tracked.
-func (d *warnDeduper) size() int {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return len(d.seen)
-}
-
 // clear forgets a key so the next failure on it warns at WARN again. Called
 // when a repair succeeds or the path no longer needs one — the condition
 // changed, so a future failure is a new finding, not a repeat.
