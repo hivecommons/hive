@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-04 (v5.439.1)
+
+### Fixed
+
+- The inference reroute no longer logs a WARN (and trips a selfreport) for the Claude CLI GitHub MCP probe at `/github/mcp`; it is answered with a local 404 at debug level instead (#21339).
+
 ## 2026-12-04 (v5.439.0)
 
 ### Added
