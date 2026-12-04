@@ -177,7 +177,19 @@ func prKickAnnotation(pr github.PullRequest, agentName string) string {
 	if prIsAppAuthored(pr) && prHasConflictSignal(pr, mergeableState) && lane != "" && strings.EqualFold(lane, agentName) {
 		annotation += " [CONFLICT, yours]"
 	}
+	if prIsAppAuthored(pr) && prHasUnaddressedChangesRequested(pr) && lane != "" && strings.EqualFold(lane, agentName) {
+		annotation += " [CHANGES REQUESTED, yours]"
+	}
 	return annotation
+}
+
+// prHasUnaddressedChangesRequested reports a request-changes review that no
+// later commit or reply has answered, so the author's fix agent treats it as a
+// work item instead of waiting for another review pass (hivecommons/hive#21370).
+func prHasUnaddressedChangesRequested(pr github.PullRequest) bool {
+	return pr.Protection != nil &&
+		pr.Protection.ReviewDecision == github.ReviewDecisionChangesRequested &&
+		!github.HumanReviewAddressed(pr)
 }
 
 func prOwningLane(pr github.PullRequest) string {

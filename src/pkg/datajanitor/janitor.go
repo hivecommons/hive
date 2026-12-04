@@ -372,6 +372,8 @@ func (j *Janitor) retention(rule string) time.Duration {
 		return j.s.TranscriptRetention
 	case RuleLogs:
 		return j.s.LogRetention
+	case RuleCodex:
+		return j.s.CodexSessionRetention
 	}
 	return 0
 }
@@ -389,7 +391,7 @@ func (j *Janitor) guardEnabled() bool { return j.s.SizeGuardPercent > 0 || j.s.S
 // bytes guard needs a known capacity; the file guard does not.
 func (j *Janitor) guardReason(u Usage) string {
 	byBytes := j.s.SizeGuardPercent > 0 && u.CapacityBytes > 0 && u.Percent >= float64(j.s.SizeGuardPercent)
-	byFiles := j.s.SizeGuardFiles > 0 && u.Files >= j.s.SizeGuardFiles
+	byFiles := j.s.SizeGuardFiles > 0 && u.FileGuard == "" && u.Files >= j.s.SizeGuardFiles
 	switch {
 	case byBytes && byFiles:
 		return reasonBoth
@@ -457,15 +459,20 @@ func (j *Janitor) CheckSize(ctx context.Context) bool {
 // threshold may be zero (that guard is off).
 func GuardMessage(u Usage, thresholdPercent int, thresholdFiles int64) string {
 	byBytes := thresholdPercent > 0 && u.CapacityBytes > 0 && u.Percent >= float64(thresholdPercent)
-	byFiles := thresholdFiles > 0 && u.Files >= thresholdFiles
+	byFiles := thresholdFiles > 0 && u.FileGuard == "" && u.Files >= thresholdFiles
 	var parts []string
 	if byBytes {
 		parts = append(parts, fmt.Sprintf("/data is %.0f%% full (%s of %s), over the %d%% size guard",
 			u.Percent, HumanBytes(u.Bytes), HumanBytes(u.CapacityBytes), thresholdPercent))
 	}
 	if byFiles {
-		parts = append(parts, fmt.Sprintf("/data holds %d files, over the %d-file guard; every pod start relabels each file, so a large count can keep the hive from restarting",
-			u.Files, thresholdFiles))
+		msg := fmt.Sprintf("/data holds %d files, over the %d-file guard", u.Files, thresholdFiles)
+		if u.RelabelApplies {
+			msg += "; every pod start relabels each file, so a large count can keep the hive from restarting"
+		} else {
+			msg += "; a large tree slows backups and scans"
+		}
+		parts = append(parts, msg)
 	}
 	return strings.Join(parts, "; ") + ". The data janitor ran with a shorter cache retention; check /api/status data_janitor.last_run for what it freed."
 }

@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-04 (v5.440.3)
+
+### Fixed
+
+- The ACMM checklist's missing GitHub App permission row now names both steps (the App's Permissions & events page, then accepting the request on the installation) and links the personal-account installation page instead of an organization URL for user-owned installations (#21384).
+- meetings: Discord speech plays again - bump the bundled Quorum to v0.7.1 so its Opus buffers stay inside their own heap allocations (a decoder per speaker could abort the module and silence Betty)
+
 ## 2026-12-04 (v5.440.2)
 
 ### Fixed

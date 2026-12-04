@@ -1,0 +1,1 @@
+- The governor can now withhold non-reviewer agent kicks while the open hive-authored PR count is at or above the new `governor.max_open_hive_prs` setting (off by default), so PR filing converges on the review lane merge rate (#21371).
