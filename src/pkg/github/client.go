@@ -2869,7 +2869,7 @@ func (c *Client) enrichPRCI(ctx context.Context, pr *PullRequest) map[string]boo
 	}
 	currentHeadRuns := checkRunsOnHead(allCheckRuns, pr.HeadSHA)
 	latestCheckRuns := latestCheckRunsForPR(currentHeadRuns, pr.Number)
-	pr.CIActivity = prCIActivity(pr.HeadSHA, checkSource, activityCheckRunsByNameAndApp(currentHeadRuns), checkObservedAt)
+	pr.CIActivity = prCIActivity(pr.HeadSHA, checkSource, activityCheckRunsForPR(currentHeadRuns, pr.Number), checkObservedAt)
 	// Snapshot the CI verdict for the evidence bundle once it is known. Never
 	// affects the verdict or any merge decision.
 	// Keyed by owner/name: pr.Repo may be the bare repo name, and a bundle
