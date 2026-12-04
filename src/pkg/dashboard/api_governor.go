@@ -249,6 +249,7 @@ func (s *Server) handleGovernorConfigGet(w http.ResponseWriter, r *http.Request)
 		"classifier":                classifierSectionResponse(cfg),
 		"features":                  s.featuresSectionWithLinked(cfg),
 		"review":                    reviewSectionResponse(cfg),
+		"scanner":                   scannerSectionResponse(cfg),
 		"review_bots":               reviewBotsSectionResponse(cfg),
 		"auto_merge":                s.autoMergeSectionResponseWithBots(cfg),
 		"convergence":               s.convergenceSectionResponse(cfg),

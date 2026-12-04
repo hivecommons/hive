@@ -377,6 +377,76 @@
       return `${d.from}→${d.to} ${d.action} (${d.reason})${when}`;
     }
 
+    // scanner.autoscale (hivecommons/hive#21236, surfaced by #21296) is the
+    // scanner-lane twin of review.reviewers.autoscale. It is a sub-object on
+    // the owner-only PUT /api/config/scanner, sent with only the edited keys so
+    // an absent key leaves the file's value alone.
+    const SCANNER_AUTOSCALE_DEFAULTS = { min: 1, max: 4, target_backlog_per_scanner: 2, scale_up_cycles: 2, scale_down_cycles: 5, cooldown: '5m', cpu_per_scanner: 1, mem_per_scanner_mb: 2048 };
+    function scannerAutoscaleState() {
+      const d = _configState.data || (_configState.data = {});
+      d.scanner = d.scanner || {};
+      d.scanner.autoscale = d.scanner.autoscale || {};
+      return d.scanner.autoscale;
+    }
+    function markDirtyScannerAutoscale(key, value) {
+      const a = scannerAutoscaleState();
+      if (['min', 'max', 'target_backlog_per_scanner', 'scale_up_cycles', 'scale_down_cycles', 'mem_per_scanner_mb'].includes(key)) {
+        value = Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
+      } else if (key === 'cpu_per_scanner') {
+        value = Number.isFinite(value) && value > 0 ? value : 0;
+      }
+      a[key] = value;
+      markDirty('scanner', 'autoscale', Object.assign({}, (_configState.dirty.scanner || {}).autoscale, { [key]: value }));
+    }
+    function toggleScannerAutoscaleEnabled() {
+      if (!dashboardRoleAtLeast(window._hiveRole || 'read', 'owner')) return;
+      const a = scannerAutoscaleState();
+      markDirtyScannerAutoscale('enabled', !a.enabled);
+      const host = document.getElementById('scanner-autoscale');
+      if (host) host.outerHTML = renderScannerAutoscale((_configState.data || {}).scanner);
+    }
+    function renderScannerAutoscale(sc) {
+      const a = (sc && sc.autoscale) || {};
+      const canEdit = dashboardRoleAtLeast(window._hiveRole || 'read', 'owner');
+      const dis = canEdit ? '' : ' disabled';
+      const live = (window._lastStatus || {}).scannerAutoscale;
+      const liveLine = live && live.enabled
+        ? `<p class="am-trusted-authors-note">Now: <strong>${live.current}</strong> scanner${live.current === 1 ? '' : 's'} (target ${live.target}, band ${live.min}–${live.max})${live.draining && live.draining.length ? ', draining ' + live.draining.map(esc).join(', ') : ''}; backlog ${live.backlog}${live.oldestWait ? ', oldest ' + esc(live.oldestWait) : ''}${live.lastDecision ? ' — last: ' + esc(scannerAutoscaleDecisionText(live.lastDecision)) : ''}</p>`
+        : '';
+      const num = (key, yamlPath, label, help, step) => `<div class="config-field"><label>${label} ${yamlHint(yamlPath)} ${settingHelpMark('review-swarm', 'scanner-autoscale-scannerautoscale', label, help)}</label>
+              <input type="number" min="0"${step ? ' step="' + step + '"' : ''} value="${esc(String(a[key] || ''))}" placeholder="${esc(String(SCANNER_AUTOSCALE_DEFAULTS[key]))}" data-change-action="markDirtyScannerAutoscale" data-arg0="${key}" data-arg-types="s,N"${dis}></div>`;
+      const fields = a.enabled ? `
+            <div class="config-field-row mt-3">
+              ${num('min', 'scanner.autoscale.min', 'Min scanners', 'The floor of active scanner replicas. The base scanner agent is never retired.')}
+              ${num('max', 'scanner.autoscale.max', 'Max scanners', 'The ceiling of active scanner replicas; capped at the fleet replica limit (5). Each replica is an ordinary scanner-N agent with its own pane, token and cadence.')}
+              ${num('target_backlog_per_scanner', 'scanner.autoscale.target_backlog_per_scanner', 'Target backlog per scanner', 'How many unclaimed stage/010-actionable issues may wait per active scanner before the lane is behind.')}
+            </div>
+            <div class="config-field-row mt-3">
+              ${num('scale_up_cycles', 'scanner.autoscale.scale_up_cycles', 'Scale-up cycles', 'Consecutive governor cycles the lane must be behind (backlog over target, or the oldest wait past the actionable stage dwell) before a scanner is added.')}
+              ${num('scale_down_cycles', 'scanner.autoscale.scale_down_cycles', 'Scale-down cycles', 'Consecutive idle cycles (nothing waiting and at least one scanner free) before the highest replica is drained. A draining scanner gets no new work and is retired only once its turn ends.')}
+              <div class="config-field"><label>Cooldown ${yamlHint('scanner.autoscale.cooldown')} ${settingHelpMark('review-swarm', 'scanner-autoscale-scannerautoscale', 'Cooldown', 'Minimum gap between two scaling actions in either direction, e.g. 5m.')}</label>
+                <input type="text" value="${esc(a.cooldown || '')}" placeholder="5m" data-change-action="markDirtyScannerAutoscale" data-arg0="cooldown" data-arg-types="s,w"${dis}></div>
+            </div>
+            <div class="config-field-row mt-3">
+              ${num('cpu_per_scanner', 'scanner.autoscale.cpu_per_scanner', 'CPU per scanner (cores)', 'The CPU one scanner is assumed to need. A scale-up is refused when the pod cgroup has less than this free; unknown limits (no cgroup) never block.', '0.1')}
+              ${num('mem_per_scanner_mb', 'scanner.autoscale.mem_per_scanner_mb', 'Memory per scanner (MiB)', 'The memory one scanner is assumed to need. A scale-up is refused when the pod cgroup has less than this free.')}
+            </div>` : '';
+      return `<div id="scanner-autoscale" class="mt-4">
+            <div class="config-toggle">
+              <div class="config-toggle-switch ${a.enabled ? 'on' : ''}${canEdit ? '' : ' disabled'}" data-action="toggleScannerAutoscaleEnabled" role="switch" aria-checked="${a.enabled ? 'true' : 'false'}"></div>
+              <span class="config-toggle-label">Scale scanners with the backlog ${yamlHint('scanner.autoscale.enabled')} ${settingHelpMark('review-swarm', 'scanner-autoscale-scannerautoscale', 'Scale scanners with the backlog', `Off by default. On, the scanner lane grows from Min to Max replicas while actionable issues wait for a free scanner, and drains back when idle. Replicas added this way are ordinary scanner-N agents (same role, prompt, scoped token, pane and cadence as a configured replica). Scale-ups are refused when the pod cgroup lacks CPU or memory for another scanner, when the provider budget latch is on or provider headroom is under 10%, or when scanner kicks are failing to reach the CLI input prompt. Each decision is logged as &quot;scanner autoscale: 2→3 reason=…&quot;. Owner only.`)}</span>
+            </div>
+            ${liveLine}${fields}
+          </div>`;
+    }
+    function scannerAutoscaleDecisionText(d) {
+      if (!d) return '';
+      const when = d.at ? ' at ' + formatDashboardTime(d.at, { hour:'2-digit', minute:'2-digit', timeZoneName:'short' }) : '';
+      if (d.action === 'blocked') return `${d.from}→${d.to} blocked by ${d.reason}${when}`;
+      if (d.agent) return `${d.from}→${d.to} ${d.action} ${d.agent} (${d.reason})${when}`;
+      return `${d.from}→${d.to} ${d.action} (${d.reason})${when}`;
+    }
+
     // review_bots is a sub-object on PUT /api/config/review; only
     // min_priority is editable from the dashboard (logins stay config-only).
     function markDirtyReviewBotsMinPriority(value) {
