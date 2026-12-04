@@ -1,6 +1,10 @@
 package betty
 
-import "strings"
+import (
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
 
 // Chit-chat (hivecommons/hive live Discord test, 2026-12-04): a farewell, an
 // apology, a greeting or a small acknowledgement is not a request. Treating
@@ -54,7 +58,8 @@ var chitPhrases = map[string]chitChat{
 	"you're welcome": chitThanks, "youre welcome": chitThanks, "no problem": chitThanks,
 	"cool": chitThanks, "nice": chitThanks, "great": chitThanks, "awesome": chitThanks,
 	"sounds good": chitThanks, "perfect": chitThanks, "okay": chitThanks, "ok": chitThanks,
-	"alright": chitThanks, "all right": chitThanks,
+	"alright": chitThanks, "all right": chitThanks, "interesting": chitThanks,
+	"let's go": chitThanks, "lets go": chitThanks,
 	// Closing acknowledgements that end a turn ("That's all I needed.").
 	"that's all i needed": chitThanks, "that's all": chitThanks, "that's it": chitThanks,
 	"that will be all": chitThanks, "i'm done": chitThanks, "we're done": chitThanks,
@@ -310,4 +315,70 @@ func (m *Matcher) isName(word string) bool {
 		}
 	}
 	return false
+}
+
+// maxVocatives is how many names a small-talk line may carry ("hey James",
+// "how are you, James").
+const maxVocatives = 2
+
+// isSmallTalk is the one small-talk decision for a whole utterance: every
+// clause is a pleasantry (chitChatKind), a vocative name, or a trailing cut-off
+// fragment ("I'm just-"), and at least one clause is a pleasantry. Persona
+// silence, gap filing and turn intent all use it so they cannot disagree.
+func isSmallTalk(text string) bool {
+	clauses := strings.FieldsFunc(text, func(r rune) bool { return strings.ContainsRune(".?!;,:", r) })
+	matched, names := false, 0
+	for i, clause := range clauses {
+		clause = strings.TrimSpace(clause)
+		fields := strings.Fields(clause)
+		if len(fields) == 0 {
+			continue
+		}
+		if chitChatKind(clause) != chitNone {
+			matched = true
+			continue
+		}
+		if allCapitalized(fields) && len(fields) <= maxVocatives {
+			names += len(fields)
+			continue
+		}
+		if i == len(clauses)-1 && danglingFragment(clause) {
+			continue
+		}
+		// "Hey James": a pleasantry followed by a capitalized name.
+		kept := fields
+		for len(kept) > 1 && allCapitalized(kept[len(kept)-1:]) && names < maxVocatives {
+			kept = kept[:len(kept)-1]
+			names++
+		}
+		if len(kept) == len(fields) || chitChatKind(strings.Join(kept, " ")) == chitNone {
+			return false
+		}
+		matched = true
+	}
+	return matched && names <= maxVocatives
+}
+
+// allCapitalized reports whether every field starts with an upper-case letter.
+func allCapitalized(fields []string) bool {
+	for _, f := range fields {
+		if r, _ := utf8.DecodeRuneInString(f); !unicode.IsUpper(r) {
+			return false
+		}
+	}
+	return len(fields) > 0
+}
+
+// danglingFragment reports whether a clause is a cut-off start of a sentence
+// ("I'm just-") that carries no request.
+func danglingFragment(clause string) bool {
+	if !strings.HasSuffix(clause, "-") {
+		return false
+	}
+	for _, w := range words(clause) {
+		if w != "i" && w != "i'm" && w != "just" && w != "and" && w != "so" {
+			return false
+		}
+	}
+	return true
 }

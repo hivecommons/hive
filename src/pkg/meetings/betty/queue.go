@@ -607,7 +607,7 @@ func (e *Engine) proceed(p *pending) {
 			Timing: e.timing(p, true, now)}
 		e.attributeReply(p, &rep, "", now)
 		e.emit(rep)
-		e.recordTurn(improve.ClassifyIntent(p.line.Text), p.line.Text, rep, p, nil, improve.OutcomeGap, now)
+		e.recordTurn(classifyIntent(p.line.Text), p.line.Text, rep, p, nil, improve.OutcomeGap, now)
 		e.finish(p, "")
 		return
 	}
@@ -678,11 +678,11 @@ func (e *Engine) onAnswer(p *pending, a answered) {
 	}
 	switch {
 	case a.err != nil:
-		e.recordTurn(improve.ClassifyIntent(p.line.Text), p.line.Text, Reply{}, p, &a, improve.OutcomeTransportFailure, now)
+		e.recordTurn(classifyIntent(p.line.Text), p.line.Text, Reply{}, p, &a, improve.OutcomeTransportFailure, now)
 		e.finish(p, "model_failed")
 		return
 	case text == "" || a.ans.Confidence < e.s.MinConfidence:
-		e.recordTurn(improve.ClassifyIntent(p.line.Text), p.line.Text, Reply{}, p, &a, improve.OutcomeGap, now)
+		e.recordTurn(classifyIntent(p.line.Text), p.line.Text, Reply{}, p, &a, improve.OutcomeGap, now)
 		e.finish(p, "low_confidence")
 		return
 	}
@@ -707,7 +707,7 @@ func (e *Engine) onAnswer(p *pending, a answered) {
 		e.lastPost = now
 		e.total++
 	}
-	e.recordTurn(improve.ClassifyIntent(p.line.Text), p.line.Text, rep, p, &a, improve.OutcomeAnswered, now)
+	e.recordTurn(classifyIntent(p.line.Text), p.line.Text, rep, p, &a, improve.OutcomeAnswered, now)
 	e.rememberTopic(p.topic)
 	e.rememberTopic(TopicKey(text))
 	e.finish(p, "")
