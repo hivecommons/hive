@@ -17,6 +17,11 @@ type statusWithWebhooks struct {
 	// WorkflowApprovals counts the hive's approvals of GitHub-gated
 	// workflow runs (hivecommons/hive#16603).
 	WorkflowApprovals github.WorkflowApprovalsStatus `json:"workflow_approvals"`
+	// CodeScanning is the code scanning sweep's per-repo picture: open
+	// alerts by severity, how many hive issues track, the Security-tab
+	// link, and a notice for a repo whose alerts the App cannot read.
+	// Absent while the sweep is off everywhere.
+	CodeScanning *github.CodeScanningStatusBlock `json:"code_scanning,omitempty"`
 	// Benchmarks is this hive's leaderboard hash and last publish to
 	// hivecommons/benchmarks (hivecommons/hive#17694).
 	Benchmarks *BenchmarksStatus `json:"benchmarks,omitempty"`
