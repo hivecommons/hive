@@ -75,8 +75,8 @@ func (s *Server) githubAppPackRequirements(ctx context.Context, pack config.ACMM
 		unmet = append(unmet, config.PackRequirement{
 			ID:       config.PackRequirementGitHubAppPermissions,
 			Reason:   reason,
-			Settings: "GitHub → Settings → GitHub Apps → installation permissions",
-			URL:      s.appInstallationSettingsURL(installationID, linkOwner),
+			Settings: "GitHub → Settings → Developer settings → GitHub Apps → your App → Permissions & events, then the installation page → Review request",
+			URL:      s.appInstallationSettingsURL(installationID, linkOwner, info),
 		})
 	}
 	for _, repo := range repos {
@@ -115,7 +115,7 @@ func (s *Server) githubAppPackRequirements(ctx context.Context, pack config.ACMM
 		}
 		for _, name := range names {
 			if !info.Granted(name, required[name]) {
-				add(fmt.Sprintf("%s: the App lacks `%s: %s`; grant it in the GitHub App permissions and approve the installation update.", repo, name, required[name]), linkOwner)
+				add(fmt.Sprintf("%s: the App lacks `%s: %s`; %s", repo, name, required[name], missingPermissionSteps(s.appPermissionsURL(linkOwner, info), s.appInstallationSettingsURL(installationID, linkOwner, info))), linkOwner)
 			}
 		}
 	}
@@ -128,13 +128,45 @@ func (s *Server) githubAppPackRequirements(ctx context.Context, pack config.ACMM
 // prose (#21216). GHE-aware through the configured API URL. Empty when there
 // is not enough information to build a link that works, because a wrong link
 // is worse than none.
-func (s *Server) appInstallationSettingsURL(installationID int64, owner string) string {
+func (s *Server) appInstallationSettingsURL(installationID int64, owner string, info *ghpkg.InstallationInfo) string {
 	if s.deps == nil || s.deps.Config == nil || installationID == 0 || strings.TrimSpace(owner) == "" {
 		return ""
 	}
-	return (ghpkg.AppAuthDiagnosis{
+	return s.appDiagnosis(installationID, owner, info).InstallationSettingsURL()
+}
+
+// appPermissionsURL is the App's own Permissions & events page: step one of
+// adding a permission, before the installation has anything to accept.
+func (s *Server) appPermissionsURL(owner string, info *ghpkg.InstallationInfo) string {
+	if s.deps == nil || s.deps.Config == nil || strings.TrimSpace(owner) == "" {
+		return ""
+	}
+	return s.appDiagnosis(0, owner, info).AppPermissionsURL()
+}
+
+func (s *Server) appDiagnosis(installationID int64, owner string, info *ghpkg.InstallationInfo) ghpkg.AppAuthDiagnosis {
+	d := ghpkg.AppAuthDiagnosis{
 		ExpectedAccount: owner,
 		InstallationID:  installationID,
 		APIURL:          s.deps.Config.GitHub.ResolvedAPIURL(),
-	}).InstallationSettingsURL()
+	}
+	if info != nil {
+		d.AccountType = info.AccountType
+		d.AppSlug = info.AppSlug
+	}
+	return d
+}
+
+// missingPermissionSteps spells out the two clicks a new permission needs, in
+// order, with a link for each when known.
+func missingPermissionSteps(appURL, installURL string) string {
+	step1 := "first the App owner adds it under the App's Permissions & events page (Settings → Developer settings → GitHub Apps → your App)"
+	if appURL != "" {
+		step1 += " at " + appURL
+	}
+	step2 := "then the installation owner accepts the request on the installation page (Review request → Accept new permissions)"
+	if installURL != "" {
+		step2 += " at " + installURL
+	}
+	return "grant it in two steps: " + step1 + "; " + step2 + "."
 }
