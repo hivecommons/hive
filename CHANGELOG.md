@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-04 (v5.437.0)
+
+### Added
+
+- Scanner autoscale now has Settings controls and a config API: Settings → Features → Review Gate → **Scanner lane → Scale scanners with the backlog** (owner only) edits `scanner.autoscale` and shows the lane's current, target, draining and last decision from `/api/status.scannerAutoscale`, mirroring the reviewer lane's control. The new owner-only `PUT /api/config/scanner` sub-object `autoscale` clamps `max` to the fleet replica cap and rejects `min > max`, negative thresholds and a bad cooldown with an explicit reason. Controller decisions, guards and drain semantics are unchanged ([#21296](https://github.com/hivecommons/hive/issues/21296), follow-up to [#21236](https://github.com/hivecommons/hive/issues/21236)).
+- Betty now turns the meeting questions she cannot answer into deduped GitHub issues the hive's own agents close from an authoritative source, so the same question can be answered next time. The classifier separates a knowledge gap (no source or no usable answer), a pipeline defect (a truncated or empty research summary), and a provider outage (a failed model call, filed once per provider and hour so a rate-limit hour does not flood the tracker); a wrong-place direct answer and a hedged-but-correct answer are recorded as borderline observations rather than filed as gaps. Issue text is scrubbed of participant names, emails, phones, tokens, paths, URLs and meeting links before it reaches a public issue, gaps are deduplicated by normalized question, bounded and pruned, exposed to the Meetings panel at `GET /api/meetings/gaps`, and controlled by `meetings.persona.gaps.enabled` (default on), `meetings.persona.gaps.max_rows` (default 500) and `meetings.persona.gaps.issue_repo` (default the hive's primary repo, labelled `betty-gap`).
+
 ## 2026-12-04 (v5.436.4)
 
 ### Fixed
