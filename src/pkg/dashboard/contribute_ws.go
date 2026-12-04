@@ -4256,6 +4256,7 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				// just opened with its own token, so record the verified PR
 				// before the revoke below decides whether the claim is kept.
 				h.recordCompletionPRClaim(completedTask, msg.PRURL, s.contributor.profile.GitHubUsername, prDetail)
+				h.auditPROutsideTask(completedTask, msg.PRURL, s.contributor.profile.GitHubUsername, prDetail)
 			}
 			// C4: a completion is terminal — revoke the server-issued lease so a
 			// later task_progress for this task cannot resurrect ownership and be
