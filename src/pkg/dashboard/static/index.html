@@ -80863,7 +80863,7 @@ function burnAreaChart() {
     // below names its docs page and anchor literally (settings_help test).
     function channelsToggle(group, key, on, label, yamlKey, mark) {
       return `<div class="config-toggle mt-3">
-          <div class="config-toggle-switch ${on ? 'on' : ''}" data-action="toggleChannelsFlag" data-arg0="${group}" data-arg1="${key}" data-arg-types="t,s,s" role="switch" aria-checked="${on ? 'true' : 'false'}"></div>
+          <div class="config-toggle-switch ${on ? 'on' : ''}" data-action="toggleChannelsFlag" data-arg1="${group}" data-arg2="${key}" data-arg-types="t,s,s" role="switch" aria-checked="${on ? 'true' : 'false'}"></div>
           <span class="config-toggle-label">${label} ${yamlHint(yamlKey)} ${mark}</span>
         </div>`;
     }
