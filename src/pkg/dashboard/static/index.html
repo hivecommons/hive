@@ -10076,6 +10076,7 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
     <h2 class="section-label section-header-toggle mb-4" data-action="toggleSection" data-arg0="meetings-section"><button type="button" class="dashboard-grip" data-dashboard-grip data-stop="1" aria-label="Move Meetings section" aria-pressed="false">⠿</button><span class="section-chevron">▼</span> 🎙 Meetings</h2>
     <div class="section-body">
       <div id="meetings-panel" class="meetings-panel"><p class="muted-xs">Loading meetings…</p></div>
+      <div id="meetings-improve-panel" class="meetings-panel" aria-live="polite"></div>
     </div>
   </div>
   <div class="mt-6 mb-8" id="customers-section" data-dashboard-section="customers-section" hidden>
@@ -53539,6 +53540,7 @@ function burnAreaChart() {
       if (typeof refreshSectionCardShell === 'function') refreshSectionCardShell('meetings-section');
       if (typeof setSectionSummary === 'function') setSectionSummary('meetings-section', liveCount ? liveCount + ' live' : 'no live meetings');
       renderMeetingsLive();
+      if (typeof loadMeetingsImprove === 'function') loadMeetingsImprove();
       if (_meetingsFocusRow) {
         const want = _meetingsFocusRow;
         _meetingsFocusRow = '';
@@ -53810,6 +53812,90 @@ function burnAreaChart() {
       } catch (e) {
         if (errEl) errEl.textContent = e.message; else showToast('Save failed: ' + e.message, 'error');
       }
+    }
+
+    // ── Betty improvement: the continual-improvement loop's compact view ──
+    // GET /api/meetings/improve returns the loop's open candidates, the
+    // items it filed (with status) and the latest before/after
+    // measurements. The loop only files evidence and a recommended fix; it
+    // never edits Betty's prompts, config or knowledge.
+    let _meetingsImprove = null;
+    let _meetingsImproveError = '';
+
+    function meetingsImproveRec(rec) {
+      return (rec || '').replace(/-/g, ' ');
+    }
+
+    function meetingsImproveCountsHtml(counts) {
+      const order = ['repeated', 'corrected', 'gap', 'unsourced', 'slow'];
+      return order.filter(k => counts && counts[k]).map(k =>
+        '<span class="badge" title="' + escapeHtml(k) + '">' + escapeHtml(k + ' ' + counts[k]) + '</span>').join(' ');
+    }
+
+    function meetingsImproveCandidateHtml(c) {
+      return '<li class="meetings-improve-candidate">' +
+        '<div><strong>' + escapeHtml(c.question || c.theme) + '</strong> ' + meetingsImproveCountsHtml(c.counts) +
+        ' <span class="muted-xs">score ' + escapeHtml(String(Math.round(c.score))) + ' · ' + escapeHtml(c.intent || 'question') + '</span></div>' +
+        '<div class="muted-xs">Recommended: ' + escapeHtml(meetingsImproveRec(c.recommendation)) + '</div>' +
+        '</li>';
+    }
+
+    function meetingsImproveMeasuredHtml(m) {
+      if (!m) return '';
+      const pts = (m.delta_pts >= 0 ? '+' : '') + Math.round(m.delta_pts);
+      return '<div class="muted-xs">Before/after: ' + Math.round((m.rate_before || 0) * 100) + '% → ' +
+        Math.round((m.rate_after || 0) * 100) + '% (' + escapeHtml(pts) + ' pts; ' +
+        escapeHtml(String(m.after_asks || 0)) + ' asks after)</div>';
+    }
+
+    function meetingsImproveFiledHtml(f) {
+      const title = f.ref && f.ref.url
+        ? '<a href="' + escapeHtml(f.ref.url) + '" target="_blank" rel="noopener">' + escapeHtml(f.title || f.theme) + '</a>'
+        : escapeHtml(f.title || f.theme);
+      const pill = f.status === 'closed' ? 'ok' : 'syncing';
+      return '<li class="meetings-improve-filed"><div>' + title + ' <span class="kc-pill ' + pill + '">' + escapeHtml(f.status) + '</span></div>' +
+        (f.recommendation ? '<div class="muted-xs">' + escapeHtml(meetingsImproveRec(f.recommendation)) + '</div>' : '') +
+        meetingsImproveMeasuredHtml(f.measurement) + '</li>';
+    }
+
+    function renderMeetingsImprove() {
+      const host = document.getElementById('meetings-improve-panel');
+      if (!host) return;
+      if (!meetingsIsOwner()) { host.innerHTML = ''; return; }
+      if (_meetingsImproveError) {
+        host.innerHTML = '<p class="kc-error muted-xs">Betty improvement: ' + escapeHtml(_meetingsImproveError) + '</p>';
+        return;
+      }
+      const v = _meetingsImprove;
+      if (!v) { host.innerHTML = ''; return; }
+      const cands = (v.open_candidates || []).map(meetingsImproveCandidateHtml).join('');
+      const filed = (v.filed || []).map(meetingsImproveFiledHtml).join('');
+      const measured = (v.measurements || []).length;
+      const when = v.last_run ? ' last pass ' + escapeHtml(meetingsFormatTime(v.last_run)) : ' no pass yet';
+      host.innerHTML = '<div class="meetings-improve">' +
+        '<div class="meetings-improve-head"><strong>🐝 Betty improvement</strong> ' +
+        '<span class="muted-xs">' + escapeHtml(String(v.signal_count || 0)) + ' signals · ' +
+        escapeHtml(String((v.filed || []).length)) + ' filed · ' + measured + ' measured ·' + when + '</span></div>' +
+        '<div class="meetings-improve-cols">' +
+        '<section><h4 class="section-label meetings-section-label">Open candidates</h4><ul class="meetings-improve-list">' +
+        (cands || '<li class="muted-xs">No candidate above the evidence threshold.</li>') + '</ul></section>' +
+        '<section><h4 class="section-label meetings-section-label">Filed items</h4><ul class="meetings-improve-list">' +
+        (filed || '<li class="muted-xs">Nothing filed yet.</li>') + '</ul></section></div></div>';
+    }
+
+    async function loadMeetingsImprove() {
+      if (!meetingsIsOwner()) return;
+      try {
+        const r = await fetch('/api/meetings/improve');
+        if (r.status === 503) { _meetingsImprove = null; _meetingsImproveError = ''; renderMeetingsImprove(); return; }
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
+        _meetingsImprove = data;
+        _meetingsImproveError = '';
+      } catch (e) {
+        _meetingsImproveError = e.message;
+      }
+      renderMeetingsImprove();
     }
     // The attendee's own lines (hivecommons/hive Betty round 2): every line
     // she says or posts is in the meeting's transcript as a `reply` event

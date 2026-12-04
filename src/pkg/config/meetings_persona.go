@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Meeting attendee persona (hivecommons/hive#18391, #18392): the name,
@@ -73,6 +74,18 @@ const (
 	DefaultMeetingsPersonaGapsEnabled = true
 	// DefaultMeetingsPersonaGapsMaxRows bounds the stored knowledge gaps.
 	DefaultMeetingsPersonaGapsMaxRows = 500
+
+	// Betty continual-improvement loop defaults (meetings.persona.improve).
+	// The loop only records runtime signals and files evidence-bearing
+	// issues; it never edits prompts, config or knowledge.
+	DefaultMeetingsImproveEnabled      = true
+	DefaultMeetingsImproveIntervalHour = 24
+	DefaultMeetingsImproveWindowDays   = 14
+	DefaultMeetingsImproveBackoffDays  = 14
+	DefaultMeetingsImproveMaxPerPass   = 2
+	DefaultMeetingsImproveMaxPerDay    = 3
+	DefaultMeetingsImproveMinEvidence  = 2
+	DefaultMeetingsImproveSlowMS       = 7000
 
 	// DefaultMeetingsConsentTextNoPersona is the consent notice when the
 	// persona is turned off.
@@ -339,6 +352,16 @@ const (
 	MeetingsPersonaGapsMaxRowsEnv = "HIVE_MEETINGS_PERSONA_GAPS_MAX_ROWS"
 	// MeetingsPersonaGapsIssueRepoEnv sets the repo gap issues are filed in.
 	MeetingsPersonaGapsIssueRepoEnv = "HIVE_MEETINGS_PERSONA_GAPS_ISSUE_REPO"
+	// Betty continual-improvement loop (meetings.persona.improve).
+	MeetingsPersonaImproveEnabledEnv     = "HIVE_MEETINGS_PERSONA_IMPROVE_ENABLED"
+	MeetingsPersonaImproveIntervalEnv    = "HIVE_MEETINGS_PERSONA_IMPROVE_INTERVAL_HOURS"
+	MeetingsPersonaImproveWindowEnv      = "HIVE_MEETINGS_PERSONA_IMPROVE_WINDOW_DAYS"
+	MeetingsPersonaImproveBackoffEnv     = "HIVE_MEETINGS_PERSONA_IMPROVE_BACKOFF_DAYS"
+	MeetingsPersonaImproveMaxEachEnv     = "HIVE_MEETINGS_PERSONA_IMPROVE_MAX_PER_PASS"
+	MeetingsPersonaImproveMaxPerDayEnv   = "HIVE_MEETINGS_PERSONA_IMPROVE_MAX_PER_DAY"
+	MeetingsPersonaImproveMinEvidenceEnv = "HIVE_MEETINGS_PERSONA_IMPROVE_MIN_EVIDENCE"
+	MeetingsPersonaImproveSlowMSEnv      = "HIVE_MEETINGS_PERSONA_IMPROVE_SLOW_MS"
+	MeetingsPersonaImproveRepoEnv        = "HIVE_MEETINGS_PERSONA_IMPROVE_REPO"
 )
 
 // MeetingsPersonaConfig is meetings.persona. Empty fields take the preset's
@@ -398,6 +421,92 @@ type MeetingsPersonaConfig struct {
 	// cannot answer is recorded as a knowledge gap and filed as work that
 	// fills it.
 	Gaps MeetingsPersonaGaps `yaml:"gaps,omitempty" json:"gaps,omitzero"`
+	// Improve is Betty's continual-improvement loop: it records runtime
+	// signals per meeting turn, clusters the bad ones, and files
+	// evidence-bearing improvement issues. It never edits prompts, config
+	// or knowledge.
+	Improve MeetingsPersonaImprove `yaml:"improve,omitempty" json:"improve,omitzero"`
+}
+
+// MeetingsPersonaImprove is meetings.persona.improve. Zero means the
+// default for each field.
+type MeetingsPersonaImprove struct {
+	// Enabled turns the loop on. Nil defaults true when the persona is on.
+	Enabled       *bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	IntervalHours int   `yaml:"interval_hours,omitempty" json:"interval_hours,omitempty"`
+	WindowDays    int   `yaml:"window_days,omitempty" json:"window_days,omitempty"`
+	BackoffDays   int   `yaml:"backoff_days,omitempty" json:"backoff_days,omitempty"`
+	MaxPerPass    int   `yaml:"max_per_pass,omitempty" json:"max_per_pass,omitempty"`
+	MaxPerDay     int   `yaml:"max_per_day,omitempty" json:"max_per_day,omitempty"`
+	MinEvidence   int   `yaml:"min_evidence,omitempty" json:"min_evidence,omitempty"`
+	SlowMS        int   `yaml:"slow_ms,omitempty" json:"slow_ms,omitempty"`
+	// Repo is where improvement issues are filed; empty uses the meetings
+	// action default repo, then the first monitored repo.
+	Repo string `yaml:"repo,omitempty" json:"repo,omitempty"`
+}
+
+// ResolvedMeetingsImprove is the effective meetings.persona.improve.
+type ResolvedMeetingsImprove struct {
+	Enabled     bool
+	Interval    time.Duration
+	Window      time.Duration
+	Backoff     time.Duration
+	MaxPerPass  int
+	MaxPerDay   int
+	MinEvidence int
+	SlowMS      int64
+	Repo        string
+}
+
+// IsImproveEnabled reports whether the loop is on: env, then
+// meetings.persona.improve.enabled, default true.
+func (p MeetingsPersonaImprove) IsEnabled() bool {
+	if v, ok := parseBoolEnv(MeetingsPersonaImproveEnabledEnv); ok {
+		return v
+	}
+	return p.Enabled == nil || *p.Enabled
+}
+
+// Resolve returns the effective improvement settings.
+func (p MeetingsPersonaImprove) Resolve() ResolvedMeetingsImprove {
+	return ResolvedMeetingsImprove{
+		Enabled:     p.IsEnabled(),
+		Interval:    time.Duration(meetingsEnvInt(MeetingsPersonaImproveIntervalEnv, p.IntervalHours, DefaultMeetingsImproveIntervalHour)) * time.Hour,
+		Window:      time.Duration(meetingsEnvInt(MeetingsPersonaImproveWindowEnv, p.WindowDays, DefaultMeetingsImproveWindowDays)) * 24 * time.Hour,
+		Backoff:     time.Duration(meetingsEnvInt(MeetingsPersonaImproveBackoffEnv, p.BackoffDays, DefaultMeetingsImproveBackoffDays)) * 24 * time.Hour,
+		MaxPerPass:  meetingsEnvInt(MeetingsPersonaImproveMaxEachEnv, p.MaxPerPass, DefaultMeetingsImproveMaxPerPass),
+		MaxPerDay:   meetingsEnvInt(MeetingsPersonaImproveMaxPerDayEnv, p.MaxPerDay, DefaultMeetingsImproveMaxPerDay),
+		MinEvidence: meetingsEnvInt(MeetingsPersonaImproveMinEvidenceEnv, p.MinEvidence, DefaultMeetingsImproveMinEvidence),
+		SlowMS:      int64(meetingsEnvInt(MeetingsPersonaImproveSlowMSEnv, p.SlowMS, DefaultMeetingsImproveSlowMS)),
+		Repo:        strings.Trim(strings.TrimSpace(meetingsEnvString(MeetingsPersonaImproveRepoEnv, p.Repo, "")), "/"),
+	}
+}
+
+// Validate checks meetings.persona.improve.
+func (p MeetingsPersonaImprove) Validate() error {
+	i := p.Resolve()
+	for _, f := range []struct {
+		key string
+		v   int
+	}{
+		{"interval_hours", int(i.Interval / time.Hour)},
+		{"window_days", int(i.Window / (24 * time.Hour))},
+		{"backoff_days", int(i.Backoff / (24 * time.Hour))},
+		{"max_per_pass", i.MaxPerPass},
+		{"max_per_day", i.MaxPerDay},
+		{"min_evidence", i.MinEvidence},
+		{"slow_ms", int(i.SlowMS)},
+	} {
+		if f.v < 0 {
+			return fmt.Errorf("meetings.persona.improve.%s must not be negative (got %d)", f.key, f.v)
+		}
+	}
+	if i.Repo != "" {
+		if owner, repo, ok := strings.Cut(i.Repo, "/"); !ok || owner == "" || repo == "" || strings.Contains(repo, "/") {
+			return fmt.Errorf("meetings.persona.improve.repo %q is not owner/repo", i.Repo)
+		}
+	}
+	return nil
 }
 
 // MeetingsPersonaGaps is meetings.persona.gaps. Empty fields take the
@@ -447,7 +556,9 @@ type ResolvedMeetingsPersona struct {
 	// OneOnOne is the effective 1:1 mode: auto, always or never.
 	OneOnOne string
 	// Gaps is the effective unanswered-question feedback loop.
-	Gaps       ResolvedMeetingsPersonaGaps
+	Gaps ResolvedMeetingsPersonaGaps
+	// Improve is the effective continual-improvement loop settings.
+	Improve    ResolvedMeetingsImprove
 	Unprompted MeetingsPersonaUnprompted
 }
 
@@ -568,6 +679,7 @@ func (p MeetingsPersonaConfig) Resolve() ResolvedMeetingsPersona {
 			MaxRows:   meetingsEnvInt(MeetingsPersonaGapsMaxRowsEnv, p.Gaps.MaxRows, DefaultMeetingsPersonaGapsMaxRows),
 			IssueRepo: strings.Trim(meetingsEnvString(MeetingsPersonaGapsIssueRepoEnv, p.Gaps.IssueRepo, ""), "/"),
 		},
+		Improve: p.Improve.Resolve(),
 		Unprompted: MeetingsPersonaUnprompted{
 			Per10m:        meetingsEnvInt(MeetingsPersonaPer10mEnv, u.Per10m, DefaultMeetingsPersonaPer10m),
 			MinGapS:       meetingsEnvInt(MeetingsPersonaMinGapEnv, u.MinGapS, DefaultMeetingsPersonaMinGapS),
@@ -703,6 +815,9 @@ func (p MeetingsPersonaConfig) Validate() error {
 		if err := validateMeetingsURL("meetings.persona.searxng_url", r.SearxngURL); err != nil {
 			return err
 		}
+	}
+	if err := p.Improve.Validate(); err != nil {
+		return err
 	}
 	return p.Actions.Validate()
 }

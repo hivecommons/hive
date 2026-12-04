@@ -66,6 +66,7 @@ import (
 	"github.com/hivecommons/hive/pkg/knowledge"
 	"github.com/hivecommons/hive/pkg/maintainernotes"
 	"github.com/hivecommons/hive/pkg/meetings/betty"
+	"github.com/hivecommons/hive/pkg/meetings/improve"
 	"github.com/hivecommons/hive/pkg/meetings/meetllm"
 	"github.com/hivecommons/hive/pkg/notify"
 	"github.com/hivecommons/hive/pkg/perspsrc"
@@ -3730,8 +3731,25 @@ func (b *boot) bootDashboardAPIWith(deps bootDashboardAPIDeps) {
 					}}
 				}
 			}
+			// Betty's continual-improvement loop: record turns, cluster the
+			// bad ones and file evidence-bearing items. It composes with
+			// the gap store (its gaps are an extra failure feed) and never
+			// edits her prompts, config or knowledge.
+			var turns improve.TurnRecorder
+			if svc := wireMeetingsImprove(b.cfg, store, func() improveIssueClient {
+				if b.ghClient == nil {
+					return nil
+				}
+				return b.ghClient
+			}, bettyGapFeed{store: b.meetingsGaps}, b.logger); svc != nil {
+				turns = svc
+				if b.dashSrv != nil {
+					b.dashSrv.SetMeetingsImproveSource(svc.MeetingsImproveView)
+				}
+				go runTickLoop(b.ctx, svc.Interval(), false, func() { svc.RunPass(b.ctx) })
+			}
 			if lr := wireMeetingsLive(b.cfg, mgr, store, b.knowledgeAPI, func() map[string]*beads.Store { return b.beadStores }, researchPool, b.logger, hiveStatus,
-				meetingsPersonaExtras{Gaps: b.meetingsGaps, GapFiler: gapFiler}); lr != nil {
+				meetingsPersonaExtras{Gaps: b.meetingsGaps, GapFiler: gapFiler, Turns: turns}); lr != nil {
 				b.meetingsLive = lr
 				b.cleanup.push(lr.Close)
 				b.cleanup.push(routeResearch(researchPool, lr))
