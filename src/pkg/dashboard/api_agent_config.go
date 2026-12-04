@@ -1351,11 +1351,40 @@ func cloneCadenceOwners(owners map[string]map[string]string) map[string]map[stri
 type agentModelsBody struct {
 	Backend string `json:"backend"`
 	Model   string `json:"model"`
+	// ClearModel is an explicit reset to the backend default, sent as
+	// "model": null (an empty or absent model means "leave unchanged").
+	ClearModel bool `json:"-"`
 	// A pointer so "clear the effort" (explicit "") and "leave it
 	// unchanged" (field absent) stay distinguishable: Backend/Model
 	// above treat "" as unchanged, but empty is a meaningful effort
 	// value (the backend's own default).
 	ReasoningEffort *string `json:"reasoning_effort"`
+}
+
+func (b *agentModelsBody) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Backend         string          `json:"backend"`
+		Model           json.RawMessage `json:"model"`
+		ReasoningEffort *string         `json:"reasoning_effort"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*b = agentModelsBody{Backend: raw.Backend, ReasoningEffort: raw.ReasoningEffort}
+	if len(raw.Model) == 0 {
+		return nil
+	}
+	if string(raw.Model) == "null" {
+		b.ClearModel = true
+		return nil
+	}
+	return json.Unmarshal(raw.Model, &b.Model)
+}
+
+// clearsModel reports whether the body asks for the backend default model:
+// "model": null or "model": "default".
+func (b agentModelsBody) clearsModel() bool {
+	return b.ClearModel || strings.EqualFold(strings.TrimSpace(b.Model), "default")
 }
 
 // agentModelsUpdate is a validated models write: the agent config to store,
@@ -1415,7 +1444,15 @@ func (s *Server) validateModelsBody(name string, agentCfg config.AgentConfig, bo
 		u.BackendChanged = backend != prevBackend
 	}
 	modelWarning := ""
-	if body.Model != "" {
+	clearModel := body.clearsModel()
+	if clearModel {
+		// Back to the backend default: drop the saved model and the live
+		// override, and hand ownership back so the choice is not pinned.
+		agentCfg.Model = ""
+		agentCfg.ModelOwner = config.FieldOwnerPack
+		u.EffectiveModel = ""
+		u.ModelChanged = prevModel != ""
+	} else if body.Model != "" {
 		model := sanitizeString(body.Model)
 		// Refuse an id the effective backend's CLI is certain to reject
 		// (a dotted claude-… id on claude), and only warn about a
@@ -1450,7 +1487,7 @@ func (s *Server) validateModelsBody(name string, agentCfg config.AgentConfig, bo
 	// otherwise keep winning at launch and be persisted again, so the
 	// operator's write never took effect: a PUT carrying only the backend the
 	// agent already ran on left a stale override in place with no restart.
-	if (body.Backend != "" || body.Model != "") && liveModelOverride != "" && liveModelOverride != agentCfg.Model {
+	if (body.Backend != "" || body.Model != "" || clearModel) && liveModelOverride != "" && liveModelOverride != agentCfg.Model {
 		u.ModelChanged = true
 		u.EffectiveModel = agentCfg.Model
 	}
