@@ -600,11 +600,11 @@ func (s *sim) checkNoHedge(sc simScenario) {
 
 // TestConversationScenarios runs every scripted multi-speaker scenario.
 func TestConversationScenarios(t *testing.T) {
-	for _, sc := range simScenarios() {
-		sc := sc
-		t.Run(sc.name, func(t *testing.T) {
-			s := newSim(t, sc.mutate)
-			s.play(sc.scenario)
+	for _, run := range simScenarios() {
+		run := run
+		t.Run(run.scenario.name, func(t *testing.T) {
+			s := newSim(t, run.mutate)
+			s.play(run.scenario)
 		})
 	}
 }
