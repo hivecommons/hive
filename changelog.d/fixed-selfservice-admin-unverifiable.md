@@ -1,0 +1,1 @@
+- Self-hosted hive registration no longer tells an org owner they are not an admin when GitHub simply hid the repo from their sign-in token (private or org-restricted repos). The dashboard now says it could not verify the role and what to do, and keeps "not an admin" for a real GitHub verdict.

@@ -336,8 +336,10 @@ func TestHubV6RouteIgnoresProofHeaders(t *testing.T) {
 	rec := httptest.NewRecorder()
 	env.s.requireAuth(env.s.handleSelfServiceRegister)(rec, req)
 	// The legacy route proves with the stored token, which cannot see the
-	// role on alice/orgrepo, and keeps its pinned not-admin body.
-	if rec.Code != http.StatusForbidden || decodeError(t, rec)["error"] != "your GitHub account is not an admin of alice/orgrepo" {
+	// role on alice/orgrepo, so it says it could not verify rather than
+	// claiming the user is not an admin.
+	body := decodeError(t, rec)
+	if rec.Code != http.StatusForbidden || body["reason"] != selfServiceReasonUnverifiable || strings.Contains(body["error"], "is not an admin") {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())
 	}
 }
