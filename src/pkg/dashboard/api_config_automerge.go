@@ -147,13 +147,17 @@ func (s *Server) handleAutoMergePut(w http.ResponseWriter, r *http.Request) {
 			Enabled           *bool `json:"enabled"`
 			MaxRebaseAttempts *int  `json:"max_rebase_attempts"`
 		} `json:"merge_train"`
-		NativeMergeQueue     *nativeQueueSettingsPatch `json:"native_merge_queue"`
-		SelfAuthored         *bool                     `json:"self_authored"`
-		MaxMerges            *int                      `json:"max_merges"`
-		MinHeadAge           *string                   `json:"min_head_age"`
-		RequiredChecks       []string                  `json:"required_checks"`
-		AllowUnprotectedBase []string                  `json:"allow_unprotected_base"`
-		NoCIOK               []string                  `json:"no_ci_ok"`
+		NativeMergeQueue *nativeQueueSettingsPatch `json:"native_merge_queue"`
+		SelfAuthored     *bool                     `json:"self_authored"`
+		MaxMerges        *int                      `json:"max_merges"`
+		MinHeadAge       *string                   `json:"min_head_age"`
+		RequiredChecks   []string                  `json:"required_checks"`
+		// RepoRequiredChecks maps owner/repo to that repo's
+		// auto_merge.repos.<repo>.required_checks override: a non-empty list
+		// sets it, null removes it (the repo falls back to the global list).
+		RepoRequiredChecks   map[string]*[]string `json:"repo_required_checks"`
+		AllowUnprotectedBase []string             `json:"allow_unprotected_base"`
+		NoCIOK               []string             `json:"no_ci_ok"`
 		// TrustedBotAuthors is the FULL desired list; an empty (non-nil) list
 		// disables the trusted-bot lane, absent leaves it untouched.
 		TrustedBotAuthors []string `json:"trusted_bot_authors"`
@@ -214,6 +218,11 @@ func (s *Server) handleAutoMergePut(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		minHeadAge = parsed
+	}
+	repoRequiredChecks, err := normalizeRepoRequiredChecks(s.deps.Config.AutoMerge.Repos, body.RepoRequiredChecks)
+	if err != nil {
+		jsonError(w, err.Error(), http.StatusBadRequest)
+		return
 	}
 	var trustedAuthorRepos []string
 	var trustedAuthorLabels []string
@@ -313,6 +322,9 @@ func (s *Server) handleAutoMergePut(w http.ResponseWriter, r *http.Request) {
 		}
 		cfg.AutoMerge.RequiredChecks = checks
 	}
+	if body.RepoRequiredChecks != nil {
+		cfg.AutoMerge.Repos = repoRequiredChecks
+	}
 	if body.AllowUnprotectedBase != nil {
 		cfg.AutoMerge.AllowUnprotectedBase = normalizeAutoMergeRepoList(body.AllowUnprotectedBase)
 	}
@@ -393,7 +405,7 @@ func (s *Server) handleAutoMergePut(w http.ResponseWriter, r *http.Request) {
 
 	if err := s.saveConfig(); err != nil {
 		s.logger.Error("failed to persist config after auto-merge update", "error", err)
-		if body.NativeMergeQueue != nil || body.MergeTrain != nil {
+		if body.NativeMergeQueue != nil || body.MergeTrain != nil || body.RepoRequiredChecks != nil {
 			cfg.AutoMerge = previousAutoMerge
 			syncAutoMergePolicyToGitHubClient(cfg, s.deps.GHClient)
 			jsonError(w, "failed to persist auto-merge settings", http.StatusInternalServerError)
@@ -401,7 +413,16 @@ func (s *Server) handleAutoMergePut(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	s.auditFromRequest(r, "config_auto_merge", auditDetail("section", "auto_merge"), "")
+	auditKV := []string{"section", "auto_merge"}
+	if len(body.RepoRequiredChecks) > 0 {
+		repos := make([]string, 0, len(body.RepoRequiredChecks))
+		for repo := range body.RepoRequiredChecks {
+			repos = append(repos, strings.TrimSpace(repo))
+		}
+		sort.Strings(repos)
+		auditKV = append(auditKV, "repo_required_checks", strings.Join(repos, ","))
+	}
+	s.auditFromRequest(r, "config_auto_merge", auditDetail(auditKV...), "")
 	s.refreshAndPersist()
 	jsonResponse(w, s.autoMergeSectionResponseWithBots(cfg))
 }
@@ -419,6 +440,12 @@ func autoMergeSectionResponse(cfg *config.Config) map[string]interface{} {
 	checks := am.RequiredChecks
 	if checks == nil {
 		checks = []string{}
+	}
+	repoChecks := map[string][]string{}
+	for repo, rc := range am.Repos {
+		if rc.RequiredChecks != nil {
+			repoChecks[repo] = append([]string{}, rc.RequiredChecks...)
+		}
 	}
 	allowUnprotected := am.AllowUnprotectedBase
 	if allowUnprotected == nil {
@@ -456,6 +483,7 @@ func autoMergeSectionResponse(cfg *config.Config) map[string]interface{} {
 		"max_merges":                   am.MaxMerges,
 		"min_head_age":                 am.EffectiveMinHeadAge().String(),
 		"required_checks":              checks,
+		"repo_required_checks":         repoChecks,
 		"allow_unprotected_base":       allowUnprotected,
 		"no_ci_ok":                     noCIOK,
 		"trusted_bot_authors":          trustedBots,
@@ -571,6 +599,64 @@ func updateNativeQueueSettings(current config.NativeMergeQueueAutoMergeConfig, p
 				return current, fmt.Errorf("native_merge_queue.bases repository must also appear in repos")
 			}
 		}
+	}
+	return next, nil
+}
+
+// normalizeRepoRequiredChecks returns a copy of current with the per-repo
+// required-check patch applied. Keys match existing entries
+// case-insensitively so an edit never creates a duplicate; new keys must be
+// exact owner/repo names. An empty list is rejected because YAML omitempty
+// would drop it on save: null is the way to fall back to the global list.
+func normalizeRepoRequiredChecks(current map[string]config.AutoMergeRepoConfig, patch map[string]*[]string) (map[string]config.AutoMergeRepoConfig, error) {
+	if patch == nil {
+		return current, nil
+	}
+	next := make(map[string]config.AutoMergeRepoConfig, len(current)+len(patch))
+	for k, v := range current {
+		next[k] = v
+	}
+	existingKey := func(repo string) (string, bool) {
+		for k := range next {
+			if strings.EqualFold(strings.TrimSpace(k), repo) {
+				return k, true
+			}
+		}
+		return "", false
+	}
+	for repo, list := range patch {
+		repo = strings.TrimSpace(repo)
+		key, exists := existingKey(repo)
+		if list == nil {
+			if exists {
+				delete(next, key)
+			}
+			continue
+		}
+		if !exists {
+			if !nativeQueueRepoPattern.MatchString(repo) || strings.HasSuffix(repo, "/.") || strings.HasSuffix(repo, "/..") {
+				return nil, fmt.Errorf("repo_required_checks keys must be exact owner/repo names")
+			}
+			key = repo
+		}
+		checks := make([]string, 0, len(*list))
+		seen := map[string]bool{}
+		for _, c := range *list {
+			c = strings.TrimSpace(c)
+			if c != "" && !seen[c] {
+				seen[c] = true
+				checks = append(checks, c)
+			}
+		}
+		if len(checks) == 0 {
+			return nil, fmt.Errorf("repo_required_checks[%s] must list at least one check; send null to use the global list", repo)
+		}
+		entry := next[key]
+		entry.RequiredChecks = checks
+		next[key] = entry
+	}
+	if len(next) == 0 {
+		return nil, nil
 	}
 	return next, nil
 }
