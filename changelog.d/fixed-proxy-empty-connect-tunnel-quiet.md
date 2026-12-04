@@ -1,1 +1,0 @@
-- A CONNECT tunnel that closes before sending any TLS ClientHello is now logged at info and no longer counted as a proxy violation, which stops the repeated `unclassified_error_repeated` self-report.
