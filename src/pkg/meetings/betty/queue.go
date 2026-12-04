@@ -45,6 +45,9 @@ type pending struct {
 	answered bool
 	asking   bool
 	snips    []Snippet
+	// outcomes are each retriever's result, so a gap can tell a knowledge
+	// miss from a service outage (gaps.go).
+	outcomes []SourceOutcome
 	// thoughts: a spoken request with no question.
 	thoughts bool
 	// overlapped: another request was in flight at the same time, so its
@@ -55,8 +58,9 @@ type pending struct {
 }
 
 type retrieval struct {
-	id    int
-	snips []Snippet
+	id       int
+	snips    []Snippet
+	outcomes []SourceOutcome
 }
 
 // rememberTopic records a topic as answered, for dedupe.
@@ -448,9 +452,9 @@ func (e *Engine) retrieve(p *pending, query string, allowPublic bool) {
 		return
 	}
 	go func() {
-		snips := Gather(e.ctx, rs, query, terms, e.s.RetrieveTimeout)
+		snips, outcomes := GatherWithOutcomes(e.ctx, rs, query, terms, e.s.RetrieveTimeout)
 		select {
-		case e.retrieved <- retrieval{id: id, snips: snips}:
+		case e.retrieved <- retrieval{id: id, snips: snips, outcomes: outcomes}:
 		case <-e.ctx.Done():
 		}
 	}()
@@ -509,6 +513,9 @@ func (e *Engine) proceed(p *pending) {
 			return
 		}
 		if len(p.snips) == 0 {
+			// No source produced a usable answer: record the knowledge gap
+			// (a failing source is an outage, not a gap).
+			e.recordGapIfUnanswered(p, Turn{HasContext: false, Outcomes: p.outcomes})
 			e.finish(p, "no_hits")
 			return
 		}
@@ -591,6 +598,15 @@ func (e *Engine) onAnswer(p *pending, a answered) {
 	}
 	rep := Reply{Text: citeSources(e.s.Persona.Language, text, a.ans.Sources, p.snips), Trigger: TriggerQuestion, Question: p.line.Text,
 		NeedsResearch: a.ans.NeedsResearch, Sources: a.ans.Sources, Timing: e.timing(p, false, now)}
+	e.recordGapIfUnanswered(p, Turn{
+		HasContext:         len(p.snips) > 0,
+		Outcomes:           p.outcomes,
+		Answered:           text != "",
+		UsedSources:        a.ans.Sources,
+		LocalAnswer:        hasHiveStatus(p.snips) || AnsweredLocally(p.snips),
+		Hedged:             hasUnsurePhrase(text),
+		DirectSourceDefect: weatherLocationMismatch(gapQuestion(p), p.snips),
+	})
 	e.attributeReply(p, &rep, a.ans.Topic, now)
 	if e.emit(rep) {
 		e.posts = append(e.posts, now)
@@ -636,6 +652,7 @@ func (e *Engine) onAddressedAnswer(p *pending, a answered) {
 	// one thing is answered on its best reading with the assumption named,
 	// then questioned, not guessed at silently.
 	text := composeAnswer(a.ans, p.trig.VoiceWanted, e.degraded.Load())
+	unsure := false
 	if a.speech != "" {
 		// Sentences went out while the model was still generating: the
 		// record is the composed answer, or what was said when the JSON
@@ -658,6 +675,7 @@ func (e *Engine) onAddressedAnswer(p *pending, a answered) {
 		} else {
 			e.log.Info("[meetings] persona answer unavailable; replying unsure", "error", a.err)
 			text = fallbackUnsure
+			unsure = true
 		}
 	}
 	rep := Reply{Kind: replyKind(p.trig), Text: text, Trigger: TriggerAddressed, Question: p.line.Text, VoiceWanted: p.trig.VoiceWanted,
@@ -709,6 +727,19 @@ func (e *Engine) onAddressedAnswer(p *pending, a answered) {
 	}
 	e.attributeReply(p, &rep, a.ans.Topic, e.d.Now())
 	rep.Timing = e.timing(p, a.err != nil || a.ans.Answer == "", e.d.Now())
+	e.recordGapIfUnanswered(p, Turn{
+		HasContext:         len(p.snips) > 0,
+		Outcomes:           p.outcomes,
+		ModelErr:           a.err,
+		Answered:           text != "" && a.err == nil,
+		UsedSources:        a.ans.Sources,
+		LocalAnswer:        live || AnsweredLocally(p.snips),
+		FellBackUnsure:     unsure,
+		Hedged:             text != "" && hasUnsurePhrase(text),
+		DirectSourceDefect: weatherLocationMismatch(gapQuestion(p), p.snips),
+		Clarify:            a.ans.Clarify != "",
+		Researching:        rep.Research != "",
+	})
 	e.emit(rep)
 	e.rememberTopic(p.topic)
 	e.rememberTopic(TopicKey(text))

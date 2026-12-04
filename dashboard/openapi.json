@@ -1617,6 +1617,75 @@
         }
       }
     },
+    "/api/meetings/gaps": {
+      "get": {
+        "tags": [
+          "Meetings"
+        ],
+        "summary": "Meeting knowledge gaps",
+        "description": "Owner or read-write role. The unanswered-question feedback loop's counts by status (open, filed, resolved, stale, observed) and the most recent gaps, newest first, at most limit. The per-hive store holds the question text; the GitHub issues it files are sanitized.",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            },
+            "description": "How many recent gaps to return (default 20, max 200)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Gap counts and recent gaps",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "open": {
+                      "type": "integer"
+                    },
+                    "filed": {
+                      "type": "integer"
+                    },
+                    "resolved": {
+                      "type": "integer"
+                    },
+                    "stale": {
+                      "type": "integer"
+                    },
+                    "observed": {
+                      "type": "integer"
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "gaps": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Role not allowed"
+          },
+          "503": {
+            "description": "Meeting knowledge gaps are not enabled"
+          }
+        }
+      }
+    },
     "/api/meetings/budget": {
       "get": {
         "tags": [

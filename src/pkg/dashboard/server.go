@@ -522,6 +522,9 @@ type Server struct {
 	// meetingsActions is the queue of drafts people asked the meeting
 	// persona for (hivecommons/hive#18406); nil while meetings are off.
 	meetingsActions atomic.Pointer[meetingsActionsHolder]
+	// meetingsGaps is the persona's unanswered-question store behind the
+	// Meetings panel (meetings.persona.gaps); nil while it is off.
+	meetingsGaps atomic.Pointer[meetingsGapsHolder]
 	// meetings is the meetings feature (hivecommons/hive#18292); nil
 	// holder or service while meetings are off.
 	meetings atomic.Pointer[meetingsHolder]

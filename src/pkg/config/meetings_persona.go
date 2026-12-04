@@ -68,6 +68,11 @@ const (
 	// DefaultMeetingsPersonaOneOnOne is the default 1:1 mode: detect from
 	// the meeting's participants.
 	DefaultMeetingsPersonaOneOnOne = MeetingsPersonaOneOnOneAuto
+	// DefaultMeetingsPersonaGapsEnabled turns the unanswered-question
+	// feedback loop on by default.
+	DefaultMeetingsPersonaGapsEnabled = true
+	// DefaultMeetingsPersonaGapsMaxRows bounds the stored knowledge gaps.
+	DefaultMeetingsPersonaGapsMaxRows = 500
 
 	// DefaultMeetingsConsentTextNoPersona is the consent notice when the
 	// persona is turned off.
@@ -327,6 +332,13 @@ const (
 	MeetingsPersonaMinConfEnv    = "HIVE_MEETINGS_PERSONA_UNPROMPTED_MIN_CONFIDENCE"
 	MeetingsPersonaQueueDepthEnv = "HIVE_MEETINGS_PERSONA_UNPROMPTED_QUEUE_DEPTH"
 	MeetingsPersonaStaleEnv      = "HIVE_MEETINGS_PERSONA_UNPROMPTED_STALE_S"
+	// MeetingsPersonaGapsEnabledEnv turns the unanswered-question feedback
+	// loop off or on (meetings.persona.gaps.enabled, default on).
+	MeetingsPersonaGapsEnabledEnv = "HIVE_MEETINGS_PERSONA_GAPS_ENABLED"
+	// MeetingsPersonaGapsMaxRowsEnv overrides the gap store cap.
+	MeetingsPersonaGapsMaxRowsEnv = "HIVE_MEETINGS_PERSONA_GAPS_MAX_ROWS"
+	// MeetingsPersonaGapsIssueRepoEnv sets the repo gap issues are filed in.
+	MeetingsPersonaGapsIssueRepoEnv = "HIVE_MEETINGS_PERSONA_GAPS_ISSUE_REPO"
 )
 
 // MeetingsPersonaConfig is meetings.persona. Empty fields take the preset's
@@ -382,6 +394,22 @@ type MeetingsPersonaConfig struct {
 	// OneOnOne is the 1:1 mode: "auto" (default, one non-bot human in the
 	// meeting and every utterance is for the persona), "always" or "never".
 	OneOnOne string `yaml:"one_on_one,omitempty" json:"one_on_one,omitempty"`
+	// Gaps is the unanswered-question feedback loop: a question the persona
+	// cannot answer is recorded as a knowledge gap and filed as work that
+	// fills it.
+	Gaps MeetingsPersonaGaps `yaml:"gaps,omitempty" json:"gaps,omitzero"`
+}
+
+// MeetingsPersonaGaps is meetings.persona.gaps. Empty fields take the
+// defaults: enabled, and DefaultMeetingsPersonaGapsMaxRows.
+type MeetingsPersonaGaps struct {
+	// Enabled turns the feedback loop on. Nil defaults true.
+	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	// MaxRows bounds the stored gaps.
+	MaxRows int `yaml:"max_rows,omitempty" json:"max_rows,omitempty"`
+	// IssueRepo is the owner/repo gap issues are filed in; empty falls back
+	// to the hive's primary/advisory repo.
+	IssueRepo string `yaml:"issue_repo,omitempty" json:"issue_repo,omitempty"`
 }
 
 // MeetingsPersonaUnprompted is meetings.persona.unprompted. Zero means the
@@ -417,8 +445,17 @@ type ResolvedMeetingsPersona struct {
 	// (meetings.persona.meeting_history).
 	MeetingHistory bool
 	// OneOnOne is the effective 1:1 mode: auto, always or never.
-	OneOnOne   string
+	OneOnOne string
+	// Gaps is the effective unanswered-question feedback loop.
+	Gaps       ResolvedMeetingsPersonaGaps
 	Unprompted MeetingsPersonaUnprompted
+}
+
+// ResolvedMeetingsPersonaGaps is the effective meetings.persona.gaps.
+type ResolvedMeetingsPersonaGaps struct {
+	Enabled   bool
+	MaxRows   int
+	IssueRepo string
 }
 
 // meetingsEnvList returns the comma-separated env list when set, else the
@@ -518,6 +555,19 @@ func (p MeetingsPersonaConfig) Resolve() ResolvedMeetingsPersona {
 			return p.MeetingHistory != nil && *p.MeetingHistory
 		}(),
 		OneOnOne: meetingsEnvString(MeetingsPersonaOneOnOneEnv, p.OneOnOne, DefaultMeetingsPersonaOneOnOne),
+		Gaps: ResolvedMeetingsPersonaGaps{
+			Enabled: func() bool {
+				if v, ok := parseBoolEnv(MeetingsPersonaGapsEnabledEnv); ok {
+					return v
+				}
+				if p.Gaps.Enabled != nil {
+					return *p.Gaps.Enabled
+				}
+				return DefaultMeetingsPersonaGapsEnabled
+			}(),
+			MaxRows:   meetingsEnvInt(MeetingsPersonaGapsMaxRowsEnv, p.Gaps.MaxRows, DefaultMeetingsPersonaGapsMaxRows),
+			IssueRepo: strings.Trim(meetingsEnvString(MeetingsPersonaGapsIssueRepoEnv, p.Gaps.IssueRepo, ""), "/"),
+		},
 		Unprompted: MeetingsPersonaUnprompted{
 			Per10m:        meetingsEnvInt(MeetingsPersonaPer10mEnv, u.Per10m, DefaultMeetingsPersonaPer10m),
 			MinGapS:       meetingsEnvInt(MeetingsPersonaMinGapEnv, u.MinGapS, DefaultMeetingsPersonaMinGapS),
@@ -642,6 +692,12 @@ func (p MeetingsPersonaConfig) Validate() error {
 		if f.v < 0 {
 			return fmt.Errorf("meetings.persona.unprompted.%s must not be negative (got %v)", f.key, f.v)
 		}
+	}
+	if p.Gaps.MaxRows < 0 {
+		return fmt.Errorf("meetings.persona.gaps.max_rows must not be negative (got %d)", p.Gaps.MaxRows)
+	}
+	if repo := r.Gaps.IssueRepo; repo != "" && strings.Count(repo, "/") != 1 {
+		return fmt.Errorf("meetings.persona.gaps.issue_repo %q is not owner/repo", repo)
 	}
 	if r.SearxngURL != "" {
 		if err := validateMeetingsURL("meetings.persona.searxng_url", r.SearxngURL); err != nil {
