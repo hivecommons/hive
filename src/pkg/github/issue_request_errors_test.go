@@ -71,6 +71,7 @@ func TestIssueRequestFailureClassification(t *testing.T) {
 		{"needs reconciliation", fmt.Errorf("creating: %w", effects.ErrNeedsReconciliation), false, false},
 		{"relay repo refusal", permanentIssueRequestErrorf("refusing repo"), true, false},
 		{"structural repo refusal", fmt.Errorf("CreateIssue: %w", validateRepoRef("<org>", "<repo>")), true, false},
+		{"unfilled template refusal", fmt.Errorf("CreateIssue: %w", permanentIssueRequestErrorf("%v", validateIssueTemplateFilled("[x] <form>", "b"))), true, false},
 		{"other local error", errors.New("boom"), false, false},
 		{"writeback backfill suppression", fmt.Errorf("%w: #26 was created 2026-10-09T13:10:11Z, before hive could write to o/r; writeback.unsolicited.backfill is off", writeback.ErrSuppressed), true, false},
 		{"writeback repo paused", fmt.Errorf("%w: %s", writeback.ErrSuppressed, writeback.ReasonRepoPaused), false, false},

@@ -1,0 +1,1 @@
+- An issue request whose title or body still carries an unfilled template placeholder is now quarantined on the first attempt instead of retrying and raising an issue-request-stuck self-report.
