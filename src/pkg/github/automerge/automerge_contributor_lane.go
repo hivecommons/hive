@@ -1556,7 +1556,8 @@ func (c *Engine) trySweepContributorLanePR(ctx context.Context, displayRepo, own
 		if isGitHubStatus(err, http.StatusNotFound) {
 			return AutoMergeSweepEvent{}, "gone", nil
 		}
-		if errors.Is(err, hgithub.ErrDestinationMergeBusy) {
+		var guardErr *destinationGuardError
+		if errors.As(err, &guardErr) {
 			return AutoMergeSweepEvent{}, basePreparationPrefix + "merge-guard", err
 		}
 		return AutoMergeSweepEvent{}, "fetch-pr", err

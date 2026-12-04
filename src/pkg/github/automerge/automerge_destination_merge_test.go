@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -40,6 +41,23 @@ func TestContributorSweepDestinationFetchTimeout(t *testing.T) {
 	_, reason, err := c.trySweepContributorLanePR(ctx, "acme/widget", "acme", "widget", 2, ContributorLanePolicy{})
 	if reason != "fetch-pr" || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("reason=%q, err=%v; want fetch-pr and deadline exceeded", reason, err)
+	}
+}
+
+func TestContributorSweepDestinationGuardFailure(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(preparationPR(2, "main", "head2"))
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	blocker := filepath.Join(dir, "blocker")
+	if err := os.WriteFile(blocker, []byte("not a directory"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := preparationEngine(srv.URL, NewBasePreparationStore(filepath.Join(blocker, "preparation")))
+	_, reason, err := c.trySweepContributorLanePR(context.Background(), "acme/widget", "acme", "widget", 2, ContributorLanePolicy{})
+	if reason != basePreparationPrefix+"merge-guard" || err == nil {
+		t.Fatalf("reason=%q, err=%v; want merge guard failure", reason, err)
 	}
 }
 

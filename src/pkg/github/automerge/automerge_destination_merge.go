@@ -8,12 +8,22 @@ import (
 	hgithub "github.com/hivecommons/hive/pkg/github"
 )
 
+// destinationGuardError distinguishes local lease failures from the initial PR read.
+type destinationGuardError struct{ err error }
+
+func (e *destinationGuardError) Error() string { return e.err.Error() }
+func (e *destinationGuardError) Unwrap() error { return e.err }
+
 func (c *Engine) acquireDestinationMerge(ctx context.Context, owner, repo string, number int) (context.Context, func(), error) {
 	pr, _, err := c.gh.PullRequests.Get(hgithub.WithRESTCaller(ctx, "hive:destination_merge"), owner, repo, number)
 	if err != nil {
 		return ctx, nil, err
 	}
-	return hgithub.AcquireDestinationMerge(ctx, destinationDirectory(c), owner+"/"+repo, pr.GetBase().GetRef())
+	guarded, unlock, err := hgithub.AcquireDestinationMerge(ctx, destinationDirectory(c), owner+"/"+repo, pr.GetBase().GetRef())
+	if err != nil {
+		return guarded, nil, &destinationGuardError{err}
+	}
+	return guarded, unlock, nil
 }
 
 func (c *Engine) guardedPR(ctx context.Context, owner, repo string, number int) (*gh.PullRequest, context.Context, func(), error) {
