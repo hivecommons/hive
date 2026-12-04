@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	gh "github.com/google/go-github/v72/github"
 	hgithub "github.com/hivecommons/hive/pkg/github"
@@ -30,6 +31,16 @@ func TestTrustedAuthorSweepDestinationGuardReasons(t *testing.T) {
 	testSweepDestinationGuardReasons(t, func(c *Engine, ctx context.Context) (AutoMergeSweepEvent, string, error) {
 		return c.trySweepTrustedAuthorPR(ctx, "acme/widget", "acme", "widget", 2, TrustedAuthorPolicy{})
 	})
+}
+
+func TestContributorSweepDestinationFetchTimeout(t *testing.T) {
+	c := preparationEngine("http://127.0.0.1", NewBasePreparationStore(filepath.Join(t.TempDir(), "preparation")))
+	ctx, cancel := context.WithDeadline(context.Background(), time.Time{})
+	defer cancel()
+	_, reason, err := c.trySweepContributorLanePR(ctx, "acme/widget", "acme", "widget", 2, ContributorLanePolicy{})
+	if reason != "fetch-pr" || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("reason=%q, err=%v; want fetch-pr and deadline exceeded", reason, err)
+	}
 }
 
 func testSweepDestinationGuardReasons(t *testing.T, sweep func(*Engine, context.Context) (AutoMergeSweepEvent, string, error)) {

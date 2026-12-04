@@ -135,6 +135,10 @@ func (h *Handler) feed(r slog.Record) {
 		h.observe(fleetreport.ClassGitHubCredentialsRejected, fleetreport.LogFedKeyPrefix+githubBadCredentialsKey, r.Message, diagnostics(r, h.attrs))
 		return
 	}
+	if contributorFetchTimeout(r) {
+		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+"contributor lane fetch timeout", r.Message, diagnostics(r, h.attrs))
+		return
+	}
 	class := fleetreport.ClassUnclassifiedRepeated
 	key := Key(r.Message)
 	if key == "" {
@@ -574,6 +578,25 @@ func stageDampenerSuppression(r slog.Record) bool {
 		return true
 	}
 	return false
+}
+
+// contributorFetchTimeout keeps repeated timed-out contributor lane reads
+// visible as transient fetch failures instead of unclassified runtime errors.
+func contributorFetchTimeout(r slog.Record) bool {
+	if strings.TrimSpace(r.Message) != "contributor-lane automerge sweep skipped PR" {
+		return false
+	}
+	reason, err := "", ""
+	r.Attrs(func(a slog.Attr) bool {
+		switch a.Key {
+		case "reason":
+			reason = a.Value.String()
+		case "error":
+			err = a.Value.String()
+		}
+		return true
+	})
+	return reason == "fetch-pr" && (strings.Contains(err, "context deadline exceeded") || strings.Contains(err, "Client.Timeout exceeded"))
 }
 
 // automergeMergeGuardSkip reports whether r is an automerge sweep lane

@@ -1172,6 +1172,29 @@ func TestCheckRunsTransportDropLogsWithoutFleetReport(t *testing.T) {
 	}
 }
 
+func TestContributorFetchTimeoutFeedClass(t *testing.T) {
+	const msg = "contributor-lane automerge sweep skipped PR"
+	for _, tc := range []struct {
+		reason string
+		err    string
+		class  string
+	}{
+		{"fetch-pr", `Get "https://api.github.com/repos/o/r/pulls/219": net/http: request canceled (Client.Timeout exceeded while awaiting headers)`, fleetreport.ClassGitHubFetchTransient},
+		{"fetch-pr", "context deadline exceeded", fleetreport.ClassGitHubFetchTransient},
+		{"fetch-pr", "connection refused", fleetreport.ClassUnclassifiedRepeated},
+		{"merge-failed", "context deadline exceeded", fleetreport.ClassUnclassifiedRepeated},
+	} {
+		logger, seen, out := newFeed(t)
+		logger.Warn(msg, "reason", tc.reason, "error", tc.err)
+		if len(*seen) != 1 || (*seen)[0].class != tc.class {
+			t.Errorf("reason=%q error=%q: observations=%+v, want %s", tc.reason, tc.err, *seen, tc.class)
+		}
+		if !strings.Contains(out.String(), msg) {
+			t.Errorf("local log lost warning: %s", out.String())
+		}
+	}
+}
+
 // #15785, #15786, #16778: fail-closed gates hitting a GitHub 500 on the status read
 // are expected and retried, so they are not reported as unclassified.
 func TestFailClosedStatus500LogsWithoutFleetReport(t *testing.T) {

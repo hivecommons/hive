@@ -1556,11 +1556,10 @@ func (c *Engine) trySweepContributorLanePR(ctx context.Context, displayRepo, own
 		if isGitHubStatus(err, http.StatusNotFound) {
 			return AutoMergeSweepEvent{}, "gone", nil
 		}
-		var response *gh.ErrorResponse
-		if errors.As(err, &response) {
-			return AutoMergeSweepEvent{}, "fetch-pr", err
+		if errors.Is(err, hgithub.ErrDestinationMergeBusy) {
+			return AutoMergeSweepEvent{}, basePreparationPrefix + "merge-guard", err
 		}
-		return AutoMergeSweepEvent{}, basePreparationPrefix + "merge-guard", err
+		return AutoMergeSweepEvent{}, "fetch-pr", err
 	}
 	defer unlock()
 	eval, reason, err := c.evaluateContributorLanePR(ctx, displayRepo, owner, repo, number, policy, false)
