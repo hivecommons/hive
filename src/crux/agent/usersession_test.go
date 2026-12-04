@@ -317,8 +317,12 @@ func TestUserSessionStartLaunchesBareCLIWithoutBypassFlagsOrShell(t *testing.T) 
 			t.Fatalf("%s: respawn has no -- separator: %v", v.id, respawn)
 		}
 		argv := respawn[idx+1:]
-		if len(argv) != 1 || argv[0] != "/usr/bin/"+v.binary {
-			t.Errorf("%s: pane command = %v, want only the bare binary", v.id, argv)
+		want := []string{"/usr/bin/" + v.binary}
+		if v.id == "codex" {
+			want = append(want, "-c", codexNoDaemonConfig)
+		}
+		if strings.Join(argv, " ") != strings.Join(want, " ") {
+			t.Errorf("%s: pane command = %v, want %v", v.id, argv, want)
 		}
 		for _, a := range respawn {
 			if strings.Contains(a, "allow-all") || strings.Contains(a, "bypass") || strings.Contains(a, "yolo") ||
