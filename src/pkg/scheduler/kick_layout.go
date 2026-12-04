@@ -39,6 +39,7 @@ import (
 //	16a. maintainer notes                    dynamic (dashboard notes on listed items)
 //	16b. merge policy                        dynamic (effective auto_merge policy + audit-log change history for
 //	                                         the kick's repos; only when a history lookup is installed)
+//	16b. recent timed-out runs               dynamic (agent's own timeout postmortem)
 //	17. question answer contract             dynamic (scanner only)
 //	18. in-progress claim rule               static, present whenever the kick lists issues
 //	19. closing instruction                  static, always last
@@ -130,6 +131,7 @@ func (s *Scheduler) assembleKick(a kickAssembly, message string) string {
 	message = s.addMaintainerNotes(message, a.issues)
 	message = s.addCustomerContext(message, a.issues)
 	message = s.addMergePolicy(message, a.repo, a.issues, a.actionable)
+	message = s.addTimeoutPostmortem(a.agent, a.repo, message)
 	message = s.addQuestionAnswerContract(a.agent, message, a.issues)
 	message = addInProgressClaimRuleText(message, a.issues, s.inProgressClaimRuleFor(a.agent))
 	if a.idleReason == "" {

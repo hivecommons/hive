@@ -1403,6 +1403,12 @@ func checkRunsOnHead(checks []*gh.CheckRun, head string) []*gh.CheckRun {
 // Activity keeps ambiguous producer/run observations; it must not change the
 // canonical merge/DCO selector's one-observation-per-identity contract.
 func activityCheckRunsByNameAndApp(checks []*gh.CheckRun) []*gh.CheckRun {
+	return activityCheckRunsForPR(checks, 0)
+}
+
+// activityCheckRunsForPR applies the same foreign-suite rule as
+// latestCheckRunsForPR so ci_activity agrees with the enforced run (#21002).
+func activityCheckRunsForPR(checks []*gh.CheckRun, prNumber int) []*gh.CheckRun {
 	var out []*gh.CheckRun
 	for key, group := range groupedCheckRuns(checks) {
 		ambiguous := key.appID == 0
@@ -1413,7 +1419,7 @@ func activityCheckRunsByNameAndApp(checks []*gh.CheckRun) []*gh.CheckRun {
 			out = append(out, group...)
 			continue
 		}
-		best := latestCheckRunsByNameAndApp(group)[0]
+		best := latestCheckRunsForPR(group, prNumber)[0]
 		out = append(out, best)
 		for _, check := range group {
 			if check.GetID() == best.GetID() && check.GetStartedAt().Time.Equal(best.GetStartedAt().Time) &&

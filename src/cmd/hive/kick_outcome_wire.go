@@ -182,6 +182,7 @@ const canaryLeakBeadTitlePrefix = "Canary token leaked via "
 const (
 	ioscanClassifierBeadKey       = "ioscan_classifier"
 	sandboxBrokerRejectionBeadKey = "sandbox_broker_rejection"
+	sandboxTimeoutBeadKey         = "sandbox_timeout"
 	priorArtRefusalBeadKey        = "prior_art"
 )
 
@@ -192,6 +193,7 @@ func hiveFiledBead(b *beads.Bead) bool {
 	return b.IsHiveFiled() || strings.HasPrefix(b.ExternalRef, beads.TopicRefPrefix) || b.Meta("rule") == ioscan.CanaryLeakRule ||
 		strings.HasPrefix(b.Title, canaryLeakBeadTitlePrefix) ||
 		b.Meta(ioscanClassifierBeadKey) != "" || b.Meta(sandboxBrokerRejectionBeadKey) != "" ||
+		b.Meta(sandboxTimeoutBeadKey) != "" ||
 		b.Meta(priorArtRefusalBeadKey) != ""
 }
 

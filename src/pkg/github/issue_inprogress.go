@@ -388,11 +388,19 @@ func startedLabel(claim issueclaim.Claim) string {
 	return claim.StartedAt.UTC().Format(time.RFC3339)
 }
 
-// issueHasPREvidence reports whether the PR-claim guard already attached a
-// pull request to the issue this cycle.
-func issueHasPREvidence(issue Issue) bool {
+// IssueHasPREvidence reports whether the PR-claim guard already attached a
+// pull request to the issue this cycle: a linked PR, claim context, the
+// covered-by-PR label, or likely-done. The dispatcher's suppression path and
+// the scanner autoscale demand signal both call it, so the two cannot drift
+// (hivecommons/hive#21427).
+func IssueHasPREvidence(issue Issue) bool {
 	return len(issue.LinkedPRs) > 0 || issue.ClaimContext != nil ||
 		HasCoveredByPRLabel(issue.Labels) || issueHasLabel(issue.Labels, LikelyDoneLabel)
+}
+
+// issueHasPREvidence is the in-package spelling kept for existing callers.
+func issueHasPREvidence(issue Issue) bool {
+	return IssueHasPREvidence(issue)
 }
 
 func (c *Client) removeInProgressLabel(ctx context.Context, issue *Issue, why string, logger *slog.Logger) {

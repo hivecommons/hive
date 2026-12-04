@@ -11,6 +11,36 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-04 (v5.441.4)
+
+### Fixed
+
+- An agent run that hits its sandbox deadline now says why instead of reporting a bare timeout. The run record carries its repo, the phase the deadline caught (`running agent`, `setting up then running agent`, or `scheduling (waiting for a node: ...)`), the last meaningful transcript line and an actionable hint that names the config leaf to raise and its bound; the card, audit log (`sandbox_timeout`) and kick log show them. Hive files one deduped inbox item per agent+repo+phase series, and the agent's next kick receives its own timeouts from the last day (at most three) as a "recent timed-out runs to investigate" section so it can raise an issue instead of repeating the hang. The cap itself is now adjustable from the dashboard: Settings, Security, "Agent run timeout" and the agent General tab's job section edit `agent_sandbox.timeout_s` / `agents.<name>.sandbox.timeout_s` (default 2700 s, accepted 60-21600 s, `HIVE_SANDBOX_TIMEOUT_S` moves the default). The docs and field help spell out that Job TTL (`ttl_seconds`, default 3600) only keeps a finished Job for inspection and `continuous_turn_ceiling` only bounds continuous mode's wait for a turn-end signal, so neither is the 45-minute run cap.
+- Betty's weather place follow-up now drops the lead-in from the answer to "Which city or town do you mean?" ("I'm in Raleigh, North Carolina.", "Actually make that Carmel, New York."), so the query is "weather in raleigh north carolina" instead of "weather in i'm in raleigh north carolina" and the Open-Meteo geocoder finds it. A line that mixes a closing acknowledgement, thanks and a farewell ("That's all I needed. Thanks Betty, goodbye!") is now whole-line small talk: no acknowledgement and no model call, and the fixed goodbye in a 1:1 (hive meeting mtg-caf2e93745b8, 2026-12-04).
+
+## 2026-12-04 (v5.441.3)
+
+### Fixed
+
+- Codex user sessions, including Inception (spek) sessions, no longer exit within seconds on images without `ps`: they now launch with `-c features.daemon_auto_start=false`, on both fresh and resume launches, so Codex does not try to start a background app-server. See [#21418](https://github.com/hivecommons/hive/issues/21418).
+- A caller at the shared proxy UID that claims a UID-isolated agent's name is still refused by the inference gateway, but the refusal no longer files an inference_caller_unidentified issue on the fleet. See [#21335](https://github.com/hivecommons/hive/issues/21335).
+- Pending action drafts from meetings now appear where approvals are expected: in the Inception space's approvals list and on the open meeting's own detail view, both with Approve / Reject / Edit, a type badge and a link to the meeting. The Calendar page shows scheduled events only again. Meeting drafts also take their title from the addressed request line ("Betty, let's start a design session." becomes "Start a design session") and their body from the nearest substantive transcript lines, instead of from chatter around the request.
+- The scanner autoscale demand signal no longer counts issues an open PR already covers, so the lane scales on genuine backlog instead of phantom work: the backlog excludes issues with PR evidence (linked PR, claim context, `stage/040-covered-by-pr`, or `hive/likely-done`) using the same predicate as the dispatcher's claim guard, and the decision log names the excluded count (`backlog=6 (7 covered by PRs)`). See [#21427](https://github.com/hivecommons/hive/issues/21427).
+
+## 2026-12-04 (v5.441.2)
+
+### Fixed
+
+- Betty no longer runs greetings, farewells, apologies and small acknowledgements through the research pipeline: "Bye-bye.", "Sorry." and "Hello." got a spoken "I have 2 questions" note, a research ack and a multi-second model answer, which read as aggressive to the room. They now get no ack and no lookup, and a farewell in a 1:1 meeting gets one short fixed goodbye. A line addressed to another person ("Hey James, how are you?") is no longer acknowledged or answered, and a weather question that asked "Which city or town do you mean?" answers the reply that names the city from the direct weather source instead of replying that it has no weather data. The city window is tunable with `meetings.persona.weather_slot_s` (`HIVE_MEETINGS_PERSONA_WEATHER_SLOT_S`, default 60 seconds).
+- Betty's gap detector no longer records or files a gap for a line nobody addressed to her or for small talk (a greeting, an apology, a farewell, an acknowledgement), so overheard chatter such as "Hey James, how are you?" no longer opens a knowledge-gap issue. Turn signals now classify intent with a shared classifier (question, action, chat), so a request phrased as "tell me about ..." is recorded as a question and small talk stays chat. See [#21407](https://github.com/hivecommons/hive/issues/21407).
+
+## 2026-12-04 (v5.441.1)
+
+### Fixed
+
+- The governor can now withhold non-reviewer agent kicks while the open hive-authored PR count is at or above the new `governor.max_open_hive_prs` setting (off by default), so PR filing converges on the review lane merge rate (#21371).
+- Fixed the data janitor file guard counting every inode of the host filesystem when `/data` is not its own mount, which tripped it with a misleading "every pod start relabels each file" message; it now counts only the `/data` tree and mentions relabeling only on CephFS, network or Kubernetes volumes, and the janitor gains `node_modules`, `codex_sessions` and opt-in `idle_clones` rules plus more tool-cache cleanup (hivecommons/hive#21397).
+
 ## 2026-12-04 (v6.82.0)
 
 ### Added
