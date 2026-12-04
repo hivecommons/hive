@@ -255,6 +255,22 @@ async function main() {
     });
   }
 
+  await check('signed GitHub webhook POST is forwarded with no trust headers', async () => {
+    // The Go handler verifies X-Hub-Signature-256 itself.
+    const res = await req('POST', '/api/webhook/github', { 'X-Hub-Signature-256': 'sha256=00' });
+    assert.equal(res.status, 200);
+    const seen = JSON.parse(res.body);
+    assert.equal(seen.url, '/api/webhook/github');
+    assert.equal(seen.internal, null);
+    assert.equal(seen.user, null);
+    assert.equal(seen.role, null);
+  });
+
+  await check('anonymous POST /api/webhook/github/extra is still 401 (exact match)', async () => {
+    const res = await req('POST', '/api/webhook/github/extra');
+    assert.equal(res.status, 401);
+  });
+
   await check('anonymous POST /mcp/knowledge is forwarded with no trust headers', async () => {
     const res = await req('POST', '/mcp/knowledge');
     assert.equal(res.status, 200);
