@@ -17,6 +17,9 @@
     // the viewport height.
     const ASK_SECTION_VIEWPORT_FRACTION = 3;
     let askPanelRequested = false;
+    // True on a self-hosted hive with no hub link and Ask off: the Help items
+    // open a "register with the hub" explainer instead of the panel.
+    let askNeedsHub = false;
 
     // askCurrentSection names where the person is, from our own ids only:
     // the Settings tab when the dialog is open, else the dashboard section
@@ -64,10 +67,50 @@
     function openAskFromHelp() {
       if (typeof closeHelpMenu === 'function') closeHelpMenu(false);
       if (typeof window.hiveCloseMobileDrawer === 'function') window.hiveCloseMobileDrawer();
+      if (askNeedsHub) { askOpenNeedsHubModal(); return; }
       if (window.HiveAsk && typeof window.HiveAsk.open === 'function') window.HiveAsk.open();
     }
 
+    // askOpenHubSettings opens Settings at the Hub tab, where the hive is
+    // registered with the Hive Commons hub.
+    function askOpenHubSettings() {
+      const dlg = document.getElementById('ask-needs-hub-overlay');
+      if (dlg && dlg.hiveDialogClose) dlg.hiveDialogClose();
+      openConfigDialog('governor', null, 'Hub');
+    }
+
+    // askOpenOwnKeySettings opens Settings at Features, where the Ask Hive
+    // section explains the bring-your-own-key (direct mode) configuration.
+    function askOpenOwnKeySettings() {
+      const dlg = document.getElementById('ask-needs-hub-overlay');
+      if (dlg && dlg.hiveDialogClose) dlg.hiveDialogClose();
+      openConfigDialog('governor', null, 'Features', 'Ask Hive');
+    }
+
+    function askOpenNeedsHubModal() {
+      if (document.getElementById('ask-needs-hub-overlay')) return;
+      const overlay = document.createElement('div');
+      overlay.id = 'ask-needs-hub-overlay';
+      overlay.className = 'hive-dialog-overlay';
+      hiveRememberModalOpen(overlay);
+      const docs = dashboardDocsHref('hub-deployment', 'registering-spokes-to-your-hub');
+      overlay.innerHTML = `<div class="hive-dialog" role="dialog" aria-modal="true" aria-labelledby="ask-needs-hub-title">
+        <div id="ask-needs-hub-title" class="hive-dialog-title">Ask Hive needs the hub</div>
+        <div class="hive-dialog-body long modal-scroll">
+          <p>To use Ask Hive, register this hive with the Hive Commons hub. Questions go through the hub, which keeps the Kapa.ai key: no key is distributed to, or stored on, this hive.</p>
+          <p class="config-help">Bringing your own Kapa.ai project? <a href="#" data-action="askOpenOwnKeySettings" data-prevent="1">Use your own key</a> (set in hive.yaml; see the Ask Hive section in Settings, Features).</p>
+        </div>
+        <div class="hive-dialog-buttons">
+          <a class="hv-btn btn-secondary hive-dialog-btn" href="${docs}" target="_blank" rel="noopener noreferrer">Read the docs</a>
+          <button type="button" class="hv-btn btn-primary hive-dialog-btn primary" data-action="askOpenHubSettings" data-initial-focus>Register with the hub</button>
+        </div></div>`;
+      document.body.appendChild(overlay);
+      hiveWireDialog(overlay, () => {}, undefined, '.nonexistent', null, close => close(), false);
+    }
+
     function loadAskPanel(cfg) {
+      askNeedsHub = !!cfg && cfg.ask_needs_hub === true && cfg.ask_enabled !== true;
+      if (askNeedsHub) { askShowHelpItems(true); return; }
       if (!cfg || cfg.ask_enabled !== true || askPanelRequested) return;
       askPanelRequested = true;
       const style = document.createElement('link');
