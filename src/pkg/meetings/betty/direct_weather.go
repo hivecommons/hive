@@ -90,6 +90,83 @@ func weatherPlace(q string) (place string, ok bool) {
 	return place, true
 }
 
+// Place-slot carryover (hivecommons/hive live Discord test, 2026-12-04): a
+// weather question with no place is answered with "Which city or town do you
+// mean?"; the reply that names the city ("Carmel, New York.") usually has no
+// "weather" in it, so the direct source no longer matched and a generic model
+// reply claimed she had no weather data at all. The pending question is now
+// kept for a short window, and the speaker's next short line fills its city
+// slot: the request becomes "weather in carmel new york", which the direct
+// weather source answers.
+
+const (
+	// weatherSlotMaxWords bounds a line read as the place a pending weather
+	// question asked for: "Carmel, New York", not a new request.
+	weatherSlotMaxWords = 8
+)
+
+// weatherSlot is the one pending weather question waiting for its place: who
+// asked and when.
+type weatherSlot struct {
+	who string
+	at  time.Time
+}
+
+// rememberWeatherSlot records a weather question that named no place, so the
+// same speaker's next short line is read as the place they meant.
+func (e *Engine) rememberWeatherSlot(who string, now time.Time) {
+	e.weather = weatherSlot{who: who, at: now}
+}
+
+// weatherFill reads l as the place for the pending weather question, if one
+// is waiting from this speaker within the window. It rewrites trig's Rest to
+// the whole question ("weather in carmel new york") so the direct weather
+// source matches, and clears the slot.
+func (e *Engine) weatherFill(l Line, trig *Trigger, now time.Time) bool {
+	s := e.weather
+	if s.who == "" {
+		return false
+	}
+	if now.Sub(s.at) > e.s.WeatherSlot {
+		e.weather = weatherSlot{}
+		return false
+	}
+	if !sameSpeaker(s.who, l.Who) || !answersPlaceSlot(trig.Rest) {
+		return false
+	}
+	e.weather = weatherSlot{}
+	trig.Rest = "weather in " + strings.TrimSpace(trig.Rest)
+	return true
+}
+
+// weatherNeedsPlace reports whether q is a weather question that names a
+// usable place. Cleaning the framing first matches what the retriever sees
+// ("And what's the weather in..." is "what's the weather in").
+func weatherNeedsPlace(q string) bool {
+	place, ok := weatherPlace(cleanQuery(q).Query)
+	return ok && place == ""
+}
+
+// answersPlaceSlot reports whether a short, non-question line reads as the
+// place a pending weather question asked for.
+func answersPlaceSlot(text string) bool {
+	t := strings.TrimSpace(text)
+	if t == "" || IsQuestion(t) || weatherIntent.MatchString(t) {
+		return false
+	}
+	w := words(t)
+	if len(w) == 0 || len(w) > weatherSlotMaxWords {
+		return false
+	}
+	for _, x := range w {
+		x = strings.Trim(x, "'")
+		if interrogatives[x] || requestStarters[x] {
+			return false
+		}
+	}
+	return true
+}
+
 // needsPlaceSnippet tells the model no place was named.
 func needsPlaceSnippet() Snippet {
 	return Snippet{Source: WeatherNeedsPlaceSource, Title: "No place was named",

@@ -69,6 +69,9 @@ const (
 	// DefaultMeetingsPersonaOneOnOne is the default 1:1 mode: detect from
 	// the meeting's participants.
 	DefaultMeetingsPersonaOneOnOne = MeetingsPersonaOneOnOneAuto
+	// DefaultMeetingsPersonaWeatherSlotS is how long a weather question that
+	// named no place waits for the speaker's next line to name the city.
+	DefaultMeetingsPersonaWeatherSlotS = 60
 	// DefaultMeetingsPersonaGapsEnabled turns the unanswered-question
 	// feedback loop on by default.
 	DefaultMeetingsPersonaGapsEnabled = true
@@ -337,14 +340,17 @@ const (
 	// answers on (off by default).
 	MeetingsPersonaMeetingHistoryEnv = "HIVE_MEETINGS_PERSONA_MEETING_HISTORY"
 	// MeetingsPersonaOneOnOneEnv sets the 1:1 mode (auto, always, never).
-	MeetingsPersonaOneOnOneEnv   = "HIVE_MEETINGS_PERSONA_ONE_ON_ONE"
-	MeetingsPersonaPer10mEnv     = "HIVE_MEETINGS_PERSONA_UNPROMPTED_PER_10M"
-	MeetingsPersonaMinGapEnv     = "HIVE_MEETINGS_PERSONA_UNPROMPTED_MIN_GAP_S"
-	MeetingsPersonaPerMeetingEnv = "HIVE_MEETINGS_PERSONA_UNPROMPTED_PER_MEETING"
-	MeetingsPersonaAnswerWaitEnv = "HIVE_MEETINGS_PERSONA_UNPROMPTED_ANSWER_WAIT_S"
-	MeetingsPersonaMinConfEnv    = "HIVE_MEETINGS_PERSONA_UNPROMPTED_MIN_CONFIDENCE"
-	MeetingsPersonaQueueDepthEnv = "HIVE_MEETINGS_PERSONA_UNPROMPTED_QUEUE_DEPTH"
-	MeetingsPersonaStaleEnv      = "HIVE_MEETINGS_PERSONA_UNPROMPTED_STALE_S"
+	MeetingsPersonaOneOnOneEnv = "HIVE_MEETINGS_PERSONA_ONE_ON_ONE"
+	// MeetingsPersonaWeatherSlotEnv sets how long (seconds) a weather
+	// question waits for its city.
+	MeetingsPersonaWeatherSlotEnv = "HIVE_MEETINGS_PERSONA_WEATHER_SLOT_S"
+	MeetingsPersonaPer10mEnv      = "HIVE_MEETINGS_PERSONA_UNPROMPTED_PER_10M"
+	MeetingsPersonaMinGapEnv      = "HIVE_MEETINGS_PERSONA_UNPROMPTED_MIN_GAP_S"
+	MeetingsPersonaPerMeetingEnv  = "HIVE_MEETINGS_PERSONA_UNPROMPTED_PER_MEETING"
+	MeetingsPersonaAnswerWaitEnv  = "HIVE_MEETINGS_PERSONA_UNPROMPTED_ANSWER_WAIT_S"
+	MeetingsPersonaMinConfEnv     = "HIVE_MEETINGS_PERSONA_UNPROMPTED_MIN_CONFIDENCE"
+	MeetingsPersonaQueueDepthEnv  = "HIVE_MEETINGS_PERSONA_UNPROMPTED_QUEUE_DEPTH"
+	MeetingsPersonaStaleEnv       = "HIVE_MEETINGS_PERSONA_UNPROMPTED_STALE_S"
 	// MeetingsPersonaGapsEnabledEnv turns the unanswered-question feedback
 	// loop off or on (meetings.persona.gaps.enabled, default on).
 	MeetingsPersonaGapsEnabledEnv = "HIVE_MEETINGS_PERSONA_GAPS_ENABLED"
@@ -417,6 +423,9 @@ type MeetingsPersonaConfig struct {
 	// OneOnOne is the 1:1 mode: "auto" (default, one non-bot human in the
 	// meeting and every utterance is for the persona), "always" or "never".
 	OneOnOne string `yaml:"one_on_one,omitempty" json:"one_on_one,omitempty"`
+	// WeatherSlotS is how long a weather question that named no place waits
+	// for the speaker's next line to name the city (meetings.persona.weather_slot_s).
+	WeatherSlotS int `yaml:"weather_slot_s,omitempty" json:"weather_slot_s,omitempty"`
 	// Gaps is the unanswered-question feedback loop: a question the persona
 	// cannot answer is recorded as a knowledge gap and filed as work that
 	// fills it.
@@ -604,6 +613,9 @@ type ResolvedMeetingsPersona struct {
 	MeetingHistory bool
 	// OneOnOne is the effective 1:1 mode: auto, always or never.
 	OneOnOne string
+	// WeatherSlotS is how long a weather question waits for its city, in
+	// seconds.
+	WeatherSlotS int
 	// Gaps is the effective unanswered-question feedback loop.
 	Gaps ResolvedMeetingsPersonaGaps
 	// Improve is the effective continual-improvement loop settings.
@@ -714,7 +726,8 @@ func (p MeetingsPersonaConfig) Resolve() ResolvedMeetingsPersona {
 			}
 			return p.MeetingHistory != nil && *p.MeetingHistory
 		}(),
-		OneOnOne: meetingsEnvString(MeetingsPersonaOneOnOneEnv, p.OneOnOne, DefaultMeetingsPersonaOneOnOne),
+		OneOnOne:     meetingsEnvString(MeetingsPersonaOneOnOneEnv, p.OneOnOne, DefaultMeetingsPersonaOneOnOne),
+		WeatherSlotS: meetingsEnvInt(MeetingsPersonaWeatherSlotEnv, p.WeatherSlotS, DefaultMeetingsPersonaWeatherSlotS),
 		Gaps: ResolvedMeetingsPersonaGaps{
 			Enabled: func() bool {
 				if v, ok := parseBoolEnv(MeetingsPersonaGapsEnabledEnv); ok {
