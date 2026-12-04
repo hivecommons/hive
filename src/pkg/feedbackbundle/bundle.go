@@ -251,10 +251,13 @@ type Prefill struct {
 }
 
 // bundleLine renders the link to the stored bundle, or an explanation when
-// none could be stored.
+// none could be stored. The explanation names no cause: an empty URL also
+// follows a failed write (a hub-less hive's App installation token cannot
+// write to a repo the App is not installed on, #21468), and claiming "no
+// installation token" read as "your GitHub App is not connected".
 func bundleLine(bundleURL string) string {
 	if strings.TrimSpace(bundleURL) == "" {
-		return "Diagnostic bundle: not stored (the hive had no GitHub App installation token). Please paste any relevant details below."
+		return "Diagnostic bundle: not stored (the hive could not save it to this repository). Please paste any relevant details below."
 	}
 	return "Diagnostic bundle: " + strings.TrimSpace(bundleURL)
 }
