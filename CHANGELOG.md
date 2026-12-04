@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-04 (v5.438.5)
+
+### Fixed
+
+- Classify repeated watched-repository Issues probe failures as GitHub fetch failures instead of unclassified runtime errors.
+
 ## 2026-12-04 (v5.438.4)
 
 ### Fixed
