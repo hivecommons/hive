@@ -516,6 +516,34 @@ func (m *Manager) PostChat(ctx context.Context, id, text string) error {
 	return m.opts.Quorum.ChatPost(ctx, mt.NativeID, text)
 }
 
+// statusLister is a Quorum that answers meeting.status (the Client does).
+// A Quorum without it cannot list a meeting's participants, and the
+// persona's 1:1 detection keeps the name-required mode.
+type statusLister interface {
+	Status(ctx context.Context, nativeID string) (StatusResult, error)
+}
+
+// ErrStatusUnsupported is returned by Status when this hive's Quorum does
+// not answer meeting.status.
+var ErrStatusUnsupported = errors.New("meetings: this quorum cannot list participants")
+
+// Status reports a live meeting's state and current participants
+// (meeting.status); the live loop reads it for the persona's 1:1 detection.
+func (m *Manager) Status(ctx context.Context, id string) (StatusResult, error) {
+	mt, err := m.opts.Store.Get(id)
+	if err != nil {
+		return StatusResult{}, err
+	}
+	if mt.State != StateLive {
+		return StatusResult{}, ErrNotLive
+	}
+	q, ok := m.opts.Quorum.(statusLister)
+	if !ok {
+		return StatusResult{}, ErrStatusUnsupported
+	}
+	return q.Status(ctx, mt.NativeID)
+}
+
 // Resume re-attaches to every meeting that was not terminal when hive
 // stopped.
 func (m *Manager) Resume() int {

@@ -40,6 +40,15 @@ func (e *errInvalidHead) Error() string {
 	return fmt.Sprintf("PR head %q is not a pushable branch: %s", e.head, e.reason)
 }
 
+// prSameBranchError reports a request whose head and base name the same ref.
+type prSameBranchError struct {
+	branch string
+}
+
+func (e *prSameBranchError) Error() string {
+	return fmt.Sprintf("head and base name the same branch %q; push your changes to a separate branch and pass it with --head", e.branch)
+}
+
 // invalidHeadReason explains why head cannot be a PR head branch, or returns
 // "" when it is plausible. It is a local check: whether the branch exists on
 // the remote is the content gate's question.

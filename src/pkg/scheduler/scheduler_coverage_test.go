@@ -70,6 +70,9 @@ func TestFormatIssueList_IncludesMergedClaimContext(t *testing.T) {
 	if !strings.Contains(result, "do NOT re-verify, implement the rest") {
 		t.Fatalf("verified-open issue must tell the agent to implement, not re-verify: %s", result)
 	}
+	if want := github.VerificationMarker(github.VerificationVerdictComplete, 99); !strings.Contains(result, want) {
+		t.Fatalf("verified-open issue must tell the agent to end with %s when nothing remains: %s", want, result)
+	}
 	if strings.Contains(result, "verify once") {
 		t.Fatalf("verified-open issue must not ask for another verification: %s", result)
 	}

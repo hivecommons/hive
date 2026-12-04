@@ -137,10 +137,12 @@ type forecastResponse struct {
 	} `json:"daily"`
 }
 
-// degrees is a temperature in both scales: "8.4 C (47.1 F)".
+// degrees is a temperature in both scales: "8.4 celsius (47.1 fahrenheit)".
+// The units are spelled out, never "C"/"F": Betty says this aloud, and the
+// bare letters read as nothing (or as the word "see") in speech.
 func degrees(c float64) string {
 	f := c*fahrenheitScale + fahrenheitOffset
-	return strconv.FormatFloat(c, 'f', temperaturePrecision, 64) + " C (" + strconv.FormatFloat(f, 'f', temperaturePrecision, 64) + " F)"
+	return strconv.FormatFloat(c, 'f', temperaturePrecision, 64) + " celsius (" + strconv.FormatFloat(f, 'f', temperaturePrecision, 64) + " fahrenheit)"
 }
 
 // usStates are the full names of the US states and DC, lower case, to the

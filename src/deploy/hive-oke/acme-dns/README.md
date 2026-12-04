@@ -1,78 +1,318 @@
-# acme-dns: delegated RFC 2136 zone for wildcard DNS-01
+# acme-dns: delegated RFC 2136 zone for the hub wildcard DNS-01
 
-hivecommons.dev DNS lives at DNSimple (CNCF/LFX), which cannot issue a
-single-domain token. cert-manager instead writes challenges, with TSIG-signed
-RFC 2136 updates, into the subzone `acme.hive.hivecommons.dev` served here.
-LFX delegates once with fixed records:
+The hub certificate `hive-hub/hive-wildcard-tls` covers `hive.hivecommons.dev`,
+`*.hive.hivecommons.dev`, `*.lke.hive.hivecommons.dev` and
+`dibs.hivecommons.dev`. The hub ingress and the mail receiver's STARTTLS both
+serve it. It is issued by Let's Encrypt through DNS-01, which used to write
+challenges into the hivecommons.dev zone at Cloudflare. That zone no longer
+lives at Cloudflare (it moves from DNSimple to a Netlify zone the maintainers
+manage), so the renewal due around 2027-01-08 fails on the old path
+(hivecommons/hive#18524).
 
-| Type  | Name                                   | Value                              |
-|-------|----------------------------------------|------------------------------------|
-| A     | `ns-acme.hive.hivecommons.dev`         | `129.80.107.104`                   |
-| NS    | `acme.hive.hivecommons.dev`            | `ns-acme.hive.hivecommons.dev`     |
-| CNAME | `_acme-challenge.hive.hivecommons.dev` | `hive.acme.hive.hivecommons.dev`   |
-| CNAME | `_acme-challenge.lke.hive.hivecommons.dev` | `lke-hive.acme.hive.hivecommons.dev` |
-| CNAME | `_acme-challenge.dibs.hivecommons.dev` | `dibs.acme.hive.hivecommons.dev`   |
+Instead of handing cert-manager a token for the whole hivecommons.dev zone, the
+zone delegates one small subzone, `acme.hive.hivecommons.dev`, to a Knot DNS
+server on the hub cluster. Each `_acme-challenge` name is a fixed CNAME into
+that subzone, and cert-manager writes the TXT records there with TSIG-signed
+RFC 2136 dynamic updates (`cnameStrategy: Follow`). The parent zone gets five
+records once and never changes again.
 
-Knot only accepts TXT updates for `hive`, `lke-hive` and `dibs` under the zone,
-signed with the `acme-dns-tsig` key, and does not recurse.
+| What                     | Value                                              |
+|--------------------------|----------------------------------------------------|
+| Cluster                  | OKE `hive-hub`, kubectl context `hive-oke` (ARM A1.Flex nodes) |
+| Namespace                | `acme-dns`                                         |
+| Server                   | Knot DNS 3.5.10, multi-arch index digest, authoritative only |
+| Public IP                | `129.80.107.104` (OCI reserved public IP `hive-acme-dns`) on an OCI network load balancer, 53/udp and 53/tcp |
+| Zone                     | `acme.hive.hivecommons.dev`, SOA and NS `ns-acme.hive.hivecommons.dev`, negative TTL 30s |
+| Updates                  | TSIG key `acme-dns-tsig` (hmac-sha256), TXT only, owners `hive`, `lke-hive`, `dibs` only |
+| ClusterIssuers           | `letsencrypt-rfc2136` and `letsencrypt-rfc2136-staging` |
 
-## TSIG key: two copies that must match
+## Files
 
-The TSIG secret exists in two places: the `acme-dns` namespace Secret that Knot
-reads (`tsig-key.conf`), and the `cert-manager` namespace Secret that the
-ClusterIssuer references (`tsig-secret`). Both must hold the SAME key name
-(`acme-dns-tsig`), algorithm (`hmac-sha256`, `HMACSHA256` in the issuer) and
-secret. Rotating means updating both, then `kubectl -n acme-dns rollout restart
-deploy/acme-dns`. One command sequence creates both from a single generated key;
-the key lives only in a shell variable (never echoed) and is unset afterwards:
+| File | Applied by | What |
+|------|------------|------|
+| `kustomization.yaml` | `kubectl apply -k .` | namespace, Knot ConfigMap, Deployment, Service, NetworkPolicy |
+| `cert-manager/clusterissuer-letsencrypt-rfc2136-staging.yaml` | step 5 | staging issuer |
+| `cert-manager/clusterissuer-letsencrypt-rfc2136.yaml` | step 7 | production issuer |
+| `test/certificate-staging.yaml` | step 6 | throwaway staging certificate |
+| `secret.example.yaml` | never | shape of the two TSIG Secrets |
+
+`src/pkg/config/acme_dns_manifests_test.go` checks these files in CI: the
+image is pinned by digest, the pod is non-root with a read-only root, the
+Service and NetworkPolicy open only 53, the update ACL names exactly the
+CNAME targets in the table in step 4, and the two issuers share one solver.
+
+## Design notes
+
+- **Authoritative only.** Knot has no resolver, answers REFUSED for names
+  outside its zone, and has no transfer ACL, so AXFR is refused.
+- **Updates.** One ACL: key `acme-dns-tsig`, `update-type: [TXT]`,
+  `update-owner: name` with `update-owner-match: equal` on `hive`, `lke-hive`
+  and `dibs` (relative, so Knot appends the zone name). A valid key still
+  cannot write the SOA, the NS, any other type or any other name.
+- **Rate limiting.** `mod-rrl`, 20 UDP responses per second per source with
+  slip 2, so the open server is useless for reflection. TCP (which
+  cert-manager's updates can use) is not limited.
+- **No persistence, on purpose.** The zone file is seeded from the ConfigMap
+  into an `emptyDir` at every start, with no journal. Only the short-lived
+  challenge TXT records are lost on a restart; cert-manager re-creates a
+  challenge it has not finished, and a finished one no longer needs its
+  record. A PVC would add a zonal volume and a moving part for nothing.
+- **One replica, `Recreate`.** Two pods behind one IP would each hold a
+  different half of the in-flight records.
+- **Pod hardening.** Runs as the image's `knot` user (53:53), all capabilities
+  dropped, read-only root filesystem, RuntimeDefault seccomp, no service
+  account token. It binds 53 through the namespaced safe sysctl
+  `net.ipv4.ip_unprivileged_port_start=53`. The namespace enforces the
+  `restricted` Pod Security level.
+- **NetworkPolicy.** Ingress 53/udp and 53/tcp from anywhere, no egress. It is
+  enforced only if the cluster runs a NetworkPolicy engine (Calico on OKE);
+  check with `kubectl get pods -A | grep -i calico`. Without one it is inert,
+  and the OCI security list is the only network boundary.
+- **Load balancer.** `oci.oraclecloud.com/load-balancer-type: nlb` (a network
+  load balancer passes UDP), `oci-network-load-balancer.oraclecloud.com/security-list-management-mode: All`
+  (the CCM opens 53/udp and 53/tcp from `0.0.0.0/0`, the
+  `loadBalancerSourceRanges`, plus the node-port and health-check rules),
+  `is-preserve-source: "true"` with `externalTrafficPolicy: Local` (Knot and its
+  rate limiter see client addresses). The CCM turns UDP and TCP on the same
+  port into one `TCP_AND_UDP` listener, and takes the reserved IP from
+  `spec.loadBalancerIP`.
+- **Names taken under hive.hivecommons.dev.** The delegation makes the labels
+  `acme` and `ns-acme` unusable as hive hosts: they no longer fall under the
+  `*.hive.hivecommons.dev` wildcard.
+
+## Runbook
+
+Every command runs against the hub cluster. Set the context once:
 
 ```sh
-KEY=$(openssl rand -base64 32)
-kubectl -n acme-dns create secret generic acme-dns-tsig \
-  --from-literal=tsig-key.conf="key:
-  - id: acme-dns-tsig
-    algorithm: hmac-sha256
-    secret: $KEY"
-kubectl -n cert-manager create secret generic acme-dns-tsig \
-  --from-literal=tsig-secret="$KEY"
-unset KEY
+export KUBECONTEXT=hive-oke
+alias k='kubectl --context "$KUBECONTEXT"'
+cd src/deploy/hive-oke/acme-dns
 ```
 
-Run it in a shell with history disabled (`unset HISTFILE`, or a leading space
-with `HISTCONTROL=ignorespace`). To rotate, use `kubectl ... create secret ...
---dry-run=client -o yaml | kubectl apply -f -` for both.
+### 1. Create the TSIG Secrets
 
-## Rollout
+One key, two Secrets: `acme-dns/acme-dns-tsig` (key `tsig-key.conf`, a Knot
+`key:` section) and `cert-manager/acme-dns-tsig` (key `tsig-secret`, the bare
+base64 secret). The key only ever exists in a mode-0700 temporary directory,
+never on a command line, in a shell variable or in history:
 
-0. Create the namespace first so the Secrets have somewhere to go:
-   `kubectl apply -f namespace.yaml`.
-1. Create both Secrets with the sequence in the previous section, then
-   `kubectl apply -k .` (re-applying the namespace is harmless). Confirm the
-   Service holds `129.80.107.104`. Verify the pod is Ready and the log shows
-   no module or bind errors:
-   `kubectl -n acme-dns logs deploy/acme-dns` (expect no "module" error for
-   `mod-rrl`, and the server listening on `0.0.0.0@53`). Also check the
-   non-root bind: `kubectl -n acme-dns exec deploy/acme-dns -- id`. The pod sets
-   the `net.ipv4.ip_unprivileged_port_start=0` sysctl so a non-root knotd can
-   bind port 53; if the pod is rejected over the sysctl, the cluster forbids it.
-2. Ask LFX to add the records above. Check:
-   `dig @129.80.107.104 SOA acme.hive.hivecommons.dev` and
-   `dig NS acme.hive.hivecommons.dev`.
-3. `kubectl apply -f clusterissuer-rfc2136.yaml` (the Cloudflare issuer stays).
-4. Staging test: a throwaway Certificate for `acme-test.hive.hivecommons.dev`
-   against a copy of the issuer using the Let's Encrypt staging URL. It must
-   reach `Ready`.
-5. Switch `hive-hub/hive-wildcard-tls` to `letsencrypt-dns01-rfc2136` and
-   force-renew well before 2027-01-08 (`cmctl renew -n hive-hub hive-wildcard-tls`).
-   Confirm the mail receiver's synced copy picked up the new certificate.
-6. Remove the Cloudflare solver and its token Secret.
+```sh
+k apply -f namespace.yaml
+(
+  umask 077
+  D=$(mktemp -d)
+  trap 'rm -rf "$D"' EXIT
+  openssl rand -base64 32 | tr -d '\n' > "$D/tsig-secret"
+  {
+    printf 'key:\n  - id: acme-dns-tsig\n    algorithm: hmac-sha256\n    secret: '
+    cat "$D/tsig-secret"
+    printf '\n'
+  } > "$D/tsig-key.conf"
+  kubectl --context "$KUBECONTEXT" -n acme-dns create secret generic acme-dns-tsig \
+    --from-file=tsig-key.conf="$D/tsig-key.conf"
+  kubectl --context "$KUBECONTEXT" -n cert-manager create secret generic acme-dns-tsig \
+    --from-file=tsig-secret="$D/tsig-secret"
+)
+```
 
-Response rate limiting (`mod-rrl`, 20 UDP responses/s per source, slip 2) is on
-globally so the open authoritative server cannot be used for reflection or
-amplification.
+`openssl rand -base64 32` is a 256-bit HMAC key, the same as
+`keymgr -t acme-dns-tsig hmac-sha256` or `tsig-keygen -a hmac-sha256
+acme-dns-tsig` would generate. `cert-manager` must be cert-manager's cluster
+resource namespace (the default); ClusterIssuers read Secrets only from there.
 
-The zonefile is seeded into an `emptyDir`: challenge records are short-lived,
-so a pod restart loses nothing that cert-manager does not re-create. With
-`journal-content: none` and `zonefile-sync: -1`, dynamic updates are held in
-memory only and are lost when Knot restarts; in-flight challenges at that moment
-fail and cert-manager retries them.
+Rotation: the same block with `create secret ... --dry-run=client -o yaml |
+kubectl apply -f -` for both Secrets, then
+`k -n acme-dns rollout restart deploy/acme-dns`.
+
+### 2. Apply the server
+
+```sh
+k apply -k .
+k -n acme-dns rollout status deploy/acme-dns
+k -n acme-dns logs deploy/acme-dns          # no errors; "loaded" for the zone
+k -n acme-dns get svc acme-dns -o wide      # EXTERNAL-IP 129.80.107.104
+```
+
+If the Service stays `<pending>`, `k -n acme-dns describe svc acme-dns` shows
+the CCM's reason (the usual ones: the IP is not a reserved public IP in this
+region, or the CCM cannot read its compartment). If the pod is rejected,
+`k -n acme-dns get events` names the Pod Security or sysctl problem.
+
+If an earlier, never-used issuer from #18665 exists, remove it:
+`k delete clusterissuer letsencrypt-dns01-rfc2136 --ignore-not-found`.
+
+### 3. Verify the server directly (before any DNS record exists)
+
+```sh
+dig @129.80.107.104 SOA acme.hive.hivecommons.dev +norec      # aa flag, SOA ns-acme.hive.hivecommons.dev.
+dig @129.80.107.104 SOA acme.hive.hivecommons.dev +tcp +norec # same over TCP
+dig @129.80.107.104 NS  acme.hive.hivecommons.dev +short      # ns-acme.hive.hivecommons.dev.
+dig @129.80.107.104 A   example.com                           # REFUSED, no "ra" flag: no recursion
+dig @129.80.107.104 AXFR acme.hive.hivecommons.dev            # Transfer failed / REFUSED
+```
+
+Then a TSIG update with the real key. This builds an `nsupdate` key file from
+the cert-manager Secret in a private temporary directory and deletes it
+afterwards:
+
+```sh
+(
+  umask 077
+  D=$(mktemp -d)
+  trap 'rm -rf "$D"' EXIT
+  kubectl --context "$KUBECONTEXT" -n cert-manager get secret acme-dns-tsig \
+    -o jsonpath='{.data.tsig-secret}' | base64 -d > "$D/s"
+  { printf 'key "acme-dns-tsig" {\n  algorithm hmac-sha256;\n  secret "'; cat "$D/s"; printf '";\n};\n'; } > "$D/k"
+
+  # Allowed: TXT on a delegated name. Expect no error.
+  printf 'server 129.80.107.104 53\nzone acme.hive.hivecommons.dev\nupdate add hive.acme.hive.hivecommons.dev 60 TXT "nsupdate-test"\nsend\n' | nsupdate -k "$D/k"
+  dig @129.80.107.104 TXT hive.acme.hive.hivecommons.dev +short   # "nsupdate-test"
+  printf 'server 129.80.107.104 53\nzone acme.hive.hivecommons.dev\nupdate delete hive.acme.hive.hivecommons.dev TXT "nsupdate-test"\nsend\n' | nsupdate -k "$D/k"
+
+  # Refused: another name, another type, and no key at all. Each must print REFUSED.
+  printf 'server 129.80.107.104 53\nzone acme.hive.hivecommons.dev\nupdate add other.acme.hive.hivecommons.dev 60 TXT "x"\nsend\n' | nsupdate -k "$D/k"
+  printf 'server 129.80.107.104 53\nzone acme.hive.hivecommons.dev\nupdate add hive.acme.hive.hivecommons.dev 60 A 192.0.2.1\nsend\n' | nsupdate -k "$D/k"
+  printf 'server 129.80.107.104 53\nzone acme.hive.hivecommons.dev\nupdate add hive.acme.hive.hivecommons.dev 60 TXT "x"\nsend\n' | nsupdate
+
+  # Clean-up in case any of the three was wrongly accepted (that is a bug in
+  # the ACL: stop and fix it). A pod restart also clears them.
+  printf 'server 129.80.107.104 53\nzone acme.hive.hivecommons.dev\nupdate delete other.acme.hive.hivecommons.dev TXT\nupdate delete hive.acme.hive.hivecommons.dev A\nupdate delete hive.acme.hive.hivecommons.dev TXT "x"\nsend\n' | nsupdate -k "$D/k"
+)
+```
+
+`k -n acme-dns logs deploy/acme-dns` shows each update as accepted or denied.
+
+### 4. Add the five records in the Netlify zone for hivecommons.dev
+
+The maintainers add these in Netlify DNS themselves (no LFX request). TTL 3600
+is fine; they are never edited again.
+
+| Type  | Name                                       | Value                                 |
+|-------|--------------------------------------------|---------------------------------------|
+| A     | `ns-acme.hive.hivecommons.dev`             | `129.80.107.104`                      |
+| NS    | `acme.hive.hivecommons.dev`                | `ns-acme.hive.hivecommons.dev`        |
+| CNAME | `_acme-challenge.hive.hivecommons.dev`     | `hive.acme.hive.hivecommons.dev`      |
+| CNAME | `_acme-challenge.lke.hive.hivecommons.dev` | `lke-hive.acme.hive.hivecommons.dev`  |
+| CNAME | `_acme-challenge.dibs.hivecommons.dev`     | `dibs.acme.hive.hivecommons.dev`      |
+
+In the Netlify UI the host field is relative to `hivecommons.dev`
+(`ns-acme.hive`, `acme.hive`, `_acme-challenge.hive`, `_acme-challenge.lke.hive`,
+`_acme-challenge.dibs`). Remove any old `_acme-challenge` TXT records for these
+names: a CNAME cannot coexist with other records on the same name.
+
+Check against the authoritative servers, not a cache:
+
+```sh
+NS=$(dig NS hivecommons.dev +short | head -1)
+dig @"$NS" A     ns-acme.hive.hivecommons.dev +short              # 129.80.107.104
+dig @"$NS" NS    acme.hive.hivecommons.dev +norec                  # delegation in AUTHORITY
+dig @"$NS" CNAME _acme-challenge.hive.hivecommons.dev +short       # hive.acme.hive.hivecommons.dev.
+dig @"$NS" CNAME _acme-challenge.lke.hive.hivecommons.dev +short   # lke-hive.acme.hive.hivecommons.dev.
+dig @"$NS" CNAME _acme-challenge.dibs.hivecommons.dev +short       # dibs.acme.hive.hivecommons.dev.
+dig @1.1.1.1 SOA acme.hive.hivecommons.dev +short                  # resolves end to end through the delegation
+```
+
+### 5. Apply the staging issuer
+
+```sh
+k apply -f cert-manager/clusterissuer-letsencrypt-rfc2136-staging.yaml
+k get clusterissuer letsencrypt-rfc2136-staging    # READY True (ACME account registered)
+```
+
+The Cloudflare issuer `letsencrypt-dns01` is untouched, and so is every
+Certificate that uses it.
+
+### 6. Staging test issuance
+
+```sh
+k apply -f test/certificate-staging.yaml
+k -n acme-dns get certificate -w                  # until READY True
+k -n acme-dns get challenge                       # in another terminal, while it runs
+```
+
+The test certificate carries the production certificate's own names
+(`hive.hivecommons.dev`, `*.hive.hivecommons.dev`, `*.lke.hive.hivecommons.dev`,
+`dibs.hivecommons.dev`), so it uses exactly its three challenge names,
+including two TXT values at once on `hive.acme.hive.hivecommons.dev`, with no
+extra DNS record and no wider ACL. A single throwaway host such as `test-acme.hive.hivecommons.dev`
+would be validated at its own `_acme-challenge.test-acme...` name, which has
+no CNAME into the zone. If a challenge sticks, `k -n acme-dns describe
+challenge` shows the reason (a REFUSED from Knot points at the key or the ACL;
+"no configured challenge solvers" at the issuer selector).
+
+Clean up when it is Ready:
+
+```sh
+k delete -f test/certificate-staging.yaml
+k -n acme-dns delete secret test-acme-rfc2136-staging-tls
+```
+
+### 7. Switch hive-wildcard-tls to RFC 2136 and force a renewal
+
+Well before 2027-01-08:
+
+```sh
+k apply -f cert-manager/clusterissuer-letsencrypt-rfc2136.yaml
+k get clusterissuer letsencrypt-rfc2136           # READY True
+k -n hive-hub get certificate hive-wildcard-tls -o jsonpath='{.spec.issuerRef}{"\n"}'   # note the old issuer
+k -n hive-hub patch certificate hive-wildcard-tls --type merge \
+  -p '{"spec":{"issuerRef":{"kind":"ClusterIssuer","name":"letsencrypt-rfc2136"}}}'
+cmctl renew -n hive-hub hive-wildcard-tls --context "$KUBECONTEXT"
+k -n hive-hub get certificate hive-wildcard-tls -w  # READY True with a new revision
+k -n hive-hub get secret hive-wildcard-tls -o jsonpath='{.data.tls\.crt}' \
+  | base64 -d | openssl x509 -noout -text | grep -E 'Serial|Not After|Issuer:|DNS:' -A1
+```
+
+Changing `issuerRef` already makes cert-manager re-issue; `cmctl renew` just
+makes it immediate. The new Not After is about 90 days out, and the SANs are
+unchanged. To roll back (the Cloudflare issuer is still there until step 9):
+
+```sh
+k -n hive-hub patch certificate hive-wildcard-tls --type merge \
+  -p '{"spec":{"issuerRef":{"kind":"ClusterIssuer","name":"letsencrypt-dns01"}}}'
+```
+
+### 8. Confirm the hub ingress and mail STARTTLS serve the new certificate
+
+Compare each serial with the Secret's from step 7. Run the port 25 check from
+a host whose outbound 25 is not blocked:
+
+```sh
+for h in hive.hivecommons.dev dibs.hivecommons.dev; do
+  openssl s_client -connect "$h:443" -servername "$h" </dev/null 2>/dev/null \
+    | openssl x509 -noout -serial -enddate
+done
+MX=$(dig MX hive.hivecommons.dev +short | awk '{print $2}' | head -1)
+openssl s_client -starttls smtp -connect "${MX%.}:25" -servername "${MX%.}" </dev/null 2>/dev/null \
+  | openssl x509 -noout -serial -enddate
+```
+
+The mail receiver reads a synced copy of the Secret (`HIVE_MX_TLS_CERT`,
+re-read when the file changes). If it still shows the old serial, find the
+copy (`k get secret -A --field-selector type=kubernetes.io/tls | grep -i
+wildcard`) and check whatever syncs it before restarting the receiver.
+
+### 9. Remove the Cloudflare solver
+
+Only after step 8 passes. First make sure nothing else still uses the old
+issuer:
+
+```sh
+k get certificate -A -o json | jq -r '.items[] | select(.spec.issuerRef.name=="letsencrypt-dns01") | .metadata.namespace + "/" + .metadata.name'
+k get ingress -A -o json | jq -r '.items[] | select(.metadata.annotations["cert-manager.io/cluster-issuer"]=="letsencrypt-dns01") | .metadata.namespace + "/" + .metadata.name'
+```
+
+Repoint anything listed to `letsencrypt-rfc2136` (a name outside
+`hive.hivecommons.dev` and `dibs.hivecommons.dev` needs its own CNAME and ACL
+entry first). Then note the token Secret's name, delete the issuer and the
+Secret, and revoke the token in Cloudflare:
+
+```sh
+k get clusterissuer letsencrypt-dns01 -o jsonpath='{..cloudflare.apiTokenSecretRef.name}{"\n"}'
+k delete clusterissuer letsencrypt-dns01
+k -n cert-manager delete secret <name printed above>
+```
+
+Done when `hive-wildcard-tls` has renewed through `letsencrypt-rfc2136` and no
+Cloudflare issuer or token remains.

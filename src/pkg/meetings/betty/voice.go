@@ -41,6 +41,15 @@ type phrases struct {
 	// unsourced is said instead of a research figure that names no source;
 	// empty falls back to English.
 	unsourced string
+	// oneOnOneEnter is said when a meeting becomes just her and one person
+	// (oneonone.go); oneOnOneLeave when others join again.
+	oneOnOneEnter, oneOnOneLeave string
+	// pausedAck is the one line she says when asked to pause (pause.go).
+	pausedAck string
+	// rateLimited is said when the meetings model refuses the call because
+	// its account-wide rate limit is spent (no answer can be made up): the
+	// truthful line instead of the generic unsure one (fallback.go).
+	rateLimited string
 }
 
 // unsourcedText is the not-sure line for an unsourced research figure.
@@ -54,47 +63,82 @@ func (p phrases) unsourcedText() string {
 // localized phrases by primary language subtag; English is the fallback.
 var localized = map[string]phrases{
 	"en": {
-		acks:      []string{"Let me check on that.", "One moment.", "Good question, let me look.", "Let me see."},
-		digIn:     "I'll dig into that and report back.",
-		digged:    "I dug into %q: %s",
-		failed:    "I couldn't look that up: %s.",
-		still:     "Still looking into that; I'll report back as soon as I have it.",
-		unsourced: "I'm not sure: what I found gave a number but no source for it, so I won't state it.",
+		acks: []string{
+			"Let me check on that.",
+			"One moment.",
+			"Let me find out.",
+			"Let me see.",
+			"Working on it.",
+			"Give me a second.",
+			"Checking that now.",
+			"On it.",
+			"Hmm, let me look.",
+			"Good one - looking it up.",
+		},
+		digIn:         "I'll dig into that and report back.",
+		digged:        "I dug into %q: %s",
+		failed:        "I couldn't look that up: %s.",
+		still:         "Still looking into that; I'll report back as soon as I have it.",
+		unsourced:     "I'm not sure: what I found gave a number but no source for it, so I won't state it.",
+		oneOnOneEnter: "It's just us now - I'll respond directly.",
+		oneOnOneLeave: "Others have joined - say my name when you need me.",
+		pausedAck:     "Got it, I'm listening.",
+		rateLimited:   "My model access is rate-limited for a few minutes, let me use what I have.",
 	},
 	"es": {
-		acks:   []string{"Déjame revisarlo.", "Un segundo.", "Buena pregunta, lo miro.", "A ver."},
-		digIn:  "Lo investigo y les cuento.",
-		digged: "Investigué %q: %s",
-		failed: "No pude investigarlo: %s.",
-		still:  "Sigo investigándolo; les cuento en cuanto lo tenga.",
+		acks:          []string{"Déjame revisarlo.", "Un segundo.", "Lo averiguo.", "A ver."},
+		digIn:         "Lo investigo y les cuento.",
+		digged:        "Investigué %q: %s",
+		failed:        "No pude investigarlo: %s.",
+		still:         "Sigo investigándolo; les cuento en cuanto lo tenga.",
+		oneOnOneEnter: "Ya estamos solos; respondo directamente.",
+		oneOnOneLeave: "Se ha unido más gente; di mi nombre cuando me necesites.",
+		pausedAck:     "De acuerdo, estoy escuchando.",
+		rateLimited:   "Mi acceso al modelo está limitado por unos minutos; usaré lo que tengo.",
 	},
 	"fr": {
-		acks:   []string{"Je vérifie.", "Un instant.", "Bonne question, je regarde.", "Voyons voir."},
-		digIn:  "Je creuse la question et je reviens vers vous.",
-		digged: "J'ai creusé %q : %s",
-		failed: "Je n'ai pas pu faire la recherche : %s.",
-		still:  "Je cherche encore ; je reviens vers vous dès que j'ai la réponse.",
+		acks:          []string{"Je vérifie.", "Un instant.", "Je vais voir.", "Voyons voir."},
+		digIn:         "Je creuse la question et je reviens vers vous.",
+		digged:        "J'ai creusé %q : %s",
+		failed:        "Je n'ai pas pu faire la recherche : %s.",
+		still:         "Je cherche encore ; je reviens vers vous dès que j'ai la réponse.",
+		oneOnOneEnter: "Nous sommes seuls maintenant ; je réponds directement.",
+		oneOnOneLeave: "D'autres personnes sont arrivées ; dites mon nom quand vous avez besoin de moi.",
+		pausedAck:     "C'est bon, j'écoute.",
+		rateLimited:   "Mon accès au modèle est limité pendant quelques minutes ; je vais utiliser ce que j'ai.",
 	},
 	"de": {
-		acks:   []string{"Ich schaue kurz nach.", "Einen Moment.", "Gute Frage, ich sehe nach.", "Mal sehen."},
-		digIn:  "Ich recherchiere das und melde mich.",
-		digged: "Ich habe zu %q recherchiert: %s",
-		failed: "Ich konnte das nicht nachschlagen: %s.",
-		still:  "Ich recherchiere noch und melde mich, sobald ich es habe.",
+		acks:          []string{"Ich schaue kurz nach.", "Einen Moment.", "Ich finde es heraus.", "Mal sehen."},
+		digIn:         "Ich recherchiere das und melde mich.",
+		digged:        "Ich habe zu %q recherchiert: %s",
+		failed:        "Ich konnte das nicht nachschlagen: %s.",
+		still:         "Ich recherchiere noch und melde mich, sobald ich es habe.",
+		oneOnOneEnter: "Wir sind jetzt unter uns; ich antworte direkt.",
+		oneOnOneLeave: "Weitere Personen sind dazugekommen; sag meinen Namen, wenn du mich brauchst.",
+		pausedAck:     "Alles klar, ich höre zu.",
+		rateLimited:   "Mein Modellzugang ist für ein paar Minuten limitiert; ich nutze, was ich habe.",
 	},
 	"pt": {
-		acks:   []string{"Deixa eu verificar.", "Só um instante.", "Boa pergunta, vou ver.", "Vamos ver."},
-		digIn:  "Vou pesquisar e já volto com a resposta.",
-		digged: "Pesquisei %q: %s",
-		failed: "Não consegui pesquisar isso: %s.",
-		still:  "Ainda estou pesquisando; aviso assim que tiver a resposta.",
+		acks:          []string{"Deixa eu verificar.", "Só um instante.", "Vou descobrir.", "Vamos ver."},
+		digIn:         "Vou pesquisar e já volto com a resposta.",
+		digged:        "Pesquisei %q: %s",
+		failed:        "Não consegui pesquisar isso: %s.",
+		still:         "Ainda estou pesquisando; aviso assim que tiver a resposta.",
+		oneOnOneEnter: "Agora somos só nós; respondo diretamente.",
+		oneOnOneLeave: "Outras pessoas entraram; diga meu nome quando precisar de mim.",
+		pausedAck:     "Tudo bem, estou ouvindo.",
+		rateLimited:   "Meu acesso ao modelo está limitado por alguns minutos; vou usar o que tenho.",
 	},
 	"it": {
-		acks:   []string{"Controllo subito.", "Un attimo.", "Bella domanda, verifico.", "Vediamo."},
-		digIn:  "Approfondisco e vi faccio sapere.",
-		digged: "Ho approfondito %q: %s",
-		failed: "Non sono riuscita a cercarlo: %s.",
-		still:  "Sto ancora cercando; vi faccio sapere appena ho la risposta.",
+		acks:          []string{"Controllo subito.", "Un attimo.", "Lo scopro.", "Vediamo."},
+		digIn:         "Approfondisco e vi faccio sapere.",
+		digged:        "Ho approfondito %q: %s",
+		failed:        "Non sono riuscita a cercarlo: %s.",
+		still:         "Sto ancora cercando; vi faccio sapere appena ho la risposta.",
+		oneOnOneEnter: "Ora siamo solo noi; rispondo direttamente.",
+		oneOnOneLeave: "Sono arrivate altre persone; chiamami per nome quando ti servo.",
+		pausedAck:     "Va bene, sto ascoltando.",
+		rateLimited:   "Il mio accesso al modello ha un limite per qualche minuto; userò quello che ho.",
 	},
 }
 

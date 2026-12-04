@@ -203,6 +203,42 @@ detail. The scheduler reads these keys to show agents who last changed each
 repo's merge policy and when (the kick's `MERGE POLICY` section; see
 [hive-merge.md](hive-merge.md)). Saves written before these keys existed, and
 hand edits to `hive.yaml`, have no per-field record.
+## Tunnel egress rows
+
+Every uninspected egress connection the proxy opens writes one row with action
+`proxy_tunnel_egress` (hivecommons/hive#21080): a CONNECT it tunnelled (rather
+than TLS-intercepted) and a plain-HTTP request it forwarded. Inspected GitHub
+traffic does not produce these rows; its requests are audited through the
+actions above.
+
+The row is **observation only**. It never refuses, delays or changes a
+connection, and a failed or slow audit write is logged locally and otherwise
+ignored. There is no configuration to enable or disable it.
+
+`detail` carries the metadata, in this key order:
+
+```
+outcome=allowed, bytes_down=54, bytes_up=21, end=2026-12-02T10:00:01.123Z, host=example.com, kind=connect, port=443, resolved_ip=93.184.216.34, start=2026-12-02T10:00:00.456Z
+```
+
+- `kind` is `connect` or `plain_http`, or `transparent_tls` for a redirected
+  `:443` passthrough the opt-in operator egress policy refused.
+- `outcome` is `allowed` or `refused`; a refused row records the destination
+  the agent asked for even though nothing was sent.
+- `policy` appears only on a row the opt-in operator egress policy
+  (`network.tunnel_egress`, hivecommons/hive#21081) refused: `denylist` when a
+  `deny` pattern matched, `not_allowlisted` when an `allow` list did not match.
+  It sorts between `kind` and `port`. A hive without that policy never writes
+  it, and the destination guard's own refusals do not carry it. See
+  [security-model.md](security-model.md).
+- `host` and `port` are what the agent named; `resolved_ip` is the address the
+  proxy actually dialled, which differs when a name resolved.
+- `bytes_up` and `bytes_down` are payload bytes counted as they streamed past,
+  never buffered: client-to-upstream and upstream-to-client respectively.
+- `start` and `end` are RFC 3339 UTC timestamps; the row's own `ts` is `start`.
+
+No URL path or query string, header, body or credential is recorded. `agent`
+is the identified caller, or empty when the caller could not be attributed.
 
 ## Pseudo-users
 

@@ -45,7 +45,7 @@ func TestContributeAnnouncementAuthMatrix(t *testing.T) {
 
 func TestContributeAnnouncementSanitizeCapAndExpiry(t *testing.T) {
 	long := strings.Repeat("x", contributeAnnouncementMaxChars+25)
-	ann, err := sanitizeContributeAnnouncement(config.ContributeAnnouncement{Text: `<script>alert(1)</script>` + long, Level: "bad"}, config.ContributeAnnouncement{}, time.Unix(1, 0))
+	ann, err := sanitizeContributeAnnouncement(config.ContributeAnnouncement{Text: `<script>alert(1)</script>` + long, Level: "bad"}, config.ContributeAnnouncement{}, "", time.Unix(1, 0))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,30 +73,69 @@ func TestContributeAnnouncementSanitizeCapAndExpiry(t *testing.T) {
 
 func TestContributeAnnouncementIDRotationAndClear(t *testing.T) {
 	now := time.Unix(100, 0)
-	first, err := sanitizeContributeAnnouncement(config.ContributeAnnouncement{Text: "hello"}, config.ContributeAnnouncement{}, now)
+	first, err := sanitizeContributeAnnouncement(config.ContributeAnnouncement{Text: "hello", SetBy: "spoof"}, config.ContributeAnnouncement{}, "alice", now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	same, err := sanitizeContributeAnnouncement(config.ContributeAnnouncement{Text: "hello", Level: "warning"}, first, now.Add(time.Second))
+	if first.SetBy != "alice" {
+		t.Fatalf("new announcement author = %q, want alice", first.SetBy)
+	}
+	same, err := sanitizeContributeAnnouncement(config.ContributeAnnouncement{Text: "hello", Level: "warning"}, first, "bob", now.Add(time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if same.ID != first.ID {
 		t.Fatalf("id rotated without text change: %q -> %q", first.ID, same.ID)
 	}
-	changed, err := sanitizeContributeAnnouncement(config.ContributeAnnouncement{Text: "new text"}, same, now.Add(2*time.Second))
+	if same.SetBy != "alice" {
+		t.Fatalf("author changed without text change: %q", same.SetBy)
+	}
+	changed, err := sanitizeContributeAnnouncement(config.ContributeAnnouncement{Text: "new text"}, same, "local", now.Add(2*time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if changed.ID == same.ID {
 		t.Fatalf("id did not rotate on text change: %q", changed.ID)
 	}
-	cleared, err := sanitizeContributeAnnouncement(config.ContributeAnnouncement{Text: "   "}, changed, now)
+	if changed.SetBy != "" {
+		t.Fatalf("local actor attributed: %q", changed.SetBy)
+	}
+	cleared, err := sanitizeContributeAnnouncement(config.ContributeAnnouncement{Text: "   "}, changed, "alice", now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if cleared != (config.ContributeAnnouncement{}) {
 		t.Fatalf("empty text did not clear: %+v", cleared)
+	}
+}
+
+func TestContributeAnnouncementPutAttribution(t *testing.T) {
+	s, _ := apiServer(t)
+	req := httptest.NewRequest(http.MethodPut, "/api/contribute/announcement", strings.NewReader(`{"text":"hello","set_by":"spoof"}`))
+	req.Header.Set("X-Hive-Role", "owner")
+	req.Header.Set("X-Hive-User", "alice")
+	rec := httptest.NewRecorder()
+	s.mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT announcement: %d — %s", rec.Code, rec.Body.String())
+	}
+	var response struct {
+		Announcement config.ContributeAnnouncement `json:"announcement"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.Announcement.SetBy != "alice" {
+		t.Fatalf("announcement author = %q, want alice", response.Announcement.SetBy)
+	}
+}
+
+func TestSameContributeAnnouncementIncludesAuthor(t *testing.T) {
+	a := &config.ContributeAnnouncement{ID: "a1", Text: "hello", SetBy: "alice"}
+	b := *a
+	b.SetBy = "bob"
+	if sameContributeAnnouncement(a, &b) {
+		t.Fatal("announcements with different authors compare equal")
 	}
 }
 

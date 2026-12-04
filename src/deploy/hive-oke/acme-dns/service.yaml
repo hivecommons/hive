@@ -1,17 +1,32 @@
-# Public LoadBalancer pinned to the reserved OCI IP (hive-acme-dns). The CCM
-# annotation opens UDP/TCP 53 from the internet in the node security list.
+# Public OCI network load balancer on the reserved IP 129.80.107.104
+# (OCI reserved public IP `hive-acme-dns`), UDP and TCP 53.
+#
+# Annotations (oracle/oci-cloud-controller-manager, load_balancer_spec.go):
+# - load-balancer-type nlb: a network load balancer, which passes UDP through
+#   (the flexible L7 load balancer does not).
+# - security-list-management-mode All: the CCM writes the security-list rules
+#   for this Service, ingress on 53/udp and 53/tcp from loadBalancerSourceRanges
+#   (0.0.0.0/0) plus the node-port and health-check-port rules.
+# - is-preserve-source true: Knot and its rate limiter see the real client IP.
+#   Only valid with externalTrafficPolicy: Local.
+# The same port on both protocols becomes one TCP_AND_UDP listener on the NLB.
+#
+# Reserved IP: the CCM reads spec.loadBalancerIP. The IP must be a RESERVED
+# public IP in the cluster's region; the CCM refuses it on an internal LB.
 apiVersion: v1
 kind: Service
 metadata:
   name: acme-dns
   namespace: acme-dns
+  labels: {app: acme-dns}
   annotations:
-    oci.oraclecloud.com/load-balancer-type: nlb
-    oci-network-load-balancer.oraclecloud.com/security-list-management-mode: All
+    oci.oraclecloud.com/load-balancer-type: "nlb"
+    oci-network-load-balancer.oraclecloud.com/security-list-management-mode: "All"
     oci-network-load-balancer.oraclecloud.com/is-preserve-source: "true"
 spec:
   type: LoadBalancer
   loadBalancerIP: 129.80.107.104
+  loadBalancerSourceRanges: ["0.0.0.0/0"]
   externalTrafficPolicy: Local
   selector: {app: acme-dns}
   ports:

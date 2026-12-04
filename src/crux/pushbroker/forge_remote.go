@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"net/url"
 	"strings"
 
 	"github.com/hivecommons/hive/crux/agentmode"
+	"github.com/hivecommons/hive/crux/internal/netutil"
 )
 
 // DefaultForgeBaseURL is the forge a repo is cloned from and pushed to when
@@ -89,7 +89,7 @@ func NormalizeForgeBaseURL(raw string) (string, error) {
 	}
 	// A token sent over plain http can be read on the wire. Only a loopback
 	// forge (a local test instance) may use it.
-	if strings.EqualFold(u.Scheme, "http") && !isLoopbackHost(u.Hostname()) {
+	if strings.EqualFold(u.Scheme, "http") && !netutil.IsLoopbackHost(u.Hostname()) {
 		return "", fmt.Errorf("pushbroker: forge URL %q must use https; plain http is allowed only for a loopback host", raw)
 	}
 	u.Scheme = strings.ToLower(u.Scheme)
@@ -97,15 +97,6 @@ func NormalizeForgeBaseURL(raw string) (string, error) {
 	u.Path = strings.TrimRight(u.Path, "/")
 	u.RawPath = ""
 	return u.String(), nil
-}
-
-// isLoopbackHost reports whether host is localhost or a loopback IP.
-func isLoopbackHost(host string) bool {
-	if strings.EqualFold(host, "localhost") {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
 }
 
 // ForgeRepoURL is the clone and push URL of an "owner/name" repo on the forge

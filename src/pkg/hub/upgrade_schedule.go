@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"hash/fnv"
 	"os"
 	"strings"
 	"sync"
@@ -248,15 +249,89 @@ func candidateAutoUpgradeScheduleOverride() bool {
 
 // defaultUpgradeWaveSize bounds concurrent auto-upgrades per cluster (the
 // "wave"). At fleet scale an unbounded rollout is an image-pull and PVC IO
-// storm; ten pods at a time keeps a 40-hive cluster converging in a handful
-// of heartbeat cycles without saturating the node image pullers.
-const defaultUpgradeWaveSize = 10
+// storm. The hive image is ~7 GB, and on 2026-12-01 a burst of concurrent
+// pulls on one cluster timed out ~62 container creates (#20919), so the
+// default is deliberately small: a few pods at a time still converges a
+// cluster within the scheduled window because upgrade starts are also spread
+// across it (see autoUpgradeStaggerRemaining).
+const defaultUpgradeWaveSize = 4
 
 // upgradeWaveSize returns the per-cluster concurrent upgrade bound. The
 // dashboard-saved Scale Controls value wins; HIVE_UPGRADE_WAVE_SIZE is the
 // initial default. Read every trigger tick, so a saved change is live.
 func upgradeWaveSize() int {
 	return settingOrEnv(getScaleSettings().UpgradeWaveSize, "HIVE_UPGRADE_WAVE_SIZE", defaultUpgradeWaveSize)
+}
+
+// defaultUpgradeSpreadMinutes is how wide the per-hive stagger inside the
+// daily/weekly window is (#20919). Without it every scheduled hive became
+// eligible in the same poll cycle once autoUpgradeDailyHour passed. Two hours
+// keeps every start inside staffed working hours (13:00 to 15:00 ET).
+const defaultUpgradeSpreadMinutes = 120
+
+// maxUpgradeSpread keeps hour+offset on the same ET calendar day, so the
+// "at most once per day" key and the missed-window semantics are unchanged.
+const maxUpgradeSpread = time.Duration(24-autoUpgradeDailyHour)*time.Hour - time.Minute
+
+// upgradeSpread returns the stagger width for scheduled auto-upgrades. Same
+// precedence as upgradeWaveSize: the dashboard-saved Scale Controls value
+// wins, then HIVE_UPGRADE_SPREAD_MINUTES, then the built-in default. Clamped
+// to maxUpgradeSpread.
+func upgradeSpread() time.Duration {
+	d := time.Duration(settingOrEnv(getScaleSettings().UpgradeSpreadMinutes, "HIVE_UPGRADE_SPREAD_MINUTES", defaultUpgradeSpreadMinutes)) * time.Minute
+	if d > maxUpgradeSpread {
+		d = maxUpgradeSpread
+	}
+	return d
+}
+
+// autoUpgradeStaggerOffset is a hive's deterministic offset inside the
+// window: a hash of its id modulo the spread, at one-second resolution. It
+// depends only on the id and the spread, so a hive keeps the same start time
+// across hub restarts and no per-hive state has to be persisted.
+func autoUpgradeStaggerOffset(hiveID string, spread time.Duration) time.Duration {
+	secs := int64(spread / time.Second)
+	if secs <= 0 {
+		return 0
+	}
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(hiveID))
+	return time.Duration(int64(h.Sum32())%secs) * time.Second
+}
+
+// autoUpgradeStaggerRemaining reports how long a daily/weekly hive whose
+// window is otherwise open must still wait for its own start slot
+// (autoUpgradeDailyHour plus its offset). It only ever delays within the
+// window's OPENING day: a daily hive seen after its slot, or a weekly hive on
+// any later day of the week, gets 0, so a hub that was down across the window
+// still fires on the next cycle it sees (the missed-window semantics of
+// shouldAutoUpgradeNow). Instant hives are never staggered.
+func autoUpgradeStaggerRemaining(hiveID, mode string, now time.Time, spread time.Duration) time.Duration {
+	norm := normalizeAutoUpgradeMode(mode)
+	if norm == AutoUpgradeModeInstant {
+		return 0
+	}
+	loc, err := autoUpgradeLocation()
+	if err != nil {
+		return 0
+	}
+	local := now.In(loc)
+	if norm == AutoUpgradeModeWeekly && local.Weekday() != autoUpgradeWeeklyDay {
+		return 0
+	}
+	y, m, d := local.Date()
+	slot := time.Date(y, m, d, autoUpgradeDailyHour, 0, 0, 0, loc).Add(autoUpgradeStaggerOffset(hiveID, spread))
+	if local.Before(slot) {
+		return slot.Sub(local)
+	}
+	return 0
+}
+
+// isPlaceholderSlot reports whether a hive is an unclaimed placeholder slot.
+// Nobody is using one, so it is upgraded after every claimed hive on the
+// cluster and never takes a wave slot ahead of a customer.
+func isPlaceholderSlot(h *SaaSHive) bool {
+	return h != nil && h.Status == statusAvailable
 }
 
 // autoUpgradeHoldNow is the clock the hold recording reads; a var so tests can

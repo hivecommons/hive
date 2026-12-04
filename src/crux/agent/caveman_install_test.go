@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"testing"
 )
 
@@ -50,6 +51,16 @@ func TestCavemanInstallArgvSharedUIDStaysDirect(t *testing.T) {
 func TestCavemanInstallArgvUnsupportedBackend(t *testing.T) {
 	if argv := cavemanInstallArgv("mystery", "full", "hive-x"); argv != nil {
 		t.Errorf("unsupported backend must return nil, got %v", argv)
+	}
+}
+
+func TestCavemanInstallerUsesCommitArchive(t *testing.T) {
+	archive := regexp.MustCompile(`^https://codeload\.github\.com/JuliusBrussee/caveman/tar\.gz/[0-9a-f]{40}$`)
+	for _, backend := range []string{"claude", "copilot", "gemini"} {
+		argv := cavemanInstallArgv(backend, "minimal", "")
+		if len(argv) < 3 || !archive.MatchString(argv[2]) {
+			t.Errorf("%s: npx must fetch a pinned HTTPS archive without invoking Git, got %v", backend, argv)
+		}
 	}
 }
 

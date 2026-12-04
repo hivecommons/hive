@@ -1038,6 +1038,7 @@ func runEvalCycle(
 		return ""
 	})
 	agentsDue, agentsSkipped = reviewerAutoscaler.withholdDrainingReviewers(agentsDue, agentsSkipped)
+	agentsDue, agentsSkipped = scannerAutoscaler.withholdDrainingScanners(agentsDue, agentsSkipped)
 
 	// PROVIDER SPEND REBUFF (#4294). When the inference gateway is refusing on a
 	// money limit, every kick launched this cycle is a run that cannot buy a
@@ -1179,6 +1180,10 @@ func runEvalCycle(
 	// (hivecommons/hive#14685). A replica added here takes kicks from the
 	// next cycle on; a retire only lands once the reviewer is idle.
 	reviewerAutoscaler.Run(ctx, cfg, reviewPlan, agentMgr, gov, logger, time.Now())
+	// Size the scanner lane to the unclaimed actionable backlog
+	// (hivecommons/hive#21236), same controller and guard order as the
+	// reviewer lane above.
+	scannerAutoscaler.RunScanner(ctx, cfg, actionable, agentMgr, gov, logger, time.Now())
 	auditWithheldReviewFixes(reviewPlan, dashSrv, logger)
 	if ghClient != nil {
 		postReviewAcknowledgements(ctx, reviewAckPosterFor(cfg, ghClient, logger), reviewPlan, logger)
@@ -1570,6 +1575,7 @@ func runEvalCycle(
 					"repo", primaryRepo, "issue", issueNum)
 			}
 
+			buildInfo, instrInfo := advisoryBuildFooter(cfg)
 			md := advisory.FormatDigestMarkdown(digest, advisory.DigestOptions{
 				MaxFindings:  digestOpts.MaxFindings,
 				ShowAll:      digestOpts.ShowAll,
@@ -1578,6 +1584,8 @@ func runEvalCycle(
 				PrimaryRepo:  repoName,
 				Advice:       hiveAdvice,
 				DashboardURL: advisoryDashboardOrigin(cfg),
+				Build:        buildInfo,
+				Instructions: instrInfo,
 			})
 			// The routing/classification decisions live in
 			// publishAdvisoryDigest (#7232); only the effects are wired here.

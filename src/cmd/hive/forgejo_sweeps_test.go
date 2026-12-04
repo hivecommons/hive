@@ -138,9 +138,16 @@ func TestForgejoSweeperFor(t *testing.T) {
 	if len(s.ContributorLogins) != 0 {
 		t.Errorf("no integration: ContributorLogins = %v, want none", s.ContributorLogins)
 	}
-	cfg.Forgejo.Integration = &config.ForgejoIntegrationConfig{ContributorLogin: "relay-bot"}
-	if got := forgejoSweeperFor(cfg, forgejoSweepDeps{}).ContributorLogins; len(got) != 1 || got[0] != "relay-bot" {
-		t.Errorf("ContributorLogins = %v, want [relay-bot]", got)
+	cfg.Forgejo.Integration = &config.ForgejoIntegrationConfig{
+		ContributorLogin: "relay-bot",
+		ContributorIdentities: map[string]config.ForgejoContributorIdentityConfig{
+			"alice": {Login: "alice-forgejo", Audiences: map[string]string{"acme/widgets": "alice-aud"}},
+		},
+	}
+	// A mapped per-contributor login counts for claims and assignment
+	// (#21125) but stays untrusted by the sweeps, like the shared login.
+	if got := forgejoSweeperFor(cfg, forgejoSweepDeps{}).ContributorLogins; len(got) != 2 || got[0] != "relay-bot" || got[1] != "alice-forgejo" {
+		t.Errorf("ContributorLogins = %v, want [relay-bot alice-forgejo]", got)
 	}
 	t.Setenv(testForgejoTokenEnv, "fj-secret")
 	stubForgejoSweepAPI(t, &sweepAPIStub{}, nil)
@@ -301,6 +308,87 @@ func TestForgejoAutoMergeHonoursDashboardHold(t *testing.T) {
 			out := forgejoSweeperFor(cfg, forgejoSweepDeps{}).AutoMerge(context.Background())
 			if len(out) != 1 || out[0].Merged || out[0].Reason != "blocked-by-label:"+hold {
 				t.Errorf("outcomes = %+v, want the PR blocked by %q", out, hold)
+			}
+		})
+	}
+}
+
+// identityReleaseAPI serves one open, green, lgtm-labelled pull request whose
+// label was last added by labeler and whose author is author.
+type identityReleaseAPI struct {
+	forge.SweepAPI
+	author  string
+	labeler string
+	perms   map[string]string
+	merged  bool
+}
+
+func (a *identityReleaseAPI) ListOpenChangeRequests(context.Context, string) ([]forge.ChangeRequest, error) {
+	return []forge.ChangeRequest{{Number: 7, Labels: []string{"lgtm"}}}, nil
+}
+
+func (a *identityReleaseAPI) PullFacts(context.Context, string, int) (forge.PullFacts, error) {
+	return forge.PullFacts{Number: 7, State: "open", Mergeable: true, Author: a.author, Labels: []string{"lgtm"}, HeadSHA: "abc"}, nil
+}
+
+func (a *identityReleaseAPI) LabelLastAdded(context.Context, string, int, string) (forge.LabelAdd, bool, error) {
+	return forge.LabelAdd{Login: a.labeler}, true, nil
+}
+
+func (a *identityReleaseAPI) Permission(_ context.Context, _ string, login string) (string, error) {
+	return a.perms[login], nil
+}
+
+func (a *identityReleaseAPI) CombinedStatus(context.Context, string, string) (string, int, error) {
+	return "success", 1, nil
+}
+
+func (a *identityReleaseAPI) Merge(context.Context, string, int, forge.MergeOptions) error {
+	a.merged = true
+	return nil
+}
+
+// TestForgejoMappedIdentityNeverReleasesMerge is #21125: a mapped
+// per-contributor user counts for claims and assignment, but its automerge
+// label is never a release, including on a pull request it authored.
+func TestForgejoMappedIdentityNeverReleasesMerge(t *testing.T) {
+	cases := []struct {
+		name    string
+		author  string
+		labeler string
+	}{
+		{"mapped user's own PR", "alice-forgejo", "alice-forgejo"},
+		{"another mapped user labels", "alice-forgejo", "bob-forgejo"},
+		{"the shared user labels a mapped user's PR", "alice-forgejo", "relay-bot"},
+		{"a mapped user labels another author's PR", "hive-bot", "alice-forgejo"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(testForgejoTokenEnv, "fj-secret")
+			api := &identityReleaseAPI{
+				author:  tc.author,
+				labeler: tc.labeler,
+				perms:   map[string]string{"alice-forgejo": "admin", "bob-forgejo": "admin", "relay-bot": "write"},
+			}
+			stubForgejoSweepAPI(t, api, nil)
+			cfg := forgejoSweepTestConfig()
+			cfg.Forgejo.Integration = &config.ForgejoIntegrationConfig{
+				ContributorLogin: "relay-bot",
+				ContributorIdentities: map[string]config.ForgejoContributorIdentityConfig{
+					"alice": {Login: "alice-forgejo", Audiences: map[string]string{"acme/widgets": "alice-aud"}},
+					"bob":   {Login: "bob-forgejo", Audiences: map[string]string{"acme/widgets": "bob-aud"}},
+				},
+			}
+			out := forgejoSweeperFor(cfg, forgejoSweepDeps{}).AutoMerge(context.Background())
+			if len(out) != 1 || out[0].Merged || api.merged {
+				t.Fatalf("outcomes = %+v merged = %v, want the contributor identity's label refused", out, api.merged)
+			}
+			want := "labeler-is-contributor-identity"
+			if tc.author == tc.labeler {
+				want = "self-approved"
+			}
+			if out[0].Reason != want {
+				t.Errorf("reason = %q, want %q", out[0].Reason, want)
 			}
 		})
 	}

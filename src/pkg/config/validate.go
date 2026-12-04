@@ -76,6 +76,9 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	if err := ValidateRemoteWriteIdentity(c.Project.RemoteWriteIdentity); err != nil {
 		return err
 	}
+	if err := c.Network.TunnelEgress.Validate(); err != nil {
+		return err
+	}
 	if _, err := c.Ioscan.Policy(); err != nil {
 		return err
 	}
@@ -146,6 +149,9 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	if err := c.Classifier.Validate(); err != nil {
 		return err
 	}
+	if err := c.Governor.Rotation.AuthFailover.Validate(c.Agents); err != nil {
+		return err
+	}
 	// hive#18533: warn loudly (not fail) on an api_key_file that will never be
 	// read. See GovernorConfig.APIKeyFileWarnings for why boot does not fail.
 	for _, w := range c.Governor.APIKeyFileWarnings() {
@@ -200,6 +206,12 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 		return err
 	}
 	if err := c.Review.Reviewers.Autoscale.Validate(); err != nil {
+		return err
+	}
+	if err := c.Scanner.Autoscale.Validate(); err != nil {
+		return err
+	}
+	if err := c.ValidateAutoscaleLanes(); err != nil {
 		return err
 	}
 	if err := c.Review.ValidateDeltaMaxAge(); err != nil {

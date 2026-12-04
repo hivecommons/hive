@@ -5,8 +5,10 @@ package collect
 // issue, per PR, and per head SHA — the attribution Bob's token review asked
 // for (RFC #12134). It reuses the repo-cost machinery wholesale: the same
 // summary, the same window, the same pricing (tokens.EstimateCostUSD), the
-// same nil-vs-zero USD discipline, and the same two mandatory buckets so the
-// invariant Σ(launches) + unattributed + backend_unsupported == total holds.
+// same nil-vs-zero USD discipline, and the same mandatory buckets so the
+// invariant Σ(launches) + unattributed + backend_unsupported + wire_only ==
+// total holds. Wire-only usage (ADR-0027 P3) has no PR attribution, so it never
+// lands on a launch or a PR ref.
 //
 // The join differs from repo-cost in one deliberate way: a launch is an OPENING
 // event (we know what the agent was asked to do before it starts spending), so
@@ -84,6 +86,9 @@ type LaunchCostResponse struct {
 	ByRef              []RefCostEntry    `json:"by_ref"`
 	Unattributed       RepoCostEntry     `json:"unattributed"`
 	BackendUnsupported RepoCostEntry     `json:"backend_unsupported"`
+	// WireOnly is agent-level spend measured only on the wire; it is never
+	// owned by a launch, so no issue or PR ref carries it.
+	WireOnly RepoCostEntry `json:"wire_only"`
 
 	TotalUSD         float64 `json:"total_usd"`
 	AttributedTokens int64   `json:"attributed_tokens"`
@@ -110,6 +115,7 @@ func LaunchCostLimitations() []string {
 		"share_* splits a launch's spend evenly across every ref it named; launch_* is the undivided total of every launch naming the ref.",
 		"Head SHAs are known only for review-swarm PR launches.",
 		"Backends without a per-message usage timeline contribute whole-session totals to backend_unsupported.",
+		"Usage measured only on the wire (no readable transcript) is reported under wire_only at agent level and is never attributed to a launch, issue or PR.",
 	}
 }
 
@@ -156,6 +162,7 @@ func ComputeLaunchCost(summary *tokens.AggregateSummary, launches []tokens.Launc
 		Limitations:        LaunchCostLimitations(),
 		Unattributed:       RepoCostEntry{Repo: RepoCostBucketUnattributed, Source: "estimated"},
 		BackendUnsupported: RepoCostEntry{Repo: RepoCostBucketBackendUnsupported, Source: "estimated"},
+		WireOnly:           RepoCostEntry{Repo: RepoCostBucketWireOnly, Source: "estimated"},
 		CollectedAt:        now,
 		LaunchesRetained:   len(launches),
 	}
@@ -182,20 +189,16 @@ func ComputeLaunchCost(summary *tokens.AggregateSummary, launches []tokens.Launc
 	launchByKey := map[launchKey]tokens.LaunchRecord{}
 	unattributed := &repoCostAccumulator{}
 	backendUnsupported := &repoCostAccumulator{}
+	wireOnly := &repoCostAccumulator{}
 
 	for i := range summary.Sessions {
 		sess := &summary.Sessions[i]
+		if wireOnlySession(sess) {
+			wireOnly.add(sessionTotalPoint(sess))
+			continue
+		}
 		if !repoCostBackendSupportsTimeline(sess.Backend) || len(sess.Usage) == 0 {
-			backendUnsupported.add(repoUsagePoint{
-				agent: sess.Agent,
-				model: sess.Model,
-				usage: tokens.UsageEvent{
-					Input:       sess.InputTokens,
-					Output:      sess.OutputTokens,
-					CacheRead:   sess.CacheRead,
-					CacheCreate: sess.CacheCreate,
-				},
-			})
+			backendUnsupported.add(sessionTotalPoint(sess))
 			continue
 		}
 		agentLaunches := byAgent[sess.Agent]
@@ -289,8 +292,9 @@ func ComputeLaunchCost(summary *tokens.AggregateSummary, launches []tokens.Launc
 
 	resp.Unattributed = unattributed.entry(RepoCostBucketUnattributed)
 	resp.BackendUnsupported = backendUnsupported.entry(RepoCostBucketBackendUnsupported)
-	resp.TotalUSD += unattributed.usd + backendUnsupported.usd
-	resp.TotalTokens = resp.AttributedTokens + resp.Unattributed.Tokens + resp.BackendUnsupported.Tokens
+	resp.WireOnly = wireOnly.entry(RepoCostBucketWireOnly)
+	resp.TotalUSD += unattributed.usd + backendUnsupported.usd + wireOnly.usd
+	resp.TotalTokens = resp.AttributedTokens + resp.Unattributed.Tokens + resp.BackendUnsupported.Tokens + resp.WireOnly.Tokens
 	return resp
 }
 

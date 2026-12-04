@@ -499,6 +499,7 @@ hive_collect_agent_names() {
 import glob, json, os, yaml
 
 MAX_REPLICAS = 5  # config.MaxAgentReplicas
+AUTOSCALE_DEFAULT_MAX = 4  # config.DefaultReviewerAutoscaleMax
 
 def replica_names(name, spec, floor=0):
     if not isinstance(spec, dict):
@@ -517,6 +518,25 @@ def review_keyword(name, spec):  # config.reviewerAdmitted with no reviewer list
     for key in ('aliases', 'lane_keywords', 'detect_keywords'):
         fields += spec.get(key) if isinstance(spec.get(key), list) else []
     return any('review' in str(f or '').lower() for f in fields)
+
+def scanner_autoscale_lane(cfg, agent_specs):
+    # #21236: mirror config.ScannerAutoscaleAgent / ScannerAutoscaleConfig.
+    sc = cfg.get('scanner') if isinstance(cfg.get('scanner'), dict) else {}
+    auto = sc.get('autoscale') if isinstance(sc.get('autoscale'), dict) else {}
+    if not auto.get('enabled'):
+        return None, 0
+    try:
+        mx = int(auto.get('max') or 0) or AUTOSCALE_DEFAULT_MAX
+    except (TypeError, ValueError):
+        mx = AUTOSCALE_DEFAULT_MAX
+    mx = min(mx, MAX_REPLICAS)
+    if 'scanner' in agent_specs:
+        return 'scanner', mx
+    for name in sorted(agent_specs):
+        spec = agent_specs[name]
+        if isinstance(spec, dict) and spec.get('enabled', True) is not False and str(spec.get('role') or '').strip().lower() == 'scanner':
+            return name, mx
+    return None, 0
 
 def autoscale_lanes(cfg, agent_specs):
     review = cfg.get('review') if isinstance(cfg.get('review'), dict) else {}
@@ -594,11 +614,19 @@ if isinstance(agents, dict):
 elif isinstance(agents, list):
     agent_specs = {a['name']: a for a in agents if isinstance(a, dict) and 'name' in a}
 lanes = autoscale_lanes(cfg, agent_specs)
+scanner_lane, scanner_max = scanner_autoscale_lane(cfg, agent_specs)
 for name, spec in agent_specs.items():
     names.add(name)
-    # A raised `max` must land on a name provisioned here, so every lane
-    # gets the full replica cap (see the reviewer autoscale note above).
-    names.update(replica_names(name, spec, MAX_REPLICAS if name in lanes else 0))
+    # A raised `max` must land on a name provisioned here, so every reviewer
+    # lane gets the full replica cap (see the reviewer autoscale note above);
+    # the scanner lane gets its own configured cap (#21236).
+    if name in lanes:
+        cap = MAX_REPLICAS
+    elif scanner_lane and name == scanner_lane:
+        cap = scanner_max
+    else:
+        cap = 0
+    names.update(replica_names(name, spec, cap))
     names.update(head_names(name, spec))
 
 # Also check pack YAML when an ACMM level is in force

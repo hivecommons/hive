@@ -166,6 +166,7 @@ func (s *HubServer) seedPlaceholder(cluster *ClusterConfig) error {
 	}
 	enqueueProvision(cluster.ID, func() {
 		ph := &seedRecord
+		s.markProvisionAttempt(ph)
 		cl := s.clusterForHive(ph)
 		if cl == nil {
 			ph.Status = "error"

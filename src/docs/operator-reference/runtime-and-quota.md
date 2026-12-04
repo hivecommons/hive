@@ -172,6 +172,13 @@ loops, so the proxy enforces two safeguards:
   config reload reaches the proxy without a restart. Both can also be set
   from the dashboard and the admin MCP; see
   [Changing the agent caps](#changing-the-agent-caps).
+- **Replicas share their base lane's budget.** The budget bucket is the base
+  agent name, not the replica name: `scanner`, `scanner-2` and `scanner-3`
+  spend one `agents.scanner` allowance between them, and the same holds for
+  reviewer replicas. Autoscaling a lane therefore raises its concurrency
+  without multiplying the GitHub API allowance ([#21236](https://github.com/hivecommons/hive/issues/21236)).
+  A `429` names the replica that hit the cap and the budget key it was charged
+  to, so an operator can still see which pane spent it.
 - `github.agent_reserve_floor` (default `400`) protects the shared core bucket.
   When the latest rate-limit reading shows `core.remaining` below the floor,
   agent read requests receive a proxy `429` even if the agent has not
@@ -929,6 +936,16 @@ only the two list calls per repo move behind it.
 
 ##### Rate-limit pacing priority
 
+The caution window follows what GitHub asked for: a secondary-limit `Retry-After`
+(capped at `HIVE_GITHUB_SECONDARY_MAX_RETRY_AFTER`, default `10m`; `1m` assumed
+via `HIVE_GITHUB_SECONDARY_DEFAULT_RETRY_AFTER` when absent) plus a paced tail of
+`HIVE_GITHUB_SECONDARY_CAUTION_TAIL` (default `2m`). Independently of any window,
+`/search` calls are serial with at least `HIVE_GITHUB_SEARCH_MIN_GAP` (default
+`2s`) between them, in-flight issue/PR list reads are capped at
+`HIVE_GITHUB_LIST_MAX_CONCURRENCY` (default `4`), and the dashboard collector
+pauses `HIVE_METRICS_REPO_SPACING` (default `1s`, plus jitter) between per-repo
+calls so a pod start with many watched repos does not burst.
+
 After a GitHub rate-limit refusal (a secondary-limit 403 or a primary-limit
 reset) the shared transport enters a slow-start caution window and paces
 requests about 2s apart. The window lasts the limit's back-off plus 10
@@ -952,6 +969,10 @@ periodic housekeeping cannot starve the governor:
   taking a slot, and a tick whose first slot is already further out than the
   tick could wait is skipped outright (`low-priority work shed`, logged at
   most once a minute per caller) and retried on its next tick;
+- the dashboard's open PR / issue list reads (`GET /repos/{o}/{r}/pulls|issues`)
+  stay served at low priority with spacing, queueing up to
+  `HIVE_GITHUB_MONITOR_LIST_MAX_QUEUE` (default `30s`) instead of being shed, so
+  the Activity Monitor keeps its data through a caution window;
 - the self-authored automerge sweep backs its tick off to at least 60s while
   the window is engaged and resumes its adaptive interval when it ends;
 - once an automerge lane (queued, self-authored, trusted-author, contributor)
@@ -1185,6 +1206,127 @@ cap)` line, and the fetch logs the library. Unparseable or non-positive values
 fall back to the default. The kick primer's own byte cap is the yaml key
 `knowledge.primer.max_bytes` (default `4096`); see
 [knowledge-curator.md](../knowledge-curator.md#kick-primer-size-cap-knowledgeprimermax_bytes).
+
+### Wire usage ledger (ADR-0027 phase P1)
+
+`tokens.wire_ledger.enabled` (default `false`) makes the GitHub proxy append
+one metadata-only row per inference request it carries. It is the phase P1
+observation ledger from
+[ADR-0027](../adr/0027-hybrid-wire-and-transcript-cost-accounting.md); it
+changes no policy decision and no usage total. Phase P1 only writes the ledger;
+phase P2 (below) makes the token collector read it when the knob is on.
+
+```yaml
+tokens:
+  wire_ledger:
+    enabled: true
+```
+
+| Setting | Default | Purpose |
+|---|---|---|
+| `tokens.wire_ledger.enabled` | `false` | Build the append-only wire usage ledger. Off means nothing is minted or written and the cumulative inference sink path is byte-identical. |
+| `HIVE_WIRE_USAGE_LEDGER` | unset | Environment override; `1`/`true`/`yes`/`on` enables and `0`/`false`/`no`/`off` disables, winning over the YAML value. An unrecognized value is ignored. Read once at boot. |
+
+Rows are written to `<data.metrics_dir>/wire-usage/ledger.jsonl`, one JSON
+object per line, appended. The `wire-usage/` subdirectory is deliberate: the
+token collector globs only `*.jsonl` directly under the metrics dir, so it
+never scans this file as a session transcript. Each row carries the ledger's
+own `request_id`, `agent`, `backend`, `provider`, `model`, `input_tokens`,
+`output_tokens`, `cache_read_tokens`, `cache_creation_tokens`, `started_at`,
+`ended_at`, `outcome` (`ok`/`error`), `attempts`, `measure_source` (`wire`),
+`billing_basis` (`unknown` in P1) and, when the upstream supplied one,
+`provider_request_id`. It carries no prompt, completion, tool content, header,
+URL or credential.
+
+A streaming request emits one row at completion, never one per chunk. Retries
+fold into the same row and increment `attempts`. A cancelled or failed request
+emits one row with `outcome: error` and the tokens observed before it stopped.
+A ledger write failure (full queue, unreadable directory, disk error) is logged
+locally and never delays or fails the proxied request. Set the knob and restart
+the hive to take effect; deleting the file is safe because the next scan falls
+back to the cumulative sink read.
+
+#### Merge and precedence (phase P2, #21094)
+
+When the knob is on and the ledger file exists, the token collector uses the
+ledger as its wire source instead of the cumulative `inference-*.jsonl` and
+`copilot-live-*.jsonl` sink files, and skips those sink sessions for that scan
+so the same request is never counted twice. If the knob is off, the ledger file
+is absent, or the file cannot be read, the sink path is unchanged; a corrupt
+line is skipped and logged at debug and never fails collection.
+
+Two observations of one request are never summed. The collector applies this
+order:
+
+1. A wire row and a transcript row that share a request id become one
+   `reconciled` row: the transcript row keeps the tokens and is marked
+   reconciled, and the wire row adds nothing. Transcript rows usually carry no
+   request id, so this join is best effort.
+2. With no shared id, a transcript session for the same agent whose active time
+   window covers the request wins: the wire row adds nothing.
+3. Otherwise the wire row is the only observation and is counted as `wire`.
+
+Wire rows carry no session id, so step 2 matches on the session's time window.
+That is coarser than per request but preserves the Copilot live-capture rule: a
+session observed from its start is counted once from the wire, and a session
+that predates capture is counted once from its shutdown transcript.
+
+Every row and bucket a wire-aware scan produces carries `measure_source`
+(`wire`, `transcript` or `reconciled`) and `billing_basis` (`unknown` in P2); a
+total spanning both sources is marked `measure_source: mixed` with
+`measure_mixed: true` and a per-source `by_measure_source` split. A scan with no
+wire rows emits none of these fields, so transcript-only totals and
+per-agent/per-model buckets are byte-identical. `price_source` is unchanged:
+`unknown`-priced models stay excluded from USD and are shown as price unknown,
+never $0.
+
+#### Reconciliation report (phase P4, #21096)
+
+When the knob is on and the ledger file exists, the dashboard serves a
+read-only report at `GET /api/cost/reconcile`. It shows, per agent and per
+model, what the wire observed versus what the transcripts recorded, the
+delta, and the reason each observation took the source it did. With the knob
+off, or before any ledger file exists, the route returns 404: an operator who
+has not opted in sees nothing new.
+
+The report is **diagnostic only**. It changes no total, gates nothing, and
+mutates neither the ledger nor the token aggregate. A row is never a budget
+input; the P2 merge remains the only code that decides a total.
+
+Each row carries `wire_tokens`, `transcript_tokens`, `delta_tokens` (wire minus
+transcript), the same three as list-price costs, the count of wire requests and
+transcript sessions, and two count maps:
+
+- `winners` counts, per source (`wire`, `transcript`, `reconciled`), the
+  observations the P2 rule takes from that source.
+- `buckets` counts, per reason, why each observation took its source.
+
+| Bucket | Meaning |
+|---|---|
+| `wire_only_no_transcript` | The wire saw the request; no transcript session covers it and no request id matches. The wire row is the only observation. |
+| `transcript_only_no_wire` | A transcript session exists but the wire saw no request that covers or reconciles with it (transcript-only, or a suspected proxy bypass). |
+| `reconciled_request_id` | A wire row and a transcript row share a request id and describe one request. |
+| `window_overlap_transcript_wins` | The wire saw the request and a transcript session for the agent covers its time window, but the rows share no request id; the transcript wins. |
+| `duplicate_request_id_dropped` | A repeated ledger line for a request id already counted; the P2 dedupe drops it so a copied or rewritten ledger cannot double count. |
+| `unattributed` | A ledger row or transcript session that cannot be assigned to an agent or model. Counted as a stated coverage gap, never as zero. |
+
+The ADR-0027 §8 phase table names some of these differently. The report's
+names are the ones above, and they map as: `wire_only` →
+`wire_only_no_transcript`; `transcript_preferred` →
+`window_overlap_transcript_wins`; `reconciled` → `reconciled_request_id`;
+`transcript_extra` and `bypass_suspected` → `transcript_only_no_wire`. The
+buckets partition observations, so an alias is never a second count.
+
+An absent measurement is reported as absent (a JSON `null`), never as zero:
+"the wire saw nothing" and "the wire saw zero tokens" are different statements.
+`unattributed` rows appear in their own count with a note, not folded into an
+agent row.
+
+Costs are list-price estimates, not spend. `billing_basis` stays `unknown`
+because P4 cannot observe whether a request was metered or subscription
+covered, `cost_basis` is `list_price_estimate`, and a model with no price has
+no cost figure rather than `$0` (it is named in `unknown_price_models`). The
+`caveat` field says the same thing in the payload.
 
 ### Inference endpoint fallbacks
 

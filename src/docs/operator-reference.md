@@ -17,6 +17,8 @@ The reference is organized into the sections below. Existing links to this page 
 - [Agent Go toolchain shim](operator-reference/README.md#agent-go-toolchain-shim)
 <a id="abandoned-contributor-prs"></a>
 - [Abandoned contributor PRs](operator-reference/README.md#abandoned-contributor-prs)
+<a id="forgejo-contributor-identities"></a>
+- [Forgejo contributor identities](operator-reference/README.md#forgejo-contributor-identities)
 <a id="clanker-mttr-and-rework"></a>
 - [Clanker MTTR and rework](operator-reference/README.md#clanker-mttr-and-rework)
 <a id="minimum-required-configuration"></a>

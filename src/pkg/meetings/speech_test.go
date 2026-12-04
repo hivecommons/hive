@@ -13,6 +13,10 @@ func TestSpeechText(t *testing.T) {
 		"## Heading\nText":          "Heading Text",
 		"They (they/them) left 👍🏽.": "They left.",
 		"plain words stay":          "plain words stay",
+		"It is 68F outside.":        "It is 68 fahrenheit outside.",
+		"About 11.5 C (53 F).":      "About 11.5 celsius (53 fahrenheit).",
+		"High 20° C, low 68 °F.":    "High 20 celsius, low 68 fahrenheit.",
+		"Take vitamin C and F-16s.": "Take vitamin C and F-16s.",
 	} {
 		if got := SpeechText(in); got != want {
 			t.Errorf("SpeechText(%q) = %q, want %q", in, got, want)

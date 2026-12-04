@@ -58,7 +58,9 @@ const (
 	StateSuccess = "success"
 	StateFailure = "failure"
 
-	// StatusDescriptionMax is GitHub's cap on a commit status description.
+	// StatusDescriptionMax is GitHub's cap on a commit status description,
+	// counted in characters (code points), not bytes: 140 three-byte runes
+	// are accepted, 141 ASCII ones answer 422.
 	StatusDescriptionMax = 140
 
 	maxExpectations = 512
@@ -106,12 +108,12 @@ func Plan(mode Mode, title string) []Status {
 	typeV, issueV := PRTypeVerdict(title), PRIssueVerdict(title)
 	switch mode {
 	case ModeShadow:
-		return []Status{{ContextVerifyShadow, StateSuccess, clip(fmt.Sprintf("PR Type: %s; PR Issue: %s", typeV.Conclusion, issueV.Conclusion))}}
+		return []Status{{ContextVerifyShadow, StateSuccess, StatusDescription(fmt.Sprintf("PR Type: %s; PR Issue: %s", typeV.Conclusion, issueV.Conclusion))}}
 	case ModeEnforce:
 		return []Status{
-			{ContextPRType, stateOf(typeV), clip(typeV.Summary)},
-			{ContextPRIssue, stateOf(issueV), clip(issueV.Summary)},
-			{ContextVerify, StateSuccess, clip("PR contents verified by the hive: " + typeV.Conclusion + " / " + issueV.Conclusion)},
+			{ContextPRType, stateOf(typeV), StatusDescription(typeV.Summary)},
+			{ContextPRIssue, stateOf(issueV), StatusDescription(issueV.Summary)},
+			{ContextVerify, StateSuccess, StatusDescription("PR contents verified by the hive: " + typeV.Conclusion + " / " + issueV.Conclusion)},
 		}
 	}
 	return nil
@@ -121,7 +123,7 @@ func Plan(mode Mode, title string) []Status {
 // when a verdict could not be recorded on the head: a recording failure, not
 // a verdict on the PR. Any later event or the backstop retries it.
 func unrecordedWrapper(names []string) Status {
-	return Status{ContextVerify, StateFailure, clip("The hive could not record " + strings.Join(names, " and ") +
+	return Status{ContextVerify, StateFailure, StatusDescription("The hive could not record " + strings.Join(names, " and ") +
 		" on this head; add or remove a label to retry. Not a verdict on the PR.")}
 }
 
@@ -130,14 +132,6 @@ func stateOf(v Verdict) string {
 		return StateSuccess
 	}
 	return StateFailure
-}
-
-func clip(s string) string {
-	r := []rune(s)
-	if len(r) <= StatusDescriptionMax {
-		return s
-	}
-	return string(r[:StatusDescriptionMax])
 }
 
 // Outcome of one HandleEvent call.

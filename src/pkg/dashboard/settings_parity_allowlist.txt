@@ -240,23 +240,6 @@ code_scanning.repos.<key>.include_tools[] # per-repository override: set through
 code_scanning.repos.<key>.max_new_issues_per_run # per-repository override: set through PUT /api/config/code-scanning, the admin MCP or hive.yaml; the Features tab shows it and keeps it on save
 code_scanning.repos.<key>.min_severity # per-repository override: set through PUT /api/config/code-scanning, the admin MCP or hive.yaml; the Features tab shows it and keeps it on save
 compliance.frameworks[] # TODO #11854
-data.janitor.cache_retention_days # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
-data.janitor.capacity_bytes # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
-data.janitor.dry_run # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
-data.janitor.enabled # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
-data.janitor.extra_cache_dirs[] # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
-data.janitor.extra_protected_paths[] # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
-data.janitor.extra_tmp_dirs[] # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
-data.janitor.interval_minutes # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
-data.janitor.log_retention_days # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
-data.janitor.orphan_agent_retention_days # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
-data.janitor.orphan_max_fraction_percent # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
-data.janitor.size_guard_check_minutes # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
-data.janitor.size_guard_cooldown_minutes # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
-data.janitor.size_guard_percent # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
-data.janitor.tmp_retention_days # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
-data.janitor.transcript_retention_days # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
-data.janitor.worktree_retention_days # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
 data.nous_dir # TODO #11854
 contribute.token_idle_max # TODO #11854
 contribute.token_max_age # TODO #11854
@@ -266,6 +249,27 @@ dashboard.matrix.enabled # experimental default-off Matrix block; gates the head
 dashboard.matrix.exclude_paths[] # experimental default-off Matrix block; nothing reads it yet (#15862)
 dashboard.matrix.repos[] # experimental default-off Matrix block; nothing reads it yet (#15862)
 dashboard.sessions.workspace_repo # Sessions workspace repo; hive.yaml/env only, Settings control pending
+data.janitor.cache_retention_days # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
+data.janitor.capacity_bytes # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
+data.janitor.dry_run # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
+data.janitor.enabled # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
+data.janitor.delete_batch_files # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
+data.janitor.delete_pause_ms # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
+data.janitor.emergency_cache_retention_days # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
+data.janitor.extra_cache_dirs[] # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
+data.janitor.extra_protected_paths[] # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
+data.janitor.extra_tmp_dirs[] # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
+data.janitor.interval_minutes # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
+data.janitor.log_retention_days # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
+data.janitor.orphan_agent_retention_days # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
+data.janitor.orphan_max_fraction_percent # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
+data.janitor.size_guard_check_minutes # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
+data.janitor.size_guard_cooldown_minutes # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
+data.janitor.size_guard_files # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
+data.janitor.size_guard_percent # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
+data.janitor.tmp_retention_days # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
+data.janitor.transcript_retention_days # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
+data.janitor.worktree_retention_days # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
 debug.pprof_addr # loopback-only pprof bind address, operator/debug knob, not a Settings control (#14681)
 dedupe.advisory_autoclose # advisory-checklist sweep; yaml-only (#15754)
 deployment.runtime # set via HIVE_DEPLOYMENT_RUNTIME env var or auto-detected, not a Settings control (#14072)
@@ -277,11 +281,14 @@ evidence.complexity.enabled # TODO #11854
 evidence.complexity.static_analysis # TODO #11854
 forgejo.integration.audiences.<key> # Forgejo JWT signer setup is yaml-only for now; see docs/forge-app-setup.md (#19679)
 forgejo.integration.contributor_audiences.<key> # Forgejo contributor JWT signer setup is yaml-only
+forgejo.integration.contributor_identities.<key>.audiences.<key> # per-contributor, per-repository integration audience; yaml-only (#20827)
+forgejo.integration.contributor_identities.<key>.login # per-contributor Forgejo user; yaml-only, see docs/forge-app-setup.md (#20827)
 forgejo.integration.contributor_login # dedicated Forgejo user for contributor credentials; yaml-only, see docs/forge-app-setup.md (#20413)
 forgejo.integration.contributor_scope_probe_repos[] # repositories a contributor credential must not reach; yaml-only, see docs/forge-app-setup.md (#20413)
 forgejo.integration.issuer # Forgejo JWT signer setup is yaml-only for now; see docs/forge-app-setup.md (#19679)
 forgejo.integration.key_file # Forgejo JWT signer setup is yaml-only for now; see docs/forge-app-setup.md (#19679)
 forgejo.integration.previous_key_files[] # Forgejo JWT signer setup is yaml-only for now; see docs/forge-app-setup.md (#19996)
+forgejo.integration.require_contributor_identity # refuse a contributor with no per-contributor identity; yaml-only, off by default (#20827)
 forgejo.integration.rest_audience # Forgejo JWT signer setup is yaml-only for now; see docs/forge-app-setup.md (#19920)
 forgejo.login # hive's own Forgejo username for repo-limited tokens that cannot read GET /user; yaml-only for now, Settings control pending; see docs/integrations/forgejo.md (#19994)
 github.additional_bot_logins[] # TODO #11854
@@ -375,6 +382,10 @@ governor.modes.<key>.cadences.<key> # TODO #11854
 governor.modes.<key>.threshold # TODO #11854
 governor.review_gate.mode # TODO #11854
 governor.rotation.agents.<key> # TODO #11854
+governor.rotation.auth_failover.agents.<key> # TODO #21110
+governor.rotation.auth_failover.enabled # TODO #21110
+governor.rotation.auth_failover.grace_s # TODO #21110
+governor.rotation.auth_failover.recovery_cooldown_s # TODO #21110
 governor.rotation.providers.<key>.backends[] # TODO #11854
 governor.rotation.providers.<key>.class # TODO #11854
 governor.rotation.providers.<key>.monthly_allowance # TODO #11854
@@ -537,6 +548,8 @@ knowledge.vaults[].auto_index # TODO #11854
 knowledge.vaults[].git_sync # TODO #11854
 knowledge.vaults[].name # TODO #11854
 knowledge.vaults[].path # TODO #11854
+network.tunnel_egress.allow[] # opt-in operator egress allowlist for uninspected tunnels, a deployment-level security knob set in hive.yaml and read at boot, not a Settings control (#21081)
+network.tunnel_egress.deny[] # opt-in operator egress denylist for uninspected tunnels, a deployment-level security knob set in hive.yaml and read at boot, not a Settings control (#21081)
 network.upstream_proxy.hosts[] # deployment-level egress knob (corporate forward proxy), set via hive.yaml/env/hub clusters.json, not a Settings control (#17637)
 network.upstream_proxy.no_proxy[] # deployment-level egress knob (corporate forward proxy), set via hive.yaml/env/hub clusters.json, not a Settings control (#17637)
 network.upstream_proxy.url # deployment-level egress knob (corporate forward proxy), set via hive.yaml/env/hub clusters.json, not a Settings control (#17637)
@@ -711,6 +724,16 @@ forgestate.enabled # yaml-only until readers migrate (#13373)
 forgestate.freshness_bound_s # yaml-only until readers migrate (#13373)
 forgestate.reconcile_interval_s # yaml-only until readers migrate (#13373)
 forgestate.search_budget # yaml-only until readers migrate (#13373)
+scanner.autoscale.cooldown # TODO #21236 (scanner-lane autoscale; Settings control pending)
+scanner.autoscale.cpu_per_scanner # TODO #21236 (scanner-lane autoscale; Settings control pending)
+scanner.autoscale.enabled # TODO #21236 (scanner-lane autoscale; Settings control pending)
+scanner.autoscale.max # TODO #21236 (scanner-lane autoscale; Settings control pending)
+scanner.autoscale.mem_per_scanner_mb # TODO #21236 (scanner-lane autoscale; Settings control pending)
+scanner.autoscale.min # TODO #21236 (scanner-lane autoscale; Settings control pending)
+scanner.autoscale.scale_down_cycles # TODO #21236 (scanner-lane autoscale; Settings control pending)
+scanner.autoscale.scale_up_cycles # TODO #21236 (scanner-lane autoscale; Settings control pending)
+scanner.autoscale.target_backlog_per_scanner # TODO #21236 (scanner-lane autoscale; Settings control pending)
+scanner.skip_issues_with_open_pr # open-PR dispatch guard (#14799); yaml-only
 search.enabled # portfolio search indexer (#14635); yaml-only
 search.health.security_doc_max_age # repo health score (#14638); yaml-only
 search.health.stale_after # repo health score (#14638); yaml-only
@@ -725,7 +748,6 @@ search.health.weights.time_to_merge # repo health score (#14638); yaml-only
 search.max_index_bytes_per_repo # portfolio search indexer (#14635); yaml-only
 search.max_memory_bytes # portfolio search indexer (#14635); yaml-only
 search.retention # portfolio search indexer (#14635); yaml-only
-scanner.skip_issues_with_open_pr # open-PR dispatch guard (#14799); yaml-only
 security.sensitive_paths[] # TODO #15640
 self_experiments.scheduler.enabled # TODO #11854
 self_experiments.scheduler.interval_s # TODO #11854
@@ -735,6 +757,7 @@ shared_ci_issues.min_prs # shared-CI tracking issue sweep; yaml-only
 session_taint.max_decisions # bound on the in-memory decision ring; yaml-only (#18987)
 session_taint.max_labels_per_session # bound on labels per session; yaml-only (#18987)
 session_taint.max_sessions # bound on tracked sessions; yaml-only (#18987)
+skills.default[] # hive-wide default skills; yaml-only for now, Settings control pending (TODO #11854)
 swarm.themes.<key>.call_to_arms # TODO #11854
 swarm.themes.<key>.event_name # TODO #11854
 swarm.themes.<key>.leaderboard_title # TODO #11854
@@ -923,3 +946,34 @@ advisory_engine.items_per_cycle # TODO #18464
 advisory_engine.max_turns # TODO #18464
 advisory_engine.mode # TODO #18464
 governor.gateways[].trains_on_inputs # TODO #18464
+agent_sandbox.substrate.broker.audience # TODO #17933 (phase-3 broker: operator-only TLS/issuer settings, edited in hive.yaml)
+agent_sandbox.substrate.broker.enabled # TODO #17933 (phase-3 broker: operator-only TLS/issuer settings, edited in hive.yaml)
+agent_sandbox.substrate.broker.gateway_client_ca_file # TODO #17933 (phase-3 broker: operator-only TLS/issuer settings, edited in hive.yaml)
+agent_sandbox.substrate.broker.gateway_spiffe_id # TODO #17933 (phase-3 broker: operator-only TLS/issuer settings, edited in hive.yaml)
+agent_sandbox.substrate.broker.host # TODO #17933 (phase-3 broker: operator-only TLS/issuer settings, edited in hive.yaml)
+agent_sandbox.substrate.broker.issuer # TODO #17933 (phase-3 broker: operator-only TLS/issuer settings, edited in hive.yaml)
+agent_sandbox.substrate.broker.issuer_ca_file # TODO #17933 (phase-3 broker: operator-only TLS/issuer settings, edited in hive.yaml)
+agent_sandbox.substrate.broker.listen # TODO #17933 (phase-3 broker: operator-only TLS/issuer settings, edited in hive.yaml)
+agent_sandbox.substrate.broker.max_bundle_bytes # TODO #17933 (phase-3 broker: operator-only TLS/issuer settings, edited in hive.yaml)
+agent_sandbox.substrate.broker.port # TODO #17933 (phase-3 broker: operator-only TLS/issuer settings, edited in hive.yaml)
+agent_sandbox.substrate.broker.require_gateway_svid # TODO #17933 (phase-3 broker: operator-only TLS/issuer settings, edited in hive.yaml)
+agent_sandbox.substrate.broker.tls_cert_file # TODO #17933 (phase-3 broker: operator-only TLS/issuer settings, edited in hive.yaml)
+agent_sandbox.substrate.broker.tls_key_file # TODO #17933 (phase-3 broker: operator-only TLS/issuer settings, edited in hive.yaml)
+agent_sandbox.substrate.broker.token_lifetime_s # TODO #17933 (phase-3 broker: operator-only TLS/issuer settings, edited in hive.yaml)
+agents.<key>.sandbox.substrate.broker.audience # TODO #17933 (phase-3 broker: operator-only TLS/issuer settings, edited in hive.yaml)
+agents.<key>.sandbox.substrate.broker.enabled # TODO #17933 (phase-3 broker: operator-only TLS/issuer settings, edited in hive.yaml)
+agents.<key>.sandbox.substrate.broker.gateway_client_ca_file # TODO #17933 (phase-3 broker: operator-only TLS/issuer settings, edited in hive.yaml)
+agents.<key>.sandbox.substrate.broker.gateway_spiffe_id # TODO #17933 (phase-3 broker: operator-only TLS/issuer settings, edited in hive.yaml)
+agents.<key>.sandbox.substrate.broker.host # TODO #17933 (phase-3 broker: operator-only TLS/issuer settings, edited in hive.yaml)
+agents.<key>.sandbox.substrate.broker.issuer # TODO #17933 (phase-3 broker: operator-only TLS/issuer settings, edited in hive.yaml)
+agents.<key>.sandbox.substrate.broker.issuer_ca_file # TODO #17933 (phase-3 broker: operator-only TLS/issuer settings, edited in hive.yaml)
+agents.<key>.sandbox.substrate.broker.listen # TODO #17933 (phase-3 broker: operator-only TLS/issuer settings, edited in hive.yaml)
+agents.<key>.sandbox.substrate.broker.max_bundle_bytes # TODO #17933 (phase-3 broker: operator-only TLS/issuer settings, edited in hive.yaml)
+agents.<key>.sandbox.substrate.broker.port # TODO #17933 (phase-3 broker: operator-only TLS/issuer settings, edited in hive.yaml)
+agents.<key>.sandbox.substrate.broker.require_gateway_svid # TODO #17933 (phase-3 broker: operator-only TLS/issuer settings, edited in hive.yaml)
+agents.<key>.sandbox.substrate.broker.tls_cert_file # TODO #17933 (phase-3 broker: operator-only TLS/issuer settings, edited in hive.yaml)
+agents.<key>.sandbox.substrate.broker.tls_key_file # TODO #17933 (phase-3 broker: operator-only TLS/issuer settings, edited in hive.yaml)
+agents.<key>.sandbox.substrate.broker.token_lifetime_s # TODO #17933 (phase-3 broker: operator-only TLS/issuer settings, edited in hive.yaml)
+tokens.wire_ledger.enabled # TODO #21093 (ADR-0027 P1 observation ledger: operator-only, edited in hive.yaml or HIVE_WIRE_USAGE_LEDGER; no Settings control yet)
+meetings.llm.backend_fallback # config/env-only until a Settings control lands; rate-limit fallback hardening (hivecommons/hive#21249)
+meetings.llm.rate_limit_cooldown_s # see meetings.llm.backend_fallback

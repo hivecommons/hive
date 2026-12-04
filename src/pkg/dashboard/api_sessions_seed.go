@@ -259,6 +259,11 @@ func (s *Server) deliverSessionSeedFiles(rt SessionRuntime, st *sessionStore, id
 	s.touchSession(st, rec.ID)
 	if svc := s.deps.Inbox; svc != nil {
 		for _, f := range seed.files {
+			if f.item.Source == "" || f.item.ID == "" {
+				// A jam session's seed file (api_sessions_jam.go) has no
+				// Inbox item behind it to mark or share.
+				continue
+			}
 			if err := svc.MarkSession(f.item, rec.ID, rec.Name); err != nil && s.logger != nil {
 				s.logger.Warn("sessions: marking inbox item routed failed", "item", f.item.Key(), "session", rec.ID, "error", err)
 			}

@@ -85,6 +85,11 @@ const (
 	// user; the detail carries key/from/to and the evidence counts. It never
 	// names an agent because no agent permission is involved.
 	AuditPersonaAdjusted = "persona_adjusted"
+
+	// AuditContributorPROutsideTask records a PR a contributor task reported
+	// that closes an issue other than the task's own (hivecommons/hive#21282).
+	// Audit only: the PR still goes through the normal review gate.
+	AuditContributorPROutsideTask = "contributor_pr_outside_task"
 )
 
 // Audit action names recorded by the hub for the ClankeR contributor relay

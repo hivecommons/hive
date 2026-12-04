@@ -693,7 +693,10 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		}
 		return ""
 	})
-	stageTrackerResolveLinkedPRs(resp.Items, prOpen)
+	unclaimedPRs := s.stageTrackerLinkUnclaimedPRs(resp.Items, qualifyRepo)
+	stageTrackerResolveLinkedPRs(resp.Items, func(repo string, number int) bool {
+		return prOpen(repo, number) || unclaimedPRs[repo+"#"+strconv.Itoa(number)]
+	})
 	stageTrackerApplyTriagePR(resp.Items)
 	stageTrackerMarkClosedBy(resp.Items, s.mergedLedger().ClosedBy)
 	stageTrackerResolveActors(resp.Items)

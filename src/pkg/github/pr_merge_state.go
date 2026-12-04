@@ -216,3 +216,14 @@ func (c *Client) compareFiles(ctx context.Context, owner, repo, base, head strin
 	}
 	return out, nil
 }
+
+// Conflicting reports whether GitHub's mergeable_state is "dirty": the head
+// overlaps its base and a rebase must resolve conflicts. MergeableNo is NOT
+// the same thing — "blocked" (a required review or status is missing),
+// "behind" (the base moved ahead) and "draft" are all not mergeable without
+// being merge conflicts. Advice that tells an owner to rebase must ask this,
+// not MergeableNo, or it reports branch-protection review gates as conflicts
+// (hivecommons/hive#21122).
+func (p PullRequest) Conflicting() bool {
+	return strings.EqualFold(strings.TrimSpace(p.MergeableState), "dirty")
+}

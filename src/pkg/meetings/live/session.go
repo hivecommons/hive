@@ -113,8 +113,21 @@ type session struct {
 	spekQueue []queuedSpek
 	nextSeq   int
 	restyled  chan restyledAsk
+	// The jam relay (jam.go): jams carries a newly started shared design
+	// session, jamEvents its tail's turns and summaries; jamStop ends the
+	// current jam's tail; jamAnswerUntil is when plain speech stops
+	// counting as an answer to the session's last question.
+	jams           chan JamInfo
+	jamEvents      chan jamEvent
+	jamStop        chan struct{}
+	jamAnswerUntil time.Time
 	// warmedAt is when the research pool was last warmed.
 	warmedAt time.Time
+	// participants receives the meeting's current participant list, fetched
+	// off the loop (refreshParticipants) for the persona's 1:1 detection;
+	// participantsAt throttles the fetch.
+	participants   chan []meetings.Person
+	participantsAt time.Time
 
 	updates  chan meetings.Update
 	signals  chan ResearchSignal
@@ -127,17 +140,20 @@ type session struct {
 func (r *Runner) newSession(m meetings.Meeting, spek Spek) *session {
 	s := &session{
 		r: r, id: m.ID, spek: spek,
-		rate:     rateLimiter{n: r.opts.Policy.ChatPostsPerMinute, window: rateWindow},
-		burst:    answerBurst(r.opts.Policy),
-		updates:  make(chan meetings.Update, sessionInbox),
-		signals:  make(chan ResearchSignal, sessionInbox),
-		approves: make(chan approveReq),
-		snaps:    make(chan chan State),
-		restyled: make(chan restyledAsk, sessionInbox),
-		skipWake: make(chan struct{}, 1),
-		outDone:  make(chan outDone, sessionInbox),
-		ended:    make(chan struct{}),
-		done:     make(chan struct{}),
+		rate:         rateLimiter{n: r.opts.Policy.ChatPostsPerMinute, window: rateWindow},
+		burst:        answerBurst(r.opts.Policy),
+		updates:      make(chan meetings.Update, sessionInbox),
+		signals:      make(chan ResearchSignal, sessionInbox),
+		approves:     make(chan approveReq),
+		snaps:        make(chan chan State),
+		restyled:     make(chan restyledAsk, sessionInbox),
+		jams:         make(chan JamInfo, 4),
+		jamEvents:    make(chan jamEvent, 16),
+		skipWake:     make(chan struct{}, 1),
+		outDone:      make(chan outDone, sessionInbox),
+		participants: make(chan []meetings.Person, 1),
+		ended:        make(chan struct{}),
+		done:         make(chan struct{}),
 	}
 	if err := r.opts.Store.LoadDoc(m.ID, StateDoc, &s.state); err != nil && !errors.Is(err, meetings.ErrNotFound) {
 		r.log.Warn("[meetings] live state unreadable; starting fresh", "meeting", m.ID, "error", err)
@@ -152,6 +168,7 @@ func (r *Runner) newSession(m meetings.Meeting, spek Spek) *session {
 	}
 	if s.persona != nil {
 		s.state.Persona = s.persona.Name()
+		s.wireStreamSpeak()
 		if s.state.BudgetExhausted {
 			s.persona.SetExhausted()
 		}
@@ -216,6 +233,11 @@ func (s *session) run(ctx context.Context) {
 		defer s.persona.Close()
 		replies = s.persona.Replies()
 	}
+	// A jam session that outlived a restart resumes its tail.
+	if s.state.SpekJam != nil && !s.state.SpekJam.Ended && s.r.jamRelayOf() != nil {
+		s.jamStop = make(chan struct{})
+		s.startJamTail(ctx)
+	}
 	tick := time.NewTicker(s.r.opts.ResearchCheckEvery)
 	defer tick.Stop()
 	for {
@@ -225,6 +247,7 @@ func (s *session) run(ctx context.Context) {
 				if s.persona != nil {
 					s.checkDeepDives(ctx)
 					s.warmResearch(ctx)
+					s.refreshParticipants(ctx)
 				}
 				s.checkReach(ctx)
 			}
@@ -232,6 +255,14 @@ func (s *session) run(ctx context.Context) {
 			s.onSkips(ctx)
 		case d := <-s.outDone:
 			d.job.after(ctx, d.res)
+		case info := <-s.jams:
+			if !ending {
+				s.onJamStart(ctx, info)
+			}
+		case ev := <-s.jamEvents:
+			if !ending {
+				s.onJamEvent(ctx, ev)
+			}
 		case rep := <-replies:
 			if !ending {
 				s.onPersonaReply(ctx, rep)
@@ -257,7 +288,7 @@ func (s *session) run(ctx context.Context) {
 				go s.spek.Close(map[string]string{"type": "end"})
 				continue
 			}
-			s.onUpdate(u)
+			s.onUpdate(ctx, u)
 		case line, ok := <-lines:
 			if !ok {
 				if ending {
@@ -282,6 +313,14 @@ func (s *session) run(ctx context.Context) {
 			if !ending {
 				s.onRestyled(ctx, rs)
 			}
+		case ps := <-s.participants:
+			if !ending && s.persona != nil {
+				names := make([]string, len(ps))
+				for i, p := range ps {
+					names[i] = p.Name
+				}
+				s.persona.ObserveParticipants(names)
+			}
 		case sig := <-s.signals:
 			s.onSignal(ctx, sig)
 		case a := <-s.approves:
@@ -295,6 +334,43 @@ func (s *session) run(ctx context.Context) {
 // researchWarmEvery is how often a running meeting re-warms the research
 // pool (a no-op while its agents run).
 const researchWarmEvery = time.Minute
+
+// participantsEvery is how often a running meeting re-reads its participant
+// list for the persona's 1:1 detection; participantsTimeout bounds the
+// meeting.status call, made off the session goroutine.
+const (
+	participantsEvery   = 15 * time.Second
+	participantsTimeout = 5 * time.Second
+)
+
+// refreshParticipants re-reads who is in the meeting (meeting.status) off
+// the loop, so the persona can tell a 1:1 from a group. A Meetings that
+// cannot list participants, or a failed read, keeps the last list the
+// persona saw.
+func (s *session) refreshParticipants(ctx context.Context) {
+	lister, ok := s.r.opts.Meetings.(ParticipantLister)
+	if !ok || s.persona == nil {
+		return
+	}
+	now := s.now()
+	if !s.participantsAt.IsZero() && now.Sub(s.participantsAt) < participantsEvery {
+		return
+	}
+	s.participantsAt = now
+	id := s.id
+	go func() {
+		cctx, cancel := context.WithTimeout(ctx, participantsTimeout)
+		defer cancel()
+		st, err := lister.Status(cctx, id)
+		if err != nil {
+			return
+		}
+		select {
+		case s.participants <- st.Participants:
+		default:
+		}
+	}()
+}
 
 // warmResearch boots the research agents when the dispatcher can, at most
 // once per researchWarmEvery.
@@ -327,7 +403,7 @@ func (s *session) emit(ev Event) {
 // onUpdate forwards people's final segments and chat lines to Spek and the
 // persona (without blocking) and matches replies to open asks. Hive's own
 // lines never reach here: the manager drops them before notifying.
-func (s *session) onUpdate(u meetings.Update) {
+func (s *session) onUpdate(ctx context.Context, u meetings.Update) {
 	ev := u.Event
 	if ev == nil {
 		return
@@ -358,6 +434,12 @@ func (s *session) onUpdate(u meetings.Update) {
 		}
 	}
 	s.noteHeard(ev.Text)
+	// The jam relay takes the line first when it is the design session's:
+	// addressed to the persona, or answering the session's last question.
+	if s.relayJamLine(ctx, ev) {
+		s.matchAnswer(ev)
+		return
+	}
 	if s.persona != nil {
 		s.persona.Observe(betty.Line{Who: ev.Who(), Text: ev.Text, Spoken: ev.Type == meetings.EventSegment})
 	}
@@ -848,6 +930,14 @@ func (s *session) onPersonaReply(ctx context.Context, rep betty.Reply) {
 			s.send(ctx, &line{rep: rep, text: text, rate: rateChat, quiet: true})
 		}
 		return
+	case betty.TriggerPause, betty.TriggerResume, betty.TriggerMode:
+		// Stock lines: the pause acknowledgement, the resume hello, the
+		// 1:1 transition notes. No model call made them, so none is
+		// charged; spoken when the meeting can hear her, else chat.
+		if !s.state.BudgetExhausted {
+			s.send(ctx, &line{rep: rep, text: text, voice: voice})
+		}
+		return
 	case betty.TriggerAck:
 		if s.state.BudgetExhausted {
 			return
@@ -883,6 +973,11 @@ func (s *session) onPersonaReply(ctx context.Context, rep betty.Reply) {
 		}
 	}
 	switch {
+	case voice && rep.Streamed:
+		// The sentences already went out through the streaming path: record
+		// the answer, post its links, and put the full text in chat when it
+		// went on past the spoken caps. Never say it again.
+		s.completeStreamed(ctx, rep, text)
 	case voice:
 		// Spoken with the other answers ready now, shortest first
 		// (flushVoice), falling back to chat.

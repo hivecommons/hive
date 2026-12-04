@@ -810,8 +810,9 @@ encodes the answers and still handles the alternatives it cannot rule out:
   `spec:` / `plan:` frontmatter cross-references: those are almost never
   populated, and the runner never joins on them. Every spelling of an address
   (`<name>.md`, `<name>/plan.md`) reduces to the bare name before it reaches
-  the CLI. If the status report lists no spec under the requested name, or
-  the spec's plan carries a different name, the runner treats it as a
+  the CLI. If the status report lists no spec under the requested name (the
+  name resolved to an epic, or a plan whose frontmatter names another spec),
+  or the spec's plan carries a different name, the runner treats it as a
   contract violation and does not advance.
 - **Invalidation after `final`.** If `document_status` goes from `final` back
   to `draft` under the same name, the runner treats the artifact as a stale
@@ -854,10 +855,10 @@ written task-format plan and its task list.
 
 History: the runner was first written against the per-kind
 `spektacular <spec|plan> status <name>` verb (jumppad-labs/spektacular#45)
-and `plan export <name> --format json`. Spek 0.25.0 replaced the per-kind
-verb with the top-level `status` report, dropped `--format` from
+and an assumed `plan export <name> --format json`. Spek 0.25.0 replaced the
+per-kind verb with the top-level `status` report, dropped `--format` from
 `plan export` (the command is gone by 0.35.0) and moved plan documents to a
-two-argument address. The images pinned 0.22.0 for runs while Inbox -> RFC
+two-argument address. Hive kept pinning 0.22.0 for runs while Inbox -> RFC
 needed `publish` from 0.30.0, and each image installed both versions to the
 same path ([#20838](https://github.com/hivecommons/hive/issues/20838)); the
 runner now speaks the pinned release's CLI and each image installs it once.

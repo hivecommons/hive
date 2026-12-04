@@ -46,7 +46,7 @@ func TestDecideVerifyCloseGuards(t *testing.T) {
 		{"lane label removed by a person", func(f *verifyCloseFacts) { f.LaneRemovedBy = "alice" }, verifyCloseSkip},
 		{"no marker", func(f *verifyCloseFacts) { f.NoVerdict = true }, verifyCloseSkip},
 		{"partial", func(f *verifyCloseFacts) { f.LatestVerdict = VerificationVerdictPartial }, verifyClosePartial},
-		{"notes disagree", func(f *verifyCloseFacts) { f.VerdictsDisagree = true }, verifyClosePark},
+		{"one note carries both verdicts", func(f *verifyCloseFacts) { f.VerdictsDisagree = true }, verifyClosePark},
 		{"cited PR not merged", func(f *verifyCloseFacts) {
 			f.PRs = []verifyClosePR{{Ref: ChildRef{Number: 21}, Cited: true, Open: true}}
 		}, verifyClosePark},
@@ -186,10 +186,9 @@ func TestVerifiedClose_GuardUnmetParksForAPerson(t *testing.T) {
 			pullRequests: map[int]string{21: "2026-11-19T06:00:00Z", 22: ""},
 			closedPRs:    []int{21},
 		},
-		"notes disagree": {
+		"one note carries both verdicts": {
 			timeline: []map[string]any{
-				scannerNote(VerificationMarker(VerificationVerdictPartial, 21)),
-				scannerNote(VerificationMarker(VerificationVerdictComplete, 21)),
+				scannerNote(VerificationMarker(VerificationVerdictPartial, 21) + "\n" + VerificationMarker(VerificationVerdictComplete, 21)),
 			},
 			pullRequests: map[int]string{21: "2026-11-19T06:00:00Z"},
 			closedPRs:    []int{21},
@@ -257,5 +256,75 @@ func TestVerifyCloseLabelParksInDecisionBucket(t *testing.T) {
 	}
 	if got := parkedOnPersonLabel(IssueStageInput{Labels: []string{VerifyCloseLabel}}); got != VerifyCloseLabel {
 		t.Fatalf("parkedOnPersonLabel = %q, want the lane label (045)", got)
+	}
+}
+
+func TestVerifiedClose_LaterCompleteSupersedesEarlierPartial(t *testing.T) {
+	first, second, _, added, _ := runVerifyCloseSweeps(t, verifyCloseCase{
+		labels: []string{PartiallyAddressedLabel, VerifiedOpenLabel},
+		timeline: []map[string]any{
+			scannerNote(VerificationMarker(VerificationVerdictPartial, 21)),
+			timelineEvent("commented", "hive[bot]", "Bot", "Remainder shipped.\n"+VerificationMarker(VerificationVerdictComplete, 21, 22), "2026-11-20T04:54:00Z"),
+		},
+		pullRequests: map[int]string{21: "2026-11-19T06:00:00Z", 22: "2026-11-20T03:00:00Z"},
+		closedPRs:    []int{21, 22},
+	})
+	if first || !second || slices.Contains(added, VerifyCloseLabel) {
+		t.Fatalf("later complete after partial: closedFirst=%v closedSecond=%v added=%v, want close on the second read", first, second, added)
+	}
+}
+
+func TestVerifiedClose_LaterCompleteWithOpenPRStillParks(t *testing.T) {
+	_, second, _, added, _ := runVerifyCloseSweeps(t, verifyCloseCase{
+		labels: []string{PartiallyAddressedLabel, VerifiedOpenLabel},
+		timeline: []map[string]any{
+			scannerNote(VerificationMarker(VerificationVerdictPartial, 21)),
+			timelineEvent("commented", "hive[bot]", "Bot", VerificationMarker(VerificationVerdictComplete, 21, 22), "2026-11-20T04:54:00Z"),
+		},
+		pullRequests: map[int]string{21: "2026-11-19T06:00:00Z", 22: ""},
+		closedPRs:    []int{21},
+	})
+	if second || !slices.Contains(added, VerifyCloseLabel) {
+		t.Fatalf("closed=%v added=%v, want park", second, added)
+	}
+}
+
+func TestVerifiedClose_LaterPartialLiftsOwnPark(t *testing.T) {
+	timeline := []map[string]any{
+		scannerNote(VerificationMarker(VerificationVerdictComplete, 21)),
+		timelineEvent("commented", "hive[bot]", "Bot", VerificationMarker(VerificationVerdictPartial, 21), "2026-11-20T04:54:00Z"),
+	}
+	run := func(parkNote bool) (removed, added []string) {
+		resetTrackerReadsForTest(t)
+		fake := newIssueStageServer(t)
+		c := NewClientForTest(fake.srv.URL, "acme", []string{"widgets"}, testLogger())
+		c.SetAppBotLogin("hive[bot]")
+		c.SetIssueStageLabels(func() IssueStagePolicy { return IssueStagePolicy{Enabled: true} })
+		store := stagelabels.NewStore("", stageNow)
+		store.Observe(stagelabels.Key("acme/widgets", 7), stagelabels.Actionable, "actionable")
+		fake.mu.Lock()
+		fake.timelines = map[int][]map[string]any{7: timeline}
+		if parkNote {
+			fake.commentBodies[7] = []string{verifyCloseParkMarker + "\nparked"}
+		}
+		fake.mu.Unlock()
+		build := func() *ActionableResult {
+			result := &ActionableResult{}
+			result.Issues = IssueResultFromItems([]Issue{{Repo: "acme/widgets", Number: 7, Title: "Slice 5", Labels: []string{stagelabels.Actionable.Label(), PartiallyAddressedLabel, VerifyCloseLabel}}})
+			return result
+		}
+		syncSeeded(t, fake, c, build(), store, stageNow())
+		syncSeeded(t, fake, c, build(), store, stageNow().Add(verifyCloseSettleInterval+time.Minute))
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		return append([]string(nil), fake.removed[7]...), append([]string(nil), fake.added[7]...)
+	}
+	removed, added := run(true)
+	if !slices.Contains(added, VerifiedOpenLabel) || !slices.Contains(removed, VerifyCloseLabel) {
+		t.Fatalf("own park: added=%v removed=%v, want verified-open added and the lane label lifted", added, removed)
+	}
+	removed, _ = run(false)
+	if slices.Contains(removed, VerifyCloseLabel) {
+		t.Fatalf("a lane label without hive's own note is not lifted: removed=%v", removed)
 	}
 }

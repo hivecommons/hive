@@ -77,6 +77,10 @@ func declinedTurn(at time.Time, line string) func(string) (workflowAgentTurn, bo
 // (hivecommons/hive#18749).
 func TestWorkflowDispatchDeclinedHandoffRetriesOnce(t *testing.T) {
 	cfg := handoffFleet()
+	// Two attempts in all: the first and one retry with a different agent
+	// (the same-agent retries of hivecommons/hive#20877 have their own test).
+	cfg.Workflow.Dispatch.HandoffRetry = &config.WorkflowHandoffRetryConfig{MaxAttempts: 2}
+	policy := workflowHandoffPolicy(cfg)
 	dlog, _ := scheduler.OpenWorkflowDispatchLog("")
 	rt := handoffRuntime(dlog)
 	ledger := handoffLedger(t)
@@ -138,7 +142,7 @@ func TestWorkflowDispatchDeclinedHandoffRetriesOnce(t *testing.T) {
 	// The retry is not started either: no third hand-off, and the list
 	// says the item waits for the owner.
 	rt.noteSeen(reviewWorkflowHandoffs(cfg, dlog, items, nil, declinedTurn(retryAt, "STAND DOWN: no"), ledger, true, nil, retryAt.Add(time.Minute), nil))
-	if e, _ = dlog.Get(key); e.Status != scheduler.WorkflowHandoffNotStarted || e.Retryable() || !dlog.Done(key) {
+	if e, _ = dlog.Get(key); e.Status != scheduler.WorkflowHandoffNotStarted || e.RetryableUnder(policy) || !dlog.DoneUnder(key, policy) {
 		t.Fatalf("after the retry = %+v", e)
 	}
 	if third := buildWorkflowDispatchKicks(cfg, rt, dlog, items, nil, ledger, nil, retryAt.Add(time.Hour), nil); len(third) != 0 {

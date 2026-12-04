@@ -15,10 +15,13 @@ import (
 // forgeSubcommand holds operator commands for a self-hosted forge:
 //
 //	hive forge key-list --issuer URL --key FILE [--key FILE] [--out DIR]
+//	hive forge contributor-identity check|set|remove ...
 //
 // key-list writes the discovery document and key list that Forgejo fetches to
 // verify the JWTs hive signs. Serve DIR at the issuer URL. Pass --key once per
 // signing key; during a rotation pass the old and the new key.
+// contributor-identity checks and maintains per-contributor Forgejo
+// identities; see forge_contributor_identity_cmd.go.
 const forgeSubcommand = "forge"
 
 type stringList []string
@@ -27,8 +30,12 @@ func (l *stringList) String() string     { return strings.Join(*l, ",") }
 func (l *stringList) Set(v string) error { *l = append(*l, v); return nil }
 
 func runForge(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == contributorIdentitySubcommand {
+		return runForgeContributorIdentity(args[1:], stdout, stderr, mintContributorIdentityCredential)
+	}
 	if len(args) == 0 || args[0] != "key-list" {
 		fmt.Fprintln(stderr, "usage: hive forge key-list --issuer URL --key FILE [--key FILE] [--out DIR]")
+		fmt.Fprintln(stderr, "       hive forge "+contributorIdentitySubcommand+" check|set|remove ...")
 		return 2
 	}
 	fs := flag.NewFlagSet("forge key-list", flag.ContinueOnError)

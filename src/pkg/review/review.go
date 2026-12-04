@@ -382,6 +382,13 @@ type Aggregate struct {
 	// can tell whether this verdict holds a report from each of them
 	// (planDelta). Collects keep the union of what was recorded.
 	Owed []Perspective `json:"owed_perspectives,omitempty"`
+	// ReviewError marks an incomplete head whose ReviewErrorPerspectives
+	// failed for a hive-side reason (credential, token or quota) rather than
+	// being judged (hivecommons/hive#21213). Those perspectives count as not
+	// reviewed: the planner re-asks them after a backoff and the head is not
+	// a decision for a person.
+	ReviewError             bool          `json:"review_error,omitempty"`
+	ReviewErrorPerspectives []Perspective `json:"review_error_perspectives,omitempty"`
 }
 
 // FirstRecorded is when the verdict was first recorded: FirstRecordedAt, or
@@ -509,6 +516,13 @@ func ValidateReportFor(raw []byte, set PerspectiveSet) (*PerspectiveReport, erro
 }
 
 func AggregateReports(reports []PerspectiveReport, opts AggregateOptions) Aggregate {
+	if judged, failed := splitHiveSideFailures(reports); len(failed) > 0 {
+		return reviewErrorAggregate(judged, failed, opts, aggregateJudgedReports)
+	}
+	return aggregateJudgedReports(reports, opts)
+}
+
+func aggregateJudgedReports(reports []PerspectiveReport, opts AggregateOptions) Aggregate {
 	opts = opts.withPRFixAttempts(reports)
 	var agg Aggregate
 	if usesReviewHeads(reports) {
@@ -1732,7 +1746,9 @@ func retainsOverIncomplete(v Verdict) bool {
 // Merging keeps the union. Freshly collected verdicts win for a given
 // repo/number/head-SHA/body-digest, except that incomplete coverage cannot
 // replace a settled non-approve verdict (requires_human,
-// changes_requested, reject). Previously recorded verdicts survive,
+// changes_requested, reject), unless the fresh aggregate is a review_error:
+// its reports say the head was never judged, so a requires_human stored from
+// them must not outlive the reclassification. Previously recorded verdicts survive,
 // and anything not re-confirmed within VerdictRetention is dropped.
 //
 // RecordedAt is restamped on every collect because it is the retention
@@ -1823,7 +1839,7 @@ func mergeCollected(fresh Artifact, dir, path string, now time.Time) (Artifact, 
 			// collect reads it from expire, the record of the ask must not.
 			item.Owed = unionPerspectives(prev.Owed, item.Owed)
 		}
-		if seen && retainsOverIncomplete(prev.Verdict) && item.Verdict == VerdictIncomplete {
+		if seen && retainsOverIncomplete(prev.Verdict) && item.Verdict == VerdictIncomplete && !item.ReviewError {
 			// A re-review can arrive one perspective at a time. Missing
 			// reports do not withdraw a settled non-approve verdict (human
 			// decision and its question, fix cycle, or reject): doing so sends

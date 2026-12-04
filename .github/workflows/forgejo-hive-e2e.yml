@@ -1,5 +1,5 @@
 # Forgejo-only hive e2e: the spoke's forge relays against a real Forgejo
-# (hivecommons/hive#20414, #20415, #20416, #20417, #20418).
+# (hivecommons/hive#20414, #20415, #20416, #20417, #20418, #21072).
 #
 # forgejo-smoke.yml, forgejo-e2e.yml and forgejo-jwt.yml test the forge
 # adapter, the push broker and the minted JWTs. None of them runs the forge
@@ -11,7 +11,8 @@
 #     writes, so forgejo.integration JWTs are accepted;
 #   - seeds a PRIVATE repo with an issue and a PR that carries a commit
 #     status, a comment, a review and the automerge label a second writer
-#     added;
+#     added, two contributor users with per-repository integrations and a
+#     private canary repo they can both write to;
 #   - runs TestForgejoHiveLane (src/cmd/hive, build tag forgejo_hive_e2e). It
 #     starts the spoke's forge request relay with project.forge: forgejo, the
 #     constructor and poll loop the hive boots (main.go), on the production
@@ -44,9 +45,20 @@
 #   dashboard-hold   the dashboard hold endpoint puts the hive hold label on
 #                    the PR, the Forgejo automerge sweep then refuses it, and
 #                    Release removes the label (#20359, #20362).
-# Not yet covered: catalog-contract and contributor-assign (#20417). A
-# Forgejo-only hive lists no repository in /api/contribute/repositories and
-# gives no reason there, and contributor work on Forgejo is #20413.
+#   catalog-contract every repository in project.repos is offered by
+#                    /api/contribute/repositories or refused with a reason
+#                    (#20249, #20250).
+#   contributor-identities
+#                    two contributors with their own Forgejo users and
+#                    per-repository integrations (#21072): each task
+#                    credential passes `hive forge contributor-identity check`,
+#                    clones, pushes hive-task/<task id> and opens a PR that
+#                    Forgejo credits to that contributor's user; neither can
+#                    push the protected default branch; a credential acting as
+#                    another contributor, as the hive's user or beyond the
+#                    repository is refused.
+# Not yet covered: contributor-assign (#20417), the hub assigning a task over
+# the relay protocol.
 #
 # NOT a required check. Promote it once it has run green for two weeks, like
 # the other Forgejo lanes. GitHub-hosted runners only: the lane needs docker
@@ -68,6 +80,8 @@ on:
       - 'src/cmd/hive/forge_remote*.go'
       - 'src/cmd/hive/forge_enumerate*.go'
       - 'src/cmd/hive/forgejo_sweeps*.go'
+      - 'src/cmd/hive/forge_contributor_identity*.go'
+      - 'src/pkg/config/forgejo_*.go'
       - 'src/cmd/hive/merge_eligibility*.go'
       - 'src/cmd/hive/forgejo_hive_e2e_test.go'
       - 'src/pkg/dashboard/api_contribute*.go'
@@ -128,7 +142,7 @@ jobs:
       - name: Guard shared Go cache (fall back when the runner volume is full)
         run: bash "$GITHUB_WORKSPACE/.github/scripts/go-cache-guard.sh"
 
-      - name: Forgejo-only hive scenarios (clone-private, read-relay, kick-tools-live, push-relay, request-relay, record-verdict, ci-state, dashboard-hold)
+      - name: Forgejo-only hive scenarios (clone-private, read-relay, kick-tools-live, push-relay, request-relay, record-verdict, ci-state, dashboard-hold, catalog-contract, contributor-identities)
         env:
           FORGEJO_IMAGE: codeberg.org/forgejo/forgejo:17.0.2@sha256:879f4f10a98e3e167b32cde5f7ae3af0163d50bfacf567559a27a0e95a95670c
           NGINX_IMAGE: docker.io/library/nginx:1.29-alpine@sha256:5616878291a2eed594aee8db4dade5878cf7edcb475e59193904b198d9b830de

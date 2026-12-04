@@ -112,11 +112,16 @@ func dataVolumeAlerts(isPlaceholder bool, dv *spoke.DataVolumeReport) []dataVolu
 	}
 	var out []dataVolumeAlert
 	if dv.GuardTripped {
+		reason := fmt.Sprintf("/data is %.0f%% full (%s of %s, %d files), over its %d%% size guard; the janitor's last run freed %s",
+			dv.Percent, humanBytes(dv.Bytes), humanBytes(dv.CapacityBytes), dv.Files, dv.GuardPercent, humanBytes(dv.LastRunFreedBytes))
+		if dv.GuardReason == "files" {
+			reason = fmt.Sprintf("/data holds %d files, over its %d-file guard (pod starts relabel every file); the janitor's last run freed %d files",
+				dv.Files, dv.GuardFiles, dv.LastRunFreedFiles)
+		}
 		out = append(out, dataVolumeAlert{
 			Type:     AlertTypeDataVolumeFull,
 			Severity: AlertSeverityWarning,
-			Reason: fmt.Sprintf("/data is %.0f%% full (%s of %s, %d files), over its %d%% size guard; the janitor's last run freed %s",
-				dv.Percent, humanBytes(dv.Bytes), humanBytes(dv.CapacityBytes), dv.Files, dv.GuardPercent, humanBytes(dv.LastRunFreedBytes)),
+			Reason:   reason,
 		})
 	}
 	if isPlaceholder && dv.Bytes > slotDataStaleBytes() {

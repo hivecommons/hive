@@ -48,6 +48,9 @@ func (mc *MetricsCollector) collectIssuesDisabled(ctx context.Context) {
 			continue
 		}
 		seen[full] = true
+		if len(seen) > 1 && !mc.pauseBetweenRepos(ctx) {
+			return
+		}
 
 		meta, err := mc.repoMetadata(ctx, gh, owner, name)
 		if err != nil {

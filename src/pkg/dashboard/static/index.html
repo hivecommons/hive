@@ -1026,6 +1026,14 @@
          no hover, so without this the ⚙/✕ buttons are unreachable in the drawer. */
       .oc-nav-item .oc-nav-actions,
       .oc-sidebar-group-header .oc-group-actions { display: flex; }
+      /* Keep the always-shown row actions in the row's flex flow. Absolutely
+         positioned (the desktop hover layout) they paint over .oc-nav-mode,
+         and touch never fires the :hover that fades the mode icon out. */
+      .oc-nav-item .oc-nav-actions {
+        position: static; transform: none; margin-left: auto;
+        flex-shrink: 0; background: none;
+      }
+      .oc-nav-item .oc-nav-actions button { min-height: 32px; }
       #oc-drawer-toggle { display: inline-flex; }
       #oc-drawer-backdrop {
         display: block;
@@ -4630,6 +4638,7 @@
     .cost-badge.est { background: rgba(255, 196, 0, 0.15); color: var(--yellow); border: 1px solid rgba(255, 196, 0, 0.4); }
     .cost-help { display: inline-flex; align-items: center; justify-content: center; width: 1.1em; height: 1.1em; margin-left: var(--sp-2); border-radius: var(--r-pill); border: var(--line-width) solid var(--muted); color: var(--muted); font-size: var(--fs-xs); font-weight: 700; vertical-align: middle; cursor: help; }
     .cost-badge.actual { background: rgba(0, 200, 120, 0.15); color: var(--green); border: 1px solid rgba(0, 200, 120, 0.4); }
+    .cost-badge.wire { background: var(--surface-2); color: var(--muted); border: var(--line-width) solid var(--line-subtle); text-transform: none; letter-spacing: 0; font-weight: 600; }
     .cost-gateways { display: flex; flex-direction: column; gap: var(--sp-4); margin-bottom: 14px; }
     .cost-gateway { border: 1px solid var(--border); border-radius: 8px; padding: var(--sp-4) var(--sp-5); }
     .cost-gateway .cgname { font-weight: 700; }
@@ -4799,6 +4808,7 @@
     .gh-rate-alert-title {
       font-size: 0.85rem; font-weight: 700; color: var(--text); margin-bottom: var(--sp-3);
     }
+    .gh-rate-alert-hint { font-size: var(--fs-sm); color: var(--muted); padding: 3px 0; }
     .gh-rate-alert-item {
       font-size: var(--fs-sm); color: var(--text); padding: 3px 0;
       display: flex; align-items: baseline; gap: var(--sp-4);
@@ -7225,6 +7235,7 @@
     .dash-card-header { font-size: var(--fs-sm); font-weight: 700; letter-spacing: 0.055em; text-transform: uppercase; margin-bottom: var(--dash-card-header-gap); min-height: 32px; display: flex; align-items: center; gap: var(--sp-3); cursor: pointer; user-select: none; width: 100%; }
     .dash-card-header:hover { opacity: 0.85; }
     .dash-card-title { display: inline-flex; align-items: center; gap: var(--sp-2); min-width: 0; font-size: var(--fs-sm); font-weight: 700; letter-spacing: 0.055em; line-height: 1; }
+    .dash-card-title-text { white-space: nowrap; flex: 0 0 auto; }
     .dash-card-header .dashboard-grip { width: 1.55rem; height: 1.55rem; padding: var(--sp-0); margin-right: 0; font-size: var(--fs-base); font-weight: 400; line-height: 1; }
     .dash-card-header .section-chevron, .dash-card-header .cost-chevron { width: 0.8rem; font-size: var(--fs-sm); font-weight: 700; color: var(--muted); line-height: 1; text-align: center; }
     .dash-card-badges, .dash-card-actions { display: inline-flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
@@ -7713,6 +7724,9 @@
       #activity-monitor-section { --fs-2xs: var(--fs-sm); --fs-xs: var(--fs-sm); --ham-odo-digit: var(--fs-sm); }
     }
     @media (max-width: 768px) {
+      .agent-activity-table { width: max-content; min-width: 100%; }
+      .agent-activity-table td.aa-now { min-width: 16rem; }
+      .agent-activity-table td.aa-now .agent-now { word-break: normal; overflow-wrap: anywhere; }
       body {
         padding-left: max(var(--sp-5), env(safe-area-inset-left));
         padding-right: max(var(--sp-5), env(safe-area-inset-right));
@@ -7750,6 +7764,12 @@
       }
       .oc-topbar-right::-webkit-scrollbar {
         display: none;
+      }
+      /* Fade the left edge only while the strip is scrolled, so a chip cut by
+         it doesn't read as an empty pill. Set by topbar-strip.js. */
+      .oc-topbar-right[data-overflow-start="true"] {
+        -webkit-mask-image: linear-gradient(to right, transparent 0, #000 var(--sp-7));
+        mask-image: linear-gradient(to right, transparent 0, #000 var(--sp-7));
       }
       .oc-topbar-right::before {
         content: "";
@@ -9908,7 +9928,7 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
   </div>
   <div id="hub-banner" style="display:none"></div>
   <div id="system-alerts-banner" style="display:none"></div>
-  <div class="gh-auth-alert" id="gh-auth-alert">GitHub API authentication failed. Check GitHub App key or token configuration.</div>
+  <div class="gh-auth-alert" id="gh-auth-alert"><span>GitHub API authentication failed. Check the GitHub App key or token in Settings &rarr; Forge App, then re-check.</span> <button type="button" class="hv-btn btn-secondary btn-sm" data-action="dismissGhAuthAlert" title="Dismiss until the next sign-in failure">Dismiss</button></div>
   <div class="gh-rate-alert" id="gh-rate-alert"></div>
   <div id="release-notes-banner" class="hidden"></div>
   </div>
@@ -12282,7 +12302,7 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
       // so a re-render never inserts an expanded body that is collapsed a
       // moment later (#12512).
       const chevronCls = 'section-chevron ' + [opts.chevronClass || '', opts.collapsed ? 'collapsed' : ''].filter(Boolean).join(' ');
-      return `<div class="${cls}" data-section-card-header="1" role="button" tabindex="0" aria-expanded="${opts.collapsed ? 'false' : 'true'}" aria-controls="${esc(bodyId)}" ${actionAttrs} title="${esc(opts.toggleTitle || 'Collapse / expand this section')}">${grip}<span class="${chevronCls}" aria-hidden="true">▼</span><span class="dash-card-title">${title}${dashboardSectionHelpMark(id)}${settings}${subtitle}</span>${badges}${actions}${summary}</div>`;
+      return `<div class="${cls}" data-section-card-header="1" role="button" tabindex="0" aria-expanded="${opts.collapsed ? 'false' : 'true'}" aria-controls="${esc(bodyId)}" ${actionAttrs} title="${esc(opts.toggleTitle || 'Collapse / expand this section')}">${grip}<span class="${chevronCls}" aria-hidden="true">▼</span><span class="dash-card-title"><span class="dash-card-title-text">${title}</span>${dashboardSectionHelpMark(id)}${settings}${subtitle}</span>${badges}${actions}${summary}</div>`;
     }
     function sectionCardShell(opts, bodyHtml) {
       opts = opts || {};
@@ -34830,13 +34850,22 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         }
         const indEl = agentIndicators(a.name);
         const compactCls = isAgentCompact(a.name) ? ' compact' : '';
-        const autoscale = (window._lastStatus || {}).reviewerAutoscale;
-        const autoLane = autoscale && autoscale.enabled && autoscale.agent === (a.replicaBase || a.name);
-        const autoTitle = autoLane ? ` — reviewer autoscale: ${autoscale.current} active, target ${autoscale.target}, band ${autoscale.min}–${autoscale.max}${autoscale.lastDecision ? '; last ' + reviewerAutoscaleDecisionText(autoscale.lastDecision) : ''}` : '';
+        // Either lane may size a queue-bound agent: the reviewer lane and the
+        // scanner lane share the autoscaler's status shape and its `auto`
+        // badge, distinguished only by the lane noun (hivecommons/hive#21236).
+        const statusNow = window._lastStatus || {};
+        const laneBase = a.replicaBase || a.name;
+        const reviewerAuto = statusNow.reviewerAutoscale;
+        const scannerAuto = statusNow.scannerAutoscale;
+        const autoscale = (reviewerAuto && reviewerAuto.enabled && reviewerAuto.agent === laneBase) ? reviewerAuto
+          : (scannerAuto && scannerAuto.enabled && scannerAuto.agent === laneBase ? scannerAuto : null);
+        const autoLaneName = autoscale && autoscale === scannerAuto ? 'scanner' : 'reviewer';
+        const autoLane = !!autoscale;
+        const autoTitle = autoLane ? ` — ${autoLaneName} autoscale: ${autoscale.current} active, target ${autoscale.target}, band ${autoscale.min}–${autoscale.max}${autoscale.lastDecision ? '; last ' + reviewerAutoscaleDecisionText(autoscale.lastDecision) : ''}` : '';
         const autoDraining = autoLane && Array.isArray(autoscale.draining) && autoscale.draining.includes(a.name);
         const replicaBadge = (a.replicaBase && a.replicaIndex > 1)
           ? ` <span class="status-badge" title="Replica ${a.replicaIndex} of ${a.replicaCount} for ${esc(a.replicaBase)}${esc(autoTitle)}">${esc(a.replicaBase)} · replica ${a.replicaIndex} of ${a.replicaCount}${autoLane ? ' · auto' : ''}${autoDraining ? ' · draining' : ''}</span>`
-          : (autoLane ? ` <span class="status-badge" title="Reviewer lane sized by backlog${esc(autoTitle)}">${autoscale.current} reviewer${autoscale.current === 1 ? '' : 's'} · auto</span>` : '');
+          : (autoLane ? ` <span class="status-badge" title="${esc(autoLaneName)} lane sized by backlog${esc(autoTitle)}">${autoscale.current} ${esc(autoLaneName)}${autoscale.current === 1 ? '' : 's'} · auto</span>` : '');
         const configTarget = a.replicaBase || a.name;
         /* Says why the card is grey. Without it the only visible difference
            between "switched off" and "crashed" is the absence of a session,
@@ -36000,6 +36029,15 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         banner.innerHTML = '';
         return;
       }
+      var SYSTEM_ALERT_DISMISSED_KEY = 'hive-system-alerts-dismissed';
+      var locallyDismissed = [];
+      try { locallyDismissed = JSON.parse(sessionStorage.getItem(SYSTEM_ALERT_DISMISSED_KEY) || '[]'); } catch (_) { /* corrupt entry: show everything */ }
+      alerts = alerts.filter(function(a) { return locallyDismissed.indexOf(a.id || '') === -1; });
+      if (alerts.length === 0) {
+        banner.style.display = 'none';
+        banner.innerHTML = '';
+        return;
+      }
       banner.style.display = 'block';
       banner.innerHTML = alerts.map(function(a) {
         var bg = a.severity === 'error' ? 'color-mix(in srgb, var(--red) 14%, transparent)' : 'color-mix(in srgb, var(--yellow) 14%, transparent)';
@@ -36010,7 +36048,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         var dismissible = alertID.indexOf('plan-stall-') === 0 || alertID.indexOf('model-id-normalized-') === 0;
         var dismiss = dismissible
           ? '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="dismissSystemAlert" data-arg0="' + esc(alertID) + '" data-stop="1" title="Dismiss this alert">Dismiss</button>'
-          : '';
+          : '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="hideSystemAlertForSession" data-arg0="' + esc(alertID) + '" data-stop="1" title="Hide this alert for this browser session">Dismiss</button>';
         var guideTip = a.onboarding ? '<div class="onboarding-guide-tip">' + onboardingGuideTipHtml(a.guideStep || 'github-app') + '</div>' : '';
         return '<div style="background:' + bg + ';border:1px solid ' + border + ';border-radius:8px;padding:var(--sp-5) var(--sp-6);margin-bottom:var(--sp-4);display:flex;align-items:center;gap:10px;font-size:0.85rem">'
           + '<span style="font-size:1.3rem">⚠️</span>'
@@ -36019,6 +36057,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           + '</div>';
       }).join('');
       stopSystemAlertLinkClicks(banner);
+    }
+
+    function hideSystemAlertForSession(id) {
+      id = (id || '').trim();
+      var list = [];
+      try { list = JSON.parse(sessionStorage.getItem('hive-system-alerts-dismissed') || '[]'); } catch (_) { list = []; }
+      if (list.indexOf(id) === -1) list.push(id);
+      sessionStorage.setItem('hive-system-alerts-dismissed', JSON.stringify(list));
+      var last = window._lastStatus;
+      renderSystemAlerts((last && last.systemAlerts) || []);
     }
 
     async function dismissSystemAlert(id) {
@@ -45742,7 +45790,7 @@ function burnAreaChart() {
           ? `<span title="unknown exact price — tier estimate for this sandbox's model">~${fmtUSD(a.usd)}</span>`
           : fmtUSD(a.usd);
         return `<tr>
-          <td class="cmodel">${esc(a.name || 'unknown')}</td>
+          <td class="cmodel">${esc(a.name || 'unknown')}${costPRAttributionBadge(a)}</td>
           <td class="cnum">${fmtTokens(a.input)}</td>
           <td class="cnum">${fmtTokens(a.output)}</td>
           <td class="cnum">${usdCell}</td>
@@ -45804,7 +45852,7 @@ function burnAreaChart() {
           : '<td class="ctime">—</td>';
         return `<tr>
           <td class="csession" title="${esc(sn.session_id || '')}">${esc(shortId(sn.session_id))}</td>
-          <td class="cmodel">${esc(sn.agent || 'unknown')}</td>
+          <td class="cmodel">${esc(sn.agent || 'unknown')}${costPRAttributionBadge(sn)}</td>
           <td class="cmodel">${esc(sn.model || '—')}</td>
           ${timeCell}
           <td class="cnum">${fmtTokens(sn.input)}</td>
@@ -45950,6 +45998,15 @@ function burnAreaChart() {
       } catch (e) { /* transient — keep the last good attribution */ }
     }
 
+    // ADR-0027 P3 (#21095): a row the collector measured only on the wire has
+    // no transcript timing, so its spend is agent-level and is never placed
+    // against a PR or repo. Label it so the row is not read as PR-attributed.
+    const COST_WIRE_ONLY_LABEL = 'agent-level, no PR attribution';
+    function costPRAttributionBadge(row) {
+      if (!row || row.pr_attribution !== 'none') return '';
+      return ` <span class="cost-badge wire" title="Measured on the wire by the proxy; no readable transcript. Counted in the total at agent level and never attributed to a PR or repo (see the wire-only row of cost by repo).">${COST_WIRE_ONLY_LABEL}</span>`;
+    }
+
     // Render a single row of the by-repo table. usd is a POINTER server-side:
     // null means "no attributable cost", which is NOT $0.00 — a repo can be
     // busy and still show — when its spend could not be placed in time. Render
@@ -45987,8 +46044,17 @@ function burnAreaChart() {
       });
       const unsup = costRepoRowHtml(rc.backend_unsupported || { repo: 'backend_unsupported', usd: null }, {
         muted: true, label: 'backend unsupported',
-        title: 'Copilot and bob record no per-message timing, so their spend cannot be placed against a repo. This spend is REAL — it is not missing, it is not attributable.'
+        title: 'Historical Copilot session totals and bob sessions record no per-message timing, so their spend cannot be placed against a repo. This spend is REAL — it is not missing, it is not attributable. Usage measured only on the wire is shown in the wire-only row instead.'
       });
+      // wire_only (#21095) renders only when it holds usage: it exists only on
+      // hives with the wire ledger on, and is agent-level spend that is neither
+      // placed on a repo nor unattributed.
+      const wireOnly = (rc.wire_only && Number(rc.wire_only.tokens) > 0)
+        ? costRepoRowHtml(rc.wire_only, {
+          muted: true, label: `wire-only (${COST_WIRE_ONLY_LABEL})`,
+          title: 'Usage the proxy measured on the wire for agents with no readable transcript. It is in the total, owned by a known agent, and has no per-message timing to place against a repo or PR.'
+        })
+        : '';
       const total = Number(rc.total_tokens) || 0;
       const rate = total > 0 ? Math.round((Number(rc.attributed_tokens) || 0) / total * 100) : null;
       const windowTxt = rc.window_hours
@@ -46004,7 +46070,7 @@ function burnAreaChart() {
         <div class="cost-disclaimer" style="margin:var(--sp-2) var(--sp-0) var(--sp-4)">Known bias — an agent that investigates repo A, finds nothing to file, then files on repo B bills <em>all</em> of A's investigation to B. That is this method's failure mode, not a rounding error: treat a repo's figure as an upper bound when a neighbouring repo shows activity but little cost. A row showing "—" means unobserved, not free. Not a bill.</div>
         <table class="cost-table table-compact">
           <thead><tr><th>repo</th><th style="text-align:center">sandboxes</th><th style="text-align:right">tokens</th><th style="text-align:right">est. $</th></tr></thead>
-          <tbody>${rows || '<tr><td class="text-muted" colspan="4">no attributable repo cost yet</td></tr>'}${unattr}${unsup}</tbody>
+          <tbody>${rows || '<tr><td class="text-muted" colspan="4">no attributable repo cost yet</td></tr>'}${unattr}${unsup}${wireOnly}</tbody>
         </table>
         </div>
       </div>`;
@@ -48683,7 +48749,7 @@ function burnAreaChart() {
       const scope = evWindowLabel() + (dto.repo ? ` · ${dto.repo}` : '');
       const windowHint = Number(dto.n) > 0 ? '' : evWindowHint(dto);
       card.setAttribute('aria-busy', evFetch ? 'true' : 'false');
-      card.innerHTML = `<div class="prt-head"><div class="lc-window">🔬 Evidence · ${escapeHtml(scope)}<span class="ev-n" title="PRs (latest evidence bundle per PR) in this window">n=${Number(dto.n) || 0} PRs</span></div>${evWindowControls()}</div>`
+      card.innerHTML = `<div class="prt-head"><div class="lc-window">🔬 Evidence · ${escapeHtml(scope)}${evHeadHelpMark()}<span class="ev-n" title="PRs (latest evidence bundle per PR) in this window">n=${Number(dto.n) || 0} PRs</span></div>${evWindowControls()}</div>`
         + evStatusHtml(true)
         + (windowHint ? `<div class="ev-note ev-window-hint">No PRs opened in this window${escapeHtml(windowHint)}.</div>` : '')
         + evPanel('outcome-by-author', 'Outcome by author kind', outcomeN, evOutcomesSvg(outcomes) + evOutcomesByModelHtml(dto.outcomes_by_author_model) + evControlArmHtml(dto.control_arm),
@@ -48707,6 +48773,13 @@ function burnAreaChart() {
           'Shadow mode only records; no merge was held or blocked. Closed-without-merge is known only from backfilled records and the review-outcome ledger; a PR with no recorded outcome is shown as unknown rather than as open, and a revert only shows once the reverting PR is linked. Merged is not the same as correct.');
     }
 
+    // The card's "?" help mark, the same mark every section header carries:
+    // hover for one line, click for "How to read the Evidence card".
+    function evHeadHelpMark() {
+      return settingHelpMark('review-evidence', 'how-to-read-the-evidence-card', 'Evidence',
+        'What the review evidence recorded for pull requests in this window: how they landed, how well reviewers judged them, and whether the gates held. Each panel’s ⓘ explains that panel.'
+        + `<span class="section-help-tip-action">${DASHBOARD_HELP_CLICK_LINE}</span>`);
+    }
     // The selection a response answers: window query plus repo filter.
     function evSelectionKey() {
       return evWindowQuery() + '|' + (prtRepo || '');
@@ -48747,7 +48820,7 @@ function burnAreaChart() {
       if (!card) return;
       const scope = evWindowLabel() + (prtRepo ? ` · ${prtRepo}` : '');
       card.setAttribute('aria-busy', evFetch ? 'true' : 'false');
-      card.innerHTML = `<div class="prt-head"><div class="lc-window">🔬 Evidence · ${escapeHtml(scope)}</div>${evWindowControls()}</div>`
+      card.innerHTML = `<div class="prt-head"><div class="lc-window">🔬 Evidence · ${escapeHtml(scope)}${evHeadHelpMark()}</div>${evWindowControls()}</div>`
         + (evStatusHtml(false) || `<div class="ev-status ev-status-loading" role="status"><span class="ev-spinner" aria-hidden="true"></span>Loading evidence for this window…</div>`);
     }
     function retryEvidenceSummary() {
@@ -49163,6 +49236,8 @@ function burnAreaChart() {
 
     // GitHub auth health — sticky banner when 401
     const GH_AUTH_POLL_MS = 30000;
+    const GH_AUTH_ALERT_DISMISSED_KEY = 'hive-gh-auth-alert-dismissed';
+    const GH_RATE_ALERT_DISMISSED_KEY = 'hive-gh-rate-alert-dismissed';
     async function checkGhAuth() {
       try {
         const res = await fetch('/api/gh-auth');
@@ -49170,10 +49245,23 @@ function burnAreaChart() {
         const el = document.getElementById('gh-auth-alert');
         if (data.ok) {
           el.className = 'gh-auth-alert';
+          sessionStorage.removeItem(GH_AUTH_ALERT_DISMISSED_KEY);
+        } else if (sessionStorage.getItem(GH_AUTH_ALERT_DISMISSED_KEY)) {
+          el.className = 'gh-auth-alert';
         } else {
           el.className = 'gh-auth-alert active';
         }
       } catch (_) { /* dashboard unreachable — different problem */ }
+    }
+    function dismissGhAuthAlert() {
+      sessionStorage.setItem(GH_AUTH_ALERT_DISMISSED_KEY, '1');
+      const el = document.getElementById('gh-auth-alert');
+      if (el) el.className = 'gh-auth-alert';
+    }
+    function dismissGhRateAlert() {
+      sessionStorage.setItem(GH_RATE_ALERT_DISMISSED_KEY, '1');
+      const el = document.getElementById('gh-rate-alert');
+      if (el) { el.className = 'gh-rate-alert'; setIfChanged(el, ''); }
     }
     dashboardScheduleWork('gh-auth-banner', checkGhAuth).catch(console.error);
     dashboardSetInterval('gh-auth-banner', checkGhAuth, GH_AUTH_POLL_MS);
@@ -49212,6 +49300,12 @@ function burnAreaChart() {
       if (active.length === 0 && activePullbacks.length === 0) {
         el.className = 'gh-rate-alert';
         setIfChanged(el, '');
+        sessionStorage.removeItem(GH_RATE_ALERT_DISMISSED_KEY);
+        return;
+      }
+      if (sessionStorage.getItem(GH_RATE_ALERT_DISMISSED_KEY)) {
+        el.className = 'gh-rate-alert';
+        setIfChanged(el, '');
         return;
       }
       el.className = 'gh-rate-alert active';
@@ -49243,7 +49337,9 @@ function burnAreaChart() {
           ⏸ Pullback (${esc(p.cli || '?')}): paused <strong>${esc(paused)}</strong> — resumes in ${remainMin}m${resetStr}
         </div>`;
       }).join('');
-      setIfChanged(el, `<div class="gh-rate-alert-title">GitHub API Rate Limit (${active.length} agent${active.length > 1 ? 's' : ''})</div>${items}${pullbackHtml}`);
+      const hint = '<div class="gh-rate-alert-hint">Agents resume on their own when the quota resets; no action is needed unless this persists.</div>';
+      const dismiss = '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="dismissGhRateAlert" title="Dismiss until the rate limit clears">Dismiss</button>';
+      setIfChanged(el, `<div class="gh-rate-alert-title">GitHub API Rate Limit (${active.length} agent${active.length > 1 ? 's' : ''}) ${dismiss}</div>${items}${hint}${pullbackHtml}`);
       stopSystemAlertLinkClicks(el);
     }
 
@@ -57732,10 +57828,13 @@ function burnAreaChart() {
         '<div class="meetings-settings-grid">' +
         '<label class="muted-note inbox-field">Vexa gateway URL<input class="kb-search-box mt-2" type="url" data-meetings-setting="vexa_url" placeholder="https://vexa.example.org" autocomplete="off" value="' + escapeHtml(s.vexa_url || '') + '"></label>' +
         '<label class="muted-note inbox-field">Vexa tenant key ' + (s.vexa_key_set ? '(set)' : '(not set)') + '<input class="kb-search-box mt-2" type="password" data-meetings-setting="vexa_api_key" placeholder="leave blank to keep" autocomplete="new-password"></label>' +
+        '<label class="muted-note inbox-field">Transcription service URL' + (s.transcribe_url_env_override ? ' (set by HIVE_MEETINGS_TRANSCRIBE_URL; env overrides this)' : '') + '<input class="kb-search-box mt-2" type="url" data-meetings-setting="transcribe_url" placeholder="http://vexa-transcription.meetings.svc.cluster.local:8000" autocomplete="off" value="' + escapeHtml(s.transcribe_url || '') + '"></label>' +
+        '<label class="muted-note inbox-field">TTS service URL' + (s.tts_url_env_override ? ' (set by HIVE_MEETINGS_TTS_URL; env overrides this)' : '') + '<input class="kb-search-box mt-2" type="url" data-meetings-setting="tts_url" placeholder="http://vexa-tts.meetings.svc.cluster.local:8880" autocomplete="off" value="' + escapeHtml(s.tts_url || '') + '"></label>' +
+        '<label class="muted-note inbox-field">Web search (SearXNG) URL' + (s.persona_searxng_url_env_override ? ' (set by HIVE_MEETINGS_PERSONA_SEARXNG_URL; env overrides this)' : '') + '<input class="kb-search-box mt-2" type="url" data-meetings-setting="persona_searxng_url" placeholder="http://searxng.meetings.svc.cluster.local:8080" autocomplete="off" value="' + escapeHtml(s.persona_searxng_url || '') + '"></label>' +
         '<label class="muted-note inbox-field">Discord bot token ' + (s.discord_token_set ? '(set)' : '(not set, optional)') + '<input class="kb-search-box mt-2" type="password" data-meetings-setting="discord_token" placeholder="leave blank to keep" autocomplete="new-password"></label>' +
         '<label class="muted-note inbox-field">Transcription token ' + (s.transcribe_token_set ? '(set)' : '(not set, needed for Discord)') + '<input class="kb-search-box mt-2" type="password" data-meetings-setting="transcribe_token" placeholder="leave blank to keep" autocomplete="new-password"></label>' +
         '<label class="muted-note inbox-field">TTS token ' + (s.tts_token_set ? '(set)' : '(not set, needed for Discord speech)') + '<input class="kb-search-box mt-2" type="password" data-meetings-setting="tts_token" placeholder="leave blank to keep" autocomplete="new-password"></label></div>' +
-        '<p class="muted-xs" data-meetings-setting="discord_hint">Discord needs three things: the Discord bot token, the transcribe URL (<code>meetings.transcribe_url</code> or <code>HIVE_MEETINGS_TRANSCRIBE_URL</code>; where the shared service runs in the same cluster, the in-cluster <code>http://vexa-transcription.meetings.svc.cluster.local:8000</code>) and the transcription token. Transcribe URL now: ' +
+        '<p class="muted-xs" data-meetings-setting="discord_hint">These URLs are saved in <code>hive.yaml</code> on the /data volume, so they survive image upgrades and a re-provisioned Deployment. A deployment env var (<code>HIVE_MEETINGS_TRANSCRIBE_URL</code> etc.) overrides the saved value; remove it after saving here so the YAML is authoritative. Discord needs three things: the Discord bot token, the transcribe URL (<code>meetings.transcribe_url</code> or <code>HIVE_MEETINGS_TRANSCRIBE_URL</code>; where the shared service runs in the same cluster, the in-cluster <code>http://vexa-transcription.meetings.svc.cluster.local:8000</code>) and the transcription token. Transcribe URL now: ' +
         (eff['meetings.transcribe_url'] ? '<code>' + escapeHtml(eff['meetings.transcribe_url']) + '</code>' : 'not set') + '. Discord speech also needs the TTS URL (<code>meetings.tts_url</code> or <code>HIVE_MEETINGS_TTS_URL</code>; in-cluster <code>http://vexa-tts.meetings.svc.cluster.local:8880</code>) and the TTS token. TTS URL now: ' +
         (eff['meetings.tts_url'] ? '<code>' + escapeHtml(eff['meetings.tts_url']) + '</code>' : 'not set') + '.</p>' +
         '<details class="mt-4"><summary class="muted-xs">Other meetings settings (hive.yaml or HIVE_MEETINGS_* env)</summary><table class="meetings-effective">' + rows + '</table></details>' +
@@ -57760,7 +57859,10 @@ function burnAreaChart() {
 
     async function meetingsSaveSettings() {
       const errEl = meetingsSetting('error');
-      const body = { enabled: !!(meetingsSetting('enabled') || {}).checked, vexa_url: ((meetingsSetting('vexa_url') || {}).value || '').trim() };
+      const body = { enabled: !!(meetingsSetting('enabled') || {}).checked, vexa_url: ((meetingsSetting('vexa_url') || {}).value || '').trim(),
+        transcribe_url: ((meetingsSetting('transcribe_url') || {}).value || '').trim(),
+        tts_url: ((meetingsSetting('tts_url') || {}).value || '').trim(),
+        persona_searxng_url: ((meetingsSetting('persona_searxng_url') || {}).value || '').trim() };
       const key = ((meetingsSetting('vexa_api_key') || {}).value || '').trim();
       const tok = ((meetingsSetting('discord_token') || {}).value || '').trim();
       const tx = ((meetingsSetting('transcribe_token') || {}).value || '').trim();
@@ -58692,6 +58794,8 @@ function burnAreaChart() {
         '<div class="meetings-settings-grid">' + types + '</div>' +
         '<label>Default repo<select class="kb-search-box mt-2" data-ma-actions="default_repo">' + repoOpts + '</select></label>' +
         '<label class="inbox-toggle"><input type="checkbox" data-ma-actions="auto_knowledge"' + ((a.auto_approve || {}).knowledge ? ' checked' : '') + '> Save knowledge notes without approval (issues, RFCs and Spek sessions always wait)</label>' +
+        '<label class="inbox-toggle"><input type="checkbox" data-ma-actions="spek_jam"' + (a.spek_jam ? ' checked' : '') + '> Run approved Spek sessions as shared jam sessions: the room watches the session live in Sessions, Betty relays its turns into the meeting and answers back into it (needs Sessions on)</label> ' +
+        yamlHint('meetings.persona.actions.spek_jam') + ' ' + yamlHint('meetings.persona.actions.spek_jam_vendor') +
         env + '<div class="hive-dialog-error" role="alert" data-ma-actions-error></div>' +
         '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="maSaveActions">Save action requests</button></section>';
     }
@@ -58703,7 +58807,8 @@ function burnAreaChart() {
         enabled: !!(q('[data-ma-actions="enabled"]') || {}).checked,
         types: types,
         default_repo: (q('[data-ma-actions="default_repo"]') || {}).value || '',
-        auto_approve: { knowledge: !!(q('[data-ma-actions="auto_knowledge"]') || {}).checked }
+        auto_approve: { knowledge: !!(q('[data-ma-actions="auto_knowledge"]') || {}).checked },
+        spek_jam: !!(q('[data-ma-actions="spek_jam"]') || {}).checked
       };
     }
 
@@ -63440,14 +63545,14 @@ function burnAreaChart() {
       return usd + ' at gateway prices (estimate from token counts).';
     }
 
-    // Shared loader. The headroom endpoint is owner-only and the fetch
-    // wrapper drops a stored token on any 401/403 from /api/, so nothing is
-    // fetched until the viewer is known to be the owner. The endpoint serves
-    // stored readings: polling it never triggers a measurement.
+    // Shared loader. The headroom endpoint is write-tier (read-write and up)
+    // and the fetch wrapper drops a stored token on any 401/403 from /api/,
+    // so nothing is fetched until the viewer has write access. The endpoint
+    // serves stored readings: polling it never triggers a measurement.
     let _subscriptionGaugeData = null;
     const SUBSCRIPTION_GAUGE_POLL_MS = 60000;
     function subscriptionGaugeOwner() {
-      return typeof dashboardRoleAtLeast === 'function' && dashboardRoleAtLeast(window._hiveRole || 'read', 'owner');
+      return typeof dashboardRoleAtLeast === 'function' && dashboardRoleAtLeast(window._hiveRole || 'read', 'read-write');
     }
     function subscriptionGaugeOverviewEnabled() {
       try { return typeof overviewChartsState !== 'function' || overviewChartsState().showUsageGauge !== false; } catch (e) { return true; }
@@ -64016,17 +64121,23 @@ function burnAreaChart() {
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
       const login = typeof raw.login === 'string' ? raw.login.trim() : '';
       const id = typeof raw.id === 'string' ? raw.id.trim() : '';
-      const method = raw.method === 'api-key' ? 'api-key' : '';
+      const method = raw.method === 'api-key' || raw.method === 'auth-broker' ? raw.method : '';
+      const broker = method === 'auth-broker' && typeof raw.broker === 'string' ? raw.broker.trim() : '';
       if (!login && !id && !method) return null;
-      return { login: login, id: id, method: method };
+      return { login: login, id: id, method: method, broker: broker };
     }
 
-    // accountIdentityText: "owner@example.com (ID 8f3c...)", or "API key (no
-    // account login)" for a key sign-in. '' when there is nothing to show.
+    // accountIdentityText: "owner@example.com (ID 8f3c...)", "API key (no
+    // account login)" for a key sign-in, or "account held by the auth broker
+    // at broker.example:8765" when a credential broker holds the sign-in. ''
+    // when there is nothing to show.
     function accountIdentityText(raw) {
       const a = accountIdentityClean(raw);
       if (!a) return '';
-      if (!a.login && !a.id) return 'API key (no account login)';
+      if (!a.login && !a.id) {
+        if (a.method === 'auth-broker') return 'account held by the auth broker' + (a.broker ? ' at ' + a.broker : '');
+        return 'API key (no account login)';
+      }
       if (!a.login) return 'ID ' + a.id;
       return a.login + (a.id ? ' (ID ' + a.id + ')' : '');
     }
@@ -64059,6 +64170,23 @@ function burnAreaChart() {
       }
     }
 
+    // gatewayIdentityText (#20967): a gateway agent's route, "corp (openrouter),
+    // model anthropic/claude-sonnet-4 at openrouter.ai, key Team key, project
+    // p-1". Only the known display fields are used; '' when there is no name.
+    function gatewayIdentityText(raw) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return '';
+      const field = (k) => (typeof raw[k] === 'string' ? raw[k].trim() : '');
+      const name = field('name');
+      if (!name) return '';
+      const kind = field('kind');
+      let text = name + (kind && kind.toLowerCase() !== name.toLowerCase() ? ' (' + kind + ')' : '');
+      if (field('model')) text += ', model ' + field('model');
+      if (field('host')) text += ' at ' + field('host');
+      if (field('label')) text += ', key ' + field('label');
+      if (field('project')) text += ', project ' + field('project');
+      return text;
+    }
+
     // agentIdentityLineHtml is the agent card's identity line: the GitHub
     // account and the provider account this agent's backend spends.
     function agentIdentityLineHtml(name, data) {
@@ -64071,9 +64199,15 @@ function burnAreaChart() {
       if (gh) parts.push('GitHub: ' + gh);
       const acct = accountIdentityText(a.account);
       if (acct) {
-        const NAMES = { anthropic: 'Claude', github: 'Copilot', openai: 'Codex', google: 'Gemini', 'aws-kiro': 'Kiro', deepseek: 'DeepSeek' };
+        const NAMES = {
+          anthropic: 'Claude', github: 'Copilot', openai: 'Codex', google: 'Gemini', 'aws-kiro': 'Kiro', deepseek: 'DeepSeek',
+          goose: 'Goose', bob: 'Bob', opencode: 'OpenCode', aider: 'Aider', pi: 'Pi', kilo: 'Kilo', openhands: 'OpenHands', cline: 'Cline',
+          muse: 'Muse', omp: 'OMP',
+        };
         parts.push((NAMES[a.provider] || a.provider || 'Provider') + ': ' + acct);
       }
+      const gw = gatewayIdentityText(a.gateway);
+      if (gw) parts.push('Gateway: ' + gw);
       if (!parts.length) return '';
       return '<div class="agent-identity" title="Signed-in accounts this agent uses (visible to write access and above)">' + parts.map((p) => '<span class="agent-identity__item">' + esc(p) + '</span>').join('') + '</div>';
     }
@@ -72083,7 +72217,7 @@ function burnAreaChart() {
     // Resolves 'apply', 'failopen', { anchor } (Set it now) or false (Cancel).
     function acmmPreflightChoice(level, pack, unmet, notes) {
       const classifier = unmet.some(u => u && u.id === 'ioscan-classifier');
-      const items = unmet.map(u => `<li class="mt-2">${hiveDialogEscape(u.reason || u.id)}${u.settings ? ' <span class="text-muted">(' + hiveDialogEscape(u.settings) + ')</span>' : ''}${u.anchor ? ' <button type="button" class="hv-btn btn-secondary btn-sm acmm-pf-set" data-anchor="' + hiveDialogEscape(u.anchor) + '">Set it now</button>' : ''}</li>`).join('');
+      const items = unmet.map(u => `<li class="mt-2">${hiveDialogEscape(u.reason || u.id)}${u.settings ? ' <span class="text-muted">(' + hiveDialogEscape(u.settings) + ')</span>' : ''}${u.url ? ' <a class="text-accent" href="' + hiveDialogEscape(u.url) + '" target="_blank" rel="noopener">Open installation settings ↗</a>' : ''}${u.anchor ? ' <button type="button" class="hv-btn btn-secondary btn-sm acmm-pf-set" data-anchor="' + hiveDialogEscape(u.anchor) + '">Set it now</button>' : ''}</li>`).join('');
       // The body is white-space: pre-wrap, so it is built without layout whitespace.
       const body = [
         `<div>L${hiveDialogEscape(level)} needs settings this hive has not configured yet:</div>`,
@@ -74364,6 +74498,7 @@ function burnAreaChart() {
     // Human-facing badge label + accent color per kind.
     const GATEWAY_KIND_META = {
       openrouter: { label: 'OpenRouter', color: 'var(--cyan)' },
+      groq:       { label: 'Groq',       color: 'var(--orange, #fb923c)' },
       litellm:    { label: 'LiteLLM',    color: 'var(--accent)' },
       vllm:       { label: 'vLLM',       color: 'var(--green)' },
       'llm-d':    { label: 'llm-d',      color: 'var(--purple, #a78bfa)' },
@@ -76498,6 +76633,7 @@ function burnAreaChart() {
             </div>
           </div>
           ${roRow('Announcement ID', 'hub.contribute_announcement.id', shown(ann.id), 'minted by the dashboard whenever the text changes, so dismissed banners reappear')}
+          ${roRow('Announcement author', 'hub.contribute_announcement.set_by', shown(ann.set_by), 'managed by the hive; do not edit by hand. Records the GitHub login of the person who last changed the text.')}
         </div>
         <div class="card-inset mt-5">
           <div class="settings-subsection-title">Snapshots, upgrades and telemetry</div>
@@ -82164,7 +82300,7 @@ function burnAreaChart() {
     // store (the model must exist and compile) and the tracker picks the new
     // columns up on its next poll.
     const WORKFLOW_DEFAULT_KEY = 'hive-default@1';
-    const _workflowState = { loaded: false, loading: null, enabled: false, workflows: [], bindings: [], dispatch: [], agents: [] };
+    const _workflowState = { loaded: false, loading: null, enabled: false, workflows: [], bindings: [], dispatch: [], agents: [], retry: null };
 
     function workflowKey(name, version) { return (name || '') + '@' + (version || ''); }
 
@@ -82229,7 +82365,7 @@ function burnAreaChart() {
       const flag = _workflowState.enabled || !bound
         ? ''
         : '<span class="rt-inherit wf-derivation-off" title="workflow.enabled is off: the binding is recorded and the monitor shows the model\'s columns, but stage derivation still runs the built-in engine. Turn on &quot;Derive stages from bound models&quot; on Settings → Workflows.">columns only — turn on derivation in Workflows</span>';
-      return `<div class="config-list-item ld-sub" data-wf-repo="${esc(repo)}"><label class="rt-check wf-repo-binding" title="Which workflow model this repository follows (hivecommons/hive#17620). hive-default is the built-in lifecycle; a custom model changes the monitor's columns and, when workflow.enabled is on, how stages are derived.">Workflow <select class="wf-repo-select" ${locked ? 'disabled' : ''} data-change-action="setRepoWorkflow" data-arg0="${esc(repo)}" data-arg-types="s,v">${options}</select></label>${flag}${bound ? `<span class="rt-inherit" title="Bound to ${esc(current)}">bound</span>` : '<span class="rt-inherit">default</span>'}</div>${bound ? renderRepoWorkflowProfileRows(repo, workflowDispatchProfilesFor(bound, _workflowState.dispatch), _workflowState.agents, locked) : ''}${bound && _workflowState.bindings[0] && _workflowState.bindings[0].repo === bound.repo ? renderWorkflowStickyLabelRow(_workflowState.stickyLabelRemoval !== false, locked) : ''}`;
+      return `<div class="config-list-item ld-sub" data-wf-repo="${esc(repo)}"><label class="rt-check wf-repo-binding" title="Which workflow model this repository follows (hivecommons/hive#17620). hive-default is the built-in lifecycle; a custom model changes the monitor's columns and, when workflow.enabled is on, how stages are derived.">Workflow <select class="wf-repo-select" ${locked ? 'disabled' : ''} data-change-action="setRepoWorkflow" data-arg0="${esc(repo)}" data-arg-types="s,v">${options}</select></label>${flag}${bound ? `<span class="rt-inherit" title="Bound to ${esc(current)}">bound</span>` : '<span class="rt-inherit">default</span>'}</div>${bound ? renderRepoWorkflowProfileRows(repo, workflowDispatchProfilesFor(bound, _workflowState.dispatch), _workflowState.agents, locked) : ''}${bound && workflowRetryRowRepo(_workflowState.bindings, _workflowState.dispatch) === bound.repo ? renderWorkflowHandoffRetryRow(_workflowState.retry, locked) : ''}${bound && _workflowState.bindings[0] && _workflowState.bindings[0].repo === bound.repo ? renderWorkflowStickyLabelRow(_workflowState.stickyLabelRemoval !== false, locked) : ''}`;
     }
 
     // Which hive agent fills each profile the bound model hands items to
@@ -82241,16 +82377,18 @@ function burnAreaChart() {
     // declined) and `agents` (who can be pinned).
     function workflowDispatchApply(data) {
       _workflowState.dispatch = Array.isArray(data && data.dispatch) ? data.dispatch : [];
-      _workflowState.agents = Array.isArray(data && data.agents) ? data.agents : [];
+      if (data && Array.isArray(data.agents)) _workflowState.agents = data.agents;
+      if (data && data.handoff_retry) _workflowState.retry = data.handoff_retry;
       if (data && typeof data.sticky_label_removal === 'boolean') _workflowState.stickyLabelRemoval = data.sticky_label_removal;
     }
 
     // Sticky label removal (workflow.sticky_label_removal, hivecommons/hive#20979):
     // a whose-turn label a person removes stays off until the item's state
-    // changes or a new commit lands. Applies to every workflow repository.
+    // changes or a new commit lands, whichever happens first. Applies to every
+    // workflow repository.
     function renderWorkflowStickyLabelRow(on, locked) {
-      const tip = 'When someone removes a whose-turn label the workflow model put on an item, the hive leaves it off until the item\'s workflow state changes or a new commit is pushed, then works the label out again. Off: the hive puts a removed label back on its next pass. Stage labels (stage/*) and gates are not affected.';
-      return `<div class="config-list-item ld-sub wf-sticky-labels" data-wf-sticky-labels="${on ? 'on' : 'off'}"><label class="rt-check" title="${esc(tip)}"><input type="checkbox" ${on ? 'checked' : ''} ${locked ? 'disabled' : ''} data-change-action="setWorkflowStickyLabelRemoval" data-arg-types="c"> Keep a label a person removed off until the state changes or a new commit lands ${yamlHint('workflow.sticky_label_removal')}</label></div>`;
+      const tip = 'When someone removes a whose-turn label the workflow model put on an item, the hive leaves it off until the item\'s workflow state changes or a new commit is pushed, whichever happens first, then works the label out again. Off: the hive puts a removed label back on its next pass. Stage labels (stage/*) and gates are not affected.';
+      return `<div class="config-list-item ld-sub wf-sticky-labels" data-wf-sticky-labels="${on ? 'on' : 'off'}"><label class="rt-check" title="${esc(tip)}"><input type="checkbox" ${on ? 'checked' : ''} ${locked ? 'disabled' : ''} data-change-action="setWorkflowStickyLabelRemoval" data-arg-types="c"> Keep a label a person removed off until the state changes or a new commit lands, whichever comes first ${yamlHint('workflow.sticky_label_removal')}</label></div>`;
     }
 
     // Saves the switch through PUT /api/workflows/sticky-label-removal
@@ -82266,9 +82404,64 @@ function burnAreaChart() {
         if (!res.ok) throw new Error(await saveErrorMessage(res));
         const data = await res.json();
         _workflowState.stickyLabelRemoval = !!data.sticky_label_removal;
-        showToast(_workflowState.stickyLabelRemoval ? 'Removed labels now stay off until the state changes or a new commit lands' : 'The hive will put a removed label back');
+        showToast(_workflowState.stickyLabelRemoval ? 'Removed labels now stay off until the state changes or a new commit lands, whichever comes first' : 'The hive will put a removed label back');
       } catch (err) {
         showToast('Failed to save sticky label removal: ' + err.message, 'error');
+      }
+      renderConfigTab('Repos');
+    }
+
+    // Hand-off retries (workflow.dispatch.handoff_retry, hivecommons/hive#20877)
+    // are hive-wide, so the row is shown once: under the profiles of the
+    // first bound repository whose model hands items to a profile. Pure.
+    function workflowRetryRowRepo(bindings, dispatch) {
+      for (const b of (bindings || [])) {
+        if (workflowDispatchProfilesFor(b, dispatch).length) return b.repo;
+      }
+      return '';
+    }
+
+    // Pure: the hand-off retry row. retry is GET /api/workflows
+    // `handoff_retry`: the configured values (0 = default), `effective`,
+    // `defaults` and `limits`, durations in seconds; the row edits the waits
+    // in minutes.
+    function renderWorkflowHandoffRetryRow(retry, locked) {
+      if (!retry) return '';
+      const def = retry.defaults || {};
+      const lim = retry.limits || {};
+      const eff = retry.effective || {};
+      const mins = s => (s ? String(Math.round(Number(s) / 60)) : '');
+      const field = (key, label, value, placeholder, max, yaml) =>
+        `<label class="rt-check">${esc(label)} <input type="number" class="wf-retry-input" min="0" max="${esc(String(max || ''))}" step="1" value="${esc(value)}" placeholder="${esc(placeholder)}" ${locked ? 'disabled' : ''} data-change-action="setWorkflowHandoffRetry" data-arg0="${esc(key)}" data-arg-types="s,v"> ${yamlHint(yaml)}</label>`;
+      const tip = 'When a hand-off is not started, the hive hands the item to another agent that may do the work. When no other agent qualifies it hands it back to the same agent after a wait that doubles every attempt, never while the agent is paused or the item carries a hold or needs-human label. After the last attempt it labels the item needs-human with one comment and stops; Send to the profile on the item\'s row starts the count over. Empty uses the default.';
+      return `<div class="config-list-item ld-sub wf-handoff-retry" data-wf-handoff-retry="1"><span class="rt-inherit">Hand-off retries (every workflow repository) ${settingHelpMark('design/workflow-models', 'hand-off-retries', 'Hand-off retries', esc(tip))}</span>` +
+        field('max_attempts', 'Attempts in all', retry.max_attempts ? String(retry.max_attempts) : '', String(def.max_attempts || ''), lim.max_attempts, 'workflow.dispatch.handoff_retry.max_attempts') +
+        field('cooldown_s', 'First wait (minutes)', mins(retry.cooldown_s), mins(def.cooldown_s), Math.floor(Number(lim.cooldown_s || 0) / 60), 'workflow.dispatch.handoff_retry.cooldown_s') +
+        field('max_cooldown_s', 'Longest wait (minutes)', mins(retry.max_cooldown_s), mins(def.max_cooldown_s), Math.floor(Number(lim.max_cooldown_s || 0) / 60), 'workflow.dispatch.handoff_retry.max_cooldown_s') +
+        `<span class="rt-inherit" data-wf-retry-effective="1">in effect: ${esc(String(eff.max_attempts || ''))} attempts, first wait ${esc(mins(eff.cooldown_s))} min, longest ${esc(mins(eff.max_cooldown_s))} min</span></div>`;
+    }
+
+    // Saves one hand-off retry field through PUT /api/workflows/dispatch/retry
+    // (owner-only, audited). Waits are typed in minutes and stored in seconds;
+    // an empty field goes back to the default.
+    async function setWorkflowHandoffRetry(field, value) {
+      if (!dashboardRoleAtLeast(window._hiveRole || 'read', 'owner')) {
+        showToast('Owner role is required to change hand-off retries.', 'error');
+        renderConfigTab('Repos');
+        return;
+      }
+      const cur = _workflowState.retry || {};
+      const body = { max_attempts: Number(cur.max_attempts || 0), cooldown_s: Number(cur.cooldown_s || 0), max_cooldown_s: Number(cur.max_cooldown_s || 0) };
+      const n = String(value || '').trim() === '' ? 0 : Math.max(0, Math.floor(Number(value)));
+      if (!Number.isFinite(n)) { showToast('Enter a whole number, or leave it empty for the default.', 'error'); renderConfigTab('Repos'); return; }
+      body[field] = field === 'max_attempts' ? n : n * 60;
+      try {
+        const res = await fetch('/api/workflows/dispatch/retry', { method: 'PUT', headers: _inceptionAuthHeaders(), body: JSON.stringify(body) });
+        if (!res.ok) throw new Error(await saveErrorMessage(res));
+        workflowDispatchApply(await res.json());
+        showToast('Hand-off retries saved');
+      } catch (err) {
+        showToast('Failed to save hand-off retries: ' + err.message, 'error');
       }
       renderConfigTab('Repos');
     }
@@ -82393,7 +82586,12 @@ function burnAreaChart() {
       if (h && h.stale) {
         return 'Earlier hand-off of ' + ref + ' (stale): ' + reason + '. ' + origin + ' A newer hand-off of this item exists, so this is history, not its state now.';
       }
-      return 'Hand-off of ' + ref + ' not started: ' + reason + '. ' + origin + ' ' + (h && h.retrying ? 'The hive hands it to another agent that may do the work, if there is one.' : 'It waits for an owner: use Send to ' + String(profile) + ' on the item\'s row in the Activity Monitor.');
+      // What happens next comes from the server when it says (retries back to
+      // the same agent, the park, hivecommons/hive#20877); what the agent last
+      // showed is already scrubbed and bounded there.
+      const next = h && h.next ? 'Next: ' + String(h.next) + '.' : (h && h.retrying ? 'The hive hands it to another agent that may do the work, if there is one.' : 'It waits for an owner: use Send to ' + String(profile) + ' on the item\'s row in the Activity Monitor.');
+      const shown = h && h.last_output ? ' The agent last showed: ' + String(h.last_output).replace(/\s+/g, ' ') : '';
+      return 'Hand-off of ' + ref + ' not started: ' + reason + '. ' + origin + ' ' + next + shown;
     }
 // Settings → Workflows (hivecommons/hive#17620, RFC phase 3).
     //
@@ -96434,8 +96632,12 @@ function burnAreaChart() {
       if (!strip || !strip.dataset || strip.dataset.stripScrollWired) return;
       strip.dataset.stripScrollWired = '1';
       let pinned = true;
-      const pin = () => { if (pinned) strip.scrollLeft = strip.scrollWidth; };
-      strip.addEventListener('scroll', () => { pinned = topbarStripAtEnd(strip); }, { passive: true });
+      // Flag a strip scrolled away from its start so CSS can fade the left
+      // edge: a chip cut by that edge then reads as "more this way", not as
+      // an empty pill.
+      const markStart = () => { strip.dataset.overflowStart = (strip.scrollLeft || 0) > TOPBAR_STRIP_END_EPS ? 'true' : 'false'; };
+      const pin = () => { if (pinned) strip.scrollLeft = strip.scrollWidth; markStart(); };
+      strip.addEventListener('scroll', () => { pinned = topbarStripAtEnd(strip); markStart(); }, { passive: true });
       if (typeof ResizeObserver === 'function') new ResizeObserver(pin).observe(strip);
       if (typeof MutationObserver === 'function') new MutationObserver(pin).observe(strip, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['hidden', 'style', 'class'] });
       if (window.addEventListener) window.addEventListener('resize', pin, { passive: true });

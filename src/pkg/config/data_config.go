@@ -1,5 +1,37 @@
 package config
 
+// DataConfig is the data: block of hive.yaml. It moved here from config.go
+// unchanged when the janitor block was added (hivecommons/hive#20927).
+type DataConfig struct {
+	MetricsDir         string `yaml:"metrics_dir"`
+	LogsDir            string `yaml:"logs_dir"`
+	ClaudeSessionsDir  string `yaml:"claude_sessions_dir"`
+	CopilotSessionsDir string `yaml:"copilot_sessions_dir"`
+	BobSessionsDir     string `yaml:"bob_sessions_dir"`
+	AgentsDir          string `yaml:"agents_dir"`
+	// NousDir is the durable root for Nous (Experiment Lab) state:
+	// governor ledger and principles, baseline snapshots and the dashboard
+	// panel configuration (#11694). Default /data/nous; HIVE_NOUS_DATA_DIR
+	// overrides it at runtime.
+	NousDir string `yaml:"nous_dir,omitempty"`
+	// WorkflowsDir is the durable root for stored workflow models
+	// (hivecommons/hive#17620); models live under <dir>/workflows. Empty
+	// means the hive data dir (/data); HIVE_WORKFLOWS_DATA_DIR overrides.
+	WorkflowsDir string `yaml:"workflows_dir,omitempty"`
+
+	// SessionRetentionDays is how many days of CLI session-state directories to
+	// keep. Session directories are created per CLI invocation and were never
+	// deleted, so they grow without bound on the shared /data PVC.
+	//
+	// Pointer so an explicit 0 (disable pruning) is distinguishable from the
+	// key being absent (apply the default).
+	SessionRetentionDays *int `yaml:"session_retention_days,omitempty"`
+
+	// Janitor tunes the periodic /data janitor (pkg/datajanitor). Absent
+	// means every default applies; see docs/data-janitor.md.
+	Janitor *DataJanitorConfig `yaml:"janitor,omitempty" json:"janitor,omitempty"`
+}
+
 // DataJanitorConfig is data.janitor in hive.yaml. Every field is optional.
 // Pointer fields distinguish an explicit 0 (disable that rule or the guard)
 // from an absent key (use the default). Defaults live in pkg/datajanitor.
@@ -25,7 +57,20 @@ type DataJanitorConfig struct {
 
 	// SizeGuardPercent is the /data fill level that triggers an immediate
 	// run and a warning. 0 disables the guard.
-	SizeGuardPercent         *int `yaml:"size_guard_percent,omitempty" json:"size_guard_percent,omitempty"`
+	SizeGuardPercent *int `yaml:"size_guard_percent,omitempty" json:"size_guard_percent,omitempty"`
+	// SizeGuardFiles is the /data file count that triggers an immediate
+	// emergency run and a warning. 0 disables the file-count guard. Env
+	// HIVE_DATA_JANITOR_SIZE_GUARD_FILES overrides.
+	SizeGuardFiles *int `yaml:"size_guard_files,omitempty" json:"size_guard_files,omitempty"`
+	// EmergencyCacheRetentionDays replaces cache_retention_days in a run the
+	// guard triggered, when shorter.
+	EmergencyCacheRetentionDays *int `yaml:"emergency_cache_retention_days,omitempty" json:"emergency_cache_retention_days,omitempty"`
+	// DeleteBatchFiles and DeletePauseMillis throttle deletion: after every
+	// batch of files the janitor sleeps, so a mass prune does not saturate
+	// CephFS. A pause of 0 turns throttling off. Env
+	// HIVE_DATA_JANITOR_DELETE_BATCH_FILES / _DELETE_PAUSE_MS override.
+	DeleteBatchFiles         *int `yaml:"delete_batch_files,omitempty" json:"delete_batch_files,omitempty"`
+	DeletePauseMillis        *int `yaml:"delete_pause_ms,omitempty" json:"delete_pause_ms,omitempty"`
 	SizeGuardCheckMinutes    int  `yaml:"size_guard_check_minutes,omitempty" json:"size_guard_check_minutes,omitempty"`
 	SizeGuardCooldownMinutes int  `yaml:"size_guard_cooldown_minutes,omitempty" json:"size_guard_cooldown_minutes,omitempty"`
 	// CapacityBytes overrides the volume size the guard divides by. 0 reads

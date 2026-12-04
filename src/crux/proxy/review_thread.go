@@ -480,16 +480,28 @@ func commentPRNumber(meta reviewCommentMetadata, surface string) (int, error) {
 // request itself carries. All three are already on this request's path; none
 // is borrowed from another agent. "" sends the GET unauthenticated.
 func (p *GitHubProxy) reviewLookupToken(req *http.Request, agentName, repo string) string {
+	// A validated enterprise host uses the caller's own enterprise credential,
+	// never a token for the hive's public GitHub installation.
+	if p.gheRootForHost(referenceRequestHost(req)) != nil {
+		return requestLookupToken(req)
+	}
 	if pol, ok := p.ReferenceRepoPolicyFor(repo); ok {
 		if tok := p.referenceToken(pol); tok != "" {
 			return tok
 		}
 	}
-	if p.agentTokenSource != nil {
+	// An unidentified caller ("") never borrows a hub-held lane token for
+	// the lookup (#20837); outside reference repos its own credential below
+	// is used.
+	if p.agentTokenSource != nil && agentName != "" {
 		if tok, ok := p.agentTokenSource(agentName); ok && tok != "" {
 			return tok
 		}
 	}
+	return requestLookupToken(req)
+}
+
+func requestLookupToken(req *http.Request) string {
 	auth := strings.TrimSpace(req.Header.Get("Authorization"))
 	for _, scheme := range []string{"token ", "bearer "} {
 		if len(auth) > len(scheme) && strings.EqualFold(auth[:len(scheme)], scheme) {

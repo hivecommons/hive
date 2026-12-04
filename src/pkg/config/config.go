@@ -124,8 +124,11 @@ type Config struct {
 	Notifications      NotificationsConfig `yaml:"notifications"`
 	Dashboard          DashboardConfig     `yaml:"dashboard"`
 	Data               DataConfig          `yaml:"data"`
-	Deployment         DeploymentConfig    `yaml:"deployment,omitempty" json:"deployment,omitempty"`
-	Knowledge          KnowledgeConfig     `yaml:"knowledge"`
+	// Tokens groups token-accounting knobs (ADR-0027). Every block is off by
+	// default; see TokensConfig.
+	Tokens     TokensConfig     `yaml:"tokens,omitempty" json:"tokens,omitempty"`
+	Deployment DeploymentConfig `yaml:"deployment,omitempty" json:"deployment,omitempty"`
+	Knowledge  KnowledgeConfig  `yaml:"knowledge"`
 	// Inbox routes voice-recorder items (Plaud, Wispr Flow) to spek RFCs or
 	// dibs from the dashboard Inbox.
 	Inbox InboxConfig `yaml:"inbox,omitempty" json:"inbox,omitempty"`
@@ -394,6 +397,11 @@ type Config struct {
 	// honours the count only for this agent, so a lane that has just become
 	// the autoscaled one never inherits another lane's size.
 	ReviewerAutoscaleActiveAgent string `yaml:"-" json:"-"`
+	// ScannerAutoscaleActive is the scanner autoscaler's current target
+	// replica count for the scanner lane (hivecommons/hive#21236).
+	// Runtime-only, like ReviewerAutoscaleActive. Written via
+	// SetScannerAutoscaleActive.
+	ScannerAutoscaleActive int `yaml:"-" json:"-"`
 }
 
 // WorkflowConfig is the `workflow:` block (hivecommons/hive#17620).
@@ -409,8 +417,10 @@ type WorkflowConfig struct {
 	LabelGC *bool `yaml:"label_gc,omitempty" json:"label_gc,omitempty"`
 	// StickyLabelRemoval keeps a bound model's whose-turn label off an item
 	// once a person removes it, until the item's workflow state changes or a
-	// new commit lands (hivecommons/hive#20979). nil means true; false makes
-	// the stage engine re-add a removed label on its next pass. Applied live.
+	// new commit lands (hivecommons/hive#20979). The setting is a boolean
+	// with no mode: the override clears on whichever of those two happens
+	// first. nil means true; false makes the stage engine re-add a removed
+	// label on its next pass. Applied live.
 	StickyLabelRemoval *bool `yaml:"sticky_label_removal,omitempty" json:"sticky_label_removal,omitempty"`
 	// Marketplace configures the spoke's view of the hub workflow catalogue
 	// (hivecommons/hive#17620 phase 7).
@@ -432,36 +442,6 @@ func (c WorkflowConfig) LabelGCEnabled() bool {
 // (default true).
 func (c WorkflowConfig) StickyLabelRemovalEnabled() bool {
 	return c.StickyLabelRemoval == nil || *c.StickyLabelRemoval
-}
-
-type DataConfig struct {
-	MetricsDir         string `yaml:"metrics_dir"`
-	LogsDir            string `yaml:"logs_dir"`
-	ClaudeSessionsDir  string `yaml:"claude_sessions_dir"`
-	CopilotSessionsDir string `yaml:"copilot_sessions_dir"`
-	BobSessionsDir     string `yaml:"bob_sessions_dir"`
-	AgentsDir          string `yaml:"agents_dir"`
-	// NousDir is the durable root for Nous (Experiment Lab) state:
-	// governor ledger and principles, baseline snapshots and the dashboard
-	// panel configuration (#11694). Default /data/nous; HIVE_NOUS_DATA_DIR
-	// overrides it at runtime.
-	NousDir string `yaml:"nous_dir,omitempty"`
-	// WorkflowsDir is the durable root for stored workflow models
-	// (hivecommons/hive#17620); models live under <dir>/workflows. Empty
-	// means the hive data dir (/data); HIVE_WORKFLOWS_DATA_DIR overrides.
-	WorkflowsDir string `yaml:"workflows_dir,omitempty"`
-
-	// SessionRetentionDays is how many days of CLI session-state directories to
-	// keep. Session directories are created per CLI invocation and were never
-	// deleted, so they grow without bound on the shared /data PVC.
-	//
-	// Pointer so an explicit 0 (disable pruning) is distinguishable from the
-	// key being absent (apply the default).
-	SessionRetentionDays *int `yaml:"session_retention_days,omitempty"`
-
-	// Janitor tunes the periodic /data janitor (pkg/datajanitor). Absent
-	// means every default applies; see docs/data-janitor.md.
-	Janitor *DataJanitorConfig `yaml:"janitor,omitempty" json:"janitor,omitempty"`
 }
 
 // BaseAgentName returns the declared/base agent name for name. For ordinary
@@ -510,13 +490,20 @@ func (c *Config) ExpandAgentReplicas() error {
 			delete(c.Agents, name)
 		}
 	}
-	autoscaled := ""
+	reviewerLane := ""
 	if c.Review.Reviewers.Autoscale.Enabled {
-		autoscaled = c.ReviewerAutoscaleAgent()
+		reviewerLane = c.ReviewerAutoscaleAgent()
+	}
+	scannerLane := ""
+	if c.Scanner.Autoscale.Enabled {
+		scannerLane = c.ScannerAutoscaleAgent()
 	}
 	effectiveReplicas := func(name string, agent AgentConfig) int {
-		if autoscaled != "" && name == autoscaled {
+		if reviewerLane != "" && name == reviewerLane {
 			return c.reviewerAutoscaleReplicaCount(name, agent.Replicas)
+		}
+		if scannerLane != "" && name == scannerLane {
+			return c.scannerAutoscaleReplicaCount(agent.Replicas)
 		}
 		return normalizeReplicaCount(agent.Replicas)
 	}

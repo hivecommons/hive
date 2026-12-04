@@ -186,6 +186,19 @@ children too. A parent repo this hive does not manage is refused; a child
 repo it does not manage falls back to the parent's repo, and the result's
 `repo_fallback_from` names the repo that was asked for.
 
+A parent is broken down once. The watcher refuses a `--parent` child, before
+creating anything, when the parent already has open children the relay filed
+(the `<!-- hive:parent … -->` marker or the split-parent ledger names them) and
+the newest of them was filed more than 30 minutes before the request was
+written: that is a second breakdown, not the next child of the current one.
+The result's `error` names the open children; work or comment on those, or
+comment on the parent if the breakdown missed something. Sub-issues a person
+linked by hand never block, and a sub-issue list the watcher cannot read lets
+the child through. The refusal is audited as
+`agent_issue_repeat_breakdown_refused`
+([#21062](https://github.com/hivecommons/hive/issues/21062)). In the kick's
+issue list such a parent carries an `already broken down` line.
+
 `--blocked-by <n[,n]>` records that the new issue must wait for issue(s) `n`
 in the same repo, as GitHub "blocked by" dependencies
 (`POST /repos/{owner}/{repo}/issues/{new}/dependencies/blocked_by`), after the
@@ -414,7 +427,10 @@ blocked sweep that follows each stage-label sync lifts the label and posts
 one `<!-- hive:unblocked -->` note once the tracked PR is merged or closed,
 and strips `help wanted` again should the org workflow re-add it while the
 PR is open. The review backlog applies the same parking itself when it files
-a finding whose file does not exist on the reviewed PR's base branch. The
+a finding whose file is absent on the reviewed PR's base branch **and the PR's
+changed files include that path**; an absent path the PR does not touch (a
+reusable workflow in another repository, a mistyped path) is filed as normal
+work with a note, never parked. The
 review-backlog reconciler and the blocked sweep can both lift the same block;
 whichever runs second sees the first one's note for that PR (newer than the
 last blocked-on marker) and posts nothing. On an issue `project.issue_filter`

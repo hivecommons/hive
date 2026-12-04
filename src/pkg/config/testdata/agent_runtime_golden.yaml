@@ -79,6 +79,8 @@ turn:
   reentrant:
     enabled: true
     max_age: 2h
+skills:
+  default: [company-context]
 governor:
   eval_interval_s: 300
   modes:

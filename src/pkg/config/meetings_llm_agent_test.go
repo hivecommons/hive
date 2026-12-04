@@ -323,3 +323,66 @@ func TestMeetingsBackendDecisions(t *testing.T) {
 		}
 	}
 }
+
+// The fallback backend is carried on the primary's resolution, resolved by
+// name onto its own model, and refused with the usual reason when it cannot
+// answer for meetings.
+func TestResolveMeetingsFallback(t *testing.T) {
+	ctx := context.Background()
+	t.Setenv(MeetingsLLMBackendFallbackEnv, "")
+	t.Setenv(MeetingsLLMModelEnv, "")
+	cfg := meetingsAgentCfg(t)
+	cfg.Meetings.Enabled = true
+	cfg.Meetings.LLM.Mode = MeetingsLLMModeAgentBackend
+	cfg.Meetings.LLM.Backend = "copilot"
+
+	r := cfg.ResolveMeetingsLLM(ctx)
+	if r.BackendFallback != "" || r.RateLimitCooldownS != DefaultMeetingsLLMRateLimitCooldownS {
+		t.Fatalf("unset fallback: %+v", r)
+	}
+
+	cfg.Meetings.LLM.BackendFallback = "claude"
+	cfg.Meetings.LLM.RateLimitCooldownS = 120
+	r = cfg.ResolveMeetingsLLM(ctx)
+	if r.BackendFallback != "claude" || r.RateLimitCooldownS != 120 {
+		t.Fatalf("fallback carried: %+v", r)
+	}
+	fb := cfg.ResolveMeetingsFallback(ctx)
+	if fb.Backend != MeetingsLLMModeAgentBackend || fb.AgentBackend != "claude" ||
+		fb.Model != DefaultMeetingsClaudeCLIModel || fb.RateLimitCooldownS != 120 {
+		t.Fatalf("resolved fallback: %+v", fb)
+	}
+	if fb := cfg.ResolveMeetingsFallback(ctx); fb.CLI.Binary != "claude" {
+		t.Fatalf("fallback CLI: %+v", fb.CLI)
+	}
+
+	cfg.Meetings.LLM.BackendFallback = "codex"
+	if fb := cfg.ResolveMeetingsFallback(ctx); fb.Backend != MeetingsLLMModeNone || fb.Reason == "" {
+		t.Fatalf("refused fallback resolved: %+v", fb)
+	}
+	if err := cfg.validateMeetingsGatewayBackend(); err == nil || !strings.Contains(err.Error(), "backend_fallback") {
+		t.Fatalf("validate refused fallback: %v", err)
+	}
+}
+
+func TestResolveMeetingsFallbackEnv(t *testing.T) {
+	ctx := context.Background()
+	t.Setenv(MeetingsLLMModelEnv, "")
+	cfg := meetingsAgentCfg(t)
+	cfg.Meetings.LLM.Mode = MeetingsLLMModeAgentBackend
+	cfg.Meetings.LLM.Backend = "copilot"
+	t.Setenv(MeetingsLLMBackendFallbackEnv, "omp")
+	if fb := cfg.ResolveMeetingsFallback(ctx); fb.Backend != MeetingsLLMModeNone || fb.Reason == "" {
+		// omp needs a model; the hive's agents on omp name none, so the
+		// fallback is refused rather than silently model-less.
+		t.Fatalf("omp fallback: %+v", fb)
+	}
+	t.Setenv(MeetingsLLMModelEnv, "gpt-x")
+	if fb := cfg.ResolveMeetingsFallback(ctx); fb.Backend != MeetingsLLMModeAgentBackend || fb.AgentBackend != "omp" || fb.Model != "gpt-x" {
+		t.Fatalf("omp fallback with a model: %+v", fb)
+	}
+	t.Setenv(MeetingsLLMRateLimitCooldownEnv, "45")
+	if fb := cfg.ResolveMeetingsFallback(ctx); fb.RateLimitCooldownS != 45 {
+		t.Fatalf("cooldown env not honoured: %+v", fb)
+	}
+}

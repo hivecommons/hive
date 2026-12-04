@@ -37,6 +37,38 @@ revoked profiles. `/api/contributors` exposes the underlying per-profile
 `abandoned` and `abandoned_prs` data. These counters are independent of
 Completed/Failed task counts and do not change contributor trust tiers.
 
+## Forgejo contributor identities
+
+`hive forge contributor-identity` manages `forgejo.integration.contributor_identities`
+([#21072](https://github.com/hivecommons/hive/issues/21072)). Forgejo has no API
+that creates an authorized integration, so create the user and the
+one-repository integration with `forgejo admin user create` and
+`forgejo admin user create-authorized-integration` first, then run the command
+where the hive runs (it needs the config, the signing key and the Forgejo
+token):
+
+```sh
+hive forge contributor-identity set -contributor alice -login alice-forgejo \
+  -repo my-org/my-repo -audience <audience>   # validate, then write the config
+hive forge contributor-identity check          # re-run the hub's checks
+hive forge contributor-identity remove -contributor alice -repo my-org/my-repo
+```
+
+`set` mints a credential for the audience and runs the same `GET /user`
+identity, one-repository and no-other-repository-push checks the hub runs; it
+writes the config only when they pass. It never prints or stores the token,
+and it does not edit the config for `check` (read-only) or until `set` is
+given an audience. `remove` drops the mapping; revoke the integration in
+Forgejo separately. To rotate, create a new integration, `set` its audience,
+then delete the old integration. See
+[Per-contributor Forgejo identities](../forge-app-setup.md#per-contributor-forgejo-identities).
+
+A mapped per-contributor login now counts for claim and assignment, because it
+names one person ([#21125](https://github.com/hivecommons/hive/issues/21125)).
+It never counts for approvals, `lgtm`, automerge release or close-on-merge
+trust, including on its own authored PR. The shared `contributor_login` stays
+ignored for claims, exactly as before.
+
 ## Clanker MTTR and rework
 
 Two stats describe how ClankeR (Contributor Relay) clankers finish their work
@@ -304,6 +336,7 @@ Top-level YAML keys accepted by `config.Config`:
 | `notifications.discord.rfc_backlink_comment` | `false`. | Parsed only; a later change comments the thread link on the RFC. |
 | `notifications.discord.rfc_include_private` | `false`. | Authorizes posting RFCs from private repositories. Without it, private repos and repos whose visibility cannot be resolved are not posted, in every mode. |
 | `dashboard` | Web UI port, snapshots, auth token, frame allowlist, authorized users. | `auth_token` can come from `HIVE_DASHBOARD_TOKEN`. |
+| `skills.default` | Registry skills every agent gets on every kick, before its own `skills:`. | Default empty. Hive-wide, so agents a level pack adds later get them too. See [skills.md](../skills.md#default-skills-for-every-agent). |
 | `agent_sandbox` | Podman-rootless sandbox launcher for hub/pod agents (`pkg/sandbox`). | Opt-in and **two-gate**: this block's own `enabled: true` sandboxes nothing by itself — each agent also needs `sandbox.enabled: true` under `agents.<name>`. The dashboard's Security tab writes only this global flag, so enabling it there alone can leave every agent unconfined — but the tab now shows this: `security.sandboxWarnings` in `GET /api/config/governor` carries `config.AgentSandboxGateWarnings`'s diagnosis (also logged at WARN at boot/reload), rendered both in the page's coherence-warnings box and inline under the toggle, naming the still-unconfined agents and the fixing key (#4918). See [sandbox-isolation.md](../sandbox-isolation.md) and the [getting-started confinement section](../getting-started.md#where-agents-actually-run-read-this-before-l3). |
 | `repeat_failure` | Monitor-only check that notices an agent repeating the same failing shell command ([#14550](https://github.com/hivecommons/hive/issues/14550)). | **Off by default** (`enabled: false`); while off Hive collects no command records and adds nothing to an agent's environment or home. `threshold` (5) failures of the same command with the same result within `window_s` (600) raise a note; `no_data_after_s` (900) is the "not receiving data" safeguard; `exclude` (default `gh pr checks`, `gh run watch`) lists command prefixes that fail by design while waiting. Raw command records live in a per-agent file (`~/.hive/repeat-failure/records.jsonl`, directory 0700, file 0600) that Hive collects at least every 30 s by renaming it first, scrubs with the log scrubber and deletes; only scrubbed text is kept. While on, backends that run commands in a fresh bash get `BASH_ENV` (a Hive-owned script in that directory, chaining any existing `BASH_ENV`) and `SHELL=/bin/bash` at launch, which moves bob from dash to bash; see [the shell route](../agent-configuration.md#repeat-failure-check-the-shell-route-repeat_failure). Turning it off removes the script at the next launch. While on, each agent's dashboard row shows the check state (on, not available for this backend, not receiving data) and the repeating-failure note; see [Agents](../dashboard-sections/workflow-and-agents.md#agents) and the [repeated-failure table](../backend-support-tiers.md#repeated-failure-check). Never pauses an agent. |
 | `data` | Metrics, logs, session, agent overlay and Nous (`data.nous_dir`) directories. | Defaults are `/data/...` in containers. |
@@ -358,7 +391,7 @@ The keys the agent runtime owns — the part of Hive being carved out as **Crux*
 
 | Struct | Embedded in | YAML keys (unchanged position) |
 |---|---|---|
-| `AgentRuntimeConfig` (`crux/config/agent_config.go`, aliased by `pkg/config`) | `Config` | `agents` (including the `agents.github_api_hourly_cap` scalar and the `agents.session_recycle` block), `backends`, `providers`, `tool_approval`, `agent_sandbox`, `turn`, `repeat_failure` |
+| `AgentRuntimeConfig` (`crux/config/agent_config.go`, aliased by `pkg/config`) | `Config` | `agents` (including the `agents.github_api_hourly_cap` scalar and the `agents.session_recycle` and `agents.cli_memory` blocks), `backends`, `providers`, `tool_approval`, `agent_sandbox`, `turn`, `repeat_failure`, `skills` |
 | `AgentRuntimeGovernorConfig` (`crux/config/agent_config.go`, aliased by `pkg/config`) | `GovernorConfig` | `governor.watchdog`, `governor.litellm`, `governor.vllm`, `governor.llm-d`, `governor.bob`, `governor.trajectory`, `governor.kick_limits`, `governor.gateways`, `governor.rotation`, `governor.provider_budget` |
 
 Go callers keep reading `cfg.Agents`, `cfg.Governor.Gateways` and so on through field promotion; only composite literals name the embedded struct (`config.Config{AgentRuntimeConfig: config.AgentRuntimeConfig{Agents: …}}`). `pkg/config/testdata/agent_runtime_golden.{yaml,json}` pins the parse of a representative file so the boundary cannot drift the schema.
@@ -451,11 +484,11 @@ Go callers keep reading `cfg.Agents`, `cfg.Governor.Gateways` and so on through 
 | `github.mentions.*` | Disabled unless `github.mentions.enabled: true`. | Polls GitHub issue/PR comments for `@<app bot>` summons. Summoners must hold `read-write` (or `min_role`) in `dashboard.authorized_users` or be listed in `summoners`; agents opt in with both `kick` and `mention` channels plus `converse: true` so #5591's dormant-channel guard still fails fast. |
 | `dashboard.public_url` | Empty means OAuth redirect URIs (Linear agent install, OpenRouter funding) fall back to `hub.dashboard_url`, then the request's forwarded/`Host` origin. | Set to this dashboard's externally reachable origin (`https://hive.example.com`, no path/query) on a standalone hive whose callback is published on a different hostname or whose ingress rewrites `Host`. Must be an absolute `http(s)://` origin; a trailing slash is trimmed and anything else fails config load. See [linear-agent.md](../linear-agent.md#setup). With `task_mcp.remote_enabled` it is also the address remote contributors are given for the task MCP; a hive with neither this nor a hub-assigned `hub.dashboard_url` hands out none ([task-mcp.md](../design/task-mcp.md#phase-2-lease-scoped-remote-contributors)). |
 | `dashboard.experiment_lab` | Off by default. | Hides the Experiment Lab (formerly Strategy Lab) while that surface is being reworked. Set `dashboard.experiment_lab: true` to show the Experiment Lab section, sidebar nav entry, and Nous status controls. |
-| `dashboard.subscription_gauge_header` | Off by default. | Also shows the owner-only usage fuel gauge as a chip in the dashboard header on every page, with the needle on the limit closest to empty across the providers the agents use. The gauge is on the Overview by default whenever the agents spend a measured plan (Claude, Copilot and others) and needs no setting; this key only adds the header chip. Display only: it reads the existing usage readings and changes nothing about measurement or rotation. See [Usage gauge](../dashboard.md#usage-gauge). |
+| `dashboard.subscription_gauge_header` | Off by default. | Also shows the write-tier usage fuel gauge as a chip in the dashboard header on every page, with the needle on the limit closest to empty across the providers the agents use. The gauge is on the Overview by default whenever the agents spend a measured plan (Claude, Copilot and others) and needs no setting; this key only adds the header chip. Display only: it reads the existing usage readings and changes nothing about measurement or rotation. See [Usage gauge](../dashboard.md#usage-gauge). |
 | `dashboard.attribute_label_actions` | On by default. | When the dashboard changes labels for a person — hold added or released, triage accepted, `needs-human` or the sentinel label lifted by an approval — GitHub records the Hive App as the actor. With this on, the hive also leaves one comment per item and kind (hidden `<!-- hive:dashboard-actor kind=… -->` marker) naming the signed-in dashboard user, edited in place on the next action instead of repeated. The audit-log entry is written either way. Set `false` to stop the comments ([#19852](https://github.com/hivecommons/hive/issues/19852)). |
 | `dashboard.strategy_lab` | Off by default. **Deprecated** alias of `dashboard.experiment_lab`, kept for one release (#11695). | `true` still enables the Experiment Lab and logs a one-line deprecation at config load; the value is folded into `dashboard.experiment_lab` so the next config save writes the documented key. |
 | `dashboard.matrix` | Off by default (`enabled: false`, `repos: []`, `exclude_paths: []`). **Experimental.** | Code activity source; see [Code activity reader](../dashboard.md#code-activity-reader) for presentation, compatibility, capture and access policies. When active, pushed lines from allow-listed repos are served to authenticated read-role viewers via `GET /api/matrix/lines?since=&max=` (bounded backlog, `Cache-Control: no-store`; `404` when inactive) and `/api/events` emits a content-free `code-lines` nudge (`{"seq":N}`, ≤1/s) telling browsers to pull. `repos` is an explicit exact `owner/name` allowlist (no wildcards, URLs or bare names) and an empty list captures nothing, so `enabled: true` alone stays inactive. `exclude_paths` adds non-empty path globs to the built-in deny-list. There is no `authors` or `private_repos` key: authors are fixed and private repos are always excluded. |
-| `hub.contribute_announcement` | Empty/off by default. | Operator notice for contributors. Set from Governor → Hub or `/contribute` Management (owner/read-write): `text` is server-sanitised plain text capped at 500 characters and rendered only through text-safe sinks (empty clears), `level` is `info`/`warning`, `expires_at` is optional RFC3339, and the server rotates `id` whenever text changes so dismissed Operations/Profile banners reappear. Active notices show on `/contribute` Operations/Profile, above the Onboarding command block, and in connected relay terminals. |
+| `hub.contribute_announcement` | Empty/off by default. | Operator notice for contributors. Set from Governor → Hub or `/contribute` Management (owner/read-write): `text` is server-sanitised plain text capped at 500 characters and rendered only through text-safe sinks (empty clears), `level` is `info`/`warning`, `expires_at` is optional RFC3339, and the server rotates `id` whenever text changes so dismissed Operations/Profile banners reappear. The hive manages `set_by`, the GitHub login of the person who last changed the text; do not edit it by hand. Active notices show on `/contribute` Operations/Profile, above the Onboarding command block, and in connected relay terminals. |
 | `hub.contribute_repo_filters` | Empty map means repos inherit the hive-wide contributor title, author, and label filters exactly as before. | Optional full `owner/repo` keys that narrow one repository's `/contribute` queue without widening the hive. Hive-wide skip labels and hive-wide filters always run first; a repo filter can only add deny matches or require an allow-mode title/author/label match for that repo. Edit from `/contribute` → Management → Repos for Contribute → Filters or Governor → Hub. Operations lists configured overrides and withheld diagnostics name repo matches, e.g. `Repo filter label "2-discussing" denied for projectbluefin/common`. |
 | `hub.contribute_wall_enabled` | Off by default. | Opts the hive into the public contributor wall on `/contribute` Operations. The Management tab and Governor Hub settings mirror this switch. When off, the panel is hidden and write endpoints refuse posts. |
 | `hub.contribute_wall_retention_days` | `0` means the dashboard default (90 days). | Bounds wall posts stored on the hub data volume next to contributor profiles. Older posts are pruned on load/write; use a positive number to change the retention window. |

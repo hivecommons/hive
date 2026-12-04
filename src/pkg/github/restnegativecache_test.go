@@ -126,3 +126,38 @@ func TestRESTNegativeCache_MatchesGitHubEnterprisePathPrefix(t *testing.T) {
 		t.Fatalf("server requests = %d, want GHE-prefixed PR 404 cached", requests)
 	}
 }
+
+// TestResetREST404NegativeCacheForTest_ForgetsCached404 pins the hook automerge
+// tests call (#21152): clearing the shared cache must make the next request
+// reach the server instead of replaying the synthetic cached 404.
+func TestResetREST404NegativeCacheForTest_ForgetsCached404(t *testing.T) {
+	now := time.Date(2026, 9, 27, 12, 0, 0, 0, time.UTC)
+	restore := resetREST404NegativeCacheForTest(func() time.Time { return now }, 30*time.Minute, 30*time.Minute)
+	defer restore()
+	requests := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	client := &http.Client{Transport: rest404NegativeCacheWrap(http.DefaultTransport)}
+	get := func() {
+		t.Helper()
+		resp, err := client.Get(srv.URL + "/repos/o/r/pulls/42")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+	}
+	get()
+	get()
+	if requests != 1 {
+		t.Fatalf("server requests before reset = %d, want 1 (second served from the cache)", requests)
+	}
+	ResetREST404NegativeCacheForTest()
+	get()
+	if requests != 2 {
+		t.Fatalf("server requests after reset = %d, want 2 (cached 404 must be forgotten)", requests)
+	}
+}

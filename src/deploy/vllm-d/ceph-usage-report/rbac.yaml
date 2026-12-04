@@ -1,0 +1,66 @@
+# Least privilege for the CephFS usage report (hivecommons/hive#20927).
+#
+# Kubernetes access is read-only except for the report's own ConfigMap:
+#   - get/list PersistentVolumes (cluster-scoped) to map subvolume -> claimRef;
+#   - create the report ConfigMap, and get/update only that one by name.
+# No access to other namespaces, Secrets, Pods or exec.
+#
+# Ceph access does not come from Kubernetes RBAC: the job authenticates as a
+# dedicated read-only CephX user whose keyring the operator stores in the
+# ceph-usage-report-keyring Secret (see README.md).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ceph-usage-report
+  namespace: hive-ceph-report
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: hive-ceph-usage-report
+rules:
+  - apiGroups: [""]
+    resources: ["persistentvolumes"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: hive-ceph-usage-report
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: hive-ceph-usage-report
+subjects:
+  - kind: ServiceAccount
+    name: ceph-usage-report
+    namespace: hive-ceph-report
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ceph-usage-report
+  namespace: hive-ceph-report
+rules:
+  # create cannot be scoped by resourceNames; the namespace holds nothing else.
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["ceph-usage-report"]
+    verbs: ["get", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ceph-usage-report
+  namespace: hive-ceph-report
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ceph-usage-report
+subjects:
+  - kind: ServiceAccount
+    name: ceph-usage-report
+    namespace: hive-ceph-report

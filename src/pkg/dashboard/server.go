@@ -121,6 +121,10 @@ type Server struct {
 
 	feedbackRefreshBackoff feedbackBackoff
 
+	// agentRoutes is the effective backend and model of each enabled agent,
+	// read once per request for gateway pricing (#20934).
+	agentRoutes atomic.Pointer[agentRoutesSnapshot]
+
 	// taskWF is the task workflow runner, tokens and hook rate limiter
 	// (api_task_workflows.go, hivecommons/hive#20642). Empty while
 	// workflow.tasks.enabled is off, and every task workflow route 404s.
@@ -780,6 +784,9 @@ type StatusPayload struct {
 	// ReviewerAutoscale is the reviewer-lane autoscaler's snapshot
 	// (hivecommons/hive#14685); absent when autoscale is off.
 	ReviewerAutoscale *autoscale.Status `json:"reviewerAutoscale,omitempty"`
+	// ScannerAutoscale is the scanner-lane autoscaler's snapshot
+	// (hivecommons/hive#21236); absent when autoscale is off.
+	ScannerAutoscale *autoscale.Status `json:"scannerAutoscale,omitempty"`
 	// SLA is the fleet-wide Delivery SLA roll-up (spans, 30-day history,
 	// stale in-progress issues, targets); per-repo blocks sit on each repo.
 	SLA *FrontendSLA `json:"sla,omitempty"`
@@ -2752,13 +2759,24 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 				writeProxyProofRejected(w, r, proxyProofRejectReason)
 				return
 			}
-			if strings.HasPrefix(r.URL.Path, "/api/") {
+			// A top-level browser navigation (the address bar, or a link posted
+			// in an advisory digest) cannot read a JSON error body, so it gets
+			// the sign-in page instead of a dead end — carrying the requested
+			// path so the device flow returns the person to the export rather
+			// than dropping them on the dashboard root (#21120). Programmatic
+			// clients (fetch, curl, SSE) keep the JSON 401 they can parse.
+			browserNavigation := (r.Method == http.MethodGet || r.Method == http.MethodHead) && wantsHTMLDocument(r)
+			if strings.HasPrefix(r.URL.Path, "/api/") && !browserNavigation {
 				w.Header().Set("Content-Type", "application/json")
 				http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
 			} else {
+				next := ""
+				if browserNavigation {
+					next = r.URL.RequestURI()
+				}
 				w.Header().Set("Content-Type", "text/html; charset=utf-8")
 				w.WriteHeader(http.StatusUnauthorized)
-				_, _ = w.Write([]byte(s.signInPage()))
+				_, _ = w.Write([]byte(s.signInPageFor(next)))
 			}
 			return
 		}
@@ -3123,13 +3141,16 @@ async function startFlow(){
 }
 async function poll(interval,flowId){
   var ms=interval*1000;
+  // Return path attached by the server when a signed-out browser opened a
+  // deep link (e.g. an advisory digest's CSV export). Empty on the plain page.
+  var next=document.body.getAttribute('data-next')||'';
   async function check(){
     try{
       // flow_id proves this poll belongs to the flow WE started — the server
       // refuses to mint the session for any poll that cannot present it.
       var r=await fetch('/api/gh-user-auth/poll',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({flow_id:flowId})});
       var d=await r.json();
-      if(d.status==='complete'){showStep('step-done');setTimeout(function(){location.href='/api/gh-user-auth/session'},1000);return}
+      if(d.status==='complete'){showStep('step-done');setTimeout(function(){location.href='/api/gh-user-auth/session'+(next?'?next='+encodeURIComponent(next):'')},1000);return}
       if(d.status==='error'){showError(d.error||'Authorization failed');return}
       if(d.status==='slow_down'){ms=Math.min(ms+5000,30000);setTimeout(check,ms);return}
       if(d.status==='pending'){setTimeout(check,ms);return}
@@ -3151,6 +3172,47 @@ func (s *Server) signInPage() string {
 		return loginPage
 	}
 	return hubSignInPage(s.deps.Config.HubSignInLink())
+}
+
+// signInPageFor is signInPage with a post-login return path. next must be a
+// same-origin path (see isSafeLocalNext); anything else, and the dashboard
+// root itself, serves the unchanged page. Only the device-flow page can carry
+// a return path — the hub sign-in page hands the browser to the hub's /open
+// route, which currently always lands on the dashboard root.
+func (s *Server) signInPageFor(next string) string {
+	if !s.githubSignInEnabled() || !isSafeLocalNext(next) {
+		return s.signInPage()
+	}
+	return strings.Replace(loginPage, loginPageBodyTag,
+		`<body data-next="`+html.EscapeString(next)+`">`, 1)
+}
+
+// loginPageBodyTag is the exact <body> open tag in loginPage; signInPageFor
+// replaces it to attach the return path.
+const loginPageBodyTag = "<body>"
+
+// wantsHTMLDocument reports whether an unauthenticated request is a top-level
+// browser navigation. Sec-Fetch-Dest is authoritative when the browser sends
+// it (fetch/XHR use "empty", EventSource "empty", images "image"); without it,
+// fall back to the Accept header's text/html preference.
+func wantsHTMLDocument(r *http.Request) bool {
+	if dest := strings.TrimSpace(r.Header.Get("Sec-Fetch-Dest")); dest != "" {
+		return strings.EqualFold(dest, "document")
+	}
+	return strings.Contains(strings.ToLower(r.Header.Get("Accept")), "text/html")
+}
+
+// isSafeLocalNext accepts only a same-origin absolute path, so a post-login
+// return can never become an open redirect. "//host" and "/\host" are
+// protocol-relative in browsers, and control characters are always refused.
+func isSafeLocalNext(next string) bool {
+	if next == "" || next == "/" || next[0] != '/' {
+		return false
+	}
+	if strings.HasPrefix(next, "//") || strings.HasPrefix(next, "/\\") {
+		return false
+	}
+	return !strings.ContainsAny(next, "\r\n\t")
 }
 
 // githubSignInEnabled reports whether the GitHub device flow is offered.
@@ -4551,54 +4613,6 @@ func (s *Server) configHealthStatus() *ConfigHealthStatus {
 		out.GateRegressions = append(out.GateRegressions, s.deps.Config.GateRegressions...)
 	}
 	return out
-}
-
-// statusWithWebhooks adds the live webhook health block (#11177) and the
-// governor loop's pacing (evalMode, lastWakeReason) to the cached status
-// payload at serve time, so neither is a whole eval cycle stale.
-type statusWithWebhooks struct {
-	statusWithWriteback
-	Webhooks github.WebhookHealth `json:"webhooks"`
-	// CIFailureSignals is the webhook CI-failure signal store: retained
-	// signals, the last one, webhook-triggered kicks and unmatched heads.
-	CIFailureSignals github.CIFailureSignalsStatus `json:"ci_failure_signals"`
-	// WorkflowApprovals counts the hive's approvals of GitHub-gated
-	// workflow runs (hivecommons/hive#16603).
-	WorkflowApprovals github.WorkflowApprovalsStatus `json:"workflow_approvals"`
-	// CodeScanning is the code scanning sweep's per-repo picture: open
-	// alerts by severity, how many hive issues track, the Security-tab
-	// link, and a notice for a repo whose alerts the App cannot read.
-	// Absent while the sweep is off everywhere.
-	CodeScanning *github.CodeScanningStatusBlock `json:"code_scanning,omitempty"`
-	// Benchmarks is this hive's leaderboard hash and last publish to
-	// hivecommons/benchmarks (hivecommons/hive#17694).
-	Benchmarks *BenchmarksStatus `json:"benchmarks,omitempty"`
-	*EvalLoopStatus
-	// MatrixEnabled reports whether the Matrix block is active (enabled with
-	// at least one repo, see config.DashboardMatrixConfig.Active) so the header shows
-	// the Code activity entry only where /api/matrix/lines will serve it.
-	MatrixEnabled bool `json:"matrixEnabled"`
-	// UpgradeProgress is the spoke's view of the scheduled-upgrade state
-	// machine (scheduled / draining / pulling / … / missed) with the drain
-	// countdown, derived at serve time (#14856). Absent on a hive the hub
-	// does not manage and that has no upgrade in flight.
-	UpgradeProgress *spoke.UpgradeProgress `json:"upgradeProgress,omitempty"`
-	// Hotspots is the merge-hotspot advisor's one-line summary: files hit by
-	// concurrent PRs in the window, how many warrant a split, how many have
-	// a modularize issue filed. Absent when the advisor is not wired.
-	Hotspots *HotspotStatus `json:"hotspots,omitempty"`
-	// Config reports boot-time findings about the loaded config itself:
-	// config.gate_regressions is the safety gates a previous runtime
-	// overlay carried that this boot dropped (#16438).
-	Config *ConfigHealthStatus `json:"config,omitempty"`
-	// ReviewQuestionsAutodecided1h counts the reviewer questions the hive
-	// decided itself in the last hour instead of parking the PR at 085
-	// (review_question_autodecide.go, governor.review.auto_decide_questions).
-	ReviewQuestionsAutodecided1h int `json:"review_questions_autodecided_1h"`
-	// DataJanitor is the /data janitor's last run, the current /data size
-	// and file count, and the size guard (hivecommons/hive#20927). Absent
-	// when the janitor is not wired.
-	DataJanitor any `json:"data_janitor,omitempty"`
 }
 
 func (s *Server) handleStatusSummary(w http.ResponseWriter, r *http.Request) {

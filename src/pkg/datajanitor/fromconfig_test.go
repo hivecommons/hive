@@ -1,6 +1,8 @@
 package datajanitor
 
 import (
+	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -36,6 +38,26 @@ func TestFromConfigDefaults(t *testing.T) {
 	}
 	if s.LogDirs[0] != "/data/logs" || s.TranscriptDirs[0] != "/data/home/.claude/projects" {
 		t.Fatalf("dirs = %v %v", s.LogDirs, s.TranscriptDirs)
+	}
+	// Per-agent home bulk must be covered: the shared roots and the
+	// agents/*/* repo glob both skip dot-directories, so these need their
+	// own entries.
+	for _, want := range []string{
+		filepath.Join(s.DataRoot, "agents", "*", ".cache"),
+		filepath.Join(s.DataRoot, "agents", "*", ".gomodcache-*"),
+		filepath.Join(s.DataRoot, "agents", "*", ".gopath"),
+		filepath.Join(s.DataRoot, "agents", "*", ".gopath-*"),
+		filepath.Join(s.DataRoot, "agents", "*", ".gocache-*"),
+		filepath.Join(s.DataRoot, "agents", "*", ".npm-caveman-cache"),
+		filepath.Join(s.DataRoot, "home", ".gopath-*"),
+		filepath.Join(s.DataRoot, "home", ".gocache-*"),
+	} {
+		if !slices.Contains(s.CacheDirs, want) {
+			t.Errorf("CacheDirs missing per-agent home cache %s", want)
+		}
+	}
+	if !slices.Contains(s.RepoGlobs, filepath.Join(s.DataRoot, "agents", "*")) {
+		t.Errorf("RepoGlobs missing agent-home clone glob %s", filepath.Join(s.DataRoot, "agents", "*"))
 	}
 }
 
@@ -82,5 +104,23 @@ func TestFromConfigOverridesAndEnv(t *testing.T) {
 	env[EnvEnabled] = "false"
 	if FromConfig(d, "/data", func(k string) string { return env[k] }).Enabled {
 		t.Fatal("env disable ignored")
+	}
+}
+
+func TestFromConfigFileGuardAndThrottle(t *testing.T) {
+	d := config.DataConfig{Janitor: &config.DataJanitorConfig{
+		SizeGuardFiles: intp(1000), EmergencyCacheRetentionDays: intp(2), DeleteBatchFiles: intp(10), DeletePauseMillis: intp(5),
+	}}
+	s := FromConfig(d, "/data", nil)
+	if s.SizeGuardFiles != 1000 || s.EmergencyCacheRetention != Days(2) || s.DeleteBatchFiles != 10 || s.DeletePause != 5*time.Millisecond {
+		t.Fatalf("config not applied: %+v", s)
+	}
+	if def := FromConfig(config.DataConfig{}, "/data", nil); def.SizeGuardFiles != DefaultSizeGuardFiles || def.DeletePause != DefaultDeletePause {
+		t.Fatalf("defaults = %+v", def)
+	}
+	env := map[string]string{EnvSizeGuardFiles: "0", EnvDeletePauseMillis: "0", EnvDeleteBatchFiles: "7"}
+	s = FromConfig(d, "/data", func(k string) string { return env[k] })
+	if s.SizeGuardFiles != 0 || s.DeletePause != 0 || s.DeleteBatchFiles != 7 {
+		t.Fatalf("env overrides ignored: %+v", s)
 	}
 }

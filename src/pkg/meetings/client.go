@@ -394,6 +394,13 @@ type confirmArgs struct {
 	Confirm   bool   `json:"confirm"`
 }
 
+// sayQueuedArgs is say with confirm:false (quorum 0.6.0+).
+type sayQueuedArgs struct {
+	MeetingID string `json:"meeting_id"`
+	Text      string `json:"text"`
+	Confirm   bool   `json:"confirm"`
+}
+
 // DeliveryConfirmed is chat.post's delivery when the platform reported the
 // line in the meeting.
 const DeliveryConfirmed = "confirmed"
@@ -425,6 +432,19 @@ func (c *Client) Say(ctx context.Context, nativeID, text string) error {
 func (c *Client) SayTimed(ctx context.Context, nativeID, text string) (SayResult, error) {
 	var r SayResult
 	err := c.Call(ctx, "say", textArgs{nativeID, text}, &r)
+	return r, err
+}
+
+// SayQueued calls say with confirm:false (quorum 0.6.0+): the call returns
+// at the line's first audio instead of waiting for it to be spoken, so a
+// caller streaming a reply sentence by sentence can send the next line
+// while this one is still being spoken. Quorum keeps the order: lines of
+// one meeting play one after another, and meeting.leave still drains every
+// queued line. A Quorum without the field ignores it and waits as before,
+// so the older behaviour is the degradation, never an error.
+func (c *Client) SayQueued(ctx context.Context, nativeID, text string) (SayResult, error) {
+	var r SayResult
+	err := c.Call(ctx, "say", sayQueuedArgs{nativeID, SpeechText(text), false}, &r)
 	return r, err
 }
 

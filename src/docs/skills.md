@@ -7,11 +7,13 @@ having them pasted into every prompt. See
 
 Skills **are delivered to agents today** — the scheduler resolves and injects
 them on every kick (`primeSkills`). Delivery is opt-in: skills reach an agent
-**only when that agent declares them**. Dropping files in `/data/skills/` makes
-them *available*; it does not change any agent's behaviour until that agent's
-config names them (see
-[Declaring skills on an agent](#declaring-skills-on-an-agent)). An agent with
-no `skills:` list is unaffected no matter what the directory contains.
+**only when that agent declares them or the hive lists them in
+`skills.default`**. Dropping files in `/data/skills/` makes them *available*;
+it does not change any agent's behaviour until config names them (see
+[Declaring skills on an agent](#declaring-skills-on-an-agent) and
+[Default skills for every agent](#default-skills-for-every-agent)). With no
+`skills.default` list, an agent with no `skills:` list is unaffected no matter
+what the directory contains.
 
 Skills are for *procedural* instructions the operator writes and versions. For
 *factual* project knowledge retrieved per issue, use the
@@ -113,7 +115,33 @@ to make Hive read a host file into a prompt. Only the flat `skills/<name>.md` la
 `skills/<name>/SKILL.md` and `.claude/skills/` do not.
 
 Only declared skills are injected. A skill sitting in the directory that no
-agent names is never sent to anyone.
+agent and no `skills.default` entry names is never sent to anyone.
+
+## Default skills for every agent
+
+A skill that every agent needs, such as company context, goes in the
+top-level `skills.default` list instead of on each agent:
+
+```yaml
+skills:
+  default:
+    - company-context
+```
+
+Each kick resolves the default skills first, then the agent's own skills (from
+its `agent_spec` or `agents.<name>.skills`). A name in both lists is injected
+once. Names resolve exactly like declared names: registry first, then the
+repo-local fallback, and an unknown name is skipped.
+
+The list is hive-wide, not stored on any agent. So an agent added later gets
+the defaults with no extra config, including an agent a level pack creates on
+an ACMM level raise (pack agents carry no `skills:` of their own). There is no
+per-agent opt-out: an agent that must not get a skill needs that skill out of
+`skills.default`.
+
+Defaults count toward the same 8 KiB [size cap](#size-cap). They come first, so
+when the cap is hit the agent's own skills are dropped before a default skill.
+Keep default skills short.
 
 ## What happens when something is wrong
 
@@ -121,7 +149,7 @@ Every failure mode degrades the kick rather than blocking the agent:
 
 | Situation | Result |
 | --- | --- |
-| agent declares no `skills:` | nothing injected |
+| agent declares no `skills:` and `skills.default` is empty | nothing injected |
 | `/data/skills/` absent | repo-local matches still inject when a checkout is configured; otherwise nothing |
 | repo checkout absent | registry matches still inject; repo-local fallback is unavailable |
 | declared name matches neither source | that name skipped; the others still inject |
@@ -139,7 +167,8 @@ A single kick may carry at most **8 KiB** of skill bodies
 knowledge primer and the issue/PR lists, so an unbounded skill file could
 otherwise crowd out the actual work queue.
 
-Skills are kept in declaration order until the next one would exceed the cap.
+Skills are kept in declaration order (`skills.default` first, then the
+agent's own) until the next one would exceed the cap.
 A skill that does not fit is **dropped whole, never truncated** — an agent
 never receives half an instruction — and dropped names are logged at `warn`.
 Smaller skills declared after an oversized one are still considered, so one

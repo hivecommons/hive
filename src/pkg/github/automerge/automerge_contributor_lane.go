@@ -1878,6 +1878,10 @@ func (c *Engine) trySweepContributorLanePR(ctx context.Context, displayRepo, own
 	if hold := mergeTrainCandidateHold(ctx); hold != "" {
 		return AutoMergeSweepEvent{}, hold, nil
 	}
+	if skip, reason := c.emptyDiffMergeSkip(ctx, owner, repo, eval.pr); skip {
+		return AutoMergeSweepEvent{}, reason, nil
+	}
+
 	if reason, err := c.tryNativeQueueAfterRouting(ctx, eval.pr, mergeClaim, requiredNative); reason != "" || err != nil {
 		return AutoMergeSweepEvent{}, reason, err
 	}

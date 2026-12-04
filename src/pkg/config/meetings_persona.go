@@ -22,6 +22,18 @@ const (
 	MeetingsPersonaHumorOff   = "off"
 )
 
+// Persona 1:1 modes (meetings.persona.one_on_one): whether the persona
+// answers without her name when the meeting is just her and one person.
+const (
+	// MeetingsPersonaOneOnOneAuto: 1:1 exactly when one non-bot human is in
+	// the meeting (companion meetings always are).
+	MeetingsPersonaOneOnOneAuto = "auto"
+	// MeetingsPersonaOneOnOneAlways: every meeting is a 1:1.
+	MeetingsPersonaOneOnOneAlways = "always"
+	// MeetingsPersonaOneOnOneNever: her name is always required.
+	MeetingsPersonaOneOnOneNever = "never"
+)
+
 // Persona voice types. They describe the persona (intro, self-description,
 // the settings UI); they do not change behaviour yet.
 const (
@@ -53,6 +65,9 @@ const (
 	// DefaultMeetingsPersonaStaleS drops a room question not answered within
 	// this many seconds.
 	DefaultMeetingsPersonaStaleS = 60
+	// DefaultMeetingsPersonaOneOnOne is the default 1:1 mode: detect from
+	// the meeting's participants.
+	DefaultMeetingsPersonaOneOnOne = MeetingsPersonaOneOnOneAuto
 
 	// DefaultMeetingsConsentTextNoPersona is the consent notice when the
 	// persona is turned off.
@@ -300,13 +315,18 @@ const (
 	MeetingsPersonaLeavePhrasesEnv  = "HIVE_MEETINGS_PERSONA_LEAVE_PHRASES"
 	MeetingsPersonaHumorEnv         = "HIVE_MEETINGS_PERSONA_HUMOR"
 	MeetingsPersonaSearxngURLEnv    = "HIVE_MEETINGS_PERSONA_SEARXNG_URL"
-	MeetingsPersonaPer10mEnv        = "HIVE_MEETINGS_PERSONA_UNPROMPTED_PER_10M"
-	MeetingsPersonaMinGapEnv        = "HIVE_MEETINGS_PERSONA_UNPROMPTED_MIN_GAP_S"
-	MeetingsPersonaPerMeetingEnv    = "HIVE_MEETINGS_PERSONA_UNPROMPTED_PER_MEETING"
-	MeetingsPersonaAnswerWaitEnv    = "HIVE_MEETINGS_PERSONA_UNPROMPTED_ANSWER_WAIT_S"
-	MeetingsPersonaMinConfEnv       = "HIVE_MEETINGS_PERSONA_UNPROMPTED_MIN_CONFIDENCE"
-	MeetingsPersonaQueueDepthEnv    = "HIVE_MEETINGS_PERSONA_UNPROMPTED_QUEUE_DEPTH"
-	MeetingsPersonaStaleEnv         = "HIVE_MEETINGS_PERSONA_UNPROMPTED_STALE_S"
+	// MeetingsPersonaMeetingHistoryEnv turns the persona's meeting-history
+	// answers on (off by default).
+	MeetingsPersonaMeetingHistoryEnv = "HIVE_MEETINGS_PERSONA_MEETING_HISTORY"
+	// MeetingsPersonaOneOnOneEnv sets the 1:1 mode (auto, always, never).
+	MeetingsPersonaOneOnOneEnv   = "HIVE_MEETINGS_PERSONA_ONE_ON_ONE"
+	MeetingsPersonaPer10mEnv     = "HIVE_MEETINGS_PERSONA_UNPROMPTED_PER_10M"
+	MeetingsPersonaMinGapEnv     = "HIVE_MEETINGS_PERSONA_UNPROMPTED_MIN_GAP_S"
+	MeetingsPersonaPerMeetingEnv = "HIVE_MEETINGS_PERSONA_UNPROMPTED_PER_MEETING"
+	MeetingsPersonaAnswerWaitEnv = "HIVE_MEETINGS_PERSONA_UNPROMPTED_ANSWER_WAIT_S"
+	MeetingsPersonaMinConfEnv    = "HIVE_MEETINGS_PERSONA_UNPROMPTED_MIN_CONFIDENCE"
+	MeetingsPersonaQueueDepthEnv = "HIVE_MEETINGS_PERSONA_UNPROMPTED_QUEUE_DEPTH"
+	MeetingsPersonaStaleEnv      = "HIVE_MEETINGS_PERSONA_UNPROMPTED_STALE_S"
 )
 
 // MeetingsPersonaConfig is meetings.persona. Empty fields take the preset's
@@ -352,6 +372,16 @@ type MeetingsPersonaConfig struct {
 	// answers (JSON output), for example
 	// http://searxng.meetings.svc.cluster.local:8080. Empty means no web search.
 	SearxngURL string `yaml:"searxng_url,omitempty" json:"searxng_url,omitempty"`
+	// MeetingHistory lets the persona answer meeting-history questions
+	// ("what happened in the last meeting?", "what did we decide?") from
+	// the hive's meeting store: the ended meetings' records (title, day,
+	// outcome) and their notes. Nil or false keeps the default: nothing of
+	// one meeting is quoted to another meeting's participants
+	// (hivecommons/hive#18799).
+	MeetingHistory *bool `yaml:"meeting_history,omitempty" json:"meeting_history,omitempty"`
+	// OneOnOne is the 1:1 mode: "auto" (default, one non-bot human in the
+	// meeting and every utterance is for the persona), "always" or "never".
+	OneOnOne string `yaml:"one_on_one,omitempty" json:"one_on_one,omitempty"`
 }
 
 // MeetingsPersonaUnprompted is meetings.persona.unprompted. Zero means the
@@ -382,7 +412,13 @@ type ResolvedMeetingsPersona struct {
 	LeavePhrases  []string
 	Humor         string
 	SearxngURL    string
-	Unprompted    MeetingsPersonaUnprompted
+	// MeetingHistory reports whether meeting-history questions are
+	// answered from the hive's meeting store
+	// (meetings.persona.meeting_history).
+	MeetingHistory bool
+	// OneOnOne is the effective 1:1 mode: auto, always or never.
+	OneOnOne   string
+	Unprompted MeetingsPersonaUnprompted
 }
 
 // meetingsEnvList returns the comma-separated env list when set, else the
@@ -435,6 +471,13 @@ func (p MeetingsPersonaConfig) presetOrDefault() (string, MeetingsPersonaPreset)
 
 // IsEnabled reports whether the persona is on: env, then
 // meetings.persona.enabled, default true.
+// MeetingsPersonaSearxngURLEnvSet reports whether
+// HIVE_MEETINGS_PERSONA_SEARXNG_URL is set and would therefore override
+// meetings.persona.searxng_url.
+func MeetingsPersonaSearxngURLEnvSet() bool {
+	return strings.TrimSpace(os.Getenv(MeetingsPersonaSearxngURLEnv)) != ""
+}
+
 func (p MeetingsPersonaConfig) IsEnabled() bool {
 	if v, ok := parseBoolEnv(MeetingsPersonaEnabledEnv); ok {
 		return v
@@ -468,6 +511,13 @@ func (p MeetingsPersonaConfig) Resolve() ResolvedMeetingsPersona {
 		LeavePhrases:  meetingsEnvList(MeetingsPersonaLeavePhrasesEnv, p.LeavePhrases, pre.LeavePhrases),
 		Humor:         humor,
 		SearxngURL:    strings.TrimRight(meetingsEnvString(MeetingsPersonaSearxngURLEnv, p.SearxngURL, ""), "/"),
+		MeetingHistory: func() bool {
+			if v, ok := parseBoolEnv(MeetingsPersonaMeetingHistoryEnv); ok {
+				return v
+			}
+			return p.MeetingHistory != nil && *p.MeetingHistory
+		}(),
+		OneOnOne: meetingsEnvString(MeetingsPersonaOneOnOneEnv, p.OneOnOne, DefaultMeetingsPersonaOneOnOne),
 		Unprompted: MeetingsPersonaUnprompted{
 			Per10m:        meetingsEnvInt(MeetingsPersonaPer10mEnv, u.Per10m, DefaultMeetingsPersonaPer10m),
 			MinGapS:       meetingsEnvInt(MeetingsPersonaMinGapEnv, u.MinGapS, DefaultMeetingsPersonaMinGapS),
@@ -571,6 +621,11 @@ func (p MeetingsPersonaConfig) Validate() error {
 	case MeetingsPersonaVoiceFemale, MeetingsPersonaVoiceMale, MeetingsPersonaVoiceBot:
 	default:
 		return fmt.Errorf("meetings.persona.voice_type %q is not female, male or bot", r.VoiceType)
+	}
+	switch r.OneOnOne {
+	case MeetingsPersonaOneOnOneAuto, MeetingsPersonaOneOnOneAlways, MeetingsPersonaOneOnOneNever:
+	default:
+		return fmt.Errorf("meetings.persona.one_on_one %q is not auto, always or never", r.OneOnOne)
 	}
 	if c := r.Unprompted.MinConfidence; c > 1 {
 		return fmt.Errorf("meetings.persona.unprompted.min_confidence %v must be between 0 and 1", c)

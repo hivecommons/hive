@@ -313,3 +313,130 @@ func TestReviewBacklogHoldsFindingsBelowMinSeverityInOneComment(t *testing.T) {
 		})
 	}
 }
+
+// hivecommons/hive#21224: a finding citing a path that does not exist on the
+// base branch is parked on the PR only when the PR actually touches that path
+// (or when the PR's changed files cannot be read). A missing path the PR does
+// not change - another repository's reusable workflow, a mistyped path - is
+// filed as normal work with a note, never blocked.
+func TestReviewBacklogMissingBaseFileBlocksOnlyWhenPRTouchesIt(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		file        string
+		filesBody   string
+		filesStatus int
+		contentsYes bool
+		wantBlocked bool
+		wantNote    string
+	}{
+		{
+			name:      "missing on base, untouched by the PR",
+			file:      "pkg/new.go",
+			filesBody: `[{"filename":"README.md","status":"modified"},{"filename":"docs/a.md","status":"modified"}]`,
+			wantNote:  "Cited path is not in this change",
+		},
+		{
+			name:        "missing on base, added by the PR",
+			file:        "pkg/new.go",
+			filesBody:   `[{"filename":"pkg/new.go","status":"added"}]`,
+			wantBlocked: true,
+			wantNote:    "does not exist on `v5`",
+		},
+		{
+			name:        "missing on base, changed files unknown",
+			file:        "pkg/new.go",
+			filesBody:   `{"message":"boom"}`,
+			filesStatus: http.StatusInternalServerError,
+			wantBlocked: true,
+			wantNote:    "could not be checked against the PR's changed files",
+		},
+		{
+			name:        "exists on base and touched by the PR",
+			file:        "pkg/old.go",
+			filesBody:   `[{"filename":"pkg/old.go","status":"modified"}]`,
+			contentsYes: true,
+			wantBlocked: true,
+			wantNote:    "about code that PR is changing",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withReviewBacklogState(t)
+			var issues []struct {
+				Body   string   `json:"body"`
+				Labels []string `json:"labels"`
+			}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case r.Method == "GET" && r.URL.Path == "/repos/o/r/issues":
+					_, _ = io.WriteString(w, `[]`)
+				case r.Method == "GET" && r.URL.Path == "/repos/o/r/pulls/5":
+					_, _ = io.WriteString(w, `{"number":5,"state":"open","base":{"ref":"v5"}}`)
+				case r.Method == "GET" && r.URL.Path == "/repos/o/r/pulls/5/files":
+					status := tc.filesStatus
+					if status == 0 {
+						status = http.StatusOK
+					}
+					w.WriteHeader(status)
+					_, _ = io.WriteString(w, tc.filesBody)
+				case r.Method == "GET" && r.URL.Path == "/repos/o/r/contents/"+tc.file:
+					if !tc.contentsYes {
+						w.WriteHeader(http.StatusNotFound)
+						_, _ = io.WriteString(w, `{"message":"not found"}`)
+						return
+					}
+					_, _ = io.WriteString(w, `{"type":"file"}`)
+				case r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/repos/o/r/labels/"):
+					w.WriteHeader(http.StatusNotFound)
+					_, _ = io.WriteString(w, `{"message":"not found"}`)
+				case r.Method == "POST" && r.URL.Path == "/repos/o/r/labels":
+					_, _ = io.WriteString(w, `{"name":"x"}`)
+				case r.Method == "POST" && r.URL.Path == "/repos/o/r/issues":
+					var payload struct {
+						Body   string   `json:"body"`
+						Labels []string `json:"labels"`
+					}
+					_ = json.NewDecoder(r.Body).Decode(&payload)
+					issues = append(issues, payload)
+					n := 100 + len(issues)
+					fmt.Fprintf(w, `{"number":%d,"html_url":"https://github.test/o/r/issues/%d"}`, n, n)
+				case r.Method == "POST" && r.URL.Path == "/repos/o/r/issues/5/comments":
+					_, _ = io.WriteString(w, `{"id":9}`)
+				default:
+					w.WriteHeader(http.StatusNotFound)
+					_, _ = fmt.Fprintf(w, `{"path":%q}`, r.URL.Path)
+				}
+			}))
+			defer srv.Close()
+			c := reviewTestClient(t, srv.URL)
+			c.SetReviewBacklogRouting(func() ReviewBacklogRouting {
+				return ReviewBacklogRouting{
+					Severity: config.ReviewSeverityConfig{BlockAt: "P2"},
+					Backlog:  config.ReviewBacklogConfig{Destination: config.ReviewBacklogGitHubIssue, Labels: []string{"nit", "help wanted"}, MinSeverity: "P3"},
+				}
+			})
+			report := routingReport(t, 5, "abc", nit("cited path", "low", tc.file, 3, "evidence here"))
+			if err := c.fileOutOfScopeReviewBacklog(context.Background(), ReviewRequest{Repo: "o/r", Number: 5, Agent: "reviewer", Report: report}, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			if len(issues) != 1 {
+				t.Fatalf("issues = %d, want 1", len(issues))
+			}
+			is := issues[0]
+			_, _, marker := ParseBlockedOnMarker(is.Body)
+			if marker != tc.wantBlocked {
+				t.Errorf("blocked marker = %v, want %v; body = %q", marker, tc.wantBlocked, is.Body)
+			}
+			hasBlocked := false
+			for _, l := range is.Labels {
+				hasBlocked = hasBlocked || l == BlockedLabel
+			}
+			if hasBlocked != tc.wantBlocked {
+				t.Errorf("blocked label = %v, want %v; labels = %v", hasBlocked, tc.wantBlocked, is.Labels)
+			}
+			if !strings.Contains(is.Body, tc.wantNote) {
+				t.Errorf("body missing %q:\n%s", tc.wantNote, is.Body)
+			}
+		})
+	}
+}

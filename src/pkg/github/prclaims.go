@@ -709,6 +709,46 @@ func ParseReferencedIssues(text, defaultRepo string) []ClaimedRef {
 var branchIssuePattern = regexp.MustCompile(`(?i)(?:^|[/_-])(?:issue[/_-]?|fix[/_-]|gh[/_-])?(\d+)(?:[/_-]|$)`)
 var branchDatePattern = regexp.MustCompile(`(?:^|[/_-])(?:19|20)\d{2}(?:\d{4}|[/_-]\d{2}[/_-]\d{2})(?:[/_-]|$)`)
 
+// issueOrPRLinkPattern is a link to an issue or pull request on any forge
+// host: https://host/owner/repo/issues/N or https://host/owner/repo/pull/N.
+var issueOrPRLinkPattern = regexp.MustCompile(`(?i)https?://[^\s/]+/([\w.-]+)/([\w.-]+)/(?:issues|pull)/(\d+)\b`)
+
+// branchIssueClaim is the issue number the PR's head branch names, as a
+// claim on repo (hivecommons/hive#21211). text is the PR's title and body.
+// The guess is dropped when text names the same number in another
+// repository (`owner/other#N` or a link to other's issue or PR N): on
+// `consumer-validation/actions-812` whose body says it validates
+// `projectbluefin/actions#812`, 812 is that repository's number, and reading
+// it as repo#812 made the supersession sweep call the PR a duplicate of
+// whatever closed repo#812.
+func branchIssueClaim(pr *gh.PullRequest, repo, text string) (int, bool) {
+	n, ok := issueFromBranchName(headRef(pr))
+	if !ok || namesNumberInOtherRepo(text, repo, n) {
+		return 0, false
+	}
+	return n, true
+}
+
+// namesNumberInOtherRepo reports whether text carries an owner/repo#n
+// reference or an issue/PR link numbered n whose repository is not repo.
+// repo may be bare ("hive") or qualified ("hivecommons/hive").
+func namesNumberInOtherRepo(text, repo string, n int) bool {
+	if text == "" || n <= 0 {
+		return false
+	}
+	for _, m := range issueRefPattern.FindAllStringSubmatch(text, -1) {
+		if num, err := strconv.Atoi(m[2]); err == nil && num == n && m[1] != "" && !sameRepoRef(m[1], repo, "") {
+			return true
+		}
+	}
+	for _, m := range issueOrPRLinkPattern.FindAllStringSubmatch(text, -1) {
+		if num, err := strconv.Atoi(m[3]); err == nil && num == n && !sameRepoRef(m[1]+"/"+m[2], repo, "") {
+			return true
+		}
+	}
+	return false
+}
+
 // headRef returns the PR's head branch name, guarding the nested pointers.
 func headRef(pr *gh.PullRequest) string {
 	if pr == nil || pr.GetHead() == nil {
@@ -1065,21 +1105,22 @@ func (c *Client) FetchClaims(ctx context.Context, identity HiveIdentity) ([]Issu
 	return scan.Claims, err
 }
 
-// logMergedClaimScanFailure logs a merged-PR scan failure. A deadline or
-// cancellation is a transient API/rate condition that recurs every tick until
-// the API recovers, so it is logged at Info once per repo until a scan
-// succeeds again; any other error stays a Warn.
-func (c *Client) logMergedClaimScanFailure(repo string, err error) {
+// logClaimScanFailure logs a failed listing of the open-PR ("pr-claim") or
+// merged-PR ("merged-pr-claim") claim scan. A deadline or cancellation is a
+// transient API/rate condition that recurs every tick until the API recovers,
+// so it is logged at Info once per scan and repo until that scan succeeds
+// again (hivecommons/hive#16244, #20976); any other error stays a Warn.
+func (c *Client) logClaimScanFailure(scan, repo string, err error) {
 	if c.logger == nil {
 		return
 	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-		if _, seen := c.mergedClaimScanTransient.LoadOrStore(repo, true); !seen {
-			c.logger.Info("merged-pr-claim scan timed out (transient); retrying next tick", "repo", repo, "error", err)
+		if _, seen := c.claimScanTransient.LoadOrStore(scan+"/"+repo, true); !seen {
+			c.logger.Info(scan+" scan timed out (transient); retrying next tick", "repo", repo, "error", err)
 		}
 		return
 	}
-	c.logger.Warn("merged-pr-claim scan failed for repo", "repo", repo, "error", err)
+	c.logger.Warn(scan+" scan failed for repo", "repo", repo, "error", err)
 }
 
 // FetchClaimScan is FetchClaims plus the churn history the same two listings
@@ -1124,11 +1165,10 @@ func (c *Client) FetchClaimScanFor(ctx context.Context, identity HiveIdentity, s
 				if firstErr == nil {
 					firstErr = fmt.Errorf("listing open PRs for %s/%s: %w", owner, repoName, err)
 				}
-				if c.logger != nil {
-					c.logger.Warn("pr-claim scan failed for repo", "repo", repo, "error", err)
-				}
+				c.logClaimScanFailure("pr-claim", repo, err)
 				break
 			}
+			c.claimScanTransient.Delete("pr-claim/" + repo)
 			for _, pr := range prs {
 				if pr == nil {
 					continue
@@ -1171,10 +1211,10 @@ func (c *Client) FetchClaimScanFor(ctx context.Context, identity HiveIdentity, s
 				if firstErr == nil {
 					firstErr = fmt.Errorf("listing merged PRs for %s/%s: %w", owner, repoName, err)
 				}
-				c.logMergedClaimScanFailure(repo, err)
+				c.logClaimScanFailure("merged-pr-claim", repo, err)
 				break
 			}
-			c.mergedClaimScanTransient.Delete(repo)
+			c.claimScanTransient.Delete("merged-pr-claim/" + repo)
 			pastWindow := false
 			for _, pr := range prs {
 				if pr == nil {

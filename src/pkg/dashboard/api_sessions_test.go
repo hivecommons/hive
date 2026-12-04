@@ -51,6 +51,8 @@ type fakeSessionRuntime struct {
 	detached []string
 	// inboxFiles records each StoreInboxFile call (Inbox seeds).
 	inboxFiles []fakeInboxFile
+	// plukAttaches records each AttachPluk call (jam sessions).
+	plukAttaches []jamAttach
 	// swept records the ids each SweepWorktrees call found gone, given the
 	// ids in worktreeIDs (sessions with a worktree on disk).
 	worktreeIDs []string

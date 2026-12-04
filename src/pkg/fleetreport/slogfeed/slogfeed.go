@@ -115,7 +115,7 @@ func Key(msg string) string {
 }
 
 func (h *Handler) feed(r slog.Record) {
-	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || laneGateDeadline(r) || checkRunsTransportDrop(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) || taskMCPLeaseScopeRefusal(r) {
+	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || laneGateDeadline(r) || checkRunsTransportDrop(r) || quorumStreamRefused(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || lastGoodEnumerationServed(r) || noPusherBaseRepair(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || prRequestPolicyRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) || taskMCPLeaseScopeRefusal(r) {
 		return
 	}
 	if kind := diskPressureError(r, h.attrs); kind != "" {
@@ -124,15 +124,20 @@ func (h *Handler) feed(r slog.Record) {
 	}
 	// A message an explicit class already owns (agent token refresh ->
 	// github_app_token_mint_failed) keeps that class; this only catches the
-	// per-call-site fetch warnings that would otherwise go unclassified.
-	if !fleetreport.MatchesExplicitClass(strings.TrimSpace(r.Message)) && githubBadCredentials(r, h.attrs) {
+	// per-call-site fetch warnings that would otherwise go unclassified. The
+	// transient-fetch class is the exception: it groups degraded-but-working
+	// reads, and a 401 on one of them is still the operator's credential
+	// problem, local-only, never a transient fetch (hivecommons/hive#21060).
+	msg := strings.TrimSpace(r.Message)
+	ownedByClass := fleetreport.MatchesExplicitClass(msg) &&
+		fleetreport.LogFedClass(msg) != fleetreport.ClassGitHubFetchTransient
+	if !ownedByClass && githubBadCredentials(r, h.attrs) {
 		h.observe(fleetreport.ClassGitHubCredentialsRejected, fleetreport.LogFedKeyPrefix+githubBadCredentialsKey, r.Message, diagnostics(r, h.attrs))
 		return
 	}
 	class := fleetreport.ClassUnclassifiedRepeated
 	key := Key(r.Message)
 	if key == "" {
-		msg := strings.TrimSpace(r.Message)
 		if fleetreport.IsBenignMessage(msg) {
 			return
 		}
@@ -334,6 +339,15 @@ func unauthorizedLoginRejected(r slog.Record) bool {
 	return false
 }
 
+// prRequestPolicyRejected is the pr-request watcher refusing a request at a
+// policy gate (claim, base, ...) and quarantining it as .rejected. The refusal
+// is the gate working as designed, is returned to the agent in the PR result
+// file, and retrying cannot change it, so repeats are not a hive defect
+// (hivecommons/hive#20959). The WARN stays in local logs.
+func prRequestPolicyRejected(r slog.Record) bool {
+	return r.Level == slog.LevelWarn && strings.TrimSpace(r.Message) == "pr-request watcher: REJECTED (policy)"
+}
+
 // ghcrTransientTimeout reports whether the record's error attribute is a
 // timeout talking to the GHCR token endpoint. Every release-channel, SHA-poll
 // and self-upgrade resolver logs its own "GHCR token request failed" WARN and
@@ -530,6 +544,40 @@ func inferenceBlockedStall(r slog.Record) bool {
 	return blocked
 }
 
+// lastGoodEnumerationMessage is the GitHub client's WARN when a repo's
+// enumeration fails transiently and the previous successful snapshot is
+// served in its place (src/pkg/github/client.go serveLastGood).
+const lastGoodEnumerationMessage = "GitHub refused repo enumeration transiently; serving last-good snapshot for this repo (marked stale)"
+
+// lastGoodEnumerationServed reports whether r is the GitHub client serving a
+// repo's last-good enumeration snapshot after a transient failure (connection
+// refused, 5xx, rate limit, a state cache not ready). The client only logs it
+// after isTransientEnumerationError accepted the error and a snapshot was
+// available; the repo is marked stale and re-enumerated next pass, so the
+// condition is already handled and not a hive defect
+// (hivecommons/hive#20853). The WARN stays in local logs; the "skipping repo"
+// path with no snapshot stays reportable.
+func lastGoodEnumerationServed(r slog.Record) bool {
+	return strings.TrimSpace(r.Message) == lastGoodEnumerationMessage
+}
+
+// noPusherBaseRepairMessage is the merge-eligibility sweep's WARN when no
+// agent of this hive can push a conflicted PR's base repair
+// (src/cmd/hive/merge_eligibility.go, hivecommons/hive#20677).
+const noPusherBaseRepairMessage = "no push-capable agent for base repair; leaving the conflict to a person"
+
+// noPusherBaseRepair reports whether r is the merge-eligibility sweep leaving
+// a conflicted PR to a person because no agent of this hive can push its base
+// repair. It is a deliberate, handled outcome: the row is listed for nobody,
+// the escalation sweep labels it for a person, and the WARN is already logged
+// once per PR head. Several distinct PRs each logging it once used to trip the
+// generic catch-all, though it is not a hive defect
+// (hivecommons/hive#20874). The WARN stays in local logs; the match is exact,
+// so other conflict hand-off lines keep their own handling.
+func noPusherBaseRepair(r slog.Record) bool {
+	return strings.TrimSpace(r.Message) == noPusherBaseRepairMessage
+}
+
 // stageDampenerSuppression reports whether r is a stage guard refusing a
 // flapping transition: the stage-label store's dampener ("stage transition
 // suppressed by dampener", hivecommons/hive#17103) or the stage engine's
@@ -660,6 +708,34 @@ func checkRunsTransportDrop(r slog.Record) bool {
 		return true
 	})
 	return match
+}
+
+// quorumStreamRefused reports whether r is a meetings SSE reconnect warning
+// (the all-meetings request stream in src/pkg/meetings/requests.go or a
+// meeting's event stream in src/pkg/meetings/manager.go) whose dial to the
+// Quorum child was refused. Quorum listens on loopback as a child of the hive
+// process, so a refused dial means the child is down or restarting; the
+// quorumproc supervisor restarts it and logs its own "[meetings] quorum child
+// stopped; restarting" WARN with the child's exit error, which stays
+// reportable. The stream reconnects with backoff on its own, so filing the
+// symptom as well only split the evidence (hivecommons/hive#21200). The WARN
+// stays in local logs; other drop causes (an HTTP status, a stream cut
+// mid-response) stay reportable.
+func quorumStreamRefused(r slog.Record) bool {
+	switch strings.TrimSpace(r.Message) {
+	case "[meetings] request stream dropped; reconnecting", "[meetings] event stream dropped; reconnecting":
+	default:
+		return false
+	}
+	refused := false
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key != "error" {
+			return true
+		}
+		refused = strings.Contains(a.Value.String(), "connect: connection refused")
+		return false
+	})
+	return refused
 }
 
 // reviewRetryServerError reports whether r is the review-request watcher's

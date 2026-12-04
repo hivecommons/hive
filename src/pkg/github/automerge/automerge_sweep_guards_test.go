@@ -42,7 +42,7 @@ type selfSweepFixture struct {
 	// installs an IntentGate, or when body carries a diff fence the lane
 	// re-checks against the files (hivecommons/hive#19537).
 	body  string   // PR body (linked-issue evidence)
-	files []string // changed-file names returned by the files API
+	files []string // nil defaults to a nonempty diff unless removedFiles is set
 	// removedFiles are changed files the files API reports as removed,
 	// served after files.
 	removedFiles []string
@@ -87,6 +87,9 @@ func newSelfSweepGuardAPI(t *testing.T, fx selfSweepFixture) *httptest.Server {
 	}
 	if fx.recheckHeadSHA == nil {
 		fx.recheckHeadSHA = fx.headSHA
+	}
+	if fx.files == nil && fx.removedFiles == nil {
+		fx.files = []string{"src/main.go"}
 	}
 	if fx.changedFiles == 0 {
 		fx.changedFiles = len(fx.files) + len(fx.removedFiles)
@@ -140,7 +143,7 @@ func newSelfSweepGuardAPI(t *testing.T, fx selfSweepFixture) *httptest.Server {
 				w.WriteHeader(fx.filesHTTPCode)
 				return
 			}
-			var files []map[string]any
+			files := make([]map[string]any, 0, len(fx.files)+len(fx.removedFiles))
 			for _, name := range fx.files {
 				file := map[string]any{"filename": name, "status": "modified", "additions": 1, "deletions": 0}
 				if prev, ok := fx.renamedFrom[name]; ok {

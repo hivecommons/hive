@@ -39,6 +39,20 @@ var plukSharedDirMode = os.FileMode(0o770) | os.ModeSetgid
 // appends to a file that is already correct.
 var plukLogFileMode = os.FileMode(0o660)
 
+// plukPipeUmask is the umask the pipe-pane shell runs under. It is the
+// complement of plukLogFileMode, so that when the hive process could not
+// pre-create the log (errPlukLogsDirDenied) the shell's own `>>` still creates
+// it 0660 instead of inheriting the pane's umask (a 0077 one yields 0600).
+const plukPipeUmask = "0007"
+
+// errPlukLogsDirDenied marks a session log the hive process can neither open
+// nor replace, because the logs dir itself refuses it write access: it is owned
+// by another uid and the process is outside its group (a spoke running the hive
+// under a uid the image did not give the dir to). Nothing this process does can
+// repair that, and every agent launch hits it again, so the caller reports it
+// once instead of once per launch (#21173).
+var errPlukLogsDirDenied = errors.New("pluk logs dir is not writable by this process")
+
 // plukSessionLogPath is where pluk's events for one tmux session are appended.
 // It mirrors what pluk's own `attach` builds — <run-dir>/logs/<session>.jsonl —
 // and is the path src/deploy/hive-panes.sh globs.
@@ -69,8 +83,15 @@ func ensurePlukLogFile(runDir, session string) (string, error) {
 		// is not a log at all. The shared setgid logs dir is group-writable, so
 		// the entry can be replaced. Replacing beats leaving the session's log
 		// unreadable to peers, or following a planted link.
-		if rmErr := os.Remove(path); rmErr == nil {
+		rmErr := os.Remove(path)
+		switch {
+		case rmErr == nil:
 			f, err = openPlukLogNoFollow(path)
+		case errors.Is(err, fs.ErrPermission) && (errors.Is(rmErr, fs.ErrPermission) || errors.Is(rmErr, fs.ErrNotExist)):
+			// Denied the open and unable to remove what is there (or
+			// nothing is there to remove, so the open was denied the
+			// create): the logs dir does not let this process write.
+			return "", fmt.Errorf("%w: creating %s: %w (replacing it: %v)", errPlukLogsDirDenied, path, err, rmErr)
 		}
 	}
 	if err != nil {
@@ -91,6 +112,28 @@ func ensurePlukLogFile(runDir, session string) (string, error) {
 	}
 
 	return path, nil
+}
+
+// logPlukLogSetupFailure reports an ensurePlukLogFile failure for one launch.
+// A logs dir that refuses this process (errPlukLogsDirDenied) is a property of
+// the deployment, not of the session: it fails identically for every agent on
+// every launch, and a WARN per launch is what tripped the repeated-error
+// self-report (#21173). It is reported at WARN once, with the fix, then at
+// DEBUG. Any other failure is per-session and stays a WARN every time.
+func (m *Manager) logPlukLogSetupFailure(agent *AgentProcess, err error) {
+	if !errors.Is(err, errPlukLogsDirDenied) {
+		m.logger.Warn("pluk log file setup failed; peer agents may not be able to read this session's log",
+			"agent", agent.Name, "error", err)
+		return
+	}
+	if m.plukLogsDirDeniedWarned.Swap(true) {
+		m.logger.Debug("pluk log file not pre-created; logs dir is not writable by the hive process",
+			"agent", agent.Name, "error", err)
+		return
+	}
+	m.logger.Warn("pluk logs dir is not writable by the hive process; each pane shell creates its own session log instead (reported once)",
+		"agent", agent.Name, "dir", filepath.Join(plukRunDir, "logs"), "uid", os.Geteuid(), "error", err,
+		"fix", "give the hive process's uid write access to the logs dir (the image ships it dev:node 2770)")
 }
 
 // openPlukLogNoFollow opens (creating if absent) the regular file at path for
@@ -121,6 +164,9 @@ func openPlukLogNoFollow(path string) (*os.File, error) {
 	return f, nil
 }
 
+// plukChmodDir is a test seam for chmoding a dir this process does not own.
+var plukChmodDir = os.Chmod
+
 func ensurePlukRunDirs(runDir string) error {
 	for _, name := range []string{"logs", "commands"} {
 		dir := filepath.Join(runDir, name)
@@ -131,6 +177,12 @@ func ensurePlukRunDirs(runDir string) error {
 			if err := os.Chown(dir, DevUID, NodeGID); err != nil {
 				return fmt.Errorf("chowning %s to %d:%d: %w", dir, DevUID, NodeGID, err)
 			}
+		}
+		// A dir owned by another uid (the image ships it dev:node 2770) cannot
+		// be chmodded by this process even when its mode is already right, so
+		// only chmod one that needs it.
+		if info, err := os.Stat(dir); err == nil && info.Mode()&(os.ModePerm|os.ModeSetgid) == plukSharedDirMode {
+			continue
 		}
 		if err := chmodPlukDir(dir, plukSharedDirMode); err != nil {
 			return fmt.Errorf("chmoding %s to %s: %w", dir, plukSharedDirMode, err)
@@ -187,12 +239,17 @@ func chmodPlukDir(dir string, mode os.FileMode) error {
 // Every operand is shell-quoted. The whole string is handed to a shell by tmux,
 // and the log path now embeds the session name, so a name carrying a space or a
 // shell metacharacter would otherwise split the redirect target.
+//
+// The leading umask keeps a log the shell creates peer-readable: ensurePlukLogFile
+// normally pre-creates it, but when the logs dir refuses the hive process the
+// `>>` here (run as the agent uid) is what creates it (#21173).
 func plukPipePaneCmd(plukPath, session, backend, logFile string) string {
 	patternsFlag := ""
 	if _, ok := hivePlukPatternBackends[backend]; ok {
 		patternsFlag = " --patterns-dir=" + shellQuote(plukPatternsDir)
 	}
-	return fmt.Sprintf("PLUK_RUN_DIR=%s %s watch %s --cli=%s --include-raw%s >> %s",
+	return fmt.Sprintf("umask %s; PLUK_RUN_DIR=%s %s watch %s --cli=%s --include-raw%s >> %s",
+		plukPipeUmask,
 		shellQuote(plukRunDir),
 		shellQuote(plukPath),
 		shellQuote(session),

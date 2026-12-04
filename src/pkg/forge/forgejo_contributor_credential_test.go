@@ -222,12 +222,13 @@ func TestVerifyForgejoContributorCredentialNeedsPositiveControl(t *testing.T) {
 	}
 }
 
-// TestVerifyForgejoContributorCredentialRequiresUserRead: a credential that
-// cannot name its user could be acting as the hive's (an integration made for
-// the hive's user without read:user), so it is refused, not trusted on the
-// configured contributor_login.
-func TestVerifyForgejoContributorCredentialRequiresUserRead(t *testing.T) {
-	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusInternalServerError} {
+// TestVerifyForgejoContributorCredentialRequiresANamedUser: a credential
+// Forgejo does not accept (401) or that fails reading GET /user for any other
+// reason than a scope refusal cannot name its user, and could be acting as
+// the hive's, so it is refused, not trusted on the configured
+// contributor_login.
+func TestVerifyForgejoContributorCredentialRequiresANamedUser(t *testing.T) {
+	for _, status := range []int{http.StatusUnauthorized, http.StatusNotFound, http.StatusInternalServerError} {
 		fake := &fakeContributorForgejo{userStatus: status}
 		srv := httptest.NewTLSServer(fake.handler(t))
 		_, err := VerifyForgejoContributorCredential(context.Background(), contributorCheck(srv))
@@ -235,6 +236,79 @@ func TestVerifyForgejoContributorCredentialRequiresUserRead(t *testing.T) {
 		if err == nil {
 			t.Fatalf("GET /user %d: credential accepted", status)
 		}
+	}
+}
+
+// Forgejo refuses read:user on an integration limited to specific
+// repositories, so a correctly scoped credential gets 403 from GET /user.
+const (
+	hivePermissionPath  = "acme/widgets/collaborators/hive-bot/permission"
+	relayPermissionPath = "acme/widgets/collaborators/relay-bot/permission"
+	relayPermissionBody = `{"permission":"write","role_name":"write","user":{"login":"Relay-Bot"}}`
+	scopeRefusal        = `{"message":"token does not have at least one of required scope(s): [read:user]"}`
+)
+
+// TestVerifyForgejoContributorCredentialProvesIdentityWithoutUserRead: with
+// GET /user refused for scope, the credential is accepted only when Forgejo
+// refuses it the hive's permission on its own repository and answers it
+// contributor_login's, which Forgejo does only for the caller itself.
+func TestVerifyForgejoContributorCredentialProvesIdentityWithoutUserRead(t *testing.T) {
+	fake := &fakeContributorForgejo{userStatus: http.StatusForbidden, userBody: scopeRefusal, repoAnswer: map[string]repoAnswer{
+		hivePermissionPath:  {status: http.StatusForbidden},
+		relayPermissionPath: {http.StatusOK, relayPermissionBody},
+	}}
+	srv := httptest.NewTLSServer(fake.handler(t))
+	defer srv.Close()
+	login, err := VerifyForgejoContributorCredential(context.Background(), contributorCheck(srv))
+	if err != nil || login != "Relay-Bot" {
+		t.Fatalf("login %q, err %v; want Relay-Bot accepted", login, err)
+	}
+	got := strings.Join(fake.requests, "\n")
+	for _, want := range []string{"GET /api/v1/repos/" + hivePermissionPath, "GET /api/v1/repos/" + relayPermissionPath, "GET /api/v1/repos/acme/gadgets"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("requests %v: missing %s", fake.requests, want)
+		}
+	}
+}
+
+// TestVerifyForgejoContributorCredentialPermissionProofRefusals: without
+// GET /user, any answer but "hive refused, contributor_login answered"
+// refuses the credential before a scope probe.
+func TestVerifyForgejoContributorCredentialPermissionProofRefusals(t *testing.T) {
+	cases := map[string]struct {
+		hive, relay repoAnswer
+		isHive      bool
+	}{
+		// The hive's user, a site administrator or a repository
+		// administrator can read the hive's permission.
+		"hive or administrator": {hive: repoAnswer{http.StatusOK, `{"permission":"admin","user":{"login":"hive-bot"}}`}, relay: repoAnswer{http.StatusOK, relayPermissionBody}, isHive: true},
+		"hive login unknown":    {hive: repoAnswer{status: http.StatusNotFound}, relay: repoAnswer{http.StatusOK, relayPermissionBody}},
+		"another user":          {hive: repoAnswer{status: http.StatusForbidden}, relay: repoAnswer{status: http.StatusForbidden}},
+		"answer names another":  {hive: repoAnswer{status: http.StatusForbidden}, relay: repoAnswer{http.StatusOK, `{"permission":"write","user":{"login":"someone-else"}}`}},
+		"unreadable answer":     {hive: repoAnswer{status: http.StatusForbidden}, relay: repoAnswer{http.StatusOK, `<html>`}},
+		"server error":          {hive: repoAnswer{status: http.StatusForbidden}, relay: repoAnswer{status: http.StatusInternalServerError}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			fake := &fakeContributorForgejo{userStatus: http.StatusForbidden, userBody: scopeRefusal, repoAnswer: map[string]repoAnswer{
+				hivePermissionPath:  tc.hive,
+				relayPermissionPath: tc.relay,
+			}}
+			srv := httptest.NewTLSServer(fake.handler(t))
+			defer srv.Close()
+			_, err := VerifyForgejoContributorCredential(context.Background(), contributorCheck(srv))
+			if err == nil {
+				t.Fatalf("credential accepted; requests %v", fake.requests)
+			}
+			if tc.isHive != errors.Is(err, ErrForgejoContributorIsHive) {
+				t.Errorf("err = %v; ErrForgejoContributorIsHive wanted: %v", err, tc.isHive)
+			}
+			for _, req := range fake.requests {
+				if req == "GET /api/v1/repos/acme/gadgets" {
+					t.Fatalf("probed scope for an unproven identity: %v", fake.requests)
+				}
+			}
+		})
 	}
 }
 

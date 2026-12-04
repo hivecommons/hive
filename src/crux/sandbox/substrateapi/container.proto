@@ -44,6 +44,21 @@ message EnvVar {
 message Volume {
   string name = 1;
   DurableDirVolumeSource durable_dir = 2;
+  SystemInfoVolumeSource system_info = 4;
+}
+
+message SystemInfoVolumeSource {
+  repeated SystemInfoDataSource data_sources = 1;
+}
+
+message SystemInfoDataSource {
+  // actor_metadata (field 1) is not used by hive and is left out.
+  TrustBundleDataSource trust_bundle = 2;
+}
+
+message TrustBundleDataSource {
+  repeated string names = 1;
+  string path = 2;
 }
 
 message DurableDirVolumeSource {}

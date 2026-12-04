@@ -1987,10 +1987,12 @@ function repoScopesFromEnv(env, count) {
   });
 }
 
+// The forge segment must match the hub's repoScopeID spelling exactly: the hub
+// names Forgejo repositories forgejo/<host>/<owner>/<repo> (ForgeForgejo).
 function canonicalRepositoryID(id) {
   if (typeof id !== 'string') return null;
   const parts = id.toLowerCase().split('/');
-  if (parts.length !== 4 || !['github', 'gitlab', 'gitea'].includes(parts[0])) return null;
+  if (parts.length !== 4 || !['github', 'gitlab', 'gitea', 'forgejo'].includes(parts[0])) return null;
   if (!/^[a-z0-9.-]+(?::[0-9]+)?$/.test(parts[1]) || parts.slice(1).some(p => p === '.' || p === '..')) return null;
   if (parts.slice(2).some(p => !/^[a-z0-9_.-]+$/.test(p))) return null;
   return parts.join('/');
@@ -4335,12 +4337,19 @@ function detectAgentCLIVersion() {
 function sanitizeRelayTerminalText(raw) {
   return String(raw || '').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\x1b]/g, '').trim();
 }
+function hubSenderLogin(raw) {
+  if (typeof raw !== 'string') return '';
+  const login = raw.trim();
+  return login.toLowerCase() !== 'local' && /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(login) ? login : '';
+}
+
 
 function formatOperatorMessageLine(hub, msg) {
   const text = sanitizeRelayTerminalText(msg && msg.text);
   if (!msg || !msg.id || !text) return '';
   const label = hub && (hub.sourceURL || hub.url) ? hubPublicURL(hub.sourceURL || hub.url) : 'hub';
-  return `${label}: Message from the hive operator: ${text}`;
+  const login = hubSenderLogin(msg.sender);
+  return login ? `${label}: Message from @${login} (hive operator): ${text}` : `${label}: Message from the hive operator: ${text}`;
 }
 
 function printOperatorMessageOnce(hub, msg) {
@@ -4395,7 +4404,8 @@ function formatHubAnnouncementLine(hub, ann) {
   const text = ann && typeof ann.text === 'string' ? sanitizeHubText(ann.text) : '';
   if (!ann || !ann.id || !text) return '';
   const label = hub && (hub.sourceURL || hub.url) ? hubPublicURL(hub.sourceURL || hub.url) : 'hub';
-  return `${label}: ${text}`;
+  const login = hubSenderLogin(ann.set_by);
+  return login ? `${label}: Announcement from @${login}: ${text}` : `${label}: ${text}`;
 }
 
 function printHubAnnouncementOnce(hub, ann) {
@@ -5003,6 +5013,59 @@ function parseOmpConfig(configFile) {
   return out;
 }
 
+// parseOmpPrewalkConfig reads what omp's prewalk needs from config.yml
+// (hivecommons/hive#21253), with the same small YAML subset as parseOmpConfig:
+// every scalar under `modelRoles:`, the `enabled:` / `from:` / `into:` scalars
+// under `prewalk:`, and the top-level `defaultThinkingLevel:`. Prewalk lets one
+// model read and plan, then switches to a second model at the first edit.
+// `from` defaults to `@default` and `into` to `@smol`, as in omp.
+function parseOmpPrewalkConfig(configFile) {
+  const out = { enabled: false, from: '@default', into: '@smol', roles: {}, defaultThinkingLevel: '' };
+  let text;
+  try { text = fs.readFileSync(configFile, 'utf8'); } catch (_) { return out; }
+  let section = '';
+  for (const rawLine of text.split('\n')) {
+    const line = rawLine.replace(/\s+#.*$/, '').replace(/\r$/, '');
+    if (line.trim() === '') continue;
+    if (!/^\s/.test(line)) {
+      section = /^modelRoles:\s*$/.test(line) ? 'modelRoles' : (/^prewalk:\s*$/.test(line) ? 'prewalk' : '');
+      const top = /^defaultThinkingLevel:\s*(.+?)\s*$/.exec(line);
+      if (top) out.defaultThinkingLevel = top[1].replace(/^["']|["']$/g, '').toLowerCase();
+      continue;
+    }
+    const m = /^\s+([A-Za-z0-9_-]+):\s*(.+?)\s*$/.exec(line);
+    if (!m) continue;
+    const value = m[2].replace(/^["']|["']$/g, '');
+    if (section === 'modelRoles') out.roles[m[1]] = value;
+    else if (section === 'prewalk' && m[1] === 'enabled') out.enabled = /^(true|yes|on)$/i.test(value);
+    else if (section === 'prewalk' && (m[1] === 'from' || m[1] === 'into')) out[m[1]] = value;
+  }
+  return out;
+}
+
+// ompPrewalkPair returns { plannerModel, plannerEffort, executorModel,
+// executorEffort } when config.yml turns prewalk on and both ends resolve to a
+// model, else null. `@role` resolves through modelRoles; anything else is a
+// selection itself. Each effort is the selection's `:level` suffix, else
+// defaultThinkingLevel, which is what omp runs a model at when the selection
+// names no level. A model whose provider credential omp has disabled is not
+// reported (#7922), so neither is a pair that contains one.
+function ompPrewalkPair() {
+  const cfg = parseOmpPrewalkConfig(path.join(OMP_AGENT_DIR, 'config.yml'));
+  if (!cfg.enabled) return null;
+  const fallbackEffort = OMP_EFFORT_LEVELS.includes(cfg.defaultThinkingLevel) ? cfg.defaultThinkingLevel : '';
+  const resolve = (ref) => {
+    const raw = typeof ref === 'string' && ref.startsWith('@') ? (cfg.roles[ref.slice(1)] || '') : ref;
+    const sel = splitOmpSelection(raw);
+    return { model: sel.model, effort: sel.effort || (sel.model ? fallbackEffort : '') };
+  };
+  const planner = resolve(cfg.from);
+  const executor = resolve(cfg.into);
+  if (!planner.model || !executor.model) return null;
+  if (ompConfiguredProviderBlocked(planner.model) || ompConfiguredProviderBlocked(executor.model)) return null;
+  return { plannerModel: planner.model, plannerEffort: planner.effort, executorModel: executor.model, executorEffort: executor.effort };
+}
+
 // ompSessionFiles lists the transcript files under ~/.omp/agent/sessions/*/,
 // newest-first candidates for newestByMtime. The advisor sidecar lives in a
 // directory named after its session (`<ts>_<id>/__advisor.jsonl`) and is
@@ -5131,7 +5194,8 @@ function noteOmpDefaultFallback(text) {
 }
 
 // detectOmpSelection returns { model, effort, advisorModel, advisorEffort,
-// source }, each '' when not found. `source` says where the primary came
+// source }, each '' when not found, plus { plannerModel, plannerEffort,
+// executorModel, executorEffort } only when prewalk is on (#21253). `source` says where the primary came
 // from: 'transcript' (a session's model_change record — what omp actually
 // resolved), 'config' (config.yml's default, which is only what omp WILL
 // resolve if that provider's credential works), 'fallback' (omp's own
@@ -5186,6 +5250,20 @@ function detectOmpSelection() {
     out.source = '';
   }
 
+  // #21253: with prewalk on, two models do the main work. Report both, and
+  // give the running model the effort its prewalk role runs at when the
+  // transcript and the default selection carry none (the executor's level
+  // usually comes from defaultThinkingLevel). With prewalk off, nothing here
+  // runs and the report is exactly as before.
+  const prewalk = ompPrewalkPair();
+  if (prewalk) {
+    Object.assign(out, prewalk);
+    if (!out.effort && out.model) {
+      if (out.model === prewalk.executorModel) out.effort = prewalk.executorEffort;
+      else if (out.model === prewalk.plannerModel) out.effort = prewalk.plannerEffort;
+    }
+  }
+
   const advisorFromConfig = splitOmpSelection(config.advisorSelection);
   let sidecar = null;
   if (newest) {
@@ -5230,6 +5308,9 @@ let detectedModel = '';
 let detectedEffort = '';
 let detectedAdvisorModel = '';
 let detectedAdvisorEffort = '';
+// omp prewalk's planner and executor (#21253): the model that reads and plans,
+// then the one omp switches to at the first edit. Both '' unless prewalk is on.
+let detectedPrewalk = { plannerModel: '', plannerEffort: '', executorModel: '', executorEffort: '' };
 
 // detectRunningModel reads the transcript once and returns the model, or ''.
 // Never throws; never runs at all when AGENT_MODEL is set (explicit intent
@@ -5256,6 +5337,10 @@ function detectRunningSelection() {
       advisorModel: sanitizeDeclaredValue(sel.advisorModel || ''),
       advisorEffort: sanitizeDeclaredValue(sel.advisorEffort || ''),
       source: sel.source === 'transcript' || sel.source === 'config' || sel.source === 'fallback' ? sel.source : '',
+      plannerModel: sanitizeDeclaredValue(sel.plannerModel || ''),
+      plannerEffort: sanitizeDeclaredValue(sel.plannerEffort || ''),
+      executorModel: sanitizeDeclaredValue(sel.executorModel || ''),
+      executorEffort: sanitizeDeclaredValue(sel.executorEffort || ''),
     };
   } catch (_) { return null; }
 }
@@ -5290,6 +5375,14 @@ function refreshDetectedModel() {
         console.log(`Detected ${BACKEND} advisor model: ${detectedAdvisorModel}${detectedAdvisorEffort ? ` (${detectedAdvisorEffort})` : ''}`);
       }
     }
+    const pw = { plannerModel: sel.plannerModel, plannerEffort: sel.plannerEffort, executorModel: sel.executorModel, executorEffort: sel.executorEffort };
+    if (Object.keys(pw).some((k) => pw[k] !== detectedPrewalk[k])) {
+      detectedPrewalk = pw;
+      if (pw.plannerModel && pw.executorModel) {
+        const label = (m, e) => `${m}${e ? ` (${e})` : ''}`;
+        console.log(`Detected ${BACKEND} prewalk: ${label(pw.plannerModel, pw.plannerEffort)} -> ${label(pw.executorModel, pw.executorEffort)}`);
+      }
+    }
   }
   return effectiveModel();
 }
@@ -5302,6 +5395,19 @@ function advisorFields() {
   const out = {};
   if (detectedAdvisorModel) out.advisor_model = detectedAdvisorModel;
   if (detectedAdvisorEffort) out.advisor_reasoning_effort = detectedAdvisorEffort;
+  return out;
+}
+
+// prewalkFields returns omp prewalk's planner and executor (#21253) for the
+// auth frame and for progress reports, each with its effort. Omitted entirely
+// unless both models are known, so every other backend and an omp with
+// prewalk off send exactly what they sent before.
+function prewalkFields() {
+  const pw = detectedPrewalk;
+  if (!pw.plannerModel || !pw.executorModel) return {};
+  const out = { prewalk_planner_model: pw.plannerModel, prewalk_executor_model: pw.executorModel };
+  if (pw.plannerEffort) out.prewalk_planner_reasoning_effort = pw.plannerEffort;
+  if (pw.executorEffort) out.prewalk_executor_reasoning_effort = pw.executorEffort;
   return out;
 }
 
@@ -5322,7 +5428,7 @@ function progressModelFields() {
   const effort = effectiveReasoningEffort();
   if (model) out.model = model;
   if (effort) out.reasoning_effort = effort;
-  Object.assign(out, advisorFields());
+  Object.assign(out, advisorFields(), prewalkFields());
   return out;
 }
 
@@ -10992,6 +11098,8 @@ function handleMessage(data, hub) {
         // #7760: the second model that reviews this contributor's work, when
         // its CLI runs one. Optional and additive; an older hub ignores it.
         ...advisorFields(),
+        // #21253: omp prewalk's planner and executor, when prewalk is on.
+        ...prewalkFields(),
         role: AGENT_ROLE,
         // Multi-session-per-account: additive, optional. An older hub ignores
         // this unknown field and treats the relay as a single session.
@@ -12130,6 +12238,9 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     ompProviderCredentialState,
     ompConfiguredProviderBlocked,
     advisorFields,
+    // omp prewalk planner + executor (hivecommons/hive#21253).
+    parseOmpPrewalkConfig,
+    prewalkFields,
     SELECTION_DETECTORS,
     OMP_EFFORT_LEVELS,
     getDetectedEffort: () => detectedEffort,

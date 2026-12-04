@@ -124,7 +124,9 @@ func (s *Scheduler) classifierPassStopped() error {
 
 // stopClassifierPassOn stops classifier calls for the rest of the pass when
 // err shows the endpoint is hung or missing: no_endpoint at once, timeout
-// after classifierPassStopTimeouts in a row. Calls are sequential with a
+// after classifierPassStopTimeouts in a row. A persistent auth failure
+// (401/403) also stops the pass immediately, so an eval does not spend its
+// whole call budget on doomed requests. Calls are sequential with a
 // per-call timeout, so without this a hung endpoint stalls the pass for the
 // whole per-pass call limit times the timeout. Any other result resets the
 // timeout count. Later strings in the pass take the same error path without
@@ -134,7 +136,7 @@ func (s *Scheduler) stopClassifierPassOn(err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	switch ioscan.ClassifierErrorReason(err) {
-	case "no_endpoint":
+	case "no_endpoint", "http_401", "http_403":
 		s.classifierPassErr = err
 	case "timeout":
 		s.classifierPassTimeouts++
@@ -409,7 +411,7 @@ func (s *Scheduler) enforceTextFrom(text string, src ioscan.Source) (string, ios
 		return s.classifierErrored(sanitized, v, err)
 	}
 	s.classifierUnavailable(nil)
-	s.lastClassifierErr.Store("")
+	s.lastClassifierErr.Store(classifierErrState{})
 	action := ioscan.ActionForScore(score, thresholds, s.classifierFailClosed())
 	s.recordClassifierResult(score, action)
 	switch action {
@@ -480,6 +482,29 @@ const classifierFixHintOpen = "configure governor.trajectory/litellm for the ios
 // the operator to configure an endpoint that is already set misleads them.
 const classifierFixHintOpenError = "check the ioscan classifier endpoint and model are reachable and healthy (governor.trajectory/litellm, ioscan.classifier.model), or set ioscan.classifier.enabled: false"
 
+// classifierFixHintAuth is the hint when the endpoint refused the
+// classifier's credentials (http_401, http_403): the model is served, so
+// pointing at the endpoint or model misleads; the key is what to fix. A key
+// saved there reaches the classifier on its next call (#21057).
+const classifierFixHintAuth = "the ioscan classifier endpoint rejected its API key: check the key of the endpoint it uses (governor.trajectory api_key_file/api_key_env, governor.litellm, or the gateway in Settings → Model Gateways)"
+
+// classifierErrorFixHint is the fix hint for classifier error err: the key
+// hint for a refused credential, else fallback. It reads the underlying
+// reason, so a string skipped because a 401/403 stopped the pass
+// (pass_stopped) still points at the key.
+func classifierErrorFixHint(err error, fallback string) string {
+	switch ioscan.ClassifierErrorReason(err) {
+	case "http_401", "http_403":
+		return classifierFixHintAuth
+	}
+	return fallback
+}
+
+// classifierErrState is the latest fail-closed classifier error and the
+// fail-closed fix hint for it; the zero value means the classifier last
+// answered.
+type classifierErrState struct{ msg, fix string }
+
 // isNoEndpointErr reports whether err is the resolver's "unconfigured"
 // signal, which both fail modes special-case so the WARN is logged once per
 // process instead of once per distinct error string.
@@ -501,9 +526,10 @@ const (
 // warnBlockedKick logs that fail-closed withheld a kick (heldPR: its held-PR
 // coordination section). A block while the classifier is failing is a
 // classifier outage: it keeps the fleet-reported wording and names the
-// classifier error and the config knobs so operators can act on it. With no
-// classifier error the injection policy tripped on untrusted text (a Critical
-// deterministic finding or a classifier block verdict): the defense working
+// classifier error and the fix for its cause (the API key on a 401/403) so
+// operators can act on it. With no classifier error the injection policy
+// tripped on untrusted text (a Critical deterministic finding or a
+// classifier block verdict): the defense working
 // as designed on content, not a hive defect (#18459), so it logs a distinct
 // message that stays in local logs. Each warns once per agent.
 func (s *Scheduler) warnBlockedKick(agentName string, heldPR bool) {
@@ -511,9 +537,9 @@ func (s *Scheduler) warnBlockedKick(agentName string, heldPR bool) {
 	if heldPR {
 		key, outageMsg, injectionMsg = "blocked-held-pr-kick:", blockedHeldPRKickMsg, injectionWithheldHeldPRKickMsg
 	}
-	if e, _ := s.lastClassifierErr.Load().(string); e != "" {
+	if st, _ := s.lastClassifierErr.Load().(classifierErrState); st.msg != "" {
 		s.classifierBlockedKick(agentName)
-		s.warnOnce(key+agentName, outageMsg, "agent", agentName, "classifier_error", e, "fix", classifierFixHint)
+		s.warnOnce(key+agentName, outageMsg, "agent", agentName, "classifier_error", st.msg, "fix", st.fix)
 		return
 	}
 	s.warnOnce("injection-"+key+agentName, injectionMsg, "agent", agentName)
@@ -528,16 +554,17 @@ func (s *Scheduler) classifierErrored(sanitized string, v ioscan.Verdict, err er
 	if s.classifierFailClosed() {
 		s.recordClassifierError("error_fail_closed", cause)
 		s.classifierUnavailable(err)
-		s.lastClassifierErr.Store(err.Error())
+		fix := classifierErrorFixHint(err, classifierFixHint)
+		s.lastClassifierErr.Store(classifierErrState{msg: err.Error(), fix: fix})
 		if s.logger != nil {
 			if isNoEndpointErr(err) {
 				s.warnOnce("classifier-no-endpoint", "ioscan classifier failed closed; text withheld",
 					"error", err,
-					"fix", classifierFixHint)
+					"fix", fix)
 			} else {
 				s.warnPerInterval("classifier-error:"+cause, classifierErrorWarnInterval, "ioscan classifier failed closed; text withheld",
 					"error", err, "error_reason", cause,
-					"fix", classifierFixHint)
+					"fix", fix)
 			}
 		}
 		cv := ioscan.UnavailableVerdict(err.Error())
@@ -554,7 +581,7 @@ func (s *Scheduler) classifierErrored(sanitized string, v ioscan.Verdict, err er
 	} else if s.logger != nil {
 		s.warnPerInterval("classifier-open-error:"+cause, classifierErrorWarnInterval, "ioscan classifier failed open; text passes on unclassified",
 			"error", err, "error_reason", cause,
-			"fix", classifierFixHintOpenError)
+			"fix", classifierErrorFixHint(err, classifierFixHintOpenError))
 	}
 	return sanitized, v
 }

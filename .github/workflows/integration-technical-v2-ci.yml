@@ -194,7 +194,7 @@ jobs:
       run: bash deploy/test_entrypoint_token_access_audit.sh
     - name: arm64 lane probes PR code, not the published image (#5370)
       run: bash deploy/test_arm64_lane_probes_pr_code.sh
-    - name: PR Verifier reports on the PR, not on registry reachability (#6085)
+    - name: The hive is the only source of the PR-contents gate (#19040)
       run: bash deploy/test_pr_verifier_advisory.sh
     - name: Supply-chain pin guard
       run: bash deploy/test_supply_chain_pins.sh
@@ -487,6 +487,9 @@ jobs:
           PY=python3
         fi
         "$PY" src/deploy/test_isolated_contributor_compose.py
+    - name: Ceph usage report logic (#20927)
+      working-directory: .
+      run: python3 -m unittest discover -s src/deploy/vllm-d/ceph-usage-report -p 'test_*.py' -v
     - name: Contributor containers enforce resource limits (#6485)
       working-directory: .
       env:

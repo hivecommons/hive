@@ -118,6 +118,7 @@ var notificationWriteSites = map[string]NotificationWriteSite{
 	"mergelane.(*round).ensureForkWaitComment":               {Class: NotificationClassAttention},
 	"main.rfcCoverageForge.CreateComment":                    {Class: NotificationClassAttention},
 	"main.runEscalationSweep":                                {Class: NotificationClassAttention},
+	"main.workflowHandoffParker":                             {Class: NotificationClassAttention},
 	"prfollowup.postStaleHeadPushNotes":                      {Class: NotificationClassAttention},
 	"scheduler.(*Scheduler).judgePriorArt":                   {Class: NotificationClassAttention},
 	"scheduler.(*Scheduler).parkUnclearIssue":                {Class: NotificationClassAttention},

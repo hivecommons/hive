@@ -144,9 +144,9 @@ func installIoscanClassifier(sched ioscanClassifierSink, alerts ioscanClassifier
 		model = ioscan.DefaultClassifierModel
 	}
 	classifier, cerr := ioscan.NewLLMClassifier(ioscan.LLMClassifierConfig{
-		Endpoint: endpoint,
-		APIKey:   apiKey,
-		Model:    model,
+		Endpoint:   endpoint,
+		APIKeyFunc: ioscanClassifierAPIKey(cfg, endpoint, apiKey),
+		Model:      model,
 		// ioscan.classifier.timeout_s; unset keeps the 20s default (#20784).
 		Timeout: cl.TimeoutOrDefault(),
 	})
@@ -227,6 +227,23 @@ func (r *ioscanClassifierSetRecorder) SetClassifier(c ioscan.Classifier, t iosca
 // resolve no endpoint. The pack preflight reads the same function.
 func ioscanClassifierGateway(cfg *config.Config) *config.GatewayConfig {
 	return config.IoscanClassifierGateway(cfg)
+}
+
+// ioscanClassifierAPIKey resolves the endpoint classifier's key from the live
+// config for each request, so a key rotated in Settings → Model Gateways, in
+// governor.litellm or in its key file reaches the classifier on its next call.
+// Nothing reinstalls the classifier on those saves, so a key fixed at install
+// kept sending the old key, the endpoint answered 401 and fail-closed withheld
+// every untrusted text until a restart (#21057). The live route's key is only
+// used while it still resolves the endpoint the classifier was built for;
+// otherwise the key resolved at install is kept, never another endpoint's.
+func ioscanClassifierAPIKey(cfg *config.Config, endpoint, installed string) func() string {
+	return func() string {
+		if r := config.ResolveIoscanClassifier(cfg, cfg.ACMMLevelOrZero(), ""); r.Endpoint == endpoint {
+			return r.APIKey
+		}
+		return installed
+	}
 }
 
 // ioscanClassifierCLIAuthProbe is the fallback CLI's own sign-in check,

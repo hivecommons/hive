@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math/rand"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -53,12 +54,39 @@ const (
 	// collect asks again. The advisory issue's create path keeps its own
 	// fresh has_issues check (ProbeIssuesDisabled).
 	repoMetadataRefreshInterval = time.Hour
+	// collectRepoSpacingEnv overrides collectRepoSpacingDefault (Go duration):
+	// the pause between per-repo GitHub calls inside one collect (issue
+	// activity listings, has_issues probes), so a pod start with many watched
+	// repos does not fire them back to back and trip GitHub's secondary limit.
+	collectRepoSpacingEnv     = "HIVE_METRICS_REPO_SPACING"
+	collectRepoSpacingDefault = time.Second
+	// collectRepoSpacingJitterDiv bounds the extra random pause to
+	// spacing/div so replicas do not phase-lock.
+	collectRepoSpacingJitterDiv = 2
 )
 
 // repoMetadataEntry is one repo's metadata as last read, and when.
 type repoMetadataEntry struct {
 	repo *gogithub.Repository
 	at   time.Time
+}
+
+// pauseBetweenRepos waits the configured spacing plus jitter before the next
+// per-repo call. It reports false when ctx ended first.
+func (mc *MetricsCollector) pauseBetweenRepos(ctx context.Context) bool {
+	d := mc.repoSpacing
+	if d <= 0 {
+		return ctx.Err() == nil
+	}
+	d += time.Duration(rand.Int63n(int64(d)/collectRepoSpacingJitterDiv + 1)) // #nosec G404 -- request-spacing jitter, not security-sensitive
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
 }
 
 // forgeCountCacheTTL is the configured reuse window for Search-API counts.
@@ -139,6 +167,8 @@ type MetricsCollector struct {
 	// keyed by lower-cased owner/name; see repoMetadata.
 	repoMetaMu sync.Mutex
 	repoMeta   map[string]repoMetadataEntry
+	// repoSpacing is the pause between per-repo GitHub calls in one collect.
+	repoSpacing time.Duration
 }
 
 func NewMetricsCollector(ghClient *ghpkg.Client, org, primaryRepo, badgeURL, aiAuthor, projectName string, logger *slog.Logger) *MetricsCollector {
@@ -151,6 +181,7 @@ func NewMetricsCollector(ghClient *ghpkg.Client, org, primaryRepo, badgeURL, aiA
 		projectName: projectName,
 		logger:      logger,
 		metrics:     make(map[string]any),
+		repoSpacing: durationFromEnv(collectRepoSpacingEnv, collectRepoSpacingDefault),
 	}
 	if projectName == "" {
 		logger.Warn("project.name is empty — outreach PR counts will be zero (set project.name in config)")

@@ -6,7 +6,8 @@ import (
 
 // handleWorkflowStickyLabelRemovalPut saves workflow.sticky_label_removal
 // (hivecommons/hive#20979): whether a whose-turn label a person removes stays
-// off until the item's state changes or a new commit lands. Body
+// off until the item's state changes or a new commit lands, whichever comes
+// first (a boolean with no mode). Body
 // {"enabled": true|false}. Owner only, audited as
 // workflow_sticky_label_removal; the stage engine reads the live config on
 // every pass, so no restart is needed.

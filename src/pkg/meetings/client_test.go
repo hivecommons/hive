@@ -358,6 +358,26 @@ func TestReadSSE(t *testing.T) {
 	}
 }
 
+func TestClientSayQueuedSendsConfirmFalse(t *testing.T) {
+	f, srv := newFakeQuorumServer(t)
+	c := NewClient(srv.URL, "tok", nil)
+	ctx := context.Background()
+	f.results["say"] = `{"ok":true,"queued":true,"first_audio_ms":412}`
+	r, err := c.SayQueued(ctx, "q1", "One moment.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.FirstAudioMS != 412 {
+		t.Fatalf("result %+v", r)
+	}
+	f.mu.Lock()
+	sent := f.args[len(f.args)-1]
+	f.mu.Unlock()
+	if sent["confirm"] != false || sent["text"] != "One moment." || sent["meeting_id"] != "q1" {
+		t.Fatalf("args %+v", sent)
+	}
+}
+
 func TestClientChatPostConfirmed(t *testing.T) {
 	f, srv := newFakeQuorumServer(t)
 	c := NewClient(srv.URL, "tok", nil)

@@ -2,9 +2,17 @@ name: Open PR Overlap
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    # closed: a sibling that closes or merges must re-evaluate the PRs parked
+    # behind it; a merge moves the base (push) but a close without merge does
+    # not (#21222).
+    types: [opened, synchronize, reopened, closed]
   push:
     branches: [v5, v6]
+  # Cheap bounded backstop for the state change no webhook covers: a sibling
+  # becoming DIRTY/unmergeable. Re-reads only PRs already carrying the label.
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
 
 
 concurrency:
@@ -33,4 +41,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_EVENT_PULL_REQUEST_NUMBER: ${{ github.event.pull_request.number }}
+          GITHUB_EVENT_ACTION: ${{ github.event.action }}
         run: .github/scripts/pr-overlap.sh

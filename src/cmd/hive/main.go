@@ -1186,6 +1186,7 @@ func (b *boot) wireBootClosures() {
 			},
 			StageEngineStatus:       func() stageengine.Status { return stageEngineStatus(b.cfg, b.ghClient, b.logger) },
 			ReviewerAutoscaleStatus: func() autoscale.Status { return reviewerAutoscaler.Status() },
+			ScannerAutoscaleStatus:  func() autoscale.Status { return scannerAutoscaler.Status() },
 			ReviewEvents:            b.reviewEvents,
 			WebhookWake:             b.webhookWakeFunc(),
 			SweepNudge:              b.sweepNudgeFunc(),
@@ -2588,6 +2589,9 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 		relay := newForgeRequestRelay(func() *config.Config { return b.cfg },
 			b.agentMgr.AuthorizePROpen, b.agentMgr.AuthorizeIssueOpen, b.logger).withPushRelay(b.agentMgr.AuthorizePushBranch).withPushAudit(b.recordWriteAudit).
 			withReviewRelay(b.agentMgr.AuthorizeReviewRequest, b.wakeForReviewVerdict)
+		relay.pushAppBotIdentity = func() (int64, string) {
+			return proxy.AppBotPushIdentity(b.cfg.GitHub.AppAuthoredPRsEnabled(), b.appBotUserIDResolver(), b.cfg.GitHub.BotLogin())
+		}
 		relay.verdicts.SetSandboxStepHandler(b.handleSandboxStepRequest)
 		if a, ok := b.agentMgr.(forgeCloneAuthorizerSource); ok {
 			relay.withCloneRelay(a.AuthorizeForgeClone)
@@ -3110,6 +3114,13 @@ func (b *boot) bootCollectorsWith(deps bootCollectorsDeps) {
 	// #20003: per-agent CODEX_HOME rollouts (/data/home/.codex-<agent>).
 	b.tokenCollector.SetCodexHomesRoot("/data/home")
 	b.tokenCollector.SetSandboxRunHistoryPath(crux.SandboxRunHistoryPath(crux.WorkDir()))
+	// ADR-0027 P2 (#21094): with the wire ledger enabled, the collector reads
+	// wire usage from the ledger instead of the cumulative sink files. The read
+	// only becomes active once the ledger file exists, so enabling the knob
+	// before any proxied traffic leaves totals unchanged.
+	if b.cfg.Tokens.WireLedgerEnabled(os.Getenv) {
+		b.tokenCollector.SetWireLedgerPath(tokens.WireLedgerPath(b.cfg.Data.MetricsDir))
+	}
 	tokenStop := make(chan struct{})
 	deps.startTokenCollector(b.tokenCollector, tokenStop)
 	b.cleanup.push(func() { close(tokenStop) })
@@ -3655,6 +3666,7 @@ func (b *boot) bootSupervision() {
 	if b.cfg.Governor.Rotation.Enabled {
 		b.rotationMgr = rotation.NewManager(b.cfg.Governor.Rotation)
 		reviewerAutoscaler.SetHeadroomReporter(b.rotationMgr)
+		scannerAutoscaler.SetHeadroomReporter(b.rotationMgr)
 		// Publish normalized readings to where the contributor quota guard reads
 		// them (kubestellar/hive#6967), off the rotation manager's own probe
 		// loop and the operator's configured provider→backends map.
@@ -4601,6 +4613,13 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 		b.logger.Error("failed to create github proxy", "error", err)
 	} else {
 		b.githubProxy.SetUpstreamProxy(upstreamproxy.Default())
+		// Opt-in operator destination policy for uninspected egress (#21081).
+		// An unset network.tunnel_egress block installs nothing, so the proxy
+		// behaves exactly as before; config load already rejects a malformed
+		// pattern, so an error here means the config bypassed validation.
+		if err := b.githubProxy.SetTunnelEgressPolicy(b.cfg.Network.TunnelEgress.Allow, b.cfg.Network.TunnelEgress.Deny); err != nil {
+			b.logger.Error("boot: tunnel egress policy not installed", "error", err)
+		}
 		b.inferenceSinkMu.Lock()
 		b.inferenceActivity = b.githubProxy.InferenceActivity
 		b.inferenceSinkMu.Unlock()
@@ -4636,6 +4655,15 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 		b.githubProxy.SetWriteRefusedAuditFunc(func(agentName, kind, method, path, repo string) {
 			rec := github.DirectWriteRefusedAuditRecord(agentName, kind, method, path, repo)
 			b.dashSrv.AuditLogRecord("system", rec.Action, rec.Detail, rec.Agent, rec.Repo, rec.Target)
+		})
+		// Uninspected-egress audit (#21080), observation only: one metadata
+		// row per tunnelled CONNECT and per plain-HTTP forward, written through
+		// the same hash-chained audit log. It never refuses or delays a
+		// connection; the proxy drops a failing write after logging it.
+		b.githubProxy.SetTunnelEgressAuditFunc(func(rec proxy.TunnelEgressRecord) error {
+			b.dashSrv.AuditLogRecordAt(rec.Start.UTC().Format(time.RFC3339), "system",
+				proxy.AuditActionProxyTunnelEgress, rec.Detail(), rec.Agent, "", 0)
+			return nil
 		})
 		// In-pod push sign-off check (#19297): on App-authored hives lanes
 		// commit as the App bot's noreply address (agentGitIdentity), so the
@@ -4687,6 +4715,9 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 		// A review whose reads this proxy refused is no verdict, and its
 		// expiry does not spend review.max_redispatch (projectbluefin/utah-packages#959).
 		github.SetAgentGitHubRefusalFunc(b.githubProxy.AgentGitHubRefusal)
+		// A replica spends its base lane's hourly budget, so autoscaling a
+		// lane never multiplies the API allowance (hivecommons/hive#21236).
+		b.githubProxy.SetAgentGitHubBudgetIdentity(b.cfg.BaseAgentName)
 		if b.agentMgr != nil {
 			b.githubProxy.SetAgentGitHubBudgetNudgeFunc(b.agentMgr.SendGitHubAPIBudgetNudge)
 		}
@@ -4721,6 +4752,13 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 		inferenceSink := tokens.NewInferenceSink(b.cfg.Data.MetricsDir, b.logger)
 		b.githubProxy.SetTokenSink(inferenceSink)
 		b.setInferenceSink(inferenceSink)
+		// ADR-0027 P1 (#21093): opt-in, metadata-only, append-only wire usage
+		// ledger. Off by default; nothing below runs unless the operator sets
+		// tokens.wire_ledger.enabled or HIVE_WIRE_USAGE_LEDGER. It is additive
+		// to the sink above and changes no total.
+		if b.cfg.Tokens.WireLedgerEnabled(os.Getenv) {
+			b.githubProxy.SetWireUsageLedger(proxy.NewFileWireUsageLedger(b.cfg.Data.MetricsDir, b.logger))
+		}
 		// Live Linear credential for agent requests — see
 		// spokeWire.linearCredentialResolver and proxy.injectLinearCredential.
 		b.githubProxy.SetLinearCredentialResolver(b.linearCredentialResolver)
@@ -4930,6 +4968,7 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 		deps.startProxy(b.githubProxy, b.logger)
 		b.wireSandboxGitHubReadRelay()
 		b.wireSandboxInferenceRelay()
+		b.wireSubstrateBroker()
 		// Jev decision endpoint (hivecommons/hive#8939). Always bound so a
 		// jev_mode toggle in the dashboard takes effect on the agent's next
 		// call; every predicate reads the LIVE config, and an agent whose
@@ -8202,6 +8241,10 @@ func dispatchSubcommand(args []string, stdout, stderr io.Writer) (bool, int) {
 	case colonySubcommand:
 		// Offline colony store tools (#19972); see colony_cmd.go.
 		return true, runColony(args[1:], stdout, stderr)
+	case configSurgerySubcommand:
+		// Break-glass config surgery with a durable restore (#21167); see
+		// config_surgery_cmd.go.
+		return true, runConfigSurgery(args[1:], stdout, stderr)
 	case memoryDrainSubcommand:
 		// Run as the agent by the Claude Code memory hooks Hive seeds; see
 		// memory_drain_cmd.go. Always exits 0.
