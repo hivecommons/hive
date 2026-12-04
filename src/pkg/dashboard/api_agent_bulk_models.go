@@ -157,12 +157,23 @@ func (s *Server) applyAgentModelsToRuntime(name string, agentCfg config.AgentCon
 	if err := s.deps.AgentMgr.Restart(s.deps.Ctx, name); err != nil {
 		// Persisted and applied to the launch configuration, but the running
 		// session (if any) is still on the old flags; the caller says so.
-		s.logger.Warn("restart after config-endpoint model/backend/effort change failed", "agent", name, "error", err)
+		s.logRestartFailure(name, err)
 		return false, err
 	}
 	s.deps.Logger.Info("audit: agent restarted to apply config change", "agent", name,
 		"model_changed", u.ModelChanged, "backend_changed", u.BackendChanged, "effort_changed", u.EffortChanged, "trigger", "dashboard-api")
 	return true, nil
+}
+
+// logRestartFailure logs a failed restart. A busy shared CLI session pool is
+// transient capacity pressure, so it logs below Warn and does not feed the
+// selfreport unclassified_error_repeated classifier.
+func (s *Server) logRestartFailure(name string, err error) {
+	if strings.Contains(err.Error(), "shared session pool is busy") {
+		s.logger.Info("restart after config-endpoint change deferred: shared session pool busy", "agent", name, "error", err)
+		return
+	}
+	s.logger.Warn("restart after config-endpoint model/backend/effort change failed", "agent", name, "error", err)
 }
 
 func loadBulkModelsSnapshot() (bulkModelsSnapshot, bool) {
