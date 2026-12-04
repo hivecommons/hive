@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/meetings/actions"
-	"github.com/hivecommons/hive/pkg/meetings/improve"
 	"github.com/hivecommons/hive/pkg/meetings/meetllm"
 )
 
@@ -166,7 +165,7 @@ func (e *Engine) gapWorthy(p *pending) bool {
 	if !p.addressed {
 		return false
 	}
-	if improve.IsSmallTalk(p.line.Text) || improve.IsSmallTalk(gapQuestion(p)) {
+	if isSmallTalk(p.line.Text) || isSmallTalk(gapQuestion(p)) {
 		return false
 	}
 	return len(words(p.trig.Rest)) >= minQuestionWords || e.isQuestion(p)
