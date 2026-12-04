@@ -1,0 +1,1 @@
+- Dashboard Approve now retries the `stage/085-needs-decision` label removal and the `/lgtm` + `/approve` comments, says so plainly when they still fail, and the tracker no longer shows "Queued for merge" for an approved PR that still wears the 085 park label (#21388).
