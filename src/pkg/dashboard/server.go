@@ -108,7 +108,41 @@ var proxyProofRequired = true
 // starve consumers. The counter resets on every publish.
 const staleDropStarvationThreshold = 5
 
+// etagEvictionWindow keeps eviction baselines at least etagEvictionWindowSpan
+// apart. The warning compares against the older baseline, so every probe in a
+// window sees the same verdict regardless of how many pollers read it.
+type etagEvictionWindow struct {
+	mu         sync.Mutex
+	cur, older int64
+	curAt      time.Time
+	hasOlder   bool
+}
+
+const etagEvictionWindowSpan = 5 * time.Minute
+
+func (w *etagEvictionWindow) baseline(evictions int64, now time.Time) int64 {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.curAt.IsZero() {
+		w.cur, w.curAt = evictions, now
+		return evictions
+	}
+	if now.Sub(w.curAt) >= etagEvictionWindowSpan {
+		w.older, w.hasOlder = w.cur, true
+		w.cur, w.curAt = evictions, now
+	}
+	if w.hasOlder {
+		return w.older
+	}
+	return w.cur
+}
+
 type Server struct {
+	// etagEvictions tracks cache evictions across deep-health probes so the
+	// check can tell a cache that keeps evicting from one that merely filled
+	// once, without one probe hiding the signal from the next.
+	etagEvictions etagEvictionWindow
+
 	nativeQueueTracker  nativeQueueTrackerRuntime
 	ask                 askRuntime // Ask AI help asker, built on first use (#19183)
 	integration         integrationRuntime
@@ -3882,6 +3916,11 @@ func (s *Server) handleHealthDeep(w http.ResponseWriter, r *http.Request) {
 		checks["github_auth"] = map[string]any{"status": "fail", "detail": "no GitHub auth configured"}
 		overall = "degraded"
 		failCount++
+	}
+
+	etagInfo := github.ETagCacheInfoSnapshot()
+	if w := github.ETagCacheCapWarning(etagInfo, s.etagEvictions.baseline(etagInfo.Evictions, time.Now())); w != "" {
+		checks["etag_cache"] = map[string]any{"status": "warn", "detail": w}
 	}
 
 	// 3. Agents
