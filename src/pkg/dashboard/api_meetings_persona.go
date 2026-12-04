@@ -111,6 +111,9 @@ type meetingsAttendeeState struct {
 	email MeetingsAttendeeEmail
 	// research reports the meeting research pool (api_meetings_research.go).
 	research MeetingsResearchStatusFunc
+	// improve reports Betty's continual-improvement loop
+	// (api_meetings_improve.go); nil while the loop is off.
+	improve MeetingsImproveFunc
 	// client calls the TTS service; nil uses a client with
 	// meetingsSampleTimeout.
 	client *http.Client
@@ -173,6 +176,7 @@ func (s *Server) registerMeetingsPersonaRoutes() {
 	// has no media-src, so audio must come from the dashboard origin.
 	s.mux.HandleFunc("GET /api/meetings/persona/sample", s.handleMeetingsPersonaSample)
 	s.mux.HandleFunc("GET /api/meetings/persona/preview", s.handleMeetingsPersonaPreview)
+	s.registerMeetingsImproveRoutes()
 }
 
 // MeetingsPersonaUnpromptedView is the effective unprompted caps.
@@ -429,7 +433,7 @@ func applyMeetingsPersonaRequest(p config.MeetingsPersonaConfig, req meetingsPer
 		p.Preset = strings.ToLower(strings.TrimSpace(*req.Preset))
 	}
 	if req.ClearOverrides {
-		p = config.MeetingsPersonaConfig{Enabled: p.Enabled, Preset: p.Preset, Unprompted: p.Unprompted, SearxngURL: p.SearxngURL}
+		p = config.MeetingsPersonaConfig{Enabled: p.Enabled, Preset: p.Preset, Unprompted: p.Unprompted, SearxngURL: p.SearxngURL, Gaps: p.Gaps, Improve: p.Improve}
 	}
 	pre, ok := config.MeetingsPersonaPresets[p.Preset]
 	if !ok {

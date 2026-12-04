@@ -53,6 +53,21 @@ func (e *Engine) repeatedRequest(who, key string, now time.Time) bool {
 	return false
 }
 
+// correctedPending reports whether key is a restatement of the same
+// speaker's request within repeatWindow: the same topic in different words,
+// the strong signal that the first answer missed. It does not mutate state;
+// call repeatedRequest after it.
+func (e *Engine) correctedPending(who, key string, now time.Time) bool {
+	prev, ok := e.lastSpoken[strings.ToLower(strings.TrimSpace(who))]
+	if !ok || now.Sub(prev.at) >= repeatWindow {
+		return false
+	}
+	if prev.key == introKey || key == introKey || prev.key == key {
+		return false
+	}
+	return Jaccard(TopicKey(prev.key), TopicKey(key)) >= dedupeJaccard
+}
+
 // repeatPending reports whether a partial line from who is the start of
 // the request they asked within repeatWindow (no early ack for it).
 func (e *Engine) repeatPending(who, rest string, now time.Time) bool {

@@ -22,6 +22,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/meetings"
+	"github.com/hivecommons/hive/pkg/meetings/improve"
 )
 
 // Reply kinds. A voice reply is spoken through the session's say path,
@@ -228,6 +229,10 @@ type Deps struct {
 	// CanResearch reports that the meeting has a research path, so an
 	// addressed question the model cannot answer well becomes a deep dive.
 	CanResearch bool
+	// Turns records one structured signal per turn for the continual-
+	// improvement loop (signal.go); nil records nothing. It composes with
+	// the gap store: the gap outcome is also on the turn signal.
+	Turns improve.TurnRecorder
 	// Gaps records questions she could not answer as knowledge gaps, and
 	// files the work that fills them (meetings.persona.gaps). Nil keeps the
 	// feedback loop off.
@@ -508,10 +513,18 @@ func (e *Engine) FollowUp(query, summary string) { e.FollowUpIn(query, summary, 
 // FollowUpIn is FollowUp in the channel the question was asked in: voice
 // (two sentences, no links) when voice is true, else chat.
 func (e *Engine) FollowUpIn(query, summary string, voice bool) {
+	e.FollowUpInAt(query, summary, voice, 0)
+}
+
+// FollowUpInAt is FollowUpIn with the deep dive's latency (from the question
+// being heard to the summary arriving), recorded on the improvement loop's
+// follow-up signal.
+func (e *Engine) FollowUpInAt(query, summary string, voice bool, latency time.Duration) {
 	// A research follow-up that carried no usable answer is a gap of its
 	// own: a truncated summary is a pipeline defect, a "found nothing"
 	// summary is a knowledge gap (gaps.go).
 	e.recordResearchGap(query, summary, voice)
+	e.recordFollowUpTurn(query, summary, voice, latency)
 	kind, clipFn := KindChat, ClipChat
 	if voice {
 		kind, clipFn = KindVoice, ClipVoice
