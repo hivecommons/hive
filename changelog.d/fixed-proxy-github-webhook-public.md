@@ -1,1 +1,0 @@
-- The Node proxy now lets signed GitHub webhook deliveries to /api/webhook/github through to the Go API instead of answering 401, so webhooks no longer fall back to polling.
