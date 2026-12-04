@@ -40,3 +40,15 @@ func TestLatestCheckRunsForPRForeignSuite(t *testing.T) {
 		})
 	}
 }
+
+func TestActivityCheckRunsForPRForeignSuite(t *testing.T) {
+	runs := []*gh.CheckRun{suiteRun(1, 100, "failure", 7), suiteRun(2, 200, "success")}
+	got := activityCheckRunsForPR(runs, 7)
+	if len(got) != 1 || got[0].GetConclusion() != "failure" {
+		t.Fatalf("ci_activity must keep the PR's red run, got %v", got)
+	}
+	got = activityCheckRunsForPR(runs, 0)
+	if len(got) != 1 || got[0].GetConclusion() != "success" {
+		t.Fatalf("no PR number keeps old rule, got %v", got)
+	}
+}

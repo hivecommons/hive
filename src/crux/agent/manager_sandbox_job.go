@@ -20,6 +20,10 @@ const (
 	auditSandboxWaitingForNodeFail = "sandbox_waiting_for_node_failed"
 	// auditSandboxSetupFailed: a sandbox.setup command failed (#19574).
 	auditSandboxSetupFailed = "sandbox_setup_failed"
+	// auditSandboxTimeout: a kick hit its run deadline. Its detail names the
+	// phase, elapsed time, last activity and kick log, and the audit
+	// callback files one deduped work item per agent+repo series.
+	auditSandboxTimeout = "sandbox_timeout"
 )
 
 // sandboxPhases holds the live phase of each in-flight sandboxed kick, keyed by

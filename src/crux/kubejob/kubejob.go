@@ -65,8 +65,11 @@ const (
 	DefaultPollInterval = 5 * time.Second
 
 	// DefaultKickTimeout is the sandbox kick timeout hive applies when none is
-	// configured; crux/agent's DefaultSandboxKickTimeout is this value.
-	DefaultKickTimeout = 45 * time.Minute
+	// configured; crux/agent's DefaultSandboxKickTimeout is this value. It
+	// comes from config.DefaultSandboxTimeoutS so the 45-minute cap an
+	// operator sees, the settings default and the cluster deadline cannot
+	// drift apart (hivecommons/hive#21425).
+	DefaultKickTimeout = time.Duration(config.DefaultSandboxTimeoutS) * time.Second
 
 	// DeadlineMargin is added to a kick's timeout to give the Job's
 	// activeDeadlineSeconds. Hive cancels a kick at its timeout and deletes

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -590,12 +591,42 @@ func (a *AgentConfig) SandboxNetworkMode(global AgentSandboxConfig) string {
 }
 
 // SandboxTimeoutS returns the per-agent timeout override, then the global
-// timeout. Non-positive values let the executor use its default.
+// timeout. Zero means "not set": EffectiveSandboxTimeoutS decides the default.
 func (a *AgentConfig) SandboxTimeoutS(global AgentSandboxConfig) int {
 	if a != nil && a.Sandbox != nil && a.Sandbox.TimeoutS > 0 {
 		return a.Sandbox.TimeoutS
 	}
 	return global.TimeoutS
+}
+
+// EffectiveSandboxTimeoutS is the run timeout a kick actually uses: the
+// per-agent override, then the hive-wide agent_sandbox.timeout_s, then
+// AgentSandboxTimeoutEnv, then DefaultSandboxTimeoutS. Explicit config always
+// beats the env default. The result is clamped to the validated bounds so a
+// value written before validation existed cannot disable the cap.
+func (a *AgentConfig) EffectiveSandboxTimeoutS(global AgentSandboxConfig) int {
+	return a.effectiveSandboxTimeoutS(global, os.Getenv)
+}
+
+func (a *AgentConfig) effectiveSandboxTimeoutS(global AgentSandboxConfig, getenv func(string) string) int {
+	seconds := a.SandboxTimeoutS(global)
+	if seconds <= 0 {
+		if raw := strings.TrimSpace(getenv(AgentSandboxTimeoutEnv)); raw != "" {
+			if v, err := strconv.Atoi(raw); err == nil && v > 0 {
+				seconds = v
+			}
+		}
+	}
+	if seconds <= 0 {
+		return DefaultSandboxTimeoutS
+	}
+	if seconds < MinSandboxTimeoutS {
+		return MinSandboxTimeoutS
+	}
+	if seconds > MaxSandboxTimeoutS {
+		return MaxSandboxTimeoutS
+	}
+	return seconds
 }
 
 // SandboxPublishVerify returns the publish preflight commands for the agent:

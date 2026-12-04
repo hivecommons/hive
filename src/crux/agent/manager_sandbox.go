@@ -214,7 +214,7 @@ func (m *Manager) startSandboxKickLocked(agent *AgentProcess, message, source st
 	launcher := m.sandboxLauncher
 	switch runtime {
 	case config.SandboxRuntimeJob:
-		launcher = m.jobLauncherLocked(agent.Config.SandboxJob(m.sandboxConfig), time.Duration(agent.Config.SandboxTimeoutS(m.sandboxConfig))*time.Second)
+		launcher = m.jobLauncherLocked(agent.Config.SandboxJob(m.sandboxConfig), time.Duration(agent.Config.EffectiveSandboxTimeoutS(m.sandboxConfig))*time.Second)
 	case config.SandboxRuntimeOpenShell:
 		launcher = m.openshellLauncherLocked(agent.Config.SandboxOpenShell(m.sandboxConfig))
 	case config.SandboxRuntimeSubstrate:
@@ -277,7 +277,7 @@ func (m *Manager) startSandboxKickLocked(agent *AgentProcess, message, source st
 		EnvAllowlist:  agent.Config.SandboxEnvAllowlist(m.sandboxConfig),
 		NetworkMode:   agent.Config.SandboxNetworkMode(m.sandboxConfig),
 		PidsLimit:     m.sandboxConfig.PidsLimit,
-		Timeout:       time.Duration(agent.Config.SandboxTimeoutS(m.sandboxConfig)) * time.Second,
+		Timeout:       time.Duration(agent.Config.EffectiveSandboxTimeoutS(m.sandboxConfig)) * time.Second,
 		PublishVerify: agent.Config.SandboxPublishVerify(m.sandboxConfig),
 		VerifyTimeout: time.Duration(agent.Config.SandboxPublishVerifyTimeoutS(m.sandboxConfig)) * time.Second,
 		// Every sandbox kick gets a review spool (hivecommons/hive#14986);
@@ -290,6 +290,7 @@ func (m *Manager) startSandboxKickLocked(agent *AgentProcess, message, source st
 		// from config only (hivecommons/hive#19549, #19574).
 		Environment: sandboxEnvironmentForLauncher(launcher, runtime, agent.Config.SandboxJob(m.sandboxConfig), agent.Config.SandboxPreflight(m.sandboxConfig)).
 			withSetup(launcher, agent.Config.SandboxSetup(m.sandboxConfig)),
+		SetupConfigured: agent.Config.SandboxSetup(m.sandboxConfig).Enabled(),
 	}
 	if m.project.AppAuthoredPRs {
 		spec.appBotUserID = m.project.AppBotUserID
@@ -456,13 +457,21 @@ func (m *Manager) runSandboxKick(ctx context.Context, agent *AgentProcess, gen i
 	agent.cancel = nil
 	kickSource := agent.LastKickSource
 	agent.sandboxKickActive = false
+	// Capture the live phase before clearing it: a run whose deadline fired
+	// while its Job was still waiting for a node must say "scheduling", not
+	// "running agent" (the executor cannot see kubejob's placement events).
+	livePhase := sandboxPhaseOf(agent)
 	clearSandboxPhase(agent)
 	// The run record is what a sandboxed agent's health and activity derive
 	// from: there is no session to probe between kicks. Recorded on every
 	// outcome but an operator cancel, and persisted so a pod roll does not
 	// turn yesterday's successful run into "never ran".
 	if err == nil || !agent.sandboxResumeAfterCancel {
-		run := buildSandboxRun(runtime, started, ended, res, err)
+		if res.TimedOut && livePhase != nil && livePhase.Phase == sandbox.FailReasonWaitingForNode {
+			res.TimeoutPhase = "scheduling (waiting for a node: " + truncateStr(livePhase.Detail, SandboxTimeoutPhaseDetailMax) + ")"
+		}
+		timeoutS := int(spec.Timeout / time.Second)
+		run := buildSandboxRun(runtime, name, spec.Org+"/"+spec.Repo, timeoutS, started, ended, res, err)
 		logArchive = m.prepareSandboxKickLogLocked(agent, runtime, started, res, err)
 		if logArchive != nil {
 			run.LogID = logArchive.id
@@ -512,6 +521,30 @@ func (m *Manager) runSandboxKick(ctx context.Context, agent *AgentProcess, gen i
 		}
 		if errors.Is(err, ErrSandboxTargetPRRefused) {
 			m.auditSandbox(name, "sandbox_target_pr_refused", fmt.Sprintf("repo=%s/%s, number=%d, source=%s, commits=%d, reason=%s", spec.Org, spec.Repo, spec.TargetPR, spec.TargetPRSource, res.CommitCount, err.Error()))
+		}
+		if res.TimedOut {
+			// A timeout is its own signal, not a generic failure: the audit
+			// line names the phase, the last activity and the log an operator
+			// opens, and the manager-side hint also files one deduped work
+			// item per agent+repo series (cmd/hive's audit callback).
+			hint := ""
+			if agent.SandboxLastRun != nil {
+				hint = agent.SandboxLastRun.TimeoutHint
+			}
+			if hint != "" {
+				agent.LastError = hint
+			}
+			detail := fmt.Sprintf("repo=%s/%s phase=%s elapsed=%s", spec.Org, spec.Repo, res.TimeoutPhase, ended.Sub(started).Round(time.Second))
+			if res.LastAction != "" {
+				detail += " last_action=" + res.LastAction
+			}
+			if logArchive != nil {
+				detail += " log=" + logArchive.id
+			}
+			if hint != "" {
+				detail += " hint=" + hint
+			}
+			m.auditSandbox(name, auditSandboxTimeout, detail)
 		}
 		m.auditSandbox(name, "sandbox_failed", err.Error())
 		if res.Broker != nil && res.Broker.Error != "" {

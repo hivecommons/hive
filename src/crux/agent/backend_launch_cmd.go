@@ -158,8 +158,12 @@ func backendLaunchCmdWithBobSession(binary, model, backend string, isInference b
 	return launchCmd
 }
 
+// codexNoDaemonConfig keeps codex from spawning a pid-managed background
+// app-server, which needs `ps` that the container image does not ship.
+const codexNoDaemonConfig = "features.daemon_auto_start=false"
+
 func codexUnattendedLaunchCmd(binary string) string {
-	return binary + " --dangerously-bypass-approvals-and-sandbox -c features.daemon_auto_start=false"
+	return binary + " --dangerously-bypass-approvals-and-sandbox -c " + codexNoDaemonConfig
 }
 
 // codexEffortFlag renders the codex reasoning-effort config-key argument for

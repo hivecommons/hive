@@ -444,10 +444,13 @@ type AgentBobConfig struct {
 // reach a different image, a node with accelerator hardware, and operator
 // secrets by reference; Job holds its settings.
 type AgentSandboxConfig struct {
-	Enabled      bool              `yaml:"enabled,omitempty" json:"enabled,omitempty"`
-	Image        string            `yaml:"image,omitempty" json:"image,omitempty"`
-	EnvAllowlist []string          `yaml:"env_allowlist,omitempty" json:"env_allowlist,omitempty"`
-	NetworkMode  string            `yaml:"network_mode,omitempty" json:"network_mode,omitempty"`
+	Enabled      bool     `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	Image        string   `yaml:"image,omitempty" json:"image,omitempty"`
+	EnvAllowlist []string `yaml:"env_allowlist,omitempty" json:"env_allowlist,omitempty"`
+	NetworkMode  string   `yaml:"network_mode,omitempty" json:"network_mode,omitempty"`
+	// TimeoutS bounds one whole sandbox kick (setup, agent turn, publish).
+	// Zero uses DefaultSandboxTimeoutS (45m) or AgentSandboxTimeoutEnv; it is
+	// NOT job.ttl_seconds, which only keeps a finished Job for inspection.
 	TimeoutS     int               `yaml:"timeout_s,omitempty" json:"timeout_s,omitempty"`
 	WorkspaceDir string            `yaml:"workspace_dir,omitempty" json:"workspace_dir,omitempty"`
 	Runtime      string            `yaml:"runtime,omitempty" json:"runtime,omitempty"`

@@ -110,6 +110,10 @@ type SandboxKickSpec struct {
 	// from config (hivecommons/hive#19549). Non-nil prepends the
 	// [hive:sandbox-environment] section to the prompt.
 	Environment *sandboxEnvironment
+	// SetupConfigured is whether this kick runs sandbox.setup before the
+	// agent. It only words the timeout record's phase, which otherwise
+	// cannot tell a run that never started from one that hung mid-turn.
+	SetupConfigured bool
 	// InferenceRouted marks a Job kick on a model gateway backend whose CLI
 	// reaches hive's translator through the inference listener (#19619).
 	InferenceRouted bool
@@ -171,7 +175,14 @@ type SandboxKickResult struct {
 	// TargetPR is the existing PR the run's commits were pushed to, or 0.
 	TargetPR int
 	TimedOut bool
-	Error    string
+	// TimeoutPhase says what the run was doing when its deadline fired:
+	// "preparing workspace", "setting up then running agent", "running agent",
+	// "verifying (publish gate)" or "publishing". Empty when not timed out.
+	TimeoutPhase string
+	// LastAction is the last meaningful line of the transcript at the
+	// deadline, bounded; the operator's clue to the blocker that hung.
+	LastAction string
+	Error      string
 }
 
 // SandboxVerifyResult is one publish.verify command's outcome.
@@ -348,13 +359,7 @@ func (e *SandboxExecutor) runKick(ctx context.Context, spec SandboxKickSpec, bro
 	sres.Stderr = logscrub.ScrubString(sres.Stderr, logscrub.WithMarkers())
 	res.Sandbox = sres
 	if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
-		res.TimedOut = true
-		timeoutErr := fmt.Errorf("sandbox kick timed out after %s", spec.Timeout)
-		if provider != nil {
-			runErr = errors.Join(timeoutErr, runErr)
-		} else {
-			runErr = timeoutErr
-		}
+		runErr = res.noteTimeout(spec, sres, provider != nil, runErr)
 	}
 	res.TranscriptPath = filepath.Join(workspace, sandboxTranscriptRelPath)
 	_ = writeTranscript(res.TranscriptPath, sres)

@@ -376,15 +376,21 @@ func (s *Scheduler) enforceTextFrom(text string, src ioscan.Source) (string, ios
 		}
 		return s.classifierErrored(sanitized, v, u.Err)
 	}
+	// An identical text already blocked or redacted is not re-scored: the
+	// remembered score re-applies the same action to the current thresholds.
+	textHash := classifierTextHash(sanitized)
+	score, cached := s.classifierVerdicts.get(textHash, time.Now())
 	// A flagged source is always classified: an exhausted per-pass budget
 	// must not let the next variant through unscored.
-	if !s.consumeClassifierBudget() && !flagged {
+	if !cached && !s.consumeClassifierBudget() && !flagged {
 		s.recordClassifierSkip("budget_exhausted")
 		return sanitized, v
 	}
-	var score ioscan.InjectionScore
-	err := s.classifierPassStopped()
-	if err == nil {
+	var err error
+	if !cached {
+		err = s.classifierPassStopped()
+	}
+	if !cached && err == nil {
 		score, err = classifier.Score(context.Background(), sanitized)
 		s.stopClassifierPassOn(err)
 	}
@@ -413,22 +419,25 @@ func (s *Scheduler) enforceTextFrom(text string, src ioscan.Source) (string, ios
 	s.classifierUnavailable(nil)
 	s.lastClassifierErr.Store(classifierErrState{})
 	action := ioscan.ActionForScore(score, thresholds, s.classifierFailClosed())
+	if !cached && (action == ioscan.ClassifierActionBlock || action == ioscan.ClassifierActionRedact) {
+		s.classifierVerdicts.put(textHash, score, time.Now())
+	}
 	s.recordClassifierResult(score, action)
 	switch action {
 	case ioscan.ClassifierActionBlock:
 		cv := ioscan.SemanticVerdict(score, true)
 		s.recordIoscanFailClosed(cv)
-		s.recordClassifierAdvisory(score, action)
+		s.recordClassifierFinding(src, textHash, score, action)
 		s.flagSource(src, cv)
 		return "", cv
 	case ioscan.ClassifierActionRedact:
 		cv := ioscan.SemanticVerdict(score, true)
 		s.recordIoscanBlock(cv)
 		s.flagSource(src, cv)
-		s.recordClassifierAdvisory(score, action)
+		s.recordClassifierFinding(src, textHash, score, action)
 		return ioscan.SemanticRedactionMarker(score), cv
 	case ioscan.ClassifierActionWarn:
-		s.recordClassifierAdvisory(score, action)
+		s.recordClassifierFinding(src, textHash, score, action)
 	}
 	return sanitized, v
 }

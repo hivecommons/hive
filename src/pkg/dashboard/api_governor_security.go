@@ -337,6 +337,12 @@ func (s *Server) handleGovernorSecurity(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "sandbox timeouts must be >= 0", http.StatusBadRequest)
 		return
 	}
+	if body.SandboxTimeoutS != nil {
+		if err := config.ValidateSandboxTimeoutS(*body.SandboxTimeoutS); err != nil {
+			http.Error(w, "agent_sandbox."+err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
 	for _, f := range []struct {
 		in  *string
 		dst *string
