@@ -40,7 +40,7 @@ func (c *Engine) guardedPR(ctx context.Context, owner, repo string, number int) 
 	// the guard. Verify the fresh destination against the held lease instead.
 	if !hgithub.DestinationMergeHeld(guarded, destinationDirectory(c), owner+"/"+repo, pr.GetBase().GetRef()) {
 		unlock()
-		return nil, ctx, nil, errors.New("merge destination changed while acquiring guard")
+		return nil, ctx, nil, &destinationGuardError{errors.New("merge destination changed while acquiring guard")}
 	}
 	return pr, guarded, unlock, nil
 }

@@ -170,6 +170,10 @@ func TestGuardedPRRevalidatesDestinationAndReleasesFailedLease(t *testing.T) {
 				if scenario == "retargeted" && !strings.Contains(err.Error(), "destination changed") {
 					t.Fatalf("retargeting did not fail at the destination guard: %v", err)
 				}
+				var guardErr *destinationGuardError
+				if got, want := errors.As(err, &guardErr), scenario == "retargeted"; got != want {
+					t.Fatalf("destination guard error=%t, want %t: %v", got, want, err)
+				}
 			}
 			wantFetches := 2
 			if scenario == "initial-fetch-failed" {
