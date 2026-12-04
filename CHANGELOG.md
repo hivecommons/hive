@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-04 (v5.436.1)
+
+### Fixed
+
+- A PR reported by a contributor task that closes an issue other than the task's own now records one `contributor_pr_outside_task` audit entry (task issue, PR, closed issue), so an operator can see a contributor went beyond its assignment; nothing is blocked and the PR still goes through the normal review gate (#21282).
+
 ## 2026-12-03 (v5.436.0)
 
 ### Added
