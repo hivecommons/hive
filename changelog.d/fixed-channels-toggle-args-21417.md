@@ -1,1 +1,0 @@
-- Settings → Channels toggles (Enable @-mention trigger, Accept mention webhooks, bot and escalation switches) now save; the switch click passed the wrong arguments so the change was dropped.

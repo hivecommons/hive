@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-04 (v6.81.1)
+
+### Fixed
+
+- Settings → Channels toggles (Enable @-mention trigger, Accept mention webhooks, bot and escalation switches) now save; the switch click passed the wrong arguments so the change was dropped.
+
 ## 2026-12-04 (v6.81.0)
 
 ### Added
