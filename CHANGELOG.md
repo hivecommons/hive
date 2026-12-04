@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-04 (v6.82.0)
+
+### Added
+
+- LiteLLM agents now get the dashboard reasoning-effort picker when the selected model advertises `reasoning_effort` on the gateway's `/model/info` (using its `reasoning_effort_levels`, or `low`/`medium`/`high` when that list is empty), and the chosen effort is sent as `reasoning_effort` on that agent's requests; `default` clears it so the gateway decides again ([#21416](https://github.com/hivecommons/hive/issues/21416)).
+
 ## 2026-12-04 (v6.81.1)
 
 ### Fixed
