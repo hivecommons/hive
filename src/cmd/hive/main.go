@@ -3745,6 +3745,7 @@ func (b *boot) bootDashboardAPIWith(deps bootDashboardAPIDeps) {
 				turns = svc
 				if b.dashSrv != nil {
 					b.dashSrv.SetMeetingsImproveSource(svc.MeetingsImproveView)
+					b.dashSrv.SetMeetingsImproveHeartbeat(func() *spoke.HeartbeatImprove { return improveHeartbeatSummary(svc.Summary()) })
 				}
 				go runTickLoop(b.ctx, svc.Interval(), false, func() { svc.RunPass(b.ctx) })
 			}
@@ -5333,6 +5334,9 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				// 90-day evidence-pipeline summary + self-authored auto-merge
 				// posture (#12114); nil when bundles are unreadable.
 				Evidence: spoke.TimedSection("evidence", b.dashSrv.EvidenceHeartbeat),
+				// Betty improvement counts, recent before/after deltas and
+				// themes for the hub's fleet rollup; nil while the loop is off.
+				Improve: spoke.TimedSection("improve", b.dashSrv.ImproveHeartbeat),
 			}
 
 		}, heartbeatSendInterval, b.logger,
