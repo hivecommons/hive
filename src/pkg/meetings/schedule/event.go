@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/hivecommons/hive/pkg/meetings"
+	"github.com/hivecommons/hive/pkg/teamslink"
 )
 
 // Source says where an event came from.
@@ -215,7 +216,7 @@ func DetectPlatform(link string) string {
 	switch {
 	case host == "meet.google.com":
 		return PlatformGoogleMeet
-	case host == "teams.microsoft.com", host == "teams.live.com", strings.HasSuffix(host, ".teams.microsoft.com"):
+	case teamslink.IsTeamsHost(host):
 		return PlatformTeams
 	case host == "zoom.us", strings.HasSuffix(host, ".zoom.us"), host == "zoomgov.com", strings.HasSuffix(host, ".zoomgov.com"):
 		return PlatformZoom
@@ -345,6 +346,17 @@ func normalize(ev Event) (Event, error) {
 		detected := DetectPlatform(ev.JoinURL)
 		if detected == "" {
 			return ev, fmt.Errorf("%w: join url must be an https Google Meet, Teams, Zoom or Discord link", ErrInvalid)
+		}
+		if detected == PlatformTeams {
+			// Calendar invites can carry Outlook's launcher page instead of
+			// the join link; store the link it carries, and refuse a launcher
+			// that points at nothing instead of handing the join path a page
+			// it can only fail on.
+			canonical, ok := teamslink.Canonical(ev.JoinURL)
+			if !ok {
+				return ev, fmt.Errorf("%w: a Teams link must be the Join link from the invite (%s/l/meetup-join/... or /meet/<id>?p=<passcode>), not a launcher page", ErrInvalid, teamslink.DefaultHost)
+			}
+			ev.JoinURL = canonical
 		}
 		if ev.Platform == "" {
 			ev.Platform = detected

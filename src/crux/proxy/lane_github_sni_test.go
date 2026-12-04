@@ -340,6 +340,23 @@ func TestConnectIPLiteralUnparseableClientHelloRefused(t *testing.T) {
 	}
 }
 
+// A client that closes the tunnel without sending a byte is refused quietly:
+// nothing arrived to judge, so it is not counted as a violation.
+func TestConnectClosedBeforeClientHelloNotAViolation(t *testing.T) {
+	p := newTestProxy()
+	p.violations = make(map[string]int)
+	h := newSNIConnectHarness(t, p, otherIPLiteral, "scanner")
+	_ = h.client.Close()
+	select {
+	case <-h.done:
+	case <-time.After(laneRelayTestTimeout):
+		t.Fatal("the handler did not return")
+	}
+	if n := p.violations["scanner"]; n != 0 {
+		t.Errorf("violations = %d, want 0 for a tunnel closed before any ClientHello", n)
+	}
+}
+
 // Non-GitHub traffic by IP literal is tunneled as before: the ClientHello
 // reaches the target byte for byte and nothing is intercepted.
 func TestConnectIPLiteralNonGitHubUnaffected(t *testing.T) {
