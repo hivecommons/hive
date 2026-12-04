@@ -1,1 +1,0 @@
-- Switching an agent to the claude backend through `PUT /api/config/agent/{name}/models` now clears a model the Claude CLI cannot run (for example `opencode/hy4-flash-free`), and the same endpoint accepts `"model": null` or `"model": "default"` to reset an agent to the backend default model (#21343).

@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-04 (v6.80.2)
+
+### Fixed
+
+- Switching an agent to the claude backend through `PUT /api/config/agent/{name}/models` now clears a model the Claude CLI cannot run (for example `opencode/hy4-flash-free`), and the same endpoint accepts `"model": null` or `"model": "default"` to reset an agent to the backend default model (#21343).
+
 ## 2026-12-04 (v6.80.1)
 
 ### Changed
