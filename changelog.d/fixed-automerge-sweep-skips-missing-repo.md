@@ -1,0 +1,1 @@
+- The auto-merge sweeps now skip a configured repository that GitHub reports as not found instead of failing the whole pass and raising a repeated self-report.
