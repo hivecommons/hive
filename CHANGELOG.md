@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-04 (v5.438.3)
+
+### Fixed
+
+- Prevent meeting assistant replies from escaping immediately after a pause acknowledgement.
+
 ## 2026-12-04 (v5.438.2)
 
 ### Changed
