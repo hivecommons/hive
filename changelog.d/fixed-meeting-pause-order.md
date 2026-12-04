@@ -1,0 +1,1 @@
+- Prevent meeting assistant replies from escaping immediately after a pause acknowledgement.
