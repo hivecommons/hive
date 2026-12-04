@@ -8,6 +8,25 @@ import (
 // Pause and resume, exhaustively: every command phrasing, every reply the
 // pause holds, and the exact line or name that ends it.
 
+// The pause must take effect before the acknowledgement is observable,
+// including when a full outbox drops the acknowledgement.
+func TestPauseSuiteActiveBeforeAcknowledgement(t *testing.T) {
+	r := newRig(t, testSettings(), nil)
+	for range cap(r.e.out) {
+		r.e.out <- Reply{}
+	}
+	var pausedAtDrop bool
+	r.e.d.OnDrop = func(reason string) {
+		if reason == "reply_backlog" {
+			pausedAtDrop = r.e.paused.Load()
+		}
+	}
+	r.e.pauseGate(Line{Who: "Ana", Text: "pause"}, r.clk.Now())
+	if !pausedAtDrop {
+		t.Fatal("pause was not active when the acknowledgement was dropped")
+	}
+}
+
 func TestPauseSuiteCommandPhrasings(t *testing.T) {
 	r := newRig(t, testSettings(), nil)
 	cases := []struct {
