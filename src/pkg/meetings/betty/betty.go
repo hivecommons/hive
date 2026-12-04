@@ -321,6 +321,10 @@ type Engine struct {
 	// lastAnswerAt is when she last answered anything (attribution.go).
 	queueNoteAt  time.Time
 	lastAnswerAt time.Time
+	// askedBackAt is when her last non-stock reply ended with a question, so
+	// the next short, non-small-talk line is read as its answer for intent
+	// classification (signal.go turnIntent).
+	askedBackAt time.Time
 	// lastToneAt is when the last listening tone was asked for (tone.go).
 	lastToneAt time.Time
 	// roster is the meeting's current non-bot participants by name
@@ -666,6 +670,12 @@ func (e *Engine) emit(r Reply) bool {
 	case e.out <- r:
 		if !stockTrigger(r.Trigger) {
 			e.lastAnswerAt = e.d.Now()
+			if strings.HasSuffix(strings.TrimSpace(r.Text), "?") {
+				// She asked the person a question: the next short, non-small-talk
+				// line is its answer, part of the same question turn
+				// (signal.go turnIntent).
+				e.askedBackAt = e.d.Now()
+			}
 		}
 		return true
 	default:

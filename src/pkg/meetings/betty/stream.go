@@ -398,11 +398,10 @@ func (e *Engine) onStreamedAnswer(p *pending, a answered, rep Reply, text string
 	}
 	e.attributeReply(p, &rep, a.ans.Topic, e.d.Now())
 	rep.Timing = e.timing(p, false, e.d.Now())
+	// The intent is read before emit: emit may remember this reply's own
+	// question back for the next turn.
+	intent := e.turnIntent(p, e.d.Now())
 	e.emit(rep)
-	intent := improve.IntentChat
-	if e.isQuestion(p) {
-		intent = improve.IntentQuestion
-	}
 	e.recordTurn(intent, p.line.Text, rep, p, &a, improve.OutcomeAnswered, e.d.Now())
 	e.rememberTopic(p.topic)
 	e.rememberTopic(TopicKey(text))

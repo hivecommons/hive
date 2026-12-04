@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-04 (v5.441.0)
+
+### Added
+
+- Settings, Features, Ask Hive now recommends hub mode when the hive has a hub link, shows the effective state and the reason Ask is off, and a self-hosted hive with no hub link shows an **Ask Hive** Help item that explains how to register with the hub (no Kapa key is stored on or distributed to hives; direct mode stays in `hive.yaml`/env). See [#21392](https://github.com/hivecommons/hive/issues/21392).
+- Settings → Features now configures per-repo required CI checks: next to the global **Required CI checks** field, a repo picker and check list add, remove or revert (`use global`) an `auto_merge.repos.<owner/repo>.required_checks` override, showing the effective global list. `PUT/PATCH /api/config/auto-merge` accepts `repo_required_checks` (repo → list, `null` clears; owner-only, audited, persisted and hot-applied) and GET returns the overrides. Fixes repos such as a `hive-serialized` lane refusing with "required checks unknown" without editing YAML ([#21400](https://github.com/hivecommons/hive/issues/21400)).
+
+### Fixed
+
+- A request-changes review on a hive-authored PR now marks its row `[CHANGES REQUESTED, yours]` in the owning fix agent's PR list, so it is picked up as a work item (#21370).
+
 ## 2026-12-04 (v5.440.3)
 
 ### Fixed

@@ -585,7 +585,7 @@ func (e *Engine) proceed(p *pending) {
 			Timing: e.timing(p, true, now)}
 		e.attributeReply(p, &rep, "", now)
 		e.emit(rep)
-		e.recordTurn(improve.IntentQuestion, p.line.Text, rep, p, nil, improve.OutcomeGap, now)
+		e.recordTurn(improve.ClassifyIntent(p.line.Text), p.line.Text, rep, p, nil, improve.OutcomeGap, now)
 		e.finish(p, "")
 		return
 	}
@@ -645,11 +645,11 @@ func (e *Engine) onAnswer(p *pending, a answered) {
 	}
 	switch {
 	case a.err != nil:
-		e.recordTurn(improve.IntentQuestion, p.line.Text, Reply{}, p, &a, improve.OutcomeTransportFailure, now)
+		e.recordTurn(improve.ClassifyIntent(p.line.Text), p.line.Text, Reply{}, p, &a, improve.OutcomeTransportFailure, now)
 		e.finish(p, "model_failed")
 		return
 	case text == "" || a.ans.Confidence < e.s.MinConfidence:
-		e.recordTurn(improve.IntentQuestion, p.line.Text, Reply{}, p, &a, improve.OutcomeGap, now)
+		e.recordTurn(improve.ClassifyIntent(p.line.Text), p.line.Text, Reply{}, p, &a, improve.OutcomeGap, now)
 		e.finish(p, "low_confidence")
 		return
 	}
@@ -674,7 +674,7 @@ func (e *Engine) onAnswer(p *pending, a answered) {
 		e.lastPost = now
 		e.total++
 	}
-	e.recordTurn(improve.IntentQuestion, p.line.Text, rep, p, &a, improve.OutcomeAnswered, now)
+	e.recordTurn(improve.ClassifyIntent(p.line.Text), p.line.Text, rep, p, &a, improve.OutcomeAnswered, now)
 	e.rememberTopic(p.topic)
 	e.rememberTopic(TopicKey(text))
 	e.finish(p, "")
@@ -818,11 +818,10 @@ func (e *Engine) onAddressedAnswer(p *pending, a answered) {
 		Clarify:            a.ans.Clarify != "",
 		Researching:        rep.Research != "",
 	})
+	// The intent is read before emit: emit may remember this reply's own
+	// question back for the next turn.
+	intent := e.turnIntent(p, e.d.Now())
 	e.emit(rep)
-	intent := improve.IntentChat
-	if e.isQuestion(p) {
-		intent = improve.IntentQuestion
-	}
 	e.recordTurn(intent, p.line.Text, rep, p, &a, outcome, e.d.Now())
 	e.rememberTopic(p.topic)
 	e.rememberTopic(TopicKey(text))
