@@ -1,1 +1,0 @@
-- A config-endpoint model/backend/effort change no longer files an `unclassified_error_repeated` self-report when the restart is only deferred by a busy shared CLI session pool; it logs below warn like other busy-pool paths (#21374).
