@@ -11,6 +11,15 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-04 (v5.441.3)
+
+### Fixed
+
+- Codex user sessions, including Inception (spek) sessions, no longer exit within seconds on images without `ps`: they now launch with `-c features.daemon_auto_start=false`, on both fresh and resume launches, so Codex does not try to start a background app-server. See [#21418](https://github.com/hivecommons/hive/issues/21418).
+- A caller at the shared proxy UID that claims a UID-isolated agent's name is still refused by the inference gateway, but the refusal no longer files an inference_caller_unidentified issue on the fleet. See [#21335](https://github.com/hivecommons/hive/issues/21335).
+- Pending action drafts from meetings now appear where approvals are expected: in the Inception space's approvals list and on the open meeting's own detail view, both with Approve / Reject / Edit, a type badge and a link to the meeting. The Calendar page shows scheduled events only again. Meeting drafts also take their title from the addressed request line ("Betty, let's start a design session." becomes "Start a design session") and their body from the nearest substantive transcript lines, instead of from chatter around the request.
+- The scanner autoscale demand signal no longer counts issues an open PR already covers, so the lane scales on genuine backlog instead of phantom work: the backlog excludes issues with PR evidence (linked PR, claim context, `stage/040-covered-by-pr`, or `hive/likely-done`) using the same predicate as the dispatcher's claim guard, and the decision log names the excluded count (`backlog=6 (7 covered by PRs)`). See [#21427](https://github.com/hivecommons/hive/issues/21427).
+
 ## 2026-12-04 (v5.441.2)
 
 ### Fixed
