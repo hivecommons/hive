@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-04 (v6.83.0)
+
+### Added
+
+- Owners can add or remove watched repositories and configure upstream watch through admin MCP preview and confirmation, without opening the dashboard ([#21448](https://github.com/hivecommons/hive/issues/21448)).
+
+### Fixed
+
+- The semantic prompt-injection classifier no longer files a new advisory bead every time it blocks the same input ([#21456](https://github.com/hivecommons/hive/issues/21456), [#21457](https://github.com/hivecommons/hive/pull/21457)). Identical blocks (same rule, action, source thread and text hash) now update the open advisory's occurrence count and last-seen time; the advisory names its source thread and carries notes, detail and an `external_ref`, so a closed one is still usable knowledge instead of drowning the closed-bead pool; and an identical text that was already blocked is not re-scored for an hour. The block itself is unchanged.
+- Required-check activity (`ci_activity`) now ignores a newer same-name run from a foreign check suite, so a PR with a red required check is no longer promoted to stage 090 (#21002).
+- meetings: suppress room noise before speech-to-text - bump the bundled Quorum to v0.7.2 (speech gate after Opus decode, optional RNNoise; noise-only audio never reaches STT)
+
 ## 2026-12-04 (v6.82.1)
 
 ### Fixed

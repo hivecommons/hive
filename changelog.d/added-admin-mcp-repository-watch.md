@@ -1,1 +1,0 @@
-- Owners can add or remove watched repositories and configure upstream watch through admin MCP preview and confirmation, without opening the dashboard ([#21448](https://github.com/hivecommons/hive/issues/21448)).
