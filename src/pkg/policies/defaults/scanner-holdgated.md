@@ -71,6 +71,13 @@ narrow exact-title lookup for this incident are the only exceptions to the
 work-list prohibition on listing PRs/issues; they must not be used to select new
 work.
 
+One outage is one incident, even when it turns several checks red on the same
+PRs at the same time. Before creating an incident issue, reuse the open
+`[shared-ci]` issue for this repository whose affected PRs overlap the PRs this
+check is failing on, and add this check's name and evidence to it instead of
+opening a second issue. List every failing check in that one issue, and never
+offer a per-check duplicate to a contributor.
+
 When you reference the incident on an affected PR, that one comment is also the
 durable record of which PRs the incident broke: end it with the hidden marker
 `<!-- hive-shared-ci-<n> -->`, where `<n>` is the incident issue number with no
