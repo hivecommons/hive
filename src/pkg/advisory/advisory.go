@@ -771,6 +771,9 @@ func applyTopN(byAgent map[string][]Finding, cap int, verify func(path string) b
 			return
 		}
 		path := splitFilePathRef(f.File)
+		if strings.Contains(path, "..") {
+			return
+		}
 		ok, seen := checked[path]
 		if !seen {
 			ok = verify(path)
@@ -1255,9 +1258,10 @@ func splitFilePathRef(ref string) string {
 //
 // exists is called with the bare file path (line suffix stripped) and must
 // report whether that path exists at the snapshot commit. It is only called for
-// file-path refs, so gh-issue/PR refs never trigger a network lookup. If the
-// digest has no AnalyzedSnapshot, or exists is nil, VerifyFindingPaths is a
-// no-op — callers that do not pin a snapshot keep the previous behavior.
+// file-path refs, so gh-issue/PR refs never trigger a network lookup. Paths
+// containing ".." cannot be queried by the GitHub client and are left
+// unverified rather than treated as missing. If the digest has no
+// AnalyzedSnapshot, or exists is nil, this is a no-op.
 func VerifyFindingPaths(d *Digest, exists func(path string) bool) {
 	if d == nil || d.AnalyzedSnapshot == nil || exists == nil {
 		return
@@ -1272,6 +1276,9 @@ func VerifyFindingPaths(d *Digest, exists func(path string) bool) {
 				continue
 			}
 			path := splitFilePathRef(f.File)
+			if strings.Contains(path, "..") {
+				continue
+			}
 			ok, seen := checked[path]
 			if !seen {
 				ok = exists(path)
