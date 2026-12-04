@@ -2750,6 +2750,21 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 				}
 			}
 		}
+		if action == "sandbox_timeout" {
+			// One deduped inbox item per agent+repo+phase series so the next
+			// agent has a work item for a run that never reported its blocker
+			// (#21425). Upsert refreshes the open bead; a resolved series
+			// that recurs opens a new one.
+			if store, ok := b.beadStores[agentName]; ok && store != nil {
+				title := sandboxTimeoutBeadTitle(agentName, detail)
+				if bead, err := store.Upsert(title, beads.TypeAdvisory, beads.PriorityHigh, agentName, ""); err == nil {
+					_ = store.MarkHiveFiled(bead.ID)
+					_ = store.SetMetadata(bead.ID, sandboxTimeoutBeadKey, detail)
+				} else {
+					b.logger.Warn("sandbox timeout bead not filed", "name", agentName, "error", err)
+				}
+			}
+		}
 	})
 	// Reap sandbox Jobs the previous process lost track of, now that the
 	// audit log can record each one (hivecommons/hive#18525).
@@ -3637,6 +3652,26 @@ func (b *boot) bootSupervision() {
 	// Dashboard maintainer notes on a listed item ride its kick as private
 	// context (pkg/scheduler/kick_maintainer_notes.go).
 	b.sched.SetMaintainerNotesLookup(maintainernotes.Default().List)
+	// #21425: an agent's own recent timed-out runs ride its next kick so it
+	// can investigate the blocker and raise one issue instead of repeating
+	// the same hang. Bounded to the last day and three runs.
+	b.sched.SetTimeoutLookup(func(agentName, repo string) []scheduler.TimeoutRecord {
+		runs := crux.RecentSandboxTimeouts(crux.WorkDir(), agentName, repo, time.Now(),
+			crux.SandboxTimeoutPostmortemWindow, crux.SandboxTimeoutPostmortemMax)
+		out := make([]scheduler.TimeoutRecord, 0, len(runs))
+		for _, r := range runs {
+			out = append(out, scheduler.TimeoutRecord{
+				Agent:      agentName,
+				Repo:       r.Repo,
+				Phase:      r.TimeoutPhase,
+				LastAction: r.LastAction,
+				Elapsed:    r.Duration(),
+				When:       r.StartedAt,
+				LogID:      r.LogID,
+			})
+		}
+		return out
+	})
 	// #18493: agents' durable topic claims (bd topic) ride their kicks and tag
 	// the PR rows of the FIX-BEFORE-NEW and held-PR blocks. Read b.beadStores
 	// at call time, not at wire time.

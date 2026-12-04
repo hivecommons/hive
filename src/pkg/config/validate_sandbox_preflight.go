@@ -21,6 +21,9 @@ func (c *Config) validateSandboxPreflights() error {
 	if err := cruxconfig.ValidateSandboxJobScheduleTimeout(c.AgentSandbox.Job); err != nil {
 		return fmt.Errorf("agent_sandbox.%w", err)
 	}
+	if err := cruxconfig.ValidateSandboxTimeoutS(c.AgentSandbox.TimeoutS); err != nil {
+		return fmt.Errorf("agent_sandbox.%w", err)
+	}
 	names := make([]string, 0, len(c.Agents))
 	for name := range c.Agents {
 		names = append(names, name)
@@ -38,6 +41,9 @@ func (c *Config) validateSandboxPreflights() error {
 			return fmt.Errorf("agents.%s.sandbox.%w", name, err)
 		}
 		if err := cruxconfig.ValidateSandboxJobScheduleTimeout(sb.Job); err != nil {
+			return fmt.Errorf("agents.%s.sandbox.%w", name, err)
+		}
+		if err := cruxconfig.ValidateSandboxTimeoutS(sb.TimeoutS); err != nil {
 			return fmt.Errorf("agents.%s.sandbox.%w", name, err)
 		}
 	}
