@@ -461,9 +461,10 @@ func ensureWatchedDirOwner(dir string, fi os.FileInfo, logger *slog.Logger) {
 		return
 	}
 	if err := os.Chown(dir, DevUID, NodeGID); err != nil {
-		// A dir this uid owns but whose group it cannot hand to NodeGID fails
-		// with EPERM too, and only root can repair that.
-		if errors.Is(err, syscall.EPERM) {
+		// A dir already owned by DevUID whose group the watcher cannot hand to
+		// NodeGID fails with EPERM, and only root can repair that. Other chown
+		// failures keep warning.
+		if errors.Is(err, syscall.EPERM) && stat != nil && int(stat.Uid) == DevUID {
 			permWarnDedupe.clear(dedupeKey("chown watched dir", dir))
 			logger.Debug("permissions watcher: cannot chown watched directory without CAP_CHOWN",
 				"path", dir,
