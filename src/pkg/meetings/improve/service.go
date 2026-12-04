@@ -39,7 +39,7 @@ func (s *Service) Interval() time.Duration { return s.interval }
 func (s *Service) RunPass(ctx context.Context) {
 	res := s.pass.Run(ctx)
 	s.mu.Lock()
-	s.lastAt = time.Now()
+	s.lastAt = s.pass.opts.Now()
 	if len(res.Errors) > 0 {
 		s.lastErr = res.Errors[0]
 	} else {
@@ -93,7 +93,7 @@ type View struct {
 
 // View builds the dashboard payload without filing anything.
 func (s *Service) View() View {
-	now := time.Now()
+	now := s.pass.opts.Now()
 	cands := s.pass.Candidates(now)
 	filed := s.store.Filed()
 	var open []Candidate
