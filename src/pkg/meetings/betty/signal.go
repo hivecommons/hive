@@ -70,6 +70,22 @@ func sentenceCount(text string) int {
 	return n
 }
 
+// turnIntent classifies one addressed turn: the shared improve classifier,
+// with one contextual promotion. A short, non-small-talk reply right after
+// she asked a question is the answer that completes it ("Carmel, New York"
+// after "Which city or town do you mean?"), so it belongs to the question
+// turn rather than to chat. The marker is consumed so one question back
+// earns at most one follow-up.
+func (e *Engine) turnIntent(p *pending, now time.Time) string {
+	intent := improve.ClassifyIntent(p.line.Text)
+	if p.addressed && intent == improve.IntentChat && !improve.IsSmallTalk(p.line.Text) &&
+		!e.askedBackAt.IsZero() && now.Sub(e.askedBackAt) <= clarifyWindow {
+		intent = improve.IntentQuestion
+	}
+	e.askedBackAt = time.Time{}
+	return intent
+}
+
 // recordTurn records one answered (or gap/transport) turn.
 func (e *Engine) recordTurn(intent, question string, rep Reply, p *pending, a *answered, outcome string, now time.Time) {
 	if e.d.Turns == nil {
