@@ -66841,6 +66841,28 @@ function burnAreaChart() {
       if (window.HiveAsk && typeof window.HiveAsk.open === 'function') window.HiveAsk.open();
     }
 
+    function loadAskPanel(cfg) {
+      askNeedsHub = !!cfg && cfg.ask_needs_hub === true && cfg.ask_enabled !== true;
+      if (askNeedsHub) { askShowHelpItems(true); return; }
+      if (!cfg || cfg.ask_enabled !== true || askPanelRequested) return;
+      askPanelRequested = true;
+      const style = document.createElement('link');
+      style.rel = 'stylesheet';
+      style.href = ASK_PANEL_STYLE;
+      document.head.appendChild(style);
+      const script = document.createElement('script');
+      script.src = ASK_PANEL_SCRIPT;
+      script.addEventListener('load', () => {
+        if (window.HiveAsk && typeof window.HiveAsk.mount === 'function') {
+          Promise.resolve(window.HiveAsk.mount({ opener: false, returnFocus: () => document.getElementById(ASK_RETURN_FOCUS_ID), base: '/api/ask', section: askCurrentSection, docsHref: askCurrentDocsHref }))
+            .then(panel => askShowHelpItems(!!panel));
+        }
+      });
+      document.head.appendChild(script);
+    }
+    // Ask Hive on a self-hosted hive with no hub link (ask_needs_hub): the Help
+    // items open this explainer instead of the panel. Kept out of ask.js, whose
+    // loader carries no innerHTML (api_ask_panel_test.go).
     // askOpenHubSettings opens Settings at the Hub tab, where the hive is
     // registered with the Hive Commons hub.
     function askOpenHubSettings() {
@@ -66876,26 +66898,6 @@ function burnAreaChart() {
         </div></div>`;
       document.body.appendChild(overlay);
       hiveWireDialog(overlay, () => {}, undefined, '.nonexistent', null, close => close(), false);
-    }
-
-    function loadAskPanel(cfg) {
-      askNeedsHub = !!cfg && cfg.ask_needs_hub === true && cfg.ask_enabled !== true;
-      if (askNeedsHub) { askShowHelpItems(true); return; }
-      if (!cfg || cfg.ask_enabled !== true || askPanelRequested) return;
-      askPanelRequested = true;
-      const style = document.createElement('link');
-      style.rel = 'stylesheet';
-      style.href = ASK_PANEL_STYLE;
-      document.head.appendChild(style);
-      const script = document.createElement('script');
-      script.src = ASK_PANEL_SCRIPT;
-      script.addEventListener('load', () => {
-        if (window.HiveAsk && typeof window.HiveAsk.mount === 'function') {
-          Promise.resolve(window.HiveAsk.mount({ opener: false, returnFocus: () => document.getElementById(ASK_RETURN_FOCUS_ID), base: '/api/ask', section: askCurrentSection, docsHref: askCurrentDocsHref }))
-            .then(panel => askShowHelpItems(!!panel));
-        }
-      });
-      document.head.appendChild(script);
     }
     // ── Configuration Dialog ──────────────────────────────────────────
     let _configState = { type: null, agent: null, tab: null, data: {}, dirty: {} };
