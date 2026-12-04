@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-04 (v5.439.0)
+
+### Added
+
+- Provider rotation can now leave Claude on the long-lived OAuth token and fall back to backends with no headroom probe ([#21342](https://github.com/hivecommons/hive/issues/21342)). When a provider's probe fails open, or it has no probe, rotation uses the availability observed from its agents' own quota, rate-limit and unavailable failures (the same evidence `/api/status` reports as `providers[].availability_state`). The new optional `governor.rotation.fallback_ladder` lists `{backend, model}` targets, such as muse or opencode, that rotation steps an agent down before stranding it; a target needs no probe and counts as available until its own agents fail. Each agent's own backend and model are restored after `governor.rotation.fallback_hold_s` (default 3600) once its provider is no longer exhausted. Existing rotation keys are unchanged.
+
+### Fixed
+
+- The dedupe policy no longer recommends closing standing meta issues such as dependency dashboards as resolved, and requires a cited comment to be newer than the item's last update ([#21346](https://github.com/hivecommons/hive/issues/21346)).
+
 ## 2026-12-04 (v5.438.7)
 
 ### Fixed
