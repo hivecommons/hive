@@ -1,0 +1,1 @@
+- Resolve the v5 and v6 `src/crux` conflicts (12 files, four duplicate or undefined-symbol traps) so v6 can land on the published crux line.

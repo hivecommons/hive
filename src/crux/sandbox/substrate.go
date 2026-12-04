@@ -254,6 +254,14 @@ func (l *SubstrateLauncher) Run(ctx context.Context, spec LaunchSpec) (Result, e
 	if strings.TrimSpace(spec.Workspace) == "" {
 		return res, errors.New("substrate: workspace is required")
 	}
+	// network_mode none: no egress rule at all, and so no broker either.
+	networkNone := spec.NetworkNone || strings.EqualFold(strings.TrimSpace(spec.NetworkMode), NetworkModeNone)
+	if networkNone {
+		spec.Broker = nil
+	}
+	if err := spec.Broker.validate(); err != nil {
+		return res, err
+	}
 	if len(spec.Command) == 0 {
 		return res, errors.New("substrate: command is required")
 	}
@@ -295,7 +303,9 @@ func (l *SubstrateLauncher) Run(ctx context.Context, spec LaunchSpec) (Result, e
 		return fresh
 	}
 
-	if _, err := control.CreateActorTemplate(ctx, l.actorTemplate(ref, image)); err != nil {
+	tpl := l.actorTemplate(ref, image)
+	brokerTemplate(tpl, spec.Broker)
+	if _, err := control.CreateActorTemplate(ctx, tpl); err != nil {
 		return res, fmt.Errorf("substrate: creating actor template %s: %w", name, err)
 	}
 	cleanupTemplate := func() { _ = control.DeleteActorTemplate(live(), ref) }
@@ -348,8 +358,22 @@ func (l *SubstrateLauncher) Run(ctx context.Context, spec LaunchSpec) (Result, e
 		cleanupTemplate()
 	}
 
-	if spec.NetworkNone {
+	// Phase 3 (#17933): bind the broker to this incarnation of the actor
+	// before it can run. The registration ends when the kick's command
+	// returns (below) or on any failure path; release is idempotent.
+	releaseBroker, err := registerBroker(spec.Broker, ref.Atespace, name, created.GetMetadata().GetUid())
+	if err != nil {
+		cleanupActor()
+		return res, err
+	}
+	defer releaseBroker()
+
+	if networkNone {
 		policy.Rules = nil
+	} else {
+		// Phase 3: the one rule that reaches hive's broker, with the actor
+		// JWT injected by atenet-egress. The actor never sees the token.
+		addBrokerRule(policy, spec.Broker)
 	}
 	// The Control API requires the singleton policy's atespace to match the
 	// actor's (egress_policy.metadata.atespace is a required field).
@@ -387,6 +411,9 @@ func (l *SubstrateLauncher) Run(ctx context.Context, spec LaunchSpec) (Result, e
 		workDir = SubstrateWorkspaceMount
 	}
 	out, runErr := bridge.Run(ctx, ref, substratebridge.RunRequest{Command: spec.Command, Env: substrateEnv(spec), WorkDir: workDir}, kicks.output(kick))
+	// The kick is over: no broker write from here on, and none in flight
+	// while the workspace is pulled back.
+	releaseBroker()
 	if runErr == nil {
 		res.Stdout, res.Stderr, res.ExitCode = out.Stdout, out.Stderr, out.ExitCode
 		kicks.update(kick, func(i *SubstrateActorInfo) { i.Exited, i.ExitCode = true, out.ExitCode })

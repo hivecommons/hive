@@ -1,6 +1,9 @@
 package config
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // AgentRuntimeConfig is the top-level hive.yaml surface owned by the agent
 // runtime (Crux, hivecommons/hive#13536, stage 1): the agent definitions,
@@ -51,6 +54,40 @@ type AgentRuntimeConfig struct {
 	// RepeatFailure switches on the monitor-only repeated-failing-command
 	// check (#14550). Nil or enabled false leaves it off.
 	RepeatFailure *RepeatFailureConfig `yaml:"repeat_failure,omitempty" json:"repeat_failure,omitempty"`
+	// Skills holds hive-wide skill settings. Zero value: no default skills,
+	// so every agent gets exactly the skills it declares.
+	Skills SkillsConfig `yaml:"skills,omitempty" json:"skills,omitempty"`
+}
+
+// SkillsConfig is the top-level `skills:` block.
+type SkillsConfig struct {
+	// Default names registry skills that every agent gets in addition to its
+	// own skills (agent spec or agents.<name>.skills). It is hive-wide, so an
+	// agent added later, for example by a level pack, gets them too.
+	Default []string `yaml:"default,omitempty" json:"default,omitempty"`
+}
+
+// EffectiveSkills returns the default skills followed by the agent's own
+// skills, trimmed, without empty names and without duplicates (the first
+// occurrence wins). Defaults go first so the 8 KiB kick cap drops an agent's
+// own skills before a hive-wide one.
+func (s SkillsConfig) EffectiveSkills(agentSkills []string) []string {
+	if len(s.Default) == 0 {
+		return agentSkills
+	}
+	out := make([]string, 0, len(s.Default)+len(agentSkills))
+	seen := make(map[string]bool, cap(out))
+	for _, list := range [][]string{s.Default, agentSkills} {
+		for _, name := range list {
+			name = strings.TrimSpace(name)
+			if name == "" || seen[name] {
+				continue
+			}
+			seen[name] = true
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // AgentRuntimeGovernorConfig is the slice of `governor:` the agent runtime
@@ -709,6 +746,36 @@ type RotationConfig struct {
 	// AgentTiers maps agent name → capability tier ("T1","T2","T3").
 	// Rotation stays within tiers; drops only when nothing has headroom.
 	AgentTiers map[string]string `yaml:"agents,omitempty" json:"agents,omitempty"`
+	// AuthFailover configures opt-in, authentication-triggered backend
+	// failover (#21110). It is independent of Enabled above: quota rotation
+	// and auth failover are separate reasons and each needs its own opt-in.
+	AuthFailover AuthFailoverConfig `yaml:"auth_failover,omitempty" json:"auth_failover,omitempty"`
+}
+
+// AuthFailoverConfig is the operator policy for temporarily running a role on
+// an approved alternate backend while its configured provider awaits a human
+// login (#21110). Disabled by default; configuring several providers never
+// enables it. Only routes listed per agent here are ever eligible.
+type AuthFailoverConfig struct {
+	// Enabled turns auth-triggered failover on. Default false, opt-in.
+	Enabled bool `yaml:"enabled" json:"enabled"`
+	// GraceS is how long (seconds) a confirmed login-required state must
+	// persist before a role may fail over. Default 600.
+	GraceS int `yaml:"grace_s,omitempty" json:"grace_s,omitempty"`
+	// RecoveryCooldownS is the minimum time (seconds) between a failover and
+	// the return to the configured backend, and between successive switches,
+	// to prevent flapping. Default 1800.
+	RecoveryCooldownS int `yaml:"recovery_cooldown_s,omitempty" json:"recovery_cooldown_s,omitempty"`
+	// Agents maps agent name to its operator-approved fallback routes, in
+	// preference order. An agent with no entry never fails over.
+	Agents map[string][]AuthFailoverRoute `yaml:"agents,omitempty" json:"agents,omitempty"`
+}
+
+// AuthFailoverRoute is one operator-approved fallback backend/model pair.
+type AuthFailoverRoute struct {
+	Backend string `yaml:"backend" json:"backend"`
+	// Model is the model to run on Backend; empty keeps the backend default.
+	Model string `yaml:"model,omitempty" json:"model,omitempty"`
 }
 
 // ProviderRotationConfig describes one provider in the rotation set.
