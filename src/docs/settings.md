@@ -129,7 +129,7 @@ Optional capabilities, each off or inert until you turn it on. Where a feature h
 - Linear agent: [Linear agent integration](linear-agent.md).
 - Upstream watch: [Upstream watch](upstream-watch.md#configuration).
 - Chat config assist: [Hive Chat](dashboard.md#hive-chat). A card under Chat (owner only, `chat.config_assist.*`) turns on model-proposed, owner-confirmed config changes in Hive Chat (off by default) and picks the model for the proposal turn; an empty model falls back to `chat.grounded_answers.model`, then the reviewer model. Other roles see an owner-only note instead of the controls.
-- Ask Hive: [Ask AI help](ask-ai-help.md). On by default on a hosted hive (hub mode), off by default on a self-hosted hive; switching it off saves `ask.enabled: false`.
+- Ask Hive: [Ask AI help](ask-ai-help.md). On by default on a hosted hive (hub mode), off by default on a self-hosted hive; switching it off saves `ask.enabled: false`. The section also sets the mode (`hub` is recommended when the hive has a hub link; no key is kept on the hive) and shows the effective state and why Ask is off. Direct mode with your own Kapa.ai key is configured in `hive.yaml` or env only. A self-hosted hive with no hub link still shows **Ask Hive** in the Help menus, opening a note on registering with the hub.
 
 The other features on this tab (OpenTelemetry export, external execution, auto-plan, issue claims, PR follow-up, long-running runs, provider rotation, merge recommendations, convergence rollout, stall replan, and question auto-close) are explained by their **?** tooltips, and their configuration keys are listed in the [Hive operator reference](operator-reference.md#configuration-blocks).
 
