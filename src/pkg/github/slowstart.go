@@ -63,9 +63,6 @@ const (
 	// the back-off; a trip after a quiet spell this long starts over at
 	// slowStartSecondaryBackoff.
 	slowStartSecondaryRepeatWithin = 30 * time.Minute
-	// slowStartDefaultRetryAfterDefault is assumed when a secondary 403 carries
-	// no usable Retry-After; GitHub's guidance is to wait at least a minute.
-	slowStartDefaultRetryAfterDefault = time.Minute
 	// slowStartMaxRetryAfterDefault caps how long a secondary Retry-After is
 	// believed; GitHub documents waits of about a minute, so anything far
 	// beyond that is a bad header and would idle the hive.
@@ -161,10 +158,6 @@ func newSlowStartState() *slowStartState {
 		listSem:             make(chan struct{}, intFromEnv(listMaxConcurrencyEnv, listMaxConcurrencyDefault)),
 	}
 }
-
-// slowStartDefaultRetryAfter is the backoff assumed for a secondary 403 with
-// no usable Retry-After.
-var slowStartDefaultRetryAfter = durationFromEnv(secondaryDefaultRetryAfterEnv, slowStartDefaultRetryAfterDefault)
 
 func intFromEnv(name string, fallback int) int {
 	if n, err := strconv.Atoi(strings.TrimSpace(os.Getenv(name))); err == nil && n > 0 {

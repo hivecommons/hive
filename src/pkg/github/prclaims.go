@@ -713,22 +713,6 @@ var branchDatePattern = regexp.MustCompile(`(?:^|[/_-])(?:19|20)\d{2}(?:\d{4}|[/
 // host: https://host/owner/repo/issues/N or https://host/owner/repo/pull/N.
 var issueOrPRLinkPattern = regexp.MustCompile(`(?i)https?://[^\s/]+/([\w.-]+)/([\w.-]+)/(?:issues|pull)/(\d+)\b`)
 
-// branchIssueClaim is the issue number the PR's head branch names, as a
-// claim on repo (hivecommons/hive#21211). text is the PR's title and body.
-// The guess is dropped when text names the same number in another
-// repository (`owner/other#N` or a link to other's issue or PR N): on
-// `consumer-validation/actions-812` whose body says it validates
-// `projectbluefin/actions#812`, 812 is that repository's number, and reading
-// it as repo#812 made the supersession sweep call the PR a duplicate of
-// whatever closed repo#812.
-func branchIssueClaim(pr *gh.PullRequest, repo, text string) (int, bool) {
-	n, ok := issueFromBranchName(headRef(pr))
-	if !ok || namesNumberInOtherRepo(text, repo, n) {
-		return 0, false
-	}
-	return n, true
-}
-
 // namesNumberInOtherRepo reports whether text carries an owner/repo#n
 // reference or an issue/PR link numbered n whose repository is not repo.
 // repo may be bare ("hive") or qualified ("hivecommons/hive").
