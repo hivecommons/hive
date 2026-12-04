@@ -27,14 +27,31 @@ const (
 	maxDesignLines = 80
 	// maxDesignNotes bounds the running design notes.
 	maxDesignNotes = 12
-	// maxDesignNoteRunes bounds one design note.
+	// maxDesignNoteRunes bounds one design note, cut at a sentence or word
+	// boundary, never mid-sentence.
 	maxDesignNoteRunes = 240
-	// designThreadWindow is how long after a design turn a follow-up still
-	// belongs to the design conversation.
-	designThreadWindow = 30 * time.Minute
+	// DefaultDesignThreadIdle is how long after a design turn a follow-up
+	// still belongs to the design conversation when the persona setting is
+	// unset (meetings.persona.design_thread_idle_s). Past it the design
+	// context and notes are no longer attached to a later question: the
+	// live 1:1 battery (2026-12-04) answered a weather follow-up with "it's
+	// unrelated to the claim-feature design we just closed out" because a
+	// 30-minute window kept the closed design thread alive.
+	DefaultDesignThreadIdle = 180 * time.Second
 	// minDesignLineWords drops acknowledgements ("yeah", "ok") from the
 	// design context.
 	minDesignLineWords = 3
+	// maxDesignSummarySentences and maxDesignSummaryChars bound the
+	// composed design summary. It is longer than a chat answer on purpose:
+	// the agreed items must all be named, and the summary ends on a whole
+	// sentence instead of the 300-character chat cut ("... chat-message
+	// claims need." in the battery).
+	maxDesignSummarySentences = 16
+	maxDesignSummaryChars     = 1500
+	// minDesignConfirmationWords is the least a confirmation of her
+	// question must add to be recorded as a decision ("Yes, both paths" is
+	// too thin to be a decision on its own).
+	minDesignConfirmationWords = 3
 )
 
 // designState is the meeting's design conversation: its recent lines and
@@ -56,9 +73,13 @@ func (d *designState) observe(l recentLine) {
 	}
 }
 
-// active reports whether a design turn happened within the thread window.
-func (d *designState) active(now time.Time) bool {
-	return !d.activeAt.IsZero() && now.Sub(d.activeAt) <= designThreadWindow
+// active reports whether a design turn happened within the idle window:
+// past it, a later question is a new request, not a design follow-up.
+func (d *designState) active(now time.Time, idle time.Duration) bool {
+	if idle <= 0 {
+		idle = DefaultDesignThreadIdle
+	}
+	return !d.activeAt.IsZero() && now.Sub(d.activeAt) <= idle
 }
 
 // context is the last n substantive turns of the design discussion before
@@ -79,16 +100,51 @@ func (d *designState) context(n int) []recentLine {
 	return out
 }
 
-// addNote appends one design note, keeping the notes bounded.
+// addNote appends one design note, keeping the notes bounded. A note is cut
+// at a sentence or word boundary, never mid-word, and a note already
+// recorded is not added twice.
 func (d *designState) addNote(note string) {
-	note = strings.Join(strings.Fields(note), " ")
+	note = trimDesignNote(note, maxDesignNoteRunes)
 	if note == "" {
 		return
 	}
-	d.notes = append(d.notes, clipWords(note, maxDesignNoteRunes))
+	for _, have := range d.notes {
+		if strings.EqualFold(have, note) {
+			return
+		}
+	}
+	d.notes = append(d.notes, note)
 	if len(d.notes) > maxDesignNotes {
 		d.notes = d.notes[len(d.notes)-maxDesignNotes:]
 	}
+}
+
+// trimDesignNote bounds note at a boundary: the last complete sentence that
+// fits, else the last word boundary, closed with an ellipsis so a cut note
+// reads as unfinished instead of ending in a false half-sentence.
+func trimDesignNote(note string, maxRunes int) string {
+	note = strings.Join(strings.Fields(note), " ")
+	r := []rune(note)
+	if maxRunes <= 0 {
+		return ""
+	}
+	if len(r) <= maxRunes {
+		return note
+	}
+	cut := 0
+	for i := 0; i < maxRunes; i++ {
+		if (r[i] == '.' || r[i] == '!' || r[i] == '?') && (i+1 == len(r) || r[i+1] == ' ') {
+			cut = i + 1
+		}
+	}
+	if cut > 0 {
+		return strings.TrimSpace(string(r[:cut]))
+	}
+	out := strings.TrimRight(string(r[:maxRunes-1]), " \t,;:-")
+	if i := strings.LastIndexAny(out, " "); i > 0 {
+		out = out[:i]
+	}
+	return strings.TrimRight(out, " \t,;:-") + "…"
 }
 
 // hasNotes reports whether anything has been agreed or recorded yet.
@@ -138,25 +194,65 @@ func designIntent(text string) bool {
 
 // designTurn reports whether an addressed request is a turn of the design
 // conversation: it names something to design, or it continues a design
-// thread that is still live (a question or an answer to hers). A direct
-// lookup (the hive's own state, the weather) is never a design turn, even
-// mid-thread.
+// thread that is still live (a question, a confirmation of her question, or
+// an answer to hers). A direct lookup (the hive's own state, the weather) is
+// never a design turn, even mid-thread, and a weather follow-up belongs to
+// the weather thread, not the design one.
 func (e *Engine) designTurn(p *pending, now time.Time) bool {
 	if !p.addressed || p.trig.Intro {
 		return false
 	}
-	if IsHiveStatusQuestion(p.trig.Rest) || weatherNeedsPlace(p.trig.Rest) {
+	if IsHiveStatusQuestion(p.trig.Rest) {
 		return false
 	}
 	if designIntent(p.line.Text) {
 		return true
 	}
-	if !e.design.active(now) {
+	// A weather question is a direct lookup, never a design turn, and a
+	// weather follow-up ("what about the weekend") belongs to the weather
+	// thread even while a design thread is recent.
+	if weatherQuestion(p.trig.Rest) {
 		return false
 	}
-	// Mid-thread: a question, or a short statement answering the question
-	// she just asked, continues the design.
+	if e.weatherThreadActive(now) && (weatherDayFollowUp(p.trig.Rest) != "" || weatherCorrection(p.trig.Rest)) {
+		return false
+	}
+	if !e.design.active(now, e.s.DesignThreadIdle) {
+		return false
+	}
+	// Mid-thread: a question, a confirmation of what she proposed, or a
+	// short statement answering the question she just asked, continues the
+	// design.
+	if _, ok := designConfirmation(p.line.Text); ok {
+		return true
+	}
 	return e.isQuestion(p) || (!e.askedBackAt.IsZero() && now.Sub(e.askedBackAt) <= clarifyWindow)
+}
+
+// designAffirmations open a line that confirms what she proposed: her
+// questions in the design battery were answered with "Yes, they should be
+// able to claim from a slash command and from a chat message", which the
+// running notes missed entirely.
+var designAffirmations = []string{
+	"yes", "yeah", "yep", "yup", "right", "correct", "exactly", "agreed",
+	"i agree", "that's right", "thats right", "sounds good", "that works",
+	"works for me", "let's do that", "lets do that", "go with that", "sure",
+}
+
+// designConfirmation reports whether text confirms what she proposed and
+// returns the rest of the line, with the affirmation dropped, in its
+// original casing.
+func designConfirmation(text string) (rest string, ok bool) {
+	t := strings.TrimSpace(text)
+	low := strings.ToLower(t)
+	for _, a := range designAffirmations {
+		if low != a && !strings.HasPrefix(low, a+" ") && !strings.HasPrefix(low, a+",") && !strings.HasPrefix(low, a+".") {
+			continue
+		}
+		rest = strings.TrimSpace(strings.TrimLeft(t[len(a):], ",. "))
+		return rest, true
+	}
+	return "", false
 }
 
 // designRecall reports whether a request asks for the agreed design back.
@@ -196,14 +292,77 @@ func (e *Engine) designPromptNote() string {
 
 // designSummary is the agreed design in the persona's voice, from the
 // running notes: the deterministic answer to "summarize what we agreed",
-// so it never depends on a lookup that has nothing to find.
+// so it never depends on a lookup that has nothing to find. Every note is
+// stated and the text ends on a whole sentence (the battery's summary cut
+// at "... chat-message claims need." after two notes).
 func (e *Engine) designSummary(voice bool) string {
-	notes := append([]string(nil), e.design.notes...)
-	text := "Here's the design so far: " + strings.Join(notes, " ")
-	if voice {
-		return ClipVoice(text)
+	var b strings.Builder
+	b.WriteString("Here's the design so far: ")
+	for i, n := range e.design.notes {
+		n = ensureSentence(n)
+		if n == "" {
+			continue
+		}
+		if i > 0 && b.Len() > 0 {
+			b.WriteString(" ")
+		}
+		b.WriteString(n)
 	}
-	return ClipChat(text)
+	text := strings.TrimSpace(b.String())
+	if voice {
+		return clipSummary(speakable(text), VoiceMaxSentences, VoiceMaxChars)
+	}
+	return clipSummary(text, maxDesignSummarySentences, maxDesignSummaryChars)
+}
+
+// ensureSentence closes a note that has no terminal punctuation with a
+// period, so notes join into whole sentences.
+func ensureSentence(note string) string {
+	note = strings.TrimSpace(note)
+	if note == "" {
+		return ""
+	}
+	r := []rune(note)
+	if strings.ContainsRune(".!?…", r[len(r)-1]) {
+		return note
+	}
+	return note + "."
+}
+
+// clipSummary keeps whole sentences that fit maxSentences and maxChars: it
+// only ever cuts between sentences, so a summary never ends mid-sentence.
+// A single sentence longer than maxChars is cut at a word boundary instead.
+func clipSummary(text string, maxSentences, maxChars int) string {
+	text = strings.Join(strings.Fields(text), " ")
+	if text == "" {
+		return ""
+	}
+	var out strings.Builder
+	start, seen := 0, 0
+	for i := 0; i < len(text); i++ {
+		if text[i] != '.' && text[i] != '!' && text[i] != '?' {
+			continue
+		}
+		if i+1 != len(text) && text[i+1] != ' ' {
+			continue
+		}
+		candidate := strings.TrimSpace(text[start : i+1])
+		joined := candidate
+		if out.Len() > 0 {
+			joined = out.String() + " " + candidate
+		}
+		if seen+1 > maxSentences || len([]rune(joined)) > maxChars {
+			break
+		}
+		out.Reset()
+		out.WriteString(joined)
+		seen++
+		start = i + 2
+	}
+	if out.Len() == 0 {
+		return clipWords(text, maxChars)
+	}
+	return out.String()
 }
 
 // designNoAnswer is the design turn's line when the model gave no answer:
@@ -228,6 +387,12 @@ func (e *Engine) recordDesignTurn(p *pending, a answered, text string, now time.
 		// A failed turn records no design note.
 		return
 	}
+	// A confirmation of her question is a decision the person made, whether
+	// or not the model also wrote a note: it is recorded first, in their
+	// words, so a later summary names it.
+	if rest, ok := designConfirmation(p.line.Text); ok && len(words(rest)) >= minDesignConfirmationWords {
+		e.design.addNote("Decision: " + rest)
+	}
 	if n := strings.TrimSpace(a.ans.DesignNotes); n != "" {
 		e.design.addNote(n)
 		return
@@ -239,7 +404,7 @@ func (e *Engine) recordDesignTurn(p *pending, a answered, text string, now time.
 	if q == "" {
 		q = strings.TrimSpace(p.line.Text)
 	}
-	e.design.addNote(fmt.Sprintf("%s: %s", clipWords(q, maxDesignNoteRunes/2), text))
+	e.design.addNote(fmt.Sprintf("%s: %s", trimDesignNote(q, maxDesignNoteRunes/3), text))
 }
 
 // designDraftLeads are the request verbs that, opening an addressed
