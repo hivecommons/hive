@@ -4492,6 +4492,17 @@ type ETagCacheInfo struct {
 	Bytes      int64 `json:"bytes,omitempty"`
 	MaxBytes   int64 `json:"max_bytes,omitempty"`
 	MaxEntries int64 `json:"max_entries,omitempty"`
+	Evictions  int64 `json:"evictions,omitempty"`
+}
+
+// ETagCacheCapWarning returns an operator-facing warning when the cache is
+// pinned at its entry cap and has evicted more entries since prevEvictions,
+// or "" when it is not under that pressure.
+func ETagCacheCapWarning(info ETagCacheInfo, prevEvictions int64) string {
+	if info.MaxEntries <= 0 || info.Entries < info.MaxEntries || info.Evictions <= prevEvictions {
+		return ""
+	}
+	return fmt.Sprintf("ETag cache full at %d entries and still evicting (%d total): evicted bodies turn free 304s into charged fetches; raise github.etag_cache_max_entries (HIVE_GITHUB_ETAG_CACHE_MAX_ENTRIES) and github.etag_cache_max_mb (HIVE_GITHUB_ETAG_CACHE_MAX_MB)", info.MaxEntries, info.Evictions)
 }
 
 // etagCacheInfo snapshots the shared ETag cache's counters and fill level.
@@ -4499,7 +4510,8 @@ func etagCacheInfo() ETagCacheInfo {
 	hits, misses, entries := ETagCacheStats()
 	bytes, maxBytes, maxEntries := ETagCacheUsage()
 	return ETagCacheInfo{Hits: hits, Misses: misses, Entries: entries,
-		Bytes: int64(bytes), MaxBytes: int64(maxBytes), MaxEntries: int64(maxEntries)}
+		Bytes: int64(bytes), MaxBytes: int64(maxBytes), MaxEntries: int64(maxEntries),
+		Evictions: ETagCacheEvictions()}
 }
 
 // ETagCacheInfoSnapshot is etagCacheInfo for callers outside the package

@@ -109,6 +109,11 @@ var proxyProofRequired = true
 const staleDropStarvationThreshold = 5
 
 type Server struct {
+	// etagEvictionsSeen is the cache eviction count at the last deep-health
+	// check, so the check can tell a cache that keeps evicting from one that
+	// merely filled once.
+	etagEvictionsSeen atomic.Int64
+
 	nativeQueueTracker  nativeQueueTrackerRuntime
 	ask                 askRuntime // Ask AI help asker, built on first use (#19183)
 	integration         integrationRuntime
@@ -3882,6 +3887,12 @@ func (s *Server) handleHealthDeep(w http.ResponseWriter, r *http.Request) {
 		checks["github_auth"] = map[string]any{"status": "fail", "detail": "no GitHub auth configured"}
 		overall = "degraded"
 		failCount++
+	}
+
+	etagInfo := github.ETagCacheInfoSnapshot()
+	if w := github.ETagCacheCapWarning(etagInfo, s.etagEvictionsSeen.Swap(etagInfo.Evictions)); w != "" {
+		checks = append(checks, check{Name: "etag_cache", Status: "warn", Detail: w})
+		warns++
 	}
 
 	// 3. Agents

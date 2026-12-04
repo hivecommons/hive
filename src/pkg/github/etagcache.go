@@ -152,7 +152,7 @@ type etagCache struct {
 
 	// Counters for tests and for the operator: every hit is a request GitHub
 	// did not charge.
-	hits, misses, stores atomic.Int64
+	hits, misses, stores, evictions atomic.Int64
 }
 
 func newETagCache() *etagCache {
@@ -178,6 +178,10 @@ func ETagCacheStats() (hits, misses, entries int64) {
 	c.mu.Unlock()
 	return c.hits.Load(), c.misses.Load(), int64(n)
 }
+
+// ETagCacheEvictions is the number of entries the shared cache has evicted
+// to stay within its bounds since the process started.
+func ETagCacheEvictions() int64 { return sharedETagCache.evictions.Load() }
 
 // ETagCacheUsage reports how full the shared cache is against its bounds:
 // bytes held (compressed), the byte cap and the entry cap. An operator whose
@@ -343,6 +347,7 @@ func (c *etagCache) evictLocked() {
 		}
 		c.totalBytes -= len(oldest.body)
 		delete(c.entries, oldestKey)
+		c.evictions.Add(1)
 	}
 }
 
