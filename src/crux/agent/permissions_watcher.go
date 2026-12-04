@@ -315,6 +315,13 @@ func (d *warnDeduper) shouldWarn(key, errText, class string) (warn, saturated bo
 	return true, true
 }
 
+// size reports how many distinct paths are currently tracked.
+func (d *warnDeduper) size() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return len(d.seen)
+}
+
 // clear forgets a key so the next failure on it warns at WARN again. Called
 // when a repair succeeds or the path no longer needs one — the condition
 // changed, so a future failure is a new finding, not a repeat.
@@ -596,11 +603,21 @@ func fixEntry(path string, fi os.FileInfo, logger *slog.Logger) {
 		permWarnDedupe.clear(dedupeKey("chown", path))
 		needsChown = false
 		newUID = int(stat.Uid)
+	} else if needsChown && permChownGaveUp.skip(path, stat.Uid, stat.Gid) {
+		permUnownable.skipped(path)
+		needsChown = false
+		newUID = int(stat.Uid)
 	}
 	if needsChown {
 		if err := entryChown(f, newUID, NodeGID); err != nil {
-			warnDeduped(logger, "chown", "permissions watcher: chown failed", path, err)
+			if errors.Is(err, syscall.EPERM) && permWarnDedupe.size() >= maxPerPathChownEPERM &&
+				permChownGaveUp.add(path, stat.Uid, stat.Gid) {
+				permUnownable.skipped(path)
+			} else {
+				warnDeduped(logger, "chown", "permissions watcher: chown failed", path, err)
+			}
 		} else {
+			permChownGaveUp.forget(path)
 			permWarnDedupe.clear(dedupeKey("chown", path))
 			logger.Warn("permissions watcher: fixed ownership",
 				"path", path,
@@ -613,6 +630,7 @@ func fixEntry(path string, fi os.FileInfo, logger *slog.Logger) {
 	} else {
 		// Ownership is correct (or was fixed externally): forget any recorded
 		// failure so a future regression on this path warns at WARN again.
+		permChownGaveUp.forget(path)
 		permWarnDedupe.clear(dedupeKey("chown", path))
 	}
 

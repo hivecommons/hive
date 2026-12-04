@@ -110,3 +110,56 @@ var permUnownable = &unownableTally{}
 
 // resetPermUnownable restores pristine tally state. Tests only.
 func resetPermUnownable() { permUnownable = &unownableTally{} }
+
+// maxPerPathChownEPERM is how many distinct paths may log an individual chown
+// EPERM failure before further ones are folded into the per-tick summary and
+// never retried. An entry the watcher owns but cannot regroup (or any EPERM
+// cannotChown could not predict) used to log one WARN per path until the
+// deduper saturated at maxDedupedWarnKeys: 4087 lines in ten minutes under
+// ~/.gemini/antigravity-cli/log (hivecommons/hive#21429).
+const maxPerPathChownEPERM = 32
+
+// chownGaveUp remembers paths whose chown failed with EPERM after the per-path
+// budget was spent, keyed to the uid/gid seen then, so later ticks skip the
+// syscall until the entry's ownership actually changes.
+type chownGaveUp struct {
+	mu    sync.Mutex
+	paths map[string][2]uint32
+}
+
+// add records the path and reports false when the memory is full.
+func (g *chownGaveUp) add(path string, uid, gid uint32) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.paths == nil {
+		g.paths = make(map[string][2]uint32)
+	}
+	if _, ok := g.paths[path]; !ok && len(g.paths) >= maxDedupedWarnKeys {
+		return false
+	}
+	g.paths[path] = [2]uint32{uid, gid}
+	return true
+}
+
+// skip reports whether the chown for this path should not be retried.
+func (g *chownGaveUp) skip(path string, uid, gid uint32) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	got, ok := g.paths[path]
+	if ok && got != [2]uint32{uid, gid} {
+		delete(g.paths, path)
+		return false
+	}
+	return ok
+}
+
+func (g *chownGaveUp) forget(path string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.paths, path)
+}
+
+var permChownGaveUp = &chownGaveUp{}
+
+// resetPermChownGaveUp restores pristine state. Tests only.
+func resetPermChownGaveUp() { permChownGaveUp = &chownGaveUp{} }

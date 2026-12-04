@@ -263,3 +263,51 @@ func TestFixPermissionsFlushesUnownableSummary(t *testing.T) {
 		t.Errorf("tally count = %d after the tick flushed, want 0", count)
 	}
 }
+
+// TestFixEntryChownEPERMBeyondBudgetFoldsIntoSummary pins #21429: owned-by-us
+// entries whose regroup fails with EPERM warn per path only up to
+// maxPerPathChownEPERM, then fold into the summary and are not retried.
+func TestFixEntryChownEPERMBeyondBudgetFoldsIntoSummary(t *testing.T) {
+	resetPermWarnDedupe()
+	resetPermUnownable()
+	resetPermChownGaveUp()
+	t.Cleanup(resetPermWarnDedupe)
+	t.Cleanup(resetPermUnownable)
+	t.Cleanup(resetPermChownGaveUp)
+
+	dir := t.TempDir()
+	const paths = maxPerPathChownEPERM + 20
+	h := &recordingHandler{}
+	logger := slog.New(h)
+	type entry struct {
+		path string
+		fi   os.FileInfo
+	}
+	var entries []entry
+	for i := range paths {
+		sub := filepath.Join(dir, strconv.Itoa(i))
+		if err := os.Mkdir(sub, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		p, fi := unfixableEntry(t, sub)
+		entries = append(entries, entry{p, fi})
+	}
+	for range 3 {
+		for _, e := range entries {
+			fixEntry(e.path, e.fi, logger)
+		}
+	}
+	if got := h.count(slog.LevelWarn, "permissions watcher: chown failed", ""); got != maxPerPathChownEPERM {
+		t.Errorf("per-path chown WARN count %d, want %d", got, maxPerPathChownEPERM)
+	}
+	over := entries[paths-1].path
+	if got := h.count(slog.LevelDebug, "permissions watcher: chown failed", over); got != 0 {
+		t.Errorf("path past the budget was retried %d times after giving up, want 0", got)
+	}
+	permUnownable.mu.Lock()
+	count := permUnownable.count
+	permUnownable.mu.Unlock()
+	if count == 0 {
+		t.Error("entries past the budget were not tallied for the summary")
+	}
+}

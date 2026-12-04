@@ -1,0 +1,1 @@
+- Permissions watcher: chown EPERM failures beyond a small per-path budget are folded into the per-tick summary and not retried, ending thousands of WARN lines under .gemini/antigravity-cli/log (#21429).
