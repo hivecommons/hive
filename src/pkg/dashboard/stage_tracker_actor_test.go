@@ -204,7 +204,7 @@ func TestStageTrackerLinkedPRDrawnUnder(t *testing.T) {
 func TestStageTrackerResolveActorsUnlistedCoveringPR(t *testing.T) {
 	since := time.Now()
 	items := []StageTrackerItem{{
-		Repo: "r", Kind: "issue", Number: 1, Stage: stagelabels.Actionable.Number(), Actor: "its PR", StageSince: since,
+		Repo: "r", Kind: "issue", Number: 1, Stage: stagelabels.Actionable.Number(), Actor: "its PR", StageSince: &since,
 		StageActor: &StageTrackerActor{Kind: StageActorClanker},
 		LinkedPRs:  []StageTrackerLinkedPR{{Number: 50}},
 	}}
