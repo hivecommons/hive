@@ -53,3 +53,36 @@ func TestSweepLabelDrivenDecisionClearsDoneVerdictLabels(t *testing.T) {
 		t.Fatalf("reply must list %s among the removed labels, got %v", AlreadyDoneLabel, rec.posted[32])
 	}
 }
+
+// A custom hub.contribute_already_done_label comes off on both unpark paths.
+func TestSweepIssueUnparkDecisionClearsConfiguredAlreadyDoneLabel(t *testing.T) {
+	const custom = "triage/done"
+	issue := parkedIssue(33, humanComment(330, "maintainer", "/hive decision keep working on the redirect"))
+	issue.Labels = append(issue.Labels, wireLabel{Name: custom})
+	server, rec := newUnparkServer(t, "org", "repo", []unparkWireIssue{issue}, map[string]string{"maintainer": "write"})
+	c := newTestClient(t, server, "org", []string{"repo"})
+	c.SetAlreadyDoneLabelFunc(func() string { return custom })
+
+	if _, err := c.SweepIssueUnparkCommands(context.Background(), IssueUnparkSweepOptions{}); err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	if !labelPresent(rec.removed[33], custom) {
+		t.Fatalf("expected %s removed, got %v", custom, rec.removed[33])
+	}
+}
+
+func TestSweepLabelDrivenDecisionClearsConfiguredAlreadyDoneLabel(t *testing.T) {
+	const custom = "triage-done"
+	issue := laIssue(34, "needs-decision", custom)
+	issue.Comments = []unparkWireComment{humanComment(340, laWriter, "/hive decision keep working on the redirect")}
+	c, rec := laServer(t, []unparkWireIssue{issue})
+	c.SetAlreadyDoneLabelFunc(func() string { return custom })
+	rec.timelines[34] = []unparkWireTimelineEvent{
+		labeledAt(1, laHive, "needs-decision", laBase),
+		labeledAt(2, laHive, custom, laBase.Add(time.Minute)),
+	}
+	laSweep(t, c, true, laPolicyFn(laPolicy(), true))
+	if got := strings.Join(rec.removed[34], ","); got != "needs-decision,"+custom {
+		t.Fatalf("removed = %q, want needs-decision and %s", got, custom)
+	}
+}

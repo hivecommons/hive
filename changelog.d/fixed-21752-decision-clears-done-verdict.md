@@ -1,1 +1,1 @@
-- An accepted `/hive approve` or `/hive decision` that sends a parked issue back to work now also removes `hive/already-done` and `hive/likely-done`, so the contributor queue offers the issue instead of skipping it.
+- An accepted `/hive approve` or `/hive decision` that sends a parked issue back to work now also removes `hive/already-done` (or the configured `hub.contribute_already_done_label`) and `hive/likely-done`, so the contributor queue offers the issue instead of skipping it.

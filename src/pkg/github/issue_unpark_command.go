@@ -41,11 +41,19 @@ var issueParkingLabels = []string{issueNeedsHumanLabel, NeedsDecisionStageLabel,
 // agents to stay off the issue after deciding says so with `hold`.
 var unparkRemovableLabels = []string{NeedsDecisionStageLabel, legacyIssueNeedsDecisionStageLabel, issueNeedsDecisionLabel, issueNeedsDirectionLabel}
 
-// unparkDoneVerdictLabels are the hive's own done verdicts the contributor
+// unparkDoneVerdictLabels returns the hive's own done verdicts the contributor
 // queue skips. An accepted `/hive approve` / `/hive decision` sends the issue
 // back to work, so they come off with the park labels; left on, the issue
 // looks ready but is never offered (hivecommons/hive#21752).
-var unparkDoneVerdictLabels = []string{AlreadyDoneLabel, LikelyDoneLabel}
+// The already-done label is configurable, so the configured name comes off as
+// well as the default one, which the contributor queue also still skips.
+func (c *Client) unparkDoneVerdictLabels() []string {
+	labels := []string{AlreadyDoneLabel, LikelyDoneLabel}
+	if configured := c.configuredAlreadyDoneLabel(); !labelPresent(labels, configured) {
+		labels = append(labels, configured)
+	}
+	return labels
+}
 
 const maintainerCommandsDocURL = "https://github.com/hivecommons/hive/blob/v5/src/docs/maintainer-commands.md"
 
@@ -778,7 +786,7 @@ func (c *Client) unparkLabelDrivenCommand(ctx context.Context, displayRepo, owne
 		}
 		removed = append(removed, label)
 	}
-	for _, label := range unparkDoneVerdictLabels {
+	for _, label := range c.unparkDoneVerdictLabels() {
 		if !labelPresent(labels, label) {
 			continue
 		}
@@ -930,7 +938,7 @@ func (c *Client) clearIssueParkingLabels(ctx context.Context, owner, repo string
 	if liftNeedsHuman {
 		removable = append([]string{issueNeedsHumanLabel}, removable...)
 	}
-	removable = append(removable, unparkDoneVerdictLabels...)
+	removable = append(removable, c.unparkDoneVerdictLabels()...)
 	for _, label := range removable {
 		if !labelPresent(labels, label) || stagelabels.IsStageLabel(label) {
 			continue
