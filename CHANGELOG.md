@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-05 (v6.86.0)
+
+### Added
+
+- A bot or App that opens an issue for a failing scheduled run and closes it itself can write `<!-- hive:closes-on-next-run -->` in the body: once a merged fix claims the issue, the hive stops offering it to agents, never closes it, and shows it under Waiting on another item (also in the admin MCP `issues_by_band` rows) until the workflow closes it or comments that the run failed again.
+
 ## 2026-12-05 (v6.85.1)
 
 ### Fixed
