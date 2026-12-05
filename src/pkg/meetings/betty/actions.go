@@ -50,6 +50,10 @@ const (
 	// draftContextMinWords drops one- and two-word acknowledgements ("Yeah.",
 	// "okay thanks") from a rule-drafted body.
 	draftContextMinWords = 4
+	// maxClarifyAnswerWords bounds a line read as the answer to a clarifying
+	// question: anything longer is a new request, not an answer
+	// (hivecommons/hive#21591).
+	maxClarifyAnswerWords = 20
 )
 
 // Action replies. None of them says the item exists: only an approval
@@ -84,6 +88,12 @@ type actionAsk struct {
 	line    Line
 	at      time.Time
 	context []recentLine
+	// question is the text asked, and terms the content words an answer
+	// should answer with ("the open PRs, agent count, Joe Rund"). A question
+	// with no options (the fixed "what should it be about?") has no terms,
+	// so any short statement counts as an answer.
+	question string
+	terms    []string
 }
 
 // SetActions turns action requests on with a sink; call it before Start.
@@ -434,12 +444,16 @@ func (e *Engine) onActionLine(l Line, trig Trigger, now time.Time) bool {
 	}
 	e.act.mu.Lock()
 	ask := e.act.ask
-	if ask != nil && now.Sub(ask.at) > clarifyWindow {
+	if ask != nil && clarifyExpired(ask.at, now) {
+		ask, e.act.ask = nil, nil
+	}
+	if ask != nil && isAction && strings.EqualFold(strings.TrimSpace(ask.line.Who), strings.TrimSpace(l.Who)) {
+		// A new action request from the person the question was asked of
+		// supersedes it: the line is read as what it says, never as an answer
+		// to the stale question.
 		ask, e.act.ask = nil, nil
 	}
 	if ask != nil && !isAction && strings.EqualFold(strings.TrimSpace(ask.line.Who), strings.TrimSpace(l.Who)) {
-		e.act.ask = nil
-		e.act.mu.Unlock()
 		answer := l.Text
 		if trig.Addressed {
 			answer = trig.Rest
@@ -447,16 +461,28 @@ func (e *Engine) onActionLine(l Line, trig Trigger, now time.Time) bool {
 		low := strings.ToLower(answer)
 		for _, p := range cancelPhrases {
 			if strings.Contains(low, p) {
+				e.act.ask = nil
+				e.act.mu.Unlock()
 				e.emit(Reply{Text: actionCancelled, Trigger: TriggerActionClarify, Question: l.Text})
 				return true
 			}
 		}
-		subject := strings.TrimSpace(answer)
-		if pronounSubjects[strings.ToLower(strings.Trim(subject, ".!?,; "))] {
-			subject = ""
+		if !plausibleClarifyAnswer(answer, ask.terms) {
+			// An unrelated line (a question about something else, a long
+			// remark) is not the answer: the question expires and the line is
+			// handled normally, so the person's question is answered and no
+			// draft is made from it (hivecommons/hive#21591).
+			ask, e.act.ask = nil, nil
+		} else {
+			e.act.ask = nil
+			e.act.mu.Unlock()
+			subject := strings.TrimSpace(answer)
+			if pronounSubjects[strings.ToLower(strings.Trim(subject, ".!?,; "))] {
+				subject = ""
+			}
+			e.startDraft(ask.typ, ask.line, subject, ask.context, &recentLine{Who: l.Who, Text: l.Text}, false, "")
+			return true
 		}
-		e.startDraft(ask.typ, ask.line, subject, ask.context, &recentLine{Who: l.Who, Text: l.Text}, false, "")
-		return true
 	}
 	e.act.mu.Unlock()
 	if !isAction {
@@ -484,10 +510,11 @@ func (e *Engine) onActionLine(l Line, trig Trigger, now time.Time) bool {
 // askClarify remembers the one clarifying question and returns it; the
 // caller posts it.
 func (e *Engine) askClarify(t actions.Type, l Line, ctxLines []recentLine, now time.Time) Reply {
+	text := fmt.Sprintf(actionClarify, t.WithArticle())
 	e.act.mu.Lock()
-	e.act.ask = &actionAsk{typ: t, line: l, at: now, context: ctxLines}
+	e.act.ask = &actionAsk{typ: t, line: l, at: now, context: ctxLines, question: text}
 	e.act.mu.Unlock()
-	return Reply{Text: fmt.Sprintf(actionClarify, t.WithArticle()), Trigger: TriggerActionClarify, Question: l.Text}
+	return Reply{Text: text, Trigger: TriggerActionClarify, Question: l.Text}
 }
 
 // draftReply is the model's draft.
@@ -518,10 +545,11 @@ func (e *Engine) startDraft(t actions.Type, req Line, subject string, ctxLines [
 			cancel()
 			if dr, ok := parseDraft(raw); err == nil && ok {
 				if allowAsk && dr.Clear != nil && !*dr.Clear && strings.TrimSpace(dr.Question) != "" {
+					q := ClipChat(dr.Question)
 					e.act.mu.Lock()
-					e.act.ask = &actionAsk{typ: t, line: req, at: at, context: ctxLines}
+					e.act.ask = &actionAsk{typ: t, line: req, at: at, context: ctxLines, question: q, terms: clarifyTerms(q)}
 					e.act.mu.Unlock()
-					e.send(Reply{Text: ClipChat(dr.Question), Trigger: TriggerActionClarify, Question: req.Text})
+					e.send(Reply{Text: q, Trigger: TriggerActionClarify, Question: req.Text})
 					return
 				}
 				if dr.Title != "" {
