@@ -76,6 +76,13 @@ func readyThreadsStageEngine(t *testing.T, outcome hgithub.OwnReviewThreadsOutco
 // github.notifications.mode quiet when quiet is set.
 func readyThreadsStageEngineQuiet(t *testing.T, outcome hgithub.OwnReviewThreadsOutcome, quiet bool) (*stageAPI, *readyThreadsTransport, func(reason, head string, labels ...string), *stagelabels.Store) {
 	t.Helper()
+	return readyThreadsStageEngineWith(t, outcome, quiet, nil)
+}
+
+// readyThreadsStageEngineWith is readyThreadsStageEngineQuiet with setup,
+// when set, run on the engine before any sweep.
+func readyThreadsStageEngineWith(t *testing.T, outcome hgithub.OwnReviewThreadsOutcome, quiet bool, setup func(*Engine)) (*stageAPI, *readyThreadsTransport, func(reason, head string, labels ...string), *stagelabels.Store) {
+	t.Helper()
 	api, closeAPI := seededStageAPI(t)
 	t.Cleanup(closeAPI)
 	clock := &contributorLaneClock{at: time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)}
@@ -91,6 +98,9 @@ func readyThreadsStageEngineQuiet(t *testing.T, outcome hgithub.OwnReviewThreads
 	}
 	tr := &readyThreadsTransport{Client: client, outcome: outcome}
 	e.transport = tr
+	if setup != nil {
+		setup(e)
+	}
 	sweep := func(reason, head string, labels ...string) {
 		t.Helper()
 		api.reset()
@@ -492,6 +502,40 @@ func TestReadyForHumanMergeAutoMergeOffRepoResolvesOwnThreads(t *testing.T) {
 			pass()
 			if after := gql.count(); after != before {
 				t.Fatalf("second pass on the same head sent %d more graphql requests", after-before)
+			}
+		})
+	}
+}
+
+// The stage pass at 090 asks for the fixed-blocking rule
+// (hivecommons/hive#21663) only when the switch is on for the repository,
+// beside the same head evidence; with no switch, or one off for this
+// repository, the evidence is exactly what it was.
+func TestReadyForHumanMergeFixedBlockingSwitch(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		sw   func(string) bool
+		on   bool
+	}{
+		{"on", func(repo string) bool { return repo == "acme/widget" }, true},
+		{"no switch", nil, false},
+		{"off for this repository", func(repo string) bool { return repo == "acme/other" }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			outcome := hgithub.OwnReviewThreadsOutcome{Unresolved: 1, Resolvable: 1, OwnFixedBlocking: 1, Resolved: 1}
+			if !tc.on {
+				outcome = hgithub.OwnReviewThreadsOutcome{Unresolved: 1, OwnBlocking: 1}
+			}
+			_, tr, sweep, store := readyThreadsStageEngineWith(t, outcome, false, func(e *Engine) {
+				e.SetResolveFixedBlockingOwnThreads(tc.sw)
+			})
+			sweep(contributorLaneReasonClaimTier, "sha", "role/contributor", "author/human", "stage/050-review-pending")
+			if got := stageOf(t, store, 9); got != stagelabels.ReadyForHumanMerge {
+				t.Fatalf("stage = %v, want 090", got)
+			}
+			got := tr.evidenceList()
+			if len(got) != 1 || got[0].ResolveFixedBlocking != tc.on || got[0].HeadSHA != "sha" || !got[0].HeadReviewAskedAt.Equal(readyThreadsApprovedAt) {
+				t.Fatalf("evidence = %+v, want head sha approved at %s with the rule on=%v", got, readyThreadsApprovedAt, tc.on)
 			}
 		})
 	}

@@ -52,6 +52,13 @@ import (
 // A hive with review.severity.block_at: P3 (every finding blocks) has no
 // non-blocking hive threads, so every such refusal parks at 085: that is
 // the opt-out.
+//
+// With the fixed-blocking rule on for the repository
+// (SetResolveFixedBlockingOwnThreads; off by default), the evidence asks the
+// client to also resolve the hive's own blocking finding once its thread is
+// outdated and the hive's review of this head, asked for after the thread's
+// last comment, approved it (hgithub.OwnThreadsEvidence.ResolveFixedBlocking).
+// The resolve points, the park and the retry timings are the same.
 
 const (
 	autoMergeReasonUnresolvedReviewThreads = prstage.AutoMergeReasonUnresolvedReviewThreads
@@ -93,8 +100,12 @@ var _ ownReviewThreadResolver = (*hgithub.Client)(nil)
 // trusted-bot review skip is not the hive's review of the head. With no
 // verdict reader, or no approve, only the head is named and the client
 // accepts an outdated thread alone.
+//
+// ResolveFixedBlocking is set when the fixed-blocking rule is on for repo;
+// the client still needs the approval above before it resolves a blocking
+// thread.
 func (c *Engine) ownThreadsEvidence(repo string, number int, head string) hgithub.OwnThreadsEvidence {
-	ev := hgithub.OwnThreadsEvidence{HeadSHA: strings.TrimSpace(head)}
+	ev := hgithub.OwnThreadsEvidence{HeadSHA: strings.TrimSpace(head), ResolveFixedBlocking: c.fixedBlockingOwnThreadsOn(repo)}
 	if c == nil || c.contributorLaneVerdict == nil || ev.HeadSHA == "" || number <= 0 {
 		return ev
 	}
@@ -102,6 +113,31 @@ func (c *Engine) ownThreadsEvidence(repo string, number int, head string) hgithu
 		ev.HeadReviewAskedAt = v.ReviewAskedAt
 	}
 	return ev
+}
+
+// SetResolveFixedBlockingOwnThreads installs (or, with nil, removes) the
+// per-repo switch for the fixed-blocking rule. fn is called with
+// "owner/repo" each time the threads are resolved, so a config reload takes
+// effect without restarting the sweep. Unset, the rule is off.
+func (c *Engine) SetResolveFixedBlockingOwnThreads(fn func(repo string) bool) {
+	if c == nil {
+		return
+	}
+	c.resolveFixedBlockingOwnThreadsMu.Lock()
+	defer c.resolveFixedBlockingOwnThreadsMu.Unlock()
+	c.resolveFixedBlockingOwnThreads = fn
+}
+
+// fixedBlockingOwnThreadsOn reports whether the fixed-blocking rule is on
+// for repo; false with no switch installed.
+func (c *Engine) fixedBlockingOwnThreadsOn(repo string) bool {
+	if c == nil {
+		return false
+	}
+	c.resolveFixedBlockingOwnThreadsMu.RLock()
+	fn := c.resolveFixedBlockingOwnThreads
+	c.resolveFixedBlockingOwnThreadsMu.RUnlock()
+	return fn != nil && fn(repo)
 }
 
 func unresolvedThreadsKey(repo string, number int) string {
@@ -188,7 +224,7 @@ func (c *Engine) unresolvedThreadsRefusal(ctx context.Context, repo string, numb
 			c.warn("automerge: could not read review threads after an unresolved-conversations refusal", "repo", repo, "pr", number, "error", err)
 		case out.Cleared():
 			c.forgetUnresolvedThreads(repo, number)
-			c.info("automerge resolved the hive's own review threads", "repo", repo, "pr", number, "head", head, "resolved", out.Resolved, "own_author_answered", out.OwnAuthorAnswered)
+			c.info("automerge resolved the hive's own review threads", "repo", repo, "pr", number, "head", head, "resolved", out.Resolved, "own_author_answered", out.OwnAuthorAnswered, "own_fixed_blocking", out.OwnFixedBlocking)
 			return autoMergeReasonReviewThreadsResolved
 		default:
 			// A repo paused meanwhile resolves nothing however often the
@@ -196,7 +232,7 @@ func (c *Engine) unresolvedThreadsRefusal(ctx context.Context, repo string, numb
 			needsPerson = out.NeedsPerson() || out.Skipped == "paused"
 			c.info("automerge: unresolved review threads hold the merge", "repo", repo, "pr", number, "head", head,
 				"unresolved", out.Unresolved, "others", out.Others, "own_answered", out.OwnAnswered,
-				"own_blocking", out.OwnBlocking, "own_author_answered", out.OwnAuthorAnswered,
+				"own_blocking", out.OwnBlocking, "own_author_answered", out.OwnAuthorAnswered, "own_fixed_blocking", out.OwnFixedBlocking,
 				"resolved", out.Resolved, "failed", out.Failed, "skipped", out.Skipped)
 		}
 	}
