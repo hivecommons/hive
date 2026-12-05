@@ -338,3 +338,41 @@ func TestDecideVerifyCloseCrossRepo(t *testing.T) {
 		t.Fatalf("unconfirmed synced copy: action=%d (%s), want park", a, why)
 	}
 }
+
+// TestCrossRepoCloseFactsFailsClosedOnReadError: a non-404 error reading
+// .hive-sync (rate limit, 5xx, 403) must not be read as "this repo is not a
+// copy"; it must park, or a synced-copy close would skip the sync gate.
+func TestCrossRepoCloseFactsFailsClosedOnReadError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/repos/hivecommons/crux":
+			_ = json.NewEncoder(w).Encode(map[string]any{"default_branch": "main"})
+		case "/repos/hivecommons/crux/contents/.hive-sync":
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"message":"boom"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	c := NewClientForTest(srv.URL, "hivecommons", []string{"crux", "hive"}, testLogger())
+	prs := []verifyClosePR{{Ref: ChildRef{Repo: "hivecommons/hive", Number: 21259}, Cited: true, Merged: true, MergeCommitSHA: "merge1"}}
+	facts := c.crossRepoCloseFacts(context.Background(), "hivecommons", "crux", "hivecommons/crux", "hivecommons/hive", prs)
+	if facts == nil {
+		t.Fatal("a read error must not be treated as 'no .hive-sync'")
+	}
+	if facts.PresentOnDefaultBranch {
+		t.Fatal("an unconfirmed sync read must not confirm the change")
+	}
+	ok, why := DecideCrossRepoClose(CrossRepoCloseFacts{
+		VerifyingPRMerged:      true,
+		SourceOfTruthRepo:      facts.SourceOfTruthRepo,
+		TargetDefaultBranch:    facts.TargetDefaultBranch,
+		PresentOnDefaultBranch: facts.PresentOnDefaultBranch,
+		SyncSHA:                facts.SyncSHA,
+	})
+	if ok {
+		t.Fatalf("an unconfirmed sync read must park, got eligible: %s", why)
+	}
+}

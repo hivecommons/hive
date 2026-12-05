@@ -514,25 +514,46 @@ func appendVerifyClosePR(prs []verifyClosePR, p verifyClosePR) []verifyClosePR {
 
 // verifyCloseSyncMetadata reads .hive-sync at the repo's default branch. A
 // repository without the file is not a published copy, and the caller keeps
-// the ordinary same-repo close path. The third result is whether the file was
-// present; a present file with an empty hive_sha yields synced=true and an
-// empty sha, which the decision reads as "not confirmed on the default
-// branch".
-func (c *Client) verifyCloseSyncMetadata(ctx context.Context, owner, name string) (sourceRepo, hiveSHA string, synced bool) {
+// the ordinary same-repo close path.
+//
+// The state distinguishes a confirmed 404 (no .hive-sync: not a copy) from a
+// read error (rate limit, 5xx, 403): treating an error as "not a copy" would
+// let a synced-copy close skip the sync gate and close unconfirmed, so errors
+// fail closed (hivecommons/crux#175, review finding).
+func (c *Client) verifyCloseSyncMetadata(ctx context.Context, owner, name string) (sourceRepo, hiveSHA, branch string, state syncMetadataState) {
 	if c == nil || c.client == nil {
-		return "", "", false
+		return "", "", "", syncUnconfirmed
 	}
 	branch, err := c.DefaultBranch(ctx, owner, name)
 	if err != nil || branch == "" {
-		return "", "", false
+		if githubStatusError(err, http.StatusNotFound) {
+			return "", "", "", syncAbsent
+		}
+		return "", "", "", syncUnconfirmed
 	}
 	content, err := c.GetFileContentRef(ctx, owner, name, ".hive-sync", branch)
 	if err != nil {
-		return "", "", false
+		if githubStatusError(err, http.StatusNotFound) {
+			return "", "", branch, syncAbsent
+		}
+		return "", "", branch, syncUnconfirmed
 	}
 	src, sha := ParseHiveSyncMetadata(content)
-	return src, sha, true
+	return src, sha, branch, syncPresent
 }
+
+// syncMetadataState is how a .hive-sync read ended.
+type syncMetadataState int
+
+const (
+	// syncAbsent: the repo has no .hive-sync (confirmed 404); it is not a
+	// published copy and keeps the ordinary close path.
+	syncAbsent syncMetadataState = iota
+	// syncPresent: .hive-sync was read.
+	syncPresent
+	// syncUnconfirmed: the read failed for a non-404 reason; fail closed.
+	syncUnconfirmed
+)
 
 // readVerifyClosePRs fills Merged / Open for each PR from the issues API
 // (pull_request.merged_at). A bare cited number that does not exist in the
@@ -549,9 +570,11 @@ func (c *Client) readVerifyClosePRs(ctx context.Context, owner, name string, prs
 				return "", readErr
 			}
 			// The bare number is not in this repository. If this is a
-			// published copy, it names the source repository.
-			src, _, synced := c.verifyCloseSyncMetadata(ctx, owner, name)
-			if !synced || src == "" {
+			// published copy, it names the source repository. A read error
+			// (not a confirmed 404) is not a licence to resolve elsewhere:
+			// fail closed.
+			src, _, _, state := c.verifyCloseSyncMetadata(ctx, owner, name)
+			if state != syncPresent || src == "" {
 				return "", readErr
 			}
 			prs[i].Ref.Repo = src
@@ -596,20 +619,24 @@ func verifyCloseCrossRepoCited(prs []verifyClosePR, repoFull string) string {
 // PresentOnDefaultBranch false, which parks the close rather than closing on
 // an unconfirmed change (hivecommons/crux#175).
 func (c *Client) crossRepoCloseFacts(ctx context.Context, owner, name, issueRepo, sourceRepo string, prs []verifyClosePR) *CrossRepoCloseFacts {
-	srcRepo, syncSHA, synced := c.verifyCloseSyncMetadata(ctx, owner, name)
-	if !synced {
+	srcRepo, syncSHA, branch, state := c.verifyCloseSyncMetadata(ctx, owner, name)
+	if state == syncAbsent {
+		// Confirmed: the repo is not a published copy. Keep the ordinary
+		// same-repo close path.
 		return nil
 	}
 	if srcRepo == "" {
 		srcRepo = sourceRepo
 	}
 	facts := &CrossRepoCloseFacts{
-		SourceOfTruthRepo:      srcRepo,
-		PresentOnDefaultBranch: syncSHA != "" && c.citedMergesInSync(ctx, srcRepo, syncSHA, issueRepo, prs),
-		SyncSHA:                syncSHA,
+		SourceOfTruthRepo:   srcRepo,
+		TargetDefaultBranch: branch,
+		SyncSHA:             syncSHA,
 	}
-	if branch, err := c.DefaultBranch(ctx, owner, name); err == nil {
-		facts.TargetDefaultBranch = branch
+	if state == syncPresent && syncSHA != "" {
+		// Only a successful read that contains every cited merge may confirm
+		// the change; an unconfirmed read parks the close.
+		facts.PresentOnDefaultBranch = c.citedMergesInSync(ctx, srcRepo, syncSHA, issueRepo, prs)
 	}
 	return facts
 }
