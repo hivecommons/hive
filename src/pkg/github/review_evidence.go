@@ -55,6 +55,11 @@ type ReviewEvidenceSettings struct {
 	Enabled        bool
 	SigningKeyFile string
 	Policy         evidence.Policy
+	// Complexity records the advisory per-head complexity delta
+	// (evidence.complexity, hivecommons/hive#21516); StaticAnalysis also
+	// runs go vet and staticcheck on the base and head trees for it.
+	Complexity     bool
+	StaticAnalysis bool
 }
 
 // SetReviewEvidence wires the evidence.* settings. Read through a func so a
@@ -132,6 +137,9 @@ type reviewEvidenceUpdate struct {
 	actions  []evidence.Action
 	ci       *evidence.CI
 	signals  review.ConfidenceSignals
+	// complexity is the advisory complexity delta for the head
+	// (hivecommons/hive#21516); recorded once, never overwritten.
+	complexity *evidence.ComplexityDelta
 }
 
 // recordReviewEvidence adds what the relay just recorded to the evidence
@@ -341,6 +349,10 @@ func (c *Client) upsertReviewEvidence(repo string, number int, head string, u re
 			b.HumanActions = append(b.HumanActions, a)
 			changed = true
 		}
+	}
+	if u.complexity != nil && b.ComplexityDelta == nil {
+		b.ComplexityDelta = u.complexity
+		changed = true
 	}
 	if u.ci != nil && b.Merge == nil &&
 		(b.CI.CapturedAt.IsZero() || b.CI.Status != u.ci.Status || !sameEvidenceChecks(b.CI.Checks, u.ci.Checks)) {

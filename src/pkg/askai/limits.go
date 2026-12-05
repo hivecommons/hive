@@ -80,7 +80,8 @@ func newLimiter(l Limits) *limiter {
 // be called exactly once after an ok reservation. An empty person is a
 // relayed request: the hive it came from has already applied its own
 // per-person limits, so only the hive and process-wide caps apply here.
-func (l *limiter) reserve(now time.Time, person, hive string) limitDecision {
+// hiveCap, when positive, lowers the hive's hourly cap below HivePerHour.
+func (l *limiter) reserve(now time.Time, person, hive string, hiveCap int) limitDecision {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.prune(now)
@@ -104,6 +105,9 @@ func (l *limiter) reserve(now time.Time, person, hive string) limitDecision {
 		hw.roll(now, hourWindow)
 	}
 	perPerson := person != ""
+	if hiveCap <= 0 || hiveCap > l.limits.HivePerHour {
+		hiveCap = l.limits.HivePerHour
+	}
 	switch {
 	case perPerson && p.inFlight >= personInFlight:
 		return limitDecision{retryAfter: time.Second}
@@ -111,7 +115,7 @@ func (l *limiter) reserve(now time.Time, person, hive string) limitDecision {
 		return limitDecision{retryAfter: p.minute.retryAfter(now, minuteWindow)}
 	case perPerson && p.hour.count >= l.limits.PersonPerHour:
 		return limitDecision{retryAfter: p.hour.retryAfter(now, hourWindow)}
-	case hw != nil && hw.count >= l.limits.HivePerHour:
+	case hw != nil && hw.count >= hiveCap:
 		return limitDecision{retryAfter: hw.retryAfter(now, hourWindow)}
 	case l.day.count >= l.limits.Daily:
 		return limitDecision{retryAfter: l.day.retryAfter(now, dayWindow), dailySpent: true}

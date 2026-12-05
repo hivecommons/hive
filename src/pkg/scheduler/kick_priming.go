@@ -15,6 +15,7 @@ import (
 	"github.com/hivecommons/hive/crux/agentsmd"
 	"github.com/hivecommons/hive/crux/skillreg"
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/evidence/complexity"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/knowledge"
 )
@@ -408,6 +409,19 @@ func (s *Scheduler) PrimeWorkflowDispatch(msg KickMessage, d github.WorkflowDisp
 		msg.Message = inj.Section + "\n\n" + msg.Message
 	}
 	return msg
+}
+
+// PrimeComplexityDelta prepends the advisory complexity and static-warning
+// delta for the PR's head (hivecommons/hive#21516) to a reviewer or author
+// kick, so both sides see what the change did to the touched Go files. It
+// is information only: no gate reads it. A nil or empty delta leaves the
+// message unchanged.
+func PrimeComplexityDelta(message string, d *complexity.Delta) string {
+	section := d.Section()
+	if section == "" {
+		return message
+	}
+	return section + "\n" + message
 }
 
 func (s *Scheduler) primeKnowledgeStatsForWorkflow(agentName string, issues []github.Issue, workflow string) knowledgeInjection {
