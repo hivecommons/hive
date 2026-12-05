@@ -64,19 +64,23 @@ func TestTranscriptionSilenceNoticesOnce(t *testing.T) {
 		return hh != nil && hh.STT == HealthDegraded
 	})
 	h.eventually("transcription notice posted", h.posted("transcript"))
-	// The notice goes out once only.
-	before, _ := h.mt.got()
-	time.Sleep(100 * time.Millisecond)
-	after, _ := h.mt.got()
-	if len(after) != len(before) {
-		t.Fatalf("the notice must go out once: %d -> %d posts", len(before), len(after))
-	}
 	// Transcription returns: no longer degraded.
 	h.line(meetings.EventSegment, "Ana", "we are back", true)
 	h.eventually("transcription healthy again", func() bool {
 		hh := h.state().Health
 		return hh != nil && hh.STT == HealthOK
 	})
+	// A later stall again degrades health, but the notice is once per
+	// meeting.
+	clk.add(2 * time.Minute)
+	h.eventually("transcription degraded again", func() bool {
+		hh := h.state().Health
+		return hh != nil && hh.STT == HealthDegraded
+	})
+	posts, _ := h.mt.got()
+	if n := strings.Count(strings.Join(posts, "\n"), "transcript"); n != 1 {
+		t.Fatalf("the transcript notice must go out once per meeting, got %d in %q", n, posts)
+	}
 }
 
 func TestHealthNoteOrderAndEmpty(t *testing.T) {

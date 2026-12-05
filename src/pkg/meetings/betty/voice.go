@@ -79,6 +79,14 @@ func (p phrases) rateLimitedLine() string {
 	return localized["en"].rateLimited
 }
 
+// modelTimeoutLine is the took-too-long line, in the persona's language.
+func (p phrases) modelTimeoutLine() string {
+	if p.modelTimeout != "" {
+		return p.modelTimeout
+	}
+	return localized["en"].modelTimeout
+}
+
 // modelDownLine is the can't-reach-the-model line, in the persona's language.
 func (p phrases) modelDownLine() string {
 	if p.modelDown != "" {

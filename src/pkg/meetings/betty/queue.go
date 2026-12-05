@@ -865,7 +865,10 @@ func (e *Engine) onAddressedAnswer(p *pending, a answered) {
 			rep.Kind = KindChat
 		}
 	}
-	if a.err == nil && rep.Research == "" && text != "" {
+	// A truthful failure line carries no unsure hedge: it is not an answer
+	// the model gave with low confidence, it is an explanation that the
+	// model gave none (vouch would wrap it: "I'm not sure, but ...").
+	if a.err == nil && a.ans.Answer != "" && rep.Research == "" && text != "" {
 		rep.Text = e.vouch(p, a.ans, rep.Text, live)
 		text = rep.Text
 		if p.trig.VoiceWanted {

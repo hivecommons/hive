@@ -130,7 +130,7 @@ func (f Failure) line(lang string) string {
 	case FailureRateLimited:
 		return ph.rateLimitedLine()
 	case FailureTimeout:
-		return ph.modelTimeout
+		return ph.modelTimeoutLine()
 	case FailureProvider, FailureOutage, FailureUnknown:
 		return ph.modelDownLine()
 	case FailureBudget:
