@@ -108,8 +108,7 @@ func TestRetryLLMStreamDoesNotRepeatASpokenAnswer(t *testing.T) {
 }
 
 type streamThenFail struct {
-	calls    int
-	streamed bool
+	calls int
 }
 
 func (s *streamThenFail) Complete(context.Context, string, string) (string, error) {
