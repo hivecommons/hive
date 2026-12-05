@@ -237,6 +237,41 @@ func TestUnclearableBlockerHoldsAcrossPasses(t *testing.T) {
 	}
 }
 
+// A red check the fork guard does not name may be the author's to fix, so it
+// releases the park; the guarded ones alone keep it (hivecommons/hive#21584).
+func TestForkGuardParkReleasedByUnrelatedRedCheck(t *testing.T) {
+	head := "00066e53"
+	prev := stagelabels.Record{Stage: stagelabels.NeedsDecision, Reason: "fork-guard:Canary,build (linux, arm64)", ActivityHead: head}
+	returned := stageVerdict{Stage: stagelabels.ReturnedToContributor, Rank: stageRankOwned}
+	skip := stageVerdict{Stage: stagelabels.Reviewed, Rank: stageRankOwned}
+	optional := func(names ...string) stageDetail { return stageDetail{RedChecks: names, RedChecksHead: head} }
+	for _, tc := range []struct {
+		name    string
+		reason  string
+		detail  stageDetail
+		verdict stageVerdict
+		held    bool
+	}{
+		{"guarded required check", "required-check-failing:Canary", stageDetail{}, returned, true},
+		{"guarded matrix check", "check-failing:build (linux, arm64)", stageDetail{}, returned, true},
+		{"guarded optional checks", "check-failing:Canary", optional("Canary"), returned, true},
+		{"unrelated required check", "required-check-failing:unit", stageDetail{}, returned, false},
+		{"unrelated check", "check-failing:unit", stageDetail{}, returned, false},
+		{"unrelated optional verdict reason", "contributor-lane:soaking", stageDetail{},
+			stageVerdict{Stage: stagelabels.Fixing, Rank: stageRankOwned, Reason: "optional-check-failing:unit"}, false},
+		{"unrelated optional beside guarded", "check-failing:Canary", optional("Canary", "unit"), returned, false},
+		{"unrelated optional on a skip", "contributor-lane:author-association", optional("unit"), skip, false},
+		{"unrelated optional on another head", "check-failing:Canary", stageDetail{RedChecks: []string{"unit"}, RedChecksHead: "older"}, returned, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			obs := stageObservation{Lane: stageLaneContributor, HeadSHA: head, Reason: tc.reason, Detail: tc.detail}
+			if got, ok := PreserveNeedsDecisionOnSameHead(prev, true, obs, tc.verdict); ok != tc.held {
+				t.Fatalf("held=%v (%+v), want %v", ok, got, tc.held)
+			}
+		})
+	}
+}
+
 // Store's per-head transition dampener refuses the 4th move between two
 // stages within 30 minutes; Reconcile must report that as a suppressed
 // transition at the previous stage and write nothing (#16974).

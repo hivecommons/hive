@@ -717,7 +717,7 @@ func PreserveNeedsDecisionOnSameHead(prev stagelabels.Record, hadPrev bool, obs 
 		// A maintainer's approval of this head releases it even when the
 		// reviewer verdict never asked for a human.
 		approved := strings.TrimSpace(d.HumanApprover) != "" && strings.EqualFold(strings.TrimSpace(d.HumanApprovalHead), head)
-		if approved || !unclearableBlockerStands(obs, verdict) {
+		if approved || unguardedRedCheck(prev.Reason, obs, verdict) || !unclearableBlockerStands(obs, verdict) {
 			return stageVerdict{}, false
 		}
 		return stageVerdict{Stage: stagelabels.NeedsDecision, Rank: stageRankOwned, Human: true, Reason: prev.Reason}, true
@@ -752,6 +752,34 @@ func PreserveNeedsDecisionOnSameHead(prev stagelabels.Record, hadPrev bool, obs 
 // take (`unauthorized:<step>`). Only a new head or a maintainer clears it.
 func UnclearableBlockerReason(reason string) bool {
 	return strings.HasPrefix(reason, stageReasonForkGuard) || strings.HasPrefix(reason, stageReasonUnauthorizedPrefix)
+}
+
+// unguardedRedCheck reports whether a fork-guard park's head now shows a
+// red check the recorded reason does not name, in the lane or verdict reason
+// or among the head's red optional checks. The author may be able to fix
+// that one, so the park must not hide it. A red reason that names no check
+// ("status-failure") says nothing either way.
+func unguardedRedCheck(parked string, obs stageObservation, verdict stageVerdict) bool {
+	list, ok := strings.CutPrefix(parked, stageReasonForkGuard)
+	if !ok {
+		return false
+	}
+	var red []string
+	for _, reason := range []string{obs.Reason, verdict.Reason} {
+		for _, prefix := range []string{"required-check-failing:", "check-failing:", stageReasonOptionalCheckFailing} {
+			if name, named := strings.CutPrefix(reason, prefix); named {
+				red = append(red, name)
+			}
+		}
+	}
+	if obs.Detail.RedCheck(obs.HeadSHA) != "" {
+		red = append(red, obs.Detail.RedChecks...)
+	}
+	// Matched between separators rather than split: matrix check names
+	// ("build (linux, arm64)") contain commas themselves.
+	return slices.ContainsFunc(red, func(name string) bool {
+		return !strings.Contains(","+list+",", ","+name+",")
+	})
 }
 
 // unclearableBlockerStands reports whether verdict, derived for the same
