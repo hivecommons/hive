@@ -73,7 +73,8 @@
         if (typeof stageTrackerNativeQueueSync === 'function') stageTrackerNativeQueueSync(null, [], nowMs, '');
         if (typeof stageTrackerExecutionSync === 'function') stageTrackerExecutionSync(null, nowMs);
         stageTrackerSidebarCountsUnknown();
-        setIfChanged(el, '<div class="ham-empty">Waiting for the first scan…</div>');
+        const waitReason = typeof githubReachabilityWaitReason === 'function' ? githubReachabilityWaitReason() : '';
+        setIfChanged(el, '<div class="ham-empty">' + (waitReason ? escapeHtml(waitReason) : 'Waiting for the first scan…') + '</div>');
         return;
       }
       const f = _stageTrackerFilter = stageTrackerNormalizeFilter(_stageTrackerFilter);

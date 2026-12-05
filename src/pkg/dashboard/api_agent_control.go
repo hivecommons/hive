@@ -74,7 +74,7 @@ func (s *Server) handleKick(w http.ResponseWriter, r *http.Request) {
 			s.deps.Logger.Info("audit: agent kick deferred", "agent", name, "trigger", "dashboard-api", "reason", "waiting for first governor scan")
 			s.auditFromRequest(r, "kick_deferred", "", name)
 			jsonStatusResponse(w, http.StatusAccepted, map[string]interface{}{
-				"agent": name, "ok": true, "status": kickStatusDeferred, "reason": "waiting for first governor scan",
+				"agent": name, "ok": true, "status": kickStatusDeferred, "reason": s.firstScanWaitReason(),
 			})
 			return
 		}

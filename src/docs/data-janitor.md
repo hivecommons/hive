@@ -148,9 +148,13 @@ When the guard trips, it:
 `size_guard_files`), `size_guard.threshold_files`, `size_guard.reason`, and
 `last_run.emergency`.
 
-If the file count stays high after an emergency run, the remainder is data the
-janitor does not own (agent workspaces, session state, `.gemini`). The banner
-message gives the count; look at the largest trees with `find /data -xdev -type f | cut -d/ -f1-5 | sort | uniq -c | sort -rn | head`.
+When a file-guard run frees less than 1% of the excess, `size_guard.stuck`
+is set and `size_guard.top_dirs` lists up to ten largest directories, with
+paths relative to `/data` and at most three levels deep. The warning names the
+first three. A rule name indicates coverage, not that every file is eligible:
+retention and safety checks can keep files. Counts marked `partial` are lower
+bounds. CephFS uses recursive directory statistics; elsewhere the diagnostic
+walk uses the same entry and time limits as the usage count.
 
 ## Where to see it
 

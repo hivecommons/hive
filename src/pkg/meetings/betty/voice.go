@@ -3,6 +3,7 @@ package betty
 import (
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 // Voice reply limits (hivecommons/hive#18393).
@@ -218,21 +219,88 @@ func clipSentences(text string, n, maxChars int) string {
 	if cut > 0 {
 		text = text[:cut]
 	}
-	return clip(text, maxChars)
+	return clipWords(text, maxChars)
+}
+
+// clipWords bounds text at a word boundary: at most maxChars runes, cut at
+// the last space before the limit and closed with a period. A spoken answer
+// is never cut mid-word with an ellipsis ("so permissio…", "react to po…"
+// in the live 1:1 design battery, 2026-12-04). A single word longer than the
+// limit is the only case cut inside a word, since there is no space to cut
+// at.
+func clipWords(text string, maxChars int) string {
+	text = strings.Join(strings.Fields(text), " ")
+	if maxChars <= 0 {
+		return ""
+	}
+	r := []rune(text)
+	if len(r) <= maxChars {
+		return text
+	}
+	// Room for the closing period inside the limit, then the last space
+	// before it.
+	if maxChars == 1 {
+		return string(r[:1])
+	}
+	r = r[:maxChars-1]
+	cut := len(r)
+	for cut > 0 && !unicode.IsSpace(r[cut-1]) {
+		cut--
+	}
+	out := strings.TrimRight(string(r[:cut]), " \t,;:-–")
+	if out == "" {
+		// No space in the limit: one long word, cut as late as it fits.
+		out = strings.TrimRight(string(r), " \t,;:-–")
+	}
+	return out + "."
 }
 
 // BriefVoice is the short spoken form of a long spoken answer: its first
 // sentence, when the answer is over VoiceBriefOverChars and has more
-// sentences, the first fits VoiceBriefMaxChars and no sentence is cut. ok
-// is false when the answer is said as it is.
+// sentences. A first sentence that fits VoiceBriefMaxChars is said whole; a
+// longer one is cut at the last word boundary before the limit and closed
+// with a period, never mid-word with an ellipsis. A first sentence with no
+// word boundary in the limit (one long word) is not cut: ok is false and
+// the answer is said as it is.
 func BriefVoice(text string) (string, bool) {
 	text = strings.Join(strings.Fields(text), " ")
 	if len([]rune(text)) <= VoiceBriefOverChars {
 		return text, false
 	}
-	first := clipSentences(text, 1, VoiceBriefMaxChars+1)
-	if first == text || strings.HasSuffix(first, "…") || len([]rune(first)) > VoiceBriefMaxChars {
+	first, ok := firstSentence(text)
+	if !ok || first == text {
+		// One sentence only: there is no short form to take.
 		return text, false
 	}
+	if len([]rune(first)) > VoiceBriefMaxChars {
+		if !hasWordBoundary(first, VoiceBriefMaxChars) {
+			return text, false
+		}
+		first = clipWords(first, VoiceBriefMaxChars)
+	}
 	return first, true
+}
+
+// firstSentence is the text up to and including its first sentence
+// terminator; ok is false when it has none.
+func firstSentence(text string) (string, bool) {
+	for i, r := range text {
+		if r != '.' && r != '!' && r != '?' {
+			continue
+		}
+		if i+1 == len(text) || text[i+1] == ' ' {
+			return text[:i+1], true
+		}
+	}
+	return text, false
+}
+
+// hasWordBoundary reports whether the first n runes of text contain a
+// space, so a clip at n can end on a word.
+func hasWordBoundary(text string, n int) bool {
+	r := []rune(text)
+	if len(r) > n {
+		r = r[:n]
+	}
+	return strings.ContainsRune(string(r), ' ')
 }

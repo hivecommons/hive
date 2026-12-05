@@ -107,6 +107,10 @@ type Answer struct {
 	// Clarify is the one question the model asks back when a request could
 	// mean more than one thing, instead of silently guessing a reading.
 	Clarify string `json:"clarify,omitempty"`
+	// DesignNotes is a design turn's update to the running design notes:
+	// the decisions, options and open questions this turn added or changed
+	// (design.go).
+	DesignNotes string `json:"design_notes,omitempty"`
 }
 
 // errNoJSON is returned when the reply holds no JSON object.
@@ -126,12 +130,14 @@ func ParseAnswer(raw string) (Answer, error) {
 		NeedsResearch bool              `json:"needs_research"`
 		Sources       []json.RawMessage `json:"sources"`
 		Topic         string            `json:"topic"`
+		DesignNotes   string            `json:"design_notes"`
 	}
 	if err := json.Unmarshal([]byte(raw[i:j+1]), &loose); err != nil {
 		return Answer{}, errNoJSON
 	}
 	a := Answer{Answer: strings.TrimSpace(loose.Answer), Confidence: loose.Confidence, NeedsResearch: loose.NeedsResearch,
-		Topic: cleanTopic(loose.Topic), Clarify: strings.TrimSpace(loose.Clarify)}
+		Topic: cleanTopic(loose.Topic), Clarify: strings.TrimSpace(loose.Clarify),
+		DesignNotes: strings.TrimSpace(loose.DesignNotes)}
 	for _, s := range loose.Sources {
 		var str string
 		if json.Unmarshal(s, &str) == nil {

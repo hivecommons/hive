@@ -1209,6 +1209,9 @@ github:
   # HIVE_GITHUB_ETAG_CACHE_MAX_MB / HIVE_GITHUB_ETAG_CACHE_MAX_ENTRIES.
   etag_cache_max_mb: 128
   etag_cache_max_entries: 8192
+  # Consecutive failed governor ticks before the dashboard reports GitHub as
+  # unreachable (egress/network problem). Override: HIVE_GITHUB_UNREACHABLE_THRESHOLD.
+  unreachable_threshold: 3
   # Batch open PR detail and CI rollups with GraphQL during scans (default true).
   graphql_pr_batch: true
   graphql_pr_batch_page_size: 50

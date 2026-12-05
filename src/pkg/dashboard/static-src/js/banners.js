@@ -674,10 +674,18 @@
         var guideTip = a.onboarding ? '<div class="onboarding-guide-tip">' + onboardingGuideTipHtml(a.guideStep || 'github-app') + '</div>' : '';
         return '<div style="background:' + bg + ';border:1px solid ' + border + ';border-radius:8px;padding:var(--sp-5) var(--sp-6);margin-bottom:var(--sp-4);display:flex;align-items:center;gap:10px;font-size:0.85rem">'
           + '<span style="font-size:1.3rem">⚠️</span>'
-          + '<span style="color:' + textColor + ';flex:1">' + linkifyGitHubRefs(a.message, window._githubBaseUrl) + guideTip + '</span>'
+          + '<span style="color:' + textColor + ';flex:1">' + linkifyGitHubRefs(a.message, window._githubBaseUrl) + guideTip + (alertID === 'data-janitor-size-guard' ? '<span data-janitor-stuck></span>' : '') + '</span>'
           + dismiss
           + '</div>';
       }).join('');
+      var guard = window._lastStatus && window._lastStatus.data_janitor && window._lastStatus.data_janitor.size_guard;
+      var detail = banner.querySelector('[data-janitor-stuck]');
+      if (detail && guard && guard.stuck) {
+        var dirs = Array.isArray(guard.top_dirs) ? guard.top_dirs.slice(0, 3) : [];
+        detail.textContent = ' Cleanup is stuck.' + (dirs.length ? ' Largest directories: ' + dirs.map(function(d) {
+          return d.path + ' (' + d.files + ' files, ' + d.rule + (d.partial ? ', partial' : '') + ')';
+        }).join('; ') + '.' : '');
+      }
       stopSystemAlertLinkClicks(banner);
     }
 

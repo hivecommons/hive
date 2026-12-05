@@ -42,6 +42,22 @@ func TestDataVolumeAlerts(t *testing.T) {
 	if len(got) != 1 || !strings.Contains(got[0].Reason, "200000 files") || !strings.Contains(got[0].Reason, "150000-file guard") {
 		t.Fatalf("file guard reason: got %+v", got)
 	}
+	byFiles.GuardStuck = true
+	byFiles.GuardTopDirs = []spoke.DataVolumeTopDir{
+		{Path: "/data/cache", Files: 120000, Rule: "caches", Partial: true},
+		{Path: "/data/repos", Files: 40000, Rule: "repos"},
+	}
+	got = dataVolumeAlerts(false, byFiles)
+	if len(got) != 1 || !strings.Contains(got[0].Reason, "stuck") ||
+		!strings.Contains(got[0].Reason, "/data/cache: 120000 files (rule: caches, partial count)") ||
+		!strings.Contains(got[0].Reason, "/data/repos: 40000 files (rule: repos)") {
+		t.Fatalf("stuck guard reason: got %+v", got)
+	}
+	byFiles.GuardStuck = false
+	got = dataVolumeAlerts(false, byFiles)
+	if len(got) != 1 || strings.Contains(got[0].Reason, "stuck") || strings.Contains(got[0].Reason, "/data/cache") {
+		t.Fatalf("unstuck guard reason: got %+v", got)
+	}
 
 	big := &spoke.DataVolumeReport{Bytes: 10 * gib}
 	if got := dataVolumeAlerts(false, big); len(got) != 0 {

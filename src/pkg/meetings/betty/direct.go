@@ -173,7 +173,7 @@ func (d DirectRetriever) answer(ctx context.Context, c cleanedQuery) []Snippet {
 			// She cannot know where the speaker is: no call is made.
 			return []Snippet{needsPlaceSnippet()}
 		}
-		source, out = SourceOpenMeteo, d.weather(ctx, place)
+		source, out = SourceOpenMeteo, d.weatherForecast(ctx, place, weatherWindowFor(c.Query))
 		if len(out) > 0 {
 			source = out[0].Source
 		}
