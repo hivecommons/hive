@@ -41,6 +41,43 @@ type PlanChild struct {
 	Repo     string `json:"repo,omitempty"`
 	RepoRole string `json:"repoRole,omitempty"`
 	Wave     string `json:"wave,omitempty"`
+	// Verify is the step's behaviour check (MetaVerify), if the planner gave one.
+	Verify string `json:"verify,omitempty"`
+	// LandingGap is non-empty when the step is closed but nothing shows it
+	// landed: LandingGapNoPR or LandingGapNoVerify (hivecommons/hive#21369).
+	LandingGap string `json:"landingGap,omitempty"`
+}
+
+// Landing gaps reported on a closed plan step (hivecommons/hive#21369). A step
+// closed without a carrying PR may have silently fallen out of the plan; a step
+// with a PR but no behaviour check has only been shown to keep outputs
+// consistent, not to change what the system does.
+const (
+	LandingGapNoPR     = "no_pr"
+	LandingGapNoVerify = "no_verify"
+)
+
+// removedInPlanReview is the close reason RemoveChild stamps; a step removed
+// in review was dropped on purpose and has nothing to land.
+const removedInPlanReview = "removed in plan review"
+
+// stepLandingGap reports why a closed plan step cannot be shown to have
+// landed, or "" when it is still open, was removed in review, or carries
+// both a PR and a behaviour check.
+func stepLandingGap(c *beads.Bead) string {
+	if c.Status != beads.StatusDone && c.Status != beads.StatusClosed {
+		return ""
+	}
+	if c.Meta("close_reason") == removedInPlanReview {
+		return ""
+	}
+	if childPRURL(c) == "" {
+		return LandingGapNoPR
+	}
+	if strings.TrimSpace(c.Meta(MetaVerify)) == "" {
+		return LandingGapNoVerify
+	}
+	return ""
 }
 
 // childPRURL resolves a child's PR link: an explicit pr_url wins; otherwise a
@@ -142,7 +179,11 @@ func GetPlanTree(store *beads.Store, epicID string) (*PlanTree, error) {
 			Repo:      c.Meta(MetaPlanRepo),
 			RepoRole:  c.Meta(MetaPlanRepoRole),
 			Wave:      c.Meta(MetaPlanWave),
+			Verify:    c.Meta(MetaVerify),
 		})
+		if tree.Approved {
+			tree.Children[len(tree.Children)-1].LandingGap = stepLandingGap(c)
+		}
 	}
 	return tree, nil
 }
@@ -215,7 +256,7 @@ func RemoveChild(store *beads.Store, epicID, childID string) error {
 	if err := verifyChild(store, epicID, childID); err != nil {
 		return err
 	}
-	if err := store.CloseHiveFiled(childID, "removed in plan review"); err != nil {
+	if err := store.CloseHiveFiled(childID, removedInPlanReview); err != nil {
 		return fmt.Errorf("planning: removing child %s: %w", childID, err)
 	}
 	return nil
