@@ -1,1 +1,0 @@
-- Contributor role task prompts no longer tell agents to run the in-pod `hive-open-pr` tool anywhere in role policy text, including operator overrides, and now say that the other in-pod hive relay commands are not installed in contributor containers.

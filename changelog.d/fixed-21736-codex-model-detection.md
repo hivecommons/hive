@@ -1,1 +1,0 @@
-- The contributor relay no longer reports a codex model from an old session: it reads only the newest rollout written since the relay started (up to 1 MiB back for its last turn), otherwise uses `config.toml`, and reports codex's reasoning effort from the same sources (#21736).
