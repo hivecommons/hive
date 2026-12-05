@@ -120,11 +120,17 @@ func TestWithAgentConfigLockRunsFn(t *testing.T) {
 }
 
 func TestRemoveTreeRemovesFiles(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "x")
+	root := t.TempDir()
+	dir := filepath.Join(root, "x")
 	if err := os.MkdirAll(filepath.Join(dir, "y"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := RemoveTree(dir); err != nil {
+	parent, err := os.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parent.Close()
+	if err := RemoveTree(parent, "x"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
