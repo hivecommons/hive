@@ -47,9 +47,6 @@ type Snapshot struct {
 	Warnings       int            `json:"static_warnings"`
 	WarningsByTool map[string]int `json:"static_warnings_by_tool,omitempty"`
 	Hotspots       []Function     `json:"hotspots,omitempty"`
-	// FunctionMeasurements contains all measured functions. Older snapshots
-	// omit it and retain only the capped Hotspots list.
-	FunctionMeasurements []Function `json:"function_measurements,omitempty"`
 }
 
 // Function is one function's cyclomatic complexity.
@@ -171,11 +168,10 @@ func Measure(root string, threshold int) (Snapshot, error) {
 		}
 		return funcs[i].Name < funcs[j].Name
 	})
-	s.FunctionMeasurements = funcs
 	if len(funcs) > maxHotspots {
 		funcs = funcs[:maxHotspots]
 	}
-	s.Hotspots = funcs[:len(funcs):len(funcs)]
+	s.Hotspots = funcs
 	return s, nil
 }
 

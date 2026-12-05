@@ -114,21 +114,6 @@ func TestHotspotsCapped(t *testing.T) {
 	if len(s.Hotspots) != maxHotspots {
 		t.Fatalf("hotspots=%d", len(s.Hotspots))
 	}
-	if len(s.FunctionMeasurements) != 13 {
-		t.Fatalf("measurements=%d, want all 13 functions", len(s.FunctionMeasurements))
-	}
-	s.Repo, s.Month = "o/r", "2026-10"
-	path, err := Write(t.TempDir(), s)
-	if err != nil {
-		t.Fatal(err)
-	}
-	loaded, err := Load(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(loaded.FunctionMeasurements) != 13 || len(loaded.Hotspots) != maxHotspots || loaded.FunctionMeasurements[12].File != "q.go" {
-		t.Fatalf("round-trip lost measurements: %+v", loaded)
-	}
 	// Ties sort by file then name: p.go's 10 lexically-first functions fill the cap.
 	if s.Hotspots[0].Name != "Fa" || s.Hotspots[1].Name != "Fb" || s.Hotspots[9].File != "p.go" {
 		t.Fatalf("tie order: %+v", s.Hotspots)

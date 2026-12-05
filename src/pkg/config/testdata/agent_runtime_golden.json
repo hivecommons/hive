@@ -742,8 +742,7 @@
   "session_taint": {},
   "security": {},
   "evidence": {
-    "complexity": {},
-    "refactor": {}
+    "complexity": {}
   },
   "benchmarks": {},
   "compliance": {
