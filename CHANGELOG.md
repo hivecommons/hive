@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-05 (v5.452.0)
+
+### Added
+
+- A Podman/Quadlet hive can now be restarted on the image it already runs without a shell ([#21690](https://github.com/hivecommons/hive/issues/21690), part of [#21686](https://github.com/hivecommons/hive/issues/21686)). The owner-only `POST /api/self-restart` endpoint writes a `{"action":"restart","requester","requested_at"}` request (mode `0644`, no image field) for the host upgrade bridge and audits `hive_restart_requested`; it refuses when the request directory is not configured. `bin/hive-upgrade-request.sh apply` handles that request by running `systemctl --user restart hive.service` (or `systemctl restart hive.service` on a rootful host) with fixed argv, under the same staleness, archive and no-replay rules as upgrades, and refuses a restart request that carries an image ref, an extra field or a duplicated key. Upgrade requests are handled exactly as before.
+
 ## 2026-12-05 (v5.451.9)
 
 ### Fixed
