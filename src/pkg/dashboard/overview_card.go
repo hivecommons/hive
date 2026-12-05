@@ -548,6 +548,36 @@ func cardNotInInbox(key string) bool {
 	return key != cardBandUnexplained && cardBandDefs[key].group == cardGroupYourTurn
 }
 
+// cardHiveDecisionHold reports a row whose only hold is the hive's own
+// decision-needed gate label (#21667): the hive stopped and waits for an
+// owner, whatever the hold-source detection read the label as. The label
+// name is enough. Any other hold label or the dashboard pause keeps the row's
+// usual placement, and so does a sentinel flag, which is inspected first.
+func cardHiveDecisionHold(labels, sources []string, o *Ownership, hiveID string) bool {
+	if o != nil && o.ReasonCode == OwnershipReasonSentinelFlagged {
+		return false
+	}
+	for _, source := range sources {
+		if source == github.HoldSourceDashboardPause {
+			return false
+		}
+	}
+	held := holdLabels(labels, hiveID)
+	for _, label := range held {
+		label = strings.TrimSpace(label)
+		if !strings.EqualFold(label, github.DecisionNeededLabelName()) && !strings.EqualFold(label, github.DefaultDecisionNeededLabel) {
+			return false
+		}
+	}
+	return len(held) > 0
+}
+
+// cardDecisionHoldBand places a cardHiveDecisionHold row; held is its
+// hold_reason text.
+func cardDecisionHoldBand(held string) OverviewCardBand {
+	return cardBand(cardBandDecide, "hold:decision_needed", "The hive parked it for an owner's decision. "+held)
+}
+
 // cardHoldSources names a held row's sources in its rule key. No sources
 // reads as `unknown`, as the your-turn decision reads them
 // (holdSourcesOwnership).
@@ -589,6 +619,10 @@ func cardIssueParking(row cardIssueRow, cfg *config.Config) string {
 // matching rule wins.
 func decideIssueCard(row cardIssueRow, in cardInputs) OverviewCardBand {
 	o := row.ownership
+	// A contributor queue hold is a person's too.
+	if v, _ := in.verdictFor(row.repoFull, row.number()); !v.queueHeld && cardHiveDecisionHold(row.labels(), row.holdSources, o, in.hiveID) {
+		return cardDecisionHoldBand(heldReason(row.labels(), false, "", nil))
+	}
 	if band, ok := cardOwnershipBand(o, ownershipKindIssue); ok {
 		return band
 	}
@@ -1111,6 +1145,9 @@ func cardBotNeedsHumanBand(row cardPRRow) (OverviewCardBand, bool) {
 func decidePRCard(row cardPRRow, in cardInputs) OverviewCardBand {
 	pr := row.pr
 	o := row.ownership
+	if cardHiveDecisionHold(pr.Labels, pr.HoldSources, o, in.hiveID) {
+		return cardDecisionHoldBand(heldReason(pr.Labels, pr.HiveAttributed, in.hiveID, pr.HoldSources, pr.ReporterTrustReason))
+	}
 	if band, ok := cardBotNeedsHumanBand(row); ok {
 		return band
 	}

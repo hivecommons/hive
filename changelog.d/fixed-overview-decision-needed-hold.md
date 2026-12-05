@@ -1,0 +1,1 @@
+- The Overview card now lists an item held only by the hive's own `decision-needed` label under "Needs a person, Decide", instead of saying a person put a hold on it (#21667).
