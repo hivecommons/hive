@@ -74487,12 +74487,26 @@ function burnAreaChart() {
       loadAuthorizedUsers();
       return `
         <div class="var-intro">
-          Users permitted to sign in to this hive, and their roles. Access is managed
-          on the hub's <b>Manage Access</b> screen and syncs here automatically — this
-          view is read-only.
+          Users permitted to sign in to this hive, and their roles. This view is
+          read-only.
         </div>
+        <div id="access-hub-note" class="fs-sm" style="margin-bottom:var(--sp-4)" hidden></div>
         <div id="access-users-status" style="font-size:0.72rem;color:var(--muted);margin-bottom:var(--sp-4)"></div>
         <div id="access-users-list" tabindex="-1"><div class="var-empty">Loading…</div></div>`;
+    }
+
+    // renderAccessHubNote says where a hub-linked hive's access is changed. Only
+    // an owner can use the hub's Manage Access, so only an owner gets the link.
+    // A standalone hive sends no managed_note and shows nothing.
+    function renderAccessHubNote(el, d, role) {
+      if (!el) return;
+      const note = String((d && d.managed_note) || '');
+      const url = String((d && d.manage_access_url) || '');
+      const link = role === 'owner' && /^https?:\/\//i.test(url)
+        ? ' <a href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">Manage access on the hub ↗</a>'
+        : '';
+      el.innerHTML = note ? esc(note) + link : '';
+      el.hidden = !note;
     }
 
     async function loadAuthorizedUsers() {
@@ -74509,6 +74523,7 @@ function burnAreaChart() {
         statusEl = document.getElementById('access-users-status');
         if (!r.ok) throw new Error('HTTP ' + r.status);
         const d = await r.json();
+        renderAccessHubNote(document.getElementById('access-hub-note'), d, window._hiveRole);
         if (statusEl) {
           statusEl.innerHTML = d.enforced
             ? 'This hive enforces the allowlist below on sign-in.'
