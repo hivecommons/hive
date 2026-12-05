@@ -1,1 +1,0 @@
-- Refactor beads from `evidence.complexity.refactor_beads` are no longer refiled for the same file (or tool) and snapshot pair after the bead is closed or archived.

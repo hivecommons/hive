@@ -88,6 +88,19 @@ HIVE_UID_MAP_RUNTIME="${HIVE_UID_MAP_RUNTIME:-/var/run/hive/uid-map.json}"
 HIVE_UID_ISOLATION_MARKER_DIR="${HIVE_UID_ISOLATION_MARKER_DIR:-/data/.hive/uid-isolation}"
 export HIVE_UID_ISOLATION_REVISION HIVE_UID_ISOLATION_MARKER_DIR HIVE_UID_MAP_PERSISTED HIVE_UID_MAP_RUNTIME
 
+# hive_agent_name_reserved <name> succeeds when hive-<name> is a system user or
+# group of the image, so provisioning that agent would add it to, or renumber,
+# an identity that is not its own (#21648, #21649):
+#   launch      hive-launch gates the setuid-root su-exec helper (Dockerfile)
+#   transcribe  hive-transcribe is the isolated audio decoder user (Dockerfile)
+# Keep in sync with reservedAgentNames in src/pkg/config/reserved_agent_names.go.
+hive_agent_name_reserved() {
+  case "$1" in
+    launch|transcribe) return 0 ;;
+  esac
+  return 1
+}
+
 hive_uid_isolation_marker_path() {
   echo "${HIVE_UID_ISOLATION_MARKER_DIR}/agent-$1.ready"
 }
@@ -141,6 +154,7 @@ hive_run_uid_isolation_migration() {
 
   printf '%s\n' "$AGENT_UID_LINES" | while IFS="$(printf '\t')" read -r _agent_name _agent_uid; do
     [ -n "$_agent_name" ] || continue
+    hive_agent_name_reserved "$_agent_name" && continue
     _agent_data_root="${HIVE_DATA_ROOT:-/data}"
     _agent_dir="${_agent_data_root}/agents/${_agent_name}"
     _agent_marker="$(hive_uid_isolation_marker_path "$_agent_uid")"
@@ -2220,6 +2234,10 @@ BASHRC
     printf '%s\n' "$AGENT_UID_LINES" | while IFS="$(printf '\t')" read -r agent_name AGENT_UID; do
       [ -z "$agent_name" ] && continue
       [ -n "$AGENT_UID" ] || continue
+      if hive_agent_name_reserved "$agent_name"; then
+        echo "[entrypoint] ERROR: agent name ${agent_name} is reserved (hive-${agent_name} is a system user or group); not provisioning it, rename the agent"
+        continue
+      fi
       hive_ensure_agent_user "$agent_name" "$AGENT_UID"
       mkdir -p "/data/agents/${agent_name}"
       hive_reown_agent_paths_if_needed "$agent_name" "$AGENT_UID"

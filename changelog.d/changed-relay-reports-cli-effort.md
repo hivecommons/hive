@@ -1,0 +1,1 @@
+- The contributor relay now reports the reasoning effort the CLI actually runs at when `AGENT_REASONING_EFFORT` is unset: codex from `model_reasoning_effort` in `$CODEX_HOME/config.toml`, omp from its `:level` suffix as before, and `default` for a backend that records none, so the PR trailer and per-effort stats can tell "backend default" apart from "unknown" (#21723).
