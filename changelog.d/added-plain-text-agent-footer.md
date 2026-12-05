@@ -1,0 +1,1 @@
+- Projects can opt into a plain-text agent identity footer while Hive continues to recognize existing emoji footers.
