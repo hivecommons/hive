@@ -465,6 +465,14 @@ func (c *Engine) nativeQueueNoteRejectedBaseTip(ctx context.Context, repo string
 // (nativeQueueRemovalJudgedKey). A rejection found that way is stamped now,
 // like one seen as it happens: the compare on the next pass can mark a
 // behind head before the 30-minute recheck runs out.
+//
+// An entry someone else queued counts too, when the merge queue removed it
+// and the removal names state's head as the entry's (BeforeCommit): the
+// queue already tested that head, whoever asked.
+// projectbluefin/chairlift#963, 2026-12-04: a maintainer queued a
+// hand-merge PR, the merge group failed, and once the author was promoted
+// the hive queued the same head on the same base and bought the same
+// failure.
 func (c *Engine) nativeQueueHeadRejected(ctx context.Context, claim effects.Claim, number int, state hgithub.NativeMergeQueueState) string {
 	if c == nil {
 		return ""
@@ -515,10 +523,18 @@ func (c *Engine) nativeQueueHeadRejected(ctx context.Context, claim effects.Clai
 			return ""
 		}
 		after, journaled := c.nativeQueueOwnEntryJournaled(ctx, claim, state)
-		if !journaled {
+		switch {
+		case journaled:
+			c.info("automerge native queue entry recognised from the mutation journal", "repo", repo, "pr", number, "head", head, "after_removal", after, "removal", removal.ID)
+		case strings.EqualFold(strings.TrimSpace(removal.BeforeCommit.Oid), head):
+			// Someone else queued this head (a person, while the PR was
+			// still theirs to merge) and the merge queue turned it away.
+			// Queueing it again buys the same merge-group run
+			// (hivecommons/hive#21529).
+			c.info("automerge native queue rejected head queued by another actor", "repo", repo, "pr", number, "head", head, "removal", removal.ID)
+		default:
 			return ""
 		}
-		c.info("automerge native queue entry recognised from the mutation journal", "repo", repo, "pr", number, "head", head, "after_removal", after, "removal", removal.ID)
 	}
 	if !byQueue {
 		// The App withdrew its own entry, or a person dequeued it.

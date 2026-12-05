@@ -163,13 +163,13 @@ func TestReadNativeMergeQueueRemovals(t *testing.T) {
 			t.Error(err)
 		}
 		if !strings.Contains(body.Query, "timelineItems(last: 2, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT])") ||
-			!strings.Contains(body.Query, "RemovedFromMergeQueueEvent { id reason createdAt actor { __typename login } }") {
+			!strings.Contains(body.Query, "RemovedFromMergeQueueEvent { id reason createdAt actor { __typename login } beforeCommit { oid } }") {
 			t.Errorf("the queue read must ask for the last two removals with their times, query=%s", body.Query)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"data":{"node":{"id":"PR_7","headRefOid":"validated","isMergeQueueEnabled":true,"isInMergeQueue":false,"mergeQueueEntry":null,"timelineItems":{"nodes":[` +
 			`{"id":"removal1","reason":"dequeued","createdAt":"2026-11-27T08:00:00Z","actor":{"__typename":"User","login":"maintainer"}},` +
-			`{"id":"removal2","reason":"failed_checks","createdAt":"2026-11-28T09:30:00Z","actor":{"__typename":"Bot","login":"github-merge-queue"}}]}}}}`))
+			`{"id":"removal2","reason":"failed_checks","createdAt":"2026-11-28T09:30:00Z","actor":{"__typename":"Bot","login":"github-merge-queue"},"beforeCommit":{"oid":"validated"}}]}}}}`))
 	}))
 	defer api.Close()
 	c := NewClient("token", "acme", []string{"widget"}, nil, api.URL)
@@ -184,7 +184,7 @@ func TestReadNativeMergeQueueRemovals(t *testing.T) {
 	if nodes[0].ID != "removal1" || nodes[0].Actor.Typename != "User" || !nodes[0].CreatedAt.Equal(time.Date(2026, 11, 27, 8, 0, 0, 0, time.UTC)) {
 		t.Fatalf("first removal=%+v", nodes[0])
 	}
-	if nodes[1].ID != "removal2" || nodes[1].Reason != "failed_checks" || nodes[1].Actor.Login != "github-merge-queue" || !nodes[1].CreatedAt.Equal(time.Date(2026, 11, 28, 9, 30, 0, 0, time.UTC)) {
+	if nodes[1].ID != "removal2" || nodes[1].Reason != "failed_checks" || nodes[1].Actor.Login != "github-merge-queue" || nodes[1].BeforeCommit.Oid != "validated" || !nodes[1].CreatedAt.Equal(time.Date(2026, 11, 28, 9, 30, 0, 0, time.UTC)) {
 		t.Fatalf("second removal=%+v", nodes[1])
 	}
 	if calls != 1 {
