@@ -128,6 +128,10 @@ func simAnswerBody(question string) string {
 	switch {
 	case strings.Contains(q, "carmel"):
 		return simJSONAnswer("It is 12 degrees Celsius in Carmel, New York.")
+	case strings.Contains(q, "albany"):
+		return simJSONAnswer("It is 5 degrees Celsius in Albany.")
+	case strings.Contains(q, "how far"), strings.Contains(q, "driving time"), strings.Contains(q, "distance"):
+		return simJSONAnswer("It is about 68 miles (109 km) from Carmel to Albany; driving is roughly 1 hour 30 minutes to 2 hours.")
 	case strings.Contains(q, "weather"):
 		return simJSONAnswer("Which city or town do you mean?")
 	case strings.Contains(q, "release ship"):
@@ -181,14 +185,6 @@ func newSimRetriever() *simRetriever {
 		return betty.Snippet{Source: "knowledge", Title: title, Text: text}
 	}
 	return &simRetriever{rules: []simRetrieverRule{
-		{contains: "carmel", snippets: []betty.Snippet{{
-			Source: "weather", Title: "Carmel, New York",
-			Text: "Current conditions in Carmel, New York: 12 degrees Celsius and clear.",
-		}}},
-		{contains: "weather", snippets: []betty.Snippet{{
-			Source: betty.WeatherNeedsPlaceSource, Title: "No place was named",
-			Text: "No forecast was fetched: ask which city or town they mean. Nothing here needs research.",
-		}}},
 		{contains: "release", snippets: []betty.Snippet{knowledge("Release plan", "The release ships Friday.")}},
 		{contains: "deploy window", snippets: []betty.Snippet{knowledge("Deploy window", "The deploy window is Thursday.")}},
 		{contains: "deploy pipeline", snippets: []betty.Snippet{knowledge("Deploy ownership", "The platform team owns the deploy pipeline.")}},
@@ -224,6 +220,61 @@ func (r *simRetriever) retrieve(query string) ([]betty.Snippet, betty.Outcome) {
 }
 
 func (r *simRetriever) searched(sub string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, q := range r.queries {
+		if strings.Contains(q, strings.ToLower(sub)) {
+			return true
+		}
+	}
+	return false
+}
+
+// simPublicRetriever stands in for the production public-web retrievers
+// (the direct weather and distance sources, which implement PublicRetriever).
+// The engine strips public retrievers from room questions nobody addressed
+// to her, which is why an un-named follow-up used to reach no source at all
+// and was dropped with no notice.
+type simPublicRetriever struct {
+	mu      sync.Mutex
+	queries []string
+}
+
+func (*simPublicRetriever) Name() string { return "public" }
+
+func (*simPublicRetriever) Public() bool { return true }
+
+func (r *simPublicRetriever) Retrieve(ctx context.Context, query string, terms []string, limit int) []betty.Snippet {
+	hits, _ := r.RetrieveOutcome(ctx, query, terms, limit)
+	return hits
+}
+
+func (r *simPublicRetriever) RetrieveOutcome(_ context.Context, query string, _ []string, _ int) ([]betty.Snippet, betty.Outcome) {
+	low := strings.ToLower(query)
+	r.mu.Lock()
+	r.queries = append(r.queries, low)
+	r.mu.Unlock()
+	switch {
+	case strings.Contains(low, "carmel"), strings.Contains(low, "albany"):
+		return []betty.Snippet{{
+			Source: "weather", Title: "Weather",
+			Text: "Current conditions: 12 degrees Celsius and clear.",
+		}}, betty.OutcomeHit
+	case strings.Contains(low, "weather"):
+		return []betty.Snippet{{
+			Source: betty.WeatherNeedsPlaceSource, Title: "No place was named",
+			Text: "No forecast was fetched: ask which city or town they mean. Nothing here needs research.",
+		}}, betty.OutcomeHit
+	case strings.Contains(low, "how far"), strings.Contains(low, "driving time"), strings.Contains(low, "distance"):
+		return []betty.Snippet{{
+			Source: betty.SourceDistance, Title: "Distance",
+			Text: "The straight-line distance is about 68 miles (109 km). A drive is roughly 1 hour 30 minutes to 2 hours, an estimate with no live traffic.",
+		}}, betty.OutcomeHit
+	}
+	return nil, betty.OutcomeMiss
+}
+
+func (r *simPublicRetriever) searched(sub string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, q := range r.queries {
@@ -286,6 +337,7 @@ type sim struct {
 	clk   *simClock
 	llm   *simLLM
 	ret   *simRetriever
+	pub   *simPublicRetriever
 	gaps  *simGaps
 	turns *simTurns
 	eng   *betty.Engine
@@ -304,6 +356,7 @@ func newSim(t *testing.T, mutate func(*betty.Settings)) *sim {
 		clk:   &simClock{now: time.Date(2026, 11, 16, 9, 0, 0, 0, time.UTC)},
 		llm:   newSimLLM(),
 		ret:   newSimRetriever(),
+		pub:   &simPublicRetriever{},
 		gaps:  &simGaps{},
 		turns: &simTurns{},
 	}
@@ -325,7 +378,7 @@ func newSim(t *testing.T, mutate func(*betty.Settings)) *sim {
 		o.Persona = func(meetings.Meeting) *betty.Engine {
 			s.eng = betty.New(settings, betty.Deps{
 				LLM:        s.llm,
-				Retrievers: []betty.Retriever{s.ret},
+				Retrievers: []betty.Retriever{s.ret, s.pub},
 				Now:        s.clk.Now,
 				Turns:      s.turns,
 				Gaps:       s.gaps,
@@ -373,6 +426,8 @@ type simScenario struct {
 	// mustNotReply are lines no persona reply (answer, ack or goodbye) may
 	// answer; checked after the last step.
 	mustNotReply []string
+	// mustNotAck are lines no acknowledgement may be spoken for.
+	mustNotAck []string
 	// noModelFor are lines that must not have spent a model call.
 	noModelFor []string
 	// wantSearches are fragments the retriever must have searched for.
@@ -458,6 +513,7 @@ func (s *sim) play(sc simScenario) {
 	}
 
 	s.checkSilent(sc)
+	s.checkNoAck(sc)
 	s.checkSearches(sc)
 	s.checkSignals(sc)
 	s.checkTiming(sc)
@@ -527,11 +583,23 @@ func (s *sim) checkSilent(sc simScenario) {
 	}
 }
 
+// checkNoAck asserts no acknowledgement was spoken for the listed lines.
+func (s *sim) checkNoAck(sc simScenario) {
+	s.t.Helper()
+	for _, line := range sc.mustNotAck {
+		for _, r := range s.replies() {
+			if r.trigger == betty.TriggerAck && strings.Contains(r.rep.Question, line) {
+				s.t.Fatalf("an acknowledgement was spoken for %q that must get none: %q", line, r.rep.Text)
+			}
+		}
+	}
+}
+
 func (s *sim) checkSearches(sc simScenario) {
 	s.t.Helper()
 	for _, sub := range sc.wantSearches {
-		if !s.ret.searched(sub) {
-			s.t.Fatalf("the retriever never searched for %q; queries: %v", sub, s.ret.queries)
+		if !s.ret.searched(sub) && !s.pub.searched(sub) {
+			s.t.Fatalf("the retrievers never searched for %q; queries: %v %v", sub, s.ret.queries, s.pub.queries)
 		}
 	}
 }
@@ -755,6 +823,40 @@ func simScenarios() []simRun {
 				// Neither line was addressed to anyone else; no small talk here.
 			}},
 		{scenario: simScenario{
+			// testing-betty conference-cadence battery, 2026-12-05: Dana and
+			// Bo ask a second apart, then Dana follows up without her name
+			// ("And what is the weather in Albany tomorrow?"), which the
+			// transcript shows was dropped with no ack and no answer.
+			name: "3 People: rapid conference talk - two speakers and an un-named follow-up are all answered",
+			steps: []simStep{
+				{desc: "three people", join: []string{"Ana", "Bo", "Cyr"}},
+				{desc: "Ana asks and is answered", say: &simSay{who: "Ana", text: "Betty, when does the release ship?", spoken: true},
+					wantSays:  []string{"The release ships Friday."},
+					wantEvent: []simEventWant{{trigger: betty.TriggerAddressed, question: "release ship"}}},
+				{desc: "Bo asks a second question a second later", advance: time.Second,
+					say:       &simSay{who: "Bo", text: "Betty, what is the deploy window?", spoken: true},
+					wantSays:  []string{"The deploy window is Thursday."},
+					wantEvent: []simEventWant{{trigger: betty.TriggerAddressed, question: "deploy window"}}},
+				{desc: "Ana follows up without her name two seconds later", advance: 2 * time.Second,
+					say:       &simSay{who: "Ana", text: "And what is the weather in Albany tomorrow?", spoken: true},
+					wantSays:  []string{"Albany"},
+					wantEvent: []simEventWant{{trigger: betty.TriggerAddressed, question: "weather in Albany"}}},
+			},
+		}},
+		{scenario: simScenario{
+			// testing-betty conference battery: "Okay Betty, we're good,
+			// bye." got a research ack ("Let me see.") and then the goodbye.
+			name: "3 People: a group farewell gets the fixed goodbye with no ack",
+			steps: []simStep{
+				{desc: "three people", join: []string{"Ana", "Bo", "Cyr"}},
+				{desc: "a farewell in the group", say: &simSay{who: "Ana", text: "Okay Betty, we're good, bye.", spoken: true},
+					wantSays:  []string{simGoodbye},
+					wantEvent: []simEventWant{{trigger: betty.TriggerAddressed, question: "we're good"}}},
+			},
+			mustNotAck: []string{"we're good"},
+			noModelFor: []string{"we're good"},
+		}},
+		{scenario: simScenario{
 			name: "3 People: a question to the room is answered by her, a question to her by name is answered as addressed",
 			steps: []simStep{
 				{desc: "three people", join: []string{"Ana", "Bo", "Cyr"}},
@@ -814,8 +916,9 @@ func simScenarios() []simRun {
 }
 
 // simChitChatScenarios is the chit-chat matrix: the same pleasantries in a 1:1
-// and in a group. In both they get no ack, no research answer and no gap; only
-// a farewell in a 1:1 gets the one fixed goodbye.
+// and in a group. In both they get no ack, no research answer and no gap. An
+// addressed farewell gets the one fixed goodbye, never an ack; an un-addressed
+// one in a group is silent (the named group farewell has its own scenario).
 func simChitChatScenarios() []simRun {
 	phrases := []struct {
 		text    string

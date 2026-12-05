@@ -524,7 +524,11 @@ func (l *Launcher) jobManifest(ns, name, subPath string, spec sandbox.LaunchSpec
 			"name":                  vname,
 			"persistentVolumeClaim": map[string]any{"claimName": v.Claim, "readOnly": v.ReadOnly},
 		})
-		mounts = append(mounts, map[string]any{"name": vname, "mountPath": v.MountPath, "readOnly": v.ReadOnly})
+		mount := map[string]any{"name": vname, "mountPath": v.MountPath, "readOnly": v.ReadOnly}
+		if strings.TrimSpace(v.SubPath) != "" {
+			mount["subPath"] = v.SubPath
+		}
+		mounts = append(mounts, mount)
 	}
 
 	container := map[string]any{

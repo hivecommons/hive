@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // Weather from Open-Meteo (open-meteo.com, keyless): the place is geocoded,
@@ -316,6 +317,92 @@ func (e *Engine) weatherFollow(l Line, trig *Trigger, now time.Time) bool {
 	return true
 }
 
+// Place continuation in an active weather thread (testing-betty conference
+// battery, 2026-12-05): a person names a place inside a weather exchange
+// without the word "weather" ("Oh, what about Carmel, New York?"), and STT
+// may split or misspell it ("Caramel, New York."). With the exchange still
+// active the place line is read as a weather question for that place; a
+// name that sounds like the place already in the thread is repaired to it
+// rather than geocoded as a new place.
+
+// placeContinuationCandidate reads a short line that names a place inside
+// an active weather exchange. A US state (or a comma) is required, so a
+// stray short line is not mistaken for a place.
+func placeContinuationCandidate(text string) (string, bool) {
+	t := strings.TrimSpace(text)
+	if t == "" || weatherIntent.MatchString(t) {
+		return "", false
+	}
+	w := words(t)
+	if len(w) == 0 || len(w) > weatherSlotMaxWords {
+		return "", false
+	}
+	s := strings.Join(w, " ")
+	for _, lead := range []string{"and ", "also ", "so ", "then ", "but ", "oh ", "right ", "actually ", "well ", "yeah ", "yes ", "ok ", "okay ", "alright "} {
+		s = strings.TrimPrefix(s, lead)
+	}
+	for _, lead := range []string{"what about ", "how about "} {
+		s = strings.TrimPrefix(s, lead)
+	}
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "", false
+	}
+	if _, region := splitRegion(s); region == "" && !strings.Contains(t, ",") {
+		return "", false
+	}
+	return s, true
+}
+
+// samePlaceFuzzy reports whether two place names are the same place spoken
+// with a slight STT difference ("caramel" for "carmel"): the regions must
+// agree when both name one, and the names must match exactly or by sound.
+func samePlaceFuzzy(a, b string) bool {
+	an, ar := splitRegion(a)
+	bn, br := splitRegion(b)
+	if ar != "" && br != "" && !strings.EqualFold(ar, br) {
+		return false
+	}
+	if strings.EqualFold(an, bn) {
+		return true
+	}
+	ka, kb := soundKey(an), soundKey(bn)
+	if utf8.RuneCountInString(ka) < fuzzyMinKey || utf8.RuneCountInString(kb) < fuzzyMinKey {
+		return false
+	}
+	return indelDistance(ka, kb) <= fuzzyMaxDistance
+}
+
+// weatherPlaceContinuation reports whether text names a place inside the
+// active weather exchange, so it should be read as addressed to her even
+// without her name.
+func (e *Engine) weatherPlaceContinuation(text string, now time.Time) bool {
+	if !e.weatherThreadActive(now) {
+		return false
+	}
+	_, ok := placeContinuationCandidate(text)
+	return ok
+}
+
+// weatherPlaceFollow makes the place of an active weather exchange the
+// question's place: the same place repaired from a misheard name, or a new
+// place named inside the exchange.
+func (e *Engine) weatherPlaceFollow(who string, trig *Trigger, now time.Time) bool {
+	if !e.weatherThreadActive(now) {
+		return false
+	}
+	place, ok := placeContinuationCandidate(trig.Rest)
+	if !ok {
+		return false
+	}
+	if samePlaceFuzzy(place, e.weatherThread.place) {
+		place = e.weatherThread.place
+	}
+	e.weatherThread = weatherThread{who: who, place: place, at: now}
+	trig.Rest = weatherQueryPrefix + place
+	return true
+}
+
 // answersPlaceSlot reports whether a short, non-question line reads as the
 // place a pending weather question asked for.
 func answersPlaceSlot(text string) bool {
@@ -570,6 +657,7 @@ func (d DirectRetriever) geocode(ctx context.Context, place string) (geocodeResu
 		}
 		return geocodeResult{}, false
 	}
+	orig := name
 	for name != "" && ctx.Err() == nil {
 		if r, ok := search(name); ok {
 			return r, true
@@ -580,7 +668,48 @@ func (d DirectRetriever) geocode(ctx context.Context, place string) (geocodeResu
 		}
 		name = name[:i]
 	}
+	if region != "" {
+		// One-letter STT repair: "Caramel, New York" for "Carmel, New
+		// York" found nothing, so try every one-letter deletion of the
+		// name and keep only a match in the named region. Bounded, and it
+		// never accepts a different state's place.
+		for _, v := range deletionVariants(orig) {
+			if r, ok := search(v); ok {
+				return r, true
+			}
+		}
+	}
 	return geocodeResult{}, false
+}
+
+// maxFuzzyPlaceVariants bounds the one-letter deletion search for a place
+// name a geocoder did not find.
+const maxFuzzyPlaceVariants = 32
+
+// deletionVariants is every word made by dropping one letter, in order,
+// without duplicates: "caramel" yields "carmel".
+func deletionVariants(s string) []string {
+	r := []rune(s)
+	if len(r) < 4 {
+		return nil
+	}
+	seen := map[string]bool{}
+	out := make([]string, 0, len(r))
+	for i := range r {
+		if i > 0 && r[i] == r[i-1] {
+			continue
+		}
+		v := string(r[:i]) + string(r[i+1:])
+		if v == "" || seen[v] {
+			continue
+		}
+		seen[v] = true
+		out = append(out, v)
+		if len(out) >= maxFuzzyPlaceVariants {
+			break
+		}
+	}
+	return out
 }
 
 // Observation freshness and the National Weather Service endpoint.
