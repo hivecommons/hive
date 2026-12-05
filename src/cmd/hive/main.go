@@ -3472,6 +3472,10 @@ func (b *boot) bootKnowledgeWith(deps bootKnowledgeDeps) {
 		}
 	})
 
+	// The sweep keeps a failed sandbox kick's workspace for this long
+	// (agent_sandbox.failed_workspace_retention_s); successful kicks are torn
+	// down by the executor.
+	dashboard.SetWorkspaceFailedMaxAge(b.cfg.AgentSandbox.SandboxFailedWorkspaceRetention())
 	deps.startWorkspaceCleanup(b.ctx, b.logger, b.dashSrv.GetAudit())
 
 	deps.ensureNousDirs(b.logger)
