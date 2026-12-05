@@ -847,14 +847,36 @@ func safetyNetOwnership(days int) Ownership {
 	return yourTurn(OwnershipReasonStaleSafetyNet, fmt.Sprintf("untouched for %d days", days))
 }
 
+// prDecisionGateOnly reports a pull request whose only hold label is the
+// hive's decision-needed gate (#21667), whatever source the hold was read as.
+// A dashboard pause always remains a hands-off signal.
+func prDecisionGateOnly(labels, sources []string) bool {
+	for _, source := range sources {
+		if source == github.HoldSourceDashboardPause {
+			return false
+		}
+	}
+	decision := false
+	for _, label := range labels {
+		name := strings.TrimSpace(label)
+		if strings.EqualFold(name, github.DecisionNeededLabelName()) || strings.EqualFold(name, github.DefaultDecisionNeededLabel) {
+			decision = true
+		} else if github.HasHoldLabel([]string{label}) {
+			return false
+		}
+	}
+	return decision
+}
+
 // decidePROwnership applies the precedence rules of #11507 to a pull request.
 func decidePROwnership(pr github.PullRequest, held bool, env ownershipEnv) Ownership {
 	labels := labelSet(pr.Labels)
 	var sources []string
+	decisionGate := held && prDecisionGateOnly(pr.Labels, pr.HoldSources)
 	if held {
 		sources = pr.HoldSources
 		// (1) a person's hold or the dashboard's pause.
-		if holdSourcesHide(sources) {
+		if holdSourcesHide(sources) && !decisionGate {
 			return waitingElsewhere()
 		}
 	}
@@ -878,6 +900,9 @@ func decidePROwnership(pr github.PullRequest, held bool, env ownershipEnv) Owner
 	}
 	// (10) a held PR is decided by its hold sources and nothing later.
 	if held {
+		if decisionGate {
+			return parkedOwnership(config.DefaultNeedsDecisionLabel)
+		}
 		return holdSourcesOwnership(sources)
 	}
 	hive := prAgentRole(pr) != ""

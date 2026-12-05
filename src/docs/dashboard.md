@@ -1132,6 +1132,11 @@ PR) and the safety net; another your-turn reason is kept. The row clears on the
 next refresh once the run is approved, reset or abandoned, or the approval is
 resolved; with the approval desk disabled there are no approval rows.
 
+**Decision gate on a pull request.** A held PR whose only hold label is the
+decision gate (`decision-needed`, or its configured name), with no dashboard
+pause, is Yours: `DECIDE` (`parked_needs_decision`), whatever its hold sources
+say. Sentinel and supersession decisions still come first.
+
 **Hold sources.** Every held issue or PR carries the set of sources currently
 requiring its hold (`hold_sources` in the payload): `level_gate` (the ACMM
 level gate), `outreach` (the outreach lane's hold), `self_authorization`,
