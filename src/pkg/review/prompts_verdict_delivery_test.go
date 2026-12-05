@@ -38,6 +38,13 @@ func TestKickTellsReviewerHowToDeliverTheVerdict(t *testing.T) {
 			t.Fatalf("comments-off prompt must not request a comment:\n%s", got)
 		}
 	})
+	t.Run("comments disabled with review bots", func(t *testing.T) {
+		got := BuildPerspectivePromptWith(PerspectiveCorrectness, pr, PromptOptions{ReviewBotLogins: []string{"example-bot"}})
+		if !strings.Contains(got, "in your verdict summary") || strings.Contains(got, "Your review comment is the only place") {
+			t.Fatalf("record-only review must direct bot-thread answers to the verdict:\n%s", got)
+		}
+	})
+
 
 	t.Run("combined comments disabled", func(t *testing.T) {
 		got := BuildCombinedPrompt(pr, []Perspective{PerspectiveCorrectness, PerspectiveSecurity}, PromptOptions{})

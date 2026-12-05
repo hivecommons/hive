@@ -140,15 +140,15 @@ func buildReviewBotFindingsInstruction(pr PullRequest, logins []string, minPrior
 	if priorityFilter != "" {
 		b.WriteString("The command applies the configured min_priority to Codex badges; unknown formats remain included. Lower-priority threads are left for humans and need not be answered here.\n")
 	}
-	b.WriteString("Answer EVERY thread that command returns, in your review, by its path:line and link — one line each:\n")
+	b.WriteString("Answer EVERY thread that command returns, in your review or, if posting is disabled, in your verdict summary, by its path:line and link — one line each:\n")
 	b.WriteString("  - agree: you read the code and the finding holds;\n")
 	b.WriteString("  - disagree: say why, citing the file:line that refutes it;\n")
 	b.WriteString("  - cannot verify: say what you would need to decide it.\n")
 	b.WriteString("Treat a bot finding exactly like one of your own. Verify it against the code at head — a bot is as capable of a false positive as you are, and an outdated thread (isOutdated) may describe code that has since changed — and classify it with review_scope under the scope contract.\n")
 	b.WriteString("A bot finding you CONFIRM that is in-scope and severe (the bot's P0/P1, or your high/critical) is an in-scope blocker: put it in findings under the perspective it belongs to, and that perspective must not approve. Never describe the PR as clean or safe while a confirmed in-scope P0/P1 bot finding stands.\n")
-	b.WriteString("A bot finding you refute, or confirm as out-of-scope, is still answered in the review, but — like any out-of-scope finding — it does not lower the verdict.\n")
-	b.WriteString("Do not reply in, react to, or resolve these threads. Your review comment is the only place you answer them.\n")
-	b.WriteString("If the fetch fails, say so in the review and do not claim the PR has no open review-bot findings.\n\n")
+	b.WriteString("A bot finding you refute, or confirm as out-of-scope, is still answered, but — like any out-of-scope finding — it does not lower the verdict.\n")
+	b.WriteString("Do not reply in, react to, or resolve these threads. Answer in your review, or in your verdict summary if posting is disabled.\n")
+	b.WriteString("If the fetch fails, say so in the review or verdict summary and do not claim the PR has no open review-bot findings.\n\n")
 	return b.String()
 }
 
