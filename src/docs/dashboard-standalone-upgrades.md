@@ -308,6 +308,29 @@ see [podman-auto-update.md](podman-auto-update.md) and gap 3 of
 [#10344](https://github.com/hivecommons/hive/issues/10344) for why a plain
 `pin` would silently disable tracking.
 
+## Kubernetes restart
+
+On Kubernetes, `POST /api/self-restart` needs no bridge: the spoke restarts
+itself the way `kubectl rollout restart` does. It first runs the same RBAC
+precheck as a self-upgrade (get, then a dry-run patch of its own
+`deployment/hive`), then sends one strategic-merge PATCH to
+`/apis/apps/v1/namespaces/<namespace>/deployments/hive` with the pod's service
+account that sets only the pod template annotation
+`kubectl.kubernetes.io/restartedAt` to the current RFC3339 time. The image and
+every other field are left alone, and no RBAC beyond what self-upgrade already
+needs is required.
+
+- If the precheck fails, nothing is patched and the response (`409`) carries
+  the precheck reason followed by
+  `kubectl rollout restart deployment/hive -n <namespace>` to run instead.
+- While an upgrade is in progress (draining, pulling, rolling or verifying),
+  the restart is refused with `409`.
+- A successful restart is audited as `hive_restart_requested` with the
+  requester and returns `{"status":"restarting"}`.
+
+The hub's upgrade history does not record dashboard restarts yet; that needs a
+hub change.
+
 ## Seeing the upgrade animation for every roll
 
 The dashboard's version chip and navbar indicator animate a self-upgrade

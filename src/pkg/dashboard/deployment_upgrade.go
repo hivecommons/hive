@@ -342,31 +342,10 @@ func (s *Server) precheckKubernetesSelfUpgrade(target string) error {
 }
 
 func kubernetesSelfUpgradeRBACPrecheck() error {
-	nsBytes, err := os.ReadFile(kubernetesServiceAccountNamespacePath)
+	client, token, path, err := kubernetesSelfDeploymentAPI()
 	if err != nil {
-		return fmt.Errorf("cannot verify spoke self-upgrade RBAC: reading namespace: %w", err)
+		return err
 	}
-	namespace := strings.TrimSpace(string(nsBytes))
-	if namespace == "" {
-		return fmt.Errorf("cannot verify spoke self-upgrade RBAC: empty namespace from %s", kubernetesServiceAccountNamespacePath)
-	}
-	token, err := os.ReadFile(kubernetesServiceAccountTokenPath)
-	if err != nil {
-		return fmt.Errorf("cannot verify spoke self-upgrade RBAC: reading service account token: %w", err)
-	}
-	caCert, err := os.ReadFile(kubernetesServiceAccountCACertPath)
-	if err != nil {
-		return fmt.Errorf("cannot verify spoke self-upgrade RBAC: reading cluster CA: %w", err)
-	}
-	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM(caCert) {
-		return fmt.Errorf("cannot verify spoke self-upgrade RBAC: cluster CA bundle is invalid")
-	}
-	client := &http.Client{
-		Timeout:   selfUpgradePrecheckTimeout,
-		Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}, DialContext: egressmark.Dialer(0).DialContext},
-	}
-	path := fmt.Sprintf("/apis/apps/v1/namespaces/%s/deployments/%s", namespace, selfUpgradeDeploymentName)
 	if err := kubernetesSelfUpgradeRequest(client, http.MethodGet, path, nil, token); err != nil {
 		return fmt.Errorf("spoke self-upgrade precheck failed: service account cannot get deployment/%s: %w", selfUpgradeDeploymentName, err)
 	}
@@ -378,6 +357,37 @@ func kubernetesSelfUpgradeRBACPrecheck() error {
 		return fmt.Errorf("spoke self-upgrade precheck failed: service account cannot patch deployment/%s: %w", selfUpgradeDeploymentName, err)
 	}
 	return nil
+}
+
+// kubernetesSelfDeploymentAPI loads the pod's service account and returns
+// the TLS client, token and API path of the spoke's own deployment/hive.
+func kubernetesSelfDeploymentAPI() (*http.Client, []byte, string, error) {
+	nsBytes, err := os.ReadFile(kubernetesServiceAccountNamespacePath)
+	if err != nil {
+		return nil, nil, "", fmt.Errorf("cannot verify spoke self-upgrade RBAC: reading namespace: %w", err)
+	}
+	namespace := strings.TrimSpace(string(nsBytes))
+	if namespace == "" {
+		return nil, nil, "", fmt.Errorf("cannot verify spoke self-upgrade RBAC: empty namespace from %s", kubernetesServiceAccountNamespacePath)
+	}
+	token, err := os.ReadFile(kubernetesServiceAccountTokenPath)
+	if err != nil {
+		return nil, nil, "", fmt.Errorf("cannot verify spoke self-upgrade RBAC: reading service account token: %w", err)
+	}
+	caCert, err := os.ReadFile(kubernetesServiceAccountCACertPath)
+	if err != nil {
+		return nil, nil, "", fmt.Errorf("cannot verify spoke self-upgrade RBAC: reading cluster CA: %w", err)
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(caCert) {
+		return nil, nil, "", fmt.Errorf("cannot verify spoke self-upgrade RBAC: cluster CA bundle is invalid")
+	}
+	client := &http.Client{
+		Timeout:   selfUpgradePrecheckTimeout,
+		Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}, DialContext: egressmark.Dialer(0).DialContext},
+	}
+	path := fmt.Sprintf("/apis/apps/v1/namespaces/%s/deployments/%s", namespace, selfUpgradeDeploymentName)
+	return client, token, path, nil
 }
 
 const (

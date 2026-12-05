@@ -56,9 +56,10 @@ func (s *Server) registerHiveRestartRoutes() {
 	s.mux.HandleFunc("POST /api/self-restart", s.handleSelfRestart)
 }
 
-// handleSelfRestart files a restart request for the host bridge. Owner only.
-// It refuses, writing nothing, when the runtime is not Podman/Quadlet or the
-// request directory is not configured and writable.
+// handleSelfRestart files a restart request for the host bridge, or on
+// Kubernetes patches deployment/hive. Owner only. On Podman it refuses,
+// writing nothing, when the request directory is not configured and
+// writable; any other runtime is refused.
 func (s *Server) handleSelfRestart(w http.ResponseWriter, r *http.Request) {
 	if !requireOwnerRole(w, r) {
 		return
@@ -68,6 +69,10 @@ func (s *Server) handleSelfRestart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	deployment := s.detectDeployment()
+	if deployment.Runtime == deploymentRuntimeKubernetes {
+		s.restartKubernetesDeployment(w, r)
+		return
+	}
 	if deployment.Runtime != deploymentRuntimePodmanQuadlet {
 		jsonError(w, "dashboard restart is not supported on deployment runtime "+deployment.Runtime, http.StatusConflict)
 		return
