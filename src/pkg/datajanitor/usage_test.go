@@ -52,6 +52,14 @@ func TestMeasureUsageSubdirMount(t *testing.T) {
 	if u.Source != SourceStatfsWalk || u.Files != 4 || u.Bytes != wantBytes || u.CapacityBytes != 0 || u.Percent != 0 || !u.SharedFS || u.RelabelApplies {
 		t.Fatalf("usage = %+v", u)
 	}
+	link := filepath.Join(t.TempDir(), "data")
+	if err := os.Symlink(root, link); err != nil {
+		t.Fatal(err)
+	}
+	linked, err := MeasureUsage(link, 0, 0, testNow)
+	if err != nil || linked.Files != u.Files || linked.Bytes != u.Bytes || linked.Partial {
+		t.Fatalf("symlinked root usage = %+v, err = %v; want %+v", linked, err, u)
+	}
 	u, err = MeasureUsage(root, capacity, 0, testNow)
 	if err != nil || u.CapacityBytes != capacity || u.Percent != float64(wantBytes)*percentScale/float64(capacity) {
 		t.Fatalf("override usage = %+v, err = %v", u, err)

@@ -29,7 +29,7 @@ type Usage struct {
 	// other projects rather than a dedicated data volume.
 	SharedFS bool `json:"shared_fs,omitempty"`
 	// RelabelApplies indicates that per-file pod-start relabeling is relevant
-	// for a CephFS or network mount.
+	// for a CephFS or network mount, or a dedicated volume under Kubernetes.
 	RelabelApplies bool `json:"relabel_applies,omitempty"`
 	// FileGuard is set when the file-count guard cannot be evaluated and is
 	// skipped; Files is then not meaningful.
@@ -231,6 +231,9 @@ func MeasureUsage(root string, capacityOverride, maxFiles int64, now time.Time) 
 	case stErr == nil && !st.Network && !st.Shared && !st.SubdirMount:
 		u.Bytes, u.Files, u.Source = st.UsedBytes, st.UsedInodes, SourceStatfs
 	case stErr == nil:
+		if resolved, err := filepath.EvalSymlinks(root); err == nil {
+			root = resolved
+		}
 		bytes, files, partial, ok := countTree(root, maxFiles, WalkBudget, st.SubdirMount)
 		u.Bytes, u.Files, u.Partial, u.Source = st.UsedBytes, files, partial, SourceStatfsWalk
 		if st.SubdirMount {
