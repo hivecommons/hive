@@ -3,8 +3,69 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
+	"time"
 )
+
+// SandboxMaxConcurrent returns the configured concurrent-workspace cap, or the
+// named default.
+func (a AgentSandboxConfig) SandboxMaxConcurrent() int {
+	if a.MaxConcurrent > 0 {
+		return a.MaxConcurrent
+	}
+	return DefaultSandboxMaxConcurrent
+}
+
+// SandboxFailedWorkspaceRetention returns how long a failed kick's workspace
+// is kept.
+func (a AgentSandboxConfig) SandboxFailedWorkspaceRetention() time.Duration {
+	if a.FailedWorkspaceRetentionS > 0 {
+		return time.Duration(a.FailedWorkspaceRetentionS) * time.Second
+	}
+	return time.Duration(DefaultSandboxFailedWorkspaceRetentionS) * time.Second
+}
+
+// SandboxVenvCache resolves the shared venv cache settings: whether it is on,
+// its directory, and its LRU caps. dir is empty when disabled.
+func (a AgentSandboxConfig) SandboxVenvCache() (enabled bool, dir string, maxEntries int, maxBytes int64) {
+	c := a.VenvCache
+	if c != nil && c.Enabled != nil && !*c.Enabled {
+		return false, "", 0, 0
+	}
+	if c == nil {
+		return true, "", DefaultVenvCacheMaxEntries, DefaultVenvCacheMaxBytes
+	}
+	dir = strings.TrimSpace(c.Dir)
+	maxEntries = c.MaxEntries
+	if maxEntries <= 0 {
+		maxEntries = DefaultVenvCacheMaxEntries
+	}
+	maxBytes = c.MaxBytes
+	if maxBytes <= 0 {
+		maxBytes = DefaultVenvCacheMaxBytes
+	}
+	return true, dir, maxEntries, maxBytes
+}
+
+// ValidateVenvCacheDir refuses a cache directory that cannot be shared or that
+// the janitor may not evict. An empty dir is valid (it selects the default).
+func ValidateVenvCacheDir(dir string) error {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return nil
+	}
+	if !filepath.IsAbs(dir) {
+		return fmt.Errorf("agent_sandbox.venv_cache.dir must be an absolute path, got %q", dir)
+	}
+	clean := filepath.ToSlash(filepath.Clean(dir))
+	// The shared cache must not be inside the protected sandbox tree, or the
+	// janitor could never reclaim an evicted entry.
+	if clean == "/agents/sandbox" || strings.Contains(clean, "/agents/sandbox/") {
+		return fmt.Errorf("agent_sandbox.venv_cache.dir must not be inside the protected sandbox workspace tree, got %q", dir)
+	}
+	return nil
+}
 
 // SandboxBlockProblem reports why an agent's effective sandbox block — its own
 // sandbox fields, then the agent_sandbox defaults — cannot run a kick, or ""

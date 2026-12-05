@@ -14,6 +14,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/hivecommons/hive/crux/sandbox"
 )
 
 const (
@@ -23,12 +25,23 @@ const (
 	workspaceCleanupEnabledEnv  = "HIVE_WORKSPACE_CLEANUP_ENABLED"
 	workspaceCleanupIntervalEnv = "HIVE_WORKSPACE_CLEANUP_INTERVAL"
 	workspaceMaxAgeEnv          = "HIVE_WORKSPACE_CLEANUP_MAX_AGE"
+	// workspaceFailedMaxAgeEnv overrides how long a FAILED sandbox kick's
+	// workspace is kept. Successful kicks are torn down by the executor as
+	// soon as their artifacts are collected (#21499).
+	workspaceFailedMaxAgeEnv = "HIVE_WORKSPACE_CLEANUP_FAILED_MAX_AGE"
 
 	// workspaceCleanupIntervalDefault is how often the sweep runs.
 	workspaceCleanupIntervalDefault = 1 * time.Hour
 	// workspaceMaxAgeDefault is how old an entry must be before it is
 	// considered stale and removed.
 	workspaceMaxAgeDefault = 2 * time.Hour
+	// workspaceFailedMaxAgeDefault matches agent_sandbox's
+	// failed_workspace_retention_s default (48h): long enough to inspect a
+	// failed kick, short enough to bound /data.
+	workspaceFailedMaxAgeDefault = 48 * time.Hour
+	// sandboxWorkspaceDirName is the default per-kick workspace root under
+	// the agents directory (sandbox.WorkspaceRoot's default child).
+	sandboxWorkspaceDirName = "sandbox"
 )
 
 // workspaceCleanupEnabled reports whether the background sweep runs at all.
@@ -52,6 +65,13 @@ func workspaceCleanupInterval() time.Duration {
 // HIVE_WORKSPACE_CLEANUP_MAX_AGE (Go duration, e.g. "6h") or the default.
 func workspaceMaxAge() time.Duration {
 	return durationFromEnv(workspaceMaxAgeEnv, workspaceMaxAgeDefault)
+}
+
+// workspaceFailedMaxAge is the debugging window for a failed sandbox kick's
+// workspace. Successful workspaces never reach this path: the executor removes
+// them at kick end.
+func workspaceFailedMaxAge() time.Duration {
+	return durationFromEnv(workspaceFailedMaxAgeEnv, workspaceFailedMaxAgeDefault)
 }
 
 // durationFromEnv parses a Go duration from the named env var, falling back
@@ -166,6 +186,14 @@ func sweepWorkspaces(logger *slog.Logger, audit *AuditLog) {
 			continue
 		}
 
+		// The sandbox root holds per-kick workspaces: successful ones are
+		// torn down by the executor, so whatever remains is a failed kick
+		// kept for debugging, with its own longer TTL (#21499).
+		agentMaxAge := maxAge
+		if agentName == sandboxWorkspaceDirName {
+			agentMaxAge = workspaceFailedMaxAge()
+		}
+
 		agentRemovedDirs := 0
 		agentRemovedFiles := 0
 		for _, entry := range entries {
@@ -175,12 +203,17 @@ func sweepWorkspaces(logger *slog.Logger, audit *AuditLog) {
 			}
 
 			entryPath := filepath.Join(agentPath, name)
+			// Never delete a workspace a running kick still owns, however old
+			// it looks. Age alone cannot see a long kick.
+			if sandbox.PathActive(entryPath) {
+				continue
+			}
 			info, err := entry.Info()
 			if err != nil {
 				continue
 			}
 			age := now.Sub(info.ModTime())
-			if age < maxAge {
+			if age < agentMaxAge {
 				continue
 			}
 

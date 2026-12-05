@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -204,15 +205,51 @@ func (m *Manager) validateSandboxKickLocked(agent *AgentProcess) (string, error)
 	return runtime, nil
 }
 
+// errSandboxAtCapacity is returned when a kick would exceed
+// agent_sandbox.max_concurrent. Callers queue the kick instead of failing it.
+var errSandboxAtCapacity = errors.New("sandbox concurrency cap reached")
+
+// sandboxAtCapacityLocked reports whether another workspace would exceed the
+// configured cap. Caller holds m.mu.
+func (m *Manager) sandboxAtCapacityLocked() bool {
+	limit := m.sandboxConfig.SandboxMaxConcurrent()
+	return limit > 0 && m.sandboxActive >= limit
+}
+
 func (m *Manager) startSandboxKickLocked(agent *AgentProcess, message string) error {
 	runtime, err := m.validateSandboxKickLocked(agent)
 	if err != nil {
 		return err
 	}
+	if m.sandboxAtCapacityLocked() {
+		return errSandboxAtCapacity
+	}
+	// The venv cache only helps (and must only be linked) on runtimes whose
+	// launcher can mount it at the same absolute path inside the sandbox.
+	venvEnabled, venvDir, _, _ := m.sandboxConfig.SandboxVenvCache()
+	cacheDir := ""
+	switch runtime {
+	case config.SandboxRuntimePodman, config.SandboxRuntimeJob:
+		if venvEnabled {
+			cacheDir = sandbox.VenvCacheRoot(venvDir, m.workDir)
+			if err := config.ValidateVenvCacheDir(cacheDir); err != nil {
+				return err
+			}
+		}
+		if runtime == config.SandboxRuntimeJob && cacheDir != "" {
+			// The Job can only see the cache if it lives on the workspace
+			// claim. If it does not, do not create a link that cannot resolve.
+			if _, ok := venvCacheVolume(agent.Config.SandboxJob(m.sandboxConfig), cacheDir); !ok {
+				m.logger.Warn("sandbox venv cache is not on the Job workspace claim; the kick will build its own .venv",
+					"name", agent.Name, "cache", cacheDir, "claim", agent.Config.SandboxJob(m.sandboxConfig).WorkspaceClaim)
+				cacheDir = ""
+			}
+		}
+	}
 	launcher := m.sandboxLauncher
 	switch runtime {
 	case config.SandboxRuntimeJob:
-		launcher = m.jobLauncherLocked(agent.Config.SandboxJob(m.sandboxConfig), time.Duration(agent.Config.EffectiveSandboxTimeoutS(m.sandboxConfig))*time.Second)
+		launcher = m.jobLauncherLocked(agent.Config.SandboxJob(m.sandboxConfig), time.Duration(agent.Config.EffectiveSandboxTimeoutS(m.sandboxConfig))*time.Second, cacheDir)
 	case config.SandboxRuntimeOpenShell:
 		launcher = m.openshellLauncherLocked(agent.Config.SandboxOpenShell(m.sandboxConfig))
 	case config.SandboxRuntimeSubstrate:
@@ -280,6 +317,11 @@ func (m *Manager) startSandboxKickLocked(agent *AgentProcess, message string) er
 		Environment: sandboxEnvironmentForLauncher(launcher, runtime, agent.Config.SandboxJob(m.sandboxConfig), agent.Config.SandboxPreflight(m.sandboxConfig)).
 			withSetup(launcher, agent.Config.SandboxSetup(m.sandboxConfig)),
 		SetupConfigured: agent.Config.SandboxSetup(m.sandboxConfig).Enabled(),
+		// Cleanup is driven by the kick's end: a success is torn down at
+		// once, a failure is kept for the configured debugging window.
+		TeardownOnSuccess:        true,
+		FailedWorkspaceRetention: m.sandboxConfig.SandboxFailedWorkspaceRetention(),
+		VenvCacheDir:             cacheDir,
 	}
 	if m.project.AppAuthoredPRs {
 		spec.appBotUserID = m.project.AppBotUserID
@@ -370,6 +412,7 @@ func (m *Manager) startSandboxKickLocked(agent *AgentProcess, message string) er
 			m.logger.Warn("substrate broker not used for this kick", "name", agent.Name, "reason", why)
 		}
 	}
+	m.sandboxActive++
 	go m.runSandboxKick(runCtx, agent.Name, runtime, spec, launcher, runner, cloneMinter, pushMinter, pushEnabled, prClient, prReader, targetReader, mutationBoundary)
 	return nil
 }
@@ -424,6 +467,12 @@ func (m *Manager) runSandboxKick(ctx context.Context, name, runtime string, spec
 	}()
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	// A sandbox workspace is gone (or no longer being created) once this
+	// goroutine ends, whether it succeeded or not. The queue pump polls this
+	// count before starting a waiting kick (#21499).
+	if m.sandboxActive > 0 {
+		m.sandboxActive--
+	}
 	agent, ok := m.agents[name]
 	if !ok {
 		return
@@ -595,21 +644,50 @@ func (m *Manager) setSandboxJobLauncherFactoryForTest(f func(config.SandboxJobCo
 
 // jobLauncherLocked returns the launcher for a sandbox.runtime: job kick:
 // the injected factory's, or a real in-cluster kubejob.Launcher.
-func (m *Manager) jobLauncherLocked(job config.SandboxJobConfig, kickTimeout time.Duration) sandbox.Launcher {
+func (m *Manager) jobLauncherLocked(job config.SandboxJobConfig, kickTimeout time.Duration, venvCacheDir string) sandbox.Launcher {
 	if m.sandboxJobLauncherFactory != nil {
 		return m.sandboxJobLauncherFactory(job)
 	}
-	return &kubejob.Launcher{Options: jobOptionsForKick(job, kickTimeout)}
+	return &kubejob.Launcher{Options: jobOptionsForKick(job, kickTimeout, venvCacheDir)}
 }
 
 // jobOptionsForKick is JobOptionsFromConfig plus the Job's
 // activeDeadlineSeconds, derived from the kick timeout, so a Job that sits
 // Pending or Unschedulable after hive lost track of it fails on its own
 // instead of waiting forever (hivecommons/hive#18525).
-func jobOptionsForKick(job config.SandboxJobConfig, kickTimeout time.Duration) kubejob.Options {
+func jobOptionsForKick(job config.SandboxJobConfig, kickTimeout time.Duration, venvCacheDir string) kubejob.Options {
 	opts := JobOptionsFromConfig(job)
 	opts.ActiveDeadlineSeconds = kubejob.ActiveDeadlineSeconds(kickTimeout)
+	if v, ok := venvCacheVolume(job, venvCacheDir); ok {
+		opts.ExtraVolumes = append(opts.ExtraVolumes, v)
+	}
 	return opts
+}
+
+// venvCacheVolume mounts the shared venv cache at the same absolute path
+// inside the Job, as a subtree of the workspace claim, so a workspace's .venv
+// symlink resolves without exposing the rest of /data (#21499).
+func venvCacheVolume(job config.SandboxJobConfig, cacheDir string) (kubejob.VolumeMount, bool) {
+	if strings.TrimSpace(cacheDir) == "" || job.CopiesWorkspace() || strings.TrimSpace(job.WorkspaceClaim) == "" {
+		return kubejob.VolumeMount{}, false
+	}
+	claimMount := strings.TrimSpace(job.WorkspaceClaimMount)
+	if claimMount == "" {
+		claimMount = kubejob.DefaultWorkspaceClaimMount
+	}
+	rel, err := filepath.Rel(filepath.Clean(claimMount), filepath.Clean(cacheDir))
+	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+		// The cache is not on the workspace claim; the Job cannot see it. The
+		// caller still links .venv only when the cache is mountable, so this
+		// is a config error surfaced as a warning, not a broken link.
+		return kubejob.VolumeMount{}, false
+	}
+	return kubejob.VolumeMount{
+		Name:      "hive-venv-cache",
+		Claim:     job.WorkspaceClaim,
+		MountPath: filepath.Clean(cacheDir),
+		SubPath:   filepath.ToSlash(rel),
+	}, true
 }
 
 func (m *Manager) setSandboxOpenShellLauncherFactoryForTest(f func(config.SandboxOpenShellConfig) sandbox.Launcher) {

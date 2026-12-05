@@ -78,6 +78,18 @@ type SandboxKickSpec struct {
 	EnvAllowlist []string
 	NetworkMode  string
 	Timeout      time.Duration
+	// TeardownOnSuccess removes the per-kick workspace as soon as the kick's
+	// artifacts are collected. Failed workspaces are kept for debugging until
+	// FailedWorkspaceRetention (the workspace sweep reaps them).
+	TeardownOnSuccess bool
+	// FailedWorkspaceRetention is how long a failed workspace is kept.
+	FailedWorkspaceRetention time.Duration
+	// VenvCacheDir is the shared, content-addressed venv cache root. Empty
+	// disables the shared cache for this kick (the runtime cannot mount it).
+	VenvCacheDir string
+	// venvDir is the cache entry this kick's .venv links to, set by workspace
+	// prep. Unexported: it is derived, never configured.
+	venvDir string
 	// PidsLimit is passed to every launch (agent run and publish.verify);
 	// zero keeps sandbox.DefaultPidsLimit (config agent_sandbox.pids_limit).
 	PidsLimit int
@@ -232,8 +244,7 @@ type SandboxExecutor struct {
 	InferenceRelay SandboxInferenceRelay
 }
 
-func (e *SandboxExecutor) runKick(ctx context.Context, spec SandboxKickSpec, brokerState *substrateBrokerState) (SandboxKickResult, error) {
-	var res SandboxKickResult
+func (e *SandboxExecutor) runKick(ctx context.Context, spec SandboxKickSpec, brokerState *substrateBrokerState) (res SandboxKickResult, runErr error) {
 	if spec.Timeout <= 0 {
 		spec.Timeout = DefaultSandboxKickTimeout
 	}
@@ -255,6 +266,36 @@ func (e *SandboxExecutor) runKick(ctx context.Context, spec SandboxKickSpec, bro
 		return res, err
 	}
 	res.Workspace, res.Branch, res.BaseSHA = workspace, spec.Branch, baseSHA
+	// Share one content-addressed .venv across kicks for the same
+	// repo+lockfile instead of building ~53k files per kick (#21499). A
+	// failure here only loses the cache: the kick still runs.
+	if strings.TrimSpace(spec.Stage) == "" {
+		e.prepareVenvForKick(&spec, workspace)
+	}
+	// One writer per cache entry: concurrent kicks for the same repo+lockfile
+	// must not populate the same venv at once.
+	if spec.venvDir != "" {
+		releaseVenv := sandbox.LockVenv(spec.venvDir)
+		defer releaseVenv()
+	}
+	// Keep the workspace and its cache entry out of both reapers while the
+	// kick runs. A long kick must never be deleted by an age-based sweep.
+	sandbox.MarkActive(workspace)
+	defer sandbox.ClearActive(workspace)
+	if spec.venvDir != "" {
+		sandbox.MarkActive(spec.venvDir)
+		defer sandbox.ClearActive(spec.venvDir)
+	}
+	// Teardown is driven by the kick's own end, not by mtime guessing. It is
+	// registered after the liveness defers so it runs BEFORE they release the
+	// paths (defers are LIFO), keeping the tree protected through removal.
+	if spec.TeardownOnSuccess && strings.TrimSpace(spec.Stage) == "" {
+		defer func() {
+			if runErr == nil {
+				e.teardownWorkspace(spec, res)
+			}
+		}()
+	}
 	if strings.TrimSpace(spec.Stage) != "" {
 		source := runStageSourceRepo(spec)
 		defer func() {
@@ -306,19 +347,24 @@ func (e *SandboxExecutor) runKick(ctx context.Context, spec SandboxKickSpec, bro
 	brokerLaunch := e.brokerLaunch(spec, workspace, baseSHA, brokerState)
 	runCtx, cancel := context.WithTimeout(ctx, spec.Timeout)
 	defer cancel()
+	launchEnv := mergeSandboxEnv(mergeSandboxEnv(mergeSandboxEnv(spool.sandboxEnv(), inferenceEnv), relayEnv), sandboxGitIdentityEnv(spec))
+	launchEnv = mergeSandboxEnv(launchEnv, sandboxVenvEnv(spec))
 	sres, runErr := e.launcher().Run(runCtx, sandbox.LaunchSpec{
 		Broker:         brokerLaunch,
 		Image:          spec.Image,
 		Name:           sandbox.LaunchName(spec.Agent),
 		Workspace:      workspace,
 		WorkspaceMount: sandbox.DefaultWorkspaceMount,
-		WorkDir:        sandbox.DefaultWorkspaceMount,
-		Command:        command,
-		Env:            mergeSandboxEnv(mergeSandboxEnv(mergeSandboxEnv(spool.sandboxEnv(), inferenceEnv), relayEnv), sandboxGitIdentityEnv(spec)),
-		EnvAllowlist:   spec.EnvAllowlist,
-		NetworkMode:    spec.NetworkMode,
-		PidsLimit:      spec.PidsLimit,
-		ClineProvider:  provider,
+		// The cache is bind-mounted at the same absolute path in the sandbox
+		// so the workspace's .venv symlink resolves there.
+		VenvCacheDir:  spec.VenvCacheDir,
+		WorkDir:       sandbox.DefaultWorkspaceMount,
+		Command:       command,
+		Env:           launchEnv,
+		EnvAllowlist:  spec.EnvAllowlist,
+		NetworkMode:   spec.NetworkMode,
+		PidsLimit:     spec.PidsLimit,
+		ClineProvider: provider,
 		// hive-review and the other sandbox-safe relays come from hive, not
 		// the project image (#18512).
 		Relays: true,
@@ -605,6 +651,9 @@ func (e *SandboxExecutor) runPublishVerify(ctx context.Context, spec SandboxKick
 		"HIVE_CHANGED_TESTS": strings.Join(changedTestFiles(changed), "\n"),
 		"HIVE_BASE_SHA":      baseSHA,
 	}
+	for k, v := range sandboxVenvEnv(spec) {
+		env[k] = v
+	}
 	timeout := spec.VerifyTimeout
 	if timeout <= 0 {
 		timeout = defaultSandboxVerifyTimeout
@@ -758,6 +807,15 @@ func collectAgentReport(workspace string) (string, *outputschema.AgentReport, ou
 		}
 	}
 	return "", nil, ""
+}
+
+// sandboxVenvEnv points uv at the shared cache entry even if a setup command
+// replaces the .venv symlink (#21499).
+func sandboxVenvEnv(spec SandboxKickSpec) map[string]string {
+	if spec.venvDir == "" {
+		return nil
+	}
+	return map[string]string{sandbox.VenvProjectEnvironmentEnv: spec.venvDir}
 }
 
 func (e *SandboxExecutor) launcher() sandbox.Launcher {

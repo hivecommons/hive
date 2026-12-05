@@ -452,7 +452,44 @@ type AgentSandboxConfig struct {
 	Preflight *SandboxPreflightConfig `yaml:"preflight,omitempty" json:"preflight,omitempty"`
 	Setup     *SandboxSetupConfig     `yaml:"setup,omitempty" json:"setup,omitempty"`
 	PidsLimit int                     `yaml:"pids_limit,omitempty" json:"pids_limit,omitempty"` // Podman --pids-limit; <=0 keeps the 4096 default (#19479)
+	// MaxConcurrent caps the number of sandbox workspaces this hive runs at
+	// once; further kicks queue instead of piling up trees on /data
+	// (hivecommons/hive#21499). <=0 keeps DefaultSandboxMaxConcurrent.
+	MaxConcurrent int `yaml:"max_concurrent,omitempty" json:"max_concurrent,omitempty"`
+	// FailedWorkspaceRetentionS is how long a failed kick's workspace is kept
+	// for debugging before the sweep reaps it. Successful kicks are torn down
+	// as soon as their artifacts are collected. <=0 keeps the default (48h).
+	FailedWorkspaceRetentionS int `yaml:"failed_workspace_retention_s,omitempty" json:"failed_workspace_retention_s,omitempty"`
+	// VenvCache configures the shared, content-addressed Python virtualenv
+	// cache (hivecommons/hive#21499).
+	VenvCache *SandboxVenvCacheConfig `yaml:"venv_cache,omitempty" json:"venv_cache,omitempty"`
 }
+
+// SandboxVenvCacheConfig is agent_sandbox.venv_cache. It lets every kick for
+// the same repo+lockfile share one .venv instead of building a ~53k-file tree
+// per kick.
+type SandboxVenvCacheConfig struct {
+	// Enabled turns the shared cache off for this hive. Absent means on.
+	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	// Dir overrides the cache location. Empty means
+	// <data-root>/cache/sandbox-venvs. The directory must live outside the
+	// protected sandbox tree so the data janitor can evict entries.
+	Dir string `yaml:"dir,omitempty" json:"dir,omitempty"`
+	// MaxEntries caps the number of cached environments. <=0 keeps
+	// DefaultVenvCacheMaxEntries.
+	MaxEntries int `yaml:"max_entries,omitempty" json:"max_entries,omitempty"`
+	// MaxBytes caps the cache size. <=0 keeps DefaultVenvCacheMaxBytes.
+	MaxBytes int64 `yaml:"max_bytes,omitempty" json:"max_bytes,omitempty"`
+}
+
+const (
+	// DefaultSandboxMaxConcurrent bounds concurrent sandbox workspaces on a
+	// hive that does not configure agent_sandbox.max_concurrent.
+	DefaultSandboxMaxConcurrent = 4
+	// DefaultSandboxFailedWorkspaceRetentionS keeps a failed kick's workspace
+	// for two days: long enough to inspect, short enough to bound /data.
+	DefaultSandboxFailedWorkspaceRetentionS = 48 * 60 * 60
+)
 
 // SandboxPublishConfig is the deterministic preflight hive runs before it
 // pushes a sandboxed run's commits and opens a PR. The agent's own report is
