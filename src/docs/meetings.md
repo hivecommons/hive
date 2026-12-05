@@ -26,6 +26,7 @@ The feature is off until `meetings.enabled` is set.
 - Meeting speech is untrusted input. Research asked for in a meeting goes to read-only research agents; past `meetings.research_per_meeting` items it waits for the owner's approval in the dashboard.
 - Research agents run in ADVISORY mode with no repository checkouts: the hive proxy lets them make only read requests to GitHub (GET, HEAD, OPTIONS and git fetch), so they cannot write to a repository or GitHub even if the prompt is ignored. Reading the web relies on the backend's own web tools (for Claude Code, its web fetch and search tools); this has not yet been verified end to end on a hosted hive, and a backend or egress policy without web access makes research answer with an error instead of findings.
 - With the sidecar runtime (`CRUX_MODE=sidecar`) the research pool is not available: hive logs it at boot and research items show as failed in the panel.
+- A question Betty cannot answer is by default filed as a GitHub issue; see [Unanswered questions](#unanswered-questions).
 - Recording consent law differs by place (two-party consent, GDPR). Review the notice text for where your meetings happen.
 
 ## Betty, the meeting attendee
@@ -57,6 +58,16 @@ Hive attends meetings as a persona: **Betty** ("Betty Bee from the hive") by def
 - **Model.** Betty answers with the meetings model through the same path as `hive meeting-llm` (an OpenAI-compatible endpoint, charged to the meeting's usage ledger and budget). On a hive with only an Anthropic key (`HIVE_MEETINGS_ANTHROPIC_API_KEY` or `meetings.llm.anthropic_key_file`) she calls the Anthropic Messages API directly with `meetings.llm.model` (default `claude-haiku-5-5`), with the same timeouts, in-flight limit and usage ledger, so her tokens count toward the meeting's budget. With no model she still introduces herself but says she cannot answer questions. With `meetings.llm.mode: agent-backend` (or `claude-cli`) she answers through one of the hive's agent backends instead; see [Agent backends](#agent-backends).
 - **Turning her off.** `meetings.persona.enabled: false` (or `HIVE_MEETINGS_PERSONA_ENABLED=false`) restores the plain `hive (notes)` attendee.
 
+### Unanswered questions
+
+With Betty on, a question or request addressed to her that she cannot answer from anything the hive knows is recorded as a knowledge gap and filed as a GitHub issue, so it can be fixed. This is **on by default**; `meetings.persona.gaps.enabled: false` turns it off. Small talk and lines not addressed to her are not recorded.
+
+- **Where it goes.** `meetings.persona.gaps.issue_repo` (`owner/repo`), otherwise the first of `meetings.persona.actions.default_repo`, `inbox.spek.repo` and `project.primary_repo`. The issue carries the `betty-gap` label; creating the label is the operator's job. If the issue cannot be opened, hive tries to leave an issue draft in the meeting action queue instead.
+- **What it contains.** The question (at most 200 characters) and its topic, why it went unanswered, the sources tried, the hive id, the meeting platform, voice or chat, and how often and when it was seen. Check who can read the target repository: the question comes from the meeting.
+- **What is redacted.** Email addresses, URLs, @mentions, recognized token and `password=`-style secret patterns, home and `/var` paths and phone numbers. If the question matches one, the issue names only its topic. Text that matches none of them, such as a person's name, is posted as said.
+- **Repeats and closing.** A near-identical question is counted on the same gap instead of opening another issue. The gap is resolved when its issue is closed, and is filed again if the question comes back.
+- **Storage.** Gaps are kept in `gaps.json` in the meetings data directory, at most `meetings.persona.gaps.max_rows` (500) of them.
+
 ### Persona settings
 
 A persona is a preset (`meetings.persona.preset`, default `betty`) plus any field set explicitly; every field also has an `HIVE_MEETINGS_PERSONA_*` override ([env-vars.md](env-vars.md#meetings-quorum)).
@@ -66,6 +77,9 @@ A persona is a preset (`meetings.persona.preset`, default `betty`) plus any fiel
 - `voice_type` (`female`, `male` or `bot`, default `female`) and `accent` (free text, default `American`) describe the persona's voice when asked; they do not change behaviour. `pronouns` is kept for compatibility but never stated: the persona does not announce pronouns in the intro, her self-description or any answer, and a pronoun parenthetical in a custom intro is dropped.
 - `intro_template` placeholders: `{name}`, `{display_name}`, `{pronouns}` (always renders empty), `{leave}` (the first leave phrase), `{accent}`, `{voice_type}`, `{language}`.
 - `searxng_url` is the SearXNG instance she searches the web with; see [Web answers](#web-answers).
+- `weather_slot_s` (default 60) is how many seconds a weather question that named no place waits for the speaker's next line to name the city.
+- `design_context_turns` (default 12) is how many recent substantive turns a design request sees. `design_thread_idle_s` (default 180) is how many seconds after a design turn a follow-up still counts as part of that design conversation.
+- `gaps` controls the [unanswered-question loop](#unanswered-questions).
 
 ### Web answers
 
