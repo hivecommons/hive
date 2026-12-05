@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -225,5 +226,90 @@ func TestStripStaleVerifiedCloseLabels(t *testing.T) {
 		if slices.Contains(removed, keep) {
 			t.Errorf("provenance label %s must not be stripped (removed=%v)", keep, removed)
 		}
+	}
+}
+
+// TestReadVerifyClosePRsResolvesSyncedCopy exercises the full synced-copy
+// read path: a bare cited PR number that does not exist in the copy is
+// retried against the source repository from .hive-sync, its merge commit is
+// read, and the facts name the source, the synced sha and the default branch.
+func TestReadVerifyClosePRsResolvesSyncedCopy(t *testing.T) {
+	content := base64.StdEncoding.EncodeToString([]byte(cruxSync))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/repos/hivecommons/crux":
+			_ = json.NewEncoder(w).Encode(map[string]any{"default_branch": "main"})
+		case r.URL.Path == "/repos/hivecommons/hive":
+			_ = json.NewEncoder(w).Encode(map[string]any{"default_branch": "v5"})
+		case r.URL.Path == "/repos/hivecommons/crux/contents/.hive-sync":
+			_ = json.NewEncoder(w).Encode(map[string]any{"type": "file", "encoding": "base64", "content": content})
+		case r.URL.Path == "/repos/hivecommons/hive/contents/.hive-sync":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"message":"Not Found"}`))
+		case strings.Contains(r.URL.Path, "/compare/"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": "behind"})
+		case r.URL.Path == "/repos/hivecommons/crux/issues/21259":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"message":"Not Found"}`))
+		case r.URL.Path == "/repos/hivecommons/hive/issues/21259":
+			_ = json.NewEncoder(w).Encode(map[string]any{"number": 21259, "state": "closed",
+				"pull_request": map[string]any{"url": "https://api.example/pulls", "merged_at": "2026-12-03T18:00:00Z"}})
+		case r.URL.Path == "/repos/hivecommons/hive/pulls/21259":
+			_ = json.NewEncoder(w).Encode(map[string]any{"number": 21259, "merge_commit_sha": "merge1"})
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	c := NewClientForTest(srv.URL, "hivecommons", []string{"crux", "hive"}, testLogger())
+
+	prs := []verifyClosePR{{Ref: ChildRef{Number: 21259}, Cited: true}}
+	src, err := c.readVerifyClosePRs(context.Background(), "hivecommons", "crux", prs)
+	if err != nil {
+		t.Fatalf("readVerifyClosePRs: %v", err)
+	}
+	if src != "hivecommons/hive" || prs[0].Ref.Repo != "hivecommons/hive" || !prs[0].Merged || prs[0].MergeCommitSHA != "merge1" {
+		t.Fatalf("resolved = src %q ref %+v sha %q", src, prs[0].Ref, prs[0].MergeCommitSHA)
+	}
+
+	facts := c.crossRepoCloseFacts(context.Background(), "hivecommons", "crux", "hivecommons/crux", "hivecommons/hive", prs)
+	if facts == nil {
+		t.Fatal("a synced copy must yield facts")
+	}
+	if facts.SourceOfTruthRepo != "hivecommons/hive" || facts.SyncSHA != "03507543" ||
+		facts.TargetDefaultBranch != "main" || !facts.PresentOnDefaultBranch {
+		t.Fatalf("facts = %+v", facts)
+	}
+
+	// A repo without .hive-sync keeps the ordinary close path.
+	if facts := c.crossRepoCloseFacts(context.Background(), "hivecommons", "hive", "hivecommons/hive", "", prs); facts != nil {
+		t.Fatalf("a repo with no .hive-sync must return nil, got %+v", facts)
+	}
+}
+
+// TestReadVerifyClosePRsMissingSyncMetadataFailsClosed: a bare cited number
+// that resolves nowhere, in a repo that is not a published copy, is the same
+// unreadable-PR error as before.
+func TestReadVerifyClosePRsMissingSyncMetadata(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/repos/acme/widgets":
+			_ = json.NewEncoder(w).Encode(map[string]any{"default_branch": "main"})
+		case r.URL.Path == "/repos/acme/widgets/contents/.hive-sync":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"message":"Not Found"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"message":"Not Found"}`))
+		}
+	}))
+	defer srv.Close()
+	c := NewClientForTest(srv.URL, "acme", []string{"widgets"}, testLogger())
+	prs := []verifyClosePR{{Ref: ChildRef{Number: 99}, Cited: true}}
+	if _, err := c.readVerifyClosePRs(context.Background(), "acme", "widgets", prs); err == nil {
+		t.Fatal("a bare PR that exists nowhere must be an unreadable-PR error")
 	}
 }
