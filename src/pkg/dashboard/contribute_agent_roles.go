@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/hivecommons/hive/crux/agentsmd"
+	"github.com/hivecommons/hive/pkg/scheduler"
 	"github.com/hivecommons/hive/pkg/worksource"
 )
 
@@ -108,9 +109,12 @@ func (h *ContributeWSHub) roleKickPrompt(role string) string {
 		return ""
 	}
 	// The spoke kick is written for an in-pod agent; contributors have no
-	// hive-open-pr (hivecommons/hive#21713).
+	// hive-open-pr or any other in-pod relay command (hivecommons/hive#21713).
+	// The targeted rewrites run first; ForContributorCommands then covers the
+	// policy template, operator overrides included, and every other section.
 	sched := h.server.deps.Scheduler
-	return agentsmd.ForContributor(sched.ForContributor(sched.BuildAgentMessageFromLastActionable(role)))
+	kick := agentsmd.ForContributor(sched.ForContributor(sched.BuildAgentMessageFromLastActionable(role)))
+	return scheduler.ForContributorCommands(kick)
 }
 
 // buildRoleTaskPromptForContributor wraps the ordinary assignment prompt in the
