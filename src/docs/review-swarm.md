@@ -239,6 +239,8 @@ review:
   fix_human_prs: false                      # optional; also answer review-bot threads on PRs Hive did not open, by suggestion only (default off)
   contributor_prs:
     base_sync: false                        # optional; let GitHub update-branch unstick hive-authored fork PRs (default off)
+  own_threads:
+    resolve_fixed_blocking: false           # optional; resolve the hive's own outdated medium/high/critical note once its re-checking review of the current head approved (default off); see review-bot-threads.md
   priority_labels: false                    # optional; mirror the PR review queue rank onto review-priority/* labels (default off)
   require_labels: []                        # optional; review ONLY PRs carrying one of these labels (default empty = every open PR); see "Only review labelled PRs"
   pending_ttl: 45m                          # optional; re-dispatch a review that has posted no verdict after this long (default 45m)

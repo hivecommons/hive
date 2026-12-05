@@ -558,7 +558,11 @@ neither a section nor one of these exclusions.
 Access (who may sign in, and with what role) is read-only in the admin MCP.
 On a hub-linked hive it is changed on the hub's **Manage Access** screen, and
 the `authorized_users` section says so in `managed_note` and links to it in
-`manage_access_url`. A standalone hive returns neither.
+`manage_access_url`. A standalone hive returns neither; an owner changes its
+`dashboard.authorized_users` under **Access allowlist** in the dashboard
+settings. There is no write
+operation for access: `exclusion_catalogue` lists `access.update` and says why,
+and `refuse_operation` with `operation: "access.update"` returns the same reason.
 
 ### GitHub API usage
 
@@ -1593,7 +1597,7 @@ dashboard's Review Gate controls. It is owner only.
   changed on the dashboard after the preview: the op never reads the section
   and sends it back whole.
 - **Sub-objects change field by field:** `reviewer_autoscale`, `severity`,
-  `backlog`, `contributor_prs` and `review_bots`. A list (`reviewer_agents`,
+  `backlog`, `contributor_prs`, `own_threads` and `review_bots`. A list (`reviewer_agents`,
   `perspectives`, `require_labels`, ...) and `perspective_prompts` are
   replaced by the value you give. `verdict_labels` and `recommendations` are
   replaced whole by the endpoint, so a key you leave out of them is cleared
@@ -1606,8 +1610,11 @@ dashboard's Review Gate controls. It is owner only.
 - **The preview shows each named field before and after,** read through
   `settings_read` section `review` (`review_bots.min_priority` from section
   `governor`). A field already at the requested value is not sent. Turning
-  `require_approval` off, a less strict `severity.block_at`, and turning
-  `reviewer_autoscale` on or raising its `max` are disclosed as widening.
+  `require_approval` off, a less strict `severity.block_at`, turning
+  `own_threads.resolve_fixed_blocking` on (see
+  [review-bot-threads.md](review-bot-threads.md#resolve-fixed-blocking)),
+  and turning `reviewer_autoscale` on or raising its `max` are disclosed as
+  widening.
 - **The endpoint's checks are its own.** A value it refuses, such as an
   autoscale `min` above `max` or an autoscale `agent` the review swarm does
   not dispatch to, comes back as its error, unchanged.

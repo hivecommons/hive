@@ -1,1 +1,0 @@
-- Reviewers consider non-bot PR conversation comments as untrusted context on each review.

@@ -264,6 +264,7 @@
         case 'nousCampaignAction': nousCampaignAction(el.dataset.arg0, el.dataset.arg1); break;
         case 'toggleConfigSwitch': toggleConfigSwitch(el, el.dataset.section, el.dataset.key); break;
         case 'toggleContributorPRBaseSync': toggleContributorPRBaseSync(el); break;
+        case 'toggleOwnThreadsResolveFixedBlocking': toggleOwnThreadsResolveFixedBlocking(el); break;
         case 'toggleReviewRequireLabels': toggleReviewRequireLabels(el); break;
         case 'toggleSentinelEnabled': toggleSentinelEnabled(el); break;
         case 'toggleSentinelBehavior': toggleSentinelBehavior(el); break;

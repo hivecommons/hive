@@ -188,6 +188,10 @@ type reviewConfigPutBody struct {
 	ContributorPRs                  *struct {
 		BaseSync *bool `json:"base_sync"`
 	} `json:"contributor_prs"`
+	// OwnThreads is review.own_threads (hivecommons/hive#21666).
+	OwnThreads *struct {
+		ResolveFixedBlocking *bool `json:"resolve_fixed_blocking"`
+	} `json:"own_threads"`
 	AcknowledgeNoFind  *bool   `json:"acknowledge_no_findings"`
 	HumanDecisionLabel *string `json:"human_decision_label"`
 	SelfDecisionPolicy *string `json:"self_authored_decision_policy"`
@@ -632,6 +636,9 @@ func (s *Server) handleReviewConfigPut(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.ContributorPRs != nil && body.ContributorPRs.BaseSync != nil {
 		cfg.Review.ContributorPRs.BaseSync = *body.ContributorPRs.BaseSync
+	}
+	if body.OwnThreads != nil && body.OwnThreads.ResolveFixedBlocking != nil {
+		cfg.Review.OwnThreads.ResolveFixedBlocking = *body.OwnThreads.ResolveFixedBlocking
 	}
 	if body.AcknowledgeNoFind != nil {
 		cfg.Review.AcknowledgeNoFindings = *body.AcknowledgeNoFind

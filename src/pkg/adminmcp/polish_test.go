@@ -223,3 +223,29 @@ func TestTextCapCutsEqualListsInAStableOrder(t *testing.T) {
 		}
 	}
 }
+
+// TestAccessUpdateIsARecordedExclusion pins #21660: the admin MCP has no grant
+// or revoke operation, and an agent that asks for one is told where access is
+// changed, on a hub-linked or a standalone hive, instead of getting the generic
+// switched-off refusal.
+func TestAccessUpdateIsARecordedExclusion(t *testing.T) {
+	data, matched := RefusalFor("access.update")
+	if !matched {
+		t.Fatalf("RefusalFor(access.update) = %#v, want the recorded exclusion", data)
+	}
+	if data.Kind != RefusalKindMechanical {
+		t.Fatalf("kind = %q, want %q", data.Kind, RefusalKindMechanical)
+	}
+	for _, want := range []string{"Manage Access", "manage_access_url", "standalone", "dashboard.authorized_users"} {
+		if !strings.Contains(data.Reason, want) {
+			t.Fatalf("reason %q does not mention %q", data.Reason, want)
+		}
+	}
+	if !strings.Contains(data.WhatWouldNeedToChange, "merger") {
+		t.Fatalf("what_would_need_to_change %q does not keep the merger cap", data.WhatWouldNeedToChange)
+	}
+	text := callToolText(t, NewHandler(nil), ToolExclusionCatalogue)
+	if !strings.Contains(text, "access.update") {
+		t.Fatalf("exclusion_catalogue does not list access.update: %s", text)
+	}
+}

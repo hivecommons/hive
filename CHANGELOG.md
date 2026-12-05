@@ -11,6 +11,34 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-05 (v6.88.1)
+
+### Changed
+
+- **The admin MCP now says why it cannot change access, and where to do it instead.** `exclusion_catalogue` lists `access.update`, and `refuse_operation` for it says where access is changed: on a hub-linked hive, the hub's Manage Access screen (the `manage_access_url` that `settings_read` section `authorized_users` returns); on a standalone hive, its own `dashboard.authorized_users`, under Access allowlist in the dashboard settings. It also records what a later grant or revoke operation would need, capped at `merger`, with owner grants, self-changes and removing the last owner left to those screens. No access behaviour changes. Completes [#21660](https://github.com/hivecommons/hive/issues/21660) after [#21671](https://github.com/hivecommons/hive/pull/21671).
+
+## 2026-12-05 (v6.88.0)
+
+### Added
+
+- **Opt-in: the hive can resolve its own fixed blocking review notes.** New owner-only setting `review.own_threads.resolve_fixed_blocking` (off by default), with a Settings → Review Gate switch and the admin MCP `review.settings` field `own_threads.resolve_fixed_blocking`, turns on the rule added in [#21664](https://github.com/hivecommons/hive/issues/21664): on a base that requires conversation resolution, the hive resolves its own outdated `medium`, `high` or `critical` note once its review of the current head approved. While it is on, every review prompt also asks the reviewer to re-check the hive's open blocking notes and not to approve while one still stands, and only an approval whose reviews were asked for that way counts, so moving the commented lines without fixing the problem no longer gets a note resolved ([#21694](https://github.com/hivecommons/hive/issues/21694)). After turning it on, or after a restart, a note waits for the pull request's next review. Closes [#21666](https://github.com/hivecommons/hive/issues/21666), completes [#21663](https://github.com/hivecommons/hive/issues/21663).
+
+## 2026-12-05 (v6.87.0)
+
+### Added
+
+- Reviewers consider non-bot PR conversation comments as untrusted context on each review.
+
+## 2026-12-05 (v6.86.1)
+
+### Changed
+
+- **The hive can resolve its own fixed blocking review notes (logic only, off by default).** At the two points where it already resolves its own non-blocking notes on a base that requires conversation resolution, the hive can now also resolve its own `medium`, `high` or `critical` note once GitHub marks the thread outdated, nobody but the hive and the pull request's author replied, and the hive's approving review of the current head was asked for after the thread's last comment. It replies once naming the approved head before resolving, and audits the resolve with `rule=fixed-blocking-approved`. `security`, `unmatched` and unmarked notes are never resolved this way, and a failed read or reply resolves nothing. Nothing turns it on yet: the setting, dashboard control and admin-MCP write follow in [#21666](https://github.com/hivecommons/hive/issues/21666). Part of [#21663](https://github.com/hivecommons/hive/issues/21663), [#21664](https://github.com/hivecommons/hive/issues/21664).
+
+### Fixed
+
+- Native merge queue: a dependency-bot PR the merge queue removed as behind its base no longer sits at stage 100 as "merges on its own" when the bot cannot be asked to rebase it, or was asked and did not; the dependency-bot sweep hands it to a person with the reason (#21665).
+
 ## 2026-12-05 (v6.86.0)
 
 ### Added
