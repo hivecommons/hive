@@ -489,6 +489,9 @@ func (s *Server) handleModelSet(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if s.refuseReplicaTarget(w, name, "model") {
+		return
+	}
 
 	// A Claude id in the other CLI's convention is stored in this backend's
 	// spelling (claude-sonnet-5-5 on claude, claude-sonnet-5.5 on copilot),
@@ -511,6 +514,7 @@ func (s *Server) handleModelSet(w http.ResponseWriter, r *http.Request) {
 		// layers so it applies when the agent starts (#18905).
 		s.claimAgentFieldOwnership(name, model, "")
 		s.noteModelIDNormalization(name, modelWarning)
+		s.propagateToReplicas(name, model)
 		s.deps.Logger.Info("audit: model saved for agent not running", "agent", name, "model", model, "trigger", "dashboard-api")
 		s.auditFromRequest(r, "set_model", auditDetail("model", model), name)
 		minStatusSeq := s.refreshAndPersistSeq()
@@ -527,6 +531,8 @@ func (s *Server) handleModelSet(w http.ResponseWriter, r *http.Request) {
 	// apply (which runs on every restart) does not reconcile it away.
 	s.claimAgentFieldOwnership(name, model, "")
 	s.noteModelIDNormalization(name, modelWarning)
+
+	s.propagateToReplicas(name, model)
 
 	s.deps.Logger.Info("audit: model set", "agent", name, "model", model, "trigger", "dashboard-api")
 	s.auditFromRequest(r, "set_model", auditDetail("model", model), name)
@@ -568,6 +574,9 @@ func (s *Server) handleEffortSet(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "agent not found", http.StatusNotFound)
 		return
 	}
+	if s.refuseReplicaTarget(w, name, "reasoning effort") {
+		return
+	}
 
 	// Validate against the backend the agent actually launches with —
 	// including a runtime backend override — for the same reason
@@ -602,6 +611,8 @@ func (s *Server) handleEffortSet(w http.ResponseWriter, r *http.Request) {
 			s.logger.Error("failed to persist agent overlay after effort update", "agent", name, "error", err)
 		}
 	}
+
+	s.propagateToReplicas(name, "")
 
 	s.deps.Logger.Info("audit: reasoning effort set", "agent", name, "effort", effort, "trigger", "dashboard-api")
 	s.auditFromRequest(r, "set_reasoning_effort", auditDetail("reasoning_effort", effort), name)

@@ -1,0 +1,121 @@
+package dashboard
+
+import (
+	"fmt"
+	"net/http"
+	"sort"
+)
+
+// refuseReplicaTarget answers 400 when name is a derived agent (a replica or a
+// review head) and reports whether it did. A derived agent is rebuilt from its
+// base on every expansion, and SaveAgentFile routes a replica's overlay to the
+// base, so a change aimed at one would not stay on it (#21721).
+func (s *Server) refuseReplicaTarget(w http.ResponseWriter, name, field string) bool {
+	ac, ok := s.configuredAgent(name)
+	if !ok || ac.ReplicaOf == "" {
+		return false
+	}
+	kind := "a replica"
+	if ac.ReviewHead != "" {
+		kind = "a review head"
+	}
+	jsonError(w, fmt.Sprintf("%s is %s of %s; change the %s on the base agent %s", name, kind, ac.ReplicaOf, field, ac.ReplicaOf), http.StatusBadRequest)
+	return true
+}
+
+// propagateToReplicas re-derives base's replicas and review heads after a model
+// or effort change was saved on base, and restarts the ones holding a session.
+// model is the new model, or "" when only the effort changed.
+//
+// A replica also gets the runtime model override base gets: an older override
+// or pin on the replica would otherwise win at launch. Review heads keep the
+// model review_heads declares, so one is restarted only when the expansion
+// changed its launch settings. Paused and stopped agents are never woken.
+func (s *Server) propagateToReplicas(base, model string) {
+	cfg := s.deps.Config
+	baseCfg, ok := cfg.Agents[base]
+	if !ok {
+		return
+	}
+	expands := baseCfg.Replicas > 1 || len(baseCfg.ReviewHeads) > 0
+	prevDerived := map[string]bool{}
+	prevPaused := map[string]bool{}
+	prevLaunch := map[string]string{}
+	launchSettings := func(name string) string {
+		ac := cfg.Agents[name]
+		return fmt.Sprintf("%q %q %d %d", ac.Model, ac.ReasoningEffort, ac.MaxContextTokens, ac.AutoCompactWindowTokens)
+	}
+	for name, ac := range cfg.Agents {
+		if ac.ReplicaOf != base {
+			continue
+		}
+		prevDerived[name] = true
+		prevPaused[name] = ac.Paused
+		prevLaunch[name] = launchSettings(name)
+	}
+	if !expands && len(prevDerived) == 0 {
+		return
+	}
+	if err := cfg.ExpandAgentReplicas(); err != nil {
+		s.logger.Error("failed to apply change to replicas", "agent", base, "error", err)
+		return
+	}
+
+	var derived []string
+	for name, ac := range cfg.Agents {
+		if ac.ReplicaOf != base {
+			continue
+		}
+		// A replica's pause is its own; expansion copies the base's.
+		if prevDerived[name] {
+			ac.Paused = prevPaused[name]
+			cfg.Agents[name] = ac
+		}
+		derived = append(derived, name)
+	}
+	sort.Strings(derived)
+	if s.deps.Governor != nil {
+		s.deps.Governor.UpdateAgents(cfg.EnabledAgents())
+	}
+
+	for _, name := range derived {
+		proc := s.runningAgentProcess(name)
+		if proc == nil {
+			continue
+		}
+		ac := cfg.Agents[name]
+		if err := s.updateAgentProcessConfig(name, ac); err != nil {
+			s.logger.Warn("failed to sync agent config to process", "agent", name, "error", err)
+		}
+		if ac.ReviewHead != "" {
+			if prevLaunch[name] == launchSettings(name) {
+				continue
+			}
+		} else if model != "" {
+			s.setReplicaModel(name, model)
+		}
+		if agentHoldsNoSession(proc) {
+			continue
+		}
+		if err := s.deps.AgentMgr.Restart(s.deps.Ctx, name); err != nil {
+			s.logger.Warn("restart after base agent change failed", "agent", name, "base", base, "error", err)
+		}
+	}
+}
+
+// setReplicaModel applies the base agent's new model to one replica, spelled
+// and validated for the replica's own effective backend (which a runtime
+// backend override can make differ from the base's).
+func (s *Server) setReplicaModel(name, model string) {
+	backend, _ := s.agentEffectiveBackendAndModel(name)
+	model, warning := canonicalizeModelForBackend(name, backend, model)
+	if err := s.validateModelForAgent(name, model); err != nil {
+		s.logger.Warn("base agent model not applied to replica", "agent", name, "error", err)
+		return
+	}
+	if err := s.deps.AgentMgr.SetModelOverride(name, model); err != nil {
+		s.logger.Warn("failed to apply base agent model to replica", "agent", name, "error", err)
+		return
+	}
+	s.noteModelIDNormalization(name, warning)
+}

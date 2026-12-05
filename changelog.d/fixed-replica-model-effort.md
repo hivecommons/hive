@@ -1,0 +1,1 @@
+- Changing the model or reasoning effort of an agent with replicas now applies to every replica and restarts the running ones; the same change aimed at a replica is refused with a message naming the base agent (#21721).
