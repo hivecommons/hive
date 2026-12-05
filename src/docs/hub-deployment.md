@@ -424,7 +424,11 @@ Ask AI help is an optional docs-help backend for the hub dashboard (design:
 off by default. Hosted hives default to Ask on in hub mode (**Ask Hive** in
 their Settings and Help menu), so turning it on here serves every hosted hive
 whose owner has not switched it off; `HIVE_ASK_RELAY_DISABLED_HIVES` refuses
-single hives and `HIVE_ASK_RELAY_HIVES=none` refuses all of them. With it off,
+single hives and `HIVE_ASK_RELAY_HIVES=none` refuses all of them. To also serve
+self-hosted hives registered with this hub, set `HIVE_ASK_RELAY_HIVES=registered`;
+they opt in on their side and get a lower hourly cap (see
+[A self-hosted hive on the hub relay](ask-ai-help.md#a-self-hosted-hive-on-the-hub-relay)).
+With it off,
 or switched on but missing a value, the hub registers no
 Ask route, reads no key and sends nothing. The hub calls the Kapa.ai Chat API
 itself, server side; the browser only ever talks to the hub, and no
@@ -493,7 +497,11 @@ Ask AI help is an optional docs-help backend for the hub dashboard (design:
 off by default. Hosted hives default to Ask on in hub mode (**Ask Hive** in
 their Settings and Help menu), so turning it on here serves every hosted hive
 whose owner has not switched it off; `HIVE_ASK_RELAY_DISABLED_HIVES` refuses
-single hives and `HIVE_ASK_RELAY_HIVES=none` refuses all of them. With it off,
+single hives and `HIVE_ASK_RELAY_HIVES=none` refuses all of them. To also serve
+self-hosted hives registered with this hub, set `HIVE_ASK_RELAY_HIVES=registered`;
+they opt in on their side and get a lower hourly cap (see
+[A self-hosted hive on the hub relay](ask-ai-help.md#a-self-hosted-hive-on-the-hub-relay)).
+With it off,
 or switched on but missing a value, the hub registers no
 Ask route, reads no key and sends nothing. The hub calls the Kapa.ai Chat API
 itself, server side; the browser only ever talks to the hub, and no

@@ -69,8 +69,9 @@ the Kapa key: the hub holds it and relays the question. Both sides opt in.
     mode: hub
   ```
 
-  Settings, Features then reads "served by your hub relay; no key on this
-  hive". Each person still confirms the consent notice, and the hive applies
+  The features API (`/api/features`) reports `askServedBy` ("served by your
+  hub relay; no key on this hive"); the Settings view shows it once the Ask
+  settings UI lands. Each person still confirms the consent notice, and the hive applies
   its per-person limits before anything leaves it. If the hub does not serve
   registered hives, the panel shows the docs link instead.
 

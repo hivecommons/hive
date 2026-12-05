@@ -592,7 +592,8 @@ requested and on, in hub mode (`Config.AskHostedDefault`, `resolveAsk` in
   still confirms the notice before their first question.
 - **The hub keeps its gates.** The relay still refuses a hive listed in
   `ask.relay.disabled_hives` (`HIVE_ASK_RELAY_DISABLED_HIVES`), every hive with
-  `ask.relay.hives: none`, and anything that is not a hosted hive. The hub's own
+  `ask.relay.hives: none`, and, unless `ask.relay.hives: registered`, anything
+  that is not a hosted hive. The hub's own
   switch stays off by default.
 - **Settings shows the default.** Settings, Features shows the **Ask Hive**
   toggle on, mode `hub`, with "On by default for this hosted hive" when nothing

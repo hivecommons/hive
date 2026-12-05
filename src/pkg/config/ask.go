@@ -40,7 +40,8 @@ const (
 	EnvAskKapaAPIKeyFile = "HIVE_ASK_KAPA_API_KEY_FILE"
 	// EnvAskSendSectionLabel overrides ask.send_section_label.
 	EnvAskSendSectionLabel = "HIVE_ASK_SEND_SECTION_LABEL"
-	// EnvAskRelayHives overrides ask.relay.hives on the hub (none or hosted).
+	// EnvAskRelayHives overrides ask.relay.hives on the hub (none, hosted or
+	// registered).
 	EnvAskRelayHives = "HIVE_ASK_RELAY_HIVES"
 	// EnvAskRelayDisabledHives is a comma-separated list of hive ids the hub
 	// relay refuses even when they are otherwise allowed.
