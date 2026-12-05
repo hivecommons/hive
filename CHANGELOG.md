@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-05 (v5.451.1)
+
+### Fixed
+
+- The Governor PRs by model rework table follows the effort split and identifies unranked low-sample rows, with per-effort rework statistics.
+
+### Security
+
+- Harden data janitor cleanup against agent-writable paths being replaced with symlinks during removal.
+
 ## 2026-12-05 (v5.451.0)
 
 ### Added

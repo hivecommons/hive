@@ -1,1 +1,0 @@
-- Harden data janitor cleanup against agent-writable paths being replaced with symlinks during removal.
