@@ -291,12 +291,14 @@ type Manager struct {
 	tails companionTails
 	// discloseMu makes the companion AI disclosure go out once.
 	discloseMu sync.Mutex
-	// joinMu makes the occupied-channel check and saving the new meeting
+	// joinMu makes the occupied-channel check and claiming the channel
 	// one step, so two joins to one channel cannot both pass it.
 	joinMu sync.Mutex
-	// rejoining holds the meetings resume.go is putting back in their
-	// channel; guarded by mu.
-	rejoining map[string]bool
+	// joining holds the meetings with a meeting.join in flight (a new
+	// join, an approved request or a rejoin), which hold their channel
+	// whatever their stored state; guarded by mu. It is in memory, so a
+	// record a crash left mid-join does not hold the channel afterwards.
+	joining map[string]bool
 }
 
 // ErrInvalidRequest wraps a rejected JoinRequest.
@@ -351,7 +353,7 @@ func NewManager(opts Options) (*Manager, error) {
 		consentTries: map[string]int{},
 		lobby:        map[string]*time.Timer{},
 		listeners:    map[int]func(Update){},
-		rejoining:    map[string]bool{},
+		joining:      map[string]bool{},
 		ctx:          ctx, cancel: cancel,
 	}, nil
 }
@@ -438,16 +440,11 @@ func (m *Manager) Join(ctx context.Context, req JoinRequest) (Meeting, error) {
 // blocked) and returns the error.
 func (m *Manager) start(ctx context.Context, mt Meeting, args JoinArgs) (Meeting, error) {
 	now := mt.CreatedAt
-	m.joinMu.Lock()
-	if other, busy := m.channelHolder(mt); busy {
-		m.joinMu.Unlock()
-		return Meeting{}, fmt.Errorf("%w (meeting %s)", ErrChannelInUse, other.ID)
-	}
-	err := m.opts.Store.Save(mt)
-	m.joinMu.Unlock()
+	release, err := m.claimChannel(mt, func() error { return m.opts.Store.Save(mt) })
 	if err != nil {
 		return Meeting{}, err
 	}
+	defer release()
 	res, err := m.opts.Quorum.Join(ctx, args)
 	if errors.Is(err, ErrJoinSuperseded) {
 		if removeErr := m.opts.Store.Remove(mt.ID); removeErr != nil {
@@ -483,9 +480,35 @@ func (m *Manager) start(ctx context.Context, mt Meeting, args JoinArgs) (Meeting
 	return mt, nil
 }
 
+// claimChannel refuses mt with ErrChannelInUse when another meeting holds
+// its Discord voice channel. Otherwise it runs save (when set) and marks mt
+// joining, so it holds the channel until release is called once its
+// meeting.join has returned and the outcome is stored.
+func (m *Manager) claimChannel(mt Meeting, save func() error) (release func(), err error) {
+	m.joinMu.Lock()
+	defer m.joinMu.Unlock()
+	if other, busy := m.channelHolder(mt); busy {
+		return nil, fmt.Errorf("%w (meeting %s)", ErrChannelInUse, other.ID)
+	}
+	if save != nil {
+		if err := save(); err != nil {
+			return nil, err
+		}
+	}
+	m.mu.Lock()
+	m.joining[mt.ID] = true
+	m.mu.Unlock()
+	return func() {
+		m.mu.Lock()
+		delete(m.joining, mt.ID)
+		m.mu.Unlock()
+	}, nil
+}
+
 // channelHolder returns another meeting that holds mt's Discord voice
-// channel: one not over yet (a pending platform request aside) or one being
-// rejoined after Quorum lost it.
+// channel: one with a meeting.join in flight, or one not over yet that is
+// not still requested (a pending platform request, or a record a crash left
+// before its meeting.join returned).
 func (m *Manager) channelHolder(mt Meeting) (Meeting, bool) {
 	if mt.Platform != PlatformDiscord || mt.GuildID == "" || mt.ChannelID == "" {
 		return Meeting{}, false
@@ -500,7 +523,7 @@ func (m *Manager) channelHolder(mt Meeting) (Meeting, bool) {
 		if o.ID == mt.ID || o.GuildID != mt.GuildID || o.ChannelID != mt.ChannelID {
 			continue
 		}
-		if (!o.State.Terminal() && o.State != StateRequested) || m.rejoining[o.ID] {
+		if (!o.State.Terminal() && o.State != StateRequested) || m.joining[o.ID] {
 			return o, true
 		}
 	}

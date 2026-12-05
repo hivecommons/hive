@@ -48,14 +48,14 @@ func (m *Manager) rejoin(ctx context.Context, id string) (Meeting, bool) {
 		m.markLost(id, false, nil)
 		return mt, false
 	}
-	m.mu.Lock()
-	m.rejoining[id] = true
-	m.mu.Unlock()
-	defer func() {
-		m.mu.Lock()
-		delete(m.rejoining, id)
-		m.mu.Unlock()
-	}()
+	// A newer meeting may have taken the channel since Quorum lost this one.
+	release, err := m.claimChannel(mt, nil)
+	if err != nil {
+		m.markLost(id, true, err)
+		mt, _ = m.opts.Store.Get(id)
+		return mt, false
+	}
+	defer release()
 	attempts := m.opts.ResumeAttempts
 	if attempts <= 0 {
 		attempts = DefaultResumeAttempts
