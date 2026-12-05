@@ -66,8 +66,10 @@ else
 fi
 
 # The background ownership migration must skip the same names.
-if sed -n '/^hive_run_uid_isolation_migration() {/,/^}/p' "$ENTRYPOINT" \
-   | grep -q 'hive_agent_name_reserved "\$_agent_name" && continue'; then
+# Capture first: piping sed into grep -q breaks sed's pipe on an early match,
+# which pipefail turns into a failure.
+migration="$(sed -n '/^hive_run_uid_isolation_migration() {/,/^}/p' "$ENTRYPOINT")"
+if grep -q 'hive_agent_name_reserved "\$_agent_name" && continue' <<<"$migration"; then
   ok "the UID-isolation migration skips reserved agent names"
 else
   bad "the UID-isolation migration skips reserved agent names"
