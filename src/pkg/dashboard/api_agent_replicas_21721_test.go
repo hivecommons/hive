@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/hive/pkg/config"
 )
 
 // restartRecorder reports every instantiated agent as running (unless listed in
@@ -141,5 +142,81 @@ func TestHandleModelSet_KeepsReplicaPin(t *testing.T) {
 	}
 	if other.ModelOverride != "opus" || !slices.Contains(mgr.restarted, "scanner-3") {
 		t.Errorf("unpinned scanner-3 override = %q, restarted = %v", other.ModelOverride, mgr.restarted)
+	}
+}
+
+func TestHandleModelSet_SkipsRestartWhenReplicaRejectsModel(t *testing.T) {
+	s, _, mgr := replicaServer(t)
+	s.cliModels.set("copilot", cliModelResult{models: []string{"gpt-5-mini"}})
+	if err := mgr.SetBackendOverride("scanner-2", "copilot"); err != nil {
+		t.Fatalf("seed backend override: %v", err)
+	}
+	if rec := doPost(s, "/api/model/scanner/opus", nil); rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (%s)", rec.Code, rec.Body.String())
+	}
+	proc, err := mgr.GetStatus("scanner-2")
+	if err != nil {
+		t.Fatalf("scanner-2 status: %v", err)
+	}
+	if proc.ModelOverride == "opus" || slices.Contains(mgr.restarted, "scanner-2") {
+		t.Errorf("rejected scanner-2 override = %q, restarted = %v", proc.ModelOverride, mgr.restarted)
+	}
+	if !slices.Contains(mgr.restarted, "scanner-3") {
+		t.Errorf("scanner-3 not restarted; restarted = %v", mgr.restarted)
+	}
+}
+
+func TestPropagateToReplicas_KeepsDerivedPauseAcrossLanes(t *testing.T) {
+	s, deps, _ := replicaServer(t)
+	deps.Config.Agents["worker"] = config.AgentConfig{Backend: "claude", Model: "sonnet", Enabled: true, Replicas: 2}
+	if err := deps.Config.ExpandAgentReplicas(); err != nil {
+		t.Fatalf("expand replicas: %v", err)
+	}
+	// A paused base with a running replica, and a paused replica of the
+	// changed base.
+	worker := deps.Config.Agents["worker"]
+	worker.Paused = true
+	deps.Config.Agents["worker"] = worker
+	own := deps.Config.Agents["scanner-3"]
+	own.Paused = true
+	deps.Config.Agents["scanner-3"] = own
+
+	s.propagateToReplicas("scanner", "")
+
+	if deps.Config.Agents["worker-2"].Paused {
+		t.Error("worker-2 took its paused base's pause")
+	}
+	if !deps.Config.Agents["scanner-3"].Paused {
+		t.Error("scanner-3 lost its own pause")
+	}
+}
+
+func TestPropagateToReplicas_ReviewHeadRestartedOnlyWhenLaunchChanges(t *testing.T) {
+	s, deps, mgr := replicaServer(t)
+	head := config.ReviewHead{Backend: "claude", Model: "haiku"}
+	scanner := deps.Config.Agents["scanner"]
+	scanner.Replicas = 1
+	scanner.ReviewHeads = []config.ReviewHead{head}
+	deps.Config.Agents["scanner"] = scanner
+	if err := deps.Config.ExpandAgentReplicas(); err != nil {
+		t.Fatalf("expand review heads: %v", err)
+	}
+	name := config.ReviewHeadAgentName("scanner", head, 1)
+	mgr.Runtime.ReconcileAgents(deps.Config.EnabledAgents())
+
+	s.propagateToReplicas("scanner", "opus")
+	if slices.Contains(mgr.restarted, name) {
+		t.Errorf("unchanged %s restarted; restarted = %v", name, mgr.restarted)
+	}
+
+	scanner = deps.Config.Agents["scanner"]
+	scanner.ReasoningEffort = "high"
+	deps.Config.Agents["scanner"] = scanner
+	s.propagateToReplicas("scanner", "")
+	if !slices.Contains(mgr.restarted, name) {
+		t.Errorf("changed %s not restarted; restarted = %v", name, mgr.restarted)
+	}
+	if got := deps.Config.Agents[name].Model; got != "haiku" {
+		t.Errorf("%s model = %q, want haiku", name, got)
 	}
 }

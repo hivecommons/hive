@@ -49,11 +49,15 @@ func (s *Server) propagateToReplicas(base, model string) {
 		return fmt.Sprintf("%q %q %d %d", ac.Model, ac.ReasoningEffort, ac.MaxContextTokens, ac.AutoCompactWindowTokens)
 	}
 	for name, ac := range cfg.Agents {
+		if ac.ReplicaOf == "" {
+			continue
+		}
+		// Expansion rebuilds every base's derived agents, not only this one's.
+		prevPaused[name] = ac.Paused
 		if ac.ReplicaOf != base {
 			continue
 		}
 		prevDerived[name] = true
-		prevPaused[name] = ac.Paused
 		prevLaunch[name] = launchSettings(name)
 	}
 	if !expands && len(prevDerived) == 0 {
@@ -66,15 +70,17 @@ func (s *Server) propagateToReplicas(base, model string) {
 
 	var derived []string
 	for name, ac := range cfg.Agents {
-		if ac.ReplicaOf != base {
+		if ac.ReplicaOf == "" {
 			continue
 		}
 		// A replica's pause is its own; expansion copies the base's.
-		if prevDerived[name] {
-			ac.Paused = prevPaused[name]
+		if paused, ok := prevPaused[name]; ok {
+			ac.Paused = paused
 			cfg.Agents[name] = ac
 		}
-		derived = append(derived, name)
+		if ac.ReplicaOf == base {
+			derived = append(derived, name)
+		}
 	}
 	sort.Strings(derived)
 	if s.deps.Governor != nil {
@@ -99,7 +105,9 @@ func (s *Server) propagateToReplicas(base, model string) {
 				s.logger.Info("replica keeps its pinned model", "agent", name, "base", base, "pinned_model", proc.PinnedModel)
 				continue
 			}
-			s.setReplicaModel(name, model)
+			if !s.setReplicaModel(name, model) {
+				continue
+			}
 		}
 		if agentHoldsNoSession(proc) {
 			continue
@@ -112,17 +120,19 @@ func (s *Server) propagateToReplicas(base, model string) {
 
 // setReplicaModel applies the base agent's new model to one replica, spelled
 // and validated for the replica's own effective backend (which a runtime
-// backend override can make differ from the base's).
-func (s *Server) setReplicaModel(name, model string) {
+// backend override can make differ from the base's). It reports whether the
+// model was applied.
+func (s *Server) setReplicaModel(name, model string) bool {
 	backend, _ := s.agentEffectiveBackendAndModel(name)
 	model, warning := canonicalizeModelForBackend(name, backend, model)
 	if err := s.validateModelForAgent(name, model); err != nil {
 		s.logger.Warn("base agent model not applied to replica", "agent", name, "error", err)
-		return
+		return false
 	}
 	if err := s.deps.AgentMgr.SetModelOverride(name, model); err != nil {
 		s.logger.Warn("failed to apply base agent model to replica", "agent", name, "error", err)
-		return
+		return false
 	}
 	s.noteModelIDNormalization(name, warning)
+	return true
 }
