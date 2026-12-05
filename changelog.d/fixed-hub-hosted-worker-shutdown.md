@@ -1,0 +1,1 @@
+- Hub shutdown now waits within its timeout for hosted pod health and label-backfill workers to stop before flushing alert state.

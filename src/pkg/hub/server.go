@@ -1153,7 +1153,8 @@ type HubServer struct {
 	upgradePauseMu       sync.Mutex // guards upgradePause + upgradePauseLoaded
 	upgradePauseObserver func(UpgradePauseEvent)
 	httpServer           *http.Server
-	httpMu               sync.Mutex // guards httpServer (Start runs in a goroutine; Shutdown races it)
+	hostedPodWorkersDone <-chan struct{}
+	httpMu               sync.Mutex // guards httpServer and hostedPodWorkersDone
 	clusters             map[string]ClusterConfig
 
 	// vanityHostServable overrides how the retroactive vanity-URL repair makes a
@@ -1930,15 +1931,28 @@ func (s *HubServer) Start(port int) error {
 		WriteTimeout: hubWriteTimeout,
 		IdleTimeout:  hubIdleTimeout,
 	}
-	// Start typically runs in its own goroutine while Shutdown is called
-	// from another; guard the handoff of the server handle.
+	// Publish the worker completion channel with the server so Shutdown can
+	// join both startup workers even if it races their launch.
+	done := make(chan struct{})
 	s.httpMu.Lock()
 	s.httpServer = srv
+	s.hostedPodWorkersDone = done
 	s.httpMu.Unlock()
-	go s.runHostedPodHealth()
-	// #21227: label pods of hosted hives whose Deployment template predates
-	// hive-id, so the pod-health poller's filtered list stops coming back empty.
-	go s.runHostedPodLabelBackfill()
+	go func() {
+		var workers sync.WaitGroup
+		workers.Add(2)
+		go func() {
+			defer workers.Done()
+			s.runHostedPodHealth()
+		}()
+		go func() {
+			defer workers.Done()
+			// #21227: label pods of hosted hives with older templates.
+			s.runHostedPodLabelBackfill()
+		}()
+		workers.Wait()
+		close(done)
+	}()
 	return srv.ListenAndServe()
 }
 
@@ -1946,22 +1960,28 @@ func (s *HubServer) Shutdown(timeout time.Duration) error {
 	// Join the registry save loop first, flushing any pending debounced write
 	// (#4774) — after this, no background registry I/O remains.
 	s.StopSaveLoop()
-	// Flush the reach history's final partial save interval (#3995) — the
-	// same durability courtesy the registry gets from its synchronous saves.
-	// Before the listener check: a server shut down before Start still owes
-	// its history a flush, and SaveNow is nil-safe and dirty-gated.
-	s.reachHistory.SaveNow()
-	// Flush fleet-alert bookkeeping so a hub roll does not forget it (#11826).
-	s.saveAlertState()
-	s.httpMu.Lock()
-	srv := s.httpServer
-	s.httpMu.Unlock()
-	if srv == nil {
-		return nil
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	return srv.Shutdown(ctx)
+	s.httpMu.Lock()
+	srv, workersDone := s.httpServer, s.hostedPodWorkersDone
+	s.httpMu.Unlock()
+	var err error
+	if srv != nil {
+		err = srv.Shutdown(ctx)
+	}
+	if workersDone != nil {
+		select {
+		case <-workersDone:
+		case <-ctx.Done():
+			if err == nil {
+				err = ctx.Err()
+			}
+		}
+	}
+	// Flush after the workers have stopped, including their alert updates.
+	s.reachHistory.SaveNow()
+	s.saveAlertState()
+	return err
 }
 
 func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
