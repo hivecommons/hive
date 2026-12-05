@@ -557,12 +557,27 @@ governor:
   #   agents:
   #     planner: T2                       # Capability tier: T1, T2, or T3
   #     ci-maintainer: T1
+  #   fallback_ladder:                    # Tried in order before stranding an agent when no probed provider has headroom
+  #     - backend: opencode
+  #       model: ""                       # Empty clears the agent's model override
+  #   fallback_hold_s: 3600               # Minimum time on the ladder, and since the own backend was last seen exhausted, before restore
+  #                                       # A hive restart forgets the ladder move: the agent stays on the target until changed by hand
+  #   auth_failover:                      # Validated at boot; does not switch any agent yet
+  #     enabled: false
+  #     grace_s: 600
+  #     recovery_cooldown_s: 1800
+  #     agents:
+  #       planner:                        # Must be a configured agent
+  #         - backend: opencode           # Must differ from the agent's configured backend
 
   labels:
     automerge: lgtm                     # Label applied by merger queue; default is lgtm
     # exempt: [do-not-merge]             # Labels that hide issues/PRs from agent queues
     # ready_for_review: ready-for-review # Gate label the hive applies instead of `hold` when its PR waits on review (#18468)
     # decision_needed: decision-needed   # Gate label the hive applies instead of `hold` when it needs a human decision
+    # priority_order:                   # Rank human-filed actionable issues by these labels, highest first, then oldest first (#21461); [] = off
+    #   - priority/critical-urgent
+    #   - priority/important-soon
     stage:                              # Hive-owned stage/NN-* pipeline labels (docs/labels-and-control-signals.md)
       enabled: true                     # One stage label per open issue/PR, plus author/* and the stage/stalled marker
       # stalled:                        # stage/stalled = "no activity"; never applied while the item waits on the hive (#12534)

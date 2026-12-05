@@ -184,7 +184,7 @@ func TestJobOptionsFromConfig(t *testing.T) {
 // the executor and silently run the kick on the hive node.
 func TestJobLauncherDefaultsToKubejob(t *testing.T) {
 	m := NewManager(map[string]config.AgentConfig{}, quietTestLogger(), ProjectContext{})
-	l := m.jobLauncherLocked(config.SandboxJobConfig{WorkspaceClaim: "hive-data"}, 0)
+	l := m.jobLauncherLocked(config.SandboxJobConfig{WorkspaceClaim: "hive-data"}, 0, "")
 	if l == nil {
 		t.Fatal("jobLauncherLocked returned nil")
 	}
@@ -199,7 +199,7 @@ func TestJobLauncherDefaultsToKubejob(t *testing.T) {
 func TestJobLauncherSetsDeadlineFromKickTimeout(t *testing.T) {
 	m := NewManager(map[string]config.AgentConfig{}, quietTestLogger(), ProjectContext{})
 	const kickTimeout = 20 * time.Minute
-	l, ok := m.jobLauncherLocked(config.SandboxJobConfig{WorkspaceClaim: "hive-data"}, kickTimeout).(*kubejob.Launcher)
+	l, ok := m.jobLauncherLocked(config.SandboxJobConfig{WorkspaceClaim: "hive-data"}, kickTimeout, "").(*kubejob.Launcher)
 	if !ok {
 		t.Fatal("jobLauncherLocked did not return a kubejob launcher")
 	}

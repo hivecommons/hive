@@ -249,7 +249,7 @@ func isApproveDecisionText(line string) bool {
 // label, the first option lifts it: `decide:approve` on an issue runs
 // RecordOperatorIssueDecision, the audited path that removes the park
 // label and tells the stage engine the park lifted.
-func delegatedStuckOptions(in delegatedecision.Input, d delegatedecision.Decision, mergerRole bool, why string) []StageTrackerDecisionOption {
+func delegatedStuckOptions(in delegatedecision.Input, d delegatedecision.Decision, mergerRole bool, why string, authorLabels config.AuthorLabelsConfig) []StageTrackerDecisionOption {
 	var opts []StageTrackerDecisionOption
 	if why == delegatedecision.GlossaryParkLabelStuck {
 		opts = append(opts,
@@ -265,16 +265,24 @@ func delegatedStuckOptions(in delegatedecision.Input, d delegatedecision.Decisio
 	if in.Kind == delegatedecision.KindPR {
 		opts = append(opts,
 			StageTrackerDecisionOption{Action: decisionActionCloseSuperseded, Label: "Close as superseded", Enabled: true},
-			StageTrackerDecisionOption{Action: decisionActionDirection, Label: "Send back for a new commit", Enabled: true})
+			// Without an agent to carry it, a direction is comment-only and
+			// re-stalls (#21557).
+			decisionOption(decisionActionDirection, "Send back for a new commit", delegatedecision.DirectionCarrier(in, authorLabels.Names()), decisionWhyNoDirectionCarrier))
 	} else {
 		opts = append(opts, StageTrackerDecisionOption{Action: decisionActionDirection, Label: "Give direction", Enabled: true})
 	}
 	return opts
 }
 
+// optionLabels names the options in the toast and follow-up text. A send
+// back the hive cannot carry is named as the GitHub route instead.
 func optionLabels(opts []StageTrackerDecisionOption) []string {
 	out := make([]string, 0, len(opts))
 	for _, o := range opts {
+		if o.Action == decisionActionDirection && !o.Enabled {
+			out = append(out, "Leave a changes-requested review on GitHub")
+			continue
+		}
 		out = append(out, o.Label)
 	}
 	return out

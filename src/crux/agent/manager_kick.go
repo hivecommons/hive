@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -137,7 +138,15 @@ func (m *Manager) sendKick(name, message, trigger string) (err error) {
 	span.SetAttributes(attribute.String("agent.name", role))
 
 	if m.agentSandboxEnabledLocked(agent) {
-		return m.startSandboxKickLocked(agent, message)
+		err := m.startSandboxKickLocked(agent, message)
+		if errors.Is(err, errSandboxAtCapacity) {
+			// At the hive-wide workspace cap: queue rather than let /data
+			// accumulate another sandbox tree (#21499). The queue pump starts
+			// this kick when a slot frees.
+			_, qerr := m.enqueueKickLocked(agent.Name, "", message)
+			return qerr
+		}
+		return err
 	}
 
 	if agent.State != StateRunning {

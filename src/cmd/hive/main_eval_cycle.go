@@ -1097,6 +1097,9 @@ func runEvalCycle(
 			logger.Info("review swarm kick suppressed by governor gate", "agent", k.Agent, "pr", k.PRRef)
 			continue
 		}
+		// Advisory complexity delta for the head (hivecommons/hive#21516):
+		// both the reviewer and the author kick show it. Never blocks a kick.
+		k.Message = scheduler.PrimeComplexityDelta(k.Message, ghClient.ReviewComplexityDelta(k.Repo, k.Number, k.HeadSHA))
 		messages = append(messages, scheduler.KickMessage{Agent: k.Agent, Message: k.Message, IssueRefs: []string{k.PRRef}})
 		reviewKickByMessage[k.Agent+"\x00"+k.Message] = k
 	}
