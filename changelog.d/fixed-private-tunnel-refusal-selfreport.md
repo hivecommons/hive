@@ -1,0 +1,1 @@
+- The proxy refusing a CONNECT or transparent tunnel to a private address is no longer self-reported as a fleet defect. The refusal itself is unchanged, stays in local logs and still counts as a proxy violation. (#21308)
