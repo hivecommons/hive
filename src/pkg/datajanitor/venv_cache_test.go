@@ -132,3 +132,47 @@ func itoaTest(n int) string {
 	}
 	return string(rune('0'+n/10)) + string(rune('0'+n%10))
 }
+
+// TestSelectVenvCacheEdgeInputs covers the rule's guards: no cache dir, a
+// missing dir, a dir that is a file, stray non-directory entries and a
+// cancelled context.
+func TestSelectVenvCacheEdgeInputs(t *testing.T) {
+	if got := selectVenv(t, newVenvSelector(t, Settings{DataRoot: t.TempDir()})); len(got) != 0 {
+		t.Fatalf("empty cache dir selected %v", got)
+	}
+
+	missing := DefaultSettings(t.TempDir())
+	missing.VenvCacheDir = filepath.Join(missing.DataRoot, "cache", "missing")
+	if got := selectVenv(t, newVenvSelector(t, missing)); len(got) != 0 {
+		t.Fatalf("missing cache dir selected %v", got)
+	}
+
+	asFile := DefaultSettings(t.TempDir())
+	asFile.VenvCacheDir = filepath.Join(asFile.DataRoot, "cache-file")
+	if err := os.MkdirAll(filepath.Dir(asFile.VenvCacheDir), 0o770); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(asFile.VenvCacheDir, []byte("x"), 0o660); err != nil {
+		t.Fatal(err)
+	}
+	if got := selectVenv(t, newVenvSelector(t, asFile)); len(got) != 0 {
+		t.Fatalf("file cache dir selected %v", got)
+	}
+
+	s := venvSettings(t, 0, 0, 0)
+	makeVenvEntry(t, s.VenvCacheDir, "entry", time.Now())
+	if err := os.WriteFile(filepath.Join(s.VenvCacheDir, "stray"), []byte("x"), 0o660); err != nil {
+		t.Fatal(err)
+	}
+	if got := selectVenv(t, newVenvSelector(t, s)); len(got) != 0 {
+		t.Fatalf("stray file or under-cap entry selected %v", got)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var emitted []string
+	newVenvSelector(t, s).selectVenvCache(ctx, func(c candidate) { emitted = append(emitted, c.path) })
+	if len(emitted) != 0 {
+		t.Fatalf("cancelled run selected %v", emitted)
+	}
+}
