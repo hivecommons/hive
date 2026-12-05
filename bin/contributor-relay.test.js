@@ -328,6 +328,7 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
   const tmpDir = fs.mkdtempSync(path.join(scratchRoot, 'relay-test-'));
   process.env.HIVE_TASK_FILE = path.join(tmpDir, 'contributor-task.json');
   process.env.HIVE_GH_TOKEN_CACHE = path.join(tmpDir, 'gh-token.cache');
+  process.env.HIVE_CONTRIBUTOR_FOOTER_FILE = path.join(tmpDir, 'footer');
   // Point the headless status file at the test's tmp dir so probe writes don't
   // clobber a real one and can be asserted on.
   const headlessStatusFile = statusFile || path.join(tmpDir, 'headless-status.json');
@@ -14364,6 +14365,68 @@ const FIX_PR_TASK = (id, extra = {}) => ({
   repo: 'foo/bar', number: 99, title: 'red pr', url: 'https://github.com/foo/bar/pull/99',
   fix_prs: [{ repo: 'foo/bar', number: 99, head_sha: 'abc', failing_checks: ['build'] }],
   prompt: 'Fix PR foo/bar#99 on its existing branch', ...extra,
+});
+
+test('footer setting follows interactive assignments and preemptions without leaking across hubs', () => {
+  const relay = loadRelay({ env: { ...MULTI_HUB_ENV, HIVE_MAX_PARALLEL_FIXES: '0', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
+  const log = console.log; console.log = () => {};
+  try {
+    const [hubA, hubB] = relay.getHubs();
+    const footer = path.join(relay.__tmpDir, 'footer');
+    const value = () => fs.readFileSync(footer, 'utf8').trim();
+    relay.setCliReady(true);
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'issue-a', kind: 'issue', repo: 'foo/bar', number: 1, title: 'primary', plain_text_agent_footer: true }), hubA);
+    assert.strictEqual(value(), 'true');
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix-b', { mode: 'preempt' })), hubB);
+    assert.strictEqual(value(), 'false', 'missing fix setting means false, not the primary hub setting');
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix-c', { mode: 'preempt', plain_text_agent_footer: true })), hubB);
+    assert.strictEqual(value(), 'false', 'a deferred fix must not change the active fix');
+    relay.scanPaneForFixMarkers([`${relay.FIX_PR_DONE_MARKER} fix-b`]);
+    assert.strictEqual(value(), 'true', 'the deferred fix gets its own setting');
+    const sendsBeforeResume = relay.__tmuxSends().length;
+    relay.scanPaneForFixMarkers([`${relay.FIX_PR_DONE_MARKER} fix-c`]);
+    assert.strictEqual(value(), 'true', 'the primary setting is restored');
+    assert.ok(relay.__tmuxSends().slice(sendsBeforeResume).some(s => s.includes('fix interrupt is settled') && s.includes('Resume foo/bar#1')));
+    relay.handleMessage(JSON.stringify({ type: 'task_revoke', task_id: 'issue-a', reason: 'test' }), hubA);
+    assert.ok(!fs.existsSync(footer), 'revocation clears the session setting');
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'issue-next', kind: 'issue', repo: 'foo/bar', number: 2, title: 'next' }), hubA);
+    assert.strictEqual(value(), 'false', 'an older hub without the field defaults to false');
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('footer setting is isolated for headless and parallel children', () => {
+  const relay = loadRelay({ backend: 'claude', mode: 'headless', env: { ...MULTI_HUB_ENV, HIVE_MAX_PARALLEL_FIXES: '1', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' }, execFileResult: { defer: true } });
+  const log = console.log; console.log = () => {};
+  try {
+    const [hubA, hubB] = relay.getHubs();
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'headless', kind: 'issue', repo: 'foo/bar', number: 1, title: 'primary', plain_text_agent_footer: true }), hubA);
+    const primary = relay.__execFileCalls.find(c => c.bin === 'claude');
+    assert.strictEqual(primary.opts.env.HIVE_PLAIN_TEXT_AGENT_FOOTER, 'true');
+    assert.strictEqual(primary.opts.env.HIVE_CONTRIBUTOR_FOOTER_MODE, 'environment');
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('parallel')), hubB);
+    const fix = relay.__execFileCalls.filter(c => c.bin === 'claude').at(-1);
+    assert.notStrictEqual(fix, primary);
+    assert.strictEqual(fix.opts.env.HIVE_PLAIN_TEXT_AGENT_FOOTER, 'false');
+    assert.strictEqual(fix.opts.env.HIVE_CONTRIBUTOR_FOOTER_MODE, 'environment');
+    assert.strictEqual(primary.opts.env.HIVE_PLAIN_TEXT_AGENT_FOOTER, 'true');
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('footer setting and interrupt state clear when the primary is revoked during preemption', () => {
+  const relay = loadRelay({ env: { ...MULTI_HUB_ENV, HIVE_MAX_PARALLEL_FIXES: '0', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
+  const log = console.log; console.log = () => {};
+  try {
+    const [hubA, hubB] = relay.getHubs();
+    const sent = [];
+    hubB.ws = { readyState: 1, send: p => sent.push(JSON.parse(p)) };
+    relay.setCliReady(true);
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'primary', kind: 'issue', repo: 'foo/bar', number: 1, title: 'primary', plain_text_agent_footer: true }), hubA);
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix', { mode: 'preempt' })), hubB);
+    relay.handleMessage(JSON.stringify({ type: 'task_revoke', task_id: 'primary', reason: 'test' }), hubA);
+    assert.strictEqual(relay.fixPRState().preempting, null);
+    assert.ok(sent.some(m => m.type === 'task_failed' && m.task_id === 'fix'));
+    assert.ok(!fs.existsSync(path.join(relay.__tmpDir, 'footer')));
+  } finally { console.log = log; teardown(relay); }
 });
 
 test('#12436 relay advertises fix_pr_interrupt_v1, and parallel_sessions only with a headless backend', () => {

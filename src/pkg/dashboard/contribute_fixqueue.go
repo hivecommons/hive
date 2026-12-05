@@ -456,6 +456,7 @@ func (h *ContributeWSHub) sendFixTask(c *ContributorConnection, user string, d *
 		Repo: assign.Repo, Number: assign.Number, Title: assign.Title, URL: assign.URL,
 		Forge: repoScopeDefaultForge, Host: h.assignmentHost(),
 		FixPRs: prs, Prompt: fixPRInstruction(prs, d.Mode),
+		PlainTextAgentFooter: h.plainTextAgentFooter(),
 	}
 	if h.fixDispatched != nil {
 		h.fixDispatched(c, msg)

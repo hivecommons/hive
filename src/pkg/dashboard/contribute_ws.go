@@ -602,6 +602,8 @@ type WSMessage struct {
 	ForgeLogin string   `json:"forge_login,omitempty"`
 	Labels     []string `json:"labels,omitempty"`
 	Prompt     string   `json:"prompt,omitempty"`
+	// PlainTextAgentFooter is the assigning hub's setting for this task.
+	PlainTextAgentFooter bool `json:"plain_text_agent_footer,omitempty"`
 	// Requirements carries the hub-derived task-side capability requirements
 	// used by #2547 routing. Additive and advisory: older relays ignore it, and
 	// enforcement already happened server-side before assignment.

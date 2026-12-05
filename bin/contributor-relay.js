@@ -41,7 +41,7 @@ const fs = require('fs');
 const path = require('path');
 const http = require('http');
 const https = require('https');
-const { randomUUID } = require('crypto');
+const { randomUUID, createHash } = require('crypto');
 const DEFAULT_NEEDS_DECISION_LABEL = 'needs-decision';
 const {
   parsePiModelSelection,
@@ -143,6 +143,30 @@ const AGENT_CWD = (process.env.HIVE_AGENT_CWD || '').trim();
 // restart must reuse that exact posture instead of deriving container defaults.
 const ENTRYPOINT_LAUNCH_CMD = (process.env.AGENT_LAUNCH_CMD || '').trim();
 const TMUX_SESSION = process.env.HIVE_AGENT_SESSION || 'contributor';
+// Interactive CLIs outlive individual assignments, so their inherited
+// environment cannot carry a per-task setting. The wrapper reads this
+// session-scoped file on each invocation; one-shot children use their own env.
+const FOOTER_FILE = process.env.HIVE_CONTRIBUTOR_FOOTER_FILE || path.join(
+  '/tmp', `hive-contributor-footer-${process.getuid()}-${createHash('sha256').update(TMUX_SESSION).digest('hex')}`
+);
+function writeTaskFooter(task) {
+  const tmp = `${FOOTER_FILE}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(tmp, task && task.plain_text_agent_footer === true ? 'true\n' : 'false\n', { mode: 0o600 });
+    fs.renameSync(tmp, FOOTER_FILE);
+    return true;
+  } catch (e) {
+    try { fs.unlinkSync(tmp); } catch (_) {}
+    try { fs.unlinkSync(FOOTER_FILE); } catch (_) {}
+    console.error(`Cannot update contributor footer setting: ${e.message}`);
+    return false;
+  }
+}
+function clearTaskFooter() {
+  try { fs.unlinkSync(FOOTER_FILE); } catch (_) {}
+}
+// A previous relay may have died without cleanup.
+clearTaskFooter();
 // The GitHub login this contributor pushes and opens PRs as — exported by
 // contributor-agent.sh, which defaults it to the literal string "unknown" when
 // registration did not supply one. Used to decide whether a PR seen in the pane
@@ -3581,11 +3605,16 @@ const NO_MODEL_FLAG_BACKENDS = ['goose', 'bob', 'openhands'];
 // Backends that take their model from the environment rather than argv get it
 // mapped here from the canonical AGENT_MODEL. An explicit LLM_MODEL already in
 // the environment wins, so an operator can still pin it directly.
-function headlessChildEnv() {
+function headlessChildEnv(task) {
+  let env = process.env;
   if (BACKEND === 'openhands' && MODEL && !process.env.LLM_MODEL) {
-    return { ...process.env, LLM_MODEL: MODEL };
+    env = { ...env, LLM_MODEL: MODEL };
   }
-  return process.env;
+  if (task) {
+    env = { ...env, HIVE_CONTRIBUTOR_FOOTER_MODE: 'environment',
+      HIVE_PLAIN_TEXT_AGENT_FOOTER: task.plain_text_agent_footer === true ? 'true' : 'false' };
+  }
+  return env;
 }
 
 // agy (Google's Antigravity CLI) REQUIRES --effort whenever --model is given:
@@ -4776,7 +4805,7 @@ function spawnParallelFix(msg, hub) {
   if (timeout.unref) timeout.unref();
   let child;
   try {
-    child = spawn(bin, args, { stdio: ['pipe', 'pipe', 'pipe'], cwd: fs.existsSync(dir) ? dir : TASK_WORKSPACE_DIR, env: headlessChildEnv() });
+    child = spawn(bin, args, { stdio: ['pipe', 'pipe', 'pipe'], cwd: fs.existsSync(dir) ? dir : TASK_WORKSPACE_DIR, env: headlessChildEnv(msg) });
   } catch (e) {
     finish(false, `spawn failed: ${e.message}`);
     return;
@@ -4799,6 +4828,11 @@ function spawnParallelFix(msg, hub) {
 // its work and fix the PR first. The primary lease is untouched; completion
 // of the fix is read back from the pane markers.
 function preemptInteractiveSession(msg, hub) {
+  if (!writeTaskFooter(msg)) {
+    sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'Cannot update contributor footer setting', failure_kind: 'environment' });
+    if (currentTask) failCurrentTask('Cannot restore contributor footer setting', { kind: 'environment' });
+    return;
+  }
   preemptingFix = msg;
   Object.defineProperty(preemptingFix, '_hub', { value: hub, enumerable: false, writable: true, configurable: true });
   sendTo(hub, { type: 'task_accepted', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen });
@@ -4809,7 +4843,7 @@ function preemptInteractiveSession(msg, hub) {
     `2. ${resolveTaskPrompt(msg).trim()}`,
     `3. When the fix is pushed, print exactly this line on its own: ${FIX_PR_DONE_MARKER} ${msg.task_id}`,
     `   If you cannot fix it, print exactly: ${FIX_PR_FAILED_MARKER} ${msg.task_id} <short reason>`,
-    `4. Then resume ${parked} where you left off.`,
+    `4. Wait for the relay to tell you to resume ${parked}; do not resume immediately after printing the marker.`,
   ].join('\n');
   console.log(`fix-pr ${fixPRLabel(msg)}: preempting the primary task (no parallel capacity)`);
   tmuxSendKeys(prompt);
@@ -4842,6 +4876,11 @@ function settlePreemptingFix(ok, reason) {
   const fix = preemptingFix;
   if (!fix) return;
   preemptingFix = null;
+  if (currentTask && !writeTaskFooter(currentTask)) {
+    failCurrentTask('Cannot restore contributor footer setting', { kind: 'environment' });
+  } else if (!currentTask) {
+    clearTaskFooter();
+  }
   const hub = fix._hub || currentTaskHub() || hubs[activeHubIndex];
   if (ok) {
     sendTo(hub, { type: 'task_complete', seq: nextSeq(), task_id: fix.task_id, task_gen: fix.task_gen, result: 'completed', summary: `fix-pr ${fixPRLabel(fix)}: agent reported the fix pushed (preempt mode)` });
@@ -4856,6 +4895,9 @@ function settlePreemptingFix(ok, reason) {
       preemptInteractiveSession(next.task, next.hub);
       break;
     }
+  }
+  if (currentTask && !preemptingFix) {
+    tmuxSendKeys(`The fix interrupt is settled. Resume ${sanitizeHubText(currentTask.repo)}#${currentTask.number} now.`);
   }
 }
 
@@ -4922,7 +4964,7 @@ function runHeadlessTask(task) {
   headlessChild = spawn(bin, args, {
     stdio: ['pipe', 'pipe', 'pipe'],
     cwd: TASK_WORKSPACE_DIR,
-    env: headlessChildEnv(),
+    env: headlessChildEnv(task),
   });
   if (headlessChild.stdout) headlessChild.stdout.on('data', chunk => output.append(chunk));
   if (headlessChild.stderr) headlessChild.stderr.on('data', chunk => output.append(chunk));
@@ -7389,6 +7431,15 @@ function stopAgentForTaskExit(opts) {
   // Step 1, always — even when the pane is deliberately left alone. A task
   // that is no longer ours must not keep its credential under any branch.
   dropTaskCredential();
+  clearTaskFooter();
+  if (preemptingFix) {
+    const fix = preemptingFix;
+    preemptingFix = null;
+    sendTo(fix._hub || currentTaskHub() || hubs[activeHubIndex], {
+      type: 'task_failed', seq: nextSeq(), task_id: fix.task_id, task_gen: fix.task_gen,
+      reason: `Primary session ended during preempting fix: ${reason}`,
+    });
+  }
   if (skipCLI) {
     // The caller already stopped the agent, so the tree is quiescent.
     preserveTaskLeftovers(task, reason);
@@ -9885,6 +9936,10 @@ function handleMessage(data, hub) {
         try { fs.unlinkSync(GH_TOKEN_CACHE); } catch (_) {}
       }
       currentTask = msg;
+      if (CONTRIBUTOR_MODE !== MODE_HEADLESS && !writeTaskFooter(msg)) {
+        failCurrentTask('Cannot update contributor footer setting', { kind: 'environment' });
+        break;
+      }
       currentTaskStartedAt = new Date().toISOString();
       // #6908: assignment is where a hub grants authority over a repo, so this
       // is where the review cycle's scope is earned. Recorded before anything
@@ -10348,6 +10403,7 @@ process.on('SIGUSR1', handleProfileSwitchSignal);
 process.on('exit', () => {
   try { fs.unlinkSync(GH_TOKEN_CACHE); } catch (_) {}
   try { fs.unlinkSync(FORGEJO_TOKEN_CACHE); } catch (_) {}
+  clearTaskFooter();
 });
 
 // Test hook: when HIVE_RELAY_TEST_MODE=1 the relay exposes its internals and

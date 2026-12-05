@@ -1704,7 +1704,8 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 		// #2568 TaskGen lease token, and no credential, so nothing an agent could act
 		// on is authenticated until the task's source has been accepted under the
 		// operator/contributor policy.
-		Prompt: prompt,
+		Prompt:               prompt,
+		PlainTextAgentFooter: h.plainTextAgentFooter(),
 		// The chosen issue's own labels — the Labels envelope field was declared
 		// but never populated, so a client reading it got nothing (kubestellar/
 		// hive#2393 item 8). Carried on the candidate from the scan above.
