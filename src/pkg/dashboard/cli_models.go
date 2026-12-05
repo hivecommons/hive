@@ -1016,7 +1016,7 @@ func (s *Server) queryCLIModels(backend string) cliModelResult {
 	case ompBackendID:
 		r = s.discoverOmpModels()
 	case opencodeBackendID:
-		r = s.discoverOpencodeModels()
+		r = s.discoverOpencodeModels(execOpencodeModelsProbe)
 	case bobBackendID:
 		// bob picks its own model and exposes no catalog, so there is nothing
 		// to discover. The single auto sentinel is authoritative (not a
