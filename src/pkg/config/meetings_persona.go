@@ -76,6 +76,11 @@ const (
 	// substantive turns a design request sees
 	// (meetings.persona.design_context_turns).
 	DefaultMeetingsPersonaDesignContextTurns = 12
+	// DefaultMeetingsPersonaDesignThreadIdleS is how long after a design
+	// turn the conversation still counts as the active design thread
+	// (meetings.persona.design_thread_idle_s). Past it, a later question is
+	// a new request, not a design follow-up.
+	DefaultMeetingsPersonaDesignThreadIdleS = 180
 	// DefaultMeetingsPersonaGapsEnabled turns the unanswered-question
 	// feedback loop on by default.
 	DefaultMeetingsPersonaGapsEnabled = true
@@ -351,13 +356,17 @@ const (
 	// MeetingsPersonaDesignContextTurnsEnv sets how many recent substantive
 	// turns a design request sees (meetings.persona.design_context_turns).
 	MeetingsPersonaDesignContextTurnsEnv = "HIVE_MEETINGS_PERSONA_DESIGN_CONTEXT_TURNS"
-	MeetingsPersonaPer10mEnv             = "HIVE_MEETINGS_PERSONA_UNPROMPTED_PER_10M"
-	MeetingsPersonaMinGapEnv             = "HIVE_MEETINGS_PERSONA_UNPROMPTED_MIN_GAP_S"
-	MeetingsPersonaPerMeetingEnv         = "HIVE_MEETINGS_PERSONA_UNPROMPTED_PER_MEETING"
-	MeetingsPersonaAnswerWaitEnv         = "HIVE_MEETINGS_PERSONA_UNPROMPTED_ANSWER_WAIT_S"
-	MeetingsPersonaMinConfEnv            = "HIVE_MEETINGS_PERSONA_UNPROMPTED_MIN_CONFIDENCE"
-	MeetingsPersonaQueueDepthEnv         = "HIVE_MEETINGS_PERSONA_UNPROMPTED_QUEUE_DEPTH"
-	MeetingsPersonaStaleEnv              = "HIVE_MEETINGS_PERSONA_UNPROMPTED_STALE_S"
+	// MeetingsPersonaDesignThreadIdleEnv sets how long (seconds) after a
+	// design turn the thread still counts as active
+	// (meetings.persona.design_thread_idle_s).
+	MeetingsPersonaDesignThreadIdleEnv = "HIVE_MEETINGS_PERSONA_DESIGN_THREAD_IDLE_S"
+	MeetingsPersonaPer10mEnv           = "HIVE_MEETINGS_PERSONA_UNPROMPTED_PER_10M"
+	MeetingsPersonaMinGapEnv           = "HIVE_MEETINGS_PERSONA_UNPROMPTED_MIN_GAP_S"
+	MeetingsPersonaPerMeetingEnv       = "HIVE_MEETINGS_PERSONA_UNPROMPTED_PER_MEETING"
+	MeetingsPersonaAnswerWaitEnv       = "HIVE_MEETINGS_PERSONA_UNPROMPTED_ANSWER_WAIT_S"
+	MeetingsPersonaMinConfEnv          = "HIVE_MEETINGS_PERSONA_UNPROMPTED_MIN_CONFIDENCE"
+	MeetingsPersonaQueueDepthEnv       = "HIVE_MEETINGS_PERSONA_UNPROMPTED_QUEUE_DEPTH"
+	MeetingsPersonaStaleEnv            = "HIVE_MEETINGS_PERSONA_UNPROMPTED_STALE_S"
 	// MeetingsPersonaGapsEnabledEnv turns the unanswered-question feedback
 	// loop off or on (meetings.persona.gaps.enabled, default on).
 	MeetingsPersonaGapsEnabledEnv = "HIVE_MEETINGS_PERSONA_GAPS_ENABLED"
@@ -436,6 +445,10 @@ type MeetingsPersonaConfig struct {
 	// DesignContextTurns is how many recent substantive turns a design
 	// request sees (meetings.persona.design_context_turns).
 	DesignContextTurns int `yaml:"design_context_turns,omitempty" json:"design_context_turns,omitempty"`
+	// DesignThreadIdleS is how long after a design turn the conversation
+	// still counts as the active design thread
+	// (meetings.persona.design_thread_idle_s).
+	DesignThreadIdleS int `yaml:"design_thread_idle_s,omitempty" json:"design_thread_idle_s,omitempty"`
 	// Gaps is the unanswered-question feedback loop: a question the persona
 	// cannot answer is recorded as a knowledge gap and filed as work that
 	// fills it.
@@ -629,6 +642,10 @@ type ResolvedMeetingsPersona struct {
 	// DesignContextTurns is how many recent substantive turns a design
 	// request sees (meetings.persona.design_context_turns).
 	DesignContextTurns int
+	// DesignThreadIdleS is how long after a design turn the thread still
+	// counts as active, in seconds
+	// (meetings.persona.design_thread_idle_s).
+	DesignThreadIdleS int
 	// Gaps is the effective unanswered-question feedback loop.
 	Gaps ResolvedMeetingsPersonaGaps
 	// Improve is the effective continual-improvement loop settings.
@@ -743,6 +760,8 @@ func (p MeetingsPersonaConfig) Resolve() ResolvedMeetingsPersona {
 		WeatherSlotS: meetingsEnvInt(MeetingsPersonaWeatherSlotEnv, p.WeatherSlotS, DefaultMeetingsPersonaWeatherSlotS),
 		DesignContextTurns: meetingsEnvInt(MeetingsPersonaDesignContextTurnsEnv, p.DesignContextTurns,
 			DefaultMeetingsPersonaDesignContextTurns),
+		DesignThreadIdleS: meetingsEnvInt(MeetingsPersonaDesignThreadIdleEnv, p.DesignThreadIdleS,
+			DefaultMeetingsPersonaDesignThreadIdleS),
 		Gaps: ResolvedMeetingsPersonaGaps{
 			Enabled: func() bool {
 				if v, ok := parseBoolEnv(MeetingsPersonaGapsEnabledEnv); ok {
@@ -887,6 +906,9 @@ func (p MeetingsPersonaConfig) Validate() error {
 	}
 	if p.DesignContextTurns < 0 {
 		return fmt.Errorf("meetings.persona.design_context_turns must not be negative (got %d)", p.DesignContextTurns)
+	}
+	if p.DesignThreadIdleS < 0 {
+		return fmt.Errorf("meetings.persona.design_thread_idle_s must not be negative (got %d)", p.DesignThreadIdleS)
 	}
 	if repo := r.Gaps.IssueRepo; repo != "" && strings.Count(repo, "/") != 1 {
 		return fmt.Errorf("meetings.persona.gaps.issue_repo %q is not owner/repo", repo)
