@@ -147,11 +147,13 @@
     .ham-head-main { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: var(--sp-3); min-width: 0; }
     .ham-head-main > .ham-badge { flex: 0 1 auto; }
     /* The title fills whatever is left of the first line beside its chips
-       (flex-basis 0) and only wraps its own words when there is no room;
+       (flex-basis 0) and keeps a 12ch floor so the chip line wraps below it
+       instead of squeezing it to a sliver (hivecommons/hive#21481); it stays
+       one line with an ellipsis, the full title riding its title= tooltip;
        with a max-content basis (flex: 0 1 auto) a wrapping flex container
        drops the whole title onto a second line as soon as it cannot fit
        entirely, even with half the row free (hivecommons/hive#16454). */
-    .ham-head-main > .ham-title { flex: 1 1 0; min-width: 0; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+    .ham-head-main > .ham-title { flex: 1 1 0; min-width: 12ch; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .ham-head-pr .ham-pr-title { flex: 1 1 0; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
     .ham-head-pr .ham-pr-ref, .ham-head-pr .ham-pr-line { flex-wrap: wrap; overflow: visible; }
     .ham-pr-ref { display: inline-flex; align-items: center; gap: var(--sp-2); min-width: 0; max-width: 100%; overflow: hidden; color: var(--muted); text-decoration: none; font-size: var(--fs-xs); }
