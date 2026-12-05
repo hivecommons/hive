@@ -147,6 +147,11 @@ type Settings struct {
 	// DesignTurns is how many recent substantive turns a design request
 	// sees (meetings.persona.design_context_turns).
 	DesignTurns int
+	// DesignThreadIdle is how long after a design turn the conversation
+	// still counts as the active design thread
+	// (meetings.persona.design_thread_idle_s). Past it, a later question is
+	// a new request and stale design notes are never cited.
+	DesignThreadIdle time.Duration
 }
 
 // Engine timing defaults beyond the persona config.
@@ -188,6 +193,7 @@ func SettingsFrom(p config.ResolvedMeetingsPersona) Settings {
 		OneOnOne:          p.OneOnOne,
 		WeatherSlot:       time.Duration(p.WeatherSlotS) * time.Second,
 		DesignTurns:       p.DesignContextTurns,
+		DesignThreadIdle:  time.Duration(p.DesignThreadIdleS) * time.Second,
 	}
 }
 
@@ -230,6 +236,12 @@ func (s Settings) withDefaults() Settings {
 	}
 	if s.DesignTurns <= 0 {
 		s.DesignTurns = DefaultDesignContextTurns
+	}
+	if s.DesignThreadIdle <= 0 {
+		s.DesignThreadIdle = d.DesignThreadIdle
+	}
+	if s.DesignThreadIdle <= 0 {
+		s.DesignThreadIdle = DefaultDesignThreadIdle
 	}
 	return s
 }
@@ -346,6 +358,11 @@ type Engine struct {
 	// weather is the pending weather question waiting for its place
 	// (direct_weather.go).
 	weather weatherSlot
+	// weatherThread is the place of the weather exchange in progress, so a
+	// follow-up ("what about the weekend") or a correction ("actually make
+	// that Carmel, New York") is answered for the same place
+	// (direct_weather.go).
+	weatherThread weatherThread
 	// design is the meeting's design conversation: its recent turns and
 	// running notes (design.go).
 	design designState

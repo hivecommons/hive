@@ -9422,6 +9422,14 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
     </div>
     <button type="button" class="hv-btn btn-primary gh-app-btn" data-action="gh1">Fix in Projects</button>
   </div>
+  <div id="gh-reach-banner" class="gh-app-install-banner" role="alert" hidden>
+    <span class="fs-2xl">&#128268;</span>
+    <div class="gh-app-body">
+      <div class="gh-app-title">GitHub unreachable &mdash; scans paused</div>
+      <div class="gh-app-desc" id="gh-reach-banner-desc"></div>
+      <div class="gh-app-desc" id="gh-reach-banner-detail"></div>
+    </div>
+  </div>
   <div id="pr-gate-banner" class="gh-app-install-banner perm-issue" hidden>
     <span class="fs-2xl">&#9888;&#65039;</span>
     <div class="gh-app-body">
@@ -25403,7 +25411,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         if (typeof stageTrackerNativeQueueSync === 'function') stageTrackerNativeQueueSync(null, [], nowMs, '');
         if (typeof stageTrackerExecutionSync === 'function') stageTrackerExecutionSync(null, nowMs);
         stageTrackerSidebarCountsUnknown();
-        setIfChanged(el, '<div class="ham-empty">Waiting for the first scan…</div>');
+        const waitReason = typeof githubReachabilityWaitReason === 'function' ? githubReachabilityWaitReason() : '';
+        setIfChanged(el, '<div class="ham-empty">' + (waitReason ? escapeHtml(waitReason) : 'Waiting for the first scan…') + '</div>');
         return;
       }
       const f = _stageTrackerFilter = stageTrackerNormalizeFilter(_stageTrackerFilter);
@@ -34756,10 +34765,18 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         var guideTip = a.onboarding ? '<div class="onboarding-guide-tip">' + onboardingGuideTipHtml(a.guideStep || 'github-app') + '</div>' : '';
         return '<div style="background:' + bg + ';border:1px solid ' + border + ';border-radius:8px;padding:var(--sp-5) var(--sp-6);margin-bottom:var(--sp-4);display:flex;align-items:center;gap:10px;font-size:0.85rem">'
           + '<span style="font-size:1.3rem">⚠️</span>'
-          + '<span style="color:' + textColor + ';flex:1">' + linkifyGitHubRefs(a.message, window._githubBaseUrl) + guideTip + '</span>'
+          + '<span style="color:' + textColor + ';flex:1">' + linkifyGitHubRefs(a.message, window._githubBaseUrl) + guideTip + (alertID === 'data-janitor-size-guard' ? '<span data-janitor-stuck></span>' : '') + '</span>'
           + dismiss
           + '</div>';
       }).join('');
+      var guard = window._lastStatus && window._lastStatus.data_janitor && window._lastStatus.data_janitor.size_guard;
+      var detail = banner.querySelector('[data-janitor-stuck]');
+      if (detail && guard && guard.stuck) {
+        var dirs = Array.isArray(guard.top_dirs) ? guard.top_dirs.slice(0, 3) : [];
+        detail.textContent = ' Cleanup is stuck.' + (dirs.length ? ' Largest directories: ' + dirs.map(function(d) {
+          return d.path + ' (' + d.files + ' files, ' + d.rule + (d.partial ? ', partial' : '') + ')';
+        }).join('; ') + '.' : '');
+      }
       stopSystemAlertLinkClicks(banner);
     }
 
@@ -34858,6 +34875,50 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
     }
 
+    /* "GitHub unreachable, scans paused": the status payload's
+       githubReachability object is present only while the hive cannot reach
+       its GitHub host (or mint an installation token) for N consecutive
+       governor ticks. It is a network/egress problem, so the banner says
+       what will not help. Text is set with textContent only. */
+    var GH_REACH_STATE = 'github_unreachable';
+    var GH_REACH_TIME_FORMAT = { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' };
+
+    function githubReachabilityOf(data) {
+      var r = data && data.githubReachability;
+      return r && r.state === GH_REACH_STATE ? r : null;
+    }
+
+    function githubReachabilitySince(r) {
+      return formatDashboardDateTime(r.firstFailedAt, GH_REACH_TIME_FORMAT, String(r.firstFailedAt || ''));
+    }
+
+    /* Shown where the UI would otherwise say it is waiting for the first
+       governor scan; '' when GitHub is reachable. */
+    function githubReachabilityWaitReason(data) {
+      var r = githubReachabilityOf(data || window._lastStatus);
+      if (!r) return '';
+      return 'GitHub (' + r.host + ') is unreachable from this hive since '
+        + githubReachabilitySince(r) + ' \u2014 scans are paused (' + r.classification + ').';
+    }
+
+    function renderGitHubReachabilityBanner(data) {
+      var banner = document.getElementById('gh-reach-banner');
+      if (!banner) return;
+      var r = githubReachabilityOf(data);
+      if (!r) {
+        banner.setAttribute('hidden', '');
+        return;
+      }
+      var desc = document.getElementById('gh-reach-banner-desc');
+      if (desc) {
+        desc.textContent = 'GitHub (' + r.host + ') is unreachable from this hive since '
+          + githubReachabilitySince(r) + ' \u2014 scans are paused. Last error: ' + r.classification
+          + '. This is a network/egress problem, not a hive fault. Rescan and restart will not help.';
+      }
+      var detail = document.getElementById('gh-reach-banner-detail');
+      if (detail) detail.textContent = r.lastError || '';
+      banner.removeAttribute('hidden');
+    }
     function formatFixTime(minutes) {
       if (!minutes || minutes <= 0) return '—';
       if (minutes >= 1440) { const d = Math.floor(minutes / 1440); const h = Math.floor((minutes % 1440) / 60); return h > 0 ? `${d}d ${h}h` : `${d}d`; }
@@ -58964,6 +59025,7 @@ function burnAreaChart() {
       renderGitHubAppBanner(data);
       renderRepoTargetBanner(data);
       renderPRGateBanner(data);
+      renderGitHubReachabilityBanner(data);
       renderOnboardingGuideChip(data);
       renderIssuesDisabledBanner(data);
       refreshWelcomeAutoChecks(data);
@@ -59411,7 +59473,7 @@ function burnAreaChart() {
       };
       const providerRow = (provider, reading, usedBy, listed) => {
         const name = NAMES[provider] || provider;
-        const base = { provider: provider, name: name, usedBy: usedBy || [], account: accountFor(provider) };
+        const base = { provider: provider, name: name, usedBy: usedBy || [], idle: !!usedBy && usedBy.length === 0, account: accountFor(provider) };
         if (!reading) {
           return Object.assign(base, {
             state: 'no-reading', shown: listed, cause: 'absent',
@@ -59486,9 +59548,17 @@ function burnAreaChart() {
       const readingFor = (id) => providers.find((p) => p && p.provider === id) || null;
       const usedBy = resp && resp.used_by && typeof resp.used_by === 'object' && !Array.isArray(resp.used_by) ? resp.used_by : null;
       const rank = (id) => (ORDER.includes(id) ? ORDER.indexOf(id) : ORDER.length);
+      // A provider with a signed-in account and a real reading keeps its row
+      // when no agent spends it: a bulk backend switch must not hide the
+      // plan the account still has.
+      const hasDials = (id) => {
+        const r = readingFor(id);
+        return !!r && Array.isArray(r.limits) && r.limits.some((l) => l && typeof l.pct_remaining === 'number' && Number.isFinite(l.pct_remaining) && !NOT_LIMITS.includes(String(l.kind || '').toLowerCase()));
+      };
+      const spent = usedBy ? Object.keys(usedBy).filter((id) => Array.isArray(usedBy[id]) && usedBy[id].length > 0) : [];
+      const signedIn = usedBy ? Object.keys(accounts).filter((id) => !spent.includes(id) && accountFor(id) && hasDials(id)) : [];
       const ids = usedBy
-        ? Object.keys(usedBy).filter((id) => Array.isArray(usedBy[id]) && usedBy[id].length > 0)
-          .sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
+        ? spent.concat(signedIn).sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
         : ['anthropic'];
       // Gateways (OpenRouter, LiteLLM, vLLM, …) have no plan to measure, so
       // they get a spend row in dollars at the gateway's prices instead of a
@@ -59505,7 +59575,7 @@ function burnAreaChart() {
             state: unknown.length && usd === 0 ? 'unknown' : (unknown.length ? 'partial' : 'priced'),
           };
         });
-      const rows = ids.map((id) => providerRow(id, readingFor(id), usedBy ? usedBy[id].map(String) : null, !!usedBy))
+      const rows = ids.map((id) => providerRow(id, readingFor(id), usedBy ? (Array.isArray(usedBy[id]) ? usedBy[id].map(String) : []) : null, !!usedBy))
         .filter((row) => row.shown);
       if (!rows.length) {
         const legacy = !usedBy ? providerRow('anthropic', readingFor('anthropic'), null, false) : null;
@@ -59678,6 +59748,7 @@ function burnAreaChart() {
           box.appendChild(rowHead);
         }
         if (row.usedBy && row.usedBy.length) box.appendChild(el('div', 'overview-usage-gauge__users', 'Used by ' + subscriptionGaugeUsers(row.usedBy)));
+        else if (row.idle) box.appendChild(el('div', 'overview-usage-gauge__users', 'No agents use ' + row.name + ' right now'));
         if (row.state !== 'reading') {
           box.appendChild(el('div', 'overview-usage-gauge__note', 'No reading: ' + row.reason));
         } else {
@@ -63035,7 +63106,7 @@ function burnAreaChart() {
           return;
         }
         if (data.status === 'deferred') {
-          dismissToast(toast, 'Kick deferred — waiting for first governor scan', 'info');
+          dismissToast(toast, 'Kick deferred — ' + (data.reason || 'waiting for first governor scan'), 'info');
           return;
         }
         await reportKickOutcome(agent, toast, `Queued for ${agent}`);
@@ -76542,6 +76613,8 @@ function burnAreaChart() {
         const a = (window._lastAgents || []).find(x => x && x.name === r.name);
         if (a) { a.cli = r.to.backend; a.model = r.to.model; }
       });
+      // Which providers the agents spend just changed: re-read the gauges now.
+      if (typeof subscriptionGaugeFetch === 'function') subscriptionGaugeFetch();
       govBulkLoadLast();
       if (typeof renderConfigTab === 'function' && _configState.tab === 'Agents') renderConfigTab('Agents');
       fetch('/api/status').then(r => r.json()).then(render).catch(() => {});

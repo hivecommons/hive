@@ -245,8 +245,17 @@ func (e *Engine) onLine(l Line) {
 			// This line filled the city slot of the weather question she
 			// just asked; answer it as that question (direct_weather.go).
 			l.Text = trig.Rest
+		} else if e.weatherFollow(l, &trig, now) {
+			// A weather follow-up ("what about the weekend") or a place
+			// correction ("actually make that Carmel, New York") reuses the
+			// weather thread's place and answers from the direct weather
+			// source (direct_weather.go).
+			l.Text = trig.Rest
 		} else if weatherNeedsPlace(trig.Rest) {
 			e.rememberWeatherSlot(l.Who, now)
+		}
+		if place, ok := weatherPlace(cleanQuery(trig.Rest).Query); ok && place != "" {
+			e.rememberWeatherThread(l.Who, place, now)
 		}
 	}
 	switch {

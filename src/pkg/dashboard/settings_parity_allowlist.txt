@@ -312,6 +312,7 @@ github.notifications.attention_pilot # opt-in attention-pilot issue status card;
 github.notifications.claim_ledger # one per-issue claim-ledger comment edited in place; yaml-only, see operator-reference (#16433)
 github.notifications.mode # quiet|normal PR notification mode; yaml-only, see operator-reference.md
 github.shared_uid_read_token # shared-UID App read-token opt-in; yaml-only, restart required (#14778)
+github.unreachable_threshold # consecutive failed ticks before the GitHub-unreachable banner; yaml/env only, see docs/env-vars.md (#21469)
 good_first_issue.exclude_labels[] # advanced scorer tuning; yaml-only (#12185)
 good_first_issue.repos[] # advanced scorer tuning; yaml-only (#12185)
 governor.first_timer_welcome.enabled # first-time contributor welcome; yaml-only
@@ -849,3 +850,4 @@ meetings.llm.rate_limit_cooldown_s # see meetings.llm.backend_fallback
 meetings.persona.improve.enabled # config/env-only: turns Betty's continual-improvement loop on or off in hive.yaml or HIVE_MEETINGS_PERSONA_IMPROVE_ENABLED; its knobs are edited in Settings, Meeting attendee (#21359)
 meetings.persona.weather_slot_s # config/env-only: how long a weather question waits for its city (HIVE_MEETINGS_PERSONA_WEATHER_SLOT_S); a per-meeting timing detail, edited in hive.yaml, not a Settings control
 meetings.persona.design_context_turns # config/env-only: how many recent turns a design conversation sees (HIVE_MEETINGS_PERSONA_DESIGN_CONTEXT_TURNS); edited in hive.yaml, not a Settings control yet
+meetings.persona.design_thread_idle_s # config/env-only: how long after a design turn the thread still counts as active (HIVE_MEETINGS_PERSONA_DESIGN_THREAD_IDLE_S); edited in hive.yaml, not a Settings control yet
