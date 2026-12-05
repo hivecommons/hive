@@ -226,7 +226,11 @@ func (e *Engine) designTurn(p *pending, now time.Time) bool {
 	if _, ok := designConfirmation(p.line.Text); ok {
 		return true
 	}
-	return e.isQuestion(p) || (!e.askedBackAt.IsZero() && now.Sub(e.askedBackAt) <= clarifyWindow)
+	// A line is an answer to her question only when it reads like one: the
+	// same window and shape rules as the action clarify (answer.go). An
+	// unrelated question is still a design turn because it asks about the
+	// design, never because a stale question was left open.
+	return e.isQuestion(p) || (clarifyPending(e.askedBackAt, now) && plausibleClarifyAnswer(p.line.Text, nil))
 }
 
 // designAffirmations open a line that confirms what she proposed: her
