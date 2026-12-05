@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/authorkind"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/delegatedecision"
 	"github.com/hivecommons/hive/pkg/github"
@@ -1197,8 +1198,8 @@ func TestDelegatedAdvisoryClosesAsCompletedOrKeepsOpen(t *testing.T) {
 }
 
 // TestDelegatedStuckSendBackNeedsACarrier covers hivecommons/hive#21557:
-// send back is enabled only when the hive authored or adopted the PR;
-// issues keep Give direction.
+// send back is enabled only when an agent can carry it (hive, adopted or
+// clanker PR); issues keep Give direction.
 func TestDelegatedStuckSendBackNeedsACarrier(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -1209,11 +1210,14 @@ func TestDelegatedStuckSendBackNeedsACarrier(t *testing.T) {
 		{"person PR", delegatedecision.Input{Kind: delegatedecision.KindPR}, false, "Send back for a new commit"},
 		{"hive PR", delegatedecision.Input{Kind: delegatedecision.KindPR, HiveAuthored: true}, true, "Send back for a new commit"},
 		{"adopted PR", delegatedecision.Input{Kind: delegatedecision.KindPR, AdoptedByHive: true}, true, "Send back for a new commit"},
+		{"clanker PR", delegatedecision.Input{Kind: delegatedecision.KindPR, Labels: []string{"author/clanker"}}, true, "Send back for a new commit"},
+		{"hive-labelled PR", delegatedecision.Input{Kind: delegatedecision.KindPR, Labels: []string{"author/hive"}}, true, "Send back for a new commit"},
+		{"human-labelled PR", delegatedecision.Input{Kind: delegatedecision.KindPR, Labels: []string{"author/human"}}, false, "Send back for a new commit"},
 		{"issue", delegatedecision.Input{Kind: delegatedecision.KindIssue}, true, "Give direction"},
 	}
 	for _, tc := range cases {
 		found := false
-		for _, o := range delegatedStuckOptions(tc.in, delegatedecision.Decision{}, true, "") {
+		for _, o := range delegatedStuckOptions(tc.in, delegatedecision.Decision{}, true, "", authorkind.Names{}) {
 			if o.Action != decisionActionDirection {
 				continue
 			}
