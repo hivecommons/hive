@@ -3,6 +3,7 @@ package dashboard
 import (
 	"context"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -218,5 +219,36 @@ func TestPropagateToReplicas_ReviewHeadRestartedOnlyWhenLaunchChanges(t *testing
 	}
 	if got := deps.Config.Agents[name].Model; got != "haiku" {
 		t.Errorf("%s model = %q, want haiku", name, got)
+	}
+}
+
+func TestModelsEndpoints_ApplyToReplicas(t *testing.T) {
+	old := bulkModelsSnapshotPath
+	bulkModelsSnapshotPath = filepath.Join(t.TempDir(), "bulk.json")
+	t.Cleanup(func() { bulkModelsSnapshotPath = old })
+
+	for _, tc := range []struct {
+		method, path string
+		body         map[string]any
+	}{
+		{http.MethodPut, "/api/config/agent/scanner/models", map[string]any{"model": "opus"}},
+		{http.MethodPost, "/api/config/agents/bulk-models", map[string]any{"agents": []string{"scanner"}, "model": "opus"}},
+	} {
+		s, deps, mgr := replicaServer(t)
+		s.cliModels.set("claude", cliModelResult{models: []string{"sonnet", "opus"}})
+		send := doPost
+		if tc.method == http.MethodPut {
+			send = doPut
+		}
+		rec := send(s, tc.path, tc.body)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: status = %d, want 200 (%s)", tc.path, rec.Code, rec.Body.String())
+		}
+		if got := deps.Config.Agents["scanner-2"].Model; got != "opus" {
+			t.Errorf("%s: scanner-2 model = %q, want opus", tc.path, got)
+		}
+		if !slices.Contains(mgr.restarted, "scanner-2") {
+			t.Errorf("%s: scanner-2 not restarted; restarted = %v", tc.path, mgr.restarted)
+		}
 	}
 }

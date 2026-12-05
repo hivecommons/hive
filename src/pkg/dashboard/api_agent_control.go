@@ -482,6 +482,10 @@ func (s *Server) handleModelSet(w http.ResponseWriter, r *http.Request) {
 	name := s.resolveAgentParam(r.PathValue("agent"))
 	model := sanitizeString(r.PathValue("model"))
 
+	// propagateToReplicas rewrites cfg.Agents.
+	s.agentConfigMu.Lock()
+	defer s.agentConfigMu.Unlock()
+
 	proc := s.runningAgentProcess(name)
 	if proc == nil {
 		if _, ok := s.configuredAgent(name); !ok {
@@ -568,6 +572,10 @@ func (s *Server) handleEffortSet(w http.ResponseWriter, r *http.Request) {
 	if effort == "default" {
 		effort = ""
 	}
+
+	// Held from the read through propagateToReplicas, which rewrites cfg.Agents.
+	s.agentConfigMu.Lock()
+	defer s.agentConfigMu.Unlock()
 
 	agentCfg, ok := s.deps.Config.Agents[name]
 	if !ok {
