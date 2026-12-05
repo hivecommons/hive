@@ -30,8 +30,9 @@ type Usage struct {
 	// bytes are the host's and files are counted from the data tree only.
 	SharedFS bool `json:"shared_fs,omitempty"`
 	// RelabelApplies is true when the per-file SELinux relabel at pod start
-	// is relevant: a CephFS or network mount, or a dedicated volume under
-	// Kubernetes. Only then does the file guard talk about relabeling.
+	// is relevant: a CephFS or SMB mount, or a dedicated volume under
+	// Kubernetes. NFS is excluded: CRI-O does not relabel NFS volumes. Only
+	// when true does the file guard talk about relabeling.
 	RelabelApplies bool `json:"relabel_applies,omitempty"`
 	// FileGuard is set when the file-count guard cannot be evaluated and is
 	// skipped; Files is then not meaningful.
@@ -96,6 +97,9 @@ type fsStat struct {
 	// share between many exports, so UsedInodes is not this hive's file
 	// count.
 	Network bool
+	// NFS is true when that network filesystem is NFS (any version), which
+	// CRI-O does not SELinux-relabel.
+	NFS bool
 	// Shared is true when root is not its own mount (same st_dev as its
 	// parent directory), so statfs describes a filesystem shared with
 	// everything else on the host.
@@ -140,6 +144,10 @@ func isNetworkFS(t uint32) bool {
 	return false
 }
 
+// isNFS reports whether a statfs filesystem type is NFS; NFSv3 and NFSv4
+// share one magic number.
+func isNFS(t uint32) bool { return t == unix.NFS_SUPER_MAGIC }
+
 // statfs is a seam for tests.
 var statfs = func(path string) (fsStat, error) {
 	var st unix.Statfs_t
@@ -154,6 +162,7 @@ var statfs = func(path string) (fsStat, error) {
 		UsedBytes:  satMul(uint64(used), bsize), //nolint:gosec // satSub is non-negative
 		UsedInodes: satSub(st.Files, st.Ffree),
 		Network:    isNetworkFS(uint32(st.Type)), //nolint:gosec // fs magic is 32 bits
+		NFS:        isNFS(uint32(st.Type)),       //nolint:gosec // fs magic is 32 bits
 	}, nil
 }
 
@@ -221,7 +230,7 @@ func MeasureUsage(root string, capacityOverride, maxFiles int64, now time.Time) 
 			return u, err
 		}
 	}
-	u.RelabelApplies = u.Source == SourceCephFS || (stErr == nil && (st.Network || (!st.Shared && inKubernetes())))
+	u.RelabelApplies = u.Source == SourceCephFS || (stErr == nil && !st.NFS && (st.Network || (!st.Shared && inKubernetes())))
 	u.CapacityBytes = capacityOverride
 	if u.CapacityBytes <= 0 {
 		if q, ok := xattrInt(root, xattrQuota); ok && q > 0 {

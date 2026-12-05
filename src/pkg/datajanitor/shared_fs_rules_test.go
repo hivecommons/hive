@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func stubStatfs(t *testing.T, st fsStat) {
@@ -56,6 +58,29 @@ func TestRelabelWordingOnlyWhereRelevant(t *testing.T) {
 	inKubernetes = func() bool { return true }
 	if u, _ = MeasureUsage(root, 0, 0, testNow); !u.RelabelApplies {
 		t.Fatalf("own mount on Kubernetes: %+v", u)
+	}
+}
+
+// CRI-O does not SELinux-relabel NFS volumes, so an NFS mount must not warn
+// about pod restarts, on or off its own mount, even under Kubernetes.
+func TestNoRelabelWordingOnNFS(t *testing.T) {
+	oldK := inKubernetes
+	t.Cleanup(func() { inKubernetes = oldK })
+	inKubernetes = func() bool { return true }
+	root := t.TempDir()
+
+	if !isNFS(unix.NFS_SUPER_MAGIC) || isNFS(unix.SMB2_SUPER_MAGIC) {
+		t.Fatal("isNFS must match NFS only")
+	}
+	for _, shared := range []bool{false, true} {
+		stubStatfs(t, fsStat{UsedInodes: 1, Network: true, NFS: true, Shared: shared})
+		u, err := MeasureUsage(root, 0, 0, testNow)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if u.RelabelApplies || strings.Contains(GuardMessage(u, 0, 1), "relabel") {
+			t.Fatalf("NFS (shared=%v) must not mention relabeling: %+v", shared, u)
+		}
 	}
 }
 
