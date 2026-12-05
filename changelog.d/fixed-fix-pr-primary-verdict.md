@@ -1,0 +1,1 @@
+- A `fix-pr` task that runs as the primary interactive task is now asked to print `HIVE_VERDICT`, so it no longer always completes on the idle-pane fallback.
