@@ -17,6 +17,7 @@ Sessions are interactive, named CLI-agent terminals. Each runs as its own unpriv
 | `POST` | `/api/sessions/{id}/resume` | Owner or read-write | Reopen an ended session's last conversation where the vendor supports it (409 otherwise); answers 202 with the session `preparing` | `pkg/dashboard/api_sessions.go:195` |
 | `POST` | `/api/sessions/{id}/keyboard` | Owner or read-write | `{"action":"take"\|"release"}` the keyboard lease: the one writable terminal | `pkg/dashboard/api_sessions.go:196` |
 | `POST` | `/api/sessions/{id}/seed` | Owner or read-write | Send Inbox items `{items: [{source, id}]}` into a running session: one enveloped file each under `.hive/inbox/`, then a queued Send naming them (see [Seeding from the Inbox](#seeding-from-the-inbox)) | `pkg/dashboard/api_sessions.go:198` |
+| `POST` | `/api/sessions/{id}/publish` | Session creator (owner or read-write) | Off unless `dashboard.sessions.publish` is true. File the session's RFC issue and child issues `{repo?, rfc: {title, body}, children: [{title, body}]}` in the session's own repository with the hive's credential (see [Publishing from a session](#publishing-from-a-session)) | `pkg/dashboard/api_sessions.go:199` |
 
 ## Session object
 
@@ -151,6 +152,33 @@ Start a new spec with the spek-new skill from the source material in .hive/inbox
 ```
 
 No title, summary or transcript is ever part of the typed text. `/seed` answers 202 `{session, seed: {files, instruction, queue_id, position}}`. With `seed_items` the items are read and checked before anything is created; the 202 carries `seed: {items, files, status: "pending"}` and the files are written and the Send queued once the background start has moved the session to `running` (nothing if it fails). An item with audio but no text yet that the hive can transcribe now (or is already transcribing) is **transcribed first**: a `spek` share intent (the Inbox's transcribe-first path, `Service.RegisterIntentRunner`) holds the session id, and when the transcript completes that item's file is written and its own Send queued (parked for the start while the session is still preparing); the response lists such items under `seed.waiting`, the Inbox shows "Transcribing, then → spek", a failed transcription fails the intent with Retry, and transcription that cannot run answers 412. `POST /api/inbox/route` refuses the `spek` destination, so the session target only ever comes from these endpoints' checks. An item with no text that cannot be transcribed answers 409 `{reason: "no_text", item, transcribe}`, an unknown item 404, a session that is not running 409, a full queue 429. Every seed is audited as `inbox_to_session` (`session`, `items`, `files`, `outcome=queued|failed|waiting_transcript`), and each item gets a `session` route in the Inbox (`{status: "delegated", session, note: "session/<id> (<name>)"}`), shown as `routed: session/<id>`.
+
+## Publishing from a session
+
+`POST /api/sessions/{id}/publish` is the hive-side publish action ([#21727](https://github.com/hivecommons/hive/issues/21727), following the decision on [#21597](https://github.com/hivecommons/hive/issues/21597)): the hive files a session's RFC issue and its child issues on GitHub for the person who owns the session, with the hive's **own** GitHub credential, in the dashboard process. The session hands over only text; no token of any kind enters the session's environment, HOME or workspace, so sessions stay credential-free (see [Workspace](#workspace)). Pushing the session's branch is not part of this route.
+
+It is **off by default**. An operator turns it on per hive with `dashboard.sessions.publish: true` in `hive.yaml`; there is no environment override. While it is off the route answers 403 and writes nothing.
+
+Body: `{"repo": "org/repo" (optional), "rfc": {"title", "body"}, "children": [{"title", "body"}]}`. Every refusal below happens before any GitHub call:
+
+| Check | Refusal |
+|---|---|
+| `dashboard.sessions.publish` is not true | 403 |
+| `Sec-Fetch-Site: cross-site`, or a body not declared `application/json` | 403, 415 |
+| No signed-in user (`X-Hive-User` absent, or a pseudo-user such as `local`) | 401 (fail closed) |
+| The `read` role, or an unverified owner claim | 403 |
+| The caller is not the session's creator: another writer on a shared session, or a hive owner on someone else's session | 403 (404 when the session is not visible to the caller) |
+| The session has no workspace repository | 409 |
+| `repo` names any repository other than the session's own | 403, audited as `session_publish` with `outcome=refused` |
+| Body over 1 MiB | 413 |
+| Unknown field, missing title or body, a title over 200 characters or not on one line after whitespace is collapsed, a body over 48 KiB, a repeated title, more than 20 children | 400 |
+| The repository is operator-paused, or a publish from this session is already running | 409 |
+
+The repository is always the session record's `workspace_repo`, set by the hive from its own config when the session was created; the request never chooses it, and a later change of `dashboard.sessions.workspace_repo` does not redirect an existing session. The RFC is filed first, then each child, whose body ends with `Part of #<rfc>.` and which is linked as a GitHub sub-issue of the RFC (a failed link is reported on the child as `link_error` and does not stop the publish). Issues are filed through the hive's central issue helper with the `dashboard` origin, so titles carry the `[dashboard]` filer tag and an open issue with the same title is reused rather than duplicated (`existed: true`). HTML comment openers (`<!--`) in the session's text are escaped, so a session cannot plant a hidden `hive:` marker in an App-authored issue.
+
+**Attribution.** GitHub shows the Hive App as the author, so every issue the publish files ends with a `<!-- hive:dashboard-actor kind=publish -->` note naming the person who asked and the session, the same pattern as the dashboard's label-action notes; a reused issue gets the note as a comment, edited in place on the next publish. Every publish that reaches GitHub is audited as `session_publish` (`session`, `repo`, `rfc`, `children`, `outcome=published|partial|failed`, and the error).
+
+Answers 201 `{ok, publish: {repo, rfc: {number, url, existed}, children: [{number, url, existed, linked, link_error}]}}`. A failed GitHub write stops the publish and answers 502 `{ok: false, error, publish}`, where `publish` lists what was filed before it; 503 when the hive has no GitHub client.
 
 ## Limits
 

@@ -146,6 +146,7 @@ var auditSensitiveActions = map[string]bool{
 	"session_closed":                        true,
 	"session_created":                       true,
 	"session_input":                         true,
+	"session_publish":                       true,
 	"session_renamed":                       true,
 	"session_started":                       true,
 	"session_upload":                        true,

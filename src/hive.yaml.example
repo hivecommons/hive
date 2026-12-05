@@ -1115,6 +1115,7 @@ dashboard:
   #   idle_ttl_hours: 72                # close after this idle time (env HIVE_SESSIONS_IDLE_TTL_HOURS)
   #   workspace_repo: org/repo          # shared checkout sessions open in; default project.org/primary_repo (env HIVE_SESSIONS_WORKSPACE_REPO)
   #   autostart: true                   # answer the CLI's startup screens (first-run notice, folder trust) so the first request runs unattended; never permission prompts or sign-in (env HIVE_SESSIONS_AUTOSTART)
+  #   publish: false                    # opt in to the hive-side publish action: the hive files a session's RFC and child issues in the session's own repo with its own credential, for the session's creator only; the session never holds a credential (no env override)
   # stage_tracker:
   #   cache_ttl_s: 300                    # Hive activity monitor payload cache; default = governor.eval_interval_s
   # theme: hive                         # Built-in theme id from /api/themes (for example hive, hive-dark, hive-light, star-wars, dungeons-and-dragons, star-trek, cyberpunk, terminal, solarized-dark, nord, sandstone); or custom

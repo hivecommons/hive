@@ -151,3 +151,25 @@ func TestSessionsAutostartDefaultOnAndEnvOverrides(t *testing.T) {
 		t.Error("unrecognised env value must fall back to config")
 	}
 }
+
+// TestSessionsPublishDefaultOff: the hive-side publish action
+// (hivecommons/hive#21727) is opt-in per hive. Unset and nil configs read
+// off; only an explicit dashboard.sessions.publish: true turns it on.
+func TestSessionsPublishDefaultOff(t *testing.T) {
+	var nilCfg *Config
+	if nilCfg.SessionsPublishEnabled() {
+		t.Error("a nil config must not enable publishing")
+	}
+	c := &Config{}
+	if c.SessionsPublishEnabled() || DefaultSessionsPublish {
+		t.Error("publishing must be off when dashboard.sessions.publish is unset")
+	}
+	c.Dashboard.Sessions.Publish = boolPtrSessions(false)
+	if c.SessionsPublishEnabled() {
+		t.Error("explicit publish: false ignored")
+	}
+	c.Dashboard.Sessions.Publish = boolPtrSessions(true)
+	if !c.SessionsPublishEnabled() {
+		t.Error("explicit publish: true ignored")
+	}
+}

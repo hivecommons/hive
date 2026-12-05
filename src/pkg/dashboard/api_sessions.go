@@ -196,6 +196,7 @@ func (s *Server) registerSessionRoutes() {
 	s.mux.HandleFunc("POST /api/sessions/{id}/keyboard", s.handleSessionKeyboard)
 	s.mux.HandleFunc("DELETE /api/sessions/{id}/input/{queue_id}", s.handleSessionInputCancel)
 	s.mux.HandleFunc("POST /api/sessions/{id}/seed", s.handleSessionSeed)
+	s.mux.HandleFunc("POST /api/sessions/{id}/publish", s.handleSessionPublish)
 }
 
 // sessionsRuntime returns the runtime when the feature is enabled and wired.

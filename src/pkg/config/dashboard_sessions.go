@@ -36,6 +36,11 @@ const (
 	// screens to its input prompt without a person.
 	DefaultSessionsAutostart = true
 
+	// DefaultSessionsPublish is dashboard.sessions.publish when hive.yaml
+	// leaves it unset: the hive-side publish action is off until an operator
+	// opts in. There is deliberately no environment override.
+	DefaultSessionsPublish = false
+
 	DefaultSessionsMax          = 12
 	DefaultSessionsMaxPerUser   = 4
 	DefaultSessionsIdleTTLHours = 72
@@ -71,6 +76,13 @@ type DashboardSessionsConfig struct {
 	// answers a permission prompt or a login screen. Nil (unset) means
 	// DefaultSessionsAutostart; HIVE_SESSIONS_AUTOSTART overrides it.
 	Autostart *bool `yaml:"autostart,omitempty" json:"autostart,omitempty"`
+	// Publish turns on the hive-side publish action
+	// (POST /api/sessions/{id}/publish): the hive files a session's RFC
+	// issue and its child issues in the session's own workspace repository,
+	// with the hive's own GitHub credential, for the session's creator. The
+	// session itself never receives a credential. Nil (unset) means
+	// DefaultSessionsPublish (off).
+	Publish *bool `yaml:"publish,omitempty" json:"publish,omitempty"`
 }
 
 // Validate rejects negative limits and a workspace repo that is not org/repo.
@@ -138,6 +150,25 @@ func (c *Config) SessionsAutostart() bool {
 		return DefaultSessionsAutostart
 	}
 	return c.Dashboard.Sessions.AutostartOrDefault()
+}
+
+// SessionsPublishEnabled reports whether the hive-side publish action is on
+// (dashboard.sessions.publish, default off). It has no environment override,
+// so only the saved hive.yaml can turn it on.
+func (c *Config) SessionsPublishEnabled() bool {
+	if c == nil {
+		return false
+	}
+	return c.Dashboard.Sessions.PublishOrDefault()
+}
+
+// PublishOrDefault is the saved dashboard.sessions.publish value, or
+// DefaultSessionsPublish when hive.yaml leaves it unset.
+func (s DashboardSessionsConfig) PublishOrDefault() bool {
+	if s.Publish == nil {
+		return DefaultSessionsPublish
+	}
+	return *s.Publish
 }
 
 // AutostartOrDefault is the saved dashboard.sessions.autostart value, or
