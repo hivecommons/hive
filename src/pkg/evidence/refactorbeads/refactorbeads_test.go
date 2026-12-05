@@ -1,0 +1,179 @@
+package refactorbeads
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/beads"
+	"github.com/hivecommons/hive/pkg/evidence/complexity"
+)
+
+// pair returns two snapshots of repo where every listed file has one
+// function that rose from 20 to 20+rise.
+func pair(repo string, rises map[string]int) (complexity.Snapshot, complexity.Snapshot) {
+	prev := complexity.Snapshot{Repo: repo, Month: "2026-10", Threshold: 15}
+	cur := complexity.Snapshot{Repo: repo, Month: "2026-11", Threshold: 15, Ref: "abc"}
+	for file, rise := range rises {
+		prev.Hotspots = append(prev.Hotspots, complexity.Function{File: file, Name: "F", Cyclo: 20})
+		cur.Hotspots = append(cur.Hotspots, complexity.Function{File: file, Name: "F", Cyclo: 20 + rise})
+	}
+	return prev, cur
+}
+
+func newFiler(t *testing.T, now time.Time) *Filer {
+	t.Helper()
+	st, err := beads.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &Filer{Store: st, Now: func() time.Time { return now }}
+}
+
+func actions(out []Outcome) map[string]string {
+	m := map[string]string{}
+	for _, o := range out {
+		m[o.Key] = o.Action
+	}
+	return m
+}
+
+func TestFileCapsPerRepoPerWeekByPriority(t *testing.T) {
+	now := time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC)
+	f := newFiler(t, now)
+	prev, cur := pair("o/a", map[string]int{"a.go": 1, "b.go": 2, "c.go": 3, "d.go": 4, "e.go": 5})
+	out := f.File(prev, cur)
+	got := actions(out)
+	for _, k := range []string{"file:e.go", "file:d.go", "file:c.go"} {
+		if got[k] != "filed" {
+			t.Errorf("%s = %q, want filed (top three by score)", k, got[k])
+		}
+	}
+	for _, k := range []string{"file:b.go", "file:a.go"} {
+		if got[k] != "capped" {
+			t.Errorf("%s = %q, want capped at the default weekly cap of 3", k, got[k])
+		}
+	}
+	if out[0].Key != "file:e.go" {
+		t.Errorf("first outcome = %s, want the highest score first", out[0].Key)
+	}
+
+	// Closing a bead does not free the week's budget.
+	for _, o := range out {
+		if o.Action == "filed" {
+			if err := f.Store.Close(o.BeadID); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if got := actions(f.File(prev, cur)); got["file:b.go"] != "capped" {
+		t.Errorf("after closing, b.go = %q, want still capped this week", got["file:b.go"])
+	}
+
+	// Another repo has its own budget.
+	p2, c2 := pair("o/b", map[string]int{"a.go": 1})
+	if got := actions(f.File(p2, c2)); got["file:a.go"] != "filed" {
+		t.Errorf("other repo = %q, want filed", got["file:a.go"])
+	}
+
+	// A week later the budget is back.
+	f.Now = func() time.Time { return now.Add(Week) }
+	filed := 0
+	for _, o := range f.File(prev, cur) {
+		if o.Action == "filed" {
+			filed++
+		}
+	}
+	if filed != 3 {
+		t.Errorf("next week filed %d, want a fresh budget of 3", filed)
+	}
+}
+
+func TestFileConfiguredCap(t *testing.T) {
+	f := newFiler(t, time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC))
+	f.WeeklyCap = 1
+	prev, cur := pair("o/a", map[string]int{"a.go": 1, "b.go": 2})
+	got := actions(f.File(prev, cur))
+	if got["file:b.go"] != "filed" || got["file:a.go"] != "capped" {
+		t.Fatalf("cap 1 = %v", got)
+	}
+}
+
+func TestFileDedupesOpenBeadPerFile(t *testing.T) {
+	f := newFiler(t, time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC))
+	f.WeeklyCap = 10
+	prev, cur := pair("o/a", map[string]int{"a.go": 3})
+	// A second function in the same file regresses too: one bead per file.
+	prev.Hotspots = append(prev.Hotspots, complexity.Function{File: "a.go", Name: "G", Cyclo: 16})
+	cur.Hotspots = append(cur.Hotspots, complexity.Function{File: "a.go", Name: "G", Cyclo: 17})
+	out := f.File(prev, cur)
+	if len(out) != 2 || out[0].Action != "filed" || out[1].Action != "open" || out[1].BeadID != out[0].BeadID {
+		t.Fatalf("same file twice = %+v, want one filed and one deduped onto it", out)
+	}
+	if again := f.File(prev, cur); again[0].Action != "open" || again[0].BeadID != out[0].BeadID {
+		t.Fatalf("re-run = %+v, want the open bead reused", again)
+	}
+	if n := len(f.Store.List(beads.ListFilter{})); n != 1 {
+		t.Fatalf("store holds %d beads, want 1", n)
+	}
+
+	b, err := f.Store.Get(out[0].BeadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Actor != Agent || !b.IsHiveFiled() || b.Type != beads.TypeTask {
+		t.Errorf("bead actor=%q hive=%v type=%q, want quality lane hive-filed task", b.Actor, b.IsHiveFiled(), b.Type)
+	}
+	if b.Meta(MetaRepo) != "o/a" || b.Meta(MetaKey) != "file:a.go" || b.Meta(MetaEvidence) == "" {
+		t.Errorf("metadata = %v", b.Metadata)
+	}
+	if !strings.Contains(b.Title, "a.go F cyclomatic complexity rose 20 to 23") {
+		t.Errorf("title = %q", b.Title)
+	}
+	for _, want := range []string{"complexity/2026-10.json", "ref abc", "do no harm", "No nolint"} {
+		if !strings.Contains(b.Notes, want) {
+			t.Errorf("body missing %q:\n%s", want, b.Notes)
+		}
+	}
+
+	// Once closed, a recurrence opens a new bead.
+	if err := f.Store.Close(out[0].BeadID); err != nil {
+		t.Fatal(err)
+	}
+	if again := f.File(prev, cur); again[0].Action != "filed" || again[0].BeadID == out[0].BeadID {
+		t.Fatalf("after close = %+v, want a new bead", again)
+	}
+}
+
+func TestFileChurnRaisesPriority(t *testing.T) {
+	f := newFiler(t, time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC))
+	f.WeeklyCap = 1
+	f.Churn = func(repo, file string) int {
+		if file == "busy.go" {
+			return 10
+		}
+		return 0
+	}
+	prev, cur := pair("o/a", map[string]int{"busy.go": 1, "quiet.go": 5})
+	got := actions(f.File(prev, cur))
+	if got["file:busy.go"] != "filed" || got["file:quiet.go"] != "capped" {
+		t.Fatalf("churn ranking = %v, want the high-churn file first", got)
+	}
+}
+
+func TestFileWarningsAndNilStore(t *testing.T) {
+	if out := (&Filer{}).File(complexity.Snapshot{}, complexity.Snapshot{}); out != nil {
+		t.Fatalf("nil store filed %v", out)
+	}
+	f := newFiler(t, time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC))
+	prev := complexity.Snapshot{Repo: "o/a", Month: "2026-10", WarningsByTool: map[string]int{"go vet": 1}}
+	cur := complexity.Snapshot{Repo: "o/a", Month: "2026-11", WarningsByTool: map[string]int{"go vet": 4}}
+	out := f.File(prev, cur)
+	if len(out) != 1 || out[0].Key != "warnings:go vet" || out[0].Action != "filed" {
+		t.Fatalf("warnings = %+v", out)
+	}
+	b, _ := f.Store.Get(out[0].BeadID)
+	if !strings.Contains(b.Title, "go vet warnings rose 1 to 4") {
+		t.Errorf("title = %q", b.Title)
+	}
+}
