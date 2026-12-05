@@ -70,6 +70,13 @@ func TestFileCapsPerRepoPerWeekByPriority(t *testing.T) {
 		t.Errorf("after closing, b.go = %q, want still capped this week", got["file:b.go"])
 	}
 
+	// Still capped a minute before the week is up.
+	f.Now = func() time.Time { return now.Add(Week - time.Minute) }
+	if got := actions(f.File(prev, cur)); got["file:b.go"] != "capped" {
+		t.Errorf("just under a week, b.go = %q, want still capped", got["file:b.go"])
+	}
+	f.Now = func() time.Time { return now }
+
 	// Another repo has its own budget.
 	p2, c2 := pair("o/b", map[string]int{"a.go": 1})
 	if got := actions(f.File(p2, c2)); got["file:a.go"] != "filed" {
@@ -175,5 +182,38 @@ func TestFileWarningsAndNilStore(t *testing.T) {
 	b, _ := f.Store.Get(out[0].BeadID)
 	if !strings.Contains(b.Title, "go vet warnings rose 1 to 4") {
 		t.Errorf("title = %q", b.Title)
+	}
+	for _, want := range []string{"go vet findings in o/a rose from 1 to 4", "The go vet finding count falls"} {
+		if !strings.Contains(b.Notes, want) {
+			t.Errorf("warnings body missing %q:\n%s", want, b.Notes)
+		}
+	}
+}
+
+func TestFileEqualScoresKeepDiffOrder(t *testing.T) {
+	f := newFiler(t, time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC))
+	f.WeeklyCap = 1
+	prev, cur := pair("o/a", map[string]int{"a.go": 2, "b.go": 2})
+	got := actions(f.File(prev, cur))
+	if got["file:a.go"] != "filed" || got["file:b.go"] != "capped" {
+		t.Fatalf("tie = %v, want a.go (first in Diff order) filed", got)
+	}
+}
+
+// Overflow is dropped on purpose: a regression capped in one month's pass is
+// not carried into the next month's, which only sees new rises.
+func TestFileDropsCappedOverflow(t *testing.T) {
+	now := time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC)
+	f := newFiler(t, now)
+	f.WeeklyCap = 1
+	prev, cur := pair("o/a", map[string]int{"a.go": 1, "b.go": 2})
+	if got := actions(f.File(prev, cur)); got["file:b.go"] != "filed" || got["file:a.go"] != "capped" {
+		t.Fatalf("first pass = %v", got)
+	}
+	next := cur
+	next.Month = "2026-12"
+	f.Now = func() time.Time { return now.Add(30 * 24 * time.Hour) }
+	if out := f.File(cur, next); len(out) != 0 {
+		t.Fatalf("next month = %+v, want nothing: the capped a.go did not rise again", out)
 	}
 }

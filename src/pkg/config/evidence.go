@@ -38,7 +38,9 @@ type ComplexityConfig struct {
 	// (hivecommons/hive#21517). Off by default.
 	RefactorBeads bool `yaml:"refactor_beads,omitempty" json:"refactor_beads,omitempty"`
 	// RefactorBeadsWeeklyCap caps refactor beads filed per repo per rolling
-	// week; <=0 means DefaultRefactorBeadsWeeklyCap.
+	// week; <=0 means DefaultRefactorBeadsWeeklyCap. Snapshots are monthly,
+	// so this is in effect the cap per snapshot; regressions over it are
+	// dropped, not retried.
 	RefactorBeadsWeeklyCap int `yaml:"refactor_beads_weekly_cap,omitempty" json:"refactor_beads_weekly_cap,omitempty"`
 }
 

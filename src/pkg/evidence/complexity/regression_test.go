@@ -100,3 +100,60 @@ func TestRunnerOnWrittenSeesEachNewSnapshot(t *testing.T) {
 		t.Fatalf("a skipped repo must not call OnWritten again, got %d calls", len(got))
 	}
 }
+
+func TestDiffBoundaries(t *testing.T) {
+	// A function exactly at the threshold is not over it.
+	prev := Snapshot{Threshold: 15, Hotspots: []Function{{File: "a.go", Name: "At", Cyclo: 14}}}
+	cur := Snapshot{Threshold: 15, Hotspots: []Function{{File: "a.go", Name: "At", Cyclo: 15}}}
+	if got := Diff(prev, cur); len(got) != 0 {
+		t.Errorf("at threshold = %+v, want none", got)
+	}
+
+	// An unset threshold means DefaultThreshold, not 0.
+	prev = Snapshot{Hotspots: []Function{{File: "a.go", Name: "Low", Cyclo: 5}}}
+	cur = Snapshot{Hotspots: []Function{{File: "a.go", Name: "Low", Cyclo: 10}}}
+	if got := Diff(prev, cur); len(got) != 0 {
+		t.Errorf("threshold 0 = %+v, want none under DefaultThreshold", got)
+	}
+
+	// A previous list of exactly maxHotspots entries is full, so an unlisted
+	// function's Before is the floor bound, not 0.
+	prev = Snapshot{Threshold: 15, Hotspots: fullHotspots(18)}
+	cur = Snapshot{Threshold: 15, Hotspots: []Function{{File: "b.go", Name: "Entered", Cyclo: 20}}}
+	got := Diff(prev, cur)
+	if len(got) != 1 || got[0].Before != 18 || !got[0].BeforeBound {
+		t.Errorf("full list of %d = %+v, want Entered bounded by floor 18", maxHotspots, got)
+	}
+}
+
+func TestRegressionDeltaIsAtLeastOne(t *testing.T) {
+	if d := (Regression{Before: 7, After: 7}).Delta(); d != 1 {
+		t.Errorf("Delta with no rise = %d, want 1", d)
+	}
+}
+
+func TestDiffSortsByKindFileName(t *testing.T) {
+	prev := Snapshot{Threshold: 15,
+		Hotspots: []Function{
+			{File: "b.go", Name: "Z", Cyclo: 16}, {File: "b.go", Name: "A", Cyclo: 16}, {File: "a.go", Name: "M", Cyclo: 16},
+		},
+		WarningsByTool: map[string]int{"vet": 1}}
+	cur := Snapshot{Threshold: 15,
+		Hotspots: []Function{
+			{File: "b.go", Name: "Z", Cyclo: 20}, {File: "b.go", Name: "A", Cyclo: 20}, {File: "a.go", Name: "M", Cyclo: 20},
+		},
+		WarningsByTool: map[string]int{"vet": 2}}
+	var got []string
+	for _, r := range Diff(prev, cur) {
+		got = append(got, r.Kind+" "+r.File+" "+r.Name)
+	}
+	want := []string{"function a.go M", "function b.go A", "function b.go Z", "warnings  vet"}
+	if len(got) != len(want) {
+		t.Fatalf("Diff order = %q, want %q", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("Diff order = %q, want %q", got, want)
+		}
+	}
+}

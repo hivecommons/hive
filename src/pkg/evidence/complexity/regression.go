@@ -60,9 +60,11 @@ func (r Regression) Score(churn int) float64 {
 	return float64(r.After) * float64(churn) * float64(r.Delta())
 }
 
-// Diff returns the regressions from prev to cur: functions over cur's
-// threshold whose complexity rose (or that entered the hotspot list above
-// its previous floor), and tools whose warning count rose. A tool absent
+// Diff returns the regressions from prev to cur: functions in cur's hotspot
+// list (the top maxHotspots by complexity, not every function) that are over
+// cur's threshold and whose complexity rose (or that entered the list above
+// its previous floor), and tools whose warning count rose. A function ranked
+// below the list is not seen. A tool absent
 // from prev is skipped, since its first count is a new analyzer, not a
 // regression. Results are sorted by kind, file and name.
 func Diff(prev, cur Snapshot) []Regression {

@@ -5,6 +5,13 @@
 // bead per file (or per tool for warnings), a per-repo weekly cap, and the
 // highest-priority regression filed first. Off unless
 // evidence.complexity.refactor_beads is set.
+//
+// Overflow is dropped on purpose. The filer runs once per repo per month,
+// when a new snapshot is written, and each run diffs only that snapshot
+// against the previous one. A regression that is over the cap in that run is
+// not stored or retried: next month it is reported again only if its value
+// rose again. In practice the weekly cap is therefore the most beads one
+// snapshot can file per repo, and the rest wait for the next rise.
 package refactorbeads
 
 import (
@@ -43,7 +50,8 @@ type Filer struct {
 	Store *beads.Store
 	// WeeklyCap caps beads filed per repo per rolling week (<=0 means
 	// DefaultWeeklyCap). Closed beads still count, so closing one early
-	// does not let the filer flood the lane.
+	// does not let the filer flood the lane. Regressions over the cap are
+	// dropped, not carried forward (see the package doc).
 	WeeklyCap int
 	// Churn returns how often file changed recently; nil or <1 counts as 1.
 	Churn func(repo, file string) int
@@ -62,8 +70,9 @@ type Outcome struct {
 
 // File diffs prev against cur and files a bead for each regression, highest
 // score first, skipping any whose key already has an open bead and stopping
-// at the repo's weekly cap. Calling it again for the same pair files nothing
-// new while the beads stay open.
+// at the repo's weekly cap. Regressions over the cap come back as "capped"
+// outcomes and are not remembered; the caller drops them. Calling it again
+// for the same pair files nothing new while the beads stay open.
 func (f *Filer) File(prev, cur complexity.Snapshot) []Outcome {
 	if f.Store == nil {
 		return nil
