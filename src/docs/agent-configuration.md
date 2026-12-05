@@ -1088,6 +1088,8 @@ Set the mode's cadence to `continuous` (case-insensitive), for example `agents.s
 
 The manager waits for the CLI to return to its input prompt, records the turn end, and schedules the next kick at `ended_at + continuous_cooldown` (default `60s`). Enabling continuous on an idle agent, including by entering a continuous mode, schedules the first kick after one cooldown. When a non-continuous mode is selected, pending continuous work is cleared; an agent configured continuous only in other modes reports `continuousBlocked: "not_in_mode"`.
 
+The governor also supports a temporary runtime boost for selected agents, including their replicas. A boost runs them continuously in the current mode until its expiry (default 24 hours; allowed range 1–72 hours), then restores their configured cadences without changing saved configuration. Its end time survives a restart. Boosts cost tokens at the continuous rate and remain subject to the same scheduling and budget gates.
+
 **Check it:** agent settings expose per-mode **Continuous**. The read-only Governor cadence table shows `∞ continuous`. `/api/status` reports `lastKickEnd`, `idleSince` while waiting, and the per-agent `continuousModes`, `continuousKicks`, and `continuousTokens` counters.
 
 **The same safety gates still apply.** Continuous never interrupts a busy turn and respects `enabled: false`, operator/fleet-breaker pause, mode `pause`/`off` (including QUIET pauses), on-demand, non-kick channels, token/provider holds, rate-limit/quota backoff, and upgrade/restart holds. Failed deliveries, such as “CLI did not reach input prompt,” use capped exponential backoff.
