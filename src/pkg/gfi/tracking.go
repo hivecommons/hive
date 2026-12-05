@@ -68,11 +68,12 @@ var (
 // A quoted marker documents it; counting it would silently hide a real issue
 // from the work queue (hivecommons/hive#21695).
 func HasTrackingMarker(text string) bool {
-	return trackingMarkerRE.MatchString(codeSpanRE.ReplaceAllString(text, ""))
+	return trackingMarkerRE.MatchString(withoutCode(text))
 }
 
-// HasGHAWMarker reports whether text carries any `<!-- gh-aw-… -->` marker.
-func HasGHAWMarker(text string) bool { return ghawMarkerRE.MatchString(text) }
+// HasGHAWMarker reports whether text carries any `<!-- gh-aw-… -->` marker
+// outside code.
+func HasGHAWMarker(text string) bool { return ghawMarkerRE.MatchString(withoutCode(text)) }
 
 // TrackingReason classifies an issue as a tracking/archive issue. It
 // returns "label" for TrackingLabel, "marker" for TrackingMarker in the
