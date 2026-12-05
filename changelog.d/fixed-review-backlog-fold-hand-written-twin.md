@@ -1,0 +1,1 @@
+- Review backlog: a finding now folds into an open issue a person filed by hand (no `Review backlog (<category>):` title or `Perspective:` line) when that issue cites the same file and the same lines, a shared symbol or a strongly overlapping title, instead of filing a duplicate for a second agent to fix (#21651).
