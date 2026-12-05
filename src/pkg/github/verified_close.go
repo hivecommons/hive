@@ -162,6 +162,10 @@ type verifyClosePR struct {
 	Cited  bool
 	Merged bool
 	Open   bool
+	// MergeCommitSHA is the cited PR's merge commit, read only for a cited
+	// PR outside the issue's own repository so the synced-copy close can
+	// confirm that commit is in the .hive-sync sha (hivecommons/crux#175).
+	MergeCommitSHA string
 }
 
 func (p verifyClosePR) state() string {
@@ -454,14 +458,16 @@ func (c *Client) closeVerifiedComplete(ctx context.Context, in IssueStageInput, 
 			// A cited PR in another repository, or a bare number that
 			// resolved nowhere here, means the fix landed in a source-of-truth
 			// tree and reached this published copy by sync. The close then
-			// needs the .hive-sync evidence on the copy's default branch
-			// rather than only the source PR (hivecommons/crux#175).
+			// needs the .hive-sync evidence on the copy's default branch, and
+			// the cited merge commit must be inside the synced sha
+			// (hivecommons/crux#175). A repo with no .hive-sync keeps the
+			// ordinary same-repo path (crossRepoCloseFacts returns nil).
 			crossRepo := verifyCloseCrossRepoCited(f.PRs, repoFull)
 			if srcRepo != "" || crossRepo != "" {
 				if srcRepo == "" {
 					srcRepo = crossRepo
 				}
-				f.CrossRepo = c.crossRepoCloseFacts(ctx, owner, name, srcRepo)
+				f.CrossRepo = c.crossRepoCloseFacts(ctx, owner, name, repoFull, srcRepo, f.PRs)
 			}
 		}
 	}
@@ -535,6 +541,7 @@ func (c *Client) verifyCloseSyncMetadata(ctx context.Context, owner, name string
 // the caller can require the sync evidence (hivecommons/crux#175). Any other
 // unreadable PR is an error: no write that cycle.
 func (c *Client) readVerifyClosePRs(ctx context.Context, owner, name string, prs []verifyClosePR) (sourceRepo string, err error) {
+	issueRepo := strings.ToLower(owner + "/" + name)
 	for i := range prs {
 		_, issue, readErr := c.readTrackerItem(ctx, owner, name, prs[i].Ref)
 		if readErr != nil {
@@ -556,6 +563,15 @@ func (c *Client) readVerifyClosePRs(ctx context.Context, owner, name string, prs
 		}
 		prs[i].Open = strings.EqualFold(issue.GetState(), "open")
 		prs[i].Merged = issue.IsPullRequest() && !issue.GetPullRequestLinks().GetMergedAt().IsZero()
+		// A cited cross-repo merge needs its merge commit so the synced-copy
+		// close can prove the sync contains it. A failed read leaves it empty,
+		// which fails that check closed.
+		if prs[i].Cited && prs[i].Merged && prs[i].Ref.Repo != "" && !strings.EqualFold(prs[i].Ref.Repo, issueRepo) {
+			prOwner, prName := c.splitRepo(prs[i].Ref.Repo)
+			if pr, _, gErr := c.client.PullRequests.Get(ctx, prOwner, prName, prs[i].Ref.Number); gErr == nil {
+				prs[i].MergeCommitSHA = pr.GetMergeCommitSHA()
+			}
+		}
 	}
 	return sourceRepo, nil
 }
@@ -573,23 +589,52 @@ func verifyCloseCrossRepoCited(prs []verifyClosePR, repoFull string) string {
 }
 
 // crossRepoCloseFacts renders the synced-copy evidence for the close summary.
-// It reads .hive-sync at the target default branch; an unreadable file or a
-// missing sha leaves PresentOnDefaultBranch false, which parks the close
-// rather than closing on an unconfirmed change.
-func (c *Client) crossRepoCloseFacts(ctx context.Context, owner, name, sourceRepo string) *CrossRepoCloseFacts {
+// It reads .hive-sync at the target default branch and confirms every cited
+// cross-repo merge commit is inside the synced sha. A repository with no
+// .hive-sync keeps the ordinary same-repo path (nil). An unreadable file, a
+// missing sha, or a merge that the sync predates leaves
+// PresentOnDefaultBranch false, which parks the close rather than closing on
+// an unconfirmed change (hivecommons/crux#175).
+func (c *Client) crossRepoCloseFacts(ctx context.Context, owner, name, issueRepo, sourceRepo string, prs []verifyClosePR) *CrossRepoCloseFacts {
 	srcRepo, syncSHA, synced := c.verifyCloseSyncMetadata(ctx, owner, name)
+	if !synced {
+		return nil
+	}
 	if srcRepo == "" {
 		srcRepo = sourceRepo
 	}
 	facts := &CrossRepoCloseFacts{
 		SourceOfTruthRepo:      srcRepo,
-		PresentOnDefaultBranch: synced && syncSHA != "",
+		PresentOnDefaultBranch: syncSHA != "" && c.citedMergesInSync(ctx, srcRepo, syncSHA, issueRepo, prs),
 		SyncSHA:                syncSHA,
 	}
 	if branch, err := c.DefaultBranch(ctx, owner, name); err == nil {
 		facts.TargetDefaultBranch = branch
 	}
 	return facts
+}
+
+// citedMergesInSync reports whether every cited PR outside the issue's own
+// repository is merged into syncSHA in the source repository. A cited
+// cross-repo PR whose merge commit is unknown or whose sync predates the
+// merge fails closed: the sweep must never claim the copy carries a change
+// the sync has not picked up yet (hivecommons/crux#175).
+func (c *Client) citedMergesInSync(ctx context.Context, sourceRepo, syncSHA, issueRepo string, prs []verifyClosePR) bool {
+	checked := 0
+	for _, p := range prs {
+		if !p.Cited || p.Ref.Repo == "" || strings.EqualFold(p.Ref.Repo, issueRepo) {
+			continue
+		}
+		if !strings.EqualFold(p.Ref.Repo, sourceRepo) || p.MergeCommitSHA == "" {
+			return false
+		}
+		onSync, err := c.CommitOnBranch(ctx, p.Ref.Repo, syncSHA, p.MergeCommitSHA)
+		if err != nil || !onSync {
+			return false
+		}
+		checked++
+	}
+	return checked > 0
 }
 
 // liftSupersededVerifyClosePark takes the issue out of the verify-close lane

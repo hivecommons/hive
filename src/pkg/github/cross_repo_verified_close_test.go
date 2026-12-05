@@ -1,6 +1,10 @@
 package github
 
 import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -46,10 +50,12 @@ func TestDecideCrossRepoCloseCrux175(t *testing.T) {
 		why  string
 	}{
 		{
-			name: "missing default-branch confirmation",
+			name: "synced sha predates the cited merge",
 			mut: func(f *CrossRepoCloseFacts) {
+				// .hive-sync names an older sha: the sync ran before the
+				// fix merged, so the copy does not carry it yet.
+				f.SyncSHA = "older-sha"
 				f.PresentOnDefaultBranch = false
-				f.SyncSHA = ""
 			},
 			why: "the change is not confirmed on main",
 		},
@@ -142,5 +148,82 @@ func TestStaleVerifiedCloseLabels(t *testing.T) {
 	}
 	if labels := StaleVerifiedCloseLabels([]string{"agent/telemetry", "kind/bug"}); len(labels) != 0 {
 		t.Errorf("provenance-only labels = %v, want none stripped", labels)
+	}
+}
+
+func TestVerifyCloseCrossRepoCited(t *testing.T) {
+	prs := []verifyClosePR{
+		{Ref: ChildRef{Number: 1}, Cited: true},
+		{Ref: ChildRef{Repo: "hivecommons/hive", Number: 21259}, Cited: true},
+	}
+	if got := verifyCloseCrossRepoCited(prs, "hivecommons/crux"); got != "hivecommons/hive" {
+		t.Fatalf("cross-repo cited = %q, want hivecommons/hive", got)
+	}
+	if got := verifyCloseCrossRepoCited(prs, "hivecommons/hive"); got != "" {
+		t.Fatalf("same-repo cited = %q, want empty", got)
+	}
+	linkedOnly := []verifyClosePR{{Ref: ChildRef{Repo: "hivecommons/hive", Number: 1}, Open: true}}
+	if got := verifyCloseCrossRepoCited(linkedOnly, "hivecommons/crux"); got != "" {
+		t.Fatalf("linked-only PR = %q, want empty", got)
+	}
+}
+
+// TestCitedMergesInSync models the reviewer's case: a sync sha that predates
+// the cited merge must fail closed, so the sweep cannot claim the copy carries
+// a change the sync has not picked up (hivecommons/crux#175).
+func TestCitedMergesInSync(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		// CommitOnBranch compares base=syncSHA...head=mergeSHA. "behind"
+		// means the merge is an ancestor of the sync sha; a sync sha named
+		// "older" predates the merge, so the head is "ahead".
+		if strings.Contains(r.URL.Path, "older") {
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": "ahead"})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": "behind"})
+	}))
+	defer srv.Close()
+	c := NewClientForTest(srv.URL, "hivecommons", []string{"hive"}, testLogger())
+	prs := []verifyClosePR{{Ref: ChildRef{Repo: "hivecommons/hive", Number: 21259}, Cited: true, Merged: true, MergeCommitSHA: "merge1"}}
+	if !c.citedMergesInSync(context.Background(), "hivecommons/hive", "03507543", "hivecommons/crux", prs) {
+		t.Fatal("a merge inside the sync sha must pass")
+	}
+	if c.citedMergesInSync(context.Background(), "hivecommons/hive", "older", "hivecommons/crux", prs) {
+		t.Fatal("a sync sha that predates the merge must fail closed")
+	}
+	prs[0].MergeCommitSHA = ""
+	if c.citedMergesInSync(context.Background(), "hivecommons/hive", "03507543", "hivecommons/crux", prs) {
+		t.Fatal("an unknown merge commit must fail closed")
+	}
+	// A cited cross-repo PR in a repository other than the sync source cannot
+	// be tied to the sync sha: fail closed.
+	prs[0] = verifyClosePR{Ref: ChildRef{Repo: "other/repo", Number: 5}, Cited: true, Merged: true, MergeCommitSHA: "merge2"}
+	if c.citedMergesInSync(context.Background(), "hivecommons/hive", "03507543", "hivecommons/crux", prs) {
+		t.Fatal("a cited PR outside the source repo must fail closed")
+	}
+}
+
+func TestStripStaleVerifiedCloseLabels(t *testing.T) {
+	fake := newIssueStageServer(t)
+	c := NewClientForTest(fake.srv.URL, "acme", []string{"widgets"}, testLogger())
+	fake.mu.Lock()
+	fake.truth[7] = []string{"agent/telemetry", "kind/bug", HasOpenPRLabel, "hive/partially-addressed", "stage/stalled", "stage/070-fixing"}
+	fake.mu.Unlock()
+
+	c.stripStaleVerifiedCloseLabels(context.Background(), "acme/widgets", 7)
+
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	removed := fake.removed[7]
+	for _, want := range []string{HasOpenPRLabel, "hive/partially-addressed", "stage/stalled", "stage/070-fixing"} {
+		if !slices.Contains(removed, want) {
+			t.Errorf("removed = %v, want it to include %s", removed, want)
+		}
+	}
+	for _, keep := range []string{"agent/telemetry", "kind/bug"} {
+		if slices.Contains(removed, keep) {
+			t.Errorf("provenance label %s must not be stripped (removed=%v)", keep, removed)
+		}
 	}
 }
