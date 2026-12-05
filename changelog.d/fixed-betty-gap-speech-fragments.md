@@ -1,0 +1,1 @@
+- The meeting attendee no longer files a knowledge gap for "are you seeing this" style checks, or for spoken remarks that never named it and ask nothing.
