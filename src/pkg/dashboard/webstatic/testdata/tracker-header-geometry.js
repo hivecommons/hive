@@ -180,7 +180,13 @@
         if (!visible(child)) continue;
         const box = rect(child);
         assert(box.left >= bounds.left - tolerance && box.right <= bounds.right + tolerance, name + child.className + ' within its header slot');
-        if (child.clientWidth) assert(child.scrollWidth <= child.clientWidth + tolerance, name + child.className + ' no horizontal clipping');
+        if (child.clientWidth && child.scrollWidth > child.clientWidth + tolerance) {
+          const style = getComputedStyle(child);
+          const titledEllipsis = child.classList.contains('ham-title') &&
+            style.textOverflow === 'ellipsis' && style.overflowX === 'hidden' &&
+            child.title.includes(child.textContent.trim()) && child.textContent.trim() !== '';
+          assert(titledEllipsis, name + child.className + ' no horizontal clipping without a titled ellipsis');
+        }
       }
     }
     if (badges) {
