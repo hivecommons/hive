@@ -132,8 +132,9 @@ hive works from the ones that only add a document:
 `src/pkg/dashboard/acmm_hive_use.go`. The dashboard shows the marker on each
 criterion row, in the all-criteria dialog and in the per-level "Open Issues"
 list, and each filed gap issue carries a matching line. The marker is
-information only: it changes no score, no level and which issues a level
-creates.
+information only: it changes no score, no level and no default. In the "Open
+Issues" list every criterion starts ticked; untick any, or use "Only used by
+the hive" or "Exclude informational", to file a subset.
 
 ## How it reads on the dashboard
 

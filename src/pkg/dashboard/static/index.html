@@ -64293,6 +64293,28 @@ function burnAreaChart() {
       }
     }
 
+    // The per-level picker's marker filter (#21514). Every box starts ticked,
+    // so what a level creates changes only when the operator unticks.
+    function acmmPickByHiveUse(mode) {
+      for (const box of document.querySelectorAll('input.acmm-pick')) {
+        const use = box.dataset.hiveUse;
+        box.checked = mode === 'used' ? use === 'used' : mode === 'no_informational' ? use !== 'informational' : true;
+      }
+      acmmUpdatePickCount();
+    }
+
+    function acmmUpdatePickCount() {
+      const btn = document.getElementById('acmm-pick-create');
+      if (!btn) return;
+      const n = Array.from(document.querySelectorAll('input.acmm-pick')).filter(b => b.checked).length;
+      btn.textContent = 'Create ' + n + ' Issue(s)';
+      btn.disabled = n === 0;
+    }
+
+    function acmmUntickedCriteria() {
+      return new Set(Array.from(document.querySelectorAll('input.acmm-pick')).filter(b => !b.checked).map(b => b.value));
+    }
+
     function acmmOpenAllIssuesForLevel(level) {
       if (!_acmmEvalData) return;
       const active = acmmGetActiveData();
@@ -64314,26 +64336,35 @@ function burnAreaChart() {
         if (hasMultiRepo && !_acmmSelectedRepo) {
           html += '<p class="dialog-note">Select a target repo first, or issues will be created for each repo where the criterion fails.</p>';
         }
+        html += '<div class="mb-5">' +
+          '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="acmmPickByHiveUse" data-arg0="all">Select all</button>' +
+          '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="acmmPickByHiveUse" data-arg0="used">Only used by the hive</button>' +
+          '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="acmmPickByHiveUse" data-arg0="no_informational">Exclude informational</button>' +
+          '</div>';
         html += '<div style="max-height:200px;overflow-y:auto;margin-bottom:var(--sp-5)">';
         for (const c of criteria) {
           const opened = _acmmOpenedIssues[(targetRepo || '') + ':' + c.id];
           if (opened) {
             html += '<div style="font-size:0.78rem;padding:var(--sp-1) var(--sp-0);color:var(--muted)">✅ ' + escapeHtml(c.name) + ' <a href="' + escapeHtml(opened.url) + '" target="_blank" class="muted-xs">' + escapeHtml(acmmIssueRef(opened)) + '</a> ' + acmmHiveUseChip(c) + '</div>';
           } else {
-            html += '<div style="font-size:0.78rem;padding:var(--sp-1) var(--sp-0)">❌ ' + escapeHtml(c.name) + ' ' + acmmHiveUseChip(c) + '</div>';
+            html += '<label style="display:block;font-size:0.78rem;padding:var(--sp-1) var(--sp-0)">' +
+              '<input type="checkbox" class="acmm-pick" checked value="' + escapeHtml(c.id) + '" data-hive-use="' + escapeHtml(c.hive_use || '') + '" data-change-action="acmmUpdatePickCount"> ' +
+              escapeHtml(c.name) + ' ' + acmmHiveUseChip(c) + '</label>';
           }
         }
         html += '</div>';
         html += '<div class="row-end">' +
           '<button data-action="acmmCloseDialog" class="dialog-btn">Cancel</button>' +
-          '<button class="hv-btn btn-primary btn-sm" data-action="acmmBatchCreateIssues" data-arg0="' + level + '" data-arg-types="j">Create ' + newCriteria.length + ' Issue(s)</button></div>';
+          '<button class="hv-btn btn-primary btn-sm" id="acmm-pick-create" data-action="acmmBatchCreateIssues" data-arg0="' + level + '" data-arg-types="j">Create ' + newCriteria.length + ' Issue(s)</button></div>';
       }
       acmmShowDialog('Open Issues for L' + level + ' ' + (ACMM_LEVEL_NAMES[level] || ''), html);
     }
 
     async function acmmBatchCreateIssues(level) {
       const active = acmmGetActiveData();
-      const criteria = (active.criteria_results || []).filter(c => c.level === level && !c.passed);
+      // Read the ticks before the progress dialog replaces the picker.
+      const unticked = acmmUntickedCriteria();
+      const criteria = (active.criteria_results || []).filter(c => c.level === level && !c.passed && !unticked.has(c.id));
       const repos = (_acmmEvalData.repo_results || []);
       const targetRepo = _acmmSelectedRepo || (repos.length === 1 ? repos[0].repo : null);
 
