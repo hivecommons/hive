@@ -47,6 +47,7 @@ func BuildDecisionPrompt(pr PullRequest, perspectives []Perspective, agg Aggrega
 	b.WriteString(buildReadInstruction(pr))
 	b.WriteString(groundingSectionWithBudget(pr, combinedGroundingBudget(len(perspectives)), fmt.Sprintf("this whole decision, across all %d perspectives", len(perspectives))))
 	writeReviewWritingGuide(&b, opts)
+	b.WriteString(buildDecisionOwnBlockingNotesInstruction(pr, opts.VerifyOwnBlockingNotes))
 
 	b.WriteString("\nHOW TO DECIDE, PER PERSPECTIVE.\n")
 	b.WriteString("1. Read every head finding for the perspective and open the file:line it cites. De-duplicate: findings from different heads about the same defect are ONE finding; keep the clearest statement and credit every head that raised it.\n")

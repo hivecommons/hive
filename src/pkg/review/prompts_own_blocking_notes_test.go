@@ -73,6 +73,31 @@ func TestOwnBlockingNotesSectionInBothPromptBuilders(t *testing.T) {
 	}
 }
 
+// The decision step's verdict is the one the merge lanes act on, so its kick
+// must re-check the notes too and must not drop one as a restatement.
+func TestDecisionKickRechecksOwnBlockingNotesOnlyWhenOn(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		opts := headsOpts()
+		opts.VerifyOwnBlockingNotes = on
+		plan := PlanDispatch([]PullRequest{dispatchPR("sha1")}, Artifact{Items: []Aggregate{awaitingAgg()}}, DispatchState{}, opts)
+		if len(plan.ReviewKicks) != 1 || !plan.ReviewKicks[0].Decision {
+			t.Fatalf("on=%v: kicks = %+v, want the decision kick", on, plan.ReviewKicks)
+		}
+		msg := plan.ReviewKicks[0].Message
+		for _, want := range []string{
+			"THE HIVE'S OPEN BLOCKING NOTES",
+			"gh api graphql --paginate -f owner=acme -f name=hive -F number=7",
+			"You MUST list it in findings",
+			"overrides every rule below about restated or earlier-head findings",
+			"If the fetch fails, say so in your summary and do not approve any perspective",
+		} {
+			if strings.Contains(msg, want) != on {
+				t.Errorf("on=%v: %q present=%v", on, want, !on)
+			}
+		}
+	}
+}
+
 // The jq filter is the whole selection: run it on a GraphQL page with an
 // open medium note (outdated), an open high note with a spaced marker, an
 // open low note, a resolved critical note, an unmarked note and a security

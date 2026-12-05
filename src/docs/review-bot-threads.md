@@ -545,7 +545,9 @@ review heads included) therefore also tells the reviewer to fetch the
 hive's unresolved notes marked `medium`, `high` or `critical`, re-check each
 one against the code at the head, report one that still stands (or that it
 cannot judge) as an in-scope finding of its own and not approve, and not
-approve if the fetch fails. A fixed note is named in the summary.
+approve if the fetch fails. A fixed note is named in the summary. With
+review heads, the decision step is told to do the same re-check, and to list
+a note that still stands even when it restates an earlier finding.
 
 The merge lanes count an approval only when every review behind it was
 asked for at or after the time the hive first read the setting on, so a
