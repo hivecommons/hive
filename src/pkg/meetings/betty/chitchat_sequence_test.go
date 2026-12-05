@@ -17,6 +17,11 @@ func TestChitChatKindOfMultiClause(t *testing.T) {
 		"Thanks - now what's the weather in Raleigh?": chitNone,
 		"Thanks, what's the weather in Raleigh?":      chitNone,
 		"Thanks for the help":                         chitNone,
+		// The exact farewell from the live 1:1 design battery
+		// (2026-12-04): a closing remark the classifier did not know plus
+		// thanks and a farewell is social, not a request.
+		"Thanks Betty, that's enough for today. Goodbye.": chitFarewell,
+		"That's enough for today.":                        chitThanks,
 	}
 	for text, want := range cases {
 		if got := e.chitChatKindOf(text); got != want {
@@ -42,5 +47,29 @@ func TestCombinedFarewellAndThanksIsChitChat(t *testing.T) {
 	r.none(testWait)
 	if llm.n() != 0 {
 		t.Fatalf("the goodbye must not call the model: %d calls", llm.n())
+	}
+}
+
+// The design battery's exact farewell gets one light goodbye, with no ack
+// and no model call: the deployed hive predated the chit-chat fix and acked
+// it ("Let me check on that." then "Sounds good, goodbye for now!").
+func TestDesignBatteryFarewellIsChitChat(t *testing.T) {
+	llm := &fakeLLM{}
+	r := newRig(t, oneOnOneSettings(), llm)
+	r.e.ObserveParticipants([]string{"andy"})
+	if rep := r.reply(); rep.Trigger != TriggerMode {
+		t.Fatalf("mode note %+v", rep)
+	}
+	r.e.Observe(Line{Who: "andy", Text: "Thanks Betty, that's enough for today. Goodbye.", Spoken: true})
+	rep := r.reply()
+	if rep.Trigger == TriggerAck {
+		t.Fatalf("a farewell must not be acked: %+v", rep)
+	}
+	if rep.Trigger != TriggerAddressed || rep.Kind != KindVoice || rep.Text != phrasesFor("en").goodbyeLine() {
+		t.Fatalf("want the fixed goodbye, got %+v", rep)
+	}
+	r.none(testWait)
+	if llm.n() != 0 {
+		t.Fatalf("the farewell must not call the model: %d calls", llm.n())
 	}
 }

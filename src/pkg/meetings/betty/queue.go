@@ -56,6 +56,8 @@ type pending struct {
 	overlapped bool
 	// stages are the request's stage marks (timing.go).
 	stages stageTimes
+	// design marks a turn of the design conversation (design.go).
+	design bool
 }
 
 type retrieval struct {
@@ -86,6 +88,9 @@ func (e *Engine) topicAnswered(t []string) bool {
 
 func (e *Engine) remember(l Line, now time.Time) {
 	e.recent = append(e.recent, timedLine{recentLine{Who: l.Who, Text: l.Text}, now})
+	// The design conversation keeps its own longer window: a design turn
+	// can follow a discussion older than the recent-transcript one.
+	e.design.observe(recentLine{Who: l.Who, Text: l.Text})
 	cut := now.Add(-e.s.RecentWindow)
 	i := 0
 	for i < len(e.recent) && (e.recent[i].at.Before(cut) || len(e.recent)-i > maxRecentLines) {
@@ -150,6 +155,16 @@ func (e *Engine) onLine(l Line) {
 		// Just the two of them: the line needs no name to be for her
 		// (oneonone.go).
 		trig = e.match.MatchDirect(corrected, l.Spoken)
+	}
+	if !trig.Addressed && !trig.Intro {
+		// The spoken no-comma form "betty design a feature for X" reads its
+		// request through actionAddress (actions.go). When that request is
+		// a design conversation rather than an explicit draft, it is
+		// addressed to her after all: answer it (design.go).
+		if rest, ok := e.actionAddress(corrected); ok && designConversationRequest(rest) {
+			// The name opened the line, so it is hers by name (forHer).
+			trig.Addressed, trig.ByName, trig.Rest = true, true, rest
+		}
 	}
 	if trig.Addressed || trig.Intro {
 		l.Text = corrected
@@ -230,8 +245,17 @@ func (e *Engine) onLine(l Line) {
 			// This line filled the city slot of the weather question she
 			// just asked; answer it as that question (direct_weather.go).
 			l.Text = trig.Rest
+		} else if e.weatherFollow(l, &trig, now) {
+			// A weather follow-up ("what about the weekend") or a place
+			// correction ("actually make that Carmel, New York") reuses the
+			// weather thread's place and answers from the direct weather
+			// source (direct_weather.go).
+			l.Text = trig.Rest
 		} else if weatherNeedsPlace(trig.Rest) {
 			e.rememberWeatherSlot(l.Who, now)
+		}
+		if place, ok := weatherPlace(cleanQuery(trig.Rest).Query); ok && place != "" {
+			e.rememberWeatherThread(l.Who, place, now)
 		}
 	}
 	switch {
@@ -285,6 +309,13 @@ func (e *Engine) addressed(l Line, trig Trigger, now time.Time) {
 		return
 	}
 	e.listening(l, trig, now)
+	if designRecall(trig.Rest) && e.design.hasNotes() {
+		// "Summarize the design we agreed on" is answered from the running
+		// design notes, never from a lookup that has nothing to find.
+		e.emit(Reply{Kind: replyKind(trig), Text: e.designSummary(trig.VoiceWanted), Trigger: TriggerAddressed,
+			Question: l.Text, VoiceWanted: trig.VoiceWanted, Timing: fixedTiming(now)})
+		return
+	}
 	if q := trig.Clarify; q != "" {
 		// An unsure correction of what was heard: she asks which was meant
 		// instead of spending a model call on a guess.
@@ -585,7 +616,7 @@ func (e *Engine) proceed(p *pending) {
 			Timing: e.timing(p, true, now)}
 		e.attributeReply(p, &rep, "", now)
 		e.emit(rep)
-		e.recordTurn(improve.ClassifyIntent(p.line.Text), p.line.Text, rep, p, nil, improve.OutcomeGap, now)
+		e.recordTurn(classifyIntent(p.line.Text), p.line.Text, rep, p, nil, improve.OutcomeGap, now)
 		e.finish(p, "")
 		return
 	}
@@ -598,8 +629,19 @@ func (e *Engine) proceed(p *pending) {
 	if p.addressed {
 		mode, timeout, recent = modeAddressed, e.s.AddressedTimeout, e.recentLines()
 	}
+	// A design turn reasons with the design conversation: it sees its own
+	// bounded window of recent turns and the persona's design instructions
+	// and running notes (design.go).
+	p.design = p.addressed && e.designTurn(p, now)
+	if p.design {
+		recent = e.design.context(e.s.DesignTurns)
+	}
 	system := e.systemPrompt()
-	prompt := answerPrompt(mode, p.line.Who, p.line.Text, p.snips, recent, p.addressed && p.trig.VoiceWanted) + e.degradedNote()
+	var extra []string
+	if p.design {
+		extra = append(extra, e.designPromptNote())
+	}
+	prompt := answerPrompt(mode, p.line.Who, p.line.Text, p.snips, recent, p.addressed && p.trig.VoiceWanted, extra...) + e.degradedNote()
 	id := p.id
 	p.stages.modelStart = now
 	stream := e.canStreamReplies(p)
@@ -645,11 +687,11 @@ func (e *Engine) onAnswer(p *pending, a answered) {
 	}
 	switch {
 	case a.err != nil:
-		e.recordTurn(improve.ClassifyIntent(p.line.Text), p.line.Text, Reply{}, p, &a, improve.OutcomeTransportFailure, now)
+		e.recordTurn(classifyIntent(p.line.Text), p.line.Text, Reply{}, p, &a, improve.OutcomeTransportFailure, now)
 		e.finish(p, "model_failed")
 		return
 	case text == "" || a.ans.Confidence < e.s.MinConfidence:
-		e.recordTurn(improve.ClassifyIntent(p.line.Text), p.line.Text, Reply{}, p, &a, improve.OutcomeGap, now)
+		e.recordTurn(classifyIntent(p.line.Text), p.line.Text, Reply{}, p, &a, improve.OutcomeGap, now)
 		e.finish(p, "low_confidence")
 		return
 	}
@@ -674,7 +716,7 @@ func (e *Engine) onAnswer(p *pending, a answered) {
 		e.lastPost = now
 		e.total++
 	}
-	e.recordTurn(improve.ClassifyIntent(p.line.Text), p.line.Text, rep, p, &a, improve.OutcomeAnswered, now)
+	e.recordTurn(classifyIntent(p.line.Text), p.line.Text, rep, p, &a, improve.OutcomeAnswered, now)
 	e.rememberTopic(p.topic)
 	e.rememberTopic(TopicKey(text))
 	e.finish(p, "")
@@ -748,6 +790,13 @@ func (e *Engine) onAddressedAnswer(p *pending, a answered) {
 			e.log.Info("[meetings] persona answer unavailable; replying unsure", "error", a.err)
 			text = fallbackUnsure
 			unsure = true
+			if p.design {
+				// A design turn is never answered "I'm not sure": she says
+				// what she can reason from the discussion, or asks for the
+				// constraint that unblocks her (design.go).
+				text = e.designNoAnswer(e.d.Now())
+				unsure = false
+			}
 			if a.err != nil {
 				// A model failure is a transport problem, not ignorance.
 				outcome = improve.OutcomeTransportFailure
@@ -762,6 +811,11 @@ func (e *Engine) onAddressedAnswer(p *pending, a answered) {
 		// She asked back instead: the reading the person picks decides what,
 		// if anything, is worth researching, so the reply claims no research
 		// need even when the model set one.
+		rep.NeedsResearch = false
+	}
+	if p.design {
+		// A design turn reasons with the discussion; it never starts a web
+		// deep dive (design.go).
 		rep.NeedsResearch = false
 	}
 	if a.speech != "" {
@@ -781,7 +835,7 @@ func (e *Engine) onAddressedAnswer(p *pending, a answered) {
 	// she says she does not have the number. A request the model asked back
 	// about (clarify) gets no deep dive either: the answer waits on the
 	// reading the person picks, not on more research.
-	if a.err == nil && weak && !live && e.d.CanResearch && !e.degraded.Load() && !p.thoughts && e.isQuestion(p) && !IsHiveStatusQuestion(p.trig.Rest) &&
+	if a.err == nil && weak && !live && e.d.CanResearch && !e.degraded.Load() && !p.thoughts && !p.design && e.isQuestion(p) && !IsHiveStatusQuestion(p.trig.Rest) &&
 		!AnsweredLocally(p.snips) && a.ans.Clarify == "" {
 		dig := phrasesFor(e.s.Persona.Language).digIn
 		rep.Text = dig
@@ -799,6 +853,7 @@ func (e *Engine) onAddressedAnswer(p *pending, a answered) {
 	}
 	if a.err == nil && rep.Research == "" && text != "" {
 		rep.Text = e.vouch(p, a.ans, rep.Text, live)
+		text = rep.Text
 		if p.trig.VoiceWanted {
 			rep.Links = buildLinks(a.ans.Answer, a.ans.Sources, p.snips)
 		}
@@ -821,6 +876,7 @@ func (e *Engine) onAddressedAnswer(p *pending, a answered) {
 	// The intent is read before emit: emit may remember this reply's own
 	// question back for the next turn.
 	intent := e.turnIntent(p, e.d.Now())
+	e.recordDesignTurn(p, a, text, e.d.Now())
 	e.emit(rep)
 	e.recordTurn(intent, p.line.Text, rep, p, &a, outcome, e.d.Now())
 	e.rememberTopic(p.topic)
@@ -835,7 +891,9 @@ func (e *Engine) onAddressedAnswer(p *pending, a answered) {
 // the question is the honest form, and prefixing it would be filler.
 func (e *Engine) vouch(p *pending, ans Answer, text string, live bool) string {
 	lang := e.s.Persona.Language
-	if !live && ans.Confidence < e.s.MinConfidence && ans.Clarify == "" {
+	if !live && !p.design && ans.Confidence < e.s.MinConfidence && ans.Clarify == "" {
+		// A design recommendation is a judgement, not a fact looked up: it
+		// carries no "I'm not sure" hedge (design.go).
 		text = hedge(lang, text)
 	}
 	if !p.trig.VoiceWanted {

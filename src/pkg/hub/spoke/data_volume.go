@@ -1,5 +1,13 @@
 package spoke
 
+// DataVolumeTopDir describes a directory contributing to a stuck file guard.
+type DataVolumeTopDir struct {
+	Path    string `json:"path"`
+	Files   int64  `json:"files"`
+	Rule    string `json:"rule"`
+	Partial bool   `json:"partial"`
+}
+
 // DataVolumeReport is the spoke's /data size as its data janitor last
 // measured it (hivecommons/hive#20927). The hub uses it to warn on hives
 // whose volume is filling and to find unclaimed slots holding stale data.
@@ -18,6 +26,10 @@ type DataVolumeReport struct {
 	// "bytes+files". Older spokes send neither and trip on bytes only.
 	GuardFiles  int64  `json:"guard_files,omitempty"`
 	GuardReason string `json:"guard_reason,omitempty"`
+	// GuardStuck means an emergency run did not bring the file count below
+	// the guard. GuardTopDirs identifies the largest contributing directories.
+	GuardStuck   bool               `json:"guard_stuck,omitempty"`
+	GuardTopDirs []DataVolumeTopDir `json:"guard_top_dirs,omitempty"`
 	// LastRunFreedBytes and LastRunFreedFiles are what the most recent
 	// janitor run freed (or would free, in dry-run mode).
 	LastRunFreedBytes int64  `json:"last_run_freed_bytes,omitempty"`

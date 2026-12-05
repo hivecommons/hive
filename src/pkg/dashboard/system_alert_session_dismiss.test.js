@@ -25,14 +25,15 @@ function build() {
     getItem: k => (k in store ? store[k] : null),
     setItem: (k, v) => { store[k] = String(v); },
   };
-  const banner = { style: {}, innerHTML: '' };
+  const detail = { textContent: '' };
+  const banner = { style: {}, innerHTML: '', querySelector: () => detail };
   const window = { _lastStatus: { systemAlerts: [{ id: 'gh-down', severity: 'error', message: 'boom' }] } };
   const document = { getElementById: () => banner };
   const body = fnSrc('renderSystemAlerts') + fnSrc('hideSystemAlertForSession');
   const mk = new Function('sessionStorage', 'window', 'document', 'esc', 'linkifyGitHubRefs', 'stopSystemAlertLinkClicks', 'onboardingGuideTipHtml',
     body + '; return { renderSystemAlerts, hideSystemAlertForSession };');
   const api = mk(sessionStorage, window, document, s => s, s => s, () => {}, () => '');
-  return { api, banner, window };
+  return { api, banner, window, detail };
 }
 
 test('non-server-dismissable alert has a Dismiss button that hides it', () => {
@@ -42,6 +43,29 @@ test('non-server-dismissable alert has a Dismiss button that hides it', () => {
   api.hideSystemAlertForSession('gh-down');
   assert.strictEqual(banner.style.display, 'none');
   assert.strictEqual(banner.innerHTML, '');
+});
+
+test('stuck janitor warning displays at most three directories as text', () => {
+  const { api, banner, window, detail } = build();
+  window._lastStatus = {
+    systemAlerts: [{ id: 'data-janitor-size-guard', severity: 'warning', message: 'full' }],
+    data_janitor: { size_guard: { stuck: true, top_dirs: [
+      { path: '<img src=x onerror=alert(1)>', files: 100, rule: 'cache', partial: true },
+      { path: '/two', files: 80, rule: 'repos', partial: false },
+      { path: '/three', files: 60, rule: 'other', partial: false },
+      { path: '/four', files: 40, rule: 'other', partial: false },
+    ] } },
+  };
+  api.renderSystemAlerts(window._lastStatus.systemAlerts);
+  assert.match(detail.textContent, /Cleanup is stuck/);
+  assert.match(detail.textContent, /<img src=x onerror=alert\(1\)> \(100 files, cache, partial\)/);
+  assert.match(detail.textContent, /\/three/);
+  assert.doesNotMatch(detail.textContent, /\/four/);
+  assert.doesNotMatch(banner.innerHTML, /<img src=x/);
+  window._lastStatus.data_janitor.size_guard.stuck = false;
+  detail.textContent = '';
+  api.renderSystemAlerts(window._lastStatus.systemAlerts);
+  assert.strictEqual(detail.textContent, '');
 });
 
 test('gh auth and rate banners are dismissable', () => {

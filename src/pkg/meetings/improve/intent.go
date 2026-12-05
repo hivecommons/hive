@@ -5,180 +5,34 @@ import (
 	"unicode"
 )
 
-// Turn intent and small-talk classification, shared by the improvement loop
-// and the gap detector so the two loops agree on what a turn was. It is
-// deliberately conservative: a line is small talk only when every token is
-// consumed by a greeting, apology, farewell, acknowledgement or filler, plus
-// at most a couple of proper-noun vocatives (the name in "hey James, ...").
-// Anything it does not recognize is chat unless it carries a question or an
-// action cue.
+// Turn intent classification for the improvement loop. Small talk is decided
+// once, by the persona-side classifier in the betty package (chitchat.go),
+// which calls ClassifyRequest only for a line that is not small talk. It is
+// deliberately conservative: anything it does not recognize is chat unless it
+// carries a question or an action cue.
 
-// maxSmallTalkVocatives is how many unrecognized capitalized tokens (the
-// names in "hey James" or "how are you, James") a small-talk line may carry
-// before it stops being small talk. Names are open-ended, so a small bound
-// is the only lexical check available; a capitalized word is a name, a
-// lowercase one is content and ends the small-talk reading.
-const maxSmallTalkVocatives = 2
-
-// smallTalkWords are single tokens that may appear in a small-talk line:
-// greetings, apologies, farewells, acknowledgements, backchannels, fillers
-// and the function words the multi-word phrases are built from. Content
-// words are deliberately absent so any real ask falls out of the set.
-var smallTalkWords = map[string]bool{
-	// greetings
-	"hi": true, "hello": true, "hey": true, "howdy": true, "yo": true, "greetings": true,
-	"morning": true, "afternoon": true, "evening": true, "night": true, "good": true,
-	// apologies
-	"sorry": true, "apologies": true, "apology": true, "apologize": true, "apologise": true,
-	"pardon": true, "excuse": true,
-	// farewells
-	"bye": true, "goodbye": true, "farewell": true, "later": true, "cheers": true,
-	"see": true, "ya": true, "soon": true, "talk": true, "catch": true, "take": true, "care": true,
-	// acknowledgements and backchannels
-	"ok": true, "okay": true, "alright": true, "right": true, "sure": true, "yes": true, "yeah": true,
-	"yep": true, "yup": true, "no": true, "nope": true, "cool": true, "great": true, "nice": true,
-	"fine": true, "thanks": true, "thank": true, "welcome": true, "please": true, "hmm": true,
-	"hm": true, "um": true, "uh": true, "ah": true, "oh": true, "wow": true, "interesting": true,
-	"exactly": true, "agreed": true, "correct": true, "indeed": true, "anyway": true, "anyways": true,
-	// function words used by the phrases and by a dangling fragment ("I'm just-")
-	"i": true, "i'm": true, "am": true, "me": true, "my": true, "you": true, "your": true, "you're": true,
-	"we": true, "we're": true, "us": true, "it": true, "it's": true, "that": true, "that's": true, "this": true,
-	"is": true, "are": true, "was": true, "be": true, "been": true, "do": true, "does": true, "did": true,
-	"have": true, "has": true, "had": true, "how": true, "how's": true, "what": true, "what's": true,
-	"whats": true, "up": true, "going": true, "things": true, "everything": true, "today": true,
-	"again": true, "very": true, "really": true, "just": true, "lot": true, "much": true, "too": true,
-	"for": true, "there": true, "here": true, "all": true, "so": true, "now": true, "then": true,
-	"well": true, "dude": true, "man": true, "folks": true, "everyone": true, "both": true,
-	// conjunctions and prepositions, so a line such as "and what's the
-	// weather in" reaches its content word instead of failing at "and"
-	"and": true, "but": true, "or": true, "a": true, "an": true, "the": true, "to": true,
-	"of": true, "in": true, "on": true, "at": true, "with": true, "from": true, "by": true,
-	"as": true, "if": true, "than": true, "because": true,
-	"let's": true, "lets": true, "let": true, "go": true,
-}
-
-// smallTalkCores are the tokens that on their own make a line small talk: a
-// greeting, an apology, a farewell, an acknowledgement or thanks. Function
-// words and fillers are smallTalkWords but not cores, so a line built only
-// from them is not mistaken for small talk.
-var smallTalkCores = map[string]bool{
-	"hi": true, "hello": true, "hey": true, "howdy": true, "yo": true, "greetings": true,
-	"morning": true, "afternoon": true, "evening": true, "night": true,
-	"sorry": true, "apologies": true, "apology": true, "apologize": true, "apologise": true,
-	"bye": true, "goodbye": true, "farewell": true, "later": true, "cheers": true,
-	"ok": true, "okay": true, "alright": true, "right": true, "sure": true, "yes": true, "yeah": true,
-	"yep": true, "yup": true, "no": true, "nope": true, "cool": true, "great": true, "fine": true,
-	"thanks": true, "thank": true, "welcome": true, "hmm": true, "hm": true, "um": true, "uh": true,
-	"ah": true, "oh": true, "wow": true, "interesting": true, "exactly": true, "agreed": true,
-	"correct": true, "indeed": true, "anyway": true, "anyways": true,
-}
-
-// smallTalkPhrases are the multi-word small-talk forms, in lower-case
-// tokens. The longest match at a position wins.
-var smallTalkPhrases = [][]string{
-	{"good", "morning"}, {"good", "afternoon"}, {"good", "evening"}, {"good", "night"},
-	{"good", "to", "see", "you"}, {"have", "a", "good", "day"}, {"have", "a", "good", "night"},
-	{"how", "are", "you"}, {"how", "are", "you", "doing"}, {"how", "is", "it", "going"},
-	{"how's", "it", "going"}, {"how", "are", "things"}, {"how", "is", "everything"},
-	{"how", "have", "you", "been"}, {"how", "do", "you", "do"}, {"what's", "up"}, {"whats", "up"},
-	{"what", "is", "up"}, {"nice", "to", "meet", "you"}, {"nice", "to", "see", "you"},
-	{"long", "time", "no", "see"}, {"thank", "you"}, {"thanks", "for", "that"},
-	{"thanks", "for", "asking"}, {"no", "worries"}, {"never", "mind"}, {"all", "right"},
-	{"that's", "fine"}, {"that", "is", "fine"}, {"see", "you"}, {"see", "ya"},
-	{"see", "you", "later"}, {"see", "you", "soon"}, {"talk", "to", "you", "later"},
-	{"talk", "later"}, {"catch", "you", "later"}, {"take", "care"}, {"i'm", "sorry"},
-	{"i", "am", "sorry"}, {"so", "sorry"}, {"my", "apologies"}, {"excuse", "me"}, {"pardon", "me"},
-	{"you're", "welcome"},
-}
-
-// intentToken is one word of a line. Upper is its raw capitalization; Capital
-// is capitalization away from the start of the line, which is the
-// proper-noun signal (a sentence-initial word is capitalized by grammar).
+// intentToken is one word of a line. upper is its raw capitalization.
 type intentToken struct {
-	lower   string
-	upper   bool
-	capital bool
+	lower string
+	upper bool
 }
 
 // intentTokens splits text into words, keeping inner apostrophes, and marks
-// a word capitalized when it starts with an upper-case letter and is not the
-// first word.
+// a word capitalized when it starts with an upper-case letter.
 func intentTokens(text string) []intentToken {
 	fields := strings.FieldsFunc(text, func(r rune) bool {
 		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '\''
 	})
 	out := make([]intentToken, 0, len(fields))
-	for i, f := range fields {
+	for _, f := range fields {
 		trimmed := strings.Trim(f, "'")
 		if trimmed == "" {
 			continue
 		}
 		r := []rune(trimmed)[0]
-		upper := unicode.IsUpper(r)
-		out = append(out, intentToken{lower: strings.ToLower(trimmed), upper: upper, capital: i > 0 && upper})
+		out = append(out, intentToken{lower: strings.ToLower(trimmed), upper: unicode.IsUpper(r)})
 	}
 	return out
-}
-
-// IsSmallTalk reports whether the whole line is greeting, apology, farewell,
-// acknowledgement, thanks or a how-are-you, with at most a couple of
-// capitalized names. A line with any content word, or any lowercase token
-// outside the small-talk set, is not small talk.
-func IsSmallTalk(text string) bool {
-	toks := intentTokens(text)
-	if len(toks) == 0 {
-		return false
-	}
-	if commaAfterFirst(text) && IsSmallTalk(dropFirstWord(text)) {
-		// "Betty, bye-bye": the leading word is a vocative.
-		return true
-	}
-	matched := false
-	vocatives := 0
-	for i := 0; i < len(toks); {
-		if n := matchSmallTalkPhrase(toks[i:]); n > 0 {
-			i += n
-			matched = true
-			continue
-		}
-		if smallTalkWords[toks[i].lower] {
-			// Only a greeting, apology, farewell, acknowledgement or thanks
-			// makes the line small talk; a line of function words alone
-			// ("is it good") is left to the question check.
-			matched = matched || smallTalkCores[toks[i].lower]
-			i++
-			continue
-		}
-		if toks[i].capital && vocatives < maxSmallTalkVocatives {
-			vocatives++
-			i++
-			continue
-		}
-		return false
-	}
-	return matched
-}
-
-// matchSmallTalkPhrase returns the token count of the longest small-talk
-// phrase at the start of toks, or zero.
-func matchSmallTalkPhrase(toks []intentToken) int {
-	best := 0
-	for _, phrase := range smallTalkPhrases {
-		if len(phrase) <= best || len(phrase) > len(toks) {
-			continue
-		}
-		ok := true
-		for i, w := range phrase {
-			if toks[i].lower != w {
-				ok = false
-				break
-			}
-		}
-		if ok {
-			best = len(phrase)
-		}
-	}
-	return best
 }
 
 // interrogatives open a question even without a "?" (speech-to-text often
@@ -219,14 +73,10 @@ var courtesyPrefixes = [][]string{
 	{"can", "you"}, {"could", "you"}, {"would", "you"}, {"will", "you"}, {"please"},
 }
 
-// ClassifyIntent labels one turn: question, action or chat. Small talk is
-// chat first, so "how are you?" is not mistaken for a question; an action
-// request is action; an ask, with or without a "?", is question; anything
-// else is chat.
-func ClassifyIntent(text string) string {
-	if IsSmallTalk(text) {
-		return IntentChat
-	}
+// ClassifyRequest labels one turn that is not small talk: an action request
+// is action; an ask, with or without a "?", is question; anything else is
+// chat. The caller owns the small-talk decision (betty classifyIntent).
+func ClassifyRequest(text string) string {
 	toks := intentTokens(stripLeadingVocative(text))
 	toks = stripLeadingFillers(toks)
 	if len(toks) == 0 {
