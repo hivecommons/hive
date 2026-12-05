@@ -122,3 +122,21 @@ func TestSessionGuidanceDroppedWhenTheStartFails(t *testing.T) {
 		t.Errorf("typed = %q, want nothing for a session that never ran", got)
 	}
 }
+
+// Nobody asked for the guidance Send, so it must not fail open into a trust or
+// sign-in screen: with auto-answer off and no idle prompt it is dropped.
+func TestSessionGuidanceNotTypedWithoutAnIdlePrompt(t *testing.T) {
+	e := newSessionTestEnv(t, true)
+	withGuidanceWorkspace(t, e)
+	off := false
+	e.s.deps.Config.Dashboard.Sessions.Autostart = &off
+	e.s.sessionQueueTiming.deliverAfter = 20 * time.Millisecond
+	e.rt.setCapture("Do you trust the files in this folder?\n❯ 1. Yes\n  2. No")
+	id := e.create(t, callerRW, "spec it")
+	waitSessionsFor(t, "the guidance to be dropped", func() bool {
+		return e.s.sessionQueueSnapshot(id, callerRW.user).Length == 0
+	})
+	if got := e.rt.typedTexts(); len(got) != 0 {
+		t.Errorf("typed = %q, want nothing without an idle prompt", got)
+	}
+}

@@ -13,7 +13,8 @@ import (
 // queued ahead of anything else: it is delivered through the ordinary queued
 // Send path once the CLI is at its prompt, listed in the session's queue and
 // cancellable there like any other Send, and audited as session_input for the
-// creator.
+// creator. Unlike a person's Send it never fails open: with no idle prompt
+// by the deadline it is dropped.
 //
 // The text describes only what the session can actually do. A session holds
 // no hive credential (crux/agent/usersession_workspace.go), so publishing an
@@ -60,7 +61,7 @@ func (s *Server) queueSessionGuidance(id, user, repo string) {
 	if text == "" {
 		return
 	}
-	if _, _, ok := s.enqueueSessionInput(id, sessionQueueItem{User: user, Text: text, Submit: true}); !ok && s.logger != nil {
+	if _, _, ok := s.enqueueSessionInput(id, sessionQueueItem{User: user, Text: text, Submit: true, IdleOnly: true}); !ok && s.logger != nil {
 		s.logger.Warn("sessions: queueing the session guidance failed", "id", id)
 	}
 }

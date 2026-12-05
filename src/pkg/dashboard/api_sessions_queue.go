@@ -178,6 +178,10 @@ type sessionQueueItem struct {
 	Submit     bool
 	QueuedAt   time.Time
 	Delivering bool
+	// IdleOnly drops the item at the deadline instead of failing open. It is
+	// for Sends nobody asked for: typed into a trust or sign-in screen, their
+	// Enter would answer it unattended.
+	IdleOnly bool
 }
 
 // sessionQueueItemView is the item as listed to the browser: never the text.
@@ -349,9 +353,16 @@ func (s *Server) runSessionQueue(rt SessionRuntime, st *sessionStore, id string)
 			s.popSessionQueueHead(id, item.ID)
 			continue
 		}
-		waited := s.waitSessionIdle(rt, rec.ID, rec.Vendor, item.ID)
+		waited, idle := s.waitSessionIdle(rt, rec.ID, rec.Vendor, item.ID)
 		// The session may have ended, or the queue been dropped, while waiting.
 		if rec, found = st.get(id); !found || rec.Status != sessionStatusRunning || !s.sessionQueueHeadIs(id, item.ID) {
+			s.popSessionQueueHead(id, item.ID)
+			continue
+		}
+		if item.IdleOnly && !idle {
+			if s.logger != nil {
+				s.logger.Warn("sessions: dropping queued input, no idle prompt before the deadline", "id", rec.ID, "user", item.User)
+			}
 			s.popSessionQueueHead(id, item.ID)
 			continue
 		}
@@ -382,7 +393,7 @@ func (s *Server) sessionQueueHeadIs(id, itemID string) bool {
 
 // waitSessionIdle blocks until the pane looks idle, the fail-open deadline
 // passes or the item is gone from the queue, and returns how long it waited.
-func (s *Server) waitSessionIdle(rt SessionRuntime, id, vendor, itemID string) time.Duration {
+func (s *Server) waitSessionIdle(rt SessionRuntime, id, vendor, itemID string) (time.Duration, bool) {
 	start := s.sessionQueueNow()
 	// The fail-open deadline only starts once the startup auto-answer lets go:
 	// while the CLI is on a startup, login or permission screen a delivery
@@ -391,10 +402,10 @@ func (s *Server) waitSessionIdle(rt SessionRuntime, id, vendor, itemID string) t
 	deadline := s.sessionQueueNow().Add(s.sessionQueueDeadline())
 	for {
 		if text, err := rt.Capture(id, sessionIdleCaptureLines); err == nil && sessionPaneIdle(vendor, text) {
-			return s.sessionQueueNow().Sub(start)
+			return s.sessionQueueNow().Sub(start), true
 		}
 		if !s.sessionQueueNow().Before(deadline) || !s.sessionQueueHeadIs(id, itemID) {
-			return s.sessionQueueNow().Sub(start)
+			return s.sessionQueueNow().Sub(start), false
 		}
 		time.Sleep(s.sessionQueuePoll())
 	}
