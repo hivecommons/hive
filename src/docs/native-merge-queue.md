@@ -229,7 +229,9 @@ If GitHub's merge queue then removes the hive's own entry without merging it,
 the hive remembers that head for 30 minutes and does not queue it again: a
 behind head gets the update-branch the bypass skipped, and any other head
 reports `native-merge-queue-rejected` until it changes or a person acts. A
-removal by the hive itself or by a person is not counted. When the last good
+removal by the hive itself or by a person is not counted. An entry somebody
+else queued counts the same way when the merge queue itself removed it and
+GitHub names the current head as the one that entry held. When the last good
 queue read, under an hour old, reported that rejection for the head, a pass
 whose queue read fails reports it again instead of the read failure (see
 the merge-method paragraphs below).
@@ -291,9 +293,11 @@ failed), and any removal reason other than `failed_checks`, keep the
 cannot confirm still reaches a person: after 10 minutes it is reported as
 `native-merge-queue-rejected-repeatedly` on the last known tip.
 
-The bound covers the hive's own entries only. Another actor queueing the PR
-(a person, or a Prow or Tide merge bot) is neither counted nor stopped, and
-while that entry sits in the queue the PR reads `native-merge-queued` at
+The repeated-failure bound counts a second failure only for an entry the hive
+queued itself. Another actor queueing the PR (a person, or a Prow or Tide
+merge bot) is not stopped; if the merge queue removes that entry at the current
+head, the hive holds the head as rejected, as above. While that entry sits in
+the queue the PR reads `native-merge-queued` at
 `stage/100-merge-queue`. When GitHub removes it the PR returns to 085; the
 stage-flap guard can hold it at 100 for up to 15 minutes on the way back.
 The same brief 100 is seen during each of the hive's own slow retries.
@@ -380,11 +384,16 @@ queued each rejected head once more. A dependency bot's branch that was
 behind its base, and that the hive does not update, failed the same
 merge-group run after every restart.
 
-A removal by a person or by the hive itself, an entry somebody else queued,
-and a head that changed after the rejection are not counted after a restart,
-exactly as before one.
+A merge-queue removal that the journal does not account for (somebody else
+queued the entry, or there is no record of the hive's enqueue) still counts
+when GitHub names the current head as the one the removed entry held. The log
+line is then `automerge native queue rejected head queued by another actor`.
+A removal by a person or by the hive itself, and a head that changed after the
+rejection, are not counted after a restart, exactly as before one.
 
-Four things still do not survive a restart:
+The retry bookkeeping does not survive a restart. The other three cases below
+are limits of the journal: they matter only when GitHub names no head for the
+removal, and then the head is queued once more.
 
 - **The retry bookkeeping.** Which head and base tip already spent the
   30-minute retry, and how many slow retries followed, is forgotten. A head
@@ -394,15 +403,12 @@ Four things still do not survive a restart:
   extra merge-group run per such PR per restart (it was two).
 - **Enqueues older than the journal keeps.** The journal drops an applied
   operation 7 days after its last change of state, and its oldest ones
-  sooner once it holds 20000 operations. A head whose enqueue is older than that is queued
-  once more after the next restart, which records a new enqueue.
+  sooner once it holds 20000 operations. The journal cannot account for a head
+  whose enqueue is older than that.
 - **A hive without a journal.** With `convergence.mode: off` nothing is
-  journaled, so each rejected head is queued once more after a restart, as
-  before. The default mode, `shadow`, journals.
+  journaled. The default mode, `shadow`, journals.
 - **An enqueue whose outcome was uncertain.** When GitHub's answer to an
-  enqueue was ambiguous, the journal records it as unknown, not applied, so
-  after a restart that entry's rejection is not recognised and the head is
-  queued once more.
+  enqueue was ambiguous, the journal records it as unknown, not applied.
 
 ### A dependency bot's rejected behind head
 
@@ -414,7 +420,7 @@ behind by default, so before, such a PR waited until a person ticked its
 rebase box.
 
 The dependency-bot sweep now asks the bot to rebase that head once, as soon
-as the lanes hold it: when the merge queue removed the hive's own entry for
+as the lanes hold it: when the merge queue removed an entry for
 this exact head with `failed_checks` and a lane's compare found the head
 behind its base. It reads the lanes' own mark, so a rejection rebuilt from
 the journal after a restart counts too, and it does not wait for

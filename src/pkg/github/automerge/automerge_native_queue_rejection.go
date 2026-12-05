@@ -460,11 +460,19 @@ func (c *Engine) nativeQueueNoteRejectedBaseTip(ctx context.Context, repo string
 // enqueuer. Once the queue has removed it there is no entry to read, so
 // the mutation journal is asked whether the hive queued this head in the
 // cycle the latest removal ended (nativeQueueOwnEntryJournaled). The
-// journal is asked only when there is no queue-own mark at all, only about
+// journal is asked only when there is no queue-own mark for the head, only about
 // a removal by the merge queue itself, and once per removal and head
 // (nativeQueueRemovalJudgedKey). A rejection found that way is stamped now,
 // like one seen as it happens: the compare on the next pass can mark a
 // behind head before the 30-minute recheck runs out.
+//
+// An entry someone else queued counts too, when the merge queue removed it
+// and the removal names state's head as the entry's (BeforeCommit): the
+// queue already tested that head, whoever asked.
+// projectbluefin/chairlift#963, 2026-12-04: a maintainer queued a
+// hand-merge PR, the merge group failed, and once the author was promoted
+// the hive queued the same head on the same base and bought the same
+// failure.
 func (c *Engine) nativeQueueHeadRejected(ctx context.Context, claim effects.Claim, number int, state hgithub.NativeMergeQueueState) string {
 	if c == nil {
 		return ""
@@ -494,14 +502,16 @@ func (c *Engine) nativeQueueHeadRejected(ctx context.Context, claim effects.Clai
 	m.mergeRefusalsMu.Lock()
 	ownKey := nativeQueueOwnEntryKey(repo, number)
 	own, marked := m.mergeRefusals[ownKey]
-	if marked && (!strings.EqualFold(own.head, head) || own.state == removal.ID) {
-		// Not the hive's entry for this head, or no removal since it was
-		// queued.
+	// A mark for another head is left over from an earlier push: it says
+	// nothing about this head, so judge the removal as with no mark.
+	marked = marked && strings.EqualFold(own.head, head)
+	if marked && own.state == removal.ID {
+		// No removal since the hive queued this head.
 		m.mergeRefusalsMu.Unlock()
 		return ""
 	}
-	// The hive's entry for this head has left the queue: consume the mark,
-	// so one removal is judged once.
+	// Consume the mark, so one removal is judged once; a stale one is
+	// dropped.
 	delete(m.mergeRefusals, ownKey)
 	m.mergeRefusalsMu.Unlock()
 	byQueue := removal.Actor.Typename == "Bot" && strings.EqualFold(botSlug(removal.Actor.Login), mergeQueueBotLogin)
@@ -509,16 +519,24 @@ func (c *Engine) nativeQueueHeadRejected(ctx context.Context, claim effects.Clai
 	// already answered for is never put to the journal afterwards.
 	first := m.markOnce(nativeQueueRemovalJudgedKey(repo, number, head, removal.ID), c.clock())
 	if !marked {
-		// No mark at all: this process never saw the hive queue this head.
+		// No mark for this head: this process never saw the hive queue it.
 		// A process before a restart may have.
 		if !byQueue || !first {
 			return ""
 		}
 		after, journaled := c.nativeQueueOwnEntryJournaled(ctx, claim, state)
-		if !journaled {
+		switch {
+		case journaled:
+			c.info("automerge native queue entry recognised from the mutation journal", "repo", repo, "pr", number, "head", head, "after_removal", after, "removal", removal.ID)
+		case strings.EqualFold(strings.TrimSpace(removal.BeforeCommit.Oid), head):
+			// Someone else queued this head (a person, while the PR was
+			// still theirs to merge) and the merge queue turned it away.
+			// Queueing it again buys the same merge-group run
+			// (hivecommons/hive#21529).
+			c.info("automerge native queue rejected head queued by another actor", "repo", repo, "pr", number, "head", head, "removal", removal.ID)
+		default:
 			return ""
 		}
-		c.info("automerge native queue entry recognised from the mutation journal", "repo", repo, "pr", number, "head", head, "after_removal", after, "removal", removal.ID)
 	}
 	if !byQueue {
 		// The App withdrew its own entry, or a person dequeued it.
