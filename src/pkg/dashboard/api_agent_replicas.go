@@ -27,10 +27,13 @@ func (s *Server) refuseReplicaTarget(w http.ResponseWriter, name, field string) 
 // or effort change was saved on base, and restarts the ones holding a session.
 // model is the new model, or "" when only the effort changed.
 //
-// A replica also gets the runtime model override base gets: an older override
-// or pin on the replica would otherwise win at launch. Review heads keep the
-// model review_heads declares, so one is restarted only when the expansion
-// changed its launch settings. Paused and stopped agents are never woken.
+// An unpinned replica also gets the runtime model override base gets: an older
+// override on it would otherwise win at launch. The override carries no record
+// of who set it, so only a model pin marks a replica's model as its own: a
+// pinned replica keeps its pin and override, and a model change does not
+// restart it. Review heads keep the model review_heads declares, so one is
+// restarted only when the expansion changed its launch settings. Paused and
+// stopped agents are never woken.
 func (s *Server) propagateToReplicas(base, model string) {
 	cfg := s.deps.Config
 	baseCfg, ok := cfg.Agents[base]
@@ -92,6 +95,10 @@ func (s *Server) propagateToReplicas(base, model string) {
 				continue
 			}
 		} else if model != "" {
+			if proc.PinnedModel != "" {
+				s.logger.Info("replica keeps its pinned model", "agent", name, "base", base, "pinned_model", proc.PinnedModel)
+				continue
+			}
 			s.setReplicaModel(name, model)
 		}
 		if agentHoldsNoSession(proc) {

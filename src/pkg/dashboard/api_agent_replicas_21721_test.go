@@ -116,3 +116,30 @@ func TestHandleModelAndEffortSet_RefuseReplica(t *testing.T) {
 		t.Errorf("refused request restarted %v", mgr.restarted)
 	}
 }
+
+func TestHandleModelSet_KeepsReplicaPin(t *testing.T) {
+	s, _, mgr := replicaServer(t)
+	if err := mgr.PinModel("scanner-2", "sonnet"); err != nil {
+		t.Fatalf("seed pin: %v", err)
+	}
+	if rec := doPost(s, "/api/model/scanner/opus", nil); rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (%s)", rec.Code, rec.Body.String())
+	}
+	pinned, err := mgr.GetStatus("scanner-2")
+	if err != nil {
+		t.Fatalf("scanner-2 status: %v", err)
+	}
+	if pinned.PinnedModel != "sonnet" || pinned.ModelOverride != "sonnet" {
+		t.Errorf("scanner-2 pin = %q override = %q, want sonnet for both", pinned.PinnedModel, pinned.ModelOverride)
+	}
+	if slices.Contains(mgr.restarted, "scanner-2") {
+		t.Errorf("pinned scanner-2 restarted; restarted = %v", mgr.restarted)
+	}
+	other, err := mgr.GetStatus("scanner-3")
+	if err != nil {
+		t.Fatalf("scanner-3 status: %v", err)
+	}
+	if other.ModelOverride != "opus" || !slices.Contains(mgr.restarted, "scanner-3") {
+		t.Errorf("unpinned scanner-3 override = %q, restarted = %v", other.ModelOverride, mgr.restarted)
+	}
+}
