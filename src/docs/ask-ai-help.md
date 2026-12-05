@@ -54,6 +54,7 @@ registered with the hub (`HIVE_ASK_RELAY_HIVES=registered`); see
 
 A self-hosted hive registered with a hub can use Ask Hive without ever holding
 the Kapa key: the hub holds it and relays the question. Both sides opt in.
+Registering a hive ([register-self-hosted-hive.md](register-self-hosted-hive.md)) does not turn Ask Hive on by itself: until the hub admin sets `registered` and the hive opts in below, a registered hive has no Ask Hive. The hub relay refuses a hive it does not serve with the docs link, not an answer; configure `ask.kapa.api_key_file` instead.
 
 - **Hub admin:** set `HIVE_ASK_RELAY_HIVES=registered` on the hub (Ask must be on
   at the hub). Registered hives get a lower hourly cap than hosted ones
@@ -137,7 +138,7 @@ vendor quota shows "Busy, try again in N seconds" and the docs link.
 
 ## Using the panel
 
-A self-hosted hive with no hub link shows **Ask Hive** in the Help menus even with Ask off. It opens a note: register the hive with the Hive Commons hub (Settings, Hub) to use it; the key stays on the hub. Operators with their own Kapa.ai key set `ask.kapa.*` in `hive.yaml`.
+A self-hosted hive with no hub link shows **Ask Hive** in the Help menus even with Ask off. It opens a note explaining that registering with the Hive Commons hub is not enough on its own: the hub must serve registered hives and this hive must opt in (see [A self-hosted hive on the hub relay](#a-self-hosted-hive-on-the-hub-relay)). Operators with their own Kapa.ai key set `ask.kapa.api_key_file` in `hive.yaml` ([Turning it on for a self-hosted hive](#turning-it-on-for-a-self-hosted-hive)), which works whether or not the hive is registered.
 
 With Ask on, the hive dashboard shows **Ask Hive** in the Help menu, right
 after Getting started: in the top bar **? Help** menu and in the sidebar
