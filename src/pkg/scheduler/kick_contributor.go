@@ -21,7 +21,15 @@ const contributorPRPath = "the PR-opening path this assignment specifies"
 // no single contributor equivalent to substitute.
 const contributorRelayNote = "CONTRIBUTOR CONTAINER: the in-pod hive relay commands named below (such as hive-open-issue, hive-merge, hive-review and hive-push-branch) are not installed here. Where a step needs one, follow the assigned contributor task instead; if it gives no way to do that step, skip it and say so in your reply. This grants no permission, and every restriction below still applies.\n\n"
 
+// contributorPRParagraph replaces a policy template's in-pod PR paragraph. The
+// MCP restriction stays; the `gh pr create` ban and redirect claim do not apply.
+const contributorPRParagraph = "Do NOT use the GitHub MCP `create_pull_request` / `create_pull_request_with_copilot`. Open the PR with " + contributorPRPath + "."
+
 var (
+	// The paragraph banning raw `gh pr create` in favour of the in-pod tool.
+	inPodPRParagraph = regexp.MustCompile("Do NOT use the GitHub MCP [^\n]*do NOT run raw `gh pr create`[^\n]*auto-redirected to `hive-open-pr`[^\n]*")
+	// The claim that the hive authors the PR, which holds only in-pod.
+	inPodPRAppClaim = regexp.MustCompile(`(hive-open-pr[` + "`" + `*]*) \(the hive opens it as the App bot\)`)
 	// A command line, with its backslash continuations.
 	inPodPRCommandLine = regexp.MustCompile(`(?m)^([ \t]*)hive-open-pr[ \t](?:[^\n]*\\\n)*[^\n]*`)
 	// An inline code span holding the command, with or without arguments.
@@ -56,6 +64,9 @@ func (s *Scheduler) ForContributor(kick string) string {
 		}
 	}
 	kick = strings.ReplaceAll(kick, block, rewritten)
+	// These two match by the tool name, so they run before it is replaced.
+	kick = inPodPRParagraph.ReplaceAllLiteralString(kick, contributorPRParagraph)
+	kick = inPodPRAppClaim.ReplaceAllString(kick, "${1}")
 	kick = inPodPRCommandLine.ReplaceAllString(kick, "${1}<open the PR with "+contributorPRPath+">")
 	kick = inPodPRCodeSpan.ReplaceAllString(kick, contributorPRPath)
 	kick = inPodPRName.ReplaceAllString(kick, "${1}"+contributorPRPath+"${2}")

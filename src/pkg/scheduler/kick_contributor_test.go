@@ -1,6 +1,8 @@
 package scheduler
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -42,5 +44,32 @@ func TestForContributorRewritesPolicyTemplateText(t *testing.T) {
 	const plain = "Fix the bug and reply with a summary.\n"
 	if got := s.ForContributor(plain); got != plain {
 		t.Errorf("kick without in-pod commands changed: %q", got)
+	}
+}
+
+// Contributors open PRs with `gh pr create`, so no shipped template may keep a
+// ban on it, or the in-pod redirect and App authorship claims.
+func TestForContributorShippedTemplatesAllowGHPRCreate(t *testing.T) {
+	s := &Scheduler{}
+	for _, dir := range []string{"../policies/defaults", "../../policies"} {
+		files, err := filepath.Glob(filepath.Join(dir, "*.md"))
+		if err != nil || len(files) == 0 {
+			t.Fatalf("no templates in %s: %v", dir, err)
+		}
+		for _, file := range files {
+			raw, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := s.ForContributor(string(raw))
+			for _, banned := range []string{"run raw `gh pr create`", "auto-redirected", "opens it as the App", "opens it with the App"} {
+				if strings.Contains(got, banned) {
+					t.Errorf("%s: contributor render keeps %q", file, banned)
+				}
+			}
+			if filepath.Base(file) == "scanner-automerge.md" && !strings.Contains(got, contributorPRParagraph) {
+				t.Errorf("%s: contributor render lost the MCP restriction", file)
+			}
+		}
 	}
 }
