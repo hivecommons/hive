@@ -366,7 +366,7 @@ func TestBusyResearchPoolQueuesAndSaysSo(t *testing.T) {
 		r := h.state().Research[0]
 		return r.Status == ResearchDone && !r.Waiting && r.StartedAt != nil
 	})
-	h.eventually("follow up", h.posted("Update: cert-manager renews it nightly."))
+	h.eventually("follow up replaces the line", h.edited("Update: cert-manager renews it nightly."))
 	if h.countPosts("I couldn't look that up") != 0 {
 		t.Fatal("a queued request is answered, not failed")
 	}

@@ -32,13 +32,20 @@ const (
 
 // phrases holds the persona's fixed lines in one language.
 type phrases struct {
-	acks   []string
-	digIn  string
+	acks []string
+	// digIns are the short acknowledgements of a deep dive ("Looking."),
+	// rotated for variety like acks; digged opens its eventual answer.
+	digIns []string
 	digged string
 	// failed reports a deep dive that could not run or finish ("%s" is
-	// the reason); still is the progress note while it runs long.
+	// the reason); still is the short progress note while it runs long.
 	failed string
 	still  string
+	// progress is the base of the live chat indicator's line ("Looking",
+	// dots appended while the research runs); done replaces it when the
+	// answer is spoken or the dive fails.
+	progress string
+	done     string
 	// unsourced is said instead of a research figure that names no source;
 	// empty falls back to English.
 	unsourced string
@@ -75,6 +82,37 @@ func (p phrases) unsourcedText() string {
 	return localized["en"].unsourced
 }
 
+// digInAt is the n-th short deep-dive acknowledgement; n wraps.
+func (p phrases) digInAt(n int) string {
+	if len(p.digIns) == 0 {
+		return localized["en"].digIns[0]
+	}
+	return p.digIns[(n%len(p.digIns)+len(p.digIns))%len(p.digIns)]
+}
+
+// progressText is the live chat indicator's line with dots (1 to 3).
+func (p phrases) progressText(dots int) string {
+	base := p.progress
+	if base == "" {
+		base = localized["en"].progress
+	}
+	if dots < 1 {
+		dots = 1
+	}
+	if dots > 3 {
+		dots = 3
+	}
+	return base + strings.Repeat(".", dots)
+}
+
+// doneText replaces the indicator when the answer is spoken or the dive fails.
+func (p phrases) doneText() string {
+	if p.done == "" {
+		return localized["en"].done
+	}
+	return p.done
+}
+
 // localized phrases by primary language subtag; English is the fallback.
 var localized = map[string]phrases{
 	"en": {
@@ -90,10 +128,12 @@ var localized = map[string]phrases{
 			"Hmm, let me look.",
 			"Good one - looking it up.",
 		},
-		digIn:         "I'll dig into that and report back.",
+		digIns:        []string{"Looking.", "On it.", "Checking."},
 		digged:        "I dug into %q: %s",
 		failed:        "I couldn't look that up: %s.",
-		still:         "Still looking into that; I'll report back as soon as I have it.",
+		still:         "Still looking.",
+		progress:      "Looking",
+		done:          "Done.",
 		unsourced:     "I'm not sure: what I found gave a number but no source for it, so I won't state it.",
 		oneOnOneEnter: "It's just us now - I'll respond directly.",
 		oneOnOneLeave: "Others have joined - say my name when you need me.",
@@ -104,10 +144,12 @@ var localized = map[string]phrases{
 	},
 	"es": {
 		acks:          []string{"Déjame revisarlo.", "Un segundo.", "Lo averiguo.", "A ver."},
-		digIn:         "Lo investigo y les cuento.",
+		digIns:        []string{"Mirando.", "En eso.", "Revisando."},
 		digged:        "Investigué %q: %s",
 		failed:        "No pude investigarlo: %s.",
-		still:         "Sigo investigándolo; les cuento en cuanto lo tenga.",
+		still:         "Sigo mirando.",
+		progress:      "Mirando",
+		done:          "Listo.",
 		oneOnOneEnter: "Ya estamos solos; respondo directamente.",
 		oneOnOneLeave: "Se ha unido más gente; di mi nombre cuando me necesites.",
 		pausedAck:     "De acuerdo, estoy escuchando.",
@@ -117,10 +159,12 @@ var localized = map[string]phrases{
 	},
 	"fr": {
 		acks:          []string{"Je vérifie.", "Un instant.", "Je vais voir.", "Voyons voir."},
-		digIn:         "Je creuse la question et je reviens vers vous.",
+		digIns:        []string{"Je regarde.", "Un instant.", "Je vérifie."},
 		digged:        "J'ai creusé %q : %s",
 		failed:        "Je n'ai pas pu faire la recherche : %s.",
-		still:         "Je cherche encore ; je reviens vers vous dès que j'ai la réponse.",
+		still:         "Je regarde encore.",
+		progress:      "Je regarde",
+		done:          "Terminé.",
 		oneOnOneEnter: "Nous sommes seuls maintenant ; je réponds directement.",
 		oneOnOneLeave: "D'autres personnes sont arrivées ; dites mon nom quand vous avez besoin de moi.",
 		pausedAck:     "C'est bon, j'écoute.",
@@ -130,10 +174,12 @@ var localized = map[string]phrases{
 	},
 	"de": {
 		acks:          []string{"Ich schaue kurz nach.", "Einen Moment.", "Ich finde es heraus.", "Mal sehen."},
-		digIn:         "Ich recherchiere das und melde mich.",
+		digIns:        []string{"Ich schaue.", "Bin dran.", "Ich suche."},
 		digged:        "Ich habe zu %q recherchiert: %s",
 		failed:        "Ich konnte das nicht nachschlagen: %s.",
-		still:         "Ich recherchiere noch und melde mich, sobald ich es habe.",
+		still:         "Ich schaue noch.",
+		progress:      "Ich schaue",
+		done:          "Fertig.",
 		oneOnOneEnter: "Wir sind jetzt unter uns; ich antworte direkt.",
 		oneOnOneLeave: "Weitere Personen sind dazugekommen; sag meinen Namen, wenn du mich brauchst.",
 		pausedAck:     "Alles klar, ich höre zu.",
@@ -143,10 +189,12 @@ var localized = map[string]phrases{
 	},
 	"pt": {
 		acks:          []string{"Deixa eu verificar.", "Só um instante.", "Vou descobrir.", "Vamos ver."},
-		digIn:         "Vou pesquisar e já volto com a resposta.",
+		digIns:        []string{"Olhando.", "Já vou.", "Verificando."},
 		digged:        "Pesquisei %q: %s",
 		failed:        "Não consegui pesquisar isso: %s.",
-		still:         "Ainda estou pesquisando; aviso assim que tiver a resposta.",
+		still:         "Ainda olhando.",
+		progress:      "Olhando",
+		done:          "Pronto.",
 		oneOnOneEnter: "Agora somos só nós; respondo diretamente.",
 		oneOnOneLeave: "Outras pessoas entraram; diga meu nome quando precisar de mim.",
 		pausedAck:     "Tudo bem, estou ouvindo.",
@@ -156,10 +204,12 @@ var localized = map[string]phrases{
 	},
 	"it": {
 		acks:          []string{"Controllo subito.", "Un attimo.", "Lo scopro.", "Vediamo."},
-		digIn:         "Approfondisco e vi faccio sapere.",
+		digIns:        []string{"Cerco.", "Subito.", "Controllo."},
 		digged:        "Ho approfondito %q: %s",
 		failed:        "Non sono riuscita a cercarlo: %s.",
-		still:         "Sto ancora cercando; vi faccio sapere appena ho la risposta.",
+		still:         "Sto ancora cercando.",
+		progress:      "Cerco",
+		done:          "Fatto.",
 		oneOnOneEnter: "Ora siamo solo noi; rispondo direttamente.",
 		oneOnOneLeave: "Sono arrivate altre persone; chiamami per nome quando ti servo.",
 		pausedAck:     "Va bene, sto ascoltando.",

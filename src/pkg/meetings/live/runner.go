@@ -77,6 +77,11 @@ type Options struct {
 	// ResearchQueueWait is the extra time a deep dive queued behind another
 	// question gets; zero means DefaultResearchQueueWait.
 	ResearchQueueWait time.Duration
+	// ProgressEditEvery is how often the live chat indicator advances its
+	// dots, ProgressMaxDuration how long it keeps doing so; zero means the
+	// defaults. Edits are never closer than ProgressEditEvery (2 s).
+	ProgressEditEvery   time.Duration
+	ProgressMaxDuration time.Duration
 	// UnreachableWarnAfter and UnreachableLeaveAfter time the meeting
 	// being marked unreachable and the bot leaving it when no reply gets
 	// out (reach.go); zero means the defaults.
@@ -131,6 +136,12 @@ func NewRunner(opts Options) (*Runner, error) {
 	}
 	if opts.ResearchQueueWait <= 0 {
 		opts.ResearchQueueWait = DefaultResearchQueueWait
+	}
+	if opts.ProgressEditEvery <= 0 {
+		opts.ProgressEditEvery = DefaultProgressEditEvery
+	}
+	if opts.ProgressMaxDuration <= 0 {
+		opts.ProgressMaxDuration = DefaultProgressMaxDuration
 	}
 	if opts.UnreachableWarnAfter <= 0 {
 		opts.UnreachableWarnAfter = DefaultUnreachableWarnAfter

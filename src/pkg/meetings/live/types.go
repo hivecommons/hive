@@ -91,6 +91,22 @@ type ConfirmedPoster interface {
 	PostChatConfirmed(ctx context.Context, id, text string) (bool, error)
 }
 
+// ProgressPoster is a Meetings that can post a chat line and report the
+// platform's message id for it (Manager.PostChatWithID over Quorum's
+// chat.post, quorum with chat.edit). A Meetings without it, or a platform
+// that gives no message id (Vexa), leaves the live progress line static.
+type ProgressPoster interface {
+	PostChatWithID(ctx context.Context, id, text string) (string, error)
+}
+
+// ChatEditor is a Meetings that can edit a chat line it posted
+// (Manager.ChatEdit over Quorum's chat.edit). A Meetings without it, or a
+// platform that cannot edit (Vexa, the companion), keeps the static
+// "Looking." line.
+type ChatEditor interface {
+	ChatEdit(ctx context.Context, id, messageID, text string) error
+}
+
 // Leaver is a Meetings that can remove the bot from a meeting
 // (Manager.Leave); the session uses it to leave a meeting it cannot reach.
 type Leaver interface {

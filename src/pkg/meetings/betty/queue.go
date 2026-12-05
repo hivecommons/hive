@@ -872,17 +872,18 @@ func (e *Engine) onAddressedAnswer(p *pending, a answered) {
 	// reading the person picks, not on more research.
 	if a.err == nil && weak && !live && e.d.CanResearch && !e.degraded.Load() && !p.thoughts && !p.design && e.isQuestion(p) && !IsHiveStatusQuestion(p.trig.Rest) &&
 		!AnsweredLocally(p.snips) && a.ans.Clarify == "" {
-		dig := phrasesFor(e.s.Persona.Language).digIn
+		dig := e.digIn()
 		rep.Text = dig
 		if answer := clipFn(a.ans.Answer); answer != "" && a.ans.Confidence >= e.s.MinConfidence {
 			rep.Text = answer + " " + dig
 		}
 		rep.NeedsResearch = true
 		rep.Research = clip(researchQuery(p), maxResearchQuery)
-		if rep.Text == dig && !p.stages.ackAt.IsZero() {
-			// She already said "one moment" out loud: a spoken "I'll dig
-			// into that" right after is a second ack back to back (Meet
-			// test). It goes to chat; the follow-up is still spoken.
+		rep.AckOnly = rep.Text == dig
+		if rep.AckOnly && !p.stages.ackAt.IsZero() {
+			// She already said "one moment" out loud: a spoken "Looking."
+			// right after is a second ack back to back (Meet test). It
+			// goes to chat; the follow-up is still spoken.
 			rep.Kind = KindChat
 		}
 	}
