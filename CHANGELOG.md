@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-05 (v6.84.2)
+
+### Fixed
+
+- **Native merge queue no longer re-queues a head the queue already rejected under a person's entry.** When someone else queued a PR (for example a maintainer, while the PR was still hand-merge) and GitHub's merge queue removed that head, the hive never recorded the rejection, so once the author was promoted it queued the same head on the same base and paid for the same failing merge-group run. The queue read now asks for the head each removal held, and a merge-queue removal of the current head counts as a rejection whoever queued it, so the PR waits for a new head or base (or is updated when behind) instead ([#21529](https://github.com/hivecommons/hive/issues/21529)).
+- The admin MCP effective-configuration read (`config_effective_read`) now shows the values of the `auto_merge` merge-pace settings: `max_merges`, `min_head_age`, `self_authored`, `require_current_base_default`, `native_merge_queue.enabled` and `native_merge_queue.repos` ([#21603](https://github.com/hivecommons/hive/issues/21603)).
+
 ## 2026-12-05 (v6.84.1)
 
 ### Fixed
