@@ -257,7 +257,7 @@ type Prefill struct {
 // installation token" read as "your GitHub App is not connected".
 func bundleLine(bundleURL string) string {
 	if strings.TrimSpace(bundleURL) == "" {
-		return "Diagnostic bundle: not stored (the hive could not save it to this repository). Please attach the diagnostics file downloaded from the feedback dialog, or paste any relevant details below."
+		return "Diagnostic bundle: not stored (the hive could not save it to this repository). Please paste the diagnostics shown in the feedback dialog, or any relevant details, below."
 	}
 	return "Diagnostic bundle: " + strings.TrimSpace(bundleURL)
 }

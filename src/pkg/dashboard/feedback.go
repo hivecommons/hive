@@ -311,7 +311,7 @@ func (s *Server) handleFeedbackReport(w http.ResponseWriter, r *http.Request) {
 // no installation token is available — the prefilled issue still opens, it
 // just carries no bundle link.
 func (s *Server) storeFeedbackBundle(ctx context.Context, req feedbackReportRequest) (bundleURL, warning string) {
-	const noBundle = "The diagnostic bundle could not be stored in the Hive repository (a self-hosted hive's own GitHub App is not installed there). Download the diagnostics below and attach the file to the issue."
+	const noBundle = "The diagnostic bundle could not be stored in the Hive repository (a self-hosted hive's own GitHub App is not installed there). Copy the diagnostics shown below and paste them into the issue."
 	if s.deps != nil && s.deps.Config != nil && s.deps.Config.Hub.NPSHubLinked() {
 		req.HiveID = strings.TrimSpace(s.deps.Config.HiveID)
 		resp, status, err := s.forwardFeedbackToHub(ctx, req)

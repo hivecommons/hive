@@ -11373,21 +11373,13 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
       if (data.warning) html += '<p class="feedback-option-extra">' + escapeHtml(String(data.warning)) + '</p>';
       window._feedbackBundleMarkdown = data.bundle_url ? '' : String(data.bundle_markdown || '');
       if (window._feedbackBundleMarkdown) {
-        html += '<p><button type="button" class="hv-btn btn-secondary btn-sm" data-action="downloadFeedbackDiagnostics">Download diagnostics (.md)</button>';
-        html += ' <button type="button" class="hv-btn btn-secondary btn-sm" data-action="copyFeedbackDiagnostics">Copy diagnostics</button></p>';
-        html += '<p class="feedback-option-extra">Attach the downloaded file to the GitHub issue (drag it into the comment box). It is already redacted.</p>';
+        html += '<p><button type="button" class="hv-btn btn-secondary btn-sm" data-action="copyFeedbackDiagnostics">Copy diagnostics</button></p>';
+        html += '<textarea id="feedback-diagnostics-text" class="feedback-prefill-url" rows="8" readonly>' + escapeHtml(window._feedbackBundleMarkdown) + '</textarea>';
+        html += '<p class="feedback-option-extra">Paste the diagnostics into the GitHub issue (or attach them as a file). They are already redacted.</p>';
       }
       html += '</div>';
       result.innerHTML = html;
       showToast(blocked ? 'Popup blocked — use the link to open the issue' : 'Prefilled issue opened on GitHub', blocked ? 'error' : 'success');
-    }
-    function downloadFeedbackDiagnostics() {
-      const text = window._feedbackBundleMarkdown || ''; if (!text) return;
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(new Blob([text], { type: 'text/markdown' }));
-      a.download = 'hive-diagnostics-' + new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-') + '.md';
-      document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(function() { URL.revokeObjectURL(a.href); }, 1000);
     }
     function copyFeedbackDiagnostics() {
       const text = window._feedbackBundleMarkdown || ''; if (!text) return;

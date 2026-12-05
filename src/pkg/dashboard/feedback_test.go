@@ -159,7 +159,7 @@ func TestFeedbackReportWithoutAppTokenStillReturnsPrefill(t *testing.T) {
 	if !out.OK || out.IssueNumber != 0 || out.IssueURL != "" || out.BundleURL != "" || out.Warning == "" {
 		t.Fatalf("unexpected response: %+v", out)
 	}
-	if !strings.Contains(out.BundleMarkdown, "A useful bug report") || !strings.Contains(out.Warning, "Download the diagnostics") {
+	if !strings.Contains(out.BundleMarkdown, "A useful bug report") || !strings.Contains(out.Warning, "Copy the diagnostics") {
 		t.Fatalf("unstored bundle must be offered as a download: %+v", out)
 	}
 	if !strings.Contains(out.PrefillURL, "github.com/hivecommons/docs/issues/new") {
@@ -384,7 +384,7 @@ func TestFeedbackStaticUIWiring(t *testing.T) {
 		t.Fatal("feedback submit does not hand off to the prefilled GitHub issue")
 	}
 	render := jsFunctionBody(t, html, "function renderFeedbackPrefillResult(data)")
-	for _, want := range []string{"window.open(prefill, '_blank')", "data-action=\"copyFeedbackPrefillURL\"", "id=\"feedback-prefill-url\"", "data.bundle_url", "data.bundle_markdown", "downloadFeedbackDiagnostics"} {
+	for _, want := range []string{"window.open(prefill, '_blank')", "data-action=\"copyFeedbackPrefillURL\"", "id=\"feedback-prefill-url\"", "data.bundle_url", "data.bundle_markdown", "copyFeedbackDiagnostics"} {
 		if !strings.Contains(render, want) {
 			t.Errorf("prefill result handler missing %q (popup-blocked / copyable-link fallback)", want)
 		}
