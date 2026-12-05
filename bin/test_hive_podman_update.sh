@@ -1369,6 +1369,19 @@ printf '{"action":"restart"}\n' >"$REQ_DIR/hive-restart-3.json"
 out="$(cd "$PRUNE_CWD" && HIVE_UPGRADE_REQUEST_ARCHIVE_KEEP=1 run_restart --rootless)"; rc=$?
 check "pruning published results removes only entries in the request directory" \
   '[ "$rc" = 0 ] && [ -e "$PRUNE_CWD/bystander.json.result" ] && [ ! -e "$odd" ]'
+check "publishing a result leaves no temporary file behind" \
+  '[ -z "$(find "$REQ_DIR" -name ".publish-*")" ]'
+
+# Draining must treat a request name holding a newline as one path too, and
+# never act on a path spelled inside the name, resolved against its cwd.
+reset_restart
+rm -rf "$PRUNE_CWD"; mkdir -p "$PRUNE_CWD"
+printf 'host file\n' >"$PRUNE_CWD/bystander"
+odd="$REQ_DIR/odd"$'\n'"1 bystander"$'\n'".json"
+printf 'x\n' >"$odd"
+out="$(cd "$PRUNE_CWD" && run_restart --rootless)"; rc=$?
+check "a request name holding a newline never reaches a file outside the request directory" \
+  '[ "$(cat "$PRUNE_CWD/bystander" 2>/dev/null)" = "host file" ] && [ ! -e "$odd" ]'
 
 unset RESTART_LOG FAKE_RESTART_SYSTEMCTL_RC
 unset REQ_DIR FAKE_UPDATE VICTIM HOST_DIR
