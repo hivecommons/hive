@@ -26,9 +26,10 @@ type selfServiceAppStub struct {
 	// verdict (permissions.admin=false) instead of a 404.
 	visible bool
 
-	installLookups int
-	mintBodies     []map[string]any
-	permissionURLs []string
+	installLookups  int
+	failFirstLookup bool
+	mintBodies      []map[string]any
+	permissionURLs  []string
 }
 
 func (st *selfServiceAppStub) handler(t *testing.T) http.HandlerFunc {
@@ -46,6 +47,10 @@ func (st *selfServiceAppStub) handler(t *testing.T) http.HandlerFunc {
 			_ = json.NewEncoder(w).Encode(map[string]string{"login": selfServiceTestUser})
 		case strings.HasSuffix(path, "/installation") && jwt:
 			st.installLookups++
+			if st.failFirstLookup && st.installLookups == 1 {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
 			repo := strings.TrimSuffix(strings.TrimPrefix(path, "/repos/"), "/installation")
 			if !st.installed[repo] {
 				w.WriteHeader(http.StatusNotFound)
@@ -134,6 +139,8 @@ func TestSelfServiceAppProofVerdicts(t *testing.T) {
 		wantText    string
 	}{
 		{name: "app says write", installed: true, permission: "write", withKey: true, wantReason: selfServiceReasonNotAdmin, wantInstall: true, wantText: "is not an admin of acme/private"},
+		{name: "app says none", installed: true, permission: "none", withKey: true, wantReason: selfServiceReasonUnverifiable, wantInstall: true, wantText: "could not verify"},
+		{name: "app says empty", installed: true, permission: "", withKey: true, wantReason: selfServiceReasonUnverifiable, wantInstall: true, wantText: "could not verify"},
 		{name: "app not installed", withKey: true, wantReason: selfServiceReasonUnverifiable, wantInstall: true, wantText: "install the Hive GitHub App"},
 		{name: "no app key on hub", installed: true, permission: "admin", wantReason: selfServiceReasonUnverifiable, wantText: "could not verify"},
 		// A real stored-token verdict is final: the App is not asked.
@@ -158,5 +165,38 @@ func TestSelfServiceAppProofVerdicts(t *testing.T) {
 				t.Fatal("refused registration was stored")
 			}
 		})
+	}
+}
+
+func TestSelfServiceAppProofInstallationRetry(t *testing.T) {
+	st := &selfServiceAppStub{installed: map[string]bool{}, permission: "admin"}
+	env := newSelfServiceAppEnv(t, st, true)
+	request := `{"name":"lab","org":"acme","repos":["acme/private"]}`
+	rec := env.register(t, selfServiceTestUser, request)
+	if rec.Code != http.StatusForbidden || decodeError(t, rec)["reason"] != selfServiceReasonUnverifiable {
+		t.Fatalf("first registration: %d %s", rec.Code, rec.Body.String())
+	}
+	st.mu.Lock()
+	st.installed["acme/private"] = true
+	st.mu.Unlock()
+	rec = env.register(t, selfServiceTestUser, request)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("after installation: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestSelfServiceAppProofTriesNextKey(t *testing.T) {
+	st := &selfServiceAppStub{installed: map[string]bool{"acme/private": true}, permission: "admin", failFirstLookup: true}
+	env := newSelfServiceAppEnv(t, st, true)
+	storeKeyFor(t, "second-app")
+	env.s.clusters["second-app"] = ClusterConfig{ID: "second-app", GitHubAppID: testGitHubComAppID + 1}
+	rec := env.register(t, selfServiceTestUser, `{"name":"lab","org":"acme","repos":["acme/private"]}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("registration after first App failed: %d %s", rec.Code, rec.Body.String())
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.installLookups != 2 {
+		t.Fatalf("installation lookups = %d, want 2", st.installLookups)
 	}
 }

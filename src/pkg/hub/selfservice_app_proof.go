@@ -18,8 +18,8 @@ package hub
 //   - The account checked is the one GitHub says owns the stored sign-in
 //     token, never a login from the request or the profile. The App only
 //     answers which role that account holds; it proves nothing on its own.
-//   - Only the "admin" permission passes. Any other answer from an
-//     installation that covers the repo is a real verdict: not an admin.
+//   - Only the "admin" permission passes. A role with access but without
+//     admin is a refusal; no access leaves the stored-token refusal unchanged.
 //   - The installation token is minted for the one repo with metadata:read,
 //     used for the one read and dropped: never stored, logged or returned.
 //   - Read-only. Nothing writes to GitHub.
@@ -117,18 +117,21 @@ func (p *selfServiceAppProof) repoAdmin(ctx context.Context, owner, repo string)
 	if err != nil {
 		return selfServiceAppNoVerdict, 0, err
 	}
+	var lastErr error
+	var lastAppID int64
 	for _, key := range p.keys {
 		app, err := ghauth.NewAppAuthFromPEM(key.AppID, 0, []byte(key.PrivateKey), p.s.logger, p.checker.apiBase)
 		if err != nil {
 			p.s.logger.Warn("self-service registration: hub GitHub App key unusable", "app_id", key.AppID, "error", err)
 			continue
 		}
-		installationID, err := app.RepositoryInstallationID(ctx, owner, repo)
+		installationID, err := app.RepositoryInstallationIDFresh(ctx, owner, repo)
 		if errors.Is(err, ghauth.ErrNoInstallationForOrg) {
 			continue
 		}
 		if err != nil {
-			return selfServiceAppNoVerdict, key.AppID, err
+			lastErr, lastAppID = err, key.AppID
+			continue
 		}
 		app.AdoptInstallationID(installationID)
 		instToken, _, err := app.MintInstallationToken(ctx, &gh.InstallationTokenOptions{
@@ -145,9 +148,13 @@ func (p *selfServiceAppProof) repoAdmin(ctx context.Context, owner, repo string)
 		if permission == selfServiceAppPermissionAdmin {
 			return selfServiceAppAdmin, key.AppID, nil
 		}
+		if permission == "none" || permission == "" {
+			// Do not reveal whether an inaccessible private repo has the App.
+			return selfServiceAppNoVerdict, key.AppID, nil
+		}
 		return selfServiceAppNotAdmin, key.AppID, nil
 	}
-	return selfServiceAppNoVerdict, 0, nil
+	return selfServiceAppNoVerdict, lastAppID, lastErr
 }
 
 // signedInLogin is the GitHub login the stored sign-in token belongs to. A
