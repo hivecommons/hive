@@ -70,6 +70,31 @@ func sentenceCount(text string) int {
 	return n
 }
 
+// classifyIntent labels one turn question, action or chat. Small talk is chat
+// first, so "how are you?" is not mistaken for a question.
+func classifyIntent(text string) string {
+	if isSmallTalk(text) {
+		return improve.IntentChat
+	}
+	return improve.ClassifyRequest(text)
+}
+
+// turnIntent classifies one addressed turn: the betty classifier,
+// with one contextual promotion. A short, non-small-talk reply right after
+// she asked a question is the answer that completes it ("Carmel, New York"
+// after "Which city or town do you mean?"), so it belongs to the question
+// turn rather than to chat. The marker is consumed so one question back
+// earns at most one follow-up.
+func (e *Engine) turnIntent(p *pending, now time.Time) string {
+	intent := classifyIntent(p.line.Text)
+	if p.addressed && intent == improve.IntentChat && !isSmallTalk(p.line.Text) &&
+		!e.askedBackAt.IsZero() && now.Sub(e.askedBackAt) <= clarifyWindow {
+		intent = improve.IntentQuestion
+	}
+	e.askedBackAt = time.Time{}
+	return intent
+}
+
 // recordTurn records one answered (or gap/transport) turn.
 func (e *Engine) recordTurn(intent, question string, rep Reply, p *pending, a *answered, outcome string, now time.Time) {
 	if e.d.Turns == nil {

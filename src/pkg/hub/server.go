@@ -547,6 +547,13 @@ type RegistryEntry struct {
 	// Evidence is the spoke's evidence-pipeline summary (#12080), always the
 	// product of sanitizeEvidence. nil = never reported (old spoke).
 	Evidence *HeartbeatEvidence `json:"evidence,omitempty"`
+
+	// Improve is the spoke's Betty improvement summary, always the product
+	// of sanitizeImprove; buildImproveRollup aggregates it read-only. nil =
+	// never reported (old spoke, or the loop is off). Carried forward across
+	// beats that omit it. Its themes derive from attendee questions, so it is
+	// owner/admin-only like Compliance.
+	Improve *HeartbeatImprove `json:"improve,omitempty"`
 	// AgentsWithModel is the spoke-reported count of agents that have a method
 	// (backend) or model assigned. nil = the spoke is too old to report it, so
 	// journey stage 2 is treated as unknown rather than unsatisfied.
@@ -1811,7 +1818,7 @@ func NewHubServer(port int, logger *slog.Logger, gitHash, gitBranch string) *Hub
 	s.mux.HandleFunc("GET /api/hub/leaderboard", s.handleLeaderboard)
 	s.mux.HandleFunc("GET /api/hub/stats", s.handleStats)
 	s.mux.HandleFunc("GET /api/fleet-stats", s.handleFleetStats)
-	s.mux.HandleFunc("GET "+complianceRollupPath, s.requireAdmin(s.handleComplianceRollup))
+	s.registerRollupRoutes() // compliance and Betty improve exports (admin only)
 	s.mux.HandleFunc("GET "+evidencePath, s.requireAdmin(s.handleEvidence))
 	// Hub-wide activity (#15951): any signed-in user, scoped per hive inside
 	// the handler; read-only.
@@ -2324,6 +2331,7 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 		ComponentReach: sanitizeComponentReach(payload.ComponentReach),
 		Compliance:     sanitizeCompliance(payload.Compliance),
 		Evidence:       sanitizeEvidence(payload.Evidence),
+		Improve:        sanitizeImprove(payload.Improve),
 		// Per-repo output activity (hive-health): sanitized/clamped, never the
 		// raw payload. The collected-at + window travel with it so the verdict
 		// can age the summary.
@@ -2659,6 +2667,9 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 			}
 			if entry.Evidence == nil && h.Evidence != nil {
 				entry.Evidence = h.Evidence
+			}
+			if entry.Improve == nil && h.Improve != nil {
+				entry.Improve = h.Improve
 			}
 			// Carry the last real repo-activity summary forward when this beat
 			// omits it (minimal upgrade-beat, or a spoke whose collector hasn't
@@ -3834,6 +3845,9 @@ func (s *HubServer) handleRegistry(w http.ResponseWriter, r *http.Request) {
 		// so it must not ride the unauthenticated public registry. h is a copy,
 		// so the stored entry (and what saveRegistryNow persists) is untouched.
 		h.Compliance = nil
+		// The Betty improvement summary carries theme keys derived from
+		// attendee questions: same admin-only rule as Compliance.
+		h.Improve = nil
 		filtered.Hives = append(filtered.Hives, h)
 	}
 	// #5691: repo-ownership overlaps, derived from the repo lists already in the

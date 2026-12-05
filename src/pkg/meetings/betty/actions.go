@@ -41,6 +41,15 @@ const (
 	maxDraftBodyRunes = 1500
 	// maxQuotedTitleRunes bounds the title quoted in a chat confirmation.
 	maxQuotedTitleRunes = 120
+	// draftContextLines is how many transcript lines a rule-drafted body
+	// carries as context around the request.
+	draftContextLines = 3
+	// maxDraftContextLineRunes bounds one transcript line in a rule-drafted
+	// body.
+	maxDraftContextLineRunes = 240
+	// draftContextMinWords drops one- and two-word acknowledgements ("Yeah.",
+	// "okay thanks") from a rule-drafted body.
+	draftContextMinWords = 4
 )
 
 // Action replies. None of them says the item exists: only an approval
@@ -116,6 +125,10 @@ var pronounSubjects = map[string]bool{
 
 // trailingFiller is dropped from the end of a subject.
 var trailingFiller = map[string]bool{"please": true, "thanks": true, "now": true, "too": true}
+
+// draftContextSkipOpeners open extemporising, not content ("Let's see, she
+// just thought we invoke turtles."): they never make a draft's context.
+var draftContextSkipOpeners = []string{"let's see", "let me see", "lets see"}
 
 // cancelPhrases answer a clarifying question with "never mind".
 var cancelPhrases = []string{"never mind", "nevermind", "cancel", "forget it", "no thanks", "skip it"}
@@ -410,6 +423,14 @@ func (e *Engine) onActionLine(l Line, trig Trigger, now time.Time) bool {
 		var t actions.Type
 		t, subject, isAction = DetectAction(trig.Rest)
 		typ = string(t)
+		if isAction && t == actions.TypeSpek && designConversationRequest(trig.Rest) {
+			// "Design a feature for X" is design collaboration, not a
+			// request to start Spektacular: it is answered conversationally
+			// and creates no Spek session or draft unless the person
+			// explicitly asks for one ("start a spek session", "draft a
+			// design") (design.go).
+			isAction = false
+		}
 	}
 	e.act.mu.Lock()
 	ask := e.act.ask
@@ -434,7 +455,7 @@ func (e *Engine) onActionLine(l Line, trig Trigger, now time.Time) bool {
 		if pronounSubjects[strings.ToLower(strings.Trim(subject, ".!?,; "))] {
 			subject = ""
 		}
-		e.startDraft(ask.typ, ask.line, subject, ask.context, &recentLine{Who: l.Who, Text: l.Text}, false)
+		e.startDraft(ask.typ, ask.line, subject, ask.context, &recentLine{Who: l.Who, Text: l.Text}, false, "")
 		return true
 	}
 	e.act.mu.Unlock()
@@ -456,7 +477,7 @@ func (e *Engine) onActionLine(l Line, trig Trigger, now time.Time) bool {
 		e.emit(e.askClarify(t, l, ctxLines, now))
 		return true
 	}
-	e.startDraft(t, l, subject, ctxLines, nil, true)
+	e.startDraft(t, l, subject, ctxLines, nil, true, trig.Rest)
 	return true
 }
 
@@ -480,8 +501,10 @@ type draftReply struct {
 
 // startDraft drafts the item off the engine goroutine, queues it and
 // confirms. answer is the reply to the clarifying question, when there was
-// one; allowAsk lets the model ask that one question.
-func (e *Engine) startDraft(t actions.Type, req Line, subject string, ctxLines []recentLine, answer *recentLine, allowAsk bool) {
+// one; allowAsk lets the model ask that one question. requestRest is the
+// addressed request without the persona's name; it names the title when the
+// request does not ("Betty, let's start a design session.").
+func (e *Engine) startDraft(t actions.Type, req Line, subject string, ctxLines []recentLine, answer *recentLine, allowAsk bool, requestRest string) {
 	st := e.act.sink.Settings()
 	repo := repoMention(req.Text+" "+subject, st.Repos)
 	excerpt := renderExcerpt(ctxLines, req, answer)
@@ -514,6 +537,12 @@ func (e *Engine) startDraft(t actions.Type, req Line, subject string, ctxLines [
 				e.log.Info("[meetings] persona draft model unavailable; drafting from rules", "error", err)
 			}
 		}
+		// The request line itself names what to draft when it points at no
+		// subject ("let's start a design session"): never the last thing
+		// said, which is often chatter after or around the request.
+		if title == "" {
+			title = draftTitleFromRequest(requestRest)
+		}
 		if title == "" && allowAsk {
 			e.send(e.askClarify(t, req, ctxLines, at))
 			return
@@ -538,28 +567,86 @@ func (e *Engine) startDraft(t actions.Type, req Line, subject string, ctxLines [
 	}()
 }
 
-// ruleDraft drafts without a model: the subject (or the last thing said)
-// as the title, the request and the discussion as the body.
+// ruleDraft drafts without a model: the subject as the title (empty when the
+// request names none, so the caller can take the request line), the request
+// and the substantive lines around it as the body.
 func ruleDraft(t actions.Type, req Line, subject string, ctxLines []recentLine) (string, string) {
-	title := subject
-	last := ""
-	if len(ctxLines) > 0 {
-		last = strings.TrimSpace(ctxLines[len(ctxLines)-1].Text)
-	}
-	if title == "" {
-		title = last
-	}
-	title = capitalize(clip(title, maxDraftTitleRunes))
+	title := capitalize(clip(subject, maxDraftTitleRunes))
 	var b strings.Builder
 	who := strings.TrimSpace(req.Who)
 	if who == "" {
 		who = "Someone"
 	}
 	fmt.Fprintf(&b, "%s asked for %s in the meeting: %q.", who, t.WithArticle(), clip(req.Text, maxDraftTitleRunes*2))
-	if last != "" && last != subject {
-		fmt.Fprintf(&b, "\n\nFrom the discussion: %s", clip(last, maxDraftBodyRunes/2))
+	if ctx := draftContext(ctxLines, subject); len(ctx) > 0 {
+		b.WriteString("\n\nContext from the meeting:")
+		for _, l := range ctx {
+			lw := strings.TrimSpace(l.Who)
+			if lw == "" {
+				lw = "unknown"
+			}
+			fmt.Fprintf(&b, "\n%s: %s", lw, clip(strings.Join(strings.Fields(l.Text), " "), maxDraftContextLineRunes))
+		}
 	}
 	return title, b.String()
+}
+
+// draftTitleFromRequest names a draft after the addressed request itself,
+// minus the wake word and the lead words that ask ("let's", "please",
+// "can you"): "Betty, let's start a design session." becomes "Start a design
+// session". It returns "" when nothing remains.
+func draftTitleFromRequest(rest string) string {
+	w := strings.Fields(strings.ToLower(strings.TrimSpace(rest)))
+	for len(w) > 0 && requestLeads[w[0]] {
+		w = w[1:]
+	}
+	// "make that an rfc" points at the discussion: the caller asks the one
+	// clarifying question instead of titling the draft after the reference.
+	if len(w) >= 2 && actionVerbs[w[0]] && pronounSubjects[w[1]] {
+		return ""
+	}
+	s := strings.Trim(strings.Join(w, " "), " .!?,;:")
+	if pronounSubjects[s] {
+		return ""
+	}
+	return capitalize(clip(s, maxDraftTitleRunes))
+}
+
+// draftContext is the last few substantive lines before the request, in
+// transcript order: acknowledgements, extemporising openers and a repeat of
+// the subject are skipped, so the body never leads with "Yes." or a line of
+// thinking aloud.
+func draftContext(ctxLines []recentLine, subject string) []recentLine {
+	out := make([]recentLine, 0, draftContextLines)
+	for i := len(ctxLines) - 1; i >= 0 && len(out) < draftContextLines; i-- {
+		if !draftContextSubstantive(ctxLines[i].Text, subject) {
+			continue
+		}
+		out = append(out, ctxLines[i])
+	}
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	return out
+}
+
+// draftContextSubstantive reports whether a transcript line carries content
+// worth a draft's body.
+func draftContextSubstantive(text, subject string) bool {
+	s := strings.TrimSpace(text)
+	if s == "" || strings.EqualFold(strings.TrimSpace(s), strings.TrimSpace(subject)) {
+		return false
+	}
+	if len(strings.Fields(s)) < draftContextMinWords {
+		return false
+	}
+	low := strings.ToLower(s)
+	for _, open := range draftContextSkipOpeners {
+		if strings.HasPrefix(low, open) {
+			return false
+		}
+	}
+	return true
 }
 
 func capitalize(s string) string {

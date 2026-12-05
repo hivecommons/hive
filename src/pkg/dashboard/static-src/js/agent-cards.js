@@ -856,6 +856,10 @@
       const ago = agentNowAgo((hiveNowMs || Date.now()) - Date.parse(sr.lastRunAt));
       const dur = sr.durationS >= 60 ? Math.round(sr.durationS / 60) + ' min' : (sr.durationS || 0) + ' s';
       let text = (sr.succeeded ? 'last run succeeded' : (sr.failReason === 'node_unhealthy' ? 'node unhealthy' : (sr.failReason === 'waiting_for_node' ? 'no node available' : (sr.failReason === 'setup_failed' ? 'setup failed' : (sr.timedOut ? 'last run timed out' : 'last run failed'))))) + (sr.node ? ' on ' + sr.node : '') + ' \u00b7 ' + ago + ' \u00b7 ' + dur;
+      // A timeout says what it was doing and what it last touched, so an
+      // operator can act without opening the log (hivecommons/hive#21425).
+      if (sr.timedOut && sr.timeoutPhase) text += ' \u00b7 phase: ' + sr.timeoutPhase;
+      if (sr.timedOut && sr.lastAction) text += ' \u00b7 last activity: ' + sr.lastAction;
       if (sr.commitCount) text += ' \u00b7 ' + sr.commitCount + (sr.commitCount === 1 ? ' commit' : ' commits');
       return text;
     }

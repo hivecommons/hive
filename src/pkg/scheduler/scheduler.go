@@ -43,6 +43,8 @@ type Scheduler struct {
 	agentsMdWarned            sync.Map
 	auditFunc                 AuditFunc
 	advisoryFunc              AdvisoryFunc
+	classifierAdvisoryFunc    ClassifierAdvisoryFunc
+	classifierVerdicts        classifierVerdictCache
 	classifierUnavailableFunc func(error)
 	// classifierBlockedKickFunc is told the agent whose kick fail-closed
 	// withheld while the classifier was failing, so the dashboard alert can
@@ -68,9 +70,12 @@ type Scheduler struct {
 	inflight                 InflightLookup
 	prLease                  PRLeaseLookup
 	maintainerNotes          MaintainerNotesLookup
-	customerContext          CustomerContextLookup
-	topicClaims              TopicClaimLookup
-	prAuthors                PRAuthorLookup
+	// timeoutLookup feeds the recent-timed-out-runs postmortem
+	// (kick_timeouts.go). Nil disables the section.
+	timeoutLookup   TimeoutLookup
+	customerContext CustomerContextLookup
+	topicClaims     TopicClaimLookup
+	prAuthors       PRAuthorLookup
 	// newReleases feeds ${NEW_RELEASES} (new_releases.go); atomic because
 	// template substitution may run with s.mu held.
 	newReleases        atomic.Pointer[newReleasesHolder]

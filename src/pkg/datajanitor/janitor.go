@@ -61,6 +61,8 @@ type GuardStatus struct {
 	Reason          string     `json:"reason,omitempty"`
 	Message         string     `json:"message,omitempty"`
 	LastTriggeredAt *time.Time `json:"last_triggered_at,omitempty"`
+	Stuck           bool       `json:"stuck,omitempty"`
+	TopDirs         []DirCount `json:"top_dirs,omitempty"`
 }
 
 // Status is the janitor block of /api/status.
@@ -164,6 +166,7 @@ func (j *Janitor) Status() Status {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	st := j.status
+	st.SizeGuard.TopDirs = append([]DirCount(nil), st.SizeGuard.TopDirs...)
 	if st.Usage != nil {
 		u := *st.Usage
 		st.Usage = &u
@@ -208,7 +211,10 @@ func (j *Janitor) Start(ctx context.Context) {
 	// RunOnce re-measures afterwards, so the guard state is current without
 	// a second, back-to-back guard run.
 	u, ok := j.measure()
-	j.run(ctx, TriggerStartup, ok && j.guardReason(u) != "")
+	rep := j.run(ctx, TriggerStartup, ok && j.guardReason(u) != "")
+	if ok {
+		j.diagnoseGuard(ctx, u, rep)
+	}
 
 	interval := j.s.Interval
 	if interval <= 0 {
@@ -358,6 +364,10 @@ func (j *Janitor) run(ctx context.Context, trigger string, emergency bool) Repor
 	}
 	r := rep
 	j.status.LastRun = &r
+	if trigger != TriggerSizeGuard {
+		j.status.SizeGuard.Stuck = false
+		j.status.SizeGuard.TopDirs = nil
+	}
 	j.mu.Unlock()
 
 	j.measure()
@@ -418,10 +428,11 @@ func (j *Janitor) measure() (Usage, bool) {
 	j.status.Usage = &u
 	j.status.SizeGuard.Tripped = reason != ""
 	j.status.SizeGuard.Reason = reason
-	j.status.SizeGuard.Message = ""
-	if reason != "" {
-		j.status.SizeGuard.Message = GuardMessage(u, j.s.SizeGuardPercent, j.s.SizeGuardFiles)
+	if reason == "" || (reason != reasonFiles && reason != reasonBoth) {
+		j.status.SizeGuard.Stuck = false
+		j.status.SizeGuard.TopDirs = nil
 	}
+	j.status.SizeGuard.Message = guardStatusMessage(u, j.s.SizeGuardPercent, j.s.SizeGuardFiles, j.status.SizeGuard, j.status.LastRun)
 	j.mu.Unlock()
 	return u, true
 }
@@ -451,8 +462,35 @@ func (j *Janitor) CheckSize(ctx context.Context) bool {
 		"reason", reason, "percent", fmt.Sprintf("%.1f", u.Percent), "threshold", j.s.SizeGuardPercent,
 		"files", u.Files, "threshold_files", j.s.SizeGuardFiles,
 		"bytes", u.Bytes, "capacity_bytes", u.CapacityBytes)
-	j.run(ctx, TriggerSizeGuard, true)
+	rep := j.run(ctx, TriggerSizeGuard, true)
+	j.diagnoseGuard(ctx, u, rep)
 	return true
+}
+
+func (j *Janitor) diagnoseGuard(ctx context.Context, u Usage, rep Report) {
+	reason := j.guardReason(u)
+	excess := u.Files - j.s.SizeGuardFiles
+	freed := rep.FreedFiles
+	if rep.DryRun {
+		freed = 0
+	}
+	stuck := (reason == reasonFiles || reason == reasonBoth) && excess > 0 &&
+		float64(freed) < float64(excess)/100
+	var dirs []DirCount
+	if stuck && ctx.Err() == nil {
+		dirs = topDirs(j.s, u.Source == SourceCephFS)
+	}
+	j.mu.Lock()
+	j.status.SizeGuard.Stuck = stuck && (j.status.SizeGuard.Reason == reasonFiles || j.status.SizeGuard.Reason == reasonBoth)
+	if j.status.SizeGuard.Stuck {
+		j.status.SizeGuard.TopDirs = dirs
+	} else {
+		j.status.SizeGuard.TopDirs = nil
+	}
+	if j.status.Usage != nil {
+		j.status.SizeGuard.Message = guardStatusMessage(*j.status.Usage, j.s.SizeGuardPercent, j.s.SizeGuardFiles, j.status.SizeGuard, j.status.LastRun)
+	}
+	j.mu.Unlock()
 }
 
 // GuardMessage is the operator-facing warning for a tripped guard. Either
@@ -475,6 +513,47 @@ func GuardMessage(u Usage, thresholdPercent int, thresholdFiles int64) string {
 		parts = append(parts, msg)
 	}
 	return strings.Join(parts, "; ") + ". The data janitor ran with a shorter cache retention; check /api/status data_janitor.last_run for what it freed."
+}
+
+func guardStatusMessage(u Usage, thresholdPercent int, thresholdFiles int64, guard GuardStatus, last *Report) string {
+	if !guard.Tripped {
+		return ""
+	}
+	msg := GuardMessage(u, thresholdPercent, thresholdFiles)
+	if !guard.Stuck || last == nil {
+		return msg
+	}
+	freed := last.FreedFiles
+	if last.DryRun {
+		freed = 0
+	}
+	msg += fmt.Sprintf(" The janitor freed %d files and could not substantially lower the count; remaining files may be retained by rules or outside them.", freed)
+	if len(guard.TopDirs) > 0 {
+		msg += " Largest directories:"
+		for i, dir := range guard.TopDirs {
+			if i == 3 {
+				break
+			}
+			rule := dir.Rule
+			switch {
+			case dir.Protected:
+				rule = "protected"
+			case rule == "":
+				rule = "no rule"
+			}
+			bound := ""
+			if dir.Partial {
+				bound = "at least "
+			}
+			msg += fmt.Sprintf(" %s (%s%d, %s);", dir.Path, bound, dir.Files, rule)
+		}
+	}
+	// When the biggest tree cannot be touched, no retention change will help;
+	// name the two levers the operator actually has.
+	if len(guard.TopDirs) > 0 && guard.TopDirs[0].Protected {
+		msg += " The largest tree is protected from the janitor: reduce it (for example old sandbox workspaces) or raise data.janitor.size_guard_files."
+	}
+	return msg
 }
 
 // HumanBytes formats n with binary units.

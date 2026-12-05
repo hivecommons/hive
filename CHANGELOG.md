@@ -11,6 +11,88 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-05 (v5.442.2)
+
+### Changed
+
+- Show the largest data directories when the file-count guard triggers but the janitor cannot substantially reduce the count.
+
+### Fixed
+
+- Stop the permissions watcher warning at startup when it cannot hand a watched directory it owns to the node group; the condition is logged at debug with the operator hint.
+
+## 2026-12-05 (v5.442.1)
+
+### Fixed
+
+- Contributor automerge PR fetch timeouts are reported as transient GitHub fetch failures rather than merge guard conflicts or unclassified errors.
+
+## 2026-12-04 (v5.442.0)
+
+### Added
+
+- Betty now holds a real design conversation when asked to design a Hive Commons feature. Design requests ("design a feature ...", "help me think it through", "what are the risks", "what should we build first", "summarize the design we agreed") reason with the recent discussion instead of answering from retrieval with "I'm not sure": a design turn sees a bounded window of the last turns (`meetings.persona.design_context_turns`, default 12, `HIVE_MEETINGS_PERSONA_DESIGN_CONTEXT_TURNS`), proposes options with trade-offs and a recommendation, states assumptions, and keeps a running design notes block that updates each turn and answers "what did we agree". A design request no longer creates a Spektacular session or action draft unless the person explicitly asks for one ("start a spek session", "draft a design"). Spoken answers clip at a word boundary instead of mid-word ("so permissio…"), and a farewell that mixes thanks with "that's enough for today" is small talk, with no acknowledgement and no model call (live 1:1 design battery, 2026-12-04).
+
+### Changed
+
+- refactor: collapse betty small-talk classifiers into one (#21439)
+
+## 2026-12-04 (v5.441.6)
+
+### Fixed
+
+- The semantic prompt-injection classifier no longer files a new advisory bead every time it blocks the same input ([#21456](https://github.com/hivecommons/hive/issues/21456), [#21457](https://github.com/hivecommons/hive/pull/21457)). Identical blocks (same rule, action, source thread and text hash) now update the open advisory's occurrence count and last-seen time; the advisory names its source thread and carries notes, detail and an `external_ref`, so a closed one is still usable knowledge instead of drowning the closed-bead pool; and an identical text that was already blocked is not re-scored for an hour. The block itself is unchanged.
+- Required-check activity (`ci_activity`) now ignores a newer same-name run from a foreign check suite, so a PR with a red required check is no longer promoted to stage 090 (#21002).
+- Permissions watcher: chown EPERM failures beyond a small per-path budget are folded into the per-tick summary and not retried, ending thousands of WARN lines under .gemini/antigravity-cli/log (#21429).
+- Self-hosted hive registration no longer tells an org owner they are not an admin when GitHub simply hid the repo from their sign-in token (private or org-restricted repos). The dashboard now says it could not verify the role and what to do, and keeps "not an admin" for a real GitHub verdict.
+
+## 2026-12-04 (v5.441.5)
+
+### Fixed
+
+- meetings: suppress room noise before speech-to-text - bump the bundled Quorum to v0.7.2 (speech gate after Opus decode, optional RNNoise; noise-only audio never reaches STT)
+
+## 2026-12-04 (v5.441.4)
+
+### Fixed
+
+- An agent run that hits its sandbox deadline now says why instead of reporting a bare timeout. The run record carries its repo, the phase the deadline caught (`running agent`, `setting up then running agent`, or `scheduling (waiting for a node: ...)`), the last meaningful transcript line and an actionable hint that names the config leaf to raise and its bound; the card, audit log (`sandbox_timeout`) and kick log show them. Hive files one deduped inbox item per agent+repo+phase series, and the agent's next kick receives its own timeouts from the last day (at most three) as a "recent timed-out runs to investigate" section so it can raise an issue instead of repeating the hang. The cap itself is now adjustable from the dashboard: Settings, Security, "Agent run timeout" and the agent General tab's job section edit `agent_sandbox.timeout_s` / `agents.<name>.sandbox.timeout_s` (default 2700 s, accepted 60-21600 s, `HIVE_SANDBOX_TIMEOUT_S` moves the default). The docs and field help spell out that Job TTL (`ttl_seconds`, default 3600) only keeps a finished Job for inspection and `continuous_turn_ceiling` only bounds continuous mode's wait for a turn-end signal, so neither is the 45-minute run cap.
+- Betty's weather place follow-up now drops the lead-in from the answer to "Which city or town do you mean?" ("I'm in Raleigh, North Carolina.", "Actually make that Carmel, New York."), so the query is "weather in raleigh north carolina" instead of "weather in i'm in raleigh north carolina" and the Open-Meteo geocoder finds it. A line that mixes a closing acknowledgement, thanks and a farewell ("That's all I needed. Thanks Betty, goodbye!") is now whole-line small talk: no acknowledgement and no model call, and the fixed goodbye in a 1:1 (hive meeting mtg-caf2e93745b8, 2026-12-04).
+
+## 2026-12-04 (v5.441.3)
+
+### Fixed
+
+- Codex user sessions, including Inception (spek) sessions, no longer exit within seconds on images without `ps`: they now launch with `-c features.daemon_auto_start=false`, on both fresh and resume launches, so Codex does not try to start a background app-server. See [#21418](https://github.com/hivecommons/hive/issues/21418).
+- A caller at the shared proxy UID that claims a UID-isolated agent's name is still refused by the inference gateway, but the refusal no longer files an inference_caller_unidentified issue on the fleet. See [#21335](https://github.com/hivecommons/hive/issues/21335).
+- Pending action drafts from meetings now appear where approvals are expected: in the Inception space's approvals list and on the open meeting's own detail view, both with Approve / Reject / Edit, a type badge and a link to the meeting. The Calendar page shows scheduled events only again. Meeting drafts also take their title from the addressed request line ("Betty, let's start a design session." becomes "Start a design session") and their body from the nearest substantive transcript lines, instead of from chatter around the request.
+- The scanner autoscale demand signal no longer counts issues an open PR already covers, so the lane scales on genuine backlog instead of phantom work: the backlog excludes issues with PR evidence (linked PR, claim context, `stage/040-covered-by-pr`, or `hive/likely-done`) using the same predicate as the dispatcher's claim guard, and the decision log names the excluded count (`backlog=6 (7 covered by PRs)`). See [#21427](https://github.com/hivecommons/hive/issues/21427).
+
+## 2026-12-04 (v5.441.2)
+
+### Fixed
+
+- Betty no longer runs greetings, farewells, apologies and small acknowledgements through the research pipeline: "Bye-bye.", "Sorry." and "Hello." got a spoken "I have 2 questions" note, a research ack and a multi-second model answer, which read as aggressive to the room. They now get no ack and no lookup, and a farewell in a 1:1 meeting gets one short fixed goodbye. A line addressed to another person ("Hey James, how are you?") is no longer acknowledged or answered, and a weather question that asked "Which city or town do you mean?" answers the reply that names the city from the direct weather source instead of replying that it has no weather data. The city window is tunable with `meetings.persona.weather_slot_s` (`HIVE_MEETINGS_PERSONA_WEATHER_SLOT_S`, default 60 seconds).
+- Betty's gap detector no longer records or files a gap for a line nobody addressed to her or for small talk (a greeting, an apology, a farewell, an acknowledgement), so overheard chatter such as "Hey James, how are you?" no longer opens a knowledge-gap issue. Turn signals now classify intent with a shared classifier (question, action, chat), so a request phrased as "tell me about ..." is recorded as a question and small talk stays chat. See [#21407](https://github.com/hivecommons/hive/issues/21407).
+
+## 2026-12-04 (v5.441.1)
+
+### Fixed
+
+- The governor can now withhold non-reviewer agent kicks while the open hive-authored PR count is at or above the new `governor.max_open_hive_prs` setting (off by default), so PR filing converges on the review lane merge rate (#21371).
+- Fixed the data janitor file guard counting every inode of the host filesystem when `/data` is not its own mount, which tripped it with a misleading "every pod start relabels each file" message; it now counts only the `/data` tree and mentions relabeling only on CephFS, network or Kubernetes volumes, and the janitor gains `node_modules`, `codex_sessions` and opt-in `idle_clones` rules plus more tool-cache cleanup (hivecommons/hive#21397).
+
+## 2026-12-04 (v5.441.0)
+
+### Added
+
+- Settings, Features, Ask Hive now recommends hub mode when the hive has a hub link, shows the effective state and the reason Ask is off, and a self-hosted hive with no hub link shows an **Ask Hive** Help item that explains how to register with the hub (no Kapa key is stored on or distributed to hives; direct mode stays in `hive.yaml`/env). See [#21392](https://github.com/hivecommons/hive/issues/21392).
+- Settings → Features now configures per-repo required CI checks: next to the global **Required CI checks** field, a repo picker and check list add, remove or revert (`use global`) an `auto_merge.repos.<owner/repo>.required_checks` override, showing the effective global list. `PUT/PATCH /api/config/auto-merge` accepts `repo_required_checks` (repo → list, `null` clears; owner-only, audited, persisted and hot-applied) and GET returns the overrides. Fixes repos such as a `hive-serialized` lane refusing with "required checks unknown" without editing YAML ([#21400](https://github.com/hivecommons/hive/issues/21400)).
+
+### Fixed
+
+- A request-changes review on a hive-authored PR now marks its row `[CHANGES REQUESTED, yours]` in the owning fix agent's PR list, so it is picked up as a work item (#21370).
+
 ## 2026-12-04 (v5.440.3)
 
 ### Fixed

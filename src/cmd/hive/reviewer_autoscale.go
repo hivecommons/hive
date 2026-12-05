@@ -148,6 +148,16 @@ func (r *laneAutoscaleRuntime) Run(ctx context.Context, cfg *config.Config, plan
 	r.apply(ctx, cfg, acfg, agent, cfg.ReviewerAutoscaleEnabled(), obs, &cfg.ReviewerAutoscaleActive, cfg.SetReviewerAutoscaleActive, agentMgr, gov, logger)
 }
 
+// excludedAttrs adds the #21427 PR-covered count to a decision log only when
+// it is non-zero, so the reviewer lane's log shape is untouched and a scanner
+// operator can see why the demand signal was smaller than the candidate list.
+func excludedAttrs(obs autoscale.Observation) []any {
+	if obs.ExcludedPREvidence <= 0 {
+		return nil
+	}
+	return []any{"covered_by_prs", obs.ExcludedPREvidence}
+}
+
 // apply is the shared decision-and-materialise path. active is the lane's
 // runtime target; setActive is the lane's single write path, which also
 // re-expands the config's agent set.
@@ -183,9 +193,9 @@ func (r *laneAutoscaleRuntime) apply(ctx context.Context, cfg *config.Config, ba
 	d := r.ctrl.Observe(obs)
 	switch d.Action {
 	case autoscale.ActionHold:
-		logger.Debug(d.String(), "agent", agent)
+		logger.Debug(d.String(), append([]any{"agent", agent}, excludedAttrs(obs)...)...)
 	case autoscale.ActionBlocked:
-		logger.Info(d.String(), "agent", agent, "backlog", len(obs.WaitingKeys))
+		logger.Info(d.String(), append([]any{"agent", agent, "backlog", len(obs.WaitingKeys)}, excludedAttrs(obs)...)...)
 	case autoscale.ActionDrain, autoscale.ActionUndrain:
 		logger.Info(d.String(), "agent", agent)
 	case autoscale.ActionScaleUp, autoscale.ActionRetire:

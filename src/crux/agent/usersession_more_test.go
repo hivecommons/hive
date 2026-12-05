@@ -140,8 +140,10 @@ func TestUserSessionLaunchArgv(t *testing.T) {
 		want    []string
 		wantErr string
 	}{
-		{"bare", crux.UserSessionSpec{Vendor: "codex"}, []string{"/usr/bin/codex"}, ""},
-		{"resume", crux.UserSessionSpec{Vendor: "codex", ResumeCommand: "codex resume abc12345-1"}, []string{"/usr/bin/codex", "resume", "abc12345-1"}, ""},
+		{"bare", crux.UserSessionSpec{Vendor: "codex"}, []string{"/usr/bin/codex", "-c", "features.daemon_auto_start=false"}, ""},
+		{"resume", crux.UserSessionSpec{Vendor: "codex", ResumeCommand: "codex resume abc12345-1"}, []string{"/usr/bin/codex", "-c", "features.daemon_auto_start=false", "resume", "abc12345-1"}, ""},
+		{"other vendor bare", crux.UserSessionSpec{Vendor: "claude"}, []string{"/usr/bin/claude"}, ""},
+		{"codex resume cannot smuggle config", crux.UserSessionSpec{Vendor: "codex", ResumeCommand: "codex -c features.daemon_auto_start=true resume abc12345-1"}, nil, "resume command rejected"},
 		{"unknown vendor", crux.UserSessionSpec{Vendor: "nope"}, nil, `unsupported vendor "nope"`},
 		{"metacharacters", crux.UserSessionSpec{Vendor: "claude", ResumeCommand: "claude --resume abcdefgh|b"}, nil, "resume command rejected"},
 		{"leading space", crux.UserSessionSpec{Vendor: "claude", ResumeCommand: " claude --resume abcdefgh"}, nil, "resume command rejected"},

@@ -116,6 +116,19 @@ func (a *AppAuth) RepositoryInstallationID(ctx context.Context, owner, name stri
 	return id, err
 }
 
+// RepositoryInstallationIDFresh bypasses the discovery cache so callers can
+// immediately observe a newly installed App.
+func (a *AppAuth) RepositoryInstallationIDFresh(ctx context.Context, owner, name string) (int64, error) {
+	if a == nil || !a.HasKey() {
+		return 0, fmt.Errorf("%w: this hive has no GitHub App key", ErrNoInstallationForOrg)
+	}
+	owner, name = strings.TrimSpace(owner), strings.TrimSpace(name)
+	if owner == "" || name == "" {
+		return 0, fmt.Errorf("repository installation lookup: owner and name are required")
+	}
+	return a.repositoryInstallationUncached(ctx, owner, name)
+}
+
 func (a *AppAuth) repositoryInstallationUncached(ctx context.Context, owner, name string) (int64, error) {
 	ctx, cancel := context.WithTimeout(ctx, discoveryTimeout)
 	defer cancel()

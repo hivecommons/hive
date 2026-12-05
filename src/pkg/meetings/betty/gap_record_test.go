@@ -236,3 +236,88 @@ func TestEngineBorderlineNotFiled(t *testing.T) {
 		t.Fatalf("borderline filed %d times", filed)
 	}
 }
+
+// Meeting mtg-4ce67ce96257 (2026-12-04): "Hey James, how are you? I'm just-"
+// was andy talking to James. A line nobody addressed to her is overheard
+// conversation, not a question asked of her, so it is never a gap (#21407).
+func TestEngineDoesNotFileUnaddressedLine(t *testing.T) {
+	store, err := NewGapStore(GapStoreOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	filer := &countingGapFiler{ref: "https://github.com/o/r/issues/5"}
+	e := New(testSettings(), Deps{Gaps: store, GapFiler: filer})
+	p := &pending{
+		line:      Line{Text: "Hey James, how are you? I'm just-", Spoken: true},
+		addressed: false,
+	}
+	if e.gapWorthy(p) {
+		t.Fatal("an overheard line is not gap-worthy")
+	}
+	real := &pending{line: Line{Text: "what is the release policy?"}}
+	if e.gapWorthy(real) {
+		t.Fatal("a question nobody asked her is not gap-worthy")
+	}
+	// The gate runs before the record goroutine starts, so nothing can have
+	// been recorded or filed.
+	e.recordGapIfUnanswered(p, Turn{HasContext: true, Answered: true})
+	e.recordGapIfUnanswered(real, Turn{HasContext: true, Answered: true})
+	if got := store.List(); len(got) != 0 {
+		t.Fatalf("overheard lines recorded %+v", got)
+	}
+	if filed, _ := filer.counts(); filed != 0 {
+		t.Fatalf("overheard lines filed %d times", filed)
+	}
+}
+
+// The same line, misheard as addressed, is small talk (a greeting and a
+// how-are-you) and still must not become a filed gap.
+func TestEngineDoesNotFileAddressedSmallTalk(t *testing.T) {
+	store, err := NewGapStore(GapStoreOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	filer := &countingGapFiler{ref: "https://github.com/o/r/issues/6"}
+	e := New(testSettings(), Deps{Gaps: store, GapFiler: filer})
+	p := &pending{
+		line:      Line{Text: "Hey James, how are you? I'm just-", Spoken: true},
+		trig:      Trigger{Rest: "hey james how are you i'm just"},
+		addressed: true,
+	}
+	if e.gapWorthy(p) {
+		t.Fatal("addressed small talk is not gap-worthy")
+	}
+	// The gate runs before the record goroutine starts, so nothing can have
+	// been recorded or filed.
+	e.recordGapIfUnanswered(p, Turn{HasContext: true, Answered: true})
+	if got := store.List(); len(got) != 0 {
+		t.Fatalf("small talk recorded %+v", got)
+	}
+	if filed, _ := filer.counts(); filed != 0 {
+		t.Fatalf("small talk filed %d times", filed)
+	}
+}
+
+// An addressed knowledge question with no supporting source is still a gap:
+// the small-talk and unaddressed exclusions must not silence the loop.
+func TestEngineStillFilesAddressedKnowledgeQuestion(t *testing.T) {
+	store, err := NewGapStore(GapStoreOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	filer := &countingGapFiler{ref: "https://github.com/o/r/issues/7"}
+	e := New(testSettings(), Deps{Gaps: store, GapFiler: filer})
+	p := &pending{
+		line:      Line{Text: "Betty, tell me about the Plaud integration with hive."},
+		trig:      Trigger{Rest: "tell me about the plaud integration with hive"},
+		addressed: true,
+	}
+	e.recordGapIfUnanswered(p, Turn{HasContext: true, Answered: true})
+	waitFor(t, "the knowledge gap", func() bool {
+		g := store.List()
+		return len(g) == 1 && g[0].Status == GapFiled
+	})
+	if g := store.List()[0]; g.Reason != ReasonUnsourced {
+		t.Fatalf("gap %+v", g)
+	}
+}

@@ -114,6 +114,9 @@ type meetingsAttendeeState struct {
 	// improve reports Betty's continual-improvement loop
 	// (api_meetings_improve.go); nil while the loop is off.
 	improve MeetingsImproveFunc
+	// improveHeartbeat summarizes the loop for the hub heartbeat
+	// (api_meetings_improve.go); nil while the loop is off.
+	improveHeartbeat MeetingsImproveHeartbeatFunc
 	// client calls the TTS service; nil uses a client with
 	// meetingsSampleTimeout.
 	client *http.Client

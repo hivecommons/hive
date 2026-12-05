@@ -6,9 +6,11 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	gh "github.com/google/go-github/v72/github"
 	hgithub "github.com/hivecommons/hive/pkg/github"
@@ -30,6 +32,33 @@ func TestTrustedAuthorSweepDestinationGuardReasons(t *testing.T) {
 	testSweepDestinationGuardReasons(t, func(c *Engine, ctx context.Context) (AutoMergeSweepEvent, string, error) {
 		return c.trySweepTrustedAuthorPR(ctx, "acme/widget", "acme", "widget", 2, TrustedAuthorPolicy{})
 	})
+}
+
+func TestContributorSweepDestinationFetchTimeout(t *testing.T) {
+	c := preparationEngine("http://127.0.0.1", NewBasePreparationStore(filepath.Join(t.TempDir(), "preparation")))
+	ctx, cancel := context.WithDeadline(context.Background(), time.Time{})
+	defer cancel()
+	_, reason, err := c.trySweepContributorLanePR(ctx, "acme/widget", "acme", "widget", 2, ContributorLanePolicy{})
+	if reason != "fetch-pr" || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("reason=%q, err=%v; want fetch-pr and deadline exceeded", reason, err)
+	}
+}
+
+func TestContributorSweepDestinationGuardFailure(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(preparationPR(2, "main", "head2"))
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	blocker := filepath.Join(dir, "blocker")
+	if err := os.WriteFile(blocker, []byte("not a directory"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := preparationEngine(srv.URL, NewBasePreparationStore(filepath.Join(blocker, "preparation")))
+	_, reason, err := c.trySweepContributorLanePR(context.Background(), "acme/widget", "acme", "widget", 2, ContributorLanePolicy{})
+	if reason != basePreparationPrefix+"merge-guard" || err == nil {
+		t.Fatalf("reason=%q, err=%v; want merge guard failure", reason, err)
+	}
 }
 
 func testSweepDestinationGuardReasons(t *testing.T, sweep func(*Engine, context.Context) (AutoMergeSweepEvent, string, error)) {
@@ -140,6 +169,10 @@ func TestGuardedPRRevalidatesDestinationAndReleasesFailedLease(t *testing.T) {
 				}
 				if scenario == "retargeted" && !strings.Contains(err.Error(), "destination changed") {
 					t.Fatalf("retargeting did not fail at the destination guard: %v", err)
+				}
+				var guardErr *destinationGuardError
+				if got, want := errors.As(err, &guardErr), scenario == "retargeted"; got != want {
+					t.Fatalf("destination guard error=%t, want %t: %v", got, want, err)
 				}
 			}
 			wantFetches := 2

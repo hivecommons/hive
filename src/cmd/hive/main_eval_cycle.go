@@ -587,6 +587,9 @@ func runEvalCycle(
 		enumCtx, enumSpan := tracing.StartSpan(ctx, "governor.enumerate_actionable")
 		fresh, err := enumerateActionableForCycle(enumCtx, cfg, ghClient, logger)
 		enumSpan.End()
+		if !cfg.AllReposOffGitHub() {
+			dashSrv.ObserveGitHubEnumerate(err)
+		}
 		var ok bool
 		actionable, ok = actionableAfterGitHubEnumerate(cfg, fresh, err, logger)
 		if !ok {
@@ -752,6 +755,9 @@ func runEvalCycle(
 	// painted from the sweep's own classification rather than a looser
 	// reading of GitHub's mergeable flag (hivecommons/hive#7478).
 	mergeVerdicts := writeMergeEligible(actionable, actionable.Hold, cfg.Project.Org, escalatedPRs, cfg.Intent.Enforce, intentVerdicts, cfg.Review.RequireApproval, requiredCheckSet, holdDriftPRs, cfg, logger)
+	// A green PR only a maintainer can merge reaches a person within 48h
+	// (hivecommons/hive#21367).
+	runMaintainerMergeSLA(readNeedsMaintainerMerge(mergeEligiblePath), getMaintainerMergeSLAStore(), staleHoldNotifierSend(notifier), time.Time{}, logger)
 
 	// Review-bot threads (hivecommons/hive#7360): list every unresolved
 	// external-review-bot thread on an open hive-authored PR into
@@ -1058,6 +1064,14 @@ func runEvalCycle(
 		return supervisorFaultSet(agentMgr.AllStatuses())
 	})
 	agentsSkipped = append(agentsSkipped, messageSkips...)
+	if limit := cfg.Governor.MaxOpenHivePRs; limit > 0 {
+		kept, withheld := gateKickMessagesForOpenPRBackpressure(messages, countOpenHivePRs(actionable), limit, openPRBackpressureExempt(cfg))
+		if len(withheld) > 0 {
+			logger.Warn("open hive PR backpressure: withholding agent kicks",
+				"open_prs", countOpenHivePRs(actionable), "limit", limit, "withheld", withheld)
+		}
+		messages = kept
+	}
 	// Report only assembled targets as due. An idle reviewer lane or
 	// unchanged supervisor fault set dispatches nothing and records no
 	// LastKick, so a change can make the target eligible next evaluation.

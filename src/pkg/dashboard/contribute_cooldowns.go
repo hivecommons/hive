@@ -61,6 +61,15 @@ func (h *ContributeWSHub) configuredNeedsDecisionLabel() string {
 	return (config.HubConfig{}).ContributeNeedsDecisionLabelOrDefault()
 }
 
+// configuredOwnerActionNudge returns how long an owner-action needs-decision
+// verdict is held before the issue is offered again and re-nudged.
+func (h *ContributeWSHub) configuredOwnerActionNudge() time.Duration {
+	if h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
+		return config.DefaultOwnerActionNudgeInterval
+	}
+	return h.server.deps.Config.Decisions.OwnerActionNudgeIntervalDuration()
+}
+
 // configuredWithPRCooldown returns the operator-configured WITH-PR completion
 // cooldown duration. It reads Config.Hub.ContributeCooldownHoursOrDefault() —
 // which yields the 168h default when unset — and falls back to the

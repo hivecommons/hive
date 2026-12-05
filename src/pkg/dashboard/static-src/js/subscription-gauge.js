@@ -97,7 +97,7 @@
       };
       const providerRow = (provider, reading, usedBy, listed) => {
         const name = NAMES[provider] || provider;
-        const base = { provider: provider, name: name, usedBy: usedBy || [], account: accountFor(provider) };
+        const base = { provider: provider, name: name, usedBy: usedBy || [], idle: !!usedBy && usedBy.length === 0, account: accountFor(provider) };
         if (!reading) {
           return Object.assign(base, {
             state: 'no-reading', shown: listed, cause: 'absent',
@@ -172,9 +172,17 @@
       const readingFor = (id) => providers.find((p) => p && p.provider === id) || null;
       const usedBy = resp && resp.used_by && typeof resp.used_by === 'object' && !Array.isArray(resp.used_by) ? resp.used_by : null;
       const rank = (id) => (ORDER.includes(id) ? ORDER.indexOf(id) : ORDER.length);
+      // A provider with a signed-in account and a real reading keeps its row
+      // when no agent spends it: a bulk backend switch must not hide the
+      // plan the account still has.
+      const hasDials = (id) => {
+        const r = readingFor(id);
+        return !!r && Array.isArray(r.limits) && r.limits.some((l) => l && typeof l.pct_remaining === 'number' && Number.isFinite(l.pct_remaining) && !NOT_LIMITS.includes(String(l.kind || '').toLowerCase()));
+      };
+      const spent = usedBy ? Object.keys(usedBy).filter((id) => Array.isArray(usedBy[id]) && usedBy[id].length > 0) : [];
+      const signedIn = usedBy ? Object.keys(accounts).filter((id) => !spent.includes(id) && accountFor(id) && hasDials(id)) : [];
       const ids = usedBy
-        ? Object.keys(usedBy).filter((id) => Array.isArray(usedBy[id]) && usedBy[id].length > 0)
-          .sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
+        ? spent.concat(signedIn).sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
         : ['anthropic'];
       // Gateways (OpenRouter, LiteLLM, vLLM, …) have no plan to measure, so
       // they get a spend row in dollars at the gateway's prices instead of a
@@ -191,7 +199,7 @@
             state: unknown.length && usd === 0 ? 'unknown' : (unknown.length ? 'partial' : 'priced'),
           };
         });
-      const rows = ids.map((id) => providerRow(id, readingFor(id), usedBy ? usedBy[id].map(String) : null, !!usedBy))
+      const rows = ids.map((id) => providerRow(id, readingFor(id), usedBy ? (Array.isArray(usedBy[id]) ? usedBy[id].map(String) : []) : null, !!usedBy))
         .filter((row) => row.shown);
       if (!rows.length) {
         const legacy = !usedBy ? providerRow('anthropic', readingFor('anthropic'), null, false) : null;
@@ -364,6 +372,7 @@
           box.appendChild(rowHead);
         }
         if (row.usedBy && row.usedBy.length) box.appendChild(el('div', 'overview-usage-gauge__users', 'Used by ' + subscriptionGaugeUsers(row.usedBy)));
+        else if (row.idle) box.appendChild(el('div', 'overview-usage-gauge__users', 'No agents use ' + row.name + ' right now'));
         if (row.state !== 'reading') {
           box.appendChild(el('div', 'overview-usage-gauge__note', 'No reading: ' + row.reason));
         } else {

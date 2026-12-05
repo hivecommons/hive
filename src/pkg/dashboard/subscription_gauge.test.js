@@ -227,6 +227,23 @@ test('providers no agent spends stay hidden; an empty used_by shows nothing', ()
   assert.equal(empty.shown, false);
 });
 
+test('after every agent leaves Copilot, a signed-in Copilot account with a reading keeps its row', () => {
+  const r = usedBy({ anthropic: ['fixer'] }, [COPILOT, CLAUDE]);
+  r.accounts = { github: { login: 'andy', id: '1' } };
+  const m = model(r, NOW);
+  assert.deepEqual(plain(m.rows.map(x => [x.provider, x.usedBy])), [['anthropic', ['fixer']], ['github', []]]);
+  assert.equal(m.rows[1].state, 'reading');
+  assert.equal(m.needle.shortName, 'premium');
+});
+
+test('an account without a reading, or a reading without an account, adds no unused row', () => {
+  const noReading = usedBy({ anthropic: ['fixer'] }, [CLAUDE]);
+  noReading.accounts = { github: { login: 'andy' } };
+  assert.deepEqual(plain(model(noReading, NOW).rows.map(x => x.provider)), ['anthropic']);
+  const noAccount = usedBy({ anthropic: ['fixer'] }, [COPILOT, CLAUDE]);
+  assert.deepEqual(plain(model(noAccount, NOW).rows.map(x => x.provider)), ['anthropic']);
+});
+
 test('a one-provider hive reads exactly as before at the top level', () => {
   const m = model(usedBy({ anthropic: ['fixer'] }, [CLAUDE]), NOW);
   assert.equal(m.rows.length, 1);
