@@ -42,6 +42,10 @@ func TestBuildOnMainIsHiveStatusQuestion(t *testing.T) {
 		"how do I build a birdhouse?":           false,
 		"what's the main topic today?":          false,
 		"who owns the deploy pipeline?":         false,
+		"is the hive build green?":              true,
+
+		"help me design how the hive should build images": false,
+		"how would we build a hive plugin?":               false,
 	} {
 		if got := IsHiveStatusQuestion(text); got != want {
 			t.Errorf("IsHiveStatusQuestion(%q) = %v, want %v", text, got, want)
