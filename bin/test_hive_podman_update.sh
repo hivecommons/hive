@@ -1256,6 +1256,93 @@ if [ "$(id -u)" != 0 ]; then
   check "archive directories are created private to the host user" '[ "$(stat -c %a "$REQ_DIR/done")" = 700 ]'
   chmod -R u+rw "$REQ_DIR" 2>/dev/null
 fi
+
+echo "== a restart request restarts hive.service with fixed argv and nothing else (#21686) =="
+
+# systemctl is stubbed through PATH and records its argv one bracketed word
+# at a time, so the assertion is on the exact words it received. The update
+# script is armed to leave a marker: a restart must never reach it.
+RESTART_BIN="${TEST_TMP}/restart-bin"
+export RESTART_LOG="${TEST_TMP}/restart-systemctl.log"
+rm -rf "$RESTART_BIN"; mkdir -p "$RESTART_BIN"
+cat >"${RESTART_BIN}/systemctl" <<'EOF'
+#!/bin/sh
+for a in "$@"; do printf '[%s]' "$a"; done >>"$RESTART_LOG"
+printf '\n' >>"$RESTART_LOG"
+exit "${FAKE_RESTART_SYSTEMCTL_RC:-0}"
+EOF
+chmod +x "${RESTART_BIN}/systemctl"
+reset_restart() {
+  reset_request 0
+  printf '#!/bin/sh\ntouch "%s/update-ran"\nexit 0\n' "$TEST_TMP" >"$FAKE_UPDATE"
+  rm -f "$TEST_TMP/update-ran"
+  : >"$RESTART_LOG"
+  export FAKE_RESTART_SYSTEMCTL_RC=0
+}
+run_restart() { PATH="${RESTART_BIN}:${PATH}" run_request apply "$@"; }
+
+reset_restart
+printf '{"action":"restart","requester":"owner-test","requested_at":"2026-12-05T00:00:00Z"}\n' >"$REQ_DIR/restart.json"
+out="$(run_restart --rootless)"; rc=$?
+check "a rootless restart request is applied" '[ "$rc" = 0 ] && grep -qF "restart of hive.service completed" <<<"$out"'
+check "a rootless restart runs exactly systemctl --user restart hive.service, once" \
+  '[ "$(cat "$RESTART_LOG")" = "[--user][restart][hive.service]" ]'
+check "a restart never runs the podman update script" '[ ! -e "$TEST_TMP/update-ran" ]'
+check "the handled restart is archived under done/ with its result" \
+  'grep -qFx "ok: restarted hive.service" "$REQ_DIR"/done/*-restart.json.result'
+check "the requester of a restart is reported" 'grep -qF "requested by owner-test at 2026-12-05T00:00:00Z" <<<"$out"'
+
+# No replay: draining again after the request was handled does nothing.
+: >"$RESTART_LOG"
+out="$(run_restart --rootless)"; rc=$?
+check "a handled restart request is not replayed" \
+  '[ "$rc" = 0 ] && [ ! -s "$RESTART_LOG" ] && grep -qF "no pending requests" <<<"$out"'
+
+reset_restart
+printf '{"action":"restart","requester":"owner-test","requested_at":"2026-12-05T00:00:00Z"}\n' >"$REQ_DIR/restart.json"
+out="$(run_restart --rootful)"; rc=$?
+check "a rootful restart runs exactly systemctl restart hive.service, once" \
+  '[ "$rc" = 0 ] && [ "$(cat "$RESTART_LOG")" = "[restart][hive.service]" ]'
+
+reset_restart
+export FAKE_RESTART_SYSTEMCTL_RC=1
+printf '{"action":"restart"}\n' >"$REQ_DIR/restart.json"
+out="$(run_restart --rootless)"; rc=$?
+check "a restart that does not end healthy is EX_CONFIG and archived to failed/" \
+  '[ "$rc" = 78 ] && grep -qFx "failed: restart hive.service" "$REQ_DIR"/failed/*-restart.json.result'
+
+# Refusals: each body below must be archived to failed/ with systemctl and
+# the update script never run.
+restart_refused() {
+  local name="$1" body="$2"
+  reset_restart
+  printf '%s\n' "$body" >"$REQ_DIR/restart.json"
+  out="$(run_restart --rootless)"; rc=$?
+  check "$name is refused" \
+    '[ "$rc" = 78 ] && [ ! -s "$RESTART_LOG" ] && [ ! -e "$TEST_TMP/update-ran" ]'
+  check "$name is archived to failed/ unapplied" \
+    'grep -qFx "rejected: malformed restart request" "$REQ_DIR"/failed/*-restart.json.result && [ ! -e "$REQ_DIR/restart.json" ]'
+}
+restart_refused "a restart request with an extra field" \
+  '{"action":"restart","requester":"o","requested_at":"t","unit":"sshd.service"}'
+restart_refused "a restart request with an image ref" \
+  "{\"action\":\"restart\",\"target_ref\":\"${REPO}:abc\"}"
+restart_refused "a restart request with a legacy ref" \
+  "{\"ref\":\"${REPO}:abc\",\"action\":\"restart\"}"
+restart_refused "a restart request with a duplicated action" \
+  '{"action":"restart","action":"restart"}'
+restart_refused "a restart request with a nested value" \
+  '{"action":"restart","requester":{"login":"o"}}'
+restart_refused "a restart request with an escaped quote" \
+  '{"action":"restart","requester":"o\",\"unit\":\"x"}'
+
+reset_restart
+printf '{"action":"restart","requester":"owner-test"}\n' >"$REQ_DIR/restart.json"
+touch -d '2 hours ago' "$REQ_DIR/restart.json"
+out="$(run_restart --rootless)"; rc=$?
+check "a stale restart request is archived unapplied" \
+  '[ "$rc" = 78 ] && [ ! -s "$RESTART_LOG" ] && grep -qF "rejected: stale" "$REQ_DIR"/failed/*-restart.json.result'
+unset RESTART_LOG FAKE_RESTART_SYSTEMCTL_RC
 unset REQ_DIR FAKE_UPDATE VICTIM HOST_DIR
 
 echo "== invocation =="

@@ -11,6 +11,54 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-05 (v5.453.1)
+
+### Fixed
+
+- Refactor beads from `evidence.complexity.refactor_beads` are no longer refiled for the same file (or tool) and snapshot pair after the bead is closed or archived.
+
+## 2026-12-05 (v5.453.0)
+
+### Added
+
+- The dashboard restart (`POST /api/self-restart`) now works on Kubernetes: after the self-upgrade RBAC precheck it patches only the `kubectl.kubernetes.io/restartedAt` annotation on its own `deployment/hive`, leaving the image unchanged, and falls back to the `kubectl rollout restart` command when the precheck fails (#21691).
+
+## 2026-12-05 (v5.452.0)
+
+### Added
+
+- A Podman/Quadlet hive can now be restarted on the image it already runs without a shell ([#21690](https://github.com/hivecommons/hive/issues/21690), part of [#21686](https://github.com/hivecommons/hive/issues/21686)). The owner-only `POST /api/self-restart` endpoint writes a `{"action":"restart","requester","requested_at"}` request (mode `0644`, no image field) for the host upgrade bridge and audits `hive_restart_requested`; it refuses when the request directory is not configured. `bin/hive-upgrade-request.sh apply` handles that request by running `systemctl --user restart hive.service` (or `systemctl restart hive.service` on a rootful host) with fixed argv, under the same staleness, archive and no-replay rules as upgrades, and refuses a restart request that carries an image ref, an extra field or a duplicated key. Upgrade requests are handled exactly as before.
+
+## 2026-12-05 (v5.451.9)
+
+### Fixed
+
+- Review backlog: a finding filed beside a same-file open issue is now parked `blocked` on the open PR that closes that issue when the PR changes the cited file, instead of going straight to `stage/010-actionable` for a second contributor to fix in parallel; the existing block sweep lifts it when that PR merges or closes (#21651).
+
+## 2026-12-05 (v5.451.8)
+
+### Fixed
+
+- Review backlog: a finding now folds into an open issue a person filed by hand (no `Review backlog (<category>):` title or `Perspective:` line) when that issue cites the same set of files (files named only inside URLs are not counted) or its title subject matches, and it also cites the finding's file with the same lines, a shared symbol or a strongly overlapping title, instead of filing a duplicate for a second agent to fix (#21651).
+
+## 2026-12-05 (v5.451.7)
+
+### Fixed
+
+- Record review swarm verdicts when review comments are disabled, preventing reviews from expiring without reaching the merge gate.
+
+## 2026-12-05 (v5.451.6)
+
+### Security
+
+- The timed-out run postmortem in agent kicks now passes the run's phase and last activity through ioscan and marks them as data, not instructions (#21654).
+
+## 2026-12-05 (v5.451.5)
+
+### Fixed
+
+- Hub shutdown now waits within its timeout for hosted pod health and label-backfill workers to stop before flushing alert state.
+
 ## 2026-12-05 (v5.451.4)
 
 ### Fixed

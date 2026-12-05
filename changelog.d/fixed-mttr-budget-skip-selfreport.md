@@ -1,0 +1,1 @@
+- Deliberate MTTR issue-fetch skips under GitHub REST budget protection are no longer self-reported as a repeated runtime error (#21714).

@@ -898,7 +898,9 @@ var rateLimitSubstrings = []string{
 	"429 too many requests",
 	"github pacing: request shed",
 	"github pacing: slot would miss request deadline",
-	"github rest budget below reserve ",
+	// No trailing space: the MTTR skip WARN ends at "reserve" and carries the
+	// floor as an attribute (hivecommons/hive#21714).
+	"github rest budget below reserve",
 	"rate-limit caution window is engaged",
 }
 
