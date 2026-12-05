@@ -78,9 +78,9 @@ type Status struct {
 	TotalFreedFiles int64       `json:"total_freed_files"`
 }
 
-// Remover deletes a file or tree. The default is os.RemoveAll; the hive wires
-// a remover that can delete trees owned by per-agent UIDs.
-type Remover func(path string) error
+// Remover deletes name relative to an open, validated parent directory.
+// The parent remains open until the remover returns.
+type Remover func(parent *os.File, name string) error
 
 // Janitor runs the selection rules on a schedule and on demand.
 type Janitor struct {
@@ -108,7 +108,7 @@ type Option func(*Janitor)
 // WithGit sets the git implementation (default ExecGit).
 func WithGit(g Git) Option { return func(j *Janitor) { j.git = g } }
 
-// WithRemover sets how paths are deleted (default os.RemoveAll).
+// WithRemover sets how paths are deleted (default removes as the current user).
 func WithRemover(r Remover) Option { return func(j *Janitor) { j.remove = r } }
 
 // WithAgents supplies, at each run, the configured agent names and the
@@ -139,7 +139,7 @@ func New(s Settings, logger *slog.Logger, opts ...Option) *Janitor {
 	j := &Janitor{
 		s:       s,
 		git:     ExecGit{},
-		remove:  os.RemoveAll,
+		remove:  removeAnchored,
 		sleep:   sleepCtx,
 		agents:  func() ([]string, []string) { return nil, nil },
 		logger:  logger,
@@ -296,7 +296,7 @@ func (j *Janitor) run(ctx context.Context, trigger string, emergency bool) Repor
 		}
 		b, f, d := treeSize(c.path)
 		if !j.s.DryRun {
-			if err := j.remove(c.path); err != nil {
+			if err := withParent(j.s.DataRoot, c.path, j.remove); err != nil {
 				rr.Failed++
 				rep.Failed++
 				j.logger.Debug("data janitor: remove failed", "rule", c.rule, "path", c.path, "err", err)
