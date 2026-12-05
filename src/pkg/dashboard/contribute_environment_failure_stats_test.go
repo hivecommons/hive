@@ -23,6 +23,7 @@ func TestRecordedTaskFailureKindClassifiesAccountRefusals(t *testing.T) {
 		{"spend limit, no kind", WSMessage{Reason: spendLimitReason}, TaskFailureKindEnvironment},
 		{"spend limit, unknown kind", WSMessage{Reason: spendLimitReason, FailureKind: "bogus"}, TaskFailureKindEnvironment},
 		{"CLI not logged in, no kind", WSMessage{Reason: "headless CLI exited with error: code 1: Not logged in · Please run /login"}, TaskFailureKindEnvironment},
+		{"credential phrase without CLI prefix", WSMessage{Reason: "TestLogin failed: got \"invalid api key\""}, TaskFailureKindUnspecified},
 		{"declared task failure kept", WSMessage{Reason: spendLimitReason, FailureKind: TaskFailureKindTask}, TaskFailureKindTask},
 		{"work failure stays unspecified", WSMessage{Reason: "headless CLI exited with error: code 1: tests still failing"}, TaskFailureKindUnspecified},
 	}
@@ -105,7 +106,11 @@ func TestRunStatsFailureRateExcludesEnvironmentFailures(t *testing.T) {
 	if m.Runs != 21 || m.FailureKinds.Environment != 10 || m.FailureKinds.Task != 1 {
 		t.Fatalf("runs = %d, failure_kinds = %+v; want 21 runs, 10 environment, 1 task", m.Runs, m.FailureKinds)
 	}
-	if want := 1.0 / 21.0; m.FailureRate != want {
+	if want := 1.0 / 11.0; m.FailureRate != want {
 		t.Errorf("failure_rate = %v, want %v (only the task failure)", m.FailureRate, want)
+	}
+	grouped := groupWallModelStatsByCanonical(wallStatsList(stats))
+	if len(grouped) != 1 || grouped[0].FailureRate != 1.0/11.0 {
+		t.Errorf("canonical rows = %+v, want one with failure_rate 1/11", grouped)
 	}
 }

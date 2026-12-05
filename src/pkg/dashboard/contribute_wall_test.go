@@ -333,8 +333,8 @@ func TestContributeRunStatsByModelScenarioSplit(t *testing.T) {
 	// #21751: environment failures are the contributor's account, not the
 	// model, so only task and unspecified failures move failure_rate.
 	failed := m.FailureKinds.Task + m.FailureKinds.Unspecified
-	if m.FailureRate != float64(failed)/float64(m.Runs) || m.FailureRate != 2.0/7.0 {
-		t.Errorf("failure_rate = %v, want 2/7 (abandonments and environment failures excluded)", m.FailureRate)
+	if m.FailureRate != float64(failed)/float64(m.Runs-m.FailureKinds.Environment) || m.FailureRate != 2.0/5.0 {
+		t.Errorf("failure_rate = %v, want 2/5 (abandonments and environment failures excluded)", m.FailureRate)
 	}
 	if m.VerifiedPRShare != 0 {
 		t.Errorf("verified_pr_share = %v, want 0", m.VerifiedPRShare)

@@ -80,8 +80,8 @@ type WallModelStats struct {
 	// ended as they did, from data the run log already holds. Scenarios uses
 	// deriveScenario's closed vocabulary — the same keys as run-stats'
 	// backends[].scenarios — and sums to Runs. FailureKinds splits the runs
-	// of outcome "failed"; FailureRate counts only its task and unspecified
-	// runs, since an environment failure is the contributor's runtime or AI
+	// of outcome "failed"; FailureRate is its task and unspecified runs over
+	// Runs less its environment runs, since an environment failure is the contributor's runtime or AI
 	// account refusing the run, not the model failing (#21751). Abandonments
 	// stay out of both.
 	Abandoned    int                   `json:"abandoned"`
@@ -133,6 +133,16 @@ func (m *WallModelStats) addRunCause(rec TaskRunRecord) {
 			m.FailureKinds.Unspecified++
 		}
 	}
+}
+
+// modelFailureRate is failed over the runs the model got to work on:
+// environment failures leave the denominator as well as the numerator, so
+// account refusals neither raise nor dilute the rate (#21751).
+func modelFailureRate(failed, runs, environment int) float64 {
+	if runs <= environment {
+		return 0
+	}
+	return float64(failed) / float64(runs-environment)
 }
 
 // taskRunEnvironmentFailure reports whether rec is a failed run its
@@ -703,8 +713,8 @@ func readTaskRunModelStats(path string, window time.Duration) (map[string]WallMo
 	for k, a := range by {
 		if a.Runs > 0 {
 			a.VerifiedPRShare = float64(a.verified) / float64(a.Runs)
-			a.FailureRate = float64(a.failed) / float64(a.Runs)
 		}
+		a.FailureRate = modelFailureRate(a.failed, a.Runs, a.FailureKinds.Environment)
 		a.CanonicalModel = modelfamily.Canonical(a.Model)
 		a.verifiedRuns, a.failedRuns = a.verified, a.failed
 		out[k] = a.WallModelStats
