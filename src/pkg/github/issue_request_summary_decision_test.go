@@ -25,6 +25,22 @@ func TestIssueRequestWatcher_SummaryDecisionAskParksWithoutFlag(t *testing.T) {
 	}
 }
 
+// Under the default "resolve" policy a Summary-derived park is not
+// downgraded, even when the body carries a non-risk engineering term.
+func TestIssueRequestWatcher_SummaryDecisionAskNotDowngradedByResolve(t *testing.T) {
+	body := "**Summary:** Ship the recipes.\n\n**What I need from you:** A maintainer accepts the shared recipe set design.\n\n---\n\n### Evidence\nsee the scope section of the plan"
+	labels := runNeedsDecisionCreateWithPolicy(t, needsDecisionFilter{label: "owner-call"}, "resolve", IssueRequest{
+		Repo: "o/r", Title: "[architect] Ship recipes", Body: body,
+		Labels: []string{"agent/architect"}, Agent: "architect",
+	})
+	if !hasLabelFold(labels, "owner-call") {
+		t.Errorf("Summary decision ask not parked on the configured label; create labels = %v", labels)
+	}
+	if hasLabelFold(labels, "stage/010-actionable") {
+		t.Errorf("Summary-derived park was downgraded; create labels = %v", labels)
+	}
+}
+
 // Ordinary "What I need from you" lines, and decision words outside the
 // Summary block, leave the issue actionable.
 func TestIssueRequestWatcher_SummaryNonDecisionAskStaysActionable(t *testing.T) {

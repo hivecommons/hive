@@ -1399,9 +1399,10 @@ func (c *Client) issueCreateLabels(req IssueRequest, body string) (labels []stri
 	labels, createBody = req.Labels, body
 	if !req.NeedsDecision && hiveIssueRequestActor(req.Agent, req.Labels) && summaryAsksMaintainerDecision(body) {
 		// A hive-filed issue whose Summary asks a maintainer to decide,
-		// confirm or accept is parked as if --needs-decision was passed
-		// (hivecommons/hive#21747).
-		req.NeedsDecision = true
+		// confirm or accept is parked on the configured decision label
+		// (hivecommons/hive#21747). The Summary names a person, so the
+		// decision policy does not downgrade this park.
+		return appendLabelIfMissing(labels, c.needsDecisionLabel()), createBody, d
 	}
 	if !req.NeedsDecision {
 		return labels, createBody, d
