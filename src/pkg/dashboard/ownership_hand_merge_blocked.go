@@ -86,7 +86,7 @@ func prRunsAwaitingApproval(pr github.PullRequest) int {
 // handMergeBlockedCause names what keeps a not-mergeable PR from merging
 // when its author must fix it, or "" when the snapshot does not say.
 func handMergeBlockedCause(pr github.PullRequest) string {
-	if cardConflictMergeState(pr) {
+	if prFixStalledConflicting(pr) {
 		return "it has a merge conflict"
 	}
 	// Only a red check the base is known to require: HasFailingRequiredCheck
