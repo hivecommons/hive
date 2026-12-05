@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-05 (v5.453.1)
+
+### Fixed
+
+- Refactor beads from `evidence.complexity.refactor_beads` are no longer refiled for the same file (or tool) and snapshot pair after the bead is closed or archived.
+
 ## 2026-12-05 (v5.453.0)
 
 ### Added
