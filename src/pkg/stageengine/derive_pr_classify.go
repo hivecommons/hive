@@ -707,6 +707,18 @@ func PreserveNeedsDecisionOnSameHead(prev stagelabels.Record, hadPrev bool, obs 
 	if prev.AdmittedHead != "" && strings.EqualFold(strings.TrimSpace(prev.AdmittedHead), head) {
 		return stageVerdict{}, false
 	}
+	if UnclearableBlockerReason(prev.Reason) {
+		// A fork guard or a step the App is not permitted to take: neither
+		// the author nor the hive can clear it, so a pass that routes the
+		// unchanged head by another reason (the red guarded check, the
+		// author's trust tier) has learnt nothing new. Without this each
+		// pass applied its own stage and the PR flipped between 060, 072
+		// and 085 (hivecommons/hive#21584).
+		if !unclearableBlockerStands(obs, verdict) {
+			return stageVerdict{}, false
+		}
+		return stageVerdict{Stage: stagelabels.NeedsDecision, Rank: stageRankOwned, Human: true, Reason: prev.Reason}, true
+	}
 	var hasQuestion bool
 	if d.VerdictKnown {
 		// A re-review of the same head that came back approve or
@@ -729,6 +741,38 @@ func PreserveNeedsDecisionOnSameHead(prev stagelabels.Record, hadPrev bool, obs 
 		reason = StageReasonDecisionRequested
 	}
 	return stageVerdict{Stage: stagelabels.NeedsDecision, Rank: stageRankOwned, Human: true, Reason: reason}, true
+}
+
+// UnclearableBlockerReason reports whether a recorded 085 reason is a
+// blocker neither the author nor the hive can clear on the same head: a
+// fork guard (`fork-guard:<checks>`) or a step the App is not permitted to
+// take (`unauthorized:<step>`). Only a new head or a maintainer clears it.
+func UnclearableBlockerReason(reason string) bool {
+	return strings.HasPrefix(reason, stageReasonForkGuard) || strings.HasPrefix(reason, stageReasonUnauthorizedPrefix)
+}
+
+// unclearableBlockerStands reports whether verdict, derived for the same
+// head a fork guard or unauthorized step parked at 085, still leaves that
+// blocker in place. The blocker is gone when the head went green (the
+// maintainer approved or reran the guarded run); a rework the author owns
+// for anything but red CI (a changes_requested verdict, a conflict, a
+// missing sign-off) and a different 085 cause are new information and stand.
+func unclearableBlockerStands(obs stageObservation, verdict stageVerdict) bool {
+	switch verdict.Stage {
+	case stagelabels.None, stagelabels.AwaitingMergeAdmission, stagelabels.ReadyForHumanMerge, stagelabels.PreMergeSoak, stagelabels.MergeQueue:
+		return false
+	}
+	reason := verdict.Reason
+	if reason == "" {
+		reason = obs.Reason
+	}
+	if verdict.Stage == stagelabels.NeedsDecision {
+		return UnclearableBlockerReason(reason)
+	}
+	if stagelabels.AuthorBlocked(verdict.Stage) {
+		return ClassifyCIReason(reason) == CIReasonRed || strings.HasPrefix(reason, stageReasonOptionalCheckFailing)
+	}
+	return true
 }
 
 // AuthorSideDone reports whether the PR has nothing left for its author to
