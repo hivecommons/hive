@@ -11,6 +11,20 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-05 (v5.454.0)
+
+### Added
+
+- **Session publish opt-in and authorization check (#21730, part of #21597).** New `dashboard.sessions.publish` (env `HIVE_SESSIONS_PUBLISH`), off by default, plus the single check every later session publish path must pass: the feature is on, the caller is an owner or read-write user who may use the session, the target is exactly the session's own workspace repository, and a push names exactly the session's own `hive-session/<id>` branch, never forced. Nothing publishes yet and sessions still hold no hive credential, so hives that do not set the key see no change.
+
+### Changed
+
+- The contributor relay now reports the reasoning effort the CLI actually runs at when `AGENT_REASONING_EFFORT` is unset: codex from `model_reasoning_effort` in `$CODEX_HOME/config.toml`, omp from its `:level` suffix as before, and `default` for a backend that records none, so the PR trailer and per-effort stats can tell "backend default" apart from "unknown" (#21723).
+
+### Fixed
+
+- Contributor agents are no longer told to use the in-pod `hive-open-pr` tool by the AGENTS.md precedence statement in role-delegated task prompts, which led some to push a branch and then refuse to open the PR; that statement and the project authentication block now name the PR-opening path the assignment specifies, and in-pod agents see unchanged wording ([#21713](https://github.com/hivecommons/hive/issues/21713)).
+
 ## 2026-12-05 (v5.453.3)
 
 ### Changed
