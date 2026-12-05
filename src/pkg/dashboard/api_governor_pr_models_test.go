@@ -261,7 +261,7 @@ func TestAggregateGovernorPRModelsPerSourceAndEffortRework(t *testing.T) {
 		t.Fatalf("efforts = %+v, want %+v", b.Efforts, want)
 	}
 	for i := range want {
-		if b.Efforts[i] != want[i] {
+		if b.Efforts[i].Effort != want[i].Effort || b.Efforts[i].PRs != want[i].PRs || b.Efforts[i].Merged != want[i].Merged || b.Efforts[i].governorPRModelSliceStats != want[i].governorPRModelSliceStats {
 			t.Fatalf("efforts[%d] = %+v, want %+v", i, b.Efforts[i], want[i])
 		}
 	}
