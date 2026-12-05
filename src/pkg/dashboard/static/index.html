@@ -11028,7 +11028,7 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
       // Zero-scope handoff (#1927): the hive never files the issue. It stores the
       // diagnostic bundle with its GitHub App and opens a prefilled issue the
       // user submits as themselves — no OAuth scope is ever requested.
-      el.textContent = 'Opens a prefilled GitHub issue for you to submit as yourself (attributed to ' + user + ') · diagnostic bundle stored by the hive\u2019s GitHub App when it can, otherwise offered as a download · hive ' + hive + ' (' + feedbackHubLabel(status) + ')';
+      el.textContent = 'Opens a prefilled GitHub issue for you to submit as yourself (attributed to ' + user + ') · diagnostic bundle stored by the hive\u2019s GitHub App · hive ' + hive + ' (' + feedbackHubLabel(status) + ')';
     }
     function feedbackPlaceholder(type) { return type === 'feature' ? 'What would you like Hive to do?\n\nWhy would it help your workflow?\n\nAny examples or constraints?' : 'What happened?\n\nWhat did you expect?\n\nSteps to reproduce:\n1.\n2.\n3.'; }
     function renderFeedbackDiagnosticsDisclosure() {
