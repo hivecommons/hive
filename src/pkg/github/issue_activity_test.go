@@ -85,10 +85,10 @@ func TestIssueActivityAuthorKindClassification(t *testing.T) {
 			issueActivityKindAgent,
 		},
 		{
-			"agent by inline plain Hive Agent marker",
+			"inline plain Hive Agent marker is human",
 			"alice", "User",
 			"Reported via **Hive Agent** relay",
-			issueActivityKindAgent,
+			issueActivityKindHuman,
 		},
 		{
 			"body mentioning hive without trailer stays human",

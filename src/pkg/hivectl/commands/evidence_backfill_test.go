@@ -448,6 +448,7 @@ func TestBackfillAuthorRules(t *testing.T) {
 		{"listed login", pr("Robo", "User", ""), evidence.AuthorAgent, authorRuleAgentList},
 		{"footer", pr("x", "User", "y\n---\n🐝 **Hive Agent**: `a` | **SHA:** `s`\n"), evidence.AuthorAgent, authorRuleFooter},
 		{"plain footer", pr("x", "User", "y\n---\n**Hive Agent**: `a` | **SHA:** `s`\n"), evidence.AuthorAgent, authorRuleFooter},
+		{"inline plain marker", pr("alice", "User", "Reported via **Hive Agent** relay"), evidence.AuthorHuman, authorRuleHuman},
 		{"bot type", pr("dependabot", "Bot", ""), evidence.AuthorBot, authorRuleBot},
 		{"bot suffix", pr("renovate[bot]", "User", ""), evidence.AuthorBot, authorRuleBot},
 		{"human", pr("alice", "User", "Fixes #1"), evidence.AuthorHuman, authorRuleHuman},
