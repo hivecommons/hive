@@ -186,6 +186,15 @@ func (e *Engine) onLine(l Line) {
 		// room question: the room-question path is quiet and would drop
 		// it with no ack when no non-public source answers.
 		if e.weatherPlaceContinuation(corrected, now) || e.followsHerAnswer(corrected, now) {
+			if !e.followUpAllowed(l.Who, corrected, now) {
+				// Continuation-shaped, but the other half of a human-to-human
+				// exchange: it belongs to the room, not to her. Falling
+				// through to the room-question path would answer it from the
+				// hive's sources, so it is dropped (followup.go, #21619).
+				e.remember(l, now)
+				e.drop("human_aside")
+				return
+			}
 			t := e.match.MatchDirect(corrected, true)
 			t.FollowUp = true
 			trig = t
@@ -314,6 +323,10 @@ func (e *Engine) onLine(l Line) {
 		}
 		e.emit(rep)
 	case trig.Addressed:
+		// Remember who asked: a later un-named line from the same speaker is
+		// the continuation of the exchange with her, not a human-to-human
+		// aside (followup.go).
+		e.lastAskedWho = l.Who
 		e.addressed(l, trig, now)
 	case question:
 		e.question(l, topic, now)
