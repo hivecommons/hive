@@ -31,6 +31,20 @@ type LLM interface {
 	Complete(ctx context.Context, system, prompt string) (string, error)
 }
 
+// FastLLM is an LLM that can answer a short spoken reply with a faster
+// model (meetings.llm.fast_model). The engine asks it only for a voice
+// answer, whose length is capped at two sentences, when the deployment
+// configured one.
+type FastLLM interface {
+	CompleteFast(ctx context.Context, system, prompt string) (string, error)
+}
+
+// FastStreamingLLM is a StreamingLLM that can also stream a short spoken
+// reply on the fast model.
+type FastStreamingLLM interface {
+	CompleteFastStream(ctx context.Context, system, prompt string, onText func(string)) (string, error)
+}
+
 // StreamingLLM is an LLM that can report the reply's text while the model is
 // still generating it. CompleteStream returns the whole reply (the same text
 // Complete would) and calls onText with each piece as it arrives; onText
@@ -45,6 +59,9 @@ type StreamingLLM interface {
 // usage file and honouring its token budget.
 type MeetLLM struct {
 	Config meetllm.Config
+	// Fast answers short spoken replies with a faster model; nil keeps
+	// every answer on Config.
+	Fast   *meetllm.Config
 	Client *http.Client
 }
 
@@ -82,6 +99,52 @@ func (m MeetLLM) CompleteStream(ctx context.Context, system, prompt string, onTe
 		hc = http.DefaultClient
 	}
 	return meetllm.CompleteStream(ctx, c, hc, prompt, onText)
+}
+
+// CompleteFast implements FastLLM: the same call on the fast model, capped
+// to a short spoken reply. It falls back to the normal model when no fast
+// one is configured.
+func (m MeetLLM) CompleteFast(ctx context.Context, system, prompt string) (string, error) {
+	hc := m.Client
+	if hc == nil {
+		hc = http.DefaultClient
+	}
+	c := m.Config
+	if m.Fast != nil {
+		c = *m.Fast
+	}
+	return meetllm.Complete(ctx, voiceConfig(c, system), hc, prompt)
+}
+
+// CompleteFastStream implements FastStreamingLLM: the fast model, streaming
+// when the backend supports it.
+func (m MeetLLM) CompleteFastStream(ctx context.Context, system, prompt string, onText func(string)) (string, error) {
+	hc := m.Client
+	if hc == nil {
+		hc = http.DefaultClient
+	}
+	c := m.Config
+	if m.Fast != nil {
+		c = *m.Fast
+	}
+	return meetllm.CompleteStream(ctx, voiceConfig(c, system), hc, prompt, onText)
+}
+
+// voiceConfig is a spoken answer's call settings: the configured fast model
+// when there is one, the voice reply cap either way, and the same timeout and
+// in-flight floor as the normal call.
+func voiceConfig(c meetllm.Config, system string) meetllm.Config {
+	c.System = system
+	if c.Timeout <= 0 {
+		c.Timeout = DefaultAddressedTimeout
+	}
+	if c.MaxInFlight <= 0 {
+		c.MaxInFlight = 1
+	}
+	if c.MaxReplyTokens <= 0 {
+		c.MaxReplyTokens = meetllm.DefaultVoiceReplyTokens
+	}
+	return c
 }
 
 // Close stops the meeting's warm CLIs, if it has any.

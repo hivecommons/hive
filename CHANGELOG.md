@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-05 (v5.447.1)
+
+### Fixed
+
+- A "Branch not protected" answer from the required-checks lookup is now cached for `HIVE_REQUIRED_CHECKS_FORBIDDEN_TTL` (default 1h), so ruleset-only repositories no longer spend a billed API call on it every pass. Classic protection added afterwards is seen once the entry expires; the hive's webhook does not subscribe to `branch_protection_rule`, so only a hook that an owner has set to deliver that event drops it earlier.
+- A fork PR parked at `stage/085-needs-decision` on a fork guard (`fork-guard:<checks>`) or a step the App may not take (`unauthorized:<step>`) now stays at 085 with the same reason on an unchanged head, instead of flipping to 060 or 072 each time another pass routed it by the red guarded check or the author's trust tier. A new push, a maintainer's action, the head going green, a red check the fork guard does not name, or author work other than red CI still moves it.
+
 ## 2026-12-05 (v5.447.0)
 
 ### Added
