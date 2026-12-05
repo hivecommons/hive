@@ -1733,8 +1733,9 @@ test('claude reports the same effort it launched with (#8377)', () => {
   try {
     bogus.handleMessage(JSON.stringify({ type: 'auth_challenge', seq: 1, nonce: 'n' }));
     const auth = bogus.__sent.find(m => m.type === 'auth_response');
-    assert.strictEqual(auth.reasoning_effort, undefined,
-      'a value claude rejects is dropped from argv, so it must not be reported as in effect');
+    assert.strictEqual(auth.reasoning_effort, 'default',
+      'a value claude rejects is dropped from argv, so claude runs at its own default and that is what is reported (#21723)');
+    assert.doesNotMatch(bogus.buildLaunchCommand(), /--effort/, 'the reported default must never become a launch flag');
   } finally { teardown(bogus); }
 });
 
@@ -2537,6 +2538,79 @@ test('#19993 headless progress and terminal reports refresh codex rollout models
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+// ---------------------------------------------------------------------------
+// #21723: report the effort the CLI actually used when AGENT_REASONING_EFFORT
+// is unset. codex records it in $CODEX_HOME/config.toml
+// (`model_reasoning_effort`, the key the relay's own -c flag overrides); a
+// backend that records none reports "default"; the env var always wins.
+// ---------------------------------------------------------------------------
+
+function codexHomeWithConfig(toml) {
+  const root = fs.mkdtempSync(path.join(require('os').tmpdir(), 'relay-codex-effort-'));
+  if (toml !== null) fs.writeFileSync(path.join(root, 'config.toml'), toml);
+  return root;
+}
+
+function authEffort(relay) {
+  relay.handleMessage(JSON.stringify({ type: 'auth_challenge', seq: 1, nonce: 'n' }));
+  const auth = relay.__sent.find(m => m.type === 'auth_response');
+  assert.ok(auth, 'expected auth_response');
+  return auth.reasoning_effort;
+}
+
+test('#21723 codex reports the effort from config.toml when AGENT_REASONING_EFFORT is unset', () => {
+  const root = codexHomeWithConfig('model = "gpt-6.1-terra"\nmodel_reasoning_effort = "high"\n\n[profiles.fast]\nmodel_reasoning_effort = "low"\n');
+  const relay = loadRelay({ backend: 'codex', env: { CODEX_HOME: root } });
+  try {
+    assert.strictEqual(relay.detectCodexEffort(), 'high', 'only the top-level key counts, not a profile table');
+    assert.strictEqual(authEffort(relay), 'high');
+    assert.strictEqual(relay.progressModelFields().reasoning_effort, 'high', 'progress reports carry the same effort');
+    assert.doesNotMatch(relay.buildLaunchCommand(), /model_reasoning_effort/,
+      'a detected effort is a report, never fed back to codex as a -c override');
+  } finally { teardown(relay); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('#21723 codex reports "default" when config.toml sets no effort', () => {
+  for (const toml of [null, 'model = "gpt-6.1-terra"\n', 'model_reasoning_effort = "turbo"\n']) {
+    const root = codexHomeWithConfig(toml);
+    const relay = loadRelay({ backend: 'codex', env: { CODEX_HOME: root } });
+    try {
+      assert.strictEqual(authEffort(relay), 'default', `config ${JSON.stringify(toml)} records no codex effort`);
+      assert.strictEqual(relay.progressModelFields().reasoning_effort, 'default');
+      assert.doesNotMatch(relay.buildLaunchCommand(), /model_reasoning_effort/, '"default" must never become a -c override');
+    } finally { teardown(relay); fs.rmSync(root, { recursive: true, force: true }); }
+  }
+});
+
+test('#21723 AGENT_REASONING_EFFORT wins over the effort in codex config.toml', () => {
+  const root = codexHomeWithConfig('model_reasoning_effort = "high"\n');
+  const relay = loadRelay({ backend: 'codex', reasoningEffort: 'low', env: { CODEX_HOME: root } });
+  try {
+    assert.strictEqual(authEffort(relay), 'low');
+    assert.strictEqual(relay.progressModelFields().reasoning_effort, 'low');
+    assert.match(relay.buildLaunchCommand(), /model_reasoning_effort="low"/);
+  } finally { teardown(relay); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('#21723 backends with no recorded effort report "default" and launch without an effort flag', () => {
+  for (const backend of ['copilot', 'bob', 'claude', 'muse']) {
+    const relay = loadRelay({ backend });
+    try {
+      assert.strictEqual(authEffort(relay), 'default', `${backend} with no effort set must report the backend default`);
+      assert.strictEqual(relay.progressModelFields().reasoning_effort, 'default');
+      assert.strictEqual(relay.effectiveReasoningEffort(), '', `${backend}: the launch effort stays empty`);
+      assert.doesNotMatch(relay.buildLaunchCommand(), /--effort|--reasoning-effort|default/,
+        `${backend}: "default" must never reach the CLI`);
+    } finally { teardown(relay); }
+  }
+});
+
+test('#21723 the env var still wins on a backend with no recorded effort', () => {
+  const relay = loadRelay({ backend: 'copilot', reasoningEffort: 'medium' });
+  try {
+    assert.strictEqual(authEffort(relay), 'medium');
+  } finally { teardown(relay); }
+});
 
 test('#7778 a headless task arms the progress timer and renews the hub lease while its child runs', () => {
   const relay = loadRelay({ backend: 'codex', mode: 'headless', execFileResult: { defer: true } });
@@ -2819,17 +2893,19 @@ test('auth_response defaults reasoning_effort to low for agy with model', () => 
   } finally { teardown(relay); }
 });
 
-test('auth_response omits reasoning_effort when empty and not agy-with-model', () => {
+test('auth_response reports reasoning_effort "default" when none is set and claude records none (#21723)', () => {
   const relay = loadRelay({ env: { AGENT_BACKEND: 'claude', AGENT_MODEL: 'claude-sonnet-5' } });
   try {
     relay.handleMessage(JSON.stringify({ type: 'auth_challenge', seq: 1, nonce: 'n' }));
     const auth = relay.__sent.find(m => m.type === 'auth_response');
     assert.ok(auth, 'expected auth_response');
-    assert.strictEqual(auth.reasoning_effort, undefined);
+    assert.strictEqual(auth.reasoning_effort, 'default');
+    assert.strictEqual(relay.effectiveReasoningEffort(), '', 'the launch effort stays empty');
+    assert.doesNotMatch(relay.buildLaunchCommand(), /--effort/, '"default" must never reach claude as --effort');
   } finally { teardown(relay); }
 });
 
-test('auth_response reports NO effort for agy without a model — agy is given no --effort flag there', () => {
+test('auth_response reports the default effort for agy without a model — agy is given no --effort flag there', () => {
   // agy only receives --effort when it also receives --model (buildLaunchCommand
   // pairs them deliberately). Reporting a raw AGENT_REASONING_EFFORT in that case
   // would advertise to the dashboard an effort agy never actually applied.
@@ -2838,8 +2914,9 @@ test('auth_response reports NO effort for agy without a model — agy is given n
     relay.handleMessage(JSON.stringify({ type: 'auth_challenge', seq: 1, nonce: 'n' }));
     const auth = relay.__sent.find(m => m.type === 'auth_response');
     assert.ok(auth, 'expected auth_response');
-    assert.strictEqual(auth.reasoning_effort, undefined,
-      'no --effort reaches agy without a model, so nothing should be reported');
+    assert.strictEqual(auth.reasoning_effort, 'default',
+      'no --effort reaches agy without a model, so agy runs at its own default (#21723)');
+    assert.doesNotMatch(relay.buildLaunchCommand(), /--effort/);
   } finally { teardown(relay); }
 });
 
@@ -6065,14 +6142,14 @@ test('#7760: a bare omp with no advisor and no session reports config default an
   } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
 });
 
-test('#7760: an omp with nothing readable degrades to exactly today\'s empty report', () => {
+test('#7760: an omp with nothing readable degrades to an empty model and the default effort', () => {
   const fx = makeOmpFixture({});
   const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
   try {
     relay.handleMessage(JSON.stringify({ type: 'auth_challenge' }));
     const auth = relay.__sent.find(m => m.type === 'auth_response');
     assert.strictEqual(auth.model, '');
-    assert.strictEqual(auth.reasoning_effort, undefined);
+    assert.strictEqual(auth.reasoning_effort, 'default', 'no effort recorded anywhere: omp runs at its own default (#21723)');
     assert.strictEqual(auth.advisor_model, undefined);
   } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
 });
@@ -6266,7 +6343,7 @@ test('#7922: a ready-looking omp whose configured provider credential is disable
     relay.handleMessage(JSON.stringify({ type: 'auth_challenge' }));
     const auth = relay.__sent.find(m => m.type === 'auth_response');
     assert.strictEqual(auth.model, '');
-    assert.strictEqual(auth.reasoning_effort, undefined);
+    assert.strictEqual(auth.reasoning_effort, 'default');
   } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
 });
 
