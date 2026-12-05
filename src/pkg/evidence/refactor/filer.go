@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -57,9 +58,10 @@ func parseReference(s string) (filing, bool) {
 func identity(repo, file, function string) string { return repo + "\x00" + file + "\x00" + function }
 
 // File creates quality-lane tasks for the highest-scoring regressions, subject
-// to one open task per location and a per-repository calendar-week cap. The
-// returned slice contains only newly created beads. Callers must use the same
-// store directory for every filer writing to that store.
+// to one open task per location, deduplication of previously filed evidence,
+// and a per-repository calendar-week cap. The returned slice contains only
+// newly created beads. Callers must use the same store directory for every
+// filer writing to that store.
 func File(store *beads.Store, opts FileOptions, candidates []Candidate) ([]*beads.Bead, error) {
 	if !opts.Enabled {
 		return nil, nil
@@ -93,6 +95,7 @@ func File(store *beads.Store, opts FileOptions, candidates []Candidate) ([]*bead
 		return nil, fmt.Errorf("reload bead store: %w", err)
 	}
 	open := make(map[string]bool)
+	filed := make(map[string][][]string)
 	counts := make(map[string]int)
 	seen := make(map[string]bool)
 	year, week := now.ISOWeek()
@@ -108,8 +111,10 @@ func File(store *beads.Store, opts FileOptions, candidates []Candidate) ([]*bead
 			return nil
 		}
 		seen[id] = true
+		key := identity(f.Repo, f.File, f.Function)
+		filed[key] = append(filed[key], f.EvidenceIDs)
 		if live && status != beads.StatusDone && status != beads.StatusClosed {
-			open[identity(f.Repo, f.File, f.Function)] = true
+			open[key] = true
 		}
 		y, w := f.FiledAt.UTC().ISOWeek()
 		if y == year && w == week {
@@ -162,6 +167,16 @@ func File(store *beads.Store, opts FileOptions, candidates []Candidate) ([]*bead
 		}
 		key := identity(c.Repo, c.File, c.Function)
 		if open[key] || counts[c.Repo] >= cap {
+			continue
+		}
+		duplicate := false
+		for _, evidence := range filed[key] {
+			if slices.Equal(evidence, c.EvidenceIDs) {
+				duplicate = true
+				break
+			}
+		}
+		if duplicate {
 			continue
 		}
 		location := c.File

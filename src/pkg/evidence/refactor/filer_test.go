@@ -64,21 +64,27 @@ func TestFileDedupeCapAndEvidencePersist(t *testing.T) {
 	if err != nil || len(got) != 0 {
 		t.Fatalf("repeat File = %v, %v", got, err)
 	}
+	// Closing a bead must not refile the same evidence, even after the cap resets.
 	if err := store.Close(first.ID); err != nil {
 		t.Fatal(err)
+	}
+	opts.Now = now.AddDate(0, 0, 7)
+	got, err = File(store, opts, []Candidate{filerCandidate("org/repo", "high", 10)})
+	if err != nil || len(got) != 0 {
+		t.Fatalf("closed bead must deduplicate evidence: %v, %v", got, err)
 	}
 	if err := store.Archive(first.ID); err != nil {
 		t.Fatal(err)
 	}
 	got, err = File(store, opts, []Candidate{filerCandidate("org/repo", "high", 10)})
 	if err != nil || len(got) != 0 {
-		t.Fatalf("archived bead must count toward cap: %v, %v", got, err)
+		t.Fatalf("archived bead must deduplicate evidence: %v, %v", got, err)
 	}
-
-	opts.Now = now.AddDate(0, 0, 7)
-	got, err = File(store, opts, []Candidate{filerCandidate("org/repo", "high", 10), filerCandidate("org/repo", "middle", 5)})
+	newEvidence := filerCandidate("org/repo", "high", 10)
+	newEvidence.EvidenceIDs = []string{"complexity/2026-11.json", "complexity/2026-12.json"}
+	got, err = File(store, opts, []Candidate{newEvidence, filerCandidate("org/repo", "middle", 5)})
 	if err != nil || len(got) != 1 || !strings.Contains(got[0].Title, ":high") {
-		t.Fatalf("next week should refile closed location, not open location: %v, %v", got, err)
+		t.Fatalf("new evidence should refile closed location, not open location: %v, %v", got, err)
 	}
 }
 
