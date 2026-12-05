@@ -45,7 +45,6 @@ func TestKickTellsReviewerHowToDeliverTheVerdict(t *testing.T) {
 		}
 	})
 
-
 	t.Run("combined comments disabled", func(t *testing.T) {
 		got := BuildCombinedPrompt(pr, []Perspective{PerspectiveCorrectness, PerspectiveSecurity}, PromptOptions{})
 		if !strings.Contains(got, "hive-review 1121 --repo projectbluefin/common --record-verdict --verdict-file") ||
