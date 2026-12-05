@@ -263,8 +263,14 @@ func (x *answerExtractor) flush(out []string) []string {
 // caller uses the ordinary reply path) and whether the answer went on past
 // the spoken caps (the rest goes to chat).
 func (e *Engine) completeStreaming(ctx context.Context, system, prompt string) (raw string, err error, speech string, truncated bool, firstToken, firstAudio time.Time) {
-	slm, ok := e.d.LLM.(StreamingLLM)
-	if !ok {
+	// A spoken answer that can use the meeting's fast model streams on it
+	// (meetings.llm.fast_model); everything else streams on the normal one.
+	var stream func(onText func(string)) (string, error)
+	if fs, ok := e.d.LLM.(FastStreamingLLM); ok {
+		stream = func(onText func(string)) (string, error) { return fs.CompleteFastStream(ctx, system, prompt, onText) }
+	} else if slm, ok := e.d.LLM.(StreamingLLM); ok {
+		stream = func(onText func(string)) (string, error) { return slm.CompleteStream(ctx, system, prompt, onText) }
+	} else {
 		raw, err = e.d.LLM.Complete(ctx, system, prompt)
 		return raw, err, "", false, e.d.Now(), time.Time{}
 	}
@@ -330,7 +336,7 @@ func (e *Engine) completeStreaming(ctx context.Context, system, prompt string) (
 			}
 		}
 	}()
-	raw, err = slm.CompleteStream(ctx, system, prompt, func(delta string) {
+	raw, err = stream(func(delta string) {
 		if firstToken.IsZero() && delta != "" {
 			firstToken = e.d.Now()
 		}

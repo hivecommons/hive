@@ -80,6 +80,10 @@ const (
 	maxResponseBytes = 1 << 20
 	// maxReplyTokens bounds the reply length.
 	maxReplyTokens = 512
+	// DefaultVoiceReplyTokens bounds a short spoken answer's reply: the JSON
+	// envelope plus two sentences of about 200 characters. A long reply is
+	// time a voice answer pays for and never speaks.
+	DefaultVoiceReplyTokens = 160
 	// slotPoll is how often a waiting call retries the slot locks.
 	slotPoll      = 20 * time.Millisecond
 	usageFileMode = 0o600
@@ -134,6 +138,18 @@ type Config struct {
 	// CABundle is an optional PEM file of private CAs the endpoint is
 	// verified against, added to the system roots (`hive meeting-llm`).
 	CABundle string
+	// MaxReplyTokens bounds the reply; zero means maxReplyTokens. A spoken
+	// answer sets it to DefaultVoiceReplyTokens (bounded by the sentence
+	// caps anyway).
+	MaxReplyTokens int
+}
+
+// replyTokens is the reply cap for a call.
+func (c Config) replyTokens() int {
+	if c.MaxReplyTokens > 0 {
+		return c.MaxReplyTokens
+	}
+	return maxReplyTokens
 }
 
 func envInt(getenv func(string) string, name string, def int) int {
@@ -355,7 +371,7 @@ func complete(ctx context.Context, c Config, hc *http.Client, prompt string) (st
 		msgs = append(msgs, chatMessage{Role: "system", Content: c.System})
 	}
 	msgs = append(msgs, chatMessage{Role: "user", Content: prompt})
-	body, _ := json.Marshal(chatRequest{Model: c.Model, Messages: msgs, MaxTokens: maxReplyTokens})
+	body, _ := json.Marshal(chatRequest{Model: c.Model, Messages: msgs, MaxTokens: c.replyTokens()})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, chatURL(c.Endpoint), bytes.NewReader(body))
 	if err != nil {
 		return "", err
