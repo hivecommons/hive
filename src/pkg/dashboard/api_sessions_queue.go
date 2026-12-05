@@ -130,27 +130,9 @@ func sessionIdleHeuristicFor(vendor string) sessionIdleHeuristic {
 // is not idle.
 func sessionPaneIdle(vendor, capture string) bool {
 	h := sessionIdleHeuristicFor(vendor)
-	var lines []string
-	for _, raw := range strings.Split(capture, "\n") {
-		line := strings.TrimFunc(raw, func(r rune) bool { return unicode.IsSpace(r) || sessionIsBoxDrawing(r) })
-		if line == "" {
-			continue
-		}
-		lines = append(lines, line)
-	}
-	if len(lines) == 0 {
+	lines := sessionPaneLines(capture)
+	if len(lines) == 0 || sessionPaneBusy(h, lines) {
 		return false
-	}
-	for _, line := range lines {
-		lower := strings.ToLower(line)
-		if strings.ContainsAny(line, sessionSpinnerGlyphs) {
-			return false
-		}
-		for _, m := range h.busyMarkers {
-			if strings.Contains(lower, m) {
-				return false
-			}
-		}
 	}
 	tail := lines
 	if len(tail) > sessionIdlePromptTail {
@@ -159,6 +141,35 @@ func sessionPaneIdle(vendor, capture string) bool {
 	for _, line := range tail {
 		for _, p := range h.promptPrefixes {
 			if line == p {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// sessionPaneLines is the capture's non-empty lines without their frames.
+func sessionPaneLines(capture string) []string {
+	var lines []string
+	for _, raw := range strings.Split(capture, "\n") {
+		line := strings.TrimFunc(raw, func(r rune) bool { return unicode.IsSpace(r) || sessionIsBoxDrawing(r) })
+		if line == "" {
+			continue
+		}
+		lines = append(lines, line)
+	}
+	return lines
+}
+
+// sessionPaneBusy reports a spinner or one of the vendor's busy markers.
+func sessionPaneBusy(h sessionIdleHeuristic, lines []string) bool {
+	for _, line := range lines {
+		lower := strings.ToLower(line)
+		if strings.ContainsAny(line, sessionSpinnerGlyphs) {
+			return true
+		}
+		for _, m := range h.busyMarkers {
+			if strings.Contains(lower, m) {
 				return true
 			}
 		}
@@ -178,8 +189,9 @@ type sessionQueueItem struct {
 	Submit     bool
 	QueuedAt   time.Time
 	Delivering bool
-	// IdleOnly drops the item at the deadline instead of failing open. It is
-	// for Sends nobody asked for: typed into a trust or sign-in screen, their
+	// IdleOnly drops the item at the deadline instead of failing open; besides
+	// an idle prompt it accepts sessionStartupReadyNow. It is for
+	// Sends nobody asked for: typed into a trust or sign-in screen, their
 	// Enter would answer it unattended.
 	IdleOnly bool
 }
@@ -353,7 +365,7 @@ func (s *Server) runSessionQueue(rt SessionRuntime, st *sessionStore, id string)
 			s.popSessionQueueHead(id, item.ID)
 			continue
 		}
-		waited, idle := s.waitSessionIdle(rt, rec.ID, rec.Vendor, item.ID)
+		waited, idle := s.waitSessionIdle(rt, rec.ID, rec.Vendor, item.ID, item.IdleOnly)
 		// The session may have ended, or the queue been dropped, while waiting.
 		if rec, found = st.get(id); !found || rec.Status != sessionStatusRunning || !s.sessionQueueHeadIs(id, item.ID) {
 			s.popSessionQueueHead(id, item.ID)
@@ -393,7 +405,7 @@ func (s *Server) sessionQueueHeadIs(id, itemID string) bool {
 
 // waitSessionIdle blocks until the pane looks idle, the fail-open deadline
 // passes or the item is gone from the queue, and returns how long it waited.
-func (s *Server) waitSessionIdle(rt SessionRuntime, id, vendor, itemID string) (time.Duration, bool) {
+func (s *Server) waitSessionIdle(rt SessionRuntime, id, vendor, itemID string, idleOnly bool) (time.Duration, bool) {
 	start := s.sessionQueueNow()
 	// The fail-open deadline only starts once the startup auto-answer lets go:
 	// while the CLI is on a startup, login or permission screen a delivery
@@ -401,7 +413,8 @@ func (s *Server) waitSessionIdle(rt SessionRuntime, id, vendor, itemID string) (
 	s.waitSessionStartup(id, itemID)
 	deadline := s.sessionQueueNow().Add(s.sessionQueueDeadline())
 	for {
-		if text, err := rt.Capture(id, sessionIdleCaptureLines); err == nil && sessionPaneIdle(vendor, text) {
+		text, err := rt.Capture(id, sessionIdleCaptureLines)
+		if err == nil && (sessionPaneIdle(vendor, text) || idleOnly && s.sessionStartupReadyNow(rt, id, vendor, text)) {
 			return s.sessionQueueNow().Sub(start), true
 		}
 		if !s.sessionQueueNow().Before(deadline) || !s.sessionQueueHeadIs(id, itemID) {

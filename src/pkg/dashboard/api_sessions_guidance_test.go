@@ -140,3 +140,54 @@ func TestSessionGuidanceNotTypedWithoutAnIdlePrompt(t *testing.T) {
 		t.Errorf("typed = %q, want nothing without an idle prompt", got)
 	}
 }
+
+// The recorded Claude and Codex ready prompts are not bare carets; the startup
+// verdict still gets the guidance delivered on them.
+func TestSessionGuidanceTypedOnVendorReadyPanes(t *testing.T) {
+	for vendor, pane := range map[string]string{
+		"claude": "╭──────────╮\n│ ❯        │\n╰──────────╯\n  ? for shortcuts",
+		"codex":  "› Implement {feature}\n  gpt-5.6 default · /work",
+	} {
+		t.Run(vendor, func(t *testing.T) {
+			e := newSessionTestEnv(t, true)
+			withGuidanceWorkspace(t, e)
+			e.rt.setCapture(pane)
+			if sessionPaneIdle(vendor, pane) {
+				t.Fatal("pane is idle by the heuristic; the test covers nothing")
+			}
+			rec := e.do(t, callerRW, "POST", "/api/sessions", map[string]string{"name": "x", "vendor": vendor})
+			if rec.Code != http.StatusAccepted {
+				t.Fatalf("create = %d: %s", rec.Code, rec.Body.String())
+			}
+			waitSessionsFor(t, "the guidance Send", func() bool { return len(e.rt.typedTexts()) == 1 })
+		})
+	}
+}
+
+// A "started" verdict is not enough on its own: a busy pane, a later prompt
+// or a person's typing still keeps the guidance out.
+func TestSessionGuidanceStartedButNotReadyNow(t *testing.T) {
+	typed := startupReady
+	typed.Typed = true
+	for name, c := range map[string]struct {
+		pane string
+		now  crux.UserSessionStartupStep
+	}{
+		"busy":       {"esc to interrupt", startupReady},
+		"permission": {"Allow?", startupPermission},
+		"typed":      {"› half a draft", typed},
+		"control":    {"› Implement {feature}", startupReady},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newSessionTestEnv(t, true)
+			e.rt.showStartup(c.now)
+			// The fake reports a session it does not know as gone.
+			e.rt.alive["id"] = crux.UserSessionProbe{Exists: true}
+			e.rt.setCapture(c.pane)
+			e.s.sessionStartups = map[string]*sessionStartup{"id": {state: sessionStartupStarted}}
+			if got := e.s.sessionStartupReadyNow(e.rt, "id", "codex", c.pane); got != (name == "control") {
+				t.Errorf("ready = %v", got)
+			}
+		})
+	}
+}
