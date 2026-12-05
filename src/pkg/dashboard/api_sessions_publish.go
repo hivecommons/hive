@@ -369,7 +369,7 @@ func (s *Server) publishSessionIssue(ctx context.Context, gh sessionPublishClien
 	// SkipSharedPathFold keeps the dedupe to the exact title: sibling
 	// children share a title stem and paths, and a fold would leave one
 	// unfiled while the publish reported success.
-	created, err := gh.CreateIssue(ctx, github.CreateIssueRequest{
+	created, err := gh.CreateIssue(ctx, github.CreateIssueRequest{ // writeback:solicited the session creator asked to publish these issues from the dashboard
 		Repo: repo, Title: title, Body: body, Origin: config.OriginSourceDashboard,
 		SkipSharedPathFold: true,
 	})
