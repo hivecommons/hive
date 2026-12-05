@@ -22,6 +22,24 @@ type ConfirmingChat interface {
 	ChatPostConfirmed(ctx context.Context, nativeID, text string) (bool, error)
 }
 
+// IdentifiedChat is a Quorum whose chat.post reports the platform's
+// message id (chat.edit in the contract). The real Client implements it;
+// the live progress line animates it. A Quorum without it posts the line
+// and the caller keeps the static "Looking." line.
+type IdentifiedChat interface {
+	ChatPostWithID(ctx context.Context, nativeID, text string) (string, error)
+}
+
+// ChatEditing is a Quorum that can edit a chat line it posted (chat.edit).
+// The real Client implements it; the live progress animation uses it.
+type ChatEditing interface {
+	ChatEdit(ctx context.Context, nativeID, messageID, text string) error
+}
+
+// ErrChatEditUnsupported is returned when this hive's Quorum does not
+// implement chat.edit.
+var ErrChatEditUnsupported = errors.New("meetings: this quorum cannot edit a chat line")
+
 // TranscriptCursor is a Quorum that can say how far its transcript has got
 // (transcript.read next_seq). The real Client implements it; the manager
 // reads it once the consent notice is delivered, so a final segment Quorum
@@ -92,6 +110,9 @@ const (
 	// ReasonQuorumLost is the state reason when Quorum no longer knows the
 	// meeting (it restarted).
 	ReasonQuorumLost = "quorum_lost_meeting"
+	// maxResumesPerFollow bounds how often one event follower rejoins a
+	// meeting Quorum loses again and again.
+	maxResumesPerFollow = 2
 )
 
 // DefaultLeavePhrases is the leave phrase without a persona.
@@ -196,6 +217,10 @@ type Options struct {
 	// ConsentAttempts bounds consent tries after transient failures; zero
 	// means DefaultConsentAttempts.
 	ConsentAttempts int
+	// ResumeAttempts and ResumeBackoff bound the rejoin after Quorum loses
+	// the meeting (resume.go); zero means the defaults.
+	ResumeAttempts int
+	ResumeBackoff  time.Duration
 	// VoiceOnAddress starts every bot able to speak (meetings.voice_on_address),
 	// so voice can be turned on later in the meeting; whether hive actually
 	// speaks is still the meeting's voice toggle.
@@ -516,6 +541,48 @@ func (m *Manager) PostChat(ctx context.Context, id, text string) error {
 	return m.opts.Quorum.ChatPost(ctx, mt.NativeID, text)
 }
 
+// PostChatWithID posts text into a live meeting's chat and reports the
+// platform's message id when Quorum has one (chat.post message_id, quorum
+// with chat.edit). Like PostChat it refuses until the consent notice is
+// posted. A Quorum without the id posts the line and returns "".
+func (m *Manager) PostChatWithID(ctx context.Context, id, text string) (string, error) {
+	mt, err := m.opts.Store.Get(id)
+	if err != nil {
+		return "", err
+	}
+	if mt.State != StateLive {
+		return "", ErrNotLive
+	}
+	if mt.ConsentPostedAt == nil {
+		return "", ErrConsentPending
+	}
+	cq, ok := m.opts.Quorum.(IdentifiedChat)
+	if !ok {
+		return "", m.opts.Quorum.ChatPost(ctx, mt.NativeID, text)
+	}
+	return cq.ChatPostWithID(ctx, mt.NativeID, text)
+}
+
+// ChatEdit edits a line this meeting posted, by its message id (chat.edit).
+// It refuses like PostChat until the meeting is live and recorded.
+func (m *Manager) ChatEdit(ctx context.Context, id, messageID, text string) error {
+	mt, err := m.opts.Store.Get(id)
+	if err != nil {
+		return err
+	}
+	if mt.State != StateLive {
+		return ErrNotLive
+	}
+	if mt.ConsentPostedAt == nil {
+		return ErrConsentPending
+	}
+	cq, ok := m.opts.Quorum.(ChatEditing)
+	if !ok {
+		return ErrChatEditUnsupported
+	}
+	return cq.ChatEdit(ctx, mt.NativeID, messageID, text)
+}
+
 // statusLister is a Quorum that answers meeting.status (the Client does).
 // A Quorum without it cannot list a meeting's participants, and the
 // persona's 1:1 detection keeps the name-required mode.
@@ -554,6 +621,20 @@ func (m *Manager) Resume() int {
 	}
 	n := 0
 	for _, mt := range list {
+		if mt.State == StateFailed && mt.Resumable {
+			// Quorum lost the meeting before the restart: try to put hive
+			// back in the same platform meeting, off the startup path
+			// (resume.go).
+			n++
+			m.wg.Add(1)
+			go func(id string) {
+				defer m.wg.Done()
+				if rt, ok := m.rejoin(m.ctx, id); ok {
+					m.watch(rt)
+				}
+			}(mt.ID)
+			continue
+		}
 		if mt.State.Terminal() || mt.NativeID == "" || (mt.State == StateRequested && mt.RequestedBy != nil) {
 			continue
 		}
@@ -611,6 +692,10 @@ func (m *Manager) stopWatch(id string) {
 // already seen are skipped.
 func (m *Manager) follow(ctx context.Context, id, nativeID string, lastSeq int64) {
 	backoff := m.opts.ReconnectMin
+	// resumes bounds how often one follow rebuilds a meeting Quorum keeps
+	// losing: a loop that reconnects and loses again forever is worse than
+	// a failed meeting.
+	resumes := 0
 	for ctx.Err() == nil {
 		done := false
 		err := m.opts.Quorum.Events(ctx, nativeID, m.replayFrom(id, lastSeq), func(ev Event) bool {
@@ -630,7 +715,20 @@ func (m *Manager) follow(ctx context.Context, id, nativeID string, lastSeq int64
 			return
 		}
 		if errors.Is(err, ErrStreamGone) {
-			_, _ = m.finish(id, StateFailed, ReasonQuorumLost, nil)
+			// Quorum restarted and forgot the meeting. Rejoin the same
+			// platform meeting (bounded); when that fails, mark it failed
+			// and resumable rather than simply over (resume.go).
+			if resumes < maxResumesPerFollow {
+				if rt, ok := m.rejoin(ctx, id); ok {
+					resumes++
+					nativeID, lastSeq = rt.NativeID, 0
+					backoff = m.opts.ReconnectMin
+					continue
+				}
+			} else {
+				mt, _ := m.opts.Store.Get(id)
+				m.markLost(id, resumable(mt))
+			}
 			return
 		}
 		m.log.Warn("[meetings] event stream dropped; reconnecting", "meeting", id, "error", err, "backoff", backoff.String())

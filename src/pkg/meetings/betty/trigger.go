@@ -15,6 +15,11 @@ type Trigger struct {
 	// no name stops being for her when others are in the room; one that
 	// named her stays hers (queue.go).
 	ByName bool
+	// FollowUp: a spoken question that continues the exchange with her
+	// without her name (rapid conference talk, followup.go). It is hers the
+	// way a named line is, so it stays hers when the roster changes, but it
+	// was not addressed by name and reads as a continuation.
+	FollowUp bool
 	// Rest is the line without the name and greeting (lowercase words).
 	Rest string
 	// Intro: the line asks who the persona is.

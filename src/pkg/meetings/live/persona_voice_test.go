@@ -137,7 +137,7 @@ func TestDeepDiveDispatchesAndFollowsUpOnce(t *testing.T) {
 		func(_ *betty.Settings, d *betty.Deps) { d.CanResearch = true })
 	h.live()
 	h.line(meetings.EventChat, "Bo", "Betty, how does the cert rotation work?", false)
-	h.eventually("dig in", h.posted("I'll dig into that and report back."))
+	h.eventually("indicator", h.posted("Looking."))
 	h.eventually("dispatched", func() bool { r := h.state().Research; return len(r) == 1 && r[0].KickID != "" })
 	it := h.state().Research[0]
 	if !it.Betty || it.RID != "betty-1" || it.Query != "Betty, how does the cert rotation work?" || it.Status != ResearchQueued {
@@ -154,13 +154,23 @@ func TestDeepDiveDispatchesAndFollowsUpOnce(t *testing.T) {
 	}
 	h.r.DeliverResearch(ResearchSignal{KickID: it.KickID, Kind: SignalFinding, Text: "cert-manager"})
 	h.r.DeliverResearch(ResearchSignal{KickID: it.KickID, Kind: SignalComplete, Text: "cert-manager renews it every night."})
-	h.eventually("follow up", h.posted("Update on the cert rotation"))
+	h.eventually("follow up replaces the line", h.edited("Update on the cert rotation"))
 	h.eventually("done", func() bool { return h.state().Research[0].Status == ResearchDone })
 	if h.r.DeliverResearch(ResearchSignal{KickID: it.KickID, Kind: SignalComplete, Text: "again"}) {
 		t.Fatal("a completed deep dive is unregistered")
 	}
-	if n := h.countPosts("Update on the cert rotation"); n != 1 {
-		t.Fatalf("exactly one follow-up, got %d", n)
+	// The answer replaces the live "Looking." line; it is not a second post.
+	n := 0
+	for _, x := range h.mt.edited() {
+		if strings.Contains(x, "Update on the cert rotation") {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("exactly one follow-up edit, got %d", n)
+	}
+	if p := h.countPosts("Update on the cert rotation"); p != 0 {
+		t.Fatalf("the answer must replace the line, not post again: %d", p)
 	}
 	if h.countPosts(`Research on "`) != 0 {
 		t.Fatal("the raw research summary is not posted for a deep dive")

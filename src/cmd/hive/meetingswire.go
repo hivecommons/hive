@@ -411,10 +411,10 @@ func meetingPersonaFactory(cfg *config.Config, persona config.ResolvedMeetingsPe
 					return nil
 				}
 				mc.Endpoint, mc.Model, mc.APIKey = rl.Endpoint, rl.Model, rl.APIKey
-				return betty.MeetLLM{Client: rc, Config: mc}
+				return betty.MeetLLM{Client: rc, Config: mc, Fast: fastConfig(mc, rl)}
 			case config.MeetingsLLMModeAnthropic:
 				mc.Provider, mc.Model, mc.APIKey = meetllm.ProviderAnthropic, rl.Model, rl.AnthropicKey
-				return betty.MeetLLM{Client: client, Config: mc}
+				return betty.MeetLLM{Client: client, Config: mc, Fast: fastConfig(mc, rl)}
 			case config.MeetingsLLMModeAgentBackend:
 				if m, ok := meetingCLIModel(rl, mc, mt.ID, logger); ok {
 					return m
@@ -451,6 +451,13 @@ func meetingPersonaFactory(cfg *config.Config, persona config.ResolvedMeetingsPe
 					Logger:       logger,
 				}
 			}
+		}
+		if model != nil {
+			// One bounded retry with backoff around the whole chain (a
+			// provider 5xx or a timeout is often gone a moment later); the
+			// answer's own deadline is the ceiling, so a spent budget still
+			// ends in the truthful line within it (betty/retry.go).
+			model = &betty.RetryLLM{Inner: model, Logger: logger}
 		}
 		applyMeetingCLITimeouts(&settings, clis...)
 		// A nil *GapStore must not become a non-nil interface: build the
@@ -596,6 +603,19 @@ var meetingSpekPassthrough = []string{
 	"PATH", "HOME", "TMPDIR", "TZ", "LANG", "LC_ALL",
 	"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
 	"NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR",
+}
+
+// fastConfig is the call settings for short spoken replies: the same
+// endpoint, key and budget as mc, on the configured fast model with the
+// voice reply cap. nil when meetings.llm.fast_model is unset.
+func fastConfig(mc meetllm.Config, llm config.ResolvedMeetingsLLM) *meetllm.Config {
+	if strings.TrimSpace(llm.FastModel) == "" {
+		return nil
+	}
+	fast := mc
+	fast.Model = llm.FastModel
+	fast.MaxReplyTokens = llm.VoiceMaxTokens
+	return &fast
 }
 
 // meetingSpekEnv is the Spek child's environment. Hive owns the model

@@ -1,1 +1,0 @@
-- Activity Monitor: a closed issue's struck-through title no longer collapses into a one-character-wide column that made the row hundreds of pixels tall; the title keeps a 12ch floor and truncates with an ellipsis (hivecommons/hive#21481).
