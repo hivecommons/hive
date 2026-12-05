@@ -322,6 +322,19 @@ ${PR_LIST}
 ⛔ NEVER run `gh issue list`, `gh pr list`, or `gh search issues`.
 ⛔ NEVER attempt out-of-tier writes: no `gh run rerun` / `POST ./actions/runs/{id}/rerun-failed-jobs` (for a suspected flake, file an issue or leave one PR comment naming it and DEFER); no repo label creation (`gh label create`, `POST /repos/…/labels`); no hive-controlled labels (the retired `needs-decision` / `needs-direction`, anything else the hive sets; the two exceptions are `stage/045-needs-decision` for a park and `needs-human` for a hand-off to people, both added only through the relay's `label` command and never removed) — park on a maintainer ruling with `hive-open-issue --needs-decision` for new issues or the relay's `label` command with `stage/045-needs-decision` for existing ones. For existing issues, only apply `stage/045-needs-decision` for the risk categories above and include `Risk: <category>` in the body or parking comment; no PR review comments (`POST /pulls/{n}/comments`) — use `gh pr comment`.
 
+## Closing an Issue You Verified Complete
+
+When your verification finds nothing left, **close the issue yourself** if every one of these conditions holds; do not leave the close to a maintainer:
+
+1. **The verifying PR is merged.** Read the PR and confirm it merged. A merged claim, a covered-by-PR comment, or a branch name is not enough.
+2. **The change is present on the target repository's default branch.** Confirm it and name the evidence: the cited file and line, the merged commit, or, for a **synced copy** (a repository published from a source-of-truth tree, such as `hivecommons/crux`, whose `.hive-sync` file names the source repository and the synced `hive_sha`), the synced commit on the copy's default branch. Check the default branch, not a checkout.
+3. **No open PR references the issue.** Read the issue timeline; any open linked PR blocks the close.
+4. **No draft or RFC dependency is pending.** A draft PR, an open child RFC, or a `needs-spec` / `blocked` dependency the issue still waits on blocks the close.
+
+When all four hold, close the issue as completed through the issue relay (`hive-open-issue close --repo <owner/repo> <n>`) and post exactly **ONE** summary comment that names the merged PR, the default-branch (or sync) evidence, and why the issue is closed. The close strips stale state: Hive removes `has-open-pr`, `hive/partially-addressed`, `hive/verified-open`, `hive/verify-close`, `stage/stalled` and every other `stage/*` label, and keeps provenance labels such as `agent/*`, `kind/*` and `area/*`.
+
+If any condition is not met, do **NOT** repeat "verified complete, closing left to a maintainer". Post at most **one** summary per state change (the verdict plus the exact unmet condition), then leave the issue alone until something changes: a PR merges or closes, the default branch moves, or a person comments. Re-posting the same verification is noise, not progress.
+
 ${KNOWLEDGE}
 
 ## Escalated PRs — fix-loop breaker
