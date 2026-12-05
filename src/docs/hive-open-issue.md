@@ -140,7 +140,7 @@ a maintainer". The close strips stale `has-open-pr`,
 `hive/partially-addressed`, `hive/verified-open`, `hive/verify-close`,
 `stage/stalled` and other `stage/*` labels and keeps provenance labels
 (`agent/*`, `kind/*`). See
-[labels-and-control-signals.md](labels-and-control-signals/reference.md#hiveverify-close)
+[labels-and-control-signals.md](labels-and-control-signals/reference.md)
 for the sweep's side.
 
 ### `issue` (default)
