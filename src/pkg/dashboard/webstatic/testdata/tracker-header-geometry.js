@@ -180,7 +180,17 @@
         if (!visible(child)) continue;
         const box = rect(child);
         assert(box.left >= bounds.left - tolerance && box.right <= bounds.right + tolerance, name + child.className + ' within its header slot');
-        if (child.clientWidth) assert(child.scrollWidth <= child.clientWidth + tolerance, name + child.className + ' no horizontal clipping');
+        // A title clamped to one line keeps the full text in its title=
+        // tooltip (#21484), so its scrollWidth exceeding clientWidth is the
+        // intended ellipsis, not clipping. Anything else that overflows
+        // without that titled ellipsis is still a failure (#21508).
+        if (child.clientWidth && child.scrollWidth > child.clientWidth + tolerance) {
+          const style = getComputedStyle(child);
+          const titledEllipsis = child.classList.contains('ham-title') &&
+            style.textOverflow === 'ellipsis' && style.overflowX === 'hidden' &&
+            child.textContent.trim() !== '' && child.title.includes(child.textContent.trim());
+          assert(titledEllipsis, name + child.className + ' no horizontal clipping without a titled ellipsis');
+        }
       }
     }
     if (badges) {
