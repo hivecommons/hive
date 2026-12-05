@@ -496,7 +496,10 @@ func cardOwnershipBand(o *Ownership, kind string) (OverviewCardBand, bool) {
 // failed required check (bot_pr_review_rerun), which a person re-runs. A PR whose required check
 // GitHub still reports unfinished after its job finished
 // (ci_reporting_stalled) is Other too: a person re-runs the job, there is
-// nothing to review. A verb the card does not
+// nothing to review. A hand merge GitHub blocks until a maintainer approves
+// the workflow runs on its head (hand_merge_runs_awaiting_approval) is Other:
+// the first step is the approval, not the merge. So is one GitHub blocks on a
+// required check that never reported (hand_merge_required_check_missing). A verb the card does not
 // know is Other, never dropped: every your-turn decision is in the Your turn
 // group.
 func cardTurnBand(verb, reasonCode, kind string) string {
@@ -514,7 +517,8 @@ func cardTurnBand(verb, reasonCode, kind string) string {
 				return cardBandHandMerge
 			case OwnershipReasonReviewRequiresHuman:
 				return cardBandDecide
-			case OwnershipReasonBotPRReviewChanges, OwnershipReasonBotPRReviewRerun, OwnershipReasonCIReportingStalled:
+			case OwnershipReasonBotPRReviewChanges, OwnershipReasonBotPRReviewRerun, OwnershipReasonCIReportingStalled,
+				OwnershipReasonHandMergeRunsAwaitingApproval, OwnershipReasonHandMergeCheckMissing:
 				return cardBandTurnOther
 			}
 		}
@@ -1174,6 +1178,12 @@ func cardStageCode(stage int, what string) string {
 }
 
 func cardPRWaitingBand(row cardPRRow, o *Ownership) OverviewCardBand {
+	if o.ReasonCode == OwnershipReasonHandMergeNotMergeable {
+		// A hand merge GitHub refuses for a cause its author fixes (a
+		// conflict, a failing required check): the author updates it
+		// first (ownership_hand_merge_blocked.go).
+		return cardBand(cardBandAuthorUpdate, "wait:"+o.ReasonCode, o.Reason)
+	}
 	if kind, ok := hivePRFixDeferredWaiting(o); ok {
 		// A stalled 070 hive PR whose red is deferred to an open shared-CI
 		// incident or to external CI (ownership_hive_fix_stalled.go): the
