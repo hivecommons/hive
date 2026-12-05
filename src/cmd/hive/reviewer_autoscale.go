@@ -186,6 +186,10 @@ func (r *laneAutoscaleRuntime) apply(ctx context.Context, cfg *config.Config, ba
 	} else {
 		r.ctrl.ReconfigureBand(band, agent)
 	}
+	if gov != nil {
+		boost := gov.GetState().Boost
+		obs.BoostToMax = boost != nil && boost.AutoscaleMax && obs.Now.Before(boost.ExpiresAt) && gov.BoostSelects(agent)
+	}
 	if *active == 0 {
 		*active = band.Clamp(len(obs.Reviewers))
 	}
