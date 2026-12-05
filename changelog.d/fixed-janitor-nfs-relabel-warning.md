@@ -1,0 +1,1 @@
+- The `/data` file-count guard no longer warns that a large tree can keep the hive from restarting when `/data` is an NFS or NFSv4 mount: CRI-O does not SELinux-relabel NFS volumes, so `usage.relabel_applies` is now false there.

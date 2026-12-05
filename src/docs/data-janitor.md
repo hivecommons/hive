@@ -111,9 +111,10 @@ network mount describe the exported filesystem, and one server can export many
 PVCs from the same filesystem, so every hive on it would read the same count
 and trip the file guard together. Only if statfs fails does it walk for both.
 
-`usage.relabel_applies` is true for CephFS, network mounts, and a dedicated volume under
-Kubernetes. Only then does the file-guard warning say that every pod start relabels each
-file; elsewhere it says only that a large tree slows backups and scans.
+`usage.relabel_applies` is true for CephFS, SMB mounts, and a dedicated volume under
+Kubernetes. It is false for NFS (including NFSv4), because CRI-O does not SELinux-relabel
+NFS volumes. Only when it is true does the file-guard warning say that every pod start
+relabels each file; elsewhere it says only that a large tree slows backups and scans.
 
 The measurement source is reported as `usage.source`: `cephfs`, `statfs`,
 `statfs+walk` or `walk`. statfs arithmetic saturates instead of wrapping, so an
