@@ -8,7 +8,6 @@ import (
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
-	"github.com/hivecommons/hive/pkg/authorkind"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/delegatedecision"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
@@ -250,7 +249,7 @@ func isApproveDecisionText(line string) bool {
 // label, the first option lifts it: `decide:approve` on an issue runs
 // RecordOperatorIssueDecision, the audited path that removes the park
 // label and tells the stage engine the park lifted.
-func delegatedStuckOptions(in delegatedecision.Input, d delegatedecision.Decision, mergerRole bool, why string, authorLabels authorkind.Names) []StageTrackerDecisionOption {
+func delegatedStuckOptions(in delegatedecision.Input, d delegatedecision.Decision, mergerRole bool, why string, authorLabels config.AuthorLabelsConfig) []StageTrackerDecisionOption {
 	var opts []StageTrackerDecisionOption
 	if why == delegatedecision.GlossaryParkLabelStuck {
 		opts = append(opts,
@@ -268,19 +267,11 @@ func delegatedStuckOptions(in delegatedecision.Input, d delegatedecision.Decisio
 			StageTrackerDecisionOption{Action: decisionActionCloseSuperseded, Label: "Close as superseded", Enabled: true},
 			// Without an agent to carry it, a direction is comment-only and
 			// re-stalls (#21557).
-			decisionOption(decisionActionDirection, "Send back for a new commit", delegatedDirectionCarrier(in, authorLabels), decisionWhyNoDirectionCarrier))
+			decisionOption(decisionActionDirection, "Send back for a new commit", delegatedecision.DirectionCarrier(in, authorLabels.Names()), decisionWhyNoDirectionCarrier))
 	} else {
 		opts = append(opts, StageTrackerDecisionOption{Action: decisionActionDirection, Label: "Give direction", Enabled: true})
 	}
 	return opts
-}
-
-// delegatedDirectionCarrier reports a PR an agent can take a direction on:
-// one the hive authored or adopted, or one labelled author/hive or
-// author/clanker, which RecordOperatorPullRequestDecision accepts.
-func delegatedDirectionCarrier(in delegatedecision.Input, authorLabels authorkind.Names) bool {
-	kind := authorkind.FromLabels(in.Labels, authorLabels)
-	return in.HiveAuthored || in.AdoptedByHive || kind == authorkind.Hive || kind == authorkind.Clanker
 }
 
 // optionLabels names the options in the toast and follow-up text. A send

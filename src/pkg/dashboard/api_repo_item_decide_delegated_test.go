@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hivecommons/hive/pkg/authorkind"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/delegatedecision"
 	"github.com/hivecommons/hive/pkg/github"
@@ -1217,7 +1216,7 @@ func TestDelegatedStuckSendBackNeedsACarrier(t *testing.T) {
 	}
 	for _, tc := range cases {
 		found := false
-		for _, o := range delegatedStuckOptions(tc.in, delegatedecision.Decision{}, true, "", authorkind.Names{}) {
+		for _, o := range delegatedStuckOptions(tc.in, delegatedecision.Decision{}, true, "", config.AuthorLabelsConfig{}) {
 			if o.Action != decisionActionDirection {
 				continue
 			}
