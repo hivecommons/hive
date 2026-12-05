@@ -75,9 +75,8 @@ func blockedOnReviewedPRNote(repo string, pr int) string {
 
 // blockedOnTwinPRNote parks a review-backlog item filed beside a same-file
 // twin (#13906) on the open PR that closes the twin and changes the cited
-// file (hivecommons/hive#21651). It is posted as a comment: the blocked sweep
-// reads the newest blocked-on marker in the comments, so it wins over a
-// reviewed-PR marker already in the body.
+// file (hivecommons/hive#21651). It is posted as a comment, which the blocked
+// sweep reads the blocked-on marker from.
 func blockedOnTwinPRNote(repo string, pr, twin int, file string, filesKnown bool) string {
 	var b strings.Builder
 	b.WriteString(BlockedOnMarker(repo, pr))
@@ -96,8 +95,8 @@ func blockedOnTwinPRNote(repo string, pr, twin int, file string, filesKnown bool
 // (hivecommons/hive#21651). The PR comes from the open-PR link index the
 // pre-dispatch guard already keeps per repo; a listing failure fails open,
 // as the guard does, because there is no PR to park the item on. The
-// reviewed PR itself is skipped: the item is already parked on it when it
-// touches the file.
+// reviewed PR itself is never returned: the caller parks items on it before
+// the item is filed.
 func (c *Client) reviewBacklogTwinFixPR(ctx context.Context, repo string, sameFileAs int, file string, reviewed int) (pr int, filesKnown bool, ok bool) {
 	if sameFileAs <= 0 || strings.TrimSpace(file) == "" {
 		return 0, false, false
@@ -119,15 +118,12 @@ func (c *Client) reviewBacklogTwinFixPR(ctx context.Context, repo string, sameFi
 }
 
 // blockReviewBacklogOnTwinPR posts the blocked-on-twin note on a filed
-// GitHub item and adds `blocked` unless the filing already carried it. The
+// GitHub item and adds `blocked`. The
 // note goes first: a hive-applied `blocked` with no marker is lifted as a
 // defect, while a marker with no label is inert.
-func (c *Client) blockReviewBacklogOnTwinPR(ctx context.Context, sink ReviewBacklogSink, repo string, ref ReviewBacklogRef, pr, twin int, file string, filesKnown, alreadyBlocked bool) error {
+func (c *Client) blockReviewBacklogOnTwinPR(ctx context.Context, sink ReviewBacklogSink, repo string, ref ReviewBacklogRef, pr, twin int, file string, filesKnown bool) error {
 	if err := sink.AppendToItem(ctx, repo, ref, blockedOnTwinPRNote(repo, pr, twin, file, filesKnown)); err != nil {
 		return err
-	}
-	if alreadyBlocked {
-		return nil
 	}
 	return c.ensureReviewBacklogLabels(ctx, repo, ref.Number, []string{BlockedLabel})
 }

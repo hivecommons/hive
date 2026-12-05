@@ -193,11 +193,13 @@ func (c *Client) createReviewBacklogGroup(ctx context.Context, in reviewBacklogG
 	}
 	// hivecommons/hive#21651: an open PR that closes the same-file twin
 	// and changes the cited file is already fixing this, so the new item
-	// waits on that PR instead of going to a second contributor.
+	// waits on that PR instead of going to a second contributor. An item
+	// already parked on the reviewed PR stays there: moving it would let
+	// the twin PR's merge lift or close it while that PR is still open.
 	blockedOn := req.Number
-	if !ref.Reused && ref.SameFileAs > 0 && ref.Number > 0 && createErr == nil {
+	if !blocked && !ref.Reused && ref.SameFileAs > 0 && ref.Number > 0 && createErr == nil {
 		if pr, known, ok := c.reviewBacklogTwinFixPR(ctx, req.Repo, ref.SameFileAs, first.finding.File, req.Number); ok {
-			if err := c.blockReviewBacklogOnTwinPR(ctx, sink, req.Repo, ref, pr, ref.SameFileAs, first.finding.File, known, blocked); err != nil {
+			if err := c.blockReviewBacklogOnTwinPR(ctx, sink, req.Repo, ref, pr, ref.SameFileAs, first.finding.File, known); err != nil {
 				c.logger.Warn("review backlog: blocking item on same-file twin's PR failed",
 					slog.String("repo", req.Repo), slog.String("item", ref.Key),
 					slog.Int("twin", ref.SameFileAs), slog.Int("pr", pr), slog.String("error", err.Error()))
