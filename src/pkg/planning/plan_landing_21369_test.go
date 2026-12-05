@@ -91,6 +91,45 @@ func TestGetPlanTree_LandingGaps(t *testing.T) {
 	}
 }
 
+// A plan with no verify on any step, as every plan decomposed before the
+// annotation existed, must not be flagged no_verify. A missing PR still is.
+func TestGetPlanTree_NoVerifyNeedsSiblingCheck(t *testing.T) {
+	store := newStore(t)
+	epic, err := store.Create("epic", beads.TypeEpic, beads.PriorityHigh, "architect", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := "1. [T1] pr and no check [agent_suitable]\n2. [T2] no pr [agent_suitable]\n"
+	if _, err := DecomposeFromOutput(store, epic, plan, Options{AutoApprove: true}); err != nil {
+		t.Fatal(err)
+	}
+	kids := childrenOf(store, epic.ID)
+	if len(kids) != 2 {
+		t.Fatalf("got %d children, want 2", len(kids))
+	}
+	if err := store.SetMetadata(kids[0].ID, MetaPRURL, "https://github.com/a/b/pull/1"); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range kids {
+		if err := store.Close(k.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tree, err := GetPlanTree(store, epic.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"", LandingGapNoPR}
+	for i, c := range tree.Children {
+		if c.LandingGap != want[i] {
+			t.Errorf("%s: LandingGap=%q, want %q", c.PlanRef, c.LandingGap, want[i])
+		}
+	}
+	if body := MirrorChecklist(tree, ""); strings.Contains(body, "no behaviour check") {
+		t.Errorf("mirror body must not warn about behaviour checks:\n%s", body)
+	}
+}
+
 func TestBuildPrompt_AsksForBehaviourCheck(t *testing.T) {
 	p := BuildPrompt(&beads.Bead{ID: "e1", Title: "epic", Type: beads.TypeEpic})
 	if !strings.Contains(p, "[verify:<check>]") {

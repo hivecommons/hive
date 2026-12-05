@@ -2,6 +2,7 @@ package planning
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/hivecommons/hive/crux/agentparse"
@@ -50,8 +51,8 @@ type PlanChild struct {
 
 // Landing gaps reported on a closed plan step (hivecommons/hive#21369). A step
 // closed without a carrying PR may have silently fallen out of the plan; a step
-// with a PR but no behaviour check has only been shown to keep outputs
-// consistent, not to change what the system does.
+// with a PR but no behaviour check, in a plan where a sibling has one, has only
+// been shown to keep outputs consistent, not to change what the system does.
 const (
 	LandingGapNoPR     = "no_pr"
 	LandingGapNoVerify = "no_verify"
@@ -62,9 +63,10 @@ const (
 const removedInPlanReview = "removed in plan review"
 
 // stepLandingGap reports why a closed plan step cannot be shown to have
-// landed, or "" when it is still open, was removed in review, or carries
-// both a PR and a behaviour check.
-func stepLandingGap(c *beads.Bead) string {
+// landed, or "" when it is still open, was removed in review, or has nothing
+// missing. A missing behaviour check counts only when planUsesVerify: plans
+// decomposed before [verify:<check>] existed carry none on any step.
+func stepLandingGap(c *beads.Bead, planUsesVerify bool) string {
 	if c.Status != beads.StatusDone && c.Status != beads.StatusClosed {
 		return ""
 	}
@@ -74,7 +76,7 @@ func stepLandingGap(c *beads.Bead) string {
 	if childPRURL(c) == "" {
 		return LandingGapNoPR
 	}
-	if strings.TrimSpace(c.Meta(MetaVerify)) == "" {
+	if planUsesVerify && strings.TrimSpace(c.Meta(MetaVerify)) == "" {
 		return LandingGapNoVerify
 	}
 	return ""
@@ -166,7 +168,11 @@ func GetPlanTree(store *beads.Store, epicID string) (*PlanTree, error) {
 		DecomposeFailed:   DecomposeStuck(epic),
 		DecomposeAttempts: DecomposeAttempts(epic),
 	}
-	for _, c := range childrenOf(store, epicID) {
+	children := childrenOf(store, epicID)
+	planUsesVerify := slices.ContainsFunc(children, func(c *beads.Bead) bool {
+		return strings.TrimSpace(c.Meta(MetaVerify)) != ""
+	})
+	for _, c := range children {
 		tree.Children = append(tree.Children, PlanChild{
 			ID:        c.ID,
 			Title:     c.Title,
@@ -182,7 +188,7 @@ func GetPlanTree(store *beads.Store, epicID string) (*PlanTree, error) {
 			Verify:    c.Meta(MetaVerify),
 		})
 		if tree.Approved {
-			tree.Children[len(tree.Children)-1].LandingGap = stepLandingGap(c)
+			tree.Children[len(tree.Children)-1].LandingGap = stepLandingGap(c, planUsesVerify)
 		}
 	}
 	return tree, nil
